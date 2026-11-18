@@ -1,0 +1,52 @@
+# dependencies
+node_modules/
+.pnpm-store/
+
+# builds and their caches
+dist/
+.release/
+*.tsbuildinfo
+
+# from-source runs: their own state, projects and exports (`pnpm dev`, `pnpm dev:desktop`)
+.dev/
+
+# what a film's tools keep beside it
+.film/
+.openfilm/
+
+# local settings and secrets
+.env*
+
+# OS and editors
+.DS_Store
+*.log
+
+# 备份与回退副本（不入库；外部归档见 D:\HHAiStudio-backups\）
+*.bak-*
+*.bak
+.backups/
+.doc-backup/
+
+# 工作区临时产物与验收证据（证据留存本机，不入库）
+tmp/
+asar-extract-tmp/
+
+# 本机模型权重与运行期状态（按需下载，不入库）
+library/models/
+projects/
+
+# 验收证据里的本机 Studio key：那些是这台机器上真能用的钥匙（能直连本机
+# Studio），不入库；证据文件本身留在这台机器上（qa\stage1\ 下）
+qa/stage1/.d16-*.txt
+qa/stage1/.d16-*key*.txt
+qa/stage1/.d45-check.ps1
+qa/stage1/.last-run-*.txt
+qa/stage1/.g2-*.txt
+qa/stage1/.icon-verify-*.txt
+qa/stage1/.write-last-run-*.ps1
+qa/locale/.last-run-*.txt
+qa/g2/
+
+# 素材库的向量索引：gitleaks 的白名单指着这个文件（.gitleaks.toml），
+# 整库忽略 library 会让它变成扫描盲区，所以这一条明确排除掉
+!packages/openfilm/library/vectors.json

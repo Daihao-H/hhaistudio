@@ -1,0 +1,477 @@
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { flushAll } from './lib/json-store.mjs';
+import { belongsToRoot } from './lib/media-files.mjs';
+import { HttpError, json } from './http.mjs';
+import { counts, fileInRoots, indexLibrary, init, libraryPage, libraryPageSemantic, readAnalysesByIds, readLibraryRoots, sfxLibraryRoute, syncLibraryRoots, upsertAnalyses, upsertLibrary, upsertLibraryRoot, writeAnalysis } from './sfx-library.mjs';
+import { _resetForTest } from './sfx-semantic.mjs';
+import { compareFuse, fuseScore, rankFallback } from '../ui/src/components/library/sfx/lib/match.ts';
+
+/** A smallest legal WAV: a 44 byte header and a few PCM samples. */
+function wav(samples = 8, rate = 8000) {
+  const data = Buffer.alloc(samples * 2);
+  for (let i = 0; i < samples; i++) data.writeInt16LE(Math.round(Math.sin(i / 2) * 8000), i * 2);
+  const head = Buffer.alloc(44);
+  head.write('RIFF', 0);
+  head.writeUInt32LE(36 + data.length, 4);
+  head.write('WAVE', 8);
+  head.write('fmt ', 12);
+  head.writeUInt32LE(16, 16);
+  head.writeUInt16LE(1, 20); /* PCM */
+  head.writeUInt16LE(1, 22); /* mono */
+  head.writeUInt32LE(rate, 24);
+  head.writeUInt32LE(rate * 2, 28);
+  head.writeUInt16LE(2, 32);
+  head.writeUInt16LE(16, 34);
+  head.write('data', 36);
+  head.writeUInt32LE(data.length, 40);
+  return Buffer.concat([head, data]);
+}
+
+let home;
+let root = '';
+let cache;
+/** A folder of sounds of this test's own, added as one of the library's folders. */
+function sounds(name, files) {
+  const dir = join(home, name);
+  for (const [rel, body] of Object.entries(files)) {
+    mkdirSync(dirname(join(dir, rel)), { recursive: true });
+    writeFileSync(join(dir, rel), body);
+  }
+  upsertLibraryRoot(dir, true);
+  root = dir;
+  return dir;
+}
+
+/** 假的 e5 embedder：按文本生成确定的 384 维单位向量（语义单测全走它，绝不下载真模型）。 */
+function fakeEmbed(calls = []) {
+  return async (text) => {
+    calls.push(text);
+    const v = new Float32Array(384);
+    let h = 2166136261;
+    for (const ch of text) { h ^= ch.codePointAt(0); h = Math.imul(h, 16777619); }
+    for (let i = 0; i < 384; i++) { h ^= h << 13; h ^= h >>> 17; h ^= h << 5; v[i] = ((h >>> 0) / 0xffffffff) * 2 - 1; }
+    const norm = Math.hypot(...v) || 1;
+    for (let i = 0; i < 384; i++) v[i] /= norm;
+    return v;
+  };
+}
+
+before(() => {
+  home = join(mkdtempSync(join(tmpdir(), 'of-sfx-library-')), 'sfx-library');
+  // 全程隔离：settings/共享 home/模型缓存都不许碰到本机真实目录；POST /scan 触发的
+  // backfill 也注入假 embedder，单元测试永不发起 ≈139MB 下载
+  cache = mkdtempSync(join(tmpdir(), 'of-sfx-libcache-'));
+  process.env.OPENFILM_HOME = join(cache, 'home');
+  process.env.OPENFILM_LIBRARY_CACHE = join(cache, 'library');
+  _resetForTest({ file: async (rel) => `/fake/${rel}`, load: async () => fakeEmbed() });
+  init(home);
+});
+
+after(() => {
+  /* the stores keep a debounced write each: land them before the folder goes */
+  flushAll();
+  _resetForTest();
+  delete process.env.OPENFILM_HOME;
+  delete process.env.OPENFILM_LIBRARY_CACHE;
+  rmSync(cache, { recursive: true, force: true });
+  rmSync(dirname(home), { recursive: true, force: true });
+});
+
+test('a folder of sounds is walked into an index: each sound once, named, its folder and extension kept', () => {
+  const dir = sounds('one', { 'a.wav': wav(), 'sub/b.wav': wav(16), 'c.mp3': '' });
+  const before = counts().assetCount;
+  const walk = indexLibrary();
+  assert.equal(walk.indexed, 3);
+  assert.equal(walk.scanned, 3);
+  assert.equal(counts().assetCount - before, 3);
+  const page = libraryPage({ folder: 'sub' });
+  assert.equal(page.total, 1);
+  const [item] = page.items;
+  assert.deepEqual(Object.keys(item).sort(), ['duration', 'ext', 'folder', 'id', 'kind', 'name', 'path', 'size', 'tags']);
+  assert.equal(item.name, 'b');
+  assert.equal(item.folder, 'sub');
+  assert.equal(item.ext, 'wav');
+  assert.equal(item.kind, 'audio');
+  assert.ok(item.path.startsWith(dir.replace(/\\/g, '/')), 'its path, as found');
+  assert.ok(item.size > 44, 'its bytes, as found');
+  assert.ok(typeof page.version === 'number', 'the index it was read at');
+  assert.deepEqual(page.roots.map((one) => one.path), [dir]);
+});
+
+test('walking twice adds nothing: the same sounds, the same count, no file written twice', () => {
+  const dir = sounds('two', { 'x.wav': wav(), 'y.wav': wav(12), 'z.mp3': '' });
+  const added = indexLibrary();
+  assert.equal(added.indexed, 3);
+  const count = counts().assetCount;
+  const total = libraryPage({}).total;
+  /* the second walk: the folder has not changed, so nothing is added and nothing is rewritten */
+  const again = indexLibrary(true);
+  assert.equal(again.indexed, 0);
+  assert.deepEqual(again.added, []);
+  assert.deepEqual(again.changed, []);
+  assert.equal(counts().assetCount, count);
+  assert.equal(libraryPage({}).total, total);
+  assert.equal(libraryPage({}).items.filter((one) => one.path.startsWith(dir.replace(/\\/g, '/'))).length, 3);
+});
+
+test('a page of the index: limit and offset take different sounds, total is what the filter holds', () => {
+  sounds('three', { 'kit/01.wav': wav(), 'kit/02.wav': wav(), 'kit/03.wav': wav(), 'kit/04.wav': wav(), 'kit/05.wav': wav() });
+  indexLibrary();
+  const first = libraryPage({ folder: 'kit', limit: 2, offset: 0 });
+  const next = libraryPage({ folder: 'kit', limit: 2, offset: 2 });
+  assert.equal(first.total, 5);
+  assert.equal(next.total, 5);
+  assert.equal(first.items.length, 2);
+  assert.equal(next.items.length, 2);
+  const ids = new Set([...first.items, ...next.items].map((one) => one.id));
+  assert.equal(ids.size, 4, 'no sound on two pages');
+  const rest = libraryPage({ folder: 'kit', limit: 2, offset: 4 });
+  assert.equal(rest.items.length, 1);
+  assert.equal(new Set([...ids, ...rest.items.map((one) => one.id)]).size, 5, 'every sound once');
+  /* a limit over the most the page takes is the most, not what was asked */
+  assert.equal(libraryPage({ folder: 'kit', limit: 1000 }).items.length, 5);
+});
+
+test('searching by a word finds the sound by its name', () => {
+  sounds('four', { 'zephyrjingle-01.wav': wav(), 'rain.wav': wav() });
+  indexLibrary();
+  const hits = libraryPage({ q: 'zephyrjingle' });
+  assert.equal(hits.total, 1);
+  assert.equal(hits.items[0].name, 'zephyrjingle-01');
+  /* a name that is not there: nothing, rather than everything */
+  assert.equal(libraryPage({ q: 'nosuchwordanywhere' }).total, 0);
+});
+
+test('peaks are kept in a shard of their own and read back by the sound\'s id', () => {
+  const page = libraryPage({ folder: 'kit', limit: 1 });
+  const id = page.items[0].id;
+  writeAnalysis({ assetId: id, duration: 2, sampleRate: 48000, channels: 1, rms: 0.2, peakOffset: 0, peaks: [0.25, 0.5, 1], analyzedAt: new Date().toISOString() });
+  const found = readAnalysesByIds([id], { withPeaks: true, withEmbedding: false })[id];
+  assert.equal(found.assetId, id);
+  assert.equal(found.duration, 2);
+  assert.equal(found.sampleRate, 48000);
+  assert.deepEqual(found.peaks, [0.25, 0.5, 1]);
+  assert.deepEqual(found.embedding, []);
+  /* the summary is what a page reads: no peaks of 65,000 sounds in it */
+  const other = readAnalysesByIds([id], { withPeaks: false, withEmbedding: false })[id];
+  assert.deepEqual(other.peaks, []);
+});
+
+test('a sound is played from its own folder only: anything outside, or a path climbing out, is refused', () => {
+  const dir = sounds('five', { 'sub/b.wav': wav() });
+  indexLibrary();
+  assert.ok(belongsToRoot(join(dir, 'a', 'b.wav'), [{ path: dir }]), 'inside');
+  assert.equal(belongsToRoot(join(dirname(dir), 'other.wav'), [{ path: dir }]), false, 'beside it');
+  assert.equal(belongsToRoot(`${dir}2/c.wav`, [{ path: dir }]), false, 'a folder whose name only starts the same');
+  /* the route's own check: `..` is resolved away before it is judged, so climbing out is outside the folder */
+  assert.equal(fileInRoots(join(dir, 'sub', 'b.wav')), realpathSync(join(dir, 'sub', 'b.wav')));
+  for (const bad of [join(dir, '..', 'outside.wav'), join(dirname(dir), 'elsewhere.wav'), 'sub/b.wav', '..\\b.wav', '']) {
+    assert.throws(() => fileInRoots(bad), (e) => e instanceof HttpError && (e.status === 403 || e.status === 404), bad);
+  }
+});
+
+test('the API: a page as JSON, a folder added and refused when it is not one, a sound streamed, peaks by id', async () => {
+  const dir = sounds('six', { 'hit.wav': wav(32) });
+  indexLibrary();
+  const server = createServer((req, res) => {
+    const url = new URL(req.url ?? '/', 'http://x');
+    const rest = url.pathname.replace(/^\/api\/sfx-library\/?/, '');
+    const parts = rest ? rest.split('/').map(decodeURIComponent) : [];
+    sfxLibraryRoute(req, res, parts).catch((e) => json(res, e instanceof HttpError ? e.status : 500, { error: e.message }));
+  });
+  await new Promise((done) => server.listen(0, '127.0.0.1', done));
+  const base = `http://127.0.0.1:${server.address().port}/api/sfx-library`;
+  try {
+    const page = await (await fetch(`${base}?limit=1&q=hit`)).json();
+    assert.equal(page.total, 1);
+    assert.equal(page.items[0].name, 'hit');
+    assert.ok(page.roots.some((one) => one.id === dir && one.path === dir), 'the folder it came from, by its path');
+    assert.ok(page.roots.every((one) => one.id === one.path));
+    const sound = page.items[0].path;
+    const bytes = await fetch(`${base}/file?path=${encodeURIComponent(sound)}`);
+    assert.equal(bytes.status, 200);
+    assert.match(bytes.headers.get('content-type'), /^audio\/wav/);
+    assert.equal((await bytes.arrayBuffer()).byteLength, 44 + 64);
+    const refused = await fetch(`${base}/file?path=${encodeURIComponent(join(dir, '..', 'elsewhere.wav'))}`);
+    assert.equal(refused.status, 403);
+    assert.equal((await fetch(`${base}/roots`, { method: 'POST', body: JSON.stringify({ path: 'not/absolute' }) })).status, 400);
+    const newRoot = await (await fetch(`${base}/roots`, { method: 'POST', body: JSON.stringify({ path: join(home, 'six') }) })).json();
+    assert.ok(newRoot.roots.some((one) => one.path === join(home, 'six')));
+    assert.equal((await (await fetch(`${base}/scan`, { method: 'POST' })).json()).started, true);
+    assert.equal((await fetch(`${base}/peaks?id=nosuch`)).status, 404);
+    assert.equal((await fetch(`${base}/nope`)).status, 404);
+  } finally {
+    await new Promise((done) => server.close(done));
+  }
+});
+
+// ---- U-301：sec 时长排序（API-NEW-01）------------------------------------
+
+/** 受控时长素材：名字都带 pulse 好固定 q，createdAt 递增让「改动前的既有顺序」可预测。 */
+function seedSec() {
+  const base = join(home, 'sec');
+  upsertLibrary({ assets: [
+    ['a-short', 'pulse-short', 1, '2020-01-01T00:00:00Z'],
+    ['b-mid', 'pulse-mid', 5, '2020-01-02T00:00:00Z'],
+    ['c-long', 'pulse-long', 30, '2020-01-03T00:00:00Z'],
+    ['d-unknown', 'pulse-unknown', 0, '2020-01-04T00:00:00Z'],
+    ['e-near3a', 'pulse-aaa', 2, '2020-01-05T00:00:00Z'],
+    ['f-near3b', 'pulse-bbb', 4, '2020-01-06T00:00:00Z'],
+  ].map(([id, name, duration, createdAt]) => ({ id, name, duration, createdAt, path: join(base, `${name}.wav`), kind: 'audio' })) });
+}
+
+const secNames = (page) => page.items.map((one) => one.name);
+
+test('sec 非常真：固定 q，sec=1 与 sec=5 首条时长不同、顺序反转', () => {
+  seedSec();
+  const near1 = libraryPage({ q: 'pulse', sec: 1.0, limit: 50 });
+  const near5 = libraryPage({ q: 'pulse', sec: 5.0, limit: 50 });
+  // |d-1|: short=0, aaa=1, bbb=3, mid=4, long=29, unknown=Inf
+  assert.deepEqual(secNames(near1), ['pulse-short', 'pulse-aaa', 'pulse-bbb', 'pulse-mid', 'pulse-long', 'pulse-unknown']);
+  // |d-5|: mid=0, bbb=1, aaa=3, short=4, long=25, unknown=Inf
+  assert.deepEqual(secNames(near5), ['pulse-mid', 'pulse-bbb', 'pulse-aaa', 'pulse-short', 'pulse-long', 'pulse-unknown']);
+  assert.notEqual(near1.items[0].duration, near5.items[0].duration, '首条候选时长不同');
+  assert.equal(near1.items[0].duration, 1);
+  assert.equal(near5.items[0].duration, 5);
+  assert.equal(secNames(near1).indexOf('pulse-short'), 0);
+  assert.equal(secNames(near5).indexOf('pulse-short'), 3);
+  assert.equal(secNames(near5).indexOf('pulse-mid'), 0);
+  assert.equal(secNames(near1).indexOf('pulse-mid'), 3);
+});
+
+test('sec 非法一律 400 逐字错误；缺省/空逐字段回归改动前', () => {
+  seedSec();
+  for (const bad of [0, -1, 3601, NaN, Infinity, -Infinity, 'abc']) {
+    assert.throws(() => libraryPage({ q: 'pulse', sec: bad }),
+      (e) => e instanceof HttpError && e.status === 400 && e.message === 'sec must be seconds between 0 and 3600',
+      `sec=${String(bad)}`);
+  }
+  assert.equal(libraryPage({ q: 'pulse', sec: 3600 }).total, 6, '上界合法');
+  assert.equal(libraryPage({ q: 'pulse', sec: 0.0001 }).total, 6, '下界合法');
+  // 改动前 golden：q='pulse' 全是同分(10)，按名称序；这份顺序必须与 sec 落地前逐字段一致
+  const golden = ['pulse-aaa', 'pulse-bbb', 'pulse-long', 'pulse-mid', 'pulse-short', 'pulse-unknown'];
+  for (const sec of [undefined, '', null]) {
+    const page = libraryPage({ q: 'pulse', limit: 50, sec });
+    assert.deepEqual(secNames(page), golden, `sec=${String(sec)} 走老路`);
+    assert.equal(page.total, 6);
+    assert.deepEqual(Object.keys(page.items[0]).sort(), ['duration', 'ext', 'folder', 'id', 'kind', 'name', 'path', 'size', 'tags'], 'SfxPage item 字段未变');
+  }
+  assert.deepEqual(libraryPage({ q: 'pulse', limit: 50 }), libraryPage({ q: 'pulse', limit: 50, sec: '' }), '空 sec 与完全不传逐字段相同');
+  // 无 q 的老路（createdAt → name）：sec 缺省时受控素材的相对顺序不变
+  const all = secNames(libraryPage({ limit: 50 })).filter((name) => name.startsWith('pulse-'));
+  assert.deepEqual(all, ['pulse-short', 'pulse-mid', 'pulse-long', 'pulse-unknown', 'pulse-aaa', 'pulse-bbb']);
+});
+
+test('sec 排序：未知时长排末尾，同差沿用既有关键词分/名称序', () => {
+  seedSec();
+  const names = secNames(libraryPage({ q: 'pulse', sec: 3, limit: 50 }));
+  // |d-3|: aaa=1, bbb=1, mid=2, short=2, long=27, unknown(0)=末尾
+  assert.deepEqual(names, ['pulse-aaa', 'pulse-bbb', 'pulse-mid', 'pulse-short', 'pulse-long', 'pulse-unknown']);
+  assert.equal(names.at(-1), 'pulse-unknown', 'duration=0 排末尾');
+  assert.equal(libraryPage({ q: 'pulse', sec: 3, limit: 50 }).items.at(-1).duration, 0);
+  assert.ok(names.indexOf('pulse-aaa') < names.indexOf('pulse-bbb'), '同差 1：名称序 aaa<bbb');
+  assert.ok(names.indexOf('pulse-mid') < names.indexOf('pulse-short'), '同差 2：名称序 mid<short');
+});
+
+test('API: sec 非法回 400 逐字错误体，合法 sec 仍回 SfxPage 且 limit 切片照旧', async () => {
+  seedSec();
+  const server = createServer((req, res) => {
+    const url = new URL(req.url ?? '/', 'http://x');
+    const rest = url.pathname.replace(/^\/api\/sfx-library\/?/, '');
+    const parts = rest ? rest.split('/').map(decodeURIComponent) : [];
+    sfxLibraryRoute(req, res, parts).catch((e) => json(res, e instanceof HttpError ? e.status : 500, { error: e.message }));
+  });
+  await new Promise((done) => server.listen(0, '127.0.0.1', done));
+  const base = `http://127.0.0.1:${server.address().port}/api/sfx-library`;
+  try {
+    for (const bad of ['0', '-1', '3601', 'NaN', 'abc', 'Infinity']) {
+      const r = await fetch(`${base}?q=pulse&sec=${bad}`);
+      assert.equal(r.status, 400, `sec=${bad}`);
+      assert.equal(await r.text(), '{"error":"sec must be seconds between 0 and 3600"}', `sec=${bad} 错误体逐字`);
+    }
+    const ok = await (await fetch(`${base}?q=pulse&sec=5&limit=2`)).json();
+    assert.deepEqual(Object.keys(ok).sort(), ['items', 'roots', 'total', 'version'], 'SfxPage 结构不变');
+    assert.equal(ok.total, 6);
+    assert.equal(ok.items[0].duration, 5, '服务端已按 sec 排好，首条就是 5 秒');
+    assert.equal(ok.items.length, 2, 'limit 切片照旧');
+    const empty = await (await fetch(`${base}?q=pulse&sec=&limit=2`)).json();
+    const absent = await (await fetch(`${base}?q=pulse&limit=2`)).json();
+    assert.deepEqual(empty, absent, '空 sec 与缺省逐字段一致');
+  } finally {
+    await new Promise((done) => server.close(done));
+  }
+});
+
+// ---- U-303：semantic=1 语义融合排序（API-NEW-02）--------------------------
+
+/** 语义夹具素材（都命中 q='沉重' 才进候选池）；withVec=false 的不写 textEmbedding；可只播子集控制候选池。 */
+async function seedSemantic(...wanted) {
+  const base = join(home, 'sem');
+  const rows = [
+    ['sem-a', 'doom_impact', 5, '2020-01-01T00:00:00Z', ['沉重撞击'], true],
+    ['sem-b', '沉重关门', 5, '2020-01-02T00:00:00Z', [], true],
+    ['sem-c', 'long_steps', 30, '2020-01-03T00:00:00Z', ['沉重'], true],
+    ['sem-d', 'heavy_door', 5, '2020-01-04T00:00:00Z', ['沉重'], true],
+    ['sem-e', 'far_steps', 30, '2020-01-05T00:00:00Z', ['沉重'], true],
+    ['sem-f', 'no_vec_one', 5, '2020-01-06T00:00:00Z', ['沉重', '无向量'], false],
+    ['sem-g', 'no_vec_two', 5, '2020-01-07T00:00:00Z', ['沉重', '无向量'], false],
+  ].filter(([id]) => !wanted.length || wanted.includes(id));
+  upsertLibrary({ assets: rows.map(([id, name, duration, createdAt, tags]) => ({
+    id, name, duration, createdAt, kind: 'audio', path: join(base, `${name}.wav`), meta: { folders: tags },
+  })), tags: Object.fromEntries(rows.map(([id, , , , tags]) => [id, tags])) });
+  // 文本向量由假 embedder 决定：+VQ（cos=1）/ −VQ（cos=-1），与查询 'query: 沉重' 同源同确定
+  const vq = Array.from(await fakeEmbed()('query: 沉重'));
+  const flipped = vq.map((x) => -x);
+  upsertAnalyses(rows.filter(([, , , , , withVec]) => withVec).map(([id, , duration]) => ({
+    assetId: id, duration,
+    textEmbedding: id === 'sem-b' || id === 'sem-d' ? flipped : vq,
+  })));
+}
+
+const semNames = (page) => page.items.map((one) => one.name);
+
+test('语义有效：semantic=1 与 semantic=0 排序不同，语义命中者进前列', async () => {
+  await seedSemantic('sem-a', 'sem-b', 'sem-c');
+  _resetForTest({ file: async (rel) => `/fake/${rel}`, load: async () => fakeEmbed() });
+  // semantic=0（纯 sec 排序）：a/b 时长差同为 0 → 次级按关键词分 → b(10) 在 a(4) 前
+  const plain = libraryPage({ q: '沉重', sec: 5, limit: 50 });
+  assert.deepEqual(semNames(plain), ['沉重关门', 'doom_impact', 'long_steps']);
+  assert.ok(plain.items.every((one) => !('match' in one)), '非语义模式无 match 字段');
+  // semantic=1：a 的 sem=1（cos=1）抬到 b（kw=1、sem=0）前面 —— 顺序反转，非常真
+  const fused = await libraryPageSemantic({ q: '沉重', sec: 5, limit: 50 });
+  assert.deepEqual(semNames(fused), ['doom_impact', '沉重关门', 'long_steps']);
+  const [a, b] = fused.items;
+  assert.equal(a.match.matchSource, 'semantic');
+  assert.equal(a.match.durationDiff, 0);
+  assert.ok(Math.abs(a.match.semanticScore - 1) < 1e-9, 'cos(query, textEmbedding)=1');
+  assert.ok(Math.abs(b.match.semanticScore + 1) < 1e-9, '反向向量 cos=-1');
+  // 与 UI match.ts fuseScore 交叉对拍：同输入同分（权重 0.55/0.20/0.25 逐字一致）
+  const kwA = 4 / 10;
+  const expected = fuseScore(1 / (1 + a.match.durationDiff), kwA, (a.match.semanticScore + 1) / 2);
+  assert.ok(Math.abs(a.match.score - expected) < 1e-9, `fuseScore 对拍 ${a.match.score} vs ${expected}`);
+  assert.deepEqual(Object.keys(a.match).sort(), ['durationDiff', 'matchSource', 'score', 'semanticScore'], 'match 只读四字段');
+});
+
+test('降级：模型不可用 / 池内无向量 → keyword + 0.70dur+0.30kw，返回 200 不是错误', async () => {
+  await seedSemantic();
+  // (i) 模型加载抛错（下载失败/校验不符同类）：有向量也降级
+  _resetForTest({ file: async (rel) => `/fake/${rel}`, load: async () => { throw new Error('model gone'); } });
+  const off = await libraryPageSemantic({ q: '沉重', sec: 5, limit: 50 });
+  assert.equal(off.items[0].match.matchSource, 'keyword');
+  assert.ok(off.items.every((one) => one.match.semanticScore === null), '降级 semanticScore=null');
+  // 0.70/0.30：b(dur=1,kw=1)=1.0 第一；与 UI rankFallback 对拍
+  const b = off.items.find((one) => one.id === 'sem-b');
+  const a = off.items.find((one) => one.id === 'sem-a');
+  assert.equal(off.items[0].id, 'sem-b', '降级后时长差0+kw满分者第一');
+  const expectedB = rankFallback(1 / (1 + b.match.durationDiff), 1);
+  assert.ok(Math.abs(b.match.score - expectedB) < 1e-9, `rankFallback 对拍 b ${b.match.score}`);
+  const expectedA = rankFallback(1 / (1 + a.match.durationDiff), 0.4);
+  assert.ok(Math.abs(a.match.score - expectedA) < 1e-9, `rankFallback 对拍 a ${a.match.score}`);
+  // (ii) 模型可用但候选池全部无向量：同样降级
+  _resetForTest({ file: async (rel) => `/fake/${rel}`, load: async () => fakeEmbed() });
+  const noVec = await libraryPageSemantic({ q: '沉重', tag: '无向量', limit: 50 });
+  assert.deepEqual(semNames(noVec), ['no_vec_one', 'no_vec_two']);
+  assert.equal(noVec.items[0].match.matchSource, 'keyword');
+  assert.ok(noVec.items.every((one) => one.match.semanticScore === null));
+});
+
+test('时长主导（A-P3-10）：语义压不过时长；无 sec 时 dur=0 重归一 0.45kw+0.55sem', async () => {
+  await seedSemantic();
+  _resetForTest({ file: async (rel) => `/fake/${rel}`, load: async () => fakeEmbed() });
+  // d：时长正好=sec（dur=1）但 sem=0；e：时长差 25（dur≈0.038）但 sem=1 —— 时长必须赢
+  const withSec = await libraryPageSemantic({ q: '沉重', sec: 5, limit: 50 });
+  const d = withSec.items.find((one) => one.id === 'sem-d');
+  const e = withSec.items.find((one) => one.id === 'sem-e');
+  assert.ok(withSec.items.indexOf(d) < withSec.items.indexOf(e), '时长 exact 者排前，0.25 的语义翻不了盘');
+  assert.ok(d.match.score > e.match.score);
+  const expectedD = fuseScore(1 / (1 + d.match.durationDiff), 0.4, (d.match.semanticScore + 1) / 2);
+  assert.ok(Math.abs(d.match.score - expectedD) < 1e-9, 'fuseScore 对拍 d');
+  // 无 sec：dur=0 → 0.45kw+0.55sem，此时 sem 主导、e 反超 d
+  const noSec = await libraryPageSemantic({ q: '沉重', limit: 50 });
+  const dn = noSec.items.find((one) => one.id === 'sem-d');
+  const en = noSec.items.find((one) => one.id === 'sem-e');
+  assert.ok(noSec.items.indexOf(en) < noSec.items.indexOf(dn), 'dur=0 时语义项反超');
+  const expectedEn = 0.45 * 0.4 + 0.55 * ((en.match.semanticScore + 1) / 2);
+  assert.ok(Math.abs(en.match.score - expectedEn) < 1e-9, '0.45kw+0.55sem 边界公式对拍');
+  // 同分 tiebreak 与 compareFuse 逐字一致：score↓ → durationDiff↑ → sem↓ → id↑
+  assert.deepEqual(Object.keys(d.match).sort(), ['durationDiff', 'matchSource', 'score', 'semanticScore']);
+  assert.ok(compareFuse({ score: 2, durationDiff: 1, sem: 0, id: 'x' }, { score: 1, durationDiff: 0, sem: 9, id: 'y' }) < 0, 'score 降序优先');
+  assert.ok(compareFuse({ score: 1, durationDiff: 2, sem: 0, id: 'x' }, { score: 1, durationDiff: 1, sem: 9, id: 'y' }) > 0, '同分时长差升序');
+  assert.ok(compareFuse({ score: 1, durationDiff: 1, sem: 1, id: 'x' }, { score: 1, durationDiff: 1, sem: 9, id: 'y' }) > 0, '再同 sem 降序');
+  assert.ok(compareFuse({ score: 1, durationDiff: 1, sem: 1, id: 'x' }, { score: 1, durationDiff: 1, sem: 1, id: 'y' }) < 0, '最后 id 升序');
+});
+
+test('API: semantic=1 走同一 GET 路由，无 q 跳过语义，sec 非法仍 400 逐字', async () => {
+  await seedSemantic();
+  _resetForTest({ file: async (rel) => `/fake/${rel}`, load: async () => fakeEmbed() });
+  const server = createServer((req, res) => {
+    const url = new URL(req.url ?? '/', 'http://x');
+    const rest = url.pathname.replace(/^\/api\/sfx-library\/?/, '');
+    const parts = rest ? rest.split('/').map(decodeURIComponent) : [];
+    sfxLibraryRoute(req, res, parts).catch((e) => json(res, e instanceof HttpError ? e.status : 500, { error: e.message }));
+  });
+  await new Promise((done) => server.listen(0, '127.0.0.1', done));
+  const base = `http://127.0.0.1:${server.address().port}/api/sfx-library`;
+  try {
+    const fused = await (await fetch(`${base}?q=${encodeURIComponent('沉重')}&sec=5&semantic=1&limit=2`)).json();
+    assert.deepEqual(Object.keys(fused).sort(), ['items', 'roots', 'total', 'version'], 'SfxPage 结构不变');
+    assert.equal(fused.items[0].match.matchSource, 'semantic', '同一路由的语义模式');
+    const plain = await (await fetch(`${base}?q=${encodeURIComponent('沉重')}&semantic=0&limit=2`)).json();
+    assert.ok(plain.items.every((one) => !('match' in one)), 'semantic=0 无 match');
+    const noQ = await (await fetch(`${base}?semantic=1&limit=2`)).json();
+    assert.ok(noQ.items.every((one) => !('match' in one)), '无 q 跳过语义（§4.7.1）');
+    const bad = await fetch(`${base}?q=${encodeURIComponent('沉重')}&sec=0&semantic=1`);
+    assert.equal(bad.status, 400);
+    assert.equal(await bad.text(), '{"error":"sec must be seconds between 0 and 3600"}', 'sec 校验与语义模式共用');
+    assert.equal((await fetch(`${base}/nope`)).status, 404, '0 新路由：未知子路径仍 404');
+  } finally {
+    await new Promise((done) => server.close(done));
+  }
+});
+
+// ---- M-1 回归：无变化的快速路径也推进 lastScanAt --------------------------
+
+test('内容无变化再次扫描走快速路径：lastScanAt 仍推进，健康目录不误报不可达', async () => {
+  const dirA = sounds('m1a', { 'one.wav': wav() });
+  const dirB = sounds('m1b', { 'two.wav': wav() });
+  const mine = () => readLibraryRoots().filter((row) => row.path === dirA || row.path === dirB);
+  // 预热一轮：无论走完整还是快速路径，此后两根 lastScanAt 非空、lastRootMtime 已对齐
+  syncLibraryRoots();
+  const snap = mine();
+  assert.equal(snap.length, 2);
+  assert.ok(snap.every((row) => row.lastScanAt !== ''), '预热后 lastScanAt 已有值');
+  // nowIso 是毫秒精度：隔开两轮，保证时间戳严格可比
+  await new Promise((done) => setTimeout(done, 5));
+  // 内容无变化（最常见场景）再扫：必然进快速路径，diff 全空
+  const fast = syncLibraryRoots();
+  assert.deepEqual(fast, { added: [], changed: [], removed: [], scanned: 0, skippedRoots: [] }, '快速路径零动作');
+  // 修复点：快速路径 return 前逐根 touch —— 协调器拿「扫描前快照 lastScanAt 是否推进」
+  // 判不可达，快速路径不 touch 会把所有健康目录误报成「无法访问文件夹，已跳过」
+  const after = mine();
+  for (const row of after) {
+    const before = snap.find((one) => one.path === row.path);
+    assert.ok(row.lastScanAt > before.lastScanAt, `lastScanAt 推进 ${before.lastScanAt} → ${row.lastScanAt}`);
+  }
+  assert.equal(fast.skippedRoots.length, 0, '无不可达目录被误标');
+  // 另一面：快速路径里不可达的根不打时间戳（与完整路径同一原则）——盘掉了，
+  // 协调器靠它 lastScanAt 不推进判出不可达，健康根的推进不被它拖累
+  const dirC = sounds('m1c', { 'three.wav': wav() });
+  syncLibraryRoots();
+  const snapC = readLibraryRoots().find((row) => row.path === dirC);
+  assert.ok(snapC.lastScanAt !== '', 'dirC 预热已打时间戳');
+  rmSync(dirC, { recursive: true, force: true });
+  await new Promise((done) => setTimeout(done, 5));
+  const mixed = syncLibraryRoots();
+  assert.deepEqual(mixed, { added: [], changed: [], removed: [], scanned: 0, skippedRoots: [] }, '快速路径 diff 形状不变');
+  const rowC = readLibraryRoots().find((row) => row.path === dirC);
+  assert.equal(rowC.lastScanAt, snapC.lastScanAt, '不可达根 lastScanAt 不推进（可被判不可达）');
+  for (const row of mine().filter((one) => one.path !== dirC)) {
+    const before = snap.find((one) => one.path === row.path);
+    assert.ok(row.lastScanAt > before.lastScanAt, '健康根不受盘掉影响，照常推进');
+  }
+});

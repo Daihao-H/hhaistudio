@@ -1,0 +1,211 @@
+{
+ "version": 1,
+ "sourcePlaceholder": "https://<自有源>",
+ "licenseSourceHeader": {
+  "Accept": "application/vnd.github.raw"
+ },
+ "models": [
+  {
+   "id": "moss-tts-nano-100m",
+   "family": "moss_tts_nano",
+   "fileName": "moss-tts-nano-100m-q8_0.gguf",
+   "path": "models/moss_tts_nano/moss-tts-nano-100m-q8_0.gguf",
+   "bytes": 193343328,
+   "sha256": "823b0de64f01f1ee9a168356c1199be500d71ec2f769f0183b416c9e6dbc0abc",
+   "license": "Apache-2.0",
+   "commercialUse": "yes",
+   "minVramMiB": 4096,
+   "status": "ship",
+   "attribution": "",
+   "licenseFiles": [
+    {
+     "name": "moss-tts-nano-100m-q8_0.gguf.license.txt",
+     "sources": [
+      "https://<自有源>/weights/moss_tts_nano/moss-tts-nano-100m-q8_0.gguf.license.txt",
+      "https://api.github.com/repos/OpenMOSS/MOSS-TTS-Nano/contents/LICENSE"
+     ]
+    }
+   ],
+   "sources": [
+    "https://<自有源>/weights/moss_tts_nano/moss-tts-nano-100m-q8_0.gguf",
+    "https://www.modelscope.cn/api/v1/models/audio-cpp/audio.cpp-gguf/repo?Revision=master&FilePath=MOSS-TTS-Nano-100M-GGUF/moss-tts-nano-100m-q8_0.gguf",
+    "https://hf-mirror.com/audio-cpp/audio.cpp-gguf/resolve/main/MOSS-TTS-Nano-100M-GGUF/moss-tts-nano-100m-q8_0.gguf",
+    "https://huggingface.co/audio-cpp/audio.cpp-gguf/resolve/main/MOSS-TTS-Nano-100M-GGUF/moss-tts-nano-100m-q8_0.gguf"
+   ]
+  },
+  {
+   "id": "index-tts2",
+   "family": "index_tts2",
+   "fileName": "index-tts2-q8_0.gguf",
+   "path": "models/index_tts2/index-tts2-q8_0.gguf",
+   "bytes": 3633895968,
+   "sha256": "a56e09f49fd39a894dfe1b065ab94884e9ed3515a92f75aff06fb6e6714b6b2c",
+   "license": "bilibili Model Use License",
+   "commercialUse": "conditional",
+   "minVramMiB": 8192,
+   "status": "fallback",
+   "attribution": "",
+   "licenseFiles": [],
+   "sources": [
+    "https://<自有源>/weights/index_tts2/index-tts2-q8_0.gguf",
+    "https://www.modelscope.cn/api/v1/models/audio-cpp/audio.cpp-gguf/repo?Revision=master&FilePath=IndexTTS2-GGUF/index-tts2-q8_0.gguf",
+    "https://hf-mirror.com/audio-cpp/audio.cpp-gguf/resolve/main/IndexTTS2-GGUF/index-tts2-q8_0.gguf",
+    "https://huggingface.co/audio-cpp/audio.cpp-gguf/resolve/main/IndexTTS2-GGUF/index-tts2-q8_0.gguf"
+   ]
+  },
+  {
+   "id": "cosyvoice3",
+   "family": "cosyvoice3",
+   "fileName": "cosyvoice3-q8_0.gguf",
+   "path": "models/cosyvoice3/cosyvoice3-q8_0.gguf",
+   "bytes": 2257658336,
+   "sha256": "d13bd731ead92d6d514d5749d9b59ea1b3ae735569fa46978250caaf5c983133",
+   "license": "Apache-2.0",
+   "commercialUse": "yes",
+   "minVramMiB": 4096,
+   "status": "fallback",
+   "attribution": "",
+   "licenseFiles": [
+    {
+     "name": "cosyvoice3-q8_0.gguf.license.txt",
+     "sources": [
+      "https://<自有源>/weights/cosyvoice3/cosyvoice3-q8_0.gguf.license.txt",
+      "https://api.github.com/repos/QwenAudio/CosyVoice/contents/LICENSE"
+     ]
+    }
+   ],
+   "sources": [
+    "https://<自有源>/weights/cosyvoice3/cosyvoice3-q8_0.gguf",
+    "https://www.modelscope.cn/api/v1/models/audio-cpp/audio.cpp-gguf/repo?Revision=master&FilePath=CosyVoice3-GGUF/cosyvoice3-q8_0.gguf",
+    "https://hf-mirror.com/audio-cpp/audio.cpp-gguf/resolve/main/CosyVoice3-GGUF/cosyvoice3-q8_0.gguf",
+    "https://huggingface.co/audio-cpp/audio.cpp-gguf/resolve/main/CosyVoice3-GGUF/cosyvoice3-q8_0.gguf"
+   ]
+  },
+  {
+   "id": "qwen3-tts-0.6b-base",
+   "family": "qwen3_tts",
+   "fileName": "qwen3-tts-12hz-0.6b-base-q8_0.gguf",
+   "path": "models/qwen3_tts/qwen3-tts-12hz-0.6b-base-q8_0.gguf",
+   "bytes": 1991217728,
+   "sha256": "c7d0e6c9485a25ae1f6a4c0796f0023230a0051c44cbd2bd05d73770f2cce637",
+   "license": "Apache-2.0",
+   "commercialUse": "yes",
+   "minVramMiB": 4096,
+   "status": "fallback",
+   "attribution": "",
+   "licenseFiles": [
+    {
+     "name": "qwen3-tts-12hz-0.6b-base-q8_0.gguf.license.txt",
+     "sources": [
+      "https://<自有源>/weights/qwen3_tts/qwen3-tts-12hz-0.6b-base-q8_0.gguf.license.txt",
+      "https://api.github.com/repos/QwenLM/Qwen3-TTS/contents/LICENSE"
+     ]
+    }
+   ],
+   "sources": [
+    "https://<自有源>/weights/qwen3_tts/qwen3-tts-12hz-0.6b-base-q8_0.gguf",
+    "https://www.modelscope.cn/api/v1/models/audio-cpp/audio.cpp-gguf/repo?Revision=master&FilePath=Qwen3-TTS-12Hz-0.6B-Base-GGUF/qwen3-tts-12hz-0.6b-base-q8_0.gguf",
+    "https://hf-mirror.com/audio-cpp/audio.cpp-gguf/resolve/main/Qwen3-TTS-12Hz-0.6B-Base-GGUF/qwen3-tts-12hz-0.6b-base-q8_0.gguf",
+    "https://huggingface.co/audio-cpp/audio.cpp-gguf/resolve/main/Qwen3-TTS-12Hz-0.6B-Base-GGUF/qwen3-tts-12hz-0.6b-base-q8_0.gguf"
+   ]
+  },
+  {
+   "id": "ace-step-1.5-turbo",
+   "family": "ace_step",
+   "fileName": "ace-step-1.5-turbo-q8_0.gguf",
+   "path": "models/ace_step/ace-step-1.5-turbo-q8_0.gguf",
+   "bytes": 6185468096,
+   "sha256": "1f0015f81c10a1182531e6207c7aeaa060b8cad3470a2f88daa3cb74ed636e63",
+   "license": "MIT",
+   "commercialUse": "yes",
+   "minVramMiB": 8192,
+   "status": "ship",
+   "attribution": "",
+   "licenseFiles": [
+    {
+     "name": "ace-step-1.5-turbo-q8_0.gguf.license.txt",
+     "sources": [
+      "https://<自有源>/weights/ace_step/ace-step-1.5-turbo-q8_0.gguf.license.txt",
+      "https://api.github.com/repos/ace-step/ACE-Step-1.5/contents/LICENSE"
+     ]
+    }
+   ],
+   "sources": [
+    "https://<自有源>/weights/ace_step/ace-step-1.5-turbo-q8_0.gguf",
+    "https://www.modelscope.cn/api/v1/models/audio-cpp/audio.cpp-gguf/repo?Revision=master&FilePath=ACE-Step1.5-GGUF/turbo/ace-step-1.5-turbo-q8_0.gguf",
+    "https://hf-mirror.com/audio-cpp/audio.cpp-gguf/resolve/main/ACE-Step1.5-GGUF/turbo/ace-step-1.5-turbo-q8_0.gguf",
+    "https://huggingface.co/audio-cpp/audio.cpp-gguf/resolve/main/ACE-Step1.5-GGUF/turbo/ace-step-1.5-turbo-q8_0.gguf"
+   ]
+  },
+  {
+   "id": "stable-audio-3-small-sfx",
+   "family": "stable_audio",
+   "fileName": "stable-audio-3-small-sfx-q8_0.gguf",
+   "path": "models/stable_audio/stable-audio-3-small-sfx-q8_0.gguf",
+   "bytes": 1683576512,
+   "sha256": "bfe435d2c5841868a7025433929ee250e51e491be369a279f341221539c71841",
+   "license": "Stability AI Community License",
+   "commercialUse": "conditional",
+   "minVramMiB": 6144,
+   "status": "ship",
+   "attribution": "Powered by Stability AI",
+   "licenseFiles": [
+    {
+     "name": "stable-audio-3-small-sfx-q8_0.gguf.license.txt",
+     "sources": [
+      "https://<自有源>/weights/stable_audio/stable-audio-3-small-sfx-q8_0.gguf.license.txt",
+      "https://stability.ai/professional-membership-agreement"
+     ]
+    },
+    {
+     "name": "stable-audio-3-small-sfx-q8_0.gguf.license-notice.txt",
+     "sources": [
+      "https://<自有源>/weights/stable_audio/stable-audio-3-small-sfx-q8_0.gguf.license-notice.txt",
+      "https://hf-mirror.com/stabilityai/stable-audio-3-small-sfx/raw/main/NOTICE"
+     ]
+    },
+    {
+     "name": "stable-audio-3-small-sfx-q8_0.gguf.license-gemma.txt",
+     "sources": [
+      "https://<自有源>/weights/stable_audio/stable-audio-3-small-sfx-q8_0.gguf.license-gemma.txt",
+      "https://hf-mirror.com/stabilityai/stable-audio-3-small-sfx/raw/main/LICENSE_GEMMA.md"
+     ]
+    }
+   ],
+   "sources": [
+    "https://<自有源>/weights/stable_audio/stable-audio-3-small-sfx-q8_0.gguf",
+    "https://www.modelscope.cn/api/v1/models/audio-cpp/audio.cpp-gguf/repo?Revision=master&FilePath=Stable-Audio-3-Small-SFX-GGUF/stable-audio-3-small-sfx-q8_0.gguf",
+    "https://hf-mirror.com/audio-cpp/audio.cpp-gguf/resolve/main/Stable-Audio-3-Small-SFX-GGUF/stable-audio-3-small-sfx-q8_0.gguf",
+    "https://huggingface.co/audio-cpp/audio.cpp-gguf/resolve/main/Stable-Audio-3-Small-SFX-GGUF/stable-audio-3-small-sfx-q8_0.gguf"
+   ]
+  },
+  {
+   "id": "tone-color-vc-f16",
+   "family": "tone_color_vc",
+   "fileName": "tone-color-vc-f16.gguf",
+   "path": "models/tone_color_vc/tone-color-vc-f16.gguf",
+   "bytes": 65644736,
+   "sha256": "7dcaff0888e2cdc3468a5a402287edb4f04c461e38a0e7ce69bf73a5c227fe70",
+   "license": "MIT",
+   "commercialUse": "yes",
+   "minVramMiB": 4096,
+   "status": "fallback",
+   "attribution": "",
+   "licenseFiles": [
+    {
+     "name": "tone-color-vc-f16.gguf.license.txt",
+     "sources": [
+      "https://<自有源>/weights/tone_color_vc/tone-color-vc-f16.gguf.license.txt",
+      "https://www.modelscope.cn/api/v1/models/audio-cpp/audio.cpp-gguf/repo?Revision=master&FilePath=Tone-Color-VC-GGUF/LICENSE"
+     ]
+    }
+   ],
+   "sources": [
+    "https://<自有源>/weights/tone_color_vc/tone-color-vc-f16.gguf",
+    "https://www.modelscope.cn/api/v1/models/audio-cpp/audio.cpp-gguf/repo?Revision=master&FilePath=Tone-Color-VC-GGUF/tone-color-vc-f16.gguf",
+    "https://hf-mirror.com/audio-cpp/audio.cpp-gguf/resolve/main/Tone-Color-VC-GGUF/tone-color-vc-f16.gguf",
+    "https://huggingface.co/audio-cpp/audio.cpp-gguf/resolve/main/Tone-Color-VC-GGUF/tone-color-vc-f16.gguf"
+   ]
+  }
+ ]
+}

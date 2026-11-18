@@ -1,0 +1,6 @@
+{
+  "_note": "上游遗留，HHAIStudio 禁止使用：这里是 OpenFilm 上游项目的更新源（openfilm.dev/download/desktop）。正式构建不得带 --official（apps\\desktop\\scripts\\release.mjs 会直接拒绝并退出码 1）。HHAIStudio 的自有更新源用 --feed=<自有更新地址> 传入；不传 --feed 时走 product.json（desktop.updates 为空串），从源码构建的包不会查更新。",
+  "desktop": {
+    "updates": "https://openfilm.dev/download/desktop"
+  }
+}

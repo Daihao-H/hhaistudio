@@ -1,0 +1,42 @@
+HHAIStudio 图标资源包（波形剪切版）
+=============================
+
+设计：黑底圆角方板 + 纯白音频波形，波形在偏右处被斜切口切断并错位，断口上方一个白点作 AI 落点
+来源：HHAIStudio-r1-剪切波形.png（用户要求同规格制作）
+
+文件说明
+--------
+HHAIStudio.ico                     多尺寸图标，内含 16 / 24 / 32 / 48 / 64 / 128 / 256
+HHAIStudio_icon_1536.png           母版 1536×1536，RGBA
+HHAIStudio_icon_1024.png           1024×1024
+HHAIStudio_icon_512.png            512×512
+HHAIStudio_icon_256.png            256×256
+HHAIStudio_icon_128.png            128×128
+HHAIStudio_icon_96.png             96×96
+HHAIStudio_icon_64.png             64×64
+HHAIStudio_icon_48.png             48×48
+HHAIStudio_icon_32.png             32×32
+HHAIStudio_icon_16.png             16×16
+
+技术规格
+--------
+格式      PNG（RGBA 带透明通道）/ ICO（多尺寸容器）
+几何      正方形，圆角半径约为边长的 18.3%（1536px 下 281px）
+底色      #000000
+图形色    #FFFFFF
+透明区    圆角方板以外的四角，alpha=0，四角已核验全透明
+缩放      各尺寸均从 1536 母版用 LANCZOS 直接缩出，无二次缩放
+
+替换建议
+--------
+Windows / Qt                用 HHAIStudio.ico
+Electron（electron-builder）  win.icon 指向 ico，构建时自动抽取各尺寸
+网页 favicon                 48 优先，32 次之
+应用内展示                   512 或 1024 PNG
+
+已知情况
+--------
+1. 图形是横向走势，垂直方向占板高度只有约 36%，缩到 32px 以下时图形明显偏小、显得空。
+   48px 以上使用效果正常；要在 16–32px 保持存在感，需要另做一版把波形垂直放大到占板 60% 左右。
+2. 斜切口很细，缩到 48px 以下基本看不清，"剪切"的语义会丢失，只剩一条波形。
+3. 圆角外沿是 1px 抗锯齿过渡，浅色背景上会看到极细的灰边，属正常现象。

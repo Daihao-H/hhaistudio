@@ -1,0 +1,1558 @@
+/**
+ * The sounds in this person's own folders: a folder (or several) on this computer, walked into an index, browsed,
+ * searched and played in Studio. It is kept apart from OpenFilm's published library (library.mjs), which is read only:
+ * its own folders, its own index, its own place on disk.
+ *
+ * The HTTP surface (see `sfxLibraryRoute` at the end, registered in server.mjs):
+ *
+ *   GET    /api/sfx-library?offset&limit&q&folder&tag   a page of the index: { version, roots, items, total }
+ *   GET    /api/sfx-library/roots                       its folders: { roots }
+ *   POST   /api/sfx-library/roots     { path, recursive }  add one: { roots }
+ *   DELETE /api/sfx-library/roots/<path>                drop one: { roots }
+ *   POST   /api/sfx-library/scan                        walk them now, in the background: { started: true }
+ *   GET    /api/sfx-library/file?path=                  a sound's bytes, for playing it
+ *   GET    /api/sfx-library/peaks?id=                   its waveform's peaks (one shard of them, not all)
+ *   GET    /api/sfx-library/peaks?ids=a,b,c             a page's peaks in one answer: { analyses }
+ *   GET    /api/sfx-library/semantic                     语义模型此刻的状态: { state, model, bytes, total, error, files }
+ *   POST   /api/sfx-library/semantic/cancel             停掉正在下的模型下载: { ok, stopped, state }
+ *
+ * The index itself is the one HAISFX kept; the code below is that code, moved here whole.
+ */
+
+/**
+ * 全局素材库（JSON 版）。
+ *
+ * 落盘结构（`<appDir>/data/library/`）：
+ *   assets.json            { assetId: {id,name,path,kind,duration,meta,createdAt,ucsCatId,size,mtime} }
+ *   tags.json              { assetId: ["标签", ...] }
+ *   ai-tags.json           { assetId: ["AI 标签", ...] }
+ *   analyses.json          { assetId: {duration,sampleRate,channels,rms,peakOffset,analyzedAt} }  ← 摘要，启动必读
+ *   failures.json          { assetId: {error,failedAt} }
+ *   roots.json             [{path,recursive,lastScanAt,lastRootMtime,createdAt}]
+ *   detail/00.json … ff.json   { assetId: {peaks: base64(f32), embedding: [...]} }              ← 按需加载
+ *
+ * 为什么不把 peaks 塞进 analyses.json：
+ *   65,136 条素材的波形是 66.7MB 二进制，JSON 数字数组会膨胀到 400MB+；
+ *   转 base64 分 256 片存，每次只读用得到的那几片（约 0.5MB/片）。
+ *
+ * 全文检索不再维护 FTS5 倒排表：素材库本来就整份在内存里，
+ * 直接做「全词命中 + 字段加权」的线性扫描（6.5 万条约 20~50ms），
+ * 省掉了原来 6.5 万行的索引表与 80 分钟级的重建风险。
+ *
+ * 目录 / 标签筛选是另一条路，也是原来最贵的一条：外壳那边只能「把整库翻 33 页
+ * 读进来，再本地筛」（侧车没有 folder/tag 查询）。这里按 revision 记忆化两张
+ * 倒排（目录 → id、标签 → id，目录含每一级祖先），筛选变成一次 id 取回；
+ * 失效口径与检索缓存同一个（`bump()`）。
+ */
+import fs from 'node:fs'
+import path from 'node:path'
+import { createHash } from 'node:crypto'
+
+import { JournaledMap, JsonFile, registerStoreProvider } from './lib/json-store.mjs'
+import {
+  fileFingerprint,
+  walkMediaFiles,
+  isAudioPath,
+  isVideoPath,
+  extensionOf,
+  belongsToRoot,
+} from './lib/media-files.mjs'
+import { HttpError, json, readJson } from './http.mjs'
+import { sendMedia } from './media.mjs'
+import { readSettings } from './keys.mjs'
+import { backfillTextEmbeddings, cancelSemanticModel, cos, embedQuery, semanticState } from './sfx-semantic.mjs'
+import { sharedHome } from '../../src/locations.mjs'
+
+/** 分析详情分片数（每片约 254 条素材） */
+const DETAIL_SHARDS = 256
+/** 常驻内存的分片上限：时间线可见片段通常只跨几片 */
+const DETAIL_CACHE_LIMIT = 24
+
+const state = {
+  ready: false,
+  dirs: { root: '', library: '', detail: '' },
+  assets: null,
+  tags: null,
+  aiTags: null,
+  analyses: null,
+  failures: null,
+  roots: null,
+  /** 每次素材 / 标签改动自增，用于让派生缓存失效 */
+  revision: 0,
+  searchCache: null,
+  signatureCache: null,
+  filterIndex: null,
+  pathIndex: null,
+  detailStores: new Map(),
+  detailClock: 0,
+}
+
+// ---------------------------------------------------------------- 初始化
+
+function init(root) {
+  const dataRoot = path.join(root, 'data')
+  const library = path.join(dataRoot, 'library')
+  const detail = path.join(library, 'detail')
+  state.dirs = { root: dataRoot, library, detail }
+  fs.mkdirSync(detail, { recursive: true })
+  // 分析分片是懒创建 + LRU 淘汰的：淘汰过一次的实例会退出 json-store 的全局
+  // 名单，靠这条旁路保证「当前仍在缓存里的分片」一定能被退出收尾 flushAll 照顾到
+  if (!state.unregisterStoreProvider) {
+    state.unregisterStoreProvider = registerStoreProvider(() => [...state.detailStores.values()])
+  }
+
+  state.assets = new JournaledMap(path.join(library, 'assets.json'))
+  state.tags = new JournaledMap(path.join(library, 'tags.json'))
+  state.aiTags = new JournaledMap(path.join(library, 'ai-tags.json'))
+  state.analyses = new JournaledMap(path.join(library, 'analyses.json'))
+  state.failures = new JournaledMap(path.join(library, 'failures.json'))
+  state.roots = new JsonFile(path.join(library, 'roots.json'), [])
+  state.ready = true
+}
+
+function ensureReady() {
+  if (!state.ready) throw new Error('素材库尚未初始化（init 未执行）')
+}
+
+function bump() {
+  state.revision++
+  state.searchCache = null
+  state.signatureCache = null
+  state.filterIndex = null
+  state.pathIndex = null
+}
+
+function dataDir() {
+  return state.dirs.root
+}
+
+// ---------------------------------------------------------------- 工具
+
+function nowIso() {
+  return new Date().toISOString()
+}
+
+function parseJsonOrNull(raw) {
+  try {
+    return JSON.parse(raw)
+  } catch {
+    return null
+  }
+}
+
+/** RFC 7396 merge-patch（等价 SQLite json_patch(target, patch)） */
+function mergePatch(target, patch) {
+  if (typeof patch !== 'object' || patch === null || Array.isArray(patch)) return patch
+  if (typeof target !== 'object' || target === null || Array.isArray(target)) target = {}
+  const out = { ...target }
+  for (const [key, value] of Object.entries(patch)) {
+    if (value === null) delete out[key]
+    else out[key] = mergePatch(out[key], value)
+  }
+  return out
+}
+
+function parseAssetKind(raw) {
+  return ['audio', 'video', 'image', 'other'].includes(raw) ? raw : 'other'
+}
+
+function sameList(a, b) {
+  if (a.length !== b.length) return false
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false
+  return true
+}
+
+/** 素材对外结构（**不含 mtime**：内部指纹字段不往外送，与 SQLite 版返回结构一致） */
+function toPublicAsset(row) {
+  return {
+    id: row.id,
+    name: row.name,
+    path: row.path,
+    kind: parseAssetKind(row.kind),
+    duration: row.duration ?? 0,
+    meta: row.meta ?? null,
+    createdAt: row.createdAt,
+    ucsCatId: row.ucsCatId ?? '',
+    size: row.size ?? 0,
+  }
+}
+
+// ---------------------------------------------------------------- 分析详情分片
+
+function shardKeyOf(assetId) {
+  let h = 0x811c9dc5
+  for (let i = 0; i < assetId.length; i++) {
+    h ^= assetId.charCodeAt(i)
+    h = Math.imul(h, 0x01000193) >>> 0
+  }
+  return (h & 0xff).toString(16).padStart(2, '0')
+}
+
+/**
+ * 取分片（LRU 淘汰：超上限的片先压缩落盘再释放）。
+ *
+ * 顺序很关键：**先登记 + 打时间戳，再淘汰**。旧代码在新建分支里先 `set` 进 map
+ * 就调 `evictDetailStore()`，此时新片的 `__touched` 还是 undefined（按 0 算），
+ * 会被判成「最旧」——刚创建的片把自己淘汰并 dispose 掉，紧接着又被塞回 map，
+ * 于是缓存只增不减（6.5 万库实测 256 个分片全部常驻，上限常量形同虚设）。
+ */
+function detailStore(key) {
+  let store = state.detailStores.get(key)
+  if (!store) {
+    store = new JournaledMap(path.join(state.dirs.detail, `${key}.json`))
+    store.load()
+    state.detailStores.set(key, store)
+    store.__touched = ++state.detailClock
+    if (state.detailStores.size > DETAIL_CACHE_LIMIT) evictDetailStore()
+    return store
+  }
+  store.__touched = ++state.detailClock
+  return store
+}
+
+function evictDetailStore() {
+  let oldestKey = null
+  let oldest = Infinity
+  for (const [key, store] of state.detailStores) {
+    const touched = store.__touched ?? 0
+    // 刚刚被访问的那一篇永不淘汰：调用者马上就要用它
+    if (touched >= state.detailClock) continue
+    if (touched < oldest) {
+      oldest = touched
+      oldestKey = key
+    }
+  }
+  if (oldestKey === null) return
+  const store = state.detailStores.get(oldestKey)
+  state.detailStores.delete(oldestKey)
+  store.dispose()
+}
+
+function encodePeaks(peaks) {
+  if (!Array.isArray(peaks) || !peaks.length) return ''
+  const f32 = Float32Array.from(peaks)
+  return Buffer.from(f32.buffer, f32.byteOffset, f32.byteLength).toString('base64')
+}
+
+function decodePeaks(base64) {
+  if (!base64) return []
+  const buf = Buffer.from(base64, 'base64')
+  const count = buf.length >> 2
+  const out = new Array(count)
+  for (let i = 0; i < count; i++) out[i] = buf.readFloatLE(i * 4)
+  return out
+}
+
+/**
+ * 批量写入分析详情（peaks + embedding）。按分片归组后一次写一片，
+ * 首刷几万条时不会变成几万次同步 IO。
+ */
+function writeDetailMany(items) {
+  /** @type {Map<string, Array<[string, object]>>} */
+  const writes = new Map()
+  /** @type {Map<string, string[]>} */
+  const removes = new Map()
+  for (const item of items) {
+    const assetId = item.assetId
+    const hasPeaks = Array.isArray(item.peaks) && item.peaks.length > 0
+    const hasEmbedding = Array.isArray(item.embedding) && item.embedding.length > 0
+    const hasTextEmbedding = Array.isArray(item.textEmbedding) && item.textEmbedding.length > 0
+    const key = shardKeyOf(assetId)
+    if (!hasPeaks && !hasEmbedding && !hasTextEmbedding) {
+      const list = removes.get(key) ?? []
+      list.push(assetId)
+      removes.set(key, list)
+      continue
+    }
+    // setMany 整条替换：补写一种向量时必须带上另一种，否则音色指纹/文本向量互相抹掉
+    const entry = { ...(detailStore(key).get(assetId) ?? {}) }
+    if (hasPeaks) entry.peaks = encodePeaks(item.peaks)
+    if (hasEmbedding) entry.embedding = item.embedding
+    if (hasTextEmbedding) entry.textEmbedding = item.textEmbedding
+    const list = writes.get(key) ?? []
+    list.push([assetId, entry])
+    writes.set(key, list)
+  }
+  for (const [key, list] of writes) detailStore(key).setMany(list)
+  for (const [key, list] of removes) detailStore(key).deleteMany(list)
+}
+
+/** 写入一条分析详情 */
+function writeDetail(assetId, detail) {
+  writeDetailMany([{ assetId, ...detail }])
+}
+
+function deleteDetail(assetId) {
+  const store = detailStore(shardKeyOf(assetId))
+  store.delete(assetId)
+}
+
+// ---------------------------------------------------------------- 读
+
+let sortedCache = null
+let sortedRev = -1
+
+function sortedAssets() {
+  ensureReady()
+  if (sortedCache && sortedRev === state.revision) return sortedCache
+  const list = [...state.assets.values()]
+  list.sort((a, b) => {
+    const ca = a.createdAt ?? ''
+    const cb = b.createdAt ?? ''
+    if (ca !== cb) return ca < cb ? -1 : 1
+    return a.name < b.name ? -1 : a.name > b.name ? 1 : 0
+  })
+  sortedCache = list
+  sortedRev = state.revision
+  return list
+}
+
+function readTagMap(store) {
+  const map = {}
+  for (const [id, list] of store.entries()) {
+    if (Array.isArray(list) && list.length) map[id] = list
+  }
+  return map
+}
+
+function readAnalysesSummary() {
+  const map = {}
+  for (const [id, row] of state.analyses.entries()) {
+    map[id] = {
+      assetId: id,
+      duration: row.duration ?? 0,
+      sampleRate: row.sampleRate ?? 0,
+      channels: row.channels ?? 0,
+      peaks: [],
+      rms: row.rms ?? 0,
+      peakOffset: row.peakOffset ?? 0,
+      embedding: [],
+      analyzedAt: row.analyzedAt,
+    }
+  }
+  return map
+}
+
+function readLibrary() {
+  ensureReady()
+  return {
+    assets: sortedAssets().map(toPublicAsset),
+    tags: readTagMap(state.tags),
+    aiTags: readTagMap(state.aiTags),
+    analyses: readAnalysesSummary(),
+    failedAnalyses: readFailures(),
+  }
+}
+
+/** load_library 默认每页条数：单帧 < 8MB（D-26 消灭 68MB 大帧） */
+const DEFAULT_LIBRARY_PAGE = 2000
+
+/** 只取给定 id 集合的标签映射（保证分页帧只包含本页条目，单帧不膨胀） */
+function readTagMapForIds(store, ids) {
+  const map = {}
+  for (const id of ids) {
+    const list = store.get(id)
+    if (Array.isArray(list) && list.length) map[id] = list
+  }
+  return map
+}
+
+/** 只取给定 id 集合的分析摘要（同 readAnalysesSummary 的口径，但按 id 过滤） */
+function readAnalysesSummaryForIds(ids) {
+  const map = {}
+  for (const id of ids) {
+    const row = state.analyses.get(id)
+    if (!row) continue
+    map[id] = {
+      assetId: id,
+      duration: row.duration ?? 0,
+      sampleRate: row.sampleRate ?? 0,
+      channels: row.channels ?? 0,
+      peaks: [],
+      rms: row.rms ?? 0,
+      peakOffset: row.peakOffset ?? 0,
+      embedding: [],
+      analyzedAt: row.analyzedAt,
+    }
+  }
+  return map
+}
+
+/** 只取给定 id 集合的解析失败记录 */
+function readFailuresForIds(ids) {
+  const map = {}
+  for (const id of ids) {
+    const row = state.failures.get(id)
+    if (row) map[id] = { error: row.error, failedAt: row.failedAt }
+  }
+  return map
+}
+
+/**
+ * 分页读取全局素材库（D-26：消灭 68MB 大帧）。
+ *
+ * 旧 `readLibrary()` 一次返回全量（assets+tags+aiTags+analyses+failedAnalyses），
+ * 实测 6.5 万条单帧 68MB，触发 Qt 侧 >64MB 缓冲丢弃 + bridge 60s 超时，
+ * 导致素材库面板「尚未导入素材」、6.5 万条全部不可见。
+ *
+ * 改为分页：传 `{offset, limit}`，返回
+ *   { items, total, hasMore, tags, aiTags, analyses, failedAnalyses }
+ * 其中 items 是本页 asset 切片；maps 只含本页 asset 的键（语义与整库一致，
+ * 键 = assetId），保证单帧 < 8MB。不传参 / 非法参数时 offset=0、limit=2000。
+ * 翻页拼合（items 拼接 + maps 合并）后等价于旧 `readLibrary()`。
+ */
+function readLibraryPage(offset, limit) {
+  ensureReady()
+  const offsetN = Number.isInteger(offset) && offset >= 0 ? offset : 0
+  const limitN = Number.isInteger(limit) && limit > 0 ? limit : DEFAULT_LIBRARY_PAGE
+  const all = sortedAssets()
+  const total = all.length
+  const slice = all.slice(offsetN, offsetN + limitN)
+  const items = slice.map(toPublicAsset)
+  const ids = slice.map((asset) => asset.id)
+  return {
+    items,
+    total,
+    hasMore: offsetN + items.length < total,
+    tags: readTagMapForIds(state.tags, ids),
+    aiTags: readTagMapForIds(state.aiTags, ids),
+    analyses: readAnalysesSummaryForIds(ids),
+    failedAnalyses: readFailuresForIds(ids),
+  }
+}
+
+/**
+ * 按 id 精确读取素材（含 tags/aiTags/analyses/failedAnalyses 摘要），
+ * 返回结构与 readLibraryPage 一致（items + 四张按 id 的 map）。
+ *
+ * 用途：分页载入后，全文/语义检索命中的 id 可能落在尚未载入的页里——
+ * LibraryPanel 只按页把素材并进 project.assets，回填完成前，直接拿命中 id 与
+ * 已载入集合求交会漏掉未载入页的命中。用本命令把「命中的那批」补齐，
+ * 保证搜索结果在回填完成前也完整。未登记的 id 静默跳过（与其它读一致）。
+ */
+function readAssetsByIds(ids) {
+  ensureReady()
+  const wanted = (Array.isArray(ids) ? ids : []).filter((id) => state.assets.has(id))
+  return {
+    items: wanted.map((id) => toPublicAsset(state.assets.get(id))),
+    total: wanted.length,
+    hasMore: false,
+    tags: readTagMapForIds(state.tags, wanted),
+    aiTags: readTagMapForIds(state.aiTags, wanted),
+    analyses: readAnalysesSummaryForIds(wanted),
+    failedAnalyses: readFailuresForIds(wanted),
+  }
+}
+
+function readFailures() {
+  const map = {}
+  for (const [id, row] of state.failures.entries()) {
+    map[id] = { error: row.error, failedAt: row.failedAt }
+  }
+  return map
+}
+
+/** 按 id 批量取完整分析（peaks / embedding 可选），分片按需加载 */
+function readAnalysesByIds(assetIds, { withPeaks, withEmbedding, withTextEmbedding } = {}) {
+  ensureReady()
+  const out = {}
+  const byShard = new Map()
+  for (const id of assetIds ?? []) {
+    if (!state.analyses.has(id)) continue
+    const key = shardKeyOf(id)
+    let group = byShard.get(key)
+    if (!group) {
+      group = []
+      byShard.set(key, group)
+    }
+    group.push(id)
+  }
+  for (const [key, ids] of byShard) {
+    const store = detailStore(key)
+    for (const id of ids) {
+      const summary = state.analyses.get(id) ?? {}
+      const detail = store.get(id) ?? {}
+      out[id] = {
+        assetId: id,
+        duration: summary.duration ?? 0,
+        sampleRate: summary.sampleRate ?? 0,
+        channels: summary.channels ?? 0,
+        peaks: withPeaks ? decodePeaks(detail.peaks) : [],
+        rms: summary.rms ?? 0,
+        peakOffset: summary.peakOffset ?? 0,
+        embedding: withEmbedding && Array.isArray(detail.embedding) ? detail.embedding : [],
+        textEmbedding: withTextEmbedding && Array.isArray(detail.textEmbedding) ? detail.textEmbedding : [],
+        analyzedAt: summary.analyzedAt,
+      }
+    }
+  }
+  return out
+}
+
+// ---------------------------------------------------------------- 写
+
+/**
+ * 增量写入全局素材库。保留 SQLite 版的三条非覆盖语义：
+ * - meta 走 merge-patch（后台补写的 thumbnail / BWF 键不被抹掉）
+ * - ucsCatId 空串不覆盖既有分类
+ * - `ucs:` 前缀标签是系统命名空间，覆盖式标签同步时不清掉
+ */
+function upsertLibrary(data) {
+  ensureReady()
+  const list = data.assets ?? []
+  const tagMap = data.tags ?? {}
+  const aiMap = data.aiTags ?? {}
+  const analysisMap = data.analyses ?? {}
+  if (!list.length) return
+
+  const assetRows = []
+  for (const asset of list) {
+    if (!asset || !asset.id) continue
+    // 指纹现采：前端拿不到任意路径的 mtime
+    const [mtime, size] = fileFingerprint(asset.path ?? '')
+    const existing = state.assets.get(asset.id)
+    const meta = mergePatch(existing?.meta ?? {}, asset.meta ?? null)
+    // ucs 空串保护
+    let ucs = asset.ucsCatId ?? ''
+    if (!ucs && existing) ucs = existing.ucsCatId ?? ''
+    assetRows.push([asset.id, {
+      id: asset.id,
+      name: asset.name,
+      path: asset.path,
+      kind: asset.kind,
+      duration: asset.duration ?? 0,
+      meta,
+      createdAt: asset.createdAt,
+      ucsCatId: ucs,
+      size,
+      mtime,
+    }])
+  }
+  state.assets.setMany(assetRows)
+
+  const tagWrites = []
+  const tagRemoves = []
+  const aiWrites = []
+  const aiRemoves = []
+  for (const asset of list) {
+    if (!asset || !asset.id) continue
+    // 覆盖式写标签：旧的普通标签删掉，ucs: 系统标签保留
+    const prev = state.tags.get(asset.id) ?? []
+    const next = prev.filter((tag) => typeof tag === 'string' && tag.startsWith('ucs:'))
+    for (const raw of tagMap[asset.id] ?? []) {
+      const tag = String(raw).trim()
+      if (!tag || next.includes(tag)) continue
+      next.push(tag)
+    }
+    if (next.length) {
+      if (!sameList(prev, next)) tagWrites.push([asset.id, next])
+    } else if (prev.length) {
+      tagRemoves.push(asset.id)
+    }
+
+    const aiNext = []
+    for (const raw of aiMap[asset.id] ?? []) {
+      const tag = String(raw).trim()
+      if (tag && !aiNext.includes(tag)) aiNext.push(tag)
+    }
+    const aiPrev = state.aiTags.get(asset.id) ?? []
+    if (aiNext.length) {
+      if (!sameList(aiPrev, aiNext)) aiWrites.push([asset.id, aiNext])
+    } else if (aiPrev.length) {
+      aiRemoves.push(asset.id)
+    }
+  }
+  state.tags.setMany(tagWrites)
+  state.tags.deleteMany(tagRemoves)
+  state.aiTags.setMany(aiWrites)
+  state.aiTags.deleteMany(aiRemoves)
+
+  writeAnalyses(Object.values(analysisMap))
+
+  bump()
+}
+
+/**
+ * 批量写分析：摘要进 analyses.json、peaks / embedding 进分片。
+ * 首刷几千条时按批写（每条都同步写一次日志会明显拖慢导入）。
+ */
+function writeAnalyses(list) {
+  const summaries = []
+  const details = []
+  const durationUpdates = []
+  for (const analysis of list) {
+    if (!analysis || !analysis.assetId) continue
+    const id = analysis.assetId
+    summaries.push([id, {
+      duration: analysis.duration ?? 0,
+      sampleRate: analysis.sampleRate ?? 0,
+      channels: analysis.channels ?? 0,
+      rms: analysis.rms ?? 0,
+      peakOffset: analysis.peakOffset ?? 0,
+      analyzedAt: analysis.analyzedAt,
+    }])
+    details.push(analysis)
+    // 解析出来的时长回填素材行，避免下次启动再判断「要不要解析」。
+    // 只在真解析出时长（>0）时回填：工程里合并进来的摘要条目 duration 可能是 0，
+    // 无脑覆盖会把已经知道时长的素材重置成 0。
+    const row = state.assets.get(id)
+    const duration = analysis.duration
+    if (row && typeof duration === 'number' && duration > 0 && row.duration !== duration) {
+      durationUpdates.push([id, { ...row, duration }])
+    }
+  }
+  if (!summaries.length) return 0
+  state.analyses.setMany(summaries)
+  writeDetailMany(details)
+  if (durationUpdates.length) state.assets.setMany(durationUpdates)
+  bump()
+  return summaries.length
+}
+
+/** 写一条分析 */
+function writeAnalysis(analysis) {
+  return writeAnalyses([analysis]) > 0
+}
+
+/** 批量写分析（media.cjs 的解析结果落盘走这条） */
+function upsertAnalyses(analyses) {
+  ensureReady()
+  return writeAnalyses(analyses)
+}
+
+/** 只合并传入的键，不动既有字段；素材未登记时静默跳过，绝不新增行 */
+function patchAssetsMeta(patches) {
+  ensureReady()
+  let touched = 0
+  for (const [assetId, patch] of patches) {
+    if (!patch || !Object.keys(patch).length) continue
+    const row = state.assets.get(assetId)
+    if (!row) continue
+    state.assets.set(assetId, { ...row, meta: { ...(row.meta ?? {}), ...patch } })
+    touched++
+  }
+  if (touched) bump()
+  return touched
+}
+
+function updateAssetDurations(durations) {
+  ensureReady()
+  let touched = 0
+  for (const [assetId, duration] of durations) {
+    const row = state.assets.get(assetId)
+    if (!row || row.duration === duration) continue
+    state.assets.set(assetId, { ...row, duration })
+    touched++
+  }
+  if (touched) bump()
+  return touched
+}
+
+function recordAnalysisFailures(failures) {
+  ensureReady()
+  const failedAt = Math.floor(Date.now() / 1000)
+  let touched = 0
+  for (const [assetId, error] of failures) {
+    state.failures.set(assetId, { error, failedAt })
+    touched++
+  }
+  if (touched) bump()
+  return touched
+}
+
+function clearAnalysisFailures() {
+  ensureReady()
+  const ids = [...state.failures.keys()]
+  for (const id of ids) state.failures.delete(id)
+  if (ids.length) bump()
+  return ids.length
+}
+
+/**
+ * 批量打 / 改 UCS 分类：写字段 + 双写 `ucs:<cat_id>` 标签。
+ * 空串 = 取消分类。返回实际发生变化的条目数。
+ */
+function setAssetsUcs(items) {
+  ensureReady()
+  let changed = 0
+  for (const item of items ?? []) {
+    const assetId = item.assetId
+    const catId = item.catId ?? ''
+    const row = state.assets.get(assetId)
+    if (row && (row.ucsCatId ?? '') !== catId) {
+      state.assets.set(assetId, { ...row, ucsCatId: catId })
+      changed++
+    }
+    const prev = state.tags.get(assetId) ?? []
+    const next = prev.filter((tag) => !String(tag).startsWith('ucs:'))
+    if (catId) next.unshift(`ucs:${catId}`)
+    if (!sameList(prev, next)) {
+      if (next.length) state.tags.set(assetId, next)
+      else state.tags.delete(assetId)
+    }
+  }
+  if (changed) bump()
+  return changed
+}
+
+function dropAsset(assetId) {
+  state.assets.delete(assetId)
+  state.tags.delete(assetId)
+  state.aiTags.delete(assetId)
+  state.analyses.delete(assetId)
+  state.failures.delete(assetId)
+  deleteDetail(assetId)
+}
+
+function deleteLibraryAssets(assetIds) {
+  ensureReady()
+  if (!assetIds || !assetIds.length) return 0
+  for (const id of assetIds) dropAsset(id)
+  bump()
+  return assetIds.length
+}
+
+/** 按路径删除素材（增量同步「文件被删了」走这条），返回被删的 asset id */
+function deleteLibraryAssetsByPaths(paths) {
+  ensureReady()
+  if (!paths || !paths.length) return []
+  const index = pathIndex()
+  const removed = []
+  for (const p of paths) {
+    const id = index.get(p)
+    if (!id) continue
+    dropAsset(id)
+    removed.push(id)
+  }
+  if (removed.length) bump()
+  return removed
+}
+
+function pathIndex() {
+  if (state.pathIndex) return state.pathIndex
+  const map = new Map()
+  for (const [id, row] of state.assets.entries()) {
+    if (row && row.path) map.set(row.path, id)
+  }
+  state.pathIndex = map
+  return map
+}
+
+// ---------------------------------------------------------------- 源文件夹 / 增量同步
+
+function readLibraryRoots() {
+  ensureReady()
+  return state.roots.load().map((row) => ({
+    path: row.path,
+    recursive: row.recursive !== false,
+    lastScanAt: row.lastScanAt ?? '',
+    lastRootMtime: row.lastRootMtime ?? 0,
+  }))
+}
+
+function upsertLibraryRoot(rootPath, recursive) {
+  ensureReady()
+  state.roots.update((list) => {
+    const found = list.find((row) => row.path === rootPath)
+    if (found) {
+      found.recursive = recursive !== false
+      return
+    }
+    list.push({
+      path: rootPath,
+      recursive: recursive !== false,
+      lastScanAt: '',
+      lastRootMtime: 0,
+      createdAt: nowIso(),
+    })
+  })
+}
+
+function deleteLibraryRoot(rootPath) {
+  ensureReady()
+  state.roots.update((list) => {
+    const at = list.findIndex((row) => row.path === rootPath)
+    if (at >= 0) list.splice(at, 1)
+  })
+}
+
+function touchLibraryRoot(rootPath) {
+  const [mtime] = fileFingerprint(rootPath)
+  state.roots.update((list) => {
+    const found = list.find((row) => row.path === rootPath)
+    if (!found) return
+    found.lastScanAt = nowIso()
+    found.lastRootMtime = mtime
+  })
+}
+
+/** 路径 → [mtime, size]，供增量同步判断「新增 / 改动」 */
+function readLibraryFileIndex() {
+  ensureReady()
+  const map = new Map()
+  for (const row of state.assets.values()) {
+    if (row && row.path) map.set(row.path, [row.mtime ?? 0, row.size ?? 0])
+  }
+  return map
+}
+
+/** 目录确实存在且可读（stat 失败 / 不是目录都算不可达） */
+function directoryExists(p) {
+  try {
+    return fs.statSync(p).isDirectory()
+  } catch {
+    return false
+  }
+}
+
+/** 同步结果空值（含 skippedRoots，保证返回结构恒定） */
+function emptySyncDiff() {
+  return { added: [], changed: [], removed: [], scanned: 0, skippedRoots: [] }
+}
+
+/**
+ * 增量同步：扫描已登记的源文件夹，返回新增 / 改动 / 删除。快速路径全跳过。
+ *
+ * **不可达的源文件夹绝不参与删除检测**（数据丢失事故的根因）：
+ * 移动硬盘 / U 盘 / 网络盘没挂载，或盘符变了，`statSync` 对根下每个文件都失败，
+ * `fileFingerprint` 一律返回 `[0, 0]`；旧代码把「mtime === 0」当成「文件被删」，
+ * 于是一次拔盘就把整库素材从 assets.json 抹掉，而且没有备份、不可恢复。
+ * 现在这些根会进 `skippedRoots`，调用方拿去提示用户「盘没插好」，数据一条不动。
+ */
+function syncLibraryRoots(force) {
+  ensureReady()
+  const roots = readLibraryRoots()
+  if (!force) {
+    let unchanged = roots.length > 0
+    for (const root of roots) {
+      const [currentMtime] = fileFingerprint(root.path)
+      if (root.lastScanAt === '' || currentMtime > root.lastRootMtime) {
+        unchanged = false
+        break
+      }
+    }
+    if (unchanged) {
+      // 快速路径也要推进 lastScanAt：本轮确已逐根核对过「无变化」，不 touch 会让
+      // 协调器拿「lastScanAt 没动」误判成目录不可达（无变化刷新是最常见场景）。
+      // 但不可达的根不打时间戳（与完整路径同一原则）：盘掉了 fingerprint 返回 [0,0]
+      // 照样过 mtime 检查，touch 它等于谎报已同步，协调器就再也看不出盘掉了
+      for (const root of roots) {
+        if (directoryExists(root.path)) touchLibraryRoot(root.path)
+      }
+      return emptySyncDiff()
+    }
+  }
+
+  const index = readLibraryFileIndex()
+  const added = []
+  const changed = []
+  const removed = []
+  const skippedRoots = []
+  let scanned = 0
+  const seen = new Set()
+
+  for (const root of roots) {
+    const reachable = directoryExists(root.path)
+    if (!reachable) {
+      // 盘没插 / 网盘掉线 / 盘符变了：这一轮对它的索引一个字都不改
+      skippedRoots.push(root.path)
+      console.warn(`[haisfx:library] 源文件夹不可达，本轮跳过（不参与删除检测）：${root.path}`)
+      continue
+    }
+    const files = walkMediaFiles(root.path, root.recursive ? 12 : 1)
+    for (const f of files) {
+      if (!isAudioPath(f.path) && !isVideoPath(f.path)) continue
+      scanned++
+      seen.add(f.path)
+      const fp = index.get(f.path)
+      if (!fp) added.push({ path: f.path, name: f.name, kind: f.kind, size: f.size })
+      else if (fp[0] !== f.mtime || fp[1] !== f.size) changed.push(f.path)
+    }
+  }
+
+  // 删除检测：只清理「属于**本轮真正扫到过**的源文件夹、且磁盘上确实没了」的索引项
+  const activeRoots = roots.filter((root) => !skippedRoots.includes(root.path))
+  for (const p of index.keys()) {
+    if (seen.has(p) || !belongsToRoot(p, activeRoots)) continue
+    const [mtime] = fileFingerprint(p)
+    if (mtime === 0) removed.push(p)
+  }
+
+  if (removed.length) deleteLibraryAssetsByPaths(removed)
+  // 不可达的根不打时间戳：它这轮根本没被扫过，记 lastScanAt 等于谎报已同步
+  for (const root of activeRoots) touchLibraryRoot(root.path)
+
+  return { added, changed, removed, scanned, skippedRoots }
+}
+
+// ---------------------------------------------------------------- 检索
+
+/** 只削首尾斜杠，中间一律不动（与 assetFolderTree.normalizeFolderPath 逐字一致） */
+const FOLDER_EDGE_SLASHES = /^\/+|\/+$/g
+
+/** 目录路径规范化：trim + 只去掉首尾斜杠 */
+function normalizeFolderPath(raw) {
+  return String(raw).trim().replace(FOLDER_EDGE_SLASHES, '')
+}
+
+/**
+ * 素材所属的目录（多归属，**数组形态**）。
+ *
+ * 窄化规则必须与渲染层 `src/renderer/lib/assetFolderTree.ts` 的 `assetFolders`
+ * **逐字一致**（trim / 削首尾 `/` / 规范化后去重 / 丢空串）。两边不一致会导致
+ * 同一个库在前后端算出不同目录，表现就是「导入后目录多了 / 少了」，或者签名
+ * 永远对不上（每次同步都判定「全变了」）。
+ *
+ * 必须保持的不变量（渲染层单测已锁死）：
+ * ```
+ * meta.folders 是数组      → 只走数组分支，**不回退** meta.folder
+ * 否则 meta.folder 非空串  → [该项]
+ * 否则                     → []
+ * ```
+ * 也就是说 `{ folders: [], folder: 'X' }` 判成「无归属」。这里刻意**不去修复**
+ * 这个组合，否则前后端算出的目录会不一样。
+ *
+ * 目录倒排（`filterIndex`）用的就是这份数组，所以两边天然同口径：一个库在检索
+ * 里出现哪些目录，筛出来就是哪些。
+ */
+function folderList(meta) {
+  if (!meta || typeof meta !== 'object') return []
+  const many = meta.folders
+  if (Array.isArray(many)) {
+    const result = []
+    const seen = new Set()
+    for (const item of many) {
+      if (typeof item !== 'string') continue
+      const normalized = normalizeFolderPath(item)
+      // 去重放在规范化之后：'A ' 与 'A' 是同一个目录
+      if (!normalized || seen.has(normalized)) continue
+      seen.add(normalized)
+      result.push(normalized)
+    }
+    return result
+  }
+  const single = meta.folder
+  if (typeof single === 'string') {
+    const normalized = normalizeFolderPath(single)
+    if (normalized) return [normalized]
+  }
+  return []
+}
+
+/** 素材所属目录的检索文本（空格连接，**不转小写**：签名用原样，检索用 toLowerCase）。 */
+function folderText(meta) {
+  return folderList(meta).join(' ')
+}
+
+/**
+ * 索引签名：`name|path|tags|folders` **四段**，用 `|` 分隔。
+ *
+ * 必须与渲染层 `src/renderer/store/studio.ts::searchSignatureFor()` 逐字一致
+ * （那边是 `` `${asset.name}|${asset.path}|${(tags ?? []).join(' ')}|${assetFolders(asset).join(' ')}` ``）。
+ * 两边算出来一旦不同，后果不是「搜不到东西」，而是签名永远对不上：每轮同步都
+ * 判定「全库都变了」，6 万条素材被反复提交一遍（`index_assets_search` 现在是
+ * no-op，所以是白跑 IPC + 日志噪音，不是数据损坏，但同样不能留）。
+ *
+ * 目录段是 T07 引入的：导入不再把目录名写进 tags（消除双份真相），目录名改由
+ * 索引侧独立提供，所以它一变就必须触发重新索引——这也正是把目录放进签名、
+ * 而不是只放进检索字段的原因。
+ *
+ * 抽成独立函数并导出：签名是 **cjs ↔ ts 的跨侧约定**，只有让它能被两侧直接
+ * 调用，跨侧黄金用例才测得动（否则测试只能抄一份字符串字面量，抄错了也不知道）。
+ *
+ * @param {{name?: unknown, path?: unknown, meta?: unknown}} row 素材行
+ * @param {string} tagsText 标签用空格 join 后的文本（原样，不转小写）
+ */
+function signatureOf(row, tagsText) {
+  const name = row && row.name != null ? row.name : ''
+  const assetPath = row && row.path != null ? row.path : ''
+  return `${name}|${assetPath}|${tagsText}|${folderText(row && row.meta)}`
+}
+
+/**
+ * 全库签名：**直接从内存里的素材 + 标签 + 目录算**，不再单独维护签名表。
+ * 因此首次同步读回来就是「零差异」，不会再出现「6 万条全量重灌」。
+ */
+function readSearchSignatures() {
+  ensureReady()
+  if (state.signatureCache && state.signatureCache.rev === state.revision) {
+    return state.signatureCache.pairs
+  }
+  const pairs = []
+  for (const [id, row] of state.assets.entries()) {
+    const tagText = (state.tags.get(id) ?? []).join(' ')
+    pairs.push([id, signatureOf(row, tagText)])
+  }
+  state.signatureCache = { rev: state.revision, pairs }
+  return pairs
+}
+
+function buildSearchCache() {
+  if (state.searchCache && state.searchCache.rev === state.revision) return state.searchCache.map
+  const map = new Map()
+  for (const [id, row] of state.assets.entries()) {
+    const tagText = (state.tags.get(id) ?? []).join(' ').toLowerCase()
+    map.set(id, {
+      name: String(row.name ?? '').toLowerCase(),
+      path: String(row.path ?? '').toLowerCase(),
+      tags: tagText,
+      // 目录名独立成一个字段：目录不是标签（标签侧只留 Eagle 自己的标签），
+      // 但它在音效库是强分类信号，必须能被搜到
+      folders: folderText(row.meta).toLowerCase(),
+      rawName: row.name,
+    })
+  }
+  state.searchCache = { rev: state.revision, map }
+  return map
+}
+
+function tokenize(keyword) {
+  return String(keyword ?? '')
+    .split(/\s+/)
+    .map((t) => t.replace(/^["']+|["']+$/g, '').replaceAll('*', '').trim().toLowerCase())
+    .filter(Boolean)
+}
+
+/**
+ * 全文检索：所有词都必须命中，按字段加权排序（名称 > 标签 = 目录 > 路径）。
+ * 名称前缀命中给最高分，符合「打前两个字就要出结果」的直觉。
+ *
+ * 目录名与标签同档（4）：目录是音效库最强的分类信号之一，但它是「位置」不是
+ * 「描述」，不该压过名称；同时目录名按完整路径拼接，'配乐音效/转场' 里的
+ * '转场' 也能命中。
+ */
+function searchScored(projectKey, keyword, limit) {
+  ensureReady()
+  const terms = tokenize(keyword)
+  if (!terms.length) return []
+  const cap = Math.min(Math.max(Math.floor(limit) || 1, 1), 50000)
+  const cache = buildSearchCache()
+  const hits = []
+  for (const [id, entry] of cache) {
+    let score = 0
+    let matched = true
+    for (const term of terms) {
+      let s = 0
+      if (entry.name.startsWith(term)) s = 10
+      else if (entry.name.includes(term)) s = 7
+      if (!s) {
+        if (entry.tags.includes(term)) s = 4
+        else if (entry.folders.includes(term)) s = 4
+        else if (entry.path.includes(term)) s = 2
+      }
+      if (!s) {
+        matched = false
+        break
+      }
+      score += s
+    }
+    if (matched) hits.push([id, score, entry.rawName ?? ''])
+  }
+  hits.sort((a, b) => b[1] - a[1] || (a[2] < b[2] ? -1 : a[2] > b[2] ? 1 : 0))
+  return hits.slice(0, cap)
+}
+
+function searchAssets(projectKey, keyword, limit) {
+  return searchScored(projectKey, keyword, limit).map((hit) => hit[0])
+}
+
+// ---------------------------------------------------------------- 目录 / 标签倒排
+
+/**
+ * 一次筛选最多回多少个 id。
+ *
+ * 不像检索可以「剩下的靠更窄的词再问」，筛到一个顶级文件夹就是全部：截断等于
+ * 用户的文件夹凭空少了几千条（正是 `folder_tree` 那边写下来防的那个 bug）。
+ * 所以这个上限只当护栏，不当分页：6.5 万条全库的 id 帧约 1.3MB，远在 8MB 单帧
+ * 守卫之内。与 Rust 侧 `MAX_FILTER_IDS` 同口径。
+ */
+const FILTER_LIMIT_MAX = 100000
+
+/** 目录路径拆成「自身 + 每一级祖先」：`A/B/C` → `A`、`A/B`、`A/B/C`。 */
+function folderAncestors(folder) {
+  const out = []
+  let acc = ''
+  for (const segment of folder.split('/')) {
+    if (acc) acc += '/'
+    acc += segment
+    out.push(acc)
+  }
+  return out
+}
+
+function pushIds(map, key, assetId) {
+  let bucket = map.get(key)
+  if (!bucket) {
+    bucket = new Set()
+    map.set(key, bucket)
+  }
+  bucket.add(assetId)
+}
+
+/**
+ * 目录倒排用的归属数组。
+ *
+ * 与 `folderList` 差一个边角：`folders` 是**数组但筛完为空**（`[]`、`['', '/']`）
+ * 且 `meta.folder` 非空时，回退到后者。
+ *
+ * 为什么这里回退、检索文本那边不回退：外壳判目录用的是
+ * `folder_tree.rs::asset_folders`，它拿的是 serde 默认值 —— 空数组和「没有这个
+ * 键」在它手里分不出彼此，所以它一律回退。倒排少了这一条，用户点进那个文件夹
+ * 就是**看不到**这条素材；多一条只会被外壳的本地判定滤掉。少比多难发现得多，
+ * 所以这一处按外壳的口径，宁可和 `folderText` 差一个边角。
+ */
+function indexedFolders(meta) {
+  const listed = folderList(meta)
+  if (listed.length) return listed
+  const single = normalizeFolderPath((meta && typeof meta === 'object' && meta.folder) || '')
+  return single ? [single] : []
+}
+
+/**
+ * 目录 → id、标签 → id 两张倒排，按 revision 记忆化（与检索缓存同一失效口径）。
+ *
+ * 整张重建而不是增量维护：增量要同时处理改名、换目录、删素材三种「旧键消失」，
+ * 漏一种就是筛选态凭空少素材——「结构对、数字错」最难被用户发现的那类 bug。
+ * 全库遍历一次几十毫秒，而且只在真的改动后发生。
+ *
+ * 目录把每一级**祖先**也建上键，这样点父目录能拿到子目录的素材（点「配乐音效」
+ * 只看直属几条，是 HSFX 修过的原 bug），且「同时属于 A/B 与 A」的素材对 A
+ * 只落一次（Set 去重）—— 与 Rust 侧 `asset_in_folder` 的前缀判定等价。
+ *
+ * 标签是**原样精确匹配**、不转小写、去 AI 标签并入 —— 外壳的 `row_matches`
+ * 就是 `seen == tag`，两边差一个大小写就是筛出来比实际少。
+ */
+function filterIndex() {
+  if (state.filterIndex && state.filterIndex.rev === state.revision) return state.filterIndex
+  const folders = new Map()
+  const tags = new Map()
+  for (const [id, row] of state.assets.entries()) {
+    for (const folder of indexedFolders(row.meta)) {
+      for (const node of folderAncestors(folder)) pushIds(folders, node, id)
+    }
+    for (const list of [state.tags.get(id), state.aiTags.get(id)]) {
+      if (!Array.isArray(list)) continue
+      for (const tag of list) {
+        if (typeof tag !== 'string' || !tag) continue
+        pushIds(tags, tag, id)
+      }
+    }
+  }
+  state.filterIndex = { rev: state.revision, folders, tags }
+  return state.filterIndex
+}
+
+/**
+ * 目录 / 标签筛选 → 素材 id 数组（与 `searchAssets` 同形状，外壳拿 id 再取卡）。
+ *
+ * 两个条件都给就是交集；都不给返回空数组 —— 「全部」不是一种筛选，外壳该走
+ * 分页列表，而不是把 6.5 万个 id 灌进一帧。
+ *
+ * 顺序走 `sortedAssets()`（createdAt → name），与未筛选的列表同一口径：换一次
+ * 文件夹不该让同一批卡片换一次排法。这是一次纯内存遍历（无 IO），6.5 万条
+ * 几毫秒；省掉的正是外壳为此把整库翻 33 页读进来的那笔代价。
+ */
+function filterAssetIds(args) {
+  ensureReady()
+  const folder = normalizeFolderPath((args && args.folder) || '')
+  const tag = String((args && args.tag) || '').trim()
+  if (!folder && !tag) return []
+  const index = filterIndex()
+  const byFolder = folder ? index.folders.get(folder) : null
+  const byTag = tag ? index.tags.get(tag) : null
+  if (folder && !byFolder) return []
+  if (tag && !byTag) return []
+  const raw = args && args.limit
+  const limit = Number.isInteger(raw) && raw > 0 ? Math.min(raw, FILTER_LIMIT_MAX) : FILTER_LIMIT_MAX
+  const out = []
+  for (const asset of sortedAssets()) {
+    if (byFolder && !byFolder.has(asset.id)) continue
+    if (byTag && !byTag.has(asset.id)) continue
+    out.push(asset.id)
+    if (out.length >= limit) break
+  }
+  if (out.length >= FILTER_LIMIT_MAX) {
+    console.warn(
+      `[haisfx:library] 筛选结果触到 ${FILTER_LIMIT_MAX} 上限，后面的没送出：folder=${folder} tag=${tag}`,
+    )
+  }
+  return out
+}
+
+// ---------------------------------------------------------------- 存储信息
+
+function counts() {
+  ensureReady()
+  return { assetCount: state.assets.size, analysisCount: state.analyses.size }
+}
+
+// ---------------------------------------------------------------- 走这些文件夹，把声音建成索引
+
+/** 一条声音的 id 由它的路径定下来：同一个文件每次扫描都是同一条，重复扫描不会多出东西。 */
+function assetIdOf(filePath) {
+  return `sfx-${createHash('sha1').update(filePath).digest('hex').slice(0, 16)}`
+}
+
+/** 声音在它所属文件夹里的位置（`Jingles/Bells`），用来分组；根目录下的就是空的。 */
+function folderOf(filePath, roots) {
+  const root = roots.find((one) => belongsToRoot(filePath, [one]))
+  if (!root) return ''
+  const rel = path.relative(path.resolve(root.path), path.dirname(filePath)).replace(/\\/g, '/')
+  return rel === '' || rel === '.' || rel.startsWith('..') ? '' : rel
+}
+
+/**
+ * 走一遍这些文件夹：新的和变了的进索引，磁盘上没了的由 syncLibraryRoots 去掉。
+ * 幂等：文件夹没变时第二次扫描既不加条目也不写文件。
+ * @param {boolean} [force] 目录的 mtime 没变也照样走一遍
+ */
+function indexLibrary(force = false) {
+  ensureReady()
+  const diff = syncLibraryRoots(force)
+  const roots = readLibraryRoots()
+  const found = new Map(diff.added.map((entry) => [entry.path, entry]))
+  const touched = [...diff.added.map((entry) => entry.path), ...diff.changed]
+  if (!touched.length) return { ...diff, indexed: 0 }
+  const now = nowIso()
+  const assets = []
+  for (const filePath of touched) {
+    const id = assetIdOf(filePath)
+    const prev = state.assets.get(id)
+    const entry = found.get(filePath)
+    const folder = folderOf(filePath, roots)
+    assets.push({
+      id,
+      name: entry?.name ?? path.basename(filePath, path.extname(filePath)),
+      path: filePath,
+      kind: entry?.kind ?? (isAudioPath(filePath) ? 'audio' : 'video'),
+      duration: prev?.duration ?? 0,
+      createdAt: prev?.createdAt ?? now,
+      meta: { folders: folder ? [folder] : [] },
+    })
+  }
+  upsertLibrary({ assets })
+  return { ...diff, indexed: assets.length }
+}
+
+// ---------------------------------------------------------------- 这一页：浏览、搜索、筛选
+
+const PAGE_DEFAULT = 80
+const PAGE_MAX = 200
+
+/** A whole number from a query, or the default. */
+function numberFrom(raw, fallback, max) {
+  const n = Number.parseInt(String(raw ?? ''), 10)
+  if (!Number.isFinite(n) || n < 0) return fallback
+  return Math.min(n, max)
+}
+
+/** 一条素材给页面用的样子：名字、路径、它所在的文件夹、时长、标签、扩展名。 */
+function itemOf(row) {
+  const tags = state.tags.get(row.id) ?? []
+  return {
+    id: row.id,
+    name: row.name ?? '',
+    path: row.path ?? '',
+    folder: folderList(row.meta)[0] ?? '',
+    kind: parseAssetKind(row.kind),
+    duration: row.duration ?? 0,
+    size: row.size ?? 0,
+    tags: Array.isArray(tags) ? [...tags] : [],
+    ext: extensionOf(row.path ?? ''),
+  }
+}
+
+/**
+ * 一页素材：搜索词、目录、标签三样都给就取交集；都不给就是按 createdAt → name 的整库。
+ * 给了 sec 就在此基础上按 |duration − sec| 升序（时长为主），未知时长排末尾。
+ * @param {{offset?: unknown, limit?: unknown, q?: unknown, folder?: unknown, tag?: unknown, sec?: unknown}} [query]
+ */
+function libraryPage(query = {}) {
+  ensureReady()
+  const offset = numberFrom(query.offset, 0, Number.MAX_SAFE_INTEGER)
+  const limit = numberFrom(query.limit, PAGE_DEFAULT, PAGE_MAX) || PAGE_DEFAULT
+  const q = String(query.q ?? '').trim()
+  const folder = String(query.folder ?? '').trim()
+  const tag = String(query.tag ?? '').trim()
+  const secRaw = String(query.sec ?? '').trim()
+  // 空 sec 完全走老路；给了就必须是 (0,3600] 的有限数，非法直接 400
+  const sortBySec = secRaw !== ''
+  const sec = Number(secRaw)
+  if (sortBySec && (!Number.isFinite(sec) || sec <= 0 || sec > 3600)) {
+    throw new HttpError(400, 'sec must be seconds between 0 and 3600')
+  }
+  /** @type {string[] | null} */
+  let ids = q ? searchAssets('', q, FILTER_LIMIT_MAX) : null
+  if (folder || tag) {
+    const chosen = new Set(filterAssetIds({ folder, tag }))
+    ids = ids ? ids.filter((id) => chosen.has(id)) : [...chosen]
+  }
+  // rows 此刻已是「既有」顺序（关键词分→名称 或 createdAt→名称），拿它当同差的次级序
+  let rows = ids
+    ? ids.map((id) => state.assets.get(id)).filter(Boolean)
+    : sortedAssets()
+  if (sortBySec) {
+    rows = rows
+      .map((row, index) => ({ row, index, distance: (row.duration ?? 0) > 0 ? Math.abs(row.duration - sec) : Infinity }))
+      .sort((a, b) => a.distance - b.distance || a.index - b.index)
+      .map((entry) => entry.row)
+  }
+  const total = rows.length
+  return {
+    version: state.revision,
+    roots: readLibraryRoots(),
+    items: rows.slice(offset, offset + limit).map(itemOf),
+    total,
+  }
+}
+
+/** 语义查询等待上限：模型下载/冷启动超过它就本请求降级关键词（契约"不阻塞请求"），下载继续、下次查询自动恢复 */
+const SEMANTIC_WAIT_MS = 2000
+
+/**
+ * 语义融合排序页（API-NEW-02，semantic=1 且 q 非空才走）：候选池 = q 打分 ∩ folder/tag，绝不对全库。
+ * 冻结公式 §4.7.3：score=0.55*dur+0.20*kw+0.25*sem，dur 0.55 最大单项、同分首 tiebreak 是时长差（A-P3-10）；
+ * dur=0（无 sec 或未知时长）重归一为 0.45*kw+0.55*sem。降级 §4.7.4：0.70*dur+0.30*kw（dur=0 时纯 kw）。
+ * @param {{offset?: unknown, limit?: unknown, q?: unknown, folder?: unknown, tag?: unknown, sec?: unknown}} [query]
+ */
+async function libraryPageSemantic(query = {}) {
+  ensureReady()
+  const offset = numberFrom(query.offset, 0, Number.MAX_SAFE_INTEGER)
+  const limit = numberFrom(query.limit, PAGE_DEFAULT, PAGE_MAX) || PAGE_DEFAULT
+  const q = String(query.q ?? '').trim()
+  const folder = String(query.folder ?? '').trim()
+  const tag = String(query.tag ?? '').trim()
+  const secRaw = String(query.sec ?? '').trim()
+  const sec = secRaw !== '' ? Number(secRaw) : 0
+  if (secRaw !== '' && (!Number.isFinite(sec) || sec <= 0 || sec > 3600)) {
+    throw new HttpError(400, 'sec must be seconds between 0 and 3600')
+  }
+  // 候选池（§4.7.2）：searchScored 带出关键词分做 kw 归一化的分子
+  const scored = searchScored('', q, FILTER_LIMIT_MAX)
+  const scoreOf = new Map(scored.map(([id, score]) => [id, score]))
+  let ids = scored.map(([id]) => id)
+  if (folder || tag) {
+    const chosen = new Set(filterAssetIds({ folder, tag }))
+    ids = ids.filter((id) => chosen.has(id))
+  }
+  const rows = ids.map((id) => state.assets.get(id)).filter(Boolean)
+  // kw 归一化分母是「池内最高分」（§4.7.3）：folder/tag 收窄后以最终池为准
+  const maxScore = rows.reduce((max, row) => Math.max(max, scoreOf.get(row.id) ?? 0), 0)
+  // 查询向量：等待上限内拿不到（下载中/失败/无 q）就降级；embedQuery 自吞错误，下载在单例里继续
+  let libraryOff = false
+  try { libraryOff = (await readSettings()).libraryOff === true } catch { /* 读不到设置不算关 */ }
+  const queryVec = libraryOff ? null : await Promise.race([
+    embedQuery(q).catch(() => null),
+    new Promise((done) => setTimeout(done, SEMANTIC_WAIT_MS)),
+  ])
+  const analyses = readAnalysesByIds(ids, { withTextEmbedding: true })
+  const usable = Boolean(queryVec) && rows.some((row) => {
+    const text = analyses[row.id]?.textEmbedding
+    return Array.isArray(text) && text.length > 0
+  })
+  const entries = rows.map((row) => {
+    const duration = row.duration ?? 0
+    const durationDiff = Math.abs(duration - sec)
+    const hasDur = sec > 0 && duration > 0
+    const dur = hasDur ? 1 / (1 + durationDiff) : 0
+    const kw = maxScore > 0 ? (scoreOf.get(row.id) ?? 0) / maxScore : 0
+    const text = analyses[row.id]?.textEmbedding
+    const semanticScore = usable && Array.isArray(text) && text.length ? cos(queryVec, text) : null
+    const sem = semanticScore === null ? 0 : (semanticScore + 1) / 2
+    const score = usable
+      ? (hasDur ? 0.55 * dur + 0.20 * kw + 0.25 * sem : 0.45 * kw + 0.55 * sem)
+      : (hasDur ? 0.70 * dur + 0.30 * kw : kw)
+    return { row, score, durationDiff, sem, semanticScore }
+  })
+  // score↓ → 时长差↑ → sem↓ → id↑（与 UI match.ts compareFuse 逐字一致）
+  entries.sort((a, b) => b.score - a.score || a.durationDiff - b.durationDiff || b.sem - a.sem
+    || (a.row.id < b.row.id ? -1 : a.row.id > b.row.id ? 1 : 0))
+  const matchSource = usable ? 'semantic' : 'keyword'
+  return {
+    version: state.revision,
+    roots: readLibraryRoots(),
+    items: entries.slice(offset, offset + limit).map(({ row, score, durationDiff, semanticScore }) => ({
+      ...itemOf(row),
+      match: { score, durationDiff, matchSource, semanticScore },
+    })),
+    total: entries.length,
+  }
+}
+
+// ---------------------------------------------------------------- 路由
+
+/** 还没 init 过就先按这个人的共享目录建起来：Studio 起来后的第一个请求会把目录建好。 */
+function ensureInit() {
+  if (!state.ready) init(path.join(sharedHome(), 'sfx-library'))
+}
+
+/**
+ * A path a sound may be played from: one inside a folder this person added, and nothing else. `..` is resolved away
+ * first, and a symlink that leads out is refused by the same test on the real path; outside all of them: 403.
+ * @param {string} wanted
+ */
+function fileInRoots(wanted) {
+  ensureInit()
+  if (!wanted || !path.isAbsolute(wanted)) throw new HttpError(403, 'not a path in your sound folders')
+  const resolved = path.resolve(wanted)
+  if (!belongsToRoot(resolved, readLibraryRoots())) throw new HttpError(403, 'not a path in your sound folders')
+  let real
+  try { real = fs.realpathSync(resolved) } catch { throw new HttpError(404, 'no such file'); }
+  const realRoots = readLibraryRoots().map((root) => {
+    let rootReal = root.path
+    try { rootReal = fs.realpathSync(root.path) } catch { /* a folder not there is no place to play from */ }
+    return { ...root, path: rootReal };
+  });
+  if (!belongsToRoot(real, realRoots)) throw new HttpError(403, 'not a path in your sound folders')
+  return real
+}
+
+/** 一次只扫一份：上一次还没走完就再点一次，第二次并进去而不是并行走两遍。 */
+let scanning = false
+/* whether this Studio has walked the folders once of its own accord (the first ask of the drawer) */
+let walked = false
+
+/**
+ * 启动时扫一次（server.mjs 的 startStudio 调）：没有登记过根目录就什么都不做，
+ * 否则后台增量走一遍——目录 mtime 没动的会被跳过，所以重复启动的代价接近零。
+ * 返回 false 表示没有可扫的目录。
+ */
+function sfxLibraryStart() {
+  ensureInit()
+  if (!readLibraryRoots().length) return false
+  if (scanning) return true
+  scanning = true
+  walked = true
+  setImmediate(() => {
+    try { indexLibrary() } catch (e) { console.error('[sfx-library] startup walk failed', e) } finally { scanning = false }
+  })
+  return true
+}
+
+/**
+ * The sound library's API (see the file's first comment for the list).
+ * @param {import('./http.mjs').Req} req @param {import('./http.mjs').Res} res @param {string[]} parts
+ */
+export async function sfxLibraryRoute(req, res, parts) {
+  ensureInit()
+  const url = new URL(req.url ?? '/', 'http://studio')
+  const query = url.searchParams
+  const roots = () => readLibraryRoots().map((root) => ({ id: root.path, ...root }))
+  /* the first time the drawer asks, the folders are walked once in the background: a folder someone added last time is
+     brought up to date without their asking (each walk skips a folder whose own mtime has not moved) */
+  if (!walked && readLibraryRoots().length) {
+    walked = true
+    setImmediate(() => {
+      try { indexLibrary() } catch (e) { console.error('[sfx-library] walk failed', e) }
+    })
+  }
+  if (!parts.length && req.method === 'GET') {
+    const asked = { offset: query.get('offset'), limit: query.get('limit'), q: query.get('q'), folder: query.get('folder'), tag: query.get('tag'), sec: query.get('sec') }
+    // semantic=1 且有查询词才走语义融合；无 q 跳过语义（§4.7.1），老调用方零感知
+    const page = query.get('semantic') === '1' && String(asked.q ?? '').trim()
+      ? await libraryPageSemantic(asked)
+      : libraryPage(asked)
+    return json(res, 200, { ...page, roots: roots() })
+  }
+  if (parts.length === 1 && parts[0] === 'roots' && req.method === 'GET') return json(res, 200, { roots: roots() })
+  if (parts.length === 1 && parts[0] === 'roots' && req.method === 'POST') {
+    const { path: folder, recursive } = /** @type {{ path?: unknown, recursive?: unknown }} */ (await readJson(req) ?? {})
+    if (typeof folder !== 'string' || !folder.trim()) throw new HttpError(400, 'path: a folder on this computer')
+    if (!path.isAbsolute(folder.trim())) throw new HttpError(400, 'the folder\'s full path, please')
+    const at = path.resolve(folder.trim())
+    if (!directoryExists(at)) throw new HttpError(400, 'no such folder')
+    upsertLibraryRoot(at, recursive !== false)
+    return json(res, 200, { roots: roots() })
+  }
+  if (parts.length >= 2 && parts[0] === 'roots' && req.method === 'DELETE') {
+    /* a path is one part when it has no slash, and several when it has: the whole rest names it */
+    const at = parts.slice(1).join('/')
+    if (!readLibraryRoots().some((root) => root.path === at)) throw new HttpError(404, 'no such sound folder')
+    deleteLibraryRoot(at)
+    return json(res, 200, { roots: roots() })
+  }
+  if (parts.length === 1 && parts[0] === 'scan' && req.method === 'POST') {
+    /* in the background: a first walk of a big folder takes a while, and the request has nothing to wait for */
+    if (!scanning) {
+      scanning = true;
+      setImmediate(() => {
+        try { indexLibrary() } catch (e) { console.error('[sfx-library] walk failed', e) } finally { scanning = false }
+        /* 语义文本向量后台补齐：不 await（首用要下 ≈139MB 模型），失败只降级语义、不碰列表可用性 */
+        backfillTextEmbeddings().catch((e) => console.error('[sfx-library] text embedding backfill failed', e))
+      });
+    }
+    return json(res, 200, { started: true })
+  }
+  if (parts.length === 1 && parts[0] === 'file' && req.method === 'GET') {
+    /* the same response the projects' own media get (media.mjs), a range answered as one so the player can seek */
+    sendMedia(req, res, fileInRoots(query.get('path') ?? ''), { check: true })
+    return
+  }
+  /* 语义模型的状态与叫停：前端据此区分「没下过」「正在下载」「下载失败可重试」「已就绪」，
+     而不是把前三种都显示成同一条「语义检索暂不可用」（P1-4）。 */
+  if (parts.length === 1 && parts[0] === 'semantic' && req.method === 'GET') return json(res, 200, semanticState())
+  if (parts.length === 2 && parts[0] === 'semantic' && parts[1] === 'cancel' && req.method === 'POST') {
+    const stopped = cancelSemanticModel()
+    return json(res, 200, { ok: true, stopped, state: semanticState() })
+  }
+  if (parts.length === 1 && parts[0] === 'peaks' && req.method === 'GET') {
+    /* a page of the list asks once: `?ids=a,b,c` reads the shards those sounds are in, all of them, in one answer — a
+       page of 200 sounds is 200 requests otherwise (`?id=` stays for a single one) */
+    const many = (query.get('ids') ?? '').split(',').map((one) => one.trim()).filter(Boolean)
+    if (many.length) {
+      const found = readAnalysesByIds(many.slice(0, 500), { withPeaks: true, withEmbedding: false })
+      return json(res, 200, { analyses: found })
+    }
+    const id = query.get('id') ?? ''
+    /* one shard read, not the whole analysis of every sound */
+    const one = readAnalysesByIds([id], { withPeaks: true, withEmbedding: false })[id]
+    if (!one) throw new HttpError(404, 'no analysis for that sound')
+    return json(res, 200, one)
+  }
+  throw new HttpError(404, 'no such thing')
+}
+
+export {
+  init,
+  sfxLibraryStart,
+  dataDir,
+  // 读
+  readLibrary,
+  readLibraryPage,
+  readAssetsByIds,
+  readAnalysesByIds,
+  readFailures,
+  readLibraryRoots,
+  readLibraryFileIndex,
+  readSearchSignatures,
+  searchAssets,
+  filterAssetIds,
+  counts,
+  // 写
+  upsertLibrary,
+  writeAnalysis,
+  upsertAnalyses,
+  patchAssetsMeta,
+  updateAssetDurations,
+  recordAnalysisFailures,
+  clearAnalysisFailures,
+  setAssetsUcs,
+  deleteLibraryAssets,
+  deleteLibraryAssetsByPaths,
+  upsertLibraryRoot,
+  deleteLibraryRoot,
+  syncLibraryRoots,
+  // 走文件夹、建索引（新的一层：扫描完把新条目写进索引）
+  indexLibrary,
+  libraryPage,
+  libraryPageSemantic,
+  // 试听前的路径校验：单测直接拿它验「根目录外一概不读」
+  fileInRoots,
+  // 调试 / 迁移用
+  state as _state,
+  // 窄化规则导出给单测：它与渲染层 assetFolders 必须逐字一致，值得被逐条锁死
+  folderText,
+  folderList,
+  // 签名公式导出给跨侧黄金用例：cjs ↔ ts 的约定，两侧必须能直接互调才测得动
+  signatureOf,
+}

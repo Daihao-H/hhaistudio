@@ -1,0 +1,206 @@
+// @ts-check
+/**
+ * Sound effects and music made on this computer by audio.cpp's engine (`audiocpp_cli`), a process of its own per file
+ * (src/local-run.mjs runs it in another). The weights and the engine are found by src/local-weights.mjs; the backend is
+ * what the engine's own files say it is, never the person's to pick.
+ *
+ *   audiocpp_cli --task gen --family <family> --model <weight.gguf> --backend <cuda|vulkan> --text <prompt>
+ *                --duration-seconds <n> --out <out.wav> --out-format pcm16 --metrics [--seed] [--num-inference-steps]
+ *
+ * Everything the engine says goes to stderr, nothing to stdout: the last lines of stderr are what a failure is told by.
+ *
+ * **The route is the engine's, not ours.** A route says what the engine does with the audio it is given (`text2music`
+ * makes music from words, `cover` makes music that follows an audio it is given). The four product modes of the contract
+ * (§4.3) are translated into a route once, here, so that nothing in the business layer has to know an engine's route
+ * names — and so that the route can change with the engine instead of with the product.
+ */
+import { spawn } from 'node:child_process';
+import { existsSync, rmSync, statSync } from 'node:fs';
+import { engine, weightFor } from './local-weights.mjs';
+
+/** Exit status of an access violation (0xC0000005): the model does not run on this build. */
+const ACCESS_VIOLATION = 3221225477;
+/** What a crash means, in words the person can act on. */
+const CRASHED = '这个模型在当前后端上跑不起来（引擎崩溃）。换用 CUDA 版引擎，或改用别的模型家族。';
+/** How much of the engine's error output is kept, its last part. */
+const MAX_SAID = 256 * 1024;
+
+/**
+ * The four product modes of the contract, and the engine route each one means. `cover` is the route that takes an
+ * audio and follows it: cloning a piece of music and restyling one both go that way, and so does continuing one — but
+ * continuing keeps the original in front and joins the new part behind it, because the engine has no "carry on from
+ * here" of its own (§3.3).
+ * @type {Readonly<Record<string, string>>}
+ */
+export const ROUTES = Object.freeze({
+  generate: 'text2music',
+  clone: 'cover',
+  continue: 'cover',
+  style: 'cover',
+});
+
+/**
+ * The engine's audio roles, and the flag each one is given by. The business layer says which role a file is
+ * ("this is the source", "this is the style to follow"), never what the engine calls it.
+ * @type {Readonly<Record<string, string>>}
+ */
+export const ROLE_FLAGS = Object.freeze({
+  voice_ref: '--voice-ref',
+  source_audio: '--source-audio',
+  target_voice: '--target-voice',
+  prosody_ref: '--prosody-ref',
+  style_ref: '--style-ref',
+});
+
+/**
+ * @typedef {{
+ *   verb?: string,
+ *   family: string,
+ *   prompt: string,
+ *   seconds?: number | string | null,
+ *   lyrics?: string | null,
+ *   style?: string | null,
+ *   seed?: number | string | null,
+ *   steps?: number | string | null,
+ *   route?: string | null,
+ *   language?: string | null,
+ *   guidanceScale?: number | string | null,
+ *   temperature?: number | string | null,
+ *   topK?: number | string | null,
+ *   textChunkSize?: number | string | null,
+ *   repaint?: { start?: number, end?: number, mode?: string, strength?: number } | null,
+ *   refs?: { role: string, file: string }[] | null,
+ *   weights?: string | null,
+ *   options?: Record<string, string | number | boolean> | null,
+ *   out: string,
+ *   signal?: AbortSignal,
+ *   say?: (line: string) => void,
+ * }} GenerateOptions
+ */
+
+/** A number given as text, or null when it is not one. @param {unknown} v */
+const num = (v) => {
+  if (v === undefined || v === null || v === '' || typeof v === 'boolean') return null;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : null;
+};
+
+/** The last `n` lines of what the engine said, in one line. @param {string} said @param {number} n */
+const lastLines = (said, n) => said.trim().split(/\r?\n/).filter(Boolean).slice(-n).join(' ').slice(0, 600);
+
+/**
+ * The engine run to its end, out of the way of this process: its exit status and the last of what it said. Killed with
+ * `signal` when it is aborted.
+ * @param {string} exe @param {string[]} args @param {AbortSignal | undefined} signal
+ * @returns {Promise<{ code: number | null, said: string }>}
+ */
+function runCli(exe, args, signal) {
+  return new Promise((done, fail) => {
+    const child = spawn(exe, args, { signal, windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'] });
+    let said = '';
+    child.stderr?.setEncoding('utf8');
+    child.stderr?.on('data', (/** @type {string} */ chunk) => { said = `${said}${chunk}`.slice(-MAX_SAID); });
+    child.once('error', (e) => fail(signal?.aborted ? (signal.reason ?? new Error('stopped')) : e));
+    child.once('close', (code) => done({ code, said }));
+  });
+}
+
+/**
+ * Make one sound: a sound effect (`sfx`), or music (`music`). Resolves with where it landed and how big it is; throws a
+ * sentence saying why it did not.
+ * @param {GenerateOptions} o
+ * @returns {Promise<{ path: string, bytes: number, route: string }>}
+ */
+export async function generate(o) {
+  const found = engine();
+  if (!found) throw new Error('audiocpp is not on this computer: put HHAI_AUDIOCPP_DIR where its engine is, or install it (它的文件夹里要有 audiocpp_cli.exe).');
+  /* 显式权重路径（文件夹模型，v04 §4.4.3）：存在就直接喂引擎 —— 引擎本来就吃绝对权重路径，跳过权重链发现 */
+  const weight = o.weights && existsSync(o.weights)
+    ? { abs: o.weights, rel: '', family: o.family, bytes: 0 }
+    : weightFor(o.family);
+  if (!weight) throw new Error(`No ${o.family} weights on this computer: name their folder with HHAI_SFX_WEIGHTS, or put the GGUF in a weights folder.`);
+  const style = String(o.style ?? '').trim();
+  if (o.family === 'yue2' && !style) throw new Error('yue2 needs a style, and none was given (--request-option style=<style>).');
+
+  /** @type {string[]} */
+  const args = ['--task', 'gen', '--family', o.family, '--model', weight.abs, '--backend', found.backend, '--text', String(o.prompt ?? ''),
+    '--out', o.out, '--out-format', 'pcm16', '--metrics'];
+  const seconds = num(o.seconds);
+  if (seconds !== null && seconds > 0) args.push('--duration-seconds', String(seconds));
+  /* a turbo model is made for 8 steps at most: more is not better, it is slower */
+  const steps = num(o.steps);
+  if (steps !== null && steps >= 1) args.push('--num-inference-steps', String(o.family === 'ace_step' ? Math.min(8, Math.round(steps)) : Math.round(steps)));
+  const seed = num(o.seed);
+  if (seed !== null) args.push('--seed', String(Math.trunc(seed)));
+  const lyrics = String(o.lyrics ?? '').trim();
+  if (lyrics) args.push('--lyrics', lyrics);
+  /* the route says what the engine does with the audio it is given; ace_step's own default is text2music */
+  /* 产品的 mode 在这里一次性翻成引擎的 route（ROUTES）：业务层不必知道引擎怎么叫它。
+     generate 不翻 —— 音效与音乐的生成走各自的引擎默认，翻了反而会跑错任务。 */
+  const productMode = String(o.mode ?? '').trim();
+  const route = String(o.route ?? '').trim()
+    || (productMode && productMode !== 'generate' ? (ROUTES[productMode] ?? '') : '')
+    || (o.family === 'ace_step' ? ROUTES.generate : '');
+  if (route) args.push('--task-route', route);
+  /* the official longform cases pass these by name; they are the knobs that make a long piece hold together */
+  const language = String(o.language ?? '').trim();
+  if (language) args.push('--language', language);
+  const guidance = num(o.guidanceScale);
+  if (guidance !== null) args.push('--guidance-scale', String(guidance));
+  const temperature = num(o.temperature);
+  if (temperature !== null) args.push('--temperature', String(temperature));
+  const topK = num(o.topK);
+  if (topK !== null) args.push('--top-k', String(Math.trunc(topK)));
+  const chunk = num(o.textChunkSize);
+  if (chunk !== null && chunk > 0) args.push('--text-chunk-size', String(Math.trunc(chunk)));
+  /* the audio the engine is given, by the role it is given in (复刻/续写/转风格真正要用的就是这几个) */
+  /* cover 路由（复刻/续写/转风格）的媒体输入是 --audio；--source-audio 是引擎另一套「path-based source
+     refs」机制，对 cover 不生效（引擎会报 requires source audio，即使 flag 就在命令行上）——
+     2026-11-17 用同一条命令只换 flag 对照实测过（--audio 跑通 / --source-audio 必失败），引擎 --help 也写明两者分工。 */
+  for (const ref of o.refs ?? []) {
+    const flag = ref.role === 'source_audio' && route === 'cover' ? '--audio' : ROLE_FLAGS[ref.role];
+    if (!flag || !ref.file) continue;
+    args.push(flag, ref.file);
+  }
+  /* 重画：只有一段被重画，其余不动 */
+  const repaint = o.repaint;
+  if (repaint) {
+    const start = num(repaint.start);
+    const end = num(repaint.end);
+    if (start !== null) args.push('--repaint-start', String(start));
+    if (end !== null) args.push('--repaint-end', String(end));
+    const mode = String(repaint.mode ?? '').trim();
+    if (mode) args.push('--repaint-mode', mode);
+    const strength = num(repaint.strength);
+    if (strength !== null) args.push('--repaint-strength', String(strength));
+  }
+  /* the engine's own request options (the ones that have no flag of their own) */
+  for (const [key, value] of Object.entries(o.options ?? {})) {
+    if (value === undefined || value === null || value === '') continue;
+    args.push('--request-option', `${key}=${value}`);
+  }
+  if (style) args.push('--request-option', `style=${style}`);
+
+  o.say?.(`audiocpp: ${o.family} on ${found.backend} (${weight.abs})${route ? ` route=${route}` : ''}`);
+  const { code, said } = await runCli(found.exe, args, o.signal);
+  if (code === ACCESS_VIOLATION) throw new Error(CRASHED);
+  if (code !== 0) throw new Error(`audiocpp 失败（exit ${code}）：${lastLines(said, 3) || 'no word from it'}`);
+  const bytes = (() => { try { return statSync(o.out).size; } catch { return 0; } })();
+  if (!bytes) throw new Error(`audiocpp 失败（没有写出 ${o.out}）：${lastLines(said, 3) || 'no word from it'}`);
+  return { path: o.out, bytes, route };
+}
+
+/**
+ * The engine run, and nothing left behind when it did not finish: a run that was stopped or that failed must not leave a
+ * half-made file that looks like a finished one.
+ * @param {GenerateOptions} o
+ * @returns {Promise<{ path: string, bytes: number, route: string }>}
+ */
+export async function generateClean(o) {
+  try {
+    return await generate(o);
+  } catch (e) {
+    rmSync(o.out, { force: true });
+    throw e;
+  }
+}

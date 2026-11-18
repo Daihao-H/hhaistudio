@@ -1,0 +1,137 @@
+{
+    "what":  "HHAIStudio R1 icon baseline",
+    "whatZh":  "HHAIStudio R1 图标基准（波形剪切版）",
+    "decidedAt":  "2026-11-16",
+    "note":  "业务方交付的 R1 资源包原样复制到本目录，作为门禁的仓库内基准；门禁不依赖外部路径。",
+    "knownLimitation":  "波形垂直仅占板高约 36%，\u003c=32px 显空、48px 以下斜切语义丢失（资源包说明.txt 原文）。",
+    "fixtureFiles":  {
+                         "HHAIStudio.ico":  {
+                                                "size":  40047,
+                                                "sha256":  "E1AC6F8EF7E4CC5A9685E22862C1F424A0FE09F73A451B40D7F71E1A985C862B"
+                                            },
+                         "HHAIStudio_icon_1024.png":  {
+                                                          "size":  289508,
+                                                          "sha256":  "1571ACCAA17F6E17742859356E1776F64AC3B6E4CC3BAA103CA51DC3490ECBE0"
+                                                      },
+                         "HHAIStudio_icon_128.png":  {
+                                                         "size":  7369,
+                                                         "sha256":  "96A95B9A15EBAEA8AC29F01239D1305FECB74323F28F04BBF1C7770057BE0696"
+                                                     },
+                         "HHAIStudio_icon_1536.png":  {
+                                                          "size":  575587,
+                                                          "sha256":  "E1691581FFB2D97A24D8C6731F116B0EB5584213C9225B4A4488E90A6AFE519F"
+                                                      },
+                         "HHAIStudio_icon_16.png":  {
+                                                        "size":  495,
+                                                        "sha256":  "F604A3F492FC8E5FCD957AB0FD7D524939FAE9EA38F5B58521537BE17DA54DC9"
+                                                    },
+                         "HHAIStudio_icon_256.png":  {
+                                                         "size":  24023,
+                                                         "sha256":  "AA9B2AA4909887CE2F1124BA7616ECB28209BFEB55DDB4583F280E1F96EF2A29"
+                                                     },
+                         "HHAIStudio_icon_32.png":  {
+                                                        "size":  1108,
+                                                        "sha256":  "D6A72A6DDEFDE2ABF1610D3D18EC8A4CA6A7B4830879FB8FAAC10ABEB7FFB106"
+                                                    },
+                         "HHAIStudio_icon_48.png":  {
+                                                        "size":  1834,
+                                                        "sha256":  "C882C7384284CAB9340EEF0A85E8D3FCAAEB07503A65684DAE9301FEC55B7D63"
+                                                    },
+                         "HHAIStudio_icon_512.png":  {
+                                                         "size":  85940,
+                                                         "sha256":  "1A5FBB4D80DDED94A088F55E0EEF3CA41654AB9929946DDAD4FDC1BA481F116C"
+                                                     },
+                         "HHAIStudio_icon_64.png":  {
+                                                        "size":  2719,
+                                                        "sha256":  "3EF6575B0874DDF5725AEC69C84FC39ACCADF4410C7B9830C762260498302A15"
+                                                    },
+                         "HHAIStudio_icon_96.png":  {
+                                                        "size":  4777,
+                                                        "sha256":  "7560716723AC6BC7342A7D6874B27FAE37D1EA9E875BC661BB15E5D26695A648"
+                                                    },
+                         "说明.txt":  {
+                                        "size":  1974,
+                                        "sha256":  "9E769BB0590D0193A7DEB52A49360695A77B43BE44068BDE8A5C61447B2F2367"
+                                    }
+                     },
+    "expected":  {
+                     "apps\\desktop\\build\\icon.ico":  {
+                                                            "src":  "HHAIStudio.ico",
+                                                            "sha":  "E1AC6F8EF7E4CC5A9685E22862C1F424A0FE09F73A451B40D7F71E1A985C862B"
+                                                        },
+                     "apps\\desktop\\build\\icon.png":  {
+                                                            "src":  "HHAIStudio_icon_512.png",
+                                                            "sha":  "1A5FBB4D80DDED94A088F55E0EEF3CA41654AB9929946DDAD4FDC1BA481F116C"
+                                                        },
+                     "apps\\desktop\\build\\icon-dev.png":  {
+                                                                "src":  "HHAIStudio_icon_512.png",
+                                                                "sha":  "1A5FBB4D80DDED94A088F55E0EEF3CA41654AB9929946DDAD4FDC1BA481F116C"
+                                                            },
+                     "apps\\desktop\\build\\logo-1024.png":  {
+                                                                 "src":  "HHAIStudio_icon_1024.png",
+                                                                 "sha":  "1571ACCAA17F6E17742859356E1776F64AC3B6E4CC3BAA103CA51DC3490ECBE0"
+                                                             },
+                     "packages\\openfilm\\studio\\ui\\src\\assets\\brand-logo.png":  {
+                                                                                         "src":  "HHAIStudio_icon_512.png",
+                                                                                         "sha":  "1A5FBB4D80DDED94A088F55E0EEF3CA41654AB9929946DDAD4FDC1BA481F116C"
+                                                                                     },
+                     "apps\\desktop\\chat\\src\\assets\\brand-logo.png":  {
+                                                                              "src":  "HHAIStudio_icon_512.png",
+                                                                              "sha":  "1A5FBB4D80DDED94A088F55E0EEF3CA41654AB9929946DDAD4FDC1BA481F116C"
+                                                                          },
+                     "packages\\openfilm\\studio\\ui\\public\\favicon-16.png":  {
+                                                                                    "src":  "HHAIStudio_icon_16.png",
+                                                                                    "sha":  "F604A3F492FC8E5FCD957AB0FD7D524939FAE9EA38F5B58521537BE17DA54DC9"
+                                                                                },
+                     "packages\\openfilm\\studio\\ui\\public\\favicon-32.png":  {
+                                                                                    "src":  "HHAIStudio_icon_32.png",
+                                                                                    "sha":  "D6A72A6DDEFDE2ABF1610D3D18EC8A4CA6A7B4830879FB8FAAC10ABEB7FFB106"
+                                                                                },
+                     "packages\\openfilm\\studio\\ui\\public\\favicon-48.png":  {
+                                                                                    "src":  "HHAIStudio_icon_48.png",
+                                                                                    "sha":  "C882C7384284CAB9340EEF0A85E8D3FCAAEB07503A65684DAE9301FEC55B7D63"
+                                                                                },
+                     "apps\\desktop\\shell\\public\\favicon-16.png":  {
+                                                                          "src":  "HHAIStudio_icon_16.png",
+                                                                          "sha":  "F604A3F492FC8E5FCD957AB0FD7D524939FAE9EA38F5B58521537BE17DA54DC9"
+                                                                      },
+                     "apps\\desktop\\shell\\public\\favicon-32.png":  {
+                                                                          "src":  "HHAIStudio_icon_32.png",
+                                                                          "sha":  "D6A72A6DDEFDE2ABF1610D3D18EC8A4CA6A7B4830879FB8FAAC10ABEB7FFB106"
+                                                                      },
+                     "apps\\desktop\\shell\\public\\favicon-48.png":  {
+                                                                          "src":  "HHAIStudio_icon_48.png",
+                                                                          "sha":  "C882C7384284CAB9340EEF0A85E8D3FCAAEB07503A65684DAE9301FEC55B7D63"
+                                                                      }
+                 },
+    "retired":  [
+                    {
+                        "sha":  "1C0DB4D569321E9F71297348779423791F01BF0AED8B838F14751D98184584B9",
+                        "what":  "旧胶片H标 PNG (icon.png / icon-dev.png / brand-logo.png)"
+                    },
+                    {
+                        "sha":  "FBB8E0643E5312390FC4BEA3A8C6B2D952F309A8181EA52C5C8CF2EE070BD339",
+                        "what":  "旧 icon.ico"
+                    },
+                    {
+                        "sha":  "071939AF2B0693142B7FDD5A7E118E770125EFC241B8C6B11B93CACADB2E03C3",
+                        "what":  "旧 logo-1024.png"
+                    },
+                    {
+                        "sha":  "183DB4FAACA9670C46F53466D43F97B4CFE8846EF7B849D80118F1929645426A",
+                        "what":  "旧 favicon-16.png"
+                    },
+                    {
+                        "sha":  "CBF7780BFAD4BC956B511218162A77C78DC547FCD81658E8839DC2CD23AA1448",
+                        "what":  "旧 favicon-32.png"
+                    },
+                    {
+                        "sha":  "4A7D70C2D9D7B38A0003F81FD01F1579FA5FEB33306510316AD8A790224E82DD",
+                        "what":  "旧 favicon-48.png"
+                    },
+                    {
+                        "sha":  "04F2B438DF0819C231478A08D6E42B3E4F2E158750CCE367C53C82673118C5D2",
+                        "what":  "旧 icon.icns / icon-dev.icns"
+                    }
+                ]
+}
