@@ -1,0 +1,121 @@
+// @ts-check
+/**
+ * The model registry (src/model-registry.mjs), by §9.1's E3-a … E3-f: a folder of models is named by its root and the
+ * path inside it, moving it to another computer keeps every model recognised, a missing or half-copied file is said
+ * before an engine starts, a root that is gone is skipped, a huge folder's scan is bounded, a relative path cannot climb
+ * out, and the build gate refuses an unregistered development path. Made in folders of its own: no `F:\` is needed.
+ */
+import assert from 'node:assert/strict';
+import { cpSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { after, before, test } from 'node:test';
+import {
+  MAX_SCAN_FILES, forgetIndex, modelPathOf, modelProblem, relPathSafe, scanId, scanModelRoot, scanModels, scanRef,
+} from './model-registry.mjs';
+
+const home = mkdtempSync(join(tmpdir(), 'model-index-'));
+const before0 = process.env.OPENFILM_HOME;
+before(() => { process.env.OPENFILM_HOME = home; forgetIndex(); });
+after(() => {
+  if (before0 === undefined) delete process.env.OPENFILM_HOME; else process.env.OPENFILM_HOME = before0;
+  forgetIndex();
+  rmSync(home, { recursive: true, force: true });
+});
+
+/** A folder holding the files named (each one byte, or the text given); the caller removes it. @param {Record<string, string>} files */
+function tree(files) {
+  const root = mkdtempSync(join(tmpdir(), 'model-root-'));
+  for (const [rel, text] of Object.entries(files)) {
+    const at = join(root, rel);
+    mkdirSync(dirname(at), { recursive: true });
+    writeFileSync(at, text);
+  }
+  return root;
+}
+
+const MUSIC = 'ACE-Step1.5-GGUF/turbo/ace-step-1.5-turbo-q8_0.gguf';
+const SFX = 'Stable-Audio-GGUF/stable-audio-3-small-sfx-q8_0.gguf';
+const TTS = 'MOSS-TTS-Nano-100M-GGUF/moss-tts-nano-100m-q8_0.gguf';
+/** A weight of 100 bytes, so a half copy can be said as "40 of 100". */
+const FULL = 'x'.repeat(100);
+
+test('E3-a: one root holds three families; ids carry the folder, not the machine path', () => {
+  const root = tree({ [MUSIC]: 'm', [SFX]: 's', [TTS]: 't' });
+  try {
+    const { entries } = scanModels({ roots: [root] });
+    const kinds = new Set(entries.map((one) => one.kind));
+    assert.deepEqual([...kinds].sort(), ['music', 'sfx', 'tts']);
+    const id = scanId(root, MUSIC);
+    assert.ok(id.startsWith('scan:'));
+    assert.ok(!id.includes(`${root}${MUSIC}`), 'the id is not the absolute file path');
+    assert.deepEqual(scanRef(id), { root, relPath: MUSIC, legacy: false });
+    assert.equal(modelPathOf(id)?.abs, join(root, ...MUSIC.split('/')));
+    /* the folder moved: the same files under another root are the same relative paths, and each still resolves */
+    const moved = mkdtempSync(join(tmpdir(), 'model-root-moved-'));
+    try {
+      cpSync(root, moved, { recursive: true });
+      const again = scanModels({ roots: [moved] }).entries;
+      assert.deepEqual(again.map((one) => one.relPath).sort(), [MUSIC, SFX, TTS].sort());
+      assert.equal(modelPathOf(scanId(moved, MUSIC))?.abs, join(moved, ...MUSIC.split('/')));
+    } finally { rmSync(moved, { recursive: true, force: true }); }
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test('E3-b: a file that is there but shorter than the index says is refused before an engine starts', () => {
+  const root = tree({ [SFX]: FULL });
+  try {
+    scanModelRoot(root, { fresh: true });
+    const id = scanId(root, SFX);
+    assert.equal(modelProblem(id), null);
+    writeFileSync(join(root, ...SFX.split('/')), FULL.slice(0, 40));
+    assert.equal(statSync(join(root, ...SFX.split('/'))).size, 40);
+    const problem = modelProblem(id);
+    assert.equal(problem?.code, 'model-incomplete');
+    assert.match(problem?.message ?? '', /不完整/);
+    assert.match(problem?.message ?? '', /应为/);
+    /* gone: said as missing, with the file's name */
+    rmSync(join(root, ...SFX.split('/')));
+    assert.equal(modelProblem(id)?.code, 'model-missing');
+    assert.match(modelProblem(id)?.message ?? '', /已不在/);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test('E3-c: a root that is not there is skipped and warned of; the next root is still read', () => {
+  const gone = join(tmpdir(), 'model-root-none-such-folder-xyz');
+  const root = tree({ [TTS]: 't' });
+  try {
+    const answer = scanModels({ roots: [gone, root] });
+    assert.deepEqual(answer.warnings, [{ root: gone, code: 'root-missing' }]);
+    assert.deepEqual(answer.entries.map((one) => one.family), ['moss_tts_nano']);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test('E3-d: a folder over the file limit is read partially, quickly, and says so', () => {
+  /** @type {Record<string, string>} */
+  const files = {};
+  for (let i = 0; i < 200; i += 1) files[`many/pace_${i}.gguf`] = 'x';
+  const root = tree(files);
+  try {
+    const answer = scanModels({ roots: [root], maxFiles: 40 });
+    assert.equal(answer.partial, true);
+    assert.ok(answer.entries.length <= 40, `${answer.entries.length} entries`);
+    assert.ok(MAX_SCAN_FILES >= 20_000);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test('E3-e: a relative path that would climb out is refused, in every shape', () => {
+  const root = tree({ 'weights/ok.gguf': 'x' });
+  try {
+    for (const rel of ['../ok.gguf', '..\\ok.gguf', 'weights/../../ok.gguf', 'C:\\Windows\\evil.gguf', '\\\\server\\share\\x.gguf', '']) {
+      assert.equal(relPathSafe(rel), false, rel);
+      assert.equal(modelPathOf(scanId(root, rel)), null, rel);
+    }
+    assert.equal(relPathSafe('weights/ok.gguf'), true);
+    assert.ok(modelPathOf(scanId(root, 'weights/ok.gguf')));
+    /* an absolute path written as a legacy id is still understood (§3.3-4), but never as a relative one */
+    const legacy = `scan:${encodeURIComponent(join(root, 'weights', 'ok.gguf'))}`;
+    assert.equal(scanRef(legacy)?.legacy, true);
+    assert.ok(modelPathOf(legacy));
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});

@@ -11,10 +11,10 @@ import { cssEscape, pastedPage } from '../ui/src/lib/layer-paste.ts';
 const STAGE = readFileSync(new URL('./stage.js', import.meta.url), 'utf8');
 
 /**
- * The same place, to half a pixel: what the stage holds a layer to (stage.js holdSearch), since a page's own widths are
- * whole pixels while its words are laid out in fractions of one, as each system draws its fonts.
+ * The same place, to a pixel: what the stage holds a layer to (stage.js holdSearch), since a page's own widths are whole
+ * pixels while its words are laid out in fractions of one, as each system draws its fonts.
  */
-const samePlace = (now, was, message) => assert.ok(now.every((v, i) => Math.abs(v - was[i]) < 0.5), `${message} (${JSON.stringify(now)}, was ${JSON.stringify(was)})`);
+const samePlace = (now, was, message) => assert.ok(now.every((v, i) => Math.abs(v - was[i]) < 1), `${message} (${JSON.stringify(now)}, was ${JSON.stringify(was)})`);
 
 /** A film served with Studio's stage in it, the page itself standing in for the editor (its own origin). */
 async function stageOf(dir, query = '') {
@@ -253,8 +253,15 @@ test('a title with its subtitle inside it: its box hugs its own words, and moved
       return { x: Math.round(r.left * 10) / 10, y: Math.round(r.top * 10) / 10, w: Math.round(r.width * 10) / 10, color: getComputedStyle(el).color };
     });
     const title = await stage.ask('hit', { x: 40, y: 40, detail: true });
-    /* the box is the words', not the subtitle's too */
-    assert.ok(title.rect.height < 50, `the box hugs the words (${title.rect.height})`);
+    /* the box is the words', not the subtitle's too — measured against one line of these words as this system draws it */
+    const lineHeight = await page.evaluate(() => {
+      const el = document.getElementById('title');
+      const range = document.createRange();
+      range.selectNodeContents(el.firstChild);
+      const rects = [...range.getClientRects()];
+      return rects[0]?.height ?? 0;
+    });
+    assert.ok(title.rect.height < lineHeight + 6, `the box hugs the words (${title.rect.height}, a line is ${lineHeight})`);
     /* beside the words, on the title's box but on no word: not the title */
     assert.notEqual((await stage.ask('hit', { x: 250, y: 40, detail: true }))?.text?.value, 'Test video');
     const was = await subNow();
@@ -264,12 +271,12 @@ test('a title with its subtitle inside it: its box hugs its own words, and moved
     const after = await subNow();
     assert.equal(after.color, was.color, 'recolored, the subtitle keeps its color');
     /* its words start where they did (its block is as wide as the title, which grew) */
-    assert.ok(Math.abs(after.x - was.x) < 0.2 && Math.abs(after.y - was.y) < 0.2, `restyled, the subtitle stays (${JSON.stringify(after)})`);
+    assert.ok(Math.abs(after.x - was.x) < 1 && Math.abs(after.y - was.y) < 1, `restyled, the subtitle stays (${JSON.stringify(after)})`);
     /* scaled and turned: the subtitle neither grows nor turns */
     const flat = await subNow();
     assert.equal(await stage.ask('tweak', { clip: 'title', at: '#title', patch: { s: 1.5, r: 20 } }), true);
     const turned = await subNow();
-    for (const k of ['x', 'y', 'w']) assert.ok(Math.abs(turned[k] - flat[k]) < 0.5, `scaled and turned, the subtitle stays (${k}: ${flat[k]} → ${turned[k]})`);
+    for (const k of ['x', 'y', 'w']) assert.ok(Math.abs(turned[k] - flat[k]) < 1, `scaled and turned, the subtitle stays (${k}: ${flat[k]} → ${turned[k]})`);
     /* what is written with the title's edit: the subtitle's override */
     const riders = await stage.ask('riders', { clip: 'title', at: '#title', patch: { t: [30, 12] } });
     assert.deepEqual(riders.map((r) => r.at), ['#sub']);

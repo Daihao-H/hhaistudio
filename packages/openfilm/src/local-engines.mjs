@@ -15,19 +15,30 @@
  * model, the families it answers to, and the sentence that says why it cannot run here. Nothing else changes.
  */
 import { spawn } from 'node:child_process';
-import { mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
+import { CRASHED, isEngineCrash } from './local-audio.mjs';
 import { LocalError, lastLines } from './local-errors.mjs';
-import { engine as audiocppEngine, familyWeights, weightFor } from './local-weights.mjs';
-
-/** Exit status of an access violation (0xC0000005): the model does not run on this build. */
-const ACCESS_VIOLATION = 3221225477;
+import { VOICE_CODEC_FAMILIES, VOICE_CODEC_GB, backendsFor, worthFallback } from './local-backend.mjs';
+import { engine as audiocppEngine, familyModel, familyWeights, weightFor } from './local-weights.mjs';
 /** How much of the engine's own words is kept, its last part. */
 const MAX_SAID = 256 * 1024;
+/** The words a clone speaks when the caller names none: the engine must prepare the sample against some text. */
+const CLONE_TEXT = '你好，这是一段音色样本。';
 /** How long the service is given to answer before it is taken for not running. */
 const PROBE_MS = 2500;
 /** How long a probe is believed, so that a page does not ask again and again. */
 const PROBE_TTL_MS = 15_000;
+/**
+ * 没有显式选择时先试的模型：随安装包内置的那一个（它的权重就在包里，装完即用）。
+ * 扫描到的文件夹模型可能是别人的 Python 应用目录，由 availability 判定完整后才轮到它。
+ */
+const SAFE_FIRST = new Set(['moss_tts_nano']);
+/**
+ * The files that are missing, said in one line: the first two by name, the rest by count.
+ * @param {string[]} files
+ */
+const sayFiles = (files) => `${files.slice(0, 2).join('、')}${files.length > 2 ? ` 等 ${files.length} 个文件` : ''}`;
 
 /**
  * The models that speak and clone voices, and the engine behind each. `indextts2` is the service (no weights on this
@@ -129,11 +140,19 @@ async function availability(model, kind) {
     reason: `引擎里没有 ${model.id} 这个模型（或者它做不了${kind === 'tts' ? '朗读' : '音色复刻'}）。`,
     action: '换一个模型家族，或更新引擎。',
   };
-  if (model.weights && !weightFor(model.id) && !familyWeights(model.id)) return {
-    available: false, code: 'weights-missing',
-    reason: `本机没有找到 ${model.id} 的权重文件。`,
-    action: '到 设置 → 服务 → 本机服务 里填写权重目录，或把权重放进权重目录。',
-  };
+  if (model.weights) {
+    const { weight, missing } = familyModel(model.id);
+    if (!weight && missing.length) return {
+      available: false, code: 'weights-missing',
+      reason: `本机找到的 ${model.id} 权重不完整，缺少 ${sayFiles(missing)}，引擎跑到一半就会失败。`,
+      action: '换一个完整的权重包（GGUF，或引擎要的那整套快照），或到 设置 → 服务 → 本机服务 里改权重目录。',
+    };
+    if (!weight) return {
+      available: false, code: 'weights-missing',
+      reason: `本机没有找到 ${model.id} 的权重文件。`,
+      action: '到 设置 → 服务 → 本机服务 里填写权重目录，或把权重放进权重目录。',
+    };
+  }
   return { available: true };
 }
 
@@ -151,7 +170,9 @@ export async function voiceModels(kind) {
 }
 
 /**
- * The model that does `kind` here now: the one asked for when it can, else the first that can.
+ * The model that does `kind` here now: the one asked for when it can, else the first that can — the one built into the
+ * installation first (SAFE_FIRST), then the rest in `MODELS` order. A scanned folder model only answers when its
+ * weights are whole (availability), so a half-installed one is never the default.
  * @param {'tts' | 'clon'} kind @param {string} [wanted]
  * @returns {Promise<VoiceModel>}
  */
@@ -163,7 +184,9 @@ export async function pickModel(kind, wanted) {
     if (now.available) return asked;
     throw new LocalError(now.code ?? 'model-missing', now.reason ?? `本机没有安装 ${asked.name}。`, now.action ?? '到 设置 → 服务 → 本机服务 里装好它需要的部分。');
   }
-  for (const model of models) {
+  /* 没有指名时：内置的先试（它的权重随包），其余保持 MODELS 的顺序（sort 是稳定的） */
+  const order = [...models].sort((a, b) => Number(SAFE_FIRST.has(b.id)) - Number(SAFE_FIRST.has(a.id)));
+  for (const model of order) {
     const now = await availability(model, kind);
     if (now.available) return model;
   }
@@ -176,6 +199,24 @@ export async function pickModel(kind, wanted) {
   }
   const first = await availability(models[0], kind);
   throw new LocalError(first.code ?? 'model-missing', first.reason ?? '本机还没有安装这类模型。', first.action ?? '到 设置 → 服务 → 本机服务 里安装。');
+}
+
+/**
+ * 给定 kind 要用的模型（v04 B 批）：显式权重（用户在本地文件夹选中的 .gguf）到手时，用 familyOf 派生的家族
+ * 映射到 MODELS 的 loader id 决定 --family，权重绝对路径决定 --model，跳过 pickModel 的权重启发式发现。
+ * 家族不在 MODELS（如 moss_tts_v15/higgs_audio_tts/breeze_tts）时显式报错，绝不静默回落去用别的家族跑。
+ * @param {'tts' | 'clon'} kind @param {{ model?: string, weights?: unknown, family?: unknown }} o
+ * @returns {Promise<VoiceModel>}
+ */
+async function modelFor(kind, o) {
+  if (typeof o.weights === 'string' && o.weights) {
+    const family = typeof o.family === 'string' ? o.family.trim() : '';
+    if (!family) throw new LocalError('model-missing', '这个文件夹模型没有家族信息。', '在模型下拉里重新选一次这个 .gguf。');
+    const known = MODELS.find((m) => m.id === family && m.engine !== 'indextts2' && m.kinds.includes(kind));
+    if (!known) throw new LocalError('model-missing', `本机引擎不支持这个家族（${family}），没法用它${kind === 'tts' ? '朗读' : '复刻'}。`, '换一个引擎支持的模型家族，或更新音频引擎。');
+    return known;
+  }
+  return pickModel(kind, o.model);
 }
 
 /**
@@ -261,17 +302,23 @@ const sizeOf = (path) => { try { return statSync(path).size; } catch { return 0;
 /**
  * Speech made by audio.cpp's engine: the words, read aloud by the model of the family, in the voice of a sample when
  * one is given.
- * @param {VoiceModel} model @param {{ text: string, out: string, voice?: string, voiceId?: string, referenceText?: string, language?: string, emotion?: string, speed?: number, seed?: number }} o
+ * @param {VoiceModel} model @param {{ text: string, out: string, voice?: string, voiceId?: string, referenceText?: string, language?: string, emotion?: string, speed?: number, seed?: number, weights?: string }} o
  * @param {AbortSignal | undefined} signal @param {((line: string) => void) | undefined} say
- * @returns {Promise<{ path: string, bytes: number, seconds: number | null }>}
+ * @returns {Promise<{ path: string, bytes: number, seconds: number | null, backend: string }>}
  */
 async function runAudiocpp(model, o, signal, say) {
   const found = audiocppEngine();
   if (!found) throw new LocalError('engine-missing', '本机没有装音频引擎（audio.cpp）。', '安装它，或用环境变量 HHAI_AUDIOCPP_DIR 指向它所在的目录。');
-  const weight = weightFor(model.id) ?? familyWeights(model.id);
+  /* 显式权重（文件夹模型，v04 §4.4.3）：存在就直接喂引擎，跳过权重链发现（同 local-audio.mjs 的写法） */
+  const weight = typeof o.weights === 'string' && o.weights && existsSync(o.weights)
+    ? { abs: o.weights, rel: '', family: model.id, bytes: sizeOf(o.weights) }
+    : weightFor(model.id) ?? familyWeights(model.id);
   if (!weight) throw new LocalError('weights-missing', `本机没有找到 ${model.id} 的权重文件。`, '到 设置 → 服务 → 本机服务 里填写权重目录，或把权重放进权重目录。');
+  /* 后端以引擎自己报的为准；voices 家族冷载峰值约 12GB，显存不够时不给 cuda（§3.2-A/C） */
+  const order = await backendsFor(found, { needGb: VOICE_CODEC_FAMILIES.has(model.id) ? VOICE_CODEC_GB : 0 });
+  if (!order.length) throw new LocalError('engine-failed', '音频引擎没有报告任何可用的后端（cpu / vulkan / cuda）。', '重装引擎，或确认它的运行库完整。');
   /** @type {string[]} */
-  const args = ['--task', 'tts', '--family', model.id, '--model', weight.abs, '--backend', found.backend,
+  const args = ['--task', 'tts', '--family', model.id, '--model', weight.abs, '--backend', order[0],
     '--text', o.text, '--out', o.out, '--out-format', 'pcm16'];
   if (o.voice) args.push('--voice-ref', o.voice);
   if (o.voiceId) args.push('--voice-id', o.voiceId);
@@ -280,13 +327,24 @@ async function runAudiocpp(model, o, signal, say) {
   if (o.emotion) args.push('--emotion', o.emotion);
   if (typeof o.speed === 'number' && o.speed > 0) args.push('--speaking-rate', String(o.speed));
   if (typeof o.seed === 'number') args.push('--seed', String(Math.trunc(o.seed)));
-  say?.(`audiocpp: ${model.id} on ${found.backend} (${weight.abs})`);
-  const { code, said } = await runCli(found.exe, args, signal);
-  if (code === ACCESS_VIOLATION) throw new LocalError('engine-crashed', '这个模型在当前引擎上跑不起来（引擎崩溃）。', '换用 CUDA 版引擎，或改用别的模型家族。', { detail: lastLines(said) });
-  if (code !== 0) throw new LocalError('engine-failed', `引擎没有做出声音：${lastLines(said, 3) || '它没有说话'}`, '看日志里的最后几行（~/.hhai-studio/logs/local-models.log）。', { detail: lastLines(said, 8) });
-  const bytes = sizeOf(o.out);
-  if (!bytes) throw new LocalError('engine-failed', `引擎没有写出 ${o.out}：${lastLines(said, 3) || '它没有说话'}`, '看日志里的最后几行（~/.hhai-studio/logs/local-models.log）。', { detail: lastLines(said, 8) });
-  return { path: o.out, bytes, seconds: wavSeconds(require$readFile(o.out)) };
+  const at = args.indexOf('--backend') + 1;
+  for (const [i, backend] of order.entries()) {
+    args[at] = backend;
+    say?.(`audiocpp: ${model.id} on ${backend} (${weight.abs})`);
+    const { code, said } = await runCli(found.exe, args, signal);
+    if (code === 0) {
+      const bytes = sizeOf(o.out);
+      if (!bytes) throw new LocalError('engine-failed', `引擎没有写出 ${o.out}：${lastLines(said, 3) || '它没有说话'}`, '看日志里的最后几行（~/.hhai-studio/logs/local-models.log）。', { detail: lastLines(said, 8) });
+      return { path: o.out, bytes, seconds: wavSeconds(require$readFile(o.out)), backend };
+    }
+    if (i < order.length - 1 && worthFallback(code, said)) {
+      say?.(`audiocpp: ${backend} 没有跑成（exit ${code}），改用 ${order[i + 1]}`);
+      continue;
+    }
+    if (isEngineCrash(code)) throw new LocalError('engine-crashed', CRASHED, '确认本机有支持 Vulkan 的显卡并更新显卡驱动，再试一次。', { detail: lastLines(said) });
+    throw new LocalError('engine-failed', `引擎没有做出声音：${lastLines(said, 3) || '它没有说话'}`, '看日志里的最后几行（~/.hhai-studio/logs/local-models.log）。', { detail: lastLines(said, 8) });
+  }
+  throw new LocalError('engine-failed', '音频引擎没有可用的后端。', '重装引擎，或确认它的运行库完整。');
 }
 
 /**
@@ -383,14 +441,15 @@ async function runIndextts(o, signal, say) {
  * the package names one.
  * @param {{
  *   text: string, out: string, model?: string, voice?: string, voiceId?: string, referenceText?: string,
- *   language?: string, emotion?: string, speed?: number, seed?: number, signal?: AbortSignal, say?: (line: string) => void,
+ *   language?: string, emotion?: string, speed?: number, seed?: number, weights?: string, family?: string,
+ *   signal?: AbortSignal, say?: (line: string) => void,
  * }} o
- * @returns {Promise<{ path: string, bytes: number, seconds: number | null, engine: string, model: string }>}
+ * @returns {Promise<{ path: string, bytes: number, seconds: number | null, engine: string, model: string, backend?: string }>}
  */
 export async function speak(o) {
   const text = String(o.text ?? '').trim();
   if (!text) throw new LocalError('bad-request', '这次没有要读的文字。', '写下要读的那句话，再试一次。');
-  const model = await pickModel('tts', o.model);
+  const model = await modelFor('tts', o);
   /* 有的模型要参考音频的转写文本：给了音频却没给文本，要说清是哪一样缺了 */
   if (model.referenceText === 'required' && o.voice && !o.referenceText) {
     throw new LocalError('bad-request', `${model.name} 需要参考音频里说的内容。`, '把这段录音说的那句话写下来，一起传上来。');
@@ -408,6 +467,7 @@ export async function speak(o) {
         ...(o.emotion ? { emotion: o.emotion } : {}),
         ...(typeof o.speed === 'number' ? { speed: o.speed } : {}),
         ...(typeof o.seed === 'number' ? { seed: o.seed } : {}),
+        ...(typeof o.weights === 'string' && o.weights ? { weights: o.weights } : {}),
       }, o.signal, o.say);
     return { ...made, engine: model.engine, model: model.id };
   } catch (e) {
@@ -420,12 +480,13 @@ export async function speak(o) {
 /**
  * A voice made from a sample of one: the sample kept, and what the engine made of it (a profile, when it makes one).
  * @param {{
- *   sample: string, out?: string, model?: string, referenceText?: string, signal?: AbortSignal, say?: (line: string) => void,
+ *   sample: string, out?: string, model?: string, text?: string, referenceText?: string, weights?: string, family?: string,
+ *   signal?: AbortSignal, say?: (line: string) => void,
  * }} o
- * @returns {Promise<{ path: string, bytes: number, engine: string, model: string, profile: string | null }>}
+ * @returns {Promise<{ path: string, bytes: number, engine: string, model: string, profile: string | null, backend?: string }>}
  */
 export async function cloneVoice(o) {
-  const model = await pickModel('clon', o.model);
+  const model = await modelFor('clon', o);
   const bytes = sizeOf(o.sample);
   if (!bytes) throw new LocalError('sample-bad', '这个音色样本读不出来。', '换一个 5~60 秒、干净的人声样本。');
   /* 有的模型要参考音频的转写文本（zipvoice 就是）：说清是缺文本，不是缺音频 */
@@ -444,21 +505,40 @@ export async function cloneVoice(o) {
   }
   const found = audiocppEngine();
   if (!found) throw new LocalError('engine-missing', '本机没有装音频引擎（audio.cpp）。', '安装它，或用环境变量 HHAI_AUDIOCPP_DIR 指向它所在的目录。');
-  const weight = weightFor(model.id) ?? familyWeights(model.id);
+  /* 显式权重（文件夹模型，v04 §4.4.3）：存在就直接喂引擎，跳过权重链发现 */
+  const weight = typeof o.weights === 'string' && o.weights && existsSync(o.weights)
+    ? { abs: o.weights, rel: '', family: model.id, bytes: sizeOf(o.weights) }
+    : weightFor(model.id) ?? familyWeights(model.id);
   if (!weight) throw new LocalError('weights-missing', `本机没有找到 ${model.id} 的权重文件。`, '到 设置 → 服务 → 本机服务 里填写权重目录，或把权重放进权重目录。');
   const out = o.out ?? `${o.sample}.profile`;
   mkdirSync(dirname(out), { recursive: true });
   /* 待实测: audio.cpp's own help says `--task clon` takes `--voice-ref` (a sample of the voice); `--source-audio` and
      `--target-voice` are spoken of for the conversion task. No cloning weights are on this computer to try it with, so
      this mapping follows the help, and the engine's own words are what is said when it takes it differently. */
-  const args = ['--task', 'clon', '--family', model.id, '--model', weight.abs, '--backend', found.backend,
+  const order = await backendsFor(found, { needGb: VOICE_CODEC_FAMILIES.has(model.id) ? VOICE_CODEC_GB : 0 });
+  if (!order.length) throw new LocalError('engine-failed', '音频引擎没有报告任何可用的后端（cpu / vulkan / cuda）。', '重装引擎，或确认它的运行库完整。');
+  const args = ['--task', 'clon', '--family', model.id, '--model', weight.abs, '--backend', order[0],
     '--voice-ref', o.sample, '--out', out];
+  /* 引擎的 clon 要先拿一段文本 prepare（MOSS 实测：缺 text 直接报 prepare() requires text，出不了档）。
+     调用方没给就补中性句：建档只要求能执行，不要求这句话是用户写的。 */
+  args.push('--text', String(o.text ?? '').trim() || CLONE_TEXT);
   if (o.referenceText) args.push('--reference-text', o.referenceText);
-  o.say?.(`audiocpp: ${model.id} on ${found.backend} (${weight.abs})`);
-  const { code, said } = await runCli(found.exe, args, o.signal);
-  if (code === ACCESS_VIOLATION) throw new LocalError('engine-crashed', '这个模型在当前引擎上跑不起来（引擎崩溃）。', '换用 CUDA 版引擎，或改用别的模型家族。', { detail: lastLines(said) });
-  if (code !== 0) throw new LocalError('engine-failed', `音色复刻没有做成：${lastLines(said, 3) || '引擎没有说话'}`, '看日志里的最后几行（~/.hhai-studio/logs/local-models.log）。', { detail: lastLines(said, 8) });
-  const made = sizeOf(out);
-  if (!made) throw new LocalError('engine-failed', `音色复刻没有做出东西：${lastLines(said, 3) || '引擎没有说话'}`, '看日志里的最后几行（~/.hhai-studio/logs/local-models.log）。', { detail: lastLines(said, 8) });
-  return { path: out, bytes: made, engine: model.engine, model: model.id, profile: out };
+  const at = args.indexOf('--backend') + 1;
+  for (const [i, backend] of order.entries()) {
+    args[at] = backend;
+    o.say?.(`audiocpp: ${model.id} on ${backend} (${weight.abs})`);
+    const { code, said } = await runCli(found.exe, args, o.signal);
+    if (code === 0) {
+      const made = sizeOf(out);
+      if (!made) throw new LocalError('engine-failed', `音色复刻没有做出东西：${lastLines(said, 3) || '引擎没有说话'}`, '看日志里的最后几行（~/.hhai-studio/logs/local-models.log）。', { detail: lastLines(said, 8) });
+      return { path: out, bytes: made, engine: model.engine, model: model.id, profile: out, backend };
+    }
+    if (i < order.length - 1 && worthFallback(code, said)) {
+      o.say?.(`audiocpp: ${backend} 没有跑成（exit ${code}），改用 ${order[i + 1]}`);
+      continue;
+    }
+    if (isEngineCrash(code)) throw new LocalError('engine-crashed', CRASHED, '确认本机有支持 Vulkan 的显卡并更新显卡驱动，再试一次。', { detail: lastLines(said) });
+    throw new LocalError('engine-failed', `音色复刻没有做成：${lastLines(said, 3) || '引擎没有说话'}`, '看日志里的最后几行（~/.hhai-studio/logs/local-models.log）。', { detail: lastLines(said, 8) });
+  }
+  throw new LocalError('engine-failed', '音频引擎没有可用的后端。', '重装引擎，或确认它的运行库完整。');
 }

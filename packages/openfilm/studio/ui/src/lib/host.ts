@@ -1,4 +1,5 @@
 import React from 'react';
+import type { AgentShadowEvent } from './agent-shadow';
 
 /**
  * The app Studio is embedded in, when there is one. An app that shows Studio in its own window (rather than a browser
@@ -15,6 +16,11 @@ export interface HostDeveloper { logs: boolean; changes: boolean }
 /** The project identity and current folder shared with an embedded chat. */
 export interface HostProject { id: string; name: string; path: string }
 export type HostWritingModel = { agent: HostAgentId; options: Record<string, string | number | boolean> };
+
+/** The stage window: whether the picture is shown in a window of its own, and the project it shows (W2). */
+export interface HostStageState { open: boolean; projectId: string | null; reason?: string | null }
+/** Where the main window's player is: the stage window follows it (film seconds, playing at `rate`). */
+export interface HostPlayhead { t: number; playing: boolean; rate: number; rev?: string | null }
 
 export interface StudioHost {
   /** the version of this interface the app speaks */
@@ -55,6 +61,12 @@ export interface StudioHost {
    * timeline, a layer on the picture. A chat lights its pills that point at the same thing.
    */
   onHover?: (ref: StudioRef | null) => void;
+  /**
+   * What the agent is writing in film.html, while its turn runs: the turn's start (with the text written so far, for a
+   * page that begins mid-turn), each write of film.html, and the turn's end. Studio's timeline shows these as a shadow
+   * preview; the film on disk is not touched until the turn's own write lands. Null without an agent to listen to.
+   */
+  onAgentShadow?: (listener: (event: AgentShadowEvent) => void) => () => void;
   /**
    * A panel of the app's own on Studio's left, under the top bar (its chat), drawn by the app in Studio's page: Studio's
    * top bar runs over it; below the bar Studio leaves `width` px free for it while it is open, and its Layout menu
@@ -208,6 +220,21 @@ export interface StudioHost {
   };
 
   /**
+   * The picture in a window of its own, on a second screen (W2): the main window asks for it (`open`), takes it back
+   * (`close`) and hears whether it is open (`status`, `onChange`). While it is, the main window sends where its player is
+   * (`playhead`, about ten times a second) and the stage window follows that line, seeking when it drifts more than 80 ms.
+   * Nothing of the editor is mounted there, and closing it leaves the main window playing.
+   */
+  stageWindow?: {
+    open: (projectId: string) => Promise<{ ok: boolean; open: boolean }>;
+    close: () => Promise<{ ok: boolean }>;
+    status: () => Promise<HostStageState>;
+    onChange: (listener: (state: HostStageState) => void) => () => void;
+    playhead: (playhead: HostPlayhead) => void;
+    onPlayhead: (listener: (playhead: HostPlayhead) => void) => () => void;
+  };
+
+  /**
    * The app picks folders, and knows where a dropped one is: the Projects list gets "Open…", which asks the app for a
    * folder to open as a project (`pick`: null when the person cancelled), and opens a folder dropped on it (`pathOf`:
    * its full path, '' when the app cannot tell). The export's "Save to" asks with its own words and the folder it
@@ -241,7 +268,7 @@ export interface HostUpdateState {
 /** An update of the app, ready to install or installing; `waiting`: why the last Restart did not go ahead. */
 export type HostUpdate = { status: 'ready' | 'installing'; version: string; waiting?: 'agent-busy' | 'exporting' | 'install-failed' | null };
 
-export type HostAgentId = 'openfilm' | 'codex' | 'claude' | 'antigravity' | 'copilot' | 'cursor' | 'opencode' | 'codebuddy' | 'qwen' | 'kimi' | 'minimax' | 'deepseek' | 'byok';
+export type HostAgentId = 'openfilm' | 'codex' | 'claude' | 'antigravity' | 'copilot' | 'cursor' | 'opencode' | 'codebuddy' | 'qwen' | 'kimi' | 'minimax' | 'deepseek' | 'workbuddy' | 'byok';
 /**
  * What was searched for an agent (`agents.diagnose`): the report to copy, the program's name, where it was found, and
  * when it was not, why: chosen-missing (the program chosen is gone) · wsl (only inside WSL, which the app cannot use) ·

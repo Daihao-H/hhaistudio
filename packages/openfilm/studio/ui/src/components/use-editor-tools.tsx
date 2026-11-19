@@ -5,13 +5,15 @@
  * here; the edits go through the page's own edit, one write and one undo step each.
  */
 import * as React from 'react';
-import { AudioLines, HardDriveUpload, Replace, Snowflake } from 'lucide-react';
+import { createPortal } from 'react-dom';
+import { AudioLines, HardDriveUpload, Music, Replace, Scissors, Snowflake, Volume2 } from 'lucide-react';
 
 import { api, projectEvents, type Clip, type Film, type Op, type ProjectSettings } from '@/api';
 import { useT } from '@/i18n';
 import { canReplace, familyOfClip, replaceClip, type ReplaceFamily, type ReplaceFile } from '@/lib/clip-replace';
+import { volumeEdit, volumeOf } from '@/lib/clip-volume';
 import { freezeSourceMs, planFreeze } from '@/lib/freeze-frame';
-import { LOUDNESS_TARGETS, measuredSpan, normalizeVolume } from '@/lib/loudness';
+import { dbToVolume, LOUDNESS_TARGETS, measuredSpan, normalizeVolume, VOLUME_MAX, volumeToDb } from '@/lib/loudness';
 import {
   addMarker, changeMarker, markerClip, nextMarker, parseMarkers, placeMarkers, removeMarker, type Marker, type PlacedMarker,
 } from '@/lib/markers';
@@ -27,6 +29,7 @@ import type { MediaListing } from '@/lib/workspace-resources';
 import { ownTrackHeight, sizeOf, trackHeightsOf, withTrackHeight, TRACK_SIZES, type TrackSize } from '@/lib/track-heights';
 import type { Player } from '@/editor/player';
 import type { OutsideStep } from '@/editor/use-film';
+import { Card, CardActions, CardButton } from './Card';
 import type { ContextMenuEntry } from './ContextMenu';
 import type { MarkerLaneView } from './Timeline';
 import { ClipMarkers, LaneMarkers, MarkerGlyph, type MarkerActions } from './TimelineMarkers';
@@ -38,14 +41,123 @@ const NO_SOLO: ReadonlySet<number> = new Set();
 const REPLACE_PROBE_MS = 8000;
 const REPLACE_GIVE_UP_MS = 30_000;
 
+/** Volumes the timeline's batch-volume menu offers: linear multiples of as-is, 1 = back to default. */
+const BATCH_VOLUMES = [0.25, 0.5, 1, 1.5, 2] as const;
+
 
 /** Whether a clip on the timeline is heard: a sound, or a video with a sound of its own that is not turned off. */
 const sounding = (b: TimelineBlock) => Boolean(b.clipId && b.loc && b.src) && (
   b.kind === 'voice' || b.kind === 'sfx' || b.kind === 'music' || (b.kind === 'video' && b.ownAudio && !b.silent)
 ) && b.volume !== 0;
 
+/** A clip whose sound can be given to the music engine as its reference: the three audio kinds of the timeline. */
+const AUDIO_KINDS: ReadonlySet<TimelineBlock['kind']> = new Set<TimelineBlock['kind']>(['music', 'sfx', 'voice']);
+const AUDIO_FILE = /\.(wav|mp3|m4a|flac|ogg)$/i;
+
+/** The project's own audio path of a clip: its `#t=` trim taken off, and nothing the engine could not read. */
+function projectAudioOf(src: string | undefined): string | null {
+  const path = (src ?? '').split('#')[0]!.trim().replace(/\\/g, '/');
+  if (!path || path.startsWith('/') || /^[a-z][a-z0-9+.-]*:/i.test(path)) return null;
+  if (path.split('/').some((part) => part === '..')) return null;
+  if (path.startsWith('saved/')) return null;
+  return AUDIO_FILE.test(path) ? path : null;
+}
+
+/** What a clip's menu asks of the music workbench: its mode, its reference, and where a continuation fills in. */
+export interface MusicWorkbenchAsk {
+  mode: 'remix' | 'continue';
+  source: string;
+  sourceName?: string;
+  fill: { clipId: string; startMs: number; endMs: number; track: number | null };
+}
+
+/** What a video clip's menu asks of the cutout: its frame, `at` in the video's own seconds (`first`: its first one). */
+export interface VideoCutoutAsk {
+  clipId: string;
+  src: string;
+  at: number;
+  first: boolean;
+  title?: string;
+}
+
+/** A volume as the custom dialog types it in percent: to the tenth, so 1.234 reads `123.4` (and 1 reads `100`). */
+const percentText = (volume: number) => String(Math.round(volume * 1000) / 10);
+
+/**
+ * A batch volume typed by hand: percent (0–500, 100 = as is) or dB (−60–+14 dB, −60 silence), the number following
+ * the unit as it is switched. Enter or 确定 gives it to every sounding clip of the selection — the presets' one write,
+ * one undo step. Esc, the backdrop or the close button leaves everything as it was.
+ */
+function BatchVolumeDialog({ value, onApply, onClose }: { value: number; onApply: (volume: number) => void; onClose: () => void }) {
+  const t = useT();
+  const [unit, setUnit] = React.useState<'pct' | 'db'>('pct');
+  const [text, setText] = React.useState(() => percentText(value));
+  const inputRef = React.useRef<HTMLInputElement>(null);
+  React.useEffect(() => { inputRef.current?.focus(); inputRef.current?.select(); }, []);
+  React.useEffect(() => {
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); onClose(); } };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose]);
+  /* what the number says now: percent over 100, dB heard as the ear does; empty or not a number is no value */
+  const typed = (): number | null => {
+    if (!text.trim()) return null;
+    /* a pasted `−6 dB` or `50%` reads as the same number */
+    const n = Number(text.trim().replace(/[−–]/g, '-').replace(/%/g, '').replace(/\s*d\s*b$/i, '').replace(',', '.'));
+    if (!Number.isFinite(n)) return null;
+    return unit === 'pct' ? Math.round(Math.min(VOLUME_MAX, Math.max(0, n / 100)) * 1000) / 1000 : dbToVolume(n);
+  };
+  const current = typed();
+  const switchUnit = (next: 'pct' | 'db') => {
+    if (next === unit) return;
+    const v = current ?? value;
+    setUnit(next);
+    setText(next === 'pct' ? percentText(v) : volumeToDb(v).toFixed(1));
+  };
+  const apply = () => { if (current != null) onApply(current); };
+
+  if (typeof document === 'undefined') return null;
+  return createPortal(
+    <div className="fixed inset-0 z-[10100] flex items-center justify-center bg-black/45 p-4 backdrop-blur-[2px]" onClick={onClose}>
+      <div className="w-full max-w-[320px]" onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true" aria-label={t('editorTools.batchVolumeCustom')}>
+        <Card title={t('editorTools.batchVolumeCustom')} onClose={onClose}>
+          <div className="mt-2 flex items-center gap-2">
+            <div className="flex h-7 shrink-0 overflow-hidden rounded-lg ring-1 ring-inset ring-[var(--border-strong)]">
+              {(['pct', 'db'] as const).map((u) => (
+                <button
+                  key={u}
+                  type="button"
+                  onClick={() => switchUnit(u)}
+                  aria-pressed={u === unit}
+                  className={`h-full px-2 text-[11.5px] transition ${u === unit ? 'bg-[var(--bg-hover)] text-[var(--text)]' : 'text-[var(--text-muted)] hover:text-[var(--text)]'}`}
+                >
+                  {u === 'pct' ? t('editorTools.volumePercent') : t('editorTools.volumeDb')}
+                </button>
+              ))}
+            </div>
+            <input
+              ref={inputRef}
+              value={text}
+              onChange={(e) => setText(e.target.value)}
+              onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); apply(); } }}
+              inputMode="decimal"
+              aria-label={unit === 'pct' ? t('editorTools.volumePercent') : t('editorTools.volumeDb')}
+              className="h-7 min-w-0 flex-1 rounded-lg border border-[var(--border-strong)] bg-transparent px-2 text-[12.5px] tabular-nums text-[var(--text)] outline-none focus:border-[var(--primary)]"
+            />
+          </div>
+          <CardActions>
+            <CardButton weight="quiet" onClick={onClose}>{t('confirm.cancel')}</CardButton>
+            <CardButton weight="primary" disabled={current == null} onClick={apply}>{t('confirm.ok')}</CardButton>
+          </CardActions>
+        </Card>
+      </div>
+    </div>,
+    document.body,
+  );
+}
+
 export function useEditorTools({
-  projectId, tracks, film, settings, patchSettings, player, timeRef, seek, edit, record, editModel, selectedClipIds, listing, toast, pickFile,
+  projectId, tracks, film, settings, patchSettings, player, timeRef, seek, edit, record, editModel, selectedClipIds, listing, toast, pickFile, onMusicWorkbench, onVideoCutout,
 }: {
   projectId: string;
   tracks: readonly TimelineTrack[];
@@ -69,6 +181,10 @@ export function useEditorTools({
    * path there comes back (null: cancelled). Missing: the replace menu has only the project's files.
    */
   pickFile?: (family: ReplaceFamily) => Promise<string | null>;
+  /** a clip's menu asks for the music workbench (ProjectView holds the request and opens the drawer on it) */
+  onMusicWorkbench?: (ask: MusicWorkbenchAsk) => void;
+  /** a video clip's menu asks for its cutout (ProjectView makes it and opens its little panel) */
+  onVideoCutout?: (ask: VideoCutoutAsk) => void;
 }) {
   const t = useT();
   const keyHint = useKeyHint();
@@ -264,6 +380,38 @@ export function useEditorTools({
     }
   }, [projectId, edit, toast, t]);
 
+  /* ── batch volume: one absolute level for every sounding clip in the selection (one write, one undo step) ──
+     Mirrors normalize: filter to what is heard, refuse a locked track, then one props op for all of them.
+     volumeEdit picks film.html's `volume` vs a code film's `gainDb` by the clip's loc, and removes the key at 1.
+     The five presets and the custom dialog both write here, so a typed level is the same single undo step. */
+  const applyBatchVolume = React.useCallback(async (blocks: readonly TimelineBlock[], target: number) => {
+    const heardBlocks = blocks.filter(sounding);
+    if (!heardBlocks.length) { toast.show(t('editorTools.batchVolumeNone')); return; }
+    if (heardBlocks.some((b) => tracksRef.current.some((tr) => tr.locked && tr.blocks.some((x) => x.id === b.id)))) { toast.show(t('timeline.trackLocked')); return; }
+    const edits = heardBlocks.flatMap((b) => {
+      const e = volumeEdit(b, target);
+      return e ? [{ clip: b.clipId!, prop: e.prop, value: e.value as number | null }] : [];
+    });
+    if (!edits.length) { toast.show(t('editorTools.batchVolumeSame')); return; }
+    const failed = await edit([{ op: 'props', edits }], `history.stepBatchVolume|${Math.round(target * 100)}`);
+    if (failed) { toast.showError(failed); return; }
+    toast.show(t('editorTools.batchVolumeDone').replace('{n}', String(edits.length)).replace('{pct}', String(Math.round(target * 100))));
+  }, [edit, toast, t]);
+
+  /* the custom level's dialog: opened with the selection as it was, its starting level the first sounding clip's */
+  const [volumeAsk, setVolumeAsk] = React.useState<{ blocks: readonly TimelineBlock[]; value: number } | null>(null);
+  const askBatchVolume = React.useCallback((blocks: readonly TimelineBlock[]) => {
+    const first = blocks.find(sounding);
+    if (!first) return;
+    setVolumeAsk({ blocks, value: volumeOf(first) });
+  }, []);
+  const onBatchVolumeTyped = React.useCallback((value: number) => {
+    const ask = volumeAsk;
+    setVolumeAsk(null);
+    if (ask) void applyBatchVolume(ask.blocks, value);
+  }, [volumeAsk, applyBatchVolume]);
+  const closeBatchVolume = React.useCallback(() => setVolumeAsk(null), []);
+
   /* ── freeze frame ── */
   const freeze = React.useCallback(async (block: TimelineBlock) => {
     const at = timeRef.current;
@@ -362,9 +510,45 @@ export function useEditorTools({
         onSelect: () => { void normalize(blocks, target.lufs); },
       })),
     });
+    out.push({
+      id: 'batch-volume',
+      label: t('editorTools.batchVolume'),
+      icon: <Volume2 size={14} />,
+      disabled: !anySound,
+      hint: t('editorTools.batchVolumeNone'),
+      submenu: [
+        ...BATCH_VOLUMES.map((v) => ({
+          id: `batch-volume:${v}`,
+          label: `${Math.round(v * 100)}%`,
+          onSelect: () => { void applyBatchVolume(blocks, v); },
+        })),
+        { id: 'batch-volume-sep', separator: true as const },
+        { id: 'batch-volume-custom', label: t('editorTools.batchVolumeCustom'), onSelect: () => askBatchVolume(blocks) },
+      ],
+    });
     if (one?.kind === 'video' && one.clipId && one.src && !/\.(png|jpe?g|gif|webp|avif|svg)$/i.test(one.src)) {
       const inside = freezeSourceMs(one, atMs) != null;
       out.push({ id: 'freeze', label: t('editorTools.freeze'), icon: <Snowflake size={14} />, disabled: !inside, hint: t('editorTools.freezeOutside'), onSelect: () => { void freeze(one); } });
+    }
+    /* a video's background taken out: one frame of it, the local model's, kept as the clip's mask */
+    if (one?.kind === 'video' && one.clipId && one.src && onVideoCutout) {
+      const clip = filmRef.current?.tracks.flatMap((tr) => tr.clips).find((c) => c.id === one.clipId);
+      const inside = freezeSourceMs(one, atMs);
+      const ask = (first: boolean) => {
+        const at = first ? (clip?.time?.[0] ?? 0) : inside == null ? null : inside / 1000;
+        if (at == null) { toast.show(t('editorTools.freezeOutside')); return; }
+        onVideoCutout({ clipId: one.clipId!, src: one.src!.split('#')[0]!, at, first, ...(one.title ? { title: one.title } : {}) });
+      };
+      out.push({
+        id: 'cutout',
+        label: t('editorTools.cutout'),
+        icon: <Scissors size={14} />,
+        disabled: !clip,
+        submenu: [
+          { id: 'cutout-current', label: t('editorTools.cutoutCurrent'), onSelect: () => ask(false) },
+          { id: 'cutout-first', label: t('editorTools.cutoutFirst'), onSelect: () => ask(true) },
+        ],
+      });
     }
     if (one?.clipId) {
       const choices = replaceEntries(one);
@@ -379,8 +563,32 @@ export function useEditorTools({
       const on = atMs >= one.startMs && atMs < one.endMs;
       out.push({ id: 'clip-marker', label: t('editorTools.markerAddClip'), icon: <MarkerGlyph size={14} />, shortcut: keyHint('add-marker'), disabled: !on, hint: t('editorTools.freezeOutside'), onSelect: () => addMarkerHere(one) });
     }
+    /* AI music from one audio clip: its own sound the reference, and (a continuation) a place to fill in behind it */
+    if (one?.clipId && one.src && AUDIO_KINDS.has(one.kind) && onMusicWorkbench) {
+      const source = projectAudioOf(one.src);
+      const track = tracksRef.current.find((row) => row.blocks.some((b) => b.id === one.id));
+      const docIndex = track?.docIndex ?? null;
+      const ask = (mode: 'remix' | 'continue') => {
+        if (!source) { toast.show(t('editorTools.aiMusicNoSource')); return; }
+        if (docIndex != null && tracksRef.current.some((row) => row.docIndex === docIndex && row.locked)) { toast.show(t('timeline.trackLocked')); return; }
+        onMusicWorkbench({
+          mode, source,
+          ...(one.title ? { sourceName: one.title } : {}),
+          fill: { clipId: one.clipId!, startMs: one.startMs, endMs: one.endMs, track: docIndex },
+        });
+      };
+      out.push({
+        id: 'ai-music',
+        label: t('editorTools.aiMusic'),
+        icon: <Music size={14} />,
+        submenu: [
+          { id: 'ai-music-remix', label: t('editorTools.aiMusicRemix'), onSelect: () => ask('remix') },
+          { id: 'ai-music-continue', label: t('editorTools.aiMusicContinue'), onSelect: () => ask('continue') },
+        ],
+      });
+    }
     return out;
-  }, [measuring, media, normalize, freeze, replaceEntries, addMarkerHere, timeRef, t, keyHint]);
+  }, [measuring, media, normalize, applyBatchVolume, askBatchVolume, freeze, replaceEntries, addMarkerHere, timeRef, t, keyHint, onMusicWorkbench, onVideoCutout, toast]);
 
   /* ── what the timeline draws ── */
   const clipMarkersByTrack = React.useMemo(() => {
@@ -414,6 +622,10 @@ export function useEditorTools({
     tracks: shownTracks,
     timeline: { solo: soloProp, markerLane, onAddMarker, rulerMenu, trackOverlay, snapPointsMs, onResizeTrack, onReplaceDrop },
     menuExtra,
+    /** the custom batch-volume dialog, drawn by the page (null while closed) */
+    batchVolumeDialog: volumeAsk
+      ? <BatchVolumeDialog value={volumeAsk.value} onApply={onBatchVolumeTyped} onClose={closeBatchVolume} />
+      : null,
     /** what can replace a clip (the inspector's Replace) */
     replaceEntries,
     headMenuExtra,

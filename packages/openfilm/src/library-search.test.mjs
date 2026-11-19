@@ -178,4 +178,10 @@ test('--take copies a thing into the project and says what to write in film.html
     const look = await libraryGet('filter', { take: 'openfilm/filters/warm-film' });
     assert.match(look.lines.join('\n'), /in Studio/);
     assert.equal((await libraryGet('transition', { take: 'openfilm/nope' })).code, 2);
-    assert.equal((await libraryGet('music-search', { take: 'openfilm/
+    assert.equal((await libraryGet('music-search', { take: 'openfilm/transitions/glitch' })).code, 2, 'a thing of its own kind');
+    process.chdir(tmpdir());
+    assert.equal((await libraryGet('sfx-search', { take: 'sounds/whoosh.m4a' })).code, 2, 'not in a project');
+  } finally {
+    process.chdir(before);
+  }
+});

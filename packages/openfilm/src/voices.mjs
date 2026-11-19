@@ -176,6 +176,11 @@ export function checkSample(seconds) {
  */
 
 /**
+ * meta.json as it is on disk: only what a voice report reads, each field checked before it is used.
+ * @typedef {{ duration?: unknown, name?: unknown, createdAt?: unknown, sampleRate?: unknown, channels?: unknown, source?: unknown, engine?: unknown, model?: unknown, params?: Record<string, unknown> }} VoiceMeta
+ */
+
+/**
  * What a voice is, read from its own meta.json.
  * @param {string} id
  * @returns {Voice | null}
@@ -185,6 +190,7 @@ export function readVoice(id) {
   try { at = voiceFolder(id); } catch { return null; }
   const metaAt = join(at, META_FILE);
   if (!existsSync(metaAt)) return null;
+  /** @type {VoiceMeta} */
   let meta = {};
   try { meta = JSON.parse(readFileSync(metaAt, 'utf8')) ?? {}; } catch { meta = {}; }
   /** @type {number[]} */
@@ -251,6 +257,7 @@ export async function saveVoice(voice) {
     copyFileSync(voice.reference, reference);
   }
   /* its shape, as numbers: a page draws it without opening the audio */
+  /** @type {number[]} */
   let peaks = [];
   try { peaks = waveform(readFileSync(reference)); } catch { /* no shape: the voice is still there */ }
   writeFileSync(join(at, PEAKS_FILE), `${JSON.stringify({ peaks, seconds: voice.duration ?? null })}\n`, 'utf8');
@@ -324,7 +331,7 @@ export function voiceSample(id) {
  * @param {string} reference
  * @param {string} out
  * @param {{ programs?: { ffmpeg: string, ffprobe: string, dir: string | null }, width?: number, height?: number }} [options]
- * @returns {boolean}
+ * @returns {Promise<boolean>}
  */
 export async function makeWaveform(reference, out, { programs, width = 800, height = 160 } = {}) {
   const bin = programs ?? ffmpegPrograms();

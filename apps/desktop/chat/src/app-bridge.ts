@@ -12,10 +12,6 @@ export type Theme = 'light' | 'dark';
 export interface Project { id: string; name: string; path: string }
 /** Whether Studio has ffmpeg: the app downloads its own when the computer has none (null: not known yet). */
 export type FfmpegState = boolean | null | { state: 'downloading'; progress?: number } | { state: 'failed'; message?: string };
-/**
- * Where an update is (src/update-controller.mjs). The chat shows only a ready one, and why Restart had to wait
- * (`error`: 'agent-busy' | 'exporting' | 'install-failed'); a failed check is the menu's to say.
- */
 interface AppBridge {
   hello(): Promise<{ platform: string; flavor: string; theme: Theme; language: string; chatOpen: boolean; project: Project | null; selection: StudioSelection | null; ffmpeg: FfmpegState; version: string; chatMin: number }>;
   onTheme(listener: (theme: Theme) => void): () => void;

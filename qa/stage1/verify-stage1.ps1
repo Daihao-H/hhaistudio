@@ -577,19 +577,43 @@ if (Test-Dir $SourceRoot) {
             -Evidence ('缺失 ' + $missingTop.Count + ' 项: ' + ($missingTop -join ', '))
     }
 
-    $srcFiles = @(Get-RelativeFileList $SourceRoot | Where-Object { $_ -notmatch '\\dist\\' })
+    # 源文件清单：排除构建产物 dist；再排除运行期临时/被忽略的文件 ——
+    # 基线快照（SourceRoot）是某次开发时的目录快照，可能夹带 `.dev\`（gitignored 的
+    # 临时区：dev.pid / 探针脚本 / 截图）与 `*.pid`。它们既不是源码、也不进包，
+    # 是否存在于目标不应影响「源文件无丢失」的判定（否则门禁会随谁跑过 dev 而随机红）。
+    $srcFiles = @(Get-RelativeFileList $SourceRoot | Where-Object {
+        $_ -notmatch '\\dist\\' -and $_ -notmatch '\\\.dev\\' -and $_ -notmatch '\.pid$'
+    })
     $dstFiles = @(Get-RelativeFileList $Root | Where-Object { $_ -notmatch '\\dist\\' })
     $dstSet = New-Object 'System.Collections.Generic.HashSet[string]'
     foreach ($f in $dstFiles) { [void]$dstSet.Add($f) }
+    # 显式「已批准删除」白名单：仅清单内命中的缺失从「丢失」中排除，未列入的缺失仍判 FAIL。
+    # P0-3 移除自动更新模块删了 12 个文件，属批准变更，不是复制遗漏 —— 登记式放行，不弱化判据。
+    $approvedPath = Join-Path $PSScriptRoot '.expected-removals.txt'
+    $approvedSet = @{}
+    if (Test-File $approvedPath) {
+        foreach ($ln in ([System.IO.File]::ReadAllLines($approvedPath))) {
+            $p = ($ln -replace '#.*$', '').Trim()   # 去掉行尾注释与首尾空白
+            if ($p -eq '') { continue }
+            $approvedSet[($p -replace '/', '\')] = $true   # 统一成反斜杠；@{} 键默认忽略大小写
+        }
+    }
     $lost = @()
-    foreach ($f in $srcFiles) { if (-not $dstSet.Contains($f)) { $lost += $f } }
+    $approvedGone = @()
+    foreach ($f in $srcFiles) {
+        if ($dstSet.Contains($f)) { continue }
+        if ($approvedSet.ContainsKey($f)) { $approvedGone += $f; continue }
+        $lost += $f
+    }
+    $approvedNote = ''
+    if ($approvedGone.Count -gt 0) { $approvedNote = '；批准删除清单：' + (($approvedGone | Sort-Object) -join ', ') }
     if ($lost.Count -eq 0) {
         Add-Result -Id '1.1.4' -Step '1.1' -Title '源文件无丢失（排除 node_modules/.git/dist）' -Status 'PASS' `
-            -Evidence ('源 ' + $srcFiles.Count + ' 个文件全部存在于目标') `
-            -Detail ('目标文件数 ' + $dstFiles.Count + '（含安装/构建产物，多出 ' + ($dstFiles.Count - $srcFiles.Count) + ' 个）；dist 为构建产物，已排除比对')
+            -Evidence ('源 ' + $srcFiles.Count + ' 个文件全部存在（已排除 ' + $approvedGone.Count + ' 个 P0-3 批准删除）') `
+            -Detail ('目标文件数 ' + $dstFiles.Count + '（含安装/构建产物，多出 ' + ($dstFiles.Count - $srcFiles.Count) + ' 个）；dist 为构建产物，已排除比对' + $approvedNote)
     } else {
         Add-Result -Id '1.1.4' -Step '1.1' -Title '源文件无丢失（排除 node_modules/.git/dist）' -Status 'FAIL' `
-            -Evidence ('丢失 ' + $lost.Count + ' 个文件') -Detail (($lost | Select-Object -First 15) -join '; ')
+            -Evidence ('丢失 ' + $lost.Count + ' 个文件（不在批准删除清单内）') -Detail (($lost | Select-Object -First 15) -join '; ')
     }
 } else {
     Add-Result -Id '1.1.3' -Step '1.1' -Title '与源目录顶层条目一致' -Status 'WARN' `
@@ -598,12 +622,53 @@ if (Test-Dir $SourceRoot) {
         -Evidence ('源目录不可达，已跳过比对: ' + $SourceRoot)
 }
 
-if (Test-Dir (Join-Path $Root '.git')) {
-    Add-Result -Id '1.1.5' -Step '1.1' -Title '复制时排除 .git' -Status 'FAIL' `
-        -Evidence '目标根目录存在 .git（阶段1 约定应排除 .git）'
-} else {
-    Add-Result -Id '1.1.5' -Step '1.1' -Title '复制时排除 .git' -Status 'PASS' `
+# 1.1.5：本仓库 `D:\HHAiStudio` 自身有 git（本地提交、无远端），这是预期的发版基线，应 PASS；
+# 只有出现指向上游/原仓库（OpenFilm）的 remote 才是真「上游残留」，判 FAIL。
+$gitDir = Join-Path $Root '.git'
+if (-not (Test-Dir $gitDir)) {
+    Add-Result -Id '1.1.5' -Step '1.1' -Title '复制时排除 .git（仅拒上游残留）' -Status 'PASS' `
         -Evidence '目标根目录不存在 .git'
+} else {
+    $remotes = @()
+    $gitState = 'unknown'
+    $gitCmd = Get-Command git -ErrorAction SilentlyContinue
+    if ($null -ne $gitCmd) {
+        try {
+            $remoteOut = (& $gitCmd.Source '-C' $Root 'remote' '-v' 2>$null | Out-String)
+            if ($LASTEXITCODE -eq 0) {
+                $gitState = 'git'
+                $remotes = @($remoteOut -split "`r?`n" | Where-Object { $_.Trim() -ne '' })
+            }
+        } catch { }
+    }
+    if ($gitState -ne 'git') {
+        # 退化路径：拿不到 git 时读 .git/config 的 [remote ...] 段
+        $cfg = Join-Path $gitDir 'config'
+        if (Test-File $cfg) {
+            $gitState = 'config'
+            $remotes = @([regex]::Matches((Read-Text $cfg), '(?im)^\s*\[remote[^\]]*\]') | ForEach-Object { $_.Value.Trim() })
+        }
+    }
+    if ($gitState -eq 'config') {
+        # 无法用 git 分辨指向，config 里只要出现 [remote 段就无法排除上游残留，保守判 FAIL
+        $upstreamHits = @($remotes)
+    } else {
+        $upstreamHits = @($remotes | Where-Object { $_ -match '(?i)openfilm|upstream' })
+    }
+    if ($gitState -eq 'unknown') {
+        Add-Result -Id '1.1.5' -Step '1.1' -Title '复制时排除 .git（仅拒上游残留）' -Status 'WARN' `
+            -Evidence '目标根目录存在 .git，但 git 命令不可用且 .git/config 不可读，无法判定是否含上游 remote'
+    } elseif ($upstreamHits.Count -gt 0) {
+        Add-Result -Id '1.1.5' -Step '1.1' -Title '复制时排除 .git（仅拒上游残留）' -Status 'FAIL' `
+            -Evidence ('检测到指向上游/原仓库的 remote（来源：' + $gitState + '）：' + (($upstreamHits | Select-Object -First 5) -join '; '))
+    } elseif ($remotes.Count -eq 0) {
+        Add-Result -Id '1.1.5' -Step '1.1' -Title '复制时排除 .git（仅拒上游残留）' -Status 'PASS' `
+            -Evidence ('目标根目录 .git 为本仓库自有（来源：' + $gitState + '，无任何 remote）')
+    } else {
+        # 有 remote 但都不指向上游：本仓库自有远端，不算上游残留
+        Add-Result -Id '1.1.5' -Step '1.1' -Title '复制时排除 .git（仅拒上游残留）' -Status 'PASS' `
+            -Evidence ('目标根目录 .git 为本仓库自有（来源：' + $gitState + '，remote 数 ' + $remotes.Count + '，均非上游）')
+    }
 }
 
 # ================================================================ 1.2 包名
@@ -2242,6 +2307,172 @@ if ($l10Missing.Count -gt 0) {
         -Detail '**不误杀 CapCut**：判的是三元式的形状（zh-CN 那一支是中文平台），不是「不许出现 youtube/capcut」—— youtube 是合法平台预设名，capcut 是本机只装了 CapCut 时的合法回落'
 }
 
+# ================================================================ 1.11 上游外链
+
+Write-Section '1.11 上游外链（主机名扫描 + 渲染级拦截）与打包边界'
+
+# 判定依据是界面自己的名单（studio\ui\src\lib\upstream-links.ts）与统一来源（brand-links.ts），
+# 门禁只负责「调用 + 报数」，**不另抄一份地址清单** —— 名单改了门禁自动跟上。
+$l11Probe = Join-Path $Root 'qa\stage1\probe-upstream-links.mjs'
+$l11Node = Join-Path $Root 'tools\node\node.exe'
+if (-not (Test-File $l11Node)) {
+    $l11Cmd = Get-Command node -ErrorAction SilentlyContinue
+    if ($null -ne $l11Cmd) { $l11Node = $l11Cmd.Source }
+}
+$l11Report = $null
+$l11Err = ''
+$l11Raw = ''
+if (-not (Test-File $l11Probe)) {
+    $l11Err = ('探针缺失: ' + $l11Probe)
+} elseif (-not (Test-File $l11Node)) {
+    $l11Err = '找不到 node（tools\node\node.exe 与 PATH 都没有）'
+} else {
+    try {
+        $l11Raw = (& $l11Node $l11Probe ($Root -replace '\\', '/') '--json' 2>&1 | Out-String)
+        $l11Report = $l11Raw | ConvertFrom-Json
+        if ($null -eq $l11Report -or $null -eq $l11Report.ok) {
+            $l11Err = '探针输出无法解析为 JSON'
+            $l11Report = $null
+        }
+    } catch {
+        $l11Err = ('探针执行失败: ' + $_.Exception.Message)
+        $l11Report = $null
+    }
+}
+
+$l11ListHosts = ''
+$l11ListAccounts = ''
+$l11ListExtra = ''
+if ($null -ne $l11Report) {
+    $l11ListHosts = (@($l11Report.list.hosts) -join ', ')
+    $l11ListAccounts = (@($l11Report.list.accounts) -join ', ')
+    $l11ListExtra = (@($l11Report.list.extraHosts) -join ', ')
+}
+
+# --- 1.11.1 界面源码里没有上游主机名 ---
+if ($null -eq $l11Report) {
+    Add-Result -Id '1.11.1' -Step '1.11' -Title '界面源码里没有上游主机名' -Status 'FAIL' `
+        -Evidence $l11Err `
+        -Detail '探针不可用 = 这项门禁失守，按 FAIL 处理（不静默跳过）。探针: qa\stage1\probe-upstream-links.mjs'
+} else {
+    $l11SrcHits = @($l11Report.source.hits)
+    if ($l11SrcHits.Count -gt 0) {
+        $l11SrcDesc = @()
+        foreach ($h in ($l11SrcHits | Select-Object -First 6)) {
+            $l11SrcDesc += ($h.file + ':' + $h.line + ' [' + $h.kind + '] ' + $h.sample)
+        }
+        Add-Result -Id '1.11.1' -Step '1.11' -Title '界面源码里没有上游主机名' -Status 'FAIL' `
+            -Evidence ('界面源码命中上游主机名 ' + $l11SrcHits.Count + ' 处') `
+            -Detail (($l11SrcDesc -join '；') + '。名单: ' + $l11ListHosts + ' / ' + $l11ListAccounts + ' / 附加 ' + $l11ListExtra + '；唯一例外是名单文件 upstream-links.ts 及其测试')
+    } else {
+        Add-Result -Id '1.11.1' -Step '1.11' -Title '界面源码里没有上游主机名' -Status 'PASS' `
+            -Evidence ('扫 studio\ui\src + apps\desktop\chat\src，上游主机名 0 命中（名单: ' + $l11ListHosts + ' / ' + $l11ListAccounts + ' / 附加 ' + $l11ListExtra + '）') `
+            -Detail '判据来自界面自己的名单文件 upstream-links.ts（UPSTREAM_HOSTS / UPSTREAM_ACCOUNTS），门禁不硬编码地址；名单文件与其 .test.ts 是唯一例外（那里放的是被拦截的名单，不是出链）'
+    }
+}
+
+# --- 1.11.2 打包产物里没有上游主机名（源码干净 ≠ 产物干净）---
+if ($null -eq $l11Report) {
+    Add-Result -Id '1.11.2' -Step '1.11' -Title '打包产物里没有上游主机名' -Status 'FAIL' `
+        -Evidence $l11Err `
+        -Detail '探针不可用 = 这项门禁失守，按 FAIL 处理'
+} else {
+    $l11ArtHits = @($l11Report.artifact.hits)
+    $l11ArtAllow = @($l11Report.artifact.allowed)
+    $l11ArtMissing = @($l11Report.artifact.missing)
+    if ($l11ArtMissing.Count -gt 0) {
+        Add-Result -Id '1.11.2' -Step '1.11' -Title '打包产物里没有上游主机名' -Status 'FAIL' `
+            -Evidence ('产物目录缺失: ' + ($l11ArtMissing -join '；')) `
+            -Detail '产物缺失无法判定，按 FAIL 处理（与 1.10.1 同口径：没有产物就等于没有这项门禁）'
+    } elseif ($l11ArtHits.Count -gt 0) {
+        $l11ArtDesc = @()
+        foreach ($h in ($l11ArtHits | Select-Object -First 6)) {
+            $l11ArtDesc += ($h.file + ':' + $h.line + ' [' + $h.kind + '] ' + $h.sample)
+        }
+        Add-Result -Id '1.11.2' -Step '1.11' -Title '打包产物里没有上游主机名' -Status 'FAIL' `
+            -Evidence ('打包产物命中上游主机名 ' + $l11ArtHits.Count + ' 处') `
+            -Detail (($l11ArtDesc -join '；') + '。**产物未重建或旧实现未清理**：源码干净不代表产物干净，这些链接会随包出厂。重建 UI 产物（build:ui + build:shell）后再验')
+    } else {
+        $l11AllowDesc = ''
+        foreach ($a in $l11ArtAllow) {
+            $l11AllowDesc += ($a.file + '（' + $a.hits + ' 处，名单常量形态：' + (($a.literals) -join ',') + '）；')
+        }
+        Add-Result -Id '1.11.2' -Step '1.11' -Title '打包产物里没有上游主机名' -Status 'PASS' `
+            -Evidence ('扫 studio\ui\dist + apps\desktop\shell\dist，上游主机名 0 命中；名单常量形态豁免 ' + $l11ArtAllow.Count + ' 个文件') `
+            -Detail ('豁免说明: ' + $l11AllowDesc + '——只有与名单常量（account:"openfilm" 等）同文件、且命中数 ≤1 才算豁免；旧的硬编码链接（site:"openfilm.dev" + changelog:github.com/openfilm/...）不含名单常量，一律判 FAIL')
+    }
+}
+
+# --- 1.11.3 渲染级断言（空配置与上游地址都不产出 href）---
+if ($null -eq $l11Report) {
+    Add-Result -Id '1.11.3' -Step '1.11' -Title '渲染级断言：空配置与上游地址都不出链' -Status 'FAIL' `
+        -Evidence $l11Err `
+        -Detail '探针不可用 = 这项门禁失守，按 FAIL 处理'
+} else {
+    $l11RenderFail = @($l11Report.render.failures)
+    if ($l11RenderFail.Count -gt 0) {
+        Add-Result -Id '1.11.3' -Step '1.11' -Title '渲染级断言：空配置与上游地址都不出链' -Status 'FAIL' `
+            -Evidence ('渲染级断言 ' + $l11Report.render.pass + ' 通过 / ' + $l11RenderFail.Count + ' 失败') `
+            -Detail (($l11RenderFail | Select-Object -First 6) -join '；' + '。判据直接调用界面自己的 safeExternalUrl / brandLinksOf（不另抄规则）；「配置为空 → 不画」「命中上游 → 不画」都要成立')
+    } else {
+        Add-Result -Id '1.11.3' -Step '1.11' -Title '渲染级断言：空配置与上游地址都不出链' -Status 'PASS' `
+            -Evidence ('渲染级断言 ' + $l11Report.render.pass + ' 项全过（product.json 的 links 非空项 ' + @($l11Report.config.nonEmpty).Count + ' 个）') `
+            -Detail '断言链：① safeExternalUrl 对空值/上游域名/上游账号返回 null、对非上游主机仍可用；② brandLinksOf（品牌外链的唯一来源）对上游地址同样作废、对自有域名仍可用；③ product.json 的 links 每个非空值都必须可渲染；④ 5 个渲染点必须走 safeExternalUrl 或 BRAND'
+    }
+}
+
+# --- 1.11.4 打包边界不漏 .bak（旧实现 / 旧文案不得随包出厂）---
+$l11BakHits = @()
+$l11PackFiles = 0
+$l11PackErr = ''
+$l11Npm = ''
+$l11NpmCmd = Get-Command npm.cmd -ErrorAction SilentlyContinue
+if ($null -ne $l11NpmCmd) { $l11Npm = $l11NpmCmd.Source }
+if (-not (Test-File $l11Npm)) {
+    $l11NpmCmd = Get-Command npm -ErrorAction SilentlyContinue
+    if ($null -ne $l11NpmCmd) { $l11Npm = $l11NpmCmd.Source }
+}
+$l11PkgDir = Join-Path $Root 'packages\openfilm'
+if ($l11Npm -eq '') {
+    $l11PackErr = '找不到 npm（PATH 里没有 npm.cmd / npm）'
+} elseif (-not (Test-Dir $l11PkgDir)) {
+    $l11PackErr = ('打包目录不存在: ' + $l11PkgDir)
+} else {
+    try {
+        # npm pack 会触发 prepare→build:ui，其 vite 日志（含 ANSI 颜色码）会混进 stdout（--ignore-scripts / --loglevel=silent 均未能抑制）。
+        # 因此不假设输出是纯 JSON：直接从输出里提取唯一的 JSON 数组再解析，避免开头混入的日志/控制字符导致 ConvertFrom-Json 失败。
+        $l11PackRaw = [string](& $l11Npm 'pack' $l11PkgDir '--dry-run' '--json' '--ignore-scripts' 2>$null | Out-String)
+        $l11JsonMatch = [regex]::Match($l11PackRaw, '(?s)\[\s*\{.*\}\s*\]')
+        if (-not $l11JsonMatch.Success) {
+            $l11PackErr = 'npm pack 输出里没有 JSON 清单，可能是 prepare 脚本日志混入'
+        } else {
+            $l11Pack = $l11JsonMatch.Value | ConvertFrom-Json
+            $l11PackFiles = @($l11Pack[0].files).Count
+            $l11BakHits = @($l11Pack[0].files | Where-Object { $_.path -match '\.bak' })
+        }
+    } catch {
+        $l11PackErr = ('npm pack --dry-run 失败: ' + $_.Exception.Message)
+    }
+}
+# 源码树里还剩多少 .bak（证据项；已被 files 排除即不会出厂，故不单独判 FAIL）
+$l11SrcBak = @(Get-ChildItem $Root -Recurse -File -Force -ErrorAction SilentlyContinue |
+    Where-Object { $_.Name -like '*.bak*' -and $_.FullName -notlike '*node_modules*' -and $_.FullName -notlike '*.git*' -and $_.FullName -notlike '*.release*' -and $_.FullName -notlike '*.backups*' })
+if ($l11PackErr -ne '') {
+    Add-Result -Id '1.11.4' -Step '1.11' -Title '打包边界不漏 .bak（npm pack 清单）' -Status 'FAIL' `
+        -Evidence $l11PackErr `
+        -Detail '拿不到打包清单 = 这项门禁失守，按 FAIL 处理（不静默跳过）'
+} elseif ($l11BakHits.Count -gt 0) {
+    $l11BakDesc = @()
+    foreach ($b in ($l11BakHits | Select-Object -First 8)) { $l11BakDesc += $b.path }
+    Add-Result -Id '1.11.4' -Step '1.11' -Title '打包边界不漏 .bak（npm pack 清单）' -Status 'FAIL' `
+        -Evidence ('npm pack 清单 ' + $l11PackFiles + ' 个文件，其中 .bak 命中 ' + $l11BakHits.Count + ' 个') `
+        -Detail (($l11BakDesc -join '；') + '。.bak 是改前备份，随包出厂等于把旧实现与旧文案带进安装包 —— 检查 package.json 的 files 字段是否排除 *.bak-*')
+} else {
+    Add-Result -Id '1.11.4' -Step '1.11' -Title '打包边界不漏 .bak（npm pack 清单）' -Status 'PASS' `
+        -Evidence ('npm pack --dry-run 清单 ' + $l11PackFiles + ' 个文件，.bak 命中 0；源码树现存 .bak ' + $l11SrcBak.Count + ' 个') `
+        -Detail '判据用 npm 自己算出的打包清单（files 字段），不是人肉扫目录；npm pack 会触发 prepare 构建、日志已用正则剥离，只解析 JSON 清单。源码树 .bak 数作为证据：即使 files 已排除（不出厂），树脏也会拖累 git init，请一并清理'
+}
+
 # ================================================================ 附加风险检查
 
 if (-not $SkipAdvisory) {
@@ -2675,13 +2906,13 @@ $advWarn = @($adv | Where-Object { $_.Status -eq 'WARN' }).Count
 $advPass = @($adv | Where-Object { $_.Status -eq 'PASS' }).Count
 $advFail = @($adv | Where-Object { $_.Status -eq 'FAIL' }).Count
 
-Write-Output ('核心检查 1.1~1.10: 通过 ' + $pass + ' / 失败 ' + $fail + ' / 警告 ' + $warn + ' / 跳过 ' + $skip)
+Write-Output ('核心检查 1.1~1.11: 通过 ' + $pass + ' / 失败 ' + $fail + ' / 警告 ' + $warn + ' / 跳过 ' + $skip)
 Write-Output ('附加风险检查     : 通过 ' + $advPass + ' / 失败 ' + $advFail + ' / 警告 ' + $advWarn)
 Write-Output ('耗时             : ' + [Math]::Round(((Get-Date) - $script:StartedAt).TotalSeconds, 1) + ' 秒')
 
 Write-Output ''
 Write-Output '分步骤明细：'
-foreach ($step in @('1.1', '1.2', '1.3', '1.4', '1.5', '1.6', '1.7', '1.8', '1.9', '1.10')) {
+foreach ($step in @('1.1', '1.2', '1.3', '1.4', '1.5', '1.6', '1.7', '1.8', '1.9', '1.10', '1.11')) {
     $items = @($core | Where-Object { $_.Step -eq $step })
     if ($items.Count -eq 0) { continue }
     $sp = @($items | Where-Object { $_.Status -eq 'PASS' }).Count

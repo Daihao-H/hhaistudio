@@ -6,12 +6,15 @@
  *                            "Reference in chat", Settings → Agents.
  *   · window.openfilmDesktop the chat's bridge (chat/src/app-bridge.ts and lib/desktop-bridge.ts).
  *
- * What only the app can do (the agents, a file on the disk, the window, updates) is the preload's `openfilmNative`
+ * What only the app can do (the agents, a file on the disk, the window) is the preload's `openfilmNative`
  * (src/preload.cjs). Imported before Studio's modules and the chat's: Studio reads its host as it loads.
+ * The runtime channel (CUDA on demand and updates, src/runtime/) is the page's own status card, not Studio's host.
  */
 import { flushSync } from 'react-dom';
 import { workspaceChatWidth } from 'openfilm/studio-ui/lib/workspaces.ts';
-import type { CommunityItem, HostAgent, HostAsk, HostProject as Project, HostUpdate, HostUpdateState, StudioCommand, StudioHost, StudioRef, StudioSelection } from 'openfilm/studio-ui/lib/host.ts';
+import type { CommunityItem, HostAgent, HostAsk, HostPlayhead, HostProject as Project, HostStageState, StudioCommand, StudioHost, StudioRef, StudioSelection } from 'openfilm/studio-ui/lib/host.ts';
+import { AgentShadowTap, type AgentShadowEvent, type RawAgentEvent } from 'openfilm/studio-ui/lib/agent-shadow.ts';
+import type { RuntimeBridge } from './runtime-state.ts';
 
 type Listener<T> = (value: T) => void;
 type Stop = () => void;
@@ -19,7 +22,7 @@ type Theme = 'light' | 'dark';
 
 interface Native {
   platform: string;
-  hello(): Promise<{ flavor: string; version: string; ffmpeg: unknown; update: unknown; chatOpen: boolean; chatWidth: number; chatMin: number; studioMin: number; fullScreen: boolean }>;
+  hello(): Promise<{ flavor: string; version: string; ffmpeg: unknown; chatOpen: boolean; chatWidth: number; chatMin: number; studioMin: number; fullScreen: boolean }>;
   pathForFile(file: File): string;
   revealPath(path: string): Promise<void>;
   pickFolder(options?: { title?: string; button?: string; at?: string }): Promise<string | null>;
@@ -27,6 +30,10 @@ interface Native {
   agents: NonNullable<StudioHost['agents']>;
   /* the window's tabs (src/tabs.mjs) */
   tabs: NonNullable<StudioHost['tabs']>;
+  /* the stage window (W2, src/main.mjs): the picture alone on a second screen */
+  stage: NonNullable<StudioHost['stageWindow']>;
+  /* CUDA on demand and updates (src/runtime/): the status card's calls */
+  runtime: RuntimeBridge;
   localAgents: Record<string, unknown>;
   chat: Record<string, (...args: never[]) => Promise<unknown>>;
   /* the composer's Skills button (src/skills-ipc.mjs) */
@@ -40,10 +47,6 @@ interface Native {
   onOpenSettings(listener: Listener<void>): Stop;
   onStudioBrowser(listener: Listener<unknown>): Stop;
   onFfmpeg(listener: Listener<unknown>): Stop;
-  onUpdate(listener: Listener<unknown>): Stop;
-  restartToUpdate(): Promise<{ ok: boolean; error?: string }>;
-  updateState(): Promise<unknown>;
-  checkForUpdate(): Promise<unknown>;
 }
 
 const native = (window as unknown as { openfilmNative: Native }).openfilmNative;
@@ -79,8 +82,10 @@ const panelListeners = new Set<Listener<ReturnType<typeof panelState>>>();
 
 /** The page shows a project (not a new tab's launcher): only then is there a chat to show. */
 const onProject = () => /^\/projects\/[\w-]+/.test(location.pathname);
+/** The stage window's page (W2): the picture alone, with no chat, no panel, and nothing of the editor's mounted. */
+const stageScope = /(?:^|[?&])scope=stage(?:&|$)/.test(location.search);
 function place() {
-  column.hidden = !layout.open || !onProject();
+  column.hidden = stageScope || !layout.open || !onProject();
   column.style.width = `${shownWidth()}px`;
   column.style.top = `${workspaceBounds?.top ?? TOP_BAR}px`;
   column.style.left = workspaceBounds ? `${workspaceBounds.left}px` : layout.side === 'left' ? '0px' : 'auto';
@@ -139,7 +144,7 @@ new MutationObserver(() => {
 /* the window behind the page, and the system's menus and dialogs, take the same theme */
 native.setTheme(theme.get());
 theme.on((next) => native.setTheme(next));
-/* and the app keeps the language, for the window it shows before the page (an update installed at launch) */
+/* and the app keeps the language, for the window it shows before the page is up */
 native.setLanguage(language.get());
 language.on((next) => native.setLanguage(next));
 
@@ -174,6 +179,15 @@ for (const method of ['pushState', 'replaceState'] as const) {
 }
 addEventListener('popstate', () => { projectReady = follow(); place(); });
 projectReady = follow();
+
+/* ── what the agent writes in film.html, as a shadow preview for the timeline (S1) ── */
+/** the project this page shows: a turn's writes are told only while it is the same folder */
+const shadowTap = new AgentShadowTap(() => project.get()?.path ?? null);
+const shadowListeners = new Set<Listener<AgentShadowEvent>>();
+/* the same session updates the chat reads: taken here too, nothing of the chat's own handling changes */
+(native.localAgents.onEvent as ((listener: (raw: RawAgentEvent) => void) => Stop) | undefined)?.((raw) => {
+  for (const event of shadowTap.push(raw)) for (const listener of shadowListeners) listener(event);
+});
 
 /* ── between Studio and the chat: what is selected, what is referenced, what Studio is asked to show ── */
 const selection = signal<StudioSelection | null>(null);
@@ -253,31 +267,6 @@ const notifications = {
   onChange: (listener: Listener<boolean>) => native.prefs.onChange((prefs) => listener(prefs.notify !== false)),
 };
 
-/* ── the app's update, for Studio's top bar: a version downloaded and ready (src/updates.mjs), Restart to install it ── */
-const WAITING = ['agent-busy', 'exporting', 'install-failed'] as const;
-function shownUpdate(state: unknown): HostUpdate | null {
-  const s = state as { status?: string; availableVersion?: string | null; error?: string | null } | null;
-  if (!s || (s.status !== 'ready' && s.status !== 'installing')) return null;
-  const waiting = WAITING.find((w) => w === s.error) ?? null;
-  return { status: s.status, version: s.availableVersion ?? '', waiting };
-}
-const update: NonNullable<StudioHost['update']> = {
-  onChange(listener) {
-    /* the state the app started with, unless a newer one came first */
-    let told = false;
-    void hello.then((h) => { if (!told) listener(shownUpdate(h.update)); });
-    return native.onUpdate((state) => { told = true; listener(shownUpdate(state)); });
-  },
-  restart: native.restartToUpdate,
-  /* the whole state, for Settings → About: now, then every change */
-  onState(listener) {
-    let told = false;
-    void native.updateState().then((s) => { if (!told && s) listener(s as HostUpdateState); });
-    return native.onUpdate((s) => { told = true; if (s) listener(s as HostUpdateState); });
-  },
-  check: async () => (await native.checkForUpdate()) as HostUpdateState | null,
-};
-
 /* ── Studio's host ── */
 const mac = native.platform === 'darwin';
 const windows = native.platform === 'win32';
@@ -299,10 +288,16 @@ export const host: StudioHost = {
   },
   onSelection: (next) => selection.set(next),
   onHover: (ref) => hover.set(ref ?? null),
+  onAgentShadow: (listener) => {
+    shadowListeners.add(listener);
+    const snapshot = shadowTap.snapshot();
+    if (snapshot) listener(snapshot);
+    return () => { shadowListeners.delete(listener); };
+  },
   onCommand: (listener) => { command = listener; },
   settings: { onOpen: (listener) => native.onOpenSettings(listener) },
-  /* read live: Studio may read the panel before or after the kept layout arrives */
-  panel: {
+  /* read live: Studio may read the panel before or after the kept layout arrives; the stage window has no panel */
+  ...(stageScope ? {} : { panel: {
     label: 'Chat',
     get open() { return layout.open; },
     get width() { return shownWidth(); },
@@ -324,14 +319,15 @@ export const host: StudioHost = {
       place();
     },
     onChange: (listener) => { panelListeners.add(listener); listener(panelState()); return () => { panelListeners.delete(listener); }; },
-  },
+  } }),
   agents: native.agents,
   asks: { show: (list, answer) => { answerAsk = answer; asks.set(list); } },
   developer,
   notifications,
-  update,
   folders: { pick: native.pickFolder, pathOf: native.pathForFile },
-  tabs: native.tabs,
+  ...(stageScope ? {} : { tabs: native.tabs }),
+  /* the picture in a window of its own (W2) */
+  stageWindow: native.stage,
   useSkill: (skill) => skillPicked.set(skill),
   skills: { add: () => skillAdd.set(undefined) },
   ask: (request) => { if (!layout.open) setChatOpen(true); asked.set(request); },

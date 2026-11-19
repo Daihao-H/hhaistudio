@@ -139,6 +139,12 @@ test('the clip written for a dropped file: a box for a still or video of another
   assert.deepEqual(assetClipElement({ path: 'assets/a.mp4', kind: 'video', w: 1920, h: 1080 }, stage), { src: 'assets/a.mp4' });
   assert.deepEqual(assetClipElement({ path: 'assets/a.mp3', kind: 'audio', w: 500, h: 500 }, stage), { src: 'assets/a.mp3' });
   assert.deepEqual(assetClipElement({ path: 'scenes/a.html', kind: 'mg', w: 500, h: 500 }, stage), { src: 'scenes/a.html' });
+  /* a sound dragged from the preview: the picked part is the clip's trim, seconds in film.html */
+  assert.deepEqual(assetClipElement({ path: 'assets/a.mp3', kind: 'audio', inMs: 2000, outMs: 5000 }, stage), { src: 'assets/a.mp3', time: [2, 5] });
+  /* a still has no trim: the part is left out, its `time` is still its length */
+  assert.deepEqual(assetClipElement({ path: 'assets/a.png', kind: 'image', inMs: 2000, outMs: 5000 }, stage), { src: 'assets/a.png', time: [0, 4] });
+  /* an empty or reversed part is no part */
+  assert.deepEqual(assetClipElement({ path: 'assets/a.mp3', kind: 'audio', inMs: 5000, outMs: 5000 }, stage), { src: 'assets/a.mp3' });
   /* the drop and a run of files from the computer carry it through */
   const plan = assetDropInsert({ path: 'assets/a.png', kind: 'image', w: 1000, h: 1000 }, tracks, { lane: null, insertTrackAt: 0 }, 0, stage);
   assert.ok(!('error' in plan) && (plan.element.box as { w: number }).w === 1080);

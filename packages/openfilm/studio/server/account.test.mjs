@@ -4,9 +4,6 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createServer } from 'node:http';
-import { desktopAccount } from './account.mjs';
-import { changeSettings } from './keys.mjs';
-import { providersRoute } from './providers/index.mjs';
 
 test('the private desktop account reads the exact Services key, account, disconnect and environment override', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'of-shared-account-'));
@@ -27,6 +24,11 @@ test('the private desktop account reads the exact Services key, account, disconn
   Object.assign(process.env, { OPENFILM_HOME: dir, OPENFILM_SHARED_HOME: dir, OPENFILM_API_URL: origin });
   delete process.env.OPENFILM_API_KEY;
   try {
+    /* the modules are read now that the address is named: a provider fixes its address when it is first read
+       (providers/openfilm.mjs), and with no address there is no service to offer at all */
+    const { desktopAccount } = await import('./account.mjs');
+    const { changeSettings } = await import('./keys.mjs');
+    const { providersRoute } = await import('./providers/index.mjs');
     assert.equal((await desktopAccount()).key, null);
     await changeSettings((s) => { s.keys.openfilm = 'ofk-shared'; s.accounts.openfilm = 'shared@example.com'; });
     assert.deepEqual(await desktopAccount(), { key: 'ofk-shared', email: 'shared@example.com', baseUrl: `${origin}/v1/agent`, connection: { status: 200, catalog, error: null }, signingIn: false, error: null });

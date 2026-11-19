@@ -84,15 +84,15 @@ export const VERBS = /** @type {Record<string, VerbSpec>} */ ({
       mode: { value: 'mode', choices: ['generate', 'clone'] }, source: { value: 'path', path: 'speech' } },
   },
   clon: {
-    help: `A voice made from a sample of one (${SAMPLE_RULES.minSeconds} to ${SAMPLE_RULES.maxSeconds} seconds of a clean voice): the sample is kept in the person's own voice library, and a copy of it lands in the project. Returns the voice's id, so it can be spoken with (tts --voice).`,
+    help: `A voice made from a sample of one (${SAMPLE_RULES.minSeconds} to ${SAMPLE_RULES.maxSeconds} seconds of a clean voice): the sample is kept in the person's own voice library, and a copy of it lands in the project. Returns the voice's id, so it can be spoken with (tts --voice). --text is what the engine says while preparing the voice (a neutral line when not given).`,
     dir: 'assets/audio/voices', timeoutSec: 300,
-    options: { out, voice: { value: 'path', required: true, path: 'speech' }, name: { value: 'name' } },
+    options: { out, voice: { value: 'path', required: true, path: 'speech' }, name: { value: 'name' }, text: { value: 'text' } },
   },
   music: {
-    help: 'Music. Returns src and its measured dur. --sec is a request and the track is often longer: play the part you need with a media fragment on the clip\'s src (#t=in,out).',
+    help: 'Music. Returns src and its measured dur. --sec is a request and the track is often longer: play the part you need with a media fragment on the clip\'s src (#t=in,out). --instrumental asks for music without vocals.',
     dir: 'assets/audio/music', timeoutSec: 300,
     options: { out, prompt, sec: { value: 'seconds', min: 3, max: 300 }, lyrics: { value: 'text' }, style: { value: 'tag' },
-      seed: { value: 'n', integer: true }, steps: { value: 'n', min: 1, max: 64, integer: true, default: 8 },
+      instrumental: {}, seed: { value: 'n', integer: true }, steps: { value: 'n', min: 1, max: 64, integer: true, default: 8 },
       mode: { value: 'mode', choices: ['generate', 'clone', 'continue', 'style'] }, source: { value: 'path', path: 'speech' } },
   },
   asr: {
@@ -310,9 +310,12 @@ async function projectFile(root, rel, name, want) {
  * `model`: the provider's model for this run, instead of the person's choice for this kind of media.
  * @param {string} root @param {string} verb @param {Record<string, unknown>} given
  * `tell`: says a Notice to the person in Studio.
- * @param {{ via?: string, model?: string, yes?: boolean, ask?: Ask, tell?: (notice: Notice) => void, signal?: AbortSignal }} [options]
+ * `timeoutSec`: how long this run may take, in seconds, instead of the verb's own limit plus a minute (a local engine
+ * that loads its weights first is allowed longer by studio/server/local-models.mjs; this keeps this clock from firing
+ * before that one).
+ * @param {{ via?: string, model?: string, yes?: boolean, ask?: Ask, tell?: (notice: Notice) => void, signal?: AbortSignal, timeoutSec?: number }} [options]
  */
-export async function runGet(root, verb, given, { via, model, yes = false, ask, tell, signal = new AbortController().signal } = {}) {
+export async function runGet(root, verb, given, { via, model, yes = false, ask, tell, signal = new AbortController().signal, timeoutSec } = {}) {
   const args = await checkArgs(root, verb, given);
   if (verb === 'call') {
     const { custom } = await providerSettings();
@@ -335,14 +338,19 @@ export async function runGet(root, verb, given, { via, model, yes = false, ask, 
   /* the model named for this run: one the provider has for this kind of media */
   const kind = /** @type {Verb} */ (kindOf(verb));
   const offered = provider.models?.[kind] ?? [];
-  if (model !== undefined && !offered.some((m) => m.id === model)) {
+  /* v04 B 放行（方案一）：本地文件夹模型 scan:<根|相对路径> 到得了 generateRoute（那里已验权重存在、完整与家族），
+     却会在这里被 offered 静态清单挡在引擎之外。providers/local.mjs 的 usable() 已把选中的 scan: 纳入 offered，
+     这里是数据/刷新时序未就绪时的兜底：本地 provider 的 scan: id 一律放行，由 generate 链路解析出权重给引擎。 */
+  const folderModel = provider.id === 'local' && typeof model === 'string' && model.startsWith('scan:');
+  if (model !== undefined && !folderModel && !offered.some((m) => m.id === model)) {
     throw usage(offered.length ? `--model is one of ${offered.map((m) => m.id).join(', ')} with ${provider.name}` : `${provider.name} names no models for ${verb}`);
   }
   const runModel = model ?? modelFor(settings, provider, verb);
 
   const spec = VERBS[verb];
   const said = /** @type {string[]} */ ([]);
-  const clock = deadline(spec.timeoutSec + 60, signal);
+  const stopAfter = timeoutSec ?? spec.timeoutSec + 60;
+  const clock = deadline(stopAfter, signal);
   /** @param {Spend} spend */
   const approve = async (spend) => {
     if (yes) return;
@@ -370,7 +378,7 @@ export async function runGet(root, verb, given, { via, model, yes = false, ask, 
     await land(root, verb, args, result);
     return [...said, show(await receiptFor(root, verb, args, result.receipt))].join('\n');
   } catch (e) {
-    if (clock.timedOut()) throw new GetError(`${provider.name} did not finish within ${spec.timeoutSec + 60} s, so Studio stopped waiting. Nothing landed in the project; try again later.`);
+    if (clock.timedOut()) throw new GetError(`${provider.name} did not finish within ${stopAfter} s, so Studio stopped waiting. Nothing landed in the project; try again later.`);
     if (/** @type {{ code?: string, limit?: boolean }} */ (e)?.code === 'balance' && /** @type {{ limit?: boolean }} */ (e).limit) {
       throw new GetError(`This did not run: the ${provider.name} key reached the spending limit set on it. The person can raise or remove that limit where `
         + `the key was made (${provider.keysUrl}), or use another key. Nothing was made. Stop and tell them; do not run it again until they say so.`, 1, 'balance');

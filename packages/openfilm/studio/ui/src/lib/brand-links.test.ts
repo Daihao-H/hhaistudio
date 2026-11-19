@@ -3,10 +3,17 @@ import assert from 'node:assert/strict';
 import { BRAND, brandLinksOf } from './brand-links.ts';
 import { PROVIDER_SITES } from './providers.ts';
 import { CREATOR_CHANNELS, creatorChannels } from './product-links.ts';
+import { UPSTREAM_ACCOUNTS, UPSTREAM_HOSTS, UPSTREAM_SHARED } from './upstream-links.ts';
 
 /* The brand's own addresses come from the product configuration (product.json `links`), not from here: with no
    configuration there is no address of our own, so there is no link either. What is asserted here is that the values
    come from the configuration, and that an absent or broken configuration leaves nothing behind. */
+
+/* The addresses of upstream are taken from the list itself (upstream-links.ts), so that no address of upstream is
+   written out in this file: the gate scans the sources for them. */
+const upstreamHost = UPSTREAM_HOSTS[0]!;
+const upstreamRepo = `${UPSTREAM_ACCOUNTS[0]!.host}/${UPSTREAM_ACCOUNTS[0]!.account}`;
+const upstreamInvite = `${UPSTREAM_SHARED[0]!.host}${UPSTREAM_SHARED[0]!.path}`;
 
 test('the addresses come from the configuration, each on its own', () => {
   const links = brandLinksOf({
@@ -79,4 +86,30 @@ test('the creator channels are filtered by language, whichever set they are', ()
   ];
   assert.deepEqual(creatorChannels('zh-CN', channels).map((channel) => channel.id), ['rednote', 'bilibili', 'douyin', 'instagram', 'youtube']);
   assert.deepEqual(creatorChannels('en', channels).map((channel) => channel.id), ['instagram', 'youtube']);
+});
+
+test('an address of upstream written in the configuration is no address of ours', () => {
+  /* the site is upstream's own host: there is no site of ours at all */
+  const site = brandLinksOf({ site: upstreamHost });
+  assert.equal(site.site, null);
+  assert.equal(site.siteUrl, null);
+  /* its subdomain is its too */
+  assert.equal(brandLinksOf({ site: `www.${upstreamHost}` }).siteUrl, null);
+  /* the changelog points at upstream's repository: voided */
+  assert.equal(brandLinksOf({ site: 'studio.example.com', changelog: `https://${upstreamRepo}/releases` }).changelogUrl, null);
+  /* the account entry points upstream: voided, and our own /account stands in */
+  assert.equal(brandLinksOf({ site: 'studio.example.com', account: `https://${upstreamHost}/account` }).accountUrl, 'https://studio.example.com/account');
+  /* the community entry is upstream's own invite: voided */
+  assert.equal(brandLinksOf({ site: 'studio.example.com', community: { discordZh: `https://${upstreamInvite}` } }).community.discordZh, null);
+});
+
+test('our own addresses are left alone', () => {
+  const links = brandLinksOf({
+    site: 'studio.example.com',
+    changelog: 'https://studio.example.com/releases',
+    community: { discordZh: 'https://chat.example.com/zh' },
+  });
+  assert.equal(links.siteUrl, 'https://studio.example.com');
+  assert.equal(links.changelogUrl, 'https://studio.example.com/releases');
+  assert.equal(links.community.discordZh, 'https://chat.example.com/zh');
 });

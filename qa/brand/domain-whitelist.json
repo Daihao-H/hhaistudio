@@ -1,0 +1,51 @@
+{
+  "version": 1,
+  "note": "用户可见 href 的域名白名单。判定：界面上能点出去的地址，其域名必须落在 ownDomains 或 thirdParty 里；不在就 FAIL（退出码 1）。",
+  "ownDomains": [],
+  "ownDomainsNote": "业务方还没定自有域名 —— 域名未定前不放行任何自有域名（ownDomains 保持空数组）：任何自有域名出现在用户可见外链里都会判违规。等域名定了，只改这一处，再跑一次门禁即可。",
+  "thirdParty": [
+    "anthropic.com",
+    "bilibili.com",
+    "discord.com",
+    "discord.gg",
+    "douyin.com",
+    "github.com",
+    "gitlab.com",
+    "huggingface.co",
+    "instagram.com",
+    "openai.com",
+    "rednote.com",
+    "xiaohongshu.com",
+    "youtube.com"
+  ],
+  "thirdPartyNote": "已知第三方白名单：实际会用到的社区 / 创作者渠道与服务商官网。匹配规则是「域名本身或它的子域」（www.bilibili.com 命中 bilibili.com，但 bilibili.com.evil.example 不会）。",
+  "excludedHosts": [
+    "localhost",
+    "127.0.0.1",
+    "0.0.0.0",
+    "::1",
+    "host.docker.internal",
+    "www.w3.org"
+  ],
+  "excludedHostsNote": "本机 / 内网 / vite 内部地址，以及 XML·SVG 命名空间标识符（http://www.w3.org/2000/svg 那是标识符，不是外链域名）—— 这些都不算外链域名。",
+  "excludedHostSuffixes": [
+    ".localhost",
+    ".local",
+    ".internal"
+  ],
+  "excludedHostSuffixesNote": "内网后缀：这些后缀的主机名永远不是对外的域名。",
+  "reservedTestDomains": [
+    "example.com",
+    "example.org",
+    "example.net",
+    "example.test",
+    "example"
+  ],
+  "reservedTestDomainsNote": "IANA 保留给文档 / 测试用的域名，永远不可能是真实外链（example.com 及其子域、*.example）。它们不是「放行」的外链域名，只是本来就不是域名。",
+  "excludedFiles": [
+    "lib/upstream-links.ts"
+  ],
+  "excludedFilesNote": "唯一例外：上游拦截名单文件本身。它里面出现上游主机名是故意的（那是「被拦的域名」清单，不是出链），该文件自己也写明「门禁应当把本文件列为唯一例外」。路径相对扫描根目录。",
+  "exemptions": [],
+  "exemptionsNote": "临时豁免：[{ file, domain, reason, expires }]。file 是相对扫描根的路径，domain 是要放行的域名。每条都必须写清理由与到期日；到期后门禁不再认这条豁免。尽量别用 —— 白名单才是正解。"
+}

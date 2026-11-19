@@ -1,9 +1,10 @@
 // @ts-check
 /**
- * The example films the Projects window offers: an index (examples.json) in the examples repository, read from
- * GitHub, or from OPENFILM_EXAMPLES_INDEX (another address, or a file on this computer, to try a new index). Each
- * example is a folder of that repository, opened with the same fetch as "Get from GitHub". Unreachable, or not an
- * index: no examples, and the window shows none.
+ * The example films the Projects window offers: an index (examples.json) that comes with OpenFilm (examples-index/),
+ * or one OPENFILM_EXAMPLES_INDEX names (another address, or a file on this computer, for tests and development).
+ * Each example is a folder of its repository, opened with the same fetch as "Get from GitHub". There is no default
+ * network read: without a bundled copy and without the environment naming one, no examples are shown and nothing is
+ * fetched (EXAMPLES_OFF_REASON says why). Unreadable, or not an index: no examples.
  *
  *   { "repo": "https://github.com/openfilm/examples", "branch": "main",
  *     "examples": [{ "folder": "one-prompt", "title": "…", "description": "…", "poster": "one-prompt/look.png", "duration": "1:29" }] }
@@ -11,31 +12,41 @@
  * An index read from a file on this computer (trying a new one) has its posters and previews served by Studio from
  * the folder it is in (`/api/examples/file/<path>`), so they show before the repository has them.
  *
- * GitHub's index shows at once: OpenFilm comes with a copy of it and its posters (examples-index, `pnpm examples:sync`),
- * and the last one read is kept in Studio's home. Those are shown while GitHub is asked in the background (Studio asks
- * as it starts), and a poster the copy has is served from it, so a slow or blocked GitHub costs no wait.
+ * The copy that comes with OpenFilm (examples-index, `pnpm examples:sync`) is read in place, posters and previews
+ * served from it; nothing is asked of GitHub unless OPENFILM_EXAMPLES_INDEX names an address.
  *
  * `repo` and `branch` default to the repository the index is read from; `poster` (and `video`, a short preview played
  * under the pointer) is an address, or a path in the repository; `duration` is seconds or "m:ss". Optional:
  * `category` (what kind of film it is, as the examples window groups them: a short word such as "launch" or
  * "explainer"), `segments` (its parts, so one can be pointed at: `[{ "title": "S2-Hook", "from": 12, "to": 30 }]`).
  */
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, statSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, rename, rm } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { studioHomeDir } from '../../src/locations.mjs';
 
-export const EXAMPLES_INDEX = 'https://raw.githubusercontent.com/openfilm/examples/main/examples.json';
+/** The index and its posters that come with OpenFilm (`pnpm examples:sync`). */
+export const BUNDLED_INDEX = fileURLToPath(new URL('../../examples-index/', import.meta.url));
+export const BUNDLED_EXAMPLES = join(BUNDLED_INDEX, 'examples.json');
+export const EXAMPLES_OFF_REASON = '示例库索引未随包提供，已跳过';
 const DEFAULT_REPO = { owner: 'openfilm', repo: 'examples', branch: 'main' };
 /* an index read is kept a while; one that failed is tried again sooner */
 const KEEP_MS = 10 * 60 * 1000;
 const RETRY_MS = 60 * 1000;
 const NAME = /^[\w.-]+$/;
-/** The copy of GitHub's index and its posters that comes with OpenFilm (`pnpm examples:sync`). */
-export const BUNDLED_INDEX = fileURLToPath(new URL('../../examples-index/', import.meta.url));
-/** Where the last index read from GitHub is kept, for the next start. */
-const savedIndex = (/** @type {string} */ home) => join(home, 'cache', 'examples-index.json');
+
+/** The index to read: the environment's, else the bundled copy; '' when there is none (no network fallback). */
+let offSaid = false;
+function examplesSource() {
+  const named = process.env.OPENFILM_EXAMPLES_INDEX?.trim();
+  if (named) return named;
+  if (existsSync(BUNDLED_EXAMPLES)) return BUNDLED_EXAMPLES;
+  if (!offSaid) {
+    offSaid = true;
+    if (process.env.OPENFILM_STUDIO_WORKER === '1') console.log(`[examples] ${EXAMPLES_OFF_REASON}`);
+  }
+  return '';
+}
 
 /**
  * @typedef {{ title: string, from: number, to: number }} ExampleSegment
@@ -60,25 +71,30 @@ const repoPath = (path) => typeof path === 'string' && path.split('/').every((p)
  * @param {unknown} raw @param {string} [source] where the index was read (its repository, when it is GitHub's raw files)
  * @returns {Example[]}
  */
-export function readExamples(raw, source = EXAMPLES_INDEX) {
+export function readExamples(raw, source = BUNDLED_EXAMPLES) {
   const index = /** @type {any} */ (raw);
   if (!index || typeof index !== 'object' || !Array.isArray(index.examples)) return [];
-  const fromRaw = /^https:\/\/raw\.githubusercontent\.com\/([\w.-]+)\/([\w.-]+)\/([\w.-]+)\//.exec(source);
+  /* an address such as .../<owner>/<repo>/<branch>/examples.json names its repository; no host need be assumed */
+  const fromSource = (() => {
+    try {
+      const parts = new URL(source).pathname.split('/').filter(Boolean);
+      return parts.at(-1) === 'examples.json' && parts.length >= 4 ? parts.slice(-4, -1) : null;
+    } catch { return null; }
+  })();
   const fromRepo = typeof index.repo === 'string' ? /^https:\/\/github\.com\/([\w.-]+)\/([\w.-]+?)(?:\.git)?\/?$/.exec(index.repo) : null;
-  const owner = fromRepo?.[1] ?? fromRaw?.[1] ?? DEFAULT_REPO.owner;
-  const repo = fromRepo?.[2] ?? fromRaw?.[2] ?? DEFAULT_REPO.repo;
-  const branch = typeof index.branch === 'string' && /^[\w.-]+$/.test(index.branch) ? index.branch : fromRaw?.[3] ?? DEFAULT_REPO.branch;
+  const owner = fromRepo?.[1] ?? fromSource?.[0] ?? DEFAULT_REPO.owner;
+  const repo = fromRepo?.[2] ?? fromSource?.[1] ?? DEFAULT_REPO.repo;
+  const branch = typeof index.branch === 'string' && /^[\w.-]+$/.test(index.branch) ? index.branch : fromSource?.[2] ?? DEFAULT_REPO.branch;
   /** @type {Example[]} */
   const out = [];
   for (const entry of index.examples.slice(0, 50)) {
     if (!entry || typeof entry !== 'object' || !repoPath(entry.folder) || typeof entry.title !== 'string' || !entry.title.trim()) continue;
     const local = !/^https?:\/\//.test(source);
-    /* GitHub's index: a poster the copy that came with OpenFilm has is served from it */
-    const bundled = source === EXAMPLES_INDEX ? (/** @type {string} */ v) => existsSync(join(BUNDLED_INDEX, ...v.split('/'))) : () => false;
+    /* the bundled copy serves its own posters; an index read from an address resolves them beside itself */
     const media = (/** @type {unknown} */ v) => (typeof v === 'string' && /^https:\/\//.test(v) ? v
       : !repoPath(v) ? null
-        : local || bundled(String(v)) ? `/api/examples/file/${String(v).split('/').map(encodeURIComponent).join('/')}`
-          : `https://raw.githubusercontent.com/${owner}/${repo}/${branch}/${v}`);
+        : local ? `/api/examples/file/${String(v).split('/').map(encodeURIComponent).join('/')}`
+          : new URL(String(v), source).href);
     const segments = Array.isArray(entry.segments) ? entry.segments.slice(0, 40).flatMap((/** @type {any} */ g) => {
       const [from, to] = [exampleSeconds(g?.from) ?? (g?.from === 0 ? 0 : null), exampleSeconds(g?.to)];
       return typeof g?.title === 'string' && g.title.trim() && from != null && to != null && to > from ? [{ title: g.title.trim().slice(0, 60), from, to }] : [];
@@ -102,10 +118,8 @@ export function readExamples(raw, source = EXAMPLES_INDEX) {
  * A file beside an index read from this computer (its posters and previews), or null: a path inside its folder only.
  * @param {string} path @param {{ source?: string }} [options]
  */
-export function exampleFile(path, { source = process.env.OPENFILM_EXAMPLES_INDEX || EXAMPLES_INDEX } = {}) {
-  if (!repoPath(path)) return null;
-  /* GitHub's index: the posters of the copy that came with OpenFilm */
-  if (source === EXAMPLES_INDEX) return existsSync(join(BUNDLED_INDEX, ...path.split('/'))) ? join(BUNDLED_INDEX, ...path.split('/')) : null;
+export function exampleFile(path, { source = examplesSource() } = {}) {
+  if (!repoPath(path) || !source) return null;
   if (/^https?:\/\//.test(source)) return null;
   return join(dirname(source), ...path.split('/'));
 }
@@ -116,38 +130,27 @@ const cache = new Map();
 /** @type {Map<string, Promise<Example[]>>} */
 const reading = new Map();
 
-/** An index kept on disk (the last read, or the copy that came with OpenFilm), as examples; null when there is none. @param {string} file */
-function indexAt(file) {
-  try { return readExamples(JSON.parse(readFileSync(file, 'utf8')), EXAMPLES_INDEX); } catch { return null; }
-}
-
 /**
- * The examples, read from the index (cached a while). Never fails: an index that cannot be read is no examples.
- * GitHub's index never waits on GitHub when there is one to show: the last read (here, then in Studio's home), else
- * the copy that came with OpenFilm, while GitHub is asked in the background.
- * @param {{ source?: string, fetchImpl?: typeof fetch, home?: string }} [options]
+ * The examples, read from the bundled index or the one the environment names (cached a while). Never fails and never
+ * asks the network unless the environment names an address: no bundled copy means no examples, and nothing fetched.
+ * @param {{ source?: string, fetchImpl?: typeof fetch }} [options]
  */
-export async function listExamples({ source = process.env.OPENFILM_EXAMPLES_INDEX || EXAMPLES_INDEX, fetchImpl = fetch, home = studioHomeDir() } = {}) {
+export async function listExamples({ source = examplesSource(), fetchImpl = fetch } = {}) {
+  if (!source) return [];
   const kept = cache.get(source);
   if (kept && Date.now() - kept.at < (kept.ok ? KEEP_MS : RETRY_MS)) return kept.examples;
-  if (source === EXAMPLES_INDEX) {
-    const now = kept?.ok ? kept.examples : indexAt(savedIndex(home)) ?? indexAt(join(BUNDLED_INDEX, 'examples.json'));
-    const asked = readIndex(source, fetchImpl, home);
-    if (now?.length) { asked.catch(() => {}); return now; }
-    return asked;
-  }
-  return readIndex(source, fetchImpl, home);
+  return readIndex(source, fetchImpl);
 }
 
-/** The index read now (one read at a time), kept here and, read from GitHub, in Studio's home. */
-function readIndex(/** @type {string} */ source, /** @type {typeof fetch} */ fetchImpl, /** @type {string} */ home) {
+/** The index read now (one read at a time). */
+function readIndex(/** @type {string} */ source, /** @type {typeof fetch} */ fetchImpl) {
   if (!reading.has(source)) {
-    reading.set(source, fetchIndex(source, fetchImpl, home).finally(() => reading.delete(source)));
+    reading.set(source, fetchIndex(source, fetchImpl).finally(() => reading.delete(source)));
   }
   return /** @type {Promise<Example[]>} */ (reading.get(source));
 }
 
-async function fetchIndex(/** @type {string} */ source, /** @type {typeof fetch} */ fetchImpl, /** @type {string} */ home) {
+async function fetchIndex(/** @type {string} */ source, /** @type {typeof fetch} */ fetchImpl) {
   let examples = /** @type {Example[]} */ ([]);
   let ok = false;
   try {
@@ -156,9 +159,6 @@ async function fetchIndex(/** @type {string} */ source, /** @type {typeof fetch}
       : JSON.parse(await readFile(source, 'utf8'));
     examples = readExamples(raw, source);
     ok = raw != null;
-    if (ok && source === EXAMPLES_INDEX && examples.length) {
-      try { mkdirSync(dirname(savedIndex(home)), { recursive: true }); writeFileSync(savedIndex(home), JSON.stringify(raw)); } catch { /* kept here only */ }
-    }
   } catch { /* offline, private, or not an index: none */ }
   /* a failed read keeps the last good one */
   const kept = cache.get(source);
@@ -177,8 +177,8 @@ const DAY = 24 * 60 * 60 * 1000;
  * @param {{ home: string, source?: string, fetchFolder: (url: string, into: string) => Promise<string>, now?: () => number }} options
  *   `fetchFolder`: a repository folder's address fetched into a folder (fetch-repo.mjs), → where it landed
  */
-export async function exampleFolder(id, { home, source = process.env.OPENFILM_EXAMPLES_INDEX || EXAMPLES_INDEX, fetchFolder, now = Date.now }) {
-  if (!repoPath(id) || id.includes('/')) throw new Error('There is no such example.');
+export async function exampleFolder(id, { home, source = examplesSource(), fetchFolder, now = Date.now }) {
+  if (!repoPath(id) || id.includes('/') || !source) throw new Error('There is no such example.');
   if (!/^https?:\/\//.test(source)) {
     const dir = join(dirname(source), id);
     if (existsSync(join(dir, 'film.html'))) return dir;

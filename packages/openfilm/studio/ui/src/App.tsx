@@ -21,6 +21,7 @@ import { sourcesApi } from './lib/project-sources';
 import { LIST_WAIT_MS, within } from './lib/projects-page';
 import { afterPaintIdle } from './lib/after-paint-idle';
 import { loadCanvas } from './components/canvas/load';
+import { isStageScope } from './lib/stage-window';
 
 /**
  * `to` with this page's key in its address (the server puts it there): the address bar is what a person copies, and
@@ -37,6 +38,8 @@ const keepKey = (to: string) => {
 const projectIn = (path: string) => /^\/projects\/([\w-]+)/.exec(path)?.[1] ?? null;
 /** the app's tabs, when Studio is a tab of an app's window */
 const tabs = studioHost?.tabs ?? null;
+/** the stage window's page (W2): the picture alone, with none of Studio's own chrome or background work */
+const stageScope = isStageScope(location.search);
 
 export function App() {
   const [path, setPath] = useState(location.pathname);
@@ -46,9 +49,9 @@ export function App() {
   };
 
   /* the examples and skills, read as Studio opens: a gallery opened later shows them at once */
-  useEffect(() => { sourcesApi.preload(); }, []);
+  useEffect(() => { if (!stageScope) sourcesApi.preload(); }, []);
   /* The launcher is usable first. Warm the optional board's code without opening any project's canvas. */
-  useEffect(() => afterPaintIdle(() => { void loadCanvas().catch(() => {}); }), []);
+  useEffect(() => afterPaintIdle(() => { if (!stageScope) void loadCanvas().catch(() => {}); }), []);
 
   useEffect(() => {
     const onPop = () => setPath(location.pathname);
@@ -91,7 +94,7 @@ export function App() {
           <ProjectsPopover open currentProjectId="" onOpen={(next) => go(`/projects/${next}`)} onCurrentRemoved={() => {}} />
         </div>
       );
-  return <>{page}<ConnectionNotice /><WhatsNew /></>;
+  return <>{page}<ConnectionNotice />{stageScope ? null : <WhatsNew />}</>;
 }
 
 /**

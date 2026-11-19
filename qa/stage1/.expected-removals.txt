@@ -1,0 +1,16 @@
+# 阶段1 门禁 1.1.4「源文件无丢失」的显式批准删除白名单。
+# 每行一个相对路径（相对仓库根），行尾 # 后为原因。仅此处列出的缺失才从「丢失」中排除；
+# 未列入的缺失仍判 FAIL。P0-3 移除自动更新模块时删除了下列 12 个文件，属已批准变更。
+
+apps/desktop/src/installing.html            # P0-3 移除自动更新：安装更新页随更新流程一并删除
+apps/desktop/src/updates.mjs                 # P0-3 移除自动更新
+apps/desktop/src/update-channel.mjs          # P0-3 移除自动更新
+apps/desktop/src/update-channel.test.mjs     # P0-3 移除自动更新
+apps/desktop/src/update-controller.mjs       # P0-3 移除自动更新
+apps/desktop/src/update-controller.test.mjs  # P0-3 移除自动更新
+apps/desktop/src/update-launch.mjs           # P0-3 移除自动更新
+apps/desktop/src/update-launch.test.mjs      # P0-3 移除自动更新
+apps/desktop/src/update-menu.mjs             # P0-3 移除自动更新
+apps/desktop/src/update-menu.test.mjs        # P0-3 移除自动更新
+apps/desktop/src/update-schedule.mjs         # P0-3 移除自动更新
+apps/desktop/src/update-schedule.test.mjs    # P0-3 移除自动更新

@@ -40,7 +40,7 @@ const run = promisify(execFile);
  * The rules a sample has to pass, each with the reason it has that number.
  * @typedef {{
  *   minSeconds: number, maxSeconds: number, maxBytes: number, minSampleRate: number,
- *   maxChannels: number, minPeakDb: number, extensions: string[], formats: string[],
+ *   maxChannels: number, minPeakDb: number, extensions: readonly string[], formats: readonly string[],
  * }} SampleRules
  */
 
@@ -81,6 +81,8 @@ export const NORMALIZED = Object.freeze({ sampleRate: 44100, bitDepth: 16, chann
  * }} SampleProbe
  */
 
+/** One ffprobe stream entry, as much as a sample needs. @typedef {{ codec_type?: string, codec_name?: string, sample_rate?: number | string, channels?: number }} ProbeStream */
+
 /** A second, as "1 分 20 秒" or "3.2 秒". @param {number} seconds */
 export function humanSeconds(seconds) {
   const s = Math.max(0, Math.round(seconds * 10) / 10);
@@ -116,7 +118,7 @@ export async function probeSample(file, { programs } = {}) {
   let parsed = null;
   try { parsed = JSON.parse(raw); } catch { parsed = null; }
   const format = parsed?.format ?? {};
-  const stream = (parsed?.streams ?? []).find((s) => s.codec_type === 'audio') ?? null;
+  const stream = (parsed?.streams ?? []).find((/** @type {ProbeStream} */ s) => s.codec_type === 'audio') ?? null;
   const duration = Number(format.duration ?? 0);
   const sampleRate = Number(stream?.sample_rate ?? 0);
   const channels = Number(stream?.channels ?? 0);
@@ -208,7 +210,7 @@ export function assertSample(probe, options = {}) {
 /**
  * The one file every engine gets: 44.1 kHz · 16 bit · stereo · WAV, and how loud it was.
  * @param {string} file
- * @param {{ out: string, programs?: { ffmpeg: string, ffprobe: string, dir: string | null }, loudness?: boolean }} options
+ * @param {{ out?: string, programs?: { ffmpeg: string, ffprobe: string, dir: string | null }, loudness?: boolean }} options
  * @returns {Promise<{ path: string, duration: number, sampleRate: number, channels: number, peakDb: number | null }>}
  */
 export async function normalizeSample(file, { out, programs, loudness = true } = {}) {
@@ -249,7 +251,7 @@ export async function normalizeSample(file, { out, programs, loudness = true } =
 /**
  * The whole thing in one call: what it is → whether it can be used → the one file every engine gets.
  * @param {string} file
- * @param {{ out: string, programs?: { ffmpeg: string, ffprobe: string, dir: string | null }, rules?: Readonly<SampleRules>, loudness?: boolean }} options
+ * @param {{ out?: string, programs?: { ffmpeg: string, ffprobe: string, dir: string | null }, rules?: Readonly<SampleRules>, loudness?: boolean }} options
  * @returns {Promise<{ path: string, source: SampleProbe, duration: number, sampleRate: number, channels: number, peakDb: number | null }>}
  */
 export async function prepareSample(file, { out, programs, rules = SAMPLE_RULES, loudness = true } = {}) {

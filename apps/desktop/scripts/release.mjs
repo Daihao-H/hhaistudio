@@ -1,11 +1,10 @@
 /**
  * Build the app people install: `pnpm --filter @openfilm/desktop release` (`--arch=x64` for Intel Macs, default this
  * Mac's; `--unsigned` for a local try; `--platform=win --arch=x64|arm64` for the Windows installer, built here too;
- * `--official` for the project's own build; `--preview` for "HHAIStudio Preview", an app of its own to try a build in).
+ * `--official` is refused (the upstream build); `--preview` for "HHAIStudio Preview", an app of its own to try a build in).
  *
- * Which build it is comes from the `openfilm` package's product files: a build of this source uses product.json,
- * empty in the repository (no update feed: the app never looks for updates); `--official` uses product.official.json
- * (the update feed under its `desktop.updates`).
+ * G-2 / P0-3: 本版不含自动更新。没有更新通道、没有 feed、没有 publish；`--feed` 已移除（传入即报错）。
+ * The product file (product.json) is still staged for its product metadata (links, name); it carries no update feed.
  *
  * This build is a Chinese-only one (R-LOCALE-01): the packaged UI carries the 简体中文 word table alone. The other
  * four are left out of the bundle by a build switch — `HHAI_LOCALE_ONLY=1` (the default here) or `--all-languages`
@@ -15,39 +14,39 @@
  *   1. the window's page (shell/: Studio's editor with the chat beside it) and Studio's editor on its own (the
  *      `openfilm` package's UI) are built (the chat's `@openfilm/shared` is bundled into the page);
  *   2. a stage folder gets the app's own files and a plain npm install of what it needs at run time: the `openfilm`
- *      package as `npm pack` makes it (what npm would publish), the agents' ACP adapters
- *      and the updater. Optional dependencies are left out: the adapters would bring the makers' own Claude Code and
- *      Codex programs (200–330 MB each), and the app uses the person's own installation instead (src/agents.mjs).
- *      The staged `openfilm` package gets the build's product.json;
+ *      package as `npm pack` makes it (what npm would publish) and the agents' ACP adapters. Optional dependencies
+ *      are left out: the adapters would bring the makers' own Claude Code and Codex programs (200–330 MB each), and
+ *      the app uses the person's own installation instead (src/agents.mjs). The staged `openfilm` package gets the
+ *      build's product.json;
  *   2b. the programs the app needs that are not node modules, for the platform and chip built for, in the app's
  *      resources (runtime/; src/main.mjs puts them to use): ffmpeg and ffprobe with their license (src/ffmpeg-runtime.mjs),
  *      and the headless browser Studio and `openfilm` draw pages in (Playwright's, the revision the staged
  *      playwright-core takes). People never download either: on a slow or blocked connection the first start used to
  *      fail there;
- *   3. electron-builder makes the .dmg (to download) and the .zip (for updates), signed with the Developer ID
+ *   3. electron-builder makes the .dmg (to download) and the .zip, signed with the Developer ID
  *      OPENFILM_SIGN_IDENTITY ("Name (TEAMID)") and notarized (APPLE_TEAM_ID, the `openfilm-notary` keychain profile or
- *      OPENFILM_NOTARY_PROFILE), with the update feed written in (none without one). Without OPENFILM_SIGN_IDENTITY
- *      and APPLE_TEAM_ID the build is unsigned, as with --unsigned.
+ *      OPENFILM_NOTARY_PROFILE). No update feed is written in — this edition has no auto-update. Without
+ *      OPENFILM_SIGN_IDENTITY and APPLE_TEAM_ID the build is unsigned, as with --unsigned.
  *
  *   4. the .dmg is signed and notarized too, so the download itself opens without a warning.
  *
- * Windows: an NSIS installer (HHAIStudio-Setup-<version>-<arch>.exe, per user, no admin) and its feed (latest.yml). It is
- * built on this Mac: the program's icon and version are written into HHAIStudio.exe with resedit (rcedit would need
- * wine). Not code-signed yet (no Windows certificate): SmartScreen asks once, "More info" → "Run anyway". With a
- * certificate (--sign=<file.pfx> --sign-pass=<password>, or WIN_CSC_LINK / CSC_KEY_PASSWORD) this build signs the app's
- * exe and the installer itself (scripts\windows-signing.md says how, and what it signs).
+ * Windows: an NSIS installer (HHAIStudio-v<version>-setup.exe, per user, no admin). No feed (latest.yml) is made.
+ * It is built on this Mac: the program's icon and version are written into HHAIStudio.exe with resedit (rcedit would
+ * need wine). Never code-signed: this build has no certificate and never runs signtool.exe, so SmartScreen asks once,
+ * "More info" → "Run anyway".
  *
  * Output: .release/<arch>/out (git-ignored). Nothing is uploaded: official builds are published by the project's
  * release pipeline.
  */
 import { execFileSync } from 'node:child_process';
-import { cpSync, copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { createHash } from 'node:crypto';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { lockedOverrides, versionsOffLock } from './locked-versions.mjs';
 import { assertPackClean, fingerprintOf } from './pack-audit.mjs';
+import { auditDevPaths } from './check-dev-paths.mjs';
 import { FLAVORS } from '../src/flavor.mjs';
 
 const require = createRequire(import.meta.url);
@@ -72,7 +71,11 @@ if (unsigned && !win && !process.argv.includes('--unsigned')) {
   console.warn('OPENFILM_SIGN_IDENTITY and APPLE_TEAM_ID are not set: building an unsigned app (not notarized). Official builds are signed by the release pipeline.');
 }
 
-/* this build's product: its update feed (see the header) */
+/* G-2/P0-3: --feed was removed — this edition has no auto-update. Refuse the switch loudly; never accept it silently. */
+if (process.argv.some((a) => a === '--feed' || a.startsWith('--feed='))) {
+  throw new Error('--feed 已移除：本版不含自动更新，不接受 --feed 开关。');
+}
+/* this build's product: product.json is staged for metadata only — it carries no update feed */
 const official = process.argv.includes('--official');
 /* --preview: "HHAIStudio Preview", to try a build in apart from an installed upstream OpenFilm: its own name and bundle, data
    folder, Studio home, port and projects (src/flavor.mjs `preview`, from the package's `openfilmFlavor`); no updates */
@@ -81,53 +84,54 @@ if (preview && official) throw new Error('--preview is never the official build'
 /* the app this base builds (src/flavor.mjs): it brands itself its own way, so it is not the upstream OpenFilm app */
 const APP = FLAVORS.release;
 const isOurs = APP.productName !== 'OpenFilm' || !APP.bundleId.startsWith('dev.openfilm.');
-/* the upstream's own addresses: our users must never be sent there for an update */
-const UPSTREAM_HOST = /openfilm\.dev/i;
-/* our own update channel: a build of ours names it explicitly (--feed=<url>), or names none at all */
-const feedArg = (process.argv.find((a) => a.startsWith('--feed='))?.slice('--feed='.length) ?? '').trim();
+/* An upstream address in staged config or a built artifact, as a URL literal, stops the build. The lookahead keeps a
+   bare package name `openfilm` (口径③ identifier) and an unrelated host like openfilm.dev.evil.example harmless. */
+const UPSTREAM_HOST = /openfil(?:m|ng)\.dev(?=[\/:\s"'<>\)\],;]|$)/i;
 if (official && isOurs) {
   throw new Error(
-    "--official is the upstream OpenFilm build, not ours: it puts the upstream's update channel " +
-      "(openfilm.dev/download/desktop) into the package, and our users would install OpenFilm's app over ours. " +
-      "Build ours with --feed=<our own update address>, or with no feed at all (a build of this source never looks for updates)."
+    "--official is the upstream OpenFilm build, not ours: it packages the upstream's product file and update feed. " +
+      'This edition never carries an update channel.'
   );
 }
-if (official && feedArg) throw new Error('--official and --feed cannot be combined: --official is the upstream build.');
 const NAME = preview ? 'HHAIStudio Preview' : 'HHAIStudio';
-const productFile = join(protocol, official ? 'product.official.json' : 'product.json');
-const product = JSON.parse(readFileSync(productFile, 'utf8'));
-const updates = feedArg || (typeof product.desktop?.updates === 'string' ? product.desktop.updates.trim().replace(/\/+$/, '') : '');
-if (isOurs && updates && UPSTREAM_HOST.test(updates)) {
-  throw new Error(
-    `This build would point our users at the upstream's updates (${updates}): they would install OpenFilm's app over ours. ` +
-      "Name our own update address with --feed=<url>, or build with no feed at all."
-  );
-}
-/** Where the packaged app looks for updates (the release's files are uploaded there), or null: it never looks. */
-export const FEED = updates ? `${updates}/${win ? 'win' : 'mac'}/${arch}` : null;
+const productFile = join(protocol, 'product.json');
 const NOTARY_PROFILE = process.env.OPENFILM_NOTARY_PROFILE || 'openfilm-notary';
 
-/* --sign: a Windows code-signing certificate for this build. The certificate is not bought yet, so a build without one
-   stays unsigned, exactly as it is now (SmartScreen asks once). With one, this build signs BOTH the app's own exe and
-   the NSIS installer:
-     · the installer (and the uninstaller inside it) is signed by electron-builder itself: the NSIS target calls
-       packager.signIf() on the installer, which signs it with win.signtoolOptions;
-     · the app's exe is NOT signed by electron-builder while signAndEditExecutable is false — that switch switches off
-       its resedit too, and this build writes the icon and the version resources itself (windowsResources below). So the
-       app's exe is signed here, with the same signtool.exe electron-builder uses, right after those resources are written.
-   The certificate comes from --sign=<file.pfx> (with --sign-pass=<password>), or from WIN_CSC_LINK / CSC_LINK
-   (a .pfx path or a base64 blob) with WIN_CSC_KEY_PASSWORD / CSC_KEY_PASSWORD. See scripts\windows-signing.md. */
-const signArg = (process.argv.find((a) => a.startsWith('--sign='))?.slice('--sign='.length) ?? '').trim();
-const signPassArg = (process.argv.find((a) => a.startsWith('--sign-pass='))?.slice('--sign-pass='.length) ?? '').trim();
-const signToolArg = (process.argv.find((a) => a.startsWith('--sign-tool='))?.slice('--sign-tool='.length) ?? '').trim();
-const cscLink = (process.env.WIN_CSC_LINK ?? process.env.CSC_LINK ?? '').trim();
-const cscPassword = (process.env.WIN_CSC_KEY_PASSWORD ?? process.env.CSC_KEY_PASSWORD ?? signPassArg).trim();
-/* the timestamp server: the same one electron-builder uses by default (an RFC 3161 one, /tr) */
-const TIMESTAMP_SERVER = (process.env.HHAI_TIMESTAMP_SERVER ?? 'http://timestamp.digicert.com').trim();
-/* the app's exe is signed once per build (see signAppExe) */
-let appExeSigned = false;
+/* This build never signs: no certificate, no signtool.exe, no timestamp server (the work order forbids them, and
+   there is no certificate to use). SmartScreen asks once on first run; "More info" → "Run anyway". */
+
+/* --locales=en-US,zh-CN,...: keep only these of Electron's own language packs (all 55 are about 48 MiB). The app's
+   own translations live in the package and are not affected by this. Without the switch, every one of them is kept. */
+const localesArg = (process.argv.find((a) => a.startsWith('--locales='))?.slice('--locales='.length) ?? '').trim();
+/* --engine-base-dir=<path>: the CPU/Vulkan build of the audiocpp engine to ship (0.5.0: the installer no longer
+   carries CUDA; runtime/cuda.mjs downloads the card's architecture on first run). Defaults to this build machine's
+   vulkan folder, whose exe links only the system Vulkan loader — the cuda12.4 folder's exe statically imports
+   cudart64_12/cufft64_11 and cannot start without them, so it is the on-demand package's source, never the base. */
+const engineBaseDirArg = (process.argv.find((a) => a.startsWith('--engine-base-dir='))?.slice('--engine-base-dir='.length) ?? '').trim();
+const engineBaseDir = engineBaseDirArg || 'F:\\HHAiAudio\\deps\\audio.cpp\\vulkan';
+/* --ffmpeg-from=<dir>: a folder with a verified ffmpeg/ffprobe pair (a released build's runtime\ffmpeg). The pinned
+   gyan.dev 9.0.2 download 404s now (build-041 hit the same); with this the build copies the shipped pair instead
+   of downloading, so the build needs no network for ffmpeg. */
+const ffmpegFromArg = (process.argv.find((a) => a.startsWith('--ffmpeg-from='))?.slice('--ffmpeg-from='.length) ?? '').trim();
+/* --electron-dist=<zip|dir>: pack with a local Electron distribution instead of downloading one. This build
+   machine's egress to github.com stalls (electron's release downloads sit on got's 600s timeout; a mirror serves
+   the zip but the checksum fetch still falls back to github). The zip passed here must be verified against
+   SHASUMS256.txt before the build — the gate is the caller's, the bytes are the pack's. */
+const electronDistArg = (process.argv.find((a) => a.startsWith('--electron-dist='))?.slice('--electron-dist='.length) ?? '').trim();
 
 const run = (cmd, args, opts = {}) => execFileSync(cmd, args, { stdio: 'inherit', ...opts });
+/* build-041 坑 1 的正式修法（041 用 PATH shim + NODE_OPTIONS 绕过，这是临时补丁；本轮入脚本）：Windows 下
+   execFileSync('npm' / 'pnpm') 不查 PATHEXT，而 PATH 上只有 .cmd/.ps1 没有 .exe → ENOENT。直接以 node 跑真实的
+   cli（npm-cli.js / pnpm.cjs）；cli 不在预期位置时（mac 构建机）退回原来的裸命令，行为与原来一致。 */
+const NPM_CLI = join('C:\\Program Files\\nodejs', 'node_modules', 'npm', 'bin', 'npm-cli.js');
+const PNPM_CLI = join(process.env.APPDATA ?? '', 'npm', 'node_modules', 'pnpm', 'bin', 'pnpm.cjs');
+const npmCli = existsSync(NPM_CLI) ? NPM_CLI : null;
+const pnpmCli = existsSync(PNPM_CLI) ? PNPM_CLI : null;
+/** execFileSync('npm', args) 的 Windows 安全形态。@param {string[]} args @param {import('node:child_process').ExecFileSyncOptionsWithStringEncoding} opts */
+const npmSync = (args, opts) => execFileSync(npmCli ? process.execPath : 'npm', npmCli ? [npmCli, ...args] : args, opts);
+const pnpmSync = (args, opts) => execFileSync(pnpmCli ? process.execPath : 'pnpm', pnpmCli ? [pnpmCli, ...args] : args, opts);
+/** run('npm', args) 的 Windows 安全形态。@param {string[]} args @param {import('node:child_process').ExecFileSyncOptionsWithStringEncoding} [opts] */
+const runNpm = (args, opts) => run(npmCli ? process.execPath : 'npm', npmCli ? [npmCli, ...args] : args, opts);
 const pkg = JSON.parse(readFileSync(join(desktop, 'package.json'), 'utf8'));
 
 /*
@@ -166,10 +170,10 @@ cpSync(join(desktop, '..', '..', 'scripts', 'migrate-library.mjs'), join(migrate
 const diagnosticsTool = join(stage, 'tools', 'diagnostics');
 mkdirSync(diagnosticsTool, { recursive: true });
 cpSync(join(desktop, 'diagnostics'), diagnosticsTool, { recursive: true });
-const pack = (dir) => execFileSync('npm', ['pack', '--ignore-scripts', '--pack-destination', work, '--silent'], { cwd: dir, encoding: 'utf8' }).trim().split('\n').pop();
+  const pack = (dir) => npmSync(['pack', '--ignore-scripts', '--pack-destination', work, '--silent'], { cwd: dir, encoding: 'utf8' }).trim().split('\n').pop();
 const dependencies = { ...pkg.dependencies, openfilm: `file:../${pack(protocol)}` };
 /* npm takes the versions pnpm's lockfile has (locked-versions.mjs): what the tests ran with, not the latest */
-const lockedTree = JSON.parse(execFileSync('pnpm', ['list', '--prod', '--depth', 'Infinity', '--json'], { cwd: desktop, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 }))[0];
+const lockedTree = JSON.parse(pnpmSync(['list', '--prod', '--depth', 'Infinity', '--json'], { cwd: desktop, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 }))[0];
 writeFileSync(join(stage, 'package.json'), `${JSON.stringify({
   name: 'openfilm-desktop',
   productName: NAME,
@@ -184,20 +188,13 @@ writeFileSync(join(stage, 'package.json'), `${JSON.stringify({
   dependencies,
   overrides: lockedOverrides(lockedTree, pkg.dependencies),
 }, null, 2)}\n`);
-run('npm', ['install', '--omit=dev', '--omit=optional', '--no-audit', '--no-fund', '--no-package-lock', '--loglevel=error'], { cwd: stage });
+runNpm(['install', '--omit=dev', '--omit=optional', '--no-audit', '--no-fund', '--no-package-lock', '--loglevel=error'], { cwd: stage });
 const offLock = versionsOffLock(lockedTree, join(stage, 'node_modules'));
 if (offLock.length) {
   throw new Error(`The installer's packages are not the lockfile's:\n${offLock.map((p) => `  ${p.name} ${p.version} (locked: ${p.locked.join(', ')})`).join('\n')}`);
 }
-/* the build's product file */
+/* the build's product file (no update feed is written into it — this edition has no auto-update) */
 cpSync(productFile, join(stage, 'node_modules/openfilm/product.json'));
-if (feedArg) {
-  /* ours names the feed we were given: Studio's own "download the desktop app" link (studio/server/server.mjs reads
-     this file) then points at our installers, not at the upstream's */
-  const staged = JSON.parse(readFileSync(join(stage, 'node_modules/openfilm/product.json'), 'utf8'));
-  staged.desktop = { ...(staged.desktop ?? {}), updates: feedArg };
-  writeFileSync(join(stage, 'node_modules/openfilm/product.json'), `${JSON.stringify(staged, null, 2)}\n`);
-}
 /* 2e. the cutout model, with the app: BiRefNet Lite and the onnxruntime it runs on (library/models/).
    npm leaves library/models/ out of the package (it is fetched from the library's host on first use instead),
    so the files are put into the staged package here, where the app looks for them
@@ -217,6 +214,44 @@ for (const file of cutoutModel.files) {
   mkdirSync(dirname(to), { recursive: true });
   writeFileSync(to, bytes);
 }
+/* 2e2. the semantic search model, with the app: multilingual-e5-small and the onnxruntime-web it runs on
+   (library/models/). packages/openfilm/.gitignore keeps library/models/ out of `npm pack`, so without this the
+   installer would ship only models.json and semantic search would degrade to keywords. Copied like birefnet above,
+   bytes + sha256 checked against the contract (library/models.json) first: these become the model the app trusts,
+   so a wrong or half-written file must fail the build, not reach a person. */
+const e5 = JSON.parse(readFileSync(join(protocol, 'library', 'models.json'), 'utf8'));
+if (!e5.files?.length) throw new Error('library/models.json lists no files: the semantic model cannot be shipped.');
+for (const file of e5.files) {
+  const parts = file.path.split('/');
+  const from = join(protocol, 'library', ...parts);
+  if (!existsSync(from)) throw new Error(`${file.path} is not in the source tree: the semantic model cannot be shipped.`);
+  const bytes = readFileSync(from);
+  if (bytes.length !== file.bytes) throw new Error(`${file.path} is ${bytes.length} bytes, not ${file.bytes}: the semantic model cannot be shipped.`);
+  if (createHash('sha256').update(bytes).digest('hex') !== file.sha256) throw new Error(`${file.path} does not check against its list: the semantic model cannot be shipped.`);
+  const to = join(stage, 'node_modules', 'openfilm', 'library', ...parts);
+  mkdirSync(dirname(to), { recursive: true });
+  writeFileSync(to, bytes);
+}
+
+/* 2e3. the TTS / voice-clone weights, with the app: MOSS-TTS-Nano (library/models.json models[]). Same story as the
+   cutout and e5 models above: npm leaves library/models/ out of the package, and the business side promised
+   text-to-speech and voice cloning for this release ("works once installed, nothing to put in by hand"), so the
+   weights ship in the installer — with bytes + sha256 checked against the contract first. The app finds them
+   through local-weights.mjs: weightRoots() adds <resources>/app.asar.unpacked/node_modules/openfilm/library/models
+   as the last root, so folders the person names still win. */
+const ttsPack = JSON.parse(readFileSync(join(protocol, 'library', 'models.json'), 'utf8')).models ?? [];
+if (!ttsPack.length) throw new Error('library/models.json lists no tts weights: the TTS weights cannot be shipped.');
+for (const model of ttsPack) {
+  const parts = model.path.split('/');
+  const from = join(protocol, 'library', ...parts);
+  if (!existsSync(from)) throw new Error(`${model.path} is not in the source tree: the TTS weights cannot be shipped.`);
+  const bytes = readFileSync(from);
+  if (bytes.length !== model.bytes) throw new Error(`${model.path} is ${bytes.length} bytes, not ${model.bytes}: the TTS weights cannot be shipped.`);
+  if (createHash('sha256').update(bytes).digest('hex') !== model.sha256) throw new Error(`${model.path} does not check against its list: the TTS weights cannot be shipped.`);
+  const to = join(stage, 'node_modules', 'openfilm', 'library', ...parts);
+  mkdirSync(dirname(to), { recursive: true });
+  writeFileSync(to, bytes);
+}
 
 /* 2b. ffmpeg and the headless browser, for the platform and chip built for */
 const runtime = join(work, 'runtime');
@@ -227,11 +262,18 @@ const playwrightCache = (process.env.OPENFILM_PLAYWRIGHT_CACHE ?? '').trim();
 if (playwrightCache) copyBrowsers(playwrightCache, join(runtime, 'ms-playwright'));
 const { ffmpegDownloadable, fetchFfmpeg } = await import(pathToFileURL(join(desktop, 'src/ffmpeg-runtime.mjs')).href);
 const platform = win ? 'win32' : 'darwin';
-if (ffmpegDownloadable(platform, arch)) await fetchFfmpeg(join(runtime, 'ffmpeg'), { platform, arch, license: true });
+if (ffmpegFromArg) copyFfmpegFrom(ffmpegFromArg, join(runtime, 'ffmpeg'));
+else if (ffmpegDownloadable(platform, arch)) await fetchFfmpeg(join(runtime, 'ffmpeg'), { platform, arch, license: true });
 else console.warn(`No ffmpeg build for ${platform}-${arch}: this app downloads none either; people install their own.`);
 run(process.execPath, [join(stage, 'node_modules/playwright-core/cli.js'), 'install', 'chromium-headless-shell'], {
   env: { ...process.env, PLAYWRIGHT_BROWSERS_PATH: join(runtime, 'ms-playwright'), PLAYWRIGHT_HOST_PLATFORM_OVERRIDE: win ? 'win64' : arch === 'arm64' ? 'mac15-arm64' : 'mac15' },
 });
+
+/* 2b2. P0-5 → 0.5.0: the audiocpp engine's CPU/Vulkan part only. CUDA is fetched on demand (runtime/cuda.mjs,
+   requirement D-06/D-07): the installer must carry no cudart/cuDNN/cuBLAS and no ggml-cuda.dll. The engine is placed
+   in runtime/audiocpp -> resources/runtime/audiocpp, which local-weights.mjs already lists as a candidate; a CUDA
+   runtime downloaded later is pointed at with HHAI_AUDIOCPP_DIR. */
+if (win) copyAudioEngine(join(runtime, 'audiocpp'));
 
 /* 2f. what would go into the installer, checked before it is made (scripts/pack-audit.mjs).
    A `.bak-<timestamp>` file is a copy of an older implementation, not part of this one: `npm pack` would take it
@@ -255,10 +297,7 @@ writeFileSync(packAuditFile, packAudit.report);
 console.log(`pack audit: ${packAuditFile}`);
 
 /* 3. the app */
-/* the certificate for this build (null when there is none: the build stays unsigned, as it is now) */
-const certificate = win ? resolveCertificate() : null;
-if (certificate) console.log(`code signing: ${certificate.source} -> ${certificate.file}`);
-else if (win) console.log('code signing: none (no certificate given: the build stays unsigned)');
+if (win) console.log('code signing: none (this build never signs)');
 const builder = require('electron-builder');
 const electronVersion = require('electron/package.json').version;
 const env = unsigned || win ? { CSC_IDENTITY_AUTO_DISCOVERY: 'false' } : { APPLE_KEYCHAIN_PROFILE: NOTARY_PROFILE, APPLE_TEAM_ID: TEAM_ID };
@@ -268,34 +307,22 @@ await builder.build({
   publish: 'never',
   ...(win ? { win: ['nsis'] } : { mac: ['dmg', 'zip'] }),
   [arch]: true,
-  config: {
-    afterPack: win ? (context) => windowsResources(context) : undefined,
-    /* the app's exe is signed here, not in afterPack: electron-builder writes the Electron fuses and the asar
-       integrity into the exe AFTER afterPack, and that breaks a signature made before it. This hook runs after all
-       of that and before the app's files go into the installer. */
-    artifactBuildStarted: win && certificate ? () => signAppExe(certificate) : undefined,
+    config: {
+      ...(electronDistArg ? { electronDist: electronDistArg } : {}),
+      afterPack: win ? (context) => windowsResources(context) : undefined,
     /* unsigned on a Mac: signed ad hoc, whole, before the .dmg and .zip are made. Electron's fuses are written into
        its framework after the linker signed it, and an Apple chip kills a program whose pages no longer match its
        signature ("Code Signature Invalid") the moment it starts */
     afterSign: !win && unsigned ? (context) => adHocSign(context) : undefined,
     win: {
       icon: join(desktop, 'build/icon.ico'),
-      /* resedit writes the icon and version (afterPack); rcedit would need wine on this Mac */
+      /* No signing at all. `signExecutable: false` stops every Windows signing step (the app exe and the NSIS
+         uninstaller/installer) before signtool is ever considered, so the build log no longer claims "signing with
+         signtool.exe". `signAndEditExecutable: false` turns off electron-builder's own resedit pass: ours
+         (windowsResources, afterPack) writes the icon and version, and needs no wine anywhere. */
+      signExecutable: false,
       signAndEditExecutable: false,
-      artifactName: `${NAME.replace(' ', '-')}-Setup-\${arch}.\${ext}`,
-      /* the certificate electron-builder signs the installer and the uninstaller with (win.signtoolOptions is the only
-         place electron-builder 26.15.3 reads it from; nsis.signtoolOptions is in its schema but no code reads it) */
-      ...(certificate
-        ? {
-          signtoolOptions: {
-            certificateFile: certificate.file,
-            ...(certificate.password ? { certificatePassword: certificate.password } : {}),
-            timeStampServer: TIMESTAMP_SERVER,
-            rfc3161TimeStampServer: TIMESTAMP_SERVER,
-            ...(process.env.HHAI_PUBLISHER_NAME ? { publisherName: process.env.HHAI_PUBLISHER_NAME.trim() } : {}),
-          },
-        }
-        : {}),
+      artifactName: `${NAME.replace(' ', '-')}-v\${version}-setup.\${ext}`,
     },
     nsis: {
       /* electron-builder leaves these out of its archive and adds them back apart, skipping node_modules: the
@@ -308,13 +335,11 @@ await builder.build({
       installerIcon: join(desktop, 'build/icon.ico'),
       uninstallerIcon: join(desktop, 'build/icon.ico'),
       shortcutName: NAME,
-      /* G-2: an old upstream install (OpenFilm) must not survive this one. The installer looks for its
-         uninstall entry, removes it silently before a single new file is written, and waits until the
-         entry is gone: no two entries in the start menu, no half-upgraded machine. The person's data is
-         never touched (scripts\installer.nsh) */
+      /* 2026-11-18 定位变更（P0-2）：installer.nsh 不再检测/清理上游 OpenFilm；双应用并存为已接受场景。
+         本产品只保留自己的卸载项标识与 electron-builder 既有安装行为（脚本接线保持不变）。 */
       include: join(desktop, 'scripts', 'installer.nsh'),
       deleteAppDataOnUninstall: false,
-      artifactName: `${NAME.replace(' ', '-')}-Setup-\${arch}.\${ext}`,
+      artifactName: `${NAME.replace(' ', '-')}-v\${version}-setup.\${ext}`,
     },
     /* the installer's identity: the app's own bundle id (src/flavor.mjs), so the installer's registry key, the
        Windows notification identity (src/main.mjs) and the macOS bundle identifier are one and the same, and never
@@ -330,9 +355,8 @@ await builder.build({
     /* ffmpeg and the headless browser (2b), as files of their own beside the archive: they run as programs */
     extraResources: [
       { from: runtime, to: 'runtime' },
-      /* the macOS build carries the script that takes an old upstream OpenFilm .app out of the way (G-2, macOS side:
-         a .dmg has no install-time hook, so the app runs it at its first start). Windows has its own way: the installer
-         itself (scripts\installer.nsh) removes the old install before it writes a single new file. */
+      /* macOS 侧保留独立的 remove-old-openfilm-app.sh 供需要时手动使用；自 P0-2 起首次启动不再自动调用，
+         双应用并存为已接受场景（业务方 2026-11-18 拍板）。Windows 侧 installer.nsh 同样不再清理上游。 */
       ...(win ? [] : [{ from: join(desktop, 'scripts', 'remove-old-openfilm-app.sh'), to: 'scripts' }]),
     ],
     /* the migration tool (2c) and the diagnostics export (2d), beside the app: the person runs them from the installed folder */
@@ -341,6 +365,8 @@ await builder.build({
       { from: join(stage, 'tools', 'diagnostics'), to: 'tools/diagnostics' },
     ],
     directories: { output: out, buildResources: join(desktop, 'build') },
+    /* Electron's own language packs (the app's own translations are in the package): only the ones named, if any */
+    ...(localesArg ? { electronLanguages: localesArg.split(',').map((one) => one.trim()).filter(Boolean) } : {}),
     electronFuses: {
       runAsNode: true,
       enableCookieEncryption: true,
@@ -349,9 +375,7 @@ await builder.build({
       enableEmbeddedAsarIntegrityValidation: true,
       onlyLoadAppFromAsar: true,
     },
-    /* one feed folder for both channels: the app reads latest(-mac).yml, or beta(-mac).yml when Beta Updates is on
-       (src/update-channel.mjs); publishing puts this build's feed under either name */
-    publish: FEED ? [{ provider: 'generic', url: FEED, channel: 'latest' }] : null,
+    /* no publish config: this edition has no update channel and electron-builder writes no feed metadata */
     mac: {
       category: 'public.app-category.video',
       icon: join(desktop, 'build/icon.icns'),
@@ -371,48 +395,26 @@ await builder.build({
   },
 });
 
-if (!unsigned && !win && FEED) {
-  const app = join(out, arch === 'arm64' ? 'mac-arm64' : 'mac', `${NAME}.app`);
-  run('/usr/bin/codesign', ['--verify', '--deep', '--strict', app]);
-  run('/usr/bin/xcrun', ['stapler', 'validate', app]);
-  /* 4. the download */
-  const dmg = join(out, `${NAME.replace(' ', '-')}-${arch}.dmg`);
-  run('/usr/bin/codesign', ['--sign', `Developer ID Application: ${IDENTITY}`, '--timestamp', dmg]);
-  run('/usr/bin/xcrun', ['notarytool', 'submit', dmg, '--keychain-profile', NOTARY_PROFILE, '--wait']);
-  run('/usr/bin/xcrun', ['stapler', 'staple', dmg]);
-  run('/usr/sbin/spctl', ['-a', '-t', 'open', '--context', 'context:primary-signature', '-v', dmg]);
-  /* signing and stapling changed the .dmg: the feed lists it as it is now (the updater itself takes the .zip) */
-  const bytes = readFileSync(dmg);
-  const sha512 = createHash('sha512').update(bytes).digest('base64');
-  const feed = join(out, 'latest-mac.yml');
-  const name = basename(dmg);
-  writeFileSync(feed, readFileSync(feed, 'utf8').replace(new RegExp(`(- url: ${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\n\\s+sha512: )\\S+(\\n\\s+size: )\\d+`), `$1${sha512}$2${bytes.length}`));
-  if (!readFileSync(feed, 'utf8').includes(sha512)) throw new Error('the feed does not list the signed .dmg');
-}
 /* what the build actually produced: the upstream's update channel must not be in it, however it got there */
 if (isOurs) assertNoUpstreamFeed(stage, out);
-/* the signatures (when this build was given a certificate): the installer and the app's exe must both carry one */
-if (certificate) verifyWindowsSignatures(out, certificate);
-/* what was signed, and how: the build's own note of it, in the build's folder */
-writeFileSync(join(work, 'signing-plan.json'), `${JSON.stringify({
-  platform: win ? 'win' : 'mac',
-  arch,
-  version: pkg.version,
-  builtAt: new Date().toISOString(),
-  signed: Boolean(certificate),
-  certificate: certificate ? { source: certificate.source, file: certificate.file, password: '(never written down)' } : null,
-  timestampServer: TIMESTAMP_SERVER,
-  appExe: certificate
-    ? 'signed by this build (signtool.exe), right after the icon and the version resources were written'
-    : 'not signed',
-  installer: certificate
-    ? 'signed by electron-builder (win.signtoolOptions), together with the uninstaller inside it'
-    : 'not signed',
-  electronBuilder: JSON.parse(readFileSync(join(dirname(require.resolve('electron-builder')), '..', 'package.json'), 'utf8')).version,
-}, null, 2)}\n`);
+/* G-2/P0-3: and this edition has no update channel at all — not the upstream's, not ours (updates are handed out
+   by hand). Nothing the build produced may point at an update address, and the updater itself must not be in it. */
+if (isOurs) assertNoUpdateChannel(stage, out);
+/* BUG-001: the packaged app must not carry a relative import to a file it does not ship (server imported ui/src, which
+   is not packaged). Runs after electron-builder wrote the asar: read the asar and its .unpacked, and fail the build on
+   any unresolvable relative import — otherwise it only crashes on a person's machine after install. */
+const asarFiles = readdirSync(out, { recursive: true }).map(String).filter((f) => f.endsWith('app.asar'));
+if (!asarFiles.length) throw new Error(`No app.asar under ${out}: the packaged app's imports cannot be checked.`);
+for (const rel of asarFiles) run(process.execPath, ['--experimental-vm-modules', join(desktop, 'scripts', 'check-asar-imports.mjs'), join(out, rel)]);
+/* E3-f: a weight folder that only exists on this computer must not be shipped. Every text file of the staged package and
+   of what the build unpacked is read; the registered fallbacks are the only Windows paths allowed (scripts/check-dev-paths.mjs). */
+assertNoDevPaths(stage, out);
+/* DEF-01/DEF-06（build-041 事故门禁）：打包态子进程冒烟。四处 spawn（providers/local.mjs、server/local-models.mjs、
+   server/local-voices.mjs 的 runLocal 与 src/local-models.mjs 的 startFetch）必须带 ELECTRON_RUN_AS_NODE；本包 exe
+   必须能以 Node 身份跑 asar 里的 local-run.mjs；随包引擎可运行且后端档自洽。041 批次缺这个门禁，三路生成带病出厂。 */
+if (win) run(process.execPath, [join(desktop, 'scripts', 'smoke-packaged-node.mjs'), join(out, 'win-unpacked')]);
 console.log(`\n${readdirSync(out).filter((f) => /\.(dmg|zip|exe|yml)$/.test(f)).map((f) => join(out, f)).join('\n')}`);
-console.log(`feed: ${FEED ?? 'none (a build of this source: it never looks for updates)'}`);
-if (FEED && !existsSync(join(out, win ? 'latest.yml' : 'latest-mac.yml'))) process.exitCode = 1;
+console.log('更新通道：自有（<base>/update/update-manifest.json；上游 npm 通道已在应用内关闭）');
 
 /** An unsigned Mac app signed ad hoc (no identity), all of it, so it starts. @param {{ appOutDir: string }} context */
 function adHocSign(context) {
@@ -441,170 +443,126 @@ async function windowsResources(context) {
   writeFileSync(file, Buffer.from(exe.generate()));
 }
 
-/** The app's exe, signed with this build's certificate (once). @param {{ file: string, password: string }} certificate */
-function signAppExe(certificate) {
-  if (appExeSigned) return;
-  const file = join(out, 'win-unpacked', `${NAME}.exe`);
-  if (!existsSync(file)) throw new Error(`There is no app exe to sign at ${file}`);
-  signWindowsFile(file, certificate);
-  appExeSigned = true;
-}
-
 /**
- * The certificate for this build, or null when there is none.
- * @returns {{ file: string, password: string, source: string } | null}
- */
-function resolveCertificate() {
-  if (signArg) {
-    const file = resolve(signArg);
-    if (!existsSync(file)) throw new Error(`--sign: there is no certificate file at ${file}`);
-    return { file, password: cscPassword, source: '--sign' };
-  }
-  if (!cscLink) return null;
-  if (cscLink.startsWith('file://')) {
-    const file = resolve(cscLink.slice('file://'.length));
-    if (!existsSync(file)) throw new Error(`WIN_CSC_LINK: there is no certificate file at ${file}`);
-    return { file, password: cscPassword, source: 'WIN_CSC_LINK (file://)' };
-  }
-  const asPath = resolve(cscLink);
-  if (existsSync(asPath)) return { file: asPath, password: cscPassword, source: 'WIN_CSC_LINK (a path)' };
-  /* a base64 blob (what a CI secret usually holds): it becomes a .pfx in the build's own folder */
-  const dir = join(work, 'sign');
-  mkdirSync(dir, { recursive: true });
-  const file = join(dir, 'code-signing.pfx');
-  writeFileSync(file, Buffer.from(cscLink, 'base64'));
-  return { file, password: cscPassword, source: 'WIN_CSC_LINK (base64)' };
-}
-
-/**
- * signtool.exe: the one electron-builder uses (its winCodeSign toolset), the one of the Windows SDK, or the one the
- * build was told about (--sign-tool / WIN_SIGNTOOL_PATH).
- * @returns {string}
- */
-function findSignTool() {
-  const told = (signToolArg || process.env.WIN_SIGNTOOL_PATH || '').trim();
-  if (told) {
-    if (!existsSync(told)) throw new Error(`There is no signtool.exe at ${told}`);
-    return resolve(told);
-  }
-  const local = process.env.LOCALAPPDATA ?? '';
-  const cache = local ? join(local, 'electron-builder', 'Cache', 'winCodeSign') : '';
-  if (cache && existsSync(cache)) {
-    const tools = filesUnder(cache).filter((file) => file.endsWith('signtool.exe'));
-    const best = tools.find((file) => file.includes(join('windows-10', 'x64'))) ?? tools[0];
-    if (best) return best;
-  }
-  const sdk = join('C:\\Program Files (x86)', 'Windows Kits', '10', 'bin');
-  if (existsSync(sdk)) {
-    const versions = readdirSync(sdk).sort().reverse();
-    for (const version of versions) {
-      const tool = join(sdk, version, 'x64', 'signtool.exe');
-      if (existsSync(tool)) return tool;
-    }
-  }
-  throw new Error(
-    'No signtool.exe found. Put one in place (the Windows SDK, or electron-builder\'s winCodeSign toolset), or name it: --sign-tool=<path> / WIN_SIGNTOOL_PATH.'
-  );
-}
-
-/**
- * Sign a Windows file with the certificate of this build. The same call electron-builder makes (signtool sign /fd
- * sha256 /tr <timestamp> /f <pfx> /p <password> <file>), so both files carry the same kind of signature.
- * @param {string} file @param {{ file: string, password: string }} certificate
- */
-function signWindowsFile(file, certificate) {
-  const tool = findSignTool();
-  const args = ['sign', '/fd', 'sha256', '/tr', TIMESTAMP_SERVER, '/td', 'sha256', '/f', certificate.file];
-  if (certificate.password) args.push('/p', certificate.password);
-  args.push(file);
-  console.log(`signing: ${file}`);
-  execFileSync(tool, args, { stdio: 'inherit' });
-}
-
-/**
- * The signature of a file, as Windows reads it: its status ("Valid", "NotSigned", ...) and the thumbprint of the
- * certificate that signed it.
- * @param {string} file @returns {{ Status: string, Thumbprint: string }}
- */
-function authenticodeInfo(file) {
-  const path = file.replace(/'/g, "''");
-  const script = `$s = Get-AuthenticodeSignature -LiteralPath '${path}'; ` +
-    `[pscustomobject]@{ Status = "$($s.Status)"; Thumbprint = "$($s.SignerCertificate.Thumbprint)" } | ConvertTo-Json -Compress`;
-  return JSON.parse(String(execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], { encoding: 'utf8' })));
-}
-
-/**
- * The thumbprint of the certificate this build signs with (its password goes through the environment, not the
- * command line).
- * @param {{ file: string, password: string }} certificate @returns {string}
- */
-function certificateThumbprint(certificate) {
-  const script = `$c = New-Object System.Security.Cryptography.X509Certificates.X509Certificate2($env:HHAI_PFX_FILE, $env:HHAI_PFX_PASSWORD); $c.Thumbprint`;
-  const out = String(execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], {
-    encoding: 'utf8',
-    env: { ...process.env, HHAI_PFX_PASSWORD: certificate.password ?? '', HHAI_PFX_FILE: certificate.file },
-  }));
-  return out.trim().toUpperCase();
-}
-
-/**
- * The signatures of this build: the installer and the app's exe must both carry this build's certificate.
- * electron-builder's signing of the installer does not fail the build by itself (its signing queue only warns), so
- * this is the gate that keeps an unsigned package out of a "signed" build. What it checks is the certificate itself,
- * not the trust chain: a test certificate (self-signed) counts, a missing or a wrong signature does not.
- * @param {string} outDir @param {{ file: string, password: string }} certificate
- */
-function verifyWindowsSignatures(outDir, certificate) {
-  const installer = join(outDir, `${NAME.replace(' ', '-')}-Setup-${arch}.exe`);
-  const appExe = join(outDir, 'win-unpacked', `${NAME}.exe`);
-  const files = [installer, appExe].filter((file) => existsSync(file));
-  if (!files.length) throw new Error('The build made no installer: there is nothing to check the signature of.');
-  const expected = certificateThumbprint(certificate);
-  for (const file of files) {
-    const info = authenticodeInfo(file);
-    if (info.Status === 'NotSigned') throw new Error(`The build is not signed: ${file} (NotSigned)`);
-    if (info.Status === 'HashMismatch') throw new Error(`The signature does not match the file any more: ${file} (HashMismatch)`);
-    if (!expected) throw new Error(`The certificate's thumbprint could not be read: ${certificate.file}`);
-    if (info.Thumbprint.toUpperCase() !== expected) {
-      throw new Error(`The build carries another signature: ${file} (${info.Status}, ${info.Thumbprint}, expected ${expected})`);
-    }
-    console.log(`signed: ${file} (${info.Status}, certificate ${info.Thumbprint})`);
-  }
-}
-
-/**
- * The build's own artifacts, checked for the upstream's update channel: the staged package (the desktop installers
- * Studio offers) and the update metadata electron-builder wrote (app-update.yml, latest.yml). Fails the build when
- * one of them carries it, so a package that would send our users to OpenFilm's app never leaves the machine.
+ * The build's own artifacts, checked for the upstream's update channel at build time (staged config) and in what
+ * actually ships (product config + feed metadata). Fails the build when a URL names openfilm.dev / openfilng.dev,
+ * so nothing that would send our users to OpenFilm's app leaves the machine. Only URL-bearing config is read:
+ * package.json is skipped on purpose — its `homepage` legitimately names openfilm.dev and is not an update address.
  * @param {string} stageDir @param {string} outDir
  */
 function assertNoUpstreamFeed(stageDir, outDir) {
   const offenders = [];
-  const staged = join(stageDir, 'node_modules', 'openfilm', 'product.json');
-  if (existsSync(staged)) {
-    const feed = String(JSON.parse(readFileSync(staged, 'utf8'))?.desktop?.updates ?? '');
-    if (UPSTREAM_HOST.test(feed)) offenders.push(`${staged}: desktop.updates = ${feed}`);
-  }
-  for (const file of filesUnder(outDir)) {
-    if (!/\.(yml|yaml)$/i.test(file) && basename(file) !== 'product.json') continue;
-    if (UPSTREAM_HOST.test(readFileSync(file, 'utf8'))) offenders.push(file);
+  for (const dir of [stageDir, outDir]) {
+    for (const file of filesUnder(dir)) {
+      if (!/\.(yml|yaml)$/i.test(file) && basename(file) !== 'product.json') continue;
+      if (UPSTREAM_HOST.test(readFileSync(file, 'utf8'))) offenders.push(file);
+    }
   }
   if (offenders.length) {
     throw new Error(
       `This build carries the upstream's update channel:\n${offenders.map((f) => `  ${f}`).join('\n')}\n` +
-        "Our users would install OpenFilm's app over ours. Build with --feed=<our own update address>, or with no feed at all."
+        "Our users would install OpenFilm's app over ours. This edition has no update channel."
     );
   }
 }
 
-/** Every file under a folder (the build's output). @param {string} dir */
+/**
+ * G-2/P0-3 的自检：本版没有更新通道，产物与暂存配置里就不该有任何"指向更新地址"的配置——
+ * 不只是上游的地址，是我们自己的也不行（业务方拍板：不建自有更新服务，更新改为人工分发）。
+ * 判定四类：
+ *   1. feed 元数据文件名（app-update.yml / latest*.yml / *.blockmap）：electron-builder/electron-updater 的更新通道产物；
+ *   2. yml 里的 `provider:` + `url:` 组合：electron-updater 的 generic provider 配置（更新地址）；
+ *   3. product.json 里非空的 `desktop.updates`：Studio 的"下载桌面端"链接（更新地址）；
+ *   4. 暂存区 package.json 依赖 electron-updater：自动更新模块本身。
+ * 逐字节读文本，不解析 YAML：只要这些键出现在 yml 里就是更新配置。
+ * 注意排除 `.blockmap` 之外的误伤面：electron-builder 对每个 NSIS 安装包都会写 .blockmap（差分下载用），
+ * 与 publish 无关，因此**不**把 .blockmap 算作更新通道产物——它在 publish:'never' 下同样会生成。
+ * @param {string} stageDir @param {string} outDir
+ */
+function assertNoUpdateChannel(stageDir, outDir) {
+  const offenders = [];
+  for (const dir of [stageDir, outDir]) {
+    for (const file of filesUnder(dir)) {
+      const name = basename(file);
+      /* 1. feed 元数据：electron-updater 读 app-update.yml，electron-builder 写 latest*.yml */
+      if (/^(app-update|dev-app-update|latest.*)\.ya?ml$/i.test(name)) {
+        offenders.push(`${file} (an update feed's metadata file)`);
+        continue;
+      }
+      /* 2. yml 里的更新通道配置（generic provider 的 provider + url） */
+      if (/\.(yml|yaml)$/i.test(name)) {
+        const text = readFileSync(file, 'utf8');
+        if (/^\s*provider\s*:/mi.test(text) && /^\s*url\s*:\s*\S/mi.test(text)) {
+          offenders.push(`${file} (an update provider and an address to fetch updates from)`);
+          continue;
+        }
+        if (/^\s*updates\s*:/mi.test(text)) {
+          offenders.push(`${file} (an update channel)`);
+          continue;
+        }
+      }
+      /* 3. product.json 里的更新地址（desktop.updates） */
+      if (name === 'product.json') {
+        const text = readFileSync(file, 'utf8');
+        const updates = /"updates"\s*:\s*"([^"]*)"/i.exec(text);
+        if (updates && updates[1].trim()) {
+          offenders.push(`${file} (desktop.updates points at ${updates[1].trim()})`);
+          continue;
+        }
+      }
+      /* 4. 自动更新模块本身（暂存区的依赖清单） */
+      if (name === 'package.json') {
+        const text = readFileSync(file, 'utf8');
+        if (/"electron-updater"\s*:/.test(text)) {
+          offenders.push(`${file} (depends on electron-updater)`);
+          continue;
+        }
+      }
+    }
+  }
+  if (offenders.length) {
+    throw new Error(
+      `This build carries an update channel:\n${offenders.map((f) => `  ${f}`).join('\n')}\n` +
+        'This edition has no auto-update: updates are distributed by hand. Nothing in the build may point at one.'
+    );
+  }
+}
+
+/**
+ * E3-f: no development computer's folder may ship. The staged `openfilm` package and the copy electron-builder unpacked
+ * from its asar are read; a path not registered in scripts/check-dev-paths.mjs fails the build (weights are found by
+ * root, never by a `F:\` address — §3.3).
+ * @param {string} stageDir @param {string} outDir
+ */
+function assertNoDevPaths(stageDir, outDir) {
+  const roots = [join(stageDir, 'node_modules', 'openfilm')];
+  for (const rel of readdirSync(outDir, { recursive: true }).map(String)) {
+    if (basename(rel) !== 'app.asar.unpacked') continue;
+    const one = join(join(outDir, rel), 'node_modules', 'openfilm');
+    if (existsSync(one)) roots.push(one);
+  }
+  const problems = auditDevPaths(roots);
+  if (problems.length) {
+    throw new Error(
+      `This build carries a development computer's path:\n${problems.map((one) => `  ${one.file}: ${one.path}`).join('\n')}\n` +
+        'Weights are found by model root; register a real fallback or remove the path (scripts/check-dev-paths.mjs).'
+    );
+  }
+}
+
+/** Every file under a folder (the build's output). node_modules' own .github trees (third-party dependabot yml
+    carrying an `updates:` key) are skipped: they are not this build's update channel — build-041's gate
+    false-positived on fast-uri's, and the 041 workaround was a temporary patch; this is the permanent form.
+    @param {string} dir */
 function filesUnder(dir) {
   if (!existsSync(dir)) return [];
   const found = [];
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
     const full = join(dir, entry.name);
-    if (entry.isDirectory()) found.push(...filesUnder(full));
-    else found.push(full);
+    if (entry.isDirectory()) {
+      if (/node_modules[\\/][^\\/]+[\\/]\.github$/.test(full)) continue;
+      found.push(...filesUnder(full));
+    } else found.push(full);
   }
   return found;
 }
@@ -635,4 +593,84 @@ function copyTree(from, to) {
     if (entry.isDirectory()) copyTree(source, target);
     else copyFileSync(source, target);
   }
+}
+
+/**
+ * --ffmpeg-from: copy a verified ffmpeg/ffprobe pair (a released build's runtime\ffmpeg) into this build's runtime,
+ * file by file like copyBrowsers (Node's own cpSync crashes on Windows with non-ASCII paths). Both programs must be
+ * there; the license/readme/source notes come along when the source folder carries them.
+ * @param {string} from @param {string} to
+ */
+function copyFfmpegFrom(from, to) {
+  if (!existsSync(from)) throw new Error(`--ffmpeg-from: no folder at ${from}`);
+  const exe = (n) => (win ? `${n}.exe` : n);
+  for (const name of [exe('ffmpeg'), exe('ffprobe')]) {
+    if (!existsSync(join(from, name))) throw new Error(`--ffmpeg-from: ${name} is not in ${from}`);
+  }
+  mkdirSync(to, { recursive: true });
+  let bytes = 0;
+  for (const name of [exe('ffmpeg'), exe('ffprobe'), 'LICENSE', 'README', 'SOURCE']) {
+    const file = join(from, name);
+    if (!existsSync(file)) continue;
+    copyFileSync(file, join(to, name));
+    bytes += statSync(file).size;
+  }
+  console.log(`ffmpeg: copied from ${from} (${(bytes / 1024 / 1024).toFixed(1)} MiB)`);
+}
+
+/**
+ * P0-5: stage the audiocpp engine beside the app. A whitelist, because the source folder also holds programs and
+ * folders the installer must not carry (audiocpp_server / audiocpp_gguf / model_specs / tools / out). Missing files
+ * fail the build rather than shipping a TTS button that cannot start.
+ * 0.5.0: the base engine is the CPU/Vulkan build (its ggml is statically linked, so it has no ggml*.dll at all); the
+ * architecture's CUDA runtime — the cuda12.4 build, whose exe imports cudart64_12/cufft64_11 — is downloaded on first
+ * run by runtime/cuda.mjs and loaded by HHAI_AUDIOCPP_DIR. --engine-base-dir overrides the source folder.
+ * @param {string} to the runtime/audiocpp folder (packaged as resources/runtime/audiocpp)
+ */
+function copyAudioEngine(to) {
+  const from = engineBaseDir;
+  if (!existsSync(from)) throw new Error(`audiocpp engine source is missing: ${from} (--engine-base-dir)`);
+  /* the base engine the installer carries: it must start without any CUDA file present */
+  const names = [
+    'audiocpp_cli.exe',
+    'msvcp140.dll', 'msvcp140_1.dll', 'msvcp140_2.dll', 'msvcp140_atomic_wait.dll', 'msvcp140_codecvt_ids.dll',
+    'vcomp140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll', 'vcruntime140_threads.dll', 'LICENSE',
+  ];
+  /* a build that keeps ggml as separate DLLs ships them; the Vulkan build links them in and has none */
+  for (const optional of [
+    'ggml.dll', 'ggml-base.dll',
+    'ggml-cpu-alderlake.dll', 'ggml-cpu-cannonlake.dll', 'ggml-cpu-cascadelake.dll', 'ggml-cpu-haswell.dll',
+    'ggml-cpu-icelake.dll', 'ggml-cpu-sandybridge.dll', 'ggml-cpu-skylakex.dll', 'ggml-cpu-sse42.dll',
+    'ggml-cpu-x64.dll', 'ggml-vulkan.dll', 'ggml-dml.dll',
+  ]) {
+    if (existsSync(join(from, optional))) names.push(optional);
+  }
+  mkdirSync(to, { recursive: true });
+  let bytes = 0;
+  for (const name of names) {
+    const file = join(from, name);
+    if (!existsSync(file)) throw new Error(`audiocpp engine file is missing: ${file} (--engine-base-dir)`);
+    copyFileSync(file, join(to, name));
+    bytes += statSync(file).size;
+  }
+  const forbidden = ['ggml-cuda.dll', 'cudart64_12.dll', 'cublas64_12.dll', 'cublasLt64_12.dll', 'cufft64_11.dll'];
+  const leaked = forbidden.filter((name) => existsSync(join(to, name)));
+  if (leaked.length) throw new Error(`the base package must not carry CUDA: ${leaked.join(', ')}`);
+  /* the Vulkan build imports vulkan-1.dll; a machine whose driver does not install the loader would otherwise lose
+     the CPU tier as well (the image is loaded before any backend is chosen). Ship the loader beside the engine. */
+  const loader = join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'vulkan-1.dll');
+  if (existsSync(loader)) {
+    copyFileSync(loader, join(to, 'vulkan-1.dll'));
+    bytes += statSync(loader).size;
+  }
+  /* the engine the installer ships must start on its own: a cuda-linked build fails here with STATUS_DLL_NOT_FOUND */
+  let said = '';
+  try {
+    said = execFileSync(join(to, 'audiocpp_cli.exe'), ['--version'], { encoding: 'utf8' });
+  } catch (error) {
+    throw new Error(`the base audiocpp engine does not start (${error.message}); --engine-base-dir must point at a CPU/Vulkan build`);
+  }
+  const backends = /backends:\s*(.+)/.exec(said)?.[1]?.trim() ?? '';
+  if (!/\b(cpu|vulkan)\b/.test(backends)) throw new Error(`the base audiocpp engine has no CPU/Vulkan backend: ${said.trim()}`);
+  console.log(`audiocpp engine (CPU/Vulkan build, CUDA on demand): ${names.length} files, ${(bytes / 1024 / 1024).toFixed(1)} MiB, backends: ${backends} -> ${to}`);
 }

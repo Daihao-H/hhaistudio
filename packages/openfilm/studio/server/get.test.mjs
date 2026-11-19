@@ -391,11 +391,16 @@ test('Studio: GET /api/get lists what can be got, never who makes it; a video ru
   try {
     const api = (path, init = {}) => fetch(`${studio.origin}${path}`, { ...init, headers: { 'x-studio-key': studio.key, 'content-type': 'application/json', ...init.headers } });
     const { verbs, note } = await (await api('/api/get')).json();
-    const media = Object.entries(VERBS).filter(([verb]) => !WEB_VERBS.includes(verb) && made(verb));
+    /* what can be got is what a connected service makes (Settings → Services shows the same): a provider that merely
+       lists a verb — the local engine with no model installed — is said in the note, not listed */
+    const { use } = await (await api('/api/providers')).json();
+    const usable = (verb) => Boolean(use[kindOf(verb)]);
+    const media = Object.entries(VERBS).filter(([verb]) => !WEB_VERBS.includes(verb) && usable(verb));
     assert.deepEqual(verbs.map((v) => Object.keys(v)), media.map(([, spec]) => ['verb', 'help', ...(spec.dir ? ['dir'] : []), 'options']));
-    assert.equal(note, null);
+    const unripe = Object.keys(VERBS).filter((verb) => !WEB_VERBS.includes(verb) && verb !== 'call' && !usable(verb));
+    if (unripe.length) assert.match(note, /^Not connected here: /); else assert.equal(note, null);
     /* web search and web pages too, for an agent without its own, when something makes them */
-    assert.deepEqual((await (await api('/api/get?web=1')).json()).verbs.map((v) => v.verb), Object.keys(VERBS).filter(made));
+    assert.deepEqual((await (await api('/api/get?web=1')).json()).verbs.map((v) => v.verb), Object.keys(VERBS).filter(usable));
     assert.equal(verbs.find((v) => v.verb === 'tts').options.out.required, true);
     assert.equal((await api('/api/get?verb=dance')).status, 400);
 

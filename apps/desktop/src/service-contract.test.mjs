@@ -87,9 +87,9 @@ test('C4/C5: the built-in agent talks to one base, with the account key, in the 
 test('H2: no balance left is one outcome, with the service\'s own page to top it up', () => {
   const own = (id, baseUrl) => ({ id, baseUrl });
   const balance = (provider, message) => outOfBalance(provider, new Error(message))?.balance ?? null;
-  /* the service the app is signed in to: its own page */
+  /* the app's own account is not offered any more: no top-up page, and no dead link */
   assert.deepEqual(balance(own('openfilm', 'https://openfilm.dev/v1/agent'), '402 Payment Required'),
-    { provider: 'HHAIStudio', url: 'https://openfilm.dev/account' });
+    { provider: 'openfilm.dev', url: null });
   /* the others' own pages, each with its own words */
   assert.deepEqual(balance(own('openai', 'https://api.openai.com/v1'), '429 insufficient_quota'),
     { provider: 'OpenAI', url: 'https://platform.openai.com/settings/organization/billing' });
@@ -108,18 +108,18 @@ test('H2: no balance left is one outcome, with the service\'s own page to top it
   assert.equal(balance(own('anthropic', 'https://api.anthropic.com/v1'), '529 {"type":"error","error":{"type":"overloaded_error"}}'), null);
   assert.equal(balance(own('openai', 'https://api.openai.com/v1'), '401 key revoked'), null);
   /* the outcome is one, everywhere */
-  assert.equal(outOfBalance(own('openfilm', 'https://openfilm.dev/v1/agent'), new Error('402 Payment Required')).code, 'balance');
+  assert.equal(outOfBalance(own('openai', 'https://api.openai.com/v1'), new Error('402 Payment Required')).code, 'balance');
   /* C10: the page the person is sent to must be one the app will open (https) */
-  const url = outOfBalance(own('openfilm', 'https://openfilm.dev/v1/agent'), new Error('402 Payment Required')).balance.url;
+  const url = outOfBalance(own('openai', 'https://api.openai.com/v1'), new Error('402 Payment Required')).balance.url;
   assert.match(url ?? '', /^https:\/\//, 'C10: the top-up page is https');
 });
 
-test('E1: the service address is the environment\'s alone — with none, the upstream is the one called', () => {
+test('E1: the service address is the environment\'s alone — with none, the app names no service', () => {
   /* the app passes the address on only when the environment names one */
   const withIt = agentEnvironment({ OPENFILM_API_URL: 'https://service.example' });
   assert.equal(withIt.OPENFILM_API_URL, 'https://service.example');
   const without = agentEnvironment({});
   assert.equal(without.OPENFILM_API_URL, undefined, 'E1: nothing in the app says which service to talk to');
-  /* so an installed app, started from the menu with no environment, falls back to the upstream */
+  /* an installed app, started from the menu with no environment, has no service to call: no upstream fallback */
   assert.equal(process.env.OPENFILM_API_URL, undefined, 'the test itself names no service');
 });

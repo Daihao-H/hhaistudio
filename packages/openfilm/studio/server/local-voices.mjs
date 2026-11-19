@@ -21,6 +21,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { HttpError, json, readJson } from './http.mjs';
+import { BREEZE_ID, breezeCreatePreset, breezeDeletePreset, breezeStatus } from './breeze.mjs';
 import { inside } from './files.mjs';
 import { answer } from './local-models.mjs';
 import { LocalError } from '../../src/local-errors.mjs';
@@ -37,14 +38,22 @@ const RUN = fileURLToPath(new URL('../../src/local-run.mjs', import.meta.url));
  */
 function runLocal(args, signal) {
   return new Promise((done, fail) => {
-    execFile(process.execPath, [RUN, ...args], { signal, maxBuffer: 64 << 20, windowsHide: true }, (e, stdout, stderr) => {
+    /* 打包后 process.execPath 是 HHAIStudio.exe 本身：不给 ELECTRON_RUN_AS_NODE 时子进程按 GUI 启动，
+       撞上单实例锁（apps/desktop/src/main.mjs）立刻退出，复刻全灭。dev 与 CLI 下 execPath 是真 node，此变量无副作用 */
+    execFile(process.execPath, [RUN, ...args], { signal, maxBuffer: 64 << 20, windowsHide: true, env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' } }, (e, stdout, stderr) => {
       const line = String(stdout).trim().split('\n').at(-1) ?? '';
       let out = null;
       try { out = JSON.parse(line); } catch { /* it died before it said */ }
       if (out && !out.error) done(out);
-      else {
+      /* local-run 回传的结构化 code/detail 原样带上（与 providers/local.mjs、local-models.mjs 的另两处 runLocal 同口径）：
+         只抛文本时，explain 的英文正则认不出中文 LocalError 文案与 ffmpeg 报错，一律贴成 unknown */
+      else if (out?.error) {
+        fail(new LocalError(out.code ?? 'engine-failed', out.error, typeof out.action === 'string' ? out.action : '', { detail: out.detail ?? '' }));
+      } else if (signal.aborted) {
+        fail(new LocalError('cancelled', '这次生成被停掉了。', '（不用做什么；改了参数可以再来一次。）'));
+      } else {
         const said = String(stderr ?? '').trim().split('\n').filter(Boolean).slice(-2).join(' ');
-        fail(new Error(out?.error ?? (signal.aborted ? 'stopped' : (said || `the model stopped: ${e?.message ?? 'no answer'}`))));
+        fail(new LocalError('engine-failed', `引擎没有给出结果：${e?.message ?? '无响应'}`, '看日志里的最后几行（~/.hhai-studio/logs/local-models.log）。', { detail: said }));
       }
     });
   });
@@ -66,6 +75,32 @@ function one(id) {
 }
 
 /**
+ * A Breeze preset for a voice made here, when VoiceLab is already up: its preset list then shows the same voice. Never a
+ * reason to fail — speech reads the reference from Studio's own library, and a sidecar that is off simply has no preset.
+ * @param {string} name @param {string} audioPath @param {string} [refText]
+ * @returns {Promise<string>} the preset id, or '' when there is none
+ */
+async function presetFor(name, audioPath, refText = '') {
+  try {
+    /* 只有已经就绪时才顺手存一份：为了一个可选的预设去启动侧车、或等它加载几分钟，会让复刻白等 */
+    if (!(await breezeStatus()).ready) return '';
+    return (await breezeCreatePreset({ name, audioPath, refText, waitMs: 5000 })).id;
+  } catch { return ''; }
+}
+
+/**
+ * Delete the VoiceLab preset a Breeze voice came with; a sidecar that is off, or a preset already gone, is not a reason
+ * to keep the voice here.
+ * @param {{ engine?: string | null, params?: Record<string, unknown> }} voice
+ */
+async function dropPreset(voice) {
+  if (voice.engine !== 'breeze') return;
+  const preset = typeof voice.params?.preset === 'string' ? voice.params.preset : '';
+  if (!preset) return;
+  try { await breezeDeletePreset(preset); } catch { /* the voice goes all the same */ }
+}
+
+/**
  * The API above.
  * @param {import('./http.mjs').Req} req @param {import('./http.mjs').Res} res @param {string[]} parts
  */
@@ -80,6 +115,7 @@ export async function voicesRoute(req, res, parts) {
   if (!voice) throw new HttpError(404, 'no such voice');
   if (parts.length === 1 && req.method === 'GET') return json(res, 200, { voice: one(id) });
   if (parts.length === 1 && req.method === 'DELETE') {
+    await dropPreset(voice);
     removeVoice(id);
     logRun({ verb: 'clon', ok: true, params: { voice: id }, path: voiceFolder(id) });
     return json(res, 200, { ok: true, id });
@@ -96,9 +132,11 @@ async function createRoute(req, res) {
      JSON 外壳就贴着 32 MB 了——按 32 MB 收会在贴近上限的文件上 413（前端放行、服务端拒收的错位）。
      这条路只查样本的秒数（SAMPLE_RULES 的 min/maxSeconds）；SAMPLE_RULES.maxBytes 是给带 probe 的
      那份检查用的（src/audio-sample.mjs），不走这条路的样本在这里由请求体的大小顶着。 */
-  const body = /** @type {{ name?: unknown, reference?: unknown, sample?: unknown, language?: unknown, model?: unknown, folder?: unknown } | null} */ (await readJson(req, 34 << 20));
+  const body = /** @type {{ name?: unknown, reference?: unknown, sample?: unknown, language?: unknown, model?: unknown, folder?: unknown, text?: unknown } | null} */ (await readJson(req, 34 << 20));
   const name = typeof body?.name === 'string' ? body.name.trim() : '';
   const language = typeof body?.language === 'string' ? body.language.trim() : '';
+  /* 引擎的 clon 要一句话才能 prepare（MOSS）；没给就让 local-engines 用中性句兜底 */
+  const text = typeof body?.text === 'string' ? body.text.trim() : '';
   const model = typeof body?.model === 'string' ? body.model.trim() : '';
   const reference = typeof body?.reference === 'string' ? body.reference.trim() : '';
   const given = typeof body?.sample === 'string' ? body.sample.trim() : '';
@@ -125,7 +163,17 @@ async function createRoute(req, res) {
     const wav = await readFile(sample);
     const seconds = wavSeconds(wav) ?? 0;
     checkSample(seconds);
-    const made = /** @type {{ path: string, bytes: number, engine: string, model: string }} */ (await runLocal(['clon', model, sample, join(tmp, 'profile.bin'), '{}'], controller.signal));
+    if (model === BREEZE_ID) {
+      /* Breeze 是零样本：音色库里的 reference.wav 就是生成时的参考音频，不必先跑一次 clon（也就没有 profile）。
+         预设只是让 VoiceLab 的列表里也出现它，失败（含侧车没开）不影响这个音色落库。 */
+      const voiceName = name || `voice-${Date.now()}`;
+      const preset = await presetFor(voiceName, sample, text);
+      const voice = await saveVoice({ name: voiceName, sample: wav, seconds, engine: 'breeze', model: BREEZE_ID, language, preset });
+      logRun({ task, verb: 'clon', ok: true, ms: Date.now() - started, engine: 'breeze', model: BREEZE_ID, params: { name: voice.name, seconds, ...(preset ? { preset } : {}) } });
+      json(res, 200, { ok: true, voice: one(voice.id) });
+      return;
+    }
+    const made = /** @type {{ path: string, bytes: number, engine: string, model: string }} */ (await runLocal(['clon', model, sample, join(tmp, 'profile.bin'), JSON.stringify({ text })], controller.signal));
     /* what the engine made of the sample, when it makes one (a service that keeps none has none) */
     const profile = made.path === sample ? null : { name: 'profile.bin', bytes: await readFile(made.path) };
     /* saveVoice is async: without the await, `voice` is a promise and voice.id is undefined — the reply would name no

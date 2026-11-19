@@ -14,6 +14,7 @@ const definitions = {
   minimax: { name: 'MiniMax Code', install: 'https://www.npmjs.com/package/@minimax-ai/code' },
   deepseek: { name: 'DeepSeek Harness', install: 'https://www.deepseek.com/harness/' },
   antigravity: { name: 'Google Antigravity', install: 'https://antigravity.google/docs/getting-started?tab=cli' },
+  workbuddy: { name: 'WorkBuddy', install: 'https://www.workbuddy.cn/' },
   byok: { name: 'Own key', install: null },
 };
 

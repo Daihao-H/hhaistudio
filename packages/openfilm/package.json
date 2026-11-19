@@ -1,6 +1,6 @@
 {
   "name": "openfilm",
-  "version": "0.3.2",
+  "version": "0.5.0",
   "description": "The open source AI video agent: films as web pages, the manual that teaches your coding agent to make them, the `openfilm` command, and Studio, the editor to change anything in them.",
   "license": "MIT",
   "homepage": "https://openfilm.dev",
@@ -62,6 +62,7 @@
     "studio/server/**/*.mjs",
     "studio/server/**/*.js",
     "studio/server/weights-manifest.json",
+    "studio/server/breeze-voices.json",
     "!studio/server/**/*.test.mjs",
     "!studio/server/**/*.bak-*",
     "studio/client.mjs",

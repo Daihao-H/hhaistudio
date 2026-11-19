@@ -4,7 +4,7 @@
  * (scanLibrary), found where the person keeps them, outside the project. A folder of weights is scanned, not fetched:
  * nothing here is downloaded, moved or changed. It is what Local services' sound effects and music run (src/local-audio.mjs).
  *
- * The rules are F:\HHAiAudio's own, rewritten here so Studio and the `openfilm` command see the same files: `.gguf` in
+ * The rules are the audio engine's own, rewritten here so Studio and the `openfilm` command see the same files: `.gguf` in
  * any case, 8 folders deep at most (the root is 0), no hidden folder, no link (a Windows junction included), and a
  * folder that cannot be read is one with nothing in it rather than an error. Paths come back relative to the root,
  * with `/`.

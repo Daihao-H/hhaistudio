@@ -132,85 +132,67 @@ function sampleWav({ seconds = 3, amplitude = () => 8000 } = {}) {
   return wav;
 }
 
-test('a pending audio preview shows a loading ring, can be cancelled and never starts later', { timeout: 60_000 }, async () => {
-  let finish;
+test('a sound opens its part picker without playing, and closing it frees the picture', { timeout: 60_000 }, async () => {
+  let finish, requests = 0;
   const waiting = new Promise((done) => { finish = done; });
-  await withLibrary('Sounds', async ({ page }) => {
-    const row = page.locator('[data-library-audio="audio/sfx/slow.wav"]');
-    await row.click();
-    const player = page.locator('[data-library-preview-bar] [data-audio-player]');
-    await page.locator('[data-audio-player="loading"]').waitFor({ timeout: 2000 });
-    await row.getByRole('progressbar').waitFor();
-    assert.equal(await projectBar(page).isVisible(), false);
-    assert.equal((await player.innerText()).trim(), 'Slow preview');
-    const cover = page.locator('[data-viewer-picture] [data-library-audio-cover="sound"]');
-    await cover.getByText('Slow preview', { exact: true }).waitFor();
-    assert.equal(await cover.getAttribute('data-playing'), 'false');
-    assert.equal(await row.getAttribute('aria-busy'), 'true');
-    await player.getByRole('button', { name: 'Cancel', exact: true }).last().click();
-    await page.locator('[data-audio-player="paused"]').waitFor();
-    assert.equal(await page.evaluate(() => window.__libraryPreviews[0].getAttribute('src')), null);
-    finish();
-    await page.locator('[data-library-audio="audio/sfx/ready.wav"]').click();
-    await page.locator('[data-audio-player="playing"]').waitFor({ timeout: 5000 });
-    assert.equal(await page.evaluate(() => window.__libraryPreviews[0].paused), true);
-    await cover.click({ position: { x: 8, y: 8 } });
-    await cover.waitFor({ state: 'detached' });
-    await player.waitFor({ state: 'detached' });
-    await projectBar(page).waitFor();
-    assert.equal(await page.evaluate(() => window.__libraryPreviews.every((a) => a.paused)), true);
-  }, async (page) => {
-    await page.route('**/api/library/missing', (route) => route.fulfill({ json: { ids: ['audio/sfx/slow.wav', 'audio/sfx/ready.wav'] } }));
-    await page.addInitScript(() => {
-      const Audio = window.Audio;
-      window.__libraryPreviews = [];
-      window.Audio = function (src) { const a = new Audio(src); window.__libraryPreviews.push(a); return a; };
-    });
-    await page.route('**/api/library', (route) => route.fulfill({ json: { version: 1, groups: {}, items: [
-      { id: 'audio/sfx/slow.wav', cat: 'sound', kind: 'sound', group: 'ui', name: { en: 'Slow preview' }, durationMs: 3000 },
-      { id: 'audio/sfx/ready.wav', cat: 'sound', kind: 'sound', group: 'ui', name: { en: 'Ready preview' }, durationMs: 3000 },
-    ] } }));
-    await page.route('**/api/library/file?*', async (route) => {
-      const path = new URL(route.request().url()).searchParams.get('path');
-      if (path === 'audio/sfx/slow.wav') await waiting;
-      await route.fulfill(path?.endsWith('.wav') ? { body: sampleWav(), contentType: 'audio/wav' } : { status: 404 }).catch(() => {});
-    });
-  });
-});
-
-test('cached audio keeps Add while opening and double-clicking the row only previews', { timeout: 60_000 }, async () => {
-  let release, added = 0;
-  const media = new Promise((done) => { release = done; });
   try {
     await withLibrary('Sounds', async ({ page }) => {
-      try {
-        const row = page.locator('[data-library-audio="audio/sfx/local.wav"]');
-        await row.hover();
-        const add = row.getByRole('button', { name: 'Add at the playhead', exact: true });
-        await add.waitFor();
-        await row.dblclick({ position: { x: 100, y: 22 } });
-        await page.locator('[data-audio-player="loading"]').waitFor();
-        assert.equal(await row.getAttribute('aria-busy'), 'false');
-        assert.equal(await row.getByRole('progressbar').count(), 0);
-        assert.equal(await add.isVisible(), true);
-        await page.getByRole('button', { name: 'Pause', exact: true }).waitFor();
-        release();
-        await page.locator('[data-audio-player="playing"]').waitFor();
-        assert.equal(added, 0);
-      } finally { release(); }
+      const row = page.locator('[data-library-audio="audio/sfx/slow.wav"]');
+      await row.click();
+      const dialog = page.getByRole('dialog', { name: 'Slow preview' });
+      await dialog.waitFor();
+      /* the whole of it is the part it starts as, from the length the library already knows */
+      await dialog.locator('[data-audio-clip-range]').getByText('0:00.0 – 0:03.0 (3.0s)', { exact: true }).waitFor();
+      assert.equal(await dialog.locator('[data-audio-clip-drag]').getAttribute('aria-disabled'), 'false', 'its part can be dragged at once');
+      /* nothing plays by itself, and no transport is drawn in the drawer */
+      assert.equal(await page.locator('[data-audio-player]').count(), 0);
+      assert.equal(requests, 1, 'the sound itself is asked for, once');
+      await page.keyboard.press('Escape');
+      await dialog.waitFor({ state: 'detached' });
+      await projectBar(page).waitFor();
+      assert.equal(requests, 1, 'closing it asks for nothing more');
     }, async (page) => {
-      await page.route('**/api/library/missing', (route) => route.fulfill({ json: { ids: [] } }));
+      await page.route('**/api/library/missing', (route) => route.fulfill({ json: { ids: ['audio/sfx/slow.wav'] } }));
       await page.route('**/api/library', (route) => route.fulfill({ json: { version: 1, groups: {}, items: [
-        { id: 'audio/sfx/local.wav', cat: 'sound', kind: 'sound', group: 'ui', name: { en: 'Cached sound' }, durationMs: 3000 },
+        { id: 'audio/sfx/slow.wav', cat: 'sound', kind: 'sound', group: 'ui', name: { en: 'Slow preview' }, durationMs: 3000 },
       ] } }));
-      await page.route('**/api/projects/*/saved/take', (route) => { added += 1; return route.fulfill({ status: 400 }); });
       await page.route('**/api/library/file?*', async (route) => {
-        if (new URL(route.request().url()).searchParams.get('path') !== 'audio/sfx/local.wav') return route.fulfill({ status: 404 });
-        await media;
-        await route.fulfill({ body: sampleWav(), contentType: 'audio/wav' }).catch(() => {});
+        const path = new URL(route.request().url()).searchParams.get('path');
+        if (path === 'audio/sfx/slow.wav') { requests += 1; await waiting; }
+        await route.fulfill(path?.endsWith('.wav') ? { body: sampleWav(), contentType: 'audio/wav' } : { status: 404 }).catch(() => {});
       });
     });
-  } finally { release(); }
+  } finally { finish(); }
+});
+
+test('a cached sound keeps Add in its row while its part picker opens, and adds nothing', { timeout: 60_000 }, async () => {
+  let added = 0;
+  await withLibrary('Sounds', async ({ page }) => {
+    const row = page.locator('[data-library-audio="audio/sfx/local.wav"]');
+    await row.hover();
+    const add = row.getByRole('button', { name: 'Add at the playhead', exact: true });
+    await add.waitFor();
+    await row.click({ position: { x: 100, y: 22 } });
+    const dialog = page.getByRole('dialog', { name: 'Cached sound' });
+    await dialog.waitFor();
+    assert.equal(added, 0, 'opening the part picker adds nothing');
+    assert.equal(await add.isVisible(), true, 'the row keeps its Add while the picker is open');
+    assert.equal(await row.getByRole('progressbar').count(), 0);
+    assert.equal(await row.getAttribute('aria-busy'), 'false');
+    await page.keyboard.press('Escape');
+    await dialog.waitFor({ state: 'detached' });
+    assert.equal(added, 0);
+  }, async (page) => {
+    await page.route('**/api/library/missing', (route) => route.fulfill({ json: { ids: [] } }));
+    await page.route('**/api/library', (route) => route.fulfill({ json: { version: 1, groups: {}, items: [
+      { id: 'audio/sfx/local.wav', cat: 'sound', kind: 'sound', group: 'ui', name: { en: 'Cached sound' }, durationMs: 3000 },
+    ] } }));
+    await page.route('**/api/projects/*/saved/take', (route) => { added += 1; return route.fulfill({ status: 400 }); });
+    await page.route('**/api/library/file?*', async (route) => {
+      if (new URL(route.request().url()).searchParams.get('path') !== 'audio/sfx/local.wav') return route.fulfill({ status: 404 });
+      await route.fulfill({ body: sampleWav(), contentType: 'audio/wav' }).catch(() => {});
+    });
+  });
 });
 
 test('a failed voice sample offers retry and plays from its sample URL on the next attempt', { timeout: 60_000 }, async () => {
@@ -357,31 +339,34 @@ test('an uncached voice downloads and plays only on click', { timeout: 60_000 },
   } finally { release(); }
 });
 
-test('uncached waveform pictures leave connections for the audio preview', { timeout: 60_000 }, async () => {
-  let waveRequests = 0, release;
+test('uncached waveform pictures leave connections for the part picker', { timeout: 60_000 }, async () => {
+  let waveRequests = 0, soundRequests = 0, release;
   const waiting = new Promise((done) => { release = done; });
   try {
     await withLibrary('Sounds', async ({ page }) => {
       try {
         await page.locator('[data-library-audio="audio/sfx/sound-0.wav"]').click();
-        await page.locator('[data-audio-player="playing"]').waitFor({ timeout: 5000 });
-        assert.ok(waveRequests > 0 && waveRequests <= 2, `${waveRequests} waveforms started while their downloads were blocked`);
-        assert.equal(await page.locator('[data-audio-preview]').count(), 1);
+        const dialog = page.getByRole('dialog', { name: 'Queued sound 0' });
+        await dialog.locator('[data-audio-clip-drag][aria-disabled="false"]').waitFor({ timeout: 5000 });
+        assert.ok(waveRequests <= 3, `${waveRequests} waveforms started while their downloads were blocked`);
+        assert.equal(soundRequests, 1, 'the sound itself is asked for once, beside its waveform');
       } finally { release(); }
     }, async (page) => {
+      await page.route('**/api/library/missing', (route) => route.fulfill({ json: { ids: [] } }));
       await page.route('**/api/library', (route) => route.fulfill({ json: { version: 1, groups: {}, items:
         Array.from({ length: 80 }, (_, i) => ({ id: `audio/sfx/sound-${i}.wav`, cat: 'sound', kind: 'sound', group: 'ui', name: { en: `Queued sound ${i}` }, durationMs: 3000 })),
       } }));
       await page.route('**/api/library/file?*', async (route) => {
         const path = new URL(route.request().url()).searchParams.get('path');
         if (path?.includes('/waves/')) { waveRequests += 1; await waiting; }
+        if (path?.endsWith('.wav')) soundRequests += 1;
         await route.fulfill(path?.endsWith('.wav') ? { body: sampleWav(), contentType: 'audio/wav' } : { status: 404 }).catch(() => {});
       });
     });
   } finally { release(); }
 });
 
-test('one click on an uncached music card downloads and plays automatically, with no separate download action', { timeout: 60_000 }, async () => {
+test('one click on an uncached music card opens its part picker and asks for the sound once, with no separate download action', { timeout: 60_000 }, async () => {
   let fileReady, audioRequests = 0, downloadActions = 0;
   const file = new Promise((done) => { fileReady = done; });
   try {
@@ -395,36 +380,18 @@ test('one click on an uncached music card downloads and plays automatically, wit
         await page.waitForTimeout(400);
         assert.equal(audioRequests, 0, 'hovering music does not fetch audio');
         await card.click({ position: { x: 90, y: 30 } });
-        const player = page.locator('[data-audio-player]');
-        await page.locator('[data-audio-player="loading"]').waitFor();
-        await card.locator('[data-library-download="fetching"]').waitFor();
-        const progress = card.getByRole('progressbar');
-        await progress.waitFor();
-        assert.equal(await progress.innerText(), '');
-        assert.equal(await progress.getAttribute('aria-valuenow'), null, 'an unknown download size has no invented percentage');
-        assert.equal((await player.innerText()).trim(), 'Automatic music', 'loading adds no visible explanatory text');
-        assert.equal(await card.getByRole('progressbar').count(), 1);
-        if (process.env.OPENFILM_TEST_ARTIFACTS) {
-          await player.screenshot({ path: join(process.env.OPENFILM_TEST_ARTIFACTS, 'automatic-download.png') });
-          await page.evaluate(() => { localStorage.setItem('openfilm.language', 'zh-CN'); window.dispatchEvent(new StorageEvent('storage', { key: 'openfilm.language' })); });
-          await card.getByRole('progressbar', { name: '正在下载…', exact: true }).waitFor();
-          await player.screenshot({ path: join(process.env.OPENFILM_TEST_ARTIFACTS, 'automatic-download-zh.png') });
-          await page.evaluate(() => { localStorage.setItem('openfilm.language', 'en'); window.dispatchEvent(new StorageEvent('storage', { key: 'openfilm.language' })); });
-          await card.getByRole('progressbar', { name: 'Downloading…', exact: true }).waitFor();
-        }
-        fileReady();
-        await page.locator('[data-audio-player="playing"]').waitFor({ timeout: 5000 });
-        assert.equal(audioRequests, 1);
-        assert.equal(downloadActions, 0);
-        const cover = page.locator('[data-viewer-picture] [data-library-audio-cover="music"]');
-        await cover.locator('img').waitFor({ state: 'visible' });
-        assert.equal(await cover.locator('img').evaluate((img) => img.naturalWidth > 0), true);
-        await card.getByRole('button', { name: 'Add at the playhead', exact: true }).waitFor();
-        assert.equal(await card.locator('[data-library-download]').count(), 0);
-        assert.equal(await card.getByRole('button', { name: 'Add at the playhead', exact: true }).count(), 1);
-        const rail = page.locator('[data-studio-library] nav').nth(1);
-        await rail.click({ position: { x: 6, y: (await rail.boundingBox()).height - 8 } });
-        await cover.waitFor({ state: 'detached' });
+        const dialog = page.getByRole('dialog', { name: 'Automatic music' });
+        await dialog.waitFor();
+        /* the whole of it is the part it starts as, from the length the library already knows */
+        await dialog.locator('[data-audio-clip-range]').getByText('0:00.0 – 0:03.0 (3.0s)', { exact: true }).waitFor();
+        assert.equal(await dialog.locator('[data-audio-clip-drag]').getAttribute('aria-disabled'), 'false');
+        assert.equal(await page.locator('[data-audio-player]').count(), 0, 'the picker takes no transport of its own');
+        assert.equal(audioRequests, 1, 'the sound is asked for once, on the click');
+        assert.equal(downloadActions, 0, 'the picker downloads nothing of its own');
+        /* nothing was fetched into the library: the card still offers its missing mark, not an Add */
+        assert.equal(await card.locator('[data-library-download="missing"]').isVisible(), true);
+        await page.keyboard.press('Escape');
+        await dialog.waitFor({ state: 'detached' });
         await projectBar(page).waitFor();
       } finally { fileReady(); }
     }, async (page) => {

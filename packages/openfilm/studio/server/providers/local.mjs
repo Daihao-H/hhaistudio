@@ -21,6 +21,10 @@ import { voiceModels } from '../../../src/local-engines.mjs';
 import { saveVoice, voiceSamplePath } from '../../../src/local-voices.mjs';
 import { ffmpeg } from '../../../src/shared.mjs';
 import { familyOf } from '../sfx-weights.mjs';
+import { modelPathOf } from '../../../src/model-registry.mjs';
+import { readPrefs } from '../prefs.mjs';
+import { LocalError } from '../../../src/local-errors.mjs';
+import { breezeEngine } from '../breeze.mjs';
 import { landing, madePicture, needed, number, round, wavSeconds } from './common.mjs';
 
 /** @typedef {import('./contract.mjs').Provider} Provider @typedef {import('./contract.mjs').Verb} Verb */
@@ -37,6 +41,18 @@ const ALL = /** @type {Partial<Record<Verb, { id: string, name: string }[]>>} */
 /** The engines that speak and clone voices on this computer, as they were found last time (refresh() asks again). */
 let voices = /** @type {{ id: string, name: string, kinds: string[], available: boolean }[]} */ ([]);
 
+/**
+ * The weight file a `scan:` id names, or null: the shared registry (`src/model-registry.mjs`) resolves the id's
+ * `{ root, relPath }` inside its root and refuses anything that climbs out, so this module needs no path logic of its
+ * own. It is imported from `src`, not from server/local-models.mjs: that chain loops back through providers/index while
+ * `usable()` runs at module load.
+ * @param {unknown} id
+ * @returns {string | null}
+ */
+function scanAbsOf(id) {
+  return modelPathOf(id)?.abs ?? null;
+}
+
 /** The models installed and on, by kind, and the voice engines that can run here. */
 function usable() {
   /** @type {Record<string, { id: string, name: string }[]>} */
@@ -47,6 +63,17 @@ function usable() {
   const ready = voices.filter((v) => v.available);
   models.tts = ready.filter((v) => v.kinds.includes('tts')).map((v) => ({ id: v.id, name: v.name }));
   models.clon = ready.filter((v) => v.kinds.includes('clon')).map((v) => ({ id: v.id, name: v.name }));
+  /* v04 B：各 kind 在文件夹里选中的 scan: 模型也纳入 offered —— get.mjs 的 --model 校验因此放行，工作台下拉也看得到。
+     providers.state 仍是唯一真源（§2.1）；这里只补候选，不另存「当前选中」。 */
+  const byKind = readPrefs().modelFoldersByKind ?? {};
+  for (const [kind, one] of Object.entries(byKind)) {
+    const selected = typeof one?.selected === 'string' && one.selected.startsWith('scan:') ? one.selected : null;
+    if (!selected) continue;
+    const abs = scanAbsOf(selected);
+    if (!abs) continue; /* 畸形 id：跳过这一项，不让模块加载/usable() 整体抛错 */
+    const list = /** @type {{ id: string, name: string }[]} */ (models[kind] ?? (models[kind] = []));
+    if (!list.some((m) => m.id === selected)) list.push({ id: selected, name: basename(abs, extname(abs)) });
+  }
   return models;
 }
 
@@ -58,12 +85,21 @@ const RUN = fileURLToPath(new URL('../../../src/local-run.mjs', import.meta.url)
 /** A model run (local-run.mjs), stopped with `signal`; what it printed, or a sentence saying why it failed. */
 function runLocal(/** @type {string[]} */ args, /** @type {AbortSignal} */ signal) {
   return new Promise((done, fail) => {
-    execFile(process.execPath, [RUN, ...args], { signal, maxBuffer: 64 << 20, windowsHide: true }, (e, stdout) => {
+    /* 打包后 process.execPath 是 HHAIStudio.exe 本身：不给 ELECTRON_RUN_AS_NODE 时子进程按 GUI 启动，
+       撞上单实例锁（apps/desktop/src/main.mjs）立刻退出，三路生成全灭。dev 与 CLI 下 execPath 是真 node，此变量无副作用 */
+    execFile(process.execPath, [RUN, ...args], { signal, maxBuffer: 64 << 20, windowsHide: true, env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' } }, (e, stdout) => {
       const line = String(stdout).trim().split('\n').at(-1) ?? '';
       let out = null;
       try { out = JSON.parse(line); } catch { /* it died before it said */ }
       if (out && !out.error) done(out);
-      else fail(new Error(out?.error ?? (signal.aborted ? 'stopped' : `the model stopped: ${e?.message ?? 'no answer'}`)));
+      else if (out?.error) {
+        /* local-run 回传的结构化 code/detail 原样带上；不再用含 stopped 的兜底文本，避免被 explain 一律贴成 cancelled */
+        fail(new LocalError(out.code ?? 'engine-failed', out.error, typeof out.action === 'string' ? out.action : '', { detail: out.detail ?? '' }));
+      } else if (signal.aborted) {
+        fail(new LocalError('cancelled', '这次生成被停掉了。', '（不用做什么；改了参数可以再来一次。）'));
+      } else {
+        fail(new LocalError('engine-failed', `引擎没有给出结果：${e?.message ?? '无响应'}`, '看日志里的最后几行（~/.hhai-studio/logs/local-models.log）。'));
+      }
     });
   });
 }
@@ -80,15 +116,21 @@ export default {
   models: usable(),
   ready: () => kinds(usable()).length > 0,
   refresh: async function () {
-    /* the voice engines are asked about every time: they come and go with the computer, not with the library */
-    voices = await voiceModels();
+    /* the voice engines are asked about every time: they come and go with the computer, not with the library.
+       Breeze TTS 2 is a service of its own (breeze.mjs), not a weights folder, so it is added here — the picker offers
+       it, and `/api/providers/use` has to see it in this list or choosing it would be refused. */
+    const breeze = breezeEngine();
+    voices = [...await voiceModels(), ...(breeze.available ? [breeze] : [])];
     this.models = usable();
     this.verbs = kinds(this.models);
   },
   async run(verb, args, ctx) {
     /* 文件夹模型（scan: 前缀，v04 §4.4.3）：不在本机模型清单里，解析成伪模型直接用 —— 权重路径已由 generateRoute 验过 */
-    const scanPath = typeof ctx.model === 'string' && ctx.model.startsWith('scan:')
-      ? decodeURIComponent(ctx.model.slice('scan:'.length)) : null;
+    const scanPath = scanAbsOf(ctx.model);
+    /* scan: 前缀但编码非法时给明确错误，不让裸 URIError 冒出去 */
+    if (typeof ctx.model === 'string' && ctx.model.startsWith('scan:') && !scanPath) {
+      throw new LocalError('bad-request', '模型 id 无效：路径编码不正确，请重新选择本地模型。', '在设置里重新选择这个本地模型。');
+    }
     const models = usable()[verb] ?? [];
     const model = models.find((m) => m.id === ctx.model)
       ?? (scanPath ? { id: /** @type {string} */ (ctx.model), name: basename(scanPath, extname(scanPath)) } : models[0]);
@@ -125,7 +167,9 @@ export default {
         const out = join(tmp, `${verb}.wav`);
         ctx.say(`Generating ${verb === 'sfx' ? 'a sound effect' : 'music'} on this computer with ${model.name}…`);
         /* what the engine takes beyond the prompt: the words to sing, a style, a seed, how many steps (src/local-run.mjs) */
-        const extra = { lyrics: args.lyrics, style: args.style, seed: args.seed, steps: args.steps };
+        /** @type {{ lyrics?: unknown, style?: unknown, seed?: unknown, steps?: unknown, instrumental?: boolean, family?: string, weights?: string, mode?: string, refs?: { role: string, file: string }[] }} */
+        const extra = { lyrics: args.lyrics, style: args.style, seed: args.seed, steps: args.steps,
+          instrumental: args.instrumental === true ? true : undefined };
         /* 文件夹模型（v04）：家族与权重路径直接指定 —— 引擎本来就吃绝对权重路径，不再走权重链发现 */
         if (scanPath) {
           extra.family = familyOf(scanPath);
@@ -163,7 +207,7 @@ export default {
         const sample = own ?? join(ctx.root, voice);
         if (!existsSync(sample)) throw new Error(`这个音色不在本机：${voice} 既不是音色库里的音色，也不是项目里的录音。`);
         ctx.say(`Speaking on this computer with ${model.name}…`);
-        await runLocal(['tts', model.id, said, out, JSON.stringify({ voice: sample })], ctx.signal);
+        await runLocal(['tts', model.id, said, out, JSON.stringify({ voice: sample, ...(scanPath ? { family: familyOf(scanPath), weights: scanPath } : {}) })], ctx.signal);
         const bytes = new Uint8Array(await readFile(out));
         const dur = wavSeconds(bytes);
         return {
@@ -181,7 +225,8 @@ export default {
         await ffmpeg(['-i', join(ctx.root, src), '-vn', '-ac', '1', '-ar', '16000', out], { what: 'reading the sample' }).done;
         const sample = await readFile(out);
         const dur = wavSeconds(sample);
-        const made = /** @type {{ path: string, bytes: number, engine: string, model: string }} */ (await runLocal(['clon', model.id, out, join(tmp, 'profile.bin')], ctx.signal));
+        const text = typeof args.text === 'string' ? args.text.trim() : '';
+        const made = /** @type {{ path: string, bytes: number, engine: string, model: string }} */ (await runLocal(['clon', model.id, out, join(tmp, 'profile.bin'), JSON.stringify({ text, ...(scanPath ? { family: familyOf(scanPath), weights: scanPath } : {}) })], ctx.signal));
         /* what the engine made of the sample, when it makes one (a service that keeps none has none) */
         const profile = made.path === out ? null : { name: 'profile.bin', bytes: await readFile(made.path) };
         const voice = await saveVoice({

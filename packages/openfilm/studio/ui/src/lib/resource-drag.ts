@@ -28,6 +28,10 @@ export interface ResourceDragItem {
   mtimeMs?: number;
   /** Probed media length; without it a drop is drawn and written with a default length. */
   durationMs?: number;
+  /** A part of the file picked in the preview (ms): a sound dragged from its waveform lands as that part alone
+      (`time: [in, out]`), and `durationMs` is the part's length so the landing preview matches. */
+  inMs?: number;
+  outMs?: number;
   /** A web page without a duration (no end): written with a length of its own, as a still. */
   endless?: boolean;
   /** A web page that sets no size of its own (its `w` × `h` is the size it is shown at alone). */
@@ -162,6 +166,11 @@ function normalizeResourceDragItem(value: unknown): ResourceDragItem | null {
   const w = num(item.w);
   const h = num(item.h);
   const fps = num(item.fps);
+  /* the part picked in the preview: its start may be 0 (the whole of it from the beginning), so 0 counts here */
+  const span = (v: unknown): number | undefined => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : undefined);
+  const inMs = span(item.inMs);
+  const outMs = span(item.outMs);
+  const part = inMs !== undefined && outMs !== undefined && outMs > inMs ? { inMs, outMs } : {};
   return {
     path: item.path,
     name: typeof item.name === 'string' && item.name ? item.name : item.path.slice(item.path.lastIndexOf('/') + 1),
@@ -170,6 +179,7 @@ function normalizeResourceDragItem(value: unknown): ResourceDragItem | null {
     size: typeof item.size === 'number' && Number.isFinite(item.size) ? item.size : 0,
     mtimeMs: typeof item.mtimeMs === 'number' && Number.isFinite(item.mtimeMs) ? item.mtimeMs : 0,
     ...(durationMs === undefined ? {} : { durationMs }),
+    ...part,
     ...(item.endless === true ? { endless: true } : {}),
     ...(item.reflows === true ? { reflows: true } : {}),
     ...(w === undefined ? {} : { w }),

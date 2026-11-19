@@ -11,11 +11,12 @@
  *   node src/local-run.mjs tts <model> <text> <out.wav> [<options.json>]
  *   node src/local-run.mjs clon <model> <sample.wav> <out> [<options.json>]
  *
- * `options.json` is `{ lyrics, style, seed, steps }` for a sound, and `{ voice, language, emotion, speed, seed }` for
+ * `options.json` is `{ lyrics, style, seed, steps, instrumental }` for a sound, and `{ voice, language, emotion, speed, seed }` for
  * speech: what the engine takes beyond the prompt and how long. A folder model (v04) is named in it too: `{ family,
  * weights }` — the family the weights belong to and the weight file itself, both straight from the scan.
  */
 import { readFileSync } from 'node:fs';
+import { LocalError } from './local-errors.mjs';
 
 /** The family of the weights a listed model runs (audio.cpp's name for it). */
 const FAMILY = /** @type {Record<string, string>} */ ({ 'ace-step-1.5-turbo': 'ace_step', 'stable-audio-3-small-sfx': 'stable_audio' });
@@ -65,12 +66,23 @@ try {
     const { speak, cloneVoice } = await import('./local-engines.mjs');
     let extra = {};
     if (rest[2]) { try { extra = JSON.parse(rest[2]) ?? {}; } catch { extra = {}; } }
+    /* 文件夹模型（v04 B）：家族与绝对权重路径由 providers/local.mjs 注入 options.json，显式入参优先于全局发现链 */
+    const { weights, family, ...voiceExtra } = extra;
+    const weightsOpt = typeof weights === 'string' && weights ? { weights } : {};
+    const familyOpt = typeof family === 'string' && family ? { family } : {};
     const made = verb === 'tts'
-      ? await speak({ model: id, text: rest[0], out: rest[1], ...extra, say: (line) => process.stderr.write(`${line}\n`) })
-      : await cloneVoice({ model: id, sample: rest[0], out: rest[1], ...extra, say: (line) => process.stderr.write(`${line}\n`) });
-    console.log(JSON.stringify({ path: made.path, bytes: made.bytes, seconds: made.seconds ?? null, engine: made.engine, model: made.model }));
+      ? await speak({ model: id, ...weightsOpt, ...familyOpt, text: rest[0], out: rest[1], ...voiceExtra, say: (line) => process.stderr.write(`${line}\n`) })
+      : await cloneVoice({ model: id, ...weightsOpt, ...familyOpt, sample: rest[0], out: rest[1], ...voiceExtra, say: (line) => process.stderr.write(`${line}\n`) });
+    console.log(JSON.stringify({ path: made.path, bytes: made.bytes, seconds: made.seconds ?? null, engine: made.engine, model: made.model, backend: made.backend ?? null }));
   } else throw new Error(`no such run: ${verb}`);
 } catch (e) {
-  console.log(JSON.stringify({ error: e instanceof Error ? e.message : String(e) }));
+  /* 结构化错误（code/detail）随 stdout 回传，调用方据此分类——不再让含 stopped 的兜底文本被一律误判成 cancelled */
+  console.log(JSON.stringify({
+    error: e instanceof Error ? e.message : String(e),
+    ...(e instanceof LocalError && e.code ? { code: e.code } : {}),
+    /* action 也要带：调用方按 code+action 直接回答 424，丢了它页面就只剩一句「出错了」 */
+    ...(e instanceof LocalError && e.action ? { action: e.action } : {}),
+    ...(e instanceof LocalError && e.detail ? { detail: e.detail } : {}),
+  }));
   process.exitCode = 1;
 }

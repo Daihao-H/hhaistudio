@@ -15,12 +15,13 @@ import { ChevronDown, ChevronsLeft, ChevronsRight, Plus, Search, Star, X } from 
 import { useLanguage, useT } from '@/i18n';
 import { studioHost } from '@/lib/host';
 import {
-  BUILT_IN, TEXT_COMPONENT, askHere, builtInItem, prepareLibraryItem, isLibraryItemReady, libraryDragItem, libraryUrl, mayNeedFetch, nameOf, posterUrl, prepareTemplatePreview, previewUrl, templateExamplePath, templatePreviewUrl, toggleFavorite,
+  BUILT_IN, TEXT_COMPONENT, askHere, builtInItem, prepareLibraryItem, isLibraryItemReady, libraryDragItem, libraryUrl, mayNeedFetch, nameOf, posterUrl, prepareTemplatePreview, previewUrl, templateExamplePath, templatePreviewUrl, toggleFavorite, waveUrl,
   useLibraryFavorites, useLibraryHere, useLibraryIndex, type HereState, type LibraryCategory, type LibraryItem,
 } from '@/lib/library';
 import { clearResourceDrag, dragPicture, setResourceDragData } from '@/lib/resource-drag';
 import { useLibraryVoices, type LibraryVoice, type VoiceAccess } from '@/lib/library-voices';
-import { ADD_COLOR, AudioArtwork, FOOT_ROOM, HereButton, MiniPlayer, MusicCard, ROUND, usePlayer, type LibraryHover } from './AudioList';
+import { ADD_COLOR, AudioArtwork, FOOT_ROOM, HereButton, MiniPlayer, MusicCard, ROUND, SoundRow, usePlayer, type LibraryHover } from './AudioList';
+import { AudioClipDialog, type AudioClipSource } from './audio/AudioClipDialog';
 import { CaptionsPane, type CaptionsActions } from './CaptionsPane';
 import { CategoryIcon, Empty } from './icons';
 import { FEATURED, STARRED, VoicesPane, type VoiceSample } from './VoicesPane';
@@ -33,13 +34,13 @@ import { PLAIN } from './OnPicture';
 import { isClipMotion } from '@/lib/clip-presets';
 import { useLibraryArrangement } from './arrangement';
 import { SfxLibraryPanel } from './sfx/SfxLibraryPanel';
-import { AudioWorkbench, type AudioDomain } from './audio/AudioWorkbench';
+import { AudioWorkbench, type AudioMade, type AudioWorkbenchInitial } from './audio/AudioWorkbench';
 
 type Category = 'media' | 'skill' | 'voice' | 'captions' | 'sfx' | LibraryCategory;
 /* OpenFilm's order (the person's own in Settings › Advanced, lib/library-categories): the media, the skills, then the
-   templates, the most a film is made with at once. `sfx` is not a side-bar category any more: the workbench is reached
-   by the quick entry below, so Category keeps it and the fall-back below lets it through */
-export const CATEGORIES: Category[] = ['media', 'skill', 'template', 'captions', 'voice', 'music', 'text', 'sticker', 'filter', 'effect', 'transition'];
+   templates, the most a film is made with at once. The library's own sounds sit beside the music; `sfx` is the
+   workbench for making more (and the person's own sounds), not a list of what the library ships */
+export const CATEGORIES: Category[] = ['media', 'skill', 'template', 'captions', 'voice', 'sound', 'music', 'sfx', 'text', 'sticker', 'filter', 'effect', 'transition'];
 
 /** The side bar's starred line: a category's things the person starred ('' is all of it, else one of its groups). */
 const FAVORITES = STARRED;
@@ -82,12 +83,14 @@ const SHOWN = {
   textOpen: { mine: false, art: true, tpl: false } as Record<TextSection, boolean>, starredText: ART as typeof ART | typeof TEMPLATES,
   /* the sticker category's sections opened */
   stickerOpen: { live: true, still: false } as Record<StickerSection, boolean>,
-  /* the two halves of the audio categories: the workbench ('ai') or what is already there (one's own sounds, the
-     voices of the cloud), kept while the drawer closes and opens again — music is the workbench alone now */
-  audio: { music: 'ai' as 'ai', sfx: 'ai' as 'ai' | 'mine', voice: 'ai' as 'ai' | 'cloud' },
+  /* the two halves of the audio categories: the workbench ('ai') or what is already there (the music the library
+     has, one's own sounds, the voices of the cloud), kept while the drawer closes and opens again */
+  audio: { music: 'library' as 'ai' | 'library', sfx: 'ai' as 'ai' | 'mine', voice: 'cloud' as 'ai' | 'cloud' },
 };
 /* 历史值（如 'library'）回落，避免旧状态让 sfx 分类落进无 tab 匹配的空白页 */
 const sfxTabOf = (tab: string): 'ai' | 'mine' => (tab === 'mine' ? 'mine' : 'ai');
+/* 云端音色是列表，AI 配音是工作台；历史值（如 'library'）回落为云音色列表 */
+const voiceTabOf = (tab: string): 'ai' | 'cloud' => (tab === 'ai' ? 'ai' : 'cloud');
 /* the line a category opens on the first time: a new line of words for the text, the moving stickers */
 const firstLine = (cat: Category) => SHOWN.group[cat] ?? (cat === 'text' ? NEW_TEXT : cat === 'sticker' ? LIVE : '');
 
@@ -103,7 +106,10 @@ export interface LibraryActions {
 /** The skills shown from outside the drawer (the app's chat): Discover, or one skill's page; `n` tells one request from the next. */
 export type SkillsRequest = { name?: string; n: number };
 
-export function LibraryDrawer({ media, mediaScope, onMediaScope, mediaRequest, actions, tried, templateStatus, previewBar, previewPicture, dismissRef, onPreviewStart, onDownloadFailed, captions, speak, onServices, projectId = null, projectFolder = null, showSkills, under = 0, shown: isShown = true }: {
+/** A clip's menu asking for the music workbench: its mode and reference, and `n` to tell one request from the next. */
+export type MusicWorkbenchRequest = AudioWorkbenchInitial & { n: number };
+
+export function LibraryDrawer({ media, mediaScope, onMediaScope, mediaRequest, actions, tried, templateStatus, previewBar, previewPicture, dismissRef, onPreviewStart, onDownloadFailed, captions, speak, onServices, projectId = null, projectFolder = null, showSkills, initial, onMusicMade, under = 0, stacked = false, shown: isShown = true }: {
   media: React.ReactNode;
   /** the project's own media, or Saved */
   mediaScope: 'project' | 'saved';
@@ -129,9 +135,15 @@ export function LibraryDrawer({ media, mediaScope, onMediaScope, mediaRequest, a
       is offered without it */
   projectFolder?: string | null;
   showSkills?: SkillsRequest | null;
+  /** a clip's menu asking for the music workbench (followed once, by its `n`) */
+  initial?: MusicWorkbenchRequest | null;
+  /** what a music run made, so a continuation can fill in behind its clip */
+  onMusicMade?: (made: AudioMade) => void;
   /** how much of its foot the app's composer floats over: the lists run on under it, their ends scrolled clear of it
       (--drawer-under) */
   under?: number;
+  /** docked at the bottom (wide but low): the audio workbench lays out as one column instead of two short panes */
+  stacked?: boolean;
   shown?: boolean;
 }) {
   const t = useT();
@@ -156,22 +168,24 @@ export function LibraryDrawer({ media, mediaScope, onMediaScope, mediaRequest, a
   const [query, setQuery] = React.useState('');
   /* the two halves of the audio categories: the workbench ('ai') or what is already there (the music library, the
      person's own sounds, the voices of the cloud), kept while the drawer closes and opens again */
-  const [audioTab, setAudioTab] = React.useState(() => ({ ...SHOWN.audio, sfx: sfxTabOf(SHOWN.audio.sfx) }));
+  const [audioTab, setAudioTab] = React.useState(() => ({ ...SHOWN.audio, sfx: sfxTabOf(SHOWN.audio.sfx), voice: voiceTabOf(SHOWN.audio.voice) }));
   /* the categories that have two halves, and what they are called */
   const audioCat = cat === 'music' || cat === 'sfx' || cat === 'voice' ? cat : null;
-  /* music is the workbench alone; sfx and voice have two halves (a single tab's bar is not drawn, see below) */
+  /* the library's own music first, the workbench beside it (a single tab's bar is not drawn, see below) */
   const audioTabs: [string, string][] | null = audioCat === 'music'
-    ? [['ai', t('audioWork.tab.musicAi')]]
+    ? [['library', t('audioWork.tab.musicLibrary')], ['ai', t('audioWork.tab.musicAi')]]
     : audioCat === 'sfx'
       ? [['ai', t('audioWork.tab.sfxAi')], ['mine', t('audioWork.tab.sfxMine')]]
       : audioCat === 'voice'
-        ? [['ai', t('audioWork.tab.ttsAi')], ['cloud', t('audioWork.tab.ttsCloud')]]
+        ? [['cloud', t('audioWork.tab.ttsCloud')], ['ai', t('audioWork.tab.ttsAi')]]
         : null;
   /* the skill whose page is shown in place of the skills' tiles */
   const [skillOpen, setSkillOpen] = React.useState<string | null>(null);
   /* the source the list is narrowed to (SourceChips), all of them by default */
   const [source, setSource] = React.useState<Source | ''>('');
   const [picked, setPicked] = React.useState<string | null>(null);
+  /* the library sound being previewed: its part picked there is the part a drag carries */
+  const [clip, setClip] = React.useState<AudioClipSource | null>(null);
   const intent = React.useRef(0);
   const tryOut = React.useRef(actions.tryOut);
   tryOut.current = actions.tryOut;
@@ -228,17 +242,10 @@ export function LibraryDrawer({ media, mediaScope, onMediaScope, mediaRequest, a
   const show = (next: Category) => { SHOWN.cat = next; setCat(next); setGroup(firstLine(next)); setQuery(''); setSource(''); setSkillOpen(null); closePreview(); };
   /* the audio categories' halves: the workbench ('ai'), one's own sounds ('mine'), or the cloud's voices */
   const pickAudioTab = (cat: 'music' | 'sfx' | 'voice', tab: string) => {
-    if (cat === 'music') SHOWN.audio.music = 'ai';
+    if (cat === 'music') SHOWN.audio.music = tab === 'ai' ? 'ai' : 'library';
     else if (cat === 'sfx') SHOWN.audio.sfx = tab as 'ai' | 'mine';
-    else SHOWN.audio.voice = tab === 'cloud' ? 'cloud' : 'ai';
-    setAudioTab({ ...SHOWN.audio, sfx: sfxTabOf(SHOWN.audio.sfx) });
-  };
-  /* one of the three workbenches, from anywhere in the drawer */
-  const toWorkbench = (domain: AudioDomain) => {
-    const cat = domain === 'tts' ? 'voice' : domain;
-    pickAudioTab(cat, 'ai');
-    // P0-3：voice 也必须 show——pickAudioTab 只更新隐藏态，不 show 则画面纹丝不动（「点击无响应」根因）
-    show(cat as Category);
+    else SHOWN.audio.voice = voiceTabOf(tab);
+    setAudioTab({ ...SHOWN.audio, sfx: sfxTabOf(SHOWN.audio.sfx), voice: voiceTabOf(SHOWN.audio.voice) });
   };
   const pickGroup = (next: string) => { SHOWN.group[cat] = next; setGroup(next); setQuery(''); setSkillOpen(null); closePreview(); };
   /* a section of the text category opened or closed; opened, it shows its first line unless one of its lines is shown */
@@ -268,6 +275,21 @@ export function LibraryDrawer({ media, mediaScope, onMediaScope, mediaRequest, a
     if (mediaRequest != null && cat !== 'media') show('media');
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [mediaRequest]);
+  /* a clip's menu asked for the music workbench: opened once by its `n`, and the initial kept only until the workbench
+     has taken it — a drawer closed and opened again does not apply the same request twice */
+  const startSeen = React.useRef(0);
+  const [workbenchStart, setWorkbenchStart] = React.useState<AudioWorkbenchInitial | null>(null);
+  React.useEffect(() => {
+    if (!initial || initial.n === startSeen.current) return;
+    startSeen.current = initial.n;
+    const { domain, mode, source, sourceName } = initial;
+    setWorkbenchStart({ domain, mode, source, ...(sourceName ? { sourceName } : {}) });
+    if (cat !== 'music') show('music');
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initial?.n]);
+  React.useEffect(() => {
+    if (workbenchStart && cat === 'music') setWorkbenchStart(null);
+  }, [workbenchStart, cat]);
   const fold = () => { SHOWN.folded = !folded; setFolded(!folded); };
   const bar = useSideways();
   const [rail, setRail] = React.useState(railWidth);
@@ -416,6 +438,20 @@ export function LibraryDrawer({ media, mediaScope, onMediaScope, mediaRequest, a
   const textSquare = cat === 'text' && (sectionOf(group) === ART || group === PRESETS || group === NEW_TEXT || (group === FAVORITES && starredText === ART));
   const groupName = (id: string) => own.find((g) => g.id === id)?.name ?? '';
   const dragProps = (item: LibraryItem) => ({ onDragStart: dragOf(item, nameOf(item.name, lang)), onDragEnd: () => clearResourceDrag() });
+  /* a click on a piece of music opens it as the preview (its waveform, the part to put in); a drag still carries the
+     whole of it, as the card always did */
+  const openClip = (item: LibraryItem) => {
+    const base = libraryDragItem(item, nameOf(item.name, lang));
+    if (!base) return;
+    setPicked(item.id);
+    setClip({
+      name: nameOf(item.name, lang),
+      playUrl: libraryUrl(item.id),
+      waveImageUrl: waveUrl(item),
+      ...(item.durationMs ? { durationMs: item.durationMs } : {}),
+      dragBase: base,
+    });
+  };
   /* a piece of music made here, by a model of this computer */
   const addMade = (path: string, durationMs?: number) => {
     actions.addFile?.({ path, name: path.split('/').pop() ?? path, durationMs });
@@ -497,20 +533,10 @@ export function LibraryDrawer({ media, mediaScope, onMediaScope, mediaRequest, a
       <div className="flex min-h-0 flex-1">
         {/* as wide as the person dragged its edge (RAIL), kept for next time; a category with a rail of its own (the
             person's own sounds) takes the whole width */}
-        {cat === 'sfx' ? null : <div className="relative flex shrink-0" style={{ width: rail }}>
+        {/* sfx and music bring their own folder rail (the sound library / the local music library): no second rail */}
+        {cat === 'sfx' || cat === 'music' ? null : <div className="relative flex shrink-0" style={{ width: rail }}>
           <RailEdge width={rail} onWidth={setRail} />
           <nav data-studio-host-panel="" className="flex min-w-0 flex-1 flex-col gap-1 overflow-y-auto border-r border-[var(--border)] px-2 pb-[calc(var(--drawer-under,0px)+10px)] pt-2.5">
-            {/* the three workbenches, from anywhere in the drawer: one click to each */}
-            <div className="mb-1 flex flex-col gap-0.5 border-b border-[var(--border)] pb-1.5">
-              {(['music', 'sfx', 'tts'] as const).map((domain) => {
-                const of = domain === 'tts' ? 'voice' : domain;
-                return (
-                  <SideBox key={domain} on={cat === of && audioTab[of] === 'ai'} onClick={() => toWorkbench(domain)}>
-                    {t(`audioWork.quick.${domain}`)}
-                  </SideBox>
-                );
-              })}
-            </div>
             {cat === 'media' ? (
               <>
                 {/* what the person brought into this project (what it took from the library stays in its category),
@@ -553,7 +579,7 @@ export function LibraryDrawer({ media, mediaScope, onMediaScope, mediaRequest, a
                 {/* caption tracks made here; their look is the caption inspector's */}
                 <SideBox on onClick={() => pickGroup('')}>{t('assetDrawer.captionsNewLine')}</SideBox>
               </>
-            ) : (
+            ) : (cat as string) === 'voice' ? null : (
               <>
                 <SideBox on={group === FAVORITES && !q} onClick={() => pickGroup(FAVORITES)}>{t('assetDrawer.favorites')}</SideBox>
                 {cat === 'voice' ? <SideBox on={group === FEATURED && !q} onClick={() => pickGroup(FEATURED)}>{t('assetDrawer.featured')}</SideBox> : null}
@@ -585,12 +611,12 @@ export function LibraryDrawer({ media, mediaScope, onMediaScope, mediaRequest, a
           ) : null}
           {cat === 'media' ? media
             /* the workbench, or one's own sounds with their own rail — neither has the category rail beside it */
-            : cat === 'sfx' && audioTab.sfx === 'ai' ? <AudioWorkbench domain="sfx" folder={projectFolder} projectId={projectId} onAdd={addMade} onOpenSettings={() => onServices('local')} />
+            : cat === 'sfx' && audioTab.sfx === 'ai' ? <AudioWorkbench domain="sfx" folder={projectFolder} projectId={projectId} onAdd={addMade} onOpenSettings={() => onServices('local')} stacked={stacked} />
             : cat === 'sfx' && audioTab.sfx === 'mine' ? <SfxLibraryPanel onAdd={(asset) => addMade(asset.path, Math.round(asset.duration * 1000))} />
             /* the workbench over the music the library has */
-            : cat === 'music' && audioTab.music === 'ai' ? <AudioWorkbench domain="music" folder={projectFolder} projectId={projectId} onAdd={addMade} onOpenSettings={() => onServices('local')} />
+            : cat === 'music' && audioTab.music === 'ai' ? <AudioWorkbench domain="music" folder={projectFolder} projectId={projectId} onAdd={addMade} onMade={onMusicMade} initial={workbenchStart ?? undefined} onOpenSettings={() => onServices('local')} stacked={stacked} />
             /* the workbench over the voices of the cloud */
-            : cat === 'voice' && audioTab.voice === 'ai' ? <AudioWorkbench domain="tts" folder={projectFolder} projectId={projectId} onAdd={addMade} onOpenSettings={() => onServices('local')} />
+            : cat === 'voice' && audioTab.voice === 'ai' ? <AudioWorkbench domain="tts" folder={projectFolder} projectId={projectId} onAdd={addMade} onOpenSettings={() => onServices('local')} stacked={stacked} />
             : cat === 'captions' ? <CaptionsPane actions={captions} /> : (
             <>
               {/* a skill's page has its own way back instead */}
@@ -648,8 +674,17 @@ export function LibraryDrawer({ media, mediaScope, onMediaScope, mediaRequest, a
                   <div className="grid grid-cols-[repeat(auto-fill,minmax(180px,1fr))] gap-2">
                     {items.slice(0, drawn).map((it) => (
                       <MusicCard key={it.id} item={it} name={nameOf(it.name, lang)} group={groupName(it.group)} picked={picked === it.id} player={player}
-                        kept={favorites.includes(it.id)} addTip={addTip(it, t)} onPick={() => pick(it)} onAdd={() => addWhenHere(it)} drag={dragProps(it)}
-                        here={hereOf(it.id)} />
+                        kept={favorites.includes(it.id)} addTip={addTip(it, t)} onPick={() => pick(it)} onPreview={() => openClip(it)}
+                        onAdd={() => addWhenHere(it)} drag={dragProps(it)} here={hereOf(it.id)} />
+                    ))}
+                  </div>
+                ) : cat === 'sound' ? (
+                  /* the library's own sounds: a row each, its waveform under it; a click opens the part picker */
+                  <div className="flex flex-col gap-0.5">
+                    {items.slice(0, drawn).map((it) => (
+                      <SoundRow key={it.id} item={it} name={nameOf(it.name, lang)} group={groupName(it.group)} picked={picked === it.id} player={player}
+                        kept={favorites.includes(it.id)} addTip={addTip(it, t)} onPick={() => pick(it)} onPreview={() => openClip(it)}
+                        onAdd={() => addWhenHere(it)} drag={dragProps(it)} here={hereOf(it.id)} />
                     ))}
                   </div>
                 ) : (
@@ -673,6 +708,7 @@ export function LibraryDrawer({ media, mediaScope, onMediaScope, mediaRequest, a
           )}
         </div>
       </div>
+      <AudioClipDialog source={clip} onClose={() => setClip(null)} />
     </div>
   );
 }

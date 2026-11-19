@@ -6,47 +6,37 @@
  *
  * A click plays it (`<audio>` of its own file, `/api/sfx-library/file`); a drag carries it with the drawer's own drag
  * data (lib/resource-drag), as the library's sounds are; "+" hands it to the panel, which puts it in the film.
+ *
+ * The same sound is drawn two ways: `SfxRow` (a compact line, listed) and `SfxCard` (a tile of the grid, its waveform
+ * above its name and length). Both carry the waveform read once (`LazyWaveform`, the peaks loader's cache) and light
+ * the part already heard.
  */
 import React from 'react';
 import { Pause, Play, Plus } from 'lucide-react';
 import { useT } from '@/i18n';
 import { clearResourceDrag, dragPicture, setResourceDragData } from '@/lib/resource-drag';
 import { ADD_COLOR, ROUND } from '../AudioList';
-import type { SfxAsset } from './lib/api';
+import type { LibraryScope, SfxAsset } from './lib/api';
 import { LazyWaveform } from './LazyWaveform';
 
 /** a row's height, for the window: fixed, as the row's own box is */
 export const SFX_ROW_HEIGHT = 58;
+/** a grid tile's row height (its card, and the air under it) */
+export const SFX_CARD_HEIGHT = 104;
 
 /** 时长差多少秒内算「时长相近」（§5.5：0 附近标「时长相近」） */
 const NEAR_DIFF_S = 1;
 
-export function SfxRow({ asset, playing, failed, picked, onPlay, onAdd, candidate, onInsert }: {
-  asset: SfxAsset;
-  /** it is the one being heard */
-  playing: boolean;
-  /** it was tried and could not be played */
-  failed: boolean;
-  /** the one last clicked or put in */
-  picked: boolean;
-  onPlay: () => void;
-  /** absent when the panel has nowhere to put it (no importer was given): its "+" is then not there */
-  onAdd?: () => void;
-  /** 候选模式（P-003 浮层）：服务端 match 的派生量；有它行内加时长差与「时长相近」标签 */
-  candidate?: { durationDiff: number; semanticScore?: number | null; matchSource?: string };
-  /** 候选模式的「插入」；与 onAdd 互不依赖（面板无它、浮层无 onAdd） */
-  onInsert?: () => void;
-}) {
-  const t = useT();
-  const near = !!candidate && candidate.durationDiff <= NEAR_DIFF_S;
-  const drag: React.HTMLAttributes<HTMLDivElement> = {
+/** What a drag of one sound carries (both views): the file is copied into the project as it is dropped (`bring`). */
+function dragOf(asset: SfxAsset, scope: LibraryScope = 'sfx'): React.HTMLAttributes<HTMLDivElement> {
+  return {
     draggable: true,
     onDragStart: (e) => {
       const secs = asset.duration > 0 ? asset.duration : 0;
       setResourceDragData(e.dataTransfer, {
         /* where it would land: the sound is copied into the project as it is dropped (lib/resource-drag `bring`), so the
            path a drop writes is the one the copy lands at, not the folder it came from */
-        path: `assets/audio/sfx/${asset.name}`,
+        path: `assets/audio/${scope === 'music' ? 'music' : 'sfx'}/${asset.name}`,
         bring: asset.path,
         name: asset.name,
         kind: 'audio',
@@ -58,13 +48,42 @@ export function SfxRow({ asset, playing, failed, picked, onPlay, onAdd, candidat
     },
     onDragEnd: () => clearResourceDrag(),
   };
+}
+
+/** What both views say of a sound. */
+interface SfxRowProps {
+  asset: SfxAsset;
+  /** it is the one being heard */
+  playing: boolean;
+  /** it was tried and could not be played */
+  failed: boolean;
+  /** the one last clicked or put in */
+  picked: boolean;
+  /** how far it has been heard, 0..1 (`LazyWaveform` lights that share of the bars) */
+  played?: number;
+  onPlay: () => void;
+  /** a click opens the preview (waveform, the part to put in); without it a click plays, as before */
+  onPreview?: () => void;
+  /** absent when the panel has nowhere to put it (no importer was given): its "+" is then not there */
+  onAdd?: () => void;
+  /** 候选模式（P-003 浮层）：服务端 match 的派生量；有它行内加时长差与「时长相近」标签 */
+  candidate?: { durationDiff: number; semanticScore?: number | null; matchSource?: string };
+  /** 候选模式的「插入」；与 onAdd 互不依赖（面板无它、浮层无 onAdd） */
+  onInsert?: () => void;
+  /** 这套行属于哪套库：决定拖进工程时落在 assets/audio/sfx 还是 assets/audio/music */
+  scope?: LibraryScope;
+}
+
+export function SfxRow({ asset, playing, failed, picked, played = 0, onPlay, onPreview, onAdd, candidate, onInsert, scope = 'sfx' }: SfxRowProps) {
+  const t = useT();
+  const near = !!candidate && candidate.durationDiff <= NEAR_DIFF_S;
   return (
     <div
-      {...drag}
+      {...dragOf(asset, scope)}
       data-sfx-row={asset.id}
       aria-label={asset.name}
       className={`group grid h-[58px] cursor-default select-none grid-cols-[24px_minmax(0,1fr)] items-center gap-2.5 rounded-lg px-2 ${picked || playing ? 'bg-[var(--bg-field)]' : 'hover:bg-[var(--bg-field)]'}`}
-      onClick={(e) => { if (e.detail < 2) onPlay(); }}
+      onClick={(e) => { if (e.detail < 2) (onPreview ?? onPlay)(); }}
     >
       {/* play and pause, of the drawer's round buttons */}
       <button
@@ -103,8 +122,52 @@ export function SfxRow({ asset, playing, failed, picked, onPlay, onAdd, candidat
           {candidate ? <span className="shrink-0 text-[11px] tabular-nums text-[var(--text-faint)]">{t('audioWork.sfxMatch.durationDiff').replace('{d}', candidate.durationDiff.toFixed(1))}</span> : null}
           {failed
             ? <span className="truncate text-[11px] text-[var(--err)]">{t('audioWork.sfxLib.playFailed').replace('{name}', asset.name)}</span>
-            : <LazyWaveform id={asset.id} className="h-4 min-w-0 flex-1" />}
+            : <LazyWaveform id={asset.id} played={played} className="h-4 min-w-0 flex-1" />}
         </span>
+      </span>
+    </div>
+  );
+}
+
+/**
+ * The same sound as a tile of the grid: its waveform over its name and length, heard and put in from here. Its
+ * waveform is drawn across the whole of the sound (the peaks loader's own reading), so what it shows maps to time.
+ */
+export function SfxCard({ asset, playing, failed, picked, played = 0, onPlay, onPreview, onAdd, scope = 'sfx' }: SfxRowProps) {
+  const t = useT();
+  return (
+    <div
+      {...dragOf(asset, scope)}
+      data-sfx-card={asset.id}
+      aria-label={asset.name}
+      title={asset.name}
+      className={`group flex h-24 cursor-default select-none flex-col gap-1 rounded-lg border p-2 ${picked || playing ? 'border-[var(--accent)] bg-[var(--bg-field)]' : 'border-[var(--border)] bg-[var(--bg-raised)] hover:bg-[var(--bg-field)]'}`}
+      onClick={(e) => { if (e.detail < 2) (onPreview ?? onPlay)(); }}
+    >
+      <span className="relative block h-9 min-h-0">
+        {failed
+          ? <span className="line-clamp-2 text-[10.5px] leading-tight text-[var(--err)]">{t('audioWork.sfxLib.playFailed').replace('{name}', asset.name)}</span>
+          : <LazyWaveform id={asset.id} played={played} className="h-9" />}
+      </span>
+      <span className="flex min-w-0 items-center gap-1.5">
+        <button
+          type="button"
+          aria-label={playing ? t('audioWork.sfxLib.pause') : t('audioWork.sfxLib.play')}
+          aria-pressed={playing}
+          onClick={(e) => { e.stopPropagation(); onPlay(); }}
+          className={`${ROUND} grid text-[var(--text)] ${playing ? 'bg-[var(--bg-pressed)]' : 'bg-[var(--bg-hover)]'}`}
+        >
+          {playing ? <Pause size={11} fill="currentColor" /> : <Play size={11} fill="currentColor" className="translate-x-px" />}
+        </button>
+        <span className={`min-w-0 flex-1 truncate text-[12px] font-medium ${picked || playing ? 'text-[var(--accent)]' : 'text-[var(--text)]'}`}>{asset.name}</span>
+        <span className="shrink-0 text-[10.5px] tabular-nums text-[var(--text-faint)]">{lengthText(asset.duration)}</span>
+        {onAdd ? (
+          <button type="button" aria-label={t('audioWork.sfxLib.addToTimeline')} title={t('audioWork.sfxLib.addToTimeline')}
+            onClick={(e) => { e.stopPropagation(); onAdd(); }}
+            className={`${ROUND} ${ADD_COLOR} ${picked ? 'grid' : 'invisible grid group-hover:visible focus-visible:visible'}`}>
+            <Plus size={12} strokeWidth={2.6} />
+          </button>
+        ) : null}
       </span>
     </div>
   );

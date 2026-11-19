@@ -6,6 +6,7 @@
  *   HHAI_SFX_WEIGHTS     folders of weights, comma separated (it wins over everything)
  *   HHAI_AUDIOCPP_DIR    the folder audiocpp_cli is in
  *   prefs.json           Studio's own preferences: `sfxWeightRoots`, the folders the person kept
+ *   <resources>/runtime/audiocpp  the engine the installer brought, when no folder is named
  *
  * The backend is not the person's to choose: a folder with `ggml-cuda.dll` beside the engine is the CUDA build, any
  * other the Vulkan one (src/local-audio.mjs passes it).
@@ -21,13 +22,19 @@ const ENV_ROOTS = 'HHAI_SFX_WEIGHTS';
 const ENV_ENGINE = 'HHAI_AUDIOCPP_DIR';
 /** The engine's program. */
 const EXE = process.platform === 'win32' ? 'audiocpp_cli.exe' : 'audiocpp_cli';
+/** Where the installer puts the engine, under Electron's `resources` (beside `runtime/ffmpeg`). */
+const PACKAGED_ENGINE = join('runtime', 'audiocpp');
+/** Where the installer puts the bundled weights (MOSS-TTS-Nano 等), under Electron's `resources` —
+ *  app.asar.unpacked/node_modules/openfilm/library/models（release.mjs 的 2e3 段随包，bytes+sha256 双校验）。
+ *  排在 weightRoots() 链尾：用户自己点名的目录永远优先，包内只是装完即用的兜底。 */
+const PACKAGED_WEIGHTS = join('app.asar.unpacked', 'node_modules', 'openfilm', 'library', 'models');
 /** The library that says a build is the CUDA one. */
 const CUDA_LIBS = ['ggml-cuda.dll', 'libggml-cuda.so', 'ggml-cuda.so'];
 /**
  * The weights the engines were installed with, on the computer this was built for (the defaults, below any the person
  * names). These are the only two places in this package where this machine's own folder is written.
  */
-const DEFAULT_ROOTS = ['F:\\HHAiAudio\\HHSFXMX', 'F:\\HHAiAudio\\deps\\audio.cpp\\gguf'];
+const DEFAULT_ROOTS = ['F:\\HHAiAudio\\deps\\audio.cpp\\gguf'];
 /** 模型根目录的出厂默认（v04 批次拍板：默认值可改，不锁子目录）。 */
 export const DEFAULT_MODEL_ROOT = 'F:\\HHMXK';
 const DEFAULT_ENGINES = ['F:\\HHAiAudio\\deps\\audio.cpp\\cuda12.4', 'F:\\HHAiAudio\\deps\\audio.cpp'];
@@ -70,19 +77,78 @@ const isFolder = (path) => { try { return statSync(path).isDirectory(); } catch 
 /** Whether `path` is a file that is there. @param {string} path */
 const isFile = (path) => { try { return statSync(path).isFile(); } catch { return false; } };
 
-/** The folders the person kept in Studio's preferences: the sfx weight roots, and (v04) the model root and folders. */
+/** The folders the person kept in Studio's preferences: the sfx weight roots, the (old) model root/folders, and (v04 B) each kind's own root/folders. */
 function prefsRoots() {
   /* prefs.mjs keeps Studio's own fields and drops the ones it does not know, so its file is read as it is */
   const home = process.env.OPENFILM_HOME || join(homedir(), '.hhai-studio');
   let prefs = null;
-  try { prefs = JSON.parse(readFileSync(join(home, 'prefs.json'), 'utf8')); } catch { return { kept: [], modelRoot: null, folders: [] }; }
-  const p = /** @type {{ sfxWeightRoots?: unknown, modelRoot?: unknown, modelFolders?: unknown } | null} */ (prefs && typeof prefs === 'object' && !Array.isArray(prefs) ? prefs : null);
+  try { prefs = JSON.parse(readFileSync(join(home, 'prefs.json'), 'utf8')); } catch { return { kept: [], modelRoot: null, folders: [], byKind: /** @type {Record<string, { root: string | null, folders: string[] }>} */ ({}) }; }
+  const p = /** @type {{ sfxWeightRoots?: unknown, modelRoot?: unknown, modelFolders?: unknown, modelFoldersByKind?: unknown } | null} */ (prefs && typeof prefs === 'object' && !Array.isArray(prefs) ? prefs : null);
   const paths = (/** @type {unknown} */ v) => (Array.isArray(v) ? v.filter((x) => typeof x === 'string' && x.trim()).map((x) => resolve(/** @type {string} */ (x).trim())) : []);
+  const abs = (/** @type {unknown} */ v) => (typeof v === 'string' && isAbsolute(v) ? resolve(v) : null);
+  /** @type {Record<string, { root: string | null, folders: string[] }>} */
+  const byKind = {};
+  const raw = p?.modelFoldersByKind;
+  if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+    for (const [kind, one] of Object.entries(/** @type {Record<string, unknown>} */ (raw))) {
+      if (!one || typeof one !== 'object' || Array.isArray(one)) continue;
+      const item = /** @type {{ root?: unknown, folders?: unknown }} */ (one);
+      byKind[kind] = { root: abs(item.root), folders: paths(item.folders) };
+    }
+  }
   return {
     kept: paths(p?.sfxWeightRoots),
-    modelRoot: typeof p?.modelRoot === 'string' && isAbsolute(p.modelRoot) ? resolve(p.modelRoot) : null,
+    modelRoot: abs(p?.modelRoot),
     folders: paths(p?.modelFolders),
+    byKind,
   };
+}
+
+/**
+ * 模型文件夹的兜底位置：`~/.hhai-studio/models`（换机器后把权重放进这里也认，E3 §3.3-3 的链尾）。
+ * @returns {string}
+ */
+export function homeModelsRoot() {
+  return join(process.env.OPENFILM_HOME || join(homedir(), '.hhai-studio'), 'models');
+}
+
+/**
+ * The folders to look for weights in, first to last, whether or not they are there: the environment's, else the
+ * person's kept ones, else this computer's own; then (v04) the model root and folders; then each kind's own; then the
+ * weights the installer brought; and last the home folder (`~/.hhai-studio/models`). A `source` says where each came
+ * from, so a folder that is gone can be reported without stopping the chain (E3-c).
+ * @param {string} [kind] 只要某一类的链（与 weightRootsFor 同口径）；省略为通用链
+ * @returns {{ root: string, source: string }[]}
+ */
+export function weightRootChain(kind) {
+  const named = String(process.env[ENV_ROOTS] ?? '').split(',').map((p) => p.trim()).filter(Boolean).map((p) => resolve(p));
+  const { kept, modelRoot, folders, byKind } = prefsRoots();
+  const existing = named.length ? named : kept.length ? kept : DEFAULT_ROOTS;
+  const one = kind ? byKind[kind] : null;
+  /* v04 B：有 kind 时只用该类自己的根目录/文件夹；没有时各类自己的也进通用链 */
+  const scoped = one
+    ? [one.root ?? DEFAULT_MODEL_ROOT, ...one.folders].map((root) => ({ root, source: 'kind' }))
+    : [...Object.values(byKind).flatMap((each) => [each.root ?? DEFAULT_MODEL_ROOT, ...each.folders].map((root) => ({ root, source: 'kind' })))];
+  /* 有该类自己的配置时不再重复全局的 modelRoot/folders（旧行为：两类互不串） */
+  const global = (kind && one ? [] : [modelRoot ?? DEFAULT_MODEL_ROOT, ...folders])
+    .map((root) => ({ root, source: 'prefs' }));
+  /* 安装器随包的权重（链尾兜底）：dev（无 resourcesPath）与用户已点名同款权重时都不改变行为。 */
+  const resources = typeof process.resourcesPath === 'string' ? process.resourcesPath : '';
+  const bundled = resources ? join(resolve(resources), PACKAGED_WEIGHTS) : '';
+  const chain = [
+    ...existing.map((root) => ({ root, source: 'named' })),
+    ...global,
+    ...scoped,
+    ...(bundled ? [{ root: bundled, source: 'bundled' }] : []),
+    { root: homeModelsRoot(), source: 'home' },
+  ];
+  const seen = new Set();
+  return chain.filter(({ root }) => {
+    const key = resolve(root).toLowerCase();
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
 }
 
 /**
@@ -93,15 +159,21 @@ function prefsRoots() {
  * @returns {string[]}
  */
 export function weightRoots() {
-  const named = String(process.env[ENV_ROOTS] ?? '').split(',').map((p) => p.trim()).filter(Boolean).map((p) => resolve(p));
-  const { kept, modelRoot, folders } = prefsRoots();
-  const existing = named.length ? named : kept.length ? kept : DEFAULT_ROOTS;
-  return [...new Set([...existing, modelRoot ?? DEFAULT_MODEL_ROOT, ...folders])].filter(isFolder);
+  return weightRootChain().map(({ root }) => root).filter(isFolder);
 }
 
 /**
- * Where the engine could be, first to last: the environment's folder, this computer's own builds (CUDA first), then
- * every folder of `PATH`.
+ * 某一类的权重根目录链（v04 B 批）：老的 env/用户 kept 链在前，再接该类自己的根目录与添加文件夹。
+ * 该类没有单独配过时退回全局 modelRoot/folders（旧行为），保证老配置仍生效；三类互不串。
+ * @param {string} kind @returns {string[]}
+ */
+export function weightRootsFor(kind) {
+  return weightRootChain(kind).map(({ root }) => root).filter(isFolder);
+}
+
+/**
+ * Where the engine could be, first to last: the environment's folder, the engine the installer brought, this
+ * computer's own builds (CUDA first), then every folder of `PATH`.
  * @returns {{ dir: string, exe: string }[]}
  */
 export function engineCandidates() {
@@ -109,6 +181,8 @@ export function engineCandidates() {
   const dirs = [];
   const named = String(process.env[ENV_ENGINE] ?? '').trim();
   if (named) dirs.push(named);
+  const resources = typeof process.resourcesPath === 'string' ? process.resourcesPath : '';
+  if (resources) dirs.push(join(resources, PACKAGED_ENGINE));
   dirs.push(...DEFAULT_ENGINES);
   dirs.push(...String(process.env.PATH ?? '').split(delimiter).map((d) => d.trim()).filter(Boolean));
   return [...new Set(dirs)].map((dir) => ({ dir: resolve(dir), exe: join(resolve(dir), EXE) }));
@@ -129,10 +203,11 @@ export function engine() {
 /**
  * The first weight of `family` in the weight folders, as an absolute path and as the scanner found it; null when this
  * computer has none.
- * @param {string} family @returns {{ abs: string, rel: string, family: string, bytes: number } | null}
+ * @param {string} family @param {string} [kind] 限定到某一类配置的根目录（v04 B 批），省略时走通用链
+ * @returns {{ abs: string, rel: string, family: string, bytes: number } | null}
  */
-export function weightFor(family) {
-  for (const root of weightRoots()) {
+export function weightFor(family, kind) {
+  for (const root of (kind ? weightRootsFor(kind) : weightRoots())) {
     const one = scanWeights(root).find((w) => w.family === family);
     if (one) return { abs: join(root, ...one.path.split('/')), rel: one.path, family, bytes: one.bytes };
   }
@@ -140,26 +215,96 @@ export function weightFor(family) {
 }
 
 /**
- * The weights of `family` as the engines that speak and clone voices need them: a file (a GGUF) or the model's own
- * folder (a Python model's checkpoints), whichever the weight folders hold. Null when this computer has none.
- * @param {string} family
- * @returns {{ abs: string, rel: string, family: string, bytes: number, files: number, folder: boolean } | null}
+ * The files an engine reads from a family's own folder (relative to the model's root), taken from audio.cpp's own model
+ * spec (`model_specs/index_tts2.json`, its `sources[].files`; docs/AUDIO-DOMAIN-PLAN-2026-11-17.md §2.2). A model that
+ * is one `.gguf` is not in this table: its tensors are the file, and nothing else is read. Missing one of these, the
+ * engine fails halfway instead of at the start.
  */
-export function familyWeights(family) {
-  for (const root of weightRoots()) {
+const FOLDER_FILES = /** @type {Record<string, string[]>} */ ({
+  index_tts2: [
+    'w2v-bert-2.0/config.json',
+    'w2v-bert-2.0/preprocessor_config.json',
+    'bigvgan/config.json',
+    'qwen0.6bemo4-merge/config.json',
+    'qwen0.6bemo4-merge/generation_config.json',
+    'qwen0.6bemo4-merge/tokenizer.json',
+    'qwen0.6bemo4-merge/tokenizer_config.json',
+    'qwen0.6bemo4-merge/vocab.json',
+    'qwen0.6bemo4-merge/merges.txt',
+  ],
+});
+
+/**
+ * Which of `needed` are not under `dir` (a folder relative to `root`; '' is the root itself).
+ * @param {string} root @param {string} dir @param {string[]} needed
+ */
+function missingUnder(root, dir, needed) {
+  return needed.filter((rel) => !isFile(join(root, ...(dir ? dir.split('/') : []), ...rel.split('/'))));
+}
+
+/**
+ * The weights of `family`, and whether they are whole. A `.gguf` is whole (its tensors are the file); a folder layout
+ * must hold every file the engine reads from it — the ones missing are `missing`, in the spec's own order. A family
+ * with no such list is taken as whole, as before. `weight` is null when this computer has none (and `missing` empty
+ * when nothing of the family was found at all).
+ * @param {string} family @param {string} [kind] 限定到某一类配置的根目录（v04 B 批），省略时走通用链
+ * @returns {{ weight: { abs: string, rel: string, family: string, bytes: number, files: number, folder: boolean } | null, missing: string[] }}
+ */
+export function familyModel(family, kind) {
+  const roots = kind ? weightRootsFor(kind) : weightRoots();
+  /* a .gguf first, as weightFor does: the tensors are in the file, and nothing else is read */
+  for (const root of roots) {
+    const one = scanWeights(root).find((w) => w.family === family);
+    if (one) return { weight: { abs: join(root, ...one.path.split('/')), rel: one.path, family, bytes: one.bytes, files: 1, folder: false }, missing: [] };
+  }
+  const needed = FOLDER_FILES[family] ?? [];
+  /** the closest to whole seen so far: the layer with the fewest files missing says what a person is short of */
+  let gap = /** @type {string[]} */ ([]);
+  for (const root of roots) {
     const found = scanLibrary(root).filter((w) => w.family === family);
     if (!found.length) continue;
     const bytes = found.reduce((n, w) => n + w.bytes, 0);
-    /* the model's own folder when its files share one (a Python model's checkpoints), else the file itself */
     const folders = new Set(found.map((w) => w.path.split('/').slice(0, -1).join('/')));
-    if (folders.size === 1) {
-      const rel = /** @type {string} */ ([...folders][0]);
-      return { abs: rel ? join(root, ...rel.split('/')) : root, rel, family, bytes, files: found.length, folder: true };
+    if (!needed.length) {
+      /* the model's own folder when its files share one (a Python model's checkpoints), else the file itself */
+      if (folders.size === 1) {
+        const rel = /** @type {string} */ ([...folders][0]);
+        return { weight: { abs: rel ? join(root, ...rel.split('/')) : root, rel, family, bytes, files: found.length, folder: true }, missing: [] };
+      }
+      const one = found[0];
+      return { weight: { abs: join(root, ...one.path.split('/')), rel: one.path, family, bytes: one.bytes, files: found.length, folder: false }, missing: [] };
     }
-    const one = found[0];
-    return { abs: join(root, ...one.path.split('/')), rel: one.path, family, bytes: one.bytes, files: found.length, folder: false };
+    /* 候选模型根：含该家族文件的每一层，以及它的祖先（到扫描根为止）——快照把子模型放在子文件夹里，
+       而引擎从模型根找 `w2v-bert-2.0/config.json` 这样的相对路径 */
+    const layers = [...new Set([...folders].flatMap((dir) => {
+      /** @type {string[]} */
+      const out = [];
+      for (let one = dir; ; one = one.split('/').slice(0, -1).join('/')) { out.push(one); if (!one) break; }
+      return out;
+    }))];
+    /** @type {{ directory: string, missing: string[] } | null} */
+    let best = null;
+    for (const dir of layers) {
+      const missing = missingUnder(root, dir, needed);
+      if (!missing.length) {
+        return { weight: { abs: dir ? join(root, ...dir.split('/')) : root, rel: dir, family, bytes, files: found.length, folder: true }, missing: [] };
+      }
+      if (!best || missing.length < best.missing.length) best = { directory: dir, missing };
+    }
+    if (best && (!gap.length || best.missing.length < gap.length)) gap = best.missing;
   }
-  return null;
+  return { weight: null, missing: gap };
+}
+
+/**
+ * The weights of `family` as the engines that speak and clone voices need them: a file (a GGUF) or the model's own
+ * folder, whichever the weight folders hold — and only when they are whole (familyModel). Null when this computer has
+ * none, or only an incomplete copy of them.
+ * @param {string} family @param {string} [kind] 限定到某一类配置的根目录（v04 B 批），省略时走通用链
+ * @returns {{ abs: string, rel: string, family: string, bytes: number, files: number, folder: boolean } | null}
+ */
+export function familyWeights(family, kind) {
+  return familyModel(family, kind).weight;
 }
 
 /**
@@ -171,8 +316,10 @@ export function externalModels() {
   /* v04：模型根目录与手动添加的文件夹是分组 B（studio/server/local-models.mjs 的扫描清单）的地盘，这里不再
      认领它们 —— 否则同一份权重两边都不显示：externalModels 认领后 scanModels 的 claimed 又把它排除。链尾之前的
      老权重照旧出现在「已下载」里；引擎发现（weightFor/familyWeights）仍吃这些新根目录，不受影响。 */
-  const { modelRoot, folders } = prefsRoots();
-  const owned = [modelRoot ?? DEFAULT_MODEL_ROOT, ...folders].map((p) => p.toLowerCase());
+  const { modelRoot, folders, byKind } = prefsRoots();
+  /* v04 B：各类自己的目录也算「本地文件夹」的地盘，externalModels 不认领，否则同一份权重两边都不显示 */
+  const owned = [modelRoot ?? DEFAULT_MODEL_ROOT, ...folders,
+    ...Object.values(byKind).flatMap((one) => [one.root ?? DEFAULT_MODEL_ROOT, ...one.folders])].map((p) => p.toLowerCase());
   return EXTERNAL.flatMap(([family, id]) => {
     const weight = weightFor(family);
     if (!weight) return [];

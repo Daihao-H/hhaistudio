@@ -11,10 +11,9 @@
  * go out: the keyword search alone.
  *
  * The words go out only when the person agreed to it (Settings → Services, `librarySemanticRemote`: off until they
- * turn it on). Until then, and whenever the service does not answer, nothing leaves this computer. The address is
- * OPENFILM_API_URL (a flavor or a deployment may name another), else the upstream's — our own domain is not settled
- * yet, so that one is a placeholder (src/library-remote.mjs). What went out, and why it did not, is said by
- * semanticState() and written to Studio's log (never the words themselves).
+ * turn it on) **and** OPENFILM_API_URL names an address. With no address there is no remote at all: nothing leaves
+ * this computer. What went out, and why it did not, is said by semanticState() and written to Studio's log
+ * (never the words themselves).
  *
  *   library/vectors.i8, vectors.json   each thing's vector, made with the model (scripts/library-vectors.mjs) from
  *                                      what it is (passageOf), as the service searches them: published with the
@@ -27,7 +26,7 @@ import { readSettings } from '../studio/server/keys.mjs';
 import { serviceUrl } from '../studio/server/providers/common.mjs';
 import { builtInRoot, libraryFileFetched } from '../studio/server/library.mjs';
 import { loadEmbedder } from './sentence-model.mjs';
-import { DEFAULT_API, REMOTE_NO_ANSWER_REASON, REMOTE_OFF_BY_CHOICE_REASON, REMOTE_OFF_REASON, remoteAllowed } from './library-remote.mjs';
+import { DEFAULT_API, REMOTE_NO_ANSWER_REASON, REMOTE_OFF_REASON, remoteAllowed, remoteReason } from './library-remote.mjs';
 
 /** @typedef {{ path: string, bytes: number, sha256: string }} ModelFile */
 /** @typedef {{ version: number, model: string, dims: number, onnx: string, tokenizer: string, runtime: string, files: ModelFile[] }} Manifest */
@@ -122,10 +121,8 @@ function note(used, reason, cat) {
  */
 export async function nearest(query, cat, limit = 50) {
   const settings = await readSettings();
-  /* turned off in Settings → Services: words alone */
-  if (settings.libraryOff) { note(false, REMOTE_OFF_BY_CHOICE_REASON, cat); return null; }
-  /* the person did not agree to their words going out: they stay here (the default) */
-  if (!remoteAllowed(settings)) { note(false, REMOTE_OFF_REASON, cat); return null; }
+  /* no address, turned off, or no agreement: the words stay here; one reason says which */
+  if (!remoteAllowed(settings)) { note(false, remoteReason(settings), cat); return null; }
   const key = `${cat}\n${limit}\n${query}`;
   if (asked.has(key)) return asked.get(key);
   try {

@@ -57,6 +57,7 @@ const envVars = [
   ['ELECTRON_CUSTOM_DIR', 'the Electron version folder in that mirror'],
   ['ELECTRON_BUILDER_BINARIES_MIRROR', 'electron-builder\'s own tools (nsis, winCodeSign, 7za)'],
   ['OPENFILM_DOWNLOAD_MIRROR', 'the ffmpeg build to download'],
+  ['OPENFILM_FFMPEG_CACHE_DIR', 'where the pinned ffmpeg file is kept between builds (no download when it is there)'],
   ['OPENFILM_PLAYWRIGHT_CACHE', 'the headless browser\'s cache folder, copied into the package'],
   ['NODE_OPTIONS', 'the shim that makes npm/pnpm run under the pinned Node'],
   ['CSC_IDENTITY_AUTO_DISCOVERY', 'electron-builder: no certificate is looked for when it is false'],
@@ -111,28 +112,37 @@ lines.push('   所以：重建前先确认 `artifacts\\` 里的不可变副本�
 lines.push('4. **构建成功后要自己采集指纹**（大小 + SHA256 + 时间戳），并把 `artifacts\\` 里的副本和旁注一起更新；');
 lines.push('   旧指纹作废，旁注里要留作废清单。');
 lines.push('5. 正式包的版本号不要在这个阶段单独改：`release.mjs` 会断言安装后的包与 lockfile 一致，改版本号要跟着改依赖。');
+lines.push('6. **上一份产物被占用时，构建第一步清空目录会 EBUSY 直接失败**（2026-11-18 实测）：另一个构建、杀软扫描或');
+lines.push('   打开中的资源管理器都可能抓着那个 .exe。`build-windows-release.ps1` 会先做一次改名探测并给出提示。');
+lines.push('7. **一键入口**：`scripts\\build-windows-release.ps1` 固化了上面这些变量，并负责「构建前留档旧指纹、构建后采集指纹三件套、');
+lines.push('   跑签名核对」。`-Plan` 只打印计划不构建；`-Trial` 走独立目录，不碰正式包。');
+lines.push('8. **ffmpeg 不再每次重下**：`OPENFILM_FFMPEG_CACHE_DIR` 指向的目录里存着钉住的那份文件（201 MB），');
+lines.push('   校验 sha256 一致就直接用，不联网。');
 lines.push('');
 lines.push('## 复核命令');
 lines.push('');
 lines.push('```bat');
-lines.push(':: 本机复现这次构建（不带 --feed、不带 --sign，即未签名的正式包）');
+lines.push(':: 推荐：一键入口（固化镜像/缓存/签名，构建后自动采集指纹三件套并核对签名）');
+lines.push('powershell -NoProfile -ExecutionPolicy Bypass -File apps\\desktop\\scripts\\build-windows-release.ps1 -Plan');
+lines.push('');
+lines.push(':: 本机复现这次构建（不带 --sign，即未签名的正式包；本版无自动更新，--feed 已移除）');
 lines.push('set PATH=D:\\HHAiStudio\\apps\\desktop\\.release\\shim;%PATH%');
 lines.push('set NODE_OPTIONS=--require D:\\HHAiStudio\\apps\\desktop\\.release\\shim\\shim.cjs');
 lines.push('set ELECTRON_MIRROR=https://registry.npmmirror.com/-/binary/electron/');
 lines.push('set ELECTRON_CUSTOM_DIR=v44.9.3');
 lines.push('set ELECTRON_BUILDER_BINARIES_MIRROR=https://registry.npmmirror.com/-/binary/electron-builder-binaries/');
 lines.push('set OPENFILM_DOWNLOAD_MIRROR=https://ghfast.top');
+lines.push('set OPENFILM_FFMPEG_CACHE_DIR=D:\\HHAiStudio\\apps\\desktop\\.release\\cache');
 lines.push('set OPENFILM_PLAYWRIGHT_CACHE=%LOCALAPPDATA%\\ms-playwright');
 lines.push('D:\\HHAiStudio\\tools\\node\\node.exe scripts\\release.mjs --platform=win --arch=x64');
 lines.push('```');
 lines.push('');
-lines.push('## 其它开关（见 scripts\\windows-signing.md）');
+lines.push('## 其它开关');
 lines.push('');
 lines.push('| 开关 | 作用 |');
 lines.push('| --- | --- |');
-lines.push('| `--sign=<file.pfx> --sign-pass=<密码>` | 签应用 exe 与 NSIS 安装器（证书到位后用） |');
-lines.push('| `WIN_CSC_LINK` / `WIN_CSC_KEY_PASSWORD` | 同上，走环境变量 |');
 lines.push('| `--work-dir=<路径>` | 把构建放到别的目录：**正式包不要用默认值**，构建会先清空 `.release\\win-x64` |');
+lines.push('| `--locales=en-US,zh-CN,ja,ko,es` | 只留这几个 Electron 自带语言包（55 个共 48.3 MiB，留 5 个省 45.0 MiB；应用自身的词包不受影响）。**不加就是全留** |');
 lines.push('');
 
 const file = join(artifacts, `${artifact}.build-env-${stamp}.md`);

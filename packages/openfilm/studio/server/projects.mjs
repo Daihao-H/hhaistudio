@@ -17,7 +17,7 @@
 import { moveToTrash } from './trash.mjs';
 import { randomBytes } from 'node:crypto';
 import { constants, existsSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
-import { cp, mkdir, mkdtemp, readFile, readdir, readlink, rename, rm, stat, symlink, unlink, writeFile } from 'node:fs/promises';
+import { appendFile, cp, mkdir, mkdtemp, readFile, readdir, readlink, rename, rm, stat, symlink, unlink, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { EMPTY_FILM } from './film.mjs';
@@ -34,16 +34,77 @@ export const TOOL_DIR = '.film';
 export const PROJECT_PARTS = /** @type {const} */ (['history', 'chat', 'logs']);
 
 export class ProjectError extends Error {
-  /** `code`, when the editor says it in its own words ('not-found', 'no-film', 'listed'). @param {string} message @param {number} status @param {string} [code] */
-  constructor(message, status = 400, code) {
+  /**
+   * `code`, when the editor says it in its own words ('not-found', 'no-film', 'listed'); `extra.reason`, `path` and
+   * `hint` when the disk refused, so the Projects dialog can say it in the person's language.
+   * @param {string} message @param {number} status @param {string} [code]
+   * @param {{ reason?: string, path?: string, hint?: string }} [extra]
+   */
+  constructor(message, status = 400, code, extra = {}) {
     super(message);
     this.status = status;
     this.code = code;
+    if (extra.reason) this.reason = extra.reason;
+    if (extra.path) this.path = extra.path;
+    if (extra.hint) this.hint = extra.hint;
   }
+}
+
+/** What kind of refusal a disk's errno is; the Projects dialog says each in the person's language (`projects.create.error.*`). */
+const REASON_OF_ERRNO = new Map([
+  ['EACCES', 'permission'], ['EPERM', 'permission'],
+  ['ENOSPC', 'no-space'],
+  ['EEXIST', 'exists'],
+  ['EBUSY', 'busy'], ['ETXTBSY', 'busy'],
+  ['ENOENT', 'missing-path'], ['ENOTDIR', 'missing-path'], ['EINVAL', 'missing-path'], ['ENAMETOOLONG', 'missing-path'],
+  ['EROFS', 'readonly'],
+]);
+/** @type {Record<string, number>} */
+const REASON_STATUS = { permission: 403, readonly: 403, 'no-space': 507, exists: 409, busy: 409, 'missing-path': 400, unknown: 500 };
+/**
+ * The sentence a reason carries for whoever reads the API (English; the dialog says it in the person's language).
+ * @type {Record<string, (path: string) => string>}
+ */
+const REASON_MESSAGE = {
+  permission: (path) => `no permission to write there: ${path}`,
+  'no-space': (path) => `no space left on the disk of ${path}`,
+  exists: (path) => `there is already a folder at ${path}`,
+  busy: (path) => `another program is using ${path}`,
+  'missing-path': (path) => `that folder cannot be made: ${path}`,
+  readonly: (path) => `that disk can only be read: ${path}`,
+  unknown: (path) => `that folder could not be written: ${path}`,
+};
+/**
+ * What the person can do about each reason (the dialog shows its own, in their language).
+ * @type {Record<string, string>}
+ */
+const REASON_HINT = {
+  permission: 'choose another library folder, or let this program write there (a security program may hold it)',
+  'no-space': 'free some space on that disk, or choose another library folder',
+  exists: 'choose another name, or open the folder that is there',
+  busy: 'close what has the folder open (a sync folder, a security program), then try again',
+  'missing-path': 'choose the library folder again',
+  readonly: 'choose a folder on a disk that can be written to',
+  unknown: 'copy the error, and see .hhai-studio/logs/projects.log',
+};
+
+/** A refused disk operation as an error the Projects dialog can act on. @param {unknown} err @param {string} path */
+function diskError(err, path) {
+  const code = err && typeof err === 'object' && 'code' in err ? String(/** @type {NodeJS.ErrnoException} */ (err).code ?? '') : '';
+  const reason = REASON_OF_ERRNO.get(code) ?? 'unknown';
+  return new ProjectError(`${REASON_MESSAGE[reason](path)}${reason === 'unknown' && code ? ` (${code})` : ''}`, REASON_STATUS[reason], undefined, { reason, path, hint: REASON_HINT[reason] });
 }
 
 /** Where Studio keeps its own state (not projects): ~/.hhai-studio, or OPENFILM_HOME. */
 export const studioHome = () => process.env.OPENFILM_HOME || join(homedir(), '.hhai-studio');
+
+/** What went wrong in the projects library, for the person to copy with a report: `.hhai-studio/logs/projects.log`. Never throws. */
+export async function logProjectFailure(/** @type {string} */ what, /** @type {string} */ detail) {
+  try {
+    await mkdir(join(studioHome(), 'logs'), { recursive: true });
+    await appendFile(join(studioHome(), 'logs', 'projects.log'), `${new Date().toISOString()} ${what}: ${detail}\n`);
+  } catch { /* a log that cannot be written is not another failure */ }
+}
 
 /**
  * The key this machine's Studio opens with (~/.hhai-studio/key, readable by this user only), the same at every launch: an
@@ -155,7 +216,20 @@ export async function openProject(path, { create = true } = {}) {
   const folder = realpathSync(asked);
   refuse(folder);
   await writeFile(join(folder, TOOL_DIR, '.gitignore'), '*\n');
-  if (!existsSync(join(folder, FILM_FILE))) await writeFile(join(folder, FILM_FILE), filmHtml(EMPTY_FILM), { flag: 'wx' }).catch(() => {});
+  /* the film the folder has no say over: said instead of hidden (a project that opens without one is no film) */
+  /** @type {{ reason: string, code: string, message: string, path: string } | null} */
+  let warning = null;
+  if (!existsSync(join(folder, FILM_FILE))) {
+    const film = join(folder, FILM_FILE);
+    try {
+      await writeFile(film, filmHtml(EMPTY_FILM), { flag: 'wx' });
+    } catch (e) {
+      if (/** @type {NodeJS.ErrnoException} */ (e).code !== 'EEXIST') {
+        const refusal = diskError(e, film);
+        warning = { reason: refusal.reason ?? 'unknown', code: String(/** @type {NodeJS.ErrnoException} */ (e).code ?? ''), message: refusal.message, path: film };
+      }
+    }
+  }
   return exclusive(async () => {
     const state = await readState();
     const id = await folderId(folder, state);
@@ -164,18 +238,66 @@ export async function openProject(path, { create = true } = {}) {
     const entry = { id, path: folder, openedAt: Date.now(), ...(listed ? { folderId: listed } : {}) };
     state.recent = [entry, ...state.recent.filter((r) => r.id !== id && r.path !== folder)];
     await writeState(state);
-    return describe(entry);
+    return { ...describe(entry), ...(warning ? { warning } : {}) };
   });
 }
 
-/** A new project in the library: "Untitled", "Untitled 2", … never an existing folder. */
+/**
+ * A new project in the library: "Untitled", "Untitled 2", … never an existing folder. A creation that fails takes
+ * back the folder it made, and takes it off the list, so nothing is left pointing at a folder that is gone.
+ */
 export async function createProject(name = 'Untitled') {
   const clean = folderName(name);
   const root = libraryRoot();
-  await mkdir(root, { recursive: true });
+  await ensureLibraryWritable(root);
   let candidate = join(root, clean);
   for (let n = 2; existsSync(candidate); n++) candidate = join(root, `${clean} ${n}`);
-  return openProject(candidate);
+  /* only a folder this call made is ever taken back: one that was already there may be the person's work */
+  let created = false;
+  try {
+    await mkdir(candidate);
+    created = true;
+    const project = await openProject(candidate);
+    if (project.warning) await logProjectFailure('film', `${candidate}: ${project.warning.message}`);
+    return project;
+  } catch (e) {
+    const failure = e instanceof ProjectError ? e : diskError(e, candidate);
+    if (created) {
+      /* openProject lists it last: take it off while its folder is still there to compare with */
+      await forgetRecentPath(candidate);
+      await rm(candidate, { recursive: true, force: true }).catch((/** @type {unknown} */ gone) => logProjectFailure('cleanup', `${candidate}: ${String(gone)}`));
+    }
+    await logProjectFailure('create', `${candidate}: ${failure.message}`);
+    throw failure;
+  }
+}
+
+/** The library, made if it is not there, checked by writing a file in it and taking it away: a disk that refuses says so before a project is started. */
+async function ensureLibraryWritable(/** @type {string} */ root) {
+  try {
+    await mkdir(root, { recursive: true });
+  } catch (e) { throw diskError(e, root); }
+  const probe = join(root, `.write-check-${randomBytes(4).toString('hex')}`);
+  try {
+    await writeFile(probe, '');
+    await unlink(probe);
+  } catch (e) {
+    await rm(probe, { force: true }).catch(() => {});
+    throw diskError(e, root);
+  }
+}
+
+/** Take a folder off the recent list (a failed creation's), so no entry points at a folder that is gone. */
+async function forgetRecentPath(/** @type {string} */ folder) {
+  try {
+    await exclusive(async () => {
+      const state = await readState();
+      const kept = state.recent.filter((r) => r.path !== folder && !sameFolder(r.path, folder));
+      if (kept.length === state.recent.length) return;
+      state.recent = kept;
+      await writeState(state);
+    });
+  } catch { /* the list could not be read or written: nothing to take off */ }
 }
 
 /**

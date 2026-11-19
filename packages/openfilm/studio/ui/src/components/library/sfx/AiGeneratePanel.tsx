@@ -11,11 +11,16 @@
  * under it, each played by one <audio> (the same `/api/saved/file` the media pane reads).
  */
 import React from 'react';
-import { AudioWaveform, Check, Music, Pause, Play, Sparkles, Square } from 'lucide-react';
+import { AudioWaveform, Check, Music, Play, Sparkles, Square, Trash2 } from 'lucide-react';
 import { useT } from '@/i18n';
 import { useLocalModelFolders, useLocalModels } from '@/lib/local-models';
-import { refreshSaved } from '@/lib/saved';
+import { useProviders } from '@/lib/providers';
+import { refreshSaved, savedActions } from '@/lib/saved';
+import { recycleRefusalWords } from '@/lib/recycle';
+import { clearResourceDrag, dragPicture, setResourceDragData, type ResourceDragItem } from '@/lib/resource-drag';
 import { RadioPills } from '../audio/RadioPills';
+import { AudioPeakWave, savedWaveUrl } from '../audio/AudioPeakWave';
+import { AudioClipDialog, type AudioClipSource } from '../audio/AudioClipDialog';
 
 type Verb = 'sfx' | 'music';
 
@@ -26,7 +31,7 @@ const LIMITS: Record<Verb, { min: number; max: number; start: number }> = {
   music: { min: 3, max: 300, start: 30 },
 };
 
-/* the one model each kind has, while the list from the server has not been read yet (or has none) */
+/* the one model each kind has, while the list from the server has not been read yet (or has none). */
 const ALONE: Record<Verb, { id: string; name: string; memoryMb: number }> = {
   sfx: { id: 'stable-audio-3-small-sfx', name: 'Stable Audio 3 Small', memoryMb: 1600 },
   music: { id: 'ace-step-1.5-turbo', name: 'ACE-Step 1.5 Turbo', memoryMb: 2600 },
@@ -34,6 +39,15 @@ const ALONE: Record<Verb, { id: string; name: string; memoryMb: number }> = {
 
 /** Where the server keeps what it makes here, as the library's paths name it. */
 const GENERATED = 'saved/generated/';
+
+/** The filename prefix each verb's generations carry in Saved. saved.mjs flattens with basename(rel), so there
+    are no `audio/sfx`-style directories here — only these prefixes tell the two routes apart. */
+const GENERATED_PREFIX: Record<Verb, string[]> = {
+  sfx: ['sfx-'],
+  music: ['music-'],
+};
+/** The basename of a Saved path (the Saved layer is flat, but read the name defensively). */
+const basenameOf = (path: string) => path.split(/[\\/]/).pop() ?? path;
 
 const STEPS_MAX = 8;
 
@@ -58,6 +72,7 @@ export function AiGeneratePanel({ verb, folder, onGenerated }: {
   const t = useT();
   const { models } = useLocalModels();
   const { data: folders } = useLocalModelFolders();
+  const providers = useProviders();
   const limits = LIMITS[verb];
   const root = (folder ?? '').trim();
 
@@ -68,15 +83,20 @@ export function AiGeneratePanel({ verb, folder, onGenerated }: {
   const [seed, setSeed] = React.useState('');
   const [stepsText, setStepsText] = React.useState('8');
   const [vocalMode, setVocalMode] = React.useState<'vocal' | 'instrumental'>('vocal');
-  const [model, setModel] = React.useState('');
   const [run, setRun] = React.useState<Run | null>(null);
   const [startedAt, setStartedAt] = React.useState<number | null>(null);
   const [clock, setClock] = React.useState(() => Date.now());
+  /** 正在跑的这件还剩多久、还能再等几次；到点前两分钟才把「继续等待」摆出来（§3.2-D） */
+  const [wait, setWait] = React.useState<{ deadlineAt: number; extended: number; extendMax: number } | null>(null);
+  const taskId = React.useRef<string | null>(null);
   const [mine, setMine] = React.useState<{ path: string; name: string }[] | null>(null);
-  const [hearing, setHearing] = React.useState<string | null>(null);
+  /* the made thing being previewed, and the one armed for deleting (a second click within the beat deletes it) */
+  const [clip, setClip] = React.useState<AudioClipSource | null>(null);
+  const [armed, setArmed] = React.useState<string | null>(null);
+  const [delError, setDelError] = React.useState<string | null>(null);
 
   const abort = React.useRef<AbortController | null>(null);
-  const audio = React.useRef<HTMLAudioElement | null>(null);
+  const disarmed = React.useRef(0);
 
   /* a new kind starts its own length again */
   React.useEffect(() => { setSecondsText(String(LIMITS[verb].start)); }, [verb]);
@@ -89,26 +109,68 @@ export function AiGeneratePanel({ verb, folder, onGenerated }: {
   }, [startedAt]);
   const elapsed = startedAt === null ? 0 : Math.max(0, (clock - startedAt) / 1000);
 
+  /* 运行中每 10s 问一次剩余时间：到点前问人要不要继续等，而不是到点后才说超时（§3.2-D） */
+  React.useEffect(() => {
+    if (startedAt === null) return undefined;
+    let stopped = false;
+    const ask = async () => {
+      const id = taskId.current;
+      if (!id) return;
+      try {
+        const res = await fetch(`/api/local-models/runs/${encodeURIComponent(id)}`, { cache: 'no-store' });
+        const data = await res.json() as { state?: string; deadlineAt?: number; extended?: number; extendMax?: number };
+        if (stopped) return;
+        if (data.state === 'running' && typeof data.deadlineAt === 'number') {
+          setWait({ deadlineAt: data.deadlineAt, extended: data.extended ?? 0, extendMax: data.extendMax ?? 2 });
+        } else {
+          setWait(null);
+        }
+      } catch { /* 运行本身的回答才是准的，问不到就不问 */ }
+    };
+    void ask();
+    const timer = window.setInterval(() => void ask(), 10_000);
+    return () => { stopped = true; window.clearInterval(timer); };
+  }, [startedAt]);
+
+  /* 继续等待：+10 分钟，最多两次；服务端到上限后不再加 */
+  const waitMore = async () => {
+    const id = taskId.current;
+    if (!id) return;
+    try {
+      const res = await fetch(`/api/local-models/runs/${encodeURIComponent(id)}/extend`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
+      const data = await res.json() as { ok?: boolean; deadlineAt?: number; extended?: number; extendMax?: number };
+      if (data.ok && typeof data.deadlineAt === 'number') {
+        setWait({ deadlineAt: data.deadlineAt, extended: data.extended ?? 0, extendMax: data.extendMax ?? 2 });
+      }
+    } catch { /* 加不上就让它按原时限结束 */ }
+  };
+
   /* a request still in when the panel goes stops the run too (the server aborts on the closed request) */
   React.useEffect(() => () => {
     abort.current?.abort();
-    audio.current?.pause();
+    window.clearTimeout(disarmed.current);
   }, []);
 
   const seconds = within(Number(secondsText) || limits.start, limits.min, limits.max);
   const steps = within(Math.round(Number(stepsText) || STEPS_MAX), 1, STEPS_MAX);
   const estimate = verb === 'music' ? Math.round(seconds * 4) : 0;
 
-  /* the kind's models: what is here from the release list, then what the folders hold, else the one it has */
+  /* the kind's models: the release list, then what this kind's own folders hold (global subscription), else the one
+     it is made with. The provider is offered by the server's usable() now, so a scan: choice can be shown too. */
+  const perKind = folders?.[verb];
   const found = (models ?? []).filter((m) => m.kind === verb);
-  const scanned = (folders?.models ?? []).filter((m) => m.kind === verb);
+  const scanned = (perKind?.models ?? []).filter((m) => m.kind === verb);
   const options = found.length
     ? found.map((m) => ({ id: m.id, name: m.name, memoryMb: m.memoryMb }))
     : [ALONE[verb]];
-  /* a choice made here wins; else the server's last choice, if its kind is still here; else the first one */
+  /* 真源一元化: providers.state.model[verb] (written by Settings, and by the workbench's AudioModelBar) is the single
+     source of truth; this kind's per-kind selected is the fallback. No global folders.selected priority — that used to
+     couple the kinds. A scan: id names the weight file directly, so body.model below stays exactly the chosen id. */
   const ids = [...found.map((m) => m.id), ...scanned.map((m) => m.id), ALONE[verb].id];
-  const selected = folders?.selected;
-  const chosen = ids.includes(model) ? model : (selected && ids.includes(selected) ? selected : options[0].id);
+  const source = providers.state?.model[verb] ?? perKind?.selected;
+  const chosen = source && ids.includes(source) ? source : options[0].id;
+  /* Yue2 weights demand a style tag; the server throws without one, so gate the button here. */
+  const needsStyle = verb === 'music' && /yue2/i.test(chosen) && !style.trim();
   /* the server answered, and has no model of this kind: say where it is set up instead of hiding the panel */
   const absent = models !== null && found.length === 0;
 
@@ -116,44 +178,85 @@ export function AiGeneratePanel({ verb, folder, onGenerated }: {
     try {
       const res = await fetch('/api/saved/files', { cache: 'no-store' });
       const body = await res.json().catch(() => null) as { files?: Array<{ path?: unknown }> } | null;
+      const prefixes = GENERATED_PREFIX[verb];
       const made = (body?.files ?? [])
         .map((f) => (typeof f.path === 'string' ? f.path : ''))
-        .filter((path) => path.startsWith(GENERATED))
+        .filter((path) => path.startsWith(GENERATED) && prefixes.some((p) => basenameOf(path).startsWith(p)))
         .map((path) => ({ path, name: path.slice(GENERATED.length) }))
         .reverse();
       setMine(made);
     } catch {
       setMine([]);
     }
-  }, []);
+  }, [verb]);
   React.useEffect(() => { void readMine(); }, [readMine]);
 
-  const hear = (path: string) => {
-    const el = audio.current;
-    if (!el) return;
-    if (hearing === path) { el.pause(); setHearing(null); return; }
-    el.src = `/api/saved/file?path=${encodeURIComponent(path)}`;
-    void el.play().then(() => setHearing(path), () => setHearing(null));
+  /* What a drag of one made sound carries: its Saved copy, which ProjectView's saved branch brings into the project. */
+  const dragItemOf = (f: { path: string; name: string }): ResourceDragItem =>
+    ({ path: f.path, name: f.name, kind: 'audio', saved: f.path });
+
+  /* One sound, previewed: its part picked there is the part a drag carries (see AudioClipDialog).
+     The Saved copy is what is dropped — ProjectView's saved branch copies it into the project when it lands. */
+  const preview = (f: { path: string; name: string }) => {
+    setDelError(null);
+    setClip({
+      name: f.name,
+      playUrl: `/api/saved/file?path=${encodeURIComponent(f.path)}`,
+      peaksUrl: savedWaveUrl(f.path),
+      dragBase: dragItemOf(f),
+    });
+  };
+
+  /* Deleting only ever takes the Saved copy (`saved/generated/…`): the project's own copy and the timeline's clips are
+     made from it when it was dropped, so nothing on the timeline points at what goes. A refused delete (409, in use)
+     keeps the row and says why — the list never shows a thing that is still on disk. */
+  const remove = async (path: string) => {
+    if (armed !== path) {
+      setDelError(null);
+      setArmed(path);
+      window.clearTimeout(disarmed.current);
+      disarmed.current = window.setTimeout(() => setArmed((cur) => (cur === path ? null : cur)), 3000);
+      return;
+    }
+    setArmed(null);
+    window.clearTimeout(disarmed.current);
+    const answer = await savedActions.remove(path);
+    if (answer !== 'ok') {
+      const why = typeof answer === 'string' ? t('saved.inUse') : recycleRefusalWords(t, answer);
+      setDelError(t('aiAudio.deleteFailed').replace('{why}', why));
+      await readMine();
+      return;
+    }
+    await readMine();
+    refreshSaved();
   };
 
   const busy = run?.phase === 'running' || run?.phase === 'write';
   const stage: keyof typeof STAGE_TEXT = run?.phase === 'write' ? 'write' : elapsed < 2 ? 'prepare' : elapsed < 8 ? 'load' : 'run';
 
   const generate = () => {
-    const asked = prompt.trim();
-    if (!asked || !root || busy) return;
+    /* 音乐没有「要做什么」：歌词与风格就是它要的全部；词可空，风格必有。服务端的 prompt 只是兜底必填。
+       Instrumental only needs the style: the lyrics stay in state but never enter the request; body.instrumental
+       tells the engine to run without vocals. */
+    const instrumental = verb === 'music' && vocalMode === 'instrumental';
+    const asked = verb === 'music' ? (instrumental ? style.trim() : (lyrics.trim() || style.trim())) : prompt.trim();
+    if (!asked || !root || busy || (verb === 'music' && !style.trim())) return;
     const controller = new AbortController();
     abort.current = controller;
     const at = Date.now();
+    const task = `r${at.toString(36)}${Math.random().toString(36).slice(2, 8)}`;
+    taskId.current = task;
+    setWait(null);
     setClock(at);
     setStartedAt(at);
     setRun({ phase: 'running' });
 
     const seedNumber = Number(seed.trim());
     const body: Record<string, unknown> = {
-      folder: root, verb, prompt: asked, seconds, model: chosen, steps,
+      folder: root, verb, prompt: asked, seconds, model: chosen, steps, taskId: task,
       ...(seed.trim() && Number.isFinite(seedNumber) ? { seed: seedNumber } : {}),
-      ...(verb === 'music' && vocalMode === 'vocal' && lyrics.trim() ? { lyrics: lyrics.trim() } : {}),
+      ...(verb === 'music' && !instrumental && lyrics.trim() ? { lyrics: lyrics.trim() } : {}),
+      ...(verb === 'music' && instrumental ? { instrumental: true } : {}),
       ...(verb === 'music' && style.trim() ? { style: style.trim() } : {}),
     };
 
@@ -175,6 +278,8 @@ export function AiGeneratePanel({ verb, folder, onGenerated }: {
         setRun({ phase: 'failed', error: e instanceof Error && e.message ? e.message : String(e) });
       } finally {
         abort.current = null;
+        taskId.current = null;
+        setWait(null);
         setStartedAt(null);
       }
     })();
@@ -184,8 +289,6 @@ export function AiGeneratePanel({ verb, folder, onGenerated }: {
 
   return (
     <div className="flex h-full min-h-0 min-w-0 flex-col overflow-y-auto px-3 pb-[calc(var(--drawer-under,0px)+14px)] pt-2.5">
-      <audio ref={audio} onEnded={() => setHearing(null)} className="hidden" />
-
       <div className="flex items-center gap-2">
         <span className="grid h-7 w-7 shrink-0 place-items-center rounded-lg bg-[var(--bg-field)] text-[var(--text)]">
           {verb === 'music' ? <Music size={15} strokeWidth={1.75} /> : <AudioWaveform size={15} strokeWidth={1.75} />}
@@ -196,11 +299,15 @@ export function AiGeneratePanel({ verb, folder, onGenerated }: {
         </div>
       </div>
 
-      <label className={`${LABEL} mt-3`} htmlFor="ai-audio-prompt">{t('aiAudio.prompt')}</label>
-      <textarea id="ai-audio-prompt" rows={3} value={prompt} onChange={(e) => setPrompt(e.target.value)}
-        placeholder={t('aiAudio.promptHint')} className={`${FIELD} mt-1 resize-none leading-relaxed`} />
+      {verb === 'sfx' ? (
+        <>
+          <label className={`${LABEL} mt-3`} htmlFor="ai-audio-prompt">{t('aiAudio.prompt')}</label>
+          <textarea id="ai-audio-prompt" rows={3} value={prompt} onChange={(e) => setPrompt(e.target.value)}
+            placeholder={t('aiAudio.promptHint')} className={`${FIELD} mt-1 resize-none leading-relaxed`} />
+        </>
+      ) : null}
 
-      <div className="mt-3 flex items-end gap-3">
+      <div className="mt-3 flex flex-wrap items-end gap-3">
         <div className="shrink-0">
           <label className={LABEL} htmlFor="ai-audio-seconds">{t('aiAudio.seconds')}</label>
           <input id="ai-audio-seconds" type="number" inputMode="decimal" min={limits.min} max={limits.max}
@@ -233,11 +340,11 @@ export function AiGeneratePanel({ verb, folder, onGenerated }: {
           <label className={`${LABEL} mt-3`} htmlFor="ai-audio-style">{t('aiAudio.style')}</label>
           <input id="ai-audio-style" value={style} onChange={(e) => setStyle(e.target.value)}
             placeholder={t('aiAudio.styleHint')} className={`${FIELD} mt-1`} />
-          <p className="mt-1 text-[11px] leading-snug text-[var(--text-faint)]">{t('aiAudio.styleNeeds')}</p>
+          <p className={`mt-1 text-[11px] leading-snug ${needsStyle ? 'text-[var(--err)]' : 'text-[var(--text-faint)]'}`}>{t('aiAudio.styleNeeds')}</p>
         </>
       ) : null}
 
-      <div className="mt-3 grid grid-cols-2 gap-2">
+      <div className="mt-3 grid grid-cols-1 gap-2 @[300px]:grid-cols-2">
         <div className="min-w-0">
           <label className={LABEL} htmlFor="ai-audio-seed">{t('aiAudio.seed')}</label>
           <input id="ai-audio-seed" value={seed} onChange={(e) => setSeed(e.target.value)}
@@ -250,24 +357,6 @@ export function AiGeneratePanel({ verb, folder, onGenerated }: {
             className={`${FIELD} mt-1 tabular-nums`} />
         </div>
       </div>
-
-      <label className={`${LABEL} mt-3`} htmlFor="ai-audio-model">{t('aiAudio.model')}</label>
-      <select id="ai-audio-model" value={chosen} onChange={(e) => setModel(e.target.value)} className={`${FIELD} mt-1`}>
-        <optgroup label={t('settings.local.rootDir.groupDownloaded')}>
-          {options.map((o) => (
-            <option key={o.id} value={o.id}>{o.name} · {t('settings.local.facts.memoryValue').replace('{n}', String(o.memoryMb))}</option>
-          ))}
-        </optgroup>
-        {scanned.length ? (
-          <optgroup label={t('settings.local.rootDir.groupFolder')}>
-            {scanned.map((m) => (
-              <option key={m.id} value={m.id}>
-                {t('settings.local.rootDir.folderTag').replace('{folder}', m.folder.split(/[\\/]/).filter(Boolean).pop() ?? m.folder)}
-              </option>
-            ))}
-          </optgroup>
-        ) : null}
-      </select>
 
       {absent ? (
         <div className="mt-2 rounded-lg bg-[var(--bg-field)] px-2.5 py-2 text-[11.5px] leading-relaxed text-[var(--text-muted)]">
@@ -284,7 +373,8 @@ export function AiGeneratePanel({ verb, folder, onGenerated }: {
             <Square size={11} fill="currentColor" />{t('aiAudio.cancel')}
           </button>
         ) : (
-          <button type="button" onClick={generate} disabled={!prompt.trim() || !root}
+          <button type="button" onClick={generate}
+            disabled={!root || needsStyle || (verb === 'music' ? !style.trim() : !prompt.trim())}
             className="inline-flex h-8 items-center gap-1.5 rounded-md bg-[var(--accent)] px-3 text-[12px] font-medium text-[var(--on-accent)] hover:brightness-110 disabled:cursor-default disabled:opacity-40">
             <Sparkles size={13} />{t('aiAudio.generate')}
           </button>
@@ -299,6 +389,20 @@ export function AiGeneratePanel({ verb, folder, onGenerated }: {
               <div className="text-[var(--text)]">{t(STAGE_TEXT[stage])}</div>
               {stage === 'load' ? <div className="mt-1 text-[var(--text-muted)]">{t('aiAudio.firstRun')}</div> : null}
               {stage === 'run' && verb === 'music' && elapsed > estimate ? <div className="mt-1 text-[var(--text-muted)]">{t('aiAudio.stillRunning')}</div> : null}
+              {wait && wait.deadlineAt - clock <= 120_000 ? (
+                <div className="mt-1.5 rounded-md border border-[var(--border)] px-2 py-1.5">
+                  <div className="text-[var(--text-muted)]">{t('aiAudio.slowLoad')}</div>
+                  <div className="mt-1 flex items-center gap-2">
+                    <button type="button" onClick={() => void waitMore()} disabled={wait.extended >= wait.extendMax}
+                      className="inline-flex h-6 items-center rounded border border-[var(--border)] px-2 text-[11px] font-medium text-[var(--text)] hover:bg-[var(--bg-hover)] disabled:cursor-default disabled:opacity-40">
+                      {t('aiAudio.waitMore')}
+                    </button>
+                    <span className="text-[11px] tabular-nums text-[var(--text-faint)]">
+                      {t('aiAudio.waitsLeft').replace('{n}', String(Math.max(0, wait.extendMax - wait.extended)))}
+                    </span>
+                  </div>
+                </div>
+              ) : null}
             </>
           ) : run.phase === 'done' ? (
             <>
@@ -322,15 +426,35 @@ export function AiGeneratePanel({ verb, folder, onGenerated }: {
         {mine === null ? null : mine.length ? (
           <div className="mt-1.5 flex flex-col gap-0.5">
             {mine.map((f) => (
-              <button key={f.path} type="button" onClick={() => hear(f.path)} title={f.path}
-                className={`flex h-7 items-center gap-2 rounded-md px-2 text-left text-[12px] ${hearing === f.path ? 'bg-[var(--bg-field)] text-[var(--accent)]' : 'text-[var(--text)] hover:bg-[var(--bg-field)]'}`}>
-                {hearing === f.path ? <Pause size={11} fill="currentColor" /> : <Play size={11} fill="currentColor" />}
-                <span className="min-w-0 flex-1 truncate">{f.name}</span>
-              </button>
+              <div key={f.path} data-mine-row={f.path} draggable
+                onDragStart={(e) => {
+                  setResourceDragData(e.dataTransfer, dragItemOf(f));
+                  dragPicture(e);
+                  e.dataTransfer.effectAllowed = 'copyMove';
+                }}
+                onDragEnd={() => clearResourceDrag()}
+                className="group flex h-8 items-center gap-1.5 rounded-md pl-1.5 pr-1 hover:bg-[var(--bg-field)]">
+                <button type="button" onClick={() => preview(f)} title={f.path}
+                  className="flex min-w-0 flex-1 items-center gap-2 text-left text-[12px] text-[var(--text)]">
+                  <Play size={10} fill="currentColor" className="shrink-0 text-[var(--text-faint)]" />
+                  <span className="w-[38%] min-w-0 shrink-0 truncate">{f.name}</span>
+                  <AudioPeakWave url={savedWaveUrl(f.path)} className="h-4 min-w-0 flex-1" />
+                </button>
+                <button type="button" onClick={() => void remove(f.path)}
+                  aria-label={t('aiAudio.delete')} title={armed === f.path ? t('aiAudio.deleteConfirm') : t('aiAudio.delete')}
+                  className={`inline-flex h-6 shrink-0 items-center gap-1 rounded px-1.5 text-[11px] ${armed === f.path
+                    ? 'bg-[var(--err)] text-[var(--on-accent)]'
+                    : 'text-[var(--text-faint)] hover:bg-[var(--bg-hover)] hover:text-[var(--err)]'}`}>
+                  <Trash2 size={11} />{armed === f.path ? t('aiAudio.deleteConfirm') : null}
+                </button>
+              </div>
             ))}
           </div>
         ) : <p className="mt-1.5 text-[11.5px] leading-relaxed text-[var(--text-faint)]">{t('aiAudio.noMine')}</p>}
+        {delError ? <p className="mt-1 text-[11px] leading-snug text-[var(--err)]">{delError}</p> : null}
       </div>
+
+      <AudioClipDialog source={clip} onClose={() => setClip(null)} />
     </div>
   );
 }

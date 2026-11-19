@@ -15,15 +15,17 @@ import assert from 'node:assert/strict';
 const SOURCE = join(join(import.meta.dirname, '..'), 'scripts', 'release.mjs');
 const source = readFileSync(SOURCE, 'utf8');
 
-/** The helpers as they are in release.mjs, ready to run. */
+/** The helpers as they are in release.mjs, ready to run. Both the host regex and the functions are taken verbatim. */
 async function loadGuard() {
   const from = source.indexOf('/**\n * The build\'s own artifacts, checked');
   const to = source.indexOf('return found;\n}', from);
   assert.ok(from > 0 && to > from, 'the guard helpers are not in release.mjs where they are expected');
+  const host = source.match(/^const UPSTREAM_HOST = .*;$/m);
+  assert.ok(host, 'the upstream host regex is not in release.mjs where it is expected');
   const helpers = [
     "import { existsSync, readFileSync, readdirSync } from 'node:fs';",
     "import { basename, join } from 'node:path';",
-    "const UPSTREAM_HOST = /openfilm\\.dev/i;",
+    host[0],
     source.slice(from, to + 'return found;\n}'.length),
     'export { assertNoUpstreamFeed };',
   ].join('\n\n');
@@ -66,6 +68,30 @@ test('our own update channel passes', async () => {
 test('a build of this source (no update channel at all) passes', async () => {
   const { assertNoUpstreamFeed } = await loadGuard();
   const stage = output('stage', { 'node_modules/openfilm/product.json': product('') });
+  assert.doesNotThrow(() => assertNoUpstreamFeed(stage, output('out', {})));
+});
+
+test('the openfilng.dev typo (an old upstream address) in staged config also stops the build', async () => {
+  const { assertNoUpstreamFeed } = await loadGuard();
+  const stage = output('stage', { 'node_modules/openfilm/product.json': product('https://openfilng.dev/download/desktop') });
+  assert.throws(() => assertNoUpstreamFeed(stage, output('out', {})), /upstream's update channel/);
+});
+
+test('an upstream URL anywhere in a product json stops the build, not just desktop.updates', async () => {
+  const { assertNoUpstreamFeed } = await loadGuard();
+  const stage = output('stage', { 'node_modules/openfilm/product.json': JSON.stringify({ links: { site: 'https://openfilm.dev' } }) });
+  assert.throws(() => assertNoUpstreamFeed(stage, output('out', {})), /upstream's update channel/);
+});
+
+test('a bare package name openfilm is not a URL and passes', async () => {
+  const { assertNoUpstreamFeed } = await loadGuard();
+  const stage = output('stage', { 'node_modules/openfilm/product.json': JSON.stringify({ name: 'openfilm', deps: ['openfilm@workspace'] }) });
+  assert.doesNotThrow(() => assertNoUpstreamFeed(stage, output('out', {})));
+});
+
+test('an unrelated host that merely starts with openfilm.dev passes', async () => {
+  const { assertNoUpstreamFeed } = await loadGuard();
+  const stage = output('stage', { 'node_modules/openfilm/product.json': product('https://openfilm.dev.evil.example/x') });
   assert.doesNotThrow(() => assertNoUpstreamFeed(stage, output('out', {})));
 });
 

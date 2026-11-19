@@ -13,6 +13,7 @@ import React from 'react';
 import { ArrowLeft, Clapperboard, ExternalLink, MessageCircleQuestion, Play, Workflow, X } from 'lucide-react';
 import { useT } from '@/i18n';
 import { seenExamples, sourcesApi, type Example } from '@/lib/project-sources';
+import { safeExternalUrl } from '@/lib/upstream-links';
 import { readCanvasDoc, type CanvasDoc } from '@/lib/canvas';
 import { Tooltip } from './Tooltip';
 
@@ -257,6 +258,8 @@ function ExampleDetail({ example, onStart, onReference, onUseCanvas, onExplain, 
     return () => { live = false; };
   }, [example.id]);
   const showCanvas = !CANVAS_HIDDEN && view === 'canvas' && board;
+  /* where it was made: only someone else's own address is drawn (口径 v7) */
+  const sourceUrl = safeExternalUrl(example.url);
   /* T3: fileUrl 只喂给已移除的 CanvasPreview，画布隐藏后不再构造示例文件地址 */
   const video = React.useRef<HTMLVideoElement>(null);
   const [part, setPart] = React.useState<ExamplePart>(null);
@@ -352,7 +355,9 @@ function ExampleDetail({ example, onStart, onReference, onUseCanvas, onExplain, 
           </div>
           <p className="mt-3 text-[12px] leading-[17px] text-[var(--text-faint)]">{t('gallery.startHow')}</p>
           {refer ? <p className="mt-1.5 text-[12px] leading-[17px] text-[var(--text-faint)]">{t('gallery.referenceHow')}</p> : null}
-          <a href={example.url} target="_blank" rel="noreferrer" className="mt-auto flex items-center gap-1.5 pt-6 text-[12px] text-[var(--text-muted)] hover:text-[var(--text)]"><ExternalLink size={13} />{t('gallery.viewSource')}</a>
+          {sourceUrl ? (
+            <a href={sourceUrl} target="_blank" rel="noreferrer" className="mt-auto flex items-center gap-1.5 pt-6 text-[12px] text-[var(--text-muted)] hover:text-[var(--text)]"><ExternalLink size={13} />{t('gallery.viewSource')}</a>
+          ) : null}
         </div>
       </div>
     </div>

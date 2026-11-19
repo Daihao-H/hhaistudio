@@ -1,6 +1,12 @@
 ﻿<#
+.停用声明（2026-11-18 · P0-2）
+  本阶段已停用，原因：产品定位改为不依赖上游 OpenFilm；原能力见远期规划。
+  本脚本与同目录的假旧态 fixture（fake-old-openfilm-uninstaller.nsi）一并停用，
+  文件保留仅为留档，不再由 qa\run-all.ps1 调用。
+  原 G-2 验收项 W4 真机验收因定位变更取消，不是漏做。
+
 .SYNOPSIS
-  G-2 回归：机器上还装着旧版 OpenFilm 时，新安装包会先把旧版卸干净。
+  【已停用 · 留档】G-2 回归：机器上还装着旧版 OpenFilm 时，新安装包会先把旧版卸干净。
 
 .DESCRIPTION
   这台机器上从来没有装过上游 OpenFilm，所以脚本在 HKCU 下造一个「假的旧版安装态」

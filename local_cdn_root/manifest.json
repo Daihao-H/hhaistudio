@@ -1,0 +1,21 @@
+{
+  "schemaVersion": "1.0",
+  "channel": "stable",
+  "cudaVersion": "12.4",
+  "minSupportedArch": "6.1",
+  "note": "CUDA 运行时清单。只登记已实际发布的包：未列出的架构由客户端降级到 DML(Vulkan)/CPU。新增架构用 apps/desktop/scripts/pack-cuda-runtime.mjs 打包含并。",
+  "packages": [
+    {
+      "os": "win32",
+      "arch": "x64",
+      "gpuArch": "8.6",
+      "name": "cuda-12.4-sm86",
+      "cacheDirName": "cuda-12.4-sm86",
+      "archiveName": "cuda-12.4-sm86.tar.zst",
+      "size": 849312700,
+      "sha256": "22da7346317049afcd5e6726f43d6a41f8019a975d6a4dbdedb06ecf089c95e0",
+      "downloadUrl": "http://192.168.1.100:3000/packages/cuda-12.4-sm86.tar.zst"
+    }
+  ],
+  "updatedAt": "2026-11-19T12:58:48.666Z"
+}

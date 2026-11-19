@@ -6,7 +6,7 @@
  */
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -87,6 +87,8 @@ after(() => {
   service?.close();
   rmSync(scratch, { recursive: true, force: true });
   rmSync(weights, { recursive: true, force: true });
+  rmSync(f2Root, { recursive: true, force: true });
+  rmSync(fakeEngine, { recursive: true, force: true });
 });
 
 test('a service that is not there is said as a missing runtime, with what to do about it', async () => {
@@ -139,4 +141,72 @@ test('words that are not there are refused in one line, with what to do about it
 test('ffmpeg is what reads a sample into a plain recording (the tests need it)', () => {
   try { execFileSync('ffmpeg', ['-version'], { stdio: 'ignore' }); }
   catch { assert.fail('ffmpeg is not on the PATH: the local services cannot work without it'); }
+});
+
+/* F2：本机的 F:\HHMXK\TTS\IndexTTS2.0_v4 是 IndexTTS2 的 Python 应用目录，不是 audio.cpp 的权重包。
+   它被扫成 index_tts2 家族，但缺引擎要的 w2v-bert-2.0/config.json 等文件。夹具复刻这份布局，外加一个完整的
+   MOSS-TTS-Nano（随包内置的那个），以及一个只用来回答「引擎在」的假引擎（它不认识 --list-loaders，返回 null）。 */
+const fakeEngine = mkdtempSync(join(tmpdir(), 'local-engines-engine-'));
+const fakeExe = join(fakeEngine, process.platform === 'win32' ? 'audiocpp_cli.exe' : 'audiocpp_cli');
+copyFileSync(process.platform === 'win32'
+  ? join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'hostname.exe')
+  : '/bin/true', fakeExe);
+
+const f2Root = mkdtempSync(join(tmpdir(), 'local-engines-f2-'));
+mkdirSync(join(f2Root, 'TTS', 'IndexTTS2.0_v4', 'checkpoints'), { recursive: true });
+writeFileSync(join(f2Root, 'TTS', 'IndexTTS2.0_v4', 'checkpoints', 'gpt.pth'), 'pth bytes');
+writeFileSync(join(f2Root, 'TTS', 'IndexTTS2.0_v4', 'checkpoints', 's2mel.pth'), 'pth bytes');
+mkdirSync(join(f2Root, 'moss-tts-nano-100m'), { recursive: true });
+writeFileSync(join(f2Root, 'moss-tts-nano-100m', 'moss-tts-nano-100m-q8_0.gguf'), 'gguf bytes');
+
+/** 用这份本机布局跑一段：引擎在，服务不在（和第一次用配音的机器一样）。 */
+async function withF2Root(/** @type {() => Promise<void>} */ run) {
+  process.env.HHAI_SFX_WEIGHTS = f2Root;
+  process.env.HHAI_AUDIOCPP_DIR = fakeEngine;
+  const url = process.env.HHAI_INDEXTTS_URL;
+  process.env.HHAI_INDEXTTS_URL = 'http://127.0.0.1:9';
+  forgetHealth();
+  try { await run(); }
+  finally {
+    process.env.HHAI_SFX_WEIGHTS = weights;
+    delete process.env.HHAI_AUDIOCPP_DIR;
+    process.env.HHAI_INDEXTTS_URL = url;
+    forgetHealth();
+  }
+}
+
+test('F2: 没有显式选模型时，不完整的 IndexTTS2 不会被默认选中', async () => {
+  await withF2Root(async () => {
+    for (const kind of /** @type {const} */ (['tts', 'clon'])) {
+      const picked = await pickModel(kind);
+      assert.equal(picked.id, 'moss_tts_nano', `${kind}: 默认落在完整的那一个上`);
+    }
+  });
+});
+
+test('F2: 显式选中不完整的 IndexTTS2 时，开跑前就说清缺哪个文件', async () => {
+  await withF2Root(async () => {
+    await assert.rejects(pickModel('tts', 'index_tts2'), (/** @type {any} */ e) => {
+      assert.equal(e.code, 'weights-missing');
+      assert.match(e.message, /w2v-bert-2\.0\/config\.json/, '说清缺的是哪个文件');
+      assert.ok(e.action, '以及接下来做什么');
+      return true;
+    });
+    /* 朗读也一样：在引擎开跑之前就停下，不留半个文件 */
+    const out = join(scratch, 'f2-speech.wav');
+    await assert.rejects(speak({ model: 'index_tts2', text: '你好，世界。', out, voice: sample }), (/** @type {any} */ e) => {
+      assert.equal(e.code, 'weights-missing');
+      assert.match(e.message, /w2v-bert-2\.0\/config\.json/);
+      return true;
+    });
+    assert.equal(existsSync(out), false, '引擎没有开跑，也没有留下文件');
+  });
+});
+
+test('F2: 显式选中内置的 MOSS-TTS-Nano 仍然可用', async () => {
+  await withF2Root(async () => {
+    const picked = await pickModel('tts', 'moss_tts_nano');
+    assert.equal(picked.id, 'moss_tts_nano');
+    assert.equal((await pickModel('clon', 'moss_tts_nano')).id, 'moss_tts_nano');
+  });
 });

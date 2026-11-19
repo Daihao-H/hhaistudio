@@ -35,7 +35,7 @@ before(async () => {
 after(() => service.close());
 
 const { nearest, passageOf, semanticState } = await import('./library-semantic.mjs');
-const { REMOTE_OFF_BY_CHOICE_REASON, REMOTE_OFF_REASON } = await import('./library-remote.mjs');
+const { REMOTE_NO_ADDRESS_REASON, REMOTE_OFF_BY_CHOICE_REASON, REMOTE_OFF_REASON } = await import('./library-remote.mjs');
 const { packVocabulary, readPacked, readVocabulary, tokenize } = await import('./sentence-model.mjs');
 
 test('a text is cut into the vocabulary\'s pieces whose scores add up highest, between <s> and </s>', () => {
@@ -73,6 +73,23 @@ test('the published library\'s semantic ranking is off by default: the search wo
   assert.equal(state.used, false, 'the words did not go out');
   assert.equal(state.reason, REMOTE_OFF_REASON, 'and it says why');
   assert.equal(state.base, process.env.OPENFILM_API_URL, 'the address is the one the environment names');
+});
+
+test('没配服务地址时，即使打开远端开关也不发搜索词，并说明原因', async () => {
+  const before = process.env.OPENFILM_API_URL;
+  delete process.env.OPENFILM_API_URL;
+  settings({ librarySemanticRemote: true });
+  asked.length = 0;
+  try {
+    assert.equal(await nearest('a bell with no address', 'sound'), null, '没有远端可问');
+    assert.equal(asked.length, 0, '一个请求都没发');
+    const state = semanticState();
+    assert.equal(state.used, false);
+    assert.equal(state.base, '', '没有内置上游地址');
+    assert.equal(state.reason, REMOTE_NO_ADDRESS_REASON, '中文原因文案');
+  } finally {
+    if (before === undefined) delete process.env.OPENFILM_API_URL; else process.env.OPENFILM_API_URL = before;
+  }
 });
 
 test('the person turning it on in Settings → Services: the words go out, as before', async () => {

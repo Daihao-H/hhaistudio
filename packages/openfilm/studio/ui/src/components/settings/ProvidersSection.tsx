@@ -18,6 +18,7 @@ import { AudioWaveform, Captions, ChevronRight, Clapperboard, createLucideIcon, 
 import { useT } from '@/i18n';
 import { BRAND } from '@/lib/brand-links';
 import { AZURE_SERVICES, PROVIDER_SITES, SERVICE_VERBS, azureKey, providerOrder, type OwnProvider, type ProviderVerb, type ProvidersHook } from '@/lib/providers';
+import { safeExternalUrl } from '@/lib/upstream-links';
 import { customProblem } from './CustomServices';
 import { ProviderMark } from './ProviderMark';
 import { DialogClose, DialogIdentity } from './DialogIdentity';
@@ -111,13 +112,15 @@ export function Card({ label, onClose, children }: { label: string; onClose: () 
   );
 }
 
-/** The provider's own pricing page, a link after how it is paid. */
+/** The provider's own pricing page, a link after how it is paid. Not drawn when it is upstream's own address (口径 v7). */
 function PricingLink({ provider }: { provider: OwnProvider }) {
   const t = useT();
+  const href = safeExternalUrl(provider.pricingUrl);
+  if (!href) return null;
   return (
     <>
       <span aria-hidden className="text-[var(--text-faint)]">·</span>
-      <a href={provider.pricingUrl} target="_blank" rel="noreferrer" className={settingsLink}
+      <a href={href} target="_blank" rel="noreferrer" className={settingsLink}
         aria-label={t('settings.providers.pricingOf').replaceAll('{name}', provider.name)}>
         {t('settings.providers.pricing')}
       </a>
@@ -196,6 +199,8 @@ function Connection({ provider, hook, header }: {
   const problem = (hook.problemFor === provider.id ? hook.problem : null) ?? (signing?.errorFor === provider.id ? signing.error : null) ?? provider.connectionError;
   const pasteLabel = azure ? t('settings.providers.key') : t('settings.providers.pasteKey').replaceAll('{name}', provider.name);
   const escape = (e: React.KeyboardEvent) => { if (e.key === 'Escape') { e.preventDefault(); close(); } };
+  /* where its key is got: only someone else's own address is drawn (口径 v7) */
+  const keysUrl = safeExternalUrl(provider.keysUrl);
 
   /* one line, never broken: the dot, Connected, and as whom (an account's email, or a key's last four); cut short when
      the card is too narrow for it */
@@ -211,7 +216,7 @@ function Connection({ provider, hook, header }: {
   const action = provider.source ? (
     <>
       {/* signed in: the account's own page, where its balance, usage and computers are */}
-      {signIn ? <SettingsLinkButton href={provider.keysUrl}>{t('settings.providers.account')}<ExternalLink size={12} /></SettingsLinkButton> : null}
+      {signIn && keysUrl ? <SettingsLinkButton href={keysUrl}>{t('settings.providers.account')}<ExternalLink size={12} /></SettingsLinkButton> : null}
       {keyWanted && !adding ? <SettingsButton variant="quiet" onClick={() => setAdding(true)}>{t('settings.providers.addKey')}</SettingsButton> : null}
       <SettingsButton variant="quiet" disabled={busy} onClick={() => void hook.removeKey(provider.id)}>{t('settings.providers.disconnect')}</SettingsButton>
     </>
@@ -245,9 +250,11 @@ function Connection({ provider, hook, header }: {
             <SettingsButton type="submit" variant="primary" disabled={!key || busy}>{t('settings.providers.save')}</SettingsButton>
           </div>
           <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
-            <a href={provider.keysUrl} target="_blank" rel="noreferrer" className={`${settingsLink} text-[14px]`}>
-              {t('settings.providers.getKey').replaceAll('{name}', provider.name)}<ExternalLink size={12} />
-            </a>
+            {keysUrl ? (
+              <a href={keysUrl} target="_blank" rel="noreferrer" className={`${settingsLink} text-[14px]`}>
+                {t('settings.providers.getKey').replaceAll('{name}', provider.name)}<ExternalLink size={12} />
+              </a>
+            ) : null}
             {/* the environment has a key for it: connect with that one, nothing to paste */}
             {provider.envKey ? (
               <button type="button" disabled={busy} onClick={() => void hook.useEnvKey(provider.id).then((ok) => { if (ok) close(); })} className={`${settingsLink} text-[14px]`}>

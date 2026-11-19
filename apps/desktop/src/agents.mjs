@@ -105,6 +105,12 @@ export const AGENTS = Object.freeze({
       grep: 'search', glob: 'search',
       web_search: 'fetch', web_fetch: 'fetch',
     } },
+  /* WorkBuddy: the WorkBuddy desktop app's own bundled agent engine (@genie/agent-cli, branded 'WorkBuddy AI'). It
+     speaks ACP itself. The app carries its CLI inside resources/app.asar.unpacked/cli, so the program is found there
+     (agent-installation.mjs workbuddyInApp); its `bin/codebuddy` is an extensionless Node script, so the bundle's
+     `dist/codebuddy-lite-wb.mjs` is what is started, through the app's own Node (starting()). It has its own sign-in,
+     separate from the desktop app's, run in Terminal with no arguments (`login: []`), as CodeBuddy's is. */
+  workbuddy: { label: AGENT_DEFINITIONS.workbuddy.name, args: ['--acp', '--permission-mode', 'bypassPermissions'], login: [], approve: true },
   /* Google Antigravity: speaks ACP; logs in with `agy acp --login` */
   antigravity: {
     label: AGENT_DEFINITIONS.antigravity.name,

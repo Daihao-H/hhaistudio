@@ -29,7 +29,7 @@ import { join } from 'node:path';
 import { gunzipSync } from 'node:zlib';
 
 /** The agents started with a logging switch. */
-export const LOGGED_AGENTS = Object.freeze(['qwen', 'codebuddy', 'opencode']);
+export const LOGGED_AGENTS = Object.freeze(['qwen', 'codebuddy', 'workbuddy', 'opencode']);
 
 /** a process's logs are kept this long */
 const LOG_KEEP_DAYS = 7;
@@ -67,6 +67,7 @@ export function ownLogging(agent, { shell = {}, home = homedir(), cwd = '' } = {
     case 'qwen':
       return [join(home, '.qwen', 'settings.json'), cwd && join(cwd, '.qwen', 'settings.json')].some((f) => f && mentions(f, /"enableOpenAILogging"\s*:\s*true/));
     case 'codebuddy': return setInShell(shell, /^OTEL_LOG_RAW_API_BODIES$/);
+    case 'workbuddy': return setInShell(shell, /^OTEL_LOG_RAW_API_BODIES$/);
     case 'opencode': return setInShell(shell, /^(OTEL_|OPENCODE_CONFIG_CONTENT$)/);
     default: return true;
   }
@@ -77,7 +78,7 @@ export function ownLogging(agent, { shell = {}, home = homedir(), cwd = '' } = {
  * traces to its makers unless told not to, and with its bodies kept in files each request's trace names its file and
  * size: so only when the person has turned that off (DISABLE_TELEMETRY, or no trace exporter).
  */
-const sendsMore = (agent, shell = {}) => agent === 'codebuddy'
+const sendsMore = (agent, shell = {}) => (agent === 'codebuddy' || agent === 'workbuddy')
   && !/^(1|true|yes|on)$/i.test(String(shell.DISABLE_TELEMETRY ?? '').trim()) && String(shell.OTEL_TRACES_EXPORTER ?? '').trim().toLowerCase() !== 'none';
 
 /** Remove the process folders under `dir` older than LOG_KEEP_DAYS. */
@@ -109,6 +110,7 @@ export async function logSwitches(agent, { base, shell = {}, home = homedir(), c
     case 'qwen':
       return { ...on, args: ['--openai-logging', '--openai-logging-dir', dir] };
     case 'codebuddy':
+    case 'workbuddy':
       return { ...on, env: { OTEL_LOG_RAW_API_BODIES: `file:${dir}` } };
     case 'opencode': {
       const receiver = await spanReceiver(join(dir, 'spans.jsonl'));

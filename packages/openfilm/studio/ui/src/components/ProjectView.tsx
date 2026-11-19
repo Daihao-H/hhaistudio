@@ -7,10 +7,11 @@
  * are written one at a time (see editor/use-film.ts); the agent's writes come in through the folder's events.
  */
 import * as React from 'react';
+import { createPortal } from 'react-dom';
 import { afterPaintIdle } from '@/lib/after-paint-idle';
 import { loadCanvas } from './canvas/load';
 import { CanvasLoading } from './canvas/CanvasLoading';
-import { BookmarkPlus, ClipboardCopy, ClipboardPaste, FolderOpen, Layers, MessageSquarePlus, MonitorDown, Scissors, Settings2, TriangleAlert, Upload, Workflow } from 'lucide-react';
+import { BookmarkPlus, ClipboardCopy, ClipboardPaste, FolderOpen, Layers, MessageSquarePlus, MonitorDown, MonitorUp, Scissors, Settings2, TriangleAlert, Upload, Workflow } from 'lucide-react';
 import { applyOps } from '../../../server/ops.mjs';
 import { withPreset } from '../../../../src/clip-motion.mjs';
 import { PARTS, compoundFolder, compoundOf, dissolvedOf, srcInto, srcOutOf } from '../../../server/compound.mjs';
@@ -43,8 +44,9 @@ import { cutPoints, nextCut } from '@/lib/timeline-nav';
 import { anyLocked, lockedEdits } from '@/lib/track-lock';
 import { placeMedia, type SourceRange } from '@/lib/media-place';
 import { BUILT_IN, TEXT_COMPONENT, builtInItem, cutTrack, cutsOf, defaultTextWords, fromLibrary, isLibraryClip, isTextClip, libraryItemOfClip, libraryBox, libraryDragItem, libraryUrl, nameOf, onCut, pageUrl, placedGroup, useLibraryIndex, withLook, withRootVars, type LibraryItem } from '@/lib/library';
-import { LibraryDrawer, type LibraryActions, type SkillsRequest } from '@/components/library/LibraryDrawer';
+import { LibraryDrawer, type LibraryActions, type MusicWorkbenchRequest, type SkillsRequest } from '@/components/library/LibraryDrawer';
 import { SfxMatchPopover } from '@/components/library/SfxMatchPopover';
+import type { AudioMade } from '@/components/library/audio/AudioWorkbench';
 import { fileUrl, libraryPage, matchSfx, type SfxAsset } from '@/components/library/sfx/lib/api';
 import { buildMatchQuery, toCandidates, type SfxCandidate, type SfxRange } from '@/components/library/sfx/lib/match';
 import { bootstrap } from '@/components/library/sfx/lib/scan-coordinator';
@@ -72,6 +74,12 @@ import { LoadBoundary } from './canvas/LoadBoundary';
 import { splitHalves } from '@/lib/timeline-split';
 import { assetDropInsert, assetRunInsert, assetRunMs, pendingDropOf, soundLaneHit, withPendingBlocks, type AssetDropTarget, type AssetLaneHit, type AssetRunInsert, type PendingDrop } from '@/lib/asset-timeline';
 import { isComputerFileDrag, type ResourceDragItem } from '@/lib/resource-drag';
+import { checkStaged, stageDrop, stagedOps, type StageProblem, type StagedItem } from '@/lib/staging-queue';
+import { useAgentCollabText } from '@/lib/agent-collab-text';
+import { createPlayheadPublisher, isStageScope, useStageWindowState } from '@/lib/stage-window';
+import { useStageText } from '@/lib/stage-window-text';
+import { StageWindowView } from '@/components/StageWindowView';
+import { StagingQueue } from '@/components/StagingQueue';
 import type { LibraryVoice, VoiceAccess } from '@/lib/library-voices';
 import { ladderStepMs, THUMB_CELL_PX, thumbAnchorTimes } from '@/lib/thumb-cache';
 import { clipThumbId, overridesToken } from '@/lib/thumb-frame';
@@ -123,7 +131,9 @@ import { SourcePreview } from './SourcePreview';
 import { ResourceInspector } from './ResourceInspector';
 import { FilmInspector } from './FilmInspector';
 import { Timeline, timelineFitHeight, type TimelineCommands, type TimelineHistory } from './Timeline';
-import { useEditorTools } from './use-editor-tools';
+import { useEditorTools, type MusicWorkbenchAsk, type VideoCutoutAsk } from './use-editor-tools';
+import { Card, CardActions, CardButton } from './Card';
+import { withDeclarations } from '@/lib/clip-look';
 import { AudioMeters, METERS_W } from './AudioMeters';
 import { trackFlagStep, type SessionTimeline } from './OperationHistory';
 import { ProjectLayoutMenu } from './ProjectLayoutMenu';
@@ -240,6 +250,103 @@ function clipIdAt(film: Film | null, loc: string): string | null {
   return at ? film?.tracks[at.track]?.clips[at.clip]?.id ?? null : null;
 }
 
+/** A clip's style with a cutout's mask written over whatever mask it had: the picture's alpha, filling its box. */
+const cutoutStyle = (style: string | undefined, src: string, feather: number) => withDeclarations(style ?? '', {
+  'mask-image': `url("${src}?f=${feather}")`,
+  'mask-size': '100% 100%',
+  'mask-repeat': 'no-repeat',
+  'mask-position': '0 0',
+});
+/** The four declarations a cutout writes, taken away again (the clip as it was). */
+const CUTOUT_OFF: Record<string, null> = {
+  'mask-image': null, 'mask-size': null, 'mask-repeat': null, 'mask-position': null,
+};
+
+/** A clip's cutout being made or made: its mask, how much was kept, and the feather it was blurred by. */
+interface CutoutPanel {
+  clipId: string;
+  src: string;
+  title?: string;
+  /** the shown picture (`assets/image/…-cutout.png`), '' until it is made */
+  mask: string;
+  kept: number;
+  feather: number;
+  busy: boolean;
+  error?: string;
+}
+
+/**
+ * A video clip's cutout (R4's first stage): made, the person can feather its alpha (0–20, on letting go) or put the
+ * clip back as it was. The person can cancel the run.
+ */
+function CutoutDialog({ panel, onFeather, onRevert, onCancel, onClose }: {
+  panel: CutoutPanel;
+  /** the feather the slider was let go at */
+  onFeather: (feather: number) => void;
+  onRevert: () => void;
+  /** stop the run going on */
+  onCancel: () => void;
+  onClose: () => void;
+}) {
+  const t = useT();
+  const [feather, setFeather] = React.useState(panel.feather);
+  React.useEffect(() => { setFeather(panel.feather); }, [panel.feather]);
+  React.useEffect(() => {
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); onClose(); } };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose]);
+  if (typeof document === 'undefined') return null;
+  return createPortal(
+    <div className="fixed inset-0 z-[10100] flex items-center justify-center bg-black/45 p-4 backdrop-blur-[2px]" onClick={onClose}>
+      <div className="w-full max-w-[320px]" onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true" aria-label={t('editorTools.cutout')}>
+        <Card title={t('editorTools.cutout')} onClose={onClose}>
+          {panel.busy ? (
+            <p className="mt-2 text-[12.5px] leading-relaxed text-[var(--text-muted)]">{t('editorTools.cutoutWorking')}</p>
+          ) : panel.error ? (
+            <p className="mt-2 whitespace-pre-line break-words text-[12.5px] leading-relaxed text-[var(--err)]">
+              {`${t('editorTools.cutoutFail')}\n${panel.error}`}
+            </p>
+          ) : (
+            <>
+              <p className="mt-2 text-[12.5px] leading-relaxed text-[var(--text-muted)]">
+                {t('editorTools.cutoutKept').replace('{pct}', String(Math.round(panel.kept * 1000) / 10))}
+              </p>
+              <label className="mt-3 block text-[12px] text-[var(--text-muted)]">
+                {t('editorTools.cutoutFeather')}
+                <span className="ml-1 tabular-nums text-[var(--text)]">{feather}</span>
+              </label>
+              <input
+                type="range"
+                min={0}
+                max={20}
+                step={1}
+                value={feather}
+                onChange={(e) => setFeather(Number(e.target.value))}
+                onPointerUp={() => { if (feather !== panel.feather) onFeather(feather); }}
+                onKeyUp={() => { if (feather !== panel.feather) onFeather(feather); }}
+                aria-label={t('editorTools.cutoutFeather')}
+                className="mt-1 w-full accent-[var(--primary)]"
+              />
+            </>
+          )}
+          <CardActions>
+            {panel.busy ? (
+              <CardButton weight="quiet" onClick={onCancel}>{t('editorTools.cutoutCancel')}</CardButton>
+            ) : (
+              <>
+                <CardButton weight="quiet" onClick={onRevert}>{t('editorTools.cutoutRevert')}</CardButton>
+                <CardButton weight="primary" onClick={onClose}>{t('editorTools.cutoutClose')}</CardButton>
+              </>
+            )}
+          </CardActions>
+        </Card>
+      </div>
+    </div>,
+    document.body,
+  );
+}
+
 export function ProjectView({ projectId, onProject, onLeave }: {
   projectId: string;
   /** go to another project */
@@ -349,9 +456,29 @@ export function ProjectView({ projectId, onProject, onLeave }: {
     setLoaded((current) => current?.doc ? current : latest);
     setFilmMissing(Boolean(latest.filmMissing));
     setFailure(null);
-  });
+  }, loaded?.project.path ?? '');
   personSteps.current = film.steps.done;
   filmRef.current = film.film;
+  /* S2: while an agent writes film.html, the timeline's structural edits wait. This is a page-side lock, not a rule the
+     server can keep (it never sees this page): the person's edits stay edits of the film they see (the baseline), and the
+     agent's own write is merged by useFilm's rebase — nothing of the person's is thrown away. Drops are not refused:
+     they wait in the staging queue (S3) and are applied in order once the turn ends. */
+  const agentWorking = useAgentWorking();
+  const [lockForced, setLockForced] = React.useState(false);
+  React.useEffect(() => { if (!agentWorking) setLockForced(false); }, [agentWorking]);
+  const structureLocked = agentWorking && !lockForced;
+  const agentText = useAgentCollabText();
+  /* the drops waiting for the turn to end, and why one of them cannot be applied (shown red in the queue) */
+  const [staged, setStaged] = React.useState<StagedItem[]>([]);
+  const [stagedProblems, setStagedProblems] = React.useState<Map<string, StageProblem>>(new Map());
+  const [queueOpen, setQueueOpen] = React.useState(false);
+  /* another project's drops must never land in this one */
+  React.useEffect(() => { setStaged([]); setStagedProblems(new Map()); setQueueOpen(false); }, [projectId]);
+  React.useEffect(() => {
+    const clear = () => { setStaged([]); setQueueOpen(false); };
+    window.addEventListener('pagehide', clear);
+    return () => window.removeEventListener('pagehide', clear);
+  }, []);
   /* on `showError`, which stays the same: `toast` is new with every message, so showing it would run this again, and
      again (the editor gone) */
   const { showError } = toast;
@@ -529,6 +656,38 @@ export function ProjectView({ projectId, onProject, onLeave }: {
   }, []);
   const [playing, setPlaying] = React.useState(false);
   const [timeMs, setTimeMs] = React.useState(0);
+  /* ── the picture in a window of its own on a second screen (W2): its state, and this page's playhead sent to it ── */
+  const stageWords = useStageText();
+  const stagePage = isStageScope(location.search);
+  const stageNative = studioHost?.stageWindow;
+  const stageState = useStageWindowState();
+  /* this page is the stage window's: it follows, it does not lead (and it has no editor panes to reflow) */
+  const stageExternal = !stagePage && Boolean(stageNative && stageState.open && stageState.projectId === projectId);
+  React.useEffect(() => {
+    if (!stageExternal || !stageNative) return undefined;
+    const p = player.current;
+    const publisher = createPlayheadPublisher(
+      () => ({ t: p.time(), playing: p.playing, rate: p.rate, rev: film.rev }),
+      (playhead) => stageNative.playhead(playhead),
+    );
+    publisher.now();
+    if (p.playing) publisher.start();
+    return () => publisher.stop();
+    /* stageState: the stage window (re)loaded, so its page hears where the player is at once */
+  }, [stageExternal, stageState, stageNative, playing, film.rev]);
+  /* a seek while the picture is paused is told at once (while it plays, the publisher's line carries it) */
+  React.useEffect(() => {
+    if (!stageExternal || !stageNative || playing) return;
+    stageNative.playhead({ t: timeMs / 1000, playing: false, rate: player.current.rate, rev: film.rev });
+  }, [stageExternal, stageNative, playing, timeMs, film.rev]);
+  /* the stage window gone other than by the recall button (crashed, closed by the person): say the picture is back */
+  const stageWasOpen = React.useRef(false);
+  React.useEffect(() => {
+    const open = Boolean(stageNative && stageState.open && stageState.projectId === projectId);
+    const was = stageWasOpen.current;
+    stageWasOpen.current = open;
+    if (was && !open && stageState.reason && stageState.reason !== 'recalled') toast.show(stageWords('closed'));
+  }, [stageState, projectId, stageNative, toast, stageWords]);
   const timeRef = React.useRef(0);
   timeRef.current = timeMs;
   const listeners = React.useRef(new Set<() => void>());
@@ -726,29 +885,41 @@ export function ProjectView({ projectId, onProject, onLeave }: {
      only once drawn; the picture says so, and nothing else is rebuilt for it) */
   const [pageShown, setPageShown] = React.useState(0);
   const layersKey = React.useMemo(() => ({}), [film.film, info, pageShown]); // eslint-disable-line react-hooks/exhaustive-deps
+  /* the agent's film.html while a turn runs (S1): the timeline and the clips' links follow it; the picture, the disk and
+     the edit history keep reading the film on disk until the turn's own write lands */
+  const shadowFilm = film.preview.mode === 'none' ? film.film : film.preview.film;
   /* a file's length draws a clip that plays to its end before the preview places it (a split's second half, a drop) */
   const mediaFacts = React.useMemo<MediaFacts>(() => new Map([...facts].map(([path, f]) => [path, { audio: f.audio, ...(f.durationMs ? { duration: f.durationMs / 1000 } : {}) }])), [facts]);
   const [pendingDrops, setPendingDrops] = React.useState<PendingDrop[]>([]);
   /* the caption tracks' files, read: their cues are blocks of their rows (lib/caption-blocks) */
-  const captionSrcs = React.useMemo(() => (film.film?.tracks ?? []).flatMap((tr) => (tr.captions ? [tr.captions.src] : [])), [film.film]);
+  const captionSrcs = React.useMemo(() => (shadowFilm?.tracks ?? []).flatMap((tr) => (tr.captions ? [tr.captions.src] : [])), [shadowFilm]);
   const cuesOf = useCaptionTracksOf(projectId, captionSrcs);
-  const timelineTracks = React.useMemo<TimelineTrack[]>(() => {
+  /* the film on disk as an edit model (the baseline a person's edits apply to, even while a shadow is shown) */
+  const baseTracks = React.useMemo<TimelineTrack[]>(() => {
     if (!film.film) return [];
-    const base = withCueBlocks(layoutTracks(filmShape(film.film as unknown as FilmDoc, info?.spans ?? [], mediaFacts, Boolean(previewError))), cuesOf);
+    return withCueBlocks(layoutTracks(filmShape(film.film as unknown as FilmDoc, info?.spans ?? [], mediaFacts, Boolean(previewError))), cuesOf);
+  }, [film.film, info, mediaFacts, previewError, cuesOf]);
+  /* what the timeline draws: the shadow while a turn runs, else the film on disk */
+  const timelineTracks = React.useMemo<TimelineTrack[]>(() => {
+    if (!shadowFilm) return [];
+    const base = withCueBlocks(layoutTracks(filmShape(shadowFilm as unknown as FilmDoc, info?.spans ?? [], mediaFacts, Boolean(previewError))), cuesOf);
     return pendingDrops.length ? withPendingBlocks(base, pendingDrops) : base;
-  }, [film.film, info, mediaFacts, pendingDrops, previewError, cuesOf]);
-  const tracksRef = React.useRef(timelineTracks);
-  tracksRef.current = timelineTracks;
+  }, [shadowFilm, info, mediaFacts, pendingDrops, previewError, cuesOf]);
+  const tracksRef = React.useRef(baseTracks);
+  tracksRef.current = baseTracks;
   /* the clips' links (`data-link`, by clip id): clips sharing one are edited together (lib/timeline-edit) */
-  const clipLinks = React.useMemo(() => new Map((film.film?.tracks ?? []).flatMap((tr) => tr.clips.flatMap((c) => (
+  const clipLinks = React.useMemo(() => new Map((shadowFilm?.tracks ?? []).flatMap((tr) => tr.clips.flatMap((c) => (
+    c.attrs?.['data-link'] ? [[c.id, c.attrs['data-link']] as const] : []
+  )))), [shadowFilm]);
+  const baseClipLinks = React.useMemo(() => new Map((film.film?.tracks ?? []).flatMap((tr) => tr.clips.flatMap((c) => (
     c.attrs?.['data-link'] ? [[c.id, c.attrs['data-link']] as const] : []
   )))), [film.film]);
-  const clipLinksRef = React.useRef(clipLinks);
-  clipLinksRef.current = clipLinks;
+  const clipLinksRef = React.useRef(baseClipLinks);
+  clipLinksRef.current = baseClipLinks;
   /** The timeline as an edit sees it now (lib/timeline-edit). */
   const editModel = React.useCallback(() => editModelOf(tracksRef.current, clipLinksRef.current), []);
   /** The main track (the lowest picture track), where the magnet acts: the inspector asks. */
-  const mainTrack = React.useMemo(() => mainTrackOf(editModelOf(timelineTracks)), [timelineTracks]);
+  const mainTrack = React.useMemo(() => mainTrackOf(editModelOf(baseTracks)), [baseTracks]);
   /** How slow a clip can go without the magnet, with the clips linked to it (they take its speed too): the inspector asks. */
   const speedFloorOf = React.useCallback((block: TimelineBlock) => {
     if (!block.clipId) return 0;
@@ -756,7 +927,7 @@ export function ProjectView({ projectId, onProject, onLeave }: {
     return slowestSpeed(model, [block.clipId, ...linkedIds(model, [block.clipId]).filter((id) => id !== block.clipId)]);
   }, [editModel]);
   const blocksRef = React.useRef<readonly TimelineBlock[]>([]);
-  blocksRef.current = React.useMemo(() => timelineTracks.flatMap((tr) => tr.blocks), [timelineTracks]);
+  blocksRef.current = React.useMemo(() => baseTracks.flatMap((tr) => tr.blocks), [baseTracks]);
   /* the film's length: the preview's, unless it could not draw the film; that length is then of the film before
      (a clip that lost its length still counted at its old one), and the timeline's own reading of film.html stands,
      less the clips that have no length (drawn at a stand-in one) */
@@ -782,9 +953,10 @@ export function ProjectView({ projectId, onProject, onLeave }: {
     ...(rawListing?.files ?? []).filter((f) => f.kind === 'video').map((f) => facts.get(f.path)?.fps),
   ]), [timelineTracks, rawListing, facts]);
   const projectFps = settings?.fps ?? footageRate;
-  /* stretches that play late, rendered in the background to play smoothly (editor/use-preview-renders) */
+  /* stretches that play late, rendered in the background to play smoothly (editor/use-preview-renders); the stage
+     window (W2) renders nothing: the main window is the one that plays */
   const { renders: rendersOn, stats: statsOn } = usePreviewPrefs();
-  const previewRenders = usePreviewRenders({ projectId, folder, fps: exactRate(projectFps), playing, on: rendersOn, film: film.film, files: filesTick, preview });
+  const previewRenders = usePreviewRenders({ projectId, folder, fps: exactRate(projectFps), playing, on: rendersOn && !stagePage, film: film.film, files: filesTick, preview });
   /* Settings → Developer: how playing goes, in the viewer's corner, said about once a second */
   const [played, setPlayed] = React.useState<PlayedReport | null>(null);
   const onPlayed = React.useCallback((report: PlayedReport) => {
@@ -965,7 +1137,9 @@ export function ProjectView({ projectId, onProject, onLeave }: {
     });
   }, [cuePick]);
   const freeFrames = (layout: WorkspaceLayout) => layout.tree ? dockFrames(layout.tree, workspaceViewport, visibleDockPanels(layout, Boolean(studioHost?.panel))) : null;
-  const editFree = freeFrames(editPrefs);
+  /* the stage in a window of its own: its pane is not laid out, and the dock gives the room to the rest (W2) */
+  const shownPrefs: WorkspaceLayout = stageExternal ? { ...editPrefs, stage: false } : editPrefs;
+  const editFree = freeFrames(shownPrefs);
   const canvasFree = freeFrames(canvasPrefs);
   const freeGeometry = canvasOpen ? canvasFree : editFree;
   const freeStyle = (panel: DockPanel): React.CSSProperties => {
@@ -1032,6 +1206,14 @@ export function ProjectView({ projectId, onProject, onLeave }: {
   /* a template's clip made longer or shorter on the timeline: its film retimed first (set where its films are read) */
   const retimeRef = React.useRef<(ops: Op[]) => Promise<Op[]>>(async (ops) => ops);
   const editOps = React.useCallback((ops: Op[], label: string) => retimeRef.current(ops).then((next) => edit(next, label)), [edit]);
+  /** S2: the note a structural edit gets while the agent writes (the edit is not lost: the person can make it after). */
+  const lockNote = React.useCallback(() => {
+    const why = agentText('lockedHint');
+    toast.show(why);
+    return why;
+  }, [agentText, toast]);
+  /** Every structural edit of the timeline goes through this (moves, trims, the tools' own); a drop has its own way. */
+  const guardedEditOps = React.useCallback((ops: Op[], label: string) => (structureLocked ? Promise.resolve(lockNote()) : editOps(ops, label)), [structureLocked, lockNote, editOps]);
 
   /* ── a clip's attributes copied onto others (lib/clip-attrs, ⌘⇧C / ⌘⇧V) ── */
   const [copiedAttrs, setCopiedAttrs] = React.useState<CopiedAttrs | null>(null);
@@ -2331,9 +2513,109 @@ export function ProjectView({ projectId, onProject, onLeave }: {
      is picked and brought in as the media pane's Import does (pickReplacement, below) */
   const pickReplacementRef = React.useRef<(family: ReplaceFamily) => Promise<string | null>>(async () => null);
   const pickReplacement = React.useCallback((family: ReplaceFamily) => pickReplacementRef.current(family), []);
+  /* R5：时间轴音频片段右键 → AI 音乐复刻/续写。请求留在这里（source 与回填信息），素材库打开 music 页签后消费一次；
+     续写生成成功时回填：源片段右侧首尾相接处、同轨道，一个 edit 即一次撤销。复刻只留在音乐列表，不回填。 */
+  const [musicAsk, setMusicAsk] = React.useState<MusicWorkbenchRequest | null>(null);
+  const musicSeq = React.useRef(0);
+  const continueFill = React.useRef<MusicWorkbenchAsk['fill'] | null>(null);
+  const askMusic = React.useCallback((ask: MusicWorkbenchAsk) => {
+    continueFill.current = ask.mode === 'continue' ? ask.fill : null;
+    musicSeq.current += 1;
+    setMusicAsk({ domain: 'music', mode: ask.mode, source: ask.source, ...(ask.sourceName ? { sourceName: ask.sourceName } : {}), n: musicSeq.current });
+  }, []);
+  const onMusicMade = React.useCallback((made: AudioMade) => {
+    const fill = continueFill.current;
+    if (made.mode !== 'continue' || !fill) return;
+    continueFill.current = null;
+    if (fill.track != null && timelineTracks.some((row) => row.docIndex === fill.track && row.locked)) { toast.show(t('timeline.trackLocked')); return; }
+    /* the visible end of the source clip, on the frame grid: what the continuation is joined to */
+    const atMs = snapToFrame(fill.endMs);
+    const durMs = Math.max(1, Math.round(made.durationMs && made.durationMs > 0 ? made.durationMs : Math.max(0.5, made.seconds) * 1000));
+    /* make room at that spot first, so nothing already there is covered; the insert and the ripple are one edit */
+    const room = fill.track == null ? null : planRoom(editModel(), [{ track: fill.track, startMs: atMs, endMs: atMs + durMs }], { mode: 'insert', linkage: false });
+    const clip: Partial<Clip> & { src: string } = { src: made.path, time: [0, durMs / 1000] as [number, number] };
+    void editOps([...(room?.ops ?? []), { op: 'insert', clip, after: fill.clipId, at: atMs / 1000 }], `history.stepContinued|${fill.clipId}`).then((failed) => {
+      if (failed) { toast.showError(failed); return; }
+      toast.show(t('audioWork.continueFilled'));
+    });
+  }, [editModel, editOps, timelineTracks, toast, t]);
+  /* R4 阶段一：视频片段右键「抠图」——抽一帧、本地 BiRefNet 出 alpha、写进片段的 CSS mask（静态，不逐帧） */
+  const [cutout, setCutout] = React.useState<CutoutPanel | null>(null);
+  const cutoutAbort = React.useRef<AbortController | null>(null);
+  const clipOfId = React.useCallback((id: string) => filmRef.current?.tracks.flatMap((tr) => tr.clips).find((c) => c.id === id) ?? null, []);
+  /** the cutout's run (a frame, or the same mask's alpha feathered afresh) as one edit: what the clip shows afterwards */
+  const cutoutEdit = React.useCallback(async (clipId: string, made: { src: string; kept: number }, feather: number) => {
+    const style = cutoutStyle(clipOfId(clipId)?.style, made.src, feather);
+    const failed = await editOps([{ op: 'props', edits: [{ clip: clipId, prop: 'style', value: style }] }], `history.stepCutout|${clipId}`);
+    if (failed) return failed;
+    setCutout((panel) => (panel && panel.clipId === clipId ? { ...panel, mask: made.src, kept: made.kept, feather, busy: false } : panel));
+    return null;
+  }, [clipOfId, editOps]);
+  const runCutout = React.useCallback((ask: VideoCutoutAsk) => {
+    const projectFolder = loaded?.project?.path;
+    if (!projectFolder) return;
+    cutoutAbort.current?.abort();
+    const controller = new AbortController();
+    cutoutAbort.current = controller;
+    setCutout({ clipId: ask.clipId, src: ask.src, ...(ask.title ? { title: ask.title } : {}), mask: '', kept: 0, feather: 0, busy: true });
+    void (async () => {
+      try {
+        const made = await api.cutoutFrame(projectFolder, { src: ask.src, at: Math.max(0, ask.at) }, controller.signal);
+        if (controller.signal.aborted) return;
+        const failed = await cutoutEdit(ask.clipId, made, 0);
+        if (failed) setCutout((panel) => (panel ? { ...panel, busy: false, error: failed } : panel));
+      } catch (e) {
+        if (controller.signal.aborted) { setCutout((panel) => (cutoutAbort.current === controller ? null : panel)); return; }
+        /* the server's own words and what to do next, as it said them */
+        const action = e instanceof ApiError && typeof e.body.action === 'string' ? e.body.action : '';
+        const text = [e instanceof Error ? e.message : String(e), action].filter(Boolean).join('\n');
+        setCutout((panel) => (panel ? { ...panel, busy: false, error: text } : panel));
+        toast.showError(text);
+      } finally {
+        if (cutoutAbort.current === controller) cutoutAbort.current = null;
+      }
+    })();
+  }, [loaded?.project?.path, cutoutEdit, toast]);
+  const cutoutFeather = React.useCallback((feather: number) => {
+    const panel = cutout;
+    const projectFolder = loaded?.project?.path;
+    if (!panel?.mask || !projectFolder) return;
+    cutoutAbort.current?.abort();
+    const controller = new AbortController();
+    cutoutAbort.current = controller;
+    setCutout({ ...panel, busy: true });
+    void (async () => {
+      try {
+        const made = await api.cutoutFrame(projectFolder, { mask: panel.mask, feather }, controller.signal);
+        if (controller.signal.aborted) return;
+        const failed = await cutoutEdit(panel.clipId, made, feather);
+        if (failed) setCutout({ ...panel, busy: false, error: failed });
+      } catch (e) {
+        if (controller.signal.aborted) { setCutout((now) => (cutoutAbort.current === controller ? panel : now)); return; }
+        const action = e instanceof ApiError && typeof e.body.action === 'string' ? e.body.action : '';
+        const text = [e instanceof Error ? e.message : String(e), action].filter(Boolean).join('\n');
+        setCutout({ ...panel, busy: false, error: text });
+        toast.showError(text);
+      } finally {
+        if (cutoutAbort.current === controller) cutoutAbort.current = null;
+      }
+    })();
+  }, [cutout, loaded?.project?.path, cutoutEdit, toast]);
+  /* put it back as it was: the four mask declarations gone, the rest of its style kept, one step undone */
+  const cutoutRevert = React.useCallback(() => {
+    if (!cutout) return;
+    const style = withDeclarations(clipOfId(cutout.clipId)?.style ?? '', CUTOUT_OFF);
+    void editOps([{ op: 'props', edits: [{ clip: cutout.clipId, prop: 'style', value: style || null }] }], `history.stepCutout|${cutout.clipId}`)
+      .then((failed) => { if (failed) { toast.showError(failed); return; } setCutout(null); });
+  }, [cutout, clipOfId, editOps, toast]);
+  const closeCutout = React.useCallback(() => {
+    cutoutAbort.current?.abort();
+    cutoutAbort.current = null;
+    setCutout(null);
+  }, []);
   const tools = useEditorTools({
-    projectId, tracks: timelineTracks, film: film.film, settings, patchSettings, player, timeRef, seek, edit: editOps, record: film.record,
-    editModel, selectedClipIds: selectedKeys, listing, toast, pickFile: pickReplacement,
+    projectId, tracks: timelineTracks, film: film.film, settings, patchSettings, player, timeRef, seek, edit: guardedEditOps, record: film.record,
+    editModel, selectedClipIds: selectedKeys, listing, toast, pickFile: pickReplacement, onMusicWorkbench: askMusic, onVideoCutout: runCutout,
   });
   const shownTracks = React.useMemo(() => foldHeads(tools.tracks, foldedHeads), [tools.tracks, foldedHeads]);
 
@@ -2342,6 +2624,9 @@ export function ProjectView({ projectId, onProject, onLeave }: {
     range: SfxRange; candidates: SfxCandidate[]; loading: boolean; error: string | null; degraded: boolean; selRect: { left: number; top: number; right: number; bottom: number } | null;
   } | null>(null);
   const [sfxHearing, setSfxHearing] = React.useState<{ id: string; failed?: boolean } | null>(null);
+  /* R6：检索词与 200 ms 防抖（空串回落到按时长推荐） */
+  const [sfxQuery, setSfxQuery] = React.useState('');
+  const sfxQueryTimerRef = React.useRef<number | null>(null);
   const sfxAudioRef = React.useRef<HTMLAudioElement | null>(null);
   const sfxRangeRef = React.useRef<SfxRange | null>(null);
   const sfxFetchSeqRef = React.useRef(0);
@@ -2382,18 +2667,26 @@ export function ProjectView({ projectId, onProject, onLeave }: {
     };
   }, [shownTracks]);
 
-  /* 语义口径与 U-102 一致：q 非空才 semantic:1；q 空走 matchSfx（无语义，纯时长+关键词）。
+  /* 语义口径与 U-102 一致：选区标题拼出的 q 非空才 semantic:1；R6 手输检索词走 matchSfx（q + sec）。
      代次守护：旧响应不得覆盖新选区的候选，也不得复活已关闭的浮层（onClose 里 bump） */
-  const fetchSfxMatch = React.useCallback((range: SfxRange, selRect: { left: number; top: number; right: number; bottom: number } | null) => {
+  const fetchSfxMatch = React.useCallback((range: SfxRange, selRect: { left: number; top: number; right: number; bottom: number } | null, typed = '') => {
     const { q, sec } = buildMatchQuery(range);
+    const word = typed.trim();
     sfxRangeRef.current = range;
     const seq = ++sfxFetchSeqRef.current;
     setSfxMatch({ range, candidates: [], loading: true, error: null, degraded: false, selRect });
-    (q ? libraryPage({ q, sec, limit: 12, semantic: 1 }) : matchSfx(q, sec, 12)).then((page) => {
+    /* 服务端 sec 只收 (0,3600]：Ctrl+单击（dMs=0）不带时长，等同自由检索 */
+    const request = word
+      ? sec > 0 ? matchSfx(word, sec, 12) : libraryPage({ q: word, limit: 12 })
+      : q
+        ? libraryPage({ q, sec, limit: 12, semantic: 1 })
+        : sec > 0 ? matchSfx(q, sec, 12) : libraryPage({ limit: 12 });
+    request.then((page) => {
       if (seq !== sfxFetchSeqRef.current) return;
       setSfxMatch({
         range, candidates: toCandidates(page, sec), loading: false, error: null, selRect,
-        degraded: page.items.some((item) => item.match?.matchSource === 'keyword'),
+        // 手输检索按契约走关键词，没有语义降级可言
+        degraded: !word && page.items.some((item) => item.match?.matchSource === 'keyword'),
       });
     }, (e) => {
       if (seq !== sfxFetchSeqRef.current) return;
@@ -2404,7 +2697,21 @@ export function ProjectView({ projectId, onProject, onLeave }: {
   }, [t]);
 
   const onSfxMarquee = React.useCallback((range: SfxRange) => {
+    if (sfxQueryTimerRef.current) { window.clearTimeout(sfxQueryTimerRef.current); sfxQueryTimerRef.current = null; }
+    setSfxQuery('');
     fetchSfxMatch(range, sfxSelRect(range));
+  }, [fetchSfxMatch, sfxSelRect]);
+
+  /* R6：输入即检索（200 ms 防抖）；浮层已关则丢弃这次输入 */
+  const changeSfxQuery = React.useCallback((text: string) => {
+    setSfxQuery(text);
+    if (sfxQueryTimerRef.current) window.clearTimeout(sfxQueryTimerRef.current);
+    sfxQueryTimerRef.current = window.setTimeout(() => {
+      sfxQueryTimerRef.current = null;
+      const range = sfxRangeRef.current;
+      if (!range) return;
+      fetchSfxMatch(range, sfxSelRect(range), text);
+    }, 200);
   }, [fetchSfxMatch, sfxSelRect]);
 
   /* 试听态本地持有：一行在响；再点暂停；失败行内红字。浮层不因此关闭 */
@@ -2457,10 +2764,11 @@ export function ProjectView({ projectId, onProject, onLeave }: {
     return true;
   }, [projectId, toast, t, shownTracks, editModel, edit]);
 
+  /* R6：插入后浮层不关、query 不动，同一检索下可连续插多条（落点仍是本次选区起点） */
   const insertPickedSfx = React.useCallback((asset: SfxAsset) => {
     const range = sfxMatch?.range;
     if (!range) return;
-    void insertSfxAt(asset, range.startMs).then((ok) => { if (ok) setSfxMatch(null); });
+    void insertSfxAt(asset, range.startMs);
   }, [sfxMatch, insertSfxAt]);
 
   const organizeTimelineTracks = React.useCallback(async () => {
@@ -2646,7 +2954,7 @@ export function ProjectView({ projectId, onProject, onLeave }: {
       soundEntries: (key) => [
         ...fileEntries(key, 'sound'),
         { id: 'sep-off', separator: true as const },
-        { id: 'remove', label: t('timeline.menuDelete'), danger: true, onSelect: () => { void rewrite([{ op: 'remove', clip: key }] as never, 'history.stepRemove'); } },
+        { id: 'remove', label: t('timeline.removeBlock'), danger: true, onSelect: () => { void rewrite([{ op: 'remove', clip: key }] as never, 'history.stepRemove'); } },
       ],
     };
   }, [listing, language, projectId, edit, toast, folder, t, pickReplacement, buildTemplateFilm]);
@@ -2916,6 +3224,15 @@ export function ProjectView({ projectId, onProject, onLeave }: {
   const independentLibrary = workspacePrefs.libraryDock !== 'chat' || !hostAssets;
   const libraryOpen = independentLibrary ? assetsPaneOpen : Boolean(hostAssets?.open);
   const openLibrary = (open: boolean) => { updateWorkspace({ assets: open }); hostAssets?.setOpen(open); };
+  /* a clip's menu asked for the music workbench: the drawer opens on it, and the request is cleared once it is open —
+     the child has already taken it by its `n`, so closing and opening the drawer again does not apply it twice */
+  React.useEffect(() => {
+    if (musicAsk) openLibrary(true);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [musicAsk]);
+  React.useEffect(() => {
+    if (musicAsk && libraryOpen) setMusicAsk(null);
+  }, [musicAsk, libraryOpen]);
   const insetStyle = ({ inset }: typeof dockGeometry): React.CSSProperties => ({ marginLeft: inset.left, marginRight: inset.right, marginBottom: inset.bottom });
   const layersRoom = rowWidth - (inspectorShown ? inspectorShownWidth : 0) - MIN_VIEWER - 16;
   const layersShownWidth = editFree?.panels.layers?.width ?? (rowWidth ? Math.min(layersWidth, layersRoom) : layersWidth);
@@ -3022,6 +3339,57 @@ export function ProjectView({ projectId, onProject, onLeave }: {
   rangeNowRef.current = markedRange;
   /* the film's stage, for boxes in stage px (film.html's, set below with the picture) */
   const stageRef = React.useRef({ w: 1920, h: 1080 });
+
+  /* ── S3: drops made while the agent writes film.html wait here, and are applied in order once the turn ends ── */
+  const knownMedia = React.useCallback((path: string) => [...(rawListing?.files ?? []), ...(rawListing?.pages ?? [])].some((f) => f.path === path), [rawListing]);
+  const stageReason = (problem: StageProblem) => agentText(
+    problem === 'missing-media' ? 'queueMissingMedia'
+      : problem === 'missing-track' ? 'queueMissingTrack'
+        : problem === 'locked-track' ? 'queueLockedTrack'
+          : problem === 'bad-time' ? 'queueBadTime'
+            : problem === 'external' ? 'queueExternal' : 'queueNotClip');
+  /** A drop while locked joins the queue instead of writing film.html; nothing of it is lost. */
+  const queueDrop = React.useCallback((file: ResourceDragItem, target: AssetDropTarget, atMs: number): Promise<string | null> => {
+    if (!structureLocked) return dropAsset(file, target, atMs);
+    const kept = stageDrop(file, target, atMs, timelineTracks, knownMedia);
+    if ('problem' in kept) { toast.show(stageReason(kept.problem)); return Promise.resolve(null); }
+    setStaged((all) => [...all, kept.item]);
+    setStagedProblems((all) => { const next = new Map(all); next.delete(kept.item.id); return next; });
+    toast.show(agentText('queueQueued'));
+    return Promise.resolve(null);
+  }, [structureLocked, dropAsset, timelineTracks, knownMedia, toast, agentText]);
+  /** The dry run first; only a batch with no problem is written, as one edit and one rev. */
+  const applyStaged = React.useCallback(async (ids?: string[]) => {
+    if (structureLocked) { lockNote(); return; }
+    const chosen = ids ? staged.filter((one) => ids.includes(one.id)) : staged;
+    if (!chosen.length) { toast.show(agentText('queueEmpty')); return; }
+    const checks = checkStaged(chosen, { known: knownMedia, tracks: timelineTracks });
+    const bad = new Map(checks.flatMap((c) => (c.problem ? [[c.item.id, c.problem] as const] : [])));
+    if (bad.size) {
+      setStagedProblems(bad);
+      const first = checks.find((c) => c.problem);
+      if (first?.problem) toast.showError(stageReason(first.problem));
+      return;
+    }
+    const failed = await edit(stagedOps(chosen, stageRef.current), 'history.stepDrop');
+    if (failed) { toast.showError(failed); return; }
+    setStaged((all) => all.filter((one) => !chosen.some((c) => c.id === one.id)));
+    setStagedProblems(new Map());
+    toast.show(agentText('queueApplied'));
+    if (!ids) setQueueOpen(false);
+  }, [staged, knownMedia, timelineTracks, edit, toast, agentText, structureLocked, lockNote]);
+  const discardStaged = React.useCallback((ids?: string[]) => {
+    setStaged((all) => (ids ? all.filter((one) => !ids.includes(one.id)) : []));
+    setStagedProblems(new Map());
+    if (!ids) setQueueOpen(false);
+  }, []);
+  /* the turn ended: the person says what of the queue goes in (a confirmation, not an automatic write) */
+  const wasWorking = React.useRef(agentWorking);
+  React.useEffect(() => {
+    if (wasWorking.current && !agentWorking && staged.length) setQueueOpen(true);
+    wasWorking.current = agentWorking;
+  }, [agentWorking, staged.length]);
+
   /* a clip's reference shows its own frame, asked by its file's version: set with the thumbnails below, read through a
      ref (the menus' callbacks outlive the render they were made in, and the versions come later) */
   const refSource = React.useRef<ClipFrameSource>({ projectId });
@@ -3722,12 +4090,12 @@ export function ProjectView({ projectId, onProject, onLeave }: {
     cursor: film.steps.done.length,
   }), [film.steps]);
   const timelineHistory = React.useMemo<TimelineHistory>(() => ({
-    canUndo: film.canUndo,
-    canRedo: film.canRedo,
-    step: stepHistory,
+    canUndo: !structureLocked && film.canUndo,
+    canRedo: !structureLocked && film.canRedo,
+    step: (kind) => { if (structureLocked) { toast.show(agentText('lockedHint')); return; } stepHistory(kind); },
     ops: sessionTimeline,
-    rollbackTo: film.rollbackTo,
-  }), [film.canUndo, film.canRedo, stepHistory, film.rollbackTo, sessionTimeline]);
+    rollbackTo: (cursor) => { if (structureLocked) { toast.show(agentText('lockedHint')); return; } film.rollbackTo(cursor); },
+  }), [film.canUndo, film.canRedo, stepHistory, film.rollbackTo, sessionTimeline, structureLocked, toast, agentText]);
 
   /* ── thumbnails: video frames from ffmpeg, page frames drawn headless (server), stills as they are ── */
   const [thumbView, setThumbView] = React.useState<{ fromMs: number; toMs: number; pxPerMs: number } | null>(null);
@@ -3867,7 +4235,6 @@ export function ProjectView({ projectId, onProject, onLeave }: {
   /* the files read again for what is awaited */
   React.useEffect(() => { if (awaitingFiles) void api.files(projectId).then(setRawListing, () => {}); }, [awaitingFiles, rawListing, projectId]);
   /* while an agent changes the film, a file gone is on its way: its clips wait, and the viewer says nothing of it */
-  const agentWorking = useAgentWorking();
   const timelineTrouble = React.useMemo(() => (agentWorking && [...mediaTrouble.values()].includes('missing')
     ? new Map([...mediaTrouble].map(([src, why]) => [src, why === 'missing' ? 'waiting' as const : why])) : mediaTrouble), [agentWorking, mediaTrouble]);
   /** The file of a clip under the playhead that is gone (on a track that is seen), for the viewer to say. */
@@ -4502,6 +4869,7 @@ export function ProjectView({ projectId, onProject, onLeave }: {
   /* the same keys pressed while the picture has focus come through the preview (key events stay in their document) */
   const onKeyRef = React.useRef<(event: KeyboardEvent) => void>(() => {});
   React.useEffect(() => {
+    if (stagePage) return undefined;
     const onKey = (event: KeyboardEvent) => keyNowRef.current(event);
     onKeyRef.current = onKey;
     window.addEventListener('keydown', onKey);
@@ -4670,6 +5038,14 @@ export function ProjectView({ projectId, onProject, onLeave }: {
   if (!loaded) return <BrandLoadingScreen labelKey="projects.opening" />;
 
   const value = film.film;
+  /* the picture in a window of its own (W2): this page is the picture alone — no timeline, panels, library or stage
+     select is mounted here, and the film is not edited from it */
+  if (stagePage) {
+    return <StageWindowView projectId={projectId} preview={preview} folder={folder} stage={shownStage} fps={exactRate(projectFps)} waiting={agentWorking}
+      onInfo={onInfo} onError={setPreviewError} onPlayed={onPlayed} onUndecoded={onUndecoded}
+      onSpans={(next) => setInfo((had) => (had ? { ...had, spans: next } : had))}
+      onShown={() => setPageShown((n) => n + 1)} />;
+  }
   const viewerReady = Boolean(info);
   const projectTitle = <ProjectTitle tab={Boolean(studioHost?.tabs)} name={title} editing={renaming} draft={titleDraft} onDraft={setTitleDraft}
     onRename={startRename} onCommit={() => void commitTitle()} onCancel={() => setRenaming(false)}
@@ -4741,6 +5117,14 @@ export function ProjectView({ projectId, onProject, onLeave }: {
               app's own panel (lib/host.ts `panel`), which sits left of this, under the top bar: room left for it */}
           <section ref={dockColRef} inert={canvasOpen} aria-hidden={canvasOpen} className="relative flex min-h-0 min-w-0 flex-col bg-[var(--dock-line)]"
             style={{ gridArea: 'main', paddingTop: DOCK_GAP, ...(editFree ? null : insetStyle(editDock)), ...(canvasOpen ? { visibility: 'hidden', opacity: 0 } : null) }}>
+            {stageExternal ? (
+              <div data-stage-external className="relative z-20 flex h-7 shrink-0 items-center gap-2 bg-[var(--bg-panel)] px-3 text-[12px] text-[var(--text-muted)]">
+                <MonitorUp size={14} className="shrink-0" />
+                <span className="min-w-0 truncate">{stageWords('shownOnSecondScreen')}</span>
+                <span className="min-w-0 flex-1" />
+                <button type="button" onClick={() => void stageNative?.close()} className="rounded px-2 py-0.5 hover:bg-[var(--bg-hover)] hover:text-[var(--text)]">{stageWords('recall')}</button>
+              </div>
+            ) : null}
             <div ref={viewerRowRef} className="relative flex min-h-0 min-w-0 flex-1 flex-row" style={{ order: editPrefs.timelineEdge === 'top' ? 2 : 0 }}>
               {layersShown ? (
                 <>
@@ -4772,7 +5156,7 @@ export function ProjectView({ projectId, onProject, onLeave }: {
                 </>
               ) : null}
 
-              <div className={`${PANE} min-w-0 flex-1 bg-[var(--bg-viewer)]`} data-viewer-pane="" style={{ order: 50, ...freeStyle('viewer') }}>
+              <div className={`${PANE} min-w-0 flex-1 bg-[var(--bg-viewer)]`} data-viewer-pane="" style={{ order: 50, ...freeStyle('viewer'), ...(stageExternal ? { display: 'none' } : null) }}>
                 <div className={PANE_BAR}>
                   <Tooltip label={t(layersShown ? 'layers.hidePane' : 'layers.showPane')} side="bottom">
                     <button type="button"
@@ -4787,6 +5171,14 @@ export function ProjectView({ projectId, onProject, onLeave }: {
                       <Layers size={PANE_TOGGLE_ICON} />
                     </button>
                   </Tooltip>
+                  {stageNative ? (
+                    <Tooltip label={stageWords('openInWindow')} side="bottom">
+                      <button type="button" onClick={() => void stageNative.open(projectId)} aria-label={stageWords('openInWindow')} data-stage-open
+                        className={PANE_TOGGLE}>
+                        <MonitorUp size={PANE_TOGGLE_ICON} />
+                      </button>
+                    </Tooltip>
+                  ) : null}
                   <span className="min-w-0 flex-1" />
                   <Tooltip label={t(inspectorOpen ? 'inspector.hide' : 'inspector.show')} side="bottom">
                     <button type="button" onClick={() => setInspectorOpen(!inspectorOpen)}
@@ -5060,7 +5452,29 @@ export function ProjectView({ projectId, onProject, onLeave }: {
             {timelineOpen && value ? (
               <div className={`${PANE} shrink-0 bg-[var(--bg-panel)]`} data-workspace-timeline style={{ height: timelineShownHeight, order: editPrefs.timelineEdge === 'top' ? 0 : 2, ...freeStyle('timeline') }}
                 onPointerDownCapture={() => { dismissLibraryPreview.current(); if (pickedMedia) pickMedia(null); }}>
-                <div className="absolute inset-0 flex min-h-0 min-w-0 flex-col" data-timeline-scope="main" style={{ right: METERS_W }}>
+                <div className={`absolute inset-0 flex min-h-0 min-w-0 flex-col ${structureLocked ? 'cursor-not-allowed' : ''}`} data-timeline-scope="main" data-timeline-locked={structureLocked ? 'true' : undefined} style={{ right: METERS_W, opacity: film.preview.mode === 'none' ? 1 : 0.85 }}>
+                  {/* S2: the lock is a thin strip, not a modal: the timeline still scrolls, plays and is framed by hand */}
+                  {structureLocked ? (
+                    <div data-timeline-lock className="flex h-7 shrink-0 items-center gap-2 border-b border-amber-500/30 bg-amber-500/10 px-3 text-[11px] text-amber-700 dark:text-amber-300">
+                      <span className="inline-block size-1.5 rounded-full bg-amber-500" />
+                      <span className="font-medium">{agentText('lockTitle')}</span>
+                      <span className="truncate opacity-75">{agentText('lockBody')}</span>
+                      <details className="ml-auto" data-timeline-unlock>
+                        <summary className="cursor-pointer list-none opacity-70 hover:opacity-100">{agentText('more')}</summary>
+                        <button type="button" className="absolute right-2 z-50 rounded border border-[var(--border)] bg-[var(--bg-panel)] px-2 py-0.5 text-[11px] shadow" onClick={() => setLockForced(true)}>
+                          {agentText('forceUnlock')}
+                        </button>
+                      </details>
+                    </div>
+                  ) : null}
+                  {/* S1: what the agent is writing, as far as it has got (the film on disk is untouched) */}
+                  {film.preview.mode !== 'none' ? (
+                    <div data-agent-shadow className="flex h-6 shrink-0 items-center gap-2 border-b border-l-2 border-dashed border-sky-500/50 bg-sky-500/10 px-3 text-[11px] text-sky-700 dark:text-sky-300">
+                      <span className="inline-block size-1.5 rounded-full bg-sky-500" />
+                      <span className="font-medium">{agentText('shadowTitle')}</span>
+                      {film.preview.mode === 'shadow' && film.preview.stale ? <span className="truncate opacity-70">{agentText('shadowStale')}</span> : null}
+                    </div>
+                  ) : null}
                   <Timeline
                     blockMenuExtra={timelineMenuExtra}
                     chat={timelineChat}
@@ -5070,14 +5484,14 @@ export function ProjectView({ projectId, onProject, onLeave }: {
                     flashRange={flashRange}
                     onRangeChange={setMarkedRange}
                     trackMenuExtra={trackMenuExtra}
-                    onOrganizeTracks={organizeTimelineTracks}
+                    onOrganizeTracks={() => { if (structureLocked) { lockNote(); return; } void organizeTimelineTracks(); }}
                     transcribed={transcribedSrcs}
                     captionPick={timelineCaptionPick}
                     {...(studioHost?.refer ? {
                       onReferBlocks: referBlocks, rangeRef: markedRangeRef, onReferRuler: referRuler,
                     } : {})}
                     commandsRef={timelineCommands}
-                    onDuplicate={duplicateBlocks}
+                    onDuplicate={(blocks) => (structureLocked ? Promise.resolve(lockNote()) : duplicateBlocks(blocks))}
                     onPlayRange={playRange}
                     thumbs={shownThumbs}
                     posters={shownPosters}
@@ -5094,28 +5508,28 @@ export function ProjectView({ projectId, onProject, onLeave }: {
                     onSeek={(ms) => seek(ms)}
                     onScrubPreview={scrubPreview}
                     onScrubCommit={scrubCommit}
-                    onRemove={removeBlock}
-                    onRemoveMany={removeBlocks}
-                    onSplit={splitBlocks}
-                    onAddCaption={addCaption}
-                    onDetachAudio={detachAudio}
-                    onCompound={(blocks) => { void makeCompound(blocks).then((err) => { if (err) toast.showError(err); }); }}
-                    onUncompound={(block) => { void breakCompound(block).then((err) => { if (err) toast.showError(err); }); }}
+                    onRemove={(block) => (structureLocked ? Promise.resolve(lockNote()) : removeBlock(block))}
+                    onRemoveMany={(blocks) => (structureLocked ? Promise.resolve(lockNote()) : removeBlocks(blocks))}
+                    onSplit={(blocks, at) => (structureLocked ? Promise.resolve(lockNote()) : splitBlocks(blocks, at))}
+                    onAddCaption={(src, at) => (structureLocked ? Promise.resolve(lockNote()) : addCaption(src, at))}
+                    onDetachAudio={(blocks) => (structureLocked ? Promise.resolve(lockNote()) : detachAudio(blocks))}
+                    onCompound={(blocks) => { if (structureLocked) { lockNote(); return; } void makeCompound(blocks).then((err) => { if (err) toast.showError(err); }); }}
+                    onUncompound={(block) => { if (structureLocked) { lockNote(); return; } void breakCompound(block).then((err) => { if (err) toast.showError(err); }); }}
                     onEnterCompound={enterCompound}
                     crumb={loaded?.outer ? { outer: loaded.outer.name, name: loaded.outer.folder, onBack: () => onProject(loaded.outer!.id) } : null}
                     onEditBlocks={editBlocks}
-                    onEditOps={editOps}
+                    onEditOps={guardedEditOps}
                     links={clipLinks}
                     fades={clipFades}
                     transitions={filmTransitions}
-                    onTransition={askTransition}
+                    onTransition={(cut) => (structureLocked ? Promise.resolve(lockNote()) : askTransition(cut))}
                     pickedTransition={pickedTr?.key ?? null}
                     onPickTransition={pickTransition}
                     onCopy={copyBlocks}
-                    onPaste={pasteAt}
-                    onDropAsset={dropAsset}
-                    onApplyDrop={library.applyDrop}
-                    onDropFiles={dropFiles}
+                    onPaste={(lane, at, pointed) => (structureLocked ? Promise.resolve(lockNote()) : pasteAt(lane, at, pointed))}
+                    onDropAsset={queueDrop}
+                    onApplyDrop={(file, at) => (structureLocked ? Promise.resolve(lockNote()) : library.applyDrop(file, at))}
+                    onDropFiles={(files, hit, at, mode) => (structureLocked ? Promise.resolve(lockNote()) : dropFiles(files, hit, at, mode))}
                     onExportBlock={openClipExport}
                     hasClipboard={clipboard.length > 0 || layerBoard != null}
                     selected={selectedIds}
@@ -5126,8 +5540,11 @@ export function ProjectView({ projectId, onProject, onLeave }: {
                     {...tools.timeline}
                     /* a file dropped on a template's clip goes in its place there, without ⇧ */
                     dropInto={(b) => templateFolderOf(b.src) != null}
-                    onReplaceDrop={(b, f, atMs) => { if (templateFolderOf(b.src) && atMs != null) void dropOnTemplate(b, f, atMs); else tools.timeline.onReplaceDrop(b, f as never); }}
+                    onReplaceDrop={(b, f, atMs) => { if (structureLocked) { lockNote(); return; } if (templateFolderOf(b.src) && atMs != null) void dropOnTemplate(b, f, atMs); else tools.timeline.onReplaceDrop(b, f as never); }}
                   />
+                  {/* S3: drops made during the turn wait here, and go in in order (one edit) when the person says so */}
+                  <StagingQueue items={staged} problems={stagedProblems} text={agentText} open={queueOpen}
+                    onOpenChange={setQueueOpen} onApply={applyStaged} onDiscard={discardStaged} />
                 </div>
                 {/* the audio meters, beside the timeline */}
                 <div className="absolute inset-y-0 right-0"><AudioMeters levels={tools.levels} playing={playing} /></div>
@@ -5167,10 +5584,16 @@ export function ProjectView({ projectId, onProject, onLeave }: {
           anchor={sfxMatch.range.anchor}
           selRect={sfxMatch.selRect}
           hearing={sfxHearing}
+          query={sfxQuery}
+          onQueryChange={changeSfxQuery}
           onPlay={playSfx}
-          onRetry={() => { if (sfxRangeRef.current) fetchSfxMatch(sfxRangeRef.current, sfxMatch.selRect); }}
+          onRetry={() => { if (sfxRangeRef.current) fetchSfxMatch(sfxRangeRef.current, sfxMatch.selRect, sfxQuery); }}
           onInsert={insertPickedSfx}
-          onClose={() => { sfxFetchSeqRef.current += 1; sfxAudioRef.current?.pause(); setSfxHearing(null); setSfxMatch(null); }}
+          onClose={() => {
+            if (sfxQueryTimerRef.current) { window.clearTimeout(sfxQueryTimerRef.current); sfxQueryTimerRef.current = null; }
+            sfxFetchSeqRef.current += 1; sfxRangeRef.current = null;
+            sfxAudioRef.current?.pause(); setSfxHearing(null); setSfxMatch(null);
+          }}
         />
       ) : null}
 
@@ -5212,6 +5635,7 @@ export function ProjectView({ projectId, onProject, onLeave }: {
           <LibraryDrawer media={mediaPool(true)} mediaScope={mediaScope} onMediaScope={switchMedia} mediaRequest={revealMedia?.seq} actions={canvasOpen ? { ...library.actions, add: item => { if (['page', 'sound', 'group'].includes(item.kind)) void requestCanvasFiles(`${BUILT_IN}/${item.id}`, true); else { setCanvasOpen(false); library.actions.add(item); } }, tryOut: () => {} } : library.actions}
             tried={libraryTrial?.id ?? null} templateStatus={templateStatus} previewBar={canvasOpen ? null : libraryPreviewBar} previewPicture={canvasOpen || fullscreen ? null : libraryPreviewPicture} dismissRef={dismissLibraryPreview}
             onPreviewStart={canvasOpen ? pause : beginLibraryPreview} onDownloadFailed={onLibraryDownloadFailed} shown={libraryOpen} under={!independentLibrary ? hostAssets?.bottom ?? 0 : 0}
+            stacked={independentLibrary && !freeGeometry && dockGeometry.dock === 'bottom'}
             captions={{
               heard: heardClips, making: captionsMaking || subs.transcribing, problem: subtitleProblem,
               picked: captionPicked, pick: pickCaptionClip, choosing: setCaptionChoosing,
@@ -5221,7 +5645,8 @@ export function ProjectView({ projectId, onProject, onLeave }: {
               fromFile: (file, o) => void captionsFromFile(file, o), addOne: () => void captionHere(),
             }}
             speak={speakVoice}
-            onServices={(card) => { if (card) askSettingsCard(card); setSettingsOpen('models'); }} projectId={projectId} projectFolder={loaded?.project?.path ?? null} showSkills={skillsShown} />
+            onServices={(card) => { if (card) askSettingsCard(card); setSettingsOpen('models'); }} projectId={projectId} projectFolder={loaded?.project?.path ?? null} showSkills={skillsShown}
+            initial={musicAsk} onMusicMade={onMusicMade} />
       </WorkspaceLibraryPane>
       {freeGeometry && workspacePrefs.tree ? <WorkspaceSeams tree={workspacePrefs.tree} frames={freeGeometry} editing={Boolean(layoutDraft.draft)} onChange={tree => updateWorkspace({ tree })} onCheckpoint={layoutDraft.draft ? layoutDraft.checkpoint : undefined} /> : null}
       {layoutDraft.draft && freeGeometry ? <WorkspaceEditor value={layoutDraft.draft} frames={freeGeometry} hasChat={Boolean(hostPanel)} onChange={layoutDraft.change}
@@ -5246,6 +5671,8 @@ export function ProjectView({ projectId, onProject, onLeave }: {
         missingFiles={[...mediaTrouble].flatMap(([src, why]) => (why === 'missing' ? [src] : []))}
       />
       <PasteAttrsDialog attrs={pasteAttrsOpen ? copiedAttrs : null} onPaste={doPasteAttrs} onCancel={() => setPasteAttrsOpen(false)} />
+      {tools.batchVolumeDialog}
+      {cutout ? <CutoutDialog panel={cutout} onFeather={cutoutFeather} onRevert={cutoutRevert} onCancel={closeCutout} onClose={closeCutout} /> : null}
       <SpendAsks projectId={projectId} />
       <Toast toast={toast.current} />
     </div>

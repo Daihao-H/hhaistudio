@@ -39,14 +39,16 @@ export async function desktopAccount(options = {}) {
   const settings = await readSettings();
   const credential = providerKey(openfilm, settings);
   const signing = signInState();
-  const baseUrl = `${serviceUrl('API', 'https://openfilm.dev')}/v1/agent`;
-  const checked = credential?.key && signing.provider !== 'openfilm' ? await connection(credential.key, baseUrl, options) : null;
+  /* 没有配置服务地址就没有远端：baseUrl 为空，不请求任何地址。 */
+  const api = serviceUrl('API', '');
+  const baseUrl = api ? `${api}/v1/agent` : '';
+  const checked = baseUrl && credential?.key && signing.provider !== 'openfilm' ? await connection(credential.key, baseUrl, options) : null;
   return {
     key: credential?.key ?? null,
     email: credential?.source === 'file' ? settings.accounts.openfilm ?? null : null,
     baseUrl,
     connection: checked,
     signingIn: signing.provider === 'openfilm',
-    error: signing.errorFor === 'openfilm' ? signing.error : null,
+    error: signing.errorFor === 'openfilm' ? signing.error : (baseUrl ? null : '未配置 HHAIStudio 服务地址，账户连接不可用。'),
   };
 }

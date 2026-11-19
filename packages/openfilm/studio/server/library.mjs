@@ -47,19 +47,22 @@ export const builtInRoot = () => process.env.OPENFILM_BUILT_IN_LIBRARY || fileUR
 /**
  * The library's parts too big to come with the package (git-ignored, left out of npm): its sounds and music (`audio/`),
  * its voices' samples (`voices/`), its emoji stickers (`stickers/emoji/`), the models Local services runs (`models/`,
- * src/local-models.mjs), each template's example with its music (`examples/`). Each is fetched on first use from the
- * library's host and kept in the shared home, once for every OpenFilm on this computer; a bundle (a sticker) comes
- * with the list of its files, `files.json` beside it there, written when the library is published.
+ * src/local-models.mjs), each template's example with its music (`examples/`). The e5 semantic model under
+ * `models/multilingual-e5-small/` comes with the package and is used in place (builtInRoot); the rest are fetched on
+ * first use from a host named by OPENFILM_LIBRARY_URL and kept in the shared home, once for every OpenFilm on this
+ * computer; a bundle (a sticker) comes with the list of its files, `files.json` beside it there, written when the
+ * library is published.
  */
 const PUBLISHED = ['audio/', 'voices/', 'stickers/emoji/', 'models/', 'examples/'];
 /** A place in the library: names of letters, digits, dots, dashes and underscores, between slashes. */
 const SAFE_PLACE = /^[\w.-]+(?:\/[\w.-]+)*$/;
 
 /**
- * Where the published parts come from: the hosts to try, in order, the first that answers wins. `OPENFILM_LIBRARY_URL`
- * names them (comma separated when there are several): the deployment's own host first, the public one as the fallback.
+ * Where the published parts come from: only the hosts the environment names, in order (comma separated). There is no
+ * built-in upstream any more. The e5 model needs no host: builtInRoot() finds it under this package's
+ * `models/multilingual-e5-small/`, so located() returns before any fetch is attempted.
  */
-const libraryHosts = () => (process.env.OPENFILM_LIBRARY_URL || 'https://openfilm.dev/library')
+const libraryHosts = () => (process.env.OPENFILM_LIBRARY_URL || '')
   .split(',').map((host) => host.trim().replace(/\/+$/, '')).filter(Boolean);
 
 /** Where the fetched ones are kept. */

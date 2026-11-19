@@ -14,6 +14,15 @@
  *   showAutoVersions  legacy visibility hint for older clients; the current history dialog uses its type filter
  *   libraryCategories  the library drawer's categories as the person arranged them (Settings › Advanced): their order and
  *                 the ones turned off, by name (null: OpenFilm's order, all on); the media always first and on
+ *   modelFoldersByKind  每类本地模型（tts/music/sfx，结构可扩展）各自的目录、添加文件夹与选中模型，互不干扰
+ *                 （v04 B 批）：每个 kind 一份 { root, folders[], selected, runtime? }，selected 仅 scan: 前缀；
+ *                 runtime 为将来「引擎/依赖随包」预留位，本期不写死任何具体路径
+ *   breezeFolder  Breeze TTS 2 的 VoiceLab V3 根目录（breeze.mjs：python\python.exe 与 app\server\app.py 所在
+ *                 的那一层）；null 时按默认位置探测，写的是绝对路径
+ *   breezePort    VoiceLab 的端口（7870 起；被占用时可在 VoiceLab 里改）
+ *   loadedModels  已在本机成功加载过的模型：键是 `verb:model`（未点名时 `verb:auto`），值是毫秒时间戳。
+ *                 冷/热时限据此区分（src/local-limits.mjs）：有记录 = 热载，没有 = 冷载
+ *   lastBackend   最近一次真正跑成的后端（`{ backend, model, at }`）：引擎自愈的证据，也给设置页看实际用的哪一个
  */
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { isAbsolute, join, resolve } from 'node:path';
@@ -22,15 +31,18 @@ import { chooseFolder, chosenFolder } from '../../src/locations.mjs';
 
 /** @typedef {{ scheme: string, custom: Record<string, { base: string, keys: Record<string, string[]> }> }} Keys */
 /** @typedef {{ order: string[], off: string[] }} LibraryCategories */
-/** @typedef {{ proxies: { on: boolean, height: 540 | 720 | 1080 }, seenVersion: string | null, projectsFolder: string | null, keys: Keys | null, autoVersions: boolean, showAutoVersions: boolean, libraryCategories: LibraryCategories | null, modelRoot: string | null, modelFolders: string[], modelChoice: string | null }} Prefs */
+/** @typedef {{ root: string | null, folders: string[], selected: string | null, runtime: string | null }} KindFolders */
+/** @typedef {{ proxies: { on: boolean, height: 540 | 720 | 1080 }, seenVersion: string | null, projectsFolder: string | null, keys: Keys | null, autoVersions: boolean, showAutoVersions: boolean, libraryCategories: LibraryCategories | null, modelRoot: string | null, modelFolders: string[], modelChoice: string | null, modelFoldersByKind: Record<string, KindFolders>, breezeFolder: string | null, breezePort: number, loadedModels: Record<string, number>, lastBackend: { backend: string, model: string, at: number } | null }} Prefs */
 
 /** Proxies on by default, at 720p; versions saved by the person only, and only theirs listed. */
-export const DEFAULT_PREFS = /** @type {Prefs} */ ({ proxies: { on: true, height: 720 }, seenVersion: null, projectsFolder: null, keys: null, autoVersions: false, showAutoVersions: false, libraryCategories: null, modelRoot: null, modelFolders: [], modelChoice: null });
+export const DEFAULT_PREFS = /** @type {Prefs} */ ({ proxies: { on: true, height: 720 }, seenVersion: null, projectsFolder: null, keys: null, autoVersions: false, showAutoVersions: false, libraryCategories: null, modelRoot: null, modelFolders: [], modelChoice: null, modelFoldersByKind: {}, breezeFolder: null, breezePort: 7870, loadedModels: {}, lastBackend: null });
 const VERSION = /^\d+\.\d+\.\d+(?:-[\w.]+)?$/;
 const HEIGHTS = [540, 720, 1080];
 
 const NAME = /^[\w-]{1,40}$/;
 const SLOTS = ['custom1', 'custom2', 'custom3'];
+/** 本地模型文件夹支持的 kind（本期三类，结构可扩展 asr/cutout/clon）。 */
+const MODEL_KIND = /^(tts|music|sfx|asr|cutout|clon)$/;
 
 /**
  * The keyboard shortcuts in shape: a scheme's name, and up to three custom schemes, each the scheme it came from and
@@ -72,9 +84,11 @@ export function libraryCategoriesOf(raw) {
 
 /** What is kept, each field checked; anything missing or wrong is its default. @param {unknown} raw @returns {Prefs} */
 export function prefsOf(raw) {
-  const p = /** @type {{ proxies?: { on?: unknown, height?: unknown }, seenVersion?: unknown, projectsFolder?: unknown, keys?: unknown, autoVersions?: unknown, showAutoVersions?: unknown, libraryCategories?: unknown, modelRoot?: unknown, modelFolders?: unknown, modelChoice?: unknown } | null} */ (raw && typeof raw === 'object' ? raw : null);
+  const p = /** @type {{ proxies?: { on?: unknown, height?: unknown }, seenVersion?: unknown, projectsFolder?: unknown, keys?: unknown, autoVersions?: unknown, showAutoVersions?: unknown, libraryCategories?: unknown, modelRoot?: unknown, modelFolders?: unknown, modelChoice?: unknown, modelFoldersByKind?: unknown, breezeFolder?: unknown, breezePort?: unknown, loadedModels?: unknown, lastBackend?: unknown } | null} */ (raw && typeof raw === 'object' ? raw : null);
   const folder = (/** @type {unknown} */ v) => (typeof v === 'string' && isAbsolute(v) ? resolve(v) : null);
   const height = Number(p?.proxies?.height);
+  /* VoiceLab 的端口：只认 1–65535 的整数，其余回落 7870（breeze.mjs 不再自己判） */
+  const breezePort = Number(p?.breezePort);
   /* 模型文件夹（v04）：每项要绝对路径，Windows 大小写不敏感去重（resolved 小写比较），至多 20 条 */
   const modelFolders = (/** @type {unknown} */ v) => {
     if (!Array.isArray(v)) return [];
@@ -92,6 +106,43 @@ export function prefsOf(raw) {
     }
     return out;
   };
+  /* 按 kind 各自一份目录（v04 B 批）：与上面同样的绝对路径/resolve/去重/上限口径；selected 仅认 scan:；
+     runtime 预留给将来随包引擎，本期若给了绝对路径就保留，否则空 */
+  const kindFolders = (/** @type {unknown} */ v) => {
+    /** @type {Record<string, KindFolders>} */
+    const out = {};
+    const src = v && typeof v === 'object' && !Array.isArray(v) ? /** @type {Record<string, unknown>} */ (v) : {};
+    for (const [kind, one] of Object.entries(src)) {
+      if (!MODEL_KIND.test(kind) || !one || typeof one !== 'object' || Array.isArray(one)) continue;
+      const item = /** @type {{ root?: unknown, folders?: unknown, selected?: unknown, runtime?: unknown }} */ (one);
+      out[kind] = {
+        root: folder(item.root),
+        folders: modelFolders(item.folders),
+        selected: typeof item.selected === 'string' && item.selected.startsWith('scan:') ? item.selected : null,
+        runtime: folder(item.runtime),
+      };
+    }
+    return out;
+  };
+  /* 已加载过的模型（冷/热时限用）：键至多 120 字符，值是毫秒时间戳；至多 200 条 */
+  /** @type {Record<string, number>} */
+  const loadedModels = {};
+  const loadedRaw = p?.loadedModels && typeof p.loadedModels === 'object' && !Array.isArray(p.loadedModels)
+    ? /** @type {Record<string, unknown>} */ (p.loadedModels) : {};
+  for (const [key, at] of Object.entries(loadedRaw)) {
+    const when = Number(at);
+    if (!key || key.length > 120 || !Number.isFinite(when) || when <= 0) continue;
+    loadedModels[key] = Math.trunc(when);
+    if (Object.keys(loadedModels).length >= 200) break;
+  }
+  /* 最近一次真正跑成的后端：只认短字符串与正时间戳，其余当没有 */
+  const last = p?.lastBackend && typeof p.lastBackend === 'object' && !Array.isArray(p.lastBackend)
+    ? /** @type {{ backend?: unknown, model?: unknown, at?: unknown }} */ (p.lastBackend) : null;
+  const lastAt = Number(last?.at);
+  const lastBackend = typeof last?.backend === 'string' && last.backend.length > 0 && last.backend.length <= 20
+    && typeof last?.model === 'string' && last.model.length <= 200 && Number.isFinite(lastAt) && lastAt > 0
+    ? { backend: last.backend, model: last.model, at: Math.trunc(lastAt) }
+    : null;
   return {
     proxies: {
       on: typeof p?.proxies?.on === 'boolean' ? p.proxies.on : DEFAULT_PREFS.proxies.on,
@@ -106,10 +157,24 @@ export function prefsOf(raw) {
     modelRoot: folder(p?.modelRoot),
     modelFolders: modelFolders(p?.modelFolders),
     modelChoice: typeof p?.modelChoice === 'string' && p.modelChoice.startsWith('scan:') ? p.modelChoice : null,
+    modelFoldersByKind: kindFolders(p?.modelFoldersByKind),
+    breezeFolder: folder(p?.breezeFolder),
+    breezePort: Number.isInteger(breezePort) && breezePort > 0 && breezePort < 65536 ? breezePort : DEFAULT_PREFS.breezePort,
+    loadedModels,
+    lastBackend,
   };
 }
 
 const file = () => join(studioHome(), 'prefs.json');
+
+/**
+ * 同进程内的写串行化：writePrefs 的「读 → 合并 → 写 tmp → rename」全程只用同步 fs API
+ * （readFileSync / writeFileSync / renameSync），在单线程事件循环里不会被别的 JS 抢占，
+ * 整段天然是一个原子临界区——同进程并发调用不会交错，后写者总是基于前一次已落盘的结果。
+ * 这里再给临时文件加一个自增序号，杜绝「tmp 名按 pid 固定、重叠写互相覆盖同一 tmp」的隐患。
+ * 刻意保持同步返回 Prefs：server.mjs 的 PATCH /prefs 与各调用方都直接使用返回值，改成 Promise 会破坏契约。
+ */
+let writeSeq = 0;
 
 /** @returns {Prefs} */
 export function readPrefs() {
@@ -125,15 +190,17 @@ export function readPrefs() {
  */
 export function writePrefs(patch) {
   const now = readPrefs();
-  const asked = /** @type {{ proxies?: object, seenVersion?: unknown, projectsFolder?: unknown, keys?: unknown, autoVersions?: unknown, showAutoVersions?: unknown, libraryCategories?: unknown }} */ (patch && typeof patch === 'object' ? patch : {});
+  const asked = /** @type {{ proxies?: object, seenVersion?: unknown, projectsFolder?: unknown, keys?: unknown, autoVersions?: unknown, showAutoVersions?: unknown, libraryCategories?: unknown, modelRoot?: unknown, modelFolders?: unknown, modelChoice?: unknown, modelFoldersByKind?: unknown, breezeFolder?: unknown, breezePort?: unknown, loadedModels?: unknown, lastBackend?: unknown }} */ (patch && typeof patch === 'object' ? patch : {});
   const next = prefsOf({ ...now, ...asked, proxies: { ...now.proxies, ...(asked.proxies ?? {}) } });
   const at = file();
   let kept = {};
   try { const raw = JSON.parse(readFileSync(at, 'utf8')); if (raw && typeof raw === 'object' && !Array.isArray(raw)) kept = raw; } catch { /* none yet */ }
   const { projectsFolder, ...own } = next;
   mkdirSync(studioHome(), { recursive: true });
-  writeFileSync(`${at}.${process.pid}.tmp`, `${JSON.stringify({ ...kept, ...own, proxies: { ...(/** @type {{ proxies?: object }} */ (kept).proxies ?? {}), ...next.proxies } }, null, 2)}\n`);
-  renameSync(`${at}.${process.pid}.tmp`, at);
+  /* 每次写用独立的 tmp 名（pid + 自增序号），重叠写不会落到同一个临时文件上 */
+  const tmp = `${at}.${process.pid}.${++writeSeq}.tmp`;
+  writeFileSync(tmp, `${JSON.stringify({ ...kept, ...own, proxies: { ...(/** @type {{ proxies?: object }} */ (kept).proxies ?? {}), ...next.proxies } }, null, 2)}\n`);
+  renameSync(tmp, at);
   /* where the library is: in the home that holds it (src/locations.mjs) */
   if ('projectsFolder' in asked) chooseFolder('projectsFolder', projectsFolder);
   return next;

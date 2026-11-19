@@ -22,6 +22,8 @@ export interface MyVoice {
   fromSeconds: number | null;
   /** when it was made */
   made: string;
+  /** the engine that made it (`breeze`: a zero-shot voice Breeze reads from its sample at generation time) */
+  engine?: string | null;
   /** where it can be heard (no route serves it yet: absent) */
   play?: string;
 }
@@ -50,6 +52,7 @@ export function myVoiceOf(voice: ServerVoice): MyVoice {
     from: voice.model ?? voice.engine ?? '',
     fromSeconds: voice.duration ?? voice.durationSec ?? null,
     made: voice.createdAt ? voice.createdAt.slice(0, 10) : '',
+    engine: voice.engine ?? null,
   };
 }
 

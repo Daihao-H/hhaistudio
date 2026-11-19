@@ -70,13 +70,13 @@ function Resolve-RepoPath {
 # qa\ 下面是门禁工具自己，改它不该让产物变成「过期」。
 function Get-SourceBaseline {
     param([string]$Base)
-    $excludeDirNames = @('node_modules', 'dist', 'out', '.release', '.git', '.vite', '.cache', 'coverage', '.next', '.output', '.turbo')
-    $excludeTop = @('qa')
+    $excludeDirNames = @('node_modules', 'dist', 'out', '.release', '.git', '.vite', '.cache', 'coverage', '.next', '.output', '.turbo', 'tmp')
+    $excludeTop = @('qa', '.backups')   # qa\ 是门禁工具自己、.backups 是改动前的备份：都不该让产物变成「过期」
     $latest = [datetime]::MinValue
     $latestFile = ''
     $stack = New-Object System.Collections.Stack
     foreach ($d in (Get-ChildItem -LiteralPath $Base -Directory -Force -ErrorAction SilentlyContinue)) {
-        if ($excludeTop -notcontains $d.Name) { $stack.Push($d.FullName) }
+        if ($excludeTop -notcontains $d.Name -and $excludeDirNames -notcontains $d.Name) { $stack.Push($d.FullName) }
     }
     while ($stack.Count -gt 0) {
         $dir = $stack.Pop()

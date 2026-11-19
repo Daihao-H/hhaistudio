@@ -150,7 +150,9 @@ export function modelBytesHere(/** @type {ModelEntry} */ m) {
 
 /** The fetch, in a process of its own that outlives what began it. */
 function startFetch(/** @type {ModelEntry} */ m) {
-  const child = spawn(process.execPath, [fileURLToPath(import.meta.url), 'fetch', m.id], { detached: true, stdio: 'ignore', windowsHide: true });
+  /* 打包后 process.execPath 是 HHAIStudio.exe 本身：不给 ELECTRON_RUN_AS_NODE 时这个下载子进程按 GUI 启动、
+     撞单实例锁退出，模型永远下不下来（设置里点「安装」、开启一个未下载的模型，走的都是这里）。dev/CLI 下 execPath 是真 node，无副作用 */
+  const child = spawn(process.execPath, [fileURLToPath(import.meta.url), 'fetch', m.id], { detached: true, stdio: 'ignore', windowsHide: true, env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' } });
   /* said at once, so that what asks next finds it coming before it has begun */
   if (child.pid) writeFileSync(stateFile(m), JSON.stringify({ pid: child.pid, at: Date.now() }));
   child.unref();

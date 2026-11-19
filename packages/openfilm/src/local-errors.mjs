@@ -8,7 +8,7 @@
  *   weights-missing  the weights are not on this computer     设置 → 服务 → 本机服务 → 填写权重目录
  *   weights-broken   the weights are there but cannot be read 重新下载这个模型的权重
  *   engine-missing   the engine is not on this computer       安装引擎，或用环境变量指向它
- *   engine-crashed   the engine died on this build/model      换 CUDA 版引擎，或换模型家族
+ *   engine-crashed   the engine died on this build/model      需要 Vulkan 显卡；更新驱动后重试
  *   engine-failed    the engine ran and said no               看日志里的最后几行
  *   runtime-missing  the engine's own runtime is missing      装好它的运行环境（Python 等）
  *   ffmpeg-missing   ffmpeg is not on this computer           装好 ffmpeg，或让应用用自己的那一份
@@ -70,6 +70,11 @@ export function explain(e) {
   if (/ffmpeg-missing|ffmpeg.*not found|ffmpeg.*not on the PATH|ENOENT.*ffmpeg/i.test(said)) {
     return new LocalError('ffmpeg-missing', '本机没有找到 ffmpeg（处理音频和图片要用的那个程序）。', '装好 ffmpeg 并放进 PATH，或让应用用上它自带的 runtime\\ffmpeg。', { detail });
   }
+  /* ffmpeg 在，但它自己报错（样本读不出来、编码不认）：src/shared.mjs 抛的是 `ffmpeg: <stderr>`，
+     此前任何分支都不认，落 unknown */
+  if (/^ffmpeg:/i.test(said)) {
+    return new LocalError('engine-failed', '音频处理没有完成（ffmpeg 报错）。', '看日志里的最后几行（~/.hhai-studio/logs/local-models.log）。', { detail });
+  }
   /* onnxruntime 的 WebAssembly 运行时不在（抠图与转写要用它） */
   if (/ort\.wasm|onnxruntime|\.wasm(\b|['"])|Failed to fetch.*wasm|Cannot find module.*wasm/i.test(said)) {
     return new LocalError('runtime-missing', '本机缺少本地模型的运行组件（onnxruntime 的 WebAssembly）。', '到 设置 → 服务 → 本机服务 里重新安装这个模型，把运行组件一起装上。', { detail });
@@ -83,7 +88,13 @@ export function explain(e) {
   if (/timeout|timed out|超时/i.test(said)) {
     return new LocalError('timeout', '这次做得太久了，已经停下。', '把时长调短一些，或换一个更快的引擎。', { detail });
   }
-  if (/stopped|cancelled|已取消|取消/i.test(said)) {
+  /* 引擎没吐 JSON 时的兜底文案（"the model stopped: ..."）不是用户取消：真正的取消由调用方显式抛
+     LocalError('cancelled')（local-run/local-models 的子进程信号分支）。这里只认明确的取消信号，
+     否则含 stopped 的真实引擎/权重错误会被一律吞成「这次生成被停掉了」。 */
+  if (/the model stopped|engine.*(?:stopped|did not answer|no answer)/i.test(said)) {
+    return new LocalError('engine-failed', '引擎没有给出这次生成的结果。', '看日志里的最后几行（~/.hhai-studio/logs/local-models.log）。', { detail });
+  }
+  if (/cancelled|已取消|取消|aborted/i.test(said)) {
     return new LocalError('cancelled', '这次生成被停掉了。', '（不用做什么；改了参数可以再来一次。）', { detail });
   }
   if (/No local model|not installed|install one in Studio/i.test(said)) {

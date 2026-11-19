@@ -46,6 +46,10 @@ export const AGENT_PROGRAMS = Object.freeze({
     names: ['agy'],
     dirs: (home, win) => (win ? [join(localAppData(home), 'agy', 'bin')] : []),
   },
+  /* WorkBuddy's engine is the CLI bundled inside the WorkBuddy desktop app, not a separate install. The app is in
+     %LOCALAPPDATA%\Programs\WorkBuddyAI on Windows and /Applications/WorkBuddy.app on a Mac; workbuddyInApp finds the
+     bundle there. No name on the PATH is used (another CLI of the same engine is CodeBuddy's, a different agent). */
+  workbuddy: { names: ['workbuddy'], dirs: () => [] },
 });
 
 /* where DeepSeek Harness is inside DeepSeek Harness.app, its desktop app (macOS) */
@@ -474,6 +478,22 @@ function opencodeInApps(/** @type {string[]} */ applicationDirs) {
   return applicationDirs.map((dir) => join(dir, 'OpenCode.app', OPENCODE_IN_APP)).filter(executableFile);
 }
 
+/* where the agent engine sits inside the WorkBuddy desktop app: its own CLI, bundled as a Node bundle */
+const WORKBUDDY_IN_APP = join('resources', 'app.asar.unpacked', 'cli', 'dist', 'codebuddy-lite-wb.mjs');
+
+/**
+ * The WorkBuddy engine bundled in the WorkBuddy desktop app: in WorkBuddyAI on Windows (Programs and the registered
+ * app folders), WorkBuddy.app on a Mac. Its `.mjs` is a script the chat starts on its own Node (agents.mjs starting).
+ */
+function workbuddyInApp(home, applicationDirs, win, apps) {
+  const roots = win
+    ? [...folders(join(localAppData(home), 'Programs'), /^WorkBuddyAI?$/i),
+       ...(apps ?? (process.platform === 'win32' && home === homedir() ? installedWindowsApps() : []))
+         .filter((app) => WINDOWS_APP_NAMES.workbuddy?.test(app.name)).flatMap((app) => app.directories)]
+    : applicationDirs.flatMap((dir) => ['WorkBuddy.app', 'WorkBuddy AI.app'].map((n) => join(dir, n)));
+  return unique(roots.map((root) => join(root, WORKBUDDY_IN_APP)), win).filter(existsFile);
+}
+
 const WINDOWS_APP_NAMES = {
   codex: /^(?:OpenAI\s+)?Codex(?:\s|$)/i,
   claude: /^Claude(?:\s|$)/i,
@@ -485,11 +505,12 @@ const WINDOWS_APP_NAMES = {
   minimax: /^MiniMax(?:\s|$)/i,
   deepseek: /^DeepSeek Harness(?:\s|$)/i,
   antigravity: /^(?:Google\s+)?Antigravity(?:\s|$)/i,
+  workbuddy: /^WorkBuddy(?:\s|$)/i,
 };
 const WINDOWS_APP_FOLDERS = {
   copilot: /^GitHub Copilot$/i, cursor: /^cursor$/i, opencode: /^(?:@opencodedesktop|OpenCode)$/i,
   codebuddy: /^CodeBuddy/i, kimi: /^Kimi/i, minimax: /^MiniMax/i, deepseek: /^DeepSeek Harness$/i,
-  antigravity: /^Antigravity$/i,
+  antigravity: /^Antigravity$/i, workbuddy: /^WorkBuddyAI?$/i,
 };
 const directoryExists = (dir) => { try { return statSync(dir).isDirectory(); } catch { return false; } };
 /** Registered custom folders and the maker's default folders. Stale registry entries never count. */
@@ -544,6 +565,7 @@ export function chosenProgram(path, { names = [], win = windows, home = homedir(
       const bundled = [
         ...(names.includes('dsh') ? [join(root, 'resources', 'runtime', 'cli', 'bin', 'dsh.cmd')] : []),
         ...(names.includes('opencode') ? [join(root, 'resources', 'opencode-cli.exe')] : []),
+        ...(names.includes('workbuddy') ? [join(root, WORKBUDDY_IN_APP)] : []),
       ].find((file) => presentFile(file) && !notTheAgent('', file, { win: true }));
       if (bundled) return isCmdScript(bundled) ? cmdTarget(bundled) ?? bundled : bundled;
     }
@@ -594,7 +616,8 @@ export function detectAgentInstallation(id, { home = homedir(), env = process.en
      version is told */
   const copies = id === 'codex' ? [...codexInApps(applicationDirs), ...(win ? codexAppCopies(home) : []), ...others.filter((f) => usable(f) && !notTheAgent(id, f, { win }))]
     : id === 'opencode' ? [...opencodeInApps(applicationDirs), ...(win ? opencodeAppCopies(home, { windowsApps }) : [])]
-      : id === 'copilot' && win ? copilotAppCopies(home) : [];
+      : id === 'copilot' && win ? copilotAppCopies(home)
+        : id === 'workbuddy' ? workbuddyInApp(home, applicationDirs, win, windowsApps) : [];
   const versionOf = id === 'opencode' ? opencodeVersionOf : id === 'copilot' ? copilotVersionOf : codexVersionOf;
   if (cli) {
     /* Claude Code both on the PATH (an npm install that is never updated, say) and in the Claude app, which keeps its

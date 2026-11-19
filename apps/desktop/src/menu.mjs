@@ -7,35 +7,20 @@ import { MENU_WORDS } from './i18n/menu.mjs';
 /**
  * `language`: one of Studio's (i18n/language.mjs `appLanguage`). Every item is named in it, Electron's role items too:
  * Electron names those in English whatever the system's language.
- * `updates`: the packaged app's (updates.mjs), for "Check for Updates…" (the app menu on macOS, Help on Windows) and
- * "Beta Updates" (builds before they go to everyone); null from source, which has none.
  * `tabs`: a new tab (its launcher), the one in front closed, the one closed last opened again, the next or previous,
  * the nth (9: the last).
  * @param {{ productName: string, packaged: boolean, language?: string, toggleChat: () => void, openProject: () => void,
  *           reload: () => void, devTools: () => void, openSettings: () => void,
- *           tabs: { open: () => void, close: () => void, reopen: () => void, step: (by: number) => void, pick: (n: number) => void },
- *           updates?: { check: () => Promise<void>, beta: boolean, setBeta: (on: boolean) => void } | null }} actions
+ *           tabs: { open: () => void, close: () => void, reopen: () => void, step: (by: number) => void, pick: (n: number) => void } }} actions
  * @returns {Electron.MenuItemConstructorOptions[]}
  */
-export function applicationMenuTemplate({ productName, packaged, language = 'en', toggleChat, openProject, reload, devTools, openSettings, tabs, updates = null }, platform = process.platform) {
+export function applicationMenuTemplate({ productName, packaged, language = 'en', toggleChat, openProject, reload, devTools, openSettings, tabs }, platform = process.platform) {
   const mac = platform === 'darwin';
   const words = MENU_WORDS[language] ?? MENU_WORDS.en;
   /** @param {keyof typeof MENU_WORDS.en} key */
   const say = (key) => words[key].replaceAll('{name}', productName);
   /** @type {Electron.MenuItemConstructorOptions} */
   const settings = { label: say('settings'), accelerator: 'CmdOrCtrl+,', click: openSettings };
-  /** @type {Electron.MenuItemConstructorOptions[]} */
-  const updateItems = updates ? [
-    {
-      label: say('checkForUpdates'),
-      /* off while its dialog is up, so a second click does not queue another */
-      click: async (item) => {
-        item.enabled = false;
-        try { await updates.check(); } finally { item.enabled = true; }
-      },
-    },
-    { label: say('betaUpdates'), type: 'checkbox', checked: updates.beta, click: (item) => updates.setBeta(item.checked) },
-  ] : [];
   /** @type {Electron.MenuItemConstructorOptions[]} */
   const editItems = [
     { role: 'undo', label: say('undo') },
@@ -78,7 +63,6 @@ export function applicationMenuTemplate({ productName, packaged, language = 'en'
       label: productName,
       submenu: [
         { role: 'about', label: say('about') },
-        ...updateItems,
         { type: 'separator' },
         settings,
         { type: 'separator' },
@@ -133,7 +117,6 @@ export function applicationMenuTemplate({ productName, packaged, language = 'en'
         ...(mac ? [{ type: 'separator' }, { role: 'front', label: say('bringAllToFront') }] : []),
       ],
     },
-    ...(!mac && updateItems.length ? [{ role: 'help', label: say('help'), submenu: updateItems }] : []),
   ];
   return template;
 }

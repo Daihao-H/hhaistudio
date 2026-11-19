@@ -205,4 +205,12 @@ test('the library is searched by meaning at the service only when the person agr
   assert.equal((await readSettings()).librarySemanticRemote, false, 'nothing agreed to yet');
   assert.equal((await api('/api/providers/library-search', { method: 'PUT', body: { on: 'yes' } })).status, 400);
   state = await (await api('/api/providers/library-search', { method: 'PUT', body: { on: true } })).json();
-  assert.equal(state.librarySearch, 'openfilm',
+  assert.equal(state.librarySearch, 'openfilm', 'on: the words go out');
+  assert.match(state.librarySearchReason, /会把你的搜索词发给服务方/);
+  assert.equal((await readSettings()).librarySemanticRemote, true, 'the agreement is kept');
+  assert.equal((await readSettings()).libraryOff, false);
+  state = await (await api('/api/providers/library-search', { method: 'PUT', body: { on: false } })).json();
+  assert.equal(state.librarySearch, null);
+  assert.equal((await readSettings()).librarySemanticRemote, false, 'off again: the agreement is taken back');
+  assert.equal((await readSettings()).libraryOff, true);
+});

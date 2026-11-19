@@ -129,6 +129,22 @@ async function call<T = ProvidersState>(path: string, init?: { method: string; j
   return body as T;
 }
 
+/* The model each kind was made with the last time Studio answered: shown for the moment while the server's state is
+   read again (GET /api/providers refreshes every local engine first and can take seconds). Without it the audio
+   workbench opens on another engine — a saved Breeze TTS 2 choice looked lost until the answer came. The server's
+   answer always replaces it, so a choice changed elsewhere still shows up. */
+const MODEL_HINTS = 'openfilm.modelChoice.v1';
+function readModelHints(): Record<string, string | null> {
+  try {
+    const raw = JSON.parse(window.localStorage.getItem(MODEL_HINTS) ?? '{}');
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+    return Object.fromEntries(Object.entries(raw).filter(([, v]) => typeof v === 'string' || v === null)) as Record<string, string | null>;
+  } catch { return {}; }
+}
+let modelHints: Record<string, string | null> = readModelHints();
+/** The model Studio last said this kind is made with (provisional until its state is read again); null when unknown. */
+export const modelChoiceHint = (kind: string): string | null => modelHints[kind] ?? null;
+
 /* Settings and the preloaded canvas live at the same time. They read one snapshot, even while a sign-in is waiting
    in the browser. Other tabs get an invalidation only; they read their own state from Studio. */
 let snapshot: ProvidersState | null = null;
@@ -156,6 +172,8 @@ function followSignIn() {
 function publish(next: ProvidersState) {
   const finished = snapshot?.signingIn?.provider && !next.signingIn?.provider;
   snapshot = next;
+  modelHints = { ...modelHints, ...(next.model ?? {}) };
+  try { window.localStorage.setItem(MODEL_HINTS, JSON.stringify(modelHints)); } catch { /* storage blocked: the server's state still comes */ }
   followSignIn();
   for (const notify of subscribers) notify();
   if (finished) announce();

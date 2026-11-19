@@ -7,10 +7,10 @@
  * window's page: Studio's editor, built together with the chat beside it (shell/), on Studio's own origin, so the
  * editor works as it does in a browser and the chat is a column of the same page. What happens between them happens
  * in the page (shell/bridge.ts); this process does what only the app can: the window, the agents, files on the disk,
- * ffmpeg, updates (preload.cjs). The window opens straight into the last project.
+ * ffmpeg (preload.cjs). The window opens straight into the last project. G-2/P0-3: no auto-update in this edition.
  */
-import { BaseWindow, Menu, Notification, WebContentsView, app, clipboard, dialog, ipcMain, nativeTheme, safeStorage, screen, shell } from 'electron';
-import { appendFileSync, existsSync, mkdirSync } from 'node:fs';
+import { BaseWindow, Menu, Notification, WebContentsView, app, clipboard, dialog, ipcMain, nativeTheme, safeStorage, screen, session, shell } from 'electron';
+import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { FLAVOR, IDENTITY, PRODUCT_NAME } from './flavor.mjs';
@@ -22,6 +22,8 @@ import { startWindowStudio } from './studio.mjs';
 import { CHAT_MIN, STUDIO_MIN, WINDOW_MIN, placeOnDisplays, readWindowState, writeWindowState } from './window-state.mjs';
 import { createPagePresentation, paintPage, preparePage, revealPage, syncPagePointer } from './page-presentation.mjs';
 import { closeTabOrWindow, keepWindowOnClose, quitAfterStudio } from './window-lifecycle.mjs';
+import { MAIN_WINDOW, createWindowRegistry, stageWindowId, windowsToCloseOnClose } from './window-registry.mjs';
+import { memoryVerdict, placeStageWindow, readStageState, writeStageState } from './stage-window.mjs';
 import { appLanguage } from './i18n/language.mjs';
 import { applicationMenuTemplate } from './menu.mjs';
 import { registerLocalAgentIpc } from './local-agents-ipc.mjs';
@@ -32,14 +34,15 @@ import { createOpenFilmAgent } from './openfilm-agent.mjs';
 import { AGENTS, checkAgentProgram, closeEverySession, diagnoseAgent, forgetAgentStatus, listAgents, localAgent, openAgentInstaller, openAgentSignIn, setChosenPaths, signOutAgent } from './agents.mjs';
 import { agentUsage, forgetAgentUsage } from './agent-usage.mjs';
 import { installOpenfilmCommand } from './openfilm-command.mjs';
-import { startUpdates } from './updates.mjs';
-import { stepAside } from './update-launch.mjs';
 import { ensureFfmpeg, ffmpegDir, ffmpegDownloadable, ffmpegIn, ffmpegOnPath } from './ffmpeg-runtime.mjs';
 import { PATH_SEP } from './environment.mjs';
 import { firstWindowsApps } from './windows-apps.mjs';
 import { createTabs, projectGone } from './tabs.mjs';
 import { turnNotice } from './turn-notices.mjs';
 import { restartDelay } from './studio-restart.mjs';
+import { createRuntimeManager } from './runtime/manager.mjs';
+import { RUNTIME_STATE, UPDATER_PROGRESS, registerRuntimeIpc, updateProgressOf } from './runtime/ipc.mjs';
+import { withCudaRuntime } from './runtime/cuda.mjs';
 
 const here = (path) => fileURLToPath(new URL(path, import.meta.url));
 const mac = process.platform === 'darwin';
@@ -73,10 +76,6 @@ const log = (line) => { try { appendFileSync(join(LOGS, 'studio.log'), line); } 
 
 if (!app.requestSingleInstanceLock()) {
   app.quit();
-} else if (mac && app.isPackaged && stepAside({ dir: DATA, version: app.getVersion(), bundleId: IDENTITY.bundleId, execPath: process.execPath, argv: process.argv })) {
-  /* opened while the update quitting started is being installed: running now would stop it, so the new version opens
-     when it is done (update-launch.mjs) */
-  app.exit(0);
 } else {
   app.on('second-instance', () => focusWindow());
   app.whenReady().then(start).catch((error) => {
@@ -93,10 +92,17 @@ let tabs = null;
 /** @type {Map<string, WebContentsView>} */
 const views = new Map();
 let pagePresentation = null;
+/** every window open (W1): the main one, whose tabs share its pages, and the stage window (W2), one per project */
+const opened = createWindowRegistry();
+/** @type {{ window: BaseWindow, view: WebContentsView, projectId: string, idle: NodeJS.Timeout | null } | null} */
+let stage = null;
 /** the page in front */
 const activeView = () => views.get(pagePresentation?.currentId() ?? tabs?.activeId() ?? HOME) ?? null;
-/** something every page is told (the theme, an update, the agents…) */
-const broadcast = (channel, value) => { for (const v of views.values()) if (!v.webContents.isDestroyed()) v.webContents.send(channel, value); };
+/** something every page is told (the theme, the agents…), the stage window's among them */
+const broadcast = (channel, value) => {
+  for (const v of views.values()) if (!v.webContents.isDestroyed()) v.webContents.send(channel, value);
+  if (stage && !stage.view.webContents.isDestroyed()) stage.view.webContents.send(channel, value);
+};
 /** the tab whose page this is, or null */
 const tabOf = (contents) => { for (const [id, v] of views) if (v.webContents === contents) return id; return null; };
 /** a tab behind for this long lets its page go (it comes back when shown), unless an agent works in it or it exports */
@@ -112,8 +118,6 @@ let ffmpegFound = null;
 /** ffmpeg is being downloaded (ffmpeg-runtime.mjs): Studio's "not found" at its start is not the last word */
 let ffmpegFetching = false;
 const tellFfmpeg = (state) => { ffmpegFound = state; broadcast('desktop:ffmpeg', state); };
-/** @type {ReturnType<typeof startUpdates> | null} */
-let updates = null;
 let quitting = false;
 let cancelWindowClose = () => {};
 /** @type {ReturnType<typeof registerLocalAgentIpc> | null} */
@@ -163,6 +167,12 @@ function guard(contents, allowed) {
 /** IPC only from a tab's page, its own main frame. */
 const fromPage = (event) => tabOf(event.sender) != null && event.senderFrame === event.sender.mainFrame;
 
+/** IPC from the stage window's page, its own main frame (it has no tab: nothing of the tabs' is its to ask). */
+const fromStage = (event) => Boolean(stage) && stage.view.webContents === event.sender && event.senderFrame === event.sender.mainFrame;
+
+/** IPC from a page of either window: what both are told (the theme, the hello). */
+const fromHost = (event) => fromPage(event) || fromStage(event);
+
 /** A page for a tab: Studio's editor at its project (or its launcher), on Studio's origin. */
 function makeView(tabId) {
   const v = new WebContentsView({
@@ -197,6 +207,164 @@ function makeView(tabId) {
 const HOME = 'home';
 /** Where a tab's page opens: its project (no tab: the projects). */
 const pageAddress = (tab, path = null) => `${studio.origin}/open?key=${studio.key}&to=${encodeURIComponent(path ?? (tab ? `/projects/${encodeURIComponent(tab.projectId)}` : '/'))}`;
+
+/** The stage window's page: the project's picture alone (Studio's ProjectView at ?scope=stage: no editor is mounted). */
+const stageAddress = (projectId) => `${studio.origin}/open?key=${studio.key}&to=${encodeURIComponent(`/projects/${encodeURIComponent(projectId)}?scope=stage`)}`;
+
+/** Whether the stage window is open, and the project it shows: told to every page (the main one draws its recall strip).
+ * `reason` says why it closed where the main page may want to say so (`recalled` is its own doing). */
+function tellStage(reason = null) {
+  broadcast('desktop:stage:state', { open: Boolean(stage), projectId: stage?.projectId ?? null, reason });
+}
+
+/** The stage window's one page fills it. */
+function fitStage() {
+  if (!stage || stage.window.isDestroyed()) return;
+  const { width, height } = stage.window.getContentBounds();
+  stage.view.setBounds({ x: 0, y: 0, width, height });
+}
+
+/** Where the stage window was left, for the next time it opens. */
+function saveStageState() {
+  if (stage) saveStageStateFor(stage.window);
+}
+
+/** How long after the stage window went idle its memory is read (W6): not while the film plays. */
+const STAGE_IDLE_MS = 30_000;
+/** The stage window's own session (its requests carry `x-openfilm-stage`: §8.3-4), kept in memory. */
+const STAGE_PARTITION = 'openfilm-stage';
+let stageSessionReady = false;
+
+/** The stage window's session, its requests saying which window they come from. */
+function stageSession() {
+  const partition = session.fromPartition(STAGE_PARTITION);
+  if (!stageSessionReady) {
+    stageSessionReady = true;
+    partition.webRequest.onBeforeSendHeaders({ urls: ['*://*/*'] }, (details, callback) => {
+      callback({ requestHeaders: { ...details.requestHeaders, 'x-openfilm-stage': '1' } });
+    });
+  }
+  return partition;
+}
+
+/** Arms the one memory read 30 s after the last playhead or load: a read, never a poll. */
+function touchStageIdle() {
+  if (!stage) return;
+  if (stage.idle) clearTimeout(stage.idle);
+  stage.idle = setTimeout(() => {
+    if (!stage) return;
+    stage.idle = null;
+    void measureStageMemory();
+  }, STAGE_IDLE_MS);
+  stage.idle.unref?.();
+}
+
+/**
+ * W6: the stage window's private memory, read three times a second apart after it went idle, by its middle value:
+ * logged with the main window's, the share of it, and whether both bounds hold.
+ */
+async function measureStageMemory() {
+  const shown = stage;
+  if (!shown || !win) return;
+  const read = async (contents) => {
+    try { const info = await contents.getProcessMemoryInfo(); return Number(info.private || info.residentSet || 0); } catch { return 0; }
+  };
+  const mainKB = await read(win.webContents);
+  const samples = [];
+  for (let i = 0; i < 3; i++) {
+    if (!stage || stage !== shown) return;
+    samples.push(await read(shown.view.webContents));
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+  }
+  log(`stage: memory ${JSON.stringify(memoryVerdict({ mainKB, stageSamplesKB: samples }))}\n`);
+}
+
+/** The picture in a window of its own, on a second screen: opened, or brought back in front. */
+function openStageWindow(projectId) {
+  if (!studio || !win || typeof projectId !== 'string' || !/^[\w-]+$/.test(projectId)) return false;
+  if (stage) {
+    if (stage.projectId === projectId) {
+      if (stage.window.isMinimized()) stage.window.restore();
+      stage.window.show();
+      stage.window.focus();
+      return true;
+    }
+    closeStageWindow('another project');
+  }
+  const placement = placeStageWindow(screen.getAllDisplays(), readStageState(DATA), win.getBounds());
+  const frame = new BaseWindow({
+    ...placement.bounds,
+    minWidth: 320,
+    minHeight: 200,
+    show: false,
+    title: `${PRODUCT_NAME} — Stage`,
+    backgroundColor: '#000000',
+    ...(windows ? { autoHideMenuBar: true, icon: here('../build/icon.png') } : {}),
+  });
+  /* its session registered first: every request it makes carries `x-openfilm-stage` (§8.3-4) */
+  stageSession();
+  const view = new WebContentsView({
+    webPreferences: {
+      partition: STAGE_PARTITION,
+      preload: here('./preload.cjs'),
+      contextIsolation: true,
+      sandbox: true,
+      nodeIntegration: false,
+      autoplayPolicy: 'no-user-gesture-required',
+      devTools: !app.isPackaged,
+    },
+  });
+  view.setBackgroundColor('#000000');
+  frame.contentView.addChildView(view);
+  stage = { window: frame, view, projectId, idle: null };
+  opened.add({ id: stageWindowId(projectId), kind: 'stage', window: frame });
+  fitStage();
+  guard(view.webContents, (url) => Boolean(studio) && url.startsWith(`${studio.origin}/`));
+  view.webContents.on('render-process-gone', (_event, details) => {
+    log(`stage: renderer gone (${details.reason}, ${details.exitCode})\n`);
+    if (details.reason !== 'clean-exit') closeStageWindow('page gone');
+  });
+  view.webContents.on('did-finish-load', () => {
+    touchStageIdle();
+    /* its page is up: the main one sends where its player is again (the stage opened before it could hear it) */
+    tellStage('ready');
+  });
+  view.webContents.on('did-fail-load', (_event, code, description, url, mainFrame) => {
+    if (mainFrame && code !== -3) log(`stage: ${description} (${code}) loading ${url.replace(/key=[^&]+/, 'key=…')}\n`);
+  });
+  frame.on('resize', fitStage);
+  frame.on('resized', saveStageState);
+  frame.on('moved', saveStageState);
+  /* closed by the person: the main window keeps its picture, and says it may be shown again */
+  frame.on('closed', () => { if (stage?.window === frame) closeStageWindow('closed'); });
+  frame.show();
+  void view.webContents.loadURL(stageAddress(projectId));
+  tellStage('opened');
+  return true;
+}
+
+/** Closes the stage window (the main window does not stop for it). */
+function closeStageWindow(reason = 'closed') {
+  const closing = stage;
+  if (!closing) return;
+  stage = null;
+  opened.remove(stageWindowId(closing.projectId));
+  if (closing.idle) { clearTimeout(closing.idle); closing.idle = null; }
+  if (!closing.window.isDestroyed()) {
+    saveStageStateFor(closing.window);
+    closing.window.destroy();
+  }
+  if (reason !== 'closed') log(`stage: closed (${reason})\n`);
+  tellStage(reason);
+}
+
+/** Where a stage window was left when it is closed from this side (its own file, stage-window.mjs). */
+function saveStageStateFor(frame) {
+  if (frame.isDestroyed()) return;
+  const bounds = frame.getNormalBounds();
+  writeStageState(DATA, { displayId: screen.getDisplayMatching(bounds).id, bounds });
+}
+
 
 /** Every page told of the tabs as they are now; kept for next time. */
 function tellTabs() {
@@ -485,6 +653,22 @@ function answerStudio(message, reply) {
 let startedAt = 0;
 let restartWait = 0;
 
+/** CUDA on demand and software updates (runtime/): one manager for the window's life, and the env Studio is run with */
+let runtimeManager = null;
+let liveEnv = null;
+
+/** The CUDA runtime the last run used, if its engine is still there: applied before the window opens. */
+function cachedCudaDir() {
+  try {
+    const said = JSON.parse(readFileSync(join(DATA, 'runtime-state.json'), 'utf8'));
+    const dir = String(said?.cudaRuntimeDir ?? '');
+    if (!dir) return null;
+    return existsSync(join(dir, process.platform === 'win32' ? 'audiocpp_cli.exe' : 'audiocpp_cli')) ? dir : null;
+  } catch {
+    return null;
+  }
+}
+
 async function runStudio(env) {
   startedAt = Date.now();
   studio = await startWindowStudio({
@@ -522,38 +706,11 @@ async function runStudio(env) {
     const at = v.webContents.getURL();
     await v.webContents.loadURL(pageAddress(tabs.get(id), at.startsWith('http') ? new URL(at).pathname : null));
   }
+  /* the stage window too: its page came from the Studio that stopped */
+  if (stage && !stage.view.webContents.isDestroyed()) await stage.view.webContents.loadURL(stageAddress(stage.projectId));
 }
 
 async function start() {
-  /* updates (updates.mjs): Restart waits while an agent's turn runs or Studio exports, either would be lost */
-  updates = startUpdates({
-    dataDir: DATA,
-    productName: PRODUCT_NAME,
-    getWindow: () => win,
-    onState: (next) => broadcast('desktop:update', next),
-    prepareRestart: async () => {
-      if (localAgents?.isBusy()) return { ok: false, error: 'agent-busy' };
-      /* Studio's quit-when-idle answers 409 while it exports; otherwise the window's Studio stays (studio-process.mjs
-         `stays`, 423), and is stopped in beforeInstall. No answer: no Studio, no export to lose. */
-      const res = studio && await fetch(`${studio.origin}/api/quit`, {
-        method: 'POST', headers: { 'x-studio-key': studio.key, 'content-type': 'application/json' },
-        body: JSON.stringify({ whenIdle: true }), signal: AbortSignal.timeout(3000),
-      }).catch(() => null);
-      return res?.status === 409 ? { ok: false, error: 'exporting' } : { ok: true };
-    },
-    /* what before-quit would do, done first (`quitting`), so the quit Squirrel starts is not held up or cancelled */
-    beforeInstall: async () => {
-      quitting = true;
-      localAgents?.closeAll();
-      closeEverySession();
-      for (const v of views.values()) v.webContents.on('will-prevent-unload', (event) => event.preventDefault());
-      await studio?.quit();
-      updates?.close();
-    },
-  });
-  /* an update quitting did not install is installed now, before anything else opens (update-launch.mjs) */
-  const launch = await updates.installAtLaunch({ language: state.language });
-  if (launch.installing) return;
   /* Windows' registered apps, read from now on: the first look at the agents and a conversation reopened at once wait for them */
   if (windows) void firstWindowsApps();
 
@@ -576,6 +733,27 @@ async function start() {
       ...(process.env.OPENFILM_API_URL ? { OPENFILM_API_URL: process.env.OPENFILM_API_URL } : {}),
     },
   });
+
+  /* CUDA 按需下载与自动更新：管理自己的状态；上次用过的 CUDA 运行时在 Studio 启动前就接上 */
+  const appliedCuda = cachedCudaDir();
+  runtimeManager = createRuntimeManager({
+    dataDir: DATA,
+    env,
+    localVersion: app.getVersion(),
+    appliedRuntimeDir: appliedCuda,
+    onState: (next) => {
+      broadcast(RUNTIME_STATE, next);
+      /* the work order's progress channel: the updater store listens to this one alone */
+      broadcast(UPDATER_PROGRESS, updateProgressOf(next));
+    },
+    onCudaReady: (dir) => {
+      log(`CUDA runtime ready (${dir}); Studio restarts to use it\n`);
+      if (liveEnv) Object.assign(liveEnv, withCudaRuntime(liveEnv, dir));
+      setTimeout(() => { try { studio?.close(); } catch { /* already gone */ } }, 1200);
+    },
+    onInstalling: () => { quitting = true; app.quit(); },
+  });
+  liveEnv = appliedCuda ? withCudaRuntime(env, appliedCuda) : env;
 
 
   /* what the installer brings (scripts/release.mjs): ffmpeg and ffprobe, first on the PATH of Studio and of the
@@ -608,7 +786,7 @@ async function start() {
     ...(windows ? { titleBarStyle: 'hidden', titleBarOverlay: overlayColours(theme), autoHideMenuBar: true, icon: here('../build/icon.png') } : {}),
   });
   if (state.maximized) win.maximize();
-  launch.dismiss();
+  opened.add({ id: MAIN_WINDOW, kind: 'main', window: win });
 
   win.on('resize', layout);
   /* the taskbar button a turn's notification set flashing (noticeTurn) stops once the window is in front */
@@ -618,11 +796,34 @@ async function start() {
   win.on('enter-full-screen', () => broadcast('desktop:full-screen', true));
   win.on('leave-full-screen', () => broadcast('desktop:full-screen', false));
   cancelWindowClose = keepWindowOnClose(win, { mac, isQuitting: () => quitting, save: saveState });
-  win.on('closed', () => { win = null; views.clear(); pagePresentation = null; app.quit(); });
+  /* the main window is the app: closed, the stage window closes with it and the app ends (W1) */
+  win.on('closed', () => {
+    const { close, quit } = windowsToCloseOnClose(opened.list(), MAIN_WINDOW);
+    if (close.length) closeStageWindow('main closed');
+    win = null;
+    views.clear();
+    pagePresentation = null;
+    opened.remove(MAIN_WINDOW);
+    if (quit) app.quit();
+  });
 
-  ipcMain.on('desktop:theme', (event, next) => { if (fromPage(event)) setTheme(next); });
-  /* the page's language, kept for what the app shows before a page is up (the update installed at launch), and
-     the menu bar's (showMenu) */
+  /* a screen unplugged: the stage window comes back to a screen still here (§8.1-8), and says so in the log */
+  screen.on('display-removed', () => {
+    if (!stage || stage.window.isDestroyed()) return;
+    const displays = screen.getAllDisplays();
+    const at = stage.window.getBounds();
+    const seen = displays.some((display) => {
+      const area = display.workArea;
+      return at.x + at.width / 2 >= area.x && at.x + at.width / 2 < area.x + area.width
+        && at.y + at.height / 2 >= area.y && at.y + at.height / 2 < area.y + area.height;
+    });
+    if (seen) return;
+    stage.window.setBounds(placeStageWindow(displays, null, win?.getBounds() ?? null).bounds);
+    log('stage: its screen went away, moved back to a screen here\n');
+  });
+
+  ipcMain.on('desktop:theme', (event, next) => { if (fromHost(event)) setTheme(next); });
+  /* the page's language, kept for what the app shows before a page is up, and the menu bar's (showMenu) */
   let menuLanguage = null;
   ipcMain.on('desktop:language', (event, next) => {
     if (!fromPage(event) || typeof next !== 'string' || next === state.language) return;
@@ -631,8 +832,40 @@ async function start() {
     showMenu();
   });
   ipcMain.handle('desktop:hello', (event) => {
-    if (!fromPage(event)) throw new Error('not the window\'s page');
-    return { flavor: FLAVOR, version: app.getVersion(), ffmpeg: ffmpegFound, update: updates?.snapshot() ?? null, chatOpen: state.chatOpen, chatWidth: state.chatWidth, chatMin: CHAT_MIN, studioMin: STUDIO_MIN, fullScreen: Boolean(win?.isFullScreen()) };
+    if (!fromHost(event)) throw new Error('not one of the window\'s pages');
+    return { flavor: FLAVOR, version: app.getVersion(), ffmpeg: ffmpegFound, chatOpen: state.chatOpen, chatWidth: state.chatWidth, chatMin: CHAT_MIN, studioMin: STUDIO_MIN, fullScreen: Boolean(win?.isFullScreen()) };
+  });
+
+  /* CUDA 按需下载与自动更新（runtime/ipc.mjs）：状态卡片与更新弹窗的通道，只接受本页自己的调用 */
+  registerRuntimeIpc({
+    ipcMain,
+    runtime: runtimeManager,
+    trusted: fromPage,
+    openPath: (path) => shell.openPath(path),
+    exportDir: LOGS,
+  });
+
+  /* ── the stage window (W2): the picture on a second screen, sharing this page's project and its player ── */
+  ipcMain.handle('desktop:stage:open', (event, opts) => {
+    if (!fromPage(event)) return { ok: false, open: false };
+    return { ok: openStageWindow(typeof opts?.projectId === 'string' ? opts.projectId : ''), open: Boolean(stage) };
+  });
+  ipcMain.handle('desktop:stage:close', (event) => {
+    if (!fromPage(event)) return { ok: false };
+    closeStageWindow('recalled');
+    return { ok: true };
+  });
+  ipcMain.handle('desktop:stage:status', (event) => (fromHost(event) ? { open: Boolean(stage), projectId: stage?.projectId ?? null } : { open: false, projectId: null }));
+  /* the main window's player, passed on to the stage window: it seeks when it drifts, and plays on the same line */
+  ipcMain.on('desktop:stage:playhead', (event, value) => {
+    /* only the page in front: a tab behind it would talk over the film being watched */
+    if (!fromPage(event) || !stage || activeView()?.webContents !== event.sender || !value || typeof value !== 'object') return;
+    const t = Number(value.t);
+    const rate = Number(value.rate);
+    if (!Number.isFinite(t) || !Number.isFinite(rate)) return;
+    if (stage.view.webContents.isDestroyed()) return;
+    stage.view.webContents.send('desktop:stage:playhead', { t, playing: value.playing === true, rate, rev: typeof value.rev === 'string' ? value.rev : null });
+    touchStageIdle();
   });
   /* the chat's column as the person left it (the page sizes it; the window keeps it for next time) */
   ipcMain.on('desktop:layout', (event, next) => {
@@ -801,7 +1034,7 @@ async function start() {
   });
   /* the app's part of Studio's diagnostic report (app-report.mjs): the agents as found now, each one's --version */
   const appReport = () => gatherAppReport({ list: () => roster.refresh(), check: checkAgentProgram }, {
-    version: app.getVersion(), flavor: FLAVOR, packaged: app.isPackaged, channel: updates?.snapshot()?.channel ?? null,
+    version: app.getVersion(), flavor: FLAVOR, packaged: app.isPackaged,
     electron: process.versions.electron, pathSource: lastPathSource(),
   });
   agentHandle('desktop:agents:report', appReport);
@@ -832,11 +1065,6 @@ async function start() {
     return image && !image.isEmpty() ? image.toJPEG(88).toString('base64') : null;
   });
 
-  ipcMain.handle('desktop:update-restart', (event) => (fromPage(event) ? updates?.restart() : { ok: false }));
-  /* Settings → About: the state now, and a check that answers with the state it ends in (no dialog) */
-  ipcMain.handle('desktop:update-state', (event) => (fromPage(event) ? updates?.snapshot() ?? null : null));
-  ipcMain.handle('desktop:update-check', (event) => (fromPage(event) ? updates?.check() ?? null : null));
-
   /* the menu bar speaks the page's language (the system's until the page says), built again when it changes */
   function showMenu() {
     const language = appLanguage(state.language, app.getPreferredSystemLanguages());
@@ -863,11 +1091,6 @@ async function start() {
         },
         pick: (n) => { const list = tabs?.list() ?? []; const tab = n === 9 ? list.at(-1) : list[n - 1]; if (tab) showTab(tab.id); },
       },
-      updates: updates.packaged ? {
-        check: () => updates.manualCheck(menuLanguage),
-        beta: updates.channel() === 'beta',
-        setBeta: (on) => updates.setChannel(on ? 'beta' : 'stable'),
-      } : null,
     })));
   }
   showMenu();
@@ -882,8 +1105,10 @@ async function start() {
     }).then(() => tellFfmpeg(true), (error) => { log(`ffmpeg did not download: ${error.message}\n`); tellFfmpeg({ state: 'failed', message: error.message }); })
       .finally(() => { ffmpegFetching = false; });
   }
+  /* 显卡探测与 CUDA 下载在后台进行：窗口先开，进度在状态卡片上 */
+  void runtimeManager.start();
   try {
-    await runStudio(env);
+    await runStudio(liveEnv);
   } catch (error) {
     log(`Studio did not start: ${error.stack ?? error}\n`);
     const v = makeView('failed');
@@ -894,6 +1119,7 @@ async function start() {
 
 /* a terminal's Ctrl-C, or the launcher passing one on: quit the way the menu does, so Studio writes its history */
 process.on('SIGINT', () => app.quit());
+app.on('before-quit', () => { runtimeManager?.dispose(); });
 process.on('SIGTERM', () => app.quit());
 app.on('activate', () => focusWindow());
 app.on('window-all-closed', () => app.quit());

@@ -31,7 +31,7 @@ export const STALE_MS = 6 * 60 * 60 * 1000;
 /** Whether a process is still running. @param {number} pid */
 function alive(pid) {
   if (!Number.isInteger(pid) || pid <= 0) return false;
-  try { process.kill(pid, 0); return true; } catch (e) { return e?.code === 'EPERM'; }
+  try { process.kill(pid, 0); return true; } catch (e) { return /** @type {{ code?: string }} */ (e)?.code === 'EPERM'; }
 }
 
 /**

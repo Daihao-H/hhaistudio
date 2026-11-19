@@ -223,15 +223,21 @@ function complete(entry, folder) {
 let reading = null;
 
 /**
- * Discover read again, unless it was read less than `fresh` ms ago (then what it said then), one reading at a time
- * however many ask: Studio as it starts, Discover as it opens, an empty conversation's first cards.
+ * Discover read again when the person asks for it (opening Discover or its refresh), unless it was read less than
+ * `fresh` ms ago; one reading at a time however many ask. The bundled/previous catalog is always usable: a remote index
+ * that cannot be reached silently leaves it as it was (no error, no empty Discover).
  * @param {{ fresh?: number }} [options] @returns {Promise<Catalog>}
  */
 export async function readDiscover({ fresh = 0 } = {}) {
   await seedCatalog().catch(() => null);
   const now = readCatalog();
   if (now && !now.incomplete?.length && Date.now() - Date.parse(now.read) < fresh) return Promise.resolve(now);
-  reading ??= refreshCatalog().finally(() => { reading = null; });
+  reading ??= refreshCatalog().catch((error) => {
+    /* 远端不可达：随包/上次读到的目录照旧可用，不把 Discover 变成错误 */
+    const had = readCatalog();
+    if (had) return had;
+    throw error;
+  }).finally(() => { reading = null; });
   return reading;
 }
 

@@ -14,7 +14,7 @@ const BARS = 96;
 /** how far below the window a row's peaks are asked for, in px */
 const AHEAD = '200px 0px';
 
-export function LazyWaveform({ id, className = '' }: { id: string; className?: string }) {
+export function LazyWaveform({ id, className = '', played = 0 }: { id: string; className?: string; played?: number }) {
   const box = React.useRef<HTMLSpanElement>(null);
   const [peaks, setPeaks] = React.useState<number[] | null>(null);
 
@@ -45,13 +45,15 @@ export function LazyWaveform({ id, className = '' }: { id: string; className?: s
   }, [id, peaks]);
 
   const bars = React.useMemo(() => binsOf(peaks), [peaks]);
+  const lit = Math.max(0, Math.min(1, played)) * BARS;
   return (
     <span ref={box} aria-hidden className={`relative block w-full ${className}`}>
       {bars ? (
         <svg viewBox={`0 0 ${BARS} 100`} preserveAspectRatio="none" className="block h-full w-full">
           {bars.map((level, i) => {
             const tall = Math.max(2, level * 100);
-            return <rect key={i} x={i + 0.15} y={(100 - tall) / 2} width={0.7} height={tall} rx={0.35} fill="var(--text-faint)" />;
+            return <rect key={i} x={i + 0.15} y={(100 - tall) / 2} width={0.7} height={tall} rx={0.35}
+              fill={i < lit ? 'var(--accent)' : 'var(--text-faint)'} />;
           })}
         </svg>
       ) : (

@@ -66,6 +66,11 @@ test('no balance left, as each service says it, is one outcome with the service\
     { provider: 'Anthropic', url: 'https://console.anthropic.com/settings/billing' });
   assert.deepEqual(balance(own('https://openrouter.ai/api/v1'), '402 This request requires more credits, or fewer max_tokens.'), { provider: 'OpenRouter', url: 'https://openrouter.ai/settings/credits' });
   assert.deepEqual(balance(own('https://llm.example.com:8443/v1'), '402 Payment Required'), { provider: 'llm.example.com:8443', url: null }, 'a service not known here: named, no page');
+  /* the app's own account is not offered any more: no top-up page, and no dead link in the words */
+  assert.deepEqual(balance(own('https://openfilm.dev/v1/agent'), '402 Payment Required'), { provider: 'openfilm.dev', url: null });
+  const oldAccount = outOfBalance(own('https://openfilm.dev/v1/agent'), new Error('402 Payment Required')).message;
+  assert.doesNotMatch(oldAccount, /Top it up there/);
+  assert.doesNotMatch(oldAccount, /openfilm\.dev/, 'the words name no upstream either');
   /* the reason can come as the error's data (ACP's internal error) */
   assert.equal(outOfBalance(own('https://api.deepseek.com/v1'), { message: 'Internal error', data: { details: '402 Insufficient Balance' } })?.code, 'balance');
   assert.equal(balance(own('https://api.openai.com/v1'), '429 Rate limit reached for gpt-6 in organization org-1 on tokens per min'), null);

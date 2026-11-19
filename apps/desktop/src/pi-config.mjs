@@ -242,9 +242,9 @@ export function contextUsed(message, model) {
   return { used: (u.input ?? 0) + (u.cacheRead ?? 0) + (u.cacheWrite ?? 0) + (u.output ?? 0), size: model.contextWindow };
 }
 
-/** Where each service the person's own key may be for is topped up, by its address. */
+/** Where each service the person's own key may be for is topped up, by its address. The app's own account is not
+ * offered any more: an address not listed here gets the generic "switch service" wording, with no top-up link. */
 const BILLING = [
-  { host: /(^|\.)openfilm\.dev$/, name: 'HHAIStudio', url: 'https://openfilm.dev/account' },
   { host: /(^|\.)openai\.com$/, name: 'OpenAI', url: 'https://platform.openai.com/settings/organization/billing' },
   { host: /(^|\.)anthropic\.com$/, name: 'Anthropic', url: 'https://console.anthropic.com/settings/billing' },
   { host: /(^|\.)openrouter\.ai$/, name: 'OpenRouter', url: 'https://openrouter.ai/settings/credits' },
@@ -272,5 +272,8 @@ export function outOfBalance(provider, error) {
   try { ({ host } = new URL(provider.baseUrl)); } catch { /* no address: named by its id */ }
   const known = BILLING.find((b) => b.host.test(host.replace(/:\d+$/, '')));
   const balance = { provider: known?.name ?? (host || provider.id), url: known?.url ?? null };
-  return Object.assign(new Error(`${balance.provider} doesn't have enough balance for this. Top it up there, or switch to another service, then try again.`), { code: 'balance', balance });
+  /* no page to send them to: say what can be done here, never a dead top-up link or an upstream brand */
+  const next = known?.url ? 'Top it up there, or switch to another service, then try again.' : 'Switch to another service, then try again.';
+  const who = known?.name ?? 'This model service';
+  return Object.assign(new Error(`${who} doesn't have enough balance for this. ${next}`), { code: 'balance', balance });
 }

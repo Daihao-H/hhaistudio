@@ -11,11 +11,14 @@
  */
 import { manifest } from '../../src/library-semantic.mjs';
 import { loadEmbedder } from '../../src/sentence-model.mjs';
-import { cosineSimilarity } from '../ui/src/components/library/sfx/lib/similarity.ts';
+import { cosineSimilarity } from './cosine.mjs';
 import { cancelLibraryFetch, libraryFileFetched, libraryFileState } from './library.mjs';
 import { folderList, readAnalysesByIds, readLibrary, upsertAnalyses } from './sfx-library.mjs';
 
 /** @typedef {(text: string) => Promise<Float32Array>} Embed */
+/** @typedef {{ id: string, meta?: Record<string, unknown> | null, duration?: number }} LocalAsset */
+/** @typedef {{ name?: unknown, folder?: unknown, tags?: unknown[] }} LocalSound */
+/** @typedef {{ assetId?: string, duration?: number, textEmbedding?: number[] }} KnownAnalysis */
 
 /** @type {Promise<Embed> | null} */
 let embedPromise = null;
@@ -123,7 +126,7 @@ export function ensureEmbedder() {
   return embedPromise;
 }
 
-/** 查询向量化：E5 要求 `query: ` 前缀；query 为空返回 null，U-303 据此跳过语义。 @returns {Promise<Float32Array | null>} */
+/** 查询向量化：E5 要求 `query: ` 前缀；query 为空返回 null，U-303 据此跳过语义。 @param {unknown} query @returns {Promise<Float32Array | null>} */
 export async function embedQuery(query) {
   const text = String(query ?? '').trim();
   if (!text) return null;
@@ -131,7 +134,7 @@ export async function embedQuery(query) {
   return embed(`query: ${text}`);
 }
 
-/** 一条本地素材的 passage 文本（自带 `passage: ` 前缀，直接送 embed，不再叠加前缀）。 */
+/** 一条本地素材的 passage 文本（自带 `passage: ` 前缀，直接送 embed，不再叠加前缀）。 @param {LocalSound | null | undefined} asset */
 export function passageOfLocal(asset) {
   const name = String(asset?.name ?? '');
   const folder = String(asset?.folder ?? '');
@@ -139,7 +142,7 @@ export function passageOfLocal(asset) {
   return `passage: sound: ${name}（${folder}）.${tags.length ? ` ${tags.join(', ')}.` : ''}`;
 }
 
-/** 文本向量余弦：传文本向量，绝不拿音色指纹 embedding 进来。 */
+/** 文本向量余弦：传文本向量，绝不拿音色指纹 embedding 进来。 @param {number[]} a @param {number[]} b */
 export function cos(a, b) {
   return cosineSimilarity(a, b);
 }
@@ -151,13 +154,14 @@ export function cos(a, b) {
  */
 export async function backfillTextEmbeddings({ batch = 32 } = {}) {
   const embed = await ensureEmbedder();
-  const { assets, tags } = readLibrary();
-  const byId = new Map(assets.map((a) => [a.id, { ...a, folder: folderList(a.meta)[0] ?? '', tags: tags[a.id] ?? [] }]));
+  const { assets, tags: rawTags } = readLibrary();
+  const tags = /** @type {Record<string, unknown[]>} */ (rawTags);
+  const byId = new Map(assets.map((/** @type {LocalAsset} */ a) => [a.id, { ...a, folder: folderList(a.meta)[0] ?? '', tags: tags[a.id] ?? [] }]));
   const ids = [...byId.keys()];
   let filled = 0;
   for (let i = 0; i < ids.length; i += batch) {
     const part = ids.slice(i, i + batch);
-    const known = readAnalysesByIds(part, { withEmbedding: true, withTextEmbedding: true });
+    const known = /** @type {Record<string, KnownAnalysis>} */ (readAnalysesByIds(part, { withEmbedding: true, withTextEmbedding: true }));
     const writes = [];
     for (const id of part) {
       const have = known[id]?.textEmbedding;

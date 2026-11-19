@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { exampleSeconds, listExamples, readExamples } from './examples.mjs';
@@ -14,7 +14,7 @@ test('an index\'s examples: each with the address that fetches its folder, its p
       { folder: 'untitled' },
       { folder: 'abs', title: 'Abs', poster: 'https://example.com/p.png', duration: 12 },
     ],
-  });
+  }, 'https://raw.githubusercontent.com/openfilm/examples/main/examples.json');
   assert.deepEqual(examples, [
     {
       id: 'one-prompt', title: 'One Prompt', description: 'Every frame is code.', duration: 89,
@@ -25,6 +25,9 @@ test('an index\'s examples: each with the address that fetches its folder, its p
     },
     { id: 'abs', title: 'Abs', description: '', duration: 12, poster: 'https://example.com/p.png', video: null, url: 'https://github.com/openfilm/examples/tree/main/abs', category: null, segments: [] },
   ]);
+  /* the bundled index's own media is served from the package, not from a host */
+  assert.equal(readExamples({ examples: [{ folder: 'one-prompt', title: 'One', poster: 'one-prompt/look.png' }] })[0].poster,
+    '/api/examples/file/one-prompt/look.png');
   /* another repository: named by the index, or the one it is read from */
   assert.equal(readExamples({ repo: 'https://github.com/a/b', branch: 'dev', examples: [{ folder: 'x', title: 'X' }] })[0].url, 'https://github.com/a/b/tree/dev/x');
   assert.equal(readExamples({ examples: [{ folder: 'x', title: 'X' }] }, 'https://raw.githubusercontent.com/c/d/trunk/examples.json')[0].url, 'https://github.com/c/d/tree/trunk/x');
@@ -79,21 +82,15 @@ test('an example\'s folder: beside a local index, or fetched into the cache and 
   assert.equal(fetched, 2, 'a day on: fetched again');
 });
 
-test('GitHub\'s index shows at once: the copy OpenFilm came with, then the last one read, while GitHub is asked', async () => {
-  const { EXAMPLES_INDEX, listExamples } = await import('./examples.mjs');
-  const home = mkdtempSync(join(tmpdir(), 'of-examples-home-'));
-  let answer;
-  const slow = () => new Promise((done) => { answer = done; });
-  /* GitHub does not answer yet: the copy that came with OpenFilm, its posters served from it */
-  const first = await listExamples({ source: EXAMPLES_INDEX, fetchImpl: slow, home });
-  assert.ok(first.length > 0, 'examples at once');
+test('the bundled index is read without touching the network; no copy at all: none, with a Chinese reason', async () => {
+  const { EXAMPLES_OFF_REASON, listExamples } = await import('./examples.mjs');
+  let asked = 0;
+  const offline = (async () => { asked++; throw new Error('offline'); });
+  const first = await listExamples({ fetchImpl: offline });
+  assert.ok(first.length > 0, 'the copy that comes with OpenFilm has examples');
   assert.ok(first.every((e) => e.poster?.startsWith('/api/examples/file/')), 'posters from the copy');
-  /* GitHub answers with a newer index: kept, and in Studio's home for the next start */
-  const newer = { repo: 'https://github.com/openfilm/examples', branch: 'main', examples: [{ folder: 'fresh-one', title: 'Fresh one', poster: 'fresh-one/look.jpg' }] };
-  answer({ ok: true, json: async () => newer });
-  await new Promise((done) => setTimeout(done, 20));
-  const second = await listExamples({ source: EXAMPLES_INDEX, fetchImpl: slow, home });
-  assert.deepEqual(second.map((e) => e.id), ['fresh-one']);
-  assert.equal(second[0].poster, 'https://raw.githubusercontent.com/openfilm/examples/main/fresh-one/look.jpg', 'a poster the copy does not have comes from GitHub');
-  assert.ok(existsSync(join(home, 'cache', 'examples-index.json')));
+  assert.equal(asked, 0, 'the default read never asks the network');
+  assert.deepEqual(await listExamples({ source: '', fetchImpl: offline }), [], 'no copy: no examples');
+  assert.equal(asked, 0, 'and still no request');
+  assert.match(EXAMPLES_OFF_REASON, /未随包提供/, 'a Chinese reason for the log');
 });

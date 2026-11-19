@@ -27,6 +27,7 @@ import { studioHost } from '@/lib/host';
 import { SourceError, sourcesApi, type Example } from '@/lib/project-sources';
 import { LIST_WAIT_MS, within } from '@/lib/projects-page';
 import { readLastSubtitleStyle } from '@/lib/subtitles';
+import { Card, CardActions, CardButton } from './Card';
 import { ConfirmDialog } from './ConfirmDialog';
 import { ProjectsView, type LibraryProject } from './ProjectsView';
 import { FolderBrowserDialog, GitHubDialog } from './ProjectSources';
@@ -38,6 +39,28 @@ import { LARGE_DIALOG_SIZE } from './dialog-chrome';
 /* each card's picture: its own cover, else the film's middle frame, drawn by Studio (cached until film.html changes);
    none for a project whose folder is gone (its card shows its color) */
 const posterOf = (p: LibraryProject) => (p.missing ? undefined : posterUrl(p));
+
+/** The reasons a creation can fail for, each said in the person's language (`projects.create.error.*`, `.hint.*`). */
+const CREATE_REASONS = new Set(['permission', 'no-space', 'exists', 'busy', 'missing-path', 'readonly']);
+/** What a failed creation said, as the dialog acts on it. */
+type CreateFailure = { reason: string; message: string; code?: string; path?: string; hint?: string };
+
+const messageOf = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
+/** The API's `/api/projects` refusal as a creation failure (reason, path, hint: studio/server/projects.mjs). */
+function createFailureOf(e: unknown): CreateFailure {
+  if (e instanceof ApiError) {
+    const reason = typeof e.body.reason === 'string' ? e.body.reason : '';
+    return {
+      reason: CREATE_REASONS.has(reason) ? reason : 'unknown',
+      message: e.message,
+      ...(typeof e.body.code === 'string' ? { code: e.body.code } : {}),
+      ...(typeof e.body.path === 'string' ? { path: e.body.path } : {}),
+      ...(typeof e.body.hint === 'string' ? { hint: e.body.hint } : {}),
+    };
+  }
+  return { reason: 'unknown', message: messageOf(e) };
+}
 
 function useProjectLibrary(open: boolean) {
   const t = useT();
@@ -269,6 +292,9 @@ export function ProjectsPopover({
   const t = useT();
   const lib = useProjectLibrary(open);
   const { flash } = lib;
+  /* a creation that failed, or one made without its first film.html: said with what to do about it
+     (reason, path and hint from studio/server/projects.mjs); with a projectId it was made and only needs opening */
+  const [createNotice, setCreateNotice] = React.useState<{ failure: CreateFailure; folderId: string | null; projectId?: string } | null>(null);
   const cover = useProjectCover(lib.coverChanged, React.useCallback(() => flash(t('projects.coverFailed')), [flash, t]));
   /* each time it opens: the projects (the examples are a switch away), or the examples when asked for */
   const [view, setView] = React.useState<LauncherView>('projects');
@@ -286,10 +312,15 @@ export function ProjectsPopover({
 
   React.useEffect(() => {
     if (!open) return undefined;
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && !e.defaultPrevented && !pendingDelete && !pendingFolder && !askStart) close(); };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.defaultPrevented) return;
+      /* the creation failure is said over this dialog: Esc puts it away first */
+      if (createNotice) { setCreateNotice(null); return; }
+      if (!pendingDelete && !pendingFolder && !askStart) close();
+    };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [open, close, pendingDelete, pendingFolder, askStart]);
+  }, [open, close, pendingDelete, pendingFolder, askStart, createNotice]);
 
   const go = (projectId: string, kind: 'creating' | 'opening') => {
     /* the project already open: nowhere to go, and an "Opening" that would never end */
@@ -351,10 +382,72 @@ export function ProjectsPopover({
     setBusy('creating');
     try {
       const project = await newProjectIn(folderId, { create: () => api.newProject(t('project.untitled'), readLastSubtitleStyle() ?? undefined), move: folderApi.move });
-      go(project.id, 'creating');
-    } catch {
+      /* it was made, but its first film.html could not be written: said, not hidden, before it opens */
+      if (project.warning) {
+        setBusy(null);
+        setCreateNotice({ failure: project.warning, folderId, projectId: project.id });
+      } else go(project.id, 'creating');
+    } catch (e) {
       setBusy(null);
-      lib.flash(t('projects.localProjectFailed'));
+      setCreateNotice({ failure: createFailureOf(e), folderId });
+    }
+  }
+
+  /** What a refusal says, in the person's language: the disk's reason when it is one the dialog knows, else the API's own words. */
+  function refusalText(f: { reason: string; message: string; path?: string; code?: string }): string {
+    if (!CREATE_REASONS.has(f.reason)) return f.code ? t('projects.create.error.unknown').replace('{code}', f.code) : f.message;
+    return t(`projects.create.error.${f.reason}`).replace('{path}', f.path ?? '');
+  }
+
+  /** The failure, with what can be done about it. */
+  function failureBody(f: CreateFailure): string {
+    return `${refusalText(f)}\n${t(CREATE_REASONS.has(f.reason) ? `projects.create.hint.${f.reason}` : 'projects.create.hint.unknown')}`;
+  }
+
+  function retryCreate() {
+    const pending = createNotice;
+    if (!pending || pending.projectId) return;
+    setCreateNotice(null);
+    void newProject(pending.folderId);
+  }
+
+  /** The project was made, whatever its first film.html did: open it. */
+  function openCreated() {
+    const made = createNotice;
+    if (!made?.projectId) return;
+    setCreateNotice(null);
+    go(made.projectId, 'creating');
+  }
+
+  /** Copy what failed, for a report (the log has the same, in full). */
+  async function copyFailure() {
+    const f = createNotice?.failure;
+    if (!f) return;
+    const text = [failureBody(f), f.path ? `path: ${f.path}` : '', f.code ? `code: ${f.code}` : '', `message: ${f.message}`, 'log: .hhai-studio/logs/projects.log'].filter(Boolean).join('\n');
+    try {
+      await navigator.clipboard.writeText(text);
+      flash(t('connection.copied'));
+    } catch {
+      flash(t('projects.createCopyFailed'));
+    }
+  }
+
+  /** A library folder the person picks instead (kept in prefs.json, as in Settings), then the project again. */
+  async function changeLibraryFolder() {
+    const pending = createNotice;
+    if (!pending || pending.projectId) return;
+    try {
+      const at = pending.failure.path;
+      const folder = studioHost?.folders
+        ? await studioHost.folders.pick({ title: t('projects.createChooseFolder'), ...(at ? { at } : {}) })
+        : await api.pickFolder(t('projects.createChooseFolder'), at);
+      if (!folder) return;
+      await api.setPrefs({ projectsFolder: folder });
+      window.dispatchEvent(new Event(LIBRARY_EVENT));
+      setCreateNotice(null);
+      void newProject(pending.folderId);
+    } catch (e) {
+      flash(t('projects.createFolderFailed').replace('{error}', messageOf(e)));
     }
   }
 
@@ -631,6 +724,33 @@ export function ProjectsPopover({
           });
         }}
       />
+      {createNotice ? (
+        <div
+          className="fixed inset-0 z-[10100] flex items-center justify-center bg-black/45 p-4 backdrop-blur-[2px]"
+          style={{ animation: 'openfilm-rise 0.16s ease-out both' }}
+          onClick={() => setCreateNotice(null)}
+        >
+          <div className="w-full max-w-[460px]" onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true" aria-label={t(createNotice.projectId ? 'projects.createWarningTitle' : 'projects.createFailedTitle')}>
+            <Card
+              title={t(createNotice.projectId ? 'projects.createWarningTitle' : 'projects.createFailedTitle')}
+              body={createNotice.projectId ? t('projects.createWarning').replace('{reason}', refusalText(createNotice.failure)) : failureBody(createNotice.failure)}
+              onClose={() => setCreateNotice(null)}
+            >
+              <CardActions>
+                <CardButton weight="quiet" onClick={() => void copyFailure()}>{t('projects.createCopy')}</CardButton>
+                {createNotice.projectId ? (
+                  <CardButton weight="primary" onClick={openCreated}>{t('projects.createOpen')}</CardButton>
+                ) : (
+                  <>
+                    <CardButton onClick={() => void changeLibraryFolder()}>{t('projects.createElsewhere')}</CardButton>
+                    <CardButton weight="primary" onClick={retryCreate}>{t('projects.createRetry')}</CardButton>
+                  </>
+                )}
+              </CardActions>
+            </Card>
+          </div>
+        </div>
+      ) : null}
     </>
   );
   return createPortal(content, document.body);

@@ -46,6 +46,8 @@ export function visibleDockPanels(layout: WorkspaceLayout, hasChat: boolean): Se
   return new Set(dockPanels(layout.mode).filter(panel => {
     if (panel === 'chat') return hasChat && layout.chat;
     if (panel === 'library') return layout.assets && (layout.libraryDock !== 'chat' || !hasChat);
+    /* the picture watched in a window of its own (W2): its pane goes, and the dock hands its room to the rest */
+    if (panel === 'viewer') return layout.stage;
     const flag = panelFlag(panel); return !flag || layout[flag];
   }));
 }

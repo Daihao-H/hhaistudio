@@ -66,11 +66,13 @@ export function useLocalModels() {
 
 export type LocalModelsHook = ReturnType<typeof useLocalModels>;
 
-/** A model the scan found in one of the roots (Settings → Services → Model folder): its id carries the file's
-    absolute path (`scan:` + it, URL-encoded), so a generate call can name the file directly. */
+/** A model the scan found in one of the roots (Settings → Services → Model folder): its id carries its root and the
+    path inside it (`scan:` + `root|rel`, URL-encoded), never a machine path of its own, so the same folder moved to
+    another computer is still recognised. `folder`/`rel` are the parts, for showing. */
 export interface ScanModel {
   id: string;
-  kind: 'music' | 'sfx';
+  /** which kind it can make: the scan families now cover voice (tts) as well as music and sound effects */
+  kind: LocalKind;
   family: string;
   name: string;
   folder: string;
@@ -78,8 +80,8 @@ export interface ScanModel {
   bytes: number;
 }
 
-/** What GET /api/local-models/folders answers: the roots and the models they hold, and which one is chosen. */
-export interface ModelFolders {
+/** One kind's roots, what the scan found in them, and the model chosen for that kind. */
+export interface KindFolders {
   root: string;
   folders: string[];
   models: ScanModel[];
@@ -89,21 +91,117 @@ export interface ModelFolders {
   rootExists: boolean;
 }
 
-/** The scan roots and their models, asked once and again by `refresh`; `problem` says why an answer could not be read. */
-export function useLocalModelFolders() {
-  const [data, setData] = React.useState<ModelFolders | null>(null);
-  const [problem, setProblem] = React.useState<string | null>(null);
-  const refresh = React.useCallback(() => {
-    void fetch('/api/local-models/folders', { cache: 'no-store' })
-      .then(async (res) => {
-        const body = await res.json().catch(() => ({})) as ModelFolders & { error?: string };
-        if (!res.ok) throw new Error(body.error ?? `HTTP ${res.status}`);
-        setData(body);
-        setProblem(null);
-      }, (e: Error) => setProblem(e.message));
-  }, []);
-  React.useEffect(() => { refresh(); }, [refresh]);
-  return { data, problem, refresh };
+/** What GET `/api/local-models/folders?kind=<k>` answers, for every kind (extensible as the kinds grow). */
+export type ModelFolders = Partial<Record<LocalKind, KindFolders>>;
+
+/** The kinds with their own folder configuration in this release (extensible as more kinds get one). */
+export type FolderKind = 'tts' | 'music' | 'sfx';
+export const FOLDER_KINDS: FolderKind[] = ['tts', 'music', 'sfx'];
+
+/** The result of one folder action, so the caller can put a refusal in the person's own language. */
+export interface FolderActionResult { ok: boolean; code?: string; error?: string }
+
+/* One shared folders snapshot for Settings and every workbench instance, in the same module-level snapshot +
+   subscribers shape as providers.ts: read once, changed anywhere, seen everywhere without reopening a drawer. */
+interface FoldersStore {
+  data: ModelFolders | null;
+  problem: string | null;
+  /** a full re-scan of all kinds is under way */
+  refreshing: boolean;
+}
+let foldersSnapshot: FoldersStore = { data: null, problem: null, refreshing: false };
+let foldersRevision = 0;
+const foldersSubscribers = new Set<() => void>();
+const foldersCurrent = () => foldersSnapshot;
+const foldersPublish = (patch: Partial<FoldersStore>) => {
+  foldersSnapshot = { ...foldersSnapshot, ...patch };
+  for (const notify of foldersSubscribers) notify();
+};
+
+const withKind = (kind: FolderKind) => `kind=${encodeURIComponent(kind)}`;
+
+/** GET one kind's folders. The write routes carry the same `kind` query, so the three never share a store. */
+async function readFolders(kind: FolderKind): Promise<KindFolders> {
+  const res = await fetch(`/api/local-models/folders?${withKind(kind)}`, { cache: 'no-store' });
+  const body = await res.json().catch(() => ({})) as KindFolders & { error?: string };
+  if (!res.ok) throw new Error(body.error ?? `HTTP ${res.status}`);
+  return body;
+}
+
+/** Re-read the given kinds and publish them together; a write started meanwhile makes this answer stale. */
+function reload(kinds: readonly FolderKind[], refreshing = false): Promise<boolean> {
+  const started = foldersRevision;
+  if (refreshing) foldersPublish({ refreshing: true });
+  return Promise.all(kinds.map((kind) => readFolders(kind))).then((answers) => {
+    if (started !== foldersRevision) return false;
+    const next: ModelFolders = { ...foldersSnapshot.data };
+    kinds.forEach((kind, i) => { next[kind] = answers[i]!; });
+    foldersPublish({ data: next, problem: null, refreshing: false });
+    return true;
+  }, (e: Error) => {
+    if (started !== foldersRevision) return false;
+    foldersPublish({ problem: e.message, refreshing: false });
+    return false;
+  });
+}
+
+/** One folders API write; the server answers with that kind's fresh state, published at once so every view follows. */
+async function foldersWrite(kind: FolderKind, path: string, method: string, body?: unknown): Promise<FolderActionResult> {
+  foldersRevision++;
+  const started = foldersRevision;
+  try {
+    const res = await fetch(path, {
+      method, cache: 'no-store',
+      ...(body === undefined ? {} : { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }),
+    });
+    const answer = await res.json().catch(() => ({})) as KindFolders & { code?: string; error?: string };
+    if (!res.ok) return { ok: false, code: answer.code, error: answer.error };
+    if (started === foldersRevision) {
+      /* a server that answers with the kind's state saves a read; otherwise ask for it again */
+      const data = Array.isArray(answer.models)
+        ? { ...foldersSnapshot.data, [kind]: answer as KindFolders }
+        : foldersSnapshot.data;
+      foldersPublish({ data, problem: null });
+      if (!Array.isArray(answer.models)) void reload([kind]);
+    }
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, error: e instanceof Error && e.message ? e.message : String(e) };
+  }
+}
+
+function foldersSubscribe(notify: () => void) {
+  foldersSubscribers.add(notify);
+  if (foldersSubscribers.size === 1) void reload(FOLDER_KINDS);
+  return () => { foldersSubscribers.delete(notify); };
+}
+
+export interface FoldersHook {
+  data: ModelFolders | null;
+  problem: string | null;
+  refreshing: boolean;
+  /** re-scan every kind together; resolves whether all reads succeeded */
+  refreshAll: () => Promise<boolean>;
+  /** re-read one kind, or all of them when none is given */
+  refresh: (kinds?: FolderKind[]) => void;
+  setRoot: (kind: FolderKind, path: string | null) => Promise<FolderActionResult>;
+  addFolder: (kind: FolderKind, path: string) => Promise<FolderActionResult>;
+  removeFolder: (kind: FolderKind, path: string) => Promise<FolderActionResult>;
+  select: (kind: FolderKind, id: string | null) => Promise<FolderActionResult>;
+}
+
+/** The folders, shared by Settings and every workbench: one snapshot, one refresh, seen everywhere. */
+export function useLocalModelFolders(): FoldersHook {
+  const { data, problem, refreshing } = React.useSyncExternalStore(foldersSubscribe, foldersCurrent, foldersCurrent);
+  return {
+    data, problem, refreshing,
+    refreshAll: () => reload(FOLDER_KINDS, true),
+    refresh: (kinds) => { void reload(kinds ?? FOLDER_KINDS); },
+    setRoot: (kind, path) => foldersWrite(kind, `/api/local-models/folders/root?${withKind(kind)}`, 'PUT', { path }),
+    addFolder: (kind, path) => foldersWrite(kind, `/api/local-models/folders?${withKind(kind)}`, 'POST', { path }),
+    removeFolder: (kind, path) => foldersWrite(kind, `/api/local-models/folders?${withKind(kind)}&path=${encodeURIComponent(path)}`, 'DELETE'),
+    select: (kind, id) => foldersWrite(kind, `/api/local-models/folders/selected?${withKind(kind)}`, 'PUT', { id }),
+  };
 }
 
 /**

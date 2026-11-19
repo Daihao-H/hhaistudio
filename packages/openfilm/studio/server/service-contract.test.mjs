@@ -139,13 +139,17 @@ test('C4: the model catalogue is asked for at /v1/agent/models, with the key, an
   assert.equal(refused.connection?.catalog, null, 'nothing is taken for an answer it did not get');
 });
 
-test('E1: the service address comes from the environment alone; without it, the upstream is the one called', async () => {
+test('E1: 无配置地址就没有远端：baseUrl 为空，不发请求', async () => {
   await keys.changeSettings((s) => { delete s.keys.openfilm; delete s.accounts.openfilm; });
   const before = process.env.OPENFILM_API_URL;
+  const beforeSeen = seen.length;
   process.env.OPENFILM_API_URL = '';
   try {
     const state = await account.desktopAccount();
-    assert.equal(state.baseUrl, 'https://openfilm.dev/v1/agent', 'E1: no address in the environment, the upstream answers');
+    assert.equal(state.baseUrl, '', 'E1: 没有内置上游地址');
+    assert.equal(state.connection, null, 'E1: 没有地址就不做连接检查');
+    assert.match(state.error ?? '', /未配置 HHAIStudio 服务地址/, 'E1: 中文说明原因');
+    assert.equal(seen.length, beforeSeen, 'E1: 没有外发请求');
   } finally {
     process.env.OPENFILM_API_URL = before;
   }
@@ -205,13 +209,10 @@ test('C8: the library search is asked for at /v1/library/search, without a key, 
   assert.equal(semantic.SEARCH_TIMEOUT_MS, 2500, 'C8: a service that does not answer in time is passed over');
 });
 
-test('C9: the community library is asked for at its own endpoint; the community address wins over the library one', async (t) => {
+test('C9: 社区素材库已关闭：配了地址也不拉目录', async (t) => {
   const asked = [];
   const realFetch = globalThis.fetch;
   const testContext = process.env.NODE_TEST_CONTEXT;
-  let now = Date.now();
-  t.mock.method(Date, 'now', () => now);
-  /* the guard that keeps a test off the network is lifted here on purpose: the address itself is what is asserted */
   delete process.env.NODE_TEST_CONTEXT;
   t.after(() => {
     if (testContext !== undefined) process.env.NODE_TEST_CONTEXT = testContext;
@@ -220,23 +221,13 @@ test('C9: the community library is asked for at its own endpoint; the community 
     delete process.env.OPENFILM_COMMUNITY_LIBRARY_URL;
   });
 
-  /* the address as it is when nothing says otherwise */
-  globalThis.fetch = async (url) => { asked.push(String(url)); return new Response('{"version":1,"items":[]}', { status: 200 }); };
-  await community.refreshCommunity();
-  assert.equal(asked.at(-1), 'https://openfilm.dev/library/community/v1/catalog.json', 'C9: the library address, with the community path under it');
-
-  /* the library address says where the community library is */
+  globalThis.fetch = async (url) => { asked.push(String(url)); throw new Error('社区库不得发请求'); };
   process.env.OPENFILM_LIBRARY_URL = `${origin}/library`;
-  now += 61_000;
-  globalThis.fetch = realFetch;
-  await community.refreshCommunity();
-  assert.equal(new URL(seen.at(-1)?.url ?? '').pathname, '/library/community/v1/catalog.json');
-
-  /* the community address says it more directly, and wins */
   process.env.OPENFILM_COMMUNITY_LIBRARY_URL = `${origin}/community`;
-  now += 61_000;
   await community.refreshCommunity();
-  assert.equal(new URL(seen.at(-1)?.url ?? '').pathname, '/community/catalog.json', 'C9: the community address wins over the library one');
+  await community.refreshCommunity();
+  assert.deepEqual(asked, [], 'C9: 目录刷新不碰网络');
+  assert.deepEqual(community.communityCatalog().items, [], 'C9: 没有社区条目');
 });
 
 test('the whole surface the service base is asked for, as it is now', () => {
@@ -267,4 +258,11 @@ test('H2: "no balance left" is a set of words and statuses, and a plan that does
   /* what is not one: a plain rate limit, a wrong key, a plan that does not include the feature */
   assert.ok(!outOfBalance(429, '{"error":{"message":"Rate limit reached","type":"rate_limit_exceeded"}}'));
   assert.ok(!outOfBalance(429, '{"error":{"message":"Resource has been exhausted"}}'));
-  assert.ok(!outOfBalance(401, '{
+  assert.ok(!outOfBalance(401, '{"error":{"message":"Incorrect API key provided"}}'));
+  assert.ok(!outOfBalance(402, '{"detail":{"type":"paid_plan_required"}}'), 'a plan that does not include it is not a balance');
+  assert.ok(!outOfBalance(403, '{"detail":{"type":"subscription_required"}}'));
+  assert.ok(!outOfBalance(403, '{"detail":{"type":"feature_not_available"}}'));
+  /* one outcome for all of them, so the person is told the same way everywhere */
+  assert.equal(noBalance('HHAIStudio').code, 'balance');
+  assert.match(noBalance('HHAIStudio').message, /enough balance/);
+});

@@ -1,0 +1,353 @@
+// @ts-check
+/**
+ * The models on this computer, kept as a folder-relative index so that moving the folder to another machine keeps them
+ * recognised (E3, §3.3). A model is never stored by its absolute path: the roots are the only machine-specific thing,
+ * and an entry is `{ root, relPath }` — change the root once and everything under it is found again.
+ *
+ *   roots        the person's model folders, then the weights the installer brought, then `~/.hhai-studio/models`
+ *                (src/local-weights.mjs `weightRootChain`): a root that is gone is skipped with a warning, never thrown
+ *   index        `.hhai-studio/models-index.json`: one entry per model file, reused while the root's mtime is unchanged
+ *   scan         at most 20k files / 5s per root; hitting either limit marks the answer partial and the next scan goes on
+ *   relPath      never absolute, never `..`: resolved inside its root and checked again after `realpath`, so a link or
+ *                junction cannot lead out of it (`modelPathOf` returns null for any path that would)
+ *   size         an entry that is there but shorter than the index says is incomplete, and is refused before an engine
+ *                starts (`modelProblem`) instead of failing later inside CUDA
+ *
+ * Paths come back relative to their root, with `/`, exactly as the scanner (`studio/server/sfx-weights.mjs`) gives them.
+ */
+import { lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, statSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { basename, dirname, extname, isAbsolute, join, resolve, sep } from 'node:path';
+import { familyOf } from '../studio/server/sfx-weights.mjs';
+import { weightRootChain } from './local-weights.mjs';
+
+/** How deep a root is read, the root itself being 0. */
+const MAX_DEPTH = 8;
+/** The model files an engine runs (the same six the scanner takes). */
+const EXTS = new Set(['gguf', 'pth', 'ckpt', 'pt', 'safetensors', 'onnx']);
+/** Folders never worth looking in. */
+const SKIP = new Set(['node_modules', '__pycache__', 'site-packages', 'venv']);
+/** The most files one root's scan reads, and the most time it takes; past either the answer is partial (§3.3-3). */
+export const MAX_SCAN_FILES = 20_000;
+export const MAX_SCAN_MS = 5_000;
+/** The prefix of a model id that names a scanned weight, as the Settings page and the generate routes use it. */
+export const SCAN = 'scan:';
+/** The index file's shape, so a newer Studio's file is not read as this one's. */
+const INDEX_VERSION = 1;
+
+/**
+ * The use each family is offered for. The scanner recognises more families than Studio runs; only these are listed.
+ * @type {Record<string, 'music' | 'sfx' | 'tts' | 'clon'>}
+ */
+const FAMILY_KIND = {
+  ace_step: 'music', yue2: 'music', songgeneration: 'music',
+  stable_audio: 'sfx', hunyuan_foley: 'sfx', thinksound: 'sfx', controlfoley: 'sfx',
+  moss_tts_nano: 'tts', index_tts2: 'tts', qwen3_tts: 'tts', qwen_tts: 'tts', voxtral_tts: 'tts',
+  kugelaudio: 'tts', inflect_v2: 'tts',
+  cosyvoice3: 'clon', fish_audio: 'clon',
+};
+
+/** The use a family is offered for, or null when Studio does not run it. @param {string} family */
+export function familyKind(family) {
+  return FAMILY_KIND[String(family ?? '')] ?? null;
+}
+
+/**
+ * The roots to look in, first to last, whether or not each is there (a gone one is skipped, not thrown).
+ * @returns {{ root: string, source: string }[]}
+ */
+export function modelRootChain() {
+  return weightRootChain();
+}
+
+/**
+ * The roots that are there, in resolution order: the person's, the bundled ones, then the home folder (§3.3-3).
+ * @returns {string[]}
+ */
+export function modelRoots() {
+  return modelRootChain().map(({ root }) => root).filter(isFolder);
+}
+
+/** Where the index lives: beside the preferences, in Studio's home. @returns {string} */
+export function indexFile() {
+  return join(process.env.OPENFILM_HOME || join(homedir(), '.hhai-studio'), 'models-index.json');
+}
+
+/** Whether `path` is a folder that is there. @param {string} path */
+function isFolder(path) {
+  try { return statSync(path).isDirectory(); } catch { return false; }
+}
+
+/** Whether a folder is worth looking in. @param {string} name */
+const worthLookingIn = (name) => !name.startsWith('.') && !SKIP.has(name.toLowerCase());
+
+/** A file's extension, lowercased. @param {string} name */
+const extOf = (name) => {
+  const dot = name.lastIndexOf('.');
+  return dot < 1 ? '' : name.slice(dot + 1).toLowerCase();
+};
+
+/** The quantisation a weight's file name says, or null. @param {string} name */
+function quantOf(name) {
+  const found = /(?:^|[-_.])(q\d(?:_[a-z0-9]+)?|f16|f32|bf16)(?=[-_.]|$)/i.exec(name);
+  return found ? found[1].toLowerCase() : null;
+}
+
+/**
+ * @typedef {{ root: string, relPath: string, family: string, name: string, quant: string | null, size: number, sha256: string | null, kind: 'music' | 'sfx' | 'tts' | 'clon' | null }} ModelEntry
+ * @typedef {{ mtimeMs: number, at: number, partial: boolean, entries: ModelEntry[] }} RootIndex
+ */
+
+let cache = /** @type {{ version: number, roots: Record<string, RootIndex> } | null} */ (null);
+
+/** The index as this process last read or wrote it. @returns {{ version: number, roots: Record<string, RootIndex> }} */
+function index() {
+  if (cache) return cache;
+  cache = { version: INDEX_VERSION, roots: {} };
+  try {
+    const raw = JSON.parse(readFileSync(indexFile(), 'utf8'));
+    if (raw?.version === INDEX_VERSION && raw.roots && typeof raw.roots === 'object' && !Array.isArray(raw.roots)) cache = raw;
+  } catch { /* no index yet: it is built by the first scan */ }
+  return /** @type {{ version: number, roots: Record<string, RootIndex> }} */ (cache);
+}
+
+/** Write the index back, best effort: a read-only home must not stop a scan. */
+function saveIndex() {
+  if (!cache) return;
+  try {
+    mkdirSync(dirname(indexFile()), { recursive: true });
+    writeFileSync(indexFile(), `${JSON.stringify(cache, null, 2)}\n`);
+  } catch { /* the index is a cache, not the person's data */ }
+}
+
+/** What the index knows of a root, or null. @param {string} root @returns {RootIndex | null} */
+function cachedRoot(root) {
+  return index().roots[resolve(root).toLowerCase()] ?? null;
+}
+
+/** Forget everything this process read: what a test (or a root that changed under us) needs. */
+export function forgetIndex() {
+  cache = null;
+}
+
+/**
+ * One root's files, read at most `maxFiles` / `maxMs` deep; `partial` says the limit stopped it early. The index is
+ * reused while the root's own mtime is unchanged (a file added or removed at its top level) and `fresh` is false.
+ * @param {string} root
+ * @param {{ fresh?: boolean, maxFiles?: number, maxMs?: number, now?: () => number }} [opts]
+ * @returns {{ root: string, exists: boolean, partial: boolean, entries: ModelEntry[] }}
+ */
+export function scanModelRoot(root, opts = {}) {
+  const at = resolve(root);
+  let stat;
+  try { stat = statSync(at); } catch { return { root: at, exists: false, partial: false, entries: [] }; }
+  if (!stat.isDirectory()) return { root: at, exists: false, partial: false, entries: [] };
+  const kept = cachedRoot(at);
+  if (!opts.fresh && kept && kept.mtimeMs === stat.mtimeMs) {
+    return { root: at, exists: true, partial: kept.partial, entries: kept.entries };
+  }
+  const maxFiles = opts.maxFiles ?? MAX_SCAN_FILES;
+  const maxMs = opts.maxMs ?? MAX_SCAN_MS;
+  const now = opts.now ?? (() => Date.now());
+  const started = now();
+  /** @type {ModelEntry[]} */
+  const entries = [];
+  let partial = false;
+  /**
+   * @param {string} dir @param {number} depth
+   */
+  const walk = (dir, depth) => {
+    if (partial) return;
+    if (entries.length >= maxFiles || now() - started >= maxMs) { partial = true; return; }
+    let listing;
+    try { listing = readdirSync(dir, { withFileTypes: true }); } catch { return; }
+    for (const item of listing) {
+      if (entries.length >= maxFiles || now() - started >= maxMs) { partial = true; return; }
+      const file = join(dir, item.name);
+      /* a link or a junction: what it leads to is not this root's */
+      if (item.isSymbolicLink()) continue;
+      try { if (lstatSync(file).isSymbolicLink()) continue; } catch { continue; }
+      if (item.isDirectory()) {
+        if (depth < MAX_DEPTH && worthLookingIn(item.name)) walk(file, depth + 1);
+        continue;
+      }
+      if (!item.isFile() || !EXTS.has(extOf(item.name))) continue;
+      const relPath = file.slice(at.length + (at.endsWith(sep) ? 0 : 1)).split(sep).join('/');
+      const family = familyOf(relPath);
+      entries.push({
+        root: at, relPath, family, name: basename(file, extname(file)), quant: quantOf(item.name),
+        size: sizeOf(file), sha256: null, kind: familyKind(family),
+      });
+    }
+  };
+  walk(at, 0);
+  index().roots[at.toLowerCase()] = { mtimeMs: stat.mtimeMs, at: now(), partial, entries };
+  saveIndex();
+  return { root: at, exists: true, partial, entries };
+}
+
+/** A file's size, or 0 when it cannot be read. @param {string} file */
+function sizeOf(file) {
+  try { return statSync(file).size; } catch { return 0; }
+}
+
+/**
+ * Every model under the given roots (or the whole chain when none is named), one entry per `{ root, relPath }`; a root
+ * that is not there is skipped and said in `warnings` rather than stopping the chain (E3-c). `partial` is true when a
+ * limit stopped a scan early (E3-d).
+ * @param {{ roots?: string[], kind?: string, fresh?: boolean, maxFiles?: number, maxMs?: number }} [opts]
+ * @returns {{ entries: ModelEntry[], warnings: { root: string, code: 'root-missing' }[], partial: boolean }}
+ */
+export function scanModels(opts = {}) {
+  const roots = opts.roots ?? modelRootChain().map(({ root }) => root);
+  /** @type {ModelEntry[]} */
+  const entries = [];
+  /** @type {{ root: string, code: 'root-missing' }[]} */
+  const warnings = [];
+  let partial = false;
+  const seen = new Set();
+  for (const root of roots) {
+    const one = scanModelRoot(root, { fresh: opts.fresh, ...(opts.maxFiles === undefined ? {} : { maxFiles: opts.maxFiles }), ...(opts.maxMs === undefined ? {} : { maxMs: opts.maxMs }) });
+    if (!one.exists) { warnings.push({ root: resolve(root), code: 'root-missing' }); continue; }
+    partial = partial || one.partial;
+    for (const entry of one.entries) {
+      if (opts.kind && entry.kind !== opts.kind) continue;
+      const key = `${entry.root.toLowerCase()}|${entry.relPath.toLowerCase()}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      entries.push(entry);
+    }
+  }
+  return { entries, warnings, partial };
+}
+
+/**
+ * The id a model is named by: `scan:` and its `{ root, relPath }`, URL-encoded. The root travels too (it is the one
+ * machine-specific value), but the file itself is only ever known relatively, so moving the folder under another root
+ * is a change of this one field (§3.3-1).
+ * @param {string} root @param {string} relPath
+ */
+export function scanId(root, relPath) {
+  return `${SCAN}${encodeURIComponent(`${resolve(root)}|${relPath.split(sep).join('/')}`)}`;
+}
+
+/**
+ * What a `scan:` id names: its root and relative path. A legacy id (an absolute path, as older builds wrote it) is
+ * still understood, so a choice made before this change keeps working (§3.3-4); it is marked `legacy` and is not
+ * written back. Null when the id is not a `scan:` one, or its encoding is broken.
+ * @param {unknown} id
+ * @returns {{ root: string, relPath: string, legacy: boolean } | null}
+ */
+export function scanRef(id) {
+  if (typeof id !== 'string' || !id.startsWith(SCAN)) return null;
+  let decoded;
+  try { decoded = decodeURIComponent(id.slice(SCAN.length)); } catch { return null; }
+  const bar = decoded.indexOf('|');
+  if (bar > 0) {
+    const root = decoded.slice(0, bar);
+    const relPath = decoded.slice(bar + 1).split('\\').join('/');
+    if (!isAbsolute(root) || !relPathSafe(relPath)) return null;
+    return { root: resolve(root), relPath, legacy: false };
+  }
+  /* 老数据：id 里是绝对路径（旧版本写的）；仍可用，但新写入一律走 scanId */
+  if (isAbsolute(decoded) && !decoded.startsWith('\\\\')) {
+    return { root: dirname(decoded), relPath: basename(decoded), legacy: true };
+  }
+  return null;
+}
+
+/** Whether a relative path is one that cannot leave its root: no absolute form, no drive, no UNC, no `..`. @param {string} relPath */
+export function relPathSafe(relPath) {
+  if (typeof relPath !== 'string' || !relPath) return false;
+  if (isAbsolute(relPath) || /^[a-zA-Z]:/.test(relPath) || relPath.startsWith('\\\\') || relPath.startsWith('//')) return false;
+  return !relPath.split(/[\\/]/).some((part) => part === '..' || part === '');
+}
+
+/** Whether `file` is inside `root` (both resolved; Windows is case-insensitive). @param {string} root @param {string} file */
+function inside(root, file) {
+  const one = resolve(root).toLowerCase().replace(/[\\/]+$/, '');
+  const other = resolve(file).toLowerCase();
+  return other === one || other.startsWith(`${one}${sep}`) || other.startsWith(`${one}/`);
+}
+
+/**
+ * Where a model id (or a `{ root, relPath }` pair) points, made safe: its relative path is resolved inside its root,
+ * and the real path is checked again so a link or junction cannot lead out (E3-e). Null when the id is malformed, the
+ * path is absolute or climbs out, or the file is not there — a caller says which of those it is (`modelProblem`).
+ * @param {unknown} idOrRef
+ * @returns {{ root: string, relPath: string, abs: string, legacy: boolean } | null}
+ */
+export function modelPathOf(idOrRef) {
+  const ref = typeof idOrRef === 'string' ? scanRef(idOrRef)
+    : idOrRef && typeof idOrRef === 'object' ? /** @type {{ root?: unknown, relPath?: unknown, legacy?: boolean }} */ (idOrRef) : null;
+  if (!ref || typeof ref.root !== 'string' || typeof ref.relPath !== 'string') return null;
+  if (!ref.legacy && !relPathSafe(ref.relPath)) return null;
+  if (ref.legacy && (isAbsolute(ref.relPath) || ref.relPath.includes('..'))) return null;
+  const abs = resolve(ref.root, ...ref.relPath.split('/'));
+  if (!inside(ref.root, abs)) return null;
+  let realRoot;
+  try { realRoot = realpathSync(ref.root); } catch { return null; }
+  let realAbs;
+  try { realAbs = realpathSync(abs); }
+  catch {
+    /* not there (any more): the folder is still checked, so the caller can say "missing" rather than "invalid" */
+    try { realAbs = join(realpathSync(dirname(abs)), basename(abs)); } catch { return null; }
+  }
+  if (!inside(realRoot, realAbs)) return null;
+  return { root: ref.root, relPath: ref.relPath, abs, legacy: ref.legacy === true };
+}
+
+/** A size as a person reads it. @param {number} bytes */
+export function sizeText(bytes) {
+  return bytes >= 1e9 ? `${(bytes / 1e9).toFixed(2)} GB` : `${Math.max(1, Math.round(bytes / 1e6))} MB`;
+}
+
+/**
+ * Why a model cannot be run, or null when it can: the id is malformed, the file is not there, or it is there but
+ * shorter than the index says (a half copy). The message says what is short, before an engine is started (§3.3-5).
+ * @param {unknown} idOrRef
+ * @param {{ expectedSize?: number }} [opts] a size the index does not know (an import's manifest)
+ * @returns {{ code: 'bad-request' | 'model-missing' | 'model-incomplete', message: string, action: string, detail?: string } | null}
+ */
+export function modelProblem(idOrRef, opts = {}) {
+  const path = modelPathOf(idOrRef);
+  if (!path) {
+    /* a legacy absolute id whose folder is gone cannot be made safe to resolve, but it is still a missing file */
+    const legacy = typeof idOrRef === 'string' ? scanRef(idOrRef) : null;
+    if (legacy?.legacy) {
+      return {
+        code: 'model-missing',
+        message: `模型文件已不在：${basename(legacy.relPath, extname(legacy.relPath))}，请重新选择。`,
+        action: '在模型下拉里另选一个，或把权重文件放回原处。',
+        detail: join(legacy.root, legacy.relPath),
+      };
+    }
+    return {
+      code: 'bad-request',
+      message: '模型 id 无效（路径越界或编码不正确），请重新选择本地模型。',
+      action: '在模型下拉里另选一个。',
+    };
+  }
+  let stat;
+  try { stat = statSync(path.abs); } catch { stat = null; }
+  if (!stat?.isFile()) {
+    return {
+      code: 'model-missing',
+      message: `模型文件已不在：${basename(path.abs)}，请重新选择。`,
+      action: '在模型下拉里另选一个，或把权重文件放回原处。',
+      detail: path.abs,
+    };
+  }
+  const known = cachedRoot(path.root)?.entries.find((one) => one.relPath === path.relPath)?.size;
+  const expected = typeof opts.expectedSize === 'number' && opts.expectedSize > 0 ? opts.expectedSize : known;
+  /* shorter than the index saw: a copy stopped halfway. A file that grew (a complete re-copy, an upgrade) is fine. */
+  if (expected && stat.size < expected) {
+    return {
+      code: 'model-incomplete',
+      message: `模型文件不完整（应为 ${sizeText(expected)}，实际 ${sizeText(stat.size)}），请重新拷贝。`,
+      action: '把这个模型文件重新完整复制一遍，或从模型下拉里换一个。',
+      detail: `${path.root}/${path.relPath}`,
+    };
+  }
+  return null;
+}

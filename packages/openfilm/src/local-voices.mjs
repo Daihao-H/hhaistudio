@@ -16,7 +16,7 @@ export const removeVoice = deleteVoice;
  * 旧名字：留一个音色。样本是已经在手上的字节，秒数与引擎是它当时的样子。
  * @param {{
  *   name: string, sample: Buffer, seconds: number, engine: string, model: string,
- *   language?: string, profile?: { name: string, bytes: Buffer } | null, note?: string, id?: string,
+ *   language?: string, profile?: { name: string, bytes: Buffer } | null, note?: string, id?: string, preset?: string,
  * }} o
  */
 export async function saveVoice(o) {
@@ -28,7 +28,7 @@ export async function saveVoice(o) {
     engine: o.engine,
     model: o.model,
     source: 'local-clone',
-    params: { language: o.language ?? '', note: o.note ?? '' },
+    params: { language: o.language ?? '', note: o.note ?? '', ...(o.preset ? { preset: o.preset } : {}) },
   });
   return {
     ...voice,

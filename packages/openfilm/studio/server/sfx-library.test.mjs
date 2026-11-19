@@ -1,6 +1,6 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -473,5 +473,197 @@ test('内容无变化再次扫描走快速路径：lastScanAt 仍推进，健康
   for (const row of mine().filter((one) => one.path !== dirC)) {
     const before = snap.find((one) => one.path === row.path);
     assert.ok(row.lastScanAt > before.lastScanAt, '健康根不受盘掉影响，照常推进');
+  }
+});
+
+// ---- R7：本地音效管理器的真实文件夹（新建 / 移动 / 只删空目录）--------------
+
+/** 起一个只服务 /api/sfx-library 的服务器：返回 base 与关闭函数。 */
+async function startApi() {
+  const server = createServer((req, res) => {
+    const url = new URL(req.url ?? '/', 'http://x');
+    const rest = url.pathname.replace(/^\/api\/sfx-library\/?/, '');
+    const parts = rest ? rest.split('/').map(decodeURIComponent) : [];
+    sfxLibraryRoute(req, res, parts).catch((e) => json(res, e instanceof HttpError ? e.status : 500, { error: e.message }));
+  });
+  await new Promise((done) => server.listen(0, '127.0.0.1', done));
+  return {
+    base: `http://127.0.0.1:${server.address().port}/api/sfx-library`,
+    close: () => new Promise((done) => server.close(done)),
+  };
+}
+
+/** 打一条 JSON 请求（body 省略时就是不带体） */
+function call(base, method, p, body) {
+  return fetch(`${base}/${p}`, { method, body: body === undefined ? undefined : JSON.stringify(body) });
+}
+
+/** 索引里的 path 是正斜杠的 */
+const fsPath = (p) => p.replace(/\\/g, '/');
+
+test('R7 新建文件夹：建在根下、二级可建；重名 / 非法名 / 越界 / 未登记根都是 400 中文错误', async () => {
+  const dir = sounds('r7a', { 'kick.wav': wav() });
+  indexLibrary();
+  const { base, close } = await startApi();
+  try {
+    const made = await call(base, 'POST', 'folders', { root: dir, path: 'drums' });
+    assert.equal(made.status, 200);
+    const created = await made.json();
+    assert.equal(created.ok, true);
+    assert.equal(created.folder, 'drums');
+    assert.equal(created.path, fsPath(join(dir, 'drums')));
+    assert.ok(statSync(join(dir, 'drums')).isDirectory(), '磁盘上真的建出来了');
+
+    const deeper = await (await call(base, 'POST', 'folders', { root: dir, path: 'drums/loops' })).json();
+    assert.equal(deeper.folder, 'drums/loops');
+    assert.ok(statSync(join(dir, 'drums', 'loops')).isDirectory());
+
+    const again = await call(base, 'POST', 'folders', { root: dir, path: 'drums' });
+    assert.equal(again.status, 400);
+    assert.match((await again.json()).error, /已存在/);
+
+    const bads = ['..', '../outside', 'drums/../../outside', '/abs', 'C:\\abs', 'a<b', 'a|b', 'con', 'lpt1.wav', 'drums.', 'drums ', 'drums//loops', '   '];
+    for (const bad of bads) {
+      const res = await call(base, 'POST', 'folders', { root: dir, path: bad });
+      assert.equal(res.status, 400, `非法名应 400：${bad}`);
+      const { error } = await res.json();
+      assert.ok(/[\u4e00-\u9fa5]/.test(error), `中文可读：${bad} → ${error}`);
+    }
+
+    const notRoot = await call(base, 'POST', 'folders', { root: join(home, 'not-a-root'), path: 'x' });
+    assert.equal(notRoot.status, 400);
+    assert.ok(!existsSync(join(home, 'not-a-root', 'x')), '没在未登记目录下建东西');
+  } finally {
+    await close();
+  }
+});
+
+test('R7 移动：移动后 folder 与路径跟着变，跨目录移动与移回根目录都通，越界/目标不存在 400', async () => {
+  const dir = sounds('r7b', { 'kick.wav': wav(), 'sub/snare.wav': wav() });
+  indexLibrary();
+  const { base, close } = await startApi();
+  try {
+    await call(base, 'POST', 'folders', { root: dir, path: 'drums' });
+    await call(base, 'POST', 'folders', { root: dir, path: 'fx' });
+
+    const kick = join(dir, 'kick.wav');
+    const movedRes = await call(base, 'POST', 'move', { root: dir, from: kick, to: 'drums' });
+    assert.equal(movedRes.status, 200);
+    const moved = await movedRes.json();
+    assert.equal(moved.ok, true);
+    assert.equal(moved.item.folder, 'drums');
+    assert.equal(moved.item.name, 'kick');
+    assert.equal(moved.item.path, fsPath(join(dir, 'drums', 'kick.wav')));
+    assert.equal(existsSync(kick), false, '原位置没有它了');
+    assert.ok(existsSync(join(dir, 'drums', 'kick.wav')), '新位置有它');
+    assert.equal(libraryPage({ folder: 'drums' }).total, 1, '按文件夹筛得到');
+    assert.equal(libraryPage({ folder: 'drums' }).items[0].id, moved.item.id);
+
+    const cross = await (await call(base, 'POST', 'move', { root: dir, from: join(dir, 'sub', 'snare.wav'), to: 'fx' })).json();
+    assert.equal(cross.item.folder, 'fx');
+    assert.equal(libraryPage({ folder: 'fx' }).total, 1);
+    assert.equal(
+      libraryPage({ folder: 'sub' }).items.filter((one) => one.path.startsWith(`${fsPath(join(dir, 'sub'))}/`)).length,
+      0,
+      '旧文件夹里没有它了',
+    );
+
+    const back = await (await call(base, 'POST', 'move', { root: dir, from: cross.item.path, to: '' })).json();
+    assert.equal(back.item.folder, '', 'to 为空 = 根目录');
+    assert.equal(back.item.path, fsPath(join(dir, 'snare.wav')));
+    assert.ok(existsSync(join(dir, 'snare.wav')));
+
+    const still = join(dir, 'snare.wav');
+    const refused = [
+      { root: dir, from: join(dirname(dir), 'outside.wav'), to: '' },
+      { root: dir, from: still, to: '../outside' },
+      { root: dir, from: still, to: 'C:\\abs' },
+      { root: dir, from: still, to: 'nosuch-folder' },
+      { root: dir, from: join(dir, 'nosuch.wav'), to: '' },
+      { root: join(home, 'not-a-root'), from: still, to: '' },
+    ];
+    for (const body of refused) {
+      const res = await call(base, 'POST', 'move', body);
+      assert.equal(res.status, 400, JSON.stringify(body));
+      const { error } = await res.json();
+      assert.ok(/[\u4e00-\u9fa5]/.test(error), `${JSON.stringify(body)} → ${error}`);
+    }
+    assert.ok(existsSync(still), '被拒绝的移动一个文件都没动');
+  } finally {
+    await close();
+  }
+});
+
+test('R7 删文件夹：非空 400 并说明还有几个文件，空目录删成功，根目录本身不能删', async () => {
+  const dir = sounds('r7c', { 'a.wav': wav() });
+  indexLibrary();
+  const { base, close } = await startApi();
+  try {
+    await call(base, 'POST', 'folders', { root: dir, path: 'busy' });
+    await call(base, 'POST', 'folders', { root: dir, path: 'empty-one' });
+    const moved = await (await call(base, 'POST', 'move', { root: dir, from: join(dir, 'a.wav'), to: 'busy' })).json();
+    assert.equal(moved.item.folder, 'busy');
+
+    const busy = await call(base, 'DELETE', 'folders', { root: dir, path: 'busy' });
+    assert.equal(busy.status, 400);
+    assert.equal((await busy.json()).error, '文件夹里还有 1 个文件，请先清空或移走');
+    assert.ok(statSync(join(dir, 'busy')).isDirectory(), '非空目录没被删');
+
+    const empty = await call(base, 'DELETE', 'folders', { root: dir, path: 'empty-one' });
+    assert.equal(empty.status, 200);
+    assert.equal((await empty.json()).folder, 'empty-one');
+    assert.equal(existsSync(join(dir, 'empty-one')), false, '空目录删掉了');
+
+    assert.equal((await call(base, 'DELETE', 'folders', { root: dir, path: 'empty-one' })).status, 400, '已经不在了');
+    assert.equal((await call(base, 'DELETE', 'folders', { root: dir, path: '.' })).status, 400, '根目录本身不能删');
+    assert.equal((await call(base, 'DELETE', 'folders', { root: dir, path: '../r7a' })).status, 400, '越界');
+
+    await call(base, 'POST', 'move', { root: dir, from: moved.item.path, to: '' });
+    assert.equal((await call(base, 'DELETE', 'folders', { root: dir, path: 'busy' })).status, 200, '清空后即可删');
+  } finally {
+    await close();
+  }
+});
+
+test('R7 列出文件夹：刚建的空目录立刻在树里，名字/层级正确、按路径排序，隐藏与超过 4 层的不列', async () => {
+  const dir = sounds('r7d', { 'kick.wav': wav() });
+  indexLibrary();
+  const { base, close } = await startApi();
+  try {
+    for (const p of ['drums', 'drums/loops', 'fx']) {
+      assert.equal((await call(base, 'POST', 'folders', { root: dir, path: p })).status, 200, p);
+    }
+    mkdirSync(join(dir, '.hidden'), { recursive: true });
+    mkdirSync(join(dir, 'deep', '1', '2', '3', '4'), { recursive: true });
+
+    const res = await fetch(`${base}/folders?root=${encodeURIComponent(dir)}`);
+    assert.equal(res.status, 200);
+    const { folders } = await res.json();
+    assert.deepEqual(
+      folders.map((one) => one.path),
+      ['deep', 'deep/1', 'deep/1/2', 'deep/1/2/3', 'drums', 'drums/loops', 'fx'],
+      '空目录在内、按路径排序、第 5 层不列、隐藏目录不列',
+    );
+    const byPath = Object.fromEntries(folders.map((one) => [one.path, one]));
+    assert.deepEqual(byPath.drums, { path: 'drums', name: 'drums', depth: 1 });
+    assert.deepEqual(byPath['drums/loops'], { path: 'drums/loops', name: 'loops', depth: 2 });
+    assert.deepEqual(byPath['deep/1/2/3'], { path: 'deep/1/2/3', name: '3', depth: 4 });
+    assert.ok(!folders.some((one) => one.name === 'kick' || one.path.includes('kick')), '文件不是文件夹');
+  } finally {
+    await close();
+  }
+});
+
+test('R7 列出文件夹：未登记的根 / 缺 root 一律 400 中文错误', async () => {
+  const { base, close } = await startApi();
+  try {
+    const unregistered = await fetch(`${base}/folders?root=${encodeURIComponent(join(home, 'not-registered'))}`);
+    assert.equal(unregistered.status, 400);
+    assert.match((await unregistered.json()).error, /根目录/);
+    const missing = await fetch(`${base}/folders`);
+    assert.equal(missing.status, 400);
+    assert.match((await missing.json()).error, /根目录/);
+  } finally {
+    await close();
   }
 });

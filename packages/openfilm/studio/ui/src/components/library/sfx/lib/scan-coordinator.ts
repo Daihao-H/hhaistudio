@@ -6,12 +6,13 @@
  * 落定前绝不比对，避免把还在走的大库误报成不可达（M-1）。scanning 标志本身仍由服务端把关。
  */
 import React from 'react';
-import { listRoots, scanNow, type SfxRoot } from './api.ts';
+import { listRoots, scanNow, type LibraryScope, type SfxRoot } from './api.ts';
 
 const POLL_MS = 500;            // 轮询间隔：落定信号一出现就尽快收口
 const POLL_TIMEOUT_MS = 30_000; // 兜底：超大库一直没落定或服务端失联时，按当时快照收口
 
-let inFlight: Promise<{ started: boolean }> | null = null;
+/* 每套库（音效 / 本地音乐）各自一个在途扫描，互不顶替 */
+const inFlight = new Map<LibraryScope, Promise<{ started: boolean }>>();
 let scanning = false;
 const watchers = new Set<() => void>();
 const EMPTY: string[] = [];
@@ -45,7 +46,7 @@ function findUnreachable(before: SfxRoot[], after: SfxRoot[]): string[] {
  * 「任一快照内目录的 lastScanAt 推进了」即落定；推进前只轮询不比对。超过兜底时限
  * 仍未见落定（超大库/服务端失联），按当时快照收口——宁可晚报，不可误报健康目录。
  */
-function checkUnreachable(before: SfxRoot[]): void {
+function checkUnreachable(before: SfxRoot[], scope: LibraryScope): void {
   if (!before.length) return;
   const token = ++checkToken;
   const at = new Map(before.map((r) => [r.path, r.lastScanAt]));
@@ -53,7 +54,7 @@ function checkUnreachable(before: SfxRoot[]): void {
   const deadline = Date.now() + POLL_TIMEOUT_MS;
   const attempt = () => {
     if (token !== checkToken) return; // 新一轮扫描已接管，本轮作废
-    void listRoots().then((after) => {
+    void listRoots(scope).then((after) => {
       if (token !== checkToken) return;
       if (!settled(after) && Date.now() < deadline) {
         setTimeout(attempt, POLL_MS);
@@ -71,34 +72,36 @@ function checkUnreachable(before: SfxRoot[]): void {
 }
 
 /** 唯一发起点：同步占住 inFlight，快照确认非空后才真正扫，保证并发调用拿到同一个 Promise */
-function run(snapshot: Promise<SfxRoot[] | null>): Promise<{ started: boolean }> {
-  if (inFlight) return inFlight;
-  inFlight = snapshot.then((before) => {
+function run(snapshot: Promise<SfxRoot[] | null>, scope: LibraryScope): Promise<{ started: boolean }> {
+  const held = inFlight.get(scope);
+  if (held) return held;
+  const next = snapshot.then((before) => {
     if (!before) return { started: false }; // null = 无登记目录，静默跳过：不发 POST、不点亮扫描态
     unreachable = EMPTY;
     checkToken += 1; // 顶掉上一轮还没收敛的比对轮询，过期结论不得覆盖本轮
     scanning = true;
     publish();
-    return scanNow().then((res) => {
-      checkUnreachable(before);
+    return scanNow(scope).then((res) => {
+      checkUnreachable(before, scope);
       return res;
     });
   }, () => ({ started: false })).finally(() => {
-    inFlight = null;
+    inFlight.delete(scope);
     scanning = false;
     publish();
   });
-  return inFlight;
+  inFlight.set(scope, next);
+  return next;
 }
 
 /** 手动刷新：有在途就并入，不重复 POST */
-export function scanOnce(): Promise<{ started: boolean }> {
-  return run(listRoots());
+export function scanOnce(scope: LibraryScope = 'sfx'): Promise<{ started: boolean }> {
+  return run(listRoots(scope), scope);
 }
 
 /** 应用根一次性调用：无登记目录静默跳过（不发 POST、不提示），有才扫 */
 export function bootstrap(): void {
-  void run(listRoots().then((roots) => (roots.length ? roots : null)));
+  void run(listRoots().then((roots) => (roots.length ? roots : null)), 'sfx');
 }
 
 /** 扫描是否进行中，供面板刷新按钮与状态条订阅 */

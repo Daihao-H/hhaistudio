@@ -1932,7 +1932,7 @@ export const Timeline = React.memo(function Timeline({
         const dMs = endMs - startMs;
         // the pointer can leave the film: clamp first, and only emit a span that still has length
         if (dMs <= 0) {
-          if (rawStart < 0 || rawEnd > extentMs) setNotice(t('timeline.rangeInvalid').replace('{end}', (extentMs / 1000).toFixed(2)));
+          if (rawStart < 0 || rawEnd > extentMs) setNotice(t('exportCenter.rangeInvalid').replace('{end}', (extentMs / 1000).toFixed(2)));
           return;
         }
         const hits = marqueeHits(tracks, { fromMs, toMs, fromLane, toLane });
@@ -1945,6 +1945,15 @@ export const Timeline = React.memo(function Timeline({
         });
         return;
       }
+      /* Ctrl + 单击空白（无拖拽，R6）：不开选区，直接开同一弹层按自由检索；选区时长为 0 */
+      if (sfxMode) {
+        const atMs = Math.max(0, Math.min(extentMs, fromMs));
+        onSfxMarquee?.({
+          startMs: atMs, endMs: atMs, dMs: 0, fromLane, toLane: fromLane,
+          hitIds: [], hitTitles: [], anchor: { clientX: ev.clientX, clientY: ev.clientY },
+        });
+        return;
+      }
       if (dragged) {
         const hits = withLinked(marqueeHits(tracks, {
           fromMs, toMs: msAtClientX(ev.clientX), fromLane, toLane: laneAtY(ev.clientY),
@@ -1952,8 +1961,8 @@ export const Timeline = React.memo(function Timeline({
         setSelected(additive ? [...new Set([...base, ...hits])] : hits);
         return;
       }
-      /* ⇧ / ⌘ / Ctrl click on empty space: keep the selection, do nothing */
-      if (additive || sfxMode) return;
+      /* ⇧ / ⌘ click on empty space: keep the selection, do nothing */
+      if (additive) return;
       /* the track clicked is the targeted one (⌘B with nothing selected, the media pane's "+") */
       const pressed = tracks[fromLane];
       setTargetLane(pressed?.docIndex != null ? pressed.lane : null);

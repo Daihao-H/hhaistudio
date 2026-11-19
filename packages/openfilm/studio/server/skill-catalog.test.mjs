@@ -91,7 +91,8 @@ test('a new offline user gets the complete official snapshot, without installing
   assert.equal(catalogSkills()[0].uid, 'openfilm/replicate');
   assert.equal(listSkills().length, 0);
   assert.ok(existsSync(join(catalogSkills()[0].folder, 'scripts', 'measure.mjs')));
-  await assert.rejects(readDiscover(), /offline/);
+  /* the remote cannot be read: the snapshot stays usable, and Discover is not turned into an error */
+  assert.equal((await readDiscover()).entries[0].name, 'replicate');
   assert.equal(catalogSkills()[0].uid, 'openfilm/replicate');
   process.env.OPENFILM_SKILLS_INDEX = join(root, 'index.json');
   writeFileSync(join(root, 'index.json'), '{"version":1,"skills":[]}');

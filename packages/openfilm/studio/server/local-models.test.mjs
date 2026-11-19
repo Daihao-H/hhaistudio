@@ -217,7 +217,8 @@ test('model folders: add / dedupe / empty reject / select / remove / root（API-
   ({ status, answer } = await ask('/folders', 'POST', { path: scanDir }));
   assert.equal(status, 200);
   assert.deepEqual(answer.folders, [resolve(scanDir)]);
-  const ace = answer.models.find((/** @type {any} */ m) => m.id === aceId);
+  /* E3: the id is the folder-relative form (`scan:<root>|<rel>`), not the old absolute path */
+  const ace = answer.models.find((/** @type {any} */ m) => m.rel === 'ace-step/acestep-v15-turbo-q8_0.gguf');
   assert.ok(ace, 'ace_step 权重被扫描收录');
   assert.deepEqual([ace.kind, ace.family, ace.name], ['music', 'ace_step', 'acestep-v15-turbo-q8_0']);
   assert.equal(answer.models.some((/** @type {any} */ m) => m.rel === 'random/noise.gguf'), false, 'unknown 家族不收录');
@@ -228,9 +229,10 @@ test('model folders: add / dedupe / empty reject / select / remove / root（API-
 
   /* 选中：必须在当前 models 里；指向被移除目录下模型的选择随移除清掉 */
   assert.equal((await ask('/folders/selected', 'PUT', { id: 'scan:nowhere' })).status, 404);
+  /* a legacy absolute id (as older builds wrote it) is still accepted, and the choice is written relatively (§3.3-4) */
   ({ status } = await ask('/folders/selected', 'PUT', { id: aceId }));
   assert.equal(status, 200);
-  assert.equal((await ask('/folders')).answer.selected, aceId);
+  assert.equal((await ask('/folders')).answer.selected, ace.id);
   ({ status, answer } = await ask(`/folders?path=${encodeURIComponent(scanDir)}`, 'DELETE'));
   assert.equal(status, 200);
   assert.deepEqual(answer.folders, []);
@@ -260,3 +262,46 @@ test('a scan id naming a file of no family in the whitelist is refused', async (
   const { status } = await ask('/generate', 'POST', { folder: project, verb: 'sfx', prompt: 'a knock', model: `scan:${encodeURIComponent(join(scanDir, 'random', 'noise.gguf'))}` });
   assert.equal(status, 400);
 });
+
+/* T5 验收发现：yue2 没有默认风格，空 style 会让引擎拒绝，服务端归类成没有 action 的 engine-failed。
+   前置成 bad-request，带一句可执行的话。夹具：一个 yue2 家族的权重。 */
+const yueDir = mkdtempSync(join(tmpdir(), 'local-models-yue2-'));
+mkdirSync(join(yueDir, 'yue2'), { recursive: true });
+writeFileSync(join(yueDir, 'yue2', 'yue2-3b-q4_0.gguf'), 'gguf bytes');
+const yueId = `scan:${encodeURIComponent(join(yueDir, 'yue2', 'yue2-3b-q4_0.gguf'))}`;
+
+test('music with yue2 and no style is refused before the engine runs, with what to do', async () => {
+  for (const style of [undefined, '', '   ']) {
+    const { status, answer } = await ask('/generate', 'POST', {
+      folder: project, verb: 'music', prompt: 'a warm tune', model: yueId,
+      ...(style === undefined ? {} : { style }),
+    });
+    assert.equal(status, 400, `style=${JSON.stringify(style)}`);
+    assert.equal(answer.code, 'bad-request');
+    assert.match(answer.error, /风格/, 'in Chinese, saying what is missing');
+    assert.match(answer.action, /风格/, 'and how to give it');
+  }
+});
+
+test('music with yue2 and a style is not refused by that check', async () => {
+  const { answer } = await ask('/generate', 'POST', { folder: project, verb: 'music', prompt: 'a warm tune', model: yueId, style: '温暖钢琴' });
+  assert.ok(answer.error, 'this computer has no music model, so it still fails at the model');
+  assert.doesNotMatch(answer.error, /风格/, 'but not for the style');
+  assert.notEqual(answer.code, 'bad-request');
+});
+
+test('music with ace-step and no style is not refused', async () => {
+  const { answer } = await ask('/generate', 'POST', { folder: project, verb: 'music', prompt: 'a warm tune', model: 'ace-step-1.5-turbo' });
+  assert.doesNotMatch(answer.error ?? '', /风格/);
+  assert.notEqual(answer.code, 'bad-request');
+});
+
+/** A run nobody started is gone; waiting on one that is gone is 404 (the clock only lives while it runs). */
+test('the run status of a task that is not running', async () => {
+  const res = await fetch(`${base}/runs/nosuchrun12345`);
+  assert.equal(res.status, 200);
+  assert.deepEqual(await res.json(), { taskId: 'nosuchrun12345', state: 'gone' });
+  const ext = await fetch(`${base}/runs/nosuchrun12345/extend`, { method: 'POST', body: '{}' });
+  assert.equal(ext.status, 404);
+});
+

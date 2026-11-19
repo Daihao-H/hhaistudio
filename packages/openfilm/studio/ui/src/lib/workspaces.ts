@@ -7,6 +7,8 @@ export interface WorkspaceLayout {
   mode: WorkspaceMode;
   tree: DockNode | null;
   assets: boolean; layers: boolean; timeline: boolean; inspector: boolean; chat: boolean;
+  /** the picture's own pane: off while it is watched in a window of its own on a second screen (W2) */
+  stage: boolean;
   libraryDock: LibraryDock;
   chatSide: PanelSide;
   layersSide: PanelSide;
@@ -21,7 +23,7 @@ export const LEGACY_WORKSPACES_KEY = 'openfilm.workspaces.v1';
 export const CURRENT_WORKSPACE_KEY = 'openfilm.workspace.current.v2';
 export const MAX_WORKSPACES = 24;
 export const DEFAULT_WORKSPACE: WorkspaceLayout = {
-  mode: 'edit', tree: null, assets: false, layers: false, timeline: true, inspector: true, chat: true,
+  mode: 'edit', tree: null, assets: false, layers: false, timeline: true, inspector: true, chat: true, stage: true,
   libraryDock: 'chat', chatSide: 'left', layersSide: 'left', inspectorSide: 'right', timelineEdge: 'bottom',
   assetsWidth: 320, libraryHeight: 280, layersWidth: 240, inspectorWidth: 360, timelineHeight: null, chatWidth: 420,
 };
@@ -37,6 +39,7 @@ export function readWorkspaceLayout(value: unknown): WorkspaceLayout | null {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
   const d = value as Record<string, unknown>;
   for (const k of ['assets', 'layers', 'timeline', 'inspector', 'chat']) if (typeof d[k] !== 'boolean') return null;
+  if (d.stage !== undefined && typeof d.stage !== 'boolean') return null;
   for (const k of ['assetsWidth', 'layersWidth', 'inspectorWidth', 'chatWidth']) if (typeof d[k] !== 'number' || !Number.isFinite(d[k])) return null;
   if (d.timelineHeight !== null && (typeof d.timelineHeight !== 'number' || !Number.isFinite(d.timelineHeight))) return null;
   for (const [key, choices] of Object.entries({ mode: ['edit', 'canvas'], libraryDock: ['left', 'right', 'bottom', 'chat'], chatSide: ['left', 'right'], layersSide: ['left', 'right'], inspectorSide: ['left', 'right'], timelineEdge: ['top', 'bottom'] })) {
@@ -49,6 +52,7 @@ export function readWorkspaceLayout(value: unknown): WorkspaceLayout | null {
   return {
     tree, mode: (d.mode as WorkspaceMode) ?? 'edit',
     assets: d.assets as boolean, layers: d.layers as boolean, timeline: d.timeline as boolean, inspector: d.inspector as boolean, chat: d.chat as boolean,
+    stage: d.stage !== false,
     libraryDock: (d.libraryDock as LibraryDock) ?? 'chat', chatSide: (d.chatSide as PanelSide) ?? 'left',
     layersSide: (d.layersSide as PanelSide) ?? 'left', inspectorSide: (d.inspectorSide as PanelSide) ?? 'right', timelineEdge: (d.timelineEdge as 'top' | 'bottom') ?? 'bottom',
     assetsWidth: bound(d.assetsWidth as number, 220, 800), libraryHeight: bound((d.libraryHeight as number) ?? 280, 160, 900),

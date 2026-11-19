@@ -16,6 +16,7 @@
     "typecheck": "pnpm -r --if-present typecheck",
     "audit:public": "node scripts/audit-public.mjs",
     "check:pack": "node scripts/check-pack.mjs",
+    "manifest:hash": "node scripts/manifest-hash.mjs",
     "changeset": "changeset",
     "examples:sync": "node scripts/sync-examples.mjs"
   },

@@ -36,6 +36,13 @@ function harness() {
       close() { this.closed = true; }
       emit(event) { this.onmessage({ data: JSON.stringify(event) }); }
     },
+    /* bridge.ts imports the shadow tap (S1); these tests never feed the agent's stream, so it only has to exist */
+    AgentShadowTap: class {
+      /** @param {() => string | null} path */
+      constructor(path) { this.path = path; }
+      push() { return []; }
+      snapshot() { return null; }
+    },
     setTimeout: (fn) => { timers.push(fn); return timers.length; },
     clearTimeout: (id) => { timers[id - 1] = null; },
     innerWidth: 1280,

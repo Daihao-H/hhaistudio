@@ -1,0 +1,39 @@
+产品不含自动更新通道 · 门禁  20261118-130943
+仓库      : D:\HHAiStudio
+源码基线  : 2026-11-18 13:09:23（工作区源码最新改动：D:\HHAiStudio\apps\desktop\src\menu.mjs）
+产物目录  : D:\HHAiStudio\apps\desktop\.release\win-x64\out；C:\Users\USER\AppData\Local\Programs\HHAIStudio
+
+── A 源码层 ─────────────────────────────────────────
+[通过] 没有 electron-updater / autoUpdater / nativeUpdater 的 import 或调用
+       扫了 45 个 .mjs/.cjs（apps\desktop\src，不含 *.test.mjs）。
+── B 菜单层 ─────────────────────────────────────────
+[不过] 菜单模板里没有「检查更新…」「Beta 版更新」的渲染点
+       扫了 40 个文件（apps\desktop\src 去掉 i18n 词包目录）。词条本身留着是正常的（词条一律不删），所以不看词包。
+       → apps/desktop/src/menu.mjs:83  { label: say('checkForUpdates'), click: () => { /* planted by qa\update acceptance */ } },
+         （命中规则：更新入口标识）
+       → apps/desktop/src/menu.mjs:84  { label: say('betaUpdates'), click: () => { /* planted by qa\update acceptance */ } },
+         （命中规则：更新入口标识）
+── C 构建层 ─────────────────────────────────────────
+[通过] release.mjs 不接受 --feed，且没有把 feed 写进 product.json 的分支
+       --feed 出现 4 处，必须处在明确报错（throw / process.exit）的语句里；publish 只能是 never。
+[通过] product.json 的 desktop.updates 是空的（没有 feed 地址）
+       desktop.updates 是空字符串（没有 feed 地址）
+── D 产物层 ─────────────────────────────────────────
+[SKIP] 产物目录：D:\HHAiStudio\apps\desktop\.release\win-x64\out
+       构建时间 2026-11-17 05:06:08 ｜ 早于源码基线 2026-11-18 13:09:23 → 判定：产物未重建（过期）。这一组判 SKIP：不算失败、不进退出码。需重建正式包后再复验。
+       → apps/desktop/.release/win-x64/out/win-unpacked/resources/app.asar:1  asar 里含 'electron-updater'
+         （命中规则：产物里带更新运行时/更新元数据）
+       → apps/desktop/.release/win-x64/out/win-unpacked/resources/app.asar:1  asar 里含 'autoUpdater'
+         （命中规则：产物里带更新运行时/更新元数据）
+       → apps/desktop/.release/win-x64/out/win-unpacked/resources/app.asar:1  asar 里含 'app-update.yml'
+         （命中规则：产物里带更新运行时/更新元数据）
+[SKIP] 产物目录：C:\Users\USER\AppData\Local\Programs\HHAIStudio
+       构建时间 2026-11-18 12:16:52 ｜ 早于源码基线 2026-11-18 13:09:23 → 判定：产物未重建（过期）。这一组判 SKIP：不算失败、不进退出码。需重建正式包后再复验。
+── E 运行期 ─────────────────────────────────────────
+[通过] 运行期零更新请求（没有更新运行时，也没有代码写更新状态文件）
+       更新运行时模块已从源码树移除，且没有任何代码在写 update.json / updates.log —— 没有能发起更新请求的代码，也就没有更新请求。
+[通过] 观测：应用数据目录里没有新增的更新记录
+       找到更新状态文件：C:\Users\USER\.hhai-studio\update.json（2026-11-17 17:26:02）；C:\Users\USER\.hhai-studio-dev\update.json（2026-11-18 11:31:15）。源码里已经没有任何代码写它了 —— 这是**旧版本留下的历史记录**，不是现在还在查更新（判据同 E2）。
+
+结论：有不过的（1 项）；SKIP 2 项不算失败
+退出码：1

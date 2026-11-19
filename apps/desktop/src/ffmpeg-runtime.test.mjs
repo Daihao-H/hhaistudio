@@ -1,9 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { fetchFfmpeg, ffmpegIn, unzipEntry } from './ffmpeg-runtime.mjs';
+import { fetchFfmpeg, ffmpegCacheBytes, ffmpegCachePut, ffmpegIn, unzipEntry } from './ffmpeg-runtime.mjs';
 import { zipFiles } from '../../../packages/openfilm/studio/server/zip.mjs';
 
 /** A response whose body comes in one piece. */
@@ -63,4 +64,23 @@ test('a program comes out of a zip as it went in', async () => {
   assert.equal(unzipEntry(zip, 'build/LICENSE').toString(), 'license');
   assert.throws(() => unzipEntry(zip, 'build/bin/ffprobe.exe'), /has no build\/bin\/ffprobe\.exe/);
   assert.throws(() => unzipEntry(Buffer.from('not a zip'), 'x'), /not a zip/);
+});
+
+test('a cached file that matches the pinned checksum is used', () => {
+  const cache = mkdtempSync(join(tmpdir(), 'of-ffmpeg-cache-'));
+  const bytes = Buffer.from('the pinned build');
+  const sha256 = createHash('sha256').update(bytes).digest('hex');
+  ffmpegCachePut(cache, 'win32-x64-ffmpeg.zip', bytes);
+  assert.deepEqual(ffmpegCacheBytes(cache, 'win32-x64-ffmpeg.zip', sha256), bytes);
+});
+
+test('a cached file that does not match the pinned checksum is ignored', () => {
+  const cache = mkdtempSync(join(tmpdir(), 'of-ffmpeg-cache-'));
+  ffmpegCachePut(cache, 'win32-x64-ffmpeg.zip', Buffer.from('another build'));
+  assert.equal(ffmpegCacheBytes(cache, 'win32-x64-ffmpeg.zip', 'f'.repeat(64)), null);
+});
+
+test('without a cache folder nothing is kept and nothing is looked up', () => {
+  assert.equal(ffmpegCacheBytes('', 'win32-x64-ffmpeg.zip', 'f'.repeat(64)), null);
+  ffmpegCachePut('', 'win32-x64-ffmpeg.zip', Buffer.from('x'));
 });

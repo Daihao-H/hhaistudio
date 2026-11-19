@@ -1,6 +1,6 @@
 import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { spawn } from 'node:child_process';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -437,4 +437,50 @@ test('a folder moves into another with what it holds, back to the top level, and
   assert.equal((await moveFolder(c.id, null)).parentId, undefined);
   assert.deepEqual((await listFolders()).map((f) => [f.name, f.parentId ?? null]), [['A', null], ['B', a.id], ['C', null]]);
   await assert.rejects(moveFolder('nope', null), (e) => e instanceof ProjectError && e.status === 404);
+});
+
+test('a library folder that cannot be made says why, with its path, for the dialog to act on', async () => {
+  const file = join(scratch, 'not-a-folder');
+  writeFileSync(file, '');
+  process.env.OPENFILM_LIBRARY = join(file, 'library');
+  await assert.rejects(createProject('Untitled'), (e) => e instanceof ProjectError && e.reason === 'missing-path' && e.status === 400 && e.path === process.env.OPENFILM_LIBRARY && typeof e.hint === 'string');
+});
+
+test('a library folder that refuses writes is a permission failure, said before a project is started', { skip: process.platform === 'win32' || process.getuid?.() === 0 }, async () => {
+  mkdirSync(process.env.OPENFILM_LIBRARY, { recursive: true });
+  chmodSync(process.env.OPENFILM_LIBRARY, 0o555);
+  try {
+    await assert.rejects(createProject('Locked'), (e) => e instanceof ProjectError && e.reason === 'permission' && e.status === 403 && e.path === process.env.OPENFILM_LIBRARY);
+    assert.deepEqual(readdirSync(process.env.OPENFILM_LIBRARY), []);
+  } finally { chmodSync(process.env.OPENFILM_LIBRARY, 0o755); }
+});
+
+test('a creation that fails halfway takes back the folder it made, and stays off the list', async () => {
+  /* the list cannot be written (studio.json is a folder): the creation fails after its folder is made */
+  mkdirSync(join(process.env.OPENFILM_HOME, 'studio.json'), { recursive: true });
+  await assert.rejects(createProject('Half'), (e) => e instanceof ProjectError);
+  assert.deepEqual(readdirSync(process.env.OPENFILM_LIBRARY), []);
+  assert.deepEqual(await listProjects(), []);
+  assert.equal(existsSync(join(process.env.OPENFILM_LIBRARY, 'Half')), false);
+});
+
+test('an existing folder is never taken back by a failed creation', async () => {
+  const kept = join(process.env.OPENFILM_LIBRARY, 'Untitled');
+  mkdirSync(kept, { recursive: true });
+  writeFileSync(join(kept, 'notes.txt'), 'mine');
+  mkdirSync(join(process.env.OPENFILM_HOME, 'studio.json'), { recursive: true });
+  await assert.rejects(createProject('Untitled'), (e) => e instanceof ProjectError);
+  assert.equal(readFileSync(join(kept, 'notes.txt'), 'utf8'), 'mine');
+});
+
+test('a film.html that cannot be written is a warning, not a silent success', { skip: process.platform === 'win32' || process.getuid?.() === 0 }, async () => {
+  const folder = join(scratch, 'readonly-film');
+  mkdirSync(join(folder, '.film'), { recursive: true });
+  chmodSync(folder, 0o555);
+  try {
+    const p = await openProject(folder);
+    assert.equal(p.warning?.reason, 'permission');
+    assert.equal(p.warning?.path, join(folder, 'film.html'));
+    assert.equal(existsSync(join(folder, 'film.html')), false);
+  } finally { chmodSync(folder, 0o755); }
 });

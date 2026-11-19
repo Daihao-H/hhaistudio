@@ -64,6 +64,8 @@ import { coreSkills, keeps, listSkills, offeredSkills, removeSkill, setSkillCove
 import { catalogSkills, installSkill, installedStanding, readCatalog, readDiscover, seedCatalog, uninstallSkill } from './skill-catalog.mjs';
 import { freshProviders, providersRoute } from './providers/index.mjs';
 import { localModelsRoute } from './local-models.mjs';
+import { breezeRoute, dispose as disposeBreeze } from './breeze.mjs';
+import { cutoutRoute } from './cutout.mjs';
 import { voicesRoute } from './local-voices.mjs';
 import { sfxLibraryRoute, sfxLibraryStart } from './sfx-library.mjs';
 import { sendMedia as sendFile } from './media.mjs';
@@ -362,10 +364,16 @@ export async function startStudio({ port = 4748, key, openBrowser = systemBrowse
     if (parts[0] === 'providers') return providersRoute(req, res, parts.slice(1), { openBrowser });
     /* the models that run on this computer (Settings → Services → Local services; local-models.mjs) */
     if (parts[0] === 'local-models') return localModelsRoute(req, res, parts.slice(1));
+    /* Breeze TTS 2's VoiceLab service beside Studio (breeze.mjs): its state, started and stopped, its voices */
+    if (parts[0] === 'breeze') return breezeRoute(req, res, parts.slice(1));
+    /* a video clip's cutout, by the local model (cutout.mjs): one frame, its background out, kept as the clip's mask */
+    if (parts[0] === 'cutout') return cutoutRoute(req, res, parts.slice(1));
     /* the person's own voices, made on this computer (the voice library; local-voices.mjs) */
     if (parts[0] === 'voices') return voicesRoute(req, res, parts.slice(1));
     /* the person's own folders of sounds: an index of them, apart from OpenFilm's library (sfx-library.mjs) */
     if (parts[0] === 'sfx-library') return sfxLibraryRoute(req, res, parts.slice(1));
+    /* the person's own local music: the same panel and scan code, its own folders and index (sfx-library.mjs) */
+    if (parts[0] === 'music-library') return sfxLibraryRoute(req, res, parts.slice(1), 'music');
     /* what the person changed in a project while an agent worked, kept over its writes: the note for the agent named
        `agent`, which its `openfilm` command prints, answered at once ({ id, line }, line null when nothing); it counts
        as told once the command says it printed it (POST kept/said { id }; person-edits.mjs) */
@@ -1254,6 +1262,8 @@ export async function startStudio({ port = 4748, key, openBrowser = systemBrowse
       if (res.headersSent) return res.end();
       json(res, status, { error: e instanceof Error ? e.message : String(e), ...(e instanceof HttpError ? e.extra : {}),
         ...((e instanceof ProjectError || e instanceof FetchError || e instanceof BrowseError) && e.code ? { code: e.code } : {}),
+        /* why the disk refused, where, and what can be done (E1: the Projects dialog says each in the person's language) */
+        ...(e instanceof ProjectError && e.reason ? { reason: e.reason, ...(e.path ? { path: e.path } : {}), ...(e.hint ? { hint: e.hint } : {}) } : {}),
         ...(e instanceof HistoryError && e.code ? { code: e.code } : {}) });
     });
   });
@@ -1314,8 +1324,7 @@ export async function startStudio({ port = 4748, key, openBrowser = systemBrowse
   });
   filmOrigin = pages.origin;
   if (advertise) {
-    /* Discover read as Studio starts, so its skills are there when it first opens (and on an empty conversation) */
-    readDiscover({ fresh: 60_000 }).catch(() => { /* offline: what was read before, said so when Discover opens */ });
+    /* 不在这里自动刷新 Discover：技能索引只在用户打开/刷新 Discover 时才去远端；随包快照由 seedCatalog 在读取时落地 */
     mkdirSync(studioHome(), { recursive: true });
     /* `supervisor`: the process that starts this one again if it ends unexpectedly (main.mjs), stopped with it */
     const supervisor = Number(process.env.OPENFILM_STUDIO_SUPERVISOR) || undefined;
@@ -1338,6 +1347,8 @@ export async function startStudio({ port = 4748, key, openBrowser = systemBrowse
     const exporting = exports.stopAll();
     fetches.stopAll();
     autoVersions.stop();
+    /* VoiceLab, if this Studio started it: its model holds 10–17 GB, so it goes with Studio */
+    disposeBreeze();
     await closePageFrames();
     watchers.closeAll();
     await pages.close();

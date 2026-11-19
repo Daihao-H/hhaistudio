@@ -1,7 +1,8 @@
 ﻿#Requires -Version 5.1
 <#
 .SYNOPSIS
-    HHAIStudio 一键复验：起 dev → 取 key → 跑阶段1 门禁 → 跑 G-2 → （可选）跑 D 系列 → 停 dev → 汇总。
+    HHAIStudio 一键复验：起 dev → 取 key → 跑阶段1 门禁 → （可选）跑 D 系列 → 停 dev → 汇总。
+    （2026-11-18 P0-2：G-2 假旧态验证已停用，原因见下方 §4；原调用位置保留为注释。）
 
 .DESCRIPTION
     把原来要手工敲的一串命令固化成一条：
@@ -12,7 +13,9 @@
       1. 起 dev 实例（apps\desktop\scripts\start.mjs --no-build），等端口 LISTEN；
       2. 从 ~\ .hhai-studio-dev\run.json 取 key（门禁 1.7.7 少了 key 会退化成 SKIP）；
       3. 跑阶段1 门禁（qa\stage1\verify-stage1.ps1）；
-      4. 跑 G-2 假旧态验证（qa\g2\verify-g2-legacy-cleanup.ps1）；
+      3.5 跑无自动更新通道门禁（qa\update\verify-no-update-channel.ps1）—— 只看源码与产物目录，不需要 dev 实例；
+      4. 【已停用 · 2026-11-18 P0-2】原跑 G-2 假旧态验证（qa\g2\verify-g2-legacy-cleanup.ps1）；
+         产品定位改为不依赖上游 OpenFilm，旧态清理已拆除；原 W4 真机验收因定位变更取消，不是漏做。
       5. （可选 -RealMachine）跑 D 系列 D1~D7（qa\stage1\d-run-all.ps1）——**默认不跑**，
          因为它会真的装一次包、真的写注册表；
       6. 收尾：停 dev、确认端口释放（**在 finally 里**，失败也会收）；
@@ -30,7 +33,7 @@
     跑实机项（D 系列：装包、写注册表、卸包）。**默认不跑。**
 
 .PARAMETER GateOnly
-    只跑阶段1 门禁，跳过 G-2 与 D 系列。
+    只跑阶段1 门禁（与 3.5 的无自动更新通道门禁），跳过 G-2 与 D 系列。
 
 .PARAMETER ForceG2
     机器上已经装着 HHAIStudio 时也强跑 G-2。
@@ -70,7 +73,12 @@ $RepoRoot = Split-Path $PSScriptRoot -Parent
 $Stage1 = Join-Path $RepoRoot 'qa\stage1'
 $AppsDesktop = Join-Path $RepoRoot 'apps\desktop'
 $DevHome = Join-Path $env:USERPROFILE '.hhai-studio-dev'
-if ($SetupPath -eq '') { $SetupPath = Join-Path $AppsDesktop '.release\win-x64\out\HHAIStudio-Setup-x64.exe' }
+if ($SetupPath -eq '') {
+  $SetupOut = Join-Path $AppsDesktop '.release\win-x64\out'
+  $SetupFound = Get-ChildItem $SetupOut -Filter 'HHAIStudio-*-setup.exe' -ErrorAction SilentlyContinue |
+    Sort-Object LastWriteTime -Descending | Select-Object -First 1
+  $SetupPath = if ($SetupFound) { $SetupFound.FullName } else { Join-Path $SetupOut 'HHAIStudio-v0.5.0-setup.exe' }
+}
 if ($InstallDir -eq '') { $InstallDir = Join-Path $env:LOCALAPPDATA 'Programs\HHAIStudio' }
 
 $Stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
@@ -321,7 +329,20 @@ try {
     Invoke-Phase -Title '3. 阶段1 门禁（verify-stage1.ps1）' -Script $gate -Args $gateArgs
     Add-Phase '阶段1 门禁' $script:phaseCode
 
-    # ---------------------------------------------------------------- 4. G-2
+    # ---------------------------------------------------------------- 3.5 无自动更新通道门禁
+    # 产品不含自动更新通道（业务方 2026-11-18 定：取消自有更新地址、新版本人工分发）。
+    # 这一项只看源码与产物目录，不需要 dev 实例、不会装包；过期产物与「移除未落地」都判 SKIP，
+    # 不算失败、不进退出码（见 qa\update\README.md）。
+    $updateGate = Join-Path $RepoRoot 'qa\update\verify-no-update-channel.ps1'
+    Invoke-Phase -Title '3.5 无自动更新通道门禁（verify-no-update-channel.ps1）' -Script $updateGate -Args @('-Root', $RepoRoot)
+    Add-Phase '无自动更新通道门禁' $script:phaseCode
+
+    # ---------------------------------------------------------------- 4. G-2（已停用 · 2026-11-18 P0-2）
+    # 产品定位改为不依赖、不读取、不检测上游 OpenFilm，旧态清理能力整体拆除。
+    # verify-g2-legacy-cleanup.ps1 及其假旧态 fixture 一并停用（文件头已注明原因），不再执行；
+    # 原 G-2 验收项 W4 真机验收因定位变更取消，不是漏做。
+    # 原调用位置整段保留为注释，仅为留档：
+    <#
     $alreadyInstalled = Test-HHAIInstalled
     if ($GateOnly) {
         Write-Section '4. G-2 假旧态验证'
@@ -348,6 +369,7 @@ try {
             '-EvidenceDir', (Join-Path $AppsDesktop '.release\g2'))
         Add-Phase 'G-2 假旧态验证' $script:phaseCode
     }
+    #>
 
     # ---------------------------------------------------------------- 5. D 系列
     if ($RealMachine) {

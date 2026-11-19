@@ -82,6 +82,11 @@ test('单例去重 + 失败置回 null 可重试 + 加载中状态信号', async
 
 test('断网已缓存仍可用；缓存缺失 + 断网抛出可降级的错误', async () => {
   const cache = join(mkdtempSync(join(tmpdir(), 'u302-cache-')), 'library');
+  /* e5 已随包：把随包根指向临时空目录，才能单独测「缓存缺失」这一支 */
+  const builtIn = mkdtempSync(join(tmpdir(), 'u302-empty-built-in-'));
+  writeFileSync(join(builtIn, 'models.json'), readFileSync(new URL('../../library/models.json', import.meta.url)));
+  const prevBuiltIn = process.env.OPENFILM_BUILT_IN_LIBRARY;
+  process.env.OPENFILM_BUILT_IN_LIBRARY = builtIn;
   const m = manifest();
   assert.ok(m, '本机有 models.json 清单');
   for (const f of m.files) {
@@ -108,8 +113,10 @@ test('断网已缓存仍可用；缓存缺失 + 断网抛出可降级的错误',
   } finally {
     globalThis.fetch = prevFetch;
     if (prevCache === undefined) delete process.env.OPENFILM_LIBRARY_CACHE; else process.env.OPENFILM_LIBRARY_CACHE = prevCache;
+    if (prevBuiltIn === undefined) delete process.env.OPENFILM_BUILT_IN_LIBRARY; else process.env.OPENFILM_BUILT_IN_LIBRARY = prevBuiltIn;
     _resetForTest();
     rmSync(dirname(cache), { recursive: true, force: true });
+    rmSync(builtIn, { recursive: true, force: true });
   }
 });
 

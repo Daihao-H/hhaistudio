@@ -65,7 +65,14 @@ export function SpeakDialog({ voice, service, onSpeak, onClose }: {
     if (!text.trim() || making) return;
     setMaking(true);
     setProblem(null);
-    const why = await onSpeak(text.trim());
+    /* the words could not be made: the reason is said here, in this dialog's own way, and the button comes back —
+       a refusal that is swallowed leaves the person looking at a busy button that never ends */
+    let why: string | null = null;
+    try {
+      why = await onSpeak(text.trim());
+    } catch (e) {
+      why = e instanceof Error && e.message ? e.message : t('voiceSpeak.failed');
+    }
     setMaking(false);
     if (why) setProblem(why); else onClose();
   };

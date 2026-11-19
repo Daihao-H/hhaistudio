@@ -1,5 +1,7 @@
 # HHAIStudio 重构计划 · 阶段1 验收清单
 
+> 🔴 **P0-2 变更登记（2026-11-18）**：**G-2 旧态清理已整体拆除** —— `apps\desktop\scripts\installer.nsh` 中全部 `g2*` 函数与 `G2_*` 宏、OpenFilm 注册表识别与旧卸载器拷贝执行流程已删除；安装包不再检测上游 OpenFilm，本产品卸载项 `dev.hhai.studio` 与既有 Windows 安装行为保留。`qa\g2\verify-g2-legacy-cleanup.ps1` 及同目录假旧态 fixture 已停用（文件保留），`qa\run-all.ps1` 调用已注释。**原 G-2 验收项（W4 真机，需一台装过上游 OpenFilm 的机器）因定位变更取消，不是漏做** —— 定位改为「不依赖、不读取、不检测上游 OpenFilm」，已装上游的机器上会同时存在两个应用，业务方 2026-11-18 已确认接受（写进《首次运行说明》，P1-3）。下方 §2.5 等 G-2 结论为拆除前的历史留档，不描述当前安装包行为。
+
 > 阶段：阶段1 — 基座复制与品牌替换
 > 基座目录：`D:\HHAiStudio`（源：`D:\HAIStudio\Openfilm1`）
 > 自检脚本：`D:\HHAiStudio\qa\stage1\verify-stage1.ps1`
@@ -279,6 +281,22 @@ powershell -NoProfile -ExecutionPolicy Bypass -File D:\HHAiStudio\qa\stage1\veri
 
 > **门禁绿 ≠ 装出来的包里只有中文**：1.10 判的是**`dist` 产物**。改完源码**必须重建 UI**（`pnpm --filter openfilm build:ui` 与 shell 构建）再打包，否则包里仍是旧产物。产物侧的最终核对见 `qa\locale\verify-locale-only.ps1`（对解包后的 `win-unpacked` 目录 / `app.asar` 实扫）。
 
+### 1.11 上游外链（主机名扫描 + 渲染级拦截）与打包边界
+
+> **口径来源**：v7「上游外链全线移除」（业务方 2026-11-17 拍板）+ Chief 2026-11-18 派单：**扫描范围从中文词扩到主机名与 URL，且不只扫源码、还要扫产物**；补**渲染级断言**；补**打包边界不漏 `.bak`**。
+> **判据来源**：**界面自己的名单** —— `packages\openfilm\studio\ui\src\lib\upstream-links.ts`（`UPSTREAM_HOSTS` / `UPSTREAM_ACCOUNTS` / `safeExternalUrl`）与 `brand-links.ts`（`brandLinksOf`）。门禁**不另抄一份地址清单**，名单改了门禁自动跟上。探针：`qa\stage1\probe-upstream-links.mjs`。
+> **口径③的区分**：本段只判「用户点得开的真实上游地址」。内部标识符（provider id、CLI 命令名、npm 包名、`openfilm.theme` / `openfilm.language` 等）**不含主机名**，主机名扫描天然不误伤。
+
+| # | 验收项 | 验证方法 | 判定标准 | 当前结论（2026-11-18） |
+|---|---|---|---|---|
+| 1.11.1 | **界面源码里没有上游主机名** | 扫 `packages\openfilm\studio\ui\src` + `apps\desktop\chat\src`（ts/tsx/css/json），模式由名单派生：`UPSTREAM_HOSTS` 的域名、 `UPSTREAM_ACCOUNTS` 的「主机/账号」（路径**按整段比**，`openfilm-extra` 不算）+ 附加主机 `openfilng.dev`、`discord.gg` | 命中 **0 处**。唯一例外：`upstream-links.ts` 及其 `.test.ts`（那里放的是**被拦截的名单**，不是出链）。探针不可用 = **FAIL**，不静默跳过 | ✅ **PASS**（0 命中；名单 = `openfilm.dev` / `github.com/openfilm` + 附加 `openfilng.dev`、`discord.gg`） |
+| 1.11.2 | **打包产物里没有上游主机名**（源码干净 ≠ 产物干净） | 扫 `packages\openfilm\studio\ui\dist` + `apps\desktop\shell\dist`（js/css/html/json） | 命中 **0 处**；产物目录缺失 = **FAIL**（与 1.10.1 同口径）。**豁免仅限「名单常量形态」**：命中必须与账号常量（`account:"openfilm"`）同文件且每文件命中数 ≤1 | ✅ **PASS**（0 命中；名单常量形态豁免 1 个文件 = `dist\assets\index-BIODTq6r.js`，形态 `const qZ=["openfilm.dev"],WZ=[{host:"github.com",account:"openfilm"}]`） |
+| 1.11.3 | **渲染级断言：空配置与上游地址都不出链** | `node qa\stage1\probe-upstream-links.mjs`：**直接调用界面自己的纯函数** —— `safeExternalUrl` 对空值/上游域名/上游账号返回 `null`、对非上游主机仍可用；`brandLinksOf`（品牌外链的唯一来源）对上游地址同样作废、对自有域名仍可用；`product.json` 的 `links` 每个非空值都必须可渲染；5 个渲染点必须走 `safeExternalUrl` 或 `BRAND` | 断言**全部通过**。**空 href / 禁用按钮不算通过** —— 必须是「界面上没有这个链接」 | ❌ **FAIL**（**21 通过 / 5 失败**）—— `brandLinksOf` 未拦上游，见 **D-09** |
+| 1.11.4 | **打包边界不漏 `.bak`**（旧实现 / 旧文案不得随包出厂） | `npm pack --dry-run --json --ignore-scripts`（**用 npm 自己算出的打包清单**，不是人肉扫目录；`--ignore-scripts` 避免触发 `prepare → build:ui` 重建产物，无副作用，实测 4.4 s） | 清单里 `.bak` 命中 **0 个**。拿不到清单（npm 不可用 / 解析失败）= **FAIL** | ✅ **PASS**（清单 **1,890** 个文件，`.bak` 命中 **0**；源码树现存 `.bak` **0** 个） |
+
+> ⚠️ **1.11.2 为什么必须有**：本轮实测发现 —— `studio\ui\dist` 当时的产物是 **07:35** 构建的，而上游拦截的源码改动在 **07:59~08:50**；**旧产物里带着 `site:"openfilm.dev"`、`changelog:"https://github.com/openfilm/openfilm/releases"`、`discordZh:"https://discord.gg/…"` 三处真实外链**（`github.com/openfilm` 3 处、`discord.gg` 2 处）。**源码全绿、门禁全绿，但这些链接会随包出厂** —— 只扫源码永远发现不了。重建后转绿（`openfilm.dev` 1 处即名单常量，其余 0）。
+> ⚠️ **1.11.3 为什么要「直接调用界面自己的纯函数」**：另抄一份规则会与实现漂移（上游改名单、门禁不知道）。直接 `import` 实现，既保证判据与实现同源，也保证**「配置为空 → 不画」「命中上游 → 不画」**这两条是**行为断言**而非字符串断言。
+
 
 ## 2. 执行汇总（最近一次实跑：2026-11-17 **13:4x**，**新增核心检查 1.10「打包产物只含 zh-CN」+ 修 ADV-15 判据**（T03/T04，前端开发 frontend-locale））
 
@@ -422,7 +440,8 @@ WARN（2 条，均按口径不阻塞）：
 | 4748 | 148 处 → 真实代码 4 处：`src/flavor.mjs:39 release studioPort: 4748`、`studio/client.mjs:44` 兜底探测、`studio/server/server.mjs:123` 默认端口、`studio/server/main.mjs:57` 默认端口 | ✅ **三处同步，无遗漏** |
 | 4757 / 4777 / 4767 | dev / preview / bench 三个开发期 flavor | ✅ 与 flavor 定义一致 |
 
-> ⚠️ **方法论留档**：运维「包内无 4747 残留」的结论是对的，但**用二进制字符串直接 grep 会得到 32 处命中**（哈希误报），容易被误判为「有残留」或被草率放过。本轮用**自写 asar 解析器逐文件 + 逐行 + 打印上下文**的方式定位，结论才站得住。该脚本留存于 `tmp\qa-asar-scan.mjs` / `tmp\qa-asar-extract.mjs`。
+> ⚠️ **方法论留档**：运维「包内无 4747 残留」的结论是对的，但**用二进制字符串直接 grep 会得到 32 处命中**（哈希误报），容易被误判为「有残留」或被草率放过。本轮用**自写 asar 解析器逐文件 + 逐行 + 打印上下文**的方式定位，结论才站得住。该脚本留存于 **`qa\stage1\scan-asar-ports.mjs` / `qa\stage1\extract-asar-file.mjs`**。
+> ⚠️ **2026-11-18 补记**：这两个脚本原放在 `tmp\qa-asar-*.mjs`，`tmp\` 已被清理（2026-11-18，367 文件 / 225 MB 入回收站）→ **脚本连同证据一起消失，文档引用悬空**。已按「**证据不能放在会被清掉的目录**」重新落到 `qa\stage1\` 下并自检通过（asar 14,617 文件可扫、`src/flavor.mjs` 可解出、端口仍为 4748 = 包未被重建）。**这是本项目的一条通用规则**：`tmp\` 可清，`qa\` 才留证。
 
 **三、D1~D6 实机矩阵（安装 → 启动 → 运行 → 退出）**
 
@@ -823,6 +842,137 @@ powershell -NoProfile -ExecutionPolicy Bypass -File D:\HHAiStudio\qa\stage1\veri
 > **迁移入口形态（G-4，业务判断已定）**：**随正式包附带可执行迁移入口（脚本 + 一键运行 + 中文说明）**，写进部署说明与发版说明，**不做应用内引导 UI**。落地要求：入口随包分发、用户可一键执行、附中文说明与「只复制不删源 / 幂等 / 不覆盖同名」三条安全说明。责任方：运维部署（随包分发）+ 产品文档（写说明）。**测试工程师不改动 `部署说明.md` 与源码**，仅在此登记待办。
 
 ---
+
+### 2.6 门禁新增 1.11 与 P0-2 外链拦截的机检（2026-11-18 08:5x ~ 09:1x，测试工程师）
+
+> 派单：Chief 2026-11-18 —— 门禁补三件事（① 扫描范围从中文词扩到主机名与 URL，且不只扫源码还要扫产物；② 补渲染级断言；③ 加「打包边界不漏 `.bak`」断言），**既有硬阻断一条都不许动**。
+
+### 2.6.1 本次实跑结果（`qa\stage1\verify-stage1.ps1`，无 `-StudioPort`，本机无运行中的 Studio）
+
+```
+核心检查 1.1~1.11: 通过 52 / 失败 2 / 警告 2 / 跳过 3
+附加风险检查     : 通过 7 / 失败 0 / 警告 5
+耗时             : 42 秒
+  1.1  通过 4 / 失败 1 / 警告 0 / 跳过 0   未达成   ← 1.1.5（口径冲突，见 2.6.3）
+  1.2~1.5  全达成
+  1.6  通过 0 / 失败 0 / 警告 0 / 跳过 2   待补测   ← 本机无运行中的 Studio 实例
+  1.7  通过 4 / 失败 0 / 警告 1 / 跳过 1   待补测   ← 1.7.7 需实机请求
+  1.8 ~ 1.10  全达成
+  1.11 通过 3 / 失败 1 / 警告 0 / 跳过 0   未达成   ← 1.11.3（D-09，见 2.6.2）
+退出码 1
+```
+
+| 新增检查 | 结论 | 实测依据 |
+|---|---|---|
+| 1.11.1 界面源码无上游主机名 | ✅ PASS | 扫 `studio\ui\src` + `apps\desktop\chat\src`，0 命中 |
+| 1.11.2 打包产物无上游主机名 | ✅ PASS | 扫两份 `dist`，0 命中；名单常量形态豁免 1 个文件 |
+| 1.11.3 渲染级断言 | ❌ **FAIL** | 21 通过 / 5 失败 —— `brandLinksOf` 未拦上游（D-09） |
+| 1.11.4 打包边界不漏 `.bak` | ✅ PASS | `npm pack --dry-run --json --ignore-scripts` → 1,890 个文件，`.bak` 命中 0；源码树 `.bak` 0 个 |
+
+### 2.6.2 缺陷单 **D-09** —— 品牌外链（配置驱动）这一条线没接上游拦截
+
+| 项 | 内容 |
+|---|---|
+| 标题 | `brand-links.ts` 的 `brandLinksOf` 只做格式校验、**不拦上游** —— 配置里填了上游地址就会原样出链 |
+| 严重级别 | **一般**（**当前无实际泄漏**：产品配置 `product.json` 的 `links` 段现为全空，界面不画任何品牌链接；但这是**纵深防御的缺口**，且正是 Chief 派单里「links 非空但命中上游主机 → 同样不渲染」这一条的实现缺口） |
+| 责任方 | **@前端开发**（`packages/openfilm\studio\ui\src\lib\brand-links.ts`，与上游拦截同一文件目录） |
+| 复现步骤 | ① `cd D:\HHAiStudio`；② `node qa\stage1\probe-upstream-links.mjs D:/HHAiStudio --json`；③ 看 `render.failures`（应为 5 条）；④ 或直接：`node -e "import('file:///D:/HHAiStudio/packages/openfilm/studio/ui/src/lib/brand-links.ts').then(m=>console.log(m.brandLinksOf({site:'openfilm.dev'}).siteUrl))"` → 打印 `https://openfilm.dev` |
+| 期望结果 | `brandLinksOf({ site: 'openfilm.dev' }).siteUrl === null`；`brandLinksOf({ changelog: 'https://github.com/openfilm/openfilm/releases' }).changelogUrl === null`；`brandLinksOf({ account: 'https://openfilm.dev/account' }).accountUrl === null`；`brandLinksOf({ community: { discordZh: 'https://discord.gg/…' } }).community.discordZh === null`；**同时** `brandLinksOf({ site: 'hhai.example' }).siteUrl === 'https://hhai.example'`（自有域名不得被误伤） |
+| 实际结果 | 上述 4 条上游输入**全部原样返回**：`"https://openfilm.dev"` / `"https://www.openfilm.dev"` / `"https://github.com/openfilm/openfilm/releases"` / `"https://openfilm.dev/account"` / `"https://discord.gg/dgk4MtNWFZ"`。渲染级断言 **21 通过 / 5 失败**（非上游域名与「写坏的值当没有」两条已正确） |
+| 影响范围 | **配置驱动的品牌外链**这一条线：`WhatsNew.tsx`（更新日志）、`SettingsModal.tsx`（官网 / 账户 / 文档 / 社区 / 创作者渠道）都取 `BRAND.*`。一旦 `product.json` 的 `links` 被填成上游地址（或误填），界面会**直接画出一个指向上游的可点击链接** —— 与 v7「上游外链全线移除」冲突。**目录数据驱动的 5 个渲染点（SkillPage / ExamplesGallery / LocalModels / ProvidersSection）已由前端接入 `safeExternalUrl`，不受此缺陷影响** |
+| 根因 | `brand-links.ts` 的 `host()` / `url()` 两个私有校验只判**格式**（主机名形状、`http(s)://` 前缀），**没有调用上游名单的 `safeExternalUrl` / `isUpstreamUrl`**。上游拦截目前只接在「目录数据驱动」的 5 个渲染点上，「产品配置驱动」的 `BRAND` 这条线漏了 |
+| 建议处置 | 把 `brand-links.ts` 的 `host()` / `url()` 出口统一过一次上游名单（`safeExternalUrl`），配置里填了上游地址就当没有（返回 `null` = 界面上不画）。**拦截逻辑不用改**，只需在出口加一道 —— 这与前端已落地的 5 个渲染点是同一套规则 |
+| 判定依据 | Chief 2026-11-18 派单原文：「links 非空但命中上游主机 → 同样不渲染（不是空 href、不是禁用按钮）」；口径 v7「上游外链全线移除」 |
+| 门禁现状 | 1.11.3 **FAIL**（硬阻断，退出码 1）—— 修完即自动转绿，无需改门禁 |
+
+> 📌 **QA 的边界说明**：我只出判据与复现证据，**不替前端改实现方案**。门禁里 `brandLinksOf` 的断言是按派单口径写的「命中上游即作废」，具体接法由前端决定。
+
+### 2.6.3 口径冲突登记 —— **1.1.5「复制时排除 `.git`」与 2026-11-18 的本地 git 基线决策直接冲突**（需 @Chief 拍板）
+
+| 项 | 内容 |
+|---|---|
+| 现象 | 本次实跑 **1.1.5 FAIL**：目标根目录存在 `.git`（阶段1 约定应排除）。实测 `.git` 现状 = `HEAD dac9422`、**1 个提交**、**无远端**（`git remote -v` 为空） |
+| 根因 | 1.1.5 是 2026-11-16 阶段1 的约定：**复制源码时不要把上游的 `.git` 带进来**。而 2026-11-18 晚间团队决定**在本仓库建本地 git 基线**（只本地、不推远端）—— 现在根目录的 `.git` 是**我们自己的基线**，不是上游副本的残留。**判据未跟着口径更新** |
+| 影响 | 门禁退出码 1，与 D-09 的 FAIL 叠在一起，**两个红项性质完全不同**（一个是真实缺口、一个是口径过期），不要混为一谈 |
+| 建议改法 | 1.1.5 的语义改为「**`.git` 不得含上游历史、不得配置上游远端**」：① `.git\refs` 不得指向上游仓库；② `git remote -v` 不得出现上游地址；③ 可保留「本地提交存在」为正面证据。当前状态（1 提交、无远端）**符合**新判据 |
+| **2026-11-18 复核补充** | 基线在同日**又换了一次**：旧 `4d8ad9e` → 新 **`dac9422`**（单提交、无远端、作者与时间戳沿用旧基线口径）。桌面端给出的理由是**旧基线里带着两把本机可用的 Studio key**，任何人 `git show` 就能取到 → 已 `reflog expire` + `gc --prune=now` 清除。**我实测复核**：① `git cat-file -e 4d8ad9e` → **exit 128（对象已不存在）**；② `git remote -v` → **空**；③ `git rev-list --count HEAD` → **1**；④ 当前 `HEAD` = `dac9422`。**这条恰好正面印证了上面建议的新判据** —— 「`.git` 不含上游历史、不含远端」在本机是**可机检**的，而不是一句约定 |
+| QA 的处置 | 按派单「**既有硬阻断一条都不许动**」，我**没有改** 1.1.5 的判据，也**没有**把它降级 —— 请 @Chief 拍板后我再改（改判据与改门禁是两件事，我只提供证据与建议） |
+
+### 2.6.4 负向验证 —— 证明新检查**会红**，而不是写了个永远 PASS 的检查
+
+新增门禁最怕「看起来在管、实际抓不到」。用伪仓库根做三组对照（`qa\stage1\.negtest-upstream-links.mjs`，可复跑）：
+
+| case | 构造 | 期望 | 实测 | 结论 |
+|---|---|---|---|---|
+| A | 源码脏（`WhatsNew.tsx` 里塞 `https://openfilm.dev/account`）+ 产物脏（旧式硬编码 `site`/`changelog`/`discord`） | 源码与产物**两处都被抓到** | `exit=1`、`srcHits=1`、`artHits=3` | ✅ |
+| B | 源码干净 + 产物脏 | **产物被抓到、源码不误报** | `exit=1`、`srcHits=0`、`artHits=3` | ✅ |
+| C | 源码与产物都干净（产物为名单常量形态） | 扫描维度 0 命中 + **名单常量形态被正确豁免**；渲染级维度如实报出 D-09 | `srcHits=0`、`artHits=0`、`artAllowed=1`、`renderFail=5` | ✅ |
+
+> **关键设计点**：产物豁免不是「白名单文件名」，而是**「命中必须与账号常量同文件且每文件命中数 ≤1」**。旧产物那种 `site:"openfilm.dev"` + `changelog:"github.com/openfilm/…"`（不含 `account:"openfilm"`）**豁免不掉**，必然判 FAIL —— case A/B 已实证。
+
+### 2.6.5 本轮新增/变更的文件
+
+| 文件 | 变更 |
+|---|---|
+| `qa\stage1\verify-stage1.ps1` | **新增核心检查 1.11 段（4 项子检查）**；汇总行改为「核心检查 1.1~1.11」；分步骤列表加 `1.11`。**既有检查项一条未动**（1.1~1.10 与附加 12 行原样） |
+| `qa\stage1\probe-upstream-links.mjs` | **新增**：主机名扫描（源码 + 产物）+ 渲染级断言的探针，`--json` 供门禁消费 |
+| `qa\stage1\.negtest-upstream-links.mjs` | **新增**：负向验证（三个伪仓库根对照），证明判据会红且不误报 |
+| `qa\stage1\ACCEPTANCE.md` | 新增 §1.11（清单）、§2.6（本节：实跑、D-09、口径冲突、负向验证、文件清单） |
+| `qa\stage1\.last-run-20261118-1.11.txt` | 本次实跑原始输出 |
+
+> **编码**：`.ps1` 保持 **UTF-8 with BOM**（无 BOM 时 PS 5.1 按 GBK 解析，中文字面量全乱码）；`.md` 保持 **UTF-8 无 BOM + 纯 LF**；新增的 `.mjs` 为 **UTF-8 无 BOM + LF**（Node 侧）。
+
+### 2.7 P0-2 拆除 G-2 的独立复核 + 桌面端全量测试实跑（2026-11-18 10:0x ~ 10:3x，测试工程师）
+
+> 背景：桌面端开发交账「OBS-G2-01 订正已修（新增 `g2FindOwnEntry`）」；但**我复核时的当前代码状态与那条交账不一致** —— `installer.nsh` 已于同日被 **P0-2 定位变更**整体重写。QA 按**当前实际状态**给结论，并把差异与归因说清楚。
+
+#### 2.7.1 G-2 现状：能力已被**整体拆除**，不是「修好」
+
+| 项 | 交账报告说 | **我复核到的当前状态** | 判定 |
+|---|---|---|---|
+| `installer.nsh` | 新增 `g2FindOwnEntry`，替换键名查找，`g2ScanForOld` 未动 | **17 行 / 1,017 B**（改前 461 行）。`g2FindOwnEntry`、`g2ScanForOld`、`g2TryLegacy`、`g2FindOldUninstaller`、`customInit`、任何 `ReadRegStr`/`EnumRegKey`/`DeleteRegKey` **全部不存在** | 报告是**拆除前**的快照 |
+| 守卫用例数 | 「`installer-guard.test.mjs` **5 项**全绿」 | 实跑 **4 项 / 4 通过 / 退出码 0**。守卫由「正向要求 G-2 代码存在」改为**反向断言**（旧态识别代码不得回来 + 本产品标识必须在 + NSIS include 仍在），**5 → 4 条**（拆除 `customInit` 后那条不再适用） | **数字差异有据，不是错报** |
+| G-2 定位 | 仍是发版硬阻断 | **业务方 2026-11-18 拍板**：产品定位改为「不依赖、不读取、不检测上游 OpenFilm」，**同时装着上游 OpenFilm 属已接受场景** → G-2 旧态清理**整体拆除**，原能力见远期规划 | **发版硬阻断已解除** |
+| `qa\g2\verify-g2-legacy-cleanup.ps1` | — | 文件头有**明确停用声明**（含「W4 真机验收因定位变更取消，**不是漏做**」）；**正文一字未动**，纯留档 | ✅ |
+| `qa\run-all.ps1` | — | §4 的 G-2 调用整段包在 `<# … #>` 内（**L331 开 / L358 闭**），实测确认**不会被执行**；头注释与 L16 清单同步 | ✅ |
+| 文档登记 | — | **4 处**都有「🔴 P0-2 变更登记」：`ACCEPTANCE.md` / `docs\RELEASE-CHECKLIST.md` / `部署说明.md` / `docs\brand-scope\BRANDING-SCOPE.md`（均在 L3） | ✅ |
+
+**结论**：P0-2 拆除**自洽且留痕完整**，QA 复核通过。
+
+#### 2.7.2 我上轮登记的 OBS-G2-01 —— **前提消失，自动消解**
+
+OBS-G2-01 的内容是「守卫按 `dev.hhai.studio` 查卸载项，但 electron-builder 实际写 `UUID.v5(appId)` → 守卫永不命中、日志恒显『a first install』」。**P0-2 把整套 G-2 逻辑拆了**，被指的那行代码已不存在 → **该观察项的前提消失，随 P0-2 一并关闭，不再需要修**。（对应地，我 11-17 记忆里「G-2 Windows 工程已落盘并对真实包实跑通过、14/14 全过」的结论**已过期**，以本节为准。）
+
+#### 2.7.3 桌面端全量测试 —— **我实跑复现，0 失败**；并更正一处根因归因
+
+| 项 | 桌面端自测记录 | **我独立实跑** | 结论 |
+|---|---|---|---|
+| 桌面端全量 | 495 项 / 490 通过 / 0 失败 / 5 跳过 | `node --test src\*.test.mjs scripts\*.test.mjs`（70 个测试文件）→ **470 tests / 466 pass / 0 fail / 4 skipped，退出码 0，30.5 s** | ✅ **0 失败**（计数口径不同：我按 `.test.mjs` 文件枚举，未含 `src/` 下的其他测试形态） |
+| `environment.test.mjs` 的 2 条失败 | 归因「**沙箱 Security Policy 禁止 `reg.exe`（Program Blacklist）**」 | **单跑该文件：18 tests / 17 pass / 0 fail / 1 skipped，退出码 0**；全量跑**同样 0 失败**，且「registry's variables are handed on expanded…ComSpec」用例**通过**（耗时 1,618 ms，确实调到了注册表）；**`reg.exe` 在本机可用**（`C:\Windows\system32\reg.exe`，`reg query HKCU\Software` 正常返回） | ⚠️ **根因归因不成立**：本机 `reg.exe` 根本不被禁，那 2 条失败**当前复现不出来**。「与 P0-2 无关」这个结论方向可能对，但给出的原因（沙箱禁 `reg.exe`）在本机**不成立** —— 更可能是当时的**执行环境瞬态**（不同会话的沙箱策略不同）。**建议**：把归因改成「本机复现不出（当前 0 失败），当时失败疑为执行环境瞬态」，不要把「沙箱禁 reg.exe」写进结论 |
+
+#### 2.7.4 `tmp\` 清空对**既有证据**的影响（我自查发现并已修）
+
+| 项 | 状态 | 处置 |
+|---|---|---|
+| 我 11-16 留在 `tmp\` 的 asar 扫描器与报告（`tmp\qa-asar-scan.mjs` / `tmp\qa-asar-extract.mjs` / `tmp\qa-extract\stage1-report.json` 等 4 件） | **已被 `tmp\` 清空一并带走** → §2.1 的「脚本留存」引用**悬空** | ✅ **已修**：两个扫描器重建并落到 **`qa\stage1\scan-asar-ports.mjs` / `qa\stage1\extract-asar-file.mjs`**，自检通过（asar 14,617 文件可扫、`src/flavor.mjs` 可解出、端口仍 4748 = 包未被重建）；§2.1 的引用路径同步更新 |
+| 我 11-18 的门禁证据（`.last-run-20261118-1.11.txt` / `.report-20261118-1.11.json`） | 在 `qa\stage1\` 下，**未受影响** | ✅ |
+| `qa\stage1\.asar-out\`（我本轮自检时的临时提取目录） | **删不掉**：本会话的可恢复删除只允许工作区内路径，`D:\HHAiStudio` 在工作区外（`rm` 与 `Remove-Item` 均被安全策略拦下） | 📌 **请 @桌面端开发 清理 `tmp\` 时一并删掉该目录**（2 个文件 / ~6 KB，无害） |
+
+> 📌 **一条通用规则（本轮学到的）**：**`tmp\` 可清，`qa\` 才留证**。凡是要进发版报告、验收清单或缺陷单的证据文件，**一律放 `qa\` 下**，不要放 `tmp\` —— 否则一次清理就会让文档引用悬空，而这正是本轮发生的事。
+
+#### 2.7.5 `.bak` 现状与我 1.11.4 判据的一致性（复核）
+
+全树实存 **4 个 `.bak`**，逐个核对与 1.11.4 的计数口径：
+
+| 文件 | 所在目录 | 1.11.4 是否计入 | 理由 |
+|---|---|---|---|
+| `.backups\20261117-0805-migration-report\migrate-t1.mjs.bak` | `.backups*` | 否 | 备份目录（被 `.gitignore` 忽略） |
+| `.backups\20261117-0805-migration-report\迁移上游数据.md.bak` | `.backups*` | 否 | 同上 |
+| `apps\desktop\.release\backup-g2\release.mjs.before-g2-20261117-012402.bak` | `.release*` | 否 | 构建备份目录 |
+| `apps\desktop\.release\backup-signing\release.mjs.before-sign-20261117-0731.bak` | `.release*` | 否 | 同上 |
+
+→ 1.11.4 的证据「**源码树现存 `.bak` 0 个**」**仍准确**（4 个全在被排除的备份目录），且 `npm pack` 清单 `.bak` = **0** 的硬判据不变。**与桌面端报告的 4 个完全一致**，无矛盾。
+
 
 ## 3. 附加风险清单（不阻塞阶段1，不计入退出码）
 

@@ -20,297 +20,117 @@ export interface ReleaseNote { kind: NoteKind; text: string }
 export interface ReleaseNotes { version: string; date: string; notes: Record<Language, ReleaseNote[]> }
 
 export const RELEASE: ReleaseNotes = {
-  "version": "0.3.2",
-  "date": "2026-11-09",
+  "version": "0.5.0",
+  "date": "2026-11-19",
   "notes": {
     "en": LOCALE_ONLY ? [] : [
       {
-        "kind": "fixed",
-        "text": "Switch projects reliably in the Windows desktop app, including when opening a project from the tab bar."
+        "kind": "new",
+        "text": "The CUDA runtime is downloaded on demand: on a computer with an NVIDIA card the right build is matched, downloaded and checked, and the installer itself is much smaller."
       },
       {
         "kind": "new",
-        "text": "Duplicate a project into an independent copy in the same group."
-      },
-      {
-        "kind": "fixed",
-        "text": "Link media from Windows network shares that refuse system links. Preview and export use the original files."
-      },
-      {
-        "kind": "fixed",
-        "text": "Open editors refresh the timeline after missed file notifications and keep newer edits when requests finish out of order."
+        "text": "Automatic updates: the app checks for a new version after it starts, with download checks, release notes and forced updates when one is required."
       },
       {
         "kind": "improved",
-        "text": "Canvas videos show a first frame at rest, play on hover, and support frame capture and in-place renaming."
-      },
-      {
-        "kind": "new",
-        "text": "Add text, image and video references to writing nodes on the canvas."
+        "text": "A CUDA runtime that fails to start falls back to DML/Vulkan and then to CPU, and the status card always says which one is in use."
       },
       {
         "kind": "improved",
-        "text": "Use Alt and Shift to select layers, organize compatible timeline tracks with undo, and view mixed audio waveforms on compound clips."
-      },
-      {
-        "kind": "improved",
-        "text": "Editing-project exports keep the look automatically. Supported settings stay editable, and you can link or copy the source media."
-      },
-      {
-        "kind": "improved",
-        "text": "Jianying and CapCut drafts retain editable subtitle styling and supported clip settings. Renaming a draft keeps copied and rendered media linked."
-      },
-      {
-        "kind": "improved",
-        "text": "Visible thumbnails load first, paused previews refresh when images arrive, and export progress is accessible from the project title bar."
-      },
-      {
-        "kind": "new",
-        "text": "Generate video with TBC mischief 1 and Grok Imagine Video 1.5 Lite through OpenRouter in Studio and the CLI."
+        "text": "Downloads resume after an interruption, refuse to start without disk space, and are checked by SHA-256; a failed check leaves no half file behind."
       },
       {
         "kind": "fixed",
-        "text": "Recover Windows exports when an encoder briefly holds a file after a browser crash, and mark transparent HEVC as straight alpha."
-      },
-      {
-        "kind": "fixed",
-        "text": "Reconnect HHAIStudio when credentials expire. Chat history deduplicates sessions, keeps attachment types and extensions, and can undo a same-size text rewrite."
-      },
-      {
-        "kind": "fixed",
-        "text": "Fix duplicate library categories, narrow layout previews, long example durations, size units, prerelease ordering and MCP tool labels."
+        "text": "Runtime logs are kept in runtime.log, and the status card exports them as a diagnostics file in one click."
       }
     ],
     "zh-CN": [
       {
-        "kind": "fixed",
-        "text": "修复 Windows 桌面版切换项目和从标签栏打开项目时卡住的问题。"
+        "kind": "new",
+        "text": "CUDA 运行期改为按需下载：在有 NVIDIA 显卡的电脑上自动匹配架构、下载并校验，主安装包体积大幅减小。"
       },
       {
         "kind": "new",
-        "text": "可以在同一分组中复制项目，打开独立副本继续编辑。"
-      },
-      {
-        "kind": "fixed",
-        "text": "Windows 网络共享不允许创建系统链接时，仍可引用原素材进行预览和导出。"
-      },
-      {
-        "kind": "fixed",
-        "text": "打开的工程会在文件通知漏报后刷新时间轴，避免迟到的旧结果覆盖新编辑。"
+        "text": "新增自动更新：启动后自动检查新版本，支持下载校验、更新说明与必要的强制更新。"
       },
       {
         "kind": "improved",
-        "text": "画布视频静止时显示首帧，悬停播放，可截取画面并直接改名。"
-      },
-      {
-        "kind": "new",
-        "text": "画布写作节点可以添加文本、图片和视频作为参考。"
+        "text": "CUDA 初始化失败会依次降级到 DML / Vulkan 与 CPU，状态卡片始终标明当前使用的后端。"
       },
       {
         "kind": "improved",
-        "text": "图层可用 Alt 和 Shift 多选。时间轴可整理兼容轨道并撤销，复合片段显示混合音频波形。"
-      },
-      {
-        "kind": "improved",
-        "text": "导出剪辑工程时自动保留画面效果。目标软件支持的参数仍可编辑，素材可引用或复制。"
-      },
-      {
-        "kind": "improved",
-        "text": "剪映和 CapCut 草稿保留可编辑字幕样式及受支持的片段参数。草稿改名后，复制和渲染的素材仍能找到。"
-      },
-      {
-        "kind": "improved",
-        "text": "优先加载可见缩略图，图片加载后刷新暂停预览，项目顶栏可查看导出进度。"
-      },
-      {
-        "kind": "new",
-        "text": "Studio 和命令行的 OpenRouter 服务新增 TBC mischief 1 和 Grok Imagine Video 1.5 Lite 视频模型。"
+        "text": "下载支持断点续传、磁盘空间预检查与 SHA-256 校验；校验失败不会留下半截文件。"
       },
       {
         "kind": "fixed",
-        "text": "修复 Windows 导出时浏览器崩溃后编码器短暂占用文件导致的续跑失败。透明 HEVC 会标记为直通 Alpha。"
-      },
-      {
-        "kind": "fixed",
-        "text": "HHAIStudio 凭据失效时提示重新登录。修复对话重复、附件类型或扩展名丢失，以及等长文本改写撤销漏掉的问题。"
-      },
-      {
-        "kind": "fixed",
-        "text": "修复素材分类重复、窄窗口布局预览、长示例时长、大小单位、预发布版本排序和 MCP 工具名称显示。"
+        "text": "运行期日志集中写入 runtime.log，可在状态卡片一键导出诊断文件。"
       }
     ],
     "ja": LOCALE_ONLY ? [] : [
       {
-        "kind": "fixed",
-        "text": "Windows デスクトップ版でプロジェクトの切り替えやタブバーからの起動が止まる問題を修正しました。"
+        "kind": "new",
+        "text": "CUDA ランタイムを必要時にダウンロードする方式に変更しました。NVIDIA グラフィックカードではアーキテクチャに合うビルドを自動で選び、ダウンロードと検証を行います。インストーラーは大幅に小さくなりました。"
       },
       {
         "kind": "new",
-        "text": "同じグループにプロジェクトを複製し、独立したコピーを編集できます。"
-      },
-      {
-        "kind": "fixed",
-        "text": "システムリンクを作れない Windows の共有フォルダでも、元の素材を参照してプレビューと書き出しができます。"
-      },
-      {
-        "kind": "fixed",
-        "text": "ファイル変更通知を逃してもタイムラインを更新し、遅い応答で新しい編集が上書きされないようにしました。"
+        "text": "自動更新を追加しました。起動後に新しいバージョンを確認し、ダウンロードの検証、更新内容の表示、必要な場合の強制更新に対応します。"
       },
       {
         "kind": "improved",
-        "text": "キャンバスの動画は停止時に先頭フレームを表示し、ホバーで再生します。フレームの保存とその場での名前変更にも対応します。"
-      },
-      {
-        "kind": "new",
-        "text": "キャンバスの文章ノードにテキスト、画像、動画の参照を追加できます。"
+        "text": "CUDA の初期化に失敗した場合は DML / Vulkan、次に CPU へ自動的に切り替え、ステータスカードに使用中のバックエンドを表示します。"
       },
       {
         "kind": "improved",
-        "text": "Alt と Shift でレイヤーを選択し、互換性のあるトラックを整理して取り消せます。複合クリップにはミックス音声の波形が表示されます。"
-      },
-      {
-        "kind": "improved",
-        "text": "編集プロジェクトの書き出しでは効果が自動で保持されます。対応する設定は編集でき、素材は参照またはコピーできます。"
-      },
-      {
-        "kind": "improved",
-        "text": "剪映と CapCut の下書きに編集可能な字幕スタイルと対応するクリップ設定を残します。名前を変えてもコピー済み素材とレンダリング素材の参照を保持します。"
-      },
-      {
-        "kind": "improved",
-        "text": "表示中のサムネイルを優先し、画像の読み込み後に停止中のプレビューを更新します。書き出しの進捗はプロジェクトのタイトルバーから確認できます。"
-      },
-      {
-        "kind": "new",
-        "text": "Studio と CLI の OpenRouter で、TBC mischief 1 と Grok Imagine Video 1.5 Lite による動画生成に対応しました。"
+        "text": "ダウンロードは中断後の再開、空き容量の事前確認、SHA-256 検証に対応しました。検証に失敗しても不完全なファイルは残りません。"
       },
       {
         "kind": "fixed",
-        "text": "Windows でブラウザーがクラッシュした後にエンコーダーがファイルを一時的に保持しても書き出しを再開できます。透明 HEVC をストレートアルファとして記録します。"
-      },
-      {
-        "kind": "fixed",
-        "text": "HHAIStudio の資格情報が失効した場合は再ログインを案内します。会話の重複、添付ファイルの種類と拡張子、同じ長さの書き換えの取り消しを修正しました。"
-      },
-      {
-        "kind": "fixed",
-        "text": "素材カテゴリの重複、狭いウィンドウのレイアウト、長いサンプルの時間表示、サイズ単位、プレリリースの順序と MCP ツール名を修正しました。"
+        "text": "実行時のログを runtime.log にまとめ、ステータスカードから診断ファイルとして書き出せるようにしました。"
       }
     ],
     "ko": LOCALE_ONLY ? [] : [
       {
-        "kind": "fixed",
-        "text": "Windows 데스크톱 앱에서 프로젝트를 전환하거나 탭 표시줄에서 열 때 멈추는 문제를 수정했습니다."
+        "kind": "new",
+        "text": "CUDA 런타임을 필요할 때 내려받도록 바꿨습니다. NVIDIA 그래픽 카드가 있는 컴퓨터에서는 아키텍처에 맞는 빌드를 자동으로 골라 내려받고 검증하며, 설치 파일은 크게 작아졌습니다."
       },
       {
         "kind": "new",
-        "text": "같은 그룹에 프로젝트를 복제해 독립적으로 편집할 수 있습니다."
-      },
-      {
-        "kind": "fixed",
-        "text": "시스템 링크를 허용하지 않는 Windows 네트워크 공유의 원본을 참조해 미리 보고 내보낼 수 있습니다."
-      },
-      {
-        "kind": "fixed",
-        "text": "파일 변경 알림을 놓쳐도 타임라인을 새로 고치며, 늦게 도착한 응답이 최신 편집을 덮어쓰지 않습니다."
+        "text": "자동 업데이트를 추가했습니다. 시작 후 새 버전을 확인하고, 다운로드 검증과 업데이트 안내, 필요한 경우 강제 업데이트를 지원합니다."
       },
       {
         "kind": "improved",
-        "text": "캔버스 동영상은 정지 시 첫 프레임을 표시하고 마우스를 올리면 재생됩니다. 프레임을 캡처하고 이름을 바로 바꿀 수 있습니다."
-      },
-      {
-        "kind": "new",
-        "text": "캔버스의 글쓰기 노드에 텍스트, 이미지, 동영상 참고 자료를 추가할 수 있습니다."
+        "text": "CUDA 초기화에 실패하면 DML / Vulkan, 그다음 CPU로 자동 전환하며 상태 카드에 현재 백엔드를 표시합니다."
       },
       {
         "kind": "improved",
-        "text": "Alt와 Shift로 레이어를 선택하고 호환되는 트랙을 정리한 뒤 실행 취소할 수 있습니다. 복합 클립에는 믹스 파형이 표시됩니다."
-      },
-      {
-        "kind": "improved",
-        "text": "편집 프로젝트를 내보낼 때 효과를 자동으로 유지합니다. 지원되는 설정은 편집할 수 있고 원본 미디어는 연결하거나 복사할 수 있습니다."
-      },
-      {
-        "kind": "improved",
-        "text": "剪映과 CapCut 초안에 편집 가능한 자막 스타일과 지원되는 클립 설정이 유지됩니다. 초안 이름을 바꿔도 복사 및 렌더링한 미디어 연결을 유지합니다."
-      },
-      {
-        "kind": "improved",
-        "text": "보이는 썸네일부터 불러오고 이미지가 준비되면 일시 정지된 미리 보기를 갱신합니다. 프로젝트 제목 표시줄에서 내보내기 진행 상황을 확인할 수 있습니다."
-      },
-      {
-        "kind": "new",
-        "text": "Studio와 CLI의 OpenRouter에서 TBC mischief 1 및 Grok Imagine Video 1.5 Lite 동영상 모델을 사용할 수 있습니다."
+        "text": "다운로드는 중단 후 이어받기, 디스크 공간 사전 확인, SHA-256 검증을 지원합니다. 검증에 실패해도 불완전한 파일이 남지 않습니다."
       },
       {
         "kind": "fixed",
-        "text": "Windows에서 브라우저 충돌 후 인코더가 잠시 파일을 잡고 있어도 내보내기를 재개합니다. 투명 HEVC에는 스트레이트 알파를 표시합니다."
-      },
-      {
-        "kind": "fixed",
-        "text": "HHAIStudio 자격 증명이 만료되면 다시 로그인하도록 안내합니다. 대화 중복과 첨부 파일 유형 및 확장자, 같은 길이의 텍스트 수정 실행 취소를 바로잡았습니다."
-      },
-      {
-        "kind": "fixed",
-        "text": "라이브러리 분류 중복, 좁은 창 레이아웃, 긴 예제의 시간 표시, 크기 단위, 시험판 정렬과 MCP 도구 이름 표시를 수정했습니다."
+        "text": "실행 로그를 runtime.log에 모아 상태 카드에서 진단 파일로 한 번에 내보낼 수 있습니다."
       }
     ],
     "es": LOCALE_ONLY ? [] : [
       {
-        "kind": "fixed",
-        "text": "Corrige el bloqueo al cambiar de proyecto o abrirlo desde las pestañas en Windows."
+        "kind": "new",
+        "text": "El tiempo de ejecución de CUDA se descarga bajo demanda: en un equipo con tarjeta NVIDIA se elige, descarga y verifica la compilación adecuada, y el instalador es mucho más pequeño."
       },
       {
         "kind": "new",
-        "text": "Duplica un proyecto dentro del mismo grupo y edita la copia de forma independiente."
-      },
-      {
-        "kind": "fixed",
-        "text": "Vincula los originales de carpetas de red de Windows que rechazan enlaces del sistema y úsalos al previsualizar o exportar."
-      },
-      {
-        "kind": "fixed",
-        "text": "La línea de tiempo se actualiza aunque falte un aviso del sistema y las respuestas atrasadas no sobrescriben ediciones recientes."
+        "text": "Actualizaciones automáticas: la aplicación comprueba si hay una versión nueva al iniciarse, con verificación de la descarga, notas de la versión y actualizaciones forzadas cuando son necesarias."
       },
       {
         "kind": "improved",
-        "text": "Los videos del lienzo muestran el primer fotograma en reposo, se reproducen al pasar el cursor y permiten capturar fotogramas y cambiar el nombre."
-      },
-      {
-        "kind": "new",
-        "text": "Añade texto, imágenes y videos de referencia a los nodos de escritura del lienzo."
+        "text": "Si el tiempo de ejecución de CUDA no arranca, se usa DML / Vulkan y después CPU; la tarjeta de estado siempre indica cuál está en uso."
       },
       {
         "kind": "improved",
-        "text": "Selecciona capas con Alt y Shift, organiza pistas compatibles con opción de deshacer y consulta la forma de onda mezclada de los clips compuestos."
-      },
-      {
-        "kind": "improved",
-        "text": "Al exportar un proyecto de edición, los efectos se conservan automáticamente. Los ajustes compatibles siguen siendo editables y puedes vincular o copiar los medios originales."
-      },
-      {
-        "kind": "improved",
-        "text": "Los borradores de Jianying y CapCut conservan el estilo editable de los subtítulos y los ajustes compatibles de clips. Los medios siguen vinculados al renombrar el borrador."
-      },
-      {
-        "kind": "improved",
-        "text": "Carga primero las miniaturas visibles, actualiza la vista en pausa al cargar imágenes y consulta el progreso de exportación desde la barra del proyecto."
-      },
-      {
-        "kind": "new",
-        "text": "Genera video con TBC mischief 1 y Grok Imagine Video 1.5 Lite mediante OpenRouter en Studio y la CLI."
+        "text": "Las descargas se reanudan tras una interrupción, no empiezan sin espacio en disco y se comprueban con SHA-256; si la comprobación falla no queda ningún archivo a medias."
       },
       {
         "kind": "fixed",
-        "text": "Reanuda la exportación en Windows cuando el codificador retiene un archivo tras un fallo del navegador y marca HEVC transparente con alfa recto."
-      },
-      {
-        "kind": "fixed",
-        "text": "Vuelve a conectar HHAIStudio cuando caducan las credenciales. El chat evita sesiones duplicadas, conserva tipos y extensiones de adjuntos y deshace cambios de texto del mismo tamaño."
-      },
-      {
-        "kind": "fixed",
-        "text": "Corrige categorías repetidas, vistas de diseño estrechas, duraciones largas, unidades de tamaño, orden de versiones previas y etiquetas de herramientas MCP."
+        "text": "Los registros de ejecución se guardan en runtime.log y la tarjeta de estado los exporta como archivo de diagnóstico con un clic."
       }
     ]
   }

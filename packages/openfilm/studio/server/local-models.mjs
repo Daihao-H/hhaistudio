@@ -7,8 +7,11 @@
  *
  *   GET    /api/local-models                every model, with where it stands (shown)
  *   GET    /api/local-models/voices        the voice engines on this computer, and whether they can run now
- *   POST   /api/local-models/generate       { folder, verb, prompt, seconds, out? } → a sound effect or music, made here
+ *   GET    /api/local-models/selfcheck     the environment check: engine, backends, card, weights, Breeze, ports, ffmpeg
+ *   POST   /api/local-models/generate       { folder, verb, prompt, seconds, out?, taskId? } → a sound effect or music, made here
  *   POST   /api/local-models/generate/cancel { taskId } → the run that is going on is stopped
+ *   GET    /api/local-models/runs/<taskId>   the run going on: how long is left, and how many waits are left
+ *   POST   /api/local-models/runs/<taskId>/extend   wait on: +600 s, at most twice (else it ends at its limit)
  *   POST   /api/local-models/<id>/install   fetched now, in a process of its own; GET says how far it is
  *   PUT    /api/local-models/<id>           { on }: used or not
  *   DELETE /api/local-models/<id>           its files thrown away, and off
@@ -33,7 +36,8 @@ import { HttpError, json, readJson } from './http.mjs';
 import { GetError, VERBS, runGet } from './get.mjs';
 import { modelBuiltIn, modelBytesHere, modelEntries, modelEntry, modelFailed, modelFetching, modelOn, modelReady, removeModel, setModelOn } from '../../src/local-models.mjs';
 import { DEFAULT_MODEL_ROOT, externalModels } from '../../src/local-weights.mjs';
-import { familyOf, scanLibrary } from './sfx-weights.mjs';
+import { familyKind, modelPathOf, modelProblem, scanId, scanModels as scanRegistry } from '../../src/model-registry.mjs';
+import { familyOf } from './sfx-weights.mjs';
 import { readPrefs, writePrefs } from './prefs.mjs';
 import { localModelsChanged } from './providers/index.mjs';
 import { landing } from './providers/common.mjs';
@@ -42,6 +46,9 @@ import { saveFile } from './saved.mjs';
 import { LocalError, explain } from '../../src/local-errors.mjs';
 import { logRun } from '../../src/local-log.mjs';
 import { voiceModels } from '../../src/local-engines.mjs';
+import { selfCheck } from './selfcheck.mjs';
+import { BREEZE_ID, LICENSE as BREEZE_LICENSE, breezeEngine, breezeFound, breezeSpeech, ensureBreeze } from './breeze.mjs';
+import { EXTEND_MAX, EXTEND_SECONDS, isLoaded, limitFor, limitForModel, loadedKey } from '../../src/local-limits.mjs';
 import { checkSample, saveVoice, voiceSamplePath, wavSeconds } from '../../src/local-voices.mjs';
 import { prepareSample, SAMPLE_RULES } from '../../src/audio-sample.mjs';
 import { cleanWorkDir, makeWorkDir, workRoot } from '../../src/audio-work.mjs';
@@ -54,9 +61,10 @@ import { ffmpeg } from '../../src/shared.mjs';
  */
 
 /**
- * A model file found in the person's model folders (v04): named by where it is (`scan:` + the URL-encoded absolute
- * path), classified by family into a use (music/sfx), and run from where it is — never moved, never copied.
- * @typedef {{ id: string, kind: 'music' | 'sfx', family: string, name: string, folder: string, rel: string, bytes: number }} ScanModel
+ * A model file found in the person's model folders (v04): named by its root and the path inside it (`scan:<root>|<rel>`,
+ * both URL-encoded), classified by family into a use (music/sfx/voice), and run from where it is — never moved, never
+ * copied. `folder`/`rel` stay for the older views; `id` is the portable way to name it.
+ * @typedef {{ id: string, kind: 'music' | 'sfx' | 'tts' | 'clon', family: string, name: string, folder: string, rel: string, bytes: number }} ScanModel
  */
 
 /** @type {Record<string, About>} */
@@ -107,6 +115,20 @@ function voiceEntries(voices) {
       });
     }
   }
+  /* Breeze TTS 2 不在 GGUF 引擎里：它是本机的 VoiceLab 服务（breeze.mjs），模型加载要 10–17 GB 内存 */
+  const breeze = breezeFound();
+  out.push({
+    id: BREEZE_ID,
+    kind: 'tts',
+    name: 'Breeze TTS 2',
+    by: 'BreezeBlue',
+    engine: 'breeze',
+    installed: breeze,
+    on: breeze,
+    available: breeze,
+    license: BREEZE_LICENSE,
+    ...(breeze ? {} : { code: 'weights-missing', reason: '没有找到 Breeze TTS 2（VoiceLab）的目录；在 设置 → 服务 → 本机服务 里指定它的位置。' }),
+  });
   return out;
 }
 
@@ -141,21 +163,107 @@ function taskName() {
   return `task-${stamp()}-${Math.floor(Math.random() * 0xffff).toString(16).padStart(4, '0')}`;
 }
 
-/** The runs going on now, by their task id, so that one of them can be stopped. */
+/** The runs going on now, by their task id, so that one of them can be stopped — or waited on a while longer. */
 const running = new Map();
 
-/** How long each kind may take, in seconds. */
-const TIME_LIMIT = { tts: 300, clon: 180, sfx: 300, music: 300 };
+/**
+ * 一次运行的外层时钟：到点就 abort；「继续等待」每次再给 600s，最多两次（§3.2-D 的有界续等）。运行中可查剩余时间，
+ * 所以前端能在到点前问人，而不是到点后静默切断。
+ * @param {string} task
+ * @param {AbortController} controller
+ * @param {number} limit 秒
+ * @param {() => void} onTimeout
+ * @returns {{ task: string, controller: AbortController, limitSec: number, deadlineAt: number, extended: number, arm: (seconds: number) => void, extend: () => boolean, stop: () => void }}
+ */
+function armClock(task, controller, limit, onTimeout) {
+  /** @type {ReturnType<typeof setTimeout> | null} */
+  let timer = null;
+  const clock = {
+    task, controller, limitSec: limit, deadlineAt: 0, extended: 0,
+    /** @param {number} seconds */
+    arm(seconds) {
+      clock.limitSec = seconds;
+      clock.deadlineAt = Date.now() + seconds * 1000;
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(onTimeout, seconds * 1000);
+    },
+    extend() {
+      if (clock.extended >= EXTEND_MAX) return false;
+      clock.extended += 1;
+      clock.arm(EXTEND_SECONDS);
+      return true;
+    },
+    stop() { if (timer) clearTimeout(timer); },
+  };
+  clock.arm(limit);
+  return clock;
+}
+
+/**
+ * 这次运行的 id：前端可以先给一个（要在运行中查/续等就得先知道它），没给或不像 id 就自己起一个。
+ * @param {unknown} given
+ */
+function taskOf(given) {
+  return typeof given === 'string' && /^[A-Za-z0-9_-]{8,64}$/.test(given) ? given : taskName();
+}
+
+/**
+ * 这一次跑成了：记下这个模型已经在本机加载过，下一次按热载时限算（src/local-limits.mjs）；引擎报的后端一并记下，
+ * 设置页据此显示实际用的 cuda / vulkan / cpu。
+ * @param {string} key @param {string | null} [backend]
+ */
+function markLoaded(key, backend = null) {
+  const now = Date.now();
+  writePrefs({
+    loadedModels: { ...readPrefs().loadedModels, [key]: now },
+    ...(backend ? { lastBackend: { backend, model: key, at: now } } : {}),
+  });
+}
+
+/** 这些家族的音乐引擎没有默认风格（yue2）：style 为空时引擎会直接拒绝，开跑前就在这里说清。 */
+const STYLE_FAMILIES = new Set(['yue2']);
+
+/** 冷载排队的队尾：一个接一个，放行后即接上。 */
+let loadingSlot = Promise.resolve();
+/**
+ * 同一时刻只让一个「冷载」的引擎读权重（§3.2-C：显存只够一份）。已经加载过的运行不排队，各跑各的；加载失败也会
+ * 在 finally 里放行，不会把后面的运行永远堵住。
+ * @template T
+ * @param {boolean} cold
+ * @param {() => Promise<T>} run
+ * @returns {Promise<T>}
+ */
+async function withLoadSlot(cold, run) {
+  if (!cold) return run();
+  const before = loadingSlot;
+  /** @type {() => void} */
+  let done = () => {};
+  loadingSlot = new Promise((release) => { done = release; });
+  await before;
+  try { return await run(); } finally { done(); }
+}
+
+/**
+ * The family of the model this run names: a `scan:` weight by its path, a published model by its id (the same family
+ * names); 'unknown' when no model was named.
+ * @param {string} model
+ */
+function modelFamily(model) {
+  if (!model) return 'unknown';
+  return familyOf(modelPathOf(model)?.abs ?? model);
+}
 
 /**
  * The status a failure is answered with: what could be done about it, not what went wrong inside.
  * @param {string} code
  */
 const STATUS = /** @type {Record<string, number>} */ ({
-  'model-missing': 424, 'weights-missing': 424, 'engine-missing': 424, 'runtime-missing': 424,
+  'model-missing': 424, 'model-incomplete': 424, 'weights-missing': 424, 'engine-missing': 424, 'runtime-missing': 424,
   'engine-crashed': 424, 'out-of-memory': 424, 'engine-failed': 500,
   'voice-missing': 400, 'sample-bad': 400, 'bad-request': 400,
   'timeout': 504, 'cancelled': 408,
+  /* Breeze TTS 2（VoiceLab 侧车）：启动不了（目录/Python/端口）都是 424，去设置里检查目录与显卡驱动 */
+  'breeze-missing': 424, 'python-missing': 424, 'port-busy': 424,
 });
 
 /**
@@ -165,8 +273,20 @@ const STATUS = /** @type {Record<string, number>} */ ({
 export function answer(e) {
   if (e instanceof HttpError) return e;
   const err = explain(e);
-  return new HttpError(STATUS[err.code] ?? 500, err.message, { code: err.code, action: err.action });
+  return new HttpError(STATUS[err.code] ?? 500, err.message, { code: err.code, action: err.action, ...(err.detail ? { detail: err.detail } : {}) });
 }
+
+/**
+ * HttpError.extra 里的分类信息（code/detail），安全地取出供日志使用，不进屏幕、也不用 as any 掩盖类型。
+ * @param {unknown} e
+ */
+const errorExtra = (e) => {
+  const x = e instanceof HttpError && e.extra && typeof e.extra === 'object' ? /** @type {Record<string, unknown>} */ (e.extra) : {};
+  return {
+    code: typeof x.code === 'string' ? x.code : undefined,
+    detail: typeof x.detail === 'string' ? x.detail : undefined,
+  };
+};
 
 /**
  * Why a run that did not happen is said as it is, in words that say what to do about it: the weights or the engine are
@@ -188,14 +308,21 @@ const RUN = fileURLToPath(new URL('../../src/local-run.mjs', import.meta.url));
  */
 function runLocal(args, signal) {
   return new Promise((done, fail) => {
-    execFile(process.execPath, [RUN, ...args], { signal, maxBuffer: 64 << 20, windowsHide: true }, (e, stdout, stderr) => {
+    /* 打包后 process.execPath 是 HHAIStudio.exe 本身：不给 ELECTRON_RUN_AS_NODE 时子进程按 GUI 启动，
+       撞上单实例锁（apps/desktop/src/main.mjs）立刻退出，三路生成全灭。dev 与 CLI 下 execPath 是真 node，此变量无副作用 */
+    execFile(process.execPath, [RUN, ...args], { signal, maxBuffer: 64 << 20, windowsHide: true, env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' } }, (e, stdout, stderr) => {
       const line = String(stdout).trim().split('\n').at(-1) ?? '';
       let out = null;
       try { out = JSON.parse(line); } catch { /* it died before it said */ }
       if (out && !out.error) done(out);
-      else {
+      else if (out?.error) {
+        /* local-run 回传的结构化 code/detail 原样带上；真实引擎错误不再被 explain 的文本正则一律贴成 cancelled */
+        fail(new LocalError(out.code ?? 'engine-failed', out.error, typeof out.action === 'string' ? out.action : '', { detail: out.detail ?? '' }));
+      } else {
         const said = String(stderr ?? '').trim().split('\n').filter(Boolean).slice(-2).join(' ');
-        fail(new Error(out?.error ?? (signal.aborted ? 'stopped' : (said || `the model stopped: ${e?.message ?? 'no answer'}`))));
+        fail(signal.aborted
+          ? new LocalError('cancelled', '这次生成被停掉了。', '（不用做什么；改了参数可以再来一次。）')
+          : new LocalError('engine-failed', said || `引擎没有给出结果：${e?.message ?? '无响应'}`, '看日志里的最后几行（~/.hhai-studio/logs/local-models.log）。', { detail: said }));
       }
     });
   });
@@ -206,59 +333,84 @@ function runLocal(args, signal) {
  * project by it, and then kept in the person's Saved library.
  *
  * The contract (§4.3): { folder, verb: 'sfx' | 'music' | 'tts' | 'clon', mode?, prompt?, text?, referenceAudio?,
- * seconds?, out?, model?, seed?, lyrics?, style?, steps?, emotion?, voiceId?, repaint? }
+ * seconds?, out?, model?, seed?, lyrics?, style?, steps?, instrumental?, emotion?, voiceId?, repaint? }
  *
  * **The mode says what is needed, and the check follows the mode, not the verb** (§4.4): 生成要文字，复刻/续写/转风格要
  * 参考音频（不要参考文本 —— 零样本克隆不需要）。缺哪一样，说哪一样。
  * @param {import('./http.mjs').Req} req @param {import('./http.mjs').Res} res
  */
 async function generateRoute(req, res) {
-  const body = /** @type {Record<string, unknown> | null} */ (await readJson(req));
+  const body = /** @type {Record<string, unknown>} */ ((await readJson(req)) ?? {});
   const verb = body?.verb;
   if (verb !== 'sfx' && verb !== 'music' && verb !== 'tts' && verb !== 'clon') throw new HttpError(400, "verb: 'sfx', 'music', 'tts' or 'clon'");
   const root = resolve(String(body?.folder ?? ''));
   if (!(await stat(join(root, FILM_FILE)).catch(() => null))?.isFile()) throw new HttpError(400, `${root} is not a project: it needs ${FILM_FILE}.`);
   if (verb === 'tts' || verb === 'clon') return voiceRoute(req, res, body ?? {}, root, verb);
-  const task = taskName();
+  const task = taskOf(body?.taskId);
   const mode = modeOf(body, verb);
   const prompt = typeof body?.prompt === 'string' ? body.prompt.trim() : '';
-  if (!prompt) throw new HttpError(400, 'prompt: what to make.');
+  const style = typeof body?.style === 'string' ? body.style.trim() : '';
+  /* 复刻/续写/转风格在界面上已没有「要做什么」文字框：它们要的是参考音频，不是文字，prompt 只在生成时必填 */
+  if (!prompt && mode === 'generate') throw new HttpError(400, 'prompt: what to make.');
   const out = typeof body?.out === 'string' && body.out.trim() ? body.out.trim() : `${verb}-${stamp()}`;
   const path = landing(verb === 'sfx' ? 'audio/sfx' : 'audio/music', out, 'wav');
   const seconds = body?.seconds === undefined || body?.seconds === null || body.seconds === '' ? null : Number(body.seconds);
   if (seconds !== null && !Number.isFinite(seconds)) throw new HttpError(400, 'seconds: a number');
   /* what get.mjs has a flag for: what it does not know of would be refused before a provider runs */
   const takes = (/** @type {string} */ flag) => flag in VERBS[verb].options;
+  /* instrumental (music only): lyrics stay out of asked — yue2 needs an empty lyrics option for instrumental
+     (see src/local-audio.mjs) */
+  const instrumental = verb === 'music' && body?.instrumental === true && takes('instrumental');
   /* 数字一律 String() 后再进 checkArgs（它只收字符串）；空白串/NaN/非有限数不透传。上限 64 与 VERBS 声明一致 */
   const stepsNum = Number(body?.steps);
   const seedNum = Number(body?.seed);
   /** @type {Record<string, unknown>} */
   const asked = {
-    prompt,
+    /* 引擎与 checkArgs 都要一个非空 prompt：非生成模式没有文字，用风格或模式名兜底（不猜用户意图） */
+    prompt: prompt || style || mode,
     out,
     ...(seconds === null ? {} : { sec: String(seconds) }),        // 现状：数字→字符串的先例就在上一行
     ...(Number.isFinite(seedNum) && takes('seed') ? { seed: String(Math.trunc(seedNum)) } : {}),
-    ...(body?.lyrics && takes('lyrics') ? { lyrics: body.lyrics } : {}),
+    ...(!instrumental && body?.lyrics && takes('lyrics') ? { lyrics: body.lyrics } : {}),
     ...(body?.style && takes('style') ? { style: body.style } : {}),
     ...(Number.isFinite(stepsNum) && stepsNum >= 1 && takes('steps')
       ? { steps: String(Math.min(64, Math.round(stepsNum))) } : {}),
+    ...(instrumental ? { instrumental: true } : {}),
     ...(mode !== 'generate' ? { mode } : {}),
   };
   /* 文件夹模型（scan: 前缀，v04 §4.4.3）：开跑前先验权重还在、家族在白名单 —— 不在了就在这里说清（424），
      而不是让引擎开跑之后才失败；family/weights 由 providers/local.mjs 注入 extra 透传给 local-run。 */
   const model = typeof body?.model === 'string' ? body.model.trim() : '';
   if (model.startsWith('scan:')) {
-    const abs = scanAbs(model);
-    if (!(await stat(abs).catch(() => null))?.isFile()) {
-      throw answer(new LocalError('model-missing', `模型文件已不在：${scanName(abs)}，请重新选择。`, '在模型下拉里另选一个，或把权重文件放回原处。'));
+    /* the folder-relative id is resolved inside its root and checked before an engine starts (§3.3-5): a file that is
+       gone, climbs out of its root, or is shorter than the index says is said here, not later inside CUDA */
+    const path = modelPathOf(model);
+    const problem = modelProblem(model);
+    if (problem || !path) {
+      throw answer(new LocalError(problem?.code ?? 'bad-request', problem?.message ?? '模型 id 无效，请重新选择本地模型。', problem?.action ?? '在模型下拉里另选一个。'));
     }
-    if (!(familyOf(abs) in SCAN_FAMILIES)) throw new HttpError(400, '这个文件不是可用的音乐/音效模型。', { code: 'bad-request', action: '在模型下拉里另选一个。' });
+    if (!familyKind(familyOf(path.abs))) throw new HttpError(400, '这个 .gguf 不是可用的本地模型（家族不支持）。', { code: 'bad-request', action: '在模型下拉里另选一个。' });
+  }
+  /* yue2 没有默认风格：style 为空时引擎一开跑就被拒，用户只看到一个没有下一步的 engine-failed。
+     在开跑前拦成 bad-request，说清缺什么、怎么写。 */
+  if (verb === 'music' && STYLE_FAMILIES.has(modelFamily(model)) && !style) {
+    throw new HttpError(400, '这个音乐模型要用一句风格来生成，现在风格是空的。', {
+      code: 'bad-request',
+      action: '在「风格」里写一句，比如「温暖钢琴」。',
+    });
   }
   /* the page gone (the request closed): the run stops with it */
   const controller = new AbortController();
   res.once('close', () => { if (!res.writableEnded) controller.abort(); });
-  running.set(task, controller);
   const started = Date.now();
+  /* 两层时限的外层（§3.2-D）：没在本机加载过按冷载算（sfx/music 900s），加载过按热载算（300s）；
+     内层 get.mjs 的上限由 timeoutSec 传下去，永远比外层晚 60s，所以先到的一定是这一层。 */
+  const key = loadedKey(verb, model);
+  const cold = !isLoaded(readPrefs().loadedModels, key);
+  const limit = limitFor(verb, cold);
+  let timedOut = false;
+  const clock = armClock(task, controller, limit, () => { timedOut = true; controller.abort(); });
+  running.set(task, clock);
   let text = '';
   /** @type {string[]} */
   const warnings = [];
@@ -272,14 +424,22 @@ async function generateRoute(req, res) {
       asked.source = reference.path;
       warnings.push(`参考音频用了前 ${reference.seconds.toFixed(1)} 秒。`);
     }
-    text = await runGet(root, verb, asked, { via: 'local', ...(typeof body?.model === 'string' && body.model ? { model: body.model } : {}), yes: true, signal: controller.signal });
+    text = await withLoadSlot(cold, () => runGet(root, verb, asked, { via: 'local', ...(typeof body?.model === 'string' && body.model ? { model: body.model } : {}), yes: true, signal: controller.signal, timeoutSec: limit }));
     route = String(asked.mode ?? 'generate');
+    markLoaded(key);
   } catch (e) {
+    if (timedOut) {
+      const err = new LocalError('timeout', `这次超过 ${Math.round(limit / 60)} 分钟还没跑完，已经停下。`, '第一次加载模型最慢：还愿意等的话，运行中点「继续等待」（每次 +10 分钟，最多两次）。');
+      logRun({ task, verb, ok: false, ms: Date.now() - started, code: err.code, params: { prompt: prompt.slice(0, 80), seconds, mode }, error: err.message });
+      throw answer(err);
+    }
     if (controller.signal.aborted) return;
     const http = humanError(e);
-    logRun({ task, verb, ok: false, ms: Date.now() - started, params: { prompt: prompt.slice(0, 80), seconds, mode }, code: /** @type {any} */ (http.extra)?.code, error: http.message });
+    const ex = errorExtra(http);
+    logRun({ task, verb, ok: false, ms: Date.now() - started, params: { prompt: prompt.slice(0, 80), seconds, mode }, ...(ex.code ? { code: ex.code } : {}), ...(ex.detail ? { detail: ex.detail } : {}), error: http.message });
     throw http;
   } finally {
+    clock.stop();
     running.delete(task);
     cleanWorkDir(work, { root: workRoot() });
   }
@@ -347,7 +507,7 @@ function projectFile(root, rel) {
 
 /**
  * What a voice run made: the file that landed, what made it, and what else it has (the words spoken, the voice kept).
- * @typedef {{ path: string, bytes: number, engine: string, model: string, text?: string, seconds?: number | null, voice?: Record<string, unknown> }} Made
+ * @typedef {{ path: string, bytes: number, engine: string, model: string, text?: string, seconds?: number | null, voice?: Record<string, unknown>, backend?: string }} Made
  */
 
 /**
@@ -358,21 +518,47 @@ function projectFile(root, rel) {
  * @param {Record<string, unknown>} body @param {string} root @param {'tts' | 'clon'} verb
  */
 async function voiceRoute(req, res, body, root, verb) {
-  const task = taskName();
+  const task = taskOf(body?.taskId);
   const controller = new AbortController();
   res.once('close', () => { if (!res.writableEnded) controller.abort(); });
-  running.set(task, controller);
   const started = Date.now();
+  const model = typeof body.model === 'string' ? body.model.trim() : '';
+  /* 冷/热两层时限（§3.2-D）：没在本机加载过按冷载 600s，加载过按热载 300s；Breeze 保留它自己的 900s 下限 */
+  const key = loadedKey(verb, model);
+  const cold = !isLoaded(readPrefs().loadedModels, key);
+  const limit = limitForModel(verb, cold, model === BREEZE_ID);
   let timedOut = false;
-  const timer = setTimeout(() => { timedOut = true; controller.abort(); }, TIME_LIMIT[verb] * 1000);
+  const clock = armClock(task, controller, limit, () => { timedOut = true; controller.abort(); });
+  running.set(task, clock);
   const tmp = await mkdtemp(join(tmpdir(), 'openfilm-voice-'));
   /** @type {Record<string, unknown>} */
   const params = {};
   try {
-    const model = typeof body.model === 'string' ? body.model.trim() : '';
-    const made = verb === 'tts'
-      ? await speakRun(body, root, model, tmp, controller.signal, params)
-      : await cloneRun(body, root, model, tmp, controller.signal, params);
+    /* the weight file travels as the model's own id (`{ root, relPath }`), resolved here so the interface never has to
+       know a machine path; a legacy `body.weights` (an absolute path older builds sent) is still taken. */
+    const given = typeof body.weights === 'string' && body.weights.trim() ? body.weights.trim() : '';
+    const chosen = modelPathOf(model);
+    const scanPath = chosen?.abs ?? (given && isAbsolute(given) ? resolve(given) : null);
+    if (model.startsWith('scan:') && !scanPath) {
+      const problem = modelProblem(model);
+      throw answer(new LocalError(problem?.code ?? 'bad-request', problem?.message ?? '模型 id 无效，请重新选择本地模型。', problem?.action ?? '在模型下拉里另选一个。'));
+    }
+    if (model.startsWith('scan:')) {
+      const problem = modelProblem(model);
+      if (problem) throw answer(new LocalError(problem.code, problem.message, problem.action));
+    }
+    if (scanPath) {
+      if (!(await stat(scanPath).catch(() => null))?.isFile()) {
+        throw answer(new LocalError('model-missing', `模型文件已不在：${scanName(scanPath)}，请重新选择。`, '在模型下拉里另选一个，或把权重文件放回原处。'));
+      }
+      if (!familyKind(familyOf(scanPath))) throw new HttpError(400, '这个 .gguf 不是可用的配音模型。', { code: 'bad-request', action: '在模型下拉里另选一个。' });
+    }
+    const made = await withLoadSlot(cold, async () => (verb === 'tts'
+      ? (model === BREEZE_ID
+          ? await breezeRun(body, root, tmp, controller.signal, params, limit * 1000)
+          : await speakRun(body, root, model, tmp, controller.signal, params, scanPath))
+      : await cloneRun(body, root, model, tmp, controller.signal, params, scanPath)));
+    markLoaded(key, typeof made.backend === 'string' ? made.backend : null);
     /* kept in the person's own library too; not kept, the film still has it */
     let saved = null;
     try { saved = await saveFile(root, made.path, { into: 'saved/generated' }); } catch { /* Saved is not the film: it stays in the project */ }
@@ -381,23 +567,25 @@ async function voiceRoute(req, res, body, root, verb) {
       ok: true, taskId: task, engine: made.engine, model: made.model, path: made.path, ...(saved ? { saved } : {}),
       ...(made.text ? { text: made.text } : {}), ...(made.seconds === null || made.seconds === undefined ? {} : { seconds: made.seconds }),
       ...(made.voice ? { voice: made.voice } : {}), params,
+      ...(typeof made.backend === 'string' ? { backend: made.backend } : {}),
     });
   } catch (e) {
     if (timedOut) {
-      const err = new LocalError('timeout', '这次做得太久了，已经停下。', '把要读的文字调短一些，或换一个更快的引擎。');
-      logRun({ task, verb, ok: false, ms: Date.now() - started, code: err.code, error: err.message, params });
+      const err = new LocalError('timeout', `这次超过 ${Math.round(limit / 60)} 分钟还没做完，已经停下。`, '第一次加载模型最慢（大模型 6–15 分钟）：还愿意等的话，运行中点「继续等待」（每次 +10 分钟，最多两次）。');
+      logRun({ task, verb, ok: false, ms: Date.now() - started, code: err.code, ...(err.detail ? { detail: err.detail } : {}), error: err.message, params });
       throw answer(err);
     }
     if (controller.signal.aborted) {
       const err = new LocalError('cancelled', '这次生成被停掉了。', '（不用做什么；改了参数可以再来一次。）');
-      logRun({ task, verb, ok: false, ms: Date.now() - started, code: err.code, params });
+      logRun({ task, verb, ok: false, ms: Date.now() - started, code: err.code, ...(err.detail ? { detail: err.detail } : {}), params });
       throw answer(err);
     }
     const http = answer(e);
-    logRun({ task, verb, ok: false, ms: Date.now() - started, code: /** @type {any} */ (http.extra)?.code, error: http.message, params });
+    const ex = errorExtra(http);
+    logRun({ task, verb, ok: false, ms: Date.now() - started, ...(ex.code ? { code: ex.code } : {}), ...(ex.detail ? { detail: ex.detail } : {}), error: http.message, params });
     throw http;
   } finally {
-    clearTimeout(timer);
+    clock.stop();
     running.delete(task);
     await rm(tmp, { recursive: true, force: true }).catch(() => {});
   }
@@ -405,10 +593,10 @@ async function voiceRoute(req, res, body, root, verb) {
 
 /**
  * Speech made here: the words, read aloud in the voice that was asked for.
- * @param {Record<string, unknown>} body @param {string} root @param {string} model @param {string} tmp @param {AbortSignal} signal @param {Record<string, unknown>} params
+ * @param {Record<string, unknown>} body @param {string} root @param {string} model @param {string} tmp @param {AbortSignal} signal @param {Record<string, unknown>} params @param {string | null} [scanPath] 选中的文件夹权重绝对路径
  * @returns {Promise<Made>}
  */
-async function speakRun(body, root, model, tmp, signal, params) {
+async function speakRun(body, root, model, tmp, signal, params, scanPath) {
   const text = typeof body.text === 'string' ? body.text.trim() : (typeof body.prompt === 'string' ? body.prompt.trim() : '');
   if (!text) throw new LocalError('bad-request', '这次没有要读的文字。', '写下要读的那句话，再试一次。');
   const sample = sampleOf(body, root);
@@ -424,24 +612,87 @@ async function speakRun(body, root, model, tmp, signal, params) {
   });
   const options = {
     voice: sample,
+    ...(scanPath ? { weights: scanPath, family: familyOf(scanPath) } : {}),
     ...(language ? { language } : {}), ...(emotion ? { emotion } : {}),
     ...(Number.isFinite(speed) && speed > 0 ? { speed } : {}),
     ...(Number.isFinite(seed) ? { seed } : {}),
   };
-  const made = /** @type {{ path: string, bytes: number, engine: string, model: string, seconds: number | null }} */ (await runLocal(['tts', model, text, out, JSON.stringify(options)], signal));
+  const made = /** @type {{ path: string, bytes: number, engine: string, model: string, seconds: number | null, backend?: string }} */ (await runLocal(['tts', model, text, out, JSON.stringify(options)], signal));
   const bytes = await readFile(out);
   const path = landing('audio/vo', typeof body.out === 'string' && body.out.trim() ? body.out.trim() : `vo-${stamp()}`, 'wav');
   await mkdir(dirname(join(root, path)), { recursive: true });
   await writeFile(join(root, path), bytes);
-  return { path, bytes: bytes.length, engine: made.engine, model: made.model, text, seconds: made.seconds ?? wavSeconds(bytes) };
+  return { path, bytes: bytes.length, engine: made.engine, model: made.model, text, seconds: made.seconds ?? wavSeconds(bytes), ...(made.backend ? { backend: made.backend } : {}) };
+}
+
+/**
+ * Speech from Breeze TTS 2（VoiceLab 侧车，breeze.mjs）：先把服务与模型备好，再用内置音色设计、VoiceLab 预设、
+ * 或一段克隆样本把文字读出来。侧车加载可能几分钟，进度由 `/api/breeze/status` 轮询得到（不阻塞这里之外的人）。
+ * @param {Record<string, unknown>} body @param {string} root @param {string} tmp @param {AbortSignal} signal @param {Record<string, unknown>} params
+ * @param {number} [budgetMs] 外层总时限（毫秒）：侧车启动与这次朗读都不超过它
+ * @returns {Promise<Made>}
+ */
+async function breezeRun(body, root, tmp, signal, params, budgetMs) {
+  const text = typeof body.text === 'string' ? body.text.trim() : (typeof body.prompt === 'string' ? body.prompt.trim() : '');
+  if (!text) throw new LocalError('bad-request', '这次没有要读的文字。', '写下要读的那句话，再试一次。');
+  const instruction = typeof body.instruction === 'string' ? body.instruction.trim() : (typeof body.direction === 'string' ? body.direction.trim() : '');
+  const presetRaw = typeof body.presetId === 'string' ? body.presetId.trim() : (typeof body.preset === 'string' ? body.preset.trim() : '');
+  const presetId = presetRaw.replace(/^preset:/, '');
+  const voice = typeof body.voice === 'string' ? body.voice.trim() : '';
+  const reference = typeof body.reference === 'string' ? body.reference.trim() : '';
+  const samplePath = typeof body.voiceSample === 'string' ? body.voiceSample.trim() : '';
+  const given = typeof body.sample === 'string' ? body.sample.trim() : '';
+  /* 预设优先；否则音色库 / 项目里的录音 / 一段音频数据，作为克隆的参考（mode 由 breeze.mjs 按字段推导） */
+  let refAudio = '';
+  if (!presetId) {
+    if (voice) {
+      refAudio = voiceSamplePath(voice) ?? '';
+      if (!refAudio) throw new LocalError('voice-missing', '音色库里没有这个音色。', '先在音色库里复刻一个，或换一个音色。');
+    } else if (samplePath) {
+      refAudio = projectFile(root, samplePath);
+    } else if (reference) {
+      refAudio = projectFile(root, reference);
+    } else if (given) {
+      const bytes = Buffer.from(given.replace(/^data:[^,]+,/, ''), 'base64');
+      if (!bytes.length) throw new LocalError('sample-bad', '这段样本读不出来。', '换一段 5 到 60 秒、干净的人声样本。');
+      refAudio = join(tmp, 'reference.wav');
+      await writeFile(refAudio, bytes);
+    }
+  }
+  const refText = typeof body.refText === 'string' ? body.refText.trim() : (typeof body.referenceText === 'string' ? body.referenceText.trim() : '');
+  const seed = Number(body.seed);
+  const cfg = Number(body.cfgScale);
+  const cfgScale = Number.isFinite(cfg) ? Math.min(8, Math.max(1, cfg)) : 4;
+  Object.assign(params, {
+    text: text.slice(0, 80), chars: text.length,
+    voice: presetId ? `preset:${presetId}` : (voice || samplePath || reference || (given ? 'sample' : '')),
+    engine: 'breeze',
+    ...(instruction ? { instruction: instruction.slice(0, 80) } : {}),
+    cfgScale,
+  });
+  const { port } = await ensureBreeze({ signal, timeoutMs: budgetMs ?? 600_000 });
+  const raw = join(tmp, 'breeze.wav');
+  const said = await breezeSpeech({
+    port, text, instruction, presetId, refAudio, refText, cfgScale,
+    seed: Number.isFinite(seed) ? seed : undefined, signal, out: raw,
+    ...(budgetMs ? { timeoutMs: budgetMs } : {}),
+  });
+  /* 与其它本机 TTS 的产物统一：单声道 24 kHz（VoiceLab 自己就是 24 kHz，这里仍过一遍 ffmpeg 以防权重换了采样率） */
+  const speech = join(tmp, 'speech.wav');
+  await ffmpeg(['-i', raw, '-vn', '-ac', '1', '-ar', '24000', speech], { what: 'writing the speech', timeoutMs: 120_000 }).done;
+  const bytes = await readFile(speech);
+  const path = landing('audio/vo', typeof body.out === 'string' && body.out.trim() ? body.out.trim() : `vo-${stamp()}`, 'wav');
+  await mkdir(dirname(join(root, path)), { recursive: true });
+  await writeFile(join(root, path), bytes);
+  return { path, bytes: bytes.length, engine: 'breeze', model: BREEZE_ID, text, seconds: said.duration ?? wavSeconds(bytes) };
 }
 
 /**
  * A voice made here: a sample of one, kept in the person's voice library.
- * @param {Record<string, unknown>} body @param {string} root @param {string} model @param {string} tmp @param {AbortSignal} signal @param {Record<string, unknown>} params
+ * @param {Record<string, unknown>} body @param {string} root @param {string} model @param {string} tmp @param {AbortSignal} signal @param {Record<string, unknown>} params @param {string | null} [scanPath] 选中的文件夹权重绝对路径
  * @returns {Promise<Made>}
  */
-async function cloneRun(body, root, model, tmp, signal, params) {
+async function cloneRun(body, root, model, tmp, signal, params, scanPath) {
   const source = typeof body.reference === 'string' && body.reference.trim() ? body.reference.trim() : '';
   const given = typeof body.sample === 'string' ? body.sample.trim() : '';
   if (!source && !given) throw new LocalError('bad-request', '这次没有要给复刻的样本。', '给一段录音（reference），或一段音频数据（sample）。');
@@ -459,15 +710,17 @@ async function cloneRun(body, root, model, tmp, signal, params) {
   const seconds = wavSeconds(wav) ?? 0;
   checkSample(seconds);
   const name = typeof body.name === 'string' ? body.name.trim() : '';
-  Object.assign(params, { name, seconds, ...(source ? { reference: source } : {}) });
-  const made = /** @type {{ path: string, bytes: number, engine: string, model: string }} */ (await runLocal(['clon', model, sample, join(tmp, 'profile.bin'), '{}'], signal));
+  /* 引擎的 clon 要一句话才能 prepare（MOSS）：可给 body.text，没给就让 local-engines 用中性句兜底 */
+  const text = typeof body.text === 'string' ? body.text.trim() : '';
+  Object.assign(params, { name, seconds, ...(text ? { text: text.slice(0, 80) } : {}), ...(source ? { reference: source } : {}) });
+  const made = /** @type {{ path: string, bytes: number, engine: string, model: string, backend?: string }} */ (await runLocal(['clon', model, sample, join(tmp, 'profile.bin'), JSON.stringify({ text, ...(scanPath ? { weights: scanPath, family: familyOf(scanPath) } : {}) })], signal));
   /* what the engine made of the sample, when it makes one (a service that keeps none has none) */
   const profile = made.path === sample ? null : { name: 'profile.bin', bytes: await readFile(made.path) };
   const voice = await saveVoice({ name: name || `voice-${stamp()}`, sample: wav, seconds, engine: made.engine, model: made.model, profile });
   const path = landing('audio/voices', typeof body.out === 'string' && body.out.trim() ? body.out.trim() : `voice-${stamp()}`, 'wav');
   await mkdir(dirname(join(root, path)), { recursive: true });
   await writeFile(join(root, path), wav);
-  return { path, bytes: wav.length, engine: made.engine, model: made.model, seconds, voice };
+  return { path, bytes: wav.length, engine: made.engine, model: made.model, seconds, voice, ...(made.backend ? { backend: made.backend } : {}) };
 }
 
 /**
@@ -476,84 +729,151 @@ async function cloneRun(body, root, model, tmp, signal, params) {
  */
 async function cancelRoute(req, res) {
   const { taskId } = /** @type {{ taskId?: unknown }} */ (await readJson(req) ?? {});
-  const controller = typeof taskId === 'string' ? running.get(taskId) : null;
-  if (!controller) throw new HttpError(404, 'no such run');
-  controller.abort();
+  const clock = typeof taskId === 'string' ? running.get(taskId) : null;
+  if (!clock) throw new HttpError(404, 'no such run');
+  clock.stop();
+  clock.controller.abort();
   json(res, 200, { ok: true, taskId });
+}
+
+/**
+ * 正在跑的这一件：还剩多久、还能再等几次。前端据此在到点前问人（§3.2-D）。
+ * @param {import('./http.mjs').Req} req @param {import('./http.mjs').Res} res @param {string} taskId
+ */
+async function runStatusRoute(req, res, taskId) {
+  const clock = running.get(taskId);
+  /* 已经跑完、或从没跑过：同一个回答，调用方收起「继续等待」 */
+  if (!clock) return json(res, 200, { taskId, state: 'gone' });
+  json(res, 200, {
+    taskId, state: 'running', limitSec: clock.limitSec, deadlineAt: clock.deadlineAt,
+    extended: clock.extended, extendMax: EXTEND_MAX, extendSeconds: EXTEND_SECONDS,
+  });
+}
+
+/**
+ * 继续等待：每次再给 600s，最多两次；到上限后照常到点结束（有界失败，不长期占着显存）。
+ * @param {import('./http.mjs').Req} req @param {import('./http.mjs').Res} res @param {string} taskId
+ */
+async function extendRoute(req, res, taskId) {
+  const clock = running.get(taskId);
+  if (!clock) throw new HttpError(404, 'no such run');
+  const waited = clock.extend();
+  json(res, 200, {
+    ok: waited, taskId, limitSec: clock.limitSec, deadlineAt: clock.deadlineAt,
+    extended: clock.extended, extendMax: EXTEND_MAX, extendSeconds: EXTEND_SECONDS,
+    ...(waited ? {} : { reason: 'no more waits' }),
+  });
 }
 
 /* ── 模型根目录（v04 F-201）：扫描、添加、选中 —— 全部幂等，同一请求重复执行结果一致 ── */
 
-/** 分组 B 只收录的家族 → 用途（与生成面板的两个 verb 对齐）；其余家族不收录（TTS/克隆走 local-engines 通道）。 */
-const SCAN_FAMILIES = /** @type {Record<string, 'music' | 'sfx'>} */ ({ ace_step: 'music', stable_audio: 'sfx', yue2: 'music' });
-/** 单目录收录上限：scanLibrary 是同步整树遍历，截断防大目录拖住事件循环。 */
+/** 一次回答最多收录多少条（大目录不把响应和工作台下拉拖垮）；单目录/全局都按它截断。 */
 const SCAN_LIMIT = 500;
-
-/** The absolute path a scan id names. @param {string} id */
-const scanAbs = (id) => decodeURIComponent(String(id).slice('scan:'.length));
+/** 支持的 kind（与 prefs.mjs 一致），用于 ?kind= 校验。 */
+const MODEL_KIND = /^(tts|music|sfx|asr|cutout|clon)$/;
 
 /** A weight file's name, without its extension. @param {string} abs */
 const scanName = (abs) => basename(abs, extname(abs));
 
 /**
- * 扫描一个目录（§4.4.1 唯一口径）：scanLibrary 取文件 → familyOf 认家族 → 白名单过滤 → 单目录 500 条截断。
- * 目录不存在/不可读由 scanLibrary 计 0 条，不报错。
- * @param {string} dir @returns {{ path: string, family: string, bytes: number }[]}
+ * The models of one folder, as the shared index reads it (`src/model-registry.mjs`): 20k files / 5s at most, family
+ * allowed only, cut at `SCAN_LIMIT`. A folder that is not there answers none, never throws.
+ * @param {string} dir @param {string} [kind] @returns {import('../../src/model-registry.mjs').ModelEntry[]}
  */
-function scanFolder(dir) {
-  return scanLibrary(dir).filter((one) => one.family in SCAN_FAMILIES).slice(0, SCAN_LIMIT);
+function scanFolder(dir, kind) {
+  return scanRegistry({ roots: [dir], fresh: true, ...(kind ? { kind } : {}) }).entries
+    .filter((one) => familyKind(one.family) !== null)
+    .slice(0, SCAN_LIMIT);
 }
 
 /**
- * 分组 B 的模型：根目录在前、添加的文件夹在后，逐个按 §4.4.1 扫描。与 externalModels 已认领的权重同 abs 的不进
- * （不出现「已下载」和「本地文件夹」双条目）；跨目录同 abs 只出一条（先到先得，即根目录优先）。
+ * 分组 B 的模型：根目录在前、添加的文件夹在后，由共享索引逐个扫（结果里只有 `{ root, relPath }`，id 也只带这两
+ * 项）。与 externalModels 已认领的权重同 abs 的不进（不出现「已下载」和「本地文件夹」双条目）；跨目录同 abs 只出
+ * 一条（先到先得，即根目录优先）。
+ * @param {string} [kind] 只扫这一类；省略则扫全部（旧请求兼容）
+ * @param {ReturnType<typeof readPrefs>} [prefs] 已读到的快照；给了就不再重复读盘（选中 PUT 用它把校验与写入合成一次读取）
  * @returns {ScanModel[]}
  */
-function scanModels() {
-  const prefs = readPrefs();
-  const roots = [prefs.modelRoot ?? DEFAULT_MODEL_ROOT, ...prefs.modelFolders];
+function scanModels(kind, prefs = readPrefs()) {
+  const byKind = prefs.modelFoldersByKind ?? {};
+  /* 有 kind：只用该类自己的根目录/文件夹（三类互不串）；无 kind（旧请求）：全局 + 各类合并，向后兼容且一次看全 */
+  const roots = kind
+    ? [byKind[kind]?.root ?? DEFAULT_MODEL_ROOT, ...(byKind[kind]?.folders ?? [])]
+    : [...new Set([prefs.modelRoot ?? DEFAULT_MODEL_ROOT, ...prefs.modelFolders,
+        ...Object.values(byKind).flatMap((one) => [one.root ?? DEFAULT_MODEL_ROOT, ...one.folders])])];
   const claimed = new Set(externalModels().flatMap((m) => m.files.map((f) => f.path)));
   /** @type {Map<string, ScanModel>} */
   const seen = new Map();
-  for (const dir of roots) {
-    for (const one of scanFolder(dir)) {
-      const abs = join(dir, ...one.path.split('/'));
-      if (claimed.has(abs) || seen.has(abs)) continue;
-      seen.set(abs, {
-        id: `scan:${encodeURIComponent(abs)}`,
-        kind: /** @type {'music' | 'sfx'} */ (SCAN_FAMILIES[one.family]),
-        family: one.family,
-        name: scanName(abs),
-        folder: dir,
-        rel: one.path,
-        bytes: one.bytes,
-      });
-    }
+  for (const one of scanRegistry({ roots, ...(kind ? { kind } : {}) }).entries) {
+    const abs = join(one.root, ...one.relPath.split('/'));
+    const use = familyKind(one.family);
+    if (!use || claimed.has(abs) || seen.has(abs)) continue;
+    seen.set(abs, {
+      id: scanId(one.root, one.relPath),
+      kind: use,
+      family: one.family,
+      name: one.name,
+      folder: one.root,
+      rel: one.relPath,
+      bytes: one.size,
+    });
   }
-  return [...seen.values()];
+  return [...seen.values()].slice(0, SCAN_LIMIT);
+}
+
+/**
+ * The same weight file, named by a current id and something older (a legacy `scan:<absolute>` choice).
+ * @param {unknown} a @param {unknown} b
+ */
+function sameScan(a, b) {
+  if (typeof a !== 'string' || typeof b !== 'string' || !a.startsWith('scan:') || !b.startsWith('scan:')) return false;
+  const one = modelPathOf(a)?.abs.toLowerCase();
+  const other = modelPathOf(b)?.abs.toLowerCase();
+  return Boolean(one && other && one === other);
 }
 
 /**
  * API-040 的全量。选中的模型文件已不在 → 写回 null 并带 selectedLost（重启回落提示的触发源）。
+ * @param {string} [kind] 按 kind 取该类自己的目录/模型；省略则取旧的全局那份
  * @returns {Promise<Record<string, unknown>>}
  */
-async function foldersState() {
+async function foldersState(kind) {
   const prefs = readPrefs();
-  const root = prefs.modelRoot ?? DEFAULT_MODEL_ROOT;
-  const selected = prefs.modelChoice;
+  const byKind = prefs.modelFoldersByKind ?? {};
+  const one = kind ? (byKind[kind] ?? { root: null, folders: [], selected: null, runtime: null }) : null;
+  const root = kind ? (one?.root ?? DEFAULT_MODEL_ROOT) : (prefs.modelRoot ?? DEFAULT_MODEL_ROOT);
+  const folders = kind ? (one?.folders ?? []) : prefs.modelFolders;
+  const selected = kind ? (one?.selected ?? null) : prefs.modelChoice;
+  const models = scanModels(kind, prefs);
   let lost = false;
-  if (selected && !(await stat(scanAbs(selected)).catch(() => null))?.isFile()) {
-    writePrefs({ modelChoice: null });
-    lost = true;
+  /* 选中的模型文件已不在、或 id 编码非法 → 只在返回值里标记 lost（selected:null + selectedLost），**不写盘**：
+     GET 若写 prefs，前端 reload() 用 Promise.all 并发请求 tts/music/sfx 三路，各自基于自己的旧快照
+     写回整个 modelFoldersByKind，互相覆盖而丢更新。清理留给用户后续显式操作或下次 PUT。 */
+  let chosen = selected;
+  if (selected) {
+    const path = modelPathOf(selected);
+    if (!path || !(await stat(path.abs).catch(() => null))?.isFile()) lost = true;
+    else if (!models.some((m) => m.id === selected)) {
+      /* 老数据（id 里是绝对路径）：这次回答改说相对写法，但不写盘；找不到同款时按原样保留，仍可生成 */
+      chosen = models.find((m) => sameScan(m.id, selected))?.id ?? selected;
+    }
   }
   const at = await stat(root).catch(() => null);
+  /* a root or folder that is gone is skipped, not thrown; the answer says which (E3-c) */
+  /** @type {{ path: string, code: 'root-missing' | 'folder-missing' }[]} */
+  const warnings = [];
+  if (at?.isDirectory() !== true) warnings.push({ path: root, code: 'root-missing' });
+  for (const folder of folders) {
+    if (!(await stat(folder).catch(() => null))?.isDirectory()) warnings.push({ path: folder, code: 'folder-missing' });
+  }
   return {
     root,
-    folders: prefs.modelFolders,
-    models: scanModels(),
-    selected: lost ? null : selected,
+    folders,
+    models,
+    selected: lost ? null : chosen,
     ...(lost ? { selectedLost: true } : {}),
     rootExists: at?.isDirectory() === true,
+    ...(warnings.length ? { warnings } : {}),
   };
 }
 
@@ -561,18 +881,37 @@ async function foldersState() {
 const badPath = () => new HttpError(400, '路径无效，请重新选择', { code: 'bad-request', action: '选一个本机磁盘上的文件夹。' });
 
 /**
- * The model folders APIs (API-040~044, v04 §4.4.2): the root, the folders added to it, and the model chosen out of
- * what they hold. @param {import('./http.mjs').Req} req @param {import('./http.mjs').Res} res @param {string[]} parts
+ * 把一次目录改动写回 prefs：有 kind 写该类自己的那份字段，无 kind 写旧字段（兼容旧请求）。
+ * @param {string | undefined} kind @param {Record<string, unknown>} patch @param {ReturnType<typeof readPrefs>} prefs
  */
-async function foldersRoute(req, res, parts) {
-  if (!parts.length && req.method === 'GET') return json(res, 200, await foldersState());
+function writeKindPrefs(kind, patch, prefs) {
+  if (!kind) {
+    /* 旧请求：per-kind 语义字段映射回旧 prefs 字段，否则会被 prefsOf 当成未知字段丢掉 */
+    return writePrefs({
+      ...('root' in patch ? { modelRoot: patch.root } : {}),
+      ...('folders' in patch ? { modelFolders: patch.folders } : {}),
+      ...('selected' in patch ? { modelChoice: patch.selected } : {}),
+    });
+  }
+  const byKind = prefs.modelFoldersByKind ?? {};
+  const one = byKind[kind] ?? { root: null, folders: [], selected: null, runtime: null };
+  return writePrefs({ modelFoldersByKind: { ...byKind, [kind]: { ...one, ...patch } } });
+}
+
+/**
+ * The model folders APIs (API-040~044, v04 §4.4.2): the root, the folders added to it, and the model chosen out of
+ * what they hold（v04 B 批起按 ?kind= 分三类，无 kind 保持旧行为）。
+ * @param {import('./http.mjs').Req} req @param {import('./http.mjs').Res} res @param {string[]} parts @param {string} [kind]
+ */
+async function foldersRoute(req, res, parts, kind) {
+  if (!parts.length && req.method === 'GET') return json(res, 200, await foldersState(kind));
 
   /* API-041 改根目录：null 恢复出厂默认；不校验存在性 —— 不存在的根目录合法，只是扫出 0 条 */
   if (parts.length === 1 && parts[0] === 'root' && req.method === 'PUT') {
     const { path } = /** @type {{ path?: unknown }} */ (await readJson(req) ?? {});
     if (path !== null && (typeof path !== 'string' || !isAbsolute(path))) throw badPath();
-    writePrefs({ modelRoot: path === null ? null : resolve(path) });
-    return json(res, 200, await foldersState());
+    writeKindPrefs(kind, { root: path === null ? null : resolve(path) }, readPrefs());
+    return json(res, 200, await foldersState(kind));
   }
 
   /* API-042 添加文件夹：绝对路径 + 存在 + 是目录（拒绝 UNC 网络盘），非重复，扫得出模型 —— 三者都过才入列 */
@@ -582,13 +921,16 @@ async function foldersRoute(req, res, parts) {
       || !(await stat(path).catch(() => null))?.isDirectory()) throw badPath();
     const one = resolve(path);
     const prefs = readPrefs();
-    const root = prefs.modelRoot ?? DEFAULT_MODEL_ROOT;
-    const taken = [root, ...prefs.modelFolders].map((p) => resolve(p).toLowerCase());
+    const byKind = prefs.modelFoldersByKind ?? {};
+    const mine = kind ? (byKind[kind] ?? { root: null, folders: [], selected: null, runtime: null }) : null;
+    const root = kind ? (mine?.root ?? DEFAULT_MODEL_ROOT) : (prefs.modelRoot ?? DEFAULT_MODEL_ROOT);
+    const folders = kind ? (mine?.folders ?? []) : prefs.modelFolders;
+    const taken = [root, ...folders].map((p) => resolve(p).toLowerCase());
     if (taken.includes(one.toLowerCase())) throw new HttpError(400, '该文件夹已在列表中', { code: 'duplicate', action: '不用再加，列表里已经有了。' });
-    if (!scanFolder(one).length) throw new HttpError(400, '该文件夹不含可用模型', { code: 'folder-empty', action: '把音乐/音效模型（GGUF 等）放进这个文件夹，或换一个。' });
-    if (prefs.modelFolders.length >= 20) throw new HttpError(400, '文件夹最多 20 个，请先移除一些。', { code: 'bad-request', action: '移除不再用的文件夹后再添加。' });
-    writePrefs({ modelFolders: [...prefs.modelFolders, one] });
-    return json(res, 200, await foldersState());
+    if (!scanFolder(one, kind).length) throw new HttpError(400, '该文件夹不含可用模型', { code: 'folder-empty', action: '把可用的本地模型（.gguf）放进这个文件夹，或换一个。' });
+    if (folders.length >= 20) throw new HttpError(400, '文件夹最多 20 个，请先移除一些。', { code: 'bad-request', action: '移除不再用的文件夹后再添加。' });
+    writeKindPrefs(kind, { folders: [...folders, one] }, prefs);
+    return json(res, 200, await foldersState(kind));
   }
 
   /* API-043 移除文件夹：根目录不可删；选中的模型在其下时，选择一并清掉 */
@@ -597,23 +939,34 @@ async function foldersRoute(req, res, parts) {
     if (typeof raw !== 'string' || !raw.trim() || !isAbsolute(raw.trim())) throw badPath();
     const gone = resolve(raw.trim()).toLowerCase();
     const prefs = readPrefs();
-    const root = prefs.modelRoot ?? DEFAULT_MODEL_ROOT;
+    const byKind = prefs.modelFoldersByKind ?? {};
+    const mine = kind ? (byKind[kind] ?? { root: null, folders: [], selected: null, runtime: null }) : null;
+    const root = kind ? (mine?.root ?? DEFAULT_MODEL_ROOT) : (prefs.modelRoot ?? DEFAULT_MODEL_ROOT);
+    const folders = kind ? (mine?.folders ?? []) : prefs.modelFolders;
     if (gone === resolve(root).toLowerCase()) throw new HttpError(400, '根目录不能移除，只能修改', { code: 'bad-request', action: '用「修改」换一个根目录。' });
-    const kept = prefs.modelFolders.filter((one) => one.toLowerCase() !== gone);
-    if (kept.length === prefs.modelFolders.length) throw new HttpError(404, '列表里没有这个文件夹。', { code: 'bad-request', action: '刷新后再试。' });
-    const chosen = prefs.modelChoice ? scanAbs(prefs.modelChoice).toLowerCase() : '';
-    const hit = chosen.startsWith(`${gone}\\`) || chosen.startsWith(`${gone}/`);
-    writePrefs({ modelFolders: kept, ...(hit ? { modelChoice: null } : {}) });
-    return json(res, 200, await foldersState());
+    const kept = folders.filter((one) => one.toLowerCase() !== gone);
+    if (kept.length === folders.length) throw new HttpError(404, '列表里没有这个文件夹。', { code: 'bad-request', action: '刷新后再试。' });
+    const chosen = kind ? (mine?.selected ?? null) : prefs.modelChoice;
+    /* 畸形 id 解不出绝对路径时回落为「不在被删目录下」（不误清、也不抛异常）；交给 foldersState 标记 lost */
+    const chosenAbs = modelPathOf(chosen)?.abs.toLowerCase() ?? '';
+    const hit = chosenAbs.startsWith(`${gone}\\`) || chosenAbs.startsWith(`${gone}/`);
+    writeKindPrefs(kind, { folders: kept, ...(hit ? { selected: null } : {}) }, prefs);
+    return json(res, 200, await foldersState(kind));
   }
 
-  /* API-044 选中：id 必须在当前 models 里，或 null 恢复默认 */
+  /* API-044 选中：id 必须在当前 models 里，或 null 恢复默认。选中后立即刷新 provider 候选，工作台随设置同步 */
   if (parts.length === 1 && parts[0] === 'selected' && req.method === 'PUT') {
     const { id } = /** @type {{ id?: unknown }} */ (await readJson(req) ?? {});
     if (id !== null && typeof id !== 'string') throw badPath();
-    if (id !== null && !scanModels().some((m) => m.id === id)) throw new HttpError(404, 'no such model');
-    writePrefs({ modelChoice: id === null ? null : id });
-    return json(res, 200, await foldersState());
+    /* 只读一次 prefs：校验用的快照同时给写入，避免先后两次 readPrefs 之间被别的写改动 */
+    const prefs = readPrefs();
+    const models = scanModels(kind, prefs);
+    /* 老数据仍可再选一次：绝对路径的旧 id 认到同一个文件时，写回相对写法（新写入一律相对，§3.3-4） */
+    const hit = id === null ? null : models.find((m) => m.id === id) ?? models.find((m) => sameScan(m.id, id));
+    if (id !== null && !hit) throw new HttpError(404, 'no such model');
+    writeKindPrefs(kind, { selected: hit ? hit.id : null }, prefs);
+    await localModelsChanged();
+    return json(res, 200, await foldersState(kind));
   }
 
   throw new HttpError(404, 'no such thing');
@@ -634,13 +987,26 @@ export async function localModelsRoute(req, res, parts) {
   }
   /* the voice engines on this computer: they are not the library's models, and they come and go with it */
   if (parts.length === 1 && parts[0] === 'voices' && req.method === 'GET') {
-    return json(res, 200, { models: await voiceModels() });
+    return json(res, 200, { models: [...(await voiceModels()), breezeEngine()] });
+  }
+  /* the environment check (整改方案 P1-E4): what this computer has, each item with where it stands. `refresh=1` forgets
+     the engine's own answer and looks again — what "重新探测" sends; a plain GET reads the answer under a minute old,
+     so opening the panel again is not another pass. Read only, and only the checks' own short probes. */
+  if (parts.length === 1 && parts[0] === 'selfcheck' && req.method === 'GET') {
+    const refresh = new URL(req.url ?? '', 'http://studio').searchParams.get('refresh') === '1';
+    return json(res, 200, await selfCheck({ refresh }));
   }
   /* before a model is looked for by its id: `generate` is not one */
   if (parts.length === 1 && parts[0] === 'generate' && req.method === 'POST') return generateRoute(req, res);
   if (parts.length === 2 && parts[0] === 'generate' && parts[1] === 'cancel' && req.method === 'POST') return cancelRoute(req, res);
+  /* 正在跑的这一件：查剩余时间、继续等待（§3.2-D） */
+  if (parts.length === 2 && parts[0] === 'runs' && req.method === 'GET') return runStatusRoute(req, res, parts[1]);
+  if (parts.length === 3 && parts[0] === 'runs' && parts[2] === 'extend' && req.method === 'POST') return extendRoute(req, res, parts[1]);
   /* the person's model folders and what they hold (v04 §4.4.2): the root, folders added to it, the model chosen */
-  if (parts.length && parts[0] === 'folders') return foldersRoute(req, res, parts.slice(1));
+  if (parts.length && parts[0] === 'folders') {
+    const rawKind = new URL(req.url ?? '', 'http://studio').searchParams.get('kind');
+    return foldersRoute(req, res, parts.slice(1), rawKind && MODEL_KIND.test(rawKind) ? rawKind : undefined);
+  }
   const m = ABOUT[parts[0]] ? modelEntry(parts[0]) : null;
   if (!m) throw new HttpError(404, 'no such model');
   if (parts.length === 2 && parts[1] === 'install' && req.method === 'POST') setModelOn(true, m);

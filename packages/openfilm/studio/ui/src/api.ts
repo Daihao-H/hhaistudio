@@ -14,7 +14,9 @@ export interface StudioVersion { version: string; latest: string | null; newer: 
   update?: { status: 'updating' | 'failed'; version: string; error?: string } }
 
 /** `cover`: when the person set a cover of its own (studio/server/cover.mjs), absent when it has none. */
-export type Project = { id: string; path: string; name: string; openedAt: number; missing: boolean; missingReason?: 'folder' | 'film'; working?: boolean; cover?: number };
+/** `warning`: the project opened, but its first film.html could not be written (studio/server/projects.mjs). */
+export type ProjectWarning = { reason: string; code?: string; message: string; path?: string };
+export type Project = { id: string; path: string; name: string; openedAt: number; missing: boolean; missingReason?: 'folder' | 'film'; working?: boolean; cover?: number; warning?: ProjectWarning };
 export type Clip = { src: string; id: string; at?: number; time?: [number] | [number, number]; disabled?: true;
   box?: { x: number; y: number; w?: number; h?: number; r?: number }; volume?: number; speed?: number; overrides?: unknown[];
   /** a page that sets no size of its own: the px it is laid out at (the stage's without it) */
@@ -66,6 +68,23 @@ export interface CanvasBoard { id: string; name?: string; nodes: number }
 export interface CanvasCharacter { id: string; name: string; about?: string; created: number; pictures: Array<{ role: 'face' | 'body' | 'expressions' | 'turnaround' | 'other'; url: string }> }
 /** one thing a canvas made: in this project, or (`project`) another */
 export interface CanvasMade { path: string; make: 'image' | 'video' | 'sfx' | 'music'; prompt?: string; via?: string; model?: string; at: number; project?: string; projectName?: string }
+
+/** Breeze TTS 2 的状态（studio/server/breeze.mjs 的 GET /api/breeze/status）：它的目录、运行/就绪/加载中、进度与原因。 */
+export interface BreezeStatus {
+  folder: string;
+  configured: boolean;
+  running: boolean;
+  ready: boolean;
+  loading: boolean;
+  progress: number | null;
+  message: string;
+  port: number;
+  error?: string;
+  license: string;
+}
+/** 一个可用的 Breeze 音色：内置的配音设计（instruction 说它的音色）、VoiceLab 里已存的预设（preset），
+    或本机音色库里用 Breeze 复刻的音色（voice，生成时直接拿它的样本做零样本克隆）。 */
+export interface BreezeVoice { id: string; name: string; lang: 'zh' | 'en' | 'clone'; kind: 'design' | 'preset' | 'voice'; instruction?: string }
 
 export class ApiError extends Error {
   constructor(message: string, readonly status: number, readonly body: Record<string, unknown>) {
@@ -137,6 +156,14 @@ export const api = {
   problems: () => call<{ problems: StudioProblem[] }>('diagnostics/problems').then((r) => r.problems),
   /** the diagnostic file (server/diagnostics.mjs): `report` and the rest, zipped into the exports folder and shown there */
   exportDiagnostics: (report: string, conversations: boolean) => call<{ path: string; files: string[]; conversations: boolean }>('diagnostics/export', { method: 'POST', json: { report, conversations } }),
+  /** Breeze TTS 2（本机 VoiceLab 侧车，server/breeze.mjs）：它在哪、是否运行/就绪、加载到哪 */
+  breezeStatus: () => call<BreezeStatus>('breeze/status'),
+  /** 它能用的音色：内置的配音设计，加上 VoiceLab 里已存的预设（它没启动时只有内置的） */
+  breezeVoices: () => call<{ voices: BreezeVoice[]; license: string }>('breeze/voices').then((r) => r.voices),
+  /** 启动它（服务没起就起，等模型加载，最多 180 秒） */
+  breezeStart: () => call<BreezeStatus & { ok: true }>('breeze/start', { method: 'POST', json: {} }),
+  /** 停掉 Studio 自己启动的那一个（别人启动的不动） */
+  breezeStop: () => call<{ ok: true; stopped: boolean; status: BreezeStatus }>('breeze/stop', { method: 'POST', json: {} }),
   projects: () => call<{ projects: Project[] }>('projects').then((r) => r.projects),
   prefs: () => call<StudioPrefs>('prefs'),
   /** where new projects and exports go, and the free space there */
@@ -233,6 +260,13 @@ export const api = {
   ),
   /** a video's frame (`ms` of its own time) made a still beside it; answers its path */
   freezeFrame: (id: string, path: string, ms: number) => call<{ path: string }>(`${p(id)}/files/still`, { method: 'POST', json: { path, ms } }).then((r) => r.path),
+  /**
+   * A video clip's cutout made here (studio/server/cutout.mjs): one frame at `at` (its own seconds) cut out by the
+   * local model, or (`mask`) an already made one's alpha blurred by `feather` afresh. `folder`: the project's path.
+   * Answers where the clipped picture shows, and how much of it was kept.
+   */
+  cutoutFrame: (folder: string, body: { src?: string; at?: number; mask?: string; feather?: number }, signal?: AbortSignal) =>
+    call<{ src: string; kept: number; width: number; height: number }>('cutout', { method: 'POST', signal, json: { folder, ...body } }),
   /** The project's own cover for its card (studio/server/cover.mjs): a picture from this computer, a picture of the project,
       the film at `ms`, or none (null: its film's poster again). Each answers when it was set. */
   setCover: (id: string, from: { file: Blob } | { path: string } | { ms: number }) => call<{ cover: number | null }>(`${p(id)}/cover`,

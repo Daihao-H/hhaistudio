@@ -13,12 +13,31 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { applyOps, EditError } from '../../../server/ops.mjs';
-import { filmHead } from '../../../../src/film-doc.mjs';
+import { filmHead, readFilmFile } from '../../../../src/film-doc.mjs';
 import { api, ApiError, projectEvents, type Film, type Op, type ProjectFilm } from '../api';
+import { applyShadowTool, type AgentShadowEvent } from '../lib/agent-shadow';
+import { studioHost } from '../lib/host';
 import { inverse } from './undo';
 import { dropStep, inTurn, moveStep, nextStep, pushStep, type Steps } from './steps';
 
 export type FilmState = { value: Film; rev: string };
+
+/**
+ * What the timeline shows while an agent writes film.html: the turn's text as it comes (`shadow`, parsed on a 100 ms
+ * beat, latest only), then for a moment the same film while its write lands (`settling`), then back to the film on
+ * disk. A shadow is shown only while a turn runs; a page that begins mid-turn is given the turn's whole text first.
+ */
+export type FilmPreview =
+  | { mode: 'none' }
+  | { mode: 'shadow'; turnId: string; film: Film; stale: boolean }
+  | { mode: 'settling'; film: Film };
+
+/** The beat the studio's shadow preview is sent on (the plan: a fixed 100 ms, never more). */
+const SHADOW_MS = 100;
+/** How long the settling film stays after the turn ends, while the write lands (rev moves sooner and clears it). */
+const SETTLE_MS = 300;
+
+const folderOf = (path: string) => path.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
 
 /**
  * One edit a person made here, undoable: what undoes it, what makes it again, and what to call it in the history.
@@ -35,9 +54,19 @@ export type OutsideStep = { undo: () => Promise<string | null>; redo: () => Prom
  * it in place), `server` for the film as the folder has it now (the agent wrote it, or an edit was refused), with its
  * file's head when known (a changed one is the film loaded again: its styles are not in the value).
  */
-export function useFilm(projectId: string, initial: FilmState | null, onChange: (value: Film, kind: 'edit' | 'server', head?: string) => void, onRead: (latest: ProjectFilm) => void) {
+export function useFilm(projectId: string, initial: FilmState | null, onChange: (value: Film, kind: 'edit' | 'server', head?: string) => void, onRead: (latest: ProjectFilm) => void, projectPath = '') {
   const [state, setState] = useState<FilmState | null>(initial);
   const [error, setError] = useState<string | null>(null);
+  /** the agent's film.html as it is being written, when a turn runs (see FilmPreview) */
+  const [preview, setPreview] = useState<FilmPreview>({ mode: 'none' });
+  const previewRef = useRef(preview);
+  previewRef.current = preview;
+  /** the turn's whole text so far (one copy, the plan's snapshot) and the beat it is shown on */
+  const shadow = useRef<{ turnId: string; text: string; seq: number; stale: boolean; touched: boolean } | null>(null);
+  const shadowBeat = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const settleBeat = useRef<ReturnType<typeof setTimeout> | null>(null);
+  /** film.html's text as last read or written: the baseline a turn's first Edit is applied to */
+  const diskText = useRef<string | null>(null);
   /** why film.html cannot be read now (null: it can) */
   const [broken, setBroken] = useState<string | null>(null);
   const brokenRev = useRef<string | null>(null);
@@ -64,6 +93,7 @@ export function useFilm(projectId: string, initial: FilmState | null, onChange: 
     const latest = await api.film(projectId, signal);
     if (!accept()) return 'stale';
     read.current(latest);
+    diskText.current = latest.text;
     if (latest.filmMissing || !latest.doc || !latest.value) {
       brokenRev.current = latest.rev;
       setBroken(latest.filmMissing ? null : latest.problems.join('\n') || 'film.html cannot be read');
@@ -139,6 +169,77 @@ export function useFilm(projectId: string, initial: FilmState | null, onChange: 
     };
   }, [projectId, fromServer]);
 
+  /* The agent's film.html while a turn runs: its writes come as the session's updates, are applied to the turn's whole
+     text here, and are shown on a fixed 100 ms beat (the latest only: a page slow to paint skips beats, never queueing
+     them). A write that cannot be applied (a truncated Write, an Edit whose text is gone) keeps the last frame. */
+  useEffect(() => {
+    shadow.current = null;
+    if (shadowBeat.current) { clearTimeout(shadowBeat.current); shadowBeat.current = null; }
+    if (settleBeat.current) { clearTimeout(settleBeat.current); settleBeat.current = null; }
+    setPreview({ mode: 'none' });
+    const listen = studioHost?.onAgentShadow;
+    if (!listen || !projectPath) return;
+    const folder = folderOf(projectPath);
+    const parse = (text: string): Film | null => {
+      if (!text.trim()) return null;
+      try {
+        const read = readFilmFile(text) as unknown as { value: Film | null; doc: unknown };
+        return read.doc ? read.value : null;
+      } catch {
+        return null;
+      }
+    };
+    const flush = () => {
+      const turn = shadow.current;
+      if (!turn || !turn.touched) return;
+      const film = parse(turn.text);
+      if (film) setPreview({ mode: 'shadow', turnId: turn.turnId, film, stale: turn.stale });
+    };
+    const beat = () => {
+      if (shadowBeat.current) return;
+      shadowBeat.current = setTimeout(() => { shadowBeat.current = null; flush(); }, SHADOW_MS);
+    };
+    const stop = listen((event: AgentShadowEvent) => {
+      if ('cwd' in event && event.cwd && folderOf(event.cwd) !== folder) return;
+      if (event.kind === 'turn-start') {
+        if (settleBeat.current) { clearTimeout(settleBeat.current); settleBeat.current = null; }
+        shadow.current = { turnId: event.turnId, text: event.snapshot ?? diskText.current ?? '', seq: event.seq, stale: false, touched: event.snapshot != null };
+        beat();
+        return;
+      }
+      if (event.kind === 'turn-end') {
+        if (shadowBeat.current) { clearTimeout(shadowBeat.current); shadowBeat.current = null; }
+        const turn = shadow.current;
+        shadow.current = null;
+        const film = turn?.touched ? parse(turn.text) : null;
+        if (!film) { setPreview({ mode: 'none' }); return; }
+        setPreview({ mode: 'settling', film });
+        settleBeat.current = setTimeout(() => { settleBeat.current = null; setPreview({ mode: 'none' }); }, SETTLE_MS);
+        return;
+      }
+      const turn = shadow.current;
+      if (!turn || turn.turnId !== event.turnId || event.seq <= turn.seq) return;
+      const applied = applyShadowTool(turn.text, event);
+      if ('discard' in applied) return;
+      shadow.current = { turnId: turn.turnId, text: applied.text, seq: event.seq, stale: applied.stale, touched: true };
+      beat();
+    });
+    return () => {
+      stop();
+      if (shadowBeat.current) { clearTimeout(shadowBeat.current); shadowBeat.current = null; }
+      if (settleBeat.current) { clearTimeout(settleBeat.current); settleBeat.current = null; }
+    };
+  }, [projectId, projectPath]);
+
+  /* the film on disk moved (the turn's write landed): the authoritative film is now the one to show */
+  useEffect(() => {
+    if (previewRef.current.mode === 'none') return;
+    shadow.current = null;
+    if (shadowBeat.current) { clearTimeout(shadowBeat.current); shadowBeat.current = null; }
+    if (settleBeat.current) { clearTimeout(settleBeat.current); settleBeat.current = null; }
+    setPreview({ mode: 'none' });
+  }, [state?.rev]);
+
   /**
    * Apply `ops` here at once, then write them. Resolves once written: null, or why it was not (the film here is then
    * the folder's again). Resolves at once with the reason when the film here refuses them.
@@ -194,6 +295,7 @@ export function useFilm(projectId: string, initial: FilmState | null, onChange: 
       pending.current -= 1;
       const here = ref.current;
       if (!here) return null;
+      diskText.current = done.text;
       /* Every edit here written: the folder's film is the truth (another write came in under this one). */
       const theirs = pending.current === 0 ? done.value : null;
       if (theirs && (done.rebased || JSON.stringify(theirs) !== JSON.stringify(here.value))) {
@@ -271,7 +373,7 @@ export function useFilm(projectId: string, initial: FilmState | null, onChange: 
   const forget = useCallback(() => setSteps(() => ({ done: [], undone: [] })), [setSteps]);
 
   return {
-    film: state?.value ?? null, rev: state?.rev ?? null, error, broken, edit, record, undo, redo, rollbackTo, forget, steps,
+    film: state?.value ?? null, rev: state?.rev ?? null, preview, error, broken, edit, record, undo, redo, rollbackTo, forget, steps,
     canUndo: steps.done.length > 0, canRedo: steps.undone.length > 0, settled: () => queue.current,
   };
 }

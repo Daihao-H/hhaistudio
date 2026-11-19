@@ -97,7 +97,7 @@ export function assetPageFit(
  * canvas gets a box in its own shape (assetFitBox), a page without a size of its own its size and box (assetPageFit).
  */
 export function assetClipElement(
-  file: Pick<ResourceDragItem, 'path' | 'kind' | 'endless' | 'reflows'> & { w?: number | undefined; h?: number | undefined },
+  file: Pick<ResourceDragItem, 'path' | 'kind' | 'endless' | 'reflows' | 'inMs' | 'outMs'> & { w?: number | undefined; h?: number | undefined },
   stage?: StageSize | null,
 ): Record<string, unknown> | null {
   const kind = assetClipKindOf(file);
@@ -105,9 +105,14 @@ export function assetClipElement(
   const src = file.path;
   const box = kind === 'video' ? assetFitBox(file, stage) : null;
   const page = kind === 'mg' ? assetPageFit(file, stage) : null;
+  /* a sound dragged from the preview's picked part lands as that part alone; `time` is the trim, not a length */
+  const part = kind === 'audio' && file.inMs !== undefined && file.outMs !== undefined && file.outMs > file.inMs
+    ? { time: [Math.round(file.inMs) / 1000, Math.round(file.outMs) / 1000] }
+    : {};
   return {
     src,
     ...(isEndless(file) ? { time: [0, STILL_DROP_MS / 1000] } : {}),
+    ...part,
     ...(box ? { box } : {}),
     ...(page ? { box: page.box, size: page.size } : {}),
   };

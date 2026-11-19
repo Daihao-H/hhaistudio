@@ -3,10 +3,11 @@ import assert from 'node:assert/strict';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { chooseProvider, listProviders, shownChoices } from './index.mjs';
 
-/* OpenFilm's service is asked what it offers: nowhere here (a port that refuses at once) */
+/* OpenFilm's service is asked what it offers: nowhere here (a port that refuses at once). Set before the import: a
+   provider fixes where its service is when it is first read, and an address set later would not bring it back. */
 process.env.OPENFILM_API_URL ??= 'http://127.0.0.1:9';
+const { chooseProvider, listProviders, shownChoices } = await import('./index.mjs');
 
 before(() => {
   /* this machine's own keys must not decide these */

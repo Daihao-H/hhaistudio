@@ -1,8 +1,9 @@
 /**
  * The window's page: Studio's editor with the chat beside it, one page (shell/). What happens between them happens in
  * the page (shell/bridge.ts); this is only what the app itself does for it: the agents (its own and the person's),
- * a file on the disk, the window, updates. Every call goes through the main process, which checks it comes from this
- * page's own frame.
+ * a file on the disk, the window. Every call goes through the main process, which checks it comes from this
+ * page's own frame. The runtime channel (CUDA on demand and updates, runtime/) is its own block at the end: the
+ * status card reads it, Studio's host does not.
  */
 const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
@@ -17,7 +18,7 @@ const invoke = (channel) => (opts) => ipcRenderer.invoke(channel, opts);
 
 contextBridge.exposeInMainWorld('openfilmNative', {
   platform: process.platform,
-  /* the app: its flavour and version, the layout it kept, ffmpeg and updates as they are */
+  /* the app: its flavour and version, the layout it kept, and ffmpeg as it is */
   hello: () => ipcRenderer.invoke('desktop:hello'),
   pathForFile: (file) => { try { return webUtils.getPathForFile(file); } catch { return ''; } },
   revealPath: (path) => ipcRenderer.invoke('desktop:reveal', String(path)),
@@ -40,6 +41,39 @@ contextBridge.exposeInMainWorld('openfilmNative', {
     openRequest: (to) => ipcRenderer.invoke('desktop:tabs:open', { to }),
     onPick: on('desktop:tabs:pick'),
     onCovered: on('desktop:tabs:covered'),
+  },
+
+  /* the stage window (W2): the picture alone on a second screen, following this page's player */
+  stage: {
+    open: (projectId) => ipcRenderer.invoke('desktop:stage:open', { projectId }),
+    close: () => ipcRenderer.invoke('desktop:stage:close'),
+    status: () => ipcRenderer.invoke('desktop:stage:status'),
+    onChange: on('desktop:stage:state'),
+    /* where the film is on this page's player: sent to the stage window, which seeks when it drifts */
+    playhead: (state) => ipcRenderer.send('desktop:stage:playhead', state ?? null),
+    onPlayhead: on('desktop:stage:playhead'),
+  },
+
+  /* CUDA on demand and software updates (runtime/, D-01~D-11): the page's status card and its dialogs */
+  runtime: {
+    state: () => ipcRenderer.invoke('desktop:runtime:state'),
+    probe: () => ipcRenderer.invoke('desktop:runtime:probe'),
+    chooseArch: (arch) => ipcRenderer.invoke('desktop:runtime:choose-arch', String(arch ?? '')),
+    checkUpdate: () => ipcRenderer.invoke('desktop:runtime:check-update'),
+    downloadUpdate: () => ipcRenderer.invoke('desktop:runtime:download-update'),
+    installUpdate: () => ipcRenderer.invoke('desktop:runtime:install-update'),
+    skipUpdate: () => ipcRenderer.invoke('desktop:runtime:skip-update'),
+    exportDiagnostics: () => ipcRenderer.invoke('desktop:runtime:export-diagnostics'),
+    openFolder: (which) => ipcRenderer.invoke('desktop:runtime:open-folder', String(which ?? 'cache')),
+    onChange: on('desktop:runtime:changed'),
+  },
+
+  /* the same updater under the work order's names (updater:*): check/download/install and a progress event */
+  updater: {
+    check: () => ipcRenderer.invoke('updater:check'),
+    download: () => ipcRenderer.invoke('updater:download'),
+    install: () => ipcRenderer.invoke('updater:install'),
+    onProgress: on('updater:progress'),
   },
 
   /* the roster (agent-roster.mjs): Settings → Agents and the chat's menu */
@@ -140,10 +174,4 @@ contextBridge.exposeInMainWorld('openfilmNative', {
   onOpenSettings: on('desktop:open-settings'),
   onStudioBrowser: on('desktop:studio-browser'),
   onFfmpeg: on('desktop:ffmpeg'),
-  onUpdate: on('desktop:update'),
-  /* → { ok } | { ok: false, error }: refused while an agent works or Studio exports (the update stays ready) */
-  restartToUpdate: () => ipcRenderer.invoke('desktop:update-restart'),
-  /* → the update's state (update-controller.mjs), now / after a check made now */
-  updateState: () => ipcRenderer.invoke('desktop:update-state'),
-  checkForUpdate: () => ipcRenderer.invoke('desktop:update-check'),
 });

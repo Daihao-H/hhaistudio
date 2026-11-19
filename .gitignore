@@ -50,3 +50,14 @@ qa/g2/
 # 素材库的向量索引：gitleaks 的白名单指着这个文件（.gitleaks.toml），
 # 整库忽略 library 会让它变成扫描盲区，所以这一条明确排除掉
 !packages/openfilm/library/vectors.json
+
+# 本机构建临时目录与临时脚本（不入库）
+.releasebuild-*/
+.tmp-*.mjs
+
+# 运行期通道门禁的 asar 摘录（拷出来的文件，凭 asar 本身即可复核）
+qa/stage1/.asar-out/
+
+# CUDA 运行期包体积过大：随发布走静态服务，不入库；清单（manifest.json）入库
+local_cdn_root/packages/*.tar.zst
+

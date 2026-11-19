@@ -103,6 +103,22 @@ try {
 const TEXT_EXT = new Set(['.js', '.mjs', '.cjs', '.jsx', '.ts', '.html', '.css', '.json', '.txt', '.map']);
 const MAX_BYTES = 40 * 1024 * 1024;
 
+/* 发版说明的串从源文件里取：换版本时自动跟上，不再硬编码上一版的文案（0.4.0 换掉 0.3.2 的发版说明时，
+   旧的硬编码串在源码与产物里都不存在了，会把「产物里有中文发版说明」误判成失败）。 */
+const whatsNewFile = join(repo, 'packages', 'openfilm', 'studio', 'ui', 'src', 'lib', 'whats-new.ts');
+const whatsNewSrc = existsSync(whatsNewFile) ? readFileSync(whatsNewFile, 'utf8') : '';
+/** 某语言发版说明的第一条 text；读不到给空串（下面会显式判失败，不静默放过）。 */
+const firstNote = (lang) => {
+  const at = whatsNewSrc.indexOf(`"${lang}":`);
+  if (at < 0) return '';
+  const m = whatsNewSrc.slice(at, at + 4000).match(/"text"\s*:\s*"((?:[^"\\]|\\.)*)"/);
+  return m ? m[1].replace(/\\"/g, '"') : '';
+};
+const noteZh = firstNote('zh-CN');
+const noteJa = firstNote('ja');
+const noteEs = firstNote('es');
+const escNote = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
 /* 词包独有的串：它们只在自己的词包里出现过（整个仓库的源码里也只有那一处，产物里没有别的来处） */
 const MARKERS = [
   { id: 'en', label: '英文词包（Studio「Could not open the project folder.」/ 聊天「Studio did not start」）', must: 'absent', re: /Could not open the project folder\.|Studio did not start: \{error\}/ },
@@ -115,10 +131,16 @@ const MARKERS = [
   { id: 'zh-name', label: '语言表里剩下的那项（简体中文）', must: 'present', re: /name:\s*["']简体中文["']/ },
   { id: 'export-bilibili', label: '导出渠道按语言分支（zh-CN → bilibili）', must: 'present', re: /===\s*["']zh-CN["']\s*\?\s*["']bilibili["']\s*:\s*["']youtube["']/ },
   { id: 'export-jianying', label: '导出渠道按语言分支（zh-CN → jianying）', must: 'present', re: /===\s*["']zh-CN["']\s*\?\s*["']jianying["']\s*:\s*["']capcut["']/ },
-  { id: 'notes-zh', label: '中文发版说明', must: 'present', re: /修复 Windows 桌面版切换项目和从标签栏打开项目时卡住的问题/ },
-  { id: 'notes-ja', label: '日文发版说明', must: 'absent', re: /Windows デスクトップ版でプロジェクトの切り替え/ },
-  { id: 'notes-es', label: '西文发版说明', must: 'absent', re: /Corrige el bloqueo al cambiar de proyecto/ },
+  /* 发版说明：串从 whats-new.ts 的第一条取（见上）。取不到时用一条永不命中的正则占位，
+     由紧随其后的 check 显式判失败 —— 不静默放过，也不让空正则匹配一切。 */
+  { id: 'notes-zh', label: '中文发版说明', must: 'present', re: noteZh ? new RegExp(escNote(noteZh)) : /(?!)/ },
+  { id: 'notes-ja', label: '日文发版说明', must: 'absent', re: noteJa ? new RegExp(escNote(noteJa)) : /(?!)/ },
+  { id: 'notes-es', label: '西文发版说明', must: 'absent', re: noteEs ? new RegExp(escNote(noteEs)) : /(?!)/ },
 ];
+
+/* 解析失败要显式红：否则「中文发版说明」用占位正则永远判 present 失败、「日/西文」永远判 absent 通过，都失真。 */
+check('发版说明串可从 whats-new.ts 解析（zh-CN / ja / es）', Boolean(noteZh && noteJa && noteEs),
+  `zh=${noteZh.slice(0, 16)}… ja=${noteJa.slice(0, 16)}… es=${noteEs.slice(0, 16)}…`);
 
 const hits = Object.fromEntries(MARKERS.map((m) => [m.id, []]));
 
@@ -143,16 +165,55 @@ const zhKeyPairs = (() => {
 })();
 /* 只看值的前 12 字：够区分，又不会让正则长到不可读。
    键名允许带引号：模型 id 里有连字符和点（whisper-small、ace-step-1.5-turbo），
-   那些键在产物里是带引号的 "whisper-small":"…"，不带引号就查不到。 */
+   那些键在产物里是带引号的 "whisper-small":"…"，不带引号就查不到。
+
+   ⚠️ 比对的两侧形态不一样，必须先归一化（这是以前的缺陷）：
+     词包里取到的是**运行时值**（源码里写 '例如 D:\\Sounds'，运行时是 例如 D:\Sounds）；
+     产物里存的是**源码文本**（打包后是 "例如 D:\\Sounds"，两个反斜杠）。
+   以前直接拿运行时值去正则匹配源码文本，反斜杠这类字符必然对不上 → 误判「中文键不齐」。
+   现在：先用宽松的正则抓出产物里的 "键":"值"（值保留源码里的转义形态），
+   再把抓到的值按字符串字面量规则**还原**，最后与词包的运行时值比对 —— 两侧形态一致了。 */
+
+/** 源码里的字符串字面量 → 运行时值（把转义还原）。 */
+const unescapeLiteral = (raw) => raw.replace(/\\(u\{[0-9a-fA-F]+\}|u[0-9a-fA-F]{4}|x[0-9a-fA-F]{2}|[\s\S])/g, (_, seq) => {
+  if (seq[0] === 'u') {
+    return seq[1] === '{'
+      ? String.fromCodePoint(parseInt(seq.slice(2, -1), 16))
+      : String.fromCharCode(parseInt(seq.slice(1), 16));
+  }
+  if (seq[0] === 'x') return String.fromCharCode(parseInt(seq.slice(1), 16));
+  switch (seq) {
+    case 'n': return '\n';
+    case 't': return '\t';
+    case 'r': return '\r';
+    case 'b': return '\b';
+    case 'f': return '\f';
+    case 'v': return '\v';
+    case '0': return '\0';
+    default: return seq;   // \\ \" \' \/ ` 等
+  }
+});
+
 const zhKeyPatterns = zhKeyPairs.map(([key, value]) => ({
   key,
-  re: new RegExp(`"?${esc(key.split('.').pop())}"?\\s*:\\s*"${esc(value.slice(0, 12))}`),
+  value: value.slice(0, 12),
+  /* 值那一段是宽松的：允许转义字符（\\ \" \n …），抓出来之后再还原 */
+  re: new RegExp(`"?${esc(key.split('.').pop())}"?\\s*:\\s*"((?:[^"\\\\]|\\\\.)*)"`, 'g'),
 }));
 const zhKeyFound = new Set();
 
 const scanText = (text, where) => {
   for (const m of MARKERS) if (m.re.test(text)) hits[m.id].push(where);
-  for (const p of zhKeyPatterns) if (!zhKeyFound.has(p.key) && p.re.test(text)) zhKeyFound.add(p.key);
+  for (const p of zhKeyPatterns) {
+    if (zhKeyFound.has(p.key)) continue;
+    p.re.lastIndex = 0;
+    let mm;
+    while ((mm = p.re.exec(text))) {
+      /* 还原之后与词包的运行时值比（前 12 字）—— 两侧形态一致了，才不会再误判 */
+      if (unescapeLiteral(mm[1]).startsWith(p.value)) { zhKeyFound.add(p.key); break; }
+      if (mm.index === p.re.lastIndex) p.re.lastIndex++;
+    }
+  }
 };
 
 /* 目录里的文本文件 */

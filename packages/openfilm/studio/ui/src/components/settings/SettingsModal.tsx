@@ -16,6 +16,7 @@ import { useWebUpdate } from '../UpdateButton';
 import { api, type StudioPrefs, type StudioVersion } from '@/api';
 import { AgentsSection } from './AgentsSection';
 import { DiagnosticsGroup } from './DiagnosticsGroup';
+import { EnvironmentCheckPanel } from './EnvironmentCheckPanel';
 import { ModelsSection } from './ModelsSection';
 import { SettingsSelect } from './SettingsSelect';
 import { ShortcutsSection } from './ShortcutsSection';
@@ -49,7 +50,7 @@ const SECTION_WORDS: Record<SettingsSection, string | string[]> = {
   general: ['settings.appearance', 'settings.storage'],
   agents: 'settings.agents',
   models: ['settings.models', 'settings.providers'],
-  developer: ['settings.developer', 'settings.report'],
+  developer: ['settings.developer', 'settings.report', 'settings.selfCheck'],
   shortcuts: 'settings.shortcuts',
   advanced: ['settings.advanced', ...(studioHost?.notifications ? ['settings.notifications'] : []), 'settings.versions', 'settings.playback', 'settings.libraryCategories'],
 };
@@ -177,7 +178,7 @@ export function SettingsModal({ open, onClose, section: opening }: SettingsModal
             {showing === 'general' && <GeneralSection />}
             {showing === 'agents' && <AgentsSection />}
             {showing === 'models' && <ModelsSection />}
-            {showing === 'developer' && <DeveloperSection />}
+            {showing === 'developer' && <DeveloperSection onSection={setSection} />}
             {showing === 'shortcuts' && <ShortcutsSection />}
             {showing === 'advanced' && <AdvancedSection />}
             </div>
@@ -494,11 +495,12 @@ function AppAboutGroup() {
 }
 
 /**
- * Diagnostics (DiagnosticsGroup), for when something does not work; how playing goes, in the viewer's corner
- * (lib/preview-prefs `stats`); in the app, what its chat shows of each turn: what it changed in the files, and its
- * full log (lib/host.ts `developer`).
+ * Diagnostics (DiagnosticsGroup), for when something does not work; the environment check (EnvironmentCheckPanel),
+ * which says whether this computer can run what Studio runs and where each part is put right; how playing goes, in the
+ * viewer's corner (lib/preview-prefs `stats`); in the app, what its chat shows of each turn: what it changed in the
+ * files, and its full log (lib/host.ts `developer`).
  */
-function DeveloperSection() {
+function DeveloperSection({ onSection }: { onSection: (section: SettingsSection) => void }) {
   const t = useT();
   const developer = studioHost?.developer;
   const [prefs, setPrefs] = React.useState<HostDeveloper | null>(null);
@@ -514,6 +516,7 @@ function DeveloperSection() {
   const { stats } = usePreviewPrefs();
   return (
     <SettingsPage note={t('settings.developer.intro')}>
+      <EnvironmentCheckPanel onGo={onSection} />
       <DiagnosticsGroup />
       <SettingsGroup title={t('settings.developer.playbackGroup')}>
         <SettingsItem

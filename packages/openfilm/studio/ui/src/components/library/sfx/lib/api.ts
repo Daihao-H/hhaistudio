@@ -30,6 +30,15 @@ export interface SfxAsset {
   };
 }
 
+/** One subfolder of a scanned folder, as the left-hand tree lists it (empty folders too). */
+export interface SfxFolder {
+  /** path within the root, forward slashes: `drums/loops` */
+  path: string;
+  name: string;
+  /** 1 for a folder right under the root */
+  depth: number;
+}
+
 /** A folder the library scans, and when it last did. */
 export interface SfxRoot {
   /** the folder's path, which the server also uses as its id (DELETE /roots/<path>) */
@@ -67,8 +76,13 @@ export interface LibraryPageParams {
   semantic?: 0 | 1;
 }
 
-async function call<T>(path: string, method = 'GET', body?: unknown): Promise<T> {
-  const res = await fetch(`/api/sfx-library${path}`, {
+/** Which library the same panel reads: the person's sounds, or their local music (separate roots and index). */
+export type LibraryScope = 'sfx' | 'music';
+
+const baseOf = (scope: LibraryScope = 'sfx') => (scope === 'music' ? '/api/music-library' : '/api/sfx-library');
+
+async function call<T>(path: string, method = 'GET', body?: unknown, scope: LibraryScope = 'sfx'): Promise<T> {
+  const res = await fetch(`${baseOf(scope)}${path}`, {
     method, cache: 'no-store',
     ...(body === undefined ? {} : { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }),
   });
@@ -89,11 +103,11 @@ function query(params: Record<string, string | number | undefined>): string {
 }
 
 /** A page of the library: `offset`/`limit` for the list, `q`/`folder`/`tag` to narrow it, `sec`/`semantic` for match ranking. */
-export function libraryPage(params: LibraryPageParams = {}): Promise<SfxPage> {
+export function libraryPage(params: LibraryPageParams = {}, scope: LibraryScope = 'sfx'): Promise<SfxPage> {
   return call<SfxPage>(query({
     offset: params.offset, limit: params.limit, q: params.q, folder: params.folder, tag: params.tag,
     sec: params.sec, semantic: params.semantic,
-  }));
+  }), 'GET', undefined, scope);
 }
 
 /** Frame-matched page: keywords `q` plus target `sec`; semantic stays off unless the caller opts in via libraryPage. */
@@ -102,31 +116,53 @@ export function matchSfx(q: string, sec: number, limit = 12): Promise<SfxPage> {
 }
 
 /** The folders the library scans. */
-export async function listRoots(): Promise<SfxRoot[]> {
-  const data = await call<{ roots: SfxRoot[] }>('/roots');
+export async function listRoots(scope: LibraryScope = 'sfx'): Promise<SfxRoot[]> {
+  const data = await call<{ roots: SfxRoot[] }>('/roots', 'GET', undefined, scope);
   return data.roots;
 }
 
 /** Scan one more folder: `recursive` picks up its subfolders as well. */
-export async function addRoot(path: string, recursive: boolean): Promise<SfxRoot[]> {
-  const data = await call<{ roots: SfxRoot[] }>('/roots', 'POST', { path, recursive });
+export async function addRoot(path: string, recursive: boolean, scope: LibraryScope = 'sfx'): Promise<SfxRoot[]> {
+  const data = await call<{ roots: SfxRoot[] }>('/roots', 'POST', { path, recursive }, scope);
   return data.roots;
 }
 
 /** Stop scanning a folder. The server keys roots by their path, so `id` is that path. */
-export async function removeRoot(id: string): Promise<SfxRoot[]> {
-  const data = await call<{ roots: SfxRoot[] }>(`/roots/${encodeURIComponent(id)}`, 'DELETE');
+export async function removeRoot(id: string, scope: LibraryScope = 'sfx'): Promise<SfxRoot[]> {
+  const data = await call<{ roots: SfxRoot[] }>(`/roots/${encodeURIComponent(id)}`, 'DELETE', undefined, scope);
   return data.roots;
 }
 
+/** The subfolders of one scanned folder (empty ones too), sorted by path — what the left-hand tree draws. */
+export async function listFolders(root: string, scope: LibraryScope = 'sfx'): Promise<SfxFolder[]> {
+  const data = await call<{ folders: SfxFolder[] }>(`/folders?root=${encodeURIComponent(root)}`, 'GET', undefined, scope);
+  return data.folders;
+}
+
+/** Make a folder under a scanned one (`path` is relative to it, `a/b` for a folder inside `a`). */
+export function createFolder(root: string, path: string, scope: LibraryScope = 'sfx'): Promise<{ ok: boolean; folder: string; path: string }> {
+  return call<{ ok: boolean; folder: string; path: string }>('/folders', 'POST', { root, path }, scope);
+}
+
+/** Drop a folder; the server only takes an empty one and says how many files are still in it otherwise. */
+export function deleteFolder(root: string, path: string, scope: LibraryScope = 'sfx'): Promise<{ ok: boolean; folder: string; path: string }> {
+  return call<{ ok: boolean; folder: string; path: string }>('/folders', 'DELETE', { root, path }, scope);
+}
+
+/** Move one indexed sound into a folder of its own root ('' is the root itself); the server rescans and answers once. */
+export function moveAsset(root: string, from: string, to: string, scope: LibraryScope = 'sfx'):
+Promise<{ ok: boolean; item: SfxAsset; from: string; to: string; version: number }> {
+  return call<{ ok: boolean; item: SfxAsset; from: string; to: string; version: number }>('/move', 'POST', { root, from, to }, scope);
+}
+
 /** Look for new, changed and gone sounds now, instead of at the next scheduled scan. */
-export function scanNow(): Promise<{ started: boolean }> {
-  return call<{ started: boolean }>('/scan', 'POST');
+export function scanNow(scope: LibraryScope = 'sfx'): Promise<{ started: boolean }> {
+  return call<{ started: boolean }>('/scan', 'POST', undefined, scope);
 }
 
 /** An asset's audio, for an <audio src> or a fetch. */
-export function fileUrl(path: string): string {
-  return `/api/sfx-library/file?path=${encodeURIComponent(path)}`;
+export function fileUrl(path: string, scope: LibraryScope = 'sfx'): string {
+  return `${baseOf(scope)}/file?path=${encodeURIComponent(path)}`;
 }
 
 /** One asset's waveform peaks (and whatever else was measured with them). */

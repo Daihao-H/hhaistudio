@@ -1,0 +1,24 @@
+运行时通道（CUDA 按需 + 自动更新）· 门禁  20261119-210918
+仓库      : D:\HHAiStudio
+
+── A 旧通道 ─────────────────────────────────────────
+[通过] 没有 electron-updater / autoUpdater / 旧 update-*.mjs
+       扫了 59 个 .mjs/.cjs（apps\desktop\src，不含测试）。
+── B 地址集中 ─────────────────────────────────────────
+[通过] 业务源码无地址字面量，配置层含两套 base 与两条清单
+       地址只在 runtime\config.mjs。 两套 base 与两条清单路径齐全。
+── C 接线 ─────────────────────────────────────────
+[通过] main / preload / manager 三处接线完整
+       main 创建并注册，preload 暴露，manager 含 CUDA 与更新动作。
+── D 包体 ─────────────────────────────────────────
+[通过] 安装包与产物不含 CUDA Runtime / CUDA kernel DLL
+       白名单已排除五件套；产物目录：D:\HHAiStudio\apps\desktop\.release\win-x64\out
+── E 清单 ─────────────────────────────────────────
+[通过] CUDA 与更新清单字段齐全，路径与配置层一致
+       模板中的 size/sha256 由打包脚本回填。
+── F 更新语义 ─────────────────────────────────────────
+[通过] versionCode 比较、forceUpdate、SHA256 校验齐全
+       下载复用 downloader.mjs 的 Range 续传。
+
+结论：全过（SKIP 0 项；豁免 0 处）
+退出码：0

@@ -13,7 +13,7 @@
  */
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, renameSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { inflateRawSync } from 'node:zlib';
 
@@ -77,6 +77,51 @@ export function ffmpegOnPath(path) {
 /** Whether this machine has a build to download. */
 export const ffmpegDownloadable = (platform = process.platform, arch = process.arch) => Object.hasOwn(BUILDS, `${platform}-${arch}`);
 
+/**
+ * The cached copy of a pinned file, when the cache holds it and it still matches the pinned checksum. A cache entry
+ * that does not match is ignored (and says so): the pinned build is the only one that may be used, so a cache can
+ * only ever carry the same bytes, never another build.
+ * @param {string} cacheDir @param {string} name @param {string} sha256
+ * @returns {Buffer|null}
+ */
+export function ffmpegCacheBytes(cacheDir, name, sha256) {
+  if (!cacheDir) return null;
+  const file = join(cacheDir, name);
+  if (!existsSync(file)) return null;
+  let bytes;
+  try {
+    bytes = readFileSync(file);
+  } catch (error) {
+    console.warn(`ffmpeg cache: ${file} could not be read (${error.message}); it is ignored.`);
+    return null;
+  }
+  if (createHash('sha256').update(bytes).digest('hex') !== sha256) {
+    console.warn(`ffmpeg cache: ${file} does not match the pinned checksum; it is ignored.`);
+    return null;
+  }
+  return bytes;
+}
+
+/**
+ * Keep a downloaded file in the cache, so the next build of the same platform does not download it again (the file is
+ * written whole, then renamed into place: a half-written cache entry is never read).
+ * @param {string} cacheDir @param {string} name @param {Buffer} bytes
+ */
+export function ffmpegCachePut(cacheDir, name, bytes) {
+  if (!cacheDir) return;
+  try {
+    mkdirSync(cacheDir, { recursive: true });
+    const file = join(cacheDir, name);
+    writeFileSync(`${file}.part`, bytes);
+    renameSync(`${file}.part`, file);
+  } catch (error) {
+    console.warn(`ffmpeg cache: ${name} could not be cached (${error.message}); the build goes on.`);
+  }
+}
+
+/** The name a pinned file has in the cache (its own name, with the platform and chip in front of it). */
+const cacheName = (url, platform, arch) => `${platform}-${arch}-${url.split('/').pop()}`;
+
 let downloading = null;
 
 /**
@@ -93,10 +138,14 @@ export function ensureFfmpeg(dataDir, { onProgress = () => {}, fetch: fetchImpl 
 /**
  * Download one platform's build into `dir`: both programs, and with `license`, its license, its readme when it has
  * one, and where its source is (what the installer ships beside them). A download that stalls is tried again.
+ *
+ * `cacheDir` (OPENFILM_FFMPEG_CACHE_DIR) is where the pinned file is kept between builds: a build that finds it
+ * there — with the pinned checksum matching — does not download it again. The checksum still decides: a cache
+ * entry that does not match is ignored, and the file is downloaded as usual.
  * @param {string} dir
- * @param {{ platform?: string, arch?: string, license?: boolean, onProgress?: (fraction: number) => void, fetch?: typeof fetch, stallMs?: number }} [options]
+ * @param {{ platform?: string, arch?: string, license?: boolean, onProgress?: (fraction: number) => void, fetch?: typeof fetch, stallMs?: number, cacheDir?: string }} [options]
  */
-export async function fetchFfmpeg(dir, { platform = process.platform, arch = process.arch, license = false, onProgress = () => {}, fetch: fetchImpl = fetch, stallMs = STALL_MS } = {}) {
+export async function fetchFfmpeg(dir, { platform = process.platform, arch = process.arch, license = false, onProgress = () => {}, fetch: fetchImpl = fetch, stallMs = STALL_MS, cacheDir = (process.env.OPENFILM_FFMPEG_CACHE_DIR ?? '').trim() } = {}) {
   const key = `${platform}-${arch}`;
   const build = BUILDS[key];
   if (!build) throw new Error(`There is no ffmpeg to download for ${key}: install it from ffmpeg.org.`);
@@ -126,11 +175,21 @@ export async function fetchFfmpeg(dir, { platform = process.platform, arch = pro
   let zip = null;
   if ('zip' in build) {
     if (missing.length || license) {
-      zip = await pinned(build.zip, 'ffmpeg');
+      const name = cacheName(build.zip.url, platform, arch);
+      const kept = ffmpegCacheBytes(cacheDir, name, build.zip.sha256);
+      zip = kept ?? await pinned(build.zip, 'ffmpeg');
+      if (kept) console.log(`ffmpeg cache: ${name} is the pinned build (${(kept.length / 1024 / 1024).toFixed(1)} MiB); nothing is downloaded.`);
+      else ffmpegCachePut(cacheDir, name, zip);
       for (const name of missing) place(name, unzipEntry(zip, `${build.zip.folder}/bin/${exe(name, platform)}`));
     }
   } else {
-    await Promise.all(missing.map(async (name) => place(name, await pinned(build[name], name))));
+    await Promise.all(missing.map(async (name) => {
+      const key = build[name];
+      const kept = ffmpegCacheBytes(cacheDir, cacheName(key.url, platform, arch), key.sha256);
+      const bytes = kept ?? await pinned(key, name);
+      if (!kept) ffmpegCachePut(cacheDir, cacheName(key.url, platform, arch), bytes);
+      place(name, bytes);
+    }));
   }
   if (license) {
     if (zip) {

@@ -9,6 +9,10 @@
  *   GET    /api/sfx-library/roots                       its folders: { roots }
  *   POST   /api/sfx-library/roots     { path, recursive }  add one: { roots }
  *   DELETE /api/sfx-library/roots/<path>                drop one: { roots }
+ *   GET    /api/sfx-library/folders?root=               its subfolders, empty ones too: { folders: [{ path, name, depth }] }
+ *   POST   /api/sfx-library/folders   { root, path }    make a folder inside one: { ok, folder, path }
+ *   DELETE /api/sfx-library/folders   { root, path }    drop an empty one: { ok, folder, path }
+ *   POST   /api/sfx-library/move      { root, from, to }  move a sound into a folder: { ok, item, from, to }
  *   POST   /api/sfx-library/scan                        walk them now, in the background: { started: true }
  *   GET    /api/sfx-library/file?path=                  a sound's bytes, for playing it
  *   GET    /api/sfx-library/peaks?id=                   its waveform's peaks (one shard of them, not all)
@@ -46,6 +50,7 @@
  */
 import fs from 'node:fs'
 import path from 'node:path'
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { createHash } from 'node:crypto'
 
 import { JournaledMap, JsonFile, registerStoreProvider } from './lib/json-store.mjs'
@@ -68,6 +73,12 @@ const DETAIL_SHARDS = 256
 /** 常驻内存的分片上限：时间线可见片段通常只跨几片 */
 const DETAIL_CACHE_LIMIT = 24
 
+/* 两套库共用同一套扫描 / 索引代码与面板，但各有自己的源文件夹与可见数据：
+   sfx = 我的音效，music = 本地音乐库。异步上下文跟随请求，不会在 await 之间串库。 */
+const scopeStore = new AsyncLocalStorage()
+const currentScope = () => scopeStore.getStore() ?? 'sfx'
+const rootsFile = () => (currentScope() === 'music' ? state.musicRoots : state.roots)
+
 const state = {
   ready: false,
   dirs: { root: '', library: '', detail: '' },
@@ -77,6 +88,7 @@ const state = {
   analyses: null,
   failures: null,
   roots: null,
+  musicRoots: null,
   /** 每次素材 / 标签改动自增，用于让派生缓存失效 */
   revision: 0,
   searchCache: null,
@@ -107,6 +119,7 @@ function init(root) {
   state.analyses = new JournaledMap(path.join(library, 'analyses.json'))
   state.failures = new JournaledMap(path.join(library, 'failures.json'))
   state.roots = new JsonFile(path.join(library, 'roots.json'), [])
+  state.musicRoots = new JsonFile(path.join(library, 'music-roots.json'), [])
   state.ready = true
 }
 
@@ -289,21 +302,27 @@ function deleteDetail(assetId) {
 
 // ---------------------------------------------------------------- 读
 
-let sortedCache = null
-let sortedRev = -1
+const sortedCaches = { sfx: null, music: null }
+const sortedRevs = { sfx: -1, music: -1 }
+
+/** 这套库自己的素材：建索引时打上来源库；老条目没有 scope，一直是「我的音效」 */
+function inScope(row) {
+  return (row?.scope ?? 'sfx') === currentScope()
+}
 
 function sortedAssets() {
   ensureReady()
-  if (sortedCache && sortedRev === state.revision) return sortedCache
-  const list = [...state.assets.values()]
+  const scope = currentScope()
+  if (sortedCaches[scope] && sortedRevs[scope] === state.revision) return sortedCaches[scope]
+  const list = [...state.assets.values()].filter((row) => inScope(row))
   list.sort((a, b) => {
     const ca = a.createdAt ?? ''
     const cb = b.createdAt ?? ''
     if (ca !== cb) return ca < cb ? -1 : 1
     return a.name < b.name ? -1 : a.name > b.name ? 1 : 0
   })
-  sortedCache = list
-  sortedRev = state.revision
+  sortedCaches[scope] = list
+  sortedRevs[scope] = state.revision
   return list
 }
 
@@ -742,7 +761,7 @@ function pathIndex() {
 
 function readLibraryRoots() {
   ensureReady()
-  return state.roots.load().map((row) => ({
+  return rootsFile().load().map((row) => ({
     path: row.path,
     recursive: row.recursive !== false,
     lastScanAt: row.lastScanAt ?? '',
@@ -752,7 +771,7 @@ function readLibraryRoots() {
 
 function upsertLibraryRoot(rootPath, recursive) {
   ensureReady()
-  state.roots.update((list) => {
+  rootsFile().update((list) => {
     const found = list.find((row) => row.path === rootPath)
     if (found) {
       found.recursive = recursive !== false
@@ -770,7 +789,7 @@ function upsertLibraryRoot(rootPath, recursive) {
 
 function deleteLibraryRoot(rootPath) {
   ensureReady()
-  state.roots.update((list) => {
+  rootsFile().update((list) => {
     const at = list.findIndex((row) => row.path === rootPath)
     if (at >= 0) list.splice(at, 1)
   })
@@ -778,7 +797,7 @@ function deleteLibraryRoot(rootPath) {
 
 function touchLibraryRoot(rootPath) {
   const [mtime] = fileFingerprint(rootPath)
-  state.roots.update((list) => {
+  rootsFile().update((list) => {
     const found = list.find((row) => row.path === rootPath)
     if (!found) return
     found.lastScanAt = nowIso()
@@ -1000,6 +1019,7 @@ function buildSearchCache() {
       // 但它在音效库是强分类信号，必须能被搜到
       folders: folderText(row.meta).toLowerCase(),
       rawName: row.name,
+      scope: row.scope ?? 'sfx',
     })
   }
   state.searchCache = { rev: state.revision, map }
@@ -1027,8 +1047,10 @@ function searchScored(projectKey, keyword, limit) {
   if (!terms.length) return []
   const cap = Math.min(Math.max(Math.floor(limit) || 1, 1), 50000)
   const cache = buildSearchCache()
+  const scope = currentScope()
   const hits = []
   for (const [id, entry] of cache) {
+    if (entry.scope !== scope) continue
     let score = 0
     let matched = true
     for (const term of terms) {
@@ -1123,10 +1145,12 @@ function indexedFolders(meta) {
  * 就是 `seen == tag`，两边差一个大小写就是筛出来比实际少。
  */
 function filterIndex() {
-  if (state.filterIndex && state.filterIndex.rev === state.revision) return state.filterIndex
+  const scope = currentScope()
+  if (state.filterIndex && state.filterIndex.rev === state.revision && state.filterIndex.scope === scope) return state.filterIndex
   const folders = new Map()
   const tags = new Map()
   for (const [id, row] of state.assets.entries()) {
+    if (!inScope(row)) continue
     for (const folder of indexedFolders(row.meta)) {
       for (const node of folderAncestors(folder)) pushIds(folders, node, id)
     }
@@ -1138,7 +1162,7 @@ function filterIndex() {
       }
     }
   }
-  state.filterIndex = { rev: state.revision, folders, tags }
+  state.filterIndex = { rev: state.revision, scope, folders, tags }
   return state.filterIndex
 }
 
@@ -1183,7 +1207,9 @@ function filterAssetIds(args) {
 
 function counts() {
   ensureReady()
-  return { assetCount: state.assets.size, analysisCount: state.analyses.size }
+  let assetCount = 0
+  for (const row of state.assets.values()) if (inScope(row)) assetCount++
+  return { assetCount, analysisCount: state.analyses.size }
 }
 
 // ---------------------------------------------------------------- 走这些文件夹，把声音建成索引
@@ -1227,6 +1253,8 @@ function indexLibrary(force = false) {
       kind: entry?.kind ?? (isAudioPath(filePath) ? 'audio' : 'video'),
       duration: prev?.duration ?? 0,
       createdAt: prev?.createdAt ?? now,
+      /* 这条素材属于哪套库：扫描它的那次请求在哪个 scope，就记哪个（音效 / 本地音乐） */
+      scope: currentScope(),
       meta: { folders: folder ? [folder] : [] },
     })
   }
@@ -1379,6 +1407,231 @@ async function libraryPageSemantic(query = {}) {
   }
 }
 
+// ---------------------------------------------------------------- 文件夹：新建、移动、删空目录
+
+/**
+ * 这一节是 R7「左侧自定义新建文件夹」的服务端：**真实磁盘目录**，不是索引里的虚拟分类。
+ * 因此扫描（indexLibrary）不会和它打架：文件夹是什么样，磁盘上就是什么样。
+ *
+ * 所有入口只认「已登记的根目录」，root / from / to 一律 resolve 后按路径段判前缀，
+ * `..`、绝对路径、盘符穿越、指向根外的符号链接都拒（400），不抛未捕获异常。
+ */
+
+/** Windows 保留名：这些名字建出来在资源管理器里打不开 */
+const WINDOWS_RESERVED_NAME = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\..*)?$/i
+/** Windows 文件名里不能出现的字符（含控制字符） */
+const WINDOWS_ILLEGAL_NAME = /[<>:"|?*\u0000-\u001f]/
+
+/** 同一路径的比较口径：resolve 后统一正斜杠，Windows 下不分大小写 */
+function pathKey(p) {
+  const resolved = path.resolve(p).replace(/\\/g, '/')
+  return process.platform === 'win32' ? resolved.toLowerCase() : resolved
+}
+
+/** 已登记的根目录，规范化成绝对路径；没登记过就 400 */
+function registeredRoot(raw) {
+  const text = typeof raw === 'string' ? raw.trim() : ''
+  if (!text) throw new HttpError(400, 'root：请给出已登记的音效根目录')
+  const at = path.resolve(text)
+  const found = readLibraryRoots().find((root) => pathKey(root.path) === pathKey(at))
+  if (!found) throw new HttpError(400, `root 不在已登记的音效根目录里：${text}`)
+  return path.resolve(found.path)
+}
+
+/** 一段文件夹名的规矩：非空、不是 . 或 ..、无非法字符、不以空格 / 点结尾、不是保留名 */
+function checkFolderName(name) {
+  if (!name) throw new HttpError(400, '文件夹路径里不能有空的一段（连续的 /）')
+  if (name === '.' || name === '..') throw new HttpError(400, '文件夹名不能是 . 或 ..（不能用它跳出根目录）')
+  if (WINDOWS_ILLEGAL_NAME.test(name)) throw new HttpError(400, '文件夹名不能包含 < > : " | ? * 或控制字符')
+  if (/[ .]$/.test(name)) throw new HttpError(400, '文件夹名不能以空格或点结尾')
+  if (WINDOWS_RESERVED_NAME.test(name)) throw new HttpError(400, `“${name}”是 Windows 保留名，请换一个`)
+}
+
+/** 相对根目录的子路径 → 逐段校验后的段数组；绝对路径、盘符、.. 一律 400 */
+function relativeFolderSegments(raw, label) {
+  const text = typeof raw === 'string' ? raw.replace(/\\/g, '/') : ''
+  if (!text.trim()) throw new HttpError(400, `${label}不能为空`)
+  if (path.isAbsolute(text) || /^[a-zA-Z]:/.test(text)) {
+    throw new HttpError(400, `${label}必须是相对根目录的子路径，不能是绝对路径或盘符`)
+  }
+  const segments = text.split('/')
+  for (const segment of segments) checkFolderName(segment)
+  return segments
+}
+
+/** target 是否落在 root 里面（含 root 本身）；按路径段判前缀，不是字符串前缀 */
+function insideOf(rootPath, target) {
+  const root = pathKey(rootPath).replace(/\/+$/, '') || '/'
+  const at = pathKey(target).replace(/\/+$/, '') || '/'
+  return at === root || at.startsWith(root.endsWith('/') ? root : `${root}/`)
+}
+
+/** realpath；本身不存在就往上找最近的存在的祖先（用于「目标还没建出来」的校验） */
+function realPathOfNearest(p) {
+  let probe = path.resolve(p)
+  for (;;) {
+    try {
+      return fs.realpathSync(probe)
+    } catch {
+      const up = path.dirname(probe)
+      if (up === probe) return null
+      probe = up
+    }
+  }
+}
+
+/**
+ * 写操作前的最终校验：resolve 后必须在根目录内；再拿 realpath 判一次，
+ * 防止根里一个指向外面的符号链接把新建 / 移动 / 删除带出根目录。
+ */
+function confinedUnderRoot(rootPath, target, label) {
+  if (!insideOf(rootPath, target)) throw new HttpError(400, `${label}越出了根目录`)
+  const realRoot = realPathOfNearest(rootPath)
+  const realTarget = realPathOfNearest(target)
+  if (realRoot && realTarget && !insideOf(realRoot, realTarget)) {
+    throw new HttpError(400, `${label}越出了根目录（符号链接指向根目录之外）`)
+  }
+  return path.resolve(target)
+}
+
+/** 索引里按路径找一条素材（索引里的 path 统一是正斜杠，这里两边都规范化再比） */
+function assetRowAt(target) {
+  const key = pathKey(target)
+  for (const row of state.assets.values()) {
+    if (row && typeof row.path === 'string' && pathKey(row.path) === key) return row
+  }
+  return null
+}
+
+/** 在根目录下新建文件夹（已存在 / 非法名 / 越界一律 400），返回相对路径与绝对路径 */
+function createLibraryFolder(rootRaw, pathRaw) {
+  const rootPath = registeredRoot(rootRaw)
+  const segments = relativeFolderSegments(pathRaw, '文件夹路径')
+  const target = confinedUnderRoot(rootPath, path.join(rootPath, ...segments), '文件夹路径')
+  if (fs.existsSync(target)) {
+    let isDir = false
+    try { isDir = fs.statSync(target).isDirectory() } catch { /* 竞态：按「已存在」这一面报 */ }
+    throw new HttpError(400, isDir ? `文件夹已存在：${segments.join('/')}` : `已存在同名文件：${segments.join('/')}`)
+  }
+  try {
+    fs.mkdirSync(target, { recursive: true })
+  } catch (error) {
+    throw new HttpError(400, `新建文件夹失败：${error.message}`)
+  }
+  return { folder: segments.join('/'), path: target.replace(/\\/g, '/') }
+}
+
+/**
+ * 把一条已索引的音效移动到 to 文件夹（to 为空 = 根目录）。
+ * 同盘 rename，跨盘（EXDEV）copy + unlink；移动后重扫该批根目录，返回更新后的条目。
+ */
+function moveLibraryAsset(rootRaw, fromRaw, toRaw) {
+  const rootPath = registeredRoot(rootRaw)
+  const fromText = typeof fromRaw === 'string' ? fromRaw.trim() : ''
+  if (!fromText) throw new HttpError(400, 'from：请给出要移动的音效路径')
+  if (!path.isAbsolute(fromText)) throw new HttpError(400, 'from 必须是音效的完整路径')
+  const fromAbs = confinedUnderRoot(rootPath, fromText, 'from 路径')
+  let realFrom
+  try { realFrom = fs.realpathSync(fromAbs) } catch { throw new HttpError(400, `找不到这条音效：${fromText}`) }
+  confinedUnderRoot(rootPath, realFrom, 'from 路径')
+  try {
+    if (!fs.statSync(realFrom).isFile()) throw new HttpError(400, 'from 不是一个文件')
+  } catch (error) {
+    if (error instanceof HttpError) throw error
+    throw new HttpError(400, `找不到这条音效：${fromText}`)
+  }
+  const row = assetRowAt(fromAbs) ?? assetRowAt(realFrom)
+  if (!row) throw new HttpError(400, '这条音效还没有进索引，请先扫描一次再移动')
+
+  const toText = typeof toRaw === 'string' ? toRaw : ''
+  const toSegments = toText.trim() ? relativeFolderSegments(toText, '目标文件夹') : []
+  const toDir = confinedUnderRoot(
+    rootPath,
+    toSegments.length ? path.join(rootPath, ...toSegments) : rootPath,
+    '目标文件夹',
+  )
+  if (!directoryExists(toDir)) {
+    throw new HttpError(400, toSegments.length ? `目标文件夹不存在：${toSegments.join('/')}（请先新建）` : '目标根目录不存在')
+  }
+  if (pathKey(path.dirname(realFrom)) === pathKey(toDir)) {
+    throw new HttpError(400, '这条音效已经在目标文件夹里了')
+  }
+  const dest = path.join(toDir, path.basename(realFrom))
+  if (fs.existsSync(dest)) throw new HttpError(400, `目标文件夹里已有同名文件：${path.basename(realFrom)}`)
+  try {
+    fs.renameSync(realFrom, dest)
+  } catch (error) {
+    if (error && error.code === 'EXDEV') {
+      /* 跨盘：先复制过去再删原件，失败时原件仍在 */
+      try {
+        fs.copyFileSync(realFrom, dest)
+        fs.unlinkSync(realFrom)
+      } catch (fallback) {
+        throw new HttpError(400, `移动失败：${fallback.message}`)
+      }
+    } else {
+      throw new HttpError(400, `移动失败：${error.message}`)
+    }
+  }
+  /* 重扫：旧路径那条会按「磁盘上没了」清掉，新路径按所在文件夹重新入索引（folder 随之变化） */
+  indexLibrary(true)
+  const moved = assetRowAt(dest)
+  if (!moved) throw new HttpError(500, '移动已完成，但索引里没有找到它，请重新扫描一次')
+  return {
+    item: itemOf(moved),
+    from: realFrom.replace(/\\/g, '/'),
+    to: dest.replace(/\\/g, '/'),
+  }
+}
+
+/** 只删空目录：里面还有东西就 400 并说清还有几个 */
+function deleteLibraryFolder(rootRaw, pathRaw) {
+  const rootPath = registeredRoot(rootRaw)
+  const segments = relativeFolderSegments(pathRaw, '文件夹路径')
+  const target = confinedUnderRoot(rootPath, path.join(rootPath, ...segments), '文件夹路径')
+  if (!directoryExists(target)) throw new HttpError(400, `文件夹不存在：${segments.join('/')}`)
+  let entries
+  try { entries = fs.readdirSync(target) } catch (error) { throw new HttpError(400, `读不了这个文件夹：${error.message}`) }
+  if (entries.length) throw new HttpError(400, `文件夹里还有 ${entries.length} 个文件，请先清空或移走`)
+  try {
+    fs.rmdirSync(target)
+  } catch (error) {
+    throw new HttpError(400, `删除失败：${error.message}`)
+  }
+  return { folder: segments.join('/'), path: target.replace(/\\/g, '/') }
+}
+
+/** 左侧树最多画到根下第 4 层；再深就没有入口，靠搜索找，避免一次读出巨型目录 */
+const FOLDER_TREE_MAX_DEPTH = 4
+
+/**
+ * 某个根目录下的子文件夹，**空目录也在内**（左侧树要能把刚建的空文件夹画出来）。
+ * 递归、跳过隐藏目录（以 `.` 开头）与符号链接、最多 4 层，按路径排序后返回相对路径。
+ * 根目录不在磁盘上（移动硬盘没插）时给空清单，不报错：登记过不等于此刻可达。
+ */
+function listLibraryFolders(rootRaw) {
+  const rootPath = registeredRoot(rootRaw)
+  const folders = []
+  const walk = (dir, rel, depth) => {
+    if (depth >= FOLDER_TREE_MAX_DEPTH) return
+    let entries
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true })
+    } catch {
+      return
+    }
+    for (const entry of entries) {
+      if (entry.name.startsWith('.') || entry.isSymbolicLink() || !entry.isDirectory()) continue
+      const childRel = rel ? `${rel}/${entry.name}` : entry.name
+      folders.push({ path: childRel, name: entry.name, depth: depth + 1 })
+      walk(path.join(dir, entry.name), childRel, depth + 1)
+    }
+  }
+  walk(rootPath, '', 0)
+  folders.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0))
+  return { folders }
+}
+
 // ---------------------------------------------------------------- 路由
 
 /** 还没 init 过就先按这个人的共享目录建起来：Studio 起来后的第一个请求会把目录建好。 */
@@ -1409,8 +1662,8 @@ function fileInRoots(wanted) {
 
 /** 一次只扫一份：上一次还没走完就再点一次，第二次并进去而不是并行走两遍。 */
 let scanning = false
-/* whether this Studio has walked the folders once of its own accord (the first ask of the drawer) */
-let walked = false
+/* whether this Studio has walked the folders once of its own accord (the first ask of the drawer), per library */
+const walked = { sfx: false, music: false }
 
 /**
  * 启动时扫一次（server.mjs 的 startStudio 调）：没有登记过根目录就什么都不做，
@@ -1419,29 +1672,34 @@ let walked = false
  */
 function sfxLibraryStart() {
   ensureInit()
-  if (!readLibraryRoots().length) return false
+  /* 两套库各自按自己的源文件夹判断要不要启动扫描 */
+  const due = ['sfx', 'music'].filter((scope) => scopeStore.run(scope, () => readLibraryRoots().length > 0))
+  if (!due.length) return false
   if (scanning) return true
   scanning = true
-  walked = true
+  for (const scope of due) walked[scope] = true
   setImmediate(() => {
-    try { indexLibrary() } catch (e) { console.error('[sfx-library] startup walk failed', e) } finally { scanning = false }
+    try {
+      for (const scope of due) {
+        scopeStore.run(scope, () => {
+          try { indexLibrary() } catch (e) { console.error(`[sfx-library] startup walk failed (${scope})`, e) }
+        })
+      }
+    } finally { scanning = false }
   })
   return true
 }
 
-/**
- * The sound library's API (see the file's first comment for the list).
- * @param {import('./http.mjs').Req} req @param {import('./http.mjs').Res} res @param {string[]} parts
- */
-export async function sfxLibraryRoute(req, res, parts) {
+async function handleLibraryRoute(req, res, parts) {
   ensureInit()
+  const scope = currentScope()
   const url = new URL(req.url ?? '/', 'http://studio')
   const query = url.searchParams
   const roots = () => readLibraryRoots().map((root) => ({ id: root.path, ...root }))
   /* the first time the drawer asks, the folders are walked once in the background: a folder someone added last time is
      brought up to date without their asking (each walk skips a folder whose own mtime has not moved) */
-  if (!walked && readLibraryRoots().length) {
-    walked = true
+  if (!walked[scope] && readLibraryRoots().length) {
+    walked[scope] = true
     setImmediate(() => {
       try { indexLibrary() } catch (e) { console.error('[sfx-library] walk failed', e) }
     })
@@ -1483,6 +1741,22 @@ export async function sfxLibraryRoute(req, res, parts) {
     }
     return json(res, 200, { started: true })
   }
+  /* R7 文件夹：真实磁盘目录 —— 新建、把音效移进去、只删空目录（见本节上方那一节） */
+  if (parts.length === 1 && parts[0] === 'folders' && req.method === 'GET') {
+    return json(res, 200, listLibraryFolders(query.get('root') ?? ''))
+  }
+  if (parts.length === 1 && parts[0] === 'folders' && req.method === 'POST') {
+    const body = /** @type {{ root?: unknown, path?: unknown }} */ (await readJson(req) ?? {})
+    return json(res, 200, { ok: true, ...createLibraryFolder(body.root, body.path) })
+  }
+  if (parts.length === 1 && parts[0] === 'folders' && req.method === 'DELETE') {
+    const body = /** @type {{ root?: unknown, path?: unknown }} */ (await readJson(req) ?? {})
+    return json(res, 200, { ok: true, ...deleteLibraryFolder(body.root, body.path) })
+  }
+  if (parts.length === 1 && parts[0] === 'move' && req.method === 'POST') {
+    const body = /** @type {{ root?: unknown, from?: unknown, to?: unknown }} */ (await readJson(req) ?? {})
+    return json(res, 200, { ok: true, ...moveLibraryAsset(body.root, body.from, body.to), version: state.revision })
+  }
   if (parts.length === 1 && parts[0] === 'file' && req.method === 'GET') {
     /* the same response the projects' own media get (media.mjs), a range answered as one so the player can seek */
     sendMedia(req, res, fileInRoots(query.get('path') ?? ''), { check: true })
@@ -1510,6 +1784,16 @@ export async function sfxLibraryRoute(req, res, parts) {
     return json(res, 200, one)
   }
   throw new HttpError(404, 'no such thing')
+}
+
+/**
+ * The sound library's API (see the file's first comment for the list). `scope` picks which library the
+ * same routes read and write: 'sfx' (the person's sounds) or 'music' (the local music library).
+ * @param {import('./http.mjs').Req} req @param {import('./http.mjs').Res} res @param {string[]} parts
+ * @param {'sfx' | 'music'} [scope]
+ */
+export function sfxLibraryRoute(req, res, parts, scope = 'sfx') {
+  return scopeStore.run(scope, () => handleLibraryRoute(req, res, parts))
 }
 
 export {

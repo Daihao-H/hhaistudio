@@ -1,0 +1,104 @@
+[
+  {
+    "id": "zh-warm-narrator",
+    "name": "温暖旁白（女）",
+    "lang": "zh",
+    "instruction": "一位三十岁左右的女性，中低音温暖柔和，语速平稳略慢，语气亲切克制，像纪录片旁白，普通话标准，几乎没有口音，句尾自然收住。"
+  },
+  {
+    "id": "zh-deep-male",
+    "name": "低沉男声",
+    "lang": "zh",
+    "instruction": "一位四十多岁的男性，嗓音低沉醇厚，共鸣靠后，语速稍慢，语气沉稳可信，像预告片与品牌片旁白，普通话标准，吐字清晰有力。"
+  },
+  {
+    "id": "zh-youthful-female",
+    "name": "清亮少女",
+    "lang": "zh",
+    "instruction": "一位十八九岁的女性，声音清亮偏甜，语速轻快，尾音微微上扬，情绪活泼自然，像和朋友聊天，普通话标准，带一点俏皮的儿化。"
+  },
+  {
+    "id": "zh-news-anchor",
+    "name": "新闻播报",
+    "lang": "zh",
+    "instruction": "一位三十多岁的女性新闻主播，声音端正有力，语速中等偏快，停顿清楚，语气客观冷静，普通话标准，不带个人情绪。"
+  },
+  {
+    "id": "zh-elder-storyteller",
+    "name": "老者讲故事",
+    "lang": "zh",
+    "instruction": "一位六十多岁的男性，声音苍老温和，略带沙哑，语速缓慢，句间有停顿，像给孩子讲旧事，普通话里保留一点北方口音。"
+  },
+  {
+    "id": "zh-sweet-girl",
+    "name": "甜美女声",
+    "lang": "zh",
+    "instruction": "一位二十出头的女性，声音甜美亲切，带一点笑意和轻微气声，语速轻快，像广告与客服，普通话标准，情绪温暖有礼。"
+  },
+  {
+    "id": "zh-calm-doctor",
+    "name": "冷静医生",
+    "lang": "zh",
+    "instruction": "一位四十岁左右的女医生，声音中低、冷静克制，语速平稳，重点词略微放慢，让人安心，普通话标准，没有多余情绪。"
+  },
+  {
+    "id": "zh-energetic-host",
+    "name": "活力主持",
+    "lang": "zh",
+    "instruction": "一位二十多岁的男性活动主持，声音明亮有穿透力，语速快，情绪饱满，句尾有力，像在大型现场带动气氛，普通话标准。"
+  },
+  {
+    "id": "zh-gentle-teacher",
+    "name": "温柔老师",
+    "lang": "zh",
+    "instruction": "一位三十岁上下的女老师，声音温柔耐心，语速适中，讲解时重点词会放慢，语气鼓励，普通话标准，听起来清楚不费力。"
+  },
+  {
+    "id": "en-warm-female",
+    "name": "Warm Narrator (F)",
+    "lang": "en",
+    "instruction": "A warm, calm woman in her thirties, soft mid-range tone, steady documentary pace, neutral American accent."
+  },
+  {
+    "id": "en-deep-male",
+    "name": "Deep Male",
+    "lang": "en",
+    "instruction": "A deep, resonant man in his forties, measured pace, authoritative and calm, standard American English."
+  },
+  {
+    "id": "en-bright-youth",
+    "name": "Bright Youth (F)",
+    "lang": "en",
+    "instruction": "A bright young woman in her late teens, light quick delivery, playful and friendly, general American English."
+  },
+  {
+    "id": "en-news-anchor",
+    "name": "News Anchor",
+    "lang": "en",
+    "instruction": "A crisp female news anchor in her thirties, even pace, neutral American accent, objective and precise."
+  },
+  {
+    "id": "en-old-storyteller",
+    "name": "Old Storyteller",
+    "lang": "en",
+    "instruction": "An elderly man with a gravelly gentle voice, slow thoughtful pacing, soft British accent, warm and wise."
+  },
+  {
+    "id": "en-crisp-assistant",
+    "name": "Crisp Assistant",
+    "lang": "en",
+    "instruction": "A clear friendly assistant in her twenties, concise unhurried speech, light American accent, helpful tone."
+  },
+  {
+    "id": "en-trailer-narrator",
+    "name": "Trailer Narrator",
+    "lang": "en",
+    "instruction": "A booming cinematic male narrator, dramatic and intense, long pauses, deep American voice."
+  },
+  {
+    "id": "en-soft-whisper",
+    "name": "Soft Whisper",
+    "lang": "en",
+    "instruction": "A soft close-mic whisper, intimate and quiet, light breathing between short sentences, neutral accent."
+  }
+]

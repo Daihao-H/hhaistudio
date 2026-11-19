@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { useLanguage, useT } from '@/i18n';
 import { communityOf, makerOf, sourcesApi, type SkillEntry } from '@/lib/project-sources';
+import { safeExternalUrl } from '@/lib/upstream-links';
 import { ConfirmDialog } from './ConfirmDialog';
 import { SettingsSwitch } from './settings/ui';
 
@@ -70,6 +71,10 @@ export function SkillPage({ skill, setSkills, projectId, onBack, onTry }: {
   const installed = installedOf(skill);
   const group = skill.core ? 'assetDrawer.skillsSystem' : skill.source === 'official' ? (skill.kind === 'style' ? 'gallery.style' : 'gallery.workflow') : skill.source === 'mine' ? 'gallery.mine' : 'gallery.project';
   const source = skill.repository ?? (skill.origin?.from === 'link' ? skill.origin.address : undefined);
+  /* the addresses that come with the upstream's own data: they are not drawn (口径 v7)，只有别人的地址才画 */
+  const maker = makerOf(skill);
+  const makerUrl = safeExternalUrl(`https://github.com/${maker}`);
+  const sourceUrl = safeExternalUrl(source);
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
   const [removing, setRemoving] = React.useState(false);
@@ -161,15 +166,17 @@ export function SkillPage({ skill, setSkills, projectId, onBack, onTry }: {
       <div className="mt-2 flex items-center gap-2 text-[12px] text-[var(--text-muted)]">
         {/* the community's: whose it is, their account a link; OpenFilm's own: its kind */}
         {communityOf(skill) ? (
-          <span>{t('gallery.byCommunity').split('{owner}')[0]}<a href={`https://github.com/${makerOf(skill)}`} target="_blank" rel="noreferrer"
-            className="text-[var(--text)] underline-offset-2 hover:underline">{makerOf(skill)}</a>{t('gallery.byCommunity').split('{owner}')[1]}</span>
+          <span>{t('gallery.byCommunity').split('{owner}')[0]}{makerUrl
+            ? <a href={makerUrl} target="_blank" rel="noreferrer"
+              className="text-[var(--text)] underline-offset-2 hover:underline">{maker}</a>
+            : <span className="text-[var(--text)]">{maker}</span>}{t('gallery.byCommunity').split('{owner}')[1]}</span>
         ) : <span>{t(group)}</span>}
         {/* its uid, owner/name: how it is told apart, shared and searched */}
         <span className="min-w-0 truncate font-mono text-[11px] text-[var(--text-faint)]" title={skill.uid}>{skill.uid}</span>
         {skill.version ? <span className="rounded-[5px] border border-[var(--border)] px-1.5 py-[1px] font-mono text-[10.5px] text-[var(--text-muted)]">v{skill.version}</span> : null}
         {/* its source: OpenFilm's repository, or the address one of the person's came from */}
-        {source ? (
-          <a href={source} target="_blank" rel="noreferrer" title={source} aria-label={t('gallery.viewSource')}
+        {sourceUrl ? (
+          <a href={sourceUrl} target="_blank" rel="noreferrer" title={sourceUrl} aria-label={t('gallery.viewSource')}
             className="flex h-6 w-6 items-center justify-center rounded-[6px] text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)]"><Github size={14} strokeWidth={1.75} /></a>
         ) : null}
       </div>

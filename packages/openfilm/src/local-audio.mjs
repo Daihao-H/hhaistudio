@@ -16,12 +16,15 @@
  */
 import { spawn } from 'node:child_process';
 import { existsSync, rmSync, statSync } from 'node:fs';
+import { backendsFor, worthFallback } from './local-backend.mjs';
 import { engine, weightFor } from './local-weights.mjs';
 
-/** Exit status of an access violation (0xC0000005): the model does not run on this build. */
-const ACCESS_VIOLATION = 3221225477;
-/** What a crash means, in words the person can act on. */
-const CRASHED = '这个模型在当前后端上跑不起来（引擎崩溃）。换用 CUDA 版引擎，或改用别的模型家族。';
+/** Windows crash exits: access violation (0xC0000005) and illegal instruction (0xC000001D, a CPU build whose ISA this machine lacks). */
+const CRASH_CODES = new Set([0xC0000005, 0xC000001D]);
+/** The build ships no CPU fallback: a crash means the machine needs a Vulkan card, not another model. */
+export const CRASHED = '引擎崩溃：本机 CPU 不支持这个引擎需要的指令集。TTS / 音色复刻需要 Vulkan 显卡，请使用支持 Vulkan 的显卡并更新驱动后重试。';
+/** Whether `code` is one of those crashes. @param {number | null} code */
+export const isEngineCrash = (code) => code !== null && CRASH_CODES.has(code);
 /** How much of the engine's error output is kept, its last part. */
 const MAX_SAID = 256 * 1024;
 
@@ -62,7 +65,9 @@ export const ROLE_FLAGS = Object.freeze({
  *   style?: string | null,
  *   seed?: number | string | null,
  *   steps?: number | string | null,
+ *   mode?: string | null,
  *   route?: string | null,
+ *   instrumental?: boolean | null,
  *   language?: string | null,
  *   guidanceScale?: number | string | null,
  *   temperature?: number | string | null,
@@ -109,11 +114,14 @@ function runCli(exe, args, signal) {
  * Make one sound: a sound effect (`sfx`), or music (`music`). Resolves with where it landed and how big it is; throws a
  * sentence saying why it did not.
  * @param {GenerateOptions} o
- * @returns {Promise<{ path: string, bytes: number, route: string }>}
+ * @returns {Promise<{ path: string, bytes: number, route: string, backend: string }>}
  */
 export async function generate(o) {
   const found = engine();
   if (!found) throw new Error('audiocpp is not on this computer: put HHAI_AUDIOCPP_DIR where its engine is, or install it (它的文件夹里要有 audiocpp_cli.exe).');
+  /* 后端以引擎自己报的为准（--version），失败按 cuda → vulkan → cpu 依次退（§3.2-B） */
+  const order = await backendsFor(found);
+  if (!order.length) throw new Error('audiocpp 没有报告任何可用的后端（cpu / vulkan / cuda）：装了引擎，但它的运行库不完整。');
   /* 显式权重路径（文件夹模型，v04 §4.4.3）：存在就直接喂引擎 —— 引擎本来就吃绝对权重路径，跳过权重链发现 */
   const weight = o.weights && existsSync(o.weights)
     ? { abs: o.weights, rel: '', family: o.family, bytes: 0 }
@@ -121,10 +129,17 @@ export async function generate(o) {
   if (!weight) throw new Error(`No ${o.family} weights on this computer: name their folder with HHAI_SFX_WEIGHTS, or put the GGUF in a weights folder.`);
   const style = String(o.style ?? '').trim();
   if (o.family === 'yue2' && !style) throw new Error('yue2 needs a style, and none was given (--request-option style=<style>).');
+  const instrumental = o.instrumental === true;
 
   /** @type {string[]} */
-  const args = ['--task', 'gen', '--family', o.family, '--model', weight.abs, '--backend', found.backend, '--text', String(o.prompt ?? ''),
-    '--out', o.out, '--out-format', 'pcm16', '--metrics'];
+  const args = ['--task', 'gen', '--family', o.family, '--model', weight.abs, '--backend', order[0]];
+  /* yue2's --text doubles as the lyrics fallback (model_specs/yue2.json, lyrics: "Leave empty for instrumental
+     generation; if omitted, the CLI text input is used"). So an instrumental yue2 run gets no --text at all; the
+     style still travels as --request-option style=... below. ace_step's --text is the description itself, so it
+     keeps it. */
+  const text = instrumental && o.family === 'yue2' ? '' : String(o.prompt ?? '');
+  if (!instrumental || text) args.push('--text', text);
+  args.push('--out', o.out, '--out-format', 'pcm16', '--metrics');
   const seconds = num(o.seconds);
   if (seconds !== null && seconds > 0) args.push('--duration-seconds', String(seconds));
   /* a turbo model is made for 8 steps at most: more is not better, it is slower */
@@ -133,7 +148,13 @@ export async function generate(o) {
   const seed = num(o.seed);
   if (seed !== null) args.push('--seed', String(Math.trunc(seed)));
   const lyrics = String(o.lyrics ?? '').trim();
-  if (lyrics) args.push('--lyrics', lyrics);
+  if (instrumental) {
+    /* audiocpp_cli maps a present --lyrics (even an empty one) onto the request option `lyrics`; omitting it is what
+       lets the engine fall back to --text as lyrics (model_specs/yue2.json; --text and request options are separate
+       inputs, see include/audiocpp.h). So instrumental passes an explicit empty value and never drops the flag; the
+       yue2 text is withheld above as well. */
+    args.push('--lyrics', '');
+  } else if (lyrics) args.push('--lyrics', lyrics);
   /* the route says what the engine does with the audio it is given; ace_step's own default is text2music */
   /* 产品的 mode 在这里一次性翻成引擎的 route（ROUTES）：业务层不必知道引擎怎么叫它。
      generate 不翻 —— 音效与音乐的生成走各自的引擎默认，翻了反而会跑错任务。 */
@@ -176,25 +197,40 @@ export async function generate(o) {
   }
   /* the engine's own request options (the ones that have no flag of their own) */
   for (const [key, value] of Object.entries(o.options ?? {})) {
+    if (instrumental && key === 'lyrics') continue;
     if (value === undefined || value === null || value === '') continue;
     args.push('--request-option', `${key}=${value}`);
   }
   if (style) args.push('--request-option', `style=${style}`);
 
-  o.say?.(`audiocpp: ${o.family} on ${found.backend} (${weight.abs})${route ? ` route=${route}` : ''}`);
-  const { code, said } = await runCli(found.exe, args, o.signal);
-  if (code === ACCESS_VIOLATION) throw new Error(CRASHED);
-  if (code !== 0) throw new Error(`audiocpp 失败（exit ${code}）：${lastLines(said, 3) || 'no word from it'}`);
-  const bytes = (() => { try { return statSync(o.out).size; } catch { return 0; } })();
-  if (!bytes) throw new Error(`audiocpp 失败（没有写出 ${o.out}）：${lastLines(said, 3) || 'no word from it'}`);
-  return { path: o.out, bytes, route };
+  /* 一个后端失败（崩溃 / 显卡 / 显存）就换下一个：同一份参数只换 --backend，输出文件每次先清掉 */
+  const at = args.indexOf('--backend') + 1;
+  for (const [i, backend] of order.entries()) {
+    args[at] = backend;
+    rmSync(o.out, { force: true });
+    o.say?.(`audiocpp: ${o.family} on ${backend} (${weight.abs})${route ? ` route=${route}` : ''}`);
+    const { code, said } = await runCli(found.exe, args, o.signal);
+    if (code === 0) {
+      const bytes = (() => { try { return statSync(o.out).size; } catch { return 0; } })();
+      if (bytes) return { path: o.out, bytes, route, backend };
+      throw new Error(`audiocpp 失败（没有写出 ${o.out}）：${lastLines(said, 3) || 'no word from it'}`);
+    }
+    const last = i === order.length - 1;
+    if (!last && worthFallback(code, said)) {
+      o.say?.(`audiocpp: ${backend} 没有跑成（exit ${code}），改用 ${order[i + 1]}`);
+      continue;
+    }
+    if (isEngineCrash(code)) throw new Error(CRASHED);
+    throw new Error(`audiocpp 失败（exit ${code}，backend ${backend}）：${lastLines(said, 3) || 'no word from it'}`);
+  }
+  throw new Error('audiocpp 没有可用的后端。');
 }
 
 /**
  * The engine run, and nothing left behind when it did not finish: a run that was stopped or that failed must not leave a
  * half-made file that looks like a finished one.
  * @param {GenerateOptions} o
- * @returns {Promise<{ path: string, bytes: number, route: string }>}
+ * @returns {Promise<{ path: string, bytes: number, route: string, backend: string }>}
  */
 export async function generateClean(o) {
   try {

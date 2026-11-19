@@ -86,11 +86,13 @@ async function inputsOf(args, ctx) {
   return inputs;
 }
 
-/** Where the service is: openfilm.dev, or OPENFILM_API_URL (a local one, for developing it). */
-const service = () => serviceUrl('API', 'https://openfilm.dev');
-/** The brand's own website: openfilm.dev, or OPENFILM_SITE_URL (our domain, once we have one). */
-const SITE = serviceUrl('SITE', service());
-const ACCOUNT = `${SITE}/account`;
+/** Where the service is: only OPENFILM_API_URL; with no address this provider is unavailable (no upstream fallback). */
+const service = () => serviceUrl('API', '');
+/** The brand's own website, for a configured service only. */
+const SITE = service() ? serviceUrl('SITE', service()) : '';
+const ACCOUNT = SITE ? `${SITE}/account` : '';
+/** Without an address there is no connect page and no token endpoint to open. */
+const SIGN_IN = SITE ? { page: `${ACCOUNT}/connect`, token: `${service()}/api/connect/token`, revoke: `${service()}/api/connect/revoke` } : undefined;
 
 /** @type {Provider} */
 export default {
@@ -100,10 +102,11 @@ export default {
   keysUrl: ACCOUNT,
   billingUrl: ACCOUNT,
   /* the pages the person opens are the site's own; the endpoints the app calls are the service's */
-  signIn: { page: `${ACCOUNT}/connect`, token: `${service()}/api/connect/token`, revoke: `${service()}/api/connect/revoke` },
+  signIn: SIGN_IN,
   verbs: VERBS,
   models: MODELS,
   refresh({ force = false } = {}) {
+    if (!service()) return Promise.resolve();
     if (!force && Date.now() < askAfter) return Promise.resolve();
     asking ??= (async () => {
       try {
@@ -129,6 +132,7 @@ export default {
   },
   async run(verb, args, ctx) {
     const base = service();
+    if (!base) throw new Error('未配置 HHAIStudio 服务地址，无法使用该服务。');
     const headers = { authorization: `Bearer ${ctx.key}` };
     const runKey = randomUUID();
     /* no model chosen: the service's default for that kind */

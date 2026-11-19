@@ -229,10 +229,12 @@ export function AudioArtwork({ target, item, voice, name, playing, progress = 0,
 
 export type LibraryHover = Pick<React.HTMLAttributes<HTMLDivElement>, 'onPointerEnter' | 'onPointerLeave'>;
 
-export function SoundRow({ item, name, group, picked, player, kept, addTip, onPick, onAdd, drag, here }: {
+export function SoundRow({ item, name, group, picked, player, kept, addTip, onPick, onPreview, onAdd, drag, here }: {
   here?: HereState;
   item: LibraryItem; name: string; group: string; picked: boolean; player: Player; kept: boolean; addTip: string;
   onPick: () => void; onAdd: () => void; drag: React.HTMLAttributes<HTMLDivElement>;
+  /** a click opens the sound's preview (waveform, the part to put in); without it a click plays, as before */
+  onPreview?: () => void;
 }) {
   const t = useT();
   const mine = player.item?.id === item.id;
@@ -246,7 +248,7 @@ export function SoundRow({ item, name, group, picked, player, kept, addTip, onPi
       data-audio-preview={mine ? player.status : undefined}
       aria-busy={downloading}
       className={`group grid h-[60px] cursor-default select-none grid-cols-[44px_minmax(0,1fr)] items-center gap-3 rounded-lg px-2 ${picked || mine ? 'bg-[var(--bg-field)]' : 'hover:bg-[var(--bg-field)]'}`}
-      onClick={(e) => { if (e.detail < 2) play(); }}
+      onClick={(e) => { if (e.detail < 2) (onPreview ?? play)(); }}
       aria-label={name}
     >
       <Tile item={item} playing={mine && (player.playing || player.loading)} loading={downloading} size={44} />
@@ -265,10 +267,12 @@ export function SoundRow({ item, name, group, picked, player, kept, addTip, onPi
   );
 }
 
-export function MusicCard({ item, name, group, picked, player, kept, addTip, onPick, onAdd, drag, here }: {
+export function MusicCard({ item, name, group, picked, player, kept, addTip, onPick, onPreview, onAdd, drag, here }: {
   here?: HereState;
   item: LibraryItem; name: string; group: string; picked: boolean; player: Player; kept: boolean; addTip: string;
   onPick: () => void; onAdd: () => void; drag: React.HTMLAttributes<HTMLDivElement>;
+  /** a click opens the sound's preview (waveform, the part to put in); without it a click plays, as before */
+  onPreview?: () => void;
 }) {
   const t = useT();
   const mine = player.item?.id === item.id;
@@ -282,7 +286,7 @@ export function MusicCard({ item, name, group, picked, player, kept, addTip, onP
       data-audio-preview={mine ? player.status : undefined}
       aria-busy={downloading}
       className={`group flex h-[92px] cursor-default select-none gap-2.5 rounded-xl p-2 ring-1 ${picked || mine ? 'bg-[var(--bg-field)] ring-[var(--accent)]' : 'bg-[var(--bg-raised)] ring-transparent hover:bg-[var(--bg-field)]'}`}
-      onClick={(e) => { if (e.detail < 2) play(); }}
+      onClick={(e) => { if (e.detail < 2) (onPreview ?? play)(); }}
       aria-label={name}
     >
       <Tile item={item} playing={mine && (player.playing || player.loading)} loading={downloading} size={76} cover />
