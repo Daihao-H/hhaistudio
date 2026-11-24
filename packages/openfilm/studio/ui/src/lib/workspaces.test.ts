@@ -208,5 +208,7 @@ test('a project remembers its last page, reading the old canvas flag and ignorin
   store.data['openfilm.canvas.open:p2'] = '0';
   assert.equal(readWorkspacePage('p2', store), 'edit');
   store.data[workspacePageKey('p3')] = 'audio';
-  assert.equal(readWorkspacePage('p3', store), 'edit', 'a page this build does not enable yet is not restored onto');
+  assert.equal(readWorkspacePage('p3', store), 'audio', 'an enabled page is restored');
+  store.data[workspacePageKey('p4')] = 'deliver';
+  assert.equal(readWorkspacePage('p4', store), 'edit', 'a page this build does not enable yet is not restored onto');
 });

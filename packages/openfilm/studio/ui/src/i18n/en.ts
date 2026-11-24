@@ -1706,6 +1706,7 @@ export const en = {
     layers: 'Layers',
     timeline: 'Timeline',
     inspector: 'Inspector',
+    mixer: 'Mixer',
     chat: "Chat",
     restoreDefault: "Restore default layout",
     untitled: "Layout {n}",
@@ -1766,7 +1767,7 @@ export const en = {
     deliver: "Deliver",
     canvasTip: "Canvas: arrange the film and its media",
     editTip: "Edit: cut the film and its sound",
-    audioTip: "Audio: mixing and sound work, in a later release",
+    audioTip: "Audio: mixing and sound work",
     deliverTip: "Deliver: export queue, in a later release",
   },
   canvas: {
@@ -3628,6 +3629,7 @@ export const en = {
   mix: {
     open: 'Mix',
     title: 'Mix',
+    resize: 'Resize the mixer',
     close: 'Close',
     loading: 'Reading the mix…',
     tracks: 'Track',

@@ -34,13 +34,21 @@ const leaf = (panel: DockPanel): DockNode => ({ panel });
 const split = (axis: 'x' | 'y', first: DockNode, second: DockNode, size: number, anchor: 'first' | 'second'): DockNode =>
   ({ axis, first, second, ratio: .5, size, anchor });
 
-/** The default tree of every page: the original edit and canvas trees, unchanged, for the new pages too. */
+/** The default tree of every page: the original edit and canvas trees, unchanged; Audio adds its mixer at the foot. */
 export function defaultDockTree(layout: WorkspaceLayout, timelineHeight = 200): DockNode {
+  const base = editDockTree(layout, timelineHeight);
+  return layout.page === 'audio' ? split('y', base, leaf('mixer'), layout.mixerHeight ?? 260, 'second') : base;
+}
+
+function editDockTree(layout: WorkspaceLayout, timelineHeight = 200): DockNode {
   let node = leaf(layout.mode === 'canvas' ? 'canvas' : 'viewer');
   if (layout.mode === 'edit') {
     if (layout.inspectorSide === 'left') node = split('x', leaf('inspector'), node, layout.inspectorWidth, 'first');
-    if (layout.layersSide === 'left') node = split('x', leaf('layers'), node, layout.layersWidth, 'first');
-    if (layout.layersSide === 'right') node = split('x', node, leaf('layers'), layout.layersWidth, 'second');
+    /* the audio page has no layers panel: its pictures are the viewer's and its tracks the timeline's */
+    if (layout.page !== 'audio') {
+      if (layout.layersSide === 'left') node = split('x', leaf('layers'), node, layout.layersWidth, 'first');
+      if (layout.layersSide === 'right') node = split('x', node, leaf('layers'), layout.layersWidth, 'second');
+    }
     if (layout.inspectorSide === 'right') node = split('x', node, leaf('inspector'), layout.inspectorWidth, 'second');
     node = layout.timelineEdge === 'top' ? split('y', leaf('timeline'), node, layout.timelineHeight ?? timelineHeight, 'first') : split('y', node, leaf('timeline'), layout.timelineHeight ?? timelineHeight, 'second');
   }
@@ -49,6 +57,7 @@ export function defaultDockTree(layout: WorkspaceLayout, timelineHeight = 200): 
 }
 
 const EDIT_PANELS: DockPanel[] = ['viewer', 'chat', 'library', 'layers', 'inspector', 'timeline'];
+const AUDIO_PANELS: DockPanel[] = ['viewer', 'chat', 'library', 'inspector', 'timeline', 'mixer'];
 
 export const PAGE_PROFILES: Record<WorkspacePage, PageProfile> = {
   canvas: {
@@ -61,11 +70,11 @@ export const PAGE_PROFILES: Record<WorkspacePage, PageProfile> = {
     defaultVisibility: { canvas: false, viewer: true, chat: true, library: false, layers: false, inspector: true, timeline: true },
     defaultTree: defaultDockTree, defaultDensity: 'advanced', accent: '#4b83c9', agentRole: 'editor', enabled: true,
   },
-  // Audio and Deliver keep the panels there are today: mixer, scopes and exportQueue arrive with their pages in P1/P2.
+  // Audio lands in P1 with its mixer; Scopes joins with P2. Deliver keeps the edit panels until its queue arrives.
   audio: {
-    id: 'audio', mode: 'edit', allowedPanels: EDIT_PANELS,
-    defaultVisibility: { canvas: false, viewer: true, chat: true, library: true, layers: false, inspector: true, timeline: true },
-    defaultTree: defaultDockTree, defaultDensity: 'advanced', accent: '#4b9c6b', agentRole: 'audio', enabled: false,
+    id: 'audio', mode: 'edit', allowedPanels: AUDIO_PANELS,
+    defaultVisibility: { canvas: false, viewer: true, chat: true, library: true, layers: false, inspector: true, timeline: true, mixer: true, scopes: false },
+    defaultTree: defaultDockTree, defaultDensity: 'advanced', accent: '#4b9c6b', agentRole: 'audio', enabled: true,
   },
   deliver: {
     id: 'deliver', mode: 'edit', allowedPanels: EDIT_PANELS,

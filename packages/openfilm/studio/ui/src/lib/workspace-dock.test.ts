@@ -17,6 +17,7 @@ test('every preset stays in its own page and defaults retain the original chat/l
 test('each page has its own allowed panels and default tree; edit keeps the original six leaves',()=>{
   assert.deepEqual(dockPanels('canvas'),['canvas','chat','library']);
   assert.deepEqual(dockPanels('edit'),['viewer','chat','library','layers','inspector','timeline']);
+  assert.deepEqual(dockPanels('audio'),['viewer','chat','library','inspector','timeline','mixer']);
   for(const page of ['edit','canvas','audio','deliver'] as const){
     const layout=defaultWorkspace(page),tree=defaultDockTree(layout);
     assert.deepEqual(leaves(tree).sort(),[...dockPanels(page)].sort());
@@ -24,6 +25,8 @@ test('each page has its own allowed panels and default tree; edit keeps the orig
     assert.ok(readWorkspaceLayout({...layout,tree}),`${page} default layout keeps its tree`);
   }
   assert.equal(readDockTree(defaultDockTree(DEFAULT_CANVAS_WORKSPACE),'edit'),null,'a canvas tree is not an edit tree');
+  assert.equal(readDockTree(defaultDockTree(defaultWorkspace('audio')),'edit'),null,'an audio tree with its mixer is not an edit tree');
+  assert.ok(defaultWorkspace('audio').mixer,'the audio page opens its mixer');
 });
 test('all moves and center swaps preserve each panel exactly once and remain valid portable trees',()=>{
   const tree=defaultDockTree(all);

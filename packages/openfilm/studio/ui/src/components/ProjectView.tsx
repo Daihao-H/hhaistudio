@@ -1014,6 +1014,9 @@ export function ProjectView({ projectId, onProject, onLeave }: {
   const timelineOpen = editPrefs.timeline;
   const inspectorOpen = editPrefs.inspector;
   const commitTimelineHeight = React.useCallback((value: number) => updateWorkspace({ timelineHeight: value }), [updateWorkspace]);
+  /* the audio page's mixer panel: its own height, on the page's own layout */
+  const mixerOpen = workspacePage === 'audio' && editPrefs.mixer;
+  const commitMixerHeight = React.useCallback((value: number) => updateWorkspace({ mixerHeight: value }), [updateWorkspace]);
   const commitInspectorWidth = React.useCallback((value: number) => updateWorkspace({ inspectorWidth: value }), [updateWorkspace]);
   const setLayersWidth = React.useCallback((value: number) => updateWorkspace({ layersWidth: value }), [updateWorkspace]);
   const setLayersPaneOpen = React.useCallback((value: boolean) => updateWorkspace({ layers: value }), [updateWorkspace]);
@@ -1047,6 +1050,8 @@ export function ProjectView({ projectId, onProject, onLeave }: {
     : colHeight
       ? Math.min(timelineHeight, timelineTallest, fitTimelineHeight.current + TIMELINE_SPARE, Math.max(MIN_DOCK_H, Math.round(colHeight * TIMELINE_SHARE)))
       : Math.min(timelineHeight ?? TIMELINE_H, fitTimelineHeight.current + TIMELINE_SPARE);
+  /* the mixer keeps its preferred height, leaving the picture its minimum; a free layout's own frame overrides it */
+  const mixerShownHeight = Math.min(editPrefs.mixerHeight ?? 260, colHeight ? Math.max(160, colHeight - MIN_STAGE_H - (timelineOpen ? timelineShownHeight : 0) - DOCK_GAP * 2) : 260);
 
   /* what is selected in the picture: a layer of a page, or a clip in hand */
   const [stageElement, setStageElement] = React.useState<StageElement | null>(null);
@@ -5852,6 +5857,15 @@ export function ProjectView({ projectId, onProject, onLeave }: {
                 <div className="absolute inset-y-0 right-0"><AudioMeters levels={tools.levels} playing={playing} /></div>
               </div>
             ) : null}
+            {/* the audio page's mixer, under the timeline */}
+            {mixerOpen && !editFree ? <DockPaneDivider height={mixerShownHeight} onResize={commitMixerHeight} containerRef={dockColRef} label={t('mixer.resize')} edge={editPrefs.timelineEdge === 'bottom' ? 'top' : 'bottom'} style={{ order: 3 }} /> : null}
+            {mixerOpen ? (
+              <div className={`${PANE} shrink-0 bg-[var(--bg-panel)]`} data-workspace-mixer style={{ height: mixerShownHeight, order: 3, ...freeStyle('mixer') }}>
+                <React.Suspense fallback={null}>
+                  <MixConsole open embedded projectId={projectId} sources={mixSources} currentMs={timeMs} onClose={() => updateWorkspace({ mixer: false })} />
+                </React.Suspense>
+              </div>
+            ) : null}
           </section>
           {/* the canvas in the panes' place: they stay laid out as they were, hidden under it; the gaps round it are the
               panes' lines (the one under the top bar, the one by the chat) */}
@@ -5950,7 +5964,7 @@ export function ProjectView({ projectId, onProject, onLeave }: {
             }}
             speak={speakVoice}
             onServices={(card) => { if (card) askSettingsCard(card); setSettingsOpen('models'); }} projectId={projectId} projectFolder={loaded?.project?.path ?? null} showSkills={skillsShown}
-            initial={musicAsk} onMusicMade={onMusicMade} />
+            initial={musicAsk} onMusicMade={onMusicMade} initialCategory={workspacePage === 'audio' ? 'sfx' : undefined} />
       </WorkspaceLibraryPane>
       {freeGeometry && workspacePrefs.tree ? <WorkspaceSeams tree={workspacePrefs.tree} frames={freeGeometry} editing={Boolean(layoutDraft.draft)} onChange={tree => updateWorkspace({ tree })} onCheckpoint={layoutDraft.draft ? layoutDraft.checkpoint : undefined} /> : null}
       {layoutDraft.draft && freeGeometry ? <WorkspaceEditor value={layoutDraft.draft} frames={freeGeometry} hasChat={Boolean(hostPanel)} onChange={layoutDraft.change}

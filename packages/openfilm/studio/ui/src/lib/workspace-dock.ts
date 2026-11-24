@@ -2,14 +2,14 @@
 import type { WorkspaceLayout } from './workspaces';
 import { pageOfLayout, pageProfile, type WorkspacePage } from './workspace-pages.ts';
 
-export type DockPanel = 'viewer' | 'canvas' | 'chat' | 'library' | 'layers' | 'inspector' | 'timeline';
+export type DockPanel = 'viewer' | 'canvas' | 'chat' | 'library' | 'layers' | 'inspector' | 'timeline' | 'mixer' | 'scopes' | 'exportQueue';
 export type DockEdge = 'left' | 'right' | 'top' | 'bottom' | 'center';
 export type DockNode = { panel: DockPanel } | { axis: 'x' | 'y'; ratio: number; first: DockNode; second: DockNode; size?: number; anchor?: 'first' | 'second' };
 export type DockRect = { left: number; top: number; width: number; height: number };
 export type DockSeam = { path: string; axis: 'x' | 'y'; rect: DockRect; parent: DockRect; ratio: number; min: number; max: number };
 /** The panels a page may hold. Edit keeps the original six leaves, so every old tree still validates. */
 export const dockPanels = (page: WorkspacePage): DockPanel[] => [...pageProfile(page).allowedPanels];
-export const panelFlag = (panel: DockPanel): 'assets' | 'chat' | 'layers' | 'inspector' | 'timeline' | null => panel === 'library' ? 'assets' : panel === 'viewer' || panel === 'canvas' ? null : panel;
+export const panelFlag = (panel: DockPanel): 'assets' | 'chat' | 'layers' | 'inspector' | 'timeline' | 'mixer' | 'scopes' | 'exportQueue' | null => panel === 'library' ? 'assets' : panel === 'viewer' || panel === 'canvas' ? null : panel;
 export { defaultDockTree } from './workspace-pages.ts';
 const leaf = (panel: DockPanel): DockNode => ({ panel });
 
@@ -41,7 +41,7 @@ export function visibleDockPanels(layout: WorkspaceLayout, hasChat: boolean): Se
   }));
 }
 
-const MIN: Record<DockPanel, [number,number]> = { viewer:[240,220], canvas:[240,220], chat:[280,180], library:[200,140], layers:[160,120], inspector:[240,180], timeline:[240,104] };
+const MIN: Record<DockPanel, [number,number]> = { viewer:[240,220], canvas:[240,220], chat:[280,180], library:[200,140], layers:[160,120], inspector:[240,180], timeline:[240,104], mixer:[240,160], scopes:[260,180], exportQueue:[280,180] };
 export function dockFrames(tree: DockNode, viewport: { width: number; height: number }, visible: ReadonlySet<DockPanel>) {
   const panels: Partial<Record<DockPanel,DockRect>> = {}, seams: DockSeam[] = [];
   const minimum = (node: DockNode): [number,number] | null => {

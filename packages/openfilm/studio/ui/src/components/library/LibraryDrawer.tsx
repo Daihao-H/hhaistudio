@@ -104,7 +104,7 @@ export type SkillsRequest = { name?: string; n: number };
 /** A clip's menu asking for the music workbench: its mode and reference, and `n` to tell one request from the next. */
 export type MusicWorkbenchRequest = AudioWorkbenchInitial & { n: number };
 
-export function LibraryDrawer({ media, mediaScope, onMediaScope, mediaRequest, actions, tried, templateStatus, previewBar, previewPicture, dismissRef, onPreviewStart, onDownloadFailed, captions, onServices, projectId = null, projectFolder = null, showSkills, initial, onMusicMade, under = 0, stacked = false, shown: isShown = true }: {
+export function LibraryDrawer({ media, mediaScope, onMediaScope, mediaRequest, actions, tried, templateStatus, previewBar, previewPicture, dismissRef, onPreviewStart, onDownloadFailed, captions, onServices, projectId = null, projectFolder = null, showSkills, initial, onMusicMade, under = 0, stacked = false, shown: isShown = true, initialCategory }: {
   media: React.ReactNode;
   /** the project's own media, or Saved */
   mediaScope: 'project' | 'saved';
@@ -140,6 +140,8 @@ export function LibraryDrawer({ media, mediaScope, onMediaScope, mediaRequest, a
   /** docked at the bottom (wide but low): the audio workbench lays out as one column instead of two short panes */
   stacked?: boolean;
   shown?: boolean;
+  /** the category a page opens the library on (Audio opens its sounds); a later choice of the person stays theirs */
+  initialCategory?: Category;
 }) {
   const t = useT();
   const lang = useLanguage();
@@ -150,6 +152,7 @@ export function LibraryDrawer({ media, mediaScope, onMediaScope, mediaRequest, a
   const arranged = useLibraryArrangement();
   const categories = arrangedCategories(CATEGORIES, arranged).filter((c) => c.on).map((c) => c.id);
   const [shownCat, setCat] = React.useState<Category>(SHOWN.cat);
+  React.useEffect(() => { if (initialCategory) setCat(initialCategory); }, [initialCategory]);
   /* one turned off while it was shown, or a category that is gone from the side bar: the media in its place */
   const cat: Category = categories.includes(shownCat) ? shownCat : 'media';
   const [group, setGroup] = React.useState<string>(firstLine(SHOWN.cat));

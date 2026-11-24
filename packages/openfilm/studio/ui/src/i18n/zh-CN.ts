@@ -1706,6 +1706,7 @@ export const zhCN: Words = {
     layers: '图层',
     timeline: '时间轴',
     inspector: '检查器',
+    mixer: '混音台',
     chat: "对话",
     restoreDefault: "恢复默认布局",
     untitled: "布局 {n}",
@@ -1766,7 +1767,7 @@ export const zhCN: Words = {
     deliver: "交付",
     canvasTip: "画布：编排影片与素材关系",
     editTip: "剪辑：剪辑画面与声音",
-    audioTip: "音频：混音与声音处理，将在后续版本提供",
+    audioTip: "音频：混音与声音处理",
     deliverTip: "交付：导出队列，将在后续版本提供",
   },
   canvas: {
@@ -3627,6 +3628,7 @@ export const zhCN: Words = {
   mix: {
     open: '混音台',
     title: '混音台',
+    resize: '调整混音台高度',
     close: '关闭',
     loading: '正在读取混音…',
     tracks: '轨道',

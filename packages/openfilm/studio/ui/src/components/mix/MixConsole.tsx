@@ -49,12 +49,14 @@ function blank(id: string, name?: string): Channel {
 
 const db = (v: number) => `${v > 0 ? '+' : ''}${Math.round(v * 10) / 10}`;
 
-export function MixConsole({ open, projectId, sources, currentMs, onClose }: {
+export function MixConsole({ open, projectId, sources, currentMs, onClose, embedded = false }: {
   open: boolean;
   projectId: string;
   sources: MixSource[];
   currentMs: number;
   onClose: () => void;
+  /** drawn inside a workspace panel instead of its own fixed dialog: no portal, no modal shell, no close button */
+  embedded?: boolean;
 }) {
   const t = useT();
   const [chain, setChain] = React.useState<Chain | null>(null);
@@ -127,10 +129,14 @@ export function MixConsole({ open, projectId, sources, currentMs, onClose }: {
       onPatch={(fn) => patch(which, channel.id, fn)} />
   );
 
-  return createPortal(
-    <div role="dialog" aria-label={t('mix.title')} aria-modal="false"
-      className="fixed inset-x-3 bottom-3 top-3 z-[70] flex flex-col overflow-hidden rounded-lg border shadow-2xl"
-      style={{ background: 'var(--bg-panel)', borderColor: 'var(--border)', color: 'var(--text)' }}>
+  const shell = (
+    <div {...(embedded
+      ? { 'data-mix-embedded': '' }
+      : { role: 'dialog', 'aria-label': t('mix.title'), 'aria-modal': false })}
+      className={embedded
+        ? 'flex h-full min-h-0 flex-col overflow-hidden bg-[var(--bg-panel)] text-[var(--text)]'
+        : 'fixed inset-x-3 bottom-3 top-3 z-[70] flex flex-col overflow-hidden rounded-lg border shadow-2xl'}
+      style={embedded ? undefined : { background: 'var(--bg-panel)', borderColor: 'var(--border)', color: 'var(--text)' }}>
       <div className="flex h-9 shrink-0 items-center gap-2 border-b px-2.5" style={{ borderColor: 'var(--border)' }}>
         <AudioLines size={14} className="text-[var(--text-muted)]" aria-hidden />
         <span className="text-[12.5px] font-medium">{t('mix.title')}</span>
@@ -138,10 +144,10 @@ export function MixConsole({ open, projectId, sources, currentMs, onClose }: {
           {saving === 'saving' ? t('mix.saving') : saving === 'saved' ? t('mix.saved') : saving === 'failed' ? t('mix.failed') : null}
         </span>
         <span className="min-w-0 flex-1" />
-        <button type="button" aria-label={t('mix.close')} onClick={onClose}
+        {embedded ? null : <button type="button" aria-label={t('mix.close')} onClick={onClose}
           className="grid h-6 w-6 place-items-center rounded text-[var(--text-muted)] outline-none transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)] focus-visible:ring-1 focus-visible:ring-[var(--accent)]">
           <X size={13} />
-        </button>
+        </button>}
       </div>
 
       {error ? (
@@ -173,9 +179,9 @@ export function MixConsole({ open, projectId, sources, currentMs, onClose }: {
         <span className="min-w-0 flex-1 truncate text-[var(--text-faint)]">{stems}</span>
         {problems.length ? <span className="text-[var(--warn)]" title={problems.map((p) => `${p.path}: ${p.text}`).join('\n')}>{t('mix.problems').replace('{n}', String(problems.length))}</span> : null}
       </div>
-    </div>,
-    document.body,
+    </div>
   );
+  return embedded ? shell : createPortal(shell, document.body);
 }
 
 function Strip({ channel, which, title, buses, currentMs, t, onPatch }: {
