@@ -17,7 +17,8 @@ test('every preset stays in its own page and defaults retain the original chat/l
 test('each page has its own allowed panels and default tree; edit keeps the original six leaves',()=>{
   assert.deepEqual(dockPanels('canvas'),['canvas','chat','library']);
   assert.deepEqual(dockPanels('edit'),['viewer','chat','library','layers','inspector','timeline']);
-  assert.deepEqual(dockPanels('audio'),['viewer','chat','library','inspector','timeline','mixer']);
+  assert.deepEqual(dockPanels('audio'),['viewer','chat','library','inspector','timeline','mixer','scopes']);
+  assert.deepEqual(dockPanels('deliver'),['viewer','chat','library','inspector','timeline','exportQueue']);
   for(const page of ['edit','canvas','audio','deliver'] as const){
     const layout=defaultWorkspace(page),tree=defaultDockTree(layout);
     assert.deepEqual(leaves(tree).sort(),[...dockPanels(page)].sort());

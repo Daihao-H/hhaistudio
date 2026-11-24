@@ -200,12 +200,14 @@ function paint(canvas: HTMLCanvasElement | null, report: ScopeReport | null, mod
   else drawHistogram(ctx, report);
 }
 
-export function ScopesPanel({ open, projectId, source, playing, onClose }: {
+export function ScopesPanel({ open, projectId, source, playing, onClose, embedded = false }: {
   open: boolean;
   projectId: string;
   source: ScopeSource | null;
   playing: boolean;
   onClose: () => void;
+  /** drawn inside a workspace panel: no portal, no floating shell, no close button */
+  embedded?: boolean;
 }) {
   const t = useT();
   const [mode, setMode] = React.useState<Mode>('waveform');
@@ -256,18 +258,22 @@ export function ScopesPanel({ open, projectId, source, playing, onClose }: {
   if (!open) return null;
   const status = reading ? t('scopes.reading') : error ? t('scopes.error') : null;
 
-  return createPortal(
-    <div role="dialog" aria-label={t('scopes.title')} aria-modal="false"
-      className="fixed bottom-4 right-4 z-[70] flex w-[460px] max-w-[calc(100vw-1rem)] flex-col overflow-hidden rounded-lg border shadow-2xl"
-      style={{ background: 'var(--bg-panel)', borderColor: 'var(--border)', color: 'var(--text)' }}>
+  const shell = (
+    <div {...(embedded
+      ? { 'data-scopes-embedded': '' }
+      : { role: 'dialog', 'aria-label': t('scopes.title'), 'aria-modal': false })}
+      className={embedded
+        ? 'flex h-full min-h-0 flex-col overflow-auto bg-[var(--bg-panel)]'
+        : 'fixed bottom-4 right-4 z-[70] flex w-[460px] max-w-[calc(100vw-1rem)] flex-col overflow-hidden rounded-lg border shadow-2xl'}
+      style={embedded ? undefined : { background: 'var(--bg-panel)', borderColor: 'var(--border)', color: 'var(--text)' }}>
       <div className="flex h-9 items-center gap-2 border-b px-2.5" style={{ borderColor: 'var(--border)' }}>
         <Activity size={14} className="text-[var(--text-muted)]" aria-hidden />
         <span className="text-[12.5px] font-medium">{t('scopes.title')}</span>
         <span className="min-w-0 flex-1 truncate text-right text-[11px] text-[var(--text-faint)]">{source?.name ?? t('scopes.noSource')}</span>
-        <button type="button" aria-label={t('scopes.close')} onClick={onClose}
+        {embedded ? null : <button type="button" aria-label={t('scopes.close')} onClick={onClose}
           className="grid h-6 w-6 place-items-center rounded text-[var(--text-muted)] outline-none transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)] focus-visible:ring-1 focus-visible:ring-[var(--accent)]">
           <X size={13} />
-        </button>
+        </button>}
       </div>
 
       <div className="flex items-center gap-1 px-2 py-1.5">
@@ -325,7 +331,7 @@ export function ScopesPanel({ open, projectId, source, playing, onClose }: {
           </>
         ) : <span>{t('scopes.noSource')}</span>}
       </div>
-    </div>,
-    document.body,
+    </div>
   );
+  return embedded ? shell : createPortal(shell, document.body);
 }

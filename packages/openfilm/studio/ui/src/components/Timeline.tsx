@@ -599,6 +599,8 @@ export interface TimelineHistory {
 export interface TimelineProps {
   /** The rows, top to bottom. Empty before the film has anything — the timeline is still there. */
   tracks: readonly TimelineTrack[];
+  /** The Audio page: sound rows tower over the pictures (drawn taller only; the film keeps its own heights). */
+  audioFocus?: boolean;
   /** Entries put first on the menu of the clips right-clicked (an app Studio is embedded in adds its own). */
   blockMenuExtra?: (blocks: readonly TimelineBlock[], clicked?: TimelineBlock) => ContextMenuEntry[];
   /** The menu of a track's head (right-clicked); without entries the head has no menu. */
@@ -1003,7 +1005,8 @@ function TimelineRangeBar({
  * `timeMs` changes every tick and gets through; the rows inside are memoized too so only the playhead moves.
  */
 export const Timeline = React.memo(function Timeline({
-  tracks,
+  tracks: tracksIn,
+  audioFocus = false,
   blockMenuExtra,
   fxBadge,
   trackMenuExtra,
@@ -1078,6 +1081,13 @@ export const Timeline = React.memo(function Timeline({
 }: TimelineProps) {
   /* the project's frame rate: the ruler's labels, the frame grid and the arrow keys' steps */
   const fps = useTimecodeFps();
+  /* Audio page: rows are read for sound — sound tracks rise, pictures and captions give way. Display-only heights
+     (the film's own track heights are untouched): every row, drag and drop reads the same list. */
+  const tracks = React.useMemo(() => (audioFocus ? tracksIn.map((track) => {
+    if (track.folded || track.captions || track.text) return track;
+    const own = track.height ?? ownTrackHeight(track);
+    return { ...track, height: track.kind === 'audio' ? Math.max(own, 84) : Math.min(own, 34) };
+  }) : tracksIn), [tracksIn, audioFocus]);
   /* "now" for event handlers is read from a ref: as a dependency it would rebuild callbacks twenty times a second
      while playing and defeat the memoized children */
   const timeMsRef = React.useRef(timeMs);

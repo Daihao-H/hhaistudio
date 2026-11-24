@@ -34,18 +34,23 @@ const leaf = (panel: DockPanel): DockNode => ({ panel });
 const split = (axis: 'x' | 'y', first: DockNode, second: DockNode, size: number, anchor: 'first' | 'second'): DockNode =>
   ({ axis, first, second, ratio: .5, size, anchor });
 
-/** The default tree of every page: the original edit and canvas trees, unchanged; Audio adds its mixer at the foot. */
+/** The default tree of every page: the original edit and canvas trees, unchanged; Audio adds its mixer and scopes, Deliver its queue. */
 export function defaultDockTree(layout: WorkspaceLayout, timelineHeight = 200): DockNode {
   const base = editDockTree(layout, timelineHeight);
-  return layout.page === 'audio' ? split('y', base, leaf('mixer'), layout.mixerHeight ?? 260, 'second') : base;
+  if (layout.page === 'audio') {
+    const withScopes = split('x', base, leaf('scopes'), layout.scopesWidth ?? 300, 'second');
+    return split('y', withScopes, leaf('mixer'), layout.mixerHeight ?? 260, 'second');
+  }
+  if (layout.page === 'deliver') return split('x', base, leaf('exportQueue'), layout.exportQueueWidth ?? 340, 'second');
+  return base;
 }
 
 function editDockTree(layout: WorkspaceLayout, timelineHeight = 200): DockNode {
   let node = leaf(layout.mode === 'canvas' ? 'canvas' : 'viewer');
   if (layout.mode === 'edit') {
     if (layout.inspectorSide === 'left') node = split('x', leaf('inspector'), node, layout.inspectorWidth, 'first');
-    /* the audio page has no layers panel: its pictures are the viewer's and its tracks the timeline's */
-    if (layout.page !== 'audio') {
+    /* only Edit has layers: the audio page reads sounds, Deliver reads finished files */
+    if (layout.page === 'edit') {
       if (layout.layersSide === 'left') node = split('x', leaf('layers'), node, layout.layersWidth, 'first');
       if (layout.layersSide === 'right') node = split('x', node, leaf('layers'), layout.layersWidth, 'second');
     }
@@ -57,7 +62,8 @@ function editDockTree(layout: WorkspaceLayout, timelineHeight = 200): DockNode {
 }
 
 const EDIT_PANELS: DockPanel[] = ['viewer', 'chat', 'library', 'layers', 'inspector', 'timeline'];
-const AUDIO_PANELS: DockPanel[] = ['viewer', 'chat', 'library', 'inspector', 'timeline', 'mixer'];
+const AUDIO_PANELS: DockPanel[] = ['viewer', 'chat', 'library', 'inspector', 'timeline', 'mixer', 'scopes'];
+const DELIVER_PANELS: DockPanel[] = ['viewer', 'chat', 'library', 'inspector', 'timeline', 'exportQueue'];
 
 export const PAGE_PROFILES: Record<WorkspacePage, PageProfile> = {
   canvas: {
@@ -70,16 +76,16 @@ export const PAGE_PROFILES: Record<WorkspacePage, PageProfile> = {
     defaultVisibility: { canvas: false, viewer: true, chat: true, library: false, layers: false, inspector: true, timeline: true },
     defaultTree: defaultDockTree, defaultDensity: 'advanced', accent: '#4b83c9', agentRole: 'editor', enabled: true,
   },
-  // Audio lands in P1 with its mixer; Scopes joins with P2. Deliver keeps the edit panels until its queue arrives.
+  // Audio carries its mixer and scopes; Deliver its export queue. Each page's leaves are exactly what it allows.
   audio: {
     id: 'audio', mode: 'edit', allowedPanels: AUDIO_PANELS,
     defaultVisibility: { canvas: false, viewer: true, chat: true, library: true, layers: false, inspector: true, timeline: true, mixer: true, scopes: false },
     defaultTree: defaultDockTree, defaultDensity: 'advanced', accent: '#4b9c6b', agentRole: 'audio', enabled: true,
   },
   deliver: {
-    id: 'deliver', mode: 'edit', allowedPanels: EDIT_PANELS,
-    defaultVisibility: { canvas: false, viewer: true, chat: true, library: true, layers: false, inspector: false, timeline: true },
-    defaultTree: defaultDockTree, defaultDensity: 'advanced', accent: '#b08a4b', agentRole: 'delivery', enabled: false,
+    id: 'deliver', mode: 'edit', allowedPanels: DELIVER_PANELS,
+    defaultVisibility: { canvas: false, viewer: true, chat: true, library: true, layers: false, inspector: false, timeline: true, exportQueue: true },
+    defaultTree: defaultDockTree, defaultDensity: 'advanced', accent: '#b08a4b', agentRole: 'delivery', enabled: true,
   },
 };
 

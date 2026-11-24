@@ -210,5 +210,7 @@ test('a project remembers its last page, reading the old canvas flag and ignorin
   store.data[workspacePageKey('p3')] = 'audio';
   assert.equal(readWorkspacePage('p3', store), 'audio', 'an enabled page is restored');
   store.data[workspacePageKey('p4')] = 'deliver';
-  assert.equal(readWorkspacePage('p4', store), 'edit', 'a page this build does not enable yet is not restored onto');
+  assert.equal(readWorkspacePage('p4', store), 'deliver', 'Deliver is restored too');
+  store.data[workspacePageKey('p5')] = 'gallery';
+  assert.equal(readWorkspacePage('p5', store), 'edit', 'a page this build does not know is not restored onto');
 });

@@ -42,7 +42,7 @@ const BASE_WORKSPACE = {
 export const DEFAULT_WORKSPACE: WorkspaceLayout = { ...BASE_WORKSPACE, page: 'edit', mode: 'edit' };
 export const DEFAULT_CANVAS_WORKSPACE: WorkspaceLayout = { ...BASE_WORKSPACE, page: 'canvas', mode: 'canvas', timeline: false, inspector: false };
 export const DEFAULT_AUDIO_WORKSPACE: WorkspaceLayout = { ...BASE_WORKSPACE, page: 'audio', mode: 'edit', libraryDock: 'left', assets: true, chatSide: 'right', mixer: true };
-export const DEFAULT_DELIVER_WORKSPACE: WorkspaceLayout = { ...BASE_WORKSPACE, page: 'deliver', mode: 'edit', libraryDock: 'left', assets: true, inspector: false };
+export const DEFAULT_DELIVER_WORKSPACE: WorkspaceLayout = { ...BASE_WORKSPACE, page: 'deliver', mode: 'edit', libraryDock: 'left', assets: true, inspector: false, exportQueue: true };
 const PAGE_DEFAULTS: Record<WorkspacePage, WorkspaceLayout> = {
   canvas: DEFAULT_CANVAS_WORKSPACE, edit: DEFAULT_WORKSPACE, audio: DEFAULT_AUDIO_WORKSPACE, deliver: DEFAULT_DELIVER_WORKSPACE,
 };

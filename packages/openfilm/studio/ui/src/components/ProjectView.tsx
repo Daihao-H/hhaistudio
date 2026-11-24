@@ -157,6 +157,7 @@ import type { PlaybackClock } from './LiveTime';
 import { Toast, useToast } from './Toast';
 import { SpendAsks } from './SpendAsks';
 const ExportCenter = React.lazy(() => import('./export/ExportCenter').then((m) => ({ default: m.ExportCenter })));
+const ExportQueuePanel = React.lazy(() => import('./export/ExportQueuePanel').then((m) => ({ default: m.ExportQueuePanel })));
 import { PasteAttrsDialog } from './PasteAttrsDialog';
 import { ExportTray, type ExportTrayHandle } from './export/ExportTray';
 import { FilmStageSelect, type FilmStageControl, type FilmStageSelectRequest, type LayerGeometry, type StageClipEdit, type StagePick } from './FilmStageSelect';
@@ -1014,9 +1015,14 @@ export function ProjectView({ projectId, onProject, onLeave }: {
   const timelineOpen = editPrefs.timeline;
   const inspectorOpen = editPrefs.inspector;
   const commitTimelineHeight = React.useCallback((value: number) => updateWorkspace({ timelineHeight: value }), [updateWorkspace]);
-  /* the audio page's mixer panel: its own height, on the page's own layout */
+  /* simple keeps the page to its work: Audio drops its scopes, the rest of the panes stay as the layout says */
+  const simpleDensity = workspacePage !== 'canvas' && editPrefs.density === 'simple';
   const mixerOpen = workspacePage === 'audio' && editPrefs.mixer;
+  const scopesPanelOpen = workspacePage === 'audio' && editPrefs.scopes && !simpleDensity;
+  const exportQueueOpen = workspacePage === 'deliver' && editPrefs.exportQueue;
   const commitMixerHeight = React.useCallback((value: number) => updateWorkspace({ mixerHeight: value }), [updateWorkspace]);
+  const commitScopesWidth = React.useCallback((value: number) => updateWorkspace({ scopesWidth: value }), [updateWorkspace]);
+  const commitExportQueueWidth = React.useCallback((value: number) => updateWorkspace({ exportQueueWidth: value }), [updateWorkspace]);
   const commitInspectorWidth = React.useCallback((value: number) => updateWorkspace({ inspectorWidth: value }), [updateWorkspace]);
   const setLayersWidth = React.useCallback((value: number) => updateWorkspace({ layersWidth: value }), [updateWorkspace]);
   const setLayersPaneOpen = React.useCallback((value: boolean) => updateWorkspace({ layers: value }), [updateWorkspace]);
@@ -1150,6 +1156,9 @@ export function ProjectView({ projectId, onProject, onLeave }: {
   const inspectorShown = inspectorOpen && (Boolean(editFree) || !(rowNarrow && inspectorIdle));
   const inspectorWanted = inspectorWidth ?? DEFAULT_INSPECTOR;
   const inspectorShownWidth = editFree?.panels.inspector?.width ?? (rowWidth && inspectorShown ? Math.max(200, Math.min(inspectorWanted, rowWidth - MIN_VIEWER - 8)) : inspectorWanted);
+  /* Audio's scopes and Deliver's queue sit beside the picture, sized from their own page layout */
+  const scopesShownWidth = editFree?.panels.scopes?.width ?? (rowWidth && scopesPanelOpen ? Math.max(260, Math.min(editPrefs.scopesWidth ?? 320, rowWidth - MIN_VIEWER - (inspectorShown ? inspectorShownWidth : 0) - 16)) : editPrefs.scopesWidth ?? 320);
+  const exportQueueShownWidth = editFree?.panels.exportQueue?.width ?? (rowWidth && exportQueueOpen ? Math.max(280, Math.min(editPrefs.exportQueueWidth ?? 340, rowWidth - MIN_VIEWER - (inspectorShown ? inspectorShownWidth : 0) - 16)) : editPrefs.exportQueueWidth ?? 340);
 
   /* ── edits: the timeline's and the inspector's, turned into the server's operations by clip id ── */
   /* the picture's controls, set by FilmStageSelect (declared here: every edit asks it to write its arrow keys' first) */
@@ -5388,6 +5397,17 @@ export function ProjectView({ projectId, onProject, onLeave }: {
               {!CANVAS_HIDDEN ? (
                 <WorkspacePageTabs page={workspacePage} onSelect={showPage} disabled={Boolean(layoutDraft.draft)} />
               ) : null}
+              {workspacePage !== 'canvas' ? (
+                <div role="group" aria-label={t('workspacePages.density')} className="flex h-[22px] shrink-0 items-center rounded-md bg-[var(--bg-hover)] p-0.5">
+                  {(['simple', 'advanced'] as const).map((density) => (
+                    <button key={density} type="button" data-workspace-density={density} aria-pressed={editPrefs.density === density}
+                      onClick={() => updateWorkspace({ density })}
+                      className={`h-[18px] rounded px-1.5 text-[10.5px] outline-none transition focus-visible:ring-1 focus-visible:ring-[var(--accent)] ${editPrefs.density === density ? 'bg-[var(--bg-panel)] text-[var(--text)] shadow-sm' : 'text-[var(--text-faint)] hover:text-[var(--text-muted)]'}`}>
+                      {t(density === 'simple' ? 'workspacePages.densitySimple' : 'workspacePages.densityAdvanced')}
+                    </button>
+                  ))}
+                </div>
+              ) : null}
             </div>
             <div aria-hidden className="shrink-0 self-stretch" style={{ width: 'var(--titlebar-right-x)' }} />
           </div>
@@ -5678,6 +5698,24 @@ export function ProjectView({ projectId, onProject, onLeave }: {
                 </div>
               </div>
 
+              {/* Audio's scopes beside the picture: the page's own panel, not the floating dialog */}
+              {scopesPanelOpen && !editFree ? <PaneDivider width={scopesShownWidth} onResize={commitScopesWidth} containerRef={viewerRowRef} label={t('scopes.resize')} min={260} minRest={MIN_VIEWER} relative side="end" style={{ order: 73 }} /> : null}
+              {scopesPanelOpen ? (
+                <div className={`${PANE} shrink-0 bg-[var(--bg-panel)]`} data-workspace-scopes style={{ width: scopesShownWidth, order: 74, ...freeStyle('scopes') }}>
+                  <React.Suspense fallback={null}>
+                    <ScopesPanel open embedded projectId={projectId} source={scopeSource} playing={playing} onClose={() => updateWorkspace({ scopes: false })} />
+                  </React.Suspense>
+                </div>
+              ) : null}
+              {/* Deliver's export queue beside the picture */}
+              {exportQueueOpen && !editFree ? <PaneDivider width={exportQueueShownWidth} onResize={commitExportQueueWidth} containerRef={viewerRowRef} label={t('exportQueue.resize')} min={280} minRest={MIN_VIEWER} relative side="end" style={{ order: 75 }} /> : null}
+              {exportQueueOpen ? (
+                <div className={`${PANE} shrink-0 bg-[var(--bg-panel)]`} data-workspace-export-queue style={{ width: exportQueueShownWidth, order: 76, ...freeStyle('exportQueue') }}>
+                  <React.Suspense fallback={null}>
+                    <ExportQueuePanel projectId={projectId} onExport={() => setExportOpen(true)} />
+                  </React.Suspense>
+                </div>
+              ) : null}
               {inspectorShown ? (
                 <>
                   {!editFree ? <PaneDivider width={inspectorShownWidth} onResize={commitInspectorWidth} containerRef={viewerRowRef} label={t('inspector.resize')} min={MIN_INSPECTOR} minRest={MIN_VIEWER} relative side={editPrefs.inspectorSide === 'left' ? 'start' : 'end'} style={{ order: editPrefs.inspectorSide === 'left' ? 21 : 79 }} /> : null}
@@ -5807,6 +5845,7 @@ export function ProjectView({ projectId, onProject, onLeave }: {
                     onViewChange={handleTimelineView}
                     onSfxMarquee={SFX_MATCH_ENTRY ? onSfxMarquee : undefined}
                     tracks={shownTracks}
+                    audioFocus={workspacePage === 'audio'}
                     totalMs={totalMs}
                     timeMs={timeMs}
                     clock={playing ? clock : null}
