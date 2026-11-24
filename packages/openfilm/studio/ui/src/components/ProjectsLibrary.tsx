@@ -654,7 +654,7 @@ export function ProjectsPopover({
       </div>
       {/* a new project: the person's name and directory (1.0) */}
       {newAsk ? (
-        <div className="fixed inset-0 z-[95] grid place-items-center bg-black/40 p-4" role="dialog" aria-modal="true" aria-label={t('projects.newTitle')}>
+        <div className="fixed inset-0 z-[10100] grid place-items-center bg-black/40 p-4" role="dialog" aria-modal="true" aria-label={t('projects.newTitle')}>
           <div className="w-full max-w-[430px] rounded-xl border bg-[var(--bg-panel)] p-4 shadow-2xl" style={{ borderColor: 'var(--border)' }}>
             <h2 className="text-[14px] font-semibold">{t('projects.newTitle')}</h2>
             <label className="mt-3 block text-[11.5px] text-[var(--text-muted)]">{t('projects.newName')}
