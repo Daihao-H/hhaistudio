@@ -1,7 +1,9 @@
 /** A sound's fades in the mix: `in` / `out` film seconds of ramp, `length` its film seconds, `skip` seconds cut off its start. */
 export interface MixFade { in: number; out: number; length: number; skip: number }
-export interface MixClip { file: string; at: number; from: number; to?: number; volume: number; speed?: number; fade?: MixFade; channels?: number }
-export declare function audioClips(root: string, entry: string, clips: Array<{ src: string; at?: number; from?: number; to?: number; volume?: number; speed?: number; fade?: readonly [number, number] }> | undefined, from?: number): MixClip[];
+/** A sound's channel treatment (E-09): each side's linear gain, and the panner's setting. */
+export interface MixTreatment { channelVolume?: { left?: number; right?: number }; panner?: { balance?: number; mode?: 'balance' | 'pan' } }
+export interface MixClip extends MixTreatment { file: string; at: number; from: number; to?: number; volume: number; speed?: number; fade?: MixFade; channels?: number }
+export declare function audioClips(root: string, entry: string, clips: Array<MixTreatment & { src: string; at?: number; from?: number; to?: number; volume?: number; speed?: number; fade?: readonly [number, number] }> | undefined, from?: number): MixClip[];
 export declare function fadeFilter(fade: MixFade | undefined): string;
 export declare function mix(clips: MixClip[], duration: number, file: string, codec?: string[]): Promise<void>;
 /** A mix's inputs and filter graph: a file used by several clips is one input, split. */

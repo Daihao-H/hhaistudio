@@ -6,6 +6,7 @@ import { FilmPage, FrameError, launch, serve } from './host.mjs';
 import { FILM_FILE, readFilmFile } from './film-doc.mjs';
 import { readableLink, referenceSource } from './media-links.mjs';
 import { ffmpegPrograms } from './ffmpeg-bin.mjs';
+import { channelStagesOf } from './audio-channel.mjs';
 
 /**
  * A film argument (a project folder with film.html, a folder inside one, a folder with index.html, or an .html file)
@@ -211,7 +212,9 @@ export function audioClips(root, entry, clips, from = 0) {
     if (at < 0) { start -= at * speed; at = 0; }
     const fade = Array.isArray(c.fade) && c.to != null && (c.fade[0] > 0 || c.fade[1] > 0)
       ? { in: c.fade[0], out: c.fade[1], length: (c.to - (c.from ?? 0)) / speed, skip } : undefined;
-    return { file: fileOf(root, entry, c.src), at, from: start, to: c.to, volume: c.volume ?? 1, speed, ...(fade ? { fade } : {}) };
+    /* the clip's channel treatment goes along too (E-09): the mix paths below are where it is heard */
+    return { file: fileOf(root, entry, c.src), at, from: start, to: c.to, volume: c.volume ?? 1, speed, ...(fade ? { fade } : {}),
+      ...(c.channelVolume ? { channelVolume: c.channelVolume } : {}), ...(c.panner ? { panner: c.panner } : {}) };
   }).filter((c) => existsSync(c.file) && hasAudio(c.file) && (c.to == null || c.to > c.from));
 }
 
@@ -332,7 +335,9 @@ export function mixGraph(clips, duration) {
     const delay = Math.round(c.at * 1000);
     /* a mono sound on both sides at its own level, as a browser plays it (ffmpeg's own upmix puts it 3 dB lower) */
     const mono = c.channels === 1 ? ',pan=stereo|c0=c0|c1=c0' : '';
-    return `${source[i]}${trim},volume=${c.volume},adelay=${delay}:all=1${mono},aresample=48000,aformat=channel_layouts=stereo[a${i}]`;
+    /* its channel treatment (E-09) after the stereo layout is settled, so a mono file is already on both sides */
+    const channel = channelStagesOf(c);
+    return `${source[i]}${trim},volume=${c.volume},adelay=${delay}:all=1${mono},aresample=48000,aformat=channel_layouts=stereo${channel.length ? `,${channel.join(',')}` : ''}[a${i}]`;
   });
   /* padded to the film's length and no further, and cut there: the mix always ends. The mix is given its timestamps
      first, from its samples (it starts at 0 and has no gaps): at times amix's frames come without any (ffmpeg 8 on

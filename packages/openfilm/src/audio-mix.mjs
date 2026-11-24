@@ -1,4 +1,8 @@
 // @ts-check
+
+/** 片段的通道处理（E-09）：与不加混音链的路径（shared.mjs）同源，见 audio-channel.mjs。 */
+import { channelStagesOf } from './audio-channel.mjs';
+
 /**
  * HHAiStudio 的完整音频混音链：轨道（track）→ 总线（bus）→ 主输出（master）。
  *
@@ -53,9 +57,12 @@ export const MASTER_LOUDNESS_NOTE =
  * `at`/`from`/`to` 单位是秒；`channels: 1` 时按单声道复制到左右（与 shared.mjs 的处理一致）。
  * `speed` 是片段的播放速率（保持音高），`fade` 是裁剪后按影片秒计的淡入/淡出（`skip` 为被 `from` 切掉的开头秒数），
  * 两者都由 `shared.mjs` 的 `audioClips()` 算好，这里只负责还原成滤镜。
+ * `channelVolume` / `panner` 是片段的通道处理（E-09），与 `shared.mjs` 走同一条纯函数（`audio-channel.mjs`），
+ * 因此走混音链与不走混音链导出同一工程时听感一致。
  * @typedef {{
  *   trackId: string, file: string, at?: number, from?: number, to?: number, volume?: number, channels?: number,
  *   speed?: number, fade?: { in: number, out: number, length: number, skip: number },
+ *   channelVolume?: { left?: number, right?: number }, panner?: { balance?: number, mode?: 'balance' | 'pan' },
  * }} MixInput
  */
 /** @typedef {{ id: string, kind: 'track' | 'bus', name: string, label: string, trackIds: string[] }} StemGroup */
@@ -746,6 +753,8 @@ function buildSources(chain, inputs, problems) {
     /* 单声道复制到左右（ffmpeg 自身上混会低 3 dB，和 shared.mjs 的处理一致） */
     if (channels === 1) steps.push('pan=stereo|c0=c0|c1=c0');
     steps.push(`aresample=${MIX_RATE}`, 'aformat=sample_fmts=fltp:channel_layouts=stereo');
+    /* 片段自己的通道处理（E-09），与 shared.mjs 的 mixGraph() 同源：立体声已就位，再按左右增益/声像缩放 */
+    steps.push(...channelStagesOf(item));
     if (volume !== 1) steps.push(`volume=${fmt(volume)}`);
     if (at > 0) steps.push(`adelay=${Math.round(at * 1000)}:all=1`);
 

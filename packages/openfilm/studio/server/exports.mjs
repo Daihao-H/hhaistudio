@@ -1095,7 +1095,7 @@ export function createExports({ onChange = () => {}, captions = subtitlesForExpo
 
   /**
    * 把影片的声音变成混音链的输入；链里缺少的轨道补一条空轨道（只读补，不写回项目的 `.film/mix.json`）。
-   * @param {import('../../src/audio-mix.mjs').MixChain} chain @param {string} root @param {{ file: string, at?: number, from?: number, to?: number, volume?: number, channels?: number, speed?: number, fade?: { in: number, out: number, length: number, skip: number } }[]} clips
+   * @param {import('../../src/audio-mix.mjs').MixChain} chain @param {string} root @param {{ file: string, at?: number, from?: number, to?: number, volume?: number, channels?: number, speed?: number, fade?: { in: number, out: number, length: number, skip: number }, channelVolume?: { left?: number, right?: number }, panner?: { balance?: number, mode?: 'balance' | 'pan' } }[]} clips
    * @param {number} duration
    */
   function chainInputs(chain, root, clips, duration) {
@@ -1111,6 +1111,9 @@ export function createExports({ onChange = () => {}, captions = subtitlesForExpo
       /* 片段自己的变速与淡入淡出（shared.mjs 的 audioClips 已算好），走混音链时不能丢 */
       speed: c.speed,
       fade: c.fade,
+      /* 片段自己的通道处理（E-09）同理：走混音链与不走混音链要听到同一个声音 */
+      channelVolume: c.channelVolume,
+      panner: c.panner,
     }));
     const have = new Set(chain.tracks.map((track) => track.id));
     for (const id of new Set(inputs.map((input) => input.trackId))) {
