@@ -15,7 +15,7 @@
  * it is the same request, the same cancel, the same place the file lands.
  */
 import React from 'react';
-import { ChevronDown, Music2, Search, Sparkles, Square } from 'lucide-react';
+import { ChevronDown, Search, Sparkles, Square } from 'lucide-react';
 import { api, type BreezeStatus, type BreezeVoice } from '@/api';
 import { useT } from '@/i18n';
 import type { AudioFileFacts, AudioPurpose } from '@/lib/audio-files';
@@ -32,6 +32,8 @@ import { AudioModelBar } from './AudioModelBar';
 import { AudioResultList, type AudioResultItem } from './AudioResultList';
 import { InsertToolbar } from './InsertToolbar';
 import { MyVoices, myVoiceOf, type MyVoice, type ServerVoice } from './MyVoices';
+import type { Player } from '../AudioList';
+import type { AudioPreviewItem } from './AudioPreview';
 
 export type { AudioDomain };
 
@@ -98,6 +100,9 @@ const MODES: Record<AudioDomain, AudioMode[]> = {
 
 /** The mode last used in each kind, kept while the drawer closes and opens again. */
 const LAST_MODE: Partial<Record<AudioDomain, string>> = {};
+
+/* 正在跑的那件，按「类别 + 项目」记着：切界面/关抽屉回来接着看进度；退出应用即失效 */
+const workbenchRunKey = (domain: AudioDomain, root: string) => `openfilm.audio.${domain}.${root}`;
 
 /* what a run may take, in seconds: the numbers `openfilm get` itself holds each verb to */
 const SECONDS: Record<'music' | 'sfx', { min: number; max: number; start: number }> = {
@@ -194,8 +199,10 @@ function BreezeVoicePicker({ voices, value, onChange }: { voices: BreezeVoice[];
   );
 }
 
-export function AudioWorkbench({ domain, folder, projectId, onOpenSettings, onAdd, onMade, initial, myVoices, onMakeVoice, onRemoveVoice, stacked = false }: {
+export function AudioWorkbench({ domain, audioPlayer, folder, projectId, onOpenSettings, onAdd, onMade, initial, myVoices, onMakeVoice, onRemoveVoice, stacked = false }: {
   domain: AudioDomain;
+  /** the drawer's one preview player: list rows, the source viewer and its transport all share it */
+  audioPlayer: Player<AudioPreviewItem>;
   /** the project's own folder: what is made lands in it (nothing is offered without one) */
   folder?: string | null;
   /** the project it is made in: a file of this computer is brought into it, and it is asked how long one is */
@@ -223,8 +230,13 @@ export function AudioWorkbench({ domain, folder, projectId, onOpenSettings, onAd
   const modes = MODES[domain];
   const [modeId, setModeId] = React.useState(() => LAST_MODE[domain] ?? modes[0]!.id);
   const mode = modes.find((m) => m.id === modeId) ?? modes[0]!;
+  /* 音乐/音效两页多一个去处：这台电脑上已有的声音（components/library/sfx/SfxLibraryPanel） */
+  const shelfable = domain === 'music' || domain === 'sfx';
+  const [source, setSource] = React.useState<'make' | 'shelf'>('make');
   const [words, setWords] = React.useState('');
   const [style, setStyle] = React.useState('');
+  /* 纯音乐：只有 yue2 的音乐表单显示这个勾；勾上时服务端走「先写谱、再搬旋律」的两段式 */
+  const [instrumental, setInstrumental] = React.useState(false);
   const [secondsText, setSecondsText] = React.useState('');
   const [voiceId, setVoiceId] = React.useState('');
   const [name, setName] = React.useState('');
@@ -239,8 +251,6 @@ export function AudioWorkbench({ domain, folder, projectId, onOpenSettings, onAd
   const shelfRoot = React.useRef((folder ?? '').trim());
   const [favorites, setFavorites] = React.useState<string[]>([]);
   const [made, setMade] = React.useState(0);
-  /* N3：音乐主区的「本地音乐库」，入口在模式行「转风格」的右边；打开时占满主区 */
-  const [libraryOpen, setLibraryOpen] = React.useState(false);
   const [voices, setVoices] = React.useState<MyVoice[] | null>(null);
   const [problem, setProblem] = React.useState<string | null>(null);
   /* Breeze TTS 2（本机 VoiceLab 侧车）：它的状态、音色与语气指令，只在模型是它时用 */
@@ -251,8 +261,11 @@ export function AudioWorkbench({ domain, folder, projectId, onOpenSettings, onAd
   const [breezeStarting, setBreezeStarting] = React.useState(false);
   /* the box the one-click tone / pause / filler snippets go into */
   const wordsRef = React.useRef<HTMLTextAreaElement | null>(null);
-  /* the request in flight, and how each run was asked (so that a failed one can be asked again) */
+  /* the request in flight (cloud voices only: the local runs are tasks), and how each run was asked (so that a failed
+     one can be asked again) */
   const abort = React.useRef<AbortController | null>(null);
+  /* the local runs asked to stop: their poll ends as cancelled instead of waiting out the server's answer */
+  const cancelled = React.useRef(new Set<string>());
   const replays = React.useRef(new Map<string, () => void>());
 
   const root = (folder ?? '').trim();
@@ -326,7 +339,7 @@ export function AudioWorkbench({ domain, folder, projectId, onOpenSettings, onAd
   React.useEffect(() => {
     setSecondsText(String(mode.mode === 'continue' ? 15 : (mode.verb === 'sfx' ? SECONDS.sfx : SECONDS.music).start));
   }, [mode.verb, mode.mode]);
-  /* a request still in when the panel goes stops the run too (the server aborts on the closed request) */
+  /* 面板走了不碰运行：本机生成在服务端继续，回来还在列表里；只有云端音色这类长请求随面板收掉 */
   React.useEffect(() => () => abort.current?.abort(), []);
   /* a clip's menu asked for this mode with its audio as the reference: applied once, when that request is a new one —
      never on every render, and never over words the person is already writing */
@@ -351,7 +364,9 @@ export function AudioWorkbench({ domain, folder, projectId, onOpenSettings, onAd
         const list = (body?.files ?? [])
           .map((f) => (typeof f.path === 'string' ? f.path : ''))
           .filter((path) => path.startsWith(GENERATED) && prefixes.some((p) => basenameOf(path).startsWith(p)))
-          .map((path) => ({ id: path, path, play: path, name: path.slice(GENERATED.length), state: 'done' as const }))
+          /* 只有 play：`saved/...` 是 Saved 库的路径，不在项目里；当成 path 拖进时间轴会写出项目里不存在的 src，
+             预览整部片子因此读不出长度而全黑。带 saved 标记拖，放下时由 takeSaved 复制进项目再落 clip */
+          .map((path) => ({ id: path, play: path, name: path.slice(GENERATED.length), state: 'done' as const }))
           .reverse();
         setResults(list);
       } catch {
@@ -510,9 +525,12 @@ export function AudioWorkbench({ domain, folder, projectId, onOpenSettings, onAd
       verb: one.verb,
       ...(one.mode ? { mode: one.mode } : {}),
       ...(typed ? { prompt: typed } : {}),
-      seconds,
+      /* yue2 的时长由引擎自己定：界面不给、请求也不发 */
+      ...(one.verb === 'music' && songs ? {} : { seconds }),
       /* a yue2 song carries its style in every mode (its engine refuses one without it); ace_step only in a restyle */
       ...(style.trim() && (one.mode === 'style' || (one.verb === 'music' && songs)) ? { style: style.trim() } : {}),
+      /* 纯音乐只对 yue2 有意义：服务端据此走两段式（src/local-audio.mjs 的 yue2 分支） */
+      ...(one.verb === 'music' && songs && !one.mode && instrumental ? { instrumental: true } : {}),
       ...(one.mode ? { referenceAudio: reference } : {}),
     };
   };
@@ -521,15 +539,90 @@ export function AudioWorkbench({ domain, folder, projectId, onOpenSettings, onAd
     setRuns((list) => list.map((one) => (one.id === id ? { ...one, ...patch } : one)));
   };
 
+  /**
+   * 本机生成是任务化的：POST 只说开跑（202 + taskId），结果按 taskId 轮询取。
+   * 切走界面/关抽屉都不影响它；取消是请服务端停下，而不是把请求断掉。
+   */
+  const waitForTask = async (taskId: string): Promise<{ path?: string; saved?: string; warnings?: string[]; cancelled?: true; error?: string }> => {
+    for (;;) {
+      await new Promise((done) => window.setTimeout(done, 2000));
+      if (cancelled.current.has(taskId)) return { cancelled: true };
+      try {
+        const res = await fetch(`/api/local-models/runs/${encodeURIComponent(taskId)}`, { cache: 'no-store' });
+        const data = await res.json() as {
+          state?: string; result?: { path?: unknown; saved?: unknown; warnings?: unknown };
+          error?: { message?: unknown; code?: unknown };
+        };
+        if (data.state === 'running') continue;
+        if (cancelled.current.has(taskId) || data.error?.code === 'cancelled') return { cancelled: true };
+        if (data.state === 'done') {
+          const result = data.result ?? {};
+          return {
+            ...(typeof result.path === 'string' ? { path: result.path } : {}),
+            ...(typeof result.saved === 'string' ? { saved: result.saved } : {}),
+            ...(Array.isArray(result.warnings) ? { warnings: result.warnings.filter((w): w is string => typeof w === 'string') } : {}),
+          };
+        }
+        return { error: typeof data.error?.message === 'string' ? data.error.message : t('aiAudio.taskGone') };
+      } catch { /* 问不到就下次再问 */ }
+    }
+  };
+
+  /* 回来时接着看同一次运行：面板重挂载（切界面、关抽屉、换项目回来）也还在，任务本来就在服务端跑着 */
+  React.useEffect(() => {
+    type Held = { taskId?: string; runId?: string; name?: string; at?: number };
+    const held = ((): Held | null => {
+      try { return JSON.parse(sessionStorage.getItem(workbenchRunKey(domain, root)) ?? 'null') as Held | null; } catch { return null; }
+    })();
+    if (!held?.taskId) return undefined;
+    const heldTask = held.taskId;
+    let stopped = false;
+    const runId = held.runId ?? `run-${held.at ?? Date.now()}`;
+    const heldName = held.name ?? t(`audioWork.mode.${mode.word}`);
+    taskRef.current = heldTask;
+    setRuns((list) => (list.some((one) => one.id === runId) ? list
+      : [{ id: runId, name: heldName, state: 'running' as const, summary: '' }, ...list]));
+    void (async () => {
+      const made = await waitForTask(heldTask);
+      if (taskRef.current === heldTask) { taskRef.current = null; setWait(null); }
+      try { sessionStorage.removeItem(workbenchRunKey(domain, root)); } catch { /* 无所谓 */ }
+      if (stopped) return;
+      if (made.cancelled) { settle(runId, { state: 'failed', error: t('audioWork.result.cancelled') }); return; }
+      if (made.path) {
+        settle(runId, {
+          state: 'done', path: made.path, play: made.saved ?? made.path,
+          name: made.path.split('/').pop() ?? made.path,
+          summary: [t(`audioWork.mode.${mode.word}`), ...(made.warnings ?? [])].join(' · '),
+        });
+        setMade((n) => n + 1);
+        void lengthOf(made.path).then((ms) => { if (ms) settle(runId, { durationMs: ms }); });
+        return;
+      }
+      settle(runId, { state: 'failed', error: made.error ?? t('aiAudio.error') });
+    })();
+    return () => { stopped = true; };
+  }, [domain, root]);
+
   /** One request, and what the list says of it: running until it answers, then made — or why not. */
-  const send = async (id: string, ask: (signal: AbortSignal) => Promise<Response>) => {
-    const controller = new AbortController();
-    abort.current = controller;
+  const send = async (id: string, ask: (signal: AbortSignal | undefined) => Promise<Response>) => {
+    const cloud = mode.voice;
+    const controller = cloud ? new AbortController() : null;
+    if (controller) abort.current = controller;
     replays.current.set(id, () => void send(id, ask));
     try {
-      const res = await ask(controller.signal);
-      const answer = await res.json().catch(() => ({})) as { path?: string; saved?: string; error?: string; warnings?: string[] };
+      const res = await ask(controller?.signal);
+      let answer = await res.json().catch(() => ({})) as { taskId?: string; path?: string; saved?: string; error?: string; warnings?: string[] };
       if (!res.ok) throw new Error(answer.error ?? `HTTP ${res.status}`);
+      /* 202：任务已开跑，结果在 runs/<taskId> 里 */
+      if (!cloud && res.status === 202) {
+        const made = await waitForTask(String(answer.taskId ?? taskRef.current ?? ''));
+        if (made.cancelled) {
+          settle(id, { state: 'failed', error: t('audioWork.result.cancelled') });
+          return null;
+        }
+        if (!made.path) throw new Error(made.error ?? t('aiAudio.error'));
+        answer = { ...answer, ...made };
+      }
       /* a voice is not a file of the film: it is the voice list that changed, and it says so itself */
       if (mode.voice) setRuns((list) => list.filter((one) => one.id !== id));
       else settle(id, {
@@ -539,15 +632,20 @@ export function AudioWorkbench({ domain, folder, projectId, onOpenSettings, onAd
         ...(answer.path ? { name: answer.path.split('/').pop() ?? answer.path } : {}),
         summary: [t(`audioWork.mode.${mode.word}`), ...(answer.warnings ?? [])].join(' · '),
       });
+      /* 时长要问服务端探针：拖到时间轴时按它定长，不然只落 1 秒 */
+      if (!mode.voice && answer.path) {
+        void lengthOf(answer.path).then((ms) => { if (ms) settle(id, { durationMs: ms }); });
+      }
       setMade((n) => n + 1);
       return answer;
     } catch (e) {
-      settle(id, { state: 'failed', error: controller.signal.aborted ? t('audioWork.result.cancelled') : (e instanceof Error && e.message ? e.message : String(e)) });
+      settle(id, { state: 'failed', error: e instanceof Error && e.message ? e.message : String(e) });
       return null;
     } finally {
       abort.current = null;
       taskRef.current = null;
       setWait(null);
+      if (!cloud) { try { sessionStorage.removeItem(workbenchRunKey(domain, root)); } catch { /* 无所谓 */ } }
     }
   };
 
@@ -574,6 +672,9 @@ export function AudioWorkbench({ domain, folder, projectId, onOpenSettings, onAd
     /* what it is made from, for the row's details: the file it follows, or the voice it speaks with */
     const from = files[0]?.name ?? given?.name ?? mine.find((voice) => voice.id === voiceId)?.name ?? '';
     setRuns((list) => [{ id, name: called, state: 'running', summary: t(`audioWork.mode.${mode.word}`), ...(mode.verb ? { verb: mode.verb } : {}), ...(from ? { from } : {}) }, ...list]);
+    if (!mode.voice) {
+      try { sessionStorage.setItem(workbenchRunKey(domain, root), JSON.stringify({ taskId: taskRef.current, runId: id, name: called, at: Date.now() })); } catch { /* 记不住也只是回来时看不到这次进度 */ }
+    }
     const url = mode.voice ? '/api/voices' : '/api/local-models/generate';
     const answer = await send(id, (signal) => fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), signal }));
     if (answer?.path && mode.mode && onMade) {
@@ -582,7 +683,18 @@ export function AudioWorkbench({ domain, folder, projectId, onOpenSettings, onAd
     }
   };
 
-  const cancel = () => abort.current?.abort();
+  /* 本机生成：请服务端停下这次任务，轮询随即收起；云端音色：断掉请求 */
+  const cancel = () => {
+    const id = taskRef.current;
+    if (id) {
+      cancelled.current.add(id);
+      void fetch('/api/local-models/cancel', {
+        method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ taskId: id }),
+      }).catch(() => { /* 到点也会停 */ });
+      return;
+    }
+    abort.current?.abort();
+  };
 
   /** The same words again, for the run that failed. */
   const retry = (item: AudioResultItem) => {
@@ -663,40 +775,51 @@ export function AudioWorkbench({ domain, folder, projectId, onOpenSettings, onAd
 
   return (
     <div className="@container flex h-full min-h-0 min-w-0 flex-col">
-      {/* above: the modes of this kind, and the model they are made with */}
+      {/* above: 生成 or this computer's own sounds, then the modes of this kind and the model they are made with */}
       <div className="shrink-0 border-b border-[var(--border)] px-3 pb-2 pt-2.5">
-        <div className="flex flex-wrap items-center gap-1.5">
-          <div className="flex max-w-full flex-wrap items-center gap-0.5 rounded-lg bg-[var(--bg-field)] p-0.5" role="tablist">
-            {modes.map((one) => (
-              <button key={one.id} type="button" role="tab" aria-selected={one.id === mode.id && !libraryOpen}
-                onClick={() => { setModeId(one.id); setProblem(null); setFiles([]); setLibraryOpen(false); }}
-                className={`h-6 rounded-md px-2.5 text-[12px] font-medium transition ${one.id === mode.id && !libraryOpen ? 'bg-[var(--bg-panel)] text-[var(--text)] shadow-sm' : 'text-[var(--text-muted)] hover:text-[var(--text)]'}`}>
-                {t(`audioWork.mode.${one.word}`)}
+        {shelfable ? (
+          <div className="mb-1.5 flex items-center gap-0.5" role="tablist">
+            {(['make', 'shelf'] as const).map((one) => (
+              <button key={one} type="button" role="tab" aria-selected={source === one}
+                onClick={() => { setSource(one); setProblem(null); }}
+                className={`h-6 rounded-md px-2.5 text-[12px] font-medium transition ${source === one ? 'bg-[var(--bg-field)] text-[var(--text)]' : 'text-[var(--text-muted)] hover:text-[var(--text)]'}`}>
+                {t(`audioWork.source.${one}`)}
               </button>
             ))}
           </div>
-          {/* N3：本地音乐库的入口紧挨着「转风格」右边；与音效库共用同一套面板与交互 */}
-          {domain === 'music' ? (
-            <button type="button" aria-pressed={libraryOpen} onClick={() => setLibraryOpen((was) => !was)}
-              className={`ml-auto inline-flex h-6 items-center gap-1 rounded-md px-2 text-[12px] font-medium transition ${libraryOpen ? 'bg-[var(--bg-pressed)] text-[var(--text)]' : 'text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text)]'}`}>
-              <Music2 size={12} />{t('audioWork.tab.musicLibrary')}
-            </button>
-          ) : null}
-        </div>
-        <div className="mt-1.5">
-          <AudioModelBar kind={mode.kind} onOpenSettings={onOpenSettings} />
-        </div>
+        ) : null}
+        {source === 'make' ? (
+          <>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <div className="flex max-w-full flex-wrap items-center gap-0.5 rounded-lg bg-[var(--bg-field)] p-0.5" role="tablist">
+                {modes.map((one) => (
+                  <button key={one.id} type="button" role="tab" aria-selected={one.id === mode.id}
+                    onClick={() => { setModeId(one.id); setProblem(null); setFiles([]); }}
+                    className={`h-6 rounded-md px-2.5 text-[12px] font-medium transition ${one.id === mode.id ? 'bg-[var(--bg-panel)] text-[var(--text)] shadow-sm' : 'text-[var(--text-muted)] hover:text-[var(--text)]'}`}>
+                    {t(`audioWork.mode.${one.word}`)}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div className="mt-1.5">
+              <AudioModelBar kind={mode.kind} onOpenSettings={onOpenSettings} />
+            </div>
+          </>
+        ) : null}
       </div>
 
-      {/* the work: what is asked for on the left, what came of it on the right — two columns only when this
-          drawer itself is wide enough (a viewport breakpoint would split a 320px drawer in two on a wide screen),
-          and one scrolling column when docked at the bottom, where height is what is short */}
-      {libraryOpen ? (
-        /* N3：本地音乐库——与「我的音效」同一套面板（波形、双视图、左键拖拽、预览框选），数据源独立 */
-        <div className="min-h-0 flex-1 bg-[var(--bg-panel)]">
-          <SfxLibraryPanel scope="music" onAdd={(asset) => onAdd?.(asset.path, asset.duration > 0 ? Math.round(asset.duration * 1000) : undefined)} />
+      {source === 'shelf' ? (
+        <div className="min-h-0 flex-1 overflow-hidden">
+          <SfxLibraryPanel
+            audioPlayer={audioPlayer}
+            scope={domain === 'music' ? 'music' : 'sfx'}
+            onAdd={onAdd ? (asset) => onAdd(asset.path, asset.duration > 0 ? Math.round(asset.duration * 1000) : undefined) : undefined}
+          />
         </div>
       ) : (
+      /* the work: what is asked for on the left, what came of it on the right — two columns only when this
+          drawer itself is wide enough (a viewport breakpoint would split a 320px drawer in two on a wide screen),
+          and one scrolling column when docked at the bottom, where height is what is short */
       <div className={stacked
         ? 'flex min-h-0 flex-1 flex-col gap-px overflow-y-auto bg-[var(--border)]'
         : 'grid min-h-0 flex-1 grid-cols-1 grid-rows-[minmax(0,1fr)_minmax(0,1fr)] gap-px overflow-y-auto bg-[var(--border)] @[560px]:grid-cols-2 @[560px]:grid-rows-1'}>
@@ -810,8 +933,11 @@ export function AudioWorkbench({ domain, folder, projectId, onOpenSettings, onAd
                 )
               ) : null}
 
-              {/* how long: a piece of music, a sound effect, or the part added behind a continued one */}
-              {mode.verb === 'music' || mode.verb === 'sfx' ? (
+              {/* how long: a piece of music, a sound effect, or the part added behind a continued one.
+                  yue2 fixes a song's length in its engine, so the field goes away for it. */}
+              {mode.verb === 'music' && songs ? (
+                <p className="mt-3 text-[11.5px] leading-relaxed text-[var(--text-faint)]">{t('aiAudio.yue2Fixed')}</p>
+              ) : mode.verb === 'music' || mode.verb === 'sfx' ? (
                 <div className="mt-3 flex items-end gap-2">
                   <div className="shrink-0">
                     <label className={LABEL} htmlFor="audio-work-seconds">{t('aiAudio.seconds')}</label>
@@ -832,6 +958,13 @@ export function AudioWorkbench({ domain, folder, projectId, onOpenSettings, onAd
                   <input id="audio-work-style" value={style} onChange={(e) => setStyle(e.target.value)}
                     placeholder={songs ? t('aiAudio.stylePlaceholder') : t('aiAudio.styleHint')} className={`${FIELD} mt-1`} />
                   {songs ? <p className="mt-1 text-[11px] leading-relaxed text-[var(--text-faint)]">{t('audioWork.style.note')}</p> : null}
+                  {songs && mode.mode === undefined ? (
+                    <label className="mt-2 flex cursor-pointer items-center gap-2 text-[11.5px] text-[var(--text-muted)]">
+                      <input type="checkbox" checked={instrumental} onChange={(e) => setInstrumental(e.target.checked)}
+                        className="size-3.5 accent-[var(--accent)]" />
+                      {t('audioWork.instrumental')}
+                    </label>
+                  ) : null}
                 </>
               ) : null}
 
@@ -865,7 +998,7 @@ export function AudioWorkbench({ domain, folder, projectId, onOpenSettings, onAd
                   </button>
                 ) : (
                   <button type="button" onClick={() => void generate()} disabled={!mode.live || !ready || !filled || !root || (isBreeze && !breezeReady)}
-                    className="inline-flex h-8 items-center gap-1.5 rounded-md bg-[var(--accent)] px-3 text-[12px] font-medium text-[var(--on-accent)] hover:brightness-110 disabled:cursor-default disabled:opacity-40">
+                    className="inline-flex h-8 items-center gap-1.5 rounded-md border border-[var(--generate-border)] bg-[var(--generate-bg)] px-3 text-[12px] font-medium text-[var(--generate-fg)] transition hover:opacity-90 disabled:cursor-default disabled:opacity-40">
                     <Sparkles size={13} />{mode.verb === 'tts' ? t('audioWork.speak') : t('audioWork.generate')}
                   </button>
                 )}
@@ -886,7 +1019,7 @@ export function AudioWorkbench({ domain, folder, projectId, onOpenSettings, onAd
 
         <div className={stacked ? 'min-h-0 min-w-0 shrink-0 bg-[var(--bg-panel)] px-3 py-3' : 'min-h-0 min-w-0 overflow-y-auto bg-[var(--bg-panel)] px-3 py-3'}>
           <div className="mb-2 text-[11px] font-medium text-[var(--text-faint)]">{t('audioWork.results')}</div>
-          <AudioResultList items={shown} folders={shelf} onFoldersChange={changeShelf} favorites={favorites} onAdd={onAdd ? addToFilm : undefined}
+          <AudioResultList domain={domain} audioPlayer={audioPlayer} items={shown} folders={shelf} onFoldersChange={changeShelf} favorites={favorites} onAdd={onAdd ? addToFilm : undefined}
             onDownload={download} onFavorite={(id) => setFavorites((kept) => (kept.includes(id) ? kept.filter((one) => one !== id) : [...kept, id]))}
             onRetry={retry} onCancel={cancel} onDetails={() => {}} />
         </div>

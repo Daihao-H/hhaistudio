@@ -189,6 +189,14 @@ test('a sticker, text or effect of the library let go on the main track goes ove
   assert.equal(assetDropSpot(video, withMain, { lane: 1, band: 'body' }, 12_000, 'insert')?.action, 'into');
 });
 
+test('a data chart of the library let go on the main track goes over it, like a sticker', () => {
+  const withMain = tracks.map((tr, i) => (i === 1 ? { ...tr, main: true } : tr));
+  const chart = { path: 'openfilm/charts/bar/files/chart.html', name: 'Bar chart', kind: 'mg' as const, durationMs: 5000, saved: 'openfilm/charts/bar', chartSpec: '{"kind":"bar"}' };
+  /* free on the page track above: there; taken there too: a new track right above the main one */
+  assert.deepEqual(assetDropSpot(chart, withMain, { lane: 1, band: 'body' }, 12_000, 'insert'), { action: 'into', laneIndex: 0, lane: 'doc-0', docIndex: 0, locked: false });
+  assert.deepEqual(assetDropSpot(chart, withMain, { lane: 1, band: 'body' }, 2000), { action: 'new-track', laneIndex: 1, docAt: 1 });
+});
+
 test('a main track with no film on it, only stickers, takes another sticker in its gap', () => {
   const stickers = tracks.map((tr, i) => (i === 1 ? { ...tr, main: true, overlay: true } : tr));
   const sticker = { path: 'openfilm/stickers/tap/files/tap.html', name: 'Tap', kind: 'mg' as const, durationMs: 3000, saved: 'openfilm/stickers/tap' };

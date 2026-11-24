@@ -24,8 +24,9 @@ const GONE_RECHECK_MS = 400;
 const PRESENCE_MS = 1000;
 
 /* Studio's own half-written files (a file written whole through a random-named sibling, atomic.mjs; an import
-   streaming in, files.mjs): only the result is a change */
-const WRITING = /(^|[/\\])([^/\\]+\.[0-9a-f-]{8,}\.tmp|\.\d+\.\d+\.importing)$/;
+   streaming in, files.mjs): only the result is a change. A whole path segment matches, so everything landing INSIDE
+   an `.importing` folder is ignored too — a folder import of ten thousand files must not fire ten thousand refreshes. */
+const WRITING = /(^|[/\\])([^/\\]+\.[0-9a-f-]{8,}\.tmp|\.\d+\.\d+\.importing)([/\\]|$)/;
 
 /**
  * `files`: `paths` are the files that changed (folder relative), or none when the system could not say.

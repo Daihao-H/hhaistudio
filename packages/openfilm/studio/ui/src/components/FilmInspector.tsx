@@ -26,6 +26,7 @@ import {
   FILM_DEFAULT_STAGE, FILM_SPEED_MAX, FILM_SPEED_MIN, filmClipKind, filmGainDbToVolume, filmSrcIsStill, filmVolumeToGainDb,
   parseFilmDocLoc, type FilmOverride,
 } from '@/lib/film';
+import type { MediaKind } from '@/lib/effects/model.ts';
 import { useT } from '@/i18n';
 import { groupDragged, wrapDeg, type GroupDrag } from '@/lib/stage-gesture';
 import {
@@ -35,6 +36,7 @@ import {
 import type { OverrideGeometry } from '@/lib/film-overrides';
 import { plainClipRefusal, type ClipEdit } from '@/lib/film-clip-edits';
 import { clipFieldPart, clipFields, compactBox, transformOf } from '@/lib/stage-clip';
+import { fitBoxFor, fitModeOf, writtenFitBox } from '@/lib/clip-fit';
 import type { TimelineBlock } from '@/lib/timeline-layout';
 import { editsForMoves } from '@/lib/timeline-drag';
 import { dbToVolume, VOLUME_DB_MAX, VOLUME_DB_MIN, volumeToDb } from '@/lib/loudness';
@@ -67,6 +69,9 @@ import { PictureInput, PropertiesSection, type PropsHost } from './PropertiesSec
 import { TextInspector } from './TextInspector';
 import { isFilterLayer, isTextClip } from '@/lib/library';
 import { FilterLayerSection } from './FilterLayerSection';
+import { EffectChainPanel, type FxPanelActions } from './effects/EffectChainPanel';
+import { chartOf, withChartAttrs } from '@/lib/chart/clip-binding';
+import { ChartEditorPanel } from './library/chart/ChartEditorPanel';
 import { propOf, withProp, withoutProp, type ComponentProp } from '@/lib/component-props';
 import { layerTarget } from '@/lib/stage-layers';
 import type { StagePictureActions } from './stage-menu';
@@ -174,6 +179,8 @@ export const FilmInspector = React.memo(function FilmInspector({
   motionSection,
   clipLookOf,
   onPreviewLook,
+  fxClipOf,
+  fxActions,
   stage,
   onStartCrop,
   onEditMask,
@@ -251,6 +258,10 @@ export const FilmInspector = React.memo(function FilmInspector({
   clipLookOf?: (clipLoc: string) => { css: string; look: ClipLook | null; cls?: string } | null;
   /** Shows a clip in CSS not kept yet while a look value is dragged (null: its own again). */
   onPreviewLook?: (clipLoc: string, css: string | null) => void;
+  /** The document clip behind a film.html location, for the fixed-effect cards. */
+  fxClipOf?: (loc: string) => Readonly<Record<string, unknown>> | null;
+  /** The FX state bridge supplied by useFilm; absent when the inspector is read-only. */
+  fxActions?: FxPanelActions;
   /** The film's stage (for a clip's place when it is not on screen). */
   stage?: { w: number; h: number } | null;
   /** Crop & fill's Crop button: the picture's crop on the picture itself. */
@@ -341,6 +352,8 @@ export const FilmInspector = React.memo(function FilmInspector({
             {...(motionSection ? { motionSection } : {})}
             {...(clipLookOf ? { clipLookOf } : {})}
             {...(onPreviewLook ? { onPreviewLook } : {})}
+            {...(fxClipOf ? { fxClipOf } : {})}
+            {...(fxActions ? { fxActions } : {})}
             {...(onStartCrop ? { onStartCrop } : {})}
             {...(onEditMask ? { onEditMask } : {})}
             {...(maskAsk && maskAsk.clipLoc === clip.loc ? { maskAsk } : {})}
@@ -1384,7 +1397,7 @@ function clipsLook(
  * can only be looked at.
  */
 function ClipPanel({
-  block, onMain, speedFloor, geometry, stage, onEdit, onPreviewClip, pageChangesOf, replaceEntries, templateSection, motionSection, clipLookOf, onPreviewLook, onStartCrop, onEditMask, maskAsk,
+  block, onMain, speedFloor, geometry, stage, onEdit, onPreviewClip, pageChangesOf, replaceEntries, templateSection, motionSection, clipLookOf, onPreviewLook, fxClipOf, fxActions, onStartCrop, onEditMask, maskAsk,
   onMaskAsked, fades, propsHostOf,
 }: {
   fades?: ReadonlyMap<string, FadeMs>;
@@ -1408,6 +1421,8 @@ function ClipPanel({
   pageChangesOf?: (clipLoc: string) => PageChanges | null;
   clipLookOf?: (clipLoc: string) => { css: string; look: ClipLook | null; cls?: string } | null;
   onPreviewLook?: (clipLoc: string, css: string | null) => void;
+  fxClipOf?: (loc: string) => Readonly<Record<string, unknown>> | null;
+  fxActions?: FxPanelActions;
   onStartCrop?: () => void;
   onEditMask?: (session: MaskSession | null) => void;
   maskAsk?: { shape: MaskShape | 'none'; n: number } | null;
@@ -1433,6 +1448,8 @@ function ClipPanel({
     });
   };
   const what = clipWhat(block);
+  /* a data chart (its spec on the clip's data-chart attrs): the panel below edits it whole */
+  const chart = chartOf(block);
   const picture = isPicture(block);
   const own = block.size ?? null;
   const geo = geometry ?? (own ? computedGeometry(block, own, stage) : null);
@@ -1463,6 +1480,18 @@ function ClipPanel({
           {/* a line of words of the library's text component: its own text, word art and motion; any other page its properties */}
           {/* a template of the library first: its places, its words, picked whole */}
           {templateSection?.([block])}
+          {/* a data chart's editor, first of all: its data, its words, its look, its motion (lib/chart) */}
+          {chart && loc ? (
+            <ChartEditorPanel
+              spec={chart.spec}
+              problems={chart.problems}
+              editable={chart.spec.editable && editable}
+              onChange={(next) => {
+                const attrs = withChartAttrs(block.attrs, next);
+                void commit([{ loc, prop: 'attrs', value: attrs as unknown as Record<string, unknown> }]);
+              }}
+            />
+          ) : null}
           {isFilterLayer(block.src) && lookOf && loc ? (
             <FilterLayerSection css={lookOf.css} onPreview={(css) => onPreviewLook?.(loc, css)}
               onCommit={(css) => commit([{ loc, prop: 'style', value: css }])} />
@@ -1489,6 +1518,20 @@ function ClipPanel({
           {docLoc && block.clipId ? <FadeSection t={t} blocks={[block]} fades={fades} commit={commit} /> : null}
           {/* how it comes in, goes out and moves while shown */}
           {motionSection?.(block)}
+          {/* FX: video/pictures get motion + standard effects, sounds get the sound tab (no duplicate sections) */}
+          {fxActions && fxClipOf && loc && docLoc ? (() => {
+            const clip = fxClipOf(loc);
+            if (!clip) return null;
+            const kind: MediaKind = filmClipKind(block.src ?? '') === 'audio' ? 'audio' : block.kind === 'mg' ? 'mg' : block.kind === 'video' ? 'video' : 'image';
+            return kind === 'audio' ? (
+              <EffectChainPanel variant="sound" loc={loc} clip={clip} kind={kind} actions={fxActions} disabled={!editable} />
+            ) : (
+              <>
+                <EffectChainPanel variant="motion" loc={loc} clip={clip} kind={kind} actions={fxActions} disabled={!editable} />
+                <EffectChainPanel variant="effects" loc={loc} clip={clip} kind={kind} actions={fxActions} disabled={!editable} />
+              </>
+            );
+          })() : null}
           {look ? (
             <>
               <CropSection
@@ -1500,6 +1543,18 @@ function ClipPanel({
                 own={own}
                 /* cropping on the picture is a video's or a still's (a page, a sticker, crops by its numbers here) */
                 {...(onStartCrop && block.kind === 'video' ? { onStartCrop } : {})}
+                /* the fit is the clip's box as much as its CSS: contain, cover and fill are sizes (lib/clip-fit) */
+                {...(block.kind === 'video' && own ? { onFit: (mode: 'contain' | 'cover' | 'fill') => {
+                  const css = lookOf?.css ?? '';
+                  const next = fitBoxFor(own, stage, block.box ?? null, fitModeOf(declared(css, 'object-fit')), mode);
+                  const style = withDeclarations(css, { 'object-fit': mode });
+                  const edits: ClipEdit[] = [{ loc: loc!, prop: 'style', value: style || null }];
+                  if (next) {
+                    const box = writtenFitBox(next, stage);
+                    edits.unshift({ loc: loc!, prop: 'box', value: box as unknown as Record<string, unknown> | null });
+                  }
+                  void commit(edits);
+                } } : {})}
               />
               <MaskSection
                 look={look}

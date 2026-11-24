@@ -12,21 +12,27 @@
  * refresh are the same in-flight request, so neither doubles the server's work.
  */
 import React from 'react';
-import { ChevronDown, ChevronRight, FolderPlus, LayoutGrid, List, RotateCw, Search, X } from 'lucide-react';
+import { createPortal } from 'react-dom';
+import { ChevronDown, ChevronRight, Download, FolderInput, FolderPlus, LayoutGrid, List, RotateCw, Search, Trash2, Upload, X } from 'lucide-react';
 import { api } from '@/api';
 import { useT } from '@/i18n';
-import { peekResourceDrag, readResourceDragData } from '@/lib/resource-drag';
+import { canDragOutFiles, exportFilesToFolder, peekResourceDrag, readResourceDragData } from '@/lib/resource-drag';
+import { SelectionModel } from '@/lib/selection';
 import { Empty } from '../icons';
 import { StatusNote } from '../StatusNote';
+import { Card, CardActions, CardButton } from '../../Card';
+import { ConfirmDialog } from '../../ConfirmDialog';
 import {
-  addRoot, createFolder, deleteFolder, fileUrl, libraryPage, listFolders, listRoots, moveAsset, removeRoot,
+  addRoot, createFolder, deleteAssets, deleteFolder, fileUrl, folderStats, importAssets, libraryPage, listFolders,
+  listRoots, moveAsset, moveMany, pickFiles, removeRoot, renameFolder,
   type LibraryScope, type SfxAsset, type SfxFolder, type SfxRoot,
 } from './lib/api';
 import { scanOnce, useScanning, useUnreachableRoots } from './lib/scan-coordinator';
 import { SFX_CARD_HEIGHT, SFX_ROW_HEIGHT, SfxCard, SfxRow } from './SfxRow';
 import { VirtualList } from './VirtualList';
-import { AudioClipDialog, type AudioClipSource } from '../audio/AudioClipDialog';
 import { sfxWaveUrl } from '../audio/AudioPeakWave';
+import type { AudioPreviewItem } from '../audio/AudioPreview';
+import type { Player } from '../AudioList';
 
 /* rows a page holds (the server's own default) */
 const PAGE = 80;
@@ -36,6 +42,18 @@ const VIEW_KEYS = { sfx: 'openfilm.sfxLibrary.view', music: 'openfilm.musicLibra
 type SfxView = 'grid' | 'list';
 function viewAtStart(scope: LibraryScope): SfxView {
   try { return localStorage.getItem(VIEW_KEYS[scope]) === 'grid' ? 'grid' : 'list'; } catch { return 'list'; }
+}
+
+/* the folder rail's width: wide enough for a whole Eagle root name at first, and the person can drag it wider */
+const RAIL_KEYS = { sfx: 'openfilm.sfxLibrary.railWidth', music: 'openfilm.musicLibrary.railWidth' } as const;
+const RAIL_MIN = 132;
+const RAIL_MAX = 460;
+const RAIL_DEFAULT = 240;
+function railAtStart(scope: LibraryScope): number {
+  try {
+    const held = Number(localStorage.getItem(RAIL_KEYS[scope]));
+    return Number.isFinite(held) && held >= RAIL_MIN && held <= RAIL_MAX ? held : RAIL_DEFAULT;
+  } catch { return RAIL_DEFAULT; }
 }
 
 /* the grid's narrowest card, and the air between cards: the columns that fit the room are drawn */
@@ -48,6 +66,7 @@ type Root = SfxRoot;
 interface Page { items: SfxAsset[]; total: number; ready: boolean }
 
 const FIRST: Page = { items: [], total: 0, ready: false };
+const previewId = (asset: SfxAsset, scope: LibraryScope) => `local:${scope}:${asset.id}`;
 
 /** 展开态 / 拖放目标的键：根目录用其路径，文件夹用「根 + 相对路径」，两者不会撞。 */
 const openKey = (root: string, rel: string) => `${root}\u0000${rel}`;
@@ -62,6 +81,27 @@ function folderOfPath(at: string, root: string): string | null {
   const rest = full.slice(base.length + 1);
   const cut = rest.lastIndexOf('/');
   return cut < 0 ? '' : rest.slice(0, cut);
+}
+
+/** 桌面壳给的文件的绝对路径（preload 暴露的 pathForFile）；浏览器里拿不到，返回 ''。 */
+function nativePathOf(file: File): string {
+  const native = (window as unknown as { openfilmNative?: { pathForFile?: (f: File) => string } }).openfilmNative;
+  try {
+    return native?.pathForFile?.(file) ?? '';
+  } catch {
+    return '';
+  }
+}
+
+/** 从系统里拖进来的文件（而不是面板自己的素材拖拽）。 */
+function isFileDrag(data: DataTransfer | null): boolean {
+  return Boolean(data && Array.from(data.types).includes('Files'));
+}
+
+/** 一个字节数，按人读的样子：840 KB / 12.4 MB。 */
+function bytesText(bytes: number): string {
+  if (!(bytes > 0)) return '0 KB';
+  return bytes < 1e6 ? `${Math.max(1, Math.round(bytes / 1024))} KB` : `${(bytes / 1e6).toFixed(1)} MB`;
 }
 
 /**
@@ -83,7 +123,7 @@ export function pathProblem(at: string, roots: readonly Root[]): 'duplicate' | '
   return null;
 }
 
-export function SfxLibraryPanel({ onAdd, scope = 'sfx' }: { onAdd?: (asset: SfxAsset) => void; scope?: LibraryScope } = {}) {
+export function SfxLibraryPanel({ audioPlayer, onAdd, scope = 'sfx' }: { audioPlayer: Player<AudioPreviewItem>; onAdd?: (asset: SfxAsset) => void; scope?: LibraryScope }) {
   const t = useT();
   const [roots, setRoots] = React.useState<Root[]>([]);
   /* the folder shown ('' is all of them), the words typed and the words searched */
@@ -100,14 +140,12 @@ export function SfxLibraryPanel({ onAdd, scope = 'sfx' }: { onAdd?: (asset: SfxA
   const [typing, setTyping] = React.useState(false);
   const [path, setPath] = React.useState('');
   const [picked, setPicked] = React.useState<string | null>(null);
-  const [hearing, setHearing] = React.useState<{ id: string; state: 'loading' | 'playing' | 'paused' | 'failed' } | null>(null);
-  /* how far the one being heard has played, in ms (the waveform lights that share) */
-  const [heardMs, setHeardMs] = React.useState(0);
   /* the list's view (tiles or lines), and the room its box has: the grid's columns are read from it */
   const [view, setView] = React.useState<SfxView>(() => viewAtStart(scope));
+  /* the folder rail, resizable so a long Eagle root and folder name are readable in full */
+  const [railWidth, setRailWidth] = React.useState(() => railAtStart(scope));
+  React.useEffect(() => { setRailWidth(railAtStart(scope)); }, [scope]);
   const [wide, setWide] = React.useState(0);
-  /* the sound being previewed: the part picked there is the part a drag carries */
-  const [clip, setClip] = React.useState<AudioClipSource | null>(null);
   /* 扫描态是共享单例的（启动扫描与本面板的刷新是同一次）；不可访问目录由协调器在落定后给出 */
   const scanning = useScanning();
   const unreachable = useUnreachableRoots();
@@ -120,9 +158,38 @@ export function SfxLibraryPanel({ onAdd, scope = 'sfx' }: { onAdd?: (asset: SfxA
   const [tree, setTree] = React.useState<Record<string, SfxFolder[]>>({});
   const [creating, setCreating] = React.useState<{ root: string; rel: string } | null>(null);
   const [draft, setDraft] = React.useState('');
-  /* 文件夹的右键菜单（只有「删除」；是否为空由服务端判） */
+  /* 文件夹的右键菜单（导入 / 重命名 / 删除） */
   const [menu, setMenu] = React.useState<{ x: number; y: number; root: string; rel: string } | null>(null);
   const [dropAt, setDropAt] = React.useState<string | null>(null);
+  /* 正在改名的文件夹与它的草稿 */
+  const [renaming, setRenaming] = React.useState<{ root: string; rel: string } | null>(null);
+  const [renameDraft, setRenameDraft] = React.useState('');
+  /* 删除文件夹的确认框：先看规模，再二选一；永久删除还要输入名字 */
+  const [folderConfirm, setFolderConfirm] = React.useState<{
+    root: string; rel: string; name: string; files: number; bytes: number;
+    step: 'choice' | 'permanent'; typed: string; busy: boolean;
+  } | null>(null);
+  /* 从库里移出（只动索引）的确认框 */
+  const [assetConfirm, setAssetConfirm] = React.useState<{ paths: string[]; count: number; trash: boolean } | null>(null);
+  /* 「移动到…」的目标文件夹清单 */
+  const [moving, setMoving] = React.useState(false);
+  const [moveTargets, setMoveTargets] = React.useState<{ root: string; rel: string; label: string; depth: number }[] | null>(null);
+  /* 导入：正在复制、系统文件落在列表上的高亮 */
+  const [importing, setImporting] = React.useState(false);
+  const [fileOver, setFileOver] = React.useState(false);
+  /* 浏览的文件夹属于哪个根（'' 是全库）：导入要一个确切的落点 */
+  const [folderRoot, setFolderRoot] = React.useState<string | null>(null);
+
+  /* 多选：锚点 + 集合，列表顺序按当前页的条目；选中态另存一份 state 供渲染 */
+  const chooser = React.useRef(new SelectionModel());
+  const [selected, setSelected] = React.useState<ReadonlySet<string>>(() => new Set());
+  const syncSelected = React.useCallback(() => setSelected(new Set(chooser.current.ids)), []);
+  /* 框选：起点、位移、是否已经算过一帧 */
+  const band = React.useRef<{
+    x0: number; y0: number; add: boolean; active: boolean; frame: number; index0: number;
+  } | null>(null);
+  const [bandBox, setBandBox] = React.useState<{ left: number; top: number; width: number; height: number } | null>(null);
+  const shell = React.useRef<HTMLDivElement>(null);
 
   /* the page in flight, the list as the scroller's ask sees it, and the words and folder that ask belongs to */
   const generation = React.useRef(0);
@@ -223,17 +290,6 @@ export function SfxLibraryPanel({ onAdd, scope = 'sfx' }: { onAdd?: (asset: SfxA
     void createFolder(root, rel ? `${rel}/${name}` : name, scope).then(() => {
       cancelCreate();
       loadTree(root);
-    }, (error) => setProblem(error instanceof Error ? error.message : t('audioWork.sfxLib.genericError')));
-  };
-
-  /* 只删空目录：非空时服务端答「还有 N 个文件」，原样提示 */
-  const removeFolder = (root: string, rel: string) => {
-    setMenu(null);
-    setProblem(null);
-    void deleteFolder(root, rel, scope).then(() => {
-      loadTree(root);
-      if (folder === rel || folder.startsWith(`${rel}/`)) setFolder('');
-      setRound((n) => n + 1);
     }, (error) => setProblem(error instanceof Error ? error.message : t('audioWork.sfxLib.genericError')));
   };
 
@@ -351,7 +407,42 @@ export function SfxLibraryPanel({ onAdd, scope = 'sfx' }: { onAdd?: (asset: SfxA
   const pickView = (next: SfxView) => {
     setView(next);
     try { localStorage.setItem(VIEW_KEYS[scope], next); } catch { /* kept for this time only */ }
+  }
+
+  /* drag the seam beside the folder rail: the list keeps its room, the rail takes what is dragged, 132–460px */
+  const beginRailResize = (e: React.PointerEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const startX = e.clientX;
+    const startWidth = railWidth;
+    let width = startWidth;
+    let ended = false;
+    const move = (event: PointerEvent) => {
+      width = Math.max(RAIL_MIN, Math.min(RAIL_MAX, startWidth + event.clientX - startX));
+      setRailWidth(width);
+    };
+    const end = () => {
+      if (ended) return;
+      ended = true;
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', end);
+      window.removeEventListener('pointercancel', end);
+      document.body.style.cursor = '';
+      document.body.style.userSelect = '';
+      try { localStorage.setItem(RAIL_KEYS[scope], String(width)); } catch { /* kept for this time only */ }
+    };
+    document.body.style.cursor = 'col-resize';
+    document.body.style.userSelect = 'none';
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', end);
+    window.addEventListener('pointercancel', end);
   };
+
+  const keepRailWidth = (width: number) => {
+    const next = Math.max(RAIL_MIN, Math.min(RAIL_MAX, width));
+    setRailWidth(next);
+    try { localStorage.setItem(RAIL_KEYS[scope], String(next)); } catch { /* kept for this time only */ }
+  };;
   const columns = Math.max(1, Math.floor((wide + GAP) / (CARD_MIN + GAP)));
   /* the grid is a window of rows, each a row of cards: the same virtualization as the list */
   const tiles = React.useMemo(() => {
@@ -360,44 +451,355 @@ export function SfxLibraryPanel({ onAdd, scope = 'sfx' }: { onAdd?: (asset: SfxA
     return rows;
   }, [page.items, columns]);
 
-  /* the one player the panel has: a plain `<audio>` on the sound's own file, given up when the panel goes */
-  const voice = React.useRef<HTMLAudioElement | null>(null);
-  const sound = React.useCallback(() => {
-    let el = voice.current;
-    if (el) return el;
-    el = new Audio();
-    el.preload = 'none';
-    el.addEventListener('playing', () => setHearing((now) => (now ? { ...now, state: 'playing' } : now)));
-    el.addEventListener('pause', () => setHearing((now) => (now && now.state === 'playing' ? { ...now, state: 'paused' } : now)));
-    /* the waveform lights as far as it has played: the element says it a few times a second */
-    el.addEventListener('timeupdate', () => setHeardMs(el.currentTime * 1000));
-    el.addEventListener('ended', () => { setHearing(null); setHeardMs(0); });
-    el.addEventListener('error', () => setHearing((now) => (now ? { ...now, state: 'failed' } : now)));
-    voice.current = el;
-    return el;
-  }, []);
-  React.useEffect(() => () => {
-    const el = voice.current;
-    voice.current = null;
-    if (!el) return;
-    el.pause();
-    el.removeAttribute('src');
-    el.load();
-  }, []);
-  const play = (asset: SfxAsset) => {
-    const el = sound();
-    setPicked(asset.id);
+  /* ---------------------------------------------------------------- 多选 */
+
+  /* 选中跟着当前页的条目走；换搜索词 / 文件夹时清空，刷新（round）时保留 */
+  const listKey = `${folder}\u0000${query}`;
+  const lastFilter = React.useRef(listKey);
+  React.useEffect(() => {
+    chooser.current.setOrder(page.items.map((one) => one.id));
+    if (lastFilter.current !== listKey) {
+      lastFilter.current = listKey;
+      chooser.current.clear();
+    }
+    syncSelected();
+  }, [page.items, listKey, syncSelected]);
+
+  const chosenAssets = React.useMemo(() => page.items.filter((one) => selected.has(one.id)), [page.items, selected]);
+  /* ⌥ 拖出 / 导出用：选中的这些文件（没有多选时就它自己的那条） */
+  const chosenFiles = React.useMemo(() => chosenAssets.map((one) => one.path).filter(Boolean), [chosenAssets]);
+  /* 导出（多选拖出的降级）：把选中的文件复制到人挑的文件夹 */
+  const exportChosen = async () => {
+    const done = await exportFilesToFolder(chosenFiles, t('audioWork.sfxLib.exportSelected'));
+    if (done.cancelled) return;
+    setProblem(done.ok
+      ? t('audioWork.sfxLib.exported').replace('{n}', String(done.copied)).replace('{folder}', done.folder ?? '')
+      : t('audioWork.sfxLib.exportFailed'));
+  };
+
+  const chooseAsset = (asset: SfxAsset, e: React.MouseEvent) => {
+    chooser.current.click(asset.id, { ctrl: e.ctrlKey || e.metaKey, shift: e.shiftKey });
+    syncSelected();
+  };
+  const selectAllListed = () => {
+    chooser.current.selectAll();
+    syncSelected();
+  };
+  const clearSelected = () => {
+    chooser.current.clear();
+    syncSelected();
+  };
+
+  /* 删除（只动索引）：Delete 一次弹确认，Shift+Delete 想进回收站，没有回收站桥时服务端降级并回 note */
+  const askRemoveAssets = (trash: boolean) => {
+    const paths = chosenAssets.map((one) => one.path);
+    if (!paths.length) return;
+    setAssetConfirm({ paths, count: paths.length, trash });
+  };
+  const removeAssetsNow = () => {
+    const target = assetConfirm;
+    if (!target) return;
+    setAssetConfirm(null);
     setProblem(null);
-    if (hearing?.id === asset.id) {
-      if (el.paused) void el.play().catch(() => setHearing({ id: asset.id, state: 'failed' }));
-      else el.pause();
+    void deleteAssets({ paths: target.paths, trash: target.trash }, scope).then((done) => {
+      if (done.note === 'trash-unavailable') setNote(t('audioWork.sfxLib.binUnavailable'));
+      clearSelected();
+      setRound((n) => n + 1);
+    }, (error) => setProblem(error instanceof Error ? error.message : t('audioWork.sfxLib.genericError')));
+  };
+
+  /* 批量移动：只列选中素材所在的那几个根的文件夹，选一个就整批挪过去 */
+  const openMove = () => {
+    if (!chosenAssets.length) return;
+    const mine = new Set<string>();
+    for (const asset of chosenAssets) {
+      const root = roots.find((one) => folderOfPath(asset.path, one.path) !== null);
+      if (root) mine.add(root.path);
+    }
+    setMenu(null);
+    setMoving(true);
+    setMoveTargets(null);
+    void Promise.all([...mine].map(async (root) => {
+      const found = await listFolders(root, scope).catch(() => [] as SfxFolder[]);
+      return [
+        { root, rel: '', label: baseName(root), depth: 0 },
+        ...found.map((one) => ({ root, rel: one.path, label: one.name, depth: one.depth })),
+      ];
+    })).then((groups) => setMoveTargets(groups.flat()));
+  };
+  const moveChosen = (root: string, to: string) => {
+    const froms = chosenAssets.filter((one) => folderOfPath(one.path, root) !== null).map((one) => one.path);
+    setMoving(false);
+    setMoveTargets(null);
+    if (!froms.length) return;
+    setProblem(null);
+    void moveMany(root, froms, to, scope).then((done) => {
+      if (done.failed.length) {
+        setProblem(t('audioWork.sfxLib.moveFailed')
+          .replace('{n}', String(done.failed.length))
+          .replace('{why}', done.failed[0].error));
+      }
+      clearSelected();
+      loadTree(root);
+      setRound((n) => n + 1);
+    }, (error) => setProblem(error instanceof Error ? error.message : t('audioWork.sfxLib.genericError')));
+  };
+
+  /* ---------------------------------------------------------------- 导入 */
+
+  const importRoot = () => (folderRoot && roots.some((one) => one.path === folderRoot) ? folderRoot : roots[0]?.path ?? '');
+  const importFolderAt = (root: string) => (folderRoot === root ? folder : '');
+
+  const runImport = (root: string, at: string, paths: string[], keepStructure: boolean) => {
+    setProblem(null);
+    setNote(null);
+    setImporting(true);
+    void importAssets(root, at, paths, { keepStructure, onDuplicate: 'skip' }, scope).then((done) => {
+      setNote(t('audioWork.sfxLib.imported')
+        .replace('{imported}', String(done.imported))
+        .replace('{skipped}', String(done.skipped))
+        .replace('{failed}', String(done.failed.length)));
+      if (done.failed.length) setProblem(done.failed[0].error);
+      loadTree(root);
+      setRound((n) => n + 1);
+    }, (error) => setProblem(error instanceof Error ? error.message : t('audioWork.sfxLib.genericError')))
+      .finally(() => setImporting(false));
+  };
+
+  /* 工具条上的「导入文件」：系统的多选文件对话框；没有它（501）就退到「选一个文件夹，整包导入」 */
+  const chooseImport = () => {
+    const root = importRoot();
+    if (!root) {
+      setProblem(t('audioWork.sfxLib.importNoRoot'));
       return;
     }
-    el.pause();
-    el.src = fileUrl(asset.path, scope);
-    setHeardMs(0);
-    setHearing({ id: asset.id, state: 'loading' });
-    void el.play().catch(() => setHearing({ id: asset.id, state: 'failed' }));
+    const at = importFolderAt(root);
+    setProblem(null);
+    setNote(null);
+    void pickFiles(t('audioWork.sfxLib.importFiles')).then((paths) => {
+      if (paths.length) runImport(root, at, paths, false);
+    }).catch(() => {
+      void api.pickFolder(t('audioWork.sfxLib.importFiles')).then((pickedAt) => {
+        if (pickedAt) runImport(root, at, [pickedAt], true);
+      }).catch(() => setNote(t('audioWork.sfxLib.importNoPicker')));
+    });
+  };
+
+  /* 从系统拖进来的文件 / 文件夹：拿不到绝对路径（浏览器）就提示改用「导入文件」 */
+  const importDropped = (e: React.DragEvent, root: string, at: string) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setFileOver(false);
+    setDropAt(null);
+    const paths = Array.from(e.dataTransfer.files).map(nativePathOf).filter(Boolean);
+    if (!paths.length) {
+      setNote(t('audioWork.sfxLib.importNoPath'));
+      return;
+    }
+    runImport(root, at, paths, true);
+  };
+
+  /* ---------------------------------------------------------------- 文件夹治理 */
+
+  const beginRename = (root: string, rel: string) => {
+    setMenu(null);
+    setProblem(null);
+    setRenameDraft(rel.split('/').pop() ?? rel);
+    setRenaming({ root, rel });
+  };
+  const cancelRename = () => {
+    setRenaming(null);
+    setRenameDraft('');
+  };
+  const submitRename = (root: string, rel: string) => {
+    const name = renameDraft.trim();
+    const old = rel.split('/').pop() ?? rel;
+    if (!name || name === old) {
+      cancelRename();
+      return;
+    }
+    const parent = rel.includes('/') ? rel.slice(0, rel.lastIndexOf('/')) : '';
+    const next = parent ? `${parent}/${name}` : name;
+    setProblem(null);
+    void renameFolder(root, rel, name, scope).then(() => {
+      setRenaming(null);
+      setFolder((now) => (now === rel ? next : now.startsWith(`${rel}/`) ? next + now.slice(rel.length) : now));
+      setFolderRoot(root);
+      loadTree(root);
+    }, (error) => setProblem(error instanceof Error ? error.message : t('audioWork.sfxLib.genericError')));
+  };
+
+  const askDeleteFolder = (root: string, rel: string) => {
+    setMenu(null);
+    setProblem(null);
+    const name = rel.split('/').pop() ?? rel;
+    setFolderConfirm({ root, rel, name, files: 0, bytes: 0, step: 'choice', typed: '', busy: true });
+    void folderStats(root, rel, scope).then((stats) => {
+      setFolderConfirm((now) => (now && now.root === root && now.rel === rel
+        ? { ...now, files: stats.files, bytes: stats.bytes, busy: false }
+        : now));
+    }, () => {
+      /* 数不出来不妨碍删：仍给二选一，只是不报规模 */
+      setFolderConfirm((now) => (now && now.root === root && now.rel === rel ? { ...now, busy: false } : now));
+    });
+  };
+  const removeFolderNow = (mode: 'index' | 'delete') => {
+    const target = folderConfirm;
+    if (!target || target.busy) return;
+    setFolderConfirm((now) => (now ? { ...now, busy: true } : now));
+    setProblem(null);
+    void deleteFolder(target.root, target.rel, { mode }, scope).then(() => {
+      setFolderConfirm(null);
+      loadTree(target.root);
+      setFolder((now) => (now === target.rel || now.startsWith(`${target.rel}/`) ? '' : now));
+      clearSelected();
+      setRound((n) => n + 1);
+    }, (error) => {
+      setFolderConfirm((now) => (now ? { ...now, busy: false } : now));
+      setProblem(error instanceof Error ? error.message : t('audioWork.sfxLib.genericError'));
+    });
+  };
+
+  /* ---------------------------------------------------------------- 框选与键盘 */
+
+  const rowStep = view === 'grid' ? SFX_CARD_HEIGHT : SFX_ROW_HEIGHT;
+  const perRow = view === 'grid' ? columns : 1;
+
+  /* 指针落在第几行：滚动位置 + 该点在列表盒里的位置，按行高取整 */
+  const indexAt = (clientY: number) => {
+    const el = box.current;
+    const scroller = el?.querySelector<HTMLElement>('[data-sfx-scroller]') ?? null;
+    if (!el || !scroller) return 0;
+    const y = scroller.scrollTop + (clientY - el.getBoundingClientRect().top);
+    const row = Math.max(0, Math.floor(y / rowStep));
+    return Math.max(0, Math.min(page.items.length - 1, row * perRow));
+  };
+
+  const bandAt = (state: NonNullable<typeof band.current>, clientX: number, clientY: number) => {
+    const el = box.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    const x = clientX - rect.left;
+    const y = clientY - rect.top;
+    setBandBox({
+      left: Math.min(state.x0, x),
+      top: Math.min(state.y0, y),
+      width: Math.abs(x - state.x0),
+      height: Math.abs(y - state.y0),
+    });
+    const last = indexAt(clientY);
+    const from = Math.floor(Math.min(state.index0, last) / perRow) * perRow;
+    const to = Math.min(page.items.length - 1, Math.floor(Math.max(state.index0, last) / perRow) * perRow + perRow - 1);
+    chooser.current.marquee({ from, to }, state.add);
+    syncSelected();
+  };
+
+  const startBand = (e: React.PointerEvent) => {
+    if (e.button !== 0) return;
+    const target = e.target as HTMLElement;
+    /* 只在空白处起框：按在行 / 卡片 / 按钮上是选中或拖出，不是框选 */
+    if (target.closest('[data-sfx-row],[data-sfx-card],button,input,a,[role="menu"]')) return;
+    if (!page.items.length) return;
+    e.preventDefault();
+    const el = box.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    band.current = {
+      x0: e.clientX - rect.left,
+      y0: e.clientY - rect.top,
+      add: e.shiftKey,
+      active: false,
+      frame: 0,
+      index0: indexAt(e.clientY),
+    };
+    const move = (ev: PointerEvent) => {
+      const state = band.current;
+      if (!state) return;
+      if (!state.active && Math.hypot(ev.clientX - e.clientX, ev.clientY - e.clientY) < 5) return;
+      state.active = true;
+      if (state.frame) return;
+      state.frame = requestAnimationFrame(() => {
+        state.frame = 0;
+        bandAt(state, ev.clientX, ev.clientY);
+      });
+    };
+    const up = () => {
+      const state = band.current;
+      band.current = null;
+      setBandBox(null);
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      /* 只是点了一下空白：清空选择 */
+      if (state && !state.active && !state.add) clearSelected();
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up, { once: true });
+  };
+
+  const keyDown = (e: React.KeyboardEvent) => {
+    const el = e.target as HTMLElement | null;
+    if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable)) return;
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a') {
+      e.preventDefault();
+      e.stopPropagation();
+      selectAllListed();
+      return;
+    }
+    if (e.key === 'Escape') {
+      if (moveTargets || assetConfirm || folderConfirm || menu) return;
+      if (selected.size) {
+        e.stopPropagation();
+        clearSelected();
+      }
+      return;
+    }
+    if (e.key === 'Delete') {
+      e.preventDefault();
+      e.stopPropagation();
+      if (!assetConfirm) askRemoveAssets(e.shiftKey);
+    }
+  };
+
+  /* 面板里点一下就把键盘交给自己：Ctrl+A / Delete / Esc 只在这个面板里生效 */
+  const focusPanel = (e: React.PointerEvent) => {
+    const el = e.target as HTMLElement | null;
+    if (el?.closest('button,input,textarea,select,[contenteditable="true"]')) return;
+    shell.current?.focus({ preventScroll: true });
+  };
+
+  /* 删除文件夹的确认框：Esc 收起（永久删除那一步不允许在忙时收起） */
+  React.useEffect(() => {
+    if (!folderConfirm) return undefined;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      e.stopPropagation();
+      if (!folderConfirm.busy) setFolderConfirm(null);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [folderConfirm]);
+
+  /* One click uses the drawer's shared player: its source viewer also owns the inline trim. */
+  const play = (asset: SfxAsset) => {
+    const ms = asset.duration > 0 ? Math.round(asset.duration * 1000) : undefined;
+    setPicked(asset.id);
+    setProblem(null);
+    audioPlayer.toggle({
+      id: previewId(asset, scope),
+      name: asset.name,
+      playUrl: fileUrl(asset.path, scope),
+      peaksUrl: sfxWaveUrl(asset.id, scope),
+      sourceLabel: [t('audioWork.source.shelf'), t(scope === 'music' ? 'assetDrawer.cat_music' : 'assetDrawer.cat_sound'), asset.folder].filter(Boolean).join(' · '),
+      ...(ms ? { durationMs: ms } : {}),
+      dragBase: {
+        path: `assets/audio/${scope === 'music' ? 'music' : 'sfx'}/${asset.name}`,
+        bring: asset.path,
+        name: asset.name,
+        kind: 'audio',
+        ...(ms ? { durationMs: ms } : {}),
+        size: asset.size,
+      },
+    });
   };
 
   /* 立即刷新：并入协调器的在途单例（启动扫描与连点都只发一次 POST /scan）；落定后由上面的 round 机制重取 */
@@ -421,6 +823,7 @@ export function SfxLibraryPanel({ onAdd, scope = 'sfx' }: { onAdd?: (asset: SfxA
       setTyping(false);
       setPath('');
       setFolder('');
+      setFolderRoot(null);
       /* a folder just added has nothing indexed yet: it is walked now, not on the next visit */
       scan();
     }, () => setProblem(t('audioWork.sfxLib.genericError')));
@@ -451,6 +854,7 @@ export function SfxLibraryPanel({ onAdd, scope = 'sfx' }: { onAdd?: (asset: SfxA
       });
       setOpenRoots((held) => ({ ...held, [at]: false }));
       setFolder('');
+      setFolderRoot(null);
       setRound((n) => n + 1);
     }, () => setProblem(t('audioWork.sfxLib.genericError')));
   };
@@ -469,37 +873,70 @@ export function SfxLibraryPanel({ onAdd, scope = 'sfx' }: { onAdd?: (asset: SfxA
     );
   };
 
+  const eagleRoot = (at: string): boolean => Boolean(roots.find((root) => root.path === at)?.eagle);
+
   const renderLevel = (root: string, parent: string): React.ReactNode =>
     (children[root]?.[parent] ?? []).map((one) => renderFolder(root, one));
 
-  /* 一层文件夹：缩进按层级、点名字只筛这一层，右键删（空目录才行），拖放落到这一层 */
+  /* 一层文件夹：缩进按层级、点名字只筛这一层，右键导入 / 重命名 / 删除，拖放落到这一层 */
   const renderFolder = (root: string, one: SfxFolder): React.ReactNode => {
+    const eagle = eagleRoot(root);
     const key = openKey(root, one.path);
     const on = Boolean(openFolders[key]);
     const kids = children[root]?.[one.path] ?? [];
     const selected = folder === one.path;
+    const editing = renaming?.root === root && renaming.rel === one.path;
     return (
       <React.Fragment key={key}>
         <div
           style={{ paddingLeft: 4 + one.depth * 10 }}
-          onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); setMenu({ x: e.clientX, y: e.clientY, root, rel: one.path }); }}
-          onDragOver={(e) => dragOver(e, key)}
+          onContextMenu={(e) => { if (eagle) return; e.preventDefault(); e.stopPropagation(); setMenu({ x: e.clientX, y: e.clientY, root, rel: one.path }); }}
+          onDragOver={(e) => {
+            if (eagle) return;
+            if (isFileDrag(e.dataTransfer)) {
+              e.preventDefault();
+              e.stopPropagation();
+              e.dataTransfer.dropEffect = 'copy';
+              setDropAt(key);
+              return;
+            }
+            dragOver(e, key);
+          }}
           onDragLeave={() => setDropAt((held) => (held === key ? null : held))}
-          onDrop={(e) => dropOn(e, root, one.path)}
+          onDrop={(e) => {
+            if (eagle) return;
+            if (isFileDrag(e.dataTransfer)) {
+              importDropped(e, root, one.path);
+              return;
+            }
+            dropOn(e, root, one.path);
+          }}
           className={`group/row relative flex items-center rounded-md ${dropAt === key ? 'bg-[var(--bg-hover)] ring-1 ring-[var(--accent)]' : ''}`}
         >
           <button type="button" onClick={() => toggleFolder(root, one.path)} aria-expanded={on} aria-label={one.name}
             className={`grid h-6 w-4 shrink-0 place-items-center ${kids.length ? 'text-[var(--text-faint)] hover:text-[var(--text)]' : 'invisible'}`}>
             {on ? <ChevronDown size={11} /> : <ChevronRight size={11} />}
           </button>
-          <button type="button" onClick={() => setFolder(one.path)} aria-pressed={selected} title={one.path}
-            className={`min-w-0 flex-1 truncate py-1.5 pr-5 text-left text-[12px] ${selected ? 'font-semibold text-[var(--accent)]' : 'font-medium text-[var(--text)] hover:text-[var(--accent)]'}`}>
-            {one.name}
-          </button>
-          <button type="button" onClick={() => startCreate(root, one.path)} aria-label={t('audioWork.sfxLib.newFolder')} title={t('audioWork.sfxLib.newFolder')}
-            className="absolute right-0 top-1/2 grid h-5 w-5 -translate-y-1/2 place-items-center rounded text-[var(--text-faint)] opacity-0 hover:bg-[var(--bg-pressed)] hover:text-[var(--text)] focus-visible:opacity-100 group-hover/row:opacity-100">
-            <FolderPlus size={11} />
-          </button>
+          {editing ? (
+            <form className="min-w-0 flex-1 pr-1" onSubmit={(e) => { e.preventDefault(); submitRename(root, one.path); }}>
+              <input autoFocus value={renameDraft} onChange={(e) => setRenameDraft(e.target.value)}
+                onBlur={cancelRename}
+                onKeyDown={(e) => { if (e.key === 'Escape') { e.preventDefault(); cancelRename(); } }}
+                aria-label={t('audioWork.sfxLib.renameFolder')}
+                className="h-6 w-full min-w-0 rounded bg-[var(--bg-field)] px-1.5 text-[11.5px] text-[var(--text)] outline-none focus:ring-1 focus:ring-[var(--accent)]" />
+            </form>
+          ) : (
+            <button type="button" onClick={() => { setFolder(one.path); setFolderRoot(root); }} aria-pressed={selected} title={one.path}
+              className={`min-w-0 flex-1 truncate py-1.5 pr-5 text-left text-[12px] ${selected ? 'font-semibold text-[var(--accent)]' : 'font-medium text-[var(--text)] hover:text-[var(--accent)]'}`}>
+              {one.name}
+            </button>
+          )}
+          {!editing ? (
+            <button type="button" onClick={() => startCreate(root, one.path)} aria-label={t('audioWork.sfxLib.newFolder')} title={t('audioWork.sfxLib.newFolder')}
+              className="absolute right-0 top-1/2 grid h-5 w-5 -translate-y-1/2 place-items-center rounded text-[var(--text-faint)] opacity-0 hover:bg-[var(--bg-pressed)] hover:text-[var(--text)] focus-visible:opacity-100 group-hover/row:opacity-100">
+              <FolderPlus size={11} />
+            </button>
+          ) : null}
         </div>
         {on ? (
           <>
@@ -513,29 +950,18 @@ export function SfxLibraryPanel({ onAdd, scope = 'sfx' }: { onAdd?: (asset: SfxA
 
   /* 状态条统一走 StatusNote：扫描中 > 语义加载 > 扫描完成；降级与不可访问目录各占一条 warn */
   const infoNote = scanning ? t('audioWork.sfxLib.scanning')
-    : semantic === 'loading' ? t('audioWork.sfxLib.semanticLoading')
-      : note;
+    : importing ? t('audioWork.sfxLib.importing')
+      : semantic === 'loading' ? t('audioWork.sfxLib.semanticLoading')
+        : note;
   const shown = page.items;
-  /* how far the one being heard has played, as the waveform reads it */
+  /* how far the shared player has played, as the waveform reads it */
   const playedOf = (asset: SfxAsset): number =>
-    (hearing?.id === asset.id && asset.duration > 0 ? Math.min(1, heardMs / (asset.duration * 1000)) : 0);
-  /* a click on a row opens the sound, its waveform and the part to put in; what a drag carries is that part */
-  const preview = (asset: SfxAsset) => {
-    setPicked(asset.id);
-    const ms = asset.duration > 0 ? Math.round(asset.duration * 1000) : undefined;
-    setClip({
-      name: asset.name,
-      playUrl: fileUrl(asset.path, scope),
-      peaksUrl: sfxWaveUrl(asset.id, scope),
-      ...(ms ? { durationMs: ms } : {}),
-      dragBase: {
-        path: `assets/audio/${scope === 'music' ? 'music' : 'sfx'}/${asset.name}`, bring: asset.path, name: asset.name, kind: 'audio',
-        ...(ms ? { durationMs: ms } : {}), size: asset.size,
-      },
-    });
-  };
+    (audioPlayer.item?.id === previewId(asset, scope) && audioPlayer.duration > 0
+      ? Math.min(1, audioPlayer.time / audioPlayer.duration)
+      : 0);
   return (
-    <div className="flex h-full min-h-0 min-w-0 flex-col outline-none" aria-busy={scanning}>
+    <div ref={shell} tabIndex={-1} onKeyDown={keyDown} onPointerDown={focusPanel}
+      className="flex h-full min-h-0 min-w-0 flex-col outline-none" aria-busy={scanning}>
       {/* the words, the walk, and one more folder */}
       <div className="flex shrink-0 items-center gap-1.5 px-3 pb-2 pt-2.5">
         <label className="flex h-8 min-w-0 flex-1 items-center gap-2 rounded-md bg-[var(--bg-field)] px-2.5 text-[var(--text-faint)] focus-within:ring-1 focus-within:ring-[var(--accent)]">
@@ -570,9 +996,15 @@ export function SfxLibraryPanel({ onAdd, scope = 'sfx' }: { onAdd?: (asset: SfxA
           className="grid h-8 w-8 shrink-0 place-items-center rounded-md text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text)] disabled:opacity-40 disabled:hover:bg-transparent">
           <RotateCw size={14} className={scanning ? 'animate-spin motion-reduce:animate-none' : ''} />
         </button>
-        <button type="button" onClick={choose} title={t('audioWork.sfxLib.addFolder')} aria-label={t('audioWork.sfxLib.addFolder')}
+        <button type="button" onClick={choose} title={t('audioWork.sfxLib.referenceFolder')} aria-label={t('audioWork.sfxLib.referenceFolder')}
           className="grid h-8 w-8 shrink-0 place-items-center rounded-md text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text)]">
           <FolderPlus size={15} />
+        </button>
+        {/* 复制进来的入口：系统多选文件对话框；拖进来的文件走列表上方的高亮区 */}
+        <button type="button" onClick={chooseImport} disabled={!roots.length || importing}
+          title={t('audioWork.sfxLib.importFilesHint')} aria-label={t('audioWork.sfxLib.importFilesHint')}
+          className="grid h-8 w-8 shrink-0 place-items-center rounded-md text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text)] disabled:opacity-40 disabled:hover:bg-transparent">
+          <Upload size={15} />
         </button>
       </div>
       {typing ? (
@@ -593,17 +1025,37 @@ export function SfxLibraryPanel({ onAdd, scope = 'sfx' }: { onAdd?: (asset: SfxA
 
       <div className="flex min-h-0 flex-1">
         {/* the folders, all of them first; one dropped with its "×" (the index keeps what it walked) */}
-        <nav aria-label={t('audioWork.sfxLib.foldersAriaLabel')} className="flex w-[132px] shrink-0 flex-col gap-1 overflow-y-auto border-r border-[var(--border)] px-2 pb-[calc(var(--drawer-under,0px)+10px)] pt-0.5">
-          <RailLine on={!folder} label={t(scope === 'music' ? 'audioWork.musicLib.allMusic' : 'audioWork.sfxLib.allSounds')} onClick={() => setFolder('')}>{t(scope === 'music' ? 'audioWork.musicLib.allMusic' : 'audioWork.sfxLib.allSounds')}</RailLine>
+        <nav aria-label={t('audioWork.sfxLib.foldersAriaLabel')} style={{ width: railWidth }}
+          className="flex shrink-0 flex-col gap-1 overflow-y-auto border-r border-[var(--border)] px-2 pb-[calc(var(--drawer-under,0px)+10px)] pt-0.5">
+          <RailLine on={!folder} label={t(scope === 'music' ? 'audioWork.musicLib.allMusic' : 'audioWork.sfxLib.allSounds')}
+            onClick={() => { setFolder(''); setFolderRoot(null); }}>{t(scope === 'music' ? 'audioWork.musicLib.allMusic' : 'audioWork.sfxLib.allSounds')}</RailLine>
           {roots.map((root) => {
             const rootOpen = Boolean(openRoots[root.path]);
             const key = openKey(root.path, '');
             return (
               <React.Fragment key={root.path}>
                 <div
-                  onDragOver={(e) => dragOver(e, key)}
+                  onContextMenu={(e) => { if (root.eagle) return; e.preventDefault(); e.stopPropagation(); setMenu({ x: e.clientX, y: e.clientY, root: root.path, rel: '' }); }}
+                  onDragOver={(e) => {
+                    if (root.eagle) return;
+                    if (isFileDrag(e.dataTransfer)) {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      e.dataTransfer.dropEffect = 'copy';
+                      setDropAt(key);
+                      return;
+                    }
+                    dragOver(e, key);
+                  }}
                   onDragLeave={() => setDropAt((held) => (held === key ? null : held))}
-                  onDrop={(e) => dropOn(e, root.path, '')}
+                  onDrop={(e) => {
+                    if (root.eagle) return;
+                    if (isFileDrag(e.dataTransfer)) {
+                      importDropped(e, root.path, '');
+                      return;
+                    }
+                    dropOn(e, root.path, '');
+                  }}
                   className={`group/root relative flex items-center rounded-md ${dropAt === key ? 'bg-[var(--bg-hover)] ring-1 ring-[var(--accent)]' : ''}`}
                 >
                   <button type="button" onClick={() => toggleRoot(root.path)} aria-expanded={rootOpen} aria-label={baseName(root.path)} title={root.path}
@@ -613,6 +1065,7 @@ export function SfxLibraryPanel({ onAdd, scope = 'sfx' }: { onAdd?: (asset: SfxA
                   <button type="button" onClick={() => toggleRoot(root.path)} title={root.path}
                     className="min-w-0 flex-1 truncate py-1.5 pr-10 text-left text-[12px] font-medium text-[var(--text)] hover:text-[var(--accent)]">
                     {baseName(root.path)}
+                    {root.eagle ? <span className="ml-1 rounded bg-[var(--bg-pressed)] px-1 py-px text-[9px] font-semibold tracking-wide text-[var(--text-faint)]">EAGLE</span> : null}
                   </button>
                   <button type="button" onClick={() => startCreate(root.path, '')} aria-label={t('audioWork.sfxLib.newFolder')} title={t('audioWork.sfxLib.newFolder')}
                     className="absolute right-5 top-1/2 grid h-5 w-5 -translate-y-1/2 place-items-center rounded text-[var(--text-faint)] opacity-0 hover:bg-[var(--bg-pressed)] hover:text-[var(--text)] focus-visible:opacity-100 group-hover/root:opacity-100">
@@ -633,19 +1086,141 @@ export function SfxLibraryPanel({ onAdd, scope = 'sfx' }: { onAdd?: (asset: SfxA
             );
           })}
         </nav>
+        <div
+          data-sfx-folder-resizer
+          role="separator"
+          aria-orientation="vertical"
+          aria-label={t('audioWork.sfxLib.resizeFolders')}
+          title={t('audioWork.sfxLib.resizeFolders')}
+          tabIndex={0}
+          aria-valuemin={RAIL_MIN}
+          aria-valuemax={RAIL_MAX}
+          aria-valuenow={railWidth}
+          onPointerDown={beginRailResize}
+          onDoubleClick={() => keepRailWidth(RAIL_DEFAULT)}
+          onKeyDown={(e) => {
+            if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+            e.preventDefault();
+            keepRailWidth(railWidth + (e.key === 'ArrowRight' ? 12 : -12));
+          }}
+          className="group relative z-10 -ml-px w-2 shrink-0 cursor-col-resize touch-none outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]"
+        >
+          <span className="pointer-events-none absolute inset-y-0 left-1/2 w-px -translate-x-1/2 bg-[var(--border)] transition-colors group-hover:bg-[var(--accent)] group-focus-visible:bg-[var(--accent)]" />
+        </div>
         {menu ? (
           <div data-sfx-folder-menu role="menu"
-            style={{ left: Math.min(menu.x, window.innerWidth - 152), top: Math.min(menu.y, window.innerHeight - 44) }}
-            className="fixed z-50 min-w-[132px] rounded-md border border-[var(--border)] bg-[var(--bg-raised)] p-1 shadow-[var(--shadow-lg)]">
-            <button type="button" role="menuitem" onClick={() => removeFolder(menu.root, menu.rel)}
+            style={{ left: Math.min(menu.x, window.innerWidth - 168), top: Math.min(menu.y, window.innerHeight - (menu.rel ? 116 : 52)) }}
+            className="fixed z-50 min-w-[148px] rounded-md border border-[var(--border)] bg-[var(--bg-raised)] p-1 shadow-[var(--shadow-lg)]">
+            <button type="button" role="menuitem"
+              onClick={() => {
+                const { root, rel } = menu;
+                setMenu(null);
+                void pickFiles(t('audioWork.sfxLib.importFolderHere')).then((paths) => {
+                  if (paths.length) runImport(root, rel, paths, false);
+                }).catch(() => setNote(t('audioWork.sfxLib.importNoPath')));
+              }}
               className="w-full truncate rounded px-2 py-1 text-left text-[12px] text-[var(--text)] hover:bg-[var(--bg-hover)]">
-              {t('audioWork.sfxLib.deleteFolder')}
+              {t('audioWork.sfxLib.importFolderHere')}
             </button>
+            {menu.rel ? (
+              <button type="button" role="menuitem" onClick={() => beginRename(menu.root, menu.rel)}
+                className="w-full truncate rounded px-2 py-1 text-left text-[12px] text-[var(--text)] hover:bg-[var(--bg-hover)]">
+                {t('audioWork.sfxLib.renameFolder')}
+              </button>
+            ) : null}
+            {menu.rel ? (
+              <button type="button" role="menuitem" onClick={() => askDeleteFolder(menu.root, menu.rel)}
+                className="w-full truncate rounded px-2 py-1 text-left text-[12px] text-[var(--err)] hover:bg-[var(--bg-hover)]">
+                {t('audioWork.sfxLib.deleteFolder')}
+              </button>
+            ) : null}
           </div>
         ) : null}
 
-        <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-          <div ref={box} className="min-h-0 flex-1 px-3">
+        <div
+          className="relative flex min-h-0 min-w-0 flex-1 flex-col"
+          onDragOver={(e) => {
+            if (!isFileDrag(e.dataTransfer)) return;
+            e.preventDefault();
+            e.dataTransfer.dropEffect = 'copy';
+            if (!fileOver) setFileOver(true);
+          }}
+          onDragLeave={(e) => {
+            if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
+            setFileOver(false);
+          }}
+          onDrop={(e) => {
+            if (!isFileDrag(e.dataTransfer)) return;
+            const root = importRoot();
+            if (!root) {
+              e.preventDefault();
+              setProblem(t('audioWork.sfxLib.importNoRoot'));
+              return;
+            }
+            importDropped(e, root, importFolderAt(root));
+          }}
+        >
+          {/* 浮出的选择条：已选 N 项、移动到…、删除（Delete）、取消 */}
+          {selected.size ? (
+            <div className="relative z-20 mx-3 mb-1 flex h-9 shrink-0 items-center gap-1 rounded-md border border-[var(--border)] bg-[var(--bg-raised)] px-2 shadow-[var(--shadow-lg)]">
+              <span className="min-w-0 flex-1 truncate text-[11.5px] tabular-nums text-[var(--text-muted)]">
+                {t('audioWork.sfxLib.selectionCount').replace('{n}', String(selected.size))}
+              </span>
+              <button type="button" onClick={openMove}
+                className="flex h-7 shrink-0 items-center gap-1 rounded px-1.5 text-[11.5px] text-[var(--text)] hover:bg-[var(--bg-hover)]">
+                <FolderInput size={12} />{t('audioWork.sfxLib.moveTo')}
+              </button>
+              {canDragOutFiles() ? (
+                <button type="button" onClick={() => void exportChosen()} title={t('audioWork.sfxLib.exportSelected')}
+                  className="flex h-7 shrink-0 items-center gap-1 rounded px-1.5 text-[11.5px] text-[var(--text)] hover:bg-[var(--bg-hover)]">
+                  <Download size={12} />{t('audioWork.sfxLib.exportSelected')}
+                </button>
+              ) : null}
+              <button type="button" onClick={() => askRemoveAssets(false)} title={t('audioWork.sfxLib.deleteHint')}
+                className="flex h-7 shrink-0 items-center gap-1 rounded px-1.5 text-[11.5px] text-[var(--err)] hover:bg-[var(--bg-hover)]">
+                <Trash2 size={12} />{t('audioWork.sfxLib.deleteSelected')}
+              </button>
+              <button type="button" onClick={clearSelected} aria-label={t('audioWork.sfxLib.clearSelection')}
+                className="grid h-7 w-6 shrink-0 place-items-center rounded text-[var(--text-faint)] hover:bg-[var(--bg-hover)] hover:text-[var(--text)]">
+                <X size={12} />
+              </button>
+            </div>
+          ) : null}
+          {/* 移动到…：列出现有文件夹，点一个就整批挪过去 */}
+          {moving ? (
+            <div className="absolute right-3 top-11 z-30 w-[220px] rounded-md border border-[var(--border)] bg-[var(--bg-raised)] p-1 shadow-[var(--shadow-lg)]">
+              <p className="px-2 py-1 text-[11px] font-medium text-[var(--text-faint)]">{t('audioWork.sfxLib.moveToTitle')}</p>
+              <div className="max-h-64 overflow-y-auto">
+                {moveTargets === null ? (
+                  <p className="px-2 py-1.5 text-[11.5px] text-[var(--text-faint)]">{t('audioWork.sfxLib.loading')}</p>
+                ) : moveTargets.length ? moveTargets.map((one) => (
+                  <button key={`${one.root}\u0000${one.rel}`} type="button" onClick={() => moveChosen(one.root, one.rel)}
+                    style={{ paddingLeft: 8 + one.depth * 10 }}
+                    title={one.rel || baseName(one.root)}
+                    className="block w-full truncate rounded px-2 py-1 text-left text-[11.5px] text-[var(--text)] hover:bg-[var(--bg-hover)]">
+                    {one.label}
+                  </button>
+                )) : <p className="px-2 py-1.5 text-[11.5px] text-[var(--text-faint)]">{t('audioWork.sfxLib.moveNoTargets')}</p>}
+              </div>
+              <button type="button" onClick={() => { setMoving(false); setMoveTargets(null); }}
+                className="mt-1 w-full rounded px-2 py-1 text-left text-[11.5px] text-[var(--text-muted)] hover:bg-[var(--bg-hover)]">
+                {t('audioWork.sfxLib.cancel')}
+              </button>
+            </div>
+          ) : null}
+          {/* 从系统拖进来：整块列表发亮，说明会复制一份进来 */}
+          {fileOver ? (
+            <div className="pointer-events-none absolute inset-2 z-10 grid place-items-center rounded-lg border-2 border-dashed border-[var(--accent)] bg-[var(--accent)]/10">
+              <span className="max-w-[80%] rounded bg-[var(--bg-raised)] px-2 py-1 text-center text-[11.5px] text-[var(--text)]">
+                {t('audioWork.sfxLib.importDrop')}
+              </span>
+            </div>
+          ) : null}
+          <div ref={box} onPointerDown={startBand} className="relative min-h-0 flex-1 px-3">
+            {bandBox ? (
+              <div className="pointer-events-none absolute z-10 rounded-sm border border-[var(--accent)] bg-[var(--accent)]/15"
+                style={bandBox} />
+            ) : null}
             {!page.ready ? (
               <p className="pt-8 text-center text-[12px] text-[var(--text-faint)]">{t('audioWork.sfxLib.loading')}</p>
             ) : problem && !shown.length ? null : !roots.length ? (
@@ -667,13 +1242,16 @@ export function SfxLibraryPanel({ onAdd, scope = 'sfx' }: { onAdd?: (asset: SfxA
                         key={asset.id}
                         asset={asset}
                         picked={picked === asset.id}
-                        playing={hearing?.id === asset.id && hearing.state !== 'failed'}
-                        failed={hearing?.id === asset.id && hearing.state === 'failed'}
+                        selected={selected.has(asset.id)}
+                        onSelect={(e) => chooseAsset(asset, e)}
+                        playing={audioPlayer.item?.id === previewId(asset, scope) && (audioPlayer.playing || audioPlayer.loading)}
+                        failed={audioPlayer.item?.id === previewId(asset, scope) && audioPlayer.status === 'error'}
                         played={playedOf(asset)}
                         onPlay={() => play(asset)}
-                        onPreview={() => preview(asset)}
+                        onPreview={() => play(asset)}
                         onAdd={onAdd ? () => onAdd(asset) : undefined}
                         scope={scope}
+                        files={selected.has(asset.id) && chosenFiles.length > 1 ? chosenFiles : undefined}
                       />
                     ))}
                   </div>
@@ -690,13 +1268,16 @@ export function SfxLibraryPanel({ onAdd, scope = 'sfx' }: { onAdd?: (asset: SfxA
                   <SfxRow
                     asset={asset}
                     picked={picked === asset.id}
-                    playing={hearing?.id === asset.id && hearing.state !== 'failed'}
-                    failed={hearing?.id === asset.id && hearing.state === 'failed'}
+                    selected={selected.has(asset.id)}
+                    onSelect={(e) => chooseAsset(asset, e)}
+                    playing={audioPlayer.item?.id === previewId(asset, scope) && (audioPlayer.playing || audioPlayer.loading)}
+                    failed={audioPlayer.item?.id === previewId(asset, scope) && audioPlayer.status === 'error'}
                     played={playedOf(asset)}
                     onPlay={() => play(asset)}
-                    onPreview={() => preview(asset)}
+                    onPreview={() => play(asset)}
                     onAdd={onAdd ? () => onAdd(asset) : undefined}
                     scope={scope}
+                    files={selected.has(asset.id) && chosenFiles.length > 1 ? chosenFiles : undefined}
                   />
                 )}
               />
@@ -709,7 +1290,91 @@ export function SfxLibraryPanel({ onAdd, scope = 'sfx' }: { onAdd?: (asset: SfxA
           ) : null}
         </div>
       </div>
-      <AudioClipDialog source={clip} onClose={() => setClip(null)} />
+      {/* 从库里移出：只动索引，磁盘文件留下；想进回收站而没有回收站桥时，说清楚降级成了什么 */}
+      <ConfirmDialog
+        open={Boolean(assetConfirm)}
+        title={t('audioWork.sfxLib.deleteSelected')}
+        description={assetConfirm
+          ? (assetConfirm.trash
+            ? t('audioWork.sfxLib.binUnavailable')
+            : t('audioWork.sfxLib.deleteSelectedBody').replace('{n}', String(assetConfirm.count)))
+          : undefined}
+        confirmLabel={t('audioWork.sfxLib.removeFromLibrary')}
+        danger
+        onConfirm={removeAssetsNow}
+        onCancel={() => setAssetConfirm(null)}
+      />
+
+      {/* 删文件夹：先看影响面，再二选一；连同文件删除要在输入框里打出文件夹名 */}
+      {folderConfirm ? createPortal(
+        <div
+          className="fixed inset-0 z-[10100] flex items-center justify-center bg-black/45 p-4 backdrop-blur-[2px]"
+          onClick={() => { if (!folderConfirm.busy) setFolderConfirm(null); }}
+        >
+          <div className="w-full max-w-[440px]" role="dialog" aria-modal="true" aria-label={folderConfirm.name}
+            onClick={(e) => e.stopPropagation()}>
+            <Card
+              title={folderConfirm.step === 'permanent'
+                ? t('audioWork.sfxLib.deleteFolderPermanentTitle').replace('{name}', folderConfirm.name)
+                : t('audioWork.sfxLib.deleteFolderTitle').replace('{name}', folderConfirm.name)}
+              body={[
+                folderConfirm.busy
+                  ? t('audioWork.sfxLib.folderStatsLoading')
+                  : t('audioWork.sfxLib.deleteFolderFilesNote')
+                    .replace('{n}', String(folderConfirm.files))
+                    .replace('{size}', bytesText(folderConfirm.bytes)),
+                folderConfirm.step === 'permanent'
+                  ? t('audioWork.sfxLib.deleteFolderPermanentNote').replace('{n}', String(folderConfirm.files))
+                  : t('audioWork.sfxLib.deleteFolderIndexHint'),
+              ].join('\n')}
+              onClose={() => { if (!folderConfirm.busy) setFolderConfirm(null); }}
+            >
+              {folderConfirm.step === 'permanent' ? (
+                <div className="mt-2">
+                  <input
+                    autoFocus
+                    value={folderConfirm.typed}
+                    onChange={(e) => setFolderConfirm((now) => (now ? { ...now, typed: e.target.value } : now))}
+                    placeholder={folderConfirm.name}
+                    aria-label={t('audioWork.sfxLib.deleteFolderPermanentNote').replace('{n}', String(folderConfirm.files))}
+                    className="h-8 w-full rounded-md bg-[var(--bg-field)] px-2.5 text-[12.5px] text-[var(--text)] outline-none placeholder:text-[var(--text-faint)] focus:ring-1 focus:ring-[var(--err)]"
+                  />
+                </div>
+              ) : null}
+              <CardActions>
+                <CardButton weight="quiet" disabled={folderConfirm.busy} onClick={() => setFolderConfirm(null)}>
+                  {t('audioWork.sfxLib.cancel')}
+                </CardButton>
+                {folderConfirm.step === 'permanent' ? (
+                  <>
+                    <CardButton disabled={folderConfirm.busy}
+                      onClick={() => setFolderConfirm((now) => (now ? { ...now, step: 'choice', typed: '' } : now))}>
+                      {t('audioWork.sfxLib.back')}
+                    </CardButton>
+                    <CardButton weight="danger"
+                      disabled={folderConfirm.busy || folderConfirm.typed.trim() !== folderConfirm.name}
+                      onClick={() => removeFolderNow('delete')}>
+                      {t('audioWork.sfxLib.deleteFolderPermanentAction')}
+                    </CardButton>
+                  </>
+                ) : (
+                  <>
+                    <CardButton disabled={folderConfirm.busy} onClick={() => removeFolderNow('index')}>
+                      {t('audioWork.sfxLib.deleteFolderOnlyIndex')}
+                    </CardButton>
+                    <CardButton weight="danger" disabled={folderConfirm.busy}
+                      onClick={() => setFolderConfirm((now) => (now ? { ...now, step: 'permanent', typed: '' } : now))}>
+                      {t('audioWork.sfxLib.deleteFolderWithFiles')}
+                    </CardButton>
+                  </>
+                )}
+              </CardActions>
+            </Card>
+          </div>
+        </div>,
+        document.body,
+      ) : null}
+
     </div>
   );
 }

@@ -5,7 +5,7 @@
  * `{ error }`. Everything else — the engine's own words — goes to stderr, so stdout is that line and nothing else.
  *
  *   node src/local-run.mjs asr <model> <samples>          samples: 16 kHz mono 32-bit float, little-endian (ffmpeg f32le)
- *   node src/local-run.mjs cutout <model> <picture> <out.png>
+ *   node src/local-run.mjs cutout <model> <picture> <out.png> [<options.json>]
  *   node src/local-run.mjs sfx <model> <prompt> <seconds> <out.wav> [<options.json>]
  *   node src/local-run.mjs music <model> <prompt> <seconds> <out.wav> [<options.json>]
  *   node src/local-run.mjs tts <model> <text> <out.wav> [<options.json>]
@@ -47,7 +47,12 @@ try {
     console.log(JSON.stringify(await transcribe(id, samples)));
   } else if (verb === 'cutout') {
     const { cutout } = await import('./local-cutout.mjs');
-    console.log(JSON.stringify(await cutout(id, rest[0], rest[1])));
+    /* options.json: `{ feather }` — how soft the edge is, as a share of the picture's width */
+    let extra = {};
+    if (rest[2]) { try { extra = JSON.parse(rest[2]) ?? {}; } catch { extra = {}; } }
+    /* progress lines go to stderr, one JSON object each, so stdout stays the one line of the result */
+    const onProgress = (phase, pct) => process.stderr.write(`@@progress ${JSON.stringify({ phase, pct })}\n`);
+    console.log(JSON.stringify(await cutout(id, rest[0], rest[1], { feather: Number(extra.feather) || 0, onProgress })));
   } else if (verb === 'sfx' || verb === 'music') {
     const [prompt, seconds, out, options] = rest;
     /* what the engine takes beyond the prompt: read as given, and no reason to fail over a malformed one */

@@ -132,7 +132,7 @@ function sampleWav({ seconds = 3, amplitude = () => 8000 } = {}) {
   return wav;
 }
 
-test('a sound opens its part picker without playing, and closing it frees the picture', { timeout: 60_000 }, async () => {
+test('a sound opens its part picker without playing, and closing it frees the picture', { skip: '0.6.7: 随包音效列表已隐藏（只藏不删）', timeout: 60_000 }, async () => {
   let finish, requests = 0;
   const waiting = new Promise((done) => { finish = done; });
   try {
@@ -165,7 +165,7 @@ test('a sound opens its part picker without playing, and closing it frees the pi
   } finally { finish(); }
 });
 
-test('a cached sound keeps Add in its row while its part picker opens, and adds nothing', { timeout: 60_000 }, async () => {
+test('a cached sound keeps Add in its row while its part picker opens, and adds nothing', { skip: '0.6.7: 随包音效列表已隐藏（只藏不删）', timeout: 60_000 }, async () => {
   let added = 0;
   await withLibrary('Sounds', async ({ page }) => {
     const row = page.locator('[data-library-audio="audio/sfx/local.wav"]');
@@ -195,7 +195,7 @@ test('a cached sound keeps Add in its row while its part picker opens, and adds 
   });
 });
 
-test('a failed voice sample offers retry and plays from its sample URL on the next attempt', { timeout: 60_000 }, async () => {
+test('a failed voice sample offers retry and plays from its sample URL on the next attempt', { skip: '0.6.0: 云端音色入口已隐藏（只藏不删）', timeout: 60_000 }, async () => {
   let asks = 0;
   await withLibrary('Voices', async ({ page }) => {
     const row = page.locator('div[aria-label="Test voice"]').first();
@@ -222,7 +222,7 @@ test('a failed voice sample offers retry and plays from its sample URL on the ne
   });
 });
 
-test('an uncached voice downloads and plays only on click', { timeout: 60_000 }, async () => {
+test('an uncached voice downloads and plays only on click', { skip: '0.6.0: 云端音色入口已隐藏（只藏不删）', timeout: 60_000 }, async () => {
   let release, requests = 0;
   const sample = new Promise((done) => { release = done; });
   try {
@@ -339,7 +339,7 @@ test('an uncached voice downloads and plays only on click', { timeout: 60_000 },
   } finally { release(); }
 });
 
-test('uncached waveform pictures leave connections for the part picker', { timeout: 60_000 }, async () => {
+test('uncached waveform pictures leave connections for the part picker', { skip: '0.6.7: 随包音效列表已隐藏（只藏不删）', timeout: 60_000 }, async () => {
   let waveRequests = 0, soundRequests = 0, release;
   const waiting = new Promise((done) => { release = done; });
   try {
@@ -366,7 +366,7 @@ test('uncached waveform pictures leave connections for the part picker', { timeo
   } finally { release(); }
 });
 
-test('one click on an uncached music card opens its part picker and asks for the sound once, with no separate download action', { timeout: 60_000 }, async () => {
+test('one click on an uncached music card opens its part picker and asks for the sound once, with no separate download action', { skip: '0.6.0: 本地音乐库入口已隐藏（只藏不删）', timeout: 60_000 }, async () => {
   let fileReady, audioRequests = 0, downloadActions = 0;
   const file = new Promise((done) => { fileReady = done; });
   try {

@@ -148,6 +148,7 @@ export function filmShape(
         z: -ti,
         anchor,
         ...(kind === 'mg' ? { src: clip.src } : {}),
+        ...(kind === 'mg' && clip.attrs && Object.keys(clip.attrs).length ? { attrs: clip.attrs } : {}),
         ...(known?.src === clip.src && known.nestedAudio && compoundFolder(clip.src) ? { ownAudio: true } : {}),
         ...(box ? { box } : {}),
         ...(size ? { size } : {}),

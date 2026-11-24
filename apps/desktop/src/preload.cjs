@@ -22,6 +22,10 @@ contextBridge.exposeInMainWorld('openfilmNative', {
   hello: () => ipcRenderer.invoke('desktop:hello'),
   pathForFile: (file) => { try { return webUtils.getPathForFile(file); } catch { return ''; } },
   revealPath: (path) => ipcRenderer.invoke('desktop:reveal', String(path)),
+  /* 把库里的真实文件拖到资源管理器 / 别的软件：在 dragstart 里调用（同步发出，主进程接住后开始系统拖放） */
+  startDrag: (paths, icon) => ipcRenderer.send('desktop:start-drag', { paths: Array.isArray(paths) ? paths.map(String) : [], icon: typeof icon === 'string' ? icon : null }),
+  /* 多选拖出的降级：挑个文件夹，把选中的文件各复制一份（重名加 (2)） */
+  exportFiles: (paths, title) => ipcRenderer.invoke('desktop:export-files', { paths: Array.isArray(paths) ? paths.map(String) : [], title }),
   /* a folder the person picks (Studio's "Open…" on its Projects list, the export's "Save to"): its path, or null */
   pickFolder: (options) => ipcRenderer.invoke('desktop:pick-folder', options ?? null),
   /* part of the window as a JPEG (base64), for a reference's picture: null when it could not be taken */
@@ -54,26 +58,15 @@ contextBridge.exposeInMainWorld('openfilmNative', {
     onPlayhead: on('desktop:stage:playhead'),
   },
 
-  /* CUDA on demand and software updates (runtime/, D-01~D-11): the page's status card and its dialogs */
+  /* the CUDA runtime (runtime/): the page's status card — it is installed by its own installer, never downloaded */
   runtime: {
     state: () => ipcRenderer.invoke('desktop:runtime:state'),
     probe: () => ipcRenderer.invoke('desktop:runtime:probe'),
     chooseArch: (arch) => ipcRenderer.invoke('desktop:runtime:choose-arch', String(arch ?? '')),
-    checkUpdate: () => ipcRenderer.invoke('desktop:runtime:check-update'),
-    downloadUpdate: () => ipcRenderer.invoke('desktop:runtime:download-update'),
-    installUpdate: () => ipcRenderer.invoke('desktop:runtime:install-update'),
-    skipUpdate: () => ipcRenderer.invoke('desktop:runtime:skip-update'),
+    setCudaDir: (dir) => ipcRenderer.invoke('desktop:runtime:set-cuda-dir', String(dir ?? '')),
     exportDiagnostics: () => ipcRenderer.invoke('desktop:runtime:export-diagnostics'),
     openFolder: (which) => ipcRenderer.invoke('desktop:runtime:open-folder', String(which ?? 'cache')),
     onChange: on('desktop:runtime:changed'),
-  },
-
-  /* the same updater under the work order's names (updater:*): check/download/install and a progress event */
-  updater: {
-    check: () => ipcRenderer.invoke('updater:check'),
-    download: () => ipcRenderer.invoke('updater:download'),
-    install: () => ipcRenderer.invoke('updater:install'),
-    onProgress: on('updater:progress'),
   },
 
   /* the roster (agent-roster.mjs): Settings → Agents and the chat's menu */

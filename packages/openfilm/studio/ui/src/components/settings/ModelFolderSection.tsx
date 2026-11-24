@@ -1,6 +1,6 @@
 /**
  * The model-folder block in Settings → Services → Local services, one per kind: that kind's root (shown, changed with
- * the system's folder dialog), the folders added beside it, and the picker between that kind's downloaded models
+ * the system's folder dialog), the folders added beside it before, and the picker between that kind's downloaded models
  * (group A) and the ones the scan found in its roots (group B, each tagged with its folder). Its states follow the
  * design's table: scanning, an unreachable root, an empty one, a folder without models, a duplicate, a bad path, and
  * the model chosen last time gone (the server fell back to the default).
@@ -11,13 +11,12 @@ import { basenameOf } from '@/lib/export-jobs';
 import type { LocalKind, LocalModel, ScanModel } from '@/lib/local-models';
 import { SettingsButton, settingsError } from './ui';
 
-export function ModelFolderSection({ kind, rootPath, extraFolders, onPickRoot, onAddFolder, onRemoveFolder, models, selectedId, onSelect, scanning, rootExists, selectedLost, notice }: {
+export function ModelFolderSection({ kind, rootPath, extraFolders, onPickRoot, onRemoveFolder, models, selectedId, onSelect, scanning, rootExists, selectedLost, notice }: {
   /** the kind this block configures: its own folders and its own models only */
   kind: LocalKind;
   rootPath: string | null;
   extraFolders: string[];
   onPickRoot: () => void;
-  onAddFolder: () => void;
   onRemoveFolder: (path: string) => void;
   /** group A (downloaded) and group B (scanned); each is narrowed to this kind below */
   models: { downloaded: LocalModel[]; scanned: ScanModel[] };
@@ -56,9 +55,6 @@ export function ModelFolderSection({ kind, rootPath, extraFolders, onPickRoot, o
             <SettingsButton variant="quiet" onClick={() => onRemoveFolder(folder)}>{t('settings.local.rootDir.remove')}</SettingsButton>
           </div>
         ))}
-      </div>
-      <div className="mt-3 flex items-center gap-2">
-        <SettingsButton onClick={onAddFolder} disabled={scanning}>{t('settings.local.rootDir.addFolder')}</SettingsButton>
       </div>
 
       <label className="mt-4 block text-[13px] text-[var(--text-faint)]" htmlFor={selectId}>

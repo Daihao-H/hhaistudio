@@ -559,6 +559,84 @@ test('the sound: the mix and the stems, by where each sound is, each named for w
   assert.deepEqual(footage.outputs.map((f) => f.slice(exportsRoot().length + 1)), ['Shot - mix.wav', 'Shot - voice.wav', 'Shot - footage.wav']);
 });
 
+test('the project\'s mix chain: gain heard in the mix, stems by track or by bus', ffmpeg, async () => {
+  /* 平均电平由 volumedetect 量，链上的 -6 dB 应当听得出来 */
+  const meanDb = (file) => {
+    const said = spawnSync('ffmpeg', ['-v', 'info', '-i', file, '-af', 'volumedetect', '-f', 'null', '-'], { encoding: 'utf8' }).stderr;
+    const found = /mean_volume:\s*(-?[\d.]+) dB/.exec(said);
+    assert.ok(found, said);
+    return Number(found[1]);
+  };
+  const plain = await exported({ kind: 'audio', format: 'wav' }, 'Plain');
+  const before = meanDb(plain.out);
+
+  const chainFile = join(root, '.film', 'mix.json');
+  mkdirSync(dirname(chainFile), { recursive: true });
+  writeFileSync(chainFile, JSON.stringify({
+    tracks: [
+      { id: 'assets/tone', gainDb: -6 },
+      { id: 'assets/audio/sfx/click', gainDb: -6, sends: [{ busId: 'music', levelDb: 0 }] },
+      { id: 'assets/audio/music/bed', gainDb: -6 },
+    ],
+    buses: [{ id: 'music' }],
+  }));
+  try {
+    const chained = await exported({ kind: 'audio', format: 'wav' }, 'Chained');
+    const after = meanDb(chained.out);
+    assert.ok(after <= before - 4.5 && after >= before - 7.5, `the mix went ${before} → ${after} dB`);
+
+    const byTrack = await exported({ kind: 'audio', format: 'wav', mix: false, stems: 'track' }, 'Tracks');
+    assert.equal(byTrack.outputs.length, 3);
+    for (const f of byTrack.outputs) {
+      const seconds = Number(execFileSync('ffprobe', ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', f]).toString());
+      /* 每条轨道按自己的声音长度（click 只取 0.3 秒），都在这一秒之内 */
+      assert.ok(seconds > 0.1 && seconds <= 1.2, `${f}: ${seconds}s`);
+    }
+
+    const byBus = await exported({ kind: 'audio', format: 'wav', mix: false, stems: 'bus' }, 'Buses');
+    assert.equal(byBus.outputs.length, 1);
+    assert.match(byBus.outputs[0], /Buses - music\.wav$/);
+  } finally {
+    rmSync(chainFile, { force: true });
+  }
+});
+
+test('the project\'s mix chain keeps each clip\'s speed and fades', ffmpeg, async () => {
+  const folder = join(scratch, 'Ramps');
+  mkdirSync(join(folder, 'assets'), { recursive: true });
+  mkdirSync(join(folder, '.film'), { recursive: true });
+  execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=1', join(folder, 'assets', 'tone.wav')]);
+  /* 1 秒的音在 2× 下是 0.5 秒的片段，首尾各 0.2 秒淡入淡出；`.film/mix.json` 里一条轨道就让链生效 */
+  writeFileSync(join(folder, 'film.html'), filmHtml({ stage: { w: 160, h: 90 }, tracks: [
+    { clips: [{ src: 'assets/tone.wav', id: 'tone', time: [0, 1], speed: 2, overrides: [{ fade: [0.2, 0.2] }] }] },
+  ] }));
+  writeFileSync(join(folder, '.film', 'mix.json'), JSON.stringify({ tracks: [{ id: 'assets/tone' }] }));
+
+  const done = await exported({ kind: 'audio', format: 'wav' }, 'Ramps', folder);
+  const seconds = Number(execFileSync('ffprobe', ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', done.out]).toString());
+  assert.ok(Math.abs(seconds - 0.5) < 0.08, `1 s at 2× is a 0.5 s clip: ${seconds}`);
+
+  const pcm = execFileSync('ffmpeg', ['-v', 'error', '-i', done.out, '-ac', '1', '-ar', '48000', '-f', 's16le', '-']);
+  const samples = new Int16Array(pcm.buffer, pcm.byteOffset, pcm.length / 2);
+  const rms = (from, to) => {
+    const a = Math.max(0, Math.floor(from * 48000));
+    const b = Math.min(samples.length, Math.floor(to * 48000));
+    let sum = 0;
+    for (let i = a; i < b; i++) { const v = samples[i] / 32768; sum += v * v; }
+    return b > a ? Math.sqrt(sum / (b - a)) : 0;
+  };
+  const full = rms(0.21, 0.29);
+  assert.ok(full > 0.02, `the middle is heard: ${full}`);
+  assert.ok(rms(0, 0.04) < full * 0.35, `the fade in is heard: ${rms(0, 0.04)} vs ${full}`);
+  assert.ok(rms(0.46, 0.5) < full * 0.35, `the fade out is heard: ${rms(0.46, 0.5)} vs ${full}`);
+
+  /* 分轨走同一份输入：轨道 stem 也是变速后的 0.5 秒 */
+  const stem = await exported({ kind: 'audio', format: 'wav', mix: false, stems: 'track' }, 'Ramps stem', folder);
+  assert.equal(stem.outputs.length, 1);
+  const stemSeconds = Number(execFileSync('ffprobe', ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', stem.outputs[0]]).toString());
+  assert.ok(Math.abs(stemSeconds - 0.5) < 0.1, `the track's stem is the sped-up clip: ${stemSeconds}`);
+});
+
 test('scene stills: the middle of each picture clip, zipped; a poster: one frame', ffmpeg, async () => {
   const stills = await exported({ kind: 'stills', format: 'png', shortEdge: 90 });
   assert.equal(stills.out, join(exportsRoot(), 'Tiny stills.zip'));
@@ -728,6 +806,28 @@ test('fades in the editor\'s timeline: a picture that fades is rendered; a sound
   assert.equal(sound.in, 0);
   assert.deepEqual(sound.levels, [{ when: 0, value: 0 }, { when: 13, value: 1 }]);
   assert.match(xmemlDocument(timeline), /<parameterid>level<\/parameterid>[\s\S]*<keyframe>\s*<when>0<\/when>\s*<value>0<\/value>\s*<\/keyframe>\s*<keyframe>\s*<when>13<\/when>/);
+});
+
+test('an editor export carries a same-track overlap\'s crossfade, and writes nothing back to the film', { ...ffmpeg, timeout: 120_000 }, async () => {
+  const folder = join(scratch, 'Crossfade');
+  mkdirSync(folder);
+  execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'sine=frequency=330:duration=4', join(folder, 'a.wav')]);
+  execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=4', join(folder, 'b.wav')]);
+  /* b overlaps a's last second on the same track: the player crossfades them, a fade the export has to show too */
+  const before = filmHtml({ stage: { w: 160, h: 90 }, tracks: [
+    { clips: [{ src: 'a.wav', id: 'a' }, { src: 'b.wav', id: 'b', at: 3 }] },
+  ] });
+  writeFileSync(join(folder, 'film.html'), before);
+  const done = await exported({ kind: 'nle', format: 'xml', fps: 25, audio: 'clips', subtitles: false }, 'Crossfade', folder);
+  const xml = readFileSync(done.out, 'utf8');
+  const clip = (name) => {
+    const at = xml.indexOf(`<name>${name}</name>`);
+    assert.ok(at >= 0, `${name} in the export`);
+    return xml.slice(at, xml.indexOf('</clipitem>', at));
+  };
+  assert.match(clip('a'), /<keyframe>\s*<when>100<\/when>\s*<value>0<\/value>/, 'a fades out over its last second');
+  assert.match(clip('b'), /<keyframe>\s*<when>0<\/when>\s*<value>0<\/value>/, 'b fades in from its start');
+  assert.equal(readFileSync(join(folder, 'film.html'), 'utf8'), before, 'the crossfade is not written into the film');
 });
 
 test('an editing project\'s copied files get names of their own when two differ only in case or in how an accent is written', () => {

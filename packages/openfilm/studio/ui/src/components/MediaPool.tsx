@@ -43,6 +43,7 @@ import {
   Trash2,
   Upload,
   AudioLines,
+  Eraser,
   MessageSquarePlus,
   X,
 } from 'lucide-react';
@@ -148,6 +149,8 @@ export interface MediaPoolProps {
   onDelete: (path: string) => Promise<MediaResult>;
   /** A video's sound made a file of its own beside it (it shows up in the listing like any new file). */
   onExtractAudio?: (path: string) => Promise<MediaResult>;
+  /** Pictures cut out by the local model, one after another (D-13): the new ones show up in the listing. */
+  onCutout?: (paths: string[]) => void;
   /** A picture of the project made its cover in the projects list. */
   onSetCover?: (path: string) => void;
   /** Make a folder (project-relative path, its name already made safe). */
@@ -211,6 +214,7 @@ export function MediaPool({
   onMoveCheck,
   onDelete,
   onExtractAudio,
+  onCutout,
   onSetCover,
   onNewFolder,
   onDropClips,
@@ -598,6 +602,7 @@ export function MediaPool({
       id: 'extract-audio', label: t('assets.extractAudio'), icon: <AudioLines size={14} />,
       onSelect: () => { void onExtractAudio(file.path).then((r) => { if (r !== 'ok') setNotice(t('assets.extractAudioFailed')); }); },
     }] : []),
+    ...(file.kind === 'image' && onCutout ? [{ id: 'cutout', label: t('assets.cutout'), icon: <Eraser size={14} />, onSelect: () => onCutout([file.path]) }] : []),
     ...(file.kind === 'image' && onSetCover ? [{ id: 'cover', label: t('projects.setAsCover'), icon: <ImagePlus size={14} />, onSelect: () => onSetCover(file.path) }] : []),
     /* a page of the project is named in other pages' code (not renamed here); one of Saved is its own folder */
     ...(file.kind === 'mg' && !file.bundle ? [] : [{ id: 'rename', label: t('assets.rename'), icon: <Pencil size={14} />, onSelect: () => setRenaming(file.path) }]),
@@ -612,6 +617,11 @@ export function MediaPool({
     moveEntry([`${root}/${rel}`]),
     { id: 'delete', label: t('assets.delete'), icon: <Trash2 size={14} />, danger: true, onSelect: () => setConfirm({ targets: [{ path: `${root}/${rel}`, folder: true }], name }) },
   ];
+  /** The pictures among picked files: a cutout asks pictures only. */
+  const pictures = (keys: readonly string[]): string[] => keys.flatMap((key) => {
+    const item = itemByKey.get(key);
+    return item?.type === 'file' && item.file.kind === 'image' ? [item.file.path] : [];
+  });
   /** Several picked: what can be done to all of them at once. */
   const manyMenu = (keys: readonly string[]): ContextMenuEntry[] => [
     ...(onCollect && keys.some((key) => linkOf(key) && !linkOf(key)!.missing) ? [{
@@ -621,6 +631,10 @@ export function MediaPool({
     ...(onSave && keys.some((key) => itemByKey.get(key)?.type === 'file') ? [{
       id: 'save', label: t('saved.add'), icon: <BookmarkPlus size={14} />,
       onSelect: () => onSave(keys.flatMap((key) => { const item = itemByKey.get(key); return item?.type === 'file' ? [item.file] : []; })),
+    }] : []),
+    ...(onCutout && pictures(keys).length ? [{
+      id: 'cutout-many', label: t('assets.cutoutMany').replace('{n}', String(pictures(keys).length)), icon: <Eraser size={14} />,
+      onSelect: () => onCutout(pictures(keys)),
     }] : []),
     moveEntry(keys),
     { id: 'sep', separator: true },

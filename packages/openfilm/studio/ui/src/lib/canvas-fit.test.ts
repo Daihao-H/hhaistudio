@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { canvasFor, canvasSide, firstPictureSize, fitToCanvas, originalShape } from './canvas-fit.ts';
+import { canvasFor, canvasSide, firstPictureCanvas, firstPictureSize, fitToCanvas, originalShape } from './canvas-fit.ts';
 
 const wide = { w: 1920, h: 1080 }, tall = { w: 1080, h: 1440 }, cinema = { w: 2538, h: 1080 };
 const boxOf = (out: ReturnType<typeof fitToCanvas>, id: string) => out.find((c) => c.id === id)?.box;
@@ -79,6 +79,21 @@ test('a canvas side typed or dragged stays in reason: 16 to 8192 px, even, at mo
   assert.equal(canvasSide(300000, 1080), 4320);
   assert.equal(canvasSide(9000, 4000), 8192);
   assert.equal(canvasSide(2, 40), 16);
+});
+
+test('a blank film takes its canvas from its first picture: a portrait video makes a portrait film', () => {
+  /* 16:9 / 9:16 / 1:1 / 4:3, at the presets' 1080 family */
+  assert.deepEqual(firstPictureCanvas(wide, true, { w: 1080, h: 1920 }), { w: 1080, h: 1920 });
+  assert.deepEqual(firstPictureCanvas(wide, true, { w: 2000, h: 2000 }), { w: 1080, h: 1080 });
+  assert.deepEqual(firstPictureCanvas(wide, true, { w: 1440, h: 1080 }), { w: 1440, h: 1080 });
+  /* 4K 16:9 is the canvas already: no change */
+  assert.equal(firstPictureCanvas(wide, true, { w: 3840, h: 2160 }), null);
+  /* a film with a clip, a canvas set by hand, a size unknown, a shape past 1:4 / 4:1 */
+  assert.equal(firstPictureCanvas(wide, false, { w: 1080, h: 1920 }), null);
+  assert.equal(firstPictureCanvas({ w: 1080, h: 1080 }, true, { w: 1920, h: 1080 }), null);
+  assert.equal(firstPictureCanvas(wide, true, null), null);
+  assert.equal(firstPictureCanvas(wide, true, { w: 1080 }), null);
+  assert.equal(firstPictureCanvas(wide, true, { w: 5000, h: 1000 }), null);
 });
 
 test('the first picture is the earliest one with a size of its own: a page laid out at the canvas\'s has none', () => {

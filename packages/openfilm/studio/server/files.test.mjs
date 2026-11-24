@@ -4,9 +4,9 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, symlinkS
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
-import { FileError, bringIn, cleanName, collect, extractAudio, freezeFrame, importFile, inProject, inside, listFiles, makeFolder, moveCheck, moveFile, readable, relink, trashFile } from './files.mjs';
+import { FileError, bringIn, cleanName, collect, extractAudio, freezeFrame, importFile, inProject, inside, listFiles, makeFolder, moveCheck, moveFile, readable, relink, sweepImports, trashFile } from './files.mjs';
 import { lstatSync, rmSync } from 'node:fs';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { filmHtml, readFilmFile } from '../../src/film-doc.mjs';
 import { fileOf } from '../../src/shared.mjs';
 import { startPages } from './pages.mjs';
@@ -437,4 +437,33 @@ test('media is dated when it came into the project: a copy now, a link when it w
   /* what a link leads to keeps its own date: its pictures are made again when it changes */
   assert.equal(of('assets/linked.mp4').mtime, new Date('2020-01-01').getTime());
   assert.equal(of('assets/here.png').added, of('assets/here.png').mtime);
+});
+
+test('sweepImports: a dead run\'s leftover goes, a live run\'s fresh part stays, a day-old part goes even with its pid alive', async () => {
+  /* a pid that is certainly gone: a child run to its end */
+  const dead = spawnSync(process.execPath, ['-e', ''], { encoding: 'utf8' }).pid;
+  const orphan = `assets/.${dead}.1234567890123.importing`;
+  mkdirSync(join(root, orphan, 'deep'), { recursive: true });
+  writeFileSync(join(root, orphan, 'deep', 'half.wav'), 'half');
+  /* our own fresh part: a copy in flight right now — kept */
+  const live = `assets/.${process.pid}.1234567890124.importing`;
+  writeFileSync(join(root, live), 'in flight');
+  /* our own pid but a day old: a pid can be reused, the age decides — goes */
+  const stale = `assets/sub/.${process.pid}.1234567890125.importing`;
+  mkdirSync(join(root, 'assets/sub'), { recursive: true });
+  writeFileSync(join(root, stale), 'old');
+  const old = new Date(Date.now() - 25 * 60 * 60 * 1000);
+  utimesSync(join(root, stale), old, old);
+  /* ordinary hidden things and media are never touched */
+  put('assets/.hidden/keep.txt');
+  put('assets/real.wav');
+  const removed = await sweepImports(root);
+  assert.deepEqual(removed.sort(), [orphan, stale].sort(), 'the dead and the stale go, nothing else');
+  assert.equal(existsSync(join(root, orphan)), false);
+  assert.equal(existsSync(join(root, stale)), false);
+  assert.equal(existsSync(join(root, live)), true, 'a live run\'s fresh part stays');
+  assert.equal(existsSync(join(root, 'assets/.hidden/keep.txt')), true);
+  assert.equal(existsSync(join(root, 'assets/real.wav')), true);
+  /* a second sweep finds nothing more */
+  assert.deepEqual(await sweepImports(root), []);
 });

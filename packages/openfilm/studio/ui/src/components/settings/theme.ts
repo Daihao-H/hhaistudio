@@ -10,6 +10,11 @@ export type ThemeMode = 'light' | 'dark' | 'system';
 const KEY = 'openfilm.theme';
 const dark = () => window.matchMedia('(prefers-color-scheme: dark)');
 
+/** The desktop window's own theme (preload's `openfilmNative.setTheme`): its system menus and native dropdown lists. */
+function nativeTheme(theme: 'dark' | 'light') {
+  (window as unknown as { openfilmNative?: { setTheme?: (theme: 'dark' | 'light') => void } }).openfilmNative?.setTheme?.(theme);
+}
+
 function saved(): ThemeMode {
   try {
     const value = localStorage.getItem(KEY);
@@ -18,7 +23,10 @@ function saved(): ThemeMode {
 }
 
 function apply(mode: ThemeMode) {
-  document.documentElement.dataset.theme = mode === 'system' ? (dark().matches ? 'dark' : 'light') : mode;
+  const theme = mode === 'system' ? (dark().matches ? 'dark' : 'light') : mode;
+  document.documentElement.dataset.theme = theme;
+  /* without this the window keeps the system's light theme, and every native <select> list (and menu) opens white */
+  try { nativeTheme(theme); } catch { /* a browser has no native theme */ }
 }
 
 const listeners = new Set<() => void>();
@@ -33,6 +41,8 @@ if (typeof window !== 'undefined') {
     for (const listener of listeners) listener();
   });
 }
+/* the theme the page opened with (index.html already set it): tell the window too, once this module is loaded */
+if (typeof window !== 'undefined') apply(saved());
 
 export function setThemeMode(mode: ThemeMode) {
   try { localStorage.setItem(KEY, mode); } catch { /* not kept past this page */ }

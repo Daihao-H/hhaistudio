@@ -6,7 +6,7 @@
  */
 import React from 'react';
 import { createPortal } from 'react-dom';
-import { X, Settings2, Keyboard, Sun, Moon, Monitor, Boxes, Bot, Search, SquareTerminal, Loader2, SlidersHorizontal } from 'lucide-react';
+import { X, Settings2, Keyboard, Sun, Moon, Monitor, Boxes, Bot, Search, SquareTerminal, Loader2, Scale, SlidersHorizontal, Cpu } from 'lucide-react';
 import { LANGUAGES, phrasesUnder, useLanguage, useLanguageChoice, useT, type LanguageChoice } from '@/i18n';
 import { studioHost, type HostDeveloper, type HostUpdateState } from '@/lib/host';
 import { showWhatsNew } from '@/lib/whats-new';
@@ -18,6 +18,8 @@ import { AgentsSection } from './AgentsSection';
 import { DiagnosticsGroup } from './DiagnosticsGroup';
 import { EnvironmentCheckPanel } from './EnvironmentCheckPanel';
 import { ModelsSection } from './ModelsSection';
+import { PerformanceSection } from './PerformanceSection';
+import { LicensesSection } from './LicensesSection';
 import { SettingsSelect } from './SettingsSelect';
 import { ShortcutsSection } from './ShortcutsSection';
 import { SettingsButton, SettingsGroup, SettingsItem, SettingsPage, SettingsSegmented, SettingsSwitch } from './ui';
@@ -26,12 +28,12 @@ import { StorageGroup } from './StorageGroup';
 import { LARGE_DIALOG_SIZE } from '../dialog-chrome';
 import { LibraryCategoriesGroup } from './LibraryCategoriesGroup';
 
-export type SettingsSection = 'general' | 'agents' | 'models' | 'developer' | 'shortcuts' | 'advanced';
+export type SettingsSection = 'general' | 'agents' | 'models' | 'performance' | 'licenses' | 'developer' | 'shortcuts' | 'advanced';
 
 /* the nav, in groups: what OpenFilm does, then help (Agents only inside an app with a chat: lib/host.ts `agents`;
    Advanced for what is already set for the best experience; Developer always, for its diagnostics) */
 const NAV: Array<{ group: 'settings' | 'help'; sections: SettingsSection[] }> = [
-  { group: 'settings', sections: ['general', ...(studioHost?.agents ? ['agents' as const] : []), 'models'] },
+  { group: 'settings', sections: ['general', ...(studioHost?.agents ? ['agents' as const] : []), 'models', 'performance', 'licenses'] },
   { group: 'help', sections: ['shortcuts', 'advanced', 'developer'] },
 ];
 
@@ -39,6 +41,8 @@ const SECTION_ICON: Record<SettingsSection, React.ReactNode> = {
   general: <Settings2 size={18} strokeWidth={1.75} />,
   agents: <Bot size={18} strokeWidth={1.75} />,
   models: <Boxes size={18} strokeWidth={1.75} />,
+  performance: <Cpu size={18} strokeWidth={1.75} />,
+  licenses: <Scale size={18} strokeWidth={1.75} />,
   developer: <SquareTerminal size={18} strokeWidth={1.75} />,
   shortcuts: <Keyboard size={18} strokeWidth={1.75} />,
   advanced: <SlidersHorizontal size={18} strokeWidth={1.75} />,
@@ -50,6 +54,8 @@ const SECTION_WORDS: Record<SettingsSection, string | string[]> = {
   general: ['settings.appearance', 'settings.storage'],
   agents: 'settings.agents',
   models: ['settings.models', 'settings.providers'],
+  performance: 'settings.performance',
+  licenses: 'settings.licenses',
   developer: ['settings.developer', 'settings.report', 'settings.selfCheck'],
   shortcuts: 'settings.shortcuts',
   advanced: ['settings.advanced', ...(studioHost?.notifications ? ['settings.notifications'] : []), 'settings.versions', 'settings.playback', 'settings.libraryCategories'],
@@ -175,9 +181,11 @@ export function SettingsModal({ open, onClose, section: opening }: SettingsModal
           <div key={showing ?? 'none'} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-10 pb-12 pt-9">
             <div className="mx-auto w-full max-w-[920px]">
             {showing ? <h2 id="settings-title" className="mb-7 text-[22px] font-semibold tracking-[-0.015em] text-[var(--text)]">{t(`settings.sections.${showing}`)}</h2> : null}
-            {showing === 'general' && <GeneralSection />}
+            {showing === 'general' && <GeneralSection onSection={setSection} />}
             {showing === 'agents' && <AgentsSection />}
             {showing === 'models' && <ModelsSection />}
+            {showing === 'performance' && <PerformanceSection />}
+            {showing === 'licenses' && <LicensesSection />}
             {showing === 'developer' && <DeveloperSection onSection={setSection} />}
             {showing === 'shortcuts' && <ShortcutsSection />}
             {showing === 'advanced' && <AdvancedSection />}
@@ -190,7 +198,7 @@ export function SettingsModal({ open, onClose, section: opening }: SettingsModal
   );
 }
 
-function GeneralSection() {
+function GeneralSection({ onSection }: { onSection: (section: SettingsSection) => void }) {
   const t = useT();
   const [mode, setMode] = useThemeMode();
   const [language, setLanguage] = useLanguageChoice();
@@ -235,7 +243,7 @@ function GeneralSection() {
         ) : null}
       </SettingsGroup>
       <StorageGroup />
-      {studioHost?.update?.onState ? <AppAboutGroup /> : <AboutGroup />}
+      {studioHost?.update?.onState ? <AppAboutGroup onSection={onSection} /> : <AboutGroup onSection={onSection} />}
     </SettingsPage>
   );
 }
@@ -354,7 +362,7 @@ function AdvancedSection() {
  * This Studio's version and whether npm has a newer openfilm. In the desktop app, Studio comes with the app and is
  * updated with it; anywhere else the person (or their agent) runs the latest, and the CLI restarts Studio on it.
  */
-function AboutGroup() {
+function AboutGroup({ onSection }: { onSection: (section: SettingsSection) => void }) {
   const t = useT();
   const [info, setInfo] = React.useState<StudioVersion | null>(null);
   const [state, setState] = React.useState<'idle' | 'checking' | 'failed'>('idle');
@@ -406,7 +414,20 @@ function AboutGroup() {
           )}
         />
       ) : null}
+      <LicensesLink onSection={onSection} />
     </SettingsGroup>
+  );
+}
+
+/** 关于里的入口：本地模型的作者、协议与来源（D-16）。 */
+function LicensesLink({ onSection }: { onSection: (section: SettingsSection) => void }) {
+  const t = useT();
+  return (
+    <SettingsItem
+      title={t('settings.sections.licenses')}
+      description={t('settings.licenses.models')}
+      control={<SettingsButton onClick={() => onSection('licenses')}>{t('settings.licenses.open')}</SettingsButton>}
+    />
   );
 }
 
@@ -429,7 +450,7 @@ const CHECKED_FRESH_MS = 10 * 60_000;
  * a check answered a few minutes ago), downloaded by itself with its progress, Restart when it is ready (it installs at
  * the next quit too). The menu's Check for Updates… stays.
  */
-function AppAboutGroup() {
+function AppAboutGroup({ onSection }: { onSection: (section: SettingsSection) => void }) {
   const t = useT();
   const language = useLanguage();
   const update = studioHost?.update;
@@ -490,6 +511,7 @@ function AppAboutGroup() {
           </div>
         ) : null}
       </SettingsItem>
+      <LicensesLink onSection={onSection} />
     </SettingsGroup>
   );
 }

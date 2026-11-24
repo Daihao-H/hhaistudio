@@ -63,6 +63,10 @@
   --border-strong: rgba(16, 16, 24, 0.16);
 
   --primary: #161619;
+  /* 生成按钮：浅色主题白底黑字（深色主题反过来，见下方 dark 块） */
+  --generate-bg: #ffffff;
+  --generate-fg: #161619;
+  --generate-border: #d4d4d8;
   --primary-hover: #2e2e33;
   --on-primary: #ffffff;
 
@@ -92,6 +96,19 @@
   --clip-filter: #6a5bbf;
   --clip-effect: #a8538a;
   --clip-audio: #318383;
+
+  /* The effect catalogue's categories (E-08): one hue each, read as `var(--fx-cat-<category>)` through the card's
+     `--fx-cat`, and as a dot beside a group's name. Mid tones, so a white icon sits on the tile in either theme and
+     the dot reads on the panel. The five unused categories are reserved (keying, generate, ai) or filled elsewhere
+     (motion, audio), yet they are named here so a new effect in one of them has a colour from its first day. */
+  --fx-cat-adjust: #b8781a;
+  --fx-cat-blur-sharpen: #3f7cc0;
+  --fx-cat-perspective: #6f5fa8;
+  --fx-cat-motion: #377f54;
+  --fx-cat-audio: #2b7f7f;
+  --fx-cat-keying: #9c4d80;
+  --fx-cat-generate: #a5652f;
+  --fx-cat-ai: #5f66b8;
 
   /* the timeline's own: a well (meters), the playhead and the frame of a picked clip, and waveforms drawn lighter
      over a clip's own color (canvas reads these back from the element) */
@@ -136,12 +153,16 @@
 
   --text: #e6e6e6;
   --text-muted: #a3a3a3;
-  --text-faint: #717177;
+  --text-faint: #8b8b92;
 
   --border: rgba(240, 240, 255, 0.075);
   --border-strong: rgba(240, 240, 255, 0.15);
 
   --primary: #ebebed;
+  /* 生成按钮：深色主题统一黑底白字 */
+  --generate-bg: #0a0a0c;
+  --generate-fg: #f5f5f7;
+  --generate-border: #3a3a40;
   --primary-hover: #ffffff;
   --on-primary: #0a0a0c;
 
@@ -168,6 +189,17 @@
   --clip-filter: #4b3f96;
   --clip-effect: #74365f;
   --clip-audio: #1c5757;
+
+  /* The catalogue's categories, one depth deeper: the same hues as the light theme, deep enough for a white icon on a
+     dark panel and for the group's dot to sit on it. */
+  --fx-cat-adjust: #8a5a10;
+  --fx-cat-blur-sharpen: #2f5f96;
+  --fx-cat-perspective: #54488a;
+  --fx-cat-motion: #2a6042;
+  --fx-cat-audio: #1f5e5e;
+  --fx-cat-keying: #743a5f;
+  --fx-cat-generate: #7c4a20;
+  --fx-cat-ai: #464c8a;
 
   --tl-lane: #151518;
   --tl-row: rgba(240, 240, 255, 0.035);
@@ -706,3 +738,13 @@ html[data-file-drag] iframe { pointer-events: none; }
 .workspace-resize-handle[aria-orientation='vertical']::after { top:0; bottom:0; left:calc(50% - .5px); width:1px; }
 .workspace-resize-handle[aria-orientation='horizontal']::after { left:0; right:0; top:calc(50% - .5px); height:1px; }
 .workspace-resize-handle:focus-visible::after { background:var(--accent); }
+
+/* A <select>'s list is drawn by the system, not by the element's classes: in the dark theme it must not open white with
+   black words. `color-scheme` asks Chromium for its dark list; the option colors cover what is painted from CSS (the
+   desktop window's own theme is kept in step too, components/settings/theme.ts). */
+[data-theme='dark'] select { color-scheme: dark; }
+[data-theme='dark'] select option,
+[data-theme='dark'] select optgroup {
+  background-color: var(--bg-raised);
+  color: var(--text);
+}

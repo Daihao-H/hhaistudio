@@ -25,7 +25,7 @@ import { EditError, editProjectFilm, pageClipLook, readProjectFilm, settleProjec
 import { compoundOuter, readPartFilm, writePartFilm } from './parts.mjs';
 import { PARTS, compoundFolder, srcInto } from './compound.mjs';
 import { readPage, writePage } from './page-text.mjs';
-import { FileError, bringIn, collect, extractAudio, freezeFrame, importFile, inside, listFiles, makeFolder, moveCheck, moveFile, readable, relink, trashFile } from './files.mjs';
+import { FileError, bringIn, collect, extractAudio, freezeFrame, importFile, inside, listFiles, makeFolder, moveCheck, moveFile, readable, relink, sweepImports, trashFile } from './files.mjs';
 import { mediaReferences } from '../../src/media-links.mjs';
 import { ExportError, createExports, draftApps, exportCapabilities, exportsRoot, projectSizes } from './exports.mjs';
 import { MediaError, frame, loudness, mixedWaveform, poster, probe, waveform } from './derived.mjs';
@@ -65,13 +65,19 @@ import { catalogSkills, installSkill, installedStanding, readCatalog, readDiscov
 import { freshProviders, providersRoute } from './providers/index.mjs';
 import { localModelsRoute } from './local-models.mjs';
 import { breezeRoute, dispose as disposeBreeze } from './breeze.mjs';
+import { mossRoute, dispose as disposeMoss } from './moss.mjs';
+import { performanceRoute } from './performance.mjs';
 import { cutoutRoute } from './cutout.mjs';
 import { voicesRoute } from './local-voices.mjs';
 import { sfxLibraryRoute, sfxLibraryStart } from './sfx-library.mjs';
+import { separationRoute } from './separation.mjs';
 import { sendMedia as sendFile } from './media.mjs';
 import { captionRoutes, writeSubtitleStyle } from './captions.mjs';
 import { projectSettingsRoute, readProjectSettings } from './project-settings.mjs';
 import { markersRoute } from './markers.mjs';
+import { multicamRoute } from './multicam-groups.mjs';
+import { mixChainRoute } from './mix-chain.mjs';
+import { SCOPE_RANGES, SCOPE_SPACES, scopesOf } from './scope-frame.mjs';
 import { CANVAS_FILE, agentCanvasRoute, canvasRoute, canvasWriteRoute, readCanvas } from './canvas.mjs';
 import { copyBoardInto, projectTemplatesRoute, templatesRoute } from './canvas-templates.mjs';
 import { canvasMadeRoute } from './canvas-history.mjs';
@@ -175,6 +181,13 @@ export async function startStudio({ port = 4748, key, openBrowser = systemBrowse
      in the list without their asking, and each folder whose own mtime has not moved is skipped (sfx-library.mjs) */
   setImmediate(() => {
     try { sfxLibraryStart() } catch (e) { console.error('[sfx-library] startup walk failed', e) }
+  });
+  /* imports a run that was killed left half-written (files.mjs sweepImports): swept once as Studio opens, in the
+     background — a leftover `.importing` folder can be tens of gigabytes the pane never shows */
+  setImmediate(() => {
+    void listProjects()
+      .then((projects) => Promise.all(projects.filter((p) => !p.missing).map((p) => sweepImports(p.path).catch(() => []))))
+      .catch(() => {});
   });
   /** how many editor pages have connected since Studio started: whether one opened an address `/open` gave out */
   let pagesConnected = 0;
@@ -364,8 +377,14 @@ export async function startStudio({ port = 4748, key, openBrowser = systemBrowse
     if (parts[0] === 'providers') return providersRoute(req, res, parts.slice(1), { openBrowser });
     /* the models that run on this computer (Settings → Services → Local services; local-models.mjs) */
     if (parts[0] === 'local-models') return localModelsRoute(req, res, parts.slice(1));
+    /* a song's four stems on this computer (separation.mjs; src/stem-separation.mjs) */
+    if (parts[0] === 'separation') return separationRoute(req, res, parts.slice(1));
     /* Breeze TTS 2's VoiceLab service beside Studio (breeze.mjs): its state, started and stopped, its voices */
     if (parts[0] === 'breeze') return breezeRoute(req, res, parts.slice(1));
+    /* MOSS-Image's ComfyUI beside Studio (moss.mjs): its state, started and stopped, a picture made */
+    if (parts[0] === 'local-image') return mossRoute(req, res, parts.slice(1));
+    /* 这台电脑的 GPU/内存/CPU 与自动性能档位（performance.mjs）：设置页与本地引擎共用 */
+    if (parts[0] === 'performance') return performanceRoute(req, res, parts.slice(1));
     /* a video clip's cutout, by the local model (cutout.mjs): one frame, its background out, kept as the clip's mask */
     if (parts[0] === 'cutout') return cutoutRoute(req, res, parts.slice(1));
     /* the person's own voices, made on this computer (the voice library; local-voices.mjs) */
@@ -430,6 +449,19 @@ export async function startStudio({ port = 4748, key, openBrowser = systemBrowse
           return json(res, 200, { path: libraryPath((await moveFile(lib, rel(from), rel(to))).path) });
         }
         if (req.method === 'DELETE') { await trashFile(lib, rel(at)); return json(res, 200, {}); }
+      }
+      /* 拖出到资源管理器要的绝对路径：只给 saved/ 里真实存在的文件（POST { paths } → { files: { path: abs | null } }） */
+      if (sub === 'files/abs' && req.method === 'POST') {
+        const { paths } = /** @type {{ paths?: unknown }} */ (await readJson(req) ?? {});
+        if (!Array.isArray(paths)) throw new HttpError(400, 'paths');
+        /** @type {Record<string, string | null>} */
+        const files = {};
+        for (const one of paths.slice(0, 2000)) {
+          const key = String(one);
+          const real = join(lib, rel(key));
+          files[key] = existsSync(real) ? real : null;
+        }
+        return json(res, 200, { files });
       }
       if (sub === 'folders' && req.method === 'POST') {
         const { path: folder } = /** @type {{ path?: unknown }} */ (await readJson(req) ?? {});
@@ -755,6 +787,10 @@ export async function startStudio({ port = 4748, key, openBrowser = systemBrowse
     if (await projectSettingsRoute(req, res, project.path, rest)) return;
     /* its markers (markers.mjs): Studio's own, beside film.html */
     if (await markersRoute(req, res, project.path, rest)) return;
+    /* its multicam groups (multicam-groups.mjs): angles, sync and cuts, beside film.html */
+    if (await multicamRoute(req, res, project.path, rest)) return;
+    /* its mix chain (mix-chain.mjs): tracks, buses, master beside film.html */
+    if (await mixChainRoute(req, res, project.path, rest)) return;
     /* its canvas (canvas.mjs): Studio's own board beside the edit */
     if (await canvasRoute(req, res, project.path, rest)) return;
     if (await canvasWriteRoute(req, res, rest, askAgent, project.path)) return;
@@ -1123,6 +1159,27 @@ export async function startStudio({ port = 4748, key, openBrowser = systemBrowse
         return json(res, 200, await mixedWaveform(root, local, duration));
       }
       if (what === 'wave') return json(res, 200, await waveform(project.path, at));
+      /* 示波器：只读一帧的 RGBA，按 Rec.709/HLG/PQ 与 full/video 分析；片段的 CSS 调色翻译成 ffmpeg 滤镜后一并分析 */
+      if (what === 'scopes') {
+        if (isPage(at)) throw new HttpError(422, 'scopes: a media file, not a page');
+        /** @param {string} key @param {number} fallback @param {number} lo @param {number} hi */
+        const num = (key, fallback, lo, hi) => {
+          const raw = url.searchParams.get(key);
+          if (raw == null || raw === '') return fallback;
+          const n = Number(raw);
+          return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : fallback;
+        };
+        const space = url.searchParams.get('colorSpace');
+        const range = url.searchParams.get('range');
+        return json(res, 200, await scopesOf(project.path, at, {
+          ms: num('ms', 0, 0, 86_400_000),
+          width: num('w', 480, 96, 640),
+          colorSpace: space && SCOPE_SPACES.includes(space) ? space : 'rec709',
+          inputRange: range && SCOPE_RANGES.includes(range) ? range : 'full',
+          playing: url.searchParams.get('playing') === '1',
+          style: url.searchParams.get('style'),
+        }));
+      }
       /* the loudness of a part of its sound (`from`, `to`: its own seconds): what "Normalize loudness" sets volumes by */
       if (what === 'loudness') {
         const to = url.searchParams.get('to');
@@ -1349,6 +1406,8 @@ export async function startStudio({ port = 4748, key, openBrowser = systemBrowse
     autoVersions.stop();
     /* VoiceLab, if this Studio started it: its model holds 10–17 GB, so it goes with Studio */
     disposeBreeze();
+    /* ComfyUI (MOSS-Image), if this Studio started it: an instance the person started is left alone */
+    disposeMoss();
     await closePageFrames();
     watchers.closeAll();
     await pages.close();

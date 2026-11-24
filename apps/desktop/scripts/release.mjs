@@ -142,8 +142,15 @@ const pkg = JSON.parse(readFileSync(join(desktop, 'package.json'), 'utf8'));
  */
 const localeOnly = !process.argv.includes('--all-languages')
   && !/^(0|false|no|off)$/i.test((process.env.HHAI_LOCALE_ONLY ?? '').trim());
-const buildEnv = { ...process.env, HHAI_LOCALE_ONLY: localeOnly ? '1' : '0' };
+/*
+ * 打包时隐藏素材库的影片模板（默认开）：UI 的分类入口由 __HHAI_HIDE_TEMPLATES__ 常量折叠掉，包里的
+ * catalogs/templates.json 与 library/templates/ 也删掉，安装后既看不到入口也没有素材；源码与发布源一个都不删，
+ * HHAI_HIDE_TEMPLATES=0 重建即恢复。
+ */
+const hideTemplates = !/^(0|false|no|off)$/i.test((process.env.HHAI_HIDE_TEMPLATES ?? '1').trim());
+const buildEnv = { ...process.env, HHAI_LOCALE_ONLY: localeOnly ? '1' : '0', HHAI_HIDE_TEMPLATES: hideTemplates ? '1' : '0' };
 console.log(`Locale: ${localeOnly ? 'zh-CN only (HHAI_LOCALE_ONLY=1)' : 'all languages (HHAI_LOCALE_ONLY=0)'}`);
+console.log(`Templates: ${hideTemplates ? 'hidden (HHAI_HIDE_TEMPLATES=1)' : 'shown (HHAI_HIDE_TEMPLATES=0)'}`);
 
 /* 1. the window's page, and Studio's editor for the package */
 const vite = join(dirname(require.resolve('vite/package.json')), 'bin', 'vite.js');
@@ -253,6 +260,32 @@ for (const model of ttsPack) {
   writeFileSync(to, bytes);
 }
 
+/* 2e4. 表情贴纸随包：library/stickers.json 里的每个表情一份 bundle（library/stickers/emoji/<名字>/：
+   saved.json、files/emoji.html、files/emoji.png）。packages/openfilm/.gitignore 与 npm pack 都不带
+   library/stickers/emoji/（默认由素材源现下），别的机器因此在素材库里会缺一批表情；这里把源码树里生成好的
+   bundle 拷进安装包，装完即全量离线可用。生成方式：scripts/library-stickers.mjs（Fluent Emoji 的 3D 图）。
+   逐个先验三件套在不在、png 是否非空：缺一个就让构建失败，不带残缺素材出门。 */
+const emojiItems = (JSON.parse(readFileSync(join(protocol, 'library', 'stickers.json'), 'utf8')).items ?? [])
+  .filter((item) => String(item.id).startsWith('stickers/emoji/'));
+if (!emojiItems.length) throw new Error('library/stickers.json lists no emoji stickers: the emoji stickers cannot be shipped.');
+for (const item of emojiItems) {
+  const dir = join(protocol, 'library', ...item.id.split('/'));
+  for (const file of ['saved.json', 'files/emoji.html']) {
+    if (!existsSync(join(dir, ...file.split('/')))) throw new Error(`${item.id}/${file} is not in the source tree: the emoji stickers cannot be shipped.`);
+  }
+  const png = join(dir, 'files', 'emoji.png');
+  if (!existsSync(png) || readFileSync(png).length === 0) throw new Error(`${item.id}/files/emoji.png is missing or empty: the emoji stickers cannot be shipped.`);
+}
+cpSync(join(protocol, 'library', 'stickers', 'emoji'), join(stage, 'node_modules', 'openfilm', 'library', 'stickers', 'emoji'), { recursive: true });
+
+/* 2f. 影片模板不随包（打包时隐藏）：目录（catalogs/templates.json）与素材（library/templates/）都删掉，
+   界面上的分类入口由构建时的 __HHAI_HIDE_TEMPLATES__ 常量一并去掉；源码与发布源保留，
+   HHAI_HIDE_TEMPLATES=0 重建即恢复。 */
+if (hideTemplates) {
+  rmSync(join(stage, 'node_modules', 'openfilm', 'library', 'templates'), { recursive: true, force: true });
+  rmSync(join(stage, 'node_modules', 'openfilm', 'library', 'catalogs', 'templates.json'), { force: true });
+}
+
 /* 2b. ffmpeg and the headless browser, for the platform and chip built for */
 const runtime = join(work, 'runtime');
 /* a machine that cannot reach the Playwright CDN brings its own copy of the headless browser (OPENFILM_PLAYWRIGHT_CACHE
@@ -350,7 +383,9 @@ await builder.build({
     electronVersion,
     asar: true,
     /* run by Electron as Node from outside the archive: the CLI the agents run, the agents' adapters */
-    asarUnpack: ['node_modules/openfilm/**', 'node_modules/@agentclientprotocol/**', 'node_modules/playwright-core/**'],
+    asarUnpack: ['node_modules/openfilm/**', 'node_modules/@agentclientprotocol/**', 'node_modules/playwright-core/**',
+      /* 7-Zip runs as a program (7za.exe): a spawn into the archive cannot start it, the unpacked copy can */
+      'node_modules/7zip-min/**', 'node_modules/7zip-bin/**'],
     files: ['src/**/*', 'shell/dist/**/*', 'package.json', 'node_modules/**/*'],
     /* ffmpeg and the headless browser (2b), as files of their own beside the archive: they run as programs */
     extraResources: [
@@ -380,7 +415,7 @@ await builder.build({
       category: 'public.app-category.video',
       icon: join(desktop, 'build/icon.icns'),
       minimumSystemVersion: '13.0',
-      /* the .zip the updater downloads; the .dmg has its own name (dmg.artifactName) */
+      /* the .zip beside the .dmg (macOS keeps a zip of the app); the .dmg has its own name (dmg.artifactName) */
       artifactName: `${NAME.replace(' ', '-')}-\${version}-\${arch}-mac.\${ext}`,
       hardenedRuntime: true,
       gatekeeperAssess: false,
@@ -414,7 +449,7 @@ assertNoDevPaths(stage, out);
    必须能以 Node 身份跑 asar 里的 local-run.mjs；随包引擎可运行且后端档自洽。041 批次缺这个门禁，三路生成带病出厂。 */
 if (win) run(process.execPath, [join(desktop, 'scripts', 'smoke-packaged-node.mjs'), join(out, 'win-unpacked')]);
 console.log(`\n${readdirSync(out).filter((f) => /\.(dmg|zip|exe|yml)$/.test(f)).map((f) => join(out, f)).join('\n')}`);
-console.log('更新通道：自有（<base>/update/update-manifest.json；上游 npm 通道已在应用内关闭）');
+console.log('更新：无（主程序不含任何更新通道，新版本与 CUDA 运行时都由独立安装包人工分发）');
 
 /** An unsigned Mac app signed ad hoc (no identity), all of it, so it starts. @param {{ appOutDir: string }} context */
 function adHocSign(context) {

@@ -97,16 +97,24 @@ let probe = { at: 0, value: { up: false, loaded: false } };
  */
 async function health() {
   if (Date.now() - probe.at < PROBE_TTL_MS) return probe.value;
-  const value = await indexttsHealth();
-  probe = { at: Date.now(), value };
-  return value;
+  /* 几个端点同时来时只问一次：以前每一路都各问一遍，服务被问得越多回答越慢 */
+  if (!healthRun) healthRun = indexttsHealth().then((value) => {
+    probe = { at: Date.now(), value };
+    return value;
+  }).finally(() => { healthRun = null; });
+  return healthRun;
 }
+
+/** The question about the service that is in flight, shared by everyone asking at the same time. */
+/** @type {Promise<{ up: boolean, loaded: boolean }> | null} */
+let healthRun = null;
 
 /**
  * The service's last answer forgotten: what a test needs when it starts or stops the service.
  */
 export function forgetHealth() {
   probe = { at: 0, value: { up: false, loaded: false } };
+  voiceScans.clear();
 }
 
 /**
@@ -156,17 +164,37 @@ async function availability(model, kind) {
   return { available: true };
 }
 
+/** The last scan of each kind, so that a burst of asks costs one scan. */
+/** @type {Map<string, { at: number, models: any[], running: Promise<any[]> | null }>} */
+const voiceScans = new Map();
+/** How long a scan is believed: short, so that a model installed just now still shows as it is. */
+const VOICES_TTL_MS = 3_000;
+
 /**
  * Every model of `kind` (or of every kind), with whether it can run here now: what a person sees in Settings.
  * @param {'tts' | 'clon'} [kind]
  * @returns {Promise<{ id: string, name: string, engine: string, kinds: string[], available: boolean, code?: string, reason?: string }[]>}
  */
 export async function voiceModels(kind) {
+  /* 打开素材库的“音乐 / 音效 / 配音”时，几个端点会同时问这件事；以前每次都重新探测引擎（约 3 秒），
+     把整个服务端和结果列表一起拖慢。现在同一时刻只扫一次，扫完的结果在很短时间里复用。 */
+  const key = kind ?? '*';
+  const had = voiceScans.get(key);
+  if (had && Date.now() - had.at < VOICES_TTL_MS) return had.models;
+  if (had?.running) return had.running;
   const models = MODELS.filter((m) => (kind ? m.kinds.includes(kind) : true));
-  return Promise.all(models.map(async (m) => {
+  const scan = Promise.all(models.map(async (m) => {
     const now = await availability(m, kind ?? m.kinds[0]);
     return { id: m.id, name: m.name, engine: m.engine, kinds: m.kinds, available: now.available, ...(now.code ? { code: now.code } : {}), ...(now.reason ? { reason: now.reason } : {}) };
-  }));
+  })).then((list) => {
+    voiceScans.set(key, { at: Date.now(), models: list, running: null });
+    return list;
+  }, (/** @type {any} */ err) => {
+    voiceScans.delete(key);
+    throw err;
+  });
+  voiceScans.set(key, { at: 0, models: [], running: scan });
+  return scan;
 }
 
 /**
@@ -268,6 +296,17 @@ let loaderProbe = { at: 0, value: /** @type {Record<string, { tasks?: Record<str
 
 async function loaders() {
   if (Date.now() - loaderProbe.at < PROBE_TTL_MS) return loaderProbe.value;
+  /* 起一次引擎进程就够：并发来时共用这一次，别让几个进程互相抢 CPU 把回答拖到几秒 */
+  if (!loaderRun) loaderRun = scanLoaders().finally(() => { loaderRun = null; });
+  return loaderRun;
+}
+
+/** The engine's list being asked for, shared by everyone asking at the same time. */
+/** @type {Promise<Record<string, { tasks?: Record<string, string[]> }> | null> | null} */
+let loaderRun = null;
+
+/** Ask the engine for its list, and keep the answer for a while. */
+async function scanLoaders() {
   const found = audiocppEngine();
   if (!found) { loaderProbe = { at: Date.now(), value: null }; return null; }
   let value = null;

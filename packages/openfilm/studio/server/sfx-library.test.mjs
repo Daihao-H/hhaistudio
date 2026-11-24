@@ -2,6 +2,7 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
+import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { flushAll } from './lib/json-store.mjs';
@@ -205,6 +206,15 @@ test('the API: a page as JSON, a folder added and refused when it is not one, a 
     assert.equal((await (await fetch(`${base}/scan`, { method: 'POST' })).json()).started, true);
     assert.equal((await fetch(`${base}/peaks?id=nosuch`)).status, 404);
     assert.equal((await fetch(`${base}/nope`)).status, 404);
+    /* an imported sound that only carries a duration gets a real waveform the first time a row asks for it */
+    if (spawnSync('ffmpeg', ['-version']).status === 0) {
+      const id = page.items[0].id;
+      const answer = await (await fetch(`${base}/peaks?ids=${encodeURIComponent(id)}`)).json();
+      assert.ok(answer.analyses[id]?.peaks?.length > 0, 'peaks were worked out from the file');
+      const single = await (await fetch(`${base}/peaks?id=${encodeURIComponent(id)}`)).json();
+      assert.equal(single.assetId, id);
+      assert.ok(single.peaks.length > 0);
+    }
   } finally {
     await new Promise((done) => server.close(done));
   }
@@ -666,4 +676,146 @@ test('R7 列出文件夹：未登记的根 / 缺 root 一律 400 中文错误', 
   } finally {
     await close();
   }
+});
+
+test('R8 导入：整包复制进指定文件夹并保留结构，原件不动，再导一次按同名同大小跳过', async () => {
+  const dir = sounds('r8a', { 'lib.wav': wav() });
+  indexLibrary();
+  const pack = join(home, 'outside-pack');
+  mkdirSync(join(pack, 'Drums'), { recursive: true });
+  writeFileSync(join(pack, 'Drums', 'r8a-tom.wav'), wav(12));
+  writeFileSync(join(pack, 'r8a-crash.wav'), wav(16));
+  const { base, close } = await startApi();
+  try {
+    assert.equal((await call(base, 'POST', 'folders', { root: dir, path: 'imported' })).status, 200);
+    const first = await call(base, 'POST', 'import', { root: dir, folder: 'imported', paths: [pack], keepStructure: true });
+    assert.equal(first.status, 200);
+    const done = await first.json();
+    assert.equal(done.imported, 2, '两个都复制进来');
+    assert.equal(done.skipped, 0);
+    assert.deepEqual(done.failed, []);
+    assert.ok(existsSync(join(dir, 'imported', 'outside-pack', 'Drums', 'r8a-tom.wav')), '保留整包的目录结构');
+    assert.ok(existsSync(join(dir, 'imported', 'outside-pack', 'r8a-crash.wav')));
+    assert.ok(existsSync(join(pack, 'r8a-crash.wav')), '原件留在原处');
+    assert.equal(libraryPage({ q: 'r8a-crash' }).items.length, 1, '复制件已进索引');
+
+    const twice = await (await call(base, 'POST', 'import', { root: dir, folder: 'imported', paths: [pack], keepStructure: true })).json();
+    assert.equal(twice.imported, 0, '第二次不重复复制');
+    assert.equal(twice.skipped, 2);
+  } finally {
+    await close();
+  }
+});
+
+test('R8 导入：只为音视频落盘，不是音视频的文件报失败而不是悄悄复制', async () => {
+  const dir = sounds('r8b', { 'lib.wav': wav() });
+  indexLibrary();
+  const loose = join(home, 'loose.txt');
+  writeFileSync(loose, 'not audio');
+  const { base, close } = await startApi();
+  try {
+    const res = await call(base, 'POST', 'import', { root: dir, paths: [loose] });
+    assert.equal(res.status, 200);
+    const done = await res.json();
+    assert.equal(done.imported, 0);
+    assert.equal(done.failed.length, 1);
+    assert.match(done.failed[0].error, /音频|视频/);
+    assert.ok(!existsSync(join(dir, 'loose.txt')));
+  } finally {
+    await close();
+  }
+});
+
+test('R8 批量移出库：只删索引，文件仍在磁盘；回收站降级时带 note', async () => {
+  const dir = sounds('r8c', { 'r8c-a.wav': wav(10), 'r8c-b.wav': wav(20) });
+  indexLibrary();
+  const { base, close } = await startApi();
+  try {
+    const paths = libraryPage({ q: 'r8c-' }).items.map((one) => one.path);
+    assert.equal(paths.length, 2);
+    const res = await call(base, 'POST', 'delete', { paths, trash: true });
+    assert.equal(res.status, 200);
+    const done = await res.json();
+    assert.equal(done.removed, 2);
+    assert.equal(done.note, 'trash-unavailable');
+    assert.equal(libraryPage({ q: 'r8c-' }).items.length, 0, '索引里没有了');
+    assert.ok(existsSync(join(dir, 'r8c-a.wav')) && existsSync(join(dir, 'r8c-b.wav')), '文件一个不少');
+  } finally {
+    await close();
+  }
+});
+
+test('R8 文件夹规模 / 改名 / 两种删除口径', async () => {
+  const dir = sounds('r8d', { 'drums/r8d-kick.wav': wav(10), 'drums/r8d-snare.wav': wav(20) });
+  indexLibrary();
+  const { base, close } = await startApi();
+  try {
+    const stats = await (await fetch(`${base}/folders/stats?root=${encodeURIComponent(dir)}&path=drums`)).json();
+    assert.equal(stats.files, 2);
+    assert.equal(stats.indexed, 2);
+    assert.ok(stats.bytes > 0);
+
+    const renamed = await call(base, 'POST', 'folders/rename', { root: dir, path: 'drums', name: 'percussion' });
+    assert.equal(renamed.status, 200);
+    assert.ok(existsSync(join(dir, 'percussion', 'r8d-kick.wav')), '磁盘上换了名字');
+    assert.ok(libraryPage({ q: 'r8d-kick' }).items[0].path.includes('/percussion/'), '索引跟着换');
+
+    assert.equal((await call(base, 'DELETE', 'folders', { root: dir, path: 'percussion', mode: 'index' })).status, 200);
+    assert.equal(libraryPage({ q: 'r8d-' }).items.length, 0, '索引条目清空');
+    assert.ok(existsSync(join(dir, 'percussion', 'r8d-kick.wav')), '仅从库中移除不删文件');
+
+    indexLibrary();
+    assert.equal((await call(base, 'DELETE', 'folders', { root: dir, path: 'percussion', mode: 'delete' })).status, 200);
+    assert.ok(!existsSync(join(dir, 'percussion')), '连同文件删除');
+    assert.equal(libraryPage({ q: 'r8d-' }).items.length, 0);
+  } finally {
+    await close();
+  }
+});
+
+test('R8 批量移动：一次重扫，撞名的单独失败并说明原因', async () => {
+  const dir = sounds('r8e', { 'r8e-a.wav': wav(10), 'r8e-b.wav': wav(20), 'to/r8e-a.wav': wav(30) });
+  indexLibrary();
+  const { base, close } = await startApi();
+  try {
+    const page = libraryPage({ q: 'r8e-' });
+    const a = page.items.find((one) => one.name === 'r8e-a' && !one.path.includes('/to/'));
+    const b = page.items.find((one) => one.name === 'r8e-b');
+    /* 顶层 a 与 to/a 同名：b 搬得动，顶层 a 会撞上 to/r8e-a.wav */
+    assert.ok(a && b);
+    const res = await call(base, 'POST', 'move-many', { root: dir, froms: [b.path, a.path], to: 'to' });
+    assert.equal(res.status, 200);
+    const done = await res.json();
+    assert.equal(done.moved, 1, 'b 搬走，a 撞名失败');
+    assert.equal(done.failed.length, 1);
+    assert.match(done.failed[0].error, /同名/);
+    assert.ok(existsSync(join(dir, 'to', 'r8e-b.wav')));
+    assert.ok(existsSync(join(dir, 'r8e-a.wav')), '失败的那条原地不动');
+    assert.ok(libraryPage({ q: 'r8e-b' }).items[0].path.includes('/to/r8e-b.wav'), '索引已更新');
+  } finally {
+    await close();
+  }
+});
+
+test('Eagle .library: 扫描进索引时自动带出分类和标签，且根被识别为 eagle', () => {
+  const dir = sounds('eagle', {});
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, 'metadata.json'), JSON.stringify({
+    folders: [{ id: 'rain', name: '雨声', children: [] }],
+  }));
+  const info = join(dir, 'images', 'e1.info');
+  mkdirSync(info, { recursive: true });
+  writeFileSync(join(info, 'e1.wav'), wav(12));
+  writeFileSync(join(info, 'metadata.json'), JSON.stringify({
+    id: 'e1', name: 'Eagle 雨夜', ext: 'wav', folders: ['rain'], tags: ['雨声', '夜晚'], duration: 3.5,
+  }));
+  indexLibrary(true);
+  const page = libraryPage({ q: 'Eagle 雨夜' });
+  assert.equal(page.total, 1);
+  const [item] = page.items;
+  assert.equal(item.name, 'Eagle 雨夜');
+  assert.equal(item.folder, '雨声');
+  assert.deepEqual(item.tags, ['夜晚']);
+  assert.equal(item.duration, 3.5);
+  assert.equal(readLibraryRoots().find((one) => one.path === dir)?.eagle, true);
 });

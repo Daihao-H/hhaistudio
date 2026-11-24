@@ -82,6 +82,7 @@ export const ACTIONS = [
   { id: 'paste-attrs', tab: 'basic', keys: ['mod+shift+v'] },
   /* the rest */
   { id: 'refer', tab: 'other', keys: ['mod+l'] },
+  { id: 'work-mode', tab: 'other', keys: ['mod+e'] },
 ] as const satisfies readonly { id: string; tab: KeyTab; keys: readonly string[] }[];
 
 export type ActionId = (typeof ACTIONS)[number]['id'];
@@ -97,8 +98,8 @@ export const FIXED_KEYS: readonly { label: string; keys: readonly string[] }[] =
   { label: 'deselect', keys: ['Escape'] },
   { label: 'addMedia', keys: ['Enter'] },
   { label: 'splitModeAll', keys: ['shift+'] },
-  { label: 'editModeSwap', keys: ['alt+'] },
-  { label: 'copyDrag', keys: ['alt+'] },
+  { label: 'copyDrag', keys: ['shift+'] },
+  { label: 'snapHold', keys: ['alt+'] },
   { label: 'nudge', keys: ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'] },
   { label: 'nudgeFast', keys: ['shift+ArrowUp', 'shift+ArrowDown', 'shift+ArrowLeft', 'shift+ArrowRight'] },
   { label: 'editText', keys: ['Enter'] },

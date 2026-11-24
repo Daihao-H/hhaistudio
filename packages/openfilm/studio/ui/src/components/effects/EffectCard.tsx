@@ -1,0 +1,127 @@
+/**
+ * A card in the effect chain. Fixed cards read their values from existing clip fields, cannot be removed or dragged,
+ * and never become instances in `fx.effects`. Unknown ids are shown read-only with their raw parameters so a project
+ * written by a newer plugin is never silently altered.
+ */
+import { ChevronRight, EyeOff, GripVertical, Power, RotateCcw, Trash2 } from 'lucide-react';
+import { useT } from '@/i18n';
+import { Tooltip } from '../Tooltip';
+import { effectDefOf, unknownDefOf } from '@/lib/effects/registry.ts';
+import { acceptsEffectDrag } from '@/lib/effects/catalog-drag.ts';
+import { paramsWithDefaults } from '@/lib/effects/params.ts';
+import { EffectParamControl } from './EffectParamControl';
+import type { EffectInstance, EffectParamValue } from '@/lib/effects/model.ts';
+
+export function EffectCard({
+  inst, expanded, fixedId, fixedParams, index, disabled = false,
+  onExpand, onToggle, onReset, onRemove, onDragStart, onDrop,
+  onParamPreview, onParamCommit,
+}: {
+  inst: EffectInstance;
+  expanded: boolean;
+  /** A fixed card is derived from a clip field; it has no instance in the chain. */
+  fixedId?: string;
+  fixedParams?: Record<string, EffectParamValue>;
+  index?: number;
+  disabled?: boolean;
+  onExpand: () => void;
+  onToggle?: () => void;
+  onReset?: () => void;
+  onRemove?: () => void;
+  onDragStart?: (index: number) => void;
+  onDrop?: (index: number) => void;
+  onParamPreview?: (key: string, value: EffectParamValue) => void;
+  onParamCommit: (key: string, value: EffectParamValue) => void;
+}) {
+  const t = useT();
+  const def = effectDefOf(inst.effectId) ?? unknownDefOf(inst.effectId);
+  const unknown = effectDefOf(inst.effectId) === undefined;
+  const params = fixedId ? fixedParams ?? {} : paramsWithDefaults(inst, effectDefOf(inst.effectId));
+  const active = inst.enabled;
+
+  return (
+    <div
+      data-fx-card={inst.id}
+      data-fx-unknown={unknown ? 'true' : undefined}
+      draggable={!fixedId && !disabled && onDragStart != null}
+      onDragStart={(event) => {
+        if (index == null || !onDragStart) return;
+        event.dataTransfer.setData('text/plain', String(index));
+        event.dataTransfer.effectAllowed = 'move';
+        onDragStart(index);
+      }}
+      onDragOver={(event) => {
+        /* an effect dragged out of the catalogue goes on the insertion lines between cards, never on a card */
+        if (acceptsEffectDrag(event.dataTransfer)) return;
+        if (!fixedId && onDrop) event.preventDefault();
+      }}
+      onDrop={(event) => {
+        if (acceptsEffectDrag(event.dataTransfer)) return;
+        if (index == null || !onDrop) return;
+        event.preventDefault();
+        const from = Number(event.dataTransfer.getData('text/plain'));
+        if (Number.isInteger(from)) onDrop(index);
+      }}
+      className={`rounded-[6px] border bg-[var(--bg-field)] ${unknown ? 'border-dashed border-[var(--border)] opacity-70' : 'border-[var(--border)]'} ${active ? '' : 'opacity-60'}`}
+    >
+      <div className="flex h-7 items-center gap-1 px-1">
+        <button type="button" aria-expanded={expanded} aria-label={t(def.title)} onClick={onExpand}
+          className="flex min-w-0 flex-1 items-center gap-1 rounded px-0.5 text-left text-[11px] text-[var(--text)]">
+          <ChevronRight size={11} className={`shrink-0 text-[var(--text-faint)] transition-transform ${expanded ? 'rotate-90' : ''}`} />
+          <span className="truncate">{t(def.title)}</span>
+          {unknown ? <span className="shrink-0 text-[9px] text-[var(--text-faint)]">{t('effects.card.unknown')}</span> : null}
+          {fixedId ? <span className="shrink-0 text-[9px] text-[var(--text-faint)]">{t('effects.card.fixed')}</span> : null}
+          {/* E-10: a card whose effect the export cannot run says so here, before the export rather than in the result */}
+          {!fixedId && !unknown && !def.export.supported ? (
+            <Tooltip label={t('effects.card.notExported')}>
+              <span data-fx-not-exported="" aria-label={t('effects.card.notExported')}
+                className="shrink-0 text-[var(--text-faint)]"><EyeOff size={10} /></span>
+            </Tooltip>
+          ) : null}
+        </button>
+        {!fixedId && !disabled && onDragStart ? (
+          <Tooltip label={t('effects.card.drag')}>
+            <span aria-hidden className="flex h-5 w-4 shrink-0 cursor-grab items-center justify-center text-[var(--text-faint)]"><GripVertical size={11} /></span>
+          </Tooltip>
+        ) : null}
+        {!fixedId && !disabled && onToggle ? (
+          <Tooltip label={t(active ? 'effects.card.disable' : 'effects.card.enable')}>
+            <button type="button" aria-label={t(active ? 'effects.card.disable' : 'effects.card.enable')} aria-pressed={active}
+              onClick={onToggle} className={`flex h-5 w-5 items-center justify-center rounded ${active ? 'text-[var(--accent)]' : 'text-[var(--text-faint)]'}`}>
+              <Power size={11} />
+            </button>
+          </Tooltip>
+        ) : null}
+        {!disabled && onReset ? (
+          <Tooltip label={t('effects.card.reset')}>
+            <button type="button" aria-label={t('effects.card.reset')} onClick={onReset} className="flex h-5 w-5 items-center justify-center rounded text-[var(--text-muted)]"><RotateCcw size={11} /></button>
+          </Tooltip>
+        ) : null}
+        {!fixedId && !disabled && onRemove ? (
+          <Tooltip label={t('effects.card.remove')}>
+            <button type="button" aria-label={t('effects.card.remove')} onClick={onRemove} className="flex h-5 w-5 items-center justify-center rounded text-[var(--text-muted)]"><Trash2 size={11} /></button>
+          </Tooltip>
+        ) : null}
+      </div>
+      {expanded ? (
+        unknown ? (
+          <pre className="overflow-auto border-t border-[var(--border)] px-2 py-1 text-[10px] leading-4 text-[var(--text-muted)]">
+            {JSON.stringify(inst.params, null, 2)}
+          </pre>
+        ) : (
+          <div className="flex flex-col gap-1 border-t border-[var(--border)] px-2 py-1.5">
+            {def.params.map((spec, position) => (
+              /* the first field is marked so an effect just added from the catalogue can put the cursor in it */
+              <div key={spec.key} {...(position === 0 ? { 'data-fx-param-first': '' } : {})}>
+                <EffectParamControl spec={spec} value={params[spec.key] ?? spec.default}
+                  disabled={disabled || !active && !fixedId}
+                  {...(onParamPreview ? { onPreview: (value) => onParamPreview(spec.key, value) } : {})}
+                  onCommit={(value) => onParamCommit(spec.key, value)} />
+              </div>
+            ))}
+          </div>
+        )
+      ) : null}
+    </div>
+  );
+}

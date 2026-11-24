@@ -96,7 +96,7 @@ function applyTrackLayout(value, { at, from, to }) {
 }
 
 /** Fields a person sets from Studio, by kind of clip (the rest of a clip is the agent's to write). */
-const SETTABLE = new Set(['at', 'time', 'box', 'size', 'volume', 'speed', 'overrides', 'src']);
+const SETTABLE = new Set(['at', 'time', 'box', 'size', 'volume', 'speed', 'overrides', 'src', 'attrs']);
 
 /** @param {FilmValue} value @param {Op[]} ops */
 export function applyOps(value, ops) {

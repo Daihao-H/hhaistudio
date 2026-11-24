@@ -1,0 +1,264 @@
+/**
+ * Built-in effect definitions: fixed items that mirror existing clip fields, and the first ten standard effects.
+ * Every numeric default comes from defaults.ts; every preview is a structured FxStep, never a CSS string.
+ *
+ * Importing this module registers the builtins once. index.ts imports it for its side effect so component code only
+ * ever needs the barrel.
+ */
+import { EFFECT_IDS, defaultOf } from './defaults.ts';
+import { numberParam, stringParam } from './params.ts';
+import { registerEffect } from './registry.ts';
+import { noExportAdapter } from './export-map.ts';
+import { ffmpegExport } from './ffmpeg-map.ts';
+import { FX_SHARPEN_ID, FIXED_IDS, type EffectCategory, type EffectDef, type MediaKind, type ParamKind, type ParamSpec, type PreviewAdapter, type FxFilterPart } from './model.ts';
+
+let registered = false;
+
+/** Build a schema whose default is read from defaults.ts, never repeated here. */
+function spec(id: string, key: string, label: string, kind: ParamKind, extra: Partial<ParamSpec> = {}): ParamSpec {
+  return { key, label, kind, default: defaultOf(id, key) ?? 0, animatable: true, ...extra };
+}
+
+/** Fixed effects are already applied to the clip's own fields; they add no preview instruction. */
+const fixedPreview = (): PreviewAdapter => ({ supported: true, toPreview: () => [] });
+
+/** A standard adjustment/blur expressed by one filter function. */
+const adjustPreview = (key: 'brightness' | 'contrast' | 'saturate' | 'hue' | 'blur' | 'grayscale'): PreviewAdapter => ({
+  supported: true,
+  toPreview: (inst) => {
+    const amount = numberParam(inst.params, 'amount', 0);
+    return amount === 0 ? [] : [{ kind: 'adjust', key, value: amount }];
+  },
+});
+
+/** The sharpen kernel mixed with the identity: amount 0 is a no-op, 100 is a full 3x3 sharpen. */
+const SHARPEN_KERNEL = [0, -1, 0, -1, 5, -1, 0, -1, 0] as const;
+
+/** An inline SVG feConvolveMatrix filter part: real preview, no library or weight file. */
+export function sharpenPart(amount: number): FxFilterPart {
+  const k = Math.max(0, Math.min(100, Number.isFinite(amount) ? amount : 0)) / 100;
+  const values = SHARPEN_KERNEL.map((sharpen, i) => {
+    const identity = i === 4 ? 1 : 0;
+    return Math.round(((1 - k) * identity + k * sharpen) * 10000) / 10000;
+  });
+  const svg = `<svg xmlns='http://www.w3.org/2000/svg'><filter id='${FX_SHARPEN_ID}' x='0' y='0' width='1' height='1' color-interpolation-filters='sRGB' data-sharpen='${k}'><feConvolveMatrix order='3' kernelMatrix='${values.join(' ')}' preserveAlpha='true'/></filter></svg>`;
+  const data = svg.replace(/[%#<>"]/g, (ch) => encodeURIComponent(ch));
+  return { name: 'url', args: `"data:image/svg+xml,${data}#${FX_SHARPEN_ID}"` };
+}
+
+/** Fixed item metadata: no add-menu entry, no chain instance, no preview channel of its own. */
+function fixedDef(id: string, category: EffectCategory, appliesTo: ReadonlyArray<MediaKind>, params: readonly ParamSpec[]): EffectDef {
+  return {
+    id,
+    category,
+    title: `effects.fixed.${id.replace(/^fixed\./, '')}.title`,
+    description: `effects.fixed.${id.replace(/^fixed\./, '')}.description`,
+    params,
+    fixed: true,
+    appliesTo,
+    preview: fixedPreview(),
+    export: noExportAdapter(),
+  };
+}
+
+/** Register all builtins. Idempotent: safe to call again from a hot reload or from tests. */
+export function registerBuiltins(): void {
+  if (registered) return;
+  registered = true;
+
+  const picture: readonly MediaKind[] = ['video', 'image', 'mg'];
+  const timed: readonly MediaKind[] = ['video', 'audio'];
+
+  registerEffect(fixedDef(FIXED_IDS.motion, 'motion', picture, [
+    spec(EFFECT_IDS.fixedMotion, 'x', 'effects.param.x', 'number'),
+    spec(EFFECT_IDS.fixedMotion, 'y', 'effects.param.y', 'number'),
+    spec(EFFECT_IDS.fixedMotion, 'w', 'effects.param.w', 'number'),
+    spec(EFFECT_IDS.fixedMotion, 'h', 'effects.param.h', 'number'),
+    spec(EFFECT_IDS.fixedMotion, 'r', 'effects.param.r', 'angle'),
+  ]));
+  registerEffect(fixedDef(FIXED_IDS.opacity, 'motion', picture, [
+    spec(EFFECT_IDS.fixedOpacity, 'opacity', 'effects.param.opacity', 'percent', { min: 0, max: 100, step: 1 }),
+    spec(EFFECT_IDS.fixedOpacity, 'blend', 'effects.param.blend', 'enum', {
+      options: ['normal', 'multiply', 'screen', 'overlay', 'darken', 'lighten', 'plus-lighter'].map((v) => ({ value: v, label: `effects.blend.${v}` })),
+    }),
+    spec(EFFECT_IDS.fixedOpacity, 'mask', 'effects.param.mask', 'boolean'),
+  ]));
+  registerEffect(fixedDef(FIXED_IDS.speed, 'motion', timed, [
+    spec(EFFECT_IDS.fixedSpeed, 'speed', 'effects.param.speed', 'number', { min: 0.1, max: 4, step: 0.01 }),
+  ]));
+  registerEffect(fixedDef(FIXED_IDS.volume, 'audio', timed, [
+    spec(EFFECT_IDS.fixedVolume, 'gainDb', 'effects.param.gainDb', 'number', { min: -60, max: 12, step: 0.1, unit: 'dB' }),
+    spec(EFFECT_IDS.fixedVolume, 'muted', 'effects.param.muted', 'boolean'),
+    spec(EFFECT_IDS.fixedVolume, 'fadeIn', 'effects.param.fadeIn', 'number', { min: 0, max: 60, step: 0.01, unit: 's' }),
+    spec(EFFECT_IDS.fixedVolume, 'fadeOut', 'effects.param.fadeOut', 'number', { min: 0, max: 60, step: 0.01, unit: 's' }),
+  ]));
+  /*
+   * The two channel items (E-09) are shown in dB, as the volume item is; the document keeps linear gain, and
+   * fixed-mapping converts. 0 dB is the neutral value in both readings, so an untouched channel is never written, and
+   * "bypass" needs no separate switch: both channels at 0 dB is the bypass.
+   */
+  registerEffect(fixedDef(FIXED_IDS.channelVolume, 'audio', timed, [
+    spec(EFFECT_IDS.fixedChannelVolume, 'left', 'effects.param.left', 'number', { min: -60, max: 12, step: 0.1, unit: 'dB' }),
+    spec(EFFECT_IDS.fixedChannelVolume, 'right', 'effects.param.right', 'number', { min: -60, max: 12, step: 0.1, unit: 'dB' }),
+  ]));
+  registerEffect(fixedDef(FIXED_IDS.panner, 'audio', timed, [
+    spec(EFFECT_IDS.fixedPanner, 'balance', 'effects.param.balance', 'number', { min: -1, max: 1, step: 0.01 }),
+    spec(EFFECT_IDS.fixedPanner, 'mode', 'effects.param.panMode', 'enum', {
+      options: [
+        { value: 'balance', label: 'effects.pan.balance' },
+        { value: 'pan', label: 'effects.pan.pan' },
+      ],
+    }),
+  ]));
+
+  const adjust = (id: string, title: string, key: 'brightness' | 'contrast' | 'saturate' | 'hue' | 'blur' | 'grayscale', params: readonly ParamSpec[]): void => {
+    registerEffect({
+      id,
+      category: 'adjust',
+      title: `effects.adjust.${title}.title`,
+      description: `effects.adjust.${title}.description`,
+      icon: `effects.adjust.${title}.icon`,
+      params,
+      appliesTo: picture,
+      preview: adjustPreview(key),
+      export: ffmpegExport(id),
+    });
+  };
+  const amountSpec = (id: string, kind: ParamKind, extra: Partial<ParamSpec>): ParamSpec => spec(id, 'amount', 'effects.param.amount', kind, extra);
+
+  adjust(EFFECT_IDS.brightness, 'brightness', 'brightness', [amountSpec(EFFECT_IDS.brightness, 'percent', { min: -100, max: 100, step: 1 })]);
+  adjust(EFFECT_IDS.contrast, 'contrast', 'contrast', [amountSpec(EFFECT_IDS.contrast, 'percent', { min: -100, max: 100, step: 1 })]);
+  adjust(EFFECT_IDS.saturate, 'saturate', 'saturate', [amountSpec(EFFECT_IDS.saturate, 'percent', { min: -100, max: 100, step: 1 })]);
+  adjust(EFFECT_IDS.hue, 'hue', 'hue', [amountSpec(EFFECT_IDS.hue, 'angle', { min: -180, max: 180, step: 1 })]);
+  adjust(EFFECT_IDS.grayscale, 'grayscale', 'grayscale', [amountSpec(EFFECT_IDS.grayscale, 'percent', { min: 0, max: 100, step: 1 })]);
+
+  registerEffect({
+    id: EFFECT_IDS.gaussian,
+    category: 'blur-sharpen',
+    title: 'effects.blur.gaussian.title',
+    description: 'effects.blur.gaussian.description',
+    params: [spec(EFFECT_IDS.gaussian, 'amount', 'effects.param.amount', 'number', { min: 0, max: 40, step: 0.5, unit: 'px' })],
+    appliesTo: picture,
+    preview: adjustPreview('blur'),
+    export: ffmpegExport(EFFECT_IDS.gaussian),
+  });
+  registerEffect({
+    id: EFFECT_IDS.sharpen,
+    category: 'blur-sharpen',
+    title: 'effects.blur.sharpen.title',
+    description: 'effects.blur.sharpen.description',
+    params: [spec(EFFECT_IDS.sharpen, 'amount', 'effects.param.amount', 'percent', { min: 0, max: 100, step: 1 })],
+    appliesTo: picture,
+    preview: {
+      supported: true,
+      toPreview: (inst) => {
+        const amount = numberParam(inst.params, 'amount', 0);
+        return amount === 0 ? [] : [{ kind: 'filterPart', part: sharpenPart(amount) }];
+      },
+    },
+    export: ffmpegExport(EFFECT_IDS.sharpen),
+  });
+
+  /*
+   * The three that composite the picture's own alpha (a shadow behind it, a border around it, a shadow inside its
+   * edges) have no filter equivalent over finished frames: they keep the no-op adapter, and export-map lists them with
+   * the reason from ffmpeg-map's UNSUPPORTED_REASONS instead of dropping them quietly.
+   */
+
+  registerEffect({
+    id: EFFECT_IDS.dropShadow,
+    category: 'perspective',
+    title: 'effects.perspective.dropShadow.title',
+    description: 'effects.perspective.dropShadow.description',
+    params: [
+      spec(EFFECT_IDS.dropShadow, 'x', 'effects.param.x', 'number', { min: -100, max: 100, step: 1, unit: 'px' }),
+      spec(EFFECT_IDS.dropShadow, 'y', 'effects.param.y', 'number', { min: -100, max: 100, step: 1, unit: 'px' }),
+      spec(EFFECT_IDS.dropShadow, 'blur', 'effects.param.blur', 'number', { min: 0, max: 100, step: 1, unit: 'px' }),
+      spec(EFFECT_IDS.dropShadow, 'color', 'effects.param.color', 'color'),
+    ],
+    appliesTo: picture,
+    preview: {
+      supported: true,
+      toPreview: (inst) => [{
+        kind: 'shadow',
+        shadow: {
+          x: numberParam(inst.params, 'x'),
+          y: numberParam(inst.params, 'y'),
+          blur: numberParam(inst.params, 'blur'),
+          color: stringParam(inst.params, 'color', '#00000073'),
+        },
+      }],
+    },
+    export: noExportAdapter(),
+  });
+  registerEffect({
+    id: EFFECT_IDS.stroke,
+    category: 'perspective',
+    title: 'effects.perspective.stroke.title',
+    description: 'effects.perspective.stroke.description',
+    params: [
+      spec(EFFECT_IDS.stroke, 'width', 'effects.param.width', 'number', { min: 0, max: 20, step: 0.5, unit: 'px' }),
+      spec(EFFECT_IDS.stroke, 'style', 'effects.param.style', 'enum', {
+        options: ['solid', 'dashed', 'dotted'].map((v) => ({ value: v, label: `effects.stroke.${v}` })),
+      }),
+      spec(EFFECT_IDS.stroke, 'color', 'effects.param.color', 'color'),
+      spec(EFFECT_IDS.stroke, 'position', 'effects.param.position', 'enum', {
+        options: ['inside', 'center', 'outside'].map((v) => ({ value: v, label: `effects.position.${v}` })),
+      }),
+    ],
+    appliesTo: picture,
+    preview: {
+      supported: true,
+      toPreview: (inst) => {
+        const width = numberParam(inst.params, 'width', 0);
+        if (width <= 0) return [];
+        const position = stringParam(inst.params, 'position', 'inside');
+        return [{
+          kind: 'stroke',
+          stroke: {
+            width,
+            style: stringParam(inst.params, 'style', 'solid') as 'solid' | 'dashed' | 'dotted',
+            color: stringParam(inst.params, 'color', '#ffffff'),
+            position: position === 'center' || position === 'outside' ? position : 'inside',
+          },
+        }];
+      },
+    },
+    export: noExportAdapter(),
+  });
+  registerEffect({
+    id: EFFECT_IDS.innerShadow,
+    category: 'perspective',
+    title: 'effects.perspective.innerShadow.title',
+    description: 'effects.perspective.innerShadow.description',
+    params: [
+      spec(EFFECT_IDS.innerShadow, 'x', 'effects.param.x', 'number', { min: -100, max: 100, step: 1, unit: 'px' }),
+      spec(EFFECT_IDS.innerShadow, 'y', 'effects.param.y', 'number', { min: -100, max: 100, step: 1, unit: 'px' }),
+      spec(EFFECT_IDS.innerShadow, 'blur', 'effects.param.blur', 'number', { min: 0, max: 100, step: 1, unit: 'px' }),
+      spec(EFFECT_IDS.innerShadow, 'spread', 'effects.param.spread', 'number', { min: -50, max: 50, step: 1, unit: 'px' }),
+      spec(EFFECT_IDS.innerShadow, 'color', 'effects.param.color', 'color'),
+    ],
+    appliesTo: picture,
+    preview: {
+      supported: true,
+      toPreview: (inst) => [{
+        kind: 'innerShadow',
+        shadow: {
+          x: numberParam(inst.params, 'x'),
+          y: numberParam(inst.params, 'y'),
+          blur: numberParam(inst.params, 'blur'),
+          spread: numberParam(inst.params, 'spread'),
+          color: stringParam(inst.params, 'color', '#00000066'),
+        },
+      }],
+    },
+    export: noExportAdapter(),
+  });
+}
+
+/** Kept for UI code that wants to check fixed-item metadata without importing the barrel. */
+export function isFixedEffectId(id: string): boolean {
+  return id.startsWith('fixed.');
+}
+
+registerBuiltins();

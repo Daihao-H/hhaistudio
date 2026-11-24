@@ -72,3 +72,21 @@ export function volumeEdit(clip: VolumeClip, volume: number): ClipEdit | null {
   if (parseFilmDocLoc(clip.loc) != null) return { loc: clip.loc, prop: 'volume', value: v };
   return { loc: clip.loc, prop: 'gainDb', value: filmVolumeToGainDb(v) ?? null };
 }
+
+/** A clip's volume after `deltaDb`, its silence kept silent (as a fader: −∞ plus anything is −∞), capped at 0–500%. */
+export function volumeAfterDb(volume: number, deltaDb: number): number {
+  if (!(volume > 0)) return 0;
+  return dbToVolume(volumeToDb(volume) + deltaDb);
+}
+
+/**
+ * One drag's volume on a selection: every clip moved by the same dB, so the levels between them stay as they were
+ * (Premiere/Fairlight's behaviour), each fitted to 0–500% and its silence left silent. One edit each; the caller
+ * writes them together, so one undo takes them all back.
+ */
+export function volumeGroupEdits(clips: readonly VolumeClip[], deltaDb: number): ClipEdit[] {
+  return clips.flatMap((clip) => {
+    const edit = volumeEdit(clip, volumeAfterDb(volumeOf(clip), deltaDb));
+    return edit ? [edit] : [];
+  });
+}

@@ -25,7 +25,7 @@ import {
 import '@xyflow/react/dist/style.css';
 import { AudioLines, Clapperboard, Download, Film, FolderSearch, Image as ImageIcon, LayoutTemplate, Maximize2, MousePointerClick, Play, Plus, Scissors, ScrollText, Sparkles, Square, Upload, UserRound } from 'lucide-react';
 import { useLanguage, useT } from '@/i18n';
-import { ApiError, api, projectEvents, type CanvasBoard, type CanvasCharacter } from '@/api';
+import { ApiError, api, projectEvents, receiptOf, type CanvasBoard, type CanvasCharacter } from '@/api';
 import { BoardSwitcher, boardName, nextBoardName } from './boards';
 import {
   CARD_H, CUT_W, FILE_W, GROUP_COLORS, MAKE_MEDIA, MAKE_W, NOTE_H, NOTE_W, canvasId, cardWidth, makeSize, canvasKey, copyOf, emptyHistory, inputsChanged, inputsKey, inputsOf, isStale, makeName, makeRequest, modeOf, frameRatio, ratioOf,
@@ -106,6 +106,17 @@ type PendingUpload = UploadStatus & Pick<UploadTarget, 'from' | 'version'> & {
   path?: string;
 };
 
+/* a picture's background being taken out: where it has got to, and what it made (D-13) */
+type CutoutRun = { id: string; src: string; feather: number; phase: 'download' | 'analyse' | 'done' | 'failed'; pct: number; result?: string; error?: string };
+/* how soft the cut edge is, as a share of the picture's width: kept here, so the next picture is cut the same way */
+const CUTOUT_FEATHER = 'openfilm.canvas.cutoutFeather';
+const cutoutFeather = () => {
+  const held = localStorage.getItem(CUTOUT_FEATHER);
+  if (held === null) return 0.02;
+  const value = Number(held);
+  return Number.isFinite(value) ? Math.min(0.1, Math.max(0, value)) : 0.02;
+};
+
 function BoardView({ shown = true, projectId, folder, files, sources, onAddToFilm, onSendToFilm, onImportFiles, onOpenSettings, onReveal, chat, onError, onNotice, focus, insert, addFiles, onRefer }: CanvasViewProps) {
   const t = useT();
   const flow = useReactFlow<BoardNode, Edge>();
@@ -138,6 +149,10 @@ function BoardView({ shown = true, projectId, folder, files, sources, onAddToFil
   const [modal, setModal] = React.useState<null | 'history' | 'characters' | 'styles' | 'effects'>(null);
   /* a picture being changed in part: the node it is on and its file */
   const [redraw, setRedraw] = React.useState<{ id: string; path: string } | null>(null);
+  /* a background being taken out: its progress, and the picture it made */
+  const [cutting, setCutting] = React.useState<CutoutRun | null>(null);
+  const cuttingAbort = React.useRef<AbortController | null>(null);
+  const [compareOriginal, setCompareOriginal] = React.useState(false);
   /* the node a library was opened for (its panel's chip): what is picked goes into it */
   const [modalFor, setModalFor] = React.useState<string | null>(null);
   const openLibrary = (which: 'characters' | 'styles' | 'effects', node?: string) => { setModalFor(node ?? null); setModal(which); };
@@ -188,6 +203,9 @@ function BoardView({ shown = true, projectId, folder, files, sources, onAddToFil
     history.current = moved.history;
     show(moved.doc);
   };
+  /* the panel a cutout leaves behind undoes it (the board before the picture was added) */
+  const undoRef = React.useRef(() => {});
+  undoRef.current = () => step(true);
 
   /* the project's boards; one gone (deleted elsewhere): the first */
   const loadBoards = React.useCallback(() => api.canvasBoards(projectId).then((list) => {
@@ -965,13 +983,43 @@ function BoardView({ shown = true, projectId, folder, files, sources, onAddToFil
     bring: (id, list) => {
       uploadFiles(list, { at: spotBeside(id, 'source', FILE_W), from: { node: id, side: 'source' }, corner: true, wireFirstOnly: true });
     },
-    cutout: (id, path) => {
+    cutout: (id, path, feather) => {
       if (!folder) return;
-      onNotice(t('canvas.actions.cutting'));
-      void api.make(folder, 'cutout', { src: path, out: `${path.split('/').pop()?.replace(/\.[^.]+$/, '') ?? 'picture'}-cutout` }, {}).then((text) => {
-        const receipt = JSON.parse(text) as { src?: string };
+      const at = Math.min(0.1, Math.max(0, feather ?? cutoutFeather()));
+      /* another picture's run stops when a new one starts: one at a time, the panel showing the latest */
+      cuttingAbort.current?.abort();
+      const controller = new AbortController();
+      cuttingAbort.current = controller;
+      const taskId = `cut-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+      willChange();
+      setCompareOriginal(false);
+      setCutting({ id, src: path, feather: at, phase: 'download', pct: 0 });
+      /* where it is, as the computer reports it (the run is the Studio's child process) */
+      const ask = window.setInterval(() => {
+        void fetch(`/api/local-models/cutout-progress/${encodeURIComponent(taskId)}`)
+          .then((r) => (r.ok ? r.json() as Promise<{ phase?: string; pct?: number }> : null))
+          .then((where) => {
+            if (!where || controller.signal.aborted) return;
+            const phase = where.phase === 'analyse' ? 'analyse' : where.phase === 'download' ? 'download' : null;
+            if (!phase) return;
+            setCutting((now) => (now && now.src === path ? { ...now, phase, pct: Math.max(now.pct, Number(where.pct) || 0) } : now));
+          }).catch(() => { /* the run may end before a poll: its answer then is the one below */ });
+      }, 350);
+      void api.make(folder, 'cutout', { src: path, out: `${path.split('/').pop()?.replace(/\.[^.]+$/, '') ?? 'picture'}-cutout`, feather: at, taskId }, {}, controller.signal).then((text) => {
+        const receipt = receiptOf(text) as { src?: string };
         if (receipt.src) addFile(receipt.src, { at: spotBeside(id, 'source', FILE_W), from: { node: id, side: 'source' }, corner: true });
-      }, (e: unknown) => onError(e instanceof Error ? e.message : String(e)));
+        setCutting({ id, src: path, feather: at, phase: 'done', pct: 100, result: receipt.src });
+      }, (e: unknown) => {
+        if (controller.signal.aborted) setCutting(null);
+        else {
+          const why = e instanceof Error ? e.message : String(e);
+          setCutting((now) => (now ? { ...now, phase: 'failed', error: why } : now));
+          onError(why);
+        }
+      }).finally(() => {
+        window.clearInterval(ask);
+        if (cuttingAbort.current === controller) cuttingAbort.current = null;
+      });
     },
     remove,
     willChange,
@@ -1296,6 +1344,45 @@ function BoardView({ shown = true, projectId, folder, files, sources, onAddToFil
           openMenu(event.clientX, event.clientY);
         }}
       >
+        {/* a picture losing its background: where it has got to, then the picture beside the one it came from (D-13) */}
+        {cutting ? (
+          <div data-canvas-cutout className="absolute bottom-4 left-4 z-20 w-[280px] rounded-[12px] border border-[var(--border)] bg-[var(--bg-panel)] p-3 shadow-[0_8px_28px_rgba(0,0,0,0.35)]">
+            <div className="mb-2 flex items-center justify-between text-[12px]">
+              <span className="font-medium">{cutting.phase === 'done' ? '背景已去掉' : cutting.phase === 'failed' ? '没抠成' : '正在去背景'}</span>
+              {cutting.phase === 'download' || cutting.phase === 'analyse' ? (
+                <button className="text-[var(--fg-dim)] hover:text-[var(--fg)]" onClick={() => { cuttingAbort.current?.abort(); setCutting(null); }}>取消</button>
+              ) : (
+                <button className="text-[var(--fg-dim)] hover:text-[var(--fg)]" onClick={() => setCutting(null)}>关闭</button>
+              )}
+            </div>
+            {cutting.phase === 'failed' ? (
+              <p className="text-[12px] leading-5 text-red-400">{cutting.error}</p>
+            ) : (
+              <div className="relative aspect-square overflow-hidden rounded-[8px] bg-[repeating-conic-gradient(#2a2a2a_0%_25%,#1e1e1e_0%_50%)] bg-[length:16px_16px]">
+                <img src={api.canvasMadeFile(projectId, { path: compareOriginal ? cutting.src : (cutting.result ?? cutting.src), make: 'image', at: 0 })} alt="" className="h-full w-full object-contain" />
+              </div>
+            )}
+            {cutting.phase === 'download' || cutting.phase === 'analyse' ? (
+              <>
+                <div className="mt-2 h-1 overflow-hidden rounded-full bg-[var(--border)]">
+                  <div className="h-full rounded-full bg-[var(--accent,#5b8cff)] transition-[width] duration-300" style={{ width: `${cutting.pct}%` }} />
+                </div>
+                <div className="mt-1 flex justify-between text-[11px] text-[var(--fg-dim)]">
+                  <span>{cutting.phase === 'download' ? '准备模型' : '分析画面'}</span>
+                  <span>{cutting.pct}%</span>
+                </div>
+              </>
+            ) : null}
+            {cutting.phase === 'done' ? (
+              <div className="mt-2 flex items-center justify-between text-[12px]">
+                <label className="flex items-center gap-1.5 text-[var(--fg-dim)]">
+                  <input type="checkbox" checked={compareOriginal} onChange={(event) => setCompareOriginal(event.target.checked)} />看原图
+                </label>
+                <button className="text-[var(--fg-dim)] hover:text-[var(--fg)]" onClick={() => { undoRef.current(); setCutting(null); }}>撤销</button>
+              </div>
+            ) : null}
+          </div>
+        ) : null}
         <ReactFlow<BoardNode, Edge>
           nodes={drawnNodes}
           edges={wires ? drawn : NO_EDGES}

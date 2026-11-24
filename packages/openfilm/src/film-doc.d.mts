@@ -66,6 +66,23 @@ export type FilmClip = {
   overrides?: FilmOverride[];
   /** attributes kept as they are: alt, title, lang, dir, data-*, aria-* (and a sound's class) */
   attrs?: Record<string, string>;
+  /**
+   * Ordered user-added effects. Structurally equivalent to `EffectChain` in
+   * studio/ui/src/lib/effects/model.ts; inlined here so core does not depend on the UI layer.
+   * Each instance has `{ id: string; effectId: string; enabled: boolean; params: Record<string, number | string | boolean>; keyframes?: Record<string, { t: number; value: number | string | boolean; ease?: string }[]>; label?: string }`.
+   */
+  fx?: { effects: {
+    id: string;
+    effectId: string;
+    enabled: boolean;
+    params: Record<string, number | string | boolean>;
+    keyframes?: Record<string, { t: number; value: number | string | boolean; ease?: string }[]>;
+    label?: string;
+  }[] };
+  /** reserved for P1: independent left/right levels, in linear gain */
+  channelVolume?: { left?: number; right?: number };
+  /** reserved for P1: stereo balance or pan */
+  panner?: { balance?: number; mode?: 'balance' | 'pan' };
 }
 
 /** A track: clips that do not overlap. Any clip goes on any track; the first track's pictures are on top. */
@@ -129,6 +146,8 @@ export declare function clipFade(clip: { overrides?: readonly unknown[] } | null
 export declare function fadeGain(local: number, length: number, fade: readonly [number, number] | null | undefined): number;
 /** Fades shortened alike to fit in `length`, or null. */
 export declare function fittedFade(fade: readonly [number, number] | null | undefined, length: number): [number, number] | null;
+/** 同轨重叠素材的自动交叉淡化：每项一个 [in, out]（没有为 null），顺序不变。 */
+export declare function autoCrossfadeFades(items: readonly { at: number; end: number; fade?: readonly [number, number] | null; motion?: boolean }[], min?: number): ([number, number] | null)[];
 
 export declare function pictureRect(kind: FilmClipKind | null, own: { w: number; h: number } | null | undefined, stage: { w: number; h: number }, box?: FilmBox | null): { x: number; y: number; w: number; h: number; r: number };
 /** A style attribute's declarations, in order: `[property, value]`, the property in lower case. */

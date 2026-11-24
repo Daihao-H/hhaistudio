@@ -55,8 +55,16 @@ export function decodes(length: number | null): boolean {
   return length == null || !Number.isFinite(length) || length <= LONG_SOUND;
 }
 
-/** `fade`: its fades in and out, film seconds, already fitted to its length (src/timeline.mjs). */
-export type Sound = { src: string; at: number; from: number; to: number; volume: number; speed: number; clip?: string; fade?: [number, number] };
+/**
+ * `fade`: its fades in and out, film seconds, already fitted to its length (src/timeline.mjs).
+ * `channelVolume` / `panner`: the clip's channel treatment (E-09), as film-doc keeps it — linear gain per side, and a
+ * balance (`−1…1`) or an equal-power pan. Both absent means untouched, which is the common case.
+ */
+export type Sound = {
+  src: string; at: number; from: number; to: number; volume: number; speed: number; clip?: string; fade?: [number, number];
+  channelVolume?: { left?: number; right?: number };
+  panner?: { balance?: number; mode?: 'balance' | 'pan' };
+};
 
 /**
  * Where the film is while it plays: film second `t` at `at` (ms on the page's clock, performance.now()), moving on
@@ -124,11 +132,49 @@ export function fileTime(s: Sound, t: number): number {
   return s.from + (t - s.at) * s.speed;
 }
 
+/** The balance a sound's panner sets, −1…1; a `pan` mode is applied by the stereo panner instead (see panOf). */
+function balanceOf(s: Sound): number {
+  if (s.panner?.mode === 'pan') return 0;
+  const b = s.panner?.balance;
+  return typeof b === 'number' && Number.isFinite(b) ? Math.max(-1, Math.min(1, b)) : 0;
+}
+
+/**
+ * The pan position a sound's panner sets, −1…1. A balance panner is not a pan: it fades one side and leaves the other
+ * alone, so it is folded into the side gains (sideGainsOf) and this stays 0.
+ */
+export function panOf(s: Sound): number {
+  if (s.panner?.mode !== 'pan') return 0;
+  const b = s.panner.balance;
+  return typeof b === 'number' && Number.isFinite(b) ? Math.max(-1, Math.min(1, b)) : 0;
+}
+
+/**
+ * A sound's two sides as gains: each channel's level (linear, 1 untouched, 5× at most as the volume field is) with the
+ * balance folded in — a balance fades the far side only, as a desk's balance does. `pan` is applied apart, so both modes
+ * meet at the centre. `[1, 1]` means "as it was", and the player then inserts nothing.
+ */
+export function sideGainsOf(s: Sound): [number, number] {
+  const side = (v: number | undefined): number => (
+    typeof v === 'number' && Number.isFinite(v) && v >= 0 ? Math.min(v, 5) : 1
+  );
+  const balance = balanceOf(s);
+  return [
+    side(s.channelVolume?.left) * (balance > 0 ? 1 - balance : 1),
+    side(s.channelVolume?.right) * (balance < 0 ? 1 + balance : 1),
+  ];
+}
+
 /**
  * A sound played by a media element: the element, what it goes through in the mix, when it was last put back, and
  * what starts it once its file is ready (`ready`, listened for until then).
  */
-type Voice = { el: HTMLAudioElement; source: MediaElementAudioSourceNode; gain: GainNode; sound: Sound; timer: number; settled: number; ready?: () => void };
+type Voice = {
+  el: HTMLAudioElement; source: MediaElementAudioSourceNode; gain: GainNode; sound: Sound; timer: number; settled: number;
+  /** the channel treatment's own nodes (E-09), let go of with the voice */
+  extra: AudioNode[];
+  ready?: () => void;
+};
 
 /**
  * Where a sound joins the film when its file is ready only now (its copy was still being made, the file slow to read):
@@ -497,13 +543,64 @@ export class Player {
     const source = ctx.createBufferSource();
     source.buffer = buffer;
     const gain = this.fades(s, startFilm, when, ctxAt);
-    source.connect(gain).connect(this.mix ?? ctx.destination);
+    source.connect(gain);
+    const made: AudioNode[] = [gain];
+    this.channelStage(s, gain, made);
     source.start(when, fileTime(s, startFilm), end - startFilm);
     source.onended = () => {
       const i = this.playingNodes.indexOf(source);
       if (i >= 0) this.playingNodes.splice(i, 1);
+      /* the treatment's nodes would otherwise stay wired to the mix for the life of the page */
+      for (const node of made) { try { node.disconnect(); } catch { /* already apart */ } }
     };
     this.playingNodes.push(source);
+  }
+
+  /**
+   * Feed a voice's gain into the mix through the sound's channel treatment (E-09): two channel gains in a split/merge
+   * pair when either side is not 1, then a stereo panner when the panner is a `pan`. A neutral treatment connects
+   * straight to the mix, exactly as before. Nodes made here are handed back in `made`, so the caller can let go of them
+   * with the voice.
+   */
+  private channelStage(s: Sound, gain: GainNode, made: AudioNode[]): void {
+    const ctx = this.context();
+    const mix = this.mix ?? ctx.destination;
+    const [left, right] = sideGainsOf(s);
+    let tail: AudioNode = gain;
+    if (left !== 1 || right !== 1) {
+      /*
+       * An explicit two-channel upmix comes first: a mono file reaches a splitter as one channel and its right side
+       * would be silence (a discrete split fills the missing channel with nothing). `speakers` duplicates mono into
+       * both, which is what a mono sound in a stereo film is.
+       */
+      const up = ctx.createGain();
+      up.channelCount = 2;
+      up.channelCountMode = 'explicit';
+      up.channelInterpretation = 'speakers';
+      const split = ctx.createChannelSplitter(2);
+      const leftGain = ctx.createGain();
+      leftGain.gain.value = left;
+      const rightGain = ctx.createGain();
+      rightGain.gain.value = right;
+      const merge = ctx.createChannelMerger(2);
+      tail.connect(up);
+      up.connect(split);
+      split.connect(leftGain, 0, 0);
+      leftGain.connect(merge, 0, 0);
+      split.connect(rightGain, 1, 0);
+      rightGain.connect(merge, 0, 1);
+      tail = merge;
+      made.push(up, split, leftGain, rightGain, merge);
+    }
+    const pan = panOf(s);
+    if (pan !== 0) {
+      const panner = ctx.createStereoPanner();
+      panner.pan.value = pan;
+      tail.connect(panner);
+      tail = panner;
+      made.push(panner);
+    }
+    tail.connect(mix);
   }
 
   /** A sound's gain in the mix, its fades as ramps on the audio clock from `when` (film second `startFilm`) on. */
@@ -542,8 +639,10 @@ export class Player {
     el.currentTime = fileTime(s, startFilm);
     const source = ctx.createMediaElementSource(el);
     const gain = this.fades(s, startFilm, when, ctxAt);
-    source.connect(gain).connect(this.mix ?? ctx.destination);
-    const voice: Voice = { el, source, gain, sound: s, settled: 0, timer: 0 };
+    source.connect(gain);
+    const made: AudioNode[] = [];
+    this.channelStage(s, gain, made);
+    const voice: Voice = { el, source, gain, extra: made, sound: s, settled: 0, timer: 0 };
     /* started once its file is ready, where the film is then (a file not ready in time joins late, in step). Ready
        now, or on whichever of its events comes first; never twice; let go of with the voice (dropVoice) */
     const start = () => {
@@ -594,7 +693,7 @@ export class Player {
     v.el.pause();
     v.el.removeAttribute('src');
     v.el.load();
-    try { v.source.disconnect(); v.gain.disconnect(); } catch { /* already apart */ }
+    try { v.source.disconnect(); v.gain.disconnect(); for (const node of v.extra) node.disconnect(); } catch { /* already apart */ }
     const i = this.voices.indexOf(v);
     if (i >= 0) this.voices.splice(i, 1);
   }

@@ -13,6 +13,13 @@ import { fileURLToPath } from 'node:url';
 const localeOnly = !/^(0|false|no|off)$/i.test((process.env.HHAI_LOCALE_ONLY ?? '').trim());
 
 /*
+ * 打包时隐藏素材库的影片模板：桌面端 release.mjs 默认置 1，分类入口（library-categories.ts 的
+ * __HHAI_HIDE_TEMPLATES__）随之被常量折叠掉；素材与目录由 release.mjs 从包里删掉。
+ * 源码与发布源一个都不删，HHAI_HIDE_TEMPLATES=0 重建即恢复。
+ */
+const hideTemplates = !/^(0|false|no|off)$/i.test((process.env.HHAI_HIDE_TEMPLATES ?? '0').trim());
+
+/*
  * 品牌外链：产品配置（packages/openfilm/product.json）里的 links 段，编译期注入。
  * 默认没有（links 段为空）—— 没有自有域名就没有这些链接，界面上也不画。
  * 域名到位后只改 product.json 这一处，再重建一次 UI 产物即可，不动任何业务组件。
@@ -34,6 +41,6 @@ export default defineConfig({
   resolve: { alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) } },
   /* 编译期常量：源码里只走中文的分支被折叠掉，产物里也就没有别的词包；品牌外链来自产品配置
      （注入的是一段 JSON 字符串，源码里再 JSON.parse —— 直接注入对象字面量会与 JSON.parse 打架） */
-  define: { __HHAI_LOCALE_ONLY__: String(localeOnly), __HHAI_BRAND_LINKS__: JSON.stringify(JSON.stringify(brandLinks)) },
+  define: { __HHAI_LOCALE_ONLY__: String(localeOnly), __HHAI_HIDE_TEMPLATES__: String(hideTemplates), __HHAI_BRAND_LINKS__: JSON.stringify(JSON.stringify(brandLinks)) },
   build: { outDir: 'dist', emptyOutDir: true, target: 'es2022', sourcemap: false },
 });

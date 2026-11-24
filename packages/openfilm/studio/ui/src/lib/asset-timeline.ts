@@ -164,10 +164,10 @@ function newTrackSpot(tracks: readonly TimelineTrack[], docAt: number): AssetDro
 const libraryText = (file: { saved?: string | undefined }) => Boolean(file.saved?.startsWith('openfilm/text/'));
 
 /**
- * A thing of the library laid over the film (a sticker, a text, an effect): never on the main track, where it would
- * cut the film it goes over; on a track above it.
+ * A thing of the library laid over the film (a sticker, a text, an effect, a data chart): never on the main track,
+ * where it would cut the film it goes over; on a track above it.
  */
-export const libraryOverlay = (file: { saved?: string | undefined }) => /^openfilm\/(stickers|text|effects)\//.test(file.saved ?? '');
+export const libraryOverlay = (file: { saved?: string | undefined }) => /^openfilm\/(stickers|text|effects|charts)\//.test(file.saved ?? '');
 
 /** A track with no film on it: things of the library laid over it only (stickers, text, effects), or nothing yet. */
 const overlayOnly = (track: TimelineTrack) => Boolean(track.overlay || track.text) || !track.blocks.length;

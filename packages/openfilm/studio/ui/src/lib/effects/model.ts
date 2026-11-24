@@ -1,0 +1,156 @@
+/**
+ * FX effects: the data contract shared by the document bridge, the registry, the preview composer and the UI.
+ *
+ * This module is pure — no DOM, no React, no document writes. Effect instances are deliberately small: only the
+ * parameters that differ from a registered default are written (see params.ts), every instance carries its own `id`
+ * so the same effect can be mounted more than once, and keyframes are typed here for a later milestone but never
+ * read or written yet.
+ */
+import type { AdjustKey, InnerShadow, PlacedStroke, Shadow } from '../clip-look.ts';
+
+/** A value a parameter can take. Nested structures are not supported by the document format. */
+export type EffectParamValue = number | string | boolean;
+
+/** How a parameter is presented and validated. */
+export type ParamKind = 'number' | 'percent' | 'angle' | 'color' | 'enum' | 'boolean';
+
+/** The schema of one parameter of an effect. `label` is an i18n key, not display text. */
+export type ParamSpec = {
+  key: string;
+  label: string;
+  kind: ParamKind;
+  min?: number;
+  max?: number;
+  step?: number;
+  unit?: string;
+  default: EffectParamValue;
+  /** Declared for future animation; P0 does not write keyframes. */
+  animatable?: boolean;
+  options?: ReadonlyArray<{ value: string; label: string }>;
+};
+
+/** One point of a parameter's animation. P0: type only. */
+export type Keyframe = { t: number; value: EffectParamValue; ease?: 'linear' | 'ease-in' | 'ease-out' | 'ease-in-out' };
+
+/** Keyframes by parameter key. P0: type only. */
+export type KeyframeMap = Record<string, Keyframe[]>;
+
+/** One mounted effect. `params` holds only non-default values; `id` is unique among all instances of a chain. */
+export type EffectInstance = {
+  id: string;
+  effectId: string;
+  params: Record<string, EffectParamValue>;
+  enabled: boolean;
+  keyframes?: KeyframeMap;
+  label?: string;
+};
+
+/** An ordered, independently toggleable list of effects on one clip. Fixed effects are not stored here. */
+export type EffectChain = { effects: EffectInstance[] };
+
+/** The kinds of medium an effect can apply to, as the inspector calls them. */
+export type MediaKind = 'video' | 'image' | 'audio' | 'mg';
+
+/** A filter function the composer inserts verbatim, in a controlled position (e.g. an SVG sharpen). */
+export type FxFilterPart = { name: string; args: string };
+
+/**
+ * A structured preview instruction. Adapters never return a CSS string: the composer alone decides where each
+ * channel goes, so no effect can overwrite the grade or the mask stroke.
+ */
+export type FxStep =
+  | { kind: 'adjust'; key: AdjustKey; value: number }
+  | { kind: 'shadow'; shadow: Shadow }
+  | { kind: 'innerShadow'; shadow: InnerShadow }
+  | { kind: 'stroke'; stroke: PlacedStroke }
+  | { kind: 'filterPart'; part: FxFilterPart };
+
+/** What an effect may read while producing preview steps. */
+export type PreviewContext = {
+  clip: Readonly<{ src: string; style?: string; box?: unknown; speed?: number; volume?: number; overrides?: unknown[] }>;
+  declared: (prop: string) => string | undefined;
+};
+
+/** A preview adapter. `supported: false` means the composer skips the effect without failing. */
+export type PreviewAdapter = {
+  supported: boolean;
+  toPreview: (inst: EffectInstance, ctx: PreviewContext) => FxStep[] | null;
+  /** P0 has no source effects; the badge reads its own injected context instead. */
+  hasSourceEffect?: (inst: EffectInstance, ctx: PreviewContext) => boolean;
+};
+
+/**
+ * One backend step. `filter` is the ffmpeg expression this step is (E-10); `note` is the reason an instance has no step
+ * — an i18n key, so the export log and the UI say the same thing.
+ */
+export type ExportStep = {
+  effectId: string;
+  op: string;
+  params: Record<string, unknown>;
+  filter?: string;
+  note?: string;
+};
+
+/** An export adapter. P0: `supported: false` and `toExport` always null. */
+export type ExportAdapter = {
+  supported: boolean;
+  toExport: (inst: EffectInstance) => ExportStep | null;
+};
+
+/** Effect catalogue groups. `keying` and `ai` are reserved for later milestones. */
+export type EffectCategory =
+  | 'motion' | 'adjust' | 'blur-sharpen' | 'perspective'
+  | 'keying' | 'generate' | 'audio' | 'ai';
+
+/** The single metadata record used by the add menu, cards, badge and preview composer. */
+export type EffectDef = {
+  id: string;
+  category: EffectCategory;
+  /** i18n key. */
+  title: string;
+  description?: string;
+  /** lucide icon name. */
+  icon?: string;
+  params: readonly ParamSpec[];
+  /** Fixed effects are derived from existing clip fields: not addable, not removable, not sortable. */
+  fixed?: boolean;
+  preview: PreviewAdapter;
+  export: ExportAdapter;
+  appliesTo?: ReadonlyArray<MediaKind>;
+};
+
+/** Ids of the effects that mirror existing clip fields rather than living in `fx.effects`. */
+export const FIXED_IDS = {
+  motion: 'fixed.motion',
+  opacity: 'fixed.opacity',
+  speed: 'fixed.speed',
+  volume: 'fixed.volume',
+  /** E-09: left and right levels, dB on the card, linear gain in the document. */
+  channelVolume: 'fixed.channelVolume',
+  /** E-09: stereo balance or equal-power pan. */
+  panner: 'fixed.panner',
+} as const;
+
+export type FixedId = (typeof FIXED_IDS)[keyof typeof FIXED_IDS];
+
+/** Id of the inline SVG filter used to preview sharpening (no new dependency). */
+export const FX_SHARPEN_ID = 'openfilm-fx-sharpen';
+
+/** Inspector destination of an FX badge item. */
+export type FxBadgeTab = 'motion' | 'effects' | 'sound';
+
+/** The document-level FX actions the state bridge will expose in the next milestone. */
+export type FxActions = {
+  getChain: (loc: string) => EffectChain;
+  commitChain: (loc: string, chain: EffectChain, label: string) => void;
+  addEffect: (loc: string, effectId: string) => void;
+  /** The same add, at a position in the chain (the catalogue's insertion line); `id` lets the caller expand that card. */
+  addEffectAt: (loc: string, effectId: string, index: number, id?: string) => void;
+  removeEffect: (loc: string, instId: string) => void;
+  toggleEffect: (loc: string, instId: string) => void;
+  resetEffect: (loc: string, instIds?: string[]) => void;
+  reorderEffects: (loc: string, from: number, to: number) => void;
+  setParam: (loc: string, instId: string, key: string, value: EffectParamValue) => void;
+  /** Preview bypass: never writes the document or the undo stack. */
+  previewFx: (loc: string, chain: EffectChain | null) => void;
+};

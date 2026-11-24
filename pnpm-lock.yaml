@@ -113,6 +113,18 @@ importers:
 
   packages/openfilm:
     dependencies:
+      7zip-min:
+        specifier: 3.0.2
+        version: 3.0.2
+      '@audio/neural-runtime':
+        specifier: ^0.2.1
+        version: 0.2.1(onnxruntime-node@1.31.1)
+      '@audio/neural-separate':
+        specifier: 0.7.1
+        version: 0.7.1(onnxruntime-node@1.31.1)
+      onnxruntime-node:
+        specifier: ^1.31.1
+        version: 1.31.1
       playwright-core:
         specifier: 1.61.1
         version: 1.61.1
@@ -174,6 +186,12 @@ importers:
         version: 5.9.3
 
 packages:
+
+  7zip-bin@5.1.1:
+    resolution: {integrity: sha512-sAP4LldeWNz0lNzmTird3uWfFDWWTeg6V/MsmyyLR9X1idwKBWIgt/ZvinqQldJm3LecKEs1emkbquO6PCiLVQ==}
+
+  7zip-min@3.0.2:
+    resolution: {integrity: sha512-AsrcSTbjieDcSbdMe15boRNyGXxnLuEleBFhZvWjJiRju1TJeK5lBZA51rGAe2l1ld8rXK432giOTJcXpWJWbA==}
 
   '@agentclientprotocol/claude-agent-acp@0.81.2':
     resolution: {integrity: sha512-/yvpesq8e6Jv8kl5PHEhwbKRVvzVudXD+ujC0q6PZFmrZK0+xPtiVQYtZIdlUtdhgNKBgBTsGwZkbb2Iw+rbjA==}
@@ -245,6 +263,26 @@ packages:
     peerDependenciesMeta:
       zod:
         optional: true
+
+  '@audio/neural-runtime@0.2.1':
+    resolution: {integrity: sha512-mQlc45tL7KIEaHhoqb+/fBOsI1iUDb1l5AITcS+WloLmN9AU72ZRvjf6sq/uIOm3AKR1OTcIvWYfKQyV2Yj+lw==}
+    engines: {node: '>=18'}
+    peerDependencies:
+      onnxruntime-node: '>=1.14.0'
+      onnxruntime-web: '>=1.17.0'
+    peerDependenciesMeta:
+      onnxruntime-node:
+        optional: true
+      onnxruntime-web:
+        optional: true
+
+  '@audio/neural-separate@0.7.1':
+    resolution: {integrity: sha512-MRcCxbBcxwDNvvY3O5TVQsIiYqGY6Je9hqEe3wU/4dc6tePr058Zd5WecuTkdOPFb+n7g+Io0Dvl7gmoRmqM0A==}
+    engines: {node: '>=18'}
+
+  '@audio/resample-sinc@1.4.0':
+    resolution: {integrity: sha512-hFIhk9awEVmA7wSOaUDJCAXV9QcQnrbIpEoxLUM0hXAwXETCxX3XL+L41Zjx99hT4nk8cMYoDtHCdeBzNUUdcw==}
+    engines: {node: '>=18'}
 
   '@aws-sdk/client-bedrock-runtime@3.1127.0':
     resolution: {integrity: sha512-IDl/lrPb90aH+pZFHGNDmgH9nAUQj5PlZH1sJ3w7RikctyjHSnY3oNjZhrLoaBoQn/rNK0zsP6OHEqEhj2tdLA==}
@@ -1477,6 +1515,10 @@ packages:
     resolution: {integrity: sha512-5cvg6CtKwfgdmVqY1WIiXKc3Q1bkRqGLi+2W/6ao+6Y7gu/RCwRuAhGEzh5B4KlszSuTLgZYuqFqo5bImjNKng==}
     engines: {node: '>= 0.6'}
 
+  adm-zip@0.6.1:
+    resolution: {integrity: sha512-Xwrja8nx9e5o2N1my4DsKCeKpdrnACyr1wtbPxBDgGzKzKyE9kRtBFA8mWldI+RVlD7CBZNWY/wQ2+ydwOR6kQ==}
+    engines: {node: '>=14.0'}
+
   agent-base@7.1.4:
     resolution: {integrity: sha512-MnA+YT8fwfJPgBx3m60MNqakm30XOkyIoH1y6huTQvC0PwZG7ki8NacLBcrPbNoo8vEZy7Jpuk7+jMO+CUovTQ==}
     engines: {node: '>= 14'}
@@ -2076,6 +2118,9 @@ packages:
     resolution: {integrity: sha512-buRG0fpBtRHSTCOASe6hD258tEubFoRLb4ZNA6NxMVHNw2gOcwHo9wyablzMzOA5z9xA9L1KNjk/Nt6MT9aYow==}
     engines: {node: '>= 0.6'}
 
+  fourier-transform@2.8.0:
+    resolution: {integrity: sha512-4vlENSXkGsoYdTUc+iejfuu2niTNo3PMsCf/AOjSnjIPI0t5eS7TVaYHTDGuXSAOdh4I0Ldj7EDNp6AuRlRytA==}
+
   fresh@2.0.0:
     resolution: {integrity: sha512-Rx/WycZ60HOaqLKAi6cHRKKI7zxWbJ31MhntmtwMoaTeF7XFH9hhBp8vITaMidfljRQ6eYWCKkaTK+ykVJHP2A==}
     engines: {node: '>= 0.8'}
@@ -2157,6 +2202,10 @@ packages:
 
   global-agent@3.0.0:
     resolution: {integrity: sha512-PT6XReJ+D07JvGoxQMkT6qji/jVNfX/h364XHZOWeRzy64sSFr+xJ5OX7LI3b4MPQzdL4H8Y8M0xzPpsVMwA8Q==}
+    engines: {node: '>=10.0'}
+
+  global-agent@4.1.7:
+    resolution: {integrity: sha512-pxaZqdsMwPA4i7TuRKpDUONm2xGRjvYdRoidCQz7VleUKVuUfh/4p5Q3QDTGrpAE5Kz5TxxcZ+uqEgTkoKRNtg==}
     engines: {node: '>=10.0'}
 
   globalthis@1.0.4:
@@ -2553,6 +2602,10 @@ packages:
     resolution: {integrity: sha512-OkeDaAZ/bQCxeFAozM55PKcKU0yJMPGifLwV4Qgjitu+5MoAfSQN4lsLJeXZ1b8w0x+/Emda6MZgXS1jvsapng==}
     engines: {node: '>=10'}
 
+  matcher@4.0.0:
+    resolution: {integrity: sha512-S6x5wmcDmsDRRU/c2dkccDwQPXoFczc5+HpQ2lON8pnvHlnvHAHj5WlLVvw6n6vNyHuVugYrFohYxbS+pvFpKQ==}
+    engines: {node: '>=10'}
+
   math-intrinsics@1.1.0:
     resolution: {integrity: sha512-/IXtbwEk5HTPyEwyKX6hGkYXxM9nbj64B+ilVJnC/R6B0pH5G4V3b0pVbL7DBj4tkhBAppbQUlf6F6Xl9LHu1g==}
     engines: {node: '>= 0.4'}
@@ -2708,6 +2761,13 @@ packages:
 
   once@1.4.0:
     resolution: {integrity: sha512-lNaJgI+2Q5URQBkccEKHTQOPaXdUxnZZElQTZY0MFUAuaEqe1E+Nyvgdz/aIyNi6Z9MzO5dv1H8n58/GELp3+w==}
+
+  onnxruntime-common@1.31.1:
+    resolution: {integrity: sha512-F+nnYNiQtmNJ95V6R/isBJqiVpdANCrsMEg1OaF+Bkbl3GAtzWLR7Ng17Ld0QtYtYJyotOHPJzOQn1Y6PLZjpg==}
+
+  onnxruntime-node@1.31.1:
+    resolution: {integrity: sha512-ijnSghbDHVWaQ2nDPmVccPlCHI8kH1Mx1aJ4a/qzRP16bBcVs4E3EqZQKZCkhWnbqN1tuQWxagimFtDpbPYYQw==}
+    os: [win32, darwin, linux]
 
   open@11.0.4:
     resolution: {integrity: sha512-++Zlftm0kVLPmzC06t6epuWmcRMDbI4z5P3NNX979WA/k23+NtSOynEGzsVfZwguKw2mi5umVgnBlJQMwRz4Pg==}
@@ -3064,6 +3124,10 @@ packages:
     resolution: {integrity: sha512-8I8TjW5KMOKsZQTvoxjuSIa7foAwPWGOts+6o7sgjz41/qMD9VQHEDxi6PBvK2l0MXUmqZyNpUK+T2tQaaElvw==}
     engines: {node: '>=10'}
 
+  serialize-error@8.1.0:
+    resolution: {integrity: sha512-3NnuWfM6vBYoy5gZFvHiYsVbafvI9vZv/+jlIigFn4oP4zjNPK3LhcY0xSCgeb1a5L8jO71Mit9LlNoi2UfDDQ==}
+    engines: {node: '>=10'}
+
   serve-static@2.2.1:
     resolution: {integrity: sha512-xRXBn0pPqQTVQiC8wyQrKs2MOlX24zQ0POGaj0kultvoOCstBQM5yvOhAVSUwOMjQtTvsPWoNCHfPGwaaQJhTw==}
     engines: {node: '>= 18'}
@@ -3230,6 +3294,10 @@ packages:
 
   type-fest@0.13.1:
     resolution: {integrity: sha512-34R7HTnG0XIJcBSn5XhDd7nNFPRcXYRZrBB2O2jdKqYODldSzBAqzsWoZYYvduky73toYS/ESqxPvkDf/F0XMg==}
+    engines: {node: '>=10'}
+
+  type-fest@0.20.2:
+    resolution: {integrity: sha512-Ne+eE4r0/iWnpAxD852z3A+N0Bt5RN//NjJwRd2VFHEmrywxf5vsZlh4R6lixl6B+wz/8d+maTSAkN1FIkI3LQ==}
     engines: {node: '>=10'}
 
   type-is@2.1.0:
@@ -3475,6 +3543,12 @@ packages:
 
 snapshots:
 
+  7zip-bin@5.1.1: {}
+
+  7zip-min@3.0.2:
+    dependencies:
+      7zip-bin: 5.1.1
+
   '@agentclientprotocol/claude-agent-acp@0.81.2(@anthropic-ai/sdk@0.129.0(zod@4.6.6))(@modelcontextprotocol/sdk@1.32.1(zod@4.6.6))':
     dependencies:
       '@agentclientprotocol/sdk': 1.5.0(zod@4.6.6)
@@ -3542,6 +3616,21 @@ snapshots:
       standardwebhooks: 1.1.1
     optionalDependencies:
       zod: 4.6.6
+
+  '@audio/neural-runtime@0.2.1(onnxruntime-node@1.31.1)':
+    optionalDependencies:
+      onnxruntime-node: 1.31.1
+
+  '@audio/neural-separate@0.7.1(onnxruntime-node@1.31.1)':
+    dependencies:
+      '@audio/neural-runtime': 0.2.1(onnxruntime-node@1.31.1)
+      '@audio/resample-sinc': 1.4.0
+      fourier-transform: 2.8.0
+    transitivePeerDependencies:
+      - onnxruntime-node
+      - onnxruntime-web
+
+  '@audio/resample-sinc@1.4.0': {}
 
   '@aws-sdk/client-bedrock-runtime@3.1127.0':
     dependencies:
@@ -5060,6 +5149,8 @@ snapshots:
       mime-types: 3.0.2
       negotiator: 1.1.0
 
+  adm-zip@0.6.1: {}
+
   agent-base@7.1.4: {}
 
   agent-base@9.0.0: {}
@@ -5417,7 +5508,6 @@ snapshots:
       es-define-property: 1.0.1
       es-errors: 1.3.0
       gopd: 1.2.0
-    optional: true
 
   define-lazy-prop@3.0.0: {}
 
@@ -5426,7 +5516,6 @@ snapshots:
       define-data-property: 1.1.4
       has-property-descriptors: 1.0.2
       object-keys: 1.1.1
-    optional: true
 
   delayed-stream@1.0.0: {}
 
@@ -5626,8 +5715,7 @@ snapshots:
 
   escape-html@1.0.3: {}
 
-  escape-string-regexp@4.0.0:
-    optional: true
+  escape-string-regexp@4.0.0: {}
 
   esprima@4.0.1: {}
 
@@ -5751,6 +5839,8 @@ snapshots:
 
   forwarded@0.2.0: {}
 
+  fourier-transform@2.8.0: {}
+
   fresh@2.0.0: {}
 
   fs-extra@10.1.0:
@@ -5864,11 +5954,17 @@ snapshots:
       serialize-error: 7.0.1
     optional: true
 
+  global-agent@4.1.7:
+    dependencies:
+      globalthis: 1.0.4
+      matcher: 4.0.0
+      semver: 7.8.5
+      serialize-error: 8.1.0
+
   globalthis@1.0.4:
     dependencies:
       define-properties: 1.2.1
       gopd: 1.2.0
-    optional: true
 
   globby@11.1.0:
     dependencies:
@@ -5919,7 +6015,6 @@ snapshots:
   has-property-descriptors@1.0.2:
     dependencies:
       es-define-property: 1.0.1
-    optional: true
 
   has-symbols@1.1.0: {}
 
@@ -6221,6 +6316,10 @@ snapshots:
       escape-string-regexp: 4.0.0
     optional: true
 
+  matcher@4.0.0:
+    dependencies:
+      escape-string-regexp: 4.0.0
+
   math-intrinsics@1.1.0: {}
 
   media-typer@1.1.1: {}
@@ -6334,8 +6433,7 @@ snapshots:
 
   object-inspect@1.13.4: {}
 
-  object-keys@1.1.1:
-    optional: true
+  object-keys@1.1.1: {}
 
   on-finished@2.4.2:
     dependencies:
@@ -6344,6 +6442,14 @@ snapshots:
   once@1.4.0:
     dependencies:
       wrappy: 1.0.2
+
+  onnxruntime-common@1.31.1: {}
+
+  onnxruntime-node@1.31.1:
+    dependencies:
+      adm-zip: 0.6.1
+      global-agent: 4.1.7
+      onnxruntime-common: 1.31.1
 
   open@11.0.4:
     dependencies:
@@ -6692,6 +6798,10 @@ snapshots:
       type-fest: 0.13.1
     optional: true
 
+  serialize-error@8.1.0:
+    dependencies:
+      type-fest: 0.20.2
+
   serve-static@2.2.1:
     dependencies:
       encodeurl: 2.0.3
@@ -6866,6 +6976,8 @@ snapshots:
 
   type-fest@0.13.1:
     optional: true
+
+  type-fest@0.20.2: {}
 
   type-is@2.1.0:
     dependencies:

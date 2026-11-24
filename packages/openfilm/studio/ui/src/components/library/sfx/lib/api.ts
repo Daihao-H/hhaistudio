@@ -52,6 +52,8 @@ export interface SfxRoot {
   lastRootMtime: number;
   /** when it was added (ISO); kept in roots.json, and left out of some listings */
   createdAt?: string;
+  /** a `.library` root: Eagle owns its folder tree, so category actions differ from a plain disk folder */
+  eagle?: boolean;
 }
 
 /** One page of the library, with the roots it was read from and the size of the whole library. */
@@ -144,15 +146,89 @@ export function createFolder(root: string, path: string, scope: LibraryScope = '
   return call<{ ok: boolean; folder: string; path: string }>('/folders', 'POST', { root, path }, scope);
 }
 
-/** Drop a folder; the server only takes an empty one and says how many files are still in it otherwise. */
-export function deleteFolder(root: string, path: string, scope: LibraryScope = 'sfx'): Promise<{ ok: boolean; folder: string; path: string }> {
-  return call<{ ok: boolean; folder: string; path: string }>('/folders', 'DELETE', { root, path }, scope);
+/** Drop a folder. Without `mode` the server only takes an empty one and says how many files are still in it otherwise;
+    `mode: 'index'` drops just the entries (files stay), `mode: 'delete'` removes the folder and its files for good. */
+export function deleteFolder(
+  root: string,
+  path: string,
+  options: { mode?: 'index' | 'delete' } = {},
+  scope: LibraryScope = 'sfx',
+): Promise<{ ok: boolean; folder: string; path: string; removed?: number; deleted?: number }> {
+  return call<{ ok: boolean; folder: string; path: string; removed?: number; deleted?: number }>(
+    '/folders', 'DELETE', { root, path, ...options }, scope,
+  );
+}
+
+/** Rename a folder in place (`name` is its new last segment). */
+export function renameFolder(root: string, path: string, name: string, scope: LibraryScope = 'sfx'):
+Promise<{ ok: boolean; folder: string; path: string }> {
+  return call<{ ok: boolean; folder: string; path: string }>('/folders/rename', 'POST', { root, path, name }, scope);
+}
+
+/** How many files (and bytes) a folder holds — what a delete confirmation needs before it promises anything. */
+export interface SfxFolderStats {
+  folder: string;
+  path: string;
+  files: number;
+  bytes: number;
+  /** how many of them are in the index right now */
+  indexed: number;
+}
+
+export function folderStats(root: string, path: string, scope: LibraryScope = 'sfx'): Promise<SfxFolderStats> {
+  return call<SfxFolderStats>(
+    `/folders/stats?root=${encodeURIComponent(root)}&path=${encodeURIComponent(path)}`, 'GET', undefined, scope,
+  );
 }
 
 /** Move one indexed sound into a folder of its own root ('' is the root itself); the server rescans and answers once. */
 export function moveAsset(root: string, from: string, to: string, scope: LibraryScope = 'sfx'):
 Promise<{ ok: boolean; item: SfxAsset; from: string; to: string; version: number }> {
   return call<{ ok: boolean; item: SfxAsset; from: string; to: string; version: number }>('/move', 'POST', { root, from, to }, scope);
+}
+
+/** Move several at once: one rescan, and the ones that could not move are named with the reason. */
+export function moveMany(root: string, froms: string[], to: string, scope: LibraryScope = 'sfx'):
+Promise<{ ok: boolean; moved: number; failed: { from: string; error: string }[]; version: number }> {
+  return call<{ ok: boolean; moved: number; failed: { from: string; error: string }[]; version: number }>(
+    '/move-many', 'POST', { root, froms, to }, scope,
+  );
+}
+
+/** What an import did: copied, left alone (already here or a name taken), and the ones that failed. */
+export interface SfxImportResult {
+  ok: boolean;
+  imported: number;
+  skipped: number;
+  failed: { path: string; error: string }[];
+  version: number;
+}
+
+/** Copy files and folders (absolute paths, from anywhere on this computer) into a scanned folder. */
+export function importAssets(
+  root: string,
+  folder: string,
+  paths: string[],
+  options: { keepStructure?: boolean; onDuplicate?: 'skip' | 'rename' | 'overwrite' } = {},
+  scope: LibraryScope = 'sfx',
+): Promise<SfxImportResult> {
+  return call<SfxImportResult>('/import', 'POST', { root, folder, paths, ...options }, scope);
+}
+
+/** What dropping entries from the index did. `note: 'trash-unavailable'` means the files are still on disk. */
+export interface SfxDeleteResult {
+  ok: boolean;
+  removed: number;
+  note: string | null;
+  version: number;
+}
+
+/** Drop entries from the index (by id or path); the files themselves are never touched here. */
+export function deleteAssets(
+  body: { paths?: string[]; ids?: string[]; trash?: boolean },
+  scope: LibraryScope = 'sfx',
+): Promise<SfxDeleteResult> {
+  return call<SfxDeleteResult>('/delete', 'POST', body, scope);
 }
 
 /** Look for new, changed and gone sounds now, instead of at the next scheduled scan. */
@@ -165,14 +241,29 @@ export function fileUrl(path: string, scope: LibraryScope = 'sfx'): string {
   return `${baseOf(scope)}/file?path=${encodeURIComponent(path)}`;
 }
 
-/** One asset's waveform peaks (and whatever else was measured with them). */
-export function loadPeaks(id: string): Promise<AssetAnalysis> {
-  return call<AssetAnalysis>(`/peaks?id=${encodeURIComponent(id)}`);
+/** One asset's waveform peaks (and whatever else was measured with them), from its own library. */
+export function loadPeaks(id: string, scope: LibraryScope = 'sfx'): Promise<AssetAnalysis> {
+  return call<AssetAnalysis>(`/peaks?id=${encodeURIComponent(id)}`, 'GET', undefined, scope);
 }
 
 /** Many at once — every shard of a page read in one answer, so a page of 200 sounds is one request, not 200. Ids with
-    no analysis are simply absent from the answer. */
-export function loadPeaksOf(ids: string[]): Promise<Record<string, AssetAnalysis>> {
+    no analysis are simply absent from the answer. The scope must follow the list: music and sfx may share asset ids. */
+export function loadPeaksOf(ids: string[], scope: LibraryScope = 'sfx'): Promise<Record<string, AssetAnalysis>> {
   if (!ids.length) return Promise.resolve({});
-  return call<{ analyses: Record<string, AssetAnalysis> }>(`/peaks?ids=${encodeURIComponent(ids.join(','))}`).then((r) => r.analyses ?? {});
+  return call<{ analyses: Record<string, AssetAnalysis> }>(`/peaks?ids=${encodeURIComponent(ids.join(','))}`, 'GET', undefined, scope)
+    .then((r) => r.analyses ?? {});
+}
+
+/** The system's own multiple-file dialog (studio/server/folder-picker.mjs `pickFiles`, POST /api/pick-files): the paths
+    chosen, none when it was cancelled. Throws `HTTP 501` when this computer has no dialog to open. */
+export async function pickFiles(title: string): Promise<string[]> {
+  const res = await fetch('/api/pick-files', {
+    method: 'POST',
+    cache: 'no-store',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ title }),
+  });
+  const data = await res.json().catch(() => ({})) as { paths?: unknown; error?: string };
+  if (!res.ok) throw new Error(data.error ?? `HTTP ${res.status}`);
+  return Array.isArray(data.paths) ? data.paths.filter((p): p is string => typeof p === 'string') : [];
 }

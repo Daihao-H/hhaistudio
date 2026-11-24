@@ -162,13 +162,17 @@ async function writeState(/** @type {StudioState} */ state) {
   await writeAtomic(path, `${JSON.stringify({ ...(kept && typeof kept === 'object' && !Array.isArray(kept) ? kept : {}), ...state }, null, 2)}\n`);
 }
 
-/** Folders that are never a project: the disk's root, the home folder, and Studio's own. */
+/** Folders that are never a project: the disk's root, the home folder, and Studio's own — but the projects library is
+ *  the one thing a Studio with a home of its own keeps inside that home (~/.hhai-studio/projects, the default), so it
+ *  and the projects in it stay allowed. */
 function refuse(/** @type {string} */ folder) {
   const home = homedir();
   if (folder === dirname(folder)) throw new ProjectError('the root of a disk cannot be a project; make a folder for it');
   if (folder === home) throw new ProjectError('your home folder cannot be a project; make a folder for it');
   const own = resolve(studioHome());
-  if (folder === own || folder.startsWith(own + sep)) throw new ProjectError('Studio keeps its own files there');
+  const library = resolve(libraryRoot());
+  const inLibrary = library !== own && (folder === library || folder.startsWith(library + sep));
+  if ((folder === own || folder.startsWith(own + sep)) && !inLibrary) throw new ProjectError('Studio keeps its own files there');
 }
 
 const newId = () => randomBytes(9).toString('base64url');

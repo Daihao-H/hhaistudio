@@ -55,8 +55,7 @@ async function withWorkspace(run, {hasChat=true, clips=[]}={}) {
       addEventListener('DOMContentLoaded', place); addEventListener('resize', place);
     });
     await page.goto(`${studio.origin}/projects/${project.id}?key=${studio.key}`);
-    /* T3: 画布 UI 已隐藏，不再等 [data-work-mode="edit"] 按钮，等项目查看器面板出现即可。 */
-    await page.locator('[data-viewer-pane]').waitFor();
+    await page.locator('[data-work-mode="edit"]').waitFor();
     try { await run(page); assert.deepEqual(errors, []); }
     catch (error) {
       console.error('Workspace failure:', await page.evaluate(() => ({ text: document.body.innerText.slice(-2200), profile: localStorage.getItem('openfilm.workspace.current.v2') })), errors);
@@ -113,8 +112,8 @@ test('the clip inspector scrolls within its pane while its tabs stay in place', 
 
 test('dragging the chat edge with its library open keeps the library and active workspace aligned', { timeout: 45_000 }, async () => {
   await withWorkspace(async page => {
-    /* T3: 画布 UI 已隐藏，只验证剪辑模式的对话/素材库对齐。 */
-    for (const [mode, panel, delta] of [['edit', '[data-viewer-pane]', 120]]) {
+    for (const [mode, panel, delta] of [['edit', '[data-viewer-pane]', 120], ['canvas', '[data-studio-canvas]', 160]]) {
+      if (mode === 'canvas') await page.locator('[data-work-mode="edit"]').click();
       await page.evaluate(() => window.openfilmHost.panel.setAssetsOpen(true));
       await library(page).waitFor();
       await page.waitForFunction(mode => JSON.parse(localStorage.getItem('openfilm.workspace.current.v2'))?.[mode]?.assets, mode);
@@ -137,7 +136,9 @@ test('dragging the chat edge with its library open keeps the library and active 
       await aligned();
       await page.waitForFunction(({ mode, width }) => JSON.parse(localStorage.getItem('openfilm.workspace.current.v2'))?.[mode]?.chatWidth === width, { mode, width: start.width + delta });
     }
-    assert.equal(await page.locator('[data-work-mode]').count(), 0, 'T3: 画布切换按钮已隐藏，无法进入画布模式');
+    await page.locator('[data-work-mode="canvas"]').click();
+    await page.waitForFunction(() => document.querySelector('#test-chat').getBoundingClientRect().width === 540
+      && document.querySelector('[data-workspace-library]').getBoundingClientRect().width === 540);
   });
 });
 
@@ -162,7 +163,7 @@ test('normal panels have no new library header and every preset stays in the cur
     assert.equal(await layout.getByRole('switch').count(),0);
     for(const preset of ['Library','Focus','Default']) {
       await layout.getByRole('button',{name:preset,exact:true}).click();
-      assert.equal(await page.locator('[data-work-mode]').count(),0,'T3: 画布切换按钮已隐藏');
+      assert.equal(await page.locator('[data-work-mode="edit"]').count(),1);
       assert.equal(await editor(page).count(),0);
       if(preset==='Library') {
         assert.equal(await library(page).isVisible(),true);
@@ -171,8 +172,15 @@ test('normal panels have no new library header and every preset stays in the cur
         assert.ok(nav.y-(await rect(library(page))).y<3,'original category navigation starts at the top');
       }
     }
+    await closeLayout(page);await page.locator('[data-work-mode="edit"]').click();
+    await page.waitForFunction(()=>document.querySelector('[data-studio-canvas]')?.dataset.canvasReady==='1');
+    await openLayout(page);await layout.getByText('Canvas layouts',{exact:true}).waitFor();
+    assert.equal(await layout.getByRole('button',{name:'Editing',exact:true}).count(),0);
+    for(const preset of ['Library','Focus','Default']){
+      await layout.getByRole('button',{name:preset,exact:true}).click();
+      assert.equal(await page.locator('[data-work-mode="canvas"]').count(),1);
+    }
     await closeLayout(page);
-    /* T3: 画布 UI 已隐藏，无法进入画布模式，画布布局预设不可达；上面已断言 Canvas 按钮数量为 0。 */
   });
 });
 
@@ -192,8 +200,8 @@ test('export progress stays in the title bar as the workspace changes', { timeou
     await beginEdit(page);
     await dragPanel(page, 'chat', 'viewer', 'right');
     await editor(page).getByRole('button', { name: 'Done', exact: true }).click();
-    /* T3: 画布 UI 已隐藏，只验证剪辑模式下的导出进度。 */
-    for (const mode of ['edit']) {
+    for (const mode of ['edit', 'canvas']) {
+      await page.locator(`[data-work-mode="${mode}"]`).waitFor();
       await badge.click();
       await queue.getByText('Wide export').waitFor();
       const card = await rect(queue), anchor = await rect(badge);
@@ -205,7 +213,10 @@ test('export progress stays in the title bar as the workspace changes', { timeou
       }), true, 'the chat pane cannot cover the export actions');
       await page.keyboard.press('Escape');
       await queue.waitFor({ state: 'detached' });
-      await page.setViewportSize({ width: 900, height: 640 });
+      if (mode === 'edit') {
+        await page.setViewportSize({ width: 900, height: 640 });
+        await page.locator('[data-work-mode="edit"]').click();
+      }
     }
   });
 });
@@ -214,7 +225,7 @@ test('edit mode moves real panels into nested splits, supports undo and cancel, 
   await withWorkspace(async page=>{
     const before=await profile(page),viewer=await rect(page.locator('[data-viewer-pane]'));
     await beginEdit(page);
-    /* T3: 画布切换按钮已隐藏，布局编辑时无需再断言它被禁用。 */
+    assert.equal(await page.locator('[data-work-mode="edit"]').isDisabled(),true);
     await page.keyboard.press('Tab');
     assert.equal(await page.evaluate(()=>Boolean(document.activeElement?.closest('[data-workspace-editor]'))),true);
     await dragPanel(page,'timeline','viewer','left');
@@ -257,7 +268,7 @@ test('edit mode moves real panels into nested splits, supports undo and cancel, 
   });
 });
 
-test('finished layouts move chat and all panel boundaries, persist and restore independently for edit and canvas', { timeout:60_000, skip: 'T3: 画布 UI 已隐藏（只藏不删），本用例整段验证剪辑/画布布局独立性' },async()=>{
+test('finished layouts move chat and all panel boundaries, persist and restore independently for edit and canvas', { timeout:60_000 },async()=>{
   await withWorkspace(async page=>{
     await beginEdit(page);
     await editor(page).getByRole('button',{name:'Move Chat',exact:true}).press('ArrowDown');
@@ -333,8 +344,8 @@ test('named layouts keep full split trees through updates, rename, undo deletion
 
 test('library placement is a reversible separate switch and visibility never changes placement', {timeout:60_000},async()=>{
   await withWorkspace(async page=>{
-    /* T3: 画布 UI 已隐藏，只验证剪辑模式的素材库摆放。 */
-    for(const mode of ['edit']){
+    for(const mode of ['edit','canvas']){
+      if(mode==='canvas'){await page.locator('[data-work-mode=edit]').click();await page.waitForFunction(()=>document.querySelector('[data-studio-canvas]')?.dataset.canvasReady==='1');}
       await beginEdit(page);
       const visibility=editor(page).locator('[data-layout-palette=library]'),inside=editor(page).getByRole('switch',{name:'Library inside chat'});
       assert.equal(await inside.getAttribute('aria-checked'),'true');
@@ -368,8 +379,9 @@ test('preset thumbnail panel bounds match actual panels at the current window si
   for(const hasChat of [true,false])await withWorkspace(async page=>{
     for(const viewport of [{width:1800,height:1100},{width:1000,height:700}]){
       await page.setViewportSize(viewport);
-      /* T3: 画布 UI 已隐藏，只验证剪辑模式的预设缩略图。 */
-      for(const mode of ['edit']){
+      for(const mode of ['edit','canvas']){
+        if(!await page.locator(`[data-work-mode=${mode}]`).count())await page.locator('[data-work-mode]').click();
+        if(mode==='canvas')await page.waitForFunction(()=>document.querySelector('[data-studio-canvas]')?.dataset.canvasReady==='1');
         const layout=await openLayout(page);
         for(const preset of ['Default','Library','Focus']){
           const button=layout.getByRole('button',{name:preset,exact:true});

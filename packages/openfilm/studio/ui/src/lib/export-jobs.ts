@@ -4,6 +4,7 @@
  */
 import type { FilmFrameFill, FilmFrameId } from '@/lib/film-frame';
 import type { ExportQuality, ExportVideoCodec } from '@/lib/export-spec';
+import type { FxEffectNote } from '@/lib/effects/export-map';
 
 /** `burnSubtitles`: the film's subtitles drawn into the picture, as the editor shows them. */
 type Framing = { frame?: FilmFrameId; fill?: FilmFrameFill; burnSubtitles?: boolean };
@@ -16,11 +17,22 @@ type Framing = { frame?: FilmFrameId; fill?: FilmFrameFill; burnSubtitles?: bool
  */
 export type NleAlpha = 'auto' | 'png' | 'prores' | 'prores4444';
 
-export type ExportRequest = { range?: [number, number]; ranges?: [number, number][]; label?: string; name?: string } & (
+export type ExportRequest = {
+  range?: [number, number];
+  ranges?: [number, number][];
+  label?: string;
+  name?: string;
+  /**
+   * FX effects on the film that the export cannot run (E-10), each with its reason as an i18n key. The dialog reads them
+   * off the film before asking, so a job that will differ from the preview says so — in the tray, and in its log.
+   */
+  fxNotes?: readonly FxEffectNote[];
+} & (
   | (Framing & { kind: 'video'; codec: ExportVideoCodec; shortEdge?: number; fps: number; quality: ExportQuality; audio: boolean;
     clip?: string; scale?: number; preset?: string; sidecar?: 'srt' | 'vtt'; loudness?: number })
   | (Framing & { kind: 'gif'; width: number; fps: number })
-  | { kind: 'audio'; format: 'wav' | 'm4a' | 'mp3'; mix: boolean; stems: boolean }
+  /* stems: true = one file per sound role; 'track' | 'bus' = one per channel of the project's mix chain */
+  | { kind: 'audio'; format: 'wav' | 'm4a' | 'mp3'; mix: boolean; stems: boolean | 'track' | 'bus' }
   | (Framing & { kind: 'stills'; as?: 'files' | 'zip'; format: 'png' | 'jpg'; shortEdge: number; at?: number[] })
   | (Framing & { kind: 'poster'; format: 'png' | 'jpg'; shortEdge: number; at?: number })
   | { kind: 'subtitles'; format: 'srt' | 'vtt' | 'txt' }
@@ -69,6 +81,13 @@ export interface ExportJob {
   draftsRefused?: string;
   /** The export stopped because the disk is full. */
   diskFull?: boolean;
+  /** FX effects this export could not run (E-10), each with the reason as an i18n key. */
+  fxNotes?: FxEffectNote[];
+  /**
+   * The renderer's own log lines (`→ out`, frame count and rate, a file it could not copy, a page that failed): what
+   * an export that came out wrong can be read from, when the error alone is not enough.
+   */
+  log?: string[];
   error?: string;
   /** Cancel was asked and the export is stopping (still `running` until it has). */
   cancelling?: boolean;

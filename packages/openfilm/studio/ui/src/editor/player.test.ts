@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { anchorTime, decodes, EASE_STEP, LONG_SOUND, easedLead, fadeSteps, fileTime, joinAt, JUMP, soundsDue, stretchRate } from './player.ts';
+import { anchorTime, decodes, EASE_STEP, LONG_SOUND, easedLead, fadeSteps, fileTime, joinAt, JUMP, panOf, sideGainsOf, soundsDue, stretchRate } from './player.ts';
 import { mediaPlays } from '../../../../src/film-doc.mjs';
 
 test('a sound\'s fades as ramps: where it is now, then each corner after it', () => {
@@ -97,4 +97,29 @@ test('a sound longer than LONG_SOUND is streamed by a media element, not decoded
   assert.equal(decodes(13436), false, 'a 3 h 43 min recording: some 5 GB decoded');
   assert.equal(decodes(null), true, 'not told: decoded, as before');
   assert.equal(decodes(Number.NaN), true);
+});
+
+test('a channel level scales one side only; the untouched side stays as it was (E-09)', () => {
+  const sound = { src: 'a.wav', at: 0, from: 0, to: 4, volume: 1, speed: 1 };
+  assert.deepEqual(sideGainsOf(sound), [1, 1], 'nothing set: no node is inserted at all');
+  assert.deepEqual(sideGainsOf({ ...sound, channelVolume: { left: 0.5 } }), [0.5, 1]);
+  assert.deepEqual(sideGainsOf({ ...sound, channelVolume: { left: 0.5, right: 0.25 } }), [0.5, 0.25]);
+  /* the volume field's ceiling, and a negative value that film-doc would let through, read as untouched */
+  assert.deepEqual(sideGainsOf({ ...sound, channelVolume: { left: 9, right: -2 } }), [5, 1]);
+  assert.deepEqual(sideGainsOf({ ...sound, channelVolume: { left: 2, right: 1 } }), [2, 1], '+6 dB is twice the level');
+});
+
+test('a balance panner fades the far side; a pan panner moves the image instead', () => {
+  const sound = { src: 'a.wav', at: 0, from: 0, to: 4, volume: 1, speed: 1 };
+  /* balance right: the left side goes, the right one is left alone (a desk's balance, not a pan) */
+  assert.deepEqual(sideGainsOf({ ...sound, panner: { balance: 0.5, mode: 'balance' } }), [0.5, 1]);
+  assert.equal(panOf({ ...sound, panner: { balance: 0.5, mode: 'balance' } }), 0);
+  /* pan right: no side gain, the stereo panner carries the position */
+  assert.deepEqual(sideGainsOf({ ...sound, panner: { balance: 0.5, mode: 'pan' } }), [1, 1]);
+  assert.equal(panOf({ ...sound, panner: { balance: 0.5, mode: 'pan' } }), 0.5);
+  /* both at once: the levels and the balance fold together, the pan stays apart */
+  assert.deepEqual(sideGainsOf({ ...sound, channelVolume: { left: 2, right: 0.5 }, panner: { balance: -0.5, mode: 'balance' } }),
+    [2, 0.25]);
+  assert.deepEqual(sideGainsOf({ ...sound, panner: { balance: 4 } }), [0, 1], 'a balance beyond the range is full right');
+  assert.equal(panOf({ ...sound, panner: { balance: -4, mode: 'pan' } }), -1);
 });

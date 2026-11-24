@@ -6,7 +6,9 @@
  */
 import { AppMenu } from './AppMenu';
 import { ProjectsPopover } from './ProjectsLibrary';
-import { SettingsModal } from './settings/SettingsModal';
+import * as React from 'react';
+/* 设置面板只在点开时用：按需加载，不占首屏 */
+const SettingsModal = React.lazy(() => import('./settings/SettingsModal').then((m) => ({ default: m.SettingsModal })));
 import { ProjectTabs } from './ProjectTabs';
 import tabStyles from './ProjectTabs.module.css';
 import { useSettings } from './settings/use-settings';
@@ -23,7 +25,9 @@ export function Launcher({ onOpen }: { onOpen: (projectId: string) => void }) {
         <ProjectTabs onProjects={() => {}} />
       </div>
       <ProjectsPopover open currentProjectId="" onOpen={onOpen} onCurrentRemoved={() => {}} />
-      <SettingsModal open={settings !== null} section={settings ?? undefined} onClose={() => setSettings(null)} />
+      <React.Suspense fallback={null}>
+        <SettingsModal open={settings !== null} section={settings ?? undefined} onClose={() => setSettings(null)} />
+      </React.Suspense>
     </>
   );
 }

@@ -11,9 +11,9 @@
  * once; "refresh all" re-scans all kinds and asks providers to re-read in the same click.
  */
 import React from 'react';
-import { ArrowLeft, AudioWaveform, Captions, ChevronRight, Cpu, ExternalLink, Mic, Music, RefreshCw, Scissors, Users } from 'lucide-react';
+import { ArrowLeft, AudioWaveform, Captions, ChevronRight, Cpu, ExternalLink, Image as ImageIcon, Mic, Music, RefreshCw, Scissors, Users } from 'lucide-react';
 import { useT } from '@/i18n';
-import { api, type BreezeStatus } from '@/api';
+import { api, type BreezeStatus, type MossDownloadJob, type MossRuntimeState, type MossStatus } from '@/api';
 import { FOLDER_KINDS, LOCAL_KINDS, sizeText, useLocalModelFolders, type FolderActionResult, type FolderKind, type LocalKind, type LocalModel, type LocalModelsHook } from '@/lib/local-models';
 import { useProviders } from '@/lib/providers';
 import { safeExternalUrl } from '@/lib/upstream-links';
@@ -22,7 +22,7 @@ import { SettingsButton, SettingsSwitch, settingsError } from './ui';
 import { ModelFolderSection } from './ModelFolderSection';
 
 const KIND_ICON: Record<LocalKind, React.ComponentType<{ size?: number; strokeWidth?: number; className?: string }>> = {
-  asr: Captions, cutout: Scissors, music: Music, sfx: AudioWaveform, tts: Mic, clon: Users,
+  asr: Captions, cutout: Scissors, image: ImageIcon, music: Music, sfx: AudioWaveform, tts: Mic, clon: Users,
 };
 
 const chipClass = 'inline-flex h-9 items-center gap-2 rounded-full border px-3.5 text-[14px] transition hover:border-[var(--border-strong)] hover:text-[var(--text)]';
@@ -139,6 +139,261 @@ function BreezeRow() {
   );
 }
 
+/** MOSS-Image: a ComfyUI beside Studio with the person's own weights (D-14). Not a library model, so it has its own
+    row: where ComfyUI is, where the weights are, whether it answers, and the three files it needs. */
+function MossRow() {
+  const t = useT();
+  const [status, setStatus] = React.useState<MossStatus | null>(null);
+  const [problem, setProblem] = React.useState<string | null>(null);
+  const [busy, setBusy] = React.useState<'start' | 'stop' | 'folder' | 'weights' | 'port' | null>(null);
+  /* 热加载与空闲释放（studio/server/prefs.mjs，moss.mjs 的 scheduleIdleRelease）：开关是全局偏好，不是这一台 ide 的 */
+  const [warm, setWarm] = React.useState<{ keep: boolean; idleMs: number } | null>(null);
+  React.useEffect(() => {
+    void api.prefs().then((p) => setWarm({
+      keep: p.mossKeepWarm !== false,
+      idleMs: typeof p.mossIdleReleaseMs === 'number' ? p.mossIdleReleaseMs : 15 * 60 * 1000,
+    })).catch(() => { /* 读不到就按默认显示，不挡这一行 */ });
+  }, []);
+  const saveWarm = async (patch: { mossKeepWarm?: boolean; mossIdleReleaseMs?: number }) => {
+    setWarm((w) => (w ? { keep: patch.mossKeepWarm ?? w.keep, idleMs: patch.mossIdleReleaseMs ?? w.idleMs } : w));
+    try { await api.setPrefs(patch); }
+    catch (e) { setProblem(e instanceof Error && e.message ? e.message : String(e)); }
+  };
+  /* 立即卸载模型、把显存还回去；不动用户自己启动的 ComfyUI 进程（studio/server/moss.mjs 的 releaseIdleVram） */
+  const release = async () => {
+    setBusy('stop'); setProblem(null);
+    try {
+      const done = await api.mossRelease();
+      setStatus(done.status);
+      if (done.reason === 'busy') setProblem(t('settings.local.moss.releaseBusy'));
+    } catch (e) { setProblem(e instanceof Error && e.message ? e.message : String(e)); }
+    finally { setBusy(null); }
+  };
+  const read = React.useCallback(async () => {
+    try { setStatus(await api.mossStatus()); setProblem(null); }
+    catch (e) { setProblem(e instanceof Error && e.message ? e.message : String(e)); }
+  }, []);
+  React.useEffect(() => { void read(); }, [read]);
+  /* 三个权重可以按需下载（src/local-image-download.mjs）：任务在服务端跑，这里只读它的进度 */
+  const [jobs, setJobs] = React.useState<MossDownloadJob[]>([]);
+  const readJobs = React.useCallback(async () => {
+    try { setJobs((await api.mossDownloads()).jobs); }
+    catch (e) { setProblem(e instanceof Error && e.message ? e.message : String(e)); }
+  }, []);
+  React.useEffect(() => { void readJobs(); }, [readJobs]);
+  const pending = jobs.some((j) => j.state === 'running' || j.state === 'verifying');
+  React.useEffect(() => {
+    if (!pending) return;
+    const timer = window.setTimeout(() => void readJobs(), 1000);
+    return () => window.clearTimeout(timer);
+  }, [pending, jobs, readJobs]);
+  /* 下完（校验通过、落了盘）再读一次状态，让三个权重的点变绿 */
+  const doneCount = jobs.filter((j) => j.state === 'done').length;
+  React.useEffect(() => { if (doneCount) void read(); }, [doneCount, read]);
+  const download = async (key: string) => {
+    setProblem(null);
+    try { setJobs((await api.mossDownload(key)).jobs); }
+    catch (e) { setProblem(e instanceof Error && e.message ? e.message : String(e)); }
+  };
+  const cancelDownload = async () => {
+    try { setJobs((await api.mossCancelDownload()).jobs); }
+    catch (e) { setProblem(e instanceof Error && e.message ? e.message : String(e)); }
+  };
+  /* ComfyUI 运行时：没装时是第一步（src/local-image-runtime.mjs），装完这一块就不再出现 */
+  const [runtime, setRuntime] = React.useState<MossRuntimeState | null>(null);
+  const readRuntime = React.useCallback(async () => {
+    try { setRuntime(await api.mossRuntime()); }
+    catch (e) { setProblem(e instanceof Error && e.message ? e.message : String(e)); }
+  }, []);
+  React.useEffect(() => { void readRuntime(); }, [readRuntime]);
+  const runtimeJob = runtime?.job ?? null;
+  const runtimeBusy = runtimeJob?.phase === 'downloading' || runtimeJob?.phase === 'verifying' || runtimeJob?.phase === 'extracting';
+  React.useEffect(() => {
+    if (!runtimeBusy) return;
+    const timer = window.setTimeout(() => void readRuntime(), 1000);
+    return () => window.clearTimeout(timer);
+  }, [runtimeBusy, runtimeJob, readRuntime]);
+  /* 装好之后状态里就有 ComfyUI 路径了：再读一次 moss 状态，让整行变过来 */
+  React.useEffect(() => { if (runtimeJob?.phase === 'done') void read(); }, [runtimeJob?.phase, read]);
+  const install = async () => {
+    setProblem(null);
+    try { setRuntime(await api.mossRuntimeInstall()); }
+    catch (e) { setProblem(e instanceof Error && e.message ? e.message : String(e)); }
+  };
+  const stopInstall = async () => {
+    try { setRuntime(await api.mossRuntimeCancel()); }
+    catch (e) { setProblem(e instanceof Error && e.message ? e.message : String(e)); }
+  };
+  const start = async () => {
+    setBusy('start'); setProblem(null);
+    try { setStatus(await api.mossStart()); }
+    catch (e) { setProblem(e instanceof Error && e.message ? e.message : String(e)); }
+    finally { setBusy(null); }
+  };
+  const stop = async () => {
+    setBusy('stop'); setProblem(null);
+    try { setStatus((await api.mossStop()).status); }
+    catch (e) { setProblem(e instanceof Error && e.message ? e.message : String(e)); }
+    finally { setBusy(null); }
+  };
+  const choose = async (what: 'folder' | 'weights') => {
+    const title = what === 'folder' ? t('settings.local.moss.pickComfy') : t('settings.local.moss.pickWeights');
+    const at = what === 'folder' ? status?.folder || undefined : status?.weightsRoot || undefined;
+    const path = await api.pickFolder(title, at).catch(() => null);
+    if (!path) return;
+    setBusy(what); setProblem(null);
+    try { setStatus(what === 'folder' ? await api.mossFolder(path) : await api.mossWeights(path)); }
+    catch (e) { setProblem(e instanceof Error ? e.message : String(e)); }
+    finally { setBusy(null); }
+  };
+  /* 端口：在卡片里直接改，写进偏好；自己起的 ComfyUI 会重启，下次出图用新端口 */
+  const [portOpen, setPortOpen] = React.useState(false);
+  const [portDraft, setPortDraft] = React.useState('');
+  const savePort = async () => {
+    const port = Number(portDraft);
+    if (!Number.isInteger(port) || port < 1024 || port > 65535) { setProblem(t('settings.local.moss.portBad')); return; }
+    setBusy('port'); setProblem(null);
+    try { setStatus((await api.mossPort(port)).status); setPortOpen(false); }
+    catch (e) { setProblem(e instanceof Error ? e.message : String(e)); }
+    finally { setBusy(null); }
+  };
+  const state = !status ? 'unknown' : problem || status.error ? 'failed'
+    : !status.configured ? 'missing'
+      : status.ready ? 'ready' : status.loading ? 'loading' : 'stopped';
+  const text = state === 'unknown' ? '…'
+    : state === 'failed' ? t('settings.local.breeze.state.failed')
+      : state === 'missing' ? t('settings.local.moss.missing')
+        : state === 'ready' ? t('settings.local.moss.ready')
+          : state === 'loading' ? t('settings.local.moss.loading')
+            : t('settings.local.moss.stopped');
+  const tone = state === 'ready' ? 'bg-[var(--ok)]' : state === 'loading' ? 'bg-[var(--accent)]'
+    : state === 'stopped' ? 'border border-[var(--text-faint)]' : state === 'unknown' ? 'bg-[var(--bg-pressed)]' : 'bg-[var(--err)]';
+  return (
+    <div className="-mx-2 flex items-start gap-3 rounded-[8px] px-2 py-3">
+      <div className="min-w-0 flex-1">
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+          <span className="text-[14.5px] font-medium text-[var(--text)]">{t('settings.local.moss.name')}</span>
+          <span className="inline-flex items-center gap-1.5 text-[12.5px] text-[var(--text-muted)]">
+            <span className={`h-2 w-2 rounded-full ${tone}`} />{text}
+          </span>
+        </div>
+        <div className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[12.5px] text-[var(--text-faint)]">
+          <span className="min-w-0 truncate">{t('settings.local.moss.comfy')}：{status?.folder || '—'}</span>
+          <span className="min-w-0 truncate">{t('settings.local.moss.weights')}：{status?.weightsRoot || '—'}</span>
+          {status ? (
+            portOpen ? (
+              <span className="flex shrink-0 items-center gap-1">
+                <input type="number" min={1024} max={65535} value={portDraft} autoFocus aria-label={t('settings.local.moss.portChange')}
+                  onChange={(e) => setPortDraft(e.target.value)}
+                  onKeyDown={(e) => { if (e.key === 'Enter') void savePort(); if (e.key === 'Escape') setPortOpen(false); }}
+                  className="w-[70px] rounded border border-[var(--border)] bg-[var(--bg-field)] px-1.5 py-0.5 text-[12px] text-[var(--text)] outline-none focus:border-[var(--accent)]" />
+                <button type="button" onClick={() => void savePort()} disabled={busy !== null}
+                  className="shrink-0 text-[var(--text-muted)] transition hover:text-[var(--text)]">{t('settings.local.moss.portSave')}</button>
+              </span>
+            ) : (
+              <span className="flex shrink-0 items-center gap-2">
+                <span>{t('settings.local.breeze.port').replace('{port}', String(status.port))}</span>
+                <button type="button" onClick={() => { setPortDraft(String(status.port)); setPortOpen(true); }} disabled={busy !== null}
+                  className="text-[var(--text-muted)] transition hover:text-[var(--text)]">{t('settings.local.moss.portChange')}</button>
+              </span>
+            )
+          ) : null}
+        </div>
+        {status ? (
+          <div className="mt-1 flex flex-col gap-1 text-[12px] text-[var(--text-faint)]">
+            {/* 第一步：运行时。没装时给一个按钮；装的时候只有进度，解压阶段不给取消 */}
+            {status.configured ? null : (
+              <div className="mb-1 flex flex-col gap-1 rounded-md bg-[var(--bg-field)] px-2.5 py-2">
+                <div className="text-[12px] text-[var(--text)]">{t('settings.local.moss.runtime.need')}</div>
+                <div>{t('settings.local.moss.runtime.size').replace('{version}', status.runtime.version).replace('{download}', sizeText(status.runtime.bytes))}</div>
+                <div className="min-w-0 truncate">{t('settings.local.moss.runtime.target').replace('{path}', status.runtime.target)}</div>
+                {runtimeBusy && runtimeJob ? (
+                  <div className="flex flex-wrap items-center gap-2">
+                    {runtimeJob.phase === 'downloading' ? (
+                      <>
+                        <span className="h-1.5 w-24 shrink-0 overflow-hidden rounded-full bg-[var(--bg-pressed)]"><span className="block h-full rounded-full bg-[var(--accent)] transition-[width]" style={{ width: `${runtimeJob.pct}%` }} /></span>
+                        <span className="shrink-0">{runtimeJob.pct}%</span>
+                        <span className="min-w-0 truncate">{t('settings.local.downloaded').replace('{done}', sizeText(runtimeJob.got)).replace('{size}', sizeText(runtimeJob.total))}</span>
+                        <button type="button" onClick={() => void stopInstall()} className="shrink-0 text-[var(--text-muted)] transition hover:text-[var(--text)]">{t('settings.local.moss.cancel')}</button>
+                      </>
+                    ) : (
+                      <span className="shrink-0">{runtimeJob.phase === 'verifying' ? t('settings.local.moss.runtime.verifying') : t('settings.local.moss.runtime.extracting')}</span>
+                    )}
+                  </div>
+                ) : (
+                  <div className="flex flex-wrap items-center gap-2">
+                    {runtimeJob?.phase === 'failed' || runtimeJob?.phase === 'cancelled' ? <span className="min-w-0 text-[var(--err)]">{runtimeJob.message}</span> : null}
+                    <SettingsButton onClick={() => void install()} disabled={busy !== null}>
+                      {runtimeJob?.phase === 'failed' || runtimeJob?.phase === 'cancelled' ? t('settings.local.moss.runtime.retry') : t('settings.local.moss.runtime.install')}
+                    </SettingsButton>
+                  </div>
+                )}
+              </div>
+            )}
+            {([['dit', 'DiT'], ['clip', t('settings.local.moss.encoder')], ['vae', 'VAE']] as const).map(([key, label]) => {
+              const ok = status.weights[key];
+              const job = jobs.find((j) => j.key === key && j.state !== 'done');
+              const running = job?.state === 'running' || job?.state === 'verifying';
+              return (
+                <div key={key} className="flex min-w-0 items-center gap-2">
+                  <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${ok ? 'bg-[var(--ok)]' : 'bg-[var(--err)]'}`} />
+                  <span className="shrink-0">{label}</span>
+                  {ok ? null : running && job ? (
+                    <>
+                      <span className="h-1.5 w-24 shrink-0 overflow-hidden rounded-full bg-[var(--bg-pressed)]"><span className="block h-full rounded-full bg-[var(--accent)] transition-[width]" style={{ width: `${job.pct}%` }} /></span>
+                      <span className="shrink-0">{job.state === 'verifying' ? t('settings.local.moss.verifying') : `${job.pct}%`}</span>
+                      <span className="min-w-0 truncate">{t('settings.local.downloaded').replace('{done}', sizeText(job.got)).replace('{size}', sizeText(job.total))}</span>
+                      <button type="button" onClick={() => void cancelDownload()} className="shrink-0 text-[var(--text-muted)] transition hover:text-[var(--text)]">{t('settings.local.moss.cancel')}</button>
+                    </>
+                  ) : (
+                    <>
+                      {job?.error ? <span className="min-w-0 truncate text-[var(--err)]">{job.error}</span> : null}
+                      <SettingsButton onClick={() => void download(key)} disabled={pending || busy !== null}>{t('settings.local.moss.download')}</SettingsButton>
+                    </>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        ) : null}
+        {warm ? (
+          <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-[12px] text-[var(--text-faint)]">
+            <label className="flex items-center gap-1.5" title={t('settings.local.moss.keepWarmHint')}>
+              <input type="checkbox" checked={warm.keep} onChange={(e) => void saveWarm({ mossKeepWarm: e.target.checked })} />
+              <span>{t('settings.local.moss.keepWarm')}</span>
+            </label>
+            <label className="flex items-center gap-1.5">
+              <span>{t('settings.local.moss.idleRelease')}</span>
+              <select value={String(warm.idleMs)} onChange={(e) => void saveWarm({ mossIdleReleaseMs: Number(e.target.value) })}
+                className="rounded bg-[var(--bg-field)] px-1.5 py-0.5 text-[12px] text-[var(--text)]">
+                {[0, 5, 10, 15, 30, 60].map((m) => (
+                  <option key={m} value={String(m * 60 * 1000)}>
+                    {m === 0 ? t('settings.local.moss.idleNever') : t('settings.local.moss.idleMinutes').replace('{n}', String(m))}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <SettingsButton variant="quiet" onClick={() => void release()} disabled={busy !== null || !status?.running}>
+              {t('settings.local.moss.releaseNow')}
+            </SettingsButton>
+          </div>
+        ) : null}
+        <div className="mt-1 text-[12.5px] leading-relaxed text-[var(--text-faint)]">{problem ?? status?.message ?? '…'}</div>
+        <div className="mt-0.5 text-[12px] leading-relaxed text-[var(--text-faint)]">{t('settings.local.moss.license')}</div>
+      </div>
+      <div className="flex shrink-0 flex-wrap items-center justify-end gap-2 pt-1">
+        <SettingsButton onClick={() => void choose('folder')} disabled={busy !== null}>{t('settings.local.moss.comfy')}</SettingsButton>
+        <SettingsButton onClick={() => void choose('weights')} disabled={busy !== null}>{t('settings.local.moss.weights')}</SettingsButton>
+        <SettingsButton onClick={() => void start()} disabled={busy !== null || !status?.configured || Boolean(status?.ready) || Boolean(status?.loading)}>
+          {busy === 'start' ? t('settings.local.breeze.state.loading') : t('settings.local.breeze.start')}
+        </SettingsButton>
+        <SettingsButton onClick={() => void stop()} disabled={busy !== null || !status?.running}>{t('settings.local.breeze.stop')}</SettingsButton>
+        <SettingsButton variant="quiet" onClick={() => void read()} disabled={busy !== null}>{t('settings.local.breeze.redetect')}</SettingsButton>
+      </div>
+    </div>
+  );
+}
+
 /** Its card: the per-kind folder blocks, the models by what they are for, or one model's page. */
 export function LocalModelsDialog({ hook, onClose }: { hook: LocalModelsHook; onClose: () => void }) {
   const t = useT();
@@ -167,7 +422,6 @@ export function LocalModelsDialog({ hook, onClose }: { hook: LocalModelsHook; on
     catch (e) { setRefreshNotice(e instanceof Error && e.message ? e.message : String(e)); return null; }
   };
   const pickRoot = async (kind: FolderKind) => { const path = await pick(t('settings.local.rootDir.title')); if (path) say(kind, await folders.setRoot(kind, path)); };
-  const addFolder = async (kind: FolderKind) => { const path = await pick(t('settings.local.rootDir.addFolder')); if (path) say(kind, await folders.addFolder(kind, path)); };
   const removeFolder = async (kind: FolderKind, path: string) => { say(kind, await folders.removeFolder(kind, path)); };
 
   /* 真源一元化：both a scan: choice and a downloaded model write the kind's per-kind selected (server) AND
@@ -223,7 +477,6 @@ export function LocalModelsDialog({ hook, onClose }: { hook: LocalModelsHook; on
             rootPath={one?.root ?? null}
             extraFolders={one?.folders ?? []}
             onPickRoot={() => void pickRoot(kind)}
-            onAddFolder={() => void addFolder(kind)}
             onRemoveFolder={(path) => void removeFolder(kind, path)}
             models={{ downloaded: models, scanned: one?.models ?? [] }}
             selectedId={shownId}
@@ -248,13 +501,17 @@ export function LocalModelsDialog({ hook, onClose }: { hook: LocalModelsHook; on
       {/* a refusal of the providers (the model the server would not take) is said here too, not only in its own page */}
       {providers.problem ? <p className={settingsError}>{providers.problem}</p> : null}
 
-      {LOCAL_KINDS.filter((kind) => models.some((m) => m.kind === kind)).map((kind) => {
+      {/* 图片这一档没有资料库里的下载条目：MOSS-Image 是这台机器上的 ComfyUI 与用户自己的权重，
+          所以这一档始终显示，入口就是下面那一行 */}
+      {LOCAL_KINDS.filter((kind) => kind === 'image' || models.some((m) => m.kind === kind)).map((kind) => {
         const Icon = KIND_ICON[kind];
         return (
           <section key={kind}>
             <h3 className="mb-1 mt-7 flex items-center gap-2 text-[13px] font-medium text-[var(--text-faint)]"><Icon size={14} strokeWidth={1.75} />{t(`settings.local.kinds.${kind}`)}</h3>
+            {/* MOSS-Image is a ComfyUI beside Studio, not a library download: its own row, above the others of its kind */}
+            {kind === 'image' ? <div className="border-y border-[var(--border)]"><MossRow /></div> : null}
             <div className="flex flex-col divide-y divide-[var(--border)] border-y border-[var(--border)]">
-              {models.filter((m) => m.kind === kind && !(kind === 'tts' && m.id === 'breeze_tts_2')).map((m) => (
+              {models.filter((m) => m.kind === kind && m.id !== 'moss_image_int8' && !(kind === 'tts' && m.id === 'breeze_tts_2')).map((m) => (
                 <div key={m.id} role="button" tabIndex={0} onClick={() => setOpened(m.id)} onKeyDown={(e) => { if (e.key === 'Enter') setOpened(m.id); }}
                   className="-mx-2 flex cursor-pointer items-center gap-3 rounded-[8px] px-2 py-3 outline-none transition hover:bg-[var(--bg-hover)] focus-visible:bg-[var(--bg-hover)]">
                   <div className="min-w-0 flex-1">

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { clipFade, clipIdFor, clipKind, clipSpan, fadeGain, filmHtml, kindOf, parseFilm, pictureRect, readFilm, readFilmFile, soundRole, sourceAt, srcHref } from './film-doc.mjs';
+import { autoCrossfadeFades, clipFade, clipIdFor, clipKind, clipSpan, fadeGain, filmHtml, kindOf, parseFilm, pictureRect, readFilm, readFilmFile, soundRole, sourceAt, srcHref } from './film-doc.mjs';
 
 const film = (clip) => ({ stage: { w: 1920, h: 1080 }, tracks: [{ clips: [clip] }] });
 const problems = (value) => readFilm(value).problems.join('\n');
@@ -356,6 +356,26 @@ test('fadeGain: a straight ramp in and out, fitted to the clip when longer than 
   assert.equal(fadeGain(1, 2, [3, 3]), 1);
 });
 
+test('autoCrossfadeFades: overlapping clips on one track fade through each other, as long as the overlap', () => {
+  /* 后一段压住前一段的尾巴：A 0–4, B 3–7 */
+  assert.deepEqual(autoCrossfadeFades([{ at: 0, end: 4 }, { at: 3, end: 7 }]), [[0, 1], [1, 0]]);
+  /* a touch of 0.1 s is not a transition */
+  assert.deepEqual(autoCrossfadeFades([{ at: 0, end: 4 }, { at: 3.9, end: 8 }]), [null, null]);
+  /* one that wrote its own fade, or moves, is left as authored */
+  assert.deepEqual(autoCrossfadeFades([{ at: 0, end: 4 }, { at: 3, end: 7, fade: [1, 0] }]), [null, null]);
+  assert.deepEqual(autoCrossfadeFades([{ at: 0, end: 4, motion: true }, { at: 3, end: 7 }]), [null, null]);
+  /* a clip wholly inside another is a layer over it, not a transition: fading out at the end would be in the wrong place */
+  assert.deepEqual(autoCrossfadeFades([{ at: 0, end: 10 }, { at: 2, end: 5 }]), [null, null]);
+  /* a chain, tail to head: each takes the nearest one before it that reaches into it */
+  assert.deepEqual(
+    autoCrossfadeFades([{ at: 0, end: 4 }, { at: 3, end: 7 }, { at: 6, end: 10 }]),
+    [[0, 1], [1, 1], [1, 0]],
+  );
+  /* a clip alone, or two that only meet end to end, crossfade with nothing */
+  assert.deepEqual(autoCrossfadeFades([{ at: 0, end: 4 }]), [null]);
+  assert.deepEqual(autoCrossfadeFades([{ at: 0, end: 4 }, { at: 4, end: 8 }]), [null, null]);
+});
+
 test('a page\'s size is the px it is laid out at: read from size="WxH", written back as it was, a page\'s alone', () => {
   const text = page([['<iframe id="title" src="title.html#t=0,3" size="1920x1080" style="left: 0px; top: 416px; width: 1080px; height: 608px"></iframe>']]);
   const { doc, value, problems: found } = readFilmFile(text);
@@ -405,3 +425,52 @@ test('an attribute holding JSON (Studio\'s data-props) is written in single quot
   assert.deepEqual(back.problems, []);
   assert.equal(back.value.tracks[0].clips[0].attrs['data-props'], list);
 });
+
+/* FX fields: core only checks the JSON shape and keeps the white-listed fields. Migration, defaults and unknown
+   effect ids belong to the UI's serialize.ts (see lib/effects/serialize.test.ts). */
+const fxChain = (effectId = 'adjust.brightness') => ({
+  effects: [{ id: 'e1', effectId, enabled: true, params: { amount: 20 } }],
+});
+
+test('fx, channelVolume and panner round-trip on all four kinds of clip without a second write', () => {
+  const clips = [
+    { src: 'page.html', id: 'p', fx: fxChain() },
+    { src: 'movie.mp4', id: 'v', fx: fxChain('blur.gaussian'), channelVolume: { left: 1, right: 0.5 }, panner: { balance: 0.2, mode: 'pan' } },
+    { src: 'still.png', id: 's', fx: fxChain('perspective.stroke') },
+    { src: 'bed.mp3', id: 'a', fx: fxChain('adjust.contrast'), channelVolume: { left: 0, right: 0 }, panner: { balance: -0.3, mode: 'balance' } },
+  ];
+  const text = filmHtml({ stage: { w: 1920, h: 1080 }, tracks: [{ clips }] });
+  assert.match(text, /fx='\{"effects":\[\{"id":"e1"/);
+  assert.match(text, /channelvolume='\{"left":1,"right":0\.5\}'/);
+  assert.match(text, /panner='\{"balance":0\.2,"mode":"pan"\}'/);
+  const back = readFilmFile(text);
+  assert.deepEqual(back.problems, []);
+  assert.deepEqual(back.doc.tracks[0].clips, clips);
+  assert.equal(filmHtml(back.value, text), text, 'a second write sees no difference');
+});
+
+test('an old film without fx reads cleanly, writes byte-for-byte the same, and invents no field', () => {
+  const text = page([['<video id="v" src="a.mp4" style="opacity: 0.5"></video>']]);
+  const { value, doc, problems: found } = readFilmFile(text);
+  assert.deepEqual(found, []);
+  assert.equal(doc.tracks[0].clips[0].fx, undefined);
+  assert.equal(value.tracks[0].clips[0].channelVolume, undefined);
+  assert.equal(filmHtml(value, text), text);
+});
+
+test('an unknown effect id is kept as written, with its params and enabled flag', () => {
+  const fx = { effects: [{ id: 'u1', effectId: 'vendor.plugin.newEffect', enabled: false, params: { mix: 0.4, mode: 'x' } }] };
+  const value = film({ src: 'v.mp4', id: 'v', fx });
+  const back = readFilmFile(filmHtml(value));
+  assert.deepEqual(back.problems, []);
+  assert.deepEqual(back.doc.tracks[0].clips[0].fx, fx);
+});
+
+test('a malformed fx attribute is reported without stopping the other attributes from being read', () => {
+  const text = page([['<video id="v" src="a.mp4" fx="{bad" channelvolume="{bad" class="still-read"></video>']]);
+  const found = said(text);
+  assert.match(found, /fx is Studio's effect chain, as JSON/);
+  assert.match(found, /channelvolume is Studio's channel levels, as JSON/);
+  assert.match(problems(film({ src: 'v.mp4', id: 'v', fx: { effects: 'not a list' } })), /fx has to be an object with an effects list/);
+});
+

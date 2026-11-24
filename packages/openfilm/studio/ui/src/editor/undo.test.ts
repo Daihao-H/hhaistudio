@@ -138,6 +138,22 @@ test('a clip\'s keyframes set, changed, cut and taken away come back exactly', (
   assert.deepEqual(apply(halves, inverse(keyed, halves, cut)), keyed);
 });
 
+test('an fx chain written as fields is undone and redone without an inverse registered for it', () => {
+  const start = film([{ src: 'v.mp4', id: 'v' }]);
+  const fx = { effects: [{ id: 'e1', effectId: 'adjust.brightness', enabled: true, params: { amount: 20 } }] };
+  const add: Op[] = [{ op: 'fields', clip: 'v', fields: { fx } }];
+  const added = apply(start, add);
+  assert.deepEqual(added.tracks[0].clips[0].fx, fx);
+  /* inverse() diffs all clip fields by id, so no FX-specific undo code is needed */
+  assert.deepEqual(apply(added, inverse(start, added, add)), start);
+  assert.deepEqual(apply(apply(added, inverse(start, added, add)), add), added);
+
+  const clear: Op[] = [{ op: 'fields', clip: 'v', fields: { fx: null } }];
+  const cleared = apply(added, clear);
+  assert.equal(cleared.tracks[0].clips[0].fx, undefined);
+  assert.deepEqual(apply(cleared, inverse(added, cleared, clear)), added);
+});
+
 test('a caption track put in is taken out by undo; one taken out comes back where it was, hidden as it was', () => {
   const base: Film = { tracks: [{ clips: [{ id: 'v', src: 'v.mp4' }] }] };
   const zh = { src: 'captions/zh.vtt', kind: 'captions' as const };

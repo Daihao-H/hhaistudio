@@ -1,7 +1,7 @@
 ﻿#Requires -Version 5.1
 <#
 .SYNOPSIS
-    HHAIStudio 重构计划 — 阶段2（音效库 / AI 生成 / 画布隐藏 / 外链下线）自动验收自检脚本。
+    HHAIStudio 重构计划 — 阶段2（音效库 / AI 生成 / 画布入口 / 外链下线）自动验收自检脚本。
 
 .DESCRIPTION
     把阶段2 的四块改造拆成可自动判定的检查项，逐项输出 PASS / FAIL / WARN / SKIP，
@@ -9,7 +9,7 @@
 
     核心检查（决定退出码）：
       2.1 上游官网外链清零（T1 + T4）
-      2.2 画布 UI 入口全部关闭（T3）
+      2.2 画布 UI 入口存在且可切换（0.6.6 D-19 解锁）
       2.3 画布后端能力保留（T3）
       2.4 本地音效库存储面与 API（T2）
       2.5 音效库路径穿越防护（T2）
@@ -175,35 +175,35 @@ if (Test-Path $UI) {
 if ($hits.Count -eq 0) { Add-Result '2.1.7' '全 ui 目录：用户可见上游外链常量 0 处' 'PASS' "扫描 $(if (Test-Path $UI) { (Get-ChildItem $UI -Recurse -Include '*.ts','*.tsx' -File).Count } else { 0 }) 个文件" }
 else { Add-Result '2.1.7' '全 ui 目录：用户可见上游外链常量 0 处' 'FAIL' ($hits -join ' | ') }
 
-# ═══ 2.2 画布 UI 入口关闭 ═══════════════════════════════════════════════════
+# ═══ 2.2 画布 UI 入口（0.6.6 起解锁） ═════════════════════════════════════════
 Write-Host ''
-Write-Host '── 2.2 画布 UI 入口关闭（T3） ──' -ForegroundColor Yellow
+Write-Host '── 2.2 画布 UI 入口（0.6.6：D-19 解锁） ──' -ForegroundColor Yellow
 
 $pv = Read-Text $f.ProjectView
-if ($pv -match 'CANVAS_HIDDEN\s*=\s*true') {
+if ($pv -match 'CANVAS_HIDDEN\s*=\s*false') {
     $n = ([regex]::Matches($pv, 'CANVAS_HIDDEN')).Count
-    Add-Result '2.2.1' 'CANVAS_HIDDEN 开关存在且为 true' 'PASS' "命中 $n 处"
+    Add-Result '2.2.1' 'CANVAS_HIDDEN 开关存在且为 false（画布已解锁）' 'PASS' "命中 $n 处"
 } else {
-    Add-Result '2.2.1' 'CANVAS_HIDDEN 开关存在且为 true' 'FAIL' '未找到 CANVAS_HIDDEN = true'
+    Add-Result '2.2.1' 'CANVAS_HIDDEN 开关存在且为 false（画布已解锁）' 'FAIL' '未找到 CANVAS_HIDDEN = false'
 }
 
-# 2.2.2 画布容器不渲染
-if ($pv -match '!CANVAS_HIDDEN\s*&&\s*\(canvasKept\s*\|\|\s*canvasOpen\)') { Add-Result '2.2.2' '画布容器条件渲染（不挂载 CanvasView）' 'PASS' }
-else { Add-Result '2.2.2' '画布容器条件渲染（不挂载 CanvasView）' 'FAIL' '未找到 !CANVAS_HIDDEN && (canvasKept || canvasOpen) 形态的守卫' }
+# 2.2.2 画布容器按需挂载
+if ($pv -match 'canvasKept\s*\|\|\s*canvasOpen') { Add-Result '2.2.2' '画布容器按需挂载（切到画布时渲染 CanvasView）' 'PASS' }
+else { Add-Result '2.2.2' '画布容器按需挂载（切到画布时渲染 CanvasView）' 'FAIL' '未找到 canvasKept || canvasOpen 的容器渲染' }
 
-# 2.2.3 快捷键已移除
+# 2.2.3 快捷键已恢复
 $km = Read-Text $f.Keymap
-if ($km -and $km -match 'work-mode') { Add-Result '2.2.3' '快捷键 work-mode 已从 keymap 移除' 'FAIL' 'keymap.ts 仍有 work-mode' }
-else { Add-Result '2.2.3' '快捷键 work-mode 已从 keymap 移除' 'PASS' }
+if ($km -and $km -match "id:\s*'work-mode'") { Add-Result '2.2.3' '快捷键 work-mode（⌘E）已恢复' 'PASS' }
+else { Add-Result '2.2.3' '快捷键 work-mode（⌘E）已恢复' 'FAIL' 'keymap.ts 未见 work-mode' }
 
-# 2.2.4 示例库画布预览已下线
+# 2.2.4 示例库画布预览已恢复
 $eg = Read-Text $f.ExamplesGallery
-if ($eg -match 'CANVAS_HIDDEN\s*=\s*true') { Add-Result '2.2.4' '示例库画布预览已下线' 'PASS' }
-else { Add-Result '2.2.4' '示例库画布预览已下线' 'FAIL' 'ExamplesGallery.tsx 未见 CANVAS_HIDDEN' }
+if ($eg -match 'CanvasPreview\s*=\s*React\.lazy') { Add-Result '2.2.4' '示例库画布预览已恢复' 'PASS' }
+else { Add-Result '2.2.4' '示例库画布预览已恢复' 'FAIL' 'ExamplesGallery.tsx 未见 CanvasPreview 懒加载' }
 
-# 2.2.5 localStorage 不再被写开
-if ($pv -match 'setCanvasOpen' -and $pv -match 'CANVAS_HIDDEN\s*\)\s*return') { Add-Result '2.2.5' 'localStorage 记忆面已短路（不会自动开画布）' 'PASS' }
-else { Add-Result '2.2.5' 'localStorage 记忆面已短路（不会自动开画布）' 'WARN' '未确认 setCanvasOpen 内的短路形态，请人工复核' }
+# 2.2.5 localStorage 记忆面恢复
+if ($pv -match 'setCanvasOpen' -and $pv -match 'useState\(\(\)\s*=>\s*canvasShown\(projectId\)\)') { Add-Result '2.2.5' 'localStorage 记忆面已恢复（按项目恢复上次状态）' 'PASS' }
+else { Add-Result '2.2.5' 'localStorage 记忆面已恢复（按项目恢复上次状态）' 'WARN' '未确认 canvasOpen 初值读 canvasShown，请人工复核' }
 
 # ═══ 2.3 画布后端保留 ═══════════════════════════════════════════════════════
 Write-Host ''
@@ -276,9 +276,9 @@ $lml = Read-Text $f.LocalModelsLib
 if ($lml -match "'music'") { Add-Result '2.6.3' '前端 LocalKind 含 music' 'PASS' }
 else { Add-Result '2.6.3' '前端 LocalKind 含 music' 'FAIL' 'ui/src/lib/local-models.ts 的 LocalKind 里没有 music' }
 
-# 2.6.4 三个 kind 表一致
-$kindsSrv = @(); if ($lm -match "kind:\s*'(asr|cutout|music|sfx)'") { $kindsSrv = [regex]::Matches($lm, "kind:\s*'(asr|cutout|music|sfx)'") | ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique }
-$kindsUi  = @(); if ($lml -match "LocalKind\s*=\s*([^;]+);") { $kindsUi = [regex]::Matches($Matches[1], "'(asr|cutout|music|sfx)'") | ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique }
+# 2.6.4 三个 kind 表一致（0.6.6 起含 image：MOSS-Image 走本地图像引擎）
+$kindsSrv = @(); if ($lm -match "kind:\s*'(asr|cutout|image|music|sfx)'") { $kindsSrv = [regex]::Matches($lm, "kind:\s*'(asr|cutout|image|music|sfx)'") | ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique }
+$kindsUi  = @(); if ($lml -match "LocalKind\s*=\s*([^;]+);") { $kindsUi = [regex]::Matches($Matches[1], "'(asr|cutout|image|music|sfx)'") | ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique }
 if (($kindsSrv -join ',') -eq ($kindsUi -join ',') -and $kindsSrv.Count -gt 0) { Add-Result '2.6.4' '服务端 ABOUT 与前端 LocalKind 的 kind 集合一致' 'PASS' ($kindsSrv -join ',') }
 else { Add-Result '2.6.4' '服务端 ABOUT 与前端 LocalKind 的 kind 集合一致' 'FAIL' ("服务端: " + ($kindsSrv -join ',') + " / 前端: " + ($kindsUi -join ',')) }
 

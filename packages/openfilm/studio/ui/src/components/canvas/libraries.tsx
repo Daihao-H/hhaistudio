@@ -338,7 +338,7 @@ export function CharacterLibrary({ projectId, forNode, assets, onUse, onGenerate
     } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
   };
   const field = 'w-full rounded-[10px] bg-[var(--cv-chip)] px-3 py-2 text-[13px] text-[var(--cv-ink)] outline-none ring-1 ring-transparent focus:ring-[var(--cv-ring)] placeholder:text-[var(--cv-ink-3)]';
-  const primary = 'flex h-9 items-center gap-1.5 rounded-full bg-[var(--cv-invert)] px-4 text-[13px] font-medium text-[var(--cv-on-invert)] transition hover:opacity-90 disabled:opacity-40';
+  const primary = 'flex h-9 items-center gap-1.5 rounded-full border border-[var(--generate-border)] bg-[var(--generate-bg)] px-4 text-[13px] font-medium text-[var(--generate-fg)] transition hover:opacity-90 disabled:opacity-40';
   const secondary = 'flex h-9 items-center gap-1.5 rounded-full bg-[var(--cv-chip)] px-4 text-[13px] text-[var(--cv-ink)] transition hover:bg-[var(--cv-float-hover)] disabled:opacity-40';
   if (step === 'generate' || step === 'name' || step === 'edit') {
     const editing = step === 'edit' && current;

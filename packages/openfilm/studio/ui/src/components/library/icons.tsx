@@ -88,6 +88,14 @@ const DRAWN: Record<string, Draw> = {
       <path d="M17 9.6l-1.6 4.8" />
     </>
   ),
+  /* an image: a picture, its sun and a hill */
+  image: ({ fill, cut }) => (
+    <>
+      <path d="M5.6 3.8h12.8A2.6 2.6 0 0 1 21 6.4v11.2a2.6 2.6 0 0 1-2.6 2.6H5.6A2.6 2.6 0 0 1 3 17.6V6.4a2.6 2.6 0 0 1 2.6-2.6Z" {...fill} />
+      <circle cx="8.8" cy="9" r="1.5" {...(cut as React.SVGProps<SVGCircleElement>)} />
+      <path d="M3.6 17.4 9 11.2l3.4 4.2 2.4-2.4 5.6 6.2" />
+    </>
+  ),
   /* a skill: a bolt, what it adds at once */
   skill: ({ fill }) => (
     <path d="M13.4 3 5.6 13.2h5.6L10.4 21l8-10.4h-5.6Z" {...fill} />
@@ -97,6 +105,13 @@ const DRAWN: Record<string, Draw> = {
     <>
       <path d="M5.6 3.8h12.8A2.6 2.6 0 0 1 21 6.4v11.2a2.6 2.6 0 0 1-2.6 2.6H5.6A2.6 2.6 0 0 1 3 17.6V6.4a2.6 2.6 0 0 1 2.6-2.6Z" {...fill} />
       <path d="M13 3.8v16.4M13 12h8" {...ink} />
+    </>
+  ),
+  /* a chart: a small bar chart, one bar held in */
+  chart: ({ fill, ink }) => (
+    <>
+      <path d="M5.6 4.2h12.8A2.6 2.6 0 0 1 21 6.8v10.4a2.6 2.6 0 0 1-2.6 2.6H5.6A2.6 2.6 0 0 1 3 17.2V6.8a2.6 2.6 0 0 1 2.6-2.6Z" {...fill} />
+      <path d="M7.2 16.2v-4.4M11.4 16.2V7.8M15.6 16.2v-6" {...ink} />
     </>
   ),
 };

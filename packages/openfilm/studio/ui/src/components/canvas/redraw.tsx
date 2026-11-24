@@ -170,7 +170,7 @@ export function RedrawEditor({ src, onClose, onMake }: {
           placeholder={t(way === 'mask' ? 'canvas.redraw.maskHint' : 'canvas.redraw.markupHint')}
           className="min-w-0 flex-1 resize-none bg-transparent text-[13.5px] leading-relaxed text-[var(--cv-ink)] outline-none placeholder:text-[var(--cv-ink-3)]" />
         <button type="button" disabled={!drawn || !prompt.trim() || busy} onClick={() => { void make(); }}
-          className="flex h-9 shrink-0 items-center gap-1.5 rounded-full bg-[var(--cv-invert)] px-4 text-[13px] font-medium text-[var(--cv-on-invert)] transition hover:opacity-90 disabled:opacity-35">
+          className="flex h-9 shrink-0 items-center gap-1.5 rounded-full border border-[var(--generate-border)] bg-[var(--generate-bg)] px-4 text-[13px] font-medium text-[var(--generate-fg)] transition hover:opacity-90 disabled:opacity-35">
           <Sparkles size={13} />{t('canvas.redraw.make')}
         </button>
       </div>

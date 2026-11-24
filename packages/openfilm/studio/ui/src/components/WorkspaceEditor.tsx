@@ -88,7 +88,7 @@ export function WorkspaceEditor({ value, frames, hasChat, onChange, onDone, onCa
   };
   return createPortal(<div ref={root} data-workspace-editor role="dialog" aria-modal="true" tabIndex={-1} aria-label={t(value.mode==='edit'?'layout.editingEdit':'layout.editingCanvas')} className={`${styles.editor} ${moving?styles.moving:''}`}>
     {(Object.entries(frames.panels) as [DockPanel,Frames['root']][]).map(([panel,rect])=><div key={panel} data-layout-panel={panel} className={styles.tile} {...pointerGrip(panel)} style={{...rect,left:rect.left+2,top:rect.top+2,width:Math.max(0,rect.width-4),height:Math.max(0,rect.height-4)}}>
-      <button type="button" aria-label={t('layout.movePanel').replace('{name}',label(panel))} className={styles.handle} onKeyDown={moveWithKeyboard(panel)}><GripVertical size={14}/><span>{label(panel)}</span></button>
+      <button data-layout-move={panel} type="button" aria-label={t('layout.movePanel').replace('{name}',label(panel))} className={styles.handle} onKeyDown={moveWithKeyboard(panel)}><GripVertical size={14}/><span>{label(panel)}</span></button>
       {panelFlag(panel)?<button type="button" data-layout-control className={styles.hide} aria-label={t('layout.hidePanel').replace('{name}',label(panel))} onClick={()=>toggle(panel)}><X size={14}/></button>:null}
     </div>)}
     {drop?<div data-layout-drop={`${drop.target}:${drop.edge}`} className={styles.drop} style={drop.preview}><span>{t(drop.edge==='center'?'layout.swapPanels':'layout.placePanel').replace('{name}',moving?label(moving):'')}</span></div>:null}
@@ -107,8 +107,8 @@ export function WorkspaceEditor({ value, frames, hasChat, onChange, onDone, onCa
         <button type="button" aria-label={t('layout.undoLayout')} disabled={!canUndo} onClick={onUndo}><Undo2 size={15}/></button>
         <button type="button" aria-label={t('layout.redoLayout')} disabled={!canRedo} onClick={onRedo}><Redo2 size={15}/></button>
         <button type="button" onClick={onReset}><RotateCcw size={13}/>{t('layout.reset')}</button>
-        <span className={styles.spacer}/><button type="button" onClick={onCancel}>{t('layout.cancel')}</button>
-        <button type="button" className={styles.done} onClick={onDone}><Check size={14}/>{t('layout.doneEditing')}</button>
+        <span className={styles.spacer}/><button data-layout-cancel type="button" onClick={onCancel}>{t('layout.cancel')}</button>
+        <button data-layout-done type="button" className={styles.done} onClick={onDone}><Check size={14}/>{t('layout.doneEditing')}</button>
       </div>
     </div>
   </div>,document.body);

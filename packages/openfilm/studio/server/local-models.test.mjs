@@ -63,6 +63,23 @@ const ask = async (/** @type {string} */ path, method = 'GET', body = undefined)
   return { status: res.status, answer: /** @type {any} */ (await res.json().catch(() => ({}))) };
 };
 
+/**
+ * 生成是任务化的：POST 立刻回 202 + taskId，结果从 runs/<id> 取。
+ * 等它结束（成功或失败），返回最后那条状态。
+ * @param {{ status: number, answer: any }} started
+ */
+const awaitRun = async (started) => {
+  assert.equal(started.status, 202, 'the request only starts the run');
+  assert.equal(started.answer.state, 'running');
+  assert.equal(typeof started.answer.taskId, 'string');
+  for (let i = 0; i < 100; i++) {
+    const data = /** @type {any} */ (await (await fetch(`${base}/runs/${started.answer.taskId}`)).json());
+    if (data.state === 'running') { await new Promise((done) => setTimeout(done, 50)); continue; }
+    return data;
+  }
+  throw new Error('the run did not end');
+};
+
 /** A project of its own, with the film the routes want. */
 const project = mkdtempSync(join(tmpdir(), 'local-models-project-'));
 writeFileSync(join(project, 'film.html'), '<html></html>');
@@ -170,15 +187,15 @@ test('a kind that is not one of them is refused', async () => {
    时不得再出现裸 `--steps` / `--seed` 报错；本机没装 sfx/music 模型，参数检查通过后会在选模型处停下（仍 ≥400）。 */
 test('steps/seed 为 number、空白串或 NaN 时，参数检查不再拒收（防御①）', async () => {
   for (const steps of [8, ' ', 'abc', null, 999]) {
-    const { answer } = await ask('/generate', 'POST', { folder: project, verb: 'sfx', prompt: 'a knock', steps });
-    assert.doesNotMatch(answer.error ?? '', /--steps needs a value/, `steps=${String(steps)}: 透传的是合法字符串或缺省`);
-    assert.doesNotMatch(answer.error ?? '', /--steps is a whole number/, `steps=${String(steps)}: 超上限 999 已钳到 64`);
-    assert.ok(answer.error, '参数检查通过（到达模型选择才失败）');
+    const end = await awaitRun(await ask('/generate', 'POST', { folder: project, verb: 'sfx', prompt: 'a knock', steps }));
+    assert.equal(end.state, 'failed', `steps=${String(steps)}: 本机没有 sfx 模型`);
+    assert.doesNotMatch(end.error?.message ?? '', /--steps needs a value/, `steps=${String(steps)}: 透传的是合法字符串或缺省`);
+    assert.doesNotMatch(end.error?.message ?? '', /--steps is a whole number/, `steps=${String(steps)}: 超上限 999 已钳到 64`);
   }
   for (const seed of [12345, ' ', 'abc', null]) {
-    const { answer } = await ask('/generate', 'POST', { folder: project, verb: 'music', prompt: 'a tune', seed });
-    assert.doesNotMatch(answer.error ?? '', /--seed needs a value/, `seed=${String(seed)}: 同款 bug 连带修复`);
-    assert.ok(answer.error, '参数检查通过');
+    const end = await awaitRun(await ask('/generate', 'POST', { folder: project, verb: 'music', prompt: 'a tune', seed }));
+    assert.equal(end.state, 'failed', `seed=${String(seed)}: 本机没有 music 模型`);
+    assert.doesNotMatch(end.error?.message ?? '', /--seed needs a value/, `seed=${String(seed)}: 同款 bug 连带修复`);
   }
 });
 
@@ -284,16 +301,34 @@ test('music with yue2 and no style is refused before the engine runs, with what 
 });
 
 test('music with yue2 and a style is not refused by that check', async () => {
-  const { answer } = await ask('/generate', 'POST', { folder: project, verb: 'music', prompt: 'a warm tune', model: yueId, style: '温暖钢琴' });
-  assert.ok(answer.error, 'this computer has no music model, so it still fails at the model');
-  assert.doesNotMatch(answer.error, /风格/, 'but not for the style');
-  assert.notEqual(answer.code, 'bad-request');
+  const end = await awaitRun(await ask('/generate', 'POST', { folder: project, verb: 'music', prompt: 'a warm tune', model: yueId, style: '温暖钢琴' }));
+  assert.equal(end.state, 'failed', 'this computer has no music model, so it still fails at the model');
+  assert.ok(end.error?.message);
+  assert.doesNotMatch(end.error.message, /风格/, 'but not for the style');
+  assert.notEqual(end.error.code, 'bad-request');
 });
 
 test('music with ace-step and no style is not refused', async () => {
-  const { answer } = await ask('/generate', 'POST', { folder: project, verb: 'music', prompt: 'a warm tune', model: 'ace-step-1.5-turbo' });
-  assert.doesNotMatch(answer.error ?? '', /风格/);
-  assert.notEqual(answer.code, 'bad-request');
+  const end = await awaitRun(await ask('/generate', 'POST', { folder: project, verb: 'music', prompt: 'a warm tune', model: 'ace-step-1.5-turbo' }));
+  assert.equal(end.state, 'failed');
+  assert.doesNotMatch(end.error?.message ?? '', /风格/);
+  assert.notEqual(end.error?.code, 'bad-request');
+});
+
+/** 一次生成从请求里搬到了后台：POST 只回 202，失败也留在 runs/<id> 里等界面回来取 */
+test('a run starts at once and leaves its failure where the interface can find it', async () => {
+  const started = await ask('/generate', 'POST', { folder: project, verb: 'sfx', prompt: 'a knock', taskId: 'r-poll-me' });
+  assert.deepEqual([started.status, started.answer.taskId, started.answer.state], [202, 'r-poll-me', 'running']);
+  assert.equal(typeof started.answer.deadlineAt, 'number');
+  let end = /** @type {any} */ (await (await fetch(`${base}/runs/r-poll-me`)).json());
+  for (let i = 0; i < 100 && end.state === 'running'; i++) {
+    await new Promise((done) => setTimeout(done, 50));
+    end = /** @type {any} */ (await (await fetch(`${base}/runs/r-poll-me`)).json());
+  }
+  assert.equal(end.taskId, 'r-poll-me');
+  assert.notEqual(end.state, 'running', 'the run has ended by now');
+  if (end.state === 'failed') assert.equal(typeof end.error?.message, 'string');
+  else assert.equal(typeof end.result?.path, 'string');
 });
 
 /** A run nobody started is gone; waiting on one that is gone is 404 (the clock only lives while it runs). */

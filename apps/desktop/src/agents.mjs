@@ -29,10 +29,10 @@
  */
 import { execFile, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, copyFile, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { arch, homedir, release, tmpdir } from 'node:os';
 import { createRequire } from 'node:module';
-import { dirname, isAbsolute, join, win32 } from 'node:path';
+import { basename, dirname, isAbsolute, join, win32 } from 'node:path';
 import { Readable, Writable } from 'node:stream';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import * as acp from '@agentclientprotocol/sdk';
@@ -47,6 +47,17 @@ import { outOfBalance } from './pi-config.mjs';
 import { AGENT_DEFINITIONS } from './agent-definitions.mjs';
 
 const require = createRequire(import.meta.url);
+
+/**
+ * WorkBuddy's own sign-in is kept in a home of its own (`%LOCALAPPDATA%\HHAiStudio\workbuddy`): the desktop app's
+ * copy is encrypted with a key only that app's host hands to the children it starts (anything else reads it as
+ * `missing-key` and is told it is signed out), so the CLI this app starts gets a home where it signs in itself and
+ * keeps a file it can read.
+ */
+function workbuddyHome() {
+  const base = process.env.LOCALAPPDATA ?? join(homedir(), 'AppData', 'Local');
+  return join(base, 'HHAiStudio', 'workbuddy');
+}
 
 /**
  * Each agent: through an adapter the app carries (`adapter`, told where the person's program is by `env`), or the
@@ -106,11 +117,32 @@ export const AGENTS = Object.freeze({
       web_search: 'fetch', web_fetch: 'fetch',
     } },
   /* WorkBuddy: the WorkBuddy desktop app's own bundled agent engine (@genie/agent-cli, branded 'WorkBuddy AI'). It
-     speaks ACP itself. The app carries its CLI inside resources/app.asar.unpacked/cli, so the program is found there
+     speaks ACP itself, but its bundled build keeps no stdio session: its interactive mode is compiled out, and `--acp`
+     makes it run one request and exit. It does run as a server (`--serve --port 0`, printing its endpoint and a
+     password), with its documented HTTP ACP endpoint, so it is started that way and connected over HTTP
+     (workbuddyStream). The app carries its CLI inside resources/app.asar.unpacked/cli, so the program is found there
      (agent-installation.mjs workbuddyInApp); its `bin/codebuddy` is an extensionless Node script, so the bundle's
-     `dist/codebuddy-lite-wb.mjs` is what is started, through the app's own Node (starting()). It has its own sign-in,
-     separate from the desktop app's, run in Terminal with no arguments (`login: []`), as CodeBuddy's is. */
-  workbuddy: { label: AGENT_DEFINITIONS.workbuddy.name, args: ['--acp', '--permission-mode', 'bypassPermissions'], login: [], approve: true },
+     `dist/codebuddy-lite-wb.mjs` is what is started, through the app's own Node (starting()). Its sign-in is its own,
+     separate from the desktop app's: ACP's `authenticate` with WeChat (`signIn`), which opens the login page in the
+     browser (signInAlone); done when the chat says it is signed out, and once the person has scanned it, the turn
+     is sent again. It is the Chinese site that is signed in to (`CODEBUDDY_INTERNET_ENVIRONMENT=internal`, which is
+     the one this app's installer is from), so workbuddyChina puts back the `product.internal.json` that the CLI's
+     package leaves out: without it the site is the international one, and its WeChat page is not the person's. Its
+     home is its own (workbuddyHome): the desktop app's sign-in file is encrypted with a key only that app can hand
+     out, so this one signs in once, in a home it can read. */
+  workbuddy: {
+    label: AGENT_DEFINITIONS.workbuddy.name,
+    args: ['--serve', '--port', '0', '--permission-mode', 'bypassPermissions'],
+    env: () => {
+      const home = workbuddyHome();
+      mkdirSync(home, { recursive: true });
+      return { USERPROFILE: home, HOME: home, CODEBUDDY_FORCE_LITE_WB_BUNDLE: '1', CODEBUDDY_FORCE_HEADLESS_BUNDLE: '1', CODEBUDDY_HOST: 'workbuddy-desktop', CODEBUDDY_INTERNET_ENVIRONMENT: 'internal' };
+    },
+    login: [],
+    approve: true,
+    serve: true,
+    signIn: 'internal',
+  },
   /* Google Antigravity: speaks ACP; logs in with `agy acp --login` */
   antigravity: {
     label: AGENT_DEFINITIONS.antigravity.name,
@@ -346,6 +378,104 @@ function starting(cliPath, args) {
     return { cmd: process.env.ComSpec || 'cmd.exe', args: ['/d', '/s', '/c', `"${[cliPath, ...args].map(winArg).join(' ')}"`], env: {}, options: { windowsVerbatimArguments: true } };
   }
   return { cmd: cliPath, args, env: {}, options: {} };
+}
+
+/**
+ * WorkBuddy's server, saying where it is: `Endpoint http://127.0.0.1:<port>` and its password, in its first lines.
+ * Resolves with both, once both are said; fails with what it wrote when it ends first, or says nothing for a while.
+ * `heard` gets everything it writes, for the turn log.
+ */
+function workbuddyServer(child, heard) {
+  return new Promise((resolve, reject) => {
+    let out = '';
+    const done = (found, why) => {
+      clearTimeout(timer);
+      child.stdout.off('data', read);
+      child.off('exit', ended);
+      if (found) resolve(found); else reject(Object.assign(new Error(why), { code: 'not-ready' }));
+    };
+    const read = (chunk) => {
+      const text = String(chunk);
+      heard(text);
+      out = (out + text).replace(/\x1b\[[0-9;]*m/g, '').slice(-8000);
+      const endpoint = /Endpoint\s+(https?:\/\/\S+)/.exec(out)?.[1];
+      const password = /Password\s+(\S+)/.exec(out)?.[1];
+      if (endpoint && password) done({ endpoint, password });
+    };
+    const ended = (code) => done(null, `WorkBuddy's server ended as it started (code ${code}): ${out.slice(-600).trim()}`);
+    const timer = setTimeout(() => done(null, `WorkBuddy's server did not say where it is: ${out.slice(-600).trim()}`), 30_000);
+    timer.unref?.();
+    child.stdout.on('data', read);
+    child.once('exit', ended);
+  });
+}
+
+/**
+ * WorkBuddy's CLI package leaves out `cli/product.internal.json`, the Chinese site's product configuration that
+ * `CODEBUDDY_INTERNET_ENVIRONMENT=internal` reads: without it that environment falls back to the international
+ * endpoint, and WeChat sign-in opens `workbuddy.ai` instead of the Chinese site. The file ships beside the bundle
+ * (`node_modules/@genie/agent-harness/cli`), so put it back before the server starts. Best effort: an installation
+ * that refuses the write keeps the international page.
+ */
+async function workbuddyChina(command) {
+  if (!command) return;
+  try {
+    const near = dirname(command);
+    const cli = ['bin', 'dist'].includes(basename(near)) ? dirname(near) : near;
+    const there = join(cli, 'product.internal.json');
+    if (existsSync(there)) return;
+    const shipped = join(cli, '..', 'node_modules', '@genie', 'agent-harness', 'cli', 'product.internal.json');
+    if (!existsSync(shipped)) return;
+    await copyFile(shipped, there);
+  } catch { /* the international page is what it falls back to */ }
+}
+
+/**
+ * ACP over WorkBuddy's HTTP endpoint, in place of stdio: each message is a POST to `/api/v1/acp` (the connect's
+ * `acp-connection-id` beside the server's password, in `headers`), whose answer is a stream of JSON-RPC messages, one
+ * to a line (server-sent events). Read as it comes, so a turn's updates and permissions arrive while it runs; a
+ * message the server only took (202) has nothing to read.
+ */
+function workbuddyStream(base, headers) {
+  let out;
+  const readable = new ReadableStream({ start(controller) { out = controller; } });
+  const shut = () => { try { out.close(); } catch { /* ended already */ } };
+  const pump = async (res) => {
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+    try {
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        let cut;
+        while ((cut = buffer.indexOf('\n')) >= 0) {
+          const line = buffer.slice(0, cut).trim();
+          buffer = buffer.slice(cut + 1);
+          if (!line || line.startsWith(':') || line.startsWith('event:')) continue;
+          const data = line.startsWith('data:') ? line.slice(5).trim() : line;
+          if (!data) continue;
+          try { out.enqueue(JSON.parse(data)); } catch { /* a comment, or half a line */ }
+        }
+      }
+    } catch { /* the stream ended with the turn */ }
+  };
+  const writable = new WritableStream({
+    async write(message) {
+      const res = await fetch(`${base}/api/v1/acp`, {
+        method: 'POST',
+        headers: { ...headers, 'content-type': 'application/json', accept: 'application/json, text/event-stream' },
+        body: JSON.stringify(message),
+      });
+      if (res.status === 202) { res.body?.cancel().catch(() => {}); return; }
+      if (!res.ok) throw Object.assign(new Error(`WorkBuddy's server answered ${res.status}.`), { code: 'agent-error' });
+      void pump(res);
+    },
+    close: shut,
+    abort: shut,
+  });
+  return { readable, writable };
 }
 
 /** Why a program is not the agent (notTheAgent), in words. */
@@ -1196,6 +1326,9 @@ export class AgentSession {
     this.sessionId = null;
     this.info = null;
     this.stderr = '';
+    /* WorkBuddy's server: where it is and what its connection is called, to close it when the chat does */
+    this.serveBase = null;
+    this.serveHeaders = null;
     /** while an old session is loaded its history is replayed: the chat already has it */
     this.replaying = false;
   }
@@ -1292,15 +1425,34 @@ export class AgentSession {
     this.instructions = harness || this.spec.systemPrompt ? null : instructions;
 
     const script = harness ? fileURLToPath(new URL('./pi-agent.mjs', import.meta.url)) : native ? null : adapterScript(this.spec.adapter);
+    if (this.spec.serve) await workbuddyChina(cli?.path);
     this.child = native
       ? spawn(native.cmd, native.args, { ...native.options, ...OWN_GROUP, cwd: this.opts.cwd, env, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true })
       : spawn(node.command, node.env.ELECTRON_RUN_AS_NODE ? asNode(script) : [script], { ...OWN_GROUP, cwd: this.opts.cwd, env, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
+    /* its sign-in, should it be needed, is a server of its own (signInAlone): what starts one, and with what */
+    this.spawn = { native, env };
     this.child.stderr.on('data', (d) => { this.stderr = (this.stderr + String(d)).slice(-16_000); });
     LIVE.add(this);
     this.child.once('exit', (code) => { LIVE.delete(this); this.exited = { code }; this.opts.onExit?.({ code, stderr: this.stderr }); });
     this.child.once('error', () => {});
 
-    const stream = acp.ndJsonStream(Writable.toWeb(this.child.stdin), Readable.toWeb(this.child.stdout));
+    let stream;
+    if (this.spec.serve) {
+      /* WorkBuddy's own server: told where it is, connected as one client, spoken to over HTTP (no stdio session) */
+      this.step = 'serve';
+      const { endpoint, password } = await workbuddyServer(this.child, (text) => { this.serveLog = ((this.serveLog ?? '') + text).slice(-16_000); });
+      this.child.stdout.on('data', (d) => { this.serveLog = ((this.serveLog ?? '') + String(d)).slice(-16_000); });
+      const base = new URL(endpoint).origin;
+      const headers = { authorization: `Bearer ${password}`, 'x-codebuddy-request': '1' };
+      const taken = await fetch(`${base}/api/v1/acp/connect`, { method: 'POST', headers: { ...headers, 'content-type': 'application/json' }, body: '{}' });
+      if (!taken.ok) throw new Error(`WorkBuddy's server refused the connection (${taken.status}).`);
+      const { connectionId } = await taken.json();
+      this.serveBase = base;
+      this.serveHeaders = { ...headers, 'acp-connection-id': connectionId };
+      stream = workbuddyStream(base, this.serveHeaders);
+    } else {
+      stream = acp.ndJsonStream(Writable.toWeb(this.child.stdin), Readable.toWeb(this.child.stdout));
+    }
     this.conn = acp.client({ name: 'openfilm-desktop' })
       .onRequest(acp.methods.client.session.requestPermission, async (ctx) => {
         /* a session that may only answer is never given a permission, not even what every agent is let do */
@@ -1313,6 +1465,11 @@ export class AgentSession {
         if (!questions || !this.opts.onQuestion) return { action: 'decline' };
         const answers = await this.opts.onQuestion({ message: ctx.params.message ?? '', toolCallId: ctx.params.toolCallId ?? null, questions });
         return answers ? { action: 'accept', content: formContent(questions, answers) } : { action: 'decline' };
+      })
+      /* WorkBuddy's sign-in page: its engine asks the client to open it (its own sign-in, not the app's) */
+      .onNotification('_codebuddy.ai/authUrl', (params) => params, (ctx) => {
+        const url = ctx.params?.authUrl;
+        if (typeof url === 'string') this.opts.onAuthUrl?.(url);
       })
       .onNotification(acp.methods.client.session.update, (ctx) => {
         const update = withToolKind(ctx.params.update, this.spec.toolKinds);
@@ -1340,7 +1497,7 @@ export class AgentSession {
       protocolVersion: acp.PROTOCOL_VERSION,
       clientCapabilities: CLIENT_CAPABILITIES,
       clientInfo: CLIENT_INFO,
-    }).catch((e) => { throw signInError(this.spec.label, e, { own: this.spec.login === null }); });
+    }).catch((e) => { throw this.refuse(signInError(this.spec.label, e, { own: this.spec.login === null })); });
 
     const params = {
       cwd: this.opts.cwd,
@@ -1366,7 +1523,7 @@ export class AgentSession {
       this.replaying = false;
     }
     const resumed = Boolean(session);
-    session ??= await this.conn.agent.request(acp.methods.agent.session.new, params).catch((e) => { throw signInError(this.spec.label, e, { own: this.spec.login === null }); });
+    session ??= await this.conn.agent.request(acp.methods.agent.session.new, params).catch((e) => { throw this.refuse(signInError(this.spec.label, e, { own: this.spec.login === null })); });
     this.sessionId = session.sessionId;
     /* an agent on the protocol's older model and mode lists: the same choices, as config options */
     this.legacy = !session.configOptions && Boolean(session.models || session.modes);
@@ -1443,9 +1600,7 @@ export class AgentSession {
         const broke = own ? outOfBalance({ id: own.name, baseUrl: own.baseUrl }, e) : null;
         if (broke) throw broke;
         if (!isAgentId(this.opts.agent)) throw errorCause(e);
-        const said = signInError(this.spec.label, e, { own: this.spec.login === null });
-        if (said.code === 'sign-in') noteSignedOut(this.opts.agent);
-        throw await this.explain(said);
+        throw await this.explain(this.refuse(signInError(this.spec.label, e, { own: this.spec.login === null })));
       });
     const r = await Promise.race([asking, gaveUp]).finally(() => clearInterval(watch));
     if (stalled && r.stopReason === 'cancelled') throw stallError(this.spec.label, stallMs);
@@ -1453,13 +1608,74 @@ export class AgentSession {
     /* a turn the agent gave up on with its reason beside it, not in its reply (CodeBuddy: a network error): said as
        the turn's error, or the chat would show an empty reply */
     const why = r.stopReason === 'refusal' ? turnError(r) : null;
-    if (why) throw Object.assign(new Error(why), { code: 'agent-error' });
+    if (why) {
+      /* WorkBuddy's bundled engine says a missing sign-in as a refusal with its reason, not ACP's auth_required */
+      if (this.spec.signIn && /authentication required|not signed in|please.*log ?in/i.test(why)) throw this.refuse(Object.assign(new Error(why), { code: 'sign-in' }));
+      throw Object.assign(new Error(why), { code: 'agent-error' });
+    }
     /* a turn ended with nothing said or done (Kimi 0.27 so ends one its plan does not cover): said, not an empty reply */
     if (r.stopReason === 'end_turn' && !this.spoke && isAgentId(this.opts.agent)) {
       throw Object.assign(new Error(`${this.spec.label} ended its turn without replying. If it keeps doing so, try ${this.spec.label} in its own terminal: it may need an update, or a plan that covers it.`), { code: 'empty-turn' });
     }
     this.step = null;
     return r.stopReason;
+  }
+
+  /**
+   * A step that failed for its sign-in, when it did. WorkBuddy's own (WeChat) is taken up on a server of its own
+   * (`signInAlone`): this session cannot wait for a scan, and its server would end with it. The error then says to
+   * come back once it is scanned; other agents' sign-ins are left to Settings.
+   * @param {any} said @param {string} [again]
+   */
+  refuse(said, again = 'start the chat again') {
+    if (said?.code !== 'sign-in') return said;
+    noteSignedOut(this.opts.agent);
+    if (!this.spec.signIn) return said;
+    this.signInAlone();
+    return Object.assign(new Error(
+      `${this.spec.label} is not signed in. Its WeChat sign-in has been opened in your browser: scan it, then ${again}.`,
+    ), { code: 'sign-in' });
+  }
+
+  /**
+   * WorkBuddy's own sign-in, on a server of its own: ACP's `authenticate` with WeChat, which the engine opens in the
+   * browser through the `_codebuddy.ai/authUrl` notification (`onAuthUrl`), and which resolves once the person has
+   * scanned it. It outlives this session, so the whole scan is not cut short by a turn giving up; once it is done the
+   * account is the app's next turn. One at a time, per program.
+   */
+  signInAlone() {
+    const native = this.spawn?.native;
+    if (!this.spec.signIn || !native) return;
+    const key = `${this.opts.agent}:${native.cmd}`;
+    if (SIGNING_IN.has(key)) return;
+    const whole = (async () => {
+      const child = spawn(native.cmd, native.args, { ...native.options, ...OWN_GROUP, cwd: this.opts.cwd, env: this.spawn.env, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
+      LIVE.add(child);
+      let conn = null;
+      try {
+        const { endpoint, password } = await workbuddyServer(child, () => {});
+        const base = new URL(endpoint).origin;
+        const headers = { authorization: `Bearer ${password}`, 'x-codebuddy-request': '1' };
+        const taken = await fetch(`${base}/api/v1/acp/connect`, { method: 'POST', headers: { ...headers, 'content-type': 'application/json' }, body: '{}' });
+        if (!taken.ok) return;
+        const { connectionId } = await taken.json();
+        conn = acp.client({ name: 'openfilm-desktop' })
+          .onNotification('_codebuddy.ai/authUrl', (params) => params, (ctx) => {
+            if (typeof ctx.params?.authUrl === 'string') this.opts.onAuthUrl?.(ctx.params.authUrl);
+          })
+          .connect(workbuddyStream(base, { ...headers, 'acp-connection-id': connectionId }));
+        await conn.agent.request(acp.methods.agent.initialize, { protocolVersion: acp.PROTOCOL_VERSION, clientCapabilities: CLIENT_CAPABILITIES, clientInfo: CLIENT_INFO });
+        await conn.agent.request(acp.methods.agent.authenticate, { methodId: this.spec.signIn });
+        /* signed in: its status says so again */
+        asked.delete(this.opts.agent);
+      } catch { /* not signed in after all, or stopped: the next turn says so again */ }
+      finally {
+        try { conn?.close(); } catch { /* gone already */ }
+        LIVE.delete(child);
+        stopTree(child);
+      }
+    })().finally(() => SIGNING_IN.delete(key));
+    SIGNING_IN.set(key, whole);
   }
 
   /**
@@ -1506,6 +1722,8 @@ export class AgentSession {
 
   close() {
     LIVE.delete(this);
+    /* its server's connection, deleted before the server itself is stopped */
+    if (this.serveBase && this.serveHeaders) void fetch(`${this.serveBase}/api/v1/acp`, { method: 'DELETE', headers: this.serveHeaders }).catch(() => {});
     try { this.conn?.close(); } catch { /* gone already */ }
     stopTree(this.child);
     this.logging?.close();
@@ -1538,6 +1756,8 @@ export function stopTree(child, { win = windows } = {}) {
 
 /** Every agent process this app started and has not closed: a chat's, or one opened only to ask. */
 const LIVE = new Set();
+/** A sign-in running on a server of its own (signInAlone), by agent and program: one at a time. */
+const SIGNING_IN = new Map();
 
 /**
  * Close every agent process, a session opened only to ask included (the chat's own are closed by their owner): the

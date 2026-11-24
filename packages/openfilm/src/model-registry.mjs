@@ -33,7 +33,7 @@ export const MAX_SCAN_MS = 5_000;
 /** The prefix of a model id that names a scanned weight, as the Settings page and the generate routes use it. */
 export const SCAN = 'scan:';
 /** The index file's shape, so a newer Studio's file is not read as this one's. */
-const INDEX_VERSION = 1;
+const INDEX_VERSION = 2;
 
 /**
  * The use each family is offered for. The scanner recognises more families than Studio runs; only these are listed.

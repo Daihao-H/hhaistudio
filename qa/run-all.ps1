@@ -13,7 +13,8 @@
       1. 起 dev 实例（apps\desktop\scripts\start.mjs --no-build），等端口 LISTEN；
       2. 从 ~\ .hhai-studio-dev\run.json 取 key（门禁 1.7.7 少了 key 会退化成 SKIP）；
       3. 跑阶段1 门禁（qa\stage1\verify-stage1.ps1）；
-      3.5 跑无自动更新通道门禁（qa\update\verify-no-update-channel.ps1）—— 只看源码与产物目录，不需要 dev 实例；
+      3.5 【已移除 · 0.6.0】原「无自动更新通道门禁」随自动更新代码一并删除：本版没有任何更新通道，
+         不需要再看源码与产物里有没有更新针。
       4. 【已停用 · 2026-11-18 P0-2】原跑 G-2 假旧态验证（qa\g2\verify-g2-legacy-cleanup.ps1）；
          产品定位改为不依赖上游 OpenFilm，旧态清理已拆除；原 W4 真机验收因定位变更取消，不是漏做。
       5. （可选 -RealMachine）跑 D 系列 D1~D7（qa\stage1\d-run-all.ps1）——**默认不跑**，
@@ -33,7 +34,7 @@
     跑实机项（D 系列：装包、写注册表、卸包）。**默认不跑。**
 
 .PARAMETER GateOnly
-    只跑阶段1 门禁（与 3.5 的无自动更新通道门禁），跳过 G-2 与 D 系列。
+    只跑阶段1 门禁，跳过 G-2 与 D 系列。
 
 .PARAMETER ForceG2
     机器上已经装着 HHAIStudio 时也强跑 G-2。
@@ -329,13 +330,9 @@ try {
     Invoke-Phase -Title '3. 阶段1 门禁（verify-stage1.ps1）' -Script $gate -Args $gateArgs
     Add-Phase '阶段1 门禁' $script:phaseCode
 
-    # ---------------------------------------------------------------- 3.5 无自动更新通道门禁
-    # 产品不含自动更新通道（业务方 2026-11-18 定：取消自有更新地址、新版本人工分发）。
-    # 这一项只看源码与产物目录，不需要 dev 实例、不会装包；过期产物与「移除未落地」都判 SKIP，
-    # 不算失败、不进退出码（见 qa\update\README.md）。
-    $updateGate = Join-Path $RepoRoot 'qa\update\verify-no-update-channel.ps1'
-    Invoke-Phase -Title '3.5 无自动更新通道门禁（verify-no-update-channel.ps1）' -Script $updateGate -Args @('-Root', $RepoRoot)
-    Add-Phase '无自动更新通道门禁' $script:phaseCode
+    # ---------------------------------------------------------------- 3.5 无自动更新通道门禁（已移除 · 0.6.0）
+    # 0.6.0 起自动更新被彻底移除（updater IPC、更新界面、update-manifest、门禁脚本全部删除），
+    # 不存在需要检查的更新通道；原 qa\update\verify-no-update-channel.ps1 与本段调用一并移除。
 
     # ---------------------------------------------------------------- 4. G-2（已停用 · 2026-11-18 P0-2）
     # 产品定位改为不依赖、不读取、不检测上游 OpenFilm，旧态清理能力整体拆除。

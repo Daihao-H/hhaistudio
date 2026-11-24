@@ -407,6 +407,8 @@ export interface TimelineBlock {
   ownAudio?: boolean;
   /** The clip's id in film.html. */
   clipId?: string;
+  /** The clip's kept attrs (`data-*`, `aria-…`): a chart's spec is read from them. */
+  attrs?: Record<string, string>;
   /** film.html's `box`: where its picture sits. */
   box?: FilmBox;
   /** The source's own size (a page's width × height, a video's frame), when known: where its picture lands. */

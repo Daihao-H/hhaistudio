@@ -71,5 +71,19 @@ export function fadeOp(edits: ReturnType<typeof fadeEdits>): Op | null {
   return edits.length ? { op: 'props', edits } : null;
 }
 
+/**
+ * A default fade at both ends of each clip (⇧⌘D, as Premiere's audio transition): `ms` where the clip is long enough,
+ * halved so neither crosses the other on a short one. One edit each; the caller writes them together.
+ */
+export function defaultFadeEdits(clips: readonly FadeClip[], ms: number): { clip: string; prop: 'fade'; value: [number, number] }[] {
+  return clips.filter((c) => !c.locked).flatMap((c) => {
+    const len = Math.max(0, c.endMs - c.startMs);
+    const inMs = Math.min(ms, len / 2);
+    const outMs = Math.min(ms, len - inMs);
+    if (Math.round(inMs) === Math.round(c.fade[0]) && Math.round(outMs) === Math.round(c.fade[1])) return [];
+    return [{ clip: c.id, prop: 'fade' as const, value: [secs(inMs), secs(outMs)] as [number, number] }];
+  });
+}
+
 /** ms → seconds to the millisecond, as film.html keeps them. */
 export const secs = (ms: number): number => Math.round(ms) / 1000;

@@ -74,7 +74,7 @@ export function VirtualList<T>({
   }
 
   return (
-    <div ref={box} className={`overflow-y-auto ${className}`} style={{ height }}>
+    <div ref={box} data-sfx-scroller="" className={`overflow-y-auto ${className}`} style={{ height }}>
       <div style={{ position: 'relative', height: count * step }}>{rows}</div>
     </div>
   );

@@ -1,0 +1,10 @@
+{
+  "label": "smoke",
+  "date": "2026-11-20T03:35:13.100Z",
+  "machine": "win32-x64",
+  "runs": [
+    {
+      "error": "Error: timed out waiting for Studio ready: {\"path\":\"/projects/G9KIWFA3ott3\",\"timeline\":true,\"play\":null,\"cover\":null}\n    at ready (file:///D:/HHAiStudio/apps/desktop/bench/scenarios.mjs:71:11)\n    at async benchRun (file:///D:/HHAiStudio/apps/desktop/bench/scenarios.mjs:144:5)\n    at async file:///D:/HHAiStudio/apps/desktop/bench/run.mjs:29:23"
+    }
+  ]
+}

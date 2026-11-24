@@ -45,6 +45,8 @@ qa/stage1/.g2-*.txt
 qa/stage1/.icon-verify-*.txt
 qa/stage1/.write-last-run-*.ps1
 qa/locale/.last-run-*.txt
+qa/install/.last-run-*.txt
+qa/e2e/.tmp/
 qa/g2/
 
 # 素材库的向量索引：gitleaks 的白名单指着这个文件（.gitleaks.toml），
@@ -60,4 +62,11 @@ qa/stage1/.asar-out/
 
 # CUDA 运行期包体积过大：随发布走静态服务，不入库；清单（manifest.json）入库
 local_cdn_root/packages/*.tar.zst
+
+# 本地打包出的安装器（单个 exe 以 GB 计，随发布通道分发，不入库）
+apps/desktop/dist-comfyui/
+apps/desktop/dist-cuda/
+
+# 运行期下载的 Python / ComfyUI / PyTorch 依赖（GB 级，按需下载，不入库）
+runtime/
 

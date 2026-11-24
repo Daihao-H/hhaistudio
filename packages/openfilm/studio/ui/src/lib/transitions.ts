@@ -147,6 +147,12 @@ export function findTransitions(model: EditModel, facts: FactsOf): FilmTransitio
         && (Math.abs(fa.fade[1] - lap) <= EPS || (fa.picture && fa.fade[1] <= EPS && tb.index < ta.index)));
       const touch = fa.fade[1] > 0 && Math.abs(b.startMs - a.endMs) <= EPS && tb.index === ta.index;
       if (!overlap && !touch) continue;
+      /* Simultaneous heads belong to the outgoing clip beside their own rest. */
+      const restClip = overlap ? restOf(model, facts, b)?.clip : undefined;
+      if (restClip) {
+        const home = model.find((t) => t.clips.some((c) => c.id === restClip.id))?.index;
+        if (ta.index !== home || Math.abs(a.endMs - b.endMs) > EPS) continue;
+      }
       let kind: FoundKind = moved ? 'move' : overlap ? (fa.picture ? 'dissolve' : 'crossfade') : 'dip-black';
       const startMs = overlap ? b.startMs : a.endMs - fa.fade[1];
       const endMs = overlap ? a.endMs : b.startMs + fb.fade[0];
@@ -158,7 +164,7 @@ export function findTransitions(model: EditModel, facts: FactsOf): FilmTransitio
       used.add(`a:${a.id}`);
       used.add(`b:${b.id}`);
       /* on one track: the incoming shot's rest against the cut, the mark drawn on the outgoing clip's track */
-      const rest = overlap ? restOf(model, facts, b)?.clip.id : undefined;
+      const rest = overlap ? restClip?.id : undefined;
       out.push({
         key: `${a.id}|${b.id}`, kind, a: a.id, b: b.id, startMs, endMs, on: rest ? a.id : overlap ? b.id : a.id, cutMs: a.endMs,
         ...(white ? { white } : {}), ...(moved ? { move: fb.moveIn!.slug } : {}), ...(rest ? { rest } : {}),

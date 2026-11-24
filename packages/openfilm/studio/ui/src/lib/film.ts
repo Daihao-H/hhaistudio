@@ -37,6 +37,16 @@ export function filmClipKind(of: string | { src: string; sound?: boolean }): Fil
 export const filmTrackKind = trackKind;
 
 /**
+ * Whether a clip has a sound of its own: a video's track is heard, and a sound is nothing else. This is strictly finer
+ * than `filmClipKind`, which folds a still picture into the video kind — so a menu that offers level and placement can
+ * ask this and leave a picture's menu alone (E-09).
+ */
+export function filmClipHeard(of: string | { src: string; sound?: boolean }): boolean {
+  const kind = typeof of === 'string' ? clipKind(of) : kindOf(of);
+  return kind === 'video' || kind === 'sound';
+}
+
+/**
  * A file's name without its folder or extension (`assets/intro.html` → `intro`); a film in a folder of its own (a
  * compound clip's) is called by its folder (`parts/intro/film.html` → `intro`).
  */

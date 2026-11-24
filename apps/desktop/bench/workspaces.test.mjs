@@ -56,7 +56,7 @@ async function assertThinSeams(page,label) {
   } finally {await page.evaluate(()=>document.getElementById('divider-pixel-fixture')?.remove());}
 }
 
-test('real desktop panels move and resize in layout edit mode, cancel cleanly, and keep edit/canvas independent', { timeout: 120_000, skip: 'T3: 画布 UI 已隐藏（只藏不删），本用例断言剪辑/画布布局独立性' }, async () => {
+test('real desktop panels move and resize in layout edit mode, cancel cleanly, and keep edit/canvas independent', { timeout: 120_000 }, async () => {
   const dir = await mkdtemp(join(tmpdir(),'of-desktop-workspace-'));
   let app, browser, page;
   const errors = [], logs = [];
@@ -81,20 +81,20 @@ test('real desktop panels move and resize in layout edit mode, cancel cleanly, a
     assert.equal(await lib.isVisible(),false);
     assert.equal(await chat.getAttribute('data-assets-open'),null);
     const layout=page.locator('[data-layout-menu]'),editor=page.locator('[data-workspace-editor]');
-    const openMenu=async()=>{if(!await layout.count())await page.getByRole('button',{name:'Layout',exact:true}).click();};
-    const beginEdit=async()=>{await openMenu();await layout.getByRole('button',{name:'Edit layout',exact:true}).click();await editor.waitFor();};
+    const openMenu=async()=>{if(!await layout.count())await page.locator('[data-layout-trigger]').click();};
+    const beginEdit=async()=>{await openMenu();await layout.locator('[data-layout-edit]').click();await editor.waitFor();};
     const stored=()=>page.evaluate(()=>JSON.parse(localStorage.getItem('openfilm.workspace.current.v2')).edit);
     await page.waitForFunction(()=>localStorage.getItem('openfilm.workspace.current.v2')!==null);
     const before=await stored(),chatBefore=await chat.boundingBox();
     await openMenu();
-    for(const preset of ['Library','Focus','Default']) {
-      await layout.getByRole('button',{name:preset,exact:true}).click();
+    for(const preset of ['library','focus','standard']) {
+      await layout.locator(`[data-layout-preset="${preset}"]`).click();
       assert.equal(await page.locator('[data-work-mode="edit"]').count(),1);
     }
     await page.keyboard.press('Escape');
     await beginEdit();
-    await editor.getByRole('button',{name:'Move Chat',exact:true}).press('ArrowDown');
-    await editor.getByRole('switch',{name:'Library inside chat'}).click();
+    await editor.locator('[data-layout-move="chat"]').press('ArrowDown');
+    await editor.locator('[data-layout-integration] [role="switch"]').click();
     await editor.locator('[data-layout-palette=library]').click();
     const source=await editor.locator('[data-layout-panel=timeline]').boundingBox();
     const target=await editor.locator('[data-layout-panel=viewer]').boundingBox();
@@ -105,7 +105,7 @@ test('real desktop panels move and resize in layout edit mode, cancel cleanly, a
     const timeline=await page.locator('[data-workspace-timeline]').boundingBox(),viewer=await page.locator('[data-viewer-pane]').boundingBox();
     assert.ok(timeline.x<viewer.x);assert.equal(timeline.height,viewer.height);
     const moved=await chat.boundingBox();assert.equal(moved.width,1600);assert.equal(moved.y+moved.height,1000);
-    const inside=editor.getByRole('switch',{name:'Library inside chat'}),visible=editor.locator('[data-layout-palette=library]');
+    const inside=editor.locator('[data-layout-integration] [role="switch"]'),visible=editor.locator('[data-layout-palette=library]');
     const independent=await lib.boundingBox();
     for(let i=0;i<3;i++){
       await inside.click();assert.equal(await inside.getAttribute('aria-checked'),'true');
@@ -120,19 +120,19 @@ test('real desktop panels move and resize in layout edit mode, cancel cleanly, a
     const output=process.env.OPENFILM_WORKSPACE_SCREENSHOTS;
     if(output)await page.screenshot({path:join(output,'workspace-desktop-editor-redesign.png')});
     await new Promise(done=>setTimeout(done,150));assert.deepEqual(await stored(),before);
-    await editor.getByRole('button',{name:'Cancel',exact:true}).click();
+    await editor.locator('[data-layout-cancel]').click();
     assert.equal(await chat.getAttribute('data-workspace-bounds'),null);
     assert.deepEqual(await chat.boundingBox(),chatBefore);assert.equal(await lib.isVisible(),false);
     await beginEdit();
-    await editor.getByRole('switch',{name:'Library inside chat'}).click();
+    await editor.locator('[data-layout-integration] [role="switch"]').click();
     await editor.locator('[data-layout-palette=library]').click();
-    await editor.getByRole('button',{name:'Move Library',exact:true}).press('ArrowDown');
-    await editor.getByRole('button',{name:'Done',exact:true}).click();
+    await editor.locator('[data-layout-move="library"]').press('ArrowDown');
+    await editor.locator('[data-layout-done]').click();
     assert.equal(await editor.count(),0);
     assert.equal(await chat.getAttribute('data-assets-open'),null,'the full conversation remains beside an independent library');
     assert.equal(await chat.locator('.workspace-chat-divider').isVisible(),false,'the actual split supplies its resize seam');
     assert.equal((await lib.boundingBox()).width,1600);
-    assert.equal(await lib.getByRole('button',{name:'Dock left',exact:true}).count(),0);
+    assert.equal(await lib.locator('[aria-label="Dock left"], [data-dock-left]').count(),0,'no dock control inside the library');
     const navigation=await lib.locator('[data-studio-library] nav').first().boundingBox();
     assert.ok(navigation.y-(await lib.boundingBox()).y<3,'no extra header above the original categories');
     const height=(await lib.boundingBox()).height;
@@ -144,10 +144,10 @@ test('real desktop panels move and resize in layout edit mode, cancel cleanly, a
     assert.equal(await chat.getAttribute('data-workspace-bounds'),null);
     await beginEdit();
     assert.equal(await editor.locator('[data-layout-palette]').count(),2);
-    await editor.getByRole('switch',{name:'Library inside chat'}).click();
+    await editor.locator('[data-layout-integration] [role="switch"]').click();
     await editor.locator('[data-layout-palette=library]').click();
-    await editor.getByRole('button',{name:'Move Library',exact:true}).press('ArrowRight');
-    await editor.getByRole('button',{name:'Done',exact:true}).click();
+    await editor.locator('[data-layout-move="library"]').press('ArrowRight');
+    await editor.locator('[data-layout-done]').click();
     const canvasRect=await page.locator('[data-studio-canvas]').boundingBox(),libraryRect=await lib.boundingBox();
     assert.ok(canvasRect.x+canvasRect.width<=libraryRect.x);
     await page.waitForFunction(()=>{const node=document.querySelector('.react-flow__node')?.getBoundingClientRect(),canvas=document.querySelector('[data-studio-canvas]')?.getBoundingClientRect();return node&&canvas&&node.left<canvas.right&&node.right>canvas.left&&node.top<canvas.bottom&&node.bottom>canvas.top;});
@@ -157,10 +157,10 @@ test('real desktop panels move and resize in layout edit mode, cancel cleanly, a
     assert.equal(await chat.getAttribute('data-workspace-bounds'),'');
     // The original pane layout and the custom split tree must use the same divider standard.
     await openMenu();
-    for(const preset of ['Default','Library']){
-      await layout.getByRole('button',{name:preset,exact:true}).click();await page.keyboard.press('Escape');
+    for(const preset of ['standard','library']){
+      await layout.locator(`[data-layout-preset="${preset}"]`).click();await page.keyboard.press('Escape');
       for(const theme of ['light','dark']){await page.evaluate(theme=>{document.documentElement.dataset.theme=theme;},theme);await assertThinSeams(page,`preset-${preset}/${theme}`);}
-      if(preset==='Default'){
+      if(preset==='standard'){
         await page.evaluate(()=>{const profiles=JSON.parse(localStorage.getItem('openfilm.workspace.current.v2'));profiles.edit.chatSide='right';localStorage.setItem('openfilm.workspace.current.v2',JSON.stringify(profiles));window.dispatchEvent(new StorageEvent('storage',{key:'openfilm.workspace.current.v2'}));});
         await page.waitForFunction(()=>document.getElementById('of-chat')?.dataset.side==='right');
         await page.reload();await page.waitForFunction(()=>document.getElementById('of-chat')?.dataset.side==='right');

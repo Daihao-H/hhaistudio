@@ -14,8 +14,8 @@
  * it is scaled as a video is rather than laid out again in the new shape.
  */
 import { pictureRect } from '../../../../src/film-doc.mjs';
-import { customFilmFrame, frameRatioOf, type FilmFrameId } from './film-frame.ts';
-import { filmSrcKind, type FilmBox, type FilmSrcKind } from './film.ts';
+import { customFilmFrame, filmFrameStage, frameRatioOf, type FilmFrameId } from './film-frame.ts';
+import { FILM_DEFAULT_STAGE, filmSrcKind, type FilmBox, type FilmSrcKind } from './film.ts';
 
 type Size = { w: number; h: number };
 
@@ -42,6 +42,22 @@ export function canvasFor(stage: Size, frame: FilmFrameId): Size {
   if (ratio == null) return { w: even(stage.w), h: even(stage.h) };
   const short = Math.min(stage.w, stage.h);
   return ratio >= 1 ? { w: even(short * ratio), h: even(short) } : { w: even(short), h: even(short / ratio) };
+}
+
+/**
+ * The canvas a blank film takes from its first picture: the picture's own shape at the presets' size (the 1080 family,
+ * as film-frame's filmFrameStage), so a portrait video makes a portrait film and a square one a square film — what
+ * CapCut does: with no ratio picked by hand, the first material sets the whole film's shape. Null when the film already
+ * has a clip, its canvas was set by hand (no longer the 1920 × 1080 a new film starts with), the picture's size is
+ * unknown, or its shape is the canvas's already.
+ */
+export function firstPictureCanvas(stage: Size, blank: boolean, own: { w?: number; h?: number } | null | undefined): Size | null {
+  if (!blank || stage.w !== FILM_DEFAULT_STAGE.w || stage.h !== FILM_DEFAULT_STAGE.h) return null;
+  if (!(own?.w && own.w > 0 && own.h && own.h > 0)) return null;
+  const frame = customFilmFrame(own.w, own.h);
+  if (!frame) return null;
+  const size = filmFrameStage(FILM_DEFAULT_STAGE, frame);
+  return size.w === stage.w && size.h === stage.h ? null : size;
 }
 
 /**

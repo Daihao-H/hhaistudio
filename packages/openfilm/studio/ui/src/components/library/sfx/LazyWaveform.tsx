@@ -8,41 +8,81 @@
  */
 import React from 'react';
 import { peekAnalysis, prioritize, requestAnalyses, subscribePeaks } from './lib/peaksLoader';
+import type { LibraryScope } from './lib/api';
 
 /** bars across the row: enough to read a shape, few enough to draw a window of them every frame */
 const BARS = 96;
 /** how far below the window a row's peaks are asked for, in px */
-const AHEAD = '200px 0px';
+const AHEAD_PX = 200;
+const AHEAD = `${AHEAD_PX}px 0px`;
 
-export function LazyWaveform({ id, className = '', played = 0 }: { id: string; className?: string; played?: number }) {
+export function LazyWaveform({ id, scope = 'sfx', className = '', played = 0 }: { id: string; scope?: LibraryScope; className?: string; played?: number }) {
   const box = React.useRef<HTMLSpanElement>(null);
   const [peaks, setPeaks] = React.useState<number[] | null>(null);
 
   /* the row's own sound: what the loader already holds, else null until it comes */
-  React.useEffect(() => { setPeaks(peaksIn(peekAnalysis(id))); }, [id]);
+  React.useEffect(() => { setPeaks(peaksIn(peekAnalysis(id, scope))); }, [id, scope]);
 
   React.useEffect(() => {
     const el = box.current;
     if (!el || peaks) return undefined;
     let gone = false;
+    let retry = 0;
+    let started = false;
+    let timer: number | undefined;
+    let frame = 0;
     const stop = subscribePeaks(() => {
-      const found = peaksIn(peekAnalysis(id));
+      const found = peaksIn(peekAnalysis(id, scope));
       if (!gone && found) setPeaks(found);
-    });
+    }, scope);
+    /* A row seen for the first time may have only a duration summary (an Eagle import, before its first waveform
+       was worked out). Ask once, and if that answer carried no peaks, ask once more after the file has been read:
+       the row must not stay a hairline for the rest of the session. */
+    const ask = () => {
+      void requestAnalyses([id], scope).then(() => {
+        if (gone) return;
+        const found = peaksIn(peekAnalysis(id, scope));
+        if (found) {
+          setPeaks(found);
+          return;
+        }
+        if (retry === 0) {
+          retry += 1;
+          timer = window.setTimeout(ask, 1500);
+        }
+      });
+    };
+    /* A row already on screen is asked for after layout, without waiting for the observer's first callback:
+       a drawer that slides open can otherwise leave the rows already in view unobserved until they are scrolled. */
+    const inSight = () => {
+      const at = el.getBoundingClientRect();
+      return at.width > 0 && at.height > 0 && at.bottom > -AHEAD_PX && at.top < window.innerHeight + AHEAD_PX;
+    };
+    const start = () => {
+      if (gone || started) return;
+      started = true;
+      ask();
+    };
     const observer = new IntersectionObserver((entries) => {
       if (!entries.some((entry) => entry.isIntersecting)) return;
       observer.disconnect();
       /* asked for, then taken to the front of the queue: what is in sight is served before what was scrolled past */
-      void requestAnalyses([id]);
-      prioritize([id]);
+      start();
+      prioritize([id], scope);
     }, { rootMargin: AHEAD });
-    observer.observe(el);
+    frame = window.requestAnimationFrame(() => {
+      if (gone) return;
+      if (inSight()) start();
+      else observer.observe(el);
+    });
     return () => {
       gone = true;
       stop();
       observer.disconnect();
+      window.cancelAnimationFrame(frame);
+      if (timer !== undefined) window.clearTimeout(timer);
     };
-  }, [id, peaks]);
+  }, [id, scope, peaks]);
 
   const bars = React.useMemo(() => binsOf(peaks), [peaks]);
   const lit = Math.max(0, Math.min(1, played)) * BARS;

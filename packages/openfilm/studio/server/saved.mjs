@@ -50,6 +50,8 @@ export const TEXT_OWN_FONTS = 'fonts/own.css';
  * under it.
  */
 export const FILTER_LAYER = 'filters/layer';
+/** The data-chart sticker's one runtime page (lib/library chart): every template's page is this one. */
+export const CHART_RUNTIME = 'charts/chart';
 const VERSION = 2;
 /** What the API calls the library's top folder: its paths are `saved/<place in the library>`. */
 export const LIBRARY = 'saved';
@@ -119,6 +121,28 @@ async function readBundle(dir) {
   if (item.kind === 'group' && Array.isArray(item.clips) && item.clips.length && item.clips.every((/** @type {any} */ c) => typeof c?.clip?.src === 'string')) return item;
   if (item.kind === 'page' && typeof item.path === 'string') return item;
   return null;
+}
+
+/**
+ * A bundle of OpenFilm's own library whose `saved.json` is missing (a download left half done, or a package older than
+ * the file), written from what is there: its page, or the page of the library beside it (`stickers/emoji.html` for a
+ * `stickers/emoji/<name>/`), and its one picture. Null when it is not such a bundle, or cannot be written (the
+ * package's own copy is read-only).
+ * @param {string} dir @param {string} rel
+ */
+async function healBundle(dir, rel) {
+  const files = join(dir, 'files');
+  const names = (await readdir(files, { withFileTypes: true }).catch(() => [])).filter((e) => e.isFile()).map((e) => e.name);
+  if (names.filter((name) => kindOf(name) === 'image').length !== 1) return null;
+  const beside = posix.join(posix.dirname(posix.dirname(rel)), `${posix.basename(posix.dirname(rel))}.html`);
+  const own = names.find((name) => /\.html?$/i.test(name));
+  const src = own ?? (existsSync(join(builtInRoot(), beside)) ? posix.basename(beside) : null);
+  if (!src) return null;
+  try {
+    if (!existsSync(join(files, src))) await copyFile(join(builtInRoot(), beside), join(files, src));
+    await writeFile(join(dir, BUNDLE), `${JSON.stringify({ version: VERSION, kind: 'clip', clip: { src, time: [0, 3] }, durationMs: 3000, savedAt: new Date().toISOString() }, null, 2)}\n`);
+  } catch { return null; }
+  return readBundle(dir);
 }
 
 /** Its main file: the clip's, a group's top one, the page. */
@@ -378,12 +402,16 @@ export async function takeSaved(root, path) {
   if (!rel) throw new SavedError('a thing in Saved, please', 400);
   /* a filter (a look, no page of its own): the filter layer's page, under the filter's name */
   const filter = builtIn && rel !== FILTER_LAYER && /^filters\/[\w-]+$/.test(rel) && !existsSync(inside(lib, rel));
+  /* a chart (a data-chart sticker): its page is the one runtime, taken under the template's name */
+  const chart = builtIn && rel !== CHART_RUNTIME && /^charts\/[\w-]+$/.test(rel) && !existsSync(inside(lib, rel));
   /* OpenFilm's own: in the package, or a published part fetched now (library.mjs) */
-  const at = filter ? inside(lib, FILTER_LAYER) : (builtIn ? await fetchLibrary(rel) : null) ?? inside(lib, rel);
+  const at = filter ? inside(lib, FILTER_LAYER) : chart ? inside(lib, CHART_RUNTIME) : (builtIn ? await fetchLibrary(rel) : null) ?? inside(lib, rel);
   const info = await stat(at).catch(() => null);
   if (!info) throw new SavedError('That is not in Saved any more.', 404);
   if (info.isFile()) return { path: (await importFile(root, `assets/${basename(rel)}`, createReadStream(at))).path };
-  const item = await readBundle(at);
+  let item = await readBundle(at);
+  /* OpenFilm's own, its saved.json gone (an older package, a download that stopped): written from what it has */
+  if (!item && builtIn) item = await healBundle(at, rel);
   if (!item) throw new SavedError('That is a folder: open it and pick what is in it.', 400);
   /* its place in the project: the library's, made a name a page's address takes as it is */
   /* OpenFilm's things one folder each under saved/openfilm/ (`effects-snow`), so their pages are no deeper than a

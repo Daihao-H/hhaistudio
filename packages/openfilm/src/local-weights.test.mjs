@@ -93,6 +93,8 @@ test('the family Studio offers first (MOSS-TTS-Nano) is found, under any spellin
   /* its relatives are not the nano model: running v15's weights as nano would be the wrong model */
   assert.equal(familyOf('moss_tts_v15/x.gguf'), 'moss_tts_v15');
   assert.equal(familyOf('moss_tts_local/x.gguf'), 'moss_tts_local');
+  /* MOSS-Image's ComfyUI weights are pictures: they must never be offered as a voice (its roots have no audio_tokenizer) */
+  assert.equal(familyOf('diffusion_models/moss_image_sft_int8_convrot.safetensors'), 'moss_image');
 });
 
 test('the families that changed name are found under the name the engine actually knows', () => {

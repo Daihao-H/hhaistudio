@@ -121,12 +121,24 @@ const isFinite = (v) => typeof v === 'number' && Number.isFinite(v);
 const isPositive = (v) => isFinite(v) && v > 0;
 const pair = (v, ok) => Array.isArray(v) && v.length === 2 && ok(v[0]) && ok(v[1]);
 
+/* FX: core only checks the JSON shape. Migration, defaults and unknown-effect handling live in the UI's serialize.ts.
+   A core → UI import would invert the dependency direction, so the two sides share this shape by convention only. */
+const isFxParam = (v) => v === null || typeof v === 'number' || typeof v === 'string' || typeof v === 'boolean';
+const validFx = (v) => isObject(v) && Array.isArray(v.effects) && v.effects.length <= 200 && v.effects.every((e) =>
+  isObject(e) && typeof e.id === 'string' && e.id.length > 0 && typeof e.effectId === 'string' && e.effectId.length > 0
+  && (e.enabled === undefined || typeof e.enabled === 'boolean')
+  && (e.params === undefined || (isObject(e.params) && Object.values(e.params).every(isFxParam))));
+const validChannelVolume = (v) => isObject(v) && Object.entries(v).every(([k, n]) =>
+  (k === 'left' || k === 'right') && (n === undefined || isFinite(n)));
+const validPanner = (v) => isObject(v) && (v.balance === undefined || isFinite(v.balance))
+  && (v.mode === undefined || v.mode === 'balance' || v.mode === 'pan');
+
 /** The fields each kind of clip takes, in the order they are written back. */
 const CLIP_FIELDS = {
-  page: ['src', 'id', 'at', 'time', 'disabled', 'box', 'size', 'class', 'style', 'overrides', 'attrs'],
-  video: ['src', 'id', 'at', 'time', 'disabled', 'box', 'volume', 'speed', 'class', 'style', 'overrides', 'attrs'],
-  still: ['src', 'id', 'at', 'time', 'disabled', 'box', 'class', 'style', 'overrides', 'attrs'],
-  sound: ['src', 'id', 'sound', 'at', 'time', 'disabled', 'volume', 'speed', 'overrides', 'attrs'],
+  page: ['src', 'id', 'at', 'time', 'disabled', 'box', 'size', 'class', 'style', 'overrides', 'attrs', 'fx', 'channelVolume', 'panner'],
+  video: ['src', 'id', 'at', 'time', 'disabled', 'box', 'volume', 'speed', 'class', 'style', 'overrides', 'attrs', 'fx', 'channelVolume', 'panner'],
+  still: ['src', 'id', 'at', 'time', 'disabled', 'box', 'class', 'style', 'overrides', 'attrs', 'fx', 'channelVolume', 'panner'],
+  sound: ['src', 'id', 'sound', 'at', 'time', 'disabled', 'volume', 'speed', 'overrides', 'attrs', 'fx', 'channelVolume', 'panner'],
 };
 /** Attributes a clip keeps that say nothing to the film: a description, a person's own data. */
 const KEPT_ATTRIBUTE = /^(alt|title|lang|dir|data-[a-z0-9-]+|aria-[a-z]+)$/;
@@ -260,6 +272,15 @@ function readClip(raw, where, problems) {
   if (raw.style !== undefined && (typeof raw.style !== 'string' || !raw.style.trim())) problems.push(`${at}style has to be CSS declarations.`);
   if (raw.attrs !== undefined && !(isObject(raw.attrs) && Object.entries(raw.attrs).every(([k, v]) => (KEPT_ATTRIBUTE.test(k) || (kind === 'sound' && k === 'class')) && typeof v === 'string'))) {
     problems.push(`${at}attrs has to be text attributes: alt, title, lang, dir, data-* or aria-*.`);
+  }
+  if (raw.fx !== undefined && !validFx(raw.fx)) {
+    problems.push(`${at}fx has to be an object with an effects list: each effect has an id, an effectId, and optional boolean enabled and primitive params.`);
+  }
+  if (raw.channelVolume !== undefined && !validChannelVolume(raw.channelVolume)) {
+    problems.push(`${at}channelVolume has to be an object of numeric left/right levels.`);
+  }
+  if (raw.panner !== undefined && !validPanner(raw.panner)) {
+    problems.push(`${at}panner has to be an object with a numeric balance and a mode of balance or pan.`);
   }
   if (problems.length > before) return null;
   const clip = ordered(raw, CLIP_FIELDS[kind]);
@@ -492,6 +513,45 @@ export function fittedFade(fade, length) {
   return [fade[0] * k, fade[1] * k];
 }
 
+/**
+ * Automatic crossfades: on one track, clips that overlap fade through each other — the one before fades out over the
+ * overlap, the one after fades in, and the overlap is the transition between them. `items` are that track's clips in
+ * `at` order: `{ at, end }`, the fade it wrote itself (`fade`, null when none) and whether it carries a cut motion
+ * (`motion`: a move transition, motion-cut-in/out). A pair either wrote a fade or moves is left as it was authored,
+ * so a transition's own look is unchanged; only bare overlaps are crossfaded.
+ *
+ * Returns one `[in, out]` (or null) per item, in the same order: what the overlap adds. Nothing is written to the
+ * file — this is the gain playback and a render work out.
+ * @param {{ at: number, end: number, fade?: [number, number] | null, motion?: boolean }[]} items
+ * @param {number} [min] overlaps shorter than this (s) are a touch, not a transition
+ * @returns {([number, number] | null)[]}
+ */
+export function autoCrossfadeFades(items, min = 0.2) {
+  const out = Array.isArray(items) ? items.map(() => null) : [];
+  if (out.length < 2 || !(min >= 0)) return out;
+  for (let i = 1; i < out.length; i++) {
+    const after = items[i];
+    if (!isObject(after) || after.fade || after.motion) continue;
+    /* the nearest clip before it that reaches into it: A may hold B, and clips may chain end to start */
+    let j = -1;
+    for (let k = i - 1; k >= 0; k--) {
+      const one = items[k];
+      if (isObject(one) && one.end > after.at) { j = k; break; }
+    }
+    if (j < 0) continue;
+    const before = items[j];
+    if (before.fade || before.motion) continue;
+    /* 只把“后一段压住前一段的尾巴”当作交叉淡化：前一段的淡出只能发生在它的结尾，若后一段整段落在前一段里，
+       淡出就会落到错误的位置（那是叠在画面上的前层，不是过渡） */
+    if (after.end < before.end) continue;
+    const overlap = Math.min(before.end, after.end) - Math.max(before.at, after.at);
+    if (!(overlap >= min)) continue;
+    out[i] = [overlap, 0];
+    out[j] = [out[j]?.[0] ?? 0, Math.max(out[j]?.[1] ?? 0, overlap)];
+  }
+  return out;
+}
+
 /* ── placement ───────────────────────────────────────────────────────────── */
 
 /**
@@ -596,15 +656,22 @@ const keyframesText = (/** @type {string} */ name, /** @type {string} */ body) =
 /** A keyframes name: one CSS identifier. */
 const KEYFRAMES_NAME = /^-?[A-Za-z_][\w-]*$/;
 /** A clip's attributes, each with what it says. */
-const CLIP_ATTRIBUTES = new Set(['id', 'src', 'at', 'disabled', 'speed', 'volume', 'muted', 'size', 'class', 'style', 'overrides']);
+const CLIP_ATTRIBUTES = new Set(['id', 'src', 'at', 'disabled', 'speed', 'volume', 'muted', 'size', 'class', 'style', 'overrides', 'fx', 'channelvolume', 'panner']);
 
 /** What one kind of clip does not take, and why. */
 const NO_SOUND = 'has no sound: a sound is a clip of its own, an <audio> (or a <video>\'s own sound)';
 const PAGE_ONLY = 'size is the px a web page is laid out at: a file has its own size.';
+const NO_CHANNELS = 'has no separate sound: level and pan live on the sound clip of its own.';
 const NOT_OF_KIND = {
-  page: { volume: `a page ${NO_SOUND}.`, muted: `a page ${NO_SOUND}.`, speed: 'a page has no speed: its own frame(t) decides how fast it moves.' },
+  page: {
+    volume: `a page ${NO_SOUND}.`, muted: `a page ${NO_SOUND}.`, speed: 'a page has no speed: its own frame(t) decides how fast it moves.',
+    channelvolume: `a page ${NO_CHANNELS}`, panner: `a page ${NO_CHANNELS}`,
+  },
   video: { size: PAGE_ONLY },
-  still: { volume: `a still ${NO_SOUND}.`, muted: `a still ${NO_SOUND}.`, speed: 'a still has no speed: it holds for as long as its #t=0,length.', size: PAGE_ONLY },
+  still: {
+    volume: `a still ${NO_SOUND}.`, muted: `a still ${NO_SOUND}.`, speed: 'a still has no speed: it holds for as long as its #t=0,length.', size: PAGE_ONLY,
+    channelvolume: `a still ${NO_CHANNELS}`, panner: `a still ${NO_CHANNELS}`,
+  },
   sound: { style: 'a sound has no look: it is heard, not seen.', size: PAGE_ONLY },
 };
 
@@ -815,6 +882,16 @@ function clipOfTag(tag, where, problems) {
     else if (name === 'overrides') {
       try { raw.overrides = JSON.parse(value); }
       catch { problems.push(`${where}: overrides is Studio's list of the person's changes, as JSON — it does not read as JSON.`); }
+    } else if (name === 'fx') {
+      /* a bad effect chain says what is wrong but does not stop the other attributes from being read */
+      try { raw.fx = JSON.parse(value); }
+      catch { problems.push(`${where}: fx is Studio's effect chain, as JSON — it does not read as JSON.`); }
+    } else if (name === 'channelvolume') {
+      try { raw.channelVolume = JSON.parse(value); }
+      catch { problems.push(`${where}: channelvolume is Studio's channel levels, as JSON — it does not read as JSON.`); }
+    } else if (name === 'panner') {
+      try { raw.panner = JSON.parse(value); }
+      catch { problems.push(`${where}: panner is Studio's pan setting, as JSON — it does not read as JSON.`); }
     } else if (name === 'style') {
       const rest = [];
       for (const [prop, v] of declarations(value)) {
@@ -1040,6 +1117,12 @@ export function clipTag(clip) {
   ];
   if (style.length) parts.push(`style="${escapeAttr(style.join('; '))}"`);
   if (clip.overrides?.length) parts.push(`overrides='${JSON.stringify(clip.overrides).replace(/&/g, '&amp;').replace(/'/g, '&#39;')}'`);
+  /* FX JSON in single quotes, as overrides are. No re-ordering here: the UI writes instances/params in a fixed key
+     order, and filmHtml() compares objects, not text — re-ordering in core would make reads differ from writes. */
+  const jsonAttr = (name, value) => `${name}='${JSON.stringify(value).replace(/&/g, '&amp;').replace(/'/g, '&#39;')}'`;
+  if (clip.fx != null) parts.push(jsonAttr('fx', clip.fx));
+  if (clip.channelVolume != null) parts.push(jsonAttr('channelvolume', clip.channelVolume));
+  if (clip.panner != null) parts.push(jsonAttr('panner', clip.panner));
   /* a value with double quotes in it (JSON, as Studio's data-props): in single quotes, as overrides are, so it reads as
      written */
   for (const [k, v] of Object.entries(clip.attrs ?? {})) {

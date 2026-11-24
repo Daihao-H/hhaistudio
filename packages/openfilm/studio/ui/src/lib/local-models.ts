@@ -6,8 +6,8 @@
 import React from 'react';
 
 /** What a local model is for, wherever they are grouped. */
-export type LocalKind = 'asr' | 'cutout' | 'music' | 'sfx' | 'tts' | 'clon';
-export const LOCAL_KINDS: LocalKind[] = ['asr', 'cutout', 'music', 'sfx', 'tts', 'clon'];
+export type LocalKind = 'asr' | 'cutout' | 'image' | 'music' | 'sfx' | 'tts' | 'clon';
+export const LOCAL_KINDS: LocalKind[] = ['asr', 'cutout', 'image', 'music', 'sfx', 'tts', 'clon'];
 
 export interface LocalModel {
   id: string;
@@ -65,6 +65,24 @@ export function useLocalModels() {
 }
 
 export type LocalModelsHook = ReturnType<typeof useLocalModels>;
+
+/** 一个本地模型的许可事实，不取决于它是否已安装（D-16「模型与许可」页）。 */
+export interface LocalLicense {
+  id: string;
+  kind: LocalKind;
+  name: string;
+  by: string;
+  site: string;
+  license: string;
+}
+
+/** 设置 → 模型与许可：每个本地模型的作者、来源与协议。 */
+export async function localLicenses(): Promise<LocalLicense[]> {
+  const res = await fetch('/api/local-models/licenses', { cache: 'no-store' });
+  const data = await res.json().catch(() => ({})) as { models?: LocalLicense[]; error?: string };
+  if (!res.ok || !data.models) throw new Error(data.error ?? `HTTP ${res.status}`);
+  return data.models;
+}
 
 /** A model the scan found in one of the roots (Settings → Services → Model folder): its id carries its root and the
     path inside it (`scan:` + `root|rel`, URL-encoded), never a machine path of its own, so the same folder moved to
@@ -212,6 +230,8 @@ export const ALONE_MODEL: Partial<Record<LocalKind, { id: string; name: string }
   music: { id: 'ace-step-1.5-turbo', name: 'ACE-Step 1.5 Turbo' },
   sfx: { id: 'stable-audio-3-small-sfx', name: 'Stable Audio 3 Small' },
   cutout: { id: 'birefnet-lite', name: 'BiRefNet Lite' },
+  /* a ComfyUI beside Studio with the person's own weights (studio/server/moss.mjs), not a library download */
+  image: { id: 'moss_image_int8', name: 'MOSS-Image INT8' },
   /* the voice engines are not in the models' list: they are asked of the server on their own (useVoiceEngines) */
   tts: { id: 'indextts2', name: 'IndexTTS 2' },
   clon: { id: 'indextts2', name: 'IndexTTS 2' },

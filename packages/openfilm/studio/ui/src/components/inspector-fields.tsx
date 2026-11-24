@@ -11,7 +11,7 @@
  * typed or dragged goes to each — `apply` turns each one's own value into its new one (`+20` moves each by 20).
  */
 import * as React from 'react';
-import { ChevronRight } from 'lucide-react';
+import { ChevronDown, ChevronRight, ChevronUp } from 'lucide-react';
 
 import { useT } from '@/i18n';
 import { applyFieldInput, parseFieldInput, type FieldContext } from '@/lib/field-input';
@@ -228,8 +228,9 @@ export function NumField({
   const [raw, setRaw] = React.useState(shown(num));
   const [focused, setFocused] = React.useState(false);
   const [dragging, setDragging] = React.useState(false);
+  const fieldRef = React.useRef<HTMLDivElement | null>(null);
   const inputRef = React.useRef<HTMLInputElement | null>(null);
-  const drag = React.useRef<{ x: number; start: number; moved: boolean } | null>(null);
+  const drag = React.useRef<{ pointerId: number; x: number; start: number; moved: boolean } | null>(null);
   /* while typing, don't follow the value from outside — a preview's re-render would overwrite the half-typed number;
      while dragging the mark neither: the outside value is this preview measured back, and following it jitters */
   React.useEffect(() => { if (!focused && !dragging) setRaw(shown(num)); }, [num, mixed, focused, dragging, shown]);
@@ -243,11 +244,29 @@ export function NumField({
   const previewed = React.useRef(false);
   /* Esc gives up, and the blur that follows must not commit (it may come before the reverted value has rendered) */
   const cancelled = React.useRef(false);
+  /* 输入法合成中的键入不算：拼音本身不是数值，既不预览也不提交（否则中文/日文输入会丢字） */
+  const composing = React.useRef(false);
+  /* 预览一帧最多一次：连续键入或拖动只把最新结果送上画面，避免每个按键都重绘检查器与大组件 */
+  const pending = React.useRef<FieldApply | null>(null);
+  const frame = React.useRef(0);
+  const dropPreview = () => {
+    pending.current = null;
+    if (frame.current) { cancelAnimationFrame(frame.current); frame.current = 0; }
+  };
+  React.useEffect(() => dropPreview, []);
   const preview = (apply: FieldApply) => {
     previewed.current = true;
-    onPreview?.(apply(num ?? 0), apply);
+    pending.current = apply;
+    if (frame.current) return;
+    frame.current = requestAnimationFrame(() => {
+      frame.current = 0;
+      const next = pending.current;
+      pending.current = null;
+      if (next) onPreview?.(next(num ?? 0), next);
+    });
   };
   const revert = () => {
+    dropPreview();
     setRaw(shown(num));
     if (!previewed.current) return;
     previewed.current = false;
@@ -261,9 +280,11 @@ export function NumField({
        and comparing against it would swallow the change — moved on the picture, never written */
     const wasPreviewed = previewed.current;
     previewed.current = false;
+    dropPreview();
     if (mixed || next !== num || wasPreviewed) onCommit(next, apply);
   };
   const commit = () => {
+    if (composing.current) return;
     /* left as it was shown: nothing typed (a timecode shows frames, and reading it back would move a time to one) */
     if (raw === shown(num) && !previewed.current) return;
     const apply = raw.trim() === '' ? null : applyOf(raw);
@@ -272,6 +293,63 @@ export function NumField({
   };
   /* a drag or an arrow on several things: a change of each, shown as typed (`+12`) */
   const relText = (d: number) => (d >= 0 ? `+${round3(d)}` : `-${round3(-d)}`);
+  /* ↑↓ 与滚轮共用：按步长加减。滚轮只在“点中”的框上生效，见下面的原生监听 */
+  const nudge = (by: number): FieldApply => {
+    if (mixed) {
+      const sofar = /^[+-]/.test(raw) ? Number(raw) : 0;
+      const delta = round3((Number.isFinite(sofar) ? sofar : 0) + by);
+      const apply: FieldApply = (base) => clamp(base + delta);
+      setRaw(relText(delta));
+      preview(apply);
+      return apply;
+    }
+    const typed = raw.trim() === '' ? null : applyOf(raw);
+    const next = clamp((typed ? typed(num ?? 0) : (num ?? 0)) + by);
+    const apply: FieldApply = () => next;
+    setRaw(shown(next));
+    preview(apply);
+    return apply;
+  };
+  const nudgeRef = React.useRef(nudge);
+  nudgeRef.current = nudge;
+  /* 悬停滚轮先只预览；停手 400ms 或指针移出字段时落盘，免得没进编辑态就永远不提交 */
+  const wheelApply = React.useRef<FieldApply | null>(null);
+  const wheelTimer = React.useRef(0);
+  const commitWheelRef = React.useRef<() => void>(() => {});
+  commitWheelRef.current = () => {
+    if (wheelTimer.current) { clearTimeout(wheelTimer.current); wheelTimer.current = 0; }
+    const apply = wheelApply.current;
+    wheelApply.current = null;
+    if (!apply || !previewed.current) return;
+    finish(apply);
+  };
+  React.useEffect(() => () => { if (wheelTimer.current) clearTimeout(wheelTimer.current); }, []);
+  /* 悬停即可滚轮加减（剪映同款）；编辑中不抢滚轮，让检查器正常滚动。React 的 onWheel 是 passive，挂在原生元素上 */
+  React.useEffect(() => {
+    const el = fieldRef.current;
+    if (!el || disabled) return undefined;
+    const onWheel = (e: WheelEvent) => {
+      if (document.activeElement === inputRef.current) return;
+      const dy = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaMode === 2 ? e.deltaY * 400 : e.deltaY;
+      if (!dy) return;
+      e.preventDefault();
+      const apply = nudgeRef.current((dy < 0 ? 1 : -1) * step * (e.shiftKey ? 10 : e.altKey ? 0.1 : 1));
+      wheelApply.current = apply;
+      if (wheelTimer.current) clearTimeout(wheelTimer.current);
+      wheelTimer.current = window.setTimeout(() => commitWheelRef.current(), 400);
+    };
+    el.addEventListener('wheel', onWheel, { passive: false });
+    return () => el.removeEventListener('wheel', onWheel);
+  }, [disabled, step]);
+  /* 拖动时整页显示左右箭头，并关掉文本选择，拖出字段也不会选中别处 */
+  React.useEffect(() => {
+    if (!dragging) return undefined;
+    const cursor = document.body.style.cursor;
+    const select = document.body.style.userSelect;
+    document.body.style.cursor = 'ew-resize';
+    document.body.style.userSelect = 'none';
+    return () => { document.body.style.cursor = cursor; document.body.style.userSelect = select; };
+  }, [dragging]);
   const scrubTo = (d: { start: number }, dx: number, mods: { shift: boolean; alt: boolean }): FieldApply => {
     if (mixed) {
       const delta = scrubFromDrag(0, dx, step, mods);
@@ -282,45 +360,67 @@ export function NumField({
     setRaw(shown(next));
     return () => next;
   };
+  const startPress = (e: React.PointerEvent<HTMLElement>) => {
+    if (e.button !== 0 || disabled || e.currentTarget.closest('fieldset:disabled')) return;
+    e.preventDefault();
+    const typed = applyOf(raw);
+    drag.current = {
+      pointerId: e.pointerId,
+      x: e.clientX,
+      start: !mixed && typed && raw !== '' ? typed(num ?? 0) : (num ?? 0),
+      moved: false,
+    };
+    e.currentTarget.setPointerCapture(e.pointerId);
+  };
+  const movePress = (e: React.PointerEvent<HTMLElement>) => {
+    const d = drag.current;
+    if (!d || d.pointerId !== e.pointerId) return;
+    const dx = e.clientX - d.x;
+    /* 3px 以内还是“点了一下”，避免手抖把点击变成拖拽 */
+    if (!d.moved && Math.abs(dx) <= 3) return;
+    d.moved = true;
+    setDragging(true);
+    preview(scrubTo(d, dx, { shift: e.shiftKey, alt: e.altKey }));
+  };
+  const endPress = (e: React.PointerEvent<HTMLElement>) => {
+    const d = drag.current;
+    if (!d || d.pointerId !== e.pointerId) return;
+    drag.current = null;
+    setDragging(false);
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId);
+    if (!d.moved) {
+      /* 没拖动就是点了一下：进入编辑并全选，可以直接键入新值 */
+      inputRef.current?.focus();
+      inputRef.current?.select();
+      return;
+    }
+    finish(scrubTo(d, e.clientX - d.x, { shift: e.shiftKey, alt: e.altKey }));
+  };
+  const cancelPress = () => {
+    if (!drag.current) return;
+    drag.current = null;
+    setDragging(false);
+    revert();
+  };
   const scrubProps = {
-    onPointerDown: (e: React.PointerEvent<HTMLSpanElement>) => {
-      if (e.button !== 0 || disabled || e.currentTarget.closest('fieldset:disabled')) return;
-      e.preventDefault();
-      const typed = applyOf(raw);
-      drag.current = { x: e.clientX, start: !mixed && typed && raw !== '' ? typed(num ?? 0) : (num ?? 0), moved: false };
-      e.currentTarget.setPointerCapture(e.pointerId);
-    },
-    onPointerMove: (e: React.PointerEvent<HTMLSpanElement>) => {
-      const d = drag.current;
-      if (!d) return;
-      const dx = e.clientX - d.x;
-      if (!d.moved && Math.abs(dx) < 2) return;
-      d.moved = true;
-      setDragging(true);
-      preview(scrubTo(d, dx, { shift: e.shiftKey, alt: e.altKey }));
-    },
-    onPointerUp: (e: React.PointerEvent<HTMLSpanElement>) => {
-      const d = drag.current;
-      drag.current = null;
-      setDragging(false);
-      if (!d) return;
-      if (!d.moved) {
-        inputRef.current?.focus();
-        inputRef.current?.select();
-        return;
-      }
-      finish(scrubTo(d, e.clientX - d.x, { shift: e.shiftKey, alt: e.altKey }));
-    },
-    onPointerCancel: () => {
-      drag.current = null;
-      setDragging(false);
-      revert();
-    },
+    onPointerDown: startPress,
+    onPointerMove: movePress,
+    onPointerUp: endPress,
+    onPointerCancel: cancelPress,
+  };
+  /* 右侧上下箭头：一次一个 step，立即写回（点完不必失焦） */
+  const bump = (by: number) => {
+    const apply: FieldApply = mixed ? (base) => clamp(base + by) : () => clamp((num ?? 0) + by);
+    finish(apply);
   };
   const mark = prefix ?? (word ? label : label.slice(0, 1));
   return (
     <Tooltip label={label}>
-      <div className={`${FIELD} ${dragging ? 'ring-[var(--border-strong)]' : ''} ${disabled ? 'opacity-50' : ''}`}>
+      <div
+        ref={fieldRef}
+        className={`${FIELD} ${dragging ? 'ring-[var(--border-strong)]' : ''} ${disabled ? 'opacity-50' : ''}`}
+        onPointerLeave={() => commitWheelRef.current()}
+      >
         {bare ? <span className="w-2 shrink-0" /> : (
           <span
             {...scrubProps}
@@ -339,11 +439,26 @@ export function NumField({
           value={raw}
           disabled={disabled}
           placeholder={mixed ? t('inspector.mixed') : placeholder}
+          onPointerDown={(e) => {
+            /* 已在编辑中：让文字正常选词、定位光标；非编辑状态才拖拽改值 */
+            if (document.activeElement === e.currentTarget) return;
+            startPress(e);
+          }}
+          onPointerMove={movePress}
+          onPointerUp={endPress}
+          onPointerCancel={cancelPress}
           onChange={(e) => {
             cancelled.current = false;
             setRaw(e.target.value);
+            if (composing.current) return;
             const apply = e.target.value.trim() === '' ? null : applyOf(e.target.value);
             /* a change of each (`+20`) shows on each as typed; a value typed for one, as typed */
+            if (apply) preview(apply);
+          }}
+          onCompositionStart={() => { composing.current = true; }}
+          onCompositionEnd={(e) => {
+            composing.current = false;
+            const apply = e.currentTarget.value.trim() === '' ? null : applyOf(e.currentTarget.value);
             if (apply) preview(apply);
           }}
           onFocus={(e) => { cancelled.current = false; setFocused(true); e.currentTarget.select(); }}
@@ -367,26 +482,37 @@ export function NumField({
               stepFocus(e.currentTarget, e.shiftKey);
             } else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
               e.preventDefault();
-              const by = (e.key === 'ArrowUp' ? 1 : -1) * step * (e.shiftKey ? 10 : e.altKey ? 0.1 : 1);
-              if (mixed) {
-                const sofar = /^[+-]/.test(raw) ? Number(raw) : 0;
-                const delta = round3((Number.isFinite(sofar) ? sofar : 0) + by);
-                setRaw(relText(delta));
-                preview((base) => clamp(base + delta));
-                return;
-              }
-              const typed = raw.trim() === '' ? null : applyOf(raw);
-              const next = clamp((typed ? typed(num ?? 0) : (num ?? 0)) + by);
-              setRaw(shown(next));
-              preview(() => next);
+              nudge((e.key === 'ArrowUp' ? 1 : -1) * step * (e.shiftKey ? 10 : e.altKey ? 0.1 : 1));
             }
           }}
-          className={`${INPUT} pl-0`}
+          className={`${INPUT} pl-0 ${focused ? '' : 'cursor-ew-resize'}`}
         />
         {unit && raw !== '' && !/[a-z%°×:]$/i.test(raw) ? (
           <span className={`pointer-events-none ${trailing ? 'pr-0.5' : 'pr-2'} text-[10.5px] text-[var(--text-faint)]`}>{unit}</span>
         ) : null}
         {trailing}
+        <span className="flex h-full w-[13px] shrink-0 flex-col border-l border-[var(--border)] opacity-0 transition-opacity group-hover/field:opacity-100 group-focus-within/field:opacity-100">
+          <button
+            type="button"
+            tabIndex={-1}
+            aria-label={`${label} +`}
+            disabled={disabled}
+            onClick={() => bump(step)}
+            className="flex h-1/2 w-full items-center justify-center text-[var(--text-faint)] hover:bg-[var(--bg-hover)] hover:text-[var(--text)] disabled:opacity-40"
+          >
+            <ChevronUp size={9} />
+          </button>
+          <button
+            type="button"
+            tabIndex={-1}
+            aria-label={`${label} −`}
+            disabled={disabled}
+            onClick={() => bump(-step)}
+            className="flex h-1/2 w-full items-center justify-center text-[var(--text-faint)] hover:bg-[var(--bg-hover)] hover:text-[var(--text)] disabled:opacity-40"
+          >
+            <ChevronDown size={9} />
+          </button>
+        </span>
       </div>
     </Tooltip>
   );
@@ -422,9 +548,29 @@ export function MetricField({
   const drag = React.useRef<{ x: number; start: Metric | undefined; moved: boolean } | null>(null);
   const previewed = React.useRef(false);
   const cancelled = React.useRef(false);
+  /* 输入法合成中的键入不算，也不每个按键都推预览：同 NumField，见上面的注释 */
+  const composing = React.useRef(false);
+  const pending = React.useRef<Metric | null>(null);
+  const frame = React.useRef(0);
+  const dropPreview = () => {
+    pending.current = null;
+    if (frame.current) { cancelAnimationFrame(frame.current); frame.current = 0; }
+  };
+  React.useEffect(() => dropPreview, []);
   React.useEffect(() => { if (!focused && !dragging) setRaw(shown); }, [shown, focused, dragging]);
-  const preview = (m: Metric) => { previewed.current = true; onPreview(metricCss(kind, m)); };
+  const preview = (m: Metric) => {
+    previewed.current = true;
+    pending.current = m;
+    if (frame.current) return;
+    frame.current = requestAnimationFrame(() => {
+      frame.current = 0;
+      const next = pending.current;
+      pending.current = null;
+      if (next) onPreview(metricCss(kind, next));
+    });
+  };
   const revert = () => {
+    dropPreview();
     setRaw(shown);
     if (!previewed.current) return;
     previewed.current = false;
@@ -434,9 +580,11 @@ export function MetricField({
     setRaw(showMetric(m, auto));
     const wasPreviewed = previewed.current;
     previewed.current = false;
+    dropPreview();
     if (mixed || wasPreviewed || metricCss(kind, m) !== (metric ? metricCss(kind, metric) : '')) onCommit(metricCss(kind, m));
   };
   const commit = () => {
+    if (composing.current) return;
     if (raw === shown && !previewed.current) return;
     const m = parseMetric(kind, raw, auto);
     if (!m) { revert(); return; }
@@ -491,7 +639,14 @@ export function MetricField({
           onChange={(e) => {
             cancelled.current = false;
             setRaw(e.target.value);
+            if (composing.current) return;
             const m = parseMetric(kind, e.target.value, auto);
+            if (m) preview(m);
+          }}
+          onCompositionStart={() => { composing.current = true; }}
+          onCompositionEnd={(e) => {
+            composing.current = false;
+            const m = parseMetric(kind, e.currentTarget.value, auto);
             if (m) preview(m);
           }}
           onFocus={(e) => { cancelled.current = false; setFocused(true); e.currentTarget.select(); }}

@@ -17,8 +17,8 @@ import { safeExternalUrl } from '@/lib/upstream-links';
 import { readCanvasDoc, type CanvasDoc } from '@/lib/canvas';
 import { Tooltip } from './Tooltip';
 
-/* T3: the canvas is hidden in the UI (only hidden, not removed); the example canvas preview is not lazy-loaded here anymore */
-const CANVAS_HIDDEN = true;
+/* an example's canvas, only looked at: the board's code is loaded when one is shown */
+const CanvasPreview = React.lazy(() => import('./canvas/CanvasView').then((m) => ({ default: m.CanvasPreview })));
 
 /** A part of an example picked to point at: none for the whole film. */
 export type ExamplePart = { from: number; to: number; segment?: string } | null;
@@ -257,10 +257,10 @@ function ExampleDetail({ example, onStart, onReference, onUseCanvas, onExplain, 
     sourcesApi.exampleCanvas(example.id).then((raw) => { if (live) setBoard(raw ? readCanvasDoc(raw) : null); }, () => { if (live) setBoard(null); });
     return () => { live = false; };
   }, [example.id]);
-  const showCanvas = !CANVAS_HIDDEN && view === 'canvas' && board;
+  const fileUrl = React.useCallback((path: string) => `/api/examples/${encodeURIComponent(example.id)}/files/${path.split('/').map(encodeURIComponent).join('/')}`, [example.id]);
+  const showCanvas = view === 'canvas' && board;
   /* where it was made: only someone else's own address is drawn (口径 v7) */
   const sourceUrl = safeExternalUrl(example.url);
-  /* T3: fileUrl 只喂给已移除的 CanvasPreview，画布隐藏后不再构造示例文件地址 */
   const video = React.useRef<HTMLVideoElement>(null);
   const [part, setPart] = React.useState<ExamplePart>(null);
   const duration = example.duration ?? example.segments.at(-1)?.to ?? 0;
@@ -279,7 +279,7 @@ function ExampleDetail({ example, onStart, onReference, onUseCanvas, onExplain, 
     <div className="px-6 pb-10">
       <div className="grid grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)] gap-7">
         <div>
-          {!CANVAS_HIDDEN && board ? (
+          {board ? (
             <div className="mb-2 flex gap-1" role="tablist">
               {(['film', 'canvas'] as const).map((which) => (
                 <button key={which} type="button" role="tab" aria-selected={view === which} onClick={() => setView(which)}
@@ -289,7 +289,11 @@ function ExampleDetail({ example, onStart, onReference, onUseCanvas, onExplain, 
               ))}
             </div>
           ) : null}
-          {showCanvas ? null : (
+          {showCanvas ? (
+            <div className="relative aspect-video overflow-hidden rounded-[12px] bg-[var(--bg-panel)] ring-1 ring-[var(--border)]">
+              <React.Suspense fallback={null}><CanvasPreview doc={board} fileUrl={fileUrl} /></React.Suspense>
+            </div>
+          ) : (
             <div className="relative aspect-video overflow-hidden rounded-[12px] bg-black ring-1 ring-[var(--border)]">
               {example.video ? <video ref={video} src={example.video} poster={example.poster ?? undefined} controls playsInline className="absolute inset-0 h-full w-full object-contain" />
                 : <Picture example={example} playing={false} fit="contain" />}
@@ -340,7 +344,7 @@ function ExampleDetail({ example, onStart, onReference, onUseCanvas, onExplain, 
               <button type="button" onClick={refer.run}
                 className="h-10 rounded-[10px] border border-[var(--border)] text-[13.5px] text-[var(--text)] transition hover:bg-[var(--bg-hover)]">{refer.label}</button>
             ) : null}
-            {!CANVAS_HIDDEN && board && onUseCanvas ? (
+            {board && onUseCanvas ? (
               <button type="button" onClick={() => onUseCanvas(example)}
                 className="flex h-10 items-center justify-center gap-1.5 rounded-[10px] border border-[var(--border)] text-[13.5px] text-[var(--text)] transition hover:bg-[var(--bg-hover)]">
                 <Workflow size={14} />{t('gallery.useCanvas')}

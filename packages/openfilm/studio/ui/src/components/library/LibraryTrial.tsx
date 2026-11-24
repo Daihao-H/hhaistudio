@@ -14,6 +14,8 @@ import { useLanguage, useT } from '@/i18n';
 import { TEXT_COMPONENT, builtInItem, BUILT_IN, defaultTextWords, libraryBox, nameOf, pageUrl, previewUrl, templatePreviewUrl, type LibraryItem } from '@/lib/library';
 import { TransitionOnPicture } from './OnPicture';
 import { useAssetPlaybackKey } from './AudioList';
+import { templateSpecOf } from '@/lib/chart/defaults';
+import { ChartStill } from './chart/ChartRenderer';
 import { PANE_BAR, PANE_BTN, PANE_ICON } from '../dock-pane-bar';
 
 /* a motion tried again and again: in, a while shown, out */
@@ -73,11 +75,17 @@ function PictureTrial({ item, frame, onLetGo }: { item: LibraryItem; frame: stri
   const src = text && component
     ? `${pageUrl(component)}?vars=${encodeURIComponent(JSON.stringify({ '--clip-length': `${MOTION_SECONDS}s`, ...(item.vars ?? {}) }))}&words=${encodeURIComponent(defaultTextWords())}`
     : page ? pageUrl(item) : null;
+  /* a chart template: drawn here from its own spec (its page alone would read no data-chart and show the default) */
+  const chartSpec = item.cat === 'chart' && item.chart ? templateSpecOf(item.chart) : null;
   return (
     <div ref={measure} data-library-trial="" className={`absolute inset-0 z-[6] cursor-default overflow-hidden ${played ? 'pointer-events-none' : ''}`} onPointerDown={(e) => { e.stopPropagation(); onLetGo(); }}>
       {/* a filter: over the whole picture, grading every layer of it, as it will on its own track */}
       {item.kind === 'look' && item.filter ? <div aria-hidden className="pointer-events-none absolute inset-0" style={{ backdropFilter: item.filter }} /> : null}
-      {src && (!shape || box) ? (
+      {chartSpec && box ? (
+        <div className="pointer-events-none absolute" style={{ left: box.x, top: box.y, width: box.w, height: box.h }}>
+          <ChartStill spec={chartSpec} w={box.w} h={box.h} />
+        </div>
+      ) : src && (!shape || box) ? (
         <iframe
           key={round}
           title={nameOf(item.name, lang)}

@@ -90,8 +90,8 @@ function fork({ port, env, onOpen, onBrowser, onAsk, onRelease, log }) {
   return new Promise((resolve, reject) => {
     const child = utilityProcess.fork(ENTRY, [], {
       serviceName: 'HHAIStudio Studio',
-      /* the app updates itself (src/runtime/updater.mjs): Studio never asks npm for a newer openfilm, and no
-         upstream update is ever offered in the window (the CLI wrapper sets this too, openfilm-command.mjs) */
+      /* 本版没有自动更新：Studio 不问 npm 要新版的 openfilm，窗口里也永远不出现上游的更新提醒
+         （CLI 包装同样设这个变量，见 openfilm-command.mjs） */
       env: { ...env, OPENFILM_STUDIO_PORT: String(port), OPENFILM_NO_UPDATE_CHECK: '1' },
       stdio: 'pipe',
     });

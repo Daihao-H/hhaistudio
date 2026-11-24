@@ -1,0 +1,61 @@
+/**
+ * The single source of default parameter values, shared by the builtin definitions (schemas), the fixed-field
+ * mapping (non-default detection) and the serialiser (default diffs). No effect definition repeats a default number.
+ */
+import type { EffectParamValue } from './model.ts';
+
+/** Stable ids of every built-in, fixed and reserved effect. */
+export const EFFECT_IDS = {
+  fixedMotion: 'fixed.motion',
+  fixedOpacity: 'fixed.opacity',
+  fixedSpeed: 'fixed.speed',
+  fixedVolume: 'fixed.volume',
+  fixedChannelVolume: 'fixed.channelVolume',
+  fixedPanner: 'fixed.panner',
+  brightness: 'adjust.brightness',
+  contrast: 'adjust.contrast',
+  saturate: 'adjust.saturate',
+  hue: 'adjust.hue',
+  grayscale: 'adjust.grayscale',
+  gaussian: 'blur.gaussian',
+  sharpen: 'blur.sharpen',
+  dropShadow: 'perspective.dropShadow',
+  stroke: 'perspective.stroke',
+  innerShadow: 'perspective.innerShadow',
+} as const;
+
+export const DEFAULT_PARAMS: Readonly<Record<string, Readonly<Record<string, EffectParamValue>>>> = {
+  [EFFECT_IDS.fixedMotion]: { x: 0, y: 0, w: 0, h: 0, r: 0 },
+  [EFFECT_IDS.fixedOpacity]: { opacity: 100, blend: 'normal', mask: false },
+  [EFFECT_IDS.fixedSpeed]: { speed: 1 },
+  [EFFECT_IDS.fixedVolume]: { gainDb: 0, muted: false, fadeIn: 0, fadeOut: 0 },
+  /* the audio items: dB on the card, neutral at 0 — channelVolume is linear gain in the document (1), which 0 dB means */
+  [EFFECT_IDS.fixedChannelVolume]: { left: 0, right: 0 },
+  [EFFECT_IDS.fixedPanner]: { balance: 0, mode: 'balance' },
+
+  [EFFECT_IDS.brightness]: { amount: 0 },
+  [EFFECT_IDS.contrast]: { amount: 0 },
+  [EFFECT_IDS.saturate]: { amount: 0 },
+  [EFFECT_IDS.hue]: { amount: 0 },
+  [EFFECT_IDS.grayscale]: { amount: 0 },
+  [EFFECT_IDS.gaussian]: { amount: 0 },
+  [EFFECT_IDS.sharpen]: { amount: 0 },
+  [EFFECT_IDS.dropShadow]: { x: 0, y: 8, blur: 24, color: '#00000073' },
+  [EFFECT_IDS.stroke]: { width: 0, style: 'solid', color: '#ffffff', position: 'inside' },
+  [EFFECT_IDS.innerShadow]: { x: 0, y: 4, blur: 12, spread: 0, color: '#00000066' },
+};
+
+/** A fresh copy of an effect's defaults; an unknown effect has none. */
+export function defaultsOf(effectId: string): Record<string, EffectParamValue> {
+  return { ...(DEFAULT_PARAMS[effectId] ?? {}) };
+}
+
+/** The default of one parameter, or undefined when the effect/key is unknown. */
+export function defaultOf(effectId: string, key: string): EffectParamValue | undefined {
+  return DEFAULT_PARAMS[effectId]?.[key];
+}
+
+/** Whether an id has a default table at all. */
+export function hasDefaults(effectId: string): boolean {
+  return Object.prototype.hasOwnProperty.call(DEFAULT_PARAMS, effectId);
+}

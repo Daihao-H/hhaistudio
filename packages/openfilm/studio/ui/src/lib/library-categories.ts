@@ -12,11 +12,30 @@ export type LibraryArrangement = { order: string[]; off: string[] };
 export const FIRST_CATEGORY = 'media';
 
 /**
+ * Categories this build does not offer: their data and code stay (old projects still play), but neither the drawer's
+ * tab bar nor Settings › Advanced lists them, so they cannot be turned back on there either.
+ *
+ * The library's own sounds (`sound`) are hidden: the audio workbenches — AI music (`music`), AI sound effects
+ * (`sfx`) and AI voice-over (`voice`) — are the way audio is made here. The sound list stays for old projects.
+ *
+ * Pictures are made from a picture node's own settings (`image` model service, MOSS-Image): there is no separate AI
+ * picture page in the drawer, so `image` is hidden too.
+ *
+ * The film templates (`template`) are hidden in the packaged build (`__HHAI_HIDE_TEMPLATES__`, set by
+ * apps/desktop/scripts/release.mjs): their catalog and clips are left out of the installer, so there must be no entry
+ * for them. Source and the published library keep both; rebuilding with HHAI_HIDE_TEMPLATES=0 brings them back.
+ */
+declare const __HHAI_HIDE_TEMPLATES__: boolean | undefined;
+const TEMPLATES_HIDDEN = typeof __HHAI_HIDE_TEMPLATES__ !== 'undefined' && __HHAI_HIDE_TEMPLATES__ === true;
+
+export const HIDDEN_CATEGORIES: readonly string[] = TEMPLATES_HIDDEN ? ['sound', 'image', 'template'] : ['sound', 'image'];
+
+/**
  * Every category in the person's order (`all`: OpenFilm's), with whether it is shown: the media first; then the ones
  * the arrangement names, in its order; then the rest where OpenFilm has them.
  */
 export function arrangedCategories<C extends string>(all: readonly C[], arranged: LibraryArrangement | null | undefined): { id: C; on: boolean }[] {
-  const rest = all.filter((c) => c !== FIRST_CATEGORY);
+  const rest = all.filter((c) => c !== FIRST_CATEGORY && !HIDDEN_CATEGORIES.includes(c));
   const named = [...new Set((arranged?.order ?? []).filter((c): c is C => rest.includes(c as C)))];
   const order = [...named];
   for (const c of rest) {

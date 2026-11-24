@@ -159,17 +159,25 @@ const PEAKS_PER_SECOND = 40;
 const RATE = 8000;
 
 /**
+ * The waveform of a file at `abs`, with no project cache under it: `{ duration (s), peaks }`, `peaks` between 0 and 1,
+ * PEAKS_PER_SECOND of them a second. The local sound library keeps its peaks in its own shards, so it must not write a
+ * `.film/cache` beside a file in someone's Eagle library.
+ * @param {string} abs
+ */
+export async function waveformOfFile(abs) {
+  const peaks = peakCounter();
+  await streamed(['-v', 'error', '-i', abs, '-vn', '-ac', '1', '-ar', String(RATE), '-f', 's16le', '-'], peaks.add);
+  return peaks.done();
+}
+
+/**
  * A sound's waveform (or a video's sound): `{ duration (s), peaks }`, `peaks` between 0 and 1, PEAKS_PER_SECOND of them
  * a second.
  * @param {string} root @param {string} rel
  */
 export async function waveform(root, rel) {
   const { abs, key } = await source(root, rel);
-  const bytes = await cached(root, 'waves', `${key}.json`, async () => {
-    const peaks = peakCounter();
-    await streamed(['-v', 'error', '-i', abs, '-vn', '-ac', '1', '-ar', String(RATE), '-f', 's16le', '-'], peaks.add);
-    return Buffer.from(JSON.stringify(peaks.done()));
-  });
+  const bytes = await cached(root, 'waves', `${key}.json`, async () => Buffer.from(JSON.stringify(await waveformOfFile(abs))));
   return JSON.parse(bytes.toString());
 }
 

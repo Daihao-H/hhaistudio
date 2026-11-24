@@ -20,7 +20,7 @@
  * 也能防止「同一条素材被拉两遍」这类只在 IPC 版本里才看得出的回归。
  */
 import type { AssetAnalysis } from './types.ts'
-import { loadPeaks, loadPeaksOf } from './api.ts'
+import { loadPeaks, loadPeaksOf, type LibraryScope } from './api.ts'
 
 /** 单个请求的解析函数 */
 type Resolver = (analysis: AssetAnalysis | null) => void
@@ -148,18 +148,28 @@ export function createPeaksLoader(options: { load?: PeaksBatchLoader } = {}): Pe
   return {
     request(assetIds) {
       let added = false
+      const waits: Promise<void>[] = []
       for (const assetId of assetIds) {
         if (cache.has(assetId)) {
           touch(assetId)
           continue
         }
-        if (inflight.has(assetId)) continue
-        inflight.set(assetId, [])
+        if (inflight.has(assetId)) {
+          /* some other row already asked: this one joins that answer instead of making a second request */
+          waits.push(new Promise<void>((resolve) => {
+            inflight.get(assetId)?.push(() => resolve())
+          }))
+          continue
+        }
+        let settle!: () => void
+        waits.push(new Promise<void>((resolve) => { settle = resolve }))
+        inflight.set(assetId, [settle])
         queue.push(assetId)
         added = true
       }
-      if (added) void drain()
-      return Promise.resolve()
+      /* every row in the same frame gets into this one batch before the request goes out */
+      if (added) queueMicrotask(() => { void drain() })
+      return Promise.all(waits).then(() => undefined)
     },
 
     peek(assetId) {
@@ -235,9 +245,9 @@ export function createPeaksLoader(options: { load?: PeaksBatchLoader } = {}): Pe
  * 默认批量取数：一批一个请求（`?ids=a,b,c`，后端一次读这些素材所在的分片），
  * 批量失败时退回一条一个请求，单条失败只让那一条走骨架屏，不连累同批其它素材。
  */
-async function loadFromApi(ids: string[]): Promise<Record<string, AssetAnalysis>> {
+async function loadFromApi(ids: string[], scope: LibraryScope = 'sfx'): Promise<Record<string, AssetAnalysis>> {
   try {
-    return await loadPeaksOf(ids)
+    return await loadPeaksOf(ids, scope)
   } catch {
     // 批量端点不可用（旧版服务端）：退回逐条
   }
@@ -245,7 +255,7 @@ async function loadFromApi(ids: string[]): Promise<Record<string, AssetAnalysis>
   await Promise.all(
     ids.map(async (id) => {
       try {
-        out[id] = await loadPeaks(id)
+        out[id] = await loadPeaks(id, scope)
       } catch {
         // 没有波形 / 请求失败：这条保持"未解析"，由调用方渲染骨架屏
       }
@@ -254,50 +264,63 @@ async function loadFromApi(ids: string[]): Promise<Record<string, AssetAnalysis>
   return out
 }
 
-/** 整个应用共用一个加载器（与音频试听一样，单实例） */
-export const peaksLoader = createPeaksLoader()
+/** Each library has its own loader: an id is unique inside a library, not across music and sfx. */
+const loaders: Record<LibraryScope, PeaksLoader> = {
+  sfx: createPeaksLoader(),
+  music: createPeaksLoader({ load: (ids) => loadFromApi(ids, 'music') }),
+}
+const loaderOf = (scope: LibraryScope = 'sfx') => loaders[scope]
+
+/** Kept for callers that explicitly need the sfx loader. */
+export const peaksLoader = loaders.sfx
 
 /** 订阅波形数据到达。返回取消订阅函数 */
-export function subscribePeaks(listener: () => void): () => void {
-  return peaksLoader.subscribe(listener)
+export function subscribePeaks(listener: () => void, scope: LibraryScope = 'sfx'): () => void {
+  return loaderOf(scope).subscribe(listener)
 }
 
 /** 请求一批素材的完整分析（含 peaks） */
-export function requestAnalyses(assetIds: string[]): Promise<void> {
-  return peaksLoader.request(assetIds)
+export function requestAnalyses(assetIds: string[], scope: LibraryScope = 'sfx'): Promise<void> {
+  return loaderOf(scope).request(assetIds)
 }
 
 /** 同步读取：仅当已缓存时返回，否则 null（不触发加载） */
-export function peekAnalysis(assetId: string): AssetAnalysis | null {
-  return peaksLoader.peek(assetId)
+export function peekAnalysis(assetId: string, scope: LibraryScope = 'sfx'): AssetAnalysis | null {
+  return loaderOf(scope).peek(assetId)
 }
 
 /** 外部直接写入缓存，省掉一次请求 */
-export function primeAnalysis(analysis: AssetAnalysis): void {
-  peaksLoader.prime(analysis)
+export function primeAnalysis(analysis: AssetAnalysis, scope: LibraryScope = 'sfx'): void {
+  loaderOf(scope).prime(analysis)
 }
 
-/** 清空缓存与队列：切工程 / 删除素材时调用 */
-export function resetPeaksLoader(): void {
-  peaksLoader.reset()
+/** 清空缓存与队列；不传 scope 时同时清空两套库。 */
+export function resetPeaksLoader(scope?: LibraryScope): void {
+  if (scope) loaderOf(scope).reset()
+  else {
+    loaders.sfx.reset()
+    loaders.music.reset()
+  }
 }
 
 /** 当前缓存条数（诊断用） */
-export function peaksCacheSize(): number {
-  return peaksLoader.size()
+export function peaksCacheSize(scope: LibraryScope = 'sfx'): number {
+  return loaderOf(scope).size()
 }
 
 /** 把一批 assetId 插到队列最前面（最高优先级） */
-export function prioritize(assetIds: string[]): void {
-  peaksLoader.prioritize(assetIds)
+export function prioritize(assetIds: string[], scope: LibraryScope = 'sfx'): void {
+  loaderOf(scope).prioritize(assetIds)
 }
 
 /** 不再起新的批次（面板收起 / 切走时调用） */
 export function pausePeaksLoading(): void {
-  peaksLoader.pause()
+  loaders.sfx.pause()
+  loaders.music.pause()
 }
 
 /** 重新起批次（面板展开时调用） */
 export function resumePeaksLoading(): void {
-  peaksLoader.resume()
+  loaders.sfx.resume()
+  loaders.music.resume()
 }

@@ -10,7 +10,7 @@ import { openProject } from './server/projects.mjs';
 import { startStudio } from './server/server.mjs';
 
 test('a canvas video uploads in place and keeps its frame while playing, renaming, and dragging', {
-  timeout: 60_000, skip: 'T3: 画布 UI 已隐藏（只藏不删），本用例整段是画布功能',
+  timeout: 60_000, skip: spawnSync('ffmpeg', ['-version'], { stdio: 'ignore' }).status !== 0,
 }, async () => {
   const scratch = await mkdtemp(join(tmpdir(), 'of-canvas-video-'));
   const names = ['HOME', 'SHARED_HOME', 'LIBRARY', 'SAVED', 'EXPORTS', 'TRASH_DIR'];

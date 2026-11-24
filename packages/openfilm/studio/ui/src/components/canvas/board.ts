@@ -5,7 +5,7 @@
  */
 import React from 'react';
 import type { Edge, Node } from '@xyflow/react';
-import { api } from '@/api';
+import { api, receiptOf } from '@/api';
 import { AUDIO_W, CARD_H, CUT_W, FILE_W, MAKE_MEDIA, NOTE_H, NOTE_W, cardWidth, makeSize, readCanvasDoc, withVersion, type CanvasDoc, type CanvasNode, type GroupColor, type MakeKind, type MediaOf, type ModelSpec, makeRequest } from '@/lib/canvas';
 import type { ProvidersState } from '@/lib/providers';
 import type { MediaSources, WorkspaceResource } from '@/lib/workspace-resources';
@@ -202,12 +202,17 @@ export interface Choice { via: string; model?: string; name: string; provider: s
 /** Every service that makes a kind, each model of each: the connected ones first, then the others to connect. */
 export function allChoicesFor(state: ProvidersState | null, kind: MakeKind): Choice[] {
   const providers = (state?.providers ?? []).filter((p) => p.verbs.includes(kind));
-  return [...providers.filter((p) => p.source), ...providers.filter((p) => !p.source)].flatMap((p) => {
+  const choices = [...providers.filter((p) => p.source), ...providers.filter((p) => !p.source)].flatMap((p) => {
     const models = p.models[kind] ?? [];
     const connected = Boolean(p.source);
     return models.length ? models.map((m) => ({ via: p.id, model: m.id, name: m.name, provider: p.name, connected, kind, ...(m.spec ? { spec: m.spec } : {}) }))
       : [{ via: p.id, name: p.name, provider: p.name, connected, kind }];
   });
+  /* Pictures are made from a picture node's own settings; MOSS-Image runs beside Studio (ComfyUI), so it is named here
+     even before it is set up — picking it connects it (Settings → Services → Local services) */
+  const local = state?.providers.find((p) => p.id === 'local');
+  if (kind !== 'image' || !local || choices.some((c) => c.via === 'local')) return choices;
+  return [...choices, { via: 'local', model: 'moss_image_int8', name: 'MOSS-Image INT8', provider: local.name, connected: false, kind }];
 }
 
 /** What the person's connected services can make a kind with, each model of each. */
@@ -277,7 +282,7 @@ export async function startRun(project: string, folder: string, node: string, re
   runsChanged();
   try {
     /* the person pressed Make on it: what it costs is not asked again, as an agent's would be */
-    const receipt = JSON.parse(await api.make(folder, request.verb, request.args, { ...pick, yes: true }, abort.signal)) as { src?: string; images?: Array<{ src?: string }> };
+    const receipt = receiptOf(await api.make(folder, request.verb, request.args, { ...pick, yes: true }, abort.signal)) as { src?: string; images?: Array<{ src?: string }> };
     const path = receipt.src ?? receipt.images?.[0]?.src;
     if (!path) throw new Error(say.nothing);
     const made = { path, made: key };
@@ -341,7 +346,7 @@ export interface Board {
   showComposer?: (id: string) => void;
   reportError?: (error: string) => void;
   /** a picture's background taken out by the person's service: a new picture beside it */
-  cutout: (id: string, path: string) => void;
+  cutout: (id: string, path: string, feather?: number) => void;
   remove: (ids: string[]) => void;
   /** the board as it is now kept to go back to: called before a change made in a node (a resize, words written) */
   willChange: () => void;

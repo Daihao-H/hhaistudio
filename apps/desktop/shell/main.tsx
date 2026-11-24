@@ -10,11 +10,10 @@ import { FocusNav } from 'openfilm/studio-ui/components/FocusNav.tsx';
 import { applyStudioHost } from 'openfilm/studio-ui/lib/host.ts';
 import { mountChat } from '../chat/src/mount';
 import { CanvasModelPicker, canvasWritingModel } from '../chat/src/components/ModelPopover';
-import { RuntimeStatus } from './RuntimeStatus.tsx';
 import './shell.css';
 import '../chat/src/chat.css';
 
 host.canvasWriting = { Picker: CanvasModelPicker, selection: canvasWritingModel };
 applyStudioHost();
-createRoot(document.getElementById('root')!).render(<StrictMode><FocusNav /><App /><RuntimeStatus /></StrictMode>);
+createRoot(document.getElementById('root')!).render(<StrictMode><FocusNav /><App /></StrictMode>);
 void mountChat(document.getElementById('of-chat')!);

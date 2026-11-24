@@ -14,7 +14,7 @@ import { execFile } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { basename, extname, join } from 'node:path';
+import { basename, extname, isAbsolute, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { modelEntry, modelOn, modelReady } from '../../../src/local-models.mjs';
 import { voiceModels } from '../../../src/local-engines.mjs';
@@ -24,18 +24,29 @@ import { familyOf } from '../sfx-weights.mjs';
 import { modelPathOf } from '../../../src/model-registry.mjs';
 import { readPrefs } from '../prefs.mjs';
 import { LocalError } from '../../../src/local-errors.mjs';
+import { beginCutout, endCutout, reportCutout } from '../../../src/cutout-progress.mjs';
 import { breezeEngine } from '../breeze.mjs';
+import { generateImage, mossReadyNow } from '../moss.mjs';
+import { currentProfile } from '../performance.mjs';
+import { imageRequest } from '../../../src/perf-profile.mjs';
 import { landing, madePicture, needed, number, round, wavSeconds } from './common.mjs';
 
 /** @typedef {import('./contract.mjs').Provider} Provider @typedef {import('./contract.mjs').Verb} Verb */
 
 const NAME = 'Local services';
 /** Every model it could run, by kind, the default first. */
-const ALL = /** @type {Partial<Record<Verb, { id: string, name: string }[]>>} */ ({
+const ALL = /** @type {Partial<Record<Verb, { id: string, name: string, spec?: { ratios?: string[], qualities?: string[], refs?: number } }[]>>} */ ({
   asr: [{ id: 'whisper-small', name: 'Whisper Small' }, { id: 'whisper-large-v3-turbo', name: 'Whisper Large v3 Turbo' }],
   cutout: [{ id: 'birefnet-lite', name: 'BiRefNet Lite' }],
   music: [{ id: 'ace-step-1.5-turbo', name: 'ACE-Step 1.5 Turbo' }],
   sfx: [{ id: 'stable-audio-3-small-sfx', name: 'Stable Audio 3 Small' }],
+  /* pictures by MOSS-Image, which is not a weights folder of the library but a ComfyUI beside Studio (moss.mjs).
+     Its shapes and qualities are what a picture node's own settings show once it is picked; `refs: 1`: one picture
+     wired in is redrawn (imageRequest, strength 0.6 by default) */
+  image: [{
+    id: 'moss_image_int8', name: 'MOSS-Image INT8',
+    spec: { ratios: ['1:1', '4:3', '3:4', '16:9', '9:16'], qualities: ['low', 'medium', 'high', 'xhigh', 'max'], refs: 1 },
+  }],
 });
 
 /** The engines that speak and clone voices on this computer, as they were found last time (refresh() asks again). */
@@ -57,6 +68,8 @@ function scanAbsOf(id) {
 function usable() {
   /** @type {Record<string, { id: string, name: string }[]>} */
   const models = Object.fromEntries(Object.entries(ALL).map(([verb, list]) => [verb, (list ?? []).filter((m) => {
+    /* an image model is a service: ComfyUI found, and all three weights in place (moss.mjs) */
+    if (verb === 'image') return mossReadyNow();
     const entry = modelEntry(m.id);
     return entry && modelReady(entry) && modelOn(entry);
   })]));
@@ -83,11 +96,11 @@ const kinds = (models) => /** @type {Verb[]} */ (Object.keys(models).filter((ver
 const RUN = fileURLToPath(new URL('../../../src/local-run.mjs', import.meta.url));
 
 /** A model run (local-run.mjs), stopped with `signal`; what it printed, or a sentence saying why it failed. */
-function runLocal(/** @type {string[]} */ args, /** @type {AbortSignal} */ signal) {
+function runLocal(/** @type {string[]} */ args, /** @type {AbortSignal} */ signal, /** @type {(line: string) => void} */ onLine = () => {}) {
   return new Promise((done, fail) => {
     /* 打包后 process.execPath 是 HHAIStudio.exe 本身：不给 ELECTRON_RUN_AS_NODE 时子进程按 GUI 启动，
        撞上单实例锁（apps/desktop/src/main.mjs）立刻退出，三路生成全灭。dev 与 CLI 下 execPath 是真 node，此变量无副作用 */
-    execFile(process.execPath, [RUN, ...args], { signal, maxBuffer: 64 << 20, windowsHide: true, env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' } }, (e, stdout) => {
+    const child = execFile(process.execPath, [RUN, ...args], { signal, maxBuffer: 64 << 20, windowsHide: true, env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' } }, (e, stdout) => {
       const line = String(stdout).trim().split('\n').at(-1) ?? '';
       let out = null;
       try { out = JSON.parse(line); } catch { /* it died before it said */ }
@@ -100,6 +113,15 @@ function runLocal(/** @type {string[]} */ args, /** @type {AbortSignal} */ signa
       } else {
         fail(new LocalError('engine-failed', `引擎没有给出结果：${e?.message ?? '无响应'}`, '看日志里的最后几行（~/.hhai-studio/logs/local-models.log）。'));
       }
+    });
+    /* what the child says while it runs (a cutout's progress): read line by line, never kept */
+    let held = '';
+    child.stderr?.setEncoding('utf8');
+    child.stderr?.on('data', (chunk) => {
+      held += chunk;
+      const lines = held.split('\n');
+      held = lines.pop() ?? '';
+      for (const one of lines) onLine(one);
     });
   });
 }
@@ -132,6 +154,10 @@ export default {
       throw new LocalError('bad-request', '模型 id 无效：路径编码不正确，请重新选择本地模型。', '在设置里重新选择这个本地模型。');
     }
     const models = usable()[verb] ?? [];
+    /* MOSS-Image can stop after the page last read the services: saying plainly why it cannot run, not "no model" */
+    if (verb === 'image' && !mossReadyNow()) {
+      throw new LocalError('model-missing', 'MOSS-Image 还没有配置或没有启动（设置 → 服务 → 本机服务）。', '在 设置 → 服务 → 本机服务 里配置并启动 MOSS-Image（ComfyUI），再回来生成。');
+    }
     const model = models.find((m) => m.id === ctx.model)
       ?? (scanPath ? { id: /** @type {string} */ (ctx.model), name: basename(scanPath, extname(scanPath)) } : models[0]);
     if (!model) throw new Error(`No local model for ${verb} is installed and on: install one in Studio (Settings → Services → Local services).`);
@@ -154,11 +180,60 @@ export default {
         const src = needed(args, 'src');
         const path = landing('image', args.out, 'png');
         const out = join(tmp, 'cutout.png');
+        const feather = Math.min(0.1, Math.max(0, number(args.feather) ?? 0.02));
+        const taskId = typeof args.taskId === 'string' ? args.taskId : '';
+        /* where it has got to, for the UI polling `/api/local-models/cutout-progress/<taskId>` */
+        beginCutout(taskId);
         ctx.say(`Taking the background out on this computer with ${model.name}…`);
-        const { kept } = /** @type {{ kept: number }} */ (await runLocal(['cutout', model.id, join(ctx.root, src), out], ctx.signal));
-        const made = madePicture({ path, bytes: new Uint8Array(await readFile(out)), prompt: '', provider: 'local', model: model.id,
-          notes: kept < 0.01 ? ['Almost nothing was kept: the model found no one thing the picture is of.'] : [] });
-        return { ...made, index: made.index.map((row) => ({ ...row, from: { mode: 'cutout', src, provider: 'local', model: model.id } })) };
+        try {
+          const { kept } = /** @type {{ kept: number }} */ (await runLocal(['cutout', model.id, join(ctx.root, src), out, JSON.stringify({ feather })], ctx.signal,
+            (line) => {
+              if (!line.startsWith('@@progress ')) return;
+              try {
+                const at = JSON.parse(line.slice(11));
+                if (at && (at.phase === 'download' || at.phase === 'analyse')) reportCutout(taskId, at.phase, Number(at.pct));
+              } catch { /* not ours: ignored */ }
+            }));
+          const made = madePicture({ path, bytes: new Uint8Array(await readFile(out)), prompt: '', provider: 'local', model: model.id,
+            notes: kept < 0.01 ? ['Almost nothing was kept: the model found no one thing the picture is of.'] : [] });
+          return { ...made, index: made.index.map((row) => ({ ...row, from: { mode: 'cutout', src, provider: 'local', model: model.id, feather } })),
+            receipt: { ...made.receipt, feather, kept, progress: [{ phase: 'download', pct: 100 }, { phase: 'analyse', pct: 100 }] } };
+        } finally {
+          endCutout(taskId);
+        }
+      }
+      if (verb === 'image') {
+        const prompt = needed(args, 'prompt');
+        const path = landing('image', args.out, 'png');
+        /* 这台电脑能跑多大、多少步，由性能档位决定（src/perf-profile.mjs）：面板选的画质只在档位基础上加减步数 */
+        const profile = await currentProfile().catch(() => null);
+        const run = imageRequest({
+          ratio: args.ratio, quality: args.quality, width: args.width, height: args.height, steps: args.steps, cfg: args.cfg,
+        }, profile);
+        ctx.say(`Making a picture on this computer with ${model.name}…`);
+        /* 图生图：面板上传的参考图（绝对路径）与强度；相对路径按项目根解析 */
+        const refRaw = Array.isArray(args.ref) ? String(args.ref[0] ?? '') : typeof args.ref === 'string' ? args.ref : '';
+        const ref = refRaw ? (isAbsolute(refRaw) ? refRaw : join(ctx.root, refRaw)) : '';
+        const strength = Math.max(0.05, Math.min(0.95, number(args.strength) ?? 0.6));
+        const made = await generateImage({
+          prompt,
+          width: run.width,
+          height: run.height,
+          steps: run.steps,
+          cfg: run.cfg,
+          seed: number(args.seed) ?? -1,
+          ref,
+          strength,
+          signal: ctx.signal,
+          taskId: typeof args.taskId === 'string' ? args.taskId : '',
+        });
+        const picture = madePicture({ path, bytes: new Uint8Array(made.bytes), prompt, provider: 'local', model: model.id, notes: [] });
+        return {
+          ...picture,
+          index: picture.index.map((row) => ({ ...row, from: { mode: 'generate', prompt, provider: 'local', model: model.id, seed: made.seed } })),
+          receipt: { ...picture.receipt, model: model.id, seed: made.seed, size: made.size, steps: run.steps, cfg: run.cfg,
+            perfMode: profile?.mode ?? null },
+        };
       }
       if (verb === 'sfx' || verb === 'music') {
         const prompt = needed(args, 'prompt');

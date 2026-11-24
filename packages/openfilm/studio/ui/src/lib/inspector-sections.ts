@@ -13,6 +13,10 @@ const categories: Readonly<Record<string, InspectorTab>> = {
   filter: 'adjust',
   effects: 'effects',
   mask: 'effects',
+  /* FX sections: without an explicit category a new section falls into 'properties'. */
+  'fx-chain': 'effects',
+  'fx-motion': 'motion',
+  'fx-sound': 'sound',
   sound: 'sound',
   advanced: 'advanced',
   source: 'advanced',

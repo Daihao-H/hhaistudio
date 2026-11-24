@@ -1,0 +1,49 @@
+/**
+ * Public entry point for the FX subsystem. Importing it registers the builtin effects once; the state bridge and
+ * components should import everything they need from here rather than from individual modules.
+ */
+import './builtins.ts';
+
+export type {
+  EffectParamValue, ParamKind, ParamSpec, Keyframe, KeyframeMap, EffectInstance, EffectChain, MediaKind,
+  FxFilterPart, FxStep, PreviewContext, PreviewAdapter, ExportStep, ExportAdapter, EffectCategory, EffectDef,
+  FixedId, FxBadgeTab, FxActions,
+} from './model.ts';
+export { FIXED_IDS, FX_SHARPEN_ID } from './model.ts';
+
+export { EFFECT_IDS, DEFAULT_PARAMS, defaultsOf, defaultOf, hasDefaults } from './defaults.ts';
+export {
+  clampParam, normalizeParams, paramsForWrite, paramsWithDefaults,
+  numberParam, stringParam, booleanParam, percentToFactor,
+} from './params.ts';
+export { migrate, normalizeChain, chainOf, chainToField, hasEffects } from './serialize.ts';
+export {
+  EffectRegistry, effectRegistry, registerEffect, effectDefOf, effectsByCategory, addableEffectsOf,
+  effectAppliesTo, unknownDefOf, isUnknownEffect,
+} from './registry.ts';
+export { registerBuiltins, sharpenPart, isFixedEffectId } from './builtins.ts';
+export {
+  newInstanceId, newInstance, add, insertAt, remove, toggle, reset, reorder, updateParam,
+  effectOf, withExpanded, emptyChain,
+} from './chain.ts';
+export type { SearchTextResolver, SearchEffectsOptions, CategoryBucket, CatalogUiState } from './catalog.ts';
+export {
+  CATEGORY_ORDER, defaultCategoryKeyOf, searchEffects, groupByCategory, categoryCounts, canAddEffectTo,
+  initialCatalogState, previewInstanceOf,
+} from './catalog.ts';
+export type { EffectDragPayload, EffectDropTarget } from './catalog-drag.ts';
+export {
+  FX_EFFECT_DRAG_TYPE, encodeEffectDrag, decodeEffectDrag, setEffectDragData, peekEffectDrag, readEffectDrag,
+  acceptsEffectDrag, clearEffectDrag,
+} from './catalog-drag.ts';
+export { fixedParamsOf, fixedEditsOf, nonDefaultFixedOf, isFixedId, isPropValue, gainOfDb, dbOfGain } from './fixed-mapping.ts';
+export type { FxBadgeState, FxBadgeSection, FxBadgeItem, FxBadgeInfo, FxBadgeContext } from './badge-state.ts';
+export { hasSourceEffect, enabledEffectCount, badgeStateOf, badgeInfoOf } from './badge-state.ts';
+export type { FxPreviewContext, FxPreviewPatch } from './preview-css.ts';
+export { composeFxCss } from './preview-css.ts';
+export type { FxExportCapability, FxExportNote, FxEffectNote, FxExportPlan } from './export-map.ts';
+export {
+  noExportAdapter, exportAdapterOf, exportCapabilityOf, toExport, mapChainToExport,
+  unsupportedNotesOf, notesAcross, exportFilterOf, exportPlanOf,
+} from './export-map.ts';
+export { hasFfmpegMapping, unsupportedReasonOf, ffmpegStepOf, ffmpegExport, UNSUPPORTED_REASONS } from './ffmpeg-map.ts';

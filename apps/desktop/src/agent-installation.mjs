@@ -482,14 +482,15 @@ function opencodeInApps(/** @type {string[]} */ applicationDirs) {
 const WORKBUDDY_IN_APP = join('resources', 'app.asar.unpacked', 'cli', 'dist', 'codebuddy-lite-wb.mjs');
 
 /**
- * The WorkBuddy engine bundled in the WorkBuddy desktop app: in WorkBuddyAI on Windows (Programs and the registered
- * app folders), WorkBuddy.app on a Mac. Its `.mjs` is a script the chat starts on its own Node (agents.mjs starting).
+ * The WorkBuddy engine bundled in the WorkBuddy desktop app: in WorkBuddy/WorkBuddyAI on Windows (the registered
+ * app folders first — an installer may put it anywhere, and a stale Programs folder can sit beside a real one —
+ * then Programs), WorkBuddy.app on a Mac. Its `.mjs` is a script the chat starts on its own Node (agents.mjs starting).
  */
 function workbuddyInApp(home, applicationDirs, win, apps) {
   const roots = win
-    ? [...folders(join(localAppData(home), 'Programs'), /^WorkBuddyAI?$/i),
-       ...(apps ?? (process.platform === 'win32' && home === homedir() ? installedWindowsApps() : []))
-         .filter((app) => WINDOWS_APP_NAMES.workbuddy?.test(app.name)).flatMap((app) => app.directories)]
+    ? [...(apps ?? (process.platform === 'win32' && home === homedir() ? installedWindowsApps() : []))
+         .filter((app) => WINDOWS_APP_NAMES.workbuddy?.test(app.name)).flatMap((app) => app.directories),
+       ...folders(join(localAppData(home), 'Programs'), /^WorkBuddyAI?$/i)]
     : applicationDirs.flatMap((dir) => ['WorkBuddy.app', 'WorkBuddy AI.app'].map((n) => join(dir, n)));
   return unique(roots.map((root) => join(root, WORKBUDDY_IN_APP)), win).filter(existsFile);
 }

@@ -9,12 +9,13 @@ import type { Language } from '../i18n';
 import type { ResourceDragItem } from './resource-drag';
 import type { TransitionKind } from './transitions';
 import { declared, withDeclarations } from './clip-look.ts';
+import { templateSpecOf } from './chart/defaults.ts';
 import { gradeFilter, gradeOf, withGrade, type Grade } from './grade.ts';
 
 /** What a path names OpenFilm's library by, as `saved/` names Saved. */
 export const BUILT_IN = 'openfilm';
 
-export type LibraryCategory = 'transition' | 'effect' | 'filter' | 'text' | 'sticker' | 'sound' | 'music' | 'template';
+export type LibraryCategory = 'chart' | 'transition' | 'effect' | 'filter' | 'text' | 'sticker' | 'sound' | 'music' | 'template';
 export type LibraryNames = Partial<Record<Language, string>> & { en: string };
 
 export interface LibraryItem {
@@ -25,6 +26,8 @@ export interface LibraryItem {
   name: LibraryNames;
   kind: 'page' | 'sound' | 'look' | 'fade' | 'textstyle' | 'textmotion' | 'group' | 'motion';
   durationMs?: number;
+  /** A chart template: the id the templates live by in lib/chart (`charts/bar`); the item's page is the runtime. */
+  chart?: string;
   /** A page: its clip's page (in its bundle's files/, with the stretch it plays), and a size of its own. */
   src?: string;
   w?: number;
@@ -180,6 +183,8 @@ export function libraryDragItem(item: LibraryItem, name: string): ResourceDragIt
     return drag ? { ...drag, ...(item.w && item.h ? { w: item.w, h: item.h } : {}), saved } : null;
   }
   if (item.kind !== 'page' || !item.src) return null;
+  /* a chart template: its spec goes with the drag, to be written onto the clip's data-chart attrs as it lands */
+  const spec = item.chart ? templateSpecOf(item.chart) : null;
   return {
     ...(item.id === TEXT_COMPONENT ? { words: defaultTextWords() } : {}),
     path: `${saved}/files/${item.src.split('#')[0]}`,
@@ -187,6 +192,7 @@ export function libraryDragItem(item: LibraryItem, name: string): ResourceDragIt
     kind: 'mg',
     ...(item.durationMs ? { durationMs: item.durationMs } : {}),
     ...(item.w && item.h ? { w: item.w, h: item.h } : { reflows: true }),
+    ...(spec ? { chartSpec: JSON.stringify({ ...spec, templateId: item.chart }) } : {}),
     saved,
   };
 }

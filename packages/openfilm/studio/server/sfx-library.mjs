@@ -10,9 +10,16 @@
  *   POST   /api/sfx-library/roots     { path, recursive }  add one: { roots }
  *   DELETE /api/sfx-library/roots/<path>                drop one: { roots }
  *   GET    /api/sfx-library/folders?root=               its subfolders, empty ones too: { folders: [{ path, name, depth }] }
+ *   GET    /api/sfx-library/folders/stats?root&path=    one folder's size: { files, bytes, indexed }
  *   POST   /api/sfx-library/folders   { root, path }    make a folder inside one: { ok, folder, path }
- *   DELETE /api/sfx-library/folders   { root, path }    drop an empty one: { ok, folder, path }
+ *   POST   /api/sfx-library/folders/rename { root, path, name }  rename one: { ok, folder, path }
+ *   DELETE /api/sfx-library/folders   { root, path, mode? }  drop one: mode 'index' (entries only) or 'delete' (files too);
+ *                                                       no mode: only an empty one, as before
  *   POST   /api/sfx-library/move      { root, from, to }  move a sound into a folder: { ok, item, from, to }
+ *   POST   /api/sfx-library/move-many { root, froms[], to }  move several: { moved, failed[] }
+ *   POST   /api/sfx-library/import    { root, folder, paths[], keepStructure, onDuplicate }
+ *                                                       copy sounds into the library: { imported, skipped, failed[] }
+ *   POST   /api/sfx-library/delete    { paths[], ids[], trash? }  drop entries from the index (files stay): { removed }
  *   POST   /api/sfx-library/scan                        walk them now, in the background: { started: true }
  *   GET    /api/sfx-library/file?path=                  a sound's bytes, for playing it
  *   GET    /api/sfx-library/peaks?id=                   its waveform's peaks (one shard of them, not all)
@@ -63,7 +70,10 @@ import {
   belongsToRoot,
 } from './lib/media-files.mjs'
 import { HttpError, json, readJson } from './http.mjs'
+import { planImport } from './lib/sfx-import-plan.mjs'
+import { isEagleLibrary, readEagleFolders, scanEagleLibraryCached, scanEagleLibraryParallel, invalidateEagleLibraryCache, createEagleFolder } from './lib/eagle-library.mjs'
 import { sendMedia } from './media.mjs'
+import { waveformOfFile } from './derived.mjs'
 import { readSettings } from './keys.mjs'
 import { backfillTextEmbeddings, cancelSemanticModel, cos, embedQuery, semanticState } from './sfx-semantic.mjs'
 import { sharedHome } from '../../src/locations.mjs'
@@ -508,6 +518,54 @@ function readAnalysesByIds(assetIds, { withPeaks, withEmbedding, withTextEmbeddi
   return out
 }
 
+/**
+ * The peaks of a sound that has only its duration summary (Eagle imports carry duration from `metadata.json`, not a
+ * waveform): worked out once from its own file with ffmpeg, then kept in the same detail shard every other waveform
+ * lives in. Requests for the same sound share one reading.
+ */
+const generatingPeaks = new Map()
+
+function analysisWithPeaks(assetId) {
+  const held = readAnalysesByIds([assetId], { withPeaks: true, withEmbedding: false })[assetId]
+  if (held?.peaks?.length) return Promise.resolve(held)
+  let pending = generatingPeaks.get(assetId)
+  if (!pending) {
+    pending = (async () => {
+      const row = state.assets.get(assetId)
+      if (!row?.path || !isAudioPath(row.path) || !fs.existsSync(row.path)) return held ?? null
+      const wave = await waveformOfFile(row.path)
+      if (!wave.peaks?.length) return held ?? null
+      const previous = state.analyses.get(assetId) ?? {}
+      const duration = wave.duration > 0 ? wave.duration : (previous.duration || row.duration || 0)
+      writeAnalysis({
+        assetId,
+        duration,
+        sampleRate: previous.sampleRate || 8000,
+        channels: previous.channels || 1,
+        rms: previous.rms ?? 0,
+        peakOffset: previous.peakOffset ?? 0,
+        peaks: wave.peaks,
+        analyzedAt: new Date().toISOString(),
+      })
+      return readAnalysesByIds([assetId], { withPeaks: true, withEmbedding: false })[assetId] ?? null
+    })().catch(() => held ?? null).finally(() => generatingPeaks.delete(assetId))
+    generatingPeaks.set(assetId, pending)
+  }
+  return pending
+}
+
+/** Read a page's analyses, filling the waveforms an import left out (only for the ids actually asked for). */
+async function analysesWithPeaks(ids) {
+  const found = readAnalysesByIds(ids, { withPeaks: true, withEmbedding: false })
+  const missing = ids.filter((id) => !found[id]?.peaks?.length)
+  if (!missing.length) return found
+  const added = await Promise.all(missing.map((id) => analysisWithPeaks(id)))
+  for (const analysis of added) {
+    if (analysis?.peaks?.length) found[analysis.assetId] = analysis
+  }
+  return found
+}
+
 // ---------------------------------------------------------------- 写
 
 /**
@@ -766,6 +824,7 @@ function readLibraryRoots() {
     recursive: row.recursive !== false,
     lastScanAt: row.lastScanAt ?? '',
     lastRootMtime: row.lastRootMtime ?? 0,
+    eagle: isEagleLibrary(row.path),
   }))
 }
 
@@ -838,8 +897,12 @@ function emptySyncDiff() {
  * 于是一次拔盘就把整库素材从 assets.json 抹掉，而且没有备份、不可恢复。
  * 现在这些根会进 `skippedRoots`，调用方拿去提示用户「盘没插好」，数据一条不动。
  */
+/** Eagle rows read during the most recent walk, handed straight to `indexLibrary` (no second metadata pass). */
+let eagleRowsOfLastSync = new Map()
+
 function syncLibraryRoots(force) {
   ensureReady()
+  eagleRowsOfLastSync = new Map()
   const roots = readLibraryRoots()
   if (!force) {
     let unchanged = roots.length > 0
@@ -876,6 +939,36 @@ function syncLibraryRoots(force) {
       // 盘没插 / 网盘掉线 / 盘符变了：这一轮对它的索引一个字都不改
       skippedRoots.push(root.path)
       console.warn(`[haisfx:library] 源文件夹不可达，本轮跳过（不参与删除检测）：${root.path}`)
+      continue
+    }
+    /* Eagle already knows every audio file beside its `.info/metadata.json`.
+       Walking the whole `.library` as a generic tree made one import read the
+       same 60k items twice and stat every thumbnail and metadata file too.
+       Read the Eagle index once and let it supply paths, names and categories. */
+    if (root.eagle) {
+      let scannedEagle
+      try {
+        scannedEagle = scanEagleLibraryCached(root.path)
+      } catch (error) {
+        /* A broken/unreadable metadata.json must not look like "all files
+           were deleted": keep that root's existing index untouched. */
+        skippedRoots.push(root.path)
+        console.warn(`[haisfx:library] Eagle 元数据不可读，本轮跳过：${root.path}`, error?.message ?? error)
+        continue
+      }
+      for (const item of scannedEagle.items) {
+        scanned++
+        seen.add(item.path)
+        eagleRowsOfLastSync.set(pathKey(item.path), item)
+        const fp = index.get(item.path)
+        if (!fp) {
+          const [, size] = fileFingerprint(item.path)
+          added.push({ path: item.path, name: item.name, kind: 'audio', size })
+        } else {
+          const [mtime, size] = fileFingerprint(item.path)
+          if (fp[0] !== mtime || fp[1] !== size) changed.push(item.path)
+        }
+      }
       continue
     }
     const files = walkMediaFiles(root.path, root.recursive ? 12 : 1)
@@ -1227,11 +1320,6 @@ function folderOf(filePath, roots) {
   return rel === '' || rel === '.' || rel.startsWith('..') ? '' : rel
 }
 
-/**
- * 走一遍这些文件夹：新的和变了的进索引，磁盘上没了的由 syncLibraryRoots 去掉。
- * 幂等：文件夹没变时第二次扫描既不加条目也不写文件。
- * @param {boolean} [force] 目录的 mtime 没变也照样走一遍
- */
 function indexLibrary(force = false) {
   ensureReady()
   const diff = syncLibraryRoots(force)
@@ -1239,27 +1327,62 @@ function indexLibrary(force = false) {
   const found = new Map(diff.added.map((entry) => [entry.path, entry]))
   const touched = [...diff.added.map((entry) => entry.path), ...diff.changed]
   if (!touched.length) return { ...diff, indexed: 0 }
+  const eagleRows = eagleRowsOfLastSync
   const now = nowIso()
   const assets = []
+  const tags = {}
   for (const filePath of touched) {
     const id = assetIdOf(filePath)
     const prev = state.assets.get(id)
     const entry = found.get(filePath)
-    const folder = folderOf(filePath, roots)
+    const eagle = eagleRows.get(pathKey(filePath))
+    const physicalFolder = folderOf(filePath, roots)
+    const folders = eagle?.folders?.length ? eagle.folders : (physicalFolder ? [physicalFolder] : [])
     assets.push({
       id,
-      name: entry?.name ?? path.basename(filePath, path.extname(filePath)),
+      name: eagle?.name ?? entry?.name ?? path.basename(filePath, path.extname(filePath)),
       path: filePath,
       kind: entry?.kind ?? (isAudioPath(filePath) ? 'audio' : 'video'),
-      duration: prev?.duration ?? 0,
+      duration: eagle?.duration ?? prev?.duration ?? 0,
       createdAt: prev?.createdAt ?? now,
       /* 这条素材属于哪套库：扫描它的那次请求在哪个 scope，就记哪个（音效 / 本地音乐） */
       scope: currentScope(),
-      meta: { folders: folder ? [folder] : [] },
+      meta: {
+        ...(eagle ? {
+          source: 'eagle',
+          eagleId: eagle.id,
+          eagleLibrary: eagle.library,
+          star: eagle.star,
+          annotation: eagle.annotation,
+        } : {}),
+        folders,
+      },
     })
+    if (eagle?.tags?.length) tags[id] = eagle.tags
   }
-  upsertLibrary({ assets })
+  upsertLibrary({ assets, tags })
   return { ...diff, indexed: assets.length }
+}
+
+/**
+ * Read Eagle roots in parallel first, then run the normal index pass. Kept
+ * separate from `indexLibrary` so unit tests and small folders stay synchronous;
+ * server scans (startup, import, 「重新扫描」) go through this.
+ */
+async function indexLibraryReady(force = false) {
+  ensureReady()
+  for (const root of readLibraryRoots()) {
+    if (!root.eagle) continue
+    const [mtime] = fileFingerprint(root.path)
+    if (!force && root.lastScanAt && mtime <= root.lastRootMtime) continue
+    if (force) invalidateEagleLibraryCache(root.path)
+    try {
+      await scanEagleLibraryParallel(root.path)
+    } catch (error) {
+      console.warn(`[sfx-library] Eagle 并行读取失败：${root.path}`, error?.message ?? error)
+    }
+  }
+  return indexLibrary(force)
 }
 
 // ---------------------------------------------------------------- 这一页：浏览、搜索、筛选
@@ -1601,6 +1724,357 @@ function deleteLibraryFolder(rootRaw, pathRaw) {
   return { folder: segments.join('/'), path: target.replace(/\\/g, '/') }
 }
 
+/** 文件夹下所有已索引的素材 id（含更深层；按前缀判所在目录，不是字符串前缀） */
+function folderAssetIds(target) {
+  const ids = []
+  for (const row of state.assets.values()) {
+    if (!row || !row.path || !inScope(row)) continue
+    if (insideOf(target, row.path)) ids.push(row.id)
+  }
+  return ids
+}
+
+/** 递归数一个文件夹里的文件与字节数（符号链接与垃圾文件不算）；读不到的目录跳过 */
+function folderFileTally(target) {
+  let files = 0
+  let bytes = 0
+  const walk = (dir, depth) => {
+    if (depth > 64) return
+    let entries
+    try { entries = fs.readdirSync(dir, { withFileTypes: true }) } catch { return }
+    for (const entry of entries) {
+      if (entry.isSymbolicLink() || entry.name.startsWith('.')) continue
+      const full = path.join(dir, entry.name)
+      if (entry.isDirectory()) {
+        walk(full, depth + 1)
+        continue
+      }
+      if (!entry.isFile()) continue
+      let size = 0
+      try { size = fs.statSync(full).size } catch { /* 竞态：按 0 字节计 */ }
+      files += 1
+      bytes += size
+    }
+  }
+  walk(target, 0)
+  return { files, bytes }
+}
+
+/** 一个文件夹的规模（删除确认里写「将永久删除 N 个文件」用） */
+function folderStats(rootRaw, pathRaw) {
+  const rootPath = registeredRoot(rootRaw)
+  const segments = relativeFolderSegments(pathRaw, '文件夹路径')
+  const target = confinedUnderRoot(rootPath, path.join(rootPath, ...segments), '文件夹路径')
+  if (!directoryExists(target)) throw new HttpError(400, `文件夹不存在：${segments.join('/')}`)
+  const tally = folderFileTally(target)
+  return {
+    folder: segments.join('/'),
+    path: target.replace(/\\/g, '/'),
+    files: tally.files,
+    bytes: tally.bytes,
+    indexed: folderAssetIds(target).length,
+  }
+}
+
+/**
+ * 删一个文件夹，两种口径：
+ *   mode: 'index'  只把库里的条目去掉，磁盘文件原样保留（下次扫描会重新出现）
+ *   mode: 'delete' 连同文件永久删除（确认框在前端，服务端只认明确的 mode）
+ * 不带 mode 时仍是老行为：只删空目录。
+ */
+function removeLibraryFolder(rootRaw, pathRaw, options = {}) {
+  const mode = options.mode === 'delete' ? 'delete' : options.mode === 'index' ? 'index' : ''
+  if (!mode) return deleteLibraryFolder(rootRaw, pathRaw)
+  const rootPath = registeredRoot(rootRaw)
+  const segments = relativeFolderSegments(pathRaw, '文件夹路径')
+  const target = confinedUnderRoot(rootPath, path.join(rootPath, ...segments), '文件夹路径')
+  if (!directoryExists(target)) throw new HttpError(400, `文件夹不存在：${segments.join('/')}`)
+  const ids = folderAssetIds(target)
+  if (mode === 'index') {
+    deleteLibraryAssets(ids)
+    return { folder: segments.join('/'), path: target.replace(/\\/g, '/'), removed: ids.length, deleted: 0 }
+  }
+  const tally = folderFileTally(target)
+  try {
+    fs.rmSync(target, { recursive: true, force: false })
+  } catch (error) {
+    throw new HttpError(400, `删除文件夹失败：${error.message}`)
+  }
+  if (ids.length) deleteLibraryAssets(ids)
+  indexLibrary(true)
+  return {
+    folder: segments.join('/'),
+    path: target.replace(/\\/g, '/'),
+    removed: ids.length,
+    deleted: tally.files,
+  }
+}
+
+/** 文件夹改名：同一层里换一个名字，重扫一次索引让条目的 folder 跟着变 */
+function renameLibraryFolder(rootRaw, pathRaw, nameRaw) {
+  const rootPath = registeredRoot(rootRaw)
+  const segments = relativeFolderSegments(pathRaw, '文件夹路径')
+  const target = confinedUnderRoot(rootPath, path.join(rootPath, ...segments), '文件夹路径')
+  if (!directoryExists(target)) throw new HttpError(400, `文件夹不存在：${segments.join('/')}`)
+  const name = typeof nameRaw === 'string' ? nameRaw.trim() : ''
+  if (!name) throw new HttpError(400, 'name：请给出新的文件夹名')
+  checkFolderName(name)
+  if (segments[segments.length - 1] === name) {
+    return { folder: segments.join('/'), path: target.replace(/\\/g, '/') }
+  }
+  const dest = confinedUnderRoot(rootPath, path.join(path.dirname(target), name), '新文件夹名')
+  if (fs.existsSync(dest)) throw new HttpError(400, `同一层里已经有“${name}”了`)
+  try {
+    fs.renameSync(target, dest)
+  } catch (error) {
+    throw new HttpError(400, `重命名失败：${error.message}`)
+  }
+  indexLibrary(true)
+  return {
+    folder: [...segments.slice(0, -1), name].join('/'),
+    path: dest.replace(/\\/g, '/'),
+  }
+}
+
+/** 同盘 rename，跨盘（EXDEV）复制后删原件；失败时原件仍在 */
+function relocateFile(from, dest) {
+  try {
+    fs.renameSync(from, dest)
+  } catch (error) {
+    if (error && error.code === 'EXDEV') {
+      try {
+        fs.copyFileSync(from, dest)
+        fs.unlinkSync(from)
+      } catch (fallback) {
+        throw new HttpError(400, `移动失败：${fallback.message}`)
+      }
+      return
+    }
+    throw new HttpError(400, `移动失败：${error.message}`)
+  }
+}
+
+/**
+ * 批量移动：把多条素材挪进同一个文件夹（to 为空 = 根目录），只重扫一次索引。
+ * 单条失败不影响其余，返回 { moved, failed: [{ from, error }] }。
+ */
+function moveLibraryAssets(rootRaw, fromsRaw, toRaw) {
+  const rootPath = registeredRoot(rootRaw)
+  if (!Array.isArray(fromsRaw) || !fromsRaw.length) throw new HttpError(400, 'froms：请给出要移动的音效路径')
+  const toSegments = typeof toRaw === 'string' && toRaw.trim() ? relativeFolderSegments(toRaw, '目标文件夹') : []
+  const toDir = confinedUnderRoot(
+    rootPath,
+    toSegments.length ? path.join(rootPath, ...toSegments) : rootPath,
+    '目标文件夹',
+  )
+  if (!directoryExists(toDir)) {
+    throw new HttpError(400, toSegments.length ? `目标文件夹不存在：${toSegments.join('/')}（请先新建）` : '目标根目录不存在')
+  }
+  let moved = 0
+  const failed = []
+  for (const fromRaw of fromsRaw) {
+    const fromText = typeof fromRaw === 'string' ? fromRaw.trim() : ''
+    try {
+      if (!fromText) throw new HttpError(400, '路径为空')
+      if (!path.isAbsolute(fromText)) throw new HttpError(400, '必须是完整路径')
+      const fromAbs = confinedUnderRoot(rootPath, fromText, 'from 路径')
+      let realFrom
+      try { realFrom = fs.realpathSync(fromAbs) } catch { throw new HttpError(400, `找不到这条音效：${fromText}`) }
+      confinedUnderRoot(rootPath, realFrom, 'from 路径')
+      if (!fs.statSync(realFrom).isFile()) throw new HttpError(400, '不是一个文件')
+      if (!assetRowAt(fromAbs) && !assetRowAt(realFrom)) throw new HttpError(400, '还没有进索引')
+      if (pathKey(path.dirname(realFrom)) === pathKey(toDir)) throw new HttpError(400, '已经在目标文件夹里了')
+      const dest = path.join(toDir, path.basename(realFrom))
+      if (fs.existsSync(dest)) throw new HttpError(400, `目标文件夹里已有同名文件：${path.basename(realFrom)}`)
+      relocateFile(realFrom, dest)
+      moved += 1
+    } catch (error) {
+      failed.push({ from: fromText, error: error.message })
+    }
+  }
+  if (moved) indexLibrary(true)
+  return { moved, failed, version: state.revision }
+}
+
+// ---------------------------------------------------------------- 导入与移出库
+
+/** 导入走目录时最多看多深、最多收多少个文件（一次拖进一颗盘的根也不至于把服务端拖死） */
+const IMPORT_MAX_DEPTH = 12
+const IMPORT_FILE_CAP = 5000
+const IMPORT_CONCURRENCY = 4
+
+/** 把要导入的目录走一遍，收音频 / 视频（跳过隐藏目录与符号链接） */
+function walkImportFolder(dir, rel, depth, out) {
+  if (depth > IMPORT_MAX_DEPTH || out.length >= IMPORT_FILE_CAP) return
+  let entries
+  try { entries = fs.readdirSync(dir, { withFileTypes: true }) } catch { return }
+  for (const entry of entries) {
+    if (out.length >= IMPORT_FILE_CAP) return
+    if (entry.name.startsWith('.') || entry.isSymbolicLink()) continue
+    const full = path.join(dir, entry.name)
+    const childRel = rel ? `${rel}/${entry.name}` : entry.name
+    if (entry.isDirectory()) {
+      walkImportFolder(full, childRel, depth + 1, out)
+      continue
+    }
+    if (!entry.isFile()) continue
+    const forward = full.replace(/\\/g, '/')
+    if (!isAudioPath(forward) && !isVideoPath(forward)) continue
+    out.push({ source: forward, name: entry.name, rel: childRel })
+  }
+}
+
+/** 固定并发地跑一组异步任务（导入复制用 4 路；盘是瓶颈，再多只添乱） */
+async function poolEach(items, limit, fn) {
+  let next = 0
+  const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (next < items.length) {
+      const index = next++
+      await fn(items[index], index)
+    }
+  })
+  await Promise.all(workers)
+}
+
+/** 索引里已有的「同名同大小」指纹：索引没有 hash 字段，这就是不读盘的去重口径 */
+function indexedIdentity(name, size) {
+  return `${String(name).toLowerCase()}|${size}`
+}
+
+/**
+ * 导入：把磁盘上别处的文件复制进某个已登记的根目录（toolbar / 拖入 / 右键都走这里）。
+ *
+ * 复制用 fs.copyFile、并发 4；索引里没有 hash 字段（已确认），去重按「同名 + 同大小」：
+ * 库里已经有同样名字和字节数的文件就跳过，同一批里重复的也只留第一份。
+ * 复制完成后只 indexLibrary(true) 一次，返回 { imported, skipped, failed }。
+ *
+ * @param {{ root?: unknown, folder?: unknown, paths?: unknown, keepStructure?: unknown, onDuplicate?: unknown }} body
+ */
+async function importLibraryFiles(body) {
+  const rootPath = registeredRoot(body.root)
+  const folderText = typeof body.folder === 'string' ? body.folder.trim() : ''
+  const segments = folderText ? relativeFolderSegments(folderText, '目标文件夹') : []
+  const destDir = confinedUnderRoot(
+    rootPath,
+    segments.length ? path.join(rootPath, ...segments) : rootPath,
+    '目标文件夹',
+  )
+  if (!directoryExists(destDir)) {
+    throw new HttpError(400, segments.length ? `目标文件夹不存在：${segments.join('/')}（请先新建）` : '目标根目录不存在')
+  }
+  const rawPaths = Array.isArray(body.paths) ? body.paths.filter((p) => typeof p === 'string' && p.trim()) : []
+  if (!rawPaths.length) throw new HttpError(400, 'paths：请给出要导入的文件或文件夹')
+  const keepStructure = body.keepStructure === true
+  const onDuplicate = ['skip', 'rename', 'overwrite'].includes(body.onDuplicate) ? body.onDuplicate : 'skip'
+
+  const files = []
+  const failed = []
+  for (const raw of rawPaths.slice(0, 200)) {
+    const source = raw.trim()
+    if (!path.isAbsolute(source)) throw new HttpError(400, `导入路径必须是完整路径：${source}`)
+    let stat
+    try { stat = fs.statSync(source) } catch { throw new HttpError(400, `找不到要导入的路径：${source}`) }
+    if (stat.isDirectory()) {
+      const base = path.basename(path.resolve(source))
+      const found = []
+      walkImportFolder(path.resolve(source).replace(/\\/g, '/'), '', 0, found)
+      for (const entry of found) {
+        files.push({
+          source: entry.source,
+          name: entry.name,
+          rel: keepStructure ? `${base}/${entry.rel}` : entry.name,
+        })
+      }
+      continue
+    }
+    if (!stat.isFile()) continue
+    const forward = path.resolve(source).replace(/\\/g, '/')
+    if (!isAudioPath(forward) && !isVideoPath(forward)) {
+      failed.push({ path: forward, error: '不是音频或视频文件' })
+      continue
+    }
+    files.push({ source: forward, name: path.basename(source), rel: path.basename(source) })
+  }
+
+  const overflow = Math.max(0, files.length - IMPORT_FILE_CAP)
+  /* 索引里已有的路径与「同名 + 同大小」指纹各扫一遍：导入几千个文件时不能每条都全表比 */
+  const indexedPaths = new Set()
+  const identities = new Set()
+  for (const row of state.assets.values()) {
+    if (!row || !row.path || !inScope(row)) continue
+    indexedPaths.add(pathKey(row.path))
+    identities.add(indexedIdentity(path.basename(row.path), row.size ?? 0))
+  }
+  const taken = (target) => fs.existsSync(target) || indexedPaths.has(pathKey(target))
+  const skipped = []
+  const fresh = []
+  const seen = new Set()
+  for (const file of files.slice(0, IMPORT_FILE_CAP)) {
+    const identity = indexedIdentity(file.name, (() => {
+      try { return fs.statSync(file.source).size } catch { return -1 }
+    })())
+    /* 库里已有同样一份（同名同大小）就跳过；rename / overwrite 是用户明确要再落一份 / 覆盖，交给下面的计划 */
+    if (seen.has(identity) || (onDuplicate === 'skip' && identities.has(identity))) {
+      skipped.push({ source: file.source, reason: 'duplicate' })
+      continue
+    }
+    seen.add(identity)
+    fresh.push(file)
+  }
+  if (overflow) skipped.push({ source: '', reason: `超过单次上限 ${IMPORT_FILE_CAP} 个` })
+
+  const plan = planImport({
+    files: fresh,
+    dest: destDir.replace(/\\/g, '/'),
+    keepStructure,
+    onDuplicate,
+    taken,
+  })
+  skipped.push(...plan.skipped)
+
+  let imported = 0
+  await poolEach(plan.copies, IMPORT_CONCURRENCY, async (copy) => {
+    try {
+      await fs.promises.mkdir(path.dirname(copy.path), { recursive: true })
+      await fs.promises.copyFile(copy.source, copy.path)
+      imported += 1
+    } catch (error) {
+      failed.push({ path: copy.source, error: error.message })
+    }
+  })
+  if (imported) indexLibrary(true)
+  return { imported, skipped: skipped.length, failed, version: state.revision }
+}
+
+/**
+ * 从库里移出若干条（按 id 或路径）。**只动索引，不动磁盘文件**：这里是浏览器 / 服务端的删除，
+ * 没有回收站可去；要求的「Shift+Delete 进回收站」在没有桌面回收站桥时降级为同一个动作，
+ * 由 note 告诉前端「文件仍在磁盘上」。
+ * @param {{ ids?: unknown, paths?: unknown, trash?: unknown }} body
+ */
+function deleteLibraryFiles(body) {
+  const ids = Array.isArray(body.ids) ? body.ids.filter((id) => typeof id === 'string') : []
+  const paths = Array.isArray(body.paths) ? body.paths.filter((p) => typeof p === 'string') : []
+  const chosen = new Set()
+  for (const id of ids) {
+    const row = state.assets.get(id)
+    if (row && inScope(row)) chosen.add(id)
+  }
+  for (const p of paths) {
+    const row = assetRowAt(p)
+    if (row && inScope(row)) chosen.add(row.id)
+  }
+  if (!chosen.size) return { removed: 0, note: null, version: state.revision }
+  deleteLibraryAssets([...chosen])
+  const trash = body.trash === true
+  return {
+    removed: chosen.size,
+    note: trash ? 'trash-unavailable' : null,
+    version: state.revision,
+  }
+}
+
+
 /** 左侧树最多画到根下第 4 层；再深就没有入口，靠搜索找，避免一次读出巨型目录 */
 const FOLDER_TREE_MAX_DEPTH = 4
 
@@ -1611,6 +2085,21 @@ const FOLDER_TREE_MAX_DEPTH = 4
  */
 function listLibraryFolders(rootRaw) {
   const rootPath = registeredRoot(rootRaw)
+  /* Eagle's categories are logical: `images/<id>.info` is storage, not a
+     category the person ever made. Read its own folder tree instead. */
+  if (isEagleLibrary(rootPath)) {
+    try {
+      const folders = readEagleFolders(rootPath).map((one) => ({
+        path: one,
+        name: one.split('/').pop() ?? one,
+        depth: one.split('/').length,
+      }))
+      return { folders }
+    } catch (error) {
+      console.warn(`[sfx-library] Eagle 分类读取失败：${rootPath}`, error?.message ?? error)
+      return { folders: [] }
+    }
+  }
   const folders = []
   const walk = (dir, rel, depth) => {
     if (depth >= FOLDER_TREE_MAX_DEPTH) return
@@ -1679,13 +2168,15 @@ function sfxLibraryStart() {
   scanning = true
   for (const scope of due) walked[scope] = true
   setImmediate(() => {
-    try {
-      for (const scope of due) {
-        scopeStore.run(scope, () => {
-          try { indexLibrary() } catch (e) { console.error(`[sfx-library] startup walk failed (${scope})`, e) }
-        })
-      }
-    } finally { scanning = false }
+    void (async () => {
+      try {
+        for (const scope of due) {
+          await scopeStore.run(scope, () => indexLibraryReady())
+        }
+      } catch (e) {
+        console.error(`[sfx-library] startup walk failed`, e)
+      } finally { scanning = false }
+    })()
   })
   return true
 }
@@ -1701,7 +2192,7 @@ async function handleLibraryRoute(req, res, parts) {
   if (!walked[scope] && readLibraryRoots().length) {
     walked[scope] = true
     setImmediate(() => {
-      try { indexLibrary() } catch (e) { console.error('[sfx-library] walk failed', e) }
+      void indexLibraryReady().catch((e) => console.error('[sfx-library] walk failed', e))
     })
   }
   if (!parts.length && req.method === 'GET') {
@@ -1734,9 +2225,11 @@ async function handleLibraryRoute(req, res, parts) {
     if (!scanning) {
       scanning = true;
       setImmediate(() => {
-        try { indexLibrary() } catch (e) { console.error('[sfx-library] walk failed', e) } finally { scanning = false }
-        /* 语义文本向量后台补齐：不 await（首用要下 ≈139MB 模型），失败只降级语义、不碰列表可用性 */
-        backfillTextEmbeddings().catch((e) => console.error('[sfx-library] text embedding backfill failed', e))
+        void (async () => {
+          try { await indexLibraryReady() } catch (e) { console.error('[sfx-library] walk failed', e) } finally { scanning = false }
+          /* 语义文本向量后台补齐：不 await（首用要下 ≈139MB 模型），失败只降级语义、不碰列表可用性 */
+          backfillTextEmbeddings().catch((e) => console.error('[sfx-library] text embedding backfill failed', e))
+        })()
       });
     }
     return json(res, 200, { started: true })
@@ -1745,17 +2238,47 @@ async function handleLibraryRoute(req, res, parts) {
   if (parts.length === 1 && parts[0] === 'folders' && req.method === 'GET') {
     return json(res, 200, listLibraryFolders(query.get('root') ?? ''))
   }
+  if (parts.length === 2 && parts[0] === 'folders' && parts[1] === 'stats' && req.method === 'GET') {
+    return json(res, 200, folderStats(query.get('root') ?? '', query.get('path') ?? ''))
+  }
+  if (parts.length === 2 && parts[0] === 'folders' && parts[1] === 'rename' && req.method === 'POST') {
+    const body = /** @type {{ root?: unknown, path?: unknown, name?: unknown }} */ (await readJson(req) ?? {})
+    return json(res, 200, { ok: true, ...renameLibraryFolder(body.root, body.path, body.name) })
+  }
   if (parts.length === 1 && parts[0] === 'folders' && req.method === 'POST') {
     const body = /** @type {{ root?: unknown, path?: unknown }} */ (await readJson(req) ?? {})
+    const rootPath = registeredRoot(body.root)
+    if (isEagleLibrary(rootPath)) {
+      try {
+        return json(res, 200, { ok: true, ...createEagleFolder(rootPath, body.path) })
+      } catch (error) {
+        throw new HttpError(400, error?.message ?? '无法在 Eagle 库里新建文件夹')
+      }
+    }
     return json(res, 200, { ok: true, ...createLibraryFolder(body.root, body.path) })
   }
   if (parts.length === 1 && parts[0] === 'folders' && req.method === 'DELETE') {
-    const body = /** @type {{ root?: unknown, path?: unknown }} */ (await readJson(req) ?? {})
-    return json(res, 200, { ok: true, ...deleteLibraryFolder(body.root, body.path) })
+    const body = /** @type {{ root?: unknown, path?: unknown, mode?: unknown }} */ (await readJson(req) ?? {})
+    return json(res, 200, {
+      ok: true,
+      ...removeLibraryFolder(body.root, body.path, { mode: body.mode }),
+    })
   }
   if (parts.length === 1 && parts[0] === 'move' && req.method === 'POST') {
     const body = /** @type {{ root?: unknown, from?: unknown, to?: unknown }} */ (await readJson(req) ?? {})
     return json(res, 200, { ok: true, ...moveLibraryAsset(body.root, body.from, body.to), version: state.revision })
+  }
+  if (parts.length === 1 && parts[0] === 'move-many' && req.method === 'POST') {
+    const body = /** @type {{ root?: unknown, froms?: unknown, to?: unknown }} */ (await readJson(req) ?? {})
+    return json(res, 200, { ok: true, ...moveLibraryAssets(body.root, body.froms, body.to) })
+  }
+  if (parts.length === 1 && parts[0] === 'import' && req.method === 'POST') {
+    const body = /** @type {{ root?: unknown, folder?: unknown, paths?: unknown, keepStructure?: unknown, onDuplicate?: unknown }} */ (await readJson(req) ?? {})
+    return json(res, 200, { ok: true, ...(await importLibraryFiles(body)) })
+  }
+  if (parts.length === 1 && parts[0] === 'delete' && req.method === 'POST') {
+    const body = /** @type {{ paths?: unknown, ids?: unknown, trash?: unknown }} */ (await readJson(req) ?? {})
+    return json(res, 200, { ok: true, ...deleteLibraryFiles(body) })
   }
   if (parts.length === 1 && parts[0] === 'file' && req.method === 'GET') {
     /* the same response the projects' own media get (media.mjs), a range answered as one so the player can seek */
@@ -1774,12 +2297,12 @@ async function handleLibraryRoute(req, res, parts) {
        page of 200 sounds is 200 requests otherwise (`?id=` stays for a single one) */
     const many = (query.get('ids') ?? '').split(',').map((one) => one.trim()).filter(Boolean)
     if (many.length) {
-      const found = readAnalysesByIds(many.slice(0, 500), { withPeaks: true, withEmbedding: false })
+      const found = await analysesWithPeaks(many.slice(0, 500))
       return json(res, 200, { analyses: found })
     }
     const id = query.get('id') ?? ''
-    /* one shard read, not the whole analysis of every sound */
-    const one = readAnalysesByIds([id], { withPeaks: true, withEmbedding: false })[id]
+    /* one shard read, not the whole analysis of every sound; a sound imported without peaks gets them now */
+    const one = (await analysisWithPeaks(id)) ?? readAnalysesByIds([id], { withPeaks: true, withEmbedding: false })[id]
     if (!one) throw new HttpError(404, 'no analysis for that sound')
     return json(res, 200, one)
   }

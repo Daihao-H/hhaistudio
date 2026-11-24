@@ -22,10 +22,14 @@
  *       loudness the sound brought to this many LUFS (-70 to -5), true peaks under -1 dBTP (render --loudness);
  *                none: as mixed
  *   { kind: 'gif', frame?, fill?, width? (long side, default 640), fps? (default 15) }
- *   { kind: 'audio', format?: 'wav' | 'm4a' | 'mp3', mix?: boolean (default true), stems?: boolean }
+ *   { kind: 'audio', format?: 'wav' | 'm4a' | 'mp3', mix?: boolean (default true), stems?: boolean | 'track' | 'bus' }
  *       mix: `<name> - mix`; stems: voice, music, sound effects and the footage's own sound, each its own file
  *       (`<name> - voice`…), a sound grouped by where it is (assets/audio/music/…, assets/audio/sfx/…, anything
- *       else is voice) and a video's sound as the footage's (nle.mjs soundStem)
+ *       else is voice) and a video's sound as the footage's (nle.mjs soundStem);
+ *       stems: 'track' | 'bus' exports each channel of the project's mix chain (`.film/mix.json`, mix-chain.mjs)
+ *       instead: one file per track, or per bus with everything sent to it. A chain with any track, bus or master
+ *       setting is also what the mix itself is made through (buildMixGraph, src/audio-mix.mjs); with no chain the
+ *       mix stays exactly as before (shared.mjs mix)
  *   { kind: 'stills', as?: 'files' | 'zip', format?: 'png' | 'jpg', frame?, fill?, shortEdge?, at?: number[] }
  *       one frame from the middle of each picture clip (or at the seconds `at`, each named by the scene it is in), zipped
  *       when there are several unless `as` explicitly asks for separate files or a zip (even for one frame)
@@ -75,6 +79,8 @@ import { fileURLToPath } from 'node:url';
 import { FilmPage, launch } from '../../src/host.mjs';
 import { alphaCompositeFilter, broken, encoders, FRAMES_709, hardwareEncoder, hardwareOptions, onTheChip, prores709, proresOptions } from '../../src/encoders.mjs';
 import { COMMAND_ROOM, filmSound, filterScriptOption, kill as killProcess, mix, open } from '../../src/shared.mjs';
+import { buildMixGraph, createMixChain, normalizeChain, stemPlan } from '../../src/audio-mix.mjs';
+import { readMixChain } from './mix-chain.mjs';
 import { defaultWorkers, machine } from '../../src/render.mjs';
 import { isLoudness, LOUDNESS_RANGE } from '../../src/loudness.mjs';
 import { selectionClips } from '../../src/render-ranges.mjs';
@@ -111,7 +117,7 @@ export { exportsRoot };
  *   fps?: number, quality?: Quality, audio?: boolean, clip?: string, preset?: string, sidecar?: 'srt' | 'vtt', hardware?: boolean, loudness?: number,
  *   samples?: number, shutter?: number }} VideoAsk
  * @typedef {Framing & { kind: 'gif', width?: number, fps?: number }} GifAsk
- * @typedef {{ kind: 'audio', format?: 'wav' | 'm4a' | 'mp3', mix?: boolean, stems?: boolean }} AudioAsk
+ * @typedef {{ kind: 'audio', format?: 'wav' | 'm4a' | 'mp3', mix?: boolean, stems?: boolean | 'track' | 'bus' }} AudioAsk
  * @typedef {Framing & { kind: 'stills', as?: 'files' | 'zip', format?: 'png' | 'jpg', shortEdge?: number, at?: number[] }} StillsAsk
  * @typedef {Framing & { kind: 'poster', format?: 'png' | 'jpg', shortEdge?: number, at?: number }} PosterAsk
  * @typedef {{ kind: 'subtitles', format?: 'srt' | 'vtt' | 'txt' }} SubtitlesAsk
@@ -120,7 +126,8 @@ export { exportsRoot };
  * @typedef {{ kind: 'project', parts?: ProjectPart[], as?: 'zip' | 'folder' }} ProjectAsk
  * @typedef {typeof PROJECT_PARTS[number]} ProjectPart
  * @typedef {VideoAsk | GifAsk | AudioAsk | StillsAsk | PosterAsk | SubtitlesAsk | SlidesAsk | NleAsk | ProjectAsk} ExportSpec
- * @typedef {ExportSpec & { range?: [number, number], ranges?: [number, number][], label?: string, name?: string }} ExportAsk
+ * @typedef {ExportSpec & { range?: [number, number], ranges?: [number, number][], label?: string, name?: string,
+ *   fxNotes?: { effectId: string, note: string }[] }} ExportAsk
  * @typedef {import('./film-subtitle.mjs').FilmSubtitleCue & { draftLook?: import('./jianying-captions.mjs').CaptionLook }} Cue
  * @typedef {import('./film-subtitle.mjs').FilmSubtitleStyle} SubtitleStyle
  * @typedef {'preparing' | 'audio' | 'rendering' | 'encoding' | 'copying' | 'finishing'} ExportPhase
@@ -128,7 +135,8 @@ export { exportsRoot };
  *   status: 'waiting' | 'running' | 'done' | 'failed' | 'cancelled', progress: number, phase: ExportPhase | null,
  *   framesDone: number, framesTotal: number, rate: number, etaMs: number | null, encoder: string | null,
  *   out?: string, outputs: string[], bytes: number | null, alpha: { any: boolean } | null, error?: string, cancelling?: boolean,
- *   at: number, startedAt: number | null, finishedAt: number | null, draftsRefused?: string, diskFull?: boolean }} ExportJob
+ *   at: number, startedAt: number | null, finishedAt: number | null, draftsRefused?: string, diskFull?: boolean,
+ *   fxNotes?: { effectId: string, note: string }[], log?: string[] }} ExportJob
  */
 
 /** Whether an error is the disk being full, in ffmpeg's words or the system's (a Mac, Linux, Windows). @param {unknown} e */
@@ -361,6 +369,9 @@ function checked(/** @type {ExportAsk} */ ask) {
       break;
     case 'audio':
       if (ask.format !== undefined && !(ask.format in SOUND_CODECS)) throw new ExportError('sound as wav, m4a or mp3');
+      if (ask.stems !== undefined && typeof ask.stems !== 'boolean' && ask.stems !== 'track' && ask.stems !== 'bus') {
+        throw new ExportError("stems: true, false, 'track' or 'bus'");
+      }
       if (ask.mix === false && !ask.stems) throw new ExportError('choose the mix, the stems, or both');
       break;
     case 'stills':
@@ -580,16 +591,29 @@ async function clipFilm(root, clipId, { change = {}, doc = filmDoc(root) } = {})
   return { dir, stage: doc.stage, remove: () => tidy(dir) };
 }
 
-/** A processed video's entire source, retaining its cut's fades inside the source handles.
+/**
+ * A clip's overrides at a fade the player shows (its own, or a same-track crossfade's), its element tweaks kept: what a
+ * film of this clip alone is given, so the layer renders with that fade.
+ * @param {import('../../src/film-doc.mjs').FilmDoc} doc @param {string} id @param {[number, number]} fade
+ */
+function withFade(doc, id, fade) {
+  const clip = doc.tracks.flatMap((t) => t.clips).find((c) => c.id === id);
+  const tweaks = clip?.overrides?.filter((o) => o.at !== undefined) ?? [];
+  return { overrides: [{ fade }, ...tweaks] };
+}
+
+/**
+ * A processed video's entire source, retaining its cut's fades inside the source handles.
  * @param {string} root @param {import('./nle.mjs').NlePicture} picture @param {number} native
- * @param {import('../../src/film-doc.mjs').FilmDoc} doc */
-async function sourceClipFilm(root, picture, native, doc) {
+ * @param {import('../../src/film-doc.mjs').FilmDoc} doc
+ * @param {[number, number] | null} [shown] the fade the player shows (its own, or a same-track crossfade's) */
+async function sourceClipFilm(root, picture, native, doc, shown = null) {
   const clip = doc.tracks.flatMap((t) => t.clips).find((c) => c.id === picture.id);
   if (!clip) throw new ExportError(`no clip "${picture.id}"`);
   const from = picture.from;
   const to = Math.min(native, from + (picture.end - picture.at) * picture.speed);
   const tweaks = clip.overrides?.filter((o) => o.at !== undefined) ?? [];
-  const fade = fittedFade(clipFade(clip), picture.end - picture.at);
+  const fade = shown ?? fittedFade(clipFade(clip), picture.end - picture.at);
   const plain = { ...clip, disabled: undefined, speed: 1, overrides: tweaks.length ? tweaks : undefined };
   /* The source is drawn at 1x and the draft plays it at its native speed. Keep CSS motion on the original film's
      clock too, including the handles before and after the cut. */
@@ -900,11 +924,22 @@ export function createExports({ onChange = () => {}, captions = subtitlesForExpo
 
   /** @param {ExportJob} job @param {string} root @param {string} dir @param {AbortSignal} signal */
   async function exportVideo(job, root, dir, signal) {
-    const ask = /** @type {VideoAsk & { range?: [number, number], ranges?: [number, number][] }} */ (job.ask);
+    const ask = /** @type {VideoAsk & { range?: [number, number], ranges?: [number, number][], fxNotes?: { effectId: string, note: string }[] }} */ (job.ask);
     const codec = ask.codec ?? 'h264';
     const alpha = ALPHA_CODECS.has(codec);
     const clip = ask.clip ? await clipFilm(root, ask.clip) : null;
     const burn = clip ? null : await burnedOf(root, ask, alpha);
+    /*
+     * E-10: the FX effects this export cannot run, as the dialog read them off the film. They are put on the job now —
+     * before a frame is drawn — and repeated at the head of the renderer's log, so a file that comes out without them
+     * explains itself without the person having to remember what the tray said while it ran.
+     */
+    const fxNotes = ask.fxNotes ?? [];
+    if (fxNotes.length) update(job, { fxNotes });
+    /** @param {{ lines?: string[] }} rendered */
+    const keepLog = (rendered) => update(job, {
+      log: [...fxNotes.map((n) => `! fx: ${n.effectId} — ${n.note} (not exported)`), ...(rendered.lines ?? [])],
+    });
     const scratch = codec === 'png' || codec === 'hevc_alpha' ? await mkdtemp(join(tmpdir(), 'openfilm-export-')) : null;
     try {
       const stage = clip?.stage ?? await stageOf(root);
@@ -952,6 +987,7 @@ export function createExports({ onChange = () => {}, captions = subtitlesForExpo
             const frames = join(/** @type {string} */ (scratch), 'frames.mov');
             const rendered = await renderTo(job, target, frames, { ...opts, format: { ...QUICK_PNG, pix: `${place.vf},format=rgba` } }, signal, 0.85);
             selectedRanges = rendered.ranges ?? null;
+            keepLog(rendered);
             update(job, { phase: 'encoding', progress: 0.86, rate: 0, etaMs: null });
             const { format } = encoding(codec, quality, size, fps ?? 30, have);
             await run(['-i', frames, '-map', '0:v:0', '-map', '0:a?', '-vf', /** @type {{ pix: string }} */ (format).pix, ...format.video, '-c:a', 'copy', part], signal);
@@ -961,6 +997,7 @@ export function createExports({ onChange = () => {}, captions = subtitlesForExpo
                (render-resume.mjs); one cancelled here leaves nothing */
             const rendered = await renderTo(job, target, part, { ...opts, resumeAs: out }, signal);
             selectedRanges = rendered.ranges ?? null;
+            keepLog(rendered);
           }
         } catch (e) {
           /* the graphics chip's encoder gave up partway (a driver, a size it does not take, sessions or memory it ran out
@@ -971,6 +1008,7 @@ export function createExports({ onChange = () => {}, captions = subtitlesForExpo
           update(job, { encoder, framesDone: 0, progress: 0, etaMs: null });
           const rendered = await renderTo(job, target, part, { ...opts, resumeAs: out }, signal);
           selectedRanges = rendered.ranges ?? null;
+          keepLog(rendered);
         }
         await renameSafely(part, out);
         update(job, { out, outputs: [out] });
@@ -992,7 +1030,8 @@ export function createExports({ onChange = () => {}, captions = subtitlesForExpo
       /* a PNG sequence: frames rendered losslessly into a .mov of PNGs, taken out as files, zipped */
       const scratchDir = /** @type {string} */ (scratch);
       const movie = join(scratchDir, 'frames.mov');
-      await renderTo(job, target, movie, opts, signal, 0.8);
+      const shot = await renderTo(job, target, movie, opts, signal, 0.8);
+      keepLog(shot);
       const part = partialOf(out, job.id);
       update(job, { phase: 'encoding', progress: 0.82, out: part, outputs: [part] });
       const stem = baseName(job.name, ask);
@@ -1012,7 +1051,7 @@ export function createExports({ onChange = () => {}, captions = subtitlesForExpo
 
   /** @param {ExportJob} job @param {string} root @param {string} dir @param {AbortSignal} signal */
   async function exportGif(job, root, dir, signal) {
-    const ask = /** @type {GifAsk} */ (job.ask);
+    const ask = /** @type {GifAsk & { fxNotes?: { effectId: string, note: string }[] }} */ (job.ask);
     const scratch = await mkdtemp(join(tmpdir(), 'openfilm-export-'));
     const burn = await burnedOf(root, ask);
     try {
@@ -1023,10 +1062,14 @@ export function createExports({ onChange = () => {}, captions = subtitlesForExpo
       const place = framing(stage, frame, fill, size, false);
       const fps = ask.fps ?? 15;
       const movie = join(scratch, 'gif.mp4');
-      update(job, { encoder: 'gif' });
+      update(job, { encoder: 'gif', ...(ask.fxNotes?.length ? { fxNotes: ask.fxNotes } : {}) });
       /* near-lossless picture to make the palette from */
-      await renderTo(job, burn ? burn.dir : root, movie, { fps, scale: place.scale, silent: true, ...(burn ? { root } : {}),
+      const shot = await renderTo(job, burn ? burn.dir : root, movie, { fps, scale: place.scale, silent: true, ...(burn ? { root } : {}),
         format: { video: ['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '8', ...BT709], pix: `${place.vf},${TO_709},format=yuv420p` } }, signal, 0.8);
+      /* the same two readings a video's job carries (E-10): what was left out, then the renderer's own lines */
+      update(job, {
+        log: [...(ask.fxNotes ?? []).map((n) => `! fx: ${n.effectId} — ${n.note} (not exported)`), ...(shot.lines ?? [])],
+      });
       const out = freeFile(dir, baseName(job.name, ask), '.gif');
       const part = partialOf(out, job.id);
       update(job, { phase: 'encoding', progress: 0.85, out: part, outputs: [part] });
@@ -1037,6 +1080,81 @@ export function createExports({ onChange = () => {}, captions = subtitlesForExpo
       await burn?.remove();
       await tidy(scratch);
     }
+  }
+
+  /**
+   * 一个声音文件在混音链里的轨道 id：相对路径、去扩展名。界面按同一规则建通道，所以导出与推子对得上。
+   * @param {string} root @param {string} file
+   */
+  const chainTrackId = (root, file) => relative(root, file).split(sep).join('/').replace(/\.[^./]+$/, '');
+
+  /**
+   * 把影片的声音变成混音链的输入；链里缺少的轨道补一条空轨道（只读补，不写回项目的 `.film/mix.json`）。
+   * @param {import('../../src/audio-mix.mjs').MixChain} chain @param {string} root @param {{ file: string, at?: number, from?: number, to?: number, volume?: number, channels?: number, speed?: number, fade?: { in: number, out: number, length: number, skip: number } }[]} clips
+   * @param {number} duration
+   */
+  function chainInputs(chain, root, clips, duration) {
+    /** @type {import('../../src/audio-mix.mjs').MixInput[]} */
+    const inputs = clips.map((c) => ({
+      trackId: chainTrackId(root, c.file),
+      file: c.file,
+      at: c.at,
+      from: c.from,
+      to: c.to,
+      volume: c.volume,
+      channels: c.channels,
+      /* 片段自己的变速与淡入淡出（shared.mjs 的 audioClips 已算好），走混音链时不能丢 */
+      speed: c.speed,
+      fade: c.fade,
+    }));
+    const have = new Set(chain.tracks.map((track) => track.id));
+    for (const id of new Set(inputs.map((input) => input.trackId))) {
+      if (have.has(id)) continue;
+      chain.tracks.push(normalizeChain({ tracks: [{ id }] }).chain.tracks[0]);
+      have.add(id);
+    }
+    if (Number.isFinite(duration)) chain.duration = duration;
+    return inputs;
+  }
+
+  /**
+   * 整片混音走项目的混音链（EQ / 压缩 / 发送 / 总线 / master）。
+   * @param {string} root @param {import('../../src/audio-mix.mjs').MixChain} chain @param {any[]} clips @param {number} duration
+   * @param {string} out @param {string[]} codec @param {AbortSignal} signal
+   */
+  async function mixThroughChain(root, chain, clips, duration, out, codec, signal) {
+    const graph = buildMixGraph(chain, chainInputs(chain, root, clips, duration));
+    await run([...graph.args, ...codec, out], signal);
+  }
+
+  /**
+   * 按混音链的通道导出分轨：每条轨道一个文件，或每条总线一个文件（汇总送往它的发送）。
+   * @param {ExportJob} job @param {string} root @param {import('../../src/audio-mix.mjs').MixChain} chain
+   * @param {any[]} clips @param {number} duration @param {'track' | 'bus'} by
+   * @param {string} dir @param {string} base @param {string} format @param {AbortSignal} signal
+   */
+  async function stemsThroughChain(job, root, chain, clips, duration, by, dir, base, format, signal) {
+    const plan = stemPlan(chain, chainInputs(chain, root, clips, duration), { by });
+    if (!plan.stems.length) throw new ExportError(by === 'bus' ? 'this mix has no bus with a send' : 'this mix has no track with sound');
+    /* 一张滤波图一次跑完：每个 stem 一个 -map 和一个文件（分成多次会留下未连接的输出，ffmpeg 会拒绝） */
+    const made = plan.stems.map((stem, i) => {
+      const name = safeName(stem.name) || `stem ${i + 1}`;
+      const out = freeFile(dir, `${base} - ${name}`, `.${format}`);
+      return { out, part: partialOf(out, job.id) };
+    });
+    /** @type {string[]} */
+    const args = [...plan.args];
+    plan.stems.forEach((stem, i) => args.push('-map', stem.label, ...SOUND_CODECS[format], made[i].part));
+    if (signal.aborted) throw new Error('cancelled');
+    await run(args, signal);
+    /** @type {string[]} */
+    const outputs = [];
+    for (const [i, item] of made.entries()) {
+      await renameSafely(item.part, item.out);
+      outputs.push(item.out);
+      update(job, { out: outputs[0], outputs: [...outputs], progress: Math.floor(((i + 1) / made.length) * 100) / 100 });
+    }
+    return outputs;
   }
 
   /** @param {ExportJob} job @param {string} root @param {string} dir @param {AbortSignal} signal */
@@ -1057,6 +1175,16 @@ export function createExports({ onChange = () => {}, captions = subtitlesForExpo
       const allClips = await filmSound(probe, selected ? 0 : from);
       const clips = selected ? selectionClips(allClips, selected) : allClips;
       if (!clips.length) throw new ExportError('this film has no sound');
+      /* 项目存过混音链（任何轨道/总线/master 设置）就整片都走它；没有则保持原来的 mix()，零回归 */
+      const chain = await readMixChain(root);
+      const chainActive = JSON.stringify(chain) !== JSON.stringify(createMixChain());
+      /* stems: 'track' | 'bus' 是混音链的分轨；true（旧语义）仍按声音用途分轨 */
+      const by = ask.stems === 'track' || ask.stems === 'bus' ? ask.stems : null;
+      if (by) {
+        const base = baseName(job.name, ask);
+        await stemsThroughChain(job, root, chain, clips, to - from, by, dir, base, format, signal);
+        return;
+      }
       /** @type {{ suffix: string, clips: typeof clips }[]} */
       const plan = [];
       /* named for what each is: the whole mix, or one stem of it */
@@ -1076,7 +1204,8 @@ export function createExports({ onChange = () => {}, captions = subtitlesForExpo
         const part = partialOf(out, job.id);
         outputs.push(part);
         update(job, { out: outputs[0], outputs: [...outputs], progress: Math.floor((i / plan.length) * 100) / 100 });
-        await mix(step.clips, to - from, part, codec);
+        if (chainActive) await mixThroughChain(root, chain, step.clips, to - from, part, codec, signal);
+        else await mix(step.clips, to - from, part, codec);
         await renameSafely(part, out);
         outputs[i] = out;
         update(job, { out: outputs[0], outputs: [...outputs] });
@@ -1277,7 +1406,7 @@ export function createExports({ onChange = () => {}, captions = subtitlesForExpo
       await filmElsewhere(root, scratch, { stage: doc.stage, tracks: doc.tracks.map((t) => ({ clips: t.clips })) });
       const probe = await open(scratch, { root });
       /** @type {{ id: string, at: number, end: number, from: number, to: number, speed: number, native: number | null, w: number | null, h: number | null,
-       * hasEffect: boolean, draftStyle: import('./jianying.mjs').DraftStyle | null, fit: string | null, position: string | null,
+       * fade: [number, number] | null, hasEffect: boolean, draftStyle: import('./jianying.mjs').DraftStyle | null, fit: string | null, position: string | null,
        * animationTiming?: { durations: number[], delays: number[] } }[]} */
       let loaded;
       try {
@@ -1294,7 +1423,10 @@ export function createExports({ onChange = () => {}, captions = subtitlesForExpo
             && css.objectFit === 'contain' && css.objectPosition === '50% 50%' && !timing);
           const hasEffect = Boolean(css && (css.maskImage !== 'none' || css.clipPath !== 'none' || css.filter !== 'none' || css.opacity !== '1' || timing));
           const draftStyle = css ? { opacity: Number(css.opacity), maskImage: css.maskImage, maskComposite: css.maskComposite, simple } : null;
-          return { id: c.id, at: c.at, end: c.end, from: c.span.from, to: c.span.to, speed: c.span.speed, hasEffect, draftStyle,
+          return { id: c.id, at: c.at, end: c.end, from: c.span.from, to: c.span.to, speed: c.span.speed,
+            /* the player's effective fade: the clip's own, with a same-track overlap's automatic crossfade over it */
+            fade: Array.isArray(c.fade) && c.fade.length === 2 ? c.fade : null,
+            hasEffect, draftStyle,
             fit: css ? css.objectFit : null, position: css ? css.objectPosition : null,
             native: Number.isFinite(c.native) ? c.native : null, w: c.nw ?? null, h: c.nh ?? null,
             ...(timing && [...timing.durations, ...timing.delays].every(Number.isFinite) ? { animationTiming: timing } : {}) };
@@ -1304,6 +1436,8 @@ export function createExports({ onChange = () => {}, captions = subtitlesForExpo
       }
       if (signal.aborted) throw new Error('cancelled');
       const byId = new Map(loaded.map((c) => [c.id, c]));
+      /** @type {Map<string, [number, number] | null>} each clip's fade as the player works it out (see below) */
+      const fades = new Map();
 
       const rows = ask.format === 'fcpxml' ? doc.tracks.flatMap((track) => {
         const blocks = track.clips.flatMap((clip) => {
@@ -1336,7 +1470,11 @@ export function createExports({ onChange = () => {}, captions = subtitlesForExpo
           const path = clipPath(root, row.src);
           const volume = /** @type {{ volume?: number }} */ (row).volume ?? 1;
           const heard = !track.muted && !track.hidden && !row.disabled && volume > 0;
-          const fade = fittedFade(clipFade(row), c.end - c.at);
+          /* the player's fade: the clip's own, with a same-track overlap's automatic crossfade over it. The probe shows
+             every track (a hidden one included), but a hidden clip takes no part in crossfades — its own fade only */
+          const own = fittedFade(clipFade(row), c.end - c.at);
+          const fade = track.hidden ? own : (c.fade ?? own);
+          fades.set(row.id, fade);
           if (!track.hidden) duration = Math.max(duration, c.end);
           if (kind !== 'sound') {
             /** @type {import('./nle.mjs').SourceFacts | null} */
@@ -1444,6 +1582,9 @@ export function createExports({ onChange = () => {}, captions = subtitlesForExpo
         const { clip: id, frames, fullSource } = /** @type {Extract<import('./nle.mjs').NleMediaJob, { kind: 'render' }>} */ (file.job);
         const p = /** @type {import('./nle.mjs').NlePicture} */ (pictures.find((x) => x.id === id));
         const native = byId.get(id)?.native ?? p.facts?.duration ?? Infinity;
+        /* the fade the player shows (its own, or a same-track crossfade's) drawn into the layer itself: a render of the
+           clip alone would see no overlap to work it out from */
+        const fade = fades.get(id) ?? null;
         /* as long as its frames on the sequence: a page holds its last frame, a still lasts as long as it is told */
         const time = p.kind === 'video' ? [p.from, Math.min(native, p.from + (frames / timeline.rate.fps) * p.speed)] : [p.from, p.from + frames / timeline.rate.fps];
         /* a draft's page with no clear pixel in any frame needs no alpha (each frame's alpha is read as it is drawn, so
@@ -1459,8 +1600,8 @@ export function createExports({ onChange = () => {}, captions = subtitlesForExpo
         });
         let clear = true;
         try {
-          const one = fullSource ? await sourceClipFilm(root, p, native, doc)
-            : await clipFilm(root, id, { change: { time, disabled: undefined }, doc });
+          const one = fullSource ? await sourceClipFilm(root, p, native, doc, fade)
+            : await clipFilm(root, id, { change: { time, disabled: undefined, ...(fade ? withFade(doc, id, fade) : {}) }, doc });
           try {
             /** @param {Record<string, unknown>} how */
             const draw = async (how) => {

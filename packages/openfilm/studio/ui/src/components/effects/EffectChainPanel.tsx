@@ -1,0 +1,423 @@
+/**
+ * The effect controls panel. Only parameter drags live in the local draft chain and go through previewFx; every
+ * structural change (add/remove/toggle/reset/reorder) is committed at once, so each is exactly one undo step.
+ * Fixed cards are derived from clip fields and are never part of, or sortable within, the chain.
+ *
+ * The effects variant's `+` is the effect catalogue (E-08): this panel owns the popover's open state, so the FX badge's
+ * right-click menu can open the very same catalogue through the request in `FxPanelActions`.
+ */
+import * as React from 'react';
+import { useT } from '@/i18n';
+import { Section, openSection } from '../inspector-fields';
+import {
+  FIXED_IDS, acceptsEffectDrag, canAddEffectTo, clearEffectDrag, newInstanceId, peekEffectDrag, previewInstanceOf,
+  readEffectDrag, withExpanded, updateParam,
+} from '@/lib/effects/index.ts';
+import { fixedParamsOf } from '@/lib/effects/fixed-mapping.ts';
+import { defaultOf } from '@/lib/effects/defaults.ts';
+import { effectAppliesTo, effectDefOf } from '@/lib/effects/registry.ts';
+import type { EffectChain, EffectDef, EffectInstance, EffectParamValue, MediaKind } from '@/lib/effects/model.ts';
+import { EffectCatalogPanel } from './EffectCatalogPanel';
+import { EffectCard } from './EffectCard';
+
+export type FxPanelActions = {
+  getChain: (loc: string) => EffectChain;
+  commitChain: (loc: string, chain: EffectChain, label: string) => void;
+  addEffect: (loc: string, effectId: string) => void;
+  /** Add at a position: the catalogue's insertion lines. One call, one edit, one undo. */
+  addEffectAt?: (loc: string, effectId: string, index: number, id?: string) => void;
+  removeEffect: (loc: string, instId: string) => void;
+  toggleEffect: (loc: string, instId: string) => void;
+  resetEffect: (loc: string, ids?: string[]) => void;
+  reorderEffects: (loc: string, from: number, to: number) => void;
+  previewFx: (loc: string, chain: EffectChain | null) => void;
+  fixedEdit: (loc: string, id: string, patch: Record<string, EffectParamValue>) => void;
+  /*
+   * Two requests, from outside the inspector, that the FX badge's menu and a drop on a timeline clip make: open this
+   * panel's catalogue, and reveal the card just added. They live in ProjectView and cannot reach this component's state,
+   * so they travel in the actions object it already forwards (FilmInspector passes it through unchanged); the panel that
+   * honours one calls the matching `…Done` and the request is forgotten — one request, one effect.
+   */
+  catalogOpen?: FxPanelRequest | null;
+  catalogOpened?: (nonce: number) => void;
+  /** A drop on this clip added an effect: open the last card and put the cursor in its first field. */
+  revealLast?: FxPanelRequest | null;
+  revealLastDone?: (nonce: number) => void;
+  /**
+   * The badge's menu asked for one audio fixed item (E-09: volume, channel volume, panner): unfold the sound section,
+   * open that very card and put the cursor in its first field. Same ticket protocol as the two above.
+   */
+  fixedReveal?: FxFixedRequest | null;
+  fixedRevealed?: (nonce: number) => void;
+};
+
+/** One "open the catalogue of this clip" / "reveal the card just added" request; `nonce` tells two apart. */
+export type FxPanelRequest = { loc: string; nonce: number };
+
+/** One "unfold this fixed card" request, from the FX badge's menu. */
+export type FxFixedRequest = { loc: string; fixedId: string; nonce: number };
+
+const FIXED_BY_VARIANT: Record<'motion' | 'sound', readonly string[]> = {
+  motion: [FIXED_IDS.motion, FIXED_IDS.opacity, FIXED_IDS.speed],
+  /* the three audio items, in the order an editor reaches for them: level, each channel, then placement (E-09) */
+  sound: [FIXED_IDS.volume, FIXED_IDS.channelVolume, FIXED_IDS.panner],
+};
+
+/** How long the pointer rests on a catalogue tile before its effect is painted (T04): long enough not to flash while
+ *  moving across the grid, short enough to feel like the tile answers. */
+const HOVER_DELAY_MS = 200;
+
+const SECTION_OF = {
+  effects: { id: 'fx-chain', title: 'effects.section.chain' },
+  motion: { id: 'fx-motion', title: 'effects.section.motion' },
+  sound: { id: 'fx-sound', title: 'effects.section.sound' },
+} as const;
+
+export function EffectChainPanel({
+  variant, loc, clip, kind, actions, disabled = false,
+}: {
+  variant: 'effects' | 'motion' | 'sound';
+  loc: string;
+  clip: Readonly<Record<string, unknown>> | null;
+  kind: MediaKind;
+  actions: FxPanelActions;
+  disabled?: boolean;
+}) {
+  const t = useT();
+  const [draft, setDraft] = React.useState<EffectChain | null>(null);
+  const [expanded, setExpanded] = React.useState<string[]>([]);
+  const [catalogOpen, setCatalogOpen] = React.useState(false);
+  const dragFrom = React.useRef<number | null>(null);
+  const section = SECTION_OF[variant];
+  const chain = draft ?? actions.getChain(loc);
+
+  /*
+   * ── hover preview (T04) ──
+   * Holding the pointer over a catalogue tile paints that effect on the clip: a temporary instance is appended to the
+   * committed chain and handed to `previewFx`, the bypass that composes a style string and never writes the document,
+   * never changes the revision and never pushes an undo step. Leaving the tile, closing the catalogue, switching clip
+   * or the window losing focus puts the committed look back.
+   */
+  const hoverTimer = React.useRef<number | null>(null);
+  const hoveringId = React.useRef<string | null>(null);
+
+  const stopHover = React.useCallback(() => {
+    if (hoverTimer.current != null) {
+      window.clearTimeout(hoverTimer.current);
+      hoverTimer.current = null;
+    }
+    if (hoveringId.current == null) return;
+    hoveringId.current = null;
+    actions.previewFx(loc, null);
+  }, [actions, loc]);
+
+  const hoverEffect = React.useCallback((def: EffectDef | null) => {
+    /* moving between tiles cancels the previous wait; only the one settled on is painted */
+    if (hoverTimer.current != null) {
+      window.clearTimeout(hoverTimer.current);
+      hoverTimer.current = null;
+    }
+    if (!def) {
+      stopHover();
+      return;
+    }
+    /* an effect with no preview adapter paints nothing at all: the panel says so instead of showing a lie */
+    if (!def.preview.supported) {
+      stopHover();
+      return;
+    }
+    hoverTimer.current = window.setTimeout(() => {
+      hoverTimer.current = null;
+      hoveringId.current = def.id;
+      /* `previewInstanceOf` is the effect as adding it would leave it, nudged off a no-op default so the hover shows */
+      actions.previewFx(loc, { effects: [...actions.getChain(loc).effects, previewInstanceOf(def)] });
+    }, HOVER_DELAY_MS);
+  }, [actions, loc, stopHover]);
+
+  /* A different clip, or a lost focus, drops any uncommitted draft and its painted look. */
+  React.useEffect(() => {
+    setDraft(null);
+    setCatalogOpen(false);
+    stopHover();
+    actions.previewFx(loc, null);
+    return () => actions.previewFx(loc, null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loc]);
+  React.useEffect(() => {
+    const drop = () => {
+      /* a lost focus: nothing previewed may stay painted — a draft's look or a hovered effect alike (clearing when
+         nothing is previewed only repaints the committed style) */
+      if (hoverTimer.current != null) {
+        window.clearTimeout(hoverTimer.current);
+        hoverTimer.current = null;
+      }
+      hoveringId.current = null;
+      setDraft(null);
+      actions.previewFx(loc, null);
+    };
+    window.addEventListener('blur', drop);
+    return () => window.removeEventListener('blur', drop);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loc, draft]);
+  /* A pending hover may not outlive the panel: its timer would paint on a clip that is no longer shown. */
+  React.useEffect(() => () => {
+    if (hoverTimer.current != null) window.clearTimeout(hoverTimer.current);
+    hoverTimer.current = null;
+    hoveringId.current = null;
+  }, []);
+
+  /* Closing hands the keyboard back to the `+` it was opened from — unless the person has already moved on to another
+     field (the close then came from a click somewhere, and taking focus back would be rude). */
+  const closeCatalog = React.useCallback(() => {
+    stopHover();
+    setCatalogOpen(false);
+    requestAnimationFrame(() => {
+      const active = document.activeElement;
+      if (active && active !== document.body) return;
+      document.querySelector<HTMLElement>('[data-fx-catalog-trigger]')?.focus();
+    });
+  }, [stopHover]);
+
+  const previewParam = (instId: string, key: string, value: EffectParamValue) => {
+    const next = updateParam(chain, instId, key, value);
+    setDraft(next);
+    actions.previewFx(loc, next);
+  };
+  const commitParam = (instId: string, key: string, value: EffectParamValue) => {
+    const next = updateParam(chain, instId, key, value);
+    actions.commitChain(loc, next, 'effects.step.param');
+    setDraft(null);
+    actions.previewFx(loc, null);
+  };
+  const commitStructure = (run: () => void) => {
+    run();
+    setDraft(null);
+    actions.previewFx(loc, null);
+  };
+
+  /*
+   * Open one card and put the cursor in its first field. The section itself may be folded (a folded section still shows
+   * its `+`, so an add from there is legitimate): it is unfolded first, and the card is looked for over a few frames
+   * because unfolding renders a new subtree that is not in the DOM yet when the first frame runs.
+   */
+  const openCard = React.useCallback((id: string) => {
+    openSection(section.id);
+    setExpanded((list) => withExpanded(list, id, true));
+    const focusFirst = (tries: number) => {
+      const card = document.querySelector(`[data-fx-card="${CSS.escape(id)}"]`);
+      const field = card?.querySelector<HTMLElement>(
+        '[data-fx-param-first] input, [data-fx-param-first] select, [data-fx-param-first] button',
+      );
+      if (field) { field.focus(); return; }
+      if (tries > 0) requestAnimationFrame(() => focusFirst(tries - 1));
+    };
+    requestAnimationFrame(() => focusFirst(3));
+  }, [section.id]);
+
+  /*
+   * An effect was just added: open its card, same as an add from the catalogue. `preId` is the instance the catalogue
+   * (or an insertion line) pre-generated; without one — a drop on the clip, which appends — it is the last card of the
+   * chain, read after the commit has landed.
+   */
+  const revealAdded = React.useCallback((preId?: string) => {
+    window.setTimeout(() => {
+      const effects = actions.getChain(loc).effects;
+      const id = preId ?? effects[effects.length - 1]?.id;
+      if (id) openCard(id);
+    }, 0);
+  }, [actions, loc, openCard]);
+
+  /* The badge's menu (T02's second door) asks for the catalogue through the actions object; honour it once. */
+  const catalogAsk = actions.catalogOpen ?? null;
+  React.useEffect(() => {
+    if (variant !== 'effects' || !catalogAsk || catalogAsk.loc !== loc) return;
+    if (!disabled) setCatalogOpen(true);
+    /* the ticket is handed back even when the panel cannot open, so a stale request never fires later */
+    actions.catalogOpened?.(catalogAsk.nonce);
+  }, [catalogAsk, variant, disabled, loc, actions]);
+
+  /* A drop on the clip (T03's third path) appended an effect: open that card, same as an add from the catalogue. */
+  const revealAsk = actions.revealLast ?? null;
+  React.useEffect(() => {
+    if (variant !== 'effects' || !revealAsk || revealAsk.loc !== loc) return;
+    revealAdded();
+    actions.revealLastDone?.(revealAsk.nonce);
+  }, [revealAsk, variant, loc, actions, revealAdded]);
+
+  /*
+   * The badge's menu asked for one audio fixed item (E-09). The sound panel is the only variant that draws them, so it
+   * answers; the ticket is handed back even when the card cannot be opened (a locked clip), so a request never fires
+   * later against another selection.
+   */
+  const fixedAsk = actions.fixedReveal ?? null;
+  React.useEffect(() => {
+    if (variant !== 'sound' || !fixedAsk || fixedAsk.loc !== loc) return;
+    if (!disabled) openCard(fixedAsk.fixedId);
+    actions.fixedRevealed?.(fixedAsk.nonce);
+  }, [fixedAsk, variant, disabled, loc, actions, openCard]);
+
+  const fixedCards = variant === 'effects' ? [] : FIXED_BY_VARIANT[variant]
+    .filter((id) => { const def = effectDefOf(id); return !def || effectAppliesTo(def, kind); })
+    .map((id) => (
+    <EffectCard key={id}
+      inst={{ id, effectId: id, params: fixedParamsOf(clip ?? {}, id), enabled: true }}
+      fixedId={id}
+      fixedParams={fixedParamsOf(clip ?? {}, id)}
+      expanded={expanded.includes(id)}
+      disabled={disabled || !clip}
+      onExpand={() => setExpanded((list) => withExpanded(list, id, !list.includes(id)))}
+      onReset={() => commitStructure(() => {
+        const before = fixedParamsOf(clip ?? {}, id);
+        const patch = Object.fromEntries(Object.keys(before).map((key) => [key, defaultFor(id, key)]));
+        actions.fixedEdit(loc, id, patch);
+      })}
+      onParamCommit={(key, value) => actions.fixedEdit(loc, id, { [key]: value })}
+    />
+  ));
+
+  const cardOf = (inst: EffectInstance, index: number) => (
+    <EffectCard key={inst.id} inst={inst} index={index}
+      expanded={expanded.includes(inst.id)}
+      disabled={disabled}
+      onExpand={() => setExpanded((list) => withExpanded(list, inst.id, !list.includes(inst.id)))}
+      onToggle={() => commitStructure(() => actions.toggleEffect(loc, inst.id))}
+      onReset={() => commitStructure(() => actions.resetEffect(loc, [inst.id]))}
+      onRemove={() => commitStructure(() => actions.removeEffect(loc, inst.id))}
+      onDragStart={(from) => { dragFrom.current = from; }}
+      onDrop={(to) => {
+        const from = dragFrom.current;
+        dragFrom.current = null;
+        if (from != null && from !== to) commitStructure(() => actions.reorderEffects(loc, from, to));
+      }}
+      onParamPreview={(key, value) => previewParam(inst.id, key, value)}
+      onParamCommit={(key, value) => commitParam(inst.id, key, value)}
+    />
+  );
+
+  /*
+   * The effects chain, with a drop line before every card and one after the last (T03): an effect dragged out of the
+   * catalogue and let go on a line is inserted exactly there. The motion panel is fixed items only, so it has none.
+   */
+  const slotOf = (index: number) => (
+    <ChainSlot key={`slot-${index}`} index={index} loc={loc} kind={kind} disabled={disabled}
+      actions={actions} onInserted={revealAdded} />
+  );
+  const chainBody: React.ReactNode[] = variant === 'motion' ? []
+    : variant === 'effects'
+      ? chain.effects.flatMap((inst, index) => [slotOf(index), cardOf(inst, index)])
+      : chain.effects.map(cardOf);
+  if (variant === 'effects') chainBody.push(slotOf(chain.effects.length));
+
+  return (
+    <Section id={section.id} title={t(section.title)} closedByDefault={variant === 'motion'}
+      aside={variant === 'effects' && !disabled ? (
+        <EffectCatalogPanel open={catalogOpen} onOpen={() => setCatalogOpen(true)} onClose={closeCatalog}
+          targetLoc={loc} kind={kind} actions={actions} onAdded={revealAdded} onHover={hoverEffect} disabled={disabled} />
+      ) : undefined}>
+      <div className="flex flex-col gap-1.5">
+        {fixedCards}
+        {chainBody}
+        {variant === 'effects' && !chain.effects.length ? (
+          <p className="text-[10.5px] text-[var(--text-muted)]">{t('effects.panel.empty')}</p>
+        ) : null}
+        {variant !== 'effects' && !fixedCards.length ? (
+          <p className="text-[10.5px] text-[var(--text-muted)]">{t('effects.panel.noFixed')}</p>
+        ) : null}
+      </div>
+    </Section>
+  );
+}
+
+/**
+ * The insertion line between two cards. It is 8 px of nothing until an effect from the catalogue is held over it: then
+ * it lights up and says what letting go does. A drop is measured again with `canAddEffectTo` (the same rule the
+ * catalogue lists by) and written as one `addEffectAt`, so it is one edit and one undo; a line that would refuse the
+ * effect never calls `preventDefault`, so no drop event arrives and nothing is written.
+ */
+function ChainSlot({
+  index, loc, kind, disabled, actions, onInserted,
+}: {
+  index: number;
+  loc: string;
+  kind: MediaKind;
+  disabled: boolean;
+  actions: FxPanelActions;
+  /** The instance id that was made, so the panel opens that very card. */
+  onInserted: (preId: string) => void;
+}) {
+  const t = useT();
+  const [over, setOver] = React.useState<'ok' | 'invalid' | null>(null);
+
+  /*
+   * Two independent reasons a line can refuse, and both are worth showing rather than swallowing:
+   *
+   * 1. `canAddEffectTo` says this effect is not made for this medium. With today's ten builtins every effect is
+   *    video/image/page, so a clip whose catalogue has nothing to drag cannot reach this — but the moment an effect is
+   *    added that excludes a kind, the line is the thing that explains it.
+   * 2. `addEffectAt` is not wired. Then every line refuses, which is how a broken integration looks instead of a chain
+   *    that silently swallows drops.
+   *
+   * Deleting the invalid state as unreachable would take away the only answer the user gets in either case.
+   */
+  const allowed = (effectId: string): boolean => (
+    !disabled && typeof actions.addEffectAt === 'function' && canAddEffectTo(effectId, kind)
+  );
+
+  return (
+    <div
+      data-fx-slot={index}
+      data-fx-slot-state={over ?? undefined}
+      aria-hidden
+      /* 8 px tall, but the −4 px margins give it no extra height: the chain keeps the gap it had, and the line in the
+         middle of that gap is a comfortable target */
+      className="relative -my-1 h-2 shrink-0 rounded"
+      style={over === 'ok' ? { background: 'var(--accent)', opacity: 0.5 }
+        : over === 'invalid' ? { background: 'var(--err)', opacity: 0.45 } : undefined}
+      onDragOver={(event: React.DragEvent<HTMLDivElement>) => {
+        if (!acceptsEffectDrag(event.dataTransfer)) return;
+        /* an effect drag is not a card being reordered: the card's own handlers must not see it */
+        event.stopPropagation();
+        const effectId = peekEffectDrag()?.effectId ?? '';
+        const ok = allowed(effectId);
+        setOver(ok ? 'ok' : 'invalid');
+        if (!ok) return;
+        event.preventDefault();
+        if (event.dataTransfer) event.dataTransfer.dropEffect = 'copy';
+      }}
+      onDragLeave={(event: React.DragEvent<HTMLDivElement>) => {
+        /* the line's own label is inside it: crossing it is not leaving */
+        if (event.currentTarget.contains(event.relatedTarget as Node | null)) return;
+        setOver(null);
+      }}
+      onDrop={(event: React.DragEvent<HTMLDivElement>) => {
+        if (!acceptsEffectDrag(event.dataTransfer)) return;
+        event.preventDefault();
+        event.stopPropagation();
+        setOver(null);
+        const payload = readEffectDrag(event.dataTransfer);
+        clearEffectDrag();
+        if (!payload || !allowed(payload.effectId)) return;
+        const preId = newInstanceId(payload.effectId);
+        actions.addEffectAt?.(loc, payload.effectId, index, preId);
+        onInserted(preId);
+      }}
+    >
+      {over === 'ok' ? (
+        <span className="pointer-events-none absolute left-1/2 top-1/2 z-10 -translate-x-1/2 -translate-y-1/2 whitespace-nowrap rounded bg-[var(--bg-panel)] px-1 text-[9px] text-[var(--accent)] shadow-sm">
+          {t('effects.catalog.drop.chain')}
+        </span>
+      ) : over === 'invalid' ? (
+        /* R5: a line that would refuse says why, as the timeline's forbidden chip does — the red alone is not an answer */
+        <span data-fx-drop-note=""
+          className="pointer-events-none absolute left-1/2 top-1/2 z-10 -translate-x-1/2 -translate-y-1/2 whitespace-nowrap rounded bg-[var(--bg-panel)] px-1 text-[9px] text-[var(--err)] shadow-sm">
+          {t('effects.catalog.drop.invalid')}
+        </span>
+      ) : null}
+    </div>
+  );
+}
+
+/** Defaults for a fixed item's Reset button come from the same table as its schema. */
+function defaultFor(id: string, key: string): EffectParamValue {
+  return defaultOf(id, key) ?? 0;
+}

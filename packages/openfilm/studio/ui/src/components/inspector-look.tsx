@@ -81,7 +81,7 @@ const RATIOS: { id: string; ratio?: number }[] = [
  * (`object-position`). A `clip-path` of another shape is the raw CSS's, and the crop is not shown over it.
  */
 export function CropSection({
-  look, t, fit, framing, box, own, onStartCrop,
+  look, t, fit, framing, box, own, onStartCrop, onFit,
 }: {
   look: Look;
   t: T;
@@ -93,6 +93,12 @@ export function CropSection({
   /** The picture's own size: the "Original" shape. */
   own?: { w: number; h: number } | null;
   onStartCrop?: () => void;
+  /**
+   * A fit picked on a clip of the stage: it moves the clip's box too (clip-fit fitBoxFor), not only its CSS, since the
+   * box is the picture's own rect — contain, cover and fill differ in size. Without it the fit is CSS only (a picture
+   * in a page, which has no box of ours).
+   */
+  onFit?: (mode: 'contain' | 'cover' | 'fill') => void;
 }) {
   const crop = look.common((read) => cropOf(read('clip-path')));
   const fitValue = look.common((read) => {
@@ -173,7 +179,7 @@ export function CropSection({
           ]}
           /* said outright: "none of mine" on a picture in a page brings back the page's own, which for an <img> is
              stretched (CSS's fill) */
-          onChange={(v) => look.commit(() => ({ 'object-fit': v }))}
+          onChange={(v) => (onFit ? onFit(v as 'contain' | 'cover' | 'fill') : look.commit(() => ({ 'object-fit': v })))}
         />
       ) : null}
       {cropUnreadable === false ? (

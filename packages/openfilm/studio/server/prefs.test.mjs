@@ -70,3 +70,24 @@ test('the library\'s categories are kept in shape: names once each, nothing else
   assert.deepEqual(libraryCategoriesOf({ order: ['text', 'text', 'Bad Name', 3, 'sticker'], off: 'skill' }), { order: ['text', 'sticker'], off: [] });
   assert.equal(libraryCategoriesOf(['text']), null);
 });
+
+test('hot-keeping stays on by default, and the idle release is kept in range: 0 means never', () => {
+  assert.equal(prefsOf(null).mossKeepWarm, true);
+  assert.equal(prefsOf({ mossKeepWarm: false }).mossKeepWarm, false);
+  assert.equal(prefsOf(null).mossIdleReleaseMs, 15 * 60 * 1000);
+  assert.equal(prefsOf({ mossIdleReleaseMs: 0 }).mossIdleReleaseMs, 0, 'never');
+  assert.equal(prefsOf({ mossIdleReleaseMs: 1000 }).mossIdleReleaseMs, 60_000, 'no shorter than a minute');
+  assert.equal(prefsOf({ mossIdleReleaseMs: 30 * 60 * 60 * 1000 }).mossIdleReleaseMs, 24 * 60 * 60 * 1000, 'no longer than a day');
+  assert.equal(prefsOf({ mossIdleReleaseMs: 'soon' }).mossIdleReleaseMs, 15 * 60 * 1000, 'a bad value falls back');
+});
+
+test('the performance tier keeps known modes and whitelisted manual values only', () => {
+  assert.equal(prefsOf(null).perfMode, 'auto');
+  assert.equal(prefsOf({ perfMode: 'turbo' }).perfMode, 'auto');
+  assert.equal(prefsOf({ perfMode: 'quality' }).perfMode, 'quality');
+  assert.deepEqual(
+    prefsOf({ perfManual: { steps: 30, lowMemory: true, vramMode: 'low', bogus: 1, width: 'wide' } }).perfManual,
+    { steps: 30, lowMemory: true, vramMode: 'low' },
+  );
+  assert.equal(prefsOf({ perfManual: { bogus: 1 } }).perfManual, null);
+});

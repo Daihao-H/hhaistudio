@@ -57,7 +57,8 @@ test('a src that is not a video of the project is refused', async () => {
   }
   const { status, answer } = await post({ folder: project, src: 'notes.txt' });
   assert.equal(status, 400);
-  assert.match(answer.error, /不是一个视频/);
+  /* 0.6.6: pictures are cut out too (D-13), so what is refused is neither a picture nor a video */
+  assert.match(answer.error, /不是图片或视频/);
   const gone = await post({ folder: project, src: 'gone.mp4' });
   assert.equal(gone.status, 400);
   assert.match(gone.answer.error, /不在项目里/);

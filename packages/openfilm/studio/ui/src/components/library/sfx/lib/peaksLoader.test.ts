@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { beforeEach, describe, it } from 'node:test'
 
 import type { AssetAnalysis } from './types.ts'
-import { createPeaksLoader, type PeaksLoader } from './peaksLoader.ts'
+import { createPeaksLoader, peekAnalysis, requestAnalyses, resetPeaksLoader, type PeaksLoader } from './peaksLoader.ts'
 
 /**
  * 波形按需加载器的单测：去重 / 缓存 / 优先级。
@@ -84,6 +84,20 @@ describe('去重', () => {
 })
 
 describe('缓存', () => {
+  it('request 等到这一条真正回来才 resolve，行才能立刻画上波形', async () => {
+    let finish: (value: Record<string, AssetAnalysis>) => void = () => {}
+    const slow = createPeaksLoader({ load: () => new Promise((resolve) => { finish = resolve }) })
+    let done = false
+    const waiting = slow.request(['late']).then(() => { done = true })
+    await flush()
+    assert.equal(done, false)
+    assert.equal(slow.peek('late'), null)
+    finish({ late: { assetId: 'late', duration: 1, sampleRate: 48000, channels: 1, peaks: [1], rms: 0, peakOffset: 0, analyzedAt: 'x' } })
+    await waiting
+    assert.equal(done, true)
+    assert.deepEqual(slow.peek('late')?.peaks, [1])
+  })
+
   it('primeAnalysis 直接写入缓存，不触发请求', async () => {
     loader.prime({
       assetId: 'x',
@@ -135,21 +149,47 @@ describe('暂停 / 恢复', () => {
 
 describe('优先级', () => {
   it('prioritize 让后请求的素材先被服务', async () => {
-    // 关键点：drain() 在 request() 内同步执行，会把第一批（≤200）立刻
-    // 收进 batch 并 await 加载——这意味着 a1..a200 已经「出票」，无法再插队。
-    // 要观测插队效果，必须让待处理项留在队列里：请求 205 条，前 200 条进
-    // 第一批，剩下 a201..a205 还在队列；此刻 prioritize('zz') 把 zz 顶到队首，
-    // 第二批队首就变成 zz。
     const many = Array.from({ length: 205 }, (_, index) => `a${index + 1}`)
     void loader.request(many)
-    // 此刻 drain 已同步把 a1..a200 收进第一批并挂起 await；队列剩 [a201..a205]
     loader.prioritize(['zz'])
     await flush()
-    // 第一批一定是 a1..a200；第二批本应是 a201..a205，插队后 zz 在队首
-    assert.deepEqual(calls[0], many.slice(0, 200))
-    assert.equal(calls[1][0], 'zz')
-    // zz 早于它原本会排在其后的 a205 出现
+    /* 同一帧里先攒批再发：最新可见的一条被插到这一批最前，仍按 200 条一批 */
+    assert.equal(calls[0][0], 'zz')
+    assert.equal(calls[0].length, 200)
+    assert.equal(calls[1][0], 'a200')
     const flat = calls.flat()
-    assert.ok(flat.indexOf('zz') < flat.indexOf('a205'))
+    assert.ok(flat.indexOf('zz') < flat.indexOf('a200'))
+  })
+})
+
+describe('音乐 / 音效作用域隔离', () => {
+  it('相同 asset id 分别请求自己的接口，缓存互不覆盖', async () => {
+    const originalFetch = globalThis.fetch
+    const urls: string[] = []
+    resetPeaksLoader()
+    globalThis.fetch = async (input) => {
+      const url = String(input)
+      urls.push(url)
+      const music = url.startsWith('/api/music-library')
+      const analysis: AssetAnalysis = {
+        assetId: 'shared', duration: 1, sampleRate: 48000, channels: 1,
+        peaks: [music ? 0.8 : 0.2], rms: 0.3, peakOffset: 0.2,
+        analyzedAt: '2026-01-01T00:00:00Z',
+      }
+      return new Response(JSON.stringify({ analyses: { shared: analysis } }), { status: 200 })
+    }
+    try {
+      await requestAnalyses(['shared'], 'sfx')
+      await flush()
+      await requestAnalyses(['shared'], 'music')
+      await flush()
+      assert.ok(urls.some((url) => url.startsWith('/api/sfx-library/peaks')))
+      assert.ok(urls.some((url) => url.startsWith('/api/music-library/peaks')))
+      assert.equal(peekAnalysis('shared', 'sfx')?.peaks[0], 0.2)
+      assert.equal(peekAnalysis('shared', 'music')?.peaks[0], 0.8)
+    } finally {
+      globalThis.fetch = originalFetch
+      resetPeaksLoader()
+    }
   })
 })

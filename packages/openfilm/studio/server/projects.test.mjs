@@ -244,6 +244,16 @@ test('the disk root, the home folder and files are not projects', async () => {
   await assert.rejects(openProject(join(scratch, 'a.txt')), /is a file/);
 });
 
+test("Studio's own home is refused, except the projects library it keeps there", async () => {
+  /* the default library of a packaged app: ~/.hhai-studio/projects, inside Studio's own home */
+  process.env.OPENFILM_LIBRARY = join(process.env.OPENFILM_HOME, 'projects');
+  const made = await createProject('Untitled');
+  assert.equal(made.path, join(process.env.OPENFILM_LIBRARY, 'Untitled'));
+  assert.equal((await openProject(made.path)).id, made.id);
+  await assert.rejects(openProject(join(process.env.OPENFILM_HOME, 'logs')), (e) => e instanceof ProjectError && /keeps its own files/.test(e.message));
+  await assert.rejects(openProject(process.env.OPENFILM_HOME), (e) => e instanceof ProjectError && /keeps its own files/.test(e.message));
+});
+
 test('opened only when there is a film (create false): a folder without one is said, and nothing is written', async () => {
   const empty = join(scratch, 'plain');
   mkdirSync(empty);

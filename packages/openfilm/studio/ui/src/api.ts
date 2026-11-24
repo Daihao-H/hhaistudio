@@ -4,6 +4,7 @@
  */
 import type { ExportJob } from '@/lib/export-jobs';
 import type { SubtitleStyle } from '@/lib/subtitles';
+import type { EffectChain } from './lib/effects/model.ts';
 import { studioHost, type HostWritingModel } from '@/lib/host';
 import { watchStudioVersion } from '@/lib/studio-version';
 
@@ -24,7 +25,13 @@ export type Clip = { src: string; id: string; at?: number; time?: [number] | [nu
   /** a video's sound alone (an <audio> of its file) */
   sound?: true;
   /** its look: class names for the film's styles, and its own CSS */
-  class?: string; style?: string; attrs?: Record<string, string> };
+  class?: string; style?: string; attrs?: Record<string, string>;
+  /** UI mirror of FilmClip.fx in film-doc.d.mts: an ordered chain of user-added effects */
+  fx?: EffectChain;
+  /** reserved for P1: independent left/right levels, in linear gain */
+  channelVolume?: { left?: number; right?: number };
+  /** reserved for P1: stereo balance or pan */
+  panner?: { balance?: number; mode?: 'balance' | 'pan' } };
 /** A caption track's `<track>` (SPEC §1 Captions): its WebVTT file on the film's time, its language and name. */
 export type TrackCaptions = { src: string; kind: 'captions' | 'subtitles'; srclang?: string; label?: string };
 export type Track = { clips: Clip[]; locked?: boolean; hidden?: boolean; muted?: boolean; attrs?: Record<string, string>; captions?: TrackCaptions };
@@ -82,9 +89,97 @@ export interface BreezeStatus {
   error?: string;
   license: string;
 }
+/** MOSS-Image 的 ComfyUI 服务（studio/server/moss.mjs）：在哪、有没有起来、三个权重在不在。 */
+export interface MossStatus {
+  folder: string;
+  configured: boolean;
+  running: boolean;
+  ready: boolean;
+  loading: boolean;
+  progress: number | null;
+  message: string;
+  port: number;
+  license: string;
+  weights: { dit: boolean; clip: boolean; vae: boolean };
+  weightsRoot: string;
+  missing?: string[];
+  error?: string;
+  /** 热加载与空闲释放：跑着几个任务、有没有排队中的释放、是否保持模型、空闲多久后释放 */
+  idle: { activeRuns: number; pendingRelease: boolean; keepWarm: boolean; idleReleaseMs: number };
+  /** ComfyUI 运行时：这台电脑上有没有、装到哪、这一版钉的是哪个包（src/local-image-runtime.mjs） */
+  runtime: { installed: boolean; target: string; version: string; bytes: number };
+}
+/** 一次出图走到哪：阶段、采样百分比（只有采样阶段有）、以及冷/热标识。 */
+export interface MossRun {
+  state: 'queued' | 'loading' | 'sampling' | 'decoding' | 'saving' | 'done' | 'failed' | 'cancelled' | 'timeout';
+  /** 旧字段，等同 percent；保留给已有调用方 */
+  pct: number | null;
+  /** 采样百分比；加载/解码阶段为 null（进度条应显示不确定状态，不要伪造 99%） */
+  percent: number | null;
+  stage: string | null;
+  message?: string;
+  cold?: boolean;
+  timings?: Record<string, number>;
+  at?: number;
+}
+/** 最近几次生成的分阶段耗时：冷/热各一条，以及空闲释放的当前状态。 */
+export interface MossMetrics {
+  runs: Array<{
+    taskId: string; promptId: string; size: { width: number; height: number }; steps: number; cold: boolean;
+    state: string; timings: Record<string, number>; endedAt: number;
+    durations: { startupMs: number | null; waitMs: number | null; samplingMs: number | null; decodeMs: number | null; totalMs: number | null };
+  }>;
+  idle: { activeRuns: number; pendingRelease: boolean; keepWarm: boolean; idleReleaseMs: number };
+  cold: MossMetrics['runs'][number] | null;
+  warm: MossMetrics['runs'][number] | null;
+}
+/** ComfyUI 运行时的安装任务：下载 → 校验 → 解压 → 完成，字节与百分比随任务走。 */
+export interface MossRuntimeJob {
+  phase: 'downloading' | 'verifying' | 'extracting' | 'done' | 'failed' | 'cancelled';
+  got: number;
+  total: number;
+  pct: number;
+  message?: string;
+  folder?: string;
+}
+/** 运行时的安装状态：装到哪个文件夹、本会话的任务（没点过就是 null）、以及钉死的安装包。 */
+export interface MossRuntimeState {
+  job: MossRuntimeJob | null;
+  target: string;
+  installed: boolean;
+  folder?: string;
+  expected: { version: string; file: string; bytes: number; sha256: string };
+}
+/** 一个权重文件的下载：已下字节、百分比、状态（running / verifying / done / failed / cancelled）。 */
+export interface MossDownloadJob {
+  key: string;
+  file: string;
+  got: number;
+  total: number;
+  pct: number;
+  state: 'running' | 'verifying' | 'done' | 'failed' | 'cancelled';
+  error?: string;
+}
 /** 一个可用的 Breeze 音色：内置的配音设计（instruction 说它的音色）、VoiceLab 里已存的预设（preset），
     或本机音色库里用 Breeze 复刻的音色（voice，生成时直接拿它的样本做零样本克隆）。 */
 export interface BreezeVoice { id: string; name: string; lang: 'zh' | 'en' | 'clone'; kind: 'design' | 'preset' | 'voice'; instruction?: string }
+
+/** 一个模型权重的下载（AI 音频分离）：进度 0..100 与它的状态（running / done / failed / cancelled）。 */
+export interface SeparationDownload { pct: number; state: string; error?: string }
+/** AI 音频分离（studio/server/separation.mjs）的一个模型：大小、许可证、装没装、在下载的进度。 */
+export interface SeparationModel { id: string; name: string; license: string; bytes: number; installed: boolean; default: boolean; download: SeparationDownload | null }
+/** 分离出来的一轨：`rel` 是它在这个工程内的相对路径，`duration` 是它的秒数。 */
+export interface SeparationStem { key: string; rel: string; duration: number }
+/** 一次分离任务：阶段、进度，以及分好的几轨（done 时）。 */
+export interface SeparationTask {
+  taskId: string;
+  state: 'running' | 'done' | 'error' | 'cancelled';
+  phase: 'decode' | 'infer' | 'mux' | 'done' | 'error';
+  progress: number;
+  message?: string;
+  stems?: SeparationStem[];
+  error?: string;
+}
 
 export class ApiError extends Error {
   constructor(message: string, readonly status: number, readonly body: Record<string, unknown>) {
@@ -127,10 +222,79 @@ export interface StudioPrefs {
   autoVersions?: boolean;
   /** the library drawer's categories as arranged in Settings › Advanced (lib/library-categories), null: OpenFilm's */
   libraryCategories?: { order: string[]; off: string[] } | null;
+  /** MOSS-Image 的 ComfyUI 是否在两次生成之间保持模型热加载（studio/server/prefs.mjs） */
+  mossKeepWarm?: boolean;
+  /** 空闲多久后卸载模型、释放显存（毫秒；0 = 从不） */
+  mossIdleReleaseMs?: number;
+  /** 性能档位：auto 按硬件自适应；speed/balanced/quality/custom（src/perf-profile.mjs） */
+  perfMode?: 'auto' | 'speed' | 'balanced' | 'quality' | 'custom';
+  /** custom 档位的手动参数（宽高/步数/cfg/CPU 线程/显存模式等） */
+  perfManual?: Record<string, number | boolean | string> | null;
+}
+
+/** 这台电脑的硬件与推荐运行参数（studio/server/performance.mjs，src/hardware-probe.mjs + perf-profile.mjs）。 */
+export interface PerformanceReport {
+  hardware: {
+    gpu: { vendor: string; name: string; totalVramGb: number | null; freeVramGb: number | null } | null;
+    backend: string;
+    backends: string[];
+    cpu: { physicalCores: number | null; logicalCores: number | null };
+    ram: { totalMb: number | null; freeMb: number | null };
+    modelDisk: { path: string; totalGb: number | null; freeGb: number | null; type: string };
+    unknown: string[];
+    probedAt: number;
+    fingerprint: string;
+  };
+  profile: {
+    mode: string;
+    image: { width: number; height: number; steps: number; cfg: number; hotKeep: number; idleReleaseMs: number };
+    vramMode: string;
+    cpuWorkers: number;
+    ramCacheMb: number;
+    hardwareVideo: boolean;
+    lowMemory: boolean;
+    reasons: Array<{ key: string; text: string }>;
+  };
+  tier: { key: string; cap: number; auto: number; steps: number } | null;
+  modes: Array<{ id: string; preset: unknown }>;
+  probeAt: number;
+  cached: boolean;
 }
 /** Where the projects library is (src/locations.mjs): the folder, its default, whether the person chose it, the free space on its disk, how many projects are in it. */
 export interface StudioLocation { path: string; default: string; chosen: boolean; free: number | null; count: number }
 export interface StudioLocations { projects: StudioLocation }
+/** 混音链校验里的一个问题：位置与说明（合法值已回落到默认）。 */
+export type MixProblem = { path: string; text: string };
+/** 示波器请求：哪一帧、多大、按哪种色彩空间与 range 解读，以及片段的 CSS 调色。 */
+export type ScopeAsk = {
+  path: string;
+  ms?: number;
+  width?: number;
+  colorSpace?: 'rec709' | 'hlg' | 'pq';
+  inputRange?: 'full' | 'video';
+  playing?: boolean;
+  style?: string | null;
+};
+/** 一帧的示波器数据：计数数组按小端 base64 传，界面解码后直接画。 */
+export type ScopeReport = {
+  width: number;
+  height: number;
+  step: number;
+  rowStep: number;
+  sampled: number;
+  columns: number;
+  colorSpace: 'rec709' | 'hlg' | 'pq';
+  inputRange: 'full' | 'video';
+  reference: 'rec709';
+  applied: string[];
+  skipped: string[];
+  elapsedMs: number;
+  cached?: boolean;
+  waveform: { bins: number; columns: number; data: string };
+  rgbParade: { bins: number; columns: number; r: string; g: string; b: string };
+  vectorscope: { size: number; data: string };
+  histogram: { r: string; g: string; b: string; luma: string };
+};
 /** Said on the window when they change, for what plays by them (the preview's proxies). */
 export const PREFS_EVENT = 'openfilm:prefs';
 /** Said on the window when the library moved, for the Projects list. */
@@ -143,6 +307,18 @@ export interface StudioProblem {
   what: string;
   agent?: string;
   step?: string;
+}
+
+/**
+ * `/api/get` answers with what the provider said while it worked, one line each, and then its receipt as JSON
+ * (studio/server/get.mjs): take the receipt, which starts at the `{` of the last line block.
+ * @param text what `api.make` gave back
+ */
+export function receiptOf(text: string): Record<string, unknown> {
+  const at = text.lastIndexOf('\n{');
+  const json = at >= 0 ? text.slice(at + 1) : text.trim().startsWith('{') ? text.trim() : '';
+  if (!json) throw new Error(text.trim().slice(0, 200) || 'the provider said nothing');
+  return JSON.parse(json) as Record<string, unknown>;
 }
 
 export const api = {
@@ -164,6 +340,31 @@ export const api = {
   breezeStart: () => call<BreezeStatus & { ok: true }>('breeze/start', { method: 'POST', json: {} }),
   /** 停掉 Studio 自己启动的那一个（别人启动的不动） */
   breezeStop: () => call<{ ok: true; stopped: boolean; status: BreezeStatus }>('breeze/stop', { method: 'POST', json: {} }),
+  /** MOSS-Image 的 ComfyUI（studio/server/moss.mjs）：状态、启动、停止、指定 ComfyUI 与权重文件夹 */
+  mossStatus: () => call<MossStatus>('local-image/status'),
+  mossStart: () => call<MossStatus & { ok: true }>('local-image/start', { method: 'POST', json: {} }),
+  mossStop: () => call<{ ok: true; stopped: boolean; external?: boolean; status: MossStatus }>('local-image/stop', { method: 'POST', json: {} }),
+  mossFolder: (path: string) => call<MossStatus>('local-image/folder', { method: 'PUT', json: { path } }),
+  mossWeights: (path: string) => call<MossStatus>('local-image/weights', { method: 'PUT', json: { path } }),
+  /** 换 ComfyUI 的端口：写进偏好，自己起的 ComfyUI 会重启 */
+  mossPort: (port: number) => call<{ port: number; restarted: boolean; status: MossStatus }>('local-image/port', { method: 'PUT', json: { port } }),
+  mossRun: (taskId: string) => call<MossRun>(`local-image/runs/${encodeURIComponent(taskId)}`),
+  /** 冷/热分阶段耗时与空闲释放状态（studio/server/moss.mjs 的 mossMetrics） */
+  mossMetrics: () => call<MossMetrics>('local-image/metrics'),
+  /** 立即卸载模型、把显存还回去（不动用户自己启动的 ComfyUI 进程） */
+  mossRelease: () => call<{ ok: boolean; released: boolean; reason?: string; status: MossStatus }>('local-image/release', { method: 'POST', json: {} }),
+  /** 这台电脑的硬件与自动性能档位（设置 › 性能） */
+  performance: () => call<PerformanceReport>('performance'),
+  /** 重新探测硬件（换显卡/加内存后不用重启 Studio） */
+  performanceDetect: () => call<PerformanceReport>('performance/detect', { method: 'POST', json: {} }),
+  /** 三个权重的按需下载：hf-mirror 优先、断点续传、sha256 校验后落位（src/local-image-download.mjs） */
+  mossDownloads: () => call<{ jobs: MossDownloadJob[] }>('local-image/downloads'),
+  mossDownload: (key: string) => call<{ jobs: MossDownloadJob[] }>('local-image/download', { method: 'POST', json: { key } }),
+  mossCancelDownload: () => call<{ jobs: MossDownloadJob[] }>('local-image/download/cancel', { method: 'POST', json: {} }),
+  /** ComfyUI 运行时：装到 Studio 自己的目录，下载 + 校验 + 解压都在服务端（src/local-image-runtime.mjs） */
+  mossRuntime: () => call<MossRuntimeState>('local-image/runtime'),
+  mossRuntimeInstall: () => call<MossRuntimeState>('local-image/runtime/download', { method: 'POST', json: {} }),
+  mossRuntimeCancel: () => call<MossRuntimeState>('local-image/runtime/cancel', { method: 'POST', json: {} }),
   projects: () => call<{ projects: Project[] }>('projects').then((r) => r.projects),
   prefs: () => call<StudioPrefs>('prefs'),
   /** where new projects and exports go, and the free space there */
@@ -178,7 +379,7 @@ export const api = {
   revealProject: (id: string) => call<object>(`projects/${encodeURIComponent(id)}/reveal`, { method: 'POST', json: {} }),
   /** one of them in the system's file manager */
   openLocation: (which: keyof StudioLocations) => call<{ ok: true }>(`locations/${which}`, { method: 'POST', json: {} }),
-  setPrefs: (patch: { proxies?: Partial<StudioPrefs['proxies']>; seenVersion?: string; projectsFolder?: string | null; keys?: unknown; autoVersions?: boolean; libraryCategories?: StudioPrefs['libraryCategories'] }) => call<StudioPrefs>('prefs', { method: 'PATCH', json: patch }).then((prefs) => {
+  setPrefs: (patch: { proxies?: Partial<StudioPrefs['proxies']>; seenVersion?: string; projectsFolder?: string | null; keys?: unknown; autoVersions?: boolean; libraryCategories?: StudioPrefs['libraryCategories']; mossKeepWarm?: boolean; mossIdleReleaseMs?: number; perfMode?: StudioPrefs['perfMode']; perfManual?: StudioPrefs['perfManual'] }) => call<StudioPrefs>('prefs', { method: 'PATCH', json: patch }).then((prefs) => {
     window.dispatchEvent(new Event(PREFS_EVENT));
     return prefs;
   }),
@@ -220,6 +421,19 @@ export const api = {
   patchSettings: (id: string, patch: { fps?: number | null; trackNames?: ProjectSettings['trackNames'] | null; trackHeights?: ProjectSettings['trackHeights'] | null; motionBlur?: MotionBlur | null }) => (
     call<{ settings: ProjectSettings }>(`${p(id)}/settings`, { method: 'PATCH', json: patch }).then((r) => r.settings)
   ),
+  /* multicam groups of the project (studio/server/multicam-groups.mjs): the whole list, read and written */
+  multicam: (id: string) => call<{ groups: unknown[] }>(`${p(id)}/multicam`).then((r) => r.groups),
+  putMulticam: (id: string, groups: unknown[]) => call<{ groups: unknown[] }>(`${p(id)}/multicam`, { method: 'PUT', json: { groups } }).then((r) => r.groups),
+  /** 项目的混音链（studio/server/mix-chain.mjs）：整份读写，非法值由服务端回落并报告 */
+  mix: (id: string) => call<{ chain: unknown; problems: MixProblem[] }>(`${p(id)}/mix`),
+  putMix: (id: string, chain: unknown) => call<{ chain: unknown; problems: MixProblem[] }>(`${p(id)}/mix`, { method: 'PUT', json: { chain } }),
+  /** 一帧的示波器数据（studio/server/scope-frame.mjs）：只读，不改动源文件或渲染结果 */
+  scopes: (id: string, ask: ScopeAsk, signal?: AbortSignal) => {
+    const query = new URLSearchParams({ what: 'scopes', path: ask.path, ms: String(Math.round(ask.ms ?? 0)), w: String(ask.width ?? 480), colorSpace: ask.colorSpace ?? 'rec709', range: ask.inputRange ?? 'full' });
+    if (ask.playing) query.set('playing', '1');
+    if (ask.style) query.set('style', ask.style);
+    return call<ScopeReport>(`${p(id)}/media?${query.toString()}`, { signal });
+  },
   /** its markers (`.film/markers.json`, lib/markers): the whole list, read and written */
   markers: (id: string) => call<{ markers: unknown }>(`${p(id)}/markers`).then((r) => r.markers),
   putMarkers: (id: string, markers: unknown[]) => call<{ markers: unknown }>(`${p(id)}/markers`, { method: 'PUT', json: { markers } }).then((r) => r.markers),
@@ -265,8 +479,20 @@ export const api = {
    * local model, or (`mask`) an already made one's alpha blurred by `feather` afresh. `folder`: the project's path.
    * Answers where the clipped picture shows, and how much of it was kept.
    */
-  cutoutFrame: (folder: string, body: { src?: string; at?: number; mask?: string; feather?: number }, signal?: AbortSignal) =>
-    call<{ src: string; kept: number; width: number; height: number }>('cutout', { method: 'POST', signal, json: { folder, ...body } }),
+  cutoutFrame: (folder: string, body: { src?: string; at?: number; mask?: string; region?: string; feather?: number; taskId?: string }, signal?: AbortSignal) =>
+    call<{ src: string; kept: number; width: number; height: number; kind?: 'video' | 'image'; region?: boolean }>('cutout', { method: 'POST', signal, json: { folder, ...body } }),
+  /* AI 音频四轨分离（studio/server/separation.mjs）：模型与它们的下载，一次任务与它的几轨 */
+  /** 可用的模型：大小、许可证、装没装、正在下载到哪 */
+  separationModels: () => call<{ models: SeparationModel[] }>('separation/models').then((r) => r.models),
+  /** 开始下载一个模型（服务端在后台下）：进度读 models 里它的 `download.pct` */
+  separationInstall: (id: string) => call<{ ok: true }>(`separation/models/${encodeURIComponent(id)}/install`, { method: 'POST', json: {} }),
+  /** 开始分离：`project` 是工程文件夹的绝对路径，`rel` 是素材在工程内的相对路径 */
+  separationStart: (body: { project: string; rel: string; stems: string[]; model: string }) =>
+    call<{ taskId: string }>('separation/start', { method: 'POST', json: body }),
+  /** 问一次任务：阶段、进度，done 时还有分好的几轨 */
+  separationTask: (taskId: string) => call<SeparationTask>(`separation/tasks/${encodeURIComponent(taskId)}`),
+  /** 取消一次任务 */
+  separationCancel: (taskId: string) => call<{ ok: true }>('separation/cancel', { method: 'POST', json: { taskId } }),
   /** The project's own cover for its card (studio/server/cover.mjs): a picture from this computer, a picture of the project,
       the film at `ms`, or none (null: its film's poster again). Each answers when it was set. */
   setCover: (id: string, from: { file: Blob } | { path: string } | { ms: number }) => call<{ cover: number | null }>(`${p(id)}/cover`,

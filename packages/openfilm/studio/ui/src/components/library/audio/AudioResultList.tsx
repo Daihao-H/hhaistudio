@@ -10,15 +10,17 @@
  * away leaves the list only — the file stays on disk. A row dragged from here carries what the preview's drag carries.
  */
 import React from 'react';
-import { ChevronDown, CircleAlert, Download, ExternalLink, FolderPlus, Heart, Pause, Pencil, Play, Plus, RefreshCw, Square, Trash2 } from 'lucide-react';
+import { ChevronDown, CircleAlert, Download, ExternalLink, FolderPlus, Heart, Pause, Pencil, Play, Plus, RefreshCw, Square, Trash2, X } from 'lucide-react';
 import { useT } from '@/i18n';
 import {
   addFolder, assignResult, groupResults, hideResult, removeFolder, renameFolder, resultKeyOf, toggleSection,
   type AudioDomain, type ResultFolders, type ResultSection,
 } from '@/lib/audio-result-folders';
-import { clearResourceDrag, dragPicture, setResourceDragData } from '@/lib/resource-drag';
+import { canDragOutFiles, clearResourceDrag, dragPicture, exportFilesToFolder, setResourceDragData, startNativeFileDrag } from '@/lib/resource-drag';
+import { SelectionModel } from '@/lib/selection';
 import { AudioPeakWave, savedWaveUrl } from './AudioPeakWave';
-import { AudioClipDialog, type AudioClipSource } from './AudioClipDialog';
+import type { AudioPreviewItem } from './AudioPreview';
+import type { Player } from '../AudioList';
 
 export type AudioResultState = 'running' | 'done' | 'failed';
 
@@ -40,6 +42,8 @@ export interface AudioResultItem {
   from?: string;
   /** what it was made as: put in the automatic section of its kind, whatever its name says */
   verb?: AudioDomain;
+  /** how long the made file is, in ms: a drag onto the timeline puts the clip down at its real length */
+  durationMs?: number;
 }
 
 /** How long a first click on the bin waits for the second, in ms. */
@@ -48,7 +52,9 @@ const CONFIRM_MS = 3000;
 const FIELD = 'h-6 min-w-0 flex-1 rounded-md bg-[var(--bg-field)] px-1.5 text-[11.5px] text-[var(--text)] outline-none placeholder:text-[var(--text-faint)] focus:ring-1 focus:ring-[var(--accent)]';
 const SMALL = 'rounded-md px-1.5 py-0.5 text-[11px] font-medium text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text)]';
 
-export function AudioResultList({ items, folders, onFoldersChange, favorites = [], onFavorite, onAdd, onDownload, onRetry, onCancel, onDetails }: {
+export function AudioResultList({ domain, audioPlayer, items, folders, onFoldersChange, favorites = [], onFavorite, onAdd, onDownload, onRetry, onCancel, onDetails }: {
+  domain: AudioDomain;
+  audioPlayer: Player<AudioPreviewItem>;
   items: AudioResultItem[];
   /** the shape this project's list keeps: its folders, assignments, folded sections and rows put away */
   folders: ResultFolders;
@@ -68,10 +74,7 @@ export function AudioResultList({ items, folders, onFoldersChange, favorites = [
   onDetails?: (item: AudioResultItem) => void;
 }) {
   const t = useT();
-  const [hearing, setHearing] = React.useState<string | null>(null);
   const [open, setOpen] = React.useState<string | null>(null);
-  /* the done one being previewed: its part picked there is what a drag puts in the film */
-  const [clip, setClip] = React.useState<AudioClipSource | null>(null);
   /* the row whose bin waits for the second click */
   const [confirming, setConfirming] = React.useState<string | null>(null);
   const confirmTimer = React.useRef<number | null>(null);
@@ -83,29 +86,50 @@ export function AudioResultList({ items, folders, onFoldersChange, favorites = [
   const [madeName, setMadeName] = React.useState('');
   const [renaming, setRenaming] = React.useState<string | null>(null);
   const [renameName, setRenameName] = React.useState('');
-  const audio = React.useRef<HTMLAudioElement>(null);
+  /* 多选：Ctrl/⌘ 单个、Shift 区间、Ctrl/⌘+A 全选、Delete 两段确认后整批移出列表 */
+  const chooser = React.useRef(new SelectionModel());
+  const [selected, setSelected] = React.useState<ReadonlySet<string>>(() => new Set());
+  /* 真实文件在哪（拖出到资源管理器、导出用）：做出来的文件都在项目的 saved/ 下，路径由服务端解析 */
+  const [abs, setAbs] = React.useState<Record<string, string>>({});
+  const [exported, setExported] = React.useState<string | null>(null);
+  React.useEffect(() => {
+    const want = [...new Set(items.filter((one) => one.state === 'done' && one.path).map((one) => one.path!))];
+    if (!want.length) return;
+    let live = true;
+    void fetch('/api/saved/files/abs', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ paths: want }) })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((j: { files?: Record<string, string | null> } | null) => {
+        if (!live || !j?.files) return;
+        const found: Record<string, string> = {};
+        for (const [key, one] of Object.entries(j.files)) if (one) found[key] = one;
+        setAbs(found);
+      })
+      .catch(() => { /* 拿不到就不带 ⌥ 拖出与导出，普通拖拽照旧 */ });
+    return () => { live = false; };
+  }, [items]);
+  const [batchArmed, setBatchArmed] = React.useState(false);
+  const batchTimer = React.useRef<number | null>(null);
+  const shell = React.useRef<HTMLDivElement>(null);
 
-  React.useEffect(() => () => { if (confirmTimer.current) window.clearTimeout(confirmTimer.current); }, []);
+  React.useEffect(() => () => {
+    if (confirmTimer.current) window.clearTimeout(confirmTimer.current);
+    if (batchTimer.current) window.clearTimeout(batchTimer.current);
+  }, []);
 
-  const preview = (item: AudioResultItem) => {
+  const previewId = (item: AudioResultItem) => `generated:${domain}:${resultKeyOf(item)}`;
+  const hear = (item: AudioResultItem) => {
     if (!item.play) return;
-    setClip({
+    audioPlayer.toggle({
+      id: previewId(item),
       name: item.name,
       playUrl: `/api/saved/file?path=${encodeURIComponent(item.play)}`,
       peaksUrl: savedWaveUrl(item.play),
-      /* a file already in the project is dropped as itself; one only in Saved is dropped as its Saved copy */
+      sourceLabel: `AI · ${t(`assetDrawer.cat_${domain === 'tts' ? 'voice' : domain === 'music' ? 'music' : 'sound'}`)}`,
+      ...(item.durationMs ? { durationMs: item.durationMs } : {}),
       dragBase: item.path
-        ? { path: item.path, name: item.name, kind: 'audio' }
-        : { path: item.play, name: item.name, kind: 'audio', saved: item.play },
+        ? { path: item.path, name: item.name, kind: 'audio', ...(item.durationMs ? { durationMs: item.durationMs } : {}) }
+        : { path: item.play, name: item.name, kind: 'audio', saved: item.play, ...(item.durationMs ? { durationMs: item.durationMs } : {}) },
     });
-  };
-
-  const hear = (item: AudioResultItem) => {
-    const el = audio.current;
-    if (!el || !item.play) return;
-    if (hearing === item.id) { el.pause(); setHearing(null); return; }
-    el.src = `/api/saved/file?path=${encodeURIComponent(item.play)}`;
-    void el.play().then(() => setHearing(item.id), () => setHearing(null));
   };
 
   const disarm = (key: string) => {
@@ -118,10 +142,12 @@ export function AudioResultList({ items, folders, onFoldersChange, favorites = [
   const bin = (item: AudioResultItem) => {
     const key = resultKeyOf(item);
     if (confirming === key) {
+      if (audioPlayer.item?.id === previewId(item)) audioPlayer.close();
       if (confirmTimer.current) { window.clearTimeout(confirmTimer.current); confirmTimer.current = null; }
       setConfirming(null);
-      if (hearing === item.id) { audio.current?.pause(); setHearing(null); }
       if (open === item.id) setOpen(null);
+      chooser.current.remove(key);
+      setSelected(new Set(chooser.current.ids));
       onFoldersChange(hideResult(folders, key));
       return;
     }
@@ -133,10 +159,19 @@ export function AudioResultList({ items, folders, onFoldersChange, favorites = [
   /* a row dragged to the timeline carries the same as the preview's drag: the project's file as itself, one only in
      Saved as its Saved copy */
   const startDrag = (e: React.DragEvent<HTMLDivElement>, item: AudioResultItem) => {
+    /* ⌥/Alt：把真实文件交给系统（资源管理器、别的软件）。多选时带选中的这些，路径取自挂载时解析好的绝对路径 */
+    if (e.altKey && canDragOutFiles()) {
+      const keys = selected.has(resultKeyOf(item)) ? items.filter((one) => selected.has(resultKeyOf(one))) : [item];
+      const paths = keys.map((one) => (one.path ? abs[one.path] : null)).filter((one): one is string => Boolean(one));
+      if (paths.length && startNativeFileDrag(paths)) {
+        e.dataTransfer.effectAllowed = 'copy';
+        return;
+      }
+    }
     const payload = item.path
-      ? { path: item.path, name: item.name, kind: 'audio' as const }
+      ? { path: item.path, name: item.name, kind: 'audio' as const, ...(item.durationMs ? { durationMs: item.durationMs } : {}) }
       : item.play
-        ? { path: item.play, name: item.name, kind: 'audio' as const, saved: item.play }
+        ? { path: item.play, name: item.name, kind: 'audio' as const, saved: item.play, ...(item.durationMs ? { durationMs: item.durationMs } : {}) }
         : null;
     if (!payload) { e.preventDefault(); return; }
     setResourceDragData(e.dataTransfer, payload);
@@ -178,35 +213,144 @@ export function AudioResultList({ items, folders, onFoldersChange, favorites = [
   const sections = groupResults(items, folders);
   const shown = sections.reduce((n, section) => n + section.items.length, 0);
 
+  /* 折叠起来的段不参与连选：Shift 的区间只跨看得见的行 */
+  const visible = React.useMemo(
+    () => sections.filter((section) => !folders.collapsed.includes(section.id)).flatMap((section) => section.items),
+    [sections, folders.collapsed],
+  );
+  const order = visible.map(resultKeyOf);
+
+  React.useEffect(() => {
+    chooser.current.setOrder(order);
+    setSelected(new Set(chooser.current.ids));
+    /* order 的同一个序列不必因为数组重算就再设一次 */
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [order.join('\u0000')]);
+
+  const syncSelected = () => setSelected(new Set(chooser.current.ids));
+
+  const choose = (item: AudioResultItem, e: React.MouseEvent) => {
+    /* 行尾的按钮（+、下载、收藏、详情、垃圾桶）各有自己的事，点它们不算选行；整行其余地方都算（按住 Ctrl/⌘/Shift 时播放与预览也让给选行） */
+    if ((e.target as HTMLElement | null)?.closest('[data-result-actions]')) return;
+    chooser.current.click(resultKeyOf(item), { ctrl: e.ctrlKey || e.metaKey, shift: e.shiftKey });
+    setBatchArmed(false);
+    syncSelected();
+    /* A plain click opens and auditions it, like a local library row; modifier clicks stay selection-only. */
+    if (!(e.ctrlKey || e.metaKey || e.shiftKey)) hear(item);
+  };
+
+  const clearSelection = () => {
+    if (batchTimer.current) { window.clearTimeout(batchTimer.current); batchTimer.current = null; }
+    chooser.current.clear();
+    setBatchArmed(false);
+    syncSelected();
+  };
+
+  /* 导出（多选拖出的降级）：把选中的结果各复制一份到人挑的文件夹 */
+  const exportSelected = async () => {
+    const paths = items.filter((one) => selected.has(resultKeyOf(one)) && one.path).map((one) => abs[one.path!]).filter((one): one is string => Boolean(one));
+    if (!paths.length) return;
+    const done = await exportFilesToFolder(paths, t('audioWork.result.exportSelected'));
+    if (done.cancelled) return;
+    setExported(done.ok
+      ? t('audioWork.result.exported').replace('{n}', String(done.copied)).replace('{folder}', done.folder ?? '')
+      : t('audioWork.result.exportFailed'));
+  };
+
+  /* 批量移出列表：第一下只是武装（和行的垃圾桶一样两段确认），第二下才动手；磁盘文件一律不删 */
+  const removeSelected = () => {
+    const keys = [...chooser.current.ids];
+    if (!keys.length) return;
+    if (!batchArmed) {
+      setBatchArmed(true);
+      if (batchTimer.current) window.clearTimeout(batchTimer.current);
+      batchTimer.current = window.setTimeout(() => { setBatchArmed(false); batchTimer.current = null; }, CONFIRM_MS);
+      return;
+    }
+    if (batchTimer.current) { window.clearTimeout(batchTimer.current); batchTimer.current = null; }
+    const gone = new Set(keys);
+    for (const item of items) {
+      if (!gone.has(resultKeyOf(item))) continue;
+      if (audioPlayer.item?.id === previewId(item)) audioPlayer.close();
+      if (open === item.id) setOpen(null);
+    }
+    let next = folders;
+    for (const key of keys) next = hideResult(next, key);
+    if (next !== folders) onFoldersChange(next);
+    chooser.current.clear();
+    setSelected(new Set());
+    setBatchArmed(false);
+  };
+
+  const keyDown = (e: React.KeyboardEvent) => {
+    const el = e.target as HTMLElement | null;
+    if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable)) return;
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a') {
+      e.preventDefault();
+      e.stopPropagation();
+      chooser.current.selectAll();
+      setBatchArmed(false);
+      syncSelected();
+      return;
+    }
+    if (e.key === 'Escape') {
+      if (selected.size) {
+        e.stopPropagation();
+        clearSelection();
+      }
+      return;
+    }
+    if (e.key === 'Delete') {
+      e.preventDefault();
+      e.stopPropagation();
+      removeSelected();
+    }
+  };
+
+  /* 按一下列表就把键盘交给它：Ctrl/⌘+A、Delete、Esc 只在这个列表里生效 */
+  const focusList = (e: React.PointerEvent) => {
+    const el = e.target as HTMLElement | null;
+    if (el?.closest('button,input,textarea,select,a,[contenteditable="true"]')) return;
+    shell.current?.focus({ preventScroll: true });
+  };
+
   const row = (item: AudioResultItem) => {
     const key = resultKeyOf(item);
     const armed = confirming === key;
     const draggable = item.state === 'done' && Boolean(item.path || item.play);
     return (
       <div key={item.id} draggable={draggable} data-result-row={key}
+        aria-selected={selected.has(key)}
+        onClick={(e) => choose(item, e)}
         onDragStart={(e) => startDrag(e, item)}
         onDragEnd={() => { clearResourceDrag(); setDragging(null); setOver(null); }}
         onMouseLeave={() => disarm(key)}
-        className="group rounded-lg border border-[var(--border)] bg-[var(--bg-field)] px-2.5 py-2">
+        className={`group rounded-lg border bg-[var(--bg-field)] px-2.5 py-2 ${selected.has(key)
+          ? 'border-[var(--accent)] ring-1 ring-[var(--accent)]'
+          : 'border-[var(--border)]'}`}>
         <div className="flex items-center gap-2">
           {item.state === 'done' && item.play ? (
-            <button type="button" onClick={() => hear(item)} aria-label={t('audioWork.result.play')}
+            <button type="button"
+              onClick={(e) => { if (e.ctrlKey || e.metaKey || e.shiftKey) return; e.stopPropagation(); hear(item); }}
+              aria-label={t('audioWork.result.play')}
               className="grid h-7 w-7 shrink-0 place-items-center rounded-full bg-[var(--bg-pressed)] text-[var(--text)] transition hover:bg-[var(--bg-hover)]">
-              {hearing === item.id ? <Pause size={12} fill="currentColor" /> : <Play size={12} fill="currentColor" />}
+              {audioPlayer.item?.id === previewId(item) && audioPlayer.playing ? <Pause size={12} fill="currentColor" /> : <Play size={12} fill="currentColor" />}
             </button>
           ) : item.state === 'running' ? (
             <span className="grid h-7 w-7 shrink-0 place-items-center rounded-full bg-[var(--bg-pressed)] text-[var(--accent)]"><RefreshCw size={12} className="animate-spin" /></span>
           ) : (
             <span className="grid h-7 w-7 shrink-0 place-items-center rounded-full bg-[var(--bg-pressed)] text-[var(--err)]"><CircleAlert size={12} /></span>
           )}
-          <button type="button" onClick={() => preview(item)} disabled={item.state !== 'done' || !item.play}
+          <button type="button"
+            onClick={(e) => { if (e.ctrlKey || e.metaKey || e.shiftKey) return; e.stopPropagation(); hear(item); }}
+            disabled={item.state !== 'done' || !item.play}
             title={item.state === 'done' && item.play ? t('audioClip.dragToTimeline') : undefined}
             className="min-w-0 flex-1 text-left disabled:cursor-default">
             <span className="block truncate text-[12.5px] font-medium text-[var(--text)]">{item.name}</span>
             {item.summary ? <span className="block truncate text-[11px] text-[var(--text-faint)]">{item.summary}</span> : null}
-            {item.state === 'done' && item.play ? <AudioPeakWave url={savedWaveUrl(item.play)} className="mt-1 h-3" /> : null}
+            {item.state === 'done' && item.play ? <AudioPeakWave url={savedWaveUrl(item.play)} played={audioPlayer.item?.id === previewId(item) && audioPlayer.duration > 0 ? audioPlayer.time / audioPlayer.duration : 0} className="mt-1 h-3" /> : null}
           </button>
-          <span className="flex shrink-0 items-center gap-0.5">
+          <span data-result-actions className="flex shrink-0 items-center gap-0.5">
             {item.state === 'done' ? (
               <>
                 {onAdd ? (
@@ -265,8 +409,36 @@ export function AudioResultList({ items, folders, onFoldersChange, favorites = [
   };
 
   return (
-    <div className="flex min-h-0 min-w-0 flex-col">
-      <audio ref={audio} onEnded={() => setHearing(null)} className="hidden" />
+    <div ref={shell} tabIndex={-1} onKeyDown={keyDown} onPointerDown={focusList}
+      className="flex min-h-0 min-w-0 flex-col outline-none">
+      {/* 批量移出：已选 N 项；和行里的垃圾桶一样，第一下武装、第二下才动手，文件留在磁盘上 */}
+      {selected.size ? (
+        <div className="sticky top-0 z-10 mb-2 flex items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--bg-raised)] px-2 py-1">
+          <span className="min-w-0 flex-1 truncate text-[11px] tabular-nums text-[var(--text-muted)]">
+            {t('audioWork.result.selectionCount').replace('{n}', String(selected.size))}
+          </span>
+          {canDragOutFiles() ? (
+            <button type="button" onClick={() => void exportSelected()} title={t('audioWork.sfxLib.exportSelected')}
+              className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)]">
+              <Download size={11} />{t('audioWork.sfxLib.exportSelected')}
+            </button>
+          ) : null}
+          <button type="button" onClick={removeSelected}
+            className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] transition hover:bg-[var(--bg-hover)] ${batchArmed
+              ? 'text-[var(--err)]'
+              : 'text-[var(--text-muted)] hover:text-[var(--text)]'}`}>
+            <Trash2 size={11} />{batchArmed ? t('audioWork.result.confirmRemove') : t('audioWork.result.remove')}
+          </button>
+          <button type="button" onClick={clearSelection} aria-label={t('audioWork.result.clearSelection')}
+            title={t('audioWork.result.clearSelection')}
+            className="grid h-5 w-5 place-items-center rounded text-[var(--text-faint)] hover:bg-[var(--bg-hover)] hover:text-[var(--text)]">
+            <X size={11} />
+          </button>
+        </div>
+      ) : null}
+      {exported ? (
+        <div className="mb-2 rounded-md border border-[var(--border)] bg-[var(--bg-raised)] px-2 py-1 text-[11px] text-[var(--text-muted)]">{exported}</div>
+      ) : null}
       {shown ? (
         <div className="flex flex-col gap-2">
           {/* a folder of the person's own, named in place (no window.prompt: the desktop shell has none) */}
@@ -344,7 +516,6 @@ export function AudioResultList({ items, folders, onFoldersChange, favorites = [
       ) : (
         <p className="py-3 text-[11.5px] leading-relaxed text-[var(--text-faint)]">{t('audioWork.result.none')}</p>
       )}
-      <AudioClipDialog source={clip} onClose={() => setClip(null)} />
     </div>
   );
 }

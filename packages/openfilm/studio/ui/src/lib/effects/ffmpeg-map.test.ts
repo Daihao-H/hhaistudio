@@ -1,0 +1,95 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import './index.ts';
+import { hasFfmpegMapping, ffmpegStepOf, unsupportedReasonOf } from './ffmpeg-map.ts';
+import { notesAcross } from './export-map.ts';
+import { EFFECT_IDS } from './defaults.ts';
+import type { EffectChain, EffectInstance } from './model.ts';
+
+const source = (path: string): string => readFileSync(new URL(path, import.meta.url), 'utf8');
+
+const inst = (effectId: string, params: Record<string, number> = {}): EffectInstance =>
+  ({ id: 'x', effectId, params, enabled: true });
+
+const filterOf = (effectId: string, params?: Record<string, number>): string =>
+  ffmpegStepOf(inst(effectId, params))?.filter ?? '';
+
+test('CSS adjustments translate with their own units, as the clip look already does', () => {
+  /* brightness(1.2) is eq's additive 0.2 */
+  assert.equal(filterOf(EFFECT_IDS.brightness, { amount: 20 }), 'eq=brightness=0.2');
+  assert.equal(filterOf(EFFECT_IDS.brightness, { amount: -40 }), 'eq=brightness=-0.4');
+  /* contrast(0.5) and saturate(1.5) are multipliers */
+  assert.equal(filterOf(EFFECT_IDS.contrast, { amount: -50 }), 'eq=contrast=0.5');
+  assert.equal(filterOf(EFFECT_IDS.saturate, { amount: 50 }), 'hue=s=1.5');
+  assert.equal(filterOf(EFFECT_IDS.hue, { amount: -30 }), 'hue=h=-30');
+  /* grayscale(100%) is a saturation of 0, not a filter of its own */
+  assert.equal(filterOf(EFFECT_IDS.grayscale, { amount: 100 }), 'hue=s=0');
+  assert.equal(filterOf(EFFECT_IDS.grayscale, { amount: 50 }), 'hue=s=0.5');
+});
+
+test('an even blur becomes gblur’s standard deviation, and sharpen the preview’s own kernel strength', () => {
+  /* CSS blur radius is twice the standard deviation */
+  assert.equal(filterOf(EFFECT_IDS.gaussian, { amount: 10 }), 'gblur=sigma=5');
+  assert.equal(filterOf(EFFECT_IDS.sharpen, { amount: 100 }), 'unsharp=5:5:2');
+  assert.equal(filterOf(EFFECT_IDS.sharpen, { amount: 25 }), 'unsharp=5:5:0.5');
+});
+
+test('out-of-range numbers are clamped to what a filter takes, never passed through raw', () => {
+  assert.equal(filterOf(EFFECT_IDS.brightness, { amount: 500 }), 'eq=brightness=1');
+  assert.equal(filterOf(EFFECT_IDS.contrast, { amount: -500 }), 'eq=contrast=0');
+  assert.equal(filterOf(EFFECT_IDS.hue, { amount: 400 }), 'hue=h=180');
+  assert.equal(filterOf(EFFECT_IDS.gaussian, { amount: 0 }), 'gblur=sigma=0.1', 'a filter with a zero sigma is not asked for');
+  assert.equal(filterOf(EFFECT_IDS.grayscale, { amount: 140 }), 'hue=s=0');
+});
+
+test('an instance with no stored parameter reads the registered default, so no second default exists', () => {
+  /* every adjustment is neutral at 0, and the step says so rather than guessing */
+  assert.equal(filterOf(EFFECT_IDS.brightness), 'eq=brightness=0');
+  assert.equal(filterOf(EFFECT_IDS.contrast), 'eq=contrast=1');
+  assert.equal(filterOf(EFFECT_IDS.sharpen), 'unsharp=5:5:0');
+});
+
+test('the alpha effects are refused with a reason, and a fixed item is not an export effect at all', () => {
+  for (const id of [EFFECT_IDS.dropShadow, EFFECT_IDS.stroke, EFFECT_IDS.innerShadow]) {
+    assert.equal(hasFfmpegMapping(id), false, id);
+    assert.equal(ffmpegStepOf(inst(id)), null, id);
+    assert.match(unsupportedReasonOf(id), /^effects\.export\.note\./, id);
+  }
+  assert.equal(unsupportedReasonOf('vendor.thing'), 'effects.export.note.unknown');
+  for (const id of [EFFECT_IDS.fixedMotion, EFFECT_IDS.fixedVolume, EFFECT_IDS.fixedChannelVolume]) {
+    assert.equal(hasFfmpegMapping(id), false, 'a clip field is already in the frames');
+  }
+});
+
+test('a film’s notes are one per effect id, read across every clip (E-10)', () => {
+  const one: EffectChain = { effects: [
+    { id: 's1', effectId: EFFECT_IDS.dropShadow, params: {}, enabled: true },
+    { id: 'b1', effectId: EFFECT_IDS.brightness, params: { amount: 10 }, enabled: true },
+  ] };
+  const two: EffectChain = { effects: [
+    { id: 's2', effectId: EFFECT_IDS.dropShadow, params: {}, enabled: true },
+    { id: 'k1', effectId: EFFECT_IDS.stroke, params: {}, enabled: true },
+  ] };
+  /* three clips with shadows are one line in the tray, not three; the supported brightness never appears */
+  assert.deepEqual(notesAcross([one, two]).map((n) => n.effectId), [EFFECT_IDS.dropShadow, EFFECT_IDS.stroke]);
+  assert.deepEqual(notesAcross([{ effects: [] }, { effects: [] }]), []);
+});
+
+test('the dialog, the job, the tray and the server are all wired to those notes', () => {
+  const center = source('../../components/export/ExportCenter.tsx');
+  assert.match(center, /props\.fxNotes\?\.\(\)/, 'the notes are read off the film when a request is built');
+  assert.equal((center.match(/\.\.\.fx\(\)/g) ?? []).length, 4, 'every frame-rendering request carries them');
+  const jobs = source('../export-jobs.ts');
+  assert.match(jobs, /fxNotes\?: readonly FxEffectNote\[\]/, 'the request takes them');
+  assert.match(jobs, /fxNotes\?: FxEffectNote\[\]/, 'the job carries them back');
+  assert.match(jobs, /log\?: string\[\]/, 'and the renderer’s lines have somewhere to go');
+  const view = source('../../components/ProjectView.tsx');
+  assert.match(view, /fxNotes=\{fxExportNotes\}/, 'the document is what they are read from');
+  const tray = source('../../components/export/ExportTray.tsx');
+  assert.match(tray, /job\.fxNotes\?\.length/, 'a finished export says what it left out');
+  assert.match(tray, /whole && job\.log\?\.length/, 'a failed one can be read line by line');
+  const server = source('../../../../server/exports.mjs');
+  assert.match(server, /! fx: /, 'and the log says it too, in the file’s own record');
+  assert.match(server, /keepLog\(rendered\)/, 'a video’s log is kept between the frames done and the file finished');
+});

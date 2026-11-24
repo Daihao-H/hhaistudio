@@ -44,6 +44,7 @@ import { landing } from './providers/common.mjs';
 import { inside } from './files.mjs';
 import { saveFile } from './saved.mjs';
 import { LocalError, explain } from '../../src/local-errors.mjs';
+import { cutoutProgress } from '../../src/cutout-progress.mjs';
 import { logRun } from '../../src/local-log.mjs';
 import { voiceModels } from '../../src/local-engines.mjs';
 import { selfCheck } from './selfcheck.mjs';
@@ -57,7 +58,7 @@ import { ffmpeg } from '../../src/shared.mjs';
 /**
  * What a model is, for its page: what it is for (`kind`), who made it and where they publish it, its license, and
  * about how much memory it takes while it runs (measured).
- * @typedef {{ kind: 'asr' | 'cutout' | 'music' | 'sfx' | 'tts' | 'clon', name: string, by: string, site: string, license: string, memoryMb: number }} About
+ * @typedef {{ kind: 'asr' | 'cutout' | 'image' | 'music' | 'sfx' | 'tts' | 'clon', name: string, by: string, site: string, license: string, memoryMb: number }} About
  */
 
 /**
@@ -72,6 +73,9 @@ const ABOUT = {
   'whisper-small': { kind: 'asr', name: 'Whisper Small', by: 'OpenAI', site: 'github.com/openai/whisper', license: 'MIT', memoryMb: 1800 },
   'whisper-large-v3-turbo': { kind: 'asr', name: 'Whisper Large v3 Turbo', by: 'OpenAI', site: 'github.com/openai/whisper', license: 'MIT', memoryMb: 2400 },
   'birefnet-lite': { kind: 'cutout', name: 'BiRefNet Lite', by: 'Nankai University', site: 'github.com/ZhengPeng7/BiRefNet', license: 'MIT', memoryMb: 2600 },
+  /* 图片生成：不是资料库里的模型，是这台机器上的 ComfyUI（studio/server/moss.mjs）；三个权重是用户自己的文件，
+     不随安装包分发。DiT 是 Apache-2.0，编码器与 VAE 的许可还在核对（方案 §5 的硬前置）。 */
+  'moss_image_int8': { kind: 'image', name: 'MOSS-Image INT8', by: 'OpenMOSS', site: 'hf-mirror.com/Comfy-Org/MOSS-Image', license: 'Apache-2.0（DiT）· 编码器/VAE 待核对', memoryMb: 12000 },
   'ace-step-1.5-turbo': { kind: 'music', name: 'ACE-Step 1.5 Turbo', by: 'ACE-Step', site: 'github.com/ace-step', license: 'Apache-2.0', memoryMb: 2600 },
   'stable-audio-3-small-sfx': { kind: 'sfx', name: 'Stable Audio 3 Small', by: 'Stability AI', site: 'stability.ai', license: 'Stability AI Community License', memoryMb: 1600 },
   /* 语音与克隆的模型：不是资料库里的模型，是这台机器上的引擎（src/local-engines.mjs）。权重都在 audio.cpp 的
@@ -151,6 +155,13 @@ export function localModels() {
   });
 }
 
+/** 每个本地模型的许可事实（D-16「模型与许可」页）：名称、作者、来源与协议，不取决于是否已安装。 */
+export function localLicenses() {
+  return Object.entries(ABOUT).map(([id, one]) => ({
+    id, kind: one.kind, name: one.name, by: one.by, site: one.site, license: one.license,
+  }));
+}
+
 /** A name of its own for what is made now: `sfx-20261116-1530`. */
 function stamp() {
   const now = new Date();
@@ -165,6 +176,35 @@ function taskName() {
 
 /** The runs going on now, by their task id, so that one of them can be stopped — or waited on a while longer. */
 const running = new Map();
+
+/**
+ * 跑完的运行：结果或失败在这里留 10 分钟，界面切走再回来时按 taskId 取走。
+ * 以前一次运行活在请求里，页面一走就被 abort；现在请求只负责开跑，跑的结果留在这里。
+ * @type {Map<string, { state: 'done' | 'failed', result?: Record<string, unknown>, error?: { message: string, code?: string, action?: string }, at: number }>}
+ */
+const finished = new Map();
+const FINISHED_TTL_MS = 10 * 60 * 1000;
+
+/**
+ * 记下一次运行的结果，顺手清掉超期的旧结果。
+ * @param {string} task
+ * @param {{ state: 'done' | 'failed', result?: Record<string, unknown>, error?: { message: string, code?: string, action?: string } }} one
+ */
+function finish(task, one) {
+  finished.set(task, { ...one, at: Date.now() });
+  for (const [id, held] of finished) if (Date.now() - held.at > FINISHED_TTL_MS) finished.delete(id);
+}
+
+/**
+ * 失败统一成界面能说的话：一行中文 + 下一步。
+ * @param {unknown} e
+ */
+function failure(e) {
+  const http = e instanceof HttpError ? e : answer(e);
+  const ex = errorExtra(http);
+  const action = /** @type {any} */ (http.extra)?.action;
+  return { message: http.message, ...(ex.code ? { code: ex.code } : {}), ...(typeof action === 'string' && action ? { action } : {}) };
+}
 
 /**
  * 一次运行的外层时钟：到点就 abort；「继续等待」每次再给 600s，最多两次（§3.2-D 的有界续等）。运行中可查剩余时间，
@@ -399,9 +439,7 @@ async function generateRoute(req, res) {
       action: '在「风格」里写一句，比如「温暖钢琴」。',
     });
   }
-  /* the page gone (the request closed): the run stops with it */
   const controller = new AbortController();
-  res.once('close', () => { if (!res.writableEnded) controller.abort(); });
   const started = Date.now();
   /* 两层时限的外层（§3.2-D）：没在本机加载过按冷载算（sfx/music 900s），加载过按热载算（300s）；
      内层 get.mjs 的上限由 timeoutSec 传下去，永远比外层晚 60s，所以先到的一定是这一层。 */
@@ -411,43 +449,53 @@ async function generateRoute(req, res) {
   let timedOut = false;
   const clock = armClock(task, controller, limit, () => { timedOut = true; controller.abort(); });
   running.set(task, clock);
-  let text = '';
-  /** @type {string[]} */
-  const warnings = [];
-  /** @type {string | null} */
-  let route = null;
-  const work = makeWorkDir(verb, { root: workRoot() });
-  try {
-    /* 复刻/续写/转风格：参考音频要在项目里、读得出、是音频、不太长 —— 不合格要说清是哪一样不合格 */
-    if (mode !== 'generate') {
-      const reference = await referenceAudio(body, root, work);
-      asked.source = reference.path;
-      warnings.push(`参考音频用了前 ${reference.seconds.toFixed(1)} 秒。`);
+  /* 请求到此为止：任务在后台跑（切界面/关抽屉/换项目都不带走它），结果按 taskId 从 runs/<id> 取走 */
+  json(res, 202, { ok: true, taskId: task, state: 'running', limitSec: clock.limitSec, deadlineAt: clock.deadlineAt });
+  void (async () => {
+    let text = '';
+    /** @type {string[]} */
+    const warnings = [];
+    /** @type {string | null} */
+    let route = null;
+    const work = makeWorkDir(verb, { root: workRoot() });
+    try {
+      /* 复刻/续写/转风格：参考音频要在项目里、读得出、是音频、不太长 —— 不合格要说清是哪一样不合格 */
+      if (mode !== 'generate') {
+        const reference = await referenceAudio(body, root, work);
+        asked.source = reference.path;
+        warnings.push(`参考音频用了前 ${reference.seconds.toFixed(1)} 秒。`);
+      }
+      text = await withLoadSlot(cold, () => runGet(root, verb, asked, { via: 'local', ...(typeof body?.model === 'string' && body.model ? { model: body.model } : {}), yes: true, signal: controller.signal, timeoutSec: limit }));
+      route = String(asked.mode ?? 'generate');
+      markLoaded(key);
+      /* kept in the person's own library too; not kept, the film still has it */
+      let saved = null;
+      try { saved = await saveFile(root, path, { into: 'saved/generated' }); } catch { /* Saved is not the film: it stays in the project */ }
+      logRun({ task, verb, ok: true, ms: Date.now() - started, path, params: { prompt: prompt.slice(0, 80), seconds, mode } });
+      finish(task, { state: 'done', result: { ok: true, taskId: task, path, ...(saved ? { saved } : {}), text, durationMs: Date.now() - started, route, ...(warnings.length ? { warnings } : {}) } });
+    } catch (e) {
+      if (timedOut) {
+        const err = new LocalError('timeout', `这次超过 ${Math.round(limit / 60)} 分钟还没跑完，已经停下。`, '第一次加载模型最慢：还愿意等的话，运行中点「继续等待」（每次 +10 分钟，最多两次）。');
+        logRun({ task, verb, ok: false, ms: Date.now() - started, code: err.code, params: { prompt: prompt.slice(0, 80), seconds, mode }, error: err.message });
+        finish(task, { state: 'failed', error: failure(err) });
+        return;
+      }
+      if (controller.signal.aborted) {
+        const err = new LocalError('cancelled', '这次生成被停掉了。', '（不用做什么；改了参数可以再来一次。）');
+        logRun({ task, verb, ok: false, ms: Date.now() - started, code: err.code, params: { prompt: prompt.slice(0, 80), seconds, mode }, error: err.message });
+        finish(task, { state: 'failed', error: failure(err) });
+        return;
+      }
+      const http = humanError(e);
+      const ex = errorExtra(http);
+      logRun({ task, verb, ok: false, ms: Date.now() - started, params: { prompt: prompt.slice(0, 80), seconds, mode }, ...(ex.code ? { code: ex.code } : {}), ...(ex.detail ? { detail: ex.detail } : {}), error: http.message });
+      finish(task, { state: 'failed', error: failure(http) });
+    } finally {
+      clock.stop();
+      running.delete(task);
+      cleanWorkDir(work, { root: workRoot() });
     }
-    text = await withLoadSlot(cold, () => runGet(root, verb, asked, { via: 'local', ...(typeof body?.model === 'string' && body.model ? { model: body.model } : {}), yes: true, signal: controller.signal, timeoutSec: limit }));
-    route = String(asked.mode ?? 'generate');
-    markLoaded(key);
-  } catch (e) {
-    if (timedOut) {
-      const err = new LocalError('timeout', `这次超过 ${Math.round(limit / 60)} 分钟还没跑完，已经停下。`, '第一次加载模型最慢：还愿意等的话，运行中点「继续等待」（每次 +10 分钟，最多两次）。');
-      logRun({ task, verb, ok: false, ms: Date.now() - started, code: err.code, params: { prompt: prompt.slice(0, 80), seconds, mode }, error: err.message });
-      throw answer(err);
-    }
-    if (controller.signal.aborted) return;
-    const http = humanError(e);
-    const ex = errorExtra(http);
-    logRun({ task, verb, ok: false, ms: Date.now() - started, params: { prompt: prompt.slice(0, 80), seconds, mode }, ...(ex.code ? { code: ex.code } : {}), ...(ex.detail ? { detail: ex.detail } : {}), error: http.message });
-    throw http;
-  } finally {
-    clock.stop();
-    running.delete(task);
-    cleanWorkDir(work, { root: workRoot() });
-  }
-  /* kept in the person's own library too; not kept, the film still has it */
-  let saved = null;
-  try { saved = await saveFile(root, path, { into: 'saved/generated' }); } catch { /* Saved is not the film: it stays in the project */ }
-  logRun({ task, verb, ok: true, ms: Date.now() - started, path, params: { prompt: prompt.slice(0, 80), seconds, mode } });
-  json(res, 200, { ok: true, taskId: task, path, ...(saved ? { saved } : {}), text, durationMs: Date.now() - started, route, ...(warnings.length ? { warnings } : {}) });
+  })();
 }
 
 /**
@@ -520,9 +568,29 @@ function projectFile(root, rel) {
 async function voiceRoute(req, res, body, root, verb) {
   const task = taskOf(body?.taskId);
   const controller = new AbortController();
-  res.once('close', () => { if (!res.writableEnded) controller.abort(); });
   const started = Date.now();
   const model = typeof body.model === 'string' ? body.model.trim() : '';
+  /* 参数错误在请求里就说清（400），别等后台跑起来才让界面看到 */
+  if (verb === 'tts') {
+    const text = typeof body.text === 'string' ? body.text.trim() : (typeof body.prompt === 'string' ? body.prompt.trim() : '');
+    if (!text) throw answer(new LocalError('bad-request', '这次没有要读的文字。', '写下要读的那句话，再试一次。'));
+  }
+  if (model === BREEZE_ID) {
+    const preset = String(body.presetId ?? body.preset ?? '').trim();
+    const voice = String(body.voice ?? '').trim();
+    const reference = String(body.reference ?? '').trim();
+    const sample = String(body.voiceSample ?? '').trim();
+    if (!preset && voice && !voiceSamplePath(voice)) throw answer(new LocalError('voice-missing', '音色库里没有这个音色。', '先在音色库里复刻一个，或换一个音色。'));
+    if (!preset && !voice && sample) { try { projectFile(root, sample); } catch (e) { throw answer(e); } }
+    if (!preset && !voice && reference) { try { projectFile(root, reference); } catch (e) { throw answer(e); } }
+  } else {
+    /* 本机引擎：音色或参考录音缺一不可（复刻与朗读都一样），文件还得在项目里、读得到 */
+    try {
+      const sample = sampleOf(body, root);
+      const there = await stat(sample).catch(() => null);
+      if (!there?.isFile()) throw new LocalError('voice-missing', '这段录音不在项目里，或读不到。', '换一个项目里的录音文件，或先在音色库里复刻一个。');
+    } catch (e) { throw answer(e); }
+  }
   /* 冷/热两层时限（§3.2-D）：没在本机加载过按冷载 600s，加载过按热载 300s；Breeze 保留它自己的 900s 下限 */
   const key = loadedKey(verb, model);
   const cold = !isLoaded(readPrefs().loadedModels, key);
@@ -530,65 +598,76 @@ async function voiceRoute(req, res, body, root, verb) {
   let timedOut = false;
   const clock = armClock(task, controller, limit, () => { timedOut = true; controller.abort(); });
   running.set(task, clock);
-  const tmp = await mkdtemp(join(tmpdir(), 'openfilm-voice-'));
-  /** @type {Record<string, unknown>} */
-  const params = {};
-  try {
-    /* the weight file travels as the model's own id (`{ root, relPath }`), resolved here so the interface never has to
-       know a machine path; a legacy `body.weights` (an absolute path older builds sent) is still taken. */
-    const given = typeof body.weights === 'string' && body.weights.trim() ? body.weights.trim() : '';
-    const chosen = modelPathOf(model);
-    const scanPath = chosen?.abs ?? (given && isAbsolute(given) ? resolve(given) : null);
-    if (model.startsWith('scan:') && !scanPath) {
-      const problem = modelProblem(model);
-      throw answer(new LocalError(problem?.code ?? 'bad-request', problem?.message ?? '模型 id 无效，请重新选择本地模型。', problem?.action ?? '在模型下拉里另选一个。'));
-    }
-    if (model.startsWith('scan:')) {
-      const problem = modelProblem(model);
-      if (problem) throw answer(new LocalError(problem.code, problem.message, problem.action));
-    }
-    if (scanPath) {
-      if (!(await stat(scanPath).catch(() => null))?.isFile()) {
-        throw answer(new LocalError('model-missing', `模型文件已不在：${scanName(scanPath)}，请重新选择。`, '在模型下拉里另选一个，或把权重文件放回原处。'));
+  /* 请求到此为止：任务在后台跑，界面切走不会把它带走；结果按 taskId 从 runs/<id> 取走 */
+  json(res, 202, { ok: true, taskId: task, state: 'running', limitSec: clock.limitSec, deadlineAt: clock.deadlineAt });
+  void (async () => {
+    /** @type {string} */
+    let tmp = '';
+    /** @type {Record<string, unknown>} */
+    const params = {};
+    try {
+      tmp = await mkdtemp(join(tmpdir(), 'openfilm-voice-'));
+      /* the weight file travels as the model's own id (`{ root, relPath }`), resolved here so the interface never has to
+         know a machine path; a legacy `body.weights` (an absolute path older builds sent) is still taken. */
+      const given = typeof body.weights === 'string' && body.weights.trim() ? body.weights.trim() : '';
+      const chosen = modelPathOf(model);
+      const scanPath = chosen?.abs ?? (given && isAbsolute(given) ? resolve(given) : null);
+      if (model.startsWith('scan:') && !scanPath) {
+        const problem = modelProblem(model);
+        throw answer(new LocalError(problem?.code ?? 'bad-request', problem?.message ?? '模型 id 无效，请重新选择本地模型。', problem?.action ?? '在模型下拉里另选一个。'));
       }
-      if (!familyKind(familyOf(scanPath))) throw new HttpError(400, '这个 .gguf 不是可用的配音模型。', { code: 'bad-request', action: '在模型下拉里另选一个。' });
+      if (model.startsWith('scan:')) {
+        const problem = modelProblem(model);
+        if (problem) throw answer(new LocalError(problem.code, problem.message, problem.action));
+      }
+      if (scanPath) {
+        if (!(await stat(scanPath).catch(() => null))?.isFile()) {
+          throw answer(new LocalError('model-missing', `模型文件已不在：${scanName(scanPath)}，请重新选择。`, '在模型下拉里另选一个，或把权重文件放回原处。'));
+        }
+        if (!familyKind(familyOf(scanPath))) throw new HttpError(400, '这个 .gguf 不是可用的配音模型。', { code: 'bad-request', action: '在模型下拉里另选一个。' });
+      }
+      const made = await withLoadSlot(cold, async () => (verb === 'tts'
+        ? (model === BREEZE_ID
+            ? await breezeRun(body, root, tmp, controller.signal, params, limit * 1000)
+            : await speakRun(body, root, model, tmp, controller.signal, params, scanPath))
+        : await cloneRun(body, root, model, tmp, controller.signal, params, scanPath)));
+      markLoaded(key, typeof made.backend === 'string' ? made.backend : null);
+      /* kept in the person's own library too; not kept, the film still has it */
+      let saved = null;
+      try { saved = await saveFile(root, made.path, { into: 'saved/generated' }); } catch { /* Saved is not the film: it stays in the project */ }
+      logRun({ task, verb, ok: true, ms: Date.now() - started, engine: made.engine, model: made.model, path: made.path, bytes: made.bytes, params });
+      finish(task, {
+        state: 'done',
+        result: {
+          ok: true, taskId: task, engine: made.engine, model: made.model, path: made.path, ...(saved ? { saved } : {}),
+          ...(made.text ? { text: made.text } : {}), ...(made.seconds === null || made.seconds === undefined ? {} : { seconds: made.seconds }),
+          ...(made.voice ? { voice: made.voice } : {}), params,
+          ...(typeof made.backend === 'string' ? { backend: made.backend } : {}),
+        },
+      });
+    } catch (e) {
+      if (timedOut) {
+        const err = new LocalError('timeout', `这次超过 ${Math.round(limit / 60)} 分钟还没做完，已经停下。`, '第一次加载模型最慢（大模型 6–15 分钟）：还愿意等的话，运行中点「继续等待」（每次 +10 分钟，最多两次）。');
+        logRun({ task, verb, ok: false, ms: Date.now() - started, code: err.code, ...(err.detail ? { detail: err.detail } : {}), error: err.message, params });
+        finish(task, { state: 'failed', error: failure(err) });
+        return;
+      }
+      if (controller.signal.aborted) {
+        const err = new LocalError('cancelled', '这次生成被停掉了。', '（不用做什么；改了参数可以再来一次。）');
+        logRun({ task, verb, ok: false, ms: Date.now() - started, code: err.code, ...(err.detail ? { detail: err.detail } : {}), params });
+        finish(task, { state: 'failed', error: failure(err) });
+        return;
+      }
+      const http = answer(e);
+      const ex = errorExtra(http);
+      logRun({ task, verb, ok: false, ms: Date.now() - started, ...(ex.code ? { code: ex.code } : {}), ...(ex.detail ? { detail: ex.detail } : {}), error: http.message, params });
+      finish(task, { state: 'failed', error: failure(http) });
+    } finally {
+      clock.stop();
+      running.delete(task);
+      if (tmp) await rm(tmp, { recursive: true, force: true }).catch(() => {});
     }
-    const made = await withLoadSlot(cold, async () => (verb === 'tts'
-      ? (model === BREEZE_ID
-          ? await breezeRun(body, root, tmp, controller.signal, params, limit * 1000)
-          : await speakRun(body, root, model, tmp, controller.signal, params, scanPath))
-      : await cloneRun(body, root, model, tmp, controller.signal, params, scanPath)));
-    markLoaded(key, typeof made.backend === 'string' ? made.backend : null);
-    /* kept in the person's own library too; not kept, the film still has it */
-    let saved = null;
-    try { saved = await saveFile(root, made.path, { into: 'saved/generated' }); } catch { /* Saved is not the film: it stays in the project */ }
-    logRun({ task, verb, ok: true, ms: Date.now() - started, engine: made.engine, model: made.model, path: made.path, bytes: made.bytes, params });
-    json(res, 200, {
-      ok: true, taskId: task, engine: made.engine, model: made.model, path: made.path, ...(saved ? { saved } : {}),
-      ...(made.text ? { text: made.text } : {}), ...(made.seconds === null || made.seconds === undefined ? {} : { seconds: made.seconds }),
-      ...(made.voice ? { voice: made.voice } : {}), params,
-      ...(typeof made.backend === 'string' ? { backend: made.backend } : {}),
-    });
-  } catch (e) {
-    if (timedOut) {
-      const err = new LocalError('timeout', `这次超过 ${Math.round(limit / 60)} 分钟还没做完，已经停下。`, '第一次加载模型最慢（大模型 6–15 分钟）：还愿意等的话，运行中点「继续等待」（每次 +10 分钟，最多两次）。');
-      logRun({ task, verb, ok: false, ms: Date.now() - started, code: err.code, ...(err.detail ? { detail: err.detail } : {}), error: err.message, params });
-      throw answer(err);
-    }
-    if (controller.signal.aborted) {
-      const err = new LocalError('cancelled', '这次生成被停掉了。', '（不用做什么；改了参数可以再来一次。）');
-      logRun({ task, verb, ok: false, ms: Date.now() - started, code: err.code, ...(err.detail ? { detail: err.detail } : {}), params });
-      throw answer(err);
-    }
-    const http = answer(e);
-    const ex = errorExtra(http);
-    logRun({ task, verb, ok: false, ms: Date.now() - started, ...(ex.code ? { code: ex.code } : {}), ...(ex.detail ? { detail: ex.detail } : {}), error: http.message, params });
-    throw http;
-  } finally {
-    clock.stop();
-    running.delete(task);
-    await rm(tmp, { recursive: true, force: true }).catch(() => {});
-  }
+  })();
 }
 
 /**
@@ -742,12 +821,21 @@ async function cancelRoute(req, res) {
  */
 async function runStatusRoute(req, res, taskId) {
   const clock = running.get(taskId);
-  /* 已经跑完、或从没跑过：同一个回答，调用方收起「继续等待」 */
-  if (!clock) return json(res, 200, { taskId, state: 'gone' });
-  json(res, 200, {
-    taskId, state: 'running', limitSec: clock.limitSec, deadlineAt: clock.deadlineAt,
-    extended: clock.extended, extendMax: EXTEND_MAX, extendSeconds: EXTEND_SECONDS,
-  });
+  if (clock) {
+    return json(res, 200, {
+      taskId, state: 'running', limitSec: clock.limitSec, deadlineAt: clock.deadlineAt,
+      extended: clock.extended, extendMax: EXTEND_MAX, extendSeconds: EXTEND_SECONDS,
+    });
+  }
+  /* 跑完了：结果或失败留在这里等界面回来取；超期就和从没跑过一样 */
+  const held = finished.get(taskId);
+  if (!held || Date.now() - held.at > FINISHED_TTL_MS) {
+    if (held) finished.delete(taskId);
+    return json(res, 200, { taskId, state: 'gone' });
+  }
+  json(res, 200, held.state === 'done'
+    ? { taskId, state: 'done', result: held.result }
+    : { taskId, state: 'failed', error: held.error });
 }
 
 /**
@@ -989,6 +1077,10 @@ export async function localModelsRoute(req, res, parts) {
   if (parts.length === 1 && parts[0] === 'voices' && req.method === 'GET') {
     return json(res, 200, { models: [...(await voiceModels()), breezeEngine()] });
   }
+  /* the licenses page (D-16): every local model's author, source and license, installed or not */
+  if (parts.length === 1 && parts[0] === 'licenses' && req.method === 'GET') {
+    return json(res, 200, { models: localLicenses() });
+  }
   /* the environment check (整改方案 P1-E4): what this computer has, each item with where it stands. `refresh=1` forgets
      the engine's own answer and looks again — what "重新探测" sends; a plain GET reads the answer under a minute old,
      so opening the panel again is not another pass. Read only, and only the checks' own short probes. */
@@ -998,6 +1090,10 @@ export async function localModelsRoute(req, res, parts) {
   }
   /* before a model is looked for by its id: `generate` is not one */
   if (parts.length === 1 && parts[0] === 'generate' && req.method === 'POST') return generateRoute(req, res);
+  /* where a picture's background being taken out has got to (providers/local.mjs, D-13) */
+  if (parts.length === 2 && parts[0] === 'cutout-progress' && req.method === 'GET') {
+    return json(res, 200, cutoutProgress(parts[1]) ?? { phase: 'idle', pct: 0 });
+  }
   if (parts.length === 2 && parts[0] === 'generate' && parts[1] === 'cancel' && req.method === 'POST') return cancelRoute(req, res);
   /* 正在跑的这一件：查剩余时间、继续等待（§3.2-D） */
   if (parts.length === 2 && parts[0] === 'runs' && req.method === 'GET') return runStatusRoute(req, res, parts[1]);

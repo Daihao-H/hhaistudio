@@ -189,7 +189,7 @@ test('copies opening tracks in several places each open beside their own track',
   ]);
 });
 
-/* ── a paste that makes room, and ⌥-drag copies ── */
+/* ── a paste that makes room, and ⇧-drag copies ── */
 
 test('a paste in insert mode makes room at the playhead on the track pointed at alone, and opens no track', () => {
   const film: Film = { tracks: [{ clips: [filmClip('a', 0, 2), filmClip('b', 2, 2)] }, { clips: [filmClip('vo', 3, 1)] }] };
@@ -210,7 +210,7 @@ test('a locked track refuses a paste', () => {
   assert.equal(pasteEdit(clipboardItemsOf([two[0]!.blocks[0]!], two), two, editModelOf(two), 3000, 'doc-1', { mode: 'place', pointed: true }), null);
 });
 
-test('⌥-drag copies: the clips stay and a copy lands where it is let go, or beside the track when that is taken', () => {
+test('⇧-drag copies: the clips stay and a copy lands where it is let go, or beside the track when that is taken', () => {
   const film: Film = { tracks: [{ clips: [filmClip('t1', 0, 2)] }, { clips: [filmClip('a', 0, 2), filmClip('b', 2, 2)] }] };
   const tracks = [
     track(0, [blockOf('t1', 0, 0, 0, 2000)], { role: 'mg' }),
@@ -234,7 +234,7 @@ test('a caption\'s copy stays on its caption track where it lands, over another 
   assert.deepEqual(plan.ops, [{ op: 'insert', from: 'cue:c.vtt#c1', at: 1, track: 0 }]);
 });
 
-test('⌥-drag copies of several clips keep their spacing, together on one track', () => {
+test('⇧-drag copies of several clips keep their spacing, together on one track', () => {
   const film: Film = { tracks: [{ clips: [filmClip('a', 0, 2), filmClip('b', 2, 2), filmClip('c', 5, 1)] }] };
   const tracks = [track(0, [blockOf('a', 0, 0, 0, 2000), blockOf('b', 0, 1, 2000, 4000), blockOf('c', 0, 2, 5000, 6000)], { role: 'video' })];
   const model = editModelOf(tracks);
@@ -263,7 +263,7 @@ test('with the magnet a copy of a main-track clip pastes into the main track: at
     [[['t', 0], ['a-2', 1]], [['a', 0], ['b', 2]]]);
 });
 
-test('with the magnet ⌥-drag copies onto the main track go in between, what follows moving on', () => {
+test('with the magnet ⇧-drag copies onto the main track go in between, what follows moving on', () => {
   const film: Film = { tracks: [{ clips: [filmClip('t', 0, 1)] }, { clips: [filmClip('a', 0, 2), filmClip('b', 2, 2)] }] };
   const tracks = [
     track(0, [blockOf('t', 0, 0, 0, 1000)], { role: 'mg' }),

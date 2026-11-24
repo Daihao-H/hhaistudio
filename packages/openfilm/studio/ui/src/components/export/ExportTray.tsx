@@ -6,6 +6,7 @@ import { Popover } from '../Popover';
 import { projectEvents, studioConnection } from '@/api';
 import { useT } from '@/i18n';
 import { studioHost } from '@/lib/host';
+import { effectDefOf, unknownDefOf } from '@/lib/effects/index.ts';
 import {
   basenameOf,
   cancelExport,
@@ -253,6 +254,14 @@ function JobLine({ job, cancelling, t }: { job: ExportJob; cancelling: boolean; 
     return (
       <>
         {opaque && <p className="mt-0.5 text-[11.5px] leading-snug text-[var(--warn)]">{t('exportTray.notTransparent')}</p>}
+        {/* E-10: what the export did not draw — named, with each reason on the line's tooltip, never a silent drop */}
+        {job.fxNotes?.length ? (
+          <p className="mt-0.5 break-words text-[11.5px] leading-snug text-[var(--warn)]" title={job.fxNotes.map((n) => t(n.note)).join('\n')}>
+            {t('effects.export.notes')
+              .replace('{m}', String(job.fxNotes.length))
+              .replace('{names}', job.fxNotes.map((n) => t((effectDefOf(n.effectId) ?? unknownDefOf(n.effectId)).title)).join(', '))}
+          </p>
+        ) : null}
         {job.draftsRefused ? <p className="mt-0.5 break-words text-[11.5px] leading-snug text-[var(--warn)]">{t('exportTray.draftsRefused').replace('{folder}', job.draftsRefused)}</p> : null}
         <p className="mt-0.5 truncate text-[11.5px] text-[var(--text-faint)]" title={job.outputs.join('\n')}>
           {[job.outputs.length === 1 ? basenameOf(job.outputs[0]!) : t('exportTray.files').replace('{n}', String(job.outputs.length)),
@@ -267,16 +276,24 @@ function JobLine({ job, cancelling, t }: { job: ExportJob; cancelling: boolean; 
   /* a long failure is cut to three lines: a click (or the pointer resting on it) shows all of it */
   const error = job.diskFull ? t('exportTray.diskFull') : job.error || t('exportTray.failed');
   return (
-    <p
-      role="button"
-      tabIndex={0}
-      aria-expanded={whole}
-      title={whole ? undefined : error}
-      onClick={() => { if (!window.getSelection()?.toString()) setWhole((w) => !w); }}
-      onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setWhole((w) => !w); } }}
-      className={`mt-0.5 cursor-pointer whitespace-pre-wrap break-words text-[11.5px] leading-snug text-[var(--err)] ${whole ? 'select-text' : 'line-clamp-3'}`}
-    >
-      {error}
-    </p>
+    <>
+      <p
+        role="button"
+        tabIndex={0}
+        aria-expanded={whole}
+        title={whole ? undefined : error}
+        onClick={() => { if (!window.getSelection()?.toString()) setWhole((w) => !w); }}
+        onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setWhole((w) => !w); } }}
+        className={`mt-0.5 cursor-pointer whitespace-pre-wrap break-words text-[11.5px] leading-snug text-[var(--err)] ${whole ? 'select-text' : 'line-clamp-3'}`}
+      >
+        {error}
+      </p>
+      {/* E-10: the renderer's own lines, for an export that came out wrong — opened with the error, not instead of it */}
+      {whole && job.log?.length ? (
+        <pre className="mt-1 max-h-56 select-text overflow-auto whitespace-pre-wrap break-words rounded bg-[var(--bg-field)] p-1.5 font-mono text-[10.5px] leading-snug text-[var(--text-muted)]">
+          {job.log.join('\n')}
+        </pre>
+      ) : null}
+    </>
   );
 }

@@ -2,7 +2,7 @@
 // in host.mjs); the file's own elements are the clips: an <iframe> a web page, a <video>, an <img> a still, an
 // <audio> a sound for the mix. Where each plays and sits is what film-doc.mjs reads in the file, the same reading
 // Studio plays and exports by; how each looks is the file's own CSS. Track 0, the first <section>, is on top.
-import { MEDIA_RATE_MAX, MEDIA_RATE_MIN, clipFade, clipSpan, clipTag, declarations, fadeGain, filmHead, fittedFade, keyframeBlocks, kindOf, mediaPlays, parseFilm, pictureRect, readFilmFile, sourceAt, srcHref } from './film-doc.mjs';
+import { MEDIA_RATE_MAX, MEDIA_RATE_MIN, autoCrossfadeFades, clipFade, clipSpan, clipTag, declarations, fadeGain, filmHead, fittedFade, keyframeBlocks, kindOf, mediaPlays, parseFilm, pictureRect, readFilmFile, sourceAt, srcHref } from './film-doc.mjs';
 import { override, restore } from './overrides.mjs';
 import { CAPTION_BASE_CSS, cueCss, cueLayout, cueNodes, readVtt, regionBox } from './captions.mjs';
 
@@ -984,9 +984,21 @@ function settle(c, row, track, ti) {
   c.hidden = Boolean(track.hidden);
   c.disabled = Boolean(row.disabled);
   c.volume = track.muted || c.hidden || c.disabled || c.missing ? 0 : (row.volume ?? 1);
-  c.span = clipSpan(row, c.native, where);
+  try {
+    c.span = clipSpan(row, c.native, where);
+  } catch (error) {
+    /* an editor's preview plays on past a clip that cannot be timed (SKIP_MISSING): a file gone, or a #t= past its
+       end. A sound or a video plays what it has; anything else takes no time — the rest of the film still loads */
+    if (!SKIP_MISSING) throw error;
+    const native = isFinite(c.native) && c.native > 0 ? c.native : 0;
+    c.span = native > 0 && (c.kind === 'sound' || c.kind === 'video')
+      ? clipSpan({ ...row, time: undefined }, native, where)
+      : { from: 0, to: 0, speed: 1, length: 0 };
+  }
   c.end = c.at + c.span.length;
-  c.fade = fittedFade(clipFade(row), c.span.length);
+  /* 它自己写的淡化；同轨重叠的自动淡化由 crossfades() 叠上去 */
+  c.ownFade = fittedFade(clipFade(row), c.span.length);
+  c.fade = c.ownFade;
   /* a page that sets no size of its own is laid out at its clip's size, else the stage's */
   if (c.kind === 'page') { const own = c.own ?? row.size ?? stage; c.nw = own.w; c.nh = own.h; }
   dress(c, row);
@@ -1000,6 +1012,56 @@ function settle(c, row, track, ti) {
 
 /** A clip's page that is a film of its own: a folder's film.html. */
 const nestedFilm = (src) => /(^|\/)film\.html$/.test(src.replace(/[#?].*$/, '')) && src.includes('/');
+
+/**
+ * 自动交叉淡化：同一条轨道上互相重叠、且都没写淡化（也不是位移转场）的素材，前一个在重叠段淡出、后一个淡入，
+ * 重叠区就是交叉过渡。只改播放与导出时用的 `c.fade`，不写回 film.html；没有重叠的素材回到它自己写的淡化。
+ * 在素材全部载入后、以及每次编辑改了时间之后重算。
+ */
+function crossfades() {
+  const tracks = new Map();
+  for (const c of clips) {
+    if (!tracks.has(c.track)) tracks.set(c.track, []);
+    tracks.get(c.track).push(c);
+  }
+  for (const list of tracks.values()) {
+    const live = list.filter((c) => !c.hidden && !c.disabled && !c.missing && c.span?.length > 0);
+    live.sort((a, b) => a.at - b.at || a.end - b.end);
+    const auto = autoCrossfadeFades(live.map((c) => {
+      /* 位移类转场写在素材自己的 style/animation 里（motion-cut-in/out-<name>，见 clip-presets 的 withCutMove） */
+      const look = `${c.el?.getAttribute('class') ?? ''} ${c.el?.getAttribute('style') ?? ''}`;
+      return { at: c.at, end: c.end, fade: c.ownFade, motion: /\bmotion-cut-(in|out)-/.test(look) };
+    }));
+    live.forEach((c, i) => {
+      const extra = auto[i];
+      /* 自动淡化叠在作者写的淡化上（取较大者），再按素材长度收短 */
+      const fade = extra ? [Math.max(c.ownFade?.[0] ?? 0, extra[0]), Math.max(c.ownFade?.[1] ?? 0, extra[1])] : c.ownFade;
+      c.fade = fittedFade(fade, c.span.length);
+    });
+    /* 隐藏、禁用、缺失的素材不参与，也不留下上一次算出的淡化 */
+    for (const c of list) if (!live.includes(c)) c.fade = c.ownFade;
+  }
+}
+
+/**
+ * A clip's channel treatment, as its sound entry carries it: each side's linear gain (the document's unit, see
+ * film-doc), and the panner's setting. Only what the clip actually says travels; a missing side is left out, and the
+ * player treats it as untouched. Values film-doc only checks for being finite are kept in range here.
+ */
+function channelOf(row) {
+  const cv = row.channelVolume;
+  const pn = row.panner;
+  const gain = (v) => (isFinite(v) && v >= 0 ? Math.min(v, 5) : undefined);
+  const left = cv ? gain(cv.left) : undefined;
+  const right = cv ? gain(cv.right) : undefined;
+  const balance = pn && isFinite(pn.balance) ? Math.max(-1, Math.min(1, pn.balance)) : undefined;
+  const mode = pn?.mode === 'pan' ? 'pan' : pn?.mode === 'balance' ? 'balance' : undefined;
+  const channelVolume = left === undefined && right === undefined ? null
+    : { ...(left === undefined ? {} : { left }), ...(right === undefined ? {} : { right }) };
+  const panner = balance === undefined && mode === undefined ? null
+    : { ...(balance === undefined ? {} : { balance }), ...(mode === undefined ? {} : { mode }) };
+  return { ...(channelVolume ? { channelVolume } : {}), ...(panner ? { panner } : {}) };
+}
 
 /**
  * The film's sound: each sound clip's and each video's own, placed where its clip sits (`clip`: whose), and a film's in
@@ -1025,7 +1087,7 @@ function hear() {
     }
     if (c.volume <= 0 || (c.kind !== 'sound' && c.kind !== 'video')) continue;
     sounds.push({ clip: c.id, src: url(c.row.src).pathname, at: c.at, from: c.span.from, to: c.span.to, volume: c.volume, speed: c.span.speed,
-      ...(c.fade ? { fade: c.fade } : {}) });
+      ...(c.fade ? { fade: c.fade } : {}), ...channelOf(c.row) });
   }
 }
 
@@ -1131,6 +1193,7 @@ const loading = (async () => {
   const captionsRead = syncCaptions(doc);
   clips.push(...await loadAll(doc.tracks.flatMap((track, ti) => track.clips.map((row, ci) => ({ row, track, ti, el: elements[ti][ci] })))));
   await captionsRead;
+  crossfades();
   hear();
 })();
 /* a film that cannot load (a clip with no length, a missing file) is the host's to report, once, when it awaits
@@ -1509,6 +1572,18 @@ function sectionOf(ti, track) {
  * when the film has to be loaded again: another head (its styles), or a clip that cannot load (that says why). Another
  * stage is changed in place too (reshape).
  */
+/**
+ * A kept clip's attributes the file keeps for it (`data-*`, `aria-*`, alt, title, lang, dir): the element mirrors the
+ * file — the ones the file had (`before`, its last row) and has no longer go, the ones it has now are written. Nothing
+ * else on the element is touched: the host's and the stage's own marks (`data-film-src`, a selection's) are not the
+ * file's, and stay.
+ */
+function keepAttrs(el, before, row) {
+  const wanted = row.attrs ?? {};
+  for (const k of Object.keys(before?.attrs ?? {})) if (!(k in wanted)) el.removeAttribute(k);
+  for (const k of Object.keys(wanted)) if (el.getAttribute(k) !== wanted[k]) el.setAttribute(k, wanted[k]);
+}
+
 async function change(value, look) {
   if (look != null && styleOf(look) !== head) return false;
   const next = parseFilm(value);
@@ -1522,7 +1597,7 @@ async function change(value, look) {
   rows.forEach(({ row, track, ti }, i) => {
     if (i === 0 || rows[i - 1].ti !== ti) before = null;
     const c = kept(row);
-    if (c) { if (c.node.parentElement === sections[ti]) before = c.node; return; }
+    if (c) { keepAttrs(c.el, c.row, row); if (c.node.parentElement === sections[ti]) before = c.node; return; }
     const el = element(row);
     if (before) before.after(el); else sectionOf(ti, track).prepend(el);
     before = el;
@@ -1543,15 +1618,6 @@ async function change(value, look) {
   try { reshape(next.stage); doc = next; rows.forEach(({ row, track, ti }, i) => settle(records[i], row, track, ti)); await syncCaptions(next); }
   catch { return false; }
   if (shownT != null) drawCaptions(shownT);
-  /* what the change put on at the moment shown and made ready shows now, with the clips it took away going: the
-     picture changes at once, not first without them until that moment is drawn again */
-  if (shownT != null) {
-    for (const c of records) {
-      const on = c.el && !c.hidden && !c.disabled && !c.missing && shownT >= c.at && shownT < c.end;
-      const ready = c.kind === 'still' || (c.kind === 'video' && c.el.readyState >= 2) || (c.kind === 'page' && made.has(c.id) && c.drawn);
-      if (on && !c.shown && ready) { c.shown = true; c.el.style.visibility = 'visible'; fadeAt(c, shownT); }
-    }
-  }
   const now = new Set(records);
   for (const c of clips) {
     if (now.has(c)) continue;
@@ -1559,6 +1625,18 @@ async function change(value, look) {
     c.node.remove();
   }
   clips.splice(0, clips.length, ...records);
+  crossfades();
+  /* what the change put on at the moment shown and made ready shows now, with the clips it took away going: the
+     picture changes at once, not first without them until that moment is drawn again */
+  if (shownT != null) {
+    for (const c of records) {
+      const on = c.el && !c.hidden && !c.disabled && !c.missing && shownT >= c.at && shownT < c.end;
+      const ready = c.kind === 'still' || (c.kind === 'video' && c.el.readyState >= 2) || (c.kind === 'page' && made.has(c.id) && c.drawn);
+      if (on && !c.shown && ready) { c.shown = true; c.el.style.visibility = 'visible'; fadeAt(c, shownT); }
+      /* 已经上屏的素材，淡化可能因这次编辑的重叠而变：按当前时刻重新上 */
+      else if (on && c.shown) refade(c);
+    }
+  }
   hear();
   window.__filmEditor.stage.updated?.();
   return true;

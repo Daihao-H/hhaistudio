@@ -57,6 +57,9 @@ const NEEDLES = [
   ['moss_tts_v15', 'moss_tts_v15'],
   ['moss_tts_local', 'moss_tts_local'],
   ['moss_ttsd', 'moss_ttsd'],
+  /* MOSS-Image's ComfyUI weights are pictures, not a voice: a bare `moss` needle would take them for the nano model */
+  ['moss_image', 'moss_image'],
+  ['moss-image', 'moss_image'],
   ['moss', 'moss_tts_nano'],
   /* voxcpm: Apache-2.0, and the family the engine knows is the numbered one */
   ['voxcpm1', 'voxcpm1'],
@@ -132,8 +135,31 @@ function scan(root, exts) {
   return found.filter((one, at) => at === 0 || found[at - 1].path !== one.path);
 }
 
+/**
+ * The last scan of each folder, kept a few seconds: one glance at the models asks about every family in turn, and each
+ * ask would walk the whole (slow) disk again — that is what made the audio library take ten seconds to list.
+ * @type {Map<string, { at: number, found: { path: string, family: string, bytes: number }[] }>}
+ */
+const scans = new Map();
+/** How long a scan is believed: short, so that weights just put in a folder are seen soon enough. */
+const SCAN_TTL_MS = 5_000;
+
+/**
+ * `scan`, kept for a few seconds.
+ * @param {string} root @param {Set<string>} exts
+ * @returns {{ path: string, family: string, bytes: number }[]}
+ */
+function scanned(root, exts) {
+  const key = `${exts === WEIGHTS ? 'weights' : 'library'}|${root}`;
+  const had = scans.get(key);
+  if (had && Date.now() - had.at < SCAN_TTL_MS) return had.found;
+  const found = scan(root, exts);
+  scans.set(key, { at: Date.now(), found });
+  return found;
+}
+
 /** The GGUF files under `root`, each as `{ path, family, bytes }`; none when there are none (or it cannot be read). @param {string} root */
-export const scanWeights = (root) => scan(root, WEIGHTS);
+export const scanWeights = (root) => scanned(root, WEIGHTS);
 
 /** Every model file under `root`, of any kind a family runs, each as `{ path, family, bytes }`. @param {string} root */
-export const scanLibrary = (root) => scan(root, LIBRARY);
+export const scanLibrary = (root) => scanned(root, LIBRARY);

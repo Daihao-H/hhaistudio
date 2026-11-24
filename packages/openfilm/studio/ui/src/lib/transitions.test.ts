@@ -3,12 +3,13 @@ import assert from 'node:assert/strict';
 import { applyOps } from '../../../server/ops.mjs';
 import { clipFade, parseFilm } from '../../../../src/film-doc.mjs';
 import type { Op } from '../api.ts';
-import type { EditClip, EditModel, EditTrack } from './timeline-edit.ts';
+import { magnetOn, type EditClip, type EditModel, type EditTrack } from './timeline-edit.ts';
 import {
   cutForClick, cutNear, findTransitions, foldHeads, headsOf, planRemoveTransition, planResizeTransition, planTransition,
   type ClipFacts, type FactsOf, type TransitionOpts,
 } from './transitions.ts';
 import { fadeEdits, fadeFromPointer, fadeHandleX } from './clip-fade.ts';
+import { planAutomaticCrossfades } from './automatic-crossfades.ts';
 
 /*
  * Each plan is applied the way it will be written (ops.mjs on film.html's value), the film read back strictly
@@ -259,6 +260,69 @@ test('audio crossfade between two sounds: the incoming one\'s head on a track be
   assert.deepEqual(fades(next), { x: [0, 0.4], y: [0.4, 0] });
   const found = read(next);
   assert.deepEqual(findTransitions(found.model, found.facts).map((x) => [x.kind, x.on, x.rest]), [['crossfade', 'x', 'y-2']]);
+});
+
+test('automatic crossfades batch every eligible picture cut into one undoable edit', () => {
+  const value = film([['a', 0, 4], ['b', 4, 8], ['c', 8, 12]]);
+  const { model, facts } = read(value);
+  const plan = planAutomaticCrossfades(value as never, model, facts, 500, opts());
+  assert.equal(plan.count, 2);
+  const next = apply(value, plan);
+  assert.deepEqual(layout(next), [[['b', 3.5, 4], ['c', 7, 7.5]], [['a', 0, 4], ['b-2', 4, 7.5], ['c-2', 7.5, 11]]]);
+  assert.deepEqual(fades(next), { b: [0.5, 0], c: [0.5, 0] });
+  const found = read(next);
+  assert.deepEqual(findTransitions(found.model, found.facts).map((x) => [x.kind, x.a, x.b, x.rest]), [['dissolve', 'a', 'b', 'b-2'], ['dissolve', 'b-2', 'c', 'c-2']]);
+  assert.deepEqual(planAutomaticCrossfades(next as never, found.model, found.facts, 500, opts()), { ops: [], count: 0 });
+});
+
+test('automatic audio crossfades batch adjacent sounds with both sides fading', () => {
+  const value = film([['x', 0, 2, { sound: true }], ['y', 2, 5, { sound: true }], ['z', 5, 7, { sound: true }]]);
+  const { model, facts } = read(value);
+  const plan = planAutomaticCrossfades(value as never, model, facts, 400, opts());
+  assert.equal(plan.count, 2);
+  const next = apply(value, plan);
+  assert.deepEqual(layout(next), [[['x', 0, 2], ['y-2', 2, 4.6], ['z-2', 4.6, 6.2]], [['y', 1.6, 2], ['z', 4.2, 4.6]]]);
+  assert.deepEqual(fades(next), { x: [0, 0.4], y: [0.4, 0], 'y-2': [0, 0.4], z: [0.4, 0] });
+  const found = read(next);
+  assert.deepEqual(findTransitions(found.model, found.facts).map((x) => [x.kind, x.a, x.b, x.rest]), [['crossfade', 'x', 'y', 'y-2'], ['crossfade', 'y-2', 'z', 'z-2']]);
+});
+
+test('automatic crossfades leave an existing transition unchanged', () => {
+  const value = film([['a', 0, 4], ['b', 4, 8]]);
+  const { model, facts } = read(value);
+  const next = apply(value, planTransition(model, facts, 'dissolve', { a: 'a', b: 'b' }, 500, opts()));
+  const found = read(next);
+  assert.deepEqual(planAutomaticCrossfades(next as never, found.model, found.facts, 500, opts()), { ops: [], count: 0 });
+});
+
+test('automatic crossfades skip locked tracks', () => {
+  const value = film({ locked: true, clips: [['a', 0, 4], ['b', 4, 8]] });
+  const { model, facts } = read(value);
+  assert.deepEqual(planAutomaticCrossfades(value as never, model, facts, 500, opts()), { ops: [], count: 0 });
+});
+
+test('automatic crossfades keep simultaneous cuts distinct and idempotent', () => {
+  const value = film([['a', 0, 4], ['b', 4, 8]], [['x', 0, 4], ['y', 4, 8]], []);
+  const { model, facts } = read(value);
+  model[2]!.role = 'video';
+  const plan = planAutomaticCrossfades(value as never, model, facts, 500, opts({ ripple: false }), (now, track) => magnetOn(now, track, true));
+  assert.equal(plan.count, 2);
+  const next = apply(value, plan);
+  const found = read(next);
+  assert.deepEqual(findTransitions(found.model, found.facts).map((x) => [x.a, x.b, x.rest]).sort((a, b) => String(a[0]).localeCompare(String(b[0]))), [['a', 'b', 'b-2'], ['x', 'y', 'y-2']]);
+  assert.deepEqual(planAutomaticCrossfades(next as never, found.model, found.facts, 500, opts({ ripple: false }), (now, track) => magnetOn(now, track, true)), { ops: [], count: 0 });
+});
+
+test('automatic crossfades skip a cut whose clips cannot hold the requested duration', () => {
+  const value = film([['a', 0, 1], ['b', 1, 1.1]]);
+  const { model, facts } = read(value);
+  assert.deepEqual(planAutomaticCrossfades(value as never, model, facts, 500, opts()), { ops: [], count: 0 });
+});
+
+test('automatic crossfades preserve authored fades', () => {
+  const value = film([['a', 0, 4, { fade: [0, 0.2] }], ['b', 4, 8]]);
+  const { model, facts } = read(value);
+  assert.deepEqual(planAutomaticCrossfades(value as never, model, facts, 500, opts()), { ops: [], count: 0 });
 });
 
 test('dips: half the length each side of the cut, nothing moves; to white over a white page cut in below', () => {

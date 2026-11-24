@@ -277,3 +277,28 @@ test("a watched project's folder that goes is said gone; one renamed in Studio (
     stop();
   }
 });
+
+test('files landing inside an .importing folder are not changes; the finished rename is', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'of-watch-importing-'));
+  writeFileSync(join(root, 'film.html'), 'film');
+  mkdirSync(join(root, 'assets'));
+  const seen = [];
+  const stop = watchFolder(root, (e) => seen.push(e));
+  try {
+    await settle(600);
+    seen.length = 0;
+    /* a folder import streaming in: every file inside the hidden part is half-written, none of them a change */
+    const part = join(root, 'assets', '.4242.1234567890123.importing');
+    mkdirSync(join(part, 'deep'), { recursive: true });
+    writeFileSync(join(part, 'deep', 'a.wav'), 'a');
+    writeFileSync(join(part, 'b.wav'), 'b');
+    await settle(700);
+    assert.ok(!seen.some((e) => e.type === 'files'), `half-written import said as change: ${JSON.stringify(seen)}`);
+    /* the import finished: renamed to its real name — that is the one change */
+    renameSync(part, join(root, 'assets', 'songs'));
+    await until(() => seen.some((e) => e.type === 'files'));
+  } finally {
+    stop();
+    rmSync(root, { recursive: true, force: true });
+  }
+});

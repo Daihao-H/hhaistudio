@@ -8,7 +8,7 @@ import { filmHtml } from '../src/film-doc.mjs';
 import { openProject } from './server/projects.mjs';
 import { startStudio } from './server/server.mjs';
 
-test('a restored chat turn refreshes the canvas and clears steps that could bring its removed files back', { timeout: 90_000, skip: 'T3: 画布 UI 已隐藏（只藏不删），本用例整段是画布功能' }, async () => {
+test('a restored chat turn refreshes the canvas and clears steps that could bring its removed files back', { timeout: 90_000 }, async () => {
   const scratch = await mkdtemp(join(tmpdir(), 'of-canvas-turn-'));
   const names = ['HOME', 'SHARED_HOME', 'LIBRARY', 'SAVED', 'EXPORTS', 'TRASH_DIR'];
   const saved = new Map(names.map((n) => [`OPENFILM_${n}`, process.env[`OPENFILM_${n}`]]));

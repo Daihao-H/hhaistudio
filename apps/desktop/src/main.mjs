@@ -9,9 +9,9 @@
  * in the page (shell/bridge.ts); this process does what only the app can: the window, the agents, files on the disk,
  * ffmpeg (preload.cjs). The window opens straight into the last project. G-2/P0-3: no auto-update in this edition.
  */
-import { BaseWindow, Menu, Notification, WebContentsView, app, clipboard, dialog, ipcMain, nativeTheme, safeStorage, screen, session, shell } from 'electron';
-import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
-import { basename, dirname, join } from 'node:path';
+import { BaseWindow, Menu, Notification, WebContentsView, app, clipboard, dialog, ipcMain, nativeImage, nativeTheme, safeStorage, screen, session, shell } from 'electron';
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { basename, dirname, extname, isAbsolute, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { FLAVOR, IDENTITY, PRODUCT_NAME } from './flavor.mjs';
 import { agentEnvironment } from './agent-env.mjs';
@@ -41,7 +41,7 @@ import { createTabs, projectGone } from './tabs.mjs';
 import { turnNotice } from './turn-notices.mjs';
 import { restartDelay } from './studio-restart.mjs';
 import { createRuntimeManager } from './runtime/manager.mjs';
-import { RUNTIME_STATE, UPDATER_PROGRESS, registerRuntimeIpc, updateProgressOf } from './runtime/ipc.mjs';
+import { RUNTIME_STATE, registerRuntimeIpc } from './runtime/ipc.mjs';
 import { withCudaRuntime } from './runtime/cuda.mjs';
 
 const here = (path) => fileURLToPath(new URL(path, import.meta.url));
@@ -555,6 +555,22 @@ async function pickFolder(options) {
   return canceled || !filePaths[0] ? null : filePaths[0];
 }
 
+/** 系统拖放要的图标：页面给的数据 URL，没有时用一个透明点（不挡拖影）。 */
+const DRAG_DOT = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
+function dragIcon(icon) {
+  const image = nativeImage.createFromDataURL(typeof icon === 'string' && icon.startsWith('data:image/') ? icon : DRAG_DOT);
+  return image.isEmpty() ? nativeImage.createFromDataURL(DRAG_DOT) : image;
+}
+
+/** `folder` 下不撞名的路径：`a.wav` 已在就试 `a (2).wav`。 */
+function freeName(folder, name) {
+  const ext = extname(name);
+  const stem = name.slice(0, name.length - ext.length);
+  let at = join(folder, name);
+  for (let n = 2; existsSync(at); n += 1) at = join(folder, `${stem} (${n})${ext}`);
+  return at;
+}
+
 /** File › Open Project…: the folder picked, shown in the window (Studio switches its pages to it). */
 async function openProjectFolder() {
   const folder = await pickFolder();
@@ -653,11 +669,11 @@ function answerStudio(message, reply) {
 let startedAt = 0;
 let restartWait = 0;
 
-/** CUDA on demand and software updates (runtime/): one manager for the window's life, and the env Studio is run with */
+/** CUDA 探测与远端音色状态（runtime/）：一个管理器用整个窗口的生命周期，Studio 用它给的环境启动 */
 let runtimeManager = null;
 let liveEnv = null;
 
-/** The CUDA runtime the last run used, if its engine is still there: applied before the window opens. */
+/** 上次用过的 CUDA 运行时：runtime-state.json 记着，引擎还在就用它，Studio 启动前就接上 */
 function cachedCudaDir() {
   try {
     const said = JSON.parse(readFileSync(join(DATA, 'runtime-state.json'), 'utf8'));
@@ -734,24 +750,19 @@ async function start() {
     },
   });
 
-  /* CUDA 按需下载与自动更新：管理自己的状态；上次用过的 CUDA 运行时在 Studio 启动前就接上 */
+  /* CUDA 运行时由独立安装包装好，这里只找它、问它；上次用过的那份在 Studio 启动前就接上 */
   const appliedCuda = cachedCudaDir();
   runtimeManager = createRuntimeManager({
     dataDir: DATA,
     env,
     localVersion: app.getVersion(),
     appliedRuntimeDir: appliedCuda,
-    onState: (next) => {
-      broadcast(RUNTIME_STATE, next);
-      /* the work order's progress channel: the updater store listens to this one alone */
-      broadcast(UPDATER_PROGRESS, updateProgressOf(next));
-    },
+    onState: (next) => { broadcast(RUNTIME_STATE, next); },
     onCudaReady: (dir) => {
       log(`CUDA runtime ready (${dir}); Studio restarts to use it\n`);
       if (liveEnv) Object.assign(liveEnv, withCudaRuntime(liveEnv, dir));
       setTimeout(() => { try { studio?.close(); } catch { /* already gone */ } }, 1200);
     },
-    onInstalling: () => { quitting = true; app.quit(); },
   });
   liveEnv = appliedCuda ? withCudaRuntime(env, appliedCuda) : env;
 
@@ -836,7 +847,7 @@ async function start() {
     return { flavor: FLAVOR, version: app.getVersion(), ffmpeg: ffmpegFound, chatOpen: state.chatOpen, chatWidth: state.chatWidth, chatMin: CHAT_MIN, studioMin: STUDIO_MIN, fullScreen: Boolean(win?.isFullScreen()) };
   });
 
-  /* CUDA 按需下载与自动更新（runtime/ipc.mjs）：状态卡片与更新弹窗的通道，只接受本页自己的调用 */
+  /* 运行环境（runtime/ipc.mjs）：状态卡片与显卡架构选择的通道，只接受本页自己的调用；本版没有更新通道 */
   registerRuntimeIpc({
     ipcMain,
     runtime: runtimeManager,
@@ -945,6 +956,8 @@ async function start() {
     /* a turn done, stopped or waiting, told by the system while the window is not in front */
     onTurn: (turn) => void noticeTurn(turn),
     onConnectionResult: (id, error) => roster?.recordConnectionResult(id, error),
+    /* WorkBuddy's sign-in page: its engine hands the URL over, the app opens it in the person's browser */
+    openUrl: (url) => void shell.openExternal(url),
     /* the `openfilm` command first (with the app's ffmpeg and browser in it); the app's ffmpeg last, for a computer
        that has none of its own: the person's own ffmpeg and browsers are what the agent's commands use */
     binDir: installOpenfilmCommand(DATA, { ffmpeg: ffmpegHere, env: browsers }),
@@ -1056,6 +1069,45 @@ async function start() {
   agentHandle('desktop:agents:own-model-remove', ({ id }) => { roster.removeOwnModel(String(id)); return { ok: true }; });
   ipcMain.handle('desktop:reveal', (event, path) => { if (fromPage(event) && typeof path === 'string' && path) shell.showItemInFolder(path); });
   ipcMain.handle('desktop:pick-folder', (event, options) => (fromPage(event) ? pickFolder(options) : null));
+  /* 把库里的真实文件拖到资源管理器 / 别的软件：renderer 在 dragstart 里发来绝对路径，这里落成系统的文件拖放。
+     Windows 只认第一个文件（Electron 的多文件 `files` 仅 macOS），多选时由页面改走「导出到文件夹」。 */
+  ipcMain.on('desktop:start-drag', (event, carried) => {
+    if (!fromPage(event) || !carried || typeof carried !== 'object') return;
+    const paths = Array.isArray(carried.paths)
+      ? carried.paths.filter((one) => typeof one === 'string' && isAbsolute(one)).slice(0, 64)
+      : [];
+    if (!paths.length) return;
+    const icon = dragIcon(carried.icon);
+    try {
+      event.sender.startDrag(paths.length > 1 && process.platform === 'darwin'
+        ? { file: paths[0], files: paths, icon }
+        : { file: paths[0], icon });
+    } catch (error) {
+      log(`drag: ${error?.message ?? error}\n`);
+    }
+  });
+  /* 导出（多选拖出的降级）：挑一个文件夹，把选中的文件各复制一份进去，重名加 (2)、(3) */
+  ipcMain.handle('desktop:export-files', async (event, carried) => {
+    if (!fromPage(event) || !carried || typeof carried !== 'object') return { ok: false, copied: 0, failed: [] };
+    const paths = Array.isArray(carried.paths)
+      ? carried.paths.filter((one) => typeof one === 'string' && isAbsolute(one))
+      : [];
+    if (!paths.length) return { ok: false, copied: 0, failed: [] };
+    const folder = await pickFolder({ title: carried.title });
+    if (!folder) return { ok: false, copied: 0, cancelled: true, failed: [] };
+    const failed = [];
+    let copied = 0;
+    for (const from of paths) {
+      try {
+        const at = freeName(folder, basename(from));
+        copyFileSync(from, at);
+        copied += 1;
+      } catch (error) {
+        failed.push({ path: from, error: error?.message ?? String(error) });
+      }
+    }
+    return { ok: copied > 0, folder, copied, failed };
+  });
   /* a picture of part of the window (the viewer, for a reference in the chat): what the person sees, as JPEG */
   ipcMain.handle('desktop:capture', async (event, rect) => {
     if (!fromPage(event) || !rect || typeof rect !== 'object') return null;
@@ -1105,7 +1157,7 @@ async function start() {
     }).then(() => tellFfmpeg(true), (error) => { log(`ffmpeg did not download: ${error.message}\n`); tellFfmpeg({ state: 'failed', message: error.message }); })
       .finally(() => { ffmpegFetching = false; });
   }
-  /* 显卡探测与 CUDA 下载在后台进行：窗口先开，进度在状态卡片上 */
+  /* 显卡探测与 CUDA 运行时的查找在后台进行：窗口先开，结果在状态卡片上 */
   void runtimeManager.start();
   try {
     await runStudio(liveEnv);

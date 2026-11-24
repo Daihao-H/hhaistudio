@@ -16,6 +16,14 @@ import { applyOps, EditError } from '../../../server/ops.mjs';
 import { filmHead, readFilmFile } from '../../../../src/film-doc.mjs';
 import { api, ApiError, projectEvents, type Film, type Op, type ProjectFilm } from '../api';
 import { applyShadowTool, type AgentShadowEvent } from '../lib/agent-shadow';
+import { declared } from '../lib/clip-look.ts';
+import { filmClipKind, parseFilmDocLoc } from '../lib/film.ts';
+import {
+  add as addFx, chainOf, chainToField, composeFxCss, emptyChain, fixedEditsOf, insertAt as insertAtFx,
+  remove as removeFx,
+  reorder as reorderFx, reset as resetFx, toggle as toggleFx, updateParam as updateFxParam,
+  type EffectChain, type EffectParamValue,
+} from '../lib/effects/index.ts';
 import { studioHost } from '../lib/host';
 import { inverse } from './undo';
 import { dropStep, inTurn, moveStep, nextStep, pushStep, type Steps } from './steps';
@@ -86,6 +94,8 @@ export function useFilm(projectId: string, initial: FilmState | null, onChange: 
   changed.current = onChange;
   const read = useRef(onRead);
   read.current = onRead;
+  /** The FX preview is a UI bypass: the handler paints a temporary clip.style, never writes the document. */
+  const fxPreview = useRef<((loc: string, css: string | null) => void) | null>(null);
   useEffect(() => { if (initial && !ref.current) { ref.current = initial; setState(initial); } }, [initial]);
 
   /** Accept a disk snapshot only while it still belongs to this view and no newer edit superseded it. */
@@ -365,6 +375,84 @@ export function useFilm(projectId: string, initial: FilmState | null, onChange: 
   }, [step]);
   /** `outside`: another file this edit changed too, made already; one undo takes both back (see Step). */
   const edit = useCallback((ops: Op[], label?: string, quiet?: boolean, outside?: OutsideStep) => run(ops, 'do', label, quiet, undefined, outside), [run]);
+
+  /* ── FX actions (E-04) ─────────────────────────────────────────────────────────────────────────────────── */
+  /** Resolve a film.html location to the clip it names. No clip (a cue, a compound) means no FX write. */
+  const fxClipAt = useCallback((loc: string) => {
+    const at = parseFilmDocLoc(loc);
+    if (!at) return null;
+    const clip = ref.current?.value.tracks[at.track]?.clips[at.clip];
+    return clip && typeof clip.id === 'string' ? { clip, id: clip.id } : null;
+  }, []);
+
+  const getChain = useCallback((loc: string): EffectChain => {
+    const hit = fxClipAt(loc);
+    return hit ? chainOf({ fx: hit.clip.fx }) : emptyChain();
+  }, [fxClipAt]);
+
+  /** One commit = one edit = one undo step; an empty chain writes fx:null, which removes the field. */
+  const commitChain = useCallback((loc: string, chain: EffectChain, label = 'effects.step.edit') => {
+    const hit = fxClipAt(loc);
+    if (!hit) return;
+    void edit([{ op: 'fields', clip: hit.id, fields: { fx: chainToField(chain) } }], label);
+  }, [fxClipAt, edit]);
+
+  const addEffect = useCallback((loc: string, effectId: string) => {
+    commitChain(loc, addFx(getChain(loc), effectId), 'effects.step.add');
+  }, [commitChain, getChain]);
+  /**
+   * Add at a position (the catalogue's insertion line, T03). `index` is clamped into the chain by `insertAt`; an explicit
+   * `id` lets the panel open the card it just made. Still one commit, so one undo — `addEffect` keeps its signature.
+   */
+  const addEffectAt = useCallback((loc: string, effectId: string, index: number, id?: string) => {
+    commitChain(loc, insertAtFx(getChain(loc), effectId, index, id), 'effects.step.add');
+  }, [commitChain, getChain]);
+  const removeEffect = useCallback((loc: string, instId: string) => {
+    commitChain(loc, removeFx(getChain(loc), instId), 'effects.step.remove');
+  }, [commitChain, getChain]);
+  const toggleEffect = useCallback((loc: string, instId: string) => {
+    commitChain(loc, toggleFx(getChain(loc), instId), 'effects.step.toggle');
+  }, [commitChain, getChain]);
+  /** Several resets in one new chain: still a single edit, so a single undo. */
+  const resetEffect = useCallback((loc: string, ids?: string[]) => {
+    commitChain(loc, resetFx(getChain(loc), ids), 'effects.step.reset');
+  }, [commitChain, getChain]);
+  const reorderEffects = useCallback((loc: string, from: number, to: number) => {
+    commitChain(loc, reorderFx(getChain(loc), from, to), 'effects.step.reorder');
+  }, [commitChain, getChain]);
+  const updateParam = useCallback((loc: string, instId: string, key: string, value: EffectParamValue) => {
+    commitChain(loc, updateFxParam(getChain(loc), instId, key, value), 'effects.step.param');
+  }, [commitChain, getChain]);
+
+  /** Fixed effects live in the clip's own fields; batching every edit of one change into a single undo step. */
+  const commitFixed = useCallback((loc: string, id: string, patch: Record<string, EffectParamValue>, label = 'effects.step.fixed') => {
+    const hit = fxClipAt(loc);
+    if (!hit) return;
+    const ops = fixedEditsOf(loc, hit.clip as unknown as Record<string, unknown>, id, patch);
+    if (ops.length) void edit(ops, label);
+  }, [fxClipAt, edit]);
+
+  /**
+   * Preview state never reaches edit(): it only composes a temporary style and hands it to the registered painter.
+   * Clearing (chain null) asks the painter to put the committed style back.
+   */
+  const setFxPreview = useCallback((handler: ((loc: string, css: string | null) => void) | null) => {
+    fxPreview.current = handler;
+  }, []);
+  const previewFx = useCallback((loc: string, chain: EffectChain | null) => {
+    const hit = fxClipAt(loc);
+    if (!hit) return;
+    if (!chain) { fxPreview.current?.(loc, null); return; }
+    const css = typeof hit.clip.style === 'string' ? hit.clip.style : '';
+    const patch = composeFxCss(chain, {
+      css,
+      read: (prop) => declared(css, prop),
+      kind: filmClipKind(hit.clip as { src: string; sound?: boolean }),
+      clip: hit.clip as unknown as { src: string; style?: string; overrides?: unknown[] },
+    });
+    fxPreview.current?.(loc, patch.changed ? patch.css : null);
+  }, [fxClipAt]);
+
   /** An edit of another file, made already: kept as a step, so ⌘Z undoes it in turn with the film's. */
   const record = useCallback((label: string, outside: OutsideStep) => {
     setSteps((s) => pushStep(s, { undo: [], redo: [], label, at: Date.now(), outside }));
@@ -375,5 +463,11 @@ export function useFilm(projectId: string, initial: FilmState | null, onChange: 
   return {
     film: state?.value ?? null, rev: state?.rev ?? null, preview, error, broken, edit, record, undo, redo, rollbackTo, forget, steps,
     canUndo: steps.done.length > 0, canRedo: steps.undone.length > 0, settled: () => queue.current,
+    /* FX state bridge: every write above goes through edit(); previewFx deliberately does not. */
+    fx: {
+      getChain, commitChain, addEffect, addEffectAt, removeEffect, toggleEffect, resetEffect, reorderEffects,
+      updateParam, previewFx,
+    },
+    commitFixed, setFxPreview,
   };
 }

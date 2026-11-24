@@ -56,6 +56,7 @@ import {
   type ProjectSizes,
 } from '@/lib/export-jobs';
 import { FILM_FRAME_IDS, filmFrameBox, filmFrameRatio, type FilmFrameFill, type FilmFrameId } from '@/lib/film-frame';
+import type { FxEffectNote } from '@/lib/effects/export-map';
 import { cleanMoments, loadSharedMoments, MOMENTS_MAX, momentSeconds, saveMoments } from '@/lib/export-moments';
 import { MomentPicker } from './MomentPicker';
 import { RangePicker } from './RangePicker';
@@ -250,6 +251,12 @@ export interface ExportCenterProps {
   projectFps?: number;
   /** Media files the film uses that are gone: an export that draws or plays the film stops at them, so it is held back. */
   missingFiles?: readonly string[];
+  /**
+   * FX effects on the film that the export cannot run (E-10). Read when a request is built rather than passed as a
+   * value, so the list comes from the document as it is at that moment (the dialog is modal: the film does not change
+   * under it).
+   */
+  fxNotes?: () => readonly FxEffectNote[];
 }
 
 /** What draws or plays the film, and so needs every file it uses. */
@@ -424,12 +431,17 @@ export function ExportCenter(props: ExportCenterProps) {
   const baseRequests = React.useMemo((): ExportRequest[] => {
     /* subtitles drawn into the picture: only a film that has some */
     const burn = (on: boolean) => (captions > 0 && on && !captionTracks ? { burnSubtitles: true } : {});
+    /* E-10: what the export will not draw, carried on the request so the job (and its tray line) can say it */
+    const fx = (): { fxNotes?: readonly FxEffectNote[] } => {
+      const notes = props.fxNotes?.() ?? [];
+      return notes.length ? { fxNotes: notes } : {};
+    };
     switch (dest) {
       case 'video': {
         const v = s.video;
         return [{
           kind: 'video', codec: videoCodec, frame: resolveFrame(v.frame), fill: v.fill, shortEdge: v.shortEdge, fps: fpsFor(v.fps),
-          quality: v.quality, audio: v.audio, label: selectedVideoPreset?.name ?? codecName(videoCodec), ...burn(v.burn),
+          quality: v.quality, audio: v.audio, label: selectedVideoPreset?.name ?? codecName(videoCodec), ...burn(v.burn), ...fx(),
           ...(selectedVideoPreset ? { preset: selectedVideoPreset.name } : {}),
           ...(captions > 0 && v.sidecar !== 'none' && videoCodec !== 'png' ? { sidecar: v.sidecar } : {}),
           ...(v.audio && v.loudness != null && videoCodec !== 'png' ? { loudness: v.loudness } : {}),
@@ -438,11 +450,11 @@ export function ExportCenter(props: ExportCenterProps) {
       case 'alpha': {
         const a = s.alpha;
         return alphaBlock
-          ? [{ kind: 'video', codec: alphaCodec, clip: alphaBlock.clipId, scale: a.scale, fps: a.fps, quality: 'high', audio: a.audio, label: alphaBlock.label }]
-          : [{ kind: 'video', codec: alphaCodec, frame: 'native', shortEdge: a.shortEdge, fps: a.fps, quality: 'high', audio: a.audio, label: codecName(alphaCodec) }];
+          ? [{ kind: 'video', codec: alphaCodec, clip: alphaBlock.clipId, scale: a.scale, fps: a.fps, quality: 'high', audio: a.audio, label: alphaBlock.label, ...fx() }]
+          : [{ kind: 'video', codec: alphaCodec, frame: 'native', shortEdge: a.shortEdge, fps: a.fps, quality: 'high', audio: a.audio, label: codecName(alphaCodec), ...fx() }];
       }
       case 'gif':
-        return [{ kind: 'gif', frame: resolveFrame(s.gif.frame), fill: s.gif.fill, width: s.gif.width, fps: s.gif.fps, label: 'GIF', ...burn(s.gif.burn) }];
+        return [{ kind: 'gif', frame: resolveFrame(s.gif.frame), fill: s.gif.fill, width: s.gif.width, fps: s.gif.fps, label: 'GIF', ...burn(s.gif.burn), ...fx() }];
       case 'audio': {
         const stems = s.audio.stems;
         return [{ kind: 'audio', format: audioFormat, stems, mix: stems ? s.audio.mix : true, label: t(stems ? 'exportCenter.audioStems' : 'exportCenter.audioMix') }];
@@ -469,7 +481,7 @@ export function ExportCenter(props: ExportCenterProps) {
         }];
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [dest, s, can, nleApp, nleAlpha, draftApp, props.frame, blocks, nleSourceFps, captions, captionTracks, projectParts, moments]);
+  }, [dest, s, can, nleApp, nleAlpha, draftApp, props.frame, props.fxNotes, blocks, nleSourceFps, captions, captionTracks, projectParts, moments]);
 
   const requests = React.useMemo(() => canRange && range && parsedRanges
     ? applyRangeDelivery(baseRequests, parsedRanges, rangeDelivery) : baseRequests,

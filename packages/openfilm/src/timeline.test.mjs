@@ -39,6 +39,71 @@ test('a disabled clip retains its length and level, stays on the timeline, and c
   } finally { await s.close(); rmSync(dir, { recursive: true, force: true }); }
 });
 
+test('an edit that only changes a kept clip\'s attrs mirrors them onto the element it keeps (a chart reads its data-chart again)', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'of-attrs-'));
+  writeFileSync(join(dir, 'card.html'), page('card', 4));
+  const value = { stage: { w: 320, h: 180 }, tracks: [
+    { clips: [{ id: 'chart', src: 'card.html', time: [0, 4], attrs: { 'data-chart': '{"kind":"bar"}' } }] },
+  ] };
+  writeFileSync(join(dir, 'film.html'), filmHtml(value));
+  const s = await open(dir);
+  try {
+    await s.film.seek(1);
+    const read = () => s.film.page.evaluate(() => document.querySelector('#chart')?.getAttribute('data-chart'));
+    assert.equal(await read(), '{"kind":"bar"}');
+    const next = structuredClone(value);
+    next.tracks[0].clips[0].attrs['data-chart'] = '{"kind":"donut"}';
+    assert.equal(await s.film.page.evaluate((v) => window.__filmEditor.update(v), next), true);
+    assert.equal(await read(), '{"kind":"donut"}');
+  } finally { await s.close(); rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('clips that overlap on one track crossfade through each other: the one before fades out, the one after in', { timeout: 60_000 }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'of-crossfade-'));
+  writeFileSync(join(dir, 'a.html'), page('a', 2));
+  writeFileSync(join(dir, 'b.html'), page('b', 2));
+  writeFileSync(join(dir, 'tone.wav'), silence(2));
+  const value = { stage: { w: 320, h: 180 }, tracks: [
+    { clips: [{ id: 'a', src: 'a.html', time: [0, 2] }, { id: 'b', src: 'b.html', at: 1.5, time: [0, 2] }] },
+    { clips: [{ id: 's1', src: 'tone.wav', time: [0, 2] }, { id: 's2', src: 'tone.wav', at: 1.5, time: [0, 2] }] },
+  ] };
+  writeFileSync(join(dir, 'film.html'), filmHtml(value));
+  const s = await open(dir);
+  try {
+    /* 两段重叠半秒：后一段从它的起点淡入，前一段在结尾淡出，重叠区就是交叉过渡 */
+    assert.deepEqual(
+      await s.film.page.evaluate(() => window.__filmSounds().map(({ clip, fade }) => [clip, fade])),
+      [['s1', [0, 0.5]], ['s2', [0.5, 0]]],
+      'the sound of the two overlaps too',
+    );
+    const opacity = (id) => s.film.page.locator(`#${id}`).evaluate((el) => el.style.getPropertyValue('opacity'));
+    await s.film.seek(1.4);
+    assert.equal(await opacity('a'), '', 'before the overlap the picture is whole');
+    await s.film.seek(1.5);
+    assert.equal(await opacity('a'), '', 'the overlap just started: the one before is still whole');
+    assert.equal(await opacity('b'), '0');
+    await s.film.seek(1.75);
+    assert.equal(await opacity('a'), '0.5');
+    assert.equal(await opacity('b'), '0.5');
+    await s.film.seek(1.99);
+    assert.ok(Number(await opacity('a')) < 0.03);
+    assert.ok(Number(await opacity('b')) > 0.97);
+    /* 缩到 0.1 s：太短，不算过渡，两段都不淡化 */
+    const less = { ...value, tracks: value.tracks.map((track, i) => (i !== 0 ? track : { clips: [
+      { id: 'a', src: 'a.html', time: [0, 2] }, { id: 'b', src: 'b.html', at: 1.9, time: [0, 2] },
+    ] })) };
+    assert.equal(await s.film.page.evaluate((v) => window.__filmEditor.update(v), less), true);
+    assert.deepEqual(
+      await s.film.page.evaluate(() => window.__filmSounds().map(({ clip, fade }) => [clip, fade])),
+      [['s1', [0, 0.5]], ['s2', [0.5, 0]]],
+      'the sound track did not change',
+    );
+    await s.film.seek(1.95);
+    assert.equal(await opacity('a'), '');
+    assert.equal(await opacity('b'), '');
+  } finally { await s.close(); rmSync(dir, { recursive: true, force: true }); }
+});
+
 test('a hidden track\'s clips are still placed for an editor, but neither drawn nor counted in the film\'s length', { timeout: 60_000 }, async () => {
   const dir = mkdtempSync(join(tmpdir(), 'of-hidden-'));
   writeFileSync(join(dir, 'top.html'), page('top', 3));

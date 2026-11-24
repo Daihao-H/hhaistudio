@@ -103,7 +103,9 @@ export const VERBS = /** @type {Record<string, VerbSpec>} */ ({
   cutout: {
     help: 'Take the background out of a picture in the project: the same picture as a PNG, what it is of kept and the rest transparent. Returns its path and size.',
     dir: 'assets/image', timeoutSec: 300,
-    options: { src: { value: 'path', required: true, path: 'picture' }, out },
+    options: { src: { value: 'path', required: true, path: 'picture' }, out,
+      feather: { value: 'number', min: 0, max: 0.1, default: 0.02 },
+      taskId: { value: 'text' } },
   },
   'image-search': {
     help: 'Find pictures on the web and download them (1 to 8). Returns their paths and sizes.',
@@ -124,7 +126,13 @@ export const VERBS = /** @type {Record<string, VerbSpec>} */ ({
       size: { value: 'size', choices: ['1k', '2k', '4k'], default: '1k' }, transparent: {},
       ref: { value: 'path', path: 'picture', repeat: true }, mask: { value: 'path', path: 'picture' }, markup: { value: 'path', path: 'picture' },
       format: { value: 'format', choices: ['png', 'gif', 'svg'], default: 'png' },
-      frames: { value: 'n', min: 2, max: 16, integer: true, default: 9 }, 'frame-ms': { value: 'ms', min: 20, max: 2000, integer: true, default: 200 } },
+      frames: { value: 'n', min: 2, max: 16, integer: true, default: 9 }, 'frame-ms': { value: 'ms', min: 20, max: 2000, integer: true, default: 200 },
+      /* the local picture model names its run, so its progress and cancel can be found (`/api/local-image/runs/<taskId>`) */
+      taskId: { value: 'text' },
+      /* the panel's optional seed: the local engine takes it (providers/local.mjs); others ignore it */
+      seed: { value: 'n', min: 0, max: 2147483647, integer: true },
+      /* 图生图强度：越低越接近参考图（本地 MOSS-Image 用，其它提供方忽略） */
+      strength: { value: 'number', min: 0.05, max: 0.95, default: 0.6 } },
   },
   video: {
     help: 'Make one video clip. --resolution 480p to 4K, as the model makes them (720p, or its nearest, when not asked): a bigger one costs more. Returns src, dur, its size and preview frames. It spends a lot: the person confirms it in Studio first (--yes when they already agreed). The same request again returns the same clip; --force makes a new one. A person who speaks on screen speaks in the clip, the voice and the lips made together, never a voice laid over a clip made without it: write the words in the prompt, in quotes, and keep the clip\'s own sound (--voice gives a recording of whose voice it is, the same across clips); or give a recording with --audio and the lips follow it word for word (at fal: omnihuman-v2 or kling-avatar-v2 from a picture of the person, --first-frame; sync-3 for a clip, --video). --video makes it from a clip in the project, trimmed to the part to make again (references/ is the place for another\'s footage); what it keeps is the model\'s way, chosen with --model: at fal, kling-o3-edit changes what the prompt names and keeps the rest; kling-o3-reference makes a new clip with its camera and motion; seedance-2.0 takes it as a reference (@Video1 in the prompt); luma-ray-3.2 redraws it, its performance kept; minimax-h3-max-recast puts the people of --input-reference in place of its own, one picture each; at OpenRouter, a Seedance model takes it as a reference too, given a web address (HHAIStudio\'s service gives one; your own key cannot); at Google and OpenRouter, gemini-omni-1.2-flash edits it as the prompt says, or continues it when the prompt asks (a clip of 15 s at most to edit, 30 s in all once continued; --duration: the 3 to 10 s a continuation adds, else the clip\'s own length).',

@@ -14,7 +14,7 @@
 import React from 'react';
 import { Pause, Play, Plus } from 'lucide-react';
 import { useT } from '@/i18n';
-import { clearResourceDrag, dragPicture, setResourceDragData } from '@/lib/resource-drag';
+import { canDragOutFiles, clearResourceDrag, dragPicture, setResourceDragData, startNativeFileDrag } from '@/lib/resource-drag';
 import { ADD_COLOR, ROUND } from '../AudioList';
 import type { LibraryScope, SfxAsset } from './lib/api';
 import { LazyWaveform } from './LazyWaveform';
@@ -27,11 +27,20 @@ export const SFX_CARD_HEIGHT = 104;
 /** 时长差多少秒内算「时长相近」（§5.5：0 附近标「时长相近」） */
 const NEAR_DIFF_S = 1;
 
-/** What a drag of one sound carries (both views): the file is copied into the project as it is dropped (`bring`). */
-function dragOf(asset: SfxAsset, scope: LibraryScope = 'sfx'): React.HTMLAttributes<HTMLDivElement> {
+/**
+ * What a drag of one sound carries (both views): the file is copied into the project as it is dropped (`bring`).
+ * ⌥/Alt at the start hands the real files to the system instead (the desktop window only) — the selection's, or this
+ * one's — so they can be dropped in Explorer or another app.
+ */
+function dragOf(asset: SfxAsset, scope: LibraryScope = 'sfx', files?: readonly string[]): React.HTMLAttributes<HTMLDivElement> {
   return {
     draggable: true,
     onDragStart: (e) => {
+      if (e.altKey && canDragOutFiles() && startNativeFileDrag(files?.length ? files : [asset.path])) {
+        clearResourceDrag();
+        e.dataTransfer.effectAllowed = 'copy';
+        return;
+      }
       const secs = asset.duration > 0 ? asset.duration : 0;
       setResourceDragData(e.dataTransfer, {
         /* where it would land: the sound is copied into the project as it is dropped (lib/resource-drag `bring`), so the
@@ -59,6 +68,10 @@ interface SfxRowProps {
   failed: boolean;
   /** the one last clicked or put in */
   picked: boolean;
+  /** in the panel's selection (Ctrl / Shift / a drag across the list) */
+  selected?: boolean;
+  /** a press on the row: the panel reads Ctrl / Shift from the event to pick, toggle or extend */
+  onSelect?: (e: React.MouseEvent) => void;
   /** how far it has been heard, 0..1 (`LazyWaveform` lights that share of the bars) */
   played?: number;
   onPlay: () => void;
@@ -72,18 +85,25 @@ interface SfxRowProps {
   onInsert?: () => void;
   /** 这套行属于哪套库：决定拖进工程时落在 assets/audio/sfx 还是 assets/audio/music */
   scope?: LibraryScope;
+  /** ⌥/Alt 拖出时交给系统的真实文件：选中的这些（默认就它自己的） */
+  files?: readonly string[];
 }
 
-export function SfxRow({ asset, playing, failed, picked, played = 0, onPlay, onPreview, onAdd, candidate, onInsert, scope = 'sfx' }: SfxRowProps) {
+export function SfxRow({ asset, playing, failed, picked, selected = false, onSelect, played = 0, onPlay, onPreview, onAdd, candidate, onInsert, scope = 'sfx', files }: SfxRowProps) {
   const t = useT();
   const near = !!candidate && candidate.durationDiff <= NEAR_DIFF_S;
   return (
     <div
-      {...dragOf(asset, scope)}
+      {...dragOf(asset, scope, files)}
       data-sfx-row={asset.id}
       aria-label={asset.name}
-      className={`group grid h-[58px] cursor-default select-none grid-cols-[24px_minmax(0,1fr)] items-center gap-2.5 rounded-lg px-2 ${picked || playing ? 'bg-[var(--bg-field)]' : 'hover:bg-[var(--bg-field)]'}`}
-      onClick={(e) => { if (e.detail < 2) (onPreview ?? onPlay)(); }}
+      aria-selected={selected}
+      className={`group grid h-[58px] cursor-default select-none grid-cols-[24px_minmax(0,1fr)] items-center gap-2.5 rounded-lg px-2 ${selected ? 'ring-1 ring-inset ring-[var(--accent)]' : ''} ${picked || playing || selected ? 'bg-[var(--bg-field)]' : 'hover:bg-[var(--bg-field)]'}`}
+      onClick={(e) => {
+        if (e.detail > 1) return;
+        onSelect?.(e);
+        if (!(e.ctrlKey || e.metaKey || e.shiftKey)) (onPreview ?? onPlay)();
+      }}
     >
       {/* play and pause, of the drawer's round buttons */}
       <button
@@ -122,7 +142,7 @@ export function SfxRow({ asset, playing, failed, picked, played = 0, onPlay, onP
           {candidate ? <span className="shrink-0 text-[11px] tabular-nums text-[var(--text-faint)]">{t('audioWork.sfxMatch.durationDiff').replace('{d}', candidate.durationDiff.toFixed(1))}</span> : null}
           {failed
             ? <span className="truncate text-[11px] text-[var(--err)]">{t('audioWork.sfxLib.playFailed').replace('{name}', asset.name)}</span>
-            : <LazyWaveform id={asset.id} played={played} className="h-4 min-w-0 flex-1" />}
+            : <LazyWaveform id={asset.id} scope={scope} played={played} className="h-4 min-w-0 flex-1" />}
         </span>
       </span>
     </div>
@@ -133,21 +153,26 @@ export function SfxRow({ asset, playing, failed, picked, played = 0, onPlay, onP
  * The same sound as a tile of the grid: its waveform over its name and length, heard and put in from here. Its
  * waveform is drawn across the whole of the sound (the peaks loader's own reading), so what it shows maps to time.
  */
-export function SfxCard({ asset, playing, failed, picked, played = 0, onPlay, onPreview, onAdd, scope = 'sfx' }: SfxRowProps) {
+export function SfxCard({ asset, playing, failed, picked, selected = false, onSelect, played = 0, onPlay, onPreview, onAdd, scope = 'sfx', files }: SfxRowProps) {
   const t = useT();
   return (
     <div
-      {...dragOf(asset, scope)}
+      {...dragOf(asset, scope, files)}
       data-sfx-card={asset.id}
       aria-label={asset.name}
+      aria-selected={selected}
       title={asset.name}
-      className={`group flex h-24 cursor-default select-none flex-col gap-1 rounded-lg border p-2 ${picked || playing ? 'border-[var(--accent)] bg-[var(--bg-field)]' : 'border-[var(--border)] bg-[var(--bg-raised)] hover:bg-[var(--bg-field)]'}`}
-      onClick={(e) => { if (e.detail < 2) (onPreview ?? onPlay)(); }}
+      className={`group flex h-24 cursor-default select-none flex-col gap-1 rounded-lg border p-2 ${selected ? 'ring-1 ring-[var(--accent)]' : ''} ${picked || playing ? 'border-[var(--accent)] bg-[var(--bg-field)]' : 'border-[var(--border)] bg-[var(--bg-raised)] hover:bg-[var(--bg-field)]'}`}
+      onClick={(e) => {
+        if (e.detail > 1) return;
+        onSelect?.(e);
+        if (!(e.ctrlKey || e.metaKey || e.shiftKey)) (onPreview ?? onPlay)();
+      }}
     >
       <span className="relative block h-9 min-h-0">
         {failed
           ? <span className="line-clamp-2 text-[10.5px] leading-tight text-[var(--err)]">{t('audioWork.sfxLib.playFailed').replace('{name}', asset.name)}</span>
-          : <LazyWaveform id={asset.id} played={played} className="h-9" />}
+          : <LazyWaveform id={asset.id} scope={scope} played={played} className="h-9" />}
       </span>
       <span className="flex min-w-0 items-center gap-1.5">
         <button

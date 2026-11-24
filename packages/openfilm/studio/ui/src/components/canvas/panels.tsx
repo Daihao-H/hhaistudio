@@ -111,6 +111,20 @@ export function ActionBar({ id, file }: { id: string; file: WorkspaceResource | 
   const t = useT();
   const board = useBoard();
   const [grid, setGrid] = React.useState(false);
+  /* how soft a cut edge is, as a share of the picture's width: 0 is a hard edge (D-13) */
+  const [edge, setEdge] = React.useState(false);
+  const [feather, setFeather] = React.useState(() => {
+    const held = localStorage.getItem('openfilm.canvas.cutoutFeather');
+    if (held === null) return 0.02;
+    const value = Number(held);
+    return Number.isFinite(value) ? Math.min(0.1, Math.max(0, value)) : 0.02;
+  });
+  const cutWith = (soft: number) => {
+    setFeather(soft);
+    localStorage.setItem('openfilm.canvas.cutoutFeather', String(soft));
+    setEdge(false);
+    if (file) board.cutout(id, file.path, soft);
+  };
   if (board.readOnly || !file || board.single !== id) return null;
   const btn = 'nodrag flex h-8 items-center gap-1.5 rounded-[8px] px-2 text-[13px] text-[var(--cv-ink)] transition hover:bg-[var(--cv-float-hover)]';
   const icon = 'nodrag flex h-8 w-8 items-center justify-center rounded-[8px] text-[var(--cv-ink)] transition hover:bg-[var(--cv-float-hover)]';
@@ -133,7 +147,18 @@ export function ActionBar({ id, file }: { id: string; file: WorkspaceResource | 
               </div>
             </Popover>
             <button type="button" className={btn} onClick={() => board.redraw(id, file.path)}><Brush size={14} />{t('canvas.actions.redraw')}</button>
-            <button type="button" className={btn} onClick={() => board.cutout(id, file.path)}><Eraser size={14} />{t('canvas.actions.cutout')}</button>
+            <Popover open={edge} onOpenChange={setEdge} placement="bottom" align="start"
+              trigger={<button type="button" className={btn} onClick={() => setEdge((v) => !v)}><Eraser size={14} />{t('canvas.actions.cutout')}<ChevronDown size={12} /></button>}>
+              <div className={`w-[168px] p-1 ${CARD}`}>
+                <div className="px-2 py-1 text-[11px] text-[var(--cv-ink)] opacity-60">边缘</div>
+                {([[0, '无羽化'], [0.005, '细'], [0.02, '柔'], [0.05, '很柔']] as const).map(([soft, name]) => (
+                  <button key={name} type="button" className={`${btn} w-full justify-between`} onClick={() => cutWith(soft)}>
+                    <span>{name}</span>
+                    {Math.abs(feather - soft) < 1e-6 ? <Check size={13} /> : null}
+                  </button>
+                ))}
+              </div>
+            </Popover>
           </>
         ) : null}
         {file.kind !== 'other' ? <button type="button" className={btn} onClick={() => board.addToFilm(file)}><Clapperboard size={14} />{t('canvas.addToFilm')}</button> : null}

@@ -15,9 +15,12 @@
  * names — and so that the route can change with the engine instead of with the product.
  */
 import { spawn } from 'node:child_process';
-import { existsSync, rmSync, statSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { backendsFor, worthFallback } from './local-backend.mjs';
 import { engine, weightFor } from './local-weights.mjs';
+import { PLANNING_LYRICS, instrumentalScore, instrumentalStyle } from './yue2-instrumental.mjs';
 
 /** Windows crash exits: access violation (0xC0000005) and illegal instruction (0xC000001D, a CPU build whose ISA this machine lacks). */
 const CRASH_CODES = new Set([0xC0000005, 0xC000001D]);
@@ -129,7 +132,15 @@ export async function generate(o) {
   if (!weight) throw new Error(`No ${o.family} weights on this computer: name their folder with HHAI_SFX_WEIGHTS, or put the GGUF in a weights folder.`);
   const style = String(o.style ?? '').trim();
   if (o.family === 'yue2' && !style) throw new Error('yue2 needs a style, and none was given (--request-option style=<style>).');
-  const instrumental = o.instrumental === true;
+  /* 只有「从头生成」能走两段式：复刻 / 续写 / 转风格带了参考音频，那套流程不能被改谱绕过去 */
+  const instrumental = o.instrumental === true && (!o.mode || o.mode === 'generate');
+
+  /* YuE2 的纯音乐不是一个空歌词就能做到的：它的规划器总会写 Vocal 与 Ins 两条旋律，空歌词只让
+     Vocal 没词可唱、模型照旧自己编词唱。所以走官方的两步：先规划出谱，把 Vocal 旋律搬到 Ins、Vocal
+     换成休止，再按改好的谱出伴奏（见 src/yue2-instrumental.mjs 与 docs/generation.md）。 */
+  if (instrumental && o.family === 'yue2') {
+    return generateYue2Instrumental({ o, found, order, weight, style });
+  }
 
   /** @type {string[]} */
   const args = ['--task', 'gen', '--family', o.family, '--model', weight.abs, '--backend', order[0]];
@@ -238,5 +249,118 @@ export async function generateClean(o) {
   } catch (e) {
     rmSync(o.out, { force: true });
     throw e;
+  }
+}
+
+/** Keys this file sets itself for a yue2 instrumental run; anything else in `o.options` rides along. */
+const RESERVED_OPTIONS = new Set(['style', 'lyrics', 'cot', 'abc', 'abc_file', 'stop_after']);
+
+/**
+ * The person's own request options, minus the ones the two-pass run owns.
+ * @param {GenerateOptions} o
+ * @returns {string[]}
+ */
+function extraOptions(o) {
+  /** @type {string[]} */
+  const args = [];
+  for (const [key, value] of Object.entries(o.options ?? {})) {
+    if (RESERVED_OPTIONS.has(key)) continue;
+    if (value === undefined || value === null || value === '') continue;
+    args.push('--request-option', `${key}=${value}`);
+  }
+  return args;
+}
+
+/**
+ * One engine run with the backend fallback every other run gets: cuda → vulkan → cpu, only when the failure is worth
+ * another backend (src/local-backend.mjs says which). `nth` names the step in the person's log.
+ * @param {{ exe: string }} found
+ * @param {string[]} order
+ * @param {string[]} args `--backend` present, its value replaced per attempt
+ * @param {AbortSignal | undefined} signal
+ * @param {((line: string) => void) | undefined} say
+ * @param {string} nth
+ * @returns {Promise<{ backend: string, said: string }>}
+ */
+async function runWithBackends(found, order, args, signal, say, nth) {
+  const at = args.indexOf('--backend') + 1;
+  for (const [i, backend] of order.entries()) {
+    args[at] = backend;
+    say?.(`audiocpp: ${nth} on ${backend}`);
+    const { code, said } = await runCli(found.exe, args, signal);
+    if (code === 0) return { backend, said };
+    const last = i === order.length - 1;
+    if (!last && worthFallback(code, said)) {
+      say?.(`audiocpp: ${backend} 没有跑成（exit ${code}），改用 ${order[i + 1]}`);
+      continue;
+    }
+    if (isEngineCrash(code)) throw new Error(CRASHED);
+    throw new Error(`audiocpp 失败（exit ${code}，backend ${backend}）：${lastLines(said, 3) || 'no word from it'}`);
+  }
+  throw new Error('audiocpp 没有可用的后端。');
+}
+
+/**
+ * YuE2 纯音乐，按官方两步走：先规划谱面，再把 Vocal 旋律搬到 Ins、Vocal 换成休止，最后按改好的谱出伴奏。
+ *
+ * 为什么不能只发空歌词：0.9.3 的 yue2 在空歌词下依旧会写 Vocal 旋律并自己编词唱（cot=full 与 cot=off
+ * 都实测过）。空歌词只是第一步，搬旋律才是真正让引擎不唱的那一步。
+ *
+ * 代价是两次模型推理：规划约 25–40 秒，出伴奏约 90–160 秒（30 秒的请求 yue2 也是整首）。
+ * @param {{ o: GenerateOptions, found: { exe: string }, order: string[], weight: { abs: string }, style: string }} job
+ * @returns {Promise<{ path: string, bytes: number, route: string, backend: string }>}
+ */
+async function generateYue2Instrumental({ o, found, order, weight, style }) {
+  const work = mkdtempSync(join(tmpdir(), 'hhai-yue2-'));
+  try {
+    const planDir = join(work, 'plan');
+    mkdirSync(planDir, { recursive: true });
+    const scorePath = join(planDir, 'score.abc');
+    const abcPath = join(work, 'instrumental.abc');
+    const tag = instrumentalStyle(style);
+    /** @type {string[]} */
+    const head = ['--task', 'gen', '--family', 'yue2', '--model', weight.abs, '--backend', order[0]];
+    /** @type {string[]} */
+    const knobs = [];
+    const seconds = num(o.seconds);
+    if (seconds !== null && seconds > 0) knobs.push('--duration-seconds', String(seconds));
+    const steps = num(o.steps);
+    if (steps !== null && steps >= 1) knobs.push('--num-inference-steps', String(Math.round(steps)));
+    const seed = num(o.seed);
+    if (seed !== null) knobs.push('--seed', String(Math.trunc(seed)));
+
+    /* 1/2 规划：歌词只给段落标签（排段落用的画布），`stop_after=abc` 只要谱、不渲染音频 */
+    o.say?.('audiocpp: yue2 纯音乐 1/2 规划谱面（只写谱，不出声）');
+    const planArgs = [...head, '--out-dir', planDir, '--out-format', 'pcm16', ...knobs,
+      '--lyrics', PLANNING_LYRICS,
+      '--request-option', `style=${tag}`,
+      '--request-option', 'cot=full',
+      '--request-option', 'stop_after=abc',
+      ...extraOptions(o)];
+    await runWithBackends(found, order, planArgs, o.signal, o.say, 'yue2 规划');
+    if (!existsSync(scorePath) || !statSync(scorePath).size) {
+      throw new Error('audiocpp 失败（yue2 纯音乐）：规划没有写出 score.abc。');
+    }
+
+    /* 2/2 搬谱：Vocal 只剩和弦与休止，Ins 接过旋律 */
+    const planned = readFileSync(scorePath, 'utf8');
+    const { abc, movedBars } = instrumentalScore(planned);
+    writeFileSync(abcPath, abc, 'utf8');
+    o.say?.(`audiocpp: yue2 纯音乐 2/2 按改好的谱出伴奏（搬了 ${movedBars} 小节旋律）`);
+
+    /* 2/2 出伴奏：空歌词 + 改好的谱当真值输入，引擎不再自己作曲、也就不再自己编词 */
+    const renderArgs = [...head, '--out', o.out, '--out-format', 'pcm16', '--metrics', ...knobs,
+      '--lyrics', '',
+      '--request-option', `style=${tag}`,
+      '--request-option', 'cot=full',
+      '--request-option', `abc_file=${abcPath}`,
+      ...extraOptions(o)];
+    rmSync(o.out, { force: true });
+    const { backend, said } = await runWithBackends(found, order, renderArgs, o.signal, o.say, 'yue2 伴奏');
+    const bytes = (() => { try { return statSync(o.out).size; } catch { return 0; } })();
+    if (!bytes) throw new Error(`audiocpp 失败（没有写出 ${o.out}）：${lastLines(said, 3) || 'no word from it'}`);
+    return { path: o.out, bytes, route: '', backend };
+  } finally {
+    rmSync(work, { recursive: true, force: true });
   }
 }

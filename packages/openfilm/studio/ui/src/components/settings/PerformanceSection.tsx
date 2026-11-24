@@ -1,0 +1,173 @@
+/**
+ * Settings › Performance：这台电脑能跑多快，Studio 该给它什么参数。硬件由 studio/server/hardware-probe.mjs 探测，
+ * 档位与参数由 src/perf-profile.mjs 合成（不按显卡名写死）。这里只读写 prefs，真正的约束在服务端生效。
+ */
+import React from 'react';
+import { RefreshCw, Cpu as CpuIcon } from 'lucide-react';
+import { api, type PerformanceReport } from '@/api';
+import { useT } from '@/i18n';
+import { SettingsButton, SettingsGroup, SettingsItem, SettingsPage, SettingsSegmented, SettingsSwitch } from './ui';
+
+type Mode = 'auto' | 'speed' | 'balanced' | 'quality' | 'custom';
+
+export function PerformanceSection() {
+  const t = useT();
+  const [report, setReport] = React.useState<PerformanceReport | null>(null);
+  const [mode, setMode] = React.useState<Mode>('auto');
+  const [manual, setManual] = React.useState<Record<string, number | boolean | string>>({});
+  const [draft, setDraft] = React.useState({ width: 768, height: 768, steps: 28, cfg: 3 });
+  const [busy, setBusy] = React.useState(false);
+  const [problem, setProblem] = React.useState('');
+
+  const load = React.useCallback(async (force = false) => {
+    setBusy(true);
+    setProblem('');
+    try {
+      const next = force ? await api.performanceDetect() : await api.performance();
+      setReport(next);
+      setDraft({ width: next.profile.image.width, height: next.profile.image.height, steps: next.profile.image.steps, cfg: next.profile.image.cfg });
+      const prefs = await api.prefs();
+      setMode((prefs.perfMode ?? 'auto') as Mode);
+      setManual(prefs.perfManual ?? {});
+    } catch (e) {
+      setProblem(e instanceof Error && e.message ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  }, []);
+  React.useEffect(() => { void load(false); }, [load]);
+
+  const saveMode = async (next: Mode) => {
+    setMode(next);
+    try { await api.setPrefs({ perfMode: next }); await load(false); }
+    catch (e) { setProblem(e instanceof Error && e.message ? e.message : String(e)); }
+  };
+  const patchManual = async (next: Record<string, number | boolean | string>) => {
+    const merged = { ...manual, ...next };
+    setManual(merged);
+    try { await api.setPrefs({ perfManual: merged }); await load(false); }
+    catch (e) { setProblem(e instanceof Error && e.message ? e.message : String(e)); }
+  };
+
+  const hw = report?.hardware;
+  const profile = report?.profile;
+  const gb = (value: number | null | undefined, unit = 'GB') => (typeof value === 'number' ? `${Math.round(value * 10) / 10} ${unit}` : '—');
+
+  return (
+    <SettingsPage>
+      <SettingsGroup title={t('settings.performance.hardware')}>
+        <SettingsItem
+          mark={<CpuIcon size={17} strokeWidth={1.75} />}
+          title={t('settings.performance.gpu')}
+          description={hw?.gpu ? `${hw.gpu.name || '—'} · ${hw.gpu.vendor || '—'}` : t('settings.performance.gpuUnknown')}
+          control={<span className="text-[13px] text-[var(--text-muted)]">{hw?.gpu ? gb(hw.gpu.totalVramGb) : '—'}</span>}
+        />
+        <SettingsItem
+          title={t('settings.performance.vram')}
+          control={<span className="text-[13px] text-[var(--text-muted)]">{hw?.gpu ? `${gb(hw.gpu.totalVramGb)} / ${gb(hw.gpu.freeVramGb)} free` : '—'}</span>}
+        />
+        <SettingsItem
+          title={t('settings.performance.ram')}
+          control={<span className="text-[13px] text-[var(--text-muted)]">{hw ? `${gb((hw.ram.totalMb ?? 0) / 1024)} / ${gb((hw.ram.freeMb ?? 0) / 1024)} free` : '—'}</span>}
+        />
+        <SettingsItem
+          title={t('settings.performance.cpu')}
+          control={<span className="text-[13px] text-[var(--text-muted)]">{hw ? `${hw.cpu.physicalCores ?? '—'} / ${hw.cpu.logicalCores ?? '—'}` : '—'}</span>}
+        />
+        <SettingsItem
+          title={t('settings.performance.backend')}
+          control={<span className="text-[13px] text-[var(--text-muted)]">{hw?.backend ?? '—'}</span>}
+        />
+        <SettingsItem
+          title={t('settings.performance.disk')}
+          description={hw?.modelDisk?.path}
+          control={<span className="text-[13px] text-[var(--text-muted)]">{hw?.modelDisk ? `${hw.modelDisk.type} · ${gb(hw.modelDisk.freeGb)} free` : '—'}</span>}
+        />
+        {hw?.unknown?.length ? (
+          <p className="pt-1 text-[12.5px] leading-relaxed text-[var(--text-faint)]">
+            {t('settings.performance.unknown')}{hw.unknown.join(', ')}
+          </p>
+        ) : null}
+      </SettingsGroup>
+
+      <SettingsGroup title={t('settings.performance.profile')} footnote={problem || undefined}>
+        <SettingsItem
+          title={t('settings.performance.mode')}
+          description={profile?.reasons?.length ? t('settings.performance.reasons') : undefined}
+          control={(
+            <SettingsSegmented<Mode>
+              label={t('settings.performance.mode')}
+              value={mode}
+              onChange={(next) => void saveMode(next)}
+              options={[
+                { value: 'auto', label: t('settings.performance.auto') },
+                { value: 'speed', label: t('settings.performance.speed') },
+                { value: 'balanced', label: t('settings.performance.balanced') },
+                { value: 'quality', label: t('settings.performance.quality') },
+                { value: 'custom', label: t('settings.performance.custom') },
+              ]}
+            />
+          )}
+        />
+        {profile ? (
+          <>
+            <SettingsItem
+              title={t('settings.performance.image')}
+              description={t('settings.performance.effective')}
+              control={<span className="text-[13px] text-[var(--text-muted)]">{profile.image.width}×{profile.image.height} · {profile.image.steps} {t('settings.performance.steps')} · CFG {profile.image.cfg}</span>}
+            />
+            <SettingsItem
+              title={t('settings.performance.vramMode')}
+              control={<span className="text-[13px] text-[var(--text-muted)]">{profile.vramMode}</span>}
+            />
+            <SettingsItem
+              title={t('settings.performance.workers')}
+              control={<span className="text-[13px] text-[var(--text-muted)]">{profile.cpuWorkers}</span>}
+            />
+            <SettingsItem
+              title={t('settings.performance.cache')}
+              control={<span className="text-[13px] text-[var(--text-muted)]">{profile.ramCacheMb} MB</span>}
+            />
+            <SettingsItem
+              title={t('settings.performance.hardwareVideo')}
+              control={<SettingsSwitch checked={profile.hardwareVideo} label={t('settings.performance.hardwareVideo')} onChange={(next) => void patchManual({ hardwareVideo: next })} />}
+            />
+            <SettingsItem
+              title={t('settings.performance.lowMemory')}
+              control={<SettingsSwitch checked={profile.lowMemory} label={t('settings.performance.lowMemory')} onChange={(next) => void patchManual({ lowMemory: next })} />}
+            />
+          </>
+        ) : null}
+        {mode === 'custom' ? (
+          <div className="flex flex-wrap items-end gap-3 py-4">
+            {([['width', draft.width], ['height', draft.height], ['steps', draft.steps], ['cfg', draft.cfg]] as const).map(([key, value]) => (
+              <label key={key} className="flex flex-col gap-1 text-[12px] text-[var(--text-faint)]">
+                <span>{t(`settings.performance.${key}`)}</span>
+                <input
+                  type="number"
+                  value={value}
+                  onChange={(e) => setDraft((one) => ({ ...one, [key]: Number(e.target.value) }))}
+                  className="h-8 w-24 rounded-[7px] bg-[var(--bg-field)] px-2 text-[13px] text-[var(--text)] outline-none"
+                />
+              </label>
+            ))}
+            <SettingsButton onClick={() => void patchManual({ ...draft })}>{t('settings.performance.save')}</SettingsButton>
+          </div>
+        ) : null}
+        <div className="flex items-center justify-between py-4">
+          <div className="min-w-0 flex-1 pr-4">
+            {profile?.reasons?.length ? (
+              <ul className="list-disc pl-4 text-[12.5px] leading-relaxed text-[var(--text-faint)]">
+                {profile.reasons.map((one) => <li key={one.key}>{one.text}</li>)}
+              </ul>
+            ) : null}
+          </div>
+          <SettingsButton variant="quiet" onClick={() => void load(true)} disabled={busy}>
+            <RefreshCw size={14} className={busy ? 'animate-spin' : ''} />
+            {busy ? t('settings.performance.detecting') : t('settings.performance.redetect')}
+          </SettingsButton>
+        </div>
+      </SettingsGroup>
+    </SettingsPage>
+  );
+}

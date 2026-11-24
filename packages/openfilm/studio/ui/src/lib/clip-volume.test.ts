@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { hasVolume, volumeAtLineY, volumeEdit, volumeLineY, volumeOf, volumeText } from './clip-volume.ts';
+import { hasVolume, volumeAfterDb, volumeAtLineY, volumeEdit, volumeGroupEdits, volumeLineY, volumeOf, volumeText } from './clip-volume.ts';
+import { volumeToDb } from './loudness.ts';
 
 test('the volume line: the loudest at the top, silence at the bottom, as is a little above the middle', () => {
   assert.equal(volumeLineY(5, 30), 0);
@@ -52,4 +53,31 @@ test('the edit is the inspector\'s: `volume` in film.html, `gainDb` in a film ma
   assert.equal(hasVolume({ kind: 'video', ownAudio: true }), true);
   assert.equal(volumeEdit({ kind: 'video', loc: 'film.html#0.0' }, 0.5), null);
   assert.equal(volumeEdit({ kind: 'music' }, 0.5), null);
+});
+
+test('a selection moves by one dB: the levels between clips stay, silence stays silent, none past 0–500%', () => {
+  /* −6 dB on everything: each keeps its distance from the others (the line reads in 0.1 dB steps) */
+  const quiet = volumeAfterDb(1, -6);
+  const loud = volumeAfterDb(2, -6);
+  assert.ok(Math.abs(quiet - 0.501) < 0.002, String(quiet));
+  assert.ok(Math.abs(loud - 1) < 0.002, String(loud));
+  assert.ok(Math.abs(volumeToDb(loud) - volumeToDb(quiet) - 6) < 0.11);
+  /* silence plus anything is silence (a fader's −∞) */
+  assert.equal(volumeAfterDb(0, -6), 0);
+  assert.equal(volumeAfterDb(0, 12), 0);
+  /* the ceiling: louder than a clip goes stops at it */
+  assert.equal(volumeAfterDb(4, 12), 5);
+  /* the edits: one per clip, each written the way the inspector writes it */
+  const edits = volumeGroupEdits([
+    { kind: 'music', loc: 'film.html#1.0', volume: 1 },
+    { kind: 'voice', loc: 'voices.json#0', gainDb: -6 },
+    { kind: 'music', loc: 'film.html#2.0', volume: 0 },
+    { kind: 'video', loc: 'film.html#3.0' },
+    { kind: 'music', loc: 'film.html#4.0', volume: volumeAfterDb(1, -3) },
+  ], -3);
+  assert.equal(edits.length, 3, 'the page-less video and the silent clip have none');
+  assert.deepEqual(edits[0], { loc: 'film.html#1.0', prop: 'volume', value: 0.708 });
+  assert.equal(edits[1].prop, 'gainDb');
+  assert.equal(edits[2].loc, 'film.html#4.0');
+  assert.equal(edits[2].value, 0.501);
 });

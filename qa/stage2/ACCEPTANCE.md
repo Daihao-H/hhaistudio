@@ -63,17 +63,17 @@ powershell -NoProfile -ExecutionPolicy Bypass -File D:\HHAiStudio\qa\stage2\veri
 
 **核对源仓后确认：不是收紧。** 上游 `D:\HAIStudio\Openfilm1` 的 `get.mjs:81` 原本就是 `min: 0.5, max: 22`（music 同为 `min 3, max 300`）。T2 的改动是**纯增量**（加 `seed` / `steps` / `lyrics` / `style` 可选键），**既有键与语义未动，无回归**。
 
-### 1.3 T3 · 隐藏画布 —— ✅ 已落地，复核通过
+### 1.3 T3 · 隐藏画布 —— 已于 0.6.6 反向执行（D-19 解锁）
 
-| 回执声明 | 复核结果 |
+| 回执声明 | 复核结果（0.6.6 现状） |
 |---|---|
-| `CANVAS_HIDDEN = true` | ✅ `ProjectView.tsx:194`，全文件 10 处引用 |
-| keymap 移除 `work-mode` | ✅ grep 0 命中 |
-| 画布容器条件渲染 | ✅ `!CANVAS_HIDDEN && (canvasKept \|\| canvasOpen)` 形态确认 |
-| 示例库画布预览下线 | ✅ `ExamplesGallery.tsx` 有 `CANVAS_HIDDEN` |
+| `CANVAS_HIDDEN = false` | ✅ `ProjectView.tsx` 常量为 false，入口恢复 |
+| keymap 恢复 `work-mode`（⌘E） | ✅ `keymap.ts` 已加回 |
+| 画布容器按需挂载 | ✅ `canvasKept \|\| canvasOpen` 时渲染 `CanvasView` |
+| 示例库画布预览恢复 | ✅ `ExamplesGallery.tsx` 重新懒加载 `CanvasPreview` |
 | 胶片画幅代码（`canvas-fit.ts` / `changeCanvas`）未误伤 | ✅ 未动 |
 | 后端画布能力保留 | ✅ `POST /api/canvas` 实测 200；`CORE_SKILLS` 仍含 `'canvas'` |
-| 实机 12/12 PASS | ✅ 关键项我已独立复核（入口消失 + 后端 200） |
+| 画布测试去 skip | ✅ 6 个测试文件恢复原断言 |
 
 **回执里的一处任务书勘误（回执是对的，我的任务书是错的）**：
 > 我原任务书写「`GET /api/canvas` 返回 200」。实际路由 `agentCanvasRoute` **只收 POST**，GET 明确 404。
@@ -260,7 +260,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File D:\HHAiStudio\qa\stage2\veri
 | 组 | 检查项 | 对应任务 |
 |---|---|---|
 | 2.1 | 上游外链清零（3 个定义点 + 3 处残留 + 全目录扫描） | T1 / T4 |
-| 2.2 | 画布 UI 入口关闭（开关 / 容器 / 快捷键 / 示例库 / localStorage） | T3 |
+| 2.2 | 画布 UI 入口存在且可切换（开关 / 容器 / 快捷键 / 示例库 / localStorage） | T3 / D-19 |
 | 2.3 | 画布后端能力保留（skills / 后端文件） | T3 |
 | 2.4 | 音效库存储面与 API（5 个文件 / 分片数 / 硬编码位置） | T2 |
 | 2.5 | 路径穿越防护（源码层 + 实机 403） | T2 |

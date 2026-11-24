@@ -50,6 +50,8 @@ export interface ResourceDragItem {
   words?: string;
   /** A line of the library's words in a look of the person's own (a saved preset): its CSS variables. */
   vars?: Record<string, string>;
+  /** A chart template: its spec as JSON, written onto the clip's `data-chart` attrs as it lands. */
+  chartSpec?: string;
 }
 
 const KINDS: readonly ResourceKind[] = ['video', 'image', 'audio', 'mg', 'other'];
@@ -190,6 +192,7 @@ function normalizeResourceDragItem(value: unknown): ResourceDragItem | null {
     ...(item.apply === 'look' || item.apply === 'fade' ? { apply: item.apply } : {}),
     ...(typeof item.words === 'string' && item.words ? { words: item.words } : {}),
     ...(item.vars && typeof item.vars === 'object' && Object.values(item.vars).every((v) => typeof v === 'string') ? { vars: item.vars } : {}),
+    ...(typeof item.chartSpec === 'string' && item.chartSpec ? { chartSpec: item.chartSpec } : {}),
   };
 }
 
@@ -214,4 +217,53 @@ export function computerFileDragItem(data: Pick<DataTransfer, 'items'>, name: st
   /* the ending says what a clip is (a still has a length of its own): one of the kind's own */
   const path = `assets/${name}.${kind === 'video' ? 'mp4' : kind === 'image' ? 'png' : 'mp3'}`;
   return { path, name, kind, dir: '', size: 0, mtimeMs: 0 };
+}
+
+/* ── out of the app: real files to Explorer and other software ──
+   Only the desktop window can start a native file drag (preload's `openfilmNative`, main's `startDrag`): a drag that
+   carries real paths rather than our own data. It is asked for with ⌥/Alt held at the start of a drag — a plain drag
+   still lands on the timeline — and it is not the same drag afterwards, so the two never mix. */
+
+interface DesktopFiles {
+  startDrag?: (paths: string[], icon?: string | null) => void;
+  exportFiles?: (paths: string[], title?: string) => Promise<{ ok: boolean; folder?: string; copied?: number; failed?: { path: string; error: string }[]; cancelled?: boolean }>;
+}
+
+function desktopFiles(): DesktopFiles | undefined {
+  return typeof window === 'undefined' ? undefined : (window as unknown as { openfilmNative?: DesktopFiles }).openfilmNative;
+}
+
+/** Whether a drag can be handed to the system as real files (the desktop window); the panel then offers ⌥-drag. */
+export function canDragOutFiles(): boolean {
+  return Boolean(desktopFiles()?.startDrag);
+}
+
+/**
+ * Hand these real files to the system as a drag (⌥/Alt at the start of one): Explorer copies them, other software opens
+ * them. False when this is not the desktop window (nothing started, the drag stays ours).
+ */
+export function startNativeFileDrag(paths: readonly string[], icon?: string): boolean {
+  const native = desktopFiles()?.startDrag;
+  const files = paths.filter((one) => typeof one === 'string' && one);
+  if (!native || !files.length) return false;
+  native(files, icon ?? null);
+  return true;
+}
+
+/**
+ * The fallback when a drag carries only the first file (Windows) or cannot start at all: copy the picked files into a
+ * folder the person chooses — the same files, one by one, with the same names (a clashing name gets " (2)").
+ */
+export async function exportFilesToFolder(paths: readonly string[], title?: string): Promise<{ ok: boolean; folder?: string; copied: number; failed: number; cancelled: boolean }> {
+  const native = desktopFiles()?.exportFiles;
+  const files = paths.filter((one) => typeof one === 'string' && one);
+  if (!native || !files.length) return { ok: false, copied: 0, failed: 0, cancelled: false };
+  const done = await native(files, title).catch(() => null);
+  return {
+    ok: done?.ok === true,
+    folder: done?.folder,
+    copied: done?.copied ?? 0,
+    failed: done?.failed?.length ?? 0,
+    cancelled: done?.cancelled === true,
+  };
 }

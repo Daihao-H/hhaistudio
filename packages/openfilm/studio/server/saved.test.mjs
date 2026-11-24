@@ -179,6 +179,29 @@ test('a filter of OpenFilm\'s library is taken as its layer page under the filte
   await assert.rejects(takeSaved(root, 'openfilm/filters/nothing-here/deeper'));
 });
 
+test('an OpenFilm bundle whose saved.json is gone is written from what it has', async () => {
+  const before = process.env.OPENFILM_BUILT_IN_LIBRARY;
+  const lib = mkdtempSync(join(tmpdir(), 'of-lib-'));
+  mkdirSync(join(lib, 'stickers', 'emoji', 'medal', 'files'), { recursive: true });
+  writeFileSync(join(lib, 'stickers', 'emoji.html'), '<!doctype html><p>emoji</p>');
+  writeFileSync(join(lib, 'stickers', 'emoji', 'medal', 'files', 'emoji.png'), 'png');
+  process.env.OPENFILM_BUILT_IN_LIBRARY = lib;
+  try {
+    const root = mkdtempSync(join(tmpdir(), 'of-saved-heal-'));
+    const taken = /** @type {{ clip: { src: string } }} */ (await takeSaved(root, 'openfilm/stickers/emoji/medal'));
+    assert.equal(taken.clip.src, 'saved/openfilm/stickers-emoji-medal/emoji.html');
+    assert.ok(existsSync(join(root, taken.clip.src)));
+    const about = JSON.parse(readFileSync(join(lib, 'stickers', 'emoji', 'medal', 'saved.json'), 'utf8'));
+    assert.deepEqual([about.kind, about.clip.src, about.durationMs], ['clip', 'emoji.html', 3000]);
+    assert.ok(existsSync(join(lib, 'stickers', 'emoji', 'medal', 'files', 'emoji.html')));
+    /* written once: taken again, it is the same clip */
+    const again = /** @type {{ clip: { src: string } }} */ (await takeSaved(root, 'openfilm/stickers/emoji/medal'));
+    assert.equal(again.clip.src, taken.clip.src);
+  } finally {
+    if (before === undefined) delete process.env.OPENFILM_BUILT_IN_LIBRARY; else process.env.OPENFILM_BUILT_IN_LIBRARY = before;
+  }
+});
+
 /** A project whose clips move by @keyframes in film.html's style. */
 function moving(extra = '') {
   const root = mkdtempSync(join(tmpdir(), 'of-saved-moving-'));

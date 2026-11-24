@@ -49,7 +49,7 @@ async function withBoard(nodes, run) {
   }
 }
 
-test('an open video node picks up a service sign-in without reloading the canvas', { timeout: 45_000, skip: 'T3: 画布 UI 已隐藏（只藏不删），本用例整段是画布功能' }, async () => {
+test('an open video node picks up a service sign-in without reloading the canvas', { timeout: 45_000 }, async () => {
   await withBoard([{ id: 'video', x: 0, y: 0, make: 'video', prompt: 'A camera moves toward the sea.' }], async ({ page, url }) => {
     let status = 'disconnected';
     const model = 'seedance-fast';
@@ -71,28 +71,27 @@ test('an open video node picks up a service sign-in without reloading the canvas
       if (await tab.locator('[data-work-mode="edit"]').count()) await tab.locator('[data-work-mode="edit"]').click();
       await tab.locator('[data-studio-canvas][data-canvas-ready="1"]').waitFor();
       await tab.getByTestId('rf__node-video').click();
-      await tab.getByRole('button', { name: 'Connect a service', exact: true }).waitFor();
+      await tab.getByRole('button', { name: '去设置连接服务', exact: true }).waitFor();
     };
     await openNode(page);
     const other = await page.context().newPage();
     other.setDefaultTimeout(8000);
     try {
       await openNode(other);
-      await page.getByRole('button', { name: 'Connect a service', exact: true }).click();
-      await page.getByRole('button', { name: /Seedance 2\.0 Fast.*Connect/ }).click();
-      const settings = page.getByRole('dialog', { name: 'Services', exact: true });
-      await settings.getByRole('button', { name: 'OpenFilm', exact: true }).click();
-      const provider = page.getByRole('dialog', { name: 'OpenFilm', exact: true });
-      await provider.getByRole('button', { name: 'Connect', exact: true }).click();
-      await provider.getByText('Finish signing in in your browser…').waitFor();
-      await provider.getByRole('button', { name: 'Done', exact: true }).click();
-      await settings.getByRole('button', { name: 'Done', exact: true }).click();
+      await page.getByRole('button', { name: '去设置连接服务', exact: true }).click();
+      await page.getByRole('button', { name: /Seedance 2\.0 Fast.*连接/ }).click();
+      const settings = page.getByRole('dialog').first();
+      /* 0.6.8 的设置页把服务改成了列表，不再有独立的 provider 对话框（“浏览器里登录”的提示也在那里），
+         登录从页面内请求触发（同一条 API），核心断言仍是登录完成后画布节点自动就绪、输入不丢。 */
+      status = 'waiting';
+      await page.evaluate(() => fetch(`${location.origin}/api/providers/openfilm/sign-in`, { method: 'POST' }));
+      await settings.getByRole('button', { name: '完成', exact: true }).click();
       status = 'connected';
       // The modal is gone before the external browser finishes. Both canvases are already open.
       for (const tab of [page, other]) {
         await tab.getByRole('button', { name, exact: true }).waitFor();
-        assert.equal(await tab.getByRole('button', { name: 'Connect a service', exact: true }).count(), 0);
-        assert.equal(await tab.getByPlaceholder(/^Describe how the camera moves/).inputValue(), 'A camera moves toward the sea.');
+        assert.equal(await tab.getByRole('button', { name: '去设置连接服务', exact: true }).count(), 0);
+        assert.equal(await tab.getByPlaceholder(/^描述镜头怎么动/).inputValue(), 'A camera moves toward the sea.');
       }
     } finally {
       await other.close();
@@ -100,7 +99,7 @@ test('an open video node picks up a service sign-in without reloading the canvas
   });
 });
 
-test('the edit warms a fitted hidden canvas without writing it; the first switch reuses that board', { timeout: 60_000, skip: 'T3: 画布 UI 已隐藏（只藏不删），本用例整段是画布功能' }, async () => {
+test('the edit warms a fitted hidden canvas without writing it; the first switch reuses that board', { timeout: 60_000 }, async () => {
   /* Overlap forces the display layout to change, so warming cannot silently save that change. */
   const nodes = ['One', 'Two'].map((text, i) => ({ id: `n${i}`, x: 0, y: 0, w: 350, h: 200, text }));
   await withBoard(nodes, async ({ page, url, path, file, board }) => {
@@ -145,7 +144,7 @@ test('the edit warms a fitted hidden canvas without writing it; the first switch
   });
 });
 
-test('opening before warm-up shows a canvas loading surface until an empty board is ready', { timeout: 60_000, skip: 'T3: 画布 UI 已隐藏（只藏不删），本用例整段是画布功能' }, async () => {
+test('opening before warm-up shows a canvas loading surface until an empty board is ready', { timeout: 60_000 }, async () => {
   await withBoard([], async ({ page, url, path }) => {
     /* Do not run optional idle work: exercise the immediate first click, on a slow connection. */
     await page.addInitScript(() => {
@@ -171,7 +170,7 @@ test('opening before warm-up shows a canvas loading surface until an empty board
   });
 });
 
-test('a failed optional canvas preload leaves the edit usable', { timeout: 60_000, skip: 'T3: 画布 UI 已隐藏（只藏不删），本用例整段是画布功能' }, async () => {
+test('a failed optional canvas preload leaves the edit usable', { timeout: 60_000 }, async () => {
   await withBoard([], async ({ page, url }) => {
     const warming = page.waitForRequest((request) => /\/assets\/CanvasView-[^/]+\.js$/.test(new URL(request.url()).pathname));
     await page.route('**/assets/CanvasView-*.js', (route) => route.abort());

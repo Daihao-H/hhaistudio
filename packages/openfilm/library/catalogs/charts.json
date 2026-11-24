@@ -1,0 +1,117 @@
+{
+  "version": 1,
+  "groups": {
+    "chart": [
+      { "id": "bars", "name": { "en": "Bars & lines", "zh-CN": "柱线", "ja": "棒・折れ線", "ko": "막대·선", "es": "Barras y líneas" } },
+      { "id": "round", "name": { "en": "Share", "zh-CN": "占比", "ja": "構成比", "ko": "비율", "es": "Proporciones" } },
+      { "id": "numbers", "name": { "en": "Numbers", "zh-CN": "数字", "ja": "数値", "ko": "숫자", "es": "Números" } }
+    ]
+  },
+  "items": [
+    {
+      "id": "charts/bar",
+      "cat": "chart",
+      "group": "bars",
+      "kind": "page",
+      "name": { "en": "Bar chart", "zh-CN": "商务柱状", "ja": "棒グラフ", "ko": "막대 차트", "es": "Gráfico de barras" },
+      "about": "Vertical bars, one group a category: values over time or across things, the first version's workhorse.",
+      "src": "chart.html",
+      "durationMs": 5000,
+      "w": 1200,
+      "h": 800,
+      "fit": 0.36,
+      "chart": "charts/bar",
+      "tags": ["chart", "bar", "data", "graph", "数据", "图表", "柱状图"]
+    },
+    {
+      "id": "charts/bar-horizontal",
+      "cat": "chart",
+      "group": "bars",
+      "kind": "page",
+      "name": { "en": "Bar list", "zh-CN": "简约条形", "ja": "横棒グラフ", "ko": "가로 막대", "es": "Barras horizontales" },
+      "about": "Sideways bars, the categories down the left: a short ranking or a comparison at a glance.",
+      "src": "chart.html",
+      "durationMs": 5000,
+      "w": 1200,
+      "h": 800,
+      "fit": 0.36,
+      "chart": "charts/bar-horizontal",
+      "tags": ["chart", "horizontal", "ranking", "data", "条形图", "排行"]
+    },
+    {
+      "id": "charts/line",
+      "cat": "chart",
+      "group": "bars",
+      "kind": "page",
+      "name": { "en": "Line chart", "zh-CN": "清新折线", "ja": "折れ線グラフ", "ko": "선 차트", "es": "Gráfico de líneas" },
+      "about": "Lines that draw themselves left to right: a trend over time, one line a series.",
+      "src": "chart.html",
+      "durationMs": 5000,
+      "w": 1200,
+      "h": 800,
+      "fit": 0.36,
+      "chart": "charts/line",
+      "tags": ["chart", "line", "trend", "data", "折线图", "趋势"]
+    },
+    {
+      "id": "charts/pie",
+      "cat": "chart",
+      "group": "round",
+      "kind": "page",
+      "name": { "en": "Pie chart", "zh-CN": "pastel 饼图", "ja": "円グラフ", "ko": "파이 차트", "es": "Gráfico circular" },
+      "about": "A whole cut into slices: shares of one thing, the values said on the slices.",
+      "src": "chart.html",
+      "durationMs": 5000,
+      "w": 1200,
+      "h": 800,
+      "fit": 0.36,
+      "chart": "charts/pie",
+      "tags": ["chart", "pie", "share", "percentage", "饼图", "占比"]
+    },
+    {
+      "id": "charts/donut",
+      "cat": "chart",
+      "group": "round",
+      "kind": "page",
+      "name": { "en": "Donut chart", "zh-CN": "极简环形", "ja": "ドーナツ", "ko": "도넛 차트", "es": "Gráfico de anillo" },
+      "about": "A ring with the total in its middle: a share chart with room for a number at its heart.",
+      "src": "chart.html",
+      "durationMs": 5000,
+      "w": 1200,
+      "h": 800,
+      "fit": 0.36,
+      "chart": "charts/donut",
+      "tags": ["chart", "donut", "ring", "share", "环形图", "圆环"]
+    },
+    {
+      "id": "charts/counter",
+      "cat": "chart",
+      "group": "numbers",
+      "kind": "page",
+      "name": { "en": "Big number", "zh-CN": "大数字统计", "ja": "大きい数字", "ko": "큰 숫자", "es": "Número grande" },
+      "about": "One number that counts up from zero: a total, a milestone, a KPI the film lands on.",
+      "src": "chart.html",
+      "durationMs": 5000,
+      "w": 1200,
+      "h": 800,
+      "fit": 0.36,
+      "chart": "charts/counter",
+      "tags": ["chart", "counter", "number", "kpi", "大数字", "数字滚动"]
+    },
+    {
+      "id": "charts/progress",
+      "cat": "chart",
+      "group": "numbers",
+      "kind": "page",
+      "name": { "en": "Progress bar", "zh-CN": "单条进度", "ja": "進捗バー", "ko": "진행 막대", "es": "Barra de progreso" },
+      "about": "A bar that grows to its value: how far along something is, said with its percent.",
+      "src": "chart.html",
+      "durationMs": 5000,
+      "w": 1200,
+      "h": 800,
+      "fit": 0.36,
+      "chart": "charts/progress",
+      "tags": ["chart", "progress", "bar", "percentage", "进度条"]
+    }
+  ]
+}

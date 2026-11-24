@@ -1,0 +1,67 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import './index.ts';
+import { effectRegistry } from './registry.ts';
+import {
+  exportFilterOf, exportCapabilityOf, exportPlanOf, mapChainToExport, noExportAdapter, toExport, unsupportedNotesOf,
+} from './export-map.ts';
+import type { EffectChain } from './model.ts';
+
+const chain = (): EffectChain => ({
+  effects: [
+    { id: 'a', effectId: 'adjust.brightness', params: { amount: 20 }, enabled: true },
+    { id: 'b', effectId: 'perspective.dropShadow', params: {}, enabled: true },
+    { id: 'c', effectId: 'blur.gaussian', params: { amount: 10 }, enabled: false },
+    { id: 'd', effectId: 'adjust.hue', params: { amount: -30 }, enabled: true },
+  ],
+});
+
+test('the filters a chain becomes are readable, and the ones it cannot are not pretended', () => {
+  assert.equal(exportCapabilityOf('adjust.brightness'), 'supported');
+  assert.equal(exportCapabilityOf('perspective.dropShadow'), 'unsupported');
+  assert.equal(exportCapabilityOf('unknown.vendor'), 'unsupported');
+  assert.equal(noExportAdapter().supported, false);
+  /* no effect claims support it cannot deliver: a supported adapter always yields a step */
+  for (const def of effectRegistry.values()) {
+    const step = def.export.toExport({ id: 'x', effectId: def.id, params: {}, enabled: true });
+    assert.equal(step != null, def.export.supported, def.id);
+  }
+});
+
+test('a chain maps in processing order, skipping the cards that are off', () => {
+  const steps = mapChainToExport(chain());
+  assert.deepEqual(steps.map((step) => step.effectId), ['adjust.brightness', 'adjust.hue']);
+  assert.deepEqual(steps.map((step) => step.op), ['eq', 'hue']);
+  assert.equal(exportFilterOf(chain()), 'eq=brightness=0.2,hue=h=-30');
+  assert.equal(exportFilterOf({ effects: [] }), '');
+});
+
+test('one instance’s step carries its numbers, and null means no filter can express it', () => {
+  const step = toExport({ id: 'a', effectId: 'adjust.brightness', params: { amount: 20 }, enabled: true });
+  assert.deepEqual(step, { effectId: 'adjust.brightness', op: 'eq', params: { brightness: 0.2 }, filter: 'eq=brightness=0.2' });
+  assert.equal(toExport({ id: 'b', effectId: 'perspective.stroke', params: {}, enabled: true }), null);
+  assert.equal(toExport({ id: 'c', effectId: 'unknown.vendor', params: {}, enabled: true }), null);
+});
+
+test('what the export cannot run is listed by instance, with the reason — never as a silent drop', () => {
+  const notes = unsupportedNotesOf(chain());
+  assert.deepEqual(notes.map((n) => n.instId), ['b']);
+  assert.equal(notes[0]!.effectId, 'perspective.dropShadow');
+  assert.equal(notes[0]!.note, 'effects.export.note.shadow');
+  /* an unknown id is kept and reported as unknown, not as one of the three alpha effects */
+  assert.deepEqual(unsupportedNotesOf({ effects: [{ id: 'u', effectId: 'vendor.thing', params: {}, enabled: true }] }),
+    [{ instId: 'u', effectId: 'vendor.thing', note: 'effects.export.note.unknown' }]);
+  /* a card that is off is not "unsupported": it is off, and nothing is said about it */
+  assert.deepEqual(unsupportedNotesOf({
+    effects: [{ id: 's', effectId: 'perspective.stroke', params: {}, enabled: false }],
+  }), []);
+});
+
+test('the plan reads a chain once: steps, filter, notes and how many landed', () => {
+  const plan = exportPlanOf(chain());
+  assert.equal(plan.applied, 2);
+  assert.equal(plan.steps.length, 2);
+  assert.equal(plan.filter, 'eq=brightness=0.2,hue=h=-30');
+  assert.deepEqual(plan.notes.map((n) => n.effectId), ['perspective.dropShadow']);
+  assert.deepEqual(exportPlanOf({ effects: [] }), { steps: [], filter: '', notes: [], applied: 0 });
+});

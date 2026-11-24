@@ -664,6 +664,53 @@ export async function bringIn(root, into, paths, mode, { anywhere = false, platf
   return landed;
 }
 
+/** An import's hidden half-written name: `.pid.timestamp.importing` (importFile / bringIn above). */
+const IMPORTING = /^\.(\d+)\.\d+\.importing$/;
+
+/** Whether a process of this pid is alive right now (ESRCH: gone; EPERM: there, not ours to signal). */
+function pidAlive(/** @type {number} */ pid) {
+  try { process.kill(pid, 0); return true; } catch (e) { return /** @type {NodeJS.ErrnoException} */ (e).code === 'EPERM'; }
+}
+
+/**
+ * Sweep a project of imports a run that died left behind: a `.pid.timestamp.importing` file or folder whose process
+ * is gone, or that has sat for a day even with its pid alive (a pid can be reused). The catch in bringIn cleans a
+ * failed copy, but a killed process never reaches its catch — without this sweep the leftover sits in the project
+ * forever, invisible to the pane (dot name) and heavy on the disk. A live run's own fresh parts are kept.
+ * @param {string} root the project folder
+ * @returns {Promise<string[]>} what was removed, project-relative with forward slashes
+ */
+export async function sweepImports(root) {
+  /** @type {string[]} */
+  const removed = [];
+  const DAY = 24 * 60 * 60 * 1000;
+  const walk = async (/** @type {string} */ dir) => {
+    let entries;
+    try { entries = await readdir(dir, { withFileTypes: true }); } catch { return; }
+    for (const entry of entries) {
+      const abs = join(dir, entry.name);
+      const match = IMPORTING.exec(entry.name);
+      if (match) {
+        const pid = Number(match[1]);
+        try {
+          const info = await stat(abs);
+          const stale = Date.now() - info.mtimeMs > DAY;
+          if (pid === process.pid && !stale) continue;
+          if (pidAlive(pid) && !stale) continue;
+          await rm(abs, { recursive: true, force: true });
+          removed.push(relative(root, abs).split(sep).join('/'));
+        } catch { /* locked or gone: the next sweep takes it */ }
+        continue;
+      }
+      if (entry.name.startsWith('.') || entry.name === 'node_modules') continue;
+      /* a link is not walked: it leads out of the project, and nothing of ours is written through one */
+      if (entry.isDirectory() && !entry.isSymbolicLink()) await walk(abs);
+    }
+  };
+  await walk(root);
+  return removed;
+}
+
 /**
  * Point a link at another place (a NAS that moved, a file renamed there): the person's pick, remembered as linked.
  * @param {string} root @param {string} rel @param {string} to
