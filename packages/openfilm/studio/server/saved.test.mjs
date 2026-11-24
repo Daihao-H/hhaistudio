@@ -62,6 +62,32 @@ test('a saved clip is a folder of the library named as the person reads it, with
   await assert.rejects(saveClip(root, 'nope'), /not in the film/);
 });
 
+test('a clip saved to the library keeps its effect chain and audio fields, and another project takes them back', async () => {
+  const fx = { effects: [
+    { id: 'e1', effectId: 'adjust.brightness', params: { amount: 0.3 } },
+    { id: 'e2', effectId: 'blur.gaussian', enabled: false, params: { radius: 8, quality: 'high' } },
+  ] };
+  const channelVolume = { left: 0.25, right: 1 };
+  const panner = { balance: -0.4, mode: 'pan' };
+  const root = mkdtempSync(join(tmpdir(), 'of-saved-fx-'));
+  mkdirSync(join(root, 'assets'), { recursive: true });
+  writeFileSync(join(root, 'assets', 'v.mp4'), 'mp4');
+  writeFileSync(join(root, 'film.html'), `<meta name="viewport" content="width=1920, height=1080">
+<section>
+  <video id="v" src="assets/v.mp4#t=0,4" at="3" fx='${JSON.stringify(fx)}' channelvolume='${JSON.stringify(channelVolume)}' panner='${JSON.stringify(panner)}'></video>
+</section>
+`);
+  const path = await saveClip(root, 'v', { name: 'Shot' });
+  assert.equal(path, 'saved/Shot');
+  const kept = JSON.parse(readFileSync(join(saved, 'Shot', 'saved.json'), 'utf8'));
+  assert.deepEqual([kept.clip.fx, kept.clip.channelVolume, kept.clip.panner], [fx, channelVolume, panner], 'its chain, its levels, its pan');
+  assert.equal(kept.clip.id, undefined, 'no identity or place: those are given where it is put');
+  /* another project takes it: the same chain and audio fields come with it */
+  const other = mkdtempSync(join(tmpdir(), 'of-saved-fx-there-'));
+  const taken = await takeSaved(other, path);
+  assert.deepEqual([taken.clip.fx, taken.clip.channelVolume, taken.clip.panner], [fx, channelVolume, panner]);
+});
+
 test('the library lists files of any kind and folders as a project\'s media, a bundle as one entry with what it is', async () => {
   const root = project();
   mkdirSync(saved, { recursive: true });

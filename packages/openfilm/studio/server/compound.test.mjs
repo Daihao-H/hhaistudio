@@ -14,6 +14,24 @@ const film = () => ({
 });
 const ends = { title: 5, a: 5, b: 8, hum: 9 };
 
+test('a clip made a film of its own keeps its effect chain and audio fields; taken apart they come back', () => {
+  const fx = { effects: [
+    { id: 'e1', effectId: 'adjust.brightness', params: { amount: 0.3 } },
+    { id: 'e2', effectId: 'blur.gaussian', enabled: false, params: { radius: 8 } },
+  ] };
+  const channelVolume = { left: 0.25, right: 1 };
+  const panner = { balance: -0.4, mode: 'pan' };
+  const value = { tracks: [{ clips: [{ id: 'v', src: 'assets/v.mp4', at: 1, time: [0, 4], fx, channelVolume, panner }] }] };
+  const made = compoundOf(value, ['v'], { v: 5 }, 'parts/compound-1');
+  /* the nested film's clip is the clip, its chain and audio fields with it */
+  assert.deepEqual(made.film.tracks[0].clips[0], { id: 'v', src: '../../assets/v.mp4', time: [0, 4], fx, channelVolume, panner });
+  assert.notEqual(made.film.tracks[0].clips[0].fx, fx, 'its own chain in its own film');
+  const held = applyOps(value, made.ops);
+  assert.deepEqual(held.tracks[0].clips[0], { id: 'compound-1', src: 'parts/compound-1/film.html', at: 1 }, 'the compound clip itself carries no chain of the clips inside');
+  const back = applyOps(structuredClone(held), dissolvedOf(held, 'compound-1', made.film, 'parts/compound-1'));
+  assert.deepEqual([back.tracks[0].clips[0].fx, back.tracks[0].clips[0].channelVolume, back.tracks[0].clips[0].panner], [fx, channelVolume, panner]);
+});
+
 test('a file named from a film in a folder, and back', () => {
   assert.equal(srcInto('assets/a.mp4', 'parts/intro'), '../../assets/a.mp4');
   assert.equal(srcOutOf('../../assets/a.mp4', 'parts/intro'), 'assets/a.mp4');

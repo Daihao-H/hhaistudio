@@ -65,6 +65,37 @@ test('insert: a copy of a clip, after a clip, on a new track, or on the last tra
   assert.deepEqual(ids(kind)[2], ['s', 'y']);
 });
 
+test('insert: a copy carries the clip\'s effect chain and audio fields, in their order, as a chain of its own', () => {
+  const fx = { effects: [
+    { id: 'e1', effectId: 'adjust.brightness', params: { amount: 0.3 } },
+    { id: 'e2', effectId: 'blur.gaussian', enabled: false, params: { radius: 8, quality: 'high' } },
+    { id: 'e3', effectId: 'perspective.stroke', enabled: true, params: { width: 2, color: '#ff0000' } },
+  ] };
+  const film = () => ({ stage: { w: 1920, h: 1080 }, tracks: [{ clips: [
+    { src: 'assets/v.mp4', id: 'v', time: [0, 4], fx, channelVolume: { left: 0.25, right: 1 }, panner: { balance: -0.4, mode: 'pan' } },
+  ] }] });
+  const f = applyOps(film(), [{ op: 'insert', from: 'v', at: 6, track: 0 }]);
+  const [source, copy] = f.tracks[0].clips;
+  assert.deepEqual(copy.fx, fx, 'the chain, every effect');
+  assert.deepEqual(copy.fx.effects.map((e) => e.id), ['e1', 'e2', 'e3'], 'in the order the chain has it');
+  assert.deepEqual(copy.fx.effects.map((e) => e.enabled), [undefined, false, true], 'on and off as they were');
+  assert.deepEqual(copy.channelVolume, { left: 0.25, right: 1 });
+  assert.deepEqual(copy.panner, { balance: -0.4, mode: 'pan' });
+  assert.notEqual(copy.fx, source.fx, 'its own chain, not the same object');
+  copy.fx.effects[0].params.amount = 0.9;
+  assert.equal(source.fx.effects[0].params.amount, 0.3, 'changing the copy never changes the clip copied');
+});
+
+test('insert: a clip put in whole (a clipboard from another project, a library) keeps its fields; an old clip gains none', () => {
+  const fx = { effects: [{ id: 'e1', effectId: 'adjust.contrast', params: { amount: -0.2 } }] };
+  const clip = { src: 'assets/w.mp4', id: 'w', time: [0, 4], fx, channelVolume: { left: 1, right: 0 }, panner: { balance: 0.5, mode: 'balance' } };
+  const added = applyOps(film(), [{ op: 'insert', clip, at: 2, track: 1 }]).tracks[1].clips.find((c) => c.id === 'w');
+  assert.deepEqual([added.fx, added.channelVolume, added.panner], [fx, clip.channelVolume, clip.panner]);
+  /* an old film's clip has none: its copy has none either, and no key invented for it */
+  const copy = applyOps(film(), [{ op: 'insert', from: 'v', at: 12, track: 1 }]).tracks[1].clips.find((c) => c.id === 'v-2');
+  for (const field of ['fx', 'channelVolume', 'panner']) assert.ok(!(field in copy), field);
+});
+
 test('insert: a clip put back by its id that is there already is not put there twice', () => {
   const back = applyOps(film(), [{ op: 'insert', clip: { src: 'b.html', id: 'b', at: 5 }, track: 0 }]);
   assert.deepEqual(ids(back), ids(film()));

@@ -14,7 +14,8 @@ const track = (docIndex: number, blocks: TimelineBlock[], extra: Partial<Timelin
   { lane: `doc-${docIndex}`, docIndex, blocks, ...extra } as unknown as TimelineTrack
 );
 
-type Film = { tracks: { locked?: boolean; clips: { id: string; src: string; at?: number; time?: number[]; attrs?: Record<string, string> }[] }[] };
+type Fx = { effects: { id: string; effectId: string; enabled?: boolean; params?: Record<string, number | string | boolean | null> }[] };
+type Film = { tracks: { locked?: boolean; clips: { id: string; src: string; at?: number; time?: number[]; attrs?: Record<string, string>; fx?: Fx; channelVolume?: { left?: number; right?: number }; panner?: { balance?: number; mode?: 'balance' | 'pan' } }[] }[] };
 const filmClip = (id: string, at: number, len: number, link?: string) => ({ id, src: `${id}.mp4`, ...(at ? { at } : {}), time: [0, len], ...(link ? { attrs: { 'data-link': link } } : {}) });
 const blockOf = (id: string, track: number, clip: number, startMs: number, endMs: number) => ({
   ...block(id, track, clip, startMs, endMs), anchor: { move: 'at', resize: 'end', trimFrom: 0, parentStartMs: 0 }, sourceDurMs: 60_000,
@@ -275,6 +276,53 @@ test('with the magnet ⇧-drag copies onto the main track go in between, what fo
   const out = spans(applyOps(structuredClone(film) as never, plan.ops as never) as unknown as Film);
   assert.deepEqual(out, [[['t', 2, null]], [['b-2', 0, null], ['a', 2, null], ['b', 4, null]]]);
   assert.deepEqual(plan.placed.get('b'), { startMs: 0, endMs: 2000, track: 1 });
+});
+
+/* ── the copy is the clip as the film has it: its effect chain and its audio fields too (E-12) ── */
+
+const FX: Fx = { effects: [
+  { id: 'e1', effectId: 'adjust.brightness', params: { amount: 0.3 } },
+  { id: 'e2', effectId: 'blur.gaussian', enabled: false, params: { radius: 8, quality: 'high' } },
+  { id: 'e3', effectId: 'perspective.stroke', enabled: true, params: { width: 2, color: '#ff0000' } },
+] };
+const CHANNEL = { left: 0.25, right: 1 };
+const PANNER = { balance: -0.4, mode: 'pan' as const };
+/** A clip that carries the whole of it: an effect chain, a channel volume and a panner. */
+const dressed = (id: string, at: number, len: number) => ({ ...filmClip(id, at, len), fx: FX, channelVolume: CHANNEL, panner: PANNER });
+
+/** The copy named `id`, its effect chain and audio fields exactly those of the clip copied. */
+const assertDressed = (copy: Film['tracks'][number]['clips'][number], source: Film['tracks'][number]['clips'][number]) => {
+  assert.deepEqual(copy.fx, FX, 'the chain, every effect');
+  assert.deepEqual(copy.fx!.effects.map((e) => e.id), ['e1', 'e2', 'e3'], 'in the order the chain has it');
+  assert.deepEqual(copy.fx!.effects.map((e) => e.enabled), [undefined, false, true], 'on and off as they were');
+  assert.deepEqual(copy.fx!.effects[1]!.params, { radius: 8, quality: 'high' }, 'every parameter');
+  assert.deepEqual(copy.channelVolume, CHANNEL);
+  assert.deepEqual(copy.panner, PANNER);
+  assert.notEqual(copy.fx, source.fx, 'a chain of its own, not the one clip\'s object');
+};
+
+test('a copy pasted onto its own track carries its effect chain and audio fields, every one', () => {
+  const film: Film = { tracks: [{ clips: [dressed('v', 0, 2)] }] };
+  const rows = [track(0, [blockOf('v', 0, 0, 0, 2000)], { role: 'video' })];
+  const ops = pasteEdit(clipboardItemsOf([rows[0]!.blocks[0]!], rows), rows, editModelOf(rows), 6000, null, { mode: 'place' })!;
+  assert.deepEqual(ops, [{ op: 'insert', from: 'v', at: 6, track: 0 }], 'the op names the clip, not its fields');
+  const out = applyOps(structuredClone(film) as never, ops as never) as unknown as Film;
+  const [source, copy] = out.tracks[0]!.clips;
+  assertDressed(copy!, source!);
+  /* the copy's chain is its own: changing it never changes the clip it was copied from */
+  copy!.fx!.effects[0]!.params!.amount = 0.9;
+  assert.equal(source!.fx!.effects[0]!.params!.amount, 0.3);
+});
+
+test('a copy pasted onto another track carries them too', () => {
+  const film: Film = { tracks: [{ clips: [dressed('v', 0, 2)] }, { clips: [{ src: 'x.mp4', id: 'x', time: [0, 1] }] }] };
+  const rows = [track(0, [blockOf('v', 0, 0, 0, 2000)], { role: 'video' }), track(1, [blockOf('x', 1, 0, 0, 1000)], { role: 'video' })];
+  const ops = pasteEdit(clipboardItemsOf([rows[0]!.blocks[0]!], rows), rows, editModelOf(rows), 4000, 'doc-1', { mode: 'place' })!;
+  assert.deepEqual(ops, [{ op: 'insert', from: 'v', at: 4, track: 1 }], 'onto the track pointed at');
+  const out = applyOps(structuredClone(film) as never, ops as never) as unknown as Film;
+  const copy = out.tracks[1]!.clips.find((c) => c.id === 'v-2')!;
+  assertDressed(copy, film.tracks[0]!.clips[0]!);
+  assert.equal(out.tracks[0]!.clips.length, 1, 'the track it came from keeps its own clip alone');
 });
 
 test('copies of linked clips pasted together are linked to each other, not to the originals', () => {

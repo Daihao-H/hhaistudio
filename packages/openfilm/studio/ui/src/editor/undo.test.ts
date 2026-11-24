@@ -80,6 +80,19 @@ test('split, delete (with a ripple), paste, drop, duplicate', () => {
   roundTrip(f, [{ op: 'insert', from: 'b', at: 13, after: 'b' }]);
 });
 
+test('a paste of a clip with an effect chain and audio fields undone: the copy goes and the film is as it was', () => {
+  const fx = { effects: [
+    { id: 'e1', effectId: 'adjust.brightness', params: { amount: 0.3 }, enabled: true },
+    { id: 'e2', effectId: 'blur.gaussian', params: { radius: 8 }, enabled: false },
+  ] };
+  const f = film([{ src: 'v.mp4', id: 'v', at: 1, time: [2, 8], fx, channelVolume: { left: 0.25, right: 1 }, panner: { balance: -0.4, mode: 'pan' } }]);
+  const after = roundTrip(f, [{ op: 'insert', from: 'v', at: 12, track: 0 }]);
+  assert.deepEqual(after.tracks[0].clips.map((c) => c.id), ['v', 'v-2']);
+  assert.deepEqual(after.tracks[0].clips[1]!.fx, fx, 'the copy has the chain');
+  /* roundTrip already put the film back: the copy gone, the clip it copied whole, chain and all */
+  assert.deepEqual(after.tracks[0].clips[0]!.fx, fx);
+});
+
 test('the canvas size', () => {
   const f = film([{ src: 'a.html', id: 'a' }]);
   assert.deepEqual(roundTrip(f, [{ op: 'stage', w: 1080, h: 1920 }]).stage, { w: 1080, h: 1920 });
