@@ -16,9 +16,10 @@ import {
 import { fixedParamsOf } from '@/lib/effects/fixed-mapping.ts';
 import { defaultOf } from '@/lib/effects/defaults.ts';
 import { effectAppliesTo, effectDefOf } from '@/lib/effects/registry.ts';
-import type { EffectChain, EffectDef, EffectInstance, EffectParamValue, MediaKind } from '@/lib/effects/model.ts';
+import type { EffectChain, EffectDef, EffectInstance, EffectParamValue, EffectPresets, MediaKind } from '@/lib/effects/model.ts';
 import { EffectCatalogPanel } from './EffectCatalogPanel';
 import { EffectCard } from './EffectCard';
+import { EffectPresetRow } from './EffectPresetRow';
 
 export type FxPanelActions = {
   getChain: (loc: string) => EffectChain;
@@ -32,6 +33,12 @@ export type FxPanelActions = {
   reorderEffects: (loc: string, from: number, to: number) => void;
   previewFx: (loc: string, chain: EffectChain | null) => void;
   fixedEdit: (loc: string, id: string, patch: Record<string, EffectParamValue>) => void;
+  /** E-11 project presets: reads go through the film; saves, applies, deletes and renames are edits (one undo each). */
+  getPresets: () => EffectPresets;
+  savePreset: (loc: string, name: string) => void;
+  applyPreset: (loc: string, presetId: string) => void;
+  deletePreset: (presetId: string) => void;
+  renamePreset: (presetId: string, name: string) => void;
   /*
    * Two requests, from outside the inspector, that the FX badge's menu and a drop on a timeline clip make: open this
    * panel's catalogue, and reveal the card just added. They live in ProjectView and cannot reach this component's state,
@@ -315,6 +322,7 @@ export function EffectChainPanel({
           targetLoc={loc} kind={kind} actions={actions} onAdded={revealAdded} onHover={hoverEffect} disabled={disabled} />
       ) : undefined}>
       <div className="flex flex-col gap-1.5">
+        {variant === 'effects' ? <EffectPresetRow loc={loc} actions={actions} disabled={disabled} /> : null}
         {fixedCards}
         {chainBody}
         {variant === 'effects' && !chain.effects.length ? (

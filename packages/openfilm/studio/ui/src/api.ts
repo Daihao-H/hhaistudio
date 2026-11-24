@@ -4,7 +4,7 @@
  */
 import type { ExportJob } from '@/lib/export-jobs';
 import type { SubtitleStyle } from '@/lib/subtitles';
-import type { EffectChain } from './lib/effects/model.ts';
+import type { EffectChain, EffectPresets } from './lib/effects/model.ts';
 import { studioHost, type HostWritingModel } from '@/lib/host';
 import { watchStudioVersion } from '@/lib/studio-version';
 
@@ -35,8 +35,9 @@ export type Clip = { src: string; id: string; at?: number; time?: [number] | [nu
 /** A caption track's `<track>` (SPEC §1 Captions): its WebVTT file on the film's time, its language and name. */
 export type TrackCaptions = { src: string; kind: 'captions' | 'subtitles'; srclang?: string; label?: string };
 export type Track = { clips: Clip[]; locked?: boolean; hidden?: boolean; muted?: boolean; attrs?: Record<string, string>; captions?: TrackCaptions };
-/** `keyframes`: the film's @keyframes by name (its clips' own, Studio's: src/clip-motion.mjs). */
-export type Film = { stage?: { w: number; h: number }; tracks: Track[]; keyframes?: Record<string, string> };
+/** `keyframes`: the film's @keyframes by name (its clips' own, Studio's: src/clip-motion.mjs).
+ * `fxPresets`: E-11, the project's effect presets (a root field, not a clip's; saved in the head's meta). */
+export type Film = { stage?: { w: number; h: number }; tracks: Track[]; keyframes?: Record<string, string>; fxPresets?: EffectPresets };
 /** `value`: film.html as read, every clip named (a clip with no id takes its file's name, as the server and preview do). */
 /** `filmMissing`: the folder is there but film.html is not (read as an empty film; see FolderEvent `film-missing`). */
 /** `outer`: a compound clip's film is in that project (studio/server/parts.mjs), `folder` its own folder's name. */
@@ -62,7 +63,8 @@ export type Op =
   | { op: 'props'; edits: PropEdit[] }
   | { op: 'stage'; w: number; h: number }
   | { op: 'fields'; clip: string; fields: Record<string, unknown> }
-  | { op: 'keyframes'; set: Record<string, string | null> };
+  | { op: 'keyframes'; set: Record<string, string | null> }
+  | { op: 'fxPresets'; presets: EffectPresets };
 
 /** A value a clip's property takes (null removes it). */
 export type PropValue = number | string | boolean | readonly number[] | Record<string, unknown> | null;

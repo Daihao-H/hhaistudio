@@ -247,7 +247,7 @@ test('ids: missing ones are named after their source, duplicates refused', () =>
 });
 
 test('the value has only stage and tracks', () => {
-  assert.match(readFilm({ tracks: [], subtitles: { language: 'en' } }).problems[0], /is a stage, its tracks and the keyframes its clips move by; there is nothing else: subtitles/);
+  assert.match(readFilm({ tracks: [], subtitles: { language: 'en' } }).problems[0], /is a stage, its tracks, the keyframes its clips move by and the project's\s+effect presets; there is nothing else: subtitles/);
   assert.throws(() => parseFilm({ stage: { w: 0, h: 1 }, tracks: [] }), /^Error: film\.html wants a picture size of positive whole numbers: <meta name="viewport"/);
   assert.deepEqual(parseFilm({ tracks: [] }).stage, { w: 1920, h: 1080 });
 });
@@ -472,5 +472,39 @@ test('a malformed fx attribute is reported without stopping the other attributes
   assert.match(found, /fx is Studio's effect chain, as JSON/);
   assert.match(found, /channelvolume is Studio's channel levels, as JSON/);
   assert.match(problems(film({ src: 'v.mp4', id: 'v', fx: { effects: 'not a list' } })), /fx has to be an object with an effects list/);
+});
+
+test('effect presets: a project root field in the head, read back and written only where it changed', () => {
+  const presets = {
+    version: 1,
+    items: [{ id: 'p1', name: 'Look, soft', effects: [{ effectId: 'adjust.contrast', enabled: true, params: { amount: 20 } }] }],
+  };
+  const value = { stage: { w: 1920, h: 1080 }, tracks: [], fxPresets: presets };
+  const text = filmHtml(value);
+  assert.match(text, /<meta name="openfilm:fx-presets" content='\{"version":1/);
+
+  const back = readFilmFile(text);
+  assert.deepEqual(back.problems, []);
+  assert.deepEqual(back.doc.fxPresets, presets);
+  /* unchanged, the head is the same text: presets do not churn a save */
+  assert.equal(filmHtml(back.value, text), text);
+  assert.deepEqual(readFilm(value).doc.fxPresets, presets);
+});
+
+test('effect presets: an empty list is absence and takes the head tag away; a malformed one is said', () => {
+  const text = page([[]], `<meta name="viewport" content="width=1080, height=1920">\n<meta name="openfilm:fx-presets" content='{"version":1,"items":[{"id":"p1","name":"A","effects":[]}]}'>`);
+  const back = readFilmFile(text);
+  assert.deepEqual(back.problems, []);
+  assert.equal(back.doc.fxPresets.items.length, 1);
+
+  const removed = filmHtml({ ...back.value, fxPresets: { version: 1, items: [] } }, text);
+  assert.equal(/openfilm:fx-presets/.test(removed), false);
+  /* a value that says nothing about presets leaves the head's alone (an agent rewrite keeps them) */
+  assert.match(filmHtml({ ...back.value, fxPresets: undefined }, text), /openfilm:fx-presets/);
+  assert.equal(readFilm({ stage: { w: 1, h: 1 }, tracks: [], fxPresets: { version: 1, items: [] } }).doc.fxPresets, undefined);
+
+  const bad = page([[]], `<meta name="viewport" content="width=1080, height=1920">\n<meta name="openfilm:fx-presets" content='{bad'>`);
+  assert.match(said(bad), /effect presets are Studio's, as JSON/);
+  assert.match(problems({ stage: { w: 1, h: 1 }, tracks: [], fxPresets: { version: 1, items: [{ name: 'no id' }] } }), /effect presets are \{ "version": 1/);
 });
 

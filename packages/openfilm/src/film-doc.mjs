@@ -128,6 +128,16 @@ const validFx = (v) => isObject(v) && Array.isArray(v.effects) && v.effects.leng
   isObject(e) && typeof e.id === 'string' && e.id.length > 0 && typeof e.effectId === 'string' && e.effectId.length > 0
   && (e.enabled === undefined || typeof e.enabled === 'boolean')
   && (e.params === undefined || (isObject(e.params) && Object.values(e.params).every(isFxParam))));
+/* E-11: the project's effect presets are a root field, not a clip field. Same shape-only contract as `fx`; the UI
+   owns the schema version and the diff semantics. */
+const validFxPreset = (v) => isObject(v) && typeof v.id === 'string' && v.id.length > 0
+  && typeof v.name === 'string' && v.name.trim().length > 0
+  && Array.isArray(v.effects) && v.effects.length <= 200 && v.effects.every((e) =>
+    isObject(e) && typeof e.effectId === 'string' && e.effectId.length > 0
+    && (e.enabled === undefined || typeof e.enabled === 'boolean')
+    && (e.params === undefined || (isObject(e.params) && Object.values(e.params).every(isFxParam))));
+export const validFxPresets = (v) => isObject(v) && Number.isInteger(v.version) && v.version >= 1
+  && Array.isArray(v.items) && v.items.length <= 200 && v.items.every(validFxPreset);
 const validChannelVolume = (v) => isObject(v) && Object.entries(v).every(([k, n]) =>
   (k === 'left' || k === 'right') && (n === undefined || isFinite(n)));
 const validPanner = (v) => isObject(v) && (v.balance === undefined || isFinite(v.balance))
@@ -348,10 +358,14 @@ export function readFilm(value) {
   if ('clips' in value && !('tracks' in value)) {
     return fail(`${FILM_FILE} holds its clips in tracks: each <section> is a track.`);
   }
-  const extra = Object.keys(value).filter((k) => !['stage', 'tracks', 'keyframes'].includes(k));
-  if (extra.length) return fail(`${FILM_FILE} is a stage, its tracks and the keyframes its clips move by; there is nothing else: ${extra.join(' · ')}`);
+  const extra = Object.keys(value).filter((k) => !['stage', 'tracks', 'keyframes', 'fxPresets'].includes(k));
+  if (extra.length) return fail(`${FILM_FILE} is a stage, its tracks, the keyframes its clips move by and the project's
+ effect presets; there is nothing else: ${extra.join(' · ')}`);
   if (value.keyframes !== undefined && !(isObject(value.keyframes) && Object.entries(value.keyframes).every(([k, v]) => KEYFRAMES_NAME.test(k) && typeof v === 'string'))) {
     return fail(`${FILM_FILE}'s keyframes are named CSS @keyframes, each name its body's.`);
+  }
+  if (value.fxPresets !== undefined && !validFxPresets(value.fxPresets)) {
+    return fail(`${FILM_FILE}'s effect presets are { "version": 1, "items": [{ "id", "name", "effects": [{ "effectId", "params" }] }] }.`);
   }
   const stage = value.stage ?? DEFAULT_STAGE;
   if (!isObject(stage) || !(Number.isInteger(stage.w) && stage.w > 0) || !(Number.isInteger(stage.h) && stage.h > 0)) {
@@ -396,7 +410,10 @@ export function readFilm(value) {
   });
   if (problems.length) return { doc: null, problems };
   const keyframes = value.keyframes && Object.keys(value.keyframes).length ? { keyframes: { ...value.keyframes } } : {};
-  return { doc: { stage: { w: stage.w, h: stage.h }, tracks, ...keyframes }, problems };
+  /* an empty preset list is absence: the field disappears rather than leaving `{ items: [] }` in every document */
+  const fxPresets = validFxPresets(value.fxPresets) && value.fxPresets.items.length
+    ? { fxPresets: { version: value.fxPresets.version, items: value.fxPresets.items } } : {};
+  return { doc: { stage: { w: stage.w, h: stage.h }, tracks, ...keyframes, ...fxPresets }, problems };
 }
 
 /**
@@ -944,6 +961,9 @@ export function readFilmFile(text) {
   /** @type {Record<string, { start: number, end: number }>} */
   const keyframesAt = {};
   let headEnd = -1;
+  /** The project's effect presets as the head's meta says them (E-11), and where that tag is. */
+  let fxPresets = null;
+  let fxPresetsAt = null;
   let i = 0;
   /* the head: anything a page's head holds, but no script (a film is not code: code is a page's), and the stage */
   for (; i < marks.length; i++) {
@@ -972,12 +992,22 @@ export function readFilmFile(text) {
       if (!(w > 0 && h > 0)) problems.push(`${at(m)}: the viewport is the film's frame, in px: <meta name="viewport" content="width=1920, height=1080">.`);
       else stage = { w, h };
     }
+    if (m.name === 'meta' && m.attrs.find((a) => a.name === 'name')?.value.toLowerCase() === 'openfilm:fx-presets') {
+      const content = m.attrs.find((a) => a.name === 'content')?.value ?? '';
+      try {
+        const read = JSON.parse(content);
+        if (!validFxPresets(read)) problems.push(`${at(m)}: the effect presets are Studio's: { "version": 1, "items": [{ "id", "name", "effects": [{ "effectId", "params" }] }] }.`);
+        else { fxPresets = read; fxPresetsAt = { start: m.start, end: m.end }; }
+      } catch {
+        problems.push(`${at(m)}: the effect presets are Studio's, as JSON — this content does not read as JSON.`);
+      }
+    }
   }
   if (bodyStart < 0) bodyStart = text.length;
   /* the body: tracks, each a <section> of clips */
   const tracks = [];
   const lines = [];
-  const layout = { bodyStart, bodyEnd: text.length, viewport: viewport ? { start: viewport.start, end: viewport.end } : null, styles, keyframesAt, headEnd, tracks: [], tail: [] };
+  const layout = { bodyStart, bodyEnd: text.length, viewport: viewport ? { start: viewport.start, end: viewport.end } : null, fxPresetsAt, styles, keyframesAt, headEnd, tracks: [], tail: [] };
   let track = null;
   let pending = [];
   /** Where an element that has no place here ends (said once: its content and end tag are passed over with it). */
@@ -1067,7 +1097,11 @@ export function readFilmFile(text) {
   }
   if (track) problems.push(`${at(track.open)}: this <section> has no </section>.`);
   layout.tail = pending;
-  const value = { stage: stage ?? { ...DEFAULT_STAGE }, tracks, ...(Object.keys(keyframes).length ? { keyframes } : {}) };
+  const value = {
+    stage: stage ?? { ...DEFAULT_STAGE }, tracks,
+    ...(Object.keys(keyframes).length ? { keyframes } : {}),
+    ...(fxPresets ? { fxPresets } : {}),
+  };
   if (problems.length) return { value: null, doc: null, problems, layout: null };
   const read = readFilm(value);
   /* the value's places (tracks[1].clips[0]) said as the file's lines */
@@ -1135,6 +1169,10 @@ export function clipTag(clip) {
 const captionsTag = (c) => `<track kind="${escapeAttr(c.kind ?? 'captions')}" src="${escapeAttr(srcHref(c.src))}"${c.srclang ? ` srclang="${escapeAttr(c.srclang)}"` : ''}${c.label ? ` label="${escapeAttr(c.label)}"` : ''}>`;
 const sectionTag = (track) => `<section${Object.entries(track.attrs ?? {}).map(([k, v]) => ` ${k}="${escapeAttr(v)}"`).join('')}${TRACK_FLAGS.filter((f) => track[f]).map((f) => ` ${f}`).join('')}>`;
 const viewportTag = (stage) => `<meta name="viewport" content="width=${stage.w}, height=${stage.h}">`;
+/** E-11: the project's presets ride in the head as JSON, single-quoted as clip JSON is; escaped so the tag reads back. */
+const FX_PRESETS_META = 'openfilm:fx-presets';
+const presetsTag = (presets) => `<meta name="${FX_PRESETS_META}" content='${JSON.stringify(presets)
+  .replace(/&/g, '&amp;').replace(/'/g, '&#39;').replace(/</g, '&lt;').replace(/>/g, '&gt;')}'>`;
 /** Two values read alike: what a reader makes of them is the same. */
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
@@ -1179,9 +1217,10 @@ export function filmHtml(value, before = '') {
   });
   if (old) body += comments(old.layout.tail, '');
   const keyframes = Object.entries(value.keyframes ?? {});
+  const presets = value.fxPresets && value.fxPresets.items?.length ? `${presetsTag(value.fxPresets)}\n` : '';
   if (!old) {
     const css = keyframes.length ? `<style>\n${keyframes.map(([n, b]) => `  ${keyframesText(n, b)}\n`).join('')}</style>\n` : '';
-    return `<!doctype html>\n<html>\n<head>\n<meta charset="utf-8">\n${viewportTag(stage)}\n${css}</head>\n<body>${body}</body>\n</html>\n`;
+    return `<!doctype html>\n<html>\n<head>\n<meta charset="utf-8">\n${viewportTag(stage)}\n${presets}${css}</head>\n<body>${body}</body>\n</html>\n`;
   }
   let head = old.text.slice(0, old.layout.bodyStart);
   /* what changes in the head, each a stretch of it and what goes there, written from the last back */
@@ -1220,6 +1259,26 @@ export function filmHtml(value, before = '') {
         const at = old.layout.headEnd >= 0 ? old.layout.headEnd : head.length;
         edits.push({ start: at, end: at, text: `<style>\n${lines}</style>\n` });
       }
+    }
+  }
+  /* E-11: the project's presets, when the value says them (none said: the head's stay as they are, so a merge that
+     only carries clips cannot take them out). An empty list is said as absence and removes the tag. */
+  if (value.fxPresets !== undefined) {
+    const was = old.doc.fxPresets?.items?.length ? old.doc.fxPresets : null;
+    const now = value.fxPresets?.items?.length ? value.fxPresets : null;
+    const at = old.layout.fxPresetsAt;
+    if (at) {
+      if (!now) {
+        const line = /\n[ \t]*$/.exec(head.slice(0, at.start));
+        const end = head[at.end] === '\n' && line ? at.end + 1 : at.end;
+        edits.push({ start: line ? line.index + 1 : at.start, end, text: '' });
+      } else if (!same(now, was)) {
+        edits.push({ start: at.start, end: at.end, text: presetsTag(now) });
+      }
+    } else if (now) {
+      const v = old.layout.viewport;
+      const place = v ? v.end : old.layout.headEnd >= 0 ? old.layout.headEnd : head.length;
+      edits.push({ start: place, end: place, text: `\n${presetsTag(now)}` });
     }
   }
   for (const e of edits.sort((a, b) => b.start - a.start)) head = head.slice(0, e.start) + e.text + head.slice(e.end);

@@ -4,14 +4,14 @@
  * (which shows the change at once, before the server has written it) apply, so the two never disagree. Pure: no file,
  * no clock, nothing but the film's value.
  */
-import { FILM_FILE, clipFade, clipIdFor, clipKind, clipSpeed, kindOf } from '../../src/film-doc.mjs';
+import { FILM_FILE, clipFade, clipIdFor, clipKind, clipSpeed, kindOf, validFxPresets } from '../../src/film-doc.mjs';
 import { MOTION_PROPS, animationsOf, motionName, readMotion, shiftMotion, withAnimations, writeMotion } from '../../src/clip-motion.mjs';
 import { plainTrack } from './track-layout.mjs';
 
 /** @typedef {{ src: string, id: string, [field: string]: unknown }} Clip */
 /** @typedef {{ src: string, kind?: 'captions' | 'subtitles', srclang?: string, label?: string }} TrackCaptions */
 /** @typedef {{ clips: Clip[], locked?: boolean, hidden?: boolean, muted?: boolean, attrs?: Record<string, string>, captions?: TrackCaptions }} Track */
-/** @typedef {{ stage?: { w: number, h: number }, tracks: Track[], keyframes?: Record<string, string> }} FilmValue */
+/** @typedef {{ stage?: { w: number, h: number }, tracks: Track[], keyframes?: Record<string, string>, fxPresets?: { version: number, items: any[] } | null }} FilmValue */
 /**
  * @typedef {(
  *   | { op: 'set', clip: string, field: string, value?: unknown }
@@ -29,6 +29,7 @@ import { plainTrack } from './track-layout.mjs';
  *   | { op: 'captions', at: number, captions: TrackCaptions }
  *   | { op: 'uncaptions', src: string }
  *   | { op: 'keyframes', set: Record<string, string | null> }
+ *   | { op: 'fxPresets', presets: { version: number, items: any[] } }
  * )} Op
  */
 /** @typedef {number | string | boolean | readonly number[] | Record<string, unknown> | null} PropValue */
@@ -265,6 +266,12 @@ export function applyOps(value, ops) {
         /* the canvas's size (a new film's shape, picked before anything is placed on it) */
         if (!(Number.isInteger(op.w) && Number.isInteger(op.h) && op.w > 0 && op.h > 0 && op.w <= 8192 && op.h <= 8192)) throw new EditError('a stage is whole pixels, up to 8192', 'invalid');
         value.stage = { ...value.stage, w: op.w, h: op.h };
+        break;
+      }
+      case 'fxPresets': {
+        /* E-11: the project's effect presets (a root field, not a clip's). Shape only; version semantics are the UI's. */
+        if (!validFxPresets(op.presets)) throw new EditError(`effect presets are { "version": 1, "items": [{ "id", "name", "effects": [{ "effectId", "params" }] }] }`, 'invalid');
+        value.fxPresets = structuredClone(op.presets);
         break;
       }
       default:

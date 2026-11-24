@@ -19,10 +19,11 @@ import { applyShadowTool, type AgentShadowEvent } from '../lib/agent-shadow';
 import { declared } from '../lib/clip-look.ts';
 import { filmClipKind, parseFilmDocLoc } from '../lib/film.ts';
 import {
-  add as addFx, chainOf, chainToField, composeFxCss, emptyChain, fixedEditsOf, insertAt as insertAtFx,
-  remove as removeFx,
-  reorder as reorderFx, reset as resetFx, toggle as toggleFx, updateParam as updateFxParam,
-  type EffectChain, type EffectParamValue,
+  add as addFx, applyPreset as applyFxPreset, chainOf, chainToField, composeFxCss, deletePreset as deleteFxPreset,
+  emptyChain, fixedEditsOf, insertAt as insertAtFx, presetById, readPresets, remove as removeFx,
+  renamePreset as renameFxPreset, reorder as reorderFx, reset as resetFx, savePreset as saveFxPreset,
+  toggle as toggleFx, updateParam as updateFxParam,
+  type EffectChain, type EffectParamValue, type EffectPresets,
 } from '../lib/effects/index.ts';
 import { studioHost } from '../lib/host';
 import { inverse } from './undo';
@@ -424,6 +425,36 @@ export function useFilm(projectId: string, initial: FilmState | null, onChange: 
     commitChain(loc, updateFxParam(getChain(loc), instId, key, value), 'effects.step.param');
   }, [commitChain, getChain]);
 
+  /* ── Effect presets (E-11), a project-level field: reads are the film's, writes are edits ─────────────────── */
+  const getPresets = useCallback((): EffectPresets => readPresets(ref.current?.value.fxPresets), []);
+  /** Saving, deleting and renaming are film edits like any other: one edit, one undo step, written by the server. */
+  const commitPresets = useCallback((presets: EffectPresets, label: string) => {
+    void edit([{ op: 'fxPresets', presets }], label);
+  }, [edit]);
+  const savePreset = useCallback((loc: string, name: string) => {
+    const presets = getPresets();
+    const next = saveFxPreset(presets, getChain(loc), name);
+    if (next !== presets) commitPresets(next, 'effects.preset.stepSave');
+  }, [commitPresets, getChain, getPresets]);
+  /** Applying is a chain edit (merged, never duplicated); the preset list itself does not change. */
+  const applyPreset = useCallback((loc: string, presetId: string) => {
+    const presets = getPresets();
+    const preset = presetById(presets, presetId);
+    if (!preset) return;
+    const result = applyFxPreset(getChain(loc), preset, { version: presets.version });
+    if (result.applied) commitChain(loc, result.chain, 'effects.preset.stepApply');
+  }, [commitChain, getChain, getPresets]);
+  const deletePreset = useCallback((presetId: string) => {
+    const presets = getPresets();
+    const next = deleteFxPreset(presets, presetId);
+    if (next !== presets) commitPresets(next, 'effects.preset.stepDelete');
+  }, [commitPresets, getPresets]);
+  const renamePreset = useCallback((presetId: string, name: string) => {
+    const presets = getPresets();
+    const next = renameFxPreset(presets, presetId, name);
+    if (next !== presets) commitPresets(next, 'effects.preset.stepRename');
+  }, [commitPresets, getPresets]);
+
   /** Fixed effects live in the clip's own fields; batching every edit of one change into a single undo step. */
   const commitFixed = useCallback((loc: string, id: string, patch: Record<string, EffectParamValue>, label = 'effects.step.fixed') => {
     const hit = fxClipAt(loc);
@@ -467,6 +498,7 @@ export function useFilm(projectId: string, initial: FilmState | null, onChange: 
     fx: {
       getChain, commitChain, addEffect, addEffectAt, removeEffect, toggleEffect, resetEffect, reorderEffects,
       updateParam, previewFx,
+      getPresets, savePreset, applyPreset, deletePreset, renamePreset,
     },
     commitFixed, setFxPreview,
   };

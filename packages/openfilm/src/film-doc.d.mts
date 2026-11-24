@@ -100,9 +100,22 @@ export type FilmTrack = {
 /** A caption track's `<track>`: its WebVTT file, and the language and name it is shown by. */
 export type FilmCaptions = { src: string; kind: 'captions' | 'subtitles'; srclang?: string; label?: string };
 
+/**
+ * E-11: the project's effect presets, a root field saved with the film (a head `<meta name="openfilm:fx-presets">`).
+ * Structurally equivalent to `EffectPresets` in studio/ui/src/lib/effects/model.ts; inlined so core keeps no UI import.
+ * Parameters are defaults' diffs, and `version` is the preset schema's, read and migrated by the UI.
+ */
+export type FilmFxPreset = {
+  id: string;
+  name: string;
+  effects: { effectId: string; enabled?: boolean; params?: Record<string, number | string | boolean> }[];
+};
+export type FilmFxPresets = { version: number; items: FilmFxPreset[] };
+
 export type FilmDoc = {
   stage: { w: number; h: number };
   tracks: FilmTrack[];
+  fxPresets?: FilmFxPresets;
 }
 
 export declare const FILM_FILE: 'film.html';
@@ -125,12 +138,19 @@ export declare function kindOf(clip: { src?: unknown; sound?: unknown } | null |
 export declare function clipIdFor(src: string | undefined, used: Iterable<string>): string;
 
 export declare function readFilm(value: unknown): { doc: FilmDoc | null; problems: string[]; whole?: boolean };
+/** E-11: shape check for the project's effect presets (version and items); semantics stay in the UI. */
+export declare function validFxPresets(value: unknown): value is FilmFxPresets;
 /** A film.html: the value it says (`value`, clips named), checked (`doc`), or every problem, each with its line. */
 export declare function readFilmFile(text: string): { value: FilmDoc | null; doc: FilmDoc | null; problems: string[]; layout: unknown };
 /** The part of a film.html that is not its tracks: its head (stage, styles, fonts), as text. */
 export declare function filmHead(text: string): string;
 /** The film.html that says `value`, written over `before` (what did not change keeps its text). */
-export declare function filmHtml(value: { stage?: { w: number; h: number }; tracks: readonly unknown[] }, before?: string): string;
+export declare function filmHtml(value: {
+  stage?: { w: number; h: number };
+  tracks: readonly unknown[];
+  keyframes?: Record<string, string>;
+  fxPresets?: FilmFxPresets | null;
+}, before?: string): string;
 /** A clip's element as film.html writes it: its attributes in one order, its picture's place first in its style. */
 export declare function clipTag(clip: FilmClip): string;
 export declare function parseFilm(value: unknown): FilmDoc;

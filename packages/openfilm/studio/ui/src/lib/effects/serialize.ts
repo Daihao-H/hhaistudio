@@ -7,7 +7,12 @@
  */
 import { effectDefOf } from './registry.ts';
 import { normalizeParams, paramsForWrite } from './params.ts';
-import type { EffectChain, EffectInstance, EffectParamValue, Keyframe, KeyframeMap } from './model.ts';
+import type {
+  EffectChain, EffectInstance, EffectParamValue, EffectPreset, EffectPresetEntry, EffectPresets, Keyframe, KeyframeMap,
+} from './model.ts';
+
+/** The preset schema this build writes. A document reading a newer one keeps it but refuses to apply it (presets.ts). */
+export const PRESET_VERSION = 1;
 
 const isObject = (v: unknown): v is Record<string, unknown> =>
   v != null && typeof v === 'object' && !Array.isArray(v);
@@ -99,4 +104,39 @@ export function chainToField(chain: EffectChain | null | undefined): { effects: 
 /** Whether a field would survive serialisation (used to decide if a write is needed at all). */
 export function hasEffects(chain: EffectChain | null | undefined): boolean {
   return normalizeChain(chain).effects.length > 0;
+}
+
+/** One saved preset read from the document: defaults dropped, known values clamped, unknown ids kept. */
+function presetOf(raw: unknown, index: number): EffectPreset | null {
+  if (!isObject(raw) || typeof raw.name !== 'string' || !raw.name.trim()) return null;
+  if (!Array.isArray(raw.effects)) return null;
+  const effects: EffectPresetEntry[] = [];
+  raw.effects.forEach((item: unknown) => {
+    if (!isObject(item) || typeof item.effectId !== 'string' || !item.effectId) return;
+    const effectId = item.effectId;
+    const def = effectDefOf(effectId);
+    const params = paramsForWrite(
+      { id: '', effectId, enabled: true, params: normalizeParams(item.params, def) },
+      def,
+    );
+    effects.push({ effectId, enabled: item.enabled !== false, params });
+  });
+  const id = typeof raw.id === 'string' && raw.id ? raw.id : `preset-${index}`;
+  return { id, name: raw.name.trim(), effects };
+}
+
+/**
+ * The write side of the project's presets. A shape an older or hand-edited document wrote is read as well as it can
+ * be; a preset is kept only when it has a name and a list of effects (an empty one is a no-op, not a corruption).
+ */
+export function presetsOf(raw: unknown): EffectPresets {
+  if (!isObject(raw) || !Array.isArray(raw.items)) return { version: PRESET_VERSION, items: [] };
+  const version = typeof raw.version === 'number' && Number.isInteger(raw.version) && raw.version > 0
+    ? raw.version : PRESET_VERSION;
+  const items: EffectPreset[] = [];
+  raw.items.forEach((item: unknown, i: number) => {
+    const preset = presetOf(item, i);
+    if (preset) items.push(preset);
+  });
+  return { version, items };
 }

@@ -48,6 +48,25 @@ export type EffectInstance = {
 /** An ordered, independently toggleable list of effects on one clip. Fixed effects are not stored here. */
 export type EffectChain = { effects: EffectInstance[] };
 
+/**
+ * One effect of a saved preset: the effect id, whether it was on, and only the parameters that differed from the
+ * registered default (the same diff the document keeps). Instance ids are per clip and are deliberately not stored.
+ */
+export type EffectPresetEntry = {
+  effectId: string;
+  enabled: boolean;
+  params: Record<string, EffectParamValue>;
+};
+
+/**
+ * A project-wide effect preset (E-11). `version` is the schema version of this object, not of the effects: parameters
+ * are diffs, so when a default changes an absent parameter follows the new default and an explicit one stays.
+ */
+export type EffectPreset = { id: string; name: string; effects: EffectPresetEntry[] };
+
+/** The project's presets, saved with the film (a root field, not a clip field). */
+export type EffectPresets = { version: number; items: EffectPreset[] };
+
 /** The kinds of medium an effect can apply to, as the inspector calls them. */
 export type MediaKind = 'video' | 'image' | 'audio' | 'mg';
 
@@ -153,4 +172,10 @@ export type FxActions = {
   setParam: (loc: string, instId: string, key: string, value: EffectParamValue) => void;
   /** Preview bypass: never writes the document or the undo stack. */
   previewFx: (loc: string, chain: EffectChain | null) => void;
+  /** E-11: the project's presets (a film root field). All four writes are edits, so each is one undo step. */
+  getPresets: () => EffectPresets;
+  savePreset: (loc: string, name: string) => void;
+  applyPreset: (loc: string, presetId: string) => void;
+  deletePreset: (presetId: string) => void;
+  renamePreset: (presetId: string, name: string) => void;
 };

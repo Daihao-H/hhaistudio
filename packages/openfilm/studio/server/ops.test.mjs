@@ -219,3 +219,20 @@ test('caption tracks: put in at a place, known by their file, kept though they h
   const h = applyOps(g, [{ op: 'uncaptions', src: 'captions/zh.vtt' }]);
   assert.deepEqual(ids(h), [['a', 'b'], ['v']]);
 });
+
+test('effect presets: a project root field, shape-checked, leaving the tracks alone', () => {
+  const presets = {
+    version: 1,
+    items: [{ id: 'p1', name: 'Look', effects: [{ effectId: 'adjust.contrast', enabled: true, params: { amount: 20 } }] }],
+  };
+  const before = film();
+  const f = applyOps(before, [{ op: 'fxPresets', presets }]);
+  assert.deepEqual(f.fxPresets, presets);
+  assert.deepEqual(f.tracks, before.tracks);
+  /* the value is copied, not the caller's object */
+  assert.notEqual(f.fxPresets, presets);
+  /* an empty list is what delete writes: filmHtml turns it into absence */
+  assert.deepEqual(applyOps(f, [{ op: 'fxPresets', presets: { version: 1, items: [] } }]).fxPresets, { version: 1, items: [] });
+  assert.throws(() => applyOps(f, [{ op: 'fxPresets', presets: { items: [] } }]), (e) => e instanceof EditError && e.kind === 'invalid');
+  assert.throws(() => applyOps(f, [{ op: 'fxPresets', presets: { version: 1, items: [{ id: 'p', name: '', effects: [] }] } }]), EditError);
+});

@@ -7,7 +7,7 @@ import './builtins.ts';
 export type {
   EffectParamValue, ParamKind, ParamSpec, Keyframe, KeyframeMap, EffectInstance, EffectChain, MediaKind,
   FxFilterPart, FxStep, PreviewContext, PreviewAdapter, ExportStep, ExportAdapter, EffectCategory, EffectDef,
-  FixedId, FxBadgeTab, FxActions,
+  FixedId, FxBadgeTab, FxActions, EffectPreset, EffectPresetEntry, EffectPresets,
 } from './model.ts';
 export { FIXED_IDS, FX_SHARPEN_ID } from './model.ts';
 
@@ -16,7 +16,12 @@ export {
   clampParam, normalizeParams, paramsForWrite, paramsWithDefaults,
   numberParam, stringParam, booleanParam, percentToFactor,
 } from './params.ts';
-export { migrate, normalizeChain, chainOf, chainToField, hasEffects } from './serialize.ts';
+export { migrate, normalizeChain, chainOf, chainToField, hasEffects, presetsOf, PRESET_VERSION } from './serialize.ts';
+export type { PresetResolver, PresetApply } from './presets.ts';
+export {
+  newPresetId, readPresets, presetsCompatible, presetById, presetFromChain,
+  savePreset, deletePreset, renamePreset, applyPreset,
+} from './presets.ts';
 export {
   EffectRegistry, effectRegistry, registerEffect, effectDefOf, effectsByCategory, addableEffectsOf,
   effectAppliesTo, unknownDefOf, isUnknownEffect,

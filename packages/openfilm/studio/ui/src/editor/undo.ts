@@ -114,6 +114,11 @@ export function inverse(before: Film, after: Film, ops: Op[]): Op[] {
     }
     if (op.op === 'stage') { const { w, h } = before.stage ?? DEFAULT_STAGE; undo.push({ op: 'stage', w, h }); continue; }
     if (op.op === 'keyframes') continue;
+    if (op.op === 'fxPresets') {
+      /* E-11: the project's presets are a root field; undo writes the whole list back (or an empty one, which removes it) */
+      undo.push({ op: 'fxPresets', presets: copy(before.fxPresets ?? { version: op.presets.version, items: [] }) });
+      continue;
+    }
     if (op.op === 'insert') { for (const [id] of now) if (!was.has(id)) ids.add(id); continue; }
     if (op.op === 'props') {
       for (const e of op.edits) {

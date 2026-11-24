@@ -2,6 +2,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { applyOps } from '../../../server/ops.mjs';
 import type { Film, Op } from '../api';
+import '../lib/effects/builtins.ts';
+import { applyPreset, presetFromChain } from '../lib/effects/presets.ts';
+import type { EffectChain, EffectPresets } from '../lib/effects/model.ts';
 import { inverse } from './undo.ts';
 
 /* Undo is worked out from the films before and after an edit, by clip id: every edit the timeline, the inspector and
@@ -177,4 +180,43 @@ test('a caption track put in is taken out by undo; one taken out comes back wher
   const drop: Op[] = [{ op: 'uncaptions', src: zh.src }];
   const dropped = applyOps(structuredClone(hidden), drop) as Film;
   assert.deepEqual(applyOps(structuredClone(dropped), inverse(hidden, dropped, drop)), hidden);
+});
+
+test('project effect presets: saving is undone to an empty list (absence on disk), deleting is undone whole', () => {
+  const start = film([{ src: 'v.mp4', id: 'v' }]);
+  const presets = {
+    version: 1,
+    items: [{ id: 'p1', name: 'Look', effects: [{ effectId: 'adjust.contrast', enabled: true, params: { amount: 20 } }] }],
+  };
+  const save: Op[] = [{ op: 'fxPresets', presets }];
+  const saved = apply(start, save);
+  assert.deepEqual(saved.fxPresets, presets);
+  /* the inverse of the first save says "no presets": filmHtml writes that as no tag, so the disk matches the start */
+  assert.deepEqual(apply(saved, inverse(start, saved, save)).fxPresets, { version: 1, items: [] });
+
+  const clear: Op[] = [{ op: 'fxPresets', presets: { version: 1, items: [] } }];
+  const cleared = apply(saved, clear);
+  const restored = apply(cleared, inverse(saved, cleared, clear));
+  assert.deepEqual(restored.fxPresets, presets);
+  assert.deepEqual(apply(restored, clear), cleared);
+});
+
+test('applying a preset is one edit: undo restores the clip chain whole, a second apply does not duplicate', () => {
+  const base: EffectChain = {
+    effects: [{ id: 'keep', effectId: 'adjust.brightness', enabled: true, params: { amount: 8 } }],
+  };
+  const f = film([{ src: 'v.mp4', id: 'v', fx: base }]);
+  const list: EffectPresets = { version: 1, items: [] };
+  const preset = presetFromChain(list, {
+    effects: [{ id: 'x', effectId: 'adjust.contrast', enabled: true, params: { amount: 20 } }],
+  }, 'Look', 'p1').items[0]!;
+
+  const once = applyPreset(base, preset).chain;
+  const twice = applyPreset(once, preset).chain;
+  assert.deepEqual(twice, once);
+  assert.equal(twice.effects.length, 2);
+
+  const edit: Op[] = [{ op: 'fields', clip: 'v', fields: { fx: once } }];
+  const after = roundTrip(f, edit);
+  assert.equal(after.tracks[0]!.clips[0]!.fx!.effects.length, 2);
 });
