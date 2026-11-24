@@ -47,21 +47,6 @@ type CreateFailure = { reason: string; message: string; code?: string; path?: st
 
 const messageOf = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
-/** The API's `/api/projects` refusal as a creation failure (reason, path, hint: studio/server/projects.mjs). */
-function createFailureOf(e: unknown): CreateFailure {
-  if (e instanceof ApiError) {
-    const reason = typeof e.body.reason === 'string' ? e.body.reason : '';
-    return {
-      reason: CREATE_REASONS.has(reason) ? reason : 'unknown',
-      message: e.message,
-      ...(typeof e.body.code === 'string' ? { code: e.body.code } : {}),
-      ...(typeof e.body.path === 'string' ? { path: e.body.path } : {}),
-      ...(typeof e.body.hint === 'string' ? { hint: e.body.hint } : {}),
-    };
-  }
-  return { reason: 'unknown', message: messageOf(e) };
-}
-
 function useProjectLibrary(open: boolean) {
   const t = useT();
   const [projects, setProjects] = React.useState<LibraryProject[]>([]);
@@ -302,6 +287,8 @@ export function ProjectsPopover({
   React.useEffect(() => { if (open) setView(opensOn); }, [open, opensOn]);
   const showView = setView;
   const [pendingDelete, setPendingDelete] = React.useState<string[] | null>(null);
+  /* a new project's name and directory (1.0): both the person's, not a folder name and the library's */
+  const [newAsk, setNewAsk] = React.useState<{ folderId: string | null; name: string; folder: string; error: string | null } | null>(null);
   const [pendingFolder, setPendingFolder] = React.useState<ProjectFolder | null>(null);
   const [busy, setBusy] = React.useState<'creating' | 'opening' | 'duplicating' | null>(null);
   /* Studio's folder browser (no app to pick folders), "Get from GitHub", and a folder without a film to start one in */
@@ -377,11 +364,17 @@ export function ProjectsPopover({
     if (wasOpen.current) latestClose.current();
   }, [currentProjectId]);
 
-  /** A new project in `folderId` (null: the top level), named as Studio names it (Untitled, Untitled 2…), opened at once: it is renamed later. */
-  async function newProject(folderId: string | null) {
+  /** A new project in `folderId` (null: the top level) — in the library, or in a directory the person picks, with the name they type (1.0). */
+  async function createProject(folderId: string | null, name: string, folder: string) {
+    const clean = name.trim();
+    if (!clean) { setNewAsk((cur) => (cur ? { ...cur, error: t('projects.newNameRequired') } : cur)); return; }
+    if (/[\\/:*?"<>|]/.test(clean)) { setNewAsk((cur) => (cur ? { ...cur, error: t('projects.newNameInvalid') } : cur)); return; }
     setBusy('creating');
     try {
-      const project = await newProjectIn(folderId, { create: () => api.newProject(t('project.untitled'), readLastSubtitleStyle() ?? undefined), move: folderApi.move });
+      const project = folder.trim()
+        ? await api.openFolder(`${folder.trim().replace(/[\\/]+$/, '')}/${clean}`)
+        : await newProjectIn(folderId, { create: () => api.newProject(clean, readLastSubtitleStyle() ?? undefined), move: folderApi.move });
+      setNewAsk(null);
       /* it was made, but its first film.html could not be written: said, not hidden, before it opens */
       if (project.warning) {
         setBusy(null);
@@ -389,8 +382,11 @@ export function ProjectsPopover({
       } else go(project.id, 'creating');
     } catch (e) {
       setBusy(null);
-      setCreateNotice({ failure: createFailureOf(e), folderId });
+      setNewAsk((cur) => (cur ? { ...cur, error: message(e) } : cur));
     }
+  }
+  function askNewProject(folderId: string | null) {
+    setNewAsk({ folderId, name: t('project.untitled'), folder: '', error: null });
   }
 
   /** What a refusal says, in the person's language: the disk's reason when it is one the dialog knows, else the API's own words. */
@@ -408,7 +404,7 @@ export function ProjectsPopover({
     const pending = createNotice;
     if (!pending || pending.projectId) return;
     setCreateNotice(null);
-    void newProject(pending.folderId);
+    void createProject(pending.folderId, t('project.untitled'), '');
   }
 
   /** The project was made, whatever its first film.html did: open it. */
@@ -445,7 +441,7 @@ export function ProjectsPopover({
       await api.setPrefs({ projectsFolder: folder });
       window.dispatchEvent(new Event(LIBRARY_EVENT));
       setCreateNotice(null);
-      void newProject(pending.folderId);
+      void createProject(pending.folderId, t('project.untitled'), '');
     } catch (e) {
       flash(t('projects.createFolderFailed').replace('{error}', messageOf(e)));
     }
@@ -598,7 +594,7 @@ export function ProjectsPopover({
               heading={<LauncherSwitch view={view} onView={showView} />}
               projects={lib.projects}
               creating={busy !== null}
-              onNewProject={(folderId) => void newProject(folderId)}
+              onNewProject={(folderId) => askNewProject(folderId)}
               onOpenFolder={() => void openFolder()}
               onGetFromGitHub={() => setGithub({})}
               onLocate={(project) => void locate(project)}
@@ -656,6 +652,41 @@ export function ProjectsPopover({
           </div>
         ) : null}
       </div>
+      {/* a new project: the person's name and directory (1.0) */}
+      {newAsk ? (
+        <div className="fixed inset-0 z-[95] grid place-items-center bg-black/40 p-4" role="dialog" aria-modal="true" aria-label={t('projects.newTitle')}>
+          <div className="w-full max-w-[430px] rounded-xl border bg-[var(--bg-panel)] p-4 shadow-2xl" style={{ borderColor: 'var(--border)' }}>
+            <h2 className="text-[14px] font-semibold">{t('projects.newTitle')}</h2>
+            <label className="mt-3 block text-[11.5px] text-[var(--text-muted)]">{t('projects.newName')}
+              <input autoFocus data-new-project-name value={newAsk.name}
+                onChange={(e) => setNewAsk({ ...newAsk, name: e.target.value })}
+                onKeyDown={(e) => { if (e.key === 'Enter') void createProject(newAsk.folderId, newAsk.name, newAsk.folder); }}
+                className="mt-1 h-8 w-full rounded-md border bg-[var(--bg-field)] px-2 text-[12.5px] text-[var(--text)] outline-none focus:border-[var(--accent)]"
+                style={{ borderColor: 'var(--border)' }} />
+            </label>
+            <label className="mt-2 block text-[11.5px] text-[var(--text-muted)]">{t('projects.newDirectory')}
+              <div className="mt-1 flex gap-1.5">
+                <input data-new-project-folder value={newAsk.folder} placeholder={t('projects.newFolderHint')}
+                  onChange={(e) => setNewAsk({ ...newAsk, folder: e.target.value })}
+                  className="h-8 min-w-0 flex-1 rounded-md border bg-[var(--bg-field)] px-2 text-[12.5px] text-[var(--text)] outline-none focus:border-[var(--accent)]"
+                  style={{ borderColor: 'var(--border)' }} />
+                <button type="button"
+                  onClick={() => { void Promise.resolve(api.pickFolder(t('projects.newFolderPick'), newAsk.folder || undefined)).then((folder) => { if (folder) setNewAsk((cur) => (cur ? { ...cur, folder } : cur)); }, () => {}); }}
+                  className="h-8 shrink-0 rounded-md border px-2 text-[11.5px] text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)]"
+                  style={{ borderColor: 'var(--border)' }}>{t('projects.newBrowse')}</button>
+              </div>
+            </label>
+            {newAsk.error ? <p role="alert" className="mt-2 text-[11.5px] text-[var(--err)]">{newAsk.error}</p> : null}
+            <div className="mt-4 flex justify-end gap-2">
+              <button type="button" onClick={() => setNewAsk(null)}
+                className="h-8 rounded-md px-3 text-[12px] text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)]">{t('confirm.cancel')}</button>
+              <button type="button" disabled={busy === 'creating'}
+                onClick={() => void createProject(newAsk.folderId, newAsk.name, newAsk.folder)}
+                className="h-8 rounded-md bg-[var(--accent)] px-3 text-[12px] font-medium text-white transition disabled:opacity-60">{t('projects.newCreate')}</button>
+            </div>
+          </div>
+        </div>
+      ) : null}
       <ConfirmDialog
         open={!!pendingDelete}
         title={deleteTitle}

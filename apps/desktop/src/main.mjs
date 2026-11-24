@@ -596,20 +596,13 @@ function openInTabs(to) {
 }
 
 /**
- * The tabs open when the window opens: those left last time (none, when the last were closed: the projects), else, the
- * first time, the last project's; none: the projects.
+ * The window opens on "my projects": no tab of last time is reopened, and no project opens by itself. The person
+ * starts a new project (name and folder of their choosing) or opens one they already have.
  */
 async function openTabs() {
-  const listed = (await studioApi('/api/projects').catch(() => ({ projects: [] }))).projects;
-  const projects = listed.filter((p) => !projectGone(listed, p.id));
-  tabs = createTabs({ saved: state.tabs ?? null });
-  /* a tab of a project no longer there is left out, and not kept to open again */
-  const known = new Set(projects.map((p) => p.id));
-  tabs.closeProjects(tabs.list().map((t) => t.projectId).filter((id) => !known.has(id)));
-  if (!tabs.list().length && !state.tabs && projects[0]) tabs.open({ projectId: projects[0].id, title: projects[0].name });
-  const front = tabs.activeId();
-  if (front) showTab(front);
-  else { showPage(HOME); tellTabs(); }
+  tabs = createTabs({ saved: null });
+  showPage(HOME);
+  tellTabs();
 }
 
 /** The projects the chat's agents work in, and wait for an answer in, by Studio's ids (from their folders), on each tab. */
