@@ -57,6 +57,7 @@ import {
 } from '@/lib/export-jobs';
 import { FILM_FRAME_IDS, filmFrameBox, filmFrameRatio, type FilmFrameFill, type FilmFrameId } from '@/lib/film-frame';
 import type { FxEffectNote } from '@/lib/effects/export-map';
+import type { FxCssPatch } from '@/lib/effects/export-css';
 import { cleanMoments, loadSharedMoments, MOMENTS_MAX, momentSeconds, saveMoments } from '@/lib/export-moments';
 import { MomentPicker } from './MomentPicker';
 import { RangePicker } from './RangePicker';
@@ -257,6 +258,11 @@ export interface ExportCenterProps {
    * under it).
    */
   fxNotes?: () => readonly FxEffectNote[];
+  /**
+   * FX effects as CSS to bake into the picture (E-10b), read when the request is built. The renderer applies these to
+   * the clip elements, so what the preview shows is what the exported frames contain.
+   */
+  fxCss?: () => readonly FxCssPatch[];
 }
 
 /** What draws or plays the film, and so needs every file it uses. */
@@ -432,9 +438,10 @@ export function ExportCenter(props: ExportCenterProps) {
     /* subtitles drawn into the picture: only a film that has some */
     const burn = (on: boolean) => (captions > 0 && on && !captionTracks ? { burnSubtitles: true } : {});
     /* E-10: what the export will not draw, carried on the request so the job (and its tray line) can say it */
-    const fx = (): { fxNotes?: readonly FxEffectNote[] } => {
+    const fx = (): { fxNotes?: readonly FxEffectNote[]; fxCss?: readonly FxCssPatch[] } => {
       const notes = props.fxNotes?.() ?? [];
-      return notes.length ? { fxNotes: notes } : {};
+      const css = props.fxCss?.() ?? [];
+      return { ...(notes.length ? { fxNotes: notes } : {}), ...(css.length ? { fxCss: css } : {}) };
     };
     switch (dest) {
       case 'video': {
@@ -481,7 +488,7 @@ export function ExportCenter(props: ExportCenterProps) {
         }];
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [dest, s, can, nleApp, nleAlpha, draftApp, props.frame, props.fxNotes, blocks, nleSourceFps, captions, captionTracks, projectParts, moments]);
+  }, [dest, s, can, nleApp, nleAlpha, draftApp, props.frame, props.fxNotes, props.fxCss, blocks, nleSourceFps, captions, captionTracks, projectParts, moments]);
 
   const requests = React.useMemo(() => canRange && range && parsedRanges
     ? applyRangeDelivery(baseRequests, parsedRanges, rangeDelivery) : baseRequests,

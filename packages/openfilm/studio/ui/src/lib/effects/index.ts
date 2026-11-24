@@ -47,3 +47,5 @@ export {
   unsupportedNotesOf, notesAcross, exportFilterOf, exportPlanOf,
 } from './export-map.ts';
 export { hasFfmpegMapping, unsupportedReasonOf, ffmpegStepOf, ffmpegExport, UNSUPPORTED_REASONS } from './ffmpeg-map.ts';
+export type { FxCssPatch } from './export-css.ts';
+export { fxPatchOf, fxCssForFilm, clipMediaKind } from './export-css.ts';

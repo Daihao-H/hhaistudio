@@ -127,7 +127,8 @@ export { exportsRoot };
  * @typedef {typeof PROJECT_PARTS[number]} ProjectPart
  * @typedef {VideoAsk | GifAsk | AudioAsk | StillsAsk | PosterAsk | SubtitlesAsk | SlidesAsk | NleAsk | ProjectAsk} ExportSpec
  * @typedef {ExportSpec & { range?: [number, number], ranges?: [number, number][], label?: string, name?: string,
- *   fxNotes?: { effectId: string, note: string }[] }} ExportAsk
+ *   fxNotes?: { effectId: string, note: string }[],
+ *   fxCss?: { clipId: string, set: Record<string, string | null> }[] }} ExportAsk
  * @typedef {import('./film-subtitle.mjs').FilmSubtitleCue & { draftLook?: import('./jianying-captions.mjs').CaptionLook }} Cue
  * @typedef {import('./film-subtitle.mjs').FilmSubtitleStyle} SubtitleStyle
  * @typedef {'preparing' | 'audio' | 'rendering' | 'encoding' | 'copying' | 'finishing'} ExportPhase
@@ -919,7 +920,11 @@ export function createExports({ onChange = () => {}, captions = subtitlesForExpo
   /** Render the film (or `target`) to `out`, with progress. @param {ExportJob} job @param {string} target @param {string} out @param {Record<string, unknown>} opts @param {AbortSignal} signal */
   const renderTo = (job, target, out, opts, signal, share = 0.96) => {
     const range = job.ask.range ? [`${num(job.ask.range[0])}-${num(job.ask.range[1])}`] : [];
-    return render([target, ...range], { ...opts, ...(job.ask.ranges ? { ranges: job.ask.ranges } : {}), out, signal, onProgress: frames(job, share) });
+    /* E-10b: the effect CSS the dialog computed from the same chains the editor previews. Every picture-rendering path
+       goes through here, so video, alpha and gif all bake the effects into their frames. */
+    const fxCss = job.ask.fxCss ?? [];
+    return render([target, ...range], { ...opts, ...(job.ask.ranges ? { ranges: job.ask.ranges } : {}),
+      ...(fxCss.length ? { fxCss } : {}), out, signal, onProgress: frames(job, share) });
   };
 
   /** @param {ExportJob} job @param {string} root @param {string} dir @param {AbortSignal} signal */

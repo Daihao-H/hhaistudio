@@ -78,6 +78,31 @@ export function outOfMemory(e, workers) {
   return new Error(`${said}\n${e.message}`, { cause: e });
 }
 
+/**
+ * E-10b: turn the FX patches sent with an export into a stylesheet the renderer injects into every drawing tab.
+ * Each clip is targeted by its id (an attribute selector, so ids with odd characters still work); every property the
+ * effect changed is set with `!important`, winning over the clip's inline style — except that no patch ever touches
+ * opacity, so the renderer's own fades stay in charge. A null value removes the property instead.
+ * Pure and synchronous so it can be tested without a browser.
+ * @param {readonly { clipId: string, set: Record<string, string | null> }[] | undefined} patches
+ */
+export function cssTextOfEffects(patches) {
+  if (!patches?.length) return '';
+  const esc = (s) => String(s).replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+  const rules = [];
+  for (const patch of patches) {
+    if (!patch?.clipId) continue;
+    const decls = Object.entries(patch.set ?? {})
+      /* only simple CSS identifiers and single declarations: the patch comes from our own composer, but a malformed
+         value must never be able to close the rule and smuggle in another one. */
+      .filter(([prop]) => /^-{0,2}[a-zA-Z][\w-]*$/.test(prop))
+      .filter(([, value]) => value == null || !/[;{}]/.test(String(value)))
+      .map(([prop, value]) => value == null ? `${prop}: revert !important` : `${prop}: ${String(value)} !important`);
+    if (decls.length) rules.push(`[id="${esc(patch.clipId)}"] { ${decls.join('; ')} }`);
+  }
+  return rules.join('\n');
+}
+
 export async function render(args, opts = {}) {
   const started = Date.now();
   const { film: target, at, range } = parseTarget(args);
@@ -273,6 +298,11 @@ export async function render(args, opts = {}) {
     const pages = await unlessCancelled(Promise.all(opening));
     /* a film paints its stage behind its clips (black, or its own background): with alpha, only what the clips draw is kept */
     if (alpha && isFilm) await Promise.all(pages.map((p) => p.page.addStyleTag({ content: 'html, body { background: transparent !important; }' })));
+    /* E-10b: bake the effect CSS the editor previewed into the frames. The patch is computed by the one composer the
+       editor uses (composeFxCss) and sent with the export, so there is no second implementation here to drift.
+       `!important` wins over the clip's inline style, but never touches opacity — the renderer's own fades keep that. */
+    const fxCssText = cssTextOfEffects(opts.fxCss);
+    if (fxCssText) await Promise.all(pages.map((p) => p.page.addStyleTag({ content: fxCssText })));
     /**
      * The chunks not there yet, encoded with `f`, each tab taking the next in turn: one that fails stops the others
      * before its error is told. Those drawn with `f` before (a render that stopped) are counted done.

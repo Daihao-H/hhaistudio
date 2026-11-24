@@ -88,7 +88,8 @@ export function notesAcross(chains: readonly EffectChain[]): FxEffectNote[] {
   return out;
 }
 
-/** The chain as one ffmpeg filter argument ('' when nothing in it becomes a filter). */export function exportFilterOf(chain: EffectChain): string {
+/** The chain as one ffmpeg filter argument ('' when nothing in it becomes a filter). */
+export function exportFilterOf(chain: EffectChain): string {
   return mapChainToExport(chain)
     .map((step) => step.filter)
     .filter((filter): filter is string => typeof filter === 'string' && filter.length > 0)

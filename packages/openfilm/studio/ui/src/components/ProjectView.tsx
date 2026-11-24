@@ -161,6 +161,7 @@ import { ExportTray, type ExportTrayHandle } from './export/ExportTray';
 import { FilmStageSelect, type FilmStageControl, type FilmStageSelectRequest, type LayerGeometry, type StageClipEdit, type StagePick } from './FilmStageSelect';
 import { openSection } from './inspector-fields';
 import { canAddEffectTo, chainOf, FIXED_IDS, notesAcross } from '@/lib/effects/index.ts';
+import { fxCssForFilm } from '@/lib/effects/export-css.ts';
 import type { EffectChain } from '@/lib/effects/model.ts';
 import type { FxPanelActions } from './effects/EffectChainPanel';
 import { FxBadge } from './effects/FxBadge';
@@ -3848,6 +3849,12 @@ export function ProjectView({ projectId, onProject, onLeave }: {
     const chains = (doc?.tracks ?? []).flatMap((track) => (track.clips ?? []).map((clip) => chainOf({ fx: clip.fx })));
     return notesAcross(chains);
   }, []);
+  /* E-10b: the same chains as CSS patches, read from the document when an export is asked for. composeFxCss is the one
+     implementation the editor previews with, so the frames exported are the frames the person saw. */
+  const fxExportCss = React.useCallback(() => {
+    const doc = filmRef.current as unknown as Parameters<typeof fxCssForFilm>[0] | null;
+    return doc ? fxCssForFilm(doc) : [];
+  }, []);
   /* The FX badge's menu opens the catalogue that lives inside the chain panel (the panel's `+` and this menu show the
      same list). It cannot reach that component's state, so the request travels in the actions object ProjectView already
      forwards — FilmInspector passes it through untouched — and the panel that honours it hands the ticket back. */  const catalogTicket = React.useRef(0);
@@ -5955,6 +5962,7 @@ export function ProjectView({ projectId, onProject, onLeave }: {
         onQueued={(jobs) => exportTrayRef.current?.push(jobs)}
         projectFps={projectFps}
         fxNotes={fxExportNotes}
+        fxCss={fxExportCss}
         missingFiles={[...mediaTrouble].flatMap(([src, why]) => (why === 'missing' ? [src] : []))}
         />
       </React.Suspense>

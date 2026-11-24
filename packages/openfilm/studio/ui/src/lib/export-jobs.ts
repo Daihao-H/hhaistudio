@@ -5,6 +5,7 @@
 import type { FilmFrameFill, FilmFrameId } from '@/lib/film-frame';
 import type { ExportQuality, ExportVideoCodec } from '@/lib/export-spec';
 import type { FxEffectNote } from '@/lib/effects/export-map';
+import type { FxCssPatch } from '@/lib/effects/export-css';
 
 /** `burnSubtitles`: the film's subtitles drawn into the picture, as the editor shows them. */
 type Framing = { frame?: FilmFrameId; fill?: FilmFrameFill; burnSubtitles?: boolean };
@@ -27,6 +28,12 @@ export type ExportRequest = {
    * off the film before asking, so a job that will differ from the preview says so — in the tray, and in its log.
    */
   fxNotes?: readonly FxEffectNote[];
+  /**
+   * FX effects baked into the picture as CSS (E-10b): the same patch the editor previews, per clip id. The renderer
+   * applies these to the clip elements before a frame is drawn, so the exported pixels match the preview. One source
+   * of truth (composeFxCss) — no second, subtly-different implementation in core.
+   */
+  fxCss?: readonly FxCssPatch[];
 } & (
   | (Framing & { kind: 'video'; codec: ExportVideoCodec; shortEdge?: number; fps: number; quality: ExportQuality; audio: boolean;
     clip?: string; scale?: number; preset?: string; sidecar?: 'srt' | 'vtt'; loudness?: number })
