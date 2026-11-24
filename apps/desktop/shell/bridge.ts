@@ -32,6 +32,8 @@ interface Native {
   tabs: NonNullable<StudioHost['tabs']>;
   /* the stage window (W2, src/main.mjs): the picture alone on a second screen */
   stage: NonNullable<StudioHost['stageWindow']>;
+  /* satellite windows (P3, src/main.mjs): one panel alone in a window of its own */
+  satellite: NonNullable<StudioHost['satelliteWindow']>;
   /* CUDA on demand and updates (src/runtime/): the status card's calls */
   runtime: RuntimeBridge;
   localAgents: Record<string, unknown>;
@@ -82,8 +84,8 @@ const panelListeners = new Set<Listener<ReturnType<typeof panelState>>>();
 
 /** The page shows a project (not a new tab's launcher): only then is there a chat to show. */
 const onProject = () => /^\/projects\/[\w-]+/.test(location.pathname);
-/** The stage window's page (W2): the picture alone, with no chat, no panel, and nothing of the editor's mounted. */
-const stageScope = /(?:^|[?&])scope=stage(?:&|$)/.test(location.search);
+/** The stage window's page (W2) and a satellite window's (P3): one thing alone, with no chat and no panel. */
+const stageScope = /(?:^|[?&])scope=(?:stage|satellite)(?:&|$)/.test(location.search);
 function place() {
   column.hidden = stageScope || !layout.open || !onProject();
   column.style.width = `${shownWidth()}px`;
@@ -328,6 +330,8 @@ export const host: StudioHost = {
   ...(stageScope ? {} : { tabs: native.tabs }),
   /* the picture in a window of its own (W2) */
   stageWindow: native.stage,
+  /* a panel in a window of its own (P3) */
+  satelliteWindow: native.satellite,
   useSkill: (skill) => skillPicked.set(skill),
   skills: { add: () => skillAdd.set(undefined) },
   ask: (request) => { if (!layout.open) setChatOpen(true); asked.set(request); },

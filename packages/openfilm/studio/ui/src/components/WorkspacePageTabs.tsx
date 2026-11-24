@@ -1,4 +1,4 @@
-/** The four workspace pages as one top-bar tab list. Audio and Deliver are shown disabled until their pages land. */
+/** The four workspace pages as one top-bar tab list. Each page's own accent marks the one in front. */
 import React from 'react';
 import { Scissors, Send, Volume2, Workflow } from 'lucide-react';
 import { useT } from '@/i18n';
@@ -39,7 +39,7 @@ export function WorkspacePageTabs({ page, onSelect, disabled = false, className 
           ${active ? 'bg-[var(--bg-panel)] text-[var(--text)] shadow-sm' : 'text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text)]'}
           ${unavailable ? 'cursor-not-allowed opacity-50 hover:bg-transparent hover:text-[var(--text-muted)]' : ''}`}
         style={active ? { boxShadow: `inset 0 -2px 0 ${profile.accent}` } : undefined}>
-        <Icon size={13} />
+        <span className="grid shrink-0 place-items-center" style={active ? { color: profile.accent } : undefined}><Icon size={13} /></span>
         <span className="hidden lg:inline">{t(`workspacePages.${id}`)}</span>
       </button>;
     })}

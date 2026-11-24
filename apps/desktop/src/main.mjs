@@ -22,8 +22,9 @@ import { startWindowStudio } from './studio.mjs';
 import { CHAT_MIN, STUDIO_MIN, WINDOW_MIN, placeOnDisplays, readWindowState, writeWindowState } from './window-state.mjs';
 import { createPagePresentation, paintPage, preparePage, revealPage, syncPagePointer } from './page-presentation.mjs';
 import { closeTabOrWindow, keepWindowOnClose, quitAfterStudio } from './window-lifecycle.mjs';
-import { MAIN_WINDOW, createWindowRegistry, stageWindowId, windowsToCloseOnClose } from './window-registry.mjs';
+import { MAIN_WINDOW, createWindowRegistry, satelliteWindowId, stageWindowId, windowsToCloseOnClose } from './window-registry.mjs';
 import { memoryVerdict, placeStageWindow, readStageState, writeStageState } from './stage-window.mjs';
+import { SATELLITE_PANELS, placeSatelliteWindow, readSatelliteState, satelliteMinimum, writeSatelliteState } from './satellite-window.mjs';
 import { appLanguage } from './i18n/language.mjs';
 import { applicationMenuTemplate } from './menu.mjs';
 import { registerLocalAgentIpc } from './local-agents-ipc.mjs';
@@ -363,6 +364,94 @@ function saveStageStateFor(frame) {
   if (frame.isDestroyed()) return;
   const bounds = frame.getNormalBounds();
   writeStageState(DATA, { displayId: screen.getDisplayMatching(bounds).id, bounds });
+}
+
+/* ── satellite windows (P3): the mixer, the scopes and the library, each in a window of its own ── */
+/** One window per project and panel: opening it again brings the one already open in front. */
+const satellites = new Map();
+const satelliteKey = (projectId, panel) => `${projectId}:${panel}`;
+const satelliteAddress = (projectId, panel) => `${studio.origin}/open?key=${studio.key}&to=${encodeURIComponent(`/projects/${encodeURIComponent(projectId)}?scope=satellite&panel=${panel}`)}`;
+function tellSatellites() {
+  broadcast('desktop:satellite:state', { panels: [...satellites.values()].map(({ projectId, panel }) => ({ projectId, panel })) });
+}
+function saveSatellite(entry) {
+  if (entry.window.isDestroyed()) return;
+  const bounds = entry.window.getNormalBounds();
+  writeSatelliteState(DATA, entry.panel, { displayId: screen.getDisplayMatching(bounds).id ?? null, bounds });
+}
+/** A panel in a window of its own: opened, or brought back in front. */
+function openSatelliteWindow(projectId, panel) {
+  if (!studio || !win || typeof projectId !== 'string' || !/^[\w-]+$/.test(projectId) || !SATELLITE_PANELS.includes(panel)) return false;
+  const key = satelliteKey(projectId, panel);
+  const already = satellites.get(key);
+  if (already) {
+    if (already.window.isMinimized()) already.window.restore();
+    already.window.show();
+    already.window.focus();
+    return true;
+  }
+  const placement = placeSatelliteWindow(screen.getAllDisplays(), readSatelliteState(DATA, panel), win.getBounds(), panel);
+  const min = satelliteMinimum(panel);
+  const frame = new BaseWindow({
+    ...placement.bounds,
+    minWidth: min.width,
+    minHeight: min.height,
+    show: false,
+    title: `${PRODUCT_NAME} — ${panel}`,
+    backgroundColor: '#000000',
+    ...(windows ? { autoHideMenuBar: true, icon: here('../build/icon.png') } : {}),
+  });
+  /* the stage's session: the local service sees the same window family it already trusts */
+  stageSession();
+  const view = new WebContentsView({
+    webPreferences: {
+      partition: STAGE_PARTITION,
+      preload: here('./preload.cjs'),
+      contextIsolation: true,
+      sandbox: true,
+      nodeIntegration: false,
+      devTools: !app.isPackaged,
+    },
+  });
+  view.setBackgroundColor('#000000');
+  frame.contentView.addChildView(view);
+  const entry = { window: frame, view, projectId, panel, key };
+  satellites.set(key, entry);
+  opened.add({ id: satelliteWindowId(projectId, panel), kind: 'satellite', window: frame });
+  const fit = () => {
+    if (frame.isDestroyed() || view.webContents.isDestroyed()) return;
+    const { width, height } = frame.getContentBounds();
+    view.setBounds({ x: 0, y: 0, width, height });
+  };
+  fit();
+  guard(view.webContents, (url) => Boolean(studio) && url.startsWith(`${studio.origin}/`));
+  view.webContents.on('render-process-gone', (_event, details) => {
+    if (details.reason !== 'clean-exit') closeSatelliteWindow(projectId, panel, 'page gone');
+  });
+  frame.on('resize', fit);
+  frame.on('resized', () => saveSatellite(entry));
+  frame.on('moved', () => saveSatellite(entry));
+  frame.on('closed', () => { if (satellites.get(key) === entry) closeSatelliteWindow(projectId, panel, 'closed'); });
+  frame.show();
+  void view.webContents.loadURL(satelliteAddress(projectId, panel));
+  tellSatellites();
+  return true;
+}
+/** Closes one satellite window (the main window does not stop for it). */
+function closeSatelliteWindow(projectId, panel, reason = 'closed') {
+  const entry = satellites.get(satelliteKey(projectId, panel));
+  if (!entry) return;
+  satellites.delete(entry.key);
+  opened.remove(satelliteWindowId(projectId, panel));
+  if (!entry.window.isDestroyed()) {
+    saveSatellite(entry);
+    entry.window.destroy();
+  }
+  if (reason !== 'closed') log(`satellite ${panel}: closed (${reason})\n`);
+  tellSatellites();
+}
+function closeAllSatellites(reason) {
+  for (const { projectId, panel } of [...satellites.values()]) closeSatelliteWindow(projectId, panel, reason);
 }
 
 
@@ -811,6 +900,7 @@ async function start() {
   win.on('closed', () => {
     const { close, quit } = windowsToCloseOnClose(opened.list(), MAIN_WINDOW);
     if (close.length) closeStageWindow('main closed');
+    closeAllSatellites('main closed');
     win = null;
     views.clear();
     pagePresentation = null;
@@ -831,6 +921,22 @@ async function start() {
     if (seen) return;
     stage.window.setBounds(placeStageWindow(displays, null, win?.getBounds() ?? null).bounds);
     log('stage: its screen went away, moved back to a screen here\n');
+  });
+  /* the same for the satellites: each comes back to a screen still here */
+  screen.on('display-removed', () => {
+    const displays = screen.getAllDisplays();
+    for (const entry of satellites.values()) {
+      if (entry.window.isDestroyed()) continue;
+      const at = entry.window.getBounds();
+      const seen = displays.some((display) => {
+        const area = display.workArea;
+        return at.x + at.width / 2 >= area.x && at.x + at.width / 2 < area.x + area.width
+          && at.y + at.height / 2 >= area.y && at.y + at.height / 2 < area.y + area.height;
+      });
+      if (seen) continue;
+      entry.window.setBounds(placeSatelliteWindow(displays, null, win?.getBounds() ?? null, entry.panel).bounds);
+      log(`satellite ${entry.panel}: its screen went away, moved back to a screen here\n`);
+    }
   });
 
   ipcMain.on('desktop:theme', (event, next) => { if (fromHost(event)) setTheme(next); });
@@ -867,6 +973,20 @@ async function start() {
     return { ok: true };
   });
   ipcMain.handle('desktop:stage:status', (event) => (fromHost(event) ? { open: Boolean(stage), projectId: stage?.projectId ?? null } : { open: false, projectId: null }));
+  /* ── satellite windows (P3): a panel in a window of its own ── */
+  ipcMain.handle('desktop:satellite:open', (event, opts) => {
+    if (!fromPage(event)) return { ok: false };
+    const ok = openSatelliteWindow(typeof opts?.projectId === 'string' ? opts.projectId : '', typeof opts?.panel === 'string' ? opts.panel : '');
+    return { ok, panels: [...satellites.values()].map(({ projectId, panel }) => ({ projectId, panel })) };
+  });
+  ipcMain.handle('desktop:satellite:close', (event, opts) => {
+    if (!fromPage(event)) return { ok: false };
+    closeSatelliteWindow(typeof opts?.projectId === 'string' ? opts.projectId : '', typeof opts?.panel === 'string' ? opts.panel : '', 'recalled');
+    return { ok: true };
+  });
+  ipcMain.handle('desktop:satellite:status', (event) => (fromHost(event)
+    ? { panels: [...satellites.values()].map(({ projectId, panel }) => ({ projectId, panel })) }
+    : { panels: [] }));
   /* the main window's player, passed on to the stage window: it seeks when it drifts, and plays on the same line */
   ipcMain.on('desktop:stage:playhead', (event, value) => {
     /* only the page in front: a tab behind it would talk over the film being watched */

@@ -10,7 +10,7 @@ import * as React from 'react';
 import { afterPaintIdle } from '@/lib/after-paint-idle';
 import { loadCanvas } from './canvas/load';
 import { CanvasLoading } from './canvas/CanvasLoading';
-import { Activity, AudioLines, BookmarkPlus, ClipboardCopy, ClipboardPaste, FolderOpen, Layers, LayoutGrid, MessageSquarePlus, MonitorDown, MonitorUp, Settings2, TriangleAlert, Upload, Waves } from 'lucide-react';
+import { Activity, AudioLines, BookmarkPlus, ClipboardCopy, ClipboardPaste, FolderOpen, Layers, LayoutGrid, MessageSquarePlus, MonitorDown, MonitorUp, PictureInPicture2, Settings2, TriangleAlert, Upload, Waves } from 'lucide-react';
 import { applyOps } from '../../../server/ops.mjs';
 import { withPreset } from '../../../../src/clip-motion.mjs';
 import { PARTS, compoundFolder, compoundOf, dissolvedOf, srcInto, srcOutOf } from '../../../server/compound.mjs';
@@ -123,6 +123,8 @@ import { DEFAULT_INSPECTOR, DOCK_GAP, DockPaneDivider, MIN_DOCK_H, MIN_INSPECTOR
 import { defaultWorkspace, readWorkspacePage, workspaceChatWidth, workspaceGeometry, writeWorkspacePage, type WorkspaceLayout, type WorkspacePage } from '@/lib/workspaces';
 import { useWorkspaceDraft, useWorkspaceLayouts } from '@/lib/use-workspaces';
 import { defaultDockTree, dockFrames, visibleDockPanels, type DockPanel } from '@/lib/workspace-dock';
+import { canPopOut, openSatellite, satellitePanelOf } from '@/lib/satellite-window';
+import { WORKSPACE_PAGES, pageProfile } from '@/lib/workspace-pages';
 import { WorkspaceEditor, WorkspaceSeams } from './WorkspaceEditor';
 import { WorkspacePageTabs } from './WorkspacePageTabs';
 import { WorkspaceLibraryPane } from './WorkspaceLibraryPane';
@@ -542,16 +544,46 @@ export function ProjectView({ projectId, onProject, onLeave }: {
   const lastEditorPage = React.useRef<WorkspacePage>(canvasOpen ? 'edit' : workspacePage);
   /* opening the canvas stops the film playing (the panes under it are hidden): the player's pause, set once it is made */
   const pauseRef = React.useRef<() => void>(() => {});
-  /* P0 enables Canvas and Edit only: Audio and Deliver stay in the tab list, disabled, until P1/P2. */
+  /* the four pages are all live: Audio and Deliver carry their own panels */
   const showPage = React.useCallback((next: WorkspacePage) => {
     if (next === 'canvas' && CANVAS_HIDDEN) return;
     if (layoutEditingRef.current) return;
-    if (next === 'audio' || next === 'deliver') return;
+    if (!pageProfile(next).enabled) return;
     if (next === 'canvas') pauseRef.current(); else lastEditorPage.current = next;
     setWorkspacePageState(next);
     writeWorkspacePage(projectId, next);
     try { localStorage.setItem(`${CANVAS_KEY}:${projectId}`, next === 'canvas' ? '1' : '0'); } catch { /* for this launch only */ }
   }, [projectId]);
+  /* the first time a page is opened, one line says what it is for; it never comes back after being read */
+  const [pageHint, setPageHint] = React.useState<WorkspacePage | null>(null);
+  React.useEffect(() => {
+    if (workspacePage !== 'audio' && workspacePage !== 'deliver') { setPageHint(null); return; }
+    try { if (localStorage.getItem(`openfilm.pageHint.${workspacePage}`)) return; } catch { return; }
+    setPageHint(workspacePage);
+  }, [workspacePage]);
+  const dismissHint = React.useCallback(() => {
+    setPageHint((page) => {
+      if (page) { try { localStorage.setItem(`openfilm.pageHint.${page}`, '1'); } catch { /* shown again next launch */ } }
+      return null;
+    });
+  }, []);
+  /* Ctrl+Alt+1..4: the four pages, in the tab list's order */
+  React.useEffect(() => {
+    if (CANVAS_HIDDEN) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (!event.ctrlKey || !event.altKey || event.shiftKey || event.metaKey) return;
+      const index = ['1', '2', '3', '4'].indexOf(event.key);
+      if (index < 0) return;
+      const target = event.target as HTMLElement | null;
+      if (target && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName))) return;
+      const page = WORKSPACE_PAGES[index];
+      if (!page || !pageProfile(page).enabled) return;
+      event.preventDefault();
+      showPage(page);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [showPage]);
   const setCanvasOpen = React.useCallback((open: boolean) => showPage(open ? 'canvas' : lastEditorPage.current), [showPage]);
   /* the page the project was left on, when another project opens */
   React.useEffect(() => {
@@ -1015,6 +1047,13 @@ export function ProjectView({ projectId, onProject, onLeave }: {
   const timelineOpen = editPrefs.timeline;
   const inspectorOpen = editPrefs.inspector;
   const commitTimelineHeight = React.useCallback((value: number) => updateWorkspace({ timelineHeight: value }), [updateWorkspace]);
+  /* a window of this page's own: it shows one panel alone (P3) */
+  const satellitePanel = satellitePanelOf(typeof window === 'undefined' ? '' : window.location.search);
+  React.useEffect(() => {
+    if (satellitePanel !== 'library') return;
+    /* the library's own window: the library open, and that is the page */
+    updateWorkspace({ assets: true });
+  }, [satellitePanel, updateWorkspace]);
   /* simple keeps the page to its work: Audio drops its scopes, the rest of the panes stay as the layout says */
   const simpleDensity = workspacePage !== 'canvas' && editPrefs.density === 'simple';
   const mixerOpen = workspacePage === 'audio' && editPrefs.mixer;
@@ -5408,6 +5447,21 @@ export function ProjectView({ projectId, onProject, onLeave }: {
                   ))}
                 </div>
               ) : null}
+              {workspacePage === 'audio' && canPopOut() ? (
+                <button type="button" title={t('workspacePages.popoutLibrary')} aria-label={t('workspacePages.popoutLibrary')}
+                  onClick={() => openSatellite(projectId, 'library')}
+                  className="grid h-[22px] w-[22px] shrink-0 place-items-center rounded-md text-[var(--text-muted)] outline-none transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)] focus-visible:ring-1 focus-visible:ring-[var(--accent)]">
+                  <PictureInPicture2 size={12.5} />
+                </button>
+              ) : null}
+              {pageHint ? (
+                <div data-page-hint={pageHint} className="flex min-w-0 items-center gap-1.5 rounded-md bg-[var(--bg-hover)] px-2 py-0.5 text-[10.5px] text-[var(--text-muted)]">
+                  <span className="truncate">{t(pageHint === 'audio' ? 'workspacePages.audioHint' : 'workspacePages.deliverHint')}</span>
+                  <button type="button" onClick={dismissHint} className="shrink-0 rounded px-1 text-[var(--text-faint)] outline-none transition hover:text-[var(--text)] focus-visible:ring-1 focus-visible:ring-[var(--accent)]">
+                    {t('workspacePages.gotIt')}
+                  </button>
+                </div>
+              ) : null}
             </div>
             <div aria-hidden className="shrink-0 self-stretch" style={{ width: 'var(--titlebar-right-x)' }} />
           </div>
@@ -5703,7 +5757,7 @@ export function ProjectView({ projectId, onProject, onLeave }: {
               {scopesPanelOpen ? (
                 <div className={`${PANE} shrink-0 bg-[var(--bg-panel)]`} data-workspace-scopes style={{ width: scopesShownWidth, order: 74, ...freeStyle('scopes') }}>
                   <React.Suspense fallback={null}>
-                    <ScopesPanel open embedded projectId={projectId} source={scopeSource} playing={playing} onClose={() => updateWorkspace({ scopes: false })} />
+                    <ScopesPanel open embedded projectId={projectId} source={scopeSource} playing={playing} onClose={() => updateWorkspace({ scopes: false })} onPopout={canPopOut() ? () => openSatellite(projectId, 'scopes') : undefined} />
                   </React.Suspense>
                 </div>
               ) : null}
@@ -5901,8 +5955,22 @@ export function ProjectView({ projectId, onProject, onLeave }: {
             {mixerOpen ? (
               <div className={`${PANE} shrink-0 bg-[var(--bg-panel)]`} data-workspace-mixer style={{ height: mixerShownHeight, order: 3, ...freeStyle('mixer') }}>
                 <React.Suspense fallback={null}>
-                  <MixConsole open embedded projectId={projectId} sources={mixSources} currentMs={timeMs} onClose={() => updateWorkspace({ mixer: false })} />
+                  <MixConsole open embedded projectId={projectId} sources={mixSources} currentMs={timeMs} onClose={() => updateWorkspace({ mixer: false })} onPopout={canPopOut() ? () => openSatellite(projectId, 'mixer') : undefined} />
                 </React.Suspense>
+              </div>
+            ) : null}
+            {/* a satellite window's whole page: its panel alone (P3) */}
+            {satellitePanel === 'mixer' || satellitePanel === 'scopes' ? (
+              <div className="fixed inset-0 z-[130] bg-[var(--bg-panel)]" data-satellite-panel={satellitePanel}>
+                {satellitePanel === 'mixer' ? (
+                  <React.Suspense fallback={null}>
+                    <MixConsole open embedded projectId={projectId} sources={mixSources} currentMs={timeMs} onClose={() => {}} />
+                  </React.Suspense>
+                ) : (
+                  <React.Suspense fallback={null}>
+                    <ScopesPanel open embedded projectId={projectId} source={scopeSource} playing={playing} onClose={() => {}} />
+                  </React.Suspense>
+                )}
               </div>
             ) : null}
           </section>

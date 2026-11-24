@@ -10,9 +10,12 @@ export const MAIN_WINDOW = 'main';
 /** The stage window's id: one per project it shows. */
 export const stageWindowId = (projectId) => `stage:${projectId}`;
 
+/** A satellite window's id (P3): one per project and panel (mixer, scopes, library). */
+export const satelliteWindowId = (projectId, panel) => `satellite:${panel}:${projectId}`;
+
 /** A set of the windows open, by id. */
 export function createWindowRegistry() {
-  /** @type {Map<string, { id: string, kind: 'main' | 'stage', window: unknown }>} */
+  /** @type {Map<string, { id: string, kind: 'main' | 'stage' | 'satellite', window: unknown }>} */
   const entries = new Map();
   return {
     add(entry) { entries.set(entry.id, entry); return entry; },
@@ -27,7 +30,7 @@ export function createWindowRegistry() {
 /**
  * What closing one window does to the others: which are closed with it, and whether the app ends. Closing the main
  * window closes every other one and quits; closing any other window asks nothing of the rest.
- * @param {Array<{ id: string, kind: 'main' | 'stage' }>} entries
+ * @param {Array<{ id: string, kind: 'main' | 'stage' | 'satellite' }>} entries
  * @param {string} closingId
  */
 export function windowsToCloseOnClose(entries, closingId) {

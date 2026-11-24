@@ -7,7 +7,7 @@
  */
 import * as React from 'react';
 import { createPortal } from 'react-dom';
-import { AudioLines, Loader2, Plus, Trash2, X } from 'lucide-react';
+import { AudioLines, Loader2, PictureInPicture2, Plus, Trash2, X } from 'lucide-react';
 import { api, type MixProblem } from '@/api';
 import { useT } from '@/i18n';
 import { startExports } from '@/lib/export-jobs';
@@ -49,7 +49,7 @@ function blank(id: string, name?: string): Channel {
 
 const db = (v: number) => `${v > 0 ? '+' : ''}${Math.round(v * 10) / 10}`;
 
-export function MixConsole({ open, projectId, sources, currentMs, onClose, embedded = false }: {
+export function MixConsole({ open, projectId, sources, currentMs, onClose, embedded = false, onPopout }: {
   open: boolean;
   projectId: string;
   sources: MixSource[];
@@ -57,6 +57,8 @@ export function MixConsole({ open, projectId, sources, currentMs, onClose, embed
   onClose: () => void;
   /** drawn inside a workspace panel instead of its own fixed dialog: no portal, no modal shell, no close button */
   embedded?: boolean;
+  /** a window of its own, when the build has windows (P3) */
+  onPopout?: () => void;
 }) {
   const t = useT();
   const [chain, setChain] = React.useState<Chain | null>(null);
@@ -144,6 +146,10 @@ export function MixConsole({ open, projectId, sources, currentMs, onClose, embed
           {saving === 'saving' ? t('mix.saving') : saving === 'saved' ? t('mix.saved') : saving === 'failed' ? t('mix.failed') : null}
         </span>
         <span className="min-w-0 flex-1" />
+        {embedded && onPopout ? <button type="button" aria-label={t('mix.popout')} title={t('mix.popout')} onClick={onPopout}
+          className="grid h-6 w-6 place-items-center rounded text-[var(--text-muted)] outline-none transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)] focus-visible:ring-1 focus-visible:ring-[var(--accent)]">
+          <PictureInPicture2 size={13} />
+        </button> : null}
         {embedded ? null : <button type="button" aria-label={t('mix.close')} onClick={onClose}
           className="grid h-6 w-6 place-items-center rounded text-[var(--text-muted)] outline-none transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)] focus-visible:ring-1 focus-visible:ring-[var(--accent)]">
           <X size={13} />

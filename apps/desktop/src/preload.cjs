@@ -58,6 +58,14 @@ contextBridge.exposeInMainWorld('openfilmNative', {
     onPlayhead: on('desktop:stage:playhead'),
   },
 
+  /* the satellite windows (P3): the mixer, the scopes or the library in a window of its own */
+  satellite: {
+    open: (projectId, panel) => ipcRenderer.invoke('desktop:satellite:open', { projectId, panel }),
+    close: (projectId, panel) => ipcRenderer.invoke('desktop:satellite:close', { projectId, panel }),
+    status: () => ipcRenderer.invoke('desktop:satellite:status'),
+    onChange: on('desktop:satellite:state'),
+  },
+
   /* the CUDA runtime (runtime/): the page's status card — it is installed by its own installer, never downloaded */
   runtime: {
     state: () => ipcRenderer.invoke('desktop:runtime:state'),

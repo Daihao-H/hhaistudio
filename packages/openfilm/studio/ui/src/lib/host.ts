@@ -21,6 +21,8 @@ export type HostWritingModel = { agent: HostAgentId; options: Record<string, str
 export interface HostStageState { open: boolean; projectId: string | null; reason?: string | null }
 /** Where the main window's player is: the stage window follows it (film seconds, playing at `rate`). */
 export interface HostPlayhead { t: number; playing: boolean; rate: number; rev?: string | null }
+/** A panel shown in a window of its own (P3): which project, which panel. */
+export interface HostSatellitePanel { projectId: string; panel: 'mixer' | 'scopes' | 'library' }
 
 export interface StudioHost {
   /** the version of this interface the app speaks */
@@ -232,6 +234,18 @@ export interface StudioHost {
     onChange: (listener: (state: HostStageState) => void) => () => void;
     playhead: (playhead: HostPlayhead) => void;
     onPlayhead: (listener: (playhead: HostPlayhead) => void) => () => void;
+  };
+
+  /**
+   * A panel in a window of its own (P3): the mixer, the scopes or the library, on another screen. One window per
+   * project and panel; opening it again brings it in front. The window shows the same project page with
+   * `?scope=satellite&panel=…`, so the panel reads and writes through the same service as the main window.
+   */
+  satelliteWindow?: {
+    open: (projectId: string, panel: 'mixer' | 'scopes' | 'library') => Promise<{ ok: boolean; panels: HostSatellitePanel[] }>;
+    close: (projectId: string, panel: 'mixer' | 'scopes' | 'library') => Promise<{ ok: boolean }>;
+    status: () => Promise<{ panels: HostSatellitePanel[] }>;
+    onChange: (listener: (state: { panels: HostSatellitePanel[] }) => void) => () => void;
   };
 
   /**

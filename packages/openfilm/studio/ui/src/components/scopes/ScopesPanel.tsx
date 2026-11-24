@@ -7,7 +7,7 @@
  */
 import * as React from 'react';
 import { createPortal } from 'react-dom';
-import { Activity, Loader2, X } from 'lucide-react';
+import { Activity, Loader2, PictureInPicture2, X } from 'lucide-react';
 import { api, type ScopeReport } from '@/api';
 import { useT } from '@/i18n';
 import { SKIN_TONE_PHASE, VECTOR_TARGETS } from '../../../../../src/scopes.mjs';
@@ -200,7 +200,7 @@ function paint(canvas: HTMLCanvasElement | null, report: ScopeReport | null, mod
   else drawHistogram(ctx, report);
 }
 
-export function ScopesPanel({ open, projectId, source, playing, onClose, embedded = false }: {
+export function ScopesPanel({ open, projectId, source, playing, onClose, embedded = false, onPopout }: {
   open: boolean;
   projectId: string;
   source: ScopeSource | null;
@@ -208,6 +208,8 @@ export function ScopesPanel({ open, projectId, source, playing, onClose, embedde
   onClose: () => void;
   /** drawn inside a workspace panel: no portal, no floating shell, no close button */
   embedded?: boolean;
+  /** a window of its own, when the build has windows (P3) */
+  onPopout?: () => void;
 }) {
   const t = useT();
   const [mode, setMode] = React.useState<Mode>('waveform');
@@ -270,6 +272,10 @@ export function ScopesPanel({ open, projectId, source, playing, onClose, embedde
         <Activity size={14} className="text-[var(--text-muted)]" aria-hidden />
         <span className="text-[12.5px] font-medium">{t('scopes.title')}</span>
         <span className="min-w-0 flex-1 truncate text-right text-[11px] text-[var(--text-faint)]">{source?.name ?? t('scopes.noSource')}</span>
+        {embedded && onPopout ? <button type="button" aria-label={t('scopes.popout')} title={t('scopes.popout')} onClick={onPopout}
+          className="grid h-6 w-6 place-items-center rounded text-[var(--text-muted)] outline-none transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)] focus-visible:ring-1 focus-visible:ring-[var(--accent)]">
+          <PictureInPicture2 size={13} />
+        </button> : null}
         {embedded ? null : <button type="button" aria-label={t('scopes.close')} onClick={onClose}
           className="grid h-6 w-6 place-items-center rounded text-[var(--text-muted)] outline-none transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)] focus-visible:ring-1 focus-visible:ring-[var(--accent)]">
           <X size={13} />
