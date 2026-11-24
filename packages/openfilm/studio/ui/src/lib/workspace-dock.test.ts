@@ -1,18 +1,29 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { DEFAULT_WORKSPACE, DEFAULT_CANVAS_WORKSPACE, workspacePresets, readWorkspaceLayout } from './workspaces.ts';
+import { DEFAULT_WORKSPACE, DEFAULT_CANVAS_WORKSPACE, defaultWorkspace, workspacePresets, readWorkspaceLayout } from './workspaces.ts';
 import { defaultDockTree, dockFrames, dockPanels, readDockTree, visibleDockPanels, moveDock, resizeDock, dockDropAt, type DockNode } from './workspace-dock.ts';
 
 const all = { ...DEFAULT_WORKSPACE, assets:true, layers:true, libraryDock:'left' as const };
 const leaves = (node: DockNode): string[] => 'panel' in node ? [node.panel] : [...leaves(node.first),...leaves(node.second)];
 const equalRect = (a: object|undefined,b:object|undefined) => assert.deepEqual(a,b);
 
-test('every preset stays in its own mode and defaults retain the original chat/library UI',()=>{
-  for(const mode of ['edit','canvas'] as const)for(const preset of workspacePresets(mode))assert.equal(preset.layout.mode,mode);
+test('every preset stays in its own page and defaults retain the original chat/library UI',()=>{
+  for(const page of ['edit','canvas','audio','deliver'] as const)for(const preset of workspacePresets(page))assert.equal(preset.layout.page,page);
   assert.equal(DEFAULT_WORKSPACE.libraryDock,'chat');
   assert.equal(DEFAULT_WORKSPACE.assets,false);
   assert.equal(DEFAULT_CANVAS_WORKSPACE.assets,false);
   assert.deepEqual(workspacePresets('edit').map(p=>p.id),['standard','library','focus']);
+});
+test('each page has its own allowed panels and default tree; edit keeps the original six leaves',()=>{
+  assert.deepEqual(dockPanels('canvas'),['canvas','chat','library']);
+  assert.deepEqual(dockPanels('edit'),['viewer','chat','library','layers','inspector','timeline']);
+  for(const page of ['edit','canvas','audio','deliver'] as const){
+    const layout=defaultWorkspace(page),tree=defaultDockTree(layout);
+    assert.deepEqual(leaves(tree).sort(),[...dockPanels(page)].sort());
+    assert.ok(readDockTree(tree,page),`${page} default tree is valid`);
+    assert.ok(readWorkspaceLayout({...layout,tree}),`${page} default layout keeps its tree`);
+  }
+  assert.equal(readDockTree(defaultDockTree(DEFAULT_CANVAS_WORKSPACE),'edit'),null,'a canvas tree is not an edit tree');
 });
 test('all moves and center swaps preserve each panel exactly once and remain valid portable trees',()=>{
   const tree=defaultDockTree(all);

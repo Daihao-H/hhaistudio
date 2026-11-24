@@ -95,7 +95,7 @@ export function WorkspaceEditor({ value, frames, hasChat, onChange, onDone, onCa
     <div className={styles.tools}>
       <div className={styles.instructions}><strong>{t(value.mode==='edit'?'layout.editingEdit':'layout.editingCanvas')}</strong><span>{t('layout.editHint')}</span></div>
       <div className={styles.palette} aria-label={t('layout.visiblePanels')}>
-        {dockPanels(value.mode).filter(panel=>panelFlag(panel)&& (panel!=='chat'||hasChat)).map(panel=>{const visible=!!value[panelFlag(panel)!];return <button key={panel} type="button" data-layout-palette={panel} aria-pressed={visible} className={styles.chip} onClick={()=>toggle(panel)} title={t('layout.paletteHint')}>
+        {dockPanels(value.page).filter(panel=>panelFlag(panel)&& (panel!=='chat'||hasChat)).map(panel=>{const visible=!!value[panelFlag(panel)!];return <button key={panel} type="button" data-layout-palette={panel} aria-pressed={visible} className={styles.chip} onClick={()=>toggle(panel)} title={t('layout.paletteHint')}>
           {visible?<Eye size={12}/>:<EyeOff size={12}/>}<span>{label(panel)}</span>
         </button>;})}
       </div>

@@ -1,19 +1,20 @@
 import React from 'react';
-import { CURRENT_WORKSPACE_KEY, defaultWorkspace, readWorkspaceLayout, readWorkspaceProfiles, type WorkspaceLayout, type WorkspaceMode } from './workspaces';
+import { CURRENT_WORKSPACE_KEY, defaultWorkspace, readWorkspaceLayout, readWorkspaceProfiles, type WorkspaceLayout, type WorkspacePage } from './workspaces';
 
-export function useWorkspaceLayouts(mode: WorkspaceMode) {
+export function useWorkspaceLayouts(page: WorkspacePage) {
   const [profiles, setProfiles] = React.useState(() => readWorkspaceProfiles({ getItem: key => localStorage.getItem(key) }));
-  const modeRef = React.useRef(mode); modeRef.current = mode;
+  const pageRef = React.useRef(page); pageRef.current = page;
   const latest = React.useRef(profiles); latest.current = profiles;
   const [storageFailed, setStorageFailed] = React.useState(false);
   React.useEffect(() => {
-    const save = () => { try { localStorage.setItem(CURRENT_WORKSPACE_KEY, JSON.stringify({ version: 2, ...profiles })); setStorageFailed(false); } catch { setStorageFailed(true); } };
+    const save = () => { try { localStorage.setItem(CURRENT_WORKSPACE_KEY, JSON.stringify({ version: 3, ...profiles })); setStorageFailed(false); } catch { setStorageFailed(true); } };
     const timer = window.setTimeout(save, 100);
     return () => window.clearTimeout(timer);
   }, [profiles]);
   React.useEffect(() => {
-    const flush = () => { try { localStorage.setItem(CURRENT_WORKSPACE_KEY, JSON.stringify({ version: 2, ...latest.current })); } catch { /* The mounted effect reports storage failures. */ } };
+    const flush = () => { try { localStorage.setItem(CURRENT_WORKSPACE_KEY, JSON.stringify({ version: 3, ...latest.current })); } catch { /* The mounted effect reports storage failures. */ } };
     const changed = (event: StorageEvent) => {
+      /* all four pages in one value: another window's page change carries the rest with it */
       if (event.key !== CURRENT_WORKSPACE_KEY) return;
       const next = readWorkspaceProfiles({ getItem: key => localStorage.getItem(key) });
       setProfiles(previous => JSON.stringify(previous) === JSON.stringify(next) ? previous : next);
@@ -24,16 +25,16 @@ export function useWorkspaceLayouts(mode: WorkspaceMode) {
   }, []);
   const update = React.useCallback((patch: Partial<WorkspaceLayout>) => {
     setProfiles(previous => {
-      const target = patch.mode ?? modeRef.current;
-      const next = readWorkspaceLayout({ ...previous[target], ...patch, mode: target });
+      const target = patch.page ?? pageRef.current;
+      const next = readWorkspaceLayout({ ...previous[target], ...patch, page: target });
       if (!next || JSON.stringify(next) === JSON.stringify(previous[target])) return previous;
       return { ...previous, [target]: next };
     });
   }, []);
-  const reset = React.useCallback(() => update(defaultWorkspace(modeRef.current)), [update]);
+  const reset = React.useCallback(() => update(defaultWorkspace(pageRef.current)), [update]);
   const [viewport, setViewport] = React.useState(() => ({ width: window.innerWidth, height: window.innerHeight }));
   React.useEffect(() => { let frame = 0; const resize = () => { cancelAnimationFrame(frame); frame = requestAnimationFrame(() => setViewport({ width: window.innerWidth, height: window.innerHeight })); }; window.addEventListener('resize', resize); return () => { cancelAnimationFrame(frame); window.removeEventListener('resize', resize); }; }, []);
-  return { layout: profiles[mode], profiles, update, reset, viewport, storageFailed };
+  return { layout: profiles[page], profiles, update, reset, viewport, storageFailed };
 }
 
 /** Layout editing is a transaction. Pointer previews never write preferences until Done. */
@@ -44,7 +45,7 @@ export function useWorkspaceDraft() {
   const begin = React.useCallback((value: WorkspaceLayout) => setEdit({value:structuredClone(value),past:[],future:[]}),[]);
   const update = React.useCallback((patch: Partial<WorkspaceLayout>) => setEdit(previous => {
     if (!previous) return previous;
-    const value = readWorkspaceLayout({...previous.value,...patch,mode:previous.value.mode});
+    const value = readWorkspaceLayout({...previous.value,...patch});
     return value && JSON.stringify(value)!==JSON.stringify(previous.value) ? {...previous,value} : previous;
   }),[]);
   const checkpoint = React.useCallback(() => setEdit(previous => !previous || JSON.stringify(previous.past.at(-1))===JSON.stringify(previous.value) ? previous : {...previous,past:[...previous.past,previous.value].slice(-40),future:[]}),[]);

@@ -10,7 +10,7 @@ import * as React from 'react';
 import { afterPaintIdle } from '@/lib/after-paint-idle';
 import { loadCanvas } from './canvas/load';
 import { CanvasLoading } from './canvas/CanvasLoading';
-import { Activity, AudioLines, BookmarkPlus, ClipboardCopy, ClipboardPaste, FolderOpen, Layers, LayoutGrid, MessageSquarePlus, MonitorDown, MonitorUp, Scissors, Settings2, TriangleAlert, Upload, Waves, Workflow } from 'lucide-react';
+import { Activity, AudioLines, BookmarkPlus, ClipboardCopy, ClipboardPaste, FolderOpen, Layers, LayoutGrid, MessageSquarePlus, MonitorDown, MonitorUp, Settings2, TriangleAlert, Upload, Waves } from 'lucide-react';
 import { applyOps } from '../../../server/ops.mjs';
 import { withPreset } from '../../../../src/clip-motion.mjs';
 import { PARTS, compoundFolder, compoundOf, dissolvedOf, srcInto, srcOutOf } from '../../../server/compound.mjs';
@@ -120,10 +120,11 @@ import { cueClipId, cueEditOf, cueOf, cueStandIn, isCueClip, withCueBlocks, type
 
 import { useFilmSubtitles } from '@/lib/use-film-subtitles';
 import { DEFAULT_INSPECTOR, DOCK_GAP, DockPaneDivider, MIN_DOCK_H, MIN_INSPECTOR, MIN_STAGE_H, MIN_VIEWER, PaneDivider } from './PaneDivider';
-import { defaultWorkspace, workspaceChatWidth, workspaceGeometry, type WorkspaceLayout } from '@/lib/workspaces';
+import { defaultWorkspace, readWorkspacePage, workspaceChatWidth, workspaceGeometry, writeWorkspacePage, type WorkspaceLayout, type WorkspacePage } from '@/lib/workspaces';
 import { useWorkspaceDraft, useWorkspaceLayouts } from '@/lib/use-workspaces';
 import { defaultDockTree, dockFrames, visibleDockPanels, type DockPanel } from '@/lib/workspace-dock';
 import { WorkspaceEditor, WorkspaceSeams } from './WorkspaceEditor';
+import { WorkspacePageTabs } from './WorkspacePageTabs';
 import { WorkspaceLibraryPane } from './WorkspaceLibraryPane';
 import { PANE_BAR, PANE_BTN_ON, PANE_TOGGLE, PANE_TOGGLE_ICON } from './dock-pane-bar';
 import { Tooltip } from './Tooltip';
@@ -221,7 +222,6 @@ const TIMELINE_SPARE = 48;
 const CanvasView = React.lazy(loadCanvas);
 /** whether a project shows its canvas, kept on this computer by project */
 const CANVAS_KEY = 'openfilm.canvas.open';
-const canvasShown = (projectId: string) => { try { return localStorage.getItem(`${CANVAS_KEY}:${projectId}`) === '1'; } catch { return false; } };
 /* the canvas is shown again in 0.6.6 (it was hidden in T3, see docs/tasks/T3-hide-canvas.md): the switch stays so it can be hidden again */
 const CANVAS_HIDDEN = false;
 
@@ -533,30 +533,43 @@ export function ProjectView({ projectId, onProject, onLeave }: {
     preview.current?.captions?.();
   }, [rawListing, projectId]);
   React.useEffect(() => () => setCaptionSelection(null), [projectId]);
-  /* the canvas over the panes, or the edit: by project, as left */
+  /* the page over the panes, or the edit: by project, as left (the old canvas flag is its first answer) */
   const layoutEditingRef = React.useRef(false);
-  const [canvasOpen, setCanvasOpenState] = React.useState(() => canvasShown(projectId));
-  /** the canvas node a chat's reference asked to be shown (`n`: each time again) */
+  const [workspacePage, setWorkspacePageState] = React.useState<WorkspacePage>(() => readWorkspacePage(projectId));
+  const canvasOpen = workspacePage === 'canvas';
+  /** the last edit-family page (Edit, Audio, Deliver): Canvas returns to it */
+  const lastEditorPage = React.useRef<WorkspacePage>(canvasOpen ? 'edit' : workspacePage);
+  /* opening the canvas stops the film playing (the panes under it are hidden): the player's pause, set once it is made */
+  const pauseRef = React.useRef<() => void>(() => {});
+  /* P0 enables Canvas and Edit only: Audio and Deliver stay in the tab list, disabled, until P1/P2. */
+  const showPage = React.useCallback((next: WorkspacePage) => {
+    if (next === 'canvas' && CANVAS_HIDDEN) return;
+    if (layoutEditingRef.current) return;
+    if (next === 'audio' || next === 'deliver') return;
+    if (next === 'canvas') pauseRef.current(); else lastEditorPage.current = next;
+    setWorkspacePageState(next);
+    writeWorkspacePage(projectId, next);
+    try { localStorage.setItem(`${CANVAS_KEY}:${projectId}`, next === 'canvas' ? '1' : '0'); } catch { /* for this launch only */ }
+  }, [projectId]);
+  const setCanvasOpen = React.useCallback((open: boolean) => showPage(open ? 'canvas' : lastEditorPage.current), [showPage]);
+  /* the page the project was left on, when another project opens */
+  React.useEffect(() => {
+    if (CANVAS_HIDDEN) return;
+    const page = readWorkspacePage(projectId);
+    lastEditorPage.current = page === 'canvas' ? 'edit' : page;
+    setWorkspacePageState(page);
+  }, [projectId]);
+  /* the canvas node a chat's reference asked to be shown (`n`: each time again) */
   const [canvasFocus, setCanvasFocus] = React.useState<{ id: string; n: number } | null>(null);
   /** a board to lay down on the canvas (an example's, copied in) */
   const [canvasAddFiles, setCanvasAddFiles] = React.useState<{ paths: string[]; n: number } | null>(null);
   const [canvasInsert, setCanvasInsert] = React.useState<{ doc: CanvasDoc; n: number } | null>(null);
-  /* opening it stops the film playing (the panes under it are hidden): the player's pause, set once it is made */
-  const pauseRef = React.useRef<() => void>(() => {});
-  React.useEffect(() => { if (CANVAS_HIDDEN) return; setCanvasOpenState(canvasShown(projectId)); }, [projectId]);
-  const setCanvasOpen = React.useCallback((open: boolean) => {
-    if (CANVAS_HIDDEN) return;
-    if (layoutEditingRef.current) return;
-    if (open) pauseRef.current();
-    setCanvasOpenState(open);
-    try { localStorage.setItem(`${CANVAS_KEY}:${projectId}`, open ? '1' : '0'); } catch { /* for this launch only */ }
-  }, [projectId]);
   /* what an agent lays out on the canvas (`openfilm canvas apply`) is shown: the canvas opens on it */
   React.useEffect(() => projectEvents(projectId, (event) => { if (!CANVAS_HIDDEN && event.type === 'canvas') setCanvasOpen(true); }), [projectId, setCanvasOpen]);
   /* warmed in place, then kept hidden under the edit: opening it never reloads or refits the same board */
   const [canvasKept, setCanvasKept] = React.useState(canvasOpen);
   React.useEffect(() => { if (canvasOpen) setCanvasKept(true); }, [canvasOpen]);
-  React.useEffect(() => { if (CANVAS_HIDDEN) return; setCanvasKept(canvasShown(projectId)); }, [projectId]);
+  React.useEffect(() => { if (CANVAS_HIDDEN) return; setCanvasKept(readWorkspacePage(projectId) === 'canvas'); }, [projectId]);
   const canvasProject = loaded?.project.id;
   /* Only the current visible project's board, after the project has opened and the UI has painted. */
   React.useEffect(() => {
@@ -983,7 +996,7 @@ export function ProjectView({ projectId, onProject, onLeave }: {
   const dockColRef = React.useRef<HTMLDivElement | null>(null);
   const viewerRowRef = React.useRef<HTMLDivElement | null>(null);
   const workspaceMode = canvasOpen ? 'canvas' : 'edit';
-  const { layout: storedWorkspace, profiles: workspaceProfiles, update: commitWorkspace, viewport: workspaceViewport, storageFailed: workspaceStorageFailed } = useWorkspaceLayouts(workspaceMode);
+  const { layout: storedWorkspace, profiles: workspaceProfiles, update: commitWorkspace, viewport: workspaceViewport, storageFailed: workspaceStorageFailed } = useWorkspaceLayouts(workspacePage);
   const layoutDraft = useWorkspaceDraft();
   const workspacePrefs = layoutDraft.draft ?? storedWorkspace;
   const editPrefs = workspaceMode === 'edit' ? workspacePrefs : workspaceProfiles.edit;
@@ -3195,7 +3208,7 @@ export function ProjectView({ projectId, onProject, onLeave }: {
       finally { restoringHost.current = false; }
     });
     return () => { live = false; restoringHost.current = false; };
-  }, [workspaceMode, workspacePrefs.chat, workspacePrefs.assets, workspacePrefs.chatWidth, workspacePrefs.libraryDock, workspacePrefs.chatSide]);
+  }, [workspacePage, workspacePrefs.chat, workspacePrefs.assets, workspacePrefs.chatWidth, workspacePrefs.libraryDock, workspacePrefs.chatSide]);
   React.useEffect(() => {
     const native = studioHost?.panel;
     if (!hostPanel || !native || restoringHost.current) return;
@@ -3203,13 +3216,13 @@ export function ProjectView({ projectId, onProject, onLeave }: {
     // snapshot, so a later drag is never mistaken for an acknowledgement of that profile.
     updateWorkspace({ chat: native.open, chatWidth: native.preferredWidth ?? hostPanel.preferredWidth,
       ...(hostAssets && native.assets ? { assets: native.assets.open } : {}) });
-  }, [hostPanel?.open, hostPanel?.preferredWidth, hostAssets?.open, workspaceMode, updateWorkspace]);
+  }, [hostPanel?.open, hostPanel?.preferredWidth, hostAssets?.open, workspacePage, updateWorkspace]);
   const applyWorkspace = (next: WorkspaceLayout) => {
-    if (next.mode !== workspaceMode) return;
+    if (next.page !== workspacePage) return;
     if (next.libraryDock === 'chat' && !next.chat && hostAssets) next = { ...next, assets: false };
     updateWorkspace(next); applyHostWorkspace(next);
   };
-  const resetWorkspace = () => applyWorkspace(defaultWorkspace(workspaceMode));
+  const resetWorkspace = () => applyWorkspace(defaultWorkspace(workspacePage));
   const beginLayoutEdit = () => layoutDraft.begin({ ...workspaceLayout, tree: workspaceLayout.tree ?? defaultDockTree({ ...workspaceLayout, chatWidth:hostPanel?.width || workspaceLayout.chatWidth, inspectorWidth:inspectorShownWidth, layersWidth:layersShown ? layersShownWidth : layersWidth }, timelineShownHeight) });
   const cancelLayoutEdit = () => { layoutDraft.close(); applyHostWorkspace(storedWorkspace); };
   const finishLayoutEdit = () => { const next = layoutDraft.draft; if (!next) return; layoutDraft.close(); commitWorkspace(next); applyHostWorkspace(next); };
@@ -3222,7 +3235,7 @@ export function ProjectView({ projectId, onProject, onLeave }: {
   }, [boundsKey]);
   React.useEffect(() => () => studioHost?.panel?.setBounds?.(null), []);
   const dockOf = (layout: WorkspaceLayout) => {
-    const active = layout.mode === workspaceMode && !layout.tree ? hostPanel : null;
+    const active = layout.page === workspacePage && !layout.tree ? hostPanel : null;
     return workspaceGeometry({ ...layout, chat: active?.open ?? layout.chat,
       libraryDock: !hostAssets && layout.libraryDock === 'chat' ? 'left' : layout.libraryDock },
       workspaceViewport, active?.width ?? (hostPanel && layout.chat ? workspaceChatWidth(workspaceViewport.width, layout.chatWidth) : 0));
@@ -5366,15 +5379,9 @@ export function ProjectView({ projectId, onProject, onLeave }: {
               </Tooltip>
               </>)}
               <ExportTray ref={exportTrayRef} projectId={projectId} onError={toast.showError} />
-              {/* the edit or the canvas, in the panes' place: the one shown, its icon and name, and a click for the other */}
+              {/* the four pages in the panes' place: Canvas and Edit today, Audio and Deliver shown disabled */}
               {!CANVAS_HIDDEN ? (
-                <Tooltip label={t(canvasOpen ? 'canvas.toEdit' : 'canvas.toCanvas')} side="bottom">
-                  <button type="button" aria-label={t(canvasOpen ? 'canvas.toEdit' : 'canvas.toCanvas')} data-work-mode={canvasOpen ? 'canvas' : 'edit'} disabled={Boolean(layoutDraft.draft)} onClick={() => setCanvasOpen(!canvasOpen)}
-                    className="flex h-[26px] shrink-0 items-center gap-1.5 rounded-md bg-[var(--bg-hover)] px-2.5 text-[12.5px] font-medium text-[var(--text)] transition hover:bg-[var(--bg-pressed)]">
-                    {canvasOpen ? <Workflow size={14} /> : <Scissors size={14} />}
-                    {t(canvasOpen ? 'canvas.title' : 'canvas.editTitle')}
-                  </button>
-                </Tooltip>
+                <WorkspacePageTabs page={workspacePage} onSelect={showPage} disabled={Boolean(layoutDraft.draft)} />
               ) : null}
             </div>
             <div aria-hidden className="shrink-0 self-stretch" style={{ width: 'var(--titlebar-right-x)' }} />
@@ -5948,7 +5955,7 @@ export function ProjectView({ projectId, onProject, onLeave }: {
       {freeGeometry && workspacePrefs.tree ? <WorkspaceSeams tree={workspacePrefs.tree} frames={freeGeometry} editing={Boolean(layoutDraft.draft)} onChange={tree => updateWorkspace({ tree })} onCheckpoint={layoutDraft.draft ? layoutDraft.checkpoint : undefined} /> : null}
       {layoutDraft.draft && freeGeometry ? <WorkspaceEditor value={layoutDraft.draft} frames={freeGeometry} hasChat={Boolean(hostPanel)} onChange={layoutDraft.change}
         onDone={finishLayoutEdit} onCancel={cancelLayoutEdit} onUndo={layoutDraft.undo} onRedo={layoutDraft.redo} canUndo={layoutDraft.canUndo} canRedo={layoutDraft.canRedo}
-        onReset={() => { const next=defaultWorkspace(workspaceMode); layoutDraft.change({ ...next, tree:defaultDockTree(next,fitTimelineHeight.current) }); }} /> : null}
+        onReset={() => { const next=defaultWorkspace(workspacePage); layoutDraft.change({ ...next, tree:defaultDockTree(next,fitTimelineHeight.current) }); }} /> : null}
       <DesktopDialog open={desktopOpen} onClose={() => setDesktopOpen(false)} />
       <React.Suspense fallback={null}>
         <ExportCenter

@@ -1,6 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { CURRENT_WORKSPACE_KEY, DEFAULT_WORKSPACE, DEFAULT_CANVAS_WORKSPACE, parseWorkspaces, readWorkspaceLayout, readWorkspaceProfiles, sameWorkspace, serializeWorkspaces, keepWorkspace, MAX_WORKSPACES, workspaceGeometry, workspacePresets } from './workspaces.ts';
+import { CURRENT_WORKSPACE_KEY, DEFAULT_WORKSPACE, DEFAULT_CANVAS_WORKSPACE, DEFAULT_AUDIO_WORKSPACE, DEFAULT_DELIVER_WORKSPACE, defaultWorkspace, parseWorkspaces, readWorkspaceLayout, readWorkspaceProfiles, readWorkspacePage, writeWorkspacePage, workspacePageKey, sameWorkspace, serializeWorkspaces, keepWorkspace, MAX_WORKSPACES, workspaceGeometry, workspacePresets } from './workspaces.ts';
+import { isWorkspacePage } from './workspace-pages.ts';
+import { defaultDockTree } from './workspace-dock.ts';
 
 const storage = (entries: Record<string, string>) => ({ getItem: (key: string) => entries[key] ?? null });
 
@@ -45,12 +47,12 @@ test('the workspace bank holds 24 layouts, and permits renaming or updating at c
   assert.equal(parseWorkspaces(serializeWorkspaces([...rows, { id: 'extra', name: 'Extra', layout: DEFAULT_WORKSPACE }])).length, 24);
 });
 
-test('edit and canvas profiles restore independently, recovering a broken profile without losing the other', () => {
+test('every page profile restores independently, recovering a broken page without losing the others', () => {
   const edit = { ...DEFAULT_WORKSPACE, libraryDock: 'right' as const, assetsWidth: 487 };
   const canvas = { ...DEFAULT_CANVAS_WORKSPACE, libraryDock: 'bottom' as const, libraryHeight: 333, chat: false };
-  assert.deepEqual(readWorkspaceProfiles(storage({ [CURRENT_WORKSPACE_KEY]: JSON.stringify({ version: 2, edit, canvas }) })), { edit, canvas });
-  assert.deepEqual(readWorkspaceProfiles(storage({ [CURRENT_WORKSPACE_KEY]: JSON.stringify({ version: 2, edit: {}, canvas }) })), { edit: DEFAULT_WORKSPACE, canvas });
-  assert.deepEqual(readWorkspaceProfiles({ getItem: () => { throw new Error('Storage unavailable'); } }), { edit: DEFAULT_WORKSPACE, canvas: DEFAULT_CANVAS_WORKSPACE });
+  assert.deepEqual(readWorkspaceProfiles(storage({ [CURRENT_WORKSPACE_KEY]: JSON.stringify({ version: 2, edit, canvas }) })), { edit, canvas, audio: DEFAULT_AUDIO_WORKSPACE, deliver: DEFAULT_DELIVER_WORKSPACE });
+  assert.deepEqual(readWorkspaceProfiles(storage({ [CURRENT_WORKSPACE_KEY]: JSON.stringify({ version: 2, edit: {}, canvas }) })), { edit: DEFAULT_WORKSPACE, canvas, audio: DEFAULT_AUDIO_WORKSPACE, deliver: DEFAULT_DELIVER_WORKSPACE });
+  assert.deepEqual(readWorkspaceProfiles({ getItem: () => { throw new Error('Storage unavailable'); } }), { edit: DEFAULT_WORKSPACE, canvas: DEFAULT_CANVAS_WORKSPACE, audio: DEFAULT_AUDIO_WORKSPACE, deliver: DEFAULT_DELIVER_WORKSPACE });
 });
 
 test('legacy panel preferences migrate once into edit, leaving canvas defaults independent', () => {
@@ -95,14 +97,116 @@ test('library geometry stays inside the window, reserves chat and never overlaps
   }
 });
 
-test('browser layouts ignore unavailable chat, canvas ignores edit-only controls, and presets carry the intended mode', () => {
+test('browser layouts ignore unavailable chat, canvas ignores edit-only controls, and presets carry the intended page', () => {
   assert.equal(sameWorkspace(DEFAULT_WORKSPACE, { ...DEFAULT_WORKSPACE, chat: false, chatWidth: 600 }, false), true);
   assert.equal(sameWorkspace(DEFAULT_WORKSPACE, { ...DEFAULT_WORKSPACE, chat: false }, true), false);
   assert.equal(sameWorkspace(DEFAULT_CANVAS_WORKSPACE, { ...DEFAULT_CANVAS_WORKSPACE, layers: true, timelineHeight: 800 }, true), true);
   assert.equal(sameWorkspace(DEFAULT_WORKSPACE, DEFAULT_CANVAS_WORKSPACE, true), false);
-  for (const mode of ['edit', 'canvas'] as const) {
-    const presets = workspacePresets(mode);
-    assert.equal(presets.find(row => row.id === 'focus')?.layout.mode, mode);
+  assert.equal(sameWorkspace(DEFAULT_AUDIO_WORKSPACE, DEFAULT_DELIVER_WORKSPACE, true), false, 'pages are never the same layout');
+  for (const page of ['edit', 'canvas', 'audio', 'deliver'] as const) {
+    const presets = workspacePresets(page);
+    assert.equal(presets.find(row => row.id === 'focus')?.layout.page, page);
     assert.equal(presets.find(row => row.id === 'library')?.layout.libraryDock, 'bottom');
   }
+});
+
+test('a page validates; a missing one is read from its mode and an unknown one falls back instead of losing the layout', () => {
+  assert.equal(isWorkspacePage('audio'), true);
+  assert.equal(isWorkspacePage('color'), false);
+  assert.equal(readWorkspaceLayout({ ...DEFAULT_WORKSPACE, page: 'color' })?.page, 'edit');
+  assert.equal(readWorkspaceLayout({ ...DEFAULT_CANVAS_WORKSPACE, page: undefined, mode: 'canvas' })?.page, 'canvas');
+  assert.equal(readWorkspaceLayout({ ...DEFAULT_WORKSPACE, page: 'audio' })?.page, 'audio');
+  assert.equal(readWorkspaceLayout({ ...DEFAULT_WORKSPACE, page: 'audio' })?.mode, 'edit');
+  assert.equal(readWorkspaceLayout({ ...DEFAULT_WORKSPACE, density: 'dense' })?.density, 'advanced');
+  assert.equal(readWorkspaceLayout({ ...DEFAULT_WORKSPACE, mode: 'bad' }), null);
+});
+
+test('v2 edits keep their tree, sizes and visibility while gaining page and density; audio and deliver start from their own defaults', () => {
+  const { page: _page, density: _density, mixer: _mixer, scopes: _scopes, exportQueue: _exportQueue, mixerHeight: _mh, scopesWidth: _sw, exportQueueWidth: _ew, ...v2Edit } = DEFAULT_WORKSPACE;
+  const tree = defaultDockTree({ ...DEFAULT_WORKSPACE, assets: true, layers: true, libraryDock: 'left' }, 333);
+  const edit = { ...v2Edit, tree, assets: true, layers: true, inspector: false, assetsWidth: 401, timelineHeight: 333 };
+  const { page: _cp, density: _cd, mixer: _cm, scopes: _cs, exportQueue: _ce, mixerHeight: _cmh, scopesWidth: _csw, exportQueueWidth: _cew, ...v2Canvas } = DEFAULT_CANVAS_WORKSPACE;
+  const canvasTree = defaultDockTree(DEFAULT_CANVAS_WORKSPACE);
+  const canvas = { ...v2Canvas, tree: canvasTree, chat: false };
+  const profiles = readWorkspaceProfiles(storage({ [CURRENT_WORKSPACE_KEY]: JSON.stringify({ version: 2, edit, canvas }) }));
+  assert.equal(profiles.edit.page, 'edit');
+  assert.equal(profiles.edit.density, 'advanced');
+  assert.deepEqual(profiles.edit.tree, tree);
+  assert.equal(profiles.edit.assetsWidth, 401);
+  assert.equal(profiles.edit.timelineHeight, 333);
+  assert.equal(profiles.edit.layers, true);
+  assert.equal(profiles.edit.inspector, false);
+  assert.equal(profiles.edit.mixer, false);
+  assert.equal(profiles.edit.scopes, false);
+  assert.equal(profiles.edit.exportQueue, false);
+  assert.equal(profiles.canvas.page, 'canvas');
+  assert.deepEqual(profiles.canvas.tree, canvasTree);
+  assert.equal(profiles.canvas.chat, false);
+  assert.deepEqual(profiles.audio, DEFAULT_AUDIO_WORKSPACE);
+  assert.deepEqual(profiles.deliver, DEFAULT_DELIVER_WORKSPACE);
+});
+
+test('a v1 profile file migrates like v2, and the oldest project flags still make an edit page', () => {
+  const v1 = readWorkspaceProfiles(storage({ 'openfilm.workspace.current.v1': JSON.stringify({ version: 1, edit: { ...DEFAULT_WORKSPACE, page: undefined, assetsWidth: 412 }, canvas: DEFAULT_CANVAS_WORKSPACE }) }));
+  assert.equal(v1.edit.page, 'edit');
+  assert.equal(v1.edit.assetsWidth, 412);
+  assert.equal(v1.canvas.page, 'canvas');
+  assert.deepEqual(v1.audio, DEFAULT_AUDIO_WORKSPACE);
+  const flags = readWorkspaceProfiles(storage({ 'openfilm.project.layers': '1', 'openfilm.project.layersW': '310' }));
+  assert.equal(flags.edit.page, 'edit');
+  assert.equal(flags.edit.layers, true);
+  assert.equal(flags.edit.layersWidth, 310);
+  assert.deepEqual(flags.audio, DEFAULT_AUDIO_WORKSPACE);
+  assert.deepEqual(flags.deliver, DEFAULT_DELIVER_WORKSPACE);
+});
+
+test('named layouts written before pages existed infer their page from the mode', () => {
+  const { page: _page, density: _density, mixer: _mixer, scopes: _scopes, exportQueue: _exportQueue, mixerHeight: _mh, scopesWidth: _sw, exportQueueWidth: _ew, ...edit } = DEFAULT_WORKSPACE;
+  const { page: _cp, density: _cd, mixer: _cm, scopes: _cs, exportQueue: _ce, mixerHeight: _cmh, scopesWidth: _csw, exportQueueWidth: _cew, ...canvas } = DEFAULT_CANVAS_WORKSPACE;
+  const rows = parseWorkspaces(JSON.stringify({ version: 2, layouts: [{ id: 'e', name: 'Old edit', layout: edit }, { id: 'c', name: 'Old canvas', layout: canvas }] }));
+  assert.deepEqual(rows.map(row => [row.id, row.layout.page]), [['e', 'edit'], ['c', 'canvas']]);
+});
+
+test('each page saves, reads and resets on its own', () => {
+  const edit = { ...DEFAULT_WORKSPACE, assetsWidth: 500 };
+  const audio = { ...DEFAULT_AUDIO_WORKSPACE, inspector: false, assetsWidth: 288 };
+  const deliver = { ...DEFAULT_DELIVER_WORKSPACE, timelineHeight: 260 };
+  const profiles = readWorkspaceProfiles(storage({ [CURRENT_WORKSPACE_KEY]: JSON.stringify({ version: 3, edit, canvas: DEFAULT_CANVAS_WORKSPACE, audio, deliver }) }));
+  assert.deepEqual(profiles.edit, edit);
+  assert.deepEqual(profiles.audio, audio);
+  assert.deepEqual(profiles.deliver, deliver);
+  assert.deepEqual(profiles.canvas, DEFAULT_CANVAS_WORKSPACE);
+  const reset = { ...profiles, audio: defaultWorkspace('audio') };
+  assert.deepEqual(reset.edit, edit, 'resetting one page leaves the others alone');
+  assert.deepEqual(reset.deliver, deliver);
+  assert.deepEqual(reset.audio, DEFAULT_AUDIO_WORKSPACE);
+});
+
+test('named layouts round-trip with the v3 version and every page', () => {
+  const saved = [
+    { id: 'a', name: 'Audio', layout: DEFAULT_AUDIO_WORKSPACE },
+    { id: 'd', name: 'Deliver', layout: DEFAULT_DELIVER_WORKSPACE },
+  ];
+  const raw = serializeWorkspaces(saved);
+  assert.equal(JSON.parse(raw).version, 3);
+  assert.deepEqual(parseWorkspaces(raw), saved);
+});
+
+test('a project remembers its last page, reading the old canvas flag and ignoring unknown values', () => {
+  const memory = () => {
+    const data: Record<string, string> = {};
+    return { data, getItem: (key: string) => data[key] ?? null, setItem: (key: string, value: string) => { data[key] = value; } };
+  };
+  const store = memory();
+  assert.equal(readWorkspacePage('p1', store), 'edit');
+  writeWorkspacePage('p1', 'canvas', store);
+  assert.equal(store.data[workspacePageKey('p1')], 'canvas');
+  assert.equal(readWorkspacePage('p1', store), 'canvas');
+  store.data[workspacePageKey('p2')] = 'color';
+  store.data['openfilm.canvas.open:p2'] = '1';
+  assert.equal(readWorkspacePage('p2', store), 'canvas');
+  store.data['openfilm.canvas.open:p2'] = '0';
+  assert.equal(readWorkspacePage('p2', store), 'edit');
+  store.data[workspacePageKey('p3')] = 'audio';
+  assert.equal(readWorkspacePage('p3', store), 'edit', 'a page this build does not enable yet is not restored onto');
 });

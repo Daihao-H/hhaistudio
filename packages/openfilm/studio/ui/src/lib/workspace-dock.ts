@@ -1,31 +1,20 @@
 /** A workspace is a tree of splits. Hidden leaves keep their place, so reopening never loses a position. */
-import type { WorkspaceLayout, WorkspaceMode } from './workspaces';
+import type { WorkspaceLayout } from './workspaces';
+import { pageOfLayout, pageProfile, type WorkspacePage } from './workspace-pages.ts';
 
 export type DockPanel = 'viewer' | 'canvas' | 'chat' | 'library' | 'layers' | 'inspector' | 'timeline';
 export type DockEdge = 'left' | 'right' | 'top' | 'bottom' | 'center';
 export type DockNode = { panel: DockPanel } | { axis: 'x' | 'y'; ratio: number; first: DockNode; second: DockNode; size?: number; anchor?: 'first' | 'second' };
 export type DockRect = { left: number; top: number; width: number; height: number };
 export type DockSeam = { path: string; axis: 'x' | 'y'; rect: DockRect; parent: DockRect; ratio: number; min: number; max: number };
-export const dockPanels = (mode: WorkspaceMode): DockPanel[] => mode === 'canvas' ? ['canvas','chat','library'] : ['viewer','chat','library','layers','inspector','timeline'];
+/** The panels a page may hold. Edit keeps the original six leaves, so every old tree still validates. */
+export const dockPanels = (page: WorkspacePage): DockPanel[] => [...pageProfile(page).allowedPanels];
 export const panelFlag = (panel: DockPanel): 'assets' | 'chat' | 'layers' | 'inspector' | 'timeline' | null => panel === 'library' ? 'assets' : panel === 'viewer' || panel === 'canvas' ? null : panel;
+export { defaultDockTree } from './workspace-pages.ts';
 const leaf = (panel: DockPanel): DockNode => ({ panel });
-const split = (axis: 'x'|'y', first: DockNode, second: DockNode, size: number, anchor: 'first'|'second'): DockNode => ({ axis, first, second, ratio: .5, size, anchor });
 
-export function defaultDockTree(layout: WorkspaceLayout, timelineHeight = 200): DockNode {
-  let node = leaf(layout.mode === 'canvas' ? 'canvas' : 'viewer');
-  if (layout.mode === 'edit') {
-    if (layout.inspectorSide === 'left') node = split('x',leaf('inspector'),node,layout.inspectorWidth,'first');
-    if (layout.layersSide === 'left') node = split('x',leaf('layers'),node,layout.layersWidth,'first');
-    if (layout.layersSide === 'right') node = split('x',node,leaf('layers'),layout.layersWidth,'second');
-    if (layout.inspectorSide === 'right') node = split('x',node,leaf('inspector'),layout.inspectorWidth,'second');
-    node = layout.timelineEdge === 'top' ? split('y',leaf('timeline'),node,layout.timelineHeight ?? timelineHeight,'first') : split('y',node,leaf('timeline'),layout.timelineHeight ?? timelineHeight,'second');
-  }
-  node = layout.libraryDock === 'bottom' ? split('y',node,leaf('library'),layout.libraryHeight,'second') : layout.libraryDock === 'right' ? split('x',node,leaf('library'),layout.assetsWidth,'second') : split('x',leaf('library'),node,layout.assetsWidth,'first');
-  return layout.chatSide === 'left' ? split('x',leaf('chat'),node,layout.chatWidth,'first') : split('x',node,leaf('chat'),layout.chatWidth,'second');
-}
-
-export function readDockTree(value: unknown, mode: WorkspaceMode): DockNode | null {
-  const allowed = new Set(dockPanels(mode)), seen = new Set<DockPanel>();
+export function readDockTree(value: unknown, page: WorkspacePage): DockNode | null {
+  const allowed = new Set(dockPanels(page)), seen = new Set<DockPanel>();
   const read = (value: unknown, depth: number): DockNode | null => {
     if (!value || typeof value !== 'object' || Array.isArray(value) || depth > 12) return null;
     const node = value as Record<string, unknown>;
@@ -43,7 +32,7 @@ export function readDockTree(value: unknown, mode: WorkspaceMode): DockNode | nu
 }
 
 export function visibleDockPanels(layout: WorkspaceLayout, hasChat: boolean): Set<DockPanel> {
-  return new Set(dockPanels(layout.mode).filter(panel => {
+  return new Set(dockPanels(pageOfLayout(layout)).filter(panel => {
     if (panel === 'chat') return hasChat && layout.chat;
     if (panel === 'library') return layout.assets && (layout.libraryDock !== 'chat' || !hasChat);
     /* the picture watched in a window of its own (W2): its pane goes, and the dock hands its room to the rest */
