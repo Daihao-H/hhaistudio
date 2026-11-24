@@ -55,10 +55,10 @@ async function withWorkspace(run, {hasChat=true, clips=[]}={}) {
       addEventListener('DOMContentLoaded', place); addEventListener('resize', place);
     });
     await page.goto(`${studio.origin}/projects/${project.id}?key=${studio.key}`);
-    await page.locator('[data-work-mode="edit"]').waitFor();
+    await currentPage(page, 'edit').waitFor();
     try { await run(page); assert.deepEqual(errors, []); }
     catch (error) {
-      console.error('Workspace failure:', await page.evaluate(() => ({ text: document.body.innerText.slice(-2200), profile: localStorage.getItem('openfilm.workspace.current.v2') })), errors);
+      console.error('Workspace failure:', await page.evaluate(() => ({ text: document.body.innerText.slice(-2200), profile: localStorage.getItem('openfilm.workspace.current.v3') })), errors);
       if (output) await page.screenshot({ path: join(output, 'workspace-failure.png') });
       throw error;
     }
@@ -68,6 +68,15 @@ async function withWorkspace(run, {hasChat=true, clips=[]}={}) {
     await rm(scratch, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   }
 }
+const pageTab = (page, id) => page.locator(`[data-workspace-page-tab="${id}"]`);
+const currentPage = (page, id) => page.locator(`[data-workspace-page-tab="${id}"][aria-selected="true"]`);
+/** The four page tabs all stay in the DOM: selecting a page clicks its tab unless it is already current. */
+async function showPage(page, id) { if (!await currentPage(page, id).count()) await pageTab(page, id).click(); }
+async function expectPage(page, id) {
+  const selected = page.locator('[data-workspace-page-tab][aria-selected="true"]');
+  assert.equal(await selected.count(), 1);
+  assert.equal(await selected.getAttribute('data-workspace-page-tab'), id);
+}
 const library = page => page.locator('[data-workspace-library]');
 const menu = page => page.locator('[data-layout-menu]');
 async function openLayout(page) { if (!await menu(page).count()) await page.getByRole('button', { name: 'Layout', exact: true }).click(); return menu(page); }
@@ -75,12 +84,12 @@ async function closeLayout(page) { if (await menu(page).count()) await page.keyb
 async function rect(locator) { const value = await locator.boundingBox(); assert.ok(value); return value; }
 async function profile(page, mode = 'edit', { hasTree, libraryDock, changedFrom } = {}) {
   await page.waitForFunction(({ mode, hasTree, libraryDock, changedFrom }) => {
-    const value = JSON.parse(localStorage.getItem('openfilm.workspace.current.v2') ?? 'null')?.[mode];
+    const value = JSON.parse(localStorage.getItem('openfilm.workspace.current.v3') ?? 'null')?.[mode];
     return value && (hasTree === undefined || Boolean(value.tree) === hasTree)
       && (libraryDock === undefined || value.libraryDock === libraryDock)
       && (changedFrom === undefined || JSON.stringify(value) !== changedFrom);
   }, { mode, hasTree, libraryDock, changedFrom });
-  return page.evaluate(mode => JSON.parse(localStorage.getItem('openfilm.workspace.current.v2'))[mode], mode);
+  return page.evaluate(mode => JSON.parse(localStorage.getItem('openfilm.workspace.current.v3'))[mode], mode);
 }
 async function shot(page, name) { if (output) await page.screenshot({ path: join(output,name) }); }
 
@@ -113,10 +122,10 @@ test('the clip inspector scrolls within its pane while its tabs stay in place', 
 test('dragging the chat edge with its library open keeps the library and active workspace aligned', { timeout: 45_000 }, async () => {
   await withWorkspace(async page => {
     for (const [mode, panel, delta] of [['edit', '[data-viewer-pane]', 120], ['canvas', '[data-studio-canvas]', 160]]) {
-      if (mode === 'canvas') await page.locator('[data-work-mode="edit"]').click();
+      if (mode === 'canvas') await showPage(page, 'canvas');
       await page.evaluate(() => window.openfilmHost.panel.setAssetsOpen(true));
       await library(page).waitFor();
-      await page.waitForFunction(mode => JSON.parse(localStorage.getItem('openfilm.workspace.current.v2'))?.[mode]?.assets, mode);
+      await page.waitForFunction(mode => JSON.parse(localStorage.getItem('openfilm.workspace.current.v3'))?.[mode]?.assets, mode);
       const chat = page.locator('#test-chat');
       const start = await rect(chat);
       const seam = await rect(page.getByRole('separator', { name: 'Chat', exact: true }));
@@ -134,9 +143,9 @@ test('dragging the chat edge with its library open keeps the library and active 
       await aligned();
       await page.mouse.up();
       await aligned();
-      await page.waitForFunction(({ mode, width }) => JSON.parse(localStorage.getItem('openfilm.workspace.current.v2'))?.[mode]?.chatWidth === width, { mode, width: start.width + delta });
+      await page.waitForFunction(({ mode, width }) => JSON.parse(localStorage.getItem('openfilm.workspace.current.v3'))?.[mode]?.chatWidth === width, { mode, width: start.width + delta });
     }
-    await page.locator('[data-work-mode="canvas"]').click();
+    await showPage(page, 'edit');
     await page.waitForFunction(() => document.querySelector('#test-chat').getBoundingClientRect().width === 540
       && document.querySelector('[data-workspace-library]').getBoundingClientRect().width === 540);
   });
@@ -163,7 +172,7 @@ test('normal panels have no new library header and every preset stays in the cur
     assert.equal(await layout.getByRole('switch').count(),0);
     for(const preset of ['Library','Focus','Default']) {
       await layout.getByRole('button',{name:preset,exact:true}).click();
-      assert.equal(await page.locator('[data-work-mode="edit"]').count(),1);
+      await expectPage(page,'edit');
       assert.equal(await editor(page).count(),0);
       if(preset==='Library') {
         assert.equal(await library(page).isVisible(),true);
@@ -172,13 +181,13 @@ test('normal panels have no new library header and every preset stays in the cur
         assert.ok(nav.y-(await rect(library(page))).y<3,'original category navigation starts at the top');
       }
     }
-    await closeLayout(page);await page.locator('[data-work-mode="edit"]').click();
+    await closeLayout(page);await showPage(page,'canvas');
     await page.waitForFunction(()=>document.querySelector('[data-studio-canvas]')?.dataset.canvasReady==='1');
     await openLayout(page);await layout.getByText('Canvas layouts',{exact:true}).waitFor();
     assert.equal(await layout.getByRole('button',{name:'Editing',exact:true}).count(),0);
     for(const preset of ['Library','Focus','Default']){
       await layout.getByRole('button',{name:preset,exact:true}).click();
-      assert.equal(await page.locator('[data-work-mode="canvas"]').count(),1);
+      await expectPage(page,'canvas');
     }
     await closeLayout(page);
   });
@@ -201,7 +210,7 @@ test('export progress stays in the title bar as the workspace changes', { timeou
     await dragPanel(page, 'chat', 'viewer', 'right');
     await editor(page).getByRole('button', { name: 'Done', exact: true }).click();
     for (const mode of ['edit', 'canvas']) {
-      await page.locator(`[data-work-mode="${mode}"]`).waitFor();
+      await currentPage(page, mode).waitFor();
       await badge.click();
       await queue.getByText('Wide export').waitFor();
       const card = await rect(queue), anchor = await rect(badge);
@@ -215,7 +224,7 @@ test('export progress stays in the title bar as the workspace changes', { timeou
       await queue.waitFor({ state: 'detached' });
       if (mode === 'edit') {
         await page.setViewportSize({ width: 900, height: 640 });
-        await page.locator('[data-work-mode="edit"]').click();
+        await showPage(page, 'canvas');
       }
     }
   });
@@ -225,7 +234,7 @@ test('edit mode moves real panels into nested splits, supports undo and cancel, 
   await withWorkspace(async page=>{
     const before=await profile(page),viewer=await rect(page.locator('[data-viewer-pane]'));
     await beginEdit(page);
-    assert.equal(await page.locator('[data-work-mode="edit"]').isDisabled(),true);
+    assert.equal(await page.locator('[data-workspace-page-tab]').evaluateAll(tabs=>tabs.every(tab=>tab.disabled)),true);
     await page.keyboard.press('Tab');
     assert.equal(await page.evaluate(()=>Boolean(document.activeElement?.closest('[data-workspace-editor]'))),true);
     await dragPanel(page,'timeline','viewer','left');
@@ -284,10 +293,10 @@ test('finished layouts move chat and all panel boundaries, persist and restore i
     await page.locator('[data-workspace-seam=""]').focus();await page.keyboard.press('ArrowDown');
     assert.ok((await rect(page.locator('#test-chat'))).height<beforeHeight,'a split resizes actual native chat bounds');
     const edit=await profile(page,'edit',{hasTree:true,changedFrom:beforeResize});assert.ok(edit.tree);
-    await page.reload();await page.locator('[data-work-mode="edit"]').waitFor();
+    await page.reload();await currentPage(page, 'edit').waitFor();
     assert.deepEqual(await profile(page),edit);
     assert.equal((await rect(page.locator('#test-chat'))).width,1800);
-    await page.locator('[data-work-mode="edit"]').click();
+    await showPage(page, 'canvas');
     await page.waitForFunction(()=>document.querySelector('[data-studio-canvas]')?.dataset.canvasReady==='1');
     assert.equal(await library(page).isVisible(),false);
     assert.equal((await profile(page,'canvas')).tree,null);
@@ -303,7 +312,7 @@ test('finished layouts move chat and all panel boundaries, persist and restore i
     assert.equal(await page.locator('.react-flow__node').count(),1);
     await page.waitForFunction(()=>{const node=document.querySelector('.react-flow__node')?.getBoundingClientRect(),canvas=document.querySelector('[data-studio-canvas]')?.getBoundingClientRect();return node&&canvas&&node.left<canvas.right&&node.right>canvas.left&&node.top<canvas.bottom&&node.bottom>canvas.top;});
     await shot(page,'workspace-canvas-redesign.png');
-    await page.locator('[data-work-mode="canvas"]').click();
+    await showPage(page, 'edit');
     assert.deepEqual(await profile(page),edit);
     assert.equal((await rect(page.locator('#test-chat'))).width,1800);
     assert.deepEqual(await profile(page,'canvas'),canvas);
@@ -345,7 +354,7 @@ test('named layouts keep full split trees through updates, rename, undo deletion
 test('library placement is a reversible separate switch and visibility never changes placement', {timeout:60_000},async()=>{
   await withWorkspace(async page=>{
     for(const mode of ['edit','canvas']){
-      if(mode==='canvas'){await page.locator('[data-work-mode=edit]').click();await page.waitForFunction(()=>document.querySelector('[data-studio-canvas]')?.dataset.canvasReady==='1');}
+      if(mode==='canvas'){await showPage(page,'canvas');await page.waitForFunction(()=>document.querySelector('[data-studio-canvas]')?.dataset.canvasReady==='1');}
       await beginEdit(page);
       const visibility=editor(page).locator('[data-layout-palette=library]'),inside=editor(page).getByRole('switch',{name:'Library inside chat'});
       assert.equal(await inside.getAttribute('aria-checked'),'true');
@@ -380,7 +389,7 @@ test('preset thumbnail panel bounds match actual panels at the current window si
     for(const viewport of [{width:1800,height:1100},{width:1000,height:700}]){
       await page.setViewportSize(viewport);
       for(const mode of ['edit','canvas']){
-        if(!await page.locator(`[data-work-mode=${mode}]`).count())await page.locator('[data-work-mode]').click();
+        if(!await currentPage(page, mode).count())await showPage(page, mode);
         if(mode==='canvas')await page.waitForFunction(()=>document.querySelector('[data-studio-canvas]')?.dataset.canvasReady==='1');
         const layout=await openLayout(page);
         for(const preset of ['Default','Library','Focus']){

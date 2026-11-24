@@ -16,6 +16,15 @@ async function until(read, ms = 30_000) {
 }
 async function port() { const server = createServer(); await new Promise(done=>server.listen(0,'127.0.0.1',done)); const value=server.address().port; await new Promise(done=>server.close(done)); return value; }
 
+const pageTab = (page, id) => page.locator(`[data-workspace-page-tab="${id}"]`);
+const currentPage = (page, id) => page.locator(`[data-workspace-page-tab="${id}"][aria-selected="true"]`);
+async function showPage(page, id) { if (!await currentPage(page, id).count()) await pageTab(page, id).click(); }
+async function expectPage(page, id) {
+  const selected = page.locator('[data-workspace-page-tab][aria-selected="true"]');
+  assert.equal(await selected.count(), 1);
+  assert.equal(await selected.getAttribute('data-workspace-page-tab'), id);
+}
+
 /** Pixel-check adjacent pane edges, with panel contents hidden to distinguish chrome from film imagery. */
 async function assertThinSeams(page,label) {
   const samples=await page.evaluate(()=>{
@@ -83,13 +92,13 @@ test('real desktop panels move and resize in layout edit mode, cancel cleanly, a
     const layout=page.locator('[data-layout-menu]'),editor=page.locator('[data-workspace-editor]');
     const openMenu=async()=>{if(!await layout.count())await page.locator('[data-layout-trigger]').click();};
     const beginEdit=async()=>{await openMenu();await layout.locator('[data-layout-edit]').click();await editor.waitFor();};
-    const stored=()=>page.evaluate(()=>JSON.parse(localStorage.getItem('openfilm.workspace.current.v2')).edit);
-    await page.waitForFunction(()=>localStorage.getItem('openfilm.workspace.current.v2')!==null);
+    const stored=()=>page.evaluate(()=>JSON.parse(localStorage.getItem('openfilm.workspace.current.v3')).edit);
+    await page.waitForFunction(()=>localStorage.getItem('openfilm.workspace.current.v3')!==null);
     const before=await stored(),chatBefore=await chat.boundingBox();
     await openMenu();
     for(const preset of ['library','focus','standard']) {
       await layout.locator(`[data-layout-preset="${preset}"]`).click();
-      assert.equal(await page.locator('[data-work-mode="edit"]').count(),1);
+      await expectPage(page,'edit');
     }
     await page.keyboard.press('Escape');
     await beginEdit();
@@ -138,7 +147,7 @@ test('real desktop panels move and resize in layout edit mode, cancel cleanly, a
     const height=(await lib.boundingBox()).height;
     await page.locator('[data-workspace-seam=""]').focus();await page.keyboard.press('ArrowUp');
     assert.ok((await lib.boundingBox()).height>height);
-    await page.locator('[data-work-mode="edit"]').click();
+    await showPage(page,'canvas');
     await page.waitForFunction(()=>document.querySelector('[data-studio-canvas]')?.dataset.canvasReady==='1');
     assert.equal(await lib.isVisible(),false);
     assert.equal(await chat.getAttribute('data-workspace-bounds'),null);
@@ -152,7 +161,7 @@ test('real desktop panels move and resize in layout edit mode, cancel cleanly, a
     assert.ok(canvasRect.x+canvasRect.width<=libraryRect.x);
     await page.waitForFunction(()=>{const node=document.querySelector('.react-flow__node')?.getBoundingClientRect(),canvas=document.querySelector('[data-studio-canvas]')?.getBoundingClientRect();return node&&canvas&&node.left<canvas.right&&node.right>canvas.left&&node.top<canvas.bottom&&node.bottom>canvas.top;});
     if(output)await page.screenshot({path:join(output,'workspace-desktop-canvas-redesign.png')});
-    await page.locator('[data-work-mode="canvas"]').click();
+    await showPage(page,'edit');
     assert.equal((await lib.boundingBox()).width,1600);
     assert.equal(await chat.getAttribute('data-workspace-bounds'),'');
     // The original pane layout and the custom split tree must use the same divider standard.
@@ -161,7 +170,7 @@ test('real desktop panels move and resize in layout edit mode, cancel cleanly, a
       await layout.locator(`[data-layout-preset="${preset}"]`).click();await page.keyboard.press('Escape');
       for(const theme of ['light','dark']){await page.evaluate(theme=>{document.documentElement.dataset.theme=theme;},theme);await assertThinSeams(page,`preset-${preset}/${theme}`);}
       if(preset==='standard'){
-        await page.evaluate(()=>{const profiles=JSON.parse(localStorage.getItem('openfilm.workspace.current.v2'));profiles.edit.chatSide='right';localStorage.setItem('openfilm.workspace.current.v2',JSON.stringify(profiles));window.dispatchEvent(new StorageEvent('storage',{key:'openfilm.workspace.current.v2'}));});
+        await page.evaluate(()=>{const profiles=JSON.parse(localStorage.getItem('openfilm.workspace.current.v3'));profiles.edit.chatSide='right';localStorage.setItem('openfilm.workspace.current.v3',JSON.stringify(profiles));window.dispatchEvent(new StorageEvent('storage',{key:'openfilm.workspace.current.v3'}));});
         await page.waitForFunction(()=>document.getElementById('of-chat')?.dataset.side==='right');
         await page.reload();await page.waitForFunction(()=>document.getElementById('of-chat')?.dataset.side==='right');
         for(const theme of ['light','dark']){await page.evaluate(theme=>{document.documentElement.dataset.theme=theme;},theme);await assertThinSeams(page,`preset-right-chat/${theme}`);}
@@ -171,21 +180,21 @@ test('real desktop panels move and resize in layout edit mode, cancel cleanly, a
     await page.keyboard.press('Escape');
     // Reproduce a library above chat, with both horizontal and vertical neighboring panels.
     await page.evaluate(()=>{
-      const profiles=JSON.parse(localStorage.getItem('openfilm.workspace.current.v2'));
+      const profiles=JSON.parse(localStorage.getItem('openfilm.workspace.current.v3'));
       profiles.edit={...profiles.edit,assets:true,layers:true,inspector:true,timeline:true,chat:true,libraryDock:'left',tree:{axis:'x',ratio:.26,first:{axis:'y',ratio:.6,first:{panel:'library'},second:{panel:'chat'}},second:{axis:'y',ratio:.6,first:{axis:'x',ratio:.7,first:{axis:'x',ratio:.2,first:{panel:'layers'},second:{panel:'viewer'}},second:{panel:'inspector'}},second:{panel:'timeline'}}}};
       profiles.canvas={...profiles.canvas,assets:true,chat:true,libraryDock:'left',tree:{axis:'x',ratio:.74,first:{axis:'y',ratio:.4,first:{panel:'library'},second:{panel:'canvas'}},second:{panel:'chat'}}};
-      localStorage.setItem('openfilm.workspace.current.v2',JSON.stringify(profiles));
-      window.dispatchEvent(new StorageEvent('storage',{key:'openfilm.workspace.current.v2'}));
+      localStorage.setItem('openfilm.workspace.current.v3',JSON.stringify(profiles));
+      window.dispatchEvent(new StorageEvent('storage',{key:'openfilm.workspace.current.v3'}));
     });
     await page.waitForFunction(()=>document.getElementById('of-chat')?.hasAttribute('data-workspace-bounds')&&document.getElementById('of-chat').getBoundingClientRect().top>32);
     await page.reload();await page.locator('[data-viewer-pane]').waitFor();
     await page.waitForFunction(()=>document.getElementById('of-chat')?.hasAttribute('data-workspace-bounds')&&document.getElementById('of-chat').getBoundingClientRect().top>32);
     for(const mode of ['edit','canvas']){
-      if(mode==='canvas'){await page.locator('[data-work-mode=edit]').click();await page.waitForFunction(()=>document.querySelector('[data-studio-canvas]')?.dataset.canvasReady==='1');}
+      if(mode==='canvas'){await showPage(page,'canvas');await page.waitForFunction(()=>document.querySelector('[data-studio-canvas]')?.dataset.canvasReady==='1');}
       for(const theme of ['light','dark']){await page.evaluate(theme=>{document.documentElement.dataset.theme=theme;},theme);await assertThinSeams(page,`${mode}/${theme}`);}
       if(output)await page.screenshot({path:join(output,`workspace-dividers-${mode}.png`)});
     }
-    await page.locator('[data-work-mode=canvas]').click();
+    await showPage(page,'edit');
     await page.evaluate(()=>localStorage.setItem('openfilm.language','zh-CN'));
     await page.reload();await page.getByRole('button',{name:'布局',exact:true}).click();
     await page.locator('[data-layout-menu]').getByRole('button',{name:'编辑布局',exact:true}).click();

@@ -24,26 +24,28 @@ test('back on the edit, nothing of the canvas shows over the panes, and it comes
     browser = await chromium.launch({ headless: true, args: ['--use-angle=swiftshader'] });
     const page = await browser.newPage({ viewport: { width: 1400, height: 900 }, locale: 'en-US', reducedMotion: 'reduce' });
     await page.goto(`${studio.origin}/projects/${project.id}?key=${studio.key}`);
-    const mode = (name) => page.locator(`[data-work-mode="${name}"]`);
+    const tab = (id) => page.locator(`[data-workspace-page-tab="${id}"]`);
+    const current = (id) => page.locator(`[data-workspace-page-tab="${id}"][aria-selected="true"]`);
+    const show = async (id) => { if (!await current(id).count()) await tab(id).click(); };
     const node = page.locator('.react-flow__node').filter({ hasText: 'A note on the board' });
     const shows = () => node.evaluate((el) => el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }));
     /* Attached is earlier than measured and fitted: wait for the canvas to have actually painted its note. */
     const waitShown = () => page.waitForFunction(() => [...document.querySelectorAll('.react-flow__node')].some((el) =>
       el.textContent.includes('A note on the board') && el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })));
 
-    await mode('edit').click();
+    await show('canvas');
     await node.waitFor({ state: 'attached', timeout: 30_000 });
-    await mode('canvas').waitFor();
+    await current('canvas').waitFor();
     await waitShown();
     assert.equal(await shows(), true, 'on the canvas');
 
-    await mode('canvas').click();
-    await mode('edit').waitFor();
+    await show('edit');
+    await current('edit').waitFor();
     assert.equal(await node.count(), 1, 'kept as it was left');
     assert.equal(await shows(), false, 'on the edit');
 
-    await mode('edit').click();
-    await mode('canvas').waitFor();
+    await show('canvas');
+    await current('canvas').waitFor();
     await waitShown();
     assert.equal(await shows(), true, 'on the canvas again');
   } finally {

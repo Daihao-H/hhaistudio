@@ -8,6 +8,15 @@ import { filmHtml } from '../src/film-doc.mjs';
 import { openProject } from './server/projects.mjs';
 import { startStudio } from './server/server.mjs';
 
+const pageTab = (page, id) => page.locator(`[data-workspace-page-tab="${id}"]`);
+const currentPage = (page, id) => page.locator(`[data-workspace-page-tab="${id}"][aria-selected="true"]`);
+async function showPage(page, id) { if (!await currentPage(page, id).count()) await pageTab(page, id).click(); }
+async function expectPage(page, id, message) {
+  const selected = page.locator('[data-workspace-page-tab][aria-selected="true"]');
+  assert.equal(await selected.count(), 1, message);
+  assert.equal(await selected.getAttribute('data-workspace-page-tab'), id, message);
+}
+
 async function withBoard(nodes, run) {
   const scratch = await mkdtemp(join(tmpdir(), 'of-canvas-warm-'));
   const names = ['HOME', 'SHARED_HOME', 'LIBRARY', 'SAVED', 'EXPORTS', 'TRASH_DIR'];
@@ -35,7 +44,7 @@ async function withBoard(nodes, run) {
     } catch (error) {
       console.error(await page.evaluate(() => ({
         ready: document.querySelector('[data-studio-canvas]')?.getAttribute('data-canvas-ready'),
-        mode: document.querySelector('[data-work-mode]')?.getAttribute('data-work-mode'),
+        page: document.querySelector('[data-workspace-page-tab][aria-selected="true"]')?.getAttribute('data-workspace-page-tab'),
         loading: document.querySelector('[data-canvas-loading]')?.textContent,
       })), errors);
       throw error;
@@ -65,10 +74,12 @@ test('an open video node picks up a service sign-in without reloading the canvas
         signingIn: { provider: status === 'waiting' ? 'openfilm' : null, error: null, errorFor: null }, librarySearch: null,
       } });
     });
+    /* the assertions below name the Chinese interface: pin it, as a multilingual build would otherwise follow the browser */
+    await page.addInitScript(() => localStorage.setItem('openfilm.language', 'zh-CN'));
     const openNode = async (tab) => {
       await tab.goto(url);
-      await tab.locator('[data-work-mode]').waitFor();
-      if (await tab.locator('[data-work-mode="edit"]').count()) await tab.locator('[data-work-mode="edit"]').click();
+      await tab.locator('[data-workspace-page-tab]').first().waitFor();
+      await showPage(tab, 'canvas');
       await tab.locator('[data-studio-canvas][data-canvas-ready="1"]').waitFor();
       await tab.getByTestId('rf__node-video').click();
       await tab.getByRole('button', { name: '去设置连接服务', exact: true }).waitFor();
@@ -110,13 +121,13 @@ test('the edit warms a fitted hidden canvas without writing it; the first switch
     const requests = [];
     page.on('request', (r) => { if (new URL(r.url()).pathname === path) requests.push(r.method()); });
     await page.goto(url);
-    await page.locator('[data-work-mode="edit"]').waitFor({ state: 'visible' });
+    await currentPage(page, 'edit').waitFor({ state: 'visible' });
     await page.locator('.react-flow__node').first().waitFor({ state: 'attached' });
     await page.waitForFunction(() => document.querySelector('[data-studio-canvas]')?.dataset.canvasReady === '1');
     await page.waitForTimeout(800); // past the normal autosave delay
     assert.deepEqual(requests, ['GET'], 'only reads the current board, with no warm-up writes');
     assert.equal(await readFile(file, 'utf8'), board);
-    assert.equal(await page.locator('[data-work-mode="edit"]').count(), 1, 'still on the edit');
+    await expectPage(page, 'edit', 'still on the edit');
     assert.equal(await page.locator('.react-flow__node').evaluateAll((list) => list.some((el) => el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }))), false);
     const viewport = page.locator('[data-studio-canvas] .react-flow__viewport');
     const fitted = await viewport.getAttribute('style');
@@ -127,7 +138,7 @@ test('the edit warms a fitted hidden canvas without writing it; the first switch
       window.__editTimeline = document.querySelector('[data-workspace-timeline]');
       window.__editFrame = document.querySelector('[data-viewer-picture] iframe');
     });
-    await page.locator('[data-work-mode="edit"]').click();
+    await showPage(page, 'canvas');
     assert.equal(await frame.evaluate((el) => el.getBoundingClientRect().width), size, 'the hidden editor keeps its own size');
     await page.waitForTimeout(800);
     assert.equal(await page.evaluate(() => window.__editTimeline === document.querySelector('[data-workspace-timeline]')
@@ -135,8 +146,8 @@ test('the edit warms a fitted hidden canvas without writing it; the first switch
     assert.equal(await page.locator('[data-canvas-loading]').count(), 0, 'the first switch is already prepared');
     assert.equal(await page.locator('.react-flow__node').count(), 2);
     assert.equal(await viewport.getAttribute('style'), fitted, 'no first-open refit');
-    await page.locator('[data-work-mode="canvas"]').click();
-    await page.locator('[data-work-mode="edit"]').click();
+    await showPage(page, 'edit');
+    await showPage(page, 'canvas');
     assert.equal(await viewport.getAttribute('style'), fitted, 'switching back also preserves the view');
     await page.waitForTimeout(800); // opening or changing layouts must stay clean past the autosave window too
     assert.equal(await readFile(file, 'utf8'), board);
@@ -157,7 +168,7 @@ test('opening before warm-up shows a canvas loading surface until an empty board
     try {
       await page.goto(url);
       // Test the first click while the board request is held, independently of frame scheduling on the runner.
-      await page.locator('[data-work-mode="edit"]').dispatchEvent('click');
+      await page.locator('[data-workspace-page-tab="canvas"]').dispatchEvent('click');
       const loading = page.locator('[data-canvas-loading]');
       await loading.waitFor({ state: 'visible' });
       assert.equal(await loading.getAttribute('aria-busy'), 'true');
@@ -165,7 +176,7 @@ test('opening before warm-up shows a canvas loading surface until an empty board
       release();
       await page.waitForFunction(() => document.querySelector('[data-studio-canvas]')?.dataset.canvasReady === '1');
       await loading.waitFor({ state: 'detached' });
-      assert.equal(await page.locator('[data-work-mode="canvas"]').count(), 1);
+      await expectPage(page, 'canvas');
     } finally { release(); }
   });
 });
@@ -175,10 +186,10 @@ test('a failed optional canvas preload leaves the edit usable', { timeout: 60_00
     const warming = page.waitForRequest((request) => /\/assets\/CanvasView-[^/]+\.js$/.test(new URL(request.url()).pathname));
     await page.route('**/assets/CanvasView-*.js', (route) => route.abort());
     await page.goto(url);
-    await page.locator('[data-work-mode="edit"]').waitFor({ state: 'visible' });
+    await currentPage(page, 'edit').waitFor({ state: 'visible' });
     await warming;
     await page.waitForTimeout(1800); // also cover the old delayed preload's unhandled rejection
-    assert.equal(await page.locator('[data-work-mode="edit"]').isVisible(), true);
+    assert.equal(await currentPage(page, 'edit').isVisible(), true);
     assert.equal(await page.locator('[data-studio-canvas]').count(), 0);
   });
 });
