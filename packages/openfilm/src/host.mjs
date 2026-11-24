@@ -580,7 +580,7 @@ const stuck = async (/** @type {import('playwright-core').Page} */ page) =>
 
 /** One web page in one browser tab. */
 export class FilmPage {
-  static async open(browser, origin, entry, { scale = 1, size = null, transparent = false, black = false, offline = false, network = {}, waitMs = 10_000, readyMs = READY_MS, onVideoNotShown = videoNotShown } = {}) {
+  static async open(browser, origin, entry, { scale = 1, size = null, transparent = false, black = false, offline = false, network = {}, css = '', waitMs = 10_000, readyMs = READY_MS, onVideoNotShown = videoNotShown } = {}) {
     const film = new FilmPage();
     film.problems = [];
     film.onVideoNotShown = onVideoNotShown;
@@ -676,6 +676,10 @@ export class FilmPage {
       throw new FrameError(`${entry.startsWith('__film/') ? why : `film.ready failed: ${why}`}${failed(why)}`);
     });
     if (film.meta.width > 0 && film.meta.height > 0) await film.page.setViewportSize({ width: film.meta.width, height: film.meta.height });
+    /* E-10d: an export that takes still frames only (a poster, scene stills, slides) bakes the effects the same way a
+       render does — the same stylesheet (fx-css-server.mjs), applied once before the first frame is drawn. No css: the
+       page is exactly what it was before. */
+    if (css) await film.page.addStyleTag({ content: css });
     film.cdp = await film.context.newCDPSession(film.page);
     // What a page does not paint is white by the browser's default: transparent for alpha exports, black where the
     // picture stands for the film (a moment with nothing below is black).

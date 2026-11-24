@@ -82,6 +82,7 @@ import { COMMAND_ROOM, filmSound, filterScriptOption, kill as killProcess, mix, 
 import { buildMixGraph, createMixChain, normalizeChain, stemPlan } from '../../src/audio-mix.mjs';
 import { readMixChain } from './mix-chain.mjs';
 import { defaultWorkers, machine } from '../../src/render.mjs';
+import { cssTextOfEffects } from '../../src/fx-css-server.mjs';
 import { isLoudness, LOUDNESS_RANGE } from '../../src/loudness.mjs';
 import { selectionClips } from '../../src/render-ranges.mjs';
 import { filmVideos } from '../../src/seekable.mjs';
@@ -151,6 +152,12 @@ export class ExportError extends Error {
     this.status = status;
   }
 }
+
+/**
+ * E-10/E-10d: the effects an export does not draw, as the log's own lines — one per effect, never silently dropped.
+ * @param {{ effectId: string, note: string }[]} notes
+ */
+const fxLogLines = (notes) => notes.map((n) => `! fx: ${n.effectId} — ${n.note} (not exported)`);
 
 /* ── what this machine can encode ───────────────────────────────────────── */
 
@@ -880,6 +887,15 @@ export function createExports({ onChange = () => {}, captions = subtitlesForExpo
   let idle = Promise.resolve();
 
   const update = (/** @type {ExportJob} */ job, /** @type {Partial<ExportJob>} */ change) => { Object.assign(job, change); onChange({ ...job, outputs: [...job.outputs] }); };
+  /**
+   * E-10d: the FX notes an export carries, on its job and at the head of its log — the paths that take still frames or
+   * write a timeline say what they left out, as a video does.
+   * @param {ExportJob} job
+   */
+  const noteFx = (job) => {
+    const fxNotes = /** @type {ExportAsk} */ (job.ask).fxNotes ?? [];
+    if (fxNotes.length) update(job, { fxNotes, log: fxLogLines(fxNotes) });
+  };
 
   /** The cues as the person's style shows them (the language picked, or both), and the style. @param {string} root */
   const subtitlesOf = async (root, timelineOnly = false) => {
@@ -943,7 +959,7 @@ export function createExports({ onChange = () => {}, captions = subtitlesForExpo
     if (fxNotes.length) update(job, { fxNotes });
     /** @param {{ lines?: string[] }} rendered */
     const keepLog = (rendered) => update(job, {
-      log: [...fxNotes.map((n) => `! fx: ${n.effectId} — ${n.note} (not exported)`), ...(rendered.lines ?? [])],
+      log: [...fxLogLines(fxNotes), ...(rendered.lines ?? [])],
     });
     const scratch = codec === 'png' || codec === 'hevc_alpha' ? await mkdtemp(join(tmpdir(), 'openfilm-export-')) : null;
     try {
@@ -1073,7 +1089,7 @@ export function createExports({ onChange = () => {}, captions = subtitlesForExpo
         format: { video: ['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '8', ...BT709], pix: `${place.vf},${TO_709},format=yuv420p` } }, signal, 0.8);
       /* the same two readings a video's job carries (E-10): what was left out, then the renderer's own lines */
       update(job, {
-        log: [...(ask.fxNotes ?? []).map((n) => `! fx: ${n.effectId} — ${n.note} (not exported)`), ...(shot.lines ?? [])],
+        log: [...fxLogLines(ask.fxNotes ?? []), ...(shot.lines ?? [])],
       });
       const out = freeFile(dir, baseName(job.name, ask), '.gif');
       const part = partialOf(out, job.id);
@@ -1269,7 +1285,10 @@ export function createExports({ onChange = () => {}, captions = subtitlesForExpo
         moments = moments.slice(0, 120);
       }
       update(job, { phase: 'rendering', framesTotal: moments.length });
-      const film = await FilmPage.open(probe.browser, probe.site.url, probe.entry, { scale: place.scale });
+      /* E-10d: the effect CSS the dialog previewed, baked into every still as it is into a render's frames — one
+         composer (fx-css-server.mjs), so a still and a video of the same moment show the same effects. */
+      const fxCssText = cssTextOfEffects(/** @type {ExportAsk} */ (ask).fxCss);
+      const film = await FilmPage.open(probe.browser, probe.site.url, probe.entry, { scale: place.scale, ...(fxCssText ? { css: fxCssText } : {}) });
       /** @type {{ name: string, file: string, label: string }[]} */
       const files = [];
       try {
@@ -1296,6 +1315,8 @@ export function createExports({ onChange = () => {}, captions = subtitlesForExpo
   /** A poster or scene stills. @param {ExportJob} job @param {string} root @param {string} dir @param {AbortSignal} signal */
   async function exportStills(job, root, dir, signal) {
     const ask = /** @type {StillsAsk | PosterAsk} */ (job.ask);
+    /* E-10d: what the effects left out, said on the job and in its log (a poster and scene stills alike) */
+    noteFx(job);
     const ext = ask.format === 'jpg' ? '.jpg' : '.png';
     const scratch = await mkdtemp(join(tmpdir(), 'openfilm-export-'));
     update(job, { encoder: ext === '.jpg' ? 'mjpeg' : 'png' });
@@ -1334,6 +1355,7 @@ export function createExports({ onChange = () => {}, captions = subtitlesForExpo
   /** Slides: the scene stills as a PowerPoint deck or a PDF. @param {ExportJob} job @param {string} root @param {string} dir @param {AbortSignal} signal */
   async function exportSlides(job, root, dir, signal) {
     const ask = /** @type {SlidesAsk} */ (job.ask);
+    noteFx(job);
     const pdf = ask.format === 'pdf';
     const scratch = await mkdtemp(join(tmpdir(), 'openfilm-export-'));
     update(job, { encoder: pdf ? 'pdf' : 'pptx' });
@@ -1376,6 +1398,9 @@ export function createExports({ onChange = () => {}, captions = subtitlesForExpo
    */
   async function exportNle(job, root, out, signal) {
     const ask = /** @type {NleAsk} */ (job.ask);
+    /* E-10d/D-5: an editing project carries the effects as capability notes, not as pixels — the clip's effect is kept
+       for the editor to redo, so what is not drawn is said (never a silent drop) and the file itself is unchanged. */
+    noteFx(job);
     const fcp = ask.format === 'fcpxml';
     const app = ask.format === 'jianying' || ask.format === 'capcut' ? ask.format : null;
     /* a draft goes where its app lists its drafts, when the app is on this computer; a drafts folder that refuses the

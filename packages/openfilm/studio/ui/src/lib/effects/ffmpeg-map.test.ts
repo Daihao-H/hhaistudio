@@ -79,7 +79,10 @@ test('a film’s notes are one per effect id, read across every clip (E-10)', ()
 test('the dialog, the job, the tray and the server are all wired to those notes', () => {
   const center = source('../../components/export/ExportCenter.tsx');
   assert.match(center, /props\.fxNotes\?\.\(\)/, 'the notes are read off the film when a request is built');
-  assert.equal((center.match(/\.\.\.fx\(\)/g) ?? []).length, 4, 'every frame-rendering request carries them');
+  assert.equal((center.match(/\.\.\.fx\(\)/g) ?? []).length, 6, 'every frame-rendering request carries them (stills and slides too, E-10d)');
+  assert.match(center, /\.\.\.fx\(\{ css: false \}\)/, 'an editing project gets the notes only: the XML has no use for the stylesheet');
+  const requestOf = (kind: string) => { const at = center.indexOf(`case '${kind}':`); return center.slice(at, center.indexOf("case '", at + 10)); };
+  for (const kind of ['audio', 'project', 'subtitles']) assert.doesNotMatch(requestOf(kind), /\.\.\.fx\(/, `${kind} carries no effect payload`);
   const jobs = source('../export-jobs.ts');
   assert.match(jobs, /fxNotes\?: readonly FxEffectNote\[\]/, 'the request takes them');
   assert.match(jobs, /fxNotes\?: FxEffectNote\[\]/, 'the job carries them back');

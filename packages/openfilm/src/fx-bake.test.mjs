@@ -48,5 +48,5 @@ test('the renderer injects the stylesheet after the pages open; the server carri
   assert.match(exports, /\.\.\.\(fxCss\.length \? \{ fxCss \} : \{\}\)/, 'renderTo forwards fxCss');
   const center = source('../studio/ui/src/components/export/ExportCenter.tsx');
   assert.match(center, /props\.fxCss\?\.\(\)/, 'the dialog reads it when building the request');
-  assert.equal((center.match(/\.\.\.fx\(\)/g) ?? []).length, 4, 'every picture-rendering request carries it');
+  assert.equal((center.match(/\.\.\.fx\(\)/g) ?? []).length, 6, 'every picture-rendering request carries it (a still and a slide too, E-10d)');
 });

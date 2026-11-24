@@ -15,6 +15,10 @@ import { burned } from './burn.mjs';
 import { renderSelection, selectionClips, selectionFrame } from './render-ranges.mjs';
 import { isLoudness, LOUDNESS_RANGE, LOUDNESS_SLACK, loudnessText, toLoudness, TRUE_PEAK } from './loudness.mjs';
 import { chunkStore, chunksOf, settingsOf, signature } from './render-resume.mjs';
+import { cssTextOfEffects } from './fx-css-server.mjs';
+/* the effect stylesheet's composer lives in its own module (E-10d): exports of stills inject the same CSS, from one
+   implementation. Re-exported here as tests and callers have always read it from the renderer. */
+export { cssTextOfEffects };
 
 const BT709 = ['-colorspace', 'bt709', '-color_primaries', 'bt709', '-color_trc', 'bt709', '-color_range', 'tv'];
 const TAG_709 = ['-bsf:v', 'h264_metadata=colour_primaries=1:transfer_characteristics=1:matrix_coefficients=1:video_full_range_flag=0'];
@@ -76,31 +80,6 @@ export function outOfMemory(e, workers) {
     ? `ffmpeg ran out of memory with ${workers} browsers rendering at once: try fewer, for example --workers ${Math.floor(workers / 2)}`
     : 'ffmpeg ran out of memory: close other apps and try again';
   return new Error(`${said}\n${e.message}`, { cause: e });
-}
-
-/**
- * E-10b: turn the FX patches sent with an export into a stylesheet the renderer injects into every drawing tab.
- * Each clip is targeted by its id (an attribute selector, so ids with odd characters still work); every property the
- * effect changed is set with `!important`, winning over the clip's inline style — except that no patch ever touches
- * opacity, so the renderer's own fades stay in charge. A null value removes the property instead.
- * Pure and synchronous so it can be tested without a browser.
- * @param {readonly { clipId: string, set: Record<string, string | null> }[] | undefined} patches
- */
-export function cssTextOfEffects(patches) {
-  if (!patches?.length) return '';
-  const esc = (s) => String(s).replace(/\\/g, '\\\\').replace(/"/g, '\\"');
-  const rules = [];
-  for (const patch of patches) {
-    if (!patch?.clipId) continue;
-    const decls = Object.entries(patch.set ?? {})
-      /* only simple CSS identifiers and single declarations: the patch comes from our own composer, but a malformed
-         value must never be able to close the rule and smuggle in another one. */
-      .filter(([prop]) => /^-{0,2}[a-zA-Z][\w-]*$/.test(prop))
-      .filter(([, value]) => value == null || !/[;{}]/.test(String(value)))
-      .map(([prop, value]) => value == null ? `${prop}: revert !important` : `${prop}: ${String(value)} !important`);
-    if (decls.length) rules.push(`[id="${esc(patch.clipId)}"] { ${decls.join('; ')} }`);
-  }
-  return rules.join('\n');
 }
 
 export async function render(args, opts = {}) {

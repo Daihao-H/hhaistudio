@@ -437,11 +437,13 @@ export function ExportCenter(props: ExportCenterProps) {
   const baseRequests = React.useMemo((): ExportRequest[] => {
     /* subtitles drawn into the picture: only a film that has some */
     const burn = (on: boolean) => (captions > 0 && on && !captionTracks ? { burnSubtitles: true } : {});
-    /* E-10: what the export will not draw, carried on the request so the job (and its tray line) can say it */
-    const fx = (): { fxNotes?: readonly FxEffectNote[]; fxCss?: readonly FxCssPatch[] } => {
+    /* E-10: what the export will not draw, carried on the request so the job (and its tray line) can say it.
+       E-10d: `css: false` is for the paths a stylesheet cannot reach (an editing project's XML): they still say what
+       was left out, but carry no patch nothing would apply. */
+    const fx = ({ css: withCss = true }: { css?: boolean } = {}): { fxNotes?: readonly FxEffectNote[]; fxCss?: readonly FxCssPatch[] } => {
       const notes = props.fxNotes?.() ?? [];
-      const css = props.fxCss?.() ?? [];
-      return { ...(notes.length ? { fxNotes: notes } : {}), ...(css.length ? { fxCss: css } : {}) };
+      const patches = withCss ? props.fxCss?.() ?? [] : [];
+      return { ...(notes.length ? { fxNotes: notes } : {}), ...(patches.length ? { fxCss: patches } : {}) };
     };
     switch (dest) {
       case 'video': {
@@ -469,7 +471,7 @@ export function ExportCenter(props: ExportCenterProps) {
       case 'nle':
         return [{
           kind: 'nle', format: nleApp === 'draft' ? draftApp : NLE_APPS[nleApp].format, fps: s.nle.fps === 'source' ? (nleSourceFps ?? projectFps) : s.nle.fps, audio: s.nle.audio, media: s.nle.media, alpha: nleAlpha,
-          label: nleApp === 'draft' ? tApp('exportCenter.nleDraftTitle') : `${NLE_APPS[nleApp].name} XML`,
+          label: nleApp === 'draft' ? tApp('exportCenter.nleDraftTitle') : `${NLE_APPS[nleApp].name} XML`, ...fx({ css: false }),
         }];
       case 'subtitles':
         return [{ kind: 'subtitles', format: s.subtitles.format, label: s.subtitles.format === 'txt' ? t('exportCenter.transcript') : s.subtitles.format.toUpperCase() }];
@@ -478,8 +480,8 @@ export function ExportCenter(props: ExportCenterProps) {
         if (!at.length) return [];
         const framing = { shortEdge: s.images.shortEdge, frame: resolveFrame(s.images.frame), fill: s.images.fill, at, ...burn(s.images.burn) };
         return s.images.as === 'pdf' || s.images.as === 'pptx'
-          ? [{ kind: 'slides', format: s.images.as, ...framing, label: s.images.as.toUpperCase() }]
-          : [{ kind: 'stills', as: s.images.as, format: s.images.format, ...framing, label: t('exportCenter.summaryImages').replace('{n}', String(at.length)) }];
+          ? [{ kind: 'slides', format: s.images.as, ...framing, label: s.images.as.toUpperCase(), ...fx() }]
+          : [{ kind: 'stills', as: s.images.as, format: s.images.format, ...framing, label: t('exportCenter.summaryImages').replace('{n}', String(at.length)), ...fx() }];
       }
       case 'project':
         return [{
