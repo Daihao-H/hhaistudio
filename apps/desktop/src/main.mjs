@@ -24,6 +24,7 @@ import { createPagePresentation, paintPage, preparePage, revealPage, syncPagePoi
 import { closeTabOrWindow, keepWindowOnClose, quitAfterStudio } from './window-lifecycle.mjs';
 import { MAIN_WINDOW, createWindowRegistry, satelliteWindowId, stageWindowId, windowsToCloseOnClose } from './window-registry.mjs';
 import { memoryVerdict, placeStageWindow, readStageState, writeStageState } from './stage-window.mjs';
+import { beginStageDock, finishStageDock, moveStageDock, setStageDockTarget, stageDockTarget } from './stage-dock.mjs';
 import { SATELLITE_PANELS, placeSatelliteWindow, readSatelliteState, satelliteMinimum, writeSatelliteState } from './satellite-window.mjs';
 import { appLanguage } from './i18n/language.mjs';
 import { applicationMenuTemplate } from './menu.mjs';
@@ -95,7 +96,7 @@ const views = new Map();
 let pagePresentation = null;
 /** every window open (W1): the main one, whose tabs share its pages, and the stage window (W2), one per project */
 const opened = createWindowRegistry();
-/** @type {{ window: BaseWindow, view: WebContentsView, projectId: string, idle: NodeJS.Timeout | null } | null} */
+/** @type {{ window: BaseWindow, view: WebContentsView, projectId: string, idle: NodeJS.Timeout | null, dragging: boolean, finishing: boolean, dock: ReturnType<typeof beginStageDock> | null, dropTarget: { projectId: string, rect: { x: number, y: number, width: number, height: number } } | null } | null} */
 let stage = null;
 /** the page in front */
 const activeView = () => views.get(pagePresentation?.currentId() ?? tabs?.activeId() ?? HOME) ?? null;
@@ -168,6 +169,14 @@ function guard(contents, allowed) {
 /** IPC only from a tab's page, its own main frame. */
 const fromPage = (event) => tabOf(event.sender) != null && event.senderFrame === event.sender.mainFrame;
 
+/** The project trusted to the active tab's page, never one it names itself. */
+const activePageProject = (event) => {
+  if (!fromPage(event) || !tabs) return null;
+  const id = tabOf(event.sender);
+  if (id !== tabs.activeId()) return null;
+  return tabs.get(id)?.projectId ?? null;
+};
+
 /** IPC from the stage window's page, its own main frame (it has no tab: nothing of the tabs' is its to ask). */
 const fromStage = (event) => Boolean(stage) && stage.view.webContents === event.sender && event.senderFrame === event.sender.mainFrame;
 
@@ -216,6 +225,16 @@ const stageAddress = (projectId) => `${studio.origin}/open?key=${studio.key}&to=
  * `reason` says why it closed where the main page may want to say so (`recalled` is its own doing). */
 function tellStage(reason = null) {
   broadcast('desktop:stage:state', { open: Boolean(stage), projectId: stage?.projectId ?? null, reason });
+}
+
+/** Both windows hear whether a native Stage drag is over the original Viewer. */
+function tellStageDock() {
+  broadcast('desktop:stage:dock', {
+    open: Boolean(stage),
+    projectId: stage?.projectId ?? null,
+    active: stage?.dragging === true,
+    over: stage?.dock?.over === true,
+  });
 }
 
 /** The stage window's one page fills it. */
@@ -280,8 +299,68 @@ async function measureStageMemory() {
   log(`stage: memory ${JSON.stringify(memoryVerdict({ mainKB, stageSamplesKB: samples }))}\n`);
 }
 
+/** The trusted geometry of a native Stage opening, in screen DIP. */
+function stageBounds(value) {
+  if (!value || typeof value !== 'object') return null;
+  const { x, y, width, height } = value;
+  return [x, y, width, height].every(Number.isFinite) && width > 0 && height > 0 ? { x, y, width, height } : null;
+}
+
+/** The main page reports its original Viewer in content coordinates; Electron supplies the screen origin. */
+function refreshStageTarget(entry = stage) {
+  if (!entry?.dropLocal || !win || entry.window.isDestroyed()) return;
+  entry.dropTarget = { projectId: entry.dropLocal.projectId, rect: stageDockTarget(win.getContentBounds(), entry.dropLocal.rect) };
+  if (entry.dock) entry.dock = setStageDockTarget(entry.dock, entry.dropLocal.projectId, entry.dropTarget.rect);
+}
+
+function registerStageTarget(projectId, rect) {
+  if (!stage || stage.projectId !== projectId || !win) return;
+  const local = rect ? stageBounds(rect) : null;
+  if (rect && !local) return;
+  stage.dropLocal = local ? { projectId, rect: local } : null;
+  refreshStageTarget();
+  if (!stage.dropLocal) {
+    stage.dropTarget = null;
+    if (stage.dock) stage.dock = { ...stage.dock, target: null };
+  }
+}
+
+function startStageDrag(entry) {
+  if (entry.dragging || entry.window.isDestroyed()) return;
+  const pointer = screen.getCursorScreenPoint();
+  entry.dock = beginStageDock(entry.projectId, entry.window.getBounds(), pointer);
+  if (entry.dropTarget) entry.dock = setStageDockTarget(entry.dock, entry.projectId, entry.dropTarget.rect);
+  entry.dragging = true;
+  tellStageDock();
+}
+
+function moveStageDrag(entry) {
+  if (!entry.dragging || !entry.dock || entry.window.isDestroyed()) return;
+  const before = entry.dock.over;
+  entry.dock = moveStageDock(entry.dock, screen.getCursorScreenPoint());
+  entry.window.setBounds(entry.dock.bounds);
+  if (before !== entry.dock.over) tellStageDock();
+}
+
+function finishStageDrag(entry, cancelled = false) {
+  if (!entry.dragging || !entry.dock || entry.window.isDestroyed()) return false;
+  const result = finishStageDock(entry.dock, screen.getCursorScreenPoint(), cancelled);
+  entry.window.setBounds(result.state.bounds);
+  saveStageStateFor(entry.window);
+  entry.dock = null;
+  entry.dragging = false;
+  entry.finishing = true;
+  setTimeout(() => { entry.finishing = false; }, 100).unref?.();
+  tellStageDock();
+  if (result.dock && stage === entry) {
+    closeStageWindow('docked');
+    focusWindow();
+  }
+  return result.dock;
+}
+
 /** The picture in a window of its own, on a second screen: opened, or brought back in front. */
-function openStageWindow(projectId) {
+function openStageWindow(projectId, preferred = null) {
   if (!studio || !win || typeof projectId !== 'string' || !/^[\w-]+$/.test(projectId)) return false;
   if (stage) {
     if (stage.projectId === projectId) {
@@ -292,7 +371,7 @@ function openStageWindow(projectId) {
     }
     closeStageWindow('another project');
   }
-  const placement = placeStageWindow(screen.getAllDisplays(), readStageState(DATA), win.getBounds());
+  const placement = placeStageWindow(screen.getAllDisplays(), readStageState(DATA), win.getBounds(), stageBounds(preferred));
   const frame = new BaseWindow({
     ...placement.bounds,
     minWidth: 320,
@@ -317,30 +396,41 @@ function openStageWindow(projectId) {
   });
   view.setBackgroundColor('#000000');
   frame.contentView.addChildView(view);
-  stage = { window: frame, view, projectId, idle: null };
+  const entry = { window: frame, view, projectId, idle: null, dragging: false, finishing: false, dock: null, dropTarget: null, dropLocal: null };
+  stage = entry;
   opened.add({ id: stageWindowId(projectId), kind: 'stage', window: frame });
   fitStage();
   guard(view.webContents, (url) => Boolean(studio) && url.startsWith(`${studio.origin}/`));
   view.webContents.on('render-process-gone', (_event, details) => {
+    if (stage !== entry) return;
     log(`stage: renderer gone (${details.reason}, ${details.exitCode})\n`);
     if (details.reason !== 'clean-exit') closeStageWindow('page gone');
   });
   view.webContents.on('did-finish-load', () => {
+    if (stage !== entry) return;
     touchStageIdle();
     /* its page is up: the main one sends where its player is again (the stage opened before it could hear it) */
     tellStage('ready');
   });
   view.webContents.on('did-fail-load', (_event, code, description, url, mainFrame) => {
-    if (mainFrame && code !== -3) log(`stage: ${description} (${code}) loading ${url.replace(/key=[^&]+/, 'key=…')}\n`);
+    if (stage === entry && mainFrame && code !== -3) log(`stage: ${description} (${code}) loading ${url.replace(/key=[^&]+/, 'key=…')}\n`);
+  });
+  view.webContents.on('before-input-event', (event, input) => {
+    if (stage === entry && entry.dragging && input.type === 'keyDown' && input.key === 'Escape') {
+      event.preventDefault();
+      finishStageDrag(entry, true);
+    }
   });
   frame.on('resize', fitStage);
-  frame.on('resized', saveStageState);
-  frame.on('moved', saveStageState);
+  frame.on('resized', () => { if (stage === entry && !entry.dragging && !entry.finishing) saveStageStateFor(frame); });
+  frame.on('moved', () => { if (stage === entry && !entry.dragging && !entry.finishing) saveStageStateFor(frame); });
+  frame.on('blur', () => { if (stage === entry && entry.dragging) finishStageDrag(entry, true); });
   /* closed by the person: the main window keeps its picture, and says it may be shown again */
   frame.on('closed', () => { if (stage?.window === frame) closeStageWindow('closed'); });
   frame.show();
   void view.webContents.loadURL(stageAddress(projectId));
   tellStage('opened');
+  tellStageDock();
   return true;
 }
 
@@ -357,6 +447,7 @@ function closeStageWindow(reason = 'closed') {
   }
   if (reason !== 'closed') log(`stage: closed (${reason})\n`);
   tellStage(reason);
+  tellStageDock();
 }
 
 /** Where a stage window was left when it is closed from this side (its own file, stage-window.mjs). */
@@ -884,8 +975,8 @@ async function start() {
   win.on('resize', layout);
   /* the taskbar button a turn's notification set flashing (noticeTurn) stops once the window is in front */
   if (windows) win.on('focus', () => win?.flashFrame(false));
-  win.on('resized', saveState);
-  win.on('moved', saveState);
+  win.on('resized', () => { saveState(); refreshStageTarget(); });
+  win.on('moved', () => { saveState(); refreshStageTarget(); });
   win.on('enter-full-screen', () => broadcast('desktop:full-screen', true));
   win.on('leave-full-screen', () => broadcast('desktop:full-screen', false));
   cancelWindowClose = keepWindowOnClose(win, { mac, isQuitting: () => quitting, save: saveState });
@@ -957,15 +1048,30 @@ async function start() {
 
   /* ── the stage window (W2): the picture on a second screen, sharing this page's project and its player ── */
   ipcMain.handle('desktop:stage:open', (event, opts) => {
-    if (!fromPage(event)) return { ok: false, open: false };
-    return { ok: openStageWindow(typeof opts?.projectId === 'string' ? opts.projectId : ''), open: Boolean(stage) };
+    const projectId = activePageProject(event);
+    if (!projectId) return { ok: false, open: Boolean(stage) };
+    return { ok: openStageWindow(projectId, opts?.bounds), open: Boolean(stage) };
   });
   ipcMain.handle('desktop:stage:close', (event) => {
-    if (!fromPage(event)) return { ok: false };
-    closeStageWindow('recalled');
+    if (fromStage(event)) closeStageWindow('recalled');
+    else if (stage && activePageProject(event) === stage.projectId) closeStageWindow('recalled');
+    else return { ok: false };
     return { ok: true };
   });
   ipcMain.handle('desktop:stage:status', (event) => (fromHost(event) ? { open: Boolean(stage), projectId: stage?.projectId ?? null } : { open: false, projectId: null }));
+  ipcMain.on('desktop:stage:minimize', (event) => {
+    if (!fromStage(event) || !stage || stage.window.isDestroyed()) return;
+    if (stage.dragging) finishStageDrag(stage, true);
+    stage.window.minimize();
+  });
+  ipcMain.on('desktop:stage:dock:target', (event, rect) => {
+    const projectId = activePageProject(event);
+    if (projectId && stage?.projectId === projectId) registerStageTarget(projectId, rect);
+  });
+  ipcMain.on('desktop:stage:drag:start', (event) => { if (fromStage(event) && stage) startStageDrag(stage); });
+  ipcMain.on('desktop:stage:drag:move', (event) => { if (fromStage(event) && stage) moveStageDrag(stage); });
+  ipcMain.on('desktop:stage:drag:end', (event) => { if (fromStage(event) && stage) finishStageDrag(stage); });
+  ipcMain.on('desktop:stage:drag:cancel', (event) => { if (fromStage(event) && stage) finishStageDrag(stage, true); });
   /* ── satellite windows (P3): a panel in a window of its own ── */
   ipcMain.handle('desktop:satellite:open', (event, opts) => {
     if (!fromPage(event)) return { ok: false };
@@ -983,7 +1089,7 @@ async function start() {
   /* the main window's player, passed on to the stage window: it seeks when it drifts, and plays on the same line */
   ipcMain.on('desktop:stage:playhead', (event, value) => {
     /* only the page in front: a tab behind it would talk over the film being watched */
-    if (!fromPage(event) || !stage || activeView()?.webContents !== event.sender || !value || typeof value !== 'object') return;
+    if (!fromPage(event) || !stage || activePageProject(event) !== stage.projectId || !value || typeof value !== 'object') return;
     const t = Number(value.t);
     const rate = Number(value.rate);
     if (!Number.isFinite(t) || !Number.isFinite(rate)) return;

@@ -80,15 +80,16 @@ function fitInto(bounds, area) {
  * when there is one (the point of it), else over the main window's display at its right edge. `mainBounds`: the main
  * window's; null on a first launch without one.
  */
-export function placeStageWindow(displays, saved, mainBounds) {
+export function placeStageWindow(displays, saved, mainBounds, preferred = null) {
   const list = Array.isArray(displays) ? displays : [];
   if (!list.length) {
-    return { displayId: null, bounds: saved?.bounds ?? { ...STAGE_FIRST, x: 0, y: 0 } };
+    return { displayId: null, bounds: preferred ?? saved?.bounds ?? { ...STAGE_FIRST, x: 0, y: 0 } };
   }
-  if (saved?.bounds && Number.isFinite(saved.bounds.x) && Number.isFinite(saved.bounds.y)) {
-    const display = list.find((candidate) => candidate.id === saved.displayId) ?? displayOf(list, saved.bounds);
+  if (preferred || (saved?.bounds && Number.isFinite(saved.bounds.x) && Number.isFinite(saved.bounds.y))) {
+    const bounds = preferred ?? saved.bounds;
+    const display = (preferred ? displayOf(list, bounds) : null) ?? list.find((candidate) => candidate.id === saved.displayId) ?? displayOf(list, bounds);
     const area = display?.workArea ?? display?.bounds;
-    return { displayId: display?.id ?? null, bounds: fitInto(saved.bounds, area) };
+    return { displayId: display?.id ?? null, bounds: fitInto(bounds, area) };
   }
   const mainDisplay = mainBounds ? displayOf(list, mainBounds) : list[0];
   const second = list.find((display) => display.id !== mainDisplay?.id) ?? null;

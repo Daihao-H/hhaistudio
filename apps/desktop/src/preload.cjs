@@ -49,13 +49,20 @@ contextBridge.exposeInMainWorld('openfilmNative', {
 
   /* the stage window (W2): the picture alone on a second screen, following this page's player */
   stage: {
-    open: (projectId) => ipcRenderer.invoke('desktop:stage:open', { projectId }),
+    open: (projectId, bounds) => ipcRenderer.invoke('desktop:stage:open', { projectId, bounds: bounds ?? null }),
     close: () => ipcRenderer.invoke('desktop:stage:close'),
+    minimize: () => ipcRenderer.send('desktop:stage:minimize'),
     status: () => ipcRenderer.invoke('desktop:stage:status'),
     onChange: on('desktop:stage:state'),
     /* where the film is on this page's player: sent to the stage window, which seeks when it drifts */
     playhead: (state) => ipcRenderer.send('desktop:stage:playhead', state ?? null),
     onPlayhead: on('desktop:stage:playhead'),
+    dockTarget: (rect) => ipcRenderer.send('desktop:stage:dock:target', rect ?? null),
+    dragStart: () => ipcRenderer.send('desktop:stage:drag:start'),
+    dragMove: () => ipcRenderer.send('desktop:stage:drag:move'),
+    dragEnd: () => ipcRenderer.send('desktop:stage:drag:end'),
+    dragCancel: () => ipcRenderer.send('desktop:stage:drag:cancel'),
+    onDock: on('desktop:stage:dock'),
   },
 
   /* the satellite windows (P3): the mixer, the scopes or the library in a window of its own */

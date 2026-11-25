@@ -79,6 +79,7 @@ import { chartAttrsFromSpecJson } from '@/lib/chart/clip-binding';
 import { checkStaged, stageDrop, stagedOps, type StageProblem, type StagedItem } from '@/lib/staging-queue';
 import { useAgentCollabText } from '@/lib/agent-collab-text';
 import { createPlayheadPublisher, isStageScope, useStageWindowState } from '@/lib/stage-window';
+import { detachedStageBounds, pointerInWindow, type ScreenPoint } from '@/lib/stage-detach';
 import { useStageText } from '@/lib/stage-window-text';
 import { StageWindowView } from '@/components/StageWindowView';
 import { StagingQueue } from '@/components/StagingQueue';
@@ -107,7 +108,7 @@ import { askSettingsCard, useSettings } from './settings/use-settings';
 import { DesktopDialog } from './DesktopDialog';
 import type { ContextMenuEntry } from './ContextMenu';
 import { readCanvasDoc, type CanvasDoc } from '../lib/canvas';
-import { HOST_PANEL_WIDTH, studioHost, useHostPanel, type HostPanel, type StageBox, type StudioCommand, type StudioRef } from '../lib/host';
+import { HOST_PANEL_WIDTH, studioHost, useHostPanel, type HostPanel, type HostStageDockState, type HostStageRect, type StageBox, type StudioCommand, type StudioRef } from '../lib/host';
 import { clipRef, fileRef, layerRef, markRange, momentRef, rangeRef, regionRef, stillUrl, subtitleRef, trackRef, type ClipFrameSource, type FilmRange } from '@/lib/studio-refs';
 import { boxNow, chatPointOf, draftBoxesAt, draftMarksOf, sameClip, NO_DRAFT, type DraftMarks, type PictureMarks } from '@/lib/chat-marks';
 import { usePageChanges } from './use-page-changes';
@@ -211,6 +212,15 @@ const MAC = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator
 /** Which the media pane shows, the project's media or Saved: kept while Studio is open, across projects. */
 /** The media shown: the project's own, or Saved. */
 type MediaScope = 'project' | 'saved';
+type ViewerDetachGesture = {
+  pointerId: number;
+  handle: HTMLSpanElement;
+  screenStart: ScreenPoint;
+  clientStart: ScreenPoint;
+  viewer: HostStageRect;
+  opened: boolean;
+};
+type ViewerDetachGhost = HostStageRect & { left: number; top: number };
 const MEDIA_SCOPE: { current: MediaScope } = { current: 'project' };
 /** where the app's panel starts: under Studio's top bar (its h-8) */
 const HOST_PANEL_TOP = 32;
@@ -661,6 +671,98 @@ export function ProjectView({ projectId, onProject, onLeave }: {
   const stageState = useStageWindowState();
   /* this page is the stage window's: it follows, it does not lead (and it has no editor panes to reflow) */
   const stageExternal = !stagePage && Boolean(stageNative && stageState.open && stageState.projectId === projectId);
+  const [stageDock, setStageDock] = React.useState<HostStageDockState>({ open: false, projectId: null, active: false, over: false });
+  const viewerPaneRef = React.useRef<HTMLDivElement>(null);
+  const detachGesture = React.useRef<ViewerDetachGesture | null>(null);
+  const [viewerDetach, setViewerDetach] = React.useState<ViewerDetachGhost | null>(null);
+  const cancelViewerDetach = React.useCallback(() => {
+    const gesture = detachGesture.current;
+    detachGesture.current = null;
+    setViewerDetach(null);
+    if (gesture?.handle.hasPointerCapture(gesture.pointerId)) gesture.handle.releasePointerCapture(gesture.pointerId);
+  }, []);
+  const beginViewerDetach = (event: React.PointerEvent<HTMLSpanElement>) => {
+    if (event.button !== 0 || !stageNative || stageExternal || canvasOpen || detachGesture.current) return;
+    const rect = event.currentTarget.closest<HTMLElement>('[data-viewer-pane]')?.getBoundingClientRect();
+    if (!rect || rect.width < 240 || rect.height < 160) return;
+    event.preventDefault();
+    event.currentTarget.setPointerCapture(event.pointerId);
+    detachGesture.current = {
+      pointerId: event.pointerId,
+      handle: event.currentTarget,
+      screenStart: { x: event.screenX, y: event.screenY },
+      clientStart: { x: event.clientX, y: event.clientY },
+      viewer: { x: rect.left, y: rect.top, width: rect.width, height: rect.height },
+      opened: false,
+    };
+  };
+  const moveViewerDetach = (event: React.PointerEvent<HTMLSpanElement>) => {
+    const gesture = detachGesture.current;
+    if (!gesture || gesture.pointerId !== event.pointerId || !stageNative) return;
+    const pointer = { x: event.screenX, y: event.screenY };
+    if (Math.hypot(pointer.x - gesture.screenStart.x, pointer.y - gesture.screenStart.y) < 6) return;
+    const bounds = detachedStageBounds(gesture.viewer, gesture.screenStart, pointer);
+    if (!bounds) return;
+    setViewerDetach({
+      ...bounds,
+      left: gesture.viewer.x + event.clientX - gesture.clientStart.x,
+      top: gesture.viewer.y + event.clientY - gesture.clientStart.y,
+    });
+    const main = { x: window.screenX, y: window.screenY, width: window.innerWidth, height: window.innerHeight };
+    if (pointerInWindow(pointer, main)) return;
+    event.preventDefault();
+    gesture.opened = true;
+    detachGesture.current = null;
+    setViewerDetach(null);
+    if (gesture.handle.hasPointerCapture(gesture.pointerId)) gesture.handle.releasePointerCapture(gesture.pointerId);
+    void stageNative.open(projectId, bounds);
+  };
+  const endViewerDetach = (event: React.PointerEvent<HTMLSpanElement>) => {
+    if (detachGesture.current?.pointerId === event.pointerId) cancelViewerDetach();
+  };
+  React.useEffect(() => stageNative?.onDock(setStageDock) ?? (() => {}), [stageNative]);
+  React.useEffect(() => {
+    if (!stageExternal || !stageNative || canvasOpen) return undefined;
+    const report = () => {
+      const rect = viewerPaneRef.current?.getBoundingClientRect();
+      stageNative.dockTarget(rect && rect.width > 0 && rect.height > 0 ? { x: rect.left, y: rect.top, width: rect.width, height: rect.height } : null);
+    };
+    report();
+    const frame = requestAnimationFrame(report);
+    const observer = new ResizeObserver(report);
+    if (viewerPaneRef.current) observer.observe(viewerPaneRef.current);
+    window.addEventListener('resize', report);
+    window.addEventListener('move', report);
+    return () => {
+      cancelAnimationFrame(frame);
+      observer.disconnect();
+      window.removeEventListener('resize', report);
+      window.removeEventListener('move', report);
+      stageNative.dockTarget(null);
+    };
+  }, [stageExternal, stageNative, canvasOpen]);
+  React.useEffect(() => {
+    const escape = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || !detachGesture.current) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      cancelViewerDetach();
+    };
+    window.addEventListener('keydown', escape, true);
+    return () => window.removeEventListener('keydown', escape, true);
+  }, [cancelViewerDetach]);
+  React.useEffect(() => {
+    if (stagePage || !stageNative) return undefined;
+    const toggle = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (event.defaultPrevented || event.repeat || !event.ctrlKey || !event.shiftKey || event.altKey || event.metaKey || event.key.toLowerCase() !== 'm' || isTypingTarget(target) || target?.closest?.('[role="dialog"]')) return;
+      event.preventDefault();
+      if (stageExternal) void stageNative.close();
+      else void stageNative.open(projectId);
+    };
+    window.addEventListener('keydown', toggle, true);
+    return () => window.removeEventListener('keydown', toggle, true);
+  }, [stagePage, stageNative, stageExternal, projectId]);
   React.useEffect(() => {
     if (!stageExternal || !stageNative) return undefined;
     const p = player.current;
@@ -684,7 +786,7 @@ export function ProjectView({ projectId, onProject, onLeave }: {
     const open = Boolean(stageNative && stageState.open && stageState.projectId === projectId);
     const was = stageWasOpen.current;
     stageWasOpen.current = open;
-    if (was && !open && stageState.reason && stageState.reason !== 'recalled') toast.show(stageWords('closed'));
+    if (was && !open && stageState.reason && stageState.reason !== 'recalled' && stageState.reason !== 'docked') toast.show(stageWords('closed'));
   }, [stageState, projectId, stageNative, toast, stageWords]);
   const timeRef = React.useRef(0);
   timeRef.current = timeMs;
@@ -1182,9 +1284,8 @@ export function ProjectView({ projectId, onProject, onLeave }: {
     });
   }, [cuePick]);
   const freeFrames = (layout: WorkspaceLayout) => layout.tree ? dockFrames(layout.tree, workspaceViewport, visibleDockPanels(layout, Boolean(studioHost?.panel))) : null;
-  /* the stage in a window of its own: its pane is not laid out, and the dock gives the room to the rest (W2) */
-  const shownPrefs: WorkspaceLayout = stageExternal ? { ...editPrefs, stage: false } : editPrefs;
-  const editFree = freeFrames(shownPrefs);
+  /* an external monitor keeps its original slot, so returning to the editor does not reflow or rebuild it */
+  const editFree = freeFrames(editPrefs);
   const canvasFree = freeFrames(canvasPrefs);
   const freeGeometry = canvasOpen ? canvasFree : editFree;
   const freeStyle = (panel: DockPanel): React.CSSProperties => {
@@ -5509,6 +5610,15 @@ export function ProjectView({ projectId, onProject, onLeave }: {
               app's own panel (lib/host.ts `panel`), which sits left of this, under the top bar: room left for it */}
           <section ref={dockColRef} inert={canvasOpen} aria-hidden={canvasOpen} className="relative flex min-h-0 min-w-0 flex-col bg-[var(--dock-line)]"
             style={{ gridArea: 'main', paddingTop: DOCK_GAP, ...(editFree ? null : insetStyle(editDock)), ...(canvasOpen ? { visibility: 'hidden', opacity: 0 } : null) }}>
+            {viewerDetach ? (
+              <div aria-hidden className="pointer-events-none fixed z-[100] rounded-lg border border-[var(--accent)] bg-black/80 shadow-2xl ring-2 ring-[var(--accent)]/35"
+                style={{ left: viewerDetach.left, top: viewerDetach.top, width: viewerDetach.width, height: viewerDetach.height }}>
+                <div className="flex h-full flex-col items-center justify-center gap-2 text-center text-[13px] text-white/85">
+                  <MonitorUp size={24} />
+                  <span>{stageWords('openInWindowHint')}</span>
+                </div>
+              </div>
+            ) : null}
             {stageExternal ? (
               <div data-stage-external className="relative z-20 flex h-7 shrink-0 items-center gap-2 bg-[var(--bg-panel)] px-3 text-[12px] text-[var(--text-muted)]">
                 <MonitorUp size={14} className="shrink-0" />
@@ -5548,7 +5658,7 @@ export function ProjectView({ projectId, onProject, onLeave }: {
                 </>
               ) : null}
 
-              <div className={`${PANE} min-w-0 flex-1 bg-[var(--bg-viewer)]`} data-viewer-pane="" style={{ order: 50, ...freeStyle('viewer'), ...(stageExternal ? { display: 'none' } : null) }}>
+              <div ref={viewerPaneRef} className={`${PANE} relative min-w-0 flex-1 bg-[var(--bg-viewer)]`} data-viewer-pane="" style={{ order: 50, ...freeStyle('viewer') }}>
                 <div className={PANE_BAR}>
                   <Tooltip label={t(layersShown ? 'layers.hidePane' : 'layers.showPane')} side="bottom">
                     <button type="button"
@@ -5571,7 +5681,14 @@ export function ProjectView({ projectId, onProject, onLeave }: {
                       </button>
                     </Tooltip>
                   ) : null}
-                  <span className="min-w-0 flex-1" />
+                  <span role="button" tabIndex={0} aria-label={stageWords('dragHandle')} title={stageWords('openInWindowHint')} data-stage-drag-handle=""
+                    className="min-h-5 min-w-8 flex-1 cursor-grab touch-none rounded-sm outline-none active:cursor-grabbing hover:bg-[var(--bg-hover)] focus-visible:ring-1 focus-visible:ring-[var(--accent)]"
+                    onPointerDown={beginViewerDetach} onPointerMove={moveViewerDetach} onPointerUp={endViewerDetach} onPointerCancel={endViewerDetach}
+                    onLostPointerCapture={endViewerDetach} onKeyDown={(event) => {
+                      if (!stageNative || (event.key !== 'Enter' && event.key !== ' ')) return;
+                      event.preventDefault();
+                      void stageNative.open(projectId);
+                    }} />
                   <Tooltip label={t(inspectorOpen ? 'inspector.hide' : 'inspector.show')} side="bottom">
                     <button type="button" onClick={() => setInspectorOpen(!inspectorOpen)}
                       aria-label={t(inspectorOpen ? 'inspector.hide' : 'inspector.show')}
@@ -5580,6 +5697,16 @@ export function ProjectView({ projectId, onProject, onLeave }: {
                     </button>
                   </Tooltip>
                 </div>
+                {stageExternal ? (
+                  <div data-stage-dock-target="" aria-live="polite" className={`absolute inset-x-0 bottom-0 top-8 z-50 flex items-center justify-center bg-[var(--bg-viewer)] transition-shadow ${stageDock.active && stageDock.over ? 'shadow-[inset_0_0_0_3px_var(--accent)]' : ''}`}>
+                    <div className="pointer-events-none flex max-w-[80%] flex-col items-center gap-2 rounded-xl border border-dashed px-6 py-5 text-center text-[13px] text-[var(--text-muted)]"
+                      style={{ borderColor: stageDock.active && stageDock.over ? 'var(--accent)' : 'var(--border)' }}>
+                      <MonitorUp size={24} className={stageDock.active && stageDock.over ? 'text-[var(--accent)]' : ''} />
+                      <span>{stageWords(stageDock.active && stageDock.over ? 'releaseToDock' : 'shownOnSecondScreen')}</span>
+                      <button type="button" onClick={() => void stageNative?.close()} className="pointer-events-auto rounded-md bg-[var(--primary)] px-3 py-1.5 text-[12px] text-[var(--on-primary)] hover:bg-[var(--primary-hover)]">{stageWords('recall')}</button>
+                    </div>
+                  </div>
+                ) : null}
                 <input ref={relinkInputRef} type="file" accept="video/*,image/*,audio/*" className="hidden"
                   onChange={(e) => {
                     const picked = e.target.files?.[0];

@@ -5,7 +5,7 @@
  * tested without a browser (stage-window.test.ts).
  */
 import * as React from 'react';
-import { studioHost, type HostPlayhead, type HostStageState } from './host.ts';
+import { studioHost, type HostPlayhead, type HostStageState, type StudioHost } from './host.ts';
 
 /** The query the stage window's page is opened with (`?scope=stage`): the picture alone, no editor mounted. */
 export const STAGE_SCOPE = 'stage';
@@ -67,15 +67,29 @@ export function createPlayheadPublisher(
   };
 }
 
+type StageStatusSource = Pick<NonNullable<StudioHost['stageWindow']>, 'onChange' | 'status'>;
+
+export function listenStageWindowState(stage: StageStatusSource, setState: (state: HostStageState) => void): () => void {
+  let listening = true;
+  let changed = false;
+  const stop = stage.onChange((next) => {
+    if (!listening) return;
+    changed = true;
+    setState(next);
+  });
+  void stage.status().then((next) => {
+    if (listening && !changed) setState(next);
+  }, () => { /* no stage window to ask */ });
+  return () => { listening = false; stop(); };
+}
+
 /** Whether the stage window is open, and the project it shows: the main window draws its recall strip by this. */
 export function useStageWindowState(): HostStageState {
   const stage = studioHost?.stageWindow ?? null;
   const [state, setState] = React.useState<HostStageState>({ open: false, projectId: null });
   React.useEffect(() => {
     if (!stage) return undefined;
-    const stop = stage.onChange(setState);
-    void stage.status().then(setState, () => { /* no stage window to ask */ });
-    return stop;
+    return listenStageWindowState(stage, setState);
   }, [stage]);
   return state;
 }

@@ -29,6 +29,23 @@ test('the stage comes back where it was left, made to fit its display', () => {
   assert.equal(fitted.bounds.x, 1512 + 1920 - 1000);
 });
 
+test('a Viewer drag supplies its own size and offset instead of the saved Stage position', () => {
+  const displays = [display(1, 0, 1512), display(2, 1512, 1920)];
+  const saved = { displayId: 2, bounds: { x: 1600, y: 40, width: 1000, height: 700 } };
+  const preferred = { x: 1700, y: 250, width: 800, height: 450 };
+  assert.deepEqual(placeStageWindow(displays, saved, null, preferred), { displayId: 2, bounds: preferred });
+  const off = { x: 3500, y: 250, width: 800, height: 450 };
+  assert.deepEqual(placeStageWindow(displays, saved, null, off), {
+    displayId: 2,
+    bounds: { x: 1512 + 1920 - 800, y: 250, width: 800, height: 450 },
+  });
+});
+
+test('preferred Stage bounds also stand in without a display list', () => {
+  const preferred = { x: 120, y: 80, width: 640, height: 360 };
+  assert.deepEqual(placeStageWindow([], null, null, preferred), { displayId: null, bounds: preferred });
+});
+
 test('the stage state is read back; a broken file is a first launch', () => {
   const dir = mkdtempSync(join(tmpdir(), 'of-stage-'));
   assert.equal(readStageState(dir), null);

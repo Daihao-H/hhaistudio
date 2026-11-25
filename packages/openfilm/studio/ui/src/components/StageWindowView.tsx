@@ -5,11 +5,11 @@
  * and seeks when it is more than 80 ms off it (lib/stage-window).
  */
 import * as React from 'react';
-import { Maximize2, Minimize2, ZoomIn, ZoomOut } from 'lucide-react';
+import { ArrowLeftToLine, GripHorizontal, Maximize2, Minimize2, Minus, X, ZoomIn, ZoomOut } from 'lucide-react';
 import { Preview, type FilmInfo, type PlayedReport, type PreviewHandle } from '@/editor/Preview';
 import type { ClipSpan } from '@/lib/film-shape';
 import { formatTimecode } from '@/lib/timecode';
-import { studioHost, type HostPlayhead } from '@/lib/host';
+import { studioHost, type HostPlayhead, type HostStageDockState } from '@/lib/host';
 import { needsCorrection, playheadAt } from '@/lib/stage-window';
 import { useStageText } from '@/lib/stage-window-text';
 
@@ -35,8 +35,43 @@ export function StageWindowView({ projectId, preview, folder, stage, fps, waitin
   const [shown, setShown] = React.useState<HostPlayhead | null>(null);
   const [zoom, setZoom] = React.useState(1);
   const [full, setFull] = React.useState(false);
+  const [dock, setDock] = React.useState<HostStageDockState>({ open: true, projectId, active: false, over: false });
+  const dragPointer = React.useRef<number | null>(null);
+  const host = studioHost?.stageWindow;
   /* where the master's line was when its last playhead came: this page's clock, not the film's */
   const line = React.useRef<{ playhead: HostPlayhead; at: number } | null>(null);
+
+  React.useEffect(() => host?.onDock(setDock) ?? (() => {}), [host]);
+  React.useEffect(() => {
+    const escape = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || dragPointer.current == null) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      host?.dragCancel();
+      dragPointer.current = null;
+    };
+    window.addEventListener('keydown', escape, true);
+    return () => window.removeEventListener('keydown', escape, true);
+  }, [host]);
+  const startDrag = (event: React.PointerEvent<HTMLDivElement>) => {
+    if (event.button !== 0 || !host || dragPointer.current != null) return;
+    event.preventDefault();
+    event.currentTarget.setPointerCapture(event.pointerId);
+    dragPointer.current = event.pointerId;
+    host.dragStart();
+  };
+  const moveDrag = (event: React.PointerEvent<HTMLDivElement>) => {
+    if (dragPointer.current !== event.pointerId) return;
+    event.preventDefault();
+    host?.dragMove();
+  };
+  const finishDrag = (event: React.PointerEvent<HTMLDivElement>, cancelled = false) => {
+    if (dragPointer.current !== event.pointerId) return;
+    dragPointer.current = null;
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
+    if (cancelled) host?.dragCancel();
+    else host?.dragEnd();
+  };
 
   React.useEffect(() => {
     const host = studioHost?.stageWindow;
@@ -78,7 +113,27 @@ export function StageWindowView({ projectId, preview, folder, stage, fps, waitin
   const now = line.current ? playheadAt(line.current.playhead, performance.now() - line.current.at) : (shown?.t ?? 0);
 
   return (
-    <div data-stage-window={projectId} className="flex h-screen w-screen flex-col overflow-hidden bg-black text-white">
+    <div data-stage-window={projectId} className="group/stage flex h-screen w-screen flex-col overflow-hidden bg-black text-white">
+      {host ? (
+        <div data-stage-drag-handle="" aria-label={text('dragHandle')} title={text('openInWindowHint')}
+          className={`relative flex h-8 shrink-0 touch-none select-none items-center border-b bg-black/95 px-2 ${dock.active && dock.over ? 'border-[var(--accent)]' : 'border-white/10'} ${dock.active ? 'cursor-grabbing' : 'cursor-grab'}`}
+          onPointerDown={startDrag} onPointerMove={moveDrag} onPointerUp={(event) => finishDrag(event)} onPointerCancel={(event) => finishDrag(event, true)}
+          onLostPointerCapture={(event) => finishDrag(event, true)}>
+          <GripHorizontal size={15} className="shrink-0 text-white/35" aria-hidden />
+          <span className="min-w-0 flex-1 truncate px-2 text-[11px] text-white/45">{text('monitor')}</span>
+          {dock.active ? (
+            <span role="status" className={`pointer-events-none absolute inset-x-0 top-8 mx-auto w-fit max-w-[90%] rounded-md px-3 py-1.5 text-center text-[12px] shadow-xl ${dock.over ? 'bg-[var(--accent)] text-white' : 'bg-black/85 text-white/80'}`}>
+              {text(dock.over ? 'releaseToDock' : 'dragHandle')}
+            </span>
+          ) : null}
+          <button type="button" aria-label={text('dock')} title={text('dock')} onPointerDown={(event) => event.stopPropagation()} onClick={() => void host.close()}
+            className="rounded p-1 text-white/55 hover:bg-white/10 hover:text-white"><ArrowLeftToLine size={14} /></button>
+          <button type="button" aria-label={text('minimize')} title={text('minimize')} onPointerDown={(event) => event.stopPropagation()} onClick={() => host.minimize()}
+            className="rounded p-1 text-white/55 hover:bg-white/10 hover:text-white"><Minus size={14} /></button>
+          <button type="button" aria-label={text('close')} title={text('close')} onPointerDown={(event) => event.stopPropagation()} onClick={() => void host.close()}
+            className="rounded p-1 text-white/55 hover:bg-white/10 hover:text-white"><X size={14} /></button>
+        </div>
+      ) : null}
       <div className="relative min-h-0 flex-1 overflow-hidden">
         <div className="absolute inset-0" style={{ transform: zoom === 1 ? undefined : `scale(${zoom})`, transformOrigin: 'center' }}>
           <Preview ref={preview} folder={folder} stage={stage} time={() => now} fps={fps} waiting={waiting} onInfo={onInfo} onKey={onKey} onError={onError} onPlayed={onPlayed} onSpans={onSpans} onUndecoded={onUndecoded} onShown={onShown}>

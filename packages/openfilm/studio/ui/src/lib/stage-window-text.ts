@@ -16,12 +16,18 @@ export type StageTextKey =
   | 'zoomIn'
   | 'zoomOut'
   | 'fullscreen'
-  | 'exitFullscreen';
+  | 'exitFullscreen'
+  | 'dragHandle'
+  | 'releaseToDock'
+  | 'dock'
+  | 'minimize'
+  | 'close'
+  | 'openInWindowHint';
 
 const TEXT: Record<Language, Record<StageTextKey, string>> = {
   'zh-CN': {
     openInWindow: '在新窗口显示',
-    shownOnSecondScreen: '画面已在第二屏显示',
+    shownOnSecondScreen: '画面已在独立窗口显示',
     recall: '召回',
     closed: '监看窗口已关闭，画面已回到主窗',
     monitor: '监看',
@@ -30,10 +36,16 @@ const TEXT: Record<Language, Record<StageTextKey, string>> = {
     zoomOut: '缩小',
     fullscreen: '全屏',
     exitFullscreen: '退出全屏',
+    dragHandle: '拖动监看窗口',
+    releaseToDock: '松开以回到主窗口',
+    dock: '回到主窗口',
+    minimize: '最小化',
+    close: '关闭监看窗口',
+    openInWindowHint: '拖出 Viewer，或按 Ctrl+Shift+M',
   },
   en: {
     openInWindow: 'Show in its own window',
-    shownOnSecondScreen: 'Picture shown on the second screen',
+    shownOnSecondScreen: 'Picture shown in its own window',
     recall: 'Bring back',
     closed: 'The monitor window closed; the picture is back here',
     monitor: 'Monitor',
@@ -42,10 +54,16 @@ const TEXT: Record<Language, Record<StageTextKey, string>> = {
     zoomOut: 'Zoom out',
     fullscreen: 'Full screen',
     exitFullscreen: 'Leave full screen',
+    dragHandle: 'Drag the monitor window',
+    releaseToDock: 'Release to return to the main window',
+    dock: 'Return to main window',
+    minimize: 'Minimize',
+    close: 'Close monitor window',
+    openInWindowHint: 'Drag out the Viewer, or press Ctrl+Shift+M',
   },
   ja: {
     openInWindow: '別ウィンドウで表示',
-    shownOnSecondScreen: '映像はセカンドスクリーンに表示中',
+    shownOnSecondScreen: '映像は独立したウィンドウに表示中',
     recall: '呼び戻す',
     closed: 'モニターウィンドウが閉じました。映像はメインに戻っています',
     monitor: 'モニター',
@@ -54,10 +72,16 @@ const TEXT: Record<Language, Record<StageTextKey, string>> = {
     zoomOut: '縮小',
     fullscreen: '全画面',
     exitFullscreen: '全画面を終了',
+    dragHandle: 'モニターウィンドウをドラッグ',
+    releaseToDock: '離すとメインウィンドウに戻ります',
+    dock: 'メインウィンドウに戻る',
+    minimize: '最小化',
+    close: 'モニターウィンドウを閉じる',
+    openInWindowHint: 'Viewer をドラッグするか、Ctrl+Shift+M を押します',
   },
   ko: {
     openInWindow: '새 창에서 보기',
-    shownOnSecondScreen: '화면이 두 번째 스크린에 표시 중',
+    shownOnSecondScreen: '화면이 독립 창에 표시 중',
     recall: '다시 가져오기',
     closed: '모니터 창이 닫혔습니다. 화면이 메인 창으로 돌아왔습니다',
     monitor: '모니터',
@@ -66,10 +90,16 @@ const TEXT: Record<Language, Record<StageTextKey, string>> = {
     zoomOut: '축소',
     fullscreen: '전체 화면',
     exitFullscreen: '전체 화면 종료',
+    dragHandle: '모니터 창 드래그',
+    releaseToDock: '놓으면 메인 창으로 돌아갑니다',
+    dock: '메인 창으로 돌아가기',
+    minimize: '최소화',
+    close: '모니터 창 닫기',
+    openInWindowHint: 'Viewer를 드래그하거나 Ctrl+Shift+M을 누르세요',
   },
   es: {
     openInWindow: 'Mostrar en su propia ventana',
-    shownOnSecondScreen: 'La imagen se muestra en la segunda pantalla',
+    shownOnSecondScreen: 'La imagen se muestra en su propia ventana',
     recall: 'Recuperar',
     closed: 'Se cerró la ventana del monitor; la imagen vuelve aquí',
     monitor: 'Monitor',
@@ -78,6 +108,12 @@ const TEXT: Record<Language, Record<StageTextKey, string>> = {
     zoomOut: 'Reducir',
     fullscreen: 'Pantalla completa',
     exitFullscreen: 'Salir de pantalla completa',
+    dragHandle: 'Arrastrar la ventana del monitor',
+    releaseToDock: 'Suelta para volver a la ventana principal',
+    dock: 'Volver a la ventana principal',
+    minimize: 'Minimizar',
+    close: 'Cerrar la ventana del monitor',
+    openInWindowHint: 'Arrastra el Viewer o pulsa Ctrl+Shift+M',
   },
 };
 

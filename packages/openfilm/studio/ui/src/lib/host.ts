@@ -19,6 +19,10 @@ export type HostWritingModel = { agent: HostAgentId; options: Record<string, str
 
 /** The stage window: whether the picture is shown in a window of its own, and the project it shows (W2). */
 export interface HostStageState { open: boolean; projectId: string | null; reason?: string | null }
+/** Screen or content-relative geometry in device-independent pixels. */
+export interface HostStageRect { x: number; y: number; width: number; height: number }
+/** The native Stage drag and its visible dock preview. */
+export interface HostStageDockState { open: boolean; projectId: string | null; active: boolean; over: boolean }
 /** Where the main window's player is: the stage window follows it (film seconds, playing at `rate`). */
 export interface HostPlayhead { t: number; playing: boolean; rate: number; rev?: string | null }
 /** A panel shown in a window of its own (P3): which project, which panel. */
@@ -228,12 +232,20 @@ export interface StudioHost {
    * Nothing of the editor is mounted there, and closing it leaves the main window playing.
    */
   stageWindow?: {
-    open: (projectId: string) => Promise<{ ok: boolean; open: boolean }>;
+    open: (projectId: string, bounds?: HostStageRect | null) => Promise<{ ok: boolean; open: boolean }>;
     close: () => Promise<{ ok: boolean }>;
+    minimize: () => void;
     status: () => Promise<HostStageState>;
     onChange: (listener: (state: HostStageState) => void) => () => void;
     playhead: (playhead: HostPlayhead) => void;
     onPlayhead: (listener: (playhead: HostPlayhead) => void) => () => void;
+    /** The original Viewer slot, relative to the main window's content; null clears it. */
+    dockTarget: (rect: HostStageRect | null) => void;
+    dragStart: () => void;
+    dragMove: () => void;
+    dragEnd: () => void;
+    dragCancel: () => void;
+    onDock: (listener: (state: HostStageDockState) => void) => () => void;
   };
 
   /**

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { STAGE_DRIFT_MS, createPlayheadPublisher, driftMs, isStageScope, needsCorrection, playheadAt } from './stage-window.ts';
+import { STAGE_DRIFT_MS, createPlayheadPublisher, driftMs, isStageScope, listenStageWindowState, needsCorrection, playheadAt } from './stage-window.ts';
 
 test('the stage page returns the picture before any editor pane is reached (W2: nothing of the editor is mounted)', () => {
   /* read as text: no DOM is needed to say the early return stands before the panes the editor draws */
@@ -37,6 +37,24 @@ test('the stage seeks only past 80 ms of drift', () => {
   assert.equal(needsCorrection(1000, 1079), false);
   assert.equal(needsCorrection(1000, 1081), true);
   assert.equal(needsCorrection(1000, 1000, 0), false);
+});
+
+test('a late status answer cannot replace a newer Stage event or update after unsubscribe', async () => {
+  let listener: ((state: { open: boolean; projectId: string | null }) => void) | null = null;
+  let resolveStatus: ((state: { open: boolean; projectId: string | null }) => void) | null = null;
+  const stage = {
+    onChange(next: typeof listener) { listener = next; return () => { listener = null; }; },
+    status: () => new Promise<{ open: boolean; projectId: string | null }>((resolve) => { resolveStatus = resolve; }),
+  };
+  const seen: Array<{ open: boolean; projectId: string | null }> = [];
+  const stop = listenStageWindowState(stage, (state) => seen.push(state));
+  listener?.({ open: true, projectId: 'new' });
+  resolveStatus?.({ open: false, projectId: null });
+  await Promise.resolve();
+  assert.deepEqual(seen, [{ open: true, projectId: 'new' }]);
+  stop();
+  listener?.({ open: true, projectId: 'ignored' });
+  assert.deepEqual(seen, [{ open: true, projectId: 'new' }]);
 });
 
 test('the publisher sends now, then on its interval, until stopped', () => {
