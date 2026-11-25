@@ -98,6 +98,8 @@ export const UNSUPPORTED_REASONS: Readonly<Record<string, string>> = {
   [EFFECT_IDS.dropShadow]: 'effects.export.note.shadow',
   [EFFECT_IDS.stroke]: 'effects.export.note.stroke',
   [EFFECT_IDS.innerShadow]: 'effects.export.note.innerShadow',
+  /* E-14: matting needs a backend task and its result, not a filter over the finished frames */
+  [EFFECT_IDS.cutout]: 'effects.export.note.aiCutout',
 };
 
 /** The reason key for an effect the export cannot run; unknown ids get their own (it may be a newer plugin's). */

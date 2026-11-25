@@ -1,6 +1,7 @@
 /**
- * Built-in effect definitions: fixed items that mirror existing clip fields, and the first ten standard effects.
- * Every numeric default comes from defaults.ts; every preview is a structured FxStep, never a CSS string.
+ * Built-in effect definitions: fixed items that mirror existing clip fields, and the standard effects (E-16 adds three
+ * filters, E-14 reserves the AI cut-out). Every numeric default comes from defaults.ts; every preview is a structured
+ * FxStep, never a CSS string.
  *
  * Importing this module registers the builtins once. index.ts imports it for its side effect so component code only
  * ever needs the barrel.
@@ -253,6 +254,24 @@ export function registerBuiltins(): void {
       },
     },
     export: ffmpegExport(EFFECT_IDS.vignette),
+  });
+  /*
+   * E-14: the AI cut-out. It is registered now so it is one card like any other — catalogue, badge menu and chain all
+   * read this table — while the matting backend (D-13) is not connected: the preview says unsupported and the export
+   * carries an explicit note, instead of pretending to run.
+   */
+  registerEffect({
+    id: EFFECT_IDS.cutout,
+    category: 'ai',
+    title: 'effects.ai.cutout.title',
+    description: 'effects.ai.cutout.description',
+    params: [
+      spec(EFFECT_IDS.cutout, 'threshold', 'effects.param.threshold', 'percent', { min: 0, max: 100, step: 1 }),
+      spec(EFFECT_IDS.cutout, 'feather', 'effects.param.feather', 'number', { min: 0, max: 20, step: 0.5, unit: 'px' }),
+    ],
+    appliesTo: picture,
+    preview: { supported: false, toPreview: () => null },
+    export: noExportAdapter(),
   });
 
   /*

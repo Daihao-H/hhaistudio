@@ -71,6 +71,10 @@ test('the alpha effects are refused with a reason, and a fixed item is not an ex
     assert.equal(ffmpegStepOf(inst(id)), null, id);
     assert.match(unsupportedReasonOf(id), /^effects\.export\.note\./, id);
   }
+  /* E-14: the cut-out waits for the matting service, and says so by name */
+  assert.equal(hasFfmpegMapping(EFFECT_IDS.cutout), false);
+  assert.equal(ffmpegStepOf(inst(EFFECT_IDS.cutout)), null);
+  assert.equal(unsupportedReasonOf(EFFECT_IDS.cutout), 'effects.export.note.aiCutout');
   assert.equal(unsupportedReasonOf('vendor.thing'), 'effects.export.note.unknown');
   for (const id of [EFFECT_IDS.fixedMotion, EFFECT_IDS.fixedVolume, EFFECT_IDS.fixedChannelVolume]) {
     assert.equal(hasFfmpegMapping(id), false, 'a clip field is already in the frames');

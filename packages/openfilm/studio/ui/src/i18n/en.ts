@@ -3855,6 +3855,9 @@ export const en = {
       innerShadow: { title: 'Inner shadow', description: 'A shadow cast just inside the edges.' },
       vignette: { title: 'Vignette', description: 'Darken the edges to draw the eye to the center.' },
     },
+    ai: {
+      cutout: { title: 'AI cutout', description: 'Cut the subject out with AI matting. Needs the matting service.' },
+    },
     unknown: { title: 'Unrecognized effect', description: 'Kept in the project, but not shown in this version.' },
     source: { title: 'From source', description: 'An effect that came with the source media.' },
     param: {
@@ -3879,6 +3882,8 @@ export const en = {
       width: 'Width',
       angle: 'Angle',
       size: 'Size',
+      threshold: 'Threshold',
+      feather: 'Feather',
       style: 'Line style',
       color: 'Color',
       position: 'Position',
@@ -3905,6 +3910,7 @@ export const en = {
         shadow: 'A drop shadow needs the picture’s own alpha — not in the export yet.',
         stroke: 'A stroke follows the picture’s edges — not in the export yet.',
         innerShadow: 'An inner shadow needs the picture’s own alpha — not in the export yet.',
+        aiCutout: 'AI cutout needs the matting service, which is not connected yet.',
         unknown: 'This version does not know how to export this effect.',
       },
       /* `{n}` effects, `{m}` the ones left out */

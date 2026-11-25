@@ -34,7 +34,7 @@ test('register, retrieve and query by category', () => {
   registerEffect(extra);
   assert.equal(effectDefOf(extra.id), extra);
   assert.ok(effectsByCategory('audio').some((def) => def.id === extra.id));
-  assert.deepEqual(effectsByCategory('ai'), []);
+  assert.deepEqual(effectsByCategory('ai').map((def) => def.id), ['ai.cutout']);
   assert.equal(effectAppliesTo(extra, 'audio'), true);
   assert.equal(effectAppliesTo(extra, 'video'), false);
 });
@@ -42,6 +42,7 @@ test('register, retrieve and query by category', () => {
 test('the add menu filters fixed items and respects appliesTo', () => {
   const video = addableEffectsOf('video').map((def) => def.id);
   assert.ok(video.includes('adjust.brightness'));
+  assert.ok(video.includes('ai.cutout'), 'E-14: the cut-out is one more picture card');
   assert.ok(!video.some((id) => id.startsWith('fixed.')));
   assert.deepEqual(addableEffectsOf('audio').map((def) => def.id), [extra.id]);
 });

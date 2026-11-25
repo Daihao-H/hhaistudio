@@ -37,6 +37,8 @@ const PHRASES: Record<string, readonly string[]> = {
   'effects.perspective.dropShadow.title': ['投影', 'Drop shadow'],
   'effects.perspective.stroke.title': ['描边', 'Stroke'],
   'effects.perspective.innerShadow.title': ['内阴影', 'Inner shadow'],
+  'effects.ai.cutout.title': ['AI 抠图', 'AI cutout'],
+  'effects.ai.cutout.description': ['用 AI 抠像把主体从画面中分离，需要接入抠像服务。', 'Cut the subject out with AI matting. Needs the matting service.'],
   'effects.category.adjust': ['调整', 'Adjust'],
   'effects.category.blur-sharpen': ['模糊与锐化', 'Blur & sharpen'],
   'effects.category.perspective': ['透视', 'Perspective'],
@@ -74,6 +76,9 @@ test('a search matches titles, descriptions and category names by substring', ()
   assert.deepEqual(search('模糊与锐化').sort(), ['blur.directional', 'blur.gaussian', 'blur.mosaic', 'blur.sharpen']);
   /* four effects live under `blur.`: gaussian, sharpen, directional and mosaic */
   assert.deepEqual(search('blur').sort(), ['blur.directional', 'blur.gaussian', 'blur.mosaic', 'blur.sharpen']);
+  /* E-14: the cut-out answers to its own words, not to the keying category name */
+  assert.deepEqual(search('抠图'), ['ai.cutout']);
+  assert.deepEqual(search('cutout'), ['ai.cutout']);
 });
 
 test('descriptions take part in matching unless the caller opts out', () => {
@@ -89,7 +94,7 @@ test('an empty query filters nothing and hands back a shallow copy', () => {
   assert.deepEqual(ids(all), ids(VIDEO));
   assert.deepEqual(search('   '), ids(VIDEO));
   /* the input is never touched */
-  assert.equal(VIDEO.length, 13);
+  assert.equal(VIDEO.length, 14);
 });
 
 test('special characters are matched literally and never throw', () => {
@@ -112,7 +117,7 @@ test('the category is an intersection with the query, not a replacement for it',
 test('a medium drops fixed items and everything that does not apply', () => {
   const everything = [...effectRegistry.values()];
   const forVideo = searchEffects(everything, '', { resolve: RESOLVE, kind: 'video' });
-  assert.equal(forVideo.length, 13);
+  assert.equal(forVideo.length, 14);
   assert.deepEqual(forVideo.filter((def) => def.fixed === true), []);
   /* no addable audio effect exists yet, and the audio fixed items are not addable */
   assert.deepEqual(searchEffects(everything, '', { resolve: RESOLVE, kind: 'audio' }), []);
@@ -134,7 +139,7 @@ test('the category order is fixed and covers every registered category', () => {
 
 test('counts are the addable cards per category, in the fixed order', () => {
   assert.deepEqual(categoryCounts(VIDEO), {
-    adjust: 5, 'blur-sharpen': 4, perspective: 4, motion: 0, audio: 0, keying: 0, generate: 0, ai: 0,
+    adjust: 5, 'blur-sharpen': 4, perspective: 4, motion: 0, audio: 0, keying: 0, generate: 0, ai: 1,
   });
 });
 
@@ -148,7 +153,7 @@ test('grouping produces all eight buckets, empty ones included', () => {
     for (const def of bucket.defs) assert.equal(def.category, bucket.category);
   }
   assert.deepEqual(buckets.filter((bucket) => bucket.empty).map((bucket) => bucket.category),
-    ['motion', 'audio', 'keying', 'generate', 'ai']);
+    ['motion', 'audio', 'keying', 'generate']);
   assert.deepEqual(buckets.find((bucket) => bucket.category === 'blur-sharpen')?.defs.map((def) => def.id),
     ['blur.gaussian', 'blur.sharpen', 'blur.directional', 'blur.mosaic']);
 });

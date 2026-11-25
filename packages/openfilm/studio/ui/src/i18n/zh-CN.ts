@@ -3853,6 +3853,9 @@ export const zhCN: Words = {
       innerShadow: { title: '内阴影', description: '在画面边缘内侧生成阴影。' },
       vignette: { title: '暗角', description: '压暗画面四周，把视线收向中心。' },
     },
+    ai: {
+      cutout: { title: 'AI 抠图', description: '用 AI 抠像把主体从画面中分离，需要接入抠像服务。' },
+    },
     unknown: { title: '无法识别的效果', description: '已保留在工程里，当前版本不显示。' },
     source: { title: '来自素材', description: '随原始素材附带的效果。' },
     param: {
@@ -3877,6 +3880,8 @@ export const zhCN: Words = {
       width: '宽度',
       angle: '角度',
       size: '尺寸',
+      threshold: '阈值',
+      feather: '羽化',
       style: '线条样式',
       color: '颜色',
       position: '位置',
@@ -3902,6 +3907,7 @@ export const zhCN: Words = {
         shadow: '投影需要在画面自身的透明通道上合成，暂不参与导出。',
         stroke: '描边沿画面实际边缘绘制，暂不参与导出。',
         innerShadow: '内阴影需要在画面自身的透明通道上合成，暂不参与导出。',
+        aiCutout: 'AI 抠图需要接入抠像服务，目前尚未连接。',
         unknown: '当前版本还不知道如何导出这个效果。',
       },
       notes: '{m} 个效果仅预览、不会出现在导出结果中：{names}',
