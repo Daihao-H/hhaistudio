@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { chromium } from 'playwright-core';
@@ -215,4 +215,17 @@ test('a portal dialog can still select text, but its native drag ghost is stoppe
     assert.equal(state.prevented, true, 'the portal dragstart is cancelled by the capture guard');
     assert.equal(state.pictures, 0, 'no drag ghost follows in a portal either');
   });
+});
+
+test('both editor entry points install the native drag guard', async () => {
+  /* Studio's own page and the desktop shell have separate entry files. A guard added to only one leaves the other
+     window painting text ghosts, so both must call it. */
+  const entries = [
+    new URL('ui/src/main.tsx', import.meta.url),
+    new URL('../../../apps/desktop/shell/main.tsx', import.meta.url),
+  ];
+  for (const entry of entries) {
+    const source = await readFile(entry, 'utf8');
+    assert.match(source, /installDragGuard\(\);/, `${entry.pathname} must install the drag guard`);
+  }
 });
