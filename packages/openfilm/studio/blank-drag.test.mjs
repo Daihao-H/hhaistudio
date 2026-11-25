@@ -133,3 +133,86 @@ test('text fields and explicitly selectable text keep normal selection', { timeo
     assert.equal(overridden, 'text');
   });
 });
+
+test('blank space across the workspace selects no words and leaves no drag picture', { timeout: 120_000 }, async () => {
+  await withStudio(async (page) => {
+    /* A bubble-phase recorder sees the capture guard's preventDefault; the one in `withStudio` is capture-phase and
+       would read the event before the guard has had a say. */
+    await page.evaluate(() => {
+      for (const type of ['dragstart', 'selectstart']) {
+        document.addEventListener(type, (event) => {
+          (window.__final ??= []).push({ type, prevented: event.defaultPrevented });
+        });
+      }
+    });
+    const spots = await page.evaluate(() => {
+      const out = [];
+      const pick = (name, sel, fx, fy) => {
+        const r = document.querySelector(sel)?.getBoundingClientRect();
+        if (r) out.push({ name, x: r.x + r.width * fx, y: r.y + r.height * fy });
+      };
+      pick('title bar', '[data-titlebar]', 0.75, 0.5);
+      pick('viewer dark', '[data-viewer-pane]', 0.5, 0.01);
+      pick('inspector', '[data-workspace-inspector]', 0.5, 0.9);
+      pick('timeline', '[data-workspace-timeline]', 0.5, 0.98);
+      pick('library', '[data-studio-library]', 0.5, 0.98);
+      return out;
+    });
+    assert.ok(spots.length >= 5, 'all workspace panes were found');
+    for (const spot of spots) {
+      await page.evaluate(() => { window.__final = []; });
+      await page.mouse.move(spot.x, spot.y);
+      await page.mouse.down();
+      await page.mouse.move(spot.x + 55, spot.y - 35, { steps: 6 });
+      const state = await page.evaluate(() => ({
+        selection: window.getSelection()?.toString() ?? '',
+        log: window.__final ?? [],
+        pictures: [...document.querySelectorAll('body > div')].filter((el) => getComputedStyle(el).zIndex === '2147483647' && getComputedStyle(el).pointerEvents === 'none').length,
+      }));
+      assert.equal(state.selection, '', `${spot.name}: no words get selected`);
+      assert.equal(state.log.length, 0, `${spot.name}: no drag or select starts`);
+      assert.equal(state.pictures, 0, `${spot.name}: no drag picture is drawn`);
+      await page.mouse.up();
+    }
+  });
+});
+
+test('a portal dialog can still select text, but its native drag ghost is stopped', { timeout: 120_000 }, async () => {
+  await withStudio(async (page) => {
+    /* Dialogs are portalled to `body`, outside `.workspace-shell`: their words stay selectable for copying, but the
+       global capture guard must still stop a drag of that selection from painting a ghost. */
+    const start = await page.evaluate(() => {
+      const d = document.createElement('div');
+      d.setAttribute('role', 'dialog');
+      d.setAttribute('data-ghost-probe', '');
+      d.style.cssText = 'position:fixed;left:600px;top:200px;width:300px;height:120px;padding:20px;background:#fff;color:#000;z-index:99999;user-select:text';
+      d.textContent = 'selectable dialog words';
+      document.body.append(d);
+      const r = d.getBoundingClientRect();
+      return { x: r.x + 20, y: r.y + 20 };
+    });
+    await page.mouse.move(start.x, start.y);
+    await page.mouse.down();
+    await page.mouse.move(start.x + 150, start.y + 12, { steps: 8 });
+    await page.mouse.up();
+    const sel = await page.evaluate(() => {
+      const r = window.getSelection()?.rangeCount ? window.getSelection().getRangeAt(0).getBoundingClientRect() : null;
+      return r && r.width > 0 ? { x: r.x + r.width / 2, y: r.y + r.height / 2 } : null;
+    });
+    assert.ok(sel, 'the dialog still lets words be selected for copying');
+    await page.evaluate(() => {
+      window.__final = [];
+      document.addEventListener('dragstart', (event) => window.__final.push(event.defaultPrevented), false);
+    });
+    await page.mouse.move(sel.x, sel.y);
+    await page.mouse.down();
+    await page.mouse.move(sel.x + 60, sel.y + 24, { steps: 8 });
+    const state = await page.evaluate(() => ({
+      prevented: (window.__final ?? []).length > 0 && (window.__final ?? []).every(Boolean),
+      pictures: [...document.querySelectorAll('body > div')].filter((el) => getComputedStyle(el).zIndex === '2147483647' && getComputedStyle(el).pointerEvents === 'none').length,
+    }));
+    await page.mouse.up();
+    assert.equal(state.prevented, true, 'the portal dragstart is cancelled by the capture guard');
+    assert.equal(state.pictures, 0, 'no drag ghost follows in a portal either');
+  });
+});
