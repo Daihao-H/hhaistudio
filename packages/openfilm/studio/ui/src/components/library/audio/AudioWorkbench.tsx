@@ -790,17 +790,19 @@ export function AudioWorkbench({ domain, audioPlayer, folder, projectId, onOpenS
         ) : null}
         {source === 'make' ? (
           <>
-            <div className="flex flex-wrap items-center gap-1.5">
-              <div className="flex max-w-full flex-wrap items-center gap-0.5 rounded-lg bg-[var(--bg-field)] p-0.5" role="tablist">
-                {modes.map((one) => (
-                  <button key={one.id} type="button" role="tab" aria-selected={one.id === mode.id}
-                    onClick={() => { setModeId(one.id); setProblem(null); setFiles([]); }}
-                    className={`h-6 rounded-md px-2.5 text-[12px] font-medium transition ${one.id === mode.id ? 'bg-[var(--bg-panel)] text-[var(--text)] shadow-sm' : 'text-[var(--text-muted)] hover:text-[var(--text)]'}`}>
-                    {t(`audioWork.mode.${one.word}`)}
-                  </button>
-                ))}
+            {modes.length > 1 ? (
+              <div className="flex flex-wrap items-center gap-1.5">
+                <div className="flex max-w-full flex-wrap items-center gap-0.5 rounded-lg bg-[var(--bg-field)] p-0.5" role="tablist">
+                  {modes.map((one) => (
+                    <button key={one.id} type="button" role="tab" aria-selected={one.id === mode.id}
+                      onClick={() => { setModeId(one.id); setProblem(null); setFiles([]); }}
+                      className={`h-6 rounded-md px-2.5 text-[12px] font-medium transition ${one.id === mode.id ? 'bg-[var(--bg-panel)] text-[var(--text)] shadow-sm' : 'text-[var(--text-muted)] hover:text-[var(--text)]'}`}>
+                      {t(`audioWork.mode.${one.word}`)}
+                    </button>
+                  ))}
+                </div>
               </div>
-            </div>
+            ) : null}
             <div className="mt-1.5">
               <AudioModelBar kind={mode.kind} onOpenSettings={onOpenSettings} />
             </div>
