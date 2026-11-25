@@ -67,7 +67,7 @@ export function Words({ text }: { text: string }) {
       const body: string[] = [];
       let end = n + 1;
       while (end < lines.length && !/^\s*```/.test(lines[end]!)) body.push(lines[end++]!);
-      out.push(<pre key={n} className="my-1 overflow-hidden whitespace-pre-wrap rounded-[8px] bg-[var(--cv-chip)] px-3 py-2 font-mono text-[12.5px] leading-[1.55]">{body.join('\n')}</pre>);
+      out.push(<pre key={n} className="my-1 select-text overflow-hidden whitespace-pre-wrap rounded-[8px] bg-[var(--cv-chip)] px-3 py-2 font-mono text-[12.5px] leading-[1.55]">{body.join('\n')}</pre>);
       n = end;
       continue;
     }

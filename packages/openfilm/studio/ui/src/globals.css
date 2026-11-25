@@ -244,11 +244,21 @@ body {
   -moz-osx-font-smoothing: grayscale;
 }
 
-/* The editor is the whole screen: fixed, so the document itself never scrolls (100vw overflow, rubber banding). */
+/* The editor is the whole screen: fixed, so the document itself never scrolls (100vw overflow, rubber banding).
+   A press on its chrome is a gesture (a marquee, a panel drag), not text selection: without this Chromium selects the
+   words under the pointer and, when the pointer keeps moving, drags a translucent copy of them behind the cursor.
+   Fields and text explicitly marked `select-text` keep their normal selection. */
 .workspace-shell {
   position: fixed;
   inset: 0;
   overscroll-behavior: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+.workspace-shell :is(input, textarea, select, [contenteditable], [contenteditable='true'], .select-text) {
+  -webkit-user-select: text;
+  user-select: text;
 }
 
 /* in the base layer, so a field's own selection color (a tab's name being edited) wins over it */

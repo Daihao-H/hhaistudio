@@ -66,6 +66,20 @@ export function clearResourceDrag(): void {
   liveResourceDrag = null;
 }
 
+/**
+ * A press on the app's chrome must not pull the words it happens to touch around: Chromium starts a native text drag
+ * for a selected word and shows a translucent copy of it following the pointer. Only drags begun from an element we
+ * marked `draggable` carry our data (a resource, a tab, a reordered row); everything else is text, a link or an
+ * unmarked image, and is stopped. The selection itself is untouched, so copying still works.
+ */
+export function installDragGuard(): void {
+  if (typeof document === 'undefined') return;
+  document.addEventListener('dragstart', (event) => {
+    if (event.target instanceof Element && event.target.closest('[draggable="true"]')) return;
+    event.preventDefault();
+  }, true);
+}
+
 export function setResourceDragData(
   data: Pick<DataTransfer, 'setData'>,
   file: ResourceDragItem,

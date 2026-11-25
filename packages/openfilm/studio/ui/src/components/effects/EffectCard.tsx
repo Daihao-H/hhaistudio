@@ -118,7 +118,7 @@ export function EffectCard({
       </div>
       {expanded ? (
         unknown ? (
-          <pre className="overflow-auto border-t border-[var(--border)] px-2 py-1 text-[10px] leading-4 text-[var(--text-muted)]">
+          <pre className="select-text overflow-auto border-t border-[var(--border)] px-2 py-1 text-[10px] leading-4 text-[var(--text-muted)]">
             {JSON.stringify(inst.params, null, 2)}
           </pre>
         ) : (
