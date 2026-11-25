@@ -38,7 +38,7 @@ type Chain = { tracks: Channel[]; buses: Channel[]; master: Channel; duration?: 
 export type MixSource = { id: string; label: string };
 
 const EQ_TYPES: EqType[] = ['highpass', 'lowpass', 'peaking', 'lowshelf', 'highshelf'];
-const INPUT = 'h-6 w-full rounded border border-[var(--border)] bg-[var(--bg-input,var(--bg-panel))] px-1 text-[11px] text-[var(--text)] outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]';
+const INPUT = 'h-6 w-full select-text rounded border border-[var(--border)] bg-[var(--bg-input,var(--bg-panel))] px-1 text-[11px] text-[var(--text)] outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]';
 
 function blank(id: string, name?: string): Channel {
   return {
@@ -68,6 +68,9 @@ export function MixConsole({ open, projectId, sources, currentMs, onClose, embed
   const [saving, setSaving] = React.useState<'idle' | 'saving' | 'saved' | 'failed'>('idle');
   const [stems, setStems] = React.useState<string | null>(null);
   const seq = React.useRef(0);
+  /* the standalone dialog can be picked up by its title bar and moved; the embedded panel stays in its workspace dock */
+  const [position, setPosition] = React.useState<{ x: number; y: number } | null>(null);
+  const drag = React.useRef<{ startX: number; startY: number; left: number; top: number } | null>(null);
 
   React.useEffect(() => {
     if (!open) return undefined;
@@ -100,6 +103,33 @@ export function MixConsole({ open, projectId, sources, currentMs, onClose, embed
     }, 400);
     return () => clearTimeout(timer);
   }, [chain, dirty, projectId]);
+
+  const titlePointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
+    if (embedded || (event.target instanceof Element && event.target.closest('button'))) return;
+    event.preventDefault(); // picking up the dialog is a gesture, never a text selection
+    const panel = event.currentTarget.parentElement?.getBoundingClientRect();
+    if (!panel) return;
+    drag.current = { startX: event.clientX, startY: event.clientY, left: panel.left, top: panel.top };
+    event.currentTarget.setPointerCapture(event.pointerId);
+  };
+
+  const titlePointerMove = (event: React.PointerEvent<HTMLDivElement>) => {
+    const from = drag.current;
+    if (!from) return;
+    /* keep at least a corner of the dialog on screen, so it can never be lost off an edge */
+    const maxX = Math.max(0, window.innerWidth - 120);
+    const maxY = Math.max(0, window.innerHeight - 40);
+    setPosition({
+      x: Math.min(maxX, Math.max(0, from.left + event.clientX - from.startX)),
+      y: Math.min(maxY, Math.max(0, from.top + event.clientY - from.startY)),
+    });
+  };
+
+  const titlePointerUp = (event: React.PointerEvent<HTMLDivElement>) => {
+    if (!drag.current) return;
+    drag.current = null;
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
+  };
 
   if (!open) return null;
 
@@ -137,9 +167,19 @@ export function MixConsole({ open, projectId, sources, currentMs, onClose, embed
       : { role: 'dialog', 'aria-label': t('mix.title'), 'aria-modal': false })}
       className={embedded
         ? 'flex h-full min-h-0 flex-col overflow-hidden bg-[var(--bg-panel)] text-[var(--text)]'
-        : 'fixed left-1/2 top-1/2 z-[140] flex h-[min(600px,84vh)] w-[min(1100px,92vw)] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-lg border shadow-2xl'}
-      style={embedded ? undefined : { background: 'var(--bg-panel)', borderColor: 'var(--border)', color: 'var(--text)' }}>
-      <div className="flex h-9 shrink-0 items-center gap-2 border-b px-2.5" style={{ borderColor: 'var(--border)' }}>
+        /* Tailwind v4 centres with the standalone `translate` property; keep those classes only while the dialog is
+           centred, or an inline `transform: none` cannot undo the half-size shift. */
+        : `fixed z-[140] flex h-[min(600px,84vh)] w-[min(1100px,92vw)] flex-col overflow-hidden rounded-lg border shadow-2xl select-none ${position ? '' : 'left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2'}`}
+      style={embedded ? undefined : {
+        background: 'var(--bg-panel)', borderColor: 'var(--border)', color: 'var(--text)',
+        ...(position ? { left: position.x, top: position.y } : {}),
+      }}>
+      <div className="flex h-9 shrink-0 items-center gap-2 border-b px-2.5"
+        style={{ borderColor: 'var(--border)', ...(embedded ? {} : { cursor: 'grab' }) }}
+        onPointerDown={embedded ? undefined : titlePointerDown}
+        onPointerMove={embedded ? undefined : titlePointerMove}
+        onPointerUp={embedded ? undefined : titlePointerUp}
+        onPointerCancel={embedded ? undefined : titlePointerUp}>
         <AudioLines size={14} className="text-[var(--text-muted)]" aria-hidden />
         <span className="text-[12.5px] font-medium">{t('mix.title')}</span>
         <span className="text-[11px] text-[var(--text-faint)]">
