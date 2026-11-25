@@ -3844,11 +3844,14 @@ export const zhCN: Words = {
     blur: {
       gaussian: { title: '高斯模糊', description: '均匀柔化画面。' },
       sharpen: { title: '锐化', description: '突出细节与边缘。' },
+      directional: { title: '方向模糊', description: '沿一个方向拉出拖影。' },
+      mosaic: { title: '马赛克', description: '把画面拆成像素块。' },
     },
     perspective: {
       dropShadow: { title: '投影', description: '在画面背后生成阴影。' },
       stroke: { title: '描边', description: '沿画面边缘画边框。' },
       innerShadow: { title: '内阴影', description: '在画面边缘内侧生成阴影。' },
+      vignette: { title: '暗角', description: '压暗画面四周，把视线收向中心。' },
     },
     unknown: { title: '无法识别的效果', description: '已保留在工程里，当前版本不显示。' },
     source: { title: '来自素材', description: '随原始素材附带的效果。' },
@@ -3872,6 +3875,8 @@ export const zhCN: Words = {
       panMode: '声像模式',
       amount: '强度',
       width: '宽度',
+      angle: '角度',
+      size: '尺寸',
       style: '线条样式',
       color: '颜色',
       position: '位置',

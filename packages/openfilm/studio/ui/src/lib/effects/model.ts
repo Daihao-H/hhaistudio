@@ -82,7 +82,9 @@ export type FxStep =
   | { kind: 'shadow'; shadow: Shadow }
   | { kind: 'innerShadow'; shadow: InnerShadow }
   | { kind: 'stroke'; stroke: PlacedStroke }
-  | { kind: 'filterPart'; part: FxFilterPart };
+  | { kind: 'filterPart'; part: FxFilterPart }
+  /* E-16: edges darkened inward — the composer turns it into one inset box-shadow, the export into `vignette`. */
+  | { kind: 'vignette'; amount: number };
 
 /** What an effect may read while producing preview steps. */
 export type PreviewContext = {
@@ -154,6 +156,10 @@ export type FixedId = (typeof FIXED_IDS)[keyof typeof FIXED_IDS];
 
 /** Id of the inline SVG filter used to preview sharpening (no new dependency). */
 export const FX_SHARPEN_ID = 'openfilm-fx-sharpen';
+
+/** E-16: the inline SVG filters that preview a directional blur and a mosaic (ffmpeg runs `dblur`/`pixelize`). */
+export const FX_DIRBLUR_ID = 'openfilm-fx-directional';
+export const FX_MOSAIC_ID = 'openfilm-fx-mosaic';
 
 /** Inspector destination of an FX badge item. */
 export type FxBadgeTab = 'motion' | 'effects' | 'sound';

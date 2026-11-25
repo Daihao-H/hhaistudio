@@ -3846,11 +3846,14 @@ export const en = {
     blur: {
       gaussian: { title: 'Gaussian blur', description: 'Soften the picture evenly.' },
       sharpen: { title: 'Sharpen', description: 'Bring out fine detail and edges.' },
+      directional: { title: 'Directional blur', description: 'Blur the picture along one direction.' },
+      mosaic: { title: 'Mosaic', description: 'Break the picture into blocks.' },
     },
     perspective: {
       dropShadow: { title: 'Drop shadow', description: 'A shadow cast behind the picture.' },
       stroke: { title: 'Stroke', description: 'A border drawn around the picture.' },
       innerShadow: { title: 'Inner shadow', description: 'A shadow cast just inside the edges.' },
+      vignette: { title: 'Vignette', description: 'Darken the edges to draw the eye to the center.' },
     },
     unknown: { title: 'Unrecognized effect', description: 'Kept in the project, but not shown in this version.' },
     source: { title: 'From source', description: 'An effect that came with the source media.' },
@@ -3874,6 +3877,8 @@ export const en = {
       panMode: 'Pan mode',
       amount: 'Amount',
       width: 'Width',
+      angle: 'Angle',
+      size: 'Size',
       style: 'Line style',
       color: 'Color',
       position: 'Position',

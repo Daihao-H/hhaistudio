@@ -73,3 +73,41 @@ test('a stroke writes outline via placedStrokeCss, an inner shadow writes box-sh
   const outer = 'box-shadow: 0 0 4px #000';
   assert.deepEqual(preview(outer, chain(EFFECT_IDS.innerShadow, { x: 1, y: 2, blur: 3 })), { css: null, filter: null, changed: false });
 });
+
+test('E-16: directional blur and mosaic are real SVG filter parts', () => {
+  const directional = preview('', chain(EFFECT_IDS.directional, { angle: 30, amount: 20 }));
+  assert.ok(directional.filter!.includes('url("data:image/svg+xml'));
+  assert.ok(directional.filter!.includes('openfilm-fx-directional'));
+  assert.ok(directional.filter!.includes('feOffset'));
+  assert.ok(directional.filter!.includes('data-directional='));
+
+  const mosaic = preview('', chain(EFFECT_IDS.mosaic, { size: 16 }));
+  assert.ok(mosaic.filter!.includes('openfilm-fx-mosaic'));
+  assert.ok(mosaic.filter!.includes('feTile'));
+  assert.ok(mosaic.filter!.includes('feMorphology'));
+});
+
+test('E-16: a vignette writes one inset shadow, and the later of two box-shadow effects wins', () => {
+  const vignette = preview('', chain(EFFECT_IDS.vignette, { amount: 50 }));
+  /* 20 + 50*1.2 = 80px of falloff, 25px of spread */
+  assert.ok(vignette.css!.includes('box-shadow: inset 0px 0px 80px 25px #000000'));
+
+  const inner = { id: 'i', effectId: EFFECT_IDS.innerShadow, params: { x: 1, y: 2, blur: 3 }, enabled: true };
+  const vign = { id: 'v', effectId: EFFECT_IDS.vignette, params: { amount: 50 }, enabled: true };
+  const innerLast = preview('', { effects: [vign, inner] });
+  assert.ok(innerLast.css!.includes('box-shadow: inset 1px 2px 3px 0px #00000066'), 'the later inner shadow replaces the vignette');
+  const vignetteLast = preview('', { effects: [inner, vign] });
+  assert.ok(vignetteLast.css!.includes('box-shadow: inset 0px 0px 80px 25px #000000'), 'the later vignette replaces the inner shadow');
+});
+
+test('E-16: a vignette leaves an outer box-shadow alone and a zero amount paints nothing', () => {
+  assert.deepEqual(preview('box-shadow: 0 0 4px #000', chain(EFFECT_IDS.vignette, { amount: 50 })),
+    { css: null, filter: null, changed: false });
+  for (const [effectId, params] of [
+    [EFFECT_IDS.vignette, { amount: 0 }],
+    [EFFECT_IDS.directional, { amount: 0 }],
+    [EFFECT_IDS.mosaic, { size: 0 }],
+  ] as const) {
+    assert.deepEqual(preview('', chain(effectId, params)), { css: null, filter: null, changed: false }, effectId);
+  }
+});

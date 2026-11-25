@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { FIXED_IDS, FX_SHARPEN_ID } from './model.ts';
+import { FIXED_IDS, FX_DIRBLUR_ID, FX_MOSAIC_ID, FX_SHARPEN_ID } from './model.ts';
 import { newInstance } from './chain.ts';
 
 test('fixed ids cover the four active fixed effects and reserve the two P1 slots', () => {
@@ -11,6 +11,8 @@ test('fixed ids cover the four active fixed effects and reserve the two P1 slots
   assert.equal(FIXED_IDS.channelVolume, 'fixed.channelVolume');
   assert.equal(FIXED_IDS.panner, 'fixed.panner');
   assert.equal(FX_SHARPEN_ID, 'openfilm-fx-sharpen');
+  assert.equal(FX_DIRBLUR_ID, 'openfilm-fx-directional');
+  assert.equal(FX_MOSAIC_ID, 'openfilm-fx-mosaic');
 });
 
 test('an instance carries a unique id, an explicit enabled flag and no persisted defaults', () => {

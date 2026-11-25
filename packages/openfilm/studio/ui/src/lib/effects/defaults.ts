@@ -19,6 +19,12 @@ export const EFFECT_IDS = {
   grayscale: 'adjust.grayscale',
   gaussian: 'blur.gaussian',
   sharpen: 'blur.sharpen',
+  /* E-16: the extended filters (preview SVG parts, ffmpeg `dblur`/`vignette`/`pixelize`). */
+  directional: 'blur.directional',
+  mosaic: 'blur.mosaic',
+  vignette: 'perspective.vignette',
+  /* E-14: the AI cut-out card; the backend task channel lands with D-13. */
+  cutout: 'ai.cutout',
   dropShadow: 'perspective.dropShadow',
   stroke: 'perspective.stroke',
   innerShadow: 'perspective.innerShadow',
@@ -40,6 +46,10 @@ export const DEFAULT_PARAMS: Readonly<Record<string, Readonly<Record<string, Eff
   [EFFECT_IDS.grayscale]: { amount: 0 },
   [EFFECT_IDS.gaussian]: { amount: 0 },
   [EFFECT_IDS.sharpen]: { amount: 0 },
+  [EFFECT_IDS.directional]: { angle: 0, amount: 12 },
+  [EFFECT_IDS.mosaic]: { size: 12 },
+  [EFFECT_IDS.vignette]: { amount: 60 },
+  [EFFECT_IDS.cutout]: { threshold: 50, feather: 2 },
   [EFFECT_IDS.dropShadow]: { x: 0, y: 8, blur: 24, color: '#00000073' },
   [EFFECT_IDS.stroke]: { width: 0, style: 'solid', color: '#ffffff', position: 'inside' },
   [EFFECT_IDS.innerShadow]: { x: 0, y: 4, blur: 12, spread: 0, color: '#00000066' },

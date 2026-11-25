@@ -71,9 +71,9 @@ test('one effect answers to its Chinese name, its English name and its id alike'
 test('a search matches titles, descriptions and category names by substring', () => {
   assert.deepEqual(search('高斯'), ['blur.gaussian']);
   assert.deepEqual(search('柔化'), ['blur.gaussian']);
-  assert.deepEqual(search('模糊与锐化').sort(), ['blur.gaussian', 'blur.sharpen']);
-  /* two effects whose last id segment carries the word: gaussian and sharpen both live under `blur.` */
-  assert.deepEqual(search('blur').sort(), ['blur.gaussian', 'blur.sharpen']);
+  assert.deepEqual(search('模糊与锐化').sort(), ['blur.directional', 'blur.gaussian', 'blur.mosaic', 'blur.sharpen']);
+  /* four effects live under `blur.`: gaussian, sharpen, directional and mosaic */
+  assert.deepEqual(search('blur').sort(), ['blur.directional', 'blur.gaussian', 'blur.mosaic', 'blur.sharpen']);
 });
 
 test('descriptions take part in matching unless the caller opts out', () => {
@@ -89,7 +89,7 @@ test('an empty query filters nothing and hands back a shallow copy', () => {
   assert.deepEqual(ids(all), ids(VIDEO));
   assert.deepEqual(search('   '), ids(VIDEO));
   /* the input is never touched */
-  assert.equal(VIDEO.length, 10);
+  assert.equal(VIDEO.length, 13);
 });
 
 test('special characters are matched literally and never throw', () => {
@@ -104,7 +104,7 @@ test('special characters are matched literally and never throw', () => {
 
 test('the category is an intersection with the query, not a replacement for it', () => {
   assert.deepEqual(search('', { category: 'perspective' }).sort(),
-    ['perspective.dropShadow', 'perspective.innerShadow', 'perspective.stroke']);
+    ['perspective.dropShadow', 'perspective.innerShadow', 'perspective.stroke', 'perspective.vignette']);
   assert.deepEqual(search('blur', { category: 'perspective' }), []);
   assert.deepEqual(search('', { category: 'all' }), ids(VIDEO));
 });
@@ -112,13 +112,13 @@ test('the category is an intersection with the query, not a replacement for it',
 test('a medium drops fixed items and everything that does not apply', () => {
   const everything = [...effectRegistry.values()];
   const forVideo = searchEffects(everything, '', { resolve: RESOLVE, kind: 'video' });
-  assert.equal(forVideo.length, 10);
+  assert.equal(forVideo.length, 13);
   assert.deepEqual(forVideo.filter((def) => def.fixed === true), []);
   /* no addable audio effect exists yet, and the audio fixed items are not addable */
   assert.deepEqual(searchEffects(everything, '', { resolve: RESOLVE, kind: 'audio' }), []);
-  /* the word is in one title and in the category's name, so both of that category's effects answer to it */
+  /* the word is in one title and in the category's name, so every effect of that category answers to it */
   assert.deepEqual(ids(searchEffects(everything, '锐化', { resolve: RESOLVE, kind: 'video' })),
-    ['blur.gaussian', 'blur.sharpen']);
+    ['blur.gaussian', 'blur.sharpen', 'blur.directional', 'blur.mosaic']);
 });
 
 /* ── grouping and counting ── */
@@ -134,7 +134,7 @@ test('the category order is fixed and covers every registered category', () => {
 
 test('counts are the addable cards per category, in the fixed order', () => {
   assert.deepEqual(categoryCounts(VIDEO), {
-    adjust: 5, 'blur-sharpen': 2, perspective: 3, motion: 0, audio: 0, keying: 0, generate: 0, ai: 0,
+    adjust: 5, 'blur-sharpen': 4, perspective: 4, motion: 0, audio: 0, keying: 0, generate: 0, ai: 0,
   });
 });
 
@@ -150,7 +150,7 @@ test('grouping produces all eight buckets, empty ones included', () => {
   assert.deepEqual(buckets.filter((bucket) => bucket.empty).map((bucket) => bucket.category),
     ['motion', 'audio', 'keying', 'generate', 'ai']);
   assert.deepEqual(buckets.find((bucket) => bucket.category === 'blur-sharpen')?.defs.map((def) => def.id),
-    ['blur.gaussian', 'blur.sharpen']);
+    ['blur.gaussian', 'blur.sharpen', 'blur.directional', 'blur.mosaic']);
 });
 
 test('the panel opens with no query, every category and empty ones hidden', () => {

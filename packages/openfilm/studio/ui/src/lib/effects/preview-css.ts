@@ -6,7 +6,7 @@
 import {
   declared, filterParts, innerShadowCss, innerShadowOf, isMaskStroke, placedStrokeCss, placedStrokeOf,
   withAdjust, withDeclarations, withShadow,
-  type AdjustKey, type InnerShadow, type PlacedStroke, type Shadow,
+  type AdjustKey, type PlacedStroke, type Shadow,
 } from '../clip-look.ts';
 import { isLookPart, withGrade } from '../grade.ts';
 import { effectDefOf } from './registry.ts';
@@ -34,6 +34,14 @@ type Part = { name: string; args: string };
 
 const partText = (part: Part): string => `${part.name}(${part.args})`;
 const joinParts = (parts: readonly Part[]): string => parts.map(partText).join(' ');
+
+/** E-16: a vignette as one inset shadow — the composer writes declarations for the clip's own element only. */
+function vignetteCss(amount: number): string {
+  const a = Math.max(0, Math.min(100, Number.isFinite(amount) ? amount : 0));
+  const blur = Math.round(20 + a * 1.2);
+  const spread = Math.round(a * 0.5);
+  return `inset 0px 0px ${blur}px ${spread}px #000000`;
+}
 
 /** Insert an adjustment through clip-look, then keep the result as structured parts. */
 function withAdjustParts(parts: Part[], key: AdjustKey, value: number): Part[] {
@@ -68,6 +76,16 @@ export function composeFxCss(chain: EffectChain, ctx: FxPreviewContext): FxPrevi
   const wasStroke = placedStrokeOf(read);
   let applied = 0;
 
+  /* The box-shadow an effect would replace: what this composition already wrote wins over the committed style, so a
+     later vignette or inner shadow always wins over an earlier one instead of both reading the old document. */
+  const currentBoxShadow = (): string | undefined =>
+    Object.prototype.hasOwnProperty.call(set, 'box-shadow') ? set['box-shadow'] ?? undefined : read('box-shadow');
+  const canWriteBoxShadow = (): boolean => {
+    const parsed = innerShadowOf(currentBoxShadow());
+    /* undefined: nothing there; an inner shadow: ours to replace; null: an outer or multiple shadows — leave them. */
+    return parsed === undefined || parsed !== null;
+  };
+
   for (const inst of chain.effects) {
     if (!inst.enabled) continue;
     const def = effectDefOf(inst.effectId);
@@ -90,14 +108,15 @@ export function composeFxCss(chain: EffectChain, ctx: FxPreviewContext): FxPrevi
           Object.assign(set, placedStrokeCss(step.stroke as PlacedStroke, wasStroke));
           break;
         case 'innerShadow': {
-          const existing = read('box-shadow');
-          const parsed = innerShadowOf(existing);
           /* an outer box-shadow belongs to the clip's own look: do not replace it with an inner shadow */
-          if (parsed === undefined || (parsed as InnerShadow | null) !== null) {
+          if (canWriteBoxShadow()) {
             set['box-shadow'] = innerShadowCss(step.shadow);
           }
           break;
         }
+        case 'vignette':
+          if (canWriteBoxShadow()) set['box-shadow'] = vignetteCss(step.amount);
+          break;
       }
     }
   }

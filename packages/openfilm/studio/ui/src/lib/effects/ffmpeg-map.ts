@@ -2,10 +2,10 @@
  * FX → FFmpeg: the one place an effect chain becomes filters the export can run (E-10). Pure: no registry, no document,
  * no DOM — it reads defaults.ts for the parameters an instance leaves out, so it never repeats a default number.
  *
- * What is here is only what a filter can express *exactly or honestly*: the five adjustments, an even blur and a
- * sharpen. A drop shadow, a stroke and an inner shadow are not "not implemented yet" — they composite the picture's own
- * alpha, which a filter chain over the finished frames cannot do without a second pass; they are listed as unsupported
- * with the reason (UNSUPPORTED_REASONS), never silently dropped.
+ * What is here is only what a filter can express *exactly or honestly*: the five adjustments, an even blur, a sharpen,
+ * and (E-16) a directional blur, a vignette and a mosaic. A drop shadow, a stroke and an inner shadow are not "not
+ * implemented yet" — they composite the picture's own alpha, which a filter chain over the finished frames cannot do
+ * without a second pass; they are listed as unsupported with the reason (UNSUPPORTED_REASONS), never silently dropped.
  *
  * Units are CSS's, translated as scope-frame.mjs already does for the clip's own look (`brightness(x)` → `eq`'s additive
  * offset, `contrast(x)`/`saturate(x)` → `eq`/`hue` multipliers), so one picture does not get two different readings of
@@ -74,6 +74,22 @@ const MAPPINGS: Readonly<Record<string, Mapping>> = {
     /* luma only: the preview's kernel is applied to every channel alike, but chroma sharpening is what unsharp would
        otherwise add on its own — 5×5 luma, chroma left at 0 */
     return { op: 'unsharp', params: { amount }, filter: `unsharp=5:5:${num(amount)}` };
+  },
+  /* E-16: the three extended filters, each one ffmpeg filter with the preview's own numbers. */
+  [EFFECT_IDS.directional]: (read) => {
+    const degrees = clamp(read('angle'), 0, 360);
+    const radius = clamp(read('amount'), 0, 80);
+    return { op: 'dblur', params: { angle: degrees, radius }, filter: `dblur=angle=${num(degrees)}:radius=${num(radius)}` };
+  },
+  [EFFECT_IDS.vignette]: (read) => {
+    /* the lens angle shrinks as the effect grows: PI/2 is barely there, PI/8 is its strongest reading */
+    const amount = clamp(read('amount'), 0, 100);
+    const angle = Math.PI / 2 - (amount / 100) * (Math.PI / 2 - Math.PI / 8);
+    return { op: 'vignette', params: { amount, angle }, filter: `vignette=angle=${num(angle)}` };
+  },
+  [EFFECT_IDS.mosaic]: (read) => {
+    const size = Math.round(clamp(read('size'), 2, 64));
+    return { op: 'pixelize', params: { width: size, height: size }, filter: `pixelize=width=${size}:height=${size}` };
   },
 };
 

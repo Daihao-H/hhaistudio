@@ -10,7 +10,7 @@ import { numberParam, stringParam } from './params.ts';
 import { registerEffect } from './registry.ts';
 import { noExportAdapter } from './export-map.ts';
 import { ffmpegExport } from './ffmpeg-map.ts';
-import { FX_SHARPEN_ID, FIXED_IDS, type EffectCategory, type EffectDef, type MediaKind, type ParamKind, type ParamSpec, type PreviewAdapter, type FxFilterPart } from './model.ts';
+import { FX_DIRBLUR_ID, FX_MOSAIC_ID, FX_SHARPEN_ID, FIXED_IDS, type EffectCategory, type EffectDef, type MediaKind, type ParamKind, type ParamSpec, type PreviewAdapter, type FxFilterPart } from './model.ts';
 
 let registered = false;
 
@@ -34,6 +34,12 @@ const adjustPreview = (key: 'brightness' | 'contrast' | 'saturate' | 'hue' | 'bl
 /** The sharpen kernel mixed with the identity: amount 0 is a no-op, 100 is a full 3x3 sharpen. */
 const SHARPEN_KERNEL = [0, -1, 0, -1, 5, -1, 0, -1, 0] as const;
 
+/** An inline SVG filter wrapped as one filter part: previews that need real pixels share this encoding. */
+function svgFilterPart(id: string, svg: string): FxFilterPart {
+  const data = svg.replace(/[%#<>"]/g, (ch) => encodeURIComponent(ch));
+  return { name: 'url', args: `"data:image/svg+xml,${data}#${id}"` };
+}
+
 /** An inline SVG feConvolveMatrix filter part: real preview, no library or weight file. */
 export function sharpenPart(amount: number): FxFilterPart {
   const k = Math.max(0, Math.min(100, Number.isFinite(amount) ? amount : 0)) / 100;
@@ -42,8 +48,40 @@ export function sharpenPart(amount: number): FxFilterPart {
     return Math.round(((1 - k) * identity + k * sharpen) * 10000) / 10000;
   });
   const svg = `<svg xmlns='http://www.w3.org/2000/svg'><filter id='${FX_SHARPEN_ID}' x='0' y='0' width='1' height='1' color-interpolation-filters='sRGB' data-sharpen='${k}'><feConvolveMatrix order='3' kernelMatrix='${values.join(' ')}' preserveAlpha='true'/></filter></svg>`;
-  const data = svg.replace(/[%#<>"]/g, (ch) => encodeURIComponent(ch));
-  return { name: 'url', args: `"data:image/svg+xml,${data}#${FX_SHARPEN_ID}"` };
+  return svgFilterPart(FX_SHARPEN_ID, svg);
+}
+
+/** Copies blended along the angle: an offset stack reads as a directional smear, as `dblur` does in the export. */
+const DIRBLUR_SAMPLES = 7;
+
+/** E-16: a directional (motion) blur, as an inline SVG filter part. */
+export function directionalBlurPart(angle: number, amount: number): FxFilterPart {
+  const radius = Math.max(0, Math.min(80, Number.isFinite(amount) ? amount : 0));
+  const degrees = ((Number.isFinite(angle) ? angle : 0) % 360 + 360) % 360;
+  const rad = (degrees * Math.PI) / 180;
+  const round2 = (n: number): number => Math.round(n * 100) / 100;
+  /* equal weights: overlapping semi-transparent copies add up to roughly the source's own alpha */
+  const weight = Math.round((1 / DIRBLUR_SAMPLES) * 10000) / 10000;
+  const offsets: string[] = [];
+  const nodes: string[] = [];
+  for (let i = 0; i < DIRBLUR_SAMPLES; i += 1) {
+    const t = (i / (DIRBLUR_SAMPLES - 1) - 0.5) * radius;
+    const dx = round2(Math.cos(rad) * t);
+    const dy = round2(Math.sin(rad) * t);
+    offsets.push(`<feOffset in='SourceGraphic' dx='${dx}' dy='${dy}' result='d${i}'/><feColorMatrix in='d${i}' type='matrix' values='1 0 0 0 0 0 1 0 0 0 0 0 1 0 0 0 0 0 ${weight} 0' result='m${i}'/>`);
+    nodes.push(`<feMergeNode in='m${i}'/>`);
+  }
+  const smooth = round2(Math.max(0.4, radius / 12));
+  const svg = `<svg xmlns='http://www.w3.org/2000/svg'><filter id='${FX_DIRBLUR_ID}' x='-25%' y='-25%' width='150%' height='150%' color-interpolation-filters='sRGB' data-directional='${radius}' data-angle='${degrees}'>${offsets.join('')}<feMerge result='merged'>${nodes.join('')}</feMerge><feGaussianBlur in='merged' stdDeviation='${smooth}'/></filter></svg>`;
+  return svgFilterPart(FX_DIRBLUR_ID, svg);
+}
+
+/** E-16: a mosaic (pixelate), as an inline SVG filter part — the tile grid `pixelize` makes in the export. */
+export function mosaicPart(size: number): FxFilterPart {
+  const s = Math.max(2, Math.min(64, Math.round(Number.isFinite(size) ? size : 2)));
+  const half = Math.round((s / 2) * 100) / 100;
+  const svg = `<svg xmlns='http://www.w3.org/2000/svg'><filter id='${FX_MOSAIC_ID}' x='0' y='0' width='100%' height='100%' color-interpolation-filters='sRGB' data-mosaic='${s}'><feFlood x='${half}' y='${half}' width='1' height='1'/><feComposite width='${s}' height='${s}'/><feTile result='tile'/><feComposite in='SourceGraphic' in2='tile' operator='in'/><feMorphology operator='dilate' radius='${half}'/></filter></svg>`;
+  return svgFilterPart(FX_MOSAIC_ID, svg);
 }
 
 /** Fixed item metadata: no add-menu entry, no chain instance, no preview channel of its own. */
@@ -157,6 +195,64 @@ export function registerBuiltins(): void {
       },
     },
     export: ffmpegExport(EFFECT_IDS.sharpen),
+  });
+
+  /*
+   * E-16: three more picture filters. Each has a real preview (an SVG part, or an inset shadow for the vignette) and an
+   * ffmpeg filter the export can run, so none of them is a preview-only card.
+   */
+  registerEffect({
+    id: EFFECT_IDS.directional,
+    category: 'blur-sharpen',
+    title: 'effects.blur.directional.title',
+    description: 'effects.blur.directional.description',
+    params: [
+      spec(EFFECT_IDS.directional, 'angle', 'effects.param.angle', 'angle', { min: 0, max: 360, step: 1, unit: '°' }),
+      spec(EFFECT_IDS.directional, 'amount', 'effects.param.amount', 'number', { min: 0, max: 80, step: 1, unit: 'px' }),
+    ],
+    appliesTo: picture,
+    preview: {
+      supported: true,
+      toPreview: (inst) => {
+        const amount = numberParam(inst.params, 'amount', Number(defaultOf(EFFECT_IDS.directional, 'amount') ?? 0));
+        if (amount <= 0) return [];
+        const angle = numberParam(inst.params, 'angle', Number(defaultOf(EFFECT_IDS.directional, 'angle') ?? 0));
+        return [{ kind: 'filterPart', part: directionalBlurPart(angle, amount) }];
+      },
+    },
+    export: ffmpegExport(EFFECT_IDS.directional),
+  });
+  registerEffect({
+    id: EFFECT_IDS.mosaic,
+    category: 'blur-sharpen',
+    title: 'effects.blur.mosaic.title',
+    description: 'effects.blur.mosaic.description',
+    params: [spec(EFFECT_IDS.mosaic, 'size', 'effects.param.size', 'number', { min: 2, max: 64, step: 1, unit: 'px' })],
+    appliesTo: picture,
+    preview: {
+      supported: true,
+      toPreview: (inst) => {
+        const size = numberParam(inst.params, 'size', Number(defaultOf(EFFECT_IDS.mosaic, 'size') ?? 0));
+        return size < 2 ? [] : [{ kind: 'filterPart', part: mosaicPart(size) }];
+      },
+    },
+    export: ffmpegExport(EFFECT_IDS.mosaic),
+  });
+  registerEffect({
+    id: EFFECT_IDS.vignette,
+    category: 'perspective',
+    title: 'effects.perspective.vignette.title',
+    description: 'effects.perspective.vignette.description',
+    params: [spec(EFFECT_IDS.vignette, 'amount', 'effects.param.amount', 'percent', { min: 0, max: 100, step: 1 })],
+    appliesTo: picture,
+    preview: {
+      supported: true,
+      toPreview: (inst) => {
+        const amount = numberParam(inst.params, 'amount', Number(defaultOf(EFFECT_IDS.vignette, 'amount') ?? 0));
+        return amount <= 0 ? [] : [{ kind: 'vignette', amount }];
+      },
+    },
+    export: ffmpegExport(EFFECT_IDS.vignette),
   });
 
   /*
