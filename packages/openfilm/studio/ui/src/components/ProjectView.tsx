@@ -4258,7 +4258,8 @@ export function ProjectView({ projectId, onProject, onLeave }: {
       }),
     };
   };
-  const timelineMenuExtra = React.useCallback((blocks: readonly TimelineBlock[], clicked?: TimelineBlock) => {
+  /** `extra` sits under the first group: "Reference in chat" stays the first row of a clip's menu, as it was before FX. */
+  const timelineMenuExtra = React.useCallback((blocks: readonly TimelineBlock[], clicked?: TimelineBlock, extra: readonly ContextMenuEntry[] = []) => {
     if (!blocks.length) return [];
     const lead = referEntry(() => blocks.map(refOfBlock));
     if (clicked && compoundFolder(clicked.src)) {
@@ -4267,14 +4268,13 @@ export function ProjectView({ projectId, onProject, onLeave }: {
     const sound = clicked && SOUND_KINDS.has(clicked.kind) ? clicked
       : blocks.length === 1 && SOUND_KINDS.has(blocks[0]!.kind) ? blocks[0]! : null;
     const separate = sound ? [separationEntry(sound)] : [];
-    return menuGroups(lead, menuGroups(menuGroups(menuGroups(saveEntry(blocks), tools.menuExtra(blocks)), attrsEntries(blocks)), separate));
+    return menuGroups(lead, menuGroups(extra, menuGroups(menuGroups(menuGroups(saveEntry(blocks), tools.menuExtra(blocks)), attrsEntries(blocks)), separate)));
   }, [t, keyHint, tools.menuExtra, copiedAttrs, copyAttrs, askPasteAttrs, saveBlocks, enterCompound, knownMedia]); // eslint-disable-line react-hooks/exhaustive-deps
   /* Right-click on a clip: FX entries join Timeline's existing menu (no second ContextMenu over the first). */
   const timelineMenuWithFx = React.useCallback((blocks: readonly TimelineBlock[], clicked?: TimelineBlock) => {
-    const base = timelineMenuExtra(blocks, clicked);
-    if (!clicked?.loc || structureLocked) return base;
+    if (!clicked?.loc || structureLocked) return timelineMenuExtra(blocks, clicked);
     const clip = fxClipOf(clicked.loc);
-    if (!clip) return base;
+    if (!clip) return timelineMenuExtra(blocks, clicked);
     const chain = chainOf({ fx: clip.fx });
     const kind = filmClipKind(typeof clip.src === 'string' ? clip.src : '');
     /* one way in for all three audio items: pick the clip, show the inspector's sound tab, unfold that card (E-09) */
@@ -4313,7 +4313,7 @@ export function ProjectView({ projectId, onProject, onLeave }: {
         onChannelVolume: () => openSound(FIXED_IDS.channelVolume),
         onPanner: () => openSound(FIXED_IDS.panner),
       } : {}),
-    });    return menuGroups(entries, base);
+    });    return timelineMenuExtra(blocks, clicked, entries);
   }, [timelineMenuExtra, fxClipOf, t, structureLocked, film.fx, setSelectedKeys, setStageElement, setInspectorOpen, openEffectCatalog, requestFixedCard]); // eslint-disable-line react-hooks/exhaustive-deps
 
   /** Timeline asks for a badge node per clip, with its own width and drag state. */
