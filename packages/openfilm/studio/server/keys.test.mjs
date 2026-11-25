@@ -67,6 +67,10 @@ test('a pasted key is trimmed, and refused when it is not one key', () => {
 });
 
 test('the providers API: keys go in and never come back out; choices for each kind of media', async () => {
+  /* a kind nothing serves yet goes to the new key; one this machine's Local services already makes stays with it.
+     What this machine has is asked of the studio, never assumed — the same reason get.test.mjs derives its note. */
+  const offered = (await (await api('/api/providers')).json()).providers;
+  const localImage = offered.some((p) => p.id === 'local' && p.source && p.verbs.includes('image'));
   let res = await api('/api/providers/openai/key', { method: 'PUT', body: { key: ' sk-test-ABCDEFGH9876 ' } });
   let text = await res.text();
   assert.equal(res.status, 200);
@@ -75,7 +79,7 @@ test('the providers API: keys go in and never come back out; choices for each ki
   const openai = state.providers.find((p) => p.id === 'openai');
   assert.deepEqual(openai, { id: 'openai', name: 'OpenAI', verbs: ['voice', 'tts', 'image', 'asr', 'translate'], models: listProviders().find((p) => p.id === 'openai').models, keysUrl: 'https://platform.openai.com/api-keys', pricingUrl: 'https://developers.openai.com/api/docs/pricing', env: 'OPENAI_API_KEY', envKey: false, source: 'file', last4: '9876', signIn: false, account: null });
   /* a new key takes the kinds nothing serves yet, and only those it can do */
-  assert.equal(state.use.image, 'openai');
+  assert.equal(state.use.image, localImage ? 'local' : 'openai');
   assert.equal(state.use['image-search'], null);
   assert.equal(JSON.parse(readFileSync(providersFile(), 'utf8')).keys.openai, 'sk-test-ABCDEFGH9876');
 
@@ -100,10 +104,10 @@ test('the providers API: keys go in and never come back out; choices for each ki
   state = await (await api('/api/providers/use', { method: 'PUT', body: { verb: 'image', provider: 'openai' } })).json();
   assert.equal(state.use.image, 'openai');
 
-  /* the key removed: what it served is served by nothing */
+  /* the key removed: what it served goes to Local services when this machine makes it, else to nothing */
   state = await (await api('/api/providers/openai/key', { method: 'DELETE' })).json();
   assert.equal(state.providers.find((p) => p.id === 'openai').source, null);
-  assert.equal(state.use.image, null);
+  assert.equal(state.use.image, localImage ? 'local' : null);
   assert.equal(JSON.parse(readFileSync(providersFile(), 'utf8')).keys.openai, undefined);
 
   assert.equal((await api('/api/providers/acme/key', { method: 'PUT', body: { key: 'k-0123456789' } })).status, 404);
@@ -160,8 +164,10 @@ test('a key removed: what it made goes to another key that makes it, else to not
   assert.equal(state.use.image, 'openai');
   state = await (await api('/api/providers/openai/key', { method: 'DELETE' })).json();
   assert.equal(state.use.image, 'google', 'Google makes images too');
+  /* with no key left, a kind goes to Local services when this machine makes pictures */
+  const localPictures = state.providers.some((p) => p.id === 'local' && p.source && p.verbs.includes('image'));
   state = await (await api('/api/providers/google/key', { method: 'DELETE' })).json();
-  assert.equal(state.use.image, null);
+  assert.equal(state.use.image, localPictures ? 'local' : null);
 });
 
 test('an own key comes with its model: the provider\'s first unless chosen, kept only when it is not; voices go with voice-over', async () => {
