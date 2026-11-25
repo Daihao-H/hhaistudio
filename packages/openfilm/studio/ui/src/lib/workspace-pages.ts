@@ -5,7 +5,6 @@ import type { WorkspaceLayout } from './workspaces.ts';
 
 export type WorkspacePage = 'canvas' | 'edit' | 'audio' | 'deliver';
 export type WorkspaceBaseMode = 'edit' | 'canvas';
-export type WorkspaceDensity = 'simple' | 'advanced';
 
 export const WORKSPACE_PAGES: readonly WorkspacePage[] = ['canvas', 'edit', 'audio', 'deliver'];
 
@@ -23,7 +22,6 @@ export interface PageProfile {
   allowedPanels: DockPanel[];
   defaultVisibility: Partial<Record<DockPanel, boolean>>;
   defaultTree: (layout: WorkspaceLayout, timelineHeight?: number) => DockNode;
-  defaultDensity: WorkspaceDensity;
   accent: string;
   agentRole: 'director' | 'editor' | 'audio' | 'delivery';
   /** All four pages are selectable in the one switcher; their own panels (mixer/scopes, export queue) are in place. */
@@ -69,23 +67,23 @@ export const PAGE_PROFILES: Record<WorkspacePage, PageProfile> = {
   canvas: {
     id: 'canvas', mode: 'canvas', allowedPanels: ['canvas', 'chat', 'library'],
     defaultVisibility: { canvas: true, viewer: false, chat: true, library: false, layers: false, inspector: false, timeline: false },
-    defaultTree: defaultDockTree, defaultDensity: 'advanced', accent: '#c9854b', agentRole: 'director', enabled: true,
+    defaultTree: defaultDockTree, accent: '#c9854b', agentRole: 'director', enabled: true,
   },
   edit: {
     id: 'edit', mode: 'edit', allowedPanels: EDIT_PANELS,
     defaultVisibility: { canvas: false, viewer: true, chat: true, library: false, layers: false, inspector: true, timeline: true },
-    defaultTree: defaultDockTree, defaultDensity: 'advanced', accent: '#4b83c9', agentRole: 'editor', enabled: true,
+    defaultTree: defaultDockTree, accent: '#4b83c9', agentRole: 'editor', enabled: true,
   },
   // Audio carries its mixer and scopes; Deliver its export queue. Each page's leaves are exactly what it allows.
   audio: {
     id: 'audio', mode: 'edit', allowedPanels: AUDIO_PANELS,
     defaultVisibility: { canvas: false, viewer: true, chat: true, library: true, layers: false, inspector: true, timeline: true, mixer: false, scopes: false },
-    defaultTree: defaultDockTree, defaultDensity: 'advanced', accent: '#4b9c6b', agentRole: 'audio', enabled: true,
+    defaultTree: defaultDockTree, accent: '#4b9c6b', agentRole: 'audio', enabled: true,
   },
   deliver: {
     id: 'deliver', mode: 'edit', allowedPanels: DELIVER_PANELS,
     defaultVisibility: { canvas: false, viewer: true, chat: true, library: true, layers: false, inspector: false, timeline: true, exportQueue: true },
-    defaultTree: defaultDockTree, defaultDensity: 'advanced', accent: '#b08a4b', agentRole: 'delivery', enabled: true,
+    defaultTree: defaultDockTree, accent: '#b08a4b', agentRole: 'delivery', enabled: true,
   },
 };
 

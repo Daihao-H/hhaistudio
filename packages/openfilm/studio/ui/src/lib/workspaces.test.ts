@@ -117,20 +117,27 @@ test('a page validates; a missing one is read from its mode and an unknown one f
   assert.equal(readWorkspaceLayout({ ...DEFAULT_CANVAS_WORKSPACE, page: undefined, mode: 'canvas' })?.page, 'canvas');
   assert.equal(readWorkspaceLayout({ ...DEFAULT_WORKSPACE, page: 'audio' })?.page, 'audio');
   assert.equal(readWorkspaceLayout({ ...DEFAULT_WORKSPACE, page: 'audio' })?.mode, 'edit');
-  assert.equal(readWorkspaceLayout({ ...DEFAULT_WORKSPACE, density: 'dense' })?.density, 'advanced');
   assert.equal(readWorkspaceLayout({ ...DEFAULT_WORKSPACE, mode: 'bad' }), null);
 });
 
-test('v2 edits keep their tree, sizes and visibility while gaining page and density; audio and deliver start from their own defaults', () => {
-  const { page: _page, density: _density, mixer: _mixer, scopes: _scopes, exportQueue: _exportQueue, mixerHeight: _mh, scopesWidth: _sw, exportQueueWidth: _ew, ...v2Edit } = DEFAULT_WORKSPACE;
+test('a saved layout carrying the removed density field is still read and drops that field', () => {
+  const saved = { ...DEFAULT_WORKSPACE, density: 'simple' };
+  const read = readWorkspaceLayout(saved);
+  assert.ok(read, 'an obsolete density field must not invalidate an old saved layout');
+  assert.equal('density' in read, false);
+  assert.equal(read.page, 'edit');
+  assert.equal(read.timeline, DEFAULT_WORKSPACE.timeline);
+});
+
+test('v2 edits keep their tree, sizes and visibility while gaining a page; audio and deliver start from their own defaults', () => {
+  const { page: _page, mixer: _mixer, scopes: _scopes, exportQueue: _exportQueue, mixerHeight: _mh, scopesWidth: _sw, exportQueueWidth: _ew, ...v2Edit } = DEFAULT_WORKSPACE;
   const tree = defaultDockTree({ ...DEFAULT_WORKSPACE, assets: true, layers: true, libraryDock: 'left' }, 333);
   const edit = { ...v2Edit, tree, assets: true, layers: true, inspector: false, assetsWidth: 401, timelineHeight: 333 };
-  const { page: _cp, density: _cd, mixer: _cm, scopes: _cs, exportQueue: _ce, mixerHeight: _cmh, scopesWidth: _csw, exportQueueWidth: _cew, ...v2Canvas } = DEFAULT_CANVAS_WORKSPACE;
+  const { page: _cp, mixer: _cm, scopes: _cs, exportQueue: _ce, mixerHeight: _cmh, scopesWidth: _csw, exportQueueWidth: _cew, ...v2Canvas } = DEFAULT_CANVAS_WORKSPACE;
   const canvasTree = defaultDockTree(DEFAULT_CANVAS_WORKSPACE);
   const canvas = { ...v2Canvas, tree: canvasTree, chat: false };
   const profiles = readWorkspaceProfiles(storage({ [CURRENT_WORKSPACE_KEY]: JSON.stringify({ version: 2, edit, canvas }) }));
   assert.equal(profiles.edit.page, 'edit');
-  assert.equal(profiles.edit.density, 'advanced');
   assert.deepEqual(profiles.edit.tree, tree);
   assert.equal(profiles.edit.assetsWidth, 401);
   assert.equal(profiles.edit.timelineHeight, 333);
@@ -161,8 +168,8 @@ test('a v1 profile file migrates like v2, and the oldest project flags still mak
 });
 
 test('named layouts written before pages existed infer their page from the mode', () => {
-  const { page: _page, density: _density, mixer: _mixer, scopes: _scopes, exportQueue: _exportQueue, mixerHeight: _mh, scopesWidth: _sw, exportQueueWidth: _ew, ...edit } = DEFAULT_WORKSPACE;
-  const { page: _cp, density: _cd, mixer: _cm, scopes: _cs, exportQueue: _ce, mixerHeight: _cmh, scopesWidth: _csw, exportQueueWidth: _cew, ...canvas } = DEFAULT_CANVAS_WORKSPACE;
+  const { page: _page, mixer: _mixer, scopes: _scopes, exportQueue: _exportQueue, mixerHeight: _mh, scopesWidth: _sw, exportQueueWidth: _ew, ...edit } = DEFAULT_WORKSPACE;
+  const { page: _cp, mixer: _cm, scopes: _cs, exportQueue: _ce, mixerHeight: _cmh, scopesWidth: _csw, exportQueueWidth: _cew, ...canvas } = DEFAULT_CANVAS_WORKSPACE;
   const rows = parseWorkspaces(JSON.stringify({ version: 2, layouts: [{ id: 'e', name: 'Old edit', layout: edit }, { id: 'c', name: 'Old canvas', layout: canvas }] }));
   assert.deepEqual(rows.map(row => [row.id, row.layout.page]), [['e', 'edit'], ['c', 'canvas']]);
 });

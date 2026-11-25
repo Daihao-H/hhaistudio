@@ -115,20 +115,17 @@
 - 每个项目记住最后页面：`openfilm.workspacePage:<projectId>`；默认 `edit`。
 - 命名布局属于某个页面；应用跨页布局时，先切页再应用，或提示“该布局属于 Audio 页”。
 
-### A5. 简单 / 高级密度
+### A5. 面板密度（已移除，用户要求）
 
-每个页面有 `density: 'simple' | 'advanced'`：
+原先的 density（simple / advanced）开关及其渲染层折叠覆盖已**全部移除**：
 
-- **Simple**：只留主画面；辅助面板（时间线、资料库、图层、Inspector、混音台、Scopes、导出队列）全部收起。
-  这是**渲染层的有效可见性**：各面板自己的布尔开关原样保留，切回 Advanced 立即恢复原布局；不写持久化、不改布局树。
-  画布页不参与密度切换；聊天是宿主原生面板，不写其 open 状态。
-- **Advanced**：展开当前页配置的全部允许面板与高级控件。
-- 密度不是新页面，是页面内的一档显示策略；切换不影响布局树。
-- 简洁模式下点击被收起面板的显隐开关会提示切回完整，而不是改一个用户看不到的开关。
+- 不再有「简洁 / 完整」开关、`WorkspaceLayout.density` 字段或有效可见性覆盖。
+- 面板可见性完全由各面板自己的布尔开关（`assets / layers / timeline / inspector / mixer / scopes / exportQueue`）控制。
+- 旧存档中多余的 `density` 字段会在 `readWorkspaceLayout` 重建布局对象时被自然忽略，无需迁移 storage key 或版本号。
 
 ### A6. 需求 A 验收标准
 
-- [x] 顶部四页标签可点击、可键盘切换，当前页有明确高亮（四页文字常显、尺寸加大，与密度开关视觉分离）；
+- [x] 顶部四页标签可点击、可键盘切换，当前页有明确高亮（四页文字常显、尺寸加大，视觉上独立成组）；
 - [ ] 切页后播放头、选区、当前 clip、撤销栈不变；
 - [ ] 每个页面有独立默认布局，首次打开不是空白或错位；
 - [ ] 每个页面记住最后一次布局，重启应用后仍保留；
@@ -136,7 +133,7 @@
 - [ ] 命名布局保存时带页面；切页后布局菜单只显示当前页布局；
 - [ ] Audio 页默认出现 mixer，Edit 页默认没有；
 - [ ] Deliver 页默认出现 exportQueue；
-- [x] Simple / Advanced 可切换，不破坏布局树（有效可见性在渲染层覆盖，面板开关与 density 均不被批量改写）；
+- [x] 面板密度开关已移除（用户要求）：面板显隐只由各自的布尔开关控制，旧存档中的 density 字段被忽略；
 - [ ] 旧版 edit / canvas 布局完整迁移，无视觉回归。
 
 ---
@@ -242,7 +239,6 @@ export type DockPanel =
 export interface WorkspaceLayout {
   page: WorkspacePage;
   mode: WorkspaceBaseMode;
-  density: 'simple' | 'advanced';
   tree: DockNode | null;
   assets: boolean; layers: boolean; timeline: boolean; inspector: boolean; chat: boolean;
   mixer: boolean; scopes: boolean; exportQueue: boolean;
@@ -273,7 +269,6 @@ export interface PageProfile {
   allowedPanels: DockPanel[];
   defaultVisibility: Partial<Record<DockPanel, boolean>>;
   defaultTree: (layout: WorkspaceLayout) => DockNode;
-  defaultDensity: 'simple' | 'advanced';
   accent: string;
   agentRole: 'director' | 'editor' | 'audio' | 'delivery';
 }
@@ -317,7 +312,7 @@ export interface PageProfile {
   - `openfilm.workspaces.v3`
 - 读取顺序：v3 → v2 → v1。
 - v2 → v3：
-  - `edit` 保留原 tree / 尺寸 / 可见性，补 `page:'edit'`、`density`、新面板 false；
+  - `edit` 保留原 tree / 尺寸 / 可见性，补 `page:'edit'`、新面板 false；
   - `canvas` 保留原 tree，补 `page:'canvas'`；
   - `audio`、`deliver` 用 `defaultWorkspace('audio')` / `defaultWorkspace('deliver')` 新建，不复制 edit 的 tree（否则缺 mixer/exportQueue，校验失败）。
 - 旧命名布局：
@@ -444,7 +439,7 @@ const setCanvasOpen = (open: boolean) => setWorkspacePage(open ? 'canvas' : last
 
 | 文件 | 改动 |
 |---|---|
-| `packages/openfilm/studio/ui/src/lib/workspaces.ts` | 新增 page、density、新面板字段、v3 迁移、四页 profiles |
+| `packages/openfilm/studio/ui/src/lib/workspaces.ts` | 新增 page、新面板字段、v3 迁移、四页 profiles |
 | `packages/openfilm/studio/ui/src/lib/workspace-dock.ts` | `dockPanels(page)`、新面板 MIN / flag / 默认树 |
 | `packages/openfilm/studio/ui/src/lib/workspace-pages.ts` | **新增** 页面注册表 |
 | `packages/openfilm/studio/ui/src/lib/use-workspaces.ts` | 按 page 读写、v3 保存、跨窗口同步 |
@@ -493,7 +488,6 @@ const setCanvasOpen = (open: boolean) => setWorkspacePage(open ? 'canvas' : last
 - Timeline `audioFocus` 模式或 `AudioTimeline` 包装；
 - `scopes` 面板嵌入；
 - `exportQueue` 面板 + Deliver 页；
-- Simple / Advanced 密度；
 - 页面级 Agent 上下文。
 
 **验收门槛**：Audio 页可隐藏视频轨、放大音频轨；Deliver 页可看到队列、进度、失败重试。
@@ -530,7 +524,7 @@ const setCanvasOpen = (open: boolean) => setWorkspacePage(open ? 'canvas' : last
 | A-05 | 旧数据迁移 | v2/v1 布局可读，旧项目无视觉回归 |
 | A-06 | Audio 默认布局 | 左侧库、中央波形、右侧属性、底部 mixer 可见 |
 | A-07 | Deliver 默认布局 | exportQueue 可见，导出队列可操作 |
-| A-08 | Simple/Advanced | 切换不破坏布局树，隐藏面板可恢复 |
+| A-08 | 面板密度（已移除） | 用户要求移除「简洁/完整」开关；面板显隐只由各面板自己的 flag 控制 |
 | B-01 | Dock 自由 | 任意分割/拖拽/换位/保存仍可用 |
 | B-02 | Viewer 卫星窗 | 播放头同步、位置记忆、拔屏回迁 |
 | B-03 | Mixer 卫星窗 | 调音写回 mix.json，主窗口同步 |

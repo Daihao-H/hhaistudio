@@ -1,13 +1,12 @@
 import { readDockTree, type DockNode } from './workspace-dock.ts';
-import { PAGE_PROFILES, WORKSPACE_PAGES, isWorkspacePage, pageOfMode, type WorkspaceBaseMode, type WorkspaceDensity, type WorkspacePage } from './workspace-pages.ts';
+import { PAGE_PROFILES, WORKSPACE_PAGES, isWorkspacePage, pageOfMode, type WorkspaceBaseMode, type WorkspacePage } from './workspace-pages.ts';
 /** Workspace preferences are independent for every page. Preferred dimensions survive smaller windows. */
-export type { WorkspacePage, WorkspaceBaseMode, WorkspaceDensity } from './workspace-pages.ts';
+export type { WorkspacePage, WorkspaceBaseMode } from './workspace-pages.ts';
 export type LibraryDock = 'left' | 'right' | 'bottom' | 'chat';
 export type PanelSide = 'left' | 'right';
 export interface WorkspaceLayout {
   page: WorkspacePage;
   mode: WorkspaceBaseMode;
-  density: WorkspaceDensity;
   tree: DockNode | null;
   assets: boolean; layers: boolean; timeline: boolean; inspector: boolean; chat: boolean;
   /** mixer, scopes and exportQueue are reserved for their pages (P1/P2): always false in P0 */
@@ -32,7 +31,7 @@ export const CURRENT_WORKSPACE_KEY = 'openfilm.workspace.current.v3';
 export const PREVIOUS_CURRENT_WORKSPACE_KEYS = ['openfilm.workspace.current.v2', 'openfilm.workspace.current.v1', 'openfilm.workspace.current'];
 export const MAX_WORKSPACES = 24;
 const BASE_WORKSPACE = {
-  density: 'advanced' as const, tree: null, assets: false, layers: false, timeline: true, inspector: true, chat: true,
+  tree: null, assets: false, layers: false, timeline: true, inspector: true, chat: true,
   mixer: false, scopes: false, exportQueue: false, stage: true,
   libraryDock: 'chat' as const, chatSide: 'left' as const, layersSide: 'left' as const, inspectorSide: 'right' as const, timelineEdge: 'bottom' as const,
   assetsWidth: 320, libraryHeight: 280, layersWidth: 240, inspectorWidth: 360,
@@ -68,9 +67,8 @@ export function readWorkspaceLayout(value: unknown): WorkspaceLayout | null {
   const profile = PAGE_PROFILES[page];
   const tree = d.tree == null ? null : readDockTree(d.tree, page);
   if (d.tree != null && !tree) return null;
-  const density: WorkspaceDensity = d.density === 'simple' || d.density === 'advanced' ? d.density : profile.defaultDensity;
   return {
-    page, mode: profile.mode, density, tree,
+    page, mode: profile.mode, tree,
     assets: d.assets as boolean, layers: d.layers as boolean, timeline: d.timeline as boolean, inspector: d.inspector as boolean, chat: d.chat as boolean,
     mixer: d.mixer === true, scopes: d.scopes === true, exportQueue: d.exportQueue === true,
     stage: d.stage !== false,
