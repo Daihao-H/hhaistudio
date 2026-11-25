@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import './index.ts';
-import { fxPatchOf, fxCssForFilm, clipMediaKind } from './export-css.ts';
+import { fxPatchOf, fxCssForFilm, fxAnimationsForFilm, clipMediaKind } from './export-css.ts';
 import { EFFECT_IDS } from './defaults.ts';
 
 const chain = (effects: unknown[]) => ({ effects });
@@ -89,4 +89,47 @@ test('media kind follows the clip source, so preview adapters read the same cont
   assert.equal(clipMediaKind({ src: 'photo.png' }), 'image');
   assert.equal(clipMediaKind({ kind: 'sound' }), 'audio');
   assert.equal(clipMediaKind({ kind: 'still' }), 'image');
+});
+
+/** A clip whose brightness is keyframed from 0 at source second 2 to 100 at source second 4, shown from film second 10. */
+const animatedFilm = (ease?: string, keyframes = [{ t: 2, value: 0, ease }, { t: 4, value: 100 }]) => ({
+  tracks: [{ clips: [{
+    id: 'c1', src: 'a.mp4', style: '', at: 10, time: [2, 8], speed: 1,
+    fx: chain([{ id: 'i', effectId: EFFECT_IDS.brightness, params: { amount: 0 }, enabled: true, keyframes: { amount: keyframes } }]),
+  }, {
+    id: 'c2', src: 'b.mp4', style: '',
+    fx: chain([{ id: 's', effectId: EFFECT_IDS.contrast, params: { amount: 40 }, enabled: true }]),
+  }] }],
+});
+
+test('E-13: a keyframed clip becomes an animation on the clip’s own clock', () => {
+  const animations = fxAnimationsForFilm(animatedFilm());
+  assert.equal(animations.length, 1, 'only the keyframed clip animates');
+  const one = animations[0]!;
+  assert.equal(one.clipId, 'c1');
+  /* source 2 → 4 is two seconds of film at speed 1, so the animation runs 0 → 2s */
+  assert.equal(one.duration, 2);
+  assert.deepEqual(one.stops.map((stop) => stop.offset), [0, 1]);
+  assert.equal(one.stops[0]!.set.filter, 'none', 'the first frame is brightness 0, which writes no filter');
+  assert.match(one.stops[1]!.set.filter ?? '', /brightness\(2\)/);
+});
+
+test('E-13: an eased segment is sampled, so a linear animation follows the preview’s curve', () => {
+  const eased = fxAnimationsForFilm(animatedFilm('ease-in'))[0]!;
+  assert.ok(eased.stops.length > 2, 'interior stops carry the curve between the keyframes');
+  const middle = eased.stops[Math.floor(eased.stops.length / 2)]!;
+  assert.notEqual(middle.set.filter, eased.stops[0]!.set.filter);
+  assert.notEqual(middle.set.filter, eased.stops[eased.stops.length - 1]!.set.filter);
+});
+
+test('E-13: a keyframed clip carries no static patch, a static one still does', () => {
+  assert.deepEqual(fxCssForFilm(animatedFilm()).map((patch) => patch.clipId), ['c2'],
+    'two writers for one property would pin the animation to one instant');
+});
+
+test('E-13: frames before the in-point clamp to the clip’s first second instead of a negative offset', () => {
+  const early = fxAnimationsForFilm(animatedFilm(undefined, [{ t: 0, value: 0 }, { t: 3, value: 60 }]))[0]!;
+  assert.deepEqual(early.stops.map((stop) => stop.offset), [0, 1]);
+  assert.match(early.stops[0]!.set.filter ?? '', /^none$/, 'a frame before the in-point reads at the start, with no filter');
+  assert.equal(early.duration, 1, 'the last frame is one film second past the in-point');
 });

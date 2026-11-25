@@ -580,7 +580,7 @@ const stuck = async (/** @type {import('playwright-core').Page} */ page) =>
 
 /** One web page in one browser tab. */
 export class FilmPage {
-  static async open(browser, origin, entry, { scale = 1, size = null, transparent = false, black = false, offline = false, network = {}, css = '', waitMs = 10_000, readyMs = READY_MS, onVideoNotShown = videoNotShown } = {}) {
+  static async open(browser, origin, entry, { scale = 1, size = null, transparent = false, black = false, offline = false, network = {}, css = '', animations = null, waitMs = 10_000, readyMs = READY_MS, onVideoNotShown = videoNotShown } = {}) {
     const film = new FilmPage();
     film.problems = [];
     film.onVideoNotShown = onVideoNotShown;
@@ -680,6 +680,8 @@ export class FilmPage {
        render does — the same stylesheet (fx-css-server.mjs), applied once before the first frame is drawn. No css: the
        page is exactly what it was before. */
     if (css) await film.page.addStyleTag({ content: css });
+    /* E-13: keyframed effects, as animations the timeline holds at whatever second a frame is drawn for */
+    if (animations?.length) await film.page.evaluate((list) => window.__filmFxAnimations?.(list), animations);
     film.cdp = await film.context.newCDPSession(film.page);
     // What a page does not paint is white by the browser's default: transparent for alpha exports, black where the
     // picture stands for the film (a moment with nothing below is black).

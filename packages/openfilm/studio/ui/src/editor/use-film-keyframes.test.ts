@@ -1,0 +1,75 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+
+/**
+ * E-13 wiring: the pure functions in lib/effects/keyframes.ts are covered by their own test. What this asserts is that
+ * the editor really goes through them — a keyframe write is an edit, a preview reads the playhead, the stage repaints a
+ * paused keyframed chain, and an export carries the animation all the way into the renderer.
+ */
+const read = (path: string): string => readFileSync(new URL(path, import.meta.url), 'utf8');
+const between = (source: string, from: string, to: string): string => {
+  const start = source.indexOf(from);
+  assert.ok(start >= 0, `${from} is there`);
+  const end = source.indexOf(to, start);
+  assert.ok(end > start, `${to} follows ${from}`);
+  return source.slice(start, end);
+};
+
+const useFilm = read('./use-film.ts');
+const panel = read('../components/effects/EffectChainPanel.tsx');
+const project = read('../components/ProjectView.tsx');
+const center = read('../components/export/ExportCenter.tsx');
+const timeline = read('../../../../src/timeline.mjs');
+const render = read('../../../../src/render.mjs');
+const host = read('../../../../src/host.mjs');
+const exports = read('../../../server/exports.mjs');
+
+test('a keyframe write is an edit through the chain helpers, never a raw document poke', () => {
+  const writes = between(useFilm, 'const setKeyframe = useCallback', 'const removeKeyframe = useCallback');
+  assert.match(writes, /setKeyframeInChain\(chain, instId, key, t, value\)/);
+  assert.match(writes, /commitChain\(loc, next, 'effects\.step\.keyframe'\)/);
+  const removes = between(useFilm, 'const removeKeyframe = useCallback', 'const record = useCallback');
+  assert.match(removes, /removeKeyframeInChain\(chain, instId, key, t\)/);
+  assert.match(removes, /commitChain\(loc, next, 'effects\.step\.keyframe'\)/);
+});
+
+test('the preview evaluates a keyframed chain at the playhead’s source second', () => {
+  const preview = between(useFilm, 'const previewFx = useCallback', 'const setKeyframe = useCallback');
+  assert.match(preview, /at\?: number/);
+  assert.match(preview, /chainAt\(chain, sourceTimeOf\(hit\.clip, at\)\)/);
+});
+
+test('the panel writes keyframes at the playhead and previews the chain at that second', () => {
+  assert.match(panel, /if \(add\) actions\.setKeyframe\?\.\(loc, inst\.id, key, atSource, value\)/);
+  assert.match(panel, /actions\.removeKeyframe\?\.\(loc, inst\.id, key, atSource\)/);
+  assert.match(panel, /setKeyframeInChain\(chain, instId, key, atSource, value\)/);
+  assert.match(panel, /actions\.previewFx\(loc, next, atFilm\)/);
+  assert.match(panel, /<KeyframeDock[^>]*onSeek=\{\(sourceT\) => actions\.seekTo\?\.\(filmTimeOf\(clip, sourceT\)\)\}/s);
+});
+
+test('the stage repaints a paused keyframed chain as the playhead moves', () => {
+  assert.match(project, /setKeyframe: film\.fx\.setKeyframe/);
+  assert.match(project, /removeKeyframe: film\.fx\.removeKeyframe/);
+  assert.match(project, /time: \(\) => player\.current\.time\(\)/);
+  const repaint = between(project, 'E-13: a keyframed chain reads the playhead', '}, [fxShownLoc, timeMs, playing, film.rev]);');
+  assert.match(repaint, /if \(!fxShownLoc \|\| playing\) return;/);
+  assert.match(repaint, /chainHasKeyframes\(chain\)/);
+  assert.match(repaint, /previewFx\(fxShownLoc, chain, timeMs \/ 1000\)/);
+  assert.match(project, /fxAnimations=\{fxExportAnimations\}/);
+});
+
+test('the export request carries the animations beside the patches', () => {
+  assert.match(center, /const animations = withCss \? props\.fxAnimations\?\.\(\) \?\? \[\] : \[\];/);
+  assert.match(center, /\.\.\.\(animations\.length \? \{ fxAnimations: animations \} : \{\}\)/);
+  assert.match(exports, /const fxAnimations = job\.ask\.fxAnimations \?\? \[\];/);
+  assert.match(exports, /\.\.\.\(fxAnimations\.length \? \{ fxAnimations \} : \{\}\)/);
+});
+
+test('the renderer creates the animations on the clip elements and holds them on the film’s clock', () => {
+  assert.match(timeline, /window\.__filmFxAnimations = \(animations\) =>/);
+  assert.match(timeline, /c\.el\.animate\(frames, \{ duration: Math\.max\(1, item\.duration \* 1000\), fill: 'both', easing: 'linear' \}\)\.pause\(\)/);
+  assert.match(render, /window\.__filmFxAnimations\?\.\(list\), opts\.fxAnimations/);
+  assert.match(host, /window\.__filmFxAnimations\?\.\(list\), animations/);
+  assert.match(exports, /\.\.\.\(fxAnimations\.length \? \{ animations: fxAnimations \} : \{\}\)/);
+});

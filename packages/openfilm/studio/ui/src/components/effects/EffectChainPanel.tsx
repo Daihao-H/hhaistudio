@@ -10,8 +10,8 @@ import * as React from 'react';
 import { useT } from '@/i18n';
 import { Section, openSection } from '../inspector-fields';
 import {
-  FIXED_IDS, acceptsEffectDrag, canAddEffectTo, clearEffectDrag, newInstanceId, peekEffectDrag, previewInstanceOf,
-  readEffectDrag, withExpanded, updateParam,
+  FIXED_IDS, acceptsEffectDrag, canAddEffectTo, clearEffectDrag, filmTimeOf, keyframesOf, newInstanceId,
+  peekEffectDrag, previewInstanceOf, readEffectDrag, setKeyframeInChain, sourceTimeOf, withExpanded, updateParam,
 } from '@/lib/effects/index.ts';
 import { fixedParamsOf } from '@/lib/effects/fixed-mapping.ts';
 import { defaultOf } from '@/lib/effects/defaults.ts';
@@ -20,6 +20,7 @@ import type { EffectChain, EffectDef, EffectInstance, EffectParamValue, EffectPr
 import { EffectCatalogPanel } from './EffectCatalogPanel';
 import { EffectCard } from './EffectCard';
 import { EffectPresetRow } from './EffectPresetRow';
+import { KeyframeDock } from './KeyframeDock';
 
 export type FxPanelActions = {
   getChain: (loc: string) => EffectChain;
@@ -31,7 +32,13 @@ export type FxPanelActions = {
   toggleEffect: (loc: string, instId: string) => void;
   resetEffect: (loc: string, ids?: string[]) => void;
   reorderEffects: (loc: string, from: number, to: number) => void;
-  previewFx: (loc: string, chain: EffectChain | null) => void;
+  previewFx: (loc: string, chain: EffectChain | null, at?: number) => void;
+  /** E-13: where the playhead is (film seconds) and taking it somewhere; absent on a panel with no timeline. */
+  time?: () => number;
+  seekTo?: (sec: number) => void;
+  /** E-13: keyframe writes are edits (one undo each), `t` a source second on the clip. */
+  setKeyframe?: (loc: string, instId: string, key: string, t: number, value: EffectParamValue) => void;
+  removeKeyframe?: (loc: string, instId: string, key: string, t: number) => void;
   fixedEdit: (loc: string, id: string, patch: Record<string, EffectParamValue>) => void;
   /** E-11 project presets: reads go through the film; saves, applies, deletes and renames are edits (one undo each). */
   getPresets: () => EffectPresets;
@@ -94,9 +101,42 @@ export function EffectChainPanel({
   const [draft, setDraft] = React.useState<EffectChain | null>(null);
   const [expanded, setExpanded] = React.useState<string[]>([]);
   const [catalogOpen, setCatalogOpen] = React.useState(false);
+  /** E-13: the parameter whose frames the dock shows — set by the diamond or by touching a field. */
+  const [keySel, setKeySel] = React.useState<{ instId: string; key: string } | null>(null);
   const dragFrom = React.useRef<number | null>(null);
   const section = SECTION_OF[variant];
   const chain = draft ?? actions.getChain(loc);
+
+  /*
+   * ── keyframes (E-13) ──
+   * The playhead's film second is turned into the clip's source second, so a frame lies on a frame of the material and
+   * trimming or moving the clip never shifts it. Editing a parameter that already has frames writes the frame at the
+   * playhead instead of the static value, which would otherwise never be seen again.
+   */
+  const atFilm = actions.time?.() ?? 0;
+  const atSource = sourceTimeOf(clip ?? {}, atFilm);
+  const keyframeAt = (inst: EffectInstance) => (actions.setKeyframe && actions.time
+    ? {
+      at: atSource,
+      onToggle: (key: string, add: boolean, value: number) => {
+        setKeySel({ instId: inst.id, key });
+        if (add) actions.setKeyframe?.(loc, inst.id, key, atSource, value);
+        else actions.removeKeyframe?.(loc, inst.id, key, atSource);
+        setDraft(null);
+        actions.previewFx(loc, null);
+      },
+      onSeek: (sourceT: number) => actions.seekTo?.(filmTimeOf(clip ?? {}, sourceT)),
+      onSelect: (key: string) => setKeySel({ instId: inst.id, key }),
+    }
+    : undefined);
+  const selectedInst = keySel ? chain.effects.find((one) => one.id === keySel.instId) : undefined;
+  const selectedPoints = selectedInst && keySel ? keyframesOf(selectedInst, keySel.key) : [];
+  const selectedLabel = selectedInst && keySel
+    ? (() => {
+      const spec = effectDefOf(selectedInst.effectId)?.params.find((one) => one.key === keySel.key);
+      return spec ? t(spec.label) : keySel.key;
+    })()
+    : '';
 
   /*
    * ── hover preview (T04) ──
@@ -137,14 +177,15 @@ export function EffectChainPanel({
       hoverTimer.current = null;
       hoveringId.current = def.id;
       /* `previewInstanceOf` is the effect as adding it would leave it, nudged off a no-op default so the hover shows */
-      actions.previewFx(loc, { effects: [...actions.getChain(loc).effects, previewInstanceOf(def)] });
+      actions.previewFx(loc, { effects: [...actions.getChain(loc).effects, previewInstanceOf(def)] }, atFilm);
     }, HOVER_DELAY_MS);
-  }, [actions, loc, stopHover]);
+  }, [actions, loc, stopHover, atFilm]);
 
   /* A different clip, or a lost focus, drops any uncommitted draft and its painted look. */
   React.useEffect(() => {
     setDraft(null);
     setCatalogOpen(false);
+    setKeySel(null);
     stopHover();
     actions.previewFx(loc, null);
     return () => actions.previewFx(loc, null);
@@ -186,13 +227,22 @@ export function EffectChainPanel({
   }, [stopHover]);
 
   const previewParam = (instId: string, key: string, value: EffectParamValue) => {
-    const next = updateParam(chain, instId, key, value);
+    const inst = chain.effects.find((one) => one.id === instId);
+    const next = inst && actions.setKeyframe && keyframesOf(inst, key).length
+      ? setKeyframeInChain(chain, instId, key, atSource, value)
+      : updateParam(chain, instId, key, value);
     setDraft(next);
-    actions.previewFx(loc, next);
+    actions.previewFx(loc, next, atFilm);
   };
   const commitParam = (instId: string, key: string, value: EffectParamValue) => {
-    const next = updateParam(chain, instId, key, value);
-    actions.commitChain(loc, next, 'effects.step.param');
+    const inst = chain.effects.find((one) => one.id === instId);
+    /* a keyframed parameter writes the frame at the playhead: its static value is no longer what is drawn */
+    if (inst && actions.setKeyframe && keyframesOf(inst, key).length) {
+      actions.setKeyframe(loc, instId, key, atSource, value);
+    } else {
+      const next = updateParam(chain, instId, key, value);
+      actions.commitChain(loc, next, 'effects.step.param');
+    }
     setDraft(null);
     actions.previewFx(loc, null);
   };
@@ -282,10 +332,13 @@ export function EffectChainPanel({
     />
   ));
 
-  const cardOf = (inst: EffectInstance, index: number) => (
+  const cardOf = (inst: EffectInstance, index: number) => {
+    const keyframe = keyframeAt(inst);
+    return (
     <EffectCard key={inst.id} inst={inst} index={index}
       expanded={expanded.includes(inst.id)}
       disabled={disabled}
+      {...(keyframe ? { keyframes: keyframe } : {})}
       onExpand={() => setExpanded((list) => withExpanded(list, inst.id, !list.includes(inst.id)))}
       onToggle={() => commitStructure(() => actions.toggleEffect(loc, inst.id))}
       onReset={() => commitStructure(() => actions.resetEffect(loc, [inst.id]))}
@@ -299,7 +352,8 @@ export function EffectChainPanel({
       onParamPreview={(key, value) => previewParam(inst.id, key, value)}
       onParamCommit={(key, value) => commitParam(inst.id, key, value)}
     />
-  );
+    );
+  };
 
   /*
    * The effects chain, with a drop line before every card and one after the last (T03): an effect dragged out of the
@@ -323,6 +377,10 @@ export function EffectChainPanel({
       ) : undefined}>
       <div className="flex flex-col gap-1.5">
         {variant === 'effects' ? <EffectPresetRow loc={loc} actions={actions} disabled={disabled} /> : null}
+        {variant === 'effects' && clip && selectedPoints.length ? (
+          <KeyframeDock points={selectedPoints} at={atSource} label={selectedLabel}
+            onSeek={(sourceT) => actions.seekTo?.(filmTimeOf(clip, sourceT))} />
+        ) : null}
         {fixedCards}
         {chainBody}
         {variant === 'effects' && !chain.effects.length ? (

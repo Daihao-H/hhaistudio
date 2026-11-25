@@ -19,10 +19,10 @@ import { applyShadowTool, type AgentShadowEvent } from '../lib/agent-shadow';
 import { declared } from '../lib/clip-look.ts';
 import { filmClipKind, parseFilmDocLoc } from '../lib/film.ts';
 import {
-  add as addFx, applyPreset as applyFxPreset, chainOf, chainToField, composeFxCss, deletePreset as deleteFxPreset,
+  add as addFx, applyPreset as applyFxPreset, chainAt, chainOf, chainToField, composeFxCss, deletePreset as deleteFxPreset,
   emptyChain, fixedEditsOf, insertAt as insertAtFx, presetById, readPresets, remove as removeFx,
-  renamePreset as renameFxPreset, reorder as reorderFx, reset as resetFx, savePreset as saveFxPreset,
-  toggle as toggleFx, updateParam as updateFxParam,
+  removeKeyframeInChain, renamePreset as renameFxPreset, reorder as reorderFx, reset as resetFx, savePreset as saveFxPreset,
+  setKeyframeInChain, sourceTimeOf, toggle as toggleFx, updateParam as updateFxParam,
   type EffectChain, type EffectParamValue, type EffectPresets,
 } from '../lib/effects/index.ts';
 import { studioHost } from '../lib/host';
@@ -470,12 +470,15 @@ export function useFilm(projectId: string, initial: FilmState | null, onChange: 
   const setFxPreview = useCallback((handler: ((loc: string, css: string | null) => void) | null) => {
     fxPreview.current = handler;
   }, []);
-  const previewFx = useCallback((loc: string, chain: EffectChain | null) => {
+  const previewFx = useCallback((loc: string, chain: EffectChain | null, at?: number) => {
     const hit = fxClipAt(loc);
     if (!hit) return;
     if (!chain) { fxPreview.current?.(loc, null); return; }
+    /* E-13: with a playhead, keyframed parameters read their value at that film second; without one the chain is
+       previewed as committed (a hover or a drag on a still value needs no time). */
+    const shown = typeof at === 'number' ? chainAt(chain, sourceTimeOf(hit.clip, at)) : chain;
     const css = typeof hit.clip.style === 'string' ? hit.clip.style : '';
-    const patch = composeFxCss(chain, {
+    const patch = composeFxCss(shown, {
       css,
       read: (prop) => declared(css, prop),
       kind: filmClipKind(hit.clip as { src: string; sound?: boolean }),
@@ -484,6 +487,17 @@ export function useFilm(projectId: string, initial: FilmState | null, onChange: 
     fxPreview.current?.(loc, patch.changed ? patch.css : null);
   }, [fxClipAt]);
 
+  /** E-13: writing a keyframe is an edit like any other, so one undo takes it back. `t` is a source second. */
+  const setKeyframe = useCallback((loc: string, instId: string, key: string, t: number, value: EffectParamValue) => {
+    const chain = getChain(loc);
+    const next = setKeyframeInChain(chain, instId, key, t, value);
+    if (next !== chain) commitChain(loc, next, 'effects.step.keyframe');
+  }, [commitChain, getChain]);
+  const removeKeyframe = useCallback((loc: string, instId: string, key: string, t: number) => {
+    const chain = getChain(loc);
+    const next = removeKeyframeInChain(chain, instId, key, t);
+    if (next !== chain) commitChain(loc, next, 'effects.step.keyframe');
+  }, [commitChain, getChain]);
   /** An edit of another file, made already: kept as a step, so ⌘Z undoes it in turn with the film's. */
   const record = useCallback((label: string, outside: OutsideStep) => {
     setSteps((s) => pushStep(s, { undo: [], redo: [], label, at: Date.now(), outside }));
@@ -497,7 +511,7 @@ export function useFilm(projectId: string, initial: FilmState | null, onChange: 
     /* FX state bridge: every write above goes through edit(); previewFx deliberately does not. */
     fx: {
       getChain, commitChain, addEffect, addEffectAt, removeEffect, toggleEffect, resetEffect, reorderEffects,
-      updateParam, previewFx,
+      updateParam, previewFx, setKeyframe, removeKeyframe,
       getPresets, savePreset, applyPreset, deletePreset, renamePreset,
     },
     commitFixed, setFxPreview,

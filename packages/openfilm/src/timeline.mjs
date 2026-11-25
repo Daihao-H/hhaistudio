@@ -1493,6 +1493,36 @@ window.film = {
   frame(t) { return draw(t, false); },
 };
 
+/**
+ * E-13: an export's keyframed effects, as animations made on the clip elements. The editor computes them (the same
+ * `valueAt` its preview reads); here they are paused at once, so `hold` keeps them on the film's clock with every other
+ * animation and a frame at t shows the value its second asks for. A property the browser refuses is dropped alone.
+ */
+window.__filmFxAnimations = (animations) => {
+  for (const item of animations ?? []) {
+    const c = clips.find((one) => one.id === item?.clipId);
+    if (!c?.el || !(item.duration > 0) || !item.stops?.length) continue;
+    const frames = [];
+    for (const stop of item.stops) {
+      const frame = {};
+      for (const [prop, value] of Object.entries(stop?.set ?? {})) {
+        if (typeof value !== 'string' || /[;{}]/.test(value)) continue;
+        if (!prop.startsWith('--') && !/^-?[a-zA-Z][\w-]*$/.test(prop)) continue;
+        frame[prop.startsWith('--') ? prop : prop.replace(/^-/, '').replace(/-([a-z])/g, (_, ch) => ch.toUpperCase())] = value;
+      }
+      if (!Object.keys(frame).length) continue;
+      frame.offset = Math.max(0, Math.min(1, Number(stop.offset) || 0));
+      frames.push(frame);
+    }
+    if (!frames.length) continue;
+    frames.sort((a, b) => a.offset - b.offset);
+    try {
+      c.el.animate(frames, { duration: Math.max(1, item.duration * 1000), fill: 'both', easing: 'linear' }).pause();
+      moving(c);
+    } catch { /* an animation this browser will not take leaves the clip as the film has it */ }
+  }
+};
+
 /* for every tool that plays the film's sound (render, look, Studio's preview and exports): what is heard, where, how
    loud; `src` is a path on the film's origin */
 window.__filmSounds = () => sounds;

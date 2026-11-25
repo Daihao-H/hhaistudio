@@ -24,15 +24,26 @@ export type ParamSpec = {
   step?: number;
   unit?: string;
   default: EffectParamValue;
-  /** Declared for future animation; P0 does not write keyframes. */
+  /** Whether a keyframe may be written on this parameter (numbers and percents; false disables the diamond). */
   animatable?: boolean;
   options?: ReadonlyArray<{ value: string; label: string }>;
 };
 
-/** One point of a parameter's animation. P0: type only. */
-export type Keyframe = { t: number; value: EffectParamValue; ease?: 'linear' | 'ease-in' | 'ease-out' | 'ease-in-out' };
+/** A cubic-bezier's four control points, the way CSS spells an easing curve. */
+export type EaseCurve = readonly [number, number, number, number];
 
-/** Keyframes by parameter key. P0: type only. */
+/**
+ * One point of a parameter's animation. `ease` is the named curve; `curve` (E-15) an arbitrary one, which wins when both
+ * are written. A point carried over from before E-15 has only `ease`, and reads exactly as it always did.
+ */
+export type Keyframe = {
+  t: number;
+  value: EffectParamValue;
+  ease?: 'linear' | 'ease-in' | 'ease-out' | 'ease-in-out';
+  curve?: EaseCurve;
+};
+
+/** Keyframes by parameter key (E-13). */
 export type KeyframeMap = Record<string, Keyframe[]>;
 
 /** One mounted effect. `params` holds only non-default values; `id` is unique among all instances of a chain. */
@@ -178,7 +189,7 @@ export type FxActions = {
   reorderEffects: (loc: string, from: number, to: number) => void;
   setParam: (loc: string, instId: string, key: string, value: EffectParamValue) => void;
   /** Preview bypass: never writes the document or the undo stack. */
-  previewFx: (loc: string, chain: EffectChain | null) => void;
+  previewFx: (loc: string, chain: EffectChain | null, at?: number) => void;
   /** E-11: the project's presets (a film root field). All four writes are edits, so each is one undo step. */
   getPresets: () => EffectPresets;
   savePreset: (loc: string, name: string) => void;

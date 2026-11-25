@@ -3888,6 +3888,15 @@ export const zhCN: Words = {
       blur: '模糊',
       spread: '扩展',
     },
+    /* E-13：参数旁的菱形、关键帧条，以及每个关键帧按播放头读取的值 */
+    keyframe: {
+      add: '在播放头处添加关键帧',
+      remove: '删除播放头处的关键帧',
+      prev: '上一个关键帧',
+      next: '下一个关键帧',
+      dock: '关键帧',
+      at: '关键帧',
+    },
     blend: {
       normal: '正常',
       multiply: '正片叠底',

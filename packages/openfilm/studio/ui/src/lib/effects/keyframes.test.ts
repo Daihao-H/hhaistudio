@@ -1,0 +1,174 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { EFFECT_IDS } from './defaults.ts';
+import {
+  animatableParams, bezierAt, chainAt, chainHasKeyframes, easeAt, easeCss, EASE_CURVES, filmTimeOf,
+  keyframeTimesOf, keyframesOf, localTimeOf, neighborKeyframes, removeKeyframe, removeKeyframeInChain,
+  setKeyframe, setKeyframeInChain, sourceTimeOf, valueAt,
+} from './keyframes.ts';
+import './builtins.ts';
+import { chainOf, chainToField } from './serialize.ts';
+import type { EffectChain, EffectInstance, Keyframe } from './model.ts';
+
+/** Bezier arithmetic keeps a few decimals: compare a value by what a frame can show. */
+const near = (actual: number, expected: number) => assert.ok(
+  Math.abs(actual - expected) < 0.01, `${actual} should be about ${expected}`,
+);
+
+const inst = (effectId: string, params: Record<string, number> = {}, keyframes?: Record<string, Keyframe[]>): EffectInstance => ({
+  id: `i-${effectId}`,
+  effectId,
+  enabled: true,
+  params,
+  ...(keyframes ? { keyframes } : {}),
+});
+
+const chain = (...effects: EffectInstance[]): EffectChain => ({ effects });
+
+test('a parameter without keyframes reads its default, not zero', () => {
+  assert.equal(valueAt(inst(EFFECT_IDS.brightness), 'amount', 3), 0);
+  /* the vignette's default is 60, so an un-keyframed read has to be 60 too */
+  assert.equal(valueAt(inst(EFFECT_IDS.vignette), 'amount', 3), 60);
+  assert.deepEqual(keyframesOf(inst(EFFECT_IDS.brightness), 'amount'), []);
+});
+
+test('a single keyframe holds on both sides, and two interpolate linearly between them', () => {
+  const one = inst(EFFECT_IDS.brightness, {}, { amount: [{ t: 2, value: 40 }] });
+  assert.equal(valueAt(one, 'amount', 0), 40);
+  assert.equal(valueAt(one, 'amount', 2), 40);
+  assert.equal(valueAt(one, 'amount', 99), 40);
+
+  const two = inst(EFFECT_IDS.brightness, {}, { amount: [{ t: 0, value: 0 }, { t: 2, value: 100 }] });
+  assert.equal(valueAt(two, 'amount', -5), 0, 'before the first keyframe holds the first value');
+  assert.equal(valueAt(two, 'amount', 1), 50);
+  assert.equal(valueAt(two, 'amount', 9), 100, 'after the last keyframe holds the last value');
+  near(valueAt(two, 'amount', 0.5), 25);
+});
+
+test('the left keyframe’s ease shapes its segment', () => {
+  const eased = (ease: Keyframe['ease']) => inst(EFFECT_IDS.brightness, {}, {
+    amount: [{ t: 0, value: 0, ease }, { t: 2, value: 100 }],
+  });
+  assert.equal(valueAt(eased('linear'), 'amount', 1), 50);
+  near(valueAt(eased('ease-in'), 'amount', 1), 31.536);
+  near(valueAt(eased('ease-out'), 'amount', 1), 68.464);
+  near(valueAt(eased('ease-in-out'), 'amount', 1), 50);
+  near(easeAt(undefined, 0.25), 0.25);
+  assert.equal(easeAt('ease-in', -4), 0, 'a curve never leaves 0..1');
+  assert.equal(easeAt('ease-out', 7), 1);
+});
+
+test('the easing names are the curves CSS itself draws, so an export and the preview agree', () => {
+  /* these are the CSS definitions: cubic-bezier(0.42, 0, 1, 1) and cubic-bezier(0, 0, 0.58, 1) at one half */
+  near(bezierAt(EASE_CURVES['ease-in']!, 0.5), 0.31536);
+  near(bezierAt(EASE_CURVES['ease-out']!, 0.5), 0.68464);
+  near(bezierAt(EASE_CURVES['ease-in-out']!, 0.5), 0.5);
+  assert.equal(easeCss('ease-in'), 'cubic-bezier(0.42, 0, 1, 1)');
+  assert.equal(easeCss('ease-out'), 'cubic-bezier(0, 0, 0.58, 1)');
+  assert.equal(easeCss(undefined), 'linear');
+});
+
+test('writing a keyframe upserts at the same second instead of stacking two', () => {
+  const start = inst(EFFECT_IDS.brightness);
+  const a = setKeyframe(start, 'amount', 1, 20);
+  const b = setKeyframe(a, 'amount', 3, 60);
+  const c = setKeyframe(b, 'amount', 1.0004, 40);
+  assert.deepEqual(c.keyframes?.amount, [{ t: 1, value: 40 }, { t: 3, value: 60 }]);
+  assert.equal(start.keyframes, undefined, 'the input is not mutated');
+
+  /* an ease already on the point survives a value change */
+  const withEase = setKeyframe(setKeyframe(start, 'amount', 1, 10), 'amount', 1, 15);
+  assert.equal(valueAt(withEase, 'amount', 1), 15);
+});
+
+test('an invalid time or value is ignored, not written as NaN', () => {
+  const start = inst(EFFECT_IDS.brightness);
+  assert.equal(setKeyframe(start, 'amount', Number.NaN, 3), start);
+  assert.equal(setKeyframe(start, 'amount', 2, Number.POSITIVE_INFINITY), start);
+  assert.equal(setKeyframe(start, 'amount', 2, 'half'), start);
+});
+
+test('removing the last keyframe drops the parameter and then the map', () => {
+  const start = inst(EFFECT_IDS.brightness);
+  const two = setKeyframe(setKeyframe(start, 'amount', 1, 10), 'amount', 2, 20);
+  const one = removeKeyframe(two, 'amount', 2);
+  assert.deepEqual(one.keyframes?.amount, [{ t: 1, value: 10 }]);
+  const none = removeKeyframe(one, 'amount', 1);
+  assert.equal(none.keyframes, undefined);
+  assert.equal(removeKeyframe(none, 'amount', 1), none, 'nothing to remove is not a new instance');
+});
+
+test('the inspector’s prev and next read the neighbours, not the point under the playhead', () => {
+  const inst2 = inst(EFFECT_IDS.brightness, {}, {
+    amount: [{ t: 0, value: 0 }, { t: 1, value: 10 }, { t: 2, value: 20 }],
+  });
+  const around = neighborKeyframes(inst2, 'amount', 1);
+  assert.equal(around.prev?.t, 0);
+  assert.equal(around.next?.t, 2);
+  assert.equal(neighborKeyframes(inst2, 'amount', 3).next, undefined);
+  assert.equal(neighborKeyframes(inst2, 'amount', 0).prev, undefined);
+});
+
+test('the chain at a moment replaces keyframed parameters and leaves everything else alone', () => {
+  const brightness = inst(EFFECT_IDS.brightness, {}, { amount: [{ t: 0, value: 0 }, { t: 2, value: 80 }] });
+  const contrast = inst(EFFECT_IDS.contrast, { amount: 30 });
+  const animated = chain(brightness, contrast);
+  assert.equal(chainHasKeyframes(animated), true);
+  const at1 = chainAt(animated, 1);
+  assert.equal(at1.effects[0]!.params.amount, 40);
+  assert.equal(at1.effects[1]!.params.amount, 30, 'a parameter without keyframes keeps its stored value');
+  assert.equal(animated.effects[0]!.params.amount, undefined, 'the committed chain is not touched');
+
+  /* a disabled card is not a reason to call the chain animated (it contributes nothing) */
+  const off = chain({ ...brightness, enabled: false });
+  assert.equal(chainHasKeyframes(off), false);
+  assert.equal(chainAt(off, 1), off, 'a static chain is returned as the same object');
+});
+
+test('source seconds follow the clip’s in-point, speed and position', () => {
+  const clip = { at: 10, time: [2, 8], speed: 2 };
+  assert.equal(sourceTimeOf(clip, 10), 2, 'the first film second shows the in-point');
+  assert.equal(sourceTimeOf(clip, 11), 4);
+  assert.equal(sourceTimeOf(clip, 5), 0, 'a playhead before the clip clamps');
+  assert.equal(sourceTimeOf({ at: 0, speed: 0 }, 3), 3, 'a zero speed is read as 1');
+  /* trimming the in-point does not move the keyframe: both are on the source clock */
+  assert.equal(sourceTimeOf({ at: 0, time: [6, 9], speed: 1 }, 1), 7);
+});
+
+test('keyframes survive the document round-trip, ease included', () => {
+  const start = inst(EFFECT_IDS.brightness);
+  const written = setKeyframe(setKeyframe(start, 'amount', 0, 10), 'amount', 2, 90);
+  written.keyframes!.amount![0]!.ease = 'ease-out';
+  const field = chainToField(chain(written));
+  const back = chainOf({ fx: field });
+  assert.deepEqual(back.effects[0]!.keyframes, written.keyframes);
+  near(valueAt(back.effects[0]!, 'amount', 1), 10 + 80 * 0.68464);
+});
+
+test('chain-level writes are what the panel commits, and a no-op chain is returned untouched', () => {
+  const start = chain(inst(EFFECT_IDS.brightness));
+  const one = setKeyframeInChain(start, `i-${EFFECT_IDS.brightness}`, 'amount', 1, 30);
+  assert.deepEqual(one.effects[0]!.keyframes?.amount, [{ t: 1, value: 30 }]);
+  assert.equal(start.effects[0]!.keyframes, undefined, 'the input chain is not mutated');
+  assert.equal(setKeyframeInChain(start, 'nowhere', 'amount', 1, 30), start, 'an unknown instance is a no-op');
+  assert.equal(removeKeyframeInChain(one, `i-${EFFECT_IDS.brightness}`, 'amount', 1).effects[0]!.keyframes, undefined,
+    'removing the only frame leaves the instance without a keyframe map');
+  assert.deepEqual(keyframeTimesOf(one), [1]);
+});
+
+test('a source second maps to a film second and back, so a frame can be sought', () => {
+  const clip = { at: 10, time: [2, 8], speed: 2 };
+  assert.equal(filmTimeOf(clip, 4), 11);
+  assert.equal(filmTimeOf(clip, 0), 10, 'before the in-point the clip’s first frame is as early as it can be shown');
+  assert.equal(sourceTimeOf(clip, filmTimeOf(clip, 5)), 5);
+  assert.equal(localTimeOf(clip, 4), 1, 'speed stretches a source second into half a film second');
+  assert.equal(localTimeOf({}, 3), 3);
+});
+
+test('only numeric parameters are offered for keyframing', () => {
+  assert.deepEqual(animatableParams(EFFECT_IDS.brightness).map((spec) => spec.key), ['amount']);
+  const stroke = animatableParams(EFFECT_IDS.stroke).map((spec) => spec.key);
+  assert.ok(stroke.includes('width'));
+  assert.ok(!stroke.includes('color'), 'a colour is not a number');
+  assert.deepEqual(animatableParams('vendor.unknown'), []);
+});

@@ -3890,6 +3890,15 @@ export const en = {
       blur: 'Blur',
       spread: 'Spread',
     },
+    /* E-13: the diamond by a parameter, the frames' strip, and what each frame reads at the playhead */
+    keyframe: {
+      add: 'Add a keyframe at the playhead',
+      remove: 'Remove the keyframe at the playhead',
+      prev: 'Previous keyframe',
+      next: 'Next keyframe',
+      dock: 'Keyframes',
+      at: 'Keyframe at',
+    },
     blend: {
       normal: 'Normal',
       multiply: 'Multiply',

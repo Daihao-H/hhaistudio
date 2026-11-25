@@ -5,7 +5,7 @@
 import type { FilmFrameFill, FilmFrameId } from '@/lib/film-frame';
 import type { ExportQuality, ExportVideoCodec } from '@/lib/export-spec';
 import type { FxEffectNote } from '@/lib/effects/export-map';
-import type { FxCssPatch } from '@/lib/effects/export-css';
+import type { FxAnimation, FxCssPatch } from '@/lib/effects/export-css';
 
 /** `burnSubtitles`: the film's subtitles drawn into the picture, as the editor shows them. */
 type Framing = { frame?: FilmFrameId; fill?: FilmFrameFill; burnSubtitles?: boolean };
@@ -34,6 +34,11 @@ export type ExportRequest = {
    * of truth (composeFxCss) — no second, subtly-different implementation in core.
    */
   fxCss?: readonly FxCssPatch[];
+  /**
+   * E-13: keyframed effects as animations. The renderer creates them on the clip elements and keeps them on the film's
+   * clock, so every frame holds the value its second asks for. A clip here has no entry in `fxCss`.
+   */
+  fxAnimations?: readonly FxAnimation[];
 } & (
   | (Framing & { kind: 'video'; codec: ExportVideoCodec; shortEdge?: number; fps: number; quality: ExportQuality; audio: boolean;
     clip?: string; scale?: number; preset?: string; sidecar?: 'srt' | 'vtt'; loudness?: number })

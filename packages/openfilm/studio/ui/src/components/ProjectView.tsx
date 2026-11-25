@@ -164,8 +164,8 @@ import { PasteAttrsDialog } from './PasteAttrsDialog';
 import { ExportTray, type ExportTrayHandle } from './export/ExportTray';
 import { FilmStageSelect, type FilmStageControl, type FilmStageSelectRequest, type LayerGeometry, type StageClipEdit, type StagePick } from './FilmStageSelect';
 import { openSection } from './inspector-fields';
-import { canAddEffectTo, chainOf, FIXED_IDS, notesAcross } from '@/lib/effects/index.ts';
-import { fxCssForFilm } from '@/lib/effects/export-css.ts';
+import { canAddEffectTo, chainHasKeyframes, chainOf, FIXED_IDS, notesAcross } from '@/lib/effects/index.ts';
+import { fxCssForFilm, fxAnimationsForFilm } from '@/lib/effects/export-css.ts';
 import type { EffectChain } from '@/lib/effects/model.ts';
 import type { FxPanelActions } from './effects/EffectChainPanel';
 import { FxBadge } from './effects/FxBadge';
@@ -3921,6 +3921,12 @@ export function ProjectView({ projectId, onProject, onLeave }: {
     const doc = filmRef.current as unknown as Parameters<typeof fxCssForFilm>[0] | null;
     return doc ? fxCssForFilm(doc) : [];
   }, []);
+  /* E-13: the keyframed effects as animations, read at request time like the patches above. A clip in this list carries
+     no static patch, so the animation is the only thing that writes its properties. */
+  const fxExportAnimations = React.useCallback(() => {
+    const doc = filmRef.current as unknown as Parameters<typeof fxAnimationsForFilm>[0] | null;
+    return doc ? fxAnimationsForFilm(doc) : [];
+  }, []);
   /* The FX badge's menu opens the catalogue that lives inside the chain panel (the panel's `+` and this menu show the
      same list). It cannot reach that component's state, so the request travels in the actions object ProjectView already
      forwards — FilmInspector passes it through untouched — and the panel that honours it hands the ticket back. */  const catalogTicket = React.useRef(0);
@@ -3963,6 +3969,10 @@ export function ProjectView({ projectId, onProject, onLeave }: {
     resetEffect: film.fx.resetEffect,
     reorderEffects: film.fx.reorderEffects,
     previewFx: film.fx.previewFx,
+    time: () => player.current.time(),
+    seekTo: (sec: number) => seek(sec * 1000),
+    setKeyframe: film.fx.setKeyframe,
+    removeKeyframe: film.fx.removeKeyframe,
     fixedEdit: film.commitFixed,
     getPresets: film.fx.getPresets,
     savePreset: film.fx.savePreset,
@@ -3975,7 +3985,7 @@ export function ProjectView({ projectId, onProject, onLeave }: {
     revealLastDone: (nonce: number) => setRevealAsk((cur) => (cur && cur.nonce === nonce ? null : cur)),
     fixedReveal: fixedAsk,
     fixedRevealed: (nonce: number) => setFixedAsk((cur) => (cur && cur.nonce === nonce ? null : cur)),
-  }), [film.fx, film.commitFixed, catalogAsk, revealAsk, fixedAsk]);
+  }), [film.fx, film.commitFixed, catalogAsk, revealAsk, fixedAsk, seek]);
   /**
    * An effect dragged out of the catalogue and let go on a timeline clip (E-08, R5): appended to the end of that clip's
    * chain — one `addEffect`, one edit, one undo. The clip is picked and its chain opened, and the chain panel is asked to
@@ -4002,6 +4012,17 @@ export function ProjectView({ projectId, onProject, onLeave }: {
     if (fxLastLoc.current && fxLastLoc.current !== fxShownLoc) film.fx.previewFx(fxLastLoc.current, null);
     fxLastLoc.current = fxShownLoc;
   }, [fxShownLoc, film.fx.previewFx]);
+  /*
+   * E-13: a keyframed chain reads the playhead. Scrubbing — and stopping — repaints the selected clip, so a paused
+   * editor shows the very value an export bakes at that second. Playing is left to the player's own repaint.
+   */
+  React.useEffect(() => {
+    if (!fxShownLoc || playing) return;
+    const chain = film.fx.getChain(fxShownLoc);
+    if (!chainHasKeyframes(chain)) return;
+    film.fx.previewFx(fxShownLoc, chain, timeMs / 1000);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [fxShownLoc, timeMs, playing, film.rev]);
   /* the inspector's Crop: crop mode on the picture, for the video or still in hand there */
   const startStageCrop = React.useCallback(() => { stageControl.current?.startCrop(); }, []);
   const editStageMask = React.useCallback((session: MaskSession | null) => { stageControl.current?.editMask(session); }, []);
@@ -6103,6 +6124,7 @@ export function ProjectView({ projectId, onProject, onLeave }: {
         projectFps={projectFps}
         fxNotes={fxExportNotes}
         fxCss={fxExportCss}
+        fxAnimations={fxExportAnimations}
         missingFiles={[...mediaTrouble].flatMap(([src, why]) => (why === 'missing' ? [src] : []))}
         />
       </React.Suspense>

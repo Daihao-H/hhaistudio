@@ -129,7 +129,8 @@ export { exportsRoot };
  * @typedef {VideoAsk | GifAsk | AudioAsk | StillsAsk | PosterAsk | SubtitlesAsk | SlidesAsk | NleAsk | ProjectAsk} ExportSpec
  * @typedef {ExportSpec & { range?: [number, number], ranges?: [number, number][], label?: string, name?: string,
  *   fxNotes?: { effectId: string, note: string }[],
- *   fxCss?: { clipId: string, set: Record<string, string | null> }[] }} ExportAsk
+ *   fxCss?: { clipId: string, set: Record<string, string | null> }[],
+ *   fxAnimations?: { clipId: string, duration: number, stops: { offset: number, set: Record<string, string> }[] }[] }} ExportAsk
  * @typedef {import('./film-subtitle.mjs').FilmSubtitleCue & { draftLook?: import('./jianying-captions.mjs').CaptionLook }} Cue
  * @typedef {import('./film-subtitle.mjs').FilmSubtitleStyle} SubtitleStyle
  * @typedef {'preparing' | 'audio' | 'rendering' | 'encoding' | 'copying' | 'finishing'} ExportPhase
@@ -939,8 +940,10 @@ export function createExports({ onChange = () => {}, captions = subtitlesForExpo
     /* E-10b: the effect CSS the dialog computed from the same chains the editor previews. Every picture-rendering path
        goes through here, so video, alpha and gif all bake the effects into their frames. */
     const fxCss = job.ask.fxCss ?? [];
+    /* E-13: keyframed effects travel as animations; the renderer creates them on the clips and holds them on its clock */
+    const fxAnimations = job.ask.fxAnimations ?? [];
     return render([target, ...range], { ...opts, ...(job.ask.ranges ? { ranges: job.ask.ranges } : {}),
-      ...(fxCss.length ? { fxCss } : {}), out, signal, onProgress: frames(job, share) });
+      ...(fxCss.length ? { fxCss } : {}), ...(fxAnimations.length ? { fxAnimations } : {}), out, signal, onProgress: frames(job, share) });
   };
 
   /** @param {ExportJob} job @param {string} root @param {string} dir @param {AbortSignal} signal */
@@ -1288,7 +1291,12 @@ export function createExports({ onChange = () => {}, captions = subtitlesForExpo
       /* E-10d: the effect CSS the dialog previewed, baked into every still as it is into a render's frames — one
          composer (fx-css-server.mjs), so a still and a video of the same moment show the same effects. */
       const fxCssText = cssTextOfEffects(/** @type {ExportAsk} */ (ask).fxCss);
-      const film = await FilmPage.open(probe.browser, probe.site.url, probe.entry, { scale: place.scale, ...(fxCssText ? { css: fxCssText } : {}) });
+      const fxAnimations = /** @type {ExportAsk} */ (ask).fxAnimations ?? [];
+      const film = await FilmPage.open(probe.browser, probe.site.url, probe.entry, {
+        scale: place.scale,
+        ...(fxCssText ? { css: fxCssText } : {}),
+        ...(fxAnimations.length ? { animations: fxAnimations } : {}),
+      });
       /** @type {{ name: string, file: string, label: string }[]} */
       const files = [];
       try {

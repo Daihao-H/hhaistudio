@@ -13,6 +13,7 @@
 import { composeFxCss } from './preview-css.ts';
 import { declarations } from '../../../../../src/film-doc.mjs';
 import { chainOf } from './serialize.ts';
+import { chainAt, chainHasKeyframes, curveOf, isLinearCurve, keyframeTimesOf, localTimeOf } from './keyframes.ts';
 import type { EffectChain, MediaKind } from './model.ts';
 
 /** One clip's effect patch: CSS properties to set (or clear, with null) on its element at render time. */
@@ -22,19 +23,21 @@ export type FxCssPatch = {
   set: Record<string, string | null>;
 };
 
+type FxClip = { id?: string; fx?: unknown; style?: string; src?: string; sound?: boolean; kind?: string };
+
 /**
- * The properties an effect chain writes, as a patch against the clip's committed style.
+ * The properties a chain writes, as a patch against the clip's committed style.
  * `kind` follows the inspector's media kind ('video' | 'audio' | 'page') so preview adapters that branch on media read
  * the same context they do in the editor.
  */
-export function fxPatchOf(
-  clip: { id?: string; fx?: unknown; style?: string; src?: string; sound?: boolean },
+function patchOfChain(
+  clip: FxClip,
   kind: MediaKind,
+  chain: EffectChain,
   read?: (prop: string) => string | undefined,
 ): FxCssPatch | null {
   const id = clip.id;
   if (!id) return null;
-  const chain: EffectChain = chainOf(clip);
   if (!chain.effects.length) return null;
   const css = typeof clip.style === 'string' ? clip.style : '';
   const declared = (prop: string): string | undefined =>
@@ -50,15 +53,21 @@ export function fxPatchOf(
   /* composeFxCss returns the whole preview style; keep only what differs from the committed style. That is exactly the
      effect's contribution, so the renderer can set these on top of whatever film.html (and any later look edit) says. */
   const before = new Map(declarations(css));
+  const after = declarations(patch.css);
   const set: Record<string, string | null> = {};
-  for (const [prop, value] of declarations(patch.css)) {
+  for (const [prop, value] of after) {
     if (before.get(prop) !== value) set[prop] = value;
   }
   for (const prop of before.keys()) {
-    if (!declarations(patch.css).some(([k]) => k === prop)) set[prop] = null;
+    if (!after.some(([k]) => k === prop)) set[prop] = null;
   }
   if (!Object.keys(set).length) return null;
   return { clipId: id, set };
+}
+
+/** The patch of the committed chain, for an export that bakes one still (no keyframes involved). */
+export function fxPatchOf(clip: FxClip, kind: MediaKind, read?: (prop: string) => string | undefined): FxCssPatch | null {
+  return patchOfChain(clip, kind, chainOf(clip), read);
 }
 
 /** The media kind a film clip is drawn as, from the same source fields the editor uses (film.ts:filmClipKind). */
@@ -77,6 +86,8 @@ export function clipMediaKind(clip: { src?: string; sound?: boolean; kind?: stri
 /**
  * A whole film's effect patches, one per clip that has an enabled, visible effect. Clips with no chain, an all-disabled
  * chain, or an effect that produces no visual change are left out — an export without effects carries no payload at all.
+ * Clips whose chain has keyframes are left out too: their properties come from `fxAnimationsForFilm`, and a static
+ * `!important` patch would pin them to one instant.
  */
 export function fxCssForFilm(
   film: { tracks: readonly { clips: readonly Record<string, unknown>[] }[] },
@@ -84,9 +95,121 @@ export function fxCssForFilm(
   const out: FxCssPatch[] = [];
   for (const track of film.tracks ?? []) {
     for (const row of track.clips ?? []) {
-      const clip = row as { id?: string; fx?: unknown; style?: string; src?: string; sound?: boolean };
+      const clip = row as FxClip;
+      if (chainHasKeyframes(chainOf(clip))) continue;
       const patch = fxPatchOf(clip, clipMediaKind(clip));
       if (patch) out.push(patch);
+    }
+  }
+  return out;
+}
+
+/** One instant of a clip's animated effects: `offset` is 0–1 of the clip's on-film length, `set` the properties then. */
+export type FxAnimationStop = { offset: number; set: Record<string, string> };
+
+/**
+ * E-13: a clip's keyframed effects as an animation the renderer can hand to `el.animate(...)`. The stops are the
+ * keyframe seconds (plus a few samples inside eased segments, so the animation's linear interpolation follows the same
+ * easing the preview evaluates); the duration is the clip-local second of the last one, in seconds.
+ */
+export type FxAnimation = { clipId: string; duration: number; stops: FxAnimationStop[] };
+
+/** Samples per eased segment: the preview's curve is sampled here, so a linear animation between stops matches it. */
+const SAMPLES_PER_SEGMENT = 8;
+/** A ceiling on stops: past this a clip keeps its keyframe instants only, which is what a long curve would lose anyway. */
+const MAX_STOPS = 320;
+
+/** The source seconds an animation needs stops at: every keyframe, plus samples across eased segments. */
+function animationTimes(chain: EffectChain): number[] {
+  const times = keyframeTimesOf(chain);
+  let room = MAX_STOPS - times.length;
+  if (room <= 0) return times;
+  const extra = new Set<number>();
+  for (const inst of chain.effects) {
+    if (!inst.enabled || !inst.keyframes) continue;
+    for (const points of Object.values(inst.keyframes)) {
+      const sorted = [...points].sort((a, b) => a.t - b.t);
+      for (let i = 0; i < sorted.length - 1 && room > 0; i += 1) {
+        const a = sorted[i]!;
+        const b = sorted[i + 1]!;
+        /* a named ease or a hand-shaped curve (E-15): both are sampled, a straight segment needs no stops between */
+        if (isLinearCurve(curveOf(a))) continue;
+        for (let s = 1; s < SAMPLES_PER_SEGMENT && room > 0; s += 1) {
+          const t = a.t + ((b.t - a.t) * s) / SAMPLES_PER_SEGMENT;
+          if (times.includes(t) || extra.has(t)) continue;
+          extra.add(t);
+          room -= 1;
+        }
+      }
+    }
+  }
+  return [...times, ...extra].sort((a, b) => a - b);
+}
+
+/** What a property reads when no effect writes it: the value a keyframe needs to let go of it for a moment. */
+const NEUTRAL: Record<string, string> = {
+  filter: 'none',
+  'box-shadow': 'none',
+  outline: 'none',
+  'outline-offset': '0px',
+};
+
+/**
+ * Every stop carries every animated property, so a property can appear or disappear along the animation. Where a stop
+ * has no value, the clip's own declaration is what the renderer would show there; with none, the property's neutral
+ * value. A property with no value anywhere is not animated at all.
+ */
+function filledStops(
+  raw: readonly { offset: number; set: Record<string, string | null> }[],
+  declared: (prop: string) => string | undefined,
+): FxAnimationStop[] {
+  const props = new Set<string>();
+  for (const stop of raw) {
+    for (const [prop, value] of Object.entries(stop.set)) if (value != null) props.add(prop);
+  }
+  if (!props.size) return [];
+  const out = raw.map((stop) => ({ offset: stop.offset, set: {} as Record<string, string> }));
+  for (const prop of props) {
+    const rest = declared(prop) ?? NEUTRAL[prop] ?? raw.find((stop) => stop.set[prop] != null)?.set[prop];
+    if (rest == null) continue;
+    for (let i = 0; i < raw.length; i += 1) out[i]!.set[prop] = raw[i]!.set[prop] ?? rest;
+  }
+  /* two stops at the same offset would jump; the later one wins, as a keyframe read at that second does */
+  const stops: FxAnimationStop[] = [];
+  for (const stop of out) {
+    const before = stops[stops.length - 1];
+    if (before && Math.abs(before.offset - stop.offset) < 1e-6) stops[stops.length - 1] = stop;
+    else stops.push(stop);
+  }
+  return stops;
+}
+
+/** A film's keyframed effect animations, one per clip whose chain has keyframes (E-13). */
+export function fxAnimationsForFilm(
+  film: { tracks: readonly { clips: readonly Record<string, unknown>[] }[] },
+): FxAnimation[] {
+  const out: FxAnimation[] = [];
+  for (const track of film.tracks ?? []) {
+    for (const row of track.clips ?? []) {
+      const clip = row as FxClip;
+      if (!clip.id) continue;
+      const chain = chainOf(clip);
+      if (!chainHasKeyframes(chain)) continue;
+      const times = animationTimes(chain);
+      if (!times.length) continue;
+      const kind = clipMediaKind(clip);
+      const css = typeof clip.style === 'string' ? clip.style : '';
+      const raw = times.map((t) => ({
+        offset: localTimeOf(clip as { time?: readonly number[]; speed?: number }, t),
+        set: patchOfChain(clip, kind, chainAt(chain, t))?.set ?? {},
+      }));
+      const duration = Math.max(1e-3, ...raw.map((stop) => stop.offset));
+      const stops = filledStops(raw.map((stop) => ({
+        offset: Math.round(Math.max(0, Math.min(1, stop.offset / duration)) * 1e4) / 1e4,
+        set: stop.set,
+      })), (prop) => declarations(css).find(([key]) => key === prop)?.[1]);
+      if (!stops.length) continue;
+      out.push({ clipId: clip.id, duration, stops });
     }
   }
   return out;

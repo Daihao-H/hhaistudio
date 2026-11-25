@@ -57,7 +57,7 @@ import {
 } from '@/lib/export-jobs';
 import { FILM_FRAME_IDS, filmFrameBox, filmFrameRatio, type FilmFrameFill, type FilmFrameId } from '@/lib/film-frame';
 import type { FxEffectNote } from '@/lib/effects/export-map';
-import type { FxCssPatch } from '@/lib/effects/export-css';
+import type { FxAnimation, FxCssPatch } from '@/lib/effects/export-css';
 import { cleanMoments, loadSharedMoments, MOMENTS_MAX, momentSeconds, saveMoments } from '@/lib/export-moments';
 import { MomentPicker } from './MomentPicker';
 import { RangePicker } from './RangePicker';
@@ -263,6 +263,11 @@ export interface ExportCenterProps {
    * the clip elements, so what the preview shows is what the exported frames contain.
    */
   fxCss?: () => readonly FxCssPatch[];
+  /**
+   * E-13: keyframed effects as animations, read at request time like `fxCss`. A clip listed here has no patch in `fxCss`,
+   * so its properties come from the animation the renderer puts on the clip's own clock.
+   */
+  fxAnimations?: () => readonly FxAnimation[];
 }
 
 /** What draws or plays the film, and so needs every file it uses. */
@@ -440,10 +445,18 @@ export function ExportCenter(props: ExportCenterProps) {
     /* E-10: what the export will not draw, carried on the request so the job (and its tray line) can say it.
        E-10d: `css: false` is for the paths a stylesheet cannot reach (an editing project's XML): they still say what
        was left out, but carry no patch nothing would apply. */
-    const fx = ({ css: withCss = true }: { css?: boolean } = {}): { fxNotes?: readonly FxEffectNote[]; fxCss?: readonly FxCssPatch[] } => {
+    const fx = ({ css: withCss = true }: { css?: boolean } = {}): {
+      fxNotes?: readonly FxEffectNote[]; fxCss?: readonly FxCssPatch[]; fxAnimations?: readonly FxAnimation[];
+    } => {
       const notes = props.fxNotes?.() ?? [];
       const patches = withCss ? props.fxCss?.() ?? [] : [];
-      return { ...(notes.length ? { fxNotes: notes } : {}), ...(patches.length ? { fxCss: patches } : {}) };
+      /* E-13: keyframed effects travel as animations beside the patches; a clip in one carries no static patch */
+      const animations = withCss ? props.fxAnimations?.() ?? [] : [];
+      return {
+        ...(notes.length ? { fxNotes: notes } : {}),
+        ...(patches.length ? { fxCss: patches } : {}),
+        ...(animations.length ? { fxAnimations: animations } : {}),
+      };
     };
     switch (dest) {
       case 'video': {

@@ -282,6 +282,11 @@ export async function render(args, opts = {}) {
        `!important` wins over the clip's inline style, but never touches opacity — the renderer's own fades keep that. */
     const fxCssText = cssTextOfEffects(opts.fxCss);
     if (fxCssText) await Promise.all(pages.map((p) => p.page.addStyleTag({ content: fxCssText })));
+    /* E-13: keyframed effects arrive as animations the timeline holds on the film's clock; created before any frame is
+       drawn, so no frame shows a value the document never asked for. */
+    if (opts.fxAnimations?.length) {
+      await Promise.all(pages.map((p) => p.page.evaluate((list) => window.__filmFxAnimations?.(list), opts.fxAnimations)));
+    }
     /**
      * The chunks not there yet, encoded with `f`, each tab taking the next in turn: one that fails stops the others
      * before its error is told. Those drawn with `f` before (a render that stopped) are counted done.
