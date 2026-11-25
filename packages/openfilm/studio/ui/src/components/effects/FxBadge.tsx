@@ -1,7 +1,8 @@
 /**
- * The FX badge on a timeline clip's info strip. Three states come straight from badge-state; hovering shows the
- * five-group popover, Enter opens it and the Menu key opens the shortcut menu. While a clip is dragged or its volume
- * is being adjusted, the badge is inert so it cannot steal the gesture.
+ * The FX badge on a timeline clip's info strip. Three states come straight from badge-state; hovering (or focusing)
+ * previews the five-group popover, while a left click opens the clip's effect controls in the inspector straight away,
+ * and the Menu key opens the shortcut menu. While a clip is dragged or its volume is being adjusted, the badge is
+ * inert so it cannot steal the gesture.
  */
 import * as React from 'react';
 import { useT } from '@/i18n';
@@ -11,7 +12,7 @@ import type { EffectChain } from '@/lib/effects/model.ts';
 import { FxBadgePopover } from './FxBadgePopover';
 
 export function FxBadge({
-  clip, chain, suppressed = false, compact = false, context, onNavigate, onMenu,
+  clip, chain, suppressed = false, compact = false, context, onNavigate, onOpenControls, onMenu,
 }: {
   /** The document clip (src, style, box, volume, overrides, fx), read from film.html. */
   clip: Readonly<Record<string, unknown>>;
@@ -20,6 +21,8 @@ export function FxBadge({
   compact?: boolean;
   context?: { hasSourceEffect?: boolean };
   onNavigate?: (item: FxBadgeItem) => void;
+  /** Left click: reveal this clip's effect controls at once (the hover card stays a preview only). */
+  onOpenControls?: () => void;
   onMenu?: (event: React.MouseEvent) => void;
 }) {
   const t = useT();
@@ -53,7 +56,13 @@ export function FxBadge({
       onPointerEnter={() => { if (!suppressed) { cancelClose(); setOpen(true); } }}
       onPointerLeave={scheduleClose}
       onFocus={() => { if (!suppressed) setOpen(true); }}
-      onClick={(event) => { event.stopPropagation(); if (!suppressed) setOpen(true); }}
+      onClick={(event) => {
+        event.stopPropagation();
+        if (suppressed) return;
+        /* a click is "edit these effects", not "show me the list": close the hover card and go to the controls */
+        setOpen(false);
+        onOpenControls?.();
+      }}
       onBlur={scheduleClose}
       onKeyDown={(event) => {
         if (event.key === 'Menu' || (event.shiftKey && event.key === 'F10')) {

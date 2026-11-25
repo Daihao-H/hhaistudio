@@ -1,9 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import './index.ts';
 import { badgeInfoOf, badgeStateOf, enabledEffectCount, hasSourceEffect } from './badge-state.ts';
 import { effectDefOf } from './registry.ts';
 import type { EffectChain } from './model.ts';
+
+const source = (path: string): string => readFileSync(new URL(path, import.meta.url), 'utf8');
 
 const video = { src: 'a.mp4', id: 'a' };
 const audio = { src: 'bed.mp3', id: 'b' };
@@ -72,6 +75,18 @@ test('channel volume and panner are audio fixed items, and never shown for a pic
   assert.deepEqual(badgeInfoOf({ src: 'a.mp4', id: 'v', channelVolume: { right: 0.5 } }, { effects: [] })
     .groups[2]!.items.map((i) => i.effectId), ['fixed.channelVolume']);
   assert.deepEqual(badgeInfoOf({ src: 'card.html', id: 'p', panner: { balance: 0.5 } }, { effects: [] }).groups[2]!.items, []);
+});
+
+test('a left click opens the effect controls; hovering stays a preview (E-05)', () => {
+  const badge = source('../../components/effects/FxBadge.tsx');
+  assert.match(badge, /onPointerEnter=\{\(\) => \{ if \(!suppressed\) \{ cancelClose\(\); setOpen\(true\); \} \}\}/,
+    'the pointer only previews the five groups');
+  assert.match(badge, /setOpen\(false\);\s*\n\s*onOpenControls\?\.\(\)/,
+    'a click closes the card and goes straight to the controls');
+  const view = source('../../components/ProjectView.tsx');
+  assert.match(view, /onOpenControls=\{\(\) => \{/);
+  assert.match(view, /filmClipKind\(typeof clip\.src === 'string' \? clip\.src : ''\) === 'audio' \? 'fx-sound' : 'fx-chain'/,
+    'a sound reveals its sound card, anything else the effect chain');
 });
 
 test('unknown effect ids never throw and keep their registry fallback label', () => {

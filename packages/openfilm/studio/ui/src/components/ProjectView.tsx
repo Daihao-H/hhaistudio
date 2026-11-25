@@ -4307,6 +4307,12 @@ export function ProjectView({ projectId, onProject, onLeave }: {
           setInspectorOpen(true);
           openSection(item.sectionId);
         }}
+        onOpenControls={() => {
+          setSelectedKeys([block.clipId ?? block.id]);
+          setStageElement(null);
+          setInspectorOpen(true);
+          openSection(filmClipKind(typeof clip.src === 'string' ? clip.src : '') === 'audio' ? 'fx-sound' : 'fx-chain');
+        }}
         onMenu={state.onMenu} />
     );
   }, [fxClipOf, setSelectedKeys, setStageElement, setInspectorOpen]); // eslint-disable-line react-hooks/exhaustive-deps
