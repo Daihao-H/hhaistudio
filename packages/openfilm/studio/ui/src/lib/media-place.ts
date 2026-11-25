@@ -7,10 +7,11 @@
  * the end of the main track (V1) for a picture, of a sound track for a sound (the first with room, else a new one
  * under the others). How, without `,` / `.`: on the main track with the magnet it goes in between at the playhead (as a
  * clip dragged there does); anywhere else it is put down, never cutting what is there — a taken spot opens a track
- * beside it.
+ * beside it, except when the overlap is one the runtime will fade (an auto crossfade): that stays on the same track.
  */
 import type { Op } from '../api.ts';
 import { assetClipElement, assetClipKindOf, dropDurMsOf, type StageSize } from './asset-timeline.ts';
+import { crossfadeOverlapOf, type CrossfadeFacts, type CrossfadeFactsOf } from './crossfade-place.ts';
 import type { ResourceDragItem } from './resource-drag';
 import { newTrackSide } from './timeline-drag.ts';
 import { insertPointOn, magnetOn, planRoom, soundTrackFor, TOUCH_MS, type EditMode, type EditModel, type Switches, type TrackDest } from './timeline-edit.ts';
@@ -32,6 +33,10 @@ export interface PlaceSpec extends Partial<Switches> {
   mode?: EditMode;
   /** The canvas: a picture of another shape gets a box in its own (asset-timeline assetFitBox). */
   stage?: StageSize | null;
+  /** The clips' authored fades and cut moves, so an overlap that will not fade keeps the old new-track rule. */
+  facts?: CrossfadeFactsOf;
+  /** The incoming clip's authored state (a clip of Saved may already have a fade or a move; a new file has none). */
+  added?: CrossfadeFacts;
 }
 
 export type PlacePlan = { ops: Op[]; track: TrackDest; startMs: number; durMs: number } | { error: 'not-clip' | 'locked' };
@@ -89,6 +94,14 @@ export function placeMedia(model: EditModel, spec: PlaceSpec): PlacePlan {
   if (!spec.mode && mode === 'insert') startMs = insertPointOn(model, track, startMs, startMs);
   const clips = model.find((t) => t.index === track)?.clips ?? [];
   if (mode === 'place' && clips.some((c) => c.startMs < startMs + made.durMs - TOUCH_MS && c.endMs > startMs + TOUCH_MS)) {
+    /* a bare overlap the runtime turns into a crossfade stays here; it is the one case where two clips share a track */
+    if (crossfadeOverlapOf(
+      clips.map((c) => ({ id: c.id, startMs: c.startMs, endMs: c.endMs })),
+      startMs, startMs + made.durMs, spec.facts, spec.added,
+    ) != null) {
+      const insert: Op = { op: 'insert', clip: made.element as never, at: Math.round(startMs) / 1000, track };
+      return { ops: [insert], track, startMs, durMs: made.durMs };
+    }
     /* the time is taken: a new track beside, nothing cut */
     const role = model.find((t) => t.index === track)?.role;
     const beside: TrackDest = { insert: newTrackSide(track, role) };

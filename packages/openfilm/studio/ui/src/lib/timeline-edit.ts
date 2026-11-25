@@ -6,7 +6,7 @@
  * Rules every edit here keeps:
  *   · a locked track never changes;
  *   · clips on one track never overlap, and nothing put down cuts what is there: where its time is taken a clip goes
- *     to a new track beside (an overwrite, asked for, is the one exception);
+ *     to a new track beside (an overwrite, asked for, and a bare overlap the runtime fades are the exceptions);
  *   · the main track (the lowest picture track) stays closed up with the magnet on: a clip put on it goes in between,
  *     one deleted or taken off it closes up after it, a trim or a new speed there moves what follows on it;
  *   · with linkage, a clip on another track that rides on a main-track clip (ridesOn) keeps the moment of that clip's
