@@ -10,11 +10,15 @@ export function pointerInWindow(point: ScreenPoint, window: ScreenRect): boolean
   return point.x >= window.x && point.x <= window.x + window.width && point.y >= window.y && point.y <= window.y + window.height;
 }
 
-export function detachedStageBounds(viewer: ScreenRect, pointerStart: ScreenPoint, pointer: ScreenPoint): ScreenRect | null {
-  if (!validRect(viewer) || !validPoint(pointerStart) || !validPoint(pointer)) return null;
+export function canDetachViewer(viewer: ScreenRect): boolean {
+  return validRect(viewer) && viewer.width >= 320 && viewer.height >= 200;
+}
+
+export function detachedStageBounds(viewer: ScreenRect, pointerStart: ScreenPoint, pointer: ScreenPoint, windowOrigin: ScreenPoint = { x: 0, y: 0 }): ScreenRect | null {
+  if (!validRect(viewer) || !validPoint(pointerStart) || !validPoint(pointer) || !validPoint(windowOrigin)) return null;
   return {
-    x: Math.round(viewer.x + pointer.x - pointerStart.x),
-    y: Math.round(viewer.y + pointer.y - pointerStart.y),
+    x: Math.round(viewer.x + windowOrigin.x + pointer.x - pointerStart.x),
+    y: Math.round(viewer.y + windowOrigin.y + pointer.y - pointerStart.y),
     width: Math.round(viewer.width),
     height: Math.round(viewer.height),
   };

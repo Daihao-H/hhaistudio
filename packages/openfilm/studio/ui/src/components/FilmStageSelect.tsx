@@ -412,8 +412,12 @@ interface FilmStageSelectProps {
    * its own again). Only the clip in hand can be shown.
    */
   clipPreviewRef?: React.MutableRefObject<((clipLoc: string, patch: Partial<MgTransform> | null) => void) | null>;
-  /** Filled here: shows a clip in CSS of its own not kept yet (null: its own again), as the inspector drags a value. */
-  lookPreviewRef?: React.MutableRefObject<((clipLoc: string, css: string | null) => void) | null>;
+  /**
+   * Filled here: shows a clip in CSS of its own not kept yet (null: its own again), as the inspector drags a value.
+   * A `transient` look (an animation playing) is painted the same way but not recorded, so 60 repaints a second do not
+   * re-render the stage.
+   */
+  lookPreviewRef?: React.MutableRefObject<((clipLoc: string, css: string | null, transient?: boolean) => void) | null>;
   /** Set here: what the inspector needs of the stage (see FilmStageControl). */
   controlRef?: React.MutableRefObject<FilmStageControl | null>;
   /** The layer in hand was dragged / nudged / scaled / turned: its override `{ t, s, r }` written. Refused: a message. */
@@ -1569,12 +1573,13 @@ function FilmStageSelectImpl({
   /* the inspector's live look preview: a clip in CSS not kept yet */
   React.useEffect(() => {
     if (!lookPreviewRef) return undefined;
-    lookPreviewRef.current = (clipLoc, css) => {
+    lookPreviewRef.current = (clipLoc, css, transient = false) => {
       const at = parseFilmDocLoc(clipLoc);
       const clip = at ? docRef.current?.tracks[at.track]?.clips[at.clip] : undefined;
       if (!clip?.id) return;
       void ask('look', { clip: clip.id, css });
-      setLookLive(css == null ? null : { clipLoc, css, written: clip.style ?? '' });
+      /* a playing animation repaints every frame: only what a drag or a scrub leaves behind is worth recording */
+      if (!transient) setLookLive(css == null ? null : { clipLoc, css, written: clip.style ?? '' });
     };
     return () => { lookPreviewRef.current = null; };
   }, [ask, lookPreviewRef]);

@@ -26,7 +26,7 @@ export function WorkspacePageTabs({ page, onSelect, disabled = false, className 
     choose(next);
   };
   return <div ref={root} role="tablist" aria-label={t('workspacePages.title')} data-workspace-page={page}
-    className={`flex h-[26px] shrink-0 items-center gap-0.5 rounded-md bg-[var(--bg-field)] p-0.5 ${className}`}>
+    className={`flex h-[32px] min-w-0 items-center gap-1 overflow-x-auto rounded-lg border border-[var(--border)] bg-[var(--bg-field)] px-1 py-[3px] ${className}`}>
     {WORKSPACE_PAGES.map((id) => {
       const active = id === page, profile = pageProfile(id), Icon = ICONS[id];
       const unavailable = disabled || !profile.enabled;
@@ -35,12 +35,12 @@ export function WorkspacePageTabs({ page, onSelect, disabled = false, className 
         aria-selected={active} aria-disabled={!profile.enabled || undefined} disabled={disabled} tabIndex={active ? 0 : -1}
         title={t(`workspacePages.${id}Tip`)} aria-label={t(`workspacePages.${id}`)}
         onClick={() => choose(id)} onKeyDown={(event) => key(event, id)}
-        className={`flex h-[22px] shrink-0 items-center gap-1 rounded px-2 text-[12px] font-medium transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]
+        className={`flex h-[24px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md px-2.5 text-[12px] font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]
           ${active ? 'bg-[var(--bg-panel)] text-[var(--text)] shadow-sm' : 'text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text)]'}
           ${unavailable ? 'cursor-not-allowed opacity-50 hover:bg-transparent hover:text-[var(--text-muted)]' : ''}`}
         style={active ? { boxShadow: `inset 0 -2px 0 ${profile.accent}` } : undefined}>
-        <span className="grid shrink-0 place-items-center" style={active ? { color: profile.accent } : undefined}><Icon size={13} /></span>
-        <span className="hidden lg:inline">{t(`workspacePages.${id}`)}</span>
+        <span className="grid shrink-0 place-items-center" style={active ? { color: profile.accent } : undefined}><Icon size={15} /></span>
+        <span>{t(`workspacePages.${id}`)}</span>
       </button>;
     })}
   </div>;

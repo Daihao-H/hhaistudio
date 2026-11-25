@@ -1800,6 +1800,8 @@ export const en = {
     density: "Panel density",
     densitySimple: "Simple",
     densityAdvanced: "Advanced",
+    simplePaneLocked: "Panels are hidden in Simple layout. Switch to Advanced to show them.",
+    simpleLibraryLocked: "The library is hidden in Simple layout. Switch to Advanced to use library music.",
     popoutLibrary: "Open the library in its own window",
     audioHint: "Audio: find a sound on the left and insert it on the timeline; the button beside Record opens the mixer; watch it on the right.",
     deliverHint: "Deliver: the export queue on the right — progress, failures and the finished files.",

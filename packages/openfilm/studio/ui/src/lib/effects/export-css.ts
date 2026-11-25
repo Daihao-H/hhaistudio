@@ -13,7 +13,7 @@
 import { composeFxCss } from './preview-css.ts';
 import { declarations } from '../../../../../src/film-doc.mjs';
 import { chainOf } from './serialize.ts';
-import { chainAt, chainHasKeyframes, curveOf, isLinearCurve, keyframeTimesOf, localTimeOf } from './keyframes.ts';
+import { chainAt, chainHasKeyframes, curveOf, isLinearCurve, keyframeTimesOf, localTimeOf, sourceTimeOf } from './keyframes.ts';
 import type { EffectChain, MediaKind } from './model.ts';
 
 /** One clip's effect patch: CSS properties to set (or clear, with null) on its element at render time. */
@@ -23,18 +23,23 @@ export type FxCssPatch = {
   set: Record<string, string | null>;
 };
 
-type FxClip = { id?: string; fx?: unknown; style?: string; src?: string; sound?: boolean; kind?: string };
+type FxClip = {
+  id?: string; fx?: unknown; style?: string; src?: string; sound?: boolean; kind?: string;
+  at?: number; time?: readonly number[]; speed?: number;
+};
 
 /**
  * The properties a chain writes, as a patch against the clip's committed style.
  * `kind` follows the inspector's media kind ('video' | 'audio' | 'page') so preview adapters that branch on media read
- * the same context they do in the editor.
+ * the same context they do in the editor. With a source second `at`, keyframed parameters are read there first — the
+ * per-frame bake a video export asks for; without one the chain is the committed still.
  */
 function patchOfChain(
   clip: FxClip,
   kind: MediaKind,
   chain: EffectChain,
   read?: (prop: string) => string | undefined,
+  at?: number,
 ): FxCssPatch | null {
   const id = clip.id;
   if (!id) return null;
@@ -42,7 +47,8 @@ function patchOfChain(
   const css = typeof clip.style === 'string' ? clip.style : '';
   const declared = (prop: string): string | undefined =>
     read?.(prop) ?? declarations(css).find(([k]) => k === prop)?.[1];
-  const patch = composeFxCss(chain, {
+  const shown = typeof at === 'number' && Number.isFinite(at) ? chainAt(chain, at) : chain;
+  const patch = composeFxCss(shown, {
     css,
     read: declared,
     kind,
@@ -65,9 +71,14 @@ function patchOfChain(
   return { clipId: id, set };
 }
 
-/** The patch of the committed chain, for an export that bakes one still (no keyframes involved). */
-export function fxPatchOf(clip: FxClip, kind: MediaKind, read?: (prop: string) => string | undefined): FxCssPatch | null {
-  return patchOfChain(clip, kind, chainOf(clip), read);
+/**
+ * The patch of a clip's chain at source second `at` (E-13), or of the committed chain when no second is given. The
+ * one-shot bakes (a still, a poster) take the first form; a video that bakes every frame passes the frame's second.
+ */
+export function fxPatchOf(
+  clip: FxClip, kind: MediaKind, read?: (prop: string) => string | undefined, at?: number,
+): FxCssPatch | null {
+  return patchOfChain(clip, kind, chainOf(clip), read, at);
 }
 
 /** The media kind a film clip is drawn as, from the same source fields the editor uses (film.ts:filmClipKind). */
@@ -86,18 +97,25 @@ export function clipMediaKind(clip: { src?: string; sound?: boolean; kind?: stri
 /**
  * A whole film's effect patches, one per clip that has an enabled, visible effect. Clips with no chain, an all-disabled
  * chain, or an effect that produces no visual change are left out — an export without effects carries no payload at all.
- * Clips whose chain has keyframes are left out too: their properties come from `fxAnimationsForFilm`, and a static
- * `!important` patch would pin them to one instant.
+ *
+ * Without a film second, clips whose chain has keyframes are left out too: their properties come from
+ * `fxAnimationsForFilm`, and a static `!important` patch would pin them to one instant. With one (a per-frame bake), a
+ * keyframed clip is included at that second instead, read on its own source clock.
  */
 export function fxCssForFilm(
   film: { tracks: readonly { clips: readonly Record<string, unknown>[] }[] },
+  atFilm?: number,
 ): FxCssPatch[] {
+  const timed = typeof atFilm === 'number' && Number.isFinite(atFilm);
   const out: FxCssPatch[] = [];
   for (const track of film.tracks ?? []) {
     for (const row of track.clips ?? []) {
       const clip = row as FxClip;
-      if (chainHasKeyframes(chainOf(clip))) continue;
-      const patch = fxPatchOf(clip, clipMediaKind(clip));
+      const animated = chainHasKeyframes(chainOf(clip));
+      if (animated && !timed) continue;
+      const patch = animated
+        ? patchOfChain(clip, clipMediaKind(clip), chainOf(clip), undefined, sourceTimeOf(clip, atFilm!))
+        : fxPatchOf(clip, clipMediaKind(clip));
       if (patch) out.push(patch);
     }
   }

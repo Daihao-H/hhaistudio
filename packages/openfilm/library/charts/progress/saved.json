@@ -1,0 +1,17 @@
+{
+  "version": 2,
+  "kind": "clip",
+  "clip": {
+    "src": "chart.html",
+    "time": [
+      0,
+      5
+    ],
+    "attrs": {
+      "data-chart": "{\"version\":1,\"kind\":\"progress\",\"title\":\"\",\"dataset\":{\"labels\":[\"Progress\"],\"series\":[{\"id\":\"s1\",\"name\":\"Done\",\"values\":[72]}]},\"axes\":{\"x\":{\"visible\":false,\"label\":\"\",\"fontSize\":14,\"color\":\"\"},\"y\":{\"visible\":false,\"label\":\"\",\"fontSize\":14,\"color\":\"\",\"max\":100,\"unit\":\"\"}},\"legend\":{\"visible\":false,\"position\":\"top\",\"fontSize\":14,\"color\":\"\"},\"format\":{\"decimals\":0,\"unit\":\"\",\"suffix\":\"\",\"prefix\":\"\",\"compact\":false,\"thousandsSeparator\":true},\"style\":{\"palette\":[\"#34d399\",\"#ffffff\"],\"background\":{\"transparent\":true,\"color\":\"#0f172a\",\"opacity\":1},\"border\":{\"visible\":false,\"color\":\"#ffffff\",\"width\":1},\"cornerRadius\":10,\"barGap\":0.25,\"lineWidth\":2.5,\"pointRadius\":3.5,\"fontFamily\":\"\",\"textColor\":\"#ffffff\"},\"animation\":{\"type\":\"grow\",\"durationMs\":800,\"staggerMs\":120,\"mode\":\"together\",\"easing\":\"ease-out\",\"delayMs\":0},\"editable\":true,\"templateId\":\"charts/progress\"}",
+      "data-chart-kind": "progress",
+      "data-chart-editable": "true"
+    }
+  },
+  "durationMs": 5000
+}

@@ -26,7 +26,7 @@ export interface PageProfile {
   defaultDensity: WorkspaceDensity;
   accent: string;
   agentRole: 'director' | 'editor' | 'audio' | 'delivery';
-  /** P0 ships the page foundation; Audio and Deliver are shown but not selectable until their panels land. */
+  /** All four pages are selectable in the one switcher; their own panels (mixer/scopes, export queue) are in place. */
   enabled: boolean;
 }
 

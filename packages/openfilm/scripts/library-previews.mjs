@@ -58,13 +58,16 @@ function stills(item, work) {
 /** The film a page is drawn in: its clip over the stills, and when its picture is best seen. */
 function filmFor(item, about) {
   const src = `item/${about.clip.src.split('#')[0]}`;
-  const props = about.clip.attrs?.['data-props'] ? ` data-props='${about.clip.attrs['data-props']}'` : '';
+  /* pass every attribute the bundle's clip carries: a chart page reads `data-chart` to draw its own spec, not the
+     default chart a page with no spec would show. Escape for a single-quoted HTML attribute. */
+  const attrs = Object.entries(about.clip.attrs ?? {})
+    .map(([k, v]) => ` ${k}='${String(v).replace(/&/g, '&amp;').replace(/'/g, '&#39;')}'`).join('');
   let top;
   let under;
   let posterAt;
   if (item.place === 'cut') {
     const d = item.durationMs / 1000;
-    top = `<iframe src="${src}" at="${(1 - d / 2).toFixed(3)}"${props}></iframe>`;
+    top = `<iframe src="${src}" at="${(1 - d / 2).toFixed(3)}"${attrs}></iframe>`;
     under = '<img src="a.jpg#t=0,1" style="object-fit: cover"><img src="b.jpg#t=0,1" at="1" style="object-fit: cover">';
     posterAt = 1 - d * 0.3;
   } else if ((item.w ?? about.w) && (item.h ?? about.h)) {
@@ -73,12 +76,13 @@ function filmFor(item, about) {
     let s = Math.round(0.5 * H);
     let w = Math.round(s * (ow / oh));
     if (w > W * 0.9) { w = Math.round(W * 0.9); s = Math.round(w * (oh / ow)); }
-    top = `<iframe src="${src}#t=0,2" size="${w}x${s}" style="left: ${Math.round((W - w) / 2)}px; top: ${Math.round((H - s) / 2)}px; width: ${w}px; height: ${s}px"${props}></iframe>`;
+    top = `<iframe src="${src}#t=0,2" size="${w}x${s}" style="left: ${Math.round((W - w) / 2)}px; top: ${Math.round((H - s) / 2)}px; width: ${w}px; height: ${s}px"${attrs}></iframe>`;
     under = '<iframe src="ground.html#t=0,2"></iframe>';
-    posterAt = 1.2;
+    /* a chart's sequence finishes after its stagger; take the picture once every series is fully drawn */
+    posterAt = item.cat === 'chart' ? 1.8 : 1.2;
   } else {
     /* with its clip's own style (a light's blend with the picture under it) */
-    top = `<iframe src="${src}#t=0,2"${about.clip.style ? ` style="${about.clip.style}"` : ''}${props}></iframe>`;
+    top = `<iframe src="${src}#t=0,2"${about.clip.style ? ` style="${about.clip.style}"` : ''}${attrs}></iframe>`;
     /* text on a plain ground (library-ground.mjs, as a sticker is), anything else over a still */
     under = item.cat === 'text' ? '<iframe src="ground.html#t=0,2"></iframe>' : '<img src="b.jpg#t=0,2" style="object-fit: cover">';
     /* a beat's flash is over soon after it starts */

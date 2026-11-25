@@ -1,0 +1,810 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Chart</title>
+<style>
+  /* a chart page fills its clip's box; the film's own rules place it, so nothing here paints a background of its
+     own unless the spec asks for one (a transparent chart stays transparent, also under the alpha export) */
+  html, body { margin: 0; padding: 0; overflow: hidden; background: transparent; }
+  svg { display: block; }
+</style>
+</head>
+<body>
+<script>
+/* The data-chart sticker's runtime page. A page clip of OpenFilm's library: it reads its clip's `data-chart`
+   attribute (same origin, so `frameElement` is its own <iframe> in film.html) and draws the chart's whole SVG
+   again for every `frame(t)` — a frame is a function of t (SPEC §3): no CSS transitions, no timers, no history.
+   The math below is kept in step with `src/chart-spec.mjs`, which the editor and the tests read; the two draw
+   the same numbers from the same spec. Plain JavaScript, no imports: the page travels inside its bundle. */
+(() => {
+  'use strict';
+
+  /*CHART-MATH-START (kept in step with src/chart-spec.mjs) */
+  const CHART_KINDS = ['bar', 'bar-horizontal', 'line', 'pie', 'donut', 'counter', 'progress', 'radar', 'gauge', 'ranking', 'table'];
+  const CHART_ANIMATIONS = ['grow', 'draw', 'fade', 'sequence', 'none'];
+  const CHART_EASINGS = ['linear', 'ease-out', 'ease-in-out', 'spring'];
+  const CHART_LEGEND_POSITIONS = ['top', 'bottom', 'left', 'right'];
+  const CHART_VERSION = 1;
+  const CHART_LIMITS = { categories: 50, series: 10, labelLength: 60, seriesNameLength: 60, titleLength: 120, paletteSize: 12 };
+  const CHART_PALETTE = ['#38bdf8', '#a78bfa', '#f472b6', '#fbbf24', '#34d399', '#fb7185', '#60a5fa', '#f97316', '#22d3ee', '#a3e635', '#e879f9', '#facc15'];
+
+  const isObject = (v) => v != null && typeof v === 'object' && !Array.isArray(v);
+  const isFinite = (v) => typeof v === 'number' && Number.isFinite(v);
+  const clamp = (v, min, max) => Math.min(max, Math.max(min, v));
+  const clamp01 = (v) => clamp(v, 0, 1);
+  const isColor = (v) => typeof v === 'string' && /^(#[0-9a-f]{3,8}|rgba?\([^)]*\)|hsla?\([^)]*\)|[a-z]{3,20})$/i.test(v.trim());
+  const text = (v, most) => (typeof v === 'string' ? v.slice(0, most) : undefined);
+
+  const chartKindHasAxes = (kind) => kind === 'bar' || kind === 'bar-horizontal' || kind === 'line';
+  const chartKindIsSegmented = (kind) => kind === 'pie' || kind === 'donut';
+  const chartKindClampsValues = (kind) => kind === 'pie' || kind === 'donut' || kind === 'progress' || kind === 'counter';
+  const ANIMATION_OF_KIND = { bar: 'grow', 'bar-horizontal': 'grow', line: 'draw', pie: 'fade', donut: 'fade', counter: 'grow', progress: 'grow', radar: 'draw', gauge: 'grow', ranking: 'sequence', table: 'fade' };
+
+  function defaultDataset(kind) {
+    if (kind === 'counter') return { labels: [''], series: [{ id: 's1', name: 'Total', values: [12345] }] };
+    if (kind === 'progress') return { labels: ['Progress'], series: [{ id: 's1', name: 'Done', values: [72] }] };
+    if (kind === 'pie' || kind === 'donut') {
+      return { labels: ['Direct', 'Social', 'Search', 'Other'], series: [{ id: 's1', name: 'Share', values: [42, 26, 21, 11] }] };
+    }
+    return {
+      labels: ['Jan', 'Feb', 'Mar', 'Apr', 'May'],
+      series: [
+        { id: 's1', name: 'Sales', values: [12000, 15800, 9600, 12400, 18200] },
+        { id: 's2', name: 'Profit', values: [3200, 4100, 2800, 3600, 5400] },
+      ],
+    };
+  }
+
+  function defaultChartSpec(kind = 'bar') {
+    const one = CHART_KINDS.includes(kind) ? kind : 'bar';
+    return {
+      version: CHART_VERSION,
+      kind: one,
+      title: '',
+      dataset: defaultDataset(one),
+      axes: {
+        x: { visible: chartKindHasAxes(one), label: '', fontSize: 14, color: '' },
+        y: { visible: chartKindHasAxes(one), label: '', fontSize: 14, color: '', unit: '' },
+      },
+      legend: { visible: false, position: 'top', fontSize: 14, color: '' },
+      format: { decimals: 0, unit: '', suffix: '', prefix: '', compact: false, thousandsSeparator: true },
+      style: {
+        palette: [...CHART_PALETTE],
+        background: { transparent: true, color: '#0f172a', opacity: 1 },
+        border: { visible: false, color: '#ffffff', width: 1 },
+        cornerRadius: 4,
+        barGap: 0.25,
+        lineWidth: 2.5,
+        pointRadius: 3.5,
+        fontFamily: '',
+        textColor: '#ffffff',
+        ...(one === 'donut' ? { innerRadius: 0.62, outerRadius: 0.95 } : {}),
+        ...(one === 'counter' ? { startValue: 0 } : {}),
+      },
+      animation: {
+        type: ANIMATION_OF_KIND[one] ?? 'grow',
+        durationMs: 800,
+        staggerMs: 120,
+        mode: 'together',
+        easing: 'ease-out',
+        delayMs: 0,
+      },
+      editable: true,
+    };
+  }
+
+  function numberFrom(value) {
+    if (typeof value === 'number') return isFinite(value) ? value : 0;
+    if (typeof value === 'boolean') return value ? 1 : 0;
+    if (typeof value !== 'string') return 0;
+    const n = Number(value.trim().replace(/,/g, ''));
+    return Number.isFinite(n) ? n : 0;
+  }
+
+  function labelFrom(value, index) {
+    const t = typeof value === 'string' ? value.trim() : value == null ? '' : String(value).trim();
+    return (t || `Category ${index + 1}`).slice(0, CHART_LIMITS.labelLength);
+  }
+
+  function cleanChartDataset(raw, kind = 'bar') {
+    const problems = [];
+    const clampValues = chartKindClampsValues(kind);
+    if (!isObject(raw)) return { dataset: defaultDataset(kind), problems: ['dataset: not an object — the chart starts from its default data.'] };
+    const rows = Array.isArray(raw.labels) ? raw.labels : [];
+    const labels = rows.slice(0, CHART_LIMITS.categories).map((v, i) => labelFrom(v, i));
+    if (rows.length > CHART_LIMITS.categories) problems.push(`dataset: ${rows.length} categories is more than the ${CHART_LIMITS.categories} a chart takes — the rest were left out.`);
+    const seriesIn = Array.isArray(raw.series) ? raw.series : [];
+    const series = [];
+    seriesIn.slice(0, CHART_LIMITS.series).forEach((s, si) => {
+      const name = text(isObject(s) ? s.name : undefined, CHART_LIMITS.seriesNameLength)?.trim() || `Series ${si + 1}`;
+      const id = text(isObject(s) ? s.id : undefined, 80)?.trim() || `s${si + 1}`;
+      const valuesIn = isObject(s) && Array.isArray(s.values) ? s.values : [];
+      const values = labels.map((_, vi) => {
+        let n = numberFrom(valuesIn[vi]);
+        if (clampValues && n < 0) n = 0;
+        return n;
+      });
+      const color = isColor(isObject(s) ? s.color : undefined) ? s.color.trim() : undefined;
+      const segmentColors = isObject(s) && Array.isArray(s.segmentColors)
+        ? s.segmentColors.slice(0, CHART_LIMITS.categories).map((c) => (isColor(c) ? c.trim() : undefined))
+        : undefined;
+      series.push({ id, name, values, ...(color ? { color } : {}), ...(segmentColors ? { segmentColors } : {}) });
+    });
+    if (seriesIn.length > CHART_LIMITS.series) problems.push(`dataset: ${seriesIn.length} series is more than the ${CHART_LIMITS.series} a chart takes — the rest were left out.`);
+    if (!series.length) {
+      series.push({ id: 's1', name: 'Series 1', values: labels.map(() => 0) });
+      problems.push('dataset: no series — one empty series was added.');
+    }
+    if (!labels.length) {
+      labels.push(...defaultDataset(kind).labels.map((v, i) => labelFrom(v, i)));
+      for (const s of series) s.values = labels.map((_, i) => s.values[i] ?? 0);
+      problems.push('dataset: no categories — the default ones were brought back.');
+    }
+    return { dataset: { labels, series }, problems };
+  }
+
+  function cleanAxis(raw, problems, where) {
+    const out = { visible: true, label: '', fontSize: 14, color: '' };
+    if (!isObject(raw)) return out;
+    if (raw.visible !== undefined) out.visible = raw.visible === true;
+    out.label = text(raw.label, CHART_LIMITS.labelLength) ?? '';
+    if (raw.fontSize !== undefined) {
+      if (!isFinite(raw.fontSize) || raw.fontSize < 8 || raw.fontSize > 96) problems.push(`${where}.fontSize is 8 to 96 px — ${raw.fontSize} was brought back to 14.`);
+      else out.fontSize = raw.fontSize;
+    }
+    if (raw.color !== undefined) {
+      if (!isColor(raw.color) && raw.color !== '') problems.push(`${where}.color is a CSS color or empty.`);
+      else out.color = raw.color;
+    }
+    for (const k of ['min', 'max']) {
+      if (raw[k] === undefined || raw[k] === null || raw[k] === '') continue;
+      if (!isFinite(raw[k])) problems.push(`${where}.${k} is a number, or left out.`);
+      else out[k] = raw[k];
+    }
+    if (out.min !== undefined && out.max !== undefined && out.min >= out.max) {
+      problems.push(`${where}.min has to stay below its max — both were left out.`);
+      delete out.min;
+      delete out.max;
+    }
+    if (raw.unit !== undefined) out.unit = text(raw.unit, 16) ?? '';
+    return out;
+  }
+
+  function cleanChartSpec(value) {
+    const problems = [];
+    if (!isObject(value)) return { spec: defaultChartSpec('bar'), problems: ['the chart spec is not an object — the default chart was brought back.'] };
+    let kind = CHART_KINDS.includes(value.kind) ? value.kind : null;
+    if (!kind) problems.push(`kind "${value.kind ?? ''}" is not a chart kind — the default one was brought back.`);
+    kind ??= 'bar';
+    const spec = defaultChartSpec(kind);
+    spec.title = text(value.title, CHART_LIMITS.titleLength) ?? '';
+    const dataset = cleanChartDataset(value.dataset, kind);
+    spec.dataset = dataset.dataset;
+    problems.push(...dataset.problems.map((p) => `dataset: ${p}`));
+    if (isObject(value.axes)) {
+      spec.axes.x = cleanAxis(value.axes.x, problems, 'axes.x');
+      spec.axes.y = cleanAxis(value.axes.y, problems, 'axes.y');
+      if (!chartKindHasAxes(kind)) { spec.axes.x.visible = false; spec.axes.y.visible = false; }
+    }
+    if (isObject(value.legend)) {
+      if (value.legend.visible !== undefined) spec.legend.visible = value.legend.visible === true;
+      if (value.legend.position !== undefined) {
+        if (CHART_LEGEND_POSITIONS.includes(value.legend.position)) spec.legend.position = value.legend.position;
+        else problems.push(`legend.position "${value.legend.position}" is not one of ${CHART_LEGEND_POSITIONS.join(' / ')} — top was brought back.`);
+      }
+      const legend = cleanAxis(value.legend, problems, 'legend');
+      spec.legend.fontSize = legend.fontSize;
+      spec.legend.color = legend.color;
+    }
+    if (isObject(value.format)) {
+      const f = value.format;
+      if (f.decimals !== undefined) {
+        const n = Math.round(numberFrom(f.decimals));
+        if (!isFinite(numberFrom(f.decimals)) || n < 0 || n > 6) problems.push('format.decimals is 0 to 6 — it was brought back to 0.');
+        else spec.format.decimals = n;
+      }
+      for (const [k, most] of [['unit', 16], ['suffix', 16], ['prefix', 16]]) {
+        if (f[k] !== undefined) spec.format[k] = text(f[k], most) ?? '';
+      }
+      if (f.compact !== undefined) spec.format.compact = f.compact === true;
+      if (f.thousandsSeparator !== undefined) spec.format.thousandsSeparator = f.thousandsSeparator === true;
+    }
+    if (isObject(value.style)) {
+      const s = value.style;
+      if (Array.isArray(s.palette)) {
+        const palette = s.palette.filter((c) => isColor(c)).map((c) => c.trim()).slice(0, CHART_LIMITS.paletteSize);
+        if (palette.length) spec.style.palette = palette;
+        else problems.push('style.palette had no colors in it — the default palette stays.');
+      }
+      if (isObject(s.background)) {
+        if (s.background.transparent !== undefined) spec.style.background.transparent = s.background.transparent === true;
+        if (s.background.color !== undefined && (isColor(s.background.color) || s.background.color === '')) spec.style.background.color = s.background.color;
+        if (s.background.opacity !== undefined) {
+          if (!isFinite(s.background.opacity) || s.background.opacity < 0 || s.background.opacity > 1) problems.push('style.background.opacity is 0 to 1 — it was brought back to 1.');
+          else spec.style.background.opacity = s.background.opacity;
+        }
+      }
+      if (isObject(s.border)) {
+        if (s.border.visible !== undefined) spec.style.border.visible = s.border.visible === true;
+        if (s.border.color !== undefined && isColor(s.border.color)) spec.style.border.color = s.border.color;
+        if (s.border.width !== undefined) {
+          if (!isFinite(s.border.width) || s.border.width < 0 || s.border.width > 40) problems.push('style.border.width is 0 to 40 px — it was brought back to 1.');
+          else spec.style.border.width = s.border.width;
+        }
+      }
+      const ranges = [['innerRadius', 0, 1], ['outerRadius', 0, 1], ['cornerRadius', 0, 40], ['barGap', 0, 1], ['lineWidth', 0.5, 20], ['pointRadius', 0, 20], ['startValue', -1e12, 1e12]];
+      for (const [k, min, max] of ranges) {
+        if (s[k] === undefined || s[k] === null || s[k] === '') continue;
+        if (!isFinite(s[k])) problems.push(`style.${k} is a number, or left out.`);
+        else if (s[k] < min || s[k] > max) problems.push(`style.${k} is ${min} to ${max} — it was brought back into range.`);
+        else spec.style[k] = s[k];
+      }
+      if (s.fontFamily !== undefined) spec.style.fontFamily = text(s.fontFamily, 120) ?? '';
+      if (s.textColor !== undefined) {
+        if (!isColor(s.textColor) && s.textColor !== '') problems.push('style.textColor is a CSS color or empty.');
+        else spec.style.textColor = s.textColor;
+      }
+      if (s.showValues !== undefined) spec.style.showValues = s.showValues === true;
+      if (kind === 'donut' && (spec.style.innerRadius ?? 0) >= (spec.style.outerRadius ?? 1)) {
+        problems.push('style.innerRadius has to stay below its outerRadius — both were brought back.');
+        delete spec.style.innerRadius;
+        delete spec.style.outerRadius;
+      }
+    }
+    if (isObject(value.animation)) {
+      const a = value.animation;
+      if (a.type !== undefined) {
+        if (CHART_ANIMATIONS.includes(a.type)) spec.animation.type = a.type;
+        else problems.push(`animation.type "${a.type}" is not one of ${CHART_ANIMATIONS.join(' / ')}.`);
+      }
+      if (a.durationMs !== undefined) {
+        if (!isFinite(a.durationMs) || a.durationMs < 100 || a.durationMs > 10000) problems.push('animation.durationMs is 100 to 10000 ms — it was brought back to 800.');
+        else spec.animation.durationMs = Math.round(a.durationMs);
+      }
+      if (a.staggerMs !== undefined) {
+        if (!isFinite(a.staggerMs) || a.staggerMs < 0 || a.staggerMs > 2000) problems.push('animation.staggerMs is 0 to 2000 ms — it was brought back to 120.');
+        else spec.animation.staggerMs = Math.round(a.staggerMs);
+      }
+      if (a.mode !== undefined) {
+        if (a.mode === 'together' || a.mode === 'sequence') spec.animation.mode = a.mode;
+        else problems.push(`animation.mode "${a.mode}" is together or sequence.`);
+      }
+      if (a.easing !== undefined) {
+        if (CHART_EASINGS.includes(a.easing)) spec.animation.easing = a.easing;
+        else problems.push(`animation.easing "${a.easing}" is not one of ${CHART_EASINGS.join(' / ')}.`);
+      }
+      if (a.delayMs !== undefined) {
+        if (!isFinite(a.delayMs) || a.delayMs < 0 || a.delayMs > 10000) problems.push('animation.delayMs is 0 to 10000 ms — it was brought back to 0.');
+        else spec.animation.delayMs = Math.round(a.delayMs);
+      }
+    }
+    if (value.templateId !== undefined) spec.templateId = text(value.templateId, 120) ?? undefined;
+    if (value.editable !== undefined) spec.editable = value.editable === true;
+    return { spec, problems };
+  }
+
+  function formatChartNumber(value, format = {}) {
+    const f = isObject(format) ? format : {};
+    const decimals = Math.round(numberFrom(f.decimals)) || 0;
+    const v = isFinite(value) ? value : 0;
+    let body;
+    let mark = '';
+    if (f.compact === true) {
+      const abs = Math.abs(v);
+      if (abs >= 1e9) { body = v / 1e9; mark = 'B'; }
+      else if (abs >= 1e6) { body = v / 1e6; mark = 'M'; }
+      else if (abs >= 1e3) { body = v / 1e3; mark = 'k'; }
+    }
+    if (mark) {
+      body = decimals > 0 ? body.toFixed(decimals) : String(Math.round(body * 10) / 10);
+    } else {
+      body = Math.abs(v) >= 1e21 ? v.toExponential(0) : v.toFixed(clamp(decimals, 0, 6));
+      if (f.thousandsSeparator === true) {
+        const [whole, dot] = body.split('.');
+        body = whole.replace(/\B(?=(\d{3})+(?!\d))/g, ',') + (dot !== undefined ? `.${dot}` : '');
+      }
+    }
+    const unit = typeof f.unit === 'string' ? f.unit : '';
+    const suffix = typeof f.suffix === 'string' ? f.suffix : '';
+    const prefix = typeof f.prefix === 'string' ? f.prefix : '';
+    return `${prefix}${body}${mark}${unit}${suffix}`;
+  }
+
+  function applyChartEasing(p, easing = 'linear') {
+    const x = clamp01(p);
+    if (easing === 'ease-out' || easing === 'spring') return 1 - (1 - x) ** 3;
+    if (easing === 'ease-in-out') return x < 0.5 ? 4 * x ** 3 : 1 - (-2 * x + 2) ** 3 / 2;
+    return x;
+  }
+
+  function chartAnimationProgress(localMs, animation, count = 0) {
+    const a = isObject(animation) ? animation : defaultChartSpec('bar').animation;
+    const n = Math.max(0, Math.round(numberFrom(count)));
+    if (a.type === 'none') return { global: 1, items: Array.from({ length: n }, () => 1), phase: 'done' };
+    const duration = clamp(numberFrom(a.durationMs) || 800, 1, 1e6);
+    const stagger = clamp(numberFrom(a.staggerMs) || 0, 0, 1e6);
+    const delay = clamp(numberFrom(a.delayMs) || 0, 0, 1e6);
+    const raw = (localMs - delay) / duration;
+    const global = clamp01(raw);
+    const items = Array.from({ length: n }, (_, i) => {
+      const start = a.mode === 'sequence' || a.type === 'sequence' ? i * stagger : 0;
+      const p = (localMs - delay - start) / duration;
+      return applyChartEasing(p, a.easing);
+    });
+    const phase = raw <= 0 ? 'before' : global >= 1 ? 'done' : 'playing';
+    return { global, items, phase };
+  }
+  /*CHART-MATH-END */
+
+  /* ── the spec this page draws ── */
+
+  /** The spec from the clip's `data-chart` attribute; without one, or with a broken one, the default chart. */
+  function specOf() {
+    let raw = null;
+    try {
+      const el = window.frameElement;
+      raw = el && typeof el.getAttribute === 'function' ? el.getAttribute('data-chart') : null;
+    } catch { /* a host without same-origin frames: the default chart */ }
+    if (typeof raw === 'string' && raw.trim()) {
+      try {
+        return { spec: cleanChartSpec(JSON.parse(raw)).spec, said: false };
+      } catch { /* fall through with what was said */ }
+    }
+    return { spec: defaultChartSpec('bar'), said: Boolean(raw) };
+  }
+
+  /* ── small SVG builders (strings: one `<svg>` written whole, every frame) ── */
+
+  const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  const n = (v) => (Math.round(v * 100) / 100).toString();
+  const FONT_STACK = `'Segoe UI', 'Microsoft YaHei', 'PingFang SC', system-ui, sans-serif`;
+
+  const el = (tag, attrs, inner = '') => {
+    const a = Object.entries(attrs).map(([k, v]) => ` ${k}="${esc(v)}"`).join('');
+    return inner === null ? `<${tag}${a}/>` : `<${tag}${a}>${inner}</${tag}>`;
+  };
+
+  /** The color of series `i`, or of segment `i` when the chart is a pie / donut. */
+  function colorOf(spec, i) {
+    const s = spec.dataset.series[Math.min(i, spec.dataset.series.length - 1)];
+    if (chartKindIsSegmented(spec.kind) && Array.isArray(s?.segmentColors) && isColor(s.segmentColors[i] ?? '')) return s.segmentColors[i].trim();
+    if (!chartKindIsSegmented(spec.kind) && isColor(s?.color ?? '')) return s.color.trim();
+    const palette = Array.isArray(spec.style.palette) && spec.style.palette.length ? spec.style.palette : CHART_PALETTE;
+    return palette[i % palette.length];
+  }
+
+  const ink = (spec) => (isColor(spec.style.textColor) && spec.style.textColor ? spec.style.textColor : '#ffffff');
+  const family = (spec) => (typeof spec.style.fontFamily === 'string' && spec.style.fontFamily.trim() ? spec.style.fontFamily.trim() : FONT_STACK);
+
+  /** The words of a value, as the spec's format says them. */
+  const words = (spec, v) => formatChartNumber(v, spec.format);
+
+  /** The whole value of a counter / progress (its one series' first number). */
+  const oneValue = (spec) => (spec.dataset.series[0]?.values[0] ?? 0);
+
+  /**
+   * A scale for the axis kinds: where 0 and the top are, and the steps between. Takes the widest value a bar or a
+   * point reaches (min and max, either sign), and the spec's own min / max when it said them.
+   */
+  function scaleOf(spec) {
+    const values = spec.dataset.series.flatMap((s) => s.values).filter(isFinite);
+    const saidMin = isFinite(spec.axes.y.min) ? spec.axes.y.min : undefined;
+    const saidMax = isFinite(spec.axes.y.max) ? spec.axes.y.max : undefined;
+    let lo = saidMin ?? Math.min(0, ...values);
+    let hi = saidMax ?? Math.max(0, ...values);
+    if (!(hi > lo)) hi = lo + 1;
+    if (saidMin === undefined) lo = Math.min(lo, 0);
+    if (saidMax === undefined) hi = hi * 1.06 + (hi === 0 ? 1 : 0);
+    const steps = 4;
+    const step = (hi - lo) / steps;
+    return { lo, hi, step, at: (v) => (v - lo) / (hi - lo) };
+  }
+
+  /** The tick values the y axis labels, from 0 (or lo) to hi. */
+  function ticksOf(scale) {
+    const out = [];
+    for (let i = 0; i <= 4; i++) out.push(scale.lo + scale.step * i);
+    return out;
+  }
+
+  /** One text, as the chart writes it: `fill`, size, anchor, and its family. */
+  const label = (spec, x, y, t, { size = 14, fill, anchor = 'start', weight = '', opacity = 1 } = {}) => (
+    el('text', {
+      x: n(x), y: n(y), fill: fill || ink(spec), 'font-family': family(spec), 'font-size': n(size),
+      'text-anchor': anchor, ...(weight ? { 'font-weight': weight } : {}), ...(opacity < 1 ? { opacity: n(opacity) } : {}),
+    }, esc(t))
+  );
+
+  /** The background and the border, as the spec's style says them. */
+  function chrome(spec, w, h) {
+    let out = '';
+    const bg = spec.style.background;
+    if (!bg.transparent && isColor(bg.color ?? '')) {
+      out += el('rect', { x: 0, y: 0, width: n(w), height: n(h), rx: n(spec.style.cornerRadius ?? 0), fill: bg.color, opacity: n(clamp01(bg.opacity ?? 1)) }, null);
+    }
+    const border = spec.style.border;
+    if (border?.visible && border.width > 0) {
+      const half = border.width / 2;
+      out += el('rect', { x: n(half), y: n(half), width: n(w - border.width), height: n(h - border.width), rx: n(Math.max(0, (spec.style.cornerRadius ?? 0) - half)), fill: 'none', stroke: border.color, 'stroke-width': n(border.width) }, null);
+    }
+    return out;
+  }
+
+  /** The title, at the top center. */
+  function titleOf(spec, w) {
+    if (!spec.title) return '';
+    return label(spec, w / 2, 30, spec.title, { size: Math.max(16, spec.legend.fontSize ?? 18), anchor: 'middle', weight: 600 });
+  }
+
+  /** The legend, at the position the spec says, as one row (top / bottom) or one column (left / right). */
+  function legendOf(spec, w, h, names) {
+    if (!spec.legend.visible || !names.length) return { marks: '', top: 0, bottom: 0, left: 0, right: 0 };
+    const size = spec.legend.fontSize ?? 14;
+    const color = (isColor(spec.legend.color ?? '') && spec.legend.color) || ink(spec);
+    const swatch = 12, gap = 8, run = 26;
+    const rows = [];
+    const widths = names.map((t) => swatch + gap + t.length * size * 0.62);
+    if (spec.legend.position === 'left' || spec.legend.position === 'right') {
+      const widest = Math.max(...widths, 40);
+      const side = spec.legend.position === 'left' ? 6 : w - widest - 6;
+      const total = names.length * run;
+      const y0 = Math.max(8, (h - total) / 2);
+      names.forEach((t, i) => {
+        rows.push(el('rect', { x: n(side), y: n(y0 + i * run + 2), width: swatch, height: swatch, rx: 3, fill: colorOf(spec, i) }, null));
+        rows.push(label(spec, side + swatch + gap, y0 + i * run + swatch, t, { size, fill: color }));
+      });
+      return { marks: rows.join(''), top: 0, bottom: 0, left: spec.legend.position === 'left' ? widest + 16 : 0, right: spec.legend.position === 'right' ? widest + 16 : 0 };
+    }
+    const total = widths.reduce((a, b) => a + b + 18, 0);
+    let x = Math.max(6, (w - total) / 2);
+    const y = spec.legend.position === 'top' ? (spec.title ? 52 : 22) : h - 26;
+    names.forEach((t, i) => {
+      rows.push(el('rect', { x: n(x), y: n(y - swatch + 3), width: swatch, height: swatch, rx: 3, fill: colorOf(spec, i) }, null));
+      rows.push(label(spec, x + swatch + gap, y + 3, t, { size, fill: color }));
+      x += widths[i] + 18;
+    });
+    return { marks: rows.join(''), top: spec.legend.position === 'top' ? 30 : 0, bottom: spec.legend.position === 'bottom' ? 34 : 0, left: 0, right: 0 };
+  }
+
+  /** A bar of rounded corners: only the corners at its growing end are rounded, the foot square.
+   *  Vertical grows from `y` by `h` (signed); horizontal from `x` by `w`. Arcs by center angle: with y down,
+   *  a corner on the top or the right runs clockwise (sweep 1), on the bottom or the left the other way. */
+  function roundedBar(x, y, w, h, r, horizontal, positive) {
+    const len = horizontal ? Math.abs(w) : Math.abs(h);
+    const x0 = horizontal ? Math.min(x, x + w) : x;
+    const y0 = horizontal ? y : Math.min(y, y + h);
+    const bw = horizontal ? len : w;
+    const bh = horizontal ? h : len;
+    r = Math.max(0, Math.min(r, bw / 2, bh / 2));
+    if (len < 0.5 || bw < 0.5 || bh < 0.5) return '';
+    if (r <= 0.5) return el('rect', { x: n(x0), y: n(y0), width: n(bw), height: n(bh), fill: 'currentColor' }, null);
+    const P = Math.PI;
+    const arc = (cx, cy, a0, a1, sweep) => {
+      const pt = (a) => `${n(cx + r * Math.cos(a))} ${n(cy + r * Math.sin(a))}`;
+      return `A ${n(r)} ${n(r)} 0 0 ${sweep} ${pt(a1)}`;
+    };
+    const d = horizontal
+      ? positive
+        ? `M ${n(x0)} ${n(y0)} H ${n(x0 + bw - r)} ${arc(x0 + bw - r, y0 + r, -P / 2, 0, 1)} V ${n(y0 + bh - r)} ${arc(x0 + bw - r, y0 + bh - r, 0, P / 2, 1)} H ${n(x0)} Z`
+        : `M ${n(x0 + bw)} ${n(y0)} H ${n(x0 + r)} ${arc(x0 + r, y0 + r, -P / 2, P, 0)} V ${n(y0 + bh - r)} ${arc(x0 + r, y0 + bh - r, P, P / 2, 0)} H ${n(x0 + bw)} Z`
+      : positive
+        ? `M ${n(x0)} ${n(y0 + bh)} V ${n(y0 + r)} ${arc(x0 + r, y0 + r, P, -P / 2, 1)} H ${n(x0 + bw - r)} ${arc(x0 + bw - r, y0 + r, -P / 2, 0, 1)} V ${n(y0 + bh)} Z`
+        : `M ${n(x0)} ${n(y0)} H ${n(x0 + bw)} V ${n(y0 + bh - r)} ${arc(x0 + bw - r, y0 + bh - r, 0, P / 2, 1)} H ${n(x0 + r)} ${arc(x0 + r, y0 + bh - r, P / 2, P, 1)} Z`;
+    return el('path', { d, fill: 'currentColor' }, null);
+  }
+
+  /* ── the kinds ── */
+
+  /** Bars, up or sideways: one group of bars a category, its heights the series' values. */
+  function barChart(spec, box, progress, horizontal) {
+    const { labels, series } = spec.dataset;
+    const scale = scaleOf(spec);
+    const catSize = Math.max(...labels.map((t) => t.length), 1) * (spec.axes.x.fontSize ?? 13) * 0.62;
+    const padL = 16 + box.left + (horizontal && spec.axes.x.visible ? Math.min(140, catSize) + 12 : spec.axes.y.visible && !horizontal ? 54 : 0);
+    const padR = 16 + box.right + (spec.axes.y.visible && horizontal ? 64 : 0);
+    const padT = 12 + box.top;
+    const padB = 14 + box.bottom + (spec.axes.x.visible ? (horizontal ? 30 : 26) : 10);
+    const pw = Math.max(10, box.w - padL - padR);
+    const ph = Math.max(10, box.h - padT - padB);
+    const out = [];
+    /* the grid and the y axis' numbers */
+    if (spec.axes.y.visible) {
+      for (const tick of ticksOf(scale)) {
+        if (horizontal) {
+          const x = padL + scale.at(tick) * pw;
+          out.push(el('line', { x1: n(x), y1: n(padT), x2: n(x), y2: n(padT + ph), stroke: ink(spec), 'stroke-opacity': 0.14, 'stroke-width': 1 }, null));
+          out.push(label(spec, x, padT + ph + 18, words(spec, tick), { size: spec.axes.y.fontSize ?? 12, anchor: 'middle', fill: (isColor(spec.axes.y.color ?? '') && spec.axes.y.color) || ink(spec), opacity: 0.75 }));
+        } else {
+          const y = padT + (1 - scale.at(tick)) * ph;
+          out.push(el('line', { x1: n(padL), y1: n(y), x2: n(padL + pw), y2: n(y), stroke: ink(spec), 'stroke-opacity': 0.14, 'stroke-width': 1 }, null));
+          out.push(label(spec, padL - 8, y + 4, words(spec, tick), { size: spec.axes.y.fontSize ?? 12, anchor: 'end', fill: (isColor(spec.axes.y.color ?? '') && spec.axes.y.color) || ink(spec), opacity: 0.75 }));
+        }
+      }
+    }
+    const zeroX = padL + scale.at(0) * pw;
+    const zeroY = padT + (1 - scale.at(Math.max(scale.lo, Math.min(scale.hi, 0)))) * ph;
+    const groups = labels.length;
+    const gap = clamp(spec.style.barGap ?? 0.25, 0, 1);
+    const span = horizontal ? ph : pw;
+    const slot = span / Math.max(1, groups);
+    const bars = series.length;
+    const barW = Math.max(1, (slot * (1 - gap / 2)) / bars);
+    const barH = horizontal ? Math.min(barW * 0.72, barW) : barW;
+    const radius = clamp(spec.style.cornerRadius ?? 0, 0, (horizontal ? barH : barW) / 2);
+    labels.forEach((cat, ci) => {
+      const start = (horizontal ? padT : padL) + slot * (ci + 0.5) - (bars * (horizontal ? barH : barW)) / 2 + (slot * gap) / 8;
+      series.forEach((s, si) => {
+        const p = progress.items[ci] ?? 1;
+        const v = s.values[ci] ?? 0;
+        const color = colorOf(spec, si);
+        if (horizontal) {
+          const len = (scale.at(v) - scale.at(0)) * pw * p;
+          const y = start + si * barH;
+          out.push(`<g style="color:${esc(color)}">${roundedBar(zeroX, y, len, barH, radius, true, v >= 0)}</g>`);
+          if (spec.style.showValues && p > 0.95) out.push(label(spec, zeroX + len + (v >= 0 ? 6 : -6), y + barH * 0.6, words(spec, v), { size: Math.min(13, barH * 0.7), anchor: v >= 0 ? 'start' : 'end', fill: ink(spec), opacity: 0.85 }));
+        } else {
+          const len = (scale.at(v) - scale.at(0)) * ph * p;
+          const x = start + si * barW;
+          out.push(`<g style="color:${esc(color)}">${roundedBar(x, zeroY, barW, -len, radius, false, v >= 0)}</g>`);
+          if (spec.style.showValues && p > 0.95) out.push(label(spec, x + barW / 2, zeroY - len - 6, words(spec, v), { size: Math.min(13, barW * 0.6), anchor: 'middle', fill: ink(spec), opacity: 0.85 }));
+        }
+      });
+      /* the category's name on its axis */
+      if (spec.axes.x.visible) {
+        const at = (horizontal ? padT : padL) + slot * (ci + 0.5);
+        if (horizontal) out.push(label(spec, padL - 8, at + 4, cat, { size: spec.axes.x.fontSize ?? 13, anchor: 'end', fill: (isColor(spec.axes.x.color ?? '') && spec.axes.x.color) || ink(spec), opacity: 0.85 }));
+        else out.push(label(spec, at, padT + ph + 20, cat, { size: spec.axes.x.fontSize ?? 13, anchor: 'middle', fill: (isColor(spec.axes.x.color ?? '') && spec.axes.x.color) || ink(spec), opacity: 0.85 }));
+      }
+    });
+    return out.join('');
+  }
+
+  /** Lines, one a series: the draw animation runs the stroke out to its length. */
+  function lineChart(spec, box, progress) {
+    const { labels, series } = spec.dataset;
+    const scale = scaleOf(spec);
+    const padL = 16 + box.left + (spec.axes.y.visible ? 54 : 0);
+    const padR = 16 + box.right;
+    const padT = 14 + box.top;
+    const padB = 16 + box.bottom + (spec.axes.x.visible ? 26 : 8);
+    const pw = Math.max(10, box.w - padL - padR);
+    const ph = Math.max(10, box.h - padT - padB);
+    const out = [];
+    if (spec.axes.y.visible) {
+      for (const tick of ticksOf(scale)) {
+        const y = padT + (1 - scale.at(tick)) * ph;
+        out.push(el('line', { x1: n(padL), y1: n(y), x2: n(padL + pw), y2: n(y), stroke: ink(spec), 'stroke-opacity': 0.14, 'stroke-width': 1 }, null));
+        out.push(label(spec, padL - 8, y + 4, words(spec, tick), { size: spec.axes.y.fontSize ?? 12, anchor: 'end', fill: (isColor(spec.axes.y.color ?? '') && spec.axes.y.color) || ink(spec), opacity: 0.75 }));
+      }
+    }
+    const stepX = pw / Math.max(1, labels.length - 1);
+    const point = (ci, v) => ({ x: padL + stepX * ci, y: padT + (1 - scale.at(v)) * ph });
+    series.forEach((s, si) => {
+      const color = colorOf(spec, si);
+      const p = progress.items[si] ?? 1;
+      const pts = s.values.map((v, ci) => point(ci, v));
+      const shown = Math.max(1, Math.ceil(pts.length * p));
+      const vis = pts.slice(0, shown);
+      const d = vis.map((pt, i) => `${i ? 'L' : 'M'} ${n(pt.x)} ${n(pt.y)}`).join(' ');
+      const width = clamp(spec.style.lineWidth ?? 2.5, 0.5, 20);
+      if (pts.length === 1) {
+        out.push(el('circle', { cx: n(pts[0].x), cy: n(pts[0].y), r: n(Math.max(2.5, spec.style.pointRadius ?? 3.5)), fill: color, opacity: n(p) }, null));
+      } else {
+        /* the draw: the line's own length run out, so the same geometry reads at every progress */
+        out.push(el('path', { d, fill: 'none', stroke: color, 'stroke-width': n(width), 'stroke-linecap': 'round', 'stroke-linejoin': 'round', pathLength: 1, 'stroke-dasharray': 1, 'stroke-dashoffset': n(1 - p) }, null));
+        const r = clamp(spec.style.pointRadius ?? 3.5, 0, 20);
+        if (r > 0) for (const pt of vis) out.push(el('circle', { cx: n(pt.x), cy: n(pt.y), r: n(r), fill: color }, null));
+      }
+      if (spec.style.showValues) {
+        const last = vis[vis.length - 1];
+        if (last) out.push(label(spec, last.x, last.y - 10, words(spec, s.values[vis.length - 1]), { size: 12, anchor: 'middle', fill: color }));
+      }
+    });
+    if (spec.axes.x.visible) {
+      labels.forEach((cat, ci) => {
+        const x = padL + stepX * ci;
+        out.push(label(spec, x, padT + ph + 20, cat, { size: spec.axes.x.fontSize ?? 13, anchor: ci === 0 ? 'start' : ci === labels.length - 1 ? 'end' : 'middle', fill: (isColor(spec.axes.x.color ?? '') && spec.axes.x.color) || ink(spec), opacity: 0.85 }));
+      });
+    }
+    return out.join('');
+  }
+
+  /** An arc path from `a0` to `a1` radians on a circle, outward whether the segment is a disc or a ring. */
+  function arc(cx, cy, r0, r1, a0, a1) {
+    const large = a1 - a0 > Math.PI ? 1 : 0;
+    const x = (r, a) => cx + r * Math.cos(a);
+    const y = (r, a) => cy + r * Math.sin(a);
+    if (r0 <= 0.01) {
+      return `M ${n(x(r1, a0))} ${n(y(r1, a0))} A ${n(r1)} ${n(r1)} 0 ${large} 1 ${n(x(r1, a1))} ${n(y(r1, a1))} L ${n(cx)} ${n(cy)} Z`;
+    }
+    return `M ${n(x(r0, a0))} ${n(y(r0, a0))} L ${n(x(r1, a0))} ${n(y(r1, a0))} A ${n(r1)} ${n(r1)} 0 ${large} 1 ${n(x(r1, a1))} ${n(y(r1, a1))} L ${n(x(r0, a1))} ${n(y(r0, a1))} A ${n(r0)} ${n(r0)} 0 ${large} 0 ${n(x(r0, a0))} ${n(y(r0, a0))} Z`;
+  }
+
+  /** The pie and the donut: one segment a category of the first series. */
+  function pieChart(spec, box, progress) {
+    const { labels, series } = spec.dataset;
+    const s = series[0];
+    const donut = spec.kind === 'donut';
+    const padL = 16 + box.left;
+    const padR = 16 + box.right;
+    const padT = 14 + box.top;
+    const padB = 14 + box.bottom;
+    const pw = Math.max(10, box.w - padL - padR);
+    const ph = Math.max(10, box.h - padT - padB);
+    const cx = padL + pw / 2;
+    const cy = padT + ph / 2;
+    const outer = (clamp(spec.style.outerRadius ?? 0.95, 0.1, 1) * Math.min(pw, ph)) / 2;
+    const inner = donut ? clamp(spec.style.innerRadius ?? 0.62, 0, 1) * Math.min(pw, ph) / 2 : 0;
+    const total = s.values.reduce((a, b) => a + Math.max(0, b), 0);
+    const out = [];
+    let a = -Math.PI / 2;
+    const radius = clamp(spec.style.cornerRadius ?? 0, 0, 12);
+    s.values.forEach((v, i) => {
+      const p = progress.items[i] ?? 1;
+      const share = total > 0 ? Math.max(0, v) / total : 0;
+      const sweep = share * Math.PI * 2 * p;
+      const a0 = a;
+      const a1 = a + sweep;
+      a = a1;
+      if (sweep <= 0.0001) return;
+      const color = colorOf(spec, i);
+      /* one segment alone, or a segment grown to the whole circle: a full ring, not an arc that closes on itself */
+      if (sweep >= Math.PI * 2 - 0.0005) {
+        out.push(inner > 0.01
+          ? el('circle', { cx: n(cx), cy: n(cy), r: n((inner + outer) / 2), fill: 'none', stroke: color, 'stroke-width': n(outer - inner) }, null)
+          : el('circle', { cx: n(cx), cy: n(cy), r: n(outer), fill: color }, null));
+      } else {
+        out.push(el('path', {
+          d: arc(cx, cy, inner, outer, a0, a1), fill: color,
+          ...(radius > 0 && donut ? { stroke: color, 'stroke-width': radius, 'stroke-linejoin': 'round' } : {}),
+        }, null));
+      }
+      if (spec.style.showValues && p >= 1) {
+        const mid = (a0 + a1) / 2;
+        const at = donut ? (inner + outer) / 2 : outer + 14;
+        out.push(label(spec, cx + at * Math.cos(mid), cy + at * Math.sin(mid), words(spec, v), {
+          size: 12, anchor: 'middle', fill: ink(spec), opacity: 0.9,
+        }));
+      }
+    });
+    if (donut) {
+      /* the total in the middle; the title has its own place at the top */
+      out.push(label(spec, cx, cy + 8, words(spec, total), { size: Math.min(26, outer * 0.34), anchor: 'middle', weight: 600, fill: ink(spec), opacity: 0.92 }));
+    }
+    return out.join('');
+  }
+
+  /** The big number, counting from its start to its value as the animation runs. */
+  function counterChart(spec, box, progress) {
+    const target = oneValue(spec);
+    const start = isFinite(spec.style.startValue) ? spec.style.startValue : 0;
+    const eased = progress.items[0] ?? progress.global ?? 1;
+    const v = start + (target - start) * eased;
+    const size = Math.min(box.w * 0.22, box.h * 0.42, 160);
+    const out = [];
+    const head = spec.title || spec.dataset.series[0]?.name || '';
+    /* a caption the cleaning named itself (`Category 1`) says nothing: only one the person wrote shows */
+    const caption = spec.dataset.labels[0] && !/^Category \d+$/.test(spec.dataset.labels[0]) ? spec.dataset.labels[0] : '';
+    if (head) out.push(label(spec, box.w / 2, box.h / 2 - size * 0.52, head, { size: Math.max(14, size * 0.28), anchor: 'middle', fill: ink(spec), opacity: 0.75 }));
+    out.push(label(spec, box.w / 2, box.h / 2 + size * 0.3, words(spec, v), { size, anchor: 'middle', weight: 700, fill: colorOf(spec, 0) }));
+    if (caption) out.push(label(spec, box.w / 2, box.h / 2 + size * 0.3 + Math.max(22, size * 0.2), caption, { size: Math.max(12, size * 0.16), anchor: 'middle', fill: ink(spec), opacity: 0.7 }));
+    return out.join('');
+  }
+
+  /** The progress bar: its track the whole, its fill the value, grown by the animation. */
+  function progressChart(spec, box, progress) {
+    const value = Math.max(0, oneValue(spec));
+    /* without a total of its own, the value reads against 100 (a progress says a percent) */
+    const max = Math.max(isFinite(spec.axes.y.max) && spec.axes.y.max > 0 ? spec.axes.y.max : 0, value, 100);
+    const fill = colorOf(spec, 0);
+    const trackColor = isColor(spec.style.palette[1] ?? '') ? spec.style.palette[1] : ink(spec);
+    const h = clamp(box.h * 0.22, 14, 64);
+    const y = box.h / 2 - h / 2 + (spec.dataset.labels[0] || spec.style.showValues ? -12 : 0);
+    const w = Math.max(10, box.w - 32);
+    const x = 16;
+    const radius = clamp(spec.style.cornerRadius ?? 0, 0, h / 2);
+    const p = progress.items[0] ?? progress.global ?? 1;
+    const out = [];
+    out.push(el('rect', { x: n(x), y: n(y), width: n(w), height: n(h), rx: n(radius), fill: trackColor, opacity: 0.16 }, null));
+    /* the fill grows to the value's share of the whole, by the animation's progress */
+    if (p > 0) out.push(el('rect', { x: n(x), y: n(y), width: n(w * (value / max) * p), height: n(h), rx: n(radius), fill: fill }, null));
+    const name = spec.dataset.labels[0] || spec.dataset.series[0]?.name || '';
+    if (name) out.push(label(spec, x, y - 10, name, { size: 14, fill: ink(spec), opacity: 0.8 }));
+    if (spec.style.showValues !== false) {
+      const said = words(spec, value);
+      const readout = `${said} · ${Math.round((value / max) * 100)}%`;
+      out.push(label(spec, x + w, y - 10, readout, { size: 14, anchor: 'end', fill: ink(spec), opacity: 0.8 }));
+    }
+    return out.join('');
+  }
+
+  /** A kind the first version does not draw yet: a quiet placeholder that says so (§18.2). */
+  function placeholderChart(spec, box) {
+    const out = [];
+    out.push(el('rect', { x: n(box.w / 2 - 150), y: n(box.h / 2 - 34), width: 300, height: 68, rx: 12, fill: ink(spec), opacity: 0.08 }, null));
+    out.push(label(spec, box.w / 2, box.h / 2 - 4, `${spec.kind}`, { size: 18, anchor: 'middle', weight: 600, fill: ink(spec), opacity: 0.75 }));
+    out.push(label(spec, box.w / 2, box.h / 2 + 20, 'not drawn in this version', { size: 12, anchor: 'middle', fill: ink(spec), opacity: 0.55 }));
+    return out.join('');
+  }
+
+  /* ── one frame ── */
+
+  /** How many elements take part in the animation, by kind. */
+  function countOf(spec) {
+    if (spec.kind === 'counter' || spec.kind === 'progress') return 1;
+    if (chartKindIsSegmented(spec.kind)) return spec.dataset.series[0]?.values.length ?? 0;
+    if (spec.kind === 'line') return spec.dataset.series.length;
+    return spec.dataset.labels.length;
+  }
+
+  /** The box the chart draws in, inside the viewport, with the title and legend's share taken. */
+  function boxOf(spec, w, h, legend) {
+    const title = spec.title ? 44 : 8;
+    return {
+      w, h,
+      top: title + legend.top,
+      bottom: legend.bottom,
+      left: legend.left,
+      right: legend.right,
+    };
+  }
+
+  function frameHtml(spec, t, w, h) {
+    const progress = chartAnimationProgress(t * 1000, spec.animation, countOf(spec));
+    const names = chartKindIsSegmented(spec.kind) ? spec.dataset.labels : spec.dataset.series.map((s) => s.name);
+    const legend = legendOf(spec, w, h, names);
+    const box = boxOf(spec, w, h, legend);
+    let body = chrome(spec, w, h) + titleOf(spec, w) + legend.marks;
+    if (spec.kind === 'counter') body += counterChart(spec, box, progress);
+    else if (spec.kind === 'progress') body += progressChart(spec, box, progress);
+    else if (spec.kind === 'pie' || spec.kind === 'donut') body += pieChart(spec, box, progress);
+    else if (spec.kind === 'line') body += lineChart(spec, box, progress);
+    else if (spec.kind === 'bar' || spec.kind === 'bar-horizontal') body += barChart(spec, box, progress, spec.kind === 'bar-horizontal');
+    else body += placeholderChart(spec, box);
+    return el('svg', { width: n(w), height: n(h), viewBox: `0 0 ${n(w)} ${n(h)}`, xmlns: 'http://www.w3.org/2000/svg' }, body);
+  }
+
+  /* ── the page ── */
+
+  let svg = null;
+
+  function draw(t) {
+    /* the spec is read again each frame: the editor rewrites the clip's data-chart in place, and the next frame
+       draws the new chart without a reload */
+    const { spec } = specOf();
+    const doc = document;
+    const w = Math.max(1, doc.documentElement.clientWidth || window.innerWidth || 1200);
+    const h = Math.max(1, doc.documentElement.clientHeight || window.innerHeight || 800);
+    const holder = doc.createElement('div');
+    holder.innerHTML = frameHtml(spec, t, w, h);
+    const made = holder.firstChild;
+    if (svg) svg.replaceWith(made); else doc.body.append(made);
+    svg = made;
+  }
+
+  window.film = {
+    /* the whole picture at t seconds: the clip's local time, in [0, its length) */
+    frame(t) {
+      draw(Number(t) || 0);
+    },
+  };
+
+  /* a host pins the clocks and calls frame(t) itself (SPEC §4); alone, the page plays itself */
+  if (!window.filmHost) {
+    const t0 = performance.now();
+    const loop = () => {
+      draw((performance.now() - t0) / 1000 % 6);
+      requestAnimationFrame(loop);
+    };
+    requestAnimationFrame(loop);
+  }
+
+  /* the tests (src/chart-page.test.mjs) read the draw and the math through this, only when asked for */
+  if (window.__chartTest) {
+    window.__chartTest = { frameHtml, specOf, cleanChartSpec, defaultChartSpec, formatChartNumber, chartAnimationProgress, applyChartEasing, cleanChartDataset };
+  }
+})();
+</script>
+</body>
+</html>

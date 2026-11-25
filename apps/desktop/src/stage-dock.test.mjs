@@ -44,26 +44,45 @@ test('invalid drag coordinates leave the window in place', () => {
 test('a dock session tracks the moved window and only accepts the matching project target', () => {
   let session = beginStageDock('project-a', { x: 1500, y: 20, width: 960, height: 540 }, { x: 1540, y: 50 });
   session = setStageDockTarget(session, 'project-b', target);
-  session = moveStageDock(session, { x: 420, y: 260 });
+  session = moveStageDock(session, { x: 420, y: 260 }, 'project-a');
   assert.equal(session.over, false);
   session = setStageDockTarget(session, 'project-a', target);
-  session = moveStageDock(session, { x: 420, y: 260 });
+  session = moveStageDock(session, { x: 420, y: 260 }, 'project-a');
   assert.deepEqual(session.bounds, { x: 380, y: 230, width: 960, height: 540 });
   assert.equal(session.over, true);
-  assert.deepEqual(finishStageDock(session, { x: 420, y: 260 }), {
+  assert.deepEqual(finishStageDock(session, { x: 420, y: 260 }, false, 'project-a'), {
     dock: true,
     state: { ...session, active: false, over: false, pointerStart: null, target: null },
   });
 });
 
+test('a stale viewer target cannot dock while another project is active', () => {
+  let session = beginStageDock('project-a', { x: 1500, y: 20, width: 960, height: 540 }, { x: 1540, y: 50 });
+  session = setStageDockTarget(session, 'project-a', target);
+  session = moveStageDock(session, { x: 420, y: 260 }, 'project-b');
+  assert.equal(session.over, false);
+  assert.equal(finishStageDock(session, { x: 420, y: 260 }, false, 'project-b').dock, false);
+  assert.equal(finishStageDock(session, { x: 420, y: 260 }, false, null).dock, false);
+  session = moveStageDock(session, { x: 420, y: 260 }, 'project-a');
+  assert.equal(session.over, true);
+  assert.equal(finishStageDock(session, { x: 420, y: 260 }, false, 'project-a').dock, true);
+});
+
+test('docking requires an explicit active project identity', () => {
+  let session = beginStageDock('project-a', { x: 1500, y: 20, width: 960, height: 540 }, { x: 1540, y: 50 });
+  session = setStageDockTarget(session, 'project-a', target);
+  assert.equal(moveStageDock(session, { x: 420, y: 260 }).over, false);
+  assert.equal(finishStageDock(session, { x: 420, y: 260 }).dock, false);
+});
+
 test('cancelling or leaving the target ends docking without closing the stage', () => {
   let session = beginStageDock('project-a', { x: 1500, y: 20, width: 960, height: 540 }, { x: 1540, y: 50 });
   session = setStageDockTarget(session, 'project-a', target);
-  session = moveStageDock(session, { x: 420, y: 260 });
-  const cancelled = finishStageDock(session, { x: 420, y: 260 }, true);
+  session = moveStageDock(session, { x: 420, y: 260 }, 'project-a');
+  const cancelled = finishStageDock(session, { x: 420, y: 260 }, true, 'project-a');
   assert.equal(cancelled.dock, false);
   assert.deepEqual(cancelled.state.bounds, session.originBounds, 'Escape restores the window instead of leaving a partial drag');
-  const missed = finishStageDock(session, { x: 900, y: 260 });
+  const missed = finishStageDock(session, { x: 900, y: 260 }, false, 'project-a');
   assert.equal(missed.dock, false);
   assert.deepEqual(missed.state.bounds, session.bounds, 'dropping outside the Viewer keeps the new position');
 });

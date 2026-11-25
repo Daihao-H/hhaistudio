@@ -96,7 +96,7 @@ export function useFilm(projectId: string, initial: FilmState | null, onChange: 
   const read = useRef(onRead);
   read.current = onRead;
   /** The FX preview is a UI bypass: the handler paints a temporary clip.style, never writes the document. */
-  const fxPreview = useRef<((loc: string, css: string | null) => void) | null>(null);
+  const fxPreview = useRef<((loc: string, css: string | null, transient?: boolean) => void) | null>(null);
   useEffect(() => { if (initial && !ref.current) { ref.current = initial; setState(initial); } }, [initial]);
 
   /** Accept a disk snapshot only while it still belongs to this view and no newer edit superseded it. */
@@ -465,15 +465,16 @@ export function useFilm(projectId: string, initial: FilmState | null, onChange: 
 
   /**
    * Preview state never reaches edit(): it only composes a temporary style and hands it to the registered painter.
-   * Clearing (chain null) asks the painter to put the committed style back.
+   * Clearing (chain null) asks the painter to put the committed style back. `transient` paints without recording the
+   * live look: an animation playing repaints every frame and must not churn the stage's own preview state.
    */
-  const setFxPreview = useCallback((handler: ((loc: string, css: string | null) => void) | null) => {
+  const setFxPreview = useCallback((handler: ((loc: string, css: string | null, transient?: boolean) => void) | null) => {
     fxPreview.current = handler;
   }, []);
-  const previewFx = useCallback((loc: string, chain: EffectChain | null, at?: number) => {
+  const previewFx = useCallback((loc: string, chain: EffectChain | null, at?: number, transient = false) => {
     const hit = fxClipAt(loc);
     if (!hit) return;
-    if (!chain) { fxPreview.current?.(loc, null); return; }
+    if (!chain) { fxPreview.current?.(loc, null, transient); return; }
     /* E-13: with a playhead, keyframed parameters read their value at that film second; without one the chain is
        previewed as committed (a hover or a drag on a still value needs no time). */
     const shown = typeof at === 'number' ? chainAt(chain, sourceTimeOf(hit.clip, at)) : chain;
@@ -484,7 +485,7 @@ export function useFilm(projectId: string, initial: FilmState | null, onChange: 
       kind: filmClipKind(hit.clip as { src: string; sound?: boolean }),
       clip: hit.clip as unknown as { src: string; style?: string; overrides?: unknown[] },
     });
-    fxPreview.current?.(loc, patch.changed ? patch.css : null);
+    fxPreview.current?.(loc, patch.changed ? patch.css : null, transient);
   }, [fxClipAt]);
 
   /** E-13: writing a keyframe is an edit like any other, so one undo takes it back. `t` is a source second. */

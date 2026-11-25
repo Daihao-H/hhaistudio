@@ -79,7 +79,7 @@ import { chartAttrsFromSpecJson } from '@/lib/chart/clip-binding';
 import { checkStaged, stageDrop, stagedOps, type StageProblem, type StagedItem } from '@/lib/staging-queue';
 import { useAgentCollabText } from '@/lib/agent-collab-text';
 import { createPlayheadPublisher, isStageScope, useStageWindowState } from '@/lib/stage-window';
-import { detachedStageBounds, pointerInWindow, type ScreenPoint } from '@/lib/stage-detach';
+import { canDetachViewer, detachedStageBounds, pointerInWindow, type ScreenPoint } from '@/lib/stage-detach';
 import { useStageText } from '@/lib/stage-window-text';
 import { StageWindowView } from '@/components/StageWindowView';
 import { StagingQueue } from '@/components/StagingQueue';
@@ -125,6 +125,7 @@ import { DEFAULT_INSPECTOR, DOCK_GAP, DockPaneDivider, MIN_DOCK_H, MIN_INSPECTOR
 import { defaultWorkspace, readWorkspacePage, workspaceChatWidth, workspaceGeometry, writeWorkspacePage, type WorkspaceLayout, type WorkspacePage } from '@/lib/workspaces';
 import { useWorkspaceDraft, useWorkspaceLayouts } from '@/lib/use-workspaces';
 import { defaultDockTree, dockFrames, visibleDockPanels, type DockPanel } from '@/lib/workspace-dock';
+import { foldedPanelsFor } from '@/lib/workspace-density';
 import { canPopOut, openSatellite, satellitePanelOf } from '@/lib/satellite-window';
 import { WORKSPACE_PAGES, pageProfile } from '@/lib/workspace-pages';
 import { WorkspaceEditor, WorkspaceSeams } from './WorkspaceEditor';
@@ -133,6 +134,7 @@ import { WorkspaceLibraryPane } from './WorkspaceLibraryPane';
 import { PANE_BAR, PANE_BTN_ON, PANE_TOGGLE, PANE_TOGGLE_ICON } from './dock-pane-bar';
 import { Tooltip } from './Tooltip';
 import { ProjectTitle } from './ProjectTitle';
+import { useHostTabs } from './ProjectCard';
 import { ProjectTabs } from './ProjectTabs';
 import tabStyles from './ProjectTabs.module.css';
 import { AppMenu } from './AppMenu';
@@ -669,6 +671,8 @@ export function ProjectView({ projectId, onProject, onLeave }: {
   const stagePage = isStageScope(location.search);
   const stageNative = studioHost?.stageWindow;
   const stageState = useStageWindowState();
+  const { tabs: hostTabs } = useHostTabs();
+  const stageTargetActive = !studioHost?.tabs || hostTabs.some((tab) => tab.active && tab.projectId === projectId);
   /* this page is the stage window's: it follows, it does not lead (and it has no editor panes to reflow) */
   const stageExternal = !stagePage && Boolean(stageNative && stageState.open && stageState.projectId === projectId);
   const [stageDock, setStageDock] = React.useState<HostStageDockState>({ open: false, projectId: null, active: false, over: false });
@@ -684,7 +688,7 @@ export function ProjectView({ projectId, onProject, onLeave }: {
   const beginViewerDetach = (event: React.PointerEvent<HTMLSpanElement>) => {
     if (event.button !== 0 || !stageNative || stageExternal || canvasOpen || detachGesture.current) return;
     const rect = event.currentTarget.closest<HTMLElement>('[data-viewer-pane]')?.getBoundingClientRect();
-    if (!rect || rect.width < 240 || rect.height < 160) return;
+    if (!rect || !canDetachViewer(rect)) return;
     event.preventDefault();
     event.currentTarget.setPointerCapture(event.pointerId);
     detachGesture.current = {
@@ -701,7 +705,7 @@ export function ProjectView({ projectId, onProject, onLeave }: {
     if (!gesture || gesture.pointerId !== event.pointerId || !stageNative) return;
     const pointer = { x: event.screenX, y: event.screenY };
     if (Math.hypot(pointer.x - gesture.screenStart.x, pointer.y - gesture.screenStart.y) < 6) return;
-    const bounds = detachedStageBounds(gesture.viewer, gesture.screenStart, pointer);
+    const bounds = detachedStageBounds(gesture.viewer, gesture.screenStart, pointer, { x: window.screenX, y: window.screenY });
     if (!bounds) return;
     setViewerDetach({
       ...bounds,
@@ -721,26 +725,6 @@ export function ProjectView({ projectId, onProject, onLeave }: {
     if (detachGesture.current?.pointerId === event.pointerId) cancelViewerDetach();
   };
   React.useEffect(() => stageNative?.onDock(setStageDock) ?? (() => {}), [stageNative]);
-  React.useEffect(() => {
-    if (!stageExternal || !stageNative || canvasOpen) return undefined;
-    const report = () => {
-      const rect = viewerPaneRef.current?.getBoundingClientRect();
-      stageNative.dockTarget(rect && rect.width > 0 && rect.height > 0 ? { x: rect.left, y: rect.top, width: rect.width, height: rect.height } : null);
-    };
-    report();
-    const frame = requestAnimationFrame(report);
-    const observer = new ResizeObserver(report);
-    if (viewerPaneRef.current) observer.observe(viewerPaneRef.current);
-    window.addEventListener('resize', report);
-    window.addEventListener('move', report);
-    return () => {
-      cancelAnimationFrame(frame);
-      observer.disconnect();
-      window.removeEventListener('resize', report);
-      window.removeEventListener('move', report);
-      stageNative.dockTarget(null);
-    };
-  }, [stageExternal, stageNative, canvasOpen]);
   React.useEffect(() => {
     const escape = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || !detachGesture.current) return;
@@ -1137,6 +1121,26 @@ export function ProjectView({ projectId, onProject, onLeave }: {
   const workspacePrefs = layoutDraft.draft ?? storedWorkspace;
   const editPrefs = workspaceMode === 'edit' ? workspacePrefs : workspaceProfiles.edit;
   const canvasPrefs = workspaceMode === 'canvas' ? workspacePrefs : workspaceProfiles.canvas;
+  React.useEffect(() => {
+    if (!stageExternal || !stageNative || canvasOpen || !stageTargetActive) return undefined;
+    const report = () => {
+      const rect = viewerPaneRef.current?.getBoundingClientRect();
+      stageNative.dockTarget(rect && rect.width > 0 && rect.height > 0 ? { x: rect.left, y: rect.top, width: rect.width, height: rect.height } : null);
+    };
+    report();
+    const frame = requestAnimationFrame(report);
+    const observer = new ResizeObserver(report);
+    if (viewerPaneRef.current) observer.observe(viewerPaneRef.current);
+    window.addEventListener('resize', report);
+    window.addEventListener('move', report);
+    return () => {
+      cancelAnimationFrame(frame);
+      observer.disconnect();
+      window.removeEventListener('resize', report);
+      window.removeEventListener('move', report);
+      stageNative.dockTarget(null);
+    };
+  }, [stageExternal, stageNative, canvasOpen, stageTargetActive, editPrefs]);
   layoutEditingRef.current = layoutDraft.draft !== null;
   const updateWorkspace = React.useCallback((patch: Partial<WorkspaceLayout>) => {
     if (layoutDraft.active.current) layoutDraft.update(patch); else commitWorkspace(patch);
@@ -1157,18 +1161,45 @@ export function ProjectView({ projectId, onProject, onLeave }: {
     /* the library's own window: the library open, and that is the page */
     updateWorkspace({ assets: true });
   }, [satellitePanel, updateWorkspace]);
-  /* simple keeps the page to its work: Audio drops its scopes, the rest of the panes stay as the layout says */
+  /* A simple density folds the supporting panes away so the page keeps only its work area. This is a RENDER-TIME
+     override only: the layout's own flags are never written here, so switching back to advanced restores exactly
+     the panes the person had open. Each page reads its own profile (canvas intentionally reads `edit`). */
   const simpleDensity = workspacePage !== 'canvas' && editPrefs.density === 'simple';
   const mixerOpen = workspacePage === 'audio' && editPrefs.mixer;
-  const scopesPanelOpen = workspacePage === 'audio' && editPrefs.scopes && !simpleDensity;
+  const scopesPanelOpen = workspacePage === 'audio' && editPrefs.scopes;
   const exportQueueOpen = workspacePage === 'deliver' && editPrefs.exportQueue;
+  /* effective visibility = the saved flag, but forced off while this page is simple */
+  /* the library's own satellite window shows only that pane, so it must not be folded away by Simple */
+  const shownAssets = assetsPaneOpen && (!simpleDensity || satellitePanel === 'library');
+  const shownLayers = layersPaneOpen && !simpleDensity;
+  const shownTimeline = timelineOpen && !simpleDensity;
+  const shownInspector = inspectorOpen && !simpleDensity;
+  const shownMixer = mixerOpen && !simpleDensity;
+  const shownScopes = scopesPanelOpen && !simpleDensity;
+  const shownExportQueue = exportQueueOpen && !simpleDensity;
+  /* A pane toggle in Simple would write a flag whose pane stays hidden — that is the "clicked but nothing changed"
+     complaint. Explain instead, and leave both the flag and the density untouched. */
+  const blockPanelToggle = React.useCallback((): boolean => {
+    if (!simpleDensity) return false;
+    toast.show(t('workspacePages.simplePaneLocked'));
+    return true;
+  }, [simpleDensity, toast, t]);
   const commitMixerHeight = React.useCallback((value: number) => updateWorkspace({ mixerHeight: value }), [updateWorkspace]);
   const commitScopesWidth = React.useCallback((value: number) => updateWorkspace({ scopesWidth: value }), [updateWorkspace]);
   const commitExportQueueWidth = React.useCallback((value: number) => updateWorkspace({ exportQueueWidth: value }), [updateWorkspace]);
   const commitInspectorWidth = React.useCallback((value: number) => updateWorkspace({ inspectorWidth: value }), [updateWorkspace]);
   const setLayersWidth = React.useCallback((value: number) => updateWorkspace({ layersWidth: value }), [updateWorkspace]);
-  const setLayersPaneOpen = React.useCallback((value: boolean) => updateWorkspace({ layers: value }), [updateWorkspace]);
-  const setInspectorOpen = React.useCallback((value: boolean) => updateWorkspace({ inspector: value }), [updateWorkspace]);
+  /* Selecting a layer, adding a caption, tweaking an effect… call these openers automatically. In Simple the pane is
+     folded away at render time, so writing its flag would silently change the person's Advanced layout on return.
+     No toast here: this is system behavior, not the person's own toggle (those buttons already guard first). */
+  const setLayersPaneOpen = React.useCallback((value: boolean) => {
+    if (simpleDensity) return;
+    updateWorkspace({ layers: value });
+  }, [simpleDensity, updateWorkspace]);
+  const setInspectorOpen = React.useCallback((value: boolean) => {
+    if (simpleDensity) return;
+    updateWorkspace({ inspector: value });
+  }, [simpleDensity, updateWorkspace]);
   const layersPaneRef = React.useRef<HTMLDivElement | null>(null);
   const closeInspector = React.useCallback(() => setInspectorOpen(false), [setInspectorOpen]);
   const [rowWidth, setRowWidth] = React.useState(0);
@@ -1199,7 +1230,7 @@ export function ProjectView({ projectId, onProject, onLeave }: {
       ? Math.min(timelineHeight, timelineTallest, fitTimelineHeight.current + TIMELINE_SPARE, Math.max(MIN_DOCK_H, Math.round(colHeight * TIMELINE_SHARE)))
       : Math.min(timelineHeight ?? TIMELINE_H, fitTimelineHeight.current + TIMELINE_SPARE);
   /* the mixer keeps its preferred height, leaving the picture its minimum; a free layout's own frame overrides it */
-  const mixerShownHeight = Math.min(editPrefs.mixerHeight ?? 260, colHeight ? Math.max(160, colHeight - MIN_STAGE_H - (timelineOpen ? timelineShownHeight : 0) - DOCK_GAP * 2) : 260);
+  const mixerShownHeight = Math.min(editPrefs.mixerHeight ?? 260, colHeight ? Math.max(160, colHeight - MIN_STAGE_H - (shownTimeline ? timelineShownHeight : 0) - DOCK_GAP * 2) : 260);
 
   /* what is selected in the picture: a layer of a page, or a clip in hand */
   const [stageElement, setStageElement] = React.useState<StageElement | null>(null);
@@ -1283,7 +1314,14 @@ export function ProjectView({ projectId, onProject, onLeave }: {
       return next.length === keys.length && next.every((k, i) => k === keys[i]) ? keys : next;
     });
   }, [cuePick]);
-  const freeFrames = (layout: WorkspaceLayout) => layout.tree ? dockFrames(layout.tree, workspaceViewport, visibleDockPanels(layout, Boolean(studioHost?.panel))) : null;
+  /* Simple folds the auxiliary panels out of the free-dock geometry as well, so their room is given back to the
+     viewer instead of leaving empty frames. `layout` itself is never written — this only affects the derived rects.
+     Chat is deliberately left alone: it is a host-native view positioned by setBounds(chatBounds), and dropping it
+     here would reset that bounds to null and make the host window jump. Only Studio-rendered panes are folded. */
+  const simpleFolded = (layout: WorkspaceLayout): WorkspaceLayout => foldedPanelsFor(simpleDensity ? 'simple' : 'advanced', layout);
+  const freeFrames = (layout: WorkspaceLayout) => layout.tree
+    ? dockFrames(layout.tree, workspaceViewport, visibleDockPanels(simpleFolded(layout), Boolean(studioHost?.panel)))
+    : null;
   /* an external monitor keeps its original slot, so returning to the editor does not reflow or rebuild it */
   const editFree = freeFrames(editPrefs);
   const canvasFree = freeFrames(canvasPrefs);
@@ -1294,12 +1332,12 @@ export function ProjectView({ projectId, onProject, onLeave }: {
   };
   const rowNarrow = rowWidth > 0 && rowWidth < MIN_VIEWER + DEFAULT_INSPECTOR + 240;
   const inspectorIdle = inspectorContent === 'selection' && !stageElement && !selectedBlocks.length;
-  const inspectorShown = inspectorOpen && (Boolean(editFree) || !(rowNarrow && inspectorIdle));
+  const inspectorShown = shownInspector && (Boolean(editFree) || !(rowNarrow && inspectorIdle));
   const inspectorWanted = inspectorWidth ?? DEFAULT_INSPECTOR;
   const inspectorShownWidth = editFree?.panels.inspector?.width ?? (rowWidth && inspectorShown ? Math.max(200, Math.min(inspectorWanted, rowWidth - MIN_VIEWER - 8)) : inspectorWanted);
   /* Audio's scopes and Deliver's queue sit beside the picture, sized from their own page layout */
-  const scopesShownWidth = editFree?.panels.scopes?.width ?? (rowWidth && scopesPanelOpen ? Math.max(260, Math.min(editPrefs.scopesWidth ?? 320, rowWidth - MIN_VIEWER - (inspectorShown ? inspectorShownWidth : 0) - 16)) : editPrefs.scopesWidth ?? 320);
-  const exportQueueShownWidth = editFree?.panels.exportQueue?.width ?? (rowWidth && exportQueueOpen ? Math.max(280, Math.min(editPrefs.exportQueueWidth ?? 340, rowWidth - MIN_VIEWER - (inspectorShown ? inspectorShownWidth : 0) - 16)) : editPrefs.exportQueueWidth ?? 340);
+  const scopesShownWidth = editFree?.panels.scopes?.width ?? (rowWidth && shownScopes ? Math.max(260, Math.min(editPrefs.scopesWidth ?? 320, rowWidth - MIN_VIEWER - (inspectorShown ? inspectorShownWidth : 0) - 16)) : editPrefs.scopesWidth ?? 320);
+  const exportQueueShownWidth = editFree?.panels.exportQueue?.width ?? (rowWidth && shownExportQueue ? Math.max(280, Math.min(editPrefs.exportQueueWidth ?? 340, rowWidth - MIN_VIEWER - (inspectorShown ? inspectorShownWidth : 0) - 16)) : editPrefs.exportQueueWidth ?? 340);
 
   /* ── edits: the timeline's and the inspector's, turned into the server's operations by clip id ── */
   /* the picture's controls, set by FilmStageSelect (declared here: every edit asks it to write its arrow keys' first) */
@@ -3310,7 +3348,7 @@ export function ProjectView({ projectId, onProject, onLeave }: {
 
   /* ── the picture: what is selected in it, and its edits (film.html `overrides` on the page clip, `box` on a clip) ── */
   const clipPreviewRef = React.useRef<((clipLoc: string, patch: Partial<MgTransform> | null) => void) | null>(null);
-  const lookPreviewRef = React.useRef<((clipLoc: string, css: string | null) => void) | null>(null);
+  const lookPreviewRef = React.useRef<((clipLoc: string, css: string | null, transient?: boolean) => void) | null>(null);
   /* where the thing in hand is, for the inspector only: it changes every frame of a drag */
   const geometryStore = React.useMemo(() => createGeometryStore(), []);
   /* the viewer's zoom: only the picture and its fit button re-render as it changes (components/ViewerZoom) */
@@ -3388,7 +3426,12 @@ export function ProjectView({ projectId, onProject, onLeave }: {
     updateWorkspace(next); applyHostWorkspace(next);
   };
   const resetWorkspace = () => applyWorkspace(defaultWorkspace(workspacePage));
-  const beginLayoutEdit = () => layoutDraft.begin({ ...workspaceLayout, tree: workspaceLayout.tree ?? defaultDockTree({ ...workspaceLayout, chatWidth:hostPanel?.width || workspaceLayout.chatWidth, inspectorWidth:inspectorShownWidth, layersWidth:layersShown ? layersShownWidth : layersWidth }, timelineShownHeight) });
+  const beginLayoutEdit = () => {
+    /* In Simple the folded panes have no tile in the editor's frames: a palette chip would flip a draft flag with no
+       visible change. The menu's "Edit layout" is the only entry to layoutDraft.begin, so guard here. */
+    if (blockPanelToggle()) return;
+    layoutDraft.begin({ ...workspaceLayout, tree: workspaceLayout.tree ?? defaultDockTree({ ...workspaceLayout, chatWidth:hostPanel?.width || workspaceLayout.chatWidth, inspectorWidth:inspectorShownWidth, layersWidth:layersShown ? layersShownWidth : layersWidth }, timelineShownHeight) });
+  };
   const cancelLayoutEdit = () => { layoutDraft.close(); applyHostWorkspace(storedWorkspace); };
   const finishLayoutEdit = () => { const next = layoutDraft.draft; if (!next) return; layoutDraft.close(); commitWorkspace(next); applyHostWorkspace(next); };
   const chatBounds = freeGeometry?.panels.chat ?? null;
@@ -3412,22 +3455,27 @@ export function ProjectView({ projectId, onProject, onLeave }: {
   const chatLibraryRect = chatBounds ?? { left: workspacePrefs.chatSide === 'right' ? workspaceViewport.width - chatWidth : 0,
     top: HOST_PANEL_TOP, width: chatWidth, height: workspaceViewport.height - HOST_PANEL_TOP };
   const independentLibrary = workspacePrefs.libraryDock !== 'chat' || !hostAssets;
-  const libraryOpen = independentLibrary ? assetsPaneOpen : Boolean(hostAssets?.open);
+  /* simple folds the library pane away too (render-time only; the saved `assets` flag is left as-is) */
+  const libraryOpen = independentLibrary ? shownAssets : Boolean(hostAssets?.open) && (!simpleDensity || satellitePanel === 'library');
   const openLibrary = (open: boolean) => { updateWorkspace({ assets: open }); hostAssets?.setOpen(open); };
   /* a clip's menu asked for the music workbench: the drawer opens on it, and the request is cleared once it is open —
      the child has already taken it by its `n`, so closing and opening the drawer again does not apply it twice */
   React.useEffect(() => {
-    if (musicAsk) openLibrary(true);
+    if (!musicAsk) return;
+    /* Simple folds the library away: writing `assets:true` here would dirty the saved layout with no pane to show.
+       Say so once, and let the effect below drop the request so it cannot hang waiting for a pane that never opens. */
+    if (simpleDensity) { toast.show(t('workspacePages.simpleLibraryLocked')); return; }
+    openLibrary(true);
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [musicAsk]);
+  }, [musicAsk, simpleDensity]);
   React.useEffect(() => {
-    if (musicAsk && libraryOpen) setMusicAsk(null);
-  }, [musicAsk, libraryOpen]);
+    if (musicAsk && (libraryOpen || simpleDensity)) setMusicAsk(null);
+  }, [musicAsk, libraryOpen, simpleDensity]);
   const insetStyle = ({ inset }: typeof dockGeometry): React.CSSProperties => ({ marginLeft: inset.left, marginRight: inset.right, marginBottom: inset.bottom });
   const layersRoom = rowWidth - (inspectorShown ? inspectorShownWidth : 0) - MIN_VIEWER - 16;
   const layersShownWidth = editFree?.panels.layers?.width ?? (rowWidth ? Math.min(layersWidth, layersRoom) : layersWidth);
   const layersFit = Boolean(editFree) || !rowWidth || layersShownWidth >= 180;
-  const layersShown = layersPaneOpen && layersFit;
+  const layersShown = shownLayers && layersFit;
   /* the media pane shows the project's media, or Saved (lib/saved): the same pane, the button beside Upload switches */
   const [mediaScope, setMediaScope] = React.useState<MediaScope>(() => MEDIA_SCOPE.current);
   const switchMedia = React.useCallback((next: MediaScope) => { MEDIA_SCOPE.current = next; setMediaScope(next); }, []);
@@ -4010,7 +4058,7 @@ export function ProjectView({ projectId, onProject, onLeave }: {
   const previewLook = React.useCallback((clipLoc: string, css: string | null) => lookPreviewRef.current?.(clipLoc, css), []);
 
   /* ── FX: state bridge preview is a UI bypass, painted through the existing onPreviewLook channel ── */
-  React.useEffect(() => film.setFxPreview((loc, css) => lookPreviewRef.current?.(loc, css)), [film.setFxPreview]);
+  React.useEffect(() => film.setFxPreview((loc, css, transient) => lookPreviewRef.current?.(loc, css, transient)), [film.setFxPreview]);
   const fxClipOf = React.useCallback((loc: string): Readonly<Record<string, unknown>> | null => {
     const at = parseFilmDocLoc(loc);
     if (!at) return null;
@@ -4136,6 +4184,32 @@ export function ProjectView({ projectId, onProject, onLeave }: {
     film.fx.previewFx(fxShownLoc, chain, timeMs / 1000);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [fxShownLoc, timeMs, playing, film.rev]);
+  /*
+   * E-13, playing: the same read, one paint per displayed frame, so an animated parameter moves while the player runs
+   * instead of freezing at the frame Play was pressed on. The look is painted transiently — not recorded as a live
+   * edit — and the effect above repaints the exact frame the player stops on.
+   */
+  React.useEffect(() => {
+    if (!fxShownLoc || !playing) return undefined;
+    const chain = film.fx.getChain(fxShownLoc);
+    if (!chainHasKeyframes(chain)) return undefined;
+    let frame = 0;
+    let last = 0;
+    const paint = (now: number) => {
+      frame = requestAnimationFrame(paint);
+      /* ~30 fps: enough for the eye, half the stage repaints a 60 Hz player would ask for */
+      if (now - last < 33) return;
+      last = now;
+      film.fx.previewFx(fxShownLoc, chain, player.current.time(), true);
+    };
+    frame = requestAnimationFrame(paint);
+    return () => {
+      cancelAnimationFrame(frame);
+      /* stopping hands the picture back; the paused effect then paints the frame it stopped on */
+      film.fx.previewFx(fxShownLoc, null);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [fxShownLoc, playing, film.rev]);
   /* the inspector's Crop: crop mode on the picture, for the video or still in hand there */
   const startStageCrop = React.useCallback(() => { stageControl.current?.startCrop(); }, []);
   const editStageMask = React.useCallback((session: MaskSession | null) => { stageControl.current?.editMask(session); }, []);
@@ -5572,19 +5646,23 @@ export function ProjectView({ projectId, onProject, onLeave }: {
               </Tooltip>
               </>)}
               <ExportTray ref={exportTrayRef} projectId={projectId} onError={toast.showError} />
-              {/* the four pages in the panes' place: Canvas and Edit today, Audio and Deliver shown disabled */}
+              {/* all four pages are one switcher; density is a separate control, set off by a divider */}
               {!CANVAS_HIDDEN ? (
                 <WorkspacePageTabs page={workspacePage} onSelect={showPage} disabled={Boolean(layoutDraft.draft)} />
               ) : null}
               {workspacePage !== 'canvas' ? (
-                <div role="group" aria-label={t('workspacePages.density')} className="flex h-[22px] shrink-0 items-center rounded-md bg-[var(--bg-hover)] p-0.5">
-                  {(['simple', 'advanced'] as const).map((density) => (
-                    <button key={density} type="button" data-workspace-density={density} aria-pressed={editPrefs.density === density}
-                      onClick={() => updateWorkspace({ density })}
-                      className={`h-[18px] rounded px-1.5 text-[10.5px] outline-none transition focus-visible:ring-1 focus-visible:ring-[var(--accent)] ${editPrefs.density === density ? 'bg-[var(--bg-panel)] text-[var(--text)] shadow-sm' : 'text-[var(--text-faint)] hover:text-[var(--text-muted)]'}`}>
-                      {t(density === 'simple' ? 'workspacePages.densitySimple' : 'workspacePages.densityAdvanced')}
-                    </button>
-                  ))}
+                <div role="group" aria-label={t('workspacePages.density')} className="flex h-[30px] shrink-0 items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--bg-panel)] px-1.5">
+                  <span className="h-4 w-px shrink-0 bg-[var(--border-strong)]" aria-hidden />
+                  <span className="whitespace-nowrap text-[10.5px] text-[var(--text-faint)]">{t('workspacePages.density')}</span>
+                  <div className="flex items-center gap-0.5 rounded bg-[var(--bg-field)] p-0.5">
+                    {(['simple', 'advanced'] as const).map((density) => (
+                      <button key={density} type="button" data-workspace-density={density} aria-pressed={editPrefs.density === density}
+                        onClick={() => updateWorkspace({ density })}
+                        className={`h-[20px] rounded px-2 text-[11px] font-medium outline-none transition focus-visible:ring-1 focus-visible:ring-[var(--accent)] ${editPrefs.density === density ? 'bg-[var(--bg-raised)] text-[var(--text)] shadow-sm' : 'text-[var(--text-faint)] hover:text-[var(--text-muted)]'}`}>
+                        {t(density === 'simple' ? 'workspacePages.densitySimple' : 'workspacePages.densityAdvanced')}
+                      </button>
+                    ))}
+                  </div>
                 </div>
               ) : null}
               {workspacePage === 'audio' && canPopOut() ? (
@@ -5617,14 +5695,6 @@ export function ProjectView({ projectId, onProject, onLeave }: {
                   <MonitorUp size={24} />
                   <span>{stageWords('openInWindowHint')}</span>
                 </div>
-              </div>
-            ) : null}
-            {stageExternal ? (
-              <div data-stage-external className="relative z-20 flex h-7 shrink-0 items-center gap-2 bg-[var(--bg-panel)] px-3 text-[12px] text-[var(--text-muted)]">
-                <MonitorUp size={14} className="shrink-0" />
-                <span className="min-w-0 truncate">{stageWords('shownOnSecondScreen')}</span>
-                <span className="min-w-0 flex-1" />
-                <button type="button" onClick={() => void stageNative?.close()} className="rounded px-2 py-0.5 hover:bg-[var(--bg-hover)] hover:text-[var(--text)]">{stageWords('recall')}</button>
               </div>
             ) : null}
             <div ref={viewerRowRef} className="relative flex min-h-0 min-w-0 flex-1 flex-row" style={{ order: editPrefs.timelineEdge === 'top' ? 2 : 0 }}>
@@ -5663,13 +5733,14 @@ export function ProjectView({ projectId, onProject, onLeave }: {
                   <Tooltip label={t(layersShown ? 'layers.hidePane' : 'layers.showPane')} side="bottom">
                     <button type="button"
                       onClick={() => {
+                        if (blockPanelToggle()) return;
                         if (layersShown) { setPointedLayer(null); setLayersPaneOpen(false); return; }
                         setLayersPaneOpen(true);
                         /* asked for in a window too narrow for it: the inspector makes room */
                         if (!layersFit) setInspectorOpen(false);
                       }}
                       aria-label={t(layersShown ? 'layers.hidePane' : 'layers.showPane')}
-                      className={`${PANE_TOGGLE} ${layersShown ? PANE_BTN_ON : ''}`}>
+                      className={`${PANE_TOGGLE} ${layersShown ? PANE_BTN_ON : ''} ${simpleDensity ? 'opacity-40' : ''}`}>
                       <Layers size={PANE_TOGGLE_ICON} />
                     </button>
                   </Tooltip>
@@ -5690,9 +5761,9 @@ export function ProjectView({ projectId, onProject, onLeave }: {
                       void stageNative.open(projectId);
                     }} />
                   <Tooltip label={t(inspectorOpen ? 'inspector.hide' : 'inspector.show')} side="bottom">
-                    <button type="button" onClick={() => setInspectorOpen(!inspectorOpen)}
+                    <button type="button" onClick={() => { if (blockPanelToggle()) return; setInspectorOpen(!inspectorOpen); }}
                       aria-label={t(inspectorOpen ? 'inspector.hide' : 'inspector.show')}
-                      className={`${PANE_TOGGLE} ${inspectorOpen ? PANE_BTN_ON : ''}`}>
+                      className={`${PANE_TOGGLE} ${inspectorOpen ? PANE_BTN_ON : ''} ${simpleDensity ? 'opacity-40' : ''}`}>
                       <Settings2 size={PANE_TOGGLE_ICON} />
                     </button>
                   </Tooltip>
@@ -5919,8 +5990,8 @@ export function ProjectView({ projectId, onProject, onLeave }: {
               </div>
 
               {/* Audio's scopes beside the picture: the page's own panel, not the floating dialog */}
-              {scopesPanelOpen && !editFree ? <PaneDivider width={scopesShownWidth} onResize={commitScopesWidth} containerRef={viewerRowRef} label={t('scopes.resize')} min={260} minRest={MIN_VIEWER} relative side="end" style={{ order: 73 }} /> : null}
-              {scopesPanelOpen ? (
+              {shownScopes && !editFree ? <PaneDivider width={scopesShownWidth} onResize={commitScopesWidth} containerRef={viewerRowRef} label={t('scopes.resize')} min={260} minRest={MIN_VIEWER} relative side="end" style={{ order: 73 }} /> : null}
+              {shownScopes ? (
                 <div className={`${PANE} shrink-0 bg-[var(--bg-panel)]`} data-workspace-scopes style={{ width: scopesShownWidth, order: 74, ...freeStyle('scopes') }}>
                   <React.Suspense fallback={null}>
                     <ScopesPanel open embedded projectId={projectId} source={scopeSource} playing={playing} onClose={() => updateWorkspace({ scopes: false })} onPopout={canPopOut() ? () => openSatellite(projectId, 'scopes') : undefined} />
@@ -5928,8 +5999,8 @@ export function ProjectView({ projectId, onProject, onLeave }: {
                 </div>
               ) : null}
               {/* Deliver's export queue beside the picture */}
-              {exportQueueOpen && !editFree ? <PaneDivider width={exportQueueShownWidth} onResize={commitExportQueueWidth} containerRef={viewerRowRef} label={t('exportQueue.resize')} min={280} minRest={MIN_VIEWER} relative side="end" style={{ order: 75 }} /> : null}
-              {exportQueueOpen ? (
+              {shownExportQueue && !editFree ? <PaneDivider width={exportQueueShownWidth} onResize={commitExportQueueWidth} containerRef={viewerRowRef} label={t('exportQueue.resize')} min={280} minRest={MIN_VIEWER} relative side="end" style={{ order: 75 }} /> : null}
+              {shownExportQueue ? (
                 <div className={`${PANE} shrink-0 bg-[var(--bg-panel)]`} data-workspace-export-queue style={{ width: exportQueueShownWidth, order: 76, ...freeStyle('exportQueue') }}>
                   <React.Suspense fallback={null}>
                     <ExportQueuePanel projectId={projectId} onExport={() => setExportOpen(true)} />
@@ -6010,8 +6081,8 @@ export function ProjectView({ projectId, onProject, onLeave }: {
               ) : null}
             </div>
 
-            {timelineOpen && !editFree ? <DockPaneDivider height={timelineShownHeight} onResize={commitTimelineHeight} containerRef={dockColRef} label={t('timeline.resize')} edge={editPrefs.timelineEdge} style={{ order: 1 }} /> : null}
-            {timelineOpen && value ? (
+            {shownTimeline && !editFree ? <DockPaneDivider height={timelineShownHeight} onResize={commitTimelineHeight} containerRef={dockColRef} label={t('timeline.resize')} edge={editPrefs.timelineEdge} style={{ order: 1 }} /> : null}
+            {shownTimeline && value ? (
               <div className={`${PANE} shrink-0 bg-[var(--bg-panel)]`} data-workspace-timeline style={{ height: timelineShownHeight, order: editPrefs.timelineEdge === 'top' ? 0 : 2, ...freeStyle('timeline') }}
                 onPointerDownCapture={() => { dismissLibraryPreview.current(); if (pickedMedia) pickMedia(null); }}>
                 <div className={`absolute inset-0 flex min-h-0 min-w-0 flex-col ${structureLocked ? 'cursor-not-allowed' : ''}`} data-timeline-scope="main" data-timeline-locked={structureLocked ? 'true' : undefined} style={{ right: METERS_W, opacity: film.preview.mode === 'none' ? 1 : 0.85 }}>
@@ -6118,8 +6189,8 @@ export function ProjectView({ projectId, onProject, onLeave }: {
               </div>
             ) : null}
             {/* the audio page's mixer, under the timeline */}
-            {mixerOpen && !editFree ? <DockPaneDivider height={mixerShownHeight} onResize={commitMixerHeight} containerRef={dockColRef} label={t('mixer.resize')} edge={editPrefs.timelineEdge === 'bottom' ? 'top' : 'bottom'} style={{ order: 3 }} /> : null}
-            {mixerOpen ? (
+            {shownMixer && !editFree ? <DockPaneDivider height={mixerShownHeight} onResize={commitMixerHeight} containerRef={dockColRef} label={t('mixer.resize')} edge={editPrefs.timelineEdge === 'bottom' ? 'top' : 'bottom'} style={{ order: 3 }} /> : null}
+            {shownMixer ? (
               <div className={`${PANE} shrink-0 bg-[var(--bg-panel)]`} data-workspace-mixer style={{ height: mixerShownHeight, order: 3, ...freeStyle('mixer') }}>
                 <React.Suspense fallback={null}>
                   <MixConsole open embedded projectId={projectId} sources={mixSources} currentMs={timeMs} onClose={() => updateWorkspace({ mixer: false })} onPopout={canPopOut() ? () => openSatellite(projectId, 'mixer') : undefined} />
@@ -6219,7 +6290,7 @@ export function ProjectView({ projectId, onProject, onLeave }: {
           onClose={() => setTemplateAsk(null)}
         />
       ) : null}
-      {!freeGeometry && !independentLibrary && hostAssets?.open && hostPanel ? <PanelSeam panel={hostPanel} bottom={hostAssets.bottom} side={workspacePrefs.chatSide} /> : null}
+      {!freeGeometry && !independentLibrary && libraryOpen && hostAssets && hostPanel ? <PanelSeam panel={hostPanel} bottom={hostAssets.bottom} side={workspacePrefs.chatSide} /> : null}
       <WorkspaceLibraryPane open={libraryOpen} dock={independentLibrary ? dockGeometry.dock : 'chat'}
         rect={independentLibrary ? freeGeometry?.panels.library ?? dockGeometry.library : chatLibraryRect}
         free={Boolean(freeGeometry)}

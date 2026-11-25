@@ -325,11 +325,17 @@ function registerStageTarget(projectId, rect) {
   }
 }
 
+function activeProjectId() {
+  return tabs?.get(tabs.activeId())?.projectId ?? null;
+}
+
 function startStageDrag(entry) {
   if (entry.dragging || entry.window.isDestroyed()) return;
   const pointer = screen.getCursorScreenPoint();
   entry.dock = beginStageDock(entry.projectId, entry.window.getBounds(), pointer);
-  if (entry.dropTarget) entry.dock = setStageDockTarget(entry.dock, entry.projectId, entry.dropTarget.rect);
+  if (activeProjectId() === entry.projectId && entry.dropTarget) {
+    entry.dock = setStageDockTarget(entry.dock, entry.projectId, entry.dropTarget.rect);
+  }
   entry.dragging = true;
   tellStageDock();
 }
@@ -337,14 +343,14 @@ function startStageDrag(entry) {
 function moveStageDrag(entry) {
   if (!entry.dragging || !entry.dock || entry.window.isDestroyed()) return;
   const before = entry.dock.over;
-  entry.dock = moveStageDock(entry.dock, screen.getCursorScreenPoint());
+  entry.dock = moveStageDock(entry.dock, screen.getCursorScreenPoint(), activeProjectId());
   entry.window.setBounds(entry.dock.bounds);
   if (before !== entry.dock.over) tellStageDock();
 }
 
 function finishStageDrag(entry, cancelled = false) {
   if (!entry.dragging || !entry.dock || entry.window.isDestroyed()) return false;
-  const result = finishStageDock(entry.dock, screen.getCursorScreenPoint(), cancelled);
+  const result = finishStageDock(entry.dock, screen.getCursorScreenPoint(), cancelled, activeProjectId());
   entry.window.setBounds(result.state.bounds);
   saveStageStateFor(entry.window);
   entry.dock = null;
@@ -443,6 +449,7 @@ function closeStageWindow(reason = 'closed') {
   if (closing.idle) { clearTimeout(closing.idle); closing.idle = null; }
   if (!closing.window.isDestroyed()) {
     saveStageStateFor(closing.window);
+    if (!closing.view.webContents.isDestroyed()) closing.view.webContents.close();
     closing.window.destroy();
   }
   if (reason !== 'closed') log(`stage: closed (${reason})\n`);

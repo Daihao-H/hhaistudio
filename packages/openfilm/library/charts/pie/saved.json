@@ -1,0 +1,17 @@
+{
+  "version": 2,
+  "kind": "clip",
+  "clip": {
+    "src": "chart.html",
+    "time": [
+      0,
+      5
+    ],
+    "attrs": {
+      "data-chart": "{\"version\":1,\"kind\":\"pie\",\"title\":\"\",\"dataset\":{\"labels\":[\"Direct\",\"Social\",\"Search\",\"Other\"],\"series\":[{\"id\":\"s1\",\"name\":\"Share\",\"values\":[42,26,21,11]}]},\"axes\":{\"x\":{\"visible\":false,\"label\":\"\",\"fontSize\":14,\"color\":\"\"},\"y\":{\"visible\":false,\"label\":\"\",\"fontSize\":14,\"color\":\"\",\"unit\":\"\"}},\"legend\":{\"visible\":false,\"position\":\"top\",\"fontSize\":14,\"color\":\"\"},\"format\":{\"decimals\":0,\"unit\":\"\",\"suffix\":\"\",\"prefix\":\"\",\"compact\":false,\"thousandsSeparator\":true},\"style\":{\"palette\":[\"#fbbf24\",\"#f472b6\",\"#a78bfa\",\"#60a5fa\",\"#34d399\",\"#fb7185\"],\"background\":{\"transparent\":true,\"color\":\"#0f172a\",\"opacity\":1},\"border\":{\"visible\":false,\"color\":\"#ffffff\",\"width\":1},\"cornerRadius\":4,\"barGap\":0.25,\"lineWidth\":2.5,\"pointRadius\":3.5,\"fontFamily\":\"\",\"textColor\":\"#ffffff\",\"showValues\":true},\"animation\":{\"type\":\"fade\",\"durationMs\":800,\"staggerMs\":120,\"mode\":\"together\",\"easing\":\"ease-out\",\"delayMs\":0},\"editable\":true,\"templateId\":\"charts/pie\"}",
+      "data-chart-kind": "pie",
+      "data-chart-editable": "true"
+    }
+  },
+  "durationMs": 5000
+}

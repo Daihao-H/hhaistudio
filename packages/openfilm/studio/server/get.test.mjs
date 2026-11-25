@@ -397,8 +397,14 @@ test('Studio: GET /api/get lists what can be got, never who makes it; a video ru
     const usable = (verb) => Boolean(use[kindOf(verb)]);
     const media = Object.entries(VERBS).filter(([verb]) => !WEB_VERBS.includes(verb) && usable(verb));
     assert.deepEqual(verbs.map((v) => Object.keys(v)), media.map(([, spec]) => ['verb', 'help', ...(spec.dir ? ['dir'] : []), 'options']));
-    const unripe = Object.keys(VERBS).filter((verb) => !WEB_VERBS.includes(verb) && verb !== 'call' && !usable(verb));
-    if (unripe.length) assert.match(note, /^Not connected here: /); else assert.equal(note, null);
+    /* the note names only what a provider offers but is not connected: a local kind with no model installed is
+       silent here — the same way the CLI listing (below) and catalog() treat it. `use` alone would also count those
+       kinds, and would make this depend on which models happen to be installed on the machine running the test. */
+    const offeredHere = Object.keys(VERBS).filter((verb) => !WEB_VERBS.includes(verb) && verb !== 'call' && made(verb));
+    const unripe = offeredHere.filter((verb) => !usable(verb));
+    if (!unripe.length) assert.equal(note, null);
+    else if (unripe.length === offeredHere.length) assert.match(note, /^Nothing is connected for media here: /);
+    else assert.match(note, /^Not connected here: /);
     /* web search and web pages too, for an agent without its own, when something makes them */
     assert.deepEqual((await (await api('/api/get?web=1')).json()).verbs.map((v) => v.verb), Object.keys(VERBS).filter(usable));
     assert.equal(verbs.find((v) => v.verb === 'tts').options.out.required, true);

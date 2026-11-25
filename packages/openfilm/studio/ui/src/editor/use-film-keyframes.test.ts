@@ -19,6 +19,7 @@ const between = (source: string, from: string, to: string): string => {
 const useFilm = read('./use-film.ts');
 const panel = read('../components/effects/EffectChainPanel.tsx');
 const dock = read('../components/effects/KeyframeDock.tsx');
+const stage = read('../components/FilmStageSelect.tsx');
 const project = read('../components/ProjectView.tsx');
 const center = read('../components/export/ExportCenter.tsx');
 const timeline = read('../../../../src/timeline.mjs');
@@ -66,6 +67,15 @@ test('the stage repaints a paused keyframed chain as the playhead moves', () => 
   assert.match(repaint, /chainHasKeyframes\(chain\)/);
   assert.match(repaint, /previewFx\(fxShownLoc, chain, timeMs \/ 1000\)/);
   assert.match(project, /fxAnimations=\{fxExportAnimations\}/);
+});
+
+test('an animated chain keeps painting while the player runs, without recording a live look', () => {
+  const playing = between(project, 'E-13, playing:', '}, [fxShownLoc, playing, film.rev]);');
+  assert.match(playing, /requestAnimationFrame\(paint\)/);
+  assert.match(playing, /previewFx\(fxShownLoc, chain, player\.current\.time\(\), true\)/);
+  assert.match(playing, /previewFx\(fxShownLoc, null\)/, 'stopping hands the picture back to the committed look');
+  assert.match(useFilm, /transient\?: boolean/);
+  assert.match(stage, /if \(!transient\) setLookLive/);
 });
 
 test('the export request carries the animations beside the patches', () => {

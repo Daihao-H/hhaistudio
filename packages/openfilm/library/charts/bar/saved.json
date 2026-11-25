@@ -1,0 +1,17 @@
+{
+  "version": 2,
+  "kind": "clip",
+  "clip": {
+    "src": "chart.html",
+    "time": [
+      0,
+      5
+    ],
+    "attrs": {
+      "data-chart": "{\"version\":1,\"kind\":\"bar\",\"title\":\"\",\"dataset\":{\"labels\":[\"Jan\",\"Feb\",\"Mar\",\"Apr\",\"May\"],\"series\":[{\"id\":\"s1\",\"name\":\"Sales\",\"values\":[12000,15800,9600,12400,18200]},{\"id\":\"s2\",\"name\":\"Profit\",\"values\":[3200,4100,2800,3600,5400]}]},\"axes\":{\"x\":{\"visible\":true,\"label\":\"\",\"fontSize\":14,\"color\":\"\"},\"y\":{\"visible\":true,\"label\":\"\",\"fontSize\":14,\"color\":\"\",\"unit\":\"\"}},\"legend\":{\"visible\":false,\"position\":\"top\",\"fontSize\":14,\"color\":\"\"},\"format\":{\"decimals\":0,\"unit\":\"\",\"suffix\":\"\",\"prefix\":\"\",\"compact\":false,\"thousandsSeparator\":true},\"style\":{\"palette\":[\"#3b82f6\",\"#8b5cf6\",\"#f59e0b\",\"#10b981\",\"#ef4444\",\"#06b6d4\"],\"background\":{\"transparent\":true,\"color\":\"#0f172a\",\"opacity\":1},\"border\":{\"visible\":false,\"color\":\"#ffffff\",\"width\":1},\"cornerRadius\":4,\"barGap\":0.25,\"lineWidth\":2.5,\"pointRadius\":3.5,\"fontFamily\":\"\",\"textColor\":\"#ffffff\",\"showValues\":true},\"animation\":{\"type\":\"grow\",\"durationMs\":800,\"staggerMs\":120,\"mode\":\"sequence\",\"easing\":\"ease-out\",\"delayMs\":0},\"editable\":true,\"templateId\":\"charts/bar\"}",
+      "data-chart-kind": "bar",
+      "data-chart-editable": "true"
+    }
+  },
+  "durationMs": 5000
+}

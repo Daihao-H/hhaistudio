@@ -133,3 +133,20 @@ test('E-13: frames before the in-point clamp to the clip’s first second instea
   assert.match(early.stops[0]!.set.filter ?? '', /^none$/, 'a frame before the in-point reads at the start, with no filter');
   assert.equal(early.duration, 1, 'the last frame is one film second past the in-point');
 });
+
+test('E-13: a patch at a film second reads the frames there, so a per-frame bake follows the animation', () => {
+  const film = animatedFilm();
+  /* film second 10.5 is source second 2.5: a quarter into 0 → 100 */
+  const at = fxCssForFilm(film, 10.5).find((patch) => patch.clipId === 'c1');
+  assert.ok(at, 'a timed bake carries the keyframed clip');
+  assert.match(at!.set.filter ?? '', /brightness\(1\.25\)/);
+  assert.equal(fxCssForFilm(film).some((patch) => patch.clipId === 'c1'), false,
+    'without a second the animation alone writes it');
+  assert.equal(fxCssForFilm(film, 9).some((patch) => patch.clipId === 'c1'), false,
+    'a second where the animation is at its first value changes nothing');
+  /* the direct form takes the source second a keyframe is written on */
+  const direct = fxPatchOf(film.tracks[0]!.clips[0]!, 'video', undefined, 4);
+  assert.match(direct!.set.filter ?? '', /brightness\(2\)/);
+  assert.deepEqual(fxCssForFilm(film, 10.5).map((patch) => patch.clipId), ['c1', 'c2'],
+    'the static clip beside it still bakes as before');
+});

@@ -1800,6 +1800,8 @@ export const zhCN: Words = {
     density: "面板密度",
     densitySimple: "简洁",
     densityAdvanced: "完整",
+    simplePaneLocked: "简洁布局已收起辅助面板，切换到「完整」即可显示。",
+    simpleLibraryLocked: "简洁布局已收起资料库，切换到「完整」后即可使用资料库音乐。",
     popoutLibrary: "在独立窗口中打开资料库",
     audioHint: "音频页：左边找声音，选中即可插入时间线；点录音旁的混音按钮打开混音台，右侧看波形与电平。",
     deliverHint: "交付页：右侧是导出队列，进度、失败原因和成片都在这里。",

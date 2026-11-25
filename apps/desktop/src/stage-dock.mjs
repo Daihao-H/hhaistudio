@@ -50,15 +50,17 @@ export function setStageDockTarget(session, projectId, rect) {
   return { ...session, target: { projectId, rect: { ...rect } } };
 }
 
-export function moveStageDock(session, pointer) {
+export function moveStageDock(session, pointer, activeProjectId) {
   if (!session.active) return session;
   const bounds = draggedStageBounds(session.originBounds, session.pointerStart, pointer);
-  const over = Boolean(session.target) && canDockStage(session.projectId, session.target.projectId, pointer, session.target.rect);
+  const over = activeProjectId === session.projectId && Boolean(session.target)
+    && canDockStage(session.projectId, session.target.projectId, pointer, session.target.rect);
   return { ...session, bounds, over };
 }
 
-export function finishStageDock(session, pointer, cancelled = false) {
-  const over = !cancelled && Boolean(session.target) && canDockStage(session.projectId, session.target.projectId, pointer, session.target.rect);
+export function finishStageDock(session, pointer, cancelled = false, activeProjectId) {
+  const over = !cancelled && activeProjectId === session.projectId && Boolean(session.target)
+    && canDockStage(session.projectId, session.target.projectId, pointer, session.target.rect);
   return {
     dock: over,
     state: { ...session, bounds: cancelled ? { ...session.originBounds } : session.bounds, active: false, over: false, pointerStart: null, target: null },
