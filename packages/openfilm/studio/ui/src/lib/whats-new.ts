@@ -20,97 +20,337 @@ export interface ReleaseNote { kind: NoteKind; text: string }
 export interface ReleaseNotes { version: string; date: string; notes: Record<Language, ReleaseNote[]> }
 
 export const RELEASE: ReleaseNotes = {
-  "version": "0.6.9",
-  "date": "2026-11-23",
+  "version": "1.0.0",
+  "date": "2026-11-25",
   "notes": {
     "en": LOCALE_ONLY ? [] : [
       {
         "kind": "new",
-        "text": "Emoji stickers now come inside the app: the whole set is there the moment you install it, offline, on every machine."
+        "text": "Studio 1.0 opens on pages for your work: My projects on launch, a new-project dialog that asks for a name and folder first, and shortcut keys and first-run hints on every page."
+      },
+      {
+        "kind": "new",
+        "text": "The mixer, scopes and library open as their own windows, so they can sit on a second screen beside the editor."
+      },
+      {
+        "kind": "new",
+        "text": "Effect parameters can carry keyframes: a diamond sets one at the playhead, a strip shows every frame, and the preview and an export follow it in time."
+      },
+      {
+        "kind": "new",
+        "text": "A keyframe's easing can be a preset or a curve you shape by dragging its two handles; an export samples the curve so it moves as the preview does."
+      },
+      {
+        "kind": "new",
+        "text": "New directional blur, vignette and mosaic effects, and AI cutout in the effect catalog — with a preview fallback while its service is not there."
+      },
+      {
+        "kind": "new",
+        "text": "Drag the Viewer onto the native Monitor window and back over its slot to dock again, with a snap cue, the same playback state, and button and keyboard ways to do it."
       },
       {
         "kind": "improved",
-        "text": "The canvas follows the material's own shape: a 16:9 clip gets a 16:9 canvas and a 9:16 clip a 9:16 one, keeping the black bars instead of stretching."
+        "text": "Automatic crossfades work on ordinary adjacent cuts: half-second dissolves and audio crossfades in one undoable edit, leaving existing transitions, authored fades and locked tracks alone."
+      },
+      {
+        "kind": "improved",
+        "text": "A project with hours of sound opens and plays: recordings past thirty minutes play as they stream, and their waveforms are drawn."
+      },
+      {
+        "kind": "improved",
+        "text": "A talking head exported to 剪映, CapCut, Premiere or Resolve stays one clip with its own sound."
+      },
+      {
+        "kind": "improved",
+        "text": "Clips and groups saved in the library keep the @keyframes they play, so they still move where they are put."
+      },
+      {
+        "kind": "improved",
+        "text": "Skills added to Favorites stay there after saving, reopening the library or switching projects."
+      },
+      {
+        "kind": "improved",
+        "text": "A `--scale` that lands between two pixels writes an even picture, so strict H.264 encoders accept it."
+      },
+      {
+        "kind": "improved",
+        "text": "An open project can be renamed again after its agent finishes a turn; a folder still held is refused with what to close."
       },
       {
         "kind": "fixed",
-        "text": "Placing a built-in static sticker no longer fails with “That is a folder” — it opens the folder and uses what is inside."
+        "text": "Studio: the FX badge opens that clip's effect controls on a left click, and shadows, strokes and inner shadows drawn in CSS are no longer reported as unexported."
       },
       {
-        "kind": "improved",
-        "text": "WorkBuddy signs in inside the app, and its agent starts without the “stopped as it started without saying why” message."
+        "kind": "fixed",
+        "text": "Desktop: DeepSeek Harness installed with npm starts again on Windows, and the openfilm command no longer breaks when an install path contains %."
+      },
+      {
+        "kind": "fixed",
+        "text": "Local transcripts and background removal start on Windows."
       }
     ],
     "zh-CN": [
       {
         "kind": "new",
-        "text": "表情贴纸随安装包一起提供：装好就全都有，离线可用，换一台机器也不会缺。"
+        "text": "Studio 1.0 以工作区页面为家：打开就是「我的项目」，新建项目先问名字与文件夹，每个页面都带快捷键与首次使用提示。"
+      },
+      {
+        "kind": "new",
+        "text": "混音台、示波器与素材库可以开成独立窗口，放到第二块屏幕上和编辑器并排。"
+      },
+      {
+        "kind": "new",
+        "text": "效果参数可以打关键帧：在播放头按下菱形记下一个，关键帧条列出全部帧，预览与导出都跟着时间动。"
+      },
+      {
+        "kind": "new",
+        "text": "关键帧的缓动可以选预设，也可以拖动两个控制点画出自己的曲线；导出会按曲线采样，动起来和预览一致。"
+      },
+      {
+        "kind": "new",
+        "text": "新增方向模糊、暗角与马赛克效果，效果目录里多了 AI 抠图——服务还没就绪时用预览降级。"
+      },
+      {
+        "kind": "new",
+        "text": "把 Viewer 拖到原生监视器窗口，再拖回原位即可停靠；有吸附提示、播放状态保留，也有按钮和键盘方式。"
       },
       {
         "kind": "improved",
-        "text": "画布跟着素材自己的比例走：16:9 的片子用 16:9 画布，9:16 的用 9:16，保留黑边而不拉伸。"
+        "text": "相邻剪切可以一键自动交叉淡化：0.5 秒的视频叠化与音频交叉淡化一次撤销完成，已有转场、手工淡入淡出与锁定轨道保持不动。"
+      },
+      {
+        "kind": "improved",
+        "text": "几小时录音的项目也能打开和播放：超过三十分钟的声音边播边读，波形照常画出。"
+      },
+      {
+        "kind": "improved",
+        "text": "导出到剪映、CapCut、Premiere 或 Resolve 的「人对镜头」片段，仍是一条带原声的剪辑。"
+      },
+      {
+        "kind": "improved",
+        "text": "存进素材库的片段与组保留它们播放的 @keyframes，放回去仍在原地动。"
+      },
+      {
+        "kind": "improved",
+        "text": "技能加入收藏后，保存、重开素材库或切换项目都不会丢。"
+      },
+      {
+        "kind": "improved",
+        "text": "落在两个像素之间的 `--scale` 输出偶数尺寸的画面，严格的 H.264 编码器也收得下。"
+      },
+      {
+        "kind": "improved",
+        "text": "打开的项目在智能体做完一轮后可以重新改名；仍被占用的文件夹会被拒绝，并说明该关掉什么。"
       },
       {
         "kind": "fixed",
-        "text": "放置内置静态贴纸不再报「That is a folder」，会打开目录并取用里面的内容。"
+        "text": "Studio：效果徽章左键直接打开该片段的效果面板；CSS 烘焙的投影、描边与内阴影不再被报成未导出。"
       },
       {
-        "kind": "improved",
-        "text": "WorkBuddy 可以在应用内登录，智能体启动时不再提示「停在了没说明原因的地方」。"
+        "kind": "fixed",
+        "text": "桌面版：用 npm 装的 DeepSeek Harness 在 Windows 上恢复启动；安装路径含 % 时 openfilm 命令不再出错。"
+      },
+      {
+        "kind": "fixed",
+        "text": "本地转写与背景移除可以在 Windows 上用了。"
       }
     ],
     "ja": LOCALE_ONLY ? [] : [
       {
         "kind": "new",
-        "text": "絵文字ステッカーがアプリに同梱され、インストールしたその場で全種類がオフラインで使えます。別のパソコンでも欠けません。"
+        "text": "Studio 1.0 は作業のためのページから始まります。起動時は「マイプロジェクト」、新規プロジェクトは名前とフォルダーを先に尋ね、各ページにはショートカットキーと初回のヒントがあります。"
+      },
+      {
+        "kind": "new",
+        "text": "ミキサー、スコープ、ライブラリは独立したウィンドウで開き、2 台目の画面に置いて編集と並べられます。"
+      },
+      {
+        "kind": "new",
+        "text": "エフェクトのパラメーターにキーフレームを打てます。再生ヘッドで菱形を押すと 1 つ記録され、帯にすべてのフレームが並び、プレビューも書き出しも時間に沿って動きます。"
+      },
+      {
+        "kind": "new",
+        "text": "キーフレームのイージングはプリセットか、2 つのハンドルをドラッグして作る曲線を選べます。書き出しは曲線をサンプリングし、プレビューと同じ動きになります。"
+      },
+      {
+        "kind": "new",
+        "text": "方向ブラー、ビネット、モザイクを追加し、AI 切り抜きをエフェクト一覧に入れました。サービスがない間はプレビューで代わりに表示します。"
+      },
+      {
+        "kind": "new",
+        "text": "Viewer をネイティブのモニターウィンドウへドラッグし、元の位置へ戻すとドッキングします。吸着の表示、再生状態の維持、ボタンとキーボードの方法もあります。"
       },
       {
         "kind": "improved",
-        "text": "キャンバスは素材の縦横比に合わせます。16:9 の素材は 16:9、9:16 の素材は 9:16 のキャンバスになり、引き伸ばさず黒帯を残します。"
+        "text": "通常の隣接カットで自動クロスフェードが使えます。0.5 秒の映像ディゾルブと音声クロスフェードを 1 回の取り消しで行い、既存のトランジション、設定済みフェード、ロックしたトラックはそのままです。"
+      },
+      {
+        "kind": "improved",
+        "text": "数時間の音声を含むプロジェクトも開いて再生できます。30 分を超える音声はストリーミングで再生し、波形も描きます。"
+      },
+      {
+        "kind": "improved",
+        "text": "剪映、CapCut、Premiere、Resolve へ書き出したトーキングヘッドは、元の音声を持つ 1 本のクリップのままです。"
+      },
+      {
+        "kind": "improved",
+        "text": "ライブラリに保存したクリップとグループは再生する @keyframes を保ち、置いた場所で動き続けます。"
+      },
+      {
+        "kind": "improved",
+        "text": "お気に入りに加えたスキルは、保存後も、ライブラリを開き直しても、プロジェクトを切り替えても残ります。"
+      },
+      {
+        "kind": "improved",
+        "text": "2 ピクセルの間に落ちる `--scale` は偶数サイズの画像を書き出すので、厳密な H.264 エンコーダーでも受け付けます。"
+      },
+      {
+        "kind": "improved",
+        "text": "開いているプロジェクトは、エージェントの作業が終わった後に再び名前を変えられます。まだ使用中のフォルダーは、何を閉じるべきかとともに断ります。"
       },
       {
         "kind": "fixed",
-        "text": "内蔵の静止ステッカーを置いても「That is a folder」と出なくなり、フォルダーを開いて中身を使います。"
+        "text": "Studio: FX バッジの左クリックでそのクリップのエフェクト設定が開き、CSS で描いた影、縁取り、内側の影は未書き出しとして扱われなくなりました。"
       },
       {
-        "kind": "improved",
-        "text": "WorkBuddy にアプリ内でサインインでき、エージェント起動時の「理由を告げずに停止しました」という表示が出なくなりました。"
+        "kind": "fixed",
+        "text": "デスクトップ: npm で入れた DeepSeek Harness が Windows で再び起動し、インストール先に % が含まれても openfilm コマンドが壊れません。"
+      },
+      {
+        "kind": "fixed",
+        "text": "ローカル文字起こしと背景除去が Windows で動きます。"
       }
     ],
     "ko": LOCALE_ONLY ? [] : [
       {
         "kind": "new",
-        "text": "이모지 스티커가 앱에 함께 들어 있어 설치한 즉시 전부 오프라인으로 쓸 수 있고, 다른 컴퓨터에서도 빠지지 않습니다."
+        "text": "Studio 1.0은 작업 페이지에서 시작합니다. 실행하면 '내 프로젝트'가 열리고, 새 프로젝트는 이름과 폴더를 먼저 묻고, 각 페이지에는 단축키와 첫 사용 안내가 있습니다."
+      },
+      {
+        "kind": "new",
+        "text": "믹서, 스코프, 라이브러리는 별도 창으로 열려 두 번째 화면에 두고 편집할 수 있습니다."
+      },
+      {
+        "kind": "new",
+        "text": "효과 매개변수에 키프레임을 찍을 수 있습니다. 재생 헤드에서 다이아몬드를 누르면 하나가 기록되고, 띠에 모든 프레임이 보이며, 미리보기와 내보내기가 시간에 따라 움직입니다."
+      },
+      {
+        "kind": "new",
+        "text": "키프레임의 이징은 프리셋이나 두 핸들을 끌어 만든 곡선으로 정할 수 있습니다. 내보내기는 곡선을 샘플링해 미리보기와 같게 움직입니다."
+      },
+      {
+        "kind": "new",
+        "text": "방향 흐림, 비네트, 모자이크를 추가하고 AI 컷아웃을 효과 목록에 넣었습니다. 서비스가 없을 때는 미리보기로 대신 보여 줍니다."
+      },
+      {
+        "kind": "new",
+        "text": "Viewer를 네이티브 모니터 창으로 끌고 원래 자리로 다시 끌면 도킹됩니다. 붙는 표시, 재생 상태 유지, 버튼과 키보드 방법도 있습니다."
       },
       {
         "kind": "improved",
-        "text": "캔버스가 소재의 비율을 따라갑니다. 16:9 소재는 16:9, 9:16 소재는 9:16 캔버스가 되며 늘리지 않고 검은 여백을 남깁니다."
+        "text": "일반적인 인접 컷에서 자동 크로스페이드가 됩니다. 0.5초 영상 디졸브와 오디오 크로스페이드를 한 번의 실행 취소로 처리하고, 기존 전환과 직접 만든 페이드, 잠긴 트랙은 그대로 둡니다."
+      },
+      {
+        "kind": "improved",
+        "text": "몇 시간 분량의 소리가 있는 프로젝트도 열리고 재생됩니다. 30분이 넘는 소리는 스트리밍으로 재생하고 파형도 그립니다."
+      },
+      {
+        "kind": "improved",
+        "text": "캡컷, 프리미어, 리졸브로 내보낸 토킹 헤드는 원래 소리를 가진 하나의 클립으로 남습니다."
+      },
+      {
+        "kind": "improved",
+        "text": "라이브러리에 저장한 클립과 그룹은 재생하던 @keyframes를 유지해, 놓은 자리에서 계속 움직입니다."
+      },
+      {
+        "kind": "improved",
+        "text": "즐겨찾기에 넣은 스킬은 저장한 뒤에도, 라이브러리를 다시 열거나 프로젝트를 바꿔도 남아 있습니다."
+      },
+      {
+        "kind": "improved",
+        "text": "두 픽셀 사이에 떨어지는 `--scale`은 짝수 크기 그림을 써서 엄격한 H.264 인코더도 받아들입니다."
+      },
+      {
+        "kind": "improved",
+        "text": "열어 둔 프로젝트는 에이전트의 작업이 끝난 뒤 다시 이름을 바꿀 수 있습니다. 아직 잡고 있는 폴더는 무엇을 닫아야 하는지와 함께 거절합니다."
       },
       {
         "kind": "fixed",
-        "text": "내장 정적 스티커를 놓을 때 「That is a folder」 오류가 더 이상 나지 않고, 폴더를 열어 안의 내용을 사용합니다."
+        "text": "Studio: FX 배지 왼쪽 클릭으로 그 클립의 효과 설정이 열리고, CSS로 그린 그림자·테두리·안쪽 그림자는 내보내지 않은 것으로 표시되지 않습니다."
       },
       {
-        "kind": "improved",
-        "text": "WorkBuddy에 앱 안에서 로그인할 수 있고, 에이전트를 시작할 때 「이유 없이 멈췄습니다」 안내가 나오지 않습니다."
+        "kind": "fixed",
+        "text": "데스크톱: npm으로 설치한 DeepSeek Harness가 Windows에서 다시 시작되고, 설치 경로에 %가 있어도 openfilm 명령이 깨지지 않습니다."
+      },
+      {
+        "kind": "fixed",
+        "text": "로컬 전사와 배경 제거가 Windows에서 동작합니다."
       }
     ],
     "es": LOCALE_ONLY ? [] : [
       {
         "kind": "new",
-        "text": "Los stickers de emoji vienen dentro de la app: están todos desde la instalación, sin conexión y en cualquier equipo."
+        "text": "Studio 1.0 se abre en páginas para tu trabajo: Mis proyectos al iniciar, un diálogo de proyecto nuevo que pide nombre y carpeta primero, y atajos y avisos de primera vez en cada página."
+      },
+      {
+        "kind": "new",
+        "text": "La mesa de mezclas, los osciloscopios y la biblioteca se abren en su propia ventana y pueden quedar en una segunda pantalla junto al editor."
+      },
+      {
+        "kind": "new",
+        "text": "Los parámetros de efecto admiten fotogramas clave: un rombo marca uno en el cabezal, una tira muestra todos y la vista previa y la exportación lo siguen en el tiempo."
+      },
+      {
+        "kind": "new",
+        "text": "La suavidad de un fotograma clave puede ser una predefinición o una curva que dibujas arrastrando sus dos tiradores; la exportación muestrea la curva y se mueve como la vista previa."
+      },
+      {
+        "kind": "new",
+        "text": "Nuevos efectos de desenfoque direccional, viñeta y mosaico, y recorte con IA en el catálogo, con vista previa de respaldo mientras su servicio no está."
+      },
+      {
+        "kind": "new",
+        "text": "Arrastra el Visor a la ventana nativa del Monitor y de vuelta a su sitio para acoplarlo, con aviso de encaje, el mismo estado de reproducción y formas con botones y teclado."
       },
       {
         "kind": "improved",
-        "text": "El lienzo sigue la forma del material: un clip 16:9 recibe un lienzo 16:9 y uno 9:16 un lienzo 9:16, con las bandas negras en vez de estirarlo."
+        "text": "Los fundidos cruzados automáticos funcionan en cortes contiguos normales: disolvencias de medio segundo y cruces de audio en una sola edición deshacible, sin tocar transiciones existentes, fundidos propios ni pistas bloqueadas."
+      },
+      {
+        "kind": "improved",
+        "text": "Un proyecto con horas de sonido se abre y se reproduce: lo que pasa de treinta minutos suena mientras se transmite y su forma de onda se dibuja."
+      },
+      {
+        "kind": "improved",
+        "text": "Un primer plano exportado a 剪映, CapCut, Premiere o Resolve sigue siendo un solo clip con su propio sonido."
+      },
+      {
+        "kind": "improved",
+        "text": "Los clips y grupos guardados en la biblioteca conservan sus @keyframes, así que siguen moviéndose donde se colocan."
+      },
+      {
+        "kind": "improved",
+        "text": "Las habilidades añadidas a Favoritos siguen ahí tras guardar, reabrir la biblioteca o cambiar de proyecto."
+      },
+      {
+        "kind": "improved",
+        "text": "Un `--scale` que cae entre dos píxeles escribe una imagen de tamaño par, que los codificadores H.264 estrictos aceptan."
+      },
+      {
+        "kind": "improved",
+        "text": "Un proyecto abierto se puede renombrar otra vez cuando su agente termina un turno; una carpeta aún en uso se rechaza diciendo qué cerrar."
       },
       {
         "kind": "fixed",
-        "text": "Colocar un sticker estático integrado ya no falla con «That is a folder»: se abre la carpeta y se toma lo que hay dentro."
+        "text": "Studio: el distintivo FX abre los controles de efecto de ese clip con el clic izquierdo, y las sombras, bordes y sombras interiores dibujadas en CSS ya no se informan como no exportadas."
       },
       {
-        "kind": "improved",
-        "text": "WorkBuddy permite iniciar sesión dentro de la app y el agente arranca sin el aviso de que se detuvo sin explicar por qué."
+        "kind": "fixed",
+        "text": "Escritorio: DeepSeek Harness instalado con npm vuelve a arrancar en Windows, y el comando openfilm ya no falla si la ruta de instalación contiene %."
+      },
+      {
+        "kind": "fixed",
+        "text": "La transcripción local y la eliminación de fondo arrancan en Windows."
       }
     ]
   }
