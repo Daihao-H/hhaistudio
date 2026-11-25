@@ -386,7 +386,7 @@ export function EffectChainPanel({
       <div className="flex flex-col gap-1.5">
         {variant === 'effects' ? <EffectPresetRow loc={loc} actions={actions} disabled={disabled} /> : null}
         {variant === 'effects' && clip && selectedPoints.length ? (
-          <KeyframeDock clip={clip} points={selectedPoints} at={atSource} label={selectedLabel}
+          <KeyframeDock points={selectedPoints} at={atSource} label={selectedLabel}
             onSeek={(sourceT) => {
               setKeySel((sel) => (sel ? { ...sel, t: sourceT } : sel));
               actions.seekTo?.(filmTimeOf(clip, sourceT));
