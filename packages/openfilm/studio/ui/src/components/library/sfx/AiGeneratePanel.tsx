@@ -19,6 +19,7 @@ import { useLocalModelFolders, useLocalModels } from '@/lib/local-models';
 import { useProviders } from '@/lib/providers';
 import { refreshSaved } from '@/lib/saved';
 import { RadioPills } from '../audio/RadioPills';
+import { preferredAudioModel } from './lib/audioModelDefault';
 
 type Verb = 'sfx' | 'music';
 
@@ -129,15 +130,14 @@ export function AiGeneratePanel({ verb, folder, onGenerated }: {
   const perKind = folders?.[verb];
   const found = (models ?? []).filter((m) => m.kind === verb);
   const scanned = (perKind?.models ?? []).filter((m) => m.kind === verb);
-  const options = found.length
-    ? found.map((m) => ({ id: m.id, name: m.name, memoryMb: m.memoryMb }))
-    : [ALONE[verb]];
   /* 真源一元化: providers.state.model[verb] (written by Settings, and by the workbench's AudioModelBar) is the single
      source of truth; this kind's per-kind selected is the fallback. No global folders.selected priority — that used to
      couple the kinds. A scan: id names the weight file directly, so body.model below stays exactly the chosen id. */
-  const ids = [...found.map((m) => m.id), ...scanned.map((m) => m.id), ALONE[verb].id];
+  const installed = [...found.map((m) => m.id), ...scanned.map((m) => m.id)];
+  const ids = [...installed, ALONE[verb].id];
   const source = providers.state?.model[verb] ?? perKind?.selected;
-  const chosen = source && ids.includes(source) ? source : options[0].id;
+  /* 没选过时：音乐先落在 ace_step（它尊重请求秒数，yue2 自己定整首长度）；本机一个可用模型都没有才用 ALONE 兜底 */
+  const chosen = source && ids.includes(source) ? source : preferredAudioModel(verb, installed.length ? installed : [ALONE[verb].id]);
   /* yue2 的时长由引擎自己定，改不了；界面上的秒数因此对它隐藏，请求里也不带 seconds */
   const songs = verb === 'music' && /yue2/i.test(chosen);
   /* Yue2 weights demand a style tag; the server throws without one, so gate the button here. */
