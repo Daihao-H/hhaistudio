@@ -5937,6 +5937,7 @@ export function ProjectView({ projectId, onProject, onLeave }: {
                     waveUrl={waveUrl}
                     history={timelineHistory}
                     recorder={recorder}
+                    onOpenMixer={workspacePage === 'audio' && mixSources.length ? () => setMixOpen(true) : undefined}
                     {...tools.timeline}
                     /* a file dropped on a template's clip goes in its place there, without ⇧ */
                     dropInto={(b) => templateFolderOf(b.src) != null}

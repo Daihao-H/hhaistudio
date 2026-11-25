@@ -137,7 +137,7 @@ export function MixConsole({ open, projectId, sources, currentMs, onClose, embed
       : { role: 'dialog', 'aria-label': t('mix.title'), 'aria-modal': false })}
       className={embedded
         ? 'flex h-full min-h-0 flex-col overflow-hidden bg-[var(--bg-panel)] text-[var(--text)]'
-        : 'fixed inset-x-3 bottom-3 top-3 z-[70] flex flex-col overflow-hidden rounded-lg border shadow-2xl'}
+        : 'fixed left-1/2 top-1/2 z-[140] flex h-[min(600px,84vh)] w-[min(1100px,92vw)] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-lg border shadow-2xl'}
       style={embedded ? undefined : { background: 'var(--bg-panel)', borderColor: 'var(--border)', color: 'var(--text)' }}>
       <div className="flex h-9 shrink-0 items-center gap-2 border-b px-2.5" style={{ borderColor: 'var(--border)' }}>
         <AudioLines size={14} className="text-[var(--text-muted)]" aria-hidden />

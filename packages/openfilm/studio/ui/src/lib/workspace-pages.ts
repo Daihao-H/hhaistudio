@@ -79,7 +79,7 @@ export const PAGE_PROFILES: Record<WorkspacePage, PageProfile> = {
   // Audio carries its mixer and scopes; Deliver its export queue. Each page's leaves are exactly what it allows.
   audio: {
     id: 'audio', mode: 'edit', allowedPanels: AUDIO_PANELS,
-    defaultVisibility: { canvas: false, viewer: true, chat: true, library: true, layers: false, inspector: true, timeline: true, mixer: true, scopes: false },
+    defaultVisibility: { canvas: false, viewer: true, chat: true, library: true, layers: false, inspector: true, timeline: true, mixer: false, scopes: false },
     defaultTree: defaultDockTree, defaultDensity: 'advanced', accent: '#4b9c6b', agentRole: 'audio', enabled: true,
   },
   deliver: {

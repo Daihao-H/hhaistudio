@@ -54,6 +54,7 @@ import {
   TriangleAlert,
   Blend,
   Plus,
+  SlidersHorizontal,
 } from 'lucide-react';
 import { useLanguage, useT } from '@/i18n';
 import {
@@ -756,6 +757,8 @@ export interface TimelineProps {
   onAddMarker?: () => void;
   /** The toolbar's record button (components/RecordButton): sound from the microphone, put on at the playhead. */
   recorder?: Pick<RecordButtonProps, 'now' | 'onSave'>;
+  /** A button beside the record button: the mixer console, floating over the film (the audio page's). */
+  onOpenMixer?: () => void;
   /** The ruler's own right-click menu, at a moment (film ms): adding a marker there. */
   rulerMenu?: (atMs: number) => ContextMenuEntry[];
   /** Drawn on each row, over its clips (the clips' markers). */
@@ -1066,6 +1069,7 @@ export const Timeline = React.memo(function Timeline({
   markerLane,
   onAddMarker,
   recorder,
+  onOpenMixer,
   rulerMenu,
   trackOverlay,
   snapPointsMs,
@@ -4449,6 +4453,9 @@ export const Timeline = React.memo(function Timeline({
             main-track magnet and linkage */}
         {recorder ? <>
           <RecordButton now={recorder.now} onSave={recorder.onSave} onProblem={setNotice} />
+          {onOpenMixer ? <ToolButton onClick={onOpenMixer} label={t('mix.open')}>
+            <SlidersHorizontal size={15} />
+          </ToolButton> : null}
           <span className="mx-0.5 h-4 w-px" style={{ background: TL.line }} />
         </> : null}
         {onAutomaticCrossfades ? <span data-timeline-automatic-crossfades="">

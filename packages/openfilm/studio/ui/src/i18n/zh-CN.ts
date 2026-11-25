@@ -1801,7 +1801,7 @@ export const zhCN: Words = {
     densitySimple: "简洁",
     densityAdvanced: "完整",
     popoutLibrary: "在独立窗口中打开资料库",
-    audioHint: "音频页：左边找声音，选中即可插入时间线，底部混音，右侧看波形与电平。",
+    audioHint: "音频页：左边找声音，选中即可插入时间线；点录音旁的混音按钮打开混音台，右侧看波形与电平。",
     deliverHint: "交付页：右侧是导出队列，进度、失败原因和成片都在这里。",
     gotIt: "知道了",
   },

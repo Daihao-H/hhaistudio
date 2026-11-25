@@ -1801,7 +1801,7 @@ export const en = {
     densitySimple: "Simple",
     densityAdvanced: "Advanced",
     popoutLibrary: "Open the library in its own window",
-    audioHint: "Audio: find a sound on the left, insert it on the timeline, mix it at the foot, watch it on the right.",
+    audioHint: "Audio: find a sound on the left and insert it on the timeline; the button beside Record opens the mixer; watch it on the right.",
     deliverHint: "Deliver: the export queue on the right — progress, failures and the finished files.",
     gotIt: "Got it",
   },
