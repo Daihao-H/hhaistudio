@@ -43,6 +43,11 @@ function instanceOf(raw: unknown, index: number): EffectInstance | null {
         if (!isObject(item) || typeof item.t !== 'number' || !Number.isFinite(item.t) || !isPrimitive(item.value)) continue;
         const point: Keyframe = { t: item.t, value: item.value };
         if (typeof item.ease === 'string' && EASES.includes(item.ease as Keyframe['ease'])) point.ease = item.ease as Keyframe['ease'];
+        /* E-15: an arbitrary curve. A document written before it simply has none, and its `ease` still reads. */
+        if (Array.isArray(item.curve) && item.curve.length === 4
+          && item.curve.every((value) => typeof value === 'number' && Number.isFinite(value))) {
+          point.curve = [item.curve[0], item.curve[1], item.curve[2], item.curve[3]] as const;
+        }
         points.push(point);
       }
       if (points.length) keyframes[key] = points;

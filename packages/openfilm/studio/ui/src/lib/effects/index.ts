@@ -5,7 +5,7 @@
 import './builtins.ts';
 
 export type {
-  EffectParamValue, ParamKind, ParamSpec, Keyframe, KeyframeMap, EffectInstance, EffectChain, MediaKind,
+  EffectParamValue, ParamKind, ParamSpec, Keyframe, KeyframeMap, EaseCurve, EffectInstance, EffectChain, MediaKind,
   FxFilterPart, FxStep, PreviewContext, PreviewAdapter, ExportStep, ExportAdapter, EffectCategory, EffectDef,
   FixedId, FxBadgeTab, FxActions, EffectPreset, EffectPresetEntry, EffectPresets,
 } from './model.ts';
@@ -57,5 +57,6 @@ export { fxPatchOf, fxCssForFilm, fxAnimationsForFilm, clipMediaKind } from './e
 export {
   animatableParams, keyframesOf, hasKeyframes, chainHasKeyframes, valueAt, chainAt, setKeyframe, removeKeyframe,
   neighborKeyframes, keyframeTimesOf, sourceTimeOf, filmTimeOf, localTimeOf, setKeyframeInChain, removeKeyframeInChain,
-  curveOf, isLinearCurve, withInstance, easeAt, easeCss, bezierAt, EASE_CURVES,
+  setEasing, setEasingInChain, curveOf, isLinearCurve, withInstance, easeAt, easeCss, bezierAt, EASE_CURVES,
 } from './keyframes.ts';
+export { CURVE_PRESETS, presetOf, curveOfPoint, withHandle, sampleCurve, curveCss } from './curve.ts';

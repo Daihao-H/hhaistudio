@@ -220,6 +220,33 @@ export function removeKeyframeInChain(chain: EffectChain, instId: string, key: s
   return withInstance(chain, instId, (inst) => removeKeyframe(inst, key, t));
 }
 
+/**
+ * The instance with one keyframe's out-easing replaced: a named ease, or an arbitrary curve (E-15). Naming an ease
+ * drops the curve, and a curve drops the name, so a point never carries two answers to the same question.
+ */
+export function setEasing(
+  inst: EffectInstance, key: string, t: number, easing: { ease?: Keyframe['ease']; curve?: EaseCurve },
+): EffectInstance {
+  const points = keyframesOf(inst, key);
+  const index = points.findIndex((point) => Math.abs(point.t - t) <= SAME_T);
+  if (index < 0) return inst;
+  const before = points[index]!;
+  const after: Keyframe = easing.curve
+    ? { t: before.t, value: before.value, curve: easing.curve }
+    : { t: before.t, value: before.value, ease: easing.ease ?? 'linear' };
+  const from = curveOf(before);
+  const to = curveOf(after);
+  if (from.every((value, i) => value === to[i])) return inst;
+  return withPoints(inst, key, points.map((point, i) => (i === index ? after : point)));
+}
+
+/** A chain with one keyframe's easing replaced — the write the curve editor commits. */
+export function setEasingInChain(
+  chain: EffectChain, instId: string, key: string, t: number, easing: { ease?: Keyframe['ease']; curve?: EaseCurve },
+): EffectChain {
+  return withInstance(chain, instId, (inst) => setEasing(inst, key, t, easing));
+}
+
 /** Every source second a chain has a keyframe at (enabled instances only), oldest first. */
 export function keyframeTimesOf(chain: EffectChain): number[] {
   const times = new Set<number>();

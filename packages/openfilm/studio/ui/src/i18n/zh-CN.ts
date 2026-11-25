@@ -3897,6 +3897,14 @@ export const zhCN: Words = {
       dock: '关键帧',
       at: '关键帧',
     },
+    /* E-15：选中关键帧的缓动曲线，画在关键帧条下方 */
+    curve: {
+      title: '缓动',
+      linear: '线性',
+      easeIn: '缓入',
+      easeOut: '缓出',
+      easeInOut: '缓入缓出',
+    },
     blend: {
       normal: '正常',
       multiply: '正片叠底',

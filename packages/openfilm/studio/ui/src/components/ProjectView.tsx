@@ -3973,6 +3973,7 @@ export function ProjectView({ projectId, onProject, onLeave }: {
     seekTo: (sec: number) => seek(sec * 1000),
     setKeyframe: film.fx.setKeyframe,
     removeKeyframe: film.fx.removeKeyframe,
+    setKeyframeEasing: film.fx.setKeyframeEasing,
     fixedEdit: film.commitFixed,
     getPresets: film.fx.getPresets,
     savePreset: film.fx.savePreset,

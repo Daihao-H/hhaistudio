@@ -45,7 +45,7 @@ test('the panel writes keyframes at the playhead and previews the chain at that 
   assert.match(panel, /actions\.removeKeyframe\?\.\(loc, inst\.id, key, atSource\)/);
   assert.match(panel, /setKeyframeInChain\(chain, instId, key, atSource, value\)/);
   assert.match(panel, /actions\.previewFx\(loc, next, atFilm\)/);
-  assert.match(panel, /<KeyframeDock[^>]*onSeek=\{\(sourceT\) => actions\.seekTo\?\.\(filmTimeOf\(clip, sourceT\)\)\}/s);
+  assert.match(panel, /<KeyframeDock[^>]*onSeek=\{\(sourceT\) => \{[\s\S]*?actions\.seekTo\?\.\(filmTimeOf\(clip, sourceT\)\)/);
 });
 
 test('the stage repaints a paused keyframed chain as the playhead moves', () => {

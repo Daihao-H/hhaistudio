@@ -16,11 +16,12 @@ import {
 import { fixedParamsOf } from '@/lib/effects/fixed-mapping.ts';
 import { defaultOf } from '@/lib/effects/defaults.ts';
 import { effectAppliesTo, effectDefOf } from '@/lib/effects/registry.ts';
-import type { EffectChain, EffectDef, EffectInstance, EffectParamValue, EffectPresets, MediaKind } from '@/lib/effects/model.ts';
+import type { EaseCurve, EffectChain, EffectDef, EffectInstance, EffectParamValue, EffectPresets, Keyframe, MediaKind } from '@/lib/effects/model.ts';
 import { EffectCatalogPanel } from './EffectCatalogPanel';
 import { EffectCard } from './EffectCard';
 import { EffectPresetRow } from './EffectPresetRow';
 import { KeyframeDock } from './KeyframeDock';
+import { CurveEditor } from './CurveEditor';
 
 export type FxPanelActions = {
   getChain: (loc: string) => EffectChain;
@@ -39,6 +40,8 @@ export type FxPanelActions = {
   /** E-13: keyframe writes are edits (one undo each), `t` a source second on the clip. */
   setKeyframe?: (loc: string, instId: string, key: string, t: number, value: EffectParamValue) => void;
   removeKeyframe?: (loc: string, instId: string, key: string, t: number) => void;
+  /** E-15: the selected frame's easing, either a named ease or a hand-shaped curve; one edit per write. */
+  setKeyframeEasing?: (loc: string, instId: string, key: string, t: number, easing: { ease?: Keyframe['ease']; curve?: EaseCurve }) => void;
   fixedEdit: (loc: string, id: string, patch: Record<string, EffectParamValue>) => void;
   /** E-11 project presets: reads go through the film; saves, applies, deletes and renames are edits (one undo each). */
   getPresets: () => EffectPresets;
@@ -101,8 +104,9 @@ export function EffectChainPanel({
   const [draft, setDraft] = React.useState<EffectChain | null>(null);
   const [expanded, setExpanded] = React.useState<string[]>([]);
   const [catalogOpen, setCatalogOpen] = React.useState(false);
-  /** E-13: the parameter whose frames the dock shows — set by the diamond or by touching a field. */
-  const [keySel, setKeySel] = React.useState<{ instId: string; key: string } | null>(null);
+  /** E-13: the parameter whose frames the dock shows — set by the diamond or by touching a field. `t` is the frame the
+      curve editor has open, once one is picked. */
+  const [keySel, setKeySel] = React.useState<{ instId: string; key: string; t?: number } | null>(null);
   const dragFrom = React.useRef<number | null>(null);
   const section = SECTION_OF[variant];
   const chain = draft ?? actions.getChain(loc);
@@ -119,7 +123,7 @@ export function EffectChainPanel({
     ? {
       at: atSource,
       onToggle: (key: string, add: boolean, value: number) => {
-        setKeySel({ instId: inst.id, key });
+        setKeySel({ instId: inst.id, key, ...(add ? { t: atSource } : {}) });
         if (add) actions.setKeyframe?.(loc, inst.id, key, atSource, value);
         else actions.removeKeyframe?.(loc, inst.id, key, atSource);
         setDraft(null);
@@ -131,6 +135,10 @@ export function EffectChainPanel({
     : undefined);
   const selectedInst = keySel ? chain.effects.find((one) => one.id === keySel.instId) : undefined;
   const selectedPoints = selectedInst && keySel ? keyframesOf(selectedInst, keySel.key) : [];
+  /* E-15: the frame the curve editor has open, once the dock's frame is picked */
+  const selectedPoint = keySel && keySel.t != null
+    ? selectedPoints.find((point) => Math.abs(point.t - keySel.t!) <= 1e-3)
+    : undefined;
   const selectedLabel = selectedInst && keySel
     ? (() => {
       const spec = effectDefOf(selectedInst.effectId)?.params.find((one) => one.key === keySel.key);
@@ -378,8 +386,16 @@ export function EffectChainPanel({
       <div className="flex flex-col gap-1.5">
         {variant === 'effects' ? <EffectPresetRow loc={loc} actions={actions} disabled={disabled} /> : null}
         {variant === 'effects' && clip && selectedPoints.length ? (
-          <KeyframeDock points={selectedPoints} at={atSource} label={selectedLabel}
-            onSeek={(sourceT) => actions.seekTo?.(filmTimeOf(clip, sourceT))} />
+          <KeyframeDock clip={clip} points={selectedPoints} at={atSource} label={selectedLabel}
+            onSeek={(sourceT) => {
+              setKeySel((sel) => (sel ? { ...sel, t: sourceT } : sel));
+              actions.seekTo?.(filmTimeOf(clip, sourceT));
+            }} />
+        ) : null}
+        {variant === 'effects' && selectedPoint && keySel && selectedInst && actions.setKeyframeEasing ? (
+          <CurveEditor key={`${keySel.instId}:${keySel.key}:${selectedPoint.t}`}
+            point={selectedPoint} disabled={disabled}
+            onEasing={(easing) => actions.setKeyframeEasing?.(loc, selectedInst.id, keySel.key, selectedPoint.t, easing)} />
         ) : null}
         {fixedCards}
         {chainBody}

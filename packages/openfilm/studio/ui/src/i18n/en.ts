@@ -3899,6 +3899,14 @@ export const en = {
       dock: 'Keyframes',
       at: 'Keyframe at',
     },
+    /* E-15: the frame's easing curve, drawn under the frames' strip */
+    curve: {
+      title: 'Easing',
+      linear: 'Linear',
+      easeIn: 'In',
+      easeOut: 'Out',
+      easeInOut: 'In-out',
+    },
     blend: {
       normal: 'Normal',
       multiply: 'Multiply',

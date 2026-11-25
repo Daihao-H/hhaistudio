@@ -22,8 +22,8 @@ import {
   add as addFx, applyPreset as applyFxPreset, chainAt, chainOf, chainToField, composeFxCss, deletePreset as deleteFxPreset,
   emptyChain, fixedEditsOf, insertAt as insertAtFx, presetById, readPresets, remove as removeFx,
   removeKeyframeInChain, renamePreset as renameFxPreset, reorder as reorderFx, reset as resetFx, savePreset as saveFxPreset,
-  setKeyframeInChain, sourceTimeOf, toggle as toggleFx, updateParam as updateFxParam,
-  type EffectChain, type EffectParamValue, type EffectPresets,
+  setEasingInChain, setKeyframeInChain, sourceTimeOf, toggle as toggleFx, updateParam as updateFxParam,
+  type EaseCurve, type EffectChain, type EffectParamValue, type EffectPresets, type Keyframe,
 } from '../lib/effects/index.ts';
 import { studioHost } from '../lib/host';
 import { inverse } from './undo';
@@ -498,6 +498,16 @@ export function useFilm(projectId: string, initial: FilmState | null, onChange: 
     const next = removeKeyframeInChain(chain, instId, key, t);
     if (next !== chain) commitChain(loc, next, 'effects.step.keyframe');
   }, [commitChain, getChain]);
+  /** E-15: a curve drag is one edit, like a keyframe write, so a single undo takes the whole drag back. */
+  const setKeyframeEasing = useCallback(
+    (loc: string, instId: string, key: string, t: number, easing: { ease?: Keyframe['ease']; curve?: EaseCurve }) => {
+      const chain = getChain(loc);
+      const next = setEasingInChain(chain, instId, key, t, easing);
+      if (next !== chain) commitChain(loc, next, 'effects.step.curve');
+    },
+    [commitChain, getChain],
+  );
+
   /** An edit of another file, made already: kept as a step, so ⌘Z undoes it in turn with the film's. */
   const record = useCallback((label: string, outside: OutsideStep) => {
     setSteps((s) => pushStep(s, { undo: [], redo: [], label, at: Date.now(), outside }));
@@ -511,7 +521,7 @@ export function useFilm(projectId: string, initial: FilmState | null, onChange: 
     /* FX state bridge: every write above goes through edit(); previewFx deliberately does not. */
     fx: {
       getChain, commitChain, addEffect, addEffectAt, removeEffect, toggleEffect, resetEffect, reorderEffects,
-      updateParam, previewFx, setKeyframe, removeKeyframe,
+      updateParam, previewFx, setKeyframe, removeKeyframe, setKeyframeEasing,
       getPresets, savePreset, applyPreset, deletePreset, renamePreset,
     },
     commitFixed, setFxPreview,
