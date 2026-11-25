@@ -24,6 +24,8 @@ import {
   planRippleTrimTo,
   planRoom,
   planSpeed,
+  planSwap,
+  planSwapGroups,
   slowestSpeed,
   planUnlink,
   ridesOn,
@@ -228,6 +230,30 @@ test('clips put down together: only those whose spot is taken open a track', () 
   const m = model([['v', 0, 2, { link: 'v' }], ['x', 5, 9]], [['s', 0, 2, { link: 'v' }], ['y', 10, 12]]);
   const plan = planMove(m, { ids: ['v', 's'], deltaMs: 4000, pointerMs: 5000, mode: 'place' })!;
   assert.deepEqual(after(m, plan), [[['v', 4, 6]], [['x', 5, 9]], [['s', 4, 6], ['y', 10, 12]]]);
+});
+
+test('⇧ overlapping: a clip put down over its neighbor stays on its track, nothing cut, a hard fade written', () => {
+  const m = model([['a', 0, 2], ['b', 2, 4]]);
+  const plan = planMove(m, { ids: ['a'], deltaMs: 1000, pointerMs: 2000, mode: 'place', overlap: true })!;
+  assert.deepEqual(after(m, plan), [[['a', 1, 3], ['b', 2, 4]]]);
+  const edits = plan.ops.flatMap((o) => (o.op === 'props' ? o.edits : []));
+  assert.deepEqual(edits.filter((e) => e.prop === 'fade'), [{ clip: 'a', prop: 'fade', value: [0, 0] }]);
+});
+
+test('⇧ overlapping on the main track with the magnet: it lies over, nothing is pushed in', () => {
+  const m = model([['a', 0, 2], ['b', 2, 4]]);
+  const plan = planMove(m, { ids: ['a'], deltaMs: 1000, pointerMs: 2000, mode: 'place', magnet: true, overlap: true })!;
+  assert.deepEqual(after(m, plan), [[['a', 1, 3], ['b', 2, 4]]]);
+});
+
+test('⇧ trimming grows an edge into its neighbor; without it the neighbor holds', () => {
+  const m = model([['a', 0, 2], ['b', 2, 4]]);
+  assert.equal(planEdges(m, [{ id: 'a', kind: 'end' }], 1000).deltaMs, 0);
+  const over = planEdges(m, [{ id: 'a', kind: 'end' }], 1000, { magnet: false, linkage: false, overlap: true });
+  assert.equal(over.deltaMs, 1000);
+  assert.deepEqual(after(m, over), [[['a', 0, 3], ['b', 2, 4]]]);
+  const edits = over.ops.flatMap((o) => (o.op === 'props' ? o.edits : []));
+  assert.deepEqual(edits.filter((e) => e.prop === 'fade'), [{ clip: 'a', prop: 'fade', value: [0, 0] }]);
 });
 
 /* ── insert and overwrite ── */
@@ -685,4 +711,58 @@ test('a stretch cut out of the film: what is in it goes, what crosses it is trim
   /* a clip wholly inside goes */
   const n = model([['x', 0, 2], ['y', 2, 3], ['z', 3, 5]]);
   assert.deepEqual(after(n, planCutRange(n, { startMs: 2000, endMs: 3000 })), [[['x', 0, 2], ['z', 2, 4]]]);
+});
+
+/* ── swap (⌃⌥ drag) ── */
+
+test('two clips of one track trade places, each keeping its length and its source', () => {
+  const m = model([['a', 0, 2], ['b', 2, 5, { inMs: 1000 }]]);
+  const plan = planSwap(m, 'a', 'b')!;
+  assert.deepEqual(after(m, plan), [[['b', 0, 3], ['a', 2, 4]]]);
+  assert.equal(plan.landMs, 2000);
+  /* b still shows the same part of its file, from 1 s in */
+  assert.deepEqual(timeOf(m, plan, 'b'), [1, 4]);
+});
+
+test('a longer clip traded with a shorter neighbour lies over it, marked as an overlap so it does not fade', () => {
+  const m = model([['a', 0, 1], ['b', 1, 4]]);
+  const plan = planSwap(m, 'a', 'b')!;
+  assert.deepEqual(after(m, plan), [[['b', 0, 3], ['a', 1, 2]]]);
+  const edits = plan.ops.flatMap((o) => (o.op === 'props' ? o.edits : [])).filter((e) => e.prop === 'fade');
+  assert.deepEqual(edits.map((e) => [e.clip, e.prop, e.value]), [['a', 'fade', [0, 0]], ['b', 'fade', [0, 0]]]);
+});
+
+test('clips on different tracks trade places, each onto the other’s track', () => {
+  const m = model([['a', 0, 2]], [['b', 3, 5]]);
+  const plan = planSwap(m, 'a', 'b')!;
+  assert.deepEqual(after(m, plan), [[['b', 0, 2]], [['a', 3, 5]]]);
+});
+
+test('a swap is refused for a locked track, the same clip, or one that is not there', () => {
+  const m = model([['a', 0, 2]], { locked: true, clips: [['b', 2, 4]] });
+  assert.equal(planSwap(m, 'a', 'b'), null);
+  assert.equal(planSwap(m, 'a', 'a'), null);
+  assert.equal(planSwap(m, 'a', 'x'), null);
+});
+
+/* ── swapping linked groups ── */
+
+test('a linked pair swapped with another pair: pictures trade starts, sounds stay on their track', () => {
+  const m = model([['av', 0, 2], ['bv', 2, 4]], [['aa', 0, 2], ['ba', 2, 4]]);
+  const plan = planSwapGroups(m, 'av', 'bv', ['aa'], ['ba'])!;
+  assert.deepEqual(after(m, plan), [[['bv', 0, 2], ['av', 2, 4]], [['ba', 0, 2], ['aa', 2, 4]]]);
+  assert.equal(plan.landMs, 2000);
+});
+
+test('a pair on another picture track: the pictures trade tracks, the sounds stay where they are', () => {
+  const m = model([['av', 0, 2]], [['bv', 3, 5]], [['aa', 0, 2], ['ba', 3, 5]]);
+  const plan = planSwapGroups(m, 'av', 'bv', ['aa'], ['ba'])!;
+  assert.deepEqual(after(m, plan), [[['bv', 0, 2]], [['av', 3, 5]], [['ba', 0, 2], ['aa', 3, 5]]]);
+});
+
+test('a linked swap is refused when a linked clip is missing or on a locked track', () => {
+  const locked = model([['av', 0, 2], ['bv', 4, 6]], { locked: true, clips: [['aa', 0, 2], ['ba', 4, 6]] });
+  assert.equal(planSwapGroups(locked, 'av', 'bv', ['aa'], ['ba']), null);
+  const m = model([['av', 0, 2], ['bv', 4, 6]], [['aa', 0, 2], ['ba', 4, 6]]);
+  assert.equal(planSwapGroups(m, 'av', 'bv', ['nope'], ['ba']), null);
 });

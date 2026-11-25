@@ -12,6 +12,8 @@ import { anchorTime, type Anchor } from '@/editor/player';
 import { useT } from '@/i18n';
 import { STILL_DROP_MS } from '@/lib/asset-timeline';
 import type { SourceRange } from '@/lib/media-place';
+import { clearResourceDrag, dragPicture, setResourceDragData } from '@/lib/resource-drag';
+import { marksOf, rangeOfMarks, setMarksOf, type SourceMarks } from '@/lib/source-marks';
 import { exactRate, formatTimecode, snapToFrame, useTimecodeFps } from '@/lib/timecode';
 import { cuePlain, readVtt } from '../../../../src/captions.mjs';
 import { type MediaSources, type WorkspaceResource } from '@/lib/workspace-resources';
@@ -22,26 +24,14 @@ import { PANE_BTN, PANE_ICON } from './dock-pane-bar';
 import { Tooltip } from './Tooltip';
 import { ViewerBar } from './ViewerBar';
 
-/** A file's in and out marks (its own seconds), kept while Studio is open: back on a file, its marks are there. */
-type Marks = { in: number | null; out: number | null };
-const marksByPath = new Map<string, Marks>();
-
-/** The marked part as the timeline takes it (ms of the file), or null for all of it. */
-function rangeOf(marks: Marks, duration: number): SourceRange | null {
-  if (marks.in == null && marks.out == null) return null;
-  const inSec = marks.in ?? 0;
-  const outSec = marks.out ?? duration;
-  return outSec > inSec ? { inMs: Math.round(inSec * 1000), outMs: Math.round(outSec * 1000) } : null;
-}
-
 /**
  * The source's keys while it is up (before the editor's own: these are the source monitor's): I / O mark, X lets the
  * marks go, `,` / `.` put the part marked on the film (by default; lib/keymap). Not while typing.
  */
 function useSourceKeys(path: string, time: number, duration: number, onPlace: SourcePreviewProps['onPlace']) {
-  const [marks, setMarksState] = React.useState<Marks>(() => marksByPath.get(path) ?? { in: null, out: null });
-  React.useEffect(() => { setMarksState(marksByPath.get(path) ?? { in: null, out: null }); }, [path]);
-  const setMarks = React.useCallback((next: Marks) => { marksByPath.set(path, next); setMarksState(next); }, [path]);
+  const [marks, setMarksState] = React.useState<SourceMarks>(() => marksOf(path));
+  React.useEffect(() => { setMarksState(marksOf(path)); }, [path]);
+  const setMarks = React.useCallback((next: SourceMarks) => { setMarksOf(path, next); setMarksState(next); }, [path]);
   const now = React.useRef({ time, duration, marks });
   now.current = { time, duration, marks };
   React.useEffect(() => {
@@ -51,15 +41,15 @@ function useSourceKeys(path: string, time: number, duration: number, onPlace: So
       const { time: at, duration: dur, marks: m } = now.current;
       const action = keyAction(e);
       /* on the file's own frame grid, as the film's marks are on the film's */
-      const sec = Math.min(dur, snapToFrame(at * 1000) / 1000);
-      let next: Marks | null = null;
-      if (action === 'mark-in') next = { in: sec, out: m.out != null && m.out > sec ? m.out : null };
-      else if (action === 'mark-out') next = { in: m.in != null && m.in < sec ? m.in : null, out: sec };
-      else if (action === 'clear-range') next = { in: null, out: null };
+      const ms = Math.round(Math.min(dur, snapToFrame(at * 1000) / 1000) * 1000);
+      let next: SourceMarks | null = null;
+      if (action === 'mark-in') next = { inMs: ms, outMs: m.outMs != null && m.outMs > ms ? m.outMs : null };
+      else if (action === 'mark-out') next = { inMs: m.inMs != null && m.inMs < ms ? m.inMs : null, outMs: ms };
+      else if (action === 'clear-range') next = { inMs: null, outMs: null };
       else if ((action === 'insert-source' || action === 'overwrite-source') && onPlace) {
         e.preventDefault();
         e.stopPropagation();
-        onPlace(action === 'insert-source' ? 'insert' : 'overwrite', rangeOf(m, dur));
+        onPlace(action === 'insert-source' ? 'insert' : 'overwrite', rangeOfMarks(m, dur * 1000));
         return;
       } else return;
       e.preventDefault();
@@ -76,13 +66,16 @@ function useSourceKeys(path: string, time: number, duration: number, onPlace: So
  * Where the source is, as a line across the viewer: the part played filled, a knob while the pointer is over it or
  * dragging. Clicking anywhere on it goes there; dragging scrubs.
  */
-function Scrubber({ time, duration, onSeek, label, marks }: { time: number; duration: number; onSeek: (sec: number) => void; label: string; marks?: Marks }) {
+function Scrubber({ time, duration, onSeek, label, marks }: { time: number; duration: number; onSeek: (sec: number) => void; label: string; marks?: SourceMarks }) {
   const [dragging, setDragging] = React.useState(false);
   const at = (e: React.PointerEvent<HTMLDivElement>) => {
     const r = e.currentTarget.getBoundingClientRect();
     return Math.max(0, Math.min(1, (e.clientX - r.left) / Math.max(1, r.width))) * duration;
   };
   const part = duration > 0 ? Math.min(1, Math.max(0, time / duration)) : 0;
+  /* the marks are held in the file's ms, the line works in seconds */
+  const inSec = marks?.inMs != null ? marks.inMs / 1000 : null;
+  const outSec = marks?.outMs != null ? marks.outMs / 1000 : null;
   return (
     <div
       role="slider"
@@ -101,14 +94,14 @@ function Scrubber({ time, duration, onSeek, label, marks }: { time: number; dura
         <div className="absolute inset-y-0 left-0 bg-[var(--accent)]" style={{ width: `${part * 100}%` }} />
       </div>
       {/* the part marked with I and O: a band over the line, its ends standing up from it */}
-      {marks && duration > 0 && (marks.in != null || marks.out != null) ? (() => {
-        const from = Math.max(0, Math.min(1, (marks.in ?? 0) / duration));
-        const to = Math.max(0, Math.min(1, (marks.out ?? duration) / duration));
+      {marks && duration > 0 && (inSec != null || outSec != null) ? (() => {
+        const from = Math.max(0, Math.min(1, (inSec ?? 0) / duration));
+        const to = Math.max(0, Math.min(1, (outSec ?? duration) / duration));
         return (
-          <span aria-hidden data-source-marks={`${marks.in ?? ''}-${marks.out ?? ''}`} className="pointer-events-none absolute inset-y-0" style={{ left: `${from * 100}%`, width: `${Math.max(0, to - from) * 100}%` }}>
+          <span aria-hidden data-source-marks={`${inSec ?? ''}-${outSec ?? ''}`} className="pointer-events-none absolute inset-y-0" style={{ left: `${from * 100}%`, width: `${Math.max(0, to - from) * 100}%` }}>
             <span className="absolute inset-x-0 top-1/2 h-1 -translate-y-1/2 rounded-full bg-[var(--accent)] opacity-70" />
-            {marks.in != null ? <span className="absolute -top-0.5 bottom-[-2px] left-0 w-[2px] rounded-full bg-[var(--accent)]" /> : null}
-            {marks.out != null ? <span className="absolute -top-0.5 bottom-[-2px] right-0 w-[2px] rounded-full bg-[var(--accent)]" /> : null}
+            {inSec != null ? <span className="absolute -top-0.5 bottom-[-2px] left-0 w-[2px] rounded-full bg-[var(--accent)]" /> : null}
+            {outSec != null ? <span className="absolute -top-0.5 bottom-[-2px] right-0 w-[2px] rounded-full bg-[var(--accent)]" /> : null}
           </span>
         );
       })() : null}
@@ -123,12 +116,12 @@ function Scrubber({ time, duration, onSeek, label, marks }: { time: number; dura
 /** The source's own transport: its scrub line, then the bar the film's viewer has (time, play, and its name). */
 function SourceBar({ time, duration, playing, onToggle, onSeek, disabled, marks, onFullscreen }: {
   time: number; duration: number; playing: boolean; onToggle: () => void; onSeek: (sec: number) => void; disabled?: boolean;
-  marks?: Marks;
+  marks?: SourceMarks;
   onFullscreen: () => void;
 }) {
   const t = useT();
-  const marked = marks && (marks.in != null || marks.out != null)
-    ? `${formatTimecode((marks.in ?? 0) * 1000, { hours: false })} – ${formatTimecode((marks.out ?? duration) * 1000, { hours: false })}`
+  const marked = marks && (marks.inMs != null || marks.outMs != null)
+    ? `${formatTimecode(marks.inMs ?? 0, { hours: false })} – ${formatTimecode(marks.outMs ?? duration * 1000, { hours: false })}`
     : null;
   return (
     <div className="shrink-0 pt-1">
@@ -220,6 +213,21 @@ function MediaPreviewPane({ file, sources, onClose, onPlace }: SourcePreviewProp
   /* a still has no part to mark: `,` and `.` put it whole */
   const marks = useSourceKeys(file.path, timed ? time : 0, timed ? duration : 0, onPlace);
 
+  /* dragging the source onto the timeline: the part marked with I and O, or all of it (lib/source-marks) */
+  const onDragStart = (e: React.DragEvent) => {
+    if (!timed) return;
+    const range = rangeOfMarks(marks, duration * 1000);
+    setResourceDragData(e.dataTransfer, {
+      path: file.path,
+      name: file.name,
+      kind: file.kind,
+      ...(file.durationMs != null ? { durationMs: file.durationMs } : {}),
+      ...(range ?? {}),
+    });
+    dragPicture(e);
+    e.dataTransfer.effectAllowed = 'copyMove';
+  };
+
   const toggle = React.useCallback(() => {
     const media = mediaRef.current;
     if (!media) return;
@@ -279,6 +287,9 @@ function MediaPreviewPane({ file, sources, onClose, onPlace }: SourcePreviewProp
             preload="auto"
             className={FIT}
             style={fitted(shape)}
+            draggable={timed}
+            onDragStart={onDragStart}
+            onDragEnd={() => clearResourceDrag()}
             {...mediaEvents}
             onLoadedMetadata={(e) => { shapeOf(e.currentTarget.videoWidth, e.currentTarget.videoHeight); mediaEvents.onLoadedMetadata?.(e); }}
           />
@@ -286,7 +297,13 @@ function MediaPreviewPane({ file, sources, onClose, onPlace }: SourcePreviewProp
           <img data-asset-preview-control="" src={src} alt={file.name} className={FIT} style={fitted(shape)} onError={() => setFailed(true)}
             onLoad={(e) => shapeOf(e.currentTarget.naturalWidth, e.currentTarget.naturalHeight)} />
         ) : file.kind === 'audio' ? (
-          <div data-asset-preview-control="" className="relative h-[42%] w-full max-w-[920px] overflow-hidden rounded-md">
+          <div
+            data-asset-preview-control=""
+            className="relative h-[42%] w-full max-w-[920px] overflow-hidden rounded-md"
+            draggable={timed}
+            onDragStart={onDragStart}
+            onDragEnd={() => clearResourceDrag()}
+          >
             <MediaPreview file={file} sources={sources} />
             {duration > 0 ? <span className="pointer-events-none absolute inset-y-0 w-px bg-white/90" style={{ left: `${(time / duration) * 100}%` }} /> : null}
             <audio key={file.path} ref={mediaRef} src={src} preload="auto" autoPlay {...mediaEvents} />

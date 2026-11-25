@@ -34,6 +34,7 @@ import { isLibraryText, layoutTracks, type TimelineBlock, type TimelineTrack } f
 import { organizeTracks } from '@/lib/organize-tracks';
 import { useAgentWorking } from '@/lib/agent-working';
 import { filmClipHeard, filmClipKind, filmDocLoc, filmSrcIsPage, filmSrcKind, filmTrackBadges, parseFilmDocLoc, type FilmBox, type FilmDoc, type FilmOverride } from '@/lib/film';
+import { setMarksOf } from '@/lib/source-marks';
 import { exactRate, footageFps, setTimecodeFps, snapToFrame, stepFrames } from '@/lib/timecode';
 import { JUMP_FRAMES, loopBack, playStart, shuttleRate } from '@/lib/timeline-keys';
 import { comboOf, parseCombo } from '@/lib/keymap';
@@ -6102,6 +6103,17 @@ export function ProjectView({ projectId, onProject, onLeave }: {
                     onCompound={(blocks) => { if (structureLocked) { lockNote(); return; } void makeCompound(blocks).then((err) => { if (err) toast.showError(err); }); }}
                     onUncompound={(block) => { if (structureLocked) { lockNote(); return; } void breakCompound(block).then((err) => { if (err) toast.showError(err); }); }}
                     onEnterCompound={enterCompound}
+                    onOpenSource={(block) => {
+                      if (!block.src) return;
+                      const path = srcOutOf(block.src.split('#')[0]!, folder);
+                      const file = listing?.files.find((f) => f.path === path);
+                      if (!file) return;
+                      /* the part this clip uses, marked I / O in the preview it opens: drag it back and it is that part */
+                      const inMs = block.inMs ?? 0;
+                      const outMs = inMs + Math.round((block.endMs - block.startMs) * (block.speed ?? 1));
+                      setMarksOf(path, { inMs, outMs });
+                      pickMedia(file);
+                    }}
                     crumb={loaded?.outer ? { outer: loaded.outer.name, name: loaded.outer.folder, onBack: () => onProject(loaded.outer!.id) } : null}
                     onEditBlocks={editBlocks}
                     onEditOps={guardedEditOps}

@@ -1,6 +1,7 @@
 /**
- * Dragging on the timeline: a clip moved (or copied, ⌥ at the press or ⇧ held), an edge trimmed, a speed changed by an
- * edge. Press, follow the pointer, write the result to film.html on release.
+ * Dragging on the timeline: a clip moved (the copy key held: a copy where it is let go; ⇧ over another clip: an overlap
+ * on its track), an edge trimmed (⇧: into its neighbor, an overlap), a speed changed by an edge. Press, follow the
+ * pointer, write the result to film.html on release.
  *
  * Clips are a projection of the evaluated film, not data to change freely: release sends an edit and the timeline
  * redraws from the film that comes back. Two consequences:
@@ -26,6 +27,7 @@ import {
   groupLaneShift,
   MIN_BLOCK_MS,
   moveDestFor,
+  rangeOverlaps,
   snapTargetsFor,
   SNAP_THRESHOLD_PX,
   trimFence,
@@ -44,6 +46,8 @@ import {
   planMove,
   planRippleTrim,
   planSpeed,
+  planSwap,
+  planSwapGroups,
   sourceLeftMs,
   type EditModel,
   type EditPlan,
@@ -135,6 +139,8 @@ export interface DragPreview {
   mode: GestureMode;
   /** A move that copies (⌥ at the press, ⇧ held): the clips stay and copies land where they are let go. */
   copying: boolean;
+  /** ⌃⌥ over another clip: that clip is the one to trade places with, drawn marked. */
+  swapTargetId: string | null;
   /** A move: put down (a taken spot opens a track) or inserted (pushing what follows on). */
   editMode: MoveMode;
   /** Clips in hand the move puts on a new track because their spot is taken: block id → the track's film.html place. */
@@ -154,8 +160,9 @@ export interface BlockDrag {
   saving: boolean;
   error: string | null;
   /**
-   * Attached to the clip body and its edges. `selected`: the clips moving along (a move). ⇧ held on a move copies, and
-   * may be pressed or let go mid-drag to switch between moving and copying. ⌥ held pauses snapping for the gesture.
+   * Attached to the clip body and its edges. `selected`: the clips moving along (a move). The copy key held (Settings ›
+   * Keyboard shortcuts, ⌥ by default) copies, and may be pressed or let go mid-drag. ⇧ on a move over taken time lies the
+   * clips over it, ⇧ on an edge trims into the neighbor. ⌥ held pauses snapping for the gesture.
    */
   start: (e: React.PointerEvent, block: TimelineBlock, mode: GestureMode, selected?: readonly string[]) => void;
   /** Whether a clip can move / be trimmed: decides handles and cursors. */
@@ -302,12 +309,15 @@ export function useBlockDrag(opts: {
     const partnersOf = (b: TimelineBlock): TimelineBlock[] => (b.clipId
       ? linkedIds(model, [b.clipId]).filter((id) => id !== b.clipId).map((id) => blockOfClip.get(id)).filter(writable)
       : []);
-    /* a move takes the rest of the selection (and the clips linked to it, when the selection did not already) */
+    /* the rest of the selection (⇧ click adds, and the group drags along): a swap is a one-clip gesture, no group */
+    const companions = mode === 'move'
+      ? dragCompanions(block.id, selected ?? latest.current.selectedIds ?? []).filter((id) => id !== block.id)
+      : [];
+    /* the clips linked to this one: a move takes them along, and a swap trades them with the target's */
+    const linked = mode === 'move' ? partnersOf(block) : [];
     const crowd = mode === 'move'
-      ? [...new Set([
-        ...dragCompanions(block.id, selected ?? latest.current.selectedIds ?? []),
-        ...partnersOf(block).map((b) => b.id),
-      ])].filter((id) => id !== block.id).map((id) => allBlocks.find((b) => b.id === id)).filter(writable)
+      ? [...new Set([...companions, ...linked.map((b) => b.id)])]
+        .map((id) => allBlocks.find((b) => b.id === id)).filter(writable)
       : [];
     const partners = mode === 'move' ? [] : partnersOf(block);
     const ids = [block.clipId!, ...(mode === 'move' ? crowd : partners).map((b) => b.clipId!)];
@@ -325,13 +335,17 @@ export function useBlockDrag(opts: {
     let dragging = false;
     let last: DragPreview | null = null;
     let lastPlan: EditPlan | null = null;
+    /* a swap in hand (⌃⌥ over another clip): its history step says so */
+    let swapped = false;
     let lastEv: PointerEvent | null = null;
     /* ⌥ while moving: snapping paused for the gesture */
     let altNow = false;
-    /* ⇧: a move copies, and it may be pressed or let go mid-drag */
+    /* ⇧: a trim overlaps (and a move over taken time); ⌃ / ⌘: the copy key, whichever Settings set. Any may be pressed
+       or let go mid-drag */
     let shiftNow = e.shiftKey;
-    /** Whether this move copies right now (⇧ held). */
-    const copying = (): boolean => mode === 'move' && shiftNow;
+    let ctrlNow = e.ctrlKey;
+    let metaNow = e.metaKey;
+    let ripplingNow = ripple;
     let edgeRaf = 0;
 
     /** A plan's places by block id (the halves an edit cuts off are not blocks yet: not drawn until written). */
@@ -348,6 +362,7 @@ export function useBlockDrag(opts: {
     const apply = (): void => {
       const ev = lastEv;
       if (!ev || !dragging) return;
+      swapped = false;
       const { model: m, prefs: p } = latest.current;
       /* while auto-scrolling the pointer stands still: add what was scrolled, or the clip stops at the window edge */
       const scrolled = (latest.current.scrollEl?.current?.scrollLeft ?? startScrollLeft) - startScrollLeft;
@@ -366,6 +381,7 @@ export function useBlockDrag(opts: {
         id: block.id, moves: [] as BlockMove[], landMoves: [] as BlockMove[], offsetY: 0, hoverLane: homeLaneIndex,
         band: 'body' as DropBand, drop: { action: 'stay' } as TrackDrop, laneDelta: 0, trackMoves: [], droppable: true,
         landed: false, mode, copying: false, editMode: 'place' as MoveMode, opens: new Map<string, number>(), insertAtMs: null,
+        swapTargetId: null,
       };
 
       if (speedEdge) {
@@ -420,20 +436,25 @@ export function useBlockDrag(opts: {
 
       if (mode !== 'move') {
         /* a trim: the clips stay on their rows; the plan says where every edge lands. Rippling (the main track with the
-           magnet), the neighbor is no fence: it moves along */
-        const out = applyDrag(geom, edgeMode, deltaMs, targets, pxPerMs, block.room, undefined, ripple ? undefined : fence);
+           magnet), the neighbor is no fence: it moves along. With ⇧ the neighbor is no fence either: the edge grows into
+           it and the clip overlaps it (lib/timeline-edit, overlap) */
+        const overlapTrim = shiftNow;
+        const rippling = ripple && !overlapTrim;
+        ripplingNow = rippling;
+        const out = applyDrag(geom, edgeMode, deltaMs, targets, pxPerMs, block.room, undefined, rippling || overlapTrim ? undefined : fence);
         const edge = mode === 'trim-end' ? 'end' : 'start';
         const want = edge === 'end' ? out.endMs - geom.endMs : out.startMs - geom.startMs;
-        const plan = ripple
-          ? planRippleTrim(m, ids, edge, want, switchesOf(p))
-          : planEdges(m, ids.map((id) => ({ id, kind: edge })), want, switchesOf(p));
+        const sw = overlapTrim ? { ...switchesOf(p), overlap: true } : switchesOf(p);
+        const plan = rippling
+          ? planRippleTrim(m, ids, edge, want, sw)
+          : planEdges(m, ids.map((id) => ({ id, kind: edge })), want, sw);
         const snappedTo = plan.deltaMs === want ? out.snappedTo : null;
         const own = plan.placed.get(block.clipId!);
         /* how much source is left past that edge once it moved (pulled out, the edge moves away from the clip) */
         const left = (sourceLeftMs(m, block.clipId!, edge) ?? Infinity) - (edge === 'end' ? plan.deltaMs : -plan.deltaMs);
         const tip: GestureTip = {
-          kind: ripple ? 'ripple' : 'trim', deltaMs: plan.deltaMs, lengthMs: own ? own.endMs - own.startMs : geom.endMs - geom.startMs,
-          atMs: edge === 'end' || ripple ? (own?.endMs ?? geom.endMs) : (own?.startMs ?? geom.startMs), lane: homeLaneIndex,
+          kind: rippling ? 'ripple' : 'trim', deltaMs: plan.deltaMs, lengthMs: own ? own.endMs - own.startMs : geom.endMs - geom.startMs,
+          atMs: edge === 'end' || rippling ? (own?.endMs ?? geom.endMs) : (own?.startMs ?? geom.startMs), lane: homeLaneIndex,
           ...(left < 1 ? { sourceEnd: true } : {}),
         };
         lastPlan = plan;
@@ -457,6 +478,51 @@ export function useBlockDrag(opts: {
       const hit = latest.current.laneHitAtY?.(ev.clientY) ?? { lane: homeLaneIndex, band: 'body' as const };
       const out = applyDrag(geom, 'move', deltaMs, targets, pxPerMs, block.room, crowd);
       const grouped = crowd.length > 0 && homeLaneIndex >= 0;
+      /* ⌃⌥ both held, over another clip: the two trade places (lib/timeline-edit planSwap); linked clips trade with
+         the target's, if it has any, as a pair */
+      const swapNow = companions.length === 0 && ctrlNow && altNow;
+      if (swapNow && hit.lane >= 0) {
+        const pointerMs = grabMs + deltaMs;
+        const target = latest.current.lanes[hit.lane]?.blocks.find((b) => b.id !== block.id
+          && writable(b) && !crowd.some((x) => x.id === b.id)
+          && pointerMs >= b.startMs && pointerMs < b.endMs);
+        const linkedA = linked.map((b) => b.clipId!);
+        const linkedB = target ? partnersOf(target).map((b) => b.clipId!) : [];
+        const plan = target?.clipId
+          ? linkedA.length || linkedB.length
+            ? planSwapGroups(m, block.clipId!, target.clipId, linkedA, linkedB)
+            : planSwap(m, block.clipId!, target.clipId)
+          : null;
+        if (target && plan) {
+          swapped = true;
+          lastPlan = plan;
+          document.body.style.cursor = 'grabbing';
+          const own = plan.placed.get(block.clipId!);
+          const startMs = own?.startMs ?? target.startMs;
+          const endMs = own?.endMs ?? target.startMs + (geom.endMs - geom.startMs);
+          last = {
+            ...base,
+            startMs,
+            endMs,
+            landStartMs: startMs,
+            landEndMs: endMs,
+            /* the target clip's place, drawn there by its ghost until it is written */
+            snappedTo: null,
+            offsetY,
+            hoverLane: hit.lane,
+            band: hit.band,
+            drop: { action: 'stay' },
+            droppable: true,
+            copying: false,
+            swapTargetId: target.id,
+            editMode: 'place',
+            ghosts: ghostsOf(plan, new Set([block.id])),
+            tip: null,
+          };
+          setPreview(last);
+          return;
+        }
+      }
       /* a group above every row or below every row: new tracks there, one per track it came from (as one clip does) */
       const onFilm = groupLanes.filter((lane) => lane.docIndex != null);
       const groupOpens = grouped && onFilm.length
@@ -486,15 +552,18 @@ export function useBlockDrag(opts: {
        * one clip, put down.
        */
       const destLane = drop.action === 'move' ? singleLanes.find((l) => l.docIndex === drop.trackIndex) : singleLanes[homeLaneIndex];
-      const flush = !grouped && snapping && drop.action !== 'insert'
+      /* the copy key held (Settings › Keyboard shortcuts, ⌥ by default): the clips land where the hand is, these stay */
+      const copies = !swapNow && !grouped && (p.dragCopy === 'alt' ? altNow : p.dragCopy === 'ctrl' ? ctrlNow : p.dragCopy === 'meta' ? metaNow : false);
+      /* ⇧ 落点被占：同轨硬叠（不切割、不新开旁轨） */
+      const overlapMove = shiftNow && !copies && !grouped && drop.action !== 'insert'
+        && rangeOverlaps({ startMs: out.startMs, endMs: out.endMs }, destLane?.occupied ?? []);
+      const flush = !grouped && snapping && drop.action !== 'insert' && !overlapMove
         ? flushShiftMs({ startMs: out.startMs, endMs: out.endMs }, destLane?.occupied ?? [], SNAP_THRESHOLD_PX / pxPerMs)
         : null;
-      /* a copy (⇧ held) is always put down */
-      const copies = copying();
       const editMode: MoveMode = 'place';
       /* onto the main track with the magnet it goes in between: the insert point decides, not a snap */
       const landsOn = groupOpens != null ? null : drop.action === 'move' ? drop.trackIndex : drop.action === 'stay' ? homeLane?.docIndex : null;
-      const mainInsert = !grouped && magnetOn(m, landsOn, p.magnet);
+      const mainInsert = !grouped && !overlapMove && magnetOn(m, landsOn, p.magnet);
       const settle = editMode === 'place' && !mainInsert ? flush : null;
       const to = new Map<string, TrackDest>();
       if (drop.action === 'move') to.set(block.clipId!, drop.trackIndex);
@@ -506,10 +575,10 @@ export function useBlockDrag(opts: {
       if (groupOpens != null) for (const b of [block, ...crowd]) if (b.clipId) to.set(b.clipId, { insert: groupOpens });
       const outside = overHostPanel(ev);
       const moveBy = out.startMs + (settle?.shiftMs ?? 0) - geom.startMs;
-      /* ⇧ held: copies land there, the clips stay (planCopies) */
+      /* the copy key held: copies land there, the clips stay (planCopies) */
       const plan = outside || drop.action === 'refuse' || !shift.ok ? null : copies
         ? planCopies(m, { ids, deltaMs: moveBy, to, pointerMs: grabMs + deltaMs, ...switchesOf(p) })
-        : planMove(m, { ids, deltaMs: moveBy, pointerMs: grabMs + deltaMs, to, mode: editMode, ...switchesOf(p) });
+        : planMove(m, { ids, deltaMs: moveBy, pointerMs: grabMs + deltaMs, to, mode: editMode, ...switchesOf(p), ...(overlapMove ? { overlap: true } : {}) });
       lastPlan = plan;
       document.body.style.cursor = outside || copies ? 'copy' : 'grabbing';
       const landed = plan?.placed.get(block.clipId!);
@@ -605,10 +674,8 @@ export function useBlockDrag(opts: {
         document.body.style.userSelect = 'none';
       }
       lastEv = ev;
-      if (mode === 'move') {
-        altNow = ev.altKey;
-        shiftNow = ev.shiftKey;
-      }
+      if (mode === 'move') { altNow = ev.altKey; ctrlNow = ev.ctrlKey; metaNow = ev.metaKey; }
+      shiftNow = ev.shiftKey;
       scheduleApply();
       if (!edgeRaf) edgeRaf = window.requestAnimationFrame(nudgeScroll);
     };
@@ -616,9 +683,15 @@ export function useBlockDrag(opts: {
     /* pressing or releasing ⌥ or ⇧ sends no pointer move, yet people press one to see the result at once */
     const key = (ev: KeyboardEvent): void => {
       if (ev.key === 'Escape') { ev.preventDefault(); cancel(); return; }
-      if (!dragging || mode !== 'move' || (ev.key !== 'Alt' && ev.key !== 'Shift')) return;
-      if (ev.key === 'Alt') altNow = ev.type === 'keydown';
-      else shiftNow = ev.type === 'keydown';
+      if (!dragging || (ev.key !== 'Alt' && ev.key !== 'Shift' && ev.key !== 'Control' && ev.key !== 'Meta')) return;
+      const on = ev.type === 'keydown';
+      if (ev.key === 'Alt') {
+        /* ⌥ is the move's: a trim's edges do not read it */
+        if (mode !== 'move') return;
+        altNow = on;
+      } else if (ev.key === 'Shift') shiftNow = on;
+      else if (ev.key === 'Control') ctrlNow = on;
+      else metaNow = on;
       scheduleApply();
     };
 
@@ -644,10 +717,8 @@ export function useBlockDrag(opts: {
       if (ev.pointerId !== pointerId) return;
       if (dragging) {
         lastEv = ev;
-        if (mode === 'move') {
-          altNow = ev.altKey;
-          shiftNow = ev.shiftKey;
-        }
+        if (mode === 'move') { altNow = ev.altKey; ctrlNow = ev.ctrlKey; metaNow = ev.metaKey; }
+        shiftNow = ev.shiftKey;
         cancelApply();
         apply();
       }
@@ -682,8 +753,8 @@ export function useBlockDrag(opts: {
       pendingSaves.current += 1;
       setSaving(true);
       setPreview(held);
-      const copied = copying();
-      const label = copied ? `history.stepDuplicated|${block.clipId}` : stepOf(mode, ripple, block.clipId!);
+      const copied = last.copying;
+      const label = copied ? `history.stepDuplicated|${block.clipId}` : swapped ? `history.stepSwapped|${block.clipId}` : stepOf(mode, ripplingNow, block.clipId!);
       /* the copies' places, and what was here before them: they are new clips to be picked once drawn */
       const spans = copied ? [...lastPlan.placed.values()].flatMap((p) => (p ? [{ startMs: p.startMs, endMs: p.endMs }] : [])) : [];
       const before = new Set(latest.current.allBlocks.flatMap((b) => (b.clipId ? [b.clipId] : [])));

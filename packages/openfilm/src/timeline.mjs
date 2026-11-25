@@ -264,7 +264,9 @@ function dress(c, row) {
   if (c.span) c.el.style.setProperty('--clip-length', `${Math.round(c.span.length * 1000) / 1000}s`);
   moving(c);
   if (c.kind === 'page' && !c.el.style.border) c.el.style.border = '0';
-  c.el.style.zIndex = String(doc.tracks.length - c.ti); // track 0 on top
+  /* track 0 on top; within a track the later a clip starts the higher it stacks, so a clip overlapping an earlier
+     one on its own track shows over it (a same-track overlap, see autoCrossfadeFades) */
+  c.el.style.zIndex = String((doc.tracks.length - c.ti) * 10000 + Math.min(9999, clips.filter((x) => x.ti === c.ti && x.at < c.at - SAME_TIME).length));
   /* a page coming on shows once it is drawn (see draw) */
   c.el.style.visibility = c.shown && !c.coming ? 'visible' : 'hidden';
   place(c, row.box);
@@ -696,7 +698,7 @@ function setRenders(list) {
 function playRenders(t, play) {
   const on = play ? renders.find((r) => play.now >= r.at && play.now < r.end) ?? null : null;
   for (const r of renders) {
-    Object.assign(r.el.style, { width: stage.w + 'px', height: stage.h + 'px', zIndex: String(doc.tracks.length + 1) });
+    Object.assign(r.el.style, { width: stage.w + 'px', height: stage.h + 'px', zIndex: String((doc.tracks.length + 1) * 10000) });
     if (r === on) continue;
     if (play && r.at > play.now && r.at - play.now < WAKE_AHEAD * play.rate) {
       if (!r.awake) { r.el.preload = 'auto'; r.el.src = r.row.src; r.awake = true; }
@@ -1378,7 +1380,8 @@ async function syncCaptions(value) {
     }
     layer.hidden = Boolean(track.hidden);
     layer.locked = Boolean(track.locked);
-    layer.el.style.zIndex = String(value.tracks.length - ti); // track 0 on top
+    /* track 0 on top; within its track a clip's layer stays over every clip of it (see dress's z-index) */
+    layer.el.style.zIndex = String((value.tracks.length - ti) * 10000 + 9999);
     Object.assign(layer.el.style, { width: stage.w + 'px', height: stage.h + 'px' });
     layer.read ??= readCaptions(layer);
     await layer.read;

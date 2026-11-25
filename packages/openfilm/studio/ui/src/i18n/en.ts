@@ -759,6 +759,7 @@ export const en = {
     stepRemove: 'Delete',
     stepRemoved: 'Deleted {clip}',
     stepMoved: 'Moved {clip}',
+    stepSwapped: 'Swapped {clip}',
     stepTrimmed: 'Trimmed {clip}',
     stepSplit: 'Split {clip}',
     stepDetachAudio: 'Detached the audio of {clip}',
@@ -2196,6 +2197,7 @@ export const en = {
     menuCompound: 'New compound clip',
     compoundClip: 'Compound clip',
     compoundOpenHint: 'Compound clip · Double-click to open',
+    sourceOpenHint: 'Double-click to open in the source monitor',
     menuEnterCompound: 'Open compound clip',
     menuUncompound: 'Break apart compound clip',
     menuDetachAudioNone: 'This video has no sound',
@@ -2908,7 +2910,7 @@ export const en = {
       cancelText: "Cancel text edit / deselect",
       splitModeAll: 'With the split tool, click with it held: every track is cut there',
       snapHold: 'Hold while dragging: snapping is paused',
-      copyDrag: 'Drag a clip with Shift held: a copy goes where you let go, the clip stays',
+      copyDrag: "Drag-copy key: hold it while dragging a clip and it is copied where you let go",
       customName: "Custom {n}",
       scheme: "Shortcut scheme",
       restore: "Restore defaults",
@@ -3786,6 +3788,7 @@ export const en = {
     /* `add` is a namespace: the add button reads effects.add.label, the empty menu reads effects.add.empty. */
     add: { label: 'Add effect', empty: 'Nothing to add here yet.' },
     category: {
+      color: 'Color',
       motion: 'Motion',
       adjust: 'Adjust',
       'blur-sharpen': 'Blur & sharpen',
@@ -3840,6 +3843,17 @@ export const en = {
       hue: { title: 'Hue', description: 'Shift every color around the wheel.', icon: 'Palette' },
       grayscale: { title: 'Grayscale', description: 'Turn the picture black and white.', icon: 'CircleHalf' },
     },
+    /* P1: grading. The LUT is an approximation, and the description says so. */
+    color: {
+      primary: { title: 'Primary correction', description: 'Even out the picture with temperature, tint, exposure, contrast and saturation.', icon: 'SlidersHorizontal' },
+      wheels: { title: 'Color wheels', description: 'Tint the shadows, midtones and highlights separately.', icon: 'Palette' },
+      lut: { title: 'LUT', description: 'Import a .cube lookup table. Approximated by a color matrix and gray-axis curves: close to, but not identical with, a desktop 3D LUT.', icon: 'Layers' },
+    },
+    lut: {
+      import: 'Import .cube',
+      replace: 'Replace LUT',
+      invalid: 'Cannot read that LUT',
+    },
     blur: {
       gaussian: { title: 'Gaussian blur', description: 'Soften the picture evenly.' },
       sharpen: { title: 'Sharpen', description: 'Bring out fine detail and edges.' },
@@ -3886,6 +3900,19 @@ export const en = {
       position: 'Position',
       blur: 'Blur',
       spread: 'Spread',
+      temperature: 'Temperature',
+      tint: 'Tint',
+      exposure: 'Exposure',
+      contrast: 'Contrast',
+      saturation: 'Saturation',
+      shadowHue: 'Shadow hue',
+      shadowAmount: 'Shadow strength',
+      midHue: 'Midtone hue',
+      midAmount: 'Midtone strength',
+      highHue: 'Highlight hue',
+      highAmount: 'Highlight strength',
+      strength: 'Strength',
+      lut: 'LUT file',
     },
     /* E-13: the diamond by a parameter, the frames' strip, and what each frame reads at the playhead */
     keyframe: {

@@ -21,6 +21,8 @@ const sameValue = (a: EffectParamValue, b: EffectParamValue): boolean =>
 
 /** Clamp one value to a spec. Invalid values fall back to the spec's default; never throws. */
 export function clampParam(value: unknown, spec: ParamSpec): EffectParamValue {
+  /* an imported file is one opaque string: no range to clamp, and an empty string is a legitimate "none" */
+  if (spec.kind === 'file') return typeof value === 'string' ? value : spec.default;
   if (spec.kind === 'boolean') {
     if (typeof value === 'boolean') return value;
     if (value === 'true') return true;

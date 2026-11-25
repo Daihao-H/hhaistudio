@@ -5,8 +5,9 @@
  *
  * Rules every edit here keeps:
  *   · a locked track never changes;
- *   · clips on one track never overlap, and nothing put down cuts what is there: where its time is taken a clip goes
- *     to a new track beside (an overwrite, asked for, and a bare overlap the runtime fades are the exceptions);
+ *   · clips on one track do not overlap unless asked (`overlap`, ⇧): nothing put down cuts what is there — where its
+ *     time is taken a clip goes to a new track beside; with `overlap` it lies over it instead, later in time on top and
+ *     without a fade (the runtime fades only a bare overlap that says none);
  *   · the main track (the lowest picture track) stays closed up with the magnet on: a clip put on it goes in between,
  *     one deleted or taken off it closes up after it, a trim or a new speed there moves what follows on it;
  *   · with linkage, a clip on another track that rides on a main-track clip (ridesOn) keeps the moment of that clip's
@@ -75,7 +76,7 @@ export type EditModel = readonly EditTrack[];
  * The switches an edit is planned by (lib/timeline-prefs): `magnet` keeps the main track closed up, `linkage`
  * carries what rides on main-track clips with them. Both act on the main track alone.
  */
-export interface Switches { magnet: boolean; linkage: boolean }
+export interface Switches { magnet: boolean; linkage: boolean; /** 硬叠（⇧）：放下或修剪时不躲开同轨已有素材，也不切割它。 */ overlap?: boolean }
 export const NO_SWITCHES: Switches = { magnet: false, linkage: false };
 
 /** The main track: the lowest picture track (V1), film.html's last track that is not a sound track. */
@@ -464,13 +465,24 @@ const overlap = (a: { startMs: number; endMs: number }, b: { startMs: number; en
   a.startMs < b.endMs - TOUCH_MS && a.endMs > b.startMs + TOUCH_MS
 );
 
+/** 硬叠的对子：后落下的素材写显式 fade [0,0]，运行时看到 fade 便不再自动交叉淡化。 */
+function hardFadeEdits(d: Draft, ids: Iterable<string>): { clip: string; prop: string; value: PropValue }[] {
+  const edits: { clip: string; prop: string; value: PropValue }[] = [];
+  for (const id of ids) {
+    const at = find(d, id);
+    if (!at || at.track.captions) continue;
+    if (at.track.clips.some((x) => x.id !== id && overlap(x, at.clip))) edits.push({ clip: id, prop: 'fade', value: [0, 0] });
+  }
+  return edits;
+}
+
 /**
  * The riders put back on their moments after an edit: each goes where its main-track clip now shows the moment it
  * started at (with the clip, when the clip moved; after a cut, with the half that shows it). One whose clip is gone
  * goes too with `dropWithHost` (a delete), else stays; one whose moment is trimmed away stays. Riders carried into
  * another clip on their track go to a free track nearby (settle).
  */
-function carry(d: Draft, rides: ReadonlyMap<string, Ride>, dropWithHost = false): void {
+function carry(d: Draft, rides: ReadonlyMap<string, Ride>, dropWithHost = false, settleOn = true): void {
   if (!rides.size) return;
   const live = (c: EditClip | undefined): c is EditClip => Boolean(c && d.tracks.some((t) => t.clips.includes(c)));
   const moved = new Set<EditClip>();
@@ -488,7 +500,7 @@ function carry(d: Draft, rides: ReadonlyMap<string, Ride>, dropWithHost = false)
     shiftClip(at.clip, Math.max(0, to) - at.clip.startMs);
     moved.add(at.clip);
   }
-  if (moved.size) settle(d, moved);
+  if (moved.size && settleOn) settle(d, moved);
 }
 
 /**
@@ -890,6 +902,8 @@ export function planMove(model: EditModel, spec: MoveSpec): (EditPlan & { landMs
   }
   const main = mainTrackOf(model);
   const magnet = Boolean(spec.magnet) && magnetOn(model, main, true);
+  /* 硬叠（⇧）：素材落在已有素材上，不切割、不闭拢、不新开旁轨 */
+  const overlapOn = Boolean(spec.overlap);
   const rides = spec.linkage ? ridesOf(d, main, hand) : new Map<string, Ride>();
   /* take them off their tracks */
   const lifted = new Map<string, EditClip>();
@@ -910,11 +924,11 @@ export function planMove(model: EditModel, spec: MoveSpec): (EditPlan & { landMs
   landMs = Math.max(landMs, -minOffset);
 
   /* the time they leave closes: with ⌥ on every track they left, with the magnet on the main track */
-  const closing = spec.mode === 'insert' ? spans
+  const closing = overlapOn ? null : spec.mode === 'insert' ? spans
     : magnet && spans.has(main!) ? new Map([[main!, spans.get(main!)!]]) : null;
   const shifts = closing ? closeSpans(d, closing) : [];
   /* they go in between, what follows moving on: with ⌥, or onto the main track with the magnet */
-  const insertOn = typeof leadDest === 'number' && (spec.mode === 'insert' || (magnet && leadDest === main)) ? leadDest : null;
+  const insertOn = !overlapOn && typeof leadDest === 'number' && (spec.mode === 'insert' || (magnet && leadDest === main)) ? leadDest : null;
   /* onto the main track with the magnet, the clips going there go in end to end (it stays closed up) */
   const packed = insertOn != null && magnet && insertOn === main
     ? [...lifted.values()].filter((c) => destOf(c.id) === main).sort((a, b) => a.startMs - b.startMs)
@@ -959,7 +973,7 @@ export function planMove(model: EditModel, spec: MoveSpec): (EditPlan & { landMs
   /* placing: a track where any of them would overlap a clip left there takes none of them; a new track beside it takes
      them all (they never overlap each other there: the group keeps its shape, one track per track) */
   const taken = new Set<number>();
-  if (spec.mode === 'place') {
+  if (spec.mode === 'place' && !overlapOn) {
     for (const [id, c] of lifted) {
       const dest = destOf(id);
       if (typeof dest !== 'number' || inserted.has(id) || c.cue) continue;
@@ -981,15 +995,105 @@ export function planMove(model: EditModel, spec: MoveSpec): (EditPlan & { landMs
       continue;
     }
     const track = trackAt(d, dest)!;
-    if (spec.mode === 'overwrite' && !inserted.has(id)) {
+    if (spec.mode === 'overwrite' && !inserted.has(id) && !overlapOn) {
       clearLinked(d, [dest], c.startMs, c.endMs, hand);
       clearRange(d, track, c.startMs, c.endMs, hand);
     }
     track.clips.push(c);
   }
-  carry(d, rides);
+  carry(d, rides, false, !overlapOn);
   const plan = planOf(d);
-  return { ...plan, landMs };
+  const marks = overlapOn ? hardFadeEdits(d, lifted.keys()) : [];
+  return { ...plan, ...(marks.length ? { ops: [...plan.ops, { op: 'props' as const, edits: marks }] } : {}), landMs };
+}
+
+/* ── swapping clips (⌃⌥ drag) ── */
+
+/**
+ * Two clips traded places: each keeps its own length and source, and starts where the other did — on the same track,
+ * or, when they are on different ones, on the other's track. A swap of clips of different lengths may leave them
+ * overlapping on one track; they are then marked as an overlap (explicit `fade [0, 0]`, as a ⇧ overlap is), so the
+ * runtime does not fade one into the other. Null when either clip is missing, or on a locked track: nothing is written.
+ */
+export function planSwap(model: EditModel, a: string, b: string): (EditPlan & { landMs: number }) | null {
+  if (a === b) return null;
+  const d = draftOf(model);
+  const at = find(d, a);
+  const bt = find(d, b);
+  if (!at || !bt) return null;
+  if (at.track.locked || bt.track.locked) return null;
+  /* a cue stays on caption tracks: a cue and a clip never trade places */
+  if (Boolean(at.track.captions) !== Boolean(bt.track.captions)) return null;
+  const aStart = at.clip.startMs;
+  const bStart = bt.clip.startMs;
+  const aLen = lenOf(at.clip);
+  const bLen = lenOf(bt.clip);
+  at.clip.startMs = bStart;
+  at.clip.endMs = bStart + aLen;
+  bt.clip.startMs = aStart;
+  bt.clip.endMs = aStart + bLen;
+  if (at.track !== bt.track) {
+    at.track.clips = at.track.clips.filter((c) => c.id !== a);
+    bt.track.clips = bt.track.clips.filter((c) => c.id !== b);
+    bt.track.clips.push(at.clip);
+    at.track.clips.push(bt.clip);
+  }
+  const plan = planOf(d);
+  const marks = at.track === bt.track && overlap(at.clip, bt.clip) ? hardFadeEdits(d, [a, b]) : [];
+  return { ...plan, ...(marks.length ? { ops: [...plan.ops, { op: 'props' as const, edits: marks }] } : {}), landMs: bStart };
+}
+
+/* ── swapping groups of linked clips (⌃⌥ drag) ── */
+
+/**
+ * Two groups traded places (a clip and the clips linked to it, with another clip and its links): the two in hand trade
+ * tracks and starts; a linked clip keeps its own track and takes its group's start delta, so a linked sound stays on
+ * its sound track while its picture goes where the other picture was. Lengths and sources never change. Null when a
+ * linked clip is missing or on a locked track (a partial swap would break the link), or when a cue is involved.
+ */
+export function planSwapGroups(model: EditModel, a: string, b: string, linkedA: readonly string[], linkedB: readonly string[]): (EditPlan & { landMs: number }) | null {
+  if (a === b) return null;
+  const d = draftOf(model);
+  const at = find(d, a);
+  const bt = find(d, b);
+  if (!at || !bt) return null;
+  const collect = (ids: readonly string[]): { track: EditTrack; clip: EditClip }[] | null => {
+    const out: { track: EditTrack; clip: EditClip }[] = [];
+    for (const id of new Set(ids)) {
+      if (id === a || id === b) continue;
+      const found = find(d, id);
+      if (!found) return null;
+      out.push(found);
+    }
+    return out;
+  };
+  const aRest = collect(linkedA);
+  const bRest = collect(linkedB);
+  if (!aRest || !bRest) return null;
+  const all = [at, bt, ...aRest, ...bRest];
+  /* a cue is no clip of the film: it never trades with one */
+  if (all.some((m) => m.track.locked || m.track.captions)) return null;
+  const aStart = at.clip.startMs;
+  const bStart = bt.clip.startMs;
+  const shift = (m: { track: EditTrack; clip: EditClip }, deltaMs: number): void => {
+    const len = m.clip.endMs - m.clip.startMs;
+    m.clip.startMs += deltaMs;
+    m.clip.endMs = m.clip.startMs + len;
+  };
+  shift(at, bStart - aStart);
+  shift(bt, aStart - bStart);
+  for (const m of aRest) shift(m, bStart - aStart);
+  for (const m of bRest) shift(m, aStart - bStart);
+  /* the two in hand trade tracks too: their links keep theirs */
+  if (at.track !== bt.track) {
+    at.track.clips = at.track.clips.filter((c) => c.id !== a);
+    bt.track.clips = bt.track.clips.filter((c) => c.id !== b);
+    bt.track.clips.push(at.clip);
+    at.track.clips.push(bt.clip);
+  }
+  const plan = planOf(d);
+  const marks = hardFadeEdits(d, [a, b, ...linkedA, ...linkedB]);
+  return { ...plan, ...(marks.length ? { ops: [...plan.ops, { op: 'props' as const, edits: marks }] } : {}), landMs: bStart };
 }
 
 /* ── trims ── */
@@ -1002,14 +1106,15 @@ export interface EdgeMove { id: string; kind: EdgeKind }
  * How far an edge can go, both ways: not past its source, not shorter than the shortest clip, not into a neighbor
  * on its track that is not moving along (one that is, the other side of a roll, is not a fence).
  */
-function rangeOf(track: EditTrack, c: EditClip, kind: EdgeKind, moving: ReadonlySet<string>): [number, number] {
+function rangeOf(track: EditTrack, c: EditClip, kind: EdgeKind, moving: ReadonlySet<string>, overlapOn = false): [number, number] {
   let lo = -Infinity;
   let hi = Infinity;
   const others = track.clips.filter((x) => x !== c);
   const prev = others.filter((x) => x.endMs <= c.startMs + TOUCH_MS).sort((a, b) => b.endMs - a.endMs)[0];
   const next = others.filter((x) => x.startMs >= c.endMs - TOUCH_MS).sort((a, b) => a.startMs - b.startMs)[0];
-  const fenceStart = prev && !moving.has(`${prev.id}:end`) ? prev.endMs - c.startMs : -c.startMs;
-  const fenceEnd = next && !moving.has(`${next.id}:start`) ? next.startMs - c.endMs : Infinity;
+  /* 硬叠（⇧）：邻居不是 fence，修剪可以长进它里面 */
+  const fenceStart = overlapOn ? -c.startMs : prev && !moving.has(`${prev.id}:end`) ? prev.endMs - c.startMs : -c.startMs;
+  const fenceEnd = overlapOn ? Infinity : next && !moving.has(`${next.id}:start`) ? next.startMs - c.endMs : Infinity;
   if (kind === 'start') {
     lo = Math.max(-headRoomOf(c), fenceStart);
     hi = Math.max(0, lenOf(c) - MIN_BLOCK_MS);
@@ -1051,7 +1156,7 @@ export function planEdges(model: EditModel, moves: readonly EdgeMove[], deltaMs:
   let lo = -Infinity;
   let hi = Infinity;
   for (const { m, at } of live) {
-    const [a, b] = rangeOf(at.track, at.clip, m.kind, moving);
+    const [a, b] = rangeOf(at.track, at.clip, m.kind, moving, Boolean(sw.overlap));
     lo = Math.max(lo, a);
     hi = Math.min(hi, b);
   }
@@ -1059,7 +1164,9 @@ export function planEdges(model: EditModel, moves: readonly EdgeMove[], deltaMs:
   const amount = (live.length ? Math.min(Math.max(deltaMs, Math.min(lo, 0)), Math.max(hi, 0)) : 0) + 0;
   if (amount) for (const { m, at } of live) applyEdge(at.clip, m.kind, amount);
   carry(d, rides);
-  return { ...planOf(d), deltaMs: amount };
+  const plan = planOf(d);
+  const marks = sw.overlap ? hardFadeEdits(d, live.map(({ m }) => m.id)) : [];
+  return { ...plan, ...(marks.length ? { ops: [...plan.ops, { op: 'props' as const, edits: marks }] } : {}), deltaMs: amount };
 }
 
 /**

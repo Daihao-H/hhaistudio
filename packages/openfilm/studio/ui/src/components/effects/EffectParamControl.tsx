@@ -6,11 +6,60 @@
  * it has any — two arrows that take the playhead to the neighbouring frames.
  */
 import { ChevronLeft, ChevronRight, Diamond } from 'lucide-react';
-import type { ReactNode } from 'react';
+import { useRef, useState, type ReactNode } from 'react';
 import { ColorField, NumField, SelectField, SliderField } from '../inspector-fields';
 import { Tooltip } from '../Tooltip';
 import { useT } from '@/i18n';
+import { encodeLut, lutNameOf, parseCube } from '@/lib/effects/lut.ts';
 import type { EffectParamValue, ParamSpec } from '@/lib/effects/model.ts';
+
+/**
+ * A `file` parameter: an import button and the name of what was imported. The LUT itself is reduced on the spot (see
+ * lut.ts) and committed as the parameter's string value, so the card holds no file handle and the document stays small.
+ */
+function FileParam({
+  spec, value, label, disabled, onCommit,
+}: {
+  spec: ParamSpec;
+  value: EffectParamValue;
+  label: string;
+  disabled: boolean;
+  onCommit: (value: EffectParamValue) => void;
+}) {
+  const t = useT();
+  const input = useRef<HTMLInputElement>(null);
+  const [failed, setFailed] = useState(false);
+  const name = lutNameOf(typeof value === 'string' ? value : '');
+  const read = async (file: File | undefined): Promise<void> => {
+    if (!file) return;
+    try {
+      const cube = parseCube(await file.text());
+      if (!cube) {
+        setFailed(true);
+        return;
+      }
+      setFailed(false);
+      onCommit(encodeLut(cube.title || file.name.replace(/\.cube$/i, ''), cube));
+    } catch {
+      setFailed(true);
+    }
+  };
+  return (
+    <div className="flex h-[26px] items-center gap-2">
+      <span className="w-[64px] shrink-0 truncate text-[11px] text-[var(--text-muted)]" title={label}>{label}</span>
+      <button type="button" disabled={disabled} onClick={() => input.current?.click()}
+        title={name ? t('effects.lut.replace') : t('effects.lut.import')}
+        className="h-[22px] min-w-0 flex-1 truncate rounded border border-[var(--border-strong)] px-2 text-left text-[11px] text-[var(--text)] disabled:opacity-50">
+        {failed ? t('effects.lut.invalid') : name || t('effects.lut.import')}
+      </button>
+      <input ref={input} type="file" accept={spec.accept ?? '.cube'} className="hidden"
+        onChange={(event) => {
+          void read(event.currentTarget.files?.[0]);
+          event.currentTarget.value = '';
+        }} />
+    </div>
+  );
+}
 
 /** What the card hands down so a parameter can be keyframed (E-13); absent for fixed items and unwired panels. */
 export type KeyframeControls = {
@@ -56,6 +105,10 @@ export function EffectParamControl({
           </button>
         </div>
       );
+    }
+
+    if (spec.kind === 'file') {
+      return <FileParam spec={spec} value={value} label={label} disabled={disabled} onCommit={onCommit} />;
     }
 
     if (spec.kind === 'enum') {

@@ -363,6 +363,8 @@ test('autoCrossfadeFades: overlapping clips on one track fade through each other
   assert.deepEqual(autoCrossfadeFades([{ at: 0, end: 4 }, { at: 3.9, end: 8 }]), [null, null]);
   /* one that wrote its own fade, or moves, is left as authored */
   assert.deepEqual(autoCrossfadeFades([{ at: 0, end: 4 }, { at: 3, end: 7, fade: [1, 0] }]), [null, null]);
+  /* a hard overlap (⇧ in Studio) writes fade [0,0]: it is authored, so it is not faded through */
+  assert.deepEqual(autoCrossfadeFades([{ at: 0, end: 4 }, { at: 3, end: 7, fade: [0, 0] }]), [null, null]);
   assert.deepEqual(autoCrossfadeFades([{ at: 0, end: 4, motion: true }, { at: 3, end: 7 }]), [null, null]);
   /* a clip wholly inside another is a layer over it, not a transition: fading out at the end would be in the wrong place */
   assert.deepEqual(autoCrossfadeFades([{ at: 0, end: 10 }, { at: 2, end: 5 }]), [null, null]);

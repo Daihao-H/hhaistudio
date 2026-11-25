@@ -759,6 +759,7 @@ export const zhCN: Words = {
     stepRemove: '删除',
     stepRemoved: '删除 {clip}',
     stepMoved: '移动 {clip}',
+    stepSwapped: '交换 {clip}',
     stepTrimmed: '修剪 {clip}',
     stepSplit: '分割 {clip}',
     stepDetachAudio: '分离 {clip} 的音频',
@@ -2196,6 +2197,7 @@ export const zhCN: Words = {
     menuCompound: '新建复合片段',
     compoundClip: '复合片段',
     compoundOpenHint: '复合片段 · 双击进入',
+    sourceOpenHint: '双击在预览中打开素材',
     menuEnterCompound: '进入复合片段',
     menuUncompound: '解除复合片段',
     menuDetachAudioNone: '此视频没有声音',
@@ -2908,7 +2910,7 @@ export const zhCN: Words = {
       cancelText: '取消文字编辑 / 取消选择',
       splitModeAll: '分割工具下按住它点击：所有轨道都在这里切开',
       snapHold: '拖动时按住它：暂时关闭吸附',
-      copyDrag: '按住 Shift 拖动片段：在松手处复制一份，原片段不动',
+      copyDrag: '拖拽复制键：按住它拖动片段，松手处即复制一份',
       customName: "自定义 {n}",
       scheme: "快捷键方案",
       restore: "恢复默认值",
@@ -3784,6 +3786,7 @@ export const zhCN: Words = {
     /* add 是命名空间：按钮读 effects.add.label，空菜单读 effects.add.empty。 */
     add: { label: '添加效果', empty: '暂无可添加的效果。' },
     category: {
+      color: '调色',
       motion: '运动',
       adjust: '调整',
       'blur-sharpen': '模糊与锐化',
@@ -3838,6 +3841,17 @@ export const zhCN: Words = {
       hue: { title: '色相', description: '整体旋转色彩。', icon: 'Palette' },
       grayscale: { title: '黑白', description: '将画面转为灰度。', icon: 'CircleHalf' },
     },
+    /* P1：调色。LUT 是近似实现，描述里如实写明。 */
+    color: {
+      primary: { title: '一级调色', description: '用色温、色调、曝光、对比度与饱和度统一校正画面。', icon: 'SlidersHorizontal' },
+      wheels: { title: '色轮', description: '分别给阴影、中间调与高光叠加色彩。', icon: 'Palette' },
+      lut: { title: 'LUT', description: '导入 .cube 查找表。以色彩矩阵与灰阶曲线近似，接近但不能完全等同桌面软件的 3D LUT。', icon: 'Layers' },
+    },
+    lut: {
+      import: '导入 .cube',
+      replace: '更换 LUT',
+      invalid: '无法读取该 LUT',
+    },
     blur: {
       gaussian: { title: '高斯模糊', description: '均匀柔化画面。' },
       sharpen: { title: '锐化', description: '突出细节与边缘。' },
@@ -3884,6 +3898,19 @@ export const zhCN: Words = {
       position: '位置',
       blur: '模糊',
       spread: '扩展',
+      temperature: '色温',
+      tint: '色调',
+      exposure: '曝光',
+      contrast: '对比度',
+      saturation: '饱和度',
+      shadowHue: '阴影色相',
+      shadowAmount: '阴影强度',
+      midHue: '中间调色相',
+      midAmount: '中间调强度',
+      highHue: '高光色相',
+      highAmount: '高光强度',
+      strength: '强度',
+      lut: 'LUT 文件',
     },
     /* E-13：参数旁的菱形、关键帧条，以及每个关键帧按播放头读取的值 */
     keyframe: {

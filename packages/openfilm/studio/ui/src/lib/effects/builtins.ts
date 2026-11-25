@@ -7,11 +7,12 @@
  * ever needs the barrel.
  */
 import { EFFECT_IDS, defaultOf } from './defaults.ts';
+import { lutPart, primaryPart, wheelsPart } from './color-filter.ts';
 import { numberParam, stringParam } from './params.ts';
 import { registerEffect } from './registry.ts';
 import { cssBakedAdapter, noExportAdapter } from './export-map.ts';
 import { ffmpegExport } from './ffmpeg-map.ts';
-import { FX_DIRBLUR_ID, FX_MOSAIC_ID, FX_SHARPEN_ID, FIXED_IDS, type EffectCategory, type EffectDef, type MediaKind, type ParamKind, type ParamSpec, type PreviewAdapter, type FxFilterPart } from './model.ts';
+import { FX_DIRBLUR_ID, FX_MOSAIC_ID, FX_SHARPEN_ID, FIXED_IDS, type EffectCategory, type EffectDef, type EffectParamValue, type MediaKind, type ParamKind, type ParamSpec, type PreviewAdapter, type FxFilterPart } from './model.ts';
 
 let registered = false;
 
@@ -29,6 +30,18 @@ const adjustPreview = (key: 'brightness' | 'contrast' | 'saturate' | 'hue' | 'bl
   toPreview: (inst) => {
     const amount = numberParam(inst.params, 'amount', 0);
     return amount === 0 ? [] : [{ kind: 'adjust', key, value: amount }];
+  },
+});
+
+/**
+ * A grading effect whose whole picture change is one SVG part (the colour wheels, the primary correction, a LUT).
+ * A neutral setting has no part and therefore no preview: an untouched card never paints.
+ */
+const colorPreview = (build: (params: Record<string, EffectParamValue>) => FxFilterPart | null): PreviewAdapter => ({
+  supported: true,
+  toPreview: (inst) => {
+    const part = build(inst.params);
+    return part ? [{ kind: 'filterPart', part }] : [];
   },
 });
 
@@ -170,6 +183,62 @@ export function registerBuiltins(): void {
   adjust(EFFECT_IDS.saturate, 'saturate', 'saturate', [amountSpec(EFFECT_IDS.saturate, 'percent', { min: -100, max: 100, step: 1 })]);
   adjust(EFFECT_IDS.hue, 'hue', 'hue', [amountSpec(EFFECT_IDS.hue, 'angle', { min: -180, max: 180, step: 1 })]);
   adjust(EFFECT_IDS.grayscale, 'grayscale', 'grayscale', [amountSpec(EFFECT_IDS.grayscale, 'percent', { min: 0, max: 100, step: 1 })]);
+
+  /*
+   * P1, grading: a primary correction, three wheels and an imported LUT. They are the one group whose picture change is
+   * a colour transform rather than a CSS primitive, so each is one SVG filter part (color-filter.ts) and the export
+   * bakes that same CSS (cssBakedAdapter) instead of running a second implementation as a filter.
+   */
+  registerEffect({
+    id: EFFECT_IDS.colorPrimary,
+    category: 'color',
+    title: 'effects.color.primary.title',
+    description: 'effects.color.primary.description',
+    icon: 'effects.color.primary.icon',
+    params: [
+      spec(EFFECT_IDS.colorPrimary, 'temperature', 'effects.param.temperature', 'number', { min: -100, max: 100, step: 1 }),
+      spec(EFFECT_IDS.colorPrimary, 'tint', 'effects.param.tint', 'number', { min: -100, max: 100, step: 1 }),
+      spec(EFFECT_IDS.colorPrimary, 'exposure', 'effects.param.exposure', 'number', { min: -3, max: 3, step: 0.1, unit: 'EV' }),
+      spec(EFFECT_IDS.colorPrimary, 'contrast', 'effects.param.contrast', 'percent', { min: -100, max: 100, step: 1 }),
+      spec(EFFECT_IDS.colorPrimary, 'saturation', 'effects.param.saturation', 'percent', { min: -100, max: 100, step: 1 }),
+    ],
+    appliesTo: picture,
+    preview: colorPreview(primaryPart),
+    export: cssBakedAdapter(),
+  });
+  registerEffect({
+    id: EFFECT_IDS.colorWheels,
+    category: 'color',
+    title: 'effects.color.wheels.title',
+    description: 'effects.color.wheels.description',
+    icon: 'effects.color.wheels.icon',
+    params: [
+      spec(EFFECT_IDS.colorWheels, 'shadowHue', 'effects.param.shadowHue', 'angle', { min: 0, max: 360, step: 1 }),
+      spec(EFFECT_IDS.colorWheels, 'shadowAmount', 'effects.param.shadowAmount', 'percent', { min: 0, max: 100, step: 1 }),
+      spec(EFFECT_IDS.colorWheels, 'midHue', 'effects.param.midHue', 'angle', { min: 0, max: 360, step: 1 }),
+      spec(EFFECT_IDS.colorWheels, 'midAmount', 'effects.param.midAmount', 'percent', { min: 0, max: 100, step: 1 }),
+      spec(EFFECT_IDS.colorWheels, 'highHue', 'effects.param.highHue', 'angle', { min: 0, max: 360, step: 1 }),
+      spec(EFFECT_IDS.colorWheels, 'highAmount', 'effects.param.highAmount', 'percent', { min: 0, max: 100, step: 1 }),
+    ],
+    appliesTo: picture,
+    preview: colorPreview(wheelsPart),
+    export: cssBakedAdapter(),
+  });
+  registerEffect({
+    id: EFFECT_IDS.colorLut,
+    category: 'color',
+    title: 'effects.color.lut.title',
+    description: 'effects.color.lut.description',
+    icon: 'effects.color.lut.icon',
+    params: [
+      /* the import is one string parameter: the LUT reduced to its matrix and curves, so film.html stays small */
+      spec(EFFECT_IDS.colorLut, 'lut', 'effects.param.lut', 'file', { accept: '.cube', animatable: false }),
+      spec(EFFECT_IDS.colorLut, 'strength', 'effects.param.strength', 'percent', { min: 0, max: 100, step: 1 }),
+    ],
+    appliesTo: picture,
+    preview: colorPreview((params) => lutPart(stringParam(params, 'lut', ''), numberParam(params, 'strength', 100))),
+    export: cssBakedAdapter(),
+  });
 
   registerEffect({
     id: EFFECT_IDS.gaussian,

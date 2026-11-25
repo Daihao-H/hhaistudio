@@ -692,6 +692,8 @@ export interface TimelineProps {
   onUncompound?: (block: TimelineBlock) => void;
   /** A compound clip double-clicked: its film opened to edit. */
   onEnterCompound?: (block: TimelineBlock) => void;
+  /** A clip double-clicked: its media opened in the source monitor, the part it uses marked (I / O). */
+  onOpenSource?: (block: TimelineBlock) => void;
   /** Editing a compound clip's film: the way back to the film it is in, said on the toolbar. */
   crumb?: { outer: string; name: string; onBack: () => void } | null;
   /**
@@ -1049,6 +1051,7 @@ export const Timeline = React.memo(function Timeline({
   onCompound,
   onUncompound,
   onEnterCompound,
+  onOpenSource,
   crumb,
   onCopy,
   onPaste,
@@ -1152,7 +1155,7 @@ export const Timeline = React.memo(function Timeline({
   prefsRef.current = prefs;
   /** What turning the magnet on does to the film: the main track closes up (set once runPlan exists, below). */
   const onMagnetOn = React.useRef<() => void>(() => {});
-  const togglePref = React.useCallback((pref: keyof typeof prefs) => {
+  const togglePref = React.useCallback((pref: 'snap' | 'magnet' | 'linkage') => {
     const on = !prefsRef.current[pref];
     writeTimelinePref(pref, on);
     if (pref === 'magnet' && on) onMagnetOn.current();
@@ -3433,10 +3436,11 @@ export const Timeline = React.memo(function Timeline({
                 data-can-resize={able.resize ? '1' : '0'}
                 data-media-trouble={trouble}
                 data-chat-lit={chatLit ? '' : undefined}
+                data-swap-target={drag.preview?.swapTargetId === block.id ? '' : undefined}
                 /* overflow is clipped on the inner box: the selection frame is drawn outside */
                 className={`group/block absolute inset-y-0 ${
                   lifting ? 'z-[12]' : picked || chatLit ? 'z-10' : live ? 'z-10' : ''
-                }${effectOver?.blockId === block.id
+                }${drag.preview?.swapTargetId === block.id ? ' z-[13] ring-2 ring-[var(--accent)]' : ''}${effectOver?.blockId === block.id
                   ? effectOver.ok ? ' z-[13] ring-2 ring-[var(--accent)]' : ' z-[13] ring-2 ring-[var(--err)]'
                   : ''}`}
                 data-fx-drop={effectOver?.blockId === block.id ? (effectOver.ok ? 'ok' : 'invalid') : undefined}
@@ -3452,12 +3456,15 @@ export const Timeline = React.memo(function Timeline({
                      .tl-blade on the scroller sets the blade and an inline cursor would override it */
                   cursor: mode === 'split' ? undefined : floating ? (drag.preview?.copying ? 'copy' : 'grabbing') : 'pointer',
                 }}
-                title={trouble ? `${blockTitleOf(block)}\n${t(trouble === 'length' ? 'timeline.noLengthHint' : trouble === 'missing' ? 'timeline.mediaMissingHint' : trouble === 'waiting' ? 'timeline.mediaWaitingHint' : trouble === 'decode' ? 'timeline.mediaCannotPlay' : 'timeline.mediaReconnecting')}` : compound && onEnterCompound ? `${blockTitleOf(block)}\n${t('timeline.compoundOpenHint')}` : blockTitleOf(block)}
+                title={trouble ? `${blockTitleOf(block)}\n${t(trouble === 'length' ? 'timeline.noLengthHint' : trouble === 'missing' ? 'timeline.mediaMissingHint' : trouble === 'waiting' ? 'timeline.mediaWaitingHint' : trouble === 'decode' ? 'timeline.mediaCannotPlay' : 'timeline.mediaReconnecting')}` : compound && onEnterCompound ? `${blockTitleOf(block)}\n${t('timeline.compoundOpenHint')}` : onOpenSource && block.src ? `${blockTitleOf(block)}\n${t('timeline.sourceOpenHint')}` : blockTitleOf(block)}
                 onDoubleClick={(e) => {
+                  if (mode === 'split') return;
                   /* a compound clip opens: its own film, edited as any (a breadcrumb leads back) */
-                  if (!onEnterCompound || mode === 'split' || !compound) return;
+                  if (compound && onEnterCompound) { e.stopPropagation(); onEnterCompound(block); return; }
+                  /* any other clip opens its media in the source monitor, the part it uses marked (I / O) */
+                  if (!block.src) return;
                   e.stopPropagation();
-                  onEnterCompound(block);
+                  onOpenSource?.(block);
                 }}
                 onPointerDown={(e) => {
                   /* a click selects and does not move the playhead (only empty space seeks); stop it reaching the

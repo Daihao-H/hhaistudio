@@ -55,7 +55,11 @@ function isEndless(file: { path: string; kind: string; endless?: boolean }): boo
 }
 
 /** The length a dropped clip is drawn and written with. */
-export function dropDurMsOf(file: { path: string; kind: string; durationMs?: number; endless?: boolean }): number {
+export function dropDurMsOf(file: { path: string; kind: string; durationMs?: number; endless?: boolean; inMs?: number; outMs?: number }): number {
+  /* the part marked in the preview: its clip is as long as that part (assetClipElement writes the same as its `time`) */
+  if (file.inMs !== undefined && file.outMs !== undefined && file.outMs > file.inMs) {
+    return Math.max(MIN_BLOCK_MS, Math.round(file.outMs - file.inMs));
+  }
   if (file.durationMs && file.durationMs > 0) return Math.max(MIN_BLOCK_MS, file.durationMs);
   /* for a still this is the `time` written, so preview, placeholder and film.html share it — or the clip would change
      length once written */
@@ -110,8 +114,9 @@ export function assetClipElement(
   const src = file.path;
   const box = kind === 'video' ? assetFitBox(file, stage) : null;
   const page = kind === 'mg' ? assetPageFit(file, stage) : null;
-  /* a sound dragged from the preview's picked part lands as that part alone; `time` is the trim, not a length */
-  const part = kind === 'audio' && file.inMs !== undefined && file.outMs !== undefined && file.outMs > file.inMs
+  /* a sound or video dragged from the preview's picked part lands as that part alone; `time` is the trim, not a length */
+  const part = !isEndless(file) && (kind === 'audio' || kind === 'video')
+    && file.inMs !== undefined && file.outMs !== undefined && file.outMs > file.inMs
     ? { time: [Math.round(file.inMs) / 1000, Math.round(file.outMs) / 1000] }
     : {};
   return {

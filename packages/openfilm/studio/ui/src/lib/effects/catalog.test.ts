@@ -94,7 +94,7 @@ test('an empty query filters nothing and hands back a shallow copy', () => {
   assert.deepEqual(ids(all), ids(VIDEO));
   assert.deepEqual(search('   '), ids(VIDEO));
   /* the input is never touched */
-  assert.equal(VIDEO.length, 14);
+  assert.equal(VIDEO.length, 17);
 });
 
 test('special characters are matched literally and never throw', () => {
@@ -117,7 +117,7 @@ test('the category is an intersection with the query, not a replacement for it',
 test('a medium drops fixed items and everything that does not apply', () => {
   const everything = [...effectRegistry.values()];
   const forVideo = searchEffects(everything, '', { resolve: RESOLVE, kind: 'video' });
-  assert.equal(forVideo.length, 14);
+  assert.equal(forVideo.length, 17);
   assert.deepEqual(forVideo.filter((def) => def.fixed === true), []);
   /* no addable audio effect exists yet, and the audio fixed items are not addable */
   assert.deepEqual(searchEffects(everything, '', { resolve: RESOLVE, kind: 'audio' }), []);
@@ -130,7 +130,7 @@ test('a medium drops fixed items and everything that does not apply', () => {
 
 test('the category order is fixed and covers every registered category', () => {
   assert.deepEqual([...CATEGORY_ORDER],
-    ['adjust', 'blur-sharpen', 'perspective', 'motion', 'audio', 'keying', 'generate', 'ai']);
+    ['color', 'adjust', 'blur-sharpen', 'perspective', 'motion', 'audio', 'keying', 'generate', 'ai']);
   for (const def of effectRegistry.values()) {
     assert.ok(CATEGORY_ORDER.includes(def.category), `${def.id} has an unknown category ${def.category}`);
   }
@@ -139,11 +139,11 @@ test('the category order is fixed and covers every registered category', () => {
 
 test('counts are the addable cards per category, in the fixed order', () => {
   assert.deepEqual(categoryCounts(VIDEO), {
-    adjust: 5, 'blur-sharpen': 4, perspective: 4, motion: 0, audio: 0, keying: 0, generate: 0, ai: 1,
+    color: 3, adjust: 5, 'blur-sharpen': 4, perspective: 4, motion: 0, audio: 0, keying: 0, generate: 0, ai: 1,
   });
 });
 
-test('grouping produces all eight buckets, empty ones included', () => {
+test('grouping produces all nine buckets, empty ones included', () => {
   const buckets = groupByCategory(VIDEO);
   assert.deepEqual(buckets.map((bucket) => bucket.category), [...CATEGORY_ORDER]);
   assert.equal(buckets.reduce((sum, bucket) => sum + bucket.count, 0), VIDEO.length);
@@ -327,7 +327,7 @@ test('a category and a medium are both applied, and never cancel each other', ()
   assert.deepEqual(searchEffects(everything, 'adjust', { resolve: RESOLVE, category: 'ai', kind: 'video' }), []);
 });
 
-test('an empty list still yields the eight buckets, all of them empty', () => {
+test('an empty list still yields the nine buckets, all of them empty', () => {
   const buckets = groupByCategory([]);
   assert.deepEqual(buckets.map((bucket) => bucket.category), [...CATEGORY_ORDER]);
   for (const bucket of buckets) {
@@ -336,7 +336,7 @@ test('an empty list still yields the eight buckets, all of them empty', () => {
     assert.equal(bucket.empty, true);
   }
   assert.deepEqual(categoryCounts([]), {
-    adjust: 0, 'blur-sharpen': 0, perspective: 0, motion: 0, audio: 0, keying: 0, generate: 0, ai: 0,
+    color: 0, adjust: 0, 'blur-sharpen': 0, perspective: 0, motion: 0, audio: 0, keying: 0, generate: 0, ai: 0,
   });
 });
 

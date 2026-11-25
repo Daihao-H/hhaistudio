@@ -17,6 +17,7 @@ import {
   keymapFor, restoreDefaults, withKey, withoutKeys, type ActionId, type CustomSlot, type KeyPrefs, type KeyTab, type SchemeId,
 } from '@/lib/keymap';
 import { MAC, saveKeyPrefs, useKeyPrefs } from '@/lib/keymap-store';
+import { DRAG_COPY_MODS, useTimelinePrefs, writeDragCopy, type DragCopyMod } from '@/lib/timeline-prefs';
 import { SettingsSelect } from './SettingsSelect';
 import { SettingsButton, SettingsPage, SettingsSegmented, settingsError } from './ui';
 
@@ -57,6 +58,7 @@ function KeyList({ keys, none }: { keys: readonly string[]; none: string }) {
 export function ShortcutsSection() {
   const t = useT();
   const saved = useKeyPrefs();
+  const prefs = useTimelinePrefs();
   const [draft, setDraft] = React.useState<KeyPrefs>(saved);
   const [tab, setTab] = React.useState<KeyTab>('timeline');
   const [recording, setRecording] = React.useState<ActionId | null>(null);
@@ -260,6 +262,19 @@ export function ShortcutsSection() {
         />
         <SettingsSelect<SchemeId> label={t('settings.shortcuts.scheme')} value={draft.scheme} options={schemeOptions} onChange={chooseScheme} width={200} />
       </div>
+      {tab === 'timeline' ? (
+        /* the modifier a dragged clip is copied with: a drag's key, so it is read from the drag, not a scheme */
+        <div className="mb-4 flex min-h-[36px] items-center justify-between gap-4 border-b border-[var(--border)] pb-3">
+          <span className="min-w-0 text-[14px] leading-snug text-[var(--text)]">{t('settings.shortcuts.copyDrag')}</span>
+          <SettingsSelect<DragCopyMod>
+            label={t('settings.shortcuts.copyDrag')}
+            value={prefs.dragCopy}
+            options={DRAG_COPY_MODS.map((mod) => ({ value: mod, label: mod === 'alt' ? 'Alt' : mod === 'ctrl' ? 'Ctrl' : mod === 'meta' ? (MAC ? '⌘' : 'Win') : t('settings.shortcuts.none') }))}
+            onChange={writeDragCopy}
+            width={110}
+          />
+        </div>
+      ) : null}
       {notice ? <p role="status" className="mb-3 text-[13.5px] leading-relaxed text-[var(--text-muted)]">{notice}</p> : null}
       <div className="@container">
         <div className="grid grid-cols-1 gap-x-8 @xl:grid-cols-2">

@@ -1,8 +1,33 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { applyDrag, dragLifted, editsForMoves, groupLaneShift, moveDestFor, moveEditMode, snapTargetsFor, trimFence, type DropLane } from './timeline-drag.ts';
+import { readFileSync } from 'node:fs';
+import { applyDrag, dragLifted, editsForMoves, groupLaneShift, moveDestFor, moveEditMode, rangeOverlaps, snapTargetsFor, trimFence, type DropLane } from './timeline-drag.ts';
 
-/* Clips on one track do not overlap (SPEC): every gesture that writes a time keeps it that way. */
+/* Clips on one track do not overlap (SPEC) unless asked: every gesture that writes a time keeps it that way. */
+
+/** ⇧: no fence — the edge grows into its neighbor (useBlockDrag passes none when Shift is held). */
+test('with Shift held a trimmed edge grows into the neighbor', () => {
+  const fence = trimFence(open, [slow]);
+  assert.equal(applyDrag(open, 'trim-end', 3000, [], 0.1, undefined, undefined, fence).endMs, 5000);
+  assert.equal(applyDrag(open, 'trim-end', 3000, [], 0.1).endMs, 7000);
+});
+
+/** ⇧: a drop on time already taken is an overlap, one in free time is still a copy. */
+test('rangeOverlaps tells a drop onto taken time from one in free time', () => {
+  assert.equal(rangeOverlaps({ startMs: 0, endMs: 2000 }, [{ startMs: 3000, endMs: 4000 }]), false);
+  assert.equal(rangeOverlaps({ startMs: 0, endMs: 2000 }, []), false);
+  assert.equal(rangeOverlaps({ startMs: 1000, endMs: 2000 }, [{ startMs: 500, endMs: 1500 }]), true);
+});
+
+/* the gesture's wiring: ⇧ both moves and trims pass `overlap`, and a trim with it drops the fence */
+test('useBlockDrag passes overlap to the plan on ⇧, and keeps the fence off when trimming', () => {
+  const src = readFileSync(new URL('../components/useBlockDrag.ts', import.meta.url), 'utf8');
+  assert.match(src, /overlapMove/);
+  assert.match(src, /overlap: true/);
+  assert.match(src, /overlapTrim/);
+  assert.match(src, /rippling \|\| overlapTrim \? undefined : fence/);
+  assert.match(src, /p\.dragCopy/);
+});
 
 const open = { id: 'open', startMs: 0, endMs: 4000 };
 const slow = { id: 'slow', startMs: 5000, endMs: 8000 };

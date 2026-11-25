@@ -49,6 +49,7 @@ import {
 } from 'lucide-react';
 import { useT } from '@/i18n';
 import { clearResourceDrag, dragPicture, setResourceDragData } from '@/lib/resource-drag';
+import { marksOf, rangeOfMarks } from '@/lib/source-marks';
 import { STUDIO_REF_TYPE, type StudioRef } from '@/lib/host';
 import {
   formatClipDuration,
@@ -1312,7 +1313,12 @@ function FileTile(p: {
       /* a drag picks nothing: picking opens the inspector, and the pane laid out again under the pointer (or hidden for
          room) would lose the drag */
       onDragStart={(e) => {
-        setResourceDragData(e.dataTransfer, p.library ? { ...p.file, saved: p.file.path } : p.file);
+        /* the part marked with I and O in the preview (lib/source-marks): dragged in, that part alone lands */
+        const range = rangeOfMarks(marksOf(p.file.path), p.file.durationMs ?? 0);
+        setResourceDragData(e.dataTransfer, {
+          ...(p.library ? { ...p.file, saved: p.file.path } : p.file),
+          ...(range ?? {}),
+        });
         dragPicture(e);
         if (p.studioRef) e.dataTransfer.setData(STUDIO_REF_TYPE, JSON.stringify([p.studioRef()]));
         /* any file can go into a folder of this pane: a page's links are written again as it moves (Studio) */

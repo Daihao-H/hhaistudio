@@ -1,0 +1,97 @@
+/**
+ * The three grading effects as SVG filter parts.
+ *
+ * A part is the same string `url("data:image/svg+xml,…#id")` a library grade uses (`grade.ts`), so it travels the one
+ * channel the composer already knows: `composeFxCss` inserts it after the clip's grade and before a drop-shadow. The
+ * editor previews it and the export bakes the very same CSS, which is why there is no ffmpeg mirror here.
+ *
+ * Every builder returns `null` for a neutral setting: an untouched card must not add a filter (and must not cost a
+ * pixel of work when the frames are exported).
+ */
+import {
+  identityTable, isIdentity, lerpTables, primarySaturation, primaryTables, round, tableAttr, wheelTables,
+  type RgbTables,
+} from './color-tables.ts';
+import { decodeLut } from './lut.ts';
+import { numberParam } from './params.ts';
+import type { EffectParamValue, FxFilterPart } from './model.ts';
+
+/** The inline SVG filter ids, one per effect, so two cards of the same kind cannot overwrite each other's reading. */
+export const FX_PRIMARY_ID = 'openfilm-fx-color';
+export const FX_WHEELS_ID = 'openfilm-fx-wheels';
+export const FX_LUT_ID = 'openfilm-fx-lut';
+
+/** The same escaping `grade.ts` uses: the characters that would end the data URL or the CSS string. */
+const svgData = (svg: string): string => svg.replace(/[%#<>"]/g, (ch) => encodeURIComponent(ch));
+
+function partOf(id: string, inner: string): FxFilterPart {
+  const svg = `<svg xmlns='http://www.w3.org/2000/svg'><filter id='${id}' x='0' y='0' width='1' height='1' color-interpolation-filters='sRGB'>${inner}</filter></svg>`;
+  return { name: 'url', args: `"data:image/svg+xml,${svgData(svg)}#${id}"` };
+}
+
+/** The three tone curves as one `feComponentTransfer`. */
+function transferXml(tables: RgbTables): string {
+  const fn = (channel: 'R' | 'G' | 'B', table: readonly number[]): string =>
+    `<feFunc${channel} type='table' tableValues='${tableAttr(table)}'/>`;
+  return `<feComponentTransfer>${fn('R', tables.r)}${fn('G', tables.g)}${fn('B', tables.b)}</feComponentTransfer>`;
+}
+
+/** Whether every channel already maps 0–1 onto itself (nothing to write). */
+const neutral = (tables: RgbTables): boolean => isIdentity(tables.r) && isIdentity(tables.g) && isIdentity(tables.b);
+
+/** A 3×4 matrix as `feColorMatrix`'s 20 values (alpha kept as it is). */
+function matrixXml(matrix: readonly number[]): string {
+  const row = (i: number): string =>
+    `${round(matrix[i * 4] ?? 0)} ${round(matrix[i * 4 + 1] ?? 0)} ${round(matrix[i * 4 + 2] ?? 0)} 0 ${round(matrix[i * 4 + 3] ?? 0)}`;
+  return `<feColorMatrix type='matrix' values='${row(0)} ${row(1)} ${row(2)} 0 0 0 1 0'/>`;
+}
+
+/** The identity 3×4 matrix, in the same row-major order `lutMatrix` returns. */
+const IDENTITY_MATRIX = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0];
+
+/** Saturation is a cross-channel matrix, so it runs before the per-channel curves. */
+export function primaryPart(params: Record<string, EffectParamValue>): FxFilterPart | null {
+  const tables = primaryTables({
+    temperature: numberParam(params, 'temperature', 0),
+    tint: numberParam(params, 'tint', 0),
+    exposure: numberParam(params, 'exposure', 0),
+    contrast: numberParam(params, 'contrast', 0),
+  });
+  const saturation = primarySaturation({ saturation: numberParam(params, 'saturation', 0) });
+  const saturate = Math.abs(saturation - 1) > 1e-4;
+  if (!saturate && neutral(tables)) return null;
+  const inner = `${saturate ? `<feColorMatrix type='saturate' values='${round(saturation)}'/>` : ''}${neutral(tables) ? '' : transferXml(tables)}`;
+  return partOf(FX_PRIMARY_ID, inner);
+}
+
+/** The three wheels as one transfer: each zone's tint is folded into the channel curves. */
+export function wheelsPart(params: Record<string, EffectParamValue>): FxFilterPart | null {
+  const tables = wheelTables({
+    shadowHue: numberParam(params, 'shadowHue', 0),
+    shadowAmount: numberParam(params, 'shadowAmount', 0),
+    midHue: numberParam(params, 'midHue', 0),
+    midAmount: numberParam(params, 'midAmount', 0),
+    highHue: numberParam(params, 'highHue', 0),
+    highAmount: numberParam(params, 'highAmount', 0),
+  });
+  return neutral(tables) ? null : partOf(FX_WHEELS_ID, transferXml(tables));
+}
+
+/**
+ * An imported LUT as its affine fit plus its grey-axis curves, mixed towards neutral by `strength`. Nothing imported
+ * (or a strength of zero) is no part at all.
+ */
+export function lutPart(value: string, strength: number): FxFilterPart | null {
+  const lut = decodeLut(value);
+  if (!lut) return null;
+  const k = Math.max(0, Math.min(1, (Number.isFinite(strength) ? strength : 100) / 100));
+  if (k <= 0) return null;
+  const identity = identityTable();
+  const matrix = lut.matrix.map((coefficient, i) => round(coefficient + (IDENTITY_MATRIX[i]! - coefficient) * k));
+  const tables: RgbTables = {
+    r: lerpTables(identity, lut.tables.r, k),
+    g: lerpTables(identity, lut.tables.g, k),
+    b: lerpTables(identity, lut.tables.b, k),
+  };
+  return partOf(FX_LUT_ID, `${matrixXml(matrix)}${transferXml(tables)}`);
+}

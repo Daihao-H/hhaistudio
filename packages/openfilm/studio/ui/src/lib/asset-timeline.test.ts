@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { assetClipElement, assetClipKindOf, assetDropInsert, assetDropPreview, assetDropRecheckTarget, assetDropSpot, assetDropTargetOf, assetFitBox, assetPageFit, assetRunInsert, soundLaneHit, type AssetLaneHit } from './asset-timeline.ts';
+import { assetClipElement, assetClipKindOf, assetDropInsert, assetDropPreview, assetDropRecheckTarget, assetDropSpot, assetDropTargetOf, assetFitBox, assetPageFit, assetRunInsert, dropDurMsOf, soundLaneHit, type AssetLaneHit } from './asset-timeline.ts';
 import type { CrossfadeFacts } from './crossfade-place.ts';
 import type { TimelineTrack } from './timeline-layout.ts';
 
@@ -142,6 +142,8 @@ test('the clip written for a dropped file: a box for a still or video of another
   assert.deepEqual(assetClipElement({ path: 'scenes/a.html', kind: 'mg', w: 500, h: 500 }, stage), { src: 'scenes/a.html' });
   /* a sound dragged from the preview: the picked part is the clip's trim, seconds in film.html */
   assert.deepEqual(assetClipElement({ path: 'assets/a.mp3', kind: 'audio', inMs: 2000, outMs: 5000 }, stage), { src: 'assets/a.mp3', time: [2, 5] });
+  /* a video's picked part is its trim too (the same drag from the preview, or from the media pane) */
+  assert.deepEqual(assetClipElement({ path: 'assets/a.mp4', kind: 'video', inMs: 2000, outMs: 5000 }, stage), { src: 'assets/a.mp4', time: [2, 5] });
   /* a still has no trim: the part is left out, its `time` is still its length */
   assert.deepEqual(assetClipElement({ path: 'assets/a.png', kind: 'image', inMs: 2000, outMs: 5000 }, stage), { src: 'assets/a.png', time: [0, 4] });
   /* an empty or reversed part is no part */
@@ -151,6 +153,13 @@ test('the clip written for a dropped file: a box for a still or video of another
   assert.ok(!('error' in plan) && (plan.element.box as { w: number }).w === 1080);
   const run = assetRunInsert([{ path: 'assets/a.png', kind: 'image', w: 1000, h: 1000 }], tracks, null, 0, undefined, stage);
   assert.ok('inserts' in run && (run.inserts[0]!.element.box as { x: number }).x === 420);
+});
+
+test('the part picked in the preview sets the length a dropped clip is drawn with', () => {
+  assert.equal(dropDurMsOf({ path: 'assets/a.mp4', kind: 'video', durationMs: 9000, inMs: 2000, outMs: 5000 }), 3000);
+  assert.equal(dropDurMsOf({ path: 'assets/a.mp3', kind: 'audio', durationMs: 4000 }), 4000);
+  /* an empty or reversed part is no part: the file's length stands */
+  assert.equal(dropDurMsOf({ path: 'assets/a.mp4', kind: 'video', durationMs: 9000, inMs: 5000, outMs: 5000 }), 9000);
 });
 
 test('a page without a size of its own keeps the size it is shown at alone, scaled whole into the canvas', () => {

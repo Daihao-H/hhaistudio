@@ -5,7 +5,8 @@
  *     track is like the others (lib/timeline-edit);
  *   · `snap` (自动吸附): drags line up with edges and the playhead; off means "it lands exactly where I let go";
  *   · `linkage` (联动): titles, overlays and sounds riding on a main-track clip move with it, and the titles and
- *     overlays go with it (a sound stays).
+ *     overlays go with it (a sound stays);
+ *   · `dragCopy` (拖拽复制): the modifier held while dragging a clip to copy it, in Settings › Keyboard shortcuts.
  *
  * Clips sharing a `data-link` (a video and its detached sound) are always selected and edited together; ⌥-click picks
  * one alone. The inspector reads the switches too (a slower speed pushes the next clip only with the magnet on), so a
@@ -15,16 +16,21 @@ import { useSyncExternalStore } from 'react';
 
 import type { Switches } from './timeline-edit.ts';
 
-export type TimelinePrefs = { snap: boolean; magnet: boolean; linkage: boolean };
-type Pref = keyof TimelinePrefs;
+/** The modifier that copies a clip dragged with it held. */
+export type DragCopyMod = 'alt' | 'ctrl' | 'meta' | 'none';
+export const DRAG_COPY_MODS: readonly DragCopyMod[] = ['alt', 'ctrl', 'meta', 'none'];
 
-const DEFAULTS: TimelinePrefs = { snap: true, magnet: true, linkage: true };
-const KEY: Record<Pref, string> = {
+export type TimelinePrefs = { snap: boolean; magnet: boolean; linkage: boolean; dragCopy: DragCopyMod };
+type Pref = 'snap' | 'magnet' | 'linkage';
+
+const DEFAULTS: TimelinePrefs = { snap: true, magnet: true, linkage: true, dragCopy: 'alt' };
+const KEY: Record<keyof TimelinePrefs, string> = {
   snap: 'openfilm.timeline.snap',
   /* new keys: the main track came back on 10-19 with its magnet and linkage, so choices made for the switches before
      do not carry over */
   magnet: 'openfilm.timeline.mainTrackMagnet',
   linkage: 'openfilm.timeline.mainTrackLinkage',
+  dragCopy: 'openfilm.timeline.dragCopy',
 };
 
 /** Without localStorage (private window), the choices last this session. */
@@ -40,8 +46,16 @@ function read(pref: Pref): boolean {
   return memory[pref] ?? DEFAULTS[pref];
 }
 
+function readDragCopy(): DragCopyMod {
+  try {
+    const raw = localStorage.getItem(KEY.dragCopy);
+    if (raw != null && (DRAG_COPY_MODS as readonly string[]).includes(raw)) return raw as DragCopyMod;
+  } catch { /* no localStorage: this session's choice */ }
+  return memory.dragCopy ?? DEFAULTS.dragCopy;
+}
+
 export function readTimelinePrefs(): TimelinePrefs {
-  current ??= { snap: read('snap'), magnet: read('magnet'), linkage: read('linkage') };
+  current ??= { snap: read('snap'), magnet: read('magnet'), linkage: read('linkage'), dragCopy: readDragCopy() };
   return current;
 }
 
@@ -56,6 +70,16 @@ export function writeTimelinePref(pref: Pref, on: boolean): void {
     localStorage.setItem(KEY[pref], on ? '1' : '0');
   } catch { /* not stored: `memory` has it */ }
   current = { ...readTimelinePrefs(), [pref]: on };
+  for (const fn of listeners) fn();
+}
+
+/** The modifier a dragged clip is copied with (Settings › Keyboard shortcuts). */
+export function writeDragCopy(mod: DragCopyMod): void {
+  memory.dragCopy = mod;
+  try {
+    localStorage.setItem(KEY.dragCopy, mod);
+  } catch { /* not stored: `memory` has it */ }
+  current = { ...readTimelinePrefs(), dragCopy: mod };
   for (const fn of listeners) fn();
 }
 

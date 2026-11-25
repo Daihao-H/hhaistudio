@@ -23,6 +23,10 @@ export const EFFECT_IDS = {
   directional: 'blur.directional',
   mosaic: 'blur.mosaic',
   vignette: 'perspective.vignette',
+  /* P1: grading — a primary correction, three colour wheels and an imported LUT. */
+  colorPrimary: 'color.primary',
+  colorWheels: 'color.wheels',
+  colorLut: 'color.lut',
   /* E-14: the AI cut-out card; the backend task channel lands with D-13. */
   cutout: 'ai.cutout',
   dropShadow: 'perspective.dropShadow',
@@ -49,6 +53,12 @@ export const DEFAULT_PARAMS: Readonly<Record<string, Readonly<Record<string, Eff
   [EFFECT_IDS.directional]: { angle: 0, amount: 12 },
   [EFFECT_IDS.mosaic]: { size: 12 },
   [EFFECT_IDS.vignette]: { amount: 60 },
+  [EFFECT_IDS.colorPrimary]: { temperature: 0, tint: 0, exposure: 0, contrast: 0, saturation: 0 },
+  [EFFECT_IDS.colorWheels]: {
+    shadowHue: 0, shadowAmount: 0, midHue: 0, midAmount: 0, highHue: 0, highAmount: 0,
+  },
+  /* the encoded LUT is the only string param in the document; 100 % is neutral for the mix */
+  [EFFECT_IDS.colorLut]: { lut: '', strength: 100 },
   [EFFECT_IDS.cutout]: { threshold: 50, feather: 2 },
   [EFFECT_IDS.dropShadow]: { x: 0, y: 8, blur: 24, color: '#00000073' },
   [EFFECT_IDS.stroke]: { width: 0, style: 'solid', color: '#ffffff', position: 'inside' },

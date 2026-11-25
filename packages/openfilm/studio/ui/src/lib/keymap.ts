@@ -98,7 +98,6 @@ export const FIXED_KEYS: readonly { label: string; keys: readonly string[] }[] =
   { label: 'deselect', keys: ['Escape'] },
   { label: 'addMedia', keys: ['Enter'] },
   { label: 'splitModeAll', keys: ['shift+'] },
-  { label: 'copyDrag', keys: ['shift+'] },
   { label: 'snapHold', keys: ['alt+'] },
   { label: 'nudge', keys: ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'] },
   { label: 'nudgeFast', keys: ['shift+ArrowUp', 'shift+ArrowDown', 'shift+ArrowLeft', 'shift+ArrowRight'] },

@@ -11,8 +11,8 @@ import type { AdjustKey, InnerShadow, PlacedStroke, Shadow } from '../clip-look.
 /** A value a parameter can take. Nested structures are not supported by the document format. */
 export type EffectParamValue = number | string | boolean;
 
-/** How a parameter is presented and validated. */
-export type ParamKind = 'number' | 'percent' | 'angle' | 'color' | 'enum' | 'boolean';
+/** How a parameter is presented and validated. `file` is a path-less import (a LUT's `.cube`), stored as a string. */
+export type ParamKind = 'number' | 'percent' | 'angle' | 'color' | 'enum' | 'boolean' | 'file';
 
 /** The schema of one parameter of an effect. `label` is an i18n key, not display text. */
 export type ParamSpec = {
@@ -26,6 +26,8 @@ export type ParamSpec = {
   default: EffectParamValue;
   /** Whether a keyframe may be written on this parameter (numbers and percents; false disables the diamond). */
   animatable?: boolean;
+  /** `file` only: the file types the picker accepts (e.g. `.cube`). */
+  accept?: string;
   options?: ReadonlyArray<{ value: string; label: string }>;
 };
 
@@ -132,7 +134,7 @@ export type ExportAdapter = {
 
 /** Effect catalogue groups. `keying` and `ai` are reserved for later milestones. */
 export type EffectCategory =
-  | 'motion' | 'adjust' | 'blur-sharpen' | 'perspective'
+  | 'color' | 'motion' | 'adjust' | 'blur-sharpen' | 'perspective'
   | 'keying' | 'generate' | 'audio' | 'ai';
 
 /** The single metadata record used by the add menu, cards, badge and preview composer. */
