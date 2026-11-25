@@ -725,8 +725,10 @@ export interface TimelineProps {
   /**
    * A file from the media pane dropped at this time and place. `target` is the timeline's landing answer (see
    * assetDropSpot) — the preview drew exactly it — with its edit mode onto a track (room made by planRoom). Null = done.
+   * `hit` and `edit` are the pointer's row and edit mode as asked of assetDropSpot: a Saved clip's own fade / cut move
+   * only arrives after it is taken, so the writer re-checks the landing with those same inputs and the real facts.
    */
-  onDropAsset?: (file: ResourceDragItem, target: AssetDropTarget, atMs: number) => Promise<string | null>;
+  onDropAsset?: (file: ResourceDragItem, target: AssetDropTarget, atMs: number, hit?: AssetLaneHit | null, edit?: EditMode) => Promise<string | null>;
   /**
    * What goes on a clip or a cut rather than on a track (a drag's `apply`, lib/library): a look dropped on a clip (its
    * block id), a fade on the cut nearest where it was let go. Null = done.
@@ -2650,11 +2652,13 @@ export const Timeline = React.memo(function Timeline({
     /* the same landing as the preview: it lands where the preview was */
     const landing = assetLanding(file, e.clientX, e.clientY, e.altKey);
     if (!landing) return;
-    const spot = assetDropSpot(file, tracks, laneHitAtY(e.clientY), landing.startMs, onEditOps ? editMode : undefined, dropFacts);
-    const target = assetDropTargetOf(spot, onEditOps ? editMode : undefined);
+    const hit = laneHitAtY(e.clientY);
+    const edit = onEditOps ? editMode : undefined;
+    const spot = assetDropSpot(file, tracks, hit, landing.startMs, edit, dropFacts);
+    const target = assetDropTargetOf(spot, edit);
     setDropBusy(true);
     setDropError(null);
-    void onDropAsset(file, target, landing.startMs).then(
+    void onDropAsset(file, target, landing.startMs, hit, edit).then(
       (err) => {
         setDropBusy(false);
         if (err) setDropError(err);

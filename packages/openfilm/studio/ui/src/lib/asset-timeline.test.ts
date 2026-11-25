@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { assetClipElement, assetClipKindOf, assetDropInsert, assetDropPreview, assetDropSpot, assetDropTargetOf, assetFitBox, assetPageFit, assetRunInsert, soundLaneHit } from './asset-timeline.ts';
+import { assetClipElement, assetClipKindOf, assetDropInsert, assetDropPreview, assetDropRecheckTarget, assetDropSpot, assetDropTargetOf, assetFitBox, assetPageFit, assetRunInsert, soundLaneHit, type AssetLaneHit } from './asset-timeline.ts';
+import type { CrossfadeFacts } from './crossfade-place.ts';
 import type { TimelineTrack } from './timeline-layout.ts';
 
 /* A file from the media pane lands on the row under the pointer when it is a track of its kind (a sound on a sound
@@ -234,4 +235,67 @@ test('a drag whose overlap will not crossfade keeps the old new-track landing', 
   assert.deepEqual(assetDropSpot(sound, fading, { lane: 0, band: 'body' }, 3500, 'overwrite', bare), {
     action: 'into', laneIndex: 0, lane: 'doc-0', docIndex: 0, locked: false,
   });
+});
+
+/* The incoming clip's own authored state is passed as `added` (Saved already has a fade or a cut move when taken).
+   The runtime will not derive a fade from such an overlap, so the drop must keep the new-track rule — same as the
+   non-drag placeMedia, which has passed `added` to crossfadeOverlapOf all along. */
+test('an incoming clip with its own fade or cut move keeps the new-track landing of a crossfade-only overlap', () => {
+  const bare = () => ({});
+  const faded: CrossfadeFacts = { fade: [300, 0] };
+  const moved: CrossfadeFacts = { motion: true };
+  const clean: CrossfadeFacts = {};
+  const hit: AssetLaneHit = { lane: 0, band: 'body' };
+  const newTrack = { action: 'new-track', laneIndex: 1, docAt: 1 };
+  const into = { action: 'into', laneIndex: 0, lane: 'doc-0', docIndex: 0, locked: false };
+  /* the bare incoming clip still crossfades on the row, whether added is empty or left out by an old caller */
+  assert.deepEqual(assetDropSpot(sound, fading, hit, 3500, undefined, bare, clean), into);
+  assert.deepEqual(assetDropSpot(sound, fading, hit, 3500, undefined, bare), into);
+  /* an authored fade / cut move on the incoming clip blocks it: back to the old new-track rule */
+  assert.deepEqual(assetDropSpot(sound, fading, hit, 3500, undefined, bare, faded), newTrack);
+  assert.deepEqual(assetDropSpot(sound, fading, hit, 3500, undefined, bare, moved), newTrack);
+  /* a free stretch is still a free stretch, whatever the incoming clip carries */
+  assert.deepEqual(assetDropSpot(sound, fading, hit, 4500, undefined, bare, faded), into);
+  /* the preview asks the same question, with the same answer */
+  assert.equal(assetDropPreview(sound, fading, hit, 3500, undefined, bare, faded)?.newTrack, true);
+  assert.equal(assetDropPreview(sound, fading, hit, 3500, undefined, bare, moved)?.newTrack, true);
+  assert.equal(assetDropPreview(sound, fading, hit, 3500, undefined, bare, clean)?.newTrack, false);
+  assert.equal(assetDropPreview(sound, fading, hit, 3500, undefined, bare)?.newTrack, false);
+});
+
+test('a run of files whose first carries an authored fade or cut move follows it onto the new track', () => {
+  const bare = () => ({});
+  const pair = [
+    { path: 'assets/a.mp3', kind: 'audio', durationMs: 3000 },
+    { path: 'assets/b.mp3', kind: 'audio', durationMs: 3000 },
+  ];
+  const tracksOf = (added?: CrossfadeFacts) => {
+    const run = assetRunInsert(pair, fading, { lane: 0, band: 'body' }, 3500, undefined, undefined, bare, added);
+    return 'inserts' in run ? run.inserts.map((i) => i.track) : null;
+  };
+  const newTrack = { insert: 1 };
+  /* first file's landing opens (or does not open) the track the rest follow */
+  assert.deepEqual(tracksOf(), [0, 0]);
+  assert.deepEqual(tracksOf({}), [0, 0]);
+  assert.deepEqual(tracksOf({ fade: [300, 0] }), [newTrack, 1]);
+  assert.deepEqual(tracksOf({ motion: true }), [newTrack, 1]);
+});
+
+test('a Saved drag previews as a bare clip and lands there unless its own facts say otherwise', () => {
+  const bare = () => ({});
+  const hit: AssetLaneHit = { lane: 0, band: 'body' };
+  /* the drag cannot know a Saved clip's own facts: the preview asks with bare facts, like any other new material */
+  const preview = assetDropPreview(sound, fading, hit, 3500, undefined, bare);
+  assert.equal(preview?.newTrack, false);
+  assert.equal(preview?.lane, 'doc-0');
+  /* once taken, bare facts re-ask the same rule — the landing is the one that was previewed (T-10) */
+  const bareTarget = assetDropRecheckTarget(sound, fading, hit, 3500, undefined, bare, {});
+  assert.deepEqual(bareTarget, { lane: 'doc-0', insertTrackAt: null });
+  assert.deepEqual(assetDropInsert(sound, fading, bareTarget, 3500), { element: { src: sound.path }, kind: 'audio', at: 3.5, track: 0 });
+  /* a Saved that is just a file reference is bare too (the `path` in taken branch of dropAsset) */
+  const fresh = { path: sound.path, kind: sound.kind, durationMs: sound.durationMs };
+  assert.deepEqual(assetDropRecheckTarget(fresh, fading, hit, 3500, undefined, bare, {}), bareTarget);
+  /* the rare clip that really carries a fade or cut move: the write corrects the bare preview to a new track */
+  assert.deepEqual(assetDropRecheckTarget(sound, fading, hit, 3500, undefined, bare, { fade: [300, 0] }), { lane: null, insertTrackAt: 1 });
+  assert.deepEqual(assetDropRecheckTarget(sound, fading, hit, 3500, undefined, bare, { motion: true }), { lane: null, insertTrackAt: 1 });
 });

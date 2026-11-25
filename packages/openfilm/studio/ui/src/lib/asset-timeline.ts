@@ -7,12 +7,14 @@
  * There is one landing rule (assetDropSpot) and both the preview and the drop ask it, so a file lands where its
  * preview was drawn. Its first rule: never stack on a clip on the same track — stacked clips spread into two rows that
  * share a badge and look broken. The one exception is a bare overlap the runtime turns into an auto crossfade: that
- * stays on the same track and is drawn as the overlap it is. With an edit mode asked for (⌥: an overwrite), a file
+ * stays on the same track and is drawn as the overlap it is. An authored fade or cut move on either side — including
+ * the incoming clip of Saved, whose facts only arrive after it is taken — keeps the old new-track rule: no overlap
+ * that the runtime will not actually fade. With an edit mode asked for (⌥: an overwrite), a file
  * dropped onto a track goes onto it whatever is there: an insert pushes it on, an overwrite cuts it out
  * (lib/timeline-edit planRoom), and only the empty space above or below the tracks opens a new one. Without one, a
  * taken spot opens a new track, shown by a line.
  */
-import { crossfadeOverlapOf, type CrossfadeFactsOf } from './crossfade-place.ts';
+import { crossfadeOverlapOf, type CrossfadeFacts, type CrossfadeFactsOf } from './crossfade-place.ts';
 import { filmAudioRoleOf, filmSrcIsPage, filmSrcIsStill, type FilmBox } from './film.ts';
 
 import type { ResourceDragItem } from './resource-drag';
@@ -225,6 +227,8 @@ export function assetDropSpot(
   edit?: EditMode,
   /** The clips' authored fades and cut moves, so an overlap that will not fade keeps the old landing rule. */
   facts?: CrossfadeFactsOf,
+  /** The incoming clip's authored state (Saved may carry a fade or a cut move; a fresh file carries none). */
+  added?: CrossfadeFacts,
 ): AssetDropSpot | null {
   if (!assetClipKindOf(file)) return null;
   const durMs = dropDurMsOf(file);
@@ -258,7 +262,7 @@ export function assetDropSpot(
     }
     /* a bare overlap the runtime will crossfade is the one overlap that belongs on this very track */
     if (target.docIndex != null && facts && crossfadeOverlapOf(
-      crossfadeClipsOf(tracks, target.docIndex), startMs, range.endMs, facts,
+      crossfadeClipsOf(tracks, target.docIndex), startMs, range.endMs, facts, added,
     ) != null) {
       return { action: 'into', laneIndex: hit.lane, lane: target.lane, docIndex: target.docIndex, locked: false };
     }
@@ -290,6 +294,24 @@ export function assetDropTargetOf(spot: AssetDropSpot | null, edit?: EditMode): 
   if (!spot) return { lane: null, insertTrackAt: null };
   if (spot.action === 'new-track') return { lane: null, insertTrackAt: spot.docAt };
   return { lane: spot.lane, insertTrackAt: null, ...(edit ? { edit } : {}) };
+}
+
+/**
+ * The landing the writer uses once a Saved clip's own facts are known — the same rule as the preview, asked with the
+ * *real* `added`. The preview cannot know those facts and asks with bare ones: most Saved clips are bare, so this
+ * re-check normally agrees with the preview. It is asked even when `added` is empty, so a bare clip keeps its legal
+ * crossfade on the row; only an authored fade / cut move changes the answer to a new track.
+ */
+export function assetDropRecheckTarget(
+  file: Pick<ResourceDragItem, 'path' | 'kind' | 'durationMs' | 'saved'>,
+  tracks: readonly TimelineTrack[],
+  hit: AssetLaneHit | null,
+  atMs: number,
+  edit: EditMode | undefined,
+  facts: CrossfadeFactsOf | undefined,
+  added: CrossfadeFacts,
+): AssetDropTarget {
+  return assetDropTargetOf(assetDropSpot(file, tracks, hit, atMs, edit, facts, added), edit);
 }
 
 export type AssetDropPlan =
@@ -339,12 +361,14 @@ export function assetRunInsert(
   edit?: EditMode,
   stage?: StageSize | null,
   facts?: CrossfadeFactsOf,
+  /** The first clip's authored state; the rest of the run follows it onto the same track. */
+  added?: CrossfadeFacts,
 ): { inserts: AssetRunInsert[] } | { error: 'not-clip' | 'locked' } {
   const usable = files.filter((f) => assetClipElement(f));
   if (!usable.length) return { error: 'not-clip' };
   const lengths = usable.map(dropDurMsOf);
   const whole = { path: usable[0]!.path, kind: usable[0]!.kind, durationMs: lengths.reduce((a, b) => a + b, 0) + lengths.length * frameMs(1) };
-  const first = assetDropInsert(usable[0]!, tracks, assetDropTargetOf(assetDropSpot(whole, tracks, hit, atMs, edit, facts)), atMs, stage);
+  const first = assetDropInsert(usable[0]!, tracks, assetDropTargetOf(assetDropSpot(whole, tracks, hit, atMs, edit, facts, added)), atMs, stage);
   if ('error' in first) return first;
   /* after the first: the track it went onto (a new one is at the index it was opened at) */
   const then = typeof first.track === 'object' ? first.track.insert : first.track;
@@ -405,8 +429,10 @@ export function assetDropPreview(
   atMs: number,
   edit?: EditMode,
   facts?: CrossfadeFactsOf,
+  /** What is known of the incoming clip's authored state at preview time (Saved may not be known yet). */
+  added?: CrossfadeFacts,
 ): AssetDropPreview | null {
-  const spot = assetDropSpot(file, tracks, hit, atMs, edit, facts);
+  const spot = assetDropSpot(file, tracks, hit, atMs, edit, facts, added);
   const kind = assetClipKindOf(file);
   const blockKind = assetBlockKindOf(file);
   if (!spot || !kind || !blockKind) return null;
