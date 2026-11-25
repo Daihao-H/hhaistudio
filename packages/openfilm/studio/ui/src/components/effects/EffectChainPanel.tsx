@@ -145,6 +145,16 @@ export function EffectChainPanel({
       return spec ? t(spec.label) : keySel.key;
     })()
     : '';
+  /* Deleting a frame from the strip is the same edit the diamond's toggle writes; a curve editor open on it closes. */
+  const removeSelectedFrame = React.useCallback((sourceT: number) => {
+    if (!keySel || !actions.removeKeyframe) return;
+    actions.removeKeyframe(loc, keySel.instId, keySel.key, sourceT);
+    setKeySel((sel) => (sel && Math.abs((sel.t ?? Number.NaN) - sourceT) <= 1e-3
+      ? { instId: sel.instId, key: sel.key }
+      : sel));
+    setDraft(null);
+    actions.previewFx(loc, null);
+  }, [actions, loc, keySel]);
 
   /*
    * ── hover preview (T04) ──
@@ -390,7 +400,8 @@ export function EffectChainPanel({
             onSeek={(sourceT) => {
               setKeySel((sel) => (sel ? { ...sel, t: sourceT } : sel));
               actions.seekTo?.(filmTimeOf(clip, sourceT));
-            }} />
+            }}
+            onRemove={actions.removeKeyframe ? removeSelectedFrame : undefined} />
         ) : null}
         {variant === 'effects' && selectedPoint && keySel && selectedInst && actions.setKeyframeEasing ? (
           <CurveEditor key={`${keySel.instId}:${keySel.key}:${selectedPoint.t}`}

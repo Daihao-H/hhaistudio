@@ -56,7 +56,8 @@ export type { FxCssPatch, FxAnimation, FxAnimationStop } from './export-css.ts';
 export { fxPatchOf, fxCssForFilm, fxAnimationsForFilm, clipMediaKind } from './export-css.ts';
 export {
   animatableParams, keyframesOf, hasKeyframes, chainHasKeyframes, valueAt, chainAt, setKeyframe, removeKeyframe,
-  neighborKeyframes, keyframeTimesOf, sourceTimeOf, filmTimeOf, localTimeOf, setKeyframeInChain, removeKeyframeInChain,
+  neighborKeyframes, shiftKeyframes, trimKeyframes, keyframeTimesOf, sourceTimeOf, filmTimeOf, localTimeOf,
+  setKeyframeInChain, removeKeyframeInChain,
   setEasing, setEasingInChain, curveOf, isLinearCurve, withInstance, easeAt, easeCss, bezierAt, EASE_CURVES,
 } from './keyframes.ts';
 export { CURVE_PRESETS, presetOf, curveOfPoint, withHandle, sampleCurve, curveCss } from './curve.ts';

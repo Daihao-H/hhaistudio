@@ -3892,6 +3892,7 @@ export const zhCN: Words = {
     keyframe: {
       add: '在播放头处添加关键帧',
       remove: '删除播放头处的关键帧',
+      delete: '删除此关键帧',
       prev: '上一个关键帧',
       next: '下一个关键帧',
       dock: '关键帧',

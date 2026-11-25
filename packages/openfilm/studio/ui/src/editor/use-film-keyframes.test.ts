@@ -18,6 +18,7 @@ const between = (source: string, from: string, to: string): string => {
 
 const useFilm = read('./use-film.ts');
 const panel = read('../components/effects/EffectChainPanel.tsx');
+const dock = read('../components/effects/KeyframeDock.tsx');
 const project = read('../components/ProjectView.tsx');
 const center = read('../components/export/ExportCenter.tsx');
 const timeline = read('../../../../src/timeline.mjs');
@@ -46,6 +47,14 @@ test('the panel writes keyframes at the playhead and previews the chain at that 
   assert.match(panel, /setKeyframeInChain\(chain, instId, key, atSource, value\)/);
   assert.match(panel, /actions\.previewFx\(loc, next, atFilm\)/);
   assert.match(panel, /<KeyframeDock[^>]*onSeek=\{\(sourceT\) => \{[\s\S]*?actions\.seekTo\?\.\(filmTimeOf\(clip, sourceT\)\)/);
+});
+
+test('the dock deletes a frame through the same edit the diamond writes', () => {
+  assert.match(dock, /onRemove\?: \(t: number\) => void/);
+  assert.match(dock, /event\.altKey/);
+  assert.match(dock, /onContextMenu/);
+  assert.match(panel, /actions\.removeKeyframe\(loc, keySel\.instId, keySel\.key, sourceT\)/);
+  assert.match(panel, /onRemove=\{actions\.removeKeyframe \? removeSelectedFrame : undefined\}/);
 });
 
 test('the stage repaints a paused keyframed chain as the playhead moves', () => {

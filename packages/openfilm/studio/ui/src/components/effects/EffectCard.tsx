@@ -9,7 +9,7 @@ import { Tooltip } from '../Tooltip';
 import { effectDefOf, unknownDefOf } from '@/lib/effects/registry.ts';
 import { acceptsEffectDrag } from '@/lib/effects/catalog-drag.ts';
 import { paramsWithDefaults } from '@/lib/effects/params.ts';
-import { keyframesOf, neighborKeyframes, valueAt } from '@/lib/effects/keyframes.ts';
+import { isAnimatableParam, keyframesOf, neighborKeyframes, valueAt } from '@/lib/effects/keyframes.ts';
 import { EffectParamControl, type KeyframeControls } from './EffectParamControl';
 import type { EffectInstance, EffectParamValue } from '@/lib/effects/model.ts';
 
@@ -129,8 +129,7 @@ export function EffectCard({
               const shown = frames.length ? valueAt(inst, spec.key, keyframes!.at) : params[spec.key] ?? spec.default;
               const near = frames.some((point) => Math.abs(point.t - keyframes!.at) <= 1e-3);
               const neighbors = frames.length && keyframes ? neighborKeyframes(inst, spec.key, keyframes.at) : {};
-              const controls: KeyframeControls | undefined = keyframes && !fixedId && spec.animatable !== false
-                && (spec.kind === 'number' || spec.kind === 'percent' || spec.kind === 'angle')
+              const controls: KeyframeControls | undefined = keyframes && !fixedId && isAnimatableParam(spec)
                 ? {
                   count: frames.length,
                   atKeyframe: near,

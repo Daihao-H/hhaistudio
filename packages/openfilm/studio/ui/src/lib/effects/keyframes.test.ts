@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import { EFFECT_IDS } from './defaults.ts';
 import {
   animatableParams, bezierAt, chainAt, chainHasKeyframes, easeAt, easeCss, EASE_CURVES, filmTimeOf,
-  keyframeTimesOf, keyframesOf, localTimeOf, neighborKeyframes, removeKeyframe, removeKeyframeInChain,
-  setKeyframe, setKeyframeInChain, sourceTimeOf, valueAt,
+  isAnimatableParam, keyframeTimesOf, keyframesOf, localTimeOf, neighborKeyframes, removeKeyframe, removeKeyframeInChain,
+  setKeyframe, setKeyframeInChain, shiftKeyframes, sourceTimeOf, trimKeyframes, valueAt,
 } from './keyframes.ts';
 import './builtins.ts';
 import { chainOf, chainToField } from './serialize.ts';
@@ -171,4 +171,67 @@ test('only numeric parameters are offered for keyframing', () => {
   assert.ok(stroke.includes('width'));
   assert.ok(!stroke.includes('color'), 'a colour is not a number');
   assert.deepEqual(animatableParams('vendor.unknown'), []);
+});
+
+test('isAnimatableParam is the one rule the dock and the inspector both read', () => {
+  /* animatableParams is just a filter over this predicate: the diamond the card shows is the frame the dock can read */
+  const brightness = animatableParams(EFFECT_IDS.brightness);
+  assert.equal(brightness.every(isAnimatableParam), true);
+  assert.equal(isAnimatableParam({ key: 'amount', kind: 'number', default: 0 } as never), true);
+  assert.equal(isAnimatableParam({ key: 'amount', kind: 'percent', default: 0 } as never), true);
+  assert.equal(isAnimatableParam({ key: 'amount', kind: 'angle', default: 0 } as never), true);
+  assert.equal(isAnimatableParam({ key: 'amount', kind: 'number', default: 0, animatable: false } as never), false);
+  assert.equal(isAnimatableParam({ key: 'color', kind: 'color', default: '#fff' } as never), false);
+  assert.equal(isAnimatableParam({ key: 'mode', kind: 'enum', default: 'a', options: [] } as never), false);
+});
+
+test('shifting frames follows material that moved, and drops what falls before its start', () => {
+  const start = inst(EFFECT_IDS.brightness, {}, {
+    amount: [{ t: 1, value: 10 }, { t: 3, value: 30, ease: 'ease-in' }],
+  });
+  const moved = shiftKeyframes(start, 2);
+  assert.deepEqual(moved.keyframes?.amount, [{ t: 3, value: 10 }, { t: 5, value: 30, ease: 'ease-in' }]);
+  assert.deepEqual(shiftKeyframes(moved, -4).keyframes?.amount, [{ t: 1, value: 30, ease: 'ease-in' }],
+    'a frame pushed before the material starts is dropped');
+  assert.equal(start.keyframes!.amount![0]!.t, 1, 'the input is not mutated');
+  assert.equal(shiftKeyframes(start, 0), start);
+  assert.equal(shiftKeyframes(start, Number.NaN), start);
+  assert.equal(shiftKeyframes(start, Number.POSITIVE_INFINITY), start);
+  assert.equal(shiftKeyframes(inst(EFFECT_IDS.brightness), 3).keyframes, undefined);
+  assert.equal(shiftKeyframes(inst(EFFECT_IDS.brightness, {}, { amount: [{ t: 0, value: 5 }] }), -1).keyframes,
+    undefined, 'shifting every frame off the start leaves no map behind');
+});
+
+test('trimming keeps the window and writes its edges, so the values inside stay the same', () => {
+  const start = inst(EFFECT_IDS.brightness, {}, {
+    amount: [{ t: 0, value: 0 }, { t: 2, value: 100 }, { t: 4, value: 0 }],
+  });
+  const trimmed = trimKeyframes(start, 1, 3);
+  assert.deepEqual(trimmed.keyframes?.amount, [{ t: 1, value: 50 }, { t: 2, value: 100 }, { t: 3, value: 50 }]);
+  near(valueAt(trimmed, 'amount', 1.5), valueAt(start, 'amount', 1.5));
+  near(valueAt(trimmed, 'amount', 2.5), valueAt(start, 'amount', 2.5));
+  assert.equal(valueAt(trimmed, 'amount', 0.2), 50, 'outside the window the written edges hold');
+  assert.equal(start.keyframes!.amount![1]!.t, 2, 'the input is not mutated');
+  assert.equal(trimKeyframes(start, 3, 1), start, 'an inverted window is not a trim');
+  assert.equal(trimKeyframes(start, Number.NaN, 4), start);
+  assert.equal(trimKeyframes(inst(EFFECT_IDS.brightness), 0, 2).keyframes, undefined);
+
+  /* an edge written inside an eased segment carries the value it read there, and that segment’s curve */
+  const eased = inst(EFFECT_IDS.brightness, {}, { amount: [{ t: 0, value: 0, ease: 'ease-in' }, { t: 2, value: 100 }] });
+  const cut = trimKeyframes(eased, 0.5, 1.5);
+  assert.equal(cut.keyframes?.amount?.[0]?.ease, 'ease-in');
+  near(valueAt(cut, 'amount', 0.5), valueAt(eased, 'amount', 0.5));
+});
+
+test('a trim changes when a frame is shown, never the frame itself', () => {
+  const before = { at: 0, time: [0, 4], speed: 1 };
+  const after = { ...before, time: [1, 4] };
+  const frame = 2;
+  assert.equal(filmTimeOf(before, frame), 2);
+  assert.equal(filmTimeOf(after, frame), 1, 'the same source frame shows one film second earlier');
+  assert.equal(sourceTimeOf(after, filmTimeOf(after, frame)), frame);
+  const animated = inst(EFFECT_IDS.brightness, {}, { amount: [{ t: frame, value: 70 }] });
+  assert.equal(valueAt(animated, 'amount', sourceTimeOf(after, 1)), 70,
+    'the keyframe did not move with the trim; only the second it is shown at did');
+  assert.equal(sourceTimeOf({ ...before, at: 9 }, 11), frame, 'moving the clip along the film keeps it too');
 });

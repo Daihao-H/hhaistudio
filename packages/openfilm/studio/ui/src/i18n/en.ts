@@ -3894,6 +3894,7 @@ export const en = {
     keyframe: {
       add: 'Add a keyframe at the playhead',
       remove: 'Remove the keyframe at the playhead',
+      delete: 'Delete this keyframe',
       prev: 'Previous keyframe',
       next: 'Next keyframe',
       dock: 'Keyframes',

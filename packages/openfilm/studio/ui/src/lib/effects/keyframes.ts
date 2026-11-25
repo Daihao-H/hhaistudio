@@ -8,20 +8,27 @@
 import { defaultOf } from './defaults.ts';
 import { effectDefOf } from './registry.ts';
 import type {
-  EaseCurve, EffectChain, EffectInstance, EffectParamValue, Keyframe, ParamSpec,
+  EaseCurve, EffectChain, EffectInstance, EffectParamValue, Keyframe, KeyframeMap, ParamSpec,
 } from './model.ts';
 
 /** Two keyframes closer than this are the same frame: the inspector writes frame-rounded seconds, a stored one is 1e-3. */
 const SAME_T = 1e-3;
 
+/**
+ * Whether one parameter can be keyframed: a number (or percent/angle), not opted out with `animatable: false`.
+ * The single source of this rule — `animatableParams` and the inspector's keyframe controls both read it, so the
+ * diamond shown beside a parameter cannot drift from the ones the dock knows how to read.
+ */
+export function isAnimatableParam(spec: ParamSpec): boolean {
+  return (spec.kind === 'number' || spec.kind === 'percent' || spec.kind === 'angle')
+    && spec.animatable !== false;
+}
+
 /** The parameters that can be keyframed: numeric, and not opted out with `animatable: false`. */
 export function animatableParams(effectId: string): ParamSpec[] {
   const def = effectDefOf(effectId);
   if (!def) return [];
-  return def.params.filter((spec) => (
-    (spec.kind === 'number' || spec.kind === 'percent' || spec.kind === 'angle')
-    && spec.animatable !== false
-  ));
+  return def.params.filter(isAnimatableParam);
 }
 
 /** A copy of one parameter's keyframes, oldest first. Never the stored array itself. */
@@ -189,6 +196,70 @@ export function neighborKeyframes(inst: EffectInstance, key: string, t: number):
     prev: points.filter((point) => point.t < t - SAME_T).pop(),
     next: points.find((point) => point.t > t + SAME_T),
   };
+}
+
+/**
+ * The instance with every frame moved `dt` source seconds (a clip's in-point moved, in a document that stores frames on
+ * a clip-local clock). Frames pushed before the material starts are dropped — they name a second it no longer has — and
+ * a non-finite or zero `dt` hands the instance back untouched.
+ */
+export function shiftKeyframes(inst: EffectInstance, dt: number): EffectInstance {
+  if (!inst.keyframes || !Number.isFinite(dt) || dt === 0) return inst;
+  const keyframes: KeyframeMap = {};
+  let changed = false;
+  for (const [key, points] of Object.entries(inst.keyframes)) {
+    const moved = points.filter((point) => point.t + dt >= 0).map((point) => ({ ...point, t: point.t + dt }));
+    if (points.length) changed = true;
+    if (moved.length) keyframes[key] = moved;
+  }
+  return changed ? { ...inst, keyframes: Object.keys(keyframes).length ? keyframes : undefined } : inst;
+}
+
+/**
+ * The instance's frames limited to the source window [t0, t1]. Frames outside are dropped and the two edges become
+ * frames carrying the value the parameter already read there (and the curve of the segment they fall in), so a trim
+ * narrows a clip without losing what was on screen at the window's edges. A window that is not a window (t1 <= t0,
+ * non-finite) hands the instance back untouched.
+ */
+export function trimKeyframes(inst: EffectInstance, t0: number, t1: number): EffectInstance {
+  if (!inst.keyframes || !Number.isFinite(t0) || !Number.isFinite(t1) || t1 <= t0) return inst;
+  const keyframes: KeyframeMap = {};
+  let changed = false;
+  for (const [key, points] of Object.entries(inst.keyframes)) {
+    if (!points.length) {
+      keyframes[key] = points;
+      continue;
+    }
+    const kept = points.filter((point) => point.t > t0 + SAME_T && point.t < t1 - SAME_T);
+    const start = points.find((point) => Math.abs(point.t - t0) <= SAME_T) ?? edgePointAt(inst, key, points, t0);
+    const end = points.find((point) => Math.abs(point.t - t1) <= SAME_T) ?? { t: t1, value: valueAt(inst, key, t1) };
+    const next = [start, ...kept, end];
+    if (samePoints(next, points)) {
+      keyframes[key] = points;
+      continue;
+    }
+    changed = true;
+    keyframes[key] = next;
+  }
+  return changed ? { ...inst, keyframes } : inst;
+}
+
+/** A frame written at a trim edge: the value read there, shaped out by the curve of the segment it falls in. */
+function edgePointAt(inst: EffectInstance, key: string, points: readonly Keyframe[], t: number): Keyframe {
+  const left = points.filter((point) => point.t < t).pop();
+  const point: Keyframe = { t, value: valueAt(inst, key, t) };
+  if (left?.curve) point.curve = left.curve;
+  else if (left?.ease) point.ease = left.ease;
+  return point;
+}
+
+function samePoints(a: readonly Keyframe[], b: readonly Keyframe[]): boolean {
+  return a.length === b.length && a.every((point, i) => {
+    const other = b[i]!;
+    return point.t === other.t && point.value === other.value
+      && (point.ease ?? '') === (other.ease ?? '')
+      && String(point.curve ?? '') === String(other.curve ?? '');
+  });
 }
 
 function withPoints(inst: EffectInstance, key: string, points: Keyframe[]): EffectInstance {

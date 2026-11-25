@@ -1,24 +1,29 @@
 /**
  * E-13: the keyframe strip at the top of the effects chain. It draws the frames of the parameter last touched (the
- * playhead included), and a click on one takes the playhead to that very frame. It is a view only: writing a frame is
- * the diamond next to the parameter, so the strip never becomes a second way to change the document.
+ * playhead included), and a click on one takes the playhead to that very frame. Writing a frame stays the diamond next
+ * to the parameter; deleting one here (Alt-click or right-click) is the panel's removal edit, so the strip is never a
+ * second way to write the document.
  */
 import { Diamond } from 'lucide-react';
+import type { MouseEvent } from 'react';
 import { useT } from '@/i18n';
 import type { Keyframe } from '@/lib/effects/model.ts';
 
 /** The frames are source seconds; taking the playhead to one is the panel's call, since it knows the film's clock. */
 export function KeyframeDock({
-  points, at, label, onSeek,
+  points, at, label, onSeek, onRemove,
 }: {
   points: readonly Keyframe[];
   /** The playhead's source second on this clip. */
   at: number;
   label: string;
   onSeek: (t: number) => void;
+  /** Deleting a frame: offered only where the panel can commit it (Alt-click or right-click, so a seek stays a click). */
+  onRemove?: (t: number) => void;
 }) {
   const t = useT();
   if (!points.length) return null;
+  const removeHint = onRemove ? ` · ${t('effects.keyframe.delete')}` : '';
   const moments = [...points.map((point) => point.t), at];
   const first = Math.min(...moments);
   const last = Math.max(...moments);
@@ -38,9 +43,18 @@ export function KeyframeDock({
         <div data-fx-keyframe-playhead="" className="absolute top-0 h-4 w-px bg-[var(--text)]" style={{ left: `${pct(at)}%` }} />
         {points.map((point) => (
           <button key={point.t} type="button"
-            aria-label={`${t('effects.keyframe.at')} ${point.t.toFixed(2)}s`}
-            title={`${t('effects.keyframe.at')} ${point.t.toFixed(2)}s`}
-            onClick={() => onSeek(point.t)}
+            aria-label={`${t('effects.keyframe.at')} ${point.t.toFixed(2)}s${removeHint}`}
+            title={`${t('effects.keyframe.at')} ${point.t.toFixed(2)}s${removeHint}`}
+            onClick={(event) => {
+              if (onRemove && (event.altKey || event.metaKey)) { onRemove(point.t); return; }
+              onSeek(point.t);
+            }}
+            {...(onRemove ? {
+              onContextMenu: (event: MouseEvent<HTMLButtonElement>) => {
+                event.preventDefault();
+                onRemove(point.t);
+              },
+            } : {})}
             className="absolute top-1/2 flex h-4 w-3 -translate-x-1/2 -translate-y-1/2 items-center justify-center text-[var(--accent)]"
             style={{ left: `${pct(point.t)}%` }}>
             <Diamond size={8} fill="currentColor" />
