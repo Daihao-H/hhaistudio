@@ -1,7 +1,7 @@
 /**
  * FX badge state and the data behind its hover popover. Metadata comes from the registry only; effect names are
- * never hardcoded here. P0 has no source-effect pipeline, so `hasSourceEffect()` is a constant false and the source
- * branch is exercised only through an injected context in tests.
+ * never hardcoded here. Nothing in this build writes an upstream effect onto a clip, so `hasSourceEffect()` stays a
+ * constant false and the source branch is reachable through an injected context (and its tests) only.
  */
 import { filmClipKind, type FilmClipKind } from '../film.ts';
 import { FIXED_IDS, nonDefaultFixedOf } from './fixed-mapping.ts';
@@ -33,7 +33,7 @@ export type FxBadgeContext = { hasSourceEffect?: boolean };
 const SECTIONS: readonly FxBadgeSection[] = ['video-fixed', 'video-standard', 'audio-fixed', 'audio-standard', 'source'];
 const SOURCE_EFFECT_ID = 'source.effect';
 
-/** P0: there is no upstream effect producer. */
+/** Nothing upstream writes an effect onto a clip in this build, so the badge's source state has no producer yet. */
 export function hasSourceEffect(): false {
   return false;
 }
