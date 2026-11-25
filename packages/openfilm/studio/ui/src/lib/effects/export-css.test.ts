@@ -28,6 +28,23 @@ test('a committed chain becomes only the properties it changes (E-10b)', () => {
   assert.equal(patch.set.top, undefined);
 });
 
+test('the alpha-compositing effects reach the baked CSS, so a still or a frame really draws them', () => {
+  const one = (effectId: string, params: Record<string, unknown>) =>
+    fxPatchOf({ id: 'x', src: 'a.png', style: '', fx: chain([{ id: 'i', effectId, params, enabled: true }]) }, 'video');
+  /* a stroke is an outline, not a filter — it has to be carried as the declaration the preview composed */
+  const stroke = one(EFFECT_IDS.stroke, { width: 3, color: '#ff0000', position: 'outside' });
+  assert.ok(stroke);
+  assert.match(stroke!.set.outline ?? '', /3px solid #ff0000/);
+  /* an inner shadow is a box-shadow */
+  const inner = one(EFFECT_IDS.innerShadow, { x: 1, y: 2, blur: 3 });
+  assert.ok(inner);
+  assert.match(inner!.set['box-shadow'] ?? '', /inset 1px 2px 3px/);
+  /* a drop shadow is a drop-shadow() in the filter slot */
+  const shadow = one(EFFECT_IDS.dropShadow, { x: 0, y: 4, blur: 8 });
+  assert.ok(shadow);
+  assert.match(shadow!.set.filter ?? '', /drop-shadow\(/);
+});
+
 test('no chain, all-disabled chain and no-op chain carry no patch', () => {
   assert.equal(fxPatchOf({ id: 'a', src: 'a.png', style: 'left: 0px' }, 'video'), null);
   assert.equal(fxPatchOf({ id: 'a', src: 'a.png', fx: chain([]) }, 'video'), null);

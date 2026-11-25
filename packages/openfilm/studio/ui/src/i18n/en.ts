@@ -3907,9 +3907,6 @@ export const en = {
        job's own notes, so the two never say different things. */
     export: {
       note: {
-        shadow: 'A drop shadow needs the picture’s own alpha — not in the export yet.',
-        stroke: 'A stroke follows the picture’s edges — not in the export yet.',
-        innerShadow: 'An inner shadow needs the picture’s own alpha — not in the export yet.',
         aiCutout: 'AI cutout needs the matting service, which is not connected yet.',
         unknown: 'This version does not know how to export this effect.',
       },

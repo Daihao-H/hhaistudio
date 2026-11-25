@@ -48,7 +48,7 @@ export type { FxPreviewContext, FxPreviewPatch } from './preview-css.ts';
 export { composeFxCss } from './preview-css.ts';
 export type { FxExportCapability, FxExportNote, FxEffectNote, FxExportPlan } from './export-map.ts';
 export {
-  noExportAdapter, exportAdapterOf, exportCapabilityOf, toExport, mapChainToExport,
+  noExportAdapter, cssBakedAdapter, exportAdapterOf, exportCapabilityOf, toExport, mapChainToExport,
   unsupportedNotesOf, notesAcross, exportFilterOf, exportPlanOf,
 } from './export-map.ts';
 export { hasFfmpegMapping, unsupportedReasonOf, ffmpegStepOf, ffmpegExport, UNSUPPORTED_REASONS } from './ffmpeg-map.ts';

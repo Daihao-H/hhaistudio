@@ -9,7 +9,7 @@
 import { EFFECT_IDS, defaultOf } from './defaults.ts';
 import { numberParam, stringParam } from './params.ts';
 import { registerEffect } from './registry.ts';
-import { noExportAdapter } from './export-map.ts';
+import { cssBakedAdapter, noExportAdapter } from './export-map.ts';
 import { ffmpegExport } from './ffmpeg-map.ts';
 import { FX_DIRBLUR_ID, FX_MOSAIC_ID, FX_SHARPEN_ID, FIXED_IDS, type EffectCategory, type EffectDef, type MediaKind, type ParamKind, type ParamSpec, type PreviewAdapter, type FxFilterPart } from './model.ts';
 
@@ -276,8 +276,8 @@ export function registerBuiltins(): void {
 
   /*
    * The three that composite the picture's own alpha (a shadow behind it, a border around it, a shadow inside its
-   * edges) have no filter equivalent over finished frames: they keep the no-op adapter, and export-map lists them with
-   * the reason from ffmpeg-map's UNSUPPORTED_REASONS instead of dropping them quietly.
+   * edges) have no filter equivalent over finished frames, but the renderer bakes the same CSS the preview composes
+   * (E-10b), so they use the CSS-baked adapter: a step-less export, never a "preview only" note.
    */
 
   registerEffect({
@@ -304,7 +304,7 @@ export function registerBuiltins(): void {
         },
       }],
     },
-    export: noExportAdapter(),
+    export: cssBakedAdapter(),
   });
   registerEffect({
     id: EFFECT_IDS.stroke,
@@ -339,7 +339,7 @@ export function registerBuiltins(): void {
         }];
       },
     },
-    export: noExportAdapter(),
+    export: cssBakedAdapter(),
   });
   registerEffect({
     id: EFFECT_IDS.innerShadow,
@@ -367,7 +367,7 @@ export function registerBuiltins(): void {
         },
       }],
     },
-    export: noExportAdapter(),
+    export: cssBakedAdapter(),
   });
 }
 

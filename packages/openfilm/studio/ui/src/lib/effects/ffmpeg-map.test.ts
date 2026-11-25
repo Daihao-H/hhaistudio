@@ -65,11 +65,12 @@ test('an instance with no stored parameter reads the registered default, so no s
   assert.equal(filterOf(EFFECT_IDS.sharpen), 'unsharp=5:5:0');
 });
 
-test('the alpha effects are refused with a reason, and a fixed item is not an export effect at all', () => {
+test('the alpha effects have no filter but are baked as CSS; a fixed item is not an export effect at all', () => {
   for (const id of [EFFECT_IDS.dropShadow, EFFECT_IDS.stroke, EFFECT_IDS.innerShadow]) {
     assert.equal(hasFfmpegMapping(id), false, id);
     assert.equal(ffmpegStepOf(inst(id)), null, id);
-    assert.match(unsupportedReasonOf(id), /^effects\.export\.note\./, id);
+    /* not a missing effect: E-10b bakes it, and export-map's capability says so (see export-map.test) */
+    assert.equal(unsupportedReasonOf(id), 'effects.export.note.unknown', `${id} is not in the unsupported list`);
   }
   /* E-14: the cut-out waits for the matting service, and says so by name */
   assert.equal(hasFfmpegMapping(EFFECT_IDS.cutout), false);
@@ -83,15 +84,15 @@ test('the alpha effects are refused with a reason, and a fixed item is not an ex
 
 test('a film’s notes are one per effect id, read across every clip (E-10)', () => {
   const one: EffectChain = { effects: [
-    { id: 's1', effectId: EFFECT_IDS.dropShadow, params: {}, enabled: true },
+    { id: 'c1', effectId: EFFECT_IDS.cutout, params: {}, enabled: true },
     { id: 'b1', effectId: EFFECT_IDS.brightness, params: { amount: 10 }, enabled: true },
   ] };
   const two: EffectChain = { effects: [
+    { id: 'c2', effectId: EFFECT_IDS.cutout, params: {}, enabled: true },
     { id: 's2', effectId: EFFECT_IDS.dropShadow, params: {}, enabled: true },
-    { id: 'k1', effectId: EFFECT_IDS.stroke, params: {}, enabled: true },
   ] };
-  /* three clips with shadows are one line in the tray, not three; the supported brightness never appears */
-  assert.deepEqual(notesAcross([one, two]).map((n) => n.effectId), [EFFECT_IDS.dropShadow, EFFECT_IDS.stroke]);
+  /* three cards across two clips are one line in the tray, not three; baked and supported effects never appear */
+  assert.deepEqual(notesAcross([one, two]).map((n) => n.effectId), [EFFECT_IDS.cutout]);
   assert.deepEqual(notesAcross([{ effects: [] }, { effects: [] }]), []);
 });
 

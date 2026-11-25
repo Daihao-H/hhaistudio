@@ -3,9 +3,10 @@
  * no DOM — it reads defaults.ts for the parameters an instance leaves out, so it never repeats a default number.
  *
  * What is here is only what a filter can express *exactly or honestly*: the five adjustments, an even blur, a sharpen,
- * and (E-16) a directional blur, a vignette and a mosaic. A drop shadow, a stroke and an inner shadow are not "not
- * implemented yet" — they composite the picture's own alpha, which a filter chain over the finished frames cannot do
- * without a second pass; they are listed as unsupported with the reason (UNSUPPORTED_REASONS), never silently dropped.
+ * and (E-16) a directional blur, a vignette and a mosaic. A drop shadow, a stroke and an inner shadow have no filter
+ * equivalent over finished frames — but they are not missing from the export either: the renderer bakes the preview's
+ * own CSS into every picture path (E-10b), which is why their adapters are `baked: 'css'` in export-map rather than
+ * "unsupported". Only an effect this table lists in UNSUPPORTED_REASONS is reported as left out.
  *
  * Units are CSS's, translated as scope-frame.mjs already does for the clip's own look (`brightness(x)` → `eq`'s additive
  * offset, `contrast(x)`/`saturate(x)` → `eq`/`hue` multipliers), so one picture does not get two different readings of
@@ -95,9 +96,6 @@ const MAPPINGS: Readonly<Record<string, Mapping>> = {
 
 /** Why an effect has no filter: an i18n key, the export log's own words, not a second untranslated sentence. */
 export const UNSUPPORTED_REASONS: Readonly<Record<string, string>> = {
-  [EFFECT_IDS.dropShadow]: 'effects.export.note.shadow',
-  [EFFECT_IDS.stroke]: 'effects.export.note.stroke',
-  [EFFECT_IDS.innerShadow]: 'effects.export.note.innerShadow',
   /* E-14: matting needs a backend task and its result, not a filter over the finished frames */
   [EFFECT_IDS.cutout]: 'effects.export.note.aiCutout',
 };

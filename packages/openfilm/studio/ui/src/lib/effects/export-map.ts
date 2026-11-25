@@ -25,6 +25,15 @@ export function noExportAdapter(): ExportAdapter {
   return NO_EXPORT;
 }
 
+/**
+ * An effect the exported frames already carry: the renderer injects the same CSS the editor previews (E-10b), so there
+ * is no filter step to run — and nothing to warn about. Used by the alpha-compositing effects (shadow/stroke/inner
+ * shadow), which no filter over finished frames can express.
+ */
+export function cssBakedAdapter(): ExportAdapter {
+  return { supported: true, baked: 'css', toExport: () => null };
+}
+
 /** The export adapter registered for an effect, or the no-op adapter for unknown ids. */
 export function exportAdapterOf(effectId: string): ExportAdapter {
   return effectDefOf(effectId)?.export ?? NO_EXPORT;
@@ -57,12 +66,13 @@ export function mapChainToExport(chain: EffectChain): ExportStep[] {
 /** An enabled instance the export cannot run, with the reason as an i18n key (`effects.export.note.*`). */
 export type FxExportNote = { instId: string; effectId: string; note: string };
 
-/** Everything enabled in the chain that no filter can express, in chain order. Disabled cards are not listed. */
+/** Everything enabled in the chain that will not be in the picture, in chain order. Disabled cards are not listed. */
 export function unsupportedNotesOf(chain: EffectChain): FxExportNote[] {
   const notes: FxExportNote[] = [];
   for (const inst of chain.effects) {
     if (!inst.enabled) continue;
-    if (exportAdapterOf(inst.effectId).toExport(inst)) continue;
+    /* `supported` covers both a filter step and CSS baked into the frames; a null step alone is not "missing". */
+    if (exportAdapterOf(inst.effectId).supported) continue;
     notes.push({ instId: inst.id, effectId: inst.effectId, note: unsupportedReasonOf(inst.effectId) });
   }
   return notes;

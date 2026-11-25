@@ -16,15 +16,19 @@ const chain = (): EffectChain => ({
   ],
 });
 
-test('the filters a chain becomes are readable, and the ones it cannot are not pretended', () => {
+test('the filters a chain becomes are readable, and what is carried is not pretended', () => {
   assert.equal(exportCapabilityOf('adjust.brightness'), 'supported');
-  assert.equal(exportCapabilityOf('perspective.dropShadow'), 'unsupported');
+  /* E-10b: the alpha effects have no filter step, but the renderer bakes their CSS into the frames */
+  assert.equal(exportCapabilityOf('perspective.dropShadow'), 'supported');
+  assert.equal(exportCapabilityOf('perspective.stroke'), 'supported');
+  assert.equal(exportCapabilityOf('perspective.innerShadow'), 'supported');
+  assert.equal(exportCapabilityOf('ai.cutout'), 'unsupported');
   assert.equal(exportCapabilityOf('unknown.vendor'), 'unsupported');
   assert.equal(noExportAdapter().supported, false);
-  /* no effect claims support it cannot deliver: a supported adapter always yields a step */
+  /* no effect claims support it cannot deliver: a filter step, or CSS the renderer bakes */
   for (const def of effectRegistry.values()) {
     const step = def.export.toExport({ id: 'x', effectId: def.id, params: {}, enabled: true });
-    assert.equal(step != null, def.export.supported, def.id);
+    assert.equal(def.export.supported ? step != null || def.export.baked === 'css' : step == null, true, def.id);
   }
 });
 
@@ -39,21 +43,30 @@ test('a chain maps in processing order, skipping the cards that are off', () => 
 test('one instance’s step carries its numbers, and null means no filter can express it', () => {
   const step = toExport({ id: 'a', effectId: 'adjust.brightness', params: { amount: 20 }, enabled: true });
   assert.deepEqual(step, { effectId: 'adjust.brightness', op: 'eq', params: { brightness: 0.2 }, filter: 'eq=brightness=0.2' });
+  /* a CSS-baked effect has no filter step, yet is still in the exported frames — the two facts are separate */
   assert.equal(toExport({ id: 'b', effectId: 'perspective.stroke', params: {}, enabled: true }), null);
+  assert.equal(exportCapabilityOf('perspective.stroke'), 'supported');
   assert.equal(toExport({ id: 'c', effectId: 'unknown.vendor', params: {}, enabled: true }), null);
 });
 
 test('what the export cannot run is listed by instance, with the reason — never as a silent drop', () => {
-  const notes = unsupportedNotesOf(chain());
-  assert.deepEqual(notes.map((n) => n.instId), ['b']);
-  assert.equal(notes[0]!.effectId, 'perspective.dropShadow');
-  assert.equal(notes[0]!.note, 'effects.export.note.shadow');
-  /* an unknown id is kept and reported as unknown, not as one of the three alpha effects */
+  const notes = unsupportedNotesOf({
+    effects: [
+      { id: 's', effectId: 'perspective.dropShadow', params: {}, enabled: true },
+      { id: 'b', effectId: 'adjust.brightness', params: { amount: 20 }, enabled: true },
+      { id: 'e', effectId: 'ai.cutout', params: {}, enabled: true },
+    ],
+  });
+  /* E-10b: a shadow is baked into the frames, so it is not reported; the cut-out waits for the matting service */
+  assert.deepEqual(notes.map((n) => n.instId), ['e']);
+  assert.equal(notes[0]!.effectId, 'ai.cutout');
+  assert.equal(notes[0]!.note, 'effects.export.note.aiCutout');
+  /* an unknown id is kept and reported as unknown, not as one of the known effects */
   assert.deepEqual(unsupportedNotesOf({ effects: [{ id: 'u', effectId: 'vendor.thing', params: {}, enabled: true }] }),
     [{ instId: 'u', effectId: 'vendor.thing', note: 'effects.export.note.unknown' }]);
   /* a card that is off is not "unsupported": it is off, and nothing is said about it */
   assert.deepEqual(unsupportedNotesOf({
-    effects: [{ id: 's', effectId: 'perspective.stroke', params: {}, enabled: false }],
+    effects: [{ id: 's', effectId: 'ai.cutout', params: {}, enabled: false }],
   }), []);
 });
 
@@ -62,6 +75,7 @@ test('the plan reads a chain once: steps, filter, notes and how many landed', ()
   assert.equal(plan.applied, 2);
   assert.equal(plan.steps.length, 2);
   assert.equal(plan.filter, 'eq=brightness=0.2,hue=h=-30');
-  assert.deepEqual(plan.notes.map((n) => n.effectId), ['perspective.dropShadow']);
+  /* the drop shadow has no filter step, but the renderer bakes it, so it is not a note */
+  assert.deepEqual(plan.notes, []);
   assert.deepEqual(exportPlanOf({ effects: [] }), { steps: [], filter: '', notes: [], applied: 0 });
 });

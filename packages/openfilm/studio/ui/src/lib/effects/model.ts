@@ -112,9 +112,10 @@ export type ExportStep = {
   note?: string;
 };
 
-/** An export adapter. P0: `supported: false` and `toExport` always null. */
+/** An export adapter. `baked: 'css'` marks an effect the renderer carries as CSS rather than a filter step. */
 export type ExportAdapter = {
   supported: boolean;
+  baked?: 'css';
   toExport: (inst: EffectInstance) => ExportStep | null;
 };
 
