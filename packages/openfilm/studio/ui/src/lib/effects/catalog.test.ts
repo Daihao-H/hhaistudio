@@ -37,6 +37,9 @@ const PHRASES: Record<string, readonly string[]> = {
   'effects.perspective.dropShadow.title': ['投影', 'Drop shadow'],
   'effects.perspective.stroke.title': ['描边', 'Stroke'],
   'effects.perspective.innerShadow.title': ['内阴影', 'Inner shadow'],
+  'effects.color.lut.title': ['LUT', 'LUT'],
+  'effects.keying.color.title': ['色键', 'Color key'],
+  'effects.keying.color.description': ['纯色背景', 'solid-color background'],
   'effects.ai.cutout.title': ['AI 抠图', 'AI cutout'],
   'effects.ai.cutout.description': ['用 AI 抠像把主体从画面中分离，需要接入抠像服务。', 'Cut the subject out with AI matting. Needs the matting service.'],
   'effects.category.adjust': ['调整', 'Adjust'],
@@ -94,7 +97,7 @@ test('an empty query filters nothing and hands back a shallow copy', () => {
   assert.deepEqual(ids(all), ids(VIDEO));
   assert.deepEqual(search('   '), ids(VIDEO));
   /* the input is never touched */
-  assert.equal(VIDEO.length, 17);
+  assert.equal(VIDEO.length, 18);
 });
 
 test('special characters are matched literally and never throw', () => {
@@ -117,7 +120,7 @@ test('the category is an intersection with the query, not a replacement for it',
 test('a medium drops fixed items and everything that does not apply', () => {
   const everything = [...effectRegistry.values()];
   const forVideo = searchEffects(everything, '', { resolve: RESOLVE, kind: 'video' });
-  assert.equal(forVideo.length, 17);
+  assert.equal(forVideo.length, 18);
   assert.deepEqual(forVideo.filter((def) => def.fixed === true), []);
   /* no addable audio effect exists yet, and the audio fixed items are not addable */
   assert.deepEqual(searchEffects(everything, '', { resolve: RESOLVE, kind: 'audio' }), []);
@@ -139,7 +142,7 @@ test('the category order is fixed and covers every registered category', () => {
 
 test('counts are the addable cards per category, in the fixed order', () => {
   assert.deepEqual(categoryCounts(VIDEO), {
-    color: 3, adjust: 5, 'blur-sharpen': 4, perspective: 4, motion: 0, audio: 0, keying: 0, generate: 0, ai: 1,
+    color: 3, adjust: 5, 'blur-sharpen': 4, perspective: 4, motion: 0, audio: 0, keying: 1, generate: 0, ai: 1,
   });
 });
 
@@ -153,7 +156,7 @@ test('grouping produces all nine buckets, empty ones included', () => {
     for (const def of bucket.defs) assert.equal(def.category, bucket.category);
   }
   assert.deepEqual(buckets.filter((bucket) => bucket.empty).map((bucket) => bucket.category),
-    ['motion', 'audio', 'keying', 'generate']);
+    ['motion', 'audio', 'generate']);
   assert.deepEqual(buckets.find((bucket) => bucket.category === 'blur-sharpen')?.defs.map((def) => def.id),
     ['blur.gaussian', 'blur.sharpen', 'blur.directional', 'blur.mosaic']);
 });

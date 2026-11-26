@@ -2,7 +2,7 @@ import * as React from 'react';
 
 import { THUMB_CELL_PX } from '@/lib/thumb-cache';
 import { thumbCellStyle } from '@/lib/thumb-cell';
-import { pickShot } from '@/lib/thumb-pick';
+import { thumbnailCells } from '@/lib/thumb-frame';
 import { retryImage } from '@/lib/retry-image';
 
 /**
@@ -18,13 +18,15 @@ import { retryImage } from '@/lib/retry-image';
  * distance limit — a far picture beats a half-empty clip that looks broken; exact shots replace it as they arrive.
  */
 export function BlockThumbs({
-  thumbs, startMs, endMs, pxPerMs, height, topOffset = 0, thumbWidthPx = THUMB_CELL_PX, visiblePx,
+  thumbs, startMs, endMs, pxPerMs, height, topOffset = 0, thumbWidthPx = THUMB_CELL_PX, visiblePx, curve,
 }: {
   thumbs: ReadonlyMap<number, string>;
   startMs: number;
   endMs: number;
   pxPerMs: number;
   height: number;
+  /** A speed curve: keep cells on film time and sample their pictures through the shared source mapping. */
+  curve?: { startMs: number; endMs: number; sourceAt: (filmMs: number) => number };
   /** How far below the clip's top to start: the info strip (name + length) is there and must stay visible. */
   topOffset?: number;
   thumbWidthPx?: number;
@@ -34,28 +36,10 @@ export function BlockThumbs({
    */
   visiblePx?: { from: number; to: number } | undefined;
 }): React.ReactElement | null {
-  /* the shot times, sorted: the one for each cell is found by binary search */
-  const times = React.useMemo(
-    () => [...thumbs.keys()].sort((a, b) => a - b),
-    [thumbs],
+  const cells = React.useMemo(
+    () => height <= 0 ? [] : thumbnailCells({ thumbs, startMs, endMs, pxPerMs, thumbWidthPx, visiblePx, curve }),
+    [thumbs, startMs, endMs, pxPerMs, height, thumbWidthPx, visiblePx, curve],
   );
-
-  const cells = React.useMemo(() => {
-    if (!(pxPerMs > 0) || height <= 0 || !times.length) return [];
-    const stepMs = thumbWidthPx / pxPerMs;
-    const out: { left: number; url: string }[] = [];
-    /* the cell straddling the clip's start begins before it (a negative left) and is cut by the clip's edge */
-    const first = Math.floor(startMs / stepMs) * stepMs;
-    for (let t = first; t < endMs; t += stepMs) {
-      const left = (t - startMs) * pxPerMs;
-      if (visiblePx && (left + thumbWidthPx < visiblePx.from || left > visiblePx.to)) continue;
-      const shot = pickShot(times, Math.round(t), startMs, endMs);
-      const url = shot == null ? undefined : thumbs.get(shot);
-      if (!url) continue;
-      out.push({ left, url });
-    }
-    return out;
-  }, [thumbs, times, startMs, endMs, pxPerMs, height, thumbWidthPx, visiblePx]);
 
   if (!cells.length) return null;
 

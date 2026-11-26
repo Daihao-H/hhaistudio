@@ -6,14 +6,19 @@
  * left one's end: worked out the other way round (the film moment rounded, the trim from it), a clip at speed 0.5
  * ends a millisecond past where the rest starts, and the two overlap.
  */
+import { curveDuration, curveSourceAtTime, curveWindow, type SpeedCurvePoint } from './clip-speed.ts';
+
 export type SplitHalves = {
-  left: { end: number };
+  left: { end: number; speedCurve?: SpeedCurvePoint[] };
   /** `end` only when the clip writes one: without, the rest plays to the end of its file */
-  right: { start: number; end?: number; at: number };
+  right: { start: number; end?: number; at: number; speedCurve?: SpeedCurvePoint[] };
 };
 
 export function splitHalves(
-  block: { startMs: number; endMs: number; speed?: number; anchor?: { trimFrom?: number; parentStartMs: number } },
+  block: {
+    startMs: number; endMs: number; speed?: number; speedCurve?: readonly SpeedCurvePoint[]; trimTo?: number;
+    anchor?: { trimFrom?: number; parentStartMs: number };
+  },
   atMs: number,
   /** the clip's own trim end in film.html (source seconds), when it writes one */
   sourceEnd?: number,
@@ -21,9 +26,47 @@ export function splitHalves(
   const k = block.speed && block.speed > 0 ? block.speed : 1;
   const startMs = Math.round(block.startMs);
   const fromMs = Math.round((block.anchor?.trimFrom ?? 0) * 1000);
+  const ends = sourceEnd != null && Number.isFinite(sourceEnd);
+  if (block.speedCurve?.length) {
+    const speedCurve = block.speedCurve;
+    const total = ends ? sourceEnd! * 1000 - fromMs : (block.trimTo ?? 0) * 1000 - fromMs;
+    if (!(total > 0 && atMs > startMs && atMs < startMs + (block.endMs - block.startMs))) return null;
+    const cut = Math.round(curveSourceAtTime(speedCurve, total / 1000, (atMs - startMs) / 1000) * 1000);
+    if (!(cut > 0 && cut < total)) return null;
+    const wanted = Math.round(block.endMs - startMs);
+    const candidates = [0, -1, 1, -2, 2].map((offset) => {
+      const source = cut + offset;
+      if (!(source > 0 && source < total)) return null;
+      const leftCurve = curveWindow(speedCurve, 0, source / 1000);
+      const rightCurve = curveWindow(speedCurve, source / 1000, total / 1000);
+      if (!leftCurve || !rightCurve) return null;
+      const leftMs = Math.round(curveDuration(leftCurve, source / 1000) * 1000);
+      const rightMs = Math.round(curveDuration(rightCurve, (total - source) / 1000) * 1000);
+      return { source, leftCurve, rightCurve, leftMs, sum: leftMs + rightMs, offset: Math.abs(offset) };
+    }).filter((candidate): candidate is NonNullable<typeof candidate> => Boolean(candidate));
+    candidates.sort((a, b) => {
+      const exact = Number(a.sum !== wanted) - Number(b.sum !== wanted);
+      if (exact) return exact;
+      const under = Number(a.sum <= wanted) - Number(b.sum <= wanted);
+      if (under) return -under;
+      const room = a.sum <= wanted ? b.sum - a.sum : a.sum - b.sum;
+      return room || a.offset - b.offset;
+    });
+    const picked = candidates[0];
+    if (!picked) return null;
+    const end = (fromMs + picked.source) / 1000;
+    return {
+      left: { end, speedCurve: picked.leftCurve },
+      right: {
+        start: end,
+        ...(ends ? { end: (fromMs + total) / 1000 } : {}),
+        at: (startMs - (block.anchor?.parentStartMs ?? 0) + picked.leftMs) / 1000,
+        speedCurve: picked.rightCurve,
+      },
+    };
+  }
   /* source ms after the clip's in point: to the cut, and to its end */
   const cut = Math.round((atMs - startMs) * k);
-  const ends = sourceEnd != null && Number.isFinite(sourceEnd);
   const total = ends ? Math.round(sourceEnd * 1000) - fromMs : Math.round((block.endMs - startMs) * k);
   if (!(cut > 0 && cut < total)) return null;
   const parentMs = block.anchor?.parentStartMs ?? 0;

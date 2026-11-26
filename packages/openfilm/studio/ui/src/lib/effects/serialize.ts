@@ -6,6 +6,7 @@
  * filmHtml() JSON comparison converges instead of rewriting the same clip forever.
  */
 import { effectDefOf } from './registry.ts';
+import { isAnimatableParam } from './keyframes.ts';
 import { normalizeParams, paramsForWrite } from './params.ts';
 import type {
   EffectChain, EffectInstance, EffectParamValue, EffectPreset, EffectPresetEntry, EffectPresets, Keyframe, KeyframeMap,
@@ -36,6 +37,8 @@ function instanceOf(raw: unknown, index: number): EffectInstance | null {
   if (isObject(raw.keyframes)) {
     const keyframes: KeyframeMap = {};
     for (const key of Object.keys(raw.keyframes).sort()) {
+      const spec = effectDefOf(effectId)?.params.find((param) => param.key === key);
+      if (spec && !isAnimatableParam(spec)) continue;
       const list = raw.keyframes[key];
       if (!Array.isArray(list)) continue;
       const points: Keyframe[] = [];

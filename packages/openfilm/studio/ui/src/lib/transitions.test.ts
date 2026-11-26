@@ -1,11 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { applyOps } from '../../../server/ops.mjs';
 import { clipFade, parseFilm } from '../../../../src/film-doc.mjs';
 import type { Op } from '../api.ts';
 import { magnetOn, type EditClip, type EditModel, type EditTrack } from './timeline-edit.ts';
 import {
-  cutForClick, cutNear, findTransitions, foldHeads, headsOf, planRemoveTransition, planResizeTransition, planTransition,
+  cutForClick, cutNear, findTransitions, foldHeads, headsOf, planRemoveTransition, planResizeTransition, planTransition, transitionSpan,
   type ClipFacts, type FactsOf, type TransitionOpts,
 } from './transitions.ts';
 import { fadeEdits, fadeFromPointer, fadeHandleX } from './clip-fade.ts';
@@ -80,6 +81,69 @@ const fades = (value: FilmValue) => Object.fromEntries(value.tracks.flatMap((t) 
 }));
 
 const opts = (more: Partial<TransitionOpts> = {}): TransitionOpts => ({ ripple: true, linked: true, whiteSrc: WHITE, ...more });
+
+const transformPresets = JSON.parse(readFileSync(new URL('../../../../library/catalogs/transitions-move.json', import.meta.url), 'utf8')).items as {
+  id: string; durationMs: number; place: string; lap: boolean;
+  motion: { in: { name: string; body: string; secs: number }; out?: { name: string; body: string; secs: number } };
+}[];
+const transformKinds = [
+  ['wipe-left', 'clip-path: inset(0 0 0 100%)'],
+  ['wipe-right', 'clip-path: inset(0 100% 0 0)'],
+  ['wipe-up', 'clip-path: inset(100% 0 0 0)'],
+  ['wipe-down', 'clip-path: inset(0 0 100% 0)'],
+  ['push-left', 'translate: 100vw 0'],
+  ['push-right', 'translate: -100vw 0'],
+  ['zoom-in', 'scale: 0.6'],
+  ['zoom-out', 'scale: 1.6'],
+] as const;
+const transformOut = {
+  'push-left': 'translate: -100vw 0',
+  'push-right': 'translate: 100vw 0',
+  'zoom-in': 'scale: 1.6',
+  'zoom-out': 'scale: 0.6',
+} as const;
+
+for (const [kind, entering] of transformKinds) {
+  test(`${kind}: its preset animates the incoming picture in the requested direction without fading the pictures`, () => {
+    const item = transformPresets.find((one) => one.id === `motions/move-${kind}`)!;
+    assert.equal(item.place, 'cut');
+    assert.equal(item.lap, true);
+    assert.equal(item.durationMs, 600);
+    assert.ok(item.motion.in.body.includes(entering), item.motion.in.body);
+    if (kind.startsWith('push-') || kind.startsWith('zoom-')) {
+      assert.ok(item.motion.out?.body.includes(transformOut[kind]), item.motion.out?.body);
+    }
+    const value = film([['a', 0, 4], ['b', 4, 8]]);
+    const { model, facts } = read(value);
+    const plan = planTransition(model, facts, kind, { a: 'a', b: 'b' }, item.durationMs, opts());
+    assert.equal('lapMs' in plan ? plan.lapMs : null, 600);
+    const next = apply(value, plan);
+    assert.deepEqual(layout(next), [[['b', 3.4, 4]], [['a', 0, 4], ['b-2', 4, 7.4]]]);
+    assert.deepEqual(fades(next), {});
+  });
+
+  test(`${kind}: a longer request keeps its full overlap and the existing transition span`, () => {
+    const value = film([['a', 0, 4], ['b', 4, 8]]);
+    const { model, facts } = read(value);
+    const plan = planTransition(model, facts, kind, { a: 'a', b: 'b' }, 900, opts());
+    assert.equal('lapMs' in plan ? plan.lapMs : null, 900);
+    const next = apply(value, plan);
+    assert.deepEqual(layout(next), [[['b', 3.1, 4]], [['a', 0, 4], ['b-2', 4, 7.1]]]);
+    assert.deepEqual(fades(next), {});
+    assert.deepEqual(transitionSpan({ key: 'a|b', kind: 'move', a: 'a', b: 'b', startMs: 3100, endMs: 4000, on: 'a', cutMs: 4000 }, 900), { startMs: 3100, endMs: 4000 });
+  });
+}
+
+test('transform transitions refuse locked tracks and clips too short to leave a rest', () => {
+  const locked = film({ locked: true, clips: [['a', 0, 4], ['b', 4, 8]] });
+  const lockedRead = read(locked);
+  const short = film([['a', 0, 4], ['b', 4, 4.02]]);
+  const shortRead = read(short);
+  for (const [kind] of transformKinds) {
+    assert.deepEqual(planTransition(lockedRead.model, lockedRead.facts, kind, { a: 'a', b: 'b' }, 600, opts()), { error: 'locked' });
+    assert.deepEqual(planTransition(shortRead.model, shortRead.facts, kind, { a: 'a', b: 'b' }, 600, opts()), { error: 'short' });
+  }
+});
 
 test('cross dissolve on one track: the incoming clip stays against the cut, its head fades in over the outgoing one\'s end on the track above, what follows closes up', () => {
   const value = film([['a', 0, 4], ['b', 4, 8], ['c', 8, 10]]);

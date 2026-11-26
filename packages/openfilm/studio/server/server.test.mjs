@@ -81,6 +81,21 @@ test('the API needs the key; /open sets it as a cookie and goes where it was ask
   assert.equal(write.status, 403);
 });
 
+test('tracking progress and analysis routes are mounted behind the Studio key', async () => {
+  const taskId = 'server-track-progress';
+  const progress = await api(`/api/track-progress/${taskId}`);
+  assert.equal(progress.status, 200);
+  assert.deepEqual(await progress.json(), { phase: 'idle', pct: 0 });
+  assert.equal((await api(`/api/track-progress/${taskId}`, { key: null })).status, 401);
+
+  const analysis = await api('/api/track', {
+    method: 'POST',
+    body: { folder: join(scratch, 'not-a-project'), clip: 'shot', roi: { x: 0, y: 0, w: 0.1, h: 0.1 } },
+  });
+  assert.equal(analysis.status, 400);
+  assert.match((await analysis.json()).error, /OpenFilm project/);
+});
+
 test('a key written with other characters is refused, not thrown', async () => {
   const bad = '😀'.repeat(studio.key.length / 2);
   const res = await fetch(`${studio.origin}/open?key=${encodeURIComponent(bad)}`, { redirect: 'manual' });

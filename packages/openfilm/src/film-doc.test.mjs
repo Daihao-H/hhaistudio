@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { autoCrossfadeFades, clipFade, clipIdFor, clipKind, clipSpan, fadeGain, filmHtml, kindOf, parseFilm, pictureRect, readFilm, readFilmFile, soundRole, sourceAt, srcHref } from './film-doc.mjs';
+import { autoCrossfadeFades, clipFade, clipIdFor, clipKind, clipSpan, clipSpeed, fadeGain, filmHtml, kindOf, parseFilm, pictureRect, readFilm, readFilmFile, soundRole, sourceAt, srcHref } from './film-doc.mjs';
+import * as filmDoc from './film-doc.mjs';
 
 const film = (clip) => ({ stage: { w: 1920, h: 1080 }, tracks: [{ clips: [clip] }] });
 const problems = (value) => readFilm(value).problems.join('\n');
@@ -214,6 +215,127 @@ test('fast and slow video and sound clips keep their speed, source trim and dura
   for (const speed of [0, 0.09, 100.01, Infinity, NaN]) {
     assert.match(problems(film({ src: 'a.mp4', speed })), /speed has to be a number/);
   }
+});
+
+test('speedCurve is validated, rounded to milliseconds and survives a save on video and sound clips', () => {
+  const curve = [{ at: 0, speed: 1 }, { at: 1.23456, speed: 4 }, { at: 3, speed: 0.5 }];
+  for (const src of ['a.mp4', 'a.wav']) {
+    const value = film({ src, id: 'curved', time: [2, 6], speed: 2, speedCurve: curve });
+    assert.equal(problems(value), '');
+    const saved = readFilmFile(filmHtml(value));
+    assert.deepEqual(saved.problems, []);
+    assert.deepEqual(saved.doc.tracks[0].clips[0].speedCurve, [{ at: 0, speed: 1 }, { at: 1.235, speed: 4 }, { at: 3, speed: 0.5 }]);
+    assert.equal(clipSpeed(saved.doc.tracks[0].clips[0]), 1, 'the curve replaces scalar speed');
+  }
+  assert.match(problems(film({ src: 'a.html', speedCurve: curve })), /unrecognised field: speedCurve/);
+  assert.match(problems(film({ src: 'a.png', speedCurve: curve })), /unrecognised field: speedCurve/);
+  const taggedPage = readFilmFile(filmHtml(film({ src: 'a.html' })).replace(/<iframe /, `<iframe speedcurve='${JSON.stringify(curve)}' `));
+  assert.match(taggedPage.problems.join('\n'), /page has no speed/);
+});
+
+test('speedCurve rejects malformed points, unordered times and a point at the source end', () => {
+  const curved = (speedCurve, time = [0, 4]) => problems(film({ src: 'a.mp4', time, speedCurve }));
+  assert.match(curved([{ at: 0, speed: 1 }]), /at least 2 points/);
+  assert.match(curved([{ at: 1, speed: 1 }, { at: 2, speed: 2 }]), /first point has to be at 0/);
+  assert.match(curved([{ at: 0, speed: 1 }, { at: 0, speed: 2 }]), /strictly increasing/);
+  assert.match(curved([{ at: 0, speed: 1 }, { at: 2, speed: 2 }, { at: 1, speed: 3 }]), /strictly increasing/);
+  assert.match(curved([{ at: 0, speed: 0.09 }, { at: 2, speed: 2 }]), /speed has to be a number from 0.1 to 100/);
+  assert.match(curved([{ at: 0, speed: 1 }, { at: 4, speed: 2 }]), /last point has to be before the clip's source end/);
+  assert.match(curved([{ at: 0, speed: 1, ease: 'linear' }, { at: 2, speed: 2 }]), /takes at and speed only/);
+  assert.match(curved([{ at: 0, speed: 1 }, { at: -1, speed: 2 }]), /at has to be seconds from the source start/);
+  assert.match(curved([{ at: 0, speed: 1 }, { at: NaN, speed: 2 }]), /at has to be seconds from the source start/);
+  assert.equal(curved([{ at: 0, speed: 1 }, { at: 3.999, speed: 2 }]), '');
+});
+
+test('audioFx keeps an ordered processor chain through film.html round-trips on sound-bearing clips', () => {
+  const audioFx = [
+    { type: 'eq', params: { bands: [{ type: 'peaking', freq: 1200, q: 1.4, gainDb: 3 }] } },
+    { type: 'compressor', params: { thresholdDb: -20, ratio: 3 } },
+    { type: 'gate', params: { thresholdDb: -45 } },
+    { type: 'limiter', params: { ceilingDb: -1 } },
+  ];
+  for (const src of ['a.mp4', 'a.wav']) {
+    const value = film({ src, id: 'processed', audioFx });
+    const text = filmHtml(value);
+    assert.match(text, /audiofx='\[\{"type":"eq"/);
+    const back = readFilmFile(text);
+    assert.deepEqual(back.problems, []);
+    assert.deepEqual(back.doc.tracks[0].clips[0].audioFx, audioFx);
+    assert.equal(filmHtml(back.value, text), text, 'a second write sees no difference');
+  }
+  assert.match(problems(film({ src: 'a.html', audioFx })), /unrecognised field: audioFx/);
+  assert.match(problems(film({ src: 'a.png', audioFx })), /unrecognised field: audioFx/);
+});
+
+test('audioFx rejects unknown processors, malformed nested EQ bands and non-finite parameters', () => {
+  const audioFx = (value) => problems(film({ src: 'a.wav', audioFx: value }));
+  assert.match(audioFx({ type: 'eq', params: { bands: [] } }), /audioFx: must be a list/);
+  assert.match(audioFx([{ type: 'reverb', params: {} }]), /audioFx\[0\]\.type/);
+  assert.match(audioFx([{ type: 'eq', params: { bands: [{ type: 'peaking', freq: 1000, q: 1, gainDb: Infinity }] } }]), /audioFx\[0\]\.params\.bands\[0\]\.gainDb/);
+  assert.match(audioFx([{ type: 'eq', params: { bands: [{ type: 'unknown', freq: 1000, q: 1, gainDb: 0 }] } }]), /audioFx\[0\]\.params\.bands\[0\]\.type/);
+  assert.match(audioFx([{ type: 'eq', params: { bands: [{ type: 'peaking', q: 1, gainDb: 0 }] } }]), /audioFx\[0\]\.params\.bands\[0\]\.freq/);
+  assert.match(audioFx([{ type: 'eq', params: { bands: [{ type: 'peaking', freq: null }] } }]), /audioFx\[0\]\.params\.bands\[0\]\.freq/);
+  assert.match(audioFx([{ type: 'compressor', params: { ratio: '3:1' } }]), /audioFx\[0\]\.params\.ratio/);
+  assert.match(audioFx([{ type: 'limiter', params: { ceilingDb: 0 }, enabled: false }]), /audioFx\[0\]/);
+});
+
+test('an old film without audioFx invents no processors and keeps its markup unchanged', () => {
+  const text = page([['<audio id="a" src="a.wav" volume="0.5"></audio>']]);
+  const { value, doc, problems: found } = readFilmFile(text);
+  assert.deepEqual(found, []);
+  assert.equal(doc.tracks[0].clips[0].audioFx, undefined);
+  assert.equal(filmHtml(value, text), text);
+});
+
+test('clipSpan integrates a piecewise-linear speed curve and sourceAt inverts the same mapping', () => {
+  const clip = { src: 'a.mp4', time: [2, 6], speed: 9, speedCurve: [{ at: 0, speed: 1 }, { at: 2, speed: 3 }] };
+  const span = clipSpan(clip, 10);
+  assert.equal(span.speed, 1);
+  assert.deepEqual(span.speedCurve, clip.speedCurve);
+  assert.ok(Math.abs(span.length - (Math.log(3) + 2 / 3)) < 1e-12);
+  assert.equal(filmDoc.speedAt(span, 0), 1);
+  assert.equal(filmDoc.speedAt(span, 1), 2);
+  assert.equal(filmDoc.speedAt(span, 2), 3);
+  assert.equal(filmDoc.speedAt(span, 4), 3, 'the last rate is held to the source end');
+  assert.ok(Math.abs(sourceAt(span, Math.log(2), clip, 10) - 3) < 1e-12);
+  assert.ok(Math.abs(filmDoc.filmAt(span, 3) - Math.log(2)) < 1e-12);
+  assert.ok(Math.abs(filmDoc.filmAt(span, 3.5) - Math.log(2.5)) < 1e-12);
+  assert.ok(Math.abs(filmDoc.filmAt(span, 4) - Math.log(3)) < 1e-12);
+  assert.equal(filmDoc.filmAt(span, 2), 0);
+  assert.ok(Math.abs(filmDoc.filmAt(span, 6) - span.length) < 1e-12);
+  assert.equal(filmDoc.filmAt(span, 7), span.length);
+  assert.ok(Math.abs(sourceAt(span, filmDoc.filmAt(span, 3.5), clip, 10) - 3.5) < 1e-12);
+  assert.equal(sourceAt(span, 0, clip, 10), 2);
+  assert.ok(Math.abs(sourceAt(span, span.length, clip, 10) - 6) < 1e-12);
+  assert.equal(sourceAt(span, span.length + 10, clip, 10), 6);
+  const playback = filmDoc.speedCurvePlayback(span);
+  assert.equal(playback.length, 2);
+  assert.ok(Math.abs(playback[0].length - Math.log(3)) < 1e-12);
+  assert.ok(Math.abs(playback[1].at - Math.log(3)) < 1e-12);
+  assert.equal(playback[1].from, 2);
+  assert.equal(playback[1].to, 4);
+  assert.equal(playback[1].speed, 3);
+});
+
+test('sourceAt advances through a decelerating curve segment and reaches its boundary exactly', () => {
+  const clip = { src: 'a.mp4', time: [0, 2], speedCurve: [{ at: 0, speed: 3 }, { at: 1, speed: 1 }] };
+  const span = clipSpan(clip, 2);
+  const first = Math.log(3) / 2;
+  assert.ok(Math.abs(sourceAt(span, 0.4, clip, 2) - 3 * (1 - Math.exp(-0.8)) / 2) < 1e-12);
+  assert.ok(Math.abs(sourceAt(span, first, clip, 2) - 1) < 1e-12);
+  assert.ok(Math.abs(sourceAt(span, first + 0.1, clip, 2) - 1.1) < 1e-12, 'the final rate holds after the last point');
+});
+
+test('a constant speed curve equals scalar speed and an accelerated curve sizes fades on the film', () => {
+  const curve = [{ at: 0, speed: 2 }, { at: 3, speed: 2 }];
+  const curved = clipSpan({ src: 'a.mp4', time: [0, 8], speedCurve: curve }, 8);
+  assert.equal(curved.length, 4);
+  assert.equal(sourceAt(curved, 1.5, { src: 'a.mp4' }, 8), 3);
+  const fast = { src: 'a.mp4', time: [0, 4], speedCurve: [{ at: 0, speed: 1 }, { at: 2, speed: 4 }] };
+  const length = clipSpan(fast, 4).length;
+  assert.match(problems(film({ ...fast, overrides: [{ fade: [length + 0.01, 0] }] })), /fade .* is longer than the clip/);
+  assert.equal(problems(film({ ...fast, overrides: [{ fade: [length / 2, length / 2] }] })), '');
+  assert.throws(() => clipSpan({ src: 'a.mp4', speedCurve: [{ at: 0, speed: 1 }, { at: 10, speed: 2 }] }, 8, 'curved'), /last point has to be before the clip's source end/);
 });
 
 /* ── the value ── */

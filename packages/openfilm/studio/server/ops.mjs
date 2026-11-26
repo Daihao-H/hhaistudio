@@ -32,7 +32,7 @@ import { plainTrack } from './track-layout.mjs';
  *   | { op: 'fxPresets', presets: { version: number, items: any[] } }
  * )} Op
  */
-/** @typedef {number | string | boolean | readonly number[] | Record<string, unknown> | null} PropValue */
+/** @typedef {number | string | boolean | readonly number[] | readonly { at: number, speed: number }[] | Record<string, unknown> | null} PropValue */
 /**
  * One property of one clip, as the timeline, the inspector and the picture write it: a field of the clip (`at`,
  * `start` / `end` = its trim in source seconds, `volume`, `speed`, `box`, `overrides`, `link` = its `data-link`, `fade` = its

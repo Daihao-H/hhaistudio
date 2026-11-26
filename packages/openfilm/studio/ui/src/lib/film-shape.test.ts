@@ -38,6 +38,55 @@ test('where the preview placed a clip, its span stands; a still keeps the length
   assert.deepEqual(blocks(film, spans, media).map((b) => b.slice(0, 3)), [['a', 0, 9000], ['logo', 9000, 11_000]]);
 });
 
+test('a speed curve reaches timeline blocks with its source trim and first rate', () => {
+  const speedCurve = [{ at: 0, speed: 1 }, { at: 1.5, speed: 3 }];
+  const film = doc([
+    { src: 'assets/a.mp4', id: 'a', time: [1, 2.5], speed: 9, speedCurve },
+    { src: 'assets/voice.wav', id: 'voice', time: [0, 2.5], speedCurve },
+  ]);
+  const shaped = filmShape(film, [], new Map([['assets/a.mp4', { duration: 4 }], ['assets/voice.wav', { duration: 4 }]]));
+  assert.deepEqual(shaped.videos[0].speedCurve, speedCurve);
+  assert.equal(shaped.videos[0].speed, 1);
+  assert.equal(shaped.videos[0].trimTo, 2500);
+  assert.equal(shaped.videos[0].inMs, 1000);
+  assert.deepEqual(shaped.sounds[0].speedCurve, speedCurve);
+  assert.equal(shaped.sounds[0].trimTo, 2500);
+  const blocks = layoutTracks(shaped).flatMap((row) => row.blocks);
+  assert.deepEqual(blocks.find((block) => block.kind === 'video')?.speedCurve, speedCurve);
+  assert.equal(blocks.find((block) => block.kind === 'video')?.trimTo, 2500);
+  assert.equal(blocks.find((block) => block.kind === 'video')?.speed, 1);
+});
+
+test('ordered clip audio processors reach sound-bearing timeline blocks', () => {
+  const audioFx = [
+    { type: 'eq', params: { bands: [{ type: 'peaking', freq: 1000, q: 1, gainDb: 3 }] } },
+    { type: 'limiter', params: { ceilingDb: -1, releaseMs: 60 } },
+  ];
+  const film = doc([
+    { src: 'assets/voice.wav', id: 'voice', time: [0, 2], audioFx },
+    { src: 'assets/a.mp4', id: 'video', at: 2, time: [0, 2], audioFx },
+    { src: 'assets/logo.png', id: 'logo', at: 4, time: [0, 2] },
+  ]);
+  const shaped = filmShape(film, [], new Map([
+    ['assets/voice.wav', { audio: true, duration: 4 }],
+    ['assets/a.mp4', { audio: true, duration: 4 }],
+    ['assets/logo.png', { audio: false, duration: 4 }],
+  ]));
+  assert.deepEqual(shaped.sounds.map((sound) => sound.audioFx), [audioFx, audioFx]);
+  const blocks = layoutTracks(shaped).flatMap((row) => row.blocks);
+  assert.deepEqual(blocks.find((block) => block.kind === 'voice')?.audioFx, audioFx);
+  assert.deepEqual(blocks.find((block) => block.kind === 'video')?.audioFx, audioFx);
+  assert.equal(blocks.find((block) => block.kind === 'mg')?.audioFx, undefined);
+});
+
+test('an unplaced curved clip is drawn for the shared integrated duration', () => {
+  const speedCurve = [{ at: 0, speed: 1 }, { at: 1.4, speed: 3 }];
+  const film = doc([{ src: 'assets/a.mp4', id: 'a', at: 2, time: [1, 2.5], speedCurve }]);
+  const [block] = layoutTracks(filmShape(film, [], new Map([['assets/a.mp4', { duration: 4 }]])))[0].blocks;
+  assert.equal(block.startMs, 2000);
+  assert.ok(Math.abs(block.endMs - block.startMs - (1.4 * Math.log(3) / 2 + 0.1 / 3) * 1000) < 1, String(block.endMs - block.startMs));
+});
+
 /* a layer selected on the picture lets go once the playhead leaves its clip (components/FilmStageSelect) */
 test('a clip shows from its start up to, not including, its end', () => {
   const span = { at: 2, end: 6 };

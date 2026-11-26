@@ -4,6 +4,7 @@
  * and its track's flags. The preview reports what film.html can't say on its own: each clip's span on the film and
  * its source's own length and picture size (`spans`); media facts (whether a video has sound) come from probing.
  */
+import { clipSpeed, clipSpan } from '../../../../src/film-doc.mjs';
 import { compoundFolder } from '../../../server/compound.mjs';
 import type { ClipLook } from './clip-look.ts';
 import { fileStem, filmAudioRoleOf, filmClipKind, filmDocLoc, filmSrcIsLibrary, filmSrcIsStill, filmTrackKind, type FilmDoc, type FilmTrack } from './film.ts';
@@ -32,11 +33,13 @@ type Track = TimelineFilm['scenes'][number]['track'];
 
 const ms = (sec: number) => Math.round(sec * 1000);
 
-/** The source seconds a clip starts at and plays to, and its speed (film.html `time`, `speed`). */
+/** The source seconds a clip starts at and plays to, and its playback rates (film.html `time`, `speed`, `speedcurve`). */
 function trimOf(clip: Record<string, unknown>) {
   const time = Array.isArray(clip.time) ? (clip.time as number[]) : [];
-  const speed = typeof clip.speed === 'number' && clip.speed > 0 ? clip.speed : 1;
-  return { from: time[0] ?? 0, speed };
+  const curve = Array.isArray(clip.speedCurve)
+    ? clip.speedCurve as readonly { at: number; speed: number }[]
+    : undefined;
+  return { from: time[0] ?? 0, to: time[1], speed: clipSpeed(clip as { src: string }), ...(curve?.length ? { speedCurve: curve } : {}) };
 }
 
 /** How long a clip whose length the preview never told (the preview failed) is drawn, when film.html says none. */
@@ -49,11 +52,15 @@ const GUESS_SEC = 5;
  */
 function guessedSpan(clip: Record<string, unknown> & { id?: string; src: string }, native?: number): ClipSpan {
   const at = typeof clip.at === 'number' && clip.at >= 0 ? clip.at : 0;
+  const { from, speed, speedCurve } = trimOf(clip);
   const time = Array.isArray(clip.time) ? (clip.time as number[]) : [];
-  const speed = typeof clip.speed === 'number' && clip.speed > 0 ? clip.speed : 1;
-  const from = time[0] ?? 0;
-  const length = time.length === 2 && time[1] > from ? (time[1] - from) / speed
+  let length = time.length === 2 && time[1] > from ? (time[1] - from) / speed
     : time.length < 2 && native != null && native > from ? (native - from) / speed : GUESS_SEC;
+  if (speedCurve) {
+    try {
+      length = clipSpan({ src: clip.src, time: [from, time[1] ?? native ?? from], speed, speedCurve }, native).length;
+    } catch { /* an incomplete source cannot place a curve; keep the ordinary fallback */ }
+  }
   return { id: String(clip.id ?? ''), src: clip.src, at, end: at + length, native: native ?? null };
 }
 
@@ -102,7 +109,7 @@ export function filmShape(
       const kind = filmClipKind(clip);
       const startMs = ms(span.at);
       const durMs = ms(span.end - span.at);
-      const { from, speed } = trimOf(raw);
+      const { from, to, speed, speedCurve } = trimOf(raw);
       const inMs = from ? ms(from) : undefined;
       /* a still, or a thing of the library: its left edge changes its length, never skipping into it */
       const still = filmSrcIsStill(clip.src) || (kind === 'mg' && filmSrcIsLibrary(clip.src));
@@ -114,6 +121,7 @@ export function filmShape(
       /* rounded down: a limit worked out from it (a trim's end, the inspector's longest length) must stay inside the
          file; rounded to the nearest, 10.010667 s became 10.011 and the film refused the trim written up to it */
       const sourceDurMs = span.native != null && Number.isFinite(span.native) ? Math.floor(span.native * 1000 + 1e-6) : undefined;
+      const trimTo = typeof to === 'number' && to >= from ? Math.floor(to * 1000 + 1e-6) : sourceDurMs;
       const shared = {
         key: `${fileStem(clip.src)}#${ti}.${ci}`,
         ...(noLength ? { meta: { noLength: true } } : {}),
@@ -122,6 +130,7 @@ export function filmShape(
         loc,
         track: ref,
         clipId: clip.id,
+        ...(clip.audioFx?.length ? { audioFx: clip.audioFx } : {}),
         ...(volume != null ? { volume } : {}),
         ...(silent ? { silent: true } : {}),
       };
@@ -134,7 +143,8 @@ export function filmShape(
           anchor,
           ...(sourceDurMs != null ? { sourceDurMs } : {}),
           ...(inMs ? { inMs } : {}),
-          ...(speed !== 1 ? { speed } : {}),
+          ...(speedCurve ? { speed, speedCurve } : speed !== 1 ? { speed } : {}),
+          ...(trimTo != null ? { trimTo } : {}),
         });
         return;
       }
@@ -160,7 +170,8 @@ export function filmShape(
           ...shared,
           src: clip.src,
           ...(inMs ? { inMs } : {}),
-          ...(speed !== 1 ? { speed } : {}),
+          ...(speedCurve ? { speed, speedCurve } : speed !== 1 ? { speed } : {}),
+          ...(trimTo != null ? { trimTo } : {}),
           ...(!still && sourceDurMs != null ? { sourceDurMs } : {}),
           label,
           ...(box ? { box } : {}),
@@ -170,7 +181,7 @@ export function filmShape(
            too: it is still there, turned down, and the inspector turns it up again) */
         if (!still && !media.has(clip.src)) unprobed++;
         if (!still && media.get(clip.src)?.audio) {
-          sounds.push({ ...shared, kind: 'voice', src: clip.src, ...(inMs ? { inMs } : {}), ...(speed !== 1 ? { speed } : {}) });
+          sounds.push({ ...shared, kind: 'voice', src: clip.src, ...(inMs ? { inMs } : {}), ...(speedCurve ? { speed, speedCurve } : speed !== 1 ? { speed } : {}), ...(trimTo != null ? { trimTo } : {}) });
         }
       }
     });

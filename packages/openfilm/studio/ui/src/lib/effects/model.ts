@@ -11,8 +11,11 @@ import type { AdjustKey, InnerShadow, PlacedStroke, Shadow } from '../clip-look.
 /** A value a parameter can take. Nested structures are not supported by the document format. */
 export type EffectParamValue = number | string | boolean;
 
+/** Parameters one control writes together, such as a wheel's hue and strength. */
+export type EffectParamPatch = Record<string, EffectParamValue>;
+
 /** How a parameter is presented and validated. `file` is a path-less import (a LUT's `.cube`), stored as a string. */
-export type ParamKind = 'number' | 'percent' | 'angle' | 'color' | 'enum' | 'boolean' | 'file';
+export type ParamKind = 'number' | 'percent' | 'angle' | 'color' | 'enum' | 'boolean' | 'file' | 'hue-pad';
 
 /** The schema of one parameter of an effect. `label` is an i18n key, not display text. */
 export type ParamSpec = {
@@ -26,8 +29,12 @@ export type ParamSpec = {
   default: EffectParamValue;
   /** Whether a keyframe may be written on this parameter (numbers and percents; false disables the diamond). */
   animatable?: boolean;
+  /** `color` only: an extra deterministic check when browser CSS accepts more than the effect can render. */
+  validateColor?: (value: string) => boolean;
   /** `file` only: the file types the picker accepts (e.g. `.cube`). */
   accept?: string;
+  /** `hue-pad` only: the strength parameter written together with this hue. */
+  amountKey?: string;
   options?: ReadonlyArray<{ value: string; label: string }>;
 };
 

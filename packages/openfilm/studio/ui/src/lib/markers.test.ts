@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { addMarker, changeMarker, markerClip, nextMarker, parseMarkers, placeMarkers, removeMarker, type Marker } from './markers.ts';
+import { addMarker, changeMarker, clipMarkerMs, markerClip, movedClipMarkerTime, nextMarker, parseMarkers, placeMarkers, removeMarker, type Marker } from './markers.ts';
 import type { TimelineBlock, TimelineTrack } from './timeline-layout';
 
 const clip = (clipId: string, startMs: number, endMs: number, inMs = 0, speed?: number): TimelineBlock => ({
@@ -48,6 +48,38 @@ test('a clip marker is a moment of the clip\'s file: it moves with the clip, and
   assert.deepEqual(placeMarkers(list, [track(clip('shot', 10_000, 12_000, 5000, 2))]), []);
   /* the clip gone: not shown */
   assert.deepEqual(placeMarkers(list, []), []);
+});
+
+test('curved clip markers map in both directions, retain trim bounds and sort on film time', () => {
+  const shot: TimelineBlock = {
+    ...clip('curved', 10_000, 11_954.771, 2000, 1), trimTo: 6000,
+    speedCurve: [{ at: 0, speed: 1 }, { at: 1, speed: 3 }, { at: 2, speed: 2 }],
+  };
+  const before: Marker = { id: 'before', t: 1.999, color: 'blue', clip: 'curved' };
+  const start: Marker = { id: 'start', t: 2, color: 'blue', clip: 'curved' };
+  const middle: Marker = { id: 'middle', t: 3, color: 'red', clip: 'curved' };
+  const later: Marker = { id: 'later', t: 4, color: 'green', clip: 'curved' };
+  const end: Marker = { id: 'end', t: 6, color: 'yellow', clip: 'curved' };
+  const after: Marker = { id: 'after', t: 6.001, color: 'blue', clip: 'curved' };
+  assert.equal(clipMarkerMs(before, shot), null);
+  assert.equal(clipMarkerMs(after, shot), null);
+  const placed = placeMarkers([later, end, after, middle, before, start], [track(shot)]);
+  assert.deepEqual(placed.map((p) => p.marker.id), ['start', 'middle', 'later', 'end']);
+  assert.ok(Math.abs(placed[1].ms - 10_549.306) < 0.001, 'source 3 is ln(3)/2 film seconds into the first ramp');
+  assert.ok(Math.abs(placed[2].ms - 10_954.771) < 0.001);
+  /* Film 10.6 s crosses the first ramp, then 0.6−ln(3)/2 s of the 3→1 ramp. */
+  assert.equal(addMarker([], 10_600, shot).added.t, 3.148);
+});
+
+test('dragging a clip marker maps the destination film time through the same curve', () => {
+  const shot: TimelineBlock = {
+    ...clip('curved', 10_000, 11_954.771, 2000, 1), trimTo: 6000,
+    speedCurve: [{ at: 0, speed: 1 }, { at: 1, speed: 3 }, { at: 2, speed: 2 }],
+  };
+  const marker: Marker = { id: 'm', t: 3, color: 'blue', clip: 'curved' };
+  assert.equal(changeMarker([marker], 'm', { t: movedClipMarkerTime(marker, shot, 10.6) })[0].t, 3.148);
+  const scalar = clip('scalar', 10_000, 14_000, 2000, 2);
+  assert.equal(movedClipMarkerTime({ ...marker, clip: 'scalar', t: 4 }, scalar, 12), 6);
 });
 
 test('markers in time order; ⇧M / ⌥M go to the next and previous', () => {

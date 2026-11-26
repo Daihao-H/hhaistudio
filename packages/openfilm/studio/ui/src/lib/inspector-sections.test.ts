@@ -16,6 +16,7 @@ test('categories only contain controls offered by the selection, in a stable ord
   assert.deepEqual(inspectorTabs(['motion', 'position', 'adjust', 'sound']), ['properties', 'motion', 'adjust', 'sound']);
   assert.deepEqual(inspectorTabs(['text', 'wordart', 'motion', 'position']), ['text', 'wordart', 'motion', 'properties']);
   assert.equal(inspectorTabForSection('properties'), 'properties', 'a component keeps its published controls first');
+  assert.equal(inspectorTabForSection('tracking'), 'motion');
 });
 
 test('an unavailable remembered category falls back without hiding the next selection', () => {

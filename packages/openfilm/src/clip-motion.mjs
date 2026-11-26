@@ -125,6 +125,7 @@ export function readMotion(clip, keyframes) {
       const ease = easeName(ds['animation-timing-function']);
       keys.push({ t, v, ...(ease ? { ease } : {}) });
     }
+    if (/\/\*\s*held-end\s*\*\//.test(body)) keys.pop();
     if (pct0Only(keys, body)) keys.shift();
     if (keys.length) motion[prop] = keys;
   }
@@ -158,6 +159,8 @@ export function writeMotion(clip, motion) {
       const ease = k.ease && k.ease !== 'linear' ? `; animation-timing-function: ${EASES[/** @type {keyof EASES} */ (k.ease)] ?? k.ease}` : '';
       lines.push(`${round((k.t / d) * 100, 3)}% { ${prop}: ${css(prop, k.v)}${ease} }`);
     }
+    const last = /** @type {Key} */ (keys.at(-1));
+    if (last.t === 0) lines.push(`100% { ${prop}: ${css(prop, last.v)} } /* held-end */`);
     keyframes[name] = lines.join(' ');
     entries.push(`${name} ${round(d, 3)}s linear both`);
   }

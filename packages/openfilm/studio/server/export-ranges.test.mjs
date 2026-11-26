@@ -44,7 +44,7 @@ test('multi-range video joins only selected frames, with matching sound and reti
 
     const separately = [[0.8, 1.1], [0.1, 0.3]].map((range) => queue.start(project, { kind: 'video', fps: 10, hardware: false, range }, { folder: root }));
     const separate = await Promise.all(separately.map((job) => ended(queue, job.id)));
-    assert.ok(separate.every((job) => job.status === 'done'), separate.map((job) => job.error).join('\n'));
+    assert.ok(separate.every((job) => job.status === 'done'), JSON.stringify(separate.map((job) => ({ status: job.status, error: job.error, log: job.log })), null, 2));
     assert.equal(new Set(separate.map((job) => job.out)).size, 2);
     const frameCounts = separate.map((job) => Number(JSON.parse(probe(job.out, 'stream=codec_type,nb_frames')).streams.find((stream) => stream.codec_type === 'video').nb_frames));
     assert.deepEqual(frameCounts, [3, 2]);

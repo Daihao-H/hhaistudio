@@ -40,6 +40,18 @@ export type FilmOverride = {
   fade?: [number, number];
 }
 
+/** One band of a clip's export-only equalizer. */
+export type FilmEqBand = { type: 'highpass' | 'lowpass' | 'peaking' | 'lowshelf' | 'highshelf'; freq: number; q: number; gainDb: number };
+export type FilmCompressor = { thresholdDb: number; ratio: number; attackMs: number; releaseMs: number; kneeDb: number; makeupDb: number };
+export type FilmGate = { thresholdDb: number; attackMs: number; releaseMs: number };
+export type FilmLimiter = { ceilingDb: number; releaseMs: number };
+/** Ordered clip processors applied by export after speed and before fades. */
+export type FilmAudioFx =
+  | { type: 'eq'; params: { bands: FilmEqBand[] } }
+  | { type: 'compressor'; params: FilmCompressor }
+  | { type: 'gate'; params: FilmGate }
+  | { type: 'limiter'; params: FilmLimiter };
+
 /** A clip. Which fields it takes follows what its file is (film-doc.mjs CLIP_FIELDS). */
 export type FilmClip = {
   src: string;
@@ -52,6 +64,8 @@ export type FilmClip = {
   box?: FilmBox;
   /** pages: the CSS pixels a page without a size of its own is laid out at */
   size?: { w: number; h: number };
+  /** videos and sounds: piecewise-linear playback rate over source-local seconds, starting at 0 */
+  speedCurve?: { at: number; speed: number }[];
   /** videos and sounds */
   volume?: number;
   /** videos and sounds */
@@ -79,6 +93,8 @@ export type FilmClip = {
     keyframes?: Record<string, { t: number; value: number | string | boolean; ease?: string }[]>;
     label?: string;
   }[] };
+  /** export-only audio processors, in order: trim → speed → audioFx → fade → volume → pan */
+  audioFx?: FilmAudioFx[];
   /** reserved for P1: independent left/right levels, in linear gain */
   channelVolume?: { left?: number; right?: number };
   /** reserved for P1: stereo balance or pan */
@@ -156,9 +172,15 @@ export declare function clipTag(clip: FilmClip): string;
 export declare function parseFilm(value: unknown): FilmDoc;
 
 export declare function clipSpeed(clip: { src: string; speed?: unknown }): number;
-export type FilmClipSpan = { from: number; to: number; speed: number; length: number }
-export declare function clipSpan(clip: { src: string; time?: FilmTimeSpan; speed?: unknown }, native: number | undefined, where?: string): FilmClipSpan;
+export type FilmClipSpan = { from: number; to: number; speed: number; length: number; speedCurve?: readonly { at: number; speed: number }[] }
+export type FilmSpeedSegment = { from: number; to: number; fromSpeed: number; toSpeed: number }
+export type FilmSpeedPlayback = { from: number; to: number; at: number; length: number; speed: number }
+export declare function clipSpan(clip: { src: string; time?: FilmTimeSpan; speed?: unknown; speedCurve?: readonly { at: number; speed: number }[] }, native: number | undefined, where?: string): FilmClipSpan;
 export declare function sourceAt(span: FilmClipSpan, localSec: number, clip: { src: string }, native?: number): number;
+export declare function filmAt(span: FilmClipSpan, sourceSec: number): number;
+export declare function speedCurveSegments(span: Pick<FilmClipSpan, 'from' | 'to' | 'speedCurve'>): FilmSpeedSegment[];
+export declare function speedCurvePlayback(span: Pick<FilmClipSpan, 'from' | 'to' | 'speedCurve'>): FilmSpeedPlayback[];
+export declare function speedAt(span: FilmClipSpan, sourceSec: number): number;
 
 /** A clip's fades `[in, out]` in seconds, or null. */
 export declare function clipFade(clip: { overrides?: readonly unknown[] } | null | undefined): [number, number] | null;

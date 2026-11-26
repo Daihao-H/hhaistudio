@@ -119,6 +119,8 @@ import {
   type EditPlan,
 } from '@/lib/timeline-edit';
 import { clipThumbId, indexClipThumbs, thumbIntoOrigin } from '@/lib/thumb-frame';
+import { curveSourceMs } from '@/lib/curve-timing';
+import { swapPreviewKey } from '@/lib/swap-intent';
 import { THUMB_CELL_PX } from '@/lib/thumb-cache';
 import { switchesOf, useTimelinePrefs, writeTimelinePref } from '@/lib/timeline-prefs';
 import { STUDIO_REF_TYPE, type StudioRef } from '@/lib/host';
@@ -173,6 +175,7 @@ import { RecordButton, type RecordButtonProps } from './RecordButton';
 import { SoloButton, TrackResizeHandle } from './timeline-head-extras';
 import { clipAtPoint, markReplaceTarget } from './replace-drop';
 import { Tooltip } from './Tooltip';
+import { Toast, useToast } from './Toast';
 import { useBlockDrag, type GestureTip } from './useBlockDrag';
 import { defaultFadeEdits, fadeEdits, fadeFromPointer, fadeHandleX, type FadeEdge, type FadeMs } from '@/lib/clip-fade';
 import { canChangeSpeed, roundSpeed } from '@/lib/clip-speed';
@@ -181,7 +184,7 @@ import { volumeToDb } from '@/lib/loudness';
 import { speedText } from '@/lib/playback-speed';
 import { isFilterLayer, isLibraryEffect, isLibrarySticker, libraryItemOfClip, nameOf, useLibraryIndex } from '@/lib/library';
 import { CategoryIcon } from './library/icons';
-import { cutNear, transitionSpan, type CutRef, type FilmTransition, type TransitionAsk, type TransitionKind } from '@/lib/transitions';
+import { cutNear, TRANSFORM_KINDS, transitionSpan, type CutRef, type FilmTransition, type TransitionAsk, type TransitionKind } from '@/lib/transitions';
 
 /** Track head column: kind badge + lock + hide + original sound. */
 const HEAD_W = 108;
@@ -1113,6 +1116,7 @@ export const Timeline = React.memo(function Timeline({
     return clock.subscribe(sync);
   }, [clock]);
   const t = useT();
+  const toast = useToast();
   /* a thing of the library is called by its name there, in the app's language (every emoji's page is emoji.html) */
   const language = useLanguage();
   const libraryIndex = useLibraryIndex();
@@ -1698,6 +1702,7 @@ export const Timeline = React.memo(function Timeline({
     onCommit: onEditOps,
     onDropOut: onReferBlocks,
     onCopied: pickCopies,
+    onSwapNotice: (kind) => toast.show(t(kind === 'multi' ? 'timeline.swapNeedsSingle' : 'timeline.swapUnpaired')),
   });
 
   /* a dragged right edge grows the canvas at once, and within one drag it only grows (no ruler pumping) */
@@ -3357,6 +3362,7 @@ export const Timeline = React.memo(function Timeline({
             const volumeTip = volumeDrag?.block === block.id ? volumeDrag : null;
             /* a clip of the selection being dragged follows the same dB; the one in hand shows its label */
             const volume = volumeDrag?.group?.get(block.id) ?? (volumeTip ? volumeTip.volume : volumeOf(block));
+            const curveKey = block.speedCurve?.length ? JSON.stringify(block.speedCurve) : '';
             /* Speed on: its edges change its speed instead of trimming it */
             const speeding = speedOn && picked && !track.locked && canChangeSpeed(block);
             /* its fade handles and volume line: on the clip under the pointer, and on the one whose handle or line is
@@ -3365,7 +3371,7 @@ export const Timeline = React.memo(function Timeline({
             /* New captions open: whether the captions are made of it, and whether it is ticked */
             const captionMark = captionPick && block.clipId
               ? `${captionPick.lit.has(block.clipId) ? 'l' : ''}${captionPick.choosable.has(block.clipId) ? 'c' : ''}${captionPick.picked.has(block.clipId) ? 'p' : ''}` : '';
-            const pose = `${startMs}:${endMs}:${!!live}:${gone}:${lifting}:${floating ? drag.preview?.offsetY : ''}:${picked}:${Math.round(winFrom)}-${Math.round(winTo)}:${trouble ?? ''}:${chatLit}:${chatNumbers.join(',')}:${fade[0]}-${fade[1]}:${fadeTip}:${volume}:${volumeTip ? Math.round(volumeTip.x) : ''}:${speeding}:${pointed}:${block.words ?? ''}:${captionMark}`;
+            const pose = `${startMs}:${endMs}:${!!live}:${gone}:${lifting}:${floating ? drag.preview?.offsetY : ''}:${picked}:${Math.round(winFrom)}-${Math.round(winTo)}:${trouble ?? ''}:${chatLit}:${chatNumbers.join(',')}:${fade[0]}-${fade[1]}:${fadeTip}:${volume}:${volumeTip ? Math.round(volumeTip.x) : ''}:${speeding}:${pointed}:${curveKey}:${block.words ?? ''}:${captionMark}:${swapPreviewKey(drag.preview, block.id)}`;
             const cached = clipElements.get(block.id);
             if (cached?.pose === pose) return cached.node;
             /* on whole pixels: a fractional left and width blur the edges, and a cut between two clips is the key
@@ -3402,8 +3408,10 @@ export const Timeline = React.memo(function Timeline({
               speed: thumbSpeed,
             });
             /* the source under the clip as drawn, for its waveform: a left trim moves the in point, a speed does not */
-            const waveInMs = trimFromMs + (!speedLive && endMs === block.endMs ? (startMs - block.startMs) * ownSpeed : 0);
-            const waveDurMs = (endMs - startMs) * thumbSpeed;
+            const waveCurve = !live && block.speedCurve?.length ? block : null;
+            const waveInMs = waveCurve ? 0 : trimFromMs + (!speedLive && endMs === block.endMs ? (startMs - block.startMs) * ownSpeed : 0);
+            const waveDurMs = waveCurve ? endMs - startMs : (endMs - startMs) * thumbSpeed;
+            const waveSourceAt = waveCurve ? (filmMs: number) => curveSourceMs(waveCurve, startMs + filmMs) : undefined;
             const compound = Boolean(compoundFolder(block.src));
             const visual = block.kind === 'mg' || block.kind === 'video';
             const soundBand = compound ? Boolean(block.ownAudio) : block.kind === 'video' && !(block.src && filmSrcIsStill(block.src));
@@ -3429,6 +3437,8 @@ export const Timeline = React.memo(function Timeline({
                 key={block.id}
                 /* data-* for automated UI checks: where a clip is drawn, whether a drag moved it */
                 data-block-id={block.id}
+                data-block-clip-id={block.clipId}
+                data-block-loc={block.loc}
                 data-block-disabled={block.disabled ? '1' : undefined}
                 data-block-kind={block.kind}
                 data-block-title={block.title}
@@ -3437,10 +3447,11 @@ export const Timeline = React.memo(function Timeline({
                 data-media-trouble={trouble}
                 data-chat-lit={chatLit ? '' : undefined}
                 data-swap-target={drag.preview?.swapTargetId === block.id ? '' : undefined}
+                data-swap-blocked={drag.preview?.swapBlocked ?? undefined}
                 /* overflow is clipped on the inner box: the selection frame is drawn outside */
                 className={`group/block absolute inset-y-0 ${
                   lifting ? 'z-[12]' : picked || chatLit ? 'z-10' : live ? 'z-10' : ''
-                }${drag.preview?.swapTargetId === block.id ? ' z-[13] ring-2 ring-[var(--accent)]' : ''}${effectOver?.blockId === block.id
+                }${drag.preview?.swapTargetId === block.id ? drag.preview.swapBlocked ? ' z-[13] ring-2 ring-[var(--err)]' : ' z-[13] ring-2 ring-[var(--accent)]' : ''}${effectOver?.blockId === block.id
                   ? effectOver.ok ? ' z-[13] ring-2 ring-[var(--accent)]' : ' z-[13] ring-2 ring-[var(--err)]'
                   : ''}`}
                 data-fx-drop={effectOver?.blockId === block.id ? (effectOver.ok ? 'ok' : 'invalid') : undefined}
@@ -3454,7 +3465,13 @@ export const Timeline = React.memo(function Timeline({
                     : undefined,
                   /* always a pointer (a grab hand would promise a drag some clips cannot do); empty in split mode, where
                      .tl-blade on the scroller sets the blade and an inline cursor would override it */
-                  cursor: mode === 'split' ? undefined : floating ? (drag.preview?.copying ? 'copy' : 'grabbing') : 'pointer',
+                  cursor: mode === 'split'
+                    ? undefined
+                    : drag.preview?.swapBlocked && (floating || drag.preview.swapTargetId === block.id)
+                      ? 'not-allowed'
+                      : floating
+                        ? (drag.preview?.copying ? 'copy' : 'grabbing')
+                        : 'pointer',
                 }}
                 title={trouble ? `${blockTitleOf(block)}\n${t(trouble === 'length' ? 'timeline.noLengthHint' : trouble === 'missing' ? 'timeline.mediaMissingHint' : trouble === 'waiting' ? 'timeline.mediaWaitingHint' : trouble === 'decode' ? 'timeline.mediaCannotPlay' : 'timeline.mediaReconnecting')}` : compound && onEnterCompound ? `${blockTitleOf(block)}\n${t('timeline.compoundOpenHint')}` : onOpenSource && block.src ? `${blockTitleOf(block)}\n${t('timeline.sourceOpenHint')}` : blockTitleOf(block)}
                 onDoubleClick={(e) => {
@@ -3652,6 +3669,8 @@ export const Timeline = React.memo(function Timeline({
                         /* the source span under this block: film length × the clip's speed */
                         inMs={waveInMs}
                         durMs={waveDurMs}
+                        sourceAt={waveSourceAt}
+                        sourceKey={curveKey}
                       />
                     ) : null}
                   </span>
@@ -3683,6 +3702,8 @@ export const Timeline = React.memo(function Timeline({
                     visiblePx={{ from: winFrom, to: winTo }}
                     inMs={waveInMs}
                     durMs={waveDurMs}
+                    sourceAt={waveSourceAt}
+                    sourceKey={curveKey}
                   />
                 ) : null}
                 </div>
@@ -4056,12 +4077,17 @@ export const Timeline = React.memo(function Timeline({
   }, [commandsRef, tracks, rippleTrimToPlayhead, closeGap, linkBlocks, unlinkBlocks, togglePref, withLinked, runSplit, onCopy, magnetRemove, runPlan, zoomToStable, t]);
 
   /** A fade's entry for a clip's edge: put there at its default length, in one step. */
-  const transitionEntries = React.useCallback((cut: CutRef, kinds: readonly TransitionKind[]): ContextMenuEntry[] => kinds.map((kind) => ({
-    id: `tr-${kind}-${cut.a ?? ''}-${cut.b ?? ''}`,
-    label: t(`transitions.${kind}`),
-    icon: <Blend size={14} />,
-    onSelect: () => { void onTransition?.({ kind: 'add', type: kind, cut }).then((err) => { if (err) setDropError(err); }); },
-  })), [t, onTransition]);
+  const transitionEntries = React.useCallback((cut: CutRef, kinds: readonly TransitionKind[], presets = false): ContextMenuEntry[] => kinds.map((kind) => {
+    const item = presets ? libraryIndex?.items.find((one) => one.id === `motions/move-${kind}` && one.place === 'cut' && one.lap) : null;
+    const move = item?.motion?.in ? { in: item.motion.in, ...(item.motion.out ? { out: item.motion.out } : {}) } : null;
+    return {
+      id: `tr-${kind}-${cut.a ?? ''}-${cut.b ?? ''}`,
+      label: t(`transitions.${kind}`),
+      icon: <Blend size={14} />,
+      disabled: presets && !move,
+      onSelect: () => { void onTransition?.({ kind: 'add', type: kind, cut, ...(move ? { move } : {}) }).then((err) => { if (err) setDropError(err); }); },
+    };
+  }), [t, onTransition, libraryIndex]);
 
   /**
    * The context menu's items — all actions that exist elsewhere (split, copy, paste, delete). Items that cannot run
@@ -4176,9 +4202,11 @@ export const Timeline = React.memo(function Timeline({
     /* its speed by its edges (lib/clip-speed): on, the edge handles change the speed instead of trimming */
     if (onEditOps && picked.some((b) => b.clipId)) {
       const speedable = picked.some((b) => b.clipId && canChangeSpeed(b));
+      const curved = picked.some((b) => b.clipId && b.speedCurve?.length);
       out.push({
         id: 'speed', label: t('timeline.speed'), checked: speedOn,
-        disabled: pickedLocked || !speedable, hint: pickedLocked ? t('timeline.trackLocked') : t('timeline.speedNone'),
+        disabled: pickedLocked || !speedable,
+        hint: pickedLocked ? t('timeline.trackLocked') : !speedable && curved ? t('inspector.speedCurveHint') : t('timeline.speedNone'),
         onSelect: () => setSpeedFor(speedOn ? null : selectedKey),
       });
     }
@@ -4254,10 +4282,16 @@ export const Timeline = React.memo(function Timeline({
       const start = at(one.startMs), end = at(one.endMs);
       const startCut: CutRef = { a: start?.b === one.clipId ? start.a : null, b: one.clipId };
       const endCut: CutRef = { a: one.clipId, b: end?.a === one.clipId ? end.b : null };
+      const transformCut = startCut.a && endCut.b
+        ? Math.abs(menu.atMs - one.startMs) <= Math.abs(menu.atMs - one.endMs) ? startCut : endCut
+        : startCut.a ? startCut : endCut.b ? endCut : null;
       out.push(
         { id: 'tr-sep-1', separator: true },
         ...transitionEntries(startCut, ['fade-in']),
         ...transitionEntries(endCut, ['fade-out']),
+        ...(transformCut && (one.kind === 'video' || one.kind === 'mg') ? [{
+          id: 'tr-transform', label: t('transitions.atCut'), submenu: transitionEntries(transformCut, TRANSFORM_KINDS, true),
+        }] : []),
         { id: 'tr-sep-2', separator: true },
       );
     }
@@ -4929,6 +4963,7 @@ export const Timeline = React.memo(function Timeline({
         <ContextMenu x={menu.x} y={menu.y} items={menuItems} onClose={closeMenu} />
       ) : null}
       {rulerMenuAt ? <ContextMenu x={rulerMenuAt.x} y={rulerMenuAt.y} items={rulerMenuAt.items} onClose={() => setRulerMenuAt(null)} /> : null}
+      <Toast toast={toast.current} />
     </div>
   );
 });

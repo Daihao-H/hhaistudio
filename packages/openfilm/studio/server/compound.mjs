@@ -9,7 +9,7 @@
  *
  * Pure (no files, no DOM): Studio works its edits out with it, the server and tests run it as it is.
  */
-import { clipIdFor } from '../../src/film-doc.mjs';
+import { clipIdFor, clipSpan, sourceAt } from '../../src/film-doc.mjs';
 import { animationsOf } from '../../src/clip-motion.mjs';
 
 /** @typedef {import('./ops.mjs').FilmValue} FilmValue */
@@ -139,8 +139,12 @@ export function dissolvedOf(value, id, film, folder) {
       const start = typeof inner.at === 'number' ? inner.at : 0;
       const speed = typeof inner.speed === 'number' && inner.speed > 0 ? inner.speed : 1;
       const own = Array.isArray(inner.time) ? /** @type {number[]} */ (inner.time) : [];
-      const length = own.length === 2 ? (own[1] - (own[0] ?? 0)) / speed : null;
+      const span = inner.speedCurve && own.length === 2 ? clipSpan(inner, own[1]) : null;
+      const length = span ? span.length : own.length === 2 ? (own[1] - (own[0] ?? 0)) / speed : null;
       const end = length == null ? Infinity : start + length;
+      const sourceAtFilm = (/** @type {number} */ filmSec) => span
+        ? sourceAt(span, filmSec, inner, span.to)
+        : (own[0] ?? 0) + filmSec * speed;
       /* outside the part the clip plays: not in the film */
       if (start >= to || end <= from) continue;
       /** @type {Clip} */
@@ -150,11 +154,11 @@ export function dissolvedOf(value, id, film, folder) {
       let lo = start;
       if (start < from) {
         lo = from;
-        clip.time = [round((own[0] ?? 0) + (from - start) * speed), ...(own.length === 2 ? [own[1]] : [])];
+        clip.time = [round(sourceAtFilm(from - start)), ...(own.length === 2 ? [own[1]] : [])];
       }
       if (end > to) {
         const head = Array.isArray(clip.time) ? /** @type {number[]} */ (clip.time)[0] : (own[0] ?? 0);
-        clip.time = [head, round((own[0] ?? 0) + (to - start) * speed)];
+        clip.time = [head, round(sourceAtFilm(to - start))];
       }
       const when = round(at + lo - from);
       /* a name taken here: another, and its own keyframes renamed with it */

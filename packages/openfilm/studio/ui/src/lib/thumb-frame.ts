@@ -1,3 +1,5 @@
+import { pickShot } from './thumb-pick.ts';
+
 /**
  * Thumbnail keys: which clip, and which millisecond within itself, a thumbnail shows.
  *
@@ -42,6 +44,37 @@ export function thumbIntoOrigin(opts: {
   const leftMoved = Math.abs(opts.visualStart - opts.committedStart) > 0.5;
   const durChanged = Math.abs(visualDur - committedDur) > 0.5;
   return opts.trimFromMs + (leftMoved && durChanged ? (opts.visualStart - opts.committedStart) * (opts.speed ?? 1) : 0);
+}
+
+/** Thumbnail cells on a source-time row, or on a curved clip's film-time row. */
+export function thumbnailCells(opts: {
+  thumbs: ReadonlyMap<number, string>;
+  startMs: number;
+  endMs: number;
+  pxPerMs: number;
+  thumbWidthPx: number;
+  visiblePx?: { from: number; to: number };
+  /** When present, cell positions are film ms and pictures are sampled through the shared curve mapping. */
+  curve?: { startMs: number; endMs: number; sourceAt: (filmMs: number) => number };
+}): { left: number; url: string; sourceMs: number }[] {
+  const { thumbs, pxPerMs, thumbWidthPx, visiblePx, curve } = opts;
+  const times = [...thumbs.keys()].sort((a, b) => a - b);
+  if (!(pxPerMs > 0) || !times.length) return [];
+  const startMs = curve?.startMs ?? opts.startMs;
+  const endMs = curve?.endMs ?? opts.endMs;
+  const sourceAt = curve?.sourceAt ?? ((ms: number) => ms);
+  const stepMs = thumbWidthPx / pxPerMs;
+  const out: { left: number; url: string; sourceMs: number }[] = [];
+  const first = Math.floor(startMs / stepMs) * stepMs;
+  for (let t = first; t < endMs; t += stepMs) {
+    const left = (t - startMs) * pxPerMs;
+    if (visiblePx && (left + thumbWidthPx < visiblePx.from || left > visiblePx.to)) continue;
+    const sourceMs = sourceAt(t);
+    const shot = pickShot(times, Math.round(sourceMs), sourceAt(startMs), sourceAt(endMs));
+    const url = shot == null ? undefined : thumbs.get(shot);
+    if (url) out.push({ left, url, sourceMs });
+  }
+  return out;
 }
 
 /** The thumbnails in memory, per clip: in-clip ms → address. What BlockThumbs draws, detached from film time. */

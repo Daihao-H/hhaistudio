@@ -1,6 +1,19 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { waveBarPx } from './waveform-columns.ts';
+import { waveBarPx, waveformColumns } from './waveform-columns.ts';
+import { curveSourceMs } from './curve-timing.ts';
+
+test('curved waveform columns sample source peaks through the shared film-to-source mapping', () => {
+  const block = {
+    startMs: 10_000, endMs: 11_954.771, inMs: 2000, trimTo: 6000, speed: 9,
+    speedCurve: [{ at: 0, speed: 1 }, { at: 1, speed: 3 }, { at: 2, speed: 2 }],
+  };
+  const wave = { peaks: [0, 0, 0, 1], durationMs: 4000 };
+  /* The source burst at 3 s is heard late in the first film second. Flattening to the first rate misses it. */
+  assert.deepEqual(waveformColumns(wave, 2000, 1000, 2), [0, 0.5]);
+  const sourceAt = (filmMs: number) => curveSourceMs(block, block.startMs + filmMs)!;
+  assert.deepEqual(waveformColumns(wave, 0, 1000, 2, sourceAt), [0, 1]);
+});
 
 test('a peak is drawn as loud as the clip plays it: the file\'s level times its volume, the band\'s top full scale', () => {
   assert.deepEqual(waveBarPx(0.5, 1, 40), { barPx: 20, clipPx: 0 });

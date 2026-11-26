@@ -6,6 +6,7 @@
  * A film marker is a film second. A clip marker is a second of its clip's file, so it stays on the same moment of the
  * footage when the clip is moved or trimmed; it is shown only while that moment is in the clip.
  */
+import { curveFilmMs, curveSourceEndMs, curveSourceMs } from './curve-timing.ts';
 import { snapToFrame } from './timecode.ts';
 import type { TimelineBlock, TimelineTrack } from './timeline-layout';
 
@@ -69,12 +70,27 @@ export function markerId(list: readonly Marker[]): string {
 }
 
 /** A clip as a marker on it needs it: where it is on the film and which part of its file it plays. */
-type ClipPlace = Pick<TimelineBlock, 'clipId' | 'startMs' | 'endMs' | 'inMs' | 'speed'>;
+type ClipPlace = Pick<TimelineBlock, 'clipId' | 'startMs' | 'endMs' | 'inMs' | 'speed' | 'speedCurve' | 'trimTo' | 'sourceDurMs' | 'anchor'>;
 
 /** Where a clip marker is on the film (ms), or null while that moment of the file is not in the clip. */
 export function clipMarkerMs(m: Marker, clip: ClipPlace): number | null {
-  const ms = clip.startMs + (m.t * 1000 - (clip.inMs ?? 0)) / (clip.speed ?? 1);
+  const sourceMs = m.t * 1000;
+  const curved = clip.speedCurve ? curveFilmMs(clip, sourceMs) : null;
+  if (curved != null) {
+    const from = clip.inMs ?? Math.round((clip.anchor?.trimFrom ?? 0) * 1000);
+    const to = curveSourceEndMs(clip);
+    return to != null && sourceMs >= from && sourceMs <= to ? curved : null;
+  }
+  const ms = clip.startMs + (sourceMs - (clip.inMs ?? 0)) / (clip.speed ?? 1);
   return ms >= clip.startMs - 0.5 && ms <= clip.endMs + 0.5 ? ms : null;
+}
+
+/** A clip marker dragged to a film time, kept as a source time on that clip. */
+export function movedClipMarkerTime(marker: Marker, clip: ClipPlace, filmSec: number): number {
+  const curved = clip.speedCurve ? curveSourceMs(clip, filmSec * 1000) : null;
+  if (curved != null) return curved / 1000;
+  const wasMs = clipMarkerMs(marker, clip) ?? clip.startMs;
+  return marker.t + (filmSec * 1000 - wasMs) * (clip.speed ?? 1) / 1000;
 }
 
 /** A marker on the film as it is drawn: where (ms), and the clip it is on. */
@@ -100,8 +116,9 @@ export function placeMarkers(list: readonly Marker[], tracks: readonly TimelineT
  */
 export function addMarker(list: readonly Marker[], atMs: number, clip?: ClipPlace | null, color: MarkerColor = 'blue'): { list: Marker[]; added: Marker } {
   const ms = snapToFrame(Math.max(0, atMs));
+  const curved = clip?.speedCurve && clip.clipId ? curveSourceMs(clip, ms) : null;
   const t = clip?.clipId
-    ? Math.round(((clip.inMs ?? 0) + (ms - clip.startMs) * (clip.speed ?? 1))) / 1000
+    ? Math.round(curved ?? (clip.inMs ?? 0) + (ms - clip.startMs) * (clip.speed ?? 1)) / 1000
     : Math.round(ms) / 1000;
   const same = list.find((m) => (m.clip ?? null) === (clip?.clipId ?? null) && Math.abs(m.t - t) < 0.0005);
   if (same) return { list: [...list], added: same };

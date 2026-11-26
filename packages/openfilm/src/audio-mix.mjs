@@ -2,6 +2,9 @@
 
 /** 片段的通道处理（E-09）：与不加混音链的路径（shared.mjs）同源，见 audio-channel.mjs。 */
 import { channelStagesOf } from './audio-channel.mjs';
+import { SPEED_MAX, SPEED_MIN, clipSpan } from './film-doc.mjs';
+import { audioFxFilters, normalizeCompressor, normalizeEq, normalizeGate, normalizeLimiter } from './audio-fx.mjs';
+import { tempoCurveGraph } from './shared.mjs';
 
 /**
  * HHAiStudio 的完整音频混音链：轨道（track）→ 总线（bus）→ 主输出（master）。
@@ -34,11 +37,10 @@ export const MASTER_LOUDNESS_NOTE =
   'master 输出不做 LUFS 归一：导出时由 loudness.mjs 的 toLoudness() 统一施加整体增益与 true-peak 限制，混音图末尾不要再加响度增益。';
 
 /** @typedef {{ path: string, text: string }} Problem */
-/** @typedef {'highpass' | 'lowpass' | 'peaking' | 'lowshelf' | 'highshelf'} EqType */
-/** @typedef {{ type: EqType, freq: number, q: number, gainDb: number }} EqBand */
-/** @typedef {{ thresholdDb: number, ratio: number, attackMs: number, releaseMs: number, kneeDb: number, makeupDb: number }} Compressor */
-/** @typedef {{ thresholdDb: number, attackMs: number, releaseMs: number }} Gate */
-/** @typedef {{ ceilingDb: number, releaseMs: number }} Limiter */
+/** @typedef {import('./audio-fx.mjs').EqBand} EqBand */
+/** @typedef {import('./audio-fx.mjs').Compressor} Compressor */
+/** @typedef {import('./audio-fx.mjs').Gate} Gate */
+/** @typedef {import('./audio-fx.mjs').Limiter} Limiter */
 /** @typedef {{ busId: string, levelDb: number, preFader: boolean }} Send */
 /** @typedef {{ atMs: number, value: number }} AutomationPoint */
 /**
@@ -61,14 +63,13 @@ export const MASTER_LOUDNESS_NOTE =
  * 因此走混音链与不走混音链导出同一工程时听感一致。
  * @typedef {{
  *   trackId: string, file: string, at?: number, from?: number, to?: number, volume?: number, channels?: number,
- *   speed?: number, fade?: { in: number, out: number, length: number, skip: number },
+ *   speed?: number, speedCurve?: { at: number, speed: number }[], speedCurveOffset?: number,
+ *   fade?: { in: number, out: number, length: number, skip: number },
+ *   audioFx?: import('./audio-fx.mjs').AudioFx[],
  *   channelVolume?: { left?: number, right?: number }, panner?: { balance?: number, mode?: 'balance' | 'pan' },
  * }} MixInput
  */
 /** @typedef {{ id: string, kind: 'track' | 'bus', name: string, label: string, trackIds: string[] }} StemGroup */
-
-/** 允许的 EQ 类型。 */
-const EQ_TYPES = /** @type {const} */ (['highpass', 'lowpass', 'peaking', 'lowshelf', 'highshelf']);
 
 /** 分贝 → 线性增益。-Infinity 得到 0。 @param {number} db @returns {number} */
 export const dbToGain = (db) => 10 ** (db / 20);
@@ -207,90 +208,47 @@ function readBoolean(value, path, fallback, problems) {
   return value;
 }
 
-/**
- * EQ 频段：类型必须已知，频率 20–20000 Hz，Q 0.1–20，增益 ±24 dB。任何一项不合法就丢弃整个频段。
- * @param {any} value @param {string} path @param {Problem[]} problems @returns {EqBand[]}
- */
-function readEq(value, path, problems) {
-  if (value === undefined || value === null) return [];
-  if (!Array.isArray(value)) {
-    problems.push({ path, text: '必须是 EQ 频段数组' });
-    return [];
-  }
-  /** @type {EqBand[]} */
-  const bands = [];
-  value.forEach((raw, i) => {
-    const at = `${path}[${i}]`;
-    if (!isRecord(raw)) {
-      problems.push({ path: at, text: '必须是 EQ 频段对象' });
-      return;
-    }
-    const type = raw.type;
-    if (typeof type !== 'string' || !EQ_TYPES.includes(/** @type {any} */ (type))) {
-      problems.push({ path: `${at}.type`, text: `必须是 ${EQ_TYPES.join(' / ')} 之一` });
-      return;
-    }
-    const freq = readRequiredNumber(raw.freq, `${at}.freq`, 20, 20000, problems);
-    if (freq == null) return;
-    const q = readNumber(raw.q, `${at}.q`, 0.707, 0.1, 20, problems);
-    const gainDb = readNumber(raw.gainDb, `${at}.gainDb`, 0, -24, 24, problems);
-    bands.push({ type: /** @type {EqType} */ (type), freq, q, gainDb });
-  });
-  return bands;
+/** @param {import('./audio-fx.mjs').AudioFxProblem} problem @returns {Problem} */
+function localizedAudioProblem(problem) {
+  const text = problem.text
+    .replace('must be a finite number (received ', '必须是有限数字（收到 ')
+    .replace('must be from ', '必须在 ')
+    .replace(' to ', ' 到 ')
+    .replace('(received ', '（收到 ')
+    .replace('must be an array of EQ bands', '必须是 EQ 频段数组')
+    .replace('must be an EQ band object', '必须是 EQ 频段对象')
+    .replace('must be one of ', '必须是 ')
+    .replaceAll(', ', ' / ')
+    .replace('must be a compressor object', '必须是压缩器对象')
+    .replace('must be a gate object', '必须是噪声门对象')
+    .replace('must be a limiter object', '必须是限制器对象')
+    .replace('takes at most 6 EQ bands', '最多 6 个 EQ 频段');
+  return { path: problem.path, text: text.replace(/\)$/, '）') };
 }
 
 /**
- * 压缩器：阈值 -80…-0.1 dB，比率 1–20，启动 0.1–2000 ms，释放 1–10000 ms，拐点 0–24 dB，补偿 0–24 dB。
- * @param {any} value @param {string} path @param {Problem[]} problems @returns {Compressor | null}
+ * @template T
+ * @param {unknown} value @param {string} path @param {Problem[]} problems
+ * @param {(value: unknown, path: string, problems: import('./audio-fx.mjs').AudioFxProblem[]) => T} read
+ * @returns {T}
  */
-function readCompressor(value, path, problems) {
-  if (value === undefined || value === null) return null;
-  if (!isRecord(value)) {
-    problems.push({ path, text: '必须是压缩器对象' });
-    return null;
-  }
-  return {
-    thresholdDb: readNumber(value.thresholdDb, `${path}.thresholdDb`, -18, -80, -0.1, problems),
-    ratio: readNumber(value.ratio, `${path}.ratio`, 4, 1, 20, problems),
-    attackMs: readNumber(value.attackMs, `${path}.attackMs`, 10, 0.1, 2000, problems),
-    releaseMs: readNumber(value.releaseMs, `${path}.releaseMs`, 250, 1, 10000, problems),
-    kneeDb: readNumber(value.kneeDb, `${path}.kneeDb`, 6, 0, 24, problems),
-    makeupDb: readNumber(value.makeupDb, `${path}.makeupDb`, 0, 0, 24, problems),
-  };
+function readAudioPart(value, path, problems, read) {
+  /** @type {import('./audio-fx.mjs').AudioFxProblem[]} */
+  const found = [];
+  const result = read(value, path, found);
+  problems.push(...found.map(localizedAudioProblem));
+  return result;
 }
 
-/**
- * 噪声门：阈值 -96…0 dB，启动 0.1–2000 ms，释放 1–10000 ms。
- * @param {any} value @param {string} path @param {Problem[]} problems @returns {Gate | null}
- */
-function readGate(value, path, problems) {
-  if (value === undefined || value === null) return null;
-  if (!isRecord(value)) {
-    problems.push({ path, text: '必须是噪声门对象' });
-    return null;
-  }
-  return {
-    thresholdDb: readNumber(value.thresholdDb, `${path}.thresholdDb`, -50, -96, 0, problems),
-    attackMs: readNumber(value.attackMs, `${path}.attackMs`, 10, 0.1, 2000, problems),
-    releaseMs: readNumber(value.releaseMs, `${path}.releaseMs`, 250, 1, 10000, problems),
-  };
-}
-
-/**
- * 限制器：天花板 -30…0 dB，释放 1–1000 ms。
- * @param {any} value @param {string} path @param {Problem[]} problems @returns {Limiter | null}
- */
-function readLimiter(value, path, problems) {
-  if (value === undefined || value === null) return null;
-  if (!isRecord(value)) {
-    problems.push({ path, text: '必须是限制器对象' });
-    return null;
-  }
-  return {
-    ceilingDb: readNumber(value.ceilingDb, `${path}.ceilingDb`, -1, -30, 0, problems),
-    releaseMs: readNumber(value.releaseMs, `${path}.releaseMs`, 60, 1, 1000, problems),
-  };
-}
+/** @param {unknown} value @param {string} path @param {Problem[]} problems */
+const readEq = (value, path, problems) => readAudioPart(value, path, problems,
+  (raw, at, found) => normalizeEq(raw, at, found, Infinity));
+/** @param {unknown} value @param {string} path @param {Problem[]} problems */
+const readCompressor = (value, path, problems) => readAudioPart(value, path, problems, normalizeCompressor);
+/** @param {unknown} value @param {string} path @param {Problem[]} problems */
+const readGate = (value, path, problems) => readAudioPart(value, path, problems, normalizeGate);
+/** @param {unknown} value @param {string} path @param {Problem[]} problems */
+const readLimiter = (value, path, problems) => readAudioPart(value, path, problems, normalizeLimiter);
 
 /**
  * 发送：目标总线必须存在；同一轨道对同一总线只保留第一条（发送/返回只加一次）。电平 -96…24 dB。
@@ -505,42 +463,6 @@ export function createMixChain(raw = {}) {
   return normalizeChain(raw).chain;
 }
 
-/** 一个 EQ 频段 → ffmpeg 滤波器。 @param {EqBand} band */
-function eqFilter(band) {
-  const f = fmt(band.freq);
-  switch (band.type) {
-    case 'highpass': return `highpass=f=${f}:width_type=q:width=${fmt(band.q)}`;
-    case 'lowpass': return `lowpass=f=${f}:width_type=q:width=${fmt(band.q)}`;
-    case 'peaking': return `equalizer=f=${f}:width_type=q:width=${fmt(band.q)}:g=${fmt(band.gainDb)}`;
-    case 'lowshelf': return `lowshelf=f=${f}:width_type=q:width=${fmt(band.q)}:g=${fmt(band.gainDb)}`;
-    case 'highshelf': return `highshelf=f=${f}:width_type=q:width=${fmt(band.q)}:g=${fmt(band.gainDb)}`;
-  }
-  return '';
-}
-
-/**
- * 压缩器 → compand。`compand` 用折线近似压缩曲线：阈值以下 1:1，阈值以上 1:ratio（每 dB 输入变化 1/ratio dB
- * 输出）。不用 sidechaincompress：它需要一条侧链输入，而通道条里没有。
- * @param {Compressor} compressor
- */
-function compandFilter(compressor) {
-  const floor = -90;
-  const threshold = compressor.thresholdDb;
-  /* 0 dBFS 输入时的输出（dB）：threshold + (0 - threshold) / ratio */
-  const atZero = threshold - threshold / compressor.ratio;
-  return `compand=attacks=${fmt(compressor.attackMs / 1000)}:decays=${fmt(compressor.releaseMs / 1000)}`
-    + `:points=${fmt(floor)}/${fmt(floor)}|${fmt(threshold)}/${fmt(threshold)}|0/${fmt(atZero)}`
-    + `:soft-knee=${fmt(compressor.kneeDb)}:gain=${fmt(compressor.makeupDb)}`;
-}
-
-/** 噪声门 → agate（threshold 是线性幅度）。 @param {Gate} gate */
-const gateFilter = (gate) =>
-  `agate=threshold=${fmt(dbToGain(gate.thresholdDb))}:attack=${fmt(gate.attackMs)}:release=${fmt(gate.releaseMs)}`;
-
-/** 限制器 → alimiter（水平线是线性幅度；latency=1 补掉它的延迟）。 @param {Limiter} limiter */
-const limiterFilter = (limiter) =>
-  `alimiter=limit=${fmt(dbToGain(limiter.ceilingDb))}:attack=5:release=${fmt(limiter.releaseMs)}:level=false:latency=1`;
-
 /**
  * 把自动化点写成关于 `t`（秒）的分段线性表达式。`offset` 加到每个点的值上（静态推子电平）。
  * @param {ReadonlyArray<AutomationPoint>} points @param {number} [offset]
@@ -578,14 +500,17 @@ function panFilter(channel) {
   return `pan=stereo|c0=${fmt(left)}*c0|c1=${fmt(right)}*c1`;
 }
 
-/** 推子前的动态/EQ 段（顺序：EQ → 压缩 → 噪声门 → 限制器）。 @param {Channel} channel */
+/**
+ * 推子前的动态/EQ 段（顺序：EQ → 压缩 → 噪声门 → 限制器）。
+ * @param {Channel} channel
+ */
 function preFilters(channel) {
-  /** @type {string[]} */
-  const filters = channel.eq.map(eqFilter);
-  if (channel.compressor) filters.push(compandFilter(channel.compressor));
-  if (channel.gate) filters.push(gateFilter(channel.gate));
-  if (channel.limiter) filters.push(limiterFilter(channel.limiter));
-  return filters;
+  return audioFxFilters([
+    ...(channel.eq.length ? [{ type: 'eq', params: { bands: channel.eq } }] : []),
+    ...(channel.compressor ? [{ type: 'compressor', params: channel.compressor }] : []),
+    ...(channel.gate ? [{ type: 'gate', params: channel.gate }] : []),
+    ...(channel.limiter ? [{ type: 'limiter', params: channel.limiter }] : []),
+  ]);
 }
 
 /** 推子段的音量（静态或自动化）。 @param {Channel} channel */
@@ -719,49 +644,94 @@ function buildSources(chain, inputs, problems) {
   }
   const list = Array.isArray(inputs) ? inputs : [];
   let count = 0;
-  list.forEach((item, i) => {
+  for (const [i, item] of list.entries()) {
     if (!isRecord(item) || typeof item.file !== 'string' || !item.file) {
       problems.push({ path: `inputs[${i}].file`, text: '必须是非空路径' });
-      return;
+      continue;
     }
     if (typeof item.trackId !== 'string' || !known.has(item.trackId)) {
       problems.push({ path: `inputs[${i}].trackId`, text: '没有对应的轨道' });
-      return;
+      continue;
     }
     const from = typeof item.from === 'number' && Number.isFinite(item.from) && item.from > 0 ? item.from : 0;
     const to = typeof item.to === 'number' && Number.isFinite(item.to) && item.to > from ? item.to : null;
     const at = typeof item.at === 'number' && Number.isFinite(item.at) && item.at > 0 ? item.at : 0;
     const volume = typeof item.volume === 'number' && Number.isFinite(item.volume) ? item.volume : 1;
     const channels = typeof item.channels === 'number' ? item.channels : null;
-    /* 变速与淡入淡出：和 shared.mjs 的 mixGraph() 同一顺序——先变速，再按影片秒算淡入淡出 */
+    /** @type {import('./audio-fx.mjs').AudioFxProblem[]} */
+    const effectProblems = [];
+    const effects = audioFxFilters(item.audioFx, effectProblems, `inputs[${i}].audioFx`);
+    problems.push(...effectProblems);
+    if (effectProblems.length) continue;
+    /* 变速与淡入淡出：和 shared.mjs 的 mixGraph() 同一顺序——先变速与片段效果，再按影片秒算淡入淡出 */
     const speed = typeof item.speed === 'number' && Number.isFinite(item.speed) && item.speed > 0 ? item.speed : 1;
     const rawFade = item.fade;
     const fade = isRecord(rawFade) && ['in', 'out', 'length', 'skip'].every((k) => typeof rawFade[k] === 'number' && Number.isFinite(rawFade[k]))
       ? { in: rawFade.in, out: rawFade.out, length: rawFade.length, skip: rawFade.skip }
       : undefined;
+    const curveOffset = item.speedCurveOffset ?? 0;
+    if (!Number.isFinite(curveOffset) || curveOffset < 0) {
+      problems.push({ path: `inputs[${i}].speedCurveOffset`, text: '必须是非负数' });
+      continue;
+    }
+    /** @type {{ at: number, speed: number }[] | undefined} */
+    let curve;
+    if (item.speedCurve !== undefined) {
+      if (to == null) {
+        problems.push({ path: `inputs[${i}].speedCurve`, text: '速度曲线需要片段源结束时间' });
+        continue;
+      }
+      try {
+        curve = item.speedCurve;
+        if (!Array.isArray(curve) || curve.length < 2 || curve.length > 128) {
+          throw new Error('speedCurve has to be a list of at least 2 points, at most 128.');
+        }
+        let previous = -1;
+        for (const point of curve) {
+          if (!isRecord(point) || Object.keys(point).some((key) => key !== 'at' && key !== 'speed')
+            || !Number.isFinite(point.at) || !Number.isFinite(point.speed)
+            || point.at < 0 || point.at <= previous || point.speed < SPEED_MIN || point.speed > SPEED_MAX) {
+            throw new Error(`speedCurve points need increasing at values and speeds from ${SPEED_MIN} to ${SPEED_MAX}.`);
+          }
+          previous = point.at;
+        }
+        clipSpan({ src: item.file, time: [from, to], speed, speedCurve: curve }, to);
+        tempoCurveGraph(`[${count}:a]`, `curve${count}`, curve, curveOffset);
+      } catch (error) {
+        problems.push({ path: `inputs[${i}].speedCurve`, text: error instanceof Error ? error.message : '速度曲线无效' });
+        continue;
+      }
+    }
 
     const index = count++;
     args.push(...(from > 0 ? ['-ss', String(from)] : []), ...(to != null ? ['-t', String(to - from)] : []), '-vn', '-i', item.file);
 
-    const steps = ['asetpts=PTS-STARTPTS'];
-    if (speed !== 1) {
+    const steps = [];
+    let input = `[${index}:a]`;
+    if (curve) {
+      const rate = tempoCurveGraph(input, `curve${index}`, curve, curveOffset);
+      lines.push(...rate.lines);
+      input = rate.out;
+    } else {
+      steps.push('asetpts=PTS-STARTPTS');
       const tempo = tempoChain(speed);
       if (tempo) steps.push(tempo);
     }
+    steps.push(...effects);
     const ramp = fadeStages(fade);
     if (ramp) steps.push(ramp);
     /* 单声道复制到左右（ffmpeg 自身上混会低 3 dB，和 shared.mjs 的处理一致） */
     if (channels === 1) steps.push('pan=stereo|c0=c0|c1=c0');
     steps.push(`aresample=${MIX_RATE}`, 'aformat=sample_fmts=fltp:channel_layouts=stereo');
     /* 片段自己的通道处理（E-09），与 shared.mjs 的 mixGraph() 同源：立体声已就位，再按左右增益/声像缩放 */
-    steps.push(...channelStagesOf(item));
     if (volume !== 1) steps.push(`volume=${fmt(volume)}`);
+    steps.push(...channelStagesOf(item));
     if (at > 0) steps.push(`adelay=${Math.round(at * 1000)}:all=1`);
 
-    const label = `[in${i}]`;
-    lines.push(`[${index}:a]${steps.join(',')}${label}`);
+    const label = `[in${index}]`;
+    lines.push(`${input}${steps.join(',')}${label}`);
     byTrack.set(item.trackId, [...(byTrack.get(item.trackId) ?? []), label]);
-  });
+  }
   return { args, lines, byTrack };
 }
 
@@ -914,10 +884,11 @@ const commandArgs = (inputArgs, filter, outputs) => [
  *  - `filter`：filter_complex 的字符串；
  *  - `inputs`：给 ffmpeg 的输入参数（`-ss … -i …`）；
  *  - `outputs`：要 `-map` 的输出标签（这里是 `['[out]']`）；
- *  - `args`：把前两者拼好的完整参数（调用方再补编解码器与输出路径）。
+ *  - `args`：把前两者拼好的完整参数（调用方再补编解码器与输出路径）；
+ *  - `problems`：无法生成输入的片段问题，调用方应在执行 ffmpeg 前检查。
  * master 末尾不做 LUFS 归一（见 `MASTER_LOUDNESS_NOTE`）。
  * @param {MixChain | unknown} chain @param {unknown} [inputs]
- * @returns {{ filter: string, inputs: string[], outputs: string[], args: string[] }}
+ * @returns {{ filter: string, inputs: string[], outputs: string[], args: string[], problems: Problem[] }}
  */
 export function buildMixGraph(chain, inputs = []) {
   const normalized = normalizeChain(chain).chain;
@@ -927,6 +898,7 @@ export function buildMixGraph(chain, inputs = []) {
     inputs: made.inputs,
     outputs: made.outputs,
     args: commandArgs(made.inputs, made.filter, made.outputs),
+    problems: made.problems,
   };
 }
 
@@ -937,7 +909,7 @@ export function buildMixGraph(chain, inputs = []) {
  * @param {{ by?: 'track' | 'bus' }} [options]
  * @returns {{
  *   by: 'track' | 'bus', filter: string, inputs: string[], outputs: string[], args: string[],
- *   stems: StemGroup[],
+ *   stems: StemGroup[], problems: Problem[],
  * }}
  */
 export function stemPlan(chain, inputs = [], { by = 'track' } = {}) {
@@ -953,5 +925,6 @@ export function stemPlan(chain, inputs = [], { by = 'track' } = {}) {
        调用方按 `-map <stem.label> <文件>` 逐个输出 */
     args: [...made.inputs, '-filter_complex', made.filter],
     stems: made.stems,
+    problems: made.problems,
   };
 }

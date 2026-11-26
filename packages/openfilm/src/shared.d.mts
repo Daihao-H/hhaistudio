@@ -2,8 +2,14 @@
 export interface MixFade { in: number; out: number; length: number; skip: number }
 /** A sound's channel treatment (E-09): each side's linear gain, and the panner's setting. */
 export interface MixTreatment { channelVolume?: { left?: number; right?: number }; panner?: { balance?: number; mode?: 'balance' | 'pan' } }
-export interface MixClip extends MixTreatment { file: string; at: number; from: number; to?: number; volume: number; speed?: number; fade?: MixFade; channels?: number }
-export declare function audioClips(root: string, entry: string, clips: Array<MixTreatment & { src: string; at?: number; from?: number; to?: number; volume?: number; speed?: number; fade?: readonly [number, number] }> | undefined, from?: number): MixClip[];
+export interface MixClip extends MixTreatment { file: string; at: number; from: number; to?: number; volume: number; speed?: number; speedCurve?: { at: number; speed: number }[]; speedCurveOffset?: number; fade?: MixFade; audioFx?: import('./film-doc.mjs').FilmAudioFx[]; channels?: number }
+export type MixSound = MixTreatment & { src: string; at?: number; from?: number; to?: number; volume?: number; speed?: number; speedCurve?: { at: number; speed: number }[]; fade?: readonly [number, number]; audioFx?: import('./film-doc.mjs').FilmAudioFx[] };
+export declare function audioClips(root: string, entry: string, clips: MixSound[] | undefined, from?: number): MixClip[];
+/** Speed a source-local curve in constant-rate segments, then concatenate them into one stream.
+ * @param {string} source @param {string} key @param {{ at: number; speed: number }[]} curve @param {number} [offset]
+ * @returns {{ lines: string[]; out: string }}
+ */
+export declare function tempoCurveGraph(source: string, key: string, curve: { at: number; speed: number }[], offset?: number): { lines: string[]; out: string };
 export declare function fadeFilter(fade: MixFade | undefined): string;
 export declare function mix(clips: MixClip[], duration: number, file: string, codec?: string[]): Promise<void>;
 /** A mix's inputs and filter graph: a file used by several clips is one input, split. */

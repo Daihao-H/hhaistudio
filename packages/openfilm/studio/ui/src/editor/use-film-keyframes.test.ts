@@ -45,7 +45,7 @@ test('the preview evaluates a keyframed chain at the playhead’s source second'
 test('the panel writes keyframes at the playhead and previews the chain at that second', () => {
   assert.match(panel, /if \(add\) actions\.setKeyframe\?\.\(loc, inst\.id, key, atSource, value\)/);
   assert.match(panel, /actions\.removeKeyframe\?\.\(loc, inst\.id, key, atSource\)/);
-  assert.match(panel, /setKeyframeInChain\(chain, instId, key, atSource, value\)/);
+  assert.match(panel, /setKeyframeInChain\(next, instId, key, atSource, value\)/);
   assert.match(panel, /actions\.previewFx\(loc, next, atFilm\)/);
   assert.match(panel, /<KeyframeDock[^>]*onSeek=\{\(sourceT\) => \{[\s\S]*?actions\.seekTo\?\.\(filmTimeOf\(clip, sourceT\)\)/);
 });
@@ -58,14 +58,16 @@ test('the dock deletes a frame through the same edit the diamond writes', () => 
   assert.match(panel, /onRemove=\{actions\.removeKeyframe \? removeSelectedFrame : undefined\}/);
 });
 
-test('the stage repaints a paused keyframed chain as the playhead moves', () => {
+test('the selected chain repaints on commit and paused scrubbing without repainting a static chain every frame', () => {
   assert.match(project, /setKeyframe: film\.fx\.setKeyframe/);
   assert.match(project, /removeKeyframe: film\.fx\.removeKeyframe/);
   assert.match(project, /time: \(\) => player\.current\.time\(\)/);
-  const repaint = between(project, 'E-13: a keyframed chain reads the playhead', '}, [fxShownLoc, timeMs, playing, film.rev]);');
-  assert.match(repaint, /if \(!fxShownLoc \|\| playing\) return;/);
-  assert.match(repaint, /chainHasKeyframes\(chain\)/);
-  assert.match(repaint, /previewFx\(fxShownLoc, chain, timeMs \/ 1000\)/);
+  const repaint = between(project, 'const fxShownLoc =', '}, [fxShownLoc, playing, film.rev]);');
+  assert.match(repaint, /if \(!fxShownLoc\) return;/);
+  assert.match(repaint, /const animated = chainHasKeyframes\(chain\);/);
+  assert.match(repaint, /if \(playing && animated\) return;/);
+  assert.match(repaint, /previewFx\(fxShownLoc, chain, playing \? undefined : timeMs \/ 1000, playing\)/);
+  assert.match(repaint, /\}, \[fxShownLoc, playing \? undefined : timeMs, playing, film\.rev\]\);/);
   assert.match(project, /fxAnimations=\{fxExportAnimations\}/);
 });
 

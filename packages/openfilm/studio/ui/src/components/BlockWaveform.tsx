@@ -114,7 +114,7 @@ async function loadWave(url: string): Promise<Wave | null> {
 }
 
 export function BlockWaveform({
-  url, width, height, color, clipColor = color, volume = 1, inMs = 0, durMs, visiblePx,
+  url, width, height, color, clipColor = color, volume = 1, inMs = 0, durMs, visiblePx, sourceAt, sourceKey = '',
 }: {
   url: string;
   width: number;
@@ -140,6 +140,10 @@ export function BlockWaveform({
    */
   inMs?: number;
   durMs: number;
+  /** Film-local milliseconds to absolute source milliseconds for a speed curve. */
+  sourceAt?: (filmMs: number) => number | null;
+  /** Invalidates cached columns when the curve changes without changing clip times. */
+  sourceKey?: string;
 }): React.ReactElement | null {
   const ref = React.useRef<HTMLCanvasElement | null>(null);
   const [loaded, setLoaded] = React.useState(() => ({ url, wave: CACHE.get(url) ?? null }));
@@ -164,7 +168,7 @@ export function BlockWaveform({
   const drawnAt = React.useRef(-Infinity);
   /* the columns last worked out, and for what stretch of which sound at what size: a volume in hand changes none of
      it, and only paints them again */
-  const shape = `${inMs}:${durMs}:${width}:${from}:${sliceW}`;
+  const shape = `${inMs}:${durMs}:${width}:${from}:${sliceW}:${sourceKey}`;
   const columnsOf = React.useRef<{ wave: Wave; shape: string; columns: number[] } | null>(null);
   const drawnSize = React.useRef('');
   React.useEffect(() => {
@@ -195,7 +199,7 @@ export function BlockWaveform({
       if (!columns) {
         const sliceIn = inMs + (width > 0 ? (from / width) * durMs : 0);
         const sliceDur = width > 0 ? (sliceW / width) * durMs : durMs;
-        columns = waveformColumns(wave, sliceIn, sliceDur, drawW);
+        columns = waveformColumns(wave, sliceIn, sliceDur, drawW, sourceAt);
         columnsOf.current = { wave, shape, columns };
       }
       /* two paths, two fills (the sound, and what of it clips): thousands of fillRect calls would be thousands of
@@ -217,7 +221,7 @@ export function BlockWaveform({
     };
     const timer = window.setTimeout(() => drawSoon(el, draw), !repaint && performance.now() - drawnAt.current < BURST_MS ? BURST_MS : 0);
     return () => { window.clearTimeout(timer); waiting.delete(el); };
-  }, [wave, width, height, color, clipColor, volume, inMs, durMs, from, sliceW, shape, theme]);
+  }, [wave, width, height, color, clipColor, volume, inMs, durMs, from, sliceW, shape, theme, sourceAt, sourceKey]);
 
   if (!wave?.peaks.length || sliceW <= 0) return null;
   return (

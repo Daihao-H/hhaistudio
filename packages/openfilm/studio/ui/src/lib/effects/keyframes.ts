@@ -5,6 +5,7 @@
  * A keyframe's `t` is the clip's **source** second (the same clock `time` names), so trimming or moving a clip keeps
  * every keyframe on the frame it was placed on, with no shifting pass to forget.
  */
+import { clipSpan, filmAt, sourceAt } from '../../../../../src/film-doc.mjs';
 import { defaultOf } from './defaults.ts';
 import { effectDefOf } from './registry.ts';
 import type {
@@ -31,13 +32,24 @@ export function animatableParams(effectId: string): ParamSpec[] {
   return def.params.filter(isAnimatableParam);
 }
 
-/** A copy of one parameter's keyframes, oldest first. Never the stored array itself. */
+/** Whether a stored keyframe names a parameter this build knows how to animate; unknown fields survive round-trips. */
+function isAnimatableKey(inst: EffectInstance, key: string): boolean {
+  const spec = effectDefOf(inst.effectId)?.params.find((param) => param.key === key);
+  return !spec || isAnimatableParam(spec);
+}
+
+/** A copy of one animatable parameter's keyframes, oldest first. Never the stored array itself. */
 export function keyframesOf(inst: EffectInstance, key: string): Keyframe[] {
-  return [...(inst.keyframes?.[key] ?? [])].sort((a, b) => a.t - b.t);
+  return isAnimatableKey(inst, key) ? [...(inst.keyframes?.[key] ?? [])].sort((a, b) => a.t - b.t) : [];
+}
+
+/** The stored keyframe entries that can affect preview and export. */
+export function animatableKeyframeEntries(inst: EffectInstance): [string, Keyframe[]][] {
+  return Object.entries(inst.keyframes ?? {}).filter(([key, points]) => points.length > 0 && isAnimatableKey(inst, key));
 }
 
 export function hasKeyframes(inst: EffectInstance): boolean {
-  return Object.values(inst.keyframes ?? {}).some((points) => points.length > 0);
+  return animatableKeyframeEntries(inst).length > 0;
 }
 
 export function chainHasKeyframes(chain: EffectChain): boolean {
@@ -161,8 +173,7 @@ export function chainAt(chain: EffectChain, t: number): EffectChain {
       if (!inst.keyframes) return inst;
       const params: Record<string, EffectParamValue> = { ...inst.params };
       let changed = false;
-      for (const key of Object.keys(inst.keyframes)) {
-        if (!inst.keyframes[key]?.length) continue;
+      for (const [key] of animatableKeyframeEntries(inst)) {
         params[key] = valueAt(inst, key, t);
         changed = true;
       }
@@ -173,7 +184,7 @@ export function chainAt(chain: EffectChain, t: number): EffectChain {
 
 /** The instance with one keyframe written at `t` (or its value replaced); other keys and the ease already there stay. */
 export function setKeyframe(inst: EffectInstance, key: string, t: number, value: EffectParamValue): EffectInstance {
-  if (!Number.isFinite(t) || typeof value !== 'number' || !Number.isFinite(value)) return inst;
+  if (!isAnimatableKey(inst, key) || !Number.isFinite(t) || typeof value !== 'number' || !Number.isFinite(value)) return inst;
   const points = keyframesOf(inst, key);
   const hit = points.find((point) => Math.abs(point.t - t) <= SAME_T);
   const next = hit ? points.map((point) => (point === hit ? { ...point, value } : point)) : [...points, { t: Math.max(0, t), value }];
@@ -323,38 +334,53 @@ export function keyframeTimesOf(chain: EffectChain): number[] {
   const times = new Set<number>();
   for (const inst of chain.effects) {
     if (!inst.enabled) continue;
-    for (const points of Object.values(inst.keyframes ?? {})) {
+    for (const [, points] of animatableKeyframeEntries(inst)) {
       for (const point of points) times.add(point.t);
     }
   }
   return [...times].sort((a, b) => a - b);
 }
 
+export type KeyframeClip = Readonly<{
+  at?: number; time?: readonly number[]; speed?: number; speedCurve?: readonly { at: number; speed: number }[];
+}>;
+
+function curveSpanOf(clip: KeyframeClip) {
+  const from = typeof clip.time?.[0] === 'number' && Number.isFinite(clip.time[0]) ? clip.time[0]! : 0;
+  const to = clip.time?.[1];
+  if (!clip.speedCurve || typeof to !== 'number' || !Number.isFinite(to)) return null;
+  return clipSpan({ src: 'keyframes.mp4', time: [from, to], speed: clip.speed, speedCurve: clip.speedCurve }, to);
+}
+
 /**
  * The source second a film second names on this clip: `at` moves the clip along the film, `time[0]` is the first source
- * second it shows, `speed` stretches it. Negative results (a playhead before the clip) clamp to its first source second.
+ * second it shows, and `speed` or its curve stretches it. Scalar clips keep their historical pre-clip clamp at source 0.
  */
-export function sourceTimeOf(clip: Readonly<{ at?: number; time?: readonly number[]; speed?: number }>, filmTime: number): number {
+export function sourceTimeOf(clip: KeyframeClip, filmTime: number): number {
   if (!Number.isFinite(filmTime)) return 0;
   const start = typeof clip.at === 'number' && Number.isFinite(clip.at) ? clip.at : 0;
   const from = typeof clip.time?.[0] === 'number' && Number.isFinite(clip.time[0]) ? clip.time[0]! : 0;
   const speed = typeof clip.speed === 'number' && Number.isFinite(clip.speed) && clip.speed > 0 ? clip.speed : 1;
+  const span = curveSpanOf(clip);
+  if (span) return sourceAt(span, filmTime - start, { src: 'keyframes.mp4' }, span.to);
   return Math.max(0, (filmTime - start) * speed + from);
 }
 
 /** The inverse: where on the film a clip's source second is shown (before its in-point the clip's own first frame). */
-export function filmTimeOf(clip: Readonly<{ at?: number; time?: readonly number[]; speed?: number }>, sourceTime: number): number {
+export function filmTimeOf(clip: KeyframeClip, sourceTime: number): number {
   const start = typeof clip.at === 'number' && Number.isFinite(clip.at) ? clip.at : 0;
   const from = typeof clip.time?.[0] === 'number' && Number.isFinite(clip.time[0]) ? clip.time[0]! : 0;
   const speed = typeof clip.speed === 'number' && Number.isFinite(clip.speed) && clip.speed > 0 ? clip.speed : 1;
   const at = Number.isFinite(sourceTime) ? sourceTime : from;
-  return start + Math.max(0, at - from) / speed;
+  const span = curveSpanOf(clip);
+  return start + (span ? filmAt(span, at) : Math.max(0, at - from) / speed);
 }
 
 /** How many seconds into the clip (on the film's clock) a source second is: what a CSS animation's offset measures. */
-export function localTimeOf(clip: Readonly<{ time?: readonly number[]; speed?: number }>, sourceTime: number): number {
+export function localTimeOf(clip: KeyframeClip, sourceTime: number): number {
   const from = typeof clip.time?.[0] === 'number' && Number.isFinite(clip.time[0]) ? clip.time[0]! : 0;
   const speed = typeof clip.speed === 'number' && Number.isFinite(clip.speed) && clip.speed > 0 ? clip.speed : 1;
   const at = Number.isFinite(sourceTime) ? sourceTime : from;
-  return (at - from) / speed;
+  const span = curveSpanOf(clip);
+  return span ? filmAt(span, at) : (at - from) / speed;
 }

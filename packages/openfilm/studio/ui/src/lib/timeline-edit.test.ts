@@ -1,6 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { applyOps } from '../../../server/ops.mjs';
+import { clipSpan } from '../../../../src/film-doc.mjs';
+import { curveDuration, curveSourceAtTime, curveWindow } from './clip-speed.ts';
 import type { Op } from '../api.ts';
 import {
   editModelOf,
@@ -53,7 +55,7 @@ const model = (...tracks: (Spec[] | { locked?: boolean; role?: EditTrack['role']
     : { index, clips: t.clips.map(clip), ...(t.locked ? { locked: true } : {}), ...(t.role ? { role: t.role } : {}) }
 ));
 
-type FilmClip = { id: string; src: string; at?: number; time?: number[]; speed?: number; attrs?: Record<string, string> };
+type FilmClip = { id: string; src: string; at?: number; time?: number[]; speed?: number; speedCurve?: { at: number; speed: number }[]; attrs?: Record<string, string> };
 type FilmValue = { tracks: { clips: FilmClip[]; locked?: boolean }[] };
 
 /** film.html's value for a model: footage with its trim written, stills with their length. */
@@ -65,9 +67,10 @@ function filmOf(m: EditModel): FilmValue {
         id: c.id,
         src: c.still ? `${c.id}.png` : `${c.id}.mp4`,
         ...(c.startMs ? { at: c.startMs / 1000 } : {}),
-        time: c.still ? [0, (c.endMs - c.startMs) / 1000] : [c.inMs / 1000, (c.inMs + (c.endMs - c.startMs) * c.speed) / 1000],
+        time: c.still ? [0, (c.endMs - c.startMs) / 1000] : [c.inMs / 1000, (c.trimToMs ?? c.inMs + (c.endMs - c.startMs) * c.speed) / 1000],
         ...(c.speed !== 1 ? { speed: c.speed } : {}),
-        ...(c.link ? { attrs: { 'data-link': c.link } } : {}),
+        ...(c.speedCurve ? { speedCurve: c.speedCurve, attrs: { ...(c.link ? { 'data-link': c.link } : {}), speedcurve: JSON.stringify(c.speedCurve) } } : {}),
+        ...(c.link && !c.speedCurve ? { attrs: { 'data-link': c.link } } : {}),
       })),
     })),
   };
@@ -81,7 +84,8 @@ function after(m: EditModel, plan: { ops: Op[] }): [string, number, number][][] 
     .map((c): [string, number, number] => {
       const at = c.at ?? 0;
       const [from = 0, to = 0] = c.time ?? [];
-      return [c.id, r3(at), r3(at + (to - from) / (c.speed ?? 1))];
+      const length = c.speedCurve ? clipSpan(c, 60).length : (to - from) / (c.speed ?? 1);
+      return [c.id, r3(at), r3(at + length)];
     })
     .sort((a, b) => a[1] - b[1]));
 }
@@ -96,6 +100,91 @@ function apart(tracks: [string, number, number][][]): void {
     for (let i = 1; i < t.length; i++) assert.ok(t[i]![1] >= t[i - 1]![2] - 0.001, `${t[i - 1]![0]} and ${t[i]![0]} overlap`);
   }
 }
+
+/* ── speed curves ── */
+
+const curve = [{ at: 0, speed: 1 }, { at: 1.5, speed: 3 }];
+const curvedClip = (): EditClip => ({
+  id: 'curve', startMs: 0, endMs: Math.round(curveDuration(curve, 3) * 1000),
+  inMs: 1000, speed: 1, sourceMs: 5000, trimToMs: 4000, speedCurve: curve,
+});
+
+test('cutting a range from a curved clip leaves adjacent halves at the same film boundary', () => {
+  const speedCurve = [{ at: 0, speed: 1 }, { at: 1.999, speed: 0.05 }];
+  const m = model([['curve', 0, 26.613, { speedCurve, inMs: 0, sourceMs: 60_000, trimToMs: 3000 }]]);
+  const plan = planCutRange(m, { startMs: 103, endMs: 203 });
+  const out = after(m, plan)[0];
+  assert.equal(out.length, 2);
+  assert.equal(out[0][2], out[1][1], JSON.stringify(out));
+  const left = timeOf(m, plan, 'curve')!;
+  const right = timeOf(m, plan, 'curve-b')!;
+  assert.ok(right[0] > left[1], 'the removed range leaves a source gap');
+});
+
+test('a curved ripple trim places the following clip at the written curve end', () => {
+  const speedCurve = [{ at: 0, speed: 1 }, { at: 1.999, speed: 0.05 }];
+  const m = model([
+    ['curve', 0, 2, { speedCurve, inMs: 0, sourceMs: 60_000, trimToMs: 3000 }],
+    ['next', 2, 3],
+  ]);
+  const plan = planRippleTrimTo(m, ['curve'], 'end', 103);
+  assert.ok(plan);
+  const out = after(m, plan!)[0];
+  assert.equal(out.length, 2, JSON.stringify(out));
+  assert.equal(out[0][2], out[1][1], 'millisecond source rounding must not move the cut away from the following clip');
+});
+
+test('a curved head trim keeps the written tail at the integrated end', () => {
+  const speedCurve = [{ at: 0, speed: 1 }, { at: 0.299, speed: 0.05 }];
+  const m = model([['curve', 0, 0.963, { speedCurve, inMs: 0, sourceMs: 60_000, trimToMs: 300 }]]);
+  const plan = planEdges(m, [{ id: 'curve', kind: 'start' }], 100);
+  assert.equal(after(m, plan)[0][0][2], 0.963);
+});
+
+test('a curved head trim does not cross its predecessor after source rounding', () => {
+  const speedCurve = [{ at: 0, speed: 1 }, { at: 0.299, speed: 0.05 }];
+  const m = model([
+    ['before', 0, 0.242],
+    ['curve', 0.121, 1.084, { speedCurve, inMs: 0, sourceMs: 60_000, trimToMs: 300 }],
+  ]);
+  const plan = planEdges(m, [{ id: 'curve', kind: 'start' }], 121);
+  const out = after(m, plan)[0];
+  assert.ok(out[1][1] >= out[0][2], JSON.stringify(out));
+});
+
+test('curved edge trims rebase the source-local curve and write its integrated duration', () => {
+  const c = curvedClip();
+  const m = model([['curve', 0, c.endMs / 1000, { speedCurve: curve, inMs: 1000, sourceMs: 5000, trimToMs: 4000 }]]);
+  const plan = planEdges(m, [{ id: 'curve', kind: 'end' }], -200);
+  const edits = plan.ops.flatMap((o) => (o.op === 'props' ? o.edits : []));
+  const written = edits.find((e) => e.prop === 'speedCurve')?.value;
+  assert.ok(Array.isArray(written));
+  const end = edits.find((e) => e.prop === 'end')?.value;
+  assert.equal(typeof end, 'number');
+  const next = { src: 'curve.mp4', id: 'curve', time: [1, end], speedCurve: written };
+  const local = curveWindow(curve, 0, end - 1)!;
+  assert.deepEqual(written, local);
+  assert.ok(Math.abs(clipSpan(next, 5).length * 1000 - (plan.placed.get('curve')!.endMs - plan.placed.get('curve')!.startMs)) < 1);
+
+  const head = planEdges(m, [{ id: 'curve', kind: 'start' }], 200);
+  const headEdits = head.ops.flatMap((o) => (o.op === 'props' ? o.edits : []));
+  assert.ok(Array.isArray(headEdits.find((e) => e.prop === 'speedCurve')?.value));
+  assert.equal(headEdits.find((e) => e.prop === 'end'), undefined, 'head trim keeps the written out point');
+});
+
+test('a curved ripple trim uses integrated room and moves the following clip by the new duration', () => {
+  const c = curvedClip();
+  const m = model([['curve', 0, c.endMs / 1000, { speedCurve: curve, inMs: 1000, sourceMs: 5000, trimToMs: 4000 }], ['next', c.endMs / 1000, 6]]);
+  const plan = planRippleTrim(m, ['curve'], 'end', -200, { magnet: true, linkage: false });
+  const placed = plan.placed.get('curve')!;
+  const next = plan.placed.get('next')!;
+  assert.ok(placed && next);
+  assert.ok(Math.abs(next.startMs - placed.endMs) < 1);
+  const out = after(m, plan)[0];
+  assert.equal(out[0][2], out[1][1], 'the written curve ends exactly where the following clip starts');
+  assert.ok(placed.endMs < c.endMs - 199);
+  assert.ok(plan.ops.flatMap((o) => (o.op === 'props' ? o.edits : [])).some((e) => e.prop === 'speedCurve'));
+});
 
 /* ── delete ── */
 
@@ -402,6 +491,18 @@ test('a slip changes what a clip shows, not where or how long, inside its source
   assert.equal(planEdges(m, [{ id: 'v', kind: 'slip' }], -5000).deltaMs, -1000, 'up to the end of the file');
   const still = model([['p', 0, 3, { still: true, sourceMs: Infinity }]]);
   assert.deepEqual(planEdges(still, [{ id: 'p', kind: 'slip' }], 1000).ops, []);
+});
+
+test('a curved slip measures a later source window from its end and keeps the integrated film length', () => {
+  const c = curvedClip();
+  const m = model([['curve', 0, c.endMs / 1000, { speedCurve: curve, inMs: 1000, sourceMs: 5000, trimToMs: 4000 }]]);
+  const total = curveDuration(curve, 3);
+  const local = 3 - curveSourceAtTime(curve, 3, total - 0.2);
+  const plan = planEdges(m, [{ id: 'curve', kind: 'slip' }], -200);
+  assert.deepEqual(timeOf(m, plan, 'curve'), [r3(1 + local), r3(4 + local)]);
+  const written = plan.ops.flatMap((o) => (o.op === 'props' ? o.edits : [])).find((e) => e.prop === 'speedCurve')?.value;
+  assert.ok(Array.isArray(written));
+  assert.ok(Math.abs(curveDuration(written, 3) * 1000 - c.endMs) < 1);
 });
 
 /* ── ripple trims ── */
@@ -738,6 +839,13 @@ test('clips on different tracks trade places, each onto the other’s track', ()
   assert.deepEqual(after(m, plan), [[['b', 0, 2]], [['a', 3, 5]]]);
 });
 
+test('a cross-track swap also disables automatic fades with a destination-track neighbour', () => {
+  const m = model([['a', 0, 4]], [['b', 3, 5], ['c', 5, 7]]);
+  const plan = planSwap(m, 'a', 'b')!;
+  const edits = plan.ops.flatMap((o) => (o.op === 'props' ? o.edits : [])).filter((e) => e.prop === 'fade');
+  assert.deepEqual(edits.map((e) => [e.clip, e.value]), [['a', [0, 0]]]);
+});
+
 test('a swap is refused for a locked track, the same clip, or one that is not there', () => {
   const m = model([['a', 0, 2]], { locked: true, clips: [['b', 2, 4]] });
   assert.equal(planSwap(m, 'a', 'b'), null);
@@ -745,19 +853,47 @@ test('a swap is refused for a locked track, the same clip, or one that is not th
   assert.equal(planSwap(m, 'a', 'x'), null);
 });
 
+test('two caption cues never swap places', () => {
+  const m = model([['one', 1, 2, { cue: true, still: true }], ['two', 3, 4, { cue: true, still: true }]])
+    .map((track) => ({ ...track, captions: true }));
+  assert.equal(planSwap(m, 'one', 'two'), null);
+});
+
 /* ── swapping linked groups ── */
 
-test('a linked pair swapped with another pair: pictures trade starts, sounds stay on their track', () => {
+test('a linked pair swapped with another pair: pictures and sounds trade starts', () => {
   const m = model([['av', 0, 2], ['bv', 2, 4]], [['aa', 0, 2], ['ba', 2, 4]]);
   const plan = planSwapGroups(m, 'av', 'bv', ['aa'], ['ba'])!;
   assert.deepEqual(after(m, plan), [[['bv', 0, 2], ['av', 2, 4]], [['ba', 0, 2], ['aa', 2, 4]]]);
   assert.equal(plan.landMs, 2000);
+  assert.equal(plan.paired, true);
 });
 
-test('a pair on another picture track: the pictures trade tracks, the sounds stay where they are', () => {
+test('a pair on another picture track: the pictures trade tracks, the sounds trade starts', () => {
   const m = model([['av', 0, 2]], [['bv', 3, 5]], [['aa', 0, 2], ['ba', 3, 5]]);
   const plan = planSwapGroups(m, 'av', 'bv', ['aa'], ['ba'])!;
   assert.deepEqual(after(m, plan), [[['bv', 0, 2]], [['av', 3, 5]], [['ba', 0, 2], ['aa', 3, 5]]]);
+});
+
+test('paired links on different sound tracks trade tracks as well as starts', () => {
+  const m = model([['av', 0, 2]], [['bv', 3, 5]], [['aa', 0, 2]], [['ba', 3, 5]]);
+  const plan = planSwapGroups(m, 'av', 'bv', ['aa'], ['ba'])!;
+  assert.deepEqual(after(m, plan), [[['bv', 0, 2]], [['av', 3, 5]], [['ba', 0, 2]], [['aa', 3, 5]]]);
+  assert.equal(plan.paired, true);
+});
+
+test('only the dragged clip has a link: its sound follows it and the swap is unpaired', () => {
+  const m = model([['av', 0, 2], ['bv', 4, 6]], [['aa', 0, 2]]);
+  const plan = planSwapGroups(m, 'av', 'bv', ['aa'], [])!;
+  assert.deepEqual(after(m, plan), [[['bv', 0, 2], ['av', 4, 6]], [['aa', 4, 6]]]);
+  assert.equal(plan.paired, false);
+});
+
+test('unequal link counts swap the minimum pairs and carry the remaining link with its group', () => {
+  const m = model([['av', 0, 2], ['bv', 2, 4]], [['aa1', 0, 2], ['ba1', 2, 4]], [['aa2', 0, 2]]);
+  const plan = planSwapGroups(m, 'av', 'bv', ['aa1', 'aa2'], ['ba1'])!;
+  assert.deepEqual(after(m, plan), [[['bv', 0, 2], ['av', 2, 4]], [['ba1', 0, 2], ['aa1', 2, 4]], [['aa2', 2, 4]]]);
+  assert.equal(plan.paired, false);
 });
 
 test('a linked swap is refused when a linked clip is missing or on a locked track', () => {

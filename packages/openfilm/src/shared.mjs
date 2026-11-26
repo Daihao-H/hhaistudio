@@ -3,10 +3,11 @@ import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { FilmPage, FrameError, launch, serve } from './host.mjs';
-import { FILM_FILE, readFilmFile } from './film-doc.mjs';
+import { FILM_FILE, SPEED_MAX, SPEED_MIN, clipSpan, filmAt, readFilmFile, sourceAt, speedCurvePlayback } from './film-doc.mjs';
 import { readableLink, referenceSource } from './media-links.mjs';
 import { ffmpegPrograms } from './ffmpeg-bin.mjs';
 import { channelStagesOf } from './audio-channel.mjs';
+import { audioFxFilters, normalizeAudioFx } from './audio-fx.mjs';
 
 /**
  * A film argument (a project folder with film.html, a folder inside one, a folder with index.html, or an .html file)
@@ -194,6 +195,9 @@ export function checkSound(c) {
   const finite = (v) => typeof v === 'number' && Number.isFinite(v);
   for (const key of ['at', 'from', 'to', 'volume', 'speed']) if (c[key] != null && !finite(c[key])) throw new Error(`sound ${c.src}: ${key} must be a number`);
   if (c.fade != null && !(Array.isArray(c.fade) && c.fade.length === 2 && c.fade.every(finite))) throw new Error(`sound ${c.src}: fade must be two numbers`);
+  const fxProblems = [];
+  normalizeAudioFx(c.audioFx, fxProblems);
+  if (fxProblems.length) throw new Error(`sound ${c.src}: ${fxProblems.map((problem) => `${problem.path}: ${problem.text}`).join('; ')}`);
   return c;
 }
 
@@ -203,18 +207,28 @@ export function checkSound(c) {
  * start by `from`.
  */
 export function audioClips(root, entry, clips, from = 0) {
-  return (clips ?? []).map((c) => {
+  return (clips ?? []).flatMap((c) => {
     checkSound(c);
     const speed = c.speed ?? 1;
-    let at = (c.at ?? 0) - from;
     let start = c.from ?? 0;
+    const span = c.speedCurve?.length ? clipSpan({ src: c.src, time: [start, c.to], speed, speedCurve: c.speedCurve }, c.to) : null;
+    let at = (c.at ?? 0) - from;
     const skip = at < 0 ? -at : 0;
-    if (at < 0) { start -= at * speed; at = 0; }
     const fade = Array.isArray(c.fade) && c.to != null && (c.fade[0] > 0 || c.fade[1] > 0)
-      ? { in: c.fade[0], out: c.fade[1], length: (c.to - (c.from ?? 0)) / speed, skip } : undefined;
-    /* the clip's channel treatment goes along too (E-09): the mix paths below are where it is heard */
-    return { file: fileOf(root, entry, c.src), at, from: start, to: c.to, volume: c.volume ?? 1, speed, ...(fade ? { fade } : {}),
-      ...(c.channelVolume ? { channelVolume: c.channelVolume } : {}), ...(c.panner ? { panner: c.panner } : {}) };
+      ? { in: c.fade[0], out: c.fade[1], length: span?.length ?? (c.to - start) / speed, skip } : undefined;
+    const treatment = { ...(c.audioFx?.length ? { audioFx: c.audioFx } : {}), ...(c.channelVolume ? { channelVolume: c.channelVolume } : {}), ...(c.panner ? { panner: c.panner } : {}) };
+    if (!span) {
+      if (at < 0) { start -= at * speed; at = 0; }
+      return [{ file: fileOf(root, entry, c.src), at, from: start, to: c.to, volume: c.volume ?? 1, speed, ...(fade ? { fade } : {}), ...treatment }];
+    }
+    if (skip >= span.length) return [];
+    const offset = sourceAt(span, skip, { src: c.src }, c.to) - start;
+    return [{
+      file: fileOf(root, entry, c.src), at: Math.max(0, (c.at ?? 0) - from),
+      from: start + offset, to: c.to, volume: c.volume ?? 1, speed: span.speed,
+      speedCurve: c.speedCurve, speedCurveOffset: offset,
+      ...(fade ? { fade } : {}), ...treatment,
+    }];
   }).filter((c) => existsSync(c.file) && hasAudio(c.file) && (c.to == null || c.to > c.from));
 }
 
@@ -254,14 +268,60 @@ export function hasAudio(file) {
   return audioChannels(file) > 0;
 }
 
-/** atempo chain for a playback rate (pitch kept); each stage takes 0.5–2. */
-function tempo(speed) {
+/** Pitch-preserving atempo stages for one rate; each stage accepts 0.5–2. */
+function tempoChain(speed) {
   const out = [];
-  let s = speed;
-  while (s > 2) { out.push('atempo=2'); s /= 2; }
-  while (s < 0.5) { out.push('atempo=0.5'); s /= 0.5; }
-  if (Math.abs(s - 1) > 1e-6) out.push(`atempo=${s}`);
+  let value = speed;
+  while (value > 2) { out.push('atempo=2'); value /= 2; }
+  while (value < 0.5) { out.push('atempo=0.5'); value /= 0.5; }
+  if (Math.abs(value - 1) > 1e-6) out.push(`atempo=${value}`);
   return out.join(',');
+}
+
+/**
+ * Speed a source-local curve in constant-rate segments, then concatenate them into one stream. Effects belong after
+ * this graph, so compressors and gates keep their state across curve boundaries. Dynamic atempo commands make some
+ * FFmpeg builds end the stream at the first change, while fixed stages preserve the integrated curve duration.
+ * @param {string} source @param {string} key @param {{ at: number, speed: number }[]} curve @param {number} [offset]
+ * @returns {{ lines: string[], out: string }}
+ */
+export function tempoCurveGraph(source, key, curve, offset = 0) {
+  if (!Array.isArray(curve) || curve.length < 2 || curve.length > 128) {
+    throw new Error('speedCurve has to be a list of at least 2 points, at most 128.');
+  }
+  if (!Number.isFinite(offset) || offset < 0) throw new Error('speedCurve offset has to be a non-negative number.');
+  let previous = -1;
+  for (const point of curve) {
+    if (!point || typeof point !== 'object' || Object.keys(point).some((name) => name !== 'at' && name !== 'speed')
+      || !Number.isFinite(point.at) || !Number.isFinite(point.speed)
+      || point.at < 0 || point.at <= previous || point.speed < SPEED_MIN || point.speed > SPEED_MAX) {
+      throw new Error(`speedCurve points need increasing at values and speeds from ${SPEED_MIN} to ${SPEED_MAX}.`);
+    }
+    previous = point.at;
+  }
+  if (curve[0].at !== 0) throw new Error('speedCurve has to start at 0.');
+  const span = {
+    from: offset, to: offset + Math.max(1, curve.at(-1).at - offset + 1), speed: curve[0].speed, speedCurve: curve,
+  };
+  const parts = speedCurvePlayback(span);
+  const n = (value) => String(Number(value.toFixed(6)) || 0);
+  const lines = [];
+  const outputs = [];
+  const inputs = parts.map((_, i) => `[${key}s${i}]`);
+  lines.push(parts.length > 1
+    ? `${source}asplit=${parts.length}${inputs.join('')}`
+    : `${source}anull[${key}s0]`);
+  parts.forEach((part, i) => {
+    const trim = `atrim=${part.from > 0 ? `start=${n(part.from)}` : ''}`
+      + `${part.from > 0 && i < parts.length - 1 ? ':' : ''}${i < parts.length - 1 ? `end=${n(parts[i + 1].from)}` : ''}`;
+    const output = `[${key}v${i}]`;
+    const tempo = tempoChain(part.speed);
+    lines.push(`${inputs[i]}${trim},asetpts=PTS-STARTPTS${tempo ? `,${tempo}` : ''}${output}`);
+    outputs.push(output);
+  });
+  if (parts.length === 1) return { lines, out: outputs[0] };
+  lines.push(`${outputs.join('')}concat=n=${parts.length}:v=0:a=1[${key}out]`);
+  return { lines, out: `[${key}out]` };
 }
 
 /**
@@ -329,22 +389,32 @@ export function mixGraph(clips, duration) {
       }
     }
   }
+  const curves = [];
   const chains = clips.map((c, i) => {
     const fade = fadeFilter(c.fade);
-    const trim = `asetpts=PTS-STARTPTS${c.speed && c.speed !== 1 ? `,${tempo(c.speed)}` : ''}${fade ? `,${fade}` : ''}`;
+    const effects = audioFxFilters(c.audioFx);
+    let input = source[i];
+    let rate = '';
+    if (c.speedCurve?.length) {
+      const curve = tempoCurveGraph(input, `curve${i}`, c.speedCurve, c.speedCurveOffset ?? 0);
+      curves.push(...curve.lines);
+      input = curve.out;
+    } else if (c.speed && c.speed !== 1) rate = tempoChain(c.speed);
+    const stages = [c.speedCurve?.length ? '' : 'asetpts=PTS-STARTPTS', rate, ...effects, fade || 'anull'].filter(Boolean);
+    const trim = stages.join(',');
     const delay = Math.round(c.at * 1000);
     /* a mono sound on both sides at its own level, as a browser plays it (ffmpeg's own upmix puts it 3 dB lower) */
     const mono = c.channels === 1 ? ',pan=stereo|c0=c0|c1=c0' : '';
     /* its channel treatment (E-09) after the stereo layout is settled, so a mono file is already on both sides */
     const channel = channelStagesOf(c);
-    return `${source[i]}${trim},volume=${c.volume},adelay=${delay}:all=1${mono},aresample=48000,aformat=channel_layouts=stereo${channel.length ? `,${channel.join(',')}` : ''}[a${i}]`;
+    return `${input}${trim},volume=${c.volume},adelay=${delay}:all=1${mono},aresample=48000,aformat=channel_layouts=stereo${channel.length ? `,${channel.join(',')}` : ''}[a${i}]`;
   });
   /* padded to the film's length and no further, and cut there: the mix always ends. The mix is given its timestamps
      first, from its samples (it starts at 0 and has no gaps): at times amix's frames come without any (ffmpeg 8 on
      Linux, about one mix in 25 with three inputs), and apad, which pads by them, then padded nothing and a film whose
      last sound ended before it did got a mix that ended there */
   const sum = `${clips.map((_, i) => `[a${i}]`).join('')}amix=inputs=${clips.length}:normalize=0:dropout_transition=0,asetpts=N/SR/TB,apad=whole_dur=${duration},atrim=0:${duration}[out]`;
-  return { inputs, filter: [...splits, ...chains, sum].join(';') };
+  return { inputs, filter: [...splits, ...curves, ...chains, sum].join(';') };
 }
 
 /** @type {Promise<string> | null} */

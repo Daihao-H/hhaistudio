@@ -19,7 +19,8 @@ export interface StudioVersion { version: string; latest: string | null; newer: 
 export type ProjectWarning = { reason: string; code?: string; message: string; path?: string };
 export type Project = { id: string; path: string; name: string; openedAt: number; missing: boolean; missingReason?: 'folder' | 'film'; working?: boolean; cover?: number; warning?: ProjectWarning };
 export type Clip = { src: string; id: string; at?: number; time?: [number] | [number, number]; disabled?: true;
-  box?: { x: number; y: number; w?: number; h?: number; r?: number }; volume?: number; speed?: number; overrides?: unknown[];
+  box?: { x: number; y: number; w?: number; h?: number; r?: number }; volume?: number; speed?: number;
+  speedCurve?: { at: number; speed: number }[]; overrides?: unknown[];
   /** a page that sets no size of its own: the px it is laid out at (the stage's without it) */
   size?: { w: number; h: number };
   /** a video's sound alone (an <audio> of its file) */
@@ -67,7 +68,7 @@ export type Op =
   | { op: 'fxPresets'; presets: EffectPresets };
 
 /** A value a clip's property takes (null removes it). */
-export type PropValue = number | string | boolean | readonly number[] | Record<string, unknown> | null;
+export type PropValue = number | string | boolean | readonly number[] | readonly { at: number; speed: number }[] | Record<string, unknown> | null;
 /** One property of one clip, by the clip's id (see studio/server/ops.mjs). */
 export type PropEdit = { clip: string; prop: string; value: PropValue };
 
@@ -182,6 +183,9 @@ export interface SeparationTask {
   stems?: SeparationStem[];
   error?: string;
 }
+
+export type TrackingResult = { keys: Array<{ t: number; v: [number, number] }>; path: Array<{ t: number; v: [number, number] }>; lowConfidence: number; width: number; height: number };
+export type TrackingProgress = { phase: 'idle' | 'analyse'; pct: number };
 
 export class ApiError extends Error {
   constructor(message: string, readonly status: number, readonly body: Record<string, unknown>) {
@@ -483,6 +487,9 @@ export const api = {
    */
   cutoutFrame: (folder: string, body: { src?: string; at?: number; mask?: string; region?: string; feather?: number; taskId?: string }, signal?: AbortSignal) =>
     call<{ src: string; kept: number; width: number; height: number; kind?: 'video' | 'image'; region?: boolean }>('cutout', { method: 'POST', signal, json: { folder, ...body } }),
+  trackClip: (folder: string, body: { clip: string; roi: { x: number; y: number; w: number; h: number }; matrix?: [number, number, number, number]; stabilize?: boolean; taskId?: string }, signal?: AbortSignal) =>
+    call<TrackingResult>('track', { method: 'POST', signal, json: { folder, ...body } }),
+  trackProgress: (taskId: string) => call<TrackingProgress>(`track-progress/${encodeURIComponent(taskId)}`),
   /* AI 音频四轨分离（studio/server/separation.mjs）：模型与它们的下载，一次任务与它的几轨 */
   /** 可用的模型：大小、许可证、装没装、正在下载到哪 */
   separationModels: () => call<{ models: SeparationModel[] }>('separation/models').then((r) => r.models),

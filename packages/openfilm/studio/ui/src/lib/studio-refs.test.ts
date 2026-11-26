@@ -19,6 +19,13 @@ test('a short clip peeks only to its middle, and never past its source', () => {
   assert.match(clipFrameUrl(block({ src: 'assets/a.mp4', inMs: 900, sourceDurMs: 1000 }), at)!, /&ms=960&/);
 });
 
+test('a clip frame peek follows the curve at the peek film time', () => {
+  const curve = [{ at: 0, speed: 1 }, { at: 1, speed: 3 }, { at: 2, speed: 2 }];
+  /* 500 ms into a 1→3 ramp reaches local source (e−1)/2 s; a 200 ms peek reaches (e^.4−1)/2 s. */
+  assert.match(clipFrameUrl(block({ src: 'assets/a.mp4', inMs: 2000, trimTo: 6000, endMs: 1955, speed: 9, speedCurve: curve }), at)!, /&ms=2859&/);
+  assert.match(clipFrameUrl(block({ src: 'assets/a.mp4', inMs: 2000, trimTo: 6000, endMs: 400, speed: 9, speedCurve: curve }), at)!, /&ms=2246&/);
+});
+
 test("a still is itself on Studio's origin (the chat crops it), a sound has no picture", () => {
   assert.equal(clipFrameUrl(block({ src: 'assets/My pic.png' }), at), '/api/projects/my%20film/media?what=frame&path=assets%2FMy%20pic.png&ms=0&w=640');
   assert.equal(clipFrameUrl(block({ kind: 'music', src: 'assets/bed.mp3' }), at), null);

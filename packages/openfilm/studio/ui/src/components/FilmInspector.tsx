@@ -53,7 +53,8 @@ import {
   ICON, MIXED, NumField, Row, RotateGlyph, Section, SectionAction, Segmented, SliderField, SubLabel,
   useTimeUnit, type FieldApply, type Mixed,
 } from './inspector-fields';
-import { SPEED_STOPS, exactSpeed, lengthAtSpeed, roundSpeed, sliderKeyPosition, speedAtPosition, speedPosition } from '@/lib/clip-speed';
+import { SPEED_STOPS, curveSourceAtTime, curveWindow, exactSpeed, lengthAtSpeed, roundSpeed, sliderKeyPosition, speedAtPosition, speedPosition } from '@/lib/clip-speed';
+import { SpeedCurveField } from './SpeedCurveField';
 import { speedText } from '@/lib/playback-speed';
 import {
   AdjustSection, AdvancedSection, AppearanceSection, CropSection, EffectsSection, FillSection, FilterSection, MaskSection, NEUTRAL, StrokeSection,
@@ -70,6 +71,7 @@ import { TextInspector } from './TextInspector';
 import { isFilterLayer, isTextClip } from '@/lib/library';
 import { FilterLayerSection } from './FilterLayerSection';
 import { EffectChainPanel, type FxPanelActions } from './effects/EffectChainPanel';
+import { AudioFxChain } from './AudioFxChain';
 import { chartOf, withChartAttrs } from '@/lib/chart/clip-binding';
 import { ChartEditorPanel } from './library/chart/ChartEditorPanel';
 import { propOf, withProp, withoutProp, type ComponentProp } from '@/lib/component-props';
@@ -339,7 +341,7 @@ export const FilmInspector = React.memo(function FilmInspector({
           />
         ) : clip ? (
           <ClipPanel
-            key={clip.id}
+            key={clip.clipId ?? clip.id}
             block={clip}
             onMain={mainTrack != null && parseFilmDocLoc(clip.loc ?? '')?.track === mainTrack}
             {...(speedFloorOf ? { speedFloor: speedFloorOf(clip) } : {})}
@@ -1321,6 +1323,10 @@ function blockHasVolume(b: TimelineBlock): boolean {
   return b.kind === 'voice' || b.kind === 'sfx' || b.kind === 'music' || Boolean(b.ownAudio);
 }
 
+function blockHasAudioFx(b: TimelineBlock): boolean {
+  return b.kind === 'voice' || b.kind === 'sfx' || b.kind === 'music' || b.kind === 'video' && Boolean(b.ownAudio);
+}
+
 /** The panel shows linear volume only: film.html writes `volume`, a code-shaped film `gainDb`; `1` is as is. */
 function linearVolumeOf(b: TimelineBlock): number {
   return b.volume ?? filmGainDbToVolume(b.gainDb ?? 0);
@@ -1576,6 +1582,7 @@ function ClipPanel({
           {blockHasVolume(block) ? (
             <Section id="sound" title={t('inspector.sound')}>
               <VolumeField value={linearVolumeOf(block)} t={t} onCommit={(apply) => commit(volumeEdits([block], apply))} />
+              {blockHasAudioFx(block) ? <AudioFxChain block={block} commit={commit} disabled={!editable} /> : null}
             </Section>
           ) : null}
           {block.kind === 'mg' && docLoc && pageChangesOf ? (
@@ -1670,6 +1677,10 @@ function TimingSection({ t, block, onMain, speedFloor, commit }: {
     : FILM_SPEED_MIN);
   const minSpeed = magnet ? FILM_SPEED_MIN : Math.max(FILM_SPEED_MIN, fitSpeed);
   const trimFrom = block.anchor?.trimFrom;
+  const curve = block.speedCurve;
+  const trimTo = (block.trimTo ?? block.sourceDurMs ?? 0) / 1000;
+  const curveSourceLength = trimFrom != null ? Math.max(0, trimTo - trimFrom) : 0;
+  const sourceSpan = curve ? curveSourceLength : durSec * k;
   const timecode = unit === 'timecode';
   /* a frame of the project's rate: the step of the arrows on a time field, and what a typed `12f` counts in */
   const fps = useTimecodeFps();
@@ -1680,19 +1691,34 @@ function TimingSection({ t, block, onMain, speedFloor, commit }: {
   };
   /* the clip keeps its length, so the in point goes as far as the source left after the clip: further, its end would
      pass the end of the file. A clip that plays all of its file has nowhere to slip. */
-  const inMax = trimFrom == null ? 0 : block.room?.tailMs != null
-    ? round3(trimFrom + (block.room.tailMs / 1000) * k)
-    : round3(Math.max(0, trimFrom + durSec * k - 0.01));
+  const inMax = trimFrom == null ? 0 : curve
+    ? round3(Math.max(0, (block.sourceDurMs != null ? block.sourceDurMs / 1000 : trimTo) - curveSourceLength))
+    : block.room?.tailMs != null
+      ? round3(trimFrom + (block.room.tailMs / 1000) * k)
+      : round3(Math.max(0, trimFrom + durSec * k - 0.01));
   const wholeFile = trimFrom != null && trimFrom <= 0 && inMax <= 0;
   const slipTo = (n: number) => {
     /* the in point slips the source, it does not change the length: the clip stays where and as long as it is */
-    const span = durSec * k;
+    const span = sourceSpan;
+    const nextCurve = curve ? curveWindow(curve, n, n + span, durSec) : null;
+    if (curve && !nextCurve) return;
     commit([
       { loc, prop: 'start', value: round3(n), from: round3(trimFrom!) },
       { loc, prop: 'end', value: round3(n + span), from: round3(trimFrom! + span) },
-    ].filter((e) => e.value !== e.from));
+      ...(nextCurve ? [{ loc, prop: 'speedCurve', value: nextCurve, from: curve }] : []),
+    ].filter((e) => JSON.stringify(e.value) !== JSON.stringify(e.from)));
   };
   const lengthTo = (n: number) => {
+    if (curve && trimFrom != null) {
+      const local = curveSourceAtTime(curve, curveSourceLength, n);
+      const next = curveWindow(curve, 0, local);
+      if (!next) return;
+      commit([
+        { loc, prop: 'speedCurve', value: next },
+        { loc, prop: 'end', value: round3(trimFrom + local), from: round3(trimTo) },
+      ]);
+      return;
+    }
     /* `time=[start,end]` is a window in source time: with an in point, push `end` and keep the in point. A still has
        no window; its `end` is the right edge on the film. A film second of a sped-up clip is `speed` of its source. */
     commit(trimFrom != null
@@ -1705,6 +1731,15 @@ function TimingSection({ t, block, onMain, speedFloor, commit }: {
       : [{ loc, prop: 'end', value: round3(block.startMs / 1000 - parentSec + n), from: round3(block.endMs / 1000 - parentSec) }]);
   };
   const canSpeed = (block.kind === 'video' || block.kind === 'voice' || block.kind === 'music' || block.kind === 'sfx') && !(block.src && filmSrcIsStill(block.src));
+  const commitCurve = (next: { at: number; speed: number }[] | null) => {
+    if (!next) {
+      if (!curve) return;
+      commit([
+        { loc, prop: 'speedCurve', value: null },
+        { loc, prop: 'speed', value: k },
+      ]);
+    } else commit([{ loc, prop: 'speedCurve', value: next }]);
+  };
   return (
     <Section
       id="timing"
@@ -1765,7 +1800,7 @@ function TimingSection({ t, block, onMain, speedFloor, commit }: {
           <span />
         </Row>
       ) : null}
-      {trimFrom != null && canSpeed ? (
+      {trimFrom != null && canSpeed && !curve ? (
         <SpeedField
           key={block.clipId ?? block.id}
           t={t}
@@ -1777,18 +1812,28 @@ function TimingSection({ t, block, onMain, speedFloor, commit }: {
           onCommit={(next) => commit([{ loc, prop: 'speed', value: next, from: k }])}
         />
       ) : null}
+      {trimFrom != null && canSpeed ? (
+        <SpeedCurveField
+          t={t}
+          curve={curve ? [...curve] : undefined}
+          sourceLength={curveSourceLength}
+          speed={k}
+          lengthMs={block.endMs - block.startMs}
+          onCommit={commitCurve}
+        />
+      ) : null}
       {wholeFile ? (
         <p data-in-point-limit="" className="px-0.5 text-[10.5px] leading-snug text-[var(--text-faint)]">
           {t('inspector.inPointWhole')}
         </p>
       ) : null}
       {/* why it cannot get slower: the next clip; the magnet would push it along instead */}
-      {trimFrom != null && canSpeed && !magnet && minSpeed > FILM_SPEED_MIN ? (
+      {trimFrom != null && canSpeed && !curve && !magnet && minSpeed > FILM_SPEED_MIN ? (
         <p data-speed-limit="" className="px-0.5 text-[10.5px] leading-snug text-[var(--text-faint)]">
           {t('inspector.speedLimit').replace('{n}', String(minSpeed))}
         </p>
       ) : null}
-      {trimFrom != null && block.sourceDurMs != null && block.sourceDurMs > 0 && block.anchor?.resize === 'end' && !block.anchor.still ? (
+      {trimFrom != null && block.sourceDurMs != null && block.sourceDurMs > 0 && block.anchor?.resize === 'end' && !block.anchor.still && !curve ? (
         <SourceBar t={t} block={block} timecode={timecode} onSlip={slipTo} onCommit={commit} maxDurSec={maxDurSec} />
       ) : null}
     </Section>

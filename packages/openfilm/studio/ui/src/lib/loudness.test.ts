@@ -45,3 +45,10 @@ test('what is measured is the part of the file the clip plays, speed included', 
   assert.deepEqual(measuredSpan({ inMs: 2000, speed: 2, startMs: 10_000, endMs: 13_000 }), { from: 2, to: 8 });
   assert.deepEqual(measuredSpan({ startMs: 0, endMs: 1500 }), { from: 0, to: 1.5 });
 });
+
+test('a curved clip measures its whole played source range, not film length times its first rate', () => {
+  assert.deepEqual(measuredSpan({
+    inMs: 2000, trimTo: 6000, startMs: 10_000, endMs: 11_954.771, speed: 1,
+    speedCurve: [{ at: 0, speed: 1 }, { at: 1, speed: 3 }, { at: 2, speed: 2 }],
+  }), { from: 2, to: 6 });
+});

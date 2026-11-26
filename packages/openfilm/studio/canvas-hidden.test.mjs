@@ -25,8 +25,15 @@ test('back on the edit, nothing of the canvas shows over the panes, and it comes
     const page = await browser.newPage({ viewport: { width: 1400, height: 900 }, locale: 'en-US', reducedMotion: 'reduce' });
     await page.goto(`${studio.origin}/projects/${project.id}?key=${studio.key}`);
     const tab = (id) => page.locator(`[data-workspace-page-tab="${id}"]`);
-    const current = (id) => page.locator(`[data-workspace-page-tab="${id}"][aria-selected="true"]`);
-    const show = async (id) => { if (!await current(id).count()) await tab(id).click(); };
+    const current = (id) => page.locator(`[data-workspace-page="${id}"]`);
+    /* Canvas keeps its tab; the edit is a structure of the layout menu. */
+    const show = async (id) => {
+      if (await current(id).count()) return;
+      if (id === 'canvas') return tab('canvas').click();
+      await page.locator('[data-layout-trigger]').click();
+      await page.locator(`[data-layout-page="${id}"]`).click();
+      await page.keyboard.press('Escape');
+    };
     const node = page.locator('.react-flow__node').filter({ hasText: 'A note on the board' });
     const shows = () => node.evaluate((el) => el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }));
     /* Attached is earlier than measured and fitted: wait for the canvas to have actually painted its note. */

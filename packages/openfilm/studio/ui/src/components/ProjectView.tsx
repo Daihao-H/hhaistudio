@@ -12,7 +12,7 @@ import { loadCanvas } from './canvas/load';
 import { CanvasLoading } from './canvas/CanvasLoading';
 import { Activity, AudioLines, BookmarkPlus, ClipboardCopy, ClipboardPaste, FolderOpen, Layers, LayoutGrid, MessageSquarePlus, MonitorDown, MonitorUp, PictureInPicture2, Settings2, TriangleAlert, Upload, Waves } from 'lucide-react';
 import { applyOps } from '../../../server/ops.mjs';
-import { withPreset } from '../../../../src/clip-motion.mjs';
+import { readMotion, withPreset } from '../../../../src/clip-motion.mjs';
 import { PARTS, compoundFolder, compoundOf, dissolvedOf, srcInto, srcOutOf } from '../../../server/compound.mjs';
 import type { FilmValue } from '../../../server/ops.mjs';
 import { api, ApiError, PREFS_EVENT, projectEvents, type Clip, type Film, type Listing, type Op, type ProjectFilm, type ProjectSettings, type SavedGroupClip, type SeparationStem } from '@/api';
@@ -29,6 +29,8 @@ import { fillFor, filmLength, filmTemplate, isSlotSrc, markedClips, placeFrame, 
 import { keepTemplateFilm, TemplateFilmSection, TemplateSection, type TemplateHost } from '@/components/TemplateSection';
 import { cutMovesOn, headStyle, joinedStyle, presetsOn, restStyle, takesMotion, withCutMove, type Preset, type PresetSlot } from '@/lib/clip-presets';
 import { ClipMotionSection, type ClipMotionHost } from '@/components/ClipMotionSection';
+import { TrackSection } from '@/components/TrackSection';
+import { withTranslate, type TranslateKey } from '@/lib/tracking';
 import { TemplatePicker } from '@/components/TemplatePicker';
 import { isLibraryText, layoutTracks, type TimelineBlock, type TimelineTrack } from '@/lib/timeline-layout';
 import { organizeTracks } from '@/lib/organize-tracks';
@@ -261,6 +263,7 @@ function editStepLabel(edits: readonly ClipEdit[], tracks: readonly TimelineTrac
   if (props.has('box')) return 'history.stepTransform';
   if (props.has('fade')) return 'history.stepFade';
   if (props.has('volume') || props.has('muted')) return 'history.stepVolume';
+  if (props.has('motion')) return 'history.stepTracking';
   if (props.has('disabled')) return first?.value === true ? 'history.stepClipsDisabled' : 'history.stepClipsEnabled';
   if (props.has('trackOrder')) return 'history.stepTrackOrder';
   if (props.has('locked') || props.has('hidden')) return 'history.stepTrackFlag';
@@ -1429,7 +1432,7 @@ export function ProjectView({ projectId, onProject, onLeave }: {
   /**
    * A transition put on a cut, made longer or shorter, or taken away (lib/transitions): planned on the timeline as it
    * is (on the main track with the magnet what follows an overlap closes up, linked clips along), one write and one
-   * undo step. The menus put on fades only; other transitions are an agent's to write.
+   * undo step. Fade and transform menus use the same plan.
    */
   const askTransition = React.useCallback(async (ask: TransitionAsk): Promise<string | null> => {
     const model = editModel();
@@ -3283,6 +3286,7 @@ export function ProjectView({ projectId, onProject, onLeave }: {
       : block.kind === 'video' ? `${api}?what=frame&path=${encodeURIComponent(path)}&ms=${Math.round((block.inMs ?? 0) + Math.min(1000, (block.endMs - block.startMs) / 2))}&w=240`
         : `${api}?what=poster&path=${encodeURIComponent(path)}`;
     const style = typeof clip.style === 'string' ? clip.style : undefined;
+    const motion = readMotion(clip, filmRef.current?.keyframes);
     const host: ClipMotionHost = {
       picture,
       cover: block.kind === 'video',
@@ -3299,8 +3303,31 @@ export function ProjectView({ projectId, onProject, onLeave }: {
         });
       },
     };
-    return <ClipMotionSection key={clip.id} host={host} />;
-  }, [filmClipOf, projectId, folder, edit, toast, playClipMotion]);
+    const projectFolder = loaded?.project?.path ?? '';
+    const putTracking = (keys: TranslateKey[]) => {
+      const now = filmClipOf(clip.id);
+      const current = blocksRef.current.find((item) => item.clipId === clip.id && item.loc);
+      if (!now || !current?.loc) return;
+      const motion = withTranslate(readMotion(now, filmRef.current?.keyframes), keys);
+      void editBlocks([{ loc: current.loc, prop: 'motion', value: motion as unknown as Record<string, unknown> }]).then((err) => {
+        if (err) toast.showError(err);
+      });
+    };
+    return <>
+      <ClipMotionSection key={clip.id} host={host} />
+      {block.kind === 'video' ? <TrackSection key={`track-${clip.id}`} host={{
+        folder: projectFolder,
+        clipId: clip.id,
+        picture: `${api}?what=frame&path=${encodeURIComponent(path)}&ms=${Math.round(block.inMs ?? 0)}&w=480`,
+        lengthSecs: (block.endMs - block.startMs) / 1000,
+        timeSecs: Math.max(0, Math.min((block.endMs - block.startMs) / 1000, (timeMs - block.startMs) / 1000)),
+        keys: (motion.translate ?? []) as TranslateKey[],
+        put: putTracking,
+        analysis: JSON.stringify([clip.src, clip.time, clip.speedCurve, clip.box, clip.style, motion, filmRef.current?.stage, block.inMs, block.endMs - block.startMs]),
+        geometry: async (times?: number[]) => (await preview.current?.stage?.<{ w: number; h: number; source: { w: number; h: number }; fit: string; matrix: [number, number, number, number]; placementAnimated: boolean; matrices?: Array<[number, number, number, number]> }>('tracking', { clip: clip.id, times })) ?? null,
+      }} /> : null}
+    </>;
+  }, [filmClipOf, projectId, loaded?.project?.path, folder, edit, editBlocks, toast, playClipMotion, timeMs]);
 
   /* how many of the person's edits an outside write undid: edits inside pages it left out, and clip edits it changed */
   const undoneCount = (dropped ?? []).reduce((n, d) => n + d.dropped.length, 0) + undone.length;
@@ -4143,17 +4170,16 @@ export function ProjectView({ projectId, onProject, onLeave }: {
     if (fxLastLoc.current && fxLastLoc.current !== fxShownLoc) film.fx.previewFx(fxLastLoc.current, null);
     fxLastLoc.current = fxShownLoc;
   }, [fxShownLoc, film.fx.previewFx]);
-  /*
-   * E-13: a keyframed chain reads the playhead. Scrubbing — and stopping — repaints the selected clip, so a paused
-   * editor shows the very value an export bakes at that second. Playing is left to the player's own repaint.
-   */
+  /* The selected chain is painted after every committed change. A paused keyframed chain reads the playhead; a static
+     chain keeps its look while playing, while an animated one is repainted by the frame loop below. */
   React.useEffect(() => {
-    if (!fxShownLoc || playing) return;
+    if (!fxShownLoc) return;
     const chain = film.fx.getChain(fxShownLoc);
-    if (!chainHasKeyframes(chain)) return;
-    film.fx.previewFx(fxShownLoc, chain, timeMs / 1000);
+    const animated = chainHasKeyframes(chain);
+    if (playing && animated) return;
+    film.fx.previewFx(fxShownLoc, chain, playing ? undefined : timeMs / 1000, playing);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [fxShownLoc, timeMs, playing, film.rev]);
+  }, [fxShownLoc, playing ? undefined : timeMs, playing, film.rev]);
   /*
    * E-13, playing: the same read, one paint per displayed frame, so an animated parameter moves while the player runs
    * instead of freezing at the frame Play was pressed on. The look is painted transiently — not recorded as a live

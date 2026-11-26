@@ -1403,6 +1403,7 @@ function FilmStageSelectImpl({
         return;
       }
       if (e.key !== 'Escape') return;
+      if ((e.target as Element | null)?.closest?.('[data-hue-pad]')) return;
       /* a number being typed in the inspector: the field gives it up itself (its own Esc runs after this one, which
          listens first), then it is blurred; the selection stays. Blurred here at once, the field
          would take the blur for a commit and keep what was typed. */

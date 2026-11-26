@@ -34,7 +34,8 @@ export function clampParam(value: unknown, spec: ParamSpec): EffectParamValue {
     return typeof value === 'string' && options.includes(value) ? value : spec.default;
   }
   if (spec.kind === 'color') {
-    return typeof value === 'string' && value.trim() ? value.trim() : spec.default;
+    const text = typeof value === 'string' ? value.trim() : '';
+    return text && (!spec.validateColor || spec.validateColor(text)) ? text : spec.default;
   }
   const n = typeof value === 'number'
     ? value

@@ -69,17 +69,20 @@ async function withWorkspace(run, {hasChat=true, clips=[]}={}) {
   }
 }
 const pageTab = (page, id) => page.locator(`[data-workspace-page-tab="${id}"]`);
-const currentPage = (page, id) => page.locator(`[data-workspace-page-tab="${id}"][aria-selected="true"]`);
-/** The four page tabs all stay in the DOM: selecting a page clicks its tab unless it is already current. */
-async function showPage(page, id) { if (!await currentPage(page, id).count()) await pageTab(page, id).click(); }
-async function expectPage(page, id) {
-  const selected = page.locator('[data-workspace-page-tab][aria-selected="true"]');
-  assert.equal(await selected.count(), 1);
-  assert.equal(await selected.getAttribute('data-workspace-page-tab'), id);
+/** The current page is the top bar's own attribute: Edit / Audio / Deliver are structures of the layout menu now. */
+const currentPage = (page, id) => page.locator(`[data-workspace-page="${id}"]`);
+/** Canvas keeps its tab; an editing structure is chosen in the layout menu unless it is already current. */
+async function showPage(page, id) {
+  if (await currentPage(page, id).count()) return;
+  if (id === 'canvas') return pageTab(page, 'canvas').click();
+  await openLayout(page);
+  await menu(page).locator(`[data-layout-page="${id}"]`).click();
+  await page.keyboard.press('Escape');
 }
+async function expectPage(page, id, message) { assert.equal(await currentPage(page, id).count(), 1, message ?? `on the ${id} page`); }
 const library = page => page.locator('[data-workspace-library]');
 const menu = page => page.locator('[data-layout-menu]');
-async function openLayout(page) { if (!await menu(page).count()) await page.getByRole('button', { name: 'Layout', exact: true }).click(); return menu(page); }
+async function openLayout(page) { if (!await menu(page).count()) await page.locator('[data-layout-trigger]').click(); return menu(page); }
 async function closeLayout(page) { if (await menu(page).count()) await page.keyboard.press('Escape'); }
 async function rect(locator) { const value = await locator.boundingBox(); assert.ok(value); return value; }
 async function profile(page, mode = 'edit', { hasTree, libraryDock, changedFrom } = {}) {
@@ -170,11 +173,11 @@ test('normal panels have no new library header and every preset stays in the cur
     await layout.getByText('Edit layouts',{exact:true}).waitFor();
     assert.equal(await layout.getByRole('button',{name:'Canvas',exact:true}).count(),0);
     assert.equal(await layout.getByRole('switch').count(),0);
-    for(const preset of ['Library','Focus','Default']) {
-      await layout.getByRole('button',{name:preset,exact:true}).click();
+    for(const preset of ['library','focus','standard']) {
+      await layout.locator(`[data-layout-preset="${preset}"]`).click();
       await expectPage(page,'edit');
       assert.equal(await editor(page).count(),0);
-      if(preset==='Library') {
+      if(preset==='library') {
         assert.equal(await library(page).isVisible(),true);
         assert.equal(await library(page).getByRole('button',{name:'Dock left',exact:true}).count(),0);
         const nav=await rect(library(page).locator('[data-studio-library] nav').first());
@@ -185,8 +188,8 @@ test('normal panels have no new library header and every preset stays in the cur
     await page.waitForFunction(()=>document.querySelector('[data-studio-canvas]')?.dataset.canvasReady==='1');
     await openLayout(page);await layout.getByText('Canvas layouts',{exact:true}).waitFor();
     assert.equal(await layout.getByRole('button',{name:'Editing',exact:true}).count(),0);
-    for(const preset of ['Library','Focus','Default']){
-      await layout.getByRole('button',{name:preset,exact:true}).click();
+    for(const preset of ['library','focus','standard']){
+      await layout.locator(`[data-layout-preset="${preset}"]`).click();
       await expectPage(page,'canvas');
     }
     await closeLayout(page);
@@ -234,7 +237,7 @@ test('edit mode moves real panels into nested splits, supports undo and cancel, 
   await withWorkspace(async page=>{
     const before=await profile(page),viewer=await rect(page.locator('[data-viewer-pane]'));
     await beginEdit(page);
-    assert.equal(await page.locator('[data-workspace-page-tab]').evaluateAll(tabs=>tabs.every(tab=>tab.disabled)),true);
+    assert.equal(await page.locator('[data-layout-trigger]').isDisabled(),true);
     await page.keyboard.press('Tab');
     assert.equal(await page.evaluate(()=>Boolean(document.activeElement?.closest('[data-workspace-editor]'))),true);
     await dragPanel(page,'timeline','viewer','left');
@@ -392,13 +395,13 @@ test('preset thumbnail panel bounds match actual panels at the current window si
         if(!await currentPage(page, mode).count())await showPage(page, mode);
         if(mode==='canvas')await page.waitForFunction(()=>document.querySelector('[data-studio-canvas]')?.dataset.canvasReady==='1');
         const layout=await openLayout(page);
-        for(const preset of ['Default','Library','Focus']){
-          const button=layout.getByRole('button',{name:preset,exact:true});
+        for(const preset of ['standard','library','focus']){
+          const button=layout.locator(`[data-layout-preset="${preset}"]`);
           await button.click();await page.waitForTimeout(100);
           const svg=button.locator('[data-workspace-preview]');
           assert.equal(await svg.getAttribute('viewBox'),`0 0 ${viewport.width} ${viewport.height}`);
           const bounds=await svg.locator('[data-preview-panel]').evaluateAll(items=>items.map(el=>({panel:el.dataset.previewPanel,x:Number(el.getAttribute('x')),y:Number(el.getAttribute('y')),width:Number(el.getAttribute('width')),height:Number(el.getAttribute('height'))})));
-          assert.equal(bounds.some(r=>r.panel==='chat'),hasChat&&preset==='Default');
+          assert.equal(bounds.some(r=>r.panel==='chat'),hasChat&&preset==='standard');
           const selectors={chat:'#test-chat',viewer:'[data-viewer-pane]',canvas:'[data-studio-canvas]',library:'[data-workspace-library]',inspector:'[data-workspace-inspector]',layers:'[data-workspace-layers]',timeline:'[data-workspace-timeline]'};
           for(const expected of bounds){
             const actual=await rect(page.locator(selectors[expected.panel]));

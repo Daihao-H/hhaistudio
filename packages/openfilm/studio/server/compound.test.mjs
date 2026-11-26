@@ -84,6 +84,21 @@ test('a compound clip taken apart: its clips back where it plays them, cut to it
   ]);
 });
 
+test('a curved inner clip dissolves at the source moments the shared curve reaches', () => {
+  const value = { tracks: [{ clips: [{
+    id: 'vo', src: 'assets/vo.mp3', at: 1, time: [2, 6], speed: 9,
+    speedCurve: [{ at: 0, speed: 1 }, { at: 1, speed: 3 }, { at: 2, speed: 2 }],
+  }] }] };
+  const made = compoundOf(value, ['vo'], { vo: 2.954771 }, 'parts/compound-1');
+  const held = applyOps(value, made.ops);
+  held.tracks[0].clips[0].time = [0.5, 1.5];
+  const back = applyOps(held, dissolvedOf(held, 'compound-1', made.film, 'parts/compound-1'));
+  const restored = back.tracks.flatMap((track) => track.clips).find((clip) => clip.id === 'vo');
+  assert.deepEqual(restored.time, [2.859, 5.09]);
+  assert.equal(restored.at, 1);
+  assert.deepEqual(restored.speedCurve, value.tracks[0].clips[0].speedCurve);
+});
+
 test('a clip of its film whose name is taken here gets another, its keyframes renamed with it', () => {
   const value = film();
   const made = compoundOf(value, ['title'], ends, 'parts/compound-1');

@@ -140,6 +140,24 @@ test('a trim keeps only the words inside it, and speed scales the times', async 
   assert.deepEqual(shown((await filmCaptions(root, noProbe)).cues), [{ startMs: 5000, durMs: 700, text: 'five six.', clip: 'vo' }]);
 });
 
+test('a curved voice maps transcript lines and words through shared source timing', async () => {
+  /* Source 0→1 accelerates 1→3×, then holds 3×. Source 1 is ln(3)/2 film seconds in; source 1.5 is 100 ms later. */
+  const root = project([{ clips: [{
+    id: 'vo', src: 'assets/vo.mp3', at: 5, time: [0, 3], speed: 9,
+    speedCurve: [{ at: 0, speed: 1 }, { at: 1, speed: 3 }],
+  }] }], { 'assets/vo.vtt': VTT });
+  const { cues } = await filmCaptions(root, noProbe);
+  assert.deepEqual(shown(cues), [
+    { startMs: 5000, durMs: 716, text: 'One two three.', clip: 'vo' },
+    { startMs: 5716, durMs: 500, text: 'Four five six.', clip: 'vo' },
+  ]);
+  assert.deepEqual(cues[1].words, [
+    { text: 'Four', startMs: 5716, durMs: 100 },
+    { text: 'five', startMs: 5816, durMs: 100 },
+    { text: 'six.', startMs: 5916, durMs: 300 },
+  ]);
+});
+
 test('the same source cut in two places says each part once', async () => {
   const root = project([{ clips: [
     { id: 'a', src: 'assets/vo.mp3', at: 0, time: [0, 1.2] },

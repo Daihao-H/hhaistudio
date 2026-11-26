@@ -68,6 +68,7 @@ import { breezeRoute, dispose as disposeBreeze } from './breeze.mjs';
 import { mossRoute, dispose as disposeMoss } from './moss.mjs';
 import { performanceRoute } from './performance.mjs';
 import { cutoutRoute } from './cutout.mjs';
+import { trackProgressRoute, trackRoute } from './track.mjs';
 import { voicesRoute } from './local-voices.mjs';
 import { sfxLibraryRoute, sfxLibraryStart } from './sfx-library.mjs';
 import { separationRoute } from './separation.mjs';
@@ -387,6 +388,9 @@ export async function startStudio({ port = 4748, key, openBrowser = systemBrowse
     if (parts[0] === 'performance') return performanceRoute(req, res, parts.slice(1));
     /* a video clip's cutout, by the local model (cutout.mjs): one frame, its background out, kept as the clip's mask */
     if (parts[0] === 'cutout') return cutoutRoute(req, res, parts.slice(1));
+    /* a video feature followed as clip-local translate keys, or that analysis's progress */
+    if (parts[0] === 'track') return trackRoute(req, res, parts.slice(1));
+    if (parts[0] === 'track-progress') return trackProgressRoute(req, res, parts.slice(1));
     /* the person's own voices, made on this computer (the voice library; local-voices.mjs) */
     if (parts[0] === 'voices') return voicesRoute(req, res, parts.slice(1));
     /* the person's own folders of sounds: an index of them, apart from OpenFilm's library (sfx-library.mjs) */

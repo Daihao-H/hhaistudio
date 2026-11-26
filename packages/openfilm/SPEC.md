@@ -58,6 +58,13 @@ where, and CSS that says how each looks. A page draws a shot.
   - `at`: where it starts on the film, in seconds from 0 (default 0).
   - `speed` on videos and sounds: the playback rate, 0.1 to 100, sound keeping its pitch. The clip lasts
     `(out − in) / speed` on the film.
+  - `speedcurve` on videos and sounds, as JSON, is a list of `{at, speed}` points for a piecewise-linear playback
+    rate: at least two, `at` is source seconds after the fragment's in point, strictly increasing from 0, and the last
+    point is before the source out point. Each `speed` is 0.1 to 100; the last rate continues to the out point. When it
+    is present `speed` is ignored. The film length is the integral of `1 / speed` over source time; for a segment whose
+    rate changes from `v0` to `v1` across `Δs` source seconds, its length is
+    `Δs · ln(v1 / v0) / (v1 − v0)`, or `Δs / v0` when the rates are equal. Preview and export map film time back to
+    source time through this same curve.
   - `volume` on videos and sounds: linear gain, 1 the file's own level; `muted` is 0.
   - `disabled` on any clip: neither drawn nor heard. Its timing, source trim and volume stay in place, and its
     length still counts toward the film's end. Removing the attribute enables that clip again. Studio toggles the
@@ -129,6 +136,36 @@ the clip plays that part of it, at its volume times the clip's, the clip's fades
 Timing that follows sound (beats, onsets, word timings) is data, not API: precompute it into files the page reads
 during `ready`. Hosts MAY provide tools that write such files.
 
+#### Clip audio effects
+
+A sound or video clip MAY carry `audiofx` as JSON: an ordered list of at most 200 processors. The host applies them
+in array order, after source trim and `speed` or `speedcurve`, and before `fade`, `volume` and stereo pan:
+
+```html
+<audio src="voice.wav" audiofx='[
+  {"type":"eq","params":{"bands":[{"type":"peaking","freq":3000,"q":1,"gainDb":3}]}},
+  {"type":"compressor","params":{"thresholdDb":-18,"ratio":4,"attackMs":10,"releaseMs":250,"kneeDb":6,"makeupDb":0}},
+  {"type":"gate","params":{"thresholdDb":-50,"attackMs":10,"releaseMs":250}},
+  {"type":"limiter","params":{"ceilingDb":-1,"releaseMs":60}}
+]'></audio>
+```
+
+- `eq`: `params.bands` is a list of at most six bands on a film clip. A band has `type` (`highpass`, `lowpass`,
+  `peaking`, `lowshelf` or `highshelf`), required `freq` in Hz (20–20000), `q` (0.1–20, default 0.707), and
+  `gainDb` (-24–24, default 0).
+- `compressor`: `thresholdDb` (-80–-0.1, default -18), `ratio` (1–20, default 4), `attackMs` (0.1–2000,
+  default 10), `releaseMs` (1–10000, default 250), `kneeDb` (0–24, default 6), `makeupDb` (0–24, default 0).
+- `gate`: `thresholdDb` (-96–0, default -50), `attackMs` (0.1–2000, default 10), `releaseMs` (1–10000,
+  default 250).
+- `limiter`: `ceilingDb` (-30–0, default -1), `releaseMs` (1–1000, default 60).
+
+Omitted parameters use these defaults. An empty list removes the clip's effects. The six-band limit is for film
+clips; a host's separate mixer data MAY retain more EQ bands. Stateful processors run once across a speed curve's
+boundaries, not once per segment. Clips without `audiofx` keep their existing sound.
+
+OpenFilm Studio's first editor applies these effects on export only; its timeline preview does not process them
+in real time and says so beside the controls.
+
 ### Words
 
 What a sound or a video says is a WebVTT file beside it with the same name (`assets/vo/1.wav` → `assets/vo/1.vtt`),
@@ -136,7 +173,7 @@ in the file's own seconds: a cue is a line, timestamp tags inside it time its wo
 Its translations are beside it as `1.<language>.vtt`, the same lines at the same times. A file that begins with
 `NOTE Each cue is one subtitle, as cut by hand in OpenFilm Studio.` has its cues as the person cut them: each is shown
 as one subtitle as it is, where an editor would otherwise cut long lines into subtitles. An editor's subtitles are the
-lines of the clips that can be heard, placed by each clip's `at`, its `#t=` fragment and `speed`; a host draws none
+lines of the clips that can be heard, placed by each clip's `at`, its `#t=` fragment, and its `speed` or `speedcurve`; a host draws none
 of them into the picture. Words on the picture are a caption track.
 
 ### Captions

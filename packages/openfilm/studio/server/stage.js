@@ -1750,6 +1750,39 @@
       }
       return out;
     },
+    /** The source-pixel geometry used to map a tracked displacement into clip-local stage translation. */
+    tracking({ clip, times }) {
+      const c = clipById(clip);
+      if (!c?.el) return null;
+      if (times !== undefined && (!Array.isArray(times) || times.length > 1000 || times.some((t) => !Number.isFinite(t) || t < 0))) {
+        throw new Error('tracking times must be at most 1000 non-negative seconds.');
+      }
+      const css = getComputedStyle(c.el);
+      const m = matrixOf(c);
+      const animations = c.el.getAnimations();
+      const placementAnimated = animations.some((animation) => {
+        const frames = animation.effect?.getKeyframes() ?? [];
+        return frames.length > 1 && frames.some((frame) => 'transform' in frame || 'rotate' in frame || 'scale' in frame);
+      });
+      let matrices;
+      if (times !== undefined) {
+        const states = animations.map((animation) => ({ animation, time: animation.currentTime, running: animation.playState === 'running' }));
+        try {
+          for (const animation of animations) animation.pause();
+          matrices = times.map((t) => {
+            for (const animation of animations) animation.currentTime = t * 1000;
+            const sampled = matrixOf(c);
+            return [sampled.a, sampled.b, sampled.c, sampled.d];
+          });
+        } finally {
+          for (const state of states) {
+            state.animation.currentTime = state.time;
+            if (state.running) state.animation.play();
+          }
+        }
+      }
+      return { w: c.w, h: c.h, source: { w: c.nw, h: c.nh }, fit: css.objectFit, matrix: [m.a, m.b, m.c, m.d], placementAnimated, ...(matrices ? { matrices } : {}) };
+    },
     /** The picture clips: whether each is on screen now, and its box on the stage. */
     clips() {
       const on = new Set(shown());

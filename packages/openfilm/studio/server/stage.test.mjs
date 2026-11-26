@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { HOST_FLAG, folderFiles, launch } from '../../src/host.mjs';
 import { filmHtml } from '../../src/film-doc.mjs';
+import { writeMotion } from '../../src/clip-motion.mjs';
 import { cssEscape, pastedPage } from '../ui/src/lib/layer-paste.ts';
 
 const STAGE = readFileSync(new URL('./stage.js', import.meta.url), 'utf8');
@@ -52,6 +53,48 @@ async function stageOf(dir, query = '') {
   }), { op, args, seq: ++seq });
   return { ask, page, close, browser };
 }
+
+test('tracking reports the element box and the source picture size separately', { timeout: 60_000 }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'of-stage-tracking-'));
+  writeFileSync(join(dir, 'source.svg'), '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20"><rect width="40" height="20" fill="#f80"/></svg>');
+  const steady = writeMotion({ id: 'steady', style: 'object-fit: fill' }, {
+    scale: [{ t: 0, v: 1 }, { t: 1, v: 1.1 }],
+    rotate: [{ t: 0, v: 4 }],
+  });
+  writeFileSync(join(dir, 'film.html'), filmHtml({
+    stage: { w: 320, h: 180 },
+    tracks: [{ clips: [
+      { id: 'picture', src: 'source.svg', time: [0, 1], box: { x: 0, y: 0, w: 400, h: 360 }, style: 'object-fit: none' },
+      { id: 'turning', src: 'source.svg', time: [0, 1], box: { x: 0, y: 0, w: 100, h: 100 }, style: 'animation: turning 1s linear both' },
+      { id: 'steady', src: 'source.svg', time: [0, 1], box: { x: 0, y: 0, w: 100, h: 100 }, style: steady.style },
+    ] }],
+    keyframes: { turning: '0% { rotate: 0deg; scale: 1 } 100% { rotate: 90deg; scale: 2 }', ...steady.keyframes },
+  }));
+  const stage = await stageOf(dir);
+  try {
+    const geometry = await stage.ask('tracking', { clip: 'picture' });
+    assert.deepEqual(geometry, {
+      w: 400, h: 360, source: { w: 40, h: 20 }, fit: 'none', matrix: [1, 0, 0, 1], placementAnimated: false,
+    });
+    assert.equal((await stage.ask('tracking', { clip: 'turning' })).placementAnimated, true);
+    const before = await stage.ask('tracking', { clip: 'turning' });
+    const sampled = await stage.ask('tracking', { clip: 'turning', times: [0, 0.5, 1] });
+    assert.equal(sampled.matrices.length, 3);
+    assert.ok(sampled.matrices[0].every((value, i) => Math.abs(value - before.matrix[i]) < 1e-6) === false);
+    assert.ok(Math.abs(sampled.matrices[1][0] - Math.SQRT1_2 * 1.5) < 1e-6, JSON.stringify(sampled.matrices));
+    assert.ok(Math.abs(sampled.matrices[1][1] - Math.SQRT1_2 * 1.5) < 1e-6, JSON.stringify(sampled.matrices));
+    assert.ok(Math.abs(sampled.matrices[2][0]) < 1e-6 && Math.abs(sampled.matrices[2][1] - 2) < 1e-6, JSON.stringify(sampled.matrices));
+    const restored = await stage.ask('tracking', { clip: 'turning' });
+    assert.ok(restored.matrix.every((value, i) => Math.abs(value - before.matrix[i]) < 1e-6), 'sampling restores the preview animation');
+    const generated = await stage.ask('tracking', { clip: 'steady', times: [0, 0.5, 1] });
+    for (const [index, scale] of [1, 1.05, 1.1].entries()) {
+      assert.ok(Math.abs(generated.matrices[index][0] - Math.cos(4 * Math.PI / 180) * scale) < 1e-6, JSON.stringify(generated.matrices));
+      assert.ok(Math.abs(generated.matrices[index][1] - Math.sin(4 * Math.PI / 180) * scale) < 1e-6, JSON.stringify(generated.matrices));
+    }
+  } finally {
+    await stage.close();
+  }
+});
 
 test('a click on a page\'s backdrop (a box filling the page) takes the clip, not the box; a smaller box is taken', { timeout: 60_000 }, async () => {
   const dir = mkdtempSync(join(tmpdir(), 'of-stage-backdrop-'));

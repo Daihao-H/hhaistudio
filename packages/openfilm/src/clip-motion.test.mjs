@@ -17,6 +17,12 @@ test('keyframes are written one animation a property, at seconds of the clip, ot
   assert.deepEqual(readMotion({ id: 'intro', style }, keyframes), motion);
 });
 
+test('a property holds its last value after its final keyframe', () => {
+  const written = writeMotion(clip, { rotate: [{ t: 0, v: 4 }] });
+  assert.equal(written.keyframes['intro--rotate'], '0% { rotate: 4deg } 100% { rotate: 4deg } /* held-end */');
+  assert.deepEqual(readMotion({ id: 'intro', style: written.style }, written.keyframes), { rotate: [{ t: 0, v: 4 }] });
+});
+
 test('a property between keyframes, eased', () => {
   assert.equal(valueAt('scale', motion.scale, 0), 1);
   assert.equal(valueAt('scale', motion.scale, 3), 1.2);

@@ -3,6 +3,20 @@ import assert from 'node:assert/strict';
 import {
   buildMixGraph, createMixChain, dbToGain, gainToDb, normalizeChain, panGains, stemPlan, valueAt,
 } from './audio-mix.mjs';
+import { audioFxFilters } from './audio-fx.mjs';
+
+test('a gate at the lowest threshold keeps its nonzero linear amplitude', () => {
+  const filter = audioFxFilters([{ type: 'gate', params: { thresholdDb: -96 } }])[0];
+  assert.match(filter, /^agate=threshold=1\.585e-5:attack=10:release=250$/);
+});
+
+test('legacy mixer EQ keeps more than the clip limit of six bands', () => {
+  const problems = [];
+  const eq = Array.from({ length: 8 }, (_, i) => ({ type: 'peaking', freq: 100 * (i + 1), q: 1, gainDb: 0 }));
+  const made = normalizeChain({ tracks: [{ id: 'a', eq }] }, problems);
+  assert.deepEqual(problems, []);
+  assert.deepEqual(made.chain.tracks[0].eq, eq);
+});
 
 /** 一条轨道的输入（文件不必真实存在：这里只检查生成的参数）。 */
 const input = (trackId) => ({ trackId, file: `${trackId}.wav` });
@@ -193,6 +207,98 @@ test('输入的变速与淡入淡出进入滤镜，顺序与 shared.mjs 的 mixG
   const plain = buildMixGraph(chain, [input('a')]);
   assert.ok(!plain.filter.includes('atempo'), plain.filter);
   assert.ok(!plain.filter.includes('aeval'), plain.filter);
+});
+
+test('速度曲线在一条连续音频流上调度变速，动态效果不跨段重建', () => {
+  const chain = createMixChain({ tracks: [{ id: 'a' }] });
+  const graph = buildMixGraph(chain, [{
+    trackId: 'a', file: 'a.wav', at: 1, from: 2, to: 4, volume: 1,
+    speedCurve: [{ at: 0, speed: 1 }, { at: 1, speed: 3 }],
+    audioFx: [{ type: 'gate', params: { thresholdDb: -50 } }],
+  }]);
+  assert.equal(graph.args.filter((arg) => arg === '-i').length, 1, graph.args.join(' '));
+  assert.equal((graph.filter.match(/\[\d+:a\]/g) ?? []).length, 1, graph.filter);
+  assert.equal((graph.filter.match(/agate=/g) ?? []).length, 1, graph.filter);
+  assert.match(graph.filter, /asplit=2\[curve0s0\]\[curve0s1\]/);
+  assert.match(graph.filter, /atrim=end=1,asetpts=PTS-STARTPTS,atempo=1\.820478/);
+  assert.match(graph.filter, /atrim=start=1,asetpts=PTS-STARTPTS,atempo=2,atempo=1\.5/);
+  assert.match(graph.filter, /concat=n=2:v=0:a=1\[curve0out\]/);
+  assert.ok(!graph.filter.includes('asendcmd='), graph.filter);
+  assert.ok(graph.filter.indexOf('concat=n=2:v=0:a=1') < graph.filter.indexOf('agate='), graph.filter);
+  assert.ok(graph.filter.indexOf('agate=') < graph.filter.indexOf('adelay=1000:all=1'), graph.filter);
+});
+
+test('速度曲线各段的淡入淡出沿用整条片段的时间坐标', () => {
+  const chain = createMixChain({ tracks: [{ id: 'a' }] });
+  const graph = buildMixGraph(chain, [{
+    trackId: 'a', file: 'a.wav', at: 1, from: 2, to: 4, volume: 1,
+    speedCurve: [{ at: 0, speed: 1 }, { at: 1, speed: 3 }],
+    fade: { in: 0.8, out: 0.4, length: Math.log(3) / 2 + 1 / 3, skip: 0 },
+  }]);
+  assert.equal(graph.args.filter((arg) => arg === '-i').length, 1, graph.args.join(' '));
+  assert.match(graph.filter, /min\(1,t\/0\.8\)/);
+  assert.match(graph.filter, /\(0\.882639-t\)\/0\.4/);
+});
+
+test('片段音频效果位于变速后、淡入淡出前，音量先于声像，混音与分轨共用', () => {
+  const chain = createMixChain({ tracks: [{ id: 'a' }] });
+  const processed = {
+    trackId: 'a', file: 'a.wav', speed: 2, volume: 0.5,
+    panner: { mode: 'pan', balance: 0.5 },
+    fade: { in: 0.25, out: 0.5, length: 2, skip: 0 },
+    audioFx: [
+      { type: 'eq', params: { bands: [{ type: 'peaking', freq: 1000, q: 1, gainDb: 3 }] } },
+      { type: 'compressor', params: { thresholdDb: -20, ratio: 4 } },
+    ],
+  };
+  const order = ['asetpts=PTS-STARTPTS', 'atempo=2', 'equalizer=', 'compand=', "aeval='val(ch)", 'volume=0.5', 'pan=stereo|c0=0.382683*c0|c1=0.92388*c1'];
+  for (const made of [buildMixGraph(chain, [processed]), stemPlan(chain, [processed])]) {
+    assert.deepEqual(made.problems, []);
+    const line = made.filter.split(';').find((part) => part.startsWith('[0:a]'));
+    assert.ok(line, made.filter);
+    const positions = order.map((part) => line.indexOf(part));
+    positions.forEach((position, i) => assert.ok(position >= 0, `${order[i]} 出现在 ${line}`));
+    for (let i = 1; i < positions.length; i++) assert.ok(positions[i] > positions[i - 1], `${order[i]} 应在 ${order[i - 1]} 之后：${line}`);
+  }
+});
+
+test('片段音频效果保持数组顺序，非法输入在混音与分轨中报告路径并丢弃', () => {
+  const chain = createMixChain({ tracks: [{ id: 'a' }] });
+  const base = { trackId: 'a', file: 'a.wav' };
+  const limiter = { type: 'limiter', params: { ceilingDb: -2 } };
+  const eq = { type: 'eq', params: { bands: [{ type: 'highshelf', freq: 3000, q: 1, gainDb: 6 }] } };
+  for (const audioFx of [[limiter, eq], [eq, limiter]]) {
+    const graph = buildMixGraph(chain, [{ ...base, audioFx }]);
+    assert.deepEqual(graph.problems, []);
+    const line = graph.filter.split(';').find((part) => part.startsWith('[0:a]'));
+    assert.equal(line.indexOf('alimiter=') < line.indexOf('highshelf='), audioFx[0] === limiter, line);
+  }
+  const invalid = { ...base, audioFx: [{ type: 'eq', params: { bands: [{ type: 'peaking', freq: 10, q: 1, gainDb: 0 }] } }] };
+  for (const made of [buildMixGraph(chain, [invalid]), stemPlan(chain, [invalid])]) {
+    assert.equal(made.problems.length, 1);
+    assert.equal(made.problems[0].path, 'inputs[0].audioFx[0].params.bands[0].freq');
+    assert.deepEqual(made.inputs, []);
+  }
+});
+
+test('非法速度曲线在公开混音图与分轨计划中报告问题路径', () => {
+  const chain = createMixChain({ tracks: [{ id: 'a' }] });
+  const base = { trackId: 'a', file: 'a.wav', from: 0, to: 2 };
+  const cases = [
+    [{ ...base, speedCurve: [{ at: 0, speed: 1 }, { at: 2, speed: 2 }] }, /last point has to be before the clip's source end/],
+    [{ trackId: 'a', file: 'a.wav', speedCurve: [{ at: 0, speed: 1 }, { at: 1, speed: 2 }] }, /source end|源结束时间/],
+    [{ ...base, speedCurve: [] }, /at least 2 points/],
+    [{ ...base, speedCurve: 'fast' }, /has to be a list/],
+    [{ ...base, speedCurve: [{ at: 0, speed: 0 }, { at: 1, speed: 2 }] }, /speeds from/],
+  ];
+  for (const [invalid, message] of cases) {
+    for (const made of [buildMixGraph(chain, [invalid]), stemPlan(chain, [invalid])]) {
+      assert.equal(made.problems.length, 1);
+      assert.equal(made.problems[0].path, 'inputs[0].speedCurve');
+      assert.match(made.problems[0].text, message);
+      assert.deepEqual(made.inputs, []);
+    }
+  }
 });
 
 test('stemPlan 按轨道或总线分组，并给出可映射的输出标签', () => {

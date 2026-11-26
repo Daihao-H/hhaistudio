@@ -5,13 +5,14 @@
  * E-13: an animatable parameter also carries a diamond that writes (or removes) a keyframe at the playhead, and — once
  * it has any — two arrows that take the playhead to the neighbouring frames.
  */
-import { ChevronLeft, ChevronRight, Diamond } from 'lucide-react';
-import { useRef, useState, type ReactNode } from 'react';
+import { ChevronLeft, ChevronRight, Diamond, X } from 'lucide-react';
+import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { ColorField, NumField, SelectField, SliderField } from '../inspector-fields';
 import { Tooltip } from '../Tooltip';
 import { useT } from '@/i18n';
 import { encodeLut, lutNameOf, parseCube } from '@/lib/effects/lut.ts';
-import type { EffectParamValue, ParamSpec } from '@/lib/effects/model.ts';
+import { huePadPoint, huePadValue, type HuePadValue } from '@/lib/effects/color-tables.ts';
+import type { EffectParamPatch, EffectParamValue, ParamSpec } from '@/lib/effects/model.ts';
 
 /**
  * A `file` parameter: an import button and the name of what was imported. The LUT itself is reduced on the spot (see
@@ -52,11 +53,116 @@ function FileParam({
         className="h-[22px] min-w-0 flex-1 truncate rounded border border-[var(--border-strong)] px-2 text-left text-[11px] text-[var(--text)] disabled:opacity-50">
         {failed ? t('effects.lut.invalid') : name || t('effects.lut.import')}
       </button>
+      {name ? (
+        <button type="button" disabled={disabled} aria-label={t('effects.lut.clear')} title={t('effects.lut.clear')}
+          onClick={() => { setFailed(false); onCommit(''); }}
+          className="flex h-[22px] w-[22px] shrink-0 items-center justify-center rounded text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text)] disabled:opacity-40">
+          <X size={11} />
+        </button>
+      ) : null}
       <input ref={input} type="file" accept={spec.accept ?? '.cube'} className="hidden"
         onChange={(event) => {
           void read(event.currentTarget.files?.[0]);
           event.currentTarget.value = '';
         }} />
+    </div>
+  );
+}
+
+/** One colour wheel: position chooses hue and strength, and the whole drag is one parameter patch. */
+function HuePadField({
+  paramKey, amountKey, hue, amount, label, disabled, onPreview, onCommit,
+}: {
+  paramKey: string;
+  amountKey: string;
+  hue: number;
+  amount: number;
+  label: string;
+  disabled: boolean;
+  onPreview: (patch: EffectParamPatch) => void;
+  onCommit: (patch: EffectParamPatch) => void;
+}) {
+  const element = useRef<HTMLDivElement>(null);
+  const dragging = useRef(false);
+  const original = useRef<HuePadValue>({ hue, amount });
+  const [draft, setDraft] = useState<HuePadValue | null>(null);
+  const shown = draft ?? { hue, amount };
+  const point = huePadPoint(shown.hue, shown.amount);
+  useEffect(() => {
+    if (!dragging.current) setDraft(null);
+  }, [hue, amount]);
+
+  const patchOf = (next: HuePadValue): EffectParamPatch => ({
+    [paramKey]: next.hue,
+    [amountKey]: next.amount,
+  });
+  const preview = (next: HuePadValue): void => {
+    setDraft(next);
+    onPreview(patchOf(next));
+  };
+  const atPointer = (clientX: number, clientY: number): HuePadValue => {
+    const rect = element.current!.getBoundingClientRect();
+    const radius = Math.max(1, rect.width / 2 - 6);
+    return huePadValue((clientX - rect.left - rect.width / 2) / radius, (clientY - rect.top - rect.height / 2) / radius);
+  };
+  const cancel = (): void => {
+    dragging.current = false;
+    setDraft(original.current);
+    onPreview(patchOf(original.current));
+  };
+  const key = (event: KeyboardEvent): void => {
+    if (disabled) return;
+    const step = event.shiftKey ? 10 : 5;
+    const next = { ...shown };
+    if (event.key === 'ArrowLeft') next.hue = (next.hue - step + 360) % 360;
+    else if (event.key === 'ArrowRight') next.hue = (next.hue + step) % 360;
+    else if (event.key === 'ArrowUp') next.amount = Math.min(100, next.amount + step);
+    else if (event.key === 'ArrowDown') next.amount = Math.max(0, next.amount - step);
+    else if (event.key === 'Home') Object.assign(next, { hue: 0, amount: 0 });
+    else if (event.key === 'Escape' && (dragging.current || draft != null)) { event.preventDefault(); event.stopPropagation(); cancel(); return; }
+    else return;
+    event.preventDefault();
+    const patch = patchOf(next);
+    onPreview(patch);
+    onCommit(patch);
+  };
+  return (
+    <div className="flex h-[76px] items-center gap-2">
+      <span className="w-[64px] shrink-0 truncate text-[11px] text-[var(--text-muted)]" title={label}>{label}</span>
+      <div ref={element} role="slider" tabIndex={disabled ? -1 : 0}
+        data-hue-pad={paramKey} data-hue={shown.hue} data-amount={shown.amount}
+        aria-label={label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(shown.amount)}
+        aria-valuetext={`${Math.round(shown.hue)}°, ${Math.round(shown.amount)}%`} aria-disabled={disabled || undefined}
+        onKeyDown={key}
+        onPointerDown={(event) => {
+          if (disabled || event.button !== 0) return;
+          event.preventDefault();
+          event.currentTarget.focus();
+          event.currentTarget.setPointerCapture(event.pointerId);
+          dragging.current = true;
+          original.current = { hue, amount };
+          preview(atPointer(event.clientX, event.clientY));
+        }}
+        onPointerMove={(event) => { if (dragging.current) preview(atPointer(event.clientX, event.clientY)); }}
+        onPointerUp={(event) => {
+          if (!dragging.current) return;
+          const next = atPointer(event.clientX, event.clientY);
+          dragging.current = false;
+          setDraft(null);
+          onCommit(patchOf(next));
+          if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
+        }}
+        onPointerCancel={cancel}
+        onLostPointerCapture={() => { if (dragging.current) cancel(); }}
+        className="relative h-[72px] w-[72px] shrink-0 cursor-crosshair touch-none rounded-full border border-[var(--border-strong)] outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] disabled:cursor-not-allowed disabled:opacity-40"
+        style={{ background: 'conic-gradient(from 90deg, #ff0000 0deg, #ffff00 60deg, #00ff00 120deg, #00ffff 180deg, #0000ff 240deg, #ff00ff 300deg, #ff0000 360deg)' }}>
+        <span className="pointer-events-none absolute inset-0 rounded-full" style={{ background: 'radial-gradient(circle, #fff 0%, rgb(255 255 255 / 0%) 68%)' }} />
+        <span className="pointer-events-none absolute h-[9px] w-[9px] -translate-x-1/2 -translate-y-1/2 rounded-full border border-white bg-[var(--text)] shadow-[0_0_0_1px_rgb(0_0_0/0.45)]"
+          style={{ left: `${50 + point.x * 44}%`, top: `${50 + point.y * 44}%` }} />
+      </div>
+      <span data-hue-value="" className="min-w-0 flex-1 truncate text-[10px] tabular-nums text-[var(--text-muted)]">
+        {Math.round(shown.hue)}° · {Math.round(shown.amount)}%
+      </span>
     </div>
   );
 }
@@ -75,7 +181,7 @@ export type KeyframeControls = {
 };
 
 export function EffectParamControl({
-  spec, value, disabled = false, onPreview, onCommit, keyframe,
+  spec, value, disabled = false, onPreview, onCommit, keyframe, pair,
 }: {
   spec: ParamSpec;
   value: EffectParamValue;
@@ -83,6 +189,12 @@ export function EffectParamControl({
   onPreview?: (value: EffectParamValue) => void;
   onCommit: (value: EffectParamValue) => void;
   keyframe?: KeyframeControls;
+  pair?: {
+    amountKey: string;
+    amount: number;
+    onPreview: (patch: EffectParamPatch) => void;
+    onCommit: (patch: EffectParamPatch) => void;
+  };
 }) {
   const t = useT();
   const label = t(spec.label);
@@ -93,6 +205,13 @@ export function EffectParamControl({
   const revert = () => onPreview?.(spec.default);
 
   const body = ((): ReactNode => {
+    if (spec.kind === 'hue-pad') {
+      return pair ? (
+        <HuePadField paramKey={spec.key} amountKey={pair.amountKey} hue={number} amount={pair.amount}
+          label={label} disabled={disabled} onPreview={pair.onPreview} onCommit={pair.onCommit} />
+      ) : null;
+    }
+
     if (spec.kind === 'boolean') {
       const on = value === true;
       return (
@@ -115,7 +234,7 @@ export function EffectParamControl({
       return (
         <div className="flex h-[26px] items-center gap-2">
           <span className="w-[64px] shrink-0 truncate text-[11px] text-[var(--text-muted)]" title={label}>{label}</span>
-          <SelectField label={label} value={typeof value === 'string' ? value : String(spec.default)}
+          <SelectField label={label} value={typeof value === 'string' ? value : String(spec.default)} disabled={disabled}
             options={(spec.options ?? []).map((option) => ({ value: option.value, label: t(option.label) }))}
             {...(onPreview ? { onPreview: (next: string) => onPreview(next), onRevert: revert } : {})}
             onCommit={(next) => onCommit(next)} />
@@ -127,7 +246,8 @@ export function EffectParamControl({
       return (
         <div className="flex h-[26px] items-center gap-2">
           <span className="w-[64px] shrink-0 truncate text-[11px] text-[var(--text-muted)]" title={label}>{label}</span>
-          <ColorField label={label} value={typeof value === 'string' ? value : String(spec.default)}
+          <ColorField label={label} value={typeof value === 'string' ? value : String(spec.default)} disabled={disabled}
+            {...(spec.validateColor ? { validate: spec.validateColor } : {})}
             {...(onPreview ? { onPreview: (next: string) => onPreview(next) } : {})}
             onCommit={(next) => onCommit(next)} />
         </div>

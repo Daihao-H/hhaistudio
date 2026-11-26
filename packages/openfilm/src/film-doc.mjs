@@ -15,6 +15,8 @@
  *   pictureRect(kind, …)    → where a clip's picture lands on the stage (its `box`)
  */
 
+import { normalizeAudioFx } from './audio-fx.mjs';
+
 export const FILM_FILE = 'film.html';
 /** The stage of a film that says none. */
 export const DEFAULT_STAGE = Object.freeze({ w: 1920, h: 1080 });
@@ -146,9 +148,9 @@ const validPanner = (v) => isObject(v) && (v.balance === undefined || isFinite(v
 /** The fields each kind of clip takes, in the order they are written back. */
 const CLIP_FIELDS = {
   page: ['src', 'id', 'at', 'time', 'disabled', 'box', 'size', 'class', 'style', 'overrides', 'attrs', 'fx', 'channelVolume', 'panner'],
-  video: ['src', 'id', 'at', 'time', 'disabled', 'box', 'volume', 'speed', 'class', 'style', 'overrides', 'attrs', 'fx', 'channelVolume', 'panner'],
+  video: ['src', 'id', 'at', 'time', 'disabled', 'box', 'volume', 'speed', 'speedCurve', 'class', 'style', 'overrides', 'attrs', 'fx', 'audioFx', 'channelVolume', 'panner'],
   still: ['src', 'id', 'at', 'time', 'disabled', 'box', 'class', 'style', 'overrides', 'attrs', 'fx', 'channelVolume', 'panner'],
-  sound: ['src', 'id', 'sound', 'at', 'time', 'disabled', 'volume', 'speed', 'overrides', 'attrs', 'fx', 'channelVolume', 'panner'],
+  sound: ['src', 'id', 'sound', 'at', 'time', 'disabled', 'volume', 'speed', 'speedCurve', 'overrides', 'attrs', 'fx', 'audioFx', 'channelVolume', 'panner'],
 };
 /** Attributes a clip keeps that say nothing to the film: a description, a person's own data. */
 const KEPT_ATTRIBUTE = /^(alt|title|lang|dir|data-[a-z0-9-]+|aria-[a-z]+)$/;
@@ -179,6 +181,39 @@ function checkTime(v, where, problems) {
   }
   if (v[0] < 0) problems.push(`${where}its part of the file (#t=${v.join(',')}) cannot start below 0.`);
   if (v.length === 2 && !(v[1] > v[0])) problems.push(`${where}its part of the file (#t=${v.join(',')}) has to end after it starts.`);
+}
+
+function checkSpeedCurve(value, where, problems, sourceLength) {
+  if (!Array.isArray(value) || value.length < 2 || value.length > 128) {
+    problems.push(`${where}speedCurve has to be a list of at least 2 points, at most 128.`);
+    return null;
+  }
+  const points = [];
+  const before = problems.length;
+  let previous = -1;
+  let valid = true;
+  for (const raw of value) {
+    if (!isObject(raw) || Object.keys(raw).some((key) => key !== 'at' && key !== 'speed')) {
+      problems.push(`${where}each speedCurve point takes at and speed only.`);
+      valid = false;
+      continue;
+    }
+    const at = isFinite(raw.at) ? toMs(raw.at) : NaN;
+    if (!(at >= 0)) problems.push(`${where}speedCurve at has to be seconds from the source start, 0 or more.`);
+    else if (at <= previous) problems.push(`${where}speedCurve at values have to be strictly increasing.`);
+    if (!(isFinite(raw.speed) && raw.speed >= SPEED_MIN && raw.speed <= SPEED_MAX)) {
+      problems.push(`${where}speedCurve speed has to be a number from ${SPEED_MIN} to ${SPEED_MAX}.`);
+    }
+    if (!(at >= 0) || !(isFinite(raw.speed) && raw.speed >= SPEED_MIN && raw.speed <= SPEED_MAX)) valid = false;
+    previous = Math.max(previous, at);
+    points.push({ at, speed: raw.speed });
+  }
+  if (!valid) return null;
+  if (points[0].at !== 0) problems.push(`${where}speedCurve first point has to be at 0.`);
+  if (sourceLength != null && points.at(-1).at >= sourceLength) {
+    problems.push(`${where}speedCurve last point has to be before the clip's source end (${toMs(sourceLength)} s).`);
+  }
+  return problems.length === before ? points : null;
 }
 
 function checkBox(v, where, problems) {
@@ -258,6 +293,10 @@ function readClip(raw, where, problems) {
   if (raw.speed !== undefined && CLIP_FIELDS[kind].includes('speed') && !(isFinite(raw.speed) && raw.speed >= SPEED_MIN && raw.speed <= SPEED_MAX)) {
     problems.push(`${at}speed has to be a number from ${SPEED_MIN} to ${SPEED_MAX}.`);
   }
+  if (raw.speedCurve !== undefined && CLIP_FIELDS[kind].includes('speedCurve')) {
+    const sourceLength = Array.isArray(raw.time) && raw.time.length === 2 && raw.time.every(isFinite) ? raw.time[1] - raw.time[0] : undefined;
+    raw.speedCurve = checkSpeedCurve(raw.speedCurve, at, problems, sourceLength);
+  }
   if (raw.box !== undefined && kind !== 'sound') checkBox(raw.box, at, problems);
   if (raw.size !== undefined && !(isObject(raw.size) && Object.keys(raw.size).length === 2 && [raw.size.w, raw.size.h].every((v) => Number.isInteger(v) && v > 0 && v <= PAGE_SIZE_MAX))) {
     problems.push(`${at}size is the px a page is laid out at, whole numbers up to ${PAGE_SIZE_MAX}: { "w": 1920, "h": 1080 }.`);
@@ -272,7 +311,8 @@ function readClip(raw, where, problems) {
       if (own.length > 1) problems.push(`${at}overrides has one entry of the clip's own (without at), not ${own.length}.`);
       /* both fades fit in the clip, when its length is written (a still's, or a fragment's end) */
       const fade = own[0]?.fade;
-      const length = Array.isArray(raw.time) && raw.time.length === 2 && raw.time.every(isFinite) ? (raw.time[1] - raw.time[0]) / (CLIP_FIELDS[kind].includes('speed') && isFinite(raw.speed) && raw.speed > 0 ? raw.speed : 1) : null;
+      const timed = Array.isArray(raw.time) && raw.time.length === 2 && raw.time.every(isFinite) && raw.time[0] >= 0 && raw.time[1] > raw.time[0];
+      const length = timed ? clipSpan(raw, raw.time[1], `${where}clip`).length : null;
       if (pair(fade, isFinite) && length != null && fade[0] + fade[1] > length + 1e-3) {
         problems.push(`${at}fade [${fade.join(', ')}] is longer than the clip (${toMs(length)} s): in + out fit in its length.`);
       }
@@ -285,6 +325,11 @@ function readClip(raw, where, problems) {
   }
   if (raw.fx !== undefined && !validFx(raw.fx)) {
     problems.push(`${at}fx has to be an object with an effects list: each effect has an id, an effectId, and optional boolean enabled and primitive params.`);
+  }
+  if (raw.audioFx !== undefined) {
+    const fxProblems = [];
+    normalizeAudioFx(raw.audioFx, fxProblems, `${at}audioFx`);
+    for (const problem of fxProblems) problems.push(`${problem.path}: ${problem.text}`);
   }
   if (raw.channelVolume !== undefined && !validChannelVolume(raw.channelVolume)) {
     problems.push(`${at}channelVolume has to be an object of numeric left/right levels.`);
@@ -444,8 +489,75 @@ export function parseFilm(value) {
 export function clipSpeed(clip) {
   const kind = kindOf(clip);
   if (kind === 'page' || kind === 'still') return 1;
+  const curve = clip.speedCurve;
+  if (Array.isArray(curve) && curve.length >= 2 && isFinite(curve[0]?.speed)
+    && curve[0].speed >= SPEED_MIN && curve[0].speed <= SPEED_MAX) return curve[0].speed;
   const v = clip.speed;
   return isFinite(v) && v >= SPEED_MIN && v <= SPEED_MAX ? v : 1;
+}
+
+function rateAt(curve, sourceSec) {
+  const s = Math.max(0, sourceSec);
+  for (let i = 1; i < curve.length; i += 1) {
+    const a = curve[i - 1], b = curve[i];
+    if (s <= b.at || i === curve.length - 1) {
+      const k = b.at === a.at ? 0 : Math.max(0, Math.min(1, (s - a.at) / (b.at - a.at)));
+      return a.speed + (b.speed - a.speed) * k;
+    }
+  }
+  return curve.at(-1).speed;
+}
+
+function segmentSeconds(from, to, fromSpeed, toSpeed) {
+  const source = to - from;
+  const change = toSpeed - fromSpeed;
+  if (Math.abs(change) < 1e-12) return source / fromSpeed;
+  return source * Math.log1p(change / fromSpeed) / change;
+}
+
+/** Source-local segments of a speed curve, including the held final rate. */
+export function speedCurveSegments(span) {
+  const curve = span.speedCurve;
+  if (!Array.isArray(curve) || curve.length < 2) return [];
+  const sourceLength = span.to - span.from;
+  const segments = [];
+  let from = 0;
+  for (let i = 1; i < curve.length && from < sourceLength; i += 1) {
+    const to = Math.min(curve[i].at, sourceLength);
+    if (to > from) segments.push({ from, to, fromSpeed: rateAt(curve, from), toSpeed: rateAt(curve, to) });
+    from = to;
+  }
+  if (from < sourceLength) segments.push({ from, to: sourceLength, fromSpeed: curve.at(-1).speed, toSpeed: curve.at(-1).speed });
+  return segments;
+}
+
+/** The same segments as a tempo processor schedules them: source bounds, film start, duration and effective rate. */
+export function speedCurvePlayback(span) {
+  let at = 0;
+  return speedCurveSegments(span).map((segment) => {
+    const length = segmentSeconds(segment.from, segment.to, segment.fromSpeed, segment.toSpeed);
+    const item = { from: segment.from, to: segment.to, at, length, speed: (segment.to - segment.from) / length };
+    at += length;
+    return item;
+  });
+}
+
+function curveLength(span) {
+  return speedCurvePlayback(span).reduce((total, segment) => total + segment.length, 0);
+}
+
+function curveSourceAt(span, localSec) {
+  let remaining = Math.max(0, Math.min(localSec, span.length));
+  for (const segment of speedCurveSegments(span)) {
+    const duration = segmentSeconds(segment.from, segment.to, segment.fromSpeed, segment.toSpeed);
+    if (remaining > duration + 1e-12) { remaining -= duration; continue; }
+    const slope = (segment.toSpeed - segment.fromSpeed) / (segment.to - segment.from);
+    if (Math.abs(slope) < 1e-12) return segment.from + remaining * segment.fromSpeed;
+    const limit = Math.log1p((segment.toSpeed - segment.fromSpeed) / segment.fromSpeed);
+    const ratio = Math.max(Math.min(0, limit), Math.min(Math.max(0, limit), slope * remaining));
+    return segment.from + segment.fromSpeed * Math.expm1(ratio) / slope;
+  }
+  return span.to - span.from;
 }
 
 /**
@@ -455,9 +567,10 @@ export function clipSpeed(clip) {
  * needed for a still, whose `time` is its length (a still is a source of endless length, cut by `time`), and none
  * for a page without a duration, which has no end either: its `time` is its length too.
  *
- * Returns `{ from, to, speed, length }`: the source seconds [from, to) and the film seconds the clip takes,
- * `(to − from) / speed`. A web page may run past its own end (it holds its last frame); a file may not. Throws, with
- * the clip named by `where`, when the trim is impossible.
+ * Returns `{ from, to, speed, length }`: the source seconds [from, to) and the film seconds the clip takes. A speed
+ * curve's points are source-local seconds; its length integrates 1 / speed between them and holds the last rate to
+ * the source end. A web page may run past its own end (it holds its last frame); a file may not. Throws, with the
+ * clip named by `where`, when the trim is impossible.
  */
 export function clipSpan(clip, native, where = 'clip') {
   const kind = kindOf(clip);
@@ -487,7 +600,20 @@ export function clipSpan(clip, native, where = 'clip') {
     if (from > native + PAST_END_EPS) throw new Error(`${where}: #t=${from},${to} starts past the file's length of ${native} s (#t= is a part of the file, within [0, its length]).`);
   }
   const speed = clipSpeed(clip);
-  return { from, to, speed, length: (to - from) / speed };
+  const speedCurve = kind === 'video' || kind === 'sound' ? clip.speedCurve : undefined;
+  const span = { from, to, speed, ...(speedCurve ? { speedCurve } : {}) };
+  if (speedCurve) {
+    if (speedCurve.length < 2 || speedCurve[0].at !== 0 || speedCurve.at(-1).at >= to - from) {
+      throw new Error(`${where}: speedCurve last point has to be before the clip's source end (${toMs(to - from)} s).`);
+    }
+    span.length = curveLength(span);
+  } else span.length = (to - from) / speed;
+  return span;
+}
+
+/** The source-local rate at a second of the clip's source. */
+export function speedAt(span, sourceSec) {
+  return Array.isArray(span.speedCurve) && span.speedCurve.length >= 2 ? rateAt(span.speedCurve, sourceSec) : span.speed;
 }
 
 /**
@@ -495,8 +621,22 @@ export function clipSpan(clip, native, where = 'clip') {
  * frame (`native` − 1 ms: the page's frame(t) takes t in [0, duration)).
  */
 export function sourceAt(span, localSec, clip, native) {
-  const t = span.from + localSec * span.speed;
+  const localSource = Array.isArray(span.speedCurve) && span.speedCurve.length >= 2 ? curveSourceAt(span, localSec) : localSec * span.speed;
+  const t = span.from + localSource;
   return kindOf(clip) === 'page' && isFinite(native) ? Math.max(0, Math.min(t, native - 1e-3)) : t;
+}
+
+/** The film-local second at which a clip reaches a source second, clamped to its source span. */
+export function filmAt(span, sourceSec) {
+  const localSource = Math.max(0, Math.min(sourceSec - span.from, span.to - span.from));
+  if (!Array.isArray(span.speedCurve) || span.speedCurve.length < 2) return localSource / span.speed;
+  let elapsed = 0;
+  for (const segment of speedCurveSegments(span)) {
+    const to = Math.min(localSource, segment.to);
+    elapsed += segmentSeconds(segment.from, to, segment.fromSpeed, rateAt(span.speedCurve, to));
+    if (localSource <= segment.to) break;
+  }
+  return elapsed;
 }
 
 /* ── fades ───────────────────────────────────────────────────────────────── */
@@ -673,7 +813,7 @@ const keyframesText = (/** @type {string} */ name, /** @type {string} */ body) =
 /** A keyframes name: one CSS identifier. */
 const KEYFRAMES_NAME = /^-?[A-Za-z_][\w-]*$/;
 /** A clip's attributes, each with what it says. */
-const CLIP_ATTRIBUTES = new Set(['id', 'src', 'at', 'disabled', 'speed', 'volume', 'muted', 'size', 'class', 'style', 'overrides', 'fx', 'channelvolume', 'panner']);
+const CLIP_ATTRIBUTES = new Set(['id', 'src', 'at', 'disabled', 'speed', 'speedcurve', 'volume', 'muted', 'size', 'class', 'style', 'overrides', 'fx', 'audiofx', 'channelvolume', 'panner']);
 
 /** What one kind of clip does not take, and why. */
 const NO_SOUND = 'has no sound: a sound is a clip of its own, an <audio> (or a <video>\'s own sound)';
@@ -681,13 +821,13 @@ const PAGE_ONLY = 'size is the px a web page is laid out at: a file has its own 
 const NO_CHANNELS = 'has no separate sound: level and pan live on the sound clip of its own.';
 const NOT_OF_KIND = {
   page: {
-    volume: `a page ${NO_SOUND}.`, muted: `a page ${NO_SOUND}.`, speed: 'a page has no speed: its own frame(t) decides how fast it moves.',
-    channelvolume: `a page ${NO_CHANNELS}`, panner: `a page ${NO_CHANNELS}`,
+    volume: `a page ${NO_SOUND}.`, muted: `a page ${NO_SOUND}.`, speed: 'a page has no speed: its own frame(t) decides how fast it moves.', speedcurve: 'a page has no speed curve: its own frame(t) decides how fast it moves.',
+    channelvolume: `a page ${NO_CHANNELS}`, panner: `a page ${NO_CHANNELS}`, audiofx: `a page ${NO_CHANNELS}`,
   },
   video: { size: PAGE_ONLY },
   still: {
-    volume: `a still ${NO_SOUND}.`, muted: `a still ${NO_SOUND}.`, speed: 'a still has no speed: it holds for as long as its #t=0,length.', size: PAGE_ONLY,
-    channelvolume: `a still ${NO_CHANNELS}`, panner: `a still ${NO_CHANNELS}`,
+    volume: `a still ${NO_SOUND}.`, muted: `a still ${NO_SOUND}.`, speed: 'a still has no speed: it holds for as long as its #t=0,length.', speedcurve: 'a still has no speed curve: it holds for as long as its #t=0,length.', size: PAGE_ONLY,
+    channelvolume: `a still ${NO_CHANNELS}`, panner: `a still ${NO_CHANNELS}`, audiofx: `a still ${NO_CHANNELS}`,
   },
   sound: { style: 'a sound has no look: it is heard, not seen.', size: PAGE_ONLY },
 };
@@ -903,6 +1043,12 @@ function clipOfTag(tag, where, problems) {
       /* a bad effect chain says what is wrong but does not stop the other attributes from being read */
       try { raw.fx = JSON.parse(value); }
       catch { problems.push(`${where}: fx is Studio's effect chain, as JSON — it does not read as JSON.`); }
+    } else if (name === 'speedcurve') {
+      try { raw.speedCurve = JSON.parse(value); }
+      catch { problems.push(`${where}: speedcurve is Studio's speed curve, as JSON — it does not read as JSON.`); }
+    } else if (name === 'audiofx') {
+      try { raw.audioFx = JSON.parse(value); }
+      catch { problems.push(`${where}: audiofx is Studio's ordered audio processor chain, as JSON — it does not read as JSON.`); }
     } else if (name === 'channelvolume') {
       try { raw.channelVolume = JSON.parse(value); }
       catch { problems.push(`${where}: channelvolume is Studio's channel levels, as JSON — it does not read as JSON.`); }
@@ -1135,6 +1281,7 @@ export function clipTag(clip) {
   if (clip.at) parts.push(`at="${num(clip.at)}"`);
   if (clip.disabled) parts.push('disabled');
   if (clip.speed != null && clip.speed !== 1) parts.push(`speed="${clip.speed}"`);
+  if (clip.speedCurve != null) parts.push(`speedcurve='${JSON.stringify(clip.speedCurve).replace(/&/g, '&amp;').replace(/'/g, '&#39;')}'`);
   if (clip.volume === 0) parts.push('muted');
   else if (clip.volume != null && clip.volume !== 1) parts.push(`volume="${clip.volume}"`);
   if (clip.size) parts.push(`size="${clip.size.w}x${clip.size.h}"`);
@@ -1155,6 +1302,7 @@ export function clipTag(clip) {
      order, and filmHtml() compares objects, not text — re-ordering in core would make reads differ from writes. */
   const jsonAttr = (name, value) => `${name}='${JSON.stringify(value).replace(/&/g, '&amp;').replace(/'/g, '&#39;')}'`;
   if (clip.fx != null) parts.push(jsonAttr('fx', clip.fx));
+  if (clip.audioFx != null) parts.push(jsonAttr('audiofx', clip.audioFx));
   if (clip.channelVolume != null) parts.push(jsonAttr('channelvolume', clip.channelVolume));
   if (clip.panner != null) parts.push(jsonAttr('panner', clip.panner));
   /* a value with double quotes in it (JSON, as Studio's data-props): in single quotes, as overrides are, so it reads as

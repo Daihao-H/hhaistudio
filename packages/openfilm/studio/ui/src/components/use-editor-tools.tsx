@@ -13,7 +13,7 @@ import { canReplace, familyOfClip, replaceClip, type ReplaceFamily, type Replace
 import { freezeSourceMs, planFreeze } from '@/lib/freeze-frame';
 import { LOUDNESS_TARGETS, measuredSpan, normalizeVolume } from '@/lib/loudness';
 import {
-  addMarker, changeMarker, markerClip, nextMarker, parseMarkers, placeMarkers, removeMarker, type Marker, type PlacedMarker,
+  addMarker, changeMarker, markerClip, movedClipMarkerTime, nextMarker, parseMarkers, placeMarkers, removeMarker, type Marker, type PlacedMarker,
 } from '@/lib/markers';
 import type { ClipEdit } from '@/lib/film-clip-edits';
 import { historyMoved } from '@/lib/project-history';
@@ -169,7 +169,7 @@ export function useEditorTools({
       /* a clip marker moved is moved within its clip's file */
       if (m?.clip && change.t !== undefined) {
         const p = placedRef.current.find((x) => x.marker.id === id);
-        if (p?.clip) change = { ...change, t: m.t + ((change.t * 1000 - p.ms) * (p.clip.speed ?? 1)) / 1000 };
+        if (p?.clip) change = { ...change, t: movedClipMarkerTime(m, p.clip, change.t) };
       }
       saveMarkers(changeMarker(markersRef.current, id, change));
     },

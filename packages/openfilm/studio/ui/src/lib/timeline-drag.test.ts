@@ -27,6 +27,7 @@ test('useBlockDrag passes overlap to the plan on ⇧, and keeps the fence off wh
   assert.match(src, /overlapTrim/);
   assert.match(src, /rippling \|\| overlapTrim \? undefined : fence/);
   assert.match(src, /p\.dragCopy/);
+  assert.match(src, /mode\.startsWith\('speed-'\) && block\.speedCurve\?\.length/);
 });
 
 const open = { id: 'open', startMs: 0, endMs: 4000 };

@@ -5,6 +5,8 @@
  */
 
 /** The targets offered: web video, podcasts, broadcast (EBU R128). */
+import { curveSourceEndMs } from './curve-timing.ts';
+
 export const LOUDNESS_TARGETS = [
   { id: 'web', lufs: -14 },
   { id: 'podcast', lufs: -16 },
@@ -52,7 +54,11 @@ export function normalizeVolume(measured: number | null, target: number): Normal
 }
 
 /** The part of a clip's file it plays, in the file's seconds: what is measured. */
-export function measuredSpan(clip: { inMs?: number; speed?: number; startMs: number; endMs: number }): { from: number; to: number } {
+export function measuredSpan(clip: {
+  inMs?: number; speed?: number; startMs: number; endMs: number;
+  speedCurve?: readonly { at: number; speed: number }[]; trimTo?: number; sourceDurMs?: number;
+}): { from: number; to: number } {
   const from = (clip.inMs ?? 0) / 1000;
-  return { from, to: from + ((clip.endMs - clip.startMs) * (clip.speed ?? 1)) / 1000 };
+  const curvedEnd = clip.speedCurve ? curveSourceEndMs(clip) : null;
+  return { from, to: curvedEnd != null ? curvedEnd / 1000 : from + ((clip.endMs - clip.startMs) * (clip.speed ?? 1)) / 1000 };
 }

@@ -21,7 +21,6 @@ import * as React from 'react';
 import type { Op } from '@/api';
 import {
   applyDrag,
-  dragCompanions,
   dragLifted,
   flushShiftMs,
   groupLaneShift,
@@ -56,6 +55,7 @@ import {
 } from '@/lib/timeline-edit';
 import { edgeHeld, speedDragEdge, speedForLength, speedRoomMs } from '@/lib/clip-speed';
 import { planCopies } from '@/lib/timeline-clipboard';
+import { swapCompanions, swapGestureIntent } from '@/lib/swap-intent';
 import { switchesOf, type TimelinePrefs } from '@/lib/timeline-prefs';
 import type { TimelineBlock, TimelineTrack } from '@/lib/timeline-layout';
 
@@ -141,6 +141,8 @@ export interface DragPreview {
   copying: boolean;
   /** ⌃⌥ over another clip: that clip is the one to trade places with, drawn marked. */
   swapTargetId: string | null;
+  /** ⌃⌥ cannot trade this target: a multi-selection, or a locked/caption target. */
+  swapBlocked: 'multi' | 'unavailable' | null;
   /** A move: put down (a taken spot opens a track) or inserted (pushing what follows on). */
   editMode: MoveMode;
   /** Clips in hand the move puts on a new track because their spot is taken: block id → the track's film.html place. */
@@ -216,7 +218,7 @@ export function useBlockDrag(opts: {
   scrollEl?: React.RefObject<HTMLElement | null>;
   /** The row and band under the pointer. Without it a clip can only slide along its own row. */
   laneHitAtY?: (clientY: number) => { lane: number; band: DropBand };
-  /** The selection: dragging one of it moves all of it (see dragCompanions). Read at press time. */
+  /** The selection: dragging one of it moves its independent clips; its selected links stay with their own clip. */
   selectedIds?: readonly string[];
   /** Write the plan's operations, as one edit. Null = done; a sentence = it did not go through. */
   onCommit?: (ops: Op[], label: string) => Promise<string | null>;
@@ -230,6 +232,8 @@ export function useBlockDrag(opts: {
    * in film.html). Lets the timeline pick the copies once the film that has them is drawn — they are new clips.
    */
   onCopied?: (spans: readonly { startMs: number; endMs: number }[], before: ReadonlySet<string>) => void;
+  /** A swap could not pair every link, or a multi-selection could not swap: show the reason after release. */
+  onSwapNotice?: (kind: 'multi' | 'unpaired') => void;
 }): BlockDrag {
   const [storedPreview, setPreview] = React.useState<(DragPreview & { pendingProjection?: string }) | null>(null);
   // Evaluated keys include mutable track/clip indexes. A new projection can
@@ -272,6 +276,7 @@ export function useBlockDrag(opts: {
     selected?: readonly string[],
   ) => {
     if (e.button !== 0) return;
+    if (mode.startsWith('speed-') && block.speedCurve?.length) return;
     const able = can(block);
     if (mode === 'move' ? !able.move : !able.resize) return;
 
@@ -305,13 +310,17 @@ export function useBlockDrag(opts: {
     const locked = new Set(lanes.filter((lane) => lane.locked).flatMap((lane) => lane.blocks.map((b) => b.id)));
     const blockOfClip = new Map(allBlocks.flatMap((b) => (b.clipId ? [[b.clipId, b] as const] : [])));
     const writable = (b: TimelineBlock | undefined): b is TimelineBlock => Boolean(b?.loc && b.clipId && b.anchor?.move && !locked.has(b.id));
-    /* the clips linked to this one */
-    const partnersOf = (b: TimelineBlock): TimelineBlock[] => (b.clipId
-      ? linkedIds(model, [b.clipId]).filter((id) => id !== b.clipId).map((id) => blockOfClip.get(id)).filter(writable)
+    /* every linked clip id, including locked or otherwise immovable ones: a swap must refuse, not silently drop them */
+    const linkedClipIdsOf = (b: TimelineBlock): string[] => (b.clipId
+      ? linkedIds(model, [b.clipId]).filter((id) => id !== b.clipId)
       : []);
-    /* the rest of the selection (⇧ click adds, and the group drags along): a swap is a one-clip gesture, no group */
+    const linkedBlocksOf = (b: TimelineBlock): TimelineBlock[] => linkedClipIdsOf(b)
+      .map((id) => blockOfClip.get(id)).filter((one): one is TimelineBlock => Boolean(one));
+    const partnersOf = (b: TimelineBlock): TimelineBlock[] => linkedBlocksOf(b).filter(writable);
+    /* the rest of the independent selection (⇧ click adds, and the group drags along); selected links stay with their clip */
+    const linkedBlockIds = mode === 'move' ? linkedBlocksOf(block).map((b) => b.id) : [];
     const companions = mode === 'move'
-      ? dragCompanions(block.id, selected ?? latest.current.selectedIds ?? []).filter((id) => id !== block.id)
+      ? swapCompanions(selected ?? latest.current.selectedIds ?? [], block.id, linkedBlockIds)
       : [];
     /* the clips linked to this one: a move takes them along, and a swap trades them with the target's */
     const linked = mode === 'move' ? partnersOf(block) : [];
@@ -337,6 +346,7 @@ export function useBlockDrag(opts: {
     let lastPlan: EditPlan | null = null;
     /* a swap in hand (⌃⌥ over another clip): its history step says so */
     let swapped = false;
+    let swapPaired: boolean | null = null;
     let lastEv: PointerEvent | null = null;
     /* ⌥ while moving: snapping paused for the gesture */
     let altNow = false;
@@ -363,6 +373,8 @@ export function useBlockDrag(opts: {
       const ev = lastEv;
       if (!ev || !dragging) return;
       swapped = false;
+      swapPaired = null;
+      lastPlan = null;
       const { model: m, prefs: p } = latest.current;
       /* while auto-scrolling the pointer stands still: add what was scrolled, or the clip stops at the window edge */
       const scrolled = (latest.current.scrollEl?.current?.scrollLeft ?? startScrollLeft) - startScrollLeft;
@@ -382,6 +394,7 @@ export function useBlockDrag(opts: {
         band: 'body' as DropBand, drop: { action: 'stay' } as TrackDrop, laneDelta: 0, trackMoves: [], droppable: true,
         landed: false, mode, copying: false, editMode: 'place' as MoveMode, opens: new Map<string, number>(), insertAtMs: null,
         swapTargetId: null,
+        swapBlocked: null,
       };
 
       if (speedEdge) {
@@ -480,21 +493,23 @@ export function useBlockDrag(opts: {
       const grouped = crowd.length > 0 && homeLaneIndex >= 0;
       /* ⌃⌥ both held, over another clip: the two trade places (lib/timeline-edit planSwap); linked clips trade with
          the target's, if it has any, as a pair */
-      const swapNow = companions.length === 0 && ctrlNow && altNow;
-      if (swapNow && hit.lane >= 0) {
-        const pointerMs = grabMs + deltaMs;
-        const target = latest.current.lanes[hit.lane]?.blocks.find((b) => b.id !== block.id
-          && writable(b) && !crowd.some((x) => x.id === b.id)
-          && pointerMs >= b.startMs && pointerMs < b.endMs);
-        const linkedA = linked.map((b) => b.clipId!);
-        const linkedB = target ? partnersOf(target).map((b) => b.clipId!) : [];
-        const plan = target?.clipId
-          ? linkedA.length || linkedB.length
-            ? planSwapGroups(m, block.clipId!, target.clipId, linkedA, linkedB)
-            : planSwap(m, block.clipId!, target.clipId)
-          : null;
-        if (target && plan) {
+      const swapModifiers = ctrlNow && altNow;
+      const pointerMs = grabMs + deltaMs;
+      const target = swapModifiers && hit.lane >= 0
+        ? latest.current.lanes[hit.lane]?.blocks.find((b) => b.id !== block.id
+          && !linked.some((x) => x.id === b.id)
+          && pointerMs >= b.startMs && pointerMs < b.endMs)
+        : undefined;
+      const swapIntent = swapGestureIntent(ctrlNow, altNow, 1 + companions.length, Boolean(target));
+      if (target && swapIntent === 'single' && target.clipId) {
+        const linkedA = linkedClipIdsOf(block);
+        const linkedB = linkedClipIdsOf(target);
+        const plan = linkedA.length || linkedB.length
+          ? planSwapGroups(m, block.clipId!, target.clipId, linkedA, linkedB)
+          : planSwap(m, block.clipId!, target.clipId);
+        if (plan) {
           swapped = true;
+          swapPaired = plan && 'paired' in plan && typeof plan.paired === 'boolean' ? plan.paired : null;
           lastPlan = plan;
           document.body.style.cursor = 'grabbing';
           const own = plan.placed.get(block.clipId!);
@@ -522,6 +537,33 @@ export function useBlockDrag(opts: {
           setPreview(last);
           return;
         }
+      }
+      if (target && swapIntent !== 'none') {
+        const startMs = geom.startMs + deltaMs;
+        lastPlan = null;
+        document.body.style.cursor = 'not-allowed';
+        last = {
+          ...base,
+          startMs,
+          endMs: startMs + (geom.endMs - geom.startMs),
+          landStartMs: startMs,
+          landEndMs: startMs + (geom.endMs - geom.startMs),
+          snappedTo: null,
+          moves: crowd.map((b) => ({ id: b.id, startMs: b.startMs + deltaMs, endMs: b.endMs + deltaMs })),
+          landMoves: crowd.map((b) => ({ id: b.id, startMs: b.startMs + deltaMs, endMs: b.endMs + deltaMs })),
+          offsetY,
+          hoverLane: hit.lane,
+          band: hit.band,
+          drop: { action: 'stay' },
+          droppable: false,
+          copying: false,
+          swapTargetId: target.id,
+          swapBlocked: swapIntent === 'blocked-multi' ? 'multi' : 'unavailable',
+          ghosts: new Map(),
+          tip: null,
+        };
+        setPreview(last);
+        return;
       }
       /* a group above every row or below every row: new tracks there, one per track it came from (as one clip does) */
       const onFilm = groupLanes.filter((lane) => lane.docIndex != null);
@@ -553,7 +595,7 @@ export function useBlockDrag(opts: {
        */
       const destLane = drop.action === 'move' ? singleLanes.find((l) => l.docIndex === drop.trackIndex) : singleLanes[homeLaneIndex];
       /* the copy key held (Settings › Keyboard shortcuts, ⌥ by default): the clips land where the hand is, these stay */
-      const copies = !swapNow && !grouped && (p.dragCopy === 'alt' ? altNow : p.dragCopy === 'ctrl' ? ctrlNow : p.dragCopy === 'meta' ? metaNow : false);
+      const copies = !swapModifiers && !grouped && (p.dragCopy === 'alt' ? altNow : p.dragCopy === 'ctrl' ? ctrlNow : p.dragCopy === 'meta' ? metaNow : false);
       /* ⇧ 落点被占：同轨硬叠（不切割、不新开旁轨） */
       const overlapMove = shiftNow && !copies && !grouped && drop.action !== 'insert'
         && rangeOverlaps({ startMs: out.startMs, endMs: out.endMs }, destLane?.occupied ?? []);
@@ -727,6 +769,11 @@ export function useBlockDrag(opts: {
         setPreview(null);
         return;
       }
+      if (last.swapBlocked === 'multi') {
+        latest.current.onSwapNotice?.('multi');
+        setPreview(null);
+        return;
+      }
       const dropOut = latest.current.onDropOut;
       if (mode === 'move' && dropOut && overHostPanel(ev)) {
         setPreview(null);
@@ -754,6 +801,7 @@ export function useBlockDrag(opts: {
       setSaving(true);
       setPreview(held);
       const copied = last.copying;
+      const unpairedSwap = swapped && swapPaired === false;
       const label = copied ? `history.stepDuplicated|${block.clipId}` : swapped ? `history.stepSwapped|${block.clipId}` : stepOf(mode, ripplingNow, block.clipId!);
       /* the copies' places, and what was here before them: they are new clips to be picked once drawn */
       const spans = copied ? [...lastPlan.placed.values()].flatMap((p) => (p ? [{ startMs: p.startMs, endMs: p.endMs }] : [])) : [];
@@ -766,6 +814,7 @@ export function useBlockDrag(opts: {
         setError(err);
         /* clear only this drag's placeholder: the next clip may already be in hand */
         setPreview((p) => (p === held ? null : p));
+        if (!err && unpairedSwap) latest.current.onSwapNotice?.('unpaired');
         if (!err && spans.length) latest.current.onCopied?.(spans, before);
       });
     };

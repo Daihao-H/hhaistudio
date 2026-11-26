@@ -27,6 +27,7 @@ export const EFFECT_IDS = {
   colorPrimary: 'color.primary',
   colorWheels: 'color.wheels',
   colorLut: 'color.lut',
+  colorKey: 'keying.color',
   /* E-14: the AI cut-out card; the backend task channel lands with D-13. */
   cutout: 'ai.cutout',
   dropShadow: 'perspective.dropShadow',
@@ -59,6 +60,7 @@ export const DEFAULT_PARAMS: Readonly<Record<string, Readonly<Record<string, Eff
   },
   /* the encoded LUT is the only string param in the document; 100 % is neutral for the mix */
   [EFFECT_IDS.colorLut]: { lut: '', strength: 100 },
+  [EFFECT_IDS.colorKey]: { keyColor: '#00ff00', tolerance: 40, softness: 10, spill: 50 },
   [EFFECT_IDS.cutout]: { threshold: 50, feather: 2 },
   [EFFECT_IDS.dropShadow]: { x: 0, y: 8, blur: 24, color: '#00000073' },
   [EFFECT_IDS.stroke]: { width: 0, style: 'solid', color: '#ffffff', position: 'inside' },

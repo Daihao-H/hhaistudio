@@ -114,6 +114,16 @@ test('E-13: a keyframed clip becomes an animation on the clip’s own clock', ()
   assert.match(one.stops[1]!.set.filter ?? '', /brightness\(2\)/);
 });
 
+test('E-13: exported keyframe offsets follow a clip’s speed curve', () => {
+  const film = animatedFilm();
+  Object.assign(film.tracks[0].clips[0], {
+    speed: 9, speedCurve: [{ at: 0, speed: 1 }, { at: 1, speed: 3 }, { at: 2, speed: 2 }],
+  });
+  const one = fxAnimationsForFilm(film)[0]!;
+  assert.ok(Math.abs(one.duration - (Math.log(3) / 2 + Math.log(3 / 2))) < 1e-12);
+  assert.deepEqual(one.stops.map((stop) => stop.offset), [0, 1]);
+});
+
 test('E-13: an eased segment is sampled, so a linear animation follows the preview’s curve', () => {
   const eased = fxAnimationsForFilm(animatedFilm('ease-in'))[0]!;
   assert.ok(eased.stops.length > 2, 'interior stops carry the curve between the keyframes');

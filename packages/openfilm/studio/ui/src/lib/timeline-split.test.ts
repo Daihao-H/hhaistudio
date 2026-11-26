@@ -1,6 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { applyOps } from '../../../server/ops.mjs';
+import { clipSpan } from '../../../../src/film-doc.mjs';
+import { curveDuration, curveWindow } from './clip-speed.ts';
 import { splitHalves } from './timeline-split.ts';
 
 /* A split's halves meet exactly (SPEC: clips on one track do not overlap), whatever the speed and wherever the playhead
@@ -41,4 +43,48 @@ test('a clip that plays to the end of its file still does after a split', () => 
   assert.ok(halves);
   assert.equal(halves.right.end, undefined);
   assert.equal(halves.right.start, 5);
+});
+
+test('a curved split keeps the original end when source milliseconds round', () => {
+  for (const speeds of [[0.1, 1], [1, 0.05]]) {
+    const speedCurve = [{ at: 0, speed: speeds[0] }, { at: 0.299, speed: speeds[1] }];
+    const duration = clipSpan({ src: 'a.wav', time: [0, 0.3], speedCurve }, 0.3).length;
+    const endMs = 4000 + Math.round(duration * 1000);
+    const halves = splitHalves({ startMs: 4000, endMs, speedCurve, anchor: { trimFrom: 0, parentStartMs: 0 } }, 4100, 0.3);
+    assert.ok(halves);
+    const right = { src: 'a.wav', at: halves.right.at, time: [halves.right.start, halves.right.end!], speedCurve: halves.right.speedCurve };
+    const rightEnd = Math.round(right.at * 1000) + Math.round(clipSpan(right, 0.3).length * 1000);
+    assert.equal(rightEnd, endMs, JSON.stringify({ speeds, halves }));
+  }
+});
+
+test('a curved clip splits at the integrated playhead and preserves each half source-local rates', () => {
+  const speedCurve = [{ at: 0, speed: 1 }, { at: 1.5, speed: 3 }];
+  const duration = curveDuration(speedCurve, 3);
+  const startMs = 4000;
+  const block = {
+    startMs,
+    endMs: startMs + Math.round(duration * 1000),
+    speed: 1,
+    speedCurve,
+    anchor: { trimFrom: 1, parentStartMs: 0 },
+  };
+  const atMs = startMs + Math.round((1.5 * Math.log(3) / 2) * 1000);
+  const halves = splitHalves(block, atMs, 4)!;
+  assert.ok(halves);
+  assert.deepEqual(halves.left.speedCurve, curveWindow(speedCurve, 0, 1.5));
+  assert.deepEqual(halves.right.speedCurve, curveWindow(speedCurve, 1.5, 3));
+  assert.equal(halves.left.end, 2.5);
+  assert.equal(halves.right.start, 2.5);
+  assert.equal(halves.right.end, 4);
+  const left = { src: 'a.mp4', id: 'a', at: 4, time: [1, halves.left.end], speedCurve: halves.left.speedCurve };
+  const right = { src: 'a.mp4', id: 'a-b', at: halves.right.at, time: [halves.right.start, halves.right.end!], speedCurve: halves.right.speedCurve };
+  const leftEnd = Math.round(left.at * 1000) + Math.round(clipSpan(left, 4).length * 1000);
+  const rightStart = Math.round(right.at * 1000);
+  assert.equal(leftEnd, rightStart);
+  assert.equal(rightStart, atMs);
+  const film = applyOps({ stage: { w: 1, h: 1 }, tracks: [{ clips: [left] }] }, [{
+    op: 'split', clip: 'a', left: halves.left, right: { ...halves.right, at: 0 }, rightId: 'a-b',
+  }]);
+  assert.deepEqual((film.tracks[0].clips as typeof right[])[1]!.speedCurve, halves.right.speedCurve);
 });

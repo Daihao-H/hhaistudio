@@ -163,6 +163,102 @@ test('checkSound: a sound\'s numbers are numbers before they reach ffmpeg', () =
   assert.throws(() => audioClips('/nowhere', 'film.html', [{ ...sound, speed: 'fast' }]), /speed must be a number/);
 });
 
+test('curved sounds keep one stream across boundaries, including a range starting inside a segment', { timeout: 30_000 }, () => {
+  const dir = mkdtempSync(join(tmpdir(), 'openfilm-curve-clips-'));
+  try {
+    const file = join(dir, 'tone.wav');
+    spawnSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=4:sample_rate=48000', file]);
+    const curve = [{ at: 0, speed: 1 }, { at: 1.5, speed: 3 }];
+    const sound = { src: 'tone.wav', at: 2, from: 1, to: 3, volume: 1, speed: 9, speedCurve: curve };
+    const parts = audioClips(dir, 'film.html', [sound]);
+    assert.equal(parts.length, 1);
+    assert.ok(Math.abs(parts[0].at - 2) < 1e-12);
+    assert.equal(parts[0].from, 1);
+    assert.equal(parts[0].to, 3);
+    assert.deepEqual(parts[0].speedCurve, curve);
+    assert.equal(parts[0].speedCurveOffset, 0);
+    const firstLength = 1.5 * Math.log(3) / 2;
+    const cut = audioClips(dir, 'film.html', [sound], 2.9);
+    assert.equal(cut.length, 1);
+    assert.equal(cut[0].at, 0);
+    assert.ok(Math.abs(cut[0].from - (2.5 + (0.9 - firstLength) * 3)) < 1e-12);
+    assert.ok(Math.abs(cut[0].to - 3) < 1e-12);
+    assert.deepEqual(cut[0].speedCurve, curve);
+    assert.ok(Math.abs(cut[0].speedCurveOffset - (cut[0].from - 1)) < 1e-12);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('a curved sound really mixes for its integrated length, with fades on the whole clip', { timeout: 30_000 }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'openfilm-curve-mix-'));
+  try {
+    const tone = join(dir, 'tone.wav');
+    spawnSync('ffmpeg', ['-v', 'error', '-y', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=4:sample_rate=48000', tone]);
+    const sound = {
+      src: 'tone.wav', at: 0.5, from: 1, to: 3, volume: 1, speed: 9, fade: [0.2, 0.2],
+      speedCurve: [{ at: 0, speed: 1 }, { at: 1.5, speed: 3 }],
+    };
+    const clips = audioClips(dir, 'film.html', [sound]);
+    const length = 1.5 * Math.log(3) / 2 + 0.5 / 3;
+    const out = join(dir, 'mix.wav');
+    await mix(clips, 1.7, out, ['-c:a', 'pcm_s16le']);
+    const seconds = Number(spawnSync('ffprobe', ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', out], { encoding: 'utf8' }).stdout);
+    assert.ok(Math.abs(seconds - 1.7) < 0.01, `${seconds} s`);
+    const full = levelAt(out, 0.8);
+    assert.ok(full > 0.05, `the tone is heard: ${full}`);
+    assert.ok(levelAt(out, 0.51) < full * 0.2, 'fade in follows film time');
+    assert.ok(levelAt(out, 0.5 + length - 0.15) > full * 0.55, 'fade out starts before the curve end');
+    assert.ok(levelAt(out, 0.5 + length - 0.05) < full * 0.35, 'fade out reaches the curve end');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('普通混音图按片段数组顺序处理音频效果，旧片段不增加滤镜', () => {
+  const base = { file: 'tone.wav', at: 0, from: 0, to: 1, volume: 0.5, speed: 2, panner: { mode: 'pan', balance: 0.5 }, fade: { in: 0.1, out: 0.1, length: 0.5, skip: 0 } };
+  const oldGraph = mixGraph([base], 1).filter;
+  assert.doesNotMatch(oldGraph, /equalizer=|compand=|agate=|alimiter=/);
+  const limiter = { type: 'limiter', params: { ceilingDb: -2 } };
+  const eq = { type: 'eq', params: { bands: [{ type: 'highshelf', freq: 3000, q: 1, gainDb: 6 }] } };
+  for (const audioFx of [[limiter, eq], [eq, limiter]]) {
+    const line = mixGraph([{ ...base, audioFx }], 1).filter.split(';').find((part) => part.startsWith('[0:a]'));
+    const order = ['asetpts=PTS-STARTPTS', 'atempo=2', audioFx[0] === limiter ? 'alimiter=' : 'highshelf=', audioFx[1] === limiter ? 'alimiter=' : 'highshelf=', "aeval='val(ch)", 'volume=0.5', 'pan=stereo|c0=0.382683*c0|c1=0.92388*c1'];
+    const positions = order.map((part) => line.indexOf(part));
+    positions.forEach((position, i) => assert.ok(position >= 0, `${order[i]} 出现在 ${line}`));
+    for (let i = 1; i < positions.length; i++) assert.ok(positions[i] > positions[i - 1], `${order[i]} 应在 ${order[i - 1]} 之后：${line}`);
+  }
+});
+
+test('片段音频效果顺序改变真实混音的峰值，音效透传覆盖普通与曲线声音', { timeout: 30_000 }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'openfilm-audio-fx-'));
+  try {
+    const tone = join(dir, 'tone.wav'), out = join(dir, 'mix.wav');
+    const made = spawnSync('ffmpeg', ['-v', 'error', '-y', '-f', 'lavfi', '-i', 'sine=frequency=1000:duration=1:sample_rate=48000', '-af', 'volume=4', tone]);
+    assert.equal(made.status, 0, made.stderr?.toString());
+    const eq = { type: 'eq', params: { bands: [{ type: 'peaking', freq: 1000, q: 2, gainDb: 9 }] } };
+    const limiter = { type: 'limiter', params: { ceilingDb: -12, releaseMs: 50 } };
+    const peakAt = (file) => {
+      const pcm = spawnSync('ffmpeg', ['-v', 'error', '-ss', '0.2', '-i', file, '-t', '0.4', '-map', '0:a:0', '-ar', '48000', '-f', 'f32le', '-'], { maxBuffer: 10_000_000 });
+      assert.equal(pcm.status, 0, pcm.stderr?.toString());
+      let peak = 0;
+      for (let i = 0; i < pcm.stdout.length; i += 4) peak = Math.max(peak, Math.abs(pcm.stdout.readFloatLE(i)));
+      return peak;
+    };
+    const levels = [];
+    for (const audioFx of [[eq, limiter], [limiter, eq]]) {
+      await mix([{ file: tone, at: 0, from: 0, to: 1, volume: 1, speed: 1, audioFx }], 1, out, ['-c:a', 'pcm_f32le']);
+      levels.push(peakAt(out));
+    }
+    assert.ok(levels[0] < 0.27 && levels[1] > 0.32 && levels[1] > levels[0] * 1.2, `EQ 后限制 ${levels[0]}，限制后 EQ ${levels[1]}`);
+    const audioFx = [eq];
+    const ordinary = audioClips(dir, 'film.html', [{ src: 'tone.wav', at: 0, from: 0, to: 1, audioFx }]);
+    const curved = audioClips(dir, 'film.html', [{ src: 'tone.wav', at: 0, from: 0, to: 1, audioFx, speedCurve: [{ at: 0, speed: 1 }, { at: 0.5, speed: 2 }] }]);
+    assert.deepEqual(ordinary[0].audioFx, audioFx);
+    assert.equal(curved.length, 1, 'one continuous stream keeps processor state across the curve');
+    assert.equal(curved[0].audioFx, audioFx);
+    assert.deepEqual(curved[0].speedCurve, [{ at: 0, speed: 1 }, { at: 0.5, speed: 2 }]);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
 test('a sound used by many clips is one input, split and cut in the graph: the same mix as one input each', { timeout: 60_000 }, async () => {
   const dir = mkdtempSync(join(tmpdir(), 'openfilm-mix-shared-'));
   try {

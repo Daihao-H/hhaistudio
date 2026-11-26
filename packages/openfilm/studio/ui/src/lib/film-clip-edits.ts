@@ -5,14 +5,15 @@
  * A box goes through stage-clip's compactBox first, so what follows from the picture is not written.
  */
 import type { TimelineBlock } from './timeline-layout';
+import type { FilmAudioFx } from '../../../../src/film-doc.d.mts';
 
-export type ClipEditValue = number | string | boolean | readonly number[] | Record<string, unknown> | null;
+export type ClipEditValue = number | string | boolean | readonly number[] | readonly { at: number; speed: number }[] | readonly FilmAudioFx[] | Record<string, unknown> | null;
 
 export interface ClipEdit {
   loc: string;
   prop: string;
   value: ClipEditValue;
-  from?: number;
+  from?: ClipEditValue;
 }
 
 /** A mixed selection is disabled together; an entirely disabled selection is enabled together. */

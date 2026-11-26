@@ -283,11 +283,11 @@ export function NumField({
     dropPreview();
     if (mixed || next !== num || wasPreviewed) onCommit(next, apply);
   };
-  const commit = () => {
+  const commit = (text = raw) => {
     if (composing.current) return;
     /* left as it was shown: nothing typed (a timecode shows frames, and reading it back would move a time to one) */
-    if (raw === shown(num) && !previewed.current) return;
-    const apply = raw.trim() === '' ? null : applyOf(raw);
+    if (text === shown(num) && !previewed.current) return;
+    const apply = text.trim() === '' ? null : applyOf(text);
     if (!apply) { revert(); return; }
     finish(apply);
   };
@@ -462,10 +462,10 @@ export function NumField({
             if (apply) preview(apply);
           }}
           onFocus={(e) => { cancelled.current = false; setFocused(true); e.currentTarget.select(); }}
-          onBlur={() => {
+          onBlur={(event) => {
             setFocused(false);
             if (cancelled.current) { cancelled.current = false; return; }
-            commit();
+            commit(event.currentTarget.value);
           }}
           onKeyDown={(e) => {
             if (e.key === 'Enter') {
@@ -823,7 +823,7 @@ export function Segmented({
 
 /** A menu of named choices, as a field. */
 export function SelectField({
-  label, value, options, onCommit, onPreview, onRevert, prefix,
+  label, value, options, onCommit, onPreview, onRevert, prefix, disabled = false,
 }: {
   label: string;
   value: string | Mixed;
@@ -834,6 +834,7 @@ export function SelectField({
   onRevert?: () => void;
   /** A word before the menu (Blend), as the other fields have their mark. */
   prefix?: string;
+  disabled?: boolean;
 }) {
   const t = useT();
   const current = value === MIXED ? '' : value;
@@ -846,6 +847,7 @@ export function SelectField({
         <MenuSelect
           label={label}
           prefix={prefix}
+          disabled={disabled}
           value={current}
           groups={[{ choices: [...extra, ...options] }]}
           /* MenuSelect picks only a choice other than the one when it opened; while one is shown, `current` is that one */
@@ -859,19 +861,36 @@ export function SelectField({
 
 /* ───────────────────────────── color ───────────────────────────── */
 
+let colorCanvas: HTMLCanvasElement | undefined;
+function cssColorHex(value: string): string | null {
+  if (typeof CSS === 'undefined' || typeof document === 'undefined' || !CSS.supports('color', value)) return null;
+  colorCanvas ??= document.createElement('canvas');
+  colorCanvas.width = colorCanvas.height = 1;
+  const context = colorCanvas.getContext('2d', { willReadFrequently: true });
+  if (!context) return null;
+  context.clearRect(0, 0, 1, 1);
+  context.fillStyle = value;
+  context.fillRect(0, 0, 1, 1);
+  const [red, green, blue, alpha] = context.getImageData(0, 0, 1, 1).data;
+  const channel = (number: number | undefined) => (number ?? 0).toString(16).padStart(2, '0');
+  return `#${channel(red)}${channel(green)}${channel(blue)}${alpha === 255 ? '' : channel(alpha)}`;
+}
+
 /**
  * A color: swatch + hex (with its opacity after it when it has one). The swatch opens our own picker (ColorPicker);
  * the hex can be typed too (`#` optional). Gradients, `url()` and the like show as written, with a checkerboard
  * swatch — that is not one color, and the picker cannot make it.
  */
 export function ColorField({
-  label, value, onCommit, onPreview,
+  label, value, onCommit, onPreview, validate, disabled = false,
 }: {
   label: string;
   value: string | Mixed;
   onCommit: (next: string) => void;
   /** While picking (the picker dragged): the picture only, nothing written. */
   onPreview?: (next: string) => void;
+  validate?: (value: string) => boolean;
+  disabled?: boolean;
 }) {
   const t = useT();
   const mixed = value === MIXED;
@@ -883,10 +902,16 @@ export function ColorField({
   const alphaOf = (v: string) => { const h = hexOf(v); return h && h.length === 9 ? Math.round((parseInt(h.slice(7), 16) / 255) * 100) : null; };
   const [raw, setRaw] = React.useState(shownOf(own));
   const [live, setLive] = React.useState<string | null>(null);
-  React.useEffect(() => { setRaw(shownOf(own)); setLive(null); }, [own]);
   const [picking, setPicking] = React.useState(false);
   const cancelled = React.useRef(false);
+  React.useEffect(() => { setRaw(shownOf(own)); setLive(null); }, [own]);
+  React.useEffect(() => {
+    if (!disabled) return;
+    setPicking(false);
+    setLive(null);
+  }, [disabled]);
   const commit = () => {
+    if (disabled) return;
     if (cancelled.current) { cancelled.current = false; return; }
     const typed = raw.trim();
     /* 3/4/6/8 hex digits; anything else is up to the browser: `red`, `rgb()` are taken, `zzz` reverts */
@@ -895,28 +920,28 @@ export function ColorField({
     const alpha = hexOf(own)?.slice(7) ?? '';
     if (/^#[0-9a-f]{6}$/.test(next) && alpha) next += alpha.toLowerCase();
     const valid = typeof CSS !== 'undefined' && typeof CSS.supports === 'function' ? CSS.supports('color', next) : true;
-    if (!next || !valid || next === own) {
+    if (!next || !valid || (validate && !validate(next)) || next === own) {
       setRaw(shownOf(own));
       return;
     }
     onCommit(next);
   };
-  const hex = hexOf(live ?? own);
+  const pickerColor = cssColorHex(live ?? own);
   const alpha = alphaOf(live ?? own);
   return (
     <Tooltip label={label}>
       <div className={FIELD}>
         <Popover
-          open={picking}
-          onOpenChange={(open) => { setPicking(open); if (!open) setLive(null); }}
+          open={!disabled && picking}
+          onOpenChange={(open) => { if (disabled) return; setPicking(open); if (!open) setLive(null); }}
           placement="auto"
           align="end"
           trigger={(
-            <button type="button" aria-label={label} className="flex h-[26px] w-[24px] shrink-0 cursor-pointer items-center justify-center">
+            <button type="button" aria-label={label} disabled={disabled} className="flex h-[26px] w-[24px] shrink-0 cursor-pointer items-center justify-center disabled:cursor-not-allowed disabled:opacity-40">
               <span
                 className="block h-3.5 w-3.5 rounded-[3px] shadow-[inset_0_0_0_1px_rgba(0,0,0,.12)]"
-                style={hex
-                  ? { background: `linear-gradient(${hex}, ${hex}), repeating-conic-gradient(#d5d5d5 0 25%, #fff 0 50%) 0 0 / 6px 6px` }
+                style={pickerColor
+                  ? { background: `linear-gradient(${pickerColor}, ${pickerColor}), repeating-conic-gradient(#d5d5d5 0 25%, #fff 0 50%) 0 0 / 6px 6px` }
                   : { backgroundImage: 'repeating-conic-gradient(#d5d5d5 0 25%, #fff 0 50%)', backgroundSize: '6px 6px' }}
               />
             </button>
@@ -924,9 +949,13 @@ export function ColorField({
         >
           <ColorPicker
             label={label}
-            value={hexOf(own) ?? '#ffffff'}
-            onPreview={(next) => { setLive(next); setRaw(shownOf(next)); onPreview?.(next); }}
-            onCommit={(next) => { setLive(null); if (next !== hexOf(own)) onCommit(next); }}
+            value={pickerColor ?? '#ffffff'}
+            onPreview={(next) => { if (disabled) return; setLive(next); setRaw(shownOf(next)); onPreview?.(next); }}
+            /* Preview updates the caller's draft, so `own` is already the dragged color; ColorPicker owns no-op suppression. */
+            onCommit={(next) => {
+              setLive(null);
+              if (!disabled) onCommit(next);
+            }}
             onClose={() => { setPicking(false); setLive(null); }}
           />
         </Popover>
@@ -934,6 +963,7 @@ export function ColorField({
           type="text"
           aria-label={label}
           value={raw}
+          disabled={disabled}
           placeholder={mixed ? t('inspector.mixed') : undefined}
           onChange={(e) => { cancelled.current = false; setRaw(e.target.value.replace(/^#/, '')); }}
           onFocus={() => { cancelled.current = false; }}
@@ -947,7 +977,7 @@ export function ColorField({
               setRaw(shownOf(own));
             }
           }}
-          className={`${INPUT} font-mono text-[11px] uppercase`}
+          className={`${INPUT} font-mono text-[11px] uppercase disabled:cursor-not-allowed disabled:opacity-40`}
         />
         {alpha != null ? <span className="pointer-events-none pr-2 text-[10.5px] tabular-nums text-[var(--text-muted)]">{alpha}%</span> : null}
       </div>

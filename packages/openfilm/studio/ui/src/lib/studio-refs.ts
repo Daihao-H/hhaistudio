@@ -4,6 +4,7 @@
  * pane, a subtitle line or words in it, each with the picture its pill shows. Built here from what the editor already knows, so the rules (which
  * clips a range or a box takes in, which frame stands for a clip) are the same wherever the reference comes from.
  */
+import { curveSourceMs } from './curve-timing.ts';
 import type { StageBox, StudioRef } from './host';
 import { filmSrcIsStill, parseFilmDocLoc } from './film.ts';
 import type { StageElement } from './stage-types';
@@ -52,9 +53,10 @@ export function clipFrameUrl(block: TimelineBlock, at: ClipFrameSource): string 
   const v = at.version?.(src);
   if (filmSrcIsStill(src)) return stillUrl(at.projectId, src, v);
   const speed = block.speed && block.speed > 0 ? block.speed : 1;
-  const peek = Math.min(CLIP_PEEK_MS, (block.endMs - block.startMs) / 2) * speed;
+  const peek = Math.min(CLIP_PEEK_MS, (block.endMs - block.startMs) / 2);
+  const curved = block.speedCurve ? curveSourceMs(block, block.startMs + peek) : null;
   const last = block.sourceDurMs != null ? block.sourceDurMs - 40 : Infinity;
-  const ms = Math.max(0, Math.min(inPointMs(block) + peek, last));
+  const ms = Math.max(0, Math.min(curved ?? inPointMs(block) + peek * speed, last));
   return `${media(at.projectId, src, ms, 320)}${v != null ? `&v=${v}` : ''}`;
 }
 

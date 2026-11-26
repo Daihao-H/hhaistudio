@@ -81,10 +81,35 @@ export function hueTint(hue: number): [number, number, number] {
 /** How far a full-strength wheel may move a channel: half of the direction's own range. */
 const WHEEL_GAIN = 0.5;
 
+/** A point on a colour wheel: x right, y down, both bounded to the unit circle. */
+export type HuePadPoint = { x: number; y: number };
+
+/** The two parameters one wheel position controls. */
+export type HuePadValue = { hue: number; amount: number };
+
+/** Convert a wheel position to hue degrees and strength percent; the centre is neutral. */
+export function huePadValue(x: number, y: number): HuePadValue {
+  const px = Number.isFinite(x) ? x : 0;
+  const py = Number.isFinite(y) ? y : 0;
+  const radius = Math.hypot(px, py);
+  if (radius < 1e-9) return { hue: 0, amount: 0 };
+  const scale = Math.min(1, radius) / radius;
+  const hue = ((Math.atan2(-py * scale, px * scale) * 180 / Math.PI) + 360) % 360;
+  return { hue: round(hue, 1), amount: round(Math.min(1, radius) * 100, 1) };
+}
+
+/** Place a hue and strength on the wheel, wrapping hue and clamping strength to its rim. */
+export function huePadPoint(hue: number, amount: number): HuePadPoint {
+  const degrees = ((Number.isFinite(hue) ? hue : 0) % 360 + 360) % 360;
+  const radius = clampRange(amount, 0, 100) / 100;
+  const radians = degrees * Math.PI / 180;
+  return { x: round(Math.cos(radians) * radius), y: round(-Math.sin(radians) * radius) };
+}
+
 /**
  * Three wheels as per-channel tables. Each zone's weight is a bell over the input — `(1-x)²` for shadows,
  * `4x(1-x)` for midtones and `x²` for highlights — and the three weights sum to 1, so a neutral grade is the identity.
- * A wheel is expressed by its hue and strength (there is no 2D pad yet); the direction is mixed in at that weight.
+ * A wheel is expressed by its hue and strength; the editor's two-dimensional pad converts its position to this pair.
  */
 export function wheelTables(params: WheelParams): RgbTables {
   const zones = [

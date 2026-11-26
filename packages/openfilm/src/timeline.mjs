@@ -2,7 +2,7 @@
 // in host.mjs); the file's own elements are the clips: an <iframe> a web page, a <video>, an <img> a still, an
 // <audio> a sound for the mix. Where each plays and sits is what film-doc.mjs reads in the file, the same reading
 // Studio plays and exports by; how each looks is the file's own CSS. Track 0, the first <section>, is on top.
-import { MEDIA_RATE_MAX, MEDIA_RATE_MIN, autoCrossfadeFades, clipFade, clipSpan, clipTag, declarations, fadeGain, filmHead, fittedFade, keyframeBlocks, kindOf, mediaPlays, parseFilm, pictureRect, readFilmFile, sourceAt, srcHref } from './film-doc.mjs';
+import { MEDIA_RATE_MAX, MEDIA_RATE_MIN, autoCrossfadeFades, clipFade, clipSpan, clipTag, declarations, fadeGain, filmHead, fittedFade, keyframeBlocks, kindOf, mediaPlays, parseFilm, pictureRect, readFilmFile, sourceAt, speedAt, speedCurvePlayback, srcHref } from './film-doc.mjs';
 import { override, restore } from './overrides.mjs';
 import { CAPTION_BASE_CSS, cueCss, cueLayout, cueNodes, readVtt, regionBox } from './captions.mjs';
 
@@ -394,7 +394,7 @@ const START_LAG = 0.08;   // s: how long play() takes to get a video going
 /** Keep a playing video at `want` as the film plays at `rate`: its pace nudged when it drifts, sought when far off. */
 function roll(c, want, rate) {
   const v = c.el;
-  const speed = (c.span.speed ?? 1) * rate;
+  const speed = speedAt(c.span, want - c.span.from) * rate;
   /* a clip × viewer rate the browser does not play (faster than 16×, slower than 1/16×): the film is followed by
      seeking, as when autoplay is refused */
   if (!mediaPlays(speed)) {
@@ -503,8 +503,8 @@ async function onScreen(c, want) {
  */
 function getReady(c, lead, rate) {
   const v = c.el;
-  const speed = c.span.speed ?? 1;
   const first = sourceAt(c.span, 0, c.row);
+  const speed = speedAt(c.span, 0);
   const cue = Math.max(0, first - PREROLL * speed);
   const rolling = (first - cue) / speed; // the lead at which the video is at `cue`
   if (lead < rolling) { roll(c, first - lead * speed, rate); return; }
@@ -1076,20 +1076,31 @@ function hear() {
     if (c.inner && c.volume > 0) {
       const from = c.span.from, to = c.span.to;
       for (const s of c.inner) {
-        const end = s.at + (s.to - s.from) / s.speed;
+        const span = s.speedCurve?.length ? clipSpan(s, s.to) : null;
+        const end = s.at + (span?.length ?? (s.to - s.from) / s.speed);
         const lo = Math.max(s.at, from), hi = Math.min(end, to);
         if (!(hi > lo)) continue;
-        const fade = s.fade ? [Math.max(0, s.fade[0] - (lo - s.at)), Math.max(0, s.fade[1] - (end - hi))] : [0, 0];
-        if (c.fade && lo === from) fade[0] = Math.max(fade[0], c.fade[0]);
-        if (c.fade && hi === to) fade[1] = Math.max(fade[1], c.fade[1]);
-        sounds.push({ clip: `${c.id}/${s.clip}`, src: s.src, at: c.at + (lo - from), from: s.from + (lo - s.at) * s.speed,
-          to: s.from + (hi - s.at) * s.speed, volume: s.volume * c.volume, speed: s.speed, ...(fade[0] || fade[1] ? { fade } : {}) });
+        const parts = span ? speedCurvePlayback(span).flatMap((part) => {
+          const start = Math.max(lo, s.at + part.at), stop = Math.min(hi, s.at + part.at + part.length);
+          return start < stop ? [{ start, stop, speed: part.speed }] : [];
+        }) : [{ start: lo, stop: hi, speed: s.speed }];
+        for (const part of parts) {
+          const partFrom = span ? sourceAt(span, part.start - s.at, { src: s.src }, s.to) : s.from + (part.start - s.at) * s.speed;
+          const partTo = span ? sourceAt(span, part.stop - s.at, { src: s.src }, s.to) : s.from + (part.stop - s.at) * s.speed;
+          const fade = s.fade ? [Math.max(0, s.fade[0] - (part.start - s.at)), Math.max(0, s.fade[1] - (end - part.stop))] : [0, 0];
+          if (c.fade && part.start === lo) fade[0] = Math.max(fade[0], c.fade[0]);
+          if (c.fade && part.stop === hi) fade[1] = Math.max(fade[1], c.fade[1]);
+          sounds.push({ clip: `${c.id}/${s.clip}`, src: s.src, at: c.at + (part.start - from), from: partFrom,
+            to: partTo, volume: s.volume * c.volume, speed: (partTo - partFrom) / (part.stop - part.start), ...(fade[0] || fade[1] ? { fade } : {}),
+            ...(s.audioFx?.length ? { audioFx: s.audioFx } : {}), ...channelOf(s) });
+        }
       }
       continue;
     }
     if (c.volume <= 0 || (c.kind !== 'sound' && c.kind !== 'video')) continue;
     sounds.push({ clip: c.id, src: url(c.row.src).pathname, at: c.at, from: c.span.from, to: c.span.to, volume: c.volume, speed: c.span.speed,
-      ...(c.fade ? { fade: c.fade } : {}), ...channelOf(c.row) });
+      ...(c.span.speedCurve ? { speedCurve: c.span.speedCurve } : {}),
+      ...(c.fade ? { fade: c.fade } : {}), ...(c.row.audioFx?.length ? { audioFx: c.row.audioFx } : {}), ...channelOf(c.row) });
   }
 }
 

@@ -40,9 +40,14 @@ import {
   type Draft, type EditClip, type EditModel, type EditTrack, type TrackDest,
 } from './timeline-edit.ts';
 
-export type TransitionKind = 'dissolve' | 'crossfade' | 'dip-black' | 'dip-white' | 'fade-in' | 'fade-out' | 'move';
+export const TRANSFORM_KINDS = ['wipe-left', 'wipe-right', 'wipe-up', 'wipe-down', 'push-left', 'push-right', 'zoom-in', 'zoom-out'] as const;
+export type TransformKind = typeof TRANSFORM_KINDS[number];
+export type TransitionKind = 'dissolve' | 'crossfade' | 'dip-black' | 'dip-white' | 'fade-in' | 'fade-out' | 'move' | TransformKind;
 /** The kinds that are found again on the timeline (a fade alone is a fade). */
 export type FoundKind = 'dissolve' | 'crossfade' | 'dip-black' | 'dip-white' | 'move';
+
+const isTransformKind = (kind: TransitionKind | FoundKind): kind is TransformKind =>
+  (TRANSFORM_KINDS as readonly string[]).includes(kind);
 
 /** The default length of a transition (ms). */
 export const TRANSITION_MS = 500;
@@ -343,7 +348,8 @@ function opsOf(d: Draft, fades: Fades, extra: Op[] = [], lapMs?: number): { ops:
 }
 
 /** A move fades none of its pictures: only the sounds going with them cross-fade. */
-const fadesIn = (kind: TransitionKind | FoundKind, facts: FactsOf, id: string) => kind !== 'move' || !facts(id)?.picture;
+const fadesIn = (kind: TransitionKind | FoundKind, facts: FactsOf, id: string) =>
+  (kind !== 'move' && !isTransformKind(kind)) || !facts(id)?.picture;
 const secs = (ms: number) => Math.round(ms) / 1000;
 
 /** Synthetic tracks for clips going to a new one: their index is out of film.html's range (planOf writes the insert). */
@@ -379,7 +385,7 @@ export function planTransition(model: EditModel, facts: FactsOf, kind: Transitio
   /* a cut with a transition on one track already: an overlap made this one in its place (its length and fades), else
      that one taken off first, in the same write */
   const there = cut.a && cut.b ? findTransitions(model, facts).find((x) => x.rest && x.a === cut.a && (x.rest === cut.b || x.b === cut.b)) : undefined;
-  if (there && (kind === 'dissolve' || kind === 'move' || kind === 'crossfade')) {
+  if (there && (kind === 'dissolve' || kind === 'move' || kind === 'crossfade' || isTransformKind(kind))) {
     const plan = resizeOneTrack(model, facts, there, durationMs, opts, kind);
     return 'error' in plan ? plan : { ...plan, pieces: [], replaced: { a: there.a, b: there.b } };
   }
@@ -403,8 +409,8 @@ export function planTransition(model: EditModel, facts: FactsOf, kind: Transitio
     const span = edge === 'in' ? { startMs: one.clip.startMs, endMs: one.clip.startMs + len2 } : { startMs: one.clip.endMs - len2, endMs: one.clip.endMs };
     return opsOf(d, fades, [whiteInsert(d, opts.whiteSrc, span, findInDraft(d, one.clip.id)!.track.index)]);
   };
-  /* a move wants two pictures */
-  if (kind === 'move' && (!a || !b || !facts(a.clip.id)?.picture || !facts(b.clip.id)?.picture)) return { error: 'none' };
+  /* a move or transform wants two pictures */
+  if ((kind === 'move' || isTransformKind(kind)) && (!a || !b || !facts(a.clip.id)?.picture || !facts(b.clip.id)?.picture)) return { error: 'none' };
   const said = (plan: TransitionPlan): TransitionPlan => ('error' in plan || !there ? plan : { ...plan, replaced: { a: there.a, b: there.b } });
   if (kind === 'fade-in') return said(fadeEdge((b ?? a)!, 'in', ms));
   if (kind === 'fade-out') return said(fadeEdge((a ?? b)!, 'out', ms));
@@ -631,7 +637,7 @@ function resizeOneTrack(model: EditModel, facts: FactsOf, tr: FilmTransition, du
   if (lockedIn(d, [...pairs.flatMap(({ h, r }) => [h.id, r.id]), ...outgoing.map((c) => c.id)])) return { error: 'locked' };
   const fa = facts(tr.a)?.fade ?? [0, 0];
   const lap = tr.endMs - tr.startMs;
-  const most = Math.min(lengthOf(a.clip) - (kind === 'move' ? 0 : fa[0]), ...pairs.map(({ r }) => lap + lengthOf(r) - REST_MIN_MS));
+  const most = Math.min(lengthOf(a.clip) - (kind === 'move' || isTransformKind(kind) ? 0 : fa[0]), ...pairs.map(({ r }) => lap + lengthOf(r) - REST_MIN_MS));
   const want = Math.max(1, Math.min(Math.round(durationMs), most));
   const delta = Math.abs(want - lap) < 0.5 ? 0 : want - lap;
   const rests = new Set(pairs.map(({ r }) => r.id));

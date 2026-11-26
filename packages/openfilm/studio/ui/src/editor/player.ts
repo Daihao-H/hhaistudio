@@ -26,7 +26,7 @@
  */
 
 import { SPEED_MAX, SPEED_MIN } from '../lib/playback-speed.ts';
-import { MEDIA_RATE_MAX, MEDIA_RATE_MIN, mediaPlays } from '../../../../src/film-doc.mjs';
+import { MEDIA_RATE_MAX, MEDIA_RATE_MIN, clipSpan, mediaPlays, sourceAt } from '../../../../src/film-doc.mjs';
 
 /** Sounds fetched at once; the others wait, the ones nearest to where the film is first. */
 const FETCHES = 3;
@@ -61,7 +61,7 @@ export function decodes(length: number | null): boolean {
  * balance (`−1…1`) or an equal-power pan. Both absent means untouched, which is the common case.
  */
 export type Sound = {
-  src: string; at: number; from: number; to: number; volume: number; speed: number; clip?: string; fade?: [number, number];
+  src: string; at: number; from: number; to: number; volume: number; speed: number; speedCurve?: { at: number; speed: number }[]; clip?: string; fade?: [number, number];
   channelVolume?: { left?: number; right?: number };
   panner?: { balance?: number; mode?: 'balance' | 'pan' };
 };
@@ -114,8 +114,9 @@ export function fadeSteps(local: number, length: number, fade: readonly [number,
 /** The mix's level now, by channel (left, right): its latest samples, as the audio meters read them. */
 export type MixSamples = [Float32Array<ArrayBuffer>, Float32Array<ArrayBuffer>];
 
-/** A sound's length on the film (s). */
-const lengthOf = (s: Sound) => (s.to - s.from) / s.speed;
+/** A sound's length on the film (s), integrated by the same source-time mapping as its picture. */
+const soundSpan = (s: Sound) => clipSpan({ src: s.src, time: [s.from, s.to], speed: s.speed, speedCurve: s.speedCurve }, s.to);
+const lengthOf = (s: Sound) => soundSpan(s).length;
 
 /**
  * The rate a sound's media element plays its file at, its pitch kept: its clip's speed by the viewer's, within what a
@@ -129,7 +130,49 @@ export function stretchRate(speed: number, rate: number): number | null {
 
 /** Where in its file a sound is at film second `t` (s). */
 export function fileTime(s: Sound, t: number): number {
-  return s.from + (t - s.at) * s.speed;
+  return sourceAt(soundSpan(s), Math.max(0, t - s.at), { src: s.src }, s.to);
+}
+
+export type CurveAudioInput = {
+  sampleRate: number; duration: number; numberOfChannels: number;
+  getChannelData: (channel: number) => Float32Array;
+};
+
+/** Continuous pitch-preserving overlap-add: each grain keeps the source pitch while its centre follows sourceAt. */
+export function curveAudio(s: Sound, input: CurveAudioInput): { sampleRate: number; length: number; channels: Float32Array[] } {
+  const span = soundSpan(s);
+  const sampleRate = input.sampleRate;
+  const length = Math.max(1, Math.round(span.length * sampleRate));
+  const channels = Array.from({ length: input.numberOfChannels }, () => new Float32Array(length));
+  const weights = new Float32Array(length);
+  const sourceChannels = Array.from({ length: input.numberOfChannels }, (_, channel) => input.getChannelData(channel));
+  const grain = 1024;
+  const hop = grain / 4;
+  const window = Float32Array.from({ length: grain }, (_, i) => 0.5 - 0.5 * Math.cos(2 * Math.PI * i / (grain - 1)));
+  for (let centre = grain / 2; centre < length + grain / 2; centre += hop) {
+    const sourceCentre = sourceAt(span, centre / sampleRate, { src: s.src }, s.to);
+    const sourceStart = (sourceCentre - grain / (2 * sampleRate)) * sampleRate;
+    const outputStart = centre - grain / 2;
+    for (let i = 0; i < grain; i += 1) {
+      const out = outputStart + i;
+      if (out < 0 || out >= length) continue;
+      const at = sourceStart + i;
+      const left = Math.floor(at);
+      const fraction = at - left;
+      weights[out] += window[i];
+      for (let channel = 0; channel < channels.length; channel += 1) {
+        const samples = sourceChannels[channel];
+        const a = left >= 0 && left < samples.length ? samples[left] : 0;
+        const b = left + 1 >= 0 && left + 1 < samples.length ? samples[left + 1] : 0;
+        channels[channel][out] += (a + (b - a) * fraction) * window[i];
+      }
+    }
+  }
+  for (let i = 0; i < length; i += 1) {
+    if (weights[i] <= 0) continue;
+    for (const channel of channels) channel[i] /= weights[i];
+  }
+  return { sampleRate, length, channels };
 }
 
 /** The balance a sound's panner sets, −1…1; a `pan` mode is applied by the stereo panner instead (see panOf). */
@@ -209,12 +252,12 @@ export function soundsDue(sounds: readonly Sound[], from: number, until: number,
  * A file's sound from the film's origin: its bytes to decode, 'stream' when it is too long to decode (LONG_SOUND: its
  * bytes are left unread, a media element streams it), null when there is no sound in it (204).
  */
-async function soundOf(url: string): Promise<ArrayBuffer | 'stream' | null> {
+async function soundOf(url: string, decodeLong = false): Promise<ArrayBuffer | 'stream' | null> {
   const r = await fetch(url);
   if (r.status === 204) return null;
   if (!r.ok) throw new Error(String(r.status));
   const told = r.headers.get(SOUND_LENGTH);
-  if (decodes(told == null ? null : Number(told))) return r.arrayBuffer();
+  if (decodeLong || decodes(told == null ? null : Number(told))) return r.arrayBuffer();
   void r.body?.cancel().catch(() => {});
   return 'stream';
 }
@@ -226,6 +269,7 @@ export class Player {
    * for one too long to decode (LONG_SOUND), played by a media element
    */
   private buffers = new Map<string, { version: number | undefined; buffer: Promise<AudioBuffer | 'stream' | null> }>();
+  private curves = new WeakMap<AudioBuffer, Map<string, AudioBuffer>>();
   private origin = '';
   private versionOf: (src: string) => number | undefined = () => undefined;
   private sounds: Sound[] = [];
@@ -289,7 +333,7 @@ export class Player {
     const ctx = this.context();
     let fetched = false;
     const t = this.time();
-    for (const s of [...this.sounds].filter((x) => x.speed === 1).sort((a, b) => awayFrom(a, t) - awayFrom(b, t))) {
+    for (const s of [...this.sounds].filter((x) => x.speed === 1 || x.speedCurve != null).sort((a, b) => awayFrom(a, t) - awayFrom(b, t))) {
       const version = this.versionOf(s.src);
       const had = this.buffers.get(s.src);
       /* a version not known on one side is taken as the same: the file was not seen to change */
@@ -300,7 +344,7 @@ export class Player {
       const url = this.soundUrl(s.src);
       const buffer = (async (): Promise<AudioBuffer | 'stream' | null> => {
         const done = await this.slot(s.src);
-        const got = await soundOf(url).finally(done);
+        const got = await soundOf(url, s.speedCurve != null).finally(done);
         return got instanceof ArrayBuffer ? ctx.decodeAudioData(got) : got;
       })().catch(() => null);
       this.buffers.set(s.src, { version, buffer });
@@ -518,14 +562,27 @@ export class Player {
       const s = this.sounds[i];
       /* its clip's speed by the viewer's beyond what a browser plays (MEDIA_RATE_MIN to _MAX): not heard here, the
          picture alone goes on (by its frames); an export mixes it from its file */
-      if (!mediaPlays(s.speed * this.rate)) continue;
-      if (stretchRate(s.speed, this.rate) != null) { this.voice(s, heard); continue; }
+      if (!s.speedCurve && !mediaPlays(s.speed * this.rate)) continue;
+      if (!s.speedCurve && stretchRate(s.speed, this.rate) != null) { this.voice(s, heard); continue; }
       void this.buffers.get(s.src)?.buffer.then((buffer) => {
         if (!buffer || !this.playing || this.heardLine !== heard) return;
         if (buffer === 'stream') this.voice(s, heard);
         else this.schedule(buffer, s, heard);
       });
     }
+  }
+
+  private curvedBuffer(buffer: AudioBuffer, s: Sound): AudioBuffer {
+    let byCurve = this.curves.get(buffer);
+    if (!byCurve) { byCurve = new Map(); this.curves.set(buffer, byCurve); }
+    const key = JSON.stringify([s.from, s.to, s.speedCurve]);
+    const made = byCurve.get(key);
+    if (made) return made;
+    const samples = curveAudio(s, buffer);
+    const output = this.context().createBuffer(samples.channels.length, samples.length, samples.sampleRate);
+    samples.channels.forEach((channel, i) => output.copyToChannel(new Float32Array(channel), i));
+    byCurve.set(key, output);
+    return output;
   }
 
   /** One sound, heard where `heard` puts it: from its start, or from where the film is when it starts late. */
@@ -539,21 +596,30 @@ export class Player {
     const soonest = ctx.currentTime + LEAD;
     const startFilm = Math.max(s.at, heard.t + Math.max(0, soonest - heard.at) * r);
     if (startFilm >= end) return;
-    const when = Math.max(soonest, ctxAt(startFilm));
-    const source = ctx.createBufferSource();
-    source.buffer = buffer;
-    const gain = this.fades(s, startFilm, when, ctxAt);
-    source.connect(gain);
-    const made: AudioNode[] = [gain];
-    this.channelStage(s, gain, made);
-    source.start(when, fileTime(s, startFilm), end - startFilm);
-    source.onended = () => {
-      const i = this.playingNodes.indexOf(source);
-      if (i >= 0) this.playingNodes.splice(i, 1);
-      /* the treatment's nodes would otherwise stay wired to the mix for the life of the page */
-      for (const node of made) { try { node.disconnect(); } catch { /* already apart */ } }
-    };
-    this.playingNodes.push(source);
+    const rendered = s.speedCurve?.length ? this.curvedBuffer(buffer, s) : null;
+    const parts = rendered
+      ? [{ startFilm: s.at, endFilm: end, from: 0, speed: 1 }]
+      : [{ startFilm, endFilm: end, from: fileTime(s, startFilm), speed: 1 }];
+    for (const part of parts) {
+      const localStart = Math.max(startFilm, part.startFilm);
+      if (localStart >= part.endFilm) continue;
+      const localWhen = Math.max(soonest, ctxAt(localStart));
+      const offset = part.from + (localStart - part.startFilm) * part.speed;
+      const source = ctx.createBufferSource();
+      source.buffer = rendered ?? buffer;
+      source.playbackRate.value = part.speed * r;
+      const gain = this.fades(s, localStart, localWhen, ctxAt);
+      source.connect(gain);
+      const made: AudioNode[] = [gain];
+      this.channelStage(s, gain, made);
+      source.start(localWhen, offset, rendered ? part.endFilm - localStart : (part.endFilm - localStart) * part.speed);
+      source.onended = () => {
+        const i = this.playingNodes.indexOf(source);
+        if (i >= 0) this.playingNodes.splice(i, 1);
+        for (const node of made) { try { node.disconnect(); } catch { /* already apart */ } }
+      };
+      this.playingNodes.push(source);
+    }
   }
 
   /**

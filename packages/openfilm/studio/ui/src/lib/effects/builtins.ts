@@ -8,6 +8,7 @@
  */
 import { EFFECT_IDS, defaultOf } from './defaults.ts';
 import { lutPart, primaryPart, wheelsPart } from './color-filter.ts';
+import { colorKeyPart, isColorKeyColor } from './color-key.ts';
 import { numberParam, stringParam } from './params.ts';
 import { registerEffect } from './registry.ts';
 import { cssBakedAdapter, noExportAdapter } from './export-map.ts';
@@ -213,12 +214,12 @@ export function registerBuiltins(): void {
     description: 'effects.color.wheels.description',
     icon: 'effects.color.wheels.icon',
     params: [
-      spec(EFFECT_IDS.colorWheels, 'shadowHue', 'effects.param.shadowHue', 'angle', { min: 0, max: 360, step: 1 }),
-      spec(EFFECT_IDS.colorWheels, 'shadowAmount', 'effects.param.shadowAmount', 'percent', { min: 0, max: 100, step: 1 }),
-      spec(EFFECT_IDS.colorWheels, 'midHue', 'effects.param.midHue', 'angle', { min: 0, max: 360, step: 1 }),
-      spec(EFFECT_IDS.colorWheels, 'midAmount', 'effects.param.midAmount', 'percent', { min: 0, max: 100, step: 1 }),
-      spec(EFFECT_IDS.colorWheels, 'highHue', 'effects.param.highHue', 'angle', { min: 0, max: 360, step: 1 }),
-      spec(EFFECT_IDS.colorWheels, 'highAmount', 'effects.param.highAmount', 'percent', { min: 0, max: 100, step: 1 }),
+      spec(EFFECT_IDS.colorWheels, 'shadowHue', 'effects.param.shadowHue', 'hue-pad', { min: 0, max: 360, step: 1, amountKey: 'shadowAmount', animatable: false }),
+      spec(EFFECT_IDS.colorWheels, 'shadowAmount', 'effects.param.shadowAmount', 'percent', { min: 0, max: 100, step: 1, animatable: false }),
+      spec(EFFECT_IDS.colorWheels, 'midHue', 'effects.param.midHue', 'hue-pad', { min: 0, max: 360, step: 1, amountKey: 'midAmount', animatable: false }),
+      spec(EFFECT_IDS.colorWheels, 'midAmount', 'effects.param.midAmount', 'percent', { min: 0, max: 100, step: 1, animatable: false }),
+      spec(EFFECT_IDS.colorWheels, 'highHue', 'effects.param.highHue', 'hue-pad', { min: 0, max: 360, step: 1, amountKey: 'highAmount', animatable: false }),
+      spec(EFFECT_IDS.colorWheels, 'highAmount', 'effects.param.highAmount', 'percent', { min: 0, max: 100, step: 1, animatable: false }),
     ],
     appliesTo: picture,
     preview: colorPreview(wheelsPart),
@@ -237,6 +238,28 @@ export function registerBuiltins(): void {
     ],
     appliesTo: picture,
     preview: colorPreview((params) => lutPart(stringParam(params, 'lut', ''), numberParam(params, 'strength', 100))),
+    export: cssBakedAdapter(),
+  });
+
+  registerEffect({
+    id: EFFECT_IDS.colorKey,
+    category: 'keying',
+    title: 'effects.keying.color.title',
+    description: 'effects.keying.color.description',
+    icon: 'effects.keying.color.icon',
+    params: [
+      spec(EFFECT_IDS.colorKey, 'keyColor', 'effects.param.keyColor', 'color', { validateColor: isColorKeyColor, animatable: false }),
+      spec(EFFECT_IDS.colorKey, 'tolerance', 'effects.param.tolerance', 'percent', { min: 0, max: 100, step: 1, animatable: false }),
+      spec(EFFECT_IDS.colorKey, 'softness', 'effects.param.softness', 'percent', { min: 0, max: 100, step: 1, animatable: false }),
+      spec(EFFECT_IDS.colorKey, 'spill', 'effects.param.spill', 'percent', { min: 0, max: 100, step: 1, animatable: false }),
+    ],
+    appliesTo: picture,
+    preview: colorPreview((params) => colorKeyPart(
+      stringParam(params, 'keyColor', String(defaultOf(EFFECT_IDS.colorKey, 'keyColor'))),
+      numberParam(params, 'tolerance', Number(defaultOf(EFFECT_IDS.colorKey, 'tolerance'))),
+      numberParam(params, 'softness', Number(defaultOf(EFFECT_IDS.colorKey, 'softness'))),
+      numberParam(params, 'spill', Number(defaultOf(EFFECT_IDS.colorKey, 'spill'))),
+    )),
     export: cssBakedAdapter(),
   });
 

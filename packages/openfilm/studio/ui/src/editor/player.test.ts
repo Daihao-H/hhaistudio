@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { anchorTime, decodes, EASE_STEP, LONG_SOUND, easedLead, fadeSteps, fileTime, joinAt, JUMP, panOf, sideGainsOf, soundsDue, stretchRate } from './player.ts';
 import { mediaPlays } from '../../../../src/film-doc.mjs';
+import * as player from './player.ts';
 
 test('a sound\'s fades as ramps: where it is now, then each corner after it', () => {
   /* 4 s long, 1 s in, 2 s out */
@@ -72,6 +73,32 @@ test('where in its file a sound is at a film second', () => {
   assert.equal(fileTime(s, 4), 10);
   assert.equal(fileTime(s, 5), 12);
   assert.equal(fileTime({ ...s, speed: 1 }, 6.5), 12.5);
+});
+
+test('a curved sound uses the shared source-time mapping and integrated duration', () => {
+  const s = { src: 'a.wav', at: 4, from: 2, to: 6, volume: 1, speed: 9,
+    speedCurve: [{ at: 0, speed: 1 }, { at: 2, speed: 3 }] };
+  assert.equal(fileTime(s, 4), 2);
+  assert.ok(Math.abs(fileTime(s, 4 + Math.log(2)) - 3) < 1e-12);
+  assert.equal(joinAt(s, { t: 0, at: 0 }, 4 + Math.log(3) + 2 / 3 + 0.01, 1, 4), null);
+});
+
+test('curved audio is continuously resampled at its integrated duration without changing pitch', async () => {
+  const render = (player as unknown as { curveAudio?: (sound: Parameters<typeof player.fileTime>[0], input: { sampleRate: number; duration: number; numberOfChannels: number; getChannelData: (channel: number) => Float32Array }) => { sampleRate: number; length: number; channels: Float32Array[] } }).curveAudio;
+  assert.equal(typeof render, 'function');
+  const sampleRate = 8000;
+  const source = new Float32Array(Math.round(sampleRate * 0.8));
+  for (let i = 0; i < source.length; i += 1) source[i] = Math.sin(2 * Math.PI * 440 * i / sampleRate) * 0.2;
+  const input = { sampleRate, duration: 0.8, numberOfChannels: 1, getChannelData: () => source };
+  const sound = { src: 'a.wav', at: 0, from: 0, to: 0.8, volume: 1, speed: 1, speedCurve: [{ at: 0, speed: 1 }, { at: 0.799, speed: 3 }] };
+  const output = render!(sound, input);
+  const span = { from: 0, to: 0.8, speedCurve: sound.speedCurve };
+  const expected = (await import('../../../../src/film-doc.mjs')).speedCurvePlayback(span).reduce((total, part) => total + part.length, 0);
+  assert.ok(Math.abs(output.length / sampleRate - expected) < 1 / sampleRate);
+  let crossings = 0;
+  for (let i = 1; i < output.length; i += 1) if (output.channels[0][i - 1] <= 0 && output.channels[0][i] > 0) crossings += 1;
+  const frequency = crossings / (output.length / sampleRate);
+  assert.ok(frequency > 410 && frequency < 470, `pitch moved to ${frequency} Hz`);
 });
 
 test('a sound whose file is ready only late joins where the film is then, not where loading began; ended, not at all', () => {

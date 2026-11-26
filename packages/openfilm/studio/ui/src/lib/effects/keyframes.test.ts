@@ -8,6 +8,7 @@ import {
 } from './keyframes.ts';
 import './builtins.ts';
 import { chainOf, chainToField } from './serialize.ts';
+import { fxAnimationsForFilm } from './export-css.ts';
 import type { EffectChain, EffectInstance, Keyframe } from './model.ts';
 
 /** Bezier arithmetic keeps a few decimals: compare a value by what a frame can show. */
@@ -165,6 +166,18 @@ test('a source second maps to a film second and back, so a frame can be sought',
   assert.equal(localTimeOf({}, 3), 3);
 });
 
+test('effect keyframe preview and seeking use the clip’s shared speed curve', () => {
+  const clip = {
+    at: 10, time: [2, 6], speed: 9,
+    speedCurve: [{ at: 0, speed: 1 }, { at: 1, speed: 3 }, { at: 2, speed: 2 }],
+  };
+  assert.ok(Math.abs(filmTimeOf(clip, 3) - (10 + Math.log(3) / 2)) < 1e-12);
+  assert.ok(Math.abs(sourceTimeOf(clip, filmTimeOf(clip, 3)) - 3) < 1e-12);
+  assert.ok(Math.abs(localTimeOf(clip, 4) - (Math.log(3) / 2 + Math.log(3 / 2))) < 1e-12);
+  assert.equal(sourceTimeOf(clip, 9), 2, 'before a curved clip its first source frame holds');
+  assert.equal(sourceTimeOf(clip, 20), 6, 'after a curved clip its last source frame holds');
+});
+
 test('only numeric parameters are offered for keyframing', () => {
   assert.deepEqual(animatableParams(EFFECT_IDS.brightness).map((spec) => spec.key), ['amount']);
   const stroke = animatableParams(EFFECT_IDS.stroke).map((spec) => spec.key);
@@ -183,6 +196,20 @@ test('isAnimatableParam is the one rule the dock and the inspector both read', (
   assert.equal(isAnimatableParam({ key: 'amount', kind: 'number', default: 0, animatable: false } as never), false);
   assert.equal(isAnimatableParam({ key: 'color', kind: 'color', default: '#fff' } as never), false);
   assert.equal(isAnimatableParam({ key: 'mode', kind: 'enum', default: 'a', options: [] } as never), false);
+});
+
+test('hand-edited keyframes on non-animatable parameters are ignored by reads, writes and exports', () => {
+  const keyed = inst(EFFECT_IDS.colorKey, { tolerance: 30 }, {
+    tolerance: [{ t: 0, value: 0 }, { t: 2, value: 100 }],
+  });
+  const animated = chain(keyed);
+  assert.equal(valueAt(keyed, 'tolerance', 1), 40, 'the illegal curve falls back to the effect default');
+  assert.deepEqual(keyframeTimesOf(animated), []);
+  assert.equal(chainHasKeyframes(animated), false);
+  assert.equal(chainAt(animated, 1), animated);
+  assert.equal(chainOf({ fx: animated }).effects[0]!.keyframes, undefined);
+  assert.deepEqual(fxAnimationsForFilm({ tracks: [{ clips: [{ id: 'c', src: 'a.mp4', fx: animated }] }] }), []);
+  assert.equal(setKeyframe(keyed, 'tolerance', 1, 50), keyed, 'the write boundary refuses a non-animatable parameter too');
 });
 
 test('shifting frames follows material that moved, and drops what falls before its start', () => {

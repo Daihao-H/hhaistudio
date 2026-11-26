@@ -41,6 +41,55 @@ test('original mode keeps plain retimed video as one complete source, without re
   }
 });
 
+test('rendered NLE clips bake each speed-curve section at 1x with adjacent frame spans', () => {
+  const curved = { ...sound, picture: undefined, speed: 9, from: 2, to: 8,
+    speedCurve: [{ at: 0, speed: 1 }, { at: 1, speed: 2 }, { at: 2, speed: 1 }] };
+  const timeline = planNleTimeline({ stage: { w: 160, h: 90 }, duration: 5, pictures: [], sounds: [curved] },
+    { title: 'Curve', fps: 30, audio: 'clips', media: 'link', mediaDir: '/out/media', footage: 'render' });
+  const clips = timeline.audio[0].clips;
+  assert.deepEqual(clips.map(({ start, end, in: inside, out, speed }) => [start, end, inside, out, speed]), [
+    [30, 51, 0, 21, undefined], [51, 72, 0, 21, undefined], [72, 192, 0, 120, undefined],
+  ]);
+  assert.equal(new Set(clips.map((clip) => clip.id)).size, 3);
+  assert.equal(timeline.files.length, 3);
+  const rate = 1 / Math.LN2;
+  assert.deepEqual(timeline.files.map((file) => file.job), [
+    { kind: 'transcode', from: picture.path, to: 'wav', segment: { from: 2, to: 3, speed: rate, seconds: 0.7 } },
+    { kind: 'transcode', from: picture.path, to: 'wav', segment: { from: 3, to: 4, speed: rate, seconds: 0.7 } },
+    { kind: 'transcode', from: picture.path, to: 'wav', segment: { from: 4, to: 8, speed: 1, seconds: 4 } },
+  ]);
+  assert.deepEqual(timeline.files.map((file) => file.durationFrames), [21, 21, 120]);
+});
+
+test('speed-curve bakes share sequence fades and gain without colliding media names', () => {
+  const curved = { ...sound, picture: undefined, speed: 9, from: 2, to: 8, fade: [0.5, 0.25],
+    speedCurve: [{ at: 0, speed: 1 }, { at: 1, speed: 2 }, { at: 2, speed: 1 }] };
+  const timeline = planNleTimeline({ stage: { w: 160, h: 90 }, duration: 12, pictures: [], sounds: [curved, { ...curved, id: 'again', at: 7 }] },
+    { title: 'Curves', fps: 30, audio: 'clips', media: 'link', mediaDir: '/out/media', footage: 'render' });
+  const clips = timeline.audio[0].clips;
+  assert.equal(clips.length, 6);
+  assert.ok(clips.every((clip) => clip.gain === 0.4 && clip.speed === undefined));
+  assert.deepEqual(clips.slice(0, 3).map((clip) => clip.levels), [
+    [{ when: 0, value: 0 }, { when: 15, value: 0.4 }],
+    [{ when: 0, value: 0.4 }],
+    [{ when: 0, value: 0.4 }, { when: 112, value: 0.4 }, { when: 120, value: 0 }],
+  ]);
+  assert.equal(new Set(timeline.files.map((file) => file.name.toLowerCase())).size, timeline.files.length);
+  assert.equal(new Set(timeline.files.map((file) => file.path.toLowerCase())).size, timeline.files.length);
+});
+
+test('a fade-in-only speed curve sustains gain after the ramp in every baked section', () => {
+  const curved = { ...sound, picture: undefined, speed: 9, from: 2, to: 8, fade: [0.5, 0],
+    speedCurve: [{ at: 0, speed: 1 }, { at: 1, speed: 2 }, { at: 2, speed: 1 }] };
+  const timeline = planNleTimeline({ stage: { w: 160, h: 90 }, duration: 8, pictures: [], sounds: [curved] },
+    { title: 'Curve fade in', fps: 30, audio: 'clips', media: 'link', mediaDir: '/out/media', footage: 'render' });
+  assert.deepEqual(timeline.audio[0].clips.map((clip) => clip.levels), [
+    [{ when: 0, value: 0 }, { when: 15, value: 0.4 }],
+    [{ when: 0, value: 0.4 }],
+    [{ when: 0, value: 0.4 }],
+  ]);
+});
+
 test('FCPXML retimes original video and its paired sound once, with unrelated connections on the sequence clock', () => {
   const plan = sourcePlan({ audioTracks: 'source' });
   const xml = fcpxmlDocument(plan, { cues: [{ startMs: 2000, durMs: 500, text: 'Still at two seconds' }] });

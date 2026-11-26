@@ -25,6 +25,7 @@ import type { Clip, Op, PropEdit, PropValue } from '../api.ts';
 import type { TimelineTrack } from './timeline-layout';
 import { MIN_BLOCK_MS, newTrackSide } from './timeline-drag.ts';
 import { frameMs } from './timecode.ts';
+import { curveDuration, curveSourceAtTime, curveTrimWindow, curveWindow, type SpeedCurvePoint } from './clip-speed.ts';
 
 /** Clips closer than this are touching: film.html rounds each time alone, to the millisecond. */
 export const TOUCH_MS = 1;
@@ -42,6 +43,10 @@ export interface EditClip {
   inMs: number;
   /** Source ms per film ms (`speed`); 1 without one. */
   speed: number;
+  /** Source-local playback rates; the scalar speed is ignored while this is present. */
+  speedCurve?: readonly SpeedCurvePoint[];
+  /** The source trim's out point in absolute source ms. */
+  trimToMs?: number;
   /** How long its source is, in source ms; Infinity when it has no end (a page holds its last frame). */
   sourceMs: number;
   /** A picture: no source to trim into, any length; its in point stays 0. */
@@ -148,9 +153,11 @@ export function editModelOf(tracks: readonly TimelineTrack[], links?: ReadonlyMa
       const sourceMs = still ? Infinity
         : b.sourceDurMs != null ? b.sourceDurMs
           : b.room?.tailMs != null ? srcEnd + b.room.tailMs * speed : Infinity;
+      const trimToMs = b.speedCurve?.length ? b.trimTo ?? b.sourceDurMs ?? srcEnd : undefined;
       const link = links?.get(b.clipId);
       track.clips.push({
         id: b.clipId, startMs: b.startMs, endMs: b.endMs, inMs, speed, sourceMs,
+        ...(b.speedCurve?.length ? { speedCurve: b.speedCurve, trimToMs } : {}),
         ...(still ? { still: true } : {}),
         ...(link ? { link } : {}),
         ...(b.cue ? { cue: true } : {}),
@@ -196,13 +203,20 @@ function draftOf(model: EditModel): Draft {
 }
 
 const lenOf = (c: EditClip): number => c.endMs - c.startMs;
-const srcEndOf = (c: EditClip): number => c.inMs + lenOf(c) * c.speed;
+const curveLengthOf = (c: EditClip): number => Math.max(0, ((c.trimToMs ?? c.sourceMs) - c.inMs) / 1000);
+const srcEndOf = (c: EditClip): number => c.speedCurve?.length && c.trimToMs != null
+  ? c.trimToMs : c.inMs + lenOf(c) * c.speed;
 /** How far the head can still be pulled out, in film ms. */
-const headRoomOf = (c: EditClip): number => (c.still ? Infinity : Math.max(0, c.inMs / c.speed));
+const headRoomOf = (c: EditClip): number => c.still ? Infinity
+  : c.speedCurve?.length ? curveDuration(c.speedCurve, c.inMs / 1000) * 1000 : Math.max(0, c.inMs / c.speed);
 /** How far the tail can still be pulled out, in film ms. */
-const tailRoomOf = (c: EditClip): number => (
-  c.still || !Number.isFinite(c.sourceMs) ? Infinity : Math.max(0, (c.sourceMs - srcEndOf(c)) / c.speed)
-);
+const tailRoomOf = (c: EditClip): number => {
+  if (c.still || !Number.isFinite(c.sourceMs)) return Infinity;
+  if (!c.speedCurve?.length) return Math.max(0, (c.sourceMs - srcEndOf(c)) / c.speed);
+  const out = (srcEndOf(c) - c.inMs) / 1000;
+  const rest = curveTrimWindow(c.speedCurve, curveLengthOf(c), out, (c.sourceMs - c.inMs) / 1000);
+  return rest ? curveDuration(rest, (c.sourceMs - srcEndOf(c)) / 1000) * 1000 : 0;
+};
 
 /**
  * How much more of its source a clip can show at one edge, in film ms: how far that edge can still be pulled out.
@@ -227,10 +241,50 @@ function find(d: Draft, id: string): { track: EditTrack; clip: EditClip } | null
 }
 
 /** The head moved to `ms`: the in point follows (a still keeps 0, its moment moves: `vin`). */
-function setStart(c: EditClip, ms: number): void {
-  if (!c.still) c.inMs = Math.max(0, c.inMs + (ms - c.startMs) * c.speed);
-  else c.vin = (c.vin ?? 0) + (ms - c.startMs);
-  c.startMs = ms;
+function setStart(c: EditClip, ms: number, minMs = -Infinity): void {
+  if (c.still) {
+    c.vin = (c.vin ?? 0) + (ms - c.startMs);
+    c.startMs = ms;
+  } else if (c.speedCurve?.length) {
+    const total = curveLengthOf(c);
+    const local = ms >= c.startMs
+      ? curveSourceAtTime(c.speedCurve, total, (ms - c.startMs) / 1000)
+      : -(ms - c.startMs) / 1000 * c.speedCurve[0]!.speed;
+    let cut = Math.round(local * 1000);
+    let next = curveTrimWindow(c.speedCurve, total, cut / 1000, total);
+    while (next && c.endMs - Math.round(curveDuration(next, total - cut / 1000) * 1000) < minMs && cut < total * 1000) {
+      cut += 1;
+      next = curveTrimWindow(c.speedCurve, total, cut / 1000, total);
+    }
+    if (next) {
+      c.inMs += cut;
+      c.speedCurve = next;
+      c.startMs = c.endMs - Math.round(curveDuration(next, total - cut / 1000) * 1000);
+    }
+  } else {
+    c.inMs = Math.max(0, c.inMs + (ms - c.startMs) * c.speed);
+    c.startMs = ms;
+  }
+}
+
+function setEnd(c: EditClip, ms: number, maxMs = Infinity): void {
+  if (c.still || !c.speedCurve?.length) {
+    c.endMs = ms;
+    return;
+  }
+  const total = curveLengthOf(c);
+  const local = curveSourceAtTime(c.speedCurve, total, (ms - c.startMs) / 1000);
+  let cut = Math.round(local * 1000);
+  let next = curveTrimWindow(c.speedCurve, total, 0, cut / 1000);
+  while (next && c.startMs + Math.round(curveDuration(next, cut / 1000) * 1000) > maxMs && cut > 0) {
+    cut -= 1;
+    next = curveTrimWindow(c.speedCurve, total, 0, cut / 1000);
+  }
+  if (next) {
+    c.speedCurve = next;
+    c.trimToMs = c.inMs + cut;
+    c.endMs = c.startMs + Math.round(curveDuration(next, cut / 1000) * 1000);
+  }
 }
 
 function shiftClip(c: EditClip, ms: number): void {
@@ -346,8 +400,29 @@ function mapThrough(ms: number, track: number, shifts: readonly Shift[]): number
 function cutAt(d: Draft, track: EditTrack, c: EditClip, ms: number): EditClip | null {
   if (!(ms > c.startMs + TOUCH_MS && ms < c.endMs - TOUCH_MS) || d.cut.has(c.id)) return null;
   const right: EditClip = { ...c, id: `${c.id}~b` };
-  setStart(right, ms);
-  c.endMs = ms;
+  if (c.speedCurve?.length) {
+    const total = curveLengthOf(c);
+    const local = curveSourceAtTime(c.speedCurve, total, (ms - c.startMs) / 1000);
+    let cut = Math.round(local * 1000);
+    let leftCurve = curveTrimWindow(c.speedCurve, total, 0, cut / 1000);
+    while (leftCurve && c.startMs + Math.round(curveDuration(leftCurve, cut / 1000) * 1000) > ms && cut > 0) {
+      cut -= 1;
+      leftCurve = curveTrimWindow(c.speedCurve, total, 0, cut / 1000);
+    }
+    const rightCurve = curveTrimWindow(c.speedCurve, total, cut / 1000, total);
+    if (!leftCurve || !rightCurve) return null;
+    const out = c.inMs + cut;
+    c.speedCurve = leftCurve;
+    c.trimToMs = out;
+    c.endMs = c.startMs + Math.round(curveDuration(leftCurve, cut / 1000) * 1000);
+    right.speedCurve = rightCurve;
+    right.inMs = out;
+    right.startMs = ms;
+    right.endMs = ms + Math.round(curveDuration(rightCurve, total - cut / 1000) * 1000);
+  } else {
+    setStart(right, ms);
+    c.endMs = ms;
+  }
   track.clips.push(right);
   d.cut.set(c.id, right);
   return right;
@@ -365,11 +440,11 @@ function clearRange(d: Draft, track: EditTrack, a: number, b: number, skip?: Rea
       const keepLeft = a - c.startMs >= PIECE_MIN_MS;
       const keepRight = c.endMs - b >= PIECE_MIN_MS;
       if (keepLeft && keepRight) cutAt(d, track, c, b);
-      if (keepLeft) c.endMs = a;
+      if (keepLeft) setEnd(c, a);
       else if (keepRight) setStart(c, b);
       else c.endMs = c.startMs;
     } else if (c.startMs < a) {
-      c.endMs = a;
+      setEnd(c, a);
     } else if (c.endMs > b) {
       setStart(c, b);
     } else {
@@ -431,13 +506,17 @@ function relinkCuts(d: Draft): void {
 /* ── linkage: what rides on the main track ── */
 
 /** A clip's moment of its footage at film ms `ms`: source ms, or for a still ms into it. */
-const momentAt = (c: EditClip, ms: number): number => (
-  c.still ? (c.vin ?? 0) + (ms - c.startMs) : c.inMs + (ms - c.startMs) * c.speed
-);
+const momentAt = (c: EditClip, ms: number): number => {
+  if (c.still) return (c.vin ?? 0) + (ms - c.startMs);
+  if (c.speedCurve?.length) return c.inMs + curveSourceAtTime(c.speedCurve, curveLengthOf(c), (ms - c.startMs) / 1000) * 1000;
+  return c.inMs + (ms - c.startMs) * c.speed;
+};
 
 /** Where on the film a clip shows a moment of its footage now; null when it does not show it (trimmed away). */
 function filmAtMoment(c: EditClip, at: number): number | null {
-  const ms = c.still ? c.startMs + (at - (c.vin ?? 0)) : c.startMs + (at - c.inMs) / c.speed;
+  const ms = c.still ? c.startMs + (at - (c.vin ?? 0))
+    : c.speedCurve?.length ? c.startMs + curveDuration(c.speedCurve, Math.max(0, (at - c.inMs) / 1000)) * 1000
+      : c.startMs + (at - c.inMs) / c.speed;
   return ms >= c.startMs - TOUCH_MS && ms < c.endMs - TOUCH_MS ? ms : null;
 }
 
@@ -562,6 +641,7 @@ function changedFields(was: EditClip, now: EditClip): Record<string, PropValue> 
   if (!now.still && Math.abs(now.inMs - was.inMs) >= 0.5) out.start = sec(Math.max(0, now.inMs));
   if (Math.abs(writtenEnd(now) - writtenEnd(was)) >= 0.5) out.end = sec(writtenEnd(now));
   if (now.speed !== was.speed) out.speed = now.speed === 1 ? null : now.speed;
+  if (JSON.stringify(now.speedCurve ?? null) !== JSON.stringify(was.speedCurve ?? null)) out.speedCurve = now.speedCurve ?? null;
   if ((now.link ?? null) !== (was.link ?? null)) out.link = now.link ?? null;
   return out;
 }
@@ -647,8 +727,8 @@ export function planCutRange(model: EditModel, range: { startMs: number; endMs: 
       if (c.startMs >= a - TOUCH_MS && c.endMs <= b + TOUCH_MS) { t.clips.splice(t.clips.indexOf(c), 1); continue; }
       if (c.startMs < a && c.endMs > b) {
         const right = cutAt(d, t, c, b);
-        c.endMs = a;
-        if (right) shiftClip(right, -len);
+        setEnd(c, a, a);
+        if (right) shiftClip(right, c.endMs - right.startMs);
         continue;
       }
       if (c.startMs < a) { c.endMs = a; continue; }
@@ -1021,9 +1101,8 @@ export function planSwap(model: EditModel, a: string, b: string): (EditPlan & { 
   const at = find(d, a);
   const bt = find(d, b);
   if (!at || !bt) return null;
-  if (at.track.locked || bt.track.locked) return null;
-  /* a cue stays on caption tracks: a cue and a clip never trade places */
-  if (Boolean(at.track.captions) !== Boolean(bt.track.captions)) return null;
+  /* cues stay on caption tracks: no swap involves one */
+  if (at.track.locked || bt.track.locked || at.track.captions || bt.track.captions) return null;
   const aStart = at.clip.startMs;
   const bStart = bt.clip.startMs;
   const aLen = lenOf(at.clip);
@@ -1039,7 +1118,7 @@ export function planSwap(model: EditModel, a: string, b: string): (EditPlan & { 
     at.track.clips.push(bt.clip);
   }
   const plan = planOf(d);
-  const marks = at.track === bt.track && overlap(at.clip, bt.clip) ? hardFadeEdits(d, [a, b]) : [];
+  const marks = hardFadeEdits(d, [a, b]);
   return { ...plan, ...(marks.length ? { ops: [...plan.ops, { op: 'props' as const, edits: marks }] } : {}), landMs: bStart };
 }
 
@@ -1047,11 +1126,11 @@ export function planSwap(model: EditModel, a: string, b: string): (EditPlan & { 
 
 /**
  * Two groups traded places (a clip and the clips linked to it, with another clip and its links): the two in hand trade
- * tracks and starts; a linked clip keeps its own track and takes its group's start delta, so a linked sound stays on
- * its sound track while its picture goes where the other picture was. Lengths and sources never change. Null when a
- * linked clip is missing or on a locked track (a partial swap would break the link), or when a cue is involved.
+ * tracks and starts; paired links trade tracks and starts too, while any unpaired link keeps its track and takes its
+ * group's start delta. Lengths and sources never change. Null when a linked clip is missing or on a locked track, or
+ * when a cue is involved. `paired` is true only when both groups have the same non-zero number of links.
  */
-export function planSwapGroups(model: EditModel, a: string, b: string, linkedA: readonly string[], linkedB: readonly string[]): (EditPlan & { landMs: number }) | null {
+export function planSwapGroups(model: EditModel, a: string, b: string, linkedA: readonly string[], linkedB: readonly string[]): (EditPlan & { landMs: number; paired: boolean }) | null {
   if (a === b) return null;
   const d = draftOf(model);
   const at = find(d, a);
@@ -1075,25 +1154,40 @@ export function planSwapGroups(model: EditModel, a: string, b: string, linkedA: 
   if (all.some((m) => m.track.locked || m.track.captions)) return null;
   const aStart = at.clip.startMs;
   const bStart = bt.clip.startMs;
+  const trade = (left: { track: EditTrack; clip: EditClip }, right: { track: EditTrack; clip: EditClip }): void => {
+    const leftStart = left.clip.startMs;
+    const rightStart = right.clip.startMs;
+    const leftLen = left.clip.endMs - leftStart;
+    const rightLen = right.clip.endMs - rightStart;
+    left.clip.startMs = rightStart;
+    left.clip.endMs = rightStart + leftLen;
+    right.clip.startMs = leftStart;
+    right.clip.endMs = leftStart + rightLen;
+    if (left.track !== right.track) {
+      left.track.clips = left.track.clips.filter((c) => c.id !== left.clip.id);
+      right.track.clips = right.track.clips.filter((c) => c.id !== right.clip.id);
+      right.track.clips.push(left.clip);
+      left.track.clips.push(right.clip);
+    }
+  };
   const shift = (m: { track: EditTrack; clip: EditClip }, deltaMs: number): void => {
     const len = m.clip.endMs - m.clip.startMs;
     m.clip.startMs += deltaMs;
     m.clip.endMs = m.clip.startMs + len;
   };
-  shift(at, bStart - aStart);
-  shift(bt, aStart - bStart);
-  for (const m of aRest) shift(m, bStart - aStart);
-  for (const m of bRest) shift(m, aStart - bStart);
-  /* the two in hand trade tracks too: their links keep theirs */
-  if (at.track !== bt.track) {
-    at.track.clips = at.track.clips.filter((c) => c.id !== a);
-    bt.track.clips = bt.track.clips.filter((c) => c.id !== b);
-    bt.track.clips.push(at.clip);
-    at.track.clips.push(bt.clip);
-  }
+  trade(at, bt);
+  const pairs = Math.min(aRest.length, bRest.length);
+  for (let i = 0; i < pairs; i += 1) trade(aRest[i]!, bRest[i]!);
+  for (const m of aRest.slice(pairs)) shift(m, bStart - aStart);
+  for (const m of bRest.slice(pairs)) shift(m, aStart - bStart);
   const plan = planOf(d);
   const marks = hardFadeEdits(d, [a, b, ...linkedA, ...linkedB]);
-  return { ...plan, ...(marks.length ? { ops: [...plan.ops, { op: 'props' as const, edits: marks }] } : {}), landMs: bStart };
+  return {
+    ...plan,
+    ...(marks.length ? { ops: [...plan.ops, { op: 'props' as const, edits: marks }] } : {}),
+    landMs: bStart,
+    paired: pairs > 0 && aRest.length === bRest.length,
+  };
 }
 
 /* ── trims ── */
@@ -1127,17 +1221,31 @@ function rangeOf(track: EditTrack, c: EditClip, kind: EdgeKind, moving: Readonly
   } else {
     /* the content moves with the hand: dragged right, earlier frames come into the clip */
     if (c.still) return [0, 0];
-    lo = Number.isFinite(c.sourceMs) ? -(c.sourceMs - srcEndOf(c)) / c.speed : -Infinity;
-    hi = c.inMs / c.speed;
+    lo = c.speedCurve?.length ? -tailRoomOf(c) : Number.isFinite(c.sourceMs) ? -(c.sourceMs - srcEndOf(c)) / c.speed : -Infinity;
+    hi = headRoomOf(c);
   }
   return [Math.min(lo, 0), Math.max(hi, 0)];
 }
 
-function applyEdge(c: EditClip, kind: EdgeKind, ms: number): void {
-  if (kind === 'start') setStart(c, c.startMs + ms);
-  else if (kind === 'end') c.endMs += ms;
+function applyEdge(c: EditClip, kind: EdgeKind, ms: number, bounds?: { start?: number; end?: number }): void {
+  if (kind === 'start') setStart(c, c.startMs + ms, bounds?.start);
+  else if (kind === 'end') setEnd(c, c.endMs + ms, bounds?.end);
   else if (kind === 'shift') shiftClip(c, ms);
-  else c.inMs = Math.max(0, c.inMs - ms * c.speed);
+  else if (c.speedCurve?.length) {
+    const total = curveLengthOf(c);
+    const seconds = Math.abs(ms) / 1000;
+    const filmLength = curveDuration(c.speedCurve, total);
+    const local = ms >= 0
+      ? -curveSourceAtTime(c.speedCurve, total, seconds)
+      : total - curveSourceAtTime(c.speedCurve, total, filmLength - seconds);
+    const next = curveWindow(c.speedCurve, local, total + local, lenOf(c) / 1000);
+    if (next) {
+      const shift = Math.round(local * 1000);
+      c.inMs += shift;
+      if (c.trimToMs != null) c.trimToMs += shift;
+      c.speedCurve = next;
+    }
+  } else c.inMs = Math.max(0, c.inMs - ms * c.speed);
 }
 
 /**
@@ -1162,7 +1270,10 @@ export function planEdges(model: EditModel, moves: readonly EdgeMove[], deltaMs:
   }
   /* `+ 0`: no -0 from a fence at 0 */
   const amount = (live.length ? Math.min(Math.max(deltaMs, Math.min(lo, 0)), Math.max(hi, 0)) : 0) + 0;
-  if (amount) for (const { m, at } of live) applyEdge(at.clip, m.kind, amount);
+  if (amount) for (const { m, at } of live) applyEdge(at.clip, m.kind, amount, {
+    start: at.clip.startMs + Math.max(lo, amount),
+    end: at.clip.endMs + Math.min(hi, amount),
+  });
   carry(d, rides);
   const plan = planOf(d);
   const marks = sw.overlap ? hardFadeEdits(d, live.map(({ m }) => m.id)) : [];
@@ -1202,13 +1313,24 @@ export function planRippleTrim(
   }
   if (!grow) return { ...planOf(d), deltaMs: 0 };
   for (const { clip } of parts) {
-    if (edge === 'start' && !clip.still) clip.inMs = Math.max(0, clip.inMs - grow * clip.speed);
+    if (edge === 'start' && clip.speedCurve?.length) {
+      const total = curveLengthOf(clip);
+      const local = grow < 0 ? curveSourceAtTime(clip.speedCurve, total, -grow / 1000)
+        : -grow / 1000 * clip.speedCurve[0]!.speed;
+      const next = curveTrimWindow(clip.speedCurve, total, local, total);
+      if (next) {
+        clip.inMs += Math.round(local * 1000);
+        clip.speedCurve = next;
+      }
+    } else if (edge === 'start' && !clip.still) clip.inMs = Math.max(0, clip.inMs - grow * clip.speed);
     else if (edge === 'start') clip.vin = (clip.vin ?? 0) - grow;
-    clip.endMs += grow;
+    if (edge === 'end') setEnd(clip, clip.endMs + grow);
+    else clip.endMs += grow;
   }
-  rippleAt(d, point, grow, tracks, skip, bound);
+  const shift = edge === 'end' ? main.clip.endMs - point : grow;
+  rippleAt(d, point, shift, tracks, skip, bound);
   carry(d, rides);
-  return { ...planOf(d), deltaMs: edge === 'end' ? grow : -grow };
+  return { ...planOf(d), deltaMs: edge === 'end' ? shift : -grow };
 }
 
 /**
@@ -1244,7 +1366,8 @@ export function planSpeed(
   const parts = ids.map((id) => find(d, id)).filter((x): x is { track: EditTrack; clip: EditClip } => Boolean(x && !x.track.locked && !x.clip.still));
   const main = parts[0];
   if (!main || !(speed > 0)) return emptyPlan();
-  const grow = (c: EditClip) => (lenOf(c) * c.speed) / speed - lenOf(c);
+  const sourceDur = (c: EditClip) => c.speedCurve?.length ? curveLengthOf(c) * 1000 : lenOf(c) * c.speed;
+  const grow = (c: EditClip) => sourceDur(c) / speed - lenOf(c);
   if (!opts.ripple) {
     const head = opts.edge === 'start';
     const slowest = slowestOf(parts, head);
@@ -1253,6 +1376,7 @@ export function planSpeed(
       if (head) clip.startMs -= grow(clip);
       else clip.endMs += grow(clip);
       clip.speed = speed;
+      delete clip.speedCurve;
     }
     carry(d, rides);
     return planOf(d);
@@ -1264,6 +1388,7 @@ export function planSpeed(
   for (const { clip } of parts) {
     clip.endMs += grow(clip);
     clip.speed = speed;
+    delete clip.speedCurve;
   }
   rippleAt(d, point, by, tracks, skip, bound);
   carry(d, rides);
@@ -1286,7 +1411,7 @@ function slowestOf(parts: readonly { track: EditTrack; clip: EditClip }[], head:
       if (!next.length) continue;
       free = Math.max(0, Math.min(...next.map((x) => x.startMs)) - clip.endMs);
     }
-    slowest = Math.max(slowest, (lenOf(clip) * clip.speed) / (lenOf(clip) + free));
+    slowest = Math.max(slowest, (clip.speedCurve?.length ? curveLengthOf(clip) * 1000 : lenOf(clip) * clip.speed) / (lenOf(clip) + free));
   }
   return slowest;
 }

@@ -8,10 +8,10 @@ import { useT } from '@/i18n';
 import { Tooltip } from '../Tooltip';
 import { effectDefOf, unknownDefOf } from '@/lib/effects/registry.ts';
 import { acceptsEffectDrag } from '@/lib/effects/catalog-drag.ts';
-import { paramsWithDefaults } from '@/lib/effects/params.ts';
+import { paramsWithDefaults, numberParam } from '@/lib/effects/params.ts';
 import { isAnimatableParam, keyframesOf, neighborKeyframes, valueAt } from '@/lib/effects/keyframes.ts';
 import { EffectParamControl, type KeyframeControls } from './EffectParamControl';
-import type { EffectInstance, EffectParamValue } from '@/lib/effects/model.ts';
+import type { EffectInstance, EffectParamPatch, EffectParamValue } from '@/lib/effects/model.ts';
 
 /** How the panel wires keyframes into an ordinary (non-fixed) card; absent when the panel has no playhead (E-13). */
 export type CardKeyframes = {
@@ -43,13 +43,15 @@ export function EffectCard({
   onRemove?: () => void;
   onDragStart?: (index: number) => void;
   onDrop?: (index: number) => void;
-  onParamPreview?: (key: string, value: EffectParamValue) => void;
-  onParamCommit: (key: string, value: EffectParamValue) => void;
+  onParamPreview?: (patch: EffectParamPatch) => void;
+  onParamCommit: (patch: EffectParamPatch) => void;
 }) {
   const t = useT();
   const def = effectDefOf(inst.effectId) ?? unknownDefOf(inst.effectId);
   const unknown = effectDefOf(inst.effectId) === undefined;
   const params = fixedId ? fixedParams ?? {} : paramsWithDefaults(inst, effectDefOf(inst.effectId));
+  const pairedKeys = new Set(def.params.flatMap((spec) => spec.kind === 'hue-pad' && spec.amountKey ? [spec.amountKey] : []));
+  const visibleParams = def.params.filter((spec) => !pairedKeys.has(spec.key));
   const active = inst.enabled;
 
   return (
@@ -123,7 +125,7 @@ export function EffectCard({
           </pre>
         ) : (
           <div className="flex flex-col gap-1 border-t border-[var(--border)] px-2 py-1.5">
-            {def.params.map((spec, position) => {
+            {visibleParams.map((spec, position) => {
               const frames = keyframes && !fixedId ? keyframesOf(inst, spec.key) : [];
               /* E-13: a keyframed parameter reads what the playhead says; before any keyframe the committed value */
               const shown = frames.length ? valueAt(inst, spec.key, keyframes!.at) : params[spec.key] ?? spec.default;
@@ -143,14 +145,25 @@ export function EffectCard({
                   onNext: () => { keyframes.onSelect(spec.key); if (neighbors.next) keyframes.onSeek(neighbors.next.t); },
                 }
                 : undefined;
+              const preview = onParamPreview
+                ? (patch: EffectParamPatch) => { keyframes?.onSelect(spec.key); onParamPreview(patch); }
+                : undefined;
               return (
                 /* the first field is marked so an effect just added from the catalogue can put the cursor in it */
                 <div key={spec.key} {...(position === 0 ? { 'data-fx-param-first': '' } : {})}>
                   <EffectParamControl spec={spec} value={shown}
                     disabled={disabled || !active && !fixedId}
-                    {...(onParamPreview ? { onPreview: (value) => { keyframes?.onSelect(spec.key); onParamPreview(spec.key, value); } } : {})}
+                    {...(preview ? { onPreview: (value) => preview({ [spec.key]: value }) } : {})}
                     {...(controls ? { keyframe: controls } : {})}
-                    onCommit={(value) => onParamCommit(spec.key, value)} />
+                    {...(spec.kind === 'hue-pad' && spec.amountKey ? {
+                      pair: {
+                        amountKey: spec.amountKey,
+                        amount: numberParam(params, spec.amountKey, Number(spec.default) || 0),
+                        onPreview: preview ?? (() => {}),
+                        onCommit: onParamCommit,
+                      },
+                    } : {})}
+                    onCommit={(value) => onParamCommit({ [spec.key]: value })} />
                 </div>
               );
             })}

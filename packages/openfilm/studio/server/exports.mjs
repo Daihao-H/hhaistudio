@@ -78,7 +78,7 @@ import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } 
 import { fileURLToPath } from 'node:url';
 import { FilmPage, launch } from '../../src/host.mjs';
 import { alphaCompositeFilter, broken, encoders, FRAMES_709, hardwareEncoder, hardwareOptions, onTheChip, prores709, proresOptions } from '../../src/encoders.mjs';
-import { COMMAND_ROOM, filmSound, filterScriptOption, kill as killProcess, mix, open } from '../../src/shared.mjs';
+import { audioClips, COMMAND_ROOM, filmSound, filterScriptOption, kill as killProcess, mix, open } from '../../src/shared.mjs';
 import { buildMixGraph, createMixChain, normalizeChain, stemPlan } from '../../src/audio-mix.mjs';
 import { readMixChain } from './mix-chain.mjs';
 import { defaultWorkers, machine } from '../../src/render.mjs';
@@ -309,6 +309,19 @@ const ALPHA_CODECS = new Set(['vp9', 'prores4444', 'hevc_alpha', 'png']);
 const CODECS = ['h264', 'hevc', 'vp9', 'prores422hq', 'prores4444', 'hevc_alpha', 'png'];
 const CODEC_EXT = /** @type {Record<VideoCodec, string>} */ ({ h264: '.mp4', hevc: '.mp4', vp9: '.webm', prores422hq: '.mov', prores4444: '.mov', hevc_alpha: '.mov', png: '.zip' });
 const SOUND_CODECS = /** @type {Record<string, string[]>} */ ({ wav: ['-c:a', 'pcm_s16le'], m4a: ['-c:a', 'aac', '-b:a', '256k'], mp3: ['-c:a', 'libmp3lame', '-b:a', '256k'] });
+
+/** Move an oversized filter graph off the command line while leaving every other argument in place.
+ * @param {string[]} args @param {string} scriptOption @param {string} scriptPath
+ */
+export function filterGraphCommand(args, scriptOption, scriptPath) {
+  const index = args.indexOf('-filter_complex');
+  const length = args.reduce((total, arg) => total + arg.length + 1, 0);
+  if (index < 0 || args[index + 1] === undefined || length <= COMMAND_ROOM) return { args, script: null };
+  return {
+    script: scriptPath,
+    args: [...args.slice(0, index), scriptOption, scriptPath, ...args.slice(index + 2)],
+  };
+}
 
 /** What a file of this ask is called, before its extension. @param {string} project @param {ExportAsk} ask */
 function baseName(project, ask) {
@@ -1114,7 +1127,7 @@ export function createExports({ onChange = () => {}, captions = subtitlesForExpo
 
   /**
    * 把影片的声音变成混音链的输入；链里缺少的轨道补一条空轨道（只读补，不写回项目的 `.film/mix.json`）。
-   * @param {import('../../src/audio-mix.mjs').MixChain} chain @param {string} root @param {{ file: string, at?: number, from?: number, to?: number, volume?: number, channels?: number, speed?: number, fade?: { in: number, out: number, length: number, skip: number }, channelVolume?: { left?: number, right?: number }, panner?: { balance?: number, mode?: 'balance' | 'pan' } }[]} clips
+   * @param {import('../../src/audio-mix.mjs').MixChain} chain @param {string} root @param {{ file: string, at?: number, from?: number, to?: number, volume?: number, channels?: number, speed?: number, speedCurve?: { at: number, speed: number }[], speedCurveOffset?: number, fade?: { in: number, out: number, length: number, skip: number }, audioFx?: import('../../src/audio-fx.mjs').AudioFx[], channelVolume?: { left?: number, right?: number }, panner?: { balance?: number, mode?: 'balance' | 'pan' } }[]} clips
    * @param {number} duration
    */
   function chainInputs(chain, root, clips, duration) {
@@ -1129,7 +1142,10 @@ export function createExports({ onChange = () => {}, captions = subtitlesForExpo
       channels: c.channels,
       /* 片段自己的变速与淡入淡出（shared.mjs 的 audioClips 已算好），走混音链时不能丢 */
       speed: c.speed,
+      speedCurve: c.speedCurve,
+      speedCurveOffset: c.speedCurveOffset,
       fade: c.fade,
+      audioFx: c.audioFx,
       /* 片段自己的通道处理（E-09）同理：走混音链与不走混音链要听到同一个声音 */
       channelVolume: c.channelVolume,
       panner: c.panner,
@@ -1151,7 +1167,14 @@ export function createExports({ onChange = () => {}, captions = subtitlesForExpo
    */
   async function mixThroughChain(root, chain, clips, duration, out, codec, signal) {
     const graph = buildMixGraph(chain, chainInputs(chain, root, clips, duration));
-    await run([...graph.args, ...codec, out], signal);
+    const script = `${out}.${process.pid}.filter`;
+    const command = filterGraphCommand([...graph.args, ...codec, out], await filterScriptOption(), script);
+    if (command.script) await writeFile(script, graph.filter, 'utf8');
+    try {
+      await run(command.args, signal);
+    } finally {
+      if (command.script) await tidy(script);
+    }
   }
 
   /**
@@ -1173,7 +1196,14 @@ export function createExports({ onChange = () => {}, captions = subtitlesForExpo
     const args = [...plan.args];
     plan.stems.forEach((stem, i) => args.push('-map', stem.label, ...SOUND_CODECS[format], made[i].part));
     if (signal.aborted) throw new Error('cancelled');
-    await run(args, signal);
+    const script = join(dir, `${base}.${job.id}.filter`);
+    const command = filterGraphCommand(args, await filterScriptOption(), script);
+    if (command.script) await writeFile(script, plan.filter, 'utf8');
+    try {
+      await run(command.args, signal);
+    } finally {
+      if (command.script) await tidy(script);
+    }
     /** @type {string[]} */
     const outputs = [];
     for (const [i, item] of made.entries()) {
@@ -1446,7 +1476,7 @@ export function createExports({ onChange = () => {}, captions = subtitlesForExpo
       await mkdir(scratch, { recursive: true });
       await filmElsewhere(root, scratch, { stage: doc.stage, tracks: doc.tracks.map((t) => ({ clips: t.clips })) });
       const probe = await open(scratch, { root });
-      /** @type {{ id: string, at: number, end: number, from: number, to: number, speed: number, native: number | null, w: number | null, h: number | null,
+      /** @type {{ id: string, at: number, end: number, from: number, to: number, speed: number, speedCurve?: { at: number; speed: number }[], native: number | null, w: number | null, h: number | null,
        * fade: [number, number] | null, hasEffect: boolean, draftStyle: import('./jianying.mjs').DraftStyle | null, fit: string | null, position: string | null,
        * animationTiming?: { durations: number[], delays: number[] } }[]} */
       let loaded;
@@ -1465,6 +1495,7 @@ export function createExports({ onChange = () => {}, captions = subtitlesForExpo
           const hasEffect = Boolean(css && (css.maskImage !== 'none' || css.clipPath !== 'none' || css.filter !== 'none' || css.opacity !== '1' || timing));
           const draftStyle = css ? { opacity: Number(css.opacity), maskImage: css.maskImage, maskComposite: css.maskComposite, simple } : null;
           return { id: c.id, at: c.at, end: c.end, from: c.span.from, to: c.span.to, speed: c.span.speed,
+            ...(Array.isArray(c.span.speedCurve) ? { speedCurve: c.span.speedCurve } : {}),
             /* the player's effective fade: the clip's own, with a same-track overlap's automatic crossfade over it */
             fade: Array.isArray(c.fade) && c.fade.length === 2 ? c.fade : null,
             hasEffect, draftStyle,
@@ -1541,6 +1572,7 @@ export function createExports({ onChange = () => {}, captions = subtitlesForExpo
             const f = await factsOf(path);
             if (f.hasAudio) {
               sounds.push({ id: row.id, src: row.src, path, at: c.at, from: c.from, to: c.to, speed: c.speed, volume,
+                ...(c.speedCurve ? { speedCurve: c.speedCurve } : {}),
                 enabled: heard, role: soundStem(row.src), track: ti, sourceRow: sourceRows.get(row.id), facts: f, ...(kind === 'video' ? { picture: row.id } : {}), ...(fade ? { fade } : {}) });
             }
           }
@@ -1559,9 +1591,10 @@ export function createExports({ onChange = () => {}, captions = subtitlesForExpo
           if (!part.length) continue;
           if (signal.aborted) throw new Error('cancelled');
           const file = join(scratch, `${role}.wav`);
-          await mix(part.map((x) => ({ file: x.path, at: x.at, from: x.from, to: x.to, volume: x.volume, speed: x.speed,
-            ...(x.fade ? { fade: { in: x.fade[0], out: x.fade[1], length: (x.to - x.from) / x.speed, skip: 0 } } : {}) })),
-            duration || 0.001, file, SOUND_CODECS.wav);
+          /* The same shared expansion as preview and audio export: each curve segment gets its effective rate and
+             placement, while the fade remains on the whole clip's film clock. */
+          const clips = part.flatMap((sound) => audioClips(root, FILM_FILE, [sound]));
+          await mix(clips, duration || 0.001, file, SOUND_CODECS.wav);
           stems.set(role, file);
         }
       }

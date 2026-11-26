@@ -2,8 +2,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { applyDrag } from './timeline-drag.ts';
 import {
-  SPEED_STOPS, canChangeSpeed, edgeHeld, exactSpeed, lengthAtSpeed, roundSpeed, sliderKeyPosition, speedAtPosition, speedDragEdge, speedForLength,
-  speedPosition, speedRoomMs,
+  SPEED_STOPS, canChangeSpeed, curveDuration, curveEnd, curveRateAt, curveSourceAtTime, curveTrimWindow, curveWindow, edgeHeld, exactSpeed, lengthAtSpeed, makeSpeedCurve, moveCurvePoint,
+  roundSpeed, sliderKeyPosition, speedAtPosition, speedDragEdge, speedForLength, speedPosition, speedRoomMs,
 } from './clip-speed.ts';
 
 test('videos and sounds playing a part of their source have a speed; stills and pages do not', () => {
@@ -13,6 +13,7 @@ test('videos and sounds playing a part of their source have a speed; stills and 
   assert.equal(canChangeSpeed({ kind: 'video', src: 'a.mp4', anchor: { trimFrom: 0, still: true } }), false);
   assert.equal(canChangeSpeed({ kind: 'mg', src: 'title.html', anchor: {} }), false);
   assert.equal(canChangeSpeed({ kind: 'video', src: 'a.mp4' }), false);
+  assert.equal(canChangeSpeed({ kind: 'video', src: 'a.mp4', anchor: { trimFrom: 0 }, speedCurve: [{ at: 0, speed: 1 }, { at: 1, speed: 2 }] }), false);
 });
 
 test('the speed is the source over the new length: on the hundredth when let go anywhere', () => {
@@ -111,7 +112,67 @@ test('a typed speed is kept as typed, to the ten-thousandth, inside the range', 
   assert.equal(exactSpeed(1000), 100);
 });
 
-test('the slider\'s keys: the arrows a step (⇧ five), Page Up / Down a tenth, Home and End its ends; others none', () => {
+test('speed-curve presets stay inside the trimmed source and share the runtime duration', () => {
+  assert.equal(curveEnd(4), 3.999);
+  assert.equal(curveEnd(0.002), 0);
+  assert.deepEqual(makeSpeedCurve('constant', 4, 1.5), [{ at: 0, speed: 1.5 }, { at: 2, speed: 1.5 }, { at: 3.999, speed: 1.5 }]);
+  assert.deepEqual(makeSpeedCurve('ease-in', 4, 1).map((point) => point.speed), [1, 1.5, 2]);
+  assert.deepEqual(makeSpeedCurve('ease-out', 4, 2).map((point) => point.speed), [1, 1.5, 2]);
+  assert.deepEqual(makeSpeedCurve('s-curve', 4, 1).map((point) => point.speed), [1, 2, 1]);
+  assert.ok(Math.abs(curveDuration(makeSpeedCurve('ease-in', 4, 1), 4) - 4 * Math.log(2)) < 0.001);
+});
+
+test('dragging a curve point keeps source times ordered and the last point before the trim end', () => {
+  const curve = makeSpeedCurve('s-curve', 4, 1);
+  assert.deepEqual(moveCurvePoint(curve, 1, 1.25, 3, 4)[1], { at: 1.25, speed: 3 });
+  assert.deepEqual(moveCurvePoint(curve, 0, 2, 2, 4)[0], { at: 0, speed: 2 });
+  assert.equal(moveCurvePoint(curve, 2, 4, 2, 4)[2].at, 3.999);
+  assert.ok(moveCurvePoint(curve, 1, 0, 2, 4)[1].at > curve[0].at);
+  assert.ok(moveCurvePoint(curve, 1, 4, 2, 4)[1].at < curve[2].at);
+});
+
+test('a curve window preserves its source-local rates and integrated duration', () => {
+  const curve = [{ at: 0, speed: 1 }, { at: 2, speed: 3 }];
+  assert.equal(curveRateAt(curve, 0.5), 1.5);
+  const left = curveWindow(curve, 0, 1.25);
+  const right = curveWindow(curve, 1.25, 4);
+  assert.equal(right![0].at, 0);
+  assert.equal(right![0].speed, 2.25);
+  assert.ok(right!.every((point) => point.at < 2.75));
+  assert.ok(Math.abs(curveDuration(left!, 1.25) + curveDuration(right!, 2.75) - curveDuration(curve, 4)) < 0.002);
+  assert.equal(curveWindow(curve, 0, 0.001), null);
+});
+
+test('a slipped curve keeps its first rebased rate and fits the remaining rates to the original film duration', () => {
+  const curve = [{ at: 0, speed: 1 }, { at: 2, speed: 1.5 }, { at: 2.594, speed: 1.6485491172588054 }];
+  const original = curveDuration(curve, 2.595);
+  const slipped = curveWindow(curve, 0.5, 3.095, original)!;
+  assert.ok(Math.abs(slipped[0].speed - curveRateAt(curve, 0.5)) < 0.000001);
+  assert.ok(Math.abs(curveDuration(slipped, 2.595) - original) < 0.000001, `${curveDuration(slipped, 2.595)} != ${original}`);
+  assert.ok(slipped.every((point, index) => index === 0 || point.at > slipped[index - 1].at));
+  assert.ok(slipped.every((point) => point.at < 2.595));
+});
+
+test('trimming beyond the current curve holds its edge rates while preserving interior points', () => {
+  const curve = [{ at: 0, speed: 1 }, { at: 2, speed: 3 }];
+  assert.deepEqual(curveTrimWindow(curve, 4, 0.5, 3), curveWindow(curve, 0.5, 3));
+  const extended = curveTrimWindow(curve, 4, -1, 5)!;
+  assert.deepEqual(extended[0], { at: 0, speed: 1 });
+  assert.deepEqual(extended[1], { at: 1, speed: 1 });
+  assert.deepEqual(extended[2], { at: 3, speed: 3 });
+  assert.deepEqual(extended.at(-1), { at: 5.999, speed: 3 });
+  assert.equal(curveTrimWindow(curve, 4, 2, 5)![0].speed, 3);
+  assert.equal(curveTrimWindow(curve, 4, -2, -1.999), null);
+});
+
+test('film time inverts through the shared curve mapping', () => {
+  const curve = [{ at: 0, speed: 1 }, { at: 1.5, speed: 3 }];
+  const first = 1.5 * Math.log(3) / 2;
+  assert.ok(Math.abs(curveSourceAtTime(curve, 3, first) - 1.5) < 0.0001);
+  assert.ok(Math.abs(curveSourceAtTime(curve, 3, first + 0.1 / 3) - 1.6) < 0.0001);
+});
+
+test("the slider's keys: the arrows a step (⇧ five), Page Up / Down a tenth, Home and End its ends; others none", () => {
   assert.ok(Math.abs(sliderKeyPosition('ArrowRight', 0.5)! - 0.51) < 1e-9);
   assert.ok(Math.abs(sliderKeyPosition('ArrowDown', 0.5, true)! - 0.45) < 1e-9);
   assert.ok(Math.abs(sliderKeyPosition('PageUp', 0.5)! - 0.6) < 1e-9);

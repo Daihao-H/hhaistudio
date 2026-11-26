@@ -5,7 +5,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSyn
 import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createExports, diskFull, exportCapabilities, exportsRoot, ExportError, frameBox, dimsForShortEdge, keepChanges, projectFiles, projectSizes, shareOf, writableFolder } from './exports.mjs';
+import { createExports, diskFull, exportCapabilities, exportsRoot, ExportError, filterGraphCommand, frameBox, dimsForShortEdge, keepChanges, projectFiles, projectSizes, shareOf, writableFolder } from './exports.mjs';
 import { encoders, hardwareEncoder } from '../../src/encoders.mjs';
 import { allocateLanes, containMotion, fadeKeyframes, frameSpan, nleRate, ownLook, planNleTimeline, probeSource, xmemlDocument } from './nle.mjs';
 import { fcpxmlDocument } from './fcpxml.mjs';
@@ -63,6 +63,16 @@ before(() => {
 });
 
 const project = (name = 'Tiny', path = root) => ({ id: 'p', name, path });
+
+test('a long mixer command moves its filter graph to a script without changing inputs or outputs', () => {
+  const short = ['-vn', '-i', 'tone.wav', '-filter_complex', 'anullsrc[out]', '-map', '[out]', 'out.wav'];
+  assert.deepEqual(filterGraphCommand(short, '-/filter_complex', 'mix.filter'), { args: short, script: null });
+  const args = ['-vn', '-i', 'tone.wav', '-filter_complex', `anullsrc${'x'.repeat(25_000)}[out]`, '-map', '[out]', 'out.wav'];
+  const long = filterGraphCommand(args, '-filter_complex_script', 'mix.filter');
+  assert.equal(long.script, 'mix.filter');
+  assert.deepEqual(long.args, ['-vn', '-i', 'tone.wav', '-filter_complex_script', 'mix.filter', '-map', '[out]', 'out.wav']);
+});
+
 const CUES = [{ startMs: 0, durMs: 900, text: 'Hello there', speaker: 'Ann' }, { startMs: 800, durMs: 800, text: 'And welcome' }];
 /* the person turned subtitles off in the editor: an export asked to burn them still does */
 const subtitles = async () => ({ cues: CUES, style: { ...parseFilmSubtitleStyle(null), on: false } });
@@ -559,6 +569,31 @@ test('the sound: the mix and the stems, by where each sound is, each named for w
   assert.deepEqual(footage.outputs.map((f) => f.slice(exportsRoot().length + 1)), ['Shot - mix.wav', 'Shot - voice.wav', 'Shot - footage.wav']);
 });
 
+test('a curved NLE stem follows the curve’s source timing and integrated film duration', { ...ffmpeg, timeout: 180_000 }, async () => {
+  const folder = join(scratch, 'CurvedStem');
+  mkdirSync(folder, { recursive: true });
+  /* A burst in the middle distinguishes real curve playback from playing the whole source at its first rate. */
+  execFileSync('ffmpeg', ['-v', 'error', '-y', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=4',
+    '-af', 'atrim=start=0.9:end=1.1,adelay=900|900,apad=whole_dur=4', join(folder, 'voice.wav')]);
+  writeFileSync(join(folder, 'film.html'), filmHtml({ stage: { w: 64, h: 36 }, tracks: [{ clips: [{
+    id: 'voice', src: 'voice.wav', time: [0, 4], speed: 9,
+    speedCurve: [{ at: 0, speed: 1 }, { at: 1, speed: 2 }, { at: 2, speed: 1 }],
+  }] }] }));
+  const done = await exported({ kind: 'nle', audio: 'stems', media: 'link', subtitles: false }, 'CurvedStem', folder);
+  const stem = done.outputs.find((file) => file.endsWith('CurvedStem - voice.wav'));
+  assert.ok(stem, done.outputs.join('\n'));
+  const seconds = Number(execFileSync('ffprobe', ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', stem]).toString());
+  /* Source 0→2 integrates to 2 ln(2) film seconds; source 2→4 holds 1× for another 2 s. */
+  assert.ok(Math.abs(seconds - (2 * Math.log(2) + 2)) < 0.05, `${seconds}s`);
+  /* Source 0.9→1.1 maps to ln(1.9)→ln(2.1), so the burst must be audible around 0.69 s.
+     A scalar flattening leaves it at 0.9 s; output length alone cannot detect that. */
+  const pcm = execFileSync('ffmpeg', ['-v', 'error', '-ss', '0.66', '-t', '0.06', '-i', stem,
+    '-map', '0:a:0', '-ac', '1', '-ar', '44100', '-f', 's16le', '-']);
+  let peak = 0;
+  for (let i = 0; i < pcm.length; i += 2) peak = Math.max(peak, Math.abs(pcm.readInt16LE(i)));
+  assert.ok(peak > 1000, `the curve maps the source burst into the stem; PCM peak ${peak}`);
+});
+
 test('the project\'s mix chain: gain heard in the mix, stems by track or by bus', ffmpeg, async () => {
   /* 平均电平由 volumedetect 量，链上的 -6 dB 应当听得出来 */
   const meanDb = (file) => {
@@ -635,6 +670,30 @@ test('the project\'s mix chain keeps each clip\'s speed and fades', ffmpeg, asyn
   assert.equal(stem.outputs.length, 1);
   const stemSeconds = Number(execFileSync('ffprobe', ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', stem.outputs[0]]).toString());
   assert.ok(Math.abs(stemSeconds - 0.5) < 0.1, `the track's stem is the sped-up clip: ${stemSeconds}`);
+});
+
+test('the project\'s mix chain keeps a speed curve in the full mix and track stems', { ...ffmpeg, timeout: 180_000 }, async () => {
+  const folder = join(scratch, 'CurvedMix');
+  mkdirSync(join(folder, '.film'), { recursive: true });
+  execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=4',
+    '-af', 'atrim=start=0.9:end=1.1,adelay=900|900,apad=whole_dur=4', join(folder, 'voice.wav')]);
+  writeFileSync(join(folder, 'film.html'), filmHtml({ stage: { w: 64, h: 36 }, tracks: [{ clips: [{
+    id: 'voice', src: 'voice.wav', time: [0, 4], speed: 9,
+    speedCurve: [{ at: 0, speed: 1 }, { at: 1, speed: 2 }, { at: 2, speed: 1 }],
+  }] }] }));
+  writeFileSync(join(folder, '.film', 'mix.json'), JSON.stringify({ tracks: [{ id: 'voice' }] }));
+
+  const mixed = await exported({ kind: 'audio', format: 'wav' }, 'CurvedMix', folder);
+  const stem = await exported({ kind: 'audio', format: 'wav', mix: false, stems: 'track' }, 'CurvedMix stem', folder);
+  for (const file of [mixed.out, stem.outputs[0]]) {
+    const seconds = Number(execFileSync('ffprobe', ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', file]).toString());
+    assert.ok(Math.abs(seconds - (2 * Math.log(2) + 2)) < 0.08, `${file}: ${seconds}s`);
+    const pcm = execFileSync('ffmpeg', ['-v', 'error', '-ss', '0.66', '-t', '0.06', '-i', file,
+      '-map', '0:a:0', '-ac', '1', '-ar', '44100', '-f', 's16le', '-']);
+    let peak = 0;
+    for (let i = 0; i < pcm.length; i += 2) peak = Math.max(peak, Math.abs(pcm.readInt16LE(i)));
+    assert.ok(peak > 1000, `${file}: the mapped source burst is audible, PCM peak ${peak}`);
+  }
 });
 
 test('scene stills: the middle of each picture clip, zipped; a poster: one frame', ffmpeg, async () => {

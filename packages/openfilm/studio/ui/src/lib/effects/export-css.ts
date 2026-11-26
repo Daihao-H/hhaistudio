@@ -13,7 +13,7 @@
 import { composeFxCss } from './preview-css.ts';
 import { declarations } from '../../../../../src/film-doc.mjs';
 import { chainOf } from './serialize.ts';
-import { chainAt, chainHasKeyframes, curveOf, isLinearCurve, keyframeTimesOf, localTimeOf, sourceTimeOf } from './keyframes.ts';
+import { animatableKeyframeEntries, chainAt, chainHasKeyframes, curveOf, isLinearCurve, keyframeTimesOf, localTimeOf, sourceTimeOf } from './keyframes.ts';
 import type { EffectChain, MediaKind } from './model.ts';
 
 /** One clip's effect patch: CSS properties to set (or clear, with null) on its element at render time. */
@@ -25,7 +25,7 @@ export type FxCssPatch = {
 
 type FxClip = {
   id?: string; fx?: unknown; style?: string; src?: string; sound?: boolean; kind?: string;
-  at?: number; time?: readonly number[]; speed?: number;
+  at?: number; time?: readonly number[]; speed?: number; speedCurve?: readonly { at: number; speed: number }[];
 };
 
 /**
@@ -145,7 +145,7 @@ function animationTimes(chain: EffectChain): number[] {
   const extra = new Set<number>();
   for (const inst of chain.effects) {
     if (!inst.enabled || !inst.keyframes) continue;
-    for (const points of Object.values(inst.keyframes)) {
+    for (const [, points] of animatableKeyframeEntries(inst)) {
       const sorted = [...points].sort((a, b) => a.t - b.t);
       for (let i = 0; i < sorted.length - 1 && room > 0; i += 1) {
         const a = sorted[i]!;
@@ -218,7 +218,7 @@ export function fxAnimationsForFilm(
       const kind = clipMediaKind(clip);
       const css = typeof clip.style === 'string' ? clip.style : '';
       const raw = times.map((t) => ({
-        offset: localTimeOf(clip as { time?: readonly number[]; speed?: number }, t),
+        offset: localTimeOf(clip, t),
         set: patchOfChain(clip, kind, chainAt(chain, t))?.set ?? {},
       }));
       const duration = Math.max(1e-3, ...raw.map((stop) => stop.offset));

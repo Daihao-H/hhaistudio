@@ -23,9 +23,27 @@ export function waveformColumns(
   inMs: number,
   durMs: number,
   width: number,
+  sourceAt?: (filmMs: number) => number | null,
 ): number[] {
   const { peaks } = wave;
   const count = Math.max(1, Math.round(width));
+  if (sourceAt) {
+    if (wave.durationMs <= 0) return Array.from({ length: count }, () => 0);
+    return Array.from({ length: count }, (_, x) => {
+      const fromMs = inMs + x * durMs / count;
+      const toMs = inMs + (x + 1) * durMs / count;
+      const from = sourceAt(fromMs);
+      const to = sourceAt(toMs);
+      if (from == null || to == null || !Number.isFinite(from) || !Number.isFinite(to)) return 0;
+      const first = from / wave.durationMs * peaks.length;
+      const last = to / wave.durationMs * peaks.length;
+      let peak = 0;
+      for (let i = Math.max(0, Math.floor(first)); i < Math.min(peaks.length, Math.ceil(last)); i++) {
+        peak = Math.max(peak, peaks[i]!);
+      }
+      return peak;
+    });
+  }
   const from = wave.durationMs > 0 ? inMs / wave.durationMs * peaks.length : 0;
   const span = wave.durationMs > 0 ? durMs / wave.durationMs * peaks.length : peaks.length;
   const per = span / count;

@@ -5,6 +5,7 @@
  * cover that much of the video after the playhead. The still looks as the video does (its box, class and style).
  */
 import type { Clip, Op } from '../api.ts';
+import { curveSourceMs } from './curve-timing.ts';
 import { planRoom, type EditMode, type EditModel, type Switches } from './timeline-edit.ts';
 import { snapToFrame } from './timecode.ts';
 import type { TimelineBlock } from './timeline-layout';
@@ -13,9 +14,10 @@ import type { TimelineBlock } from './timeline-layout';
 export const FREEZE_MS = 3000;
 
 /** The moment of the clip's file the playhead is on (ms), or null when the playhead is not on the clip. */
-export function freezeSourceMs(block: Pick<TimelineBlock, 'startMs' | 'endMs' | 'inMs' | 'speed'>, atMs: number): number | null {
+export function freezeSourceMs(block: Pick<TimelineBlock, 'startMs' | 'endMs' | 'inMs' | 'speed' | 'speedCurve' | 'trimTo' | 'sourceDurMs' | 'anchor'>, atMs: number): number | null {
   if (!(atMs >= block.startMs && atMs < block.endMs)) return null;
-  return Math.round((block.inMs ?? 0) + (atMs - block.startMs) * (block.speed ?? 1));
+  const curved = curveSourceMs(block, atMs);
+  return Math.round(curved ?? (block.inMs ?? 0) + (atMs - block.startMs) * (block.speed ?? 1));
 }
 
 export interface FreezeSpec extends Partial<Switches> {

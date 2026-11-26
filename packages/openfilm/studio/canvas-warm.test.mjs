@@ -9,13 +9,16 @@ import { openProject } from './server/projects.mjs';
 import { startStudio } from './server/server.mjs';
 
 const pageTab = (page, id) => page.locator(`[data-workspace-page-tab="${id}"]`);
-const currentPage = (page, id) => page.locator(`[data-workspace-page-tab="${id}"][aria-selected="true"]`);
-async function showPage(page, id) { if (!await currentPage(page, id).count()) await pageTab(page, id).click(); }
-async function expectPage(page, id, message) {
-  const selected = page.locator('[data-workspace-page-tab][aria-selected="true"]');
-  assert.equal(await selected.count(), 1, message);
-  assert.equal(await selected.getAttribute('data-workspace-page-tab'), id, message);
+const currentPage = (page, id) => page.locator(`[data-workspace-page="${id}"]`);
+/* Canvas keeps its tab; the edit is a structure of the layout menu. */
+async function showPage(page, id) {
+  if (await currentPage(page, id).count()) return;
+  if (id === 'canvas') return pageTab(page, 'canvas').click();
+  await page.locator('[data-layout-trigger]').click();
+  await page.locator(`[data-layout-page="${id}"]`).click();
+  await page.keyboard.press('Escape');
 }
+async function expectPage(page, id, message) { assert.equal(await currentPage(page, id).count(), 1, message ?? `on the ${id} page`); }
 
 async function withBoard(nodes, run) {
   const scratch = await mkdtemp(join(tmpdir(), 'of-canvas-warm-'));
@@ -44,7 +47,7 @@ async function withBoard(nodes, run) {
     } catch (error) {
       console.error(await page.evaluate(() => ({
         ready: document.querySelector('[data-studio-canvas]')?.getAttribute('data-canvas-ready'),
-        page: document.querySelector('[data-workspace-page-tab][aria-selected="true"]')?.getAttribute('data-workspace-page-tab'),
+        page: document.querySelector('[data-workspace-page]')?.getAttribute('data-workspace-page'),
         loading: document.querySelector('[data-canvas-loading]')?.textContent,
       })), errors);
       throw error;

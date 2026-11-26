@@ -23,6 +23,17 @@ test('the playhead\'s moment of the clip\'s file: its in point plus the time int
   assert.equal(freezeSourceMs({ startMs: 10_000, endMs: 14_000 }, 14_000), null);
 });
 
+test('a freeze frame follows the shared source-time curve instead of the scalar first rate', () => {
+  const curved = {
+    startMs: 10_000, endMs: 11_954.771, inMs: 2000, trimTo: 6000, speed: 9,
+    speedCurve: [{ at: 0, speed: 1 }, { at: 1, speed: 3 }, { at: 2, speed: 2 }],
+  };
+  /* ln(3)/2 film seconds reaches source-local 1 s under the 1→3 ramp: 2 s + 1 s. */
+  assert.equal(freezeSourceMs(curved, 10_549.306), 3000);
+  assert.equal(freezeSourceMs(curved, 10_000), 2000);
+  assert.equal(freezeSourceMs(curved, curved.endMs), null);
+});
+
 test('an insert cuts the video at the playhead, the still goes in, and the rest moves on 3 s', () => {
   const m = model();
   const ops = planFreeze(m, { clip: shot as never, track: 0, atMs: 3000, still: 'assets/shot-frame-3s.png', mode: 'insert' })!;

@@ -9,6 +9,7 @@ const categories: Readonly<Record<string, InspectorTab>> = {
   text: 'text',
   wordart: 'wordart',
   motion: 'motion',
+  tracking: 'motion',
   adjust: 'adjust',
   filter: 'adjust',
   effects: 'effects',

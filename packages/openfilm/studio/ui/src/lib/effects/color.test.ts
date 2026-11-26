@@ -9,7 +9,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import './index.ts';
 import {
-  CURVE_SAMPLES, hueTint, identityTable, isIdentity, primarySaturation, primaryTables, tableAttr, wheelTables,
+  CURVE_SAMPLES, huePadPoint, huePadValue, hueTint, identityTable, isIdentity, primarySaturation, primaryTables, tableAttr, wheelTables,
 } from './color-tables.ts';
 import { decodeLut, encodeLut, lutMatrix, lutNameOf, lutTables, parseCube, type CubeLut } from './lut.ts';
 import { FX_LUT_ID, lutPart, primaryPart, wheelsPart } from './color-filter.ts';
@@ -122,6 +122,27 @@ test('decodeLut refuses what an import never writes', () => {
   assert.equal(lutNameOf(''), '');
 });
 
+/* ── the two-dimensional wheel control ── */
+
+test('a wheel position converts between hue and strength in all four quadrants', () => {
+  assert.deepEqual(huePadValue(1, 0), { hue: 0, amount: 100 });
+  assert.deepEqual(huePadValue(0, -1), { hue: 90, amount: 100 });
+  assert.deepEqual(huePadValue(-1, 0), { hue: 180, amount: 100 });
+  assert.deepEqual(huePadValue(0, 1), { hue: 270, amount: 100 });
+  assert.deepEqual(huePadValue(0, 0), { hue: 0, amount: 0 });
+});
+
+test('a wheel marker is bounded, wraps its hue, and reads back to the same position', () => {
+  assert.deepEqual(huePadPoint(450, 50), huePadPoint(90, 50));
+  assert.deepEqual(huePadPoint(0, 150), huePadPoint(0, 100));
+  const point = huePadPoint(210, 60);
+  const value = huePadValue(point.x, point.y);
+  assert.ok(Math.abs(value.hue - 210) < 1e-9);
+  assert.equal(value.amount, 60);
+  assert.equal(huePadValue(2, 2).amount, 100);
+  assert.equal(huePadValue(Number.NaN, 0).amount, 0);
+});
+
 /* ── the curves ── */
 
 test('a hue reads as its own RGB direction around zero', () => {
@@ -221,6 +242,20 @@ test('the three grading cards sit in the colour category and export by baking th
   /* the export runs the same CSS, so it is supported rather than "planned" */
   assert.equal(exportCapabilityOf('color.lut'), 'supported');
   assert.equal(exportCapabilityOf('color.wheels'), 'supported');
+});
+
+test('each grading wheel is one two-dimensional control with its paired strength', () => {
+  const def = effectDefOf('color.wheels')!;
+  const controls = def.params.filter((spec) => spec.kind === 'hue-pad');
+  assert.deepEqual(controls.map((spec) => [spec.key, spec.amountKey]), [
+    ['shadowHue', 'shadowAmount'], ['midHue', 'midAmount'], ['highHue', 'highAmount'],
+  ]);
+  for (const spec of controls) {
+    const amount = def.params.find((one) => one.key === spec.amountKey);
+    assert.equal(amount?.kind, 'percent');
+    assert.equal(amount?.animatable, false);
+    assert.equal(spec.animatable, false);
+  }
 });
 
 test('a card left at its defaults writes no parameters into the document', () => {

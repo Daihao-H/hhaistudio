@@ -29,7 +29,7 @@
 import { spawn } from 'node:child_process';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { clipKind, declarations, pictureRect, soundRole } from '../../src/film-doc.mjs';
+import { clipKind, clipSpan, declarations, pictureRect, soundRole, speedCurvePlayback } from '../../src/film-doc.mjs';
 import { exactRate } from '../../src/rate.mjs';
 
 /**
@@ -46,10 +46,10 @@ import { exactRate } from '../../src/rate.mjs';
  *   computes them (contain, centered, when not said)
  * @typedef {'voice' | 'music' | 'sfx' | 'footage'} SoundRole
  *   A sound's stem (see soundStem)
- * @typedef {{ id: string, src: string, path: string, at: number, from: number, to: number, speed: number, volume: number,
+ * @typedef {{ id: string, src: string, path: string, at: number, from: number, to: number, speed: number, speedCurve?: { at: number; speed: number }[], volume: number,
  *   enabled: boolean, role: SoundRole, track?: number, sourceRow?: string, picture?: string, facts: SourceFacts | null, fade?: [number, number] }} NleSound
- *   A sound: the source seconds [from, to) at `speed`, placed at film second `at`; `picture`: the footage clip it is
- *   the sound of; `fade`: its fades in and out, film seconds (fitted to its length)
+ *   A sound: the source seconds [from, to) at `speed` (or along `speedCurve`), placed at film second `at`; `picture`:
+ *   the footage clip it is the sound of; `fade`: its fades in and out, film seconds (fitted to its length)
  * @typedef {{ stage: { w: number, h: number }, duration: number, pictures: NlePicture[], sounds: NleSound[] }} NleFilm
  * @typedef {{ title: string, fps: number, audio: 'clips' | 'stems', media: 'copy' | 'link', mediaDir: string,
  *   stems?: SoundRole[], audioTracks?: 'roles' | 'source', alpha?: NleAlpha, editable?: boolean, footage?: 'auto' | 'source' | 'render' }} NlePlanOptions
@@ -403,11 +403,46 @@ export function planNleTimeline(film, opts) {
     /** @type {Map<string, { start: number, end: number, clip: NleClip }[]>} */
     const byGroup = new Map();
     for (const s of film.sounds) {
-      const length = (s.to - s.from) / s.speed;
+      const curveSpan = !editable && s.speedCurve?.length
+        ? clipSpan({ src: s.src, time: [s.from, s.to], speed: s.speed, speedCurve: s.speedCurve }, s.to, `sound ${s.id}`) : null;
+      const length = curveSpan?.length ?? (s.to - s.from) / s.speed;
       if (!(length > 0)) continue;
       const span = frameSpan(s.at, s.at + length, rate);
       const len = span.end - span.start;
       if (len <= 0) continue;
+      if (curveSpan) {
+        /* Editors cannot carry this curve as source speed: bake its source-local sections as adjacent 1× WAVs.
+           Each cut rounds on the sequence clock, so the sections meet on a frame and their files match those frames. */
+        const faded = Boolean(s.fade && (s.fade[0] > 0 || s.fade[1] > 0));
+        const gain = Math.min(3.98109, s.volume);
+        const levels = faded && s.fade ? fadeKeyframes(s.fade, len, gain, rate) : undefined;
+        for (const [i, part] of speedCurvePlayback(curveSpan).entries()) {
+          const partSpan = frameSpan(s.at + part.at, s.at + part.at + part.length, rate);
+          const partLen = partSpan.end - partSpan.start;
+          if (partLen <= 0) continue;
+          const named = `${stemOf(s.src)} curve ${i + 1} x${round6(part.speed)}${faded ? ' fade' : ''}`;
+          const file = addFile({
+            ...mediaPath(named, 'wav'), durationFrames: partLen,
+            job: { kind: 'transcode', from: s.path, to: 'wav', segment: {
+              from: s.from + part.from, to: s.from + part.to, speed: part.speed, seconds: partLen / rate.fps,
+            } },
+            audio: { channels: s.facts?.channels ?? 2, sampleRate: 48_000 },
+          });
+          /** @type {NleClip} */
+          const clip = {
+            id: clipId(), name: `${s.id} ${i + 1}`, fileId: file.id, start: partSpan.start, end: partSpan.end,
+            in: 0, out: reach(file, partLen), enabled: s.enabled,
+            ...(sourceTracks && s.picture ? { linkGroup: `footage-${s.picture}` } : {}),
+            ...(Math.abs(s.volume - 1) > 1e-6 ? { gain: round6(gain) } : {}),
+            ...(levels ? { levels: fadeKeyframesBetween(levels, partSpan.start - span.start, partSpan.end - span.start) } : {}),
+          };
+          const group = sourceTracks ? `track-${s.track}` : s.role;
+          const list = byGroup.get(group) ?? [];
+          list.push({ start: clip.start, end: clip.end, clip });
+          byGroup.set(group, list);
+        }
+        continue;
+      }
       const linked = s.picture ? footage.get(s.picture) : undefined;
       const own = linked && Math.abs(s.speed - (editable ? linked.picture.speed : 1)) < 1e-6 && Math.abs(linked.picture.from - s.from) < 0.002 && Math.abs(linked.picture.at - s.at) < 0.002;
       /** @type {NleFile} */
@@ -487,6 +522,24 @@ export function fadeKeyframes(fade, frames, gain, rate) {
     keys.push({ when: frames, value: 0 });
   }
   return keys;
+}
+
+/** @param {{ when: number, value: number }[]} keys @param {number} start @param {number} end */
+function fadeKeyframesBetween(keys, start, end) {
+  const valueAt = (/** @type {number} */ frame) => {
+    const next = keys.findIndex((key) => key.when >= frame);
+    if (next < 0) return keys.at(-1)?.value ?? keys[0].value;
+    if (next === 0) return keys[0].value;
+    const a = keys[next - 1], b = keys[next];
+    return round6(a.value + (b.value - a.value) * (frame - a.when) / (b.when - a.when));
+  };
+  /** @type {{ when: number, value: number }[]} */
+  const local = [{ when: 0, value: valueAt(start) }];
+  for (const key of keys) if (key.when > start && key.when <= end) local.push({ when: key.when - start, value: key.value });
+  const frames = end - start;
+  const last = local.at(-1);
+  if (last && last.when < frames && valueAt(end) !== last.value) local.push({ when: frames, value: valueAt(end) });
+  return local;
 }
 
 /* ── xmeml ──────────────────────────────────────────────────────────────── */

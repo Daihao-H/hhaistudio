@@ -42,6 +42,22 @@ test('enums, colors and booleans fall back to the declared default when unreadab
   assert.equal(clampParam(7, def.params[3]!), false);
 });
 
+test('color specs apply their validator across reading and writing', () => {
+  const validated: EffectDef = {
+    ...def,
+    params: def.params.map((spec) => spec.key === 'color'
+      ? { ...spec, validateColor: (value) => /^#[\da-f]{6}$/i.test(value) }
+      : spec),
+  };
+  const invalid = inst({ color: 'not-a-color' });
+  const valid = inst({ color: ' #123456 ' });
+  assert.equal(clampParam('not-a-color', validated.params[2]!), '#ffffff');
+  assert.equal(normalizeParams(invalid.params, validated).color, '#ffffff');
+  assert.equal(paramsWithDefaults(invalid, validated).color, '#ffffff');
+  assert.deepEqual(paramsForWrite(invalid, validated), {});
+  assert.equal(paramsForWrite(valid, validated).color, '#123456');
+});
+
 test('only non-default params are written; unknown keys survive in deterministic order', () => {
   assert.deepEqual(paramsForWrite(inst({ amount: 0, mode: 'a', color: '#ffffff', on: false }), def), {});
   assert.deepEqual(paramsForWrite(inst({ amount: 15, mode: 'b', extra: 1, zzz: true }), def), {

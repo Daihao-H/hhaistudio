@@ -23,3 +23,33 @@ export function detachedStageBounds(viewer: ScreenRect, pointerStart: ScreenPoin
     height: Math.round(viewer.height),
   };
 }
+
+interface DockTargetObserver {
+  observe(target: Element): void;
+  disconnect(): void;
+}
+
+interface DockTargetObservers {
+  resize: new (callback: () => void) => DockTargetObserver;
+  mutation: new (callback: () => void) => DockTargetObserver & { observe(target: Element, options: MutationObserverInit): void };
+}
+
+export function watchViewerDockTarget(
+  element: Element,
+  report: () => void,
+  targetWindow: Window,
+  observers: DockTargetObservers = { resize: ResizeObserver, mutation: MutationObserver },
+): () => void {
+  const resize = new observers.resize(report);
+  const mutation = new observers.mutation(report);
+  resize.observe(element);
+  mutation.observe(element, { attributes: true, attributeFilter: ['style'] });
+  targetWindow.addEventListener('resize', report);
+  targetWindow.addEventListener('move', report);
+  return () => {
+    resize.disconnect();
+    mutation.disconnect();
+    targetWindow.removeEventListener('resize', report);
+    targetWindow.removeEventListener('move', report);
+  };
+}

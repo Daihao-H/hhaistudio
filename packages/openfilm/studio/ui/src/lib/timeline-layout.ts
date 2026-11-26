@@ -7,7 +7,9 @@
  */
 import { layerBlocks } from '../../../server/track-layout.mjs';
 import { clipSpan } from '../../../../src/film-doc.mjs';
+import { curveDuration, curveWindow } from './clip-speed.ts';
 import { fileStem, filmSrcIsLibrary, filmTrackBadges, filmTrackKind, filmTrackPrefix, type FilmBox } from './film.ts';
+import type { FilmAudioFx } from '../../../../src/film-doc.d.mts';
 
 import { DISPLAY_FPS, exactRate } from './timecode.ts';
 import { trimFence } from './timeline-drag.ts';
@@ -393,8 +395,14 @@ export interface TimelineBlock {
    * and the clip shows only `[inMs, inMs + length)` of it.
    */
   inMs?: number;
-  /** Source ms per film ms (the clip's `speed`); absent = 1. The block covers `[inMs, inMs + length × speed)` of its source. */
+  /** Source ms per film ms (the clip's `speed`); absent = 1. With a curve this is its first rate. */
   speed?: number;
+  /** Piecewise-linear source-local playback rates; the last rate holds to `trimTo`. */
+  speedCurve?: readonly { at: number; speed: number }[];
+  /** The source trim's out point (ms); with no explicit out point, the probed file's end. */
+  trimTo?: number;
+  /** Export-only audio processors, in playback order. */
+  audioFx?: FilmAudioFx[];
   /** Gain in dB. */
   gainDb?: number;
   /** Linear volume from film.html; 1 = as is. */
@@ -498,6 +506,7 @@ export interface TimelineFilm {
     silent?: boolean;
     volume?: number;
     ownAudio?: boolean;
+    audioFx?: FilmAudioFx[];
   }[];
   sounds: readonly {
     key: string; kind: 'voice' | 'music' | 'sfx'; src: string; startMs: number; durMs: number;
@@ -509,8 +518,11 @@ export interface TimelineFilm {
     /** The source millisecond the clip starts at. */
     inMs?: number;
     speed?: number;
+    speedCurve?: TimelineBlock['speedCurve'];
+    trimTo?: number;
     rate?: number;
     gainDb?: number;
+    audioFx?: FilmAudioFx[];
     duck?: boolean;
     off?: boolean;
     track?: DocTrackRef;
@@ -524,6 +536,8 @@ export interface TimelineFilm {
     durMs: number;
     inMs?: number;
     speed?: number;
+    speedCurve?: TimelineBlock['speedCurve'];
+    trimTo?: number;
     /** The file's whole length: how far the clip can still be pulled. */
     sourceDurMs?: number;
     label?: string;
@@ -536,6 +550,7 @@ export interface TimelineFilm {
     z?: number;
     gainDb?: number;
     volume?: number;
+    audioFx?: FilmAudioFx[];
     silent?: boolean;
   }[];
   captions: readonly { key: string; startMs: number; durMs: number; text: string; loc?: string }[];
@@ -564,8 +579,11 @@ interface Block {
   sourceDurMs?: number;
   inMs?: number;
   speed?: number;
+  speedCurve?: TimelineBlock['speedCurve'];
+  trimTo?: number;
   gainDb?: number;
   volume?: number;
+  audioFx?: FilmAudioFx[];
   duck?: boolean;
   silent?: boolean;
   ownAudio?: boolean;
@@ -731,9 +749,23 @@ function trimRoom(
   sourceDurMs?: number,
   inMs?: number,
   speed = 1,
+  speedCurve?: TimelineBlock['speedCurve'],
+  trimTo?: number,
 ): Pick<Block, 'room' | 'sourceDurMs'> {
   if (sourceDurMs == null) return {};
   const inPoint = Math.max(0, inMs ?? 0);
+  if (speedCurve) {
+    const outPoint = Math.min(sourceDurMs, Math.max(inPoint, trimTo ?? sourceDurMs));
+    const head = curveWindow(speedCurve, 0, inPoint / 1000);
+    const tail = curveWindow(speedCurve, outPoint / 1000, sourceDurMs / 1000);
+    return {
+      room: {
+        headMs: head ? Math.round(curveDuration(head, inPoint / 1000) * 1000) : 0,
+        tailMs: tail ? Math.round(curveDuration(tail, (sourceDurMs - outPoint) / 1000) * 1000) : 0,
+      },
+      sourceDurMs,
+    };
+  }
   /* the source's slack, in film ms: a sped-up clip reaches the end of its file sooner */
   const k = speed > 0 ? speed : 1;
   const spare = Math.max(0, sourceDurMs - inPoint - durMs * k);
@@ -764,9 +796,11 @@ function soundBlockOf(s: TimelineFilm['sounds'][number]): Block {
     ...(s.inMs ? { inMs: s.inMs } : {}),
     ...(s.clipId ? { clipId: s.clipId } : {}),
     ...(s.off ? { off: true } : {}),
-    ...speedOf(s.speed ?? s.rate),
+    ...(s.speedCurve ? { speed: s.speed ?? 1 } : speedOf(s.speed ?? s.rate)),
+    ...(s.speedCurve ? { speedCurve: s.speedCurve } : {}),
+    ...(s.trimTo != null ? { trimTo: s.trimTo } : {}),
     ...audioExtras(s),
-    ...trimRoom(s.durMs, s.sourceDurMs, s.inMs, s.speed ?? s.rate),
+    ...trimRoom(s.durMs, s.sourceDurMs, s.inMs, s.speed ?? s.rate, s.speedCurve, s.trimTo),
     ...metaFields(s.meta),
   };
 }
@@ -774,12 +808,14 @@ function soundBlockOf(s: TimelineFilm['sounds'][number]): Block {
 function audioExtras(s: {
   gainDb?: number;
   volume?: number;
+  audioFx?: FilmAudioFx[];
   duck?: boolean;
   silent?: boolean;
-}): Pick<Block, 'gainDb' | 'volume' | 'duck' | 'silent'> {
+}): Pick<Block, 'gainDb' | 'volume' | 'audioFx' | 'duck' | 'silent'> {
   return {
     ...(s.gainDb != null ? { gainDb: s.gainDb } : {}),
     ...(s.volume != null ? { volume: s.volume } : {}),
+    ...(s.audioFx?.length ? { audioFx: s.audioFx } : {}),
     ...(s.duck != null ? { duck: s.duck } : {}),
     ...(s.silent ? { silent: true } : {}),
   };
@@ -817,8 +853,10 @@ function videoBlockOf(
     ...(v.loc ? { loc: v.loc } : {}),
     ...(anchor ? { anchor } : {}),
     ...(ownAudio ? { ownAudio: true } : {}),
-    ...speedOf(v.speed),
-    ...trimRoom(v.durMs, v.sourceDurMs, v.inMs, v.speed),
+    ...(v.speedCurve ? { speed: v.speed ?? 1 } : speedOf(v.speed)),
+    ...(v.speedCurve ? { speedCurve: v.speedCurve } : {}),
+    ...(v.trimTo != null ? { trimTo: v.trimTo } : {}),
+    ...trimRoom(v.durMs, v.sourceDurMs, v.inMs, v.speed, v.speedCurve, v.trimTo),
     ...audioExtras(v),
     ...visualExtras(v),
     ...metaFields(v.meta),

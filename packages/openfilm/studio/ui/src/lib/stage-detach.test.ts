@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { canDetachViewer, detachedStageBounds, pointerInWindow } from './stage-detach.ts';
+import { canDetachViewer, detachedStageBounds, pointerInWindow, watchViewerDockTarget } from './stage-detach.ts';
 
 const viewer = { x: 120, y: 90, width: 800, height: 450 };
 
@@ -36,4 +36,48 @@ test('only a viewer at the native Stage minimum or larger can detach', () => {
 
 test('a cancelled or invalid viewer drag leaves no detached bounds', () => {
   assert.equal(detachedStageBounds(viewer, { x: 220, y: 120 }, { x: Number.NaN, y: 260 }), null);
+});
+
+test('the Viewer dock target refreshes on position-only style changes and window moves', () => {
+  let reports = 0;
+  let resizeCallback: (() => void) | null = null;
+  let mutationCallback: (() => void) | null = null;
+  let observed: Element | null = null;
+  let disconnected = 0;
+  const listeners = new Map<string, Set<() => void>>();
+  class Observer {
+    observe(target: Element) { observed = target; }
+    disconnect() { disconnected += 1; }
+  }
+  class Resize extends Observer {
+    constructor(callback: () => void) { super(); resizeCallback = callback; }
+  }
+  class Mutation extends Observer {
+    constructor(callback: () => void) { super(); mutationCallback = callback; }
+  }
+  const targetWindow = {
+    addEventListener(type: string, listener: () => void) {
+      const set = listeners.get(type) ?? new Set();
+      set.add(listener);
+      listeners.set(type, set);
+    },
+    removeEventListener(type: string, listener: () => void) {
+      listeners.get(type)?.delete(listener);
+    },
+  };
+  const element = {} as Element;
+  const stop = watchViewerDockTarget(element, () => { reports += 1; }, targetWindow as unknown as Window, {
+    resize: Resize,
+    mutation: Mutation,
+  });
+  assert.equal(observed, element);
+  (mutationCallback as unknown as () => void)();
+  (resizeCallback as unknown as () => void)();
+  for (const listener of listeners.get('resize') ?? []) listener();
+  for (const listener of listeners.get('move') ?? []) listener();
+  assert.equal(reports, 4);
+  stop();
+  assert.equal(disconnected, 2);
+  assert.equal(listeners.get('resize')?.size, 0);
+  assert.equal(listeners.get('move')?.size, 0);
 });

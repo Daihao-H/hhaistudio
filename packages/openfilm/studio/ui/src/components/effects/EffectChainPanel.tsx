@@ -16,7 +16,7 @@ import {
 import { fixedParamsOf } from '@/lib/effects/fixed-mapping.ts';
 import { defaultOf } from '@/lib/effects/defaults.ts';
 import { effectAppliesTo, effectDefOf } from '@/lib/effects/registry.ts';
-import type { EaseCurve, EffectChain, EffectDef, EffectInstance, EffectParamValue, EffectPresets, Keyframe, MediaKind } from '@/lib/effects/model.ts';
+import type { EaseCurve, EffectChain, EffectDef, EffectInstance, EffectParamPatch, EffectParamValue, EffectPresets, Keyframe, MediaKind } from '@/lib/effects/model.ts';
 import { EffectCatalogPanel } from './EffectCatalogPanel';
 import { EffectCard } from './EffectCard';
 import { EffectPresetRow } from './EffectPresetRow';
@@ -244,21 +244,31 @@ export function EffectChainPanel({
     });
   }, [stopHover]);
 
-  const previewParam = (instId: string, key: string, value: EffectParamValue) => {
+  const updateParamPatch = (chain: EffectChain, instId: string, patch: EffectParamPatch): EffectChain =>
+    Object.entries(patch).reduce(
+      (next, [key, value]) => updateParam(next, instId, key, value), chain,
+    );
+  const previewParam = (instId: string, patch: EffectParamPatch) => {
     const inst = chain.effects.find((one) => one.id === instId);
-    const next = inst && actions.setKeyframe && keyframesOf(inst, key).length
-      ? setKeyframeInChain(chain, instId, key, atSource, value)
-      : updateParam(chain, instId, key, value);
+    let next = chain;
+    for (const [key, value] of Object.entries(patch)) {
+      next = inst && actions.setKeyframe && keyframesOf(inst, key).length
+        ? setKeyframeInChain(next, instId, key, atSource, value)
+        : updateParam(next, instId, key, value);
+    }
     setDraft(next);
     actions.previewFx(loc, next, atFilm);
   };
-  const commitParam = (instId: string, key: string, value: EffectParamValue) => {
+  const commitParam = (instId: string, patch: EffectParamPatch) => {
     const inst = chain.effects.find((one) => one.id === instId);
+    const entries = Object.entries(patch);
+    const keyframed = entries.filter(([key]) => inst && actions.setKeyframe && keyframesOf(inst, key).length);
     /* a keyframed parameter writes the frame at the playhead: its static value is no longer what is drawn */
-    if (inst && actions.setKeyframe && keyframesOf(inst, key).length) {
-      actions.setKeyframe(loc, instId, key, atSource, value);
+    if (entries.length === 1 && keyframed.length === 1) {
+      const [key, value] = entries[0]!;
+      actions.setKeyframe?.(loc, instId, key, atSource, value);
     } else {
-      const next = updateParam(chain, instId, key, value);
+      const next = updateParamPatch(chain, instId, patch);
       actions.commitChain(loc, next, 'effects.step.param');
     }
     setDraft(null);
@@ -281,7 +291,7 @@ export function EffectChainPanel({
     const focusFirst = (tries: number) => {
       const card = document.querySelector(`[data-fx-card="${CSS.escape(id)}"]`);
       const field = card?.querySelector<HTMLElement>(
-        '[data-fx-param-first] input, [data-fx-param-first] select, [data-fx-param-first] button',
+        '[data-fx-param-first] input, [data-fx-param-first] select, [data-fx-param-first] button, [data-fx-param-first] [data-hue-pad]',
       );
       if (field) { field.focus(); return; }
       if (tries > 0) requestAnimationFrame(() => focusFirst(tries - 1));
@@ -346,7 +356,7 @@ export function EffectChainPanel({
         const patch = Object.fromEntries(Object.keys(before).map((key) => [key, defaultFor(id, key)]));
         actions.fixedEdit(loc, id, patch);
       })}
-      onParamCommit={(key, value) => actions.fixedEdit(loc, id, { [key]: value })}
+      onParamCommit={(patch) => actions.fixedEdit(loc, id, patch)}
     />
   ));
 
@@ -367,8 +377,8 @@ export function EffectChainPanel({
         dragFrom.current = null;
         if (from != null && from !== to) commitStructure(() => actions.reorderEffects(loc, from, to));
       }}
-      onParamPreview={(key, value) => previewParam(inst.id, key, value)}
-      onParamCommit={(key, value) => commitParam(inst.id, key, value)}
+      onParamPreview={(patch) => previewParam(inst.id, patch)}
+      onParamCommit={(patch) => commitParam(inst.id, patch)}
     />
     );
   };

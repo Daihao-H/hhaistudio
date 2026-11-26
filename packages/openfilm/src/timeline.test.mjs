@@ -12,6 +12,17 @@ import { filmHead, filmHtml } from './film-doc.mjs';
 const page = (word, seconds) => `<!doctype html><body style="margin:0;background:#123"><p>${word}</p>
 <script>window.film={duration:${seconds},width:320,height:180,frame(){}}</script></body>`;
 
+/* Windows can retain a media handle briefly after Chromium closes. */
+function removeTemp(dir) {
+  for (let attempt = 0; ; attempt++) {
+    try { rmSync(dir, { recursive: true, force: true }); return; }
+    catch (error) {
+      if (error.code !== 'EPERM' || attempt === 9) throw error;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
+    }
+  }
+}
+
 test('a disabled clip retains its length and level, stays on the timeline, and can be enabled without hiding its neighbours', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'of-disabled-'));
   writeFileSync(join(dir, 'card.html'), page('card', 4));
@@ -36,7 +47,7 @@ test('a disabled clip retains its length and level, stays on the timeline, and c
     assert.equal((await s.film.page.evaluate(() => window.__filmSounds()))[0].volume, 0.37);
     await s.film.seek(5);
     assert.equal(await s.film.page.locator('#later').evaluate((el) => el.style.visibility), 'visible');
-  } finally { await s.close(); rmSync(dir, { recursive: true, force: true }); }
+  } finally { await s.close(); removeTemp(dir); }
 });
 
 test('an edit that only changes a kept clip\'s attrs mirrors them onto the element it keeps (a chart reads its data-chart again)', async () => {
@@ -55,7 +66,7 @@ test('an edit that only changes a kept clip\'s attrs mirrors them onto the eleme
     next.tracks[0].clips[0].attrs['data-chart'] = '{"kind":"donut"}';
     assert.equal(await s.film.page.evaluate((v) => window.__filmEditor.update(v), next), true);
     assert.equal(await read(), '{"kind":"donut"}');
-  } finally { await s.close(); rmSync(dir, { recursive: true, force: true }); }
+  } finally { await s.close(); removeTemp(dir); }
 });
 
 test('clips that overlap on one track crossfade through each other: the one before fades out, the one after in', { timeout: 60_000 }, async () => {
@@ -101,7 +112,7 @@ test('clips that overlap on one track crossfade through each other: the one befo
     await s.film.seek(1.95);
     assert.equal(await opacity('a'), '');
     assert.equal(await opacity('b'), '');
-  } finally { await s.close(); rmSync(dir, { recursive: true, force: true }); }
+  } finally { await s.close(); removeTemp(dir); }
 });
 
 test('a hidden track\'s clips are still placed for an editor, but neither drawn nor counted in the film\'s length', { timeout: 60_000 }, async () => {
@@ -148,6 +159,45 @@ test('a film in a film: its picture is a page\'s, and its sound is heard where t
     ]);
     await s.film.seek(3);
     assert.equal(await s.film.page.evaluate(() => document.querySelector('#intro').style.visibility), 'visible');
+  } finally {
+    await s.close();
+  }
+});
+
+test('a film in a film crops curved sound by the shared film-time mapping', { timeout: 60_000 }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'of-nested-curve-'));
+  writeFileSync(join(dir, 'title.html'), page('title', 4));
+  writeFileSync(join(dir, 'hum.wav'), silence(4));
+  mkdirSync(join(dir, 'parts', 'intro'), { recursive: true });
+  const curve = [{ at: 0, speed: 1 }, { at: 1, speed: 2 }];
+  writeFileSync(join(dir, 'parts', 'intro', 'film.html'), filmHtml({ stage: { w: 320, h: 180 }, tracks: [
+    { clips: [{ id: 'title', src: '../../title.html' }] },
+    { clips: [{ id: 'hum', src: '../../hum.wav', time: [0, 2], speedCurve: curve }] },
+  ] }));
+  writeFileSync(join(dir, 'film.html'), filmHtml({ stage: { w: 320, h: 180 }, tracks: [
+    { clips: [{ id: 'intro', src: 'parts/intro/film.html', at: 2, time: [0.2, 1] }] },
+  ] }));
+  const s = await open(dir);
+  try {
+    const sounds = await s.film.page.evaluate(() => window.__filmSounds());
+    const { clipSpan, sourceAt, speedCurvePlayback } = await import('./film-doc.mjs');
+    const span = clipSpan({ src: 'hum.wav', time: [0, 2], speedCurve: curve }, 4);
+    const expected = speedCurvePlayback(span).flatMap((part) => {
+      const lo = Math.max(0.2, part.at), hi = Math.min(1, part.at + part.length);
+      if (!(hi > lo)) return [];
+      const from = sourceAt(span, lo, { src: 'hum.wav' }, 4);
+      const to = sourceAt(span, hi, { src: 'hum.wav' }, 4);
+      return [{ at: 2 + lo - 0.2, from, to, speed: (to - from) / (hi - lo) }];
+    });
+    assert.ok(expected.length >= 2);
+    assert.equal(sounds.length, expected.length);
+    sounds.forEach((sound, i) => {
+      assert.equal(sound.clip, 'intro/hum');
+      assert.ok(Math.abs(sound.at - expected[i].at) < 1e-9, JSON.stringify({ sounds, expected }));
+      assert.ok(Math.abs(sound.from - expected[i].from) < 1e-9, JSON.stringify({ sounds, expected }));
+      assert.ok(Math.abs(sound.to - expected[i].to) < 1e-9, JSON.stringify({ sounds, expected }));
+      assert.ok(Math.abs(sound.speed - expected[i].speed) < 1e-9, JSON.stringify({ sounds, expected }));
+    });
   } finally {
     await s.close();
   }
@@ -252,7 +302,7 @@ test('an exact frame of a page waits for its pictures, though its film is ready 
     await s.close();
     slow.closeAllConnections();
     await new Promise((done) => slow.close(done));
-    rmSync(dir, { recursive: true, force: true });
+    removeTemp(dir);
   }
 });
 
@@ -377,7 +427,7 @@ test('a video the browser can\'t decode fails an exact frame, said by its clip a
     assert.deepEqual(await s.film.page.evaluate(() => [window.told, window.__filmEditor.unplayed()]), [['bad.mp4'], ['bad.mp4']]);
   } finally {
     await s.close();
-    rmSync(dir, { recursive: true, force: true });
+    removeTemp(dir);
   }
 });
 
@@ -1124,6 +1174,72 @@ async function playFor(film, seconds, fps = 30) {
   }, [seconds, fps]);
 }
 
+test('a curved video keeps the shared source mapping and changes its media rate with the curve', { skip: !hasFfmpeg && 'no ffmpeg', timeout: 120_000 }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'of-curve-roll-'));
+  execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=160x90:rate=10:duration=4', '-pix_fmt', 'yuv420p', '-g', '5', join(dir, 'clip.mp4')]);
+  writeFileSync(join(dir, 'film.html'), filmHtml({ stage: { w: 160, h: 90 }, tracks: [
+    { clips: [{ id: 'clip', src: 'clip.mp4', time: [1, 3], speedCurve: [{ at: 0, speed: 1 }, { at: 0.5, speed: 2 }, { at: 1.5, speed: 3 }] }] },
+  ] }));
+  const s = await open(dir);
+  try {
+    const result = await s.film.page.evaluate(async () => {
+      const v = document.getElementById('clip');
+      const draw = async (t) => {
+        await window.__filmEditor.watch(t, { rate: 1, now: t });
+        if (v.seeking) await new Promise((resolve) => v.addEventListener('seeked', resolve, { once: true }));
+        return { time: v.currentTime, rate: v.playbackRate, paused: v.paused };
+      };
+      const boundary = Math.log(2) / 2;
+      await window.__filmEditor.watch(0);
+      await window.__filmEditor.watch(boundary);
+      const still = { time: v.currentTime, paused: v.paused };
+      const first = await draw(boundary);
+      const second = await draw(boundary + 0.05);
+      return { still, first, second };
+    });
+    assert.ok(Math.abs(result.still.time - 1.5) < 0.05, JSON.stringify(result));
+    assert.ok(result.still.paused, JSON.stringify(result));
+    assert.ok(Math.abs(result.second.rate - result.first.rate) > 0.05, JSON.stringify(result));
+  } finally {
+    await s.close();
+    removeTemp(dir);
+  }
+});
+
+test('a curved video prerolls at its first rate before the cut', { skip: !hasFfmpeg && 'no ffmpeg', timeout: 120_000 }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'of-curve-preroll-'));
+  execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=160x90:rate=10:duration=4', '-pix_fmt', 'yuv420p', '-g', '5', join(dir, 'clip.mp4')]);
+  writeFileSync(join(dir, 'film.html'), filmHtml({ stage: { w: 160, h: 90 }, tracks: [
+    { clips: [{ id: 'clip', src: 'clip.mp4', at: 1, time: [2, 3], speedCurve: [{ at: 0, speed: 1 }, { at: 0.5, speed: 3 }] }] },
+  ] }));
+  const s = await open(dir);
+  try {
+    const result = await s.film.page.evaluate(async () => {
+      const v = document.getElementById('clip');
+      const draw = async (t) => {
+        await window.__filmEditor.watch(t, { rate: 1, now: t });
+        if (v.seeking) await new Promise((resolve) => v.addEventListener('seeked', resolve, { once: true }));
+        return { time: v.currentTime, paused: v.paused, rate: v.playbackRate };
+      };
+      const cued = await draw(0.5);
+      const rolling = await draw(0.85);
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      const on = await draw(1.1);
+      await new Promise((resolve) => setTimeout(resolve, 120));
+      return { cued, rolling, on: { time: v.currentTime, paused: v.paused, rate: v.playbackRate } };
+    });
+    assert.ok(result.cued.paused, JSON.stringify(result));
+    assert.ok(Math.abs(result.cued.time - 1.8) < 0.05, JSON.stringify(result));
+    assert.ok(!result.rolling.paused, JSON.stringify(result));
+    assert.ok(result.rolling.time >= 1.8 && result.rolling.time <= 2.01, JSON.stringify(result));
+    assert.ok(result.on.time > 2, JSON.stringify(result));
+    assert.ok(result.on.rate > 1, JSON.stringify(result));
+  } finally {
+    await s.close();
+    removeTemp(dir);
+  }
+});
+
 test('fast clips play, preroll and scrub at the correct source time even beyond the browser rate limit', { skip: !hasFfmpeg && 'no ffmpeg', timeout: 120_000 }, async () => {
   const dir = mkdtempSync(join(tmpdir(), 'of-fast-roll-'));
   execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=160x90:rate=10:duration=24', '-pix_fmt', 'yuv420p', '-g', '5', join(dir, 'clip.mp4')]);
@@ -1159,7 +1275,7 @@ test('fast clips play, preroll and scrub at the correct source time even beyond 
     assert.ok(result.resumed.rate <= 8.24 && result.resumed.rate >= 7.76, JSON.stringify(result));
   } finally {
     await s.close();
-    rmSync(dir, { recursive: true, force: true });
+    removeTemp(dir);
   }
 });
 
@@ -1194,7 +1310,7 @@ test('a clip slower than a browser plays (0.1× at the viewer\'s 0.25×) is foll
     assert.deepEqual(result.errors, []);
   } finally {
     await s.close();
-    rmSync(dir, { recursive: true, force: true });
+    removeTemp(dir);
   }
 });
 
@@ -1388,7 +1504,7 @@ test('an exact frame is drawn when the frame duration never answers', { skip: !h
     await s.close();
     stall.closeAllConnections();
     await new Promise((done) => stall.close(done));
-    rmSync(dir, { recursive: true, force: true });
+    removeTemp(dir);
   }
 });
 
@@ -1408,7 +1524,7 @@ test('a frame-duration lookup given up on is not a problem: the frame is drawn f
     assert.deepEqual(s.film.problems, []);
   } finally {
     await s.close();
-    rmSync(dir, { recursive: true, force: true });
+    removeTemp(dir);
   }
 });
 
@@ -1472,7 +1588,7 @@ c2
     assert.equal(s.film.meta.duration, 6, 'a caption track is not the film\'s length');
   } finally {
     await s.close();
-    rmSync(dir, { recursive: true, force: true });
+    removeTemp(dir);
   }
 });
 
@@ -1492,7 +1608,7 @@ test('a clip that is not on draws none of its filter (Chromium paints a hidden e
     assert.equal(await at(2), 'none', 'off: none of it');
   } finally {
     await s.close();
-    rmSync(dir, { recursive: true, force: true });
+    removeTemp(dir);
   }
 });
 
@@ -1579,6 +1695,6 @@ test('a module without a network buffer is retried with the page; a permanent fa
   } finally {
     await browser.close();
     await site.close();
-    rmSync(dir, { recursive: true, force: true });
+    removeTemp(dir);
   }
 });
