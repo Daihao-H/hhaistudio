@@ -25,6 +25,7 @@ export const REGISTERED = [
   { value: 'F:\\HHAiAudio\\deps\\audio.cpp', reason: 'engine folder default used by this checkout' },
   { value: 'F:\\HHMXK', reason: 'factory model root fallback; the person\'s prefs modelRoot wins, and the home models folder is the portable chain tail' },
   { value: 'F:\\HHMXK\\TTS\\BreezeTTS2_V3', reason: 'VoiceLab folder default until the person names one in Settings (breeze.mjs)' },
+  { value: 'F:\\HHMXK\\HHMX\\TTS\\BreezeTTS2_V3', reason: 'VoiceLab folder default beside IndexTTS until the person names one in Settings (breeze.mjs)' },
   { value: 'F:\\HHMXK\\HHMX\\TTS\\IndexTTS2.0_v4', reason: 'IndexTTS 2 folder default until the person names one in Settings (indextts.mjs)' },
 ];
 

@@ -27,12 +27,20 @@ const setPrefs = (port, folder = indextts) => {
 
 /** @type {{ loaded: boolean }} */
 const state = { loaded: false };
+/** How many times the service was asked to load its model. */
+let loadAsked = 0;
 
 const fake = createServer((req, res) => {
   const path = new URL(req.url ?? '/', 'http://fake').pathname;
   if (path === '/api/v1/health') {
     res.writeHead(200, { 'content-type': 'application/json' });
     return res.end(JSON.stringify({ model_loaded: state.loaded }));
+  }
+  if (path === '/api/v1/model/load' && req.method === 'POST') {
+    loadAsked += 1;
+    state.loaded = true;
+    res.writeHead(200, { 'content-type': 'application/json' });
+    return res.end(JSON.stringify({ ok: true, model_loaded: true }));
   }
   res.writeHead(404);
   res.end();
@@ -82,6 +90,11 @@ const freePort = async () => {
   return at;
 };
 
+/** @param {() => boolean} ok */
+const waitUntil = async (ok) => {
+  for (let i = 0; i < 120 && !ok(); i += 1) await new Promise((done) => setTimeout(done, 50));
+};
+
 test('the status says where IndexTTS is, whether it answers, and whether its model is loaded', async () => {
   const loading = (await get('/status')).answer;
   assert.equal(loading.folder, indextts);
@@ -126,11 +139,40 @@ test('the folder is checked before it is kept: server.py and start_server.bat in
   setPrefs(port);
 });
 
-test('start reuses the instance already answering', async () => {
+test('start reuses the instance already answering, and asks it to load its model', async () => {
+  state.loaded = false;
   const { status, answer } = await post('/start');
   assert.equal(status, 200);
   assert.equal(answer.ok, true);
   assert.equal(answer.running, true);
+  await waitUntil(() => loadAsked > 0 && state.loaded);
+  assert.ok(loadAsked > 0, 'the model was asked to load');
+  assert.equal((await get('/status')).answer.ready, true, 'the page sees it ready once loaded');
+});
+
+test('ensureIndextts loads the model before a run, so no click on Start is needed', async () => {
+  state.loaded = false;
+  const { ensureIndextts } = await import('./indextts.mjs');
+  const { port: at } = await ensureIndextts({ timeoutMs: 5000 });
+  assert.equal(at, port);
+  assert.equal(state.loaded, true);
+  assert.equal((await get('/status')).answer.ready, true);
+});
+
+test('the engine entry is offered when its folder is found, and says why when it is not', async () => {
+  const { indexttsEngine } = await import('./indextts.mjs');
+  const found = indexttsEngine();
+  assert.equal(found.id, 'indextts2');
+  assert.equal(found.available, true);
+  assert.deepEqual(found.kinds, ['tts', 'clon']);
+
+  const dead = await freePort();
+  setPrefs(dead, join(home, 'nowhere'));
+  const missing = indexttsEngine();
+  assert.equal(missing.available, false);
+  assert.equal(missing.code, 'engine-missing');
+  assert.match(missing.reason, /IndexTTS 2/);
+  setPrefs(port);
 });
 
 test('a folder that is not IndexTTS says so in Chinese, with 424, and nothing is started', async () => {

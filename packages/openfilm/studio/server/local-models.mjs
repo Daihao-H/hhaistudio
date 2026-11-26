@@ -49,6 +49,7 @@ import { logRun } from '../../src/local-log.mjs';
 import { voiceModels } from '../../src/local-engines.mjs';
 import { selfCheck } from './selfcheck.mjs';
 import { BREEZE_ID, LICENSE as BREEZE_LICENSE, breezeEngine, breezeFound, breezeSpeech, ensureBreeze } from './breeze.mjs';
+import { INDEXXTS_ID, indexttsEngine, ensureIndextts } from './indextts.mjs';
 import { EXTEND_MAX, EXTEND_SECONDS, isLoaded, limitFor, limitForModel, loadedKey } from '../../src/local-limits.mjs';
 import { checkSample, saveVoice, voiceSamplePath, wavSeconds } from '../../src/local-voices.mjs';
 import { prepareSample, SAMPLE_RULES } from '../../src/audio-sample.mjs';
@@ -626,11 +627,17 @@ async function voiceRoute(req, res, body, root, verb) {
         }
         if (!familyKind(familyOf(scanPath))) throw new HttpError(400, '这个 .gguf 不是可用的配音模型。', { code: 'bad-request', action: '在模型下拉里另选一个。' });
       }
-      const made = await withLoadSlot(cold, async () => (verb === 'tts'
-        ? (model === BREEZE_ID
-            ? await breezeRun(body, root, tmp, controller.signal, params, limit * 1000)
-            : await speakRun(body, root, model, tmp, controller.signal, params, scanPath))
-        : await cloneRun(body, root, model, tmp, controller.signal, params, scanPath)));
+      const made = await withLoadSlot(cold, async () => {
+        if (verb === 'tts') {
+          if (model === BREEZE_ID) return breezeRun(body, root, tmp, controller.signal, params, limit * 1000);
+          /* IndexTTS 2 是本机服务：第一次朗读前自动启动并加载模型，选到它就能用 */
+          if (model === INDEXXTS_ID) await ensureIndextts({ signal: controller.signal, timeoutMs: limit * 1000 });
+          return speakRun(body, root, model, tmp, controller.signal, params, scanPath);
+        }
+        /* 复刻只要服务在答（音色就是那段样本本身），不必等模型加载 */
+        if (model === INDEXXTS_ID) await ensureIndextts({ signal: controller.signal, timeoutMs: limit * 1000, load: false });
+        return cloneRun(body, root, model, tmp, controller.signal, params, scanPath);
+      });
       markLoaded(key, typeof made.backend === 'string' ? made.backend : null);
       /* kept in the person's own library too; not kept, the film still has it */
       let saved = null;
@@ -1073,9 +1080,12 @@ export async function localModelsRoute(req, res, parts) {
     await localModelsChanged();
     return json(res, 200, { models });
   }
-  /* the voice engines on this computer: they are not the library's models, and they come and go with it */
+  /* the voice engines on this computer: they are not the library's models, and they come and go with it. `indextts2`
+     is the service here (indextts.mjs), offered with the folder it was found in — the entry voiceModels() gives it is
+     asked over HTTP, so it is dropped to keep one entry per engine. */
   if (parts.length === 1 && parts[0] === 'voices' && req.method === 'GET') {
-    return json(res, 200, { models: [...(await voiceModels()), breezeEngine()] });
+    const engines = (await voiceModels()).filter((one) => one.id !== INDEXXTS_ID);
+    return json(res, 200, { models: [...engines, breezeEngine(), indexttsEngine()] });
   }
   /* the licenses page (D-16): every local model's author, source and license, installed or not */
   if (parts.length === 1 && parts[0] === 'licenses' && req.method === 'GET') {

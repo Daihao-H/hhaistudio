@@ -17,6 +17,7 @@ test('E3-f: the registered fallbacks pass, and a model addressed absolutely does
   assert.deepEqual(devPathsIn("export const DEFAULT_MODEL_ROOT = 'F:\\\\HHMXK';"), []);
   assert.deepEqual(devPathsIn("['F:\\\\HHAiAudio\\\\deps\\\\audio.cpp']"), []);
   assert.deepEqual(devPathsIn("['F:\\\\HHMXK\\\\HHMX\\\\TTS\\\\IndexTTS2.0_v4']"), []);
+  assert.deepEqual(devPathsIn("['F:\\\\HHMXK\\\\HHMX\\\\TTS\\\\BreezeTTS2_V3']"), []);
   assert.equal(devPathsIn("const weights = 'F:\\\\HHMXK\\\\ACE-Step\\\\ace.gguf';").length, 1);
 });
 

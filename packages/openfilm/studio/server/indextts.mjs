@@ -26,6 +26,7 @@ import { HttpError, json, readJson } from './http.mjs';
 import { readPrefs, writePrefs } from './prefs.mjs';
 import { studioHome } from './projects.mjs';
 import { LocalError, explain } from '../../src/local-errors.mjs';
+import { forgetHealth } from '../../src/local-engines.mjs';
 
 /** Where IndexTTS 2 used to be installed on the computer this was built for: used only while it is still there. */
 const LEGACY_FOLDER = 'F:\\HHMXK\\HHMX\\TTS\\IndexTTS2.0_v4';
@@ -97,6 +98,24 @@ export function indexttsFolder() {
 /** Whether IndexTTS is on this computer (its server script and launcher). */
 export function indexttsFound() {
   return hasIndextts(indexttsFolder());
+}
+
+/** IndexTTS 2 as the voice engine list says it: a service of its own, offered like Breeze's VoiceLab, so the person can
+ *  choose it in the workbench and it is started and loaded on the first run. */
+export function indexttsEngine() {
+  const found = indexttsFound();
+  return {
+    id: INDEXXTS_ID,
+    name: 'IndexTTS 2',
+    engine: 'indextts2',
+    by: 'bilibili',
+    kinds: ['tts', 'clon'],
+    installed: found,
+    on: found,
+    available: found,
+    license: LICENSE,
+    ...(found ? {} : { code: 'engine-missing', reason: '没有找到 IndexTTS 2 的目录；在 设置 → 服务 → 本机服务 里指定它的位置。' }),
+  };
 }
 
 /** The service's address: the person's `HHAI_INDEXTTS_URL`, else 127.0.0.1:7860 (the same as src/local-engines.mjs). */
@@ -241,11 +260,12 @@ function spawnSidecar(folder, port) {
 
 /**
  * Wait until the service answers (not until its model is loaded: that is watched through indexttsStatus).
- * @param {number} waitMs @returns {Promise<boolean>}
+ * @param {number} waitMs @param {AbortSignal} [signal] @returns {Promise<boolean>}
  */
-async function waitUp(waitMs) {
+async function waitUp(waitMs, signal) {
   const until = Date.now() + waitMs;
   while (Date.now() < until) {
+    if (signal?.aborted) throw new LocalError('cancelled', '这次生成被停掉了。', '（不用做什么；改了参数可以再来一次。）');
     if (own.error) throw new LocalError('engine-missing', own.error, '检查 IndexTTS 2 的目录、Python 运行环境与显卡驱动，或重启它后再试。');
     if ((await live()).up) { own.error = null; return true; }
     await sleep(800);
@@ -254,27 +274,83 @@ async function waitUp(waitMs) {
 }
 
 /**
- * Start the service if it is not already answering, and wait for it to answer (180 s at most; an instance already
- * answering on the port is reused).
+ * Ask the service to load its model. The request blocks until the load ends, so it is not waited on here: the page
+ * follows it through `/status` (`model_loaded`), and `ensureIndextts` waits for it before a run.
+ */
+function askLoad() {
+  void fetch(`${indexttsBase()}/api/v1/model/load`, { method: 'POST', signal: AbortSignal.timeout(900_000) })
+    .then(async (res) => {
+      const said = /** @type {{ ok?: unknown, error?: unknown } | null} */ (await res.json().catch(() => null));
+      if (said?.ok === false) {
+        const first = typeof said.error === 'string' ? said.error.split(/\r?\n/)[0].slice(0, 200) : '';
+        own.error = `IndexTTS 2 没有加载成功${first ? `：${first}` : ''}；看它的日志（logs\\last_error.txt）。`;
+        logLine(`load failed: ${own.error}`);
+      }
+    })
+    .catch(() => { /* still loading, or the service went away: /status says it */ });
+}
+
+/**
+ * Start the service if it is not already answering, ask it to load its model, and come back at once: the load itself
+ * is followed through `/status` (180 s at most for the service to answer; an instance already answering is reused).
  * @param {{ waitMs?: number }} [options]
  * @returns {Promise<IndexTtsStatus & { ok: true }>}
  */
 export async function startIndextts({ waitMs = 180_000 } = {}) {
   const port = indexttsPort();
-  const now = await live();
   let folder = indexttsFolder();
+  const now = await live();
   if (!now.up) {
     folder = mustFolder();
     if (await portOpen(port)) {
       throw new LocalError('port-busy', `端口 ${port} 已被其它程序占用，IndexTTS 2 没法启动。`, '关掉占用该端口的程序，或用它自己的 start_server.bat 换一个端口启动。');
     }
     spawnSidecar(folder, port);
+    if (!(await waitUp(waitMs))) {
+      const tail = tailOf(folder);
+      throw new LocalError('engine-missing', `IndexTTS 2 在 ${Math.round(waitMs / 1000)} 秒内没有回应。${tail ? ` ${tail}` : ''}`, '检查 IndexTTS 2 的目录、Python 运行环境与显卡驱动，或重启它后再试。');
+    }
   }
-  if (!(await waitUp(waitMs))) {
-    const tail = tailOf(folder);
-    throw new LocalError('engine-missing', `IndexTTS 2 在 ${Math.round(waitMs / 1000)} 秒内没有回应。${tail ? ` ${tail}` : ''}`, '检查 IndexTTS 2 的目录、Python 运行环境与显卡驱动，或重启它后再试。');
-  }
+  if (!(await live()).loaded) askLoad();
+  forgetHealth();
   return { ok: true, ...(await indexttsStatus()) };
+}
+
+/**
+ * Make sure the service is up, and — unless `load` is false — its model loaded, waiting within a total budget.
+ * A run calls this before it asks for speech, so the person does not have to start it by hand.
+ * @param {{ timeoutMs?: number, signal?: AbortSignal, load?: boolean }} [options]
+ * @returns {Promise<{ port: number, folder: string }>}
+ */
+export async function ensureIndextts({ timeoutMs = 600_000, signal, load = true } = {}) {
+  const folder = mustFolder();
+  const port = indexttsPort();
+  let now = await live();
+  if (!now.up) {
+    if (await portOpen(port)) {
+      throw new LocalError('port-busy', `端口 ${port} 已被其它程序占用，IndexTTS 2 没法启动。`, '关掉占用该端口的程序，或用它自己的 start_server.bat 换一个端口启动。');
+    }
+    spawnSidecar(folder, port);
+    if (!(await waitUp(Math.min(timeoutMs, 120_000), signal))) {
+      const tail = tailOf(folder);
+      throw new LocalError('engine-missing', `IndexTTS 2 在 120 秒内没有回应。${tail ? ` ${tail}` : ''}`, '检查 IndexTTS 2 的目录、Python 运行环境与显卡驱动，或重启它后再试。');
+    }
+    now = await live();
+  }
+  if (!load) return { port, folder };
+  if (!now.loaded) askLoad();
+  const until = Date.now() + timeoutMs;
+  while (!now.loaded) {
+    if (signal?.aborted) throw new LocalError('cancelled', '这次生成被停掉了。', '（不用做什么；改了参数可以再来一次。）');
+    if (own.error) throw new LocalError('engine-missing', own.error, '看它的日志（logs\\last_error.txt），处理后再试。');
+    if (Date.now() > until) {
+      throw new LocalError('timeout', `IndexTTS 2 的模型在 ${Math.round(timeoutMs / 1000)} 秒内没有加载完。`, '第一次加载最慢（大模型 6–15 分钟）；在 设置 → 服务 → 本机服务 里看它加载完，再试一次。');
+    }
+    await sleep(1000);
+    now = await live();
+  }
+  forgetHealth();
+  return { port, folder };
 }
 
 /**
@@ -298,7 +374,9 @@ export async function stopIndextts() {
   });
   own.child = null;
   own.pid = null;
+  own.error = null;
   const after = await live();
+  forgetHealth();
   return { ok: true, stopped: !after.up, status: await indexttsStatus() };
 }
 

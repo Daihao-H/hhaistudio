@@ -26,6 +26,7 @@ import { readPrefs } from '../prefs.mjs';
 import { LocalError } from '../../../src/local-errors.mjs';
 import { beginCutout, endCutout, reportCutout } from '../../../src/cutout-progress.mjs';
 import { breezeEngine } from '../breeze.mjs';
+import { INDEXXTS_ID, indexttsEngine } from '../indextts.mjs';
 import { generateImage, mossReadyNow } from '../moss.mjs';
 import { currentProfile } from '../performance.mjs';
 import { imageRequest } from '../../../src/perf-profile.mjs';
@@ -139,10 +140,16 @@ export default {
   ready: () => kinds(usable()).length > 0,
   refresh: async function () {
     /* the voice engines are asked about every time: they come and go with the computer, not with the library.
-       Breeze TTS 2 is a service of its own (breeze.mjs), not a weights folder, so it is added here — the picker offers
-       it, and `/api/providers/use` has to see it in this list or choosing it would be refused. */
+       Breeze TTS 2 and IndexTTS 2 are services of their own (breeze.mjs, indextts.mjs), not weights folders, so they are
+       added here — the picker offers them, and `/api/providers/use` has to see them in this list or choosing one would be
+       refused. `voiceModels()` asks IndexTTS over HTTP; its entry is dropped so that one engine has one entry. */
     const breeze = breezeEngine();
-    voices = [...await voiceModels(), ...(breeze.available ? [breeze] : [])];
+    const indextts = indexttsEngine();
+    voices = [
+      ...(await voiceModels()).filter((one) => one.id !== INDEXXTS_ID),
+      ...(breeze.available ? [breeze] : []),
+      ...(indextts.available ? [indextts] : []),
+    ];
     this.models = usable();
     this.verbs = kinds(this.models);
   },

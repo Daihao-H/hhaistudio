@@ -28,8 +28,8 @@ import { studioHome } from './projects.mjs';
 import { LocalError, explain } from '../../src/local-errors.mjs';
 
 /** Where VoiceLab is looked for when the person has not said where it is. */
-/** Where VoiceLab used to be installed on the computer this was built for: last candidate, used only if still there. */
-const LEGACY_FOLDER = 'F:\\HHMXK\\TTS\\BreezeTTS2_V3';
+/** Where VoiceLab used to be installed on the computers this was built for: last candidates, used only if still there. */
+const LEGACY_FOLDERS = ['F:\\HHMXK\\TTS\\BreezeTTS2_V3', 'F:\\HHMXK\\HHMX\\TTS\\BreezeTTS2_V3'];
 /** VoiceLab's own default port. */
 const DEFAULT_PORT = 7870;
 /** The id the model list uses for it. */
@@ -75,8 +75,8 @@ function voiceLabCandidates() {
     ...(tts?.root ? [{ root: tts.root, depth: 3 }] : []),
     ...(tts?.folders ?? []).map((root) => ({ root, depth: 3 })),
     ...(prefs.modelRoot ? [{ root: prefs.modelRoot, depth: 3 }] : []),
-    { root: dirname(LEGACY_FOLDER), depth: 3 },
-    { root: dirname(dirname(LEGACY_FOLDER)), depth: 3 },
+    ...LEGACY_FOLDERS.map((one) => ({ root: dirname(one), depth: 2 })),
+    ...LEGACY_FOLDERS.map((one) => ({ root: dirname(dirname(one)), depth: 3 })),
     { root: homedir(), depth: 1 },
   ];
   /** Folders never worth opening while looking: big trees and system folders. */
@@ -102,7 +102,7 @@ export function breezeFolder() {
   /* a folder the person gave is the answer whether or not it is right (status says whether it was found): falling back
      to somewhere else behind their back would start a different VoiceLab than the one they pointed at */
   if (typeof prefs.breezeFolder === 'string' && prefs.breezeFolder) return prefs.breezeFolder;
-  return [LEGACY_FOLDER, ...voiceLabCandidates()].find((folder) => hasVoiceLab(folder)) ?? '';
+  return [...LEGACY_FOLDERS, ...voiceLabCandidates()].find((folder) => hasVoiceLab(folder)) ?? '';
 }
 
 /** Whether VoiceLab is on this computer (both its Python and its service). */
