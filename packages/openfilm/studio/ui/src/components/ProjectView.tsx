@@ -241,6 +241,9 @@ const CANVAS_KEY = 'openfilm.canvas.open';
 /* the canvas is shown again in 0.6.6 (it was hidden in T3, see docs/tasks/T3-hide-canvas.md): the switch stays so it can be hidden again */
 const CANVAS_HIDDEN = false;
 
+/** The top bar carries only the Canvas switch: Edit, Audio and Deliver are the layout menu's three structures. */
+const TOP_BAR_PAGES: readonly WorkspacePage[] = ['canvas'];
+
 const TOP_BTN =
   'flex h-[26px] w-[26px] shrink-0 items-center justify-center rounded-md text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)]';
 
@@ -5597,7 +5600,7 @@ export function ProjectView({ projectId, onProject, onLeave }: {
             <div className="pointer-events-auto flex min-w-0 items-center justify-end gap-1">
               {/* the edit's own: its panes, its versions, its export (the canvas has its own bars) */}
               <ProjectLayoutMenu className={TOP_BTN}
-                value={workspaceLayout} onChange={applyWorkspace} onReset={resetWorkspace}
+                value={workspaceLayout} onChange={applyWorkspace} onReset={resetWorkspace} onSelectPage={showPage}
                 hasChat={Boolean(hostPanel)} viewport={workspaceViewport} timelineFitHeight={fitTimelineHeight.current} inspectorIdle={inspectorIdle} onEdit={beginLayoutEdit} layoutEditing={Boolean(layoutDraft.draft)} storageFailed={workspaceStorageFailed} />
               {canvasOpen ? null : (<>
               <ProjectHistoryButton open={historyOpen} onClick={openHistory} className={TOP_BTN} />
@@ -5613,9 +5616,9 @@ export function ProjectView({ projectId, onProject, onLeave }: {
               </Tooltip>
               </>)}
               <ExportTray ref={exportTrayRef} projectId={projectId} onError={toast.showError} />
-              {/* all four pages are one switcher; each page's panels are toggled independently */}
+              {/* only the canvas keeps a top-bar switch; the three editing structures are in the layout menu */}
               {!CANVAS_HIDDEN ? (
-                <WorkspacePageTabs page={workspacePage} onSelect={showPage} disabled={Boolean(layoutDraft.draft)} />
+                <WorkspacePageTabs page={workspacePage} onSelect={showPage} pages={TOP_BAR_PAGES} disabled={Boolean(layoutDraft.draft)} />
               ) : null}
               {workspacePage === 'audio' && canPopOut() ? (
                 <button type="button" title={t('workspacePages.popoutLibrary')} aria-label={t('workspacePages.popoutLibrary')}

@@ -8,6 +8,12 @@ export type WorkspaceBaseMode = 'edit' | 'canvas';
 
 export const WORKSPACE_PAGES: readonly WorkspacePage[] = ['canvas', 'edit', 'audio', 'deliver'];
 
+/**
+ * The three editing structures the layout menu switches between. They share the edit geometry and differ in the
+ * panels they allow; Canvas is its own mode (a creative board, not an editing structure), so it keeps its own switch.
+ */
+export const LAYOUT_STRUCTURES: readonly WorkspacePage[] = ['edit', 'audio', 'deliver'];
+
 export const isWorkspacePage = (value: unknown): value is WorkspacePage =>
   typeof value === 'string' && (WORKSPACE_PAGES as readonly string[]).includes(value);
 

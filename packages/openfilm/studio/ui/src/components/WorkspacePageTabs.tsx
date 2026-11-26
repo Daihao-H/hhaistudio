@@ -1,4 +1,5 @@
-/** The four workspace pages as one top-bar tab list. Each page's own accent marks the one in front. */
+/** The workspace pages as a top-bar tab list, in the order the caller wants. The Edit / Audio / Deliver entries were
+ * moved into the layout menu (their three editing structures); the top bar now keeps only the Canvas switch. */
 import React from 'react';
 import { Scissors, Send, Volume2, Workflow } from 'lucide-react';
 import { useT } from '@/i18n';
@@ -8,26 +9,29 @@ const ICONS: Record<WorkspacePage, React.ComponentType<{ size?: number; classNam
   canvas: Workflow, edit: Scissors, audio: Volume2, deliver: Send,
 };
 
-export function WorkspacePageTabs({ page, onSelect, disabled = false, className = '' }: {
+export function WorkspacePageTabs({ page, onSelect, disabled = false, className = '', pages = WORKSPACE_PAGES }: {
   page: WorkspacePage; onSelect: (page: WorkspacePage) => void; disabled?: boolean; className?: string;
+  /** Which pages appear here. Empty means nothing to draw (an empty tab list is a hole in the bar). */
+  pages?: readonly WorkspacePage[];
 }) {
   const t = useT();
   const root = React.useRef<HTMLDivElement>(null);
   const choose = (next: WorkspacePage) => { if (!disabled && pageProfile(next).enabled) onSelect(next); };
   const key = (event: React.KeyboardEvent<HTMLButtonElement>, current: WorkspacePage) => {
-    const index = WORKSPACE_PAGES.indexOf(current);
-    const next = event.key === 'ArrowRight' ? WORKSPACE_PAGES[(index + 1) % WORKSPACE_PAGES.length]
-      : event.key === 'ArrowLeft' ? WORKSPACE_PAGES[(index - 1 + WORKSPACE_PAGES.length) % WORKSPACE_PAGES.length]
-      : event.key === 'Home' ? WORKSPACE_PAGES[0]
-      : event.key === 'End' ? WORKSPACE_PAGES[WORKSPACE_PAGES.length - 1] : null;
+    const index = pages.indexOf(current);
+    const next = event.key === 'ArrowRight' ? pages[(index + 1) % pages.length]
+      : event.key === 'ArrowLeft' ? pages[(index - 1 + pages.length) % pages.length]
+      : event.key === 'Home' ? pages[0]
+      : event.key === 'End' ? pages[pages.length - 1] : null;
     if (!next) return;
     event.preventDefault(); event.stopPropagation();
     root.current?.querySelector<HTMLButtonElement>(`[data-workspace-page-tab="${next}"]`)?.focus();
     choose(next);
   };
+  if (!pages.length) return null;
   return <div ref={root} role="tablist" aria-label={t('workspacePages.title')} data-workspace-page={page}
     className={`flex h-[32px] min-w-0 items-center gap-1 overflow-x-auto rounded-lg border border-[var(--border)] bg-[var(--bg-field)] px-1 py-[3px] ${className}`}>
-    {WORKSPACE_PAGES.map((id) => {
+    {pages.map((id) => {
       const active = id === page, profile = pageProfile(id), Icon = ICONS[id];
       const unavailable = disabled || !profile.enabled;
       return <button key={id} type="button" role="tab" data-workspace-page-tab={id} data-page-disabled={!profile.enabled || undefined}

@@ -1,10 +1,18 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { CURRENT_WORKSPACE_KEY, DEFAULT_WORKSPACE, DEFAULT_CANVAS_WORKSPACE, DEFAULT_AUDIO_WORKSPACE, DEFAULT_DELIVER_WORKSPACE, defaultWorkspace, parseWorkspaces, readWorkspaceLayout, readWorkspaceProfiles, readWorkspacePage, writeWorkspacePage, workspacePageKey, sameWorkspace, serializeWorkspaces, keepWorkspace, MAX_WORKSPACES, workspaceGeometry, workspacePresets } from './workspaces.ts';
-import { isWorkspacePage } from './workspace-pages.ts';
+import { LAYOUT_STRUCTURES, PAGE_PROFILES, isWorkspacePage } from './workspace-pages.ts';
 import { defaultDockTree } from './workspace-dock.ts';
 
 const storage = (entries: Record<string, string>) => ({ getItem: (key: string) => entries[key] ?? null });
+
+test('the layout menu switches between exactly the three editing structures', () => {
+  assert.deepEqual([...LAYOUT_STRUCTURES], ['edit', 'audio', 'deliver']);
+  for (const page of LAYOUT_STRUCTURES) {
+    assert.equal(PAGE_PROFILES[page].mode, 'edit', `${page} borrows the edit geometry`);
+    assert.equal(PAGE_PROFILES[page].enabled, true, `${page} is selectable`);
+  }
+});
 
 test('portable workspaces round-trip mode, docks, hidden panels, preferred sizes and automatic timeline fitting', () => {
   const saved = [{ id: 'my-edit', name: 'My edit', layout: { ...DEFAULT_WORKSPACE, layers: true, inspector: false, libraryDock: 'bottom' as const, chatSide: 'right' as const, layersSide: 'right' as const, inspectorSide: 'left' as const, timelineEdge: 'top' as const, assetsWidth: 375, libraryHeight: 420, chatWidth: 520 } }, { id: 'board', name: 'Board', layout: DEFAULT_CANVAS_WORKSPACE }];
