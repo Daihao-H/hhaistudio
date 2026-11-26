@@ -34,13 +34,20 @@ const PACKAGE_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 /** The library that says a build is the CUDA one. */
 const CUDA_LIBS = ['ggml-cuda.dll', 'libggml-cuda.so', 'ggml-cuda.so'];
 /**
- * The weights the engines were installed with, on the computer this was built for (the defaults, below any the person
- * names). These are the only two places in this package where this machine's own folder is written.
+ * The weights and the engine this computer was installed with. These are the last resort and only when the folder is
+ * still there: a new computer, or an install that was moved, simply has none of them, and the folders the person picks
+ * (else the home folder) are used instead. Never assume one of these exists.
  */
-const DEFAULT_ROOTS = ['F:\\HHAiAudio\\deps\\audio.cpp\\gguf'];
-/** 模型根目录的出厂默认（v04 批次拍板：默认值可改，不锁子目录）。 */
-export const DEFAULT_MODEL_ROOT = 'F:\\HHMXK';
-const DEFAULT_ENGINES = ['F:\\HHAiAudio\\deps\\audio.cpp\\cuda12.4', 'F:\\HHAiAudio\\deps\\audio.cpp'];
+const LEGACY_ROOTS = ['F:\\HHAiAudio\\deps\\audio.cpp\\gguf'];
+const LEGACY_MODEL_ROOT = 'F:\\HHMXK';
+const LEGACY_ENGINES = ['F:\\HHAiAudio\\deps\\audio.cpp\\cuda12.4', 'F:\\HHAiAudio\\deps\\audio.cpp'];
+/** The ones of `paths` that are there now. @param {string[]} paths @returns {string[]} */
+const stillThere = (paths) => paths.filter(isFolder);
+/** 模型根目录的出厂默认：这台机器原来的出厂目录还在就用它，否则用 home 里的模型目录（任何电脑都成立）。 @returns {string} */
+export function defaultModelRoot() {
+  const legacy = stillThere([LEGACY_MODEL_ROOT]);
+  return legacy.length ? legacy[0] : homeModelsRoot();
+}
 /** The families whose weights an engine runs as a model of its own, and the id Studio lists them by. */
 const EXTERNAL = /** @type {[string, string][]} */ ([['ace_step', 'ace-step-1.5-turbo'], ['stable_audio', 'stable-audio-3-small-sfx']]);
 /**
@@ -126,14 +133,14 @@ export function homeModelsRoot() {
 export function weightRootChain(kind) {
   const named = String(process.env[ENV_ROOTS] ?? '').split(',').map((p) => p.trim()).filter(Boolean).map((p) => resolve(p));
   const { kept, modelRoot, folders, byKind } = prefsRoots();
-  const existing = named.length ? named : kept.length ? kept : DEFAULT_ROOTS;
+  const existing = named.length ? named : kept.length ? kept : stillThere(LEGACY_ROOTS);
   const one = kind ? byKind[kind] : null;
   /* v04 B：有 kind 时只用该类自己的根目录/文件夹；没有时各类自己的也进通用链 */
   const scoped = one
-    ? [one.root ?? DEFAULT_MODEL_ROOT, ...one.folders].map((root) => ({ root, source: 'kind' }))
-    : [...Object.values(byKind).flatMap((each) => [each.root ?? DEFAULT_MODEL_ROOT, ...each.folders].map((root) => ({ root, source: 'kind' })))];
+    ? [one.root ?? defaultModelRoot(), ...one.folders].map((root) => ({ root, source: 'kind' }))
+    : [...Object.values(byKind).flatMap((each) => [each.root ?? defaultModelRoot(), ...each.folders].map((root) => ({ root, source: 'kind' })))];
   /* 有该类自己的配置时不再重复全局的 modelRoot/folders（旧行为：两类互不串） */
-  const global = (kind && one ? [] : [modelRoot ?? DEFAULT_MODEL_ROOT, ...folders])
+  const global = (kind && one ? [] : [modelRoot ?? defaultModelRoot(), ...folders])
     .map((root) => ({ root, source: 'prefs' }));
   /* 安装器随包的权重（链尾兜底）：打包后从 resources 取；dev 从本包的 library/models 取（同一份文件） */
   const resources = typeof process.resourcesPath === 'string' ? process.resourcesPath : '';
@@ -186,7 +193,7 @@ export function engineCandidates() {
   if (named) dirs.push(named);
   const resources = typeof process.resourcesPath === 'string' ? process.resourcesPath : '';
   if (resources) dirs.push(join(resources, PACKAGED_ENGINE));
-  dirs.push(...DEFAULT_ENGINES);
+  dirs.push(...stillThere(LEGACY_ENGINES));
   dirs.push(...String(process.env.PATH ?? '').split(delimiter).map((d) => d.trim()).filter(Boolean));
   return [...new Set(dirs)].map((dir) => ({ dir: resolve(dir), exe: join(resolve(dir), EXE) }));
 }
@@ -321,8 +328,8 @@ export function externalModels() {
      老权重照旧出现在「已下载」里；引擎发现（weightFor/familyWeights）仍吃这些新根目录，不受影响。 */
   const { modelRoot, folders, byKind } = prefsRoots();
   /* v04 B：各类自己的目录也算「本地文件夹」的地盘，externalModels 不认领，否则同一份权重两边都不显示 */
-  const owned = [modelRoot ?? DEFAULT_MODEL_ROOT, ...folders,
-    ...Object.values(byKind).flatMap((one) => [one.root ?? DEFAULT_MODEL_ROOT, ...one.folders])].map((p) => p.toLowerCase());
+  const owned = [modelRoot ?? defaultModelRoot(), ...folders,
+    ...Object.values(byKind).flatMap((one) => [one.root ?? defaultModelRoot(), ...one.folders])].map((p) => p.toLowerCase());
   return EXTERNAL.flatMap(([family, id]) => {
     const weight = weightFor(family);
     if (!weight) return [];

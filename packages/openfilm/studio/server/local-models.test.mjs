@@ -260,9 +260,10 @@ test('model folders: add / dedupe / empty reject / select / remove / root（API-
   assert.equal((await ask('/folders/root', 'PUT', { path: 'relative/path' })).status, 400);
   ({ status, answer } = await ask('/folders/root', 'PUT', { path: null }));
   assert.equal(status, 200);
-  const { DEFAULT_MODEL_ROOT } = await import('../../src/local-weights.mjs');
-  assert.equal(answer.root, DEFAULT_MODEL_ROOT);
-  assert.equal((await ask(`/folders?path=${encodeURIComponent(DEFAULT_MODEL_ROOT)}`, 'DELETE')).status, 400, '根目录不能移除');
+  const { defaultModelRoot } = await import('../../src/local-weights.mjs');
+  const fallbackRoot = defaultModelRoot();
+  assert.equal(answer.root, fallbackRoot);
+  assert.equal((await ask(`/folders?path=${encodeURIComponent(fallbackRoot)}`, 'DELETE')).status, 400, '根目录不能移除');
   /* 收尾：根目录指回测试的空目录，别把本机真实内容留给后面的用例 */
   await ask('/folders/root', 'PUT', { path: process.env.HHAI_SFX_WEIGHTS });
 });

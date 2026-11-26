@@ -35,7 +35,7 @@ import { FILM_FILE } from '../../src/film-doc.mjs';
 import { HttpError, json, readJson } from './http.mjs';
 import { GetError, VERBS, runGet } from './get.mjs';
 import { modelBuiltIn, modelBytesHere, modelEntries, modelEntry, modelFailed, modelFetching, modelOn, modelReady, removeModel, setModelOn } from '../../src/local-models.mjs';
-import { DEFAULT_MODEL_ROOT, externalModels } from '../../src/local-weights.mjs';
+import { defaultModelRoot, externalModels } from '../../src/local-weights.mjs';
 import { familyKind, modelPathOf, modelProblem, scanId, scanModels as scanRegistry } from '../../src/model-registry.mjs';
 import { familyOf } from './sfx-weights.mjs';
 import { readPrefs, writePrefs } from './prefs.mjs';
@@ -886,9 +886,9 @@ function scanModels(kind, prefs = readPrefs()) {
   const byKind = prefs.modelFoldersByKind ?? {};
   /* 有 kind：只用该类自己的根目录/文件夹（三类互不串）；无 kind（旧请求）：全局 + 各类合并，向后兼容且一次看全 */
   const roots = kind
-    ? [byKind[kind]?.root ?? DEFAULT_MODEL_ROOT, ...(byKind[kind]?.folders ?? [])]
-    : [...new Set([prefs.modelRoot ?? DEFAULT_MODEL_ROOT, ...prefs.modelFolders,
-        ...Object.values(byKind).flatMap((one) => [one.root ?? DEFAULT_MODEL_ROOT, ...one.folders])])];
+    ? [byKind[kind]?.root ?? defaultModelRoot(), ...(byKind[kind]?.folders ?? [])]
+    : [...new Set([prefs.modelRoot ?? defaultModelRoot(), ...prefs.modelFolders,
+        ...Object.values(byKind).flatMap((one) => [one.root ?? defaultModelRoot(), ...one.folders])])];
   const claimed = new Set(externalModels().flatMap((m) => m.files.map((f) => f.path)));
   /** @type {Map<string, ScanModel>} */
   const seen = new Map();
@@ -929,7 +929,7 @@ async function foldersState(kind) {
   const prefs = readPrefs();
   const byKind = prefs.modelFoldersByKind ?? {};
   const one = kind ? (byKind[kind] ?? { root: null, folders: [], selected: null, runtime: null }) : null;
-  const root = kind ? (one?.root ?? DEFAULT_MODEL_ROOT) : (prefs.modelRoot ?? DEFAULT_MODEL_ROOT);
+  const root = kind ? (one?.root ?? defaultModelRoot()) : (prefs.modelRoot ?? defaultModelRoot());
   const folders = kind ? (one?.folders ?? []) : prefs.modelFolders;
   const selected = kind ? (one?.selected ?? null) : prefs.modelChoice;
   const models = scanModels(kind, prefs);
@@ -1011,7 +1011,7 @@ async function foldersRoute(req, res, parts, kind) {
     const prefs = readPrefs();
     const byKind = prefs.modelFoldersByKind ?? {};
     const mine = kind ? (byKind[kind] ?? { root: null, folders: [], selected: null, runtime: null }) : null;
-    const root = kind ? (mine?.root ?? DEFAULT_MODEL_ROOT) : (prefs.modelRoot ?? DEFAULT_MODEL_ROOT);
+    const root = kind ? (mine?.root ?? defaultModelRoot()) : (prefs.modelRoot ?? defaultModelRoot());
     const folders = kind ? (mine?.folders ?? []) : prefs.modelFolders;
     const taken = [root, ...folders].map((p) => resolve(p).toLowerCase());
     if (taken.includes(one.toLowerCase())) throw new HttpError(400, '该文件夹已在列表中', { code: 'duplicate', action: '不用再加，列表里已经有了。' });
@@ -1029,7 +1029,7 @@ async function foldersRoute(req, res, parts, kind) {
     const prefs = readPrefs();
     const byKind = prefs.modelFoldersByKind ?? {};
     const mine = kind ? (byKind[kind] ?? { root: null, folders: [], selected: null, runtime: null }) : null;
-    const root = kind ? (mine?.root ?? DEFAULT_MODEL_ROOT) : (prefs.modelRoot ?? DEFAULT_MODEL_ROOT);
+    const root = kind ? (mine?.root ?? defaultModelRoot()) : (prefs.modelRoot ?? defaultModelRoot());
     const folders = kind ? (mine?.folders ?? []) : prefs.modelFolders;
     if (gone === resolve(root).toLowerCase()) throw new HttpError(400, '根目录不能移除，只能修改', { code: 'bad-request', action: '用「修改」换一个根目录。' });
     const kept = folders.filter((one) => one.toLowerCase() !== gone);

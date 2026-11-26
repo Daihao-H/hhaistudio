@@ -20,6 +20,7 @@ import { execFile, spawn } from 'node:child_process';
 import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { readFile, writeFile } from 'node:fs/promises';
 import { connect } from 'node:net';
+import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { HttpError, json, readJson } from './http.mjs';
 import { readPrefs, writePrefs } from './prefs.mjs';
@@ -27,7 +28,8 @@ import { studioHome } from './projects.mjs';
 import { LocalError, explain } from '../../src/local-errors.mjs';
 
 /** Where VoiceLab is looked for when the person has not said where it is. */
-export const DEFAULT_FOLDER = 'F:\\HHMXK\\TTS\\BreezeTTS2_V3';
+/** Where VoiceLab used to be installed on the computer this was built for: last candidate, used only if still there. */
+const LEGACY_FOLDER = 'F:\\HHMXK\\TTS\\BreezeTTS2_V3';
 /** VoiceLab's own default port. */
 const DEFAULT_PORT = 7870;
 /** The id the model list uses for it. */
@@ -67,22 +69,30 @@ function hasVoiceLab(folder) {
 function voiceLabCandidates() {
   const prefs = readPrefs();
   const tts = prefs.modelFoldersByKind?.tts;
-  const roots = [tts?.root, ...(tts?.folders ?? []), prefs.modelRoot, dirname(DEFAULT_FOLDER)].filter((one) => typeof one === 'string' && one);
+  /** Three levels from a model root (`F:\HHMXK` -> `HHMX` -> `TTS` -> `BreezeTTS2_V3`), one from the home folder. */
+  /** @type {{ root: string, depth: number }[]} */
+  const roots = [
+    ...(tts?.root ? [{ root: tts.root, depth: 3 }] : []),
+    ...(tts?.folders ?? []).map((root) => ({ root, depth: 3 })),
+    ...(prefs.modelRoot ? [{ root: prefs.modelRoot, depth: 3 }] : []),
+    { root: dirname(LEGACY_FOLDER), depth: 3 },
+    { root: dirname(dirname(LEGACY_FOLDER)), depth: 3 },
+    { root: homedir(), depth: 1 },
+  ];
+  /** Folders never worth opening while looking: big trees and system folders. */
+  const SKIP = /^(node_modules|\.git|AppData|Windows|Program Files( \(x86\))?|\$Recycle\.Bin|System Volume Information)$/i;
   /** @type {string[]} */
   const out = [];
-  for (const root of /** @type {string[]} */ (roots)) {
-    out.push(root);
+  /** @param {string} dir @param {number} left how many levels below `dir` still to look */
+  const walk = (dir, left) => {
+    out.push(dir);
+    if (left <= 0) return;
     /** @type {string[]} */
     let children = [];
-    try { children = readdirSync(root, { withFileTypes: true }).filter((one) => one.isDirectory()).map((one) => join(root, one.name)); } catch { continue; }
-    for (const child of children) {
-      if (/breeze|voicelab/i.test(basename(child))) out.push(child);
-      if (!/tts/i.test(basename(child))) continue;
-      try {
-        for (const grand of readdirSync(child, { withFileTypes: true })) if (grand.isDirectory()) out.push(join(child, grand.name));
-      } catch { /* not readable: one fewer place to look */ }
-    }
-  }
+    try { children = readdirSync(dir, { withFileTypes: true }).filter((one) => one.isDirectory() && !SKIP.test(one.name)).map((one) => join(dir, one.name)); } catch { return; }
+    for (const child of children) walk(child, left - 1);
+  };
+  for (const { root, depth } of roots) walk(root, depth);
   return out;
 }
 
@@ -92,7 +102,7 @@ export function breezeFolder() {
   /* a folder the person gave is the answer whether or not it is right (status says whether it was found): falling back
      to somewhere else behind their back would start a different VoiceLab than the one they pointed at */
   if (typeof prefs.breezeFolder === 'string' && prefs.breezeFolder) return prefs.breezeFolder;
-  return [DEFAULT_FOLDER, ...voiceLabCandidates()].find((folder) => hasVoiceLab(folder)) ?? '';
+  return [LEGACY_FOLDER, ...voiceLabCandidates()].find((folder) => hasVoiceLab(folder)) ?? '';
 }
 
 /** Whether VoiceLab is on this computer (both its Python and its service). */
@@ -346,7 +356,7 @@ export function dispose() {
 function mustFolder() {
   const folder = breezeFolder();
   if (!existsSync(join(folder, 'app', 'server', 'app.py'))) {
-    throw new LocalError('breeze-missing', '没有找到 Breeze TTS 2（VoiceLab）的目录。', `在 设置 → 服务 → 本机服务 里填写 VoiceLab 文件夹，或把 VoiceLab 放到 ${DEFAULT_FOLDER}。`);
+    throw new LocalError('breeze-missing', '没有找到 Breeze TTS 2（VoiceLab）的目录。', '在 设置 → 服务 → 本机服务 里填写 VoiceLab 文件夹（里面有 python 和 app 两个文件夹）。');
   }
   const python = join(folder, 'python', 'python.exe');
   if (!existsSync(python)) {
@@ -363,7 +373,7 @@ function mustFolder() {
 export function setBreezeFolder(raw) {
   const at = typeof raw === 'string' ? raw.trim() : '';
   if (!at || !isAbsolute(at)) {
-    throw new LocalError('bad-request', '这个文件夹路径无效。', `选 VoiceLab 根目录这一层（里面有 python 和 app 两个文件夹），例如 ${DEFAULT_FOLDER}。`);
+    throw new LocalError('bad-request', '这个文件夹路径无效。', '选 VoiceLab 根目录这一层（里面有 python 和 app 两个文件夹）。');
   }
   const folder = resolve(at);
   if (!hasVoiceLab(folder)) {
