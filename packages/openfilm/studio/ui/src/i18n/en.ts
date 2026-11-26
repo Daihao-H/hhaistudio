@@ -3114,6 +3114,18 @@ export const en = {
         port: 'Port {port}',
         license: 'Non-commercial weights, for research and non-commercial use only.',
       },
+      /* IndexTTS 2 (a service on this computer): its folder can be chosen here, the port is shown */
+      indextts: {
+        name: 'IndexTTS 2 (local service)',
+        state: { missing: 'Not found', stopped: 'Not started', loading: 'Loading', ready: 'Ready', failed: 'Failed' },
+        start: 'Start',
+        stop: 'Stop',
+        redetect: 'Check again',
+        pick: 'Choose folder',
+        noFolder: 'No IndexTTS 2 folder found',
+        port: 'Port {port}',
+        license: 'Licence: bilibili Model Use License (IndexTTS 2); see LICENSE in its folder.',
+      },
     },
     providers: {
       included: 'Available',

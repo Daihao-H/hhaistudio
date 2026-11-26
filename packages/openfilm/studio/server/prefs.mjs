@@ -20,6 +20,8 @@
  *   breezeFolder  Breeze TTS 2 的 VoiceLab V3 根目录（breeze.mjs：python\python.exe 与 app\server\app.py 所在
  *                 的那一层）；null 时按默认位置探测，写的是绝对路径
  *   breezePort    VoiceLab 的端口（7870 起；被占用时可在 VoiceLab 里改）
+ *   indexttsFolder  IndexTTS 2 的服务目录（indextts.mjs：server.py 与 start_server.bat 所在的那一层）；
+ *                 null 时按默认位置探测，写的是绝对路径
  *   loadedModels  已在本机成功加载过的模型：键是 `verb:model`（未点名时 `verb:auto`），值是毫秒时间戳。
  *                 冷/热时限据此区分（src/local-limits.mjs）：有记录 = 热载，没有 = 冷载
  *   lastBackend   最近一次真正跑成的后端（`{ backend, model, at }`）：引擎自愈的证据，也给设置页看实际用的哪一个
@@ -36,10 +38,10 @@ import { chooseFolder, chosenFolder } from '../../src/locations.mjs';
 /** @typedef {{ scheme: string, custom: Record<string, { base: string, keys: Record<string, string[]> }> }} Keys */
 /** @typedef {{ order: string[], off: string[] }} LibraryCategories */
 /** @typedef {{ root: string | null, folders: string[], selected: string | null, runtime: string | null }} KindFolders */
-/** @typedef {{ proxies: { on: boolean, height: 540 | 720 | 1080 }, seenVersion: string | null, projectsFolder: string | null, keys: Keys | null, autoVersions: boolean, showAutoVersions: boolean, libraryCategories: LibraryCategories | null, modelRoot: string | null, modelFolders: string[], modelChoice: string | null, modelFoldersByKind: Record<string, KindFolders>, breezeFolder: string | null, breezePort: number, mossFolder: string | null, mossPort: number | null, imageWeightRoots: string[], loadedModels: Record<string, number>, lastBackend: { backend: string, model: string, at: number } | null, mossKeepWarm: boolean, mossIdleReleaseMs: number, perfMode: string, perfManual: Record<string, number | boolean | string> | null }} Prefs */
+/** @typedef {{ proxies: { on: boolean, height: 540 | 720 | 1080 }, seenVersion: string | null, projectsFolder: string | null, keys: Keys | null, autoVersions: boolean, showAutoVersions: boolean, libraryCategories: LibraryCategories | null, modelRoot: string | null, modelFolders: string[], modelChoice: string | null, modelFoldersByKind: Record<string, KindFolders>, breezeFolder: string | null, breezePort: number, indexttsFolder: string | null, mossFolder: string | null, mossPort: number | null, imageWeightRoots: string[], loadedModels: Record<string, number>, lastBackend: { backend: string, model: string, at: number } | null, mossKeepWarm: boolean, mossIdleReleaseMs: number, perfMode: string, perfManual: Record<string, number | boolean | string> | null }} Prefs */
 
 /** Proxies on by default, at 720p; versions saved by the person only, and only theirs listed. */
-export const DEFAULT_PREFS = /** @type {Prefs} */ ({ proxies: { on: true, height: 720 }, seenVersion: null, projectsFolder: null, keys: null, autoVersions: false, showAutoVersions: false, libraryCategories: null, modelRoot: null, modelFolders: [], modelChoice: null, modelFoldersByKind: {}, breezeFolder: null, breezePort: 7870, mossFolder: null, mossPort: null, imageWeightRoots: [], loadedModels: {}, lastBackend: null, mossKeepWarm: true, mossIdleReleaseMs: 15 * 60 * 1000, perfMode: 'auto', perfManual: null });
+export const DEFAULT_PREFS = /** @type {Prefs} */ ({ proxies: { on: true, height: 720 }, seenVersion: null, projectsFolder: null, keys: null, autoVersions: false, showAutoVersions: false, libraryCategories: null, modelRoot: null, modelFolders: [], modelChoice: null, modelFoldersByKind: {}, breezeFolder: null, breezePort: 7870, indexttsFolder: null, mossFolder: null, mossPort: null, imageWeightRoots: [], loadedModels: {}, lastBackend: null, mossKeepWarm: true, mossIdleReleaseMs: 15 * 60 * 1000, perfMode: 'auto', perfManual: null });
 const VERSION = /^\d+\.\d+\.\d+(?:-[\w.]+)?$/;
 const HEIGHTS = [540, 720, 1080];
 
@@ -88,7 +90,7 @@ export function libraryCategoriesOf(raw) {
 
 /** What is kept, each field checked; anything missing or wrong is its default. @param {unknown} raw @returns {Prefs} */
 export function prefsOf(raw) {
-  const p = /** @type {{ proxies?: { on?: unknown, height?: unknown }, seenVersion?: unknown, projectsFolder?: unknown, keys?: unknown, autoVersions?: unknown, showAutoVersions?: unknown, libraryCategories?: unknown, modelRoot?: unknown, modelFolders?: unknown, modelChoice?: unknown, modelFoldersByKind?: unknown, breezeFolder?: unknown, breezePort?: unknown, mossFolder?: unknown, mossPort?: unknown, imageWeightRoots?: unknown, loadedModels?: unknown, lastBackend?: unknown, mossKeepWarm?: unknown, mossIdleReleaseMs?: unknown, perfMode?: unknown, perfManual?: unknown } | null} */ (raw && typeof raw === 'object' ? raw : null);
+  const p = /** @type {{ proxies?: { on?: unknown, height?: unknown }, seenVersion?: unknown, projectsFolder?: unknown, keys?: unknown, autoVersions?: unknown, showAutoVersions?: unknown, libraryCategories?: unknown, modelRoot?: unknown, modelFolders?: unknown, modelChoice?: unknown, modelFoldersByKind?: unknown, breezeFolder?: unknown, breezePort?: unknown, indexttsFolder?: unknown, mossFolder?: unknown, mossPort?: unknown, imageWeightRoots?: unknown, loadedModels?: unknown, lastBackend?: unknown, mossKeepWarm?: unknown, mossIdleReleaseMs?: unknown, perfMode?: unknown, perfManual?: unknown } | null} */ (raw && typeof raw === 'object' ? raw : null);
   const folder = (/** @type {unknown} */ v) => (typeof v === 'string' && isAbsolute(v) ? resolve(v) : null);
   const height = Number(p?.proxies?.height);
   /* VoiceLab 的端口：只认 1–65535 的整数，其余回落 7870（breeze.mjs 不再自己判） */
@@ -189,6 +191,7 @@ export function prefsOf(raw) {
     modelFoldersByKind: kindFolders(p?.modelFoldersByKind),
     breezeFolder: folder(p?.breezeFolder),
     breezePort: Number.isInteger(breezePort) && breezePort > 0 && breezePort < 65536 ? breezePort : DEFAULT_PREFS.breezePort,
+    indexttsFolder: folder(p?.indexttsFolder),
     mossFolder: folder(p?.mossFolder),
     mossPort: Number.isInteger(mossPort) && mossPort > 0 && mossPort < 65536 ? mossPort : null,
     imageWeightRoots: (/** @type {unknown[]} */ (weightRoots)).filter((one) => typeof one === 'string' && isAbsolute(one)).map((one) => resolve(/** @type {string} */ (one))).slice(0, 8),
@@ -226,7 +229,7 @@ export function readPrefs() {
  */
 export function writePrefs(patch) {
   const now = readPrefs();
-  const asked = /** @type {{ proxies?: object, seenVersion?: unknown, projectsFolder?: unknown, keys?: unknown, autoVersions?: unknown, showAutoVersions?: unknown, libraryCategories?: unknown, modelRoot?: unknown, modelFolders?: unknown, modelChoice?: unknown, modelFoldersByKind?: unknown, breezeFolder?: unknown, breezePort?: unknown, loadedModels?: unknown, lastBackend?: unknown, mossKeepWarm?: unknown, mossIdleReleaseMs?: unknown, perfMode?: unknown, perfManual?: unknown }} */ (patch && typeof patch === 'object' ? patch : {});
+  const asked = /** @type {{ proxies?: object, seenVersion?: unknown, projectsFolder?: unknown, keys?: unknown, autoVersions?: unknown, showAutoVersions?: unknown, libraryCategories?: unknown, modelRoot?: unknown, modelFolders?: unknown, modelChoice?: unknown, modelFoldersByKind?: unknown, breezeFolder?: unknown, breezePort?: unknown, indexttsFolder?: unknown, loadedModels?: unknown, lastBackend?: unknown, mossKeepWarm?: unknown, mossIdleReleaseMs?: unknown, perfMode?: unknown, perfManual?: unknown }} */ (patch && typeof patch === 'object' ? patch : {});
   const next = prefsOf({ ...now, ...asked, proxies: { ...now.proxies, ...(asked.proxies ?? {}) } });
   const at = file();
   let kept = {};

@@ -65,6 +65,7 @@ import { catalogSkills, installSkill, installedStanding, readCatalog, readDiscov
 import { freshProviders, providersRoute } from './providers/index.mjs';
 import { localModelsRoute } from './local-models.mjs';
 import { breezeRoute, dispose as disposeBreeze } from './breeze.mjs';
+import { indexttsRoute, dispose as disposeIndextts } from './indextts.mjs';
 import { mossRoute, dispose as disposeMoss } from './moss.mjs';
 import { performanceRoute } from './performance.mjs';
 import { cutoutRoute } from './cutout.mjs';
@@ -382,6 +383,8 @@ export async function startStudio({ port = 4748, key, openBrowser = systemBrowse
     if (parts[0] === 'separation') return separationRoute(req, res, parts.slice(1));
     /* Breeze TTS 2's VoiceLab service beside Studio (breeze.mjs): its state, started and stopped, its voices */
     if (parts[0] === 'breeze') return breezeRoute(req, res, parts.slice(1));
+    /* IndexTTS 2's own service beside Studio (indextts.mjs): its state, started and stopped, its folder */
+    if (parts[0] === 'local-indextts') return indexttsRoute(req, res, parts.slice(1));
     /* MOSS-Image's ComfyUI beside Studio (moss.mjs): its state, started and stopped, a picture made */
     if (parts[0] === 'local-image') return mossRoute(req, res, parts.slice(1));
     /* 这台电脑的 GPU/内存/CPU 与自动性能档位（performance.mjs）：设置页与本地引擎共用 */
@@ -1410,6 +1413,8 @@ export async function startStudio({ port = 4748, key, openBrowser = systemBrowse
     autoVersions.stop();
     /* VoiceLab, if this Studio started it: its model holds 10–17 GB, so it goes with Studio */
     disposeBreeze();
+    /* IndexTTS 2, if this Studio started it: its model holds VRAM too, so it goes with Studio */
+    disposeIndextts();
     /* ComfyUI (MOSS-Image), if this Studio started it: an instance the person started is left alone */
     disposeMoss();
     await closePageFrames();

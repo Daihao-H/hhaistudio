@@ -3020,6 +3020,18 @@ export const es: Words = {
         port: 'Puerto {port}',
         license: 'Pesos solo para uso no comercial (investigación y personal).',
       },
+      /* IndexTTS 2 (un servicio de este equipo): la carpeta se elige aquí, el puerto solo se muestra */
+      indextts: {
+        name: 'IndexTTS 2 (servicio local)',
+        state: { missing: 'No encontrado', stopped: 'Sin iniciar', loading: 'Cargando', ready: 'Listo', failed: 'Falló' },
+        start: 'Iniciar',
+        stop: 'Detener',
+        redetect: 'Comprobar de nuevo',
+        pick: 'Elegir carpeta',
+        noFolder: 'No se encontró la carpeta de IndexTTS 2',
+        port: 'Puerto {port}',
+        license: 'Licencia: licencia de uso del modelo de bilibili (IndexTTS 2); consulta LICENSE en su carpeta.',
+      },
     },
     providers: {
       included: 'Disponible',

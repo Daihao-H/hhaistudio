@@ -92,6 +92,19 @@ export interface BreezeStatus {
   error?: string;
   license: string;
 }
+/** IndexTTS 2 的状态（studio/server/indextts.mjs 的 GET /api/local-indextts/status）：目录、运行/就绪、端口与原因。 */
+export interface IndexTtsStatus {
+  folder: string;
+  configured: boolean;
+  running: boolean;
+  ready: boolean;
+  loading: boolean;
+  progress: number | null;
+  message: string;
+  port: number;
+  error?: string;
+  license: string;
+}
 /** MOSS-Image 的 ComfyUI 服务（studio/server/moss.mjs）：在哪、有没有起来、三个权重在不在。 */
 export interface MossStatus {
   folder: string;
@@ -346,6 +359,14 @@ export const api = {
   breezeStart: () => call<BreezeStatus & { ok: true }>('breeze/start', { method: 'POST', json: {} }),
   /** 停掉 Studio 自己启动的那一个（别人启动的不动） */
   breezeStop: () => call<{ ok: true; stopped: boolean; status: BreezeStatus }>('breeze/stop', { method: 'POST', json: {} }),
+  /** IndexTTS 2（本机服务，server/indextts.mjs）：它在哪、是否运行/就绪 */
+  indexttsStatus: () => call<IndexTtsStatus>('local-indextts/status'),
+  /** 启动它（服务没起就起，等它回应，最多 180 秒） */
+  indexttsStart: () => call<IndexTtsStatus & { ok: true }>('local-indextts/start', { method: 'POST', json: {} }),
+  /** 用它自己的 stop_server.bat 停止（只杀它自己的 server.py） */
+  indexttsStop: () => call<{ ok: true; stopped: boolean; status: IndexTtsStatus }>('local-indextts/stop', { method: 'POST', json: {} }),
+  /** 指定它的目录（校验 server.py 与 start_server.bat） */
+  indexttsSetFolder: (path: string) => call<IndexTtsStatus>('local-indextts/folder', { method: 'PUT', json: { path } }),
   /** MOSS-Image 的 ComfyUI（studio/server/moss.mjs）：状态、启动、停止、指定 ComfyUI 与权重文件夹 */
   mossStatus: () => call<MossStatus>('local-image/status'),
   mossStart: () => call<MossStatus & { ok: true }>('local-image/start', { method: 'POST', json: {} }),

@@ -3114,6 +3114,18 @@ export const zhCN: Words = {
         port: '端口 {port}',
         license: '权重为非商业许可，仅限研究与非商业用途。',
       },
+      /* IndexTTS 2（本机服务）：目录可在这里指定，端口只展示 */
+      indextts: {
+        name: 'IndexTTS 2（本机服务）',
+        state: { missing: '未找到', stopped: '未启动', loading: '加载中', ready: '就绪', failed: '失败' },
+        start: '启动',
+        stop: '停止',
+        redetect: '重新检测',
+        pick: '指定目录',
+        noFolder: '没有找到 IndexTTS 2 目录',
+        port: '端口 {port}',
+        license: '许可：bilibili 模型使用许可（IndexTTS 2）；见其目录内的 LICENSE。',
+      },
     },
     providers: {
       included: '支持',

@@ -3020,6 +3020,18 @@ export const ja: Words = {
         port: 'ポート {port}',
         license: '重みは非商用ライセンスです（研究・非商用利用のみ）。',
       },
+      /* IndexTTS 2（このパソコンのサービス）：フォルダーはここで指定、ポートは表示のみ */
+      indextts: {
+        name: 'IndexTTS 2（ローカルサービス）',
+        state: { missing: '見つかりません', stopped: '未起動', loading: '読み込み中', ready: '準備完了', failed: '失敗' },
+        start: '起動',
+        stop: '停止',
+        redetect: '再検出',
+        pick: 'フォルダーを指定',
+        noFolder: 'IndexTTS 2 のフォルダーが見つかりません',
+        port: 'ポート {port}',
+        license: 'ライセンス：bilibili モデル利用許諾（IndexTTS 2）。詳細はフォルダー内の LICENSE を参照。',
+      },
     },
     providers: {
       included: '対応',

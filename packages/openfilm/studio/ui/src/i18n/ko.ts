@@ -3016,6 +3016,18 @@ export const ko: Words = {
         port: '포트 {port}',
         license: '가중치는 비상업 라이선스입니다(연구·비상업 용도만).',
       },
+      /* IndexTTS 2(이 컴퓨터의 서비스): 폴더는 여기서 지정, 포트는 표시만 */
+      indextts: {
+        name: 'IndexTTS 2(로컬 서비스)',
+        state: { missing: '찾을 수 없음', stopped: '시작 안 됨', loading: '불러오는 중', ready: '준비됨', failed: '실패' },
+        start: '시작',
+        stop: '중지',
+        redetect: '다시 확인',
+        pick: '폴더 지정',
+        noFolder: 'IndexTTS 2 폴더를 찾을 수 없습니다',
+        port: '포트 {port}',
+        license: '라이선스: bilibili 모델 사용 라이선스(IndexTTS 2). 자세한 내용은 폴더의 LICENSE를 참고하세요.',
+      },
     },
     providers: {
       included: '지원',
