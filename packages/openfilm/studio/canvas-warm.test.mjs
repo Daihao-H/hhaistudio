@@ -81,7 +81,7 @@ test('an open video node picks up a service sign-in without reloading the canvas
     await page.addInitScript(() => localStorage.setItem('openfilm.language', 'zh-CN'));
     const openNode = async (tab) => {
       await tab.goto(url);
-      await tab.locator('[data-workspace-page-tab]').first().waitFor();
+      await tab.locator('[data-workspace-page]').first().waitFor();
       await showPage(tab, 'canvas');
       await tab.locator('[data-studio-canvas][data-canvas-ready="1"]').waitFor();
       await tab.getByTestId('rf__node-video').click();

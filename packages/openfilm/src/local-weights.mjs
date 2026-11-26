@@ -13,7 +13,8 @@
  */
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { delimiter, isAbsolute, join, resolve } from 'node:path';
+import { delimiter, dirname, isAbsolute, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { scanLibrary, scanWeights } from '../studio/server/sfx-weights.mjs';
 
 /** The weight folder named in the environment. */
@@ -28,6 +29,8 @@ const PACKAGED_ENGINE = join('runtime', 'audiocpp');
  *  app.asar.unpacked/node_modules/openfilm/library/models（release.mjs 的 2e3 段随包，bytes+sha256 双校验）。
  *  排在 weightRoots() 链尾：用户自己点名的目录永远优先，包内只是装完即用的兜底。 */
 const PACKAGED_WEIGHTS = join('app.asar.unpacked', 'node_modules', 'openfilm', 'library', 'models');
+/** 这个包自己的目录：dev（没有 Electron 的 resources）时，随包的权重就在它旁边的 `library/models`。 */
+const PACKAGE_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 /** The library that says a build is the CUDA one. */
 const CUDA_LIBS = ['ggml-cuda.dll', 'libggml-cuda.so', 'ggml-cuda.so'];
 /**
@@ -132,9 +135,9 @@ export function weightRootChain(kind) {
   /* 有该类自己的配置时不再重复全局的 modelRoot/folders（旧行为：两类互不串） */
   const global = (kind && one ? [] : [modelRoot ?? DEFAULT_MODEL_ROOT, ...folders])
     .map((root) => ({ root, source: 'prefs' }));
-  /* 安装器随包的权重（链尾兜底）：dev（无 resourcesPath）与用户已点名同款权重时都不改变行为。 */
+  /* 安装器随包的权重（链尾兜底）：打包后从 resources 取；dev 从本包的 library/models 取（同一份文件） */
   const resources = typeof process.resourcesPath === 'string' ? process.resourcesPath : '';
-  const bundled = resources ? join(resolve(resources), PACKAGED_WEIGHTS) : '';
+  const bundled = resources ? join(resolve(resources), PACKAGED_WEIGHTS) : join(PACKAGE_ROOT, 'library', 'models');
   const chain = [
     ...existing.map((root) => ({ root, source: 'named' })),
     ...global,

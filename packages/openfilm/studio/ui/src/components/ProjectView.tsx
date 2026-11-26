@@ -10,7 +10,7 @@ import * as React from 'react';
 import { afterPaintIdle } from '@/lib/after-paint-idle';
 import { loadCanvas } from './canvas/load';
 import { CanvasLoading } from './canvas/CanvasLoading';
-import { Activity, AudioLines, BookmarkPlus, ClipboardCopy, ClipboardPaste, FolderOpen, Layers, LayoutGrid, MessageSquarePlus, MonitorDown, MonitorUp, PictureInPicture2, Settings2, TriangleAlert, Upload, Waves } from 'lucide-react';
+import { Activity, ArrowLeft, AudioLines, BookmarkPlus, ClipboardCopy, ClipboardPaste, FolderOpen, Layers, LayoutGrid, MessageSquarePlus, MonitorDown, MonitorUp, PictureInPicture2, Settings2, TriangleAlert, Upload, Waves } from 'lucide-react';
 import { applyOps } from '../../../server/ops.mjs';
 import { readMotion, withPreset } from '../../../../src/clip-motion.mjs';
 import { PARTS, compoundFolder, compoundOf, dissolvedOf, srcInto, srcOutOf } from '../../../server/compound.mjs';
@@ -5642,9 +5642,19 @@ export function ProjectView({ projectId, onProject, onLeave }: {
               </Tooltip>
               </>)}
               <ExportTray ref={exportTrayRef} projectId={projectId} onError={toast.showError} />
-              {/* only the canvas keeps a top-bar switch; the three editing structures are in the layout menu */}
+              {/* only the canvas keeps a top-bar switch; the three editing structures are in the layout menu.
+                  Inside the canvas that switch becomes the way back to the main workspace. */}
               {!CANVAS_HIDDEN ? (
-                <WorkspacePageTabs page={workspacePage} onSelect={showPage} pages={TOP_BAR_PAGES} disabled={Boolean(layoutDraft.draft)} />
+                workspacePage === 'canvas' ? (
+                  <button type="button" data-workspace-page="canvas" data-canvas-back
+                    title={t('workspacePages.backToMain')} aria-label={t('workspacePages.backToMain')}
+                    onClick={() => showPage('edit')}
+                    className="flex h-[32px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-[var(--border)] bg-[var(--bg-field)] px-2.5 text-[12px] font-semibold text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)]">
+                    <ArrowLeft size={14} />{t('workspacePages.backToMain')}
+                  </button>
+                ) : (
+                  <WorkspacePageTabs page={workspacePage} onSelect={showPage} pages={TOP_BAR_PAGES} disabled={Boolean(layoutDraft.draft)} />
+                )
               ) : null}
               {workspacePage === 'audio' && canPopOut() ? (
                 <button type="button" title={t('workspacePages.popoutLibrary')} aria-label={t('workspacePages.popoutLibrary')}

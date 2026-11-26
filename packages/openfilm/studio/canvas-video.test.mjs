@@ -38,7 +38,7 @@ test('a canvas video uploads in place and keeps its frame while playing, renamin
     const openCanvas = async () => {
       await page.goto(url);
       const tab = page.locator('[data-workspace-page-tab="canvas"]');
-      if (!await page.locator('[data-workspace-page-tab="canvas"][aria-selected="true"]').count()) await tab.click();
+      if (!await page.locator('[data-workspace-page="canvas"]').count()) await tab.click();
       await page.locator('[data-studio-canvas][data-canvas-ready="1"]').waitFor();
     };
     await openCanvas();
@@ -305,8 +305,8 @@ test('a canvas video uploads in place and keeps its frame while playing, renamin
     doc.nodes.push({ ...stored, id: 'shared-audio', x: stored.x - 700, title: 'Another video' });
     await writeFile(canvasFile, JSON.stringify(doc));
     await page.reload();
-    await page.locator('[data-workspace-page-tab]').first().waitFor();
-    if (!await page.locator('[data-workspace-page-tab="canvas"][aria-selected="true"]').count()) await page.locator('[data-workspace-page-tab="canvas"]').click();
+    await page.locator('[data-workspace-page]').first().waitFor();
+    if (!await page.locator('[data-workspace-page="canvas"]').count()) await page.locator('[data-workspace-page-tab="canvas"]').click();
     await page.locator('[data-studio-canvas][data-canvas-ready="1"]').waitFor();
     await node.getByText('Final shot', { exact: true }).waitFor();
     const legacyBox = await node.boundingBox();
@@ -340,13 +340,13 @@ test('a canvas video uploads in place and keeps its frame while playing, renamin
     await asset.waitFor();
     await highlighted.waitFor();
     await highlighted.waitFor({ state: 'hidden' });
-    assert.equal(await page.locator('[data-workspace-page-tab="canvas"][aria-selected="true"]').count(), 1);
+    assert.equal(await page.locator('[data-workspace-page="canvas"]').count(), 1);
     await library.getByRole('button', { name: 'Favorites', exact: true }).click();
     await library.getByRole('button', { name: 'Effects', exact: true }).click();
     await reveal.click();
     await highlighted.waitFor();
     assert.equal(await library.getByRole('button', { name: 'Media', exact: true }).getAttribute('aria-pressed'), 'true');
-    assert.equal(await page.locator('[data-workspace-page-tab="canvas"][aria-selected="true"]').count(), 1);
+    assert.equal(await page.locator('[data-workspace-page="canvas"]').count(), 1);
     assert.deepEqual(errors, []);
   } finally {
     releaseUpload?.();

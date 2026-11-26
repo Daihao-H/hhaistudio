@@ -1808,6 +1808,7 @@ export const en = {
     editTip: "Edit: cut the film and its sound",
     audioTip: "Audio: mixing and sound work",
     deliverTip: "Deliver: the export queue and the finished film",
+    backToMain: "Back to the main workspace",
     popoutLibrary: "Open the library in its own window",
     audioHint: "Audio: find a sound on the left and insert it on the timeline; the button beside Record opens the mixer; watch it on the right.",
     deliverHint: "Deliver: the export queue on the right — progress, failures and the finished files.",
