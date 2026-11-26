@@ -17,7 +17,7 @@
  * server must start the same with or without it.
  */
 import { execFile, spawn } from 'node:child_process';
-import { appendFileSync, existsSync, mkdirSync, readFileSync, statSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { readFile, writeFile } from 'node:fs/promises';
 import { connect } from 'node:net';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
@@ -61,13 +61,38 @@ function hasVoiceLab(folder) {
   return file(join(folder, 'python', 'python.exe')) && file(join(folder, 'app', 'server', 'app.py'));
 }
 
-/** The folder VoiceLab is in as configured, else the one it is usually installed to. @returns {string} */
+/** The folders a VoiceLab may be in when the person has not said where it is: the TTS weights root and its
+ *  `BreezeTTS*` children, the model root one level down (`HHMX\TTS\BreezeTTS2_V3`), and the old default's parents.
+ *  The install is often moved between drives and folders, and the engine should still be found. @returns {string[]} */
+function voiceLabCandidates() {
+  const prefs = readPrefs();
+  const tts = prefs.modelFoldersByKind?.tts;
+  const roots = [tts?.root, ...(tts?.folders ?? []), prefs.modelRoot, dirname(DEFAULT_FOLDER)].filter((one) => typeof one === 'string' && one);
+  /** @type {string[]} */
+  const out = [];
+  for (const root of /** @type {string[]} */ (roots)) {
+    out.push(root);
+    /** @type {string[]} */
+    let children = [];
+    try { children = readdirSync(root, { withFileTypes: true }).filter((one) => one.isDirectory()).map((one) => join(root, one.name)); } catch { continue; }
+    for (const child of children) {
+      if (/breeze|voicelab/i.test(basename(child))) out.push(child);
+      if (!/tts/i.test(basename(child))) continue;
+      try {
+        for (const grand of readdirSync(child, { withFileTypes: true })) if (grand.isDirectory()) out.push(join(child, grand.name));
+      } catch { /* not readable: one fewer place to look */ }
+    }
+  }
+  return out;
+}
+
+/** The folder VoiceLab is in as configured, else the first place it is actually found. @returns {string} */
 export function breezeFolder() {
   const prefs = readPrefs();
   /* a folder the person gave is the answer whether or not it is right (status says whether it was found): falling back
      to somewhere else behind their back would start a different VoiceLab than the one they pointed at */
   if (typeof prefs.breezeFolder === 'string' && prefs.breezeFolder) return prefs.breezeFolder;
-  return hasVoiceLab(DEFAULT_FOLDER) ? DEFAULT_FOLDER : '';
+  return [DEFAULT_FOLDER, ...voiceLabCandidates()].find((folder) => hasVoiceLab(folder)) ?? '';
 }
 
 /** Whether VoiceLab is on this computer (both its Python and its service). */
