@@ -39,7 +39,14 @@ $officialOut = Join-Path $officialWork 'out'
 $artifacts = Join-Path $desktop '.release\artifacts'
 $cacheDir = Join-Path $desktop '.release\cache'
 $shimDir = Join-Path $desktop '.release\shim'
-$installerName = "HHAIStudio-Setup-$Arch.exe"
+# electron-builder 的产物名带版本（HHAIStudio-v1.0.0-setup.exe），按名字前缀匹配，不写死版本。
+$installerPattern = 'HHAIStudio-*-setup.exe'
+function Find-Installer($dir) {
+  if (-not (Test-Path $dir)) { return $null }
+  $found = @(Get-ChildItem $dir -Filter $installerPattern -File -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending)
+  if ($found.Count -eq 0) { return $null }
+  return $found[0].FullName
+}
 
 function Fail($message) { Write-Host "[FAIL] $message" -ForegroundColor Red; exit 1 }
 function Info($message) { Write-Host "[INFO] $message" }
@@ -110,8 +117,8 @@ if ($Plan) {
 
 # --- 构建前：先把现有正式包留成不可变副本（构建会清空自己的目录）---
 if ($mode -eq 'official') {
-  $existing = Join-Path $officialOut $installerName
-  if (Test-Path $existing) {
+  $existing = Find-Installer $officialOut
+  if ($existing) {
     if (-not (Test-FileUnlocked $existing)) {
       Fail "$existing 被别的进程占用（另一个构建 / 杀软扫描 / 打开中的资源管理器）。构建第一步要清空自己的目录，占用会让它 EBUSY 直接失败。先关掉占用它的东西再构建。"
     }
@@ -141,8 +148,8 @@ Info "构建完成：$work"
 
 # --- 构建后：指纹三件套 ---
 $out = Join-Path $work 'out'
-$installer = Join-Path $out $installerName
-if (-not (Test-Path $installer)) { Fail "构建说成功，但产物不在 $installer。" }
+$installer = Find-Installer $out
+if (-not $installer) { Fail "构建说成功，但 $out 里没有匹配 $installerPattern 的安装包。" }
 
 if (-not $SkipFingerprint) {
   $item = Get-Item $installer
