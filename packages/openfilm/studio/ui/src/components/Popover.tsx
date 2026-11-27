@@ -25,11 +25,18 @@ export function Popover({
   layer = 10000,
   block = false,
   onEscapeKeyDown,
+  anchor,
 }: {
   open: boolean;
   onOpenChange: (v: boolean) => void;
   trigger: React.ReactNode;
   children: React.ReactNode;
+  /**
+   * Where the panel points, when that is not the trigger: a panel that more than one control opens (the effect
+   * catalogue is opened by the `+` in its header and by the row at the foot of the stack) should sit against the one
+   * that was actually used. Read at measure time, so it can be filled in just before opening; empty means the trigger.
+   */
+  anchor?: { readonly current: HTMLElement | null };
   placement?: 'top' | 'bottom' | 'auto';
   /** end: align the panel's right edge to the trigger's right edge (avoids overflow for triggers near the right side of the screen); center: under its middle. */
   align?: 'start' | 'end' | 'center';
@@ -47,7 +54,8 @@ export function Popover({
   const [panelStyle, setPanelStyle] = React.useState<React.CSSProperties | null>(null);
 
   const update = React.useCallback(() => {
-    const el = ref.current;
+    /* the control that opened the panel, which is the trigger unless the caller says otherwise */
+    const el = anchor?.current ?? ref.current;
     if (!el) return;
     const r = el.getBoundingClientRect();
     const gap = 6;
@@ -82,7 +90,7 @@ export function Popover({
       ['--popover-max-h' as string]: `${room}px`,
       overflow: 'visible',
     });
-  }, [placement, align, clampToViewport, layer]);
+  }, [placement, align, clampToViewport, layer, anchor]);
 
   React.useLayoutEffect(() => {
     if (!open) {
@@ -131,7 +139,8 @@ export function Popover({
     if (!open) return;
     const close = (e: Event) => {
       const t = e.target as Node;
-      if (e.type === 'pointerdown' && (ref.current?.contains(t) || panelRef.current?.contains(t))) return;
+      /* the anchor counts as inside: a press on the row that opened the panel is that row's own toggle, not a dismissal */
+      if (e.type === 'pointerdown' && (ref.current?.contains(t) || panelRef.current?.contains(t) || anchor?.current?.contains(t))) return;
       latest.current(false);
     };
     /* first, and said to be handled: Esc closes the popover, not a dialog it is in */
@@ -150,7 +159,7 @@ export function Popover({
       window.removeEventListener('blur', close);
       window.removeEventListener('keydown', onKey, true);
     };
-  }, [open]);
+  }, [open, anchor]);
 
   const panel =
     open && panelStyle ? (

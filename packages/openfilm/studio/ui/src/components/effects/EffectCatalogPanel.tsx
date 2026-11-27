@@ -28,7 +28,7 @@ import type { FxPanelActions } from './EffectChainPanel';
 const COLUMNS = 2;
 
 export function EffectCatalogPanel({
-  open, onOpen, onClose, targetLoc, kind, actions, onAdded, onHover, disabled = false,
+  open, onOpen, onClose, targetLoc, kind, actions, onAdded, onHover, disabled = false, anchor,
 }: {
   /** Controlled from the chain panel: the title bar's `+` and the stack's add row open the same catalogue. */
   open: boolean;
@@ -49,6 +49,11 @@ export function EffectCatalogPanel({
   /** T04's hook: the effect under the pointer, null when it leaves. Wired but painting nothing yet. */
   onHover?: (def: EffectDef | null) => void;
   disabled?: boolean;
+  /**
+   * The control the panel should sit against, when the catalogue was opened from somewhere other than the `+` in the
+   * header — the add row at the foot of the stack. Empty falls back to the trigger.
+   */
+  anchor?: { readonly current: HTMLElement | null };
 }) {
   const t = useT();
   const language = useLanguage();
@@ -191,7 +196,7 @@ export function EffectCatalogPanel({
         if (ui.query) setUi((prev) => ({ ...prev, query: '' }));
         else onClose();
       }}
-      placement="auto" align="end" clampToViewport layer={10000}
+      placement="auto" align="end" clampToViewport layer={10000} {...(anchor ? { anchor } : {})}
       trigger={<EffectAddMenu open={open} disabled={disabled} />}>
       <div data-fx-catalog="" data-fx-catalog-kind={kind}
         className="flex w-[318px] max-w-[calc(100vw-24px)] flex-col overflow-hidden rounded-[8px] border border-[var(--border)] bg-[var(--bg-panel)] shadow-lg"

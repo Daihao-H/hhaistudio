@@ -417,7 +417,11 @@ test('the header + and the stack add row both open the catalogue', () => {
   assert.ok(chain.includes('<EffectCatalogPanel'), 'the catalogue is still the effects section’s aside');
   /* the row that stays on screen: an empty chain has to say what to do next, and the timeline no longer does */
   assert.match(chain, /data-fx-add-row/, 'the stack ends with an add row');
-  assert.match(chain, /onClick=\{openCatalogFromRow\}/, 'which opens the catalogue the `+` opens');
+  assert.match(chain, /onClick=\{\(event\) => openCatalogFromRow\(event\.currentTarget\)\}/,
+    'which opens the catalogue the `+` opens, handing over its own element');
+  /* the panel points at the control that was used: the header's `+` or the row that opened it */
+  assert.match(chain, /anchor=\{catalogOpener\}/, 'the catalogue is told which control opened it');
+  assert.match(chain, /catalogOpener\.current = null/, 'and forgets that control as soon as it closes');
 });
 
 test('the FX badge is gone from the timeline and from the app around it', () => {

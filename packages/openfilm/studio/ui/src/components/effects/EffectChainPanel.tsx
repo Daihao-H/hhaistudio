@@ -230,21 +230,25 @@ export function EffectChainPanel({
   const closeCatalog = React.useCallback(() => {
     stopHover();
     setCatalogOpen(false);
+    /* The remembered opener is spent the moment the panel closes, whether or not focus goes back to it: leaving it set
+       would anchor the next opening — from the header's `+` — at the row that opened this one. */
+    const opener = catalogOpener.current;
+    catalogOpener.current = null;
     requestAnimationFrame(() => {
       const active = document.activeElement;
       if (active && active !== document.body) return;
-      const opener = catalogOpener.current;
-      catalogOpener.current = null;
       (opener ?? document.querySelector<HTMLElement>('[data-fx-catalog-trigger]'))?.focus();
     });
   }, [stopHover]);
 
-  /* The row at the foot of the stack: it is the door that is always on screen, so it remembers itself before opening. */
-  const openCatalogFromRow = React.useCallback(() => {
-    const active = document.activeElement;
-    catalogOpener.current = active instanceof HTMLElement ? active : null;
+  /* The row at the foot of the stack: it is the door that is always on screen. It hands over its own element, not the
+     focused one — a click focuses a button in most browsers but not all — so the catalogue points at the row the person
+     pressed rather than at the `+` in the header. Pressing it again closes, the way a toggle should. */
+  const openCatalogFromRow = React.useCallback((row: HTMLElement | null) => {
+    if (catalogOpen) { closeCatalog(); return; }
+    catalogOpener.current = row ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null);
     setCatalogOpen(true);
-  }, []);
+  }, [catalogOpen, closeCatalog]);
 
   const updateParamPatch = (chain: EffectChain, instId: string, patch: EffectParamPatch): EffectChain =>
     Object.entries(patch).reduce(
@@ -409,6 +413,7 @@ export function EffectChainPanel({
     <Section id={section.id} title={t(section.title)} closedByDefault={variant === 'motion'}
       aside={variant === 'effects' && !disabled ? (
         <EffectCatalogPanel open={catalogOpen} onOpen={() => setCatalogOpen(true)} onClose={closeCatalog}
+          anchor={catalogOpener}
           targetLoc={loc} kind={kind} actions={actions} onAdded={revealAdded} onHover={hoverEffect} disabled={disabled} />
       ) : undefined}>
       <div className="flex flex-col gap-1.5">
@@ -421,7 +426,7 @@ export function EffectChainPanel({
           */}
         {variant === 'effects' && !disabled ? (
           <button type="button" data-fx-add-row="" aria-haspopup="dialog" aria-expanded={catalogOpen}
-            onClick={openCatalogFromRow}
+            onClick={(event) => openCatalogFromRow(event.currentTarget)}
             className="flex h-7 shrink-0 items-center justify-center gap-1 rounded-[6px] border border-dashed border-[var(--border)] text-[10.5px] text-[var(--text-muted)] hover:border-[var(--accent)] hover:text-[var(--text)]">
             <Plus size={11} aria-hidden />
             <span className="truncate">{t('effects.add.label')}</span>
