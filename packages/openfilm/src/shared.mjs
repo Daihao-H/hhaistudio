@@ -9,6 +9,7 @@ import { ffmpegPrograms } from './ffmpeg-bin.mjs';
 import { channelStagesOf } from './audio-channel.mjs';
 import { audioFxFilters, normalizeAudioFx } from './audio-fx.mjs';
 import { timeRemapAudioSegments } from './time-remap.mjs';
+import { volumeCurveFilter } from './volume-curve.mjs';
 
 /**
  * A film argument (a project folder with film.html, a folder inside one, a folder with index.html, or an .html file)
@@ -196,6 +197,10 @@ export function checkSound(c) {
   const finite = (v) => typeof v === 'number' && Number.isFinite(v);
   for (const key of ['at', 'from', 'to', 'volume', 'speed']) if (c[key] != null && !finite(c[key])) throw new Error(`sound ${c.src}: ${key} must be a number`);
   if (c.fade != null && !(Array.isArray(c.fade) && c.fade.length === 2 && c.fade.every(finite))) throw new Error(`sound ${c.src}: fade must be two numbers`);
+  if (c.volumeCurve != null && !(Array.isArray(c.volumeCurve) && c.volumeCurve.length >= 2
+    && c.volumeCurve.every((p) => p && finite(p.at) && finite(p.gainDb)))) {
+    throw new Error(`sound ${c.src}: volumeCurve must be at least two { at, gainDb } points`);
+  }
   const fxProblems = [];
   normalizeAudioFx(c.audioFx, fxProblems);
   if (fxProblems.length) throw new Error(`sound ${c.src}: ${fxProblems.map((problem) => `${problem.path}: ${problem.text}`).join('; ')}`);
@@ -220,7 +225,7 @@ export function audioClips(root, entry, clips, from = 0) {
     const skip = at < 0 ? -at : 0;
     const fade = Array.isArray(c.fade) && c.to != null && (c.fade[0] > 0 || c.fade[1] > 0)
       ? { in: c.fade[0], out: c.fade[1], length: span?.length ?? (c.to - start) / speed, skip } : undefined;
-    const treatment = { ...(c.audioFx?.length ? { audioFx: c.audioFx } : {}), ...(c.channelVolume ? { channelVolume: c.channelVolume } : {}), ...(c.panner ? { panner: c.panner } : {}) };
+    const treatment = { ...(c.volumeCurve?.length ? { volumeCurve: c.volumeCurve } : {}), ...(c.audioFx?.length ? { audioFx: c.audioFx } : {}), ...(c.channelVolume ? { channelVolume: c.channelVolume } : {}), ...(c.panner ? { panner: c.panner } : {}) };
     if (followedRemap) {
       if (skip >= span.length) return [];
       return [{
@@ -408,6 +413,48 @@ export async function mix(clips, duration, file, codec = ['-c:a', 'aac', '-b:a',
 export const COMMAND_ROOM = 24_000;
 
 /**
+ * A sound's volumeCurve on the clock its mix stream runs on: its points are source seconds from the clip's source
+ * start (film-doc's `volumeCurve`), the stream's `t` starts where the sound enters the mix (after its trim, and after
+ * a cut speedCurve/timeRemap part). Straight lines in dB, ends held — the same envelope `volumeAt` gives a moment.
+ * @param {{ src?: string, from?: number, to?: number, speed?: number,
+ *   speedCurve?: { at: number, speed: number }[], speedCurveOffset?: number,
+ *   timeRemap?: { audioFollow?: boolean }, timeRemapOffset?: number,
+ *   volumeCurve?: { at: number, gainDb: number }[] }} sound
+ * @returns {{ at: number, gainDb: number }[]}
+ */
+export function volumeKnotsOf(sound) {
+  const curve = sound.volumeCurve;
+  if (!Array.isArray(curve) || !curve.length) return [];
+  const from = sound.from ?? 0;
+  const speed = sound.speed ?? 1;
+  const followedRemap = sound.timeRemap?.audioFollow === true;
+  const cut = followedRemap ? (sound.timeRemapOffset ?? 0) : (sound.speedCurveOffset ?? 0);
+  let span = null;
+  if (sound.to != null && (followedRemap || sound.speedCurve?.length)) {
+    span = clipSpan({
+      src: sound.src ?? '',
+      time: [from, sound.to],
+      speed,
+      ...(sound.speedCurve?.length ? { speedCurve: sound.speedCurve } : {}),
+      ...(followedRemap ? { timeRemap: sound.timeRemap } : {}),
+    }, sound.to);
+  }
+  return curve.map((point) => ({
+    at: span ? filmAt(span, from + point.at) - cut : point.at / speed,
+    gainDb: point.gainDb,
+  }));
+}
+
+/**
+ * A sound's gain stage in a mix: its `volumeCurve` as a per-frame gain (over the stream's clock), else its constant
+ * `volume`. The curve stands in for the constant where it is — one gain, not two multiplied.
+ */
+export function volumeStageOf(/** @type {Parameters<typeof volumeKnotsOf>[0] & { volume?: number }} */ sound) {
+  const knots = volumeKnotsOf(sound);
+  return knots.length ? volumeCurveFilter(knots) : `volume=${sound.volume ?? 1}`;
+}
+
+/**
  * The inputs and the filter graph of a mix. A file used by one sound is an input that seeks to its part (-ss/-t: a
  * clip deep inside a long recording is not decoded from the start); one used by several is read once and split, each
  * part cut from it, so a film that uses one sound a hundred times has one input, not a hundred.
@@ -461,7 +508,7 @@ export function mixGraph(clips, duration) {
     const mono = c.channels === 1 ? ',pan=stereo|c0=c0|c1=c0' : '';
     /* its channel treatment (E-09) after the stereo layout is settled, so a mono file is already on both sides */
     const channel = channelStagesOf(c);
-    return `${input}${trim},volume=${c.volume},adelay=${delay}:all=1${mono},aresample=48000,aformat=channel_layouts=stereo${channel.length ? `,${channel.join(',')}` : ''}[a${i}]`;
+    return `${input}${trim},${volumeStageOf(c)},adelay=${delay}:all=1${mono},aresample=48000,aformat=channel_layouts=stereo${channel.length ? `,${channel.join(',')}` : ''}[a${i}]`;
   });
   /* padded to the film's length and no further, and cut there: the mix always ends. The mix is given its timestamps
      first, from its samples (it starts at 0 and has no gaps): at times amix's frames come without any (ffmpeg 8 on

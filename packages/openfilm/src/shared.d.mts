@@ -2,8 +2,8 @@
 export interface MixFade { in: number; out: number; length: number; skip: number }
 /** A sound's channel treatment (E-09): each side's linear gain, and the panner's setting. */
 export interface MixTreatment { channelVolume?: { left?: number; right?: number }; panner?: { balance?: number; mode?: 'balance' | 'pan' } }
-export interface MixClip extends MixTreatment { file: string; at: number; from: number; to?: number; volume: number; speed?: number; speedCurve?: { at: number; speed: number }[]; speedCurveOffset?: number; timeRemap?: import('./time-remap.mjs').ClipTimeRemap; timeRemapOffset?: number; timeRemapLength?: number; fade?: MixFade; audioFx?: import('./film-doc.mjs').FilmAudioFx[]; channels?: number }
-export type MixSound = MixTreatment & { src: string; at?: number; from?: number; to?: number; volume?: number; speed?: number; speedCurve?: { at: number; speed: number }[]; speedCurveOffset?: number; timeRemap?: import('./time-remap.mjs').ClipTimeRemap; timeRemapOffset?: number; timeRemapLength?: number; fade?: readonly [number, number]; audioFx?: import('./film-doc.mjs').FilmAudioFx[] };
+export interface MixClip extends MixTreatment { file: string; at: number; from: number; to?: number; volume: number; volumeCurve?: { at: number; gainDb: number }[]; speed?: number; speedCurve?: { at: number; speed: number }[]; speedCurveOffset?: number; timeRemap?: import('./time-remap.mjs').ClipTimeRemap; timeRemapOffset?: number; timeRemapLength?: number; fade?: MixFade; audioFx?: import('./film-doc.mjs').FilmAudioFx[]; channels?: number }
+export type MixSound = MixTreatment & { src: string; at?: number; from?: number; to?: number; volume?: number; volumeCurve?: { at: number; gainDb: number }[]; speed?: number; speedCurve?: { at: number; speed: number }[]; speedCurveOffset?: number; timeRemap?: import('./time-remap.mjs').ClipTimeRemap; timeRemapOffset?: number; timeRemapLength?: number; fade?: readonly [number, number]; audioFx?: import('./film-doc.mjs').FilmAudioFx[] };
 export declare function audioClips(root: string, entry: string, clips: MixSound[] | undefined, from?: number): MixClip[];
 /** Render output-to-source audio sections; forward/reverse sections keep pitch, a hold repeats one source sample. */
 export declare function audioSectionGraph(source: string, key: string, parts: { from: number; to: number; speed: number; length?: number; seconds?: number }[]): { lines: string[]; out: string };
@@ -18,6 +18,10 @@ export declare function mix(clips: MixClip[], duration: number, file: string, co
 export declare function mixGraph(clips: MixClip[], duration: number): { inputs: string[]; filter: string };
 /** How long a mix's command may be before its graph goes in a file. */
 export declare const COMMAND_ROOM: number;
+/** A sound's volumeCurve on its mix stream's clock (source seconds → the stream's `t`), straight lines in dB. */
+export declare function volumeKnotsOf(sound: MixSound & { src?: string }): { at: number; gainDb: number }[];
+/** A sound's gain stage in a mix: its volumeCurve as a per-frame gain, else its constant `volume`. */
+export declare function volumeStageOf(sound: (MixSound & { src?: string }) | MixClip): string;
 /** The option that reads a filter graph from a file, for this ffmpeg: `-/filter_complex` from 7 on, `-filter_complex_script` before. */
 export declare function filterScriptOption(): Promise<string>;
 /** A film opened in a browser to be drawn: what `look` and `render` start from. */

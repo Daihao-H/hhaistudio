@@ -33,6 +33,8 @@ const FILM_DOC = readFileSync(fileURLToPath(new URL('./film-doc.mjs', import.met
 const TIME_REMAP = readFileSync(fileURLToPath(new URL('./time-remap.mjs', import.meta.url)), 'utf8');
 const TIME_REMAP_FRAMES = readFileSync(fileURLToPath(new URL('./time-remap-frames.mjs', import.meta.url)), 'utf8');
 const AUDIO_FX = readFileSync(fileURLToPath(new URL('./audio-fx.mjs', import.meta.url)), 'utf8');
+/* a clip's volume keyframes as one reading (preview, player and mix): film-doc imports it from here */
+const VOLUME_CURVE = readFileSync(fileURLToPath(new URL('./volume-curve.mjs', import.meta.url)), 'utf8');
 /* a page clip's overrides, applied: the timeline imports it from here, and so do Studio's thumbnails of a page clip */
 const OVERRIDES = readFileSync(fileURLToPath(new URL('./overrides.mjs', import.meta.url)), 'utf8');
 /* the edit facade and the animation evaluator: the timeline imports it from here, and so do Studio's thumbnails */
@@ -113,6 +115,10 @@ export function folderFiles(root, { inject = `<script>${HOST_FLAG}</script>`, ti
     }
     if (path.endsWith('/__film/audio-fx.mjs')) {
       res.writeHead(200, { ...extraHeaders, 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'no-store' }).end(AUDIO_FX);
+      return true;
+    }
+    if (path.endsWith('/__film/volume-curve.mjs')) {
+      res.writeHead(200, { ...extraHeaders, 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'no-store' }).end(VOLUME_CURVE);
       return true;
     }
     if (path.endsWith('/__film/captions.mjs')) {

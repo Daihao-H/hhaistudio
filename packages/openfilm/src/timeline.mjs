@@ -1317,8 +1317,13 @@ function hear() {
           const fade = s.fade ? [Math.max(0, s.fade[0] - (part.start - s.at)), Math.max(0, s.fade[1] - (end - part.stop))] : [0, 0];
           if (c.fade && part.start === lo) fade[0] = Math.max(fade[0], c.fade[0]);
           if (c.fade && part.stop === hi) fade[1] = Math.max(fade[1], c.fade[1]);
+          /* 内层片段自己的曲线取代它自己的常量音量；外层（嵌套影片）片段的常量仍要乘上去，按 dB 平移就是相乘 */
+          const volumeCurve = s.volumeCurve?.length
+            ? s.volumeCurve.map((point) => ({ at: point.at, gainDb: point.gainDb + (c.volume === 1 ? 0 : 20 * Math.log10(c.volume)) }))
+            : null;
           sounds.push({ clip: `${c.id}/${s.clip}`, src: s.src, at: c.at + (part.start - from), from: partFrom,
             to: partTo, volume: s.volume * c.volume, speed: (partTo - partFrom) / (part.stop - part.start), ...(fade[0] || fade[1] ? { fade } : {}),
+            ...(volumeCurve ? { volumeCurve } : {}),
             ...(s.audioFx?.length ? { audioFx: s.audioFx } : {}), ...channelOf(s) });
         }
       }
@@ -1333,6 +1338,7 @@ function hear() {
         timeRemapLength: c.span.length,
       } : {}),
       ...(c.span.speedCurve ? { speedCurve: c.span.speedCurve } : {}),
+      ...(c.row.volumeCurve?.length ? { volumeCurve: c.row.volumeCurve } : {}),
       ...(c.fade ? { fade: c.fade } : {}), ...(c.row.audioFx?.length ? { audioFx: c.row.audioFx } : {}), ...channelOf(c.row) });
   }
 }

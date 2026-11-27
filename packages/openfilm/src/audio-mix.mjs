@@ -4,7 +4,7 @@
 import { channelStagesOf } from './audio-channel.mjs';
 import { SPEED_MAX, SPEED_MIN, clipSpan } from './film-doc.mjs';
 import { audioFxFilters, normalizeCompressor, normalizeEq, normalizeGate, normalizeLimiter } from './audio-fx.mjs';
-import { audioSectionGraph, tempoCurveGraph } from './shared.mjs';
+import { audioSectionGraph, tempoCurveGraph, volumeStageOf } from './shared.mjs';
 import { timeRemapAudioSegments } from './time-remap.mjs';
 
 /**
@@ -64,6 +64,7 @@ export const MASTER_LOUDNESS_NOTE =
  * 因此走混音链与不走混音链导出同一工程时听感一致。
  * @typedef {{
  *   trackId: string, file: string, at?: number, from?: number, to?: number, volume?: number, channels?: number,
+ *   volumeCurve?: { at: number, gainDb: number }[],
  *   speed?: number, speedCurve?: { at: number, speed: number }[], speedCurveOffset?: number,
  *   timeRemap?: import('./time-remap.mjs').ClipTimeRemap, timeRemapOffset?: number, timeRemapLength?: number,
  *   fade?: { in: number, out: number, length: number, skip: number },
@@ -678,6 +679,13 @@ function buildSources(chain, inputs, problems) {
       problems.push({ path: `inputs[${i}].speedCurveOffset`, text: '必须是非负数' });
       continue;
     }
+    /* 音量关键帧（film-doc 的 volumeCurve）：与 shared.mjs 的 mixGraph() 同一来源、同一换算（见 volumeStageOf） */
+    const volumeCurve = Array.isArray(item.volumeCurve) ? item.volumeCurve : undefined;
+    if (volumeCurve && !(volumeCurve.length >= 2 && volumeCurve.every((p) => isRecord(p)
+      && typeof p.at === 'number' && Number.isFinite(p.at) && typeof p.gainDb === 'number' && Number.isFinite(p.gainDb)))) {
+      problems.push({ path: `inputs[${i}].volumeCurve`, text: '必须是至少两个 { at, gainDb } 点' });
+      continue;
+    }
     /** @type {import('./time-remap.mjs').TimeRemapAudioSegment[] | undefined} */
     let remapParts;
     if (item.timeRemap?.audioFollow === true) {
@@ -758,7 +766,14 @@ function buildSources(chain, inputs, problems) {
     if (channels === 1) steps.push('pan=stereo|c0=c0|c1=c0');
     steps.push(`aresample=${MIX_RATE}`, 'aformat=sample_fmts=fltp:channel_layouts=stereo');
     /* 片段自己的通道处理（E-09），与 shared.mjs 的 mixGraph() 同源：立体声已就位，再按左右增益/声像缩放 */
-    if (volume !== 1) steps.push(`volume=${fmt(volume)}`);
+    if (volumeCurve) {
+      steps.push(volumeStageOf({
+        src: item.file, from, to: to ?? undefined, speed, volume, volumeCurve,
+        ...(item.speedCurve?.length ? { speedCurve: item.speedCurve } : {}),
+        ...(curveOffset ? { speedCurveOffset: curveOffset } : {}),
+        ...(item.timeRemap?.audioFollow === true ? { timeRemap: item.timeRemap, timeRemapOffset: item.timeRemapOffset ?? 0 } : {}),
+      }));
+    } else if (volume !== 1) steps.push(`volume=${fmt(volume)}`);
     steps.push(...channelStagesOf(item));
     if (at > 0) steps.push(`adelay=${Math.round(at * 1000)}:all=1`);
 

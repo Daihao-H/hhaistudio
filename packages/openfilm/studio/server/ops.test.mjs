@@ -236,3 +236,20 @@ test('effect presets: a project root field, shape-checked, leaving the tracks al
   assert.throws(() => applyOps(f, [{ op: 'fxPresets', presets: { items: [] } }]), (e) => e instanceof EditError && e.kind === 'invalid');
   assert.throws(() => applyOps(f, [{ op: 'fxPresets', presets: { version: 1, items: [{ id: 'p', name: '', effects: [] }] } }]), EditError);
 });
+
+test('volumeCurve: set writes the whole curve, null takes it away (the constant volume is back), a bad one is refused', () => {
+  const curve = [{ at: 0, gainDb: 0 }, { at: 4, gainDb: -6 }];
+  const f = applyOps(film(), [{ op: 'set', clip: 's', field: 'volumeCurve', value: curve }]);
+  assert.deepEqual(f.tracks[2].clips[0].volumeCurve, curve);
+  assert.equal(f.tracks[2].clips[0].volume, 0.5, 'the constant stays as the base the curve stands in front of');
+  const off = applyOps(f, [{ op: 'set', clip: 's', field: 'volumeCurve', value: null }]);
+  assert.equal(off.tracks[2].clips[0].volumeCurve, undefined);
+  assert.equal(off.tracks[2].clips[0].volume, 0.5, 'deleting the curve falls back to the constant');
+  /* the same through a props batch (the inspector's path) */
+  const p = applyOps(film(), [{ op: 'props', edits: [{ clip: 's', prop: 'volumeCurve', value: curve }] }]);
+  assert.deepEqual(p.tracks[2].clips[0].volumeCurve, curve);
+  assert.throws(() => applyOps(film(), [{ op: 'set', clip: 's', field: 'volumeCurve', value: [{ at: 1, gainDb: 0 }, { at: 2, gainDb: 0 }] }]),
+    (e) => e instanceof EditError && e.kind === 'invalid' && /volumeCurve first point has to be at 0/.test(e.message));
+  assert.throws(() => applyOps(film(), [{ op: 'set', clip: 's', field: 'volumeCurve', value: [{ at: 0, gainDb: 0 }, { at: 1, gainDb: 40 }] }]),
+    (e) => e instanceof EditError && /volumeCurve\[1\] gainDb/.test(e.message));
+});

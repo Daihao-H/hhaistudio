@@ -5,6 +5,7 @@
  * no clock, nothing but the film's value.
  */
 import { FILM_FILE, clipFade, clipIdFor, clipKind, clipSpeed, kindOf, validFxPresets } from '../../src/film-doc.mjs';
+import { checkVolumeCurve } from '../../src/volume-curve.mjs';
 import { MOTION_PROPS, animationsOf, motionName, readMotion, shiftMotion, withAnimations, writeMotion } from '../../src/clip-motion.mjs';
 import { plainTrack } from './track-layout.mjs';
 
@@ -98,7 +99,7 @@ function applyTrackLayout(value, { at, from, to }) {
 }
 
 /** Fields a person sets from Studio, by kind of clip (the rest of a clip is the agent's to write). */
-const SETTABLE = new Set(['at', 'time', 'box', 'size', 'volume', 'speed', 'overrides', 'src', 'attrs']);
+const SETTABLE = new Set(['at', 'time', 'box', 'size', 'volume', 'volumeCurve', 'speed', 'overrides', 'src', 'attrs']);
 
 /** @param {FilmValue} value @param {Op[]} ops */
 export function applyOps(value, ops) {
@@ -110,6 +111,8 @@ export function applyOps(value, ops) {
       case 'set': {
         if (!SETTABLE.has(op.field)) throw new EditError(`Studio does not set "${op.field}" on a clip`, 'invalid');
         const { clip } = find(value, op.clip);
+        /* the volume curve is checked and rounded as the file's own reading checks it (null: back to the constant) */
+        if (op.field === 'volumeCurve') { setField(clip, 'volumeCurve', /** @type {PropValue} */ (op.value ?? null)); break; }
         if (op.value === undefined || op.value === null) delete clip[op.field];
         else clip[op.field] = op.value;
         break;
@@ -429,6 +432,16 @@ function setField(/** @type {Clip} */ clip, /** @type {string} */ prop, /** @typ
   if (prop === 'volume' || prop === 'speed') {
     if (v === null || v === 1) delete raw[prop];
     else raw[prop] = v;
+    return;
+  }
+  if (prop === 'volumeCurve') {
+    /* the whole curve, replaced in one go; null takes it away and the clip falls back to its constant `volume` */
+    if (v === null) { delete raw.volumeCurve; return; }
+    /** @type {string[]} */
+    const problems = [];
+    const points = checkVolumeCurve(v, '', problems, undefined);
+    if (!points) throw new EditError(`volumeCurve: ${problems.join('; ')}`, 'invalid');
+    raw.volumeCurve = points;
     return;
   }
   if (prop === 'gainDb') {

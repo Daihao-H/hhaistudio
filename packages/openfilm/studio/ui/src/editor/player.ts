@@ -26,7 +26,7 @@
  */
 
 import { SPEED_MAX, SPEED_MIN } from '../lib/playback-speed.ts';
-import { MEDIA_RATE_MAX, MEDIA_RATE_MIN, clipSpan, mediaPlays, sourceAt } from '../../../../src/film-doc.mjs';
+import { MEDIA_RATE_MAX, MEDIA_RATE_MIN, clipSpan, filmAt, mediaPlays, sourceAt, volumeAt } from '../../../../src/film-doc.mjs';
 import type { ClipTimeRemap } from '../../../../src/time-remap.mjs';
 
 /** Sounds fetched at once; the others wait, the ones nearest to where the film is first. */
@@ -63,6 +63,12 @@ export function decodes(length: number | null): boolean {
  */
 export type Sound = {
   src: string; at: number; from: number; to: number; volume: number; speed: number; speedCurve?: { at: number; speed: number }[]; clip?: string; fade?: [number, number];
+  /**
+   * Its own loudness over the source, in dB: `at` source seconds after `from`, `gainDb` −60…+12. When present it
+   * stands in for `volume` (which stays as the base a deleted curve falls back to), read by the same `volumeAt` the
+   * mix uses; its gain and the fade's multiply, as one gain node each.
+   */
+  volumeCurve?: { at: number; gainDb: number }[];
   /* a time remap whose audio follows it (film-doc's timeRemap): the sound is heard along that curve, not the speed's
      straight line. `timeRemapOffset` / `timeRemapLength` crop the curve's output clock (a nested film's part of it). */
   timeRemap?: ClipTimeRemap;
@@ -150,6 +156,25 @@ export function stretchRate(speed: number, rate: number): number | null {
 export function fileTime(s: Sound, t: number): number {
   const local = Math.max(0, t - s.at);
   return sourceAt(soundSpan(s), local + (remapOf(s) ? remapOffset(s) : 0), { src: s.src }, s.to);
+}
+
+/**
+ * A sound's gain as its volumeCurve has it, on the film's clock: where it is at `local` seconds into the sound, then
+ * each point after it, each as [local seconds, gain]. A straight line in dB is an exponential line in gain, which
+ * `exponentialRampToValueAtTime` plays exactly (a fade is a gain of its own, see fades: the two multiply). Empty
+ * without a curve, so the constant `volume` alone applies.
+ */
+export function volumeSteps(s: Sound, local: number): [number, number][] {
+  const curve = s.volumeCurve;
+  if (!Array.isArray(curve) || curve.length < 2) return [];
+  const span = soundSpan(s);
+  const shift = remapOf(s) ? remapOffset(s) : 0;
+  const steps: [number, number][] = [[local, volumeAt(s, sourceAt(span, local + shift, { src: s.src }, s.to))]];
+  for (const point of curve) {
+    const u = filmAt(span, s.from + point.at) - shift;
+    if (u > local + 1e-6) steps.push([u, volumeAt(s, s.from + point.at)]);
+  }
+  return steps;
 }
 
 export type CurveAudioInput = {
@@ -694,13 +719,31 @@ export class Player {
   /** A sound's gain in the mix, its fades as ramps on the audio clock from `when` (film second `startFilm`) on. */
   private fades(s: Sound, startFilm: number, when: number, ctxAt: (filmT: number) => number): GainNode {
     const gain = this.context().createGain();
+    /* a curve stands in for the constant volume: the fade node then carries the fade alone, and the curve node the
+       curve alone, so the two multiply — the mix does the same, in one chain */
+    const base = Array.isArray(s.volumeCurve) && s.volumeCurve.length >= 2 ? 1 : s.volume;
     if (s.fade) {
       /* sample-accurate: from where it starts, each corner at its own moment */
       const [[, first], ...rest] = fadeSteps(startFilm - s.at, lengthOf(s), s.fade);
-      gain.gain.setValueAtTime(s.volume * first, when);
-      for (const [u, g] of rest) gain.gain.linearRampToValueAtTime(s.volume * g, Math.max(when, ctxAt(s.at + u)));
-    } else gain.gain.value = s.volume;
-    return gain;
+      gain.gain.setValueAtTime(base * first, when);
+      for (const [u, g] of rest) gain.gain.linearRampToValueAtTime(base * g, Math.max(when, ctxAt(s.at + u)));
+    } else gain.gain.value = base;
+    const curve = this.curveGain(s, startFilm, when, ctxAt);
+    if (!curve) return gain;
+    gain.connect(curve);
+    return curve;
+  }
+
+  /** A sound's volumeCurve as gain ramps on the audio clock, or null without one (see volumeSteps). */
+  private curveGain(s: Sound, startFilm: number, when: number, ctxAt: (filmT: number) => number): GainNode | null {
+    const steps = volumeSteps(s, startFilm - s.at);
+    if (!steps.length) return null;
+    const node = this.context().createGain();
+    /* the floor an exponential ramp can take: −80 dB, under the curve's own −60 (silence to a metre) */
+    const floor = 1e-4;
+    node.gain.setValueAtTime(Math.max(floor, steps[0][1]), when);
+    for (const [u, g] of steps.slice(1)) node.gain.exponentialRampToValueAtTime(Math.max(floor, g), Math.max(when, ctxAt(s.at + u)));
+    return node;
   }
 
   /**

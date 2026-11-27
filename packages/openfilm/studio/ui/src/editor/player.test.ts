@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { anchorTime, decodes, EASE_STEP, LONG_SOUND, easedLead, fadeSteps, fileTime, joinAt, JUMP, panOf, sideGainsOf, soundsDue, stretchRate } from './player.ts';
+import { anchorTime, decodes, EASE_STEP, LONG_SOUND, easedLead, fadeSteps, fileTime, joinAt, JUMP, panOf, sideGainsOf, soundsDue, stretchRate, volumeSteps } from './player.ts';
 import { mediaPlays } from '../../../../src/film-doc.mjs';
 import * as player from './player.ts';
 
@@ -198,4 +198,29 @@ test('a balance panner fades the far side; a pan panner moves the image instead'
     [2, 0.25]);
   assert.deepEqual(sideGainsOf({ ...sound, panner: { balance: 4 } }), [0, 1], 'a balance beyond the range is full right');
   assert.equal(panOf({ ...sound, panner: { balance: -4, mode: 'pan' } }), -1);
+});
+
+test('a sound\'s volumeCurve is gain ramps on the film\'s clock, by the same reading the mix uses', () => {
+  const sound = { src: 'a.wav', at: 0, from: 0, to: 10, volume: 1, speed: 1 };
+  const curve = [{ at: 0, gainDb: 0 }, { at: 4, gainDb: -6 }];
+  const steps = volumeSteps({ ...sound, volumeCurve: curve }, 0);
+  assert.deepEqual(steps.map(([at]) => at), [0, 4], 'the points, where the film reaches their source seconds');
+  assert.equal(steps[0][1], 1, '0 dB at the first point');
+  assert.ok(Math.abs(steps[1][1] - 10 ** (-6 / 20)) < 1e-9, '−6 dB at the second');
+  /* played from inside: the first step is the curve read there, −3 dB at 2 s */
+  const inside = volumeSteps({ ...sound, volumeCurve: curve }, 2);
+  assert.equal(inside[0][0], 2);
+  assert.ok(Math.abs(inside[0][1] - 10 ** (-3 / 20)) < 1e-9);
+  /* at 2× the film reaches source 4 s at 2 s */
+  const fast = volumeSteps({ ...sound, speed: 2, volumeCurve: curve }, 0);
+  assert.deepEqual(fast.map(([at]) => at), [0, 2]);
+  /* no curve: nothing to ramp (the constant `volume` is all there is) */
+  assert.deepEqual(volumeSteps(sound, 0), []);
+});
+
+test('a sound with no volumeCurve takes the old path: no curve ramps, the constant volume on the fade node', () => {
+  const s = { src: 'a.wav', at: 0, from: 0, to: 4, volume: 0.8, speed: 1, fade: [1, 2] as [number, number] };
+  /* no curve: volumeSteps says nothing, so fades() keeps `s.volume * fadeSteps()` exactly as before */
+  assert.deepEqual(volumeSteps(s, 0), []);
+  assert.deepEqual(fadeSteps(0, 4, s.fade), [[0, 0], [1, 1], [2, 1], [4, 0]]);
 });

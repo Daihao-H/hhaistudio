@@ -66,6 +66,15 @@ where, and CSS that says how each looks. A page draws a shot.
     `Δs · ln(v1 / v0) / (v1 − v0)`, or `Δs / v0` when the rates are equal. Preview and export map film time back to
     source time through this same curve.
   - `volume` on videos and sounds: linear gain, 1 the file's own level; `muted` is 0.
+  - `volumecurve` on videos and sounds, as JSON, is a list of `{at, gainDb}` points for the clip's own loudness over its
+    source: at least two, at most 128, `at` is source seconds after the fragment's in point, strictly increasing from 0,
+    and the last point is before the source out point; each `gainDb` is −60 to +12 dB (−60 is silence to a metre).
+    Between points the gain is a straight line in dB, outside them the first or last point's gain holds. Where it is
+    present it stands in for `volume` — one gain, not two multiplied; `volume` stays as the value a deleted curve falls
+    back to, and `muted` still silences the clip. The final gain is the curve times the clip's fade (§ overrides), as
+    the fade's ramps are a gain of their own. Preview, playback and export read the same points (film-doc's `volumeAt`),
+    and it coexists with `speed`/`speedcurve`/`timeremap`: its `at` is source time, so it follows the source, not the
+    film's clock.
   - `disabled` on any clip: neither drawn nor heard. Its timing, source trim and volume stay in place, and its
     length still counts toward the film's end. Removing the attribute enables that clip again. Studio toggles the
     selected clips with Shift+E or their context menu; it does not change the track's flags.
@@ -139,7 +148,8 @@ during `ready`. Hosts MAY provide tools that write such files.
 #### Clip audio effects
 
 A sound or video clip MAY carry `audiofx` as JSON: an ordered list of at most 200 processors. The host applies them
-in array order, after source trim and `speed` or `speedcurve`, and before `fade`, `volume` and stereo pan:
+in array order, after source trim and `speed` or `speedcurve`, and before `fade`, `volume` (or `volumecurve`) and
+stereo pan:
 
 ```html
 <audio src="voice.wav" audiofx='[

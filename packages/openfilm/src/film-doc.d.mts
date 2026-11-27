@@ -71,6 +71,12 @@ export type FilmClip = {
   timeRemap?: ClipTimeRemap;
   /** videos and sounds */
   volume?: number;
+  /**
+   * videos and sounds: keyframes of the clip's own loudness over its source, in dB, replaced by `volume` where absent.
+   * `at` is source-local seconds from the clip's source start (as speedCurve's), `gainDb` is in [-60, 12]; between
+   * points the gain is a straight line in dB, outside them it holds the end points. A fade multiplies on top.
+   */
+  volumeCurve?: { at: number; gainDb: number }[];
   /** videos and sounds */
   speed?: number;
   /** pictures: class names, for the film's styles */
@@ -184,6 +190,18 @@ export declare function filmAt(span: FilmClipSpan, sourceSec: number): number;
 export declare function speedCurveSegments(span: Pick<FilmClipSpan, 'from' | 'to' | 'speedCurve'>): FilmSpeedSegment[];
 export declare function speedCurvePlayback(span: Pick<FilmClipSpan, 'from' | 'to' | 'speedCurve'>): FilmSpeedPlayback[];
 export declare function speedAt(span: FilmClipSpan, sourceSec: number): number;
+
+/** The quietest and loudest gain a volumeCurve point may ask for, in dB; the most points a curve may hold. */
+export declare const GAIN_DB_MIN: -60;
+export declare const GAIN_DB_MAX: 12;
+export declare const VOLUME_CURVE_POINTS: 128;
+/** The gain a volume curve asks for at a second of its source, in dB (straight lines between points, ends held). */
+export declare function volumeDbAt(curve: readonly { at: number; gainDb: number }[], sourceTime: number): number;
+/**
+ * A clip's gain at a second of its source, as a linear multiplier: its `volumeCurve` read there, else its constant
+ * `volume` (1 if neither). A fade is a gain of its own, applied on top — so the two multiply.
+ */
+export declare function volumeAt(clip: { volume?: number; volumeCurve?: readonly { at: number; gainDb: number }[] } | null | undefined, sourceTime: number): number;
 
 /** A clip's fades `[in, out]` in seconds, or null. */
 export declare function clipFade(clip: { overrides?: readonly unknown[] } | null | undefined): [number, number] | null;

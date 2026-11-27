@@ -17,6 +17,10 @@
 
 import { normalizeAudioFx } from './audio-fx.mjs';
 import { normalizeTimeRemap, sampleTimeRemap, timeRemapAtSource, timeRemapDuration } from './time-remap.mjs';
+import { checkVolumeCurve } from './volume-curve.mjs';
+
+/* a clip's gain through its source is the same reading everywhere (preview, player, mix): one function, this one */
+export { volumeAt, volumeDbAt, GAIN_DB_MIN, GAIN_DB_MAX, VOLUME_CURVE_POINTS } from './volume-curve.mjs';
 
 export const FILM_FILE = 'film.html';
 /** The stage of a film that says none. */
@@ -149,9 +153,9 @@ const validPanner = (v) => isObject(v) && (v.balance === undefined || isFinite(v
 /** The fields each kind of clip takes, in the order they are written back. */
 const CLIP_FIELDS = {
   page: ['src', 'id', 'at', 'time', 'disabled', 'box', 'size', 'class', 'style', 'overrides', 'attrs', 'fx', 'channelVolume', 'panner'],
-  video: ['src', 'id', 'at', 'time', 'disabled', 'box', 'volume', 'speed', 'speedCurve', 'timeRemap', 'class', 'style', 'overrides', 'attrs', 'fx', 'audioFx', 'channelVolume', 'panner'],
+  video: ['src', 'id', 'at', 'time', 'disabled', 'box', 'volume', 'volumeCurve', 'speed', 'speedCurve', 'timeRemap', 'class', 'style', 'overrides', 'attrs', 'fx', 'audioFx', 'channelVolume', 'panner'],
   still: ['src', 'id', 'at', 'time', 'disabled', 'box', 'class', 'style', 'overrides', 'attrs', 'fx', 'channelVolume', 'panner'],
-  sound: ['src', 'id', 'sound', 'at', 'time', 'disabled', 'volume', 'speed', 'speedCurve', 'timeRemap', 'overrides', 'attrs', 'fx', 'audioFx', 'channelVolume', 'panner'],
+  sound: ['src', 'id', 'sound', 'at', 'time', 'disabled', 'volume', 'volumeCurve', 'speed', 'speedCurve', 'timeRemap', 'overrides', 'attrs', 'fx', 'audioFx', 'channelVolume', 'panner'],
 };
 /** Attributes a clip keeps that say nothing to the film: a description, a person's own data. */
 const KEPT_ATTRIBUTE = /^(alt|title|lang|dir|data-[a-z0-9-]+|aria-[a-z]+)$/;
@@ -442,6 +446,12 @@ function readClip(raw, where, problems) {
   if (raw.time !== undefined) checkTime(raw.time, at, problems);
   if (raw.disabled !== undefined && raw.disabled !== true) problems.push(`${at}disabled is true, or not written.`);
   if (raw.volume !== undefined && CLIP_FIELDS[kind].includes('volume') && !(isFinite(raw.volume) && raw.volume >= 0)) problems.push(`${at}volume has to be 0 or more (1 is the original level).`);
+  /* a volume curve replaces the constant `volume` where it is (the constant stays as the base a deleted curve falls
+     back to); unlike speedCurve and timeRemap it excludes nothing: a clip may be both sped up and turned down */
+  if (raw.volumeCurve !== undefined && CLIP_FIELDS[kind].includes('volumeCurve')) {
+    const sourceLength = Array.isArray(raw.time) && raw.time.length === 2 && raw.time.every(isFinite) ? raw.time[1] - raw.time[0] : undefined;
+    raw.volumeCurve = checkVolumeCurve(raw.volumeCurve, at, problems, sourceLength);
+  }
   if (raw.speed !== undefined && CLIP_FIELDS[kind].includes('speed') && !(isFinite(raw.speed) && raw.speed >= SPEED_MIN && raw.speed <= SPEED_MAX)) {
     problems.push(`${at}speed has to be a number from ${SPEED_MIN} to ${SPEED_MAX}.`);
   }
@@ -1012,7 +1022,7 @@ const keyframesText = (/** @type {string} */ name, /** @type {string} */ body) =
 /** A keyframes name: one CSS identifier. */
 const KEYFRAMES_NAME = /^-?[A-Za-z_][\w-]*$/;
 /** A clip's attributes, each with what it says. */
-const CLIP_ATTRIBUTES = new Set(['id', 'src', 'at', 'disabled', 'speed', 'speedcurve', 'timeremap', 'volume', 'muted', 'size', 'class', 'style', 'overrides', 'fx', 'audiofx', 'channelvolume', 'panner']);
+const CLIP_ATTRIBUTES = new Set(['id', 'src', 'at', 'disabled', 'speed', 'speedcurve', 'timeremap', 'volume', 'volumecurve', 'muted', 'size', 'class', 'style', 'overrides', 'fx', 'audiofx', 'channelvolume', 'panner']);
 
 /** What one kind of clip does not take, and why. */
 const NO_SOUND = 'has no sound: a sound is a clip of its own, an <audio> (or a <video>\'s own sound)';
@@ -1020,12 +1030,12 @@ const PAGE_ONLY = 'size is the px a web page is laid out at: a file has its own 
 const NO_CHANNELS = 'has no separate sound: level and pan live on the sound clip of its own.';
 const NOT_OF_KIND = {
   page: {
-    volume: `a page ${NO_SOUND}.`, muted: `a page ${NO_SOUND}.`, speed: 'a page has no speed: its own frame(t) decides how fast it moves.', speedcurve: 'a page has no speed curve: its own frame(t) decides how fast it moves.', timeremap: 'a page has no time remap: its own frame(t) decides how fast it moves.',
+    volume: `a page ${NO_SOUND}.`, volumecurve: `a page ${NO_SOUND}.`, muted: `a page ${NO_SOUND}.`, speed: 'a page has no speed: its own frame(t) decides how fast it moves.', speedcurve: 'a page has no speed curve: its own frame(t) decides how fast it moves.', timeremap: 'a page has no time remap: its own frame(t) decides how fast it moves.',
     channelvolume: `a page ${NO_CHANNELS}`, panner: `a page ${NO_CHANNELS}`, audiofx: `a page ${NO_CHANNELS}`,
   },
   video: { size: PAGE_ONLY },
   still: {
-    volume: `a still ${NO_SOUND}.`, muted: `a still ${NO_SOUND}.`, speed: 'a still has no speed: it holds for as long as its #t=0,length.', speedcurve: 'a still has no speed curve: it holds for as long as its #t=0,length.', timeremap: 'a still has no time remap: it holds for as long as its #t=0,length.', size: PAGE_ONLY,
+    volume: `a still ${NO_SOUND}.`, volumecurve: `a still ${NO_SOUND}.`, muted: `a still ${NO_SOUND}.`, speed: 'a still has no speed: it holds for as long as its #t=0,length.', speedcurve: 'a still has no speed curve: it holds for as long as its #t=0,length.', timeremap: 'a still has no time remap: it holds for as long as its #t=0,length.', size: PAGE_ONLY,
     channelvolume: `a still ${NO_CHANNELS}`, panner: `a still ${NO_CHANNELS}`, audiofx: `a still ${NO_CHANNELS}`,
   },
   sound: { style: 'a sound has no look: it is heard, not seen.', size: PAGE_ONLY },
@@ -1245,6 +1255,9 @@ function clipOfTag(tag, where, problems) {
     } else if (name === 'speedcurve') {
       try { raw.speedCurve = JSON.parse(value); }
       catch { problems.push(`${where}: speedcurve is Studio's speed curve, as JSON — it does not read as JSON.`); }
+    } else if (name === 'volumecurve') {
+      try { raw.volumeCurve = JSON.parse(value); }
+      catch { problems.push(`${where}: volumecurve is Studio's volume keyframes, as JSON — { "at": seconds, "gainDb": dB } points — it does not read as JSON.`); }
     } else if (name === 'timeremap') {
       try { raw.timeRemap = JSON.parse(value); }
       catch { problems.push(`${where}: timeremap is Studio's output-to-source curve, as JSON — it does not read as JSON.`); }
@@ -1485,6 +1498,7 @@ export function clipTag(clip) {
   if (clip.speed != null && clip.speed !== 1) parts.push(`speed="${clip.speed}"`);
   if (clip.speedCurve != null) parts.push(`speedcurve='${JSON.stringify(clip.speedCurve).replace(/&/g, '&amp;').replace(/'/g, '&#39;')}'`);
   if (clip.timeRemap != null) parts.push(`timeremap='${JSON.stringify(clip.timeRemap).replace(/&/g, '&amp;').replace(/'/g, '&#39;')}'`);
+  if (clip.volumeCurve != null) parts.push(`volumecurve='${JSON.stringify(clip.volumeCurve).replace(/&/g, '&amp;').replace(/'/g, '&#39;')}'`);
   if (clip.volume === 0) parts.push('muted');
   else if (clip.volume != null && clip.volume !== 1) parts.push(`volume="${clip.volume}"`);
   if (clip.size) parts.push(`size="${clip.size.w}x${clip.size.h}"`);

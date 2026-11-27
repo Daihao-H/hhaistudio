@@ -1144,6 +1144,8 @@ export function createExports({ onChange = () => {}, captions = subtitlesForExpo
       from: c.from,
       to: c.to,
       volume: c.volume,
+      /* 片段自己的音量关键帧（film-doc 的 volumeCurve）：走混音链时与不走链听到的是同一条曲线 */
+      volumeCurve: c.volumeCurve,
       channels: c.channels,
       /* 片段自己的变速与淡入淡出（shared.mjs 的 audioClips 已算好），走混音链时不能丢 */
       speed: c.speed,

@@ -53,6 +53,14 @@ A folder:
   - `speed` (video and sound): 0.1 to 100. The clip lasts `(out − in) / speed` seconds. To make it faster or slower, change `speed` only: never make the file again at another speed, nor move its `.vtt`'s times. Its words (the `.vtt` beside it) follow `speed` on their own.
   - `speedcurve` (video and sound): JSON points `[{at,speed},…]` for a rate that changes linearly over source time. `at` is seconds after the source in point; use at least two strictly increasing points starting at 0, each speed 0.1–100, with the last point before the source out point. The last speed continues to the out point. When present it replaces `speed`; the clip length is the integral of `1 / speed`, and its `.vtt` follows the same mapping. Keep both the points and their source times when trimming.
   - `volume` (video and sound): 1 is the file's own level; `muted` silences it.
+  - `volumecurve` (video and sound): JSON points `[{at,gainDb},…]` for loudness that changes over the clip's source —
+    a voice lifted over a noisy room, a music bed dipped under a line. `at` is seconds after the source in point (source
+    seconds, not film seconds); use at least two strictly increasing points starting at 0 (at most 128), with the last
+    point before the source out point. `gainDb` is the gain there in dB, −60 to +12 (0 is the file's own level, −60 is
+    silence to a metre); between two points it is a straight line in dB, before the first and after the last the end
+    value holds. When present it replaces `volume` (leave `volume` as it is — it is what a deleted curve falls back to),
+    and the clip's fade still multiplies on top. It coexists with `speed` and `speedcurve`: its times follow the source,
+    so trimming the clip keeps them right. Example: `volumecurve='[{"at":0,"gainDb":-12},{"at":1.5,"gainDb":0},{"at":4,"gainDb":0},{"at":5,"gainDb":-18}]'`.
   - `id`: a name, unique in the film; without it, the file's name.
   - `overrides`: the person's changes made in Studio. Keep them as they are.
   - `size` (page): the px a page without its own `width` and `height` is laid out at; without it, the stage's. Studio sets it when the frame changes shape. Keep it as it is; remove it only when you lay the page out again for the new frame.
