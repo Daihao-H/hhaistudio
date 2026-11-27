@@ -103,9 +103,10 @@ export function Card({ label, onClose, children }: { label: string; onClose: () 
   return createPortal(
     <div className="fixed inset-0 z-[10070] grid place-items-center bg-black/45 p-6" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
       <div role="dialog" aria-modal="true" aria-label={label}
-        className="relative flex max-h-[86dvh] w-[640px] max-w-full flex-col overflow-y-auto rounded-[16px] border border-[var(--border)] bg-[var(--bg-raised)] p-7 shadow-[0_24px_64px_-12px_rgba(0,0,0,0.5)]">
+        className="relative flex max-h-[86dvh] w-[640px] max-w-full flex-col overflow-hidden rounded-[16px] border border-[var(--border)] bg-[var(--bg-raised)] p-7 shadow-[0_24px_64px_-12px_rgba(0,0,0,0.5)]">
         <DialogClose label={t('settings.done')} onClose={onClose} />
-        {children}
+        {/* the close button stays over the card's corner: it is outside this scroll area, not scrolled with the card */}
+        <div className="min-h-0 flex-1 overflow-y-auto">{children}</div>
       </div>
     </div>,
     document.body,

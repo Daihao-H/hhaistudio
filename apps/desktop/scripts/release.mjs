@@ -163,6 +163,11 @@ rmSync(work, { recursive: true, force: true });
 mkdirSync(stage, { recursive: true });
 cpSync(join(desktop, 'src'), join(stage, 'src'), { recursive: true, filter: (from) => !from.endsWith('.test.mjs') });
 cpSync(join(desktop, 'shell/dist'), join(stage, 'shell/dist'), { recursive: true });
+/* the window's icon: src/main.mjs sets `icon: here('../build/icon.png')`, so a packaged app needs build/icon.png beside
+   src. The exe's own icon is written by windowsResources (afterPack); without this file only the running window's icon
+   was Electron's default. */
+mkdirSync(join(stage, 'build'), { recursive: true });
+cpSync(join(desktop, 'build', 'icon.png'), join(stage, 'build', 'icon.png'));
 /* 2c. the migration tool: the one-time import of the upstream's data, shipped beside the app so the person can
    run it from the installed folder (tools\migrate\迁移上游数据.cmd). It needs no runtime of its own: the app's own
    program runs as Node (electronFuses.runAsNode), and the two migration scripts go with it. */
@@ -386,7 +391,7 @@ await builder.build({
     asarUnpack: ['node_modules/openfilm/**', 'node_modules/@agentclientprotocol/**', 'node_modules/playwright-core/**',
       /* 7-Zip runs as a program (7za.exe): a spawn into the archive cannot start it, the unpacked copy can */
       'node_modules/7zip-min/**', 'node_modules/7zip-bin/**'],
-    files: ['src/**/*', 'shell/dist/**/*', 'package.json', 'node_modules/**/*'],
+    files: ['src/**/*', 'shell/dist/**/*', 'build/icon.png', 'package.json', 'node_modules/**/*'],
     /* ffmpeg and the headless browser (2b), as files of their own beside the archive: they run as programs */
     extraResources: [
       { from: runtime, to: 'runtime' },

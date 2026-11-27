@@ -31,7 +31,7 @@ test('time remap previews while dragging, commits once on release, protects endp
     const project = await openProject(root);
     studio = await startStudio({ port: 0, openBrowser: () => {} });
     browser = await chromium.launch({ headless: true, args: ['--use-angle=swiftshader'] });
-    const page = await browser.newPage({ viewport: { width: 1280, height: 850 }, locale: 'en-US', reducedMotion: 'reduce' });
+    const page = await browser.newPage({ viewport: { width: 1280, height: 850 }, locale: 'zh-CN', reducedMotion: 'reduce' });
     await page.addInitScript(() => {
       window.remapSeeks = 0;
       window.remapReady = false;

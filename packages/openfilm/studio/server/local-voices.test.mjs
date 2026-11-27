@@ -94,7 +94,10 @@ test('a request without a sample says what is missing', async () => {
 
 test('a voice that cannot be made here says so in Chinese, with what to do about it', async (t) => {
   if (!hasFfmpeg) return t.skip('ffmpeg is not on the PATH');
-  const { status, answer } = await call('', 'POST', { name: '试试', sample: wav(5).toString('base64') });
+  /* 指名 IndexTTS 2：它只靠 HHAI_INDEXTTS_URL（上面指到没人听的端口）。不指名时落到的 audio.cpp 与它随包的
+     MOSS 权重是这台电脑上真实存在的，有引擎的机器会正确返回 200 —— 那条断言只在「这台电脑没有引擎」时成立，
+     不是本测试要证明的事。指名后 424 与机器上装了什么无关。 */
+  const { status, answer } = await call('', 'POST', { name: '试试', sample: wav(5).toString('base64'), model: 'indextts2' });
   assert.equal(status, 424, 'the engine cannot run here');
   assert.ok(['runtime-missing', 'engine-missing', 'weights-missing'].includes(answer.code), `the code is said: ${answer.code}`);
   assert.match(answer.error, /[一-鿿]/, 'in Chinese');
