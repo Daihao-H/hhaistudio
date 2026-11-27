@@ -1,7 +1,7 @@
 /**
- * E-09 wiring, as text: the three audio items are drawn by one panel, offered by one menu, written to clip fields by
- * one mapping, and heard by one player. Each of those is a place where a signal can lose its other end — the failure
- * this feature's catalogue shipped with (a `+` whose opening was thrown away) — so each is pinned here.
+ * E-09 wiring, as text: the three audio items are drawn by one panel, written to clip fields by one mapping, and heard
+ * by one player. Each of those is a place where a signal can lose its other end — the failure this feature's catalogue
+ * shipped with (a `+` whose opening was thrown away) — so each is pinned here.
  *
  * Like catalog.test.ts, these read components as *text*: reformatting an arrow or renaming a callback turns them red
  * without anything being wrong. Whoever touches that wiring should adjust these with it rather than delete them.
@@ -21,28 +21,6 @@ test('the sound panel draws all three audio items, in the order an editor reache
   const panel = source('../../components/effects/EffectChainPanel.tsx');
   assert.match(panel, /sound: \[FIXED_IDS\.volume, FIXED_IDS\.channelVolume, FIXED_IDS\.panner\]/,
     'one list, besides the motion panel’s, is what the fixed cards are built from');
-  assert.match(panel, /if \(variant !== 'sound' \|\| !fixedAsk/, 'the sound panel is the one that answers the badge’s request');
-  assert.match(panel, /actions\.fixedRevealed\?\.\(fixedAsk\.nonce\)/, 'and hands the ticket back');
-});
-
-test('the badge menu offers channel volume and panner, only for a clip with a sound', () => {
-  const menu = source('../../components/effects/FxBadgeMenu.tsx');
-  assert.match(menu, /const audible = kind === 'audio' \|\| kind === 'video'/,
-    'a picture, a page or a still has no level to set');
-  for (const id of ['fx-volume', 'fx-channel-volume', 'fx-panner']) {
-    assert.ok(menu.includes(`id: '${id}'`), `entry ${id}`);
-  }
-});
-
-test('the menu’s three items reach the same panel, through the actions object', () => {  const view = source('../../components/ProjectView.tsx');
-  assert.match(view, /onVolume: \(\) => openSound\(FIXED_IDS\.volume\)/);
-  assert.match(view, /onChannelVolume: \(\) => openSound\(FIXED_IDS\.channelVolume\)/);
-  assert.match(view, /onPanner: \(\) => openSound\(FIXED_IDS\.panner\)/);
-  assert.match(view, /fixedReveal: fixedAsk/, 'the ticket is part of the actions the panel already receives');
-  assert.match(view, /fixedRevealed: \(nonce: number\)/, 'and its answer clears it');
-  /* the opener the menu points at must actually open the sound tab and ask for the card */
-  assert.match(view, /openSection\('fx-sound'\);\s*\n\s*requestFixedCard\(clicked\.loc!, fixedId\)/,
-    'one opener for all three: sound tab, then that card');
 });
 
 test('both items are registered with the parameters the panel renders', () => {
@@ -84,8 +62,4 @@ test('the audio items are offered only where there is a sound to place', () => {
   assert.equal(filmClipHeard('bed.mp3'), true);
   assert.equal(filmClipHeard('a.png'), false);
   assert.equal(filmClipHeard('card.html'), false);
-  /* and the clip menu asks exactly that before offering the three items (a picture's menu has no sound panel to open) */
-  const view = source('../../components/ProjectView.tsx');
-  assert.match(view, /const heard = filmClipHeard\(/);
-  assert.match(view, /\.\.\.\(heard \? \{/);
 });

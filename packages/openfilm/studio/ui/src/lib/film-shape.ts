@@ -172,6 +172,9 @@ export function filmShape(
         videos.push({
           ...shared,
           src: clip.src,
+          /* a video can name a page its picture was rendered from (`data-source`, film-doc T0): keep the clip's attrs
+             on the footage as on a page clip, so the timeline can show its source badge and shadow row */
+          ...(clip.attrs && Object.keys(clip.attrs).length ? { attrs: clip.attrs } : {}),
           ...(inMs ? { inMs } : {}),
           ...(speedCurve ? { speed, speedCurve } : speed !== 1 ? { speed } : {}),
           ...(timeRemap ? { timeRemap } : {}),

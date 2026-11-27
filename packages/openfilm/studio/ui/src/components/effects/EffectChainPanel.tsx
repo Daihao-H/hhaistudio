@@ -3,10 +3,11 @@
  * structural change (add/remove/toggle/reset/reorder) is committed at once, so each is exactly one undo step.
  * Fixed cards are derived from clip fields and are never part of, or sortable within, the chain.
  *
- * The effects variant's `+` is the effect catalogue (E-08): this panel owns the popover's open state, so the FX badge's
- * right-click menu can open the very same catalogue through the request in `FxPanelActions`.
+ * The effects variant's `+` is the effect catalogue (E-08): this panel owns the popover's open state, and the row at the
+ * bottom of the effect stack opens the very same catalogue — one panel, two doors, both inside this section.
  */
 import * as React from 'react';
+import { Plus } from 'lucide-react';
 import { useT } from '@/i18n';
 import { Section, openSection } from '../inspector-fields';
 import {
@@ -50,29 +51,18 @@ export type FxPanelActions = {
   deletePreset: (presetId: string) => void;
   renamePreset: (presetId: string, name: string) => void;
   /*
-   * Two requests, from outside the inspector, that the FX badge's menu and a drop on a timeline clip make: open this
-   * panel's catalogue, and reveal the card just added. They live in ProjectView and cannot reach this component's state,
-   * so they travel in the actions object it already forwards (FilmInspector passes it through unchanged); the panel that
-   * honours one calls the matching `…Done` and the request is forgotten — one request, one effect.
+   * One request, from outside the inspector, that a drop on a timeline clip makes: reveal the card just added. It lives
+   * in ProjectView and cannot reach this component's state, so it travels in the actions object it already forwards
+   * (FilmInspector passes it through unchanged); the panel that honours it calls `revealLastDone` and the request is
+   * forgotten — one request, one effect.
    */
-  catalogOpen?: FxPanelRequest | null;
-  catalogOpened?: (nonce: number) => void;
   /** A drop on this clip added an effect: open the last card and put the cursor in its first field. */
   revealLast?: FxPanelRequest | null;
   revealLastDone?: (nonce: number) => void;
-  /**
-   * The badge's menu asked for one audio fixed item (E-09: volume, channel volume, panner): unfold the sound section,
-   * open that very card and put the cursor in its first field. Same ticket protocol as the two above.
-   */
-  fixedReveal?: FxFixedRequest | null;
-  fixedRevealed?: (nonce: number) => void;
 };
 
-/** One "open the catalogue of this clip" / "reveal the card just added" request; `nonce` tells two apart. */
+/** One "reveal the card just added" request; `nonce` tells two apart. */
 export type FxPanelRequest = { loc: string; nonce: number };
-
-/** One "unfold this fixed card" request, from the FX badge's menu. */
-export type FxFixedRequest = { loc: string; fixedId: string; nonce: number };
 
 const FIXED_BY_VARIANT: Record<'motion' | 'sound', readonly string[]> = {
   motion: [FIXED_IDS.motion, FIXED_IDS.opacity, FIXED_IDS.speed],
@@ -104,6 +94,8 @@ export function EffectChainPanel({
   const [draft, setDraft] = React.useState<EffectChain | null>(null);
   const [expanded, setExpanded] = React.useState<string[]>([]);
   const [catalogOpen, setCatalogOpen] = React.useState(false);
+  /** Who opened the catalogue — the `+` in the aside or the row at the foot of the stack: focus goes back to that one. */
+  const catalogOpener = React.useRef<HTMLElement | null>(null);
   /** E-13: the parameter whose frames the dock shows — set by the diamond or by touching a field. `t` is the frame the
       curve editor has open, once one is picked. */
   const [keySel, setKeySel] = React.useState<{ instId: string; key: string; t?: number } | null>(null);
@@ -232,17 +224,27 @@ export function EffectChainPanel({
     hoveringId.current = null;
   }, []);
 
-  /* Closing hands the keyboard back to the `+` it was opened from — unless the person has already moved on to another
-     field (the close then came from a click somewhere, and taking focus back would be rude). */
+  /* Closing hands the keyboard back to the control it was opened from — the `+` in the title bar or the row at the foot
+     of the stack — unless the person has already moved on to another field (the close then came from a click
+     somewhere, and taking focus back would be rude). */
   const closeCatalog = React.useCallback(() => {
     stopHover();
     setCatalogOpen(false);
     requestAnimationFrame(() => {
       const active = document.activeElement;
       if (active && active !== document.body) return;
-      document.querySelector<HTMLElement>('[data-fx-catalog-trigger]')?.focus();
+      const opener = catalogOpener.current;
+      catalogOpener.current = null;
+      (opener ?? document.querySelector<HTMLElement>('[data-fx-catalog-trigger]'))?.focus();
     });
   }, [stopHover]);
+
+  /* The row at the foot of the stack: it is the door that is always on screen, so it remembers itself before opening. */
+  const openCatalogFromRow = React.useCallback(() => {
+    const active = document.activeElement;
+    catalogOpener.current = active instanceof HTMLElement ? active : null;
+    setCatalogOpen(true);
+  }, []);
 
   const updateParamPatch = (chain: EffectChain, instId: string, patch: EffectParamPatch): EffectChain =>
     Object.entries(patch).reduce(
@@ -312,15 +314,6 @@ export function EffectChainPanel({
     }, 0);
   }, [actions, loc, openCard]);
 
-  /* The badge's menu (T02's second door) asks for the catalogue through the actions object; honour it once. */
-  const catalogAsk = actions.catalogOpen ?? null;
-  React.useEffect(() => {
-    if (variant !== 'effects' || !catalogAsk || catalogAsk.loc !== loc) return;
-    if (!disabled) setCatalogOpen(true);
-    /* the ticket is handed back even when the panel cannot open, so a stale request never fires later */
-    actions.catalogOpened?.(catalogAsk.nonce);
-  }, [catalogAsk, variant, disabled, loc, actions]);
-
   /* A drop on the clip (T03's third path) appended an effect: open that card, same as an add from the catalogue. */
   const revealAsk = actions.revealLast ?? null;
   React.useEffect(() => {
@@ -328,18 +321,6 @@ export function EffectChainPanel({
     revealAdded();
     actions.revealLastDone?.(revealAsk.nonce);
   }, [revealAsk, variant, loc, actions, revealAdded]);
-
-  /*
-   * The badge's menu asked for one audio fixed item (E-09). The sound panel is the only variant that draws them, so it
-   * answers; the ticket is handed back even when the card cannot be opened (a locked clip), so a request never fires
-   * later against another selection.
-   */
-  const fixedAsk = actions.fixedReveal ?? null;
-  React.useEffect(() => {
-    if (variant !== 'sound' || !fixedAsk || fixedAsk.loc !== loc) return;
-    if (!disabled) openCard(fixedAsk.fixedId);
-    actions.fixedRevealed?.(fixedAsk.nonce);
-  }, [fixedAsk, variant, disabled, loc, actions, openCard]);
 
   const fixedCards = variant === 'effects' ? [] : FIXED_BY_VARIANT[variant]
     .filter((id) => { const def = effectDefOf(id); return !def || effectAppliesTo(def, kind); })
@@ -360,13 +341,40 @@ export function EffectChainPanel({
     />
   ));
 
+  /*
+   * E-13/E-15: the frames of the parameter the inspector is on (`keySel`) and the curve of the frame picked in them. They
+   * belong to the card that owns that parameter, so they are built here and handed to that card as its `footer`: the
+   * order inside the card is parameters → diamonds → frames → curve, and a card that is folded takes its curve with it.
+   */
+  const keyframeArea: React.ReactNode = variant !== 'effects' ? null : (
+    <>
+      {clip && selectedPoints.length ? (
+        <KeyframeDock points={selectedPoints} at={atSource} label={selectedLabel}
+          onSeek={(sourceT) => {
+            setKeySel((sel) => (sel ? { ...sel, t: sourceT } : sel));
+            actions.seekTo?.(filmTimeOf(clip, sourceT));
+          }}
+          onRemove={actions.removeKeyframe ? removeSelectedFrame : undefined} />
+      ) : null}
+      {selectedPoint && keySel && selectedInst && actions.setKeyframeEasing ? (
+        <CurveEditor key={`${keySel.instId}:${keySel.key}:${selectedPoint.t}`}
+          point={selectedPoint} disabled={disabled}
+          onEasing={(easing) => actions.setKeyframeEasing?.(loc, selectedInst.id, keySel.key, selectedPoint.t, easing)} />
+      ) : null}
+    </>
+  );
+
   const cardOf = (inst: EffectInstance, index: number) => {
     const keyframe = keyframeAt(inst);
+    /* the card the dock and the curve belong to, marked so the row itself says which effect is being shaped */
+    const selected = keySel?.instId === inst.id;
     return (
     <EffectCard key={inst.id} inst={inst} index={index}
       expanded={expanded.includes(inst.id)}
       disabled={disabled}
+      selected={selected}
       {...(keyframe ? { keyframes: keyframe } : {})}
+      {...(selected ? { footer: keyframeArea } : {})}
       onExpand={() => setExpanded((list) => withExpanded(list, inst.id, !list.includes(inst.id)))}
       onToggle={() => commitStructure(() => actions.toggleEffect(loc, inst.id))}
       onReset={() => commitStructure(() => actions.resetEffect(loc, [inst.id]))}
@@ -405,21 +413,20 @@ export function EffectChainPanel({
       ) : undefined}>
       <div className="flex flex-col gap-1.5">
         {variant === 'effects' ? <EffectPresetRow loc={loc} actions={actions} disabled={disabled} /> : null}
-        {variant === 'effects' && clip && selectedPoints.length ? (
-          <KeyframeDock points={selectedPoints} at={atSource} label={selectedLabel}
-            onSeek={(sourceT) => {
-              setKeySel((sel) => (sel ? { ...sel, t: sourceT } : sel));
-              actions.seekTo?.(filmTimeOf(clip, sourceT));
-            }}
-            onRemove={actions.removeKeyframe ? removeSelectedFrame : undefined} />
-        ) : null}
-        {variant === 'effects' && selectedPoint && keySel && selectedInst && actions.setKeyframeEasing ? (
-          <CurveEditor key={`${keySel.instId}:${keySel.key}:${selectedPoint.t}`}
-            point={selectedPoint} disabled={disabled}
-            onEasing={(easing) => actions.setKeyframeEasing?.(loc, selectedInst.id, keySel.key, selectedPoint.t, easing)} />
-        ) : null}
         {fixedCards}
         {chainBody}
+        {/*
+          * The door that is always on screen: one dashed row at the foot of the stack, opened through the very catalogue
+          * the title bar's `+` opens. A clip with no effects draws it too, so an empty chain always says what to do next.
+          */}
+        {variant === 'effects' && !disabled ? (
+          <button type="button" data-fx-add-row="" aria-haspopup="dialog" aria-expanded={catalogOpen}
+            onClick={openCatalogFromRow}
+            className="flex h-7 shrink-0 items-center justify-center gap-1 rounded-[6px] border border-dashed border-[var(--border)] text-[10.5px] text-[var(--text-muted)] hover:border-[var(--accent)] hover:text-[var(--text)]">
+            <Plus size={11} aria-hidden />
+            <span className="truncate">{t('effects.add.label')}</span>
+          </button>
+        ) : null}
         {variant === 'effects' && !chain.effects.length ? (
           <p className="text-[10.5px] text-[var(--text-muted)]">{t('effects.panel.empty')}</p>
         ) : null}

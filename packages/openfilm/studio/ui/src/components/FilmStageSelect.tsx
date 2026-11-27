@@ -134,6 +134,8 @@ export interface StageLayer {
   /** the picture it draws, when a file can be put in its place (studio/server/stage.js pictureOf) */
   picture?: StagePicture;
   style: StageElementStyle;
+  /** The page's own editable attributes (see stage.js `attrsOf`). */
+  attrs?: Record<string, string>;
   parents: StageNodeParent[];
   override: NodeOverride | null;
   group: boolean;
@@ -659,6 +661,7 @@ function FilmStageSelectImpl({
     ...(layer.similar ? { similar: layer.similar } : {}),
     style: layer.style,
     declaredStyle: [],
+    ...(layer.attrs ? { attrs: layer.attrs } : {}),
     parents: layer.parents,
     override: layer.override,
     ...(layer.instance != null ? { instance: layer.instance, instances: layer.instances } : {}),

@@ -116,7 +116,11 @@ export type PreviewContext = {
 export type PreviewAdapter = {
   supported: boolean;
   toPreview: (inst: EffectInstance, ctx: PreviewContext) => FxStep[] | null;
-  /** P0 has no source effects; the badge reads its own injected context instead. */
+  /**
+   * Reserved, and read by nothing today: no adapter implements it and no caller asks. Whether an instance's look comes
+   * from the material rather than from the chain is answered by the clip's own `src` / `overrides`, never by a preview
+   * adapter — so this hook is not the place that question will be settled.
+   */
   hasSourceEffect?: (inst: EffectInstance, ctx: PreviewContext) => boolean;
 };
 
@@ -181,9 +185,6 @@ export const FX_SHARPEN_ID = 'openfilm-fx-sharpen';
 /** E-16: the inline SVG filters that preview a directional blur and a mosaic (ffmpeg runs `dblur`/`pixelize`). */
 export const FX_DIRBLUR_ID = 'openfilm-fx-directional';
 export const FX_MOSAIC_ID = 'openfilm-fx-mosaic';
-
-/** Inspector destination of an FX badge item. */
-export type FxBadgeTab = 'motion' | 'effects' | 'sound';
 
 /** The document-level FX actions the state bridge will expose in the next milestone. */
 export type FxActions = {

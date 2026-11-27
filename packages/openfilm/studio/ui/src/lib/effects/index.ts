@@ -7,7 +7,7 @@ import './builtins.ts';
 export type {
   EffectParamValue, ParamKind, ParamSpec, Keyframe, KeyframeMap, EaseCurve, EffectInstance, EffectChain, MediaKind,
   FxFilterPart, FxStep, PreviewContext, PreviewAdapter, ExportStep, ExportAdapter, EffectCategory, EffectDef,
-  FixedId, FxBadgeTab, FxActions, EffectPreset, EffectPresetEntry, EffectPresets,
+  FixedId, FxActions, EffectPreset, EffectPresetEntry, EffectPresets,
 } from './model.ts';
 export { FIXED_IDS, FX_SHARPEN_ID } from './model.ts';
 
@@ -42,8 +42,6 @@ export {
   acceptsEffectDrag, clearEffectDrag,
 } from './catalog-drag.ts';
 export { fixedParamsOf, fixedEditsOf, nonDefaultFixedOf, isFixedId, isPropValue, gainOfDb, dbOfGain } from './fixed-mapping.ts';
-export type { FxBadgeState, FxBadgeSection, FxBadgeItem, FxBadgeInfo, FxBadgeContext } from './badge-state.ts';
-export { hasSourceEffect, enabledEffectCount, badgeStateOf, badgeInfoOf } from './badge-state.ts';
 export type { FxPreviewContext, FxPreviewPatch } from './preview-css.ts';
 export { composeFxCss } from './preview-css.ts';
 export type { FxExportCapability, FxExportNote, FxEffectNote, FxExportPlan } from './export-map.ts';

@@ -550,6 +550,8 @@ export interface TimelineFilm {
     track?: DocTrackRef;
     meta?: TimelineClipMeta;
     clipId?: string;
+    /** The clip's kept attrs (`data-source` on a video rendered from a page), as on a page clip. */
+    attrs?: TimelineBlock['attrs'];
     box?: TimelineBlock['box'];
     size?: TimelineBlock['size'];
     z?: number;
@@ -595,6 +597,7 @@ interface Block {
   ownAudio?: boolean;
   off?: boolean;
   clipId?: string;
+  attrs?: TimelineBlock['attrs'];
   box?: TimelineBlock['box'];
   size?: TimelineBlock['size'];
   z?: number;
@@ -848,13 +851,15 @@ function audioExtras(s: {
 function visualExtras(v: {
   clipId?: string;
   src?: string;
+  attrs?: TimelineBlock['attrs'];
   box?: TimelineBlock['box'];
   size?: TimelineBlock['size'];
   z?: number;
-}): Pick<Block, 'clipId' | 'src' | 'box' | 'size' | 'z'> {
+}): Pick<Block, 'clipId' | 'src' | 'attrs' | 'box' | 'size' | 'z'> {
   return {
     ...(v.clipId ? { clipId: v.clipId } : {}),
     ...(v.src ? { src: v.src } : {}),
+    ...(v.attrs && Object.keys(v.attrs).length ? { attrs: v.attrs } : {}),
     ...(v.box ? { box: v.box } : {}),
     ...(v.size ? { size: v.size } : {}),
     ...(v.z != null ? { z: v.z } : {}),

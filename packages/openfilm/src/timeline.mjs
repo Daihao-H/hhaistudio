@@ -2,8 +2,9 @@
 // in host.mjs); the file's own elements are the clips: an <iframe> a web page, a <video>, an <img> a still, an
 // <audio> a sound for the mix. Where each plays and sits is what film-doc.mjs reads in the file, the same reading
 // Studio plays and exports by; how each looks is the file's own CSS. Track 0, the first <section>, is on top.
-import { MEDIA_RATE_MAX, MEDIA_RATE_MIN, autoCrossfadeFades, clipFade, clipSpan, clipTag, declarations, fadeGain, filmHead, fittedFade, keyframeBlocks, kindOf, mediaPlays, parseFilm, pictureRect, readFilmFile, sourceAt, speedAt, speedCurvePlayback, srcHref } from './film-doc.mjs';
+import { MEDIA_RATE_MAX, MEDIA_RATE_MIN, autoCrossfadeFades, clipFade, clipSpan, clipTag, declarations, fadeGain, filmHead, fittedFade, keyframeBlocks, kindOf, mediaPlays, originOf, parseFilm, pictureRect, readFilmFile, sourceAt, sourceOf, speedAt, speedCurvePlayback, srcHref } from './film-doc.mjs';
 import { override, restore } from './overrides.mjs';
+import { installEditApi, resolveAnim } from './edit-api.mjs';
 import { CAPTION_BASE_CSS, cueCss, cueLayout, cueNodes, readVtt, regionBox } from './captions.mjs';
 import { planRemapFrame } from './time-remap-frames.mjs';
 
@@ -48,6 +49,17 @@ if (doc.tracks.length !== elements.length || doc.tracks.some((tr, ti) => tr.clip
   throw new Error('film.html changed while it was read, again and again: the page and the file hold other clips');
 }
 const url = (src) => new URL(srcHref(src), location.href);
+/**
+ * A source page a clip names (`data-source`) as a URL on this film's own site. A page runs code, so only a page served
+ * from here may be opened as a clip's picture: another site, or a scheme that is not a web page, is refused (the same
+ * bound an export puts on a clip's own file, see exports.mjs' clipPath). Null: not a page this film may open.
+ */
+function sourceUrl(src) {
+  if (typeof src !== 'string' || !src) return null;
+  let href;
+  try { href = url(src); } catch { return null; }
+  return href.origin === location.origin && /^https?:$/.test(href.protocol) ? href : null;
+}
 /* an editor's preview (`?film-missing=skip`) plays on past a clip whose file is not there: the clip keeps its time,
    but is neither loaded, drawn nor heard. Anything else (a check, an export) says the missing file and stops */
 const SKIP_MISSING = new URL(location.href).searchParams.get('film-missing') === 'skip';
@@ -128,7 +140,9 @@ function hostFacts(href) {
  */
 function place(c, box) {
   const at = pictureRect(c.kind, { w: c.nw, h: c.nh }, stage, box);
-  const page = c.kind === 'page';
+  /* a clip of a page rendered into a file carries its picture in an iframe: laid out at the page's own size and
+     scaled into its box, as a page clip is, so a pick's local point names an element of that page */
+  const page = c.kind === 'page' || Boolean(c.sourceFrame);
   c.w = page ? c.nw : at.w; c.h = page ? c.nh : at.h;
   const k = page ? ` scale(${at.w / c.nw}, ${at.h / c.nh})` : '';
   const cx = at.x + at.w / 2, cy = at.y + at.h / 2;
@@ -267,7 +281,7 @@ function dress(c, row) {
   /* how long it is on the film, for an animation timed from its end */
   if (c.span) c.el.style.setProperty('--clip-length', `${Math.round(c.span.length * 1000) / 1000}s`);
   moving(c);
-  if (c.kind === 'page' && !c.el.style.border) c.el.style.border = '0';
+  if ((c.kind === 'page' || c.sourceFrame) && !c.el.style.border) c.el.style.border = '0';
   /* track 0 on top; within a track the later a clip starts the higher it stacks, so a clip overlapping an earlier
      one on its own track shows over it (a same-track overlap, see autoCrossfadeFades) */
   c.el.style.zIndex = String((doc.tracks.length - c.ti) * 10000 + Math.min(9999, clips.filter((x) => x.ti === c.ti && x.at < c.at - SAME_TIME).length));
@@ -524,7 +538,8 @@ function getReady(c, lead, rate) {
 }
 function stopRolling() {
   for (const c of clips) {
-    if (c.kind !== 'video') continue;
+    /* a sourced video plays its page's footage, not its <video>: there is nothing here to pause */
+    if (c.kind !== 'video' || c.sourceFrame) continue;
     if (!c.el.paused) c.el.pause();
     c.steer = 0; c.off = 0;
   }
@@ -750,7 +765,9 @@ const LOAD_MS = 30_000; // how long an export's frame waits for a video's file b
  */
 function wake(c, from = null) {
   if (c.awake) return c.awake;
-  if (c.kind === 'page') return wakePage(c);
+  /* a clip of a page rendered into a file opens its source page: the file is still the sound's, but its picture is
+     the page's, so it is a page here (see wakePage) too */
+  if (c.kind === 'page' || c.sourceFrame) return wakePage(c);
   const v = c.el;
   v.preload = 'auto';
   /* without the fragment: which seconds play is the film's to keep (a browser would stop the video at its end) */
@@ -775,7 +792,7 @@ function undecoded(src) {
 
 /** Let a video's file go: its decoder and buffers are freed. A page is closed (see restPage). */
 function rest(c) {
-  if (c.kind === 'page') { restPage(c); return; }
+  if (c.kind === 'page' || c.sourceFrame) { restPage(c); return; }
   c.remapGeneration = (c.remapGeneration ?? 0) + 1;
   if (c.remapCanvas) c.remapCanvas.style.visibility = 'hidden';
   if (c.remapNext) {
@@ -800,10 +817,60 @@ function rest(c) {
  * a frame is a function of t (SPEC §3), so it draws what it drew before.
  */
 const PAGES_AWAKE = 8;
+/* a source page that is not a film (no window.film.frame): give up sooner than an ordinary page, so the clip can
+   fall back to its file without holding a frame for ten seconds */
+const SOURCE_FRAME_MS = 3000;
 /* pages opening at once: with PAGES_AWAKE open, no more WebGL contexts than a browser keeps */
 const pageLimited = gate(4);
 /** the pages open now (or opening) */
 const pagesAwake = new Set();
+
+/**
+ * Give a page clip its edit facade (`win.film.edit`) and animation evaluator (`win.__resolveAnim`). The facade keeps
+ * patches in memory on the page window; Studio writes them back into the clip's film.html overrides (guardedEditOps),
+ * so the runtime never persists anything itself. A keyframe patch is mirrored into `win.__filmAnim` — the exact place
+ * override() writes — so a page's frame(t), a thumbnail and an export all resolve the same patch through the same
+ * evaluator. A page that brought its own facade (the sample's edit.js, marked `__hhai`) is left alone.
+ */
+function installEdit(win) {
+  if (!win) return;
+  if (win.film?.edit?.__hhai) {
+    /* its own facade writes __filmAnim too: only make sure the shared evaluator is there when the page asks for one */
+    win.__resolveAnim ??= (selector, channel, t) => resolveAnim(win, selector, channel, t);
+    return;
+  }
+  const patches = (win.__filmEditPatches ??= new Map());
+  const redraw = () => {
+    try { win.parent?.__filmEditor?.redraw?.(); } catch { /* a page from another origin: no editor to ask */ }
+    win.filmHost?.redraw?.();
+  };
+  installEditApi(win, {
+    query: (selector) => { try { return win.document.querySelector(selector); } catch { return null; } },
+    get: (selector) => patches.get(selector) ?? null,
+    apply: (patch) => {
+      if (!patch || patch.at == null) return;
+      patches.set(patch.at, { ...patch });
+      if (patch.anim && typeof patch.anim === 'object') {
+        win.__filmAnim ??= Object.create(null);
+        win.__filmAnim[patch.at] = { ...(win.__filmAnim[patch.at] ?? {}), ...patch.anim };
+      }
+    },
+    restore: (selector) => {
+      patches.delete(selector);
+      if (win.__filmAnim) delete win.__filmAnim[selector];
+    },
+    list: () => {
+      const out = [];
+      for (const el of win.document.querySelectorAll('[data-eid], [id]')) {
+        const eid = el.getAttribute('data-eid') || el.id;
+        if (!eid || out.some((x) => x.eid === eid)) continue;
+        out.push({ eid, selector: el.id ? `#${el.id}` : `[data-eid="${eid}"]`, kind: el.localName === 'img' || el.localName === 'video' ? 'image' : 'text', label: el.getAttribute('aria-label') || eid, editable: true });
+      }
+      return out;
+    },
+    notify: redraw,
+  });
+}
 
 /**
  * Open a page clip's file and wait for its window.film to be ready. Rejects when the page is not a film; resolves
@@ -819,14 +886,16 @@ function wakePage(c) {
     el.setAttribute('scrolling', 'no');
     /* still open (closed while it loaded, see restPage): taken up again as it is; else the document there now
        (blank) is not the page's, and its window.film, if any, is gone once the page commits */
-    const href = url(c.row.src).href;
+    /* a sourced clip's picture is its data-source page; its row.src is only the file its sound comes from and is
+       never written here (nor anywhere else in this module) */
+    const href = url(c.source || c.row.src).href;
     const before = el.getAttribute('src') === href ? null : el.contentDocument;
     if (before) el.src = href;
     const t0 = performance.now();
     const film = () => (el.contentDocument !== before ? el.contentWindow?.film : null);
     while (!(film() && typeof film().frame === 'function')) {
       if (c.waking !== mine) return;
-      if (performance.now() - t0 > 10000) throw new Error(`${c.row.src}: window.film with a frame() function did not appear`);
+      if (performance.now() - t0 > (c.sourceFrame ? SOURCE_FRAME_MS : 10000)) throw new Error(`${c.source || c.row.src}: window.film with a frame() function did not appear`);
       await new Promise((r) => setTimeout(r, 20));
     }
     const win = el.contentWindow;
@@ -835,6 +904,7 @@ function wakePage(c) {
     steerFootage(win);
     c.win = win;
     c.child = win.film;
+    installEdit(win);
     c.touched = new Map();
     c.drawn = false;
     /* A paused preview may have drawn a canvas before its images arrived. Ask the editor to paint the same
@@ -876,6 +946,7 @@ function restPage(c) {
   c.win = c.child = null;
   c.drawn = false;
   c.touched = new Map();
+  c.animTouched = new Map();
   const el = c.el;
   const close = () => { if (!c.awake && el.isConnected) el.setAttribute('src', 'about:blank'); };
   if (!el.hasAttribute('src') || el.contentDocument?.readyState === 'complete') close();
@@ -920,7 +991,9 @@ function near(t, { only = false, exact = false } = {}) {
 }
 function nearOf(kind, max, t, only, exact) {
   const off = (c) => (t < c.at ? c.at - t : t >= c.end ? t - c.end : 0);
-  const all = clips.filter((c) => c.kind === kind);
+  /* a sourced video is woken and rested as a page, and shares the pages' budget: a browser keeps only sixteen WebGL
+     contexts, and a source page uses one as any other page does */
+  const all = clips.filter((c) => kind === 'page' ? (c.kind === 'page' || Boolean(c.sourceFrame)) : (c.kind === 'video' && !c.sourceFrame));
   const wanted = all
     .filter((c) => !c.hidden && !c.disabled && !c.missing && (only ? off(c) === 0 : t < c.at ? c.at - t <= WAKE_AHEAD : t - c.end <= WAKE_BEHIND))
     .sort((a, b) => off(a) - off(b));
@@ -1152,21 +1225,15 @@ function settle(c, row, track, ti) {
   /* 它自己写的淡化；同轨重叠的自动淡化由 crossfades() 叠上去 */
   c.ownFade = fittedFade(clipFade(row), c.span.length);
   c.fade = c.ownFade;
-  /* a page that sets no size of its own is laid out at its clip's size, else the stage's */
-  if (c.kind === 'page') { const own = c.own ?? row.size ?? stage; c.nw = own.w; c.nh = own.h; }
+  /* a page that sets no size of its own is laid out at its clip's size, else the stage's. A sourced video's picture
+     is a page, so it takes the page's size (read when the source opened), not the file's frame's */
+  if (c.kind === 'page' || c.sourceFrame) { const own = c.own ?? row.size ?? stage; c.nw = own.w; c.nh = own.h; }
   dress(c, row);
-  if (c.kind === 'video' && !c.remapCanvas) {
-    const canvas = document.createElement('canvas');
-    canvas.dataset.timeRemapFrame = c.id;
-    canvas.setAttribute('aria-hidden', 'true');
-    Object.assign(canvas.style, { position: 'absolute', left: '0', top: '0', margin: '0', visibility: 'hidden', pointerEvents: 'none' });
-    c.el.parentNode.insertBefore(canvas, c.el);
-    c.remapCanvas = canvas;
-    c.remapBuffer = document.createElement('canvas');
-  }
-  /* the tweaks of a page's elements (the clip's own entry, its fades, is not one) */
+  ensureRemapCanvas(c);
+  /* the tweaks of a page's elements (the clip's own entry, its fades, is not one): a sourced clip's elements are
+     in its source page, so it keeps them as a page clip does */
   const tweaks = row.overrides?.filter((o) => o.at !== undefined);
-  if (c.kind === 'page' && JSON.stringify(c.overrides ?? []) !== JSON.stringify(tweaks ?? [])) {
+  if ((c.kind === 'page' || c.sourceFrame) && JSON.stringify(c.overrides ?? []) !== JSON.stringify(tweaks ?? [])) {
     restore(c);
     c.overrides = tweaks?.length ? tweaks : undefined;
   }
@@ -1281,6 +1348,86 @@ async function mustBeThere(src) {
   throw new Error(`${src}: there is no such file`);
 }
 
+/**
+ * The canvas a video's time remap draws into, made on the video's element once. A sourced clip's picture is a page,
+ * not a video: it needs none, and one is made here if a source ever falls back to its file (see degrade).
+ */
+function ensureRemapCanvas(c) {
+  if (c.kind !== 'video' || c.remapCanvas || !c.el?.parentNode) return;
+  const canvas = document.createElement('canvas');
+  canvas.dataset.timeRemapFrame = c.id;
+  canvas.setAttribute('aria-hidden', 'true');
+  Object.assign(canvas.style, { position: 'absolute', left: '0', top: '0', margin: '0', visibility: 'hidden', pointerEvents: 'none' });
+  c.el.parentNode.insertBefore(canvas, c.el);
+  c.remapCanvas = canvas;
+  c.remapBuffer = document.createElement('canvas');
+}
+
+/**
+ * Give a source-bearing video its picture: an iframe of the source page beside the film's own <video>, which becomes
+ * `c.el` — the element place(), dress(), draw(), pick() and a clip's look all read. The <video> stays in the document
+ * (an edit keeps and mirrors it; `row.src` is still the file the sound is mixed from) but holds no file and cannot be
+ * seen or picked. A source off the film's site, or one that is not there, is refused so the clip plays its file.
+ * @returns {Promise<boolean>} whether the source page may be opened
+ */
+async function attachSource(c, source) {
+  if (!sourceUrl(source)) return false;
+  /* mustBeThere says a 404 as an error for the film's own files; a source is optional — the clip still has its file */
+  let there = false;
+  try { there = await mustBeThere(source); } catch { there = false; }
+  if (!there) return false;
+  const video = c.node;
+  c.videoStyle = {
+    visibility: video.style.getPropertyValue('visibility'),
+    pointerEvents: video.style.getPropertyValue('pointer-events'),
+  };
+  video.style.visibility = 'hidden';
+  video.style.pointerEvents = 'none';
+  const frame = document.createElement('iframe');
+  frame.setAttribute('data-film-source', source);
+  frame.setAttribute('scrolling', 'no');
+  frame.style.border = '0';
+  frame.style.visibility = 'hidden';
+  video.after(frame);
+  /* c.node is the film's own element; c.el is the one on the stage */
+  c.el = frame;
+  c.sourceFrame = frame;
+  return true;
+}
+
+/**
+ * A source page that is missing, not a film, or failed to load: the clip plays its file as an ordinary video instead,
+ * and the editor is warned once. Nothing is said to the sound — that was always read from `row.src`, never from the
+ * page — so the mix is untouched. The clip stays on the timeline and the rest of the film still draws.
+ */
+function degrade(c, why) {
+  const reason = `${c.id}: ${why?.message ?? why}`;
+  /* kept on the page so a host (and a test) can tell a source fallback from a video that never had one */
+  window.__filmFallback = [...(window.__filmFallback ?? []), reason];
+  console.warn(`clip "${c.id}" (${c.src}): its source page${c.source ? ` "${c.source}"` : ''} could not be used (${why?.message ?? why}); playing its file instead`);
+  c.sourceFrame?.remove();
+  c.sourceFrame = null;
+  c.source = null;
+  c.el = c.node;
+  const video = c.node;
+  for (const [prop, before] of Object.entries(c.videoStyle ?? {})) {
+    if (before) video.style.setProperty(prop, before); else video.style.removeProperty(prop);
+  }
+  c.win = c.child = null;
+  c.awake = c.waking = null;
+  pagesAwake.delete(c);
+  c.touched = new Map();
+  c.animTouched = new Map();
+  c.found = [];
+  c.drawn = false;
+  c.nw = c.videoNw ?? stage.w;
+  c.nh = c.videoNh ?? stage.h;
+  /* wear the file's own look onto the element that now carries its picture */
+  c.css = '';
+  ensureRemapCanvas(c);
+  if (c.row) dress(c, c.row);
+}
+
 /** Clips loaded so far: what a host waiting for `ready` sees moving (see host.mjs). */
 let progress = 0;
 
@@ -1291,7 +1438,11 @@ let progress = 0;
 async function load(row, track, ti, el) {
   const kind = kindOf(row);
   /* the element's own style as the file wrote it, its place (left, top…) included: place() writes over that */
-  const c = { kind, id: row.id, src: row.src, track: ti, el, node: el, touched: new Map(), found: [], drawn: false, shown: false, css: el.getAttribute('style') ?? '' };
+  const c = { kind, id: row.id, src: row.src, track: ti, el, node: el, touched: new Map(), found: [], drawn: false, shown: false, css: el.getAttribute('style') ?? '',
+    /* a rendered page's source and the seconds of it the file holds (film-doc T0): a separate dimension from kind,
+       which stays 'video' so the sound's volume, speed and separation are untouched. sourceFrame is set once the
+       source page is actually carrying the picture; it is cleared if the source falls back to the file. */
+    source: sourceOf(row), sourceRow: sourceOf(row), origin: originOf(row), sourceFrame: null };
   if (kind === 'sound') {
     /* a sound is heard in the mix (see hear), never by its element */
     el.pause?.();
@@ -1316,11 +1467,27 @@ async function load(row, track, ti, el) {
     }
   } else if (kind === 'video') {
     el.muted = true; el.playsInline = true;
+    /* while c.el is still the file's <video>, let go of any file the browser started for it: the sound is mixed from
+       row.src, not played here, and the picture will be the source page's */
     rest(c);
     const facts = await factsOf(row.src);
     if (!facts && !(await mustBeThere(row.src))) c.missing = true;
     c.native = facts?.duration ?? NaN;
-    c.nw = facts?.w || stage.w; c.nh = facts?.h || stage.h;
+    c.videoNw = facts?.w || stage.w; c.videoNh = facts?.h || stage.h;
+    c.nw = c.videoNw; c.nh = c.videoNh;
+    if (c.source && !c.missing) {
+      if (await attachSource(c, c.source)) {
+        c.row = row;
+        try {
+          await wakePage(c);
+          /* the source page is one of the pages kept open: a film of many sources never holds more than PAGES_AWAKE
+             WebGL contexts at once (see near) */
+          if ([...pagesAwake].filter((p) => p.child).length > PAGES_AWAKE) restPage(c);
+        } catch (error) {
+          degrade(c, error);
+        }
+      } else degrade(c, new Error('the source page is not on this film\'s site, or is not there'));
+    }
   } else if (!(await mustBeThere(row.src))) {
     /* a page that is not there: its clip keeps its time, at the stage's size */
     c.missing = true;
@@ -1428,17 +1595,18 @@ async function draw(t, live, play = null) {
 /** One clip's part of a frame (see draw): a page coming on while watched is put in `coming`, a picture going off in `going`. */
 async function drawClip(c, t, live, play, turn, coming, going) {
   if (c.kind === 'sound') return;
-  if (c.kind === 'video') remapSource(c, false);
+  if (c.kind === 'video' && !c.sourceFrame) remapSource(c, false);
   const on = !c.hidden && !c.disabled && !c.missing && t >= c.at && t < c.end;
   c.shown = on;
   const appears = on && c.el.style.visibility !== 'visible';
-  if (live && appears && c.kind === 'page') { c.coming = turn; coming.push(c); }
+  /* a sourced clip shows when its source page's frame is drawn, as a page does, not at its first state */
+  if (live && appears && (c.kind === 'page' || c.sourceFrame)) { c.coming = turn; coming.push(c); }
   else if (live && !on && c.el.style.visibility === 'visible') going.push(c);
   else c.el.style.visibility = on ? 'visible' : 'hidden';
   hold(c, t);
   if (on) fadeAt(c, t);
   if (!on) {
-    if (c.kind !== 'video') return;
+    if (c.kind !== 'video' || c.sourceFrame) return;
     stopRemap(c);
     if (play && c.awake && c.at > t && c.at - play.now < CUE_AHEAD * play.rate) getReady(c, c.at - play.now, play.rate);
     else { if (!c.el.paused) c.el.pause(); c.lastWant = c.cued = undefined; }
@@ -1448,7 +1616,7 @@ async function drawClip(c, t, live, play, turn, coming, going) {
     if (c.anim) { if (live) animate(c, t, false); else await animate(c, t, true); }
     return;
   }
-  if (c.kind === 'video') {
+  if (c.kind === 'video' && !c.sourceFrame) {
     if (c.span.timeRemap?.enable) {
       const local = play
         ? Math.min(Math.max(0, play.now - c.at), c.span.length)
@@ -1480,7 +1648,14 @@ async function drawClip(c, t, live, play, turn, coming, going) {
   /* a page closed while the playhead was far (see near): opened again, then drawn; one that will not open is the
      film's error in an exact frame, and shows nothing to a person watching */
   if (!c.child) {
-    try { await wake(c); } catch (e) { if (live) return; throw new Error(`clip "${c.id}" (${c.src}): ${e?.message ?? e}`); }
+    try { await wake(c); }
+    catch (e) {
+      /* a source that went away after the film loaded (a page closed by its budget, then rewritten): fall back to
+         the file, as at load, and draw this clip again as the ordinary video it now is */
+      if (c.sourceFrame) { degrade(c, e); return drawClip(c, t, live, play, turn, coming, going); }
+      if (live) return;
+      throw new Error(`clip "${c.id}" (${c.src}): ${e?.message ?? e}`);
+    }
     if (!c.child || !c.shown) return;
   }
   /* an exact frame shows the page's pictures: it waits for them, as a video clip's frame waits for its file */
@@ -1725,7 +1900,7 @@ window.__filmCuts = () => clips.filter((c) => c.kind !== 'sound' && !c.hidden &&
 window.__filmSpans = () => clips.map((c) => ({
   id: c.id, src: c.src, track: c.track, at: c.at, end: c.end, native: Number.isFinite(c.native) ? c.native : null,
   ...(c.kind !== 'sound' && c.nw > 0 && c.nh > 0 ? { w: c.nw, h: c.nh } : {}),
-  ...(c.kind === 'page' && !c.own ? { reflows: true } : {}),
+  ...((c.kind === 'page' || c.sourceFrame) && !c.own ? { reflows: true } : {}),
   ...(c.inner?.length ? { nestedAudio: true } : {}),
   ...(c.el ? { look: lookOf(c) } : {}),
 }));
@@ -1809,14 +1984,17 @@ async function change(value, look) {
   keyframesNow(value.keyframes);
   const rows = next.tracks.flatMap((track, ti) => track.clips.map((row) => ({ row, track, ti })));
   const byId = new Map(clips.map((c) => [c.id, c]));
-  const kept = (row) => { const c = byId.get(row.id); return c && c.src === row.src && c.kind === kindOf(row) ? c : null; };
+  /* a clip whose data-source changed is a new clip: its page, not its file, is what is shown, so it opens again */
+  const kept = (row) => { const c = byId.get(row.id); return c && c.src === row.src && c.kind === kindOf(row) && c.sourceRow === sourceOf(row) ? c : null; };
   /* each new element right after the one before it on its track, where that one is */
   const fresh = [];
   let before = null;
   rows.forEach(({ row, track, ti }, i) => {
     if (i === 0 || rows[i - 1].ti !== ti) before = null;
     const c = kept(row);
-    if (c) { keepAttrs(c.el, c.row, row); if (c.node.parentElement === sections[ti]) before = c.node; return; }
+    /* a sourced clip's picture is an iframe made here; the film's own element, whose attributes the file keeps, is
+       the <video> still held in c.node */
+    if (c) { keepAttrs(c.sourceFrame ? c.node : c.el, c.row, row); if (c.node.parentElement === sections[ti]) before = c.node; return; }
     const el = element(row);
     if (before) before.after(el); else sectionOf(ti, track).prepend(el);
     before = el;
@@ -1841,6 +2019,8 @@ async function change(value, look) {
   for (const c of clips) {
     if (now.has(c)) continue;
     if (c.kind === 'video' || c.kind === 'page') rest(c);
+    /* the iframe made for a source clip is not in film.html: it goes with the element that brought it */
+    c.sourceFrame?.remove();
     c.node.remove();
   }
   clips.splice(0, clips.length, ...records);
@@ -1850,7 +2030,8 @@ async function change(value, look) {
   if (shownT != null) {
     for (const c of records) {
       const on = c.el && !c.hidden && !c.disabled && !c.missing && shownT >= c.at && shownT < c.end;
-      const ready = c.kind === 'still' || (c.kind === 'video' && c.el.readyState >= 2) || (c.kind === 'page' && made.has(c.id) && c.drawn);
+      const ready = c.kind === 'still' || (c.kind === 'video' && !c.sourceFrame && c.el.readyState >= 2)
+        || ((c.kind === 'page' || c.sourceFrame) && made.has(c.id) && c.drawn);
       if (on && !c.shown && ready) { c.shown = true; c.el.style.visibility = 'visible'; fadeAt(c, shownT); }
       /* 已经上屏的素材，淡化可能因这次编辑的重叠而变：按当前时刻重新上 */
       else if (on && c.shown) refade(c);
@@ -1882,15 +2063,16 @@ let changing = Promise.resolve(true);
  * state before its frame. A video on screen already keeps its picture until its new frame is drawn.
  */
 async function cue(c, row, track, t, fresh) {
-  if (track.hidden || row.disabled || c.missing || (c.kind !== 'video' && !(fresh && c.kind === 'page'))) return;
-  if (c.kind === 'video' && c.shown && c.el.readyState >= 2) return;
+  /* a sourced clip is cued as a page: its file is not what will be shown, its source page is */
+  if (track.hidden || row.disabled || c.missing || (c.kind !== 'video' && !c.sourceFrame && !(fresh && c.kind === 'page'))) return;
+  if (c.kind === 'video' && !c.sourceFrame && c.shown && c.el.readyState >= 2) return;
   let span;
   try { span = clipSpan(row, c.native, row.id); } catch { return; }
   const at = row.at ?? 0;
   if (t < at || t >= at + span.length) return;
   cueing.add(c);
   try {
-    if (c.kind === 'video') { await glance(c, sourceAt(span, t - at, row)); return; }
+    if (c.kind === 'video' && !c.sourceFrame) { await glance(c, sourceAt(span, t - at, row)); return; }
     await wake(c);
     if (!c.child) return;
     const local = sourceAt(span, t - at, row, c.native);
@@ -1988,7 +2170,7 @@ window.__filmEditor = {
     place(id, box, size) {
       const c = clips.find((x) => x.id === id);
       if (!c?.el || c.kind === 'sound') return;
-      if (c.kind === 'page' && !c.own) { const s = size ?? c.row.size ?? stage; c.nw = s.w; c.nh = s.h; }
+      if ((c.kind === 'page' || c.sourceFrame) && !c.own) { const s = size ?? c.row.size ?? stage; c.nw = s.w; c.nh = s.h; }
       place(c, box ?? c.row.box);
     },
     /** Show a clip in CSS of its own not kept yet (null: its own again), as an inspector's value is dragged. */
@@ -2033,7 +2215,9 @@ window.__filmEditor = {
   rendering: () => renderOn != null,
   /** Show `overrides` on a page clip instead of its own until called with null (a drag, a typed word). */
   preview(id, overrides) {
-    const c = clips.find((x) => x.id === id && x.kind === 'page');
+    /* a clip of a page rendered into a file has its tweaks in the source page too: a drag or a typed word must show
+       on the canvas while it is being edited, exactly as on a page clip */
+    const c = clips.find((x) => x.id === id && (x.kind === 'page' || x.sourceFrame));
     if (!c) return;
     restore(c);
     c.preview = overrides ?? undefined;
@@ -2047,7 +2231,9 @@ window.__filmEditor = {
     for (const c of shown) {
       const local = matrixOf(c).inverse().transformPoint(new DOMPoint(x, y));
       if (local.x < 0 || local.y < 0 || local.x > c.w || local.y > c.h) continue;
-      if (c.kind !== 'page' || !c.win) return describe(c, null);
+      /* what was under the point is decided by whether a page is behind it, not by the clip's kind: a sourced video
+         carries a source page, so its elements are picked (and a video with no window still returns its clip) */
+      if (!c.win) return describe(c, null);
       /* the topmost element a person can see there: one faded out or hidden (a line still to come) is passed over */
       const page = c.win.document;
       const el = page.elementsFromPoint(local.x, local.y).find((e) => e !== page.body && e !== page.documentElement && seen(c.win, e));

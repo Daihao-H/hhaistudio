@@ -35,6 +35,8 @@ const TIME_REMAP_FRAMES = readFileSync(fileURLToPath(new URL('./time-remap-frame
 const AUDIO_FX = readFileSync(fileURLToPath(new URL('./audio-fx.mjs', import.meta.url)), 'utf8');
 /* a page clip's overrides, applied: the timeline imports it from here, and so do Studio's thumbnails of a page clip */
 const OVERRIDES = readFileSync(fileURLToPath(new URL('./overrides.mjs', import.meta.url)), 'utf8');
+/* the edit facade and the animation evaluator: the timeline imports it from here, and so do Studio's thumbnails */
+const EDIT_API = readFileSync(fileURLToPath(new URL('./edit-api.mjs', import.meta.url)), 'utf8');
 /* the timeline's reading of caption tracks' WebVTT (SPEC §1 Captions) */
 const CAPTIONS = readFileSync(fileURLToPath(new URL('./captions.mjs', import.meta.url)), 'utf8');
 /* the library's text component (library/text/text): its fonts and motions are a caption's too (src/captions.mjs) */
@@ -131,6 +133,10 @@ export function folderFiles(root, { inject = `<script>${HOST_FLAG}</script>`, ti
     }
     if (path.endsWith('/__film/overrides.mjs')) {
       res.writeHead(200, { ...extraHeaders, 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'no-store' }).end(OVERRIDES);
+      return true;
+    }
+    if (path.endsWith('/__film/edit-api.mjs')) {
+      res.writeHead(200, { ...extraHeaders, 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'no-store' }).end(EDIT_API);
       return true;
     }
     if (path.endsWith('/__film/frame-duration')) {

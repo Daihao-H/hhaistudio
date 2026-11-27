@@ -157,7 +157,26 @@ const CLIP_FIELDS = {
 const KEPT_ATTRIBUTE = /^(alt|title|lang|dir|data-[a-z0-9-]+|aria-[a-z]+)$/;
 /** What a track keeps of its element that says nothing to the film: a name, a class, a description. */
 const KEPT_TRACK_ATTRIBUTE = /^(id|class|title|lang|dir|data-[a-z0-9-]+|aria-[a-z]+)$/;
-const OVERRIDE_FIELDS = ['at', 'n', 't', 's', 'r', 'style', 'lock', 'text', 'fade'];
+const OVERRIDE_FIELDS = ['at', 'n', 't', 's', 'r', 'style', 'lock', 'text', 'src', 'anim', 'attrs', 'fade'];
+/** An element override's `src`: a path inside the project, or an https address; its existence is checked at export. */
+const OVERRIDE_SRC_MAX = 512;
+/**
+ * An element override's `attrs`: a name → text map, where null removes an attribute. Only attributes that say
+ * something about the element and never address it may be edited: `id` would break the `at` selector, and `src`
+ * and `style` already have their own fields. Scripts and foreign protocols are refused for the same reason a
+ * `src` is: nothing an override writes may turn a page into something its author did not draw.
+ */
+const OVERRIDE_ATTR_MAX = 4096;
+const OVERRIDE_ATTR_MAX_COUNT = 32;
+const OVERRIDE_ATTR_KEY = /^(?:data-[a-z0-9-]+|aria-[a-z]+|class|alt|title|role)$/;
+/** data-eid addresses an element; data-source/data-origin and data-openfilm-* drive the editor itself. */
+const RESERVED_ATTR = (k) => k === 'data-eid' || k === 'data-source' || k === 'data-origin' || k.startsWith('data-openfilm-');
+const OVERRIDE_ATTR_PROTOCOL = /^(?:javascript|data):/i;
+/** An element override's `anim`: the channels it takes, their key limits, and the easings between keys. */
+const ANIM_CHANNELS = ['opacity', 'translate', 'scale', 'rotate'];
+const ANIM_EASINGS = ['linear', 'easeIn', 'easeOut', 'easeInOut'];
+const ANIM_CHANNEL_MAX = 8;
+const ANIM_KEYS_MAX = 64;
 /** A key of an override's style: a CSS property in camelCase, or a custom property as CSS writes it (`--accent`). */
 const STYLE_KEY = /^(?:[a-zA-Z]{1,40}|--[A-Za-z0-9_-]{1,60})$/;
 const BOX_FIELDS = ['x', 'y', 'w', 'h', 'r'];
@@ -269,7 +288,87 @@ function checkBox(v, where, problems) {
   if (v.r !== undefined && !isFinite(v.r)) problems.push(`${where}rotate has to be a number of degrees.`);
 }
 
-function checkOverride(o, where, problems, kind) {
+/** An element override's `src`: a project-relative path or an https:// URL, at most 512 characters. */
+function checkOverrideSrc(v, where, problems) {
+  const problem = `${where}src has to be a path inside the project or an https:// URL (at most ${OVERRIDE_SRC_MAX} characters).`;
+  /* a browser trims a src attribute before resolving it, so leading whitespace could hide a foreign scheme from the
+     checks below; a control character is never a path the export can read */
+  if (typeof v !== 'string' || v !== v.trim() || /[\u0000-\u001F\u007F]/.test(v)) {
+    problems.push(problem);
+    return;
+  }
+  if (!(v.length > 0 && v.length <= OVERRIDE_SRC_MAX
+    && (/^https:\/\//i.test(v) || (!ADDRESS.test(v) && !v.startsWith('/'))))) {
+    problems.push(problem);
+  }
+}
+
+/**
+ * An element override's `attrs`: at most 32 entries; each name is a data or aria attribute, or class, alt, title,
+ * role; each value is text up to 4096 characters or null (remove it). A value is trimmed and control-character
+ * checked exactly as a `src` is — a browser trims attributes too, so leading whitespace could hide a scheme — and
+ * scripts and foreign protocols are refused even in a custom attribute.
+ */
+function checkOverrideAttrs(attrs, where, problems) {
+  const problem = `${where}attrs has to be at most ${OVERRIDE_ATTR_MAX_COUNT} editable attributes (data-*, aria-*, class, alt, title, role), each text up to ${OVERRIDE_ATTR_MAX} characters or null to remove it.`;
+  const entries = isObject(attrs) ? Object.entries(attrs) : null;
+  if (!entries || entries.length > OVERRIDE_ATTR_MAX_COUNT) { problems.push(problem); return; }
+  for (const [k, v] of entries) {
+    const at = `${where}attrs.${k}: `;
+    if (RESERVED_ATTR(k) || !OVERRIDE_ATTR_KEY.test(k)) {
+      problems.push(`${at}not an editable attribute; id, src, style and the reserved data-eid, data-source, data-origin and data-openfilm-* keys cannot be changed.`);
+      continue;
+    }
+    if (v === null) continue;
+    if (typeof v !== 'string') { problems.push(`${at}has to be text or null.`); continue; }
+    if (v !== v.trim() || /[\u0000-\u001F\u007F]/.test(v)) {
+      problems.push(`${at}has to be text with no leading or trailing whitespace and no control characters.`);
+      continue;
+    }
+    if (v.length > OVERRIDE_ATTR_MAX) { problems.push(`${at}has to be at most ${OVERRIDE_ATTR_MAX} characters.`); continue; }
+    if (OVERRIDE_ATTR_PROTOCOL.test(v)) problems.push(`${at}javascript: and data: values are not allowed.`);
+  }
+}
+
+/** A key's value: opacity is one number 0..1; translate, scale and rotate are a number or a list of numbers. */
+const validAnimValue = (channel, value) => channel === 'opacity'
+  ? isFinite(value) && value >= 0 && value <= 1
+  : isFinite(value) || (Array.isArray(value) && value.length > 0 && value.every(isFinite));
+
+/** An element override's `anim`: its channels, each a list of [t, value] keys in non-decreasing seconds. */
+function checkAnim(anim, where, problems) {
+  if (!isObject(anim)) { problems.push(`${where}anim has to be an object of channels (opacity, translate, scale, rotate).`); return; }
+  const channels = Object.keys(anim);
+  if (channels.length > ANIM_CHANNEL_MAX) problems.push(`${where}anim has at most ${ANIM_CHANNEL_MAX} channels.`);
+  for (const channel of channels) {
+    const at = `${where}anim.${channel}: `;
+    if (!ANIM_CHANNELS.includes(channel)) { problems.push(`${at}unrecognised channel; use opacity, translate, scale or rotate.`); continue; }
+    const c = anim[channel];
+    if (!isObject(c)) { problems.push(`${at}has to be { keys: [[t, value], …], easing? }.`); continue; }
+    const extra = Object.keys(c).filter((k) => k !== 'keys' && k !== 'easing');
+    if (extra.length) problems.push(`${at}unrecognised fields: ${extra.join(' · ')}.`);
+    if (c.easing !== undefined && !ANIM_EASINGS.includes(c.easing)) problems.push(`${at}easing has to be linear, easeIn, easeOut or easeInOut.`);
+    if (!Array.isArray(c.keys) || c.keys.length < 2 || c.keys.length > ANIM_KEYS_MAX) {
+      problems.push(`${at}keys has to be a list of 2 to ${ANIM_KEYS_MAX} [t, value] points.`);
+      continue;
+    }
+    let previous = -1;
+    for (const [i, key] of c.keys.entries()) {
+      const kt = `${at}keys[${i}]: `;
+      if (!Array.isArray(key) || key.length !== 2) { problems.push(`${kt}has to be [t, value].`); continue; }
+      if (!isFinite(key[0]) || key[0] < 0) problems.push(`${kt}t has to be seconds, 0 or more.`);
+      else if (key[0] < previous) problems.push(`${kt}t has to be in non-decreasing order.`);
+      if (isFinite(key[0])) previous = key[0];
+      if (!validAnimValue(channel, key[1])) {
+        problems.push(channel === 'opacity'
+          ? `${kt}value has to be a number from 0 to 1.`
+          : `${kt}value has to be a number or a list of numbers.`);
+      }
+    }
+  }
+}
+
+function checkOverride(o, where, problems, kind, hasSource) {
   if (!isObject(o)) { problems.push(`${where}an override has to be an object: { "at": "#title", … }.`); return; }
   /* an entry without `at` is the clip's own: its fades */
   if (o.at === undefined) {
@@ -277,7 +376,10 @@ function checkOverride(o, where, problems, kind) {
     if (!pair(o.fade, (v) => isFinite(v) && v >= 0)) problems.push(`${where}fade has to be [in, out]: seconds, 0 or more.`);
     return;
   }
-  if (kind !== 'page') { problems.push(`${where}at names an element inside a web page; this clip is not one (its own entry has no at: { "fade": [in, out] }).`); return; }
+  /* an edit targets an element inside a web page: a page clip directly, or a clip whose picture is a page rendered
+     into a file (data-source names that page, data-origin the seconds of it the file holds). Without one, only a
+     page may carry element overrides — a video or sound with no source has no elements to name. */
+  if (kind !== 'page' && !hasSource) { problems.push(`${where}at names an element inside a web page; this clip is not one (its own entry has no at: { "fade": [in, out] }).`); return; }
   unknownKeys(o, OVERRIDE_FIELDS.filter((k) => k !== 'fade'), where, problems);
   if (typeof o.at !== 'string' || !o.at || o.at.length > 512) problems.push(`${where}at has to be a CSS selector of the element.`);
   if (o.n !== undefined && !(Number.isInteger(o.n) && o.n > 0)) problems.push(`${where}n has to be a whole number from 1.`);
@@ -294,6 +396,9 @@ function checkOverride(o, where, problems, kind) {
   }
   if (o.lock !== undefined && o.lock !== true) problems.push(`${where}lock is true, or not written.`);
   if (o.text !== undefined && (typeof o.text !== 'string' || o.text.length > 2000)) problems.push(`${where}text has to be text (at most 2000 characters).`);
+  if (o.src !== undefined) checkOverrideSrc(o.src, where, problems);
+  if (o.anim !== undefined) checkAnim(o.anim, where, problems);
+  if (o.attrs !== undefined) checkOverrideAttrs(o.attrs, where, problems);
 }
 
 /** One clip, checked for what its file is. Returns the clip with its fields in their written order. */
@@ -316,6 +421,8 @@ function readClip(raw, where, problems) {
     problems.push(`${at}src has to be a web page (.html), a video, a picture or a sound file — "${raw.src}" is none of them.`);
     return null;
   }
+  /* one answer for every override of this clip: is there a source page its element selectors can name? */
+  const hasSource = sourceOf(raw) !== null;
   const before = problems.length;
   /* times are kept to the millisecond (SPEC), in place like the ids (fillClipIds): what is written back is what was
      read. Finer is noise no frame shows, and clips that touch would overlap by it */
@@ -356,7 +463,7 @@ function readClip(raw, where, problems) {
     else {
       /* fades to the millisecond, as every time is */
       for (const o of raw.overrides) if (isObject(o) && Array.isArray(o.fade)) o.fade = o.fade.map((v) => (typeof v === 'number' && isFinite(v) ? toMs(v) : v));
-      raw.overrides.forEach((o, i) => checkOverride(o, `${at}overrides[${i}]: `, problems, kind));
+      raw.overrides.forEach((o, i) => checkOverride(o, `${at}overrides[${i}]: `, problems, kind, hasSource));
       const own = raw.overrides.filter((o) => isObject(o) && o.at === undefined);
       if (own.length > 1) problems.push(`${at}overrides has one entry of the clip's own (without at), not ${own.length}.`);
       /* both fades fit in the clip, when its length is written (a still's, or a fragment's end) */
@@ -674,9 +781,32 @@ export function speedAt(span, sourceSec) {
   return Array.isArray(span.speedCurve) && span.speedCurve.length >= 2 ? rateAt(span.speedCurve, sourceSec) : span.speed;
 }
 
+/** A clip's source page path, when it has one: the page its picture was rendered from, kept as an attribute. */
+export function sourceOf(clip) {
+  const s = clip?.attrs?.['data-source'];
+  return typeof s === 'string' && s ? s : null;
+}
+
+/**
+ * The seconds of that source page a clip's file holds, from `data-origin="from,to"`, or null when it says none (or
+ * says one that is not a forward interval). Read here so playback clamps frames to the source, not to the file when
+ * the file outlasts the source.
+ */
+export function originOf(clip) {
+  const raw = clip?.attrs?.['data-origin'];
+  if (typeof raw !== 'string') return null;
+  const parts = raw.split(',');
+  if (parts.length !== 2) return null;
+  const from = Number(parts[0]);
+  const to = Number(parts[1]);
+  return Number.isFinite(from) && Number.isFinite(to) && from >= 0 && to > from ? { from, to } : null;
+}
+
 /**
  * The source second a clip shows `localSec` into the film's span of it. A web page past its own end holds its last
- * frame (`native` − 1 ms: the page's frame(t) takes t in [0, duration)).
+ * frame (`native` − 1 ms: the page's frame(t) takes t in [0, duration)): the same hold applies to a clip of a page
+ * rendered into a file, whose source interval `data-origin` may be shorter than the file. A clip with no source is
+ * left exactly as before.
  */
 export function sourceAt(span, localSec, clip, native) {
   const local = Math.max(0, Math.min(localSec, span.length));
@@ -684,6 +814,11 @@ export function sourceAt(span, localSec, clip, native) {
     ? (span.timeRemap.enable ? sampleTimeRemap(span.timeRemap, local, span.to - span.from).srcTime : local)
     : Array.isArray(span.speedCurve) && span.speedCurve.length >= 2 ? curveSourceAt(span, localSec) : localSec * span.speed;
   const t = span.from + localSource;
+  /* a source clip names the page it came from: hold its frames inside that page's seconds, not the file's */
+  if (sourceOf(clip) !== null) {
+    const origin = originOf(clip);
+    if (origin) return Math.max(origin.from, Math.min(t, origin.to - 1e-3));
+  }
   return kindOf(clip) === 'page' && isFinite(native) ? Math.max(0, Math.min(t, native - 1e-3)) : t;
 }
 

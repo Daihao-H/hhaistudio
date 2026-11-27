@@ -1,8 +1,8 @@
 /**
- * The effect catalogue (E-08), P1. One popover, two doors: the effect chain's `+` (its aside) and the FX badge's
- * right-click menu both open this panel, and both show the very same list — `addableEffectsOf(kind)` narrowed by the
- * search box and the category tabs. Nothing here writes the document: adding goes through `actions.addEffect`, which is
- * one edit and one undo step.
+ * The effect catalogue (E-08), P1. One popover, two doors, both inside the effects section: the `+` in the section's
+ * title bar and the dashed row at the foot of the effect stack open this panel and show the very same list —
+ * `addableEffectsOf(kind)` narrowed by the search box and the category tabs. Nothing here writes the document: adding
+ * goes through `actions.addEffect`, which is one edit and one undo step.
  *
  * Every piece of state is local: the query, the chosen category and the "show empty categories" switch are this
  * component's `useState` and are reset on close (Q4), never kept in the app store, the document or the undo stack.
@@ -30,12 +30,12 @@ const COLUMNS = 2;
 export function EffectCatalogPanel({
   open, onOpen, onClose, targetLoc, kind, actions, onAdded, onHover, disabled = false,
 }: {
-  /** Controlled from the chain panel so the badge's menu can open it too. */
+  /** Controlled from the chain panel: the title bar's `+` and the stack's add row open the same catalogue. */
   open: boolean;
   /**
    * The `+` was pressed while closed. Both halves of the toggle are needed: the `Popover` wrapper only reports what the
    * trigger asks for (`onOpenChange(!open)`), and this panel does not own the state — the chain panel does, so that the
-   * badge's request and the button open the very same catalogue.
+   * add row at the foot of the stack and the trigger open the very same catalogue.
    */
   onOpen: () => void;
   onClose: () => void;

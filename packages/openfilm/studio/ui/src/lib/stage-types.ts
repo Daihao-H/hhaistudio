@@ -40,6 +40,15 @@ export interface NodeOverride {
   lock?: boolean;
   /** Replacement text. */
   text?: string;
+  /** Replacement image/video source; null/absent goes back to the page's own. */
+  src?: string | null;
+  /** Keyframes by channel, `[[seconds, value], ...]`; a channel's value is a number or a triple. */
+  anim?: Record<string, { keys: [number, number | number[]][]; easing?: string }>;
+  /**
+   * Attributes written onto the element: `data-*` / `aria-*`, `class`, `alt`, `title`, `role`. `null` keeps a tombstone
+   * that removes the attribute from the page. Keys that address the layer (`id`, `data-eid`) are not writable.
+   */
+  attrs?: Record<string, string | null>;
 }
 
 /**
@@ -77,7 +86,10 @@ export type StageElement = {
   text?: { loc: string; value: string; shape: 'children' | 'prop' | 'value' };
   /** The picture it draws, when another file can be put in its place. */
   picture?: StagePicture;
-  /** Attributes written as literals (`fill`, `strokeWidth`, `src`): the only ones the panel can change. */
+  /**
+   * The page's own editable attributes (`data-*` / `aria-*`, `class`, `alt`, `title`, `role`), as reported by the
+   * stage; the inspector shows these with the override's `attrs` laid over them.
+   */
   attrs?: Record<string, string>;
   /** Outer layers, nearest first. */
   parents?: readonly StageNodeParent[];

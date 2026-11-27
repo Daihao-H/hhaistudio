@@ -29,6 +29,21 @@
   const editor = () => window.__filmEditor;
   const hooks = () => window.__filmEditor?.stage;
   const clips = () => hooks()?.clips() ?? [];
+  /**
+   * A clip's source page, when it has one: a page clip itself, or a clip whose picture was rendered from a page
+   * (`data-source` on its film row, mirrored as `c.source` by the film's runtime). Both can have their elements
+   * inspected and tweaked, though a source clip keeps its own `kind` (video, still).
+   */
+  const sourceOf = (c) => {
+    /* the runtime's field is authoritative when it is there: null means the source fell back to its file, so the
+       row's `data-source` must not bring that clip back as an editable page */
+    if (c && 'source' in c) return typeof c.source === 'string' && c.source ? c.source : null;
+    const attrs = c?.row?.attrs ?? c?.attrs;
+    const s = attrs?.['data-source'];
+    return typeof s === 'string' && s ? s : null;
+  };
+  /** Whether a clip's elements are part of the picture: a page, or one rendered from a source page. */
+  const pageLike = (c) => Boolean(c) && (c.kind === 'page' || sourceOf(c) !== null);
 
   /* ── handles: a number per element, kept weakly; counted from this load of the film's own base (its `load`, see
      editor/Preview), so a handle the editor kept from an earlier load names nothing here, and the layer is found by its
@@ -51,7 +66,7 @@
     const el = byHandle.get(h)?.deref();
     return el?.isConnected ? el : null;
   };
-  const clipOfNode = (el) => clips().find((c) => c.kind === 'page' && c.win === el?.ownerDocument?.defaultView) ?? null;
+  const clipOfNode = (el) => clips().find((c) => pageLike(c) && c.win === el?.ownerDocument?.defaultView) ?? null;
   const clipById = (id) => clips().find((c) => c.id === id) ?? null;
 
   /* ── a clip on the stage: its placement maps its own px to stage px ── */
@@ -112,7 +127,7 @@
   /** The top clip under a stage point, by its placed box (a full-frame video draws nothing a point test could find). */
   const clipAt = (x, y, pictures = false) => {
     for (const c of shown()) {
-      if (pictures && c.kind === 'page') continue;
+      if (pictures && pageLike(c)) continue;
       const p = matrixOf(c).inverse().transformPoint(new DOMPoint(x, y));
       if (p.x >= 0 && p.y >= 0 && p.x <= c.w && p.y <= c.h) return c;
     }
@@ -636,15 +651,15 @@
   const pageAt = (x, y, includeLocked, held) => {
     const inside = (c) => { const p = matrixOf(c).inverse().transformPoint(new DOMPoint(x, y)); return p.x >= 0 && p.y >= 0 && p.x <= c.w && p.y <= c.h ? p : null; };
     if (held) {
-      const own = shown().find((c) => c.kind === 'page' && c.win && c.win.document === held.ownerDocument && inside(c));
+      const own = shown().find((c) => pageLike(c) && c.win && c.win.document === held.ownerDocument && inside(c));
       if (own) return own;
     }
     const top = clipAt(x, y);
-    if (!top || top.kind !== 'page' || !top.win) return top;
+    if (!top || !pageLike(top) || !top.win) return top;
     for (const c of shown()) {
       const p = inside(c);
       if (!p) continue;
-      if (c.kind !== 'page' || !c.win) break;
+      if (!pageLike(c) || !c.win) break;
       if (layersAt(c, p.x, p.y, includeLocked).some((h) => !fillsPage(c, h))) return c;
     }
     return top;
@@ -686,6 +701,23 @@
     const inner = imgOf(imgs[0]);
     return inner ? { ...inner, ...targetOf(imgs[0]) } : null;
   };
+  /**
+   * The attributes a person may read and change on a layer: data-* / aria-* plus class, alt, title and role.
+   * The same names the film document lets an override write (see film-doc's OVERRIDE_ATTR_KEY). Internal
+   * `data-openfilm-*`, the clip's `data-source` / `data-origin` and the generator's `data-eid` address the layer or
+   * drive the editor, so they are not the element's own description and stay out; `on*` handlers cannot match the
+   * key shape at all.
+   */
+  const ATTR_KEY = /^(?:data-[a-z0-9-]+|aria-[a-z]+|class|alt|title|role)$/;
+  const attrsOf = (el) => {
+    const out = {};
+    for (const a of el.attributes) {
+      const k = a.name.toLowerCase();
+      if (!ATTR_KEY.test(k) || k === 'data-source' || k === 'data-origin' || k === 'data-eid' || k.startsWith('data-openfilm-')) continue;
+      out[k] = a.value;
+    }
+    return out;
+  };
   /** What the editor gets of a layer: who it is, and where it is on the stage now. */
   const describe = (c, el, kind = kindOf(el) ?? (isGroup(el) ? 'box' : null)) => {
     if (!kind) return null;
@@ -711,6 +743,7 @@
       ...(words ? { text: { value: words, shape: 'value' } } : {}),
       ...(picture ? { picture } : {}),
       style: styleOf(el, kind),
+      attrs: attrsOf(el),
       parents: parentsOf(el),
       override: overrideOf(c, el),
       group,
@@ -1691,7 +1724,7 @@
     /** The layer under a point: the smallest (Alt: the next one under `cycleFrom`); groups stand for their layers. */
     hit({ x, y, cycleFrom, includeLocked, from, enter, detail }) {
       const c = pageAt(x, y, Boolean(includeLocked), nodeOf(cycleFrom) ?? nodeOf(from));
-      if (!c || c.kind !== 'page' || !c.win) return null;
+      if (!pageLike(c) || !c.win) return null;
       const p = matrixOf(c).inverse().transformPoint(new DOMPoint(x, y));
       const all = layersAt(c, p.x, p.y, Boolean(includeLocked));
       let current = nodeOf(from);
@@ -1720,7 +1753,7 @@
     box({ x, y, w, h, all }) {
       const out = [];
       for (const c of shown()) {
-        if (c.kind !== 'page' || !c.win) continue;
+        if (!pageLike(c) || !c.win) continue;
         const M = matrixOf(c);
         const inside = layersOf(c.win.document).filter((el) => {
           if (!(kindOf(el) || isGroup(el))) return false;
@@ -1822,7 +1855,7 @@
        back the words of a line being typed in) */
     place({ clip, box, size, vars, root }) {
       const c = vars || root ? clipById(clip) : null;
-      if (vars && c?.kind === 'page') draft(c, { at: ':root' }, { style: vars });
+      if (vars && pageLike(c)) draft(c, { at: ':root' }, { style: vars });
       if (root && c?.win) for (const [k, v] of Object.entries(root)) c.win.document.documentElement.style.setProperty(k, String(v));
       hooks()?.place(clip, box ?? null, size ?? null);
       return true;
@@ -1876,7 +1909,7 @@
     /** The inspector's live tweaks of a layer (named by clip and selector): style keys, words, geometry. */
     tweak({ clip, at, n, patch }) {
       const c = clipById(clip);
-      if (!c || c.kind !== 'page') return false;
+      if (!pageLike(c)) return false;
       const target = n ? { at, n } : { at };
       if (!patch.style && typeof patch.text !== 'string') { draft(c, target, patch); return true; }
       /* restyled or retyped, held in place (holdFor): the hold shown before gives way to this one */
@@ -2197,7 +2230,7 @@
      * is drawn, the one on top first (the Layers panel). See rowsOf.
      */
     tree() {
-      return shown().map((c) => ({ clip: c.id, kind: c.kind, layers: c.kind === 'page' && c.win?.document?.body ? rowsOf(c) : [] }));
+      return shown().map((c) => ({ clip: c.id, kind: c.kind, layers: pageLike(c) && c.win?.document?.body ? rowsOf(c) : [] }));
     },
     /**
      * Restack siblings in the order a person put them in (the Layers panel): `order` the handles of the elements
@@ -2276,7 +2309,7 @@
      */
     controls({ clip }) {
       const c = clipById(clip);
-      const doc = c?.kind === 'page' ? c.win?.document : null;
+      const doc = pageLike(c) ? c.win?.document : null;
       if (!doc?.documentElement || !doc.body) return null;
       const names = new Set();
       const root = /^(?::root|html)$/i;

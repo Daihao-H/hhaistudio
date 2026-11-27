@@ -18,12 +18,20 @@ const categories: Readonly<Record<string, InspectorTab>> = {
   'fx-chain': 'effects',
   'fx-motion': 'motion',
   'fx-sound': 'sound',
+  /*
+   * 变速 (`#timing`, FilmInspector's TIMING_SECTION_ID) is deliberately absent: no entry here means it falls back to
+   * 'properties', which is where the 属性 page draws SpeedField, the time remap and SpeedCurveField. To move it — or to
+   * put a speed keyframe track beside it — add `'fx-speed': 'motion' | 'effects'` here **and** change
+   * TIMING_SECTION_ID in FilmInspector.tsx. The tab is derived from the section id (`inspectorTabForSection`), so one
+   * of the two alone changes nothing.
+   */
   sound: 'sound',
   advanced: 'advanced',
   source: 'advanced',
   'page-changes': 'advanced',
   'export-motion-blur': 'advanced',
   'advanced-properties': 'advanced',
+  'element-attributes': 'advanced',
   'film-info': 'info',
 };
 
@@ -42,6 +50,16 @@ export function inspectorTabs(ids: readonly string[]): InspectorTab[] {
 /** A remembered category may not exist on the next selection, such as a silent still after a video. */
 export function inspectorActiveTab(preferred: InspectorTab, available: readonly InspectorTab[]): InspectorTab {
   return available.includes(preferred) ? preferred : available[0] ?? 'properties';
+}
+
+/**
+ * The category a selection opens on when nothing is remembered for its kind yet. A line of words opens on its own
+ * controls; a sound opens on its levels, because the timeline's clip menu no longer offers volume / channel volume /
+ * panner as a shortcut, so the mixer would otherwise be two clicks away from every sound; anything else opens on its
+ * properties, as before.
+ */
+export function defaultInspectorTab(kind: InspectorKind): InspectorTab {
+  return kind === 'text' ? 'text' : kind === 'audio' ? 'sound' : 'properties';
 }
 
 /** Hidden categories and folded groups must never receive the number fields' custom Tab navigation. */
