@@ -269,7 +269,7 @@ function checkBox(v, where, problems) {
   if (v.r !== undefined && !isFinite(v.r)) problems.push(`${where}rotate has to be a number of degrees.`);
 }
 
-function checkOverride(o, where, problems, kind) {
+function checkOverride(o, where, problems, kind, hasSource) {
   if (!isObject(o)) { problems.push(`${where}an override has to be an object: { "at": "#title", … }.`); return; }
   /* an entry without `at` is the clip's own: its fades */
   if (o.at === undefined) {
@@ -277,7 +277,10 @@ function checkOverride(o, where, problems, kind) {
     if (!pair(o.fade, (v) => isFinite(v) && v >= 0)) problems.push(`${where}fade has to be [in, out]: seconds, 0 or more.`);
     return;
   }
-  if (kind !== 'page') { problems.push(`${where}at names an element inside a web page; this clip is not one (its own entry has no at: { "fade": [in, out] }).`); return; }
+  /* an edit targets an element inside a web page: a page clip directly, or a clip whose picture is a page rendered
+     into a file (data-source names that page, data-origin the seconds of it the file holds). Without one, only a
+     page may carry element overrides — a video or sound with no source has no elements to name. */
+  if (kind !== 'page' && !hasSource) { problems.push(`${where}at names an element inside a web page; this clip is not one (its own entry has no at: { "fade": [in, out] }).`); return; }
   unknownKeys(o, OVERRIDE_FIELDS.filter((k) => k !== 'fade'), where, problems);
   if (typeof o.at !== 'string' || !o.at || o.at.length > 512) problems.push(`${where}at has to be a CSS selector of the element.`);
   if (o.n !== undefined && !(Number.isInteger(o.n) && o.n > 0)) problems.push(`${where}n has to be a whole number from 1.`);
@@ -316,6 +319,8 @@ function readClip(raw, where, problems) {
     problems.push(`${at}src has to be a web page (.html), a video, a picture or a sound file — "${raw.src}" is none of them.`);
     return null;
   }
+  /* one answer for every override of this clip: is there a source page its element selectors can name? */
+  const hasSource = sourceOf(raw) !== null;
   const before = problems.length;
   /* times are kept to the millisecond (SPEC), in place like the ids (fillClipIds): what is written back is what was
      read. Finer is noise no frame shows, and clips that touch would overlap by it */
@@ -356,7 +361,7 @@ function readClip(raw, where, problems) {
     else {
       /* fades to the millisecond, as every time is */
       for (const o of raw.overrides) if (isObject(o) && Array.isArray(o.fade)) o.fade = o.fade.map((v) => (typeof v === 'number' && isFinite(v) ? toMs(v) : v));
-      raw.overrides.forEach((o, i) => checkOverride(o, `${at}overrides[${i}]: `, problems, kind));
+      raw.overrides.forEach((o, i) => checkOverride(o, `${at}overrides[${i}]: `, problems, kind, hasSource));
       const own = raw.overrides.filter((o) => isObject(o) && o.at === undefined);
       if (own.length > 1) problems.push(`${at}overrides has one entry of the clip's own (without at), not ${own.length}.`);
       /* both fades fit in the clip, when its length is written (a still's, or a fragment's end) */
@@ -674,9 +679,32 @@ export function speedAt(span, sourceSec) {
   return Array.isArray(span.speedCurve) && span.speedCurve.length >= 2 ? rateAt(span.speedCurve, sourceSec) : span.speed;
 }
 
+/** A clip's source page path, when it has one: the page its picture was rendered from, kept as an attribute. */
+export function sourceOf(clip) {
+  const s = clip?.attrs?.['data-source'];
+  return typeof s === 'string' && s ? s : null;
+}
+
+/**
+ * The seconds of that source page a clip's file holds, from `data-origin="from,to"`, or null when it says none (or
+ * says one that is not a forward interval). Read here so playback clamps frames to the source, not to the file when
+ * the file outlasts the source.
+ */
+export function originOf(clip) {
+  const raw = clip?.attrs?.['data-origin'];
+  if (typeof raw !== 'string') return null;
+  const parts = raw.split(',');
+  if (parts.length !== 2) return null;
+  const from = Number(parts[0]);
+  const to = Number(parts[1]);
+  return Number.isFinite(from) && Number.isFinite(to) && from >= 0 && to > from ? { from, to } : null;
+}
+
 /**
  * The source second a clip shows `localSec` into the film's span of it. A web page past its own end holds its last
- * frame (`native` − 1 ms: the page's frame(t) takes t in [0, duration)).
+ * frame (`native` − 1 ms: the page's frame(t) takes t in [0, duration)): the same hold applies to a clip of a page
+ * rendered into a file, whose source interval `data-origin` may be shorter than the file. A clip with no source is
+ * left exactly as before.
  */
 export function sourceAt(span, localSec, clip, native) {
   const local = Math.max(0, Math.min(localSec, span.length));
@@ -684,6 +712,11 @@ export function sourceAt(span, localSec, clip, native) {
     ? (span.timeRemap.enable ? sampleTimeRemap(span.timeRemap, local, span.to - span.from).srcTime : local)
     : Array.isArray(span.speedCurve) && span.speedCurve.length >= 2 ? curveSourceAt(span, localSec) : localSec * span.speed;
   const t = span.from + localSource;
+  /* a source clip names the page it came from: hold its frames inside that page's seconds, not the file's */
+  if (sourceOf(clip) !== null) {
+    const origin = originOf(clip);
+    if (origin) return Math.max(origin.from, Math.min(t, origin.to - 1e-3));
+  }
   return kindOf(clip) === 'page' && isFinite(native) ? Math.max(0, Math.min(t, native - 1e-3)) : t;
 }
 
