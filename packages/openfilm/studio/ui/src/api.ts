@@ -70,7 +70,7 @@ export type Op =
   | { op: 'fxPresets'; presets: EffectPresets };
 
 /** A value a clip's property takes (null removes it). */
-export type PropValue = number | string | boolean | readonly number[] | readonly { at: number; speed: number }[] | ClipTimeRemap | Record<string, unknown> | null;
+export type PropValue = number | string | boolean | readonly number[] | readonly { at: number; speed: number }[] | readonly { at: number; gainDb: number }[] | ClipTimeRemap | Record<string, unknown> | null;
 /** One property of one clip, by the clip's id (see studio/server/ops.mjs). */
 export type PropEdit = { clip: string; prop: string; value: PropValue };
 

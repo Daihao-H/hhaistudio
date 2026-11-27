@@ -291,7 +291,12 @@ export function ClipDisc({ at, resolve, anchorKey, blocks, clicked, locked, valu
               onCommit={(speed) => active.commit?.(ctx, speed)}
             />
           ) : active.id === 'volume' ? (
-            <VolumePanel volume={values.volume} onCommit={(volume) => active.commit?.(ctx, volume)} />
+            <VolumePanel
+              volume={values.volume}
+              curve={clicked.volumeCurve}
+              onCommit={(volume) => active.commit?.(ctx, volume)}
+              onCurveCommit={deps.setVolumeCurve ? (curve) => deps.setVolumeCurve?.([clicked], curve) : undefined}
+            />
           ) : (
             <FadePanel fade={values.fade} lengthMs={lengthMs} onCommit={(fade) => active.commit?.(ctx, fade)} />
           )}

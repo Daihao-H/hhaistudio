@@ -34,7 +34,7 @@ import { plainTrack } from './track-layout.mjs';
  * )} Op
  */
 /** @typedef {import('../../src/time-remap.mjs').ClipTimeRemap} ClipTimeRemap */
-/** @typedef {number | string | boolean | readonly number[] | readonly { at: number, speed: number }[] | ClipTimeRemap | Record<string, unknown> | null} PropValue */
+/** @typedef {number | string | boolean | readonly number[] | readonly { at: number, speed: number }[] | readonly { at: number, gainDb: number }[] | ClipTimeRemap | Record<string, unknown> | null} PropValue */
 /**
  * One property of one clip, as the timeline, the inspector and the picture write it: a field of the clip (`at`,
  * `start` / `end` = its trim in source seconds, `volume`, `speed`, `box`, `overrides`, `link` = its `data-link`, `fade` = its

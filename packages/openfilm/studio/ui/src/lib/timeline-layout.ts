@@ -410,6 +410,8 @@ export interface TimelineBlock {
   gainDb?: number;
   /** Linear volume from film.html; 1 = as is. */
   volume?: number;
+  /** Keyframed loudness over the clip's source (`{ at, gainDb }`, `at` seconds from the source's in point); replaces the constant `volume` while it is there. */
+  volumeCurve?: readonly { at: number; gainDb: number }[];
   /** Music: ducks under voices. */
   duck?: boolean;
   /** Video: without its own sound. */
@@ -508,6 +510,7 @@ export interface TimelineFilm {
     z?: number;
     silent?: boolean;
     volume?: number;
+    volumeCurve?: TimelineBlock['volumeCurve'];
     ownAudio?: boolean;
     audioFx?: FilmAudioFx[];
   }[];
@@ -557,6 +560,7 @@ export interface TimelineFilm {
     z?: number;
     gainDb?: number;
     volume?: number;
+    volumeCurve?: TimelineBlock['volumeCurve'];
     audioFx?: FilmAudioFx[];
     silent?: boolean;
   }[];
@@ -591,6 +595,7 @@ interface Block {
   trimTo?: number;
   gainDb?: number;
   volume?: number;
+  volumeCurve?: TimelineBlock['volumeCurve'];
   audioFx?: FilmAudioFx[];
   duck?: boolean;
   silent?: boolean;
@@ -835,13 +840,15 @@ function soundBlockOf(s: TimelineFilm['sounds'][number]): Block {
 function audioExtras(s: {
   gainDb?: number;
   volume?: number;
+  volumeCurve?: TimelineBlock['volumeCurve'];
   audioFx?: FilmAudioFx[];
   duck?: boolean;
   silent?: boolean;
-}): Pick<Block, 'gainDb' | 'volume' | 'audioFx' | 'duck' | 'silent'> {
+}): Pick<Block, 'gainDb' | 'volume' | 'volumeCurve' | 'audioFx' | 'duck' | 'silent'> {
   return {
     ...(s.gainDb != null ? { gainDb: s.gainDb } : {}),
     ...(s.volume != null ? { volume: s.volume } : {}),
+    ...(s.volumeCurve?.length ? { volumeCurve: s.volumeCurve } : {}),
     ...(s.audioFx?.length ? { audioFx: s.audioFx } : {}),
     ...(s.duck != null ? { duck: s.duck } : {}),
     ...(s.silent ? { silent: true } : {}),

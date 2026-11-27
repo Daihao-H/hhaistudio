@@ -117,8 +117,15 @@ export function SpeedPanel({ speed, lengthMs, onCommit }: { speed: number; lengt
   );
 }
 
-/** Volume: the same taper the clip's own line uses (cube root of the linear volume, −∞ to +14 dB at 500%). */
-export function VolumePanel({ volume, onCommit }: { volume: number; onCommit: (volume: number) => void }) {
+/** Volume: the same taper the clip's own line uses (cube root of the linear volume, −∞ to +14 dB at 500%).
+    A clip with a volume curve shows that instead — the curve is its volume, and the constant slider would lie. */
+export function VolumePanel({ volume, curve, onCommit, onCurveCommit }: {
+  volume: number;
+  /** The clip pressed's curve, when it has one: shown as a summary with the way back to the constant. */
+  curve?: readonly { at: number; gainDb: number }[];
+  onCommit: (volume: number) => void;
+  onCurveCommit?: (curve: readonly { at: number; gainDb: number }[] | null) => void;
+}) {
   const t = useT();
   const [shown, setShown] = React.useState(volume);
   const { schedule, flush } = useCommit((value) => { if (typeof value === 'number') onCommit(value); });
@@ -129,6 +136,29 @@ export function VolumePanel({ volume, onCommit }: { volume: number; onCommit: (v
     setShown(next);
     schedule(next);
   };
+  if (curve?.length) {
+    const min = Math.min(...curve.map((point) => point.gainDb));
+    const max = Math.max(...curve.map((point) => point.gainDb));
+    return (
+      <PanelShell title={t('clipDisc.volume')} value={t('clipDisc.curvePoints').replace('{n}', String(curve.length))}>
+        <p className="text-[10px] leading-snug text-[var(--text-faint)]">
+          {t('clipDisc.curveRange').replace('{min}', min.toFixed(1)).replace('{max}', max.toFixed(1))}
+        </p>
+        <p className="text-[10px] leading-snug text-[var(--text-faint)]">
+          {t('clipDisc.curveHint')}
+        </p>
+        {onCurveCommit ? (
+          <button
+            type="button"
+            onClick={() => onCurveCommit(null)}
+            className="rounded border border-[var(--border)] px-1 py-1 text-[10px] text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text)]"
+          >
+            {t('clipDisc.curveDelete')}
+          </button>
+        ) : null}
+      </PanelShell>
+    );
+  }
   return (
     <PanelShell title={t('clipDisc.volume')} value={volumeText(shown)}>
       <Slider

@@ -107,6 +107,10 @@ export function filmShape(
       const span = known && known.end > known.at && !noLength ? known : guess || plain ? guessedSpan(clip as unknown as Record<string, unknown> & { src: string }, probed) : undefined;
       if (!span || !(span.end > span.at)) return;
       const raw = clip as unknown as Record<string, unknown>;
+      const volumeCurve = Array.isArray(raw.volumeCurve) && raw.volumeCurve.length >= 2
+        ? (raw.volumeCurve as { at: number; gainDb: number }[]).filter(
+          (point) => point != null && typeof point === 'object' && Number.isFinite(point.at) && Number.isFinite(point.gainDb),
+        ) : undefined;
       const loc = filmDocLoc(ti, ci);
       const kind = filmClipKind(clip);
       const startMs = ms(span.at);
@@ -134,6 +138,7 @@ export function filmShape(
         clipId: clip.id,
         ...(clip.audioFx?.length ? { audioFx: clip.audioFx } : {}),
         ...(volume != null ? { volume } : {}),
+        ...(volumeCurve?.length ? { volumeCurve } : {}),
         ...(silent ? { silent: true } : {}),
       };
 

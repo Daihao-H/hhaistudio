@@ -68,6 +68,8 @@ export interface ClipCommandDeps {
   setSpeed?: (blocks: readonly TimelineBlock[], speed: number) => void | Promise<unknown>;
   /** Write a volume on the whole selection, in dB steps (lib/clip-volume's own rule); `reference` is the clip dragged. */
   setVolume?: (blocks: readonly TimelineBlock[], volume: number, reference?: TimelineBlock) => void | Promise<unknown>;
+  /** Write a volume curve whole, or `null` to delete it (the clip's constant `volume` is back). */
+  setVolumeCurve?: (blocks: readonly TimelineBlock[], curve: readonly { at: number; gainDb: number }[] | null) => void | Promise<unknown>;
   /** Write both edges' fades in one step, seconds: they travel together or the second would undo the first. */
   setFade?: (blocks: readonly TimelineBlock[], fade: readonly [number, number]) => void | Promise<unknown>;
 }

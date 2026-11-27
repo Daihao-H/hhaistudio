@@ -180,6 +180,8 @@ import type { PlaybackClock } from './LiveTime';
 import { inHostPanel, isTypingTarget } from './typing-target';
 import { Popover } from './Popover';
 import { ClipDisc } from './clip-disc/ClipDisc';
+import { VolumeCurveOverlay } from './VolumeCurveOverlay';
+import { volumeCurveEdit } from '@/lib/volume-curve-overlay';
 import { MarkerGlyph } from './TimelineMarkers';
 import { RecordButton, type RecordButtonProps } from './RecordButton';
 import { SoloButton, TrackResizeHandle } from './timeline-head-extras';
@@ -3553,6 +3555,13 @@ export const Timeline = React.memo(function Timeline({
     if (edits.length) void onEditBlocks(edits);
   }, [onEditBlocks]);
   /** Both fades in one step: the out pass reads the in pass's result, or it would write the old `in` back. */
+  /** A curve written whole (drag release, a point added or taken out); null deletes it (the constant `volume` is back). */
+  const runVolumeCurve = React.useCallback((block: TimelineBlock, curve: readonly { at: number; gainDb: number }[] | null) => {
+    if (!onEditOps || !block.clipId) return;
+    void onEditOps([{ op: 'props', edits: [volumeCurveEdit(block.clipId, curve)] }], 'history.stepVolumeCurve')
+      .then((err) => { if (err) setDropError(err); });
+  }, [onEditOps]);
+  /** Both fades in one step: the out pass reads the in pass's result, or it would write the old `in` back. */
   const runFade = React.useCallback((blocks: readonly TimelineBlock[], fade: readonly [number, number]) => {
     if (!onEditOps) return;
     const targets = blocks.filter((b) => b.clipId && !b.cue);
@@ -3581,8 +3590,13 @@ export const Timeline = React.memo(function Timeline({
     ...(onOpenClipSettings ? { openPicture: onOpenClipSettings } : {}),
     setSpeed: (blocks, speed) => onEditBlocks?.(blocks.flatMap((b) => (b.loc ? [{ loc: b.loc, prop: 'speed', value: speed }] : []))),
     setVolume: runVolume,
+    setVolumeCurve: (blocks, curve) => {
+      if (!onEditOps) return;
+      const edits = blocks.flatMap((b) => (b.clipId && hasVolume(b) ? [volumeCurveEdit(b.clipId, curve)] : []));
+      if (edits.length) void onEditOps([{ op: 'props', edits }], 'history.stepVolumeCurve');
+    },
     setFade: runFade,
-  }), [runDuplicate, magnetRemove, toggleSpeed, onOpenClipSettings, onEditBlocks, runVolume, runFade]);
+  }), [runDuplicate, magnetRemove, toggleSpeed, onOpenClipSettings, onEditBlocks, runVolume, runFade, onEditOps]);
   /**
    * A ⌘/Ctrl press on a clip, watched until it is let go: a press that dragged is a move (already started by the
    * caller), one that did not is the disc. Nothing here touches the drag, so copying, swapping and linked moves are
@@ -3669,6 +3683,7 @@ export const Timeline = React.memo(function Timeline({
     clipThumbs, posters, mediaTrouble, t, openBlockMenu, onEditBlocks, collapseIfClick, selectOne, setSelected,
     drag.start, drag.can, withLinked, runSplit, pickForTrim, startFade, startVolume, onEditOps,
     beginDisc, editsLocked, onSfxMarquee,
+    runVolumeCurve, disc,
     remapOn, remapEdit, remapDraft, remapPoint, previewRemap, commitRemap,
   ]);
   const rows = React.useMemo(() => {
@@ -3749,6 +3764,13 @@ export const Timeline = React.memo(function Timeline({
             const volumeTip = volumeDrag?.block === block.id ? volumeDrag : null;
             /* a clip of the selection being dragged follows the same dB; the one in hand shows its label */
             const volume = volumeDrag?.group?.get(block.id) ?? (volumeTip ? volumeTip.volume : volumeOf(block));
+            /* its fade handles and volume line: on the clip under the pointer, and on the one whose handle or line is
+               in hand until it is let go */
+            const pointed = hoveredBlock === block.id || Boolean(fadeTip) || Boolean(volumeTip);
+            /* the clip's volume curve (film.html `volumeCurve`), on a clip its sound can be heard from */
+            const volumeCurve = block.volumeCurve?.length && hasVolume(block) ? block.volumeCurve : null;
+            /* the curve shows while the pointer is on it, while the disc is open on this clip, or while a hand is on one of its points */
+            const curveLit = pointed || Boolean(block.clipId && disc?.clicked.clipId === block.clipId);
             const remapping = remapOn && remapEdit?.blockId === block.id;
             const shownRemap = remapping ? remapDraft ?? block.timeRemap : block.timeRemap;
             const remapCurve = shownRemap?.enable && !block.speedCurve?.length ? { ...block, timeRemap: shownRemap } : null;
@@ -3756,13 +3778,10 @@ export const Timeline = React.memo(function Timeline({
             const curveKey = block.speedCurve?.length ? JSON.stringify(block.speedCurve) : shownRemap ? JSON.stringify(shownRemap) : '';
             /* Speed on: its edges change its speed instead of trimming it */
             const speeding = !remapping && speedOn && picked && !track.locked && canChangeSpeed(block);
-            /* its fade handles and volume line: on the clip under the pointer, and on the one whose handle or line is
-               in hand until it is let go */
-            const pointed = hoveredBlock === block.id || Boolean(fadeTip) || Boolean(volumeTip);
             /* New captions open: whether the captions are made of it, and whether it is ticked */
             const captionMark = captionPick && block.clipId
               ? `${captionPick.lit.has(block.clipId) ? 'l' : ''}${captionPick.choosable.has(block.clipId) ? 'c' : ''}${captionPick.picked.has(block.clipId) ? 'p' : ''}` : '';
-            const pose = `${startMs}:${endMs}:${!!live}:${gone}:${lifting}:${floating ? drag.preview?.offsetY : ''}:${picked}:${Math.round(winFrom)}-${Math.round(winTo)}:${trouble ?? ''}:${chatLit}:${chatNumbers.join(',')}:${fade[0]}-${fade[1]}:${fadeTip}:${volume}:${volumeTip ? Math.round(volumeTip.x) : ''}:${speeding}:${remapping}:${remapPoint ?? ''}:${pointed}:${curveKey}:${prefs.timeRemapSpeedLabels}:${block.words ?? ''}:${captionMark}:${swapPreviewKey(drag.preview, block.id)}:${sourcePage ? 's' : overlayClip ? 'o' : '-'}${sourceOpened ? '1' : '0'}:${sourceSig}:${overlaySig}`;
+            const pose = `${startMs}:${endMs}:${!!live}:${gone}:${lifting}:${floating ? drag.preview?.offsetY : ''}:${picked}:${Math.round(winFrom)}-${Math.round(winTo)}:${trouble ?? ''}:${chatLit}:${chatNumbers.join(',')}:${fade[0]}-${fade[1]}:${fadeTip}:${volume}:${volumeTip ? Math.round(volumeTip.x) : ''}:${speeding}:${remapping}:${remapPoint ?? ''}:${pointed}:${curveKey}:${prefs.timeRemapSpeedLabels}:${block.words ?? ''}:${captionMark}:${swapPreviewKey(drag.preview, block.id)}:${sourcePage ? 's' : overlayClip ? 'o' : '-'}${sourceOpened ? '1' : '0'}:${sourceSig}:${overlaySig}:${volumeCurve ? JSON.stringify(volumeCurve) : ''}:${curveLit ? 'd' : ''}`;
             const cached = clipElements.get(block.id);
             if (cached?.pose === pose) return cached.node;
             /* on whole pixels: a fractional left and width blur the edges, and a cut between two clips is the key
@@ -3820,10 +3839,13 @@ export const Timeline = React.memo(function Timeline({
                still's, just inside the clip's bottom), or on the top of a sound's waveform */
             const fadeY = soundBand ? h - AUDIO_BAND_H : visual ? h - FADE_DOT_INSET : INFO_H;
             /* the volume line: on the clip under the pointer, and on every clip of the selection a drag moves, when it is
-               heard, with nothing else on its edges */
+               heard, with nothing else on its edges. A clip with a volume curve has none: the curve is its volume. */
             const volumeLit = pointed || Boolean(volumeDrag?.group?.has(block.id));
             const volumeLine = volumeLit && !floating && !speeding && !remapping && mode === 'select' && !track.locked && width > 18
-              && Boolean(onEditBlocks && block.loc) && hasVolume(block) && (!visual || bandAudio);
+              && Boolean(onEditBlocks && block.loc) && hasVolume(block) && (!visual || bandAudio) && !block.volumeCurve?.length;
+            /* drawn across its sound (T-06), and open while the disc is on this clip (T-08) */
+            const curveShown = volumeCurve != null && !floating && !speeding && !remapping && mode === 'select' && !track.locked
+              && width > 40 && curveLit;
             const lineY = soundTop + volumeLineY(volume, h - soundTop);
             /* the labels of a drag go over the picture on a video, and down over the waveform on a sound */
             const tipUp = soundTop > h / 2;
@@ -4258,6 +4280,23 @@ export const Timeline = React.memo(function Timeline({
                       </span>
                     ) : null}
                   </span>
+                ) : null}
+                {/* the clip's volume curve across its sound: points dragged write the whole curve in one step, Ctrl+click
+                    on the line adds a point, a selected point's Delete takes it out (VolumeCurveOverlay). A press off the
+                    curve belongs to the clip, so the disc's gesture still works. Shown while hovered, while the disc is
+                    open on this clip, or while a point is in hand */}
+                {volumeCurve && curveShown && onEditOps ? (
+                  <VolumeCurveOverlay
+                    block={block}
+                    curve={volumeCurve}
+                    width={width}
+                    pxPerMs={pxPerMs}
+                    inset={trimHit(width)}
+                    areaPx={Math.max(10, h - soundTop)}
+                    label={`${t('timeline.volumeCurve')}: ${block.title}`}
+                    tipOf={(point, selected) => `${t('inspector.gainDb')} ${point.gainDb.toFixed(1)} dB${selected ? ` · ${t('timeline.volumeCurveDelete')}` : ''}`}
+                    onCommit={(next) => runVolumeCurve(block, next)}
+                  />
                 ) : null}
                 {/* fade handles on the clip under the pointer, a dot just inside each end, on the bottom of its picture or
                     the top of its waveform: dragged inward, the clip fades in or out, the dot where the fade ends

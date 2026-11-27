@@ -1,0 +1,104 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+
+import {
+  curveDbAtY, curvePointFilmMs, curveSourceLenSec, curveYOf, insertVolumeCurvePoint,
+  isVolumeCurve, moveVolumeCurvePoint, normalizeVolumeCurve, removeVolumeCurvePoint,
+  volumeCurveEdit,
+  type VolumeCurvePoint,
+} from './volume-curve-overlay.ts';
+
+/** A scalar block (no curve): source 0–4 s over film 0–2 s (2×). `at` counts seconds from the in point. */
+const block2x = {
+  id: 'a#0.0', startMs: 0, endMs: 2000, speed: 2, inMs: 0, sourceDurMs: 4000, trimTo: 4000,
+};
+
+test('a curve is at least two ordered points', () => {
+  assert.equal(isVolumeCurve([{ at: 0, gainDb: 0 }]), false);
+  assert.equal(isVolumeCurve([{ at: 0, gainDb: 0 }, { at: 0.5, gainDb: -6 }]), true);
+  assert.equal(isVolumeCurve([{ at: 0.5, gainDb: 0 }, { at: 0, gainDb: -6 }]), true);
+});
+
+test('the source span the curve runs across: the trim, not the file', () => {
+  assert.equal(curveSourceLenSec({ ...block2x, inMs: 1000, trimTo: 3000 }), 2);
+  assert.equal(curveSourceLenSec(block2x), 4);
+  /* no trim said: the drawn length times the speed stands in */
+  assert.equal(curveSourceLenSec({ id: 'x', startMs: 0, endMs: 2000, speed: 2 }), 4);
+});
+
+test('a source point sits where it plays: speed 2 puts source 4 s at film 2 s', () => {
+  /* the pair r1 gave: #t=0,10 at speed 2 → source 8 s is film 4 s; here the 4 s shape */
+  assert.equal(curvePointFilmMs(block2x, 4), 2000);
+  assert.equal(curvePointFilmMs(block2x, 0), 0);
+  /* a left trim moves the origin: at counts from the in point */
+  assert.equal(curvePointFilmMs({ ...block2x, startMs: 1000, inMs: 500 }, 1), 1500);
+});
+
+test('gain runs straight across the band in dB, −60 at the bottom, +12 at the top', () => {
+  assert.equal(curveYOf(12, 100), 0);
+  assert.equal(curveYOf(-60, 100), 100);
+  assert.equal(curveYOf(-24, 100), 100 * (36 / 72));
+  assert.equal(curveDbAtY(curveYOf(-6, 100), 100), -6);
+  assert.equal(curveDbAtY(curveYOf(3.333, 100), 100), 3.3);
+});
+
+test('a moved point stays between its neighbours, the first stays at 0, the last before the source end', () => {
+  const curve: VolumeCurvePoint[] = [{ at: 0, gainDb: 0 }, { at: 2, gainDb: -6 }, { at: 3.9, gainDb: -12 }];
+  const moved = moveVolumeCurvePoint(curve, 1, 999, 0, 4);
+  assert.ok(moved[1]!.at < moved[2]!.at);
+  assert.equal(moved[0]!.at, 0);
+  const first = moveVolumeCurvePoint(curve, 0, 1.5, 3, 4);
+  assert.equal(first[0]!.at, 0);
+  assert.equal(first[0]!.gainDb, 3);
+  const last = moveVolumeCurvePoint(curve, 2, 4, -6, 4);
+  assert.ok(last[2]!.at < 4);
+  assert.ok(last[2]!.at > moved[1]!.at);
+  /* gains clamp to the band */
+  assert.equal(moveVolumeCurvePoint(curve, 1, 1, 99, 4)[1]!.gainDb, 12);
+  assert.equal(moveVolumeCurvePoint(curve, 1, 1, -99, 4)[1]!.gainDb, -60);
+});
+
+test('a point added on the line takes the gain the curve has there', () => {
+  const curve: VolumeCurvePoint[] = [{ at: 0, gainDb: 0 }, { at: 4, gainDb: -12 }];
+  const added = insertVolumeCurvePoint(curve, 2, 4);
+  assert.ok(added);
+  assert.equal(added.length, 3);
+  assert.equal(added[1]!.at, 2);
+  assert.equal(added[1]!.gainDb, -6);
+  /* no point at the ends, none outside the span, none crowding a neighbour */
+  assert.equal(insertVolumeCurvePoint(curve, 0, 4), null);
+  assert.equal(insertVolumeCurvePoint(curve, 4, 4), null);
+  assert.equal(insertVolumeCurvePoint([{ at: 0, gainDb: 0 }, { at: 0.001, gainDb: -6 }], 0.002, 4), null);
+});
+
+test('a point taken out: never the first (it holds 0) nor the last', () => {
+  const curve: VolumeCurvePoint[] = [{ at: 0, gainDb: 0 }, { at: 1, gainDb: -6 }, { at: 2, gainDb: -12 }];
+  assert.equal(removeVolumeCurvePoint(curve, 0), null);
+  assert.equal(removeVolumeCurvePoint(curve, 2), null);
+  const removed = removeVolumeCurvePoint(curve, 1);
+  assert.ok(removed);
+  assert.deepEqual(removed.map((point) => point.at), [0, 2]);
+});
+
+test('a write is normalized: ms-rounded, 0.1 dB, crowded points merged', () => {
+  const normalized = normalizeVolumeCurve([
+    { at: 0.0004, gainDb: -6.04 },
+    { at: 0.0009, gainDb: -7 },
+    { at: 2.0006, gainDb: -12.02 },
+  ], 4);
+  assert.ok(normalized);
+  assert.deepEqual(normalized, [{ at: 0, gainDb: -6 }, { at: 0.001, gainDb: -7 }, { at: 2.001, gainDb: -12 }]);
+  /* a drag that left everything on one ms writes nothing */
+  assert.equal(normalizeVolumeCurve([{ at: 0, gainDb: 0 }, { at: 0, gainDb: -6 }], 4), null);
+  /* the last point may not reach the source end */
+  assert.equal(normalizeVolumeCurve([{ at: 0, gainDb: 0 }, { at: 4, gainDb: -6 }], 4), null);
+});
+
+test('the write is one props edit by the clip id; null deletes the curve', () => {
+  const curve: VolumeCurvePoint[] = [{ at: 0, gainDb: 0 }, { at: 4, gainDb: -12 }];
+  const edit = volumeCurveEdit('a', curve);
+  assert.deepEqual(edit, { clip: 'a', prop: 'volumeCurve', value: [{ at: 0, gainDb: 0 }, { at: 4, gainDb: -12 }] });
+  assert.deepEqual(volumeCurveEdit('a', null), { clip: 'a', prop: 'volumeCurve', value: null });
+  /* the op it belongs to, as r1's contract says */
+  assert.deepEqual([{ op: 'props', edits: [edit] }], [{ op: 'props', edits: [{ clip: 'a', prop: 'volumeCurve', value: [{ at: 0, gainDb: 0 }, { at: 4, gainDb: -12 }] }] }]);
+});
