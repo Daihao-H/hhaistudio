@@ -402,7 +402,7 @@ test('an effect whose defaults already paint keeps them, and every preview stays
  * renaming `onOpen` turns them red without anything being wrong. That is the trade for catching the one class of bug
  * this feature actually shipped — **whoever touches that wiring, adjust these two with it** rather than deleting them.
  */
-test('the `+` and the badge request both open the catalogue', () => {
+test('the header + and the stack add row both open the catalogue', () => {
   const panel = readFileSync(new URL('../../components/effects/EffectCatalogPanel.tsx', import.meta.url), 'utf8');
   assert.match(panel, /open,\s*onOpen,/, 'the panel takes an `onOpen` beside `onClose`');
   assert.match(panel, /onOpenChange=\{\(next\) => \{ if \(next\)/, 'and reports the opening half to it');
@@ -411,10 +411,22 @@ test('the `+` and the badge request both open the catalogue', () => {
   const chain = readFileSync(new URL('../../components/effects/EffectChainPanel.tsx', import.meta.url), 'utf8');
   assert.match(chain, /<EffectCatalogPanel open=\{catalogOpen\} onOpen=\{\(\) => setCatalogOpen\(true\)\}/,
     'the `+` hands the opening back to the state that owns it');
-  /* one `true` for the trigger above, one for the badge's request in the effect that honours it */
+  /* two entrances, one state: the title bar's `+`, and the row at the foot of the stack */
   assert.ok((chain.match(/setCatalogOpen\(true\)/g) ?? []).length >= 2,
-    'the badge menu opens the very same catalogue');
+    'both entrances open the very same catalogue');
   assert.ok(chain.includes('<EffectCatalogPanel'), 'the catalogue is still the effects section’s aside');
+  /* the row that stays on screen: an empty chain has to say what to do next, and the timeline no longer does */
+  assert.match(chain, /data-fx-add-row/, 'the stack ends with an add row');
+  assert.match(chain, /onClick=\{openCatalogFromRow\}/, 'which opens the catalogue the `+` opens');
+});
+
+test('the FX badge is gone from the timeline and from the app around it', () => {
+  const timeline = readFileSync(new URL('../../components/Timeline.tsx', import.meta.url), 'utf8');
+  const view = readFileSync(new URL('../../components/ProjectView.tsx', import.meta.url), 'utf8');
+  /* the clip's info strip carries no FX node, and nothing hands one in: the inspector is the only entrances left */
+  assert.doesNotMatch(timeline, /fxBadge/, 'the timeline takes no badge node');
+  assert.doesNotMatch(view, /<FxBadge/, 'and the app draws none');
+  assert.doesNotMatch(view, /timelineMenuWithFx/, 'a clip’s menu is the plain one again');
 });
 
 test('Escape gives up the search words before the panel (B1b)', () => {

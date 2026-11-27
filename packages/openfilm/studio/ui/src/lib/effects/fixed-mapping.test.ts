@@ -63,7 +63,7 @@ test('fade edits use the clip-own override as seconds, through the fade prop', (
   assert.deepEqual(fixedEditsOf('c1', clip, FIXED_IDS.volume, {}), []);
 });
 
-test('only non-default fixed items appear in the badge group', () => {
+test('only non-default fixed items are listed', () => {
   assert.deepEqual(nonDefaultFixedOf(clip).sort(), [FIXED_IDS.motion, FIXED_IDS.opacity, FIXED_IDS.speed, FIXED_IDS.volume].sort());
   assert.deepEqual(nonDefaultFixedOf({ src: 'a.mp4', id: 'c' }), []);
   assert.equal(isFixedId(FIXED_IDS.channelVolume), true);

@@ -3883,29 +3883,6 @@ export const en = {
     bandTypes: { highpass: 'High-pass', lowpass: 'Low-pass', peaking: 'Peaking', lowshelf: 'Low shelf', highshelf: 'High shelf' },
   },
   effects: {
-    badge: {
-      none: 'No effects',
-      active: '{count} effects on',
-      source: '{count} from source',
-      disabled: 'Off',
-      group: {
-        videoFixed: 'Picture · built-in',
-        videoStandard: 'Picture · effects',
-        audioFixed: 'Audio · built-in',
-        audioStandard: 'Audio · effects',
-        source: 'From source',
-      },
-    },
-    menu: {
-      add: 'Add effect',
-      added: 'On this clip',
-      enabled: 'On',
-      disabled: 'Off',
-      edit: 'Edit effects',
-      volume: 'Volume',
-      channelVolume: 'Channel volume',
-      panner: 'Panner',
-    },
     card: {
       unknown: 'Unrecognized — kept as it is',
       fixed: 'Built-in',
@@ -3930,7 +3907,7 @@ export const en = {
       ai: 'AI',
     },
     section: { chain: 'Effects', motion: 'Motion', sound: 'Sound' },
-    panel: { empty: 'No effects yet. Add one with +.', noFixed: 'Nothing to adjust here.' },
+    panel: { empty: 'No effects yet.', noFixed: 'Nothing to adjust here.' },
     preset: {
       title: 'Presets',
       none: 'No presets',
@@ -4094,7 +4071,7 @@ export const en = {
       /* `{n}` effects, `{m}` the ones left out */
       notes: '{m} effects are preview only and will not be in the export: {names}',
     },
-    /* E-08: the effect catalogue — the popover the effect chain's + and the FX badge menu open.
+    /* E-08: the effect catalogue — the popover the effects section's + and the add row at the foot of the stack open.
        `appliesTo` takes the media names as `{kinds}`, `empty.search` takes the typed words as `{query}`. */
     catalog: {
       title: 'Effect library',

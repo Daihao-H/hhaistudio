@@ -3881,29 +3881,6 @@ export const zhCN: Words = {
     bandTypes: { highpass: '高通', lowpass: '低通', peaking: '峰值', lowshelf: '低架', highshelf: '高架' },
   },
   effects: {
-    badge: {
-      none: '无效果',
-      active: '{count} 个效果已启用',
-      source: '{count} 个来自素材',
-      disabled: '已关闭',
-      group: {
-        videoFixed: '画面 · 内置',
-        videoStandard: '画面 · 效果',
-        audioFixed: '音频 · 内置',
-        audioStandard: '音频 · 效果',
-        source: '来自素材',
-      },
-    },
-    menu: {
-      add: '添加效果',
-      added: '此片段上的效果',
-      enabled: '已启用',
-      disabled: '已关闭',
-      edit: '编辑效果',
-      volume: '音量',
-      channelVolume: '声道音量',
-      panner: '声像器',
-    },
     card: {
       unknown: '无法识别，已原样保留',
       fixed: '内置',
@@ -3928,7 +3905,7 @@ export const zhCN: Words = {
       ai: 'AI',
     },
     section: { chain: '效果', motion: '运动', sound: '声音' },
-    panel: { empty: '还没有效果，点 + 添加。', noFixed: '这里没有可调项。' },
+    panel: { empty: '还没有效果。', noFixed: '这里没有可调项。' },
     preset: {
       title: '预设',
       none: '暂无预设',

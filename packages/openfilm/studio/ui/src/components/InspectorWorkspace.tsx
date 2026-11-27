@@ -2,7 +2,7 @@ import * as React from 'react';
 import { Lock } from 'lucide-react';
 import { useT } from '@/i18n';
 import {
-  inspectorActiveTab, inspectorTabForSection, inspectorTabs,
+  defaultInspectorTab, inspectorActiveTab, inspectorTabForSection, inspectorTabs,
   type InspectorKind, type InspectorTab,
 } from '@/lib/inspector-sections';
 import styles from './InspectorWorkspace.module.css';
@@ -45,7 +45,7 @@ export function InspectorWorkspace({ kind, children, label }: {
 }) {
   const t = useT();
   const locked = React.useContext(InspectorReadOnly);
-  const [preferred, setPreferred] = React.useState<InspectorTab>(() => rememberedTabs.get(kind) ?? (kind === 'text' ? 'text' : 'properties'));
+  const [preferred, setPreferred] = React.useState<InspectorTab>(() => rememberedTabs.get(kind) ?? defaultInspectorTab(kind));
   const [sections, setSections] = React.useState<ReadonlySet<string>>(() => new Set());
   const scroll = React.useRef<HTMLDivElement>(null);
   const nav = React.useRef<HTMLDivElement>(null);

@@ -146,6 +146,14 @@ const round1 = (n: number) => Math.round(n * 10) / 10;
 /** How far off the stage a place or a size may be typed (px): far past any stage, short of where CSS loses digits. */
 const COORD_LIMIT = 100_000;
 
+/**
+ * The section id of 变速 (speed, time remap, the speed curve). It is what decides the tab the section lands on: it has no
+ * entry in `lib/inspector-sections.ts`, so `inspectorTabForSection` falls back to `properties` and the controls stay on
+ * the 属性 page. Moving them to another page — or adding a speed keyframe track beside them — means changing this
+ * constant and the mapping table together; changing only one leaves the section on the old page.
+ */
+export const TIMING_SECTION_ID = 'timing';
+
 /* ───────────────────────────── the panel ───────────────────────────── */
 
 /**
@@ -2163,7 +2171,7 @@ function TimingSection({ t, block, onMain, speedFloor, commit, onPreviewRemap, p
   const remapPasteAt = playheadMs != null ? timeRemapPasteOutTime(playheadMs, block) : undefined;
   return (
     <Section
-      id="timing"
+      id={TIMING_SECTION_ID}
       title={t('inspector.timing')}
       aside={(
         <div role="radiogroup" aria-label={t('inspector.timeUnit')} className="flex h-5 items-center rounded-[4px] bg-[var(--bg-field)] p-px text-[10px]">

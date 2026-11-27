@@ -35,7 +35,7 @@ import { TemplatePicker } from '@/components/TemplatePicker';
 import { isLibraryText, layoutTracks, type TimelineBlock, type TimelineTrack } from '@/lib/timeline-layout';
 import { organizeTracks } from '@/lib/organize-tracks';
 import { useAgentWorking } from '@/lib/agent-working';
-import { filmClipHeard, filmClipKind, filmDocLoc, filmSrcIsPage, filmSrcKind, filmTrackBadges, parseFilmDocLoc, type FilmBox, type FilmDoc, type FilmOverride } from '@/lib/film';
+import { filmClipKind, filmDocLoc, filmSrcIsPage, filmSrcKind, filmTrackBadges, parseFilmDocLoc, type FilmBox, type FilmDoc, type FilmOverride } from '@/lib/film';
 import { applyTimeRemapPreview } from '@/lib/time-remap-preview';
 import { setMarksOf } from '@/lib/source-marks';
 import { exactRate, footageFps, setTimecodeFps, snapToFrame, stepFrames } from '@/lib/timecode';
@@ -171,12 +171,10 @@ import { PasteAttrsDialog } from './PasteAttrsDialog';
 import { ExportTray, type ExportTrayHandle } from './export/ExportTray';
 import { FilmStageSelect, type FilmStageControl, type FilmStageSelectRequest, type LayerGeometry, type StageClipEdit, type StagePick } from './FilmStageSelect';
 import { openSection } from './inspector-fields';
-import { canAddEffectTo, chainHasKeyframes, chainOf, FIXED_IDS, notesAcross } from '@/lib/effects/index.ts';
+import { canAddEffectTo, chainHasKeyframes, chainOf, notesAcross } from '@/lib/effects/index.ts';
 import { fxCssForFilm, fxAnimationsForFilm } from '@/lib/effects/export-css.ts';
 import type { EffectChain } from '@/lib/effects/model.ts';
 import type { FxPanelActions } from './effects/EffectChainPanel';
-import { FxBadge } from './effects/FxBadge';
-import { fxBadgeMenuEntries } from './effects/FxBadgeMenu';
 import { FontScopeContext, type FontScope } from '@/lib/use-fonts';
 import { stageMenu, stageRecoveryMenu, type StageArrangeResult, type StageMenuContext, type StagePictureActions } from './stage-menu';
 import type { StageEditFailure, StageTextEdit } from './FilmInspector';
@@ -4141,20 +4139,9 @@ export function ProjectView({ projectId, onProject, onLeave }: {
     const doc = filmRef.current as unknown as Parameters<typeof fxAnimationsForFilm>[0] | null;
     return doc ? fxAnimationsForFilm(doc) : [];
   }, []);
-  /* The FX badge's menu opens the catalogue that lives inside the chain panel (the panel's `+` and this menu show the
-     same list). It cannot reach that component's state, so the request travels in the actions object ProjectView already
-     forwards — FilmInspector passes it through untouched — and the panel that honours it hands the ticket back. */  const catalogTicket = React.useRef(0);
-  const [catalogAsk, setCatalogAsk] = React.useState<{ loc: string; nonce: number } | null>(null);
-  const openEffectCatalog = React.useCallback((loc: string) => {
-    catalogTicket.current += 1;
-    const nonce = catalogTicket.current;
-    setCatalogAsk({ loc, nonce });
-    /* a request nobody honours (that clip's inspector is not on screen) is dropped rather than waiting to fire the next
-       time the clip happens to be selected */
-    window.setTimeout(() => setCatalogAsk((cur) => (cur && cur.nonce === nonce ? null : cur)), 1000);
-  }, []);
-  /* The same ticket, for the other direction: an effect dropped on a clip was appended there, and the chain panel is
-     asked to open that new card. */
+  /* An effect dropped on a clip was appended there, and the chain panel is asked to open that new card. It cannot reach
+     that component's state, so the request travels in the actions object ProjectView already forwards — FilmInspector
+     passes it through untouched — and the panel that honours it hands the ticket back. */
   const revealTicket = React.useRef(0);
   const [revealAsk, setRevealAsk] = React.useState<{ loc: string; nonce: number } | null>(null);
   const requestReveal = React.useCallback((loc: string) => {
@@ -4162,16 +4149,6 @@ export function ProjectView({ projectId, onProject, onLeave }: {
     const nonce = revealTicket.current;
     setRevealAsk({ loc, nonce });
     window.setTimeout(() => setRevealAsk((cur) => (cur && cur.nonce === nonce ? null : cur)), 1000);
-  }, []);
-  /* The same ticket again, for one audio fixed item the badge's menu asks to unfold (E-09): the sound panel owns those
-     cards, and ProjectView can only name the clip and the id. */
-  const fixedTicket = React.useRef(0);
-  const [fixedAsk, setFixedAsk] = React.useState<{ loc: string; fixedId: string; nonce: number } | null>(null);
-  const requestFixedCard = React.useCallback((loc: string, fixedId: string) => {
-    fixedTicket.current += 1;
-    const nonce = fixedTicket.current;
-    setFixedAsk({ loc, fixedId, nonce });
-    window.setTimeout(() => setFixedAsk((cur) => (cur && cur.nonce === nonce ? null : cur)), 1000);
   }, []);
   const fxActions: FxPanelActions = React.useMemo(() => ({
     getChain: film.fx.getChain,
@@ -4194,13 +4171,9 @@ export function ProjectView({ projectId, onProject, onLeave }: {
     applyPreset: film.fx.applyPreset,
     deletePreset: film.fx.deletePreset,
     renamePreset: film.fx.renamePreset,
-    catalogOpen: catalogAsk,
-    catalogOpened: (nonce: number) => setCatalogAsk((cur) => (cur && cur.nonce === nonce ? null : cur)),
     revealLast: revealAsk,
     revealLastDone: (nonce: number) => setRevealAsk((cur) => (cur && cur.nonce === nonce ? null : cur)),
-    fixedReveal: fixedAsk,
-    fixedRevealed: (nonce: number) => setFixedAsk((cur) => (cur && cur.nonce === nonce ? null : cur)),
-  }), [film.fx, film.commitFixed, catalogAsk, revealAsk, fixedAsk, seek]);
+  }), [film.fx, film.commitFixed, revealAsk, seek]);
   /**
    * An effect dragged out of the catalogue and let go on a timeline clip (E-08, R5): appended to the end of that clip's
    * chain — one `addEffect`, one edit, one undo. The clip is picked and its chain opened, and the chain panel is asked to
@@ -4509,74 +4482,6 @@ export function ProjectView({ projectId, onProject, onLeave }: {
     const separate = sound ? [separationEntry(sound)] : [];
     return menuGroups(lead, menuGroups(extra, menuGroups(menuGroups(menuGroups(saveEntry(blocks), tools.menuExtra(blocks)), attrsEntries(blocks)), separate)));
   }, [t, keyHint, tools.menuExtra, copiedAttrs, copyAttrs, askPasteAttrs, saveBlocks, enterCompound, knownMedia]); // eslint-disable-line react-hooks/exhaustive-deps
-  /* Right-click on a clip: FX entries join Timeline's existing menu (no second ContextMenu over the first). */
-  const timelineMenuWithFx = React.useCallback((blocks: readonly TimelineBlock[], clicked?: TimelineBlock) => {
-    if (!clicked?.loc || structureLocked) return timelineMenuExtra(blocks, clicked);
-    const clip = fxClipOf(clicked.loc);
-    if (!clip) return timelineMenuExtra(blocks, clicked);
-    const chain = chainOf({ fx: clip.fx });
-    const kind = filmClipKind(typeof clip.src === 'string' ? clip.src : '');
-    /* one way in for all three audio items: pick the clip, show the inspector's sound tab, unfold that card (E-09) */
-    const heard = filmClipHeard(typeof clip.src === 'string' ? clip.src : { src: '' });
-    const openSound = (fixedId: string) => {
-      setSelectedKeys([clicked.clipId ?? clicked.id]);
-      setStageElement(null);
-      setInspectorOpen(true);
-      openSection('fx-sound');
-      requestFixedCard(clicked.loc!, fixedId);
-    };
-    const entries = fxBadgeMenuEntries({
-      chain, kind, t,
-      onAdd: (id) => film.fx.addEffect(clicked.loc!, id),
-      onToggle: (instId) => film.fx.toggleEffect(clicked.loc!, instId),
-      onNavigate: (_instId) => {
-        setSelectedKeys([clicked.clipId ?? clicked.id]);
-        setStageElement(null);
-        setInspectorOpen(true);
-        openSection(kind === 'audio' ? 'fx-sound' : 'fx-chain');
-      },
-      /* pictures, videos and pages have a catalogue in the chain panel; a sound's only door stays the list below */
-      ...(kind === 'audio' ? {} : {
-        onOpenCatalog: () => {
-          setSelectedKeys([clicked.clipId ?? clicked.id]);
-          setStageElement(null);
-          setInspectorOpen(true);
-          openSection('fx-chain');
-          openEffectCatalog(clicked.loc!);
-        },
-      }),
-      /* only for a clip that has a sound: Studio folds a still into the video kind, so the medium alone would offer
-         level and placement on a picture's menu, where the inspector has no sound panel to open */
-      ...(heard ? {
-        onVolume: () => openSound(FIXED_IDS.volume),
-        onChannelVolume: () => openSound(FIXED_IDS.channelVolume),
-        onPanner: () => openSound(FIXED_IDS.panner),
-      } : {}),
-    });    return timelineMenuExtra(blocks, clicked, entries);
-  }, [timelineMenuExtra, fxClipOf, t, structureLocked, film.fx, setSelectedKeys, setStageElement, setInspectorOpen, openEffectCatalog, requestFixedCard]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  /** Timeline asks for a badge node per clip, with its own width and drag state. */
-  const fxBadgeFor = React.useCallback((block: TimelineBlock, state: { width: number; suppressed: boolean; onMenu: (event: React.MouseEvent) => void }) => {
-    if (!block.loc) return null;
-    const clip = fxClipOf(block.loc);
-    if (!clip) return null;
-    return (
-      <FxBadge clip={clip} chain={chainOf({ fx: clip.fx })} compact={state.width <= 64} suppressed={state.suppressed}
-        onNavigate={(item) => {
-          setSelectedKeys([block.clipId ?? block.id]);
-          setStageElement(null);
-          setInspectorOpen(true);
-          openSection(item.sectionId);
-        }}
-        onOpenControls={() => {
-          setSelectedKeys([block.clipId ?? block.id]);
-          setStageElement(null);
-          setInspectorOpen(true);
-          openSection(filmClipKind(typeof clip.src === 'string' ? clip.src : '') === 'audio' ? 'fx-sound' : 'fx-chain');
-        }}
-        onMenu={state.onMenu} />
-    );
-  }, [fxClipOf, setSelectedKeys, setStageElement, setInspectorOpen]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const trackMenuExtra = React.useCallback((track: TimelineTrack) => {
     const docIndex = track.docIndex;
@@ -6158,8 +6063,7 @@ export function ProjectView({ projectId, onProject, onLeave }: {
                     </div>
                   ) : null}
                   <Timeline
-                    blockMenuExtra={timelineMenuWithFx}
-                    fxBadge={fxBadgeFor}
+                    blockMenuExtra={timelineMenuExtra}
                     {...(structureLocked ? {} : { onDropEffect: dropEffectOnClip })}
                     chat={timelineChat}
                     {...(hostHover ? { onHoverBlock: hoverBlock } : {})}

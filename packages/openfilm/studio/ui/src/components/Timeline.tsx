@@ -870,11 +870,6 @@ export interface TimelineProps {
   rulerMenu?: (atMs: number) => ContextMenuEntry[];
   /** Drawn on each row, over its clips (the clips' markers). */
   trackOverlay?: (track: TimelineTrack, pxPerMs: number) => React.ReactNode;
-  /**
-   * The FX badge on a clip's info strip. ProjectView resolves the clip and supplies its badge node; `suppressed`
-   * covers an active drag or volume adjustment, when the badge must not take the gesture.
-   */
-  fxBadge?: (block: TimelineBlock, state: { width: number; suppressed: boolean; onMenu: (event: React.MouseEvent) => void }) => React.ReactNode;
   /** More times a drag snaps to (the markers), ms. */
   snapPointsMs?: readonly number[];
   /** A track's head edge dragged (a height, `done` at the end) or double-clicked (null: its own height). */
@@ -1118,7 +1113,6 @@ export const Timeline = React.memo(function Timeline({
   tracks: tracksIn,
   audioFocus = false,
   blockMenuExtra,
-  fxBadge,
   trackMenuExtra,
   onOrganizeTracks,
   transcribed,
@@ -3880,10 +3874,6 @@ export const Timeline = React.memo(function Timeline({
                         {speedText(roundSpeed(thumbSpeed))}
                       </span>
                     ) : null}
-                    {fxBadge ? fxBadge(block, {
-                      width, suppressed: Boolean(drag.preview || floating || volumeLine),
-                      onMenu: (event) => openBlockMenu(event, block),
-                    }) : null}
                   </span>
                 </div>
                 {/* The shadow sub-track: a view inside the clip's own row (indented, faintly bordered). A source page
@@ -4231,7 +4221,7 @@ export const Timeline = React.memo(function Timeline({
   }, [
     tracks, trackPx, pxPerMs, ringed, selected, drag, waveUrl, mode, msAtClientX, onSplit, clipThumbs, posters, mediaTrouble, t, libraryTitle,
     openBlockMenu, openLaneMenu, onEditBlocks, collapseIfClick, selectOne, setSelected, clipElements, thumbWindow, view.width,
-    chatClip, chatDraft, placedOf, pickForTrim, gap, withLinked, runSplit, trackOverlay, fxBadge,
+    chatClip, chatDraft, placedOf, pickForTrim, gap, withLinked, runSplit, trackOverlay,
     fadeOfBlock, fadeDrag, startFade, volumeDrag, startVolume, transitions, transitionDrag, pickedTransition, onPickTransition, onTransition, startTransitionResize,
     nearFirst, nearLast, speedOn, hoveredBlock, onEnterCompound, snap, allBlocks, onSeek, totalMs, transcribed, captionPick,
     openSources, sourceLayers, toggleSource, onAddOverlay,

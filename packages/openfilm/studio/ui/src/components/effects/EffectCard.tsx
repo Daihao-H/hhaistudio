@@ -2,7 +2,12 @@
  * A card in the effect chain. Fixed cards read their values from existing clip fields, cannot be removed or dragged,
  * and never become instances in `fx.effects`. Unknown ids are shown read-only with their raw parameters so a project
  * written by a newer plugin is never silently altered.
+ *
+ * The card is the chain's list row as well as its editor: folded it is one line of name and switches, unfolded it holds
+ * this effect's parameters and — through `footer` — the frame strip and curve editor that belong to it. `selected`
+ * marks the one row the inspector is showing frames for, so a curve is never floating beside a card it does not own.
  */
+import type { ReactNode } from 'react';
 import { ChevronRight, EyeOff, GripVertical, Power, RotateCcw, Trash2 } from 'lucide-react';
 import { useT } from '@/i18n';
 import { Tooltip } from '../Tooltip';
@@ -25,7 +30,7 @@ export type CardKeyframes = {
 };
 
 export function EffectCard({
-  inst, expanded, fixedId, fixedParams, index, disabled = false, keyframes,
+  inst, expanded, fixedId, fixedParams, index, disabled = false, keyframes, selected = false, footer,
   onExpand, onToggle, onReset, onRemove, onDragStart, onDrop,
   onParamPreview, onParamCommit,
 }: {
@@ -37,6 +42,10 @@ export function EffectCard({
   index?: number;
   disabled?: boolean;
   keyframes?: CardKeyframes;
+  /** True on the card whose parameter the inspector is showing frames and a curve for: the row says so with a ring. */
+  selected?: boolean;
+  /** This card's own frame strip and curve editor, built by the panel; drawn after the parameters, inside the card. */
+  footer?: ReactNode;
   onExpand: () => void;
   onToggle?: () => void;
   onReset?: () => void;
@@ -58,6 +67,7 @@ export function EffectCard({
     <div
       data-fx-card={inst.id}
       data-fx-unknown={unknown ? 'true' : undefined}
+      {...(selected ? { 'data-fx-card-selected': '' } : {})}
       draggable={!fixedId && !disabled && onDragStart != null}
       onDragStart={(event) => {
         if (index == null || !onDragStart) return;
@@ -77,7 +87,7 @@ export function EffectCard({
         const from = Number(event.dataTransfer.getData('text/plain'));
         if (Number.isInteger(from)) onDrop(index);
       }}
-      className={`rounded-[6px] border bg-[var(--bg-field)] ${unknown ? 'border-dashed border-[var(--border)] opacity-70' : 'border-[var(--border)]'} ${active ? '' : 'opacity-60'}`}
+      className={`rounded-[6px] border bg-[var(--bg-field)] ${unknown ? 'border-dashed border-[var(--border)] opacity-70' : 'border-[var(--border)]'} ${active ? '' : 'opacity-60'} ${selected ? 'ring-1 ring-[var(--accent)]' : ''}`}
     >
       <div className="flex h-7 items-center gap-1 px-1">
         <button type="button" aria-expanded={expanded} aria-label={t(def.title)} onClick={onExpand}
@@ -167,6 +177,8 @@ export function EffectCard({
                 </div>
               );
             })}
+            {/* parameters → this card's frames → the curve of the frame picked in them */}
+            {footer}
           </div>
         )
       ) : null}
