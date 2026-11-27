@@ -593,7 +593,15 @@ async function filmElsewhere(root, dir, value) {
   const own = existsSync(join(root, FILM_FILE)) ? readFileSync(join(root, FILM_FILE), 'utf8') : '';
   /* the head's addresses: a stylesheet's href, and url() in its styles (and in a clip's own) */
   const head = urls(own.replace(/(<link\b[^>]*\bhref\s*=\s*)(["'])([^"']*)\2/gi, (_, a, q, /** @type {string} */ path) => `${a}${q}${back(path)}${q}`));
-  const moved = { ...value, tracks: value.tracks.map((t) => ({ ...t, clips: t.clips.map((c) => ({ ...c, src: back(c.src), ...(typeof c.style === 'string' ? { style: urls(c.style) } : {}) })) })) };
+  /* a source-bearing clip names its page relative to film.html; written here, in a folder of the project's cache,
+     the page has to point back at the project too, or the clip plays its file instead of the source (and exports
+     would show a picture the person already replaced). Overrides name elements of that page, and stay as they are. */
+  const moved = { ...value, tracks: value.tracks.map((t) => ({ ...t, clips: t.clips.map((c) => {
+    const clipAttrs = /** @type {Record<string, string> | undefined} */ (c.attrs);
+    const source = clipAttrs?.['data-source'];
+    const attrs = typeof source === 'string' ? { ...clipAttrs, 'data-source': back(source) } : clipAttrs;
+    return { ...c, src: back(c.src), ...(attrs ? { attrs } : {}), ...(typeof c.style === 'string' ? { style: urls(c.style) } : {}) };
+  }) })) };
   await writeFile(join(dir, FILM_FILE), filmHtml(moved, head));
 }
 

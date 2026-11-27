@@ -9,7 +9,7 @@ import { randomBytes } from 'node:crypto';
 import { existsSync, readFileSync, renameSync, rmSync, statSync } from 'node:fs';
 import { extname, join, relative, sep } from 'node:path';
 import { colorTagsOf, encoders, h264ColorTags, hardwareEncoder, hardwareOptions, onTheChip } from './encoders.mjs';
-import { kindOf, readFilmFile, srcHref } from './film-doc.mjs';
+import { kindOf, readFilmFile, sourceOf, srcHref } from './film-doc.mjs';
 import { ffmpeg, fileOf, hash, kill, outDir } from './shared.mjs';
 
 /** A key frame further apart than this is slow to seek to frame by frame. */
@@ -144,7 +144,9 @@ export function madeCopy(file, root) {
 
 /**
  * The files of a film's video clips: film.html at `film` (a path in `root`, as a URL says it), as a render, a look or
- * a still of it plays them.
+ * a still of it plays them. A clip with a `data-source` draws its source page, not this file: the browser never asks
+ * for the mp4 to show it, and the sound is mixed from the original by ffmpeg (shared.mjs' filmSound), so it needs no
+ * seekable copy. Skipping it also keeps a copy from being served in place of a file that is only a sound's now.
  * @param {string} root @param {string} film
  */
 export function filmVideos(root, film) {
@@ -153,7 +155,7 @@ export function filmVideos(root, film) {
   const files = new Set();
   for (const track of doc?.tracks ?? []) {
     for (const clip of track.clips) {
-      if (kindOf(clip) !== 'video') continue;
+      if (kindOf(clip) !== 'video' || sourceOf(clip) !== null) continue;
       try { files.add(fileOf(root, film, srcHref(clip.src))); } catch { /* a source out of the folder: not served either */ }
     }
   }
