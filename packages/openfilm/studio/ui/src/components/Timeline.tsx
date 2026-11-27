@@ -179,6 +179,7 @@ import { toggleClipEdits } from '@/lib/film-clip-edits';
 import type { PlaybackClock } from './LiveTime';
 import { inHostPanel, isTypingTarget } from './typing-target';
 import { Popover } from './Popover';
+import { ClipDisc } from './clip-disc/ClipDisc';
 import { MarkerGlyph } from './TimelineMarkers';
 import { RecordButton, type RecordButtonProps } from './RecordButton';
 import { SoloButton, TrackResizeHandle } from './timeline-head-extras';
@@ -194,6 +195,8 @@ import { speedText } from '@/lib/playback-speed';
 import { isFilterLayer, isLibraryEffect, isLibrarySticker, libraryItemOfClip, nameOf, useLibraryIndex } from '@/lib/library';
 import { CategoryIcon } from './library/icons';
 import { cutNear, TRANSFORM_KINDS, transitionSpan, type CutRef, type FilmTransition, type TransitionAsk, type TransitionKind } from '@/lib/transitions';
+import { discOpens, gestureModsOf, gestureOnPress } from '@/lib/gesture-intent';
+import type { ClipCommandDeps } from '@/lib/clip-commands';
 
 /** Track head column: kind badge + lock + hide + original sound. */
 const HEAD_W = 108;
@@ -215,6 +218,8 @@ const RIPPLE_WAIT_MS = 1000;
 const PLAYHEAD_GRAB_PX = 4;
 /** A right press dragged this far (either way) pans the track area instead of opening a menu. */
 const PAN_THRESHOLD_PX = 4;
+/** How near the window's edge the clip disc's centre may sit: its radius plus a little air. */
+const DISC_EDGE = 112;
 /* the key the ruler refers time with, the one a box is drawn with on the picture (FilmStageSelect): ⌘ on a Mac (its
    Ctrl-click is a right click), Ctrl elsewhere */
 const MAC = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform);
@@ -740,6 +745,10 @@ export interface TimelineProps {
   onReferRuler?: (what: { atMs: number } | { range: FilmRange }) => void;
   /** The clip menu's Duplicate: copies of the clips right after them. */
   onDuplicate?: (blocks: readonly TimelineBlock[]) => Promise<string | null>;
+  /** The project cannot be written right now (an agent is writing it): ⌘/Ctrl-click selects, no disc opens. */
+  editsLocked?: boolean;
+  /** The disc's Picture sector: the clip selected and its picture/transform section open in the inspector. */
+  onOpenClipSettings?: (block: TimelineBlock) => void;
   /** The ruler menu's Play range: from the range's start, stopping at its end. */
   onPlayRange?: (range: FilmRange) => void;
   totalMs: number;
@@ -1127,6 +1136,8 @@ export const Timeline = React.memo(function Timeline({
   rangeRef,
   onReferRuler,
   onDuplicate,
+  editsLocked = false,
+  onOpenClipSettings,
   onPlayRange,
   totalMs,
   timeMs,
@@ -3487,6 +3498,131 @@ export const Timeline = React.memo(function Timeline({
     window.addEventListener('pointercancel', up);
   }, [onEditBlocks, pickForTrim, tracks, selected]);
 
+  /* ── the clip disc: ⌘/Ctrl-click a clip. lib/gesture-intent decides that this press is the disc (and when it is
+     not: a drag, ⇧, a locked track, a project being written); lib/clip-commands is what it shows and calls. It opens on
+     release, never on a press that turned into a drag — the move drag is started beside it, untouched. ── */
+  const [disc, setDisc] = React.useState<{
+    clicked: TimelineBlock;
+    /** The clips the sectors act on: the selection the press left. */
+    blocks: readonly TimelineBlock[];
+    locked: boolean;
+    at: { x: number; y: number };
+    /** The press point inside the clip, so the disc stays over it as the view scrolls. */
+    dx: number; dy: number;
+  } | null>(null);
+  const closeDisc = React.useCallback(() => setDisc(null), []);
+  /** What the disc's panels start at: the clip pressed, as the timeline draws it now. */
+  const discValues = React.useMemo(() => (disc ? {
+    speed: disc.clicked.speed ?? 1,
+    volume: volumeOf(disc.clicked),
+    fade: (disc.clicked.clipId ? fades?.get(disc.clicked.clipId) : undefined) ?? ([0, 0] as FadeMs),
+  } : null), [disc, fades]);
+  /** The disc's centre, kept inside the window: its radius plus air from every edge. */
+  const discPoint = React.useCallback((x: number, y: number) => ({
+    x: Math.min(Math.max(x, DISC_EDGE), Math.max(DISC_EDGE, window.innerWidth - DISC_EDGE)),
+    y: Math.min(Math.max(y, DISC_EDGE), Math.max(DISC_EDGE, window.innerHeight - DISC_EDGE)),
+  }), []);
+  /** Where the disc's centre is now, over the same point of the clip; null once the clip is out of sight. */
+  const discAnchor = React.useCallback((blockId: string, dx: number, dy: number) => () => {
+    const host = scrollRef.current;
+    if (!host) return null;
+    const escaped = typeof CSS === 'undefined' ? blockId.replace(/"/g, '\\"') : CSS.escape(blockId);
+    const el = host.querySelector(`[data-block-id="${escaped}"]`);
+    if (!(el instanceof HTMLElement)) return null;
+    const rect = el.getBoundingClientRect();
+    const box = host.getBoundingClientRect();
+    if (rect.right < box.left || rect.left > box.right || rect.bottom < box.top || rect.top > box.bottom) return null;
+    return discPoint(rect.left + dx, rect.top + dy);
+  }, [discPoint]);
+  /* the disc's commands call the same functions the clip's menu does (lib/clip-commands is only the shape) */
+  const toggleSpeed = React.useCallback(() => setSpeedFor(speedOn ? null : selectedKey), [speedOn, selectedKey]);
+  const runDuplicate = React.useCallback((blocks: readonly TimelineBlock[]) => {
+    void onDuplicate?.(blocks.filter((b) => b.clipId));
+  }, [onDuplicate]);
+  /** A volume on one clip, or the selection moved by the same dB (what startVolume writes on release). */
+  const runVolume = React.useCallback((blocks: readonly TimelineBlock[], volume: number, reference?: TimelineBlock) => {
+    if (!onEditBlocks) return;
+    const ref = reference ?? blocks.find(hasVolume);
+    if (!ref) return;
+    const ids = new Set(blocks.map((b) => b.id));
+    const group = tracksNowRef.current.flatMap((tr) => tr.blocks)
+      .filter((b) => ids.has(b.id) && hasVolume(b) && Boolean(b.loc));
+    const edits = group.length > 1
+      ? volumeGroupEdits(group, volumeToDb(volume) - volumeToDb(volumeOf(ref)))
+      : [volumeEdit(ref, volume)].filter((one): one is ClipEdit => Boolean(one));
+    if (edits.length) void onEditBlocks(edits);
+  }, [onEditBlocks]);
+  /** Both fades in one step: the out pass reads the in pass's result, or it would write the old `in` back. */
+  const runFade = React.useCallback((blocks: readonly TimelineBlock[], fade: readonly [number, number]) => {
+    if (!onEditOps) return;
+    const targets = blocks.filter((b) => b.clipId && !b.cue);
+    if (!targets.length) return;
+    const asClip = (b: TimelineBlock) => {
+      const id = b.clipId!;
+      return { id, startMs: b.startMs, endMs: b.endMs, fade: (fadesRef.current?.get(id) ?? [0, 0]) as FadeMs };
+    };
+    const head = targets[0]!;
+    const rest = targets.slice(1);
+    const inPass = fadeEdits('in', fade[0] * 1000, asClip(head), rest.map(asClip), Number.POSITIVE_INFINITY);
+    const after = new Map(inPass.map((e) => [e.clip, e.value]));
+    const withIn = (b: TimelineBlock) => {
+      const own = asClip(b);
+      return { ...own, fade: (after.get(own.id) ?? own.fade) as FadeMs };
+    };
+    const outPass = fadeEdits('out', fade[1] * 1000, withIn(head), rest.map(withIn), Number.POSITIVE_INFINITY);
+    const merged = new Map([...inPass, ...outPass].map((e) => [e.clip, e.value]));
+    const edits = [...merged].map(([clip, value]) => ({ clip, prop: 'fade' as const, value }));
+    if (edits.length) void onEditOps([{ op: 'props', edits }], 'history.stepFade');
+  }, [onEditOps]);
+  const discDeps = React.useMemo<ClipCommandDeps>(() => ({
+    duplicate: async (blocks) => { runDuplicate(blocks); return null; },
+    remove: (blocks) => { void magnetRemove(blocks); },
+    toggleSpeed,
+    ...(onOpenClipSettings ? { openPicture: onOpenClipSettings } : {}),
+    setSpeed: (blocks, speed) => onEditBlocks?.(blocks.flatMap((b) => (b.loc ? [{ loc: b.loc, prop: 'speed', value: speed }] : []))),
+    setVolume: runVolume,
+    setFade: runFade,
+  }), [runDuplicate, magnetRemove, toggleSpeed, onOpenClipSettings, onEditBlocks, runVolume, runFade]);
+  /**
+   * A ⌘/Ctrl press on a clip, watched until it is let go: a press that dragged is a move (already started by the
+   * caller), one that did not is the disc. Nothing here touches the drag, so copying, swapping and linked moves are
+   * exactly as they were.
+   */
+  const beginDisc = React.useCallback((block: TimelineBlock, e: React.PointerEvent, ids: readonly string[]) => {
+    const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    const pointerId = e.pointerId;
+    const startX = e.clientX;
+    const startY = e.clientY;
+    const dx = startX - rect.left;
+    const dy = startY - rect.top;
+    let moved = false;
+    const stop = () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      window.removeEventListener('pointercancel', stop);
+    };
+    const move = (ev: PointerEvent) => {
+      if (ev.pointerId !== pointerId) return;
+      if (Math.abs(ev.clientX - startX) >= DRAG_THRESHOLD_PX || Math.abs(ev.clientY - startY) >= DRAG_THRESHOLD_PX) {
+        moved = true;
+        stop();
+      }
+    };
+    const up = (ev: PointerEvent) => {
+      if (ev.pointerId !== pointerId) return;
+      stop();
+      if (moved) return;
+      const now = tracksNowRef.current;
+      const blocks = now.flatMap((tr) => tr.blocks).filter((b) => ids.includes(b.id));
+      if (!blocks.length) return;
+      const locked = now.some((tr) => tr.locked && tr.blocks.some((b) => ids.includes(b.id)));
+      setDisc({ clicked: block, blocks, locked, at: discPoint(ev.clientX, ev.clientY), dx, dy });
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+    window.addEventListener('pointercancel', stop);
+  }, [discPoint]);
+
   /* the clip whose fade handles and volume line show: none while a box is drawn, clips are moved or trimmed, or a
      handle or line is in hand (its clip keeps its own until let go) */
   const hoveredBlock = marquee || drag.preview || fadeDrag || volumeDrag ? null : pointedBlock;
@@ -3532,6 +3668,7 @@ export const Timeline = React.memo(function Timeline({
     tracks, pxPerMs, waveUrl, mode, msAtClientX, onSplit,
     clipThumbs, posters, mediaTrouble, t, openBlockMenu, onEditBlocks, collapseIfClick, selectOne, setSelected,
     drag.start, drag.can, withLinked, runSplit, pickForTrim, startFade, startVolume, onEditOps,
+    beginDisc, editsLocked, onSfxMarquee,
     remapOn, remapEdit, remapDraft, remapPoint, previewRemap, commitRemap,
   ]);
   const rows = React.useMemo(() => {
@@ -3755,11 +3892,26 @@ export const Timeline = React.memo(function Timeline({
                   const inGroup = current.includes(block.id);
                   /* the clip with the clips linked to it (⌥ 点击: this clip alone) */
                   const own = withLinked([block.id], e.altKey);
-                  /* ⌘/Ctrl click toggles the clip (no drag); ⇧ click adds it and can drag the group (⇧ 拖动: copy) */
+                  /* ⌘/Ctrl click: the disc (lib/gesture-intent). ⇧ with it keeps the old add/take-away, and so does a
+                     locked track or a project being written — selecting still works there. Either way this returns:
+                     falling through would start a drag of 0 px, which collapses the selection (collapseIfClick). */
                   if ((e.metaKey || e.ctrlKey) && mode !== 'split') {
                     e.preventDefault();
-                    setSelected(inGroup ? current.filter((id) => !own.includes(id)) : [...new Set([...current, ...own])]);
-                    return;
+                    const intent = gestureOnPress({
+                      domain: 'timeline', hit: 'clip-body', button: 0, mode,
+                      mods: gestureModsOf(e, MAC),
+                      clipEditable: !track.locked && !editsLocked && Boolean(onEditOps || onEditBlocks) && !block.cue,
+                      sfxMarquee: Boolean(onSfxMarquee), moved: false, inSelection: inGroup,
+                    });
+                    if (intent === 'select-toggle') {
+                      setSelected(inGroup ? current.filter((id) => !own.includes(id)) : [...new Set([...current, ...own])]);
+                      return;
+                    }
+                    if (discOpens(intent, false)) {
+                      if (!inGroup) setSelected(own);
+                      beginDisc(block, e, inGroup ? current : own);
+                      return;
+                    }
                   }
                   if (e.shiftKey && !inGroup && mode !== 'split') {
                     const next = [...new Set([...current, ...own])];
@@ -4561,7 +4713,8 @@ export const Timeline = React.memo(function Timeline({
         id: 'speed', label: t('timeline.speed'), checked: speedOn,
         disabled: pickedLocked || !speedable,
         hint: pickedLocked ? t('timeline.trackLocked') : !speedable && curved ? t('inspector.speedCurveHint') : t('timeline.speedNone'),
-        onSelect: () => setSpeedFor(speedOn ? null : selectedKey),
+        /* one function with the disc's Speed sector (lib/clip-commands) */
+        onSelect: toggleSpeed,
       });
     }
     /* FX › Time remap › Speed: one decoded, unlocked video; the curve drives its output span */
@@ -4740,7 +4893,8 @@ export const Timeline = React.memo(function Timeline({
       out.push({
         id: 'duplicate', label: t('stageMenu.duplicate'), icon: <CopyPlus size={14} />, shortcut: keyHint('duplicate'),
         disabled: pickedLocked || !picked.some((b) => b.clipId), hint: pickedLocked ? t('timeline.trackLocked') : t('timeline.menuCopyNone'),
-        onSelect: () => { void onDuplicate(picked.filter((b) => b.clipId)); },
+        /* one function with the disc's Duplicate sector (lib/clip-commands) */
+        onSelect: () => runDuplicate(picked),
       });
     }
     /* exporting one clip is for MG only: its point is a transparent background, which only an MG page has */
@@ -4788,7 +4942,7 @@ export const Timeline = React.memo(function Timeline({
     menu, t, keyHint, onSplit, onDetachAudio, onRemove, onRemoveMany, onCopy, onPaste, onExportBlock, mediaTrouble, relinkCandidates,
     onRelink, hasClipboard, runSplit, removeMany, rippleRemove, magnetRemove, onEditOps, onAddCaption, tracks, blockMenuExtra, headEntries, withLinked,
     runPlan, closeGapOn, rippleTrimToPlayhead, linkBlocks, unlinkBlocks, transitions, onTransition, onPickTransition, transitionEntries,
-    speedOn, selectedKey, onEditBlocks, onDuplicate, onCompound, onUncompound, withTrackOrganizer, startRemap, exitRemap, remapOn,
+    speedOn, selectedKey, toggleSpeed, runDuplicate, onEditBlocks, onDuplicate, onCompound, onUncompound, withTrackOrganizer, startRemap, exitRemap, remapOn,
     remapClipboard,
   ]);
 
@@ -5376,6 +5530,20 @@ export const Timeline = React.memo(function Timeline({
         <ContextMenu x={menu.x} y={menu.y} items={menuItems} onClose={closeMenu} />
       ) : null}
       {rulerMenuAt ? <ContextMenu x={rulerMenuAt.x} y={rulerMenuAt.y} items={rulerMenuAt.items} onClose={() => setRulerMenuAt(null)} /> : null}
+      {/* the clip disc, over the point of the clip the press was at; the view moving re-asks where that is */}
+      {disc && discValues ? (
+        <ClipDisc
+          at={disc.at}
+          resolve={discAnchor(disc.clicked.id, disc.dx, disc.dy)}
+          anchorKey={`${view.left}:${view.width}:${pxPerMs}:${disc.clicked.id}`}
+          blocks={disc.blocks}
+          clicked={disc.clicked}
+          locked={disc.locked}
+          values={discValues}
+          deps={discDeps}
+          onClose={closeDisc}
+        />
+      ) : null}
       <Toast toast={toast.current} />
     </div>
   );

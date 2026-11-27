@@ -2225,6 +2225,17 @@ export const en = {
       seconds: '{n} s',
     },
   },
+  clipDisc: {
+    title: 'Clip commands',
+    volume: 'Volume',
+    fade: 'Fade',
+    picture: 'Picture',
+    fadeIn: 'Fade in',
+    fadeOut: 'Fade out',
+    reset: 'Reset',
+    speedHint: "Speed changes the clip's length on the film ({sec} s now).",
+    fadeHint: "Up to {sec} s, never past the clip's own length.",
+  },
   timeline: {
     mediaMissing: 'Media not found',
     mediaMissingHint: 'The file is no longer in the project. Right-click to relink it.',

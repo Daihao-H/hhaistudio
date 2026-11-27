@@ -1,0 +1,303 @@
+/**
+ * The clip disc: ⌘/Ctrl-click a clip and its six commands come up around the pointer, so the two people reach for most
+ * (speed, volume) are one flick away instead of two menu levels down.
+ *
+ * It is a *view of lib/clip-commands* and nothing more: the ids, the order, what is shown for an audio clip or a still,
+ * and what each one calls all come from there, which is what keeps the disc and the right-click menu from drifting.
+ * Delete stays red and last; the numbers 1–6 follow what is drawn, so an audio clip's five sectors are 1–5.
+ *
+ * Three behaviours that are not obvious:
+ *   · **A press outside closes it, and a press inside is not "outside"** — the panel is portalled with the disc, and a
+ *     press in either stops at the shell (the timeline's own press handlers never see it).
+ *   · **Esc is taken in the capture phase** — the timeline's Esc clears the selection (Timeline `:2512`); while the
+ *     disc is up, Esc belongs to the disc, as Speed mode's own Esc does (Timeline `:3315-3323`).
+ *   · **It follows the clip** — `anchorKey` changes when the view scrolls or zooms, and `resolve` puts the disc back
+ *     over the same point of the clip; a clip scrolled out of sight closes the disc rather than leaving it floating.
+ */
+import * as React from 'react';
+import { createPortal } from 'react-dom';
+import { Blend, CopyPlus, Frame, Gauge, Trash2, Volume2 } from 'lucide-react';
+
+import { useT } from '@/i18n';
+import {
+  clipCommands, discSectors,
+  type ClipCommand, type ClipCommandContext, type ClipCommandDeps, type ClipCommandId, type ClipCommandState,
+} from '@/lib/clip-commands';
+import type { TimelineBlock } from '@/lib/timeline-layout';
+import { isTypingTarget } from '../typing-target';
+import { FadePanel, SpeedPanel, VolumePanel } from './DiscPanels';
+
+/** The disc's geometry, px. A sector's label sits midway out; the hole in the middle says what is picked. */
+const R_OUT = 100;
+const R_IN = 40;
+const LABEL_R = 70;
+const SIZE = R_OUT * 2 + 16;
+const GAP_DEG = 1.6;
+
+const ICONS: Record<ClipCommandId, React.ReactNode> = {
+  speed: <Gauge size={16} />,
+  volume: <Volume2 size={16} />,
+  fade: <Blend size={16} />,
+  picture: <Frame size={16} />,
+  duplicate: <CopyPlus size={16} />,
+  remove: <Trash2 size={16} />,
+};
+
+export interface ClipDiscProps {
+  /** The centre, in viewport px: where the press was, kept inside the window. */
+  at: { x: number; y: number };
+  /** Where the centre is now, as the clip is drawn now; null closes it (the clip scrolled out of sight). */
+  resolve?: () => { x: number; y: number } | null;
+  /** Changes whenever the view does (scroll, zoom): the disc re-asks `resolve`. */
+  anchorKey?: string;
+  /** The clips the commands act on: the selection the press left. */
+  blocks: readonly TimelineBlock[];
+  /** The clip pressed: single-clip commands act on it, and the panels show its values. */
+  clicked: TimelineBlock;
+  /** Any of them on a locked track: the sectors stay, disabled, with the reason. */
+  locked: boolean;
+  /** The values the panels start at, as the timeline draws them. */
+  values: { speed: number; volume: number; fade: readonly [number, number] };
+  deps: ClipCommandDeps;
+  onClose: () => void;
+}
+
+/** An annular sector, clockwise, in radians. */
+function sectorPath(a0: number, a1: number): string {
+  const c = SIZE / 2;
+  const x = (r: number, a: number) => c + r * Math.cos(a);
+  const y = (r: number, a: number) => c + r * Math.sin(a);
+  const large = a1 - a0 > Math.PI ? 1 : 0;
+  return [
+    `M ${x(R_OUT, a0)} ${y(R_OUT, a0)}`,
+    `A ${R_OUT} ${R_OUT} 0 ${large} 1 ${x(R_OUT, a1)} ${y(R_OUT, a1)}`,
+    `L ${x(R_IN, a1)} ${y(R_IN, a1)}`,
+    `A ${R_IN} ${R_IN} 0 ${large} 0 ${x(R_IN, a0)} ${y(R_IN, a0)}`,
+    'Z',
+  ].join(' ');
+}
+
+/** The words for why a sector cannot run (a locked track, a time-remapped clip). */
+function blockedText(t: (path: string) => string, reason: ClipCommandState['reason']): string {
+  switch (reason) {
+    case 'locked': return t('timeline.trackLocked');
+    case 'time-remap': return t('timeline.timeRemapLocked');
+    case 'speed-curve': return t('inspector.speedCurveHint');
+    default: return t('timeline.menuCopyNone');
+  }
+}
+
+/**
+ * The disc. `at` is the press point; everything it shows comes from the command table.
+ */
+export function ClipDisc({ at, resolve, anchorKey, blocks, clicked, locked, values, deps, onClose }: ClipDiscProps) {
+  const t = useT();
+  const cmds = React.useMemo(() => clipCommands(deps), [deps]);
+  const ctx: ClipCommandContext = React.useMemo(
+    () => ({ blocks, clicked, locked, values }),
+    [blocks, clicked, locked, values],
+  );
+  const sectors = React.useMemo(() => discSectors(cmds, ctx), [cmds, ctx]);
+  const [pos, setPos] = React.useState(at);
+  const [hovered, setHovered] = React.useState<ClipCommandId | null>(null);
+  const [panel, setPanel] = React.useState<ClipCommandId | null>(null);
+  const root = React.useRef<HTMLDivElement | null>(null);
+  const onCloseRef = React.useRef(onClose);
+  onCloseRef.current = onClose;
+  const resolveRef = React.useRef(resolve);
+  resolveRef.current = resolve;
+
+  /* The same point of the clip, wherever the view moved to. Keyed on the view alone: `resolve` is a new closure each
+     render, and re-asking it on every render would set the position every time. Scroll does not bubble, so it is taken
+     in the capture phase — that is how the disc follows the rows up and down, not just left and right. */
+  const reposition = React.useCallback(() => {
+    const next = resolveRef.current?.();
+    if (next) setPos(next);
+    else onCloseRef.current();
+  }, []);
+  React.useLayoutEffect(() => { reposition(); }, [anchorKey, reposition]);
+  React.useEffect(() => {
+    window.addEventListener('scroll', reposition, true);
+    window.addEventListener('resize', reposition);
+    return () => {
+      window.removeEventListener('scroll', reposition, true);
+      window.removeEventListener('resize', reposition);
+    };
+  }, [reposition]);
+
+  React.useEffect(() => { root.current?.focus({ preventScroll: true }); }, []);
+  /* the clip went away (an undo, an agent's edit): the disc goes with it */
+  React.useEffect(() => {
+    if (!blocks.some((b) => b.id === clicked.id)) onCloseRef.current();
+  }, [blocks, clicked.id]);
+
+  const runSector = React.useCallback((cmd: ClipCommand) => {
+    if (!cmd.state(ctx).enabled) return;
+    if (cmd.kind === 'panel') {
+      setPanel((cur) => (cur === cmd.id ? null : cmd.id));
+      return;
+    }
+    cmd.run(ctx);
+    onCloseRef.current();
+  }, [ctx]);
+
+  /* Esc and 1–6: capture, so the timeline's own Esc (clearing the selection) never sees them. */
+  React.useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      if (isTypingTarget(e.target)) return;
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        onCloseRef.current();
+        return;
+      }
+      const digit = /^[1-9]$/.test(e.key) ? Number(e.key) : null;
+      if (digit == null) return;
+      const cmd = sectors[digit - 1];
+      if (!cmd) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      runSector(cmd);
+    };
+    window.addEventListener('keydown', key, true);
+    return () => window.removeEventListener('keydown', key, true);
+  }, [sectors, runSector]);
+
+  /* A press anywhere else closes it; a press in the disc or its panel is the disc's (the shells stop theirs too). */
+  React.useEffect(() => {
+    const down = (e: PointerEvent) => {
+      const node = e.target;
+      if (node instanceof Node && root.current?.contains(node)) return;
+      onCloseRef.current();
+    };
+    window.addEventListener('pointerdown', down, true);
+    return () => window.removeEventListener('pointerdown', down, true);
+  }, []);
+
+  const step = (Math.PI * 2) / Math.max(1, sectors.length);
+  const gap = (GAP_DEG * Math.PI) / 180;
+  const start = -Math.PI / 2;
+  const title = clicked.title.length > 8 ? `${clicked.title.slice(0, 8)}…` : clicked.title;
+  /* the panel hangs on the side with room for it */
+  const panelRight = pos.x + R_OUT + 14 + 236 < window.innerWidth;
+  const active = panel ? cmds.find((c) => c.id === panel) : null;
+  const lengthMs = Math.max(0, clicked.endMs - clicked.startMs);
+
+  if (typeof document === 'undefined') return null;
+
+  return createPortal(
+    <div
+      ref={root}
+      role="menu"
+      data-clip-disc=""
+      aria-label={t('clipDisc.title')}
+      tabIndex={-1}
+      /* the shell takes no clicks of its own: the sectors and the panel do */
+      className="fixed z-[10055] outline-none"
+      style={{ left: pos.x, top: pos.y }}
+      onPointerLeave={() => { setHovered(null); setPanel(null); }}
+      onPointerDown={(e) => e.stopPropagation()}
+      onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); }}
+    >
+      <div className="absolute -translate-x-1/2 -translate-y-1/2">
+        <svg
+          width={SIZE}
+          height={SIZE}
+          viewBox={`0 0 ${SIZE} ${SIZE}`}
+          className="block drop-shadow-[0_12px_28px_rgba(0,0,0,0.32)]"
+          style={{ animation: 'openfilm-rise 0.12s ease-out both' }}
+        >
+          {sectors.map((cmd, i) => {
+            const state = cmd.state(ctx);
+            const a0 = start + i * step + gap;
+            const a1 = start + (i + 1) * step - gap;
+            const hot = hovered === cmd.id && state.enabled;
+            const stroke = !state.enabled
+              ? 'var(--border)'
+              : cmd.danger
+                ? hot ? 'var(--err)' : 'color-mix(in oklab, var(--err) 55%, var(--border))'
+                : hot ? 'var(--accent)' : 'var(--border)';
+            return (
+              <g key={cmd.id}>
+                <title>{state.enabled ? t(cmd.labelKey) : blockedText(t, state.reason)}</title>
+                <path
+                  role="menuitem"
+                  data-disc-sector={cmd.id}
+                  aria-label={t(cmd.labelKey)}
+                  aria-disabled={!state.enabled}
+                  d={sectorPath(a0, a1)}
+                  fill="var(--bg-raised)"
+                  fillOpacity={hot ? 0.98 : 0.88}
+                  stroke={stroke}
+                  strokeWidth={hot ? 1.6 : 1}
+                  className={state.enabled ? 'cursor-pointer' : 'cursor-default'}
+                  onPointerEnter={() => {
+                    setHovered(cmd.id);
+                    if (state.enabled && cmd.kind === 'panel') setPanel(cmd.id);
+                  }}
+                  onPointerLeave={() => setHovered((cur) => (cur === cmd.id ? null : cur))}
+                  onClick={() => runSector(cmd)}
+                />
+              </g>
+            );
+          })}
+          {/* the middle: what is picked, and the numbers that pick it */}
+          <circle cx={SIZE / 2} cy={SIZE / 2} r={R_IN - 3} fill="var(--bg-raised)" fillOpacity={0.96} stroke="var(--border)" />
+        </svg>
+
+        {/* the icons and labels, placed by angle so they always sit on their own sector */}
+        {sectors.map((cmd, i) => {
+          const state = cmd.state(ctx);
+          const mid = start + (i + 0.5) * step;
+          const x = SIZE / 2 + LABEL_R * Math.cos(mid);
+          const y = SIZE / 2 + LABEL_R * Math.sin(mid);
+          const hot = hovered === cmd.id && state.enabled;
+          const color = !state.enabled ? 'var(--text-faint)' : cmd.danger ? 'var(--err)' : hot ? 'var(--accent)' : 'var(--text)';
+          return (
+            <div
+              key={cmd.id}
+              className="pointer-events-none absolute flex w-[76px] flex-col items-center gap-0.5 text-center"
+              style={{ left: x, top: y, transform: 'translate(-50%, -50%)', color }}
+            >
+              {ICONS[cmd.id]}
+              <span className="text-[10.5px] font-medium leading-none">{t(cmd.labelKey)}</span>
+            </div>
+          );
+        })}
+
+        <div
+          className="pointer-events-none absolute flex w-[76px] flex-col items-center justify-center gap-0.5 text-center"
+          style={{ left: SIZE / 2, top: SIZE / 2, transform: 'translate(-50%, -50%)' }}
+        >
+          <span className="max-w-[70px] truncate text-[10.5px] leading-tight text-[var(--text)]">{title}</span>
+          <span className="text-[9.5px] leading-none text-[var(--text-faint)]">1–{sectors.length}</span>
+        </div>
+      </div>
+
+      {active && active.kind === 'panel' ? (
+        <div
+          className="absolute"
+          style={{
+            left: panelRight ? R_OUT + 14 : -(R_OUT + 14 + 236),
+            top: 0,
+            transform: 'translateY(-50%)',
+          }}
+          onPointerEnter={() => setPanel(active.id)}
+        >
+          {active.id === 'speed' ? (
+            <SpeedPanel
+              speed={values.speed}
+              lengthMs={lengthMs}
+              onCommit={(speed) => active.commit?.(ctx, speed)}
+            />
+          ) : active.id === 'volume' ? (
+            <VolumePanel volume={values.volume} onCommit={(volume) => active.commit?.(ctx, volume)} />
+          ) : (
+            <FadePanel fade={values.fade} lengthMs={lengthMs} onCommit={(fade) => active.commit?.(ctx, fade)} />
+          )}
+        </div>
+      ) : null}
+    </div>,
+    document.body,
+  );
+}

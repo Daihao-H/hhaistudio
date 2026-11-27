@@ -4509,6 +4509,18 @@ export function ProjectView({ projectId, onProject, onLeave }: {
     if (!refer) return;
     refer('atMs' in what ? momentRef(projectId, what.atMs) : rangeRef(projectId, what.range, blocksRef.current));
   }, [projectId]); // eslint-disable-line react-hooks/exhaustive-deps
+  /**
+   * The clip disc's Picture sector: the clip is already selected by the disc, so this only puts the inspector back on
+   * that selection and unfolds its motion section (the same two steps the Mask menu takes for the same reason).
+   */
+  const openClipSettings = React.useCallback((_block: TimelineBlock) => {
+    setInspectorContent('selection');
+    setInspectorOpen(true);
+    openSection('motion');
+    window.setTimeout(() => {
+      document.querySelector('[data-film-inspector] [data-section="motion"]')?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    }, 60);
+  }, []);
   /* the picture's Mask menu: the shape goes to the clip's Mask section (put on, its handles shown), opened */
   const [maskAsk, setMaskAsk] = React.useState<{ shape: MaskShape | 'none'; clipLoc: string; n: number } | null>(null);
   const maskAsked = React.useCallback(() => setMaskAsk(null), []);
@@ -6079,6 +6091,9 @@ export function ProjectView({ projectId, onProject, onLeave }: {
                       onReferBlocks: referBlocks, rangeRef: markedRangeRef, onReferRuler: referRuler,
                     } : {})}
                     commandsRef={timelineCommands}
+                    /* an agent writing the film: ⌘/Ctrl-click selects, no disc (the same gate the clip menu sits behind) */
+                    editsLocked={structureLocked}
+                    onOpenClipSettings={openClipSettings}
                     onDuplicate={(blocks) => (structureLocked ? Promise.resolve(lockNote()) : duplicateBlocks(blocks))}
                     onPlayRange={playRange}
                     thumbs={shownThumbs}

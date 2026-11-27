@@ -2225,6 +2225,17 @@ export const zhCN: Words = {
       seconds: '{n} 秒',
     },
   },
+  clipDisc: {
+    title: '片段命令',
+    volume: '音量',
+    fade: '淡入淡出',
+    picture: '画面设置',
+    fadeIn: '淡入',
+    fadeOut: '淡出',
+    reset: '复位',
+    speedHint: '速度会改变片段在时间线上的长度（现在是 {sec} 秒）。',
+    fadeHint: '最长 {sec} 秒，不会超过片段自身的长度。',
+  },
   timeline: {
     mediaMissing: '找不到媒体',
     mediaMissingHint: '该文件已不在项目中。右键点击以重新链接。',

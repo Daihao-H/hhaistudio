@@ -1,0 +1,230 @@
+/**
+ * Which gesture a press on the timeline is — the one place the rules are written, before anything acts on them.
+ *
+ * Ctrl (⌘ on a Mac) already means four things here, and the clip disc makes it five. What separates them is not the
+ * modifier but **what the press landed on** and **whether it turned into a drag**:
+ *
+ *   · a clip's body, ⌘/Ctrl, released without moving  → the clip disc (T-04)
+ *   · a clip's body, ⌘/Ctrl, moved                      → the ordinary move drag (copy / swap modifiers and all)
+ *   · empty track space, Ctrl                           → an SFX/range marquee, and Ctrl+click its free search (unchanged)
+ *   · empty track space, ⇧ or ⌘                         → add to the selection with a marquee (unchanged)
+ *   · a handle (trim / speed / fade / volume)           → that handle, with or without modifiers (unchanged)
+ *   · a curve control point or the curve overlay        → the curve (unchanged: the overlay stops these presses itself)
+ *
+ * Pure on purpose: the timeline draws no test, so the rules that decide between five gestures must be readable and
+ * testable without a browser. The DOM adapter is `clipHitOf` below — it takes what `closest()` found, never an event.
+ *
+ * Two invariants the caller must keep (T-01 audit, `:3759`):
+ *   1. an intent that acts on the press itself (`disc`, `select-toggle`) must `return` before `drag.start`, or a
+ *      zero-pixel drag collapses the selection (Timeline `:3783` collapseIfClick);
+ *   2. ⇧ must be looked at before it, or the ⇧-add branch and ⇧-copy drag are unreachable (Timeline `:3764`).
+ */
+
+/** The two work modes of the timeline (Timeline's own `TimelineMode`, kept separate so this file imports no JSX). */
+export type GestureMode = 'select' | 'split';
+
+/** Which hit domain a press is in. The preview picture is `stage`; the timeline proper is `timeline`. */
+export type GestureDomain = 'timeline' | 'stage';
+
+/**
+ * What the press landed on, as a fact — not what it should do.
+ *
+ * `clip-body` is the clip's own rectangle **minus** everything that handles its own presses: the handles and the curve
+ * overlay stop propagation in their own `onPointerDown`, so the clip's handler only ever sees the body.
+ */
+export type GestureHit =
+  | 'clip-body'
+  | 'clip-trim'
+  | 'clip-speed'
+  | 'clip-fade'
+  | 'clip-volume'
+  | 'curve-point'
+  | 'curve-body'
+  | 'playhead'
+  | 'ruler'
+  | 'lane-empty'
+  | 'head'
+  | 'stage-surface'
+  | 'stage-layer'
+  | 'outside';
+
+export interface GestureMods {
+  /** The platform's "reference" key: ⌘ on a Mac, Ctrl elsewhere (Timeline's `referKeyHeld`). */
+  mod: boolean;
+  shift: boolean;
+  alt: boolean;
+  /** Literal Ctrl and ⌘: the SFX marquee reads Ctrl itself (Ctrl, not ⌘, boxes a sound range on both platforms). */
+  ctrl: boolean;
+  meta: boolean;
+}
+
+export interface GestureInput {
+  domain: GestureDomain;
+  hit: GestureHit;
+  mods: GestureMods;
+  button: 0 | 1 | 2;
+  mode: GestureMode;
+  /**
+   * The pressed clip and its track can be changed: not on a locked track, and the editor can write (onEditOps /
+   * onEditBlocks). False keeps the old ⌘/Ctrl-click behaviour — add or take away from the selection, no disc.
+   */
+  clipEditable: boolean;
+  /** The host offers the SFX marquee (Timeline's `onSfxMarquee`). */
+  sfxMarquee: boolean;
+  /** Past the drag threshold already (`DRAG_THRESHOLD_PX`). Always false for a press. */
+  moved: boolean;
+  /** The pressed clip is in the selection now (the old ⌘/Ctrl-click toggled it off). */
+  inSelection: boolean;
+}
+
+/**
+ * What the press is.
+ *
+ * `sfx-marquee` covers both of the existing empty-space gestures: a drag boxes a span, a click without dragging asks
+ * for the free search (`startMarquee`'s own `sfxMode` branch). `marquee` and `add-marquee` are the plain and ⇧/⌘
+ * variants of the same handler. Keeping one intent for each modifier shape lets the caller hand the press straight to
+ * the existing code instead of re-deriving it.
+ */
+export type GestureIntent =
+  | 'none'
+  | 'disc'
+  | 'select-toggle'
+  | 'select-add'
+  | 'drag-move'
+  | 'drag-copy-move'
+  | 'trim'
+  | 'speed-trim'
+  | 'fade'
+  | 'volume'
+  | 'curve-drag'
+  | 'curve-insert'
+  | 'curve-select'
+  | 'sfx-marquee'
+  | 'add-marquee'
+  | 'marquee'
+  | 'range'
+  | 'refer-range'
+  | 'scrub'
+  | 'playhead-grab'
+  | 'pan'
+  | 'stage-region'
+  | 'stage-select';
+
+/** The clip-disc opens only on a press that never became a drag. */
+export function discOpens(intent: GestureIntent, moved: boolean): boolean {
+  return intent === 'disc' && !moved;
+}
+
+/**
+ * The intent of a press, decided at once.
+ *
+ * Order: the answer a hit domain owns comes first (a handle is a handle with any modifier held), the clip body second,
+ * empty space last. `mode: 'split'` keeps its own press (Timeline `:3776` cuts on it) — the disc must stay out of it.
+ */
+export function gestureOnPress(input: GestureInput): GestureIntent {
+  const { hit, mods, mode, domain } = input;
+  if (input.button === 2) return 'pan';
+  if (hit === 'outside') return 'none';
+  if (domain === 'stage') return stageIntent(hit, mods);
+
+  switch (hit) {
+    /* The curve owns its presses, modifier or not: the overlay adds a point on ⌘/Ctrl-click and stops the event. */
+    case 'curve-point':
+      return 'curve-drag';
+    case 'curve-body':
+      return mods.mod ? 'curve-insert' : 'curve-select';
+    case 'clip-trim':
+      return 'trim';
+    case 'clip-speed':
+      return 'speed-trim';
+    case 'clip-fade':
+      return 'fade';
+    case 'clip-volume':
+      return 'volume';
+    case 'playhead':
+      return 'playhead-grab';
+    case 'ruler':
+      if (mods.mod) return 'refer-range';
+      return mods.shift ? 'range' : 'scrub';
+    case 'head':
+      return 'none';
+    case 'lane-empty':
+      /* the SFX box reads literal Ctrl, and only with neither ⇧ nor ⌘ (Timeline `:2115`, unchanged) */
+      if (mods.ctrl && !mods.shift && !mods.meta && input.sfxMarquee) return 'sfx-marquee';
+      if (mods.shift || mods.meta) return 'add-marquee';
+      return 'marquee';
+    case 'clip-body':
+      return clipBodyIntent(input, mode, mods);
+    default:
+      return 'none';
+  }
+}
+
+function stageIntent(hit: GestureHit, mods: GestureMods): GestureIntent {
+  if (hit === 'outside') return 'none';
+  /* ⌘/Ctrl on the picture has always boxed a region to point at in the chat; the screenshot marquee rides on it. */
+  if (mods.mod) return 'stage-region';
+  return 'stage-select';
+}
+
+function clipBodyIntent(input: GestureInput, mode: GestureMode, mods: GestureMods): GestureIntent {
+  /* split mode cuts where clicked, ⇧ across every track: the press belongs to that (Timeline `:3771`) */
+  if (mode === 'split') return 'none';
+  /* locked track or nothing to write with: the old add/take-away, so selecting still works on a locked row */
+  if (!input.clipEditable) return 'select-toggle';
+  /* ⇧ with ⌘/Ctrl keeps the old toggle: the escape hatch for a selection now that the disc took plain ⌘/Ctrl-click */
+  if (mods.mod && mods.shift) return 'select-toggle';
+  if (mods.mod) return 'disc';
+  if (mods.shift) return 'select-add';
+  return 'drag-move';
+}
+
+/**
+ * The intent after the pointer has moved.
+ *
+ * A disc is a click: once the press drags, the disc is not what was meant and the move drag (already started beside it)
+ * is. Everything else keeps what the press decided — the marquee, the handles and the curves all measure their own
+ * threshold inside their own handlers.
+ */
+export function gestureOnMove(intent: GestureIntent, moved: boolean, _mods: GestureMods): GestureIntent {
+  if (!moved) return intent;
+  if (intent === 'disc') return 'drag-move';
+  return intent;
+}
+
+/**
+ * The hit a press on a clip is, from what `closest()` found — the order is the priority the audit fixed: a control
+ * point beats a handle beats the body. Kept DOM-free so it is testable in node; the component passes booleans.
+ */
+export function clipHitOf(found: {
+  remapPoint?: boolean;
+  curveOverlay?: boolean;
+  trim?: boolean;
+  speedHandle?: boolean;
+  fadeHandle?: boolean;
+  volumeLine?: boolean;
+  clip?: boolean;
+}): GestureHit {
+  if (found.remapPoint) return 'curve-point';
+  if (found.curveOverlay) return 'curve-body';
+  if (found.trim) return 'clip-trim';
+  if (found.speedHandle) return 'clip-speed';
+  if (found.fadeHandle) return 'clip-fade';
+  if (found.volumeLine) return 'clip-volume';
+  if (found.clip) return 'clip-body';
+  return 'outside';
+}
+
+/** The modifiers of an event, in this module's words. `mac` decides which key is `mod` (Timeline's `MAC`). */
+export function gestureModsOf(
+  e: { metaKey: boolean; ctrlKey: boolean; shiftKey: boolean; altKey: boolean },
+  mac: boolean,
+): GestureMods {
+  return {
+    mod: mac ? e.metaKey : e.ctrlKey,
+    shift: e.shiftKey,
+    alt: e.altKey,
+    ctrl: e.ctrlKey,
+    meta: e.metaKey,
+  };
+}
