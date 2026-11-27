@@ -11,11 +11,11 @@
  * typed or dragged goes to each — `apply` turns each one's own value into its new one (`+20` moves each by 20).
  */
 import * as React from 'react';
-import { ChevronDown, ChevronRight, ChevronUp } from 'lucide-react';
+import { ChevronRight, Minus, Plus } from 'lucide-react';
 
 import { useT } from '@/i18n';
 import { applyFieldInput, parseFieldInput, type FieldContext } from '@/lib/field-input';
-import { scrubFromDrag } from '@/lib/inspect-scrub';
+import { bumpValue, pressDrags, scrubFromDrag, wheelAdjust, wheelPixels } from '@/lib/inspect-scrub';
 import { MIXED, type Mixed } from '@/lib/mixed';
 import { metricCss, parseMetric, showMetric, stepMetric, type Metric, type MetricKind } from '@/lib/type-metrics';
 import { Tooltip } from './Tooltip';
@@ -183,9 +183,44 @@ function stepFocus(from: HTMLInputElement, back: boolean): void {
   if (next) { next.focus(); next.select(); } else from.blur();
 }
 
+/* Alt held anywhere: a field's mark only offers a sideways drag while it is (see `useAltHeld`). One listener for
+   every field on screen, and none on a server render. */
+let altHeld = false;
+const altListeners = new Set<() => void>();
+const readAltHeld = () => altHeld;
+const onAltKey = (e: KeyboardEvent) => setAltHeld(e.altKey);
+const dropAlt = () => setAltHeld(false);
+function setAltHeld(next: boolean): void {
+  if (altHeld === next) return;
+  altHeld = next;
+  for (const fn of altListeners) fn();
+}
+function watchAltHeld(fn: () => void): () => void {
+  altListeners.add(fn);
+  if (altListeners.size === 1 && typeof window !== 'undefined') {
+    window.addEventListener('keydown', onAltKey, true);
+    window.addEventListener('keyup', onAltKey, true);
+    window.addEventListener('blur', dropAlt);
+  }
+  return () => {
+    altListeners.delete(fn);
+    if (altListeners.size === 0 && typeof window !== 'undefined') {
+      window.removeEventListener('keydown', onAltKey, true);
+      window.removeEventListener('keyup', onAltKey, true);
+      window.removeEventListener('blur', dropAlt);
+    }
+  };
+}
+
+/** Whether Alt is down now: what turns the mark's cursor into a drag handle, and only then. */
+function useAltHeld(): boolean {
+  return React.useSyncExternalStore(watchAltHeld, readAltHeld, () => false);
+}
+
 /**
- * A number: drag the mark on its left sideways (Shift ten times coarser, Alt ten times finer), click into it to
- * type; ↑↓ a step (Shift ×10, Alt ×0.1); Tab and Shift+Tab to the next and the one before; Enter keeps, Esc gives up.
+ * A number: hold Alt and drag the mark on its left sideways (Shift ten times coarser), click into it to type;
+ * ↑↓ a step (Shift ×10, Alt ×0.1), the wheel a step only while it has the focus; Tab and Shift+Tab to the next and the
+ * one before; Enter keeps, Esc gives up. + / − beside it step it too.
  * Typed: `1440/2`, `+20`, `-20`, `*2`, `50%` (of `ctx.percent`), `12f`, `2.5s` (a time field), `px` dropped.
  */
 export function NumField({
@@ -231,6 +266,8 @@ export function NumField({
   const fieldRef = React.useRef<HTMLDivElement | null>(null);
   const inputRef = React.useRef<HTMLInputElement | null>(null);
   const drag = React.useRef<{ pointerId: number; x: number; start: number; moved: boolean } | null>(null);
+  /* 拖拽结束时浏览器还会补一个 click：那一下不该把框选中（拖完还停在编辑态，接着滚轮就会改值） */
+  const clickedAfterDrag = React.useRef(false);
   /* while typing, don't follow the value from outside — a preview's re-render would overwrite the half-typed number;
      while dragging the mark neither: the outside value is this preview measured back, and following it jitters */
   React.useEffect(() => { if (!focused && !dragging) setRaw(shown(num)); }, [num, mixed, focused, dragging, shown]);
@@ -293,7 +330,7 @@ export function NumField({
   };
   /* a drag or an arrow on several things: a change of each, shown as typed (`+12`) */
   const relText = (d: number) => (d >= 0 ? `+${round3(d)}` : `-${round3(-d)}`);
-  /* ↑↓ 与滚轮共用：按步长加减。滚轮只在“点中”的框上生效，见下面的原生监听 */
+  /* ↑↓ 与滚轮共用：按步长加减（Shift ×10）。滚轮只在“点中”的框上生效，见下面的原生监听 */
   const nudge = (by: number): FieldApply => {
     if (mixed) {
       const sofar = /^[+-]/.test(raw) ? Number(raw) : 0;
@@ -312,31 +349,18 @@ export function NumField({
   };
   const nudgeRef = React.useRef(nudge);
   nudgeRef.current = nudge;
-  /* 悬停滚轮先只预览；停手 400ms 或指针移出字段时落盘，免得没进编辑态就永远不提交 */
-  const wheelApply = React.useRef<FieldApply | null>(null);
-  const wheelTimer = React.useRef(0);
-  const commitWheelRef = React.useRef<() => void>(() => {});
-  commitWheelRef.current = () => {
-    if (wheelTimer.current) { clearTimeout(wheelTimer.current); wheelTimer.current = 0; }
-    const apply = wheelApply.current;
-    wheelApply.current = null;
-    if (!apply || !previewed.current) return;
-    finish(apply);
-  };
-  React.useEffect(() => () => { if (wheelTimer.current) clearTimeout(wheelTimer.current); }, []);
-  /* 悬停即可滚轮加减（剪映同款）；编辑中不抢滚轮，让检查器正常滚动。React 的 onWheel 是 passive，挂在原生元素上 */
+  const finishRef = React.useRef(finish);
+  finishRef.current = finish;
+  /* 滚轮只在框获得焦点时步进：没进编辑态就既不改值也不吃掉滚动（悬停误触正是这么来的）。滚完一拍即写回，
+     不留延迟提交，也就不存在“预览了却没落盘”的中间态。React 的 onWheel 是 passive，挂在原生元素上 */
   React.useEffect(() => {
     const el = fieldRef.current;
     if (!el || disabled) return undefined;
     const onWheel = (e: WheelEvent) => {
-      if (document.activeElement === inputRef.current) return;
-      const dy = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaMode === 2 ? e.deltaY * 400 : e.deltaY;
-      if (!dy) return;
+      const by = wheelAdjust(inputRef.current === document.activeElement, wheelPixels(e), step, { shift: e.shiftKey });
+      if (by == null) return;
       e.preventDefault();
-      const apply = nudgeRef.current((dy < 0 ? 1 : -1) * step * (e.shiftKey ? 10 : e.altKey ? 0.1 : 1));
-      wheelApply.current = apply;
-      if (wheelTimer.current) clearTimeout(wheelTimer.current);
-      wheelTimer.current = window.setTimeout(() => commitWheelRef.current(), 400);
+      finishRef.current(nudgeRef.current(by));
     };
     el.addEventListener('wheel', onWheel, { passive: false });
     return () => el.removeEventListener('wheel', onWheel);
@@ -350,7 +374,7 @@ export function NumField({
     document.body.style.userSelect = 'none';
     return () => { document.body.style.cursor = cursor; document.body.style.userSelect = select; };
   }, [dragging]);
-  const scrubTo = (d: { start: number }, dx: number, mods: { shift: boolean; alt: boolean }): FieldApply => {
+  const scrubTo = (d: { start: number }, dx: number, mods: { shift: boolean }): FieldApply => {
     if (mixed) {
       const delta = scrubFromDrag(0, dx, step, mods);
       setRaw(relText(delta));
@@ -361,7 +385,9 @@ export function NumField({
     return () => next;
   };
   const startPress = (e: React.PointerEvent<HTMLElement>) => {
-    if (e.button !== 0 || disabled || e.currentTarget.closest('fieldset:disabled')) return;
+    if (disabled || e.currentTarget.closest('fieldset:disabled')) return;
+    /* 只有按住 Alt 才是拖拽调值；普通按下原样交回浏览器：聚焦、放光标、拖动选字 */
+    if (!pressDrags(e)) return;
     e.preventDefault();
     const typed = applyOf(raw);
     drag.current = {
@@ -380,7 +406,7 @@ export function NumField({
     if (!d.moved && Math.abs(dx) <= 3) return;
     d.moved = true;
     setDragging(true);
-    preview(scrubTo(d, dx, { shift: e.shiftKey, alt: e.altKey }));
+    preview(scrubTo(d, dx, { shift: e.shiftKey }));
   };
   const endPress = (e: React.PointerEvent<HTMLElement>) => {
     const d = drag.current;
@@ -394,7 +420,9 @@ export function NumField({
       inputRef.current?.select();
       return;
     }
-    finish(scrubTo(d, e.clientX - d.x, { shift: e.shiftKey, alt: e.altKey }));
+    /* 拖完的那一下 click 不该再把框选中（浏览器不总把它吃掉）：见前缀的 onClick */
+    clickedAfterDrag.current = true;
+    finish(scrubTo(d, e.clientX - d.x, { shift: e.shiftKey }));
   };
   const cancelPress = () => {
     if (!drag.current) return;
@@ -408,24 +436,28 @@ export function NumField({
     onPointerUp: endPress,
     onPointerCancel: cancelPress,
   };
-  /* 右侧上下箭头：一次一个 step，立即写回（点完不必失焦） */
+  /* 右侧 + / −：一次一个 step，立即写回（点完不必失焦） */
   const bump = (by: number) => {
-    const apply: FieldApply = mixed ? (base) => clamp(base + by) : () => clamp((num ?? 0) + by);
+    const apply: FieldApply = mixed ? (base) => clamp(base + by) : () => clamp(bumpValue(num, by));
     finish(apply);
   };
   const mark = prefix ?? (word ? label : label.slice(0, 1));
+  const alt = useAltHeld();
   return (
     <Tooltip label={label}>
-      <div
-        ref={fieldRef}
-        className={`${FIELD} ${dragging ? 'ring-[var(--border-strong)]' : ''} ${disabled ? 'opacity-50' : ''}`}
-        onPointerLeave={() => commitWheelRef.current()}
-      >
+      <div ref={fieldRef} className={`${FIELD} ${dragging ? 'ring-[var(--border-strong)]' : ''} ${disabled ? 'opacity-50' : ''}`}>
         {bare ? <span className="w-2 shrink-0" /> : (
           <span
             {...scrubProps}
             aria-hidden
-            className={`${PREFIX} ${word ? '!w-auto whitespace-nowrap pl-2 pr-1.5' : ''} ${disabled ? '' : 'cursor-ew-resize touch-none hover:text-[var(--text)]'}`}
+            /* 拖拽已被 Alt 门接管，普通按下不再进编辑态：点前缀即聚焦全选，和点数字一样；
+               左右箭头光标也只在按住 Alt 时出现，常显会让人以为随手就能拖，而这正是要治的误触 */
+            onClick={() => {
+              if (clickedAfterDrag.current) { clickedAfterDrag.current = false; return; }
+              inputRef.current?.focus();
+              inputRef.current?.select();
+            }}
+            className={`${PREFIX} ${word ? '!w-auto whitespace-nowrap pl-2 pr-1.5' : ''} ${disabled ? '' : `touch-none hover:text-[var(--text)] ${alt ? 'cursor-ew-resize' : ''}`}`}
           >
             {mark}
           </span>
@@ -440,8 +472,8 @@ export function NumField({
           disabled={disabled}
           placeholder={mixed ? t('inspector.mixed') : placeholder}
           onPointerDown={(e) => {
-            /* 已在编辑中：让文字正常选词、定位光标；非编辑状态才拖拽改值 */
-            if (document.activeElement === e.currentTarget) return;
+            /* 已在编辑中：让文字正常选词、定位光标；按住 Alt 才拖拽改值（清空前也一样） */
+            if (document.activeElement === e.currentTarget && !e.altKey) return;
             startPress(e);
           }}
           onPointerMove={movePress}
@@ -485,7 +517,7 @@ export function NumField({
               nudge((e.key === 'ArrowUp' ? 1 : -1) * step * (e.shiftKey ? 10 : e.altKey ? 0.1 : 1));
             }
           }}
-          className={`${INPUT} pl-0 ${focused ? '' : 'cursor-ew-resize'}`}
+          className={`${INPUT} pl-0`}
         />
         {unit && raw !== '' && !/[a-z%°×:]$/i.test(raw) ? (
           <span className={`pointer-events-none ${trailing ? 'pr-0.5' : 'pr-2'} text-[10.5px] text-[var(--text-faint)]`}>{unit}</span>
@@ -500,7 +532,7 @@ export function NumField({
             onClick={() => bump(step)}
             className="flex h-1/2 w-full items-center justify-center text-[var(--text-faint)] hover:bg-[var(--bg-hover)] hover:text-[var(--text)] disabled:opacity-40"
           >
-            <ChevronUp size={9} />
+            <Plus size={10} />
           </button>
           <button
             type="button"
@@ -510,7 +542,7 @@ export function NumField({
             onClick={() => bump(-step)}
             className="flex h-1/2 w-full items-center justify-center text-[var(--text-faint)] hover:bg-[var(--bg-hover)] hover:text-[var(--text)] disabled:opacity-40"
           >
-            <ChevronDown size={9} />
+            <Minus size={10} />
           </button>
         </span>
       </div>
@@ -520,8 +552,9 @@ export function NumField({
 
 /**
  * A type measure that is not only a number (line height, letter spacing): "Auto", a percentage, px — and for a line
- * height a bare multiple (see lib/type-metrics). Dragged by its mark and stepped by ↑↓ in its own unit; typed, the
- * picture follows as it reads; Enter or leaving keeps it, Esc gives up. For several things, what is typed goes to each.
+ * height a bare multiple (see lib/type-metrics). Hold Alt and drag its mark sideways (Shift ten times coarser), or step
+ * it by ↑↓ (Shift ×10), or by the wheel while it has the focus; typed, the picture follows as it reads; Enter or
+ * leaving keeps it, Esc gives up. For several things, what is typed goes to each.
  */
 export function MetricField({
   label, prefix, kind, value, placeholder, onPreview, onCommit, onRevert,
@@ -544,8 +577,11 @@ export function MetricField({
   const [raw, setRaw] = React.useState(shown);
   const [focused, setFocused] = React.useState(false);
   const [dragging, setDragging] = React.useState(false);
+  const fieldRef = React.useRef<HTMLDivElement | null>(null);
   const inputRef = React.useRef<HTMLInputElement | null>(null);
   const drag = React.useRef<{ x: number; start: Metric | undefined; moved: boolean } | null>(null);
+  /* 同 NumField：拖完补的那一下 click 不选中 */
+  const clickedAfterDrag = React.useRef(false);
   const previewed = React.useRef(false);
   const cancelled = React.useRef(false);
   /* 输入法合成中的键入不算，也不每个按键都推预览：同 NumField，见上面的注释 */
@@ -591,19 +627,41 @@ export function MetricField({
     finish(m);
   };
   const typedNow = () => parseMetric(kind, raw, auto) ?? metric;
+  /* 滚轮同 NumField：只有框获得焦点时才吃滚动并步进，滚完一拍即写回 */
+  const wheelTurn = React.useRef((_by: number) => {});
+  wheelTurn.current = (by) => finish(stepMetric(kind, typedNow(), by));
+  React.useEffect(() => {
+    const el = fieldRef.current;
+    if (!el) return undefined;
+    const onWheel = (e: WheelEvent) => {
+      const by = wheelAdjust(inputRef.current === document.activeElement, wheelPixels(e), 1, { shift: e.shiftKey });
+      if (by == null) return;
+      e.preventDefault();
+      wheelTurn.current(by);
+    };
+    el.addEventListener('wheel', onWheel, { passive: false });
+    return () => el.removeEventListener('wheel', onWheel);
+  }, []);
   const scrubbed = (d: { start: Metric | undefined }, dx: number, shift: boolean) => {
     const m = stepMetric(kind, d.start, Math.round(dx / 4) * (shift ? 10 : 1));
     setRaw(showMetric(m, auto));
     return m;
   };
+  const alt = useAltHeld();
   return (
     <Tooltip label={label}>
-      <div className={`${FIELD} ${dragging ? 'ring-[var(--border-strong)]' : ''}`}>
+      <div ref={fieldRef} className={`${FIELD} ${dragging ? 'ring-[var(--border-strong)]' : ''}`}>
         <span
           aria-hidden
-          className={`${PREFIX} cursor-ew-resize touch-none hover:text-[var(--text)]`}
+          /* 同 NumField：Alt 才是拖拽门，光标也只在按住 Alt 时点出来；普通点击照旧聚焦全选 */
+          className={`${PREFIX} touch-none hover:text-[var(--text)] ${alt ? 'cursor-ew-resize' : ''}`}
+          onClick={() => {
+            if (clickedAfterDrag.current) { clickedAfterDrag.current = false; return; }
+            inputRef.current?.focus();
+            inputRef.current?.select();
+          }}
           onPointerDown={(e) => {
-            if (e.button !== 0 || e.currentTarget.closest('fieldset:disabled')) return;
+            if (e.currentTarget.closest('fieldset:disabled') || !pressDrags(e)) return;
             e.preventDefault();
             drag.current = { x: e.clientX, start: typedNow(), moved: false };
             e.currentTarget.setPointerCapture(e.pointerId);
@@ -623,6 +681,7 @@ export function MetricField({
             setDragging(false);
             if (!d) return;
             if (!d.moved) { inputRef.current?.focus(); inputRef.current?.select(); return; }
+            clickedAfterDrag.current = true;
             finish(scrubbed(d, e.clientX - d.x, e.shiftKey));
           }}
           onPointerCancel={() => { drag.current = null; setDragging(false); revert(); }}

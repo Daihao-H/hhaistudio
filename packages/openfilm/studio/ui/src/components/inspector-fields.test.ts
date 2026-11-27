@@ -1,0 +1,62 @@
+/** The number field as it is drawn: + / − beside it, and no drag cursor until Alt is down. */
+import { after, test } from 'node:test';
+import assert from 'node:assert/strict';
+import { fileURLToPath } from 'node:url';
+import React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { createServer, type ViteDevServer } from 'vite';
+
+const uiRoot = fileURLToPath(new URL('../../', import.meta.url));
+
+/* The field components, loaded through Vite as the app loads them: one server for the file, closed after it. */
+let server: ViteDevServer | undefined;
+async function fields(): Promise<Record<string, any>> {
+  server ??= await createServer({
+    configFile: fileURLToPath(new URL('../../vite.config.ts', import.meta.url)),
+    root: uiRoot,
+    server: { middlewareMode: true },
+    appType: 'custom',
+    logLevel: 'error',
+  });
+  return server.ssrLoadModule('/src/components/inspector-fields.tsx');
+}
+after(async () => { await server?.close(); });
+
+test('the number field steps by + and − buttons, drawn as those glyphs and kept out of the Tab order', async () => {
+  const { NumField } = await fields();
+  const markup = renderToStaticMarkup(React.createElement(NumField, {
+    label: 'Width', value: 10, step: 2, unit: '%', onCommit: () => {},
+  }));
+  assert.match(markup, /aria-label="Width \+"/);
+  assert.match(markup, /aria-label="Width −"/);
+  assert.match(markup, /lucide-plus/, 'the up chevron is a + now');
+  assert.match(markup, /lucide-minus/, 'the down chevron is a − now');
+  assert.doesNotMatch(markup, /lucide-chevron-up|lucide-chevron-down/);
+  /* a mouse convenience, not a stop on the way through a panel by keyboard */
+  assert.equal((markup.match(/tabindex="-1"/g) ?? []).length, 2);
+  assert.match(markup, /data-insp-field/);
+  assert.match(markup, /type="text"/);
+});
+
+test('no drag cursor until Alt is down — the number field and the type measure alike', async () => {
+  const { NumField, MetricField } = await fields();
+  const markup = [
+    renderToStaticMarkup(React.createElement(NumField, { label: 'Width', value: 10, onCommit: () => {} })),
+    renderToStaticMarkup(React.createElement(MetricField, {
+      label: 'Line height', prefix: 'LH', kind: 'line-height', value: { n: 1.4, unit: '' },
+      onPreview: () => {}, onCommit: () => {}, onRevert: () => {},
+    })),
+  ].join('\n');
+  assert.doesNotMatch(markup, /cursor-ew-resize/, 'a sideways cursor on hover would say "drag me" all the time');
+  /* the marks are still there to be pressed (and to focus the field by a plain click) */
+  assert.equal((markup.match(/touch-none/g) ?? []).length, 2);
+});
+
+test('a disabled number field keeps its buttons, disabled, so a step cannot be clicked through', async () => {
+  const { NumField } = await fields();
+  const markup = renderToStaticMarkup(React.createElement(NumField, {
+    label: 'Rotation', value: 0, disabled: true, onCommit: () => {},
+  }));
+  assert.match(markup, /aria-label="Rotation \+"[^>]*disabled/);
+  assert.match(markup, /aria-label="Rotation −"[^>]*disabled/);
+});
