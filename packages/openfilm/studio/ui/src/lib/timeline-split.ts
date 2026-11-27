@@ -7,16 +7,17 @@
  * ends a millisecond past where the rest starts, and the two overlap.
  */
 import { curveDuration, curveSourceAtTime, curveWindow, type SpeedCurvePoint } from './clip-speed.ts';
+import { cropTimeRemap, timeRemapDuration, timeRemapSourceRange, type ClipTimeRemap } from '../../../../src/time-remap.mjs';
 
 export type SplitHalves = {
-  left: { end: number; speedCurve?: SpeedCurvePoint[] };
+  left: { start?: number; end: number; speedCurve?: SpeedCurvePoint[]; timeRemap?: ClipTimeRemap };
   /** `end` only when the clip writes one: without, the rest plays to the end of its file */
-  right: { start: number; end?: number; at: number; speedCurve?: SpeedCurvePoint[] };
+  right: { start: number; end?: number; at: number; speedCurve?: SpeedCurvePoint[]; timeRemap?: ClipTimeRemap };
 };
 
 export function splitHalves(
   block: {
-    startMs: number; endMs: number; speed?: number; speedCurve?: readonly SpeedCurvePoint[]; trimTo?: number;
+    startMs: number; endMs: number; speed?: number; speedCurve?: readonly SpeedCurvePoint[]; timeRemap?: ClipTimeRemap; trimTo?: number;
     anchor?: { trimFrom?: number; parentStartMs: number };
   },
   atMs: number,
@@ -27,6 +28,34 @@ export function splitHalves(
   const startMs = Math.round(block.startMs);
   const fromMs = Math.round((block.anchor?.trimFrom ?? 0) * 1000);
   const ends = sourceEnd != null && Number.isFinite(sourceEnd);
+  if (block.timeRemap?.enable && !block.speedCurve?.length) {
+    const lastSource = block.timeRemap.keyframes.at(-1)?.srcTime ?? 0;
+    const sourceLength = ends ? sourceEnd * 1000 - fromMs
+      : block.trimTo != null ? block.trimTo * 1000 - fromMs
+        : Math.round(Math.max(lastSource, ...block.timeRemap.keyframes.map((point) => point.srcTime)) * 1000);
+    const duration = timeRemapDuration(block.timeRemap);
+    const cut = Math.round(atMs - startMs) / 1000;
+    if (!(sourceLength > 0 && duration > 0 && cut > 0 && cut < duration && atMs > startMs && atMs < startMs + (block.endMs - block.startMs))) return null;
+    const leftRemap = cropTimeRemap(block.timeRemap, 0, cut, sourceLength / 1000);
+    const rightRemap = cropTimeRemap(block.timeRemap, cut, duration, sourceLength / 1000);
+    const leftRange = timeRemapSourceRange(block.timeRemap, 0, cut, sourceLength / 1000);
+    const rightRange = timeRemapSourceRange(block.timeRemap, cut, duration, sourceLength / 1000);
+    if (!leftRemap || !rightRemap || !leftRange || !rightRange) return null;
+    const leftMs = Math.round(timeRemapDuration(leftRemap) * 1000);
+    return {
+      left: {
+        ...(leftRange.from > 0 ? { start: (fromMs + Math.round(leftRange.from * 1000)) / 1000 } : {}),
+        end: (fromMs + Math.round(leftRange.to * 1000)) / 1000,
+        timeRemap: leftRemap,
+      },
+      right: {
+        start: (fromMs + Math.round(rightRange.from * 1000)) / 1000,
+        ...(ends ? { end: (fromMs + Math.round(rightRange.to * 1000)) / 1000 } : {}),
+        at: (startMs - (block.anchor?.parentStartMs ?? 0) + leftMs) / 1000,
+        timeRemap: rightRemap,
+      },
+    };
+  }
   if (block.speedCurve?.length) {
     const speedCurve = block.speedCurve;
     const total = ends ? sourceEnd! * 1000 - fromMs : (block.trimTo ?? 0) * 1000 - fromMs;

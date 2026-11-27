@@ -15,7 +15,7 @@ import { applyOps } from '../../../server/ops.mjs';
 import { readMotion, withPreset } from '../../../../src/clip-motion.mjs';
 import { PARTS, compoundFolder, compoundOf, dissolvedOf, srcInto, srcOutOf } from '../../../server/compound.mjs';
 import type { FilmValue } from '../../../server/ops.mjs';
-import { api, ApiError, PREFS_EVENT, projectEvents, type Clip, type Film, type Listing, type Op, type ProjectFilm, type ProjectSettings, type SavedGroupClip, type SeparationStem } from '@/api';
+import { api, ApiError, PREFS_EVENT, projectEvents, type Clip, type ClipTimeRemap, type Film, type Listing, type Op, type ProjectFilm, type ProjectSettings, type SavedGroupClip, type SeparationStem } from '@/api';
 import { useLanguage, useT } from '@/i18n';
 import { useFilm, type OutsideStep, type Step } from '@/editor/use-film';
 import { Player } from '@/editor/player';
@@ -36,6 +36,7 @@ import { isLibraryText, layoutTracks, type TimelineBlock, type TimelineTrack } f
 import { organizeTracks } from '@/lib/organize-tracks';
 import { useAgentWorking } from '@/lib/agent-working';
 import { filmClipHeard, filmClipKind, filmDocLoc, filmSrcIsPage, filmSrcKind, filmTrackBadges, parseFilmDocLoc, type FilmBox, type FilmDoc, type FilmOverride } from '@/lib/film';
+import { applyTimeRemapPreview } from '@/lib/time-remap-preview';
 import { setMarksOf } from '@/lib/source-marks';
 import { exactRate, footageFps, setTimecodeFps, snapToFrame, stepFrames } from '@/lib/timecode';
 import { JUMP_FRAMES, loopBack, playStart, shuttleRate } from '@/lib/timeline-keys';
@@ -61,7 +62,7 @@ import { apartOnTracks, stackClipEdit, toggleClipEdits, type ClipEdit } from '@/
 import { mediaFetch, useMediaImages } from '@/lib/media-queue';
 import { clipboardItemsOf, clipboardNow, laneOfBlock, pasteEdit, type TimelineClipboardItem } from '@/lib/timeline-clipboard';
 import {
-  editModelOf, freshLink, linkedIds, magnetOn, mainTrackOf, planDetachAudio, planMove, planRippleTrim, planRoom, planSpeed, slowestSpeed, type EditMode,
+  editModelOf, freshLink, linkedIds, magnetOn, mainTrackOf, planDetachAudio, planMove, planRippleTrim, planRoom, planSpeed, planTimeRemap, slowestSpeed, type EditMode,
   planCutRange,
 } from '@/lib/timeline-edit';
 import { readTimelinePrefs, switchesOf } from '@/lib/timeline-prefs';
@@ -386,9 +387,13 @@ export function ProjectView({ projectId, onProject, onLeave }: {
   /* the film with every edit made here, at once: an edit begun before the one before it was drawn (a color typed,
      then a stroke added with the same click) starts from it, not from the film before it */
   const filmRef = React.useRef<Film | null>(initial?.value ?? null);
+  const [remapDraft, setRemapDraft] = React.useState<{ loc: string; value: ClipTimeRemap } | null>(null);
+  const remapDraftRef = React.useRef(remapDraft);
+  remapDraftRef.current = remapDraft;
   const film = useFilm(projectId, initial, React.useCallback((value: Film, kind: 'edit' | 'server', head?: string) => {
     filmRef.current = value;
-    preview.current?.update(value, head);
+    const draft = remapDraftRef.current;
+    preview.current?.update(draft ? applyTimeRemapPreview(value, draft.loc, draft.value) : value, head);
     if (kind === 'server') {
       const found = droppedOverrides(lastServerDoc.current as unknown as FilmDoc, value as unknown as FilmDoc);
       if (found.length) setDropped(found);
@@ -427,7 +432,7 @@ export function ProjectView({ projectId, onProject, onLeave }: {
   const [stagedProblems, setStagedProblems] = React.useState<Map<string, StageProblem>>(new Map());
   const [queueOpen, setQueueOpen] = React.useState(false);
   /* another project's drops must never land in this one */
-  React.useEffect(() => { setStaged([]); setStagedProblems(new Map()); setQueueOpen(false); }, [projectId]);
+  React.useEffect(() => { setStaged([]); setStagedProblems(new Map()); setQueueOpen(false); setRemapDraft(null); remapDraftRef.current = null; }, [projectId]);
   React.useEffect(() => {
     const clear = () => { setStaged([]); setQueueOpen(false); };
     window.addEventListener('pagehide', clear);
@@ -665,6 +670,15 @@ export function ProjectView({ projectId, onProject, onLeave }: {
 
   /* ── transport: the sound is the clock; the picture follows it, drawn in the preview from the player's line ── */
   const player = React.useRef(new Player());
+  const previewRemap = React.useCallback((loc: string, remap: ClipTimeRemap | null) => {
+    const draft = remap ? { loc, value: remap } : null;
+    remapDraftRef.current = draft;
+    setRemapDraft(draft);
+    const value = filmRef.current;
+    if (!value) return;
+    preview.current?.update(draft ? applyTimeRemapPreview(value, draft.loc, draft.value) : value);
+    preview.current?.seek(player.current.time());
+  }, []);
   React.useEffect(() => {
     const p = player.current;
     p.onAnchor = (anchor) => preview.current?.play?.(anchor);
@@ -1350,6 +1364,20 @@ export function ProjectView({ projectId, onProject, onLeave }: {
     /* a locked track is the person's: nothing on it changes, whichever way the edit came (the picture, the inspector) */
     if (lockedEdits(asked, current).length) return Promise.resolve(t('timeline.trackLocked'));
     const edits = apartOnTracks(asked, blocksRef.current);
+    const remap = edits.find((e) => e.prop === 'timeRemap');
+    if (remap) {
+      const id = clipIdAt(current, remap.loc);
+      if (!id) return Promise.resolve(t('timeline.editFail'));
+      const model = editModel();
+      const prefs = readTimelinePrefs();
+      const track = tracksRef.current.find((row) => row.blocks.some((block) => block.clipId === id));
+      const plan = planTimeRemap(model, id, remap.value as ClipTimeRemap | null, {
+        ripple: track?.docIndex != null && magnetOn(model, track.docIndex, prefs.magnet),
+        ...switchesOf(prefs),
+      });
+      if (!plan.ops.length) return Promise.resolve(t('timeline.editFail'));
+      return edit(plan.ops, 'history.stepTimeRemap', quiet);
+    }
     const mapped = edits.map((e) => ({ clip: clipIdAt(current, e.loc), prop: e.prop, value: e.value }));
     if (mapped.some((e) => !e.clip)) return Promise.resolve(t('timeline.editFail'));
     return edit([{ op: 'props', edits: mapped as { clip: string; prop: string; value: never }[] }], editStepLabel(edits, tracksRef.current), quiet);
@@ -6016,6 +6044,7 @@ export function ProjectView({ projectId, onProject, onLeave }: {
                       speedFloorOf={speedFloorOf}
                       onEditClips={editClips}
                       width={inspectorShownWidth}
+                      playheadMs={timeMs}
                       onEditStyle={editStageStyle}
                       onEditSimilar={editStageStyleSimilar}
                       countSimilar={countSimilar}
@@ -6037,6 +6066,7 @@ export function ProjectView({ projectId, onProject, onLeave }: {
                       motionSection={motionSection}
                       clipLookOf={clipLookOf}
                       onPreviewLook={previewLook}
+                      onPreviewRemap={previewRemap}
                       fxClipOf={fxClipOf}
                       fxActions={fxActions}
                       onStartCrop={startStageCrop}
@@ -6156,6 +6186,7 @@ export function ProjectView({ projectId, onProject, onLeave }: {
                     crumb={loaded?.outer ? { outer: loaded.outer.name, name: loaded.outer.folder, onBack: () => onProject(loaded.outer!.id) } : null}
                     onEditBlocks={editBlocks}
                     onEditOps={guardedEditOps}
+                    onRemapPreview={previewRemap}
                     links={clipLinks}
                     fades={clipFades}
                     transitions={filmTransitions}

@@ -1,14 +1,134 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter, once } from 'node:events';
+import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { get } from 'node:http';
 import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { launch, listenLocal, presentsVideo, serve, vulkanFirst } from './host.mjs';
+import { launch, listenLocal, presentsVideo, serve, vulkanFirst, frameTable } from './host.mjs';
 import { locate } from './shared.mjs';
+
+const hasFfTools = ['ffmpeg', 'ffprobe'].every((tool) => spawnSync(tool, ['-version'], { stdio: 'ignore' }).status === 0);
+
+/** A tiny real video whose decoded presentation times are one tenth of a second apart. */
+function makeCfr(root) {
+  const file = join(root, 'cfr.mp4');
+  execFileSync('ffmpeg', ['-v', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=size=64x64:rate=10:duration=1',
+    '-c:v', 'mpeg4', '-pix_fmt', 'yuv420p', file]);
+  return file;
+}
+
+/** A tiny real VFR video: six frames kept at irregular positions in a 20 fps source. */
+function makeVfr(root) {
+  const file = join(root, 'vfr.mp4');
+  execFileSync('ffmpeg', ['-v', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=size=64x64:rate=20:duration=1',
+    '-vf', "select='eq(n,0)+eq(n,1)+eq(n,4)+eq(n,5)+eq(n,10)+eq(n,14)'", '-fps_mode', 'vfr',
+    '-c:v', 'mpeg4', '-pix_fmt', 'yuv420p', file]);
+  return file;
+}
+
+/** Times are decimal seconds from ffprobe; compare the small representation error rather than requiring strings. */
+function assertSeconds(actual, expected) {
+  assert.ok(actual.length === expected.length, `${actual.length} values, expected ${expected.length}`);
+  actual.forEach((value, index) => assert.ok(Math.abs(value - expected[index]) < 1e-6,
+    `${value} at ${index}, expected ${expected[index]}`));
+}
+
+test('frameTable reports a CFR video\'s actual decoded PTS, complete durations and a stable cached probe', {
+  skip: !hasFfTools && 'no ffmpeg/ffprobe', timeout: 60_000,
+}, async (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'of-host-frames-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const file = makeCfr(root);
+  const probe = frameTable(file);
+  assert.equal(frameTable(file), probe, 'the same file version shares one probe');
+  const table = await probe;
+  assert.ok(table);
+  assert.deepEqual(Object.keys(table).sort(), ['frames', 'nominalFps']);
+  assert.equal(table.nominalFps, 10);
+  assert.equal(table.frames.length, 10);
+  assert.deepEqual(table.frames.map((f) => Object.keys(f).sort()), Array.from({ length: 10 }, () => ['duration', 'frame', 'time']));
+  assert.deepEqual(table.frames.map((f) => f.frame), [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
+  assertSeconds(table.frames.map((f) => f.time), [0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9]);
+  assertSeconds(table.frames.map((f) => f.duration), [0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1]);
+  assertSeconds([table.frames.reduce((end, f) => Math.max(end, f.time + f.duration), 0)], [1]);
+});
+
+test('frameTable preserves irregular VFR presentation times and derives each duration from the next PTS', {
+  skip: !hasFfTools && 'no ffmpeg/ffprobe', timeout: 60_000,
+}, async (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'of-host-vfr-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const table = await frameTable(makeVfr(root));
+  assert.ok(table);
+  assert.equal(table.frames.length, 6);
+  assert.deepEqual(table.frames.map((f) => f.frame), [0, 1, 2, 3, 4, 5]);
+  assertSeconds(table.frames.map((f) => f.time), [0, 0.05, 0.2, 0.25, 0.5, 0.7]);
+  assertSeconds(table.frames.map((f) => f.duration), [0.05, 0.15, 0.05, 0.25, 0.2, 0.05]);
+  assertSeconds([table.frames.reduce((end, f) => Math.max(end, f.time + f.duration), 0)], [0.75]);
+});
+
+test('folderFiles serves __film/frame-table beside frame-duration with the same root-relative of address', {
+  skip: !hasFfTools && 'no ffmpeg/ffprobe', timeout: 60_000,
+}, async (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'of-host-frame-endpoint-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const file = makeCfr(root);
+  const expected = await frameTable(file);
+  const site = await serve(root);
+  t.after(() => site.close());
+  for (const prefix of ['', '/nested/']) {
+    const query = new URLSearchParams({ of: '/cfr.mp4' });
+    const response = await fetch(`${site.url}${prefix || '/'}__film/frame-table?${query}`);
+    assert.equal(response.status, 200);
+    assert.match(response.headers.get('content-type') ?? '', /application\/json/);
+    assert.equal(response.headers.get('cache-control'), 'no-store');
+    assert.deepEqual(await response.json(), expected);
+  }
+});
+
+test('frameTable and its endpoint answer null for missing, malformed or out-of-root files', async (t) => {
+  const scratch = mkdtempSync(join(tmpdir(), 'of-host-frame-missing-'));
+  const root = join(scratch, 'film');
+  mkdirSync(root);
+  t.after(() => rmSync(scratch, { recursive: true, force: true }));
+  const outside = join(scratch, 'outside.mp4');
+  writeFileSync(outside, 'not a video');
+  const invalid = join(root, 'invalid.mp4');
+  writeFileSync(invalid, 'not a video');
+  assert.equal(await frameTable(join(root, 'missing.mp4')), null);
+  assert.equal(await frameTable(invalid), null);
+  const site = await serve(root);
+  t.after(() => site.close());
+  for (const of of ['/missing.mp4', '/invalid.mp4', '/../outside.mp4', '/..\\outside.mp4', '/%E0%A4%A', '']) {
+    const response = await fetch(`${site.url}/__film/frame-table?${new URLSearchParams({ of })}`);
+    assert.equal(response.status, 200);
+    assert.match(response.headers.get('content-type') ?? '', /application\/json/);
+    assert.equal(await response.json(), null, JSON.stringify(of));
+  }
+});
+
+test('the film host serves the shared time-remap modules imported by film-doc', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'of-host-remap-'));
+  const site = await serve(root);
+  try {
+    for (const [file, exported] of [
+      ['time-remap.mjs', 'sampleTimeRemap'],
+      ['time-remap-frames.mjs', 'planRemapFrame'],
+    ]) {
+      const response = await fetch(`${site.url}/__film/${file}`);
+      assert.equal(response.status, 200);
+      assert.match(response.headers.get('content-type') ?? '', /javascript/);
+      assert.match(await response.text(), new RegExp(`export function ${exported}`));
+    }
+  } finally {
+    await site.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
 
 test('cancelled media requests close their files so the project can be renamed', { timeout: 10000 }, async (t) => {
   const scratch = mkdtempSync(join(tmpdir(), 'of-host-cancel-'));

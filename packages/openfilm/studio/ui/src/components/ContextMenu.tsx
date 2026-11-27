@@ -15,8 +15,8 @@
  *     worked with a mouse, those actions would not exist for keyboard users.
  *   · **Disabled items stay in place** and can say why (`hint`). If they vanished, the same
  *     spot would be "Delete" this time and "Duplicate" the next, and muscle memory could not keep up.
- *   · **Submenus** open as a separate panel so they do not stretch the parent's width.
- *     Clicking inside a submenu does not count as "clicking outside".
+ *   · **Submenus** open as separate panels so they do not stretch the parent's width. Every level
+ *     is portaled and positioned independently, and clicking inside any panel is not "outside".
  */
 import * as React from 'react';
 import { createPortal } from 'react-dom';
@@ -55,10 +55,284 @@ function isItem(e: ContextMenuEntry): e is ContextMenuItem {
   return !('separator' in e);
 }
 
+function canOpenSubmenu(item: ContextMenuItem): boolean {
+  return !item.disabled && !!item.submenu?.some((entry) => isItem(entry) && !entry.disabled);
+}
+
+/** Keep the established root ids; deeper panels need a depth qualifier because item ids may repeat. */
+function itemId(depth: number, id: string): string {
+  return depth === 0 ? `ctxmenu-${id}` : depth === 1 ? `ctxmenu-sub-${id}` : `ctxmenu-sub-${depth}-${id}`;
+}
+
+interface MenuNavigation {
+  /** For each open panel, the usable-item index in its parent that opened it. */
+  path: number[];
+  /** Keyboard/hover item in each panel; -1 means no current item. */
+  active: number[];
+  /** The panel that currently owns the keyboard. Hover can open a panel without moving focus. */
+  focusDepth: number;
+}
+
+interface MenuPanelProps {
+  depth: number;
+  items: readonly ContextMenuEntry[];
+  dense: boolean;
+  nav: MenuNavigation;
+  anchorId?: string;
+  x?: number;
+  y?: number;
+  align?: 'start' | 'end';
+  flipTo?: number;
+  registerPanel: (depth: number, el: HTMLDivElement | null) => void;
+  onHover: (depth: number, index: number, open: boolean) => void;
+  onStep: (depth: number, index: number, open: boolean) => void;
+  onOpen: (depth: number, index: number) => void;
+  onBack: (depth: number) => void;
+  onRun: (item: ContextMenuItem) => void;
+}
+
+function MenuPanel({
+  depth,
+  items,
+  dense,
+  nav,
+  anchorId,
+  x,
+  y,
+  align,
+  flipTo,
+  registerPanel,
+  onHover,
+  onStep,
+  onOpen,
+  onBack,
+  onRun,
+}: MenuPanelProps) {
+  const entries = React.useMemo(() => tidySeparators(items), [items]);
+  const usable = React.useMemo(
+    () => entries.filter((entry): entry is ContextMenuItem => isItem(entry) && !entry.disabled),
+    [entries],
+  );
+  const ref = React.useRef<HTMLDivElement | null>(null);
+  const [pos, setPos] = React.useState<{ left: number; top: number } | null>(null);
+  const active = nav.active[depth] ?? -1;
+  const openIndex = nav.path[depth];
+  const openItem = openIndex === undefined ? undefined : usable[openIndex];
+  const submenu = openItem && canOpenSubmenu(openItem) ? openItem.submenu : undefined;
+  const focused = nav.focusDepth === depth;
+  const isRoot = depth === 0;
+  /* Submenus have always used the roomier rows, including when the root was opened dense. */
+  const tight = dense && isRoot;
+
+  /* Measure after layout, then flip and clamp. A submenu hangs off its own parent row, not off
+     the pointer or the previous panel, so each depth can independently choose the other side. */
+  React.useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const { width, height } = el.getBoundingClientRect();
+    const viewport = { width: window.innerWidth, height: window.innerHeight };
+    if (isRoot) {
+      const at = menuPosition({
+        at: { x: x ?? 0, y: y ?? 0 },
+        size: { width, height },
+        viewport,
+        align,
+        flipTo,
+      });
+      setPos({ left: at.left, top: at.top });
+      return;
+    }
+    const anchor = anchorId ? document.getElementById(anchorId) : null;
+    const rect = anchor?.getBoundingClientRect();
+    if (!rect) {
+      setPos(null);
+      return;
+    }
+    const gap = 4;
+    /* Prefer the row's right side. Flipping must put the panel beyond the row's left side,
+       not merely subtract the width from the preferred coordinate (which would overlap it). */
+    let left = rect.right + gap;
+    if (left + width > viewport.width - MENU_EDGE) left = rect.left - width - gap;
+    let top = rect.top;
+    if (top + height > viewport.height - MENU_EDGE && rect.bottom + gap > viewport.height - rect.top) {
+      top = rect.bottom + gap - height;
+    }
+    setPos({
+      left: Math.max(MENU_EDGE, Math.min(left, viewport.width - width - MENU_EDGE)),
+      top: Math.max(MENU_EDGE, Math.min(top, viewport.height - height - MENU_EDGE)),
+    });
+  }, [anchorId, align, entries, flipTo, isRoot, x, y]);
+
+  /* A hidden panel cannot take focus. Wait until measurement has made it visible, and only pull
+     focus into the layer that owns the keyboard (mouse-hover may open a deeper layer without it). */
+  React.useLayoutEffect(() => {
+    if (focused && pos) ref.current?.focus({ preventScroll: true });
+  }, [focused, pos]);
+
+  const onKeyDown = (e: React.KeyboardEvent): void => {
+    if (!['ArrowDown', 'ArrowUp', 'Home', 'End', 'ArrowRight', 'ArrowLeft', 'Enter', ' '].includes(e.key)) return;
+    /* Panels are nested React components even though their DOM nodes are siblings in body. Do not
+       let a child's key run the same navigation again in each ancestor. */
+    e.stopPropagation();
+    if (!usable.length) {
+      e.preventDefault();
+      return;
+    }
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      const next = menuStep(active, e.key === 'ArrowDown' ? 1 : -1, usable.length);
+      const item = usable[next];
+      onStep(depth, next, !!item && canOpenSubmenu(item));
+    } else if (e.key === 'Home' || e.key === 'End') {
+      e.preventDefault();
+      onStep(depth, e.key === 'Home' ? 0 : usable.length - 1, false);
+    } else if (e.key === 'ArrowRight' || e.key === 'Enter' || e.key === ' ') {
+      const item = usable[active];
+      if (!item) return;
+      e.preventDefault();
+      if (item.submenu) {
+        if (canOpenSubmenu(item)) onOpen(depth, active);
+      } else {
+        onRun(item);
+      }
+    } else if (e.key === 'ArrowLeft' && depth > 0) {
+      e.preventDefault();
+      onBack(depth);
+    }
+  };
+
+  const activeId = active >= 0 && usable[active] ? itemId(depth, usable[active]!.id) : undefined;
+  const panel = tight
+    ? 'min-w-[136px] rounded-lg py-[3px]'
+    : isRoot
+      ? 'min-w-[184px] rounded-xl py-1'
+      : 'min-w-[168px] rounded-xl py-1';
+  const row = tight
+    ? 'gap-2 px-2.5 py-[5px] text-[12px]'
+    : isRoot
+      ? 'gap-2.5 px-3 py-[7px] text-[13px]'
+      : 'gap-2.5 px-3 py-[7px] text-[13px]';
+
+  return (
+    <>
+      <div
+        ref={(el) => {
+          ref.current = el;
+          registerPanel(depth, el);
+        }}
+        role="menu"
+        tabIndex={-1}
+        aria-orientation="vertical"
+        {...(activeId ? { 'aria-activedescendant': activeId } : {})}
+        onKeyDown={onKeyDown}
+        /* A portal's synthetic events still travel through its React owner. A menu click is its
+           own business, not a click on the timeline card or dialog underneath. */
+        onClick={(e) => e.stopPropagation()}
+        onPointerDown={(e) => e.stopPropagation()}
+        /* above every dialog it can be opened in (the Projects window is z-10050); taller than the window, it scrolls */
+        className={`fixed ${isRoot ? 'z-[10060]' : 'z-[10061]'} overflow-y-auto overflow-x-hidden border border-[var(--border)] bg-[var(--bg-raised)] shadow-[var(--shadow-lg)] outline-none ${panel}`}
+        style={{
+          left: pos?.left ?? (isRoot ? x : 0),
+          top: pos?.top ?? (isRoot ? y : 0),
+          maxHeight: `calc(100vh - ${2 * MENU_EDGE}px)`,
+          /* Hidden until measured: the first frame would be painted at the un-adjusted position, and it would be seen flashing off screen. */
+          visibility: pos ? 'visible' : 'hidden',
+          animation: isRoot && pos ? 'openfilm-rise 0.12s ease-out both' : undefined,
+        }}
+      >
+        {entries.map((entry, entryIndex) => {
+          if (!isItem(entry)) {
+            return <div key={`${entry.id}-${entryIndex}`} className={`h-px bg-[var(--border)] ${tight ? 'my-[3px]' : 'my-1'}`} />;
+          }
+          const idx = usable.indexOf(entry);
+          const hasCheck = entry.checked !== undefined;
+          const open = !!entry.submenu && openItem?.id === entry.id;
+          return (
+            <button
+              key={`${entry.id}-${entryIndex}`}
+              id={itemId(depth, entry.id)}
+              type="button"
+              role="menuitem"
+              disabled={entry.disabled}
+              title={entry.disabled ? entry.hint : undefined}
+              aria-disabled={entry.disabled}
+              aria-haspopup={entry.submenu ? 'menu' : undefined}
+              aria-expanded={entry.submenu ? open : undefined}
+              /* Moving the mouse over an item moves the keyboard position there too: if the two
+                 pointers drifted apart, Enter would run a different item (the eye sees this one
+                 lit while the keyboard sits elsewhere). Hovering back into a parent also drops
+                 every panel below it. */
+              onPointerEnter={() => onHover(depth, idx, canOpenSubmenu(entry))}
+              onClick={() => {
+                if (entry.submenu) {
+                  if (canOpenSubmenu(entry)) onHover(depth, idx, true);
+                } else {
+                  onRun(entry);
+                }
+              }}
+              className={`flex w-full items-center text-left transition ${row} ${
+                entry.disabled
+                  ? 'cursor-default text-[var(--text-faint)]'
+                  : entry.danger
+                    ? 'text-[var(--err)]'
+                    : 'text-[var(--text)]'
+              } ${idx >= 0 && idx === active && !entry.disabled ? 'bg-[var(--bg-hover)]' : ''}`}
+            >
+              {hasCheck ? (
+                <span
+                  className={`flex shrink-0 justify-center text-[var(--brand-wind-mid)] ${
+                    tight ? 'w-[11px] text-[11px]' : 'w-[14px] text-[12px]'
+                  }`}
+                  aria-hidden
+                >
+                  {entry.checked ? '✓' : ''}
+                </span>
+              ) : entry.icon ? (
+                <span className={`flex shrink-0 justify-center ${tight ? 'w-[13px]' : 'w-[15px]'}`}>
+                  {entry.icon}
+                </span>
+              ) : null}
+              {entry.note ? (
+                <span className="flex min-w-0 max-w-[260px] flex-1 flex-col">
+                  <span className="truncate">{entry.label}</span>
+                  <span className="mt-0.5 whitespace-normal text-[11.5px] leading-snug text-[var(--text-faint)]">{entry.note}</span>
+                </span>
+              ) : (
+                <span className="min-w-0 flex-1 truncate">{entry.label}</span>
+              )}
+              {entry.shortcut ? (
+                <span className="shrink-0 text-[11px] text-[var(--text-faint)]">{entry.shortcut}</span>
+              ) : null}
+              {entry.submenu ? (
+                <span className="shrink-0 text-[12px] text-[var(--text-faint)]" aria-hidden>›</span>
+              ) : null}
+            </button>
+          );
+        })}
+      </div>
+      {openItem && submenu ? (
+        <MenuPanel
+          depth={depth + 1}
+          items={submenu}
+          dense={dense}
+          nav={nav}
+          anchorId={openItem ? itemId(depth, openItem.id) : undefined}
+          registerPanel={registerPanel}
+          onHover={onHover}
+          onStep={onStep}
+          onOpen={onOpen}
+          onBack={onBack}
+          onRun={onRun}
+        />
+      ) : null}
+    </>
+  );
+}
+
 export function ContextMenu({
   x,
   y,
-  items: given,
+  items,
   onClose,
   dense = false,
   align = 'start',
@@ -86,108 +360,101 @@ export function ContextMenu({
   /** The button that opened it: a press on it is not an outside click (the button toggles the menu itself). */
   trigger?: React.RefObject<HTMLElement | null>;
 }) {
-  const items = React.useMemo(() => tidySeparators(given), [given]);
-  const ref = React.useRef<HTMLDivElement | null>(null);
-  const subRef = React.useRef<HTMLDivElement | null>(null);
-  const itemEls = React.useRef(new Map<string, HTMLButtonElement>());
-  const [pos, setPos] = React.useState<{ left: number; top: number } | null>(null);
-  const [openSub, setOpenSub] = React.useState<string | null>(null);
-  const openSubRef = React.useRef(openSub);
-  openSubRef.current = openSub;
-  const [subPos, setSubPos] = React.useState<{ left: number; top: number } | null>(null);
-  /* Which item the keyboard is on. -1 = the keyboard has not been used yet; no item should be
-     highlighted then, or mouse users would think that item is selected. */
-  const [active, setActive] = React.useState(-1);
-  /* The keyboard's item in the open submenu; -1 = focus is not in it (it was opened by the mouse, or not yet). */
-  const [subActive, setSubActive] = React.useState(-1);
-  /* `enter`: the keyboard opened it, so focus goes in, on its first item */
-  const showSub = React.useCallback((id: string | null, enter = false) => {
-    setOpenSub(id);
-    setSubActive(enter && id ? 0 : -1);
-  }, []);
-
-  const usable = React.useMemo(
-    () => items.filter((e): e is ContextMenuItem => isItem(e) && !e.disabled),
-    [items],
-  );
-  const subItems = openSub
-    ? (items.find((e) => isItem(e) && e.id === openSub) as ContextMenuItem | undefined)?.submenu
-    : undefined;
-  const subUsable = React.useMemo(
-    () => (subItems ?? []).filter((e): e is ContextMenuItem => isItem(e) && !e.disabled),
-    [subItems],
-  );
-  const inSub = subActive >= 0;
-
-  /* Position after measuring the real size. If it does not fit, grow the other way (flip); if
-     neither side fits, pin to the edge. Uses a layout effect: it is settled after layout and
-     before the browser paints, otherwise it would flash for one frame in the wrong place. */
-  React.useLayoutEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-    const { width, height } = el.getBoundingClientRect();
-    const at = menuPosition({
-      at: { x, y },
-      size: { width, height },
-      viewport: { width: window.innerWidth, height: window.innerHeight },
-      align,
-      flipTo,
-    });
-    setPos({ left: at.left, top: at.top });
-    /* Pull focus in so arrow keys drive this menu rather than the timeline underneath. */
-    el.focus({ preventScroll: true });
-  }, [x, y, items, align, flipTo]);
-
-  React.useLayoutEffect(() => {
-    if (!openSub || !subRef.current) {
-      setSubPos(null);
-      return;
-    }
-    const anchor = itemEls.current.get(openSub)?.getBoundingClientRect();
-    if (!anchor) return;
-    const { width, height } = subRef.current.getBoundingClientRect();
-    const gap = 4;
-    const viewport = { width: window.innerWidth, height: window.innerHeight };
-    let left = anchor.right + gap;
-    if (left + width > viewport.width - 8) left = anchor.left - width - gap;
-    let top = anchor.top;
-    if (top + height > viewport.height - 8) top = Math.max(8, viewport.height - height - 8);
-    setSubPos({ left: Math.max(8, left), top });
-  }, [openSub, subItems]);
-
-  /* Into the submenu once it is placed (hidden until then, and a hidden element cannot take focus). */
-  React.useEffect(() => {
-    if (inSub && subPos) subRef.current?.focus({ preventScroll: true });
-  }, [inSub, subPos]);
-
-  /* Read through a ref, so the listeners below stay put for the menu's life. Re-added whenever the owner passed a new
-     onClose, they missed the very press that should close the menu: another window listener ahead of them (the
-     picture letting go of what is in hand) re-rendered the owner mid-press, and a listener swapped during an event
-     does not hear it (the Layers panel's menu stayed open, 2026-10-29). */
+  const [nav, setNav] = React.useState<MenuNavigation>({ path: [], active: [-1], focusDepth: 0 });
+  const navRef = React.useRef(nav);
+  navRef.current = nav;
+  const panels = React.useRef(new Map<number, HTMLDivElement>());
+  const closed = React.useRef(false);
   const onCloseRef = React.useRef(onClose);
   onCloseRef.current = onClose;
+
+  const closeMenu = React.useCallback((): void => {
+    if (closed.current) return;
+    closed.current = true;
+    onCloseRef.current();
+  }, []);
+
+  const registerPanel = React.useCallback((depth: number, el: HTMLDivElement | null): void => {
+    if (el) panels.current.set(depth, el);
+    else panels.current.delete(depth);
+  }, []);
+
+  const onHover = React.useCallback((depth: number, index: number, open: boolean): void => {
+    setNav((prev) => {
+      const path = prev.path.slice(0, depth);
+      const active = prev.active.slice(0, depth + 1);
+      active[depth] = index;
+      if (open) {
+        path[depth] = index;
+        active[depth + 1] = -1;
+      }
+      return {
+        path,
+        active,
+        focusDepth: prev.focusDepth > depth ? depth : prev.focusDepth,
+      };
+    });
+  }, []);
+
+  const onStep = React.useCallback((depth: number, index: number, open: boolean): void => {
+    setNav((prev) => {
+      const path = prev.path.slice(0, depth);
+      const active = prev.active.slice(0, depth + 1);
+      active[depth] = index;
+      if (open) {
+        path[depth] = index;
+        active[depth + 1] = -1;
+      }
+      return { path, active, focusDepth: depth };
+    });
+  }, []);
+
+  const onOpen = React.useCallback((depth: number, index: number): void => {
+    setNav((prev) => {
+      const path = prev.path.slice(0, depth + 1);
+      const active = prev.active.slice(0, depth + 2);
+      path[depth] = index;
+      active[depth] = index;
+      active[depth + 1] = 0;
+      return { path, active, focusDepth: depth + 1 };
+    });
+  }, []);
+
+  const onBack = React.useCallback((depth: number): void => {
+    if (depth <= 0) return;
+    setNav((prev) => ({
+      ...prev,
+      path: prev.path.slice(0, depth - 1),
+      focusDepth: depth - 1,
+    }));
+  }, []);
+
+  const onRun = React.useCallback((item: ContextMenuItem): void => {
+    if (closed.current || item.disabled || item.submenu) return;
+    closeMenu();
+    item.onSelect?.();
+  }, [closeMenu]);
+
+  /* Read navigation and onClose through refs, so these listeners stay put for the menu's life.
+     In particular, another window listener ahead of them can re-render the owner mid-press;
+     swapping a listener during that event would miss the press that should close the menu. */
   React.useEffect(() => {
-    const onClose = (): void => onCloseRef.current();
     const close = (e: Event): void => {
-      /* A press inside the menu itself is not an outside click. Scrolling closes it (except the
-         menu's own, when it is taller than the window): the menu is pinned to screen coordinates,
-         and once what is underneath scrolls away it no longer points at what it was opened for. */
-      const node = e.target as Node;
-      if ((e.type === 'pointerdown' || e.type === 'scroll')
-        && (ref.current?.contains(node) || subRef.current?.contains(node))) return;
-      if (e.type === 'pointerdown' && trigger?.current?.contains(node)) return;
-      onClose();
+      /* A press or scroll inside any panel is not outside. The panels are pinned to viewport
+         coordinates, so a scroll underneath means the menu no longer points at its target. */
+      const node = e.target;
+      if ((e.type === 'pointerdown' || e.type === 'scroll') && node instanceof Node
+        && [...panels.current.values()].some((panel) => panel.contains(node))) return;
+      if (e.type === 'pointerdown' && node instanceof Node && trigger?.current?.contains(node)) return;
+      closeMenu();
     };
-    /* Esc is the menu's wherever focus is (right after a right-click from the stage iframe it is not
-       inside the menu), and only the menu's: caught on the way down and stopped there, so the dialog
-       or editor under it does not take the same press (the Projects window would close). An open
-       submenu collapses first. */
     const onEsc = (e: KeyboardEvent): void => {
       if (e.key !== 'Escape') return;
       e.preventDefault();
       e.stopPropagation();
-      if (openSubRef.current) { showSub(null); ref.current?.focus({ preventScroll: true }); }
-      else onClose();
+      const depth = navRef.current.path.length;
+      if (depth) onBack(depth);
+      else closeMenu();
     };
     window.addEventListener('pointerdown', close, true);
     window.addEventListener('scroll', close, true);
@@ -201,231 +468,30 @@ export function ContextMenu({
       window.removeEventListener('blur', close);
       window.removeEventListener('keydown', onEsc, true);
     };
-  }, [trigger, showSub]);
-
-  const run = React.useCallback((item: ContextMenuItem) => {
-    if (item.disabled || item.submenu) return;
-    onClose();
-    item.onSelect?.();
-  }, [onClose]);
-
-  const onKeyDown = (e: React.KeyboardEvent): void => {
-    if (!usable.length) return;
-    const step = (d: number): void => {
-      e.preventDefault();
-      setActive((i) => {
-        const next = menuStep(i, d, usable.length);
-        const item = usable[next];
-        showSub(item?.submenu ? item.id : null);
-        return next;
-      });
-    };
-    if (e.key === 'ArrowDown') step(1);
-    else if (e.key === 'ArrowUp') step(-1);
-    else if (e.key === 'Home') { e.preventDefault(); setActive(0); }
-    else if (e.key === 'End') { e.preventDefault(); setActive(usable.length - 1); }
-    else if (e.key === 'ArrowRight') {
-      const item = usable[active];
-      if (item?.submenu) {
-        e.preventDefault();
-        showSub(item.id, true);
-      }
-    } else if (e.key === 'ArrowLeft') {
-      if (openSub) {
-        e.preventDefault();
-        showSub(null);
-      }
-    } else if (e.key === 'Enter' || e.key === ' ') {
-      const item = usable[active];
-      if (item) {
-        e.preventDefault();
-        if (item.submenu) showSub(item.id, true);
-        else run(item);
-      }
-    }
-  };
-
-  /* The submenu's own keys, while focus is in it; Left goes back to the item it hangs from. */
-  const onSubKeyDown = (e: React.KeyboardEvent): void => {
-    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-      e.preventDefault();
-      setSubActive((i) => menuStep(i, e.key === 'ArrowDown' ? 1 : -1, subUsable.length));
-    } else if (e.key === 'Home') { e.preventDefault(); setSubActive(subUsable.length ? 0 : -1); }
-    else if (e.key === 'End') { e.preventDefault(); setSubActive(subUsable.length - 1); }
-    else if (e.key === 'ArrowLeft') {
-      e.preventDefault();
-      showSub(null);
-      ref.current?.focus({ preventScroll: true });
-    } else if (e.key === 'Enter' || e.key === ' ') {
-      const item = subUsable[subActive];
-      if (item) {
-        e.preventDefault();
-        run(item);
-      }
-    }
-  };
+  }, [closeMenu, onBack, trigger]);
 
   if (typeof document === 'undefined') return null;
 
-  /* Focus stays on the container (the arrow keys belong to it), so "which item is current"
+  /* Focus stays on each panel container (the arrow keys belong to it), so "which item is current"
      must be announced separately; otherwise a screen reader would just announce a menu without
      saying which entry it is on. */
-  const activeId = active >= 0 && usable[active] ? `ctxmenu-${usable[active]!.id}` : undefined;
-  const subActiveId = subActive >= 0 && subUsable[subActive] ? `ctxmenu-sub-${subUsable[subActive]!.id}` : undefined;
-
-  const panel = dense
-    ? 'min-w-[136px] rounded-lg py-[3px]'
-    : 'min-w-[184px] rounded-xl py-1';
-  const row = dense
-    ? 'gap-2 px-2.5 py-[5px] text-[12px]'
-    : 'gap-2.5 px-3 py-[7px] text-[13px]';
-
   return createPortal(
-    <>
-      <div
-        ref={ref}
-        role="menu"
-        tabIndex={-1}
-        aria-orientation="vertical"
-        {...(activeId ? { 'aria-activedescendant': activeId } : {})}
-        onKeyDown={onKeyDown}
-        /* above every dialog it can be opened in (the Projects window is z-10050); taller than the window, it scrolls */
-        className={`fixed z-[10060] overflow-y-auto overflow-x-hidden border border-[var(--border)] bg-[var(--bg-raised)] shadow-[var(--shadow-lg)] outline-none ${panel}`}
-        style={{
-          left: pos?.left ?? x,
-          top: pos?.top ?? y,
-          maxHeight: `calc(100vh - ${2 * MENU_EDGE}px)`,
-          /* Hidden until measured: the first frame would be painted at the un-adjusted position, and it would be seen flashing off screen. */
-          visibility: pos ? 'visible' : 'hidden',
-          animation: pos ? 'openfilm-rise 0.12s ease-out both' : undefined,
-        }}
-      >
-        {items.map((entry) => {
-          if (!isItem(entry)) {
-            return <div key={entry.id} className={`h-px bg-[var(--border)] ${dense ? 'my-[3px]' : 'my-1'}`} />;
-          }
-          const idx = usable.indexOf(entry);
-          const hasCheck = entry.checked !== undefined;
-          return (
-            <button
-              key={entry.id}
-              id={`ctxmenu-${entry.id}`}
-              ref={(el) => {
-                if (el) itemEls.current.set(entry.id, el);
-                else itemEls.current.delete(entry.id);
-              }}
-              type="button"
-              role="menuitem"
-              disabled={entry.disabled}
-              title={entry.disabled ? entry.hint : undefined}
-              aria-disabled={entry.disabled}
-              aria-haspopup={entry.submenu ? 'menu' : undefined}
-              aria-expanded={entry.submenu ? openSub === entry.id : undefined}
-              /* Moving the mouse over an item moves the keyboard position there too: if the two
-                 pointers drifted apart, Enter would run a different item (the eye sees this one
-                 lit while the keyboard sits elsewhere). */
-              onPointerEnter={() => {
-                setActive(idx);
-                if (openSub === entry.id) return;
-                /* the submenu the keyboard was in goes: focus back here, not lost with it */
-                if (inSub) ref.current?.focus({ preventScroll: true });
-                showSub(entry.submenu ? entry.id : null);
-              }}
-              onClick={() => {
-                if (entry.submenu) showSub(entry.id);
-                else run(entry);
-              }}
-              className={`flex w-full items-center text-left transition ${row} ${
-                entry.disabled
-                  ? 'cursor-default text-[var(--text-faint)]'
-                  : entry.danger
-                    ? 'text-[var(--err)]'
-                    : 'text-[var(--text)]'
-              } ${idx >= 0 && idx === active && !entry.disabled ? 'bg-[var(--bg-hover)]' : ''}`}
-            >
-              {hasCheck ? (
-                <span
-                  className={`flex shrink-0 justify-center text-[var(--brand-wind-mid)] ${
-                    dense ? 'w-[11px] text-[11px]' : 'w-[14px] text-[12px]'
-                  }`}
-                  aria-hidden
-                >
-                  {entry.checked ? '✓' : ''}
-                </span>
-              ) : entry.icon ? (
-                <span className={`flex shrink-0 justify-center ${dense ? 'w-[13px]' : 'w-[15px]'}`}>
-                  {entry.icon}
-                </span>
-              ) : null}
-              {entry.note ? (
-                <span className="flex min-w-0 max-w-[260px] flex-1 flex-col">
-                  <span className="truncate">{entry.label}</span>
-                  <span className="mt-0.5 whitespace-normal text-[11.5px] leading-snug text-[var(--text-faint)]">{entry.note}</span>
-                </span>
-              ) : (
-                <span className="min-w-0 flex-1 truncate">{entry.label}</span>
-              )}
-              {entry.shortcut ? (
-                <span className="shrink-0 text-[11px] text-[var(--text-faint)]">{entry.shortcut}</span>
-              ) : null}
-              {entry.submenu ? (
-                <span className="shrink-0 text-[12px] text-[var(--text-faint)]" aria-hidden>›</span>
-              ) : null}
-            </button>
-          );
-        })}
-      </div>
-      {subItems ? (
-        <div
-          ref={subRef}
-          role="menu"
-          tabIndex={-1}
-          aria-orientation="vertical"
-          {...(subActiveId ? { 'aria-activedescendant': subActiveId } : {})}
-          onKeyDown={onSubKeyDown}
-          className="fixed z-[10061] min-w-[168px] overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--bg-raised)] py-1 shadow-[var(--shadow-lg)] outline-none"
-          style={{
-            left: subPos?.left ?? 0,
-            top: subPos?.top ?? 0,
-            visibility: subPos ? 'visible' : 'hidden',
-          }}
-        >
-          {subItems.map((entry) => {
-            if (!isItem(entry)) {
-              return <div key={entry.id} className="my-1 h-px bg-[var(--border)]" />;
-            }
-            const idx = subUsable.indexOf(entry);
-            return (
-              <button
-                key={entry.id}
-                id={`ctxmenu-sub-${entry.id}`}
-                type="button"
-                role="menuitem"
-                disabled={entry.disabled}
-                title={entry.disabled ? entry.hint : undefined}
-                onPointerEnter={() => { if (inSub && idx >= 0) setSubActive(idx); }}
-                onClick={() => run(entry)}
-                className={`flex w-full items-center gap-2.5 px-3 py-[7px] text-left text-[13px] transition ${
-                  entry.disabled
-                    ? 'cursor-default text-[var(--text-faint)]'
-                    : 'text-[var(--text)] hover:bg-[var(--bg-hover)]'
-                } ${inSub && idx >= 0 && idx === subActive ? 'bg-[var(--bg-hover)]' : ''}`}
-              >
-                {entry.checked !== undefined ? (
-                  <span
-                    className="flex w-[14px] shrink-0 justify-center text-[12px] text-[var(--brand-wind-mid)]"
-                    aria-hidden
-                  >
-                    {entry.checked ? '✓' : ''}
-                  </span>
-                ) : null}
-                <span className="min-w-0 flex-1 truncate">{entry.label}</span>
-              </button>
-            );
-          })}
-        </div>
-      ) : null}
-    </>,
+    <MenuPanel
+      depth={0}
+      items={items}
+      dense={dense}
+      nav={nav}
+      x={x}
+      y={y}
+      align={align}
+      flipTo={flipTo}
+      registerPanel={registerPanel}
+      onHover={onHover}
+      onStep={onStep}
+      onOpen={onOpen}
+      onBack={onBack}
+      onRun={onRun}
+    />,
     document.body,
   );
 }

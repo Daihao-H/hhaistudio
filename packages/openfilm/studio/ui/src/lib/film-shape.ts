@@ -9,6 +9,7 @@ import { compoundFolder } from '../../../server/compound.mjs';
 import type { ClipLook } from './clip-look.ts';
 import { fileStem, filmAudioRoleOf, filmClipKind, filmDocLoc, filmSrcIsLibrary, filmSrcIsStill, filmTrackKind, type FilmDoc, type FilmTrack } from './film.ts';
 import type { TimelineFilm, TimelineBlock } from './timeline-layout.ts';
+import type { ClipTimeRemap } from '../../../../src/time-remap.mjs';
 
 /** Where the preview says a clip is: seconds on the film, and its source's own length (none for a still) and size. */
 export type ClipSpan = {
@@ -39,7 +40,8 @@ function trimOf(clip: Record<string, unknown>) {
   const curve = Array.isArray(clip.speedCurve)
     ? clip.speedCurve as readonly { at: number; speed: number }[]
     : undefined;
-  return { from: time[0] ?? 0, to: time[1], speed: clipSpeed(clip as { src: string }), ...(curve?.length ? { speedCurve: curve } : {}) };
+  const timeRemap = clip.timeRemap as ClipTimeRemap | undefined;
+  return { from: time[0] ?? 0, to: time[1], speed: clipSpeed(clip as { src: string }), ...(curve?.length ? { speedCurve: curve } : {}), ...(timeRemap ? { timeRemap } : {}) };
 }
 
 /** How long a clip whose length the preview never told (the preview failed) is drawn, when film.html says none. */
@@ -52,14 +54,14 @@ const GUESS_SEC = 5;
  */
 function guessedSpan(clip: Record<string, unknown> & { id?: string; src: string }, native?: number): ClipSpan {
   const at = typeof clip.at === 'number' && clip.at >= 0 ? clip.at : 0;
-  const { from, speed, speedCurve } = trimOf(clip);
+  const { from, speed, speedCurve, timeRemap } = trimOf(clip);
   const time = Array.isArray(clip.time) ? (clip.time as number[]) : [];
   let length = time.length === 2 && time[1] > from ? (time[1] - from) / speed
     : time.length < 2 && native != null && native > from ? (native - from) / speed : GUESS_SEC;
-  if (speedCurve) {
+  if (speedCurve || timeRemap) {
     try {
-      length = clipSpan({ src: clip.src, time: [from, time[1] ?? native ?? from], speed, speedCurve }, native).length;
-    } catch { /* an incomplete source cannot place a curve; keep the ordinary fallback */ }
+      length = clipSpan({ src: clip.src, time: [from, time[1] ?? native ?? from], speed, ...(speedCurve ? { speedCurve } : {}), ...(timeRemap ? { timeRemap } : {}) }, native).length;
+    } catch { /* an incomplete or conflicting timing map cannot place the clip; keep the ordinary fallback */ }
   }
   return { id: String(clip.id ?? ''), src: clip.src, at, end: at + length, native: native ?? null };
 }
@@ -109,7 +111,7 @@ export function filmShape(
       const kind = filmClipKind(clip);
       const startMs = ms(span.at);
       const durMs = ms(span.end - span.at);
-      const { from, to, speed, speedCurve } = trimOf(raw);
+      const { from, to, speed, speedCurve, timeRemap } = trimOf(raw);
       const inMs = from ? ms(from) : undefined;
       /* a still, or a thing of the library: its left edge changes its length, never skipping into it */
       const still = filmSrcIsStill(clip.src) || (kind === 'mg' && filmSrcIsLibrary(clip.src));
@@ -144,6 +146,7 @@ export function filmShape(
           ...(sourceDurMs != null ? { sourceDurMs } : {}),
           ...(inMs ? { inMs } : {}),
           ...(speedCurve ? { speed, speedCurve } : speed !== 1 ? { speed } : {}),
+          ...(timeRemap ? { timeRemap } : {}),
           ...(trimTo != null ? { trimTo } : {}),
         });
         return;
@@ -171,6 +174,7 @@ export function filmShape(
           src: clip.src,
           ...(inMs ? { inMs } : {}),
           ...(speedCurve ? { speed, speedCurve } : speed !== 1 ? { speed } : {}),
+          ...(timeRemap ? { timeRemap } : {}),
           ...(trimTo != null ? { trimTo } : {}),
           ...(!still && sourceDurMs != null ? { sourceDurMs } : {}),
           label,
@@ -181,7 +185,7 @@ export function filmShape(
            too: it is still there, turned down, and the inspector turns it up again) */
         if (!still && !media.has(clip.src)) unprobed++;
         if (!still && media.get(clip.src)?.audio) {
-          sounds.push({ ...shared, kind: 'voice', src: clip.src, ...(inMs ? { inMs } : {}), ...(speedCurve ? { speed, speedCurve } : speed !== 1 ? { speed } : {}), ...(trimTo != null ? { trimTo } : {}) });
+          sounds.push({ ...shared, kind: 'voice', src: clip.src, ...(inMs ? { inMs } : {}), ...(speedCurve ? { speed, speedCurve } : speed !== 1 ? { speed } : {}), ...(timeRemap ? { timeRemap } : {}), ...(trimTo != null ? { trimTo } : {}) });
         }
       }
     });

@@ -41,6 +41,76 @@ test('original mode keeps plain retimed video as one complete source, without re
   }
 });
 
+const remap = (keyframes, audioFollow = true) => ({ clipId: 'sound', enable: true, interpMode: 'nearest', reverse: keyframes.some((point, i) => i > 0 && point.srcTime < keyframes[i - 1].srcTime), audioFollow,
+  keyframes: keyframes.map(({ outTime, srcTime }, i) => ({ id: String(i), outTime, srcTime,
+    inHandle: { dx: 0, dy: 0 }, outHandle: { dx: 0, dy: 0 }, inType: 'linear', outType: 'linear' })) });
+
+test('enabled picture time remap always bakes the output curve instead of degrading to linear speed', () => {
+  const curved = { ...picture, end: 5, speed: 9,
+    timeRemap: remap([{ outTime: 0, srcTime: 0 }, { outTime: 2, srcTime: 1 }, { outTime: 4, srcTime: 1 }], false) };
+  for (const footage of ['source', 'render', 'auto']) {
+    const plan = planNleTimeline({ stage: { w: 160, h: 90 }, duration: 5, pictures: [curved], sounds: [] },
+      { title: 'Remap', fps: 30, audio: 'clips', media: 'link', mediaDir: '/out/media', footage });
+    const shot = plan.video[0].clips[0];
+    const rendered = plan.files.find((file) => file.id === shot.fileId);
+    assert.deepEqual(rendered.job, { kind: 'render', clip: 'shot', frames: 120 });
+    assert.deepEqual([shot.start, shot.end, shot.in, shot.out, shot.speed], [30, 150, 0, 120, undefined]);
+    if (footage === 'source') assert.ok(plan.files.some((file) => file.path === picture.path));
+  }
+  const disabled = planNleTimeline({ stage: { w: 160, h: 90 }, duration: 5, pictures: [{ ...curved, timeRemap: { ...curved.timeRemap, enable: false } }], sounds: [] },
+    { title: 'Remap', fps: 30, audio: 'clips', media: 'link', mediaDir: '/out/media', footage: 'source' });
+  assert.equal(disabled.files[0].job.kind, 'link');
+});
+
+test('time-remap NLE audio bakes adjacent output-time sections, even in source/editable mode', () => {
+  const curved = { ...sound, picture: undefined, speed: 9, from: 2, to: 6,
+    timeRemap: remap([{ outTime: 0, srcTime: 0 }, { outTime: 1, srcTime: 1 }, { outTime: 2, srcTime: 1 }, { outTime: 4, srcTime: 3 }]) };
+  for (const footage of ['source', 'render']) {
+    const timeline = planNleTimeline({ stage: { w: 160, h: 90 }, duration: 5, pictures: [], sounds: [curved] },
+      { title: 'Remap', fps: 30, audio: 'clips', media: 'link', mediaDir: '/out/media', footage });
+    assert.deepEqual(timeline.audio[0].clips.map(({ start, end, speed }) => [start, end, speed]), [
+      [30, 60, undefined], [60, 90, undefined], [90, 150, undefined],
+    ]);
+    assert.deepEqual(timeline.files.map((file) => file.job.segment), [
+      { from: 2, to: 3, speed: 1, seconds: 1 },
+      { from: 3, to: 3, speed: 0, seconds: 1 },
+      { from: 3, to: 5, speed: 1, seconds: 2 },
+    ]);
+    assert.ok(timeline.files.every((file) => Number.isFinite(file.job.segment.speed)));
+  }
+});
+
+test('subframe remap audio sections retain contiguous nonempty sequence-frame spans', () => {
+  const curved = { ...sound, picture: undefined, speed: 9, from: 0, to: 1,
+    timeRemap: remap([
+      { outTime: 0, srcTime: 0 }, { outTime: 0.01, srcTime: 0.2 },
+      { outTime: 0.03, srcTime: 0.4 }, { outTime: 0.05, srcTime: 1 },
+    ]) };
+  const plan = planNleTimeline({ stage: { w: 160, h: 90 }, duration: 0.05, pictures: [], sounds: [curved] },
+    { title: 'Subframe', fps: 30, audio: 'clips', media: 'link', mediaDir: '/out/media', footage: 'render' });
+  const clips = plan.audio[0].clips;
+  assert.equal(clips.length, 3);
+  assert.equal(clips[0].start, 30);
+  for (let index = 0; index < clips.length; index++) {
+    assert.ok(clips[index].end > clips[index].start, `section ${index} has a frame`);
+    if (index) assert.equal(clips[index].start, clips[index - 1].end);
+  }
+  assert.equal(plan.files.length, 3);
+  assert.ok(plan.files.every((file) => file.durationFrames === 1));
+});
+
+test('reverse time-remap NLE audio carries a signed section rate and audioFollow false stays legacy', () => {
+  const reversed = { ...sound, picture: undefined, speed: 9, from: 2, to: 6,
+    timeRemap: remap([{ outTime: 0, srcTime: 4 }, { outTime: 2, srcTime: 0 }]) };
+  const plan = planNleTimeline({ stage: { w: 160, h: 90 }, duration: 4, pictures: [], sounds: [reversed] },
+    { title: 'Reverse', fps: 30, audio: 'clips', media: 'link', mediaDir: '/out/media', footage: 'render' });
+  assert.deepEqual(plan.files[0].job.segment, { from: 6, to: 2, speed: -2, seconds: 2 });
+  assert.deepEqual([plan.audio[0].clips[0].start, plan.audio[0].clips[0].end], [30, 90]);
+  const ignored = planNleTimeline({ stage: { w: 160, h: 90 }, duration: 4, pictures: [], sounds: [{ ...reversed, timeRemap: remap(reversed.timeRemap.keyframes, false) }] },
+    { title: 'Legacy', fps: 30, audio: 'clips', media: 'link', mediaDir: '/out/media', footage: 'render' });
+  assert.deepEqual(ignored.files[0].job.segment, { from: 2, to: 6, speed: 9, seconds: 4 / 9 });
+});
+
 test('rendered NLE clips bake each speed-curve section at 1x with adjacent frame spans', () => {
   const curved = { ...sound, picture: undefined, speed: 9, from: 2, to: 8,
     speedCurve: [{ at: 0, speed: 1 }, { at: 1, speed: 2 }, { at: 2, speed: 1 }] };
@@ -144,6 +214,87 @@ test('original XML keeps sequence placement on the sequence clock and source cut
 
 let ffmpeg = true;
 try { execFileSync('ffmpeg', ['-version'], { stdio: 'ignore' }); } catch { ffmpeg = false; }
+test('actual NLE audio bakes reverse and frozen remap sections without invalid atempo values', { skip: !ffmpeg, timeout: 180_000 }, async () => {
+  const scratch = await mkdtemp(join(tmpdir(), 'of-nle-remap-'));
+  const saved = { home: process.env.OPENFILM_HOME, exports: process.env.OPENFILM_EXPORTS };
+  process.env.OPENFILM_HOME = join(scratch, 'home');
+  process.env.OPENFILM_EXPORTS = join(scratch, 'exports');
+  const root = join(scratch, 'project');
+  try {
+    await mkdir(root, { recursive: true });
+    // Keep the frozen sample at source 1s off a zero crossing.
+    execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'sine=frequency=440.25:duration=4:sample_rate=48000', join(root, 'voice.wav')]);
+    await writeFile(join(root, 'film.html'), filmHtml({ stage: { w: 64, h: 36 }, tracks: [{ clips: [{
+      id: 'voice', src: 'voice.wav', time: [0, 4], speed: 9,
+      timeRemap: remap([{ outTime: 0, srcTime: 0 }, { outTime: 1, srcTime: 1 }, { outTime: 2, srcTime: 1 }, { outTime: 4, srcTime: 0 }]),
+    }] }] }));
+    const exports = createExports({ drafts: () => null });
+    const job = exports.start({ id: 'p', name: 'Remap', path: root }, { kind: 'nle', footage: 'source', media: 'link', audio: 'clips', subtitles: false });
+    let done;
+    for (let tries = 0; tries < 1200; tries++) {
+      done = exports.list('p').find((one) => one.id === job.id);
+      if (['done', 'failed', 'cancelled'].includes(done.status)) break;
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+    assert.equal(done.status, 'done', done.error);
+    const wavs = done.outputs.filter((file) => file.endsWith('.wav')).sort();
+    assert.equal(wavs.length, 3, wavs.join('\n'));
+    const seconds = wavs.map((file) => Number(execFileSync('ffprobe', ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', file]).toString()));
+    seconds.forEach((duration, i) => assert.ok(Math.abs(duration - [1, 1, 2][i]) < 0.01, `${wavs[i]}: ${duration}`));
+    for (const file of wavs) {
+      const pcm = execFileSync('ffmpeg', ['-v', 'error', '-ss', '0.4', '-t', '0.1', '-i', file, '-map', '0:a:0', '-ac', '1', '-ar', '48000', '-f', 's16le', '-']);
+      let peak = 0;
+      for (let i = 0; i < pcm.length; i += 2) peak = Math.max(peak, Math.abs(pcm.readInt16LE(i)));
+      assert.ok(peak > 1000, `${file} is audible: ${peak}`);
+    }
+  } finally {
+    for (const [key, value] of [['OPENFILM_HOME', saved.home], ['OPENFILM_EXPORTS', saved.exports]]) {
+      if (value === undefined) delete process.env[key]; else process.env[key] = value;
+    }
+    await rm(scratch, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  }
+});
+
+test('an actual NLE picture bake renders the remapped source pixels, not the legacy speed', { skip: !ffmpeg, timeout: 120_000 }, async () => {
+  const scratch = await mkdtemp(join(tmpdir(), 'of-nle-remap-pixels-'));
+  const saved = { home: process.env.OPENFILM_HOME, exports: process.env.OPENFILM_EXPORTS };
+  process.env.OPENFILM_HOME = join(scratch, 'home');
+  process.env.OPENFILM_EXPORTS = join(scratch, 'exports');
+  const root = join(scratch, 'project');
+  try {
+    await mkdir(root, { recursive: true });
+    execFileSync('ffmpeg', ['-v', 'error',
+      '-f', 'lavfi', '-i', 'color=c=red:s=64x36:r=10:d=1',
+      '-f', 'lavfi', '-i', 'color=c=blue:s=64x36:r=10:d=1',
+      '-filter_complex', 'concat=n=2:v=1:a=0', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', join(root, 'camera.mp4')]);
+    await writeFile(join(root, 'film.html'), filmHtml({ stage: { w: 64, h: 36 }, tracks: [{ clips: [{
+      id: 'shot', src: 'camera.mp4', time: [0, 2], speed: 9,
+      timeRemap: { ...remap([{ outTime: 0, srcTime: 1 }, { outTime: 1, srcTime: 2 }], false), clipId: 'shot' },
+    }] }] }));
+    const exports = createExports({ drafts: () => null });
+    const job = exports.start({ id: 'p', name: 'Remap pixels', path: root }, { kind: 'nle', footage: 'source', media: 'link', audio: 'clips', subtitles: false });
+    let done;
+    for (let tries = 0; tries < 1200; tries++) {
+      done = exports.list('p').find((one) => one.id === job.id);
+      if (['done', 'failed', 'cancelled'].includes(done.status)) break;
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+    assert.equal(done.status, 'done', done.error);
+    const rendered = done.outputs.filter((file) => /\.(mp4|mov|webm)$/i.test(file));
+    assert.equal(rendered.length, 1, rendered.join('\n'));
+    const duration = Number(execFileSync('ffprobe', ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', rendered[0]]).toString());
+    assert.ok(Math.abs(duration - 1) < 0.01, `${duration} s`);
+    const rgb = execFileSync('ffmpeg', ['-v', 'error', '-i', rendered[0], '-vf', 'crop=1:1:32:18',
+      '-frames:v', '1', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-']);
+    assert.ok(rgb[2] > 200 && rgb[0] < 30, `expected remapped blue, got ${[...rgb]}`);
+  } finally {
+    for (const [key, value] of [['OPENFILM_HOME', saved.home], ['OPENFILM_EXPORTS', saved.exports]]) {
+      if (value === undefined) delete process.env[key]; else process.env[key] = value;
+    }
+    await rm(scratch, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  }
+});
+
 test('actual XML, FCPXML and drafts link originals or copy byte-identical complete media, retaining source handles', { skip: !ffmpeg, timeout: 120_000 }, async () => {
   const scratch = await mkdtemp(join(tmpdir(), 'of-nle-source-'));
   const saved = { home: process.env.OPENFILM_HOME, exports: process.env.OPENFILM_EXPORTS };

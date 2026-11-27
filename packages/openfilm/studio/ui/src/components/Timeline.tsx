@@ -23,6 +23,7 @@ import {
   Eye,
   EyeOff,
   Film,
+  Gauge,
   ListRestart,
   Lock,
   LockOpen,
@@ -65,7 +66,7 @@ import { CcMark } from './CcMark';
 import type { SfxRange } from './library/sfx/lib/match';
 import { keyAction, useKeyHint } from '@/lib/keymap-store';
 import { ownTrackHeight } from '@/lib/track-heights';
-import type { Op } from '@/api';
+import type { Op, ClipTimeRemap } from '@/api';
 import type { ClipEdit } from '@/lib/film-clip-edits';
 import { laneOfBlock, pasteLane, trackByLane } from '@/lib/timeline-clipboard';
 import { filmSrcIsStill, parseFilmDocLoc } from '@/lib/film';
@@ -113,6 +114,7 @@ import {
   planRemove,
   planRippleTrimTo,
   planRoom,
+  planTimeRemap,
   planUnlink,
   TOUCH_MS,
   type EditMode,
@@ -120,9 +122,13 @@ import {
 } from '@/lib/timeline-edit';
 import { clipThumbId, indexClipThumbs, thumbIntoOrigin } from '@/lib/thumb-frame';
 import { curveSourceMs } from '@/lib/curve-timing';
+import { makeTimeRemap, sampleTimeRemap, timeRemapDuration } from '../../../../src/time-remap.mjs';
+import { timeRemapBlockEligibility, timeRemapSourceLength } from '@/lib/time-remap-overlay.ts';
 import { swapPreviewKey } from '@/lib/swap-intent';
 import { THUMB_CELL_PX } from '@/lib/thumb-cache';
 import { switchesOf, useTimelinePrefs, writeTimelinePref } from '@/lib/timeline-prefs';
+import { copyRemapToClipboard, useTimeRemapClipboard } from '@/lib/time-remap-clipboard';
+import { timeRemapAttributesPlan, timeRemapKeyboardBypassed, timeRemapPasteOutTime } from '@/lib/time-remap-actions';
 import { STUDIO_REF_TYPE, type StudioRef } from '@/lib/host';
 import { orderedRange, rangeLabel, type FilmRange } from '@/lib/studio-refs';
 import { draftNumbersOf, sameClip, type ChatPoint, type DraftMarks } from '@/lib/chat-marks';
@@ -166,6 +172,7 @@ import { OperationHistory, trackFlagStep, type SessionTimeline } from './Operati
 import { BlockThumbs } from './BlockThumbs';
 import { BlockWaveform } from './BlockWaveform';
 import { ContextMenu, type ContextMenuEntry } from './ContextMenu';
+import { TimeRemapOverlay } from './TimeRemapOverlay';
 import { toggleClipEdits } from '@/lib/film-clip-edits';
 import type { PlaybackClock } from './LiveTime';
 import { inHostPanel, isTypingTarget } from './typing-target';
@@ -674,6 +681,8 @@ export interface TimelineProps {
    * but not dragged — a read-only film, rather than a drag that does nothing. Null = done; a sentence = shown.
    */
   onEditOps?: (ops: Op[], label: string) => Promise<string | null>;
+  /** Preview a time-remap draft in the picture without writing film.html; null restores the stored clip. */
+  onRemapPreview?: (clipLoc: string, remap: ClipTimeRemap | null) => void;
   /** A caption put in on a caption track (its file) at a time (ms); why not, when it is not. */
   onAddCaption?: (src: string, atMs: number) => Promise<string | null>;
   /** Clip id → its `data-link`: clips sharing one are selected and edited together (see the Linked switch). */
@@ -1046,6 +1055,7 @@ export const Timeline = React.memo(function Timeline({
   onRemoveMany,
   onEditBlocks,
   onEditOps,
+  onRemapPreview,
   onAddCaption,
   links,
   commandsRef,
@@ -1154,12 +1164,13 @@ export const Timeline = React.memo(function Timeline({
   const [zoom, setZoom] = React.useState(ZOOM_DEFAULT);
   /* the switches (the main-track magnet, snapping and linkage); kept on this machine */
   const prefs = useTimelinePrefs();
+  const remapClipboard = useTimeRemapClipboard();
   const snap = prefs.snap;
   const prefsRef = React.useRef(prefs);
   prefsRef.current = prefs;
   /** What turning the magnet on does to the film: the main track closes up (set once runPlan exists, below). */
   const onMagnetOn = React.useRef<() => void>(() => {});
-  const togglePref = React.useCallback((pref: 'snap' | 'magnet' | 'linkage') => {
+  const togglePref = React.useCallback((pref: 'snap' | 'magnet' | 'linkage' | 'timeRemapSpeedLabels') => {
     const on = !prefsRef.current[pref];
     writeTimelinePref(pref, on);
     if (pref === 'magnet' && on) onMagnetOn.current();
@@ -2373,6 +2384,8 @@ export const Timeline = React.memo(function Timeline({
       if (scrollRef.current?.closest('[inert]')) return;
       if (isTypingTarget(e.target)) return;
       if ((e.target as Element | null)?.closest?.('[role="dialog"]')) return;
+      if (e.key === 'Escape' && document.querySelector('[data-time-remap-mode]')) return;
+      if (timeRemapKeyboardBypassed(e.target)) return;
       const picked = tracks.flatMap((tr) => tr.blocks).filter((b) => selected.includes(b.id) && b.loc);
       if (e.key === 'Escape' && (selected.length || gap || pickedTransition || range) && !e.metaKey && !e.ctrlKey && !e.altKey
         && !document.querySelector('[role="menu"], [role="listbox"], [data-popover-panel]')) {
@@ -3074,6 +3087,104 @@ export const Timeline = React.memo(function Timeline({
   const [speedFor, setSpeedFor] = React.useState<string | null>(null);
   const speedOn = speedFor != null && speedFor === selectedKey;
   React.useEffect(() => { if (speedFor != null && speedFor !== selectedKey) setSpeedFor(null); }, [speedFor, selectedKey]);
+  /* ── time remap: one video's output-time → source-time curve, previewed until the pointer is released ── */
+  const [remapEdit, setRemapEdit] = React.useState<{ blockId: string; clipId: string; loc: string; docIndex: number | null; sourceLength: number; graphDuration: number; initialRemap: ClipTimeRemap } | null>(null);
+  const [remapDraft, setRemapDraft] = React.useState<ClipTimeRemap | null>(null);
+  const [remapPoint, setRemapPoint] = React.useState<string | null>(null);
+  const remapEditRef = React.useRef(remapEdit);
+  const remapDraftRef = React.useRef(remapDraft);
+  const remapDraggingRef = React.useRef(false);
+  remapEditRef.current = remapEdit;
+  remapDraftRef.current = remapDraft;
+  const remapOn = remapEdit != null && selected.includes(remapEdit.blockId);
+  const exitRemap = React.useCallback(() => {
+    const current = remapEditRef.current;
+    remapEditRef.current = null;
+    remapDraggingRef.current = false;
+    setRemapEdit(null);
+    setRemapDraft(null);
+    setRemapPoint(null);
+    if (current) onRemapPreview?.(current.loc, null);
+  }, [onRemapPreview]);
+  const previewRemap = React.useCallback((next: ClipTimeRemap) => {
+    const current = remapEditRef.current;
+    if (!current) return;
+    remapDraftRef.current = next;
+    setRemapDraft(next);
+    onRemapPreview?.(current.loc, next);
+  }, [onRemapPreview]);
+  const startRemap = React.useCallback((block: TimelineBlock) => {
+    const locked = tracks.some((track) => track.locked && track.blocks.some((row) => row.id === block.id));
+    const eligibility = timeRemapBlockEligibility(block, locked);
+    if (!eligibility.ok || !block.clipId || !block.loc) return;
+    const next = {
+      ...(block.timeRemap ?? makeTimeRemap(eligibility.sourceLength, block.speed ?? 1)),
+      clipId: block.clipId,
+    };
+    const docIndex = tracks.find((track) => track.blocks.some((row) => row.id === block.id))?.docIndex ?? null;
+    const session = { blockId: block.id, clipId: block.clipId, loc: block.loc, docIndex, sourceLength: eligibility.sourceLength, graphDuration: Math.max(timeRemapDuration(next), eligibility.sourceLength) * 1.25, initialRemap: next };
+    remapEditRef.current = session;
+    remapDraftRef.current = next;
+    setSpeedFor(null);
+    setRemapEdit(session);
+    setRemapDraft(next);
+    setRemapPoint(null);
+    onRemapPreview?.(block.loc, next);
+  }, [tracks, onRemapPreview]);
+  const commitRemap = React.useCallback(async (next: ClipTimeRemap) => {
+    const current = remapEditRef.current;
+    if (!current) return;
+    const plan = planTimeRemap(modelRef.current, current.clipId, next, {
+      ripple: magnetOn(modelRef.current, current.docIndex, prefsRef.current.magnet),
+      ...switchesOf(prefsRef.current),
+    });
+    if (!plan?.ops.length) {
+      setRemapDraft(null);
+      onRemapPreview?.(current.loc, null);
+      setDropError(t('timeline.editFail'));
+      return;
+    }
+    await runPlan(plan, `history.stepTimeRemap|${current.clipId}`);
+    if (remapEditRef.current?.blockId === current.blockId) {
+      const graphDuration = Math.max(timeRemapDuration(next), current.sourceLength) * 1.25;
+      remapEditRef.current = { ...current, graphDuration, initialRemap: next };
+      setRemapEdit({ ...current, graphDuration, initialRemap: next });
+      setRemapDraft(null);
+      onRemapPreview?.(current.loc, null);
+    }
+  }, [onRemapPreview, runPlan, t]);
+  React.useEffect(() => {
+    if (!remapEdit) return undefined;
+    if (!selected.includes(remapEdit.blockId) || !allBlocks.some((block) => block.id === remapEdit.blockId)) exitRemap();
+  }, [remapEdit, selected, allBlocks, exitRemap]);
+  React.useEffect(() => {
+    if (!remapOn) return undefined;
+    const onKey = (event: KeyboardEvent) => {
+      const target = event.target as Element | null;
+      if (target?.closest?.('[data-time-remap-overlay]')) return;
+      if (remapDraggingRef.current || event.key !== 'Escape' || event.metaKey || event.ctrlKey || event.altKey || isTypingTarget(event.target) || inHostPanel(event.target)) return;
+      if (document.querySelector('[data-popover-panel], [role="menu"], [role="listbox"], [role="dialog"]')) return;
+      event.preventDefault();
+      exitRemap();
+    };
+    const onDown = (event: PointerEvent) => {
+      const target = event.target as Element | null;
+      if (scrollRef.current?.closest('[inert]') || target?.closest?.('[data-time-remap-overlay], [role="menu"]')) return;
+      const block = target?.closest?.('[data-block-id]') as HTMLElement | null;
+      if (block?.dataset.blockId === remapEdit?.blockId) return;
+      exitRemap();
+    };
+    window.addEventListener('keydown', onKey, true);
+    window.addEventListener('pointerdown', onDown, true);
+    return () => {
+      window.removeEventListener('keydown', onKey, true);
+      window.removeEventListener('pointerdown', onDown, true);
+    };
+  }, [remapOn, remapEdit?.blockId, exitRemap]);
+  React.useEffect(() => () => {
+    const current = remapEditRef.current;
+    if (current) onRemapPreview?.(current.loc, null);
+  }, [onRemapPreview]);
   const cancelDrag = drag.cancel;
   React.useEffect(() => {
     if (!speedOn) return undefined;
@@ -3299,6 +3410,7 @@ export const Timeline = React.memo(function Timeline({
     tracks, pxPerMs, waveUrl, mode, msAtClientX, onSplit,
     clipThumbs, posters, mediaTrouble, t, openBlockMenu, onEditBlocks, collapseIfClick, selectOne, setSelected,
     drag.start, drag.can, withLinked, runSplit, pickForTrim, startFade, startVolume, onEditOps,
+    remapOn, remapEdit, remapDraft, remapPoint, previewRemap, commitRemap,
   ]);
   const rows = React.useMemo(() => {
     /* the clips in hand — the dragged one and the selection moving with it — all float */
@@ -3362,16 +3474,20 @@ export const Timeline = React.memo(function Timeline({
             const volumeTip = volumeDrag?.block === block.id ? volumeDrag : null;
             /* a clip of the selection being dragged follows the same dB; the one in hand shows its label */
             const volume = volumeDrag?.group?.get(block.id) ?? (volumeTip ? volumeTip.volume : volumeOf(block));
-            const curveKey = block.speedCurve?.length ? JSON.stringify(block.speedCurve) : '';
+            const remapping = remapOn && remapEdit?.blockId === block.id;
+            const shownRemap = remapping ? remapDraft ?? block.timeRemap : block.timeRemap;
+            const remapCurve = shownRemap?.enable && !block.speedCurve?.length ? { ...block, timeRemap: shownRemap } : null;
+            const waveRemap = remapCurve?.timeRemap?.audioFollow ? remapCurve : null;
+            const curveKey = block.speedCurve?.length ? JSON.stringify(block.speedCurve) : shownRemap ? JSON.stringify(shownRemap) : '';
             /* Speed on: its edges change its speed instead of trimming it */
-            const speeding = speedOn && picked && !track.locked && canChangeSpeed(block);
+            const speeding = !remapping && speedOn && picked && !track.locked && canChangeSpeed(block);
             /* its fade handles and volume line: on the clip under the pointer, and on the one whose handle or line is
                in hand until it is let go */
             const pointed = hoveredBlock === block.id || Boolean(fadeTip) || Boolean(volumeTip);
             /* New captions open: whether the captions are made of it, and whether it is ticked */
             const captionMark = captionPick && block.clipId
               ? `${captionPick.lit.has(block.clipId) ? 'l' : ''}${captionPick.choosable.has(block.clipId) ? 'c' : ''}${captionPick.picked.has(block.clipId) ? 'p' : ''}` : '';
-            const pose = `${startMs}:${endMs}:${!!live}:${gone}:${lifting}:${floating ? drag.preview?.offsetY : ''}:${picked}:${Math.round(winFrom)}-${Math.round(winTo)}:${trouble ?? ''}:${chatLit}:${chatNumbers.join(',')}:${fade[0]}-${fade[1]}:${fadeTip}:${volume}:${volumeTip ? Math.round(volumeTip.x) : ''}:${speeding}:${pointed}:${curveKey}:${block.words ?? ''}:${captionMark}:${swapPreviewKey(drag.preview, block.id)}`;
+            const pose = `${startMs}:${endMs}:${!!live}:${gone}:${lifting}:${floating ? drag.preview?.offsetY : ''}:${picked}:${Math.round(winFrom)}-${Math.round(winTo)}:${trouble ?? ''}:${chatLit}:${chatNumbers.join(',')}:${fade[0]}-${fade[1]}:${fadeTip}:${volume}:${volumeTip ? Math.round(volumeTip.x) : ''}:${speeding}:${remapping}:${remapPoint ?? ''}:${pointed}:${curveKey}:${prefs.timeRemapSpeedLabels}:${block.words ?? ''}:${captionMark}:${swapPreviewKey(drag.preview, block.id)}`;
             const cached = clipElements.get(block.id);
             if (cached?.pose === pose) return cached.node;
             /* on whole pixels: a fractional left and width blur the edges, and a cut between two clips is the key
@@ -3394,7 +3510,7 @@ export const Timeline = React.memo(function Timeline({
             const poster = block.src ? posters?.[block.src] : undefined;
             const trimFromMs = block.inMs ?? Math.round((block.anchor?.trimFrom ?? 0) * 1000);
             /* thumbnails are keyed by the source's ms: a sped-up clip covers `speed` times as much source as film */
-            const ownSpeed = block.speed && block.speed > 0 ? block.speed : 1;
+            const ownSpeed = remapCurve ? 1 : block.speed && block.speed > 0 ? block.speed : 1;
             /* a speed in hand keeps the clip's source and changes its length: the same source, squeezed or spread */
             const speedLive = live && (drag.preview?.mode === 'speed-start' || drag.preview?.mode === 'speed-end')
               && Math.abs(endMs - startMs - (block.endMs - block.startMs)) >= 0.5;
@@ -3408,10 +3524,15 @@ export const Timeline = React.memo(function Timeline({
               speed: thumbSpeed,
             });
             /* the source under the clip as drawn, for its waveform: a left trim moves the in point, a speed does not */
-            const waveCurve = !live && block.speedCurve?.length ? block : null;
+            const waveCurve = !live ? waveRemap ?? (block.speedCurve?.length ? block : null) : null;
             const waveInMs = waveCurve ? 0 : trimFromMs + (!speedLive && endMs === block.endMs ? (startMs - block.startMs) * ownSpeed : 0);
             const waveDurMs = waveCurve ? endMs - startMs : (endMs - startMs) * thumbSpeed;
             const waveSourceAt = waveCurve ? (filmMs: number) => curveSourceMs(waveCurve, startMs + filmMs) : undefined;
+            const thumbCurve = !live && remapCurve ? {
+              startMs: 0,
+              endMs: endMs - startMs,
+              sourceAt: (filmMs: number) => curveSourceMs({ ...remapCurve, startMs }, startMs + filmMs) ?? trimFromMs,
+            } : undefined;
             const compound = Boolean(compoundFolder(block.src));
             const visual = block.kind === 'mg' || block.kind === 'video';
             const soundBand = compound ? Boolean(block.ownAudio) : block.kind === 'video' && !(block.src && filmSrcIsStill(block.src));
@@ -3426,7 +3547,7 @@ export const Timeline = React.memo(function Timeline({
             /* the volume line: on the clip under the pointer, and on every clip of the selection a drag moves, when it is
                heard, with nothing else on its edges */
             const volumeLit = pointed || Boolean(volumeDrag?.group?.has(block.id));
-            const volumeLine = volumeLit && !floating && !speeding && mode === 'select' && !track.locked && width > 18
+            const volumeLine = volumeLit && !floating && !speeding && !remapping && mode === 'select' && !track.locked && width > 18
               && Boolean(onEditBlocks && block.loc) && hasVolume(block) && (!visual || bandAudio);
             const lineY = soundTop + volumeLineY(volume, h - soundTop);
             /* the labels of a drag go over the picture on a video, and down over the waveform on a sound */
@@ -3489,6 +3610,7 @@ export const Timeline = React.memo(function Timeline({
                   e.stopPropagation();
                   /* a right press does not change the selection (it comes before contextmenu; see openBlockMenu) */
                   if (e.button !== 0) return;
+                  if (remapping) { e.preventDefault(); return; }
                   /* the clip's track is the targeted one */
                   if (track.docIndex != null) setTargetLane(track.lane);
                   const current = selectedRef.current;
@@ -3605,6 +3727,19 @@ export const Timeline = React.memo(function Timeline({
                     }) : null}
                   </span>
                 </div>
+                {prefs.timeRemapSpeedLabels && shownRemap && width > 80 && timeRemapDuration(shownRemap) > 0 ? (
+                  <span aria-hidden className="pointer-events-none absolute inset-x-0 z-[2] overflow-hidden" style={{ top: INFO_H }}>
+                    {shownRemap.keyframes.map((keyframe, index, all) => {
+                      const sampled = sampleTimeRemap(shownRemap, keyframe.outTime, timeRemapSourceLength(block));
+                      const percent = keyframe.outTime / timeRemapDuration(shownRemap) * 100;
+                      return <span key={keyframe.id} data-time-remap-speed-label=""
+                        className="absolute top-0.5 whitespace-nowrap rounded-[2px] bg-black/45 px-1 text-[9px] leading-none tabular-nums text-white/90"
+                        style={{ left: `${percent}%`, transform: index === 0 ? 'none' : index === all.length - 1 ? 'translateX(-100%)' : 'translateX(-50%)' }}>
+                        {speedText(roundSpeed(sampled.speedPercent / 100))}
+                      </span>;
+                    })}
+                  </span>
+                ) : null}
                 {/* the file is not in the project any more: say so where the picture would be (an editor's "media offline") */}
                 {trouble === 'missing' ? (
                   <span aria-hidden className="pointer-events-none absolute inset-x-0 bottom-0 z-[2] flex items-center justify-center overflow-hidden bg-[#4a0d0d]" style={{ top: INFO_H }}>
@@ -3625,6 +3760,7 @@ export const Timeline = React.memo(function Timeline({
                     startMs={intoOrigin}
                     endMs={intoOrigin + (endMs - startMs) * thumbSpeed}
                     pxPerMs={pxPerMs / thumbSpeed}
+                    curve={thumbCurve}
                     topOffset={INFO_H}
                     height={previewH}
                     thumbWidthPx={THUMB_CELL_PX}
@@ -3707,13 +3843,31 @@ export const Timeline = React.memo(function Timeline({
                   />
                 ) : null}
                 </div>
+                {remapping && shownRemap && width > 8 ? (
+                  <div className="absolute inset-x-0 z-[7]" style={{ top: INFO_H, height: previewH }}>
+                    <TimeRemapOverlay
+                      remap={remapEdit.initialRemap}
+                      graphDuration={remapEdit.graphDuration}
+                      sourceLength={timeRemapSourceLength(block)}
+                      width={width}
+                      height={previewH}
+                      selectedId={remapPoint}
+                      onSelect={setRemapPoint}
+                      onPreview={previewRemap}
+                      onCommit={(next) => { void commitRemap(next); }}
+                      onDraggingChange={(dragging) => { remapDraggingRef.current = dragging; }}
+                      label={`${t('timeline.timeRemap')}: ${block.title}`}
+                      {...(timeRemapPasteOutTime(timeMsRef.current, block) != null ? { atOutTime: timeRemapPasteOutTime(timeMsRef.current, block) } : {})}
+                    />
+                  </div>
+                ) : null}
                 {/* frame and handles stay while trimming (the hand is on one of them); hidden while the clip floats */}
                 {picked && !floating ? <SelectFrame speed={speeding} /> : null}
                 {chatNumbers.length ? <ChatNumbers numbers={chatNumbers} /> : null}
                 {/* handles on clips down to 6 px wide (short sounds zoomed out are often a dozen pixels), each never more
                     than a quarter of the clip: the middle half always takes the press that selects or moves it. Pressing
                     one selects the clip too (⌥: alone, and trims it alone) */}
-                {able.resize && width > 6 && !floating ? (
+                {able.resize && width > 6 && !floating && !remapping ? (
                   <>
                     {able.move ? (
                       <TrimHandle
@@ -3757,7 +3911,7 @@ export const Timeline = React.memo(function Timeline({
                 {/* fade handles on the clip under the pointer, a dot just inside each end, on the bottom of its picture or
                     the top of its waveform: dragged inward, the clip fades in or out, the dot where the fade ends
                     (lib/clip-fade) */}
-                {pointed && onEditOps && block.clipId && !block.cue && !track.locked && width > 18 && !floating && mode === 'select' && !speeding ? (['in', 'out'] as const).map((edge) => {
+                {pointed && onEditOps && block.clipId && !block.cue && !track.locked && width > 18 && !floating && mode === 'select' && !speeding && !remapping ? (['in', 'out'] as const).map((edge) => {
                   const ms = edge === 'in' ? fade[0] : fade[1];
                   const x = fadeHandleX(edge, ms, width, pxPerMs, FADE_DOT_INSET);
                   const what = t(edge === 'in' ? 'inspector.fadeIn' : 'inspector.fadeOut');
@@ -4210,6 +4364,56 @@ export const Timeline = React.memo(function Timeline({
         onSelect: () => setSpeedFor(speedOn ? null : selectedKey),
       });
     }
+    /* FX › Time remap › Speed: one decoded, unlocked video; the curve drives its output span */
+    if (one && onEditOps) {
+      const eligibility = timeRemapBlockEligibility(one, pickedLocked);
+      const hint = !eligibility.ok
+        ? eligibility.reason === 'locked' ? t('timeline.timeRemapLocked')
+          : eligibility.reason === 'static' ? t('timeline.timeRemapStatic')
+            : eligibility.reason === 'decode' ? t('timeline.timeRemapDecode') : t('timeline.speedNone')
+        : undefined;
+      out.push({
+        id: 'fx', label: 'FX', submenu: [{
+          id: 'fx-time-remap', label: t('timeline.timeRemap'), submenu: [{
+            id: 'time-remap-speed', label: t('timeline.timeRemapSpeed'), checked: remapOn,
+            disabled: !remapOn && !eligibility.ok, hint,
+            onSelect: () => { if (remapOn) exitRemap(); else startRemap(one); },
+          }, {
+            id: 'time-remap-copy-curve', label: t('inspector.timeRemapCopyCurve'), icon: <Copy size={14} />,
+            disabled: !one.timeRemap || !eligibility.ok, hint,
+            onSelect: () => copyRemapToClipboard(one.timeRemap, eligibility.sourceLength),
+          }],
+        }],
+      });
+    }
+    /* Paste Attributes → Time Remap: only the separate whole-curve clipboard enables this flow. */
+    if (one && onEditOps) {
+      const eligibility = timeRemapBlockEligibility(one, pickedLocked);
+      const hint = !remapClipboard.curve ? t('clipAttrs.nothing')
+        : !eligibility.ok
+          ? eligibility.reason === 'locked' ? t('timeline.timeRemapLocked')
+            : eligibility.reason === 'static' ? t('timeline.timeRemapStatic')
+              : eligibility.reason === 'decode' ? t('timeline.timeRemapDecode') : t('timeline.speedNone')
+          : undefined;
+      out.push({
+        id: 'paste-attributes-time-remap', label: t('clipAttrs.pasteMenu'), icon: <ClipboardPaste size={14} />,
+        disabled: !remapClipboard.curve || !eligibility.ok, hint,
+        submenu: [{
+          id: 'paste-time-remap', label: t('timeline.timeRemap'), icon: <Gauge size={14} />,
+          disabled: !remapClipboard.curve || !eligibility.ok, hint,
+          onSelect: () => {
+            const docIndex = tracks.find((track) => track.blocks.some((block) => block.id === one.id))?.docIndex;
+            const plan = timeRemapAttributesPlan(modelRef.current, one, remapClipboard.curve, {
+              ripple: docIndex != null && magnetOn(modelRef.current, docIndex, prefsRef.current.magnet),
+              ...switchesOf(prefsRef.current),
+            });
+            if (!plan) return;
+            exitRemap();
+            void runPlan(plan, `history.stepTimeRemap|${one.clipId}`);
+          },
+        }],
+      });
+    }
     /* clips that go together: link them, or take them apart */
     if (onEditOps) {
       const ids = picked.flatMap((b) => (b.clipId ? [b.clipId] : []));
@@ -4384,10 +4588,11 @@ export const Timeline = React.memo(function Timeline({
     menu, t, keyHint, onSplit, onDetachAudio, onRemove, onRemoveMany, onCopy, onPaste, onExportBlock, mediaTrouble, relinkCandidates,
     onRelink, hasClipboard, runSplit, removeMany, rippleRemove, magnetRemove, onEditOps, onAddCaption, tracks, blockMenuExtra, headEntries, withLinked,
     runPlan, closeGapOn, rippleTrimToPlayhead, linkBlocks, unlinkBlocks, transitions, onTransition, onPickTransition, transitionEntries,
-    speedOn, selectedKey, onEditBlocks, onDuplicate, onCompound, onUncompound, withTrackOrganizer,
+    speedOn, selectedKey, onEditBlocks, onDuplicate, onCompound, onUncompound, withTrackOrganizer, startRemap, exitRemap, remapOn,
+    remapClipboard,
   ]);
 
-  inHandRef.current = Boolean(drag.preview || assetHint || marquee || rangeDraft || referDraft || scrubbing || laneOrder || fadeDrag || volumeDrag || transitionDrag);
+  inHandRef.current = Boolean(drag.preview || assetHint || marquee || rangeDraft || referDraft || scrubbing || laneOrder || fadeDrag || volumeDrag || transitionDrag || remapDraggingRef.current);
 
   return (
     /* no background on the outer box: the pane's rounded corners come from the pane's own background */
@@ -4396,6 +4601,7 @@ export const Timeline = React.memo(function Timeline({
       data-timeline=""
       /* Speed on: the picture's Esc leaves it to the timeline (FilmStageSelect) */
       data-speed-mode={speedOn ? '' : undefined}
+      data-time-remap-mode={remapOn ? '' : undefined}
       className="relative isolate overflow-hidden flex min-h-0 min-w-0 flex-1 flex-col"
       /* any press here takes focus out of a text field: most presses preventDefault (which also stops the browser's
          own blur), and a focused field would keep eating Space */
@@ -4534,6 +4740,13 @@ export const Timeline = React.memo(function Timeline({
             <ToolButton onClick={() => togglePref('linkage')} active={prefs.linkage} label={t('timeline.linkage')}
               hint={prefs.linkage ? t('timeline.linkageOn') : t('timeline.linkageOff')}>
               <Paperclip size={15} />
+            </ToolButton>
+          </span>
+          <span data-timeline-remap-speed-labels={prefs.timeRemapSpeedLabels ? '1' : '0'}>
+            <ToolButton onClick={() => togglePref('timeRemapSpeedLabels')} active={prefs.timeRemapSpeedLabels}
+              label={t('timeline.timeRemapSpeedLabels')}
+              hint={prefs.timeRemapSpeedLabels ? t('timeline.timeRemapSpeedLabelsOn') : t('timeline.timeRemapSpeedLabelsOff')}>
+              <Gauge size={15} />
             </ToolButton>
           </span>
         </> : null}

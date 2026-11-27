@@ -2,9 +2,11 @@
 export interface MixFade { in: number; out: number; length: number; skip: number }
 /** A sound's channel treatment (E-09): each side's linear gain, and the panner's setting. */
 export interface MixTreatment { channelVolume?: { left?: number; right?: number }; panner?: { balance?: number; mode?: 'balance' | 'pan' } }
-export interface MixClip extends MixTreatment { file: string; at: number; from: number; to?: number; volume: number; speed?: number; speedCurve?: { at: number; speed: number }[]; speedCurveOffset?: number; fade?: MixFade; audioFx?: import('./film-doc.mjs').FilmAudioFx[]; channels?: number }
-export type MixSound = MixTreatment & { src: string; at?: number; from?: number; to?: number; volume?: number; speed?: number; speedCurve?: { at: number; speed: number }[]; fade?: readonly [number, number]; audioFx?: import('./film-doc.mjs').FilmAudioFx[] };
+export interface MixClip extends MixTreatment { file: string; at: number; from: number; to?: number; volume: number; speed?: number; speedCurve?: { at: number; speed: number }[]; speedCurveOffset?: number; timeRemap?: import('./time-remap.mjs').ClipTimeRemap; timeRemapOffset?: number; timeRemapLength?: number; fade?: MixFade; audioFx?: import('./film-doc.mjs').FilmAudioFx[]; channels?: number }
+export type MixSound = MixTreatment & { src: string; at?: number; from?: number; to?: number; volume?: number; speed?: number; speedCurve?: { at: number; speed: number }[]; speedCurveOffset?: number; timeRemap?: import('./time-remap.mjs').ClipTimeRemap; timeRemapOffset?: number; timeRemapLength?: number; fade?: readonly [number, number]; audioFx?: import('./film-doc.mjs').FilmAudioFx[] };
 export declare function audioClips(root: string, entry: string, clips: MixSound[] | undefined, from?: number): MixClip[];
+/** Render output-to-source audio sections; forward/reverse sections keep pitch, a hold repeats one source sample. */
+export declare function audioSectionGraph(source: string, key: string, parts: { from: number; to: number; speed: number; length?: number; seconds?: number }[]): { lines: string[]; out: string };
 /** Speed a source-local curve in constant-rate segments, then concatenate them into one stream.
  * @param {string} source @param {string} key @param {{ at: number; speed: number }[]} curve @param {number} [offset]
  * @returns {{ lines: string[]; out: string }}

@@ -6,8 +6,9 @@
  */
 import type { TimelineBlock } from './timeline-layout';
 import type { FilmAudioFx } from '../../../../src/film-doc.d.mts';
+import type { ClipTimeRemap } from '../../../../src/time-remap.mjs';
 
-export type ClipEditValue = number | string | boolean | readonly number[] | readonly { at: number; speed: number }[] | readonly FilmAudioFx[] | Record<string, unknown> | null;
+export type ClipEditValue = number | string | boolean | readonly number[] | readonly { at: number; speed: number }[] | readonly FilmAudioFx[] | ClipTimeRemap | Record<string, unknown> | null;
 
 export interface ClipEdit {
   loc: string;

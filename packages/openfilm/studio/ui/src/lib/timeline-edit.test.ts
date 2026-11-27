@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { applyOps } from '../../../server/ops.mjs';
 import { clipSpan } from '../../../../src/film-doc.mjs';
+import type { ClipTimeRemap } from '../../../../src/time-remap.mjs';
 import { curveDuration, curveSourceAtTime, curveWindow } from './clip-speed.ts';
 import type { Op } from '../api.ts';
 import {
@@ -28,6 +29,7 @@ import {
   planSpeed,
   planSwap,
   planSwapGroups,
+  planTimeRemap,
   slowestSpeed,
   planUnlink,
   ridesOn,
@@ -55,7 +57,7 @@ const model = (...tracks: (Spec[] | { locked?: boolean; role?: EditTrack['role']
     : { index, clips: t.clips.map(clip), ...(t.locked ? { locked: true } : {}), ...(t.role ? { role: t.role } : {}) }
 ));
 
-type FilmClip = { id: string; src: string; at?: number; time?: number[]; speed?: number; speedCurve?: { at: number; speed: number }[]; attrs?: Record<string, string> };
+type FilmClip = { id: string; src: string; at?: number; time?: number[]; speed?: number; speedCurve?: { at: number; speed: number }[]; timeRemap?: ClipTimeRemap; attrs?: Record<string, string> };
 type FilmValue = { tracks: { clips: FilmClip[]; locked?: boolean }[] };
 
 /** film.html's value for a model: footage with its trim written, stills with their length. */
@@ -70,6 +72,7 @@ function filmOf(m: EditModel): FilmValue {
         time: c.still ? [0, (c.endMs - c.startMs) / 1000] : [c.inMs / 1000, (c.trimToMs ?? c.inMs + (c.endMs - c.startMs) * c.speed) / 1000],
         ...(c.speed !== 1 ? { speed: c.speed } : {}),
         ...(c.speedCurve ? { speedCurve: c.speedCurve, attrs: { ...(c.link ? { 'data-link': c.link } : {}), speedcurve: JSON.stringify(c.speedCurve) } } : {}),
+        ...(c.timeRemap ? { timeRemap: c.timeRemap } : {}),
         ...(c.link && !c.speedCurve ? { attrs: { 'data-link': c.link } } : {}),
       })),
     })),
@@ -84,7 +87,7 @@ function after(m: EditModel, plan: { ops: Op[] }): [string, number, number][][] 
     .map((c): [string, number, number] => {
       const at = c.at ?? 0;
       const [from = 0, to = 0] = c.time ?? [];
-      const length = c.speedCurve ? clipSpan(c, 60).length : (to - from) / (c.speed ?? 1);
+      const length = c.speedCurve || c.timeRemap ? clipSpan(c, 60).length : (to - from) / (c.speed ?? 1);
       return [c.id, r3(at), r3(at + length)];
     })
     .sort((a, b) => a[1] - b[1]));
@@ -107,6 +110,19 @@ const curve = [{ at: 0, speed: 1 }, { at: 1.5, speed: 3 }];
 const curvedClip = (): EditClip => ({
   id: 'curve', startMs: 0, endMs: Math.round(curveDuration(curve, 3) * 1000),
   inMs: 1000, speed: 1, sourceMs: 5000, trimToMs: 4000, speedCurve: curve,
+});
+
+const timeRemap: ClipTimeRemap = {
+  clipId: '', enable: true, interpMode: 'nearest', reverse: false, audioFollow: false,
+  keyframes: [
+    { id: 'start', outTime: 0, srcTime: 0, inHandle: { dx: 0, dy: 0 }, outHandle: { dx: 0, dy: 0 }, inType: 'linear', outType: 'linear' },
+    { id: 'middle', outTime: 2, srcTime: 1, inHandle: { dx: 0, dy: 0 }, outHandle: { dx: 0, dy: 0 }, inType: 'linear', outType: 'linear' },
+    { id: 'end', outTime: 4, srcTime: 4, inHandle: { dx: 0, dy: 0 }, outHandle: { dx: 0, dy: 0 }, inType: 'linear', outType: 'linear' },
+  ],
+};
+const remappedClip = (): EditClip => ({
+  id: 'remap', startMs: 1000, endMs: 5000, inMs: 1000, speed: 1,
+  sourceMs: 6000, trimToMs: 5000, timeRemap,
 });
 
 test('cutting a range from a curved clip leaves adjacent halves at the same film boundary', () => {
@@ -184,6 +200,248 @@ test('a curved ripple trim uses integrated room and moves the following clip by 
   assert.equal(out[0][2], out[1][1], 'the written curve ends exactly where the following clip starts');
   assert.ok(placed.endMs < c.endMs - 199);
   assert.ok(plan.ops.flatMap((o) => (o.op === 'props' ? o.edits : [])).some((e) => e.prop === 'speedCurve'));
+});
+
+/* ── time remaps ── */
+
+test('the edit model keeps a time remap and its absolute source trim', () => {
+  const rows: TimelineTrack[] = [{
+    lane: 'doc-0', role: 'video', index: 1, name: null, kind: 'visual', docIndex: 0,
+    blocks: [{
+      id: 'remap@1000', title: 'remap', kind: 'video', clipId: 'remap', loc: 'film.html#0.0',
+      startMs: 1000, endMs: 5000, inMs: 1000, sourceDurMs: 6000, trimTo: 5000, timeRemap,
+      anchor: { trimFrom: 1, parentStartMs: 0 },
+    }],
+  }];
+  const [clip] = editModelOf(rows)[0]!.clips;
+  assert.deepEqual(clip!.timeRemap, timeRemap);
+  assert.equal(clip!.inMs, 1000);
+  assert.equal(clip!.trimToMs, 5000);
+  assert.equal(clip!.sourceMs, 6000);
+});
+
+test('moving or doing nothing never rewrites a time remap', () => {
+  const m = model([['remap', 1, 5, { timeRemap, inMs: 1000, sourceMs: 6000, trimToMs: 5000 }], ['next', 5, 6]]);
+  const moved = planMove(m, { ids: ['remap'], deltaMs: 1000, pointerMs: 2000, mode: 'place' })!;
+  const edits = moved.ops.flatMap((op) => op.op === 'props' ? op.edits : []);
+  assert.ok(edits.some((edit) => edit.prop === 'at' && edit.value === 2));
+  assert.ok(edits.every((edit) => edit.prop !== 'timeRemap' && edit.prop !== 'speed' && edit.prop !== 'speedCurve'));
+  assert.deepEqual(planMove(m, { ids: ['remap'], deltaMs: 0, pointerMs: 1500, mode: 'place' })!.ops, []);
+});
+
+test('time-remap head and tail trims slice the output clock and rebase source-local time', () => {
+  const m = model([['remap', 1, 5, { timeRemap, inMs: 1000, sourceMs: 6000, trimToMs: 5000 }]]);
+  const tail = planEdges(m, [{ id: 'remap', kind: 'end' }], -1000);
+  const tailEdits = tail.ops.flatMap((op) => op.op === 'props' ? op.edits : []);
+  const tailRemap = tailEdits.find((edit) => edit.prop === 'timeRemap')?.value as ClipTimeRemap;
+  assert.deepEqual(tailRemap.keyframes.map(({ outTime, srcTime }) => ({ outTime, srcTime })), [
+    { outTime: 0, srcTime: 0 }, { outTime: 2, srcTime: 1 }, { outTime: 3, srcTime: 2.5 },
+  ]);
+  assert.equal(tailEdits.find((edit) => edit.prop === 'end')?.value, 3.5);
+  assert.deepEqual(after(m, tail), [[['remap', 1, 4]]]);
+
+  const head = planEdges(m, [{ id: 'remap', kind: 'start' }], 1000);
+  const headEdits = head.ops.flatMap((op) => op.op === 'props' ? op.edits : []);
+  const headRemap = headEdits.find((edit) => edit.prop === 'timeRemap')?.value as ClipTimeRemap;
+  assert.deepEqual(headRemap.keyframes.map(({ outTime, srcTime }) => ({ outTime, srcTime })), [
+    { outTime: 0, srcTime: 0 }, { outTime: 1, srcTime: 0.5 }, { outTime: 3, srcTime: 3.5 },
+  ]);
+  assert.equal(headEdits.find((edit) => edit.prop === 'start')?.value, 1.5);
+  assert.equal(headEdits.find((edit) => edit.prop === 'end'), undefined);
+  assert.deepEqual(after(m, head), [[['remap', 2, 5]]]);
+});
+
+test('a time-remap slip moves the source window by the mapped head distance without retiming it', () => {
+  const m = model([['remap', 1, 5, { timeRemap, inMs: 1000, sourceMs: 6000, trimToMs: 5000 }]]);
+  const plan = planEdges(m, [{ id: 'remap', kind: 'slip' }], 500);
+  const edits = plan.ops.flatMap((op) => op.op === 'props' ? op.edits : []);
+  assert.equal(edits.find((edit) => edit.prop === 'start')?.value, 0.75);
+  assert.equal(edits.find((edit) => edit.prop === 'end')?.value, 4.75);
+  assert.ok(edits.every((edit) => edit.prop !== 'timeRemap'));
+  assert.deepEqual(after(m, plan), [[['remap', 1, 5]]]);
+});
+
+test('a time-remap ripple trim moves following clips by the sliced output duration', () => {
+  const m = model([
+    ['remap', 1, 5, { timeRemap, inMs: 1000, sourceMs: 6000, trimToMs: 5000 }],
+    ['next', 5, 6],
+  ]);
+  const plan = planRippleTrim(m, ['remap'], 'end', -1000);
+  assert.deepEqual(after(m, plan), [[['remap', 1, 4], ['next', 4, 5]]]);
+  assert.ok(plan.ops.flatMap((op) => op.op === 'props' ? op.edits : []).some((edit) => edit.prop === 'timeRemap'));
+});
+
+test('cutting room through a time remap writes two normalized local remaps', () => {
+  const m = model([['remap', 1, 5, { timeRemap, inMs: 1000, sourceMs: 6000, trimToMs: 5000 }]]);
+  const plan = planRoom(m, [{ track: 0, startMs: 3500, endMs: 4500 }], { mode: 'overwrite' });
+  assert.deepEqual(after(m, plan), [[['remap', 1, 3.5], ['remap-b', 4.5, 5]]]);
+  const split = plan.ops.find((op) => op.op === 'split');
+  assert.ok(split && split.op === 'split' && 'left' in split);
+  const left = split.left.timeRemap as ClipTimeRemap;
+  const right = split.right.timeRemap as ClipTimeRemap;
+  assert.equal(left.keyframes[0]!.srcTime, 0);
+  assert.equal(right.keyframes[0]!.srcTime, 0);
+  assert.equal(left.keyframes.at(-1)!.srcTime, 1.75);
+  assert.deepEqual(timeOf(m, plan, 'remap'), [1, 2.75]);
+  assert.deepEqual(timeOf(m, plan, 'remap-b'), [4.25, 5]);
+});
+
+test('reverse time-remap trims and slips follow signed source motion', () => {
+  const reverse: ClipTimeRemap = {
+    ...timeRemap,
+    reverse: true,
+    keyframes: [
+      { ...timeRemap.keyframes[0]!, srcTime: 4 },
+      { ...timeRemap.keyframes[2]!, srcTime: 0 },
+    ],
+  };
+  const m = model([['remap', 1, 5, { timeRemap: reverse, inMs: 1000, sourceMs: 6000, trimToMs: 5000 }]]);
+  const tail = planEdges(m, [{ id: 'remap', kind: 'end' }], -1000);
+  const tailFilm = applyOps(filmOf(m) as never, tail.ops as never) as unknown as FilmValue;
+  const tailClip = tailFilm.tracks[0]!.clips[0]!;
+  assert.deepEqual(tailClip.time, [2, 5]);
+  assert.deepEqual(tailClip.timeRemap?.keyframes.map(({ outTime, srcTime }) => ({ outTime, srcTime })), [
+    { outTime: 0, srcTime: 3 },
+    { outTime: 3, srcTime: 0 },
+  ]);
+
+  const head = planEdges(m, [{ id: 'remap', kind: 'start' }], 1000);
+  const headFilm = applyOps(filmOf(m) as never, head.ops as never) as unknown as FilmValue;
+  const headClip = headFilm.tracks[0]!.clips[0]!;
+  assert.deepEqual(headClip.time, [1, 4]);
+
+  const slip = planEdges(m, [{ id: 'remap', kind: 'slip' }], 500);
+  const slipEdits = slip.ops.flatMap((op) => op.op === 'props' ? op.edits : []);
+  /* The reverse curve is -1 source second per output second: a 500 ms slip shifts the source window 500 ms. */
+  assert.equal(slipEdits.find((edit) => edit.prop === 'start')?.value, 1.5);
+  assert.equal(slipEdits.find((edit) => edit.prop === 'end')?.value, 5.5);
+  assert.ok(slipEdits.every((edit) => edit.prop !== 'timeRemap'));
+});
+
+test('scalar speed plans refuse time-remap clips instead of creating conflicting timing fields', () => {
+  const m = model([['remap', 1, 5, { timeRemap, inMs: 1000, sourceMs: 6000, trimToMs: 5000 }]]);
+  assert.deepEqual(planSpeed(m, ['remap'], 2, { ripple: true }).ops, []);
+});
+
+test('planning a time remap uses its whole output clock and clears legacy timing fields', () => {
+  const m = model([['v', 1, 3, {
+    inMs: 1000, sourceMs: 6000, trimToMs: 5000, speed: 2, speedCurve: curve,
+  }]]);
+  const before = structuredClone(m);
+  const unsorted = { ...timeRemap, clipId: 'someone-else', keyframes: [...timeRemap.keyframes].reverse() };
+  const plan = planTimeRemap(m, 'v', unsorted, { ripple: false });
+  const edits = plan.ops.flatMap((op) => op.op === 'props' ? op.edits : []);
+  const written = edits.find((edit) => edit.prop === 'timeRemap')?.value as ClipTimeRemap;
+  assert.equal(written.clipId, 'v');
+  assert.deepEqual(written.keyframes.map(({ outTime, srcTime }) => ({ outTime, srcTime })), [
+    { outTime: 0, srcTime: 0 }, { outTime: 2, srcTime: 1 }, { outTime: 4, srcTime: 4 },
+  ], 'changing the placed end must not crop the curve');
+  assert.equal(edits.find((edit) => edit.prop === 'speedCurve')?.value, null);
+  assert.equal(edits.find((edit) => edit.prop === 'speed')?.value, null);
+  assert.deepEqual(plan.placed.get('v'), { startMs: 1000, endMs: 5000, track: 0 });
+  assert.deepEqual(timeOf(m, plan, 'v'), [1, 5]);
+  assert.deepEqual(after(m, plan), [[['v', 1, 5]]]);
+  assert.deepEqual(m, before, 'planning does not mutate the model');
+});
+
+test('a remap duration ripples following clips and carries main-track riders only with linkage', () => {
+  const m = model(
+    { role: 'mg', clips: [['title', 2.5, 3.5]] },
+    { role: 'video', clips: [['v', 1, 3], ['next', 3, 4]] },
+  );
+  const linked = planTimeRemap(m, 'v', timeRemap, { ripple: true, magnet: true, linkage: true });
+  assert.deepEqual(after(m, linked), [
+    [['title', 3.333, 4.333]],
+    [['v', 1, 5], ['next', 5, 6]],
+  ]);
+  assert.deepEqual(linked.placed.get('next'), { startMs: 5000, endMs: 6000, track: 1 });
+  const off = planTimeRemap(m, 'v', timeRemap, { ripple: true, magnet: true, linkage: false });
+  assert.deepEqual(after(m, off), [
+    [['title', 2.5, 3.5]],
+    [['v', 1, 5], ['next', 5, 6]],
+  ]);
+});
+
+test('a non-ripple remap shrink leaves a gap and growth refuses the collision fence', () => {
+  const short = { ...timeRemap, keyframes: [timeRemap.keyframes[0]!, timeRemap.keyframes[1]!] };
+  const m = model([['v', 1, 5, { timeRemap, inMs: 1000, sourceMs: 6000, trimToMs: 5000 }], ['next', 5, 6]]);
+  const shrunk = planTimeRemap(m, 'v', short, { ripple: false });
+  assert.deepEqual(after(m, shrunk), [[['v', 1, 3], ['next', 5, 6]]]);
+
+  const ordinary = model([['v', 1, 3], ['next', 3, 4]]);
+  assert.deepEqual(planTimeRemap(ordinary, 'v', timeRemap, { ripple: false }), {
+    ops: [], placed: new Map(), shortMs: 0,
+  });
+  const withGap = model([['v', 1, 3], ['next', 4, 5]]);
+  assert.deepEqual(planTimeRemap(withGap, 'v', timeRemap, { ripple: false }).ops, []);
+});
+
+test('an explicit overwrite makes room with the existing cut machinery', () => {
+  const m = model([['v', 1, 3], ['victim', 3, 6]]);
+  const plan = planTimeRemap(m, 'v', timeRemap, { ripple: false, overwrite: true });
+  assert.deepEqual(after(m, plan), [[['v', 1, 5], ['victim', 5, 6]]]);
+  assert.deepEqual(plan.placed.get('victim'), { startMs: 5000, endMs: 6000, track: 0 });
+});
+
+test('overwrite cuts linked companions too, but refuses when a locked link cannot be preserved', () => {
+  const m = model(
+    [['v', 1, 3], ['victim', 3, 5, { link: 'k' }]],
+    [['sound', 3, 5, { link: 'k' }], ['bed', 4, 6]],
+  );
+  const plan = planTimeRemap(m, 'v', timeRemap, { ripple: false, overwrite: true, linkage: false });
+  assert.deepEqual(after(m, plan), [[['v', 1, 5]], [['bed', 4, 6]]]);
+  const film = applyOps(filmOf(m) as never, plan.ops as never) as unknown as FilmValue;
+  assert.deepEqual(film.tracks[1]!.clips.map((c) => c.id), ['bed']);
+
+  const unsafe = model(
+    [['v', 1, 3], ['victim', 3, 5, { link: 'k' }]],
+    { role: 'audio', locked: true, clips: [['sound', 8, 9, { link: 'k' }]] },
+  );
+  assert.deepEqual(planTimeRemap(unsafe, 'v', timeRemap, { ripple: false, overwrite: true }).ops, []);
+});
+
+test('a remap plan refuses locked, non-video, missing, and invalid-source clips', () => {
+  const locked = model({ locked: true, clips: [['v', 1, 3]] });
+  assert.deepEqual(planTimeRemap(locked, 'v', timeRemap, { ripple: true }).ops, []);
+  assert.deepEqual(planTimeRemap(locked, 'missing', timeRemap, { ripple: true }).ops, []);
+  assert.deepEqual(planTimeRemap(model({ role: 'audio', clips: [['s', 1, 3]] }), 's', timeRemap, { ripple: true }).ops, []);
+  assert.deepEqual(planTimeRemap(model([['p', 1, 3, { still: true, sourceMs: Infinity }]]), 'p', timeRemap, { ripple: true }).ops, []);
+  for (const source of [
+    { inMs: 1000, sourceMs: Number.NaN },
+    { inMs: 1000, sourceMs: Number.POSITIVE_INFINITY },
+    { inMs: 1000, sourceMs: 1000 },
+    { inMs: 1000, sourceMs: 6000, trimToMs: 1000 },
+    { inMs: 1000, sourceMs: 6000, trimToMs: Number.NaN },
+  ]) {
+    const m = model([['v', 1, 3, source]]);
+    assert.deepEqual(planTimeRemap(m, 'v', timeRemap, { ripple: true }).ops, []);
+    assert.deepEqual(planTimeRemap(m, 'v', null, { ripple: true }).ops, []);
+  }
+});
+
+test('resetting or disabling a remap restores only ordinary 100% source playback', () => {
+  const short = { ...timeRemap, keyframes: [timeRemap.keyframes[0]!, timeRemap.keyframes[1]!] };
+  const m = model([['v', 1, 3, {
+    timeRemap: short, speedCurve: curve, speed: 2, inMs: 1000, sourceMs: 6000, trimToMs: 5000,
+  }]]);
+  const reset = planTimeRemap(m, 'v', null, { ripple: false });
+  const resetEdits = reset.ops.flatMap((op) => op.op === 'props' ? op.edits : []);
+  assert.equal(resetEdits.find((edit) => edit.prop === 'timeRemap')?.value, null);
+  assert.equal(resetEdits.find((edit) => edit.prop === 'speedCurve')?.value, null);
+  assert.equal(resetEdits.find((edit) => edit.prop === 'speed')?.value, null);
+  assert.deepEqual(timeOf(m, reset, 'v'), [1, 5]);
+  assert.deepEqual(after(m, reset), [[['v', 1, 5]]]);
+
+  const disabled = planTimeRemap(m, 'v', { ...timeRemap, enable: false }, { ripple: false });
+  const disabledEdits = disabled.ops.flatMap((op) => op.op === 'props' ? op.edits : []);
+  const kept = disabledEdits.find((edit) => edit.prop === 'timeRemap')?.value as ClipTimeRemap;
+  assert.equal(kept.enable, false);
+  assert.equal(kept.clipId, 'v');
+  assert.equal(disabledEdits.find((edit) => edit.prop === 'speedCurve')?.value, null);
+  assert.equal(disabledEdits.find((edit) => edit.prop === 'speed')?.value, null);
+  assert.deepEqual(disabled.placed.get('v'), { startMs: 1000, endMs: 5000, track: 0 });
+  assert.deepEqual(timeOf(m, disabled, 'v'), [1, 5]);
+  assert.deepEqual(after(m, disabled), [[['v', 1, 5]]]);
 });
 
 /* ── delete ── */

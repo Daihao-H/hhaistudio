@@ -5,6 +5,7 @@
 import { MEDIA_RATE_MAX, MEDIA_RATE_MIN, autoCrossfadeFades, clipFade, clipSpan, clipTag, declarations, fadeGain, filmHead, fittedFade, keyframeBlocks, kindOf, mediaPlays, parseFilm, pictureRect, readFilmFile, sourceAt, speedAt, speedCurvePlayback, srcHref } from './film-doc.mjs';
 import { override, restore } from './overrides.mjs';
 import { CAPTION_BASE_CSS, cueCss, cueLayout, cueNodes, readVtt, regionBox } from './captions.mjs';
+import { planRemapFrame } from './time-remap-frames.mjs';
 
 /* the file as written (without what the host puts in it), read as every reader reads it */
 const own = new URL(location.href);
@@ -26,6 +27,9 @@ let doc = read.doc;
 /* the stage, the same object while the film is shown: an edit of its size changes it in place (see reshape) */
 const stage = { ...doc.stage };
 Object.assign(document.body.style, { width: stage.w + 'px', height: stage.h + 'px', margin: '0', overflow: 'hidden', position: 'relative' });
+const remapStyle = document.createElement('style');
+remapStyle.textContent = '.film-remap-source{opacity:0!important}';
+document.head.append(remapStyle);
 /* the clips' elements, in the order the file has them (the reading above checked that is all a track holds) */
 const CLIP_TAGS = new Set(['iframe', 'video', 'img', 'audio']);
 const sections = [...document.body.children].filter((el) => el.localName === 'section');
@@ -772,6 +776,14 @@ function undecoded(src) {
 /** Let a video's file go: its decoder and buffers are freed. A page is closed (see restPage). */
 function rest(c) {
   if (c.kind === 'page') { restPage(c); return; }
+  c.remapGeneration = (c.remapGeneration ?? 0) + 1;
+  if (c.remapCanvas) c.remapCanvas.style.visibility = 'hidden';
+  if (c.remapNext) {
+    c.remapNext.el.pause();
+    c.remapNext.el.removeAttribute('src');
+    c.remapNext.el.load();
+    c.remapNext.awake = null;
+  }
   const v = c.el;
   if (!v.paused) v.pause();
   v.preload = 'none';
@@ -953,6 +965,145 @@ function frameOf(c) {
   return frameLengths.get(src.pathname);
 }
 
+/** @type {Map<string, Promise<readonly { frame: number, time: number, duration: number }[] | null>>} */
+const remapFrameTables = new Map();
+function remapFramesOf(c) {
+  const src = url(c.row.src);
+  if (src.origin !== location.origin) return Promise.resolve(null);
+  if (!remapFrameTables.has(src.pathname)) {
+    remapFrameTables.set(src.pathname, fetch(new URL(`__film/frame-table?of=${encodeURIComponent(src.pathname)}`, location.href), { signal: AbortSignal.timeout(20_000) })
+      .then((response) => (response.ok ? response.json() : null))
+      .then((table) => (Array.isArray(table?.frames) ? table.frames : null))
+      .catch(() => null));
+  }
+  return remapFrameTables.get(src.pathname);
+}
+
+function remapSource(c, shown) {
+  c.el.classList.toggle('film-remap-source', shown);
+}
+
+function remapCanvas(c, plan) {
+  const canvas = c.remapCanvas;
+  const look = getComputedStyle(c.el);
+  for (const property of [
+    'left', 'top', 'width', 'height', 'object-fit', 'object-position',
+    'transform', 'transform-origin', 'translate', 'rotate', 'scale',
+    'filter', 'backdrop-filter', 'clip-path', 'mix-blend-mode',
+    'border-radius', 'mask-image', 'mask-size', 'mask-position',
+  ]) canvas.style.setProperty(property, look.getPropertyValue(property));
+  canvas.style.zIndex = look.zIndex || 'auto';
+  canvas.style.visibility = 'hidden';
+  canvas.style.opacity = look.getPropertyValue('opacity');
+  canvas.dataset.timeRemapMode = plan.effectiveMode;
+  canvas.dataset.timeRemapFps = String(c.remapFps);
+  canvas.dataset.timeRemapFallback = plan.fallbackReason ?? '';
+  return canvas;
+}
+
+function stopRemap(c) {
+  remapSource(c, false);
+  if (c.remapCanvas) c.remapCanvas.style.visibility = 'hidden';
+  if (c.remapNext) {
+    c.remapNext.el.pause();
+    c.remapNext.el.removeAttribute('src');
+    c.remapNext.el.load();
+    c.remapNext.awake = null;
+  }
+  c.remapHeld = null;
+}
+
+async function drawRemap(c, outTime, live) {
+  const generation = c.remapGeneration = (c.remapGeneration ?? 0) + 1;
+  const frameTable = await remapFramesOf(c);
+  if (c.remapGeneration !== generation || !c.shown) return true;
+  if (!frameTable?.length) { stopRemap(c); return false; }
+  const outputFps = globalThis.__filmOutputFps;
+  const fps = Number.isFinite(outputFps) && outputFps > 0 ? outputFps : 30;
+  c.remapFps = fps;
+  const plan = planRemapFrame({
+    ...c.span,
+    sourceLength: c.span.to - c.span.from,
+    remap: c.span.timeRemap,
+  }, 0, fps, frameTable, {
+    outTime: Math.max(0, outTime),
+    sourceOffset: c.span.from,
+    opticalAvailable: false,
+  });
+  if (c.remapGeneration !== generation || !c.shown) return true;
+  const canvas = remapCanvas(c, plan);
+  const heldKey = `${plan.nearest?.frame}:${plan.effectiveMode}:${plan.mix}`;
+  if (plan.hold && c.remapHeld === heldKey && canvas.width > 0) {
+    remapSource(c, true);
+    canvas.style.visibility = 'visible';
+    return true;
+  }
+  c.remapHeld = null;
+  if (!c.el.paused) c.el.pause();
+  await loaded(c);
+  if (c.remapGeneration !== generation || !c.shown) return true;
+  const seek = live
+    ? (clip, want) => glance(clip, want)
+    : (clip, want, duration) => showVideoAt(clip.el, want, duration);
+  const shown = await seek(c, plan.nearest.time, plan.nearest.duration);
+  if (c.remapGeneration !== generation || !c.shown) return true;
+  if (!shown) { canvas.style.visibility = 'hidden'; return true; }
+  await frames(1);
+  if (c.remapGeneration !== generation || !c.shown) return true;
+  const context = canvas.getContext('2d');
+  if (!context || !c.el.videoWidth) { canvas.style.visibility = 'hidden'; return true; }
+  if (canvas.width !== c.el.videoWidth || canvas.height !== c.el.videoHeight) {
+    canvas.width = c.el.videoWidth;
+    canvas.height = c.el.videoHeight;
+  }
+  remapSource(c, true);
+  canvas.style.visibility = 'visible';
+  context.clearRect(0, 0, canvas.width, canvas.height);
+  context.globalAlpha = 1;
+  context.globalCompositeOperation = 'source-over';
+  const buffer = c.remapBuffer;
+  if (buffer.width !== canvas.width || buffer.height !== canvas.height) {
+    buffer.width = canvas.width;
+    buffer.height = canvas.height;
+  }
+  const bufferContext = buffer.getContext('2d');
+  bufferContext.clearRect(0, 0, buffer.width, buffer.height);
+  bufferContext.drawImage(c.el, 0, 0, buffer.width, buffer.height);
+  context.drawImage(buffer, 0, 0, canvas.width, canvas.height);
+  if (plan.effectiveMode === 'blend' && plan.mix > 0 && plan.prev !== plan.next) {
+    const other = plan.nearest === plan.next ? plan.prev : plan.next;
+    if (!c.remapNext) {
+      const el = document.createElement('video');
+      el.muted = true;
+      el.playsInline = true;
+      el.preload = 'none';
+      el.setAttribute('aria-hidden', 'true');
+      Object.assign(el.style, { position: 'absolute', width: '1px', height: '1px', opacity: '0', pointerEvents: 'none' });
+      document.body.append(el);
+      c.remapNext = { el, row: c.row, src: c.src, awake: null, lastWant: undefined, cued: undefined };
+    }
+    const next = c.remapNext;
+    await loaded(next);
+    if (c.remapGeneration !== generation || !c.shown) return true;
+    if (!next.el.paused) next.el.pause();
+    const nextShown = await seek(next, other.time, other.duration);
+    if (c.remapGeneration !== generation || !c.shown) return true;
+    if (nextShown && next.el.videoWidth) {
+      await frames(1);
+      if (c.remapGeneration !== generation || !c.shown) return true;
+      bufferContext.clearRect(0, 0, buffer.width, buffer.height);
+      bufferContext.drawImage(next.el, 0, 0, buffer.width, buffer.height);
+      context.globalAlpha = plan.mix;
+      context.drawImage(buffer, 0, 0, canvas.width, canvas.height);
+      context.globalAlpha = 1;
+    }
+  }
+  c.remapHeld = heldKey;
+  if (shown) videoSeen.shown++;
+  else videoSeen.unshown++;
+  return true;
+}
+
 /**
  * Wait for a video's file for an exact frame: too long, or a file this browser does not decode (one a render could
  * not copy, see seekable.mjs), is the film's error, said by the clip. Drawn, it would show nothing: a black frame.
@@ -1004,6 +1155,15 @@ function settle(c, row, track, ti) {
   /* a page that sets no size of its own is laid out at its clip's size, else the stage's */
   if (c.kind === 'page') { const own = c.own ?? row.size ?? stage; c.nw = own.w; c.nh = own.h; }
   dress(c, row);
+  if (c.kind === 'video' && !c.remapCanvas) {
+    const canvas = document.createElement('canvas');
+    canvas.dataset.timeRemapFrame = c.id;
+    canvas.setAttribute('aria-hidden', 'true');
+    Object.assign(canvas.style, { position: 'absolute', left: '0', top: '0', margin: '0', visibility: 'hidden', pointerEvents: 'none' });
+    c.el.parentNode.insertBefore(canvas, c.el);
+    c.remapCanvas = canvas;
+    c.remapBuffer = document.createElement('canvas');
+  }
   /* the tweaks of a page's elements (the clip's own entry, its fades, is not one) */
   const tweaks = row.overrides?.filter((o) => o.at !== undefined);
   if (c.kind === 'page' && JSON.stringify(c.overrides ?? []) !== JSON.stringify(tweaks ?? [])) {
@@ -1098,7 +1258,13 @@ function hear() {
       continue;
     }
     if (c.volume <= 0 || (c.kind !== 'sound' && c.kind !== 'video')) continue;
+    const followedRemap = c.row.timeRemap?.audioFollow === true;
     sounds.push({ clip: c.id, src: url(c.row.src).pathname, at: c.at, from: c.span.from, to: c.span.to, volume: c.volume, speed: c.span.speed,
+      ...(followedRemap ? {
+        timeRemap: c.span.timeRemap,
+        timeRemapOffset: 0,
+        timeRemapLength: c.span.length,
+      } : {}),
       ...(c.span.speedCurve ? { speedCurve: c.span.speedCurve } : {}),
       ...(c.fade ? { fade: c.fade } : {}), ...(c.row.audioFx?.length ? { audioFx: c.row.audioFx } : {}), ...channelOf(c.row) });
   }
@@ -1262,6 +1428,7 @@ async function draw(t, live, play = null) {
 /** One clip's part of a frame (see draw): a page coming on while watched is put in `coming`, a picture going off in `going`. */
 async function drawClip(c, t, live, play, turn, coming, going) {
   if (c.kind === 'sound') return;
+  if (c.kind === 'video') remapSource(c, false);
   const on = !c.hidden && !c.disabled && !c.missing && t >= c.at && t < c.end;
   c.shown = on;
   const appears = on && c.el.style.visibility !== 'visible';
@@ -1272,6 +1439,7 @@ async function drawClip(c, t, live, play, turn, coming, going) {
   if (on) fadeAt(c, t);
   if (!on) {
     if (c.kind !== 'video') return;
+    stopRemap(c);
     if (play && c.awake && c.at > t && c.at - play.now < CUE_AHEAD * play.rate) getReady(c, c.at - play.now, play.rate);
     else { if (!c.el.paused) c.el.pause(); c.lastWant = c.cued = undefined; }
     return;
@@ -1281,6 +1449,13 @@ async function drawClip(c, t, live, play, turn, coming, going) {
     return;
   }
   if (c.kind === 'video') {
+    if (c.span.timeRemap?.enable) {
+      const local = play
+        ? Math.min(Math.max(0, play.now - c.at), c.span.length)
+        : t - c.at;
+      c.held = false;
+      if (await drawRemap(c, local, live)) return;
+    } else stopRemap(c);
     if (play) {
       /* where it should be this moment (not at the frame on its way): its own clock runs on to that frame */
       const playing = sourceAt(c.span, Math.min(Math.max(0, play.now - c.at), c.span.length), c.row);

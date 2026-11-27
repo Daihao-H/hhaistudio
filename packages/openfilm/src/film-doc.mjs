@@ -16,6 +16,7 @@
  */
 
 import { normalizeAudioFx } from './audio-fx.mjs';
+import { normalizeTimeRemap, sampleTimeRemap, timeRemapAtSource, timeRemapDuration } from './time-remap.mjs';
 
 export const FILM_FILE = 'film.html';
 /** The stage of a film that says none. */
@@ -148,9 +149,9 @@ const validPanner = (v) => isObject(v) && (v.balance === undefined || isFinite(v
 /** The fields each kind of clip takes, in the order they are written back. */
 const CLIP_FIELDS = {
   page: ['src', 'id', 'at', 'time', 'disabled', 'box', 'size', 'class', 'style', 'overrides', 'attrs', 'fx', 'channelVolume', 'panner'],
-  video: ['src', 'id', 'at', 'time', 'disabled', 'box', 'volume', 'speed', 'speedCurve', 'class', 'style', 'overrides', 'attrs', 'fx', 'audioFx', 'channelVolume', 'panner'],
+  video: ['src', 'id', 'at', 'time', 'disabled', 'box', 'volume', 'speed', 'speedCurve', 'timeRemap', 'class', 'style', 'overrides', 'attrs', 'fx', 'audioFx', 'channelVolume', 'panner'],
   still: ['src', 'id', 'at', 'time', 'disabled', 'box', 'class', 'style', 'overrides', 'attrs', 'fx', 'channelVolume', 'panner'],
-  sound: ['src', 'id', 'sound', 'at', 'time', 'disabled', 'volume', 'speed', 'speedCurve', 'overrides', 'attrs', 'fx', 'audioFx', 'channelVolume', 'panner'],
+  sound: ['src', 'id', 'sound', 'at', 'time', 'disabled', 'volume', 'speed', 'speedCurve', 'timeRemap', 'overrides', 'attrs', 'fx', 'audioFx', 'channelVolume', 'panner'],
 };
 /** Attributes a clip keeps that say nothing to the film: a description, a person's own data. */
 const KEPT_ATTRIBUTE = /^(alt|title|lang|dir|data-[a-z0-9-]+|aria-[a-z]+)$/;
@@ -214,6 +215,50 @@ function checkSpeedCurve(value, where, problems, sourceLength) {
     problems.push(`${where}speedCurve last point has to be before the clip's source end (${toMs(sourceLength)} s).`);
   }
   return problems.length === before ? points : null;
+}
+
+function checkTimeRemap(value, where, problems, sourceLength) {
+  const before = problems.length;
+  const fail = (text) => problems.push(`${where}timeRemap ${text}`);
+  if (!isObject(value)) { fail('has to be an object.'); return null; }
+  const allowed = ['clipId', 'enable', 'interpMode', 'reverse', 'audioFollow', 'keyframes'];
+  const extra = Object.keys(value).filter((key) => !allowed.includes(key));
+  if (extra.length) fail(`has unrecognised fields: ${extra.join(' · ')}.`);
+  if (value.clipId !== undefined && typeof value.clipId !== 'string') fail('clipId has to be text.');
+  for (const key of ['enable', 'reverse', 'audioFollow']) if (value[key] !== undefined && typeof value[key] !== 'boolean') fail(`${key} has to be true or false.`);
+  if (value.interpMode !== undefined && !['nearest', 'blend', 'optical'].includes(value.interpMode)) fail('interpMode has to be nearest, blend or optical.');
+  if (!Array.isArray(value.keyframes) || value.keyframes.length < 2 || value.keyframes.length > 128) {
+    fail('keyframes has to be a list of at least 2 points, at most 128.');
+    return null;
+  }
+  const ids = new Set();
+  let previous = -1;
+  const points = [];
+  for (const [index, raw] of value.keyframes.entries()) {
+    const at = `${where}timeRemap keyframes[${index}] `;
+    if (!isObject(raw)) { problems.push(`${at}has to be an object.`); continue; }
+    const fields = ['id', 'outTime', 'srcTime', 'inHandle', 'outHandle', 'inType', 'outType'];
+    const unknown = Object.keys(raw).filter((key) => !fields.includes(key));
+    if (unknown.length) problems.push(`${at}has unrecognised fields: ${unknown.join(' · ')}.`);
+    if (typeof raw.id !== 'string' || !raw.id || ids.has(raw.id)) problems.push(`${at}id has to be a unique non-empty string.`);
+    ids.add(raw.id);
+    if (!isFinite(raw.outTime) || raw.outTime < 0) problems.push(`${at}outTime has to be a finite number of seconds, 0 or more.`);
+    else if (raw.outTime <= previous) problems.push(`${at}outTime values have to be strictly increasing.`);
+    if (!isFinite(raw.srcTime) || raw.srcTime < 0 || (sourceLength != null && raw.srcTime > sourceLength)) problems.push(`${at}srcTime has to be within the clip's source.`);
+    for (const side of ['in', 'out']) {
+      const name = `${side}Handle`;
+      if (!isObject(raw[name]) || Object.keys(raw[name]).some((key) => key !== 'dx' && key !== 'dy')
+        || !isFinite(raw[name].dx) || raw[name].dx < 0 || !isFinite(raw[name].dy)) problems.push(`${at}${name} takes finite dx ≥ 0 and dy.`);
+      const type = `${side}Type`;
+      if (raw[type] !== undefined && raw[type] !== 'linear' && raw[type] !== 'bezier') problems.push(`${at}${type} has to be linear or bezier.`);
+    }
+    previous = Math.max(previous, isFinite(raw.outTime) ? raw.outTime : previous);
+    points.push(raw);
+  }
+  if (problems.length !== before) return null;
+  if (points[0].outTime !== 0) fail('the first keyframe has to start at outTime 0.');
+  const normalizingLength = sourceLength ?? Math.max(1, ...points.map((point) => point.srcTime));
+  return problems.length === before ? normalizeTimeRemap(value, normalizingLength) : null;
 }
 
 function checkBox(v, where, problems) {
@@ -296,6 +341,11 @@ function readClip(raw, where, problems) {
   if (raw.speedCurve !== undefined && CLIP_FIELDS[kind].includes('speedCurve')) {
     const sourceLength = Array.isArray(raw.time) && raw.time.length === 2 && raw.time.every(isFinite) ? raw.time[1] - raw.time[0] : undefined;
     raw.speedCurve = checkSpeedCurve(raw.speedCurve, at, problems, sourceLength);
+  }
+  if (raw.speedCurve != null && raw.timeRemap != null) problems.push(`${at}cannot use both speedCurve and timeRemap on one clip.`);
+  if (raw.timeRemap !== undefined && CLIP_FIELDS[kind].includes('timeRemap')) {
+    const sourceLength = Array.isArray(raw.time) && raw.time.length === 2 && raw.time.every(isFinite) ? raw.time[1] - raw.time[0] : undefined;
+    raw.timeRemap = checkTimeRemap(raw.timeRemap, at, problems, sourceLength);
   }
   if (raw.box !== undefined && kind !== 'sound') checkBox(raw.box, at, problems);
   if (raw.size !== undefined && !(isObject(raw.size) && Object.keys(raw.size).length === 2 && [raw.size.w, raw.size.h].every((v) => Number.isInteger(v) && v > 0 && v <= PAGE_SIZE_MAX))) {
@@ -601,8 +651,13 @@ export function clipSpan(clip, native, where = 'clip') {
   }
   const speed = clipSpeed(clip);
   const speedCurve = kind === 'video' || kind === 'sound' ? clip.speedCurve : undefined;
-  const span = { from, to, speed, ...(speedCurve ? { speedCurve } : {}) };
-  if (speedCurve) {
+  const timeRemap = kind === 'video' || kind === 'sound' ? clip.timeRemap : undefined;
+  if (speedCurve && timeRemap) throw new Error(`${where}: cannot use both speedCurve and timeRemap on one clip.`);
+  const span = { from, to, speed, ...(speedCurve ? { speedCurve } : {}), ...(timeRemap ? { timeRemap } : {}) };
+  if (timeRemap) {
+    span.timeRemap = normalizeTimeRemap(timeRemap, to - from);
+    span.length = span.timeRemap.enable ? timeRemapDuration(span.timeRemap) : to - from;
+  } else if (speedCurve) {
     if (speedCurve.length < 2 || speedCurve[0].at !== 0 || speedCurve.at(-1).at >= to - from) {
       throw new Error(`${where}: speedCurve last point has to be before the clip's source end (${toMs(to - from)} s).`);
     }
@@ -613,6 +668,9 @@ export function clipSpan(clip, native, where = 'clip') {
 
 /** The source-local rate at a second of the clip's source. */
 export function speedAt(span, sourceSec) {
+  if (Array.isArray(span.timeRemap?.keyframes) && span.timeRemap.keyframes.length >= 2) {
+    return sampleTimeRemap(span.timeRemap, timeRemapAtSource(span.timeRemap, sourceSec - span.from, span.to - span.from), span.to - span.from).speedPercent / 100;
+  }
   return Array.isArray(span.speedCurve) && span.speedCurve.length >= 2 ? rateAt(span.speedCurve, sourceSec) : span.speed;
 }
 
@@ -621,7 +679,10 @@ export function speedAt(span, sourceSec) {
  * frame (`native` − 1 ms: the page's frame(t) takes t in [0, duration)).
  */
 export function sourceAt(span, localSec, clip, native) {
-  const localSource = Array.isArray(span.speedCurve) && span.speedCurve.length >= 2 ? curveSourceAt(span, localSec) : localSec * span.speed;
+  const local = Math.max(0, Math.min(localSec, span.length));
+  const localSource = Array.isArray(span.timeRemap?.keyframes) && span.timeRemap.keyframes.length >= 2
+    ? (span.timeRemap.enable ? sampleTimeRemap(span.timeRemap, local, span.to - span.from).srcTime : local)
+    : Array.isArray(span.speedCurve) && span.speedCurve.length >= 2 ? curveSourceAt(span, localSec) : localSec * span.speed;
   const t = span.from + localSource;
   return kindOf(clip) === 'page' && isFinite(native) ? Math.max(0, Math.min(t, native - 1e-3)) : t;
 }
@@ -629,6 +690,9 @@ export function sourceAt(span, localSec, clip, native) {
 /** The film-local second at which a clip reaches a source second, clamped to its source span. */
 export function filmAt(span, sourceSec) {
   const localSource = Math.max(0, Math.min(sourceSec - span.from, span.to - span.from));
+  if (Array.isArray(span.timeRemap?.keyframes) && span.timeRemap.keyframes.length >= 2) {
+    return span.timeRemap.enable ? timeRemapAtSource(span.timeRemap, localSource, span.to - span.from) : localSource;
+  }
   if (!Array.isArray(span.speedCurve) || span.speedCurve.length < 2) return localSource / span.speed;
   let elapsed = 0;
   for (const segment of speedCurveSegments(span)) {
@@ -813,7 +877,7 @@ const keyframesText = (/** @type {string} */ name, /** @type {string} */ body) =
 /** A keyframes name: one CSS identifier. */
 const KEYFRAMES_NAME = /^-?[A-Za-z_][\w-]*$/;
 /** A clip's attributes, each with what it says. */
-const CLIP_ATTRIBUTES = new Set(['id', 'src', 'at', 'disabled', 'speed', 'speedcurve', 'volume', 'muted', 'size', 'class', 'style', 'overrides', 'fx', 'audiofx', 'channelvolume', 'panner']);
+const CLIP_ATTRIBUTES = new Set(['id', 'src', 'at', 'disabled', 'speed', 'speedcurve', 'timeremap', 'volume', 'muted', 'size', 'class', 'style', 'overrides', 'fx', 'audiofx', 'channelvolume', 'panner']);
 
 /** What one kind of clip does not take, and why. */
 const NO_SOUND = 'has no sound: a sound is a clip of its own, an <audio> (or a <video>\'s own sound)';
@@ -821,12 +885,12 @@ const PAGE_ONLY = 'size is the px a web page is laid out at: a file has its own 
 const NO_CHANNELS = 'has no separate sound: level and pan live on the sound clip of its own.';
 const NOT_OF_KIND = {
   page: {
-    volume: `a page ${NO_SOUND}.`, muted: `a page ${NO_SOUND}.`, speed: 'a page has no speed: its own frame(t) decides how fast it moves.', speedcurve: 'a page has no speed curve: its own frame(t) decides how fast it moves.',
+    volume: `a page ${NO_SOUND}.`, muted: `a page ${NO_SOUND}.`, speed: 'a page has no speed: its own frame(t) decides how fast it moves.', speedcurve: 'a page has no speed curve: its own frame(t) decides how fast it moves.', timeremap: 'a page has no time remap: its own frame(t) decides how fast it moves.',
     channelvolume: `a page ${NO_CHANNELS}`, panner: `a page ${NO_CHANNELS}`, audiofx: `a page ${NO_CHANNELS}`,
   },
   video: { size: PAGE_ONLY },
   still: {
-    volume: `a still ${NO_SOUND}.`, muted: `a still ${NO_SOUND}.`, speed: 'a still has no speed: it holds for as long as its #t=0,length.', speedcurve: 'a still has no speed curve: it holds for as long as its #t=0,length.', size: PAGE_ONLY,
+    volume: `a still ${NO_SOUND}.`, muted: `a still ${NO_SOUND}.`, speed: 'a still has no speed: it holds for as long as its #t=0,length.', speedcurve: 'a still has no speed curve: it holds for as long as its #t=0,length.', timeremap: 'a still has no time remap: it holds for as long as its #t=0,length.', size: PAGE_ONLY,
     channelvolume: `a still ${NO_CHANNELS}`, panner: `a still ${NO_CHANNELS}`, audiofx: `a still ${NO_CHANNELS}`,
   },
   sound: { style: 'a sound has no look: it is heard, not seen.', size: PAGE_ONLY },
@@ -1046,6 +1110,9 @@ function clipOfTag(tag, where, problems) {
     } else if (name === 'speedcurve') {
       try { raw.speedCurve = JSON.parse(value); }
       catch { problems.push(`${where}: speedcurve is Studio's speed curve, as JSON — it does not read as JSON.`); }
+    } else if (name === 'timeremap') {
+      try { raw.timeRemap = JSON.parse(value); }
+      catch { problems.push(`${where}: timeremap is Studio's output-to-source curve, as JSON — it does not read as JSON.`); }
     } else if (name === 'audiofx') {
       try { raw.audioFx = JSON.parse(value); }
       catch { problems.push(`${where}: audiofx is Studio's ordered audio processor chain, as JSON — it does not read as JSON.`); }
@@ -1282,6 +1349,7 @@ export function clipTag(clip) {
   if (clip.disabled) parts.push('disabled');
   if (clip.speed != null && clip.speed !== 1) parts.push(`speed="${clip.speed}"`);
   if (clip.speedCurve != null) parts.push(`speedcurve='${JSON.stringify(clip.speedCurve).replace(/&/g, '&amp;').replace(/'/g, '&#39;')}'`);
+  if (clip.timeRemap != null) parts.push(`timeremap='${JSON.stringify(clip.timeRemap).replace(/&/g, '&amp;').replace(/'/g, '&#39;')}'`);
   if (clip.volume === 0) parts.push('muted');
   else if (clip.volume != null && clip.volume !== 1) parts.push(`volume="${clip.volume}"`);
   if (clip.size) parts.push(`size="${clip.size.w}x${clip.size.h}"`);

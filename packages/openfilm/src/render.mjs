@@ -273,7 +273,7 @@ export async function render(args, opts = {}) {
     /* a browser each: pages sharing one browser share its GPU process, and stop getting faster after three or four */
     const more = pool ? lent.slice(1, workers) : await unlessCancelled(Promise.all(Array.from({ length: workers - 1 }, () => launch().then((b) => { browsers.push(b); return b; }))));
     for (const b of [browser, ...more]) watch(b);
-    const opening = [browser, ...more].map((b) => FilmPage.open(b, site.url, entry, { scale, transparent: alpha }).then((p) => { tabs.push(p); return p; }));
+    const opening = [browser, ...more].map((b) => FilmPage.open(b, site.url, entry, { scale, transparent: alpha, fps }).then((p) => { tabs.push(p); return p; }));
     const pages = await unlessCancelled(Promise.all(opening));
     /* a film paints its stage behind its clips (black, or its own background): with alpha, only what the clips draw is kept */
     if (alpha && isFilm) await Promise.all(pages.map((p) => p.page.addStyleTag({ content: 'html, body { background: transparent !important; }' })));

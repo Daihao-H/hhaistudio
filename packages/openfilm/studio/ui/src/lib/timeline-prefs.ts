@@ -20,10 +20,10 @@ import type { Switches } from './timeline-edit.ts';
 export type DragCopyMod = 'alt' | 'ctrl' | 'meta' | 'none';
 export const DRAG_COPY_MODS: readonly DragCopyMod[] = ['alt', 'ctrl', 'meta', 'none'];
 
-export type TimelinePrefs = { snap: boolean; magnet: boolean; linkage: boolean; dragCopy: DragCopyMod };
-type Pref = 'snap' | 'magnet' | 'linkage';
+export type TimelinePrefs = { snap: boolean; magnet: boolean; linkage: boolean; dragCopy: DragCopyMod; timeRemapSpeedLabels: boolean };
+type Pref = 'snap' | 'magnet' | 'linkage' | 'timeRemapSpeedLabels';
 
-const DEFAULTS: TimelinePrefs = { snap: true, magnet: true, linkage: true, dragCopy: 'alt' };
+const DEFAULTS: TimelinePrefs = { snap: true, magnet: true, linkage: true, dragCopy: 'alt', timeRemapSpeedLabels: false };
 const KEY: Record<keyof TimelinePrefs, string> = {
   snap: 'openfilm.timeline.snap',
   /* new keys: the main track came back on 10-19 with its magnet and linkage, so choices made for the switches before
@@ -31,6 +31,7 @@ const KEY: Record<keyof TimelinePrefs, string> = {
   magnet: 'openfilm.timeline.mainTrackMagnet',
   linkage: 'openfilm.timeline.mainTrackLinkage',
   dragCopy: 'openfilm.timeline.dragCopy',
+  timeRemapSpeedLabels: 'openfilm.timeline.timeRemapSpeedLabels',
 };
 
 /** Without localStorage (private window), the choices last this session. */
@@ -55,7 +56,10 @@ function readDragCopy(): DragCopyMod {
 }
 
 export function readTimelinePrefs(): TimelinePrefs {
-  current ??= { snap: read('snap'), magnet: read('magnet'), linkage: read('linkage'), dragCopy: readDragCopy() };
+  current ??= {
+    snap: read('snap'), magnet: read('magnet'), linkage: read('linkage'), dragCopy: readDragCopy(),
+    timeRemapSpeedLabels: read('timeRemapSpeedLabels'),
+  };
   return current;
 }
 

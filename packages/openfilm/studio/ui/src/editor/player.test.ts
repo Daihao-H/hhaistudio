@@ -101,6 +101,55 @@ test('curved audio is continuously resampled at its integrated duration without 
   assert.ok(frequency > 410 && frequency < 470, `pitch moved to ${frequency} Hz`);
 });
 
+test('a time-remapped sound samples and lasts through the shared output-to-source curve', () => {
+  const s = { src: 'a.wav', at: 4, from: 2, to: 6, volume: 1, speed: 9,
+    timeRemap: { clipId: 'a', enable: true, interpMode: 'nearest' as const, reverse: true, audioFollow: true,
+      keyframes: [
+        { id: 'start', outTime: 0, srcTime: 4, inHandle: { dx: 0, dy: 0 }, outHandle: { dx: 0, dy: 0 }, inType: 'linear' as const, outType: 'linear' as const },
+        { id: 'end', outTime: 2, srcTime: 0, inHandle: { dx: 0, dy: 0 }, outHandle: { dx: 0, dy: 0 }, inType: 'linear' as const, outType: 'linear' as const },
+      ] } };
+  /* the curve is solved by Bezier root-finding: its linear segments land within a millionth of a second */
+  const near = (got: number, want: number) => assert.ok(Math.abs(got - want) < 1e-6, `${got} !== ${want}`);
+  near(fileTime(s, 4), 6);
+  near(fileTime(s, 5), 4);
+  near(fileTime(s, 6), 2);
+  assert.equal(joinAt(s, { t: 0, at: 0 }, 6.01, 1, 4), null);
+  /* A nested film crops both ends on the output clock, not by reversing the source trim. */
+  const cropped = { ...s, timeRemapOffset: 0.5, timeRemapLength: 1 };
+  near(fileTime(cropped, 4), 5);
+  near(fileTime(cropped, 5), 3);
+  assert.equal(joinAt(cropped, { t: 0, at: 0 }, 5.01, 1, 4), null);
+});
+
+test('a remap with audioFollow absent or false keeps legacy sound timing', () => {
+  const timeRemap = { clipId: 'a', enable: true, interpMode: 'nearest' as const, reverse: false, audioFollow: false,
+    keyframes: [
+      { id: 'start', outTime: 0, srcTime: 0, inHandle: { dx: 0, dy: 0 }, outHandle: { dx: 0, dy: 0 }, inType: 'linear' as const, outType: 'linear' as const },
+      { id: 'end', outTime: 1, srcTime: 4, inHandle: { dx: 0, dy: 0 }, outHandle: { dx: 0, dy: 0 }, inType: 'linear' as const, outType: 'linear' as const },
+    ] };
+  const s = { src: 'a.wav', at: 0, from: 0, to: 4, volume: 1, speed: 2, timeRemap };
+  assert.equal(fileTime(s, 1), 2);
+  assert.equal(joinAt(s, { t: 0, at: 0 }, 2.01, 1, 0), null);
+});
+
+test('time-remapped preview audio renders the remap duration and keeps reverse and frozen samples finite', async () => {
+  const render = (player as unknown as { curveAudio?: (sound: Parameters<typeof player.fileTime>[0], input: { sampleRate: number; duration: number; numberOfChannels: number; getChannelData: (channel: number) => Float32Array }) => { sampleRate: number; length: number; channels: Float32Array[] } }).curveAudio;
+  assert.equal(typeof render, 'function');
+  const sampleRate = 8000;
+  const source = Float32Array.from({ length: sampleRate }, (_, i) => Math.sin(2 * Math.PI * 440 * i / sampleRate) * 0.2);
+  const sound = { src: 'a.wav', at: 0, from: 0, to: 1, volume: 1, speed: 9,
+    timeRemap: { clipId: 'a', enable: true, interpMode: 'nearest' as const, reverse: true, audioFollow: true,
+      keyframes: [
+        { id: 'start', outTime: 0, srcTime: 1, inHandle: { dx: 0, dy: 0 }, outHandle: { dx: 0, dy: 0 }, inType: 'linear' as const, outType: 'linear' as const },
+        { id: 'hold', outTime: 1, srcTime: 1, inHandle: { dx: 0, dy: 0 }, outHandle: { dx: 0, dy: 0 }, inType: 'linear' as const, outType: 'linear' as const },
+        { id: 'end', outTime: 2, srcTime: 0, inHandle: { dx: 0, dy: 0 }, outHandle: { dx: 0, dy: 0 }, inType: 'linear' as const, outType: 'linear' as const },
+      ] } };
+  const output = render!(sound, { sampleRate, duration: 1, numberOfChannels: 1, getChannelData: () => source });
+  assert.equal(output.length, 2 * sampleRate);
+  assert.ok(output.channels[0].every((sample) => Number.isFinite(sample) && Math.abs(sample) <= 0.21));
+  assert.ok(output.channels[0].slice(8000, 12000).some((sample) => Math.abs(sample) > 0.1), 'the frozen span is audible');
+});
+
 test('a sound whose file is ready only late joins where the film is then, not where loading began; ended, not at all', () => {
   /* 4 s long from film second 2, at 2×; the line: film second 1 heard at audio time 10, the film at the viewer's 1× */
   const s = { src: 'a.wav', at: 2, from: 10, to: 18, volume: 1, speed: 2, clip: 'a' };

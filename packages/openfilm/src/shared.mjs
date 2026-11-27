@@ -8,6 +8,7 @@ import { readableLink, referenceSource } from './media-links.mjs';
 import { ffmpegPrograms } from './ffmpeg-bin.mjs';
 import { channelStagesOf } from './audio-channel.mjs';
 import { audioFxFilters, normalizeAudioFx } from './audio-fx.mjs';
+import { timeRemapAudioSegments } from './time-remap.mjs';
 
 /**
  * A film argument (a project folder with film.html, a folder inside one, a folder with index.html, or an .html file)
@@ -211,12 +212,23 @@ export function audioClips(root, entry, clips, from = 0) {
     checkSound(c);
     const speed = c.speed ?? 1;
     let start = c.from ?? 0;
-    const span = c.speedCurve?.length ? clipSpan({ src: c.src, time: [start, c.to], speed, speedCurve: c.speedCurve }, c.to) : null;
+    const followedRemap = c.timeRemap?.audioFollow === true && c.to != null;
+    const span = followedRemap
+      ? clipSpan({ src: c.src, time: [start, c.to], timeRemap: c.timeRemap }, c.to)
+      : c.speedCurve?.length ? clipSpan({ src: c.src, time: [start, c.to], speed, speedCurve: c.speedCurve }, c.to) : null;
     let at = (c.at ?? 0) - from;
     const skip = at < 0 ? -at : 0;
     const fade = Array.isArray(c.fade) && c.to != null && (c.fade[0] > 0 || c.fade[1] > 0)
       ? { in: c.fade[0], out: c.fade[1], length: span?.length ?? (c.to - start) / speed, skip } : undefined;
     const treatment = { ...(c.audioFx?.length ? { audioFx: c.audioFx } : {}), ...(c.channelVolume ? { channelVolume: c.channelVolume } : {}), ...(c.panner ? { panner: c.panner } : {}) };
+    if (followedRemap) {
+      if (skip >= span.length) return [];
+      return [{
+        file: fileOf(root, entry, c.src), at: Math.max(0, at), from: start, to: c.to, volume: c.volume ?? 1,
+        timeRemap: c.timeRemap, timeRemapOffset: skip, timeRemapLength: Math.max(0, span.length - skip),
+        ...(fade ? { fade } : {}), ...treatment,
+      }];
+    }
     if (!span) {
       if (at < 0) { start -= at * speed; at = 0; }
       return [{ file: fileOf(root, entry, c.src), at, from: start, to: c.to, volume: c.volume ?? 1, speed, ...(fade ? { fade } : {}), ...treatment }];
@@ -270,12 +282,47 @@ export function hasAudio(file) {
 
 /** Pitch-preserving atempo stages for one rate; each stage accepts 0.5–2. */
 function tempoChain(speed) {
+  if (!Number.isFinite(speed) || speed <= 0) throw new Error('atempo needs a positive finite speed.');
   const out = [];
   let value = speed;
   while (value > 2) { out.push('atempo=2'); value /= 2; }
   while (value < 0.5) { out.push('atempo=0.5'); value /= 0.5; }
   if (Math.abs(value - 1) > 1e-6) out.push(`atempo=${value}`);
   return out.join(',');
+}
+
+/**
+ * Render shared output-to-source audio sections. Forward/reverse sections use positive atempo stages; a hold repeats
+ * one source sample. The source stream is the complete source file (not an input seeked to a remapped clip's trim).
+ * @param {string} source @param {string} key
+ * @param {{ from: number, to: number, speed: number, length?: number, seconds?: number }[]} parts
+ * @returns {{ lines: string[], out: string }}
+ */
+export function audioSectionGraph(source, key, parts) {
+  if (!parts.length) throw new Error('time remap audio has no output sections.');
+  const n = (value) => String(Number(value.toFixed(6)) || 0);
+  const lines = [];
+  const outputs = [];
+  const inputs = parts.map((_, i) => `[${key}s${i}]`);
+  lines.push(parts.length > 1 ? `${source}asplit=${parts.length}${inputs.join('')}` : `${source}anull[${key}s0]`);
+  parts.forEach((part, i) => {
+    const output = `[${key}v${i}]`;
+    const seconds = part.length ?? part.seconds;
+    if (!Number.isFinite(seconds) || seconds <= 0) throw new Error('audio section needs a positive finite output length.');
+    const fit = `apad=whole_dur=${n(seconds)},atrim=0:${n(seconds)}`;
+    if (part.speed === 0) {
+      lines.push(`${inputs[i]}atrim=${part.from > 0 ? `start=${n(part.from)}` : ''},asetpts=PTS-STARTPTS,atrim=end_sample=1,aloop=loop=-1:size=1,${fit}${output}`);
+    } else if (part.speed < 0) {
+      lines.push(`${inputs[i]}atrim=start=${n(part.to)}:end=${n(part.from)},areverse,asetpts=PTS-STARTPTS,${tempoChain(Math.abs(part.speed))},${fit}${output}`);
+    } else {
+      const trim = `atrim=${part.from > 0 ? `start=${n(part.from)}` : ''}${part.from > 0 && part.to != null ? ':' : ''}${part.to != null ? `end=${n(part.to)}` : ''}`;
+      lines.push(`${inputs[i]}${trim},asetpts=PTS-STARTPTS${part.speed === 1 ? '' : `,${tempoChain(part.speed)}`},${fit}${output}`);
+    }
+    outputs.push(output);
+  });
+  if (parts.length === 1) return { lines, out: outputs[0] };
+  lines.push(`${outputs.join('')}concat=n=${parts.length}:v=0:a=1[${key}out]`);
+  return { lines, out: `[${key}out]` };
 }
 
 /**
@@ -377,14 +424,15 @@ export function mixGraph(clips, duration) {
     const n = inputs.filter((a) => a === '-i').length;
     if (at.length === 1) {
       const c = clips[at[0]];
-      inputs.push(...(c.from > 0 ? ['-ss', String(c.from)] : []), ...(c.to != null ? ['-t', String(c.to - c.from)] : []), '-vn', '-i', path);
+      const remapped = c.timeRemap?.audioFollow === true;
+      inputs.push(...(!remapped && c.from > 0 ? ['-ss', String(c.from)] : []), ...(!remapped && c.to != null ? ['-t', String(c.to - c.from)] : []), '-vn', '-i', path);
       source[at[0]] = `[${n}:a]`;
     } else {
       inputs.push('-vn', '-i', path);
       splits.push(`[${n}:a]asplit=${at.length}${at.map((i) => `[s${i}]`).join('')}`);
       for (const i of at) {
         const c = clips[i];
-        const cut = c.from > 0 || c.to != null ? `atrim=${c.from > 0 ? `start=${c.from}` : ''}${c.from > 0 && c.to != null ? ':' : ''}${c.to != null ? `end=${c.to}` : ''},` : '';
+        const cut = c.timeRemap?.audioFollow === true ? '' : c.from > 0 || c.to != null ? `atrim=${c.from > 0 ? `start=${c.from}` : ''}${c.from > 0 && c.to != null ? ':' : ''}${c.to != null ? `end=${c.to}` : ''},` : '';
         source[i] = `[s${i}]${cut}`;
       }
     }
@@ -395,12 +443,18 @@ export function mixGraph(clips, duration) {
     const effects = audioFxFilters(c.audioFx);
     let input = source[i];
     let rate = '';
-    if (c.speedCurve?.length) {
+    if (c.timeRemap?.audioFollow === true) {
+      const parts = timeRemapAudioSegments(c.timeRemap, c.to - c.from, { offset: c.timeRemapOffset ?? 0, duration: c.timeRemapLength })
+        .map((part) => ({ ...part, from: part.from + c.from, to: part.to + c.from }));
+      const graph = audioSectionGraph(input, `curve${i}`, parts);
+      curves.push(...graph.lines);
+      input = graph.out;
+    } else if (c.speedCurve?.length) {
       const curve = tempoCurveGraph(input, `curve${i}`, c.speedCurve, c.speedCurveOffset ?? 0);
       curves.push(...curve.lines);
       input = curve.out;
     } else if (c.speed && c.speed !== 1) rate = tempoChain(c.speed);
-    const stages = [c.speedCurve?.length ? '' : 'asetpts=PTS-STARTPTS', rate, ...effects, fade || 'anull'].filter(Boolean);
+    const stages = [c.timeRemap?.audioFollow === true || c.speedCurve?.length ? '' : 'asetpts=PTS-STARTPTS', rate, ...effects, fade || 'anull'].filter(Boolean);
     const trim = stages.join(',');
     const delay = Math.round(c.at * 1000);
     /* a mono sound on both sides at its own level, as a browser plays it (ffmpeg's own upmix puts it 3 dB lower) */

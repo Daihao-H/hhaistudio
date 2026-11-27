@@ -55,6 +55,10 @@ import {
 } from './inspector-fields';
 import { SPEED_STOPS, curveSourceAtTime, curveWindow, exactSpeed, lengthAtSpeed, roundSpeed, sliderKeyPosition, speedAtPosition, speedPosition } from '@/lib/clip-speed';
 import { SpeedCurveField } from './SpeedCurveField';
+import { TimeRemapField } from './TimeRemapField';
+import { cropTimeRemap, makeTimeRemap, type ClipTimeRemap } from '../../../../src/time-remap.mjs';
+import { timeRemapClipEdits } from '@/lib/time-remap-edits';
+import { timeRemapPasteOutTime } from '@/lib/time-remap-actions';
 import { speedText } from '@/lib/playback-speed';
 import {
   AdjustSection, AdvancedSection, AppearanceSection, CropSection, EffectsSection, FillSection, FilterSection, MaskSection, NEUTRAL, StrokeSection,
@@ -175,6 +179,7 @@ export const FilmInspector = React.memo(function FilmInspector({
   onSelectParent,
   onSelectClip,
   onPreviewClip,
+  onPreviewRemap,
   pageChangesOf,
   replaceEntries,
   templateSection,
@@ -204,6 +209,7 @@ export const FilmInspector = React.memo(function FilmInspector({
   propsHostOf,
   pictures,
   layerProps,
+  playheadMs,
 }: {
   element: StageElement | null;
   /** The clips selected on the timeline. A layer picked on the picture wins: one selection at a time. */
@@ -219,6 +225,8 @@ export const FilmInspector = React.memo(function FilmInspector({
   onEditClips?: (edits: ClipEdit[]) => Promise<string | null>;
   /** The pane's width (dragged at the divider beside the viewer). */
   width: number;
+  /** Film time, used as the local output cursor when pasting remap keyframes inside this clip. */
+  playheadMs?: number;
   exportMotionBlur?: MotionBlurControls | null;
   /** Writes a style. Resolves to an error when refused (the panel then paints the old value back). */
   onEditStyle: (loc: string, patch: StageElementStyle) => Promise<string | null>;
@@ -248,6 +256,8 @@ export const FilmInspector = React.memo(function FilmInspector({
   onSelectClip?: (clipLoc: string) => void;
   /** Moves the clip on the picture while its transform numbers are dragged (nothing written); null puts it back. */
   onPreviewClip?: (clipLoc: string, patch: Partial<MgTransform> | null) => void;
+  /** Paints a draft time-remap curve in the player without writing it; null restores the stored film. */
+  onPreviewRemap?: (clipLoc: string, remap: ClipTimeRemap | null) => void;
   /** A page clip's in-page changes (film.html `overrides`) and which of them its page no longer has. */
   pageChangesOf?: (clipLoc: string) => PageChanges | null;
   /** What can take a clip's place (the project's files, one from this computer): the clip's Replace button. */
@@ -348,6 +358,7 @@ export const FilmInspector = React.memo(function FilmInspector({
             geometry={geometry && geometry.kind === 'clip' && geometry.loc === clip.loc ? geometry : null}
             onEdit={onEditClips}
             onPreviewClip={onPreviewClip}
+            {...(onPreviewRemap ? { onPreviewRemap } : {})}
             {...(pageChangesOf ? { pageChangesOf } : {})}
             {...(replaceEntries ? { replaceEntries } : {})}
             {...(templateSection ? { templateSection } : {})}
@@ -362,6 +373,7 @@ export const FilmInspector = React.memo(function FilmInspector({
             {...(onMaskAsked ? { onMaskAsked } : {})}
             badges={film?.badges}
             stage={stageSize}
+            {...(playheadMs != null ? { playheadMs } : {})}
             {...(fades ? { fades } : {})}
             {...(propsHostOf ? { propsHostOf } : {})}
           />
@@ -1403,8 +1415,8 @@ function clipsLook(
  * can only be looked at.
  */
 function ClipPanel({
-  block, onMain, speedFloor, geometry, stage, onEdit, onPreviewClip, pageChangesOf, replaceEntries, templateSection, motionSection, clipLookOf, onPreviewLook, fxClipOf, fxActions, onStartCrop, onEditMask, maskAsk,
-  onMaskAsked, fades, propsHostOf,
+  block, onMain, speedFloor, geometry, stage, onEdit, onPreviewClip, onPreviewRemap, pageChangesOf, replaceEntries, templateSection, motionSection, clipLookOf, onPreviewLook, fxClipOf, fxActions, onStartCrop, onEditMask, maskAsk,
+  onMaskAsked, fades, propsHostOf, playheadMs,
 }: {
   fades?: ReadonlyMap<string, FadeMs>;
   propsHostOf?: (block: TimelineBlock) => PropsHost | null;
@@ -1424,6 +1436,7 @@ function ClipPanel({
   badges?: readonly string[] | undefined;
   onEdit?: (edits: ClipEdit[]) => Promise<string | null>;
   onPreviewClip?: (clipLoc: string, patch: Partial<MgTransform> | null) => void;
+  onPreviewRemap?: (clipLoc: string, remap: ClipTimeRemap | null) => void;
   pageChangesOf?: (clipLoc: string) => PageChanges | null;
   clipLookOf?: (clipLoc: string) => { css: string; look: ClipLook | null; cls?: string } | null;
   onPreviewLook?: (clipLoc: string, css: string | null) => void;
@@ -1433,6 +1446,7 @@ function ClipPanel({
   onEditMask?: (session: MaskSession | null) => void;
   maskAsk?: { shape: MaskShape | 'none'; n: number } | null;
   onMaskAsked?: () => void;
+  playheadMs?: number;
 }) {
   const t = useT();
   const [refusal, setRefusal] = React.useState<string | null>(null);
@@ -1578,7 +1592,7 @@ function ClipPanel({
               <AdjustSection look={look} t={t} />
             </>
           ) : null}
-          {block.anchor?.move || block.anchor?.resize === 'end' ? <TimingSection t={t} block={block} onMain={onMain} {...(speedFloor != null ? { speedFloor } : {})} commit={commit} /> : null}
+          {block.anchor?.move || block.anchor?.resize === 'end' ? <TimingSection t={t} block={block} onMain={onMain} {...(speedFloor != null ? { speedFloor } : {})} {...(playheadMs != null ? { playheadMs } : {})} commit={commit} {...(onPreviewRemap ? { onPreviewRemap } : {})} /> : null}
           {blockHasVolume(block) ? (
             <Section id="sound" title={t('inspector.sound')}>
               <VolumeField value={linearVolumeOf(block)} t={t} onCommit={(apply) => commit(volumeEdits([block], apply))} />
@@ -1653,13 +1667,15 @@ function ReplaceButton({ block, entries, t }: { block: TimelineBlock; entries: (
  * `at` is written the way dragging writes it, from the parent window; `end` is `in point + length` in source time
  * when there is an in point, else (a still) the right edge in the parent window.
  */
-function TimingSection({ t, block, onMain, speedFloor, commit }: {
+function TimingSection({ t, block, onMain, speedFloor, commit, onPreviewRemap, playheadMs }: {
   t: T;
   block: TimelineBlock;
   onMain: boolean;
   /** How slow its speed can go without the magnet, the clips linked to it counted (FilmInspector speedFloorOf). */
   speedFloor?: number;
   commit: (edits: ClipEdit[]) => Promise<string | null> | void;
+  onPreviewRemap?: (loc: string, remap: ClipTimeRemap | null) => void;
+  playheadMs?: number;
 }) {
   const [unit, setUnit] = useTimeUnit();
   const loc = block.loc!;
@@ -1678,9 +1694,10 @@ function TimingSection({ t, block, onMain, speedFloor, commit }: {
   const minSpeed = magnet ? FILM_SPEED_MIN : Math.max(FILM_SPEED_MIN, fitSpeed);
   const trimFrom = block.anchor?.trimFrom;
   const curve = block.speedCurve;
+  const remap = block.timeRemap;
   const trimTo = (block.trimTo ?? block.sourceDurMs ?? 0) / 1000;
   const curveSourceLength = trimFrom != null ? Math.max(0, trimTo - trimFrom) : 0;
-  const sourceSpan = curve ? curveSourceLength : durSec * k;
+  const sourceSpan = remap ? remap.keyframes.at(-1)?.srcTime ?? durSec * k : curve ? curveSourceLength : durSec * k;
   const timecode = unit === 'timecode';
   /* a frame of the project's rate: the step of the arrows on a time field, and what a typed `12f` counts in */
   const fps = useTimecodeFps();
@@ -1691,11 +1708,13 @@ function TimingSection({ t, block, onMain, speedFloor, commit }: {
   };
   /* the clip keeps its length, so the in point goes as far as the source left after the clip: further, its end would
      pass the end of the file. A clip that plays all of its file has nowhere to slip. */
-  const inMax = trimFrom == null ? 0 : curve
-    ? round3(Math.max(0, (block.sourceDurMs != null ? block.sourceDurMs / 1000 : trimTo) - curveSourceLength))
-    : block.room?.tailMs != null
-      ? round3(trimFrom + (block.room.tailMs / 1000) * k)
-      : round3(Math.max(0, trimFrom + durSec * k - 0.01));
+  const inMax = trimFrom == null ? 0 : remap
+    ? round3(Math.max(0, (block.sourceDurMs != null ? block.sourceDurMs / 1000 : trimTo) - sourceSpan))
+    : curve
+      ? round3(Math.max(0, (block.sourceDurMs != null ? block.sourceDurMs / 1000 : trimTo) - curveSourceLength))
+      : block.room?.tailMs != null
+        ? round3(trimFrom + (block.room.tailMs / 1000) * k)
+        : round3(Math.max(0, trimFrom + durSec * k - 0.01));
   const wholeFile = trimFrom != null && trimFrom <= 0 && inMax <= 0;
   const slipTo = (n: number) => {
     /* the in point slips the source, it does not change the length: the clip stays where and as long as it is */
@@ -1709,6 +1728,11 @@ function TimingSection({ t, block, onMain, speedFloor, commit }: {
     ].filter((e) => JSON.stringify(e.value) !== JSON.stringify(e.from)));
   };
   const lengthTo = (n: number) => {
+    if (remap && trimFrom != null) {
+      const next = cropTimeRemap(remap, 0, n, curveSourceLength);
+      if (next) commitRemap(next);
+      return;
+    }
     if (curve && trimFrom != null) {
       const local = curveSourceAtTime(curve, curveSourceLength, n);
       const next = curveWindow(curve, 0, local);
@@ -1738,8 +1762,32 @@ function TimingSection({ t, block, onMain, speedFloor, commit }: {
         { loc, prop: 'speedCurve', value: null },
         { loc, prop: 'speed', value: k },
       ]);
-    } else commit([{ loc, prop: 'speedCurve', value: next }]);
+    } else commit([
+      { loc, prop: 'speedCurve', value: next },
+      ...(remap ? [{ loc, prop: 'timeRemap', value: null, from: remap }] : []),
+    ]);
   };
+  const commitRemap = (next: ClipTimeRemap | null) => {
+    const value = next && !remap && next.enable
+      ? {
+          ...makeTimeRemap(curveSourceLength, k),
+          clipId: block.clipId ?? next.clipId,
+          interpMode: next.interpMode,
+          audioFollow: next.audioFollow,
+        }
+      : next;
+    const edits = timeRemapClipEdits(block, value);
+    if (!edits.length) {
+      onPreviewRemap?.(loc, null);
+      return;
+    }
+    const result = commit(edits);
+    void Promise.resolve(result).then(
+      () => onPreviewRemap?.(loc, null),
+      () => onPreviewRemap?.(loc, null),
+    );
+  };
+  const remapPasteAt = playheadMs != null ? timeRemapPasteOutTime(playheadMs, block) : undefined;
   return (
     <Section
       id="timing"
@@ -1779,7 +1827,7 @@ function TimingSection({ t, block, onMain, speedFloor, commit }: {
             prefix={<MoveHorizontal size={11} />}
             value={round3(durSec)}
             min={1 / fps}
-            {...(maxDurSec != null ? { max: maxDurSec } : {})}
+            {...(maxDurSec != null && !remap ? { max: maxDurSec } : {})}
             {...time}
             onCommit={lengthTo}
           />
@@ -1800,7 +1848,7 @@ function TimingSection({ t, block, onMain, speedFloor, commit }: {
           <span />
         </Row>
       ) : null}
-      {trimFrom != null && canSpeed && !curve ? (
+      {trimFrom != null && canSpeed && !curve && !remap ? (
         <SpeedField
           key={block.clipId ?? block.id}
           t={t}
@@ -1812,7 +1860,18 @@ function TimingSection({ t, block, onMain, speedFloor, commit }: {
           onCommit={(next) => commit([{ loc, prop: 'speed', value: next, from: k }])}
         />
       ) : null}
-      {trimFrom != null && canSpeed ? (
+      {trimFrom != null && canSpeed && curveSourceLength > 0 ? (
+        <TimeRemapField
+          t={t}
+          remap={remap}
+          sourceLength={curveSourceLength}
+          lengthMs={block.endMs - block.startMs}
+          {...(remapPasteAt != null ? { atOutTime: remapPasteAt } : {})}
+          onCommit={commitRemap}
+          {...(onPreviewRemap ? { onPreview: (next) => onPreviewRemap(loc, next) } : {})}
+        />
+      ) : null}
+      {trimFrom != null && canSpeed && !remap ? (
         <SpeedCurveField
           t={t}
           curve={curve ? [...curve] : undefined}
@@ -1828,12 +1887,12 @@ function TimingSection({ t, block, onMain, speedFloor, commit }: {
         </p>
       ) : null}
       {/* why it cannot get slower: the next clip; the magnet would push it along instead */}
-      {trimFrom != null && canSpeed && !curve && !magnet && minSpeed > FILM_SPEED_MIN ? (
+      {trimFrom != null && canSpeed && !curve && !remap && !magnet && minSpeed > FILM_SPEED_MIN ? (
         <p data-speed-limit="" className="px-0.5 text-[10.5px] leading-snug text-[var(--text-faint)]">
           {t('inspector.speedLimit').replace('{n}', String(minSpeed))}
         </p>
       ) : null}
-      {trimFrom != null && block.sourceDurMs != null && block.sourceDurMs > 0 && block.anchor?.resize === 'end' && !block.anchor.still && !curve ? (
+      {trimFrom != null && block.sourceDurMs != null && block.sourceDurMs > 0 && block.anchor?.resize === 'end' && !block.anchor.still && !curve && !remap ? (
         <SourceBar t={t} block={block} timecode={timecode} onSlip={slipTo} onCommit={commit} maxDurSec={maxDurSec} />
       ) : null}
     </Section>

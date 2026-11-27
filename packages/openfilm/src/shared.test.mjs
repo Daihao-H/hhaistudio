@@ -4,7 +4,7 @@ import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { COMMAND_ROOM, audioChannels, audioClips, checkSound, fadeFilter, ffmpeg, fileOf, mix, mixGraph } from './shared.mjs';
+import { COMMAND_ROOM, audioChannels, audioClips, audioSectionGraph, checkSound, fadeFilter, ffmpeg, fileOf, mix, mixGraph } from './shared.mjs';
 import { addLinkedPlaces } from './media-links.mjs';
 
 test('an ffmpeg that does not end is stopped, and says what did not finish', { timeout: 20_000 }, async () => {
@@ -192,7 +192,7 @@ test('a curved sound really mixes for its integrated length, with fades on the w
   const dir = mkdtempSync(join(tmpdir(), 'openfilm-curve-mix-'));
   try {
     const tone = join(dir, 'tone.wav');
-    spawnSync('ffmpeg', ['-v', 'error', '-y', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=4:sample_rate=48000', tone]);
+    spawnSync('ffmpeg', ['-v', 'error', '-y', '-f', 'lavfi', '-i', 'sine=frequency=440.25:duration=4:sample_rate=48000', tone]);
     const sound = {
       src: 'tone.wav', at: 0.5, from: 1, to: 3, volume: 1, speed: 9, fade: [0.2, 0.2],
       speedCurve: [{ at: 0, speed: 1 }, { at: 1.5, speed: 3 }],
@@ -211,6 +211,126 @@ test('a curved sound really mixes for its integrated length, with fades on the w
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('remapped sounds carry the output-clock offset without rewriting source trim', { timeout: 30_000 }, () => {
+  const dir = mkdtempSync(join(tmpdir(), 'openfilm-remap-clips-'));
+  try {
+    const file = join(dir, 'tone.wav');
+    spawnSync('ffmpeg', ['-v', 'error', '-y', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=4:sample_rate=48000', file]);
+    const timeRemap = { clipId: 'voice', enable: true, interpMode: 'nearest', reverse: false, audioFollow: true,
+      keyframes: [
+        { id: 'start', outTime: 0, srcTime: 0, inHandle: { dx: 0, dy: 0 }, outHandle: { dx: 0, dy: 0 }, inType: 'linear', outType: 'linear' },
+        { id: 'middle', outTime: 2, srcTime: 2, inHandle: { dx: 0, dy: 0 }, outHandle: { dx: 0, dy: 0 }, inType: 'linear', outType: 'linear' },
+        { id: 'end', outTime: 4, srcTime: 4, inHandle: { dx: 0, dy: 0 }, outHandle: { dx: 0, dy: 0 }, inType: 'linear', outType: 'linear' },
+      ] };
+    const sound = { src: 'tone.wav', at: 2, from: 0, to: 4, volume: 1, speed: 9, timeRemap };
+    const parts = audioClips(dir, 'film.html', [sound]);
+    assert.equal(parts.length, 1);
+    assert.equal(parts[0].from, 0);
+    assert.equal(parts[0].to, 4);
+    assert.equal(parts[0].timeRemapOffset, 0);
+    assert.deepEqual(parts[0].timeRemap, timeRemap);
+    const cut = audioClips(dir, 'film.html', [sound], 2.75);
+    assert.equal(cut.length, 1);
+    assert.equal(cut[0].at, 0);
+    assert.equal(cut[0].from, 0, 'a range cuts output time, not source time');
+    assert.equal(cut[0].to, 4);
+    assert.equal(cut[0].timeRemapOffset, 0.75);
+    const ignored = audioClips(dir, 'film.html', [{ ...sound, timeRemap: { ...timeRemap, audioFollow: false } }]);
+    assert.equal(ignored[0].timeRemap, undefined);
+    assert.equal(ignored[0].speed, 9, 'audioFollow false retains legacy constant-speed audio');
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('remapped mix graphs concatenate forward, frozen and reverse pieces with finite tempo stages', () => {
+  const timeRemap = { clipId: 'voice', enable: true, interpMode: 'nearest', reverse: true, audioFollow: true,
+    keyframes: [
+      { id: 'start', outTime: 0, srcTime: 0 },
+      { id: 'forward', outTime: 1, srcTime: 1 },
+      { id: 'hold', outTime: 2, srcTime: 1 },
+      { id: 'end', outTime: 4, srcTime: 0 },
+    ] };
+  const { filter } = mixGraph([{ file: 'tone.wav', at: 0, from: 0, to: 4, volume: 1, speed: 9, timeRemap }], 4);
+  assert.match(filter, /asplit=3\[curve0s0\]\[curve0s1\]\[curve0s2\]/);
+  assert.match(filter, /atrim=end=1,asetpts=PTS-STARTPTS,apad=whole_dur=1,atrim=0:1\[curve0v0\]/);
+  assert.match(filter, /atrim=start=1,asetpts=PTS-STARTPTS,atrim=end_sample=1,aloop=loop=-1:size=1,apad=whole_dur=1,atrim=0:1\[curve0v1\]/);
+  assert.match(filter, /atrim=start=0:end=1,areverse,asetpts=PTS-STARTPTS,atempo=0\.5,apad=whole_dur=2,atrim=0:2\[curve0v2\]/);
+  assert.match(filter, /concat=n=3:v=0:a=1\[curve0out\]/);
+  assert.doesNotMatch(filter, /atempo=(?:0(?:[,\]]|$)|-[0-9]|Infinity|NaN)/i);
+  assert.ok(!filter.includes('asendcmd='), 'piecewise output-time sections, not animated speed percentages');
+});
+
+test('audio sections trim atempo output to their exact output-clock duration', { timeout: 30_000 }, () => {
+  const dir = mkdtempSync(join(tmpdir(), 'openfilm-audio-section-duration-'));
+  try {
+    const tone = join(dir, 'tone.wav'), out = join(dir, 'section.wav');
+    spawnSync('ffmpeg', ['-v', 'error', '-y', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=2:sample_rate=48000', tone]);
+    const graph = audioSectionGraph('[0:a]', 'bake', [{ from: 0, to: 1, speed: 0.13, length: 7.6923076923 }]);
+    const run = spawnSync('ffmpeg', ['-v', 'error', '-y', '-i', tone, '-filter_complex',
+      `${graph.lines.join(';')}`, '-map', graph.out, '-c:a', 'pcm_s16le', out], { encoding: 'utf8' });
+    assert.equal(run.status, 0, run.stderr);
+    const seconds = Number(spawnSync('ffprobe', ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', out], { encoding: 'utf8' }).stdout);
+    assert.ok(Math.abs(seconds - 7.6923076923) < 0.001, `${seconds} s`);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('an NLE frozen audio bake uses its segment seconds as the hold duration', { timeout: 30_000 }, () => {
+  const dir = mkdtempSync(join(tmpdir(), 'openfilm-nle-freeze-'));
+  try {
+    const tone = join(dir, 'tone.wav'), out = join(dir, 'freeze.wav');
+    spawnSync('ffmpeg', ['-v', 'error', '-y', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=2:sample_rate=48000', tone]);
+    const graph = audioSectionGraph('[0:a]', 'bake', [{ from: 1.0005, to: 1.0005, speed: 0, seconds: 0.5 }]);
+    const run = spawnSync('ffmpeg', ['-v', 'error', '-y', '-i', tone, '-filter_complex',
+      `${graph.lines.join(';')};${graph.out}apad=whole_dur=0.5,atrim=0:0.5[wav]`, '-map', '[wav]', '-c:a', 'pcm_s16le', out], { encoding: 'utf8' });
+    assert.equal(run.status, 0, run.stderr);
+    const seconds = Number(spawnSync('ffprobe', ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', out], { encoding: 'utf8' }).stdout);
+    assert.ok(Math.abs(seconds - 0.5) < 0.01, `${seconds} s`);
+    assert.ok(levelAt(out, 0.2) > 0.05, 'the held source sample is audible');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('a remapped mix applies its source trim before output-clock mapping', { timeout: 30_000 }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'openfilm-remap-trim-'));
+  try {
+    const tone = join(dir, 'tone.wav'), out = join(dir, 'mix.wav');
+    spawnSync('ffmpeg', ['-v', 'error', '-y', '-f', 'lavfi', '-i', 'sine=frequency=880:duration=0.2:sample_rate=48000',
+      '-af', 'adelay=2500|2500,apad=whole_dur=6', tone]);
+    const timeRemap = { clipId: 'voice', enable: true, interpMode: 'nearest', reverse: false, audioFollow: true,
+      keyframes: [{ id: 'start', outTime: 0, srcTime: 0 }, { id: 'end', outTime: 2, srcTime: 4 }] };
+    const clips = audioClips(dir, 'film.html', [{ src: 'tone.wav', at: 0, from: 1, to: 5, volume: 1, speed: 9, timeRemap }]);
+    await mix(clips, 2, out, ['-c:a', 'pcm_s16le']);
+    const pcm = spawnSync('ffmpeg', ['-v', 'error', '-ss', '0.73', '-t', '0.1', '-i', out,
+      '-map', '0:a:0', '-ac', '1', '-ar', '48000', '-f', 's16le', '-']);
+    let crossings = 0;
+    for (let i = 2; i < pcm.stdout.length; i += 2) if (pcm.stdout.readInt16LE(i - 2) <= 0 && pcm.stdout.readInt16LE(i) > 0) crossings += 1;
+    assert.ok(Math.abs(crossings / 0.1 - 880) < 25, `the source burst stays at absolute 2.5 s: ${crossings / 0.1} Hz`);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('a remapped mix really follows reverse and frozen source spans', { timeout: 30_000 }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'openfilm-remap-mix-'));
+  try {
+    const tone = join(dir, 'tone.wav'), out = join(dir, 'mix.wav');
+    spawnSync('ffmpeg', ['-v', 'error', '-y', '-f', 'lavfi', '-i', 'sine=frequency=440.25:duration=4:sample_rate=48000', tone]);
+    const timeRemap = { clipId: 'voice', enable: true, interpMode: 'nearest', reverse: true, audioFollow: true,
+      keyframes: [
+        { id: 'start', outTime: 0, srcTime: 0 }, { id: 'forward', outTime: 1, srcTime: 1 },
+        { id: 'hold', outTime: 2, srcTime: 1 }, { id: 'end', outTime: 4, srcTime: 0 },
+      ] };
+    await mix([{ file: tone, at: 0, from: 0, to: 4, volume: 1, speed: 1, timeRemap }], 4, out, ['-c:a', 'pcm_s16le']);
+    assert.ok(levelAt(out, 0.5) > 0.05, 'forward sound');
+    assert.ok(levelAt(out, 1.5) > 0.05 && levelAt(out, 1.9) > 0.05, 'frozen sound continues for its output duration');
+    assert.ok(levelAt(out, 2.5) > 0.05 && levelAt(out, 3.5) > 0.05, 'reverse sound continues for its output duration');
+    const seconds = Number(spawnSync('ffprobe', ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', out], { encoding: 'utf8' }).stdout);
+    assert.ok(Math.abs(seconds - 4) < 0.01, `${seconds} s`);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
 test('普通混音图按片段数组顺序处理音频效果，旧片段不增加滤镜', () => {

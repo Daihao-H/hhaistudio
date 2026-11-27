@@ -4,7 +4,8 @@
 import { channelStagesOf } from './audio-channel.mjs';
 import { SPEED_MAX, SPEED_MIN, clipSpan } from './film-doc.mjs';
 import { audioFxFilters, normalizeCompressor, normalizeEq, normalizeGate, normalizeLimiter } from './audio-fx.mjs';
-import { tempoCurveGraph } from './shared.mjs';
+import { audioSectionGraph, tempoCurveGraph } from './shared.mjs';
+import { timeRemapAudioSegments } from './time-remap.mjs';
 
 /**
  * HHAiStudio 的完整音频混音链：轨道（track）→ 总线（bus）→ 主输出（master）。
@@ -64,6 +65,7 @@ export const MASTER_LOUDNESS_NOTE =
  * @typedef {{
  *   trackId: string, file: string, at?: number, from?: number, to?: number, volume?: number, channels?: number,
  *   speed?: number, speedCurve?: { at: number, speed: number }[], speedCurveOffset?: number,
+ *   timeRemap?: import('./time-remap.mjs').ClipTimeRemap, timeRemapOffset?: number, timeRemapLength?: number,
  *   fade?: { in: number, out: number, length: number, skip: number },
  *   audioFx?: import('./audio-fx.mjs').AudioFx[],
  *   channelVolume?: { left?: number, right?: number }, panner?: { balance?: number, mode?: 'balance' | 'pan' },
@@ -121,6 +123,7 @@ const fmt = (value) => String(Number(value.toFixed(4)) || 0);
  * @param {number} speed @returns {string}
  */
 function tempoChain(speed) {
+  if (!Number.isFinite(speed) || speed <= 0) throw new Error('atempo needs a positive finite speed.');
   /** @type {string[]} */
   const out = [];
   let s = speed;
@@ -348,7 +351,8 @@ function readChannel(raw, path, { id, busIds, allowSends }, problems) {
 
   let sends = /** @type {Send[]} */ ([]);
   if (allowSends) sends = readSends(source.sends, `${path}.sends`, busIds, problems);
-  else if (source.sends !== undefined && source.sends !== null) {
+  else if (source.sends !== undefined && source.sends !== null
+    && (!Array.isArray(source.sends) || source.sends.length > 0)) {
     problems.push({ path: `${path}.sends`, text: 'master 不支持发送' });
   }
 
@@ -674,6 +678,32 @@ function buildSources(chain, inputs, problems) {
       problems.push({ path: `inputs[${i}].speedCurveOffset`, text: '必须是非负数' });
       continue;
     }
+    /** @type {import('./time-remap.mjs').TimeRemapAudioSegment[] | undefined} */
+    let remapParts;
+    if (item.timeRemap?.audioFollow === true) {
+      if (to == null) {
+        problems.push({ path: `inputs[${i}].timeRemap`, text: '时间重映射需要片段源结束时间' });
+        continue;
+      }
+      if (item.speedCurve !== undefined) {
+        problems.push({ path: `inputs[${i}].timeRemap`, text: 'timeRemap 与 speedCurve 不能同时启用' });
+        continue;
+      }
+      const offset = item.timeRemapOffset ?? 0;
+      const length = item.timeRemapLength;
+      if (!Number.isFinite(offset) || offset < 0 || (length !== undefined && (!Number.isFinite(length) || length < 0))) {
+        problems.push({ path: `inputs[${i}].timeRemapOffset`, text: '输出时间偏移与长度必须是非负有限数字' });
+        continue;
+      }
+      try {
+        remapParts = timeRemapAudioSegments(item.timeRemap, to - from, { offset, duration: length })
+          .map((part) => ({ ...part, from: part.from + from, to: part.to + from }));
+        audioSectionGraph(`[${count}:a]`, `curve${count}`, remapParts);
+      } catch (error) {
+        problems.push({ path: `inputs[${i}].timeRemap`, text: error instanceof Error ? error.message : '时间重映射无效' });
+        continue;
+      }
+    }
     /** @type {{ at: number, speed: number }[] | undefined} */
     let curve;
     if (item.speedCurve !== undefined) {
@@ -704,11 +734,15 @@ function buildSources(chain, inputs, problems) {
     }
 
     const index = count++;
-    args.push(...(from > 0 ? ['-ss', String(from)] : []), ...(to != null ? ['-t', String(to - from)] : []), '-vn', '-i', item.file);
+    args.push(...(!remapParts && from > 0 ? ['-ss', String(from)] : []), ...(!remapParts && to != null ? ['-t', String(to - from)] : []), '-vn', '-i', item.file);
 
     const steps = [];
     let input = `[${index}:a]`;
-    if (curve) {
+    if (remapParts) {
+      const rate = audioSectionGraph(input, `curve${index}`, remapParts);
+      lines.push(...rate.lines);
+      input = rate.out;
+    } else if (curve) {
       const rate = tempoCurveGraph(input, `curve${index}`, curve, curveOffset);
       lines.push(...rate.lines);
       input = rate.out;
@@ -891,14 +925,14 @@ const commandArgs = (inputArgs, filter, outputs) => [
  * @returns {{ filter: string, inputs: string[], outputs: string[], args: string[], problems: Problem[] }}
  */
 export function buildMixGraph(chain, inputs = []) {
-  const normalized = normalizeChain(chain).chain;
-  const made = compose(normalized, inputs, 'master');
+  const normalized = normalizeChain(chain);
+  const made = compose(normalized.chain, inputs, 'master');
   return {
     filter: made.filter,
     inputs: made.inputs,
     outputs: made.outputs,
     args: commandArgs(made.inputs, made.filter, made.outputs),
-    problems: made.problems,
+    problems: [...normalized.problems, ...made.problems],
   };
 }
 
@@ -913,9 +947,9 @@ export function buildMixGraph(chain, inputs = []) {
  * }}
  */
 export function stemPlan(chain, inputs = [], { by = 'track' } = {}) {
-  const normalized = normalizeChain(chain).chain;
+  const normalized = normalizeChain(chain);
   const mode = by === 'bus' ? 'bus' : 'track';
-  const made = compose(normalized, inputs, mode);
+  const made = compose(normalized.chain, inputs, mode);
   return {
     by: mode,
     filter: made.filter,
@@ -925,6 +959,6 @@ export function stemPlan(chain, inputs = [], { by = 'track' } = {}) {
        调用方按 `-map <stem.label> <文件>` 逐个输出 */
     args: [...made.inputs, '-filter_complex', made.filter],
     stems: made.stems,
-    problems: made.problems,
+    problems: [...normalized.problems, ...made.problems],
   };
 }

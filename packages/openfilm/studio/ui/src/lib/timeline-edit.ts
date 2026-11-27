@@ -26,6 +26,7 @@ import type { TimelineTrack } from './timeline-layout';
 import { MIN_BLOCK_MS, newTrackSide } from './timeline-drag.ts';
 import { frameMs } from './timecode.ts';
 import { curveDuration, curveSourceAtTime, curveTrimWindow, curveWindow, type SpeedCurvePoint } from './clip-speed.ts';
+import { cropTimeRemap, normalizeTimeRemap, sampleTimeRemap, timeRemapAtSource, timeRemapDuration, timeRemapSourceRange, type ClipTimeRemap } from '../../../../src/time-remap.mjs';
 
 /** Clips closer than this are touching: film.html rounds each time alone, to the millisecond. */
 export const TOUCH_MS = 1;
@@ -45,6 +46,8 @@ export interface EditClip {
   speed: number;
   /** Source-local playback rates; the scalar speed is ignored while this is present. */
   speedCurve?: readonly SpeedCurvePoint[];
+  /** Output-to-source timing map, local to this clip's source trim; mutually exclusive with speedCurve. */
+  timeRemap?: ClipTimeRemap;
   /** The source trim's out point in absolute source ms. */
   trimToMs?: number;
   /** How long its source is, in source ms; Infinity when it has no end (a page holds its last frame). */
@@ -149,14 +152,21 @@ export function editModelOf(tracks: readonly TimelineTrack[], links?: ReadonlyMa
       const speed = b.speed && b.speed > 0 ? b.speed : 1;
       const still = Boolean(b.anchor?.still || b.cue);
       const inMs = still ? 0 : b.inMs ?? Math.round((b.anchor?.trimFrom ?? 0) * 1000);
-      const srcEnd = inMs + (b.endMs - b.startMs) * speed;
+      const remap = b.timeRemap?.enable && !b.speedCurve?.length ? b.timeRemap : undefined;
+      const remapEnd = remap ? inMs + Math.round(Math.max(0, ...remap.keyframes.map((point) => point.srcTime)) * 1000) : 0;
+      const srcEnd = remap ? b.trimTo ?? b.sourceDurMs ?? remapEnd
+        : b.speedCurve?.length ? b.trimTo ?? b.sourceDurMs ?? inMs + (b.endMs - b.startMs) * speed
+          : inMs + (b.endMs - b.startMs) * speed;
+      const remapTailRate = remap ? Math.abs(sampleTimeRemap(remap, timeRemapDuration(remap), Math.max(0.001, (srcEnd - inMs) / 1000)).speedPercent / 100) : 1;
       const sourceMs = still ? Infinity
         : b.sourceDurMs != null ? b.sourceDurMs
-          : b.room?.tailMs != null ? srcEnd + b.room.tailMs * speed : Infinity;
-      const trimToMs = b.speedCurve?.length ? b.trimTo ?? b.sourceDurMs ?? srcEnd : undefined;
+          : b.room?.tailMs != null ? srcEnd + b.room.tailMs * (remap ? remapTailRate : speed) : Infinity;
+      const trimToMs = remap ? srcEnd : b.speedCurve?.length ? srcEnd : undefined;
       const link = links?.get(b.clipId);
       track.clips.push({
         id: b.clipId, startMs: b.startMs, endMs: b.endMs, inMs, speed, sourceMs,
+        ...(b.timeRemap ? { timeRemap: b.timeRemap } : {}),
+        ...(remap ? { trimToMs } : {}),
         ...(b.speedCurve?.length ? { speedCurve: b.speedCurve, trimToMs } : {}),
         ...(still ? { still: true } : {}),
         ...(link ? { link } : {}),
@@ -204,14 +214,69 @@ function draftOf(model: EditModel): Draft {
 
 const lenOf = (c: EditClip): number => c.endMs - c.startMs;
 const curveLengthOf = (c: EditClip): number => Math.max(0, ((c.trimToMs ?? c.sourceMs) - c.inMs) / 1000);
-const srcEndOf = (c: EditClip): number => c.speedCurve?.length && c.trimToMs != null
-  ? c.trimToMs : c.inMs + lenOf(c) * c.speed;
+const activeRemapOf = (c: EditClip): ClipTimeRemap | undefined => c.timeRemap?.enable && !c.speedCurve?.length ? c.timeRemap : undefined;
+const remapDurationOf = (c: EditClip): number => timeRemapDuration(activeRemapOf(c));
+const remapSourceLengthOf = (c: EditClip): number => {
+  const remap = activeRemapOf(c);
+  if (!remap) return 0;
+  const end = c.trimToMs ?? c.inMs + Math.round(Math.max(0, ...remap.keyframes.map((point) => point.srcTime)) * 1000);
+  return Math.max(0.001, (end - c.inMs) / 1000);
+};
+/** Source-local seconds at an output time, holding the nearest edge rate beyond the remap. */
+const remapSourceAt = (c: EditClip, outTime: number): number => {
+  const remap = activeRemapOf(c)!;
+  const duration = remapDurationOf(c);
+  if (outTime < 0) return sampleTimeRemap(remap, 0, remapSourceLengthOf(c)).srcTime + outTime * sampleTimeRemap(remap, 0, remapSourceLengthOf(c)).speedPercent / 100;
+  if (outTime > duration) {
+    const end = sampleTimeRemap(remap, duration, remapSourceLengthOf(c));
+    return end.srcTime + (outTime - duration) * end.speedPercent / 100;
+  }
+  return sampleTimeRemap(remap, outTime, remapSourceLengthOf(c)).srcTime;
+};
+/** A cropped remap is source-local again: carry its ordered source range into the absolute trim. */
+const cropRemap = (c: EditClip, from: number, to: number): { remap: ClipTimeRemap; sourceShiftMs: number; sourceSpanMs: number } | null => {
+  const sourceLength = remapSourceLengthOf(c);
+  const range = timeRemapSourceRange(c.timeRemap, from, to, sourceLength);
+  const remap = cropTimeRemap(c.timeRemap, from, to, sourceLength);
+  if (!remap || !range) return null;
+  return {
+    remap,
+    sourceShiftMs: Math.round(range.from * 1000),
+    sourceSpanMs: Math.max(1, Math.round((range.to - range.from) * 1000)),
+  };
+};
+const srcEndOf = (c: EditClip): number => {
+  const remap = activeRemapOf(c);
+  if (remap) return c.trimToMs ?? c.inMs + Math.round(remapSourceAt(c, remapDurationOf(c)) * 1000);
+  return c.speedCurve?.length && c.trimToMs != null ? c.trimToMs : c.inMs + lenOf(c) * c.speed;
+};
 /** How far the head can still be pulled out, in film ms. */
-const headRoomOf = (c: EditClip): number => c.still ? Infinity
-  : c.speedCurve?.length ? curveDuration(c.speedCurve, c.inMs / 1000) * 1000 : Math.max(0, c.inMs / c.speed);
+const headRoomOf = (c: EditClip): number => {
+  if (c.still) return Infinity;
+  const remap = activeRemapOf(c);
+  if (remap) {
+    if (!Number.isFinite(c.sourceMs)) return Infinity;
+    const length = Math.max(0, (c.sourceMs - c.inMs) / 1000);
+    const edge = sampleTimeRemap(remap, 0, length);
+    const rate = edge.speedPercent / 100;
+    if (rate > 0) return Math.max(0, c.inMs / rate + edge.srcTime * 1000 / rate);
+    if (rate < 0) return Math.max(0, (length - edge.srcTime) * 1000 / -rate);
+    return 0;
+  }
+  return c.speedCurve?.length ? curveDuration(c.speedCurve, c.inMs / 1000) * 1000 : Math.max(0, c.inMs / c.speed);
+};
 /** How far the tail can still be pulled out, in film ms. */
 const tailRoomOf = (c: EditClip): number => {
   if (c.still || !Number.isFinite(c.sourceMs)) return Infinity;
+  const remap = activeRemapOf(c);
+  if (remap) {
+    const length = Math.max(0, (c.sourceMs - c.inMs) / 1000);
+    const edge = sampleTimeRemap(remap, remapDurationOf(c), length);
+    const rate = edge.speedPercent / 100;
+    if (rate > 0) return Math.max(0, (length - edge.srcTime) * 1000 / rate);
+    if (rate < 0) return Math.max(0, edge.srcTime * 1000 / -rate);
+    return 0;
+  }
   if (!c.speedCurve?.length) return Math.max(0, (c.sourceMs - srcEndOf(c)) / c.speed);
   const out = (srcEndOf(c) - c.inMs) / 1000;
   const rest = curveTrimWindow(c.speedCurve, curveLengthOf(c), out, (c.sourceMs - c.inMs) / 1000);
@@ -245,6 +310,16 @@ function setStart(c: EditClip, ms: number, minMs = -Infinity): void {
   if (c.still) {
     c.vin = (c.vin ?? 0) + (ms - c.startMs);
     c.startMs = ms;
+  } else if (activeRemapOf(c)) {
+    const duration = remapDurationOf(c);
+    const offset = (Math.max(ms, minMs) - c.startMs) / 1000;
+    if (offset <= 0 || offset >= duration) return;
+    const next = cropRemap(c, offset, duration);
+    if (!next) return;
+    c.inMs += next.sourceShiftMs;
+    c.timeRemap = next.remap;
+    c.trimToMs = c.inMs + next.sourceSpanMs;
+    c.startMs = c.endMs - Math.round(timeRemapDuration(next.remap) * 1000);
   } else if (c.speedCurve?.length) {
     const total = curveLengthOf(c);
     const local = ms >= c.startMs
@@ -268,6 +343,18 @@ function setStart(c: EditClip, ms: number, minMs = -Infinity): void {
 }
 
 function setEnd(c: EditClip, ms: number, maxMs = Infinity): void {
+  if (activeRemapOf(c)) {
+    const endMs = Math.min(ms, maxMs);
+    const offset = (endMs - c.startMs) / 1000;
+    if (offset <= 0) return;
+    const next = cropRemap(c, 0, offset);
+    if (!next) return;
+    c.inMs += next.sourceShiftMs;
+    c.trimToMs = c.inMs + next.sourceSpanMs;
+    c.timeRemap = next.remap;
+    c.endMs = c.startMs + Math.round(timeRemapDuration(next.remap) * 1000);
+    return;
+  }
   if (c.still || !c.speedCurve?.length) {
     c.endMs = ms;
     return;
@@ -400,7 +487,28 @@ function mapThrough(ms: number, track: number, shifts: readonly Shift[]): number
 function cutAt(d: Draft, track: EditTrack, c: EditClip, ms: number): EditClip | null {
   if (!(ms > c.startMs + TOUCH_MS && ms < c.endMs - TOUCH_MS) || d.cut.has(c.id)) return null;
   const right: EditClip = { ...c, id: `${c.id}~b` };
-  if (c.speedCurve?.length) {
+  if (activeRemapOf(c)) {
+    const duration = remapDurationOf(c);
+    const cut = Math.round(ms - c.startMs) / 1000;
+    if (!(cut > 0 && cut < duration)) return null;
+    const sourceLength = remapSourceLengthOf(c);
+    const leftRemap = cropTimeRemap(c.timeRemap, 0, cut, sourceLength);
+    const rightRemap = cropTimeRemap(c.timeRemap, cut, duration, sourceLength);
+    const leftRange = timeRemapSourceRange(c.timeRemap, 0, cut, sourceLength);
+    const rightRange = timeRemapSourceRange(c.timeRemap, cut, duration, sourceLength);
+    if (!leftRemap || !rightRemap || !leftRange || !rightRange) return null;
+    const leftMs = Math.round(timeRemapDuration(leftRemap) * 1000);
+    const rightMs = Math.round(timeRemapDuration(rightRemap) * 1000);
+    c.timeRemap = leftRemap;
+    c.inMs += Math.round(leftRange.from * 1000);
+    c.trimToMs = c.inMs + Math.max(1, Math.round((leftRange.to - leftRange.from) * 1000));
+    c.endMs = c.startMs + leftMs;
+    right.timeRemap = rightRemap;
+    right.inMs += Math.round(rightRange.from * 1000);
+    right.trimToMs = right.inMs + Math.max(1, Math.round((rightRange.to - rightRange.from) * 1000));
+    right.startMs = c.endMs;
+    right.endMs = right.startMs + rightMs;
+  } else if (c.speedCurve?.length) {
     const total = curveLengthOf(c);
     const local = curveSourceAtTime(c.speedCurve, total, (ms - c.startMs) / 1000);
     let cut = Math.round(local * 1000);
@@ -508,6 +616,7 @@ function relinkCuts(d: Draft): void {
 /** A clip's moment of its footage at film ms `ms`: source ms, or for a still ms into it. */
 const momentAt = (c: EditClip, ms: number): number => {
   if (c.still) return (c.vin ?? 0) + (ms - c.startMs);
+  if (activeRemapOf(c)) return c.inMs + remapSourceAt(c, (ms - c.startMs) / 1000) * 1000;
   if (c.speedCurve?.length) return c.inMs + curveSourceAtTime(c.speedCurve, curveLengthOf(c), (ms - c.startMs) / 1000) * 1000;
   return c.inMs + (ms - c.startMs) * c.speed;
 };
@@ -515,8 +624,9 @@ const momentAt = (c: EditClip, ms: number): number => {
 /** Where on the film a clip shows a moment of its footage now; null when it does not show it (trimmed away). */
 function filmAtMoment(c: EditClip, at: number): number | null {
   const ms = c.still ? c.startMs + (at - (c.vin ?? 0))
-    : c.speedCurve?.length ? c.startMs + curveDuration(c.speedCurve, Math.max(0, (at - c.inMs) / 1000)) * 1000
-      : c.startMs + (at - c.inMs) / c.speed;
+    : activeRemapOf(c) ? c.startMs + timeRemapAtSource(c.timeRemap, (at - c.inMs) / 1000, remapSourceLengthOf(c)) * 1000
+      : c.speedCurve?.length ? c.startMs + curveDuration(c.speedCurve, Math.max(0, (at - c.inMs) / 1000)) * 1000
+        : c.startMs + (at - c.inMs) / c.speed;
   return ms >= c.startMs - TOUCH_MS && ms < c.endMs - TOUCH_MS ? ms : null;
 }
 
@@ -642,6 +752,7 @@ function changedFields(was: EditClip, now: EditClip): Record<string, PropValue> 
   if (Math.abs(writtenEnd(now) - writtenEnd(was)) >= 0.5) out.end = sec(writtenEnd(now));
   if (now.speed !== was.speed) out.speed = now.speed === 1 ? null : now.speed;
   if (JSON.stringify(now.speedCurve ?? null) !== JSON.stringify(was.speedCurve ?? null)) out.speedCurve = now.speedCurve ?? null;
+  if (JSON.stringify(now.timeRemap ?? null) !== JSON.stringify(was.timeRemap ?? null)) out.timeRemap = now.timeRemap ?? null;
   if ((now.link ?? null) !== (was.link ?? null)) out.link = now.link ?? null;
   return out;
 }
@@ -1221,7 +1332,7 @@ function rangeOf(track: EditTrack, c: EditClip, kind: EdgeKind, moving: Readonly
   } else {
     /* the content moves with the hand: dragged right, earlier frames come into the clip */
     if (c.still) return [0, 0];
-    lo = c.speedCurve?.length ? -tailRoomOf(c) : Number.isFinite(c.sourceMs) ? -(c.sourceMs - srcEndOf(c)) / c.speed : -Infinity;
+    lo = c.speedCurve?.length || activeRemapOf(c) ? -tailRoomOf(c) : Number.isFinite(c.sourceMs) ? -(c.sourceMs - srcEndOf(c)) / c.speed : -Infinity;
     hi = headRoomOf(c);
   }
   return [Math.min(lo, 0), Math.max(hi, 0)];
@@ -1231,7 +1342,17 @@ function applyEdge(c: EditClip, kind: EdgeKind, ms: number, bounds?: { start?: n
   if (kind === 'start') setStart(c, c.startMs + ms, bounds?.start);
   else if (kind === 'end') setEnd(c, c.endMs + ms, bounds?.end);
   else if (kind === 'shift') shiftClip(c, ms);
-  else if (c.speedCurve?.length) {
+  else if (activeRemapOf(c)) {
+    const seconds = Math.abs(ms) / 1000;
+    const duration = remapDurationOf(c);
+    const sourceShift = ms >= 0
+      ? remapSourceAt(c, 0) - remapSourceAt(c, seconds)
+      : remapSourceAt(c, duration) - remapSourceAt(c, duration - seconds);
+    const shifted = Math.round(sourceShift * 1000);
+    const shift = Math.max(-c.inMs, Math.min(shifted, c.sourceMs - srcEndOf(c)));
+    c.inMs += shift;
+    if (c.trimToMs != null) c.trimToMs += shift;
+  } else if (c.speedCurve?.length) {
     const total = curveLengthOf(c);
     const seconds = Math.abs(ms) / 1000;
     const filmLength = curveDuration(c.speedCurve, total);
@@ -1313,7 +1434,16 @@ export function planRippleTrim(
   }
   if (!grow) return { ...planOf(d), deltaMs: 0 };
   for (const { clip } of parts) {
-    if (edge === 'start' && clip.speedCurve?.length) {
+    if (edge === 'start' && activeRemapOf(clip)) {
+      const duration = remapDurationOf(clip);
+      const cut = -grow / 1000;
+      const next = cropRemap(clip, cut, duration);
+      if (next) {
+        clip.inMs += next.sourceShiftMs;
+        clip.trimToMs = clip.inMs + next.sourceSpanMs;
+        clip.timeRemap = next.remap;
+      }
+    } else if (edge === 'start' && clip.speedCurve?.length) {
       const total = curveLengthOf(clip);
       const local = grow < 0 ? curveSourceAtTime(clip.speedCurve, total, -grow / 1000)
         : -grow / 1000 * clip.speedCurve[0]!.speed;
@@ -1347,6 +1477,63 @@ export function planRippleTrimTo(model: EditModel, ids: readonly string[], edge:
 /* ── speed ── */
 
 /**
+ * Put one video on an output-to-source clock. The source trim stays where it is; the curve's last output time alone
+ * sets the placed end. Resetting (or preserving a disabled remap) uses ordinary 100% playback of that same trim, never
+ * a former scalar speed or legacy curve. Rippling moves what follows and carries riders; otherwise growth needs room,
+ * or an explicit overwrite, which takes it through the same linked-clip cut machinery as planRoom.
+ */
+export function planTimeRemap(
+  model: EditModel,
+  id: string,
+  next: ClipTimeRemap | null,
+  opts: { ripple: boolean; overwrite?: boolean } & Partial<Switches>,
+): EditPlan {
+  const d = draftOf(model);
+  const at = find(d, id);
+  if (!at || at.track.locked || at.track.role === 'audio' || at.track.captions || at.clip.still || at.clip.cue) return emptyPlan();
+  const clip = at.clip;
+  const sourceMs = (clip.trimToMs ?? clip.sourceMs) - clip.inMs;
+  if (!(sourceMs > 0) || !Number.isFinite(sourceMs)) return emptyPlan();
+  const remap = next === null ? null : { ...normalizeTimeRemap(next, sourceMs / 1000), clipId: id };
+  const durationMs = remap?.enable ? Math.round(timeRemapDuration(remap) * 1000) : sourceMs;
+  if (!(durationMs > 0) || !Number.isFinite(durationMs)) return emptyPlan();
+  const wasEnd = clip.endMs;
+  const delta = durationMs - lenOf(clip);
+  if (!opts.ripple && delta > 0) {
+    if (opts.overwrite) {
+      /* planRoom leaves locked tracks alone: refuse an overwrite that would cut only one side of a link. */
+      const links = new Set(at.track.clips
+        .filter((c) => c.id !== id && c.link && c.endMs > wasEnd + TOUCH_MS && c.startMs < wasEnd + delta - TOUCH_MS)
+        .map((c) => c.link!));
+      const unsafe = links.size && d.tracks.some((t) => t.locked && t.clips.some((c) => c.link && links.has(c.link)));
+      if (unsafe) return emptyPlan();
+    } else {
+      const fence = Math.min(...at.track.clips.filter((c) => c.id !== id && c.startMs >= wasEnd - TOUCH_MS).map((c) => c.startMs));
+      if (wasEnd + durationMs > fence + TOUCH_MS) return emptyPlan();
+    }
+  }
+  const rides = opts.linkage ? ridesOf(d, mainTrackOf(model), new Set([id])) : new Map<string, Ride>();
+  if (remap) {
+    clip.timeRemap = remap;
+    delete clip.speedCurve;
+  } else {
+    delete clip.timeRemap;
+    delete clip.speedCurve;
+  }
+  clip.speed = 1;
+  clip.endMs = clip.startMs + durationMs;
+  if (opts.ripple) {
+    const { tracks, bound } = follow(d, [at.track.index]);
+    rippleAt(d, wasEnd, delta, tracks, new Set([id]), bound);
+  } else if (opts.overwrite && delta > 0) {
+    clearLinked(d, [at.track.index], wasEnd, clip.endMs, new Set([id]));
+    clearRange(d, at.track, wasEnd, clip.endMs, new Set([id]));
+  }
+  carry(d, rides);
+  return planOf(d);
+}
+
+/**
  * A new speed for clips (the first and those linked to it): each keeps its part of the source, so its length on the
  * film changes. With `ripple` what comes after on their tracks follows; without, a clip that would run into the next
  * one cannot get that slow: `slowest` says how slow it can go, and nothing changes. With linkage what rides on a
@@ -1363,7 +1550,7 @@ export function planSpeed(
 ): EditPlan & { slowest?: number } {
   const d = draftOf(model);
   const rides = opts.linkage ? ridesOf(d, mainTrackOf(model), new Set(ids)) : new Map<string, Ride>();
-  const parts = ids.map((id) => find(d, id)).filter((x): x is { track: EditTrack; clip: EditClip } => Boolean(x && !x.track.locked && !x.clip.still));
+  const parts = ids.map((id) => find(d, id)).filter((x): x is { track: EditTrack; clip: EditClip } => Boolean(x && !x.track.locked && !x.clip.still && !x.clip.timeRemap));
   const main = parts[0];
   if (!main || !(speed > 0)) return emptyPlan();
   const sourceDur = (c: EditClip) => c.speedCurve?.length ? curveLengthOf(c) * 1000 : lenOf(c) * c.speed;
@@ -1402,6 +1589,7 @@ export function planSpeed(
 function slowestOf(parts: readonly { track: EditTrack; clip: EditClip }[], head: boolean): number {
   let slowest = 0;
   for (const { track, clip } of parts) {
+    if (clip.timeRemap) continue;
     let free: number;
     if (head) {
       const prev = track.clips.filter((x) => x !== clip && x.endMs <= clip.startMs + TOUCH_MS);

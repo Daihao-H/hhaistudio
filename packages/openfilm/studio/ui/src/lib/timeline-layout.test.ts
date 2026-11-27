@@ -2,6 +2,15 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFilm } from '../../../../src/film-doc.mjs';
 import { layoutTracks, rulerMarks, rulerSteps, type TimelineFilm } from './timeline-layout.ts';
+import type { ClipTimeRemap } from '../../../../src/time-remap.mjs';
+
+const timeRemap: ClipTimeRemap = {
+  clipId: '', enable: true, interpMode: 'nearest', reverse: false, audioFollow: false,
+  keyframes: [
+    { id: 'start', outTime: 0, srcTime: 0, inHandle: { dx: 0, dy: 0 }, outHandle: { dx: 0, dy: 0 }, inType: 'linear', outType: 'linear' },
+    { id: 'end', outTime: 1, srcTime: 2, inHandle: { dx: 0, dy: 0 }, outHandle: { dx: 0, dy: 0 }, inType: 'linear', outType: 'linear' },
+  ],
+};
 
 /* film.html changes at once on an edit or an undo; the preview's spans follow a moment later. The timeline draws
    (and edits from) film.html's times, so nothing is worked out from where clips were a version ago. */
@@ -72,6 +81,37 @@ test('a clip knows where the next one on its track starts, so making it longer s
   const film: TimelineFilm = { scenes: [], sounds: [], captions: [], doc, videos: [video('open', 0, 0, 2000, 2000), video('open-b', 1, 2000, 2000, 4000), video('slow', 2, 4000, 6000, 6000)] };
   const [row] = layoutTracks(film);
   assert.deepEqual(row!.blocks.map((b) => b.nextMs), [2000, 4000, undefined]);
+});
+
+test('a time remap survives layout and measures trim room on the output clock', () => {
+  const remapDoc = { stage: { w: 1920, h: 1080 }, tracks: [{ clips: [
+    { src: 'assets/footage/product.mp4', id: 'remap', time: [1, 3], timeRemap },
+  ] }] };
+  const film: TimelineFilm = {
+    scenes: [], sounds: [], captions: [], doc: remapDoc,
+    videos: [{ ...video('remap', 0, 0, 1000, 1000), trimTo: 3000, timeRemap }],
+  };
+  const [block] = layoutTracks(film)[0]!.blocks;
+  assert.deepEqual(block!.timeRemap, timeRemap);
+  assert.deepEqual(block!.room, { headMs: 500, tailMs: 3500 });
+});
+
+test('a reverse time remap survives layout and measures signed trim room', () => {
+  const reverse: ClipTimeRemap = {
+    ...timeRemap,
+    reverse: true,
+    keyframes: [
+      { ...timeRemap.keyframes[0]!, outTime: 0, srcTime: 4 },
+      { ...timeRemap.keyframes[1]!, outTime: 2, srcTime: 0 },
+    ],
+  };
+  const film: TimelineFilm = {
+    scenes: [], sounds: [], captions: [], doc,
+    videos: [{ ...video('reverse', 0, 0, 2000, 1000), trimTo: 5000, timeRemap: reverse }],
+  };
+  const [block] = layoutTracks(film)[0]!.blocks;
+  assert.deepEqual(block!.timeRemap, reverse);
+  assert.deepEqual(block!.room, { headMs: 2500, tailMs: 0 });
 });
 
 /* ── the ruler, at the project's rate ── */

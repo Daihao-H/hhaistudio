@@ -247,6 +247,50 @@ test('speedCurve rejects malformed points, unordered times and a point at the so
   assert.equal(curved([{ at: 0, speed: 1 }, { at: 3.999, speed: 2 }]), '');
 });
 
+test('timeRemap persists output-to-source keyframes and drives the shared clip timing', () => {
+  const timeRemap = {
+    clipId: 'remapped', enable: true, interpMode: 'blend', reverse: false, audioFollow: false,
+    keyframes: [
+      { id: 'start', outTime: 0, srcTime: 0, inHandle: { dx: 0, dy: 0 }, outHandle: { dx: 0.4, dy: 0.1 }, inType: 'linear', outType: 'bezier' },
+      { id: 'end', outTime: 2, srcTime: 4, inHandle: { dx: 0.4, dy: 0.1 }, outHandle: { dx: 0, dy: 0 }, inType: 'bezier', outType: 'linear' },
+    ],
+  };
+  const value = film({ src: 'a.mp4', id: 'remapped', time: [1, 5], timeRemap });
+  assert.equal(problems(value), '');
+  const text = filmHtml(value);
+  assert.match(text, /timeremap='/);
+  const saved = readFilmFile(text);
+  assert.deepEqual(saved.problems, []);
+  assert.deepEqual(saved.doc.tracks[0].clips[0].timeRemap, timeRemap);
+  assert.equal(filmHtml(saved.value, text), text);
+  const clip = saved.doc.tracks[0].clips[0];
+  const span = clipSpan(clip, 10);
+  assert.equal(span.length, 2);
+  assert.equal(sourceAt(span, 0, clip, 10), 1);
+  assert.ok(Math.abs(sourceAt(span, 1, clip, 10) - 3) < 1e-4);
+  assert.equal(sourceAt(span, 2, clip, 10), 5);
+  assert.ok(Math.abs(filmDoc.filmAt(span, 3) - 1) < 1e-4);
+  assert.ok(Math.abs(filmDoc.filmAt(span, 5) - 2) < 1e-4);
+});
+
+test('timeRemap rejects malformed configuration and never shares a clip with legacy speedCurve', () => {
+  const base = {
+    clipId: 'a', enable: true, interpMode: 'nearest', reverse: false, audioFollow: false,
+    keyframes: [
+      { id: 'start', outTime: 0, srcTime: 0, inHandle: { dx: 0, dy: 0 }, outHandle: { dx: 0, dy: 0 }, inType: 'linear', outType: 'linear' },
+      { id: 'end', outTime: 4, srcTime: 4, inHandle: { dx: 0, dy: 0 }, outHandle: { dx: 0, dy: 0 }, inType: 'linear', outType: 'linear' },
+    ],
+  };
+  const remap = (patch) => problems(film({ src: 'a.mp4', time: [0, 4], timeRemap: { ...base, ...patch } }));
+  assert.match(remap({ interpMode: 'flow' }), /interpMode/);
+  assert.match(remap({ keyframes: [base.keyframes[0]] }), /at least 2/);
+  assert.match(remap({ keyframes: [base.keyframes[0], { ...base.keyframes[1], outTime: NaN }] }), /outTime/);
+  assert.match(remap({ keyframes: [base.keyframes[0], { ...base.keyframes[1], outType: 'smooth' }] }), /outType/);
+  assert.match(problems(film({ src: 'a.mp4', time: [0, 4], speedCurve: [{ at: 0, speed: 1 }, { at: 2, speed: 2 }], timeRemap: base })), /cannot use both/);
+  assert.match(problems(film({ src: 'a.html', timeRemap: base })), /unrecognised field: timeRemap/);
+  assert.match(problems(film({ src: 'a.png', timeRemap: base })), /unrecognised field: timeRemap/);
+});
+
 test('audioFx keeps an ordered processor chain through film.html round-trips on sound-bearing clips', () => {
   const audioFx = [
     { type: 'eq', params: { bands: [{ type: 'peaking', freq: 1200, q: 1.4, gainDb: 3 }] } },

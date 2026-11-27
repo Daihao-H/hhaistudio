@@ -23,7 +23,7 @@ import { writeAtomic } from './atomic.mjs';
 import { TOOL_DIR } from './projects.mjs';
 
 /** Changing how renders are made names them anew. */
-const VERSION = 1;
+const VERSION = 2;
 /** Files whose change cannot change the picture. */
 const SOUNDS = new Set(['.mp3', '.wav', '.m4a', '.aac', '.ogg', '.oga', '.opus', '.flac', '.aif', '.aiff', '.aifc', '.vtt', '.srt']);
 /** Most files of a project read for its fingerprint (a folder of thousands of frames is taken as a whole beyond that). */

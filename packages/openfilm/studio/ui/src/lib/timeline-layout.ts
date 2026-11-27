@@ -10,6 +10,7 @@ import { clipSpan } from '../../../../src/film-doc.mjs';
 import { curveDuration, curveWindow } from './clip-speed.ts';
 import { fileStem, filmSrcIsLibrary, filmTrackBadges, filmTrackKind, filmTrackPrefix, type FilmBox } from './film.ts';
 import type { FilmAudioFx } from '../../../../src/film-doc.d.mts';
+import { sampleTimeRemap, timeRemapDuration, type ClipTimeRemap } from '../../../../src/time-remap.mjs';
 
 import { DISPLAY_FPS, exactRate } from './timecode.ts';
 import { trimFence } from './timeline-drag.ts';
@@ -399,6 +400,8 @@ export interface TimelineBlock {
   speed?: number;
   /** Piecewise-linear source-local playback rates; the last rate holds to `trimTo`. */
   speedCurve?: readonly { at: number; speed: number }[];
+  /** Output-to-source timing map, local to this clip's source trim. */
+  timeRemap?: ClipTimeRemap;
   /** The source trim's out point (ms); with no explicit out point, the probed file's end. */
   trimTo?: number;
   /** Export-only audio processors, in playback order. */
@@ -519,6 +522,7 @@ export interface TimelineFilm {
     inMs?: number;
     speed?: number;
     speedCurve?: TimelineBlock['speedCurve'];
+    timeRemap?: TimelineBlock['timeRemap'];
     trimTo?: number;
     rate?: number;
     gainDb?: number;
@@ -537,6 +541,7 @@ export interface TimelineFilm {
     inMs?: number;
     speed?: number;
     speedCurve?: TimelineBlock['speedCurve'];
+    timeRemap?: TimelineBlock['timeRemap'];
     trimTo?: number;
     /** The file's whole length: how far the clip can still be pulled. */
     sourceDurMs?: number;
@@ -580,6 +585,7 @@ interface Block {
   inMs?: number;
   speed?: number;
   speedCurve?: TimelineBlock['speedCurve'];
+  timeRemap?: TimelineBlock['timeRemap'];
   trimTo?: number;
   gainDb?: number;
   volume?: number;
@@ -750,10 +756,27 @@ function trimRoom(
   inMs?: number,
   speed = 1,
   speedCurve?: TimelineBlock['speedCurve'],
+  timeRemap?: TimelineBlock['timeRemap'],
   trimTo?: number,
 ): Pick<Block, 'room' | 'sourceDurMs'> {
   if (sourceDurMs == null) return {};
   const inPoint = Math.max(0, inMs ?? 0);
+  if (timeRemap?.enable && !speedCurve?.length) {
+    const sourceLength = Math.max(0.001, (sourceDurMs - inPoint) / 1000);
+    const duration = timeRemapDuration(timeRemap);
+    const head = sampleTimeRemap(timeRemap, 0, sourceLength);
+    const tail = sampleTimeRemap(timeRemap, duration, sourceLength);
+    const headRate = head.speedPercent / 100;
+    const tailRate = tail.speedPercent / 100;
+    const headMs = headRate > 0 ? inPoint / headRate + head.srcTime * 1000 / headRate
+      : headRate < 0 ? (sourceLength - head.srcTime) * 1000 / -headRate : 0;
+    const tailMs = tailRate > 0 ? (sourceLength - tail.srcTime) * 1000 / tailRate
+      : tailRate < 0 ? tail.srcTime * 1000 / -tailRate : 0;
+    return {
+      room: { headMs: Math.round(Math.max(0, headMs)), tailMs: Math.round(Math.max(0, tailMs)) },
+      sourceDurMs,
+    };
+  }
   if (speedCurve) {
     const outPoint = Math.min(sourceDurMs, Math.max(inPoint, trimTo ?? sourceDurMs));
     const head = curveWindow(speedCurve, 0, inPoint / 1000);
@@ -798,9 +821,10 @@ function soundBlockOf(s: TimelineFilm['sounds'][number]): Block {
     ...(s.off ? { off: true } : {}),
     ...(s.speedCurve ? { speed: s.speed ?? 1 } : speedOf(s.speed ?? s.rate)),
     ...(s.speedCurve ? { speedCurve: s.speedCurve } : {}),
+    ...(s.timeRemap ? { timeRemap: s.timeRemap } : {}),
     ...(s.trimTo != null ? { trimTo: s.trimTo } : {}),
     ...audioExtras(s),
-    ...trimRoom(s.durMs, s.sourceDurMs, s.inMs, s.speed ?? s.rate, s.speedCurve, s.trimTo),
+    ...trimRoom(s.durMs, s.sourceDurMs, s.inMs, s.speed ?? s.rate, s.speedCurve, s.timeRemap, s.trimTo),
     ...metaFields(s.meta),
   };
 }
@@ -855,8 +879,9 @@ function videoBlockOf(
     ...(ownAudio ? { ownAudio: true } : {}),
     ...(v.speedCurve ? { speed: v.speed ?? 1 } : speedOf(v.speed)),
     ...(v.speedCurve ? { speedCurve: v.speedCurve } : {}),
+    ...(v.timeRemap ? { timeRemap: v.timeRemap } : {}),
     ...(v.trimTo != null ? { trimTo: v.trimTo } : {}),
-    ...trimRoom(v.durMs, v.sourceDurMs, v.inMs, v.speed, v.speedCurve, v.trimTo),
+    ...trimRoom(v.durMs, v.sourceDurMs, v.inMs, v.speed, v.speedCurve, v.timeRemap, v.trimTo),
     ...audioExtras(v),
     ...visualExtras(v),
     ...metaFields(v.meta),

@@ -4,6 +4,16 @@ import { applyOps } from '../../../server/ops.mjs';
 import { clipSpan } from '../../../../src/film-doc.mjs';
 import { curveDuration, curveWindow } from './clip-speed.ts';
 import { splitHalves } from './timeline-split.ts';
+import type { ClipTimeRemap } from '../../../../src/time-remap.mjs';
+
+const timeRemap: ClipTimeRemap = {
+  clipId: 'clip', enable: true, interpMode: 'nearest', reverse: false, audioFollow: false,
+  keyframes: [
+    { id: 'start', outTime: 0, srcTime: 0, inHandle: { dx: 0, dy: 0 }, outHandle: { dx: 0, dy: 0 }, inType: 'linear', outType: 'linear' },
+    { id: 'middle', outTime: 2, srcTime: 1, inHandle: { dx: 0, dy: 0 }, outHandle: { dx: 0, dy: 0 }, inType: 'linear', outType: 'linear' },
+    { id: 'end', outTime: 4, srcTime: 4, inHandle: { dx: 0, dy: 0 }, outHandle: { dx: 0, dy: 0 }, inType: 'linear', outType: 'linear' },
+  ],
+};
 
 /* A split's halves meet exactly (SPEC: clips on one track do not overlap), whatever the speed and wherever the playhead
    is (a click on the ruler puts it between milliseconds). */
@@ -87,4 +97,66 @@ test('a curved clip splits at the integrated playhead and preserves each half so
     op: 'split', clip: 'a', left: halves.left, right: { ...halves.right, at: 0 }, rightId: 'a-b',
   }]);
   assert.deepEqual((film.tracks[0].clips as typeof right[])[1]!.speedCurve, halves.right.speedCurve);
+});
+
+test('a reverse time-remap split keeps source windows ordered and signed motion', () => {
+  const reverse: ClipTimeRemap = {
+    ...timeRemap,
+    reverse: true,
+    keyframes: [
+      { ...timeRemap.keyframes[0]!, srcTime: 4 },
+      { ...timeRemap.keyframes[2]!, srcTime: 0 },
+    ],
+  };
+  const halves = splitHalves({
+    startMs: 4000, endMs: 8000, timeRemap: reverse,
+    anchor: { trimFrom: 1, parentStartMs: 0 },
+  }, 6500, 5);
+  assert.ok(halves);
+  assert.equal(halves.left.start, 2.5);
+  assert.equal(halves.left.end, 5);
+  assert.equal(halves.right.start, 1);
+  assert.equal(halves.right.end, 2.5);
+  assert.equal(halves.right.at, 6.5);
+  assert.deepEqual(halves.left.timeRemap?.keyframes.map(({ outTime, srcTime }) => ({ outTime, srcTime })), [
+    { outTime: 0, srcTime: 2.5 },
+    { outTime: 2.5, srcTime: 0 },
+  ]);
+  assert.deepEqual(halves.right.timeRemap?.keyframes.map(({ outTime, srcTime }) => ({ outTime, srcTime })), [
+    { outTime: 0, srcTime: 1.5 },
+    { outTime: 1.5, srcTime: 0 },
+  ]);
+});
+
+test('a time-remap split keeps normalized local curves and continuous source trim', () => {
+  const halves = splitHalves({
+    startMs: 4000, endMs: 8000, timeRemap,
+    anchor: { trimFrom: 1, parentStartMs: 0 },
+  }, 6500, 5);
+  assert.ok(halves);
+  assert.equal(halves.left.end, 2.75);
+  assert.equal(halves.right.start, 2.75);
+  assert.equal(halves.right.end, 5);
+  assert.equal(halves.right.at, 6.5);
+  assert.deepEqual(halves.left.timeRemap?.keyframes.map(({ outTime, srcTime }) => ({ outTime, srcTime })), [
+    { outTime: 0, srcTime: 0 },
+    { outTime: 2, srcTime: 1 },
+    { outTime: 2.5, srcTime: 1.75 },
+  ]);
+  assert.deepEqual(halves.right.timeRemap?.keyframes.map(({ outTime, srcTime }) => ({ outTime, srcTime })), [
+    { outTime: 0, srcTime: 0 },
+    { outTime: 1.5, srcTime: 2.25 },
+  ]);
+  const left = { src: 'a.mp4', id: 'a', at: 4, time: [1, halves.left.end], timeRemap: halves.left.timeRemap };
+  const right = { src: 'a.mp4', id: 'a-b', at: halves.right.at, time: [halves.right.start, halves.right.end!], timeRemap: halves.right.timeRemap };
+  assert.equal(Math.round(clipSpan(left, 6).length * 1000), 2500);
+  assert.equal(Math.round(clipSpan(right, 6).length * 1000), 1500);
+  assert.equal(Math.round(left.at * 1000) + Math.round(clipSpan(left, 6).length * 1000), Math.round(right.at * 1000));
+  const film = applyOps({ stage: { w: 1, h: 1 }, tracks: [{ clips: [left] }] }, [{
+    op: 'split', clip: 'a', left: halves.left, right: halves.right, rightId: 'a-b',
+  }]);
+  const written = film.tracks[0].clips as typeof right[];
+  assert.deepEqual(written[1]!.timeRemap, halves.right.timeRemap);
+  assert.equal(written[0]!.speedCurve, undefined);
+  assert.equal(written[1]!.speedCurve, undefined);
 });

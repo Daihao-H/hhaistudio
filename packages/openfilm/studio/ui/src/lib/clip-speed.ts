@@ -10,13 +10,14 @@
  */
 import { SPEED_MAX, SPEED_MIN, isStill, speedCurvePlayback } from '../../../../src/film-doc.mjs';
 import { snapToFrame } from './timecode.ts';
+import type { ClipTimeRemap } from '../../../../src/time-remap.mjs';
 
 /** A clip as a speed drag sees it: its place on the film and its speed now. */
 export interface SpeedClip { startMs: number; endMs: number; speed?: number }
 
 /** Whether a clip has a speed to change: a video or a sound with a part of its source on the film (not a still, not a page). */
-export function canChangeSpeed(block: { kind: string; src?: string; anchor?: { trimFrom?: number; still?: boolean }; speedCurve?: readonly { at: number; speed: number }[] }): boolean {
-  return !block.speedCurve?.length
+export function canChangeSpeed(block: { kind: string; src?: string; anchor?: { trimFrom?: number; still?: boolean }; speedCurve?: readonly { at: number; speed: number }[]; timeRemap?: ClipTimeRemap }): boolean {
+  return !block.speedCurve?.length && !block.timeRemap
     && (block.kind === 'video' || block.kind === 'voice' || block.kind === 'music' || block.kind === 'sfx')
     && block.anchor?.trimFrom != null && !block.anchor.still && !(block.src && isStill(block.src));
 }

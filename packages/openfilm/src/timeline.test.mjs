@@ -8,6 +8,7 @@ import { join } from 'node:path';
 import { FilmPage, FrameError, launch, serve, VideoNotShown } from './host.mjs';
 import { open } from './shared.mjs';
 import { filmHead, filmHtml } from './film-doc.mjs';
+import { makeTimeRemap } from './time-remap.mjs';
 
 const page = (word, seconds) => `<!doctype html><body style="margin:0;background:#123"><p>${word}</p>
 <script>window.film={duration:${seconds},width:320,height:180,frame(){}}</script></body>`;
@@ -162,6 +163,33 @@ test('a film in a film: its picture is a page\'s, and its sound is heard where t
   } finally {
     await s.close();
   }
+});
+
+test('timeline sound metadata carries time remap only when audio follows it', { timeout: 60_000 }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'of-remap-sounds-'));
+  writeFileSync(join(dir, 'hum.wav'), silence(4));
+  const timeRemap = { clipId: 'follow', enable: true, interpMode: 'nearest', reverse: true, audioFollow: true,
+    keyframes: [
+      { id: 'start', outTime: 0, srcTime: 4, inHandle: { dx: 0, dy: 0 }, outHandle: { dx: 0, dy: 0 }, inType: 'linear', outType: 'linear' },
+      { id: 'end', outTime: 2, srcTime: 0, inHandle: { dx: 0, dy: 0 }, outHandle: { dx: 0, dy: 0 }, inType: 'linear', outType: 'linear' },
+    ] };
+  try {
+    writeFileSync(join(dir, 'film.html'), filmHtml({ stage: { w: 320, h: 180 }, tracks: [{ clips: [
+      { id: 'follow', src: 'hum.wav', time: [0, 4], speed: 9, timeRemap },
+      { id: 'ignore', src: 'hum.wav', time: [0, 4], speed: 2, timeRemap: { ...timeRemap, clipId: 'ignore', audioFollow: false } },
+    ] }] }));
+    const s = await open(dir);
+    try {
+      const sounds = await s.film.page.evaluate(() => window.__filmSounds());
+      assert.equal(sounds.length, 2);
+      assert.deepEqual(sounds[0].timeRemap, timeRemap);
+      assert.equal(sounds[0].timeRemapOffset, 0);
+      assert.equal(sounds[0].from, 0);
+      assert.equal(sounds[0].to, 4);
+      assert.equal(sounds[1].timeRemap, undefined, 'audioFollow false keeps the old speed path');
+      assert.equal(sounds[1].speed, 2);
+    } finally { await s.close(); }
+  } finally { removeTemp(dir); }
 });
 
 test('a film in a film crops curved sound by the shared film-time mapping', { timeout: 60_000 }, async () => {
@@ -490,6 +518,94 @@ function footage(prefix, seconds = 6) {
   return dir;
 }
 
+test('a remapped video blends actual decoded neighbours at the output frame rate and keeps its stacking order', { skip: !hasFfmpeg && 'no ffmpeg', timeout: 60_000 }, async () => {
+  const dir = footage('of-remap-pixels-');
+  const curve = makeTimeRemap(4);
+  curve.interpMode = 'blend';
+  const film = { stage: { w: 320, h: 180 }, tracks: [{ clips: [
+    { id: 'v', src: 'a.mp4', time: [0, 4], timeRemap: curve },
+    { id: 'over', src: 'b.mp4', at: 3, time: [0, 1] },
+  ] }] };
+  writeFileSync(join(dir, 'film.html'), filmHtml(film));
+  const s = await open(dir, { fps: 60 });
+  try {
+    assert.equal(await s.film.page.evaluate(() => window.__filmOutputFps), 60);
+    const pixel = () => s.film.page.evaluate(() => {
+      const canvas = document.querySelector('[data-time-remap-frame="v"]');
+      const data = canvas.getContext('2d').getImageData(160, 90, 1, 1).data;
+      return [...data];
+    });
+    const frozen = (srcTime) => ({ ...makeTimeRemap(4), keyframes: makeTimeRemap(4).keyframes.map((point, index) => ({
+      ...point, srcTime, outTime: index ? 4 : 0,
+    })) });
+    const samples = [];
+    for (const sourceTime of [1.4, 1.5]) {
+      const next = structuredClone(film);
+      next.tracks[0].clips[0].timeRemap = frozen(sourceTime);
+      await s.film.page.evaluate((value) => window.__filmEditor.update(value), next);
+      await s.film.seek(1.46);
+      samples.push(await pixel());
+    }
+    const [before, after] = samples;
+    const next = structuredClone(film);
+    await s.film.page.evaluate((value) => window.__filmEditor.update(value), next);
+    await s.film.seek(1.46);
+    const blended = await pixel();
+    const state = await s.film.page.evaluate(() => {
+      const video = document.querySelector('#v');
+      const canvas = document.querySelector('[data-time-remap-frame="v"]');
+      const videos = [...document.querySelectorAll('video')].map((el) => el.currentTime);
+      return { mode: canvas.dataset.timeRemapMode, fps: Number(canvas.dataset.timeRemapFps), zIndex: getComputedStyle(canvas).zIndex,
+        opacity: getComputedStyle(canvas).opacity, visibility: canvas.style.visibility,
+        sourceHidden: video.classList.contains('film-remap-source'),
+        videoZIndex: getComputedStyle(video).zIndex,
+        before: Boolean(canvas.compareDocumentPosition(video) & Node.DOCUMENT_POSITION_FOLLOWING), videos };
+    });
+    for (let channel = 0; channel < 3; channel++) {
+      assert.ok(Math.abs(blended[channel] - (before[channel] * 0.4 + after[channel] * 0.6)) <= 3,
+        `channel ${channel}: ${JSON.stringify(blended)} from ${JSON.stringify(before)} and ${JSON.stringify(after)}; ${JSON.stringify(state)}`);
+    }
+    assert.equal(state.mode, 'blend');
+    assert.equal(state.fps, 60);
+    assert.equal(Number(state.opacity), 1);
+    assert.equal(state.zIndex, state.videoZIndex);
+    assert.equal(state.before, true);
+    assert.ok(state.videos.some((time) => Math.abs(time - 1.5) < 0.002));
+    assert.ok(state.videos.some((time) => Math.abs(time - 1.4) < 0.002));
+    await s.film.seek(1.46);
+    const exact = await s.film.page.locator('[data-time-remap-frame="v"]').evaluate((el) => el.toDataURL());
+    await s.film.page.evaluate(async () => {
+      await window.__filmEditor.watch(1.46);
+      await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    });
+    assert.equal(await s.film.page.locator('[data-time-remap-frame="v"]').evaluate((el) => el.toDataURL()), exact,
+      'live preview and exact export draw the same blended pixels');
+    await s.film.seek(2.46);
+    const latest = await s.film.page.locator('[data-time-remap-frame="v"]').evaluate((el) => el.toDataURL());
+    await s.film.page.evaluate(async () => {
+      await Promise.all([window.film.frame(0.46), window.film.frame(2.46)]);
+      await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    });
+    assert.equal(await s.film.page.locator('[data-time-remap-frame="v"]').evaluate((el) => el.toDataURL()), latest,
+      'a stale seek cannot overwrite the latest remap frame');
+    await s.film.page.evaluate(() => Object.assign(document.querySelector('#v').style, {
+      opacity: '0.65', transform: 'translate(3px, 2px) scale(0.9)', filter: 'brightness(0.8)', zIndex: '7',
+    }));
+    await s.film.seek(1.46);
+    const look = await s.film.page.evaluate(() => {
+      const video = document.querySelector('#v');
+      const canvas = document.querySelector('[data-time-remap-frame="v"]');
+      const a = getComputedStyle(video);
+      const b = getComputedStyle(canvas);
+      return { opacity: [video.style.opacity, b.opacity], transform: [a.transform, b.transform], filter: [a.filter, b.filter], zIndex: [a.zIndex, b.zIndex] };
+    });
+    assert.deepEqual(look.opacity, ['0.65', '0.65']);
+    assert.equal(look.transform[0], look.transform[1]);
+    assert.equal(look.filter[0], look.filter[1]);
+    assert.deepEqual(look.zIndex, ['7', '7']);
+  } finally { await s.close(); removeTemp(dir); }
+});
+
 /** Thirty half-second cuts of the two videos, alternating, and the sound under them: a film of many clips. */
 const manyCuts = () => ({ stage: { w: 320, h: 180 }, tracks: [
   { clips: Array.from({ length: 30 }, (_, i) => ({ id: `v${i}`, src: i % 2 ? 'b.mp4' : 'a.mp4', at: i * 0.5, time: [(i * 0.37) % 5, (i * 0.37) % 5 + 0.5] })) },
@@ -752,7 +868,7 @@ test('an edit that splits, adds, removes or moves clips to a new track changes t
   const s = await open(dir);
   const update = (value) => s.film.page.evaluate((v) => window.__filmEditor.update(v), value);
   const spans = () => s.film.page.evaluate(() => window.__filmSpans().map((c) => [c.id, c.at, c.end]));
-  const ids = () => s.film.page.evaluate(() => [...document.querySelectorAll('body > section')].map((sec) => [...sec.children].map((el) => el.id)));
+  const ids = () => s.film.page.evaluate(() => [...document.querySelectorAll('body > section')].map((sec) => [...sec.children].filter((el) => !el.hasAttribute('data-time-remap-frame')).map((el) => el.id)));
   try {
     await s.film.page.evaluate(() => { window.__same = true; });
     assert.deepEqual(await spans(), [['v0', 0, 2], ['v1', 2, 8], ['hum', 0, 6]]);

@@ -3,6 +3,16 @@ import assert from 'node:assert/strict';
 import { filmShape, spanShows, type ClipSpan } from './film-shape.ts';
 import { layoutTracks } from './timeline-layout.ts';
 import type { FilmDoc } from './film.ts';
+import type { ClipTimeRemap } from '../../../../src/time-remap.mjs';
+
+const timeRemap: ClipTimeRemap = {
+  clipId: '', enable: true, interpMode: 'nearest', reverse: false, audioFollow: false,
+  keyframes: [
+    { id: 'start', outTime: 0, srcTime: 0, inHandle: { dx: 0, dy: 0 }, outHandle: { dx: 0, dy: 0 }, inType: 'linear', outType: 'linear' },
+    { id: 'middle', outTime: 2, srcTime: 1, inHandle: { dx: 0, dy: 0 }, outHandle: { dx: 0, dy: 0 }, inType: 'linear', outType: 'linear' },
+    { id: 'end', outTime: 4, srcTime: 4, inHandle: { dx: 0, dy: 0 }, outHandle: { dx: 0, dy: 0 }, inType: 'linear', outType: 'linear' },
+  ],
+};
 
 /* a clip that plays to its file's end says no length in film.html: the timeline draws it from the file's probed length
    until the preview places it (a split's second half, a drop), so it shows at once */
@@ -105,4 +115,40 @@ test('a video not probed yet may carry sound: the film is not known to be silent
   const both = filmShape(film, spans, new Map([['assets/a.mp4', { audio: false }], ['assets/b.mp4', { audio: true }]]));
   assert.equal(both.unprobed, undefined);
   assert.deepEqual(both.sounds.map((x) => x.src), ['assets/b.mp4']);
+});
+
+test('an unplaced time remap uses its output duration for guessed video and audio spans', () => {
+  const film = doc([
+    { src: 'assets/a.mp4', id: 'video', at: 2, time: [1, 5], timeRemap },
+    { src: 'assets/voice.wav', id: 'voice', at: 6, time: [1, 5], timeRemap },
+  ]);
+  const shaped = filmShape(film, [], new Map([
+    ['assets/a.mp4', { duration: 6 }],
+    ['assets/voice.wav', { duration: 6 }],
+  ]));
+  assert.deepEqual([shaped.videos[0].startMs, shaped.videos[0].durMs], [2000, 4000]);
+  assert.deepEqual([shaped.sounds[0].startMs, shaped.sounds[0].durMs], [6000, 4000]);
+});
+
+test('placed time remaps reach audio/video timeline blocks with their source trim intact', () => {
+  const film = doc([
+    { src: 'assets/a.mp4', id: 'video', at: 2, time: [1, 5], timeRemap },
+    { src: 'assets/voice.wav', id: 'voice', at: 6, time: [1, 5], timeRemap },
+  ]);
+  const spans: ClipSpan[] = [
+    { id: 'video', src: 'assets/a.mp4', at: 2, end: 6, native: 6 },
+    { id: 'voice', src: 'assets/voice.wav', at: 6, end: 10, native: 6 },
+  ];
+  const shaped = filmShape(film, spans, new Map([
+    ['assets/a.mp4', { duration: 6 }],
+    ['assets/voice.wav', { duration: 6 }],
+  ]));
+  assert.deepEqual(shaped.videos[0].timeRemap, timeRemap);
+  assert.deepEqual(shaped.sounds[0].timeRemap, timeRemap);
+  assert.equal(shaped.videos[0].inMs, 1000);
+  assert.equal(shaped.videos[0].trimTo, 5000);
+  const blocks = layoutTracks(shaped).flatMap((row) => row.blocks);
+  assert.deepEqual(blocks.find((block) => block.kind === 'video')?.timeRemap, timeRemap);
+  assert.deepEqual(blocks.find((block) => block.kind === 'voice')?.timeRemap, timeRemap);
+  assert.equal(blocks.find((block) => block.kind === 'voice')?.trimTo, 5000);
 });

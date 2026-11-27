@@ -78,13 +78,14 @@ import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } 
 import { fileURLToPath } from 'node:url';
 import { FilmPage, launch } from '../../src/host.mjs';
 import { alphaCompositeFilter, broken, encoders, FRAMES_709, hardwareEncoder, hardwareOptions, onTheChip, prores709, proresOptions } from '../../src/encoders.mjs';
-import { audioClips, COMMAND_ROOM, filmSound, filterScriptOption, kill as killProcess, mix, open } from '../../src/shared.mjs';
+import { audioClips, audioSectionGraph, COMMAND_ROOM, filmSound, filterScriptOption, kill as killProcess, mix, open } from '../../src/shared.mjs';
 import { buildMixGraph, createMixChain, normalizeChain, stemPlan } from '../../src/audio-mix.mjs';
-import { readMixChain } from './mix-chain.mjs';
+import { readMixChainReport } from './mix-chain.mjs';
 import { defaultWorkers, machine } from '../../src/render.mjs';
 import { cssTextOfEffects } from '../../src/fx-css-server.mjs';
 import { isLoudness, LOUDNESS_RANGE } from '../../src/loudness.mjs';
 import { selectionClips } from '../../src/render-ranges.mjs';
+import { cropTimeRemap, normalizeTimeRemap, timeRemapDuration, timeRemapSourceRange } from '../../src/time-remap.mjs';
 import { filmVideos } from '../../src/seekable.mjs';
 import { FILM_FILE, clipFade, filmHtml, fittedFade, kindOf, pictureRect, readFilmFile } from '../../src/film-doc.mjs';
 import { layerBlocks, rowBadges, trackKind } from './track-layout.mjs';
@@ -748,16 +749,6 @@ function countFrames(file) {
   });
 }
 
-/** atempo stages for a speed (each takes 0.5 to 2; the pitch is kept). @param {number} speed */
-function tempo(speed) {
-  const out = [];
-  let s = speed;
-  while (s > 2) { out.push('atempo=2'); s /= 2; }
-  while (s < 0.5) { out.push('atempo=0.5'); s /= 0.5; }
-  out.push(`atempo=${Number(s.toFixed(6))}`);
-  return out.join(',');
-}
-
 /**
  * A source an editor can't read, made into one it can: video → ProRes 422 HQ, or with its alpha the export's alpha
  * codec (PNG, ProRes 4444 or HEVC with alpha); sound → 48 kHz WAV (`segment`: only those source seconds, at that
@@ -771,9 +762,15 @@ async function transcode(make, out, signal, video) {
     /* the part is cut from the source before its speed changes, as the film's mix cuts it (after the -i, -ss and -t
        would count the seconds coming out, slowed or sped); then padded with silence or trimmed to its clip's length,
        so the file ends where its clip does */
-    await run([...(seg ? ['-ss', String(seg.from), '-t', String(seg.to - seg.from)] : []), '-vn', '-i', make.from,
-      ...(seg ? ['-af', `asetpts=PTS-STARTPTS,${tempo(seg.speed)},apad=whole_dur=${seg.seconds},atrim=0:${seg.seconds}`] : []),
-      '-c:a', 'pcm_s16le', '-ar', '48000', out], signal);
+    const baked = seg ? audioSectionGraph('[0:a]', 'bake', [seg]) : null;
+    if (seg && baked) {
+      await run(['-vn', '-i', make.from,
+        '-filter_complex', [...baked.lines,
+          `${baked.out}apad=whole_dur=${seg.seconds},atrim=0:${seg.seconds}[out]`].join(';'), '-map', '[out]',
+        '-c:a', 'pcm_s16le', '-ar', '48000', out], signal);
+      return;
+    }
+    await run(['-vn', '-i', make.from, '-c:a', 'pcm_s16le', '-ar', '48000', out], signal);
     return;
   }
   const alpha = make.to !== 'prores422hq';
@@ -1127,7 +1124,7 @@ export function createExports({ onChange = () => {}, captions = subtitlesForExpo
 
   /**
    * 把影片的声音变成混音链的输入；链里缺少的轨道补一条空轨道（只读补，不写回项目的 `.film/mix.json`）。
-   * @param {import('../../src/audio-mix.mjs').MixChain} chain @param {string} root @param {{ file: string, at?: number, from?: number, to?: number, volume?: number, channels?: number, speed?: number, speedCurve?: { at: number, speed: number }[], speedCurveOffset?: number, fade?: { in: number, out: number, length: number, skip: number }, audioFx?: import('../../src/audio-fx.mjs').AudioFx[], channelVolume?: { left?: number, right?: number }, panner?: { balance?: number, mode?: 'balance' | 'pan' } }[]} clips
+   * @param {import('../../src/audio-mix.mjs').MixChain} chain @param {string} root @param {import('../../src/shared.mjs').MixClip[]} clips
    * @param {number} duration
    */
   function chainInputs(chain, root, clips, duration) {
@@ -1144,6 +1141,9 @@ export function createExports({ onChange = () => {}, captions = subtitlesForExpo
       speed: c.speed,
       speedCurve: c.speedCurve,
       speedCurveOffset: c.speedCurveOffset,
+      timeRemap: c.timeRemap,
+      timeRemapOffset: c.timeRemapOffset,
+      timeRemapLength: c.timeRemapLength,
       fade: c.fade,
       audioFx: c.audioFx,
       /* 片段自己的通道处理（E-09）同理：走混音链与不走混音链要听到同一个声音 */
@@ -1167,6 +1167,7 @@ export function createExports({ onChange = () => {}, captions = subtitlesForExpo
    */
   async function mixThroughChain(root, chain, clips, duration, out, codec, signal) {
     const graph = buildMixGraph(chain, chainInputs(chain, root, clips, duration));
+    if (graph.problems.length) throw new ExportError(`the project mix chain has problems: ${graph.problems.map((p) => `${p.path}: ${p.text}`).join(' · ')}`);
     const script = `${out}.${process.pid}.filter`;
     const command = filterGraphCommand([...graph.args, ...codec, out], await filterScriptOption(), script);
     if (command.script) await writeFile(script, graph.filter, 'utf8');
@@ -1185,6 +1186,7 @@ export function createExports({ onChange = () => {}, captions = subtitlesForExpo
    */
   async function stemsThroughChain(job, root, chain, clips, duration, by, dir, base, format, signal) {
     const plan = stemPlan(chain, chainInputs(chain, root, clips, duration), { by });
+    if (plan.problems.length) throw new ExportError(`the project mix chain has problems: ${plan.problems.map((p) => `${p.path}: ${p.text}`).join(' · ')}`);
     if (!plan.stems.length) throw new ExportError(by === 'bus' ? 'this mix has no bus with a send' : 'this mix has no track with sound');
     /* 一张滤波图一次跑完：每个 stem 一个 -map 和一个文件（分成多次会留下未连接的输出，ffmpeg 会拒绝） */
     const made = plan.stems.map((stem, i) => {
@@ -1233,7 +1235,9 @@ export function createExports({ onChange = () => {}, captions = subtitlesForExpo
       const clips = selected ? selectionClips(allClips, selected) : allClips;
       if (!clips.length) throw new ExportError('this film has no sound');
       /* 项目存过混音链（任何轨道/总线/master 设置）就整片都走它；没有则保持原来的 mix()，零回归 */
-      const chain = await readMixChain(root);
+      const report = await readMixChainReport(root);
+      const chain = report.chain;
+      if (report.problems.length) throw new ExportError(`the project mix chain has problems: ${report.problems.map((p) => `${p.path}: ${p.text}`).join(' · ')}`);
       const chainActive = JSON.stringify(chain) !== JSON.stringify(createMixChain());
       /* stems: 'track' | 'bus' 是混音链的分轨；true（旧语义）仍按声音用途分轨 */
       const by = ask.stems === 'track' || ask.stems === 'bus' ? ask.stems : null;
@@ -1477,6 +1481,7 @@ export function createExports({ onChange = () => {}, captions = subtitlesForExpo
       await filmElsewhere(root, scratch, { stage: doc.stage, tracks: doc.tracks.map((t) => ({ clips: t.clips })) });
       const probe = await open(scratch, { root });
       /** @type {{ id: string, at: number, end: number, from: number, to: number, speed: number, speedCurve?: { at: number; speed: number }[], native: number | null, w: number | null, h: number | null,
+       * timeRemap?: import('../../src/time-remap.mjs').ClipTimeRemap, timeRemapOffset?: number, timeRemapLength?: number,
        * fade: [number, number] | null, hasEffect: boolean, draftStyle: import('./jianying.mjs').DraftStyle | null, fit: string | null, position: string | null,
        * animationTiming?: { durations: number[], delays: number[] } }[]} */
       let loaded;
@@ -1496,6 +1501,7 @@ export function createExports({ onChange = () => {}, captions = subtitlesForExpo
           const draftStyle = css ? { opacity: Number(css.opacity), maskImage: css.maskImage, maskComposite: css.maskComposite, simple } : null;
           return { id: c.id, at: c.at, end: c.end, from: c.span.from, to: c.span.to, speed: c.span.speed,
             ...(Array.isArray(c.span.speedCurve) ? { speedCurve: c.span.speedCurve } : {}),
+            ...(c.span.timeRemap ? { timeRemap: c.span.timeRemap, timeRemapLength: c.end - c.at } : {}),
             /* the player's effective fade: the clip's own, with a same-track overlap's automatic crossfade over it */
             fade: Array.isArray(c.fade) && c.fade.length === 2 ? c.fade : null,
             hasEffect, draftStyle,
@@ -1566,13 +1572,16 @@ export function createExports({ onChange = () => {}, captions = subtitlesForExpo
               ...(draftLook ? { draftLook } : {}),
               track: ti, hidden: Boolean(track.hidden || row.disabled), styled: Boolean(row.class || ownLook(row.style ?? '').length || c.hasEffect),
               ...(c.fit ? { fit: c.fit } : {}), ...(c.position ? { position: c.position } : {}), ...(fade ? { faded: true } : {}), facts: f,
-              ...(c.animationTiming ? { animationTiming: c.animationTiming } : {}) });
+              ...(c.animationTiming ? { animationTiming: c.animationTiming } : {}),
+              ...(c.timeRemap ? { timeRemap: normalizeTimeRemap(c.timeRemap, c.to - c.from), timeRemapOffset: c.timeRemapOffset ?? 0,
+                timeRemapLength: c.timeRemapLength ?? c.end - c.at, sourceLength: c.to - c.from } : {}) });
           }
           if (kind === 'sound' || kind === 'video') {
             const f = await factsOf(path);
             if (f.hasAudio) {
               sounds.push({ id: row.id, src: row.src, path, at: c.at, from: c.from, to: c.to, speed: c.speed, volume,
                 ...(c.speedCurve ? { speedCurve: c.speedCurve } : {}),
+                ...(c.timeRemap?.audioFollow ? { timeRemap: c.timeRemap, timeRemapOffset: c.timeRemapOffset ?? 0, timeRemapLength: c.timeRemapLength ?? c.end - c.at } : {}),
                 enabled: heard, role: soundStem(row.src), track: ti, sourceRow: sourceRows.get(row.id), facts: f, ...(kind === 'video' ? { picture: row.id } : {}), ...(fade ? { fade } : {}) });
             }
           }
@@ -1585,6 +1594,8 @@ export function createExports({ onChange = () => {}, captions = subtitlesForExpo
       /** @type {Map<import('./nle.mjs').SoundRole, string>} */
       const stems = new Map();
       if (mode === 'stems') {
+        const report = await readMixChainReport(root);
+        if (report.problems.length) throw new ExportError(`the project mix chain has problems: ${report.problems.map((p) => `${p.path}: ${p.text}`).join(' · ')}`);
         update(job, { phase: 'audio', progress: 0.02 });
         for (const role of STEMS) {
           const part = sounds.filter((x) => x.enabled && x.role === role);
@@ -1594,7 +1605,7 @@ export function createExports({ onChange = () => {}, captions = subtitlesForExpo
           /* The same shared expansion as preview and audio export: each curve segment gets its effective rate and
              placement, while the fade remains on the whole clip's film clock. */
           const clips = part.flatMap((sound) => audioClips(root, FILM_FILE, [sound]));
-          await mix(clips, duration || 0.001, file, SOUND_CODECS.wav);
+          await mixThroughChain(root, report.chain, clips, duration || 0.001, file, SOUND_CODECS.wav, signal);
           stems.set(role, file);
         }
       }
@@ -1660,7 +1671,20 @@ export function createExports({ onChange = () => {}, captions = subtitlesForExpo
            clip alone would see no overlap to work it out from */
         const fade = fades.get(id) ?? null;
         /* as long as its frames on the sequence: a page holds its last frame, a still lasts as long as it is told */
-        const time = p.kind === 'video' ? [p.from, Math.min(native, p.from + (frames / timeline.rate.fps) * p.speed)] : [p.from, p.from + frames / timeline.rate.fps];
+        let time = p.kind === 'video' ? [p.from, Math.min(native, p.from + (frames / timeline.rate.fps) * p.speed)] : [p.from, p.from + frames / timeline.rate.fps];
+        let remapChange = {};
+        if (p.kind === 'video' && p.timeRemap) {
+          const sourceLength = p.sourceLength ?? Math.max(0.001, native - p.from);
+          const remap = normalizeTimeRemap(p.timeRemap, sourceLength);
+          const offset = Math.max(0, p.timeRemapOffset ?? 0);
+          const outTo = Math.min(timeRemapDuration(remap), offset + frames / timeline.rate.fps);
+          const range = timeRemapSourceRange(remap, offset, outTo, sourceLength);
+          const cropped = cropTimeRemap(remap, offset, outTo, sourceLength);
+          if (range && cropped) {
+            time = [p.from + range.from, p.from + range.to];
+            remapChange = { timeRemap: cropped };
+          }
+        }
         /* a draft's page with no clear pixel in any frame needs no alpha (each frame's alpha is read as it is drawn, so
            it is what Studio shows): written opaque as it is drawn, nothing written twice. At the first pixel that shows
            through it is drawn again with its alpha: as lossless PNG, or as ProRes 4444 (`prores`). By default a
@@ -1675,7 +1699,7 @@ export function createExports({ onChange = () => {}, captions = subtitlesForExpo
         let clear = true;
         try {
           const one = fullSource ? await sourceClipFilm(root, p, native, doc, fade)
-            : await clipFilm(root, id, { change: { time, disabled: undefined, ...(fade ? withFade(doc, id, fade) : {}) }, doc });
+            : await clipFilm(root, id, { change: { time, disabled: undefined, ...remapChange, ...(fade ? withFade(doc, id, fade) : {}) }, doc });
           try {
             /** @param {Record<string, unknown>} how */
             const draw = async (how) => {

@@ -14,6 +14,13 @@ test('videos and sounds playing a part of their source have a speed; stills and 
   assert.equal(canChangeSpeed({ kind: 'mg', src: 'title.html', anchor: {} }), false);
   assert.equal(canChangeSpeed({ kind: 'video', src: 'a.mp4' }), false);
   assert.equal(canChangeSpeed({ kind: 'video', src: 'a.mp4', anchor: { trimFrom: 0 }, speedCurve: [{ at: 0, speed: 1 }, { at: 1, speed: 2 }] }), false);
+  assert.equal(canChangeSpeed({ kind: 'video', src: 'a.mp4', anchor: { trimFrom: 0 }, timeRemap: {
+    clipId: '', enable: true, interpMode: 'nearest', reverse: false, audioFollow: false,
+    keyframes: [
+      { id: 'start', outTime: 0, srcTime: 0, inHandle: { dx: 0, dy: 0 }, outHandle: { dx: 0, dy: 0 }, inType: 'linear', outType: 'linear' },
+      { id: 'end', outTime: 2, srcTime: 4, inHandle: { dx: 0, dy: 0 }, outHandle: { dx: 0, dy: 0 }, inType: 'linear', outType: 'linear' },
+    ],
+  } }), false);
 });
 
 test('the speed is the source over the new length: on the hundredth when let go anywhere', () => {

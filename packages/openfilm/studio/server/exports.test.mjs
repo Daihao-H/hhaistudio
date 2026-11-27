@@ -594,6 +594,36 @@ test('a curved NLE stem follows the curve’s source timing and integrated film 
   assert.ok(peak > 1000, `the curve maps the source burst into the stem; PCM peak ${peak}`);
 });
 
+test('time-remapped audio maps source bursts in both the ordinary mix and mix-chain stems', { ...ffmpeg, timeout: 180_000 }, async () => {
+  const folder = join(scratch, 'RemappedMix');
+  mkdirSync(join(folder, '.film'), { recursive: true });
+  // Source 2.0s maps to output 2.5s on the remap's final chord; silence elsewhere exposes a wrong clock.
+  execFileSync('ffmpeg', ['-v', 'error', '-y', '-f', 'lavfi', '-i', 'sine=frequency=880:duration=0.2',
+    '-af', 'adelay=2000|2000,apad=whole_dur=4', join(folder, 'voice.wav')]);
+  const timeRemap = { clipId: 'voice', enable: true, interpMode: 'nearest', reverse: false, audioFollow: true,
+    keyframes: [
+      { id: 'start', outTime: 0, srcTime: 0, inHandle: { dx: 0, dy: 0 }, outHandle: { dx: 0, dy: 0 }, inType: 'linear', outType: 'linear' },
+      { id: 'middle', outTime: 1, srcTime: 1, inHandle: { dx: 0, dy: 0 }, outHandle: { dx: 0, dy: 0 }, inType: 'linear', outType: 'linear' },
+      { id: 'end', outTime: 4, srcTime: 3, inHandle: { dx: 0, dy: 0 }, outHandle: { dx: 0, dy: 0 }, inType: 'linear', outType: 'linear' },
+    ] };
+  writeFileSync(join(folder, 'film.html'), filmHtml({ stage: { w: 64, h: 36 }, tracks: [{ clips: [
+    { id: 'voice', src: 'voice.wav', time: [0, 4], speed: 9, timeRemap },
+  ] }] }));
+  const frequencyAt = (file) => {
+    const pcm = execFileSync('ffmpeg', ['-v', 'error', '-ss', '2.5', '-t', '0.2', '-i', file,
+      '-map', '0:a:0', '-ac', '1', '-ar', '48000', '-f', 's16le', '-']);
+    let crossings = 0;
+    for (let i = 2; i < pcm.length; i += 2) if (pcm.readInt16LE(i - 2) <= 0 && pcm.readInt16LE(i) > 0) crossings += 1;
+    return crossings / 0.2;
+  };
+  const ordinary = await exported({ kind: 'audio', format: 'wav' }, 'RemappedMix', folder);
+  assert.ok(Math.abs(frequencyAt(ordinary.out) - 880) < 25, `ordinary mix: ${frequencyAt(ordinary.out)} Hz`);
+  writeFileSync(join(folder, '.film', 'mix.json'), JSON.stringify({ tracks: [{ id: 'voice' }] }));
+  const stem = await exported({ kind: 'audio', format: 'wav', mix: false, stems: 'track' }, 'RemappedMix stem', folder);
+  assert.equal(stem.outputs.length, 1);
+  assert.ok(Math.abs(frequencyAt(stem.outputs[0]) - 880) < 25, `mix-chain stem: ${frequencyAt(stem.outputs[0])} Hz`);
+});
+
 test('the project\'s mix chain: gain heard in the mix, stems by track or by bus', ffmpeg, async () => {
   /* 平均电平由 volumedetect 量，链上的 -6 dB 应当听得出来 */
   const meanDb = (file) => {

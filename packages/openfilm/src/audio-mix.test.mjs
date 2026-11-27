@@ -162,6 +162,23 @@ test('normalizeChain 拒绝非法值，并给出明确的问题路径', () => {
   assert.ok(problems.every((problem) => typeof problem.text === 'string' && problem.text.length > 0));
 });
 
+test('normalized mix chains keep an empty master send list valid and reject real sends', () => {
+  for (const chain of [createMixChain(), createMixChain({ tracks: [{ id: 'a' }] })]) {
+    assert.deepEqual(normalizeChain(chain).problems, []);
+    assert.deepEqual(normalizeChain(chain).chain, chain);
+  }
+  const problems = normalizeChain({ master: { sends: [{ busId: 'fx' }] } }).problems;
+  assert.deepEqual(problems, [{ path: 'master.sends', text: 'master 不支持发送' }]);
+});
+
+test('mix graph and stem plan retain chain normalization problems', () => {
+  const chain = { tracks: [{ id: 'a', gainDb: 999 }] };
+  for (const made of [buildMixGraph(chain, [input('a')]), stemPlan(chain, [input('a')])]) {
+    assert.equal(made.problems.length, 1);
+    assert.equal(made.problems[0].path, 'tracks[0].gainDb');
+  }
+});
+
 test('规范化后的混音链可以 JSON 往返', () => {
   const chain = createMixChain({
     duration: 12.5,
@@ -278,6 +295,54 @@ test('片段音频效果保持数组顺序，非法输入在混音与分轨中�
     assert.equal(made.problems.length, 1);
     assert.equal(made.problems[0].path, 'inputs[0].audioFx[0].params.bands[0].freq');
     assert.deepEqual(made.inputs, []);
+  }
+});
+
+test('time remap uses output-time sections in the mix chain, including reverse and frozen sound', () => {
+  const chain = createMixChain({ tracks: [{ id: 'a' }] });
+  const timeRemap = { clipId: 'voice', enable: true, interpMode: 'nearest', reverse: true, audioFollow: true,
+    keyframes: [
+      { id: 'start', outTime: 0, srcTime: 0 }, { id: 'hold', outTime: 1, srcTime: 1 },
+      { id: 'hold-end', outTime: 2, srcTime: 1 }, { id: 'end', outTime: 4, srcTime: 0 },
+    ] };
+  const graph = buildMixGraph(chain, [{ trackId: 'a', file: 'a.wav', from: 0, to: 4, volume: 1, timeRemap,
+    audioFx: [{ type: 'gate', params: { thresholdDb: -50 } }] }]);
+  assert.deepEqual(graph.problems, [], JSON.stringify(graph.problems));
+  assert.equal((graph.filter.match(/agate=/g) ?? []).length, 1);
+  assert.match(graph.filter, /asplit=3\[curve0s0\]\[curve0s1\]\[curve0s2\]/);
+  assert.match(graph.filter, /aloop=loop=-1:size=1,apad=whole_dur=1,atrim=0:1\[curve0v1\]/);
+  assert.match(graph.filter, /atrim=start=0:end=1,areverse,asetpts=PTS-STARTPTS,atempo=0\.5/);
+  assert.doesNotMatch(graph.filter, /atempo=(?:0(?:[,\]]|$)|-[0-9]|Infinity|NaN)/i);
+  assert.ok(!graph.filter.includes('asendcmd='), graph.filter);
+  assert.ok(graph.filter.indexOf('concat=n=3:v=0:a=1') < graph.filter.indexOf('agate='), graph.filter);
+});
+
+test('remapped mix-chain inputs keep source-local sections on the complete source clock', () => {
+  const chain = createMixChain({ tracks: [{ id: 'a' }] });
+  const timeRemap = { clipId: 'voice', enable: true, interpMode: 'nearest', reverse: false, audioFollow: true,
+    keyframes: [{ id: 'start', outTime: 0, srcTime: 0 }, { id: 'end', outTime: 4, srcTime: 4 }] };
+  for (const made of [buildMixGraph(chain, [{ trackId: 'a', file: 'a.wav', from: 2, to: 6, volume: 1, timeRemap }]),
+    stemPlan(chain, [{ trackId: 'a', file: 'a.wav', from: 2, to: 6, volume: 1, timeRemap }])]) {
+    assert.deepEqual(made.problems, []);
+    assert.deepEqual(made.inputs, ['-vn', '-i', 'a.wav']);
+    assert.match(made.filter, /atrim=start=2:end=6,asetpts=PTS-STARTPTS/);
+  }
+});
+
+test('remapped mix validation needs a source end and rejects simultaneous legacy speed curves', () => {
+  const chain = createMixChain({ tracks: [{ id: 'a' }] });
+  const timeRemap = { clipId: 'voice', enable: true, interpMode: 'nearest', reverse: false, audioFollow: true,
+    keyframes: [{ id: 'start', outTime: 0, srcTime: 0 }, { id: 'end', outTime: 2, srcTime: 2 }] };
+  for (const [input, path, message] of [
+    [{ trackId: 'a', file: 'a.wav', timeRemap }, 'inputs[0].timeRemap', /源结束时间/],
+    [{ trackId: 'a', file: 'a.wav', to: 2, timeRemap, speedCurve: [{ at: 0, speed: 1 }, { at: 1, speed: 2 }] }, 'inputs[0].timeRemap', /speedCurve/],
+  ]) {
+    for (const made of [buildMixGraph(chain, [input]), stemPlan(chain, [input])]) {
+      assert.equal(made.problems.length, 1, JSON.stringify(made.problems));
+      assert.equal(made.problems[0].path, path);
+      assert.match(made.problems[0].text, message);
+      assert.deepEqual(made.inputs, []);
+    }
   }
 });
 

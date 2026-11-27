@@ -1,4 +1,5 @@
 /** film.html, as read by film-doc.mjs: the types of a project's edit (the value its file says). */
+import type { ClipTimeRemap } from './time-remap.mjs';
 
 /** What a clip is, from its file: a web page (.html), a video, a still picture or a sound. */
 export type FilmClipKind = 'page' | 'video' | 'still' | 'sound';
@@ -66,6 +67,8 @@ export type FilmClip = {
   size?: { w: number; h: number };
   /** videos and sounds: piecewise-linear playback rate over source-local seconds, starting at 0 */
   speedCurve?: { at: number; speed: number }[];
+  /** Output-time to source-time mapping; mutually exclusive with speedCurve. */
+  timeRemap?: ClipTimeRemap;
   /** videos and sounds */
   volume?: number;
   /** videos and sounds */

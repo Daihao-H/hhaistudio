@@ -1,3 +1,5 @@
+import { timeRemapDuration } from './time-remap.mjs';
+
 /** Selected stretches in their chosen order, snapped exactly as a single render snaps its endpoints. */
 export function renderSelection(ranges, fps, duration = Infinity) {
   if (!Array.isArray(ranges) || !ranges.length || ranges.length > 100) throw new Error('ranges: choose 1 to 100 time ranges');
@@ -31,6 +33,14 @@ export function selectionClips(clips, ranges) {
     offset += to - from;
     return clips.flatMap((clip) => {
       const speed = clip.speed ?? 1;
+      if (clip.timeRemap?.enable) {
+        const duration = timeRemapDuration(clip.timeRemap);
+        const start = Math.max(from, clip.at);
+        const end = Math.min(to, clip.at + duration);
+        if (end <= start) return [];
+        return [{ ...clip, at: at + start - from, timeRemapOffset: start - clip.at,
+          timeRemapLength: end - start }];
+      }
       const start = Math.max(from, clip.at);
       const end = Math.min(to, clip.at + ((clip.to ?? Infinity) - clip.from) / speed);
       if (end <= start) return [];

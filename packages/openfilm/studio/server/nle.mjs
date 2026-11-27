@@ -31,6 +31,7 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { clipKind, clipSpan, declarations, pictureRect, soundRole, speedCurvePlayback } from '../../src/film-doc.mjs';
 import { exactRate } from '../../src/rate.mjs';
+import { normalizeTimeRemap, timeRemapAudioSegments } from '../../src/time-remap.mjs';
 
 /**
  * @typedef {import('../../src/film-doc.mjs').FilmBox} FilmBox
@@ -40,16 +41,18 @@ import { exactRate } from '../../src/rate.mjs';
  * @typedef {{ id: string, kind: 'page' | 'video' | 'still', src: string, path: string, at: number, end: number,
  *   from: number, speed: number, box?: FilmBox, track: number, hidden: boolean, styled?: boolean, faded?: boolean,
  *   facts: SourceFacts | null, draftLook?: DraftClipLook, animationTiming?: { durations: number[], delays: number[] },
- *   fit?: string, position?: string }} NlePicture
+ *   fit?: string, position?: string, timeRemap?: import('../../src/time-remap.mjs').ClipTimeRemap,
+ *   timeRemapOffset?: number, timeRemapLength?: number, sourceLength?: number }} NlePicture
  *   A picture clip: its film seconds [at, end), its source from `from` at `speed`; `facts` its file's (w × h as the
  *   browser shows it), null for a page; `fit` and `position` its `object-fit` and `object-position` as the browser
  *   computes them (contain, centered, when not said)
  * @typedef {'voice' | 'music' | 'sfx' | 'footage'} SoundRole
  *   A sound's stem (see soundStem)
  * @typedef {{ id: string, src: string, path: string, at: number, from: number, to: number, speed: number, speedCurve?: { at: number; speed: number }[], volume: number,
+ *   timeRemap?: import('../../src/time-remap.mjs').ClipTimeRemap, timeRemapOffset?: number, timeRemapLength?: number,
  *   enabled: boolean, role: SoundRole, track?: number, sourceRow?: string, picture?: string, facts: SourceFacts | null, fade?: [number, number] }} NleSound
- *   A sound: the source seconds [from, to) at `speed` (or along `speedCurve`), placed at film second `at`; `picture`:
- *   the footage clip it is the sound of; `fade`: its fades in and out, film seconds (fitted to its length)
+ *   A sound: the source seconds [from, to) at `speed` (or along `speedCurve`/`timeRemap`), placed at film second `at`;
+ *   `picture`: the footage clip it is the sound of; `fade`: its fades in and out, film seconds (fitted to its length)
  * @typedef {{ stage: { w: number, h: number }, duration: number, pictures: NlePicture[], sounds: NleSound[] }} NleFilm
  * @typedef {{ title: string, fps: number, audio: 'clips' | 'stems', media: 'copy' | 'link', mediaDir: string,
  *   stems?: SoundRole[], audioTracks?: 'roles' | 'source', alpha?: NleAlpha, editable?: boolean, footage?: 'auto' | 'source' | 'render' }} NlePlanOptions
@@ -339,6 +342,9 @@ export function planNleTimeline(film, opts) {
     const len = span.end - span.start;
     if (len <= 0) continue;
     const link = sourceTracks && p.kind === 'video' ? { linkGroup: `footage-${p.id}` } : {};
+    const remapSourceLength = p.sourceLength ?? Math.max(0, (p.facts?.duration ?? p.from + (p.end - p.at) * p.speed) - p.from);
+    const remap = p.timeRemap ? normalizeTimeRemap(p.timeRemap, remapSourceLength) : null;
+    const remapOn = remap?.enable === true;
     const bake = () => {
       const native = p.facts?.duration ?? 0;
       const full = editable && !keepSources && p.kind === 'video' && native > 0;
@@ -354,7 +360,7 @@ export function planNleTimeline(film, opts) {
         ...(full && p.speed !== 1 ? { speed: p.speed } : {}), ...link } });
     };
     /* a clip with a look of its own (the film's CSS: a crop, round corners) is drawn as the film draws it */
-    if (p.kind === 'page' || (p.styled && !p.draftLook) || p.faded || !p.facts || (!editable && p.kind === 'video' && Math.abs(p.speed - 1) > 1e-6)) { bake(); continue; }
+    if (remapOn || p.kind === 'page' || (p.styled && !p.draftLook) || p.faded || !p.facts || (!editable && p.kind === 'video' && Math.abs(p.speed - 1) > 1e-6)) { bake(); continue; }
     const placement = containMotion(p.facts, stage, p.draftLook && p.box ? { ...p.box, r: 0 } : p.box, { fit: p.fit, position: p.position });
     if (placement.kind === 'bake') { bake(); continue; }
     const inFrame = p.kind === 'still' ? 0 : toFrame(p.from, rate);
@@ -405,11 +411,58 @@ export function planNleTimeline(film, opts) {
     for (const s of film.sounds) {
       const curveSpan = !editable && s.speedCurve?.length
         ? clipSpan({ src: s.src, time: [s.from, s.to], speed: s.speed, speedCurve: s.speedCurve }, s.to, `sound ${s.id}`) : null;
-      const length = curveSpan?.length ?? (s.to - s.from) / s.speed;
+      /* A followed time remap is an output-clock curve, so editors receive adjacent baked sections even when the
+         original footage is editable. audioFollow false deliberately never reaches this branch. */
+      const remapParts = s.timeRemap?.audioFollow === true
+        ? timeRemapAudioSegments(s.timeRemap, s.to - s.from, { offset: s.timeRemapOffset ?? 0, duration: s.timeRemapLength })
+        : null;
+      const length = curveSpan?.length ?? (remapParts ? remapParts.reduce((sum, part) => sum + part.length, 0) : (s.to - s.from) / s.speed);
       if (!(length > 0)) continue;
       const span = frameSpan(s.at, s.at + length, rate);
-      const len = span.end - span.start;
+      const len = Math.max(span.end - span.start, remapParts?.length ?? 0);
       if (len <= 0) continue;
+      if (remapParts) {
+        const faded = Boolean(s.fade && (s.fade[0] > 0 || s.fade[1] > 0));
+        const gain = Math.min(3.98109, s.volume);
+        const levels = faded && s.fade ? fadeKeyframes(s.fade, len, gain, rate) : undefined;
+        const ideal = remapParts.map((part) => len * part.length / length);
+        const counts = ideal.map((value) => Math.max(1, Math.floor(value)));
+        while (counts.reduce((sum, value) => sum + value, 0) < len) {
+          const index = ideal.findIndex((value, i) => value - counts[i] === Math.max(...ideal.map((v, j) => v - counts[j])));
+          counts[index] += 1;
+        }
+        while (counts.reduce((sum, value) => sum + value, 0) > len) {
+          const index = counts.findIndex((value, i) => value > 1 && value - ideal[i] === Math.max(...counts.map((v, j) => v > 1 ? v - ideal[j] : -Infinity)));
+          counts[index] -= 1;
+        }
+        let cursor = span.start;
+        for (const [i, part] of remapParts.entries()) {
+          const partSpan = { start: cursor, end: cursor + counts[i] };
+          cursor = partSpan.end;
+          const partLen = partSpan.end - partSpan.start;
+          const named = `${stemOf(s.src)} remap ${i + 1} x${round6(part.speed)}${faded ? ' fade' : ''}`;
+          const file = addFile({
+            ...mediaPath(named, 'wav'), durationFrames: partLen,
+            job: { kind: 'transcode', from: s.path, to: 'wav', segment: {
+              from: s.from + part.from, to: s.from + part.to, speed: part.speed, seconds: partLen / rate.fps,
+            } },
+            audio: { channels: s.facts?.channels ?? 2, sampleRate: 48_000 },
+          });
+          /** @type {NleClip} */
+          const clip = {
+            id: clipId(), name: `${s.id} ${i + 1}`, fileId: file.id, start: partSpan.start, end: partSpan.end,
+            in: 0, out: reach(file, partLen), enabled: s.enabled,
+            ...(sourceTracks && s.picture ? { linkGroup: `footage-${s.picture}` } : {}),
+            ...(Math.abs(s.volume - 1) > 1e-6 ? { gain: round6(gain) } : {}),
+            ...(levels ? { levels: fadeKeyframesBetween(levels, partSpan.start - span.start, partSpan.end - span.start) } : {}),
+          };
+          const group = sourceTracks ? `track-${s.track}` : s.role;
+          const list = byGroup.get(group) ?? [];
+          list.push({ start: clip.start, end: clip.end, clip });
+          byGroup.set(group, list);
+        }
+        continue;
+      }
       if (curveSpan) {
         /* Editors cannot carry this curve as source speed: bake its source-local sections as adjacent 1× WAVs.
            Each cut rounds on the sequence clock, so the sections meet on a frame and their files match those frames. */
@@ -457,7 +510,7 @@ export function planNleTimeline(film, opts) {
         const named = `${stemOf(s.src)}${Math.abs(s.speed - 1) > 1e-6 ? ` x${round6(s.speed)}` : ''}${faded ? ' fade' : ''}`;
         file = addFile({
           ...mediaPath(named, 'wav'), durationFrames: len,
-          job: { kind: 'transcode', from: s.path, to: 'wav', segment: { from: s.from, to: s.from + (len / rate.fps) * s.speed, speed: s.speed, seconds: len / rate.fps } },
+          job: { kind: 'transcode', from: s.path, to: 'wav', segment: { from: s.from, to: s.to, speed: s.speed, seconds: length } },
           audio: { channels: s.facts?.channels ?? 2, sampleRate: 48_000 },
         });
         inFrame = 0;

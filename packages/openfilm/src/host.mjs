@@ -30,6 +30,8 @@ export const HOST_FLAG = `window.filmHost={version:'0.1',name:'film'};${SEEK_INS
 const TIMELINE = readFileSync(fileURLToPath(new URL('./timeline.mjs', import.meta.url)), 'utf8');
 /* what film.html says, as Studio reads it too: the timeline imports it from here */
 const FILM_DOC = readFileSync(fileURLToPath(new URL('./film-doc.mjs', import.meta.url)), 'utf8');
+const TIME_REMAP = readFileSync(fileURLToPath(new URL('./time-remap.mjs', import.meta.url)), 'utf8');
+const TIME_REMAP_FRAMES = readFileSync(fileURLToPath(new URL('./time-remap-frames.mjs', import.meta.url)), 'utf8');
 const AUDIO_FX = readFileSync(fileURLToPath(new URL('./audio-fx.mjs', import.meta.url)), 'utf8');
 /* a page clip's overrides, applied: the timeline imports it from here, and so do Studio's thumbnails of a page clip */
 const OVERRIDES = readFileSync(fileURLToPath(new URL('./overrides.mjs', import.meta.url)), 'utf8');
@@ -99,6 +101,14 @@ export function folderFiles(root, { inject = `<script>${HOST_FLAG}</script>`, ti
       res.writeHead(200, { ...extraHeaders, 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'no-store' }).end(FILM_DOC);
       return true;
     }
+    if (path.endsWith('/__film/time-remap.mjs')) {
+      res.writeHead(200, { ...extraHeaders, 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'no-store' }).end(TIME_REMAP);
+      return true;
+    }
+    if (path.endsWith('/__film/time-remap-frames.mjs')) {
+      res.writeHead(200, { ...extraHeaders, 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'no-store' }).end(TIME_REMAP_FRAMES);
+      return true;
+    }
     if (path.endsWith('/__film/audio-fx.mjs')) {
       res.writeHead(200, { ...extraHeaders, 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'no-store' }).end(AUDIO_FX);
       return true;
@@ -129,6 +139,14 @@ export function folderFiles(root, { inject = `<script>${HOST_FLAG}</script>`, ti
       const answer = (seconds) => res.writeHead(200, { ...extraHeaders, 'content-type': 'application/json', 'cache-control': 'no-store' }).end(JSON.stringify({ seconds }));
       if (!file) answer(null);
       else void frameDuration(file).then(answer);
+      return true;
+    }
+    if (path.endsWith('/__film/frame-table')) {
+      /* decoded source-frame PTS and durations for exact time remapping (`?of=` the video's address) */
+      const file = fileInRoot(root, query?.get('of') ?? '');
+      const answer = (table) => res.writeHead(200, { ...extraHeaders, 'content-type': 'application/json', 'cache-control': 'no-store' }).end(JSON.stringify(table));
+      if (!file) answer(null);
+      else void frameTable(file).then(answer);
       return true;
     }
     if (path.endsWith('/__film/media-facts')) {
@@ -236,6 +254,46 @@ export function frameDuration(file) {
     }));
   }
   return /** @type {Promise<number | null>} */ (frameDurations.get(key));
+}
+
+/** @type {Map<string, Promise<{ nominalFps: number | null, frames: { frame: number, time: number, duration: number }[] } | null>>} */
+const frameTables = new Map();
+/**
+ * A video's decoded presentation times (s) in presentation order, for exact time remapping. Each frame lasts until the
+ * next one; the last uses its packet or frame duration, then the nominal frame rate. Null when ffprobe cannot give a
+ * usable table. Cached once per path, size and mtime, like frameDuration and mediaFacts.
+ * @param {string} file
+ */
+export function frameTable(file) {
+  let key;
+  try { const stat = statSync(file); key = `${file}\0${stat.size}\0${stat.mtimeMs}`; } catch { return Promise.resolve(null); }
+  if (!frameTables.has(key)) {
+    frameTables.set(key, new Promise((done) => {
+      execFile('ffprobe', ['-v', 'error', '-select_streams', 'v:0', '-show_frames', '-show_entries',
+        'stream=avg_frame_rate,r_frame_rate:frame=best_effort_timestamp_time,pkt_duration_time,duration_time', '-of', 'json', file],
+      { timeout: 20_000, windowsHide: true, maxBuffer: 64 * 1024 * 1024 }, (error, stdout) => {
+        if (error) { frameTables.delete(key); done(null); return; }
+        let said;
+        try { said = JSON.parse(String(stdout)); } catch { /* nothing to read */ }
+        const seconds = (value) => value == null || value === '' ? NaN : Number(value);
+        const rate = [said?.streams?.[0]?.avg_frame_rate, said?.streams?.[0]?.r_frame_rate]
+          .map((r) => String(r ?? '').split('/').map(Number))
+          .map(([n, d]) => (n > 0 && d > 0 ? n / d : 0)).find((r) => r > 0 && r <= 1000) ?? null;
+        const timed = (Array.isArray(said?.frames) ? said.frames : []).map((entry) => ({
+          time: seconds(entry?.best_effort_timestamp_time),
+          duration: [entry?.pkt_duration_time, entry?.duration_time].map(seconds).find((d) => Number.isFinite(d) && d > 0) ?? 0,
+        })).filter((entry) => Number.isFinite(entry.time) && entry.time >= 0).sort((a, b) => a.time - b.time);
+        const tail = timed.at(-1);
+        const lastDuration = tail ? tail.duration || (rate ? 1 / rate : 0) : 0;
+        if (!timed.length || lastDuration <= 0) { done(null); return; }
+        done({ nominalFps: rate, frames: timed.map((entry, frame) => ({
+          frame, time: entry.time,
+          duration: frame + 1 < timed.length ? timed[frame + 1].time - entry.time : lastDuration,
+        })) });
+      });
+    }));
+  }
+  return /** @type {Promise<{ nominalFps: number | null, frames: { frame: number, time: number, duration: number }[] } | null>} */ (frameTables.get(key));
 }
 
 /** @type {Map<string, Promise<{ duration: number, w: number, h: number } | null>>} */
@@ -585,7 +643,7 @@ const stuck = async (/** @type {import('playwright-core').Page} */ page) =>
 
 /** One web page in one browser tab. */
 export class FilmPage {
-  static async open(browser, origin, entry, { scale = 1, size = null, transparent = false, black = false, offline = false, network = {}, css = '', animations = null, waitMs = 10_000, readyMs = READY_MS, onVideoNotShown = videoNotShown } = {}) {
+  static async open(browser, origin, entry, { scale = 1, size = null, transparent = false, black = false, fps = 30, offline = false, network = {}, css = '', animations = null, waitMs = 10_000, readyMs = READY_MS, onVideoNotShown = videoNotShown } = {}) {
     const film = new FilmPage();
     film.problems = [];
     film.onVideoNotShown = onVideoNotShown;
@@ -597,6 +655,7 @@ export class FilmPage {
     const laid = size?.w > 0 && size?.h > 0 ? { width: Math.round(size.w), height: Math.round(size.h) } : { width: 1920, height: 1080 };
     film.context = await browser.newContext({ viewport: laid, deviceScaleFactor: scale });
     film.page = await film.context.newPage();
+    await film.page.addInitScript((value) => { globalThis.__filmOutputFps = value; }, Number.isFinite(fps) && fps > 0 ? fps : 30);
     const problems = film.problems;
     film.page.on('pageerror', (e) => problems.push({ kind: 'error', message: e.message }));
     film.page.on('console', (m) => { if (m.type() === 'error' && !/status of 404/.test(m.text())) problems.push({ kind: 'console', message: m.text() }); }); // 404s are reported by URL below
