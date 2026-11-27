@@ -15,6 +15,7 @@ import React from 'react';
 import { flushSync } from 'react-dom';
 import { compoundFolder } from '../../../server/compound.mjs';
 import {
+  ArrowUpRight,
   Check,
   ClipboardPaste,
   Copy,
@@ -67,9 +68,10 @@ import type { SfxRange } from './library/sfx/lib/match';
 import { keyAction, useKeyHint } from '@/lib/keymap-store';
 import { ownTrackHeight } from '@/lib/track-heights';
 import type { Op, ClipTimeRemap } from '@/api';
+import type { LayerRow } from '@/lib/layers-tree';
 import type { ClipEdit } from '@/lib/film-clip-edits';
 import { laneOfBlock, pasteLane, trackByLane } from '@/lib/timeline-clipboard';
-import { filmSrcIsStill, parseFilmDocLoc } from '@/lib/film';
+import { filmSrcIsLibrary, filmSrcIsStill, parseFilmDocLoc } from '@/lib/film';
 import { crossfadeFactsOf } from '@/lib/crossfade-place';
 import {
   assetDropPreview,
@@ -597,6 +599,92 @@ function cueTicks(
   return out;
 }
 
+/** One line of a source page's layers, as the shadow row of a clip shows it. */
+interface SourceLayerLine {
+  loc: string;
+  label: string;
+  kind: string;
+  depth: number;
+}
+
+/** The stable key of a source clip: a block's own id carries its time and changes when it is dragged. */
+const sourceKeyOf = (block: Pick<TimelineBlock, 'id' | 'clipId'>): string => block.clipId ?? block.id;
+
+/**
+ * The page a clip shows, when it has one. `data-source` is film-doc's name for a page a clip's picture came from
+ * (T0); the UI mirrors it onto a page clip's `attrs`, and a clip whose own file is a page is its own source. A
+ * compound film is not one: it keeps the double-click-into-the-film behaviour. Library pages (words, stickers,
+ * effects) are editor things, not source pages.
+ */
+function sourcePageOf(block: TimelineBlock): string | null {
+  if (compoundFolder(block.src)) return null;
+  const named = block.attrs?.['data-source'];
+  if (typeof named === 'string' && named.trim()) return named.split('#')[0] ?? null;
+  const src = block.src?.split('#')[0] ?? '';
+  if (block.kind !== 'mg' || filmSrcIsLibrary(src)) return null;
+  return /\.html$/i.test(src) ? src : null;
+}
+
+/**
+ * A moving picture with no source page: its arrow opens the pages layered over it. A still is a `video` block too,
+ * but has no frame to annotate; sounds, captions and compound films keep their own ways.
+ */
+function overlayableOf(block: TimelineBlock): boolean {
+  return block.kind === 'video' && typeof block.src === 'string' && block.src.length > 0
+    && !filmSrcIsStill(block.src) && !sourcePageOf(block);
+}
+
+/** The stage's nested layer rows flattened into the few lines a clip's shadow row has room for. */
+function sourceLayerLines(
+  rows: readonly LayerRow[],
+  depth = 0,
+  out: SourceLayerLine[] = [],
+): SourceLayerLine[] {
+  for (const row of rows) {
+    if (out.length >= 12) break;
+    out.push({ loc: row.loc, label: row.label || row.tag, kind: row.kind, depth });
+    if (row.children?.length) sourceLayerLines(row.children, depth + 1, out);
+  }
+  return out;
+}
+
+/**
+ * Ask the film's stage for its `tree` op (studio/server/stage.js) without a handle on the preview. The Preview
+ * forwards stage ops with postMessage; here the same question goes to the film frame shown now, with a separate
+ * range of message numbers so an answer meant for the Preview is never taken for ours (or the other way round).
+ * Null: no frame answered (the picture is loading, or the film has no stage).
+ */
+function useSourceStageTree(): () => Promise<unknown> {
+  const seqRef = React.useRef(900_000_000);
+  const waiting = React.useRef(new Map<number, (result: unknown) => void>());
+  React.useEffect(() => {
+    const answer = (event: MessageEvent) => {
+      const data: { source?: unknown; type?: unknown; seq?: unknown; result?: unknown } | null = event.data;
+      if (data?.source !== 'openfilm-film' || data.type !== 'stage' || typeof data.seq !== 'number') return;
+      const done = waiting.current.get(data.seq);
+      if (!done) return;
+      waiting.current.delete(data.seq);
+      done(data.result);
+    };
+    window.addEventListener('message', answer);
+    return () => window.removeEventListener('message', answer);
+  }, []);
+  return React.useCallback(() => {
+    const frames = [...document.querySelectorAll<HTMLIFrameElement>('iframe[title="film"]')]
+      .filter((frame) => !frame.hasAttribute('data-loading') && !frame.hasAttribute('data-leaving'));
+    if (!frames.length) return Promise.resolve(null);
+    const seq = seqRef.current + 1;
+    seqRef.current = seq;
+    return new Promise<unknown>((resolve) => {
+      const timer = window.setTimeout(() => { if (waiting.current.delete(seq)) resolve(null); }, 1200);
+      waiting.current.set(seq, (result) => { window.clearTimeout(timer); resolve(result); });
+      for (const frame of frames) {
+        frame.contentWindow?.postMessage({ source: 'openfilm-studio', type: 'stage', op: 'tree', seq }, '*');
+      }
+    });
+  }, []);
+}
+
 /** What the undo / redo buttons need. */
 export interface TimelineHistory {
   canUndo: boolean;
@@ -706,6 +794,8 @@ export interface TimelineProps {
   onEnterCompound?: (block: TimelineBlock) => void;
   /** A clip double-clicked: its media opened in the source monitor, the part it uses marked (I / O). */
   onOpenSource?: (block: TimelineBlock) => void;
+  /** Put a page of the library over a video with no source; null message = done. Without it there is no Add button. */
+  onAddOverlay?: (block: TimelineBlock) => Promise<string | null>;
   /** Editing a compound clip's film: the way back to the film it is in, said on the toolbar. */
   crumb?: { outer: string; name: string; onBack: () => void } | null;
   /**
@@ -1065,6 +1155,7 @@ export const Timeline = React.memo(function Timeline({
   onUncompound,
   onEnterCompound,
   onOpenSource,
+  onAddOverlay,
   crumb,
   onCopy,
   onPaste,
@@ -1119,6 +1210,43 @@ export const Timeline = React.memo(function Timeline({
   const timeMsRef = React.useRef(timeMs);
   /* with a clock, "now" comes from the clock: while playing, timeMs stays at the time playback started */
   timeMsRef.current = clock ? clock.get() : timeMs;
+
+  /* A source clip's page layers, read from the stage only while a shadow row is open: the tree is a picture's state
+     at the playhead, not a second track, and nothing here goes back into film.html. */
+  const [openSources, setOpenSources] = React.useState<ReadonlySet<string>>(() => new Set());
+  const [sourceLayers, setSourceLayers] = React.useState<ReadonlyMap<string, readonly SourceLayerLine[]>>(() => new Map());
+  const askSourceTree = useSourceStageTree();
+  const toggleSource = React.useCallback((key: string) => {
+    setOpenSources((cur) => {
+      const next = new Set(cur);
+      if (next.has(key)) next.delete(key); else next.add(key);
+      return next;
+    });
+  }, []);
+  /* only a source page's shadow row needs the stage tree; an overlay row reads the timeline's own clips */
+  const openSourceKeys = React.useMemo(() => tracks.flatMap((tr) => tr.blocks)
+    .filter((b) => sourcePageOf(b) && openSources.has(sourceKeyOf(b)))
+    .map(sourceKeyOf), [tracks, openSources]);
+  const openSourceKey = openSourceKeys.join('\n');
+  const sourceTimeBucket = Math.floor(timeMs / 500);
+  React.useEffect(() => {
+    if (!openSourceKeys.length) return undefined;
+    let live = true;
+    void askSourceTree().then((result) => {
+      if (!live) return;
+      const next = new Map<string, readonly SourceLayerLine[]>();
+      if (Array.isArray(result)) {
+        for (const entry of result as readonly { clip?: unknown; layers?: unknown }[]) {
+          if (typeof entry?.clip === 'string' && Array.isArray(entry.layers)) {
+            next.set(entry.clip, sourceLayerLines(entry.layers as LayerRow[]));
+          }
+        }
+      }
+      setSourceLayers(next);
+    });
+    return () => { live = false; };
+  }, [askSourceTree, tracks, openSourceKey, sourceTimeBucket]);
+
   React.useEffect(() => {
     if (!clock) return undefined;
     const sync = () => { timeMsRef.current = clock.get(); };
@@ -3461,6 +3589,22 @@ export const Timeline = React.memo(function Timeline({
                moving or selected */
             const far = !near || (view.width > 0 && (blockLeft + blockW < thumbWindow.from || blockLeft > thumbWindow.to));
             if (far && !lifting && !live && !picked) return null;
+            /* one arrow, two shadow rows: a source page's layers, or the pages layered over a plain video */
+            const sourcePage = sourcePageOf(block);
+            /* without a way to write an overlay (a host that only views the film), do not promise one */
+            const overlayClip = !sourcePage && Boolean(onAddOverlay) && overlayableOf(block);
+            const sourceKey = sourceKeyOf(block);
+            const sourceOpened = Boolean(sourcePage || overlayClip) && openSources.has(sourceKey);
+            const sourceLines = sourcePage && sourceOpened ? sourceLayers.get(sourceKey) ?? [] : [];
+            const sourceSig = sourcePage && sourceOpened ? sourceLines.map((row) => `${row.loc}:${row.label}`).join('|') : '';
+            const docTrack = block.loc ? parseFilmDocLoc(block.loc)?.track ?? null : null;
+            const overlayRows = overlayClip && sourceOpened && docTrack != null ? allBlocks.filter((b) => {
+              if (b.id === block.id || b.kind !== 'mg' || compoundFolder(b.src)) return false;
+              const src = b.src?.split('#')[0] ?? '';
+              const ti = b.loc ? parseFilmDocLoc(b.loc)?.track ?? null : null;
+              return /\.html$/i.test(src) && ti != null && ti < docTrack && b.startMs < endMs && b.endMs > startMs;
+            }) : [];
+            const overlaySig = overlayRows.map((b) => b.id).join('|');
             /* `length`: the clip has no length (see TimelineBlock.noLength), and the film cannot be drawn until it has */
             const trouble = block.noLength ? 'length' : block.src ? mediaTrouble?.get(block.src) : undefined;
             /* the app's chat: the clip of the pill hovered there, and this clip's numbers in the message being written */
@@ -3487,7 +3631,7 @@ export const Timeline = React.memo(function Timeline({
             /* New captions open: whether the captions are made of it, and whether it is ticked */
             const captionMark = captionPick && block.clipId
               ? `${captionPick.lit.has(block.clipId) ? 'l' : ''}${captionPick.choosable.has(block.clipId) ? 'c' : ''}${captionPick.picked.has(block.clipId) ? 'p' : ''}` : '';
-            const pose = `${startMs}:${endMs}:${!!live}:${gone}:${lifting}:${floating ? drag.preview?.offsetY : ''}:${picked}:${Math.round(winFrom)}-${Math.round(winTo)}:${trouble ?? ''}:${chatLit}:${chatNumbers.join(',')}:${fade[0]}-${fade[1]}:${fadeTip}:${volume}:${volumeTip ? Math.round(volumeTip.x) : ''}:${speeding}:${remapping}:${remapPoint ?? ''}:${pointed}:${curveKey}:${prefs.timeRemapSpeedLabels}:${block.words ?? ''}:${captionMark}:${swapPreviewKey(drag.preview, block.id)}`;
+            const pose = `${startMs}:${endMs}:${!!live}:${gone}:${lifting}:${floating ? drag.preview?.offsetY : ''}:${picked}:${Math.round(winFrom)}-${Math.round(winTo)}:${trouble ?? ''}:${chatLit}:${chatNumbers.join(',')}:${fade[0]}-${fade[1]}:${fadeTip}:${volume}:${volumeTip ? Math.round(volumeTip.x) : ''}:${speeding}:${remapping}:${remapPoint ?? ''}:${pointed}:${curveKey}:${prefs.timeRemapSpeedLabels}:${block.words ?? ''}:${captionMark}:${swapPreviewKey(drag.preview, block.id)}:${sourcePage ? 's' : overlayClip ? 'o' : '-'}${sourceOpened ? '1' : '0'}:${sourceSig}:${overlaySig}`;
             const cached = clipElements.get(block.id);
             if (cached?.pose === pose) return cached.node;
             /* on whole pixels: a fractional left and width blur the edges, and a cut between two clips is the key
@@ -3695,6 +3839,21 @@ export const Timeline = React.memo(function Timeline({
                         {width >= 160 ? <span aria-hidden className="text-[10px] leading-none text-white/75">{t('timeline.compoundClip')}</span> : null}
                       </span>
                     ) : null}
+                    {/* one arrow: a page source opens its layers, a plain video opens the pages over it */}
+                    {(sourcePage || overlayClip) && width > 14 ? (
+                      <button type="button" data-clip-source=""
+                        data-source-kind={sourcePage ? 'source' : 'overlay'}
+                        data-source-path={sourcePage ?? undefined}
+                        aria-label={t(sourcePage ? 'timeline.sourceClip' : 'timeline.overlayClip')}
+                        aria-expanded={sourceOpened}
+                        title={t(sourcePage ? 'timeline.sourceArrowHint' : 'timeline.overlayHint')}
+                        className={`pointer-events-auto flex shrink-0 items-center rounded-[2px] px-[1px] text-white/90 hover:bg-white/20 ${sourceOpened ? 'bg-white/20' : ''}`}
+                        onPointerDown={(e) => e.stopPropagation()}
+                        onDoubleClick={(e) => e.stopPropagation()}
+                        onClick={(e) => { e.stopPropagation(); toggleSource(sourceKey); }}>
+                        <ArrowUpRight size={12} aria-hidden />
+                      </button>
+                    ) : null}
                     {laid && width > 14 ? <span aria-hidden className="flex shrink-0 text-white/85"><CategoryIcon id={laid} on={false} size={12} /></span> : null}
                     {sticker && width > 14 ? (() => {
                       const shot = stickerShot(strip, poster);
@@ -3727,6 +3886,56 @@ export const Timeline = React.memo(function Timeline({
                     }) : null}
                   </span>
                 </div>
+                {/* The shadow sub-track: a view inside the clip's own row (indented, faintly bordered). A source page
+                    shows its layers from the stage's tree; a plain video shows the pages already over it. Only the
+                    explicit Add button writes an insert to film.html — opening this row writes nothing. */}
+                {sourceOpened ? (
+                  <div data-source-shadow="" data-source-shadow-of={sourceKey}
+                    data-source-shadow-kind={sourcePage ? 'source' : 'overlay'} role="group"
+                    aria-label={t(sourcePage ? 'timeline.sourceLayers' : 'timeline.overlayLayers')}
+                    className="absolute z-[4] overflow-hidden rounded-[3px] border border-white/15 bg-black/35 px-1 py-0.5 backdrop-blur-[1px]"
+                    style={{ top: INFO_H + 1, left: 8, right: 3, bottom: 3 }}
+                    onPointerDown={(e) => e.stopPropagation()}
+                    onDoubleClick={(e) => e.stopPropagation()}
+                    onClick={(e) => e.stopPropagation()}>
+                    <div data-source-shadow-row="" className="flex items-center gap-1 truncate text-[9px] font-medium leading-[12px] text-white/60">
+                      <ArrowUpRight size={9} aria-hidden />
+                      <span className="truncate">{t(sourcePage ? 'timeline.sourceLayers' : 'timeline.overlayLayers')}</span>
+                    </div>
+                    {sourcePage ? sourceLines.length ? sourceLines.slice(0, 6).map((row) => (
+                      <div key={row.loc} data-source-shadow-row="" data-source-layer={row.label}
+                        className="truncate text-[9px] leading-[12px] text-white/85"
+                        style={{ paddingLeft: 6 + Math.min(2, row.depth) * 6 }}>
+                        {row.label}
+                      </div>
+                    )) : (
+                      <div data-source-shadow-row="" data-source-layer="band" aria-hidden
+                        className="h-[6px] rounded-[2px] border border-white/10"
+                        style={{ background: 'var(--clip-page)' }} />
+                    ) : (
+                      <>
+                        {overlayRows.slice(0, 4).map((row) => (
+                          <button key={row.id} type="button" data-source-shadow-row="" data-source-overlay-row=""
+                            data-overlay-block-id={row.id} aria-pressed={ringed.includes(row.id)}
+                            title={blockTitleOf(row)}
+                            className={`flex w-full items-center gap-1 truncate text-left text-[9px] leading-[12px] ${ringed.includes(row.id) ? 'text-[var(--accent)]' : 'text-white/85'}`}
+                            onClick={(e) => { e.stopPropagation(); setSelected([row.id]); }}>
+                            <ArrowUpRight size={9} aria-hidden />
+                            <span className="truncate">{blockTitleOf(row)}</span>
+                          </button>
+                        ))}
+                        {onAddOverlay ? (
+                          <button type="button" data-source-shadow-row="" data-add-overlay=""
+                            className="flex w-full items-center gap-1 truncate text-left text-[9px] leading-[12px] text-white/70 hover:text-white"
+                            onClick={(e) => { e.stopPropagation(); void onAddOverlay(block); }}>
+                            <Plus size={9} aria-hidden />
+                            <span className="truncate">{t('timeline.addOverlay')}</span>
+                          </button>
+                        ) : null}
+                      </>
+                    )}
+                  </div>
+                ) : null}
                 {prefs.timeRemapSpeedLabels && shownRemap && width > 80 && timeRemapDuration(shownRemap) > 0 ? (
                   <span aria-hidden className="pointer-events-none absolute inset-x-0 z-[2] overflow-hidden" style={{ top: INFO_H }}>
                     {shownRemap.keyframes.map((keyframe, index, all) => {
@@ -4025,6 +4234,7 @@ export const Timeline = React.memo(function Timeline({
     chatClip, chatDraft, placedOf, pickForTrim, gap, withLinked, runSplit, trackOverlay, fxBadge,
     fadeOfBlock, fadeDrag, startFade, volumeDrag, startVolume, transitions, transitionDrag, pickedTransition, onPickTransition, onTransition, startTransitionResize,
     nearFirst, nearLast, speedOn, hoveredBlock, onEnterCompound, snap, allBlocks, onSeek, totalMs, transcribed, captionPick,
+    openSources, sourceLayers, toggleSource, onAddOverlay,
   ]);
 
   const tickMarks = React.useMemo(() => ticks.map(({ ms, label }) => {

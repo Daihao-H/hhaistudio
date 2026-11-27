@@ -2056,6 +2056,31 @@ export function ProjectView({ projectId, onProject, onLeave }: {
     };
     requestAnimationFrame(find);
   }, []);
+  /**
+   * A video with no source page: put the library's text page over it, on a new track above its own, for its whole
+   * length. The page is taken into the project exactly as any other library item; only film.html is written here.
+   */
+  const addOverlay = React.useCallback(async (block: TimelineBlock): Promise<string | null> => {
+    const where = block.loc ? parseFilmDocLoc(block.loc) : null;
+    if (!where || !block.clipId) return t('timeline.addOverlayFailed');
+    const before = new Set(blocksRef.current.flatMap((b) => (b.clipId ? [b.clipId] : [])));
+    let taken: Awaited<ReturnType<typeof api.takeSaved>>;
+    try { taken = await api.takeSaved(projectId, 'openfilm/text/text'); }
+    catch (error) {
+      const why = error instanceof Error ? error.message : String(error);
+      toast.showError(why);
+      return why;
+    }
+    if (!('clip' in taken)) { toast.showError(t('timeline.addOverlayFailed')); return t('timeline.addOverlayFailed'); }
+    const length = Math.max(0.04, (block.endMs - block.startMs) / 1000);
+    const clip = { ...taken.clip, time: [0, length] } as never;
+    const failed = await guardedEditOps([{
+      op: 'insert', clip, at: Math.round(block.startMs) / 1000, track: { insert: where.track },
+    }], t('timeline.addOverlay'));
+    if (failed) { if (!structureLocked) toast.showError(failed); return failed; }
+    pickNewClip(before);
+    return null;
+  }, [projectId, guardedEditOps, pickNewClip, structureLocked, t, toast]);
   /* the person's own chosen for a template's places at once (TemplatePicker): its places' lengths, and what it does with them */
   const [templateAsk, setTemplateAsk] = React.useState<{ name: string; slots: number[]; use: (paths: string[]) => void } | null>(null);
   /*
@@ -6183,6 +6208,7 @@ export function ProjectView({ projectId, onProject, onLeave }: {
                       setMarksOf(path, { inMs, outMs });
                       pickMedia(file);
                     }}
+                    onAddOverlay={addOverlay}
                     crumb={loaded?.outer ? { outer: loaded.outer.name, name: loaded.outer.folder, onBack: () => onProject(loaded.outer!.id) } : null}
                     onEditBlocks={editBlocks}
                     onEditOps={guardedEditOps}
