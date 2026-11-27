@@ -157,9 +157,21 @@ const CLIP_FIELDS = {
 const KEPT_ATTRIBUTE = /^(alt|title|lang|dir|data-[a-z0-9-]+|aria-[a-z]+)$/;
 /** What a track keeps of its element that says nothing to the film: a name, a class, a description. */
 const KEPT_TRACK_ATTRIBUTE = /^(id|class|title|lang|dir|data-[a-z0-9-]+|aria-[a-z]+)$/;
-const OVERRIDE_FIELDS = ['at', 'n', 't', 's', 'r', 'style', 'lock', 'text', 'src', 'anim', 'fade'];
+const OVERRIDE_FIELDS = ['at', 'n', 't', 's', 'r', 'style', 'lock', 'text', 'src', 'anim', 'attrs', 'fade'];
 /** An element override's `src`: a path inside the project, or an https address; its existence is checked at export. */
 const OVERRIDE_SRC_MAX = 512;
+/**
+ * An element override's `attrs`: a name → text map, where null removes an attribute. Only attributes that say
+ * something about the element and never address it may be edited: `id` would break the `at` selector, and `src`
+ * and `style` already have their own fields. Scripts and foreign protocols are refused for the same reason a
+ * `src` is: nothing an override writes may turn a page into something its author did not draw.
+ */
+const OVERRIDE_ATTR_MAX = 4096;
+const OVERRIDE_ATTR_MAX_COUNT = 32;
+const OVERRIDE_ATTR_KEY = /^(?:data-[a-z0-9-]+|aria-[a-z]+|class|alt|title|role)$/;
+/** data-eid addresses an element; data-source/data-origin and data-openfilm-* drive the editor itself. */
+const RESERVED_ATTR = (k) => k === 'data-eid' || k === 'data-source' || k === 'data-origin' || k.startsWith('data-openfilm-');
+const OVERRIDE_ATTR_PROTOCOL = /^(?:javascript|data):/i;
 /** An element override's `anim`: the channels it takes, their key limits, and the easings between keys. */
 const ANIM_CHANNELS = ['opacity', 'translate', 'scale', 'rotate'];
 const ANIM_EASINGS = ['linear', 'easeIn', 'easeOut', 'easeInOut'];
@@ -291,6 +303,33 @@ function checkOverrideSrc(v, where, problems) {
   }
 }
 
+/**
+ * An element override's `attrs`: at most 32 entries; each name is a data or aria attribute, or class, alt, title,
+ * role; each value is text up to 4096 characters or null (remove it). A value is trimmed and control-character
+ * checked exactly as a `src` is — a browser trims attributes too, so leading whitespace could hide a scheme — and
+ * scripts and foreign protocols are refused even in a custom attribute.
+ */
+function checkOverrideAttrs(attrs, where, problems) {
+  const problem = `${where}attrs has to be at most ${OVERRIDE_ATTR_MAX_COUNT} editable attributes (data-*, aria-*, class, alt, title, role), each text up to ${OVERRIDE_ATTR_MAX} characters or null to remove it.`;
+  const entries = isObject(attrs) ? Object.entries(attrs) : null;
+  if (!entries || entries.length > OVERRIDE_ATTR_MAX_COUNT) { problems.push(problem); return; }
+  for (const [k, v] of entries) {
+    const at = `${where}attrs.${k}: `;
+    if (RESERVED_ATTR(k) || !OVERRIDE_ATTR_KEY.test(k)) {
+      problems.push(`${at}not an editable attribute; id, src, style and the reserved data-eid, data-source, data-origin and data-openfilm-* keys cannot be changed.`);
+      continue;
+    }
+    if (v === null) continue;
+    if (typeof v !== 'string') { problems.push(`${at}has to be text or null.`); continue; }
+    if (v !== v.trim() || /[\u0000-\u001F\u007F]/.test(v)) {
+      problems.push(`${at}has to be text with no leading or trailing whitespace and no control characters.`);
+      continue;
+    }
+    if (v.length > OVERRIDE_ATTR_MAX) { problems.push(`${at}has to be at most ${OVERRIDE_ATTR_MAX} characters.`); continue; }
+    if (OVERRIDE_ATTR_PROTOCOL.test(v)) problems.push(`${at}javascript: and data: values are not allowed.`);
+  }
+}
+
 /** A key's value: opacity is one number 0..1; translate, scale and rotate are a number or a list of numbers. */
 const validAnimValue = (channel, value) => channel === 'opacity'
   ? isFinite(value) && value >= 0 && value <= 1
@@ -359,6 +398,7 @@ function checkOverride(o, where, problems, kind, hasSource) {
   if (o.text !== undefined && (typeof o.text !== 'string' || o.text.length > 2000)) problems.push(`${where}text has to be text (at most 2000 characters).`);
   if (o.src !== undefined) checkOverrideSrc(o.src, where, problems);
   if (o.anim !== undefined) checkAnim(o.anim, where, problems);
+  if (o.attrs !== undefined) checkOverrideAttrs(o.attrs, where, problems);
 }
 
 /** One clip, checked for what its file is. Returns the clip with its fields in their written order. */

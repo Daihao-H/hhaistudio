@@ -16,7 +16,7 @@ const clean = (dir) => { for (let i = 0; ; i++) { try { rmSync(dir, { recursive:
 
 /** A page clip with no edit facade of its own, so the runtime's install has to provide one. */
 const page = (flag) => `<!doctype html><html><body style="margin:0">
-<div id="x">Original</div>
+<div id="x" data-eid="x" data-note="hi" aria-label="X" data-openfilm-copy="yes">Original</div>
 <script>
 window.film = {
   duration: 2, width: 160, height: 90, frameReadsOverrides: ${flag},
@@ -118,16 +118,18 @@ test('timeline: a page clip gets film.edit and __resolveAnim, and an anim patch 
           resolveType: typeof w?.__resolveAnim,
           methods: w?.film?.edit ? Object.keys(w.film.edit).sort() : [],
           list: w?.film?.edit?.listElements?.() ?? [],
+          metadata: w?.film?.edit?.listMetadata?.() ?? [],
           t: w?.document?.documentElement?.dataset?.t,
           animBefore: w?.document?.documentElement?.dataset?.anim,
         };
       });
       assert.equal(installed.editType, 'object');
       assert.equal(installed.resolveType, 'function');
-      for (const m of ['setKeyframes', 'setText', 'getPatch', 'listElements', 'onDirty', 'revert', 'applyPatch']) {
+      for (const m of ['setKeyframes', 'setText', 'getPatch', 'listElements', 'onDirty', 'revert', 'applyPatch', 'setAttrs', 'getAttrs', 'listMetadata']) {
         assert.ok(installed.methods.includes(m), `film.${m}`);
       }
       assert.deepEqual(installed.list.map((x) => [x.eid, x.selector]), [['x', '#x']]);
+      assert.deepEqual(installed.metadata, [{ eid: 'x', selector: '#x', attrs: { 'data-note': 'hi', 'aria-label': 'X' } }], 'the live page’s editable metadata is readable through the facade');
       assert.equal(installed.t, '0.5');
       assert.equal(installed.animBefore, 'none', 'no keyframes yet');
 

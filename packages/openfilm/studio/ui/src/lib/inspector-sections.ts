@@ -24,6 +24,7 @@ const categories: Readonly<Record<string, InspectorTab>> = {
   'page-changes': 'advanced',
   'export-motion-blur': 'advanced',
   'advanced-properties': 'advanced',
+  'element-attributes': 'advanced',
   'film-info': 'info',
 };
 

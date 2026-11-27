@@ -26,6 +26,7 @@ export type OverrideAnim = Partial<Record<OverrideAnimChannel, OverrideAnimChann
 type EditableOverride = FilmOverride & {
   src?: string;
   anim?: OverrideAnim;
+  attrs?: Record<string, string | null>;
 };
 
 export type OverrideGeometry = Pick<FilmOverride, 't' | 's' | 'r'> & {
@@ -39,6 +40,8 @@ export type OverrideGeometry = Pick<FilmOverride, 't' | 's' | 'r'> & {
   src?: string | null;
   /** Keyframes by channel; `null` goes back to the page's own. */
   anim?: OverrideAnim | null;
+  /** Attributes written onto the layer; `null` keeps a tombstone that removes the attribute from the page. */
+  attrs?: Record<string, string | null>;
 };
 
 /** Which layer: the CSS selector in the page and which match (none = every match). */
@@ -89,7 +92,8 @@ function tidy(o: EditableOverride): FilmOverride | null {
   const text = typeof o.text === 'string' ? o.text : undefined;
   const src = typeof o.src === 'string' && o.src ? o.src : undefined;
   const anim = normalizeAnim(o.anim);
-  if (!t && s == null && r == null && !style && !lock && text == null && src == null && !anim) return null;
+  const attrs = o.attrs && Object.keys(o.attrs).length ? o.attrs : undefined;
+  if (!t && s == null && r == null && !style && !lock && text == null && src == null && !anim && !attrs) return null;
   const result: EditableOverride = {
     at: o.at,
     ...(o.n != null ? { n: o.n } : {}),
@@ -101,6 +105,7 @@ function tidy(o: EditableOverride): FilmOverride | null {
     ...(text != null ? { text } : {}),
     ...(src != null ? { src } : {}),
     ...(anim ? { anim } : {}),
+    ...(attrs ? { attrs } : {}),
   };
   return result;
 }
@@ -116,6 +121,20 @@ function mergeStyle(
     if (value == null || value === '') delete out[key];
     else out[key] = value;
   }
+  return Object.keys(out).length ? out : undefined;
+}
+
+/**
+ * Attributes merge like style: changing one must not drop the others. A `null` is kept as a tombstone — the runtime
+ * removes that attribute from the page, and dropping the key here would bring it back.
+ */
+function mergeAttrs(
+  prev: EditableOverride['attrs'],
+  patch: OverrideGeometry['attrs'],
+): EditableOverride['attrs'] {
+  if (patch === undefined) return prev;
+  const out: Record<string, string | null> = { ...(prev ?? {}) };
+  for (const [key, value] of Object.entries(patch)) out[key] = value;
   return Object.keys(out).length ? out : undefined;
 }
 
@@ -138,8 +157,8 @@ export function nextOverrides(
 ): FilmOverride[] | null {
   const rest = (all ?? []).filter((o) => !sameTarget(o, target));
   if (patch) {
-    const prev = overrideOf(all, target);
-    const { style: stylePatch, lock: lockPatch, text: textPatch, src: srcPatch, anim: animPatch, ...geometry } = patch;
+    const prev = overrideOf(all, target) as EditableOverride | null;
+    const { style: stylePatch, lock: lockPatch, text: textPatch, src: srcPatch, anim: animPatch, attrs: attrsPatch, ...geometry } = patch;
     const merged = tidy({
       ...(prev ?? {}),
       ...(lockPatch === undefined ? {} : lockPatch ? { lock: true } : { lock: undefined }),
@@ -150,6 +169,7 @@ export function nextOverrides(
       ...(target.n != null ? { n: target.n } : {}),
       ...geometry,
       style: mergeStyle(prev?.style, stylePatch),
+      attrs: mergeAttrs(prev?.attrs, attrsPatch),
     } as EditableOverride);
     if (merged) {
       const at = (all ?? []).findIndex((o) => sameTarget(o, target));

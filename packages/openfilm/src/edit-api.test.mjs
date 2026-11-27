@@ -261,3 +261,78 @@ test('门面生成的 patch 可被 override() 直接消费', () => {
   assert.deepEqual(el.props.get('translate'), ['2px 3px', '']);
   assert.deepEqual(el.props.get('rotate'), ['15deg', '']);
 });
+
+// ── 元素元数据 ──────────────────────────────────────────────────────────
+
+test('setAttrs 把元数据合入 patch，保留其它字段并通知 host', () => {
+  const host = mockHost({ patches: { '#title': { at: '#title', text: '旧', attrs: { 'data-a': '1' } } } });
+  const api = createEditApi(host);
+  api.setAttrs('e1', { 'data-b': '2', class: null });
+  assert.deepEqual(lastApply(host), { at: '#title', text: '旧', attrs: { 'data-a': '1', 'data-b': '2', class: null } });
+  assert.equal(named(host, 'notify').length, 1);
+  assert.deepEqual(api.getAttrs('e1'), { 'data-a': '1', 'data-b': '2', class: null });
+});
+
+test('setAttrs 在没有旧 patch 时只写 at 与 attrs；getAttrs 无 patch 返回 null', () => {
+  const host = mockHost();
+  const api = createEditApi(host);
+  api.setAttrs('#other', { 'data-x': 'y' });
+  assert.deepEqual(lastApply(host), { at: '#other', attrs: { 'data-x': 'y' } });
+  assert.equal(api.getAttrs('#missing'), null);
+});
+
+test('setAttrs 生成的 attr patch 可被 override() 直接消费', () => {
+  const host = mockHost();
+  const api = createEditApi(host);
+  api.setAttrs('e1', { 'data-note': 'new', class: null });
+  const attrs = new Map([['data-note', 'old'], ['class', 'kept']]);
+  const el = {
+    ...elementLike(), attrs,
+    getAttribute: (name) => (attrs.has(name) ? attrs.get(name) : null),
+    setAttribute: (name, value) => attrs.set(name, String(value)),
+    removeAttribute: (name) => attrs.delete(name),
+  };
+  const c = { win: { document: { querySelectorAll: (at) => (at === '#title' ? [el] : []) } }, touched: new Map(), found: [] };
+  override(c, named(host, 'apply'));
+  assert.equal(el.getAttribute('data-note'), 'new');
+  assert.equal(el.getAttribute('class'), null, 'null 删除属性');
+});
+
+const metadataEl = (attrs) => ({
+  getAttribute: (name) => (name === 'data-eid' ? attrs['data-eid'] ?? null : null),
+  attributes: Object.entries(attrs).map(([name, value]) => ({ name, value })),
+});
+
+test('listMetadata 返回每个 data-eid 元素的 attrs 快照，至少含 data-*', () => {
+  const host = mockHost({
+    elements: [
+      { eid: 'e1', selector: '#title', kind: 'text', label: '标题', editable: true },
+      { eid: 'e2', selector: '[data-eid="e2"]', kind: 'image', label: '图', editable: true },
+      { eid: 'plain', selector: '#plain', kind: 'text', label: '无元数据', editable: true },
+    ],
+  });
+  const bySelector = {
+    '#title': metadataEl({ 'data-eid': 'e1', id: 'title', class: 'headline', 'aria-label': '标题', 'data-note': 'hi', 'data-source': 'a.mp4', 'data-origin': '1', 'data-openfilm-copy': 'yes', src: 'x.png', onclick: 'alert(1)' }),
+    '[data-eid="e2"]': metadataEl({ 'data-eid': 'e2', 'data-x': 'y', role: 'img' }),
+    '#plain': metadataEl({ id: 'plain' }),
+  };
+  host.query = (selector) => { host.calls.push(['query', selector]); return bySelector[selector] ?? null; };
+  const api = createEditApi(host);
+  assert.deepEqual(api.listMetadata(), [
+    { eid: 'e1', selector: '#title', attrs: { class: 'headline', 'aria-label': '标题', 'data-note': 'hi' } },
+    { eid: 'e2', selector: '[data-eid="e2"]', attrs: { 'data-x': 'y', role: 'img' } },
+  ], '不含没有 data-eid 的元素；不暴露 id/src/onclick 及保留键等不可编辑属性');
+});
+
+test('listMetadata 在没有 query 的 host 上返回空列表，不抛错', () => {
+  const host = mockHost();
+  delete host.query;
+  assert.deepEqual(createEditApi(host).listMetadata(), []);
+});
+
+test('install 挂载的 window.film.edit 暴露全部元数据方法', () => {
+  const win = {};
+  const edit = installEditApi(win, mockHost());
+  for (const name of ['setAttrs', 'getAttrs', 'listMetadata']) assert.equal(typeof edit[name], 'function', name);
+  assert.equal(win.film.edit, edit);
+});

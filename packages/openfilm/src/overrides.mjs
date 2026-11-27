@@ -61,6 +61,11 @@ export function override(c, list = []) {
           set(el, '--hhai-src', String(o.src), 'important');
         }
       }
+      for (const [k, v] of Object.entries(o.attrs ?? {})) {
+        if (RESERVED_ATTR(k) || !OVERRIDE_ATTR_KEY.test(k) || !safeAttrValue(v)) continue;
+        touchAttr(el, k);
+        if (v === null) el.removeAttribute(k); else el.setAttribute(k, v);
+      }
       if (o.text != null) {
         const saved = (touch(el, 'translate'), c.touched.get(el));
         if ([...el.children].every((ch) => ch.localName === 'br')) {
@@ -80,6 +85,21 @@ export function override(c, list = []) {
     }
   }
 }
+
+/**
+ * An element override's `attrs`: the same field the film document checks. The runtime repeats the small guard so a
+ * patch written straight onto the page (Studio's live facade, before it is saved through the document gate) can
+ * never touch an addressing attribute or smuggle a script into the page. Only attributes that describe the element
+ * are written; `id`, `src`, `style` and event handlers are left exactly as the page drew them.
+ */
+const OVERRIDE_ATTR_KEY = /^(?:data-[a-z0-9-]+|aria-[a-z]+|class|alt|title|role)$/;
+/** data-eid addresses an element; data-source/data-origin and data-openfilm-* drive the editor itself. */
+const RESERVED_ATTR = (k) => k === 'data-eid' || k === 'data-source' || k === 'data-origin' || k.startsWith('data-openfilm-');
+const OVERRIDE_ATTR_MAX = 4096;
+const OVERRIDE_ATTR_PROTOCOL = /^(?:javascript|data):/i;
+const safeAttrValue = (v) => v === null || (typeof v === 'string'
+  && v === v.trim() && !/[\u0000-\u001F\u007F]/.test(v)
+  && v.length <= OVERRIDE_ATTR_MAX && !OVERRIDE_ATTR_PROTOCOL.test(v));
 
 /** An element's words with a line break for each <br>, as a `text` override writes them. */
 export function linesOf(el) {

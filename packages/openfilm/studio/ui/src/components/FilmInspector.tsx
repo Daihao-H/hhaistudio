@@ -19,7 +19,7 @@ import {
   AlignCenterHorizontal, AlignCenterVertical, AlignEndHorizontal, AlignEndVertical, AlignHorizontalDistributeCenter,
   AlignStartHorizontal, AlignStartVertical, AlignVerticalDistributeCenter, ArrowRightToLine,
   Check, CircleAlert, Copy, Diamond, Gauge, Link2, Maximize2, MessageSquarePlus, MousePointerClick,
-  MoveHorizontal, Replace, RotateCcw, Scissors, Unlink2, X,
+  MoveHorizontal, Plus, Replace, RotateCcw, Scissors, Unlink2, X,
 } from 'lucide-react';
 
 import {
@@ -38,6 +38,9 @@ import {
   type OverrideAnimEasing, type OverrideAnimKey, type OverrideGeometry,
 } from '@/lib/film-overrides';
 import { plainClipRefusal, type ClipEdit } from '@/lib/film-clip-edits';
+import {
+  ATTR_MAX_COUNT, ATTR_MAX_VALUE, attrPatch, isEditableAttrKey, isEditableAttrValue, mergedAttrRows,
+} from '@/lib/element-attributes';
 import { clipFieldPart, clipFields, compactBox, transformOf } from '@/lib/stage-clip';
 import { fitBoxFor, fitModeOf, writtenFitBox } from '@/lib/clip-fit';
 import type { TimelineBlock } from '@/lib/timeline-layout';
@@ -920,6 +923,132 @@ function AnimKeysSection({ anim, onCommit, t }: {
   );
 }
 
+/**
+ * A layer's metadata: its `data-*` / `aria-*` attributes plus `class`, `alt`, `title`, `role`. The page's own values
+ * and the override's are shown as one list; the remove button writes `null` so the page drops that attribute.
+ * Each edit writes only the one key it touched, so the rest of the override is left exactly as it was.
+ */
+function ElementAttributesSection({ attrs, overrideAttrs, onCommit, t }: {
+  attrs?: Record<string, string>;
+  overrideAttrs?: Record<string, string | null>;
+  onCommit: (patch: Record<string, string | null>) => void;
+  t: T;
+}) {
+  const rows = mergedAttrRows(attrs, overrideAttrs);
+  const [draft, setDraft] = React.useState<Record<string, string> | null>(null);
+  const droppedKey = React.useRef<string | null>(null);
+  const [newKey, setNewKey] = React.useState('');
+  const [newValue, setNewValue] = React.useState('');
+  const [problem, setProblem] = React.useState<string | null>(null);
+
+  const commitValue = (key: string, raw: string) => {
+    const dropped = droppedKey.current === key;
+    droppedKey.current = null;
+    setDraft(null);
+    if (dropped) return;
+    const next = raw.trim();
+    if (!isEditableAttrValue(next)) { setProblem(t('inspector.attrBadValue')); return; }
+    const patch = attrPatch(rows, key, next);
+    setProblem(null);
+    if (patch) onCommit(patch);
+  };
+  const add = () => {
+    const key = newKey.trim();
+    const value = newValue.trim();
+    if (!isEditableAttrKey(key)) { setProblem(t('inspector.attrBadKey')); return; }
+    if (!isEditableAttrValue(value)) { setProblem(t('inspector.attrBadValue')); return; }
+    if (!(key in (overrideAttrs ?? {})) && Object.keys(overrideAttrs ?? {}).length >= ATTR_MAX_COUNT) {
+      setProblem(t('inspector.attrTooMany'));
+      return;
+    }
+    setProblem(null);
+    onCommit({ [key]: value });
+    setNewKey('');
+    setNewValue('');
+  };
+
+  return (
+    <Section id="element-attributes" title={t('inspector.attrSection')}>
+      {rows.length ? (
+        <div className="flex flex-col gap-1">
+          {rows.map((row) => (
+            <div key={row.key} className="flex items-center gap-1.5">
+              <span className="w-[38%] shrink-0 truncate font-mono text-[10px] text-[var(--text-muted)]" title={row.key}>{row.key}</span>
+              <input
+                type="text"
+                spellCheck={false}
+                maxLength={ATTR_MAX_VALUE}
+                value={draft?.[row.key] ?? row.value ?? ''}
+                placeholder={row.removed ? t('inspector.attrRemoved') : undefined}
+                aria-label={row.key}
+                onChange={(e) => setDraft((d) => ({ ...(d ?? {}), [row.key]: e.target.value }))}
+                onBlur={(e) => commitValue(row.key, e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') { e.preventDefault(); e.currentTarget.blur(); }
+                  if (e.key === 'Escape') { e.preventDefault(); droppedKey.current = row.key; e.currentTarget.blur(); }
+                }}
+                className="h-[26px] min-w-0 flex-1 rounded-[5px] bg-[var(--bg-field)] px-2 font-mono text-[10.5px] text-[var(--text)] outline-none ring-1 ring-inset ring-transparent placeholder:text-[var(--text-faint)] hover:ring-[var(--border)] focus:bg-[var(--bg-panel)] focus:ring-[1.5px] focus:ring-[var(--accent)]"
+              />
+              <button
+                type="button"
+                aria-label={t('inspector.attrDelete')}
+                title={t('inspector.attrDelete')}
+                onClick={() => {
+                  setProblem(null);
+                  const patch = attrPatch(rows, row.key, null);
+                  if (patch) onCommit(patch);
+                }}
+                className="flex h-5 w-5 shrink-0 items-center justify-center rounded text-[var(--text-faint)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)]"
+              >
+                <X size={11} />
+              </button>
+            </div>
+          ))}
+        </div>
+      ) : (
+        <p className="text-[10.5px] leading-[15px] text-[var(--text-faint)]">{t('inspector.attrNone')}</p>
+      )}
+      <Row cols={3}>
+        <input
+          type="text"
+          spellCheck={false}
+          maxLength={128}
+          value={newKey}
+          placeholder={t('inspector.attrKey')}
+          aria-label={t('inspector.attrKey')}
+          onChange={(e) => setNewKey(e.target.value)}
+          className="h-[26px] w-full rounded-[5px] bg-[var(--bg-field)] px-2 font-mono text-[10.5px] text-[var(--text)] outline-none ring-1 ring-inset ring-transparent placeholder:text-[var(--text-faint)] hover:ring-[var(--border)] focus:ring-[1.5px] focus:ring-[var(--accent)]"
+        />
+        <input
+          type="text"
+          spellCheck={false}
+          maxLength={ATTR_MAX_VALUE}
+          value={newValue}
+          placeholder={t('inspector.attrValue')}
+          aria-label={t('inspector.attrValue')}
+          onChange={(e) => setNewValue(e.target.value)}
+          onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); add(); } }}
+          className="h-[26px] w-full rounded-[5px] bg-[var(--bg-field)] px-2 font-mono text-[10.5px] text-[var(--text)] outline-none ring-1 ring-inset ring-transparent placeholder:text-[var(--text-faint)] hover:ring-[var(--border)] focus:ring-[1.5px] focus:ring-[var(--accent)]"
+        />
+        <button
+          type="button"
+          onClick={add}
+          className="flex h-[26px] items-center justify-center gap-1 rounded-[5px] bg-[var(--bg-field)] px-2 text-[10.5px] text-[var(--text)] transition hover:bg-[var(--bg-hover)]"
+        >
+          <Plus size={11} />{t('inspector.attrAdd')}
+        </button>
+      </Row>
+      {problem ? (
+        <p className="flex items-center gap-1 text-[10.5px] leading-[15px] text-[var(--text-muted)]">
+          <CircleAlert size={11} className="shrink-0" />{problem}
+        </p>
+      ) : (
+        <p className="text-[10.5px] leading-[15px] text-[var(--text-faint)]">{t('inspector.attrHint')}</p>
+      )}
+    </Section>
+  );
+}
+
 /* ───────────────────────────── a layer on the picture ───────────────────────────── */
 
 /**
@@ -1338,6 +1467,12 @@ function LayerPanel({
           <AnimKeysSection
             anim={editableOverride.anim}
             onCommit={(next) => { void commitOverride({ anim: next }); }}
+            t={t}
+          />
+          <ElementAttributesSection
+            attrs={element.attrs}
+            overrideAttrs={editableOverride.attrs}
+            onCommit={(patch) => { void commitOverride({ attrs: patch }); }}
             t={t}
           />
           <AdvancedSection

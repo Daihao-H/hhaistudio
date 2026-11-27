@@ -15,6 +15,10 @@ const EASINGS = {
 
 const clamp01 = (x) => (x < 0 ? 0 : x > 1 ? 1 : x);
 const copy = (v) => (Array.isArray(v) ? [...v] : v);
+/** The attributes listMetadata offers for editing: the same set an override's `attrs` may write. */
+const METADATA_ATTR = /^(?:data-[a-z0-9-]+|aria-[a-z]+|class|alt|title|role)$/;
+/** data-eid addresses an element; data-source/data-origin and data-openfilm-* drive the editor itself. */
+const RESERVED_ATTR = (k) => k === 'data-eid' || k === 'data-source' || k === 'data-origin' || k.startsWith('data-openfilm-');
 
 /** 在两端之间插值：数字直接插，数字数组逐分量插（长度不齐的分量保持原值）。 */
 function mix(a, b, p) {
@@ -108,6 +112,35 @@ export function createEditApi(host) {
     setImage(eid, src) {
       const at = selectorFor(eid);
       apply({ ...baseFor(at), at, src });
+    },
+    setAttrs(eid, attrs) {
+      const at = selectorFor(eid);
+      const base = baseFor(at);
+      apply({ ...base, at, attrs: { ...(base.attrs ?? {}), ...(attrs ?? {}) } });
+    },
+    getAttrs(eid) {
+      return host.get?.(selectorFor(eid))?.attrs ?? null;
+    },
+    /**
+     * Every data-eid element's editable attributes as the page drew them: [{ eid, selector, attrs }, …]. The
+     * reserved keys (data-eid, data-source, data-origin, data-openfilm-*) are left out, as are id/src/style —
+     * they address an element or drive the editor. Unlike getPatch (the person's edits), this reads the live DOM —
+     * the host already exposes query() for that, so the facade stays DOM-free and works identically in playback
+     * and thumbnails.
+     */
+    listMetadata() {
+      const out = [];
+      for (const entry of entries()) {
+        let el;
+        try { el = host.query?.(entry.selector); } catch { continue; }
+        if (!el || el.getAttribute?.('data-eid') == null) continue;
+        const attrs = {};
+        for (const attr of el.attributes ?? []) {
+          if (!RESERVED_ATTR(attr.name) && METADATA_ATTR.test(attr.name)) attrs[attr.name] = attr.value;
+        }
+        out.push({ eid: entry.eid, selector: entry.selector, attrs });
+      }
+      return out;
     },
     setKeyframes(eid, channel, keys, easing = 'linear') {
       const at = selectorFor(eid);

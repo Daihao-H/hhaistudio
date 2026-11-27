@@ -131,3 +131,58 @@ test('the new fields are written after text and before fade in an element overri
   const doc = parseFilm(film(edit([{ anim: {}, src: 'a.png', text: 'Hi', at: '#x' }])));
   assert.deepEqual(Object.keys(doc.tracks[0].clips[0].overrides[0]), ['at', 'text', 'src', 'anim']);
 });
+
+/* ── attrs: element metadata ──────────────────────────────────────────── */
+
+const attrsOverride = { at: '#card', attrs: { 'data-role': 'card', 'aria-label': '卡片', class: 'box', alt: 'A', title: 'T', role: 'note', 'data-gone': null } };
+
+test('an override attrs takes data-*, aria-*, class, alt, title and role, with null to remove', () => {
+  assert.equal(problems(edit([attrsOverride])), '');
+  const text = filmHtml(film(edit([attrsOverride, { fade: [0, 0] }])));
+  const back = readFilmFile(text);
+  assert.deepEqual(back.problems, []);
+  assert.deepEqual(back.doc.tracks[0].clips[0].overrides[0].attrs, attrsOverride.attrs);
+  assert.equal(filmHtml(back.value, text), text, 'a second write sees no difference');
+  assert.deepEqual(parseFilm(film(edit([attrsOverride]))).tracks[0].clips[0].overrides[0].attrs, attrsOverride.attrs);
+});
+
+test('an override attrs rejects naming keys, whitespace, control characters and quotes in a key', () => {
+  for (const key of ['id', 'data-eid', 'data-source', 'data-origin', 'data-openfilm-copy', 'data-openfilm-', 'src', 'style', 'onclick', 'href', 'data bad', 'data\nbad', 'data\u0001bad', 'data"q', "data'q", '', 'data-UPPER', 'aria-', 'data-']) {
+    assert.match(problems(edit([{ at: '#x', attrs: { [key]: 'v' } }])), /attrs\.[^:]*: not an editable attribute|attrs has to be at most/, JSON.stringify(key));
+  }
+});
+
+test('an override attrs rejects scripts, foreign protocols, smuggled whitespace, over-long and non-text values', () => {
+  const bad = [
+    ' javascript:alert(1)', 'javascript:alert(1)', 'JAVASCRIPT:alert(1)',
+    ' data:text/html,x', 'data:image/png;base64,AAAA',
+    ' padded', 'padded ', '\tpadded', 'padded\n', 'a\u0000b', 'a\u007Fb',
+    'x'.repeat(4097), 42, {}, [], true,
+  ];
+  for (const value of bad) {
+    assert.match(problems(edit([{ at: '#x', attrs: { 'data-note': value } }])), /attrs\.data-note:/, JSON.stringify(value));
+  }
+  assert.equal(problems(edit([{ at: '#x', attrs: { 'data-note': 'x'.repeat(4096) } }])), '', 'the length limit is inclusive');
+  assert.equal(problems(edit([{ at: '#x', attrs: { 'data-note': '' } }])), '', 'an empty value is allowed');
+});
+
+test('an override attrs rejects a non-object or more than 32 entries', () => {
+  assert.match(problems(edit([{ at: '#x', attrs: [] }])), /attrs has to be at most 32/);
+  assert.match(problems(edit([{ at: '#x', attrs: 'x' }])), /attrs has to be at most 32/);
+  const many = Object.fromEntries(Array.from({ length: 33 }, (_, i) => [`data-k${i}`, 'v']));
+  assert.match(problems(edit([{ at: '#x', attrs: many }])), /attrs has to be at most 32/);
+});
+
+test('attrs is written after anim and before fade, and the clip’s own entry still refuses it', () => {
+  const doc = parseFilm(film(edit([{ attrs: {}, anim: {}, src: 'a.png', text: 'Hi', at: '#x' }, { fade: [0, 0] }])));
+  assert.deepEqual(Object.keys(doc.tracks[0].clips[0].overrides[0]), ['at', 'text', 'src', 'anim', 'attrs']);
+  assert.match(problems(edit([{ fade: [0, 0], attrs: {} }])), /holds fade only: unrecognised field: attrs/);
+});
+
+test('old override fields still validate when attrs is present', () => {
+  const overrides = [
+    { at: '#t', n: 2, t: [10, 20], s: 1.5, r: 45, style: { color: '#fff' }, lock: true, text: 'Hi', src: 'a.png', anim: {}, attrs: { 'data-x': 'y' } },
+    { fade: [0.1, 0.2] },
+  ];
+  assert.equal(problems(edit(overrides)), '');
+});

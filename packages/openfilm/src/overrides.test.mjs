@@ -186,3 +186,87 @@ test('src, anim and style in one override are applied and restored independently
   assert.equal(win.__filmAnim['img'], undefined);
   assert.equal(img.props.size, 0);
 });
+
+/* ── attrs: element metadata ─────────────────────────────────────────── */
+
+test('attrs are written as attributes and restored to the page’s own value', () => {
+  const el = element('div');
+  el.setAttribute('class', 'old');
+  el.setAttribute('data-role', 'before');
+  const c = clip(winWith({ '[data-eid="card"]': [el] }));
+  const list = [{ at: '[data-eid="card"]', attrs: { 'data-role': 'after', 'aria-label': '新', alt: 'A', title: 'T', role: 'note', class: 'new' } }];
+  override(c, list);
+  assert.equal(el.getAttribute('data-role'), 'after');
+  assert.equal(el.getAttribute('aria-label'), '新');
+  assert.equal(el.getAttribute('alt'), 'A');
+  assert.equal(el.getAttribute('title'), 'T');
+  assert.equal(el.getAttribute('role'), 'note');
+  assert.equal(el.getAttribute('class'), 'new');
+  assert.deepEqual([...c.touched.get(el).attrs], [
+    ['data-role', 'before'], ['aria-label', null], ['alt', null], ['title', null], ['role', null], ['class', 'old'],
+  ]);
+  restore(c);
+  assert.equal(el.getAttribute('data-role'), 'before');
+  assert.equal(el.getAttribute('class'), 'old');
+  assert.equal(el.getAttribute('aria-label'), null, 'an attribute the page did not have is removed');
+  assert.equal(el.getAttribute('alt'), null);
+  override(c, list);
+  restore(c);
+  assert.equal(el.getAttribute('data-role'), 'before', 're-applied and rolled back a second time');
+});
+
+test('a null attr removes the attribute and restore brings back what the page had', () => {
+  const el = element('div');
+  el.setAttribute('data-hidden', 'yes');
+  const c = clip(winWith({ '#card': [el] }));
+  override(c, [{ at: '#card', attrs: { 'data-hidden': null, 'data-added': null } }]);
+  assert.equal(el.getAttribute('data-hidden'), null);
+  assert.equal(el.getAttribute('data-added'), null);
+  restore(c);
+  assert.equal(el.getAttribute('data-hidden'), 'yes');
+  assert.equal(el.getAttribute('data-added'), null, 'an attribute that was already absent stays absent');
+});
+
+test('attrs never touch id, src, style, event handlers or smuggled values', () => {
+  const el = element('div');
+  el.setAttribute('id', 'card');
+  el.setAttribute('data-eid', 'card');
+  el.setAttribute('data-source', 'a.mp4');
+  el.setAttribute('data-origin', '1');
+  el.setAttribute('data-openfilm-copy', 'yes');
+  el.setAttribute('data-ok', 'original');
+  const c = clip(winWith({ '#card': [el] }));
+  override(c, [{ at: '#card', attrs: {
+    id: 'hacked', 'data-eid': 'hacked', 'data-source': 'b.mp4', 'data-origin': '2', 'data-openfilm-copy': 'no',
+    src: 'evil.png', style: 'color:red', onclick: 'alert(1)',
+    'data bad': 'x', 'data\u0001bad': 'x', 'data"q': 'x',
+    'data-js': 'javascript:alert(1)', 'data-url': 'data:text/html,<script>alert(1)</script>',
+    'data-space': ' padded ', 'data-control': 'a\u0000b', 'data-long': 'x'.repeat(4097),
+    'data-ok': 'changed',
+  } }]);
+  assert.equal(el.getAttribute('id'), 'card', 'addressing attributes are left alone');
+  assert.equal(el.getAttribute('data-eid'), 'card', 'data-eid addresses the element too');
+  assert.equal(el.getAttribute('data-source'), 'a.mp4', 'reserved source key is left alone');
+  assert.equal(el.getAttribute('data-origin'), '1');
+  assert.equal(el.getAttribute('data-openfilm-copy'), 'yes', 'editor-internal key is left alone');
+  assert.equal(el.getAttribute('src'), null);
+  assert.equal(el.getAttribute('style'), null);
+  assert.equal(el.getAttribute('onclick'), null);
+  for (const k of ['data bad', 'data\u0001bad', 'data"q', 'data-js', 'data-url', 'data-space', 'data-control', 'data-long']) {
+    assert.equal(el.getAttribute(k), null, `${k} was refused`);
+  }
+  assert.equal(el.props.size, 0, 'no style was written');
+  assert.equal(el.getAttribute('data-ok'), 'changed', 'the one valid entry still applies');
+  restore(c);
+  assert.equal(el.getAttribute('data-ok'), 'original');
+  assert.equal(el.getAttribute('id'), 'card');
+});
+
+test('attrs do not change an element’s words', () => {
+  const para = element('p', { childNodes: [textNode('Original')], children: [] });
+  const c = clip(winWith({ 'p': [para] }));
+  override(c, [{ at: 'p', attrs: { 'data-note': 'x' } }]);
+  assert.equal(linesOf(para), 'Original');
+  restore(c);
+  assert.equal(linesOf(para), 'Original');
+});

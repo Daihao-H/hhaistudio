@@ -701,6 +701,23 @@
     const inner = imgOf(imgs[0]);
     return inner ? { ...inner, ...targetOf(imgs[0]) } : null;
   };
+  /**
+   * The attributes a person may read and change on a layer: data-* / aria-* plus class, alt, title and role.
+   * The same names the film document lets an override write (see film-doc's OVERRIDE_ATTR_KEY). Internal
+   * `data-openfilm-*`, the clip's `data-source` / `data-origin` and the generator's `data-eid` address the layer or
+   * drive the editor, so they are not the element's own description and stay out; `on*` handlers cannot match the
+   * key shape at all.
+   */
+  const ATTR_KEY = /^(?:data-[a-z0-9-]+|aria-[a-z]+|class|alt|title|role)$/;
+  const attrsOf = (el) => {
+    const out = {};
+    for (const a of el.attributes) {
+      const k = a.name.toLowerCase();
+      if (!ATTR_KEY.test(k) || k === 'data-source' || k === 'data-origin' || k === 'data-eid' || k.startsWith('data-openfilm-')) continue;
+      out[k] = a.value;
+    }
+    return out;
+  };
   /** What the editor gets of a layer: who it is, and where it is on the stage now. */
   const describe = (c, el, kind = kindOf(el) ?? (isGroup(el) ? 'box' : null)) => {
     if (!kind) return null;
@@ -726,6 +743,7 @@
       ...(words ? { text: { value: words, shape: 'value' } } : {}),
       ...(picture ? { picture } : {}),
       style: styleOf(el, kind),
+      attrs: attrsOf(el),
       parents: parentsOf(el),
       override: overrideOf(c, el),
       group,
