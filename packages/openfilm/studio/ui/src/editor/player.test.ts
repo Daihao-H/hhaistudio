@@ -258,3 +258,62 @@ test('a timeRemap sound: the curve lands on the same moment and gain in the prev
   const filter = volumeStageOf({ ...s, file: 'a.wav', channels: 2, volume: 1 });
   assert.match(filter, /lt\(t,4\)/);
 });
+
+test('a nested film\'s part of a timeRemap (timeRemapOffset > 0): both sides crop by the same seconds', () => {
+  /* the same fixture as above, but the sound keeps only the part of the remap from output 1 s on — what a nested film
+     does (it takes a section of its own film's mapping). The cropping amount must be the same sign and the same
+     seconds on both sides: the preview takes `remapOffset(s)` = max(0, timeRemapOffset), the mix takes
+     `timeRemapOffset ?? 0`. A knot of the curve at source 8 s is output 4 s in the remap, and 3 s once the first
+     second is cropped; a side that forgot to crop would put it at 4 s and the two would disagree by 1 s. */
+  const key = (id: string, outTime: number, srcTime: number) => ({
+    id, outTime, srcTime, inHandle: { dx: 0, dy: 0 }, outHandle: { dx: 0, dy: 0 }, inType: 'linear', outType: 'linear',
+  });
+  const timeRemap = {
+    clipId: 's', enable: true, interpMode: 'nearest', reverse: false, audioFollow: true,
+    keyframes: [key('a', 0, 0), key('b', 4, 8)],
+  };
+  const curve = [{ at: 0, gainDb: 0 }, { at: 8, gainDb: -12 }];
+  const s = {
+    src: 'a.wav', at: 0, from: 0, to: 10, volume: 1, speed: 1, timeRemap, timeRemapOffset: 1, timeRemapLength: 3,
+    volumeCurve: curve,
+  };
+  const near = (a: number, b: number) => Math.abs(a - b) < 1e-6;
+  const preview = volumeSteps(s, 0);
+  const mix = volumeKnotsOf(s);
+  /* the crop is applied by both: the curve's second point is at output 3 s, not 4 */
+  assert.ok(near(preview[1][0], 3), `the preview's second knot at ${preview[1][0]} s`);
+  assert.ok(near(mix[1].at, 3), `the mix's second knot at ${mix[1].at} s`);
+  /* the first kept knot sits 1 s before the stream starts (held there, the curve's first gain): the mix names it,
+     the preview starts at 0 and reads the curve there instead — both say the same gain at the same moment */
+  assert.ok(mix[0].at < 0 && near(mix[0].at, -1), `the mix holds a knot at ${mix[0].at} s`);
+  assert.equal(preview[0][0], 0);
+  assert.ok(Math.abs(preview[1][1] - 10 ** (mix[1].gainDb / 20)) < 1e-9, 'same gain at the cropped second');
+  /* output 0 s is source 2 s in the remap (half speed), cropped at 1 s: 0 dB → −3 dB → the gain the preview starts at */
+  assert.ok(Math.abs(preview[0][1] - 10 ** (-3 / 20)) < 1e-9, `the preview starts at ${preview[0][1]}`);
+  assert.match(volumeStageOf({ ...s, file: 'a.wav', channels: 2, volume: 1 }), /lt\(t,3\)/);
+});
+
+test('a negative timeRemapOffset is clamped by both sides, not applied backwards', () => {
+  /* no producer in the tree makes one (timeline writes 0, audioClips a skip ≥ 0, render-ranges a Math.max, audio-mix
+     refuses negatives); a sounds list written by hand could. The preview clamps (remapOffset = max(0, …)), so the mix
+     must clamp too — else the curve shifts by the negative second and preview and export disagree. */
+  const key = (id: string, outTime: number, srcTime: number) => ({
+    id, outTime, srcTime, inHandle: { dx: 0, dy: 0 }, outHandle: { dx: 0, dy: 0 }, inType: 'linear', outType: 'linear',
+  });
+  const timeRemap = {
+    clipId: 's', enable: true, interpMode: 'nearest', reverse: false, audioFollow: true,
+    keyframes: [key('a', 0, 0), key('b', 4, 8)],
+  };
+  const s = {
+    src: 'a.wav', at: 0, from: 0, to: 10, volume: 1, speed: 1, timeRemap, timeRemapOffset: -1, timeRemapLength: 4,
+    volumeCurve: [{ at: 0, gainDb: 0 }, { at: 8, gainDb: -12 }],
+  };
+  const near = (a: number, b: number) => Math.abs(a - b) < 1e-6;
+  const preview = volumeSteps(s, 0);
+  const mix = volumeKnotsOf(s);
+  /* clamped: 0, not −1 and not +1 — the same two moments the 0 offset gives, on both sides */
+  assert.ok(near(mix[0].at, 0), `the mix's first knot at ${mix[0].at} s`);
+  assert.ok(near(mix[1].at, 4), `the mix's second knot at ${mix[1].at} s`);
+  assert.ok(near(preview[0][0], 0) && near(preview[1][0], 4), 'the preview at the same two moments');
+  assert.ok(Math.abs(preview[1][1] - 10 ** (mix[1].gainDb / 20)) < 1e-9, 'and the same gain');
+});

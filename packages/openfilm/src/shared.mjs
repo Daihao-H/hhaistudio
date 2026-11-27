@@ -428,7 +428,9 @@ export function volumeKnotsOf(sound) {
   const from = sound.from ?? 0;
   const speed = sound.speed ?? 1;
   const followedRemap = sound.timeRemap?.audioFollow === true;
-  const cut = followedRemap ? (sound.timeRemapOffset ?? 0) : (sound.speedCurveOffset ?? 0);
+  /* the part of the remap's output a nested film keeps: never a negative cut — the player clamps it the same way
+     (remapOffset = Math.max(0, …)), and audio-mix refuses a negative timeRemapOffset, so all three read one clock */
+  const cut = followedRemap ? Math.max(0, sound.timeRemapOffset ?? 0) : (sound.speedCurveOffset ?? 0);
   let span = null;
   if (sound.to != null && (followedRemap || sound.speedCurve?.length)) {
     span = clipSpan({
