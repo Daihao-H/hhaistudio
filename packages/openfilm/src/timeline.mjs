@@ -4,6 +4,7 @@
 // Studio plays and exports by; how each looks is the file's own CSS. Track 0, the first <section>, is on top.
 import { MEDIA_RATE_MAX, MEDIA_RATE_MIN, autoCrossfadeFades, clipFade, clipSpan, clipTag, declarations, fadeGain, filmHead, fittedFade, keyframeBlocks, kindOf, mediaPlays, originOf, parseFilm, pictureRect, readFilmFile, sourceAt, sourceOf, speedAt, speedCurvePlayback, srcHref } from './film-doc.mjs';
 import { override, restore } from './overrides.mjs';
+import { installEditApi, resolveAnim } from './edit-api.mjs';
 import { CAPTION_BASE_CSS, cueCss, cueLayout, cueNodes, readVtt, regionBox } from './captions.mjs';
 import { planRemapFrame } from './time-remap-frames.mjs';
 
@@ -825,6 +826,53 @@ const pageLimited = gate(4);
 const pagesAwake = new Set();
 
 /**
+ * Give a page clip its edit facade (`win.film.edit`) and animation evaluator (`win.__resolveAnim`). The facade keeps
+ * patches in memory on the page window; Studio writes them back into the clip's film.html overrides (guardedEditOps),
+ * so the runtime never persists anything itself. A keyframe patch is mirrored into `win.__filmAnim` — the exact place
+ * override() writes — so a page's frame(t), a thumbnail and an export all resolve the same patch through the same
+ * evaluator. A page that brought its own facade (the sample's edit.js, marked `__hhai`) is left alone.
+ */
+function installEdit(win) {
+  if (!win) return;
+  if (win.film?.edit?.__hhai) {
+    /* its own facade writes __filmAnim too: only make sure the shared evaluator is there when the page asks for one */
+    win.__resolveAnim ??= (selector, channel, t) => resolveAnim(win, selector, channel, t);
+    return;
+  }
+  const patches = (win.__filmEditPatches ??= new Map());
+  const redraw = () => {
+    try { win.parent?.__filmEditor?.redraw?.(); } catch { /* a page from another origin: no editor to ask */ }
+    win.filmHost?.redraw?.();
+  };
+  installEditApi(win, {
+    query: (selector) => { try { return win.document.querySelector(selector); } catch { return null; } },
+    get: (selector) => patches.get(selector) ?? null,
+    apply: (patch) => {
+      if (!patch || patch.at == null) return;
+      patches.set(patch.at, { ...patch });
+      if (patch.anim && typeof patch.anim === 'object') {
+        win.__filmAnim ??= Object.create(null);
+        win.__filmAnim[patch.at] = { ...(win.__filmAnim[patch.at] ?? {}), ...patch.anim };
+      }
+    },
+    restore: (selector) => {
+      patches.delete(selector);
+      if (win.__filmAnim) delete win.__filmAnim[selector];
+    },
+    list: () => {
+      const out = [];
+      for (const el of win.document.querySelectorAll('[data-eid], [id]')) {
+        const eid = el.getAttribute('data-eid') || el.id;
+        if (!eid || out.some((x) => x.eid === eid)) continue;
+        out.push({ eid, selector: el.id ? `#${el.id}` : `[data-eid="${eid}"]`, kind: el.localName === 'img' || el.localName === 'video' ? 'image' : 'text', label: el.getAttribute('aria-label') || eid, editable: true });
+      }
+      return out;
+    },
+    notify: redraw,
+  });
+}
+
+/**
  * Open a page clip's file and wait for its window.film to be ready. Rejects when the page is not a film; resolves
  * without opening when it was let go meanwhile (see restPage).
  */
@@ -856,6 +904,7 @@ function wakePage(c) {
     steerFootage(win);
     c.win = win;
     c.child = win.film;
+    installEdit(win);
     c.touched = new Map();
     c.drawn = false;
     /* A paused preview may have drawn a canvas before its images arrived. Ask the editor to paint the same
@@ -897,6 +946,7 @@ function restPage(c) {
   c.win = c.child = null;
   c.drawn = false;
   c.touched = new Map();
+  c.animTouched = new Map();
   const el = c.el;
   const close = () => { if (!c.awake && el.isConnected) el.setAttribute('src', 'about:blank'); };
   if (!el.hasAttribute('src') || el.contentDocument?.readyState === 'complete') close();
@@ -1367,6 +1417,7 @@ function degrade(c, why) {
   c.awake = c.waking = null;
   pagesAwake.delete(c);
   c.touched = new Map();
+  c.animTouched = new Map();
   c.found = [];
   c.drawn = false;
   c.nw = c.videoNw ?? stage.w;

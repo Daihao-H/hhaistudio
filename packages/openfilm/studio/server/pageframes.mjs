@@ -270,6 +270,46 @@ async function closeBrowser() {
  */
 function draw(/** @type {string} */ url, /** @type {number} */ ms, /** @type {number} */ w, /** @type {string} */ version, /** @type {string} */ base, /** @type {object[] | null} */ overrides = null, /** @type {{ w: number, h: number } | null} */ size = null, clear = false) {
   return withPage(url, w, version, size, async (page) => {
+    /* Edit facade + evaluator for this frame too: a thumbnail must read an `anim` patch from exactly the same place
+       (`__filmAnim`, via `__resolveAnim`) as the timeline and an export. Thumbnails never edit, so the host keeps the
+       patches in memory only. A page that brought its own `__hhai` facade is left alone, as in the timeline. */
+    await page.page.evaluate(async () => {
+      /** @type {any} the page's own globals are not on the DOM Window type */
+      const win = window;
+      const { installEditApi, resolveAnim } = await import(new URL('__film/edit-api.mjs', location.href).href);
+      if (win.film?.edit?.__hhai || win.__filmEditPatches) {
+        win.__resolveAnim ??= (/** @type {string} */ selector, /** @type {string} */ channel, /** @type {number} */ t) => resolveAnim(win, selector, channel, t);
+        return;
+      }
+      const patches = (win.__filmEditPatches ??= new Map());
+      installEditApi(win, {
+        query: (/** @type {string} */ selector) => { try { return win.document.querySelector(selector); } catch { return null; } },
+        get: (/** @type {string} */ selector) => patches.get(selector) ?? null,
+        apply: (/** @type {any} */ patch) => {
+          if (!patch || patch.at == null) return;
+          patches.set(patch.at, { ...patch });
+          if (patch.anim && typeof patch.anim === 'object') {
+            win.__filmAnim ??= Object.create(null);
+            win.__filmAnim[patch.at] = { ...(win.__filmAnim[patch.at] ?? {}), ...patch.anim };
+          }
+        },
+        restore: (/** @type {string} */ selector) => { patches.delete(selector); if (win.__filmAnim) delete win.__filmAnim[selector]; },
+        list: () => {
+          /** @type {Set<string>} */
+          const seen = new Set();
+          /** @type {any[]} */
+          const out = [];
+          for (const el of win.document.querySelectorAll('[data-eid], [id]')) {
+            const eid = el.getAttribute('data-eid') || el.id;
+            if (!eid || seen.has(eid)) continue;
+            seen.add(eid);
+            out.push({ eid, selector: el.id ? `#${el.id}` : `[data-eid="${eid}"]`, kind: el.localName === 'img' || el.localName === 'video' ? 'image' : 'text', label: el.getAttribute('aria-label') || eid, editable: true });
+          }
+          return out;
+        },
+        notify: () => { win.filmHost?.redraw?.(); },
+      });
+    });
     const duration = lengthOf(page);
     const end = duration != null ? Math.max(0, duration - 1e-3) : Infinity;
     /* a poster: the fullest of a few moments around the middle (a page's middle is often a scene's first, faded-in

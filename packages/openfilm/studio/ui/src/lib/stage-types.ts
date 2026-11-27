@@ -40,6 +40,10 @@ export interface NodeOverride {
   lock?: boolean;
   /** Replacement text. */
   text?: string;
+  /** Replacement image/video source; null/absent goes back to the page's own. */
+  src?: string | null;
+  /** Keyframes by channel, `[[seconds, value], ...]`; a channel's value is a number or a triple. */
+  anim?: Record<string, { keys: [number, number | number[]][]; easing?: string }>;
 }
 
 /**

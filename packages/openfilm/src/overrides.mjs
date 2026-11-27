@@ -12,14 +12,32 @@
 export function override(c, list = []) {
   const win = c.win;
   if (!win) return;
-  const touch = (el, prop) => {
+  const savedOf = (el) => {
     let saved = c.touched.get(el);
     if (!saved) { saved = { props: new Map(), texts: null }; c.touched.set(el, saved); }
+    return saved;
+  };
+  const touch = (el, prop) => {
+    const saved = savedOf(el);
     if (!saved.props.has(prop)) saved.props.set(prop, [el.style.getPropertyValue(prop), el.style.getPropertyPriority(prop)]);
   };
   const set = (el, prop, value, priority = '') => { touch(el, prop); el.style.setProperty(prop, value, priority); };
+  /* an image's/video's `src` is an attribute, not a CSS property: remember the attribute so restore can put it back */
+  const touchAttr = (el, name) => {
+    const saved = savedOf(el);
+    saved.attrs ??= new Map();
+    if (!saved.attrs.has(name)) saved.attrs.set(name, el.getAttribute(name));
+  };
+  /* animations are keyed by the tweak's selector on the page's window, read later by the animation evaluator */
+  const touchAnim = (at, anim) => {
+    win.__filmAnim ??= Object.create(null);
+    c.animTouched ??= new Map();
+    if (!c.animTouched.has(at)) c.animTouched.set(at, { win, had: at in win.__filmAnim, value: win.__filmAnim[at] });
+    win.__filmAnim[at] = { ...anim };
+  };
   for (const [i, o] of list.entries()) {
     if (o.at === undefined) continue; // the clip's own entry (its fades): not an element's
+    if (o.anim != null) touchAnim(o.at, o.anim);
     let nodes = [];
     try { nodes = [...win.document.querySelectorAll(o.at)]; } catch { continue; }
     if (o.n) nodes = nodes.slice(o.n - 1, o.n);
@@ -33,6 +51,15 @@ export function override(c, list = []) {
         if (k.startsWith('--')) { set(el, k, String(v), 'important'); continue; }
         const prop = k.replace(/[A-Z]/g, (ch) => '-' + ch.toLowerCase());
         set(el, prop, typeof v === 'number' && !/opacity|z-index|font-weight|line-height|flex/.test(prop) ? v + 'px' : String(v), 'important');
+      }
+      if (o.src != null) {
+        /* an image/video takes a real `src` attribute; any other element carries it as a custom property */
+        if (el.localName === 'img' || el.localName === 'video') {
+          touchAttr(el, 'src');
+          el.setAttribute('src', o.src);
+        } else {
+          set(el, '--hhai-src', String(o.src), 'important');
+        }
       }
       if (o.text != null) {
         const saved = (touch(el, 'translate'), c.touched.get(el));
@@ -65,8 +92,19 @@ export function restore(c) {
     for (const [prop, [value, priority]] of saved.props) {
       if (value) el.style.setProperty(prop, value, priority); else el.style.removeProperty(prop);
     }
+    for (const [name, value] of saved.attrs ?? []) {
+      if (value === null) el.removeAttribute(name); else el.setAttribute(name, value);
+    }
     if (saved.nodes) el.replaceChildren(...saved.nodes);
     else if (saved.texts) for (const [node, data] of saved.texts) node.data = data;
+  }
+  if (c.animTouched) {
+    for (const [at, { win: w, had, value }] of c.animTouched) {
+      if (w.__filmAnim) {
+        if (had) w.__filmAnim[at] = value; else delete w.__filmAnim[at];
+      }
+    }
+    c.animTouched = new Map();
   }
   c.touched = new Map();
   c.found = [];

@@ -33,7 +33,10 @@ import {
   compactScale, isSvgTextTag, scalePair, sourceLocBare,
   type MgBox, type MgTransform, type NodeOverride, type OverridePivot, type StageElement, type StageElementStyle, type StageGeometry,
 } from '@/lib/stage-types';
-import type { OverrideGeometry } from '@/lib/film-overrides';
+import {
+  OVERRIDE_ANIM_CHANNELS, type OverrideAnim, type OverrideAnimChannel, type OverrideAnimChannelData,
+  type OverrideAnimEasing, type OverrideAnimKey, type OverrideGeometry,
+} from '@/lib/film-overrides';
 import { plainClipRefusal, type ClipEdit } from '@/lib/film-clip-edits';
 import { clipFieldPart, clipFields, compactBox, transformOf } from '@/lib/stage-clip';
 import { fitBoxFor, fitModeOf, writtenFitBox } from '@/lib/clip-fit';
@@ -119,6 +122,12 @@ export type FilmSummary = {
 export type LayerEdit = { element: StageElement; patch: OverrideGeometry | null };
 
 type T = ReturnType<typeof useT>;
+
+/** `NodeOverride` as the stage will report it once P1A's `src` / `anim` reach it; kept here so this panel needs no data-layer change. */
+type EditableOverride = NodeOverride & {
+  src?: string;
+  anim?: OverrideAnim;
+};
 
 /* ───────────────────────────── skin ───────────────────────────── */
 
@@ -699,6 +708,218 @@ function layerStyle(element: StageElement, set: LookSet): Record<string, string 
   return out;
 }
 
+/* ───────────────────────── override edit fields ───────────────────────── */
+
+/**
+ * The `src` override: a typed path (project-relative or an https URL) plus, when the media pool is at hand, the same
+ * picture picker the page's own picture uses. Clearing sends `null`, so the ordinary undo takes it back.
+ */
+function ImageSourceSection({ src, fallbackSrc, pictures, onCommit, t }: {
+  src?: string;
+  fallbackSrc?: string;
+  pictures?: StagePictureActions;
+  onCommit: (src: string | null) => void;
+  t: T;
+}) {
+  const [draft, setDraft] = React.useState<string | null>(null);
+  const drop = React.useRef(false);
+  return (
+    <Section
+      id="source"
+      title={t('inspector.srcSection')}
+      aside={src ? (
+        <SectionAction label={t('inspector.srcReset')} onClick={() => onCommit(null)}><RotateCcw size={11} /></SectionAction>
+      ) : null}
+    >
+      <label className="flex flex-col gap-1">
+        <span className="text-[10.5px] text-[var(--text-muted)]">{t('inspector.srcPath')}</span>
+        <input
+          type="text"
+          spellCheck={false}
+          maxLength={512}
+          value={draft ?? src ?? ''}
+          placeholder={t('inspector.srcPlaceholder')}
+          onChange={(e) => setDraft(e.target.value)}
+          onBlur={() => {
+            const next = draft?.trim() ?? '';
+            if (!drop.current && draft != null && next !== (src ?? '')) onCommit(next || null);
+            drop.current = false;
+            setDraft(null);
+          }}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') { e.preventDefault(); e.currentTarget.blur(); }
+            if (e.key === 'Escape') { e.preventDefault(); drop.current = true; e.currentTarget.blur(); }
+          }}
+          className="h-[26px] w-full rounded-[5px] bg-[var(--bg-field)] px-2 font-mono text-[10.5px] text-[var(--text)] outline-none ring-1 ring-inset ring-transparent placeholder:text-[var(--text-faint)] hover:ring-[var(--border)] focus:bg-[var(--bg-panel)] focus:ring-[1.5px] focus:ring-[var(--accent)]"
+        />
+      </label>
+      {pictures ? (
+        <PictureInput
+          src={src ?? fallbackSrc ?? ''}
+          host={{ pictures: pictures.pictures, ...(pictures.pickFromComputer ? { pickPicture: pictures.pickFromComputer } : {}) }}
+          label={t('inspector.srcSection')}
+          onPick={(path) => onCommit(path)}
+          t={t}
+        />
+      ) : null}
+      <p className="text-[10.5px] leading-[15px] text-[var(--text-faint)]">{t('inspector.srcHint')}</p>
+    </Section>
+  );
+}
+
+/** `anim` keys, one channel at a time: add / delete a `[seconds, value]` pair, keep the rest exactly as it was. */
+function AnimKeysSection({ anim, onCommit, t }: {
+  anim?: OverrideAnim;
+  onCommit: (anim: OverrideAnim | null) => void;
+  t: T;
+}) {
+  const present = OVERRIDE_ANIM_CHANNELS.filter((c) => anim?.[c]?.keys?.length);
+  const [channel, setChannel] = React.useState<OverrideAnimChannel>(present[0] ?? 'opacity');
+  const [easing, setEasing] = React.useState<OverrideAnimEasing>(anim?.[channel]?.easing ?? 'linear');
+  const [time, setTime] = React.useState('');
+  const [values, setValues] = React.useState<string[]>(['']);
+  /** film-doc needs two keys before a channel is valid; the first one waits here and is not written yet. */
+  const [pending, setPending] = React.useState<OverrideAnimKey[] | null>(null);
+  const data: OverrideAnimChannelData | undefined = anim?.[channel];
+  const keys = pending ?? data?.keys ?? [];
+  const triple = channel === 'translate' || channel === 'scale';
+  const count = triple ? 3 : 1;
+  React.useEffect(() => { setEasing(data?.easing ?? 'linear'); }, [channel, data?.easing]);
+  React.useEffect(() => { setValues(Array.from({ length: triple ? 3 : 1 }, () => '')); }, [triple]);
+
+  const channelLabels: Record<OverrideAnimChannel, string> = {
+    opacity: t('inspector.animOpacity'),
+    translate: t('inspector.animTranslate'),
+    scale: t('inspector.animScale'),
+    rotate: t('inspector.animRotate'),
+  };
+  const easingLabels: Record<OverrideAnimEasing, string> = {
+    linear: t('inspector.animEaseLinear'),
+    easeIn: t('inspector.animEaseIn'),
+    easeOut: t('inspector.animEaseOut'),
+    easeInOut: t('inspector.animEaseInOut'),
+  };
+  const showValue = (v: number | number[]) => Array.isArray(v) ? v.join(', ') : String(v);
+  const put = (nextKeys: OverrideAnimKey[], nextEasing: OverrideAnimEasing = easing) => {
+    const next: OverrideAnim = { ...(anim ?? {}) };
+    if (nextKeys.length >= 2) next[channel] = { keys: nextKeys, easing: nextEasing };
+    else delete next[channel];
+    onCommit(Object.keys(next).length ? next : null);
+  };
+  const setKeys = (nextKeys: OverrideAnimKey[]) => {
+    if (nextKeys.length >= 2) { put(nextKeys); setPending(null); }
+    else { if (data?.keys.length) put([]); setPending(nextKeys.length ? nextKeys : null); }
+  };
+  const addKey = () => {
+    const at = Number(time);
+    const nums = values.slice(0, count).map(Number);
+    if (!Number.isFinite(at) || at < 0 || nums.length !== count || nums.some((n) => !Number.isFinite(n))) return;
+    const value: number | number[] = count === 1
+      ? channel === 'opacity' ? Math.min(1, Math.max(0, nums[0]!)) : nums[0]!
+      : nums;
+    const nextKeys = [...keys, [at, value] as OverrideAnimKey].sort((a, b) => a[0] - b[0]);
+    if (nextKeys.length > 64) return;
+    setKeys(nextKeys);
+    setTime('');
+    setValues(Array.from({ length: count }, () => ''));
+  };
+
+  return (
+    <Section id="advanced-properties" title={t('inspector.animSection')}>
+      {present.length ? (
+        <div className="flex flex-col gap-0.5 rounded-[5px] bg-[var(--bg-panel)] px-2 py-1.5">
+          {present.map((c) => {
+            const d = anim![c]!;
+            return (
+              <div key={c} className="flex items-center justify-between gap-2 text-[10.5px] text-[var(--text-muted)]">
+                <span className="truncate">{channelLabels[c]}</span>
+                <span className="tabular-nums">{t('inspector.animKeysCount').replace('{n}', String(d.keys.length))}{d.easing ? ` · ${easingLabels[d.easing]}` : ''}</span>
+              </div>
+            );
+          })}
+        </div>
+      ) : null}
+      <Row>
+        <MenuSelect
+          label={t('inspector.animChannel')}
+          value={channel}
+          groups={[{ choices: OVERRIDE_ANIM_CHANNELS.map((c) => ({ value: c, label: channelLabels[c] })) }]}
+          onPick={(v) => { setChannel(v as OverrideAnimChannel); setPending(null); }}
+        />
+        <MenuSelect
+          label={t('inspector.animEasing')}
+          value={easing}
+          groups={[{ choices: (Object.keys(easingLabels) as OverrideAnimEasing[]).map((e) => ({ value: e, label: easingLabels[e] })) }]}
+          onPick={(v) => {
+            const next = v as OverrideAnimEasing;
+            setEasing(next);
+            if (data && data.keys.length >= 2) put(data.keys, next);
+          }}
+        />
+      </Row>
+      {keys.length ? (
+        <div className="flex flex-col gap-0.5">
+          {keys.map(([at, value], i) => (
+            <div key={`${at}-${i}`} className="flex items-center gap-1.5 text-[10.5px] text-[var(--text)]">
+              <span className="w-12 shrink-0 tabular-nums text-[var(--text-muted)]">{at}s</span>
+              <span className="min-w-0 flex-1 truncate tabular-nums">{showValue(value)}</span>
+              <button
+                type="button"
+                aria-label={t('inspector.animKeyDelete')}
+                title={t('inspector.animKeyDelete')}
+                onClick={() => setKeys(keys.filter((_, j) => j !== i))}
+                className="flex h-5 w-5 shrink-0 items-center justify-center rounded text-[var(--text-faint)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)]"
+              >
+                <X size={11} />
+              </button>
+            </div>
+          ))}
+        </div>
+      ) : (
+        <p className="text-[10.5px] leading-[15px] text-[var(--text-faint)]">{t('inspector.animNone')}</p>
+      )}
+      {pending?.length === 1 ? (
+        <p className="text-[10.5px] leading-[15px] text-[var(--text-muted)]">{t('inspector.animMinKeys')}</p>
+      ) : null}
+      <Row cols={3}>
+        <label className="flex flex-col gap-1">
+          <span className="text-[10.5px] text-[var(--text-muted)]">{t('inspector.animTime')}</span>
+          <input
+            type="number"
+            step="0.1"
+            min={0}
+            value={time}
+            onChange={(e) => setTime(e.target.value)}
+            className="h-[26px] w-full rounded-[5px] bg-[var(--bg-field)] px-2 text-[11px] text-[var(--text)] outline-none ring-1 ring-inset ring-transparent hover:ring-[var(--border)] focus:ring-[1.5px] focus:ring-[var(--accent)]"
+          />
+        </label>
+        {Array.from({ length: count }, (_, i) => (
+          <label key={i} className="flex flex-col gap-1">
+            <span className="text-[10.5px] text-[var(--text-muted)]">
+              {triple ? [t('inspector.x'), t('inspector.y'), t('inspector.animAxisZ')][i] : t('inspector.animValue')}
+            </span>
+            <input
+              type="number"
+              step="0.01"
+              value={values[i] ?? ''}
+              onChange={(e) => setValues((prev) => prev.map((v, j) => j === i ? e.target.value : v))}
+              className="h-[26px] w-full rounded-[5px] bg-[var(--bg-field)] px-2 text-[11px] text-[var(--text)] outline-none ring-1 ring-inset ring-transparent hover:ring-[var(--border)] focus:ring-[1.5px] focus:ring-[var(--accent)]"
+            />
+          </label>
+        ))}
+      </Row>
+      <button
+        type="button"
+        onClick={addKey}
+        className="h-6 self-start rounded-[5px] bg-[var(--bg-field)] px-2 text-[11px] text-[var(--text)] transition hover:bg-[var(--bg-hover)]"
+      >
+        {t('inspector.animAdd')}
+      </button>
+      <p className="text-[10.5px] leading-[15px] text-[var(--text-faint)]">{t('inspector.animHint')}</p>
+    </Section>
+  );
+}
+
 /* ───────────────────────────── a layer on the picture ───────────────────────────── */
 
 /**
@@ -821,6 +1042,8 @@ function LayerPanel({
    * With "All N copies" one override covers every copy, otherwise only the picked one.
    */
   const override = element.override ?? {};
+  /* the stage's own type has not caught up with P1A's two fields yet; read them through the wider shape */
+  const editableOverride = override as EditableOverride;
   const ot = override.t ?? [0, 0];
   const [osx, osy] = scalePair(override.s);
   const liveGeo = geometry && geometry.kind === 'layer' && geometry.loc === element.loc ? geometry : null;
@@ -1103,22 +1326,37 @@ function LayerPanel({
       <EffectsSection look={look} t={t} inner={kind === 'box' || textFilled} />
       <AdjustSection look={look} t={t} />
       {onEditOverride ? (
-        <AdvancedSection
-          t={t}
-          css={rawDeclarations(overrideCss)}
-          onCommit={(set) => {
-            const patch: Record<string, string | null> = {};
-            for (const [k, v] of Object.entries(set)) patch[camelOf(k)] = v;
-            void commitOverride({ style: patch });
-          }}
-          {...(overrideStyleKeys.length ? {
-            onClear: () => {
-              const cleared: Record<string, null> = {};
-              for (const key of overrideStyleKeys) cleared[key] = null;
-              void commitOverride({ style: cleared });
-            },
-          } : {})}
-        />
+        <React.Fragment>
+          {/* no `editable` whitelist reaches the panel yet: both new fields live in the inspector's Advanced category */}
+          <ImageSourceSection
+            src={editableOverride.src}
+            fallbackSrc={element.picture?.src}
+            {...(pictures ? { pictures } : {})}
+            onCommit={(path) => { void commitOverride({ src: path }); }}
+            t={t}
+          />
+          <AnimKeysSection
+            anim={editableOverride.anim}
+            onCommit={(next) => { void commitOverride({ anim: next }); }}
+            t={t}
+          />
+          <AdvancedSection
+            t={t}
+            css={rawDeclarations(overrideCss)}
+            onCommit={(set) => {
+              const patch: Record<string, string | null> = {};
+              for (const [k, v] of Object.entries(set)) patch[camelOf(k)] = v;
+              void commitOverride({ style: patch });
+            }}
+            {...(overrideStyleKeys.length ? {
+              onClear: () => {
+                const cleared: Record<string, null> = {};
+                for (const key of overrideStyleKeys) cleared[key] = null;
+                void commitOverride({ style: cleared });
+              },
+            } : {})}
+          />
+        </React.Fragment>
       ) : null}
       </React.Fragment>
     </InspectorWorkspace>

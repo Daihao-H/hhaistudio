@@ -157,7 +157,14 @@ const CLIP_FIELDS = {
 const KEPT_ATTRIBUTE = /^(alt|title|lang|dir|data-[a-z0-9-]+|aria-[a-z]+)$/;
 /** What a track keeps of its element that says nothing to the film: a name, a class, a description. */
 const KEPT_TRACK_ATTRIBUTE = /^(id|class|title|lang|dir|data-[a-z0-9-]+|aria-[a-z]+)$/;
-const OVERRIDE_FIELDS = ['at', 'n', 't', 's', 'r', 'style', 'lock', 'text', 'fade'];
+const OVERRIDE_FIELDS = ['at', 'n', 't', 's', 'r', 'style', 'lock', 'text', 'src', 'anim', 'fade'];
+/** An element override's `src`: a path inside the project, or an https address; its existence is checked at export. */
+const OVERRIDE_SRC_MAX = 512;
+/** An element override's `anim`: the channels it takes, their key limits, and the easings between keys. */
+const ANIM_CHANNELS = ['opacity', 'translate', 'scale', 'rotate'];
+const ANIM_EASINGS = ['linear', 'easeIn', 'easeOut', 'easeInOut'];
+const ANIM_CHANNEL_MAX = 8;
+const ANIM_KEYS_MAX = 64;
 /** A key of an override's style: a CSS property in camelCase, or a custom property as CSS writes it (`--accent`). */
 const STYLE_KEY = /^(?:[a-zA-Z]{1,40}|--[A-Za-z0-9_-]{1,60})$/;
 const BOX_FIELDS = ['x', 'y', 'w', 'h', 'r'];
@@ -269,6 +276,59 @@ function checkBox(v, where, problems) {
   if (v.r !== undefined && !isFinite(v.r)) problems.push(`${where}rotate has to be a number of degrees.`);
 }
 
+/** An element override's `src`: a project-relative path or an https:// URL, at most 512 characters. */
+function checkOverrideSrc(v, where, problems) {
+  const problem = `${where}src has to be a path inside the project or an https:// URL (at most ${OVERRIDE_SRC_MAX} characters).`;
+  /* a browser trims a src attribute before resolving it, so leading whitespace could hide a foreign scheme from the
+     checks below; a control character is never a path the export can read */
+  if (typeof v !== 'string' || v !== v.trim() || /[\u0000-\u001F\u007F]/.test(v)) {
+    problems.push(problem);
+    return;
+  }
+  if (!(v.length > 0 && v.length <= OVERRIDE_SRC_MAX
+    && (/^https:\/\//i.test(v) || (!ADDRESS.test(v) && !v.startsWith('/'))))) {
+    problems.push(problem);
+  }
+}
+
+/** A key's value: opacity is one number 0..1; translate, scale and rotate are a number or a list of numbers. */
+const validAnimValue = (channel, value) => channel === 'opacity'
+  ? isFinite(value) && value >= 0 && value <= 1
+  : isFinite(value) || (Array.isArray(value) && value.length > 0 && value.every(isFinite));
+
+/** An element override's `anim`: its channels, each a list of [t, value] keys in non-decreasing seconds. */
+function checkAnim(anim, where, problems) {
+  if (!isObject(anim)) { problems.push(`${where}anim has to be an object of channels (opacity, translate, scale, rotate).`); return; }
+  const channels = Object.keys(anim);
+  if (channels.length > ANIM_CHANNEL_MAX) problems.push(`${where}anim has at most ${ANIM_CHANNEL_MAX} channels.`);
+  for (const channel of channels) {
+    const at = `${where}anim.${channel}: `;
+    if (!ANIM_CHANNELS.includes(channel)) { problems.push(`${at}unrecognised channel; use opacity, translate, scale or rotate.`); continue; }
+    const c = anim[channel];
+    if (!isObject(c)) { problems.push(`${at}has to be { keys: [[t, value], …], easing? }.`); continue; }
+    const extra = Object.keys(c).filter((k) => k !== 'keys' && k !== 'easing');
+    if (extra.length) problems.push(`${at}unrecognised fields: ${extra.join(' · ')}.`);
+    if (c.easing !== undefined && !ANIM_EASINGS.includes(c.easing)) problems.push(`${at}easing has to be linear, easeIn, easeOut or easeInOut.`);
+    if (!Array.isArray(c.keys) || c.keys.length < 2 || c.keys.length > ANIM_KEYS_MAX) {
+      problems.push(`${at}keys has to be a list of 2 to ${ANIM_KEYS_MAX} [t, value] points.`);
+      continue;
+    }
+    let previous = -1;
+    for (const [i, key] of c.keys.entries()) {
+      const kt = `${at}keys[${i}]: `;
+      if (!Array.isArray(key) || key.length !== 2) { problems.push(`${kt}has to be [t, value].`); continue; }
+      if (!isFinite(key[0]) || key[0] < 0) problems.push(`${kt}t has to be seconds, 0 or more.`);
+      else if (key[0] < previous) problems.push(`${kt}t has to be in non-decreasing order.`);
+      if (isFinite(key[0])) previous = key[0];
+      if (!validAnimValue(channel, key[1])) {
+        problems.push(channel === 'opacity'
+          ? `${kt}value has to be a number from 0 to 1.`
+          : `${kt}value has to be a number or a list of numbers.`);
+      }
+    }
+  }
+}
+
 function checkOverride(o, where, problems, kind, hasSource) {
   if (!isObject(o)) { problems.push(`${where}an override has to be an object: { "at": "#title", … }.`); return; }
   /* an entry without `at` is the clip's own: its fades */
@@ -297,6 +357,8 @@ function checkOverride(o, where, problems, kind, hasSource) {
   }
   if (o.lock !== undefined && o.lock !== true) problems.push(`${where}lock is true, or not written.`);
   if (o.text !== undefined && (typeof o.text !== 'string' || o.text.length > 2000)) problems.push(`${where}text has to be text (at most 2000 characters).`);
+  if (o.src !== undefined) checkOverrideSrc(o.src, where, problems);
+  if (o.anim !== undefined) checkAnim(o.anim, where, problems);
 }
 
 /** One clip, checked for what its file is. Returns the clip with its fields in their written order. */

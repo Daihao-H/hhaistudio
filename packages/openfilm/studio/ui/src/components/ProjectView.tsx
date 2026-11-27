@@ -198,7 +198,7 @@ import { groupInsertAt, groupInsertOps, keyframesOps } from '@/lib/saved-insert'
 import { pageClips, pageMayHave, similarEdits } from '@/lib/similar-layers';
 import type { MaskSession } from '@/lib/stage-mask';
 import type { MaskShape } from '@/lib/clip-mask';
-import { nextOverrides, overrideOf, type OverrideGeometry, type OverrideTarget } from '@/lib/film-overrides';
+import { nextOverrides, overrideOf, type OverrideAnim, type OverrideGeometry, type OverrideTarget } from '@/lib/film-overrides';
 import { compactScale, type MgTransform, type NodeOverride, type OverridePivot, type StageElement, type StageElementStyle, type StageGeometry } from '@/lib/stage-types';
 import { usePreviewPrefs } from '@/lib/preview-prefs';
 import { isTextField, isTypingTarget } from './typing-target';
@@ -3845,11 +3845,14 @@ export function ProjectView({ projectId, onProject, onLeave }: {
     let next = nextOverrides(found.clip.overrides, target, patch);
     for (const r of riders) next = nextOverrides(next ?? undefined, { at: r.at, ...(r.n != null ? { n: r.n } : {}) }, r.patch);
     /* the panel shows the new numbers at once; refused, they go back */
-    const now = next ? overrideOf(next, target) : null;
+    /* film-doc's public FilmOverride doesn't name src/anim yet; the writer (nextOverrides) does. */
+    const now = next ? overrideOf(next, target) as (NonNullable<ReturnType<typeof overrideOf>> & { src?: string | null; anim?: OverrideAnim }) | null : null;
     const before = element.override ?? null;
     setStageElement((el) => (el?.loc === element.loc ? { ...el, override: now ? {
       ...(now.t ? { t: now.t } : {}), ...(now.s != null ? { s: now.s } : {}), ...(now.r != null ? { r: now.r } : {}),
       ...(now.style ? { style: now.style } : {}), ...(now.lock ? { lock: true } : {}), ...(now.text != null ? { text: now.text } : {}),
+      ...(now.src !== undefined && now.src !== null ? { src: now.src } : {}),
+      ...(now.anim ? { anim: now.anim } : {}),
     } as StageElement['override'] : null } : el));
     const failed = await editBlocks([{ loc: found.loc, prop: 'overrides', value: next as unknown as Record<string, unknown> | null }]);
     if (failed) {
