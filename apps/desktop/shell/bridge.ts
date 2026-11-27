@@ -215,16 +215,52 @@ const captureStyle = document.createElement('style');
 captureStyle.textContent = '[data-capturing] [data-film-select], [data-capturing] [data-capture-hide] { visibility: hidden !important; }';
 document.head.append(captureStyle);
 const nextFrame = () => new Promise<void>((done) => { requestAnimationFrame(() => requestAnimationFrame(() => done())); });
+/** A picture this small on either side says nothing (a hand that slipped): the reference goes without one. */
+const MIN_PICTURE_PX = 12;
+/** How long a picture waits for the film to draw the moment it is of: a seek still landing, the frame not yet put on
+ * screen. Past it the picture is taken as it is (the moment's own frame, drawn a frame late) — never no picture at all. */
+const SETTLE_MS = 250;
+let settleSeq = 0;
+/**
+ * Ask the film to draw the moment the reference is of and wait for its `seeked`, then two frames for that picture to be
+ * put on screen: a box drawn right after a scrub would otherwise take the frame the video had not repainted yet
+ * (measured: the page's layers at the new second, the video on the one before, for ~100–150 ms). The viewer has paused
+ * on the region press, so the moment does not move under it, and a seek to the second it already stands at draws the
+ * same picture. A film that does not answer in SETTLE_MS is taken as it is (warned, so a mixed frame is never silent).
+ */
+async function settled(film: HTMLIFrameElement, time: number | undefined): Promise<void> {
+  if (!(typeof time === 'number' && Number.isFinite(time)) || !film.contentWindow) return;
+  let target = '*';
+  try { target = new URL(film.src).origin; } catch { /* a film without an address: the message reaches it anyway */ }
+  const seq = ++settleSeq;
+  const answered = await new Promise<boolean>((done) => {
+    let over = false;
+    const finish = (yes: boolean) => { if (over) return; over = true; window.removeEventListener('message', on); clearTimeout(timer); done(yes); };
+    const on = (e: MessageEvent) => {
+      const m = e.data as { source?: string; type?: string; seq?: number } | null;
+      if (m?.source === 'openfilm-film' && m.type === 'seeked' && m.seq === seq) finish(true);
+    };
+    const timer = setTimeout(() => finish(false), SETTLE_MS);
+    window.addEventListener('message', on);
+    film.contentWindow?.postMessage({ source: 'openfilm-studio', type: 'seek', t: time, seq, behind: false }, target);
+  });
+  if (!answered) console.warn('[capture] the film did not answer a seek in %d ms: its picture is taken as it is', SETTLE_MS);
+  await nextFrame();
+}
 async function withPicture(ref: StudioRef): Promise<StudioRef> {
   const image = ref.image;
   if (!image?.viewer) return ref;
   const { image: _viewer, ...bare } = ref;
+  /* a box too small to be meant: a reference without a picture (the app cannot say "make it bigger" in a JPEG) */
+  if (image.crop && (image.crop.w < MIN_PICTURE_PX || image.crop.h < MIN_PICTURE_PX)) return bare as StudioRef;
   document.documentElement.toggleAttribute('data-capturing', true);
   try {
     await nextFrame();
     const film = [...document.querySelectorAll<HTMLIFrameElement>('iframe[title="film"]')]
       .find((f) => f.getBoundingClientRect().width > 0 && getComputedStyle(f).visibility !== 'hidden');
     if (!film) return bare as StudioRef;
+    /* the box is drawn at the playhead the viewer paused at: that moment's frame is the picture wanted */
+    if (ref.kind === 'region') await settled(film, ref.time);
     const r = film.getBoundingClientRect();
     let box = { x: r.left, y: r.top, width: r.width, height: r.height };
     if (image.crop && image.stage?.w) {

@@ -38,6 +38,7 @@
 import { createHash } from 'node:crypto';
 import { closeSync, createWriteStream, existsSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
+import { tmpdir } from 'node:os';
 
 /** a turn's id (`local:…`) and the file it names (no `:`, which Windows does not allow in a name) */
 const ID = /^[\w:-]{1,120}$/;
@@ -120,9 +121,18 @@ export function saveRefImage(project, turnId, n, bytes) {
   if (data[0] !== 0xff || data[1] !== 0xd8 || data[2] !== 0xff) throw new Error('not a JPEG');
   const name = `${fileOf(turnId)}-${n}.jpg`;
   const dir = refsDir(project);
-  mkdirSync(dir, { recursive: true });
-  writeAtomic(join(dir, name), data);
-  return { path: `.film/refs/${name}` };
+  try {
+    mkdirSync(dir, { recursive: true });
+    writeAtomic(join(dir, name), data);
+    return { path: `.film/refs/${name}` };
+  } catch {
+    /* the project cannot keep it (read-only, its disk full): the picture is kept where the agent still finds it, and
+       the message names that place, so the reference keeps its picture (`temp`: the pill says it is outside the project) */
+    const outside = join(tmpdir(), 'openfilm-refs');
+    mkdirSync(outside, { recursive: true });
+    writeAtomic(join(outside, name), data);
+    return { path: join(outside, name), temp: true };
+  }
 }
 
 /**

@@ -49,6 +49,8 @@ import { withCudaRuntime } from './runtime/cuda.mjs';
 const here = (path) => fileURLToPath(new URL(path, import.meta.url));
 const mac = process.platform === 'darwin';
 const windows = process.platform === 'win32';
+/** How long a picture of the window waits for the compositor before the chat is told there is none (ms). */
+const CAPTURE_MS = 1500;
 /** Windows' window buttons over the top bar: the board's color, and the text's */
 const overlayColours = (t) => ({ color: t === 'dark' ? '#111114' : '#e9e9eb', symbolColor: t === 'dark' ? '#ebebed' : '#161619', height: 32 });
 
@@ -1339,7 +1341,14 @@ async function start() {
     if (!fromPage(event) || !rect || typeof rect !== 'object') return null;
     const box = { x: Math.round(rect.x), y: Math.round(rect.y), width: Math.round(rect.width), height: Math.round(rect.height) };
     if (!Object.values(box).every((n) => Number.isFinite(n)) || box.width < 2 || box.height < 2 || box.width > 8000 || box.height > 8000) return null;
-    const image = await event.sender.capturePage(box).catch(() => null);
+    /* a window that is not on screen paints nothing, and `capturePage` then waits for ever (measured: no answer after
+       8 s): a picture is taken of what the person can see, and one that does not come back at once is given up — the
+       chat never waits on a picture (the reference goes without it, said by the picture being absent). */
+    if (win && (!win.isVisible() || win.isMinimized())) return null;
+    const image = await Promise.race([
+      event.sender.capturePage(box).catch(() => null),
+      new Promise((done) => { setTimeout(() => done(null), CAPTURE_MS); }),
+    ]);
     return image && !image.isEmpty() ? image.toJPEG(88).toString('base64') : null;
   });
 
