@@ -51,7 +51,8 @@ function examplesSource() {
 /**
  * @typedef {{ title: string, from: number, to: number }} ExampleSegment
  * @typedef {{ id: string, title: string, description: string, poster: string | null, video: string | null,
- *   duration: number | null, url: string, category: string | null, segments: ExampleSegment[] }} Example
+ *   duration: number | null, url: string, category: string | null, segments: ExampleSegment[],
+ *   local: boolean }} Example
  */
 
 /** "1:29" or 89 → 89; anything else → null. @param {unknown} value */
@@ -109,6 +110,9 @@ export function readExamples(raw, source = BUNDLED_EXAMPLES) {
       url: `https://github.com/${owner}/${repo}/tree/${branch}/${entry.folder}`,
       category: typeof entry.category === 'string' && /^[\w-]{1,30}$/.test(entry.category) ? entry.category : null,
       segments,
+      /* a folder that comes with this copy (the bundled index or one read from a file), so it needs no download:
+         starting it copies that folder into the library (projects.mjs importProject) */
+      local,
     });
   }
   return out;

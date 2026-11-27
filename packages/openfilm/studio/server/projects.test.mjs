@@ -4,7 +4,7 @@ import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rea
 import { spawn } from 'node:child_process';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createFolder, createProject, deleteProject, duplicateProject, forgetProject, listFolders, listProjects, locateProject, moveFolder, moveLibrary, moveProjectToFolder, openProject, projectById, renameProject, ProjectError } from './projects.mjs';
+import { createFolder, createProject, deleteProject, duplicateProject, forgetProject, importProject, listFolders, listProjects, locateProject, moveFolder, moveLibrary, moveProjectToFolder, openProject, projectById, renameProject, ProjectError } from './projects.mjs';
 import { chooseFolder } from '../../src/locations.mjs';
 import { readFilmFile } from '../../src/film-doc.mjs';
 
@@ -82,6 +82,40 @@ test('duplicate creates an independent edit in the same project group with a uni
   assert.equal(readFileSync(join(source.path, 'film.html'), 'utf8'), film);
   assert.equal(readFileSync(join(source.path, 'assets/take.wav'), 'utf8'), contents['assets/take.wav']);
   assert.equal((await listProjects()).length, 4);
+});
+
+test('an example copied into the library is a project of its own: its work and media, without its caches or id', async () => {
+  /* an example that comes with Studio (examples-index), outside the library and never opened as a project */
+  const example = join(scratch, 'example');
+  mkdirSync(example, { recursive: true });
+  writeFileSync(join(example, 'film.html'), '{"stage":{"w":1920,"h":1080},"tracks":[]}');
+  mkdirSync(join(example, 'assets'), { recursive: true });
+  writeFileSync(join(example, 'assets/take.wav'), 'the example media');
+  mkdirSync(join(example, '.film'), { recursive: true });
+  writeFileSync(join(example, '.film/id'), 'example-id\n');
+  writeFileSync(join(example, '.film/opened'), '2026-01-01T00:00:00.000Z');
+  writeFileSync(join(example, '.film/settings.json'), '{"fps":25}');
+  for (const name of ['.film/cache/frame.png', '.film/history/index', '.film/chat/session.json', '.film/logs/log', '.git/config']) {
+    mkdirSync(join(example, name, '..'), { recursive: true });
+    writeFileSync(join(example, name), 'not copied');
+  }
+  writeFileSync(join(example, '.film/.gitignore'), '*\n');
+
+  const first = await importProject(example, 'Example Film');
+  const second = await importProject(example, 'Example Film');
+  assert.deepEqual([first.name, second.name], ['Example Film', 'Example Film 2']);
+  assert.equal(first.path, join(realpathSync(process.env.OPENFILM_LIBRARY), 'Example Film'));
+  assert.notEqual(first.id, 'example-id');
+  assert.equal(readFileSync(join(first.path, 'film.html'), 'utf8'), readFileSync(join(example, 'film.html'), 'utf8'));
+  assert.equal(readFileSync(join(first.path, 'assets/take.wav'), 'utf8'), 'the example media');
+  assert.equal(readFileSync(join(first.path, '.film/settings.json'), 'utf8'), '{"fps":25}');
+  assert.equal(readFileSync(join(first.path, '.film/id'), 'utf8').trim(), first.id, 'its own id, not the example’s');
+  for (const name of ['.film/opened', '.film/cache', '.film/history', '.film/chat', '.film/logs', '.git']) {
+    assert.equal(existsSync(join(first.path, name)), false, name);
+  }
+  assert.equal(readFileSync(join(example, '.film/id'), 'utf8'), 'example-id\n', 'the example itself stays as it was');
+  assert.ok(existsSync(join(example, '.film/cache/frame.png')));
+  assert.deepEqual((await listProjects()).map((p) => p.name).sort(), ['Example Film', 'Example Film 2']);
 });
 
 test('a copy rebases internal links and keeps external linked media', { skip: process.platform === 'win32' }, async () => {

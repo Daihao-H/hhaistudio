@@ -359,7 +359,7 @@ function ExampleDetail({ example, onStart, onReference, onUseCanvas, onExplain, 
           </div>
           <p className="mt-3 text-[12px] leading-[17px] text-[var(--text-faint)]">{t('gallery.startHow')}</p>
           {refer ? <p className="mt-1.5 text-[12px] leading-[17px] text-[var(--text-faint)]">{t('gallery.referenceHow')}</p> : null}
-          {sourceUrl ? (
+          {sourceUrl && !example.local ? (
             <a href={sourceUrl} target="_blank" rel="noreferrer" className="mt-auto flex items-center gap-1.5 pt-6 text-[12px] text-[var(--text-muted)] hover:text-[var(--text)]"><ExternalLink size={13} />{t('gallery.viewSource')}</a>
           ) : null}
         </div>

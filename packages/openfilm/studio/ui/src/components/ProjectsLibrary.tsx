@@ -567,7 +567,20 @@ export function ProjectsPopover({
               heading={<LauncherSwitch view={view} onView={showView} />}
               {...(examples?.example ? { initial: examples.example } : {})}
               onClose={onClose}
-              onStart={(example) => setGithub({ url: example.url, start: true, title: example.title })}
+              onStart={(example) => {
+                /* one that comes with Studio: its folder is copied into the library and opened; one from a repository
+                   downloads (the GitHub dialog, with its progress) */
+                if (!example.local) { setGithub({ url: example.url, start: true, title: example.title }); return; }
+                setBusy('creating');
+                void sourcesApi.startExample(example.id).then((project) => {
+                  setBusy(null);
+                  lib.retryLoad();
+                  go(project.id, 'opening');
+                }).catch((e) => {
+                  setBusy(null);
+                  lib.flash(t('projects.openFolderFailed').replace('{error}', e instanceof Error ? e.message : String(e)));
+                });
+              }}
               /* over a film: the example pointed at in its chat, for the agent to follow (as the Community does) */
               {...(currentProjectId && studioHost?.refer ? { onReference: (example: Example, part: ExamplePart) => {
                 void sourcesApi.exampleFolder(example.id).catch(() => {});

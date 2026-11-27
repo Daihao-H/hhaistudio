@@ -1,6 +1,6 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, renameSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { startStudio } from './server.mjs';
@@ -55,6 +55,19 @@ test('a fetch: a wrong address is refused at once, with its code; an unknown job
 test('the examples, from the index Studio is pointed at', async () => {
   const { body } = await api('examples');
   assert.deepEqual(body.examples.map((e) => [e.id, e.duration, e.url]), [['one-prompt', 89, 'https://github.com/openfilm/examples/tree/main/one-prompt']]);
+});
+
+test('an example that comes with Studio starts as a project of its own: its folder copied into the library', async () => {
+  const example = join(scratch, 'one-prompt');
+  mkdirSync(join(example, 'assets'), { recursive: true });
+  writeFileSync(join(example, 'film.html'), '{"stage":{"w":1920,"h":1080},"tracks":[]}');
+  writeFileSync(join(example, 'assets/take.wav'), 'example media');
+  const started = await api('examples/one-prompt/start', { method: 'POST' });
+  assert.equal(started.status, 200);
+  assert.equal(started.body.project.name, 'One Prompt');
+  assert.equal(readFileSync(join(started.body.project.path, 'assets/take.wav'), 'utf8'), 'example media');
+  assert.ok((await api('projects')).body.projects.some((p) => p.id === started.body.project.id));
+  assert.equal(readFileSync(join(example, 'assets/take.wav'), 'utf8'), 'example media', 'the example itself stays as it was');
 });
 
 test('a project whose folder moved is located, though its folder is gone; it opens again', async () => {

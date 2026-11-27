@@ -21,9 +21,9 @@ test('an index\'s examples: each with the address that fetches its folder, its p
       poster: 'https://raw.githubusercontent.com/openfilm/examples/main/one-prompt/look.png',
       video: 'https://raw.githubusercontent.com/openfilm/examples/main/one-prompt/preview.mp4',
       url: 'https://github.com/openfilm/examples/tree/main/one-prompt',
-      category: 'music', segments: [{ title: 'S1-Open', from: 0, to: 12 }],
+      category: 'music', segments: [{ title: 'S1-Open', from: 0, to: 12 }], local: false,
     },
-    { id: 'abs', title: 'Abs', description: '', duration: 12, poster: 'https://example.com/p.png', video: null, url: 'https://github.com/openfilm/examples/tree/main/abs', category: null, segments: [] },
+    { id: 'abs', title: 'Abs', description: '', duration: 12, poster: 'https://example.com/p.png', video: null, url: 'https://github.com/openfilm/examples/tree/main/abs', category: null, segments: [], local: false },
   ]);
   /* the bundled index's own media is served from the package, not from a host */
   assert.equal(readExamples({ examples: [{ folder: 'one-prompt', title: 'One', poster: 'one-prompt/look.png' }] })[0].poster,
@@ -89,6 +89,7 @@ test('the bundled index is read without touching the network; no copy at all: no
   const first = await listExamples({ fetchImpl: offline });
   assert.ok(first.length > 0, 'the copy that comes with OpenFilm has examples');
   assert.ok(first.every((e) => e.poster?.startsWith('/api/examples/file/')), 'posters from the copy');
+  assert.ok(first.every((e) => e.local), 'the copy that comes with OpenFilm starts without a download');
   assert.equal(asked, 0, 'the default read never asks the network');
   assert.deepEqual(await listExamples({ source: '', fetchImpl: offline }), [], 'no copy: no examples');
   assert.equal(asked, 0, 'and still no request');

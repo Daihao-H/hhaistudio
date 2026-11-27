@@ -37,7 +37,7 @@ import { ownHost, servable, startPages } from './pages.mjs';
 import { HttpError, cookie, json, readJson } from './http.mjs';
 import { acceptWebSocket } from './websocket.mjs';
 import {
-  ProjectError, createFolder, createProject, deleteFolder, deleteProject, duplicateProject, libraryRoot, listFolders, listProjects, locateProject, markOpened, moveFolder, moveLibrary,
+  ProjectError, createFolder, createProject, deleteFolder, deleteProject, duplicateProject, importProject, libraryRoot, listFolders, listProjects, locateProject, markOpened, moveFolder, moveLibrary,
   moveProjectToFolder, openProject, projectById, renameFolder, renameProject, studioHome, studioKey, TOOL_DIR,
 } from './projects.mjs';
 import { FetchError, createFetches, fetchFilm, parseRepoUrl } from './fetch-repo.mjs';
@@ -589,6 +589,15 @@ export async function startStudio({ port = 4748, key, openBrowser = systemBrowse
     /* an example's folder on this computer, to point an agent at (examples.mjs exampleFolder) */
     if (parts[0] === 'examples' && parts.length === 3 && parts[2] === 'folder' && req.method === 'POST') {
       return json(res, 200, { folder: await exampleFolderHere(decodeURIComponent(parts[1])) });
+    }
+    /* an example that comes with this copy of HHAIStudio, started as a project of its own: its folder copied into the
+       library (projects.mjs importProject). One read from a repository is downloaded by the app's own GitHub flow */
+    if (parts[0] === 'examples' && parts.length === 3 && parts[2] === 'start' && req.method === 'POST') {
+      const id = decodeURIComponent(parts[1]);
+      const example = (await listExamples()).find((e) => e.id === id);
+      if (!example) throw new HttpError(404, 'There is no such example.');
+      if (!example.local) throw new HttpError(409, 'This example comes from its repository: start it from there.', { code: 'remote' });
+      return json(res, 200, { project: await importProject(await exampleFolderHere(id), example.title) });
     }
     /* an example's canvas, when it has one (null: none), and the files it shows: looked at, not changed */
     if (parts[0] === 'examples' && parts.length === 3 && parts[2] === 'canvas' && req.method === 'GET') {

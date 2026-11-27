@@ -3,11 +3,12 @@
   "branch": "main",
   "examples": [
     {
-      "folder": "one-prompt",
-      "title": "One Prompt",
-      "description": "A 90-second lyric music video where every frame is code.",
-      "poster": "one-prompt/look.jpg",
-      "duration": "1:31"
+      "folder": "hhai-promo-ink",
+      "title": "HHAIStudio 产品演示",
+      "description": "72 秒产品影片：界面录屏、画布节点与混音，全部在 HHAIStudio 里完成。",
+      "poster": "hhai-promo-ink/poster.png",
+      "duration": "1:12",
+      "category": "launch"
     }
   ]
 }

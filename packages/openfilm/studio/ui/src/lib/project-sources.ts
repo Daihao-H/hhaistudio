@@ -80,6 +80,8 @@ export type ExampleSegment = { title: string; from: number; to: number };
 export type Example = {
   id: string; title: string; description: string; poster: string | null; video: string | null; duration: number | null; url: string;
   category: string | null; segments: ExampleSegment[];
+  /** a folder that comes with this copy of Studio: starting it copies that folder into the library, no download */
+  local?: boolean;
 };
 
 export class SourceError extends Error {
@@ -140,6 +142,8 @@ export const sourcesApi = {
   exampleFolder: (id: string) => call<{ folder: string }>(`examples/${encodeURIComponent(id)}/folder`, 'POST').then((r) => r.folder),
   /** an example's canvas, the steps it was made with (null: it has none), fetched with its folder */
   exampleCanvas: (id: string) => call<{ canvas: unknown }>(`examples/${encodeURIComponent(id)}/canvas`).then((r) => r.canvas),
+  /** an example that comes with Studio started as a project of its own: its folder copied into the library */
+  startExample: (id: string) => call<{ project: { id: string } }>(`examples/${encodeURIComponent(id)}/start`, 'POST').then((r) => r.project),
   skills: (projectId?: string | null) => {
     const key = projectId ?? '', revision = (skillReads.get(key) ?? 0) + 1;
     skillReads.set(key, revision);

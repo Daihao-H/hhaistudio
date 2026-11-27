@@ -403,6 +403,55 @@ export async function duplicateProject(/** @type {string} */ id, /** @type {stri
 }
 
 /**
+ * A folder copied into the library as a new project: the example films that come with HHAIStudio, started from the
+ * Examples tab. Its work and media are copied, without the caches, chat, history or ids that belong to its source, and
+ * the copy gets its own id (so it is a project beside the one it came from). Returns the project as the API gives it.
+ * @param {string} source the example's folder
+ * @param {string} [name] the new project's folder name (the example's title)
+ */
+export async function importProject(source, name = 'Untitled') {
+  const clean = folderName(name);
+  const root = resolve(libraryRoot());
+  await mkdir(root, { recursive: true });
+  const library = realpathSync(root);
+  const staging = await mkdtemp(join(library, '.example-'));
+  try {
+    await cp(source, staging, {
+      recursive: true, preserveTimestamps: true, verbatimSymlinks: true, mode: constants.COPYFILE_FICLONE,
+      filter: (path) => {
+        const parts = relative(source, path).split(sep);
+        return !parts.includes('.git') && !parts.some((part, i) => part === TOOL_DIR && DUPLICATE_SKIP.has(parts[i + 1]));
+      },
+    });
+    await rebaseCopyLinks(source, staging);
+    if (projectMissing(staging)) throw new ProjectError('The project’s film could not be copied.', 409);
+    await mkdir(join(staging, TOOL_DIR), { recursive: true });
+    await writeFile(join(staging, TOOL_DIR, '.gitignore'), '*\n');
+    /* the source's id and last-opened time are not the copy's: openProject gives it its own */
+    await rm(join(staging, TOOL_DIR, 'id'), { force: true });
+    await rm(join(staging, TOOL_DIR, 'opened'), { force: true });
+    let path = join(library, clean);
+    for (let n = 2; ; n++) {
+      try { await mkdir(path); break; }
+      catch (e) { if (/** @type {NodeJS.ErrnoException} */ (e).code !== 'EEXIST') throw e; }
+      path = join(library, `${clean} ${n}`);
+    }
+    try {
+      for (const child of await readdir(staging)) {
+        if (child !== FILM_FILE) await rename(join(staging, child), join(path, child));
+      }
+      await rename(join(staging, FILM_FILE), join(path, FILM_FILE));
+      return await openProject(path);
+    } catch (e) {
+      await rm(path, { recursive: true, force: true }).catch(() => {});
+      throw e;
+    }
+  } finally {
+    await rm(staging, { recursive: true, force: true }).catch(() => {});
+  }
+}
+
+/**
  * A project as the API gives it: `createdAt` is when its folder was made; `duration` (s) the film's length when Studio
  * has drawn the film since film.html last changed (its poster), else absent; `folderId` its folder in the list; `cover`
  * when the person last set a cover of its own (cover.mjs), else absent.
