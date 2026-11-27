@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { anchorTime, decodes, EASE_STEP, LONG_SOUND, easedLead, fadeSteps, fileTime, joinAt, JUMP, panOf, sideGainsOf, soundsDue, stretchRate, volumeSteps } from './player.ts';
 import { mediaPlays } from '../../../../src/film-doc.mjs';
+import { volumeKnotsOf, volumeStageOf } from '../../../../src/shared.mjs';
 import * as player from './player.ts';
 
 test('a sound\'s fades as ramps: where it is now, then each corner after it', () => {
@@ -207,9 +208,10 @@ test('a sound\'s volumeCurve is gain ramps on the film\'s clock, by the same rea
   assert.deepEqual(steps.map(([at]) => at), [0, 4], 'the points, where the film reaches their source seconds');
   assert.equal(steps[0][1], 1, '0 dB at the first point');
   assert.ok(Math.abs(steps[1][1] - 10 ** (-6 / 20)) < 1e-9, '−6 dB at the second');
-  /* played from inside: the first step is the curve read there, −3 dB at 2 s */
+  /* played from inside: the first step is the curve read there, −3 dB at 2 s, and the point behind it (0 s) is not
+     taken — a ramp may not run backwards, so only points after where it starts are scheduled */
   const inside = volumeSteps({ ...sound, volumeCurve: curve }, 2);
-  assert.equal(inside[0][0], 2);
+  assert.deepEqual(inside.map(([at]) => at), [2, 4], 'the point at 0 s is behind where it starts: no ramp for it');
   assert.ok(Math.abs(inside[0][1] - 10 ** (-3 / 20)) < 1e-9);
   /* at 2× the film reaches source 4 s at 2 s */
   const fast = volumeSteps({ ...sound, speed: 2, volumeCurve: curve }, 0);
@@ -223,4 +225,36 @@ test('a sound with no volumeCurve takes the old path: no curve ramps, the consta
   /* no curve: volumeSteps says nothing, so fades() keeps `s.volume * fadeSteps()` exactly as before */
   assert.deepEqual(volumeSteps(s, 0), []);
   assert.deepEqual(fadeSteps(0, 4, s.fade), [[0, 0], [1, 1], [2, 1], [4, 0]]);
+});
+
+test('a timeRemap sound: the curve lands on the same moment and gain in the preview and in the mix', () => {
+  /* two linear keys, output 0..4 s ↔ source 0..8 s: the clip plays at half speed, so a curve point at a source
+     second is at half that on the film (source seconds are not output seconds — source 8 s is output 4 s) */
+  const key = (id: string, outTime: number, srcTime: number) => ({
+    id, outTime, srcTime, inHandle: { dx: 0, dy: 0 }, outHandle: { dx: 0, dy: 0 }, inType: 'linear', outType: 'linear',
+  });
+  const timeRemap = {
+    clipId: 's', enable: true, interpMode: 'nearest', reverse: false, audioFollow: true,
+    keyframes: [key('a', 0, 0), key('b', 4, 8)],
+  };
+  const curve = [{ at: 0, gainDb: 0 }, { at: 8, gainDb: -12 }];
+  const s = { src: 'a.wav', at: 0, from: 0, to: 10, volume: 1, speed: 1, timeRemap, volumeCurve: curve };
+
+  const preview = volumeSteps(s, 0);
+  const mix = volumeKnotsOf(s);
+  /* the same moments: source 0 s → output 0 s, source 8 s → output 4 s (the remap's own arithmetic is to the
+     microsecond, so the second knot lands a hair under 4) */
+  const near = (a: number, b: number) => Math.abs(a - b) < 1e-6;
+  assert.equal(preview.length, 2);
+  assert.equal(mix.length, 2);
+  assert.ok(near(preview[0][0], 0) && near(mix[0].at, 0));
+  assert.ok(preview[1][0] < 4 && near(preview[1][0], 4), `the preview's second knot at ${preview[1][0]} s`);
+  assert.ok(mix[1].at < 4 && near(mix[1].at, 4), `the mix's second knot at ${mix[1].at} s`);
+  /* and the same gains, which is `volumeAt` at the source second both sides name */
+  for (const [i, [, gain]] of preview.entries()) {
+    assert.ok(Math.abs(gain - 10 ** (mix[i].gainDb / 20)) < 1e-9, `knot ${i}: same gain in both`);
+  }
+  /* the exported expression is on that same output clock: the second point at 4 s, not 8 */
+  const filter = volumeStageOf({ ...s, file: 'a.wav', channels: 2, volume: 1 });
+  assert.match(filter, /lt\(t,4\)/);
 });

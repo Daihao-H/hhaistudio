@@ -655,9 +655,9 @@ export class Player {
       const source = ctx.createBufferSource();
       source.buffer = rendered ?? buffer;
       source.playbackRate.value = part.speed * r;
-      const gain = this.fades(s, localStart, localWhen, ctxAt);
+      const made: AudioNode[] = [];
+      const gain = this.fades(s, localStart, localWhen, ctxAt, made);
       source.connect(gain);
-      const made: AudioNode[] = [gain];
       this.channelStage(s, gain, made);
       source.start(localWhen, offset, rendered ? part.endFilm - localStart : (part.endFilm - localStart) * part.speed);
       source.onended = () => {
@@ -716,9 +716,11 @@ export class Player {
     tail.connect(mix);
   }
 
-  /** A sound's gain in the mix, its fades as ramps on the audio clock from `when` (film second `startFilm`) on. */
-  private fades(s: Sound, startFilm: number, when: number, ctxAt: (filmT: number) => number): GainNode {
+  /** A sound's gain in the mix, its fades as ramps on the audio clock from `when` (film second `startFilm`) on.
+   *  `made` takes the fade node too, so a voice let go of disconnects both it and the curve node after it. */
+  private fades(s: Sound, startFilm: number, when: number, ctxAt: (filmT: number) => number, made?: AudioNode[]): GainNode {
     const gain = this.context().createGain();
+    made?.push(gain);
     /* a curve stands in for the constant volume: the fade node then carries the fade alone, and the curve node the
        curve alone, so the two multiply — the mix does the same, in one chain */
     const base = Array.isArray(s.volumeCurve) && s.volumeCurve.length >= 2 ? 1 : s.volume;
@@ -769,9 +771,9 @@ export class Player {
     el.defaultPlaybackRate = el.playbackRate = stretchRate(s.speed, r) ?? 1;
     el.currentTime = fileTime(s, startFilm);
     const source = ctx.createMediaElementSource(el);
-    const gain = this.fades(s, startFilm, when, ctxAt);
-    source.connect(gain);
     const made: AudioNode[] = [];
+    const gain = this.fades(s, startFilm, when, ctxAt, made);
+    source.connect(gain);
     this.channelStage(s, gain, made);
     const voice: Voice = { el, source, gain, extra: made, sound: s, settled: 0, timer: 0 };
     /* started once its file is ready, where the film is then (a file not ready in time joins late, in step). Ready
