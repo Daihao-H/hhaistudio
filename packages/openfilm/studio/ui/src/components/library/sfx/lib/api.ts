@@ -72,6 +72,8 @@ export interface LibraryPageParams {
   q?: string;
   folder?: string;
   tag?: string;
+  /** several tags at once: all of them must be on the sound (AND), sent as repeated `tag` params */
+  tags?: string[];
   /** target duration in seconds (API-NEW-01); 0<sec≤3600, empty keeps the old behavior */
   sec?: number;
   /** 1 enables semantic fusion ranking (API-NEW-02); default 0 */
@@ -93,23 +95,27 @@ async function call<T>(path: string, method = 'GET', body?: unknown, scope: Libr
   return data;
 }
 
-/** `{ offset: 0, q: '' }` → `?offset=0`: empty and missing values left out, so the server sees no filter at all. */
-function query(params: Record<string, string | number | undefined>): string {
-  const search = new URLSearchParams();
-  for (const [key, value] of Object.entries(params)) {
-    if (value === undefined || value === '') continue;
-    search.set(key, String(value));
-  }
-  const text = search.toString();
-  return text ? `?${text}` : '';
-}
-
 /** A page of the library: `offset`/`limit` for the list, `q`/`folder`/`tag` to narrow it, `sec`/`semantic` for match ranking. */
 export function libraryPage(params: LibraryPageParams = {}, scope: LibraryScope = 'sfx'): Promise<SfxPage> {
-  return call<SfxPage>(query({
-    offset: params.offset, limit: params.limit, q: params.q, folder: params.folder, tag: params.tag,
-    sec: params.sec, semantic: params.semantic,
-  }), 'GET', undefined, scope);
+  const search = new URLSearchParams();
+  const put = (key: string, value: string | number | undefined) => {
+    if (value === undefined || value === '') return;
+    search.set(key, String(value));
+  };
+  put('offset', params.offset);
+  put('limit', params.limit);
+  put('q', params.q);
+  put('folder', params.folder);
+  put('tag', params.tag);
+  put('sec', params.sec);
+  put('semantic', params.semantic);
+  /* 多个标签用重复参数送出（`?tag=a&tag=b`）：服务端按 AND 取交集 */
+  for (const one of params.tags ?? []) {
+    const tag = String(one).trim();
+    if (tag) search.append('tag', tag);
+  }
+  const text = search.toString();
+  return call<SfxPage>(text ? `?${text}` : '', 'GET', undefined, scope);
 }
 
 /** Frame-matched page: keywords `q` plus target `sec`; semantic stays off unless the caller opts in via libraryPage. */
@@ -179,6 +185,35 @@ export function folderStats(root: string, path: string, scope: LibraryScope = 's
   return call<SfxFolderStats>(
     `/folders/stats?root=${encodeURIComponent(root)}&path=${encodeURIComponent(path)}`, 'GET', undefined, scope,
   );
+}
+
+/** A folder moved to another folder (or to the root, `to: ''`); both paths are relative to the root. */
+export function moveFolder(root: string, from: string, to: string, scope: LibraryScope = 'sfx'):
+Promise<{ ok: boolean; from: string; to: string; folder: string; path: string; version: number }> {
+  return call<{ ok: boolean; from: string; to: string; folder: string; path: string; version: number }>(
+    '/folders/move', 'POST', { root, from, to }, scope,
+  );
+}
+
+/** One tag and how many sounds of this library carry it. */
+export interface SfxTag {
+  tag: string;
+  count: number;
+}
+
+/** Every tag of this library (the person's and AI's), most used first — the rail's tag list. */
+export function listTags(scope: LibraryScope = 'sfx'): Promise<SfxTag[]> {
+  return call<{ tags: SfxTag[] }>('/tags', 'GET', undefined, scope).then((data) =>
+    (Array.isArray(data.tags) ? data.tags : []).filter((one) => one && typeof one.tag === 'string' && one.tag));
+}
+
+/** How tags are written: add (default), take the given ones off, or replace the person's tags on the sound. */
+export type SfxTagMode = 'add' | 'remove' | 'replace';
+
+/** Put the same tags on a batch of sounds (or take them off); `ucs:` system tags are never touched. */
+export function setAssetTags(ids: string[], tags: string[], mode: SfxTagMode = 'add', scope: LibraryScope = 'sfx'):
+Promise<{ changed: number; version: number }> {
+  return call<{ ok: boolean; changed: number; version: number }>('/tags', 'POST', { ids, tags, mode }, scope);
 }
 
 /** Move one indexed sound into a folder of its own root ('' is the root itself); the server rescans and answers once. */

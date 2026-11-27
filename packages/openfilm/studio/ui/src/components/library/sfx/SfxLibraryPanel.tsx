@@ -13,7 +13,7 @@
  */
 import React from 'react';
 import { createPortal } from 'react-dom';
-import { ChevronDown, ChevronRight, Download, FolderInput, FolderPlus, LayoutGrid, List, RotateCw, Search, Trash2, Upload, X } from 'lucide-react';
+import { ChevronDown, ChevronRight, Download, FolderInput, FolderPlus, LayoutGrid, List, RotateCw, Search, Tag, Trash2, Upload, X } from 'lucide-react';
 import { api } from '@/api';
 import { useT } from '@/i18n';
 import { canDragOutFiles, exportFilesToFolder, peekResourceDrag, readResourceDragData } from '@/lib/resource-drag';
@@ -24,9 +24,10 @@ import { Card, CardActions, CardButton } from '../../Card';
 import { ConfirmDialog } from '../../ConfirmDialog';
 import {
   addRoot, createFolder, deleteAssets, deleteFolder, fileUrl, folderStats, importAssets, libraryPage, listFolders,
-  listRoots, moveAsset, moveMany, pickFiles, removeRoot, renameFolder,
-  type LibraryScope, type SfxAsset, type SfxFolder, type SfxRoot,
+  listRoots, listTags, moveAsset, moveFolder, moveMany, pickFiles, removeRoot, renameFolder, setAssetTags,
+  type LibraryScope, type SfxAsset, type SfxFolder, type SfxPage, type SfxRoot, type SfxTag,
 } from './lib/api';
+import { createPageCache, pageKey } from './lib/pageCache';
 import { scanOnce, useScanning, useUnreachableRoots } from './lib/scan-coordinator';
 import { SFX_CARD_HEIGHT, SFX_ROW_HEIGHT, SfxCard, SfxRow } from './SfxRow';
 import { VirtualList } from './VirtualList';
@@ -70,6 +71,27 @@ const previewId = (asset: SfxAsset, scope: LibraryScope) => `local:${scope}:${as
 
 /** 展开态 / 拖放目标的键：根目录用其路径，文件夹用「根 + 相对路径」，两者不会撞。 */
 const openKey = (root: string, rel: string) => `${root}\u0000${rel}`;
+
+/** 拖拽文件夹用的自定义 MIME：与素材拖拽（resource-drag）彻底分开，互不误判 */
+const FOLDER_MIME = 'application/x-openfilm-folder';
+/** 侧栏标签列表最多画多少条（其余靠搜索收窄），避免几千个标签把面板拖慢 */
+const TAG_RENDER_MAX = 300;
+
+/** 这次拖拽的是不是一个文件夹（dragover 阶段只能读 types，读不了内容） */
+function hasFolderDrag(data: DataTransfer | null): boolean {
+  return Boolean(data && Array.from(data.types).includes(FOLDER_MIME));
+}
+
+/** 读出文件夹拖拽携带的 { root, path }；不是文件夹拖拽 / 内容坏了都返回 null */
+function readFolderDrag(data: DataTransfer | null): { root: string; path: string } | null {
+  try {
+    const raw = data?.getData(FOLDER_MIME) ?? '';
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { root?: unknown; path?: unknown };
+    if (typeof parsed.root !== 'string' || typeof parsed.path !== 'string' || !parsed.path) return null;
+    return { root: parsed.root, path: parsed.path };
+  } catch { return null; }
+}
 
 /** 一条素材的绝对路径在根下的相对文件夹（'' 是根）；不在这个根里给 null。 */
 function folderOfPath(at: string, root: string): string | null {
@@ -179,6 +201,20 @@ export function SfxLibraryPanel({ audioPlayer, onAdd, scope = 'sfx' }: { audioPl
   const [fileOver, setFileOver] = React.useState(false);
   /* 浏览的文件夹属于哪个根（'' 是全库）：导入要一个确切的落点 */
   const [folderRoot, setFolderRoot] = React.useState<string | null>(null);
+  /* 标签：清单、当前筛选（多个为 AND）、清单里的搜索词、是否展开 */
+  const [tags, setTags] = React.useState<SfxTag[]>([]);
+  const [tagFilter, setTagFilter] = React.useState<string[]>([]);
+  const [tagQuery, setTagQuery] = React.useState('');
+  const [tagsOpen, setTagsOpen] = React.useState(true);
+  /* 多选打标签的弹层、输入草稿与在途状态 */
+  const [tagEditor, setTagEditor] = React.useState(false);
+  const [tagDraft, setTagDraft] = React.useState('');
+  const [tagBusy, setTagBusy] = React.useState(false);
+  /* 正在移动的文件夹（防连点） */
+  const [folderMoving, setFolderMoving] = React.useState<{ root: string; from: string } | null>(null);
+  /* 页缓存：切走再切回同一目录 / 搜索时先给缓存的页，Eagle 式「即时」 */
+  const pages = React.useRef(createPageCache<SfxPage>(12));
+  const pageVersion = React.useRef<number | null>(null);
 
   /* 多选：锚点 + 集合，列表顺序按当前页的条目；选中态另存一份 state 供渲染 */
   const chooser = React.useRef(new SelectionModel());
@@ -194,8 +230,8 @@ export function SfxLibraryPanel({ audioPlayer, onAdd, scope = 'sfx' }: { audioPl
   /* the page in flight, the list as the scroller's ask sees it, and the words and folder that ask belongs to */
   const generation = React.useRef(0);
   const asking = React.useRef(false);
-  const live = React.useRef({ items: [] as SfxAsset[], total: 0, query: '', folder: '' });
-  live.current = { items: page.items, total: page.total, query, folder };
+  const live = React.useRef({ items: [] as SfxAsset[], total: 0, query: '', folder: '', tags: [] as string[] });
+  live.current = { items: page.items, total: page.total, query, folder, tags: tagFilter };
   /* 扫描开始那一刻的条目总数：落定重取完成后拿差值报「已更新 n 个」 */
   const scanBefore = React.useRef<number | null>(null);
   const wasScanning = React.useRef(false);
@@ -227,6 +263,30 @@ export function SfxLibraryPanel({ audioPlayer, onAdd, scope = 'sfx' }: { audioPl
     return () => { gone = true; };
   }, [t, scope]);
   React.useEffect(() => readRoots(), [readRoots]);
+
+  /* 标签清单：进入面板时读一次，打完标签 / 扫描落定后再读 */
+  const readTags = React.useCallback(() => {
+    let gone = false;
+    void listTags(scope).then((found) => {
+      if (!gone) setTags(found);
+    }, () => { /* 标签读不到不影响列表可用，静默 */ });
+    return () => { gone = true; };
+  }, [scope]);
+  /* round 变了（扫描落定 / 导入 / 移动 / 删除）也重读一次：计数会跟着变 */
+  React.useEffect(() => readTags(), [readTags, round]);
+
+  /* 写操作后记得把缓存的页作废：任何改库都会推高 round */
+  React.useEffect(() => {
+    pages.current.clear();
+    pageVersion.current = null;
+  }, [round, scope]);
+
+  const rememberPage = React.useCallback((key: string, found: SfxPage) => {
+    /* 服务端版本变了（扫描 / 导入 / 移动）：保守起见整份缓存作废，只留这一页 */
+    if (pageVersion.current !== null && pageVersion.current !== found.version) pages.current.clear();
+    pageVersion.current = found.version;
+    pages.current.set(key, found);
+  }, []);
 
   /* 一个根下的子文件夹（含空目录）：展开时读一次，新建 / 删除 / 移动后再读一次 */
   const loadTree = React.useCallback((root: string) => {
@@ -319,6 +379,41 @@ export function SfxLibraryPanel({ audioPlayer, onAdd, scope = 'sfx' }: { audioPl
     }, (error) => setProblem(error instanceof Error ? error.message : t('audioWork.sfxLib.genericError')));
   };
 
+  /**
+   * 把一个文件夹拖到另一个文件夹（to = '' 是根）。
+   * 同层 / 同位置直接忽略；成功后刷新树、把当前浏览目录改到新前缀（round 顺带清页缓存）。
+   */
+  const moveFolderNow = (carried: { root: string; path: string }, to: string) => {
+    if (folderMoving) return;
+    const parent = carried.path.includes('/') ? carried.path.slice(0, carried.path.lastIndexOf('/')) : '';
+    if (parent === to) return;
+    const name = carried.path.split('/').pop() ?? carried.path;
+    setFolderMoving({ root: carried.root, from: carried.path });
+    setProblem(null);
+    void moveFolder(carried.root, carried.path, to, scope).then((done) => {
+      setFolderMoving(null);
+      setNote(t('audioWork.sfxLib.folderMoved')
+        .replace('{name}', name)
+        .replace('{to}', done.to || baseName(carried.root)));
+      setFolder((now) => (now === carried.path || now.startsWith(`${carried.path}/`))
+        ? done.to + now.slice(carried.path.length)
+        : now);
+      loadTree(carried.root);
+      setRound((n) => n + 1);
+    }, (error) => {
+      setFolderMoving(null);
+      const why = error instanceof Error ? error.message : '';
+      setProblem(why || t('audioWork.sfxLib.folderMoveFailed').replace('{why}', t('audioWork.sfxLib.genericError')));
+    });
+  };
+
+  /* ---------------------------------------------------------------- 标签 */
+
+  /* 标签筛选：点一下加上、再点一下去掉；多个标签是 AND */
+  const toggleTag = (tag: string) => {
+    setTagFilter((now) => (now.includes(tag) ? now.filter((one) => one !== tag) : [...now, tag]));
+  };
+
   const dragOver = (e: React.DragEvent, key: string) => {
     if (!peekResourceDrag()?.bring) return;
     e.preventDefault();
@@ -344,22 +439,42 @@ export function SfxLibraryPanel({ audioPlayer, onAdd, scope = 'sfx' }: { audioPl
     };
   }, [menu]);
 
-  /* the first page: a new folder or a new search starts the list over */
+  /* the first page: a new folder / search / tag starts the list over; a page kept from last time shows at once */
   React.useEffect(() => {
     const mine = ++generation.current;
     asking.current = true;
-    setPage(FIRST);
     /* 语义排序只对真正的搜索有意义（q 非空）；浏览保持普通排序，不惊动模型加载 */
     const searching = query.trim() !== '';
     setSemantic(searching ? 'loading' : null);
-    void libraryPage({ offset: 0, limit: PAGE, q: query, folder, semantic: searching ? 1 : 0 }, scope).then((found) => {
+    const key = pageKey(scope, { folder, tags: tagFilter, query, offset: 0, limit: PAGE });
+    const cached = pages.current.get(key);
+    if (cached) {
+      asking.current = false;
+      setPage({ items: cached.items, total: cached.total, ready: true });
+      setProblem(null);
+      setSemantic(cached.items.some((asset) => asset.match?.matchSource === 'keyword') ? 'fallback' : null);
+      return undefined;
+    }
+    setPage(FIRST);
+    void libraryPage({ offset: 0, limit: PAGE, q: query, folder, tags: tagFilter, semantic: searching ? 1 : 0 }, scope).then((found) => {
       if (mine !== generation.current) return;
+      rememberPage(key, found);
       setPage({ items: found.items, total: found.total, ready: true });
       setProblem(null);
       setSemantic(found.items.some((asset) => asset.match?.matchSource === 'keyword') ? 'fallback' : null);
       if (scanBefore.current !== null) {
         setNote(t('audioWork.sfxLib.scanDone').replace('{n}', String(Math.max(0, found.total - scanBefore.current))));
         scanBefore.current = null;
+      }
+      /* 预取下一页：滚到底之前就备好，加载条不再等一次往返 */
+      if (found.items.length < found.total) {
+        const nextKey = pageKey(scope, { folder, tags: tagFilter, query, offset: PAGE, limit: PAGE });
+        window.setTimeout(() => {
+          if (mine !== generation.current || pages.current.get(nextKey)) return;
+          void libraryPage({ offset: PAGE, limit: PAGE, q: query, folder, tags: tagFilter, semantic: searching ? 1 : 0 }, scope)
+            .then((next) => { if (mine === generation.current) rememberPage(nextKey, next); })
+            .catch(() => { /* 预取失败不打扰：滚到底时还会再请求 */ });
+        }, 200);
       }
     }, () => {
       if (mine !== generation.current) return;
@@ -369,23 +484,32 @@ export function SfxLibraryPanel({ audioPlayer, onAdd, scope = 'sfx' }: { audioPl
     }).finally(() => {
       if (mine === generation.current) asking.current = false;
     });
-  }, [folder, query, round, t, scope]);
+  }, [folder, query, round, t, scope, tagFilter, rememberPage]);
 
-  /* the next page, as the last rows come into reach */
+  /* the next page, as the last rows come into reach (the prefetched one, when it is already here) */
   const more = React.useCallback(() => {
     const now = live.current;
     if (asking.current || now.items.length >= now.total) return;
+    const offset = now.items.length;
+    const semantic = now.query.trim() ? 1 : 0;
+    const key = pageKey(scope, { folder: now.folder, tags: now.tags, query: now.query, offset, limit: PAGE });
+    const cached = pages.current.get(key);
+    if (cached) {
+      setPage((held) => ({ items: [...held.items, ...cached.items], total: cached.total, ready: true }));
+      return;
+    }
     asking.current = true;
     const mine = generation.current;
-    void libraryPage({ offset: now.items.length, limit: PAGE, q: now.query, folder: now.folder, semantic: now.query.trim() ? 1 : 0 }, scope).then((found) => {
+    void libraryPage({ offset, limit: PAGE, q: now.query, folder: now.folder, tags: now.tags, semantic }, scope).then((found) => {
       if (mine !== generation.current) return;
+      rememberPage(key, found);
       setPage((held) => ({ items: [...held.items, ...found.items], total: found.total, ready: true }));
     }, () => {
       if (mine === generation.current) setProblem(t('audioWork.sfxLib.genericError'));
     }).finally(() => {
       if (mine === generation.current) asking.current = false;
     });
-  }, [t, scope]);
+  }, [t, scope, rememberPage]);
 
   /* how tall the list's box is: the window is drawn from pixels, not from guesses */
   const box = React.useRef<HTMLDivElement>(null);
@@ -488,6 +612,66 @@ export function SfxLibraryPanel({ audioPlayer, onAdd, scope = 'sfx' }: { audioPl
   const clearSelected = () => {
     chooser.current.clear();
     syncSelected();
+  };
+
+  /* ---------------------------------------------------------------- 标签编辑 */
+
+  /* 选中素材上已有的用户标签（并集，去掉 ucs:），弹层里逐个可移除 */
+  const chosenTags = React.useMemo(() => {
+    const found = new Set<string>();
+    for (const one of chosenAssets) {
+      for (const tag of one.tags) if (!tag.startsWith('ucs:')) found.add(tag);
+    }
+    return [...found].sort((a, b) => a.localeCompare(b, 'zh-Hans-CN'));
+  }, [chosenAssets]);
+
+  /**
+   * 给选中的素材加 / 去 / 清空标签。
+   * 打标不改排序与总数，所以就地更新当前页、不重取（避免列表闪一下）；
+   * 但「按标签筛选」时视图可能变，仍要重取一次。
+   */
+  const tagChosen = (mode: 'add' | 'remove' | 'replace', list: string[]) => {
+    const ids = chosenAssets.map((one) => one.id);
+    if (!ids.length || tagBusy) return;
+    if (mode !== 'replace' && !list.length) return;
+    setTagBusy(true);
+    setProblem(null);
+    void setAssetTags(ids, list, mode, scope).then(({ changed }) => {
+      setTagBusy(false);
+      if (!changed) return;
+      const wanted = new Set(list);
+      setPage((held) => ({
+        ...held,
+        items: held.items.map((one) => {
+          if (!ids.includes(one.id)) return one;
+          const system = one.tags.filter((tag) => tag.startsWith('ucs:'));
+          const mine = one.tags.filter((tag) => !tag.startsWith('ucs:'));
+          const nextMine = mode === 'replace' ? [...wanted]
+            : mode === 'remove' ? mine.filter((tag) => !wanted.has(tag))
+              : [...mine, ...[...wanted].filter((tag) => !mine.includes(tag))];
+          return { ...one, tags: [...system, ...nextMine] };
+        }),
+      }));
+      if (mode === 'add') {
+        setNote(t('audioWork.sfxLib.tagAdded').replace('{n}', String(ids.length)).replace('{tag}', list.join('、')));
+      } else if (mode === 'remove') {
+        setNote(t('audioWork.sfxLib.tagRemoved').replace('{n}', String(ids.length)).replace('{tag}', list.join('、')));
+      }
+      pages.current.clear();
+      readTags();
+      if (tagFilter.length) setRound((n) => n + 1);
+    }, (error) => {
+      setTagBusy(false);
+      setProblem(error instanceof Error ? error.message : t('audioWork.sfxLib.genericError'));
+    });
+  };
+
+  /* Enter 提交输入框里的标签；空输入不动作 */
+  const addTagToChosen = () => {
+    const tag = tagDraft.trim();
+    if (!tag) return;
+    setTagDraft('');
+    tagChosen('add', [tag]);
   };
 
   /* 删除（只动索引）：Delete 一次弹确认，Shift+Delete 想进回收站，没有回收站桥时服务端降级并回 note */
@@ -890,9 +1074,24 @@ export function SfxLibraryPanel({ audioPlayer, onAdd, scope = 'sfx' }: { audioPl
       <React.Fragment key={key}>
         <div
           style={{ paddingLeft: 4 + one.depth * 10 }}
+          draggable={!eagle && !editing}
+          onDragStart={(e) => {
+            if (eagle || editing) return;
+            /* 只写自定义 MIME：素材拖拽（resource-drag）与文件夹移动互不误判 */
+            e.dataTransfer.setData(FOLDER_MIME, JSON.stringify({ root, path: one.path }));
+            e.dataTransfer.effectAllowed = 'move';
+            e.stopPropagation();
+          }}
           onContextMenu={(e) => { if (eagle) return; e.preventDefault(); e.stopPropagation(); setMenu({ x: e.clientX, y: e.clientY, root, rel: one.path }); }}
           onDragOver={(e) => {
             if (eagle) return;
+            if (hasFolderDrag(e.dataTransfer)) {
+              e.preventDefault();
+              e.stopPropagation();
+              e.dataTransfer.dropEffect = 'move';
+              if (dropAt !== key) setDropAt(key);
+              return;
+            }
             if (isFileDrag(e.dataTransfer)) {
               e.preventDefault();
               e.stopPropagation();
@@ -905,6 +1104,14 @@ export function SfxLibraryPanel({ audioPlayer, onAdd, scope = 'sfx' }: { audioPl
           onDragLeave={() => setDropAt((held) => (held === key ? null : held))}
           onDrop={(e) => {
             if (eagle) return;
+            const carried = readFolderDrag(e.dataTransfer);
+            if (carried) {
+              e.preventDefault();
+              e.stopPropagation();
+              setDropAt(null);
+              if (carried.root === root) moveFolderNow(carried, one.path);
+              return;
+            }
             if (isFileDrag(e.dataTransfer)) {
               importDropped(e, root, one.path);
               return;
@@ -949,11 +1156,16 @@ export function SfxLibraryPanel({ audioPlayer, onAdd, scope = 'sfx' }: { audioPl
   };
 
   /* 状态条统一走 StatusNote：扫描中 > 语义加载 > 扫描完成；降级与不可访问目录各占一条 warn */
-  const infoNote = scanning ? t('audioWork.sfxLib.scanning')
-    : importing ? t('audioWork.sfxLib.importing')
-      : semantic === 'loading' ? t('audioWork.sfxLib.semanticLoading')
-        : note;
+  const infoNote = folderMoving ? t('audioWork.sfxLib.folderMoving')
+    : scanning ? t('audioWork.sfxLib.scanning')
+      : importing ? t('audioWork.sfxLib.importing')
+        : semantic === 'loading' ? t('audioWork.sfxLib.semanticLoading')
+          : note;
   const shown = page.items;
+  /* 侧栏标签：搜索词过滤后最多画 300 条，其余用搜索收窄 */
+  const tagNeedle = tagQuery.trim().toLowerCase();
+  const tagMatches = tagNeedle ? tags.filter((one) => one.tag.toLowerCase().includes(tagNeedle)) : tags;
+  const visibleTags = tagMatches.slice(0, TAG_RENDER_MAX);
   /* how far the shared player has played, as the waveform reads it */
   const playedOf = (asset: SfxAsset): number =>
     (audioPlayer.item?.id === previewId(asset, scope) && audioPlayer.duration > 0
@@ -1038,6 +1250,13 @@ export function SfxLibraryPanel({ audioPlayer, onAdd, scope = 'sfx' }: { audioPl
                   onContextMenu={(e) => { if (root.eagle) return; e.preventDefault(); e.stopPropagation(); setMenu({ x: e.clientX, y: e.clientY, root: root.path, rel: '' }); }}
                   onDragOver={(e) => {
                     if (root.eagle) return;
+                    if (hasFolderDrag(e.dataTransfer)) {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      e.dataTransfer.dropEffect = 'move';
+                      if (dropAt !== key) setDropAt(key);
+                      return;
+                    }
                     if (isFileDrag(e.dataTransfer)) {
                       e.preventDefault();
                       e.stopPropagation();
@@ -1050,6 +1269,14 @@ export function SfxLibraryPanel({ audioPlayer, onAdd, scope = 'sfx' }: { audioPl
                   onDragLeave={() => setDropAt((held) => (held === key ? null : held))}
                   onDrop={(e) => {
                     if (root.eagle) return;
+                    const carried = readFolderDrag(e.dataTransfer);
+                    if (carried) {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      setDropAt(null);
+                      if (carried.root === root.path) moveFolderNow(carried, '');
+                      return;
+                    }
                     if (isFileDrag(e.dataTransfer)) {
                       importDropped(e, root.path, '');
                       return;
@@ -1085,6 +1312,44 @@ export function SfxLibraryPanel({ audioPlayer, onAdd, scope = 'sfx' }: { audioPl
               </React.Fragment>
             );
           })}
+          {/* 标签区：Eagle 式「点标签即筛」。多个标签是交集；清单带素材数，可搜 */}
+          <div className="mt-2 border-t border-[var(--border)] pt-1">
+            <button type="button" onClick={() => setTagsOpen((on) => !on)} aria-expanded={tagsOpen}
+              aria-label={t('audioWork.sfxLib.tagsAriaLabel')}
+              className="flex w-full items-center gap-1 rounded px-1 py-1 text-[11px] font-medium text-[var(--text-faint)] hover:text-[var(--text)]">
+              {tagsOpen ? <ChevronDown size={11} /> : <ChevronRight size={11} />}
+              <Tag size={11} />
+              <span className="truncate">{t('audioWork.sfxLib.tagSection')}</span>
+              {tagFilter.length ? (
+                <span className="ml-auto rounded bg-[var(--bg-pressed)] px-1 text-[10px] tabular-nums text-[var(--text-muted)]">{tagFilter.length}</span>
+              ) : null}
+            </button>
+            {tagsOpen ? (
+              <div className="px-1 pb-1">
+                <input value={tagQuery} onChange={(e) => setTagQuery(e.target.value)}
+                  placeholder={t('audioWork.sfxLib.tagSearchPlaceholder')} aria-label={t('audioWork.sfxLib.tagSearchPlaceholder')}
+                  className="h-6 w-full rounded bg-[var(--bg-field)] px-1.5 text-[11px] text-[var(--text)] outline-none placeholder:text-[var(--text-faint)] focus:ring-1 focus:ring-[var(--accent)]" />
+                <div className="mt-1 max-h-56 overflow-y-auto">
+                  {visibleTags.map((one) => {
+                    const on = tagFilter.includes(one.tag);
+                    return (
+                      <button key={one.tag} type="button" onClick={() => toggleTag(one.tag)} aria-pressed={on}
+                        title={one.tag}
+                        className={`flex w-full items-center gap-1 rounded px-1 py-1 text-left text-[11.5px] ${on ? 'bg-[var(--bg-pressed)] font-medium text-[var(--accent)]' : 'text-[var(--text)] hover:bg-[var(--bg-hover)]'}`}>
+                        <span className="min-w-0 flex-1 truncate">{one.tag}</span>
+                        <span className="shrink-0 text-[10px] tabular-nums text-[var(--text-faint)]">{one.count}</span>
+                      </button>
+                    );
+                  })}
+                  {!visibleTags.length ? (
+                    <p className="px-1 py-1 text-[11px] text-[var(--text-faint)]">
+                      {tags.length ? t('audioWork.sfxLib.tagNoMatch') : t('audioWork.sfxLib.tagEmpty')}
+                    </p>
+                  ) : null}
+                </div>
+              </div>
+            ) : null}
+          </div>
         </nav>
         <div
           data-sfx-folder-resizer
@@ -1166,6 +1431,11 @@ export function SfxLibraryPanel({ audioPlayer, onAdd, scope = 'sfx' }: { audioPl
               <span className="min-w-0 flex-1 truncate text-[11.5px] tabular-nums text-[var(--text-muted)]">
                 {t('audioWork.sfxLib.selectionCount').replace('{n}', String(selected.size))}
               </span>
+              <button type="button" onClick={() => { setTagEditor((on) => !on); setTagDraft(''); }} disabled={tagBusy}
+                aria-pressed={tagEditor} aria-busy={tagBusy}
+                className="flex h-7 shrink-0 items-center gap-1 rounded px-1.5 text-[11.5px] text-[var(--text)] hover:bg-[var(--bg-hover)] disabled:opacity-50">
+                <Tag size={12} />{t('audioWork.sfxLib.tagEdit')}
+              </button>
               <button type="button" onClick={openMove}
                 className="flex h-7 shrink-0 items-center gap-1 rounded px-1.5 text-[11.5px] text-[var(--text)] hover:bg-[var(--bg-hover)]">
                 <FolderInput size={12} />{t('audioWork.sfxLib.moveTo')}
@@ -1187,6 +1457,21 @@ export function SfxLibraryPanel({ audioPlayer, onAdd, scope = 'sfx' }: { audioPl
             </div>
           ) : null}
           {/* 移动到…：列出现有文件夹，点一个就整批挪过去 */}
+          {/* 活动标签：每个都能单个去掉，也能一次清空（筛选条与侧栏同源） */}
+          {tagFilter.length ? (
+            <div className="relative z-10 mx-3 mb-1 flex min-h-7 shrink-0 flex-wrap items-center gap-1 rounded-md bg-[var(--bg-field)] px-2 py-1">
+              {tagFilter.map((tag) => (
+                <button key={tag} type="button" onClick={() => toggleTag(tag)} title={t('audioWork.sfxLib.tagRemove')}
+                  className="flex items-center gap-1 rounded bg-[var(--bg-pressed)] px-1.5 py-0.5 text-[11px] text-[var(--text)] hover:text-[var(--err)]">
+                  {tag}<X size={9} />
+                </button>
+              ))}
+              <button type="button" onClick={() => setTagFilter([])}
+                className="ml-auto shrink-0 text-[11px] text-[var(--text-faint)] hover:text-[var(--text)]">
+                {t('audioWork.sfxLib.filterTagsClear')}
+              </button>
+            </div>
+          ) : null}
           {moving ? (
             <div className="absolute right-3 top-11 z-30 w-[220px] rounded-md border border-[var(--border)] bg-[var(--bg-raised)] p-1 shadow-[var(--shadow-lg)]">
               <p className="px-2 py-1 text-[11px] font-medium text-[var(--text-faint)]">{t('audioWork.sfxLib.moveToTitle')}</p>
@@ -1206,6 +1491,41 @@ export function SfxLibraryPanel({ audioPlayer, onAdd, scope = 'sfx' }: { audioPl
                 className="mt-1 w-full rounded px-2 py-1 text-left text-[11.5px] text-[var(--text-muted)] hover:bg-[var(--bg-hover)]">
                 {t('audioWork.sfxLib.cancel')}
               </button>
+            </div>
+          ) : null}
+          {/* 多选打标签：输入回车即加；已有标签逐个可去，也能一次清空（ucs: 系统标签不动） */}
+          {tagEditor && selected.size ? (
+            <div className="absolute right-3 top-11 z-30 w-[240px] rounded-md border border-[var(--border)] bg-[var(--bg-raised)] p-2 shadow-[var(--shadow-lg)]">
+              <p className="pb-1 text-[11px] font-medium text-[var(--text-faint)]">
+                {t('audioWork.sfxLib.tagEditorTitle').replace('{n}', String(selected.size))}
+              </p>
+              <form onSubmit={(e) => { e.preventDefault(); addTagToChosen(); }}>
+                <input autoFocus value={tagDraft} onChange={(e) => setTagDraft(e.target.value)} disabled={tagBusy}
+                  placeholder={t('audioWork.sfxLib.tagInputPlaceholder')} aria-label={t('audioWork.sfxLib.tagInputPlaceholder')}
+                  className="h-7 w-full rounded bg-[var(--bg-field)] px-2 text-[11.5px] text-[var(--text)] outline-none placeholder:text-[var(--text-faint)] focus:ring-1 focus:ring-[var(--accent)] disabled:opacity-60" />
+              </form>
+              <div className="mt-1 flex max-h-28 flex-wrap gap-1 overflow-y-auto">
+                {chosenTags.map((tag) => (
+                  <span key={tag} className="flex items-center gap-0.5 rounded bg-[var(--bg-pressed)] px-1.5 py-0.5 text-[11px] text-[var(--text)]">
+                    <span className="max-w-[140px] truncate">{tag}</span>
+                    <button type="button" onClick={() => tagChosen('remove', [tag])} disabled={tagBusy}
+                      aria-label={t('audioWork.sfxLib.tagRemove')}
+                      className="text-[var(--text-faint)] hover:text-[var(--err)] disabled:opacity-40"><X size={9} /></button>
+                  </span>
+                ))}
+                {!chosenTags.length ? <p className="px-1 text-[11px] text-[var(--text-faint)]">{t('audioWork.sfxLib.tagEmpty')}</p> : null}
+              </div>
+              <div className="mt-1 flex items-center gap-1">
+                <button type="button" onClick={() => tagChosen('replace', [])} disabled={tagBusy || !chosenTags.length}
+                  className="rounded px-1.5 py-1 text-[11px] text-[var(--text-muted)] hover:bg-[var(--bg-hover)] disabled:opacity-40">
+                  {t('audioWork.sfxLib.tagClearSelection')}
+                </button>
+                <button type="button" onClick={() => { setTagEditor(false); setTagDraft(''); }}
+                  className="ml-auto rounded px-1.5 py-1 text-[11px] text-[var(--text-muted)] hover:bg-[var(--bg-hover)]">
+                  {t('audioWork.sfxLib.cancel')}
+                </button>
+              </div>
+              {tagBusy ? <p className="pt-1 text-[10.5px] text-[var(--text-faint)]">{t('audioWork.sfxLib.tagBusy')}</p> : null}
             </div>
           ) : null}
           {/* 从系统拖进来：整块列表发亮，说明会复制一份进来 */}

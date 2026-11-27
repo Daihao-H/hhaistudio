@@ -6,9 +6,9 @@ import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { flushAll } from './lib/json-store.mjs';
-import { belongsToRoot } from './lib/media-files.mjs';
+import { belongsToRoot, isAudioPath } from './lib/media-files.mjs';
 import { HttpError, json } from './http.mjs';
-import { counts, fileInRoots, indexLibrary, init, libraryPage, libraryPageSemantic, readAnalysesByIds, readLibraryRoots, sfxLibraryRoute, syncLibraryRoots, upsertAnalyses, upsertLibrary, upsertLibraryRoot, writeAnalysis } from './sfx-library.mjs';
+import { counts, fileInRoots, indexLibrary, init, libraryPage, libraryPageSemantic, listTags, moveLibraryFolder, readAnalysesByIds, readLibraryRoots, setAssetsUcs, setAssetTags, sfxLibraryRoute, syncLibraryRoots, upsertAnalyses, upsertLibrary, upsertLibraryRoot, writeAnalysis } from './sfx-library.mjs';
 import { _resetForTest } from './sfx-semantic.mjs';
 import { compareFuse, fuseScore, rankFallback } from '../ui/src/components/library/sfx/lib/match.ts';
 
@@ -818,4 +818,85 @@ test('Eagle .library: 扫描进索引时自动带出分类和标签，且根被�
   assert.deepEqual(item.tags, ['夜晚']);
   assert.equal(item.duration, 3.5);
   assert.equal(readLibraryRoots().find((one) => one.path === dir)?.eagle, true);
+});
+
+test('标签：自定义标签可加 / 去 / 覆盖，ucs: 系统标签受保护，清单带计数', () => {
+  sounds('tag1', { 'tag-a.wav': wav(8), 'tag-b.wav': wav(9), 'tag-c.wav': wav(10) });
+  indexLibrary();
+  const items = libraryPage({ q: 'tag-' }).items;
+  const a = items.find((one) => one.name === 'tag-a');
+  const b = items.find((one) => one.name === 'tag-b');
+  assert.ok(a && b);
+
+  /* 空白、重复、ucs: 前缀都被窄化掉；两条素材各加一次。标签名带 r9- 前缀，
+     避免与前面用例（Eagle 里的「夜晚」等）撞计数 */
+  const added = setAssetTags({ ids: [a.id, b.id], tags: ['r9-rain', ' r9-rain ', 'r9-night', '', 'ucs:ambience'], mode: 'add' });
+  assert.equal(added.changed, 2);
+  assert.deepEqual(libraryPage({ q: 'tag-a' }).items[0].tags, ['r9-rain', 'r9-night']);
+
+  /* 清单：两个计数都对，顺序按计数降序 */
+  const listed = listTags().tags;
+  assert.equal(listed.find((one) => one.tag === 'r9-rain')?.count, 2);
+  assert.equal(listed.find((one) => one.tag === 'r9-night')?.count, 2);
+  assert.ok(!listed.some((one) => one.tag === 'ucs:ambience'), 'ucs: 标签不许从手动入口写进来');
+
+  /* 多标签 = 交集 */
+  assert.equal(libraryPage({ tags: ['r9-rain', 'r9-night'] }).total, 2);
+  setAssetTags({ ids: [a.id], tags: ['r9-night'], mode: 'remove' });
+  assert.deepEqual(libraryPage({ q: 'tag-a' }).items[0].tags, ['r9-rain']);
+  assert.equal(libraryPage({ tags: ['r9-rain', 'r9-night'] }).total, 1, '去掉一个后只剩 b 同时命中');
+
+  /* replace 只覆盖用户标签；UCS 系统标签原样保留在最前 */
+  setAssetsUcs([{ assetId: a.id, catId: 'RAIN' }]);
+  setAssetTags({ ids: [a.id], tags: ['钢琴'], mode: 'replace' });
+  assert.deepEqual(libraryPage({ q: 'tag-a' }).items[0].tags, ['ucs:RAIN', '钢琴']);
+
+  /* 空列表 + remove 清空用户标签，不留下空数组 */
+  setAssetTags({ ids: [a.id], tags: ['钢琴'], mode: 'remove' });
+  assert.deepEqual(libraryPage({ q: 'tag-a' }).items[0].tags, ['ucs:RAIN']);
+});
+
+test('文件夹移动：拖到另一文件夹 / 根，自身与子目录、重名都拒绝，索引跟着换', async () => {
+  const dir = sounds('movef', {
+    'a/one.wav': wav(8), 'a/two.wav': wav(9), 'a/inner/three.wav': wav(10), 'b/keep.wav': wav(11),
+  });
+  indexLibrary();
+  const { base, close } = await startApi();
+  try {
+    /* a 整体搬进 b，子目录跟着走 */
+    const moved = await call(base, 'POST', 'folders/move', { root: dir, from: 'a', to: 'b' });
+    assert.equal(moved.status, 200);
+    const done = await moved.json();
+    assert.equal(done.to, 'b/a');
+    assert.ok(existsSync(join(dir, 'b', 'a', 'inner', 'three.wav')));
+    assert.ok(!existsSync(join(dir, 'a')));
+    assert.equal(libraryPage({ folder: 'b/a' }).total, 3, '索引里的目录跟着换');
+
+    /* 搬回根 */
+    const back = await call(base, 'POST', 'folders/move', { root: dir, from: 'b/a', to: '' });
+    assert.equal(back.status, 200);
+    assert.ok(existsSync(join(dir, 'a', 'one.wav')));
+
+    /* 移到自身 / 自己的子目录：400 */
+    assert.equal((await call(base, 'POST', 'folders/move', { root: dir, from: 'a', to: 'a' })).status, 400);
+    assert.equal((await call(base, 'POST', 'folders/move', { root: dir, from: 'a', to: 'a/inner' })).status, 400);
+
+    /* 目标下已有同名文件夹：400，源保持不动 */
+    await call(base, 'POST', 'folders', { root: dir, path: 'b/a' });
+    assert.equal((await call(base, 'POST', 'folders/move', { root: dir, from: 'a', to: 'b' })).status, 400);
+    assert.ok(existsSync(join(dir, 'a', 'one.wav')));
+
+    /* 直接调函数也走同一套规矩 */
+    assert.throws(() => moveLibraryFolder(dir, 'a', 'a/inner'), /子目录/);
+  } finally {
+    await close();
+  }
+});
+
+test('常见音频格式：wav/mp3/flac/aac/m4a/ogg/oga/opus/aiff/aif/wma/caf 都算音频', () => {
+  for (const ext of ['wav', 'mp3', 'flac', 'aac', 'm4a', 'ogg', 'oga', 'opus', 'aiff', 'aif', 'wma', 'caf']) {
+    assert.equal(isAudioPath(`C:\\sounds\\clip.${ext.toUpperCase()}`), true, ext);
+  }
+  assert.equal(isAudioPath('C:\\sounds\\notes.txt'), false);
+  assert.equal(isAudioPath('C:\\sounds\\no-extension'), false);
 });

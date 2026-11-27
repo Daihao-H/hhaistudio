@@ -772,6 +772,66 @@ function setAssetsUcs(items) {
   return changed
 }
 
+/** 手动标签的规矩：单条最长 64 字、每个素材最多 32 个（Eagle 的重标签用户也够用，异常输入不至于撑爆索引） */
+const TAG_MAX_LENGTH = 64
+const TAGS_PER_ASSET_MAX = 32
+
+/**
+ * 手动标签的窄化：trim、丢空、去重、截断超长。
+ * `ucs:` 是 UCS 分类的系统标签，只能由 setAssetsUcs 写，手动入口一律丢弃。
+ */
+function cleanTags(rawList) {
+  const out = []
+  for (const raw of Array.isArray(rawList) ? rawList : []) {
+    const tag = String(raw ?? '').trim()
+    if (!tag || tag.startsWith('ucs:')) continue
+    const clipped = tag.length > TAG_MAX_LENGTH ? tag.slice(0, TAG_MAX_LENGTH) : tag
+    if (out.includes(clipped) || out.length >= TAGS_PER_ASSET_MAX) continue
+    out.push(clipped)
+  }
+  return out
+}
+
+/**
+ * 给一批素材加 / 去 / 覆盖标签（Eagle 式的自定义标签）。
+ *
+ * mode：`add`（缺省，追加）、`remove`（去掉给定标签）、`replace`（整体覆盖用户标签）。
+ * `ucs:` 系统标签在任何模式下都原样保留在数组最前面，与本文件既有「标签双写」口径一致。
+ * 不存在的 id、别的 scope 的 id 静默跳过：批量打标时一条坏 id 不该让整批失败。
+ *
+ * @param {{ids?: unknown, tags?: unknown, mode?: unknown}} body
+ */
+function setAssetTags(body) {
+  ensureReady()
+  const ids = Array.isArray(body?.ids) ? body.ids.filter((id) => typeof id === 'string' && id) : []
+  const incoming = cleanTags(body?.tags)
+  const mode = body?.mode === 'remove' || body?.mode === 'replace' ? body.mode : 'add'
+  let changed = 0
+  for (const id of ids) {
+    const row = state.assets.get(id)
+    if (!row || !inScope(row)) continue
+    const prev = state.tags.get(id) ?? []
+    const system = prev.filter((tag) => String(tag).startsWith('ucs:'))
+    const mine = prev.filter((tag) => !String(tag).startsWith('ucs:'))
+    let user
+    if (mode === 'replace') {
+      user = [...incoming]
+    } else if (mode === 'remove') {
+      user = mine.filter((tag) => !incoming.includes(tag))
+    } else {
+      user = [...mine]
+      for (const tag of incoming) if (!user.includes(tag)) user.push(tag)
+    }
+    const next = [...system, ...user]
+    if (sameList(prev, next)) continue
+    if (next.length) state.tags.set(id, next)
+    else state.tags.delete(id)
+    changed += 1
+  }
+  if (changed) bump()
+  return { changed, version: state.revision }
+}
+
 function dropAsset(assetId) {
   state.assets.delete(assetId)
   state.tags.delete(assetId)
@@ -1272,28 +1332,70 @@ function filterIndex() {
 function filterAssetIds(args) {
   ensureReady()
   const folder = normalizeFolderPath((args && args.folder) || '')
-  const tag = String((args && args.tag) || '').trim()
-  if (!folder && !tag) return []
+  const tags = tagListOf(args)
+  if (!folder && !tags.length) return []
   const index = filterIndex()
   const byFolder = folder ? index.folders.get(folder) : null
-  const byTag = tag ? index.tags.get(tag) : null
+  const byTag = tags.map((tag) => index.tags.get(tag) ?? null)
   if (folder && !byFolder) return []
-  if (tag && !byTag) return []
+  /* 任一标签没有命中素材：交集必为空，直接收口 */
+  if (byTag.some((set) => !set)) return []
   const raw = args && args.limit
   const limit = Number.isInteger(raw) && raw > 0 ? Math.min(raw, FILTER_LIMIT_MAX) : FILTER_LIMIT_MAX
   const out = []
   for (const asset of sortedAssets()) {
     if (byFolder && !byFolder.has(asset.id)) continue
-    if (byTag && !byTag.has(asset.id)) continue
+    if (byTag.some((set) => !set.has(asset.id))) continue
     out.push(asset.id)
     if (out.length >= limit) break
   }
   if (out.length >= FILTER_LIMIT_MAX) {
     console.warn(
-      `[haisfx:library] 筛选结果触到 ${FILTER_LIMIT_MAX} 上限，后面的没送出：folder=${folder} tag=${tag}`,
+      `[haisfx:library] 筛选结果触到 ${FILTER_LIMIT_MAX} 上限，后面的没送出：folder=${folder} tags=${tags.join(',')}`,
     )
   }
   return out
+}
+
+/**
+ * 筛选用的标签列表：`tags`（数组，多个按 AND 取交集）与旧 `tag`（单值）都收，
+ * trim / 去空 / 去重后原样比较（不转小写，与外壳 `seen == tag` 同口径）。
+ */
+function tagListOf(args) {
+  const raw = Array.isArray(args?.tags) ? [...args.tags] : []
+  raw.push(args?.tag)
+  const out = []
+  for (const item of raw) {
+    const tag = String(item ?? '').trim()
+    if (tag && !out.includes(tag)) out.push(tag)
+  }
+  return out
+}
+
+/** 标签清单最多回多少条：异常库（几十万脏标签）不该把一帧撑爆 */
+const TAG_LIST_MAX = 5000
+
+/**
+ * 当前库的标签清单（普通标签 + AI 标签），带命中素材数 —— 侧栏标签区与标签检索都用它。
+ * 顺序：素材数降序 → 标签名（中文按拼音）。计数与筛选同源（filterIndex），
+ * 因此点一个标签看到的条数与侧栏上的数字必然一致。
+ */
+function listTags() {
+  ensureReady()
+  if (state.tagListCache && state.tagListCache.rev === state.revision
+    && state.tagListCache.scope === currentScope()) {
+    return { tags: state.tagListCache.tags }
+  }
+  const index = filterIndex()
+  const out = []
+  for (const [tag, ids] of index.tags) {
+    if (!ids.size) continue
+    out.push({ tag, count: ids.size })
+  }
+  out.sort((a, b) => b.count - a.count || a.tag.localeCompare(b.tag, 'zh-Hans-CN'))
+  const tags = out.slice(0, TAG_LIST_MAX)
+  state.tagListCache = { rev: state.revision, scope: currentScope(), tags }
+  return { tags }
 }
 
 // ---------------------------------------------------------------- 存储信息
@@ -1424,7 +1526,7 @@ function libraryPage(query = {}) {
   const limit = numberFrom(query.limit, PAGE_DEFAULT, PAGE_MAX) || PAGE_DEFAULT
   const q = String(query.q ?? '').trim()
   const folder = String(query.folder ?? '').trim()
-  const tag = String(query.tag ?? '').trim()
+  const tags = tagListOf(query)
   const secRaw = String(query.sec ?? '').trim()
   // 空 sec 完全走老路；给了就必须是 (0,3600] 的有限数，非法直接 400
   const sortBySec = secRaw !== ''
@@ -1434,8 +1536,8 @@ function libraryPage(query = {}) {
   }
   /** @type {string[] | null} */
   let ids = q ? searchAssets('', q, FILTER_LIMIT_MAX) : null
-  if (folder || tag) {
-    const chosen = new Set(filterAssetIds({ folder, tag }))
+  if (folder || tags.length) {
+    const chosen = new Set(filterAssetIds({ folder, tags }))
     ids = ids ? ids.filter((id) => chosen.has(id)) : [...chosen]
   }
   // rows 此刻已是「既有」顺序（关键词分→名称 或 createdAt→名称），拿它当同差的次级序
@@ -1472,7 +1574,7 @@ async function libraryPageSemantic(query = {}) {
   const limit = numberFrom(query.limit, PAGE_DEFAULT, PAGE_MAX) || PAGE_DEFAULT
   const q = String(query.q ?? '').trim()
   const folder = String(query.folder ?? '').trim()
-  const tag = String(query.tag ?? '').trim()
+  const tags = tagListOf(query)
   const secRaw = String(query.sec ?? '').trim()
   const sec = secRaw !== '' ? Number(secRaw) : 0
   if (secRaw !== '' && (!Number.isFinite(sec) || sec <= 0 || sec > 3600)) {
@@ -1482,8 +1584,8 @@ async function libraryPageSemantic(query = {}) {
   const scored = searchScored('', q, FILTER_LIMIT_MAX)
   const scoreOf = new Map(scored.map(([id, score]) => [id, score]))
   let ids = scored.map(([id]) => id)
-  if (folder || tag) {
-    const chosen = new Set(filterAssetIds({ folder, tag }))
+  if (folder || tags.length) {
+    const chosen = new Set(filterAssetIds({ folder, tags }))
     ids = ids.filter((id) => chosen.has(id))
   }
   const rows = ids.map((id) => state.assets.get(id)).filter(Boolean)
@@ -1896,6 +1998,68 @@ function moveLibraryAssets(rootRaw, fromsRaw, toRaw) {
   return { moved, failed, version: state.revision }
 }
 
+/**
+ * 把整个文件夹移到另一个文件夹下（to 为空 = 根目录）—— 侧栏拖拽文件夹的服务端。
+ *
+ * 拒绝：源不存在、目标不存在、移到自身 / 自己的子目录、目标下有同名文件夹。
+ * 同盘 rename；跨盘（EXDEV）cpSync + rmSync。移动后重扫一次，索引里的 folder 随之更新。
+ */
+function moveLibraryFolder(rootRaw, fromRaw, toRaw) {
+  const rootPath = registeredRoot(rootRaw)
+  const fromSegments = relativeFolderSegments(fromRaw, '源文件夹')
+  const fromDir = confinedUnderRoot(rootPath, path.join(rootPath, ...fromSegments), '源文件夹')
+  if (!directoryExists(fromDir)) throw new HttpError(400, `文件夹不存在：${fromSegments.join('/')}`)
+  const toText = typeof toRaw === 'string' ? toRaw.trim() : ''
+  const toSegments = toText ? relativeFolderSegments(toRaw, '目标文件夹') : []
+  const toDir = confinedUnderRoot(
+    rootPath,
+    toSegments.length ? path.join(rootPath, ...toSegments) : rootPath,
+    '目标文件夹',
+  )
+  if (!directoryExists(toDir)) {
+    throw new HttpError(400, toSegments.length ? `目标文件夹不存在：${toSegments.join('/')}（请先新建）` : '目标根目录不存在')
+  }
+  const name = fromSegments[fromSegments.length - 1]
+  if (pathKey(fromDir) === pathKey(toDir)) throw new HttpError(400, '文件夹已经在目标位置里了')
+  if (insideOf(fromDir, toDir)) throw new HttpError(400, '不能把文件夹移动到它自己或它的子目录里')
+  const dest = path.join(toDir, name)
+  /* 原地不动：拖回同一个父目录，按成功处理，不做任何磁盘操作 */
+  if (pathKey(dest) === pathKey(fromDir)) {
+    return {
+      from: fromSegments.join('/'),
+      to: fromSegments.join('/'),
+      folder: fromSegments.join('/'),
+      path: fromDir.replace(/\\/g, '/'),
+      version: state.revision,
+    }
+  }
+  if (fs.existsSync(dest)) {
+    throw new HttpError(400, `目标位置已有同名文件夹：${toSegments.length ? `${toSegments.join('/')}/` : ''}${name}`)
+  }
+  try {
+    fs.renameSync(fromDir, dest)
+  } catch (error) {
+    if (error && error.code === 'EXDEV') {
+      try {
+        fs.cpSync(fromDir, dest, { recursive: true })
+        fs.rmSync(fromDir, { recursive: true, force: false })
+      } catch (fallback) {
+        throw new HttpError(400, `移动文件夹失败：${fallback.message}`)
+      }
+    } else {
+      throw new HttpError(400, `移动文件夹失败：${error.message}`)
+    }
+  }
+  indexLibrary(true)
+  return {
+    from: fromSegments.join('/'),
+    to: [...toSegments, name].join('/'),
+    folder: [...toSegments, name].join('/'),
+    path: dest.replace(/\\/g, '/'),
+    version: state.revision,
+  }
+}
+
 // ---------------------------------------------------------------- 导入与移出库
 
 /** 导入走目录时最多看多深、最多收多少个文件（一次拖进一颗盘的根也不至于把服务端拖死） */
@@ -2196,7 +2360,8 @@ async function handleLibraryRoute(req, res, parts) {
     })
   }
   if (!parts.length && req.method === 'GET') {
-    const asked = { offset: query.get('offset'), limit: query.get('limit'), q: query.get('q'), folder: query.get('folder'), tag: query.get('tag'), sec: query.get('sec') }
+    /* tag 可重复：`?tag=a&tag=b` 是「同时有 a 和 b」的交集（旧单参数行为不变） */
+    const asked = { offset: query.get('offset'), limit: query.get('limit'), q: query.get('q'), folder: query.get('folder'), tags: query.getAll('tag'), sec: query.get('sec') }
     // semantic=1 且有查询词才走语义融合；无 q 跳过语义（§4.7.1），老调用方零感知
     const page = query.get('semantic') === '1' && String(asked.q ?? '').trim()
       ? await libraryPageSemantic(asked)
@@ -2244,6 +2409,22 @@ async function handleLibraryRoute(req, res, parts) {
   if (parts.length === 2 && parts[0] === 'folders' && parts[1] === 'rename' && req.method === 'POST') {
     const body = /** @type {{ root?: unknown, path?: unknown, name?: unknown }} */ (await readJson(req) ?? {})
     return json(res, 200, { ok: true, ...renameLibraryFolder(body.root, body.path, body.name) })
+  }
+  /* 拖拽文件夹：移动整个目录到另一目录（to 为空 = 根）。Eagle 的目录由 Eagle 管，这里拒绝 */
+  if (parts.length === 2 && parts[0] === 'folders' && parts[1] === 'move' && req.method === 'POST') {
+    const body = /** @type {{ root?: unknown, from?: unknown, to?: unknown }} */ (await readJson(req) ?? {})
+    if (isEagleLibrary(registeredRoot(body.root))) {
+      throw new HttpError(400, 'Eagle 库的文件夹由 Eagle 管理，不能在 Studio 里移动')
+    }
+    return json(res, 200, { ok: true, ...moveLibraryFolder(body.root, body.from, body.to) })
+  }
+  /* 标签：清单（侧栏标签区）与批量增删改（多选后打标） */
+  if (parts.length === 1 && parts[0] === 'tags' && req.method === 'GET') {
+    return json(res, 200, listTags())
+  }
+  if (parts.length === 1 && parts[0] === 'tags' && req.method === 'POST') {
+    const body = /** @type {{ ids?: unknown, tags?: unknown, mode?: unknown }} */ (await readJson(req) ?? {})
+    return json(res, 200, { ok: true, ...setAssetTags(body) })
   }
   if (parts.length === 1 && parts[0] === 'folders' && req.method === 'POST') {
     const body = /** @type {{ root?: unknown, path?: unknown }} */ (await readJson(req) ?? {})
@@ -2334,6 +2515,7 @@ export {
   readSearchSignatures,
   searchAssets,
   filterAssetIds,
+  listTags,
   counts,
   // 写
   upsertLibrary,
@@ -2344,6 +2526,8 @@ export {
   recordAnalysisFailures,
   clearAnalysisFailures,
   setAssetsUcs,
+  setAssetTags,
+  moveLibraryFolder,
   deleteLibraryAssets,
   deleteLibraryAssetsByPaths,
   upsertLibraryRoot,

@@ -7,7 +7,11 @@
 import fs from 'node:fs'
 import path from 'node:path'
 
-const AUDIO_EXTENSIONS = ['wav', 'mp3', 'flac', 'aac', 'm4a', 'ogg', 'oga', 'opus', 'aiff', 'aif']
+const AUDIO_EXTENSIONS = [
+  'wav', 'mp3', 'flac', 'aac', 'm4a', 'ogg', 'oga', 'opus', 'aiff', 'aif',
+  /* 工作台常见但早期漏掉的两种：Windows 录音 / 工程导出的 wma，Apple 的 caf */
+  'wma', 'caf',
+]
 const VIDEO_EXTENSIONS = ['mp4', 'mov', 'mkv', 'avi', 'webm', 'm4v', 'mpg', 'mpeg']
 
 const JUNK_DIRS = new Set([
