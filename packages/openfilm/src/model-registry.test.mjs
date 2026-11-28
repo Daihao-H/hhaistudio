@@ -104,8 +104,7 @@ test('E3-d: a folder over the file limit is read partially, quickly, and says so
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
-test('E3-e: a relative path that would climb out is refused, in every shape', () => {
-  const root = tree({ 'weights/ok.gguf': 'x' });
+test('E3-e: a relative path that would climb out is refused, in every shape', () => {  const root = tree({ 'weights/ok.gguf': 'x' });
   try {
     for (const rel of ['../ok.gguf', '..\\ok.gguf', 'weights/../../ok.gguf', 'C:\\Windows\\evil.gguf', '\\\\server\\share\\x.gguf', '']) {
       assert.equal(relPathSafe(rel), false, rel);
@@ -117,5 +116,23 @@ test('E3-e: a relative path that would climb out is refused, in every shape', ()
     const legacy = `scan:${encodeURIComponent(join(root, 'weights', 'ok.gguf'))}`;
     assert.equal(scanRef(legacy)?.legacy, true);
     assert.ok(modelPathOf(legacy));
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test('a voice service install (VoiceLab, IndexTTS 2) is not a folder of models', () => {
+  const root = tree({
+    'BreezeTTS2_V3/python/python.exe': 'p',
+    'BreezeTTS2_V3/app/server/app.py': 'a',
+    'BreezeTTS2_V3/app/weights/breeze-tts-2/model.safetensors': 'w',
+    'IndexTTS2.0_v4/server.py': 's',
+    'IndexTTS2.0_v4/start_server.bat': 'b',
+    'IndexTTS2.0_v4/checkpoints/gpt.pth': 'g',
+    'IndexTTS2.0_v4/checkpoints/s2mel.pth': 'm',
+    'keep/moss-tts-nano-100m-q8_0.gguf': 'k',
+  });
+  try {
+    const { entries } = scanModels({ roots: [root], fresh: true });
+    assert.deepEqual(entries.map((one) => one.relPath), ['keep/moss-tts-nano-100m-q8_0.gguf']);
+    assert.ok(!entries.some((one) => one.family === 'index_tts2' || one.family === 'breeze_tts'));
   } finally { rmSync(root, { recursive: true, force: true }); }
 });

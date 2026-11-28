@@ -128,11 +128,27 @@ function bytesText(bytes: number): string {
 
 /**
  * E-P3-02/03/04：`addRoot` 之前的前端预校验。null = 通过；'duplicate' = 归一化后与已登记目录重复；
- * 'invalid' = 其余一切不合法（空、UNC、非盘符绝对路径、超 260 字符、含 `<>:"|?*`）。不合法就不发请求，
- * 中文提示由调用方按返回值取 key——服务端的英文报错永远不直接渲染。
+/**
+ * 人选中的文件夹先归一：Explorer「复制文件地址」带的外层引号、`\\?\`（含 `\\?\UNC\`）前缀、末尾分隔符都去掉。
+ * 服务端 sfx-library.mjs 的 normalizeRootPath 是同一口径。
+ */
+export function normalizeFolderPath(at: string): string {
+  let text = String(at ?? '').trim();
+  if (text.length >= 2 && ((text.startsWith('"') && text.endsWith('"')) || (text.startsWith("'") && text.endsWith("'")))) {
+    text = text.slice(1, -1).trim();
+  }
+  if (/^\\\\\?\\UNC\\/i.test(text)) text = `\\\\${text.slice(8)}`;
+  else if (text.startsWith('\\\\?\\')) text = text.slice(4);
+  if (/^[a-zA-Z]:$/.test(text)) return text;
+  return text.replace(/[\\/]+$/, '');
+}
+
+/**
+ * 'duplicate' = 同一个根已经登记过；'invalid' = 空、UNC、非盘符绝对路径、超 260 字符、含 `<>:"|?*`。
+ * 不合法就不发请求，中文提示由调用方按返回值取 key——服务端的英文报错永远不直接渲染。
  */
 export function pathProblem(at: string, roots: readonly Root[]): 'duplicate' | 'invalid' | null {
-  const path = at.trim();
+  const path = normalizeFolderPath(at);
   if (!path) return 'invalid';
   if (path.startsWith('\\\\') || path.startsWith('//')) return 'invalid'; // UNC 不属于「本机文件夹」语义
   if (!/^[a-zA-Z]:[\\/]/.test(path)) return 'invalid';                    // Windows 盘符绝对路径语义
@@ -1002,7 +1018,8 @@ export function SfxLibraryPanel({ audioPlayer, onAdd, scope = 'sfx' }: { audioPl
       setProblem(t(bad === 'duplicate' ? 'audioWork.sfxLib.duplicate' : 'audioWork.sfxLib.pathInvalid'));
       return;
     }
-    void addRoot(at.trim(), true, scope).then((found) => {
+    const folderPath = normalizeFolderPath(at);
+    void addRoot(folderPath, true, scope).then((found) => {
       setRoots(found);
       setTyping(false);
       setPath('');
@@ -1010,7 +1027,7 @@ export function SfxLibraryPanel({ audioPlayer, onAdd, scope = 'sfx' }: { audioPl
       setFolderRoot(null);
       /* a folder just added has nothing indexed yet: it is walked now, not on the next visit */
       scan();
-    }, () => setProblem(t('audioWork.sfxLib.genericError')));
+    }, (error) => setProblem(error instanceof Error && error.message ? error.message : t('audioWork.sfxLib.genericError')));
   };
 
   /* the system's own picker; without it (Studio in a browser, 501) the path is typed */

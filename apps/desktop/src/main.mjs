@@ -908,6 +908,18 @@ async function runStudio(env) {
   if (stage && !stage.view.webContents.isDestroyed()) await stage.view.webContents.loadURL(stageAddress(stage.projectId));
 }
 
+/**
+ * The built-in library as plain files, when the installer unpacked one beside `app.asar` (electron-builder's
+ * `asarUnpack`): Studio reads previews, posters and pages from the disk instead of through the archive, which is what
+ * the drawer shows. Absent in development, where the package's own `library/` is already a folder.
+ * @returns {Record<string, string>}
+ */
+function builtInLibraryEnv() {
+  if (!app.isPackaged) return {};
+  const at = join(process.resourcesPath, 'app.asar.unpacked', 'node_modules', 'openfilm', 'library');
+  return existsSync(join(at, 'index.json')) ? { OPENFILM_BUILT_IN_LIBRARY: at } : {};
+}
+
 async function start() {
   /* Windows' registered apps, read from now on: the first look at the agents and a conversation reopened at once wait for them */
   if (windows) void firstWindowsApps();
@@ -917,6 +929,8 @@ async function start() {
     shell: shellEnv,
     extra: {
       OPENFILM_HOME: IDENTITY.studioHome ?? process.env.OPENFILM_HOME ?? join(app.getPath('home'), '.hhai-studio'),
+      /* the bundled library, as the installer unpacked it: previews and pages read from plain files, not from the asar */
+      ...builtInLibraryEnv(),
       ...(FLAVOR !== 'release' ? { OPENFILM_ACCOUNT_DEVICE: PRODUCT_NAME } : {}),
       /* the projects library: the flavour's own, unless the environment names another (an operator's choice wins) */
       ...((process.env.OPENFILM_LIBRARY ?? IDENTITY.library) ? { OPENFILM_LIBRARY: process.env.OPENFILM_LIBRARY ?? IDENTITY.library } : {}),

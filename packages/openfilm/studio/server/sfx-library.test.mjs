@@ -203,6 +203,24 @@ test('the API: a page as JSON, a folder added and refused when it is not one, a 
     assert.equal((await fetch(`${base}/roots`, { method: 'POST', body: JSON.stringify({ path: 'not/absolute' }) })).status, 400);
     const newRoot = await (await fetch(`${base}/roots`, { method: 'POST', body: JSON.stringify({ path: join(home, 'six') }) })).json();
     assert.ok(newRoot.roots.some((one) => one.path === join(home, 'six')));
+    /* Explorer's "copy as path" puts quotes around it, and a trailing separator is common too: both name the same folder */
+    const quoted = await fetch(`${base}/roots`, { method: 'POST', body: JSON.stringify({ path: `"${join(home, 'six')}\\"` }) });
+    assert.equal(quoted.status, 200);
+    assert.ok((await quoted.json()).roots.some((one) => one.path === join(home, 'six')));
+    /* an Eagle library whose metadata.json cannot be read is refused in words, not accepted to fail later in the rail */
+    const eagleBad = join(home, 'eagle-bad.library');
+    mkdirSync(eagleBad, { recursive: true });
+    writeFileSync(join(eagleBad, 'metadata.json'), '{not json');
+    const bad = await fetch(`${base}/roots`, { method: 'POST', body: JSON.stringify({ path: eagleBad }) });
+    assert.equal(bad.status, 400);
+    assert.match((await bad.json()).error, /Eagle/);
+    /* an exported (array) Eagle library is read, and said to be one */
+    const eagleOk = join(home, 'eagle-ok.library');
+    mkdirSync(eagleOk, { recursive: true });
+    writeFileSync(join(eagleOk, 'metadata.json'), '[]');
+    const ok = await fetch(`${base}/roots`, { method: 'POST', body: JSON.stringify({ path: eagleOk }) });
+    assert.equal(ok.status, 200);
+    assert.ok((await ok.json()).roots.some((one) => one.path === eagleOk && one.eagle === true));
     assert.equal((await (await fetch(`${base}/scan`, { method: 'POST' })).json()).started, true);
     assert.equal((await fetch(`${base}/peaks?id=nosuch`)).status, 404);
     assert.equal((await fetch(`${base}/nope`)).status, 404);

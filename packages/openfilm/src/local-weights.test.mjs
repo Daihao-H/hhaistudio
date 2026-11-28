@@ -51,6 +51,25 @@ test('scanWeights leaves hidden folders, node_modules and the rest of the usual 
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
+test('a service install (VoiceLab, IndexTTS 2) is not a folder of weights', () => {
+  const root = tree([
+    'BreezeTTS2_V3/python/python.exe',
+    'BreezeTTS2_V3/app/server/app.py',
+    'BreezeTTS2_V3/app/weights/breeze-tts-2/model.safetensors',
+    'IndexTTS2.0_v4/server.py',
+    'IndexTTS2.0_v4/start_server.bat',
+    'IndexTTS2.0_v4/checkpoints/gpt.pth',
+    'IndexTTS2.0_v4/checkpoints/s2mel.pth',
+    'weights/moss-tts-nano-100m-q8_0.gguf',
+  ]);
+  try {
+    /* both are whole services, so neither is descended into; the plain folder of weights still is */
+    assert.deepEqual(scanWeights(root).map((w) => w.path), ['weights/moss-tts-nano-100m-q8_0.gguf']);
+    assert.deepEqual(scanLibrary(root).map((w) => w.path), ['weights/moss-tts-nano-100m-q8_0.gguf']);
+    assert.ok(scanLibrary(root).every((w) => w.family === 'moss_tts_nano'));
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
 test('scanWeights of a folder that is not there is nothing, not an error', () => {
   assert.deepEqual(scanWeights(join(tmpdir(), 'sfx-weights-none-such-folder')), []);
 });

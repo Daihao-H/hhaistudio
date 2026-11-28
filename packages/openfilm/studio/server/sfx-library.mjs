@@ -943,6 +943,23 @@ function directoryExists(p) {
   }
 }
 
+/**
+ * 人选中的文件夹，按它实际的样子归一：Explorer「复制文件地址」带的外层引号、Windows 偶尔给的 `\\?\`（含 `\\?\UNC\`）
+ * 前缀、正斜杠与末尾分隔符都去掉，再 resolve。不是一段像路径的文字时返回 ''。
+ * @param {unknown} raw
+ * @returns {string}
+ */
+export function normalizeRootPath(raw) {
+  let text = typeof raw === 'string' ? raw.trim() : ''
+  if (text.length >= 2 && ((text.startsWith('"') && text.endsWith('"')) || (text.startsWith("'") && text.endsWith("'")))) {
+    text = text.slice(1, -1).trim()
+  }
+  if (/^\\\\\?\\UNC\\/i.test(text)) text = `\\\\${text.slice(8)}`
+  else if (text.startsWith('\\\\?\\')) text = text.slice(4)
+  if (!text || /^[a-zA-Z]:$/.test(text)) return ''
+  return path.resolve(text.replace(/[\\/]+$/, ''))
+}
+
 /** 同步结果空值（含 skippedRoots，保证返回结构恒定） */
 function emptySyncDiff() {
   return { added: [], changed: [], removed: [], scanned: 0, skippedRoots: [] }
@@ -2371,10 +2388,19 @@ async function handleLibraryRoute(req, res, parts) {
   if (parts.length === 1 && parts[0] === 'roots' && req.method === 'GET') return json(res, 200, { roots: roots() })
   if (parts.length === 1 && parts[0] === 'roots' && req.method === 'POST') {
     const { path: folder, recursive } = /** @type {{ path?: unknown, recursive?: unknown }} */ (await readJson(req) ?? {})
-    if (typeof folder !== 'string' || !folder.trim()) throw new HttpError(400, 'path: a folder on this computer')
-    if (!path.isAbsolute(folder.trim())) throw new HttpError(400, 'the folder\'s full path, please')
-    const at = path.resolve(folder.trim())
-    if (!directoryExists(at)) throw new HttpError(400, 'no such folder')
+    if (typeof folder !== 'string' || !folder.trim()) throw new HttpError(400, '请给出这个电脑上的一个文件夹')
+    const at = normalizeRootPath(folder)
+    if (!at) throw new HttpError(400, `这个文件夹路径无效：${folder.trim()}`)
+    if (!path.isAbsolute(at)) throw new HttpError(400, `请给出完整的文件夹路径：${at}`)
+    if (!directoryExists(at)) throw new HttpError(400, `这个文件夹不存在或没有访问权限：${at}`)
+    /* an Eagle `.library` is read through its own metadata; one that cannot be read would only fail later in the rail */
+    if (isEagleLibrary(at)) {
+      try {
+        readEagleFolders(at)
+      } catch {
+        throw new HttpError(400, `这个 Eagle 素材库的 metadata.json 读不出来：${at}`)
+      }
+    }
     upsertLibraryRoot(at, recursive !== false)
     return json(res, 200, { roots: roots() })
   }

@@ -18,7 +18,7 @@
 import { lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, extname, isAbsolute, join, resolve, sep } from 'node:path';
-import { familyOf } from '../studio/server/sfx-weights.mjs';
+import { familyOf, isServiceInstall } from '../studio/server/sfx-weights.mjs';
 import { weightRootChain } from './local-weights.mjs';
 
 /** How deep a root is read, the root itself being 0. */
@@ -168,7 +168,8 @@ export function scanModelRoot(root, opts = {}) {
       if (item.isSymbolicLink()) continue;
       try { if (lstatSync(file).isSymbolicLink()) continue; } catch { continue; }
       if (item.isDirectory()) {
-        if (depth < MAX_DEPTH && worthLookingIn(item.name)) walk(file, depth + 1);
+        /* a service's own folder (VoiceLab, IndexTTS 2) is not a folder of weights: its checkpoints belong to it */
+        if (depth < MAX_DEPTH && worthLookingIn(item.name) && !isServiceInstall(file)) walk(file, depth + 1);
         continue;
       }
       if (!item.isFile() || !EXTS.has(extOf(item.name))) continue;

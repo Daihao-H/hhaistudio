@@ -919,10 +919,15 @@ function Card({ item, lang, picked, kept, square, here, hover, previewing, onPic
     >
       <div className={`relative overflow-hidden rounded-md bg-[var(--bg-field)] ${square ? 'aspect-square' : 'aspect-video'} ${picked ? 'ring-2 ring-[var(--accent)]' : 'ring-1 ring-transparent group-hover:ring-[var(--text-faint)]'}`}>
         {item.kind === 'look'
-          ? <img src={item.sample ? libraryUrl(item.sample) : PLAIN} alt="" draggable={false} className="absolute inset-0 h-full w-full object-cover" style={{ filter: item.filter }} />
+          ? <img src={item.sample ? libraryUrl(item.sample) : PLAIN} alt="" draggable={false} className="absolute inset-0 h-full w-full object-cover"
+              style={{ filter: item.filter }}
+              onError={(e) => { const el = e.currentTarget; if (el.dataset.fallback) return; el.dataset.fallback = '1'; el.src = PLAIN; }} />
           /* a sticker whole in its square card (a wide one is not cut at its ends); loaded as it comes into view */
           : drawn ? <TextStyleSample lang={lang} vars={item.vars} {...(item.id === TEXT_COMPONENT ? { words: name } : {})} />
-          : <img src={posterUrl(item)} alt="" draggable={false} loading="lazy" decoding="async" className={`absolute inset-0 h-full w-full ${fit}`} />}
+          /* a poster the installed copy has not got fades to the card's own field colour: no broken icon, no black square,
+             and still no page or video before hover */
+          : <img src={posterUrl(item)} alt="" draggable={false} loading="lazy" decoding="async" className={`absolute inset-0 h-full w-full ${fit}`}
+              onError={(e) => { e.currentTarget.style.opacity = '0'; }} />}
         {previewing ? (
           <video src={item.kind === 'group' ? templatePreviewUrl(item) : previewUrl(item)} data-library-hover-preview="" autoPlay muted loop playsInline
             onPlaying={(e) => { e.currentTarget.style.opacity = '1'; }}

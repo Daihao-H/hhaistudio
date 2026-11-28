@@ -164,3 +164,18 @@ test('the voices are the voice-over services\' own, each once, said as `openfilm
     if (was === undefined) delete process.env.OPENFILM_SHARED_HOME; else process.env.OPENFILM_SHARED_HOME = was;
   }
 });
+
+test('the bundled library is read from the folder the app names, when the installer unpacked one', () => {
+  const was = process.env.OPENFILM_BUILT_IN_LIBRARY;
+  const dir = mkdtempSync(join(tmpdir(), 'built-in-'));
+  try {
+    writeFileSync(join(dir, 'index.json'), '{"items":[]}');
+    process.env.OPENFILM_BUILT_IN_LIBRARY = dir;
+    assert.equal(builtInRoot(), dir);
+    /* nothing of the package's own index or catalogs is mixed in, so the drawer is exactly this folder */
+    assert.deepEqual(libraryIndex().items, []);
+  } finally {
+    if (was === undefined) delete process.env.OPENFILM_BUILT_IN_LIBRARY; else process.env.OPENFILM_BUILT_IN_LIBRARY = was;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

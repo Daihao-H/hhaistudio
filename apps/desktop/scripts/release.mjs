@@ -616,8 +616,12 @@ function copyBrowsers(from, to) {
   if (!existsSync(from)) throw new Error(`No browser cache at ${from}.`);
   let copied = 0;
   for (const entry of readdirSync(from, { withFileTypes: true })) {
-    if (!entry.isDirectory() || !entry.name.startsWith('chromium_headless_shell-')) continue;
-    copyTree(join(from, entry.name), join(to, entry.name));
+    if (!entry.name.startsWith('chromium_headless_shell-')) continue;
+    /* Playwright's cache keeps a second revision as a junction onto the real one (its `.links`), and a Dirent calls
+       that a symlink: ask the file system whether this is a folder, or the revision the build wants is left behind */
+    const source = join(from, entry.name);
+    if (!statSync(source).isDirectory()) continue;
+    copyTree(source, join(to, entry.name));
     copied++;
   }
   if (!copied) throw new Error(`No headless browser in ${from} (a folder named chromium_headless_shell-<revision>).`);

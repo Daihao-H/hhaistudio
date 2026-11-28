@@ -101,6 +101,23 @@ const sizeOf = (file) => {
 /** Whether a folder is worth looking in. @param {string} name */
 const worthLookingIn = (name) => !name.startsWith('.') && !SKIP.has(name.toLowerCase());
 
+/** Whether `path` is a file that is there. @param {string} path */
+const isFile = (path) => { try { return statSync(path).isFile(); } catch { return false; } };
+
+/**
+ * Whether `dir` is a whole service install rather than a folder of weights: VoiceLab (Breeze TTS 2) keeps its own
+ * Python beside `app/server/app.py`, and IndexTTS 2 its `server.py` beside `start_server.bat`. Their checkpoints and
+ * `weights/` folders are the service's own — scanned as ours, a `gpt.pth` becomes a model called "gpt" of family
+ * IndexTTS 2, and the service itself never shows. The engines find these folders themselves (breeze.mjs,
+ * indextts.mjs), so a root that holds them is not descended into at all.
+ * @param {string} dir
+ */
+export function isServiceInstall(dir) {
+  const voiceLab = isFile(join(dir, 'python', 'python.exe')) && isFile(join(dir, 'app', 'server', 'app.py'));
+  const indextts = isFile(join(dir, 'server.py')) && isFile(join(dir, 'start_server.bat'));
+  return voiceLab || indextts;
+}
+
 /**
  * Every weight of the given extensions under `root`, relative to it (`/`), each as `{ path, family, bytes }`; sorted,
  * each path once. A folder that cannot be read has nothing in it.
@@ -120,7 +137,7 @@ function scan(root, exts) {
       if (entry.isSymbolicLink()) continue;
       try { if (lstatSync(at).isSymbolicLink()) continue; } catch { continue; }
       if (entry.isDirectory()) {
-        if (depth < MAX_DEPTH && worthLookingIn(entry.name)) walk(at, depth + 1);
+        if (depth < MAX_DEPTH && worthLookingIn(entry.name) && !isServiceInstall(at)) walk(at, depth + 1);
         continue;
       }
       if (!entry.isFile()) continue;
