@@ -85,7 +85,8 @@ test('a failed edit and a failed recovery read cannot stall later disk changes o
   });
   const recovery = page.waitForResponse((res) => new URL(res.url()).pathname === `/api${address}` && res.status() === 503);
   const block = page.locator('[data-block-id]').first();
-  await block.click({ position: { x: 18, y: 10 } });
+  /* away from the clip's left edge: its source arrow sits there and stops the click */
+  await block.click({ position: { x: 300, y: 30 } });
   await page.keyboard.press('Shift+E');
   await recovery;
   await page.locator('[data-block-disabled="1"]').waitFor({ state: 'detached', timeout: 4000 });
@@ -135,7 +136,7 @@ test('an older refresh response cannot undo a newer edit in the open timeline', 
     ] }] }));
     await captured.promise;
     const first = page.locator('[data-block-id^="card#"]');
-    await first.click({ position: { x: 18, y: 10 } });
+    await first.click({ position: { x: 300, y: 30 } });
     const saved = page.waitForResponse((res) => new URL(res.url()).pathname === `/api${address}/edit` && res.ok());
     await page.keyboard.press('Shift+E');
     await saved;

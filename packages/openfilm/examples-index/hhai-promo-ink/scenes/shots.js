@@ -537,8 +537,8 @@ function s11(t) {
   if (bu > 0) {
     const a = 1 - bu;
     X.save();
-    for (let i = 0; i < 12; i++) {
-      const ang = (i / 12) * TAU + .18;
+    for (let i = 0; i < INK_PARAMS.burst; i++) {
+      const ang = (i / INK_PARAMS.burst) * TAU + .18;
       const r0 = 120 + rnd(i, 221) * 90;
       const r1 = r0 + 260 + rnd(i, 231) * 340;
       inkStroke(X, [[960 + Math.cos(ang) * r0, 540 + Math.sin(ang) * r0],
@@ -552,8 +552,8 @@ function s11(t) {
     X.strokeStyle = rgba(NIGHTP, .38 * a); X.lineWidth = lerp(20, 2, bu); X.stroke();
     X.restore();
     X.save();
-    for (let i = 0; i < 18; i++) {
-      const ang = (i / 18) * TAU + .31;
+    for (let i = 0; i < INK_PARAMS.dots; i++) {
+      const ang = (i / INK_PARAMS.dots) * TAU + .31;
       const d = 150 + eo(bu) * (420 + rnd(i, 261) * 380);
       X.globalAlpha = a * .9;
       X.fillStyle = i % 4 === 0 ? CIN : INK;
@@ -2109,6 +2109,7 @@ const IMG_OPT = {
 };
 const ready = Promise.all([
   document.fonts.ready,
+  INK_CSS_READY,
   ...Object.keys(IMG_KEYS).map(k => loadImg(k, IMG_KEYS[k], IMG_OPT[k] || {})),
   ...(SHOT_SEGS[window.SHOT] || []).map(s => loadSeg(s, REC_SEGS[s])),
   ...(SHOT_PNGS[window.SHOT] || []).map(k => loadPngSeg(k))
@@ -2118,6 +2119,8 @@ window.film = {
   width: W, height: H, duration: window.SHOT_DUR || 3, ready,
   frame(t) {
     t = clamp(t, 0, (window.SHOT_DUR || 3) - .001);
+    /* 先把 :root 上的参数读进调色板（Studio 里改过的值在这一刻生效） */
+    syncInkParams();
     X.clearRect(0, 0, W, H);
     const fn = SHOTS[window.SHOT];
     /* 全片统一的摄影机呼吸（周期 8s，跨切点连续） */
@@ -2128,7 +2131,8 @@ window.film = {
       : ZOOM_OUT[window.SHOT] ? zoomGate(t, 'out', { dur: ZOOM_DUR, t0: ZOOM_OUT[window.SHOT] - ZOOM_DUR })
         : null;
     X.save();
-    const k = 1 + .013 * (.5 - .5 * Math.cos(gt * Math.PI / 4));
+    /* 摄影机呼吸：幅度受 :root --ink-breath 控制（默认 1 = 原值） */
+    const k = 1 + .013 * INK_PARAMS.breath * (.5 - .5 * Math.cos(gt * Math.PI / 4));
     X.translate(W / 2 + Math.sin(gt * .58) * 5, H / 2 + Math.cos(gt * .44) * 3);
     X.scale(k, k); X.translate(-W / 2, -H / 2);
     if (zg) { X.translate(W / 2, H / 2); X.scale(zg.k, zg.k); X.translate(-W / 2, -H / 2); }

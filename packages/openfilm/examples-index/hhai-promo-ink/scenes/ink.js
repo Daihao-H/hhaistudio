@@ -11,24 +11,95 @@ const C = document.getElementById('c');
 const X = C.getContext('2d', { alpha: !!window.PAGE_ALPHA });
 const W = 1920, H = 1080, TAU = Math.PI * 2;
 
-/* ---------- 调色板（无蓝紫） ---------- */
-const INK  = '#241F1A';   // 墨
-const INK2 = '#3D3630';
-const INK3 = '#5A514A';
-const INK4 = '#857C72';
-const INK5 = '#B3AAA0';
-const PAPER  = '#F1E7D4'; // 宣纸
-const PAPER2 = '#F8F1E3'; // 纸片（比底纸亮）
-const PAPER3 = '#E6DAC3'; // 纸片阴影侧
-const CIN    = '#C2452C'; // 朱砂（主角色色）
-const CIN2   = '#A0341F';
-const IND    = '#2F6274'; // 靛青（次色）
-const GAMB   = '#D9A441'; // 藤黄（点缀）
-const SLATE  = '#6B6257';
-const NIGHT  = '#141A1D'; // 墨夜（暗段底）
-const NIGHT2 = '#1E272B';
-const NIGHT3 = '#2C3A3F';
-const NIGHTP = '#D8E0DE'; // 夜里的纸色字
+/* ---------- 调色板（无蓝紫） ----------
+   这些值默认与 scenes/ink-vars.css 一致，但每帧会被 :root 上的同名变量覆盖 ——
+   在 Studio 里改一个颜色变量，这一镜立刻变；改 ink-vars.css，全片 23 镜一起变。
+   未改时逐像素与上一版一致（默认值相同）。 */
+let INK  = '#241F1A';   // 墨
+let INK2 = '#3D3630';
+let INK3 = '#5A514A';
+let INK4 = '#857C72';
+let INK5 = '#B3AAA0';
+let PAPER  = '#F1E7D4'; // 宣纸
+let PAPER2 = '#F8F1E3'; // 纸片（比底纸亮）
+let PAPER3 = '#E6DAC3'; // 纸片阴影侧
+let CIN    = '#C2452C'; // 朱砂（主角色色）
+let CIN2   = '#A0341F';
+let IND    = '#2F6274'; // 靛青（次色）
+let GAMB   = '#D9A441'; // 藤黄（点缀）
+let SLATE  = '#6B6257';
+let NIGHT  = '#141A1D'; // 墨夜（暗段底）
+let NIGHT2 = '#1E272B';
+let NIGHT3 = '#2C3A3F';
+let NIGHTP = '#D8E0DE'; // 夜里的纸色字
+
+/* ---------- 可改参数 ----------
+   :root 上的 CSS 自定义属性 → 这里。Studio 把这些变量列成可编辑项，
+   写回成该页的 override；host 在 frame(t) 之前先应用 override，
+   所以每帧开头 syncInkParams() 读到的就是用户改过的值。 */
+const INK_VAR_DEFAULTS = {
+  paper:   ['--ink-paper',   '#F1E7D4'],
+  paper2:  ['--ink-paper2',  '#F8F1E3'],
+  night:   ['--ink-night',   '#141A1D'],
+  night2:  ['--ink-night2',  '#1E272B'],
+  nightp:  ['--ink-nightp',  '#D8E0DE'],
+  ink:     ['--ink-ink',     '#241F1A'],
+  ink2:    ['--ink-ink2',    '#3D3630'],
+  ink3:    ['--ink-ink3',    '#5A514A'],
+  cin:     ['--ink-cin',     '#C2452C'],
+  gamb:    ['--ink-gamb',    '#D9A441'],
+  ind:     ['--ink-ind',     '#2F6274'],
+};
+const INK_NUM_DEFAULTS = {
+  breath:  ['--ink-breath',  1],
+  zoom:    ['--ink-zoom',    2.30],
+  swipeL:  ['--ink-swipe-l', 1950],
+  swipeT:  ['--ink-swipe-t', 900],
+  burst:   ['--ink-burst',   12],
+  dots:    ['--ink-dots',    18],
+};
+const INK_PARAMS = {
+  paper: '#F1E7D4', paper2: '#F8F1E3', night: '#141A1D', night2: '#1E272B',
+  nightp: '#D8E0DE', ink: '#241F1A', ink2: '#3D3630', ink3: '#5A514A',
+  cin: '#C2452C', gamb: '#D9A441', ind: '#2F6274',
+  breath: 1, zoom: 2.30, swipeL: 1950, swipeT: 900, burst: 12, dots: 18,
+};
+
+/* 把 :root 上的变量读进调色板与数值参数。每帧开头调一次（一次样式重算，够便宜）。 */
+function syncInkParams() {
+  let cs;
+  try { cs = getComputedStyle(document.documentElement); } catch { return; }
+  if (!cs) return;
+  const get = (name) => (cs.getPropertyValue(name) || '').trim();
+  const num = (name, dflt) => { const v = parseFloat(get(name)); return isFinite(v) ? v : dflt; };
+  for (const k in INK_VAR_DEFAULTS) {
+    const v = get(INK_VAR_DEFAULTS[k][0]);
+    if (v) INK_PARAMS[k] = v;
+  }
+  for (const k in INK_NUM_DEFAULTS) {
+    INK_PARAMS[k] = num(INK_NUM_DEFAULTS[k][0], INK_NUM_DEFAULTS[k][1]);
+  }
+  /* 颜色变了 → 纸纹要重烘（纸纹的底色是宣纸色 / 墨夜色） */
+  if (INK_PARAMS.paper !== PAPER || INK_PARAMS.night !== NIGHT) {
+    TILE = null; TILE_NIGHT = null;
+  }
+  PAPER  = INK_PARAMS.paper;  PAPER2 = INK_PARAMS.paper2;
+  NIGHT  = INK_PARAMS.night;  NIGHT2 = INK_PARAMS.night2;
+  NIGHTP = INK_PARAMS.nightp;
+  INK    = INK_PARAMS.ink;    INK2   = INK_PARAMS.ink2;  INK3 = INK_PARAMS.ink3;
+  CIN    = INK_PARAMS.cin;    GAMB   = INK_PARAMS.gamb;
+  IND    = INK_PARAMS.ind;
+  ZMAX = INK_PARAMS.zoom; SWIPE_L = INK_PARAMS.swipeL; SWIPE_T = INK_PARAMS.swipeT;
+}
+
+/* 样式表（ink-vars.css）就绪后才算 ready —— 否则第一帧可能读到空值 */
+const INK_CSS_READY = new Promise((res) => {
+  const l = document.querySelector('link[rel="stylesheet"][href*="ink-vars.css"]');
+  if (!l) return res();
+  if (l.sheet) return res();
+  l.addEventListener('load', () => res(), { once: true });
+  l.addEventListener('error', () => res(), { once: true });
+});
 
 /* ---------- 字体 ---------- */
 const FH = "'华文行楷','STXingkai','STXingKai','KaiTi',cursive";     // 手写标题
@@ -815,9 +886,9 @@ function loadImg(key, src, opt = {}) {
    out：出场镜末段 —— 镜头冲进（1 → 2.3），墨色长带自右扫入盖满画面
    in ：入场镜首段 —— 墨带继续扫出画面，镜头拉回（2.3 → 1）
    切点两侧都是「墨带盖满」，所以剪辑点上完全看不到跳变。 */
-const ZMAX = 2.30;            /* 变焦上限 */
-const SWIPE_L = 1950;         /* 墨带半长（沿长轴） */
-const SWIPE_T = 900;          /* 墨带半厚 */
+let ZMAX = 2.30;            /* 变焦上限（:root --ink-zoom 可改） */
+let SWIPE_L = 1950;         /* 墨带半长（沿长轴）（:root --ink-swipe-l 可改） */
+let SWIPE_T = 900;          /* 墨带半厚（:root --ink-swipe-t 可改） */
 const SWIPE_ROT = -0.19;      /* 墨带倾角（斜着扫，不呆板） */
 
 /* 返回 {k, cx}；不在生效区间返回 null（= 这一镜不走变焦遮挡） */

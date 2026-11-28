@@ -8,8 +8,13 @@
 <body>
 <!-- 轨道 1 · 主画面（23 镜，一镜一页，可在 Studio 里单独裁剪/重排/替换） -->
 <section>
+  <iframe id="tips" src="saved/openfilm/stickers-tips/tips.html#t=0,1.6" at="1.24" size="433x173" style="left: 1516px; top: 709px; width: 433px" overrides='[{"fade":[0,0.44]},{"at":":root","style":{"--color":"#2f9f64"}},{"at":".label","text":"想法"}]' data-props='[{"name": "Text", "type": "text", "at": ".label"}, {"name": "Font", "type": "var", "var": "--font"}, {"name": "Color", "type": "var", "var": "--color"}]'></iframe>
+</section>
+<!-- 轨道 2 · S08 媒体层：目前是占位伪动态（Ken Burns + 流光）。
+     Seedance 成片到位后，把下面这条替换成 <video id="s08-media" src="assets/video/s08-seedance.mp4#t=0,3.5" at="20" muted></video> 即可，轨道 1 的接口动效层不用动。 -->
+<section>
   <iframe id="s01" src="scenes/s01.html#t=0,2.5" at="0" size="1920x1080"></iframe>
-  <iframe id="s02" src="scenes/s02.html#t=0,2.5" at="2.5" size="1920x1080"></iframe>
+  <iframe id="s02" src="scenes/s02.html#t=0,2.5" at="2.5" size="1920x1080" overrides='[{"at":"#ink-s02-002","t":[-11.3,0]}]'></iframe>
   <iframe id="s03" src="scenes/s03.html#t=0,3" at="5" size="1920x1080"></iframe>
   <iframe id="s04" src="scenes/s04.html#t=0,3" at="8" size="1920x1080"></iframe>
   <iframe id="s05" src="scenes/s05.html#t=0,3" at="11" size="1920x1080"></iframe>
@@ -30,24 +35,23 @@
   <iframe id="s19" src="scenes/s19.html#t=0,5" at="57" size="1920x1080"></iframe>
   <iframe id="s20" src="scenes/s20.html#t=0,3" at="62" size="1920x1080"></iframe>
   <iframe id="s21" src="scenes/s21.html#t=0,3" at="65" size="1920x1080"></iframe>
-  <iframe id="s22" src="scenes/s22.html#t=0,2" at="68" size="1920x1080"></iframe>
+  <iframe id="s22" src="scenes/s22.html#t=0,2" at="68" size="1920x1080" overrides='[{"at":"#ink-s22-002","style":{"display":"none"}}]'></iframe>
   <iframe id="s23" src="scenes/s23.html#t=0,2" at="70" size="1920x1080"></iframe>
-</section>
-<!-- 轨道 2 · S08 媒体层：目前是占位伪动态（Ken Burns + 流光）。
-     Seedance 成片到位后，把下面这条替换成 <video id="s08-media" src="assets/video/s08-seedance.mp4#t=0,3.5" at="20" muted></video> 即可，轨道 1 的接口动效层不用动。 -->
-<section>
-  <iframe id="s08-media" src="scenes/s08-media.html#t=0,3.5" at="20" size="1920x1080"></iframe>
 </section>
 <!-- 轨道 3 · 配乐：取 120 秒品牌曲的 48–120 秒（9 个 8 秒乐句，结尾是自然收束） -->
 <section>
-  <audio id="music" src="assets/audio/music/HHAIStudio-music.wav" volume="0.543"></audio>
+  <iframe id="s08-media" src="scenes/s08-media.html#t=0,3.5" at="20" size="1920x1080"></iframe>
 </section>
 <!-- 旁白轨 · 20 段中文女声旁白（按分镜时间码对齐，逐段偏差 0.000s） -->
 <section>
-  <audio id="voice" src="assets/audio/vo/HHAIStudio-voice-mix.wav" volume="2.818"></audio>
+  <audio id="music" src="assets/audio/music/HHAIStudio-music.wav" volume="0.543"></audio>
 </section>
 <!-- 轨道 4/5/6 · 卡点音效（复用 120 秒工程的本地 WAV，按开始时间贪心分轨，同轨不重叠） -->
 <!-- 轨道 4 · 卡点音效 1/3 -->
+<section>
+  <audio id="voice" src="assets/audio/vo/HHAIStudio-voice-mix.wav" volume="2.818"></audio>
+</section>
+<!-- 轨道 5 · 卡点音效 2/3 -->
 <section>
   <audio id="s01-whoosh" src="assets/audio/sfx/logo-out.wav" volume="0.363"></audio>
   <audio id="s01-lock" src="assets/audio/sfx/logo-lock.wav" at="1.8" volume="0.556"></audio>
@@ -140,7 +144,7 @@
   <audio id="s22-lock" src="assets/audio/sfx/outro-logo.wav" at="69" volume="0.473"></audio>
   <audio id="s23-cta" src="assets/audio/sfx/prompt-send.wav" at="70.4" volume="0.447"></audio>
 </section>
-<!-- 轨道 5 · 卡点音效 2/3 -->
+<!-- 轨道 6 · 卡点音效 3/3 -->
 <section>
   <audio id="s02-in" src="assets/audio/sfx/prompt-in.wav" at="2.45" volume="0.335"></audio>
   <audio id="s03-in" src="assets/audio/sfx/concepts-in.wav" at="5.05" volume="0.335"></audio>
@@ -173,7 +177,7 @@
   <audio id="s22-gather" src="assets/audio/sfx/outro-in.wav" at="68" volume="0.335"></audio>
   <audio id="s22-resolve" src="assets/audio/sfx/outro-resolve.wav" at="69.4" volume="0.417"></audio>
 </section>
-<!-- 轨道 6 · 卡点音效 3/3 -->
+<!-- 轨道 7 · 关键词字幕（分镜脚本"字幕"栏；旁白另有音轨，字幕不重复上屏） -->
 <section>
   <audio id="s03-tick-1" src="assets/audio/sfx/card-file.wav" at="5.45" volume="0.335"></audio>
   <audio id="s03-tick-2" src="assets/audio/sfx/card-frame.wav" at="5.54" volume="0.335"></audio>
@@ -181,7 +185,6 @@
   <audio id="s03-tick-4" src="assets/audio/sfx/layer-text.wav" at="5.72" volume="0.335"></audio>
   <audio id="s05-spray" src="assets/audio/sfx/sound-in.wav" at="11.35" volume="0.335"></audio>
 </section>
-<!-- 轨道 7 · 关键词字幕（分镜脚本"字幕"栏；旁白另有音轨，字幕不重复上屏） -->
 <section>
   <track kind="captions" src="assets/captions/keywords.zh-CN.vtt" srclang="zh" label="中文关键词">
 </section>

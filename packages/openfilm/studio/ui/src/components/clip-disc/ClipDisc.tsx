@@ -199,13 +199,15 @@ export function ClipDisc({ at, resolve, anchorKey, blocks, clicked, locked, valu
       onPointerDown={(e) => e.stopPropagation()}
       onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); }}
     >
-      <div className="absolute -translate-x-1/2 -translate-y-1/2">
+      {/* 这层盒子只负责把圆盘摆到指针上：它自己不吃点击，扇区用 pointer-events:auto 单独接管 */}
+      <div className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2">
         <svg
           width={SIZE}
           height={SIZE}
           viewBox={`0 0 ${SIZE} ${SIZE}`}
           className="block drop-shadow-[0_12px_28px_rgba(0,0,0,0.32)]"
-          style={{ animation: 'openfilm-rise 0.12s ease-out both' }}
+          /* 透明的圆外区域 / 中心圆不吃点击：否则它们会挡住下面的时间线（点第二个片段时被圆盘截走） */
+          style={{ animation: 'openfilm-rise 0.12s ease-out both', pointerEvents: 'none' }}
         >
           {sectors.map((cmd, i) => {
             const state = cmd.state(ctx);
@@ -231,6 +233,8 @@ export function ClipDisc({ at, resolve, anchorKey, blocks, clicked, locked, valu
                   stroke={stroke}
                   strokeWidth={hot ? 1.6 : 1}
                   className={state.enabled ? 'cursor-pointer' : 'cursor-default'}
+                  /* 只有扇区自己接收指针；svg 的空白与中心圆放行到下面的时间线 */
+                  style={{ pointerEvents: 'auto' }}
                   onPointerEnter={() => {
                     setHovered(cmd.id);
                     if (state.enabled && cmd.kind === 'panel') setPanel(cmd.id);

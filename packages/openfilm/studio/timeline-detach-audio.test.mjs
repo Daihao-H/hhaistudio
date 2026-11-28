@@ -48,9 +48,9 @@ test('Detach audio on two selected videos takes the sound off both, each linked 
     await until(async () => (await videos.count()) === 2, 'both videos are on the timeline');
     for (let i = 0; i < 2; i += 1) await videos.nth(i).locator('[data-audio-band="on"]').waitFor({ state: 'attached', timeout: 20_000 });
 
-    /* the one, then the other added (Ctrl click), and the menu on the selection */
+    /* the one, then the other added (Shift click: Ctrl-click now opens the clip disc), and the menu on the selection */
     await videos.nth(0).click({ position: { x: 20, y: 10 } });
-    await videos.nth(1).click({ position: { x: 20, y: 10 }, modifiers: ['Control'] });
+    await videos.nth(1).click({ position: { x: 20, y: 10 }, modifiers: ['Shift'] });
     await videos.nth(1).click({ button: 'right', position: { x: 20, y: 10 } });
     const detach = page.getByRole('menuitem', { name: /^Detach audio/ });
     await detach.waitFor({ state: 'visible', timeout: 5_000 });
