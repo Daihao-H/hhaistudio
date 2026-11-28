@@ -7,6 +7,9 @@
  * time, so thumbnails never compete with the person's own preview for long. Cached in .film/cache by the page file's
  * version, the moment and the width. Drawn on black, as the film shows a page with nothing below it; a page's poster
  * in the media pane may be drawn clear instead (a WebP with what the page leaves unpainted transparent).
+ * A film's poster for a card in the projects list is the exception: the list reads one for every project at once, so
+ * `filmPoster` only takes one drawn already. The first poster of a project is drawn after it is opened
+ * (`warmFilmPoster`), never behind the list.
  */
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
@@ -67,9 +70,12 @@ export const FILM_PAGE = FILM_FILE;
  * 1920 × 1080, as a page opened on its own.
  * @param {string} root @param {string} base @param {string} rel @param {number} ms @param {number} width
  * @param {object[] | null} [overrides] @param {{ w: number, h: number } | null} [size] @param {boolean} [clear]
+ * @param {{ draw?: boolean }} [options] `draw: false` reads a frame drawn already and draws nothing (the projects list)
+ * @returns {Promise<Buffer | null>} null only when asked not to draw and none was drawn already
  */
-export async function pageFrame(root, base, rel, ms, width, overrides = null, size = null, clear = false) {
+export async function pageFrame(root, base, rel, ms, width, overrides = null, size = null, clear = false, options = {}) {
   clear &&= rel !== FILM_PAGE;
+  const mayDraw = options.draw !== false;
   const w = Math.max(32, Math.min(960, Math.round(width / 2) * 2 || 160));
   /* `rel` is the request's: a page of the project only, never one reached by `../` or a link out of the folder */
   const page = inProject(root, rel);
@@ -90,6 +96,9 @@ export async function pageFrame(root, base, rel, ms, width, overrides = null, si
     const cached = await readFile(file).catch(() => null);
     if (cached) return cached;
   }
+  /* a card asking for a project's poster takes one drawn already: drawing the whole film behind the projects list
+     holds every request the editor makes meanwhile (the list asks for every project at once) */
+  if (!mayDraw) return null;
   /* two projects can hold the same file at the same version (a copied folder): what failed in one is not the other's */
   const id = `${root}\0${key}\0${version}`;
   /* a page that failed is not tried again for a while (the same files, the same frame): one broken page must not
@@ -161,7 +170,7 @@ async function filmCopies(root, base, info) {
   copied.set(root, version);
 }
 
-/** The film's last poster, in `.film/cache/`: what its card shows at once while the poster of a changed film is drawn. */
+/** The film's last poster, in `.film/cache/`: what its card shows while a changed film's poster is drawn. */
 const FILM_POSTER = 'film-poster.jpg';
 /** How long a card waits for the film's current poster before it is given the last one: one drawn already is read
  * from the cache in far less, and drawing one takes seconds. */
@@ -181,9 +190,18 @@ const warming = new Map();
  * nothing. The current poster comes when it is drawn already; else the last one comes at once while the current one
  * is drawn for next time; a film never drawn is waited for a moment (FIRST_WAIT_MS), then null: it is still being
  * drawn, ask again.
- * @param {string} root @param {string} base @returns {Promise<Buffer | null>}
+ *
+ * `draw: false` (the projects list, which asks for every project at once before anything is opened): only a poster
+ * drawn already is read, and nothing is drawn. Drawing there would hold every request the editor makes meanwhile.
+ * The first poster is drawn after the project is opened (`warmFilmPoster`).
+ * @param {string} root @param {string} base @param {{ draw?: boolean }} [options] @returns {Promise<Buffer | null>}
  */
-export async function filmPoster(root, base) {
+export async function filmPoster(root, base, { draw = true } = {}) {
+  if (!draw) {
+    const cached = await pageFrame(root, base, FILM_PAGE, -1, POSTER_W, null, null, false, { draw: false });
+    if (cached) return cached;
+    return readFile(join(root, TOOL_DIR, 'cache', FILM_POSTER)).catch(() => null);
+  }
   const fresh = pageFrame(root, base, FILM_PAGE, -1, POSTER_W);
   /* drawn for next time, whoever waits for it: a film that can't be drawn now (a page's library offline) still shows
      its last picture */

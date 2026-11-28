@@ -15,9 +15,11 @@ export interface ProjectCoverActions {
 
 export const ProjectCoverContext = React.createContext<ProjectCoverActions | null>(null);
 
-/** The card's picture: its own cover when it has one (asked for again once it changes), else the film's poster. */
-export const posterUrl = (project: { id: string; cover?: number }) =>
-  `/api/projects/${encodeURIComponent(project.id)}/poster${project.cover ? `?cover=${project.cover}` : ''}`;
+/** The card's picture: its own cover when it has one (asked for again once it changes), else the film's poster.
+ * `warm=0`: the card reads a poster drawn already; it does not set a whole film being drawn behind the list. */
+export const posterUrl = (project: { id: string; cover?: number }) => project.cover
+  ? `/api/projects/${encodeURIComponent(project.id)}/poster?cover=${project.cover}`
+  : `/api/projects/${encodeURIComponent(project.id)}/poster?warm=0`;
 
 /** The pictures a cover may be (cover.mjs reads what they are, not their names). */
 const ACCEPT = 'image/png,image/jpeg,image/webp,image/gif';

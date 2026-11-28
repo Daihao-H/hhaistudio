@@ -41,6 +41,11 @@ export interface ContextMenuItem {
   checked?: boolean;
   /** An item with a submenu does not run anything itself; it only opens the next panel. */
   submenu?: readonly ContextMenuEntry[];
+  /**
+   * Open the submenu even when every entry in it is disabled, so its grayed rows can say why the action is not there
+   * (Time remap on a still or a locked clip). Off by default: a submenu with nothing to run stays shut.
+   */
+  openWhenAllDisabled?: boolean;
   onSelect?: () => void;
 }
 
@@ -56,7 +61,9 @@ function isItem(e: ContextMenuEntry): e is ContextMenuItem {
 }
 
 function canOpenSubmenu(item: ContextMenuItem): boolean {
-  return !item.disabled && !!item.submenu?.some((entry) => isItem(entry) && !entry.disabled);
+  if (item.disabled) return false;
+  if (item.openWhenAllDisabled) return !!item.submenu?.length;
+  return !!item.submenu?.some((entry) => isItem(entry) && !entry.disabled);
 }
 
 /** Keep the established root ids; deeper panels need a depth qualifier because item ids may repeat. */

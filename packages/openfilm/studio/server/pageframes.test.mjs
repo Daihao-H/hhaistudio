@@ -84,6 +84,20 @@ test('a card waits a moment only for a film\'s first poster: drawn on, it is ask
   assert.deepEqual([...poster.subarray(0, 2)], [0xff, 0xd8]);
 });
 
+test('a card (warm=0) reads a poster drawn already and draws nothing; the editor\'s own request draws it', async () => {
+  const { project } = await (await api('/api/projects', { method: 'POST', body: { path: join(scratch, 'CardOnly') } })).json();
+  writeFileSync(join(project.path, 'p.html'), '<!doctype html><body style="background:#0a0"><script>window.film = { duration: 2, frame() {} };</script></body>');
+  writeFileSync(join(project.path, 'film.html'), filmHtml({ tracks: [{ clips: [{ src: 'p.html' }] }] }));
+  const cold = await api(`/api/projects/${project.id}/poster?warm=0`);
+  assert.equal(cold.status, 404, 'nothing drawn yet: the card is not held');
+  assert.equal((await cold.json()).code, 'not-drawn');
+  assert.equal(existsSync(join(project.path, '.film', 'cache', 'film-poster.jpg')), false, 'the card drew nothing');
+  const drawn = await firstPosterOf(project.id);
+  assert.deepEqual([...drawn.subarray(0, 2)], [0xff, 0xd8]);
+  const warmed = await api(`/api/projects/${project.id}/poster?warm=0`);
+  assert.equal(warmed.status, 200, 'the card reads the poster drawn meanwhile');
+});
+
 test('a film that has nothing in it has no poster', async () => {
   const { project } = await (await api('/api/projects', { method: 'POST', body: { path: join(scratch, 'Empty') } })).json();
   writeFileSync(join(project.path, 'film.html'), filmHtml({ tracks: [{ clips: [] }] }));

@@ -4766,13 +4766,17 @@ export const Timeline = React.memo(function Timeline({
         : undefined;
       out.push({
         id: 'fx', label: 'FX', submenu: [{
-          id: 'fx-time-remap', label: t('timeline.timeRemap'), submenu: [{
+          id: 'fx-time-remap', label: t('timeline.timeRemap'), openWhenAllDisabled: true, submenu: [{
             id: 'time-remap-speed', label: t('timeline.timeRemapSpeed'), checked: remapOn,
             disabled: !remapOn && !eligibility.ok, hint,
+            /* the reason stays in the panel, not only in the hover title: a gray row that says nothing reads as a
+               broken menu */
+            ...(hint && !remapOn ? { note: hint } : {}),
             onSelect: () => { if (remapOn) exitRemap(); else startRemap(one); },
           }, {
             id: 'time-remap-copy-curve', label: t('inspector.timeRemapCopyCurve'), icon: <Copy size={14} />,
             disabled: !one.timeRemap || !eligibility.ok, hint,
+            ...(hint ? { note: hint } : {}),
             onSelect: () => copyRemapToClipboard(one.timeRemap, eligibility.sourceLength),
           }],
         }],

@@ -1275,6 +1275,7 @@ export async function startStudio({ port = 4748, key, openBrowser = systemBrowse
             const jpeg = await pageFrame(project.path, pages.folderUrl(project), FILM_PAGE, ms, COVER_FRAME_W).catch((e) => {
               throw new HttpError(e instanceof PageFrameError ? 404 : 422, String(e?.message ?? e));
             });
+            if (!jpeg) throw new HttpError(422, 'the film\'s frame could not be drawn');
             return set(await setCover(project.path, jpeg));
           }
           throw new HttpError(400, 'a picture of the project (path) or a moment of the film (ms)');
@@ -1299,11 +1300,15 @@ export async function startStudio({ port = 4748, key, openBrowser = systemBrowse
       /* a film with nothing in it yet has no picture to show (its card shows its own face, not a black frame) */
       const { doc } = await readProjectFilm(project.path);
       if (!doc?.tracks.some((t) => t.clips.length)) throw new HttpError(404, 'the film is empty');
-      const jpeg = await filmPoster(project.path, pages.folderUrl(project)).catch((e) => {
+      /* a card (`warm=0`) reads a poster drawn already and draws nothing: the list asks for every project at once,
+         and drawing a film holds the editor's own requests behind it */
+      const jpeg = await filmPoster(project.path, pages.folderUrl(project), { draw: url.searchParams.get('warm') !== '0' }).catch((e) => {
         throw new HttpError(e instanceof PageFrameError ? 404 : 422, String(e?.message ?? e));
       });
-      /* its first one is still being drawn: the card asks again in a while, rather than hold a connection meanwhile */
       if (!jpeg) {
+        /* a card: nothing drawn yet and nothing being drawn here; the film's first poster comes after it is opened */
+        if (url.searchParams.get('warm') === '0') throw new HttpError(404, 'the film\'s poster has not been drawn yet', { code: 'not-drawn' });
+        /* its first one is still being drawn: the card asks again in a while, rather than hold a connection meanwhile */
         res.writeHead(503, { 'retry-after': '5', 'cache-control': 'no-store', 'content-type': 'application/json' });
         return res.end(JSON.stringify({ error: 'the film\'s poster is being drawn; ask again in a few seconds', code: 'drawing' }));
       }

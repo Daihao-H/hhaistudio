@@ -60,6 +60,9 @@ const richItems = [
   leaf('empty', 'Empty submenu', { submenu: [] }),
   leaf('separator-only', 'Separator-only submenu', { submenu: [{ id: 'only-line', separator: true }] }),
   leaf('unusable', 'Unusable submenu', { submenu: [leaf('only-disabled', 'Only disabled', { disabled: true, hint: 'Unavailable' })] }),
+  leaf('explained', 'Explained submenu', { openWhenAllDisabled: true, submenu: [
+    leaf('only-disabled-explained', 'Only disabled, with why', { disabled: true, hint: 'A still cannot be remapped', note: 'Not a video' }),
+  ] }),
   leaf('disabled-root', 'Disabled root', { disabled: true, hint: 'No selection', note: 'Cannot run', shortcut: 'R', checked: false }),
   leaf('root-leaf', 'Root action'),
   { id: 'trailing', separator: true },
@@ -304,7 +307,7 @@ test('every level renders item metadata, tidy separators, disabled hints, and le
     const root = page.getByRole('menu').first();
     assert.match(await root.getAttribute('class') ?? '', /min-w-\[136px\]/, 'dense keeps the compact root');
     assert.deepEqual(await root.locator('[role="menuitem"]').evaluateAll((els) => els.map((el) => el.id)), [
-      'ctxmenu-fx', 'ctxmenu-empty', 'ctxmenu-separator-only', 'ctxmenu-unusable', 'ctxmenu-disabled-root', 'ctxmenu-root-leaf',
+      'ctxmenu-fx', 'ctxmenu-empty', 'ctxmenu-separator-only', 'ctxmenu-unusable', 'ctxmenu-explained', 'ctxmenu-disabled-root', 'ctxmenu-root-leaf',
     ], 'leading/trailing and repeated separators are tidied at the root');
     assert.equal(await root.locator('.h-px').count(), 1);
     assert.match(await page.locator('#ctxmenu-fx').textContent() ?? '', /Effects and timing/);
@@ -368,10 +371,32 @@ test('empty or unusable submenus cannot be entered and never run their parent ac
     }
     assert.deepEqual((await state(page)).selects, [], 'submenu parents and unusable submenus do not select');
     assert.equal((await state(page)).closes, 0);
-    await page.keyboard.press('ArrowDown');
+    for (let i = 0; i < 5 && await activeId(page, 0) !== 'ctxmenu-root-leaf'; i += 1) await page.keyboard.press('ArrowDown');
+    assert.equal(await activeId(page, 0), 'ctxmenu-root-leaf');
     await page.keyboard.press('Enter');
     await waitMenus(page, 0);
     assert.deepEqual((await state(page)).selects, ['root-leaf']);
+  } finally {
+    await close();
+  }
+});
+
+test('a submenu that asks to open with all rows disabled shows them and their reason', { timeout: 60_000 }, async () => {
+  const { page, errors, close } = await openFixture('rich');
+  try {
+    await page.keyboard.press('Home');
+    for (const id of ['ctxmenu-fx', 'ctxmenu-empty', 'ctxmenu-separator-only', 'ctxmenu-unusable', 'ctxmenu-explained']) {
+      assert.equal(await activeId(page, 0), id);
+      if (id !== 'ctxmenu-explained') await page.keyboard.press('ArrowDown');
+    }
+    await page.keyboard.press('ArrowRight');
+    await waitMenus(page, 2);
+    const row = page.locator('#ctxmenu-sub-only-disabled-explained');
+    assert.equal(await row.getAttribute('aria-disabled'), 'true', 'the only row is disabled');
+    assert.equal(await row.getAttribute('title'), 'A still cannot be remapped', 'its hint is the hover title');
+    assert.match(await row.textContent() ?? '', /Not a video/, 'the reason stays in the panel');
+    assert.deepEqual((await state(page)).selects, [], 'opening it runs nothing');
+    assert.deepEqual(errors, [], 'no browser errors');
   } finally {
     await close();
   }
