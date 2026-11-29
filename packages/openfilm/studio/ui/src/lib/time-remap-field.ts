@@ -31,8 +31,18 @@ const clamp = (value: number, low: number, high: number) => Math.max(low, Math.m
 const modelOf = (remap: ClipTimeRemap | null | undefined, sourceLength: number) =>
   normalizeTimeRemap(remap, sourceLength);
 
-export function enableTimeRemapField(remap: ClipTimeRemap | null | undefined, enable: boolean, sourceLength: number): ClipTimeRemap {
-  return normalizeTimeRemap({ ...modelOf(remap, sourceLength), enable }, sourceLength);
+export function enableTimeRemapField(
+  remap: ClipTimeRemap | null | undefined,
+  enable: boolean,
+  sourceLength: number,
+  outputLength = sourceLength,
+): ClipTimeRemap {
+  const model = modelOf(remap, sourceLength);
+  if (remap == null) {
+    const duration = positive(outputLength, positive(sourceLength, 0.001));
+    model.keyframes = model.keyframes.map((point, index) => index === model.keyframes.length - 1 ? { ...point, outTime: duration } : point);
+  }
+  return normalizeTimeRemap({ ...model, enable }, sourceLength);
 }
 
 /** Change only Inspector settings; core normalization retains the clip and its complete curve. */

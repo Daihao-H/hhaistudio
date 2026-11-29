@@ -15,10 +15,15 @@ import { clipFade } from '../../../../src/film-doc.mjs';
 export type FadeMs = readonly [number, number];
 export type FadeEdge = 'in' | 'out';
 
+/** A clip's authored fades in ms, or null when it has no fade entry (an explicit `[0, 0]` is kept). */
+export function authoredFadeMsOf(clip: { overrides?: readonly unknown[] } | null | undefined): FadeMs | null {
+  const fade = clipFade(clip);
+  return fade ? [Math.round(fade[0] * 1000), Math.round(fade[1] * 1000)] : null;
+}
+
 /** A clip's fades in ms (`[0, 0]` without any), from its film.html row. */
 export function fadeMsOf(clip: { overrides?: readonly unknown[] } | null | undefined): FadeMs {
-  const fade = clipFade(clip);
-  return fade ? [Math.round(fade[0] * 1000), Math.round(fade[1] * 1000)] : [0, 0];
+  return authoredFadeMsOf(clip) ?? [0, 0];
 }
 
 /**
@@ -53,7 +58,7 @@ export interface FadeClip { id: string; startMs: number; endMs: number; fade: Fa
  * edge within `tolMs` of the clip's: a picture and its sound end together, so they fade together. Fitted to each one's
  * length; none on a locked track. The edits film.html takes, by clip id.
  */
-export function fadeEdits(edge: FadeEdge, ms: number, clip: FadeClip, others: readonly FadeClip[] = [], tolMs = 1): { clip: string; prop: 'fade'; value: [number, number] }[] {
+export function fadeEdits(edge: FadeEdge, ms: number, clip: FadeClip, others: readonly FadeClip[] = [], tolMs = 1): { clip: string; prop: 'fade'; value: [number, number] | null }[] {
   const at = (c: FadeClip) => (edge === 'in' ? c.startMs : c.endMs);
   const all = [clip, ...others.filter((c) => c.id !== clip.id && Math.abs(at(c) - at(clip)) <= tolMs)];
   return all.filter((c) => !c.locked).flatMap((c) => {
@@ -62,7 +67,7 @@ export function fadeEdits(edge: FadeEdge, ms: number, clip: FadeClip, others: re
     const own = Math.max(0, Math.min(ms, len - other));
     const next: [number, number] = edge === 'in' ? [own, c.fade[1]] : [c.fade[0], own];
     if (Math.round(next[0]) === Math.round(c.fade[0]) && Math.round(next[1]) === Math.round(c.fade[1])) return [];
-    return [{ clip: c.id, prop: 'fade' as const, value: [secs(next[0]), secs(next[1])] }];
+    return [{ clip: c.id, prop: 'fade' as const, value: next[0] === 0 && next[1] === 0 ? null : [secs(next[0]), secs(next[1])] }];
   });
 }
 
@@ -75,13 +80,13 @@ export function fadeOp(edits: ReturnType<typeof fadeEdits>): Op | null {
  * A default fade at both ends of each clip (⇧⌘D, as Premiere's audio transition): `ms` where the clip is long enough,
  * halved so neither crosses the other on a short one. One edit each; the caller writes them together.
  */
-export function defaultFadeEdits(clips: readonly FadeClip[], ms: number): { clip: string; prop: 'fade'; value: [number, number] }[] {
+export function defaultFadeEdits(clips: readonly FadeClip[], ms: number): { clip: string; prop: 'fade'; value: [number, number] | null }[] {
   return clips.filter((c) => !c.locked).flatMap((c) => {
     const len = Math.max(0, c.endMs - c.startMs);
     const inMs = Math.min(ms, len / 2);
     const outMs = Math.min(ms, len - inMs);
     if (Math.round(inMs) === Math.round(c.fade[0]) && Math.round(outMs) === Math.round(c.fade[1])) return [];
-    return [{ clip: c.id, prop: 'fade' as const, value: [secs(inMs), secs(outMs)] as [number, number] }];
+    return [{ clip: c.id, prop: 'fade' as const, value: inMs === 0 && outMs === 0 ? null : [secs(inMs), secs(outMs)] as [number, number] }];
   });
 }
 

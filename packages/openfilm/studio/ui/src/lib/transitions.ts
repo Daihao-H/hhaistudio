@@ -58,6 +58,8 @@ export interface ClipFacts {
   picture: boolean;
   /** Its fades, ms. */
   fade: readonly [number, number];
+  /** It carries an explicit `[0, 0]` fade: a hard overlap, never an automatic crossfade. */
+  hardOverlap?: boolean;
   /** It is the white page under a dip to white. */
   white?: boolean;
   /** Its file (`src` without its fragment): the head of a shot and its rest are one file. */
@@ -343,7 +345,7 @@ const lockedIn = (d: Draft, ids: Iterable<string>) => [...ids].some((id) => find
 /** The plan's operations: the moves (planOf), then the fades, then what it adds. */
 function opsOf(d: Draft, fades: Fades, extra: Op[] = [], lapMs?: number): { ops: Op[]; shortMs: number; lapMs?: number } {
   const plan = planOf(d);
-  const edits = [...fades].map(([clip, [fin, fout]]) => ({ clip, prop: 'fade', value: [secs(fin), secs(fout)] as PropValue }));
+  const edits = [...fades].map(([clip, [fin, fout]]) => ({ clip, prop: 'fade', value: fin === 0 && fout === 0 ? null : [secs(fin), secs(fout)] as PropValue }));
   return { ops: [...plan.ops, ...(edits.length ? [{ op: 'props' as const, edits }] : []), ...extra], shortMs: plan.shortMs, ...(lapMs != null ? { lapMs } : {}) };
 }
 

@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { addMarker, changeMarker, clipMarkerMs, markerClip, movedClipMarkerTime, nextMarker, parseMarkers, placeMarkers, removeMarker, type Marker } from './markers.ts';
+import { addTimeRemapPoint, makeTimeRemap, moveTimeRemapPoint } from '../../../../src/time-remap.mjs';
 import type { TimelineBlock, TimelineTrack } from './timeline-layout';
 
 const clip = (clipId: string, startMs: number, endMs: number, inMs = 0, speed?: number): TimelineBlock => ({
@@ -80,6 +81,22 @@ test('dragging a clip marker maps the destination film time through the same cur
   assert.equal(changeMarker([marker], 'm', { t: movedClipMarkerTime(marker, shot, 10.6) })[0].t, 3.148);
   const scalar = clip('scalar', 10_000, 14_000, 2000, 2);
   assert.equal(movedClipMarkerTime({ ...marker, clip: 'scalar', t: 4 }, scalar, 12), 6);
+});
+
+test('time-remapped clip markers map both ways and save the source moment at the playhead', () => {
+  const base = addTimeRemapPoint(makeTimeRemap(4, 1), 1, 4);
+  const timeRemap = moveTimeRemapPoint(base, 1, { srcTime: 3 }, 4);
+  const shot: TimelineBlock = { ...clip('remapped', 10_000, 14_000), timeRemap };
+  const early: Marker = { id: 'early', t: 1, color: 'blue', clip: 'remapped' };
+  const bend: Marker = { id: 'bend', t: 3, color: 'red', clip: 'remapped' };
+  const end: Marker = { id: 'end', t: 4, color: 'green', clip: 'remapped' };
+  const outside: Marker = { id: 'outside', t: 4.001, color: 'yellow', clip: 'remapped' };
+  const placed = placeMarkers([end, outside, bend, early], [track(shot)]);
+  assert.deepEqual(placed.map((p) => p.marker.id), ['early', 'bend', 'end']);
+  assert.ok(Math.abs(placed[0].ms - 10_333.333) < 0.001);
+  assert.ok(Math.abs(placed[1].ms - 11_000) < 0.001);
+  assert.equal(addMarker([], 10_500, shot).added.t, 1.5);
+  assert.equal(changeMarker([bend], 'bend', { t: movedClipMarkerTime(bend, shot, 10.5) })[0].t, 1.5);
 });
 
 test('markers in time order; ⇧M / ⌥M go to the next and previous', () => {

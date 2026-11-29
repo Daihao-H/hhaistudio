@@ -109,7 +109,9 @@ where, and CSS that says how each looks. A page draws a shot.
     nothing in the picture). An entry without `at`, at most one, on any clip, is the clip's own: `fade: [in, out]`,
     seconds (0 or more, to the millisecond, together no longer than the clip): its picture's opacity and its sound's
     gain ramp linearly from 0 to 1 over its first `in` seconds and from 1 to 0 over its last `out` seconds, times its
-    own opacity and volume (as its animation has its opacity at that moment).
+    own opacity and volume (as its animation has its opacity at that moment). An explicit `[0, 0]` is Studio's marker
+    for a hard overlap: it writes no ramp and suppresses automatic crossfades; omitting `fade` leaves a bare overlap
+    eligible for them.
   - `alt`, `title`, `lang`, `dir`, `data-*` and `aria-*` are kept and say nothing to the film.
 - Times (`at`, the fragment's) are seconds to the millisecond: a host rounds them to three decimals as it reads them,
   and an editor writes no more (no frame shows a finer difference). Each is rounded alone, so clips on a track that

@@ -1,13 +1,19 @@
 import * as React from 'react';
-import { Copy, RotateCcw } from 'lucide-react';
+import { Copy, Download, RotateCcw, WandSparkles } from 'lucide-react';
 import {
   copyTimeRemapPoints,
   normalizeTimeRemap,
   pasteTimeRemapPoints,
+  removeTimeRemapPoints,
   resetTimeRemap,
   resetTimeRemapSegment,
   type ClipTimeRemap,
 } from '../../../../src/time-remap.mjs';
+import {
+  TIME_REMAP_PRESETS, applyTimeRemapPreset, moveTimeRemapPoints, smoothTimeRemapHandles,
+} from '../../../../src/time-remap-enhancements.mjs';
+import { downloadTimeRemapThumbnail } from '@/lib/time-remap-export';
+import { selectTimeRemapPoints, type TimeRemapSelectionModifiers } from '@/lib/time-remap-selection';
 import {
   copyRemapToClipboard,
   readTimeRemapPointsClipboard,
@@ -19,7 +25,6 @@ import {
   enableTimeRemapField,
   moveTimeRemapFieldHandle,
   moveTimeRemapFieldPoint,
-  removeTimeRemapFieldPoint,
   timeRemapFieldAxes,
   timeRemapFieldCurveSamples,
   timeRemapFieldDuration,
@@ -56,6 +61,9 @@ type DragState = {
   clientX: number;
   clientY: number;
   moved: boolean;
+  ids: string[];
+  startOutTime: number;
+  startSrcTime: number;
   grab?: TimeRemapGraphPoint;
 };
 type Readout = ReturnType<typeof timeRemapFieldReadout> & TimeRemapGraphPoint;
@@ -72,11 +80,14 @@ export function TimeRemapField({ t, remap, sourceLength, lengthMs, onCommit, onP
   const drag = React.useRef<DragState | null>(null);
   const [draft, setDraft] = React.useState<ClipTimeRemap | null>(null);
   const [selectedId, setSelectedId] = React.useState<string | null>(null);
+  const [selectedIds, setSelectedIds] = React.useState<string[]>([]);
+  const selectionAnchor = React.useRef<string | null>(null);
+  const [exportFailed, setExportFailed] = React.useState(false);
   const [hover, setHover] = React.useState<Readout | null>(null);
   const normalized = React.useMemo(() => normalizeTimeRemap(remap, sourceLength), [remap, sourceLength]);
   const shown = draft ?? normalized;
   const active = remap != null || draft != null;
-  const axes = React.useMemo(() => timeRemapFieldAxes(shown, sourceLength, lengthMs), [shown, sourceLength, lengthMs]);
+  const axes = React.useMemo(() => timeRemapFieldAxes(drag.current?.baseline ?? shown, sourceLength, lengthMs), [shown, sourceLength, lengthMs]);
   const samples = React.useMemo(() => timeRemapFieldCurveSamples(shown, axes, sourceLength), [shown, axes, sourceLength]);
   const path = samples.map((point, index) => `${index ? 'L' : 'M'} ${point.px.toFixed(2)} ${point.py.toFixed(2)}`).join(' ');
   const points = shown.keyframes.map((point, index) => ({ point, index, ...timeRemapFieldPointPosition(point.outTime, point.srcTime, axes) }));
@@ -104,34 +115,52 @@ export function TimeRemapField({ t, remap, sourceLength, lengthMs, onCommit, onP
     resetPrevious: text('inspector.timeRemapResetPrevious', 'Reset preceding segment'),
     resetNext: text('inspector.timeRemapResetNext', 'Reset following segment'),
     opticalFallback: text('inspector.timeRemapOpticalFallback', 'Optical flow falls back to frame blending in the current preview and export.'),
-    hint: text('inspector.timeRemapHint', 'X is output time; Y is source time. Ctrl+click adds a point. Ctrl/Cmd+C and V copy and paste selected keyframes. Delete removes an interior point; endpoints are protected.'),
+    hint: text('inspector.timeRemapHint', 'X is output time; Y is source time. Ctrl+click adds a point. Ctrl/Cmd+click a point toggles selection; Shift+click selects a range. Ctrl/Cmd+C and V copy and paste selected keyframes. Drag selected points or blue handles; Delete removes interior points; endpoints are protected.'),
     output: text('inspector.timeRemapOutput', 'Output'),
     source: text('inspector.timeRemapSource', 'Source'),
     keyframe: text('inspector.timeRemapKeyframe', 'Keyframe'),
     inHandle: text('inspector.timeRemapInHandle', 'In handle'),
     outHandle: text('inspector.timeRemapOutHandle', 'Out handle'),
+    preset: text('inspector.timeRemapPreset', 'Speed preset'),
+    choosePreset: text('inspector.timeRemapChoosePreset', 'Apply speed preset'),
+    smooth: text('inspector.timeRemapSmooth', 'Smooth tangents'),
+    exportCurve: text('inspector.timeRemapExportCurve', 'Export curve PNG'),
+    exportFailed: text('inspector.timeRemapExportFailed', 'Could not export the curve image.'),
   };
 
   const select = React.useCallback((next: string | null) => {
     setSelectedId(next);
+    setSelectedIds(next ? [next] : []);
+    selectionAnchor.current = next;
     onSelectionChange?.(next);
   }, [onSelectionChange]);
+
+  const selectPoint = (id: string, modifiers: TimeRemapSelectionModifiers) => {
+    const next = selectTimeRemapPoints(selectedIds, normalized.keyframes.map((point) => point.id), id, modifiers, selectionAnchor.current);
+    setSelectedIds(next.ids);
+    setSelectedId(next.ids.at(-1) ?? null);
+    selectionAnchor.current = next.anchor;
+    onSelectionChange?.(next.ids.at(-1) ?? null);
+    return next.ids;
+  };
 
   React.useEffect(() => {
     if (!drag.current) setDraft(null);
   }, [remap, sourceLength]);
 
   React.useEffect(() => {
-    if (!drag.current && selectedId && !normalized.keyframes.some((point) => point.id === selectedId)) select(null);
-  }, [normalized]);
+    const kept = selectedIds.filter((id) => normalized.keyframes.some((point) => point.id === id));
+    if (kept.length === selectedIds.length) return;
+    setSelectedIds(kept);
+    setSelectedId(kept.at(-1) ?? null);
+    if (!kept.includes(selectedId ?? '')) onSelectionChange?.(kept.at(-1) ?? null);
+  }, [normalized, selectedId, selectedIds, onSelectionChange]);
 
   const positionOf = (event: { clientX: number; clientY: number }): TimeRemapGraphPoint | null => {
-    const box = svg.current?.getBoundingClientRect();
-    if (!box || !box.width || !box.height) return null;
-    return {
-      px: (event.clientX - box.left) / box.width * graph.width,
-      py: (event.clientY - box.top) / box.height * graph.height,
-    };
+    const matrix = svg.current?.getScreenCTM();
+    if (!matrix) return null;
+    const point = new DOMPoint(event.clientX, event.clientY).matrixTransform(matrix.inverse());
+    return { px: point.x, py: point.y };
   };
 
   const readoutAt = (position: TimeRemapGraphPoint, curve = shown, graphAxes = axes): Readout => {
@@ -156,7 +185,9 @@ export function TimeRemapField({ t, remap, sourceLength, lengthMs, onCommit, onP
       focus = timeRemapFieldPointPosition(point.outTime, point.srcTime, current.axes);
     } else {
       const at = timeRemapFieldGraphPosition(position.px, position.py, current.axes, current.index === current.curve.keyframes.length - 1);
-      next = moveTimeRemapFieldPoint(current.curve, current.index, at, sourceLength);
+      next = current.ids.length > 1
+        ? moveTimeRemapPoints(current.curve, current.ids, at.outTime - current.startOutTime, at.srcTime - current.startSrcTime, sourceLength)
+        : moveTimeRemapFieldPoint(current.curve, current.index, at, sourceLength);
       const point = next.keyframes[current.index];
       focus = timeRemapFieldPointPosition(point.outTime, point.srcTime, current.axes);
     }
@@ -171,11 +202,24 @@ export function TimeRemapField({ t, remap, sourceLength, lengthMs, onCommit, onP
     const current = drag.current;
     if (!current || (event && current.pointerId !== event.pointerId)) return;
     drag.current = null;
-    if (event && svg.current?.hasPointerCapture(event.pointerId)) svg.current.releasePointerCapture(event.pointerId);
+    if (svg.current?.hasPointerCapture(current.pointerId)) svg.current.releasePointerCapture(current.pointerId);
     setDraft(null);
     setHover(null);
     onPreview?.(remap ?? null);
   };
+
+  const cancelDragRef = React.useRef<() => void>(() => {});
+  cancelDragRef.current = () => cancelDrag();
+  React.useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || !drag.current) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      cancelDragRef.current();
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, []);
 
   const finishDrag = (event: React.PointerEvent<SVGSVGElement>, write: boolean) => {
     if (!drag.current || drag.current.pointerId !== event.pointerId) return;
@@ -197,11 +241,18 @@ export function TimeRemapField({ t, remap, sourceLength, lengthMs, onCommit, onP
     if (event.button !== 0 || drag.current) return;
     event.preventDefault();
     event.stopPropagation();
-    select(shown.keyframes[index].id);
+    const id = shown.keyframes[index].id;
+    const ids = event.ctrlKey || event.metaKey || event.shiftKey
+      ? selectPoint(id, { toggle: event.ctrlKey || event.metaKey, range: event.shiftKey })
+      : selectedIds.includes(id) ? selectedIds : selectPoint(id, {});
+    if (!ids.includes(id)) return;
+    const point = shown.keyframes[index];
     drag.current = {
       pointerId: event.pointerId, kind: 'point', index, curve: shown, baseline: shown, axes,
       clientX: event.clientX, clientY: event.clientY, moved: false,
+      ids, startOutTime: point.outTime, startSrcTime: point.srcTime,
     };
+    svg.current?.focus({ preventScroll: true });
     svg.current?.setPointerCapture(event.pointerId);
   };
 
@@ -227,14 +278,21 @@ export function TimeRemapField({ t, remap, sourceLength, lengthMs, onCommit, onP
     drag.current = {
       pointerId: event.pointerId, kind: 'handle', index, side, curve: shown, baseline: shown, axes,
       clientX: event.clientX, clientY: event.clientY, moved: false,
+      ids: [shown.keyframes[index].id], startOutTime: shown.keyframes[index].outTime, startSrcTime: shown.keyframes[index].srcTime,
       grab: { px: position.px - grip.px, py: position.py - grip.py },
     };
+    svg.current?.focus({ preventScroll: true });
     svg.current?.setPointerCapture(event.pointerId);
   };
 
   const removeSelected = () => {
-    if (selectedIndex <= 0 || selectedIndex >= shown.keyframes.length - 1 || !selected) return;
-    const next = removeTimeRemapFieldPoint(shown, selected.id, sourceLength).remap;
+    if (drag.current) return;
+    const ids = selectedIds.filter((id) => {
+      const index = shown.keyframes.findIndex((point) => point.id === id);
+      return index > 0 && index < shown.keyframes.length - 1;
+    });
+    if (!ids.length) return;
+    const next = removeTimeRemapPoints(shown, ids, sourceLength);
     select(null);
     setHover(null);
     if (!same(next, shown)) void onCommit(next);
@@ -249,7 +307,7 @@ export function TimeRemapField({ t, remap, sourceLength, lengthMs, onCommit, onP
   const toggleEnabled = () => {
     if (drag.current) return;
     const enabled = remap == null || !shown.enable;
-    const next = enableTimeRemapField(shown, enabled, sourceLength);
+    const next = enableTimeRemapField(draft ?? remap, enabled, sourceLength, currentDuration);
     if (remap == null || !same(next, shown)) void onCommit(next);
   };
 
@@ -263,8 +321,8 @@ export function TimeRemapField({ t, remap, sourceLength, lengthMs, onCommit, onP
   };
 
   const copySelected = () => {
-    if (drag.current || !selected) return;
-    const payload = copyTimeRemapPoints(shown, [selected.id], sourceLength);
+    if (drag.current || !selectedIds.length) return;
+    const payload = copyTimeRemapPoints(shown, selectedIds, sourceLength);
     if (payload) writeTimeRemapPointsClipboard(payload);
   };
 
@@ -277,6 +335,23 @@ export function TimeRemapField({ t, remap, sourceLength, lengthMs, onCommit, onP
     select(pasted.addedIds[0]!);
     setHover(null);
     commitCurve(pasted.remap);
+  };
+
+  const applyPreset = (preset: string) => {
+    if (drag.current || !active) return;
+    select(null);
+    setHover(null);
+    commitCurve(applyTimeRemapPreset(shown, preset, sourceLength, currentDuration));
+  };
+
+  const smooth = () => {
+    if (drag.current || !active || shown.keyframes.length < 3) return;
+    commitCurve(smoothTimeRemapHandles(shown, sourceLength));
+  };
+
+  const exportCurve = () => {
+    setExportFailed(false);
+    void downloadTimeRemapThumbnail(shown, sourceLength, axes.xMax, labels.title).catch(() => setExportFailed(true));
   };
 
   const reset = () => {
@@ -346,6 +421,29 @@ export function TimeRemapField({ t, remap, sourceLength, lengthMs, onCommit, onP
           {labels.opticalFallback}
         </p>
       ) : null}
+      {active ? (
+        <div className="grid grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-1">
+          <select
+            aria-label={labels.preset}
+            value=""
+            onChange={(event) => { if (event.currentTarget.value) applyPreset(event.currentTarget.value); }}
+            className="h-[24px] min-w-0 rounded-[4px] border border-[var(--border)] bg-[var(--bg-field)] px-1 text-[10px] text-[var(--text-muted)] outline-none focus:border-[var(--accent)]"
+          >
+            <option value="">{labels.choosePreset}</option>
+            {TIME_REMAP_PRESETS.map((preset) => <option key={preset.id} value={preset.id} title={preset.description}>{preset.label}</option>)}
+          </select>
+          <button type="button" data-time-remap-smooth="" aria-label={labels.smooth} title={labels.smooth}
+            disabled={shown.keyframes.length < 3} onClick={smooth}
+            className="flex h-[24px] items-center gap-1 rounded-[4px] px-1.5 text-[10px] text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)] disabled:opacity-30">
+            <WandSparkles size={10} aria-hidden />{labels.smooth}
+          </button>
+          <button type="button" data-time-remap-export="" aria-label={labels.exportCurve} title={labels.exportCurve} onClick={exportCurve}
+            className="flex h-[24px] w-6 items-center justify-center rounded-[4px] text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)]">
+            <Download size={11} aria-hidden />
+          </button>
+        </div>
+      ) : null}
+      {exportFailed ? <p role="alert" className="text-[10px] text-[var(--danger,#e5484d)]">{labels.exportFailed}</p> : null}
       {active ? (
         <div className="flex items-center gap-1">
           <button type="button" data-time-remap-copy-curve="" aria-label={labels.copyCurve} title={labels.copyCurve}
@@ -419,7 +517,7 @@ export function TimeRemapField({ t, remap, sourceLength, lengthMs, onCommit, onP
             } else if (event.key === 'Delete' || event.key === 'Backspace') {
               event.preventDefault();
               event.stopPropagation();
-              if (selectedIndex > 0 && selectedIndex < shown.keyframes.length - 1) removeSelected();
+              removeSelected();
             }
           }}
         >
@@ -470,7 +568,7 @@ export function TimeRemapField({ t, remap, sourceLength, lengthMs, onCommit, onP
           }) : null}
 
           {points.map(({ point, index, px, py }) => {
-            const isSelected = point.id === selectedId;
+            const isSelected = selectedIds.includes(point.id);
             return (
               <circle
                 key={point.id}

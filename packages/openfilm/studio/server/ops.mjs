@@ -459,13 +459,13 @@ function setField(/** @type {Clip} */ clip, /** @type {string} */ prop, /** @typ
     return;
   }
   if (prop === 'fade') {
-    /* the clip's own entry of its overrides (the one without `at`): first, and gone when it fades nothing */
+    /* the clip's own entry of its overrides (the one without `at`): first; null removes it, [0, 0] marks a hard overlap */
     const list = Array.isArray(raw.overrides) ? /** @type {Record<string, unknown>[]} */ (raw.overrides).filter((o) => o?.at !== undefined) : [];
     if (v !== null && !(Array.isArray(v) && v.length === 2 && v.every((x) => typeof x === 'number' && Number.isFinite(x) && x >= 0))) {
       throw new EditError('fade has to be [in, out]: seconds, 0 or more', 'invalid');
     }
     const fade = v === null ? null : [round(/** @type {number[]} */ (v)[0]), round(/** @type {number[]} */ (v)[1])];
-    if (fade && (fade[0] > 0 || fade[1] > 0)) list.unshift({ fade });
+    if (fade) list.unshift({ fade });
     if (list.length) raw.overrides = list;
     else delete raw.overrides;
     return;

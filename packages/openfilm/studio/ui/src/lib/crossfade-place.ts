@@ -48,7 +48,7 @@ export function crossfadeOverlapOf(
   const of = (f: CrossfadeFacts | undefined) => {
     const fade = f?.fade;
     return {
-      ...(fade && (fade[0] > 0 || fade[1] > 0) ? { fade: [fade[0] / 1000, fade[1] / 1000] as [number, number] } : {}),
+      ...(fade ? { fade: [fade[0] / 1000, fade[1] / 1000] as [number, number] } : {}),
       ...(f?.motion ? { motion: true } : {}),
     };
   };

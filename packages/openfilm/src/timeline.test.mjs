@@ -113,6 +113,17 @@ test('clips that overlap on one track crossfade through each other: the one befo
     await s.film.seek(1.95);
     assert.equal(await opacity('a'), '');
     assert.equal(await opacity('b'), '');
+    /* ⇧ 重叠写入显式零淡化：它是硬重叠标记，运行时不得再推导自动交叉淡化 */
+    const hard = { ...value, tracks: value.tracks.map((track, i) => (i !== 1 ? track : { clips: [
+      { id: 's1', src: 'tone.wav', time: [0, 2] },
+      { id: 's2', src: 'tone.wav', at: 1.5, time: [0, 2], overrides: [{ fade: [0, 0] }] },
+    ] })) };
+    assert.equal(await s.film.page.evaluate((v) => window.__filmEditor.update(v), hard), true);
+    assert.deepEqual(
+      await s.film.page.evaluate(() => window.__filmSounds().map(({ fade }) => fade ?? [0, 0])),
+      [[0, 0], [0, 0]],
+      'the explicit hard overlap stays silent at its edges instead of fading',
+    );
   } finally { await s.close(); removeTemp(dir); }
 });
 
@@ -603,6 +614,29 @@ test('a remapped video blends actual decoded neighbours at the output frame rate
     assert.equal(look.transform[0], look.transform[1]);
     assert.equal(look.filter[0], look.filter[1]);
     assert.deepEqual(look.zIndex, ['7', '7']);
+    const beforeFallback = await s.film.page.evaluate(() => ({
+      sourceHidden: document.querySelector('#v').classList.contains('film-remap-source'),
+      visibility: document.querySelector('[data-time-remap-frame="v"]').style.visibility,
+    }));
+    assert.equal(beforeFallback.sourceHidden, true, 'the remap source is hidden before the fallback');
+    await s.film.page.evaluate(() => {
+      window.__remapContextAttempts = 0;
+      const original = HTMLCanvasElement.prototype.getContext;
+      HTMLCanvasElement.prototype.getContext = function (...args) {
+        if (this.hasAttribute('data-time-remap-frame')) { window.__remapContextAttempts += 1; return null; }
+        return original.apply(this, args);
+      };
+    });
+    await s.film.seek(1.56);
+    const fallback = await s.film.page.evaluate(() => {
+      const video = document.querySelector('#v');
+      const canvas = document.querySelector('[data-time-remap-frame="v"]');
+      return { sourceHidden: video.classList.contains('film-remap-source'), visibility: canvas.style.visibility,
+        attempts: window.__remapContextAttempts };
+    });
+    assert.equal(fallback.attempts, 1, 'the remap renderer reached the unavailable canvas context');
+    assert.deepEqual({ sourceHidden: fallback.sourceHidden, visibility: fallback.visibility }, { sourceHidden: false, visibility: 'hidden' },
+      'a failed remap canvas restores the source video instead of leaving a hidden source and hidden canvas');
   } finally { await s.close(); removeTemp(dir); }
 });
 

@@ -53,8 +53,12 @@ function read(value: FilmValue): { model: EditModel; facts: FactsOf } {
       clips: t.clips.map((c) => {
         const at = c.at ?? 0;
         const [from = 0, to = 0] = c.time ?? [];
-        const fade = clipFade(c) ?? [0, 0];
-        facts.set(c.id, { picture: !c.src.endsWith('.wav'), fade: [fade[0] * 1000, fade[1] * 1000], src: c.src.split('#')[0], ...(c.src === WHITE ? { white: true } : {}) });
+        const authoredFade = clipFade(c);
+        const fade = authoredFade ?? [0, 0];
+        facts.set(c.id, {
+          picture: !c.src.endsWith('.wav'), fade: [fade[0] * 1000, fade[1] * 1000], src: c.src.split('#')[0], ...(c.src === WHITE ? { white: true } : {}),
+          ...(authoredFade && authoredFade[0] === 0 && authoredFade[1] === 0 ? { hardOverlap: true } : {}),
+        });
         return { id: c.id, startMs: Math.round(at * 1000), endMs: Math.round((at + to - from) * 1000), inMs: from * 1000, speed: 1, sourceMs: 60_000, ...(c.attrs?.['data-link'] ? { link: c.attrs['data-link'] } : {}) };
       }).sort((x, y) => x.startMs - y.startMs),
     };
@@ -385,6 +389,12 @@ test('automatic crossfades skip a cut whose clips cannot hold the requested dura
 
 test('automatic crossfades preserve authored fades', () => {
   const value = film([['a', 0, 4, { fade: [0, 0.2] }], ['b', 4, 8]]);
+  const { model, facts } = read(value);
+  assert.deepEqual(planAutomaticCrossfades(value as never, model, facts, 500, opts()), { ops: [], count: 0 });
+});
+
+test('automatic crossfades preserve an explicit hard-overlap marker', () => {
+  const value = film([['a', 0, 4], ['b', 4, 8, { fade: [0, 0] }]]);
   const { model, facts } = read(value);
   assert.deepEqual(planAutomaticCrossfades(value as never, model, facts, 500, opts()), { ops: [], count: 0 });
 });

@@ -40,6 +40,15 @@ test('enabling an absent remap creates a 100% output-to-source curve', () => {
   assert.equal(timeRemapFieldDuration(made, 8000), 4);
 });
 
+test('enabling a non-100% remap keeps the clip current output duration', () => {
+  const made = enableTimeRemapField(null, true, 4, 2);
+  assert.deepEqual(made.keyframes.map(({ outTime, srcTime }) => ({ outTime, srcTime })), [
+    { outTime: 0, srcTime: 0 },
+    { outTime: 2, srcTime: 4 },
+  ]);
+  assert.equal(timeRemapFieldDuration(made, 2000), 2);
+});
+
 test('settings commits preserve clip identity, keyframes, handles and optical mode', () => {
   const original = remap({
     interpMode: 'optical', audioFollow: true,

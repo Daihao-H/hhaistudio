@@ -70,12 +70,13 @@ export function markerId(list: readonly Marker[]): string {
 }
 
 /** A clip as a marker on it needs it: where it is on the film and which part of its file it plays. */
-type ClipPlace = Pick<TimelineBlock, 'clipId' | 'startMs' | 'endMs' | 'inMs' | 'speed' | 'speedCurve' | 'trimTo' | 'sourceDurMs' | 'anchor'>;
+type ClipPlace = Pick<TimelineBlock, 'clipId' | 'startMs' | 'endMs' | 'inMs' | 'speed' | 'speedCurve' | 'timeRemap' | 'trimTo' | 'sourceDurMs' | 'anchor'>;
+const curvedClip = (clip: ClipPlace) => Boolean(clip.timeRemap?.enable || (clip.speedCurve && clip.speedCurve.length >= 2));
 
 /** Where a clip marker is on the film (ms), or null while that moment of the file is not in the clip. */
 export function clipMarkerMs(m: Marker, clip: ClipPlace): number | null {
   const sourceMs = m.t * 1000;
-  const curved = clip.speedCurve ? curveFilmMs(clip, sourceMs) : null;
+  const curved = curvedClip(clip) ? curveFilmMs(clip, sourceMs) : null;
   if (curved != null) {
     const from = clip.inMs ?? Math.round((clip.anchor?.trimFrom ?? 0) * 1000);
     const to = curveSourceEndMs(clip);
@@ -87,7 +88,7 @@ export function clipMarkerMs(m: Marker, clip: ClipPlace): number | null {
 
 /** A clip marker dragged to a film time, kept as a source time on that clip. */
 export function movedClipMarkerTime(marker: Marker, clip: ClipPlace, filmSec: number): number {
-  const curved = clip.speedCurve ? curveSourceMs(clip, filmSec * 1000) : null;
+  const curved = curvedClip(clip) ? curveSourceMs(clip, filmSec * 1000) : null;
   if (curved != null) return curved / 1000;
   const wasMs = clipMarkerMs(marker, clip) ?? clip.startMs;
   return marker.t + (filmSec * 1000 - wasMs) * (clip.speed ?? 1) / 1000;
@@ -116,7 +117,7 @@ export function placeMarkers(list: readonly Marker[], tracks: readonly TimelineT
  */
 export function addMarker(list: readonly Marker[], atMs: number, clip?: ClipPlace | null, color: MarkerColor = 'blue'): { list: Marker[]; added: Marker } {
   const ms = snapToFrame(Math.max(0, atMs));
-  const curved = clip?.speedCurve && clip.clipId ? curveSourceMs(clip, ms) : null;
+  const curved = clip && clip.clipId && curvedClip(clip) ? curveSourceMs(clip, ms) : null;
   const t = clip?.clipId
     ? Math.round(curved ?? (clip.inMs ?? 0) + (ms - clip.startMs) * (clip.speed ?? 1)) / 1000
     : Math.round(ms) / 1000;

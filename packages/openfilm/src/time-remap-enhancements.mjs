@@ -6,7 +6,7 @@ const clamp = (value, low, high) => Math.max(low, Math.min(high, value));
 
 /** Preset templates describe output-to-source curves, never animated speed values. */
 export const TIME_REMAP_PRESETS = Object.freeze([
-  Object.freeze({ id: 'linear', label: 'Linear', description: '100% constant speed.' }),
+  Object.freeze({ id: 'linear', label: 'Linear', description: 'Constant speed across the current output duration.' }),
   Object.freeze({ id: 'easeInSlowToFast', label: 'Ease in', description: 'Source speed rises from slow to fast.' }),
   Object.freeze({ id: 'easeOutFastToSlow', label: 'Ease out', description: 'Source speed falls from fast to slow.' }),
   Object.freeze({ id: 'sCarpet', label: 'S carpet', description: 'Fast, slow, then fast motion.' }),
@@ -32,50 +32,51 @@ function point(id, outTime, srcTime, extra = {}) {
   };
 }
 
-export function applyTimeRemapPreset(value, presetId, sourceLength) {
+export function applyTimeRemapPreset(value, presetId, sourceLength, outputLength = sourceLength) {
   const remap = normalizeTimeRemap(value, sourceLength);
   const length = Math.max(0.001, finite(sourceLength) ? sourceLength : 1);
+  const duration = Math.max(0.001, finite(outputLength) && outputLength > 0 ? outputLength : length);
   if (!TIME_REMAP_PRESETS.some(({ id }) => id === presetId)) return remap;
-  const count = presetId === 'sCarpet' ? (length >= 0.002 ? 3 : 2)
-    : presetId === 'freezeHold' ? (length >= 0.003 ? 4 : 2) : 2;
+  const count = presetId === 'sCarpet' ? (duration >= 0.002 ? 3 : 2)
+    : presetId === 'freezeHold' ? (duration >= 0.003 ? 4 : 2) : 2;
   const ids = freshIds(count, new Set(remap.keyframes.map(({ id }) => id)));
   const start = ids[0];
   const end = ids.at(-1);
-  let keyframes = [point(start, 0, 0), point(end, length, length)];
+  let keyframes = [point(start, 0, 0), point(end, duration, length)];
   if (presetId === 'easeInSlowToFast') {
     keyframes = [
-      point(start, 0, 0, { outType: 'bezier', outHandle: { dx: 0.42 * length, dy: 0 } }),
-      point(end, length, length, { inType: 'bezier', inHandle: { dx: 0.42 * length, dy: length } }),
+      point(start, 0, 0, { outType: 'bezier', outHandle: { dx: 0.42 * duration, dy: 0 } }),
+      point(end, duration, length, { inType: 'bezier', inHandle: { dx: 0.42 * duration, dy: length } }),
     ];
   } else if (presetId === 'easeOutFastToSlow') {
     keyframes = [
-      point(start, 0, 0, { outType: 'bezier', outHandle: { dx: 0.42 * length, dy: length } }),
-      point(end, length, length, { inType: 'bezier', inHandle: { dx: 0.42 * length, dy: 0 } }),
+      point(start, 0, 0, { outType: 'bezier', outHandle: { dx: 0.42 * duration, dy: length } }),
+      point(end, duration, length, { inType: 'bezier', inHandle: { dx: 0.42 * duration, dy: 0 } }),
     ];
   } else if (presetId === 'sCarpet' && ids.length === 2) {
     keyframes = [
-      point(start, 0, 0, { outType: 'bezier', outHandle: { dx: 0.2 * length, dy: 0.4 * length } }),
-      point(end, length, length, { inType: 'bezier', inHandle: { dx: 0.2 * length, dy: 0.4 * length } }),
+      point(start, 0, 0, { outType: 'bezier', outHandle: { dx: 0.2 * duration, dy: 0.4 * length } }),
+      point(end, duration, length, { inType: 'bezier', inHandle: { dx: 0.2 * duration, dy: 0.4 * length } }),
     ];
   } else if (presetId === 'sCarpet') {
     const middle = ids[1];
-    const dx = length / 6;
+    const dx = duration / 6;
     keyframes = [
       point(start, 0, 0, { outType: 'bezier', outHandle: { dx, dy: 1.4 * dx } }),
-      point(middle, length / 2, 0.3 * length, {
+      point(middle, duration / 2, 0.3 * length, {
         inType: 'bezier', inHandle: { dx, dy: 0.3 * dx },
         outType: 'bezier', outHandle: { dx, dy: 0.3 * dx },
       }),
-      point(end, length, length, { inType: 'bezier', inHandle: { dx, dy: 1.4 * dx } }),
+      point(end, duration, length, { inType: 'bezier', inHandle: { dx, dy: 1.4 * dx } }),
     ];
   } else if (presetId === 'freezeHold' && ids.length === 4) {
     const holdStart = ids[1];
     const holdEnd = ids[2];
     keyframes = [
       point(start, 0, 0),
-      point(holdStart, 0.4 * length, 0.4 * length),
-      point(holdEnd, 0.8 * length, 0.4 * length),
-      point(end, length, length),
+      point(holdStart, 0.4 * duration, 0.4 * length),
+      point(holdEnd, 0.8 * duration, 0.4 * length),
+      point(end, duration, length),
     ];
   }
   return normalizeTimeRemap({ ...remap, enable: true, keyframes }, length);
@@ -131,6 +132,8 @@ export function moveTimeRemapPoints(value, ids, deltaOutTime, deltaSrcTime, sour
   }
 
   const outputDelta = clamp(toMillis(deltaOutTime), -MAX_OUT_MS, MAX_OUT_MS);
+  let lowShift = -MAX_OUT_MS;
+  let highShift = MAX_OUT_MS;
   for (let cursor = 1; cursor < points.length;) {
     if (!selected.has(points[cursor].id)) { cursor += 1; continue; }
     const start = cursor;
@@ -140,13 +143,13 @@ export function moveTimeRemapPoints(value, ids, deltaOutTime, deltaSrcTime, sour
     const after = points[end + 1];
     const low = before ? toMillis(before.outTime) + 1 : 0;
     const high = after ? toMillis(after.outTime) - 1 : MAX_OUT_MS;
-    const first = toMillis(points[start].outTime);
-    const last = toMillis(points[end].outTime);
-    // Clamp a whole run, rather than each point, so selected spacing survives collisions with fixed anchors.
-    const shift = clamp(outputDelta, low - first, high - last);
-    for (let index = start; index <= end; index += 1) {
-      points[index].outTime = fromMillis(clamp(toMillis(points[index].outTime) + shift, 0, MAX_OUT_MS));
-    }
+    lowShift = Math.max(lowShift, low - toMillis(points[start].outTime));
+    highShift = Math.min(highShift, high - toMillis(points[end].outTime));
+  }
+  // Disjoint runs share one translation so a neighbour cannot change selected spacing.
+  const shift = clamp(outputDelta, lowShift, Math.max(lowShift, highShift));
+  for (const index of indexes) {
+    points[index].outTime = fromMillis(clamp(toMillis(points[index].outTime) + shift, 0, MAX_OUT_MS));
   }
   return normalizeTimeRemap(remap, sourceLength);
 }

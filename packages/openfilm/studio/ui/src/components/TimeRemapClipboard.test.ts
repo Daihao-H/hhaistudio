@@ -38,7 +38,9 @@ function App() {
     'inspector.timeRemapKeyframe': 'Keyframe', 'inspector.timeRemapInHandle': 'In handle', 'inspector.timeRemapOutHandle': 'Out handle',
     'inspector.timeRemapOpticalFallback': 'Optical flow falls back to frame blending in the current preview and export.',
     'inspector.timeRemapCopyCurve': 'Copy curve', 'inspector.timeRemapResetPrevious': 'Reset preceding segment',
-    'inspector.timeRemapResetNext': 'Reset following segment' }[key] ?? key);
+    'inspector.timeRemapResetNext': 'Reset following segment', 'inspector.timeRemapPreset': 'Speed preset',
+    'inspector.timeRemapChoosePreset': 'Apply speed preset', 'inspector.timeRemapSmooth': 'Smooth tangents',
+    'inspector.timeRemapExportCurve': 'Export curve PNG', 'inspector.timeRemapExportFailed': 'Could not export the curve image.' }[key] ?? key);
   return <div style={{ width: 360, padding: 12 }}>
     <TimeRemapField t={t} remap={field} sourceLength={4} lengthMs={4000} atOutTime={1.25}
       onSelectionChange={(id) => { s.selected = id; setSelected(id); }}
@@ -132,6 +134,222 @@ test('an endpoint can be copied, pasted at the output cursor with fresh ids, and
     assert.equal(overlay.keyframes[1].outTime, 1.25);
     assert.equal(overlay.keyframes[1].srcTime, 0);
     assert.notEqual(overlay.keyframes[1].id, field.keyframes[1].id);
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});
+
+test('overlay endpoint copying and drag shortcut cancellation stay isolated', async () => {
+  const f = await openFixture();
+  try {
+    await f.page.locator('[data-time-remap-overlay] [data-remap-point="target-start"]').click({ modifiers: ['Control'] });
+    await f.page.keyboard.press('Control+c');
+    assert.equal(await f.page.evaluate(() => window.remapTest.readPoints()?.keyframes[0]?.id), 'target-start');
+
+    await f.page.evaluate(() => {
+      window.remapTest.renderOverlay(window.remapTest.field);
+      window.remapTest.commits.length = 0;
+    });
+    const box = await f.page.locator('[data-time-remap-overlay] [data-remap-point="a"]').boundingBox();
+    assert.ok(box);
+    await f.page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await f.page.mouse.down();
+    await f.page.mouse.move(box.x + box.width / 2 + 12, box.y + box.height / 2 - 5);
+    await f.page.keyboard.press('Delete');
+    assert.equal(await f.page.evaluate(() => window.remapTest.overlay.keyframes.length), 4);
+    await f.page.mouse.up();
+    assert.equal(await f.page.evaluate(() => window.remapTest.commits.length), 1);
+
+    const fieldBox = await f.page.locator('[data-time-remap-graph] [data-time-remap-point="1"]').boundingBox();
+    assert.ok(fieldBox);
+    await f.page.mouse.move(fieldBox.x + fieldBox.width / 2, fieldBox.y + fieldBox.height / 2);
+    await f.page.mouse.down();
+    await f.page.mouse.move(fieldBox.x + fieldBox.width / 2 + 10, fieldBox.y + fieldBox.height / 2 - 5);
+    await f.page.keyboard.press('Escape');
+    await f.page.mouse.up();
+    const field = await f.page.evaluate(() => window.remapTest.field);
+    assert.equal(field.keyframes[1].outTime, 1);
+    assert.equal(field.keyframes[1].srcTime, 0.5);
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});
+
+test('a cancelled overlay drag does not swallow Escape in the inspector field', async () => {
+  const f = await openFixture();
+  try {
+    const overlayPoint = f.page.locator('[data-time-remap-overlay] [data-remap-point="target-start"]');
+    const overlayBox = await overlayPoint.boundingBox();
+    assert.ok(overlayBox);
+    await f.page.mouse.move(overlayBox.x + overlayBox.width / 2, overlayBox.y + overlayBox.height / 2);
+    await f.page.mouse.down();
+    await f.page.mouse.move(overlayBox.x + overlayBox.width / 2 + 10, overlayBox.y + overlayBox.height / 2 - 4);
+    await f.page.keyboard.press('Escape');
+    await f.page.mouse.up();
+    assert.equal(await f.page.evaluate(() => window.remapTest.commits.length), 0);
+    assert.equal(await f.page.evaluate(() => window.remapTest.overlay.keyframes[0].outTime), 0);
+
+    const fieldBox = await f.page.locator('[data-time-remap-graph] [data-time-remap-point="1"]').boundingBox();
+    assert.ok(fieldBox);
+    await f.page.mouse.move(fieldBox.x + fieldBox.width / 2, fieldBox.y + fieldBox.height / 2);
+    await f.page.mouse.down();
+    await f.page.mouse.move(fieldBox.x + fieldBox.width / 2 + 12, fieldBox.y + fieldBox.height / 2 - 5);
+    await f.page.keyboard.press('Escape');
+    await f.page.mouse.up();
+    const field = await f.page.evaluate(() => window.remapTest.field);
+    assert.equal(field.keyframes[1].outTime, 1);
+    assert.equal(field.keyframes[1].srcTime, 0.5);
+    assert.equal(await f.page.evaluate(() => window.remapTest.commits.length), 0);
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});
+
+test('an active inspector field drag consumes Escape before window handlers and cancels without committing', async () => {
+  const f = await openFixture();
+  try {
+    await f.page.evaluate(() => {
+      window.remapTest.escapeSeen = false;
+      window.addEventListener('keydown', (event) => {
+        if (event.key === 'Escape') window.remapTest.escapeSeen = true;
+      }, true);
+    });
+    const box = await f.page.locator('[data-time-remap-graph] [data-time-remap-point="1"]').boundingBox();
+    assert.ok(box);
+    await f.page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await f.page.mouse.down();
+    await f.page.mouse.move(box.x + box.width / 2 + 12, box.y + box.height / 2 - 5);
+    await f.page.keyboard.press('Escape');
+    await f.page.mouse.up();
+    assert.equal(await f.page.evaluate(() => window.remapTest.escapeSeen), false);
+    assert.equal(await f.page.evaluate(() => window.remapTest.commits.length), 0);
+    assert.equal(await f.page.locator('[data-time-remap-field]').count(), 1);
+    const field = await f.page.evaluate(() => window.remapTest.field);
+    assert.equal(field.keyframes[1].outTime, 1);
+    assert.equal(field.keyframes[1].srcTime, 0.5);
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});
+
+test('field endpoint drag uses viewBox coordinates and changes output duration', async () => {
+  const f = await openFixture();
+  try {
+    const box = await f.page.locator('[data-time-remap-graph] [data-time-remap-point="3"]').boundingBox();
+    assert.ok(box);
+    await f.page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await f.page.mouse.down();
+    await f.page.mouse.move(box.x + box.width / 2 + 30, box.y + box.height / 2, { steps: 4 });
+    assert.equal(await f.page.evaluate(() => window.remapTest.commits.length), 0);
+    await f.page.mouse.up();
+    await f.page.waitForFunction(() => window.remapTest.commits.length === 1);
+    const field = await f.page.evaluate(() => window.remapTest.field);
+    assert.ok(field.keyframes.at(-1).outTime > 4, JSON.stringify(field.keyframes.at(-1)));
+    assert.equal(field.keyframes.at(-1).srcTime, 4);
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});
+
+test('speed presets, tangent smoothing and curve PNG export work in the field', async () => {
+  const f = await openFixture();
+  try {
+    await f.page.getByRole('combobox', { name: 'Speed preset' }).selectOption('sCarpet');
+    await f.page.waitForFunction(() => window.remapTest.field.keyframes.length === 3);
+    const preset = await f.page.evaluate(() => window.remapTest.field);
+    assert.equal(preset.enable, true);
+    assert.equal(preset.interpMode, 'optical');
+    assert.equal(preset.audioFollow, true);
+    await f.page.getByRole('button', { name: 'Smooth tangents' }).click();
+    const smooth = await f.page.evaluate(() => window.remapTest.field);
+    assert.ok(smooth.keyframes.slice(1, -1).every((point) => point.inType === 'bezier' && point.outType === 'bezier'));
+    await f.page.getByRole('combobox', { name: 'Speed preset' }).selectOption('easeInSlowToFast');
+    await f.page.waitForFunction(() => window.remapTest.field.keyframes.length === 2);
+    const downloadPromise = f.page.waitForEvent('download');
+    await f.page.getByRole('button', { name: 'Export curve PNG' }).click();
+    const download = await downloadPromise;
+    assert.equal(download.suggestedFilename(), 'time-remap.png');
+    const path = await download.path();
+    assert.ok(path);
+    const { readFile } = await import('node:fs/promises');
+    const bytes = await readFile(path);
+    assert.deepEqual([...bytes.subarray(0, 8)], [137, 80, 78, 71, 13, 10, 26, 10]);
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});
+
+test('field and overlay support multi-selection, batch delete and endpoint protection', async () => {
+  const f = await openFixture();
+  try {
+    await f.page.locator('[data-time-remap-graph] [data-time-remap-point="1"]').click({ modifiers: ['Control'] });
+    await f.page.locator('[data-time-remap-graph] [data-time-remap-point="2"]').click({ modifiers: ['Control'] });
+    assert.equal(await f.page.locator('[data-time-remap-graph] [data-time-remap-point][aria-pressed="true"]').count(), 2);
+    await f.page.locator('[data-time-remap-graph]').focus();
+    await f.page.keyboard.press('Delete');
+    try {
+      await f.page.waitForFunction(() => window.remapTest.field.keyframes.length === 2, undefined, { timeout: 2000 });
+    } catch (error) {
+      const state = await f.page.evaluate(() => ({
+        active: document.activeElement?.outerHTML?.slice(0, 180),
+        selected: window.remapTest.selected,
+        ids: window.remapTest.field.keyframes.map((point) => point.id),
+        commits: window.remapTest.commits.length,
+      }));
+      throw new Error(`Batch delete did not commit: ${JSON.stringify(state)}`, { cause: error });
+    }
+    assert.deepEqual(await f.page.evaluate(() => window.remapTest.field.keyframes.map((point) => point.id)), ['start', 'end']);
+
+    await f.page.evaluate(() => window.remapTest.renderOverlay(window.remapTest.field));
+    await f.page.locator('[data-time-remap-overlay] [data-remap-point="start"]').click({ modifiers: ['Control'] });
+    await f.page.locator('[data-time-remap-overlay] [data-remap-point="end"]').click({ modifiers: ['Control'] });
+    await f.page.locator('[data-time-remap-overlay]').focus();
+    await f.page.keyboard.press('Delete');
+    assert.equal(await f.page.evaluate(() => window.remapTest.overlay.keyframes.length), 2);
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});
+
+test('newly added field points remain multi-selectable after their commits settle', async () => {
+  const f = await openFixture();
+  try {
+    await f.page.getByRole('button', { name: 'Reset to 100%' }).click();
+    await f.page.waitForFunction(() => window.remapTest.field.keyframes.length === 2);
+    const graph = f.page.locator('[data-time-remap-graph]');
+    const box = await graph.boundingBox();
+    assert.ok(box);
+    await graph.click({ position: { x: box.width * 0.35, y: box.height * 0.45 }, modifiers: ['Control'] });
+    await graph.click({ position: { x: box.width * 0.7, y: box.height * 0.55 }, modifiers: ['Control'] });
+    await f.page.waitForFunction(() => window.remapTest.field.keyframes.length === 4);
+    await graph.click({ position: { x: 2, y: 2 } });
+    assert.equal(await f.page.locator('[data-time-remap-point][aria-pressed="true"]').count(), 0);
+    await f.page.locator('[data-time-remap-point="1"]').click({ modifiers: ['Control'] });
+    await f.page.locator('[data-time-remap-point="2"]').click({ modifiers: ['Control'] });
+    assert.equal(await f.page.locator('[data-time-remap-point][aria-pressed="true"]').count(), 2);
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});
+
+test('overlay drags selected keyframes together and commits only on release', async () => {
+  const f = await openFixture();
+  try {
+    await f.page.evaluate(() => {
+      window.remapTest.renderOverlay(window.remapTest.field);
+      window.remapTest.commits.length = 0;
+      window.remapTest.previews.length = 0;
+    });
+    await f.page.locator('[data-time-remap-overlay] [data-remap-point="a"]').click({ modifiers: ['Control'] });
+    await f.page.locator('[data-time-remap-overlay] [data-remap-point="b"]').click({ modifiers: ['Control'] });
+    const before = await f.page.evaluate(() => window.remapTest.overlay.keyframes.map((point) => ({ ...point })));
+    const box = await f.page.locator('[data-time-remap-overlay] [data-remap-point="a"]').boundingBox();
+    assert.ok(box);
+    await f.page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await f.page.mouse.down();
+    await f.page.mouse.move(box.x + box.width / 2 + 12, box.y + box.height / 2 - 8, { steps: 4 });
+    assert.equal(await f.page.evaluate(() => window.remapTest.commits.length), 0);
+    assert.ok(await f.page.evaluate(() => window.remapTest.previews.length > 0));
+    await f.page.mouse.up();
+    await f.page.waitForFunction(() => window.remapTest.commits.length === 1);
+    const after = await f.page.evaluate(() => window.remapTest.overlay.keyframes);
+    const outDelta = after[1].outTime - before[1].outTime;
+    const srcDelta = after[1].srcTime - before[1].srcTime;
+    assert.ok(outDelta > 0 && srcDelta > 0);
+    assert.ok(Math.abs((after[2].outTime - before[2].outTime) - outDelta) < 0.002);
+    assert.ok(Math.abs((after[2].srcTime - before[2].srcTime) - srcDelta) < 0.002);
     assert.deepEqual(f.errors, []);
   } finally { await f.close(); }
 });

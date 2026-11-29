@@ -33,10 +33,12 @@ function rebuild(value: Film, model: EditModel, facts: FactsOf, opts: Transition
       const sameSrc = factsBySrc.get(src);
       const native = source?.sourceMs ?? before?.sourceMs ?? Infinity;
       const span = clipSpan(clip, Number.isFinite(native) ? native / 1000 : Infinity, clip.id);
-      const fade = clipFade(clip) ?? [0, 0];
+      const authoredFade = clipFade(clip);
+      const fade = authoredFade ?? [0, 0];
       const fact: ClipFacts = {
         picture: facts(clip.id)?.picture ?? sameSrc?.picture ?? kindOf(clip) !== 'sound',
         fade: [fade[0] * 1000, fade[1] * 1000],
+        ...(authoredFade && authoredFade[0] === 0 && authoredFade[1] === 0 ? { hardOverlap: true } : {}),
         src,
         ...(src === opts.whiteSrc || facts(clip.id)?.white || sameSrc?.white ? { white: true } : {}),
         ...(facts(clip.id)?.moveIn ? { moveIn: facts(clip.id)!.moveIn } : {}),
@@ -78,7 +80,7 @@ function nextCut(model: EditModel, facts: FactsOf, skipped: ReadonlySet<string>)
       if (Math.abs(a.endMs - b.startMs) > TOUCH_MS || skipped.has(`${a.id}|${b.id}`) || transitioned.has(`${a.id}|${b.id}`)) continue;
       const fa = facts(a.id);
       const fb = facts(b.id);
-      if (!fa || !fb || fa.picture !== fb.picture || fa.fade[1] > 0 || fb.fade[0] > 0 || fa.moveIn || fb.moveIn) continue;
+      if (!fa || !fb || fa.picture !== fb.picture || fa.hardOverlap || fb.hardOverlap || fa.fade[1] > 0 || fb.fade[0] > 0 || fa.moveIn || fb.moveIn) continue;
       return { a, b };
     }
   }

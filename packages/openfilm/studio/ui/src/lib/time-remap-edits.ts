@@ -2,6 +2,13 @@ import type { ClipTimeRemap } from '../../../../src/time-remap.mjs';
 import type { ClipEdit } from './film-clip-edits.ts';
 import type { TimelineBlock } from './timeline-layout.ts';
 
+export function timeRemapForBlock(
+  block: Pick<TimelineBlock, 'clipId'>,
+  next: ClipTimeRemap | null,
+): ClipTimeRemap | null {
+  return next ? { ...next, clipId: block.clipId ?? next.clipId } : null;
+}
+
 export function timeRemapClipEdits(
   block: Pick<TimelineBlock, 'loc' | 'timeRemap' | 'speedCurve' | 'speed'>,
   next: ClipTimeRemap | null,

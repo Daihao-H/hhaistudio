@@ -25,6 +25,12 @@ test('authored fades and cut moves block the overlap, on either side', () => {
   assert.equal(crossfadeOverlapOf(before, 3500, 6500, fadeOf, { motion: true }), null);
 });
 
+test('an explicit zero fade blocks the overlap as a hard-overlap marker', () => {
+  const hard = (id: string) => id === 'a' ? { fade: [0, 0] as FadeMs } : undefined;
+  assert.equal(crossfadeOverlapOf(before, 3500, 6500, hard), null, 'the outgoing clip marks a hard overlap');
+  assert.equal(crossfadeOverlapOf(before, 3500, 6500, undefined, { fade: [0, 0] }), null, 'the incoming clip marks a hard overlap');
+});
+
 test('the facts a drop reads come from authored fades and move transitions', () => {
   const fades = new Map<string, FadeMs>([['a', [300, 0]], ['c', [0, 200]]]);
   const move = {

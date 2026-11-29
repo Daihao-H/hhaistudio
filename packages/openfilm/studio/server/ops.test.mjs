@@ -132,16 +132,18 @@ test('props: clips that moved in time are written in the order they play', () =>
   assert.deepEqual(ids(f)[0], ['b', 'a']);
 });
 
-test('fade: kept as the clip\'s own entry of its overrides, beside a page\'s element tweaks; [0, 0] or null takes it away', () => {
+test('fade: kept as the clip\'s own entry of its overrides, beside a page\'s element tweaks; null removes it, [0, 0] marks a hard overlap', () => {
   const f = applyOps(film(), [{ op: 'props', edits: [
     { clip: 'v', prop: 'fade', value: [0.5, 0.25000001] },
     { clip: 'b', prop: 'overrides', value: [{ at: '#t', text: 'Hi' }] },
   ] }, { op: 'props', edits: [{ clip: 'b', prop: 'fade', value: [0, 1] }] }]);
   assert.deepEqual(f.tracks[1].clips[0].overrides, [{ fade: [0.5, 0.25] }]);
   assert.deepEqual(f.tracks[0].clips[1].overrides, [{ fade: [0, 1] }, { at: '#t', text: 'Hi' }]);
-  const off = applyOps(f, [{ op: 'props', edits: [{ clip: 'v', prop: 'fade', value: [0, 0] }, { clip: 'b', prop: 'fade', value: null }] }]);
+  const off = applyOps(f, [{ op: 'props', edits: [{ clip: 'v', prop: 'fade', value: null }, { clip: 'b', prop: 'fade', value: null }] }]);
   assert.equal(off.tracks[1].clips[0].overrides, undefined);
   assert.deepEqual(off.tracks[0].clips[1].overrides, [{ at: '#t', text: 'Hi' }]);
+  const hard = applyOps(f, [{ op: 'props', edits: [{ clip: 'v', prop: 'fade', value: [0, 0] }] }]);
+  assert.deepEqual(hard.tracks[1].clips[0].overrides, [{ fade: [0, 0] }], 'an explicit zero fade survives as the hard-overlap marker');
   assert.throws(() => applyOps(film(), [{ op: 'props', edits: [{ clip: 'v', prop: 'fade', value: [-1, 0] }] }]), EditError);
 });
 

@@ -587,6 +587,14 @@ test('⇧ overlapping: a clip put down over its neighbor stays on its track, not
   assert.deepEqual(edits.filter((e) => e.prop === 'fade'), [{ clip: 'a', prop: 'fade', value: [0, 0] }]);
 });
 
+test('audio overlap stays eligible for automatic crossfade instead of receiving a picture hard-overlap marker', () => {
+  const m = model({ role: 'audio', clips: [['a', 0, 2], ['b', 2, 4]] });
+  const plan = planMove(m, { ids: ['a'], deltaMs: 1000, pointerMs: 2000, mode: 'place', overlap: true })!;
+  assert.deepEqual(after(m, plan), [[['a', 1, 3], ['b', 2, 4]]]);
+  const edits = plan.ops.flatMap((o) => (o.op === 'props' ? o.edits : []));
+  assert.deepEqual(edits.filter((e) => e.prop === 'fade'), []);
+});
+
 test('⇧ overlapping on the main track with the magnet: it lies over, nothing is pushed in', () => {
   const m = model([['a', 0, 2], ['b', 2, 4]]);
   const plan = planMove(m, { ids: ['a'], deltaMs: 1000, pointerMs: 2000, mode: 'place', magnet: true, overlap: true })!;

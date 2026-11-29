@@ -486,6 +486,7 @@ test('fades: any clip takes them, as the overrides entry without at, read to the
   assert.deepEqual(clipFade(i), [0, 1]);
   assert.deepEqual(clipFade(p), [0.3, 0.3]);
   assert.equal(clipFade({ src: 'a.mp4' }), null);
+  assert.deepEqual(clipFade({ overrides: [{ fade: [0, 0] }] }), [0, 0], 'an explicit zero fade marks an authored hard overlap');
   /* unchanged, the same text; changed, minimal JSON */
   assert.equal(filmHtml(value, text), text);
   value.tracks[0].clips[0].overrides = [{ fade: [1, 0] }];

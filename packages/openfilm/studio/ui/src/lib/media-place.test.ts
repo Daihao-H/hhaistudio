@@ -88,6 +88,9 @@ test('an overlap that will not crossfade keeps the old new-track rule', () => {
   const withMove = placeMedia(m, { file: video, target: 1, at: 3500, mode: 'place', added: { motion: true } });
   assert.ok(!('error' in withMove));
   assert.deepEqual(withMove.track, { insert: 1 });
+  const hard = placeMedia(m, { file: video, target: 1, at: 3500, mode: 'place', added: { fade: [0, 0] } });
+  assert.ok(!('error' in hard));
+  assert.deepEqual(hard.track, { insert: 1 }, 'an explicit zero fade is a hard-overlap marker, not a bare clip');
 });
 
 test('ordinary non-overlapping adds and locked tracks are unchanged', () => {

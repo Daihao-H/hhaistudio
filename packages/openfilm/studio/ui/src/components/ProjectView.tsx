@@ -66,7 +66,7 @@ import {
   planCutRange,
 } from '@/lib/timeline-edit';
 import { readTimelinePrefs, switchesOf } from '@/lib/timeline-prefs';
-import { fadeMsOf, type FadeMs } from '@/lib/clip-fade';
+import { authoredFadeMsOf, type FadeMs } from '@/lib/clip-fade';
 import { crossfadeFactsOf, type CrossfadeFacts } from '@/lib/crossfade-place';
 import { hasSoundToDetach } from '@/lib/clip-volume';
 import {
@@ -1421,8 +1421,8 @@ export function ProjectView({ projectId, onProject, onLeave }: {
 
   /* ── fades and transitions: each clip's fades (its `overrides`' own entry), and the transitions they make ── */
   const clipFades = React.useMemo(() => new Map<string, FadeMs>((film.film?.tracks ?? []).flatMap((tr) => tr.clips.flatMap((c) => {
-    const fade = fadeMsOf(c);
-    return fade[0] > 0 || fade[1] > 0 ? [[c.id, fade] as const] : [];
+    const fade = authoredFadeMsOf(c);
+    return fade ? [[c.id, fade] as const] : [];
   }))), [film.film]);
   /** What a transition's plan needs of each clip: picture or sound, its fades, whether it is the white page. */
   const clipFacts = React.useMemo(() => {
@@ -1430,8 +1430,10 @@ export function ProjectView({ projectId, onProject, onLeave }: {
     for (const tr of film.film?.tracks ?? []) {
       for (const c of tr.clips) {
         const moveIn = cutMovesOn(c.style).in;
+        const fade = authoredFadeMsOf(c);
         facts.set(c.id, {
-          picture: filmClipKind(c) !== 'audio', fade: fadeMsOf(c), src: c.src.split('#')[0]!, ...(c.src === WHITE_SRC ? { white: true } : {}),
+          picture: filmClipKind(c) !== 'audio', fade: fade ?? [0, 0], src: c.src.split('#')[0]!, ...(c.src === WHITE_SRC ? { white: true } : {}),
+          ...(fade && fade[0] === 0 && fade[1] === 0 ? { hardOverlap: true } : {}),
           ...(moveIn ? { moveIn: { slug: moveIn.slug, ms: Math.round(moveIn.secs * 1000) } } : {}),
         });
       }
@@ -2184,10 +2186,10 @@ export function ProjectView({ projectId, onProject, onLeave }: {
          for a non-drag add. Re-ask the landing rule with them: a same-track overlap with authored state will not be
          faded by the runtime, so it must keep the new-track answer the synchronous preview could not know about. */
       const savedClip = taken.clip as { overrides?: readonly unknown[]; style?: string };
-      const savedFade = fadeMsOf(savedClip);
+      const savedFade = authoredFadeMsOf(savedClip);
       const savedMoves = cutMovesOn(savedClip.style);
       const added: CrossfadeFacts = {
-        ...(savedFade[0] > 0 || savedFade[1] > 0 ? { fade: savedFade } : {}),
+        ...(savedFade ? { fade: savedFade } : {}),
         ...(savedMoves.in || savedMoves.out ? { motion: true } : {}),
       };
       /* re-ask in every case, `added` empty included: the preview asked with bare facts, and a bare Saved clip must
@@ -2286,10 +2288,10 @@ export function ProjectView({ projectId, onProject, onLeave }: {
     }
     const target = timelineCommands.current?.target() ?? null;
     const savedClip = taken.clip as { overrides?: readonly unknown[]; style?: string };
-    const savedFade = fadeMsOf(savedClip);
+    const savedFade = authoredFadeMsOf(savedClip);
     const savedMoves = cutMovesOn(savedClip.style);
     const added = {
-      ...(savedFade[0] > 0 || savedFade[1] > 0 ? { fade: savedFade } : {}),
+      ...(savedFade ? { fade: savedFade } : {}),
       ...(savedMoves.in || savedMoves.out ? { motion: true } : {}),
     };
     const plan = placeMedia(editModel(), { file, range: null, target, at: snapToFrame(timeRef.current), ...switchesOf(readTimelinePrefs()), stage: stageRef.current, facts: dropFacts, added });

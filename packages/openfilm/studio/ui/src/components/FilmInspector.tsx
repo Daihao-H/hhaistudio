@@ -62,8 +62,8 @@ import {
 import { SPEED_STOPS, curveSourceAtTime, curveWindow, exactSpeed, lengthAtSpeed, roundSpeed, sliderKeyPosition, speedAtPosition, speedPosition } from '@/lib/clip-speed';
 import { SpeedCurveField } from './SpeedCurveField';
 import { TimeRemapField } from './TimeRemapField';
-import { cropTimeRemap, makeTimeRemap, type ClipTimeRemap } from '../../../../src/time-remap.mjs';
-import { timeRemapClipEdits } from '@/lib/time-remap-edits';
+import { cropTimeRemap, type ClipTimeRemap } from '../../../../src/time-remap.mjs';
+import { timeRemapClipEdits, timeRemapForBlock } from '@/lib/time-remap-edits';
 import { timeRemapPasteOutTime } from '@/lib/time-remap-actions';
 import { speedText } from '@/lib/playback-speed';
 import {
@@ -2149,15 +2149,7 @@ function TimingSection({ t, block, onMain, speedFloor, commit, onPreviewRemap, p
     ]);
   };
   const commitRemap = (next: ClipTimeRemap | null) => {
-    const value = next && !remap && next.enable
-      ? {
-          ...makeTimeRemap(curveSourceLength, k),
-          clipId: block.clipId ?? next.clipId,
-          interpMode: next.interpMode,
-          audioFollow: next.audioFollow,
-        }
-      : next;
-    const edits = timeRemapClipEdits(block, value);
+    const edits = timeRemapClipEdits(block, timeRemapForBlock(block, next));
     if (!edits.length) {
       onPreviewRemap?.(loc, null);
       return;
@@ -2808,7 +2800,7 @@ function FadeSection({ t, blocks, fades, commit }: { t: T; blocks: readonly Time
     const own = Math.max(0, Math.min(len, round3(apply(was[i] / 1000))));
     const other = Math.min(round3(was[1 - i]! / 1000), round3(len - own));
     const next = i === 0 ? [own, other] : [other, own];
-    return next[0] === round3(was[0] / 1000) && next[1] === round3(was[1] / 1000) ? [] : [{ loc: b.loc!, prop: 'fade', value: next }];
+    return next[0] === round3(was[0] / 1000) && next[1] === round3(was[1] / 1000) ? [] : [{ loc: b.loc!, prop: 'fade', value: next[0] === 0 && next[1] === 0 ? null : next }];
   }));
   const longest = Math.min(...blocks.map((b) => (b.endMs - b.startMs) / 1000));
   return (

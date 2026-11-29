@@ -3,11 +3,13 @@ import {
   addTimeRemapPoint, copyTimeRemapPoints, moveTimeRemapHandle, moveTimeRemapPoint, pasteTimeRemapPoints,
   removeTimeRemapPoints, sampleTimeRemap, type ClipTimeRemap,
 } from '../../../../src/time-remap.mjs';
+import { moveTimeRemapPoints } from '../../../../src/time-remap-enhancements.mjs';
 import { REMAP_PAD_X, REMAP_PAD_Y, remapAtPointer, remapGeometry } from '@/lib/time-remap-overlay.ts';
 import { readTimeRemapPointsClipboard, writeTimeRemapPointsClipboard } from '@/lib/time-remap-clipboard.ts';
+import { selectTimeRemapPoints, type TimeRemapSelectionModifiers } from '@/lib/time-remap-selection.ts';
 
 type DragInput =
-  | { kind: 'point'; index: number; curve: ClipTimeRemap }
+  | { kind: 'point'; index: number; ids: string[]; startOutTime: number; startSrcTime: number; curve: ClipTimeRemap }
   | { kind: 'handle'; index: number; side: 'in' | 'out'; curve: ClipTimeRemap; grab: { x: number; y: number }; grip: { x: number; y: number } };
 type Drag = DragInput & { pointerId: number };
 
@@ -33,12 +35,38 @@ export function TimeRemapOverlay({
   const cancelled = React.useRef(false);
   const keyHandler = React.useRef<(event: KeyboardEvent) => void>(() => {});
   const [draft, setDraft] = React.useState<ClipTimeRemap | null>(null);
+  const [selectedIds, setSelectedIds] = React.useState<string[]>(selectedId ? [selectedId] : []);
+  const selectionAnchor = React.useRef<string | null>(selectedId);
+  const lastPrimary = React.useRef(selectedId);
   const [hover, setHover] = React.useState<{ x: number; y: number; outTime: number; srcTime: number; speed: number } | null>(null);
   const shown = draft ?? remap;
   const geometry = React.useMemo(() => remapGeometry(shown, width, height, sourceLength, graphDuration), [shown, width, height, sourceLength, graphDuration]);
   const selectedIndex = geometry.points.findIndex((point) => point.id === selectedId);
   const selected = geometry.points[selectedIndex];
   React.useEffect(() => { if (!drag.current) setDraft(null); }, [remap]);
+  React.useEffect(() => {
+    if (selectedId === lastPrimary.current) return;
+    lastPrimary.current = selectedId;
+    setSelectedIds(selectedId ? [selectedId] : []);
+    selectionAnchor.current = selectedId;
+  }, [selectedId]);
+  React.useEffect(() => {
+    if (drag.current) return;
+    const ids = new Set(remap.keyframes.map((point) => point.id));
+    setSelectedIds((current) => {
+      const kept = current.filter((id) => ids.has(id));
+      return kept.length === current.length ? current : kept;
+    });
+  }, [remap]);
+
+  const choosePoint = (id: string, modifiers: TimeRemapSelectionModifiers) => {
+    const next = selectTimeRemapPoints(selectedIds, geometry.points.map((point) => point.id), id, modifiers, selectionAnchor.current);
+    setSelectedIds(next.ids);
+    selectionAnchor.current = next.anchor;
+    lastPrimary.current = next.ids.at(-1) ?? null;
+    onSelect(lastPrimary.current);
+    return next.ids;
+  };
 
   const pointer = (event: React.PointerEvent<SVGElement>) => {
     const box = svg.current?.getBoundingClientRect();
@@ -53,7 +81,9 @@ export function TimeRemapOverlay({
     if (!current || !at) return;
     const point = current.curve.keyframes[current.index];
     let next: ClipTimeRemap;
-    if (current.kind === 'point') next = moveTimeRemapPoint(current.curve, current.index, at, sourceLength);
+    if (current.kind === 'point') next = current.ids.length > 1
+      ? moveTimeRemapPoints(current.curve, current.ids, at.outTime - current.startOutTime, at.srcTime - current.startSrcTime, sourceLength)
+      : moveTimeRemapPoint(current.curve, current.index, at, sourceLength);
     else {
       const handleAt = {
         outTime: at.outTime + (current.grab.x - current.grip.x) / Math.max(1, width - REMAP_PAD_X * 2) * geometry.duration,
@@ -102,7 +132,7 @@ export function TimeRemapOverlay({
   keyHandler.current = (event) => {
     const target = event.target as Element | null;
     if (target?.closest?.('input, textarea, select, [contenteditable="true"], [role="dialog"]')) return;
-    if (event.key === 'Escape' && (drag.current || cancelled.current)) {
+    if (event.key === 'Escape' && (drag.current || (cancelled.current && target?.closest?.('[data-time-remap-overlay]') === svg.current))) {
       event.preventDefault();
       event.stopImmediatePropagation();
       cancelled.current = false;
@@ -115,8 +145,7 @@ export function TimeRemapOverlay({
       event.preventDefault();
       event.stopImmediatePropagation();
       if (event.key.toLowerCase() === 'c') {
-        if (!selected) return;
-        const payload = copyTimeRemapPoints(shown, [selected.id], sourceLength);
+        const payload = copyTimeRemapPoints(shown, selectedIds, sourceLength);
         if (payload) writeTimeRemapPointsClipboard(payload);
       } else {
         const payload = readTimeRemapPointsClipboard();
@@ -125,17 +154,28 @@ export function TimeRemapOverlay({
         if (!pasted.addedIds.length) return;
         onPreview(pasted.remap);
         onCommit(pasted.remap);
+        setSelectedIds(pasted.addedIds);
+        selectionAnchor.current = pasted.addedIds[0]!;
+        lastPrimary.current = pasted.addedIds[0]!;
         onSelect(pasted.addedIds[0]!);
       }
       return;
     }
     if (event.key !== 'Delete' && event.key !== 'Backspace') return;
+    if (drag.current || target?.closest?.('[data-time-remap-overlay]') !== svg.current) return;
     event.preventDefault();
     event.stopImmediatePropagation();
-    if (!selected || selectedIndex === 0 || selectedIndex === geometry.points.length - 1) return;
-    const next = removeTimeRemapPoints(shown, [selected.id], sourceLength);
+    const ids = selectedIds.filter((id) => {
+      const index = shown.keyframes.findIndex((point) => point.id === id);
+      return index > 0 && index < shown.keyframes.length - 1;
+    });
+    if (!ids.length) return;
+    const next = removeTimeRemapPoints(shown, ids, sourceLength);
     onPreview(next);
     onCommit(next);
+    setSelectedIds([]);
+    selectionAnchor.current = null;
+    lastPrimary.current = null;
     onSelect(null);
   };
   React.useEffect(() => {
@@ -179,9 +219,17 @@ export function TimeRemapOverlay({
           const added = next.keyframes.find((point) => !before.has(point.id));
           onPreview(next);
           onCommit(next);
+          if (added) {
+            setSelectedIds([added.id]);
+            selectionAnchor.current = added.id;
+            lastPrimary.current = added.id;
+          }
           onSelect(added?.id ?? null);
           return;
         }
+        setSelectedIds([]);
+        selectionAnchor.current = null;
+        lastPrimary.current = null;
         onSelect(null);
       }}
     >
@@ -211,10 +259,17 @@ export function TimeRemapOverlay({
       }) : null}
       {geometry.points.map((point, index) => (
         <circle
-          key={point.id} data-remap-point={point.id} cx={point.x} cy={point.y} r={selectedId === point.id ? 5 : 4}
-          fill={selectedId === point.id ? 'var(--accent)' : '#fff'} stroke={selectedId === point.id ? '#fff' : 'rgba(0,0,0,.5)'} strokeWidth="1.5"
+          key={point.id} data-remap-point={point.id} cx={point.x} cy={point.y} r={selectedIds.includes(point.id) ? 5 : 4}
+          fill={selectedIds.includes(point.id) ? 'var(--accent)' : '#fff'} stroke={selectedIds.includes(point.id) ? '#fff' : 'rgba(0,0,0,.5)'} strokeWidth="1.5"
           vectorEffect="non-scaling-stroke" className="cursor-move"
-          onPointerDown={(event) => { if (event.button !== 0) return; onSelect(point.id); start(event, { kind: 'point', index, curve: shown }); }}
+          onPointerDown={(event) => {
+            if (event.button !== 0) return;
+            const ids = event.ctrlKey || event.metaKey || event.shiftKey
+              ? choosePoint(point.id, { toggle: event.ctrlKey || event.metaKey, range: event.shiftKey })
+              : selectedIds.includes(point.id) ? selectedIds : choosePoint(point.id, {});
+            if (!ids.includes(point.id)) return;
+            start(event, { kind: 'point', index, ids, curve: shown, startOutTime: point.keyframe.outTime, startSrcTime: point.keyframe.srcTime });
+          }}
         >
           <title>{`${point.keyframe.srcTime.toFixed(2)} s ← ${point.keyframe.outTime.toFixed(2)} s`}</title>
         </circle>

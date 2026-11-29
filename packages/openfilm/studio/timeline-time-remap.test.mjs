@@ -111,10 +111,11 @@ test('time remap previews while dragging, commits once on release, protects endp
 
     const addedBox = await overlay.boundingBox();
     assert.ok(addedBox);
-    const middle = await overlay.locator('[data-remap-point]').nth(1).boundingBox();
+    const middlePoint = overlay.locator('[data-remap-point]').nth(1);
+    await middlePoint.hover();
+    const middle = await middlePoint.boundingBox();
     assert.ok(middle);
     const seeksBeforeCancel = await page.evaluate(() => window.remapSeeks);
-    await page.mouse.move(middle.x + middle.width / 2, middle.y + middle.height / 2);
     await page.mouse.down();
     await page.mouse.move(middle.x + middle.width / 2, middle.y + middle.height / 2 + 30, { steps: 4 });
     await page.keyboard.press('Escape');

@@ -850,11 +850,11 @@ export function filmAt(span, sourceSec) {
 
 /* ── fades ───────────────────────────────────────────────────────────────── */
 
-/** A clip's fades, `[in, out]` in seconds (its overrides' entry without `at`), or null when it has none. */
+/** A clip's authored fades, `[in, out]` in seconds (its overrides' entry without `at`), or null when it has none. */
 export function clipFade(clip) {
   const own = Array.isArray(clip?.overrides) ? clip.overrides.find((o) => isObject(o) && o.at === undefined) : null;
   const fade = own?.fade;
-  return pair(fade, (v) => isFinite(v) && v >= 0) && (fade[0] > 0 || fade[1] > 0) ? [fade[0], fade[1]] : null;
+  return pair(fade, (v) => isFinite(v) && v >= 0) ? [fade[0], fade[1]] : null;
 }
 
 /**

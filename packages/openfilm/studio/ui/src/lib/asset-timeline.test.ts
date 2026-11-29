@@ -263,6 +263,7 @@ test('an incoming clip with its own fade or cut move keeps the new-track landing
   /* an authored fade / cut move on the incoming clip blocks it: back to the old new-track rule */
   assert.deepEqual(assetDropSpot(sound, fading, hit, 3500, undefined, bare, faded), newTrack);
   assert.deepEqual(assetDropSpot(sound, fading, hit, 3500, undefined, bare, moved), newTrack);
+  assert.deepEqual(assetDropSpot(sound, fading, hit, 3500, undefined, bare, { fade: [0, 0] }), newTrack, 'an explicit zero fade marks a hard overlap');
   /* a free stretch is still a free stretch, whatever the incoming clip carries */
   assert.deepEqual(assetDropSpot(sound, fading, hit, 4500, undefined, bare, faded), into);
   /* the preview asks the same question, with the same answer */

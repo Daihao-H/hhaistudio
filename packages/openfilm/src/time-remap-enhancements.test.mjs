@@ -6,7 +6,7 @@ import {
   smoothTimeRemapHandles,
   moveTimeRemapPoints,
 } from './time-remap-enhancements.mjs';
-import { normalizeTimeRemap, sampleTimeRemap } from './time-remap.mjs';
+import { normalizeTimeRemap, sampleTimeRemap, timeRemapDuration } from './time-remap.mjs';
 
 const point = (id, outTime, srcTime, extra = {}) => ({
   id, outTime, srcTime, inHandle: { dx: 0, dy: 0 }, outHandle: { dx: 0, dy: 0 },
@@ -54,6 +54,16 @@ test('preset metadata offers exactly the five plan presets and linear is normali
   assert.ok(remap.keyframes.every(({ id }) => id !== 'old-start' && id !== 'old-end'));
   assert.deepEqual(remap, normalizeTimeRemap(remap, 10));
   for (let step = 0; step <= 20; step += 1) near(speedAt(remap, step / 2, 10), 1);
+});
+
+test('presets retain a non-100% clip output duration instead of resetting its average speed', () => {
+  const remap = applyTimeRemapPreset(null, 'linear', 4, 2);
+  near(timeRemapDuration(remap), 2);
+  near(speedAt(remap, 1, 4), 2);
+
+  const eased = applyTimeRemapPreset(null, 'easeInSlowToFast', 4, 2);
+  near(timeRemapDuration(eased), 2);
+  near(sampleTimeRemap(eased, 2, 4).srcTime, 4);
 });
 
 test('ease presets sample as increasing and decreasing source speed between exact endpoints', () => {
@@ -240,6 +250,17 @@ test('batch dragging translates selected interior points while preserving their 
     { outTime: 0, srcTime: 0 }, { outTime: 1, srcTime: 1 },
     { outTime: 3, srcTime: 2 }, { outTime: 6, srcTime: 6 },
   ]);
+});
+
+test('disjoint selected runs share one translation when clamped by a fixed neighbour', () => {
+  const curve = config([
+    point('start', 0, 0), point('a', 1, 1), point('b', 2, 2),
+    point('c', 2.1, 2.1), point('d', 3, 3), point('end', 6, 6),
+  ]);
+  const moved = moveTimeRemapPoints(curve, ['a', 'c'], 1.5, 0, 6);
+  near(moved.keyframes[1].outTime - curve.keyframes[1].outTime, 0.899);
+  near(moved.keyframes[3].outTime - curve.keyframes[3].outTime, 0.899);
+  near(moved.keyframes[3].outTime - moved.keyframes[1].outTime, 1.1);
 });
 
 test('selected endpoints move within normalization and colliding batches keep their spacing', () => {

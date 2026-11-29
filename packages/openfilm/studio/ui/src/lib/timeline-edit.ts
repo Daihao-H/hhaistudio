@@ -659,7 +659,7 @@ function hardFadeEdits(d: Draft, ids: Iterable<string>): { clip: string; prop: s
   const edits: { clip: string; prop: string; value: PropValue }[] = [];
   for (const id of ids) {
     const at = find(d, id);
-    if (!at || at.track.captions) continue;
+    if (!at || at.track.captions || at.track.role === 'audio') continue;
     if (at.track.clips.some((x) => x.id !== id && overlap(x, at.clip))) edits.push({ clip: id, prop: 'fade', value: [0, 0] });
   }
   return edits;

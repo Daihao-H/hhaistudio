@@ -2940,6 +2940,7 @@ export const Timeline = React.memo(function Timeline({
   const seekRef = React.useRef<HTMLDivElement | null>(null);
   const focusTimeline = React.useCallback((e: React.PointerEvent) => {
     if (e.button !== 0 || isTypingTarget(e.target)) return;
+    if ((e.target as Element).closest?.('[data-time-remap-overlay]')) return;
     /* a press in something portaled out of the timeline (a marker's card) is not on it; a marker's pin opens its card,
        which takes the keys */
     if (!e.currentTarget.contains(e.target as Node) || (e.target as Element).closest?.('[data-marker]')) return;
@@ -3573,7 +3574,7 @@ export const Timeline = React.memo(function Timeline({
     const head = targets[0]!;
     const rest = targets.slice(1);
     const inPass = fadeEdits('in', fade[0] * 1000, asClip(head), rest.map(asClip), Number.POSITIVE_INFINITY);
-    const after = new Map(inPass.map((e) => [e.clip, e.value]));
+    const after = new Map(inPass.map((e) => [e.clip, Array.isArray(e.value) ? e.value as readonly [number, number] : [0, 0] as const]));
     const withIn = (b: TimelineBlock) => {
       const own = asClip(b);
       return { ...own, fade: (after.get(own.id) ?? own.fade) as FadeMs };
