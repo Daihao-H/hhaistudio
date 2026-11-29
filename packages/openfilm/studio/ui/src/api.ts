@@ -394,7 +394,8 @@ export const api = {
   mossRuntime: () => call<MossRuntimeState>('local-image/runtime'),
   mossRuntimeInstall: () => call<MossRuntimeState>('local-image/runtime/download', { method: 'POST', json: {} }),
   mossRuntimeCancel: () => call<MossRuntimeState>('local-image/runtime/cancel', { method: 'POST', json: {} }),
-  projects: () => call<{ projects: Project[] }>('projects').then((r) => r.projects),
+  /** `signal`: the page asking went away (closed, switched to another project): the read is called off */
+  projects: (signal?: AbortSignal) => call<{ projects: Project[] }>('projects', { signal }).then((r) => r.projects),
   prefs: () => call<StudioPrefs>('prefs'),
   /** where new projects and exports go, and the free space there */
   locations: () => call<StudioLocations>('locations'),

@@ -6,6 +6,17 @@
 /** How long the list is waited for before the page says it could not load it (and offers to try again). */
 export const LIST_WAIT_MS = 15_000;
 
+/** How long to wait before reading the list again after it could not be read; used up, the page says so. */
+export const LOAD_RETRY_DELAYS = [400, 900, 1800, 3000] as const;
+
+/** The wait after a failed read `tried` (0: the first); null: no more tries, the page says it could not load it. */
+export function loadRetryDelay(tried: number): number | null {
+  return tried < LOAD_RETRY_DELAYS.length ? LOAD_RETRY_DELAYS[tried] : null;
+}
+
+/** Back at the window: a list read this recently is not read again (focus and visibilitychange come together). */
+export const FOCUS_REFRESH_MS = 1000;
+
 /** What `promise` gives, or a failure once `ms` have passed without it. */
 export function within<T>(promise: Promise<T>, ms: number): Promise<T> {
   return new Promise<T>((done, fail) => {

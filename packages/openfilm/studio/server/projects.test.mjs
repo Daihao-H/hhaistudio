@@ -384,6 +384,17 @@ test('moving the library with its projects: each folder whole, a name taken beco
   assert.ok((await createProject('Next')).path.startsWith(real), 'new projects go to the new library');
 });
 
+test('the projects can be read while the library moves: no read waits for the whole move', async () => {
+  const a = await createProject('Alpha');
+  const to = join(scratch, 'Elsewhere');
+  const moving = moveLibrary(to, { move: true, choose: (f) => chooseFolder('projectsFolder', f) });
+  const during = await listProjects();
+  assert.ok(Array.isArray(during), 'the list answers while the move goes on');
+  await moving;
+  const after = await listProjects();
+  assert.equal(after.find((p) => p.id === a.id)?.path, join(realpathSync(to), 'Alpha'), 'the list follows it to its new folder');
+});
+
 /* another disk, for a move across disks (rename says EXDEV: copied whole, the old folder to the trash): GitHub's Linux
    runner has /dev/shm, its Windows runner the D: drive the job runs on, a developer names one (a RAM disk) */
 const otherDisk = (() => {
@@ -527,4 +538,24 @@ test('a film.html that cannot be written is a warning, not a silent success', { 
     assert.equal(p.warning?.path, join(folder, 'film.html'));
     assert.equal(existsSync(join(folder, 'film.html')), false);
   } finally { chmodSync(folder, 0o755); }
+});
+
+test('a library folder whose .film cannot be made does not make the whole list fail', async () => {
+  const good = await openProject(join(scratch, 'Good'));
+  /* what a security program or a stray file leaves: .film is a file, so the folder cannot be tidied */
+  const broken = join(process.env.OPENFILM_LIBRARY, 'Broken');
+  mkdirSync(broken, { recursive: true });
+  writeFileSync(join(broken, 'film.html'), '{"stage":{"w":1920,"h":1080},"tracks":[]}');
+  writeFileSync(join(broken, '.film'), 'not a folder');
+  const list = await listProjects();
+  assert.deepEqual(list.map((p) => p.name), [good.name], 'the list is answered, with the projects it can read');
+});
+
+test('asking for the list many times at once reads it once, and every caller sees the same list', async () => {
+  await openProject(join(scratch, 'First'));
+  await openProject(join(scratch, 'Second'));
+  const [a, b, c] = await Promise.all([listProjects(), listProjects(), listProjects()]);
+  assert.deepEqual(a, b);
+  assert.deepEqual(b, c);
+  assert.deepEqual(a.map((p) => p.name), ['Second', 'First']);
 });

@@ -25,7 +25,7 @@ import { FILM_FILE, filmHtml } from '../../src/film-doc.mjs';
 import { writeAtomic } from './atomic.mjs';
 import { coverAt } from './cover.mjs';
 import { libraryProjects, libraryRoot } from '../../src/locations.mjs';
-import { projectMissing } from './project-presence.mjs';
+import { projectMissing, projectMissingAsync } from './project-presence.mjs';
 import { compoundOuter } from './parts.mjs';
 
 export const TOOL_DIR = '.film';
@@ -127,6 +127,8 @@ export { libraryRoot };
 
 /**
  * @typedef {{ id: string, path: string, openedAt: number, folderId?: string }} Recent
+ * @typedef {{ id: string, path: string, name: string, openedAt: number, missing: boolean, missingReason?: string,
+ *   createdAt: number, duration?: number, folderId?: string, cover?: number }} ListedProject
  * @typedef {{ id: string, name: string, createdAt: number, parentId?: string }} ProjectFolder   a folder of the Projects
  *   list (not on disk); `parentId` the folder it is in (none: the top level)
  * @typedef {{ recent: Recent[], folders: ProjectFolder[] }} StudioState
@@ -141,6 +143,13 @@ function exclusive(change) {
   stateTurn = run.then(() => {}, () => {});
   return run;
 }
+
+/** The list read under way, shared by every caller asking at the same moment (listProjects). */
+/** @type {Promise<ListedProject[]> | null} */
+let listRun = null;
+
+/** Folders a library move is copying into the library right now: not projects until the copy is whole. */
+const movingInto = new Set();
 
 /** The list of projects and the person's preferences, read fresh each time (another Studio command may have written). */
 export async function readState() {
@@ -242,7 +251,7 @@ export async function openProject(path, { create = true } = {}) {
     const entry = { id, path: folder, openedAt: Date.now(), ...(listed ? { folderId: listed } : {}) };
     state.recent = [entry, ...state.recent.filter((r) => r.id !== id && r.path !== folder)];
     await writeState(state);
-    return { ...describe(entry), ...(warning ? { warning } : {}) };
+    return { ...await describe(entry), ...(warning ? { warning } : {}) };
   });
 }
 
@@ -388,7 +397,7 @@ export async function duplicateProject(/** @type {string} */ id, /** @type {stri
         const copyId = await folderId(path, state);
         const group = state.folders.some((f) => f.id === current.folderId) ? current.folderId : undefined;
         const entry = { id: copyId, path, openedAt: Date.now(), ...(group ? { folderId: group } : {}) };
-        const project = describe(entry);
+        const project = await describe(entry);
         state.recent.unshift(entry);
         await writeState(state);
         return project;
@@ -455,12 +464,15 @@ export async function importProject(source, name = 'Untitled') {
  * A project as the API gives it: `createdAt` is when its folder was made; `duration` (s) the film's length when Studio
  * has drawn the film since film.html last changed (its poster), else absent; `folderId` its folder in the list; `cover`
  * when the person last set a cover of its own (cover.mjs), else absent.
+ * The file checks are the async ones: the list asks about every project at once, and a slow disk (a network drive, a
+ * security program scanning) must not hold the editor's own requests behind it.
+ * @param {Recent} r @returns {Promise<ListedProject>}
  */
-const describe = (/** @type {Recent} */ r) => {
-  const created = statSync(r.path, { throwIfNoEntry: false });
-  const missingReason = projectMissing(r.path);
-  const duration = filmDuration(r.path);
-  const cover = coverAt(r.path);
+const describe = async (/** @type {Recent} */ r) => {
+  const created = await stat(r.path).catch(() => null);
+  const missingReason = await projectMissingAsync(r.path);
+  const duration = await filmDuration(r.path);
+  const cover = await coverAt(r.path);
   return {
     id: r.id, path: r.path, name: basename(r.path), openedAt: r.openedAt, missing: Boolean(missingReason),
     ...(missingReason ? { missingReason } : {}),
@@ -471,11 +483,24 @@ const describe = (/** @type {Recent} */ r) => {
   };
 };
 
+/**
+ * `describe`, for the list: a project whose folder or files cannot be read right now (a security program holds them,
+ * a disk is going away) is still on the list, with what is known of it, rather than failing the whole list.
+ * @param {Recent} r @returns {Promise<ListedProject>}
+ */
+async function describeSafely(/** @type {Recent} */ r) {
+  try { return await describe(r); }
+  catch (e) {
+    void logProjectFailure('list', `${r.path}: ${e instanceof Error ? e.message : String(e)}`);
+    return { id: r.id, path: r.path, name: basename(r.path), openedAt: r.openedAt, missing: false, createdAt: r.openedAt };
+  }
+}
+
 /** The film's length as Studio last learnt it (pageframes.mjs FILM_DURATION), if film.html has not changed since. */
-function filmDuration(/** @type {string} */ folder) {
+async function filmDuration(/** @type {string} */ folder) {
   try {
-    const film = statSync(join(folder, FILM_FILE));
-    const known = JSON.parse(readFileSync(join(folder, TOOL_DIR, 'cache', 'film-duration.json'), 'utf8'));
+    const film = await stat(join(folder, FILM_FILE));
+    const known = JSON.parse(await readFile(join(folder, TOOL_DIR, 'cache', 'film-duration.json'), 'utf8'));
     return known.film === `${film.mtimeMs}:${film.size}` && Number.isFinite(known.duration) ? Number(known.duration) : null;
   } catch { return null; }
 }
@@ -496,15 +521,23 @@ async function followLibrary(state) {
   let changed = state.recent.length !== before;
   for (const found of libraryProjects(real)) {
     if (state.recent.some((r) => r.path === found)) continue;
-    await mkdir(join(found, TOOL_DIR), { recursive: true });
-    await writeFile(join(found, TOOL_DIR, '.gitignore'), '*\n');
-    const id = await folderId(found, state);
-    changed = true;
-    /* folderId gave a copy its own id, so a listed one with this id is this project, moved */
-    const moved = state.recent.find((r) => r.id === id);
-    if (moved) { moved.path = found; continue; }
-    const film = statSync(join(found, FILM_FILE), { throwIfNoEntry: false }) ?? statSync(found);
-    state.recent.push({ id, path: found, openedAt: Math.round(film.mtimeMs) });
+    /* a folder a library move is still copying is not a project yet (its files are half there) */
+    if (movingInto.has(found)) continue;
+    /* tidying a folder can fail (a security program or a sync folder holds it): that project joins the list next
+       time; it never makes the list itself fail (the person is opening projects, not writing them) */
+    try {
+      await mkdir(join(found, TOOL_DIR), { recursive: true });
+      await writeFile(join(found, TOOL_DIR, '.gitignore'), '*\n');
+      const id = await folderId(found, state);
+      changed = true;
+      /* folderId gave a copy its own id, so a listed one with this id is this project, moved */
+      const moved = state.recent.find((r) => r.id === id);
+      if (moved) { moved.path = found; continue; }
+      const film = statSync(join(found, FILM_FILE), { throwIfNoEntry: false }) ?? statSync(found);
+      state.recent.push({ id, path: found, openedAt: Math.round(film.mtimeMs) });
+    } catch (e) {
+      await logProjectFailure('library', `${found}: ${e instanceof Error ? e.message : String(e)}`);
+    }
   }
   if (changed) state.recent.sort((a, b) => b.openedAt - a.openedAt);
   return changed;
@@ -512,14 +545,25 @@ async function followLibrary(state) {
 
 /** Every project of the library and the ones opened from elsewhere, most recent first; one whose folder is gone says so (`missing`). */
 export async function listProjects() {
-  return exclusive(async () => {
+  /* one scan at a time across callers: the Projects window, the chat, Settings and a page opening all ask for it,
+     and each project costs a few file checks (the library is read fresh each time, so nothing is cached here) */
+  if (listRun) return listRun;
+  const run = exclusive(async () => {
     const state = await readState();
-    if (await followLibrary(state)) await writeState(state);
+    /* syncing the library and writing it back can fail (a locked or disconnected disk): that is logged, and the list
+       is answered anyway; a read the person asked for never fails for a write Studio did not need */
+    const synced = await followLibrary(state).catch((e) => {
+      void logProjectFailure('library', e instanceof Error ? e.message : String(e));
+      return false;
+    });
+    if (synced) await writeState(state).catch((e) => logProjectFailure('state', e instanceof Error ? e.message : String(e)));
     const folders = new Set(state.folders.map((f) => f.id));
     /* a project in a folder that was deleted is back at the top level; a compound clip's film is reached through
        its project, not listed (parts.mjs) */
-    return state.recent.filter((r) => compoundOuter(r.path) === resolve(r.path)).map((r) => describe(r.folderId && !folders.has(r.folderId) ? { ...r, folderId: undefined } : r));
+    return await Promise.all(state.recent.filter((r) => compoundOuter(r.path) === resolve(r.path)).map((r) => describeSafely(r.folderId && !folders.has(r.folderId) ? { ...r, folderId: undefined } : r)));
   });
+  listRun = run.finally(() => { listRun = null; });
+  return listRun;
 }
 
 /* ── folders of the Projects list: only a way to group the list, kept in studio.json; nothing moves on disk ── */
@@ -753,38 +797,46 @@ export async function moveLibrary(to, { move = false, choose }) {
   let moved = 0;
   if (!move || resolve(from) === resolve(into) || !existsSync(from)) return { moved, failed, left };
   await mkdir(into, { recursive: true });
-  return exclusive(async () => {
-    const state = await readState();
-    const realFrom = realpathSync(from);
-    for (const folder of libraryProjects(from)) {
-      let target = join(into, basename(folder));
-      for (let n = 2; existsSync(target); n++) target = join(into, `${basename(folder)} ${n}`);
+  const realFrom = realpathSync(from);
+  /* each folder is copied whole with the list's lock free, and the list is told where it is between folders: reading
+     the projects while a library moves across disks is not held behind the whole move (which can take minutes) */
+  for (const folder of libraryProjects(from)) {
+    let target = join(into, basename(folder));
+    for (let n = 2; existsSync(target); n++) target = join(into, `${basename(folder)} ${n}`);
+    /* the list reads meanwhile (the lock is free): a half copy must not be taken for a project by followLibrary */
+    movingInto.add(target);
+    try {
       try {
-        try {
-          await rename(folder, target);
-        } catch (e) {
-          if (/** @type {NodeJS.ErrnoException} */ (e).code !== 'EXDEV') throw e;
-          try {
-            await cp(folder, target, { recursive: true, errorOnExist: true, force: false, preserveTimestamps: true });
-          } catch (copying) {
-            /* half a copy is no project: it goes, the original stays */
-            if (existsSync(target)) await moveToTrash(target).catch(() => {});
-            throw copying;
-          }
-          /* the copy whole, the project is moved; an old folder the trash refuses stays, and is said */
-          try { await moveToTrash(folder); }
-          catch (e) { left.push({ name: basename(folder), path: folder, error: /** @type {Error} */ (e).message }); }
-        }
+        await rename(folder, target);
       } catch (e) {
-        failed.push({ name: basename(folder), error: /** @type {Error} */ (e).message });
-        continue;
+        if (/** @type {NodeJS.ErrnoException} */ (e).code !== 'EXDEV') throw e;
+        try {
+          await cp(folder, target, { recursive: true, errorOnExist: true, force: false, preserveTimestamps: true });
+        } catch (copying) {
+          /* half a copy is no project: it goes, the original stays */
+          if (existsSync(target)) await moveToTrash(target).catch(() => {});
+          throw copying;
+        }
+        /* the copy whole, the project is moved; an old folder the trash refuses stays, and is said */
+        try { await moveToTrash(folder); }
+        catch (e) { left.push({ name: basename(folder), path: folder, error: /** @type {Error} */ (e).message }); }
       }
-      moved++;
-      const real = realpathSync(target);
-      const was = join(realFrom, basename(folder));
-      for (const r of state.recent) if (r.path === folder || r.path === was) r.path = real;
+    } catch (e) {
+      failed.push({ name: basename(folder), error: /** @type {Error} */ (e).message });
+      continue;
+    } finally {
+      movingInto.delete(target);
     }
-    await writeState(state);
-    return { moved, failed, left };
-  });
+    moved++;
+    const real = realpathSync(target);
+    const was = join(realFrom, basename(folder));
+    /* a list that cannot be written now (a locked studio.json) does not undo a move that happened: the list follows
+       the folder by its id at the next read (followLibrary), so this is logged and the move goes on */
+    await exclusive(async () => {
+      const state = await readState();
+      for (const r of state.recent) if (r.path === folder || r.path === was) r.path = real;
+      await writeState(state);
+    }).catch((e) => logProjectFailure('move', `${basename(folder)}: ${e instanceof Error ? e.message : String(e)}`));
+  }
+  return { moved, failed, left };
 }

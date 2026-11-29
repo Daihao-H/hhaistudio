@@ -94,7 +94,7 @@ process.stdin.on('data', (d) => {
       const update = (u) => send({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: 's1', update: u } });
       update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: '{"lines": ["Hal' } });
       const images = prompt.params.prompt.filter((block) => block.type === 'image');
-      update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'lo."], "refused": ' + JSON.stringify(m.result?.outcome?.outcome ?? null) + ', "model": ' + JSON.stringify(configOptions[0].currentValue) + ', "images": ' + JSON.stringify(images) + '}' } });
+      update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'lo."], "refused": ' + JSON.stringify(m.result?.outcome?.outcome ?? null) + ', "model": ' + JSON.stringify(configOptions[0].currentValue) + ', "pid": ' + process.pid + ', "images": ' + JSON.stringify(images) + '}' } });
       send({ jsonrpc: '2.0', id: prompt.id, result: { stopReason: 'end_turn' } });
     }
   }
@@ -106,9 +106,18 @@ setInterval(() => {}, 1000);
     const agents = registerLocalAgentIpc({ handle: () => {} }, { trusted: () => true });
     const image = { mimeType: 'image/jpeg', data: 'Y2FudmFz' };
     const answer = await agents.ask('deepseek', 'Translate: Hello.', undefined, { model: 'b' }, [image]);
-    assert.deepEqual(JSON.parse(answer), { lines: ['Hallo.'], refused: 'cancelled', model: 'b', images: [{ type: 'image', ...image }] });
+    const first = JSON.parse(answer);
+    assert.deepEqual(first, { lines: ['Hallo.'], refused: 'cancelled', model: 'b', pid: first.pid, images: [{ type: 'image', ...image }] });
     await assert.rejects(agents.ask('nobody', 'hi'), /Unknown agent/);
     assert.equal(agents.lastAgent(), null, 'a question of Studio\'s is not the chat\'s conversation');
+    /* the next question goes to the session kept warm from this one: the agent's program is not started again */
+    const again = JSON.parse(await agents.ask('deepseek', 'Translate: Bye.', undefined, { model: 'b' }));
+    assert.equal(again.pid, first.pid, 'the kept session answered, its program not started again');
+    /* closed (the window going, say): the question after it starts the agent again */
+    agents.closeAll();
+    const after = JSON.parse(await agents.ask('deepseek', 'Translate: Later.', undefined, { model: 'b' }));
+    assert.notEqual(after.pid, again.pid, 'a closed session is not reused');
+    agents.closeAll();
   } finally {
     setChosenPaths({});
   }

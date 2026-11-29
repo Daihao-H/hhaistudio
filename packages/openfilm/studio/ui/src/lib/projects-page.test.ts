@@ -1,6 +1,15 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { opensOnClick, posterRetryDelay, posterTry, within } from './projects-page.ts';
+import { FOCUS_REFRESH_MS, LOAD_RETRY_DELAYS, loadRetryDelay, opensOnClick, posterRetryDelay, posterTry, within } from './projects-page.ts';
+
+test('a list that could not be read is tried again a few times, then the page says so', () => {
+  assert.deepEqual([0, 1, 2, 3].map(loadRetryDelay), [...LOAD_RETRY_DELAYS]);
+  assert.equal(loadRetryDelay(LOAD_RETRY_DELAYS.length), null);
+  assert.equal(loadRetryDelay(LOAD_RETRY_DELAYS.length + 3), null);
+  /* the waits grow, so a Studio still starting is given more time, and the whole set stays under the list's own wait */
+  for (let i = 1; i < LOAD_RETRY_DELAYS.length; i++) assert.ok(LOAD_RETRY_DELAYS[i] >= LOAD_RETRY_DELAYS[i - 1]);
+  assert.ok(FOCUS_REFRESH_MS > 0);
+});
 
 test('a list that never comes fails in its own time; one that comes or fails is passed on as it is', async () => {
   assert.equal(await within(Promise.resolve(3), 50), 3);

@@ -4,7 +4,6 @@
  * person (a picture from this computer, a picture of the project, or the film at a moment). It is Studio's, kept in
  * `.film/cover.<ext>` as a copy; without one, the card shows the film's poster (pageframes.mjs filmPoster).
  */
-import { statSync } from 'node:fs';
 import { readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
@@ -38,9 +37,9 @@ export function pictureType(/** @type {Buffer} */ bytes) {
 const coverPath = (/** @type {string} */ root, /** @type {string} */ ext) => join(root, '.film', `cover.${ext}`);
 
 /** When the project's cover was set (ms), for its card to ask for the new picture; null when it has none. */
-export function coverAt(/** @type {string} */ root) {
+export async function coverAt(/** @type {string} */ root) {
   for (const ext of Object.keys(TYPES)) {
-    const info = statSync(coverPath(root, ext), { throwIfNoEntry: false });
+    const info = await stat(coverPath(root, ext)).catch(() => null);
     if (info?.isFile()) return Math.round(info.mtimeMs);
   }
   return null;

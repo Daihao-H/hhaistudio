@@ -25,7 +25,7 @@ import { folderApi, folderCounts, folderTrail, newProjectIn, type ProjectFolder 
 import { stillThere } from '@/lib/project-delete';
 import { studioHost } from '@/lib/host';
 import { SourceError, sourcesApi, type Example } from '@/lib/project-sources';
-import { LIST_WAIT_MS, within } from '@/lib/projects-page';
+import { FOCUS_REFRESH_MS, LIST_WAIT_MS, loadRetryDelay, within } from '@/lib/projects-page';
 import { readLastSubtitleStyle } from '@/lib/subtitles';
 import { Card, CardActions, CardButton } from './Card';
 import { ConfirmDialog } from './ConfirmDialog';
@@ -66,32 +66,60 @@ function useProjectLibrary(open: boolean) {
   }, []);
 
   /* Read on open and when coming back to it (focus, shown again), as returning from Finder. External changes need no
-     app restart, and a slow refresh never overlaps the next one or hides the list already shown. Opening a card
+     app restart, and a slow refresh never overlaps the next one or hides the list already shown. A read that fails
+     for a moment (Studio starting or restarting, a security program holding a file) is tried again a few times before
+     the page says it could not load the list: opening the app must not greet the person with an error. Opening a card
      checks that project again (openListed). */
   React.useEffect(() => {
     if (!open) return undefined;
     let alive = true;
     let loading = false;
+    let attempt = 0;
+    /** when the list was last read well: a window focus right after it does not read it again */
+    let readAt = 0;
+    let retry: ReturnType<typeof setTimeout> | null = null;
+    let stop: AbortController | null = null;
     setLoadFailed(false);
     const refresh = () => {
       if (!alive || loading) return;
       loading = true;
-      void Promise.all([within(api.projects(), LIST_WAIT_MS), within(folderApi.list(), LIST_WAIT_MS)]).then(
-        ([list, folderList]) => {
-          if (!alive) return;
-          setProjects(list.map((p) => ({ ...p, poster: posterOf(p) })));
-          setFolders(folderList);
-          setLoaded(true);
-          setLoadFailed(false);
-        },
-        () => { if (alive) setLoadFailed(true); },
-      ).finally(() => { loading = false; });
+      stop = new AbortController();
+      const { signal } = stop;
+      void Promise.all([
+        within(api.projects(signal), LIST_WAIT_MS),
+        /* the folders only group the list: not being able to read them leaves the projects as they are */
+        within(folderApi.list(signal), LIST_WAIT_MS).catch(() => [] as ProjectFolder[]),
+      ]).then(([list, folderList]) => {
+        if (!alive) return;
+        loading = false;
+        attempt = 0;
+        readAt = Date.now();
+        setProjects(list.map((p) => ({ ...p, poster: posterOf(p) })));
+        setFolders(folderList);
+        setLoaded(true);
+        setLoadFailed(false);
+      }, () => {
+        if (!alive) return;
+        loading = false;
+        const wait = loadRetryDelay(attempt++);
+        if (wait === null) { setLoadFailed(true); return; }
+        retry = setTimeout(refresh, wait);
+      });
     };
-    const visible = () => { if (document.visibilityState === 'visible') refresh(); };
+    const visible = () => {
+      if (document.visibilityState !== 'visible' || Date.now() - readAt < FOCUS_REFRESH_MS) return;
+      refresh();
+    };
     refresh();
     window.addEventListener('focus', visible);
     document.addEventListener('visibilitychange', visible);
-    return () => { alive = false; window.removeEventListener('focus', visible); document.removeEventListener('visibilitychange', visible); };
+    return () => {
+      alive = false;
+      if (retry) clearTimeout(retry);
+      stop?.abort();
+      window.removeEventListener('focus', visible);
+      document.removeEventListener('visibilitychange', visible);
+    };
   }, [open, tries]);
   const retryLoad = React.useCallback(() => setTries((n) => n + 1), []);
 

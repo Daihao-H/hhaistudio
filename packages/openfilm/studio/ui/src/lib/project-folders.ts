@@ -24,10 +24,11 @@ export type ListedProject = {
 
 export type LibrarySort = 'recent' | 'newest' | 'oldest' | 'duration' | 'title';
 
-async function call<T>(path: string, method = 'GET', json?: unknown): Promise<T> {
+async function call<T>(path: string, method = 'GET', json?: unknown, options: { signal?: AbortSignal } = {}): Promise<T> {
   const res = await fetch(`/api/projects/${path}`, {
     method,
     ...(json === undefined ? {} : { headers: { 'content-type': 'application/json' }, body: JSON.stringify(json) }),
+    ...(options.signal ? { signal: options.signal } : {}),
   });
   const body = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(String(body.error ?? `Studio answered ${res.status}`));
@@ -35,7 +36,8 @@ async function call<T>(path: string, method = 'GET', json?: unknown): Promise<T>
 }
 
 export const folderApi = {
-  list: () => call<{ folders: ProjectFolder[] }>('folders').then((r) => r.folders),
+  /** `signal`: the page asking went away: the read is called off */
+  list: (signal?: AbortSignal) => call<{ folders: ProjectFolder[] }>('folders', 'GET', undefined, { signal }).then((r) => r.folders),
   create: (name: string, parentId: string | null = null) => call<{ folder: ProjectFolder }>('folders', 'POST', { name, ...(parentId ? { parentId } : {}) }).then((r) => r.folder),
   rename: (id: string, name: string) => call<{ folder: ProjectFolder }>(`folders/${encodeURIComponent(id)}`, 'PATCH', { name }).then((r) => r.folder),
   /** takes the folder off the list; resolves to the ids of the projects that were in it */

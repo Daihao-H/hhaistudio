@@ -63,6 +63,8 @@ const BETWEEN_TURNS_MAX = 500;
 /** a session nobody has spoken in for this long closes; how often that is looked at */
 const IDLE_MS = 20 * 60_000;
 const IDLE_CHECK_MS = 60_000;
+/** a session kept for Studio's own single questions (ask) closes after this long without one: starting an agent costs seconds */
+const ASK_IDLE_MS = 10 * 60_000;
 /** how long after its turn a session whose skills changed closes: the page has settled the turn by then */
 const STALE_CLOSE_MS = 3000;
 /** the pictures one message may carry (the page's PROMPT_PICTURES_MAX), and how big each (base64, at most 2000 px a side) */
@@ -490,6 +492,44 @@ export function registerLocalAgentIpc(ipcMain, { trusted, binDir = null, fallbac
   }, IDLE_CHECK_MS);
   idle.unref?.();
 
+  /* Studio's own single questions (`ask`: translating subtitles, a prompt for a canvas) keep one answer-only session
+     per agent: starting an agent's program and shaking hands takes seconds, and every question would pay it again. A
+     question while the kept session is busy gets a session of its own, closed at its end. A failure drops the kept
+     session, so the next question starts it afresh rather than on a session whose turn broke. */
+  /** @type {Map<string, { agent: string, session: AgentSession, info: any, said: string, busy: boolean, timer: ReturnType<typeof setTimeout> | null }>} */
+  const askSessions = new Map();
+
+  const askSession = async (/** @type {string} */ agent) => {
+    /** @type {{ agent: string, session: AgentSession, info: any, said: string, busy: boolean, timer: ReturnType<typeof setTimeout> | null }} */
+    const entry = {
+      agent, info: null, said: '', busy: false, timer: null,
+      session: new AgentSession({
+        agent, cwd: probeFolder(), binDir, fallbackDir, env, harness: await harnessFor(agent), answerOnly: true,
+        onAuthUrl: (url) => openUrl(url),
+        onUpdate: (update) => { if (update?.sessionUpdate === 'agent_message_chunk' && update.content?.type === 'text') entry.said += update.content.text ?? ''; },
+        onQuestion: async () => null,
+      }),
+    };
+    try { entry.info = await entry.session.start(); }
+    catch (e) { entry.session.close(); throw e; }
+    return entry;
+  };
+
+  const dropAskSession = (/** @type {{ agent: string, session: AgentSession, timer: ReturnType<typeof setTimeout> | null }} */ entry) => {
+    if (entry.timer) { clearTimeout(entry.timer); entry.timer = null; }
+    if (askSessions.get(entry.agent) === entry) askSessions.delete(entry.agent);
+    try { entry.session.close(); } catch { /* already gone */ }
+  };
+
+  /** The kept session for `agent`, made when there is none; null when it is busy (this question gets its own). */
+  const keptAskSession = async (/** @type {string} */ agent) => {
+    const held = askSessions.get(agent);
+    if (held) return held.busy ? null : held;
+    const entry = await askSession(agent);
+    askSessions.set(agent, entry);
+    return entry;
+  };
+
   return {
     isBusy: () => activePrompts > 0,
     working,
@@ -505,45 +545,62 @@ export function registerLocalAgentIpc(ipcMain, { trusted, binDir = null, fallbac
      */
     ask: async (agent, text, signal, options = {}, images = []) => {
       if (!isChatAgent(agent)) throw new Error(`Unknown agent: ${String(agent)}`);
-      let said = '';
-      const session = new AgentSession({
-        agent, cwd: probeFolder(), binDir, fallbackDir, env, harness: await harnessFor(agent), answerOnly: true,
-        onAuthUrl: (url) => openUrl(url),
-        onUpdate: (update) => { if (update?.sessionUpdate === 'agent_message_chunk' && update.content?.type === 'text') said += update.content.text ?? ''; },
-        onQuestion: async () => null,
-      });
-      const stop = () => { void session.cancel().catch(() => {}); session.close(); };
+      signal?.throwIfAborted();
+      const warm = await keptAskSession(agent);
+      const kept = warm !== null;
+      /* the kept one, or one of this question's own when the kept one is answering another */
+      const entry = warm ?? await askSession(agent);
+      entry.said = '';
+      entry.busy = true;
+      if (entry.timer) { clearTimeout(entry.timer); entry.timer = null; }
+      const stop = () => { void entry.session.cancel().catch(() => {}); dropAskSession(entry); };
       signal?.addEventListener('abort', stop, { once: true });
       try {
-        const info = await session.start();
-        if (images.length && !info.promptCapabilities?.image) {
+        const info = entry.info;
+        if (images.length && !info?.promptCapabilities?.image) {
           throw new Error('This agent does not accept image or video references. Choose one that supports images.');
         }
         const pictures = imageBlocks(images);
         if (pictures.length !== images.length) throw new Error('Could not attach all reference images.');
-        let config = info.configOptions ?? [];
+        let config = info?.configOptions ?? [];
         const modelId = config.find((option) => option.category === 'model')?.id;
         const picked = Object.entries(options).sort(([a], [b]) => Number(b === modelId) - Number(a === modelId));
         for (const [id, value] of picked) {
           signal?.throwIfAborted();
-          const option = config.find((entry) => entry.id === id);
+          const option = config.find((candidate) => candidate.id === id);
           if (!option || !(['model', 'thought_level', 'speed'].includes(option.category)
             || /^(fast|fast-mode|speed)$/i.test(option.id) || /\b(fast|speed)\b/i.test(option.name))) {
             throw new Error(`The agent no longer offers ${id}.`);
           }
           if (option.currentValue === value) continue;
-          const result = await session.setConfigOption(id, value);
+          const result = await entry.session.setConfigOption(id, value);
           config = result?.configOptions ?? config;
         }
         signal?.throwIfAborted();
-        await session.prompt([{ type: 'text', text }, ...pictures]);
-        return said;
+        await entry.session.prompt([{ type: 'text', text }, ...pictures]);
+        return entry.said;
+      } catch (e) {
+        /* a session that failed is not kept: its next question starts afresh (one of its own is closed here) */
+        if (kept) dropAskSession(entry);
+        else try { entry.session.close(); } catch { /* already gone */ }
+        throw e;
       } finally {
         signal?.removeEventListener('abort', stop);
-        session.close();
+        entry.busy = false;
+        if (!kept) {
+          /* one of this question's own: it goes now (a failure closed it above) */
+          try { entry.session.close(); } catch { /* already gone */ }
+        } else if (askSessions.get(agent) === entry && !signal?.aborted) {
+          /* kept for the next question, unless it failed or was dropped above */
+          entry.timer = setTimeout(() => { if (!entry.busy && askSessions.get(agent) === entry) dropAskSession(entry); }, ASK_IDLE_MS);
+          entry.timer.unref?.();
+        }
       }
     },
-    closeAll: () => [...sessions.keys()].forEach(close),
+    closeAll: () => {
+      for (const entry of [...askSessions.values()]) dropAskSession(entry);
+      [...sessions.keys()].forEach(close);
+    },
     /**
      * A project folder about to be renamed: its sessions between turns close (each agent's process works in the
      * folder, and Windows will not rename it under that), and their processes are waited for. A session mid-turn or
