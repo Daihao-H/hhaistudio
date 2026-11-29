@@ -46,13 +46,13 @@ import { exampleFile, exampleFolder, listExamples } from './examples.mjs';
 import { pickFiles, pickFolder } from './folder-picker.mjs';
 import { readPrefs, writePrefs } from './prefs.mjs';
 import { ensureProxies, playChecks } from './proxies.mjs';
-import { ensurePreviews, knownLate } from './preview-cache.mjs';
+import { ensurePreviews, cancelPreviews, knownLate } from './preview-cache.mjs';
 import { npmOpenfilm, olderThanThis } from '../client.mjs';
 import { createWatchers } from './watch.mjs';
 import { projectMissing } from './project-presence.mjs';
 import { installedFonts } from './fonts.mjs';
 import { addTextFont, isFontFile, projectFonts, resolveIn } from './project-fonts.mjs';
-import { FILM_PAGE, PageFrameError, closePageFrames, compoundSound, filmPoster, pageFacts, pageFrame, warmFilmPoster } from './pageframes.mjs';
+import { FILM_PAGE, PageFrameAborted, PageFrameError, closePageFrames, compoundSound, filmPoster, pageFacts, pageFrame, unwarmFilmPoster, warmFilmPoster } from './pageframes.mjs';
 import { COVER_FRAME_W, CoverError, clearCover, readCover, readCoverBody, setCover, setCoverFromFile } from './cover.mjs';
 import { BUILT_IN, fetchItem, libraryFavorites, libraryFileFetched, libraryIndex, libraryVoices, notHere, refreshCommunity, setLibraryFavorites } from './library.mjs';
 import { SavedError, TEXT_COMPONENT, TEXT_OWN_FONTS, bundlePoster, libraryPath, libraryRel, libraryRoot as savedLibrary, listLibrary, bringClip, saveClip, saveFile, saveGroup, takeSaved } from './saved.mjs';
@@ -185,10 +185,17 @@ export async function startStudio({ port = 4748, key, openBrowser = systemBrowse
     try { sfxLibraryStart() } catch (e) { console.error('[sfx-library] startup walk failed', e) }
   });
   /* imports a run that was killed left half-written (files.mjs sweepImports): swept once as Studio opens, in the
-     background — a leftover `.importing` folder can be tens of gigabytes the pane never shows */
+     background — a leftover `.importing` folder can be tens of gigabytes the pane never shows. One project at a time,
+     a turn of the event loop between them: walking every project's folders at once held the pages' first requests */
   setImmediate(() => {
     void listProjects()
-      .then((projects) => Promise.all(projects.filter((p) => !p.missing).map((p) => sweepImports(p.path).catch(() => []))))
+      .then(async (projects) => {
+        for (const project of projects) {
+          if (project.missing) continue;
+          await sweepImports(project.path).catch(() => []);
+          await new Promise((done) => setTimeout(done, 0));
+        }
+      })
       .catch(() => {});
   });
   /** how many editor pages have connected since Studio started: whether one opened an address `/open` gave out */
@@ -237,7 +244,16 @@ export async function startStudio({ port = 4748, key, openBrowser = systemBrowse
     /* film.html missing as the page connects (or reconnects): said at once, not only when it goes */
     if (projectMissing(project.path) === 'film') send({ type: 'film-missing' });
     for (const ask of asks.pending(project.path)) send(ask);
-    return stop;
+    return () => {
+      stop();
+      /* the last page showing it went: what Studio was making for it in the background stops with it (renders, the
+         first poster), and with no project open at all the drawing browser is closed rather than left painting */
+      if (!watchers.roots().includes(project.path)) {
+        cancelPreviews(project.path);
+        unwarmFilmPoster(project.path);
+        if (!watchers.roots().length) void closePageFrames().catch(() => {});
+      }
+    };
   };
 
   /** @param {Req} req @param {Res} res */
@@ -1150,6 +1166,10 @@ export async function startStudio({ port = 4748, key, openBrowser = systemBrowse
     if (rest === 'media' && req.method === 'GET') {
       const at = url.searchParams.get('path') ?? '';
       const what = url.searchParams.get('what');
+      /* the page asking goes away (its tab closed, or the timeline moved past this picture): what is drawn for it is
+         let go rather than holding the frame queue behind a page nobody shows any more */
+      const gone = new AbortController();
+      res.on('close', () => { if (!res.writableEnded) gone.abort(); });
       /* a web page says its own length and size (none: it has no end) */
       if (what === 'probe' && isPage(at)) {
         return json(res, 200, await pageFacts(project.path, pages.folderUrl(project), at).catch((e) => {
@@ -1207,7 +1227,8 @@ export async function startStudio({ port = 4748, key, openBrowser = systemBrowse
       const look = clipId && isPage(at) ? await pageClipLook(project.path, clipId) : null;
       /* a page's poster is drawn clear (what it leaves unpainted transparent), a frame on the timeline on black */
       const page = isPage(at) && (what === 'poster' || what === 'frame')
-        ? () => pageFrame(project.path, pages.folderUrl(project), at, what === 'poster' ? -1 : Number(url.searchParams.get('ms')), what === 'poster' ? 480 : Number(url.searchParams.get('w')), look?.overrides ?? null, look?.size ?? null, what === 'poster').catch((e) => {
+        ? () => pageFrame(project.path, pages.folderUrl(project), at, what === 'poster' ? -1 : Number(url.searchParams.get('ms')), what === 'poster' ? 480 : Number(url.searchParams.get('w')), look?.overrides ?? null, look?.size ?? null, what === 'poster', { signal: gone.signal }).catch((e) => {
+          if (e instanceof PageFrameAborted) throw e;
           throw new HttpError(e instanceof PageFrameError ? 404 : 422, String(e?.message ?? e));
         })
         : null;
@@ -1334,6 +1355,8 @@ export async function startStudio({ port = 4748, key, openBrowser = systemBrowse
   const editor = createServer((req, res) => {
     if (!ownHost(req, /** @type {import('node:net').AddressInfo} */ (editor.address()).port)) { json(res, 403, { error: 'not this address' }); return; }
     route(req, res).catch((/** @type {unknown} */ e) => {
+      /* the page that asked went away (its tab closed, or scrolled on): nothing to answer, and nothing wrong */
+      if (e instanceof PageFrameAborted) { if (!res.headersSent) res.end(); return; }
       const status = e instanceof HttpError || e instanceof ProjectError || e instanceof FileError || e instanceof HistoryError || e instanceof MediaError || e instanceof ExportError
         || e instanceof FetchError || e instanceof BrowseError ? e.status : 500;
       if (status === 500) console.error(e);

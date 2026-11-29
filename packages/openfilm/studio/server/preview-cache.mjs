@@ -149,6 +149,19 @@ export function ensurePreviews(root, ranges, fps, height, make = renderApart) {
   return states;
 }
 
+/**
+ * No page shows the project at `root` any more: what was asked to be rendered for it is let go (a render already
+ * running is stopped), rather than keeping the renderer busy for a page that is closed.
+ * @param {string} root
+ */
+export function cancelPreviews(root) {
+  for (const [out, job] of jobs) {
+    if (job.root !== root) continue;
+    job.abort?.abort();
+    jobs.delete(out);
+  }
+}
+
 /** Make the renders waiting, one at a time. @param {Parameters<typeof ensurePreviews>[4] & {}} make */
 async function drain(make) {
   if (running) return;

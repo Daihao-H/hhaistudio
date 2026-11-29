@@ -5,6 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { startStudio } from './server.mjs';
+import { PageFrameAborted, pageFrame } from './pageframes.mjs';
 import { filmHtml } from '../../src/film-doc.mjs';
 
 let studio, scratch;
@@ -239,3 +240,11 @@ test('a film whose footage no browser decodes (ProRes) has its picture on its ca
   const [r, g, b] = execFileSync('ffmpeg', ['-v', 'error', '-f', 'image2pipe', '-i', '-', '-frames:v', '1', '-vf', 'crop=4:4:iw/2:ih/2,format=rgb24', '-f', 'rawvideo', '-'], { input: jpeg });
   assert.ok(Math.abs(r - 0x20) < 20 && Math.abs(g - 0x60) < 20 && Math.abs(b - 0xc0) < 20, `the footage's colour: ${r},${g},${b}`);
 });
+
+test('a frame asked for by a page that went away is not drawn', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'of-aborted-'));
+  writeFileSync(join(dir, 'p.html'), '<!doctype html><body>p</body>');
+  const stop = new AbortController();
+  stop.abort();
+  await assert.rejects(pageFrame(dir, 'http://127.0.0.1:1', 'p.html', 0, 160, null, null, false, { signal: stop.signal }), PageFrameAborted);
+ });

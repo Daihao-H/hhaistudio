@@ -6,7 +6,7 @@
  * out, and the build gate refuses an unregistered development path. Made in folders of its own: no `F:\` is needed.
  */
 import assert from 'node:assert/strict';
-import { cpSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { after, before, test } from 'node:test';
@@ -134,5 +134,35 @@ test('a voice service install (VoiceLab, IndexTTS 2) is not a folder of models',
     const { entries } = scanModels({ roots: [root], fresh: true });
     assert.deepEqual(entries.map((one) => one.relPath), ['keep/moss-tts-nano-100m-q8_0.gguf']);
     assert.ok(!entries.some((one) => one.family === 'index_tts2' || one.family === 'breeze_tts'));
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test('a version 2 index is dropped, and a service install is never a root of weights', () => {
+  const gone = join(tmpdir(), 'model-root-gone-for-index-xyz');
+  const root = tree({
+    'BreezeTTS2_V3/python/python.exe': 'p',
+    'BreezeTTS2_V3/app/server/app.py': 'a',
+    'BreezeTTS2_V3/app/weights/breeze-tts-2/model.safetensors': 'w',
+  });
+  const service = join(root, 'BreezeTTS2_V3');
+  /* an entry as version 2 wrote them: a service's own checkpoint, listed as a TTS model called "gpt" */
+  /** @param {string} at */
+  const entry = (at) => ({ root: at, relPath: 'checkpoints/gpt.pth', family: 'index_tts2', name: 'gpt', quant: null, size: 1, sha256: null, kind: 'tts' });
+  writeFileSync(join(home, 'models-index.json'), JSON.stringify({
+    version: 2,
+    roots: {
+      [gone.toLowerCase()]: { mtimeMs: 1, at: 1, partial: false, entries: [entry(gone)] },
+      [service.toLowerCase()]: { mtimeMs: 1, at: 1, partial: false, entries: [entry(service)] },
+    },
+  }));
+  try {
+    forgetIndex();
+    assert.deepEqual(scanModels({ roots: [root], fresh: true }).entries, [], 'the service folder holds no weights of its own');
+    assert.deepEqual(scanModels({ roots: [service], fresh: true }).entries, [], 'a service folder is not a root of weights');
+    const written = JSON.parse(readFileSync(join(home, 'models-index.json'), 'utf8'));
+    assert.equal(written.version, 3, 'the old index was replaced');
+    assert.ok(!JSON.stringify(written).includes('"gpt"'), 'no historical checkpoint is kept');
+    assert.ok(!(gone.toLowerCase() in written.roots), 'a root that is gone is forgotten');
+    assert.ok(!(service.toLowerCase() in written.roots), 'a service folder is never a root');
   } finally { rmSync(root, { recursive: true, force: true }); }
 });

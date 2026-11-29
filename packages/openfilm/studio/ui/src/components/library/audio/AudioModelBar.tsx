@@ -16,6 +16,7 @@
  */
 import React from 'react';
 import { Check, ChevronDown, CircleAlert, Download, Search, Settings2 } from 'lucide-react';
+import { api } from '@/api';
 import { useT } from '@/i18n';
 import { localStatusOf, useLocalModelFolders, useLocalModels, useVoiceEngines, voiceStatusOf, type FolderKind, type LocalKind, type LocalStatusView } from '@/lib/local-models';
 import { useProviders, modelChoiceHint, type ProviderVerb } from '@/lib/providers';
@@ -160,6 +161,11 @@ export function AudioModelBar({ kind, onOpenSettings }: { kind: LocalKind; onOpe
       /* `clon` is a verb the server takes but this UI's list of them leaves out: the shared state is keyed the same
          way, and the voice kinds are chosen by engine id here */
       await providers.choose(kind as ProviderVerb, 'local', { model: one.id });
+      /* 选中本机语音引擎即启动：不必再去设置页点“启动”，第一次生成前服务端也会自动启动并加载 */
+      const start = one.id === 'breeze_tts_2' ? api.breezeStart
+        : one.id === 'indextts2' ? api.indexttsStart
+          : null;
+      if (start) void start().catch(() => { /* 启动失败由状态轮询与设置页显示 */ });
       setOpen(false);
     } finally {
       setSaving(null);

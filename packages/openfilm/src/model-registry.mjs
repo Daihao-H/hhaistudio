@@ -32,8 +32,9 @@ export const MAX_SCAN_FILES = 20_000;
 export const MAX_SCAN_MS = 5_000;
 /** The prefix of a model id that names a scanned weight, as the Settings page and the generate routes use it. */
 export const SCAN = 'scan:';
-/** The index file's shape, so a newer Studio's file is not read as this one's. */
-const INDEX_VERSION = 2;
+/** The index file's shape, so a newer Studio's file is not read as this one's. Version 3 drops what version 2 held:
+ *  roots that are gone, and service folders whose checkpoints were once listed as TTS models (`gpt`, `s2mel`, `feat*`). */
+const INDEX_VERSION = 3;
 
 /**
  * The use each family is offered for. The scanner recognises more families than Studio runs; only these are listed.
@@ -103,12 +104,33 @@ let cache = /** @type {{ version: number, roots: Record<string, RootIndex> } | n
 /** The index as this process last read or wrote it. @returns {{ version: number, roots: Record<string, RootIndex> }} */
 function index() {
   if (cache) return cache;
-  cache = { version: INDEX_VERSION, roots: {} };
+  /** @type {{ version: number, roots: Record<string, RootIndex> }} */
+  let loaded = { version: INDEX_VERSION, roots: {} };
   try {
     const raw = JSON.parse(readFileSync(indexFile(), 'utf8'));
-    if (raw?.version === INDEX_VERSION && raw.roots && typeof raw.roots === 'object' && !Array.isArray(raw.roots)) cache = raw;
+    if (raw?.version === INDEX_VERSION && raw.roots && typeof raw.roots === 'object' && !Array.isArray(raw.roots)) loaded = raw;
   } catch { /* no index yet: it is built by the first scan */ }
+  cache = loaded;
+  if (pruneRoots()) saveIndex();
   return /** @type {{ version: number, roots: Record<string, RootIndex> }} */ (cache);
+}
+
+/**
+ * Drop what the index still says of a root that is gone, or of a folder that is a service's own (`isServiceInstall`):
+ * a service's checkpoints were never models, and a root that moved must not leave its old entries behind. True when
+ * something was dropped.
+ * @returns {boolean}
+ */
+function pruneRoots() {
+  if (!cache) return false;
+  let changed = false;
+  for (const key of Object.keys(cache.roots)) {
+    if (!isFolder(key) || isServiceInstall(key)) {
+      delete cache.roots[key];
+      changed = true;
+    }
+  }
+  return changed;
 }
 
 /** Write the index back, best effort: a read-only home must not stop a scan. */
@@ -142,6 +164,8 @@ export function scanModelRoot(root, opts = {}) {
   let stat;
   try { stat = statSync(at); } catch { return { root: at, exists: false, partial: false, entries: [] }; }
   if (!stat.isDirectory()) return { root: at, exists: false, partial: false, entries: [] };
+  /* a service's own folder (VoiceLab, IndexTTS 2) is never a folder of weights — not even when it is the root itself */
+  if (isServiceInstall(at)) return { root: at, exists: true, partial: false, entries: [] };
   const kept = cachedRoot(at);
   if (!opts.fresh && kept && kept.mtimeMs === stat.mtimeMs) {
     return { root: at, exists: true, partial: kept.partial, entries: kept.entries };

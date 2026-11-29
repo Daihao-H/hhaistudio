@@ -57,6 +57,8 @@ let queue = Promise.resolve();
 let idle = null;
 
 export class PageFrameError extends Error {}
+/** The request that asked for a frame went away (its page was closed): nothing is drawn for it. */
+export class PageFrameAborted extends Error {}
 
 /** The whole film, as the timeline page plays it (served on the film origin beside the project's files). */
 export const FILM_PAGE = FILM_FILE;
@@ -70,10 +72,14 @@ export const FILM_PAGE = FILM_FILE;
  * 1920 × 1080, as a page opened on its own.
  * @param {string} root @param {string} base @param {string} rel @param {number} ms @param {number} width
  * @param {object[] | null} [overrides] @param {{ w: number, h: number } | null} [size] @param {boolean} [clear]
- * @param {{ draw?: boolean }} [options] `draw: false` reads a frame drawn already and draws nothing (the projects list)
+ * @param {{ draw?: boolean, signal?: AbortSignal }} [options] `draw: false` reads a frame drawn already and draws nothing
+ * (the projects list); `signal` aborted (the page asking went away) drops a frame not started yet and stops waiting for
+ * one being drawn, rather than holding the queue for it
  * @returns {Promise<Buffer | null>} null only when asked not to draw and none was drawn already
  */
 export async function pageFrame(root, base, rel, ms, width, overrides = null, size = null, clear = false, options = {}) {
+  const signal = options.signal;
+  if (signal?.aborted) throw new PageFrameAborted();
   clear &&= rel !== FILM_PAGE;
   const mayDraw = options.draw !== false;
   const w = Math.max(32, Math.min(960, Math.round(width / 2) * 2 || 160));
@@ -117,7 +123,8 @@ export async function pageFrame(root, base, rel, ms, width, overrides = null, si
     if (rel === FILM_PAGE) await filmCopies(root, base, info);
     /* a page drawn with tweaks is one of its own: the page kept open for another clip of the same file has none */
     const drawn = tweaks ? `${version}:${createHash('sha256').update(tweaks).digest('hex').slice(0, 12)}` : version;
-    const { jpeg, duration, loaded } = await draw(pageUrl(base, rel), ms, w, drawn, base, tweaks ? overrides : null, laid ? size : null, clear).catch((e) => {
+    const { jpeg, duration, loaded } = await draw(pageUrl(base, rel), ms, w, drawn, base, tweaks ? overrides : null, laid ? size : null, clear, signal).catch((e) => {
+      if (e instanceof PageFrameAborted) throw e;
       if (e instanceof BrowserMemoryError) heavy.set(`${root}\0${rel}`, { version: pageVersion, error: e });
       failures.set(id, { error: e, at: Date.now() });
       if (failures.size > 500) failures.delete(failures.keys().next().value ?? '');
@@ -237,6 +244,12 @@ export function warmFilmPoster(root, base) {
   }, WARM_MS).unref());
 }
 
+/** No one shows the project any more before its first poster was due: nothing is drawn for it. @param {string} root */
+export function unwarmFilmPoster(root) {
+  const timer = warming.get(root);
+  if (timer) { clearTimeout(timer); warming.delete(root); }
+}
+
 /** Where the whole film's length is kept, in `.film/cache/`: `{ film: '<film.html mtime>:<size>', duration }`. */
 export const FILM_DURATION = 'film-duration.json';
 
@@ -284,9 +297,9 @@ async function closeBrowser() {
 /**
  * Draw `url` at `ms`, `w` px wide. `loaded`: the project's files the page (and every page inside it) loaded, project
  * relative (`base`: where the project is served), so the frame is known stale when one of them changes. `clear`: on
- * nothing rather than black, as a WebP.
+ * nothing rather than black, as a WebP. `signal` aborted: the frame is not drawn, or no longer waited for.
  */
-function draw(/** @type {string} */ url, /** @type {number} */ ms, /** @type {number} */ w, /** @type {string} */ version, /** @type {string} */ base, /** @type {object[] | null} */ overrides = null, /** @type {{ w: number, h: number } | null} */ size = null, clear = false) {
+function draw(/** @type {string} */ url, /** @type {number} */ ms, /** @type {number} */ w, /** @type {string} */ version, /** @type {string} */ base, /** @type {object[] | null} */ overrides = null, /** @type {{ w: number, h: number } | null} */ size = null, clear = false, signal = /** @type {AbortSignal | undefined} */ (undefined)) {
   return withPage(url, w, version, size, async (page) => {
     /* Edit facade + evaluator for this frame too: a thumbnail must read an `anim` patch from exactly the same place
        (`__filmAnim`, via `__resolveAnim`) as the timeline and an export. Thumbnails never edit, so the host keeps the
@@ -427,13 +440,16 @@ const lengthOf = (/** @type {FilmPage} */ page) => {
 
 /**
  * `use` the page kept for `url` at `w` px and `version` (laid out at `size`, see pageFrame), one at a time. A page that
- * failed, or never finished a frame, is not kept: the next request opens it fresh.
+ * failed, or never finished a frame, is not kept: the next request opens it fresh. `signal` aborted: a job not started
+ * yet is dropped (nothing is drawn for a page nobody shows any more), and one started stops being waited for (its kept
+ * page is closed, so the browser is not left painting it while the queue waits).
  * @template T @param {string} url @param {number} w @param {string} version @param {{ w: number, h: number } | null} size
- * @param {(page: FilmPage) => Promise<T>} use
+ * @param {(page: FilmPage) => Promise<T>} use @param {AbortSignal} [signal]
  * @returns {Promise<T>}
  */
-function withPage(url, w, version, size, use) {
+function withPage(url, w, version, size, use, signal) {
   const job = queue.then(async () => {
+    if (signal?.aborted) throw new PageFrameAborted();
     if (idle) clearTimeout(idle);
     /** @type {NodeJS.Timeout | undefined} */
     let timer;
@@ -444,14 +460,24 @@ function withPage(url, w, version, size, use) {
     const work = pageFor(url, w, version, size).then(use);
     /* given up on, it fails later (its browser closed): heard, so it cannot end the process */
     work.catch(() => {});
+    /** @type {NodeJS.Timeout | undefined} */
+    let abortTimer;
+    const gone = new Promise((_, fail) => {
+      if (!signal) return;
+      const onAbort = () => fail(new PageFrameAborted());
+      signal.addEventListener('abort', onAbort, { once: true });
+      abortTimer = setTimeout(() => signal.removeEventListener('abort', onAbort), JOB_MS);
+      abortTimer.unref();
+    });
     try {
-      return await Promise.race([work, late]);
+      return await Promise.race([work, late, gone]);
     } catch (e) {
       forget(url, w, version, size);
       /* its browser ended for the memory the page took: said so, not as the browser closing */
       throw memoryError(await using.catch(() => ({}))) ?? e;
     } finally {
       clearTimeout(timer);
+      if (abortTimer) clearTimeout(abortTimer);
       idle = setTimeout(() => void closeBrowser(), IDLE_MS);
       idle.unref();
     }

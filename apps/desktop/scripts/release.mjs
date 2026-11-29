@@ -163,11 +163,13 @@ rmSync(work, { recursive: true, force: true });
 mkdirSync(stage, { recursive: true });
 cpSync(join(desktop, 'src'), join(stage, 'src'), { recursive: true, filter: (from) => !from.endsWith('.test.mjs') });
 cpSync(join(desktop, 'shell/dist'), join(stage, 'shell/dist'), { recursive: true });
-/* the window's icon: src/main.mjs sets `icon: here('../build/icon.png')`, so a packaged app needs build/icon.png beside
-   src. The exe's own icon is written by windowsResources (afterPack); without this file only the running window's icon
-   was Electron's default. */
+/* the window's icon: src/main.mjs reads it from resources/icons (the extraResources below), falling back to
+   build/ inside the archive. The exe's own icon is written by windowsResources (afterPack) from build/icon.ico; all
+   three are the same white plate with a black mark, so the desktop, the taskbar and the installer agree. */
 mkdirSync(join(stage, 'build'), { recursive: true });
 cpSync(join(desktop, 'build', 'icon.png'), join(stage, 'build', 'icon.png'));
+cpSync(join(desktop, 'build', 'icon_white_black.ico'), join(stage, 'build', 'icon_white_black.ico'));
+cpSync(join(desktop, 'build', 'icon_white_black_256.png'), join(stage, 'build', 'icon_white_black_256.png'));
 /* 2c. the migration tool: the one-time import of the upstream's data, shipped beside the app so the person can
    run it from the installed folder (tools\migrate\迁移上游数据.cmd). It needs no runtime of its own: the app's own
    program runs as Node (electronFuses.runAsNode), and the two migration scripts go with it. */
@@ -353,7 +355,7 @@ await builder.build({
        signature ("Code Signature Invalid") the moment it starts */
     afterSign: !win && unsigned ? (context) => adHocSign(context) : undefined,
     win: {
-      icon: join(desktop, 'build/icon.ico'),
+      icon: join(desktop, 'build/icon_white_black.ico'),
       /* No signing at all. `signExecutable: false` stops every Windows signing step (the app exe and the NSIS
          uninstaller/installer) before signtool is ever considered, so the build log no longer claims "signing with
          signtool.exe". `signAndEditExecutable: false` turns off electron-builder's own resedit pass: ours
@@ -370,8 +372,8 @@ await builder.build({
       oneClick: false,
       allowToChangeInstallationDirectory: true,
       perMachine: false,
-      installerIcon: join(desktop, 'build/icon.ico'),
-      uninstallerIcon: join(desktop, 'build/icon.ico'),
+      installerIcon: join(desktop, 'build/icon_white_black.ico'),
+      uninstallerIcon: join(desktop, 'build/icon_white_black.ico'),
       shortcutName: NAME,
       /* 2026-11-18 定位变更（P0-2）：installer.nsh 不再检测/清理上游 OpenFilm；双应用并存为已接受场景。
          本产品只保留自己的卸载项标识与 electron-builder 既有安装行为（脚本接线保持不变）。 */
@@ -391,10 +393,13 @@ await builder.build({
     asarUnpack: ['node_modules/openfilm/**', 'node_modules/@agentclientprotocol/**', 'node_modules/playwright-core/**',
       /* 7-Zip runs as a program (7za.exe): a spawn into the archive cannot start it, the unpacked copy can */
       'node_modules/7zip-min/**', 'node_modules/7zip-bin/**'],
-    files: ['src/**/*', 'shell/dist/**/*', 'build/icon.png', 'package.json', 'node_modules/**/*'],
+    files: ['src/**/*', 'shell/dist/**/*', 'build/icon.png', 'build/icon_white_black.ico', 'build/icon_white_black_256.png', 'package.json', 'node_modules/**/*'],
     /* ffmpeg and the headless browser (2b), as files of their own beside the archive: they run as programs */
     extraResources: [
       { from: runtime, to: 'runtime' },
+      /* the window/taskbar icon, beside the archive: src/main.mjs reads <resources>/icons/icon_white_black.ico */
+      { from: join(desktop, 'build', 'icon_white_black.ico'), to: 'icons/icon_white_black.ico' },
+      { from: join(desktop, 'build', 'icon_white_black_256.png'), to: 'icons/icon_white_black_256.png' },
       /* macOS 侧保留独立的 remove-old-openfilm-app.sh 供需要时手动使用；自 P0-2 起首次启动不再自动调用，
          双应用并存为已接受场景（业务方 2026-11-18 拍板）。Windows 侧 installer.nsh 同样不再清理上游。 */
       ...(win ? [] : [{ from: join(desktop, 'scripts', 'remove-old-openfilm-app.sh'), to: 'scripts' }]),

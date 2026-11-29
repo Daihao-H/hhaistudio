@@ -25,6 +25,7 @@ import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { HttpError, json, readJson } from './http.mjs';
 import { readPrefs, writePrefs } from './prefs.mjs';
 import { studioHome } from './projects.mjs';
+import { detectService, indexttsManifest } from './service-manifests.mjs';
 import { LocalError, explain } from '../../src/local-errors.mjs';
 import { forgetHealth } from '../../src/local-engines.mjs';
 
@@ -44,10 +45,15 @@ const own = /** @type {{ pid: number | null, child: import('node:child_process')
 /** @typedef {{ folder: string, configured: boolean, running: boolean, ready: boolean, loading: boolean,
  *   progress: number | null, message: string, port: number, error?: string, license: string }} IndexTtsStatus */
 
-/** Whether a path is an IndexTTS folder: its server script and the launcher. @param {string} folder */
+/** Whether a path is an IndexTTS folder: its server script and the launcher. The pack's own manifest names the same
+ *  two files (`BUILD_INFO.json`); a launchable folder still needs both, so a manifest never lowers that bar.
+ *  @param {string} folder */
 function hasIndextts(folder) {
   const file = (/** @type {string} */ p) => { try { return statSync(p).isFile(); } catch { return false; } };
-  return file(join(folder, 'server.py')) && file(join(folder, 'start_server.bat'));
+  const manifest = indexttsManifest(folder);
+  return detectService(folder) === 'indextts2'
+    && file(join(folder, manifest?.entry ?? 'server.py'))
+    && file(join(folder, manifest?.launcher ?? 'start_server.bat'));
 }
 
 /** The folders an IndexTTS may be in when the person has not said where it is: the TTS weights root and its children,
@@ -101,12 +107,17 @@ export function indexttsFound() {
 }
 
 /** IndexTTS 2 as the voice engine list says it: a service of its own, offered like Breeze's VoiceLab, so the person can
- *  choose it in the workbench and it is started and loaded on the first run. */
+ *  choose it in the workbench and it is started and loaded on the first run. Its pack's manifest gives the version and
+ *  the precision `model_config.json` asks for; without one, only its name is known. */
 export function indexttsEngine() {
-  const found = indexttsFound();
+  const folder = indexttsFolder();
+  const found = hasIndextts(folder);
+  const manifest = indexttsManifest(folder);
+  const bits = [manifest?.version, manifest?.precision ? `(${manifest.precision})` : ''].filter(Boolean).join(' ');
+  const suffix = manifest && bits ? ` · ${bits}` : '';
   return {
     id: INDEXXTS_ID,
-    name: 'IndexTTS 2',
+    name: `IndexTTS 2${suffix}`,
     engine: 'indextts2',
     by: 'bilibili',
     kinds: ['tts', 'clon'],
@@ -114,6 +125,8 @@ export function indexttsEngine() {
     on: found,
     available: found,
     license: LICENSE,
+    ...(manifest?.version ? { version: manifest.version } : {}),
+    ...(manifest?.precision ? { precision: manifest.precision } : {}),
     ...(found ? {} : { code: 'engine-missing', reason: '没有找到 IndexTTS 2 的目录；在 设置 → 服务 → 本机服务 里指定它的位置。' }),
   };
 }
@@ -221,9 +234,10 @@ function mustFolder() {
  */
 function spawnSidecar(folder, port) {
   own.error = null;
+  const launcher = indexttsManifest(folder)?.launcher ?? 'start_server.bat';
   let child;
   try {
-    child = spawn('cmd.exe', ['/c', 'start_server.bat', String(port)], {
+    child = spawn('cmd.exe', ['/c', launcher, String(port)], {
       cwd: folder,
       windowsHide: true,
       detached: true,

@@ -5,7 +5,8 @@
  * Python itself unless the person asks for speech or presses Start.
  *
  *   GET  /api/breeze/status   where it is, whether it answers, whether the model is loaded, and how far the load is
- *   POST /api/breeze/start    the service started if it was not already, waiting for the model (180 s at most)
+ *   POST /api/breeze/start    the service started if it was not already, waiting for the model (900 s at most, the
+ *                             same budget a first generation gets: a 7 GB load takes minutes)
  *   POST /api/breeze/stop     only an instance Studio started itself is stopped
  *   GET  /api/breeze/voices   the built-in voice designs, and VoiceLab's own presets when it answers
  *
@@ -21,10 +22,11 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statS
 import { readFile, writeFile } from 'node:fs/promises';
 import { connect } from 'node:net';
 import { homedir } from 'node:os';
-import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
+import { basename, delimiter, dirname, isAbsolute, join, resolve } from 'node:path';
 import { HttpError, json, readJson } from './http.mjs';
 import { readPrefs, writePrefs } from './prefs.mjs';
 import { studioHome } from './projects.mjs';
+import { breezeManifest } from './service-manifests.mjs';
 import { LocalError, explain } from '../../src/local-errors.mjs';
 
 /** Where VoiceLab is looked for when the person has not said where it is. */
@@ -57,9 +59,13 @@ let saidLines = [];
 /** The instance this Studio started, if it started one. */
 const own = /** @type {{ pid: number | null, child: import('node:child_process').ChildProcess | null, error: string | null, stopping: boolean }} */ ({ pid: null, child: null, error: null, stopping: false });
 
-/** Whether a path is a VoiceLab folder: its own Python and the service's script. @param {string} folder */
+/** Whether a path is a VoiceLab folder: its own Python and the service's script. The pack's manifest says where its
+ *  entry script is (`portable.profile.json`); without one, the old layout (`app/server/app.py`) is the answer.
+ *  @param {string} folder */
 function hasVoiceLab(folder) {
   const file = (/** @type {string} */ p) => { try { return statSync(p).isFile(); } catch { return false; } };
+  const manifest = breezeManifest(folder);
+  if (manifest) return file(manifest.python) && file(join(manifest.appDir, manifest.entry));
   return file(join(folder, 'python', 'python.exe')) && file(join(folder, 'app', 'server', 'app.py'));
 }
 
@@ -110,12 +116,17 @@ export function breezeFound() {
   return hasVoiceLab(breezeFolder());
 }
 
-/** Breeze TTS 2 as the voice engine list says it (the workbench offers it like the other speech engines). */
+/** Breeze TTS 2 as the voice engine list says it (the workbench offers it like the other speech engines). The pack's
+ *  own manifest gives its version and the dtype of the weights it holds; without one, only its name is known. */
 export function breezeEngine() {
   const found = breezeFound();
+  const manifest = breezeManifest(breezeFolder());
+  const suffix = manifest
+    ? ` · VoiceLab${manifest.version ? ` ${manifest.version}` : ''}${manifest.precision ? ` (${manifest.precision})` : ''}`
+    : '';
   return {
     id: BREEZE_ID,
-    name: 'Breeze TTS 2',
+    name: `Breeze TTS 2${suffix}`,
     engine: 'breeze',
     by: 'BreezeBlue',
     kinds: ['tts', 'clon'],
@@ -123,6 +134,8 @@ export function breezeEngine() {
     on: found,
     available: found,
     license: LICENSE,
+    ...(manifest?.version ? { version: manifest.version } : {}),
+    ...(manifest?.precision ? { precision: manifest.precision } : {}),
     ...(found ? {} : { code: 'engine-missing', reason: '没有找到 Breeze TTS 2 的 VoiceLab 目录；在 设置 → 服务 → 本机服务 里指定它的位置。' }),
   };
 }
@@ -281,7 +294,11 @@ async function askLoad(port) {
  * @param {string} folder @param {string} python @param {number} port
  */
 function spawnSidecar(folder, python, port) {
-  const app = join(folder, 'app');
+  const manifest = breezeManifest(folder);
+  const app = manifest?.appDir ?? join(folder, 'app');
+  const entry = join(app, manifest?.entry ?? join('server', 'app.py'));
+  const pythonPath = (manifest?.pythonPathDirs?.length ? manifest.pythonPathDirs : ['repo'])
+    .map((dir) => join(app, dir)).join(delimiter);
   const logs = join(app, 'logs');
   mkdirSync(logs, { recursive: true });
   own.stopping = false;
@@ -289,16 +306,14 @@ function spawnSidecar(folder, python, port) {
   saidLines = [];
   let child;
   try {
-    child = spawn(python, [join(app, 'server', 'app.py'), '--host', '127.0.0.1', '--port', String(port)], {
+    child = spawn(python, [entry, '--host', '127.0.0.1', '--port', String(port)], {
       cwd: app,
       windowsHide: true,
       stdio: ['ignore', 'pipe', 'pipe'],
       env: {
         ...process.env,
-        PYTHONPATH: join(app, 'repo'),
-        HF_HUB_OFFLINE: '1',
-        TRANSFORMERS_OFFLINE: '1',
-        TOKENIZERS_PARALLELISM: 'false',
+        PYTHONPATH: pythonPath,
+        ...(manifest?.offlineVars ?? { HF_HUB_OFFLINE: '1', TRANSFORMERS_OFFLINE: '1', TOKENIZERS_PARALLELISM: 'false' }),
         BREEZE_LOG_DIR: logs,
       },
     });
@@ -408,12 +423,12 @@ async function waitReady(port, waitMs, signal) {
 }
 
 /**
- * Start VoiceLab if it is not already answering, and wait for its model (a load can take minutes, so 180 s at most;
- * an instance already answering on the port is reused).
+ * Start VoiceLab if it is not already answering, and wait for its model (a first load reads 7 GB and takes minutes, so
+ * 900 s at most — the same budget a first generation gets; an instance already answering on the port is reused).
  * @param {{ waitMs?: number }} [options]
  * @returns {Promise<BreezeStatus & { ok: true }>}
  */
-export async function startBreeze({ waitMs = 180_000 } = {}) {
+export async function startBreeze({ waitMs = 900_000 } = {}) {
   const port = breezePort();
   const live = await liveStatus(port);
   if (!live) {

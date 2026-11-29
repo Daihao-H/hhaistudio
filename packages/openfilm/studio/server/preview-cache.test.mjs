@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, renameSync, statSync, utimesSync, w
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { filmHtml } from '../../src/film-doc.mjs';
-import { ensurePreviews, isPreviewKey, previewDir, previewKey } from './preview-cache.mjs';
+import { ensurePreviews, cancelPreviews, isPreviewKey, previewDir, previewKey } from './preview-cache.mjs';
 import { startPages } from './pages.mjs';
 
 const page = (word) => `<!doctype html><body style="margin:0;background:#123"><p>${word}</p><script>window.film={duration:2,frame(){}}</script></body>`;
@@ -84,6 +84,22 @@ test('renders are made one at a time, on the frame grid; asked again under other
   await until(() => made.length === 3);
   finish();
   await until(() => existsSync(join(previewDir(dir), `${now.key}.mp4`)));
+});
+
+test('a project closed stops the renders it asked for, rather than leaving the renderer busy', async () => {
+  const dir = project();
+  /** @type {AbortSignal | null} the render being made */
+  let making = null;
+  let started = 0;
+  const make = (root, a, b, fps, height, out, signal) => new Promise((_done, fail) => {
+    started += 1;
+    making = signal;
+    signal.addEventListener('abort', () => fail(new Error('cancelled')), { once: true });
+  });
+  ensurePreviews(dir, [[0, 1]], 30, 540, make);
+  await until(() => started === 1);
+  cancelPreviews(dir);
+  assert.ok(making?.aborted, 'the render being made was stopped');
 });
 
 test('the film\'s origin serves a render by its name from the project\'s cache, and nothing else there', async () => {

@@ -54,6 +54,33 @@ const CAPTURE_MS = 1500;
 /** Windows' window buttons over the top bar: the board's color, and the text's */
 const overlayColours = (t) => ({ color: t === 'dark' ? '#111114' : '#e9e9eb', symbolColor: t === 'dark' ? '#ebebed' : '#161619', height: 32 });
 
+/**
+ * The window icon: a white plate with the mark in black, so Windows' taskbar draws it on a white square instead of
+ * guessing a background for a transparent picture (it showed a blue block). Packaged, it ships beside the app in
+ * resources/icons (release.mjs's extraResources), the same file the installer puts on the desktop; in this repository
+ * it is build/icon_white_black.ico. The 256px PNG is the fallback for a .ico this Electron cannot read. The paths tried
+ * are named in the warning, so a build that loses the file says where it looked rather than showing a blank button.
+ */
+function windowIcon() {
+  const names = ['icon_white_black.ico', 'icon_white_black_256.png'];
+  const places = app.isPackaged
+    ? [join(process.resourcesPath, 'icons'), here('../build')]
+    : [here('../build')];
+  for (const place of places) {
+    for (const name of names) {
+      const path = join(place, name);
+      if (!existsSync(path)) continue;
+      const image = nativeImage.createFromPath(path);
+      if (!image.isEmpty()) return image;
+      console.warn(`window icon: ${path} is not an image the window can use`);
+    }
+  }
+  console.warn(`window icon: none found; looked in ${places.join(', ')} for ${names.join(' / ')}`);
+  return null;
+}
+/** @type {import('electron').NativeImage | null} */
+const ICON = windowIcon();
+
 /* HTML-in-Canvas in Studio's viewer, as in the renderer (the `openfilm` package's src/host.mjs) */
 app.commandLine.appendSwitch('enable-blink-features', 'CanvasDrawElement');
 if (mac) {
@@ -387,8 +414,10 @@ function openStageWindow(projectId, preferred = null) {
     show: false,
     title: `${PRODUCT_NAME} — Stage`,
     backgroundColor: '#000000',
-    ...(windows ? { autoHideMenuBar: true, icon: here('../build/icon.png') } : {}),
+    ...(windows ? { autoHideMenuBar: true, ...(ICON ? { icon: ICON } : {}) } : {}),
   });
+  /* the same icon again after the window exists: the taskbar button reads it as the window is shown */
+  if (windows && ICON) frame.setIcon(ICON);
   /* its session registered first: every request it makes carries `x-openfilm-stage` (§8.3-4) */
   stageSession();
   const view = new WebContentsView({
@@ -499,8 +528,9 @@ function openSatelliteWindow(projectId, panel) {
     show: false,
     title: `${PRODUCT_NAME} — ${panel}`,
     backgroundColor: '#000000',
-    ...(windows ? { autoHideMenuBar: true, icon: here('../build/icon.png') } : {}),
+    ...(windows ? { autoHideMenuBar: true, ...(ICON ? { icon: ICON } : {}) } : {}),
   });
+  if (windows && ICON) frame.setIcon(ICON);
   /* the stage's session: the local service sees the same window family it already trusts */
   stageSession();
   const view = new WebContentsView({
@@ -990,8 +1020,9 @@ async function start() {
     backgroundColor: BACKGROUND[theme],
     ...(mac ? { titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 14, y: 10 } } : {}),
     /* Windows: no title bar either; its own buttons drawn over Studio's top bar, at its right, in its colors */
-    ...(windows ? { titleBarStyle: 'hidden', titleBarOverlay: overlayColours(theme), autoHideMenuBar: true, icon: here('../build/icon.png') } : {}),
+    ...(windows ? { titleBarStyle: 'hidden', titleBarOverlay: overlayColours(theme), autoHideMenuBar: true, ...(ICON ? { icon: ICON } : {}) } : {}),
   });
+  if (windows && ICON) win.setIcon(ICON);
   if (state.maximized) win.maximize();
   opened.add({ id: MAIN_WINDOW, kind: 'main', window: win });
 

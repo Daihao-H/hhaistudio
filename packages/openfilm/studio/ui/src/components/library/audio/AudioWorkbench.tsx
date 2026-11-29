@@ -330,7 +330,6 @@ export function AudioWorkbench({ domain, audioPlayer, folder, projectId, onOpenS
   const styleNeeded = mode.mode === 'style' || songs;
   /* 配音选的是 Breeze TTS 2 时，表单换成它的音色、语气指令与侧车状态；其余模型完全保持原样 */
   const isBreeze = mode.verb === 'tts' && chosenModel === 'breeze_tts_2';
-  const breezeReady = isBreeze && breeze?.ready === true;
 
   React.useEffect(() => { LAST_MODE[domain] = mode.id; }, [domain, mode.id]);
   /* a new mode takes its own purpose (the file it wants) */
@@ -420,6 +419,19 @@ export function AudioWorkbench({ domain, audioPlayer, folder, projectId, onOpenS
     void tick();
     return () => { stopped = true; if (timer) window.clearTimeout(timer); };
   }, [isBreeze]);
+
+  /* 选中 Breeze 就自动启动并加载模型：不再需要先点“启动”。每个挂载周期只触发一次；上一次失败（有 error）时
+     不自动重试，把“重试”留给状态行，避免反复拉起进程。服务端会复用已在跑的实例。 */
+  const breezeAuto = React.useRef(false);
+  React.useEffect(() => {
+    if (!isBreeze || breezeAuto.current || !breeze) return;
+    if (!breeze.configured || breeze.ready || breeze.loading || breeze.error) return;
+    breezeAuto.current = true;
+    setBreezeStarting(true);
+    void api.breezeStart()
+      .then((said) => setBreeze(said), () => { /* 启动失败的原因由状态轮询显示 */ })
+      .finally(() => setBreezeStarting(false));
+  }, [isBreeze, breeze]);
 
   /* Breeze 的音色：内置的配音设计，加上 VoiceLab 里已存的预设；默认第一条中文音色 */
   React.useEffect(() => {
@@ -889,10 +901,10 @@ export function AudioWorkbench({ domain, audioPlayer, folder, projectId, onOpenS
                       <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                         <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${breezeTone}`} />
                         <span className="text-[11.5px] text-[var(--text)]">{breezeText || '…'}</span>
-                        {breeze?.configured && !breeze.ready && !breeze.loading ? (
+                        {breeze?.configured && breeze?.error ? (
                           <button type="button" onClick={() => void startBreeze()} disabled={breezeStarting}
                             className="rounded-md px-1.5 py-0.5 text-[11.5px] font-medium text-[var(--accent)] hover:bg-[var(--bg-hover)] disabled:opacity-50">
-                            {breeze?.error ? t('audioWork.breeze.retry') : t('audioWork.breeze.start')}
+                            {t('audioWork.breeze.retry')}
                           </button>
                         ) : null}
                       </div>
@@ -999,12 +1011,11 @@ export function AudioWorkbench({ domain, audioPlayer, folder, projectId, onOpenS
                     <Square size={11} fill="currentColor" />{t('audioWork.result.cancel')}
                   </button>
                 ) : (
-                  <button type="button" onClick={() => void generate()} disabled={!mode.live || !ready || !filled || !root || (isBreeze && !breezeReady)}
+                  <button type="button" onClick={() => void generate()} disabled={!mode.live || !ready || !filled || !root}
                     className="inline-flex h-8 items-center gap-1.5 rounded-md border border-[var(--generate-border)] bg-[var(--generate-bg)] px-3 text-[12px] font-medium text-[var(--generate-fg)] transition hover:opacity-90 disabled:cursor-default disabled:opacity-40">
                     <Sparkles size={13} />{mode.verb === 'tts' ? t('audioWork.speak') : t('audioWork.generate')}
                   </button>
                 )}
-                {isBreeze && !breezeReady ? <span className="text-[11px] leading-snug text-[var(--text-faint)]">{t('audioWork.breeze.disabled')}</span> : null}
                 {root ? null : <span className="text-[11.5px] text-[var(--err)]">{t('audioWork.noFolder')}</span>}
               </div>
 
