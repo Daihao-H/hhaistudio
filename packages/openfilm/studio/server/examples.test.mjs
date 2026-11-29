@@ -82,14 +82,11 @@ test('an example\'s folder: beside a local index, or fetched into the cache and 
   assert.equal(fetched, 2, 'a day on: fetched again');
 });
 
-test('the bundled index is read without touching the network; no copy at all: none, with a Chinese reason', async () => {
+test('no bundled index: no examples, no network, a Chinese reason', async () => {
   const { EXAMPLES_OFF_REASON, listExamples } = await import('./examples.mjs');
   let asked = 0;
   const offline = (async () => { asked++; throw new Error('offline'); });
-  const first = await listExamples({ fetchImpl: offline });
-  assert.ok(first.length > 0, 'the copy that comes with OpenFilm has examples');
-  assert.ok(first.every((e) => e.poster?.startsWith('/api/examples/file/')), 'posters from the copy');
-  assert.ok(first.every((e) => e.local), 'the copy that comes with OpenFilm starts without a download');
+  assert.deepEqual(await listExamples({ fetchImpl: offline }), [], 'no copy that comes with OpenFilm: no examples');
   assert.equal(asked, 0, 'the default read never asks the network');
   assert.deepEqual(await listExamples({ source: '', fetchImpl: offline }), [], 'no copy: no examples');
   assert.equal(asked, 0, 'and still no request');

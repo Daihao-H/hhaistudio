@@ -228,6 +228,24 @@ for (const file of cutoutModel.files) {
   mkdirSync(dirname(to), { recursive: true });
   writeFileSync(to, bytes);
 }
+/* 2e5. the speech model, with the app: Whisper Small and the transformers.js runtime it loads in the page
+   (library/local-models.json, the whisper-small entry). packages/openfilm/.gitignore keeps library/models/ out of
+   `npm pack`, so without this the installer would ship no transcript model and subtitles would wait for a download.
+   Copied like the models above, bytes + sha256 checked against the contract first: a wrong or half-written file must
+   fail the build, not reach a person. */
+const asrModel = JSON.parse(readFileSync(join(protocol, 'library', 'local-models.json'), 'utf8')).models?.find((m) => m.id === 'whisper-small');
+if (!asrModel) throw new Error('library/local-models.json does not list whisper-small: the speech model cannot be shipped.');
+for (const file of asrModel.files) {
+  const parts = file.path.split('/');
+  const from = join(protocol, 'library', ...parts);
+  if (!existsSync(from)) throw new Error(`${file.path} is not in the source tree: the speech model cannot be shipped.`);
+  const bytes = readFileSync(from);
+  if (bytes.length !== file.bytes) throw new Error(`${file.path} is ${bytes.length} bytes, not ${file.bytes}: the speech model cannot be shipped.`);
+  if (createHash('sha256').update(bytes).digest('hex') !== file.sha256) throw new Error(`${file.path} does not check against its list: the speech model cannot be shipped.`);
+  const to = join(stage, 'node_modules', 'openfilm', 'library', ...parts);
+  mkdirSync(dirname(to), { recursive: true });
+  writeFileSync(to, bytes);
+}
 /* 2e2. the semantic search model, with the app: multilingual-e5-small and the onnxruntime-web it runs on
    (library/models/). packages/openfilm/.gitignore keeps library/models/ out of `npm pack`, so without this the
    installer would ship only models.json and semantic search would degrade to keywords. Copied like birefnet above,

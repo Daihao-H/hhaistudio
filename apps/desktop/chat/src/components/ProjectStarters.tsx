@@ -5,8 +5,7 @@
  * cards, each its cover and its name, two to a row. A card names its skill in the message being written (Enter
  * starts it, or a few words more say what to make with it), installed or not: as the library's Try now, the skill is
  * given to that conversation, nothing installed. Under them, "More skills" opens the library's skills on Discover, all
- * of OpenFilm's, and "Start from an example" the projects window's examples: one copied into a new project, or followed
- * by the agent here.
+ * of OpenFilm's. The examples are no longer offered.
  */
 import React from 'react';
 import { ChevronRight } from 'lucide-react';
@@ -67,7 +66,7 @@ export function ProjectStarters({ onSkill }: {
 
       {app.showExamples ? (
         <div className="mt-4 flex justify-center gap-2">
-          {([['discover', 'starter.more'], ['examples', 'starter.examples']] as const).map(([kind, label]) => (
+          {([['discover', 'starter.more']] as const).map(([kind, label]) => (
             <button
               key={kind}
               type="button"

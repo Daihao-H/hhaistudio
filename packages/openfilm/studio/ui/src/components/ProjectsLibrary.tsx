@@ -31,7 +31,7 @@ import { Card, CardActions, CardButton } from './Card';
 import { ConfirmDialog } from './ConfirmDialog';
 import { ProjectsView, type LibraryProject } from './ProjectsView';
 import { FolderBrowserDialog, GitHubDialog } from './ProjectSources';
-import { ExamplesGallery, TitleSwitch, type ExamplePart } from './ExamplesGallery';
+import { ExamplesGallery, type ExamplePart } from './ExamplesGallery';
 import { ProjectCoverContext, posterUrl, useProjectCover } from './ProjectCover';
 import { LARGE_DIALOG_SIZE } from './dialog-chrome';
 
@@ -235,16 +235,16 @@ function useProjectLibrary(open: boolean) {
   return { projects, folders, loaded, loadFailed, retryLoad, error, flash, reload: reloadFolders, agentRunning, workingIn, deleteProjects, renameProject, createFolder, renameFolder, moveFolder, moveProject, deleteFolder, coverChanged };
 }
 
-/** The launcher's two views: the person's projects, and the examples to start from (ExamplesGallery). */
+/** The launcher's views: the person's projects only. The examples are no longer offered. */
 export type LauncherView = 'projects' | 'examples';
 
-/** The switch between them, in the title row (the Community's is the same). */
 /** How long the projects window waits for the tab it opened to cover it before it closes anyway. */
 const COVER_WAIT_MS = 4000;
 
-export function LauncherSwitch({ view, onView }: { view: LauncherView; onView: (view: LauncherView) => void }) {
+/** The title row's left: the projects. There is no examples tab to switch to. */
+export function LauncherSwitch(_props: { view: LauncherView; onView: (view: LauncherView) => void }) {
   const t = useT();
-  return <TitleSwitch items={[{ id: 'projects' as const, label: t('launcher.projects') }, { id: 'examples' as const, label: t('launcher.examples') }]} value={view} onChange={onView} />;
+  return <span className="mr-auto text-[17px] font-semibold tracking-[-0.01em] text-[var(--text)]">{t('launcher.projects')}</span>;
 }
 
 
@@ -281,10 +281,9 @@ export function ProjectsPopover({
      (reason, path and hint from studio/server/projects.mjs); with a projectId it was made and only needs opening */
   const [createNotice, setCreateNotice] = React.useState<{ failure: CreateFailure; folderId: string | null; projectId?: string } | null>(null);
   const cover = useProjectCover(lib.coverChanged, React.useCallback(() => flash(t('projects.coverFailed')), [flash, t]));
-  /* each time it opens: the projects (the examples are a switch away), or the examples when asked for */
+  /* each time it opens: the projects. The examples are no longer offered, even when an older caller asks for them. */
   const [view, setView] = React.useState<LauncherView>('projects');
-  const opensOn: LauncherView = examples ? 'examples' : 'projects';
-  React.useEffect(() => { if (open) setView(opensOn); }, [open, opensOn]);
+  React.useEffect(() => { if (open) setView('projects'); }, [open]);
   const showView = setView;
   const [pendingDelete, setPendingDelete] = React.useState<string[] | null>(null);
   /* a new project's name and directory (1.0): both the person's, not a folder name and the library's */

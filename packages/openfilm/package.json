@@ -1,6 +1,6 @@
 {
   "name": "openfilm",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "description": "The open source AI video agent: films as web pages, the manual that teaches your coding agent to make them, the `openfilm` command, and Studio, the editor to change anything in them.",
   "license": "MIT",
   "homepage": "https://openfilm.dev",
@@ -53,7 +53,6 @@
     "!library/examples",
     "!library/vectors.i8",
     "!library/vectors.json",
-    "examples-index",
     "skill-catalog-seed.json",
     "src",
     "!src/*.test.mjs",
