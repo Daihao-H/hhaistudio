@@ -204,6 +204,7 @@ export const ko: Words = {
     newFolder: '새 폴더',
     openFolder: '폴더 열기…',
     openFolderFailed: '이 폴더를 열 수 없습니다: {error}',
+    openUnresponsive: '프로젝트가 열리지 않았습니다. 다시 클릭해 주세요',
     dropFolder: '폴더를 끌어다 놓으면 프로젝트로 열립니다.',
     folderNamePlaceholder: '폴더 이름',
     renameFolder: '폴더 이름 변경',

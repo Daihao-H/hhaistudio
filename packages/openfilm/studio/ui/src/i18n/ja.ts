@@ -207,6 +207,7 @@ export const ja: Words = {
     newFolder: '新規フォルダー',
     openFolder: 'フォルダーを開く…',
     openFolderFailed: 'このフォルダーを開けませんでした：{error}',
+    openUnresponsive: 'プロジェクトが開きませんでした。もう一度クリックしてください',
     dropFolder: 'フォルダーをドロップすると、プロジェクトとして開きます。',
     folderNamePlaceholder: 'フォルダー名',
     renameFolder: 'フォルダー名を変更',

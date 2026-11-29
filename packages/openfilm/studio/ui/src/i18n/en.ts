@@ -217,6 +217,7 @@ export const en = {
     newFolder: 'New folder',
     openFolder: 'Open folder…',
     openFolderFailed: 'Couldn’t open that folder: {error}',
+    openUnresponsive: 'The project did not open — click it again to retry',
     dropFolder: 'Drop a folder to open it as a project.',
     folderNamePlaceholder: 'Folder name',
     renameFolder: 'Rename folder',

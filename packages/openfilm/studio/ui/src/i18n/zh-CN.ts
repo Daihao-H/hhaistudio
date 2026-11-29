@@ -217,6 +217,7 @@ export const zhCN: Words = {
     newFolder: '新建文件夹',
     openFolder: '打开文件夹…',
     openFolderFailed: '无法打开这个文件夹：{error}',
+    openUnresponsive: '工程没有打开，请再点一次重试',
     dropFolder: '拖入一个文件夹，即可作为项目打开。',
     folderNamePlaceholder: '文件夹名称',
     renameFolder: '重命名文件夹',

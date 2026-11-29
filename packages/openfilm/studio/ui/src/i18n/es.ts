@@ -207,6 +207,7 @@ export const es: Words = {
     newFolder: 'Nueva carpeta',
     openFolder: 'Abrir carpeta…',
     openFolderFailed: 'No se pudo abrir esa carpeta: {error}',
+    openUnresponsive: 'El proyecto no se abrió: haz clic de nuevo para reintentar',
     dropFolder: 'Suelta una carpeta para abrirla como proyecto.',
     folderNamePlaceholder: 'Nombre de la carpeta',
     renameFolder: 'Cambiar nombre de la carpeta',

@@ -269,6 +269,9 @@ export type LauncherView = 'projects' | 'examples';
 /** How long the projects window waits for the tab it opened to cover it before it closes anyway. */
 const COVER_WAIT_MS = 4000;
 
+/** How long it waits after asking once more, for a tab whose first go was lost. */
+const COVER_RETRY_MS = 3000;
+
 /** The title row's left: the projects. There is no examples tab to switch to. */
 export function LauncherSwitch(_props: { view: LauncherView; onView: (view: LauncherView) => void }) {
   const t = useT();
@@ -345,9 +348,23 @@ export function ProjectsPopover({
     if (tabs) {
       setBusy(kind);
       let stop = () => {};
-      const timer = setTimeout(() => done(), COVER_WAIT_MS);
-      const done = () => { stop(); clearTimeout(timer); setBusy(null); close(); };
+      let timer = 0;
+      let asked = 0;
+      const done = () => { stop(); stop = () => {}; clearTimeout(timer); setBusy(null); close(); };
+      /* a tab can be lost on its first go (its page failed to load, or the event that says it is in front did too):
+         asking once more activates it, and a page that failed is loaded anew; if even that does not show it, the
+         click says so instead of doing nothing at all */
+      const waitCovered = (ms: number) => {
+        timer = window.setTimeout(() => {
+          if (asked === 0) { asked = 1; onOpen(projectId); waitCovered(COVER_RETRY_MS); return; }
+          stop();
+          stop = () => {};
+          setBusy(null);
+          lib.flash(t('projects.openUnresponsive'));
+        }, ms);
+      };
       stop = tabs.onCovered?.(done) ?? (() => {});
+      waitCovered(COVER_WAIT_MS);
       onOpen(projectId);
       return;
     }
@@ -378,6 +395,18 @@ export function ProjectsPopover({
   }
   /* closed: nothing in progress shows when it opens again */
   React.useEffect(() => { if (!open) setBusy(null); }, [open]);
+  /* Esc backs out of the new-project dialog, as it does of every confirmation: left open, its layer takes every
+     click, and the projects behind it look unresponsive */
+  React.useEffect(() => {
+    if (!newAsk || busy === 'creating') return undefined;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      event.preventDefault();
+      setNewAsk(null);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [newAsk, busy]);
   /* another project opened: done */
   const latestClose = React.useRef(close);
   latestClose.current = close;
@@ -694,8 +723,11 @@ export function ProjectsPopover({
       </div>
       {/* a new project: the person's name and directory (1.0) */}
       {newAsk ? (
-        <div className="fixed inset-0 z-[10100] grid place-items-center bg-black/40 p-4" role="dialog" aria-modal="true" aria-label={t('projects.newTitle')}>
-          <div className="w-full max-w-[430px] rounded-xl border bg-[var(--bg-panel)] p-4 shadow-2xl" style={{ borderColor: 'var(--border)' }}>
+        /* Esc or a click outside it backs out, as every other dialog here: left open, its layer takes every click,
+           and the projects behind it look unresponsive */
+        <div className="fixed inset-0 z-[10100] grid place-items-center bg-black/40 p-4" role="dialog" aria-modal="true" aria-label={t('projects.newTitle')}
+          onClick={() => { if (busy !== 'creating') setNewAsk(null); }}>
+          <div className="w-full max-w-[430px] rounded-xl border bg-[var(--bg-panel)] p-4 shadow-2xl" style={{ borderColor: 'var(--border)' }} onClick={(event) => event.stopPropagation()}>
             <h2 className="text-[14px] font-semibold">{t('projects.newTitle')}</h2>
             <label className="mt-3 block text-[11.5px] text-[var(--text-muted)]">{t('projects.newName')}
               <input autoFocus data-new-project-name value={newAsk.name}
