@@ -70,6 +70,7 @@ import { mossRoute, dispose as disposeMoss } from './moss.mjs';
 import { performanceRoute } from './performance.mjs';
 import { cutoutRoute } from './cutout.mjs';
 import { trackProgressRoute, trackRoute } from './track.mjs';
+import { shotsRoute } from './shots.mjs';
 import { voicesRoute } from './local-voices.mjs';
 import { sfxLibraryRoute, sfxLibraryStart } from './sfx-library.mjs';
 import { separationRoute } from './separation.mjs';
@@ -410,6 +411,8 @@ export async function startStudio({ port = 4748, key, openBrowser = systemBrowse
     /* a video feature followed as clip-local translate keys, or that analysis's progress */
     if (parts[0] === 'track') return trackRoute(req, res, parts.slice(1));
     if (parts[0] === 'track-progress') return trackProgressRoute(req, res, parts.slice(1));
+    /* where a video's shots change, so a tracking run resets its memory across a cut (shots.mjs; src/shot-detect.mjs) */
+    if (parts[0] === 'shots') return shotsRoute(req, res, parts.slice(1));
     /* the person's own voices, made on this computer (the voice library; local-voices.mjs) */
     if (parts[0] === 'voices') return voicesRoute(req, res, parts.slice(1));
     /* the person's own folders of sounds: an index of them, apart from OpenFilm's library (sfx-library.mjs) */
