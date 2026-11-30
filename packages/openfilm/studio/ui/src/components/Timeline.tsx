@@ -181,7 +181,7 @@ import { inHostPanel, isTypingTarget } from './typing-target';
 import { Popover } from './Popover';
 import { ClipDisc } from './clip-disc/ClipDisc';
 import { VolumeCurveOverlay } from './VolumeCurveOverlay';
-import { setVolumeCurveInterp, volumeCurveEdit, type VolumeCurvePoint } from '@/lib/volume-curve-overlay';
+import { setVolumeCurveInterp, volumeCurveEdit, type CurveInterp, type VolumeCurvePoint } from '@/lib/volume-curve-overlay';
 import { MarkerGlyph } from './TimelineMarkers';
 import { RecordButton, type RecordButtonProps } from './RecordButton';
 import { SoloButton, TrackResizeHandle } from './timeline-head-extras';
@@ -3576,8 +3576,8 @@ export const Timeline = React.memo(function Timeline({
   const [curveMenu, setCurveMenu] = React.useState<{
     block: TimelineBlock; curve: readonly VolumeCurvePoint[]; index: number; x: number; y: number;
   } | null>(null);
-  /** Switch the segment leaving a point between a straight dB line and a hold (a step to the next point). */
-  const runCurveInterp = (interp: 'hold' | 'linear') => {
+  /** Switch the segment leaving a point: a straight dB line, a hold, or one of the three eases. */
+  const runCurveInterp = (interp: CurveInterp) => {
     const m = curveMenu;
     setCurveMenu(null);
     if (!m) return;
@@ -5588,10 +5588,12 @@ export const Timeline = React.memo(function Timeline({
       {curveMenu ? (
         <ContextMenu
           x={curveMenu.x} y={curveMenu.y}
-          items={[
-            { id: 'linear', label: t('timeline.curveInterp.linear'), checked: curveMenu.curve[curveMenu.index]?.interp !== 'hold', onSelect: () => runCurveInterp('linear') },
-            { id: 'hold', label: t('timeline.curveInterp.hold'), checked: curveMenu.curve[curveMenu.index]?.interp === 'hold', onSelect: () => runCurveInterp('hold') },
-          ]}
+          items={(['linear', 'hold', 'easeIn', 'easeOut', 'easeInOut'] as const).map((interp) => ({
+            id: interp,
+            label: t(`timeline.curveInterp.${interp}`),
+            checked: (curveMenu.curve[curveMenu.index]?.interp ?? 'linear') === interp,
+            onSelect: () => runCurveInterp(interp),
+          }))}
           onClose={() => setCurveMenu(null)}
         />
       ) : null}

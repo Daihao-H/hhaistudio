@@ -161,3 +161,35 @@ test('switching a segment between hold and linear writes only the marker that is
   /* the last point has no segment leaving it: switching it changes nothing */
   assert.deepEqual(setVolumeCurveInterp(HELD, 2, 'hold'), HELD);
 });
+
+test('an ease marker survives every transform just as hold does', () => {
+  const curve: VolumeCurvePoint[] = [
+    { at: 0, gainDb: 0, interp: 'easeIn' },
+    { at: 2, gainDb: -6, interp: 'easeOut' },
+    { at: 4, gainDb: 3, interp: 'easeInOut' },
+    { at: 6, gainDb: 0 },
+  ];
+  assert.deepEqual(moveVolumeCurvePoint(curve, 3, 5, 5, 6).map((p) => p.interp ?? 'linear'),
+    ['easeIn', 'easeOut', 'easeInOut', 'linear']);
+  assert.deepEqual(insertVolumeCurvePoint(curve, 1, 6)?.map((p) => p.interp ?? 'linear'),
+    ['easeIn', 'easeIn', 'easeOut', 'easeInOut', 'linear'], 'a split inherits the ease it cuts');
+  assert.deepEqual(removeVolumeCurvePoint(curve, 1)?.map((p) => p.interp ?? 'linear'),
+    ['easeIn', 'easeInOut', 'linear']);
+  assert.deepEqual(normalizeVolumeCurve([...curve.map((p) => ({ ...p }))], 7)?.map((p) => p.interp ?? 'linear'),
+    ['easeIn', 'easeOut', 'easeInOut', 'linear']);
+  assert.deepEqual(volumeCurveEdit('a', curve).value, curve, 'the write keeps each rule');
+});
+
+test('switching any segment to any of the five rules writes only the non-default ones', () => {
+  const curve: VolumeCurvePoint[] = [{ at: 0, gainDb: 0 }, { at: 2, gainDb: -6 }, { at: 4, gainDb: 3 }];
+  for (const interp of ['hold', 'easeIn', 'easeOut', 'easeInOut', 'linear'] as const) {
+    const next = setVolumeCurveInterp(curve, 0, interp);
+    assert.deepEqual(next[0]!.interp, interp === 'linear' ? undefined : interp);
+    assert.ok(JSON.stringify(next).includes('interp') === (interp !== 'linear'), 'linear adds no bytes');
+  }
+  /* switching one segment leaves the others alone */
+  const withEase = setVolumeCurveInterp(setVolumeCurveInterp(curve, 1, 'easeOut'), 0, 'easeIn');
+  assert.deepEqual(withEase.map((p) => p.interp ?? 'linear'), ['easeIn', 'easeOut', 'linear']);
+  /* the last point has no segment to rule */
+  assert.deepEqual(setVolumeCurveInterp(curve, 2, 'hold'), curve);
+});

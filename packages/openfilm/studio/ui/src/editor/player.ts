@@ -27,6 +27,7 @@
 
 import { SPEED_MAX, SPEED_MIN } from '../lib/playback-speed.ts';
 import { MEDIA_RATE_MAX, MEDIA_RATE_MIN, clipSpan, filmAt, mediaPlays, sourceAt, volumeAt } from '../../../../src/film-doc.mjs';
+import { easeFraction } from '../../../../src/volume-curve.mjs';
 import type { ClipTimeRemap } from '../../../../src/time-remap.mjs';
 
 /** Sounds fetched at once; the others wait, the ones nearest to where the film is first. */
@@ -68,7 +69,7 @@ export type Sound = {
    * stands in for `volume` (which stays as the base a deleted curve falls back to), read by the same `volumeAt` the
    * mix uses; its gain and the fade's multiply, as one gain node each.
    */
-  volumeCurve?: { at: number; gainDb: number; interp?: 'hold' | 'linear' }[];
+  volumeCurve?: { at: number; gainDb: number; interp?: 'hold' | 'linear' | 'easeIn' | 'easeOut' | 'easeInOut' }[];
   /* a time remap whose audio follows it (film-doc's timeRemap): the sound is heard along that curve, not the speed's
      straight line. `timeRemapOffset` / `timeRemapLength` crop the curve's output clock (a nested film's part of it). */
   timeRemap?: ClipTimeRemap;
@@ -160,21 +161,27 @@ export function fileTime(s: Sound, t: number): number {
 
 /**
  * A sound's gain as its volumeCurve has it, on the film's clock: where it is at `local` seconds into the sound, then
- * each point after it, each as [local seconds, gain, hold?]. A straight line in dB is an exponential line in gain,
- * which `exponentialRampToValueAtTime` plays exactly (a fade is a gain of its own, see fades: the two multiply). A
- * step marked `hold` on the curve is played with `setValueAtTime` instead — an instant change, no ramp between. Empty
- * without a curve, so the constant `volume` alone applies.
+ * each point after it, each as [local seconds, gain, interp?]. The marker is the rule of the segment LEAVING the
+ * previous point: a straight line in dB is an exponential line in gain, which `exponentialRampToValueAtTime` plays
+ * exactly (a fade is a gain of its own, see fades: the two multiply); `hold` is an instant `setValueAtTime`; an ease
+ * is sampled into short exponential ramps by `curveGain`. Empty without a curve, so the constant `volume` alone.
  */
-export function volumeSteps(s: Sound, local: number): [number, number, boolean?][] {
+/** How many exponential chords approximate a quadratic ease: 24 keeps the dB error under a hundredth. */
+const EASE_CHORDS = 24;
+
+/** The segment rule of the point a step arrives at; absent is the default linear slide. */
+export type CurveInterp = NonNullable<Sound['volumeCurve']>[number]['interp'];
+export type VolumeStep = [number, number] | [number, number, CurveInterp];
+
+export function volumeSteps(s: Sound, local: number): VolumeStep[] {
   const curve = s.volumeCurve;
   if (!Array.isArray(curve) || curve.length < 2) return [];
   const span = soundSpan(s);
   const shift = remapOf(s) ? remapOffset(s) : 0;
-  const steps: [number, number, boolean?][] = [[local, volumeAt(s, sourceAt(span, local + shift, { src: s.src }, s.to))]];
+  const steps: VolumeStep[] = [[local, volumeAt(s, sourceAt(span, local + shift, { src: s.src }, s.to))]];
   for (const [index, point] of curve.entries()) {
     const u = filmAt(span, s.from + point.at) - shift;
-    /* the marker belongs to the segment LEAVING the previous point, so it is read from curve[index − 1] */
-    if (u > local + 1e-6) steps.push([u, volumeAt(s, s.from + point.at), curve[index - 1]?.interp === 'hold']);
+    if (u > local + 1e-6) steps.push([u, volumeAt(s, s.from + point.at), curve[index - 1]?.interp]);
   }
   return steps;
 }
@@ -745,12 +752,26 @@ export class Player {
     const node = this.context().createGain();
     /* the floor an exponential ramp can take: −80 dB, under the curve's own −60 (silence to a metre) */
     const floor = 1e-4;
-    node.gain.setValueAtTime(Math.max(floor, steps[0][1]), when);
-    for (const [u, g, hold] of steps.slice(1)) {
+    const gainAt = (g: number) => Math.max(floor, g);
+    node.gain.setValueAtTime(gainAt(steps[0][1]), when);
+    for (const [i, [u, g, interp]] of steps.slice(1).entries()) {
       const at = Math.max(when, ctxAt(s.at + u));
-      /* a hold is a cut: the gain stands at its old value until this frame, then is this value — no ramp in between */
-      if (hold) node.gain.setValueAtTime(Math.max(floor, g), at);
-      else node.gain.exponentialRampToValueAtTime(Math.max(floor, g), at);
+      const prev = steps[i]!;
+      if (interp === 'hold') {
+        /* a hold is a cut: the gain stands at its old value until this frame, then is this value — no ramp */
+        node.gain.setValueAtTime(gainAt(g), at);
+      } else if (interp === 'easeIn' || interp === 'easeOut' || interp === 'easeInOut') {
+        /* Web Audio has only exponential (dB-linear) ramps, so draw the quadratic as short chords. The same
+           easeFraction the export expression uses, sampled at 24 points: worst dB error under 0.01. */
+        const fromAt = Math.max(when, ctxAt(s.at + prev[0]));
+        const db0 = 20 * Math.log10(gainAt(prev[1]));
+        const db1 = 20 * Math.log10(gainAt(g));
+        for (let k = 1; k <= EASE_CHORDS; k += 1) {
+          const frac = easeFraction(interp, k / EASE_CHORDS);
+          const time = fromAt + (at - fromAt) * (k / EASE_CHORDS);
+          node.gain.exponentialRampToValueAtTime(gainAt(10 ** ((db0 + (db1 - db0) * frac) / 20)), time);
+        }
+      } else node.gain.exponentialRampToValueAtTime(gainAt(g), at);
     }
     return node;
   }

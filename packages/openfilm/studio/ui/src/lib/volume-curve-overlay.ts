@@ -10,6 +10,10 @@
  */
 import { curveFilmMs } from './curve-timing.ts';
 import { GAIN_DB_MAX, GAIN_DB_MIN, volumeDbAt } from '../../../../src/film-doc.mjs';
+import { VOLUME_INTERPS } from '../../../../src/volume-curve.mjs';
+
+/** The rules a curve point may carry, straight from the kernel so the two vocabularies cannot drift. */
+export type CurveInterp = typeof VOLUME_INTERPS[number];
 
 /** A block the curve overlay can read: the timeline block's timing fields and its curve. */
 export interface VolumeCurveBlock {
@@ -28,8 +32,8 @@ export interface VolumeCurveBlock {
 export interface VolumeCurvePoint {
   at: number;
   gainDb: number;
-  /** The segment leaving this point: `hold` keeps this gain to the next point, then jumps; absent means linear. */
-  interp?: 'hold' | 'linear';
+  /** The segment leaving this point: hold jumps, the eases approach, absent is a straight dB line. */
+  interp?: CurveInterp;
 }
 
 /** The dB a point may not go past (src/volume-curve.mjs's own limits, imported so the two cannot drift). */
@@ -105,8 +109,11 @@ export function insertVolumeCurvePoint(curve: readonly VolumeCurvePoint[], atSec
   const before = curve[after - 1]!;
   if (at - before.at < 0.001 || curve[after]!.at - at < 0.001) return null;
   const points = curve.map((point) => ({ ...point }));
-  /* a new point in a hold segment inherits it: splitting the segment must not change the envelope it draws */
-  points.splice(after, 0, { at, gainDb: clampDb(curveDbAt(curve, at)), ...(before.interp === 'hold' ? { interp: 'hold' as const } : {}) });
+  /* a new point inherits its segment's rule: splitting a hold or an ease must not change the envelope it draws */
+  points.splice(after, 0, {
+    at, gainDb: clampDb(curveDbAt(curve, at)),
+    ...(before.interp && before.interp !== 'linear' ? { interp: before.interp } : {}),
+  });
   return points;
 }
 
@@ -132,7 +139,7 @@ export function normalizeVolumeCurve(curve: readonly VolumeCurvePoint[], sourceL
       /* the hand left two points on the same ms: keep the later point — gain and segment rule alike, what the
          pointer last said */
       last.gainDb = point.gainDb;
-      if (point.interp === 'hold') last.interp = 'hold';
+      if (point.interp && point.interp !== 'linear') last.interp = point.interp;
       else delete last.interp;
       continue;
     }
@@ -153,13 +160,13 @@ export function volumeCurveEdit(clipId: string, curve: readonly VolumeCurvePoint
  * first point may carry it too — its segment is what the clip starts with — but the last has no segment to rule.
  * `linear` is the default and is written as no marker, so a film gains no bytes for the default.
  */
-export function setVolumeCurveInterp(curve: readonly VolumeCurvePoint[], index: number, interp: 'hold' | 'linear'): VolumeCurvePoint[] {
+export function setVolumeCurveInterp(curve: readonly VolumeCurvePoint[], index: number, interp: CurveInterp): VolumeCurvePoint[] {
   if (!isVolumeCurve(curve) || index < 0 || index >= curve.length - 1) return curve.map((point) => ({ ...point }));
   return curve.map((point, i) => {
     const next = { ...point };
     if (i === index) {
-      if (interp === 'hold') next.interp = 'hold';
-      else delete next.interp;
+      if (interp === 'linear') delete next.interp;
+      else next.interp = interp;
     }
     return next;
   });

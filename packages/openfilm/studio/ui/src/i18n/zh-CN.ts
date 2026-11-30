@@ -2257,6 +2257,9 @@ export const zhCN: Words = {
     curveInterp: {
       linear: '线性变化',
       hold: '保持到下一关键点（跳变）',
+      easeIn: '渐入（缓慢起步）',
+      easeOut: '渐出（缓慢收尾）',
+      easeInOut: '渐入渐出（两头缓）',
     },
     mediaMissing: '找不到媒体',
     mediaMissingHint: '该文件已不在项目中。右键点击以重新链接。',

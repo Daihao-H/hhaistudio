@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { clipTag, fadeGain, filmHtml, parseFilm, readFilm, readFilmFile, volumeAt, volumeDbAt } from './film-doc.mjs';
-import { GAIN_DB_MAX, GAIN_DB_MIN, checkVolumeCurve, volumeCurveFilter } from './volume-curve.mjs';
+import { GAIN_DB_MAX, GAIN_DB_MIN, VOLUME_INTERPS, checkVolumeCurve, easeFraction, volumeCurveFilter } from './volume-curve.mjs';
 import { audioClips, mixGraph, volumeKnotsOf } from './shared.mjs';
 
 const film = (clip) => ({ stage: { w: 1920, h: 1080 }, tracks: [{ clips: [clip] }] });
@@ -33,8 +33,8 @@ test('a point is { at, gainDb } and an optional interp, and the message names it
   assert.match(problemsOf({ ...SOUND, volumeCurve: [{ at: 0 }, { at: 1, gainDb: 0 }] }), /volumeCurve\[0\] gainDb has to be a number/);
   assert.match(problemsOf({ ...SOUND, volumeCurve: [{ at: -1, gainDb: 0 }, { at: 1, gainDb: 0 }] }), /volumeCurve\[0\] at has to be seconds from the source start, 0 or more/);
   /* interp names the segment leaving its point; anything else is a typo */
-  assert.match(problemsOf({ ...SOUND, volumeCurve: [{ at: 0, gainDb: 0, interp: 'easeIn' }, { at: 1, gainDb: 0 }] }),
-    /volumeCurve\[0\] interp has to be "hold" or "linear"/);
+  assert.match(problemsOf({ ...SOUND, volumeCurve: [{ at: 0, gainDb: 0, interp: 'bounce' }, { at: 1, gainDb: 0 }] }),
+    /volumeCurve\[0\] interp has to be one of/);
   assert.deepEqual(readFilm(film({ ...SOUND, volumeCurve: [{ at: 0, gainDb: 0, interp: 'linear' }, { at: 1, gainDb: 0 }] })).problems, []);
 });
 
@@ -152,7 +152,7 @@ test('the ffmpeg expression switches on the very frame volumeDbAt steps', () => 
   /* a constant before the next point, and the strict lt hands t=4 to the last gain — no ramp between */
   assert.equal(expr, "volume=eval=frame:volume='pow(10,(if(lt(t,0),0,if(lt(t,4),0,-12)))/20)'");
   const mixed = volumeCurveFilter([{ at: 0, gainDb: 0 }, { at: 4, gainDb: -12, interp: 'hold' }, { at: 8, gainDb: 0 }]);
-  assert.ok(mixed.includes('if(lt(t,4),0+(-12)*(t-0)/4,'), 'a linear first segment');
+  assert.ok(mixed.includes('if(lt(t,4),0+(-12)*((t-0)/4),'), 'a linear first segment');
   assert.ok(mixed.includes('if(lt(t,8),-12,0)'), 'and a constant hold segment');
   /* the two readings agree frame by frame, not just at the points: evaluate ffmpeg's own expression in JS */
   const curve = [{ at: 0, gainDb: 0, interp: 'hold' }, { at: 4, gainDb: -12 }, { at: 8, gainDb: 3, interp: 'hold' }];
@@ -235,7 +235,7 @@ test('the mix writes the curve as a per-frame gain in dB, not as a constant volu
   /* the expression holds the first gain before t=0 and the last after its point's second */
   assert.match(graph, /if\(lt\(t,0\),0,/);
   assert.equal(volumeCurveFilter([{ at: 0, gainDb: -6 }, { at: 2, gainDb: 6 }]),
-    "volume=eval=frame:volume='pow(10,(if(lt(t,0),-6,if(lt(t,2),-6+(12)*(t-0)/2,6)))/20)'");
+    "volume=eval=frame:volume='pow(10,(if(lt(t,0),-6,if(lt(t,2),-6+(12)*((t-0)/2),6)))/20)'");
   assert.equal(volumeCurveFilter([]), '', 'no points, no stage');
 });
 
@@ -247,4 +247,87 @@ test('audioClips carries the curve through, so an export and the timeline read t
   assert.ok(Array.isArray(read));
   const carried = { file: 'assets/vo.wav', at: 0, from: 0, to: 10, volume: 1, speed: 1, channels: 2, volumeCurve: sound.volumeCurve };
   assert.match(mixGraph([carried], 10).filter, /eval=frame/);
+});
+
+/* ── ease: a quadratic approach that still lands on the next point ──────── */
+
+test('the vocabulary is shared: linear, hold and the three eases', () => {
+  assert.deepEqual(VOLUME_INTERPS, ['linear', 'hold', 'easeIn', 'easeOut', 'easeInOut']);
+  for (const interp of VOLUME_INTERPS) {
+    assert.deepEqual(readFilm(film({ ...SOUND, volumeCurve: [{ at: 0, gainDb: 0, interp }, { at: 4, gainDb: -12 }] })).problems, [],
+      `${interp} is accepted`);
+  }
+  assert.match(problemsOf({ ...SOUND, volumeCurve: [{ at: 0, gainDb: 0, interp: 'bounce' }, { at: 4, gainDb: 0 }] }),
+    /interp has to be one of "linear", "hold", "easeIn", "easeOut", "easeInOut"/);
+});
+
+test('eases land exactly on both points and approach them quadratically', () => {
+  const end = (interp) => [{ at: 0, gainDb: 0, interp }, { at: 4, gainDb: -12 }];
+  for (const interp of ['easeIn', 'easeOut', 'easeInOut']) {
+    assert.equal(volumeDbAt(end(interp), 0), 0, `${interp} starts on its point`);
+    assert.equal(volumeDbAt(end(interp), 4), -12, `${interp} lands on the next point`);
+    assert.equal(volumeDbAt(end(interp), 8), -12, `${interp} holds the last gain past its end`);
+  }
+  /* k = 0.25, 0.5, 0.75 → dB = −12k², −12(2k−k²), −12·easeInOut(k) */
+  const near = (a, b) => Math.abs(a - b) < 1e-9;
+  assert.ok(near(volumeDbAt(end('easeIn'), 1), -0.75), 'easeIn: a quarter through the time, a sixteenth of the dB');
+  assert.ok(near(volumeDbAt(end('easeIn'), 2), -3), 'easeIn: halfway, a quarter of the dB');
+  assert.ok(near(volumeDbAt(end('easeOut'), 1), -5.25), 'easeOut: a quarter through, most of the dB');
+  assert.ok(near(volumeDbAt(end('easeOut'), 2), -9), 'easeOut: halfway, three quarters of the dB');
+  assert.ok(near(volumeDbAt(end('easeInOut'), 1), -1.5), 'easeInOut: a quarter, an eighth of the dB');
+  assert.ok(near(volumeDbAt(end('easeInOut'), 2), -6), 'easeInOut: halfway is halfway, symmetric');
+  assert.ok(near(volumeDbAt(end('easeInOut'), 3), -10.5), 'easeInOut: the other quarter, symmetric');
+  /* linear is untouched by the new function */
+  assert.ok(near(volumeDbAt(end('linear'), 1), -3));
+  assert.ok(near(volumeDbAt([{ at: 0, gainDb: 0 }, { at: 4, gainDb: -12 }], 1), -3));
+});
+
+test('an ease marker is written, carried to the mix clock and read back', () => {
+  const clip = { ...SOUND, volumeCurve: [{ at: 0, gainDb: 0, interp: 'easeInOut' }, { at: 3.5, gainDb: -9 }] };
+  const text = filmHtml(film(clip));
+  assert.match(text, /"interp":"easeInOut"/);
+  assert.deepEqual(readFilmFile(text).doc.tracks[0].clips[0].volumeCurve, clip.volumeCurve);
+  assert.equal(filmHtml(readFilmFile(text).value, text), text, 'a second write changes no byte');
+  const knots = volumeKnotsOf({ from: 0, to: 10, speed: 2, volumeCurve: clip.volumeCurve });
+  assert.deepEqual(knots, [{ at: 0, gainDb: 0, interp: 'easeInOut' }, { at: 1.75, gainDb: -9 }]);
+  const graph = mixGraph([{ file: 'assets/vo.wav', at: 0, from: 0, to: 10, volume: 1, speed: 2, channels: 2,
+    volumeCurve: clip.volumeCurve }], 10).filter;
+  assert.match(graph, /if\(lt\(t,1\.75\)/, 'the eased segment still ends at the same mix second');
+});
+
+test('every ease shape agrees with ffmpeg frame by frame, not just at the points', () => {
+  /* evaluate ffmpeg's own dB expression in JS, so the two readings are compared at each frame */
+  const IF = (c, a, b) => (c ? a : b);
+  const LT = (a, b) => a < b;
+  const curve = [
+    { at: 0, gainDb: 0, interp: 'easeIn' },
+    { at: 2, gainDb: -12, interp: 'easeOut' },
+    { at: 4, gainDb: 6, interp: 'easeInOut' },
+    { at: 6, gainDb: -6, interp: 'hold' },
+    { at: 8, gainDb: 0 },
+  ];
+  const text = volumeCurveFilter(curve);
+  const body = text.match(/^volume=eval=frame:volume='pow\(10,\((.*)\)\/20\)'$/)[1];
+  const db = Function('t', 'IF', 'LT', `return ${body.replace(/if\(/g, 'IF(').replace(/lt\(/g, 'LT(')}`);
+  for (let i = 0; i <= 160; i += 1) {
+    const t = i / 20;
+    const fromExpr = db(t, IF, LT);
+    const fromJs = volumeDbAt(curve, t);
+    assert.ok(Math.abs(fromExpr - fromJs) < 1e-5,
+      `t=${t.toFixed(2)}: ffmpeg ${fromExpr.toFixed(6)} dB vs JS ${fromJs.toFixed(6)} dB`);
+  }
+});
+
+test('easeFraction is monotonic and between the ends, so no segment can overshoot', () => {
+  for (const interp of ['linear', 'easeIn', 'easeOut', 'easeInOut']) {
+    let last = -Infinity;
+    for (let i = 0; i <= 40; i += 1) {
+      const v = easeFraction(interp, i / 40);
+      assert.ok(v >= -1e-12 && v <= 1 + 1e-12, `${interp} at ${i / 40} is within 0…1`);
+      assert.ok(v >= last - 1e-12, `${interp} never goes backwards`);
+      last = v;
+    }
+    assert.equal(easeFraction(interp, 0), 0);
+    assert.equal(easeFraction(interp, 1), 1);
+  }
 });

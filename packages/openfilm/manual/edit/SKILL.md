@@ -58,8 +58,9 @@ A folder:
     seconds, not film seconds); use at least two strictly increasing points starting at 0 (at most 128), with the last
     point before the source out point. `gainDb` is the gain there in dB, −60 to +12 (0 is the file's own level, −60 is
     silence to a metre); between two points it is a straight line in dB, before the first and after the last the end
-    value holds. A point may say `interp: 'hold'` to keep its gain to the next point and jump there, instead of sliding —
-    use it for a cut that must not ramp (omitted, or `'linear'`, is the straight line). When present it replaces `volume`
+    value holds. A point may say `interp` for the segment leaving it: `'hold'` keeps its gain to the next point then
+    jumps there (a cut that must not ramp), or `'easeIn'`, `'easeOut'`, `'easeInOut'` approach the next gain on a
+    quadratic curve. Omitted, or `'linear'`, is the straight line. When present it replaces `volume`
     (leave `volume` as it is — it is what a deleted curve falls back to),
     and the clip's fade still multiplies on top. It coexists with `speed` and `speedcurve`: its times follow the source,
     so trimming the clip keeps them right. Example: `volumecurve='[{"at":0,"gainDb":-12},{"at":1.5,"gainDb":0},{"at":4,"gainDb":0},{"at":5,"gainDb":-18}]'`.

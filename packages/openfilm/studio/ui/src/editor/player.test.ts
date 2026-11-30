@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { anchorTime, decodes, EASE_STEP, LONG_SOUND, easedLead, fadeSteps, fileTime, joinAt, JUMP, panOf, sideGainsOf, soundsDue, stretchRate, volumeSteps } from './player.ts';
+import { easeFraction } from '../../../../src/volume-curve.mjs';
 import { mediaPlays } from '../../../../src/film-doc.mjs';
 import { volumeKnotsOf, volumeStageOf } from '../../../../src/shared.mjs';
 import * as player from './player.ts';
@@ -228,18 +229,18 @@ test('a hold step is marked in the preview exactly where the mix makes it a cons
     { at: 8, gainDb: 3 },
   ];
   const steps = volumeSteps({ ...sound, volumeCurve: curve }, 0);
-  assert.deepEqual(steps.map(([at, , hold]) => [at, hold ?? false]), [[0, false], [4, true], [8, true]],
+  assert.deepEqual(steps.map(([at, , interp]) => [at, interp ?? 'linear']), [[0, 'linear'], [4, 'hold'], [8, 'hold']],
     'the marker is read from the segment LEAVING the previous point');
   /* same on the mix side: the first two knots carry hold, the last segment is a linear slide */
   const mix = volumeKnotsOf({ ...sound, volumeCurve: curve });
   assert.deepEqual(mix.map((k) => [k.at, k.interp === 'hold']), [[0, true], [4, true], [8, false]]);
   /* played from inside a hold: the first reading is the held gain, and the next point still jumps */
   const inside = volumeSteps({ ...sound, volumeCurve: curve }, 2);
-  assert.deepEqual(inside.map(([at, , hold]) => [at, hold ?? false]), [[2, false], [4, true], [8, true]]);
+  assert.deepEqual(inside.map(([at, , interp]) => [at, interp ?? 'linear']), [[2, 'linear'], [4, 'hold'], [8, 'hold']]);
   assert.ok(Math.abs(inside[0][1] - 1) < 1e-9, 'inside the first hold the gain is still 0 dB');
   /* without any hold marker, nothing is marked: the old path is untouched */
   const linear = volumeSteps({ ...sound, volumeCurve: [{ at: 0, gainDb: 0 }, { at: 4, gainDb: -12 }] }, 0);
-  assert.deepEqual(linear.map(([, , hold]) => hold ?? false), [false, false]);
+  assert.deepEqual(linear.map(([, , interp]) => interp ?? 'linear'), ['linear', 'linear']);
 });
 
 test('a sound with no volumeCurve takes the old path: no curve ramps, the constant volume on the fade node', () => {
@@ -338,4 +339,31 @@ test('a negative timeRemapOffset is clamped by both sides, not applied backwards
   assert.ok(near(mix[1].at, 4), `the mix's second knot at ${mix[1].at} s`);
   assert.ok(near(preview[0][0], 0) && near(preview[1][0], 4), 'the preview at the same two moments');
   assert.ok(Math.abs(preview[1][1] - 10 ** (mix[1].gainDb / 20)) < 1e-9, 'and the same gain');
+});
+
+test('an eased segment is sampled into chords that follow the same curve as the mix', () => {
+  const sound = { src: 'a.wav', at: 0, from: 0, to: 10, volume: 1, speed: 1 };
+  const curve = [
+    { at: 0, gainDb: 0, interp: 'easeIn' as const },
+    { at: 4, gainDb: -18, interp: 'easeOut' as const },
+    { at: 8, gainDb: 6, interp: 'easeInOut' as const },
+    { at: 10, gainDb: -6 },
+  ];
+  const steps = volumeSteps({ ...sound, volumeCurve: curve }, 0);
+  assert.deepEqual(steps.map(([, , interp]) => interp ?? 'linear'), ['linear', 'easeIn', 'easeOut', 'easeInOut'],
+    'each step carries the rule of the segment that arrives there; the last point has no segment to rule');
+  /* Web Audio draws straight dB lines between the 24 sample points: check the biggest gap, at each chord's midpoint */
+  const db0 = 0, db1 = -18;
+  let worst = 0;
+  for (let k = 0; k < 24; k += 1) {
+    const mid = (k + 0.5) / 24;
+    const exact = easeFraction('easeIn', mid);
+    const chord = (easeFraction('easeIn', k / 24) + easeFraction('easeIn', (k + 1) / 24)) / 2;
+    worst = Math.max(worst, Math.abs((db0 + (db1 - db0) * exact) - (db0 + (db1 - db0) * chord)));
+  }
+  assert.ok(worst < 0.01, `the biggest dB gap is ${worst.toFixed(5)} dB, under a hundredth`);
+  /* the endpoints are exact: the first sample is the starting gain, the last the point's own gain */
+  assert.ok(Math.abs(steps[0][1] - 1) < 1e-9);
+  assert.ok(Math.abs(steps[1][1] - 10 ** (-18 / 20)) < 1e-9);
+  assert.ok(Math.abs(steps[2][1] - 10 ** (6 / 20)) < 1e-9);
 });

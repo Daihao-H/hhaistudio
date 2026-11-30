@@ -2257,6 +2257,9 @@ export const en = {
     curveInterp: {
       linear: 'Slide to the next point',
       hold: 'Hold, then jump to the next point',
+      easeIn: 'Ease in (start gently)',
+      easeOut: 'Ease out (settle gently)',
+      easeInOut: 'Ease in and out (gentle at both ends)',
     },
     mediaMissing: 'Media not found',
     mediaMissingHint: 'The file is no longer in the project. Right-click to relink it.',
