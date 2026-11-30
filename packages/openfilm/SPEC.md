@@ -69,7 +69,10 @@ where, and CSS that says how each looks. A page draws a shot.
   - `volumecurve` on videos and sounds, as JSON, is a list of `{at, gainDb}` points for the clip's own loudness over its
     source: at least two, at most 128, `at` is source seconds after the fragment's in point, strictly increasing from 0,
     and the last point is before the source out point; each `gainDb` is −60 to +12 dB (−60 is silence to a metre).
-    Between points the gain is a straight line in dB, outside them the first or last point's gain holds. Where it is
+    A point may also say `interp: 'hold'`: the segment leaving it keeps that point's gain all the way to the next
+    point, then jumps to the next point's gain on that frame — a step, not a slide. Without it the segment is a
+    straight line in dB, as is every segment of a curve written before `interp` existed. Outside the points the first
+    or last point's gain holds. Where it is
     present it stands in for `volume` — one gain, not two multiplied; `volume` stays as the value a deleted curve falls
     back to, and `muted` still silences the clip. The final gain is the curve times the clip's fade (§ overrides), as
     the fade's ramps are a gain of their own. Preview, playback and export read the same points (film-doc's `volumeAt`),

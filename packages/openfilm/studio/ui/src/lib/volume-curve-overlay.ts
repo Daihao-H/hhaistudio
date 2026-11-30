@@ -28,6 +28,8 @@ export interface VolumeCurveBlock {
 export interface VolumeCurvePoint {
   at: number;
   gainDb: number;
+  /** The segment leaving this point: `hold` keeps this gain to the next point, then jumps; absent means linear. */
+  interp?: 'hold' | 'linear';
 }
 
 /** The dB a point may not go past (src/volume-curve.mjs's own limits, imported so the two cannot drift). */
@@ -84,7 +86,7 @@ const clampAt = (atSec: number, sourceLenSec: number): number => Math.max(0, Mat
  */
 export function moveVolumeCurvePoint(curve: readonly VolumeCurvePoint[], index: number, atSec: number, gainDb: number, sourceLenSec: number): VolumeCurvePoint[] {
   if (!isVolumeCurve(curve) || index < 0 || index >= curve.length) return [...curve];
-  const points = curve.map((point) => ({ at: point.at, gainDb: point.gainDb }));
+  const points = curve.map((point) => ({ ...point }));
   const min = index === 0 ? 0 : points[index - 1]!.at + 0.001;
   const max = index === points.length - 1 ? sourceLenSec - 0.001 : points[index + 1]!.at - 0.001;
   const at = index === 0 ? 0 : Math.max(min, Math.min(Math.max(min, max), clampAt(atSec, sourceLenSec)));
@@ -102,15 +104,16 @@ export function insertVolumeCurvePoint(curve: readonly VolumeCurvePoint[], atSec
   if (after <= 0) return null;
   const before = curve[after - 1]!;
   if (at - before.at < 0.001 || curve[after]!.at - at < 0.001) return null;
-  const points = curve.map((point) => ({ at: point.at, gainDb: point.gainDb }));
-  points.splice(after, 0, { at, gainDb: clampDb(curveDbAt(curve, at)) });
+  const points = curve.map((point) => ({ ...point }));
+  /* a new point in a hold segment inherits it: splitting the segment must not change the envelope it draws */
+  points.splice(after, 0, { at, gainDb: clampDb(curveDbAt(curve, at)), ...(before.interp === 'hold' ? { interp: 'hold' as const } : {}) });
   return points;
 }
 
 /** A point taken out; null for the first (it holds 0) and the last, or when fewer than two would stay. */
 export function removeVolumeCurvePoint(curve: readonly VolumeCurvePoint[], index: number): VolumeCurvePoint[] | null {
   if (!isVolumeCurve(curve) || index <= 0 || index >= curve.length - 1 || curve.length - 1 < 2) return null;
-  return curve.filter((_, i) => i !== index).map((point) => ({ at: point.at, gainDb: point.gainDb }));
+  return curve.filter((_, i) => i !== index).map((point) => ({ ...point }));
 }
 
 /**
@@ -121,13 +124,16 @@ export function normalizeVolumeCurve(curve: readonly VolumeCurvePoint[], sourceL
   if (!Array.isArray(curve) || curve.length < 2 || curve.length > 128) return null;
   /* the last point before the source end, as the hand wrote it (a rounding cannot make it legal) */
   if (curve.at(-1)!.at >= sourceLenSec) return null;
-  const rounded = curve.map((point) => ({ at: clampAt(point.at, sourceLenSec), gainDb: clampDb(point.gainDb) }));
+  const rounded = curve.map((point) => ({ ...point, at: clampAt(point.at, sourceLenSec), gainDb: clampDb(point.gainDb) }));
   const merged: VolumeCurvePoint[] = [];
   for (const point of rounded) {
     const last = merged.at(-1);
     if (last && point.at - last.at < 0.001) {
-      /* the hand left two points on the same ms: keep the later gain — it is what the pointer last said */
+      /* the hand left two points on the same ms: keep the later point — gain and segment rule alike, what the
+         pointer last said */
       last.gainDb = point.gainDb;
+      if (point.interp === 'hold') last.interp = 'hold';
+      else delete last.interp;
       continue;
     }
     merged.push({ ...point });
@@ -139,7 +145,24 @@ export function normalizeVolumeCurve(curve: readonly VolumeCurvePoint[], sourceL
 
 /** The edit a write sends, batched like the fades are: null deletes the curve (the constant `volume` is back). */
 export function volumeCurveEdit(clipId: string, curve: readonly VolumeCurvePoint[] | null): { clip: string; prop: 'volumeCurve'; value: readonly VolumeCurvePoint[] | null } {
-  return { clip: clipId, prop: 'volumeCurve', value: curve ? curve.map((point) => ({ at: point.at, gainDb: point.gainDb })) : null };
+  return { clip: clipId, prop: 'volumeCurve', value: curve ? curve.map((point) => ({ ...point })) : null };
+}
+
+/**
+ * The segment leaving one point switches between a straight dB line and a hold (a step to the next point). The
+ * first point may carry it too — its segment is what the clip starts with — but the last has no segment to rule.
+ * `linear` is the default and is written as no marker, so a film gains no bytes for the default.
+ */
+export function setVolumeCurveInterp(curve: readonly VolumeCurvePoint[], index: number, interp: 'hold' | 'linear'): VolumeCurvePoint[] {
+  if (!isVolumeCurve(curve) || index < 0 || index >= curve.length - 1) return curve.map((point) => ({ ...point }));
+  return curve.map((point, i) => {
+    const next = { ...point };
+    if (i === index) {
+      if (interp === 'hold') next.interp = 'hold';
+      else delete next.interp;
+    }
+    return next;
+  });
 }
 
 /** The curve's dB range, for the disc panel's one-line summary. */

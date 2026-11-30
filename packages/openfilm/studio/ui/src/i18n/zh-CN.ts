@@ -2254,6 +2254,10 @@ export const zhCN: Words = {
   timeline: {
     volumeCurve: '音量曲线',
     volumeCurveDelete: '选中后按 Delete 删除',
+    curveInterp: {
+      linear: '线性变化',
+      hold: '保持到下一关键点（跳变）',
+    },
     mediaMissing: '找不到媒体',
     mediaMissingHint: '该文件已不在项目中。右键点击以重新链接。',
     mediaWaiting: '等待中',

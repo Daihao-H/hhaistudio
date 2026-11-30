@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import {
   curveDbAtY, curvePointFilmMs, curveSourceLenSec, curveYOf, insertVolumeCurvePoint,
   isVolumeCurve, moveVolumeCurvePoint, normalizeVolumeCurve, removeVolumeCurvePoint,
-  volumeCurveEdit,
+  setVolumeCurveInterp, volumeCurveEdit,
   type VolumeCurvePoint,
 } from './volume-curve-overlay.ts';
 
@@ -101,4 +101,63 @@ test('the write is one props edit by the clip id; null deletes the curve', () =>
   assert.deepEqual(volumeCurveEdit('a', null), { clip: 'a', prop: 'volumeCurve', value: null });
   /* the op it belongs to, as r1's contract says */
   assert.deepEqual([{ op: 'props', edits: [edit] }], [{ op: 'props', edits: [{ clip: 'a', prop: 'volumeCurve', value: [{ at: 0, gainDb: 0 }, { at: 4, gainDb: -12 }] }] }]);
+});
+
+/* ── a hold marker must survive every change the overlay makes, or a drag silently erases it ── */
+
+const HELD: VolumeCurvePoint[] = [
+  { at: 0, gainDb: 0, interp: 'hold' },
+  { at: 2, gainDb: -6, interp: 'hold' },
+  { at: 4, gainDb: 3 },
+];
+
+test('moving a point keeps every hold marker on the curve', () => {
+  const moved = moveVolumeCurvePoint(HELD, 2, 3.5, 5, 4);
+  assert.deepEqual(moved.map((p) => p.interp ?? 'linear'), ['hold', 'hold', 'linear']);
+  assert.equal(moved[2]!.gainDb, 5);
+  /* the source curve is not mutated */
+  assert.deepEqual(HELD.map((p) => p.interp ?? 'linear'), ['hold', 'hold', 'linear']);
+});
+
+test('adding a point inside a hold segment inherits its rule, so the envelope is unchanged', () => {
+  const added = insertVolumeCurvePoint(HELD, 1, 4);
+  assert.ok(added);
+  assert.deepEqual(added.map((p) => [p.at, p.interp ?? 'linear']), [[0, 'hold'], [1, 'hold'], [2, 'hold'], [4, 'linear']],
+    'the new point inherits the hold of the segment it splits, so the two halves still hold');
+  /* a point added in a linear segment stays linear */
+  const linear = insertVolumeCurvePoint(HELD, 3, 4);
+  assert.deepEqual(linear?.map((p) => p.interp ?? 'linear'), ['hold', 'hold', 'hold', 'linear'],
+    'the point before it still holds — the new point is inside that hold segment');
+});
+
+test('removing a point keeps the markers of those left', () => {
+  const four: VolumeCurvePoint[] = [
+    { at: 0, gainDb: 0, interp: 'hold' }, { at: 1, gainDb: -3, interp: 'hold' },
+    { at: 2, gainDb: -6, interp: 'hold' }, { at: 4, gainDb: 3 },
+  ];
+  assert.deepEqual(removeVolumeCurvePoint(four, 1)?.map((p) => p.interp ?? 'linear'), ['hold', 'hold', 'linear']);
+  assert.deepEqual(four.map((p) => p.interp ?? 'linear'), ['hold', 'hold', 'hold', 'linear'], 'the source is untouched');
+});
+
+test('normalizing rounds and merges without losing a hold, and the write carries it through', () => {
+  const normalized = normalizeVolumeCurve([
+    { at: 0, gainDb: 0, interp: 'hold' },
+    { at: 0.0004, gainDb: -3, interp: 'linear' },
+    { at: 2, gainDb: -6, interp: 'hold' },
+    { at: 3.9, gainDb: 3 },
+  ], 4);
+  assert.ok(normalized);
+  assert.equal(normalized.length, 3, 'two points on the same millisecond merge');
+  assert.deepEqual(normalized.map((p) => p.interp ?? 'linear'), ['linear', 'hold', 'linear'], 'the later point wins');
+  /* a write keeps the exact marker: this is what film-doc validates and the mix reads */
+  assert.deepEqual(volumeCurveEdit('a', HELD).value, HELD);
+});
+
+test('switching a segment between hold and linear writes only the marker that is needed', () => {
+  assert.deepEqual(setVolumeCurveInterp(HELD, 0, 'linear').map((p) => p.interp ?? 'linear'), ['linear', 'hold', 'linear']);
+  assert.deepEqual(setVolumeCurveInterp(HELD, 1, 'linear').map((p) => p.interp ?? 'linear'), ['hold', 'linear', 'linear']);
+  assert.deepEqual(setVolumeCurveInterp([{ at: 0, gainDb: 0 }, { at: 2, gainDb: -6 }], 0, 'hold'),
+    [{ at: 0, gainDb: 0, interp: 'hold' }, { at: 2, gainDb: -6 }]);
+  /* the last point has no segment leaving it: switching it changes nothing */
+  assert.deepEqual(setVolumeCurveInterp(HELD, 2, 'hold'), HELD);
 });

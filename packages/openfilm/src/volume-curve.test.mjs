@@ -27,11 +27,15 @@ test('a volumeCurve needs 2 to 128 points', () => {
   assert.deepEqual(readFilm(film({ ...SOUND, volumeCurve: two })).problems, []);
 });
 
-test('a point is { at, gainDb } and nothing else, and the message names its index', () => {
-  assert.match(problemsOf({ ...SOUND, volumeCurve: [{ at: 0, gainDb: 0 }, 'x'] }), /volumeCurve\[1\] takes at and gainDb only/);
-  assert.match(problemsOf({ ...SOUND, volumeCurve: [{ at: 0, gainDb: 0, speed: 1 }, { at: 1, gainDb: 0 }] }), /volumeCurve\[0\] takes at and gainDb only/);
+test('a point is { at, gainDb } and an optional interp, and the message names its index', () => {
+  assert.match(problemsOf({ ...SOUND, volumeCurve: [{ at: 0, gainDb: 0 }, 'x'] }), /volumeCurve\[1\] takes at, gainDb and interp only/);
+  assert.match(problemsOf({ ...SOUND, volumeCurve: [{ at: 0, gainDb: 0, speed: 1 }, { at: 1, gainDb: 0 }] }), /volumeCurve\[0\] takes at, gainDb and interp only/);
   assert.match(problemsOf({ ...SOUND, volumeCurve: [{ at: 0 }, { at: 1, gainDb: 0 }] }), /volumeCurve\[0\] gainDb has to be a number/);
   assert.match(problemsOf({ ...SOUND, volumeCurve: [{ at: -1, gainDb: 0 }, { at: 1, gainDb: 0 }] }), /volumeCurve\[0\] at has to be seconds from the source start, 0 or more/);
+  /* interp names the segment leaving its point; anything else is a typo */
+  assert.match(problemsOf({ ...SOUND, volumeCurve: [{ at: 0, gainDb: 0, interp: 'easeIn' }, { at: 1, gainDb: 0 }] }),
+    /volumeCurve\[0\] interp has to be "hold" or "linear"/);
+  assert.deepEqual(readFilm(film({ ...SOUND, volumeCurve: [{ at: 0, gainDb: 0, interp: 'linear' }, { at: 1, gainDb: 0 }] })).problems, []);
 });
 
 test('at is strictly increasing, the first point is 0, the last before the source end', () => {
@@ -111,7 +115,82 @@ test('volumeAt: a one-point curve is that gain throughout; two points make one s
   assert.ok(Math.abs(volumeAt({ volumeCurve: two }, 6) - 10 ** (6 / 20)) < 1e-9);
 });
 
+/* ── hold: a step that never slides, in the file, the ear and the mix ────── */
+
+test('interp: hold keeps a point\'s gain to the next second, then jumps — linear is the default', () => {
+  const hold = [{ at: 0, gainDb: 0, interp: 'hold' }, { at: 4, gainDb: -12 }];
+  assert.equal(volumeDbAt(hold, 0), 0);
+  assert.equal(volumeDbAt(hold, 2), 0, 'a hold segment is flat — no dB slope at all');
+  assert.equal(volumeDbAt(hold, 3.999), 0);
+  assert.equal(volumeDbAt(hold, 4), -12, 'at the next point the step has landed');
+  assert.equal(volumeDbAt(hold, 6), -12, 'the last point is held past its end');
+  /* the same points without the marker still slide, so a film written before holds existed is unchanged */
+  const linear = [{ at: 0, gainDb: 0 }, { at: 4, gainDb: -12 }];
+  assert.equal(volumeDbAt(linear, 2), -6);
+  assert.equal(volumeDbAt(linear, 4), -12);
+  /* an explicit linear is the same as no marker */
+  assert.equal(volumeDbAt([{ at: 0, gainDb: 0, interp: 'linear' }, { at: 4, gainDb: -12 }], 2), -6);
+});
+
+test('consecutive holds: each segment keeps the gain of the point that starts it', () => {
+  const curve = [{ at: 0, gainDb: 0, interp: 'hold' }, { at: 2, gainDb: -6, interp: 'hold' }, { at: 4, gainDb: 0 }];
+  assert.equal(volumeDbAt(curve, 1), 0);
+  assert.equal(volumeDbAt(curve, 1.999), 0);
+  assert.equal(volumeDbAt(curve, 2), -6, 'the second step lands on its own second');
+  assert.equal(volumeDbAt(curve, 3), -6);
+  assert.equal(volumeDbAt(curve, 4), 0);
+  /* mixed: the first segment slides, the second holds */
+  const mixed = [{ at: 0, gainDb: 0 }, { at: 4, gainDb: -12, interp: 'hold' }, { at: 8, gainDb: 0 }];
+  assert.equal(volumeDbAt(mixed, 2), -6);
+  assert.equal(volumeDbAt(mixed, 4), -12);
+  assert.equal(volumeDbAt(mixed, 6), -12, 'the hold is flat, not a slide back up');
+  assert.equal(volumeDbAt(mixed, 8), 0);
+});
+
+test('the ffmpeg expression switches on the very frame volumeDbAt steps', () => {
+  const expr = volumeCurveFilter([{ at: 0, gainDb: 0, interp: 'hold' }, { at: 4, gainDb: -12 }]);
+  /* a constant before the next point, and the strict lt hands t=4 to the last gain — no ramp between */
+  assert.equal(expr, "volume=eval=frame:volume='pow(10,(if(lt(t,0),0,if(lt(t,4),0,-12)))/20)'");
+  const mixed = volumeCurveFilter([{ at: 0, gainDb: 0 }, { at: 4, gainDb: -12, interp: 'hold' }, { at: 8, gainDb: 0 }]);
+  assert.ok(mixed.includes('if(lt(t,4),0+(-12)*(t-0)/4,'), 'a linear first segment');
+  assert.ok(mixed.includes('if(lt(t,8),-12,0)'), 'and a constant hold segment');
+  /* the two readings agree frame by frame, not just at the points: evaluate ffmpeg's own expression in JS */
+  const curve = [{ at: 0, gainDb: 0, interp: 'hold' }, { at: 4, gainDb: -12 }, { at: 8, gainDb: 3, interp: 'hold' }];
+  const text = volumeCurveFilter(curve);
+  const body = text.match(/^volume=eval=frame:volume='pow\(10,\((.*)\)\/20\)'$/)[1];
+  const IF = (c, a, b) => (c ? a : b);
+  const LT = (a, b) => a < b;
+  /* body is the dB expression itself — the filter wraps it in pow(10, …/20) to become a gain */
+  const db = Function('t', 'IF', 'LT', `return ${body.replace(/if\(/g, 'IF(').replace(/lt\(/g, 'LT(')}`);
+  for (const t of [0, 0.5, 2, 3.999, 4, 5, 7.999, 8, 12]) {
+    const fromExpr = db(t, IF, LT);
+    assert.ok(Math.abs(fromExpr - volumeDbAt(curve, t)) < 1e-5, `t=${t}: ffmpeg ${fromExpr} vs JS ${volumeDbAt(curve, t)}`);
+  }
+});
+
+test('the mix keeps the hold marker when it moves a curve onto the stream clock', () => {
+  const sound = { from: 2, to: 12, speed: 2, volumeCurve: [{ at: 0, gainDb: 0, interp: 'hold' }, { at: 4, gainDb: -6 }] };
+  assert.deepEqual(volumeKnotsOf(sound), [{ at: 0, gainDb: 0, interp: 'hold' }, { at: 2, gainDb: -6 }]);
+  const graph = mixGraph([{ file: 'assets/vo.wav', at: 0, from: 2, to: 12, volume: 1, speed: 2, channels: 2,
+    ...sound }], 10).filter;
+  assert.match(graph, /if\(lt\(t,2\),0,-6\)/, 'the exported gain is a step, not a slope');
+});
+
 /* ── written into film.html and read back, with no change to an old film ──── */
+
+test('a hold marker is written as JSON and read back, and an old film gains no bytes', () => {
+  const clip = { ...SOUND, volumeCurve: [{ at: 0, gainDb: 0, interp: 'hold' }, { at: 3.5, gainDb: -9 }] };
+  const text = filmHtml(film(clip));
+  assert.match(text, /volumecurve='\[\{"at":0,"gainDb":0,"interp":"hold"\},\{"at":3\.5,"gainDb":-9\}\]'/);
+  const back = readFilmFile(text);
+  assert.deepEqual(back.problems, []);
+  assert.deepEqual(back.doc.tracks[0].clips[0].volumeCurve, clip.volumeCurve);
+  assert.equal(filmHtml(back.value, text), text, 'a second write changes no byte');
+  /* an explicit "linear" is normalized away: it is the default and needs no bytes */
+  const withLinear = { ...SOUND, volumeCurve: [{ at: 0, gainDb: 0, interp: 'linear' }, { at: 3.5, gainDb: -9 }] };
+  assert.equal(filmHtml(film(withLinear)), filmHtml(film({ ...SOUND, volumeCurve: [{ at: 0, gainDb: 0 }, { at: 3.5, gainDb: -9 }] })),
+    'explicit linear and no marker are the same film');
+});
 
 test('a clip\'s volumeCurve is written as volumecurve JSON and read back unchanged', () => {
   const clip = { ...SOUND, volumeCurve: [{ at: 0, gainDb: 0 }, { at: 3.5, gainDb: -9 }] };

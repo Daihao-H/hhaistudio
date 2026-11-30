@@ -198,8 +198,9 @@ export function checkSound(c) {
   for (const key of ['at', 'from', 'to', 'volume', 'speed']) if (c[key] != null && !finite(c[key])) throw new Error(`sound ${c.src}: ${key} must be a number`);
   if (c.fade != null && !(Array.isArray(c.fade) && c.fade.length === 2 && c.fade.every(finite))) throw new Error(`sound ${c.src}: fade must be two numbers`);
   if (c.volumeCurve != null && !(Array.isArray(c.volumeCurve) && c.volumeCurve.length >= 2
-    && c.volumeCurve.every((p) => p && finite(p.at) && finite(p.gainDb)))) {
-    throw new Error(`sound ${c.src}: volumeCurve must be at least two { at, gainDb } points`);
+    && c.volumeCurve.every((p) => p && finite(p.at) && finite(p.gainDb)
+      && (p.interp == null || p.interp === 'hold' || p.interp === 'linear')))) {
+    throw new Error(`sound ${c.src}: volumeCurve must be at least two { at, gainDb } points, each with an optional "hold" or "linear" interp`);
   }
   const fxProblems = [];
   normalizeAudioFx(c.audioFx, fxProblems);
@@ -415,12 +416,14 @@ export const COMMAND_ROOM = 24_000;
 /**
  * A sound's volumeCurve on the clock its mix stream runs on: its points are source seconds from the clip's source
  * start (film-doc's `volumeCurve`), the stream's `t` starts where the sound enters the mix (after its trim, and after
- * a cut speedCurve/timeRemap part). Straight lines in dB, ends held — the same envelope `volumeAt` gives a moment.
+ * a cut speedCurve/timeRemap part). Straight lines in dB, ends held, except where a point says `interp: 'hold'` —
+ * the same envelope `volumeAt` gives a moment. The hold marker rides along with its point: it belongs to the segment
+ * leaving it, and moving the point to another clock must not lose it.
  * @param {{ src?: string, from?: number, to?: number, speed?: number,
  *   speedCurve?: { at: number, speed: number }[], speedCurveOffset?: number,
  *   timeRemap?: { audioFollow?: boolean }, timeRemapOffset?: number,
- *   volumeCurve?: { at: number, gainDb: number }[] }} sound
- * @returns {{ at: number, gainDb: number }[]}
+ *   volumeCurve?: { at: number, gainDb: number, interp?: 'hold' | 'linear' }[] }} sound
+ * @returns {{ at: number, gainDb: number, interp?: 'hold' }[]}
  */
 export function volumeKnotsOf(sound) {
   const curve = sound.volumeCurve;
@@ -444,6 +447,7 @@ export function volumeKnotsOf(sound) {
   return curve.map((point) => ({
     at: span ? filmAt(span, from + point.at) - cut : point.at / speed,
     gainDb: point.gainDb,
+    ...(point.interp === 'hold' ? { interp: /** @type {'hold'} */ ('hold') } : {}),
   }));
 }
 

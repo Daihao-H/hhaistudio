@@ -20,7 +20,7 @@ export interface VolumeCurveOverlayBlock extends VolumeCurveBlock {
  * overlay and the inspector's speed curve use.
  */
 export function VolumeCurveOverlay({
-  block, curve, width, pxPerMs, inset, areaPx, label, tipOf, onCommit,
+  block, curve, width, pxPerMs, inset, areaPx, label, tipOf, onCommit, onInterpMenu,
 }: {
   block: VolumeCurveOverlayBlock;
   curve: readonly VolumeCurvePoint[];
@@ -33,6 +33,8 @@ export function VolumeCurveOverlay({
   label: string;
   tipOf: (point: VolumeCurvePoint, selected: boolean) => string;
   onCommit: (curve: readonly VolumeCurvePoint[] | null) => void;
+  /** A right press on a point asks for the segment's interpolation menu there. */
+  onInterpMenu?: (index: number, at: { x: number; y: number }) => void;
 }) {
   const svg = React.useRef<SVGSVGElement | null>(null);
   const drag = React.useRef<{ index: number; origin: string; curve: VolumeCurvePoint[]; moved: boolean; pointerId: number | null } | null>(null);
@@ -163,6 +165,12 @@ export function VolumeCurveOverlay({
             r="8"
             fill="transparent"
             className="pointer-events-auto cursor-grab active:cursor-grabbing"
+            onContextMenu={(event) => {
+              if (!onInterpMenu || index >= shown.length - 1) return;
+              event.preventDefault();
+              event.stopPropagation();
+              onInterpMenu(index, { x: event.clientX, y: event.clientY });
+            }}
             onPointerDown={(event) => {
               if (event.button !== 0) return;
               event.stopPropagation();

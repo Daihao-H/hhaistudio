@@ -220,6 +220,28 @@ test('a sound\'s volumeCurve is gain ramps on the film\'s clock, by the same rea
   assert.deepEqual(volumeSteps(sound, 0), []);
 });
 
+test('a hold step is marked in the preview exactly where the mix makes it a constant', () => {
+  const sound = { src: 'a.wav', at: 0, from: 0, to: 10, volume: 1, speed: 1 };
+  const curve = [
+    { at: 0, gainDb: 0, interp: 'hold' as const },
+    { at: 4, gainDb: -12, interp: 'hold' as const },
+    { at: 8, gainDb: 3 },
+  ];
+  const steps = volumeSteps({ ...sound, volumeCurve: curve }, 0);
+  assert.deepEqual(steps.map(([at, , hold]) => [at, hold ?? false]), [[0, false], [4, true], [8, true]],
+    'the marker is read from the segment LEAVING the previous point');
+  /* same on the mix side: the first two knots carry hold, the last segment is a linear slide */
+  const mix = volumeKnotsOf({ ...sound, volumeCurve: curve });
+  assert.deepEqual(mix.map((k) => [k.at, k.interp === 'hold']), [[0, true], [4, true], [8, false]]);
+  /* played from inside a hold: the first reading is the held gain, and the next point still jumps */
+  const inside = volumeSteps({ ...sound, volumeCurve: curve }, 2);
+  assert.deepEqual(inside.map(([at, , hold]) => [at, hold ?? false]), [[2, false], [4, true], [8, true]]);
+  assert.ok(Math.abs(inside[0][1] - 1) < 1e-9, 'inside the first hold the gain is still 0 dB');
+  /* without any hold marker, nothing is marked: the old path is untouched */
+  const linear = volumeSteps({ ...sound, volumeCurve: [{ at: 0, gainDb: 0 }, { at: 4, gainDb: -12 }] }, 0);
+  assert.deepEqual(linear.map(([, , hold]) => hold ?? false), [false, false]);
+});
+
 test('a sound with no volumeCurve takes the old path: no curve ramps, the constant volume on the fade node', () => {
   const s = { src: 'a.wav', at: 0, from: 0, to: 4, volume: 0.8, speed: 1, fade: [1, 2] as [number, number] };
   /* no curve: volumeSteps says nothing, so fades() keeps `s.volume * fadeSteps()` exactly as before */

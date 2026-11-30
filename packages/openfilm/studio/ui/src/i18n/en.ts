@@ -2254,6 +2254,10 @@ export const en = {
   timeline: {
     volumeCurve: 'Volume curve',
     volumeCurveDelete: 'Select, then Delete removes it',
+    curveInterp: {
+      linear: 'Slide to the next point',
+      hold: 'Hold, then jump to the next point',
+    },
     mediaMissing: 'Media not found',
     mediaMissingHint: 'The file is no longer in the project. Right-click to relink it.',
     mediaWaiting: 'Waiting',

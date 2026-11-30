@@ -68,7 +68,7 @@ export type Sound = {
    * stands in for `volume` (which stays as the base a deleted curve falls back to), read by the same `volumeAt` the
    * mix uses; its gain and the fade's multiply, as one gain node each.
    */
-  volumeCurve?: { at: number; gainDb: number }[];
+  volumeCurve?: { at: number; gainDb: number; interp?: 'hold' | 'linear' }[];
   /* a time remap whose audio follows it (film-doc's timeRemap): the sound is heard along that curve, not the speed's
      straight line. `timeRemapOffset` / `timeRemapLength` crop the curve's output clock (a nested film's part of it). */
   timeRemap?: ClipTimeRemap;
@@ -160,19 +160,21 @@ export function fileTime(s: Sound, t: number): number {
 
 /**
  * A sound's gain as its volumeCurve has it, on the film's clock: where it is at `local` seconds into the sound, then
- * each point after it, each as [local seconds, gain]. A straight line in dB is an exponential line in gain, which
- * `exponentialRampToValueAtTime` plays exactly (a fade is a gain of its own, see fades: the two multiply). Empty
+ * each point after it, each as [local seconds, gain, hold?]. A straight line in dB is an exponential line in gain,
+ * which `exponentialRampToValueAtTime` plays exactly (a fade is a gain of its own, see fades: the two multiply). A
+ * step marked `hold` on the curve is played with `setValueAtTime` instead — an instant change, no ramp between. Empty
  * without a curve, so the constant `volume` alone applies.
  */
-export function volumeSteps(s: Sound, local: number): [number, number][] {
+export function volumeSteps(s: Sound, local: number): [number, number, boolean?][] {
   const curve = s.volumeCurve;
   if (!Array.isArray(curve) || curve.length < 2) return [];
   const span = soundSpan(s);
   const shift = remapOf(s) ? remapOffset(s) : 0;
-  const steps: [number, number][] = [[local, volumeAt(s, sourceAt(span, local + shift, { src: s.src }, s.to))]];
-  for (const point of curve) {
+  const steps: [number, number, boolean?][] = [[local, volumeAt(s, sourceAt(span, local + shift, { src: s.src }, s.to))]];
+  for (const [index, point] of curve.entries()) {
     const u = filmAt(span, s.from + point.at) - shift;
-    if (u > local + 1e-6) steps.push([u, volumeAt(s, s.from + point.at)]);
+    /* the marker belongs to the segment LEAVING the previous point, so it is read from curve[index − 1] */
+    if (u > local + 1e-6) steps.push([u, volumeAt(s, s.from + point.at), curve[index - 1]?.interp === 'hold']);
   }
   return steps;
 }
@@ -744,7 +746,12 @@ export class Player {
     /* the floor an exponential ramp can take: −80 dB, under the curve's own −60 (silence to a metre) */
     const floor = 1e-4;
     node.gain.setValueAtTime(Math.max(floor, steps[0][1]), when);
-    for (const [u, g] of steps.slice(1)) node.gain.exponentialRampToValueAtTime(Math.max(floor, g), Math.max(when, ctxAt(s.at + u)));
+    for (const [u, g, hold] of steps.slice(1)) {
+      const at = Math.max(when, ctxAt(s.at + u));
+      /* a hold is a cut: the gain stands at its old value until this frame, then is this value — no ramp in between */
+      if (hold) node.gain.setValueAtTime(Math.max(floor, g), at);
+      else node.gain.exponentialRampToValueAtTime(Math.max(floor, g), at);
+    }
     return node;
   }
 

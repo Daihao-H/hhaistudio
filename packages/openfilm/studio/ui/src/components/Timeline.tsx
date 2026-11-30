@@ -181,7 +181,7 @@ import { inHostPanel, isTypingTarget } from './typing-target';
 import { Popover } from './Popover';
 import { ClipDisc } from './clip-disc/ClipDisc';
 import { VolumeCurveOverlay } from './VolumeCurveOverlay';
-import { volumeCurveEdit } from '@/lib/volume-curve-overlay';
+import { setVolumeCurveInterp, volumeCurveEdit, type VolumeCurvePoint } from '@/lib/volume-curve-overlay';
 import { MarkerGlyph } from './TimelineMarkers';
 import { RecordButton, type RecordButtonProps } from './RecordButton';
 import { SoloButton, TrackResizeHandle } from './timeline-head-extras';
@@ -3567,11 +3567,22 @@ export const Timeline = React.memo(function Timeline({
     if (edits.length) void onEditBlocks(edits);
   }, [onEditBlocks]);
   /** A curve written whole (drag release, a point added or taken out); null deletes it (the constant `volume` is back). */
-  const runVolumeCurve = React.useCallback((block: TimelineBlock, curve: readonly { at: number; gainDb: number }[] | null) => {
+  const runVolumeCurve = React.useCallback((block: TimelineBlock, curve: readonly VolumeCurvePoint[] | null) => {
     if (!onEditOps || !block.clipId) return;
     void onEditOps([{ op: 'props', edits: [volumeCurveEdit(block.clipId, curve)] }], 'history.stepVolumeCurve')
       .then((err) => { if (err) setDropError(err); });
   }, [onEditOps]);
+  /* a right press on a curve point: which segment it rules, and where the menu should appear */
+  const [curveMenu, setCurveMenu] = React.useState<{
+    block: TimelineBlock; curve: readonly VolumeCurvePoint[]; index: number; x: number; y: number;
+  } | null>(null);
+  /** Switch the segment leaving a point between a straight dB line and a hold (a step to the next point). */
+  const runCurveInterp = (interp: 'hold' | 'linear') => {
+    const m = curveMenu;
+    setCurveMenu(null);
+    if (!m) return;
+    runVolumeCurve(m.block, setVolumeCurveInterp(m.curve, m.index, interp));
+  };
   const discDeps = React.useMemo<ClipCommandDeps>(() => ({
     duplicate: async (blocks) => { runDuplicate(blocks); return null; },
     remove: (blocks) => { void magnetRemove(blocks); },
@@ -4293,6 +4304,7 @@ export const Timeline = React.memo(function Timeline({
                     label={`${t('timeline.volumeCurve')}: ${block.title}`}
                     tipOf={(point, selected) => `${t('inspector.gainDb')} ${point.gainDb.toFixed(1)} dB${selected ? ` · ${t('timeline.volumeCurveDelete')}` : ''}`}
                     onCommit={(next) => runVolumeCurve(block, next)}
+                    onInterpMenu={(index, at) => setCurveMenu({ block, curve: volumeCurve, index, ...at })}
                   />
                 ) : null}
                 {/* fade handles on the clip under the pointer, a dot just inside each end, on the bottom of its picture or
@@ -5572,6 +5584,17 @@ export const Timeline = React.memo(function Timeline({
         <ContextMenu x={menu.x} y={menu.y} items={menuItems} onClose={closeMenu} />
       ) : null}
       {rulerMenuAt ? <ContextMenu x={rulerMenuAt.x} y={rulerMenuAt.y} items={rulerMenuAt.items} onClose={() => setRulerMenuAt(null)} /> : null}
+      {/* the segment leaving a volume point: a straight dB line, or a hold that keeps this gain to the next point */}
+      {curveMenu ? (
+        <ContextMenu
+          x={curveMenu.x} y={curveMenu.y}
+          items={[
+            { id: 'linear', label: t('timeline.curveInterp.linear'), checked: curveMenu.curve[curveMenu.index]?.interp !== 'hold', onSelect: () => runCurveInterp('linear') },
+            { id: 'hold', label: t('timeline.curveInterp.hold'), checked: curveMenu.curve[curveMenu.index]?.interp === 'hold', onSelect: () => runCurveInterp('hold') },
+          ]}
+          onClose={() => setCurveMenu(null)}
+        />
+      ) : null}
       {/* the clip disc, over the point of the clip the press was at; the view moving re-asks where that is */}
       {disc && discValues ? (
         <ClipDisc
