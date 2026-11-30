@@ -6,7 +6,8 @@
  *   · `snap` (自动吸附): drags line up with edges and the playhead; off means "it lands exactly where I let go";
  *   · `linkage` (联动): titles, overlays and sounds riding on a main-track clip move with it, and the titles and
  *     overlays go with it (a sound stays);
- *   · `dragCopy` (拖拽复制): the modifier held while dragging a clip to copy it, in Settings › Keyboard shortcuts.
+ *   · `dragCopy` (拖拽复制): the modifier held while dragging a clip to copy it, in Settings › Keyboard shortcuts;
+ *   · `disc` (Ctrl+单击片段的圆盘): which of the disc's six sectors Ctrl+click a clip draws.
  *
  * Clips sharing a `data-link` (a video and its detached sound) are always selected and edited together; ⌥-click picks
  * one alone. The inspector reads the switches too (a slower speed pushes the next clip only with the magnet on), so a
@@ -14,16 +15,24 @@
  */
 import { useSyncExternalStore } from 'react';
 
+import type { ClipCommandId } from './clip-commands.ts';
 import type { Switches } from './timeline-edit.ts';
 
 /** The modifier that copies a clip dragged with it held. */
 export type DragCopyMod = 'alt' | 'ctrl' | 'meta' | 'none';
 export const DRAG_COPY_MODS: readonly DragCopyMod[] = ['alt', 'ctrl', 'meta', 'none'];
 
-export type TimelinePrefs = { snap: boolean; magnet: boolean; linkage: boolean; dragCopy: DragCopyMod; timeRemapSpeedLabels: boolean };
+/** The disc's six commands, in its own order; Settings › Keyboard shortcuts lets a person keep any of them (one at least). */
+export const DISC_COMMANDS: readonly ClipCommandId[] = ['speed', 'volume', 'fade', 'picture', 'duplicate', 'remove'];
+
+export type TimelinePrefs = {
+  snap: boolean; magnet: boolean; linkage: boolean; dragCopy: DragCopyMod; timeRemapSpeedLabels: boolean;
+  /** The sectors Ctrl+click a clip draws (lib/clip-commands). */
+  disc: readonly ClipCommandId[];
+};
 type Pref = 'snap' | 'magnet' | 'linkage' | 'timeRemapSpeedLabels';
 
-const DEFAULTS: TimelinePrefs = { snap: true, magnet: true, linkage: true, dragCopy: 'alt', timeRemapSpeedLabels: false };
+const DEFAULTS: TimelinePrefs = { snap: true, magnet: true, linkage: true, dragCopy: 'alt', timeRemapSpeedLabels: false, disc: DISC_COMMANDS };
 const KEY: Record<keyof TimelinePrefs, string> = {
   snap: 'openfilm.timeline.snap',
   /* new keys: the main track came back on 10-19 with its magnet and linkage, so choices made for the switches before
@@ -32,6 +41,7 @@ const KEY: Record<keyof TimelinePrefs, string> = {
   linkage: 'openfilm.timeline.mainTrackLinkage',
   dragCopy: 'openfilm.timeline.dragCopy',
   timeRemapSpeedLabels: 'openfilm.timeline.timeRemapSpeedLabels',
+  disc: 'openfilm.timeline.disc',
 };
 
 /** Without localStorage (private window), the choices last this session. */
@@ -55,10 +65,26 @@ function readDragCopy(): DragCopyMod {
   return memory.dragCopy ?? DEFAULTS.dragCopy;
 }
 
+/** The disc's commands kept: the six, in the disc's order, and at least one (settings never lets the last go). */
+function readDisc(): readonly ClipCommandId[] {
+  try {
+    const raw = localStorage.getItem(KEY.disc);
+    if (raw != null) {
+      const parsed: unknown = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        const kept = DISC_COMMANDS.filter((id) => parsed.includes(id));
+        if (kept.length) return kept;
+      }
+    }
+  } catch { /* no localStorage, or a value that is not a list: the default */ }
+  const kept = memory.disc;
+  return kept?.length ? kept : DEFAULTS.disc;
+}
+
 export function readTimelinePrefs(): TimelinePrefs {
   current ??= {
     snap: read('snap'), magnet: read('magnet'), linkage: read('linkage'), dragCopy: readDragCopy(),
-    timeRemapSpeedLabels: read('timeRemapSpeedLabels'),
+    timeRemapSpeedLabels: read('timeRemapSpeedLabels'), disc: readDisc(),
   };
   return current;
 }
@@ -84,6 +110,18 @@ export function writeDragCopy(mod: DragCopyMod): void {
     localStorage.setItem(KEY.dragCopy, mod);
   } catch { /* not stored: `memory` has it */ }
   current = { ...readTimelinePrefs(), dragCopy: mod };
+  for (const fn of listeners) fn();
+}
+
+/** The disc's sectors (Settings › Keyboard shortcuts): the last one cannot be taken away. */
+export function writeDiscCommands(ids: readonly ClipCommandId[]): void {
+  const kept = DISC_COMMANDS.filter((id) => ids.includes(id));
+  if (!kept.length) return;
+  memory.disc = kept;
+  try {
+    localStorage.setItem(KEY.disc, JSON.stringify(kept));
+  } catch { /* not stored: `memory` has it */ }
+  current = { ...readTimelinePrefs(), disc: kept };
   for (const fn of listeners) fn();
 }
 

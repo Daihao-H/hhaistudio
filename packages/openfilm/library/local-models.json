@@ -56,8 +56,8 @@
     },
     {
      "path": "models/whisper-small/onnx/decoder_model_merged_quantized.onnx",
-     "bytes": 156750845,
-     "sha256": "ec07c3cbb64172c39791e26ee870a65ac22b458c36722bfe2776b3dbf741e0c9"
+     "bytes": 156780950,
+     "sha256": "fcfc6100dc7339e7507e10f8b274350be7c4f8d8b575f0293f94cc0e156d6d24"
     }
    ]
   },

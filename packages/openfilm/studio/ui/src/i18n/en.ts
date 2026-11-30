@@ -2234,6 +2234,7 @@ export const en = {
   },
   clipDisc: {
     title: 'Clip commands',
+    speed: 'Speed',
     volume: 'Volume',
     fade: 'Fade',
     picture: 'Picture',
@@ -3030,6 +3031,8 @@ export const en = {
       splitModeAll: 'With the split tool, click with it held: every track is cut there',
       snapHold: 'Hold while dragging: snapping is paused',
       copyDrag: "Drag-copy key: hold it while dragging a clip and it is copied where you let go",
+      disc: "Ctrl/⌘+click clip disc",
+      discHint: "Pick the sectors the disc shows on Ctrl/⌘+click. Keep at least one; with none it is a plain click.",
       customName: "Custom {n}",
       scheme: "Shortcut scheme",
       restore: "Restore defaults",

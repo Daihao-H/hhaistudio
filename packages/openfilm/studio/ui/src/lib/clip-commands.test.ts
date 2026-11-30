@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {
   clipCommands, discSectors, sliderAtSpeed, speedAtSlider, toMenuEntry,
   SPEED_SLIDER_MAX, SPEED_SLIDER_MIN,
-  type ClipCommandContext, type ClipCommandDeps,
+  type ClipCommandContext, type ClipCommandDeps, type ClipCommandId,
 } from './clip-commands.ts';
 import type { TimelineBlock } from './timeline-layout.ts';
 
@@ -38,6 +38,18 @@ test('the disc has six sectors in the fixed order, delete last and red', () => {
   assert.deepEqual(ids(clipCommands(deps([])), ctx()), ['speed', 'volume', 'fade', 'picture', 'duplicate', 'remove']);
   const remove = clipCommands(deps([])).find((cmd) => cmd.id === 'remove')!;
   assert.equal(remove.danger, true);
+  assert.equal(clipCommands(deps([])).find((cmd) => cmd.id === 'speed')!.labelKey, 'clipDisc.speed', 'the sector says 变速, not the menu row’s edge-drag words');
+});
+
+test('settings keeps some sectors away: the rest stay in order, delete still last, none means no disc', () => {
+  const cmds = clipCommands(deps([]));
+  const order = (enabled: readonly ClipCommandId[]) => discSectors(cmds, ctx(), enabled).map((cmd) => cmd.id);
+  assert.deepEqual(order(['remove', 'speed', 'volume']), ['speed', 'volume', 'remove']);
+  assert.deepEqual(order(['remove']), ['remove']);
+  assert.deepEqual(order([]), []);
+  /* the filter and the clip's own `shown` agree: an audio clip keeps only the kept sectors it can show */
+  const sound = clip({ kind: 'voice', src: 'v.wav', anchor: { trimFrom: 0, parentStartMs: 0 }, ownAudio: true });
+  assert.deepEqual(discSectors(cmds, ctx({ blocks: [sound], clicked: sound }), ['speed', 'volume', 'fade', 'picture']).map((cmd) => cmd.id), ['speed', 'volume', 'fade']);
 });
 
 test('an audio clip has no picture sector; a still has no speed — and the rest re-spread', () => {

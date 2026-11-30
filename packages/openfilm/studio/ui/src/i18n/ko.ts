@@ -2922,6 +2922,8 @@ export const ko: Words = {
       splitModeAll: '분할 도구에서 누른 채 클릭: 모든 트랙을 그 자리에서 분할',
       snapHold: '드래그 중 누르기: 스냅을 잠시 끔',
       copyDrag: '드래그 복사 키: 누른 채 클립을 드래그하면 놓은 자리에 복사',
+      disc: 'Ctrl/⌘+클릭 클립 원판',
+      discHint: '클립을 Ctrl/⌘+클릭할 때 원판에 표시할 섹터를 고릅니다. 최소 하나는 남겨 두세요(모두 끄면 일반 클릭이 됩니다).',
       customName: "사용자 지정 {n}",
       scheme: "단축키 스킴",
       restore: "기본값 복원",

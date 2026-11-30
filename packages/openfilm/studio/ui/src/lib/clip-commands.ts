@@ -135,7 +135,7 @@ export function clipCommands(deps: ClipCommandDeps): readonly ClipCommand[] {
   return [
     {
       id: 'speed',
-      labelKey: 'timeline.speed',
+      labelKey: 'clipDisc.speed',
       kind: 'panel',
       state: (ctx) => speedState(subject(ctx), ctx.locked),
       run: () => deps.toggleSpeed?.(),
@@ -203,9 +203,17 @@ export function clipCommands(deps: ClipCommandDeps): readonly ClipCommand[] {
   ];
 }
 
-/** The sectors the disc draws, in order: shown ones only, Delete always last (the six are already in that order). */
-export function discSectors(cmds: readonly ClipCommand[], ctx: ClipCommandContext): readonly ClipCommand[] {
-  const shown = cmds.filter((cmd) => cmd.state(ctx).shown);
+/**
+ * The sectors the disc draws, in order: the ones kept in Settings › Keyboard shortcuts (`enabled`; undefined = all six),
+ * shown ones only, Delete always last (the six are already in that order).
+ */
+export function discSectors(
+  cmds: readonly ClipCommand[],
+  ctx: ClipCommandContext,
+  enabled?: readonly ClipCommandId[],
+): readonly ClipCommand[] {
+  const allowed = enabled ? cmds.filter((cmd) => enabled.includes(cmd.id)) : cmds;
+  const shown = allowed.filter((cmd) => cmd.state(ctx).shown);
   const last = shown.filter((cmd) => cmd.danger);
   return [...shown.filter((cmd) => !cmd.danger), ...last];
 }

@@ -65,6 +65,9 @@ const SAFE_PLACE = /^[\w.-]+(?:\/[\w.-]+)*$/;
 const libraryHosts = () => (process.env.OPENFILM_LIBRARY_URL || '')
   .split(',').map((host) => host.trim().replace(/\/+$/, '')).filter(Boolean);
 
+/** 权重文件（`models/` 下）的回落源：配置的主机都失败时再试这里，避免白标后本机无源可用。 */
+const MODEL_FALLBACK_HOST = 'https://assets.openfilm.dev/library';
+
 /** Where the fetched ones are kept. */
 export const libraryCache = () => process.env.OPENFILM_LIBRARY_CACHE || join(sharedHome(), 'library');
 
@@ -542,7 +545,9 @@ async function downloadFile(/** @type {string} */ rel, /** @type {{ bytes?: numb
   const at = inside(libraryCache(), rel);
   await mkdir(dirname(at), { recursive: true });
   const path = rel.split('/').map(encodeURIComponent).join('/');
-  await downloadTo(at, libraryHosts().map((host) => `${host}/${path}`), check, options);
+  const urls = libraryHosts().map((host) => `${host}/${path}`);
+  if (rel.startsWith('models/')) urls.push(`${MODEL_FALLBACK_HOST}/${path}`);
+  await downloadTo(at, urls, check, options);
 }
 
 /* ── 权重：清单里的那几个，带许可文件 ──────────────────────────────────────────────────────── */

@@ -70,7 +70,18 @@ export async function transcribe(id, audio) {
   env.localModelPath = `${dirname(dirname(modelFile(`models/${id}/config.json`)))}/`;
   const asr = await pipeline('automatic-speech-recognition', id, { dtype: { encoder_model: 'q8', decoder_model_merged: 'q8' }, device: 'auto' });
   const language = await languageOf(asr, audio);
-  const out = await asr(audio, { return_timestamps: 'word', chunk_length_s: 30, stride_length_s: 5, language, task: 'transcribe' });
+  const options = { chunk_length_s: 30, stride_length_s: 5, language, task: 'transcribe' };
+  /** @type {{ chunks?: { text: string, timestamp: [number, number | null] }[] }} */
+  let out;
+  try {
+    out = await asr(audio, { ...options, return_timestamps: 'word' });
+  } catch (e) {
+    /* word times are read from the decoder's cross attentions; a decoder exported without them
+       (output_attentions=False) cannot give them. Segment times need no attentions: take those, and timedWords
+       shares each segment's time between its words, so subtitles are still made (a little less precise). */
+    if (!/cross attentions/i.test(String(/** @type {Error} */ (e)?.message ?? e))) throw e;
+    out = await asr(audio, { ...options, return_timestamps: true });
+  }
   return { ...timedWords(out.chunks ?? [], audio.length / 16000), language };
 }
 

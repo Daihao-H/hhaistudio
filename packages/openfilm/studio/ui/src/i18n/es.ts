@@ -2926,6 +2926,8 @@ export const es: Words = {
       splitModeAll: 'Con la herramienta de corte, haz clic con ella pulsada: se cortan todas las pistas ahí',
       snapHold: 'Mantén mientras arrastras: la imantación se pausa',
       copyDrag: 'Tecla de copia al arrastrar: mantenla mientras arrastras un clip y se copia donde lo sueltas',
+      disc: 'Disco al hacer Ctrl/⌘+clic en un clip',
+      discHint: 'Elige los sectores que muestra el disco al hacer Ctrl/⌘+clic. Deja al menos uno; sin ninguno será un clic normal.',
       customName: "Personalizado {n}",
       scheme: "Esquema de atajos",
       restore: "Restablecer valores",

@@ -2234,6 +2234,7 @@ export const zhCN: Words = {
   },
   clipDisc: {
     title: '片段命令',
+    speed: '变速',
     volume: '音量',
     fade: '淡入淡出',
     picture: '画面设置',
@@ -3030,6 +3031,8 @@ export const zhCN: Words = {
       splitModeAll: '分割工具下按住它点击：所有轨道都在这里切开',
       snapHold: '拖动时按住它：暂时关闭吸附',
       copyDrag: '拖拽复制键：按住它拖动片段，松手处即复制一份',
+      disc: 'Ctrl/⌘+单击片段的圆盘',
+      discHint: '勾选 Ctrl/⌘+单击片段时圆盘显示的扇区；至少要保留一项，全关时变回普通单击。',
       customName: "自定义 {n}",
       scheme: "快捷键方案",
       restore: "恢复默认值",

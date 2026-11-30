@@ -24,6 +24,7 @@ import {
   type ClipCommand, type ClipCommandContext, type ClipCommandDeps, type ClipCommandId, type ClipCommandState,
 } from '@/lib/clip-commands';
 import type { TimelineBlock } from '@/lib/timeline-layout';
+import { useTimelinePrefs } from '@/lib/timeline-prefs';
 import { isTypingTarget } from '../typing-target';
 import { FadePanel, SpeedPanel, VolumePanel } from './DiscPanels';
 
@@ -33,6 +34,10 @@ const R_IN = 40;
 const LABEL_R = 70;
 const SIZE = R_OUT * 2 + 16;
 const GAP_DEG = 1.6;
+/** The gap between the disc and its panel, px: bridged so crossing it is not leaving. */
+const PANEL_GAP = 14;
+/** How long after the pointer leaves the disc (and its bridge) the panel closes: time to cross the gap. */
+const CLOSE_MS = 240;
 
 const ICONS: Record<ClipCommandId, React.ReactNode> = {
   speed: <Gauge size={16} />,
@@ -92,20 +97,38 @@ function blockedText(t: (path: string) => string, reason: ClipCommandState['reas
  */
 export function ClipDisc({ at, resolve, anchorKey, blocks, clicked, locked, values, deps, onClose }: ClipDiscProps) {
   const t = useT();
+  const prefs = useTimelinePrefs();
   const cmds = React.useMemo(() => clipCommands(deps), [deps]);
   const ctx: ClipCommandContext = React.useMemo(
     () => ({ blocks, clicked, locked, values }),
     [blocks, clicked, locked, values],
   );
-  const sectors = React.useMemo(() => discSectors(cmds, ctx), [cmds, ctx]);
+  /* the sectors kept in Settings › Keyboard shortcuts; with none left Ctrl+click is a plain click (Timeline) */
+  const sectors = React.useMemo(() => discSectors(cmds, ctx, prefs.disc), [cmds, ctx, prefs.disc]);
   const [pos, setPos] = React.useState(at);
   const [hovered, setHovered] = React.useState<ClipCommandId | null>(null);
   const [panel, setPanel] = React.useState<ClipCommandId | null>(null);
+  /* a panel clicked open stays while the pointer goes to it; a hover-opened one closes when the pointer leaves */
+  const [pinned, setPinned] = React.useState(false);
   const root = React.useRef<HTMLDivElement | null>(null);
+  const closeTimer = React.useRef(0);
   const onCloseRef = React.useRef(onClose);
   onCloseRef.current = onClose;
   const resolveRef = React.useRef(resolve);
   resolveRef.current = resolve;
+
+  /* The panel is not taken down the moment the pointer steps off a sector: it waits out the crossing to the panel,
+     and a pinned panel (clicked open) does not close on leaving at all. */
+  const cancelClose = React.useCallback(() => {
+    if (closeTimer.current) { window.clearTimeout(closeTimer.current); closeTimer.current = 0; }
+  }, []);
+  const leave = React.useCallback(() => {
+    setHovered(null);
+    if (pinned) return;
+    cancelClose();
+    closeTimer.current = window.setTimeout(() => setPanel(null), CLOSE_MS);
+  }, [pinned, cancelClose]);
+  React.useEffect(() => cancelClose, [cancelClose]);
 
   /* The same point of the clip, wherever the view moved to. Keyed on the view alone: `resolve` is a new closure each
      render, and re-asking it on every render would set the position every time. Scroll does not bubble, so it is taken
@@ -130,16 +153,26 @@ export function ClipDisc({ at, resolve, anchorKey, blocks, clicked, locked, valu
   React.useEffect(() => {
     if (!blocks.some((b) => b.id === clicked.id)) onCloseRef.current();
   }, [blocks, clicked.id]);
+  /* settings took every sector away: there is no disc left to show (Timeline starts it again if one comes back) */
+  React.useEffect(() => {
+    if (!sectors.length) onCloseRef.current();
+  }, [sectors.length]);
+
+  React.useEffect(() => { if (!panel) setPinned(false); }, [panel]);
 
   const runSector = React.useCallback((cmd: ClipCommand) => {
     if (!cmd.state(ctx).enabled) return;
     if (cmd.kind === 'panel') {
-      setPanel((cur) => (cur === cmd.id ? null : cmd.id));
+      cancelClose();
+      if (pinned && panel === cmd.id) { setPanel(null); setPinned(false); return; }
+      /* clicked open: pinned until Esc, a press outside, or another sector */
+      setPanel(cmd.id);
+      setPinned(true);
       return;
     }
     cmd.run(ctx);
     onCloseRef.current();
-  }, [ctx]);
+  }, [ctx, pinned, panel, cancelClose]);
 
   /* Esc and 1–6: capture, so the timeline's own Esc (clearing the selection) never sees them. */
   React.useEffect(() => {
@@ -179,11 +212,11 @@ export function ClipDisc({ at, resolve, anchorKey, blocks, clicked, locked, valu
   const start = -Math.PI / 2;
   const title = clicked.title.length > 8 ? `${clicked.title.slice(0, 8)}…` : clicked.title;
   /* the panel hangs on the side with room for it */
-  const panelRight = pos.x + R_OUT + 14 + 236 < window.innerWidth;
-  const active = panel ? cmds.find((c) => c.id === panel) : null;
+  const panelRight = pos.x + R_OUT + PANEL_GAP + 236 < window.innerWidth;
+  const active = panel ? sectors.find((c) => c.id === panel) : null;
   const lengthMs = Math.max(0, clicked.endMs - clicked.startMs);
 
-  if (typeof document === 'undefined') return null;
+  if (typeof document === 'undefined' || !sectors.length) return null;
 
   return createPortal(
     <div
@@ -195,7 +228,8 @@ export function ClipDisc({ at, resolve, anchorKey, blocks, clicked, locked, valu
       /* the shell takes no clicks of its own: the sectors and the panel do */
       className="fixed z-[10055] outline-none"
       style={{ left: pos.x, top: pos.y }}
-      onPointerLeave={() => { setHovered(null); setPanel(null); }}
+      onPointerEnter={cancelClose}
+      onPointerLeave={leave}
       onPointerDown={(e) => e.stopPropagation()}
       onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); }}
     >
@@ -236,8 +270,9 @@ export function ClipDisc({ at, resolve, anchorKey, blocks, clicked, locked, valu
                   /* 只有扇区自己接收指针；svg 的空白与中心圆放行到下面的时间线 */
                   style={{ pointerEvents: 'auto' }}
                   onPointerEnter={() => {
+                    cancelClose();
                     setHovered(cmd.id);
-                    if (state.enabled && cmd.kind === 'panel') setPanel(cmd.id);
+                    if (state.enabled && cmd.kind === 'panel') { setPanel(cmd.id); setPinned(false); }
                   }}
                   onPointerLeave={() => setHovered((cur) => (cur === cmd.id ? null : cur))}
                   onClick={() => runSector(cmd)}
@@ -278,15 +313,32 @@ export function ClipDisc({ at, resolve, anchorKey, blocks, clicked, locked, valu
         </div>
       </div>
 
+      {/* 扇形与面板之间的 14px 空隙用透明热区接上：鼠标从扇区斜向移进面板时不会落在空处 */}
+      {active ? (
+        <div
+          aria-hidden
+          data-disc-bridge=""
+          className="absolute"
+          style={{
+            left: panelRight ? R_OUT : -(R_OUT + PANEL_GAP),
+            top: 0,
+            width: PANEL_GAP,
+            height: 160,
+            transform: 'translateY(-50%)',
+          }}
+          onPointerEnter={cancelClose}
+        />
+      ) : null}
+
       {active && active.kind === 'panel' ? (
         <div
           className="absolute"
           style={{
-            left: panelRight ? R_OUT + 14 : -(R_OUT + 14 + 236),
+            left: panelRight ? R_OUT + PANEL_GAP : -(R_OUT + PANEL_GAP + 236),
             top: 0,
             transform: 'translateY(-50%)',
           }}
-          onPointerEnter={() => setPanel(active.id)}
+          onPointerEnter={() => { cancelClose(); setPanel(active.id); }}
         >
           {active.id === 'speed' ? (
             <SpeedPanel

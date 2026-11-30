@@ -3930,7 +3930,8 @@ export const Timeline = React.memo(function Timeline({
                       setSelected(inGroup ? current.filter((id) => !own.includes(id)) : [...new Set([...current, ...own])]);
                       return;
                     }
-                    if (discOpens(intent, false)) {
+                    /* with every sector turned off in Settings › Keyboard shortcuts there is no disc: this is a plain click */
+                    if (discOpens(intent, false) && prefs.disc.length > 0) {
                       if (!inGroup) setSelected(own);
                       beginDisc(block, e, inGroup ? current : own);
                       return;

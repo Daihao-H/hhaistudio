@@ -17,12 +17,21 @@ import {
   keymapFor, restoreDefaults, withKey, withoutKeys, type ActionId, type CustomSlot, type KeyPrefs, type KeyTab, type SchemeId,
 } from '@/lib/keymap';
 import { MAC, saveKeyPrefs, useKeyPrefs } from '@/lib/keymap-store';
-import { DRAG_COPY_MODS, useTimelinePrefs, writeDragCopy, type DragCopyMod } from '@/lib/timeline-prefs';
+import {
+  DISC_COMMANDS, DRAG_COPY_MODS, useTimelinePrefs, writeDiscCommands, writeDragCopy, type DragCopyMod,
+} from '@/lib/timeline-prefs';
+import type { ClipCommandId } from '@/lib/clip-commands';
 import { SettingsSelect } from './SettingsSelect';
-import { SettingsButton, SettingsPage, SettingsSegmented, settingsError } from './ui';
+import { SettingsButton, SettingsPage, SettingsSegmented, SettingsSwitch, settingsError } from './ui';
 
 /** The built-in schemes are named for the app whose keys they give. */
 const SCHEME_NAMES: Record<(typeof BUILT_IN_SCHEMES)[number], string> = { openfilm: 'HHAIStudio', premiere: 'Premiere Pro', fcp: 'Final Cut Pro X' };
+
+/** The disc's six sectors, by the names the disc itself uses (lib/clip-commands). */
+const DISC_LABELS: Record<ClipCommandId, string> = {
+  speed: 'clipDisc.speed', volume: 'clipDisc.volume', fade: 'clipDisc.fade',
+  picture: 'clipDisc.picture', duplicate: 'stageMenu.duplicate', remove: 'timeline.removeBlock',
+};
 
 /** A row: its words and keys; `held`: combinations pressed while another is held (K, then J). */
 type Row = { id: string; label: string; keys: readonly string[]; action?: ActionId; held?: readonly (readonly string[])[] };
@@ -263,17 +272,45 @@ export function ShortcutsSection() {
         <SettingsSelect<SchemeId> label={t('settings.shortcuts.scheme')} value={draft.scheme} options={schemeOptions} onChange={chooseScheme} width={200} />
       </div>
       {tab === 'timeline' ? (
-        /* the modifier a dragged clip is copied with: a drag's key, so it is read from the drag, not a scheme */
-        <div className="mb-4 flex min-h-[36px] items-center justify-between gap-4 border-b border-[var(--border)] pb-3">
-          <span className="min-w-0 text-[14px] leading-snug text-[var(--text)]">{t('settings.shortcuts.copyDrag')}</span>
-          <SettingsSelect<DragCopyMod>
-            label={t('settings.shortcuts.copyDrag')}
-            value={prefs.dragCopy}
-            options={DRAG_COPY_MODS.map((mod) => ({ value: mod, label: mod === 'alt' ? 'Alt' : mod === 'ctrl' ? 'Ctrl' : mod === 'meta' ? (MAC ? '⌘' : 'Win') : t('settings.shortcuts.none') }))}
-            onChange={writeDragCopy}
-            width={110}
-          />
-        </div>
+        <>
+          {/* the modifier a dragged clip is copied with: a drag's key, so it is read from the drag, not a scheme */}
+          <div className="mb-4 flex min-h-[36px] items-center justify-between gap-4 border-b border-[var(--border)] pb-3">
+            <span className="min-w-0 text-[14px] leading-snug text-[var(--text)]">{t('settings.shortcuts.copyDrag')}</span>
+            <SettingsSelect<DragCopyMod>
+              label={t('settings.shortcuts.copyDrag')}
+              value={prefs.dragCopy}
+              options={DRAG_COPY_MODS.map((mod) => ({ value: mod, label: mod === 'alt' ? 'Alt' : mod === 'ctrl' ? 'Ctrl' : mod === 'meta' ? (MAC ? '⌘' : 'Win') : t('settings.shortcuts.none') }))}
+              onChange={writeDragCopy}
+              width={110}
+            />
+          </div>
+          {/* which sectors Ctrl+click a clip draws; the last one cannot be taken away */}
+          <div className="mb-4 border-b border-[var(--border)] pb-3">
+            <div className="flex min-h-[36px] items-start justify-between gap-4">
+              <span className="min-w-0 text-[14px] leading-snug text-[var(--text)]">{t('settings.shortcuts.disc')}</span>
+              <span className="max-w-[320px] text-right text-[12.5px] leading-snug text-[var(--text-faint)]">{t('settings.shortcuts.discHint')}</span>
+            </div>
+            <div className="@container">
+              <div className="grid grid-cols-1 gap-x-8 @xl:grid-cols-2">
+                {DISC_COMMANDS.map((id) => {
+                  const on = prefs.disc.includes(id);
+                  const label = t(DISC_LABELS[id]);
+                  return (
+                    <div key={id} className="flex min-h-[36px] items-center justify-between gap-4">
+                      <span className="min-w-0 text-[13.5px] leading-snug text-[var(--text-muted)]">{label}</span>
+                      <SettingsSwitch
+                        checked={on}
+                        disabled={on && prefs.disc.length === 1}
+                        label={label}
+                        onChange={(next) => writeDiscCommands(next ? [...prefs.disc, id] : prefs.disc.filter((kept) => kept !== id))}
+                      />
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+        </>
       ) : null}
       {notice ? <p role="status" className="mb-3 text-[13.5px] leading-relaxed text-[var(--text-muted)]">{notice}</p> : null}
       <div className="@container">
