@@ -3,11 +3,19 @@
 依据：`docs/spec/1.0.7-optimization/spec.md`
 执行前置：工作区干净；每个任务独立 commit；每次改完先跑对应测试与 `tsc`。
 
+## 进度
+
+- [x] T1 圆盘：淡入淡出 → 生成字幕
+- [x] T2 ASR 模型缺失文案与取消收尾
+- [x] T3 PERF-01 基准脚本与文档
+- [x] T4 PERF-03 缓存 2GB LRU
+- [x] T5 联调、重建与版本
+
 ---
 
 ## T1（P0）圆盘：淡入淡出 → 生成字幕
 
-**状态**：待执行
+**状态**：已完成
 **依赖**：无
 **涉及文件**
 - `packages/openfilm/studio/ui/src/lib/clip-commands.ts`
@@ -45,7 +53,7 @@
 
 ## T2（P0）ASR 收尾：模型缺失文案 + 取消验证 + 记录
 
-**状态**：待执行
+**状态**：已完成
 **依赖**：T1（取消链路的客户端部分）
 **涉及文件**
 - `packages/openfilm/studio/server/providers/local.mjs`
@@ -67,7 +75,7 @@
 
 ## T3（P0）PERF-01：打开基准脚本与基线文档
 
-**状态**：待执行
+**状态**：已完成
 **依赖**：无
 **涉及文件**
 - 新增 `scripts/perf-open.mjs`
@@ -88,7 +96,7 @@
 
 ## T4（P0）PERF-03：缓存 2GB LRU
 
-**状态**：待执行
+**状态**：已完成
 **依赖**：T3（用同一基准复测）
 **涉及文件**
 - `packages/openfilm/studio/server/derived.mjs`
@@ -110,7 +118,7 @@
 
 ## T5（P1）联调、重建与版本
 
-**状态**：待执行
+**状态**：已完成
 **依赖**：T1–T4
 **步骤**
 1. 跑 T1–T4 全部测试与 UI `tsc`。
