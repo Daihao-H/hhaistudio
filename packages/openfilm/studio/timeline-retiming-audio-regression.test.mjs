@@ -11,6 +11,9 @@ import { startStudio } from './server/server.mjs';
 
 const hasFfmpeg = (() => { try { execFileSync('ffmpeg', ['-version'], { stdio: 'ignore' }); return true; } catch { return false; } })();
 
+/* the picture is 25 fps and the timeline snaps to frames: half a second is 12.5 frames, so 0.48 or 0.52 is the drop */
+const halfFrame = 0.5 / 25 + 1e-6;
+
 test('Studio preserves a 2x clip when enabling remapping and applies an audio overlap crossfade after Shift-dragging', {
   timeout: 120_000,
   skip: !hasFfmpeg && 'no ffmpeg',
@@ -95,7 +98,7 @@ test('Studio preserves a 2x clip when enabling remapping and applies an audio ov
     await page.mouse.move(aBox.x + aBox.width * 0.75, aBox.y + aBox.height / 2, { steps: 8 });
     await page.mouse.up();
     await page.keyboard.up('Shift');
-    await until(async () => Math.abs(((await clips()).find((clip) => clip.id === 'a')?.at ?? 0) - 0.5) < 0.02, 'Shift-dragging moves the audio into a half-second overlap');
+    await until(async () => Math.abs(((await clips()).find((clip) => clip.id === 'a')?.at ?? 0) - 0.5) < halfFrame, 'Shift-dragging moves the audio into a half-second overlap');
     const moved = await clips();
     assert.equal(moved.find((clip) => clip.id === 'a').fade, undefined, 'the audio overlap stays eligible for automatic fades');
     assert.equal(moved.find((clip) => clip.id === 'b').fade, undefined);
@@ -108,8 +111,8 @@ test('Studio preserves a 2x clip when enabling remapping and applies an audio ov
       return first?.fade?.[1] > 0.4 && second?.fade?.[0] > 0.4;
     }, 'the film preview applies the half-second crossfade');
     const sounds = await frame.locator('body').evaluate(() => window.__filmSounds());
-    assert.ok(Math.abs(sounds.find((sound) => sound.clip === 'a').fade[1] - 0.5) < 0.02);
-    assert.ok(Math.abs(sounds.find((sound) => sound.clip === 'b').fade[0] - 0.5) < 0.02);
+    assert.ok(Math.abs(sounds.find((sound) => sound.clip === 'a').fade[1] - 0.5) < halfFrame);
+    assert.ok(Math.abs(sounds.find((sound) => sound.clip === 'b').fade[0] - 0.5) < halfFrame);
     const spans = await frame.locator('body').evaluate(() => window.__filmSpans());
     assert.ok(Math.abs(spans.find((span) => span.id === 'fast').end - 2) < 0.001, 'the preview keeps the 2x clip at two seconds');
     assert.deepEqual(errors, [], 'the regression flow has no browser errors');
