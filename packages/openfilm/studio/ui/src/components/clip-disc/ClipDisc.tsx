@@ -62,6 +62,8 @@ export interface ClipDiscProps {
   locked: boolean;
   /** The clip pressed's own transcription runs now: its sector is the way to call it off. */
   transcribing?: boolean;
+  /** How far it has got, 0–100 (a local one is heard in windows); absent: not known yet. */
+  transcribingPct?: number | null;
   /** Another clip is being transcribed: this disc's subtitle sector waits, greyed. */
   subtitleBusy?: boolean;
   /** The values the panels start at, as the timeline draws them. */
@@ -100,7 +102,7 @@ function blockedText(t: (path: string) => string, reason: ClipCommandState['reas
 /**
  * The disc. `at` is the press point; everything it shows comes from the command table.
  */
-export function ClipDisc({ at, resolve, anchorKey, blocks, clicked, locked, transcribing, subtitleBusy, values, deps, onClose }: ClipDiscProps) {
+export function ClipDisc({ at, resolve, anchorKey, blocks, clicked, locked, transcribing, transcribingPct, subtitleBusy, values, deps, onClose }: ClipDiscProps) {
   const t = useT();
   const prefs = useTimelinePrefs();
   const cmds = React.useMemo(() => clipCommands(deps), [deps]);
@@ -297,6 +299,8 @@ export function ClipDisc({ at, resolve, anchorKey, blocks, clicked, locked, tran
           const y = SIZE / 2 + LABEL_R * Math.sin(mid);
           const hot = hovered === cmd.id && state.enabled;
           const color = !state.enabled ? 'var(--text-faint)' : cmd.danger ? 'var(--err)' : hot ? 'var(--accent)' : 'var(--text)';
+          /* the subtitle it is making now, and how far it has come: heard in windows, it can say that */
+          const heard = cmd.id === 'subtitle' && transcribing && transcribingPct != null ? `${t('clipDisc.transcribing')} ${Math.round(transcribingPct)}%` : null;
           return (
             <div
               key={cmd.id}
@@ -304,7 +308,7 @@ export function ClipDisc({ at, resolve, anchorKey, blocks, clicked, locked, tran
               style={{ left: x, top: y, transform: 'translate(-50%, -50%)', color }}
             >
               {ICONS[cmd.id]}
-              <span className="text-[10.5px] font-medium leading-none">{t(cmd.labelKey)}</span>
+              <span className="text-[10.5px] font-medium leading-none">{heard ?? t(cmd.labelKey)}</span>
             </div>
           );
         })}

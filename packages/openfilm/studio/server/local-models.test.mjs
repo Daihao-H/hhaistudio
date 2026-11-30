@@ -341,3 +341,19 @@ test('the run status of a task that is not running', async () => {
   assert.equal(ext.status, 404);
 });
 
+/** A transcription long enough to be heard in windows says where it has got to (providers/local.mjs reports it). */
+test('a transcription reports how far it has got, and says nothing of one that is not running', async () => {
+  const { beginTask, endTask, reportTask } = await import('../../src/task-progress.mjs');
+  const idle = /** @type {any} */ (await (await fetch(`${base}/transcribe-progress/nothing-running`)).json());
+  assert.deepEqual(idle, { phase: 'idle', pct: 0 });
+  beginTask('t-progress', 'analyse');
+  try {
+    reportTask('t-progress', 'analyse', 33.4);
+    let at = /** @type {any} */ (await (await fetch(`${base}/transcribe-progress/t-progress`)).json());
+    assert.deepEqual([at.phase, at.pct], ['analyse', 33]);
+    reportTask('t-progress', 'analyse', 67);
+    at = await (await fetch(`${base}/transcribe-progress/t-progress`)).json();
+    assert.equal(at.pct, 67);
+  } finally { endTask('t-progress'); }
+});
+

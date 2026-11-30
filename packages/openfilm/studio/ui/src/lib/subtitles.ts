@@ -53,16 +53,28 @@ export async function fetchFilmCaptions(projectId: string, signal?: AbortSignal)
 /** How making subtitles went: `needsTranscriber` when no service can transcribe (the error says so). */
 export type SubtitleTranscribeResult = { ok: boolean; error?: string; needsTranscriber?: boolean };
 
-/** Transcribe the speech heard in the film that has no transcript yet (each gets a WebVTT beside it); `srcs`: those files alone. */
-export async function requestSubtitleTranscription(projectId: string, srcs?: readonly string[], signal?: AbortSignal): Promise<SubtitleTranscribeResult> {
+/**
+ * Transcribe the speech heard in the film that has no transcript yet (each gets a WebVTT beside it); `srcs`: those files
+ * alone. `taskId`: where a local transcription says how far it has got (fetchTranscribeProgress polls it).
+ */
+export async function requestSubtitleTranscription(projectId: string, srcs?: readonly string[], signal?: AbortSignal, taskId?: string): Promise<SubtitleTranscribeResult> {
   try {
+    const body = { ...(srcs ? { srcs } : {}), ...(taskId ? { taskId } : {}) };
     const res = await fetch(subtitlesApi(projectId, 'subtitles/transcribe'), {
-      method: 'POST', ...(srcs ? { headers: { 'content-type': 'application/json' }, body: JSON.stringify({ srcs }) } : {}), signal,
+      method: 'POST', ...(srcs || taskId ? { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) } : {}), signal,
     });
-    const body = await res.json().catch(() => null) as { failed?: { error: string }[]; error?: string; code?: string } | null;
-    if (!res.ok) return { ok: false, error: body?.failed?.[0]?.error ?? body?.error ?? `HTTP ${res.status}`, ...(body?.code === 'no-transcriber' ? { needsTranscriber: true } : {}) };
-    return body?.failed?.length ? { ok: false, error: body.failed[0]!.error } : { ok: true };
+    const answer = await res.json().catch(() => null) as { failed?: { error: string }[]; error?: string; code?: string } | null;
+    if (!res.ok) return { ok: false, error: answer?.failed?.[0]?.error ?? answer?.error ?? `HTTP ${res.status}`, ...(answer?.code === 'no-transcriber' ? { needsTranscriber: true } : {}) };
+    return answer?.failed?.length ? { ok: false, error: answer.failed[0]!.error } : { ok: true };
   } catch (error) {
     return { ok: false, error: error instanceof Error ? error.message : String(error) };
   }
+}
+
+/** How far a transcription has got, 0–100; `phase: 'idle'` when nothing of that task runs (or it is done). */
+export async function fetchTranscribeProgress(taskId: string): Promise<{ phase: string; pct: number } | null> {
+  try {
+    const res = await fetch(`/api/local-models/transcribe-progress/${encodeURIComponent(taskId)}`);
+    return res.ok ? await res.json() as { phase: string; pct: number } : null;
+  } catch { return null; }
 }

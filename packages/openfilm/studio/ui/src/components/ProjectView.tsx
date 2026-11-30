@@ -125,6 +125,7 @@ import { addCue, cueRule, placeCues, setCueRule, shifted, withIds } from '@/lib/
 import { cueClipId, cueEditOf, cueOf, cueStandIn, isCueClip, withCueBlocks, type KeptCue } from '@/lib/caption-blocks';
 
 import { useFilmSubtitles } from '@/lib/use-film-subtitles';
+import { fetchTranscribeProgress } from '@/lib/subtitles';
 import { DEFAULT_INSPECTOR, DOCK_GAP, DockPaneDivider, MIN_DOCK_H, MIN_INSPECTOR, MIN_STAGE_H, MIN_VIEWER, PaneDivider } from './PaneDivider';
 import { defaultWorkspace, readWorkspacePage, workspaceChatWidth, workspaceGeometry, writeWorkspacePage, type WorkspaceLayout, type WorkspacePage } from '@/lib/workspaces';
 import { useWorkspaceDraft, useWorkspaceLayouts } from '@/lib/use-workspaces';
@@ -5484,20 +5485,31 @@ export function ProjectView({ projectId, onProject, onLeave }: {
   }, [subs, heardClips, captionPicked, captionsFromSpeech, translateTrack, projectId, toast, t]);
   /* the disc's Subtitle sector: one clip's own sound transcribed, cancellable by pressing the sector again */
   const [transcribingClipSrc, setTranscribingClipSrc] = React.useState<string | null>(null);
+  /** How far this transcription has got, 0–100 (a local one: it is heard in windows and says so); null: unknown. */
+  const [transcribingPct, setTranscribingPct] = React.useState<number | null>(null);
   const transcribeAbort = React.useRef<AbortController | null>(null);
   const transcribeClip = React.useCallback(async (block: TimelineBlock) => {
     if (!block.src || transcribeAbort.current) return;
     const ctrl = new AbortController();
     transcribeAbort.current = ctrl;
+    const taskId = crypto.randomUUID();
     setTranscribingClipSrc(block.src);
+    setTranscribingPct(null);
+    const poll = window.setInterval(() => {
+      if (ctrl.signal.aborted) return;
+      void fetchTranscribeProgress(taskId).then((at) => {
+        if (at && at.phase !== 'idle' && !ctrl.signal.aborted) setTranscribingPct(at.pct);
+      });
+    }, 500);
     try {
-      const r = await subs.transcribe([block.src], ctrl.signal);
+      const r = await subs.transcribe([block.src], ctrl.signal, taskId);
       if (!r.ok && !ctrl.signal.aborted) {
         setSubtitleProblem({ text: r.error ?? '', connect: !!r.needsTranscriber });
         if (r.error) toast.showError(r.error);
       }
     } finally {
-      if (transcribeAbort.current === ctrl) { transcribeAbort.current = null; setTranscribingClipSrc(null); }
+      window.clearInterval(poll);
+      if (transcribeAbort.current === ctrl) { transcribeAbort.current = null; setTranscribingClipSrc(null); setTranscribingPct(null); }
     }
   }, [subs, toast]);
   const cancelTranscribeClip = React.useCallback(() => transcribeAbort.current?.abort(), []);
@@ -6119,6 +6131,7 @@ export function ProjectView({ projectId, onProject, onLeave }: {
                     onTranscribeClip={(block) => { if (structureLocked) { lockNote(); return; } void transcribeClip(block); }}
                     onCancelTranscribeClip={cancelTranscribeClip}
                     transcribingSrc={transcribingClipSrc}
+                    transcribingPct={transcribingPct}
                     onDuplicate={(blocks) => (structureLocked ? Promise.resolve(lockNote()) : duplicateBlocks(blocks))}
                     onPlayRange={playRange}
                     thumbs={shownThumbs}

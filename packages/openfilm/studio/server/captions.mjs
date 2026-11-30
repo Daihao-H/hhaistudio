@@ -394,8 +394,8 @@ export async function translateFilmSubtitles(root, language, options) {
 
 /**
  * Transcribes one source of the project (writing its transcript), or throws an Error saying why it could not (no
- * service for it: `code: 'not-connected'`).
- * @typedef {(root: string, src: string, signal: AbortSignal) => Promise<void>} Transcribe
+ * service for it: `code: 'not-connected'`). `taskId`: where a service that says how far it has got reports it.
+ * @typedef {(root: string, src: string, signal: AbortSignal, taskId?: string) => Promise<void>} Transcribe
  */
 
 export const CONNECT_TRANSCRIBER = 'Connect a service that transcribes in Studio: Settings (the HHAIStudio logo at the top left) → Services.';
@@ -408,8 +408,8 @@ export const CONNECT_TRANSCRIBER = 'Connect a service that transcribes in Studio
  *                              subtitle of the line (a cue's `part`); empty text takes it out)
  *   GET  subtitles             → { style: FilmSubtitleStyle | null } (null: never changed)
  *   PUT  subtitles             { style } → { style } (as kept)
- *   POST subtitles/transcribe  { srcs? } → { transcribed, failed } for the speech heard with no transcript yet (of
- *                              those files alone, when given); 409 { error, code:
+ *   POST subtitles/transcribe  { srcs?, taskId? } → { transcribed, failed } for the speech heard with no transcript yet
+ *                              (of those files alone, when given); 409 { error, code:
  *                              'no-transcriber' } when no service can
  *   POST subtitles/translate   { language } → translateFilmSubtitles' result (502 when every voice failed);
  *                              409 { error, code: 'no-translator' } when no provider can translate
@@ -445,8 +445,10 @@ export async function captionRoutes(req, res, root, rest, { translate = async ()
     const controller = new AbortController();
     res.once('close', () => { if (!res.writableEnded) controller.abort(); });
     const { untranscribed } = await filmCaptions(root);
-    const { srcs } = /** @type {{ srcs?: unknown }} */ (await readJson(req).catch(() => ({})));
+    const { srcs, taskId } = /** @type {{ srcs?: unknown, taskId?: unknown }} */ (await readJson(req).catch(() => ({})));
     const only = Array.isArray(srcs) ? new Set(srcs.map(String)) : null;
+    /** where a local transcription says how far it has got (providers/local.mjs): polled at transcribe-progress */
+    const at = typeof taskId === 'string' ? taskId : undefined;
     /** @type {{ transcribed: string[], failed: { src: string, error: string }[] }} */
     const out = { transcribed: [], failed: [] };
     for (const src of untranscribed.filter((s) => !only || only.has(s))) {
@@ -454,7 +456,7 @@ export async function captionRoutes(req, res, root, rest, { translate = async ()
       if (await transcriptIsCurrent(root, src) && !(await outlastsItsFile(root, src))) continue;
       if (!transcribe) throw new HttpError(409, CONNECT_TRANSCRIBER, { code: 'no-transcriber' });
       try {
-        await transcribe(root, src, controller.signal);
+        await transcribe(root, src, controller.signal, at);
         out.transcribed.push(src);
       } catch (e) {
         if (/** @type {{ code?: unknown }} */ (e)?.code === 'not-connected') throw new HttpError(409, CONNECT_TRANSCRIBER, { code: 'no-transcriber' });

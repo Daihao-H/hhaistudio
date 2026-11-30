@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { oneScript, piecesOf, timedWords } from './local-asr.mjs';
+import { mergeWindows, oneScript, piecesOf, timedWords, windowPlan } from './local-asr.mjs';
 
 test('Chinese is timed character by character, the piece\'s time shared; marks go with the word before them, full-width', () => {
   const { text, words } = timedWords([
@@ -27,6 +27,31 @@ test('a transcript drifting between simplified and traditional Chinese is kept i
   assert.equal(oneScript('为了不再剪视频，說不清的地方')('說不清的地方'), '说不清的地方');
   assert.equal(oneScript('說不清的地方，視頻也一樣，说')('说'), '說');
   assert.equal(oneScript('give ideas a place')('a place'), 'a place');
+});
+
+test('a recording up to 30 s is heard in one window; a longer one in 30 s windows, each 5 s before the last ended', () => {
+  const at = (/** @type {number} */ seconds) => seconds * 16000;
+  assert.deepEqual(windowPlan(at(5)), { starts: [0], total: 1 });
+  assert.deepEqual(windowPlan(at(30)), { starts: [0], total: 1 });
+  /* 60 s: 0–30, 25–55, then 50–60 (short) */
+  assert.deepEqual(windowPlan(at(60)), { starts: [0, at(25), at(50)], total: 3 });
+  /* 90 s: 0–30, 25–55, 50–80, 75–90 */
+  assert.deepEqual(windowPlan(at(90)), { starts: [0, at(25), at(50), at(75)], total: 4 });
+});
+
+test('windows are one transcript: times moved to the recording, each word kept by the window whose middle heard it', () => {
+  const merged = mergeWindows([
+    { start: 0, chunks: [{ text: ' a', timestamp: [0, 1] }, { text: ' b', timestamp: [24, 26] }, { text: ' c', timestamp: [28, 29.5] }] },
+    { start: 25 * 16000, chunks: [{ text: ' b', timestamp: [0, 1.2] }, { text: ' d', timestamp: [5, 6] }] },
+  ]);
+  /* the first window owns to 25 + 2.5 s: 'c' (28) is the next window's, and its 'b' (25) is the first one's */
+  assert.deepEqual(merged, [
+    { text: ' a', timestamp: [0, 1] },
+    { text: ' b', timestamp: [24, 26] },
+    { text: ' d', timestamp: [30, 31] },
+  ]);
+  /* and through timedWords, the same transcript they would make heard at once */
+  assert.equal(timedWords(merged, 31).text, 'a b d');
 });
 
 test('the runtime is told its folder as a path its threads read, and on Windows as a file: address on one thread', async () => {

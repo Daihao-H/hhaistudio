@@ -757,6 +757,8 @@ export interface TimelineProps {
   onCancelTranscribeClip?: () => void;
   /** The src being transcribed now, so the disc can say "press again to stop" and other clips wait. */
   transcribingSrc?: string | null;
+  /** How far that transcription has got, 0–100 (a local one: heard in windows); absent: not known yet. */
+  transcribingPct?: number | null;
   /** The ruler menu's Play range: from the range's start, stopping at its end. */
   onPlayRange?: (range: FilmRange) => void;
   totalMs: number;
@@ -1149,6 +1151,7 @@ export const Timeline = React.memo(function Timeline({
   onTranscribeClip,
   onCancelTranscribeClip,
   transcribingSrc,
+  transcribingPct,
   onPlayRange,
   totalMs,
   timeMs,
@@ -5571,6 +5574,7 @@ export const Timeline = React.memo(function Timeline({
           clicked={disc.clicked}
           locked={disc.locked}
           transcribing={Boolean(transcribingSrc && disc.clicked.src === transcribingSrc)}
+          transcribingPct={transcribingSrc && disc.clicked.src === transcribingSrc ? transcribingPct : null}
           subtitleBusy={Boolean(transcribingSrc)}
           values={discValues}
           deps={discDeps}

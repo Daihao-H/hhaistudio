@@ -25,6 +25,7 @@ import { modelPathOf } from '../../../src/model-registry.mjs';
 import { readPrefs } from '../prefs.mjs';
 import { LocalError } from '../../../src/local-errors.mjs';
 import { beginCutout, endCutout, reportCutout } from '../../../src/cutout-progress.mjs';
+import { beginTask, endTask, reportTask } from '../../../src/task-progress.mjs';
 import { breezeEngine } from '../breeze.mjs';
 import { INDEXXTS_ID, indexttsEngine } from '../indextts.mjs';
 import { generateImage, mossReadyNow } from '../moss.mjs';
@@ -179,10 +180,27 @@ export default {
       if (verb === 'asr') {
         const src = needed(args, 'src');
         const samples = join(tmp, 'speech.f32');
+        const taskId = typeof args.taskId === 'string' ? args.taskId : '';
         ctx.say(`Transcribing on this computer with ${model.name}…`);
         await ffmpeg(['-i', join(ctx.root, src), '-vn', '-ac', '1', '-ar', '16000', '-f', 'f32le', samples], { what: 'reading the speech' }).done;
         const seconds = (await readFile(samples)).length / 4 / 16000;
-        const { text, words } = /** @type {{ text: string, words: { token: string, start: number, end: number }[] }} */ (await runLocal(['asr', model.id, samples], ctx.signal));
+        /* where it has got to, for the UI polling `/api/local-models/transcribe-progress/<taskId>`: a long recording
+           is heard in windows, and each one says so */
+        beginTask(taskId, 'analyse');
+        let heard;
+        try {
+          heard = /** @type {{ text: string, words: { token: string, start: number, end: number }[] }} */ (await runLocal(['asr', model.id, samples], ctx.signal,
+            (line) => {
+              if (!line.startsWith('@@progress ')) return;
+              try {
+                const at = JSON.parse(line.slice(11));
+                if (at && Number.isFinite(Number(at.pct))) reportTask(taskId, 'analyse', Number(at.pct));
+              } catch { /* not ours: ignored */ }
+            }));
+        } finally {
+          endTask(taskId);
+        }
+        const { text, words } = heard;
         return {
           files: [],
           index: [{ src, dur: round(seconds), text, words, transcribed: true }],

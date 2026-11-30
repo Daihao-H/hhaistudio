@@ -677,11 +677,11 @@ async function providerTranslator(root) {
  * @returns {Promise<import('./captions.mjs').Transcribe>}
  */
 export async function subtitleTranscriber() {
-  return async (root, src, signal) => {
+  return async (root, src, signal, taskId) => {
     if (!(await chooseProvider('asr', { settings: await providerSettings() }).catch(() => null))) {
       throw Object.assign(new Error(notConnected(['asr'])), { code: 'not-connected' });
     }
-    await runGet(root, 'asr', { src }, { yes: true, signal });
+    await runGet(root, 'asr', { src, ...(taskId ? { taskId } : {}) }, { yes: true, signal });
   };
 }
 

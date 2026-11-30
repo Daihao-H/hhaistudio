@@ -57,32 +57,102 @@ async function transformers() {
 }
 
 /** @typedef {{ token: string, start: number, end: number }} Word */
+/** @typedef {{ text: string, timestamp: [number, number | null] }} Piece */
+
+/** A window Whisper hears at once, and how much of it the next window hears again: 16 kHz samples. */
+const WINDOW = 30 * 16000;
+const STRIDE = 5 * 16000;
+
+/**
+ * The windows a recording is transcribed in, in samples. One window covers a recording of up to 30 s; a longer one is
+ * heard 30 s at a time, each window starting 5 s before the last one ended — the overlap lets a word cut by an edge be
+ * heard whole by the window that has it inside (the same 30 s / 5 s transformers.js uses by itself).
+ * @param {number} samples @param {{ window?: number, stride?: number }} [sizes]
+ */
+export function windowPlan(samples, { window: size = WINDOW, stride = STRIDE } = {}) {
+  if (samples <= size) return { starts: [0], total: 1 };
+  /** @type {number[]} */
+  const starts = [];
+  const step = size - stride;
+  for (let at = 0; ; at += step) {
+    starts.push(at);
+    if (at + size >= samples) break;
+  }
+  return { starts, total: starts.length };
+}
+
+/**
+ * The windows, heard one by one, as one transcript: each window's pieces moved to where it was cut from the recording,
+ * and each word kept by the one window that owns its time. A window owns its middle — from half a stride in to half a
+ * stride before the next window starts — so the two windows that heard a word in their overlap say it once, and a word
+ * cut by a window's edge is taken from the window that heard it whole (the first window owns from the start of the
+ * recording, the last to its end).
+ * @param {{ start: number, chunks: Piece[] }[]} slices `start`: the window's first sample
+ * @param {{ stride?: number }} [sizes] samples
+ * @returns {Piece[]}
+ */
+export function mergeWindows(slices, { stride = STRIDE } = {}) {
+  /** @type {Piece[]} */
+  const out = [];
+  const trim = stride / 16000 / 2;
+  for (let i = 0; i < slices.length; i += 1) {
+    const { start, chunks } = slices[i];
+    const offset = start / 16000;
+    const from = i === 0 ? 0 : offset + trim;
+    const to = slices[i + 1] ? slices[i + 1].start / 16000 + trim : Infinity;
+    for (const chunk of chunks) {
+      const [heard, to_] = chunk.timestamp;
+      const begin = (Number.isFinite(heard) ? heard : 0) + offset;
+      if (begin < from || begin >= to) continue;
+      out.push({ text: chunk.text, timestamp: [begin, Number.isFinite(to_) ? Math.max(begin, /** @type {number} */ (to_) + offset) : null] });
+    }
+  }
+  return out;
+}
 
 /**
  * What was said in `audio` (16 kHz mono samples), with each word's (each Chinese or Japanese character's) start and end
  * in seconds, its text, and the language it is in (a code: zh, en, ja…), by the model `id`.
- * @param {string} id @param {Float32Array} audio
+ * `onProgress` (0–100) is told after each window a long recording is heard in: transformers.js keeps no such callback,
+ * so the windows are cut here.
+ * @param {string} id @param {Float32Array} audio @param {{ onProgress?: (pct: number) => void }} [options]
  * @returns {Promise<{ text: string, words: Word[], language: string }>}
  */
-export async function transcribe(id, audio) {
+export async function transcribe(id, audio, { onProgress = () => {} } = {}) {
   const { pipeline, env } = await transformers();
   /* models/<id>/config.json: the folder above the model's is where transformers.js looks for it by name */
   env.localModelPath = `${dirname(dirname(modelFile(`models/${id}/config.json`)))}/`;
   const asr = await pipeline('automatic-speech-recognition', id, { dtype: { encoder_model: 'q8', decoder_model_merged: 'q8' }, device: 'auto' });
   const language = await languageOf(asr, audio);
-  const options = { chunk_length_s: 30, stride_length_s: 5, language, task: 'transcribe' };
-  /** @type {{ chunks?: { text: string, timestamp: [number, number | null] }[] }} */
-  let out;
-  try {
-    out = await asr(audio, { ...options, return_timestamps: 'word' });
-  } catch (e) {
-    /* word times are read from the decoder's cross attentions; a decoder exported without them
-       (output_attentions=False) cannot give them. Segment times need no attentions: take those, and timedWords
-       shares each segment's time between its words, so subtitles are still made (a little less precise). */
-    if (!/cross attentions/i.test(String(/** @type {Error} */ (e)?.message ?? e))) throw e;
-    out = await asr(audio, { ...options, return_timestamps: true });
+  /** @param {Float32Array} slice @returns {Promise<{ chunks?: Piece[] }>} */
+  const hear = async (slice) => {
+    const options = { language, task: 'transcribe' };
+    try {
+      return /** @type {{ chunks?: Piece[] }} */ (await asr(slice, { ...options, return_timestamps: 'word' }));
+    } catch (e) {
+      /* word times are read from the decoder's cross attentions; a decoder exported without them
+         (output_attentions=False) cannot give them. Segment times need no attentions: take those, and timedWords
+         shares each segment's time between its words, so subtitles are still made (a little less precise). */
+      if (!/cross attentions/i.test(String(/** @type {Error} */ (e)?.message ?? e))) throw e;
+      return /** @type {{ chunks?: Piece[] }} */ (await asr(slice, { ...options, return_timestamps: true }));
+    }
+  };
+  const { starts, total } = windowPlan(audio.length);
+  if (total === 1) {
+    const out = await hear(audio);
+    onProgress(100);
+    return { ...timedWords(out.chunks ?? [], audio.length / 16000), language };
   }
-  return { ...timedWords(out.chunks ?? [], audio.length / 16000), language };
+  /** @type {{ start: number, chunks: Piece[] }[]} */
+  const slices = [];
+  for (let i = 0; i < starts.length; i += 1) {
+    const start = starts[i];
+    const out = await hear(audio.subarray(start, Math.min(audio.length, start + WINDOW)));
+    slices.push({ start, chunks: out.chunks ?? [] });
+    /* the last window says 100 itself, once timedWords has the whole recording */
+    onProgress(Math.min(99, Math.round(((i + 1) / total) * 100)));
+  }
+  return { ...timedWords(mergeWindows(slices), audio.length / 16000), language };
 }
 
 /**

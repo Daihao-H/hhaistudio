@@ -44,7 +44,9 @@ try {
     const { transcribe } = await import('./local-asr.mjs');
     const bytes = readFileSync(rest[0]);
     const samples = new Float32Array(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + (bytes.length & ~3)));
-    console.log(JSON.stringify(await transcribe(id, samples)));
+    /* progress lines go to stderr, one JSON object each, so stdout stays the one line of the result */
+    const onProgress = (pct) => process.stderr.write(`@@progress ${JSON.stringify({ phase: 'analyse', pct })}\n`);
+    console.log(JSON.stringify(await transcribe(id, samples, { onProgress })));
   } else if (verb === 'cutout') {
     const { cutout } = await import('./local-cutout.mjs');
     /* options.json: `{ feather }` — how soft the edge is, as a share of the picture's width */

@@ -45,6 +45,7 @@ import { inside } from './files.mjs';
 import { saveFile } from './saved.mjs';
 import { LocalError, explain } from '../../src/local-errors.mjs';
 import { cutoutProgress } from '../../src/cutout-progress.mjs';
+import { taskProgress } from '../../src/task-progress.mjs';
 import { logRun } from '../../src/local-log.mjs';
 import { voiceModels } from '../../src/local-engines.mjs';
 import { selfCheck } from './selfcheck.mjs';
@@ -1103,6 +1104,10 @@ export async function localModelsRoute(req, res, parts) {
   /* where a picture's background being taken out has got to (providers/local.mjs, D-13) */
   if (parts.length === 2 && parts[0] === 'cutout-progress' && req.method === 'GET') {
     return json(res, 200, cutoutProgress(parts[1]) ?? { phase: 'idle', pct: 0 });
+  }
+  /* where a long transcription has got to (providers/local.mjs): the windows of a recording heard) */
+  if (parts.length === 2 && parts[0] === 'transcribe-progress' && req.method === 'GET') {
+    return json(res, 200, taskProgress(parts[1]) ?? { phase: 'idle', pct: 0 });
   }
   if (parts.length === 2 && parts[0] === 'generate' && parts[1] === 'cancel' && req.method === 'POST') return cancelRoute(req, res);
   /* 正在跑的这一件：查剩余时间、继续等待（§3.2-D） */
