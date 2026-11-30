@@ -5,15 +5,15 @@
 
 ## 进度
 
-- [ ] T1 渲染层测量脚本 `scripts/perf-ui.mjs` 与 1.0.8 UI 基线
-- [ ] T2 ASR 长音频分段进度（服务端 → 客户端）
+- [x] T1 渲染层测量脚本 `scripts/perf-ui.mjs` 与 1.0.8 UI 基线
+- [x] T2 ASR 长音频分段进度（服务端 → 客户端）
 - [ ] T3 联调、重建与版本 1.0.8
 
 ---
 
 ## T1（P0）渲染层测量脚本与基线
 
-**状态**：进行中
+**状态**：已完成
 **依赖**：无
 **涉及文件**
 - 新增 `scripts/perf-ui.mjs`
@@ -35,7 +35,7 @@
 
 ## T2（P0）ASR 长音频分段进度
 
-**状态**：待开始
+**状态**：已完成
 **依赖**：无
 **涉及文件**
 - `packages/openfilm/src/local-asr.mjs`、`local-run.mjs`、`src/local-asr.test.mjs`
