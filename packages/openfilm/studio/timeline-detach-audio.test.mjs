@@ -48,11 +48,13 @@ test('Detach audio on two selected videos takes the sound off both, each linked 
     await until(async () => (await videos.count()) === 2, 'both videos are on the timeline');
     for (let i = 0; i < 2; i += 1) await videos.nth(i).locator('[data-audio-band="on"]').waitFor({ state: 'attached', timeout: 20_000 });
 
-    /* the one, then the other added (Shift click: Ctrl-click now opens the clip disc), and the menu on the selection */
+    /* the one, then the other added (Shift click: Ctrl-click now opens the clip disc), and the menu on the selection.
+       The item is found by its id, not its words: a build carries one language (Chinese by default, see
+       studio/ui/src/i18n/locale-only.ts), so "Detach audio" is not what it says there */
     await videos.nth(0).click({ position: { x: 20, y: 10 } });
     await videos.nth(1).click({ position: { x: 20, y: 10 }, modifiers: ['Shift'] });
     await videos.nth(1).click({ button: 'right', position: { x: 20, y: 10 } });
-    const detach = page.getByRole('menuitem', { name: /^Detach audio/ });
+    const detach = page.locator('#ctxmenu-detach-audio');
     await detach.waitFor({ state: 'visible', timeout: 5_000 });
     assert.notEqual(await detach.getAttribute('aria-disabled'), 'true', 'Detach audio can be chosen');
     await detach.click();
