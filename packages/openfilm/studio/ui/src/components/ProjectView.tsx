@@ -5482,6 +5482,26 @@ export function ProjectView({ projectId, onProject, onLeave }: {
       }
     } finally { setCaptionsMaking(false); }
   }, [subs, heardClips, captionPicked, captionsFromSpeech, translateTrack, projectId, toast, t]);
+  /* the disc's Subtitle sector: one clip's own sound transcribed, cancellable by pressing the sector again */
+  const [transcribingClipSrc, setTranscribingClipSrc] = React.useState<string | null>(null);
+  const transcribeAbort = React.useRef<AbortController | null>(null);
+  const transcribeClip = React.useCallback(async (block: TimelineBlock) => {
+    if (!block.src || transcribeAbort.current) return;
+    const ctrl = new AbortController();
+    transcribeAbort.current = ctrl;
+    setTranscribingClipSrc(block.src);
+    try {
+      const r = await subs.transcribe([block.src], ctrl.signal);
+      if (!r.ok && !ctrl.signal.aborted) {
+        setSubtitleProblem({ text: r.error ?? '', connect: !!r.needsTranscriber });
+        if (r.error) toast.showError(r.error);
+      }
+    } finally {
+      if (transcribeAbort.current === ctrl) { transcribeAbort.current = null; setTranscribingClipSrc(null); }
+    }
+  }, [subs, toast]);
+  const cancelTranscribeClip = React.useCallback(() => transcribeAbort.current?.abort(), []);
+  React.useEffect(() => () => { transcribeAbort.current?.abort(); }, [projectId]);
   /** The library's New captions of a subtitle file: as it is, translated, or both. */
   const captionsFromFile = React.useCallback(async (file: File, { original, translate }: CaptionsMake) => {
     setCaptionsMaking(true);
@@ -6096,6 +6116,9 @@ export function ProjectView({ projectId, onProject, onLeave }: {
                     /* an agent writing the film: ⌘/Ctrl-click selects, no disc (the same gate the clip menu sits behind) */
                     editsLocked={structureLocked}
                     onOpenClipSettings={openClipSettings}
+                    onTranscribeClip={(block) => { if (structureLocked) { lockNote(); return; } void transcribeClip(block); }}
+                    onCancelTranscribeClip={cancelTranscribeClip}
+                    transcribingSrc={transcribingClipSrc}
                     onDuplicate={(blocks) => (structureLocked ? Promise.resolve(lockNote()) : duplicateBlocks(blocks))}
                     onPlayRange={playRange}
                     thumbs={shownThumbs}

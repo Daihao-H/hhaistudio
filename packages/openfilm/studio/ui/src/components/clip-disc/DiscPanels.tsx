@@ -1,10 +1,10 @@
 /**
- * The disc's three side panels: speed, volume and the two fades.
+ * The disc's two side panels: speed and volume.
  *
  * They are here, not in the clip menu, because a menu row can only say "do it" (ContextMenu.tsx:27-52 carries no value
  * and no commit). Each panel is a controlled slider over the same value the timeline's own handles drag — speed as the
- * inspector's slider writes it (`prop: 'speed'`), volume on lib/clip-volume's dB steps and taper, fades on
- * lib/clip-fade's rule — so the disc, the handles and the inspector cannot drift apart.
+ * inspector's slider writes it (`prop: 'speed'`), volume on lib/clip-volume's dB steps and taper — so the disc, the
+ * handles and the inspector cannot drift apart. Fades stay in the inspector.
  *
  * One drag is one undo step: the value moves locally, and the write happens once, a beat after the hand stops (or at
  * once on release). Nothing is written per pointer frame.
@@ -21,9 +21,9 @@ import { useT } from '@/i18n';
 const COMMIT_MS = 260;
 
 /** The write a panel schedules: called once the hand has rested, and at once on release. */
-function useCommit(write: (value: number | readonly [number, number]) => void) {
+function useCommit(write: (value: number) => void) {
   const timer = React.useRef(0);
-  const pending = React.useRef<number | readonly [number, number] | null>(null);
+  const pending = React.useRef<number | null>(null);
   const writeRef = React.useRef(write);
   writeRef.current = write;
   const flush = React.useCallback(() => {
@@ -32,7 +32,7 @@ function useCommit(write: (value: number | readonly [number, number]) => void) {
     pending.current = null;
     if (value != null) writeRef.current(value);
   }, []);
-  const schedule = React.useCallback((value: number | readonly [number, number]) => {
+  const schedule = React.useCallback((value: number) => {
     pending.current = value;
     if (timer.current) window.clearTimeout(timer.current);
     timer.current = window.setTimeout(flush, COMMIT_MS);
@@ -128,7 +128,7 @@ export function VolumePanel({ volume, curve, onCommit, onCurveCommit }: {
 }) {
   const t = useT();
   const [shown, setShown] = React.useState(volume);
-  const { schedule, flush } = useCommit((value) => { if (typeof value === 'number') onCommit(value); });
+  const { schedule, flush } = useCommit((value) => onCommit(value));
   React.useEffect(() => { setShown(volume); }, [volume]);
   /* the slider runs left = silence (1 at the line's bottom) to right = the loudest a clip goes */
   const move = (k: number) => {
@@ -178,47 +178,6 @@ export function VolumePanel({ volume, curve, onCommit, onCurveCommit }: {
         </button>
         <span>+{volumeToDb(VOLUME_MAX).toFixed(0)} dB</span>
       </div>
-    </PanelShell>
-  );
-}
-
-/** Fades: one slider an edge, in seconds, never past the clip's own length (lib/clip-fade fits what it can hold). */
-export function FadePanel({ fade, lengthMs, onCommit }: {
-  fade: readonly [number, number];
-  lengthMs: number;
-  onCommit: (fade: readonly [number, number]) => void;
-}) {
-  const t = useT();
-  const [shown, setShown] = React.useState<readonly [number, number]>(fade);
-  const { schedule, flush } = useCommit((value) => { if (typeof value !== 'number') onCommit(value); });
-  React.useEffect(() => { setShown(fade); }, [fade]);
-  const maxSec = Math.max(0.1, lengthMs / 1000);
-  const set = (edge: 'in' | 'out', secs: number) => {
-    const next: readonly [number, number] = edge === 'in' ? [secs, shown[1]] : [shown[0], secs];
-    setShown(next);
-    schedule(next);
-  };
-  return (
-    <PanelShell title={t('clipDisc.fade')} value={`${shown[0].toFixed(2)} / ${shown[1].toFixed(2)} s`}>
-      {(['in', 'out'] as const).map((edge) => (
-        <div key={edge} className="flex flex-col gap-1">
-          <span className="text-[10px] leading-none text-[var(--text-faint)]">
-            {t(edge === 'in' ? 'clipDisc.fadeIn' : 'clipDisc.fadeOut')}
-          </span>
-          <Slider
-            label={t(edge === 'in' ? 'clipDisc.fadeIn' : 'clipDisc.fadeOut')}
-            value={Math.min(maxSec, edge === 'in' ? shown[0] : shown[1])}
-            min={0}
-            max={maxSec}
-            step={0.01}
-            onChange={(secs) => set(edge, secs)}
-            onDone={flush}
-          />
-        </div>
-      ))}
-      <p className="text-[10px] leading-snug text-[var(--text-faint)]">
-        {t('clipDisc.fadeHint').replace('{sec}', maxSec.toFixed(2))}
-      </p>
     </PanelShell>
   );
 }

@@ -23,7 +23,7 @@ export type DragCopyMod = 'alt' | 'ctrl' | 'meta' | 'none';
 export const DRAG_COPY_MODS: readonly DragCopyMod[] = ['alt', 'ctrl', 'meta', 'none'];
 
 /** The disc's six commands, in its own order; Settings › Keyboard shortcuts lets a person keep any of them (one at least). */
-export const DISC_COMMANDS: readonly ClipCommandId[] = ['speed', 'volume', 'fade', 'picture', 'duplicate', 'remove'];
+export const DISC_COMMANDS: readonly ClipCommandId[] = ['speed', 'volume', 'subtitle', 'picture', 'duplicate', 'remove'];
 
 export type TimelinePrefs = {
   snap: boolean; magnet: boolean; linkage: boolean; dragCopy: DragCopyMod; timeRemapSpeedLabels: boolean;
@@ -65,16 +65,21 @@ function readDragCopy(): DragCopyMod {
   return memory.dragCopy ?? DEFAULTS.dragCopy;
 }
 
+/** The disc's sectors a stored list names: the six, in the disc's order; a list kept before 1.0.7 says `fade` where the disc now makes subtitles. */
+export function discFromStored(parsed: unknown): readonly ClipCommandId[] | null {
+  if (!Array.isArray(parsed)) return null;
+  const migrated = parsed.includes('subtitle') ? parsed : parsed.map((id) => (id === 'fade' ? 'subtitle' : id));
+  const kept = DISC_COMMANDS.filter((id) => migrated.includes(id));
+  return kept.length ? kept : null;
+}
+
 /** The disc's commands kept: the six, in the disc's order, and at least one (settings never lets the last go). */
 function readDisc(): readonly ClipCommandId[] {
   try {
     const raw = localStorage.getItem(KEY.disc);
     if (raw != null) {
-      const parsed: unknown = JSON.parse(raw);
-      if (Array.isArray(parsed)) {
-        const kept = DISC_COMMANDS.filter((id) => parsed.includes(id));
-        if (kept.length) return kept;
-      }
+      const kept = discFromStored(JSON.parse(raw));
+      if (kept) return kept;
     }
   } catch { /* no localStorage, or a value that is not a list: the default */ }
   const kept = memory.disc;

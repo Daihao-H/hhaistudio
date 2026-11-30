@@ -3,9 +3,10 @@
  *
  * The rule the task book sets (A1) is that the disc must never do what the menu does differently. Where a command is a
  * single action (Duplicate, Delete, Speed on) the menu's `onSelect` and the disc's sector call the *same function*,
- * injected here as a dep. Where the command needs a value (speed, volume, fade) there is no menu row to share: the
- * context menu's contract carries `onSelect` and no value (ContextMenu.tsx:27-52), so those three carry a panel in the
- * disc instead and write through the same helpers the timeline's own handles use (lib/clip-volume, lib/clip-fade).
+ * injected here as a dep. Where the command needs a value (speed, volume) there is no menu row to share: the
+ * context menu's contract carries `onSelect` and no value (ContextMenu.tsx:27-52), so those two carry a panel in the
+ * disc instead and write through the same helpers the timeline's own handles use (lib/clip-volume). Fades stay in the
+ * inspector: the disc makes subtitles where it used to fade.
  *
  * This file is pure: no React, no DOM, no words. The disc draws it, the menu may read it, and node can test it.
  */
@@ -13,10 +14,10 @@ import { canChangeSpeed } from './clip-speed.ts';
 import { hasVolume } from './clip-volume.ts';
 import type { TimelineBlock, TimelineBlockKind } from './timeline-layout.ts';
 
-export type ClipCommandId = 'speed' | 'volume' | 'fade' | 'picture' | 'duplicate' | 'remove';
+export type ClipCommandId = 'speed' | 'volume' | 'subtitle' | 'picture' | 'duplicate' | 'remove';
 
 /** Why a command cannot run. The caller turns it into words (the menu's `hint`, the disc's title). */
-export type ClipBlockReason = 'locked' | 'no-clip' | 'nothing-on-film' | 'time-remap' | 'speed-curve' | 'no-volume';
+export type ClipBlockReason = 'locked' | 'no-clip' | 'nothing-on-film' | 'time-remap' | 'speed-curve' | 'no-volume' | 'no-audio' | 'transcribing';
 
 /** A command as a clip's state shows it: whether the sector exists at all, and whether it can be used. */
 export interface ClipCommandState {
@@ -37,14 +38,16 @@ export interface ClipCommandContext {
   clicked?: TimelineBlock;
   /** Any of them on a locked track (Timeline `:4513`). */
   locked: boolean;
+  /** The clicked clip's transcription runs now: its sector can be pressed again to call it off. */
+  transcribing?: boolean;
+  /** Another clip of this project is being transcribed: the sector waits, greyed. */
+  subtitleBusy?: boolean;
   /** The values the panels show, as the timeline draws them now. */
   values?: {
     /** The clicked clip's speed (1 = as is). */
     speed?: number;
     /** Its linear volume (1 = as is). */
     volume?: number;
-    /** Its fades at each edge, seconds. */
-    fade?: readonly [number, number];
   };
 }
 
@@ -70,8 +73,10 @@ export interface ClipCommandDeps {
   setVolume?: (blocks: readonly TimelineBlock[], volume: number, reference?: TimelineBlock) => void | Promise<unknown>;
   /** Write a volume curve whole, or `null` to delete it (the clip's constant `volume` is back). */
   setVolumeCurve?: (blocks: readonly TimelineBlock[], curve: readonly { at: number; gainDb: number }[] | null) => void | Promise<unknown>;
-  /** Write both edges' fades in one step, seconds: they travel together or the second would undo the first. */
-  setFade?: (blocks: readonly TimelineBlock[], fade: readonly [number, number]) => void | Promise<unknown>;
+  /** Transcribe the clip's own sound into a transcript beside it (the film's subtitles then read it). */
+  transcribeSubtitles?: (block: TimelineBlock) => void;
+  /** Call off the transcription running now. */
+  cancelTranscription?: () => void;
 }
 
 export interface ClipCommand {
@@ -118,14 +123,20 @@ function volumeState(block: TimelineBlock | undefined, locked: boolean): ClipCom
   return locked ? OFF('locked') : OK;
 }
 
-function fadeState(block: TimelineBlock | undefined, locked: boolean): ClipCommandState {
-  if (!block || block.cue || !block.clipId) return HIDDEN;
+function subtitleState(block: TimelineBlock | undefined, locked: boolean, ctx: ClipCommandContext): ClipCommandState {
+  if (!block || block.cue) return HIDDEN;
+  if (block.kind !== 'video' && block.kind !== 'voice' && block.kind !== 'sfx' && block.kind !== 'music') return HIDDEN;
   if (!onFilm(block)) return OFF('nothing-on-film');
-  return locked ? OFF('locked') : OK;
+  if (locked) return OFF('locked');
+  /* its own transcription runs: the same sector calls it off */
+  if (ctx.transcribing) return OK;
+  if (ctx.subtitleBusy) return OFF('transcribing');
+  if (!hasVolume(block)) return OFF('no-audio');
+  return OK;
 }
 
 /**
- * The six commands, in the disc's fixed order: speed, volume, fade, picture, duplicate, delete.
+ * The six commands, in the disc's fixed order: speed, volume, subtitle, picture, duplicate, delete.
  *
  * A command's `state` reads the clip pressed (the menu's `clicked`), falling back to the first of the selection: a
  * command the disc shows is always about a clip someone can see.
@@ -152,15 +163,14 @@ export function clipCommands(deps: ClipCommandDeps): readonly ClipCommand[] {
       commit: (ctx, value) => { if (typeof value === 'number') void deps.setVolume?.(ctx.blocks, value, ctx.clicked); },
     },
     {
-      id: 'fade',
-      labelKey: 'clipDisc.fade',
-      kind: 'panel',
-      state: (ctx) => fadeState(subject(ctx), ctx.locked),
-      run: () => {},
-      value: (ctx) => ctx.values?.fade ?? [0, 0],
-      commit: (ctx, value) => {
-        if (typeof value === 'number' || !Array.isArray(value)) return;
-        void deps.setFade?.(ctx.blocks, [Number(value[0]) || 0, Number(value[1]) || 0]);
+      id: 'subtitle',
+      labelKey: 'clipDisc.subtitle',
+      kind: 'action',
+      state: (ctx) => subtitleState(subject(ctx), ctx.locked, ctx),
+      run: (ctx) => {
+        const block = subject(ctx);
+        if (ctx.transcribing) { deps.cancelTranscription?.(); return; }
+        if (block?.src) deps.transcribeSubtitles?.(block);
       },
     },
     {

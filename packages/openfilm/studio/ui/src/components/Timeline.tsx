@@ -751,6 +751,12 @@ export interface TimelineProps {
   editsLocked?: boolean;
   /** The disc's Picture sector: the clip selected and its picture/transform section open in the inspector. */
   onOpenClipSettings?: (block: TimelineBlock) => void;
+  /** The disc's Subtitle sector: transcribe the clip's own sound (the app asks the server and owns the cancel). */
+  onTranscribeClip?: (block: TimelineBlock) => void;
+  /** The same sector pressed while its own transcription runs: call it off. */
+  onCancelTranscribeClip?: () => void;
+  /** The src being transcribed now, so the disc can say "press again to stop" and other clips wait. */
+  transcribingSrc?: string | null;
   /** The ruler menu's Play range: from the range's start, stopping at its end. */
   onPlayRange?: (range: FilmRange) => void;
   totalMs: number;
@@ -1140,6 +1146,9 @@ export const Timeline = React.memo(function Timeline({
   onDuplicate,
   editsLocked = false,
   onOpenClipSettings,
+  onTranscribeClip,
+  onCancelTranscribeClip,
+  transcribingSrc,
   onPlayRange,
   totalMs,
   timeMs,
@@ -3518,8 +3527,7 @@ export const Timeline = React.memo(function Timeline({
   const discValues = React.useMemo(() => (disc ? {
     speed: disc.clicked.speed ?? 1,
     volume: volumeOf(disc.clicked),
-    fade: (disc.clicked.clipId ? fades?.get(disc.clicked.clipId) : undefined) ?? ([0, 0] as FadeMs),
-  } : null), [disc, fades]);
+  } : null), [disc]);
   /** The disc's centre, kept inside the window: its radius plus air from every edge. */
   const discPoint = React.useCallback((x: number, y: number) => ({
     x: Math.min(Math.max(x, DISC_EDGE), Math.max(DISC_EDGE, window.innerWidth - DISC_EDGE)),
@@ -3555,34 +3563,11 @@ export const Timeline = React.memo(function Timeline({
       : [volumeEdit(ref, volume)].filter((one): one is ClipEdit => Boolean(one));
     if (edits.length) void onEditBlocks(edits);
   }, [onEditBlocks]);
-  /** Both fades in one step: the out pass reads the in pass's result, or it would write the old `in` back. */
   /** A curve written whole (drag release, a point added or taken out); null deletes it (the constant `volume` is back). */
   const runVolumeCurve = React.useCallback((block: TimelineBlock, curve: readonly { at: number; gainDb: number }[] | null) => {
     if (!onEditOps || !block.clipId) return;
     void onEditOps([{ op: 'props', edits: [volumeCurveEdit(block.clipId, curve)] }], 'history.stepVolumeCurve')
       .then((err) => { if (err) setDropError(err); });
-  }, [onEditOps]);
-  /** Both fades in one step: the out pass reads the in pass's result, or it would write the old `in` back. */
-  const runFade = React.useCallback((blocks: readonly TimelineBlock[], fade: readonly [number, number]) => {
-    if (!onEditOps) return;
-    const targets = blocks.filter((b) => b.clipId && !b.cue);
-    if (!targets.length) return;
-    const asClip = (b: TimelineBlock) => {
-      const id = b.clipId!;
-      return { id, startMs: b.startMs, endMs: b.endMs, fade: (fadesRef.current?.get(id) ?? [0, 0]) as FadeMs };
-    };
-    const head = targets[0]!;
-    const rest = targets.slice(1);
-    const inPass = fadeEdits('in', fade[0] * 1000, asClip(head), rest.map(asClip), Number.POSITIVE_INFINITY);
-    const after = new Map(inPass.map((e) => [e.clip, Array.isArray(e.value) ? e.value as readonly [number, number] : [0, 0] as const]));
-    const withIn = (b: TimelineBlock) => {
-      const own = asClip(b);
-      return { ...own, fade: (after.get(own.id) ?? own.fade) as FadeMs };
-    };
-    const outPass = fadeEdits('out', fade[1] * 1000, withIn(head), rest.map(withIn), Number.POSITIVE_INFINITY);
-    const merged = new Map([...inPass, ...outPass].map((e) => [e.clip, e.value]));
-    const edits = [...merged].map(([clip, value]) => ({ clip, prop: 'fade' as const, value }));
-    if (edits.length) void onEditOps([{ op: 'props', edits }], 'history.stepFade');
   }, [onEditOps]);
   const discDeps = React.useMemo<ClipCommandDeps>(() => ({
     duplicate: async (blocks) => { runDuplicate(blocks); return null; },
@@ -3596,8 +3581,9 @@ export const Timeline = React.memo(function Timeline({
       const edits = blocks.flatMap((b) => (b.clipId && hasVolume(b) ? [volumeCurveEdit(b.clipId, curve)] : []));
       if (edits.length) void onEditOps([{ op: 'props', edits }], 'history.stepVolumeCurve');
     },
-    setFade: runFade,
-  }), [runDuplicate, magnetRemove, toggleSpeed, onOpenClipSettings, onEditBlocks, runVolume, runFade, onEditOps]);
+    transcribeSubtitles: (block) => onTranscribeClip?.(block),
+    cancelTranscription: onCancelTranscribeClip,
+  }), [runDuplicate, magnetRemove, toggleSpeed, onOpenClipSettings, onEditBlocks, runVolume, onEditOps, onTranscribeClip, onCancelTranscribeClip]);
   /**
    * A ⌘/Ctrl press on a clip, watched until it is let go: a press that dragged is a move (already started by the
    * caller), one that did not is the disc. Nothing here touches the drag, so copying, swapping and linked moves are
@@ -5584,6 +5570,8 @@ export const Timeline = React.memo(function Timeline({
           blocks={disc.blocks}
           clicked={disc.clicked}
           locked={disc.locked}
+          transcribing={Boolean(transcribingSrc && disc.clicked.src === transcribingSrc)}
+          subtitleBusy={Boolean(transcribingSrc)}
           values={discValues}
           deps={discDeps}
           onClose={closeDisc}

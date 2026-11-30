@@ -29,7 +29,7 @@ const SCHEME_NAMES: Record<(typeof BUILT_IN_SCHEMES)[number], string> = { openfi
 
 /** The disc's six sectors, by the names the disc itself uses (lib/clip-commands). */
 const DISC_LABELS: Record<ClipCommandId, string> = {
-  speed: 'clipDisc.speed', volume: 'clipDisc.volume', fade: 'clipDisc.fade',
+  speed: 'clipDisc.speed', volume: 'clipDisc.volume', subtitle: 'clipDisc.subtitle',
   picture: 'clipDisc.picture', duplicate: 'stageMenu.duplicate', remove: 'timeline.removeBlock',
 };
 

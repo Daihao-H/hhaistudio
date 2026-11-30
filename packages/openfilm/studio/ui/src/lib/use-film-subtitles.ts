@@ -14,8 +14,8 @@ import { historyMoved } from './project-history';
 const REFRESH_MS = 250;
 
 export interface FilmSubtitles {
-  /** `srcs`: those files alone. */
-  transcribe: (srcs?: readonly string[]) => Promise<SubtitleTranscribeResult>;
+  /** `srcs`: those files alone; `signal` calls a running transcription off (the server kills its child). */
+  transcribe: (srcs?: readonly string[], signal?: AbortSignal) => Promise<SubtitleTranscribeResult>;
   /** Whether a transcription runs now. */
   transcribing: boolean;
   captions: FilmCaptions | null;
@@ -47,10 +47,10 @@ export function useFilmSubtitles(projectId: string): FilmSubtitles {
     return () => { stop(); if (timer) clearTimeout(timer); };
   }, [projectId, refresh]);
 
-  const transcribe = React.useCallback(async (srcs?: readonly string[]) => {
+  const transcribe = React.useCallback(async (srcs?: readonly string[], signal?: AbortSignal) => {
     setTranscribing(true);
     try {
-      const result = await requestSubtitleTranscription(projectId, srcs);
+      const result = await requestSubtitleTranscription(projectId, srcs, signal);
       await refresh();
       return result;
     } finally { setTranscribing(false); }

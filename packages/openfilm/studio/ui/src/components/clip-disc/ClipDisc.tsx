@@ -16,7 +16,7 @@
  */
 import * as React from 'react';
 import { createPortal } from 'react-dom';
-import { Blend, CopyPlus, Frame, Gauge, Trash2, Volume2 } from 'lucide-react';
+import { Captions, CopyPlus, Frame, Gauge, Trash2, Volume2 } from 'lucide-react';
 
 import { useT } from '@/i18n';
 import {
@@ -26,8 +26,7 @@ import {
 import type { TimelineBlock } from '@/lib/timeline-layout';
 import { useTimelinePrefs } from '@/lib/timeline-prefs';
 import { isTypingTarget } from '../typing-target';
-import { FadePanel, SpeedPanel, VolumePanel } from './DiscPanels';
-
+import { SpeedPanel, VolumePanel } from './DiscPanels';
 /** The disc's geometry, px. A sector's label sits midway out; the hole in the middle says what is picked. */
 const R_OUT = 100;
 const R_IN = 40;
@@ -42,7 +41,7 @@ const CLOSE_MS = 240;
 const ICONS: Record<ClipCommandId, React.ReactNode> = {
   speed: <Gauge size={16} />,
   volume: <Volume2 size={16} />,
-  fade: <Blend size={16} />,
+  subtitle: <Captions size={16} />,
   picture: <Frame size={16} />,
   duplicate: <CopyPlus size={16} />,
   remove: <Trash2 size={16} />,
@@ -61,8 +60,12 @@ export interface ClipDiscProps {
   clicked: TimelineBlock;
   /** Any of them on a locked track: the sectors stay, disabled, with the reason. */
   locked: boolean;
+  /** The clip pressed's own transcription runs now: its sector is the way to call it off. */
+  transcribing?: boolean;
+  /** Another clip is being transcribed: this disc's subtitle sector waits, greyed. */
+  subtitleBusy?: boolean;
   /** The values the panels start at, as the timeline draws them. */
-  values: { speed: number; volume: number; fade: readonly [number, number] };
+  values: { speed: number; volume: number };
   deps: ClipCommandDeps;
   onClose: () => void;
 }
@@ -88,6 +91,8 @@ function blockedText(t: (path: string) => string, reason: ClipCommandState['reas
     case 'locked': return t('timeline.trackLocked');
     case 'time-remap': return t('timeline.timeRemapLocked');
     case 'speed-curve': return t('inspector.speedCurveHint');
+    case 'no-audio': return t('clipDisc.noAudio');
+    case 'transcribing': return t('clipDisc.transcribing');
     default: return t('timeline.menuCopyNone');
   }
 }
@@ -95,13 +100,13 @@ function blockedText(t: (path: string) => string, reason: ClipCommandState['reas
 /**
  * The disc. `at` is the press point; everything it shows comes from the command table.
  */
-export function ClipDisc({ at, resolve, anchorKey, blocks, clicked, locked, values, deps, onClose }: ClipDiscProps) {
+export function ClipDisc({ at, resolve, anchorKey, blocks, clicked, locked, transcribing, subtitleBusy, values, deps, onClose }: ClipDiscProps) {
   const t = useT();
   const prefs = useTimelinePrefs();
   const cmds = React.useMemo(() => clipCommands(deps), [deps]);
   const ctx: ClipCommandContext = React.useMemo(
-    () => ({ blocks, clicked, locked, values }),
-    [blocks, clicked, locked, values],
+    () => ({ blocks, clicked, locked, transcribing, subtitleBusy, values }),
+    [blocks, clicked, locked, transcribing, subtitleBusy, values],
   );
   /* the sectors kept in Settings › Keyboard shortcuts; with none left Ctrl+click is a plain click (Timeline) */
   const sectors = React.useMemo(() => discSectors(cmds, ctx, prefs.disc), [cmds, ctx, prefs.disc]);
@@ -353,9 +358,7 @@ export function ClipDisc({ at, resolve, anchorKey, blocks, clicked, locked, valu
               onCommit={(volume) => active.commit?.(ctx, volume)}
               onCurveCommit={deps.setVolumeCurve ? (curve) => deps.setVolumeCurve?.([clicked], curve) : undefined}
             />
-          ) : (
-            <FadePanel fade={values.fade} lengthMs={lengthMs} onCommit={(fade) => active.commit?.(ctx, fade)} />
-          )}
+          ) : null}
         </div>
       ) : null}
     </div>,
