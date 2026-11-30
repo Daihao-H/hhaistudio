@@ -66,7 +66,7 @@ import { freshProviders, providersRoute } from './providers/index.mjs';
 import { localModelsRoute } from './local-models.mjs';
 import { breezeRoute, dispose as disposeBreeze } from './breeze.mjs';
 import { indexttsRoute, dispose as disposeIndextts } from './indextts.mjs';
-import { mossRoute, dispose as disposeMoss } from './moss.mjs';
+import { mossRoute, videoRoute, dispose as disposeMoss } from './moss.mjs';
 import { performanceRoute } from './performance.mjs';
 import { cutoutRoute } from './cutout.mjs';
 import { trackProgressRoute, trackRoute } from './track.mjs';
@@ -404,6 +404,8 @@ export async function startStudio({ port = 4748, key, openBrowser = systemBrowse
     if (parts[0] === 'local-indextts') return indexttsRoute(req, res, parts.slice(1));
     /* MOSS-Image's ComfyUI beside Studio (moss.mjs): its state, started and stopped, a picture made */
     if (parts[0] === 'local-image') return mossRoute(req, res, parts.slice(1));
+    /* Sulphur-3 H3 视频：复用 MOSS 的同一个 ComfyUI 实例（studio/server/moss.mjs 的 videoRoute） */
+    if (parts[0] === 'local-video') return videoRoute(req, res, parts.slice(1));
     /* 这台电脑的 GPU/内存/CPU 与自动性能档位（performance.mjs）：设置页与本地引擎共用 */
     if (parts[0] === 'performance') return performanceRoute(req, res, parts.slice(1));
     /* a video clip's cutout, by the local model (cutout.mjs): one frame, its background out, kept as the clip's mask */

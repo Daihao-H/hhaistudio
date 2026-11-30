@@ -28,7 +28,8 @@ import { beginCutout, endCutout, reportCutout } from '../../../src/cutout-progre
 import { beginTask, endTask, reportTask } from '../../../src/task-progress.mjs';
 import { breezeEngine } from '../breeze.mjs';
 import { INDEXXTS_ID, indexttsEngine } from '../indextts.mjs';
-import { generateImage, mossReadyNow } from '../moss.mjs';
+import { generateImage, mossReadyNow, generateVideo, videoReadyNow } from '../moss.mjs';
+import { snapFrames } from '../../../src/local-video-engines.mjs';
 import { currentProfile } from '../performance.mjs';
 import { imageRequest } from '../../../src/perf-profile.mjs';
 import { landing, madePicture, needed, number, round, wavSeconds } from './common.mjs';
@@ -37,7 +38,7 @@ import { landing, madePicture, needed, number, round, wavSeconds } from './commo
 
 const NAME = 'Local services';
 /** Every model it could run, by kind, the default first. */
-const ALL = /** @type {Partial<Record<Verb, { id: string, name: string, spec?: { ratios?: string[], qualities?: string[], refs?: number } }[]>>} */ ({
+const ALL = /** @type {Partial<Record<Verb, { id: string, name: string, spec?: import('./contract.mjs').ModelSpec }[]>>} */ ({
   asr: [{ id: 'whisper-small', name: 'Whisper Small' }, { id: 'whisper-large-v3-turbo', name: 'Whisper Large v3 Turbo' }],
   cutout: [{ id: 'birefnet-lite', name: 'BiRefNet Lite' }],
   music: [{ id: 'ace-step-1.5-turbo', name: 'ACE-Step 1.5 Turbo' }],
@@ -48,6 +49,11 @@ const ALL = /** @type {Partial<Record<Verb, { id: string, name: string, spec?: {
   image: [{
     id: 'moss_image_int8', name: 'MOSS-Image INT8',
     spec: { ratios: ['1:1', '4:3', '3:4', '16:9', '9:16'], qualities: ['low', 'medium', 'high', 'xhigh', 'max'], refs: 1 },
+  }],
+  /* video by Sulphur-3 / MiniMax-H3 on the same ComfyUI as MOSS (moss.mjs). Small ratios only on a 12 GB card. */
+  video: [{
+    id: 'sulphur3_h3_video', name: 'Sulphur-3 H3（本机）',
+    spec: { ratios: ['16:9', '9:16', '4:3', '3:4'], seconds: [1, 3] },
   }],
 });
 
@@ -72,6 +78,8 @@ function usable() {
   const models = Object.fromEntries(Object.entries(ALL).map(([verb, list]) => [verb, (list ?? []).filter((m) => {
     /* an image model is a service: ComfyUI found, and all three weights in place (moss.mjs) */
     if (verb === 'image') return mossReadyNow();
+    /* the H3 video model shares that ComfyUI; it needs its own five weights (moss.mjs) */
+    if (verb === 'video') return videoReadyNow();
     const entry = modelEntry(m.id);
     return entry && modelReady(entry) && modelOn(entry);
   })]));
@@ -172,6 +180,9 @@ export default {
     if (verb === 'image' && !mossReadyNow()) {
       throw new LocalError('model-missing', 'MOSS-Image 还没有配置或没有启动（设置 → 服务 → 本机服务）。', '在 设置 → 服务 → 本机服务 里配置并启动 MOSS-Image（ComfyUI），再回来生成。');
     }
+    if (verb === 'video' && !videoReadyNow()) {
+      throw new LocalError('model-missing', 'Sulphur-3 H3 本机视频权重还没齐（设置 → 服务 → 本机服务）。', '把 Sulphur-3 GGUF 五个权重放到 ComfyUI 的 models 文件夹，再回来生成。');
+    }
     const model = models.find((m) => m.id === ctx.model)
       ?? (scanPath ? { id: /** @type {string} */ (ctx.model), name: basename(scanPath, extname(scanPath)) } : models[0]);
     if (!model) throw new Error(`No local model for ${verb} is installed and on: install one in Studio (Settings → Services → Local services).`);
@@ -264,6 +275,36 @@ export default {
           index: picture.index.map((row) => ({ ...row, from: { mode: 'generate', prompt, provider: 'local', model: model.id, seed: made.seed } })),
           receipt: { ...picture.receipt, model: model.id, seed: made.seed, size: made.size, steps: run.steps, cfg: run.cfg,
             perfMode: profile?.mode ?? null },
+        };
+      }
+      if (verb === 'video') {
+        const prompt = needed(args, 'prompt');
+        const path = landing('video', args.out, 'mp4');
+        /* duration (s) → frames at 24 fps, snapped to H3's 17k+5 grid; aspect ratio → width/height on 32 px grid */
+        const sec = Math.max(1, Math.min(3, Math.round(number(args.duration) ?? 2)));
+        const frames = snapFrames(sec * 24);
+        const ratio = typeof args['aspect-ratio'] === 'string' ? args['aspect-ratio'] : '16:9';
+        const dims = ratio === '9:16' ? { width: 480, height: 832 } : ratio === '4:3' ? { width: 640, height: 480 }
+          : ratio === '3:4' ? { width: 480, height: 640 } : { width: 832, height: 480 };
+        const firstRaw = typeof args['first-frame'] === 'string' ? args['first-frame'] : '';
+        const lastRaw = typeof args['last-frame'] === 'string' ? args['last-frame'] : '';
+        const absOf = (/** @type {string} */ s) => s ? (isAbsolute(s) ? s : join(ctx.root, s)) : '';
+        ctx.say(`用本机的 Sulphur-3 H3 生成视频（${dims.width}×${dims.height}，${frames} 帧）…`);
+        const made = await generateVideo({
+          prompt, width: dims.width, height: dims.height, frames, steps: number(args.steps) ?? 8,
+          seed: number(args.seed) ?? -1, turbo: args.turbo === true,
+          firstFrame: absOf(firstRaw), lastFrame: absOf(lastRaw),
+          signal: ctx.signal, taskId: typeof args.taskId === 'string' ? args.taskId : '',
+        });
+        const file = { path, bytes: new Uint8Array(made.bytes) };
+        return {
+          files: [file],
+          index: [{ src: path, kind: 'video', dur: sec, hasAudio: true, from: {
+            mode: 'generate', prompt, provider: 'local', model: model.id, seed: made.seed, sec,
+            ...(firstRaw ? { firstFrame: firstRaw } : {}), ...(lastRaw ? { lastFrame: lastRaw } : {}),
+          } }],
+          receipt: { provider: 'local', model: model.id, src: path, dur: sec, hasAudio: true, seed: made.seed,
+            size: made.size, frames: made.length, promptId: made.promptId },
         };
       }
       if (verb === 'sfx' || verb === 'music') {

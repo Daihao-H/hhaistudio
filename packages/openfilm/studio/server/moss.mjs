@@ -30,6 +30,7 @@ import { readPrefs, writePrefs } from './prefs.mjs';
 import { studioHome } from './projects.mjs';
 import { LocalError, explain } from '../../src/local-errors.mjs';
 import { MOSS_LICENSE, buildWorkflow, sizeOk, weightsAt } from '../../src/local-image-engines.mjs';
+import { VIDEO_ID, VIDEO_LICENSE, buildVideoWorkflow, sizeOk as videoSizeOk, weightsAt as videoWeightsAt } from '../../src/local-video-engines.mjs';
 import { cancelDownload, downloadStates, downloadWeight } from '../../src/local-image-download.mjs';
 import { COMFY_RUNTIME, cancelRuntime, comfyRootIn, installRuntime, runtimeState } from '../../src/local-image-runtime.mjs';
 
@@ -69,6 +70,15 @@ const NODE_SAY = /** @type {Record<string, string>} */ ({
   '4': '正在编码提示词…', '5': '正在编码提示词…', '6': '正在准备画布…',
   '7': '正在采样…', '8': '正在解码画面…', '9': '正在保存…',
 });
+/** Stage names for the video workflow's node ids (src/local-video-engines.mjs). */
+const NODE_SAY_VIDEO = /** @type {Record<string, string>} */ ({
+  '1': '正在加载扩散模型…', '2': '正在加载文本编码器…', '3': '正在加载视频 VAE…',
+  '4': '正在加载音频 VAE…', '5': '正在加载加速 LoRA…', '6': '正在编码提示词与 latent…',
+  '7': '正在准备采样…', '8': '正在构建引导…', '9': '正在选择采样器…', '10': '正在准备噪声…',
+  '11': '正在采样视频…', '12': '正在解码画面…', '13': '正在解码音频…',
+  '14': '正在合成视频…', '15': '正在保存…',
+});
+const VIDEO_SAMPLER_NODE = '11';
 
 /** @typedef {{ folder: string, configured: boolean, running: boolean, ready: boolean, loading: boolean,
  *   progress: number | null, message: string, port: number, license: string,
@@ -218,6 +228,18 @@ function weightsNow() {
   return best;
 }
 
+/** The video weights under the same roots; `video` uses its own five-file set. */
+function videoWeightsNow() {
+  const roots = weightRoots();
+  let best = videoWeightsAt(roots[0] ?? '', inspect);
+  for (const root of roots) {
+    const seen = videoWeightsAt(root, inspect);
+    if (seen.missing.length === 0) return seen;
+    if (seen.missing.length < best.missing.length) best = seen;
+  }
+  return best;
+}
+
 /**
  * A file ComfyUI reads its models through, pointing at the weights where they are (they are never copied): passed as
  * `--extra-model-paths-config`. @param {string} root
@@ -232,6 +254,7 @@ function extraModelPaths(root) {
     '  diffusion_models: diffusion_models',
     '  text_encoders: text_encoders',
     '  vae: vae',
+    '  loras: loras',
     '',
   ].join('\n');
   writeFileSync(at, yaml, 'utf8');
@@ -277,7 +300,10 @@ export async function mossStatus() {
 /**
  * Start ComfyUI if it is not answering, and wait until it does (its weights load with the first workflow, so ready
  * means "answers", not "model loaded").
- * @param {{ waitMs?: number }} [options]
+ *
+ * `needImageWeights: false` is for the video path: it shares this ComfyUI but needs the five H3 weights instead of
+ * MOSS's three, so a folder set up only for video must still be able to start the engine.
+ * @param {{ waitMs?: number, needImageWeights?: boolean, weightsRoot?: string }} [options]
  */
 export async function startMoss(options = {}) {
   if (starting) return starting;
@@ -288,22 +314,22 @@ export async function startMoss(options = {}) {
 /**
  * Start ComfyUI if it is not answering, and wait until it does (its weights load with the first workflow, so ready
  * means "answers", not "model loaded").
- * @param {{ waitMs?: number }} [options]
+ * @param {{ waitMs?: number, needImageWeights?: boolean, weightsRoot?: string }} [options]
  */
-async function startMossOnce({ waitMs = 180_000 } = {}) {
+async function startMossOnce({ waitMs = 180_000, needImageWeights = true, weightsRoot = '' } = {}) {
   const folder = mossFolder();
   const python = pythonOf(folder);
   const weights = weightsNow();
   if (!python) {
     throw new LocalError('engine-missing', '没有找到 ComfyUI 运行时。', '在 设置 → 服务 → 本机服务 里指定 ComfyUI 文件夹（里面有 python_embeded\\python.exe 与 ComfyUI\\main.py）。');
   }
-  if (weights.missing.length) {
+  if (needImageWeights && weights.missing.length) {
     throw new LocalError('weights-missing', `MOSS-Image 还缺 ${weights.missing.length} 个权重文件。`, `把 ${weights.missing.map((one) => one.file).join('、')} 放到权重文件夹（默认在 ComfyUI 的 models 文件夹），或指定已有权重的文件夹。`);
   }
   const port = mossPort();
   if (!(await live(port))) {
     if (await portOpen(port)) throw new LocalError('port-busy', `端口 ${port} 已被其它程序占用，ComfyUI 没法启动。`, '关掉占用该端口的程序，或在设置里换一个端口。');
-    spawnSidecar(folder, python, port, weights.root);
+    spawnSidecar(folder, python, port, weightsRoot || weights.root);
   }
   const until = Date.now() + waitMs;
   while (Date.now() < until) {
@@ -811,6 +837,183 @@ export async function generateImage({ prompt, width = 1024, height = 1024, steps
   }
 }
 
+/**
+ * One video: Sulphur-3 / MiniMax-H3 on the SAME ComfyUI as MOSS (no second process, no competing VRAM). The workflow
+ * is built in src/local-video-engines.mjs; this reuses moss's lifecycle, progress socket and idle release. Returns the
+ * MP4 bytes and what it was made with. Long-running: 12 GB cards take minutes even at 320×256; `timeoutMs` is generous.
+ * @param {{ prompt: string, width?: number, height?: number, frames?: number, steps?: number, seed?: number,
+ *   turbo?: boolean, firstFrame?: string, lastFrame?: string, signal?: AbortSignal, taskId?: string, timeoutMs?: number }} asked
+ */
+export async function generateVideo({ prompt, width = 832, height = 480, frames = 49, steps = 8, seed = -1, turbo = false,
+  firstFrame = '', lastFrame = '', signal, taskId = '', timeoutMs = 900_000 }) {
+  const text = String(prompt ?? '').trim();
+  if (!text) throw new LocalError('bad-request', '先写一句要生成什么。', '例如「一只猫在雨中走过，电影质感」。');
+  const w = Math.round(Number(width) || 832);
+  const h = Math.round(Number(height) || 480);
+  if (!videoSizeOk(w, h)) throw new LocalError('bad-request', '视频尺寸要是 32 的倍数，且最长边不超过 832。', '用 832×480、640×384 或 480×832 这样的尺寸再试。');
+
+  const weights = videoWeightsNow();
+  if (weights.missing.length) {
+    throw new LocalError('weights-missing', `Sulphur-3 H3 还缺 ${weights.missing.length} 个权重文件。`,
+      `把 ${weights.missing.map((one) => `${one.folder}\\${one.file}`).join('、')} 放到权重文件夹。`);
+  }
+  const port = mossPort();
+  cancelIdleRelease();
+  const wasLive = await live(port);
+  activeRuns += 1;
+  const token = Symbol('video-run');
+  const startedAt = Date.now();
+  /** @type {Record<string, number>} */
+  const timings = { startedAt };
+  /** @type {AbortController | null} */
+  let ctrl = null;
+  /** @type {ReturnType<typeof setTimeout> | null} */
+  let timer = null;
+  let promptId = '';
+  let outcome = 'failed';
+  /** @type {() => void} */
+  let closeProgress = () => {};
+  const step = (/** @type {string} */ state, /** @type {number | null} */ pct, /** @type {string} */ stage, /** @type {string} */ message) =>
+    putRun(taskId, { state, pct, percent: pct, stage, message, timings, cold: !wasLive }, token);
+  const stop = () => {
+    ctrl?.abort();
+    void fetch(`${base(port)}/interrupt`, { method: 'POST', signal: AbortSignal.timeout(3000) }).catch(() => {});
+  };
+
+  try {
+    step('queued', null, 'queued', '正在启动 ComfyUI…');
+    await startMoss({ waitMs: 180_000, needImageWeights: false, weightsRoot: weights.root });
+    const workflow = buildVideoWorkflow({ prompt: text, width: w, height: h, frames, steps, seed, turbo, firstFrame, lastFrame });
+    const clientId = `hhai-v-${taskId || startedAt}-${Math.random().toString(36).slice(2, 8)}`;
+    ctrl = new AbortController();
+    signal?.addEventListener('abort', stop, { once: true });
+    timer = setTimeout(stop, timeoutMs);
+    timer.unref?.();
+    step('queued', null, 'queued', '排队中…');
+
+    const res = await fetch(`${base(port)}/prompt`, { method: 'POST', signal: ctrl.signal,
+      headers: { 'content-type': 'application/json' }, body: JSON.stringify({ prompt: workflow.prompt, client_id: clientId }) });
+    if (!res.ok) {
+      const said = await res.text().catch(() => '');
+      const detail = /Traceback|File "/.test(said) ? '' : said.trim().replace(/\s+/g, ' ').slice(0, 240);
+      throw new LocalError(res.status >= 500 ? 'engine-failed' : 'bad-request', 'ComfyUI 没有接受这次视频生成。',
+        `检查权重与 GGUF 节点（看 moss.log）；${detail}`.trim(), { detail });
+    }
+    const queued = await res.json();
+    const id = String(queued?.prompt_id ?? '');
+    if (!id) throw new LocalError('engine-failed', 'ComfyUI 没有给出任务号。', '看 moss.log，重启 ComfyUI 后再试。');
+    promptId = id;
+    timings.queuedAt = Date.now();
+
+    let lastPct = -1;
+    closeProgress = watchProgress({ port, clientId, promptId: id, onEvent: (type, data) => {
+      if (type === 'execution_start') { step('loading', null, 'loading', '正在加载模型…'); return; }
+      if (type === 'execution_cached') { step('loading', null, 'loading', '正在读取已缓存的模型…'); return; }
+      if (type === 'executing') {
+        const node = String(data?.node ?? '');
+        if (!node) { step('saving', null, 'saving', '正在收尾…'); return; }
+        if (node === VIDEO_SAMPLER_NODE) { timings.samplingAt ??= Date.now(); step('sampling', Math.max(lastPct, 0), 'sampling', '正在采样视频…'); return; }
+        if (node === '12' || node === '13') { timings.samplingEndAt ??= Date.now(); step('decoding', null, 'decoding', '正在解码音视频…'); return; }
+        if (node === '15') { step('saving', null, 'saving', '正在保存…'); return; }
+        step('loading', null, 'loading', NODE_SAY_VIDEO[node] ?? '正在准备…');
+        return;
+      }
+      if (type === 'progress') {
+        const value = Number(data?.value);
+        const max = Number(data?.max);
+        const node = String(data?.node ?? VIDEO_SAMPLER_NODE);
+        if (node !== VIDEO_SAMPLER_NODE || !(max > 0) || !Number.isFinite(value)) return;
+        timings.samplingAt ??= Date.now();
+        const pct = Math.max(0, Math.min(100, Math.round((value / max) * 100)));
+        if (pct < lastPct) return;
+        lastPct = pct;
+        step('sampling', pct, 'sampling', `正在采样 ${Math.min(Math.round(max), Math.round(value))}/${Math.round(max)}…`);
+        return;
+      }
+      if (type === 'execution_interrupted') { step('cancelled', null, 'cancelled', '这次生成被停掉了。'); return; }
+      if (type === 'execution_error') {
+        step('failed', null, 'failed', humanError(String(data?.exception_message ?? '')) ?? 'ComfyUI 在生成视频时出错了。');
+      }
+    } });
+
+    const until = Date.now() + timeoutMs;
+    /** @type {any} */
+    let history = null;
+    while (Date.now() < until) {
+      if (ctrl.signal.aborted) break;
+      const said = await probeJson(`/history/${encodeURIComponent(id)}`, port, 5000).catch(() => null);
+      if (said && said[id]) {
+        history = said[id];
+        if (history?.status?.status_str === 'error') {
+          throw new LocalError('engine-failed', 'ComfyUI 生成视频时出错了。', '把分辨率或帧数降低再试；显存不足时关掉占显存的程序。日志：moss.log。');
+        }
+        if (history?.outputs && Object.keys(history.outputs).length) { timings.historyAt = Date.now(); break; }
+      }
+      await sleep(1500);
+    }
+    if (!history?.outputs) {
+      if (signal?.aborted) throw new LocalError('cancelled', '这次生成被停掉了。', '（不用做什么；可以再来一次。）');
+      throw new LocalError('timeout', 'ComfyUI 这次视频生成超时了。', '把帧数、分辨率或步数调低，再试一次。');
+    }
+    /* SaveVideo outputs a `gifs` entry (animated) or `videos`; fetch it through /view */
+    const clip = Object.values(history.outputs)
+      .flatMap((/** @type {any} */ out) => [...(Array.isArray(out?.gifs) ? out.gifs : []), ...(Array.isArray(out?.videos) ? out.videos : [])])
+      .find((/** @type {any} */ one) => one && typeof one.filename === 'string');
+    if (!clip) throw new LocalError('engine-failed', 'ComfyUI 没有返回视频。', '看 moss.log，重启后再试。');
+    const view = new URL(`${base(port)}/view`);
+    view.searchParams.set('filename', clip.filename);
+    if (clip.subfolder) view.searchParams.set('subfolder', clip.subfolder);
+    view.searchParams.set('type', clip.type ?? 'output');
+    const movie = await fetch(view, { signal: ctrl.signal });
+    if (!movie.ok) throw new LocalError('engine-failed', '取不回这段视频。', '看 moss.log，重启后再试。');
+    const bytes = Buffer.from(await movie.arrayBuffer());
+    if (!bytes.length) throw new LocalError('engine-failed', 'ComfyUI 返回了一段空视频。', '看 moss.log，再试一次。');
+    timings.doneAt = Date.now();
+    step('done', 100, 'done', '这段视频好了。');
+    outcome = 'done';
+    return { bytes, seed: workflow.seed, size: workflow.size, length: workflow.length, promptId: id, model: VIDEO_ID, filename: clip.filename };
+  } catch (e) {
+    if (e instanceof LocalError) {
+      outcome = e.code === 'cancelled' ? 'cancelled' : e.code === 'timeout' ? 'timeout' : 'failed';
+      step(outcome, null, outcome, e.message);
+      throw e;
+    }
+    if (signal?.aborted || ctrl?.signal.aborted) {
+      outcome = 'cancelled';
+      step('cancelled', null, 'cancelled', '这次生成被停掉了。');
+      throw new LocalError('cancelled', '这次生成被停掉了。', '（不用做什么；可以再来一次。）');
+    }
+    outcome = 'failed';
+    step('failed', null, 'failed', '没有连上 ComfyUI 服务。');
+    throw new LocalError('engine-failed', '没有连上 ComfyUI 服务。', '确认 ComfyUI 能启动（设置 → 服务 → 本机服务），再试一次。', { detail: e instanceof Error ? e.message : String(e) });
+  } finally {
+    if (timer) clearTimeout(timer);
+    signal?.removeEventListener('abort', stop);
+    closeProgress();
+    activeRuns = Math.max(0, activeRuns - 1);
+    recordRun({ taskId, promptId, size: { width: w, height: h }, steps: Math.max(1, Math.min(20, Math.round(Number(steps) || 8))),
+      cold: !wasLive, state: outcome, timings });
+    scheduleIdleRelease();
+  }
+}
+
+/** Whether the H3 video weights are all in place (ComfyUI shared with MOSS; no extra process needed). */
+export function videoReadyNow() {
+  return mossFound() && videoWeightsNow().missing.length === 0;
+}
+
+/** Video status for the settings panel: same ComfyUI, but the five H3 weights instead of MOSS's three. */
+export async function videoStatus() {
+  const port = mossPort();
+  const weights = videoWeightsNow();
+  return {
+    folder: mossFolder(), port, license: VIDEO_LICENSE,
+    running: await live(port), ready: (await live(port)) && weights.missing.length === 0,
+    weights: { dit: Boolean(weights.found.dit), clip: Boolean(weights.found.clip), videoVae: Boolean(weights.found.video_vae), audioVae: Boolean(weights.found.audio_vae), lora: Boolean(weights.found.lora) },
+    weightsRoot: weights.root, ...(weights.missing.length ? { missing: weights.missing.map((one) => one.file) } : {}),
+  };
+}
+
 /** The files in a folder of a project, as the result says. */
 export const pictureSize = async (/** @type {string} */ at) => (await stat(at)).size;
 
@@ -889,6 +1092,35 @@ export async function mossRoute(req, res, parts) {
     if (parts.length === 2 && parts[0] === 'download' && parts[1] === 'cancel' && req.method === 'POST') {
       cancelDownload();
       return json(res, 200, { jobs: downloadStates() });
+    }
+    throw new HttpError(404, 'no such thing');
+  } catch (e) {
+    throw answer(e);
+  }
+}
+
+/**
+ * Video API, on the same ComfyUI as MOSS. Kept in its own route so the UI can show a separate panel while the engine
+ * and ports are shared.
+ * @param {import('./http.mjs').Req} req @param {import('./http.mjs').Res} res @param {string[]} parts
+ */
+export async function videoRoute(req, res, parts) {
+  try {
+    if (parts.length === 1 && parts[0] === 'status' && req.method === 'GET') return json(res, 200, await videoStatus());
+    if (parts.length === 2 && parts[0] === 'runs' && req.method === 'GET') {
+      const held = mossRun(parts[1]);
+      if (!held) throw new HttpError(404, '没有这个任务。', { code: 'bad-request' });
+      return json(res, 200, held);
+    }
+    if (parts.length === 1 && parts[0] === 'generate' && req.method === 'POST') {
+      const body = await readJson(req);
+      const made = await generateVideo({
+        prompt: body?.prompt, width: body?.width, height: body?.height, frames: body?.frames,
+        steps: body?.steps, seed: body?.seed, turbo: body?.turbo === true,
+        firstFrame: body?.firstFrame, lastFrame: body?.lastFrame,
+        taskId: typeof body?.taskId === 'string' ? body.taskId : '',
+      });
+      return json(res, 200, { ok: true, ...made });
     }
     throw new HttpError(404, 'no such thing');
   } catch (e) {
