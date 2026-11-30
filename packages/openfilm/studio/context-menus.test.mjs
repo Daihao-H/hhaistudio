@@ -9,9 +9,6 @@ import { filmHtml } from '../src/film-doc.mjs';
 import { openProject } from './server/projects.mjs';
 import { startStudio } from './server/server.mjs';
 
-/** Reference in chat's shortcut as the menu shows it on this computer */
-const REFER_KEYS = process.platform === 'darwin' ? '⌘L' : 'Ctrl+L';
-
 const hasFfmpeg = (() => { try { execFileSync('ffmpeg', ['-version'], { stdio: 'ignore' }); return true; } catch { return false; } })();
 
 test('a click only selects; a right click gives the whole menu, Reference first, the same in Layers and on the picture', { timeout: 90_000, skip: !hasFfmpeg && 'no ffmpeg' }, async () => {
@@ -62,11 +59,13 @@ test('a click only selects; a right click gives the whole menu, Reference first,
     await video.click({ button: 'right', position: { x: 20, y: 10 } });
     await until(async () => (await menu())?.length, 'the clip menu opens');
     const clipMenu = await menu();
-    assert.deepEqual(clipMenu.slice(0, 2), [`refer|Reference in chat${REFER_KEYS}`, '-']);
+    assert.match(clipMenu[0], /^refer\|/, 'Reference in chat comes first');
+    assert.equal(clipMenu[1], '-');
     for (const id of ['duplicate', 'speed', 'mute', 'copy-attrs']) assert.ok(clipMenu.some((row) => row.startsWith(`${id}|`)), id);
     /* Speed is checked while on, and the clip's edges say so; it is in the menu only, not in the timeline's toolbar */
     assert.equal(await page.locator('[data-timeline] button[aria-label^="Speed"]').count(), 0);
-    await page.getByRole('menuitem', { name: /^Speed/ }).click();
+    /* by id: a build carries one language (Chinese by default), so the item's words are not the test's to know */
+    await page.locator('#ctxmenu-speed').click();
     await until(() => page.locator('[data-timeline][data-speed-mode]').count(), 'Speed turns the edges into speed handles');
     assert.ok(await video.locator('[data-speed-handle]').count() > 0, 'the clip\'s edges change its speed');
     /* said by the frame's color alone: no bars or dots on its edges */
@@ -74,8 +73,8 @@ test('a click only selects; a right click gives the whole menu, Reference first,
     assert.equal(await video.locator('[data-speed-handle] *, [data-trim] *, [data-fade-handle]').count(), 0, 'nothing drawn on its edges');
     await video.click({ button: 'right', position: { x: 20, y: 10 } });
     await until(async () => (await menu())?.some((row) => row.startsWith('speed|✓')), 'Speed is checked in the menu');
-    await page.getByRole('menuitem', { name: /^Copy attributes/ }).click();
-    await page.getByText(/^Attributes copied:/).waitFor({ state: 'visible' });
+    await page.locator('#ctxmenu-copy-attrs').click();
+    await page.locator('[role="status"]').first().waitFor({ state: 'visible' });
 
     /* a layer's row in the Layers panel and the layer on the picture: one menu, the layer selected */
     const row = page.locator('[data-layers-panel] [role="treeitem"]').filter({ hasText: 'Arrives on time' });
@@ -83,7 +82,8 @@ test('a click only selects; a right click gives the whole menu, Reference first,
     await row.click({ button: 'right' });
     await until(async () => (await menu())?.length, 'the Layers menu opens');
     const layersMenu = await menu();
-    assert.deepEqual(layersMenu.slice(0, 2), [`refer|Reference in chat${REFER_KEYS}`, '-']);
+    assert.match(layersMenu[0], /^refer\|/, 'Reference in chat comes first');
+    assert.equal(layersMenu[1], '-');
     for (const id of ['edit-text', 'front', 'hide', 'lock', 'reset', 'copy-layers', 'delete']) assert.ok(layersMenu.some((row) => row.startsWith(`${id}|`)), id);
     assert.equal(await row.getAttribute('aria-selected'), 'true');
     /* a press anywhere else closes it (the picture letting go re-rendered the panel under the press, 2026-10-29) */

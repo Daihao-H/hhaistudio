@@ -5018,6 +5018,7 @@ export const Timeline = React.memo(function Timeline({
               disabled={!history.canUndo}
               label={t('history.undo')}
               hint={keyHint('undo')}
+              testId="undo"
             >
               <Undo2 size={16} />
             </ToolButton>
@@ -5026,6 +5027,7 @@ export const Timeline = React.memo(function Timeline({
               disabled={!history.canRedo}
               label={t('history.redo')}
               hint={keyHint('redo')}
+              testId="redo"
             >
               <Redo2 size={16} />
             </ToolButton>
@@ -5713,6 +5715,7 @@ function ToolButton({
   label,
   hint,
   active = false,
+  testId,
   children,
 }: {
   onClick: () => void;
@@ -5722,6 +5725,8 @@ function ToolButton({
   hint?: string;
   /** Pressed state: a toggle that is on. */
   active?: boolean;
+  /** A stable hook for UI checks (`data-tool`), which cannot read a label that a one-language build translates. */
+  testId?: string;
   children: React.ReactNode;
 }) {
   const title = hint ? `${label} (${hint})` : label;
@@ -5730,6 +5735,7 @@ function ToolButton({
       <button
         type="button"
         onClick={() => { if (!disabled) onClick(); }}
+        data-tool={testId}
         /* a mouse click leaves no focus: otherwise the next Space presses this button (and shows a focus ring)
            instead of playing. Keyboard focus is unaffected. */
         onMouseDown={(e) => e.preventDefault()}

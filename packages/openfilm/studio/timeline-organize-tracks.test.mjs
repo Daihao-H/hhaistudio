@@ -36,9 +36,10 @@ test('the timeline context menu organizes tracks in one undoable edit', { timeou
     const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, locale: 'en-US' });
     await page.addInitScript(() => { window.openfilmHost = { version: 1, refer() {} }; });
     const tracks = async () => readFilmFile(await readFile(join(root, 'film.html'), 'utf8')).doc.tracks;
-    const history = async (name) => {
+    /* by data-tool: a build carries one language, so the buttons' aria-labels are not the test's to know */
+    const history = async (step) => {
       const saved = page.waitForResponse((r) => r.request().method() === 'POST' && r.url().endsWith('/edit'));
-      await page.locator('[data-timeline]').getByRole('button', { name }).click();
+      await page.locator('[data-timeline] [data-tool="' + step + '"]').click();
       assert.ok((await saved).ok());
     };
 
@@ -49,11 +50,12 @@ test('the timeline context menu organizes tracks in one undoable edit', { timeou
       ['ctxmenu-refer', 'ctxmenu-enter-compound']);
     await page.keyboard.press('Escape');
 
-    const organize = page.getByRole('menuitem', { name: 'Organize tracks', exact: true });
+    /* by id, not words: a build carries one language (Chinese by default, studio/ui/src/i18n/locale-only.ts) */
+    const organize = page.locator('#ctxmenu-organize-tracks');
     const timeline = page.locator('[data-timeline]');
     await timeline.locator('[data-lane-type="visual"]').first().click({ button: 'right' });
     await organize.waitFor({ state: 'visible' });
-    assert.equal(await page.getByRole('menuitem', { name: /^Add .* track$/ }).count(), 0);
+    assert.equal(await page.locator('[id^="ctxmenu-add-"]').count(), 0);
     await page.keyboard.press('Escape');
     assert.equal(await timeline.getByRole('button', { name: 'Tracks', exact: true }).count(), 0);
     const before = await tracks();
@@ -65,9 +67,9 @@ test('the timeline context menu organizes tracks in one undoable edit', { timeou
     assert.deepEqual(after.map((track) => track.clips.map((c) => c.id)), [['intro'], ['overlap', 'later'], ['locked'], ['main']]);
     assert.deepEqual(after.flatMap((track) => track.clips), before.flatMap((track) => track.clips), 'clip fields and timings are intact');
     assert.deepEqual(after.slice(-2), before.slice(-2), 'locked and main tracks are intact');
-    await history(/^Undo/);
+    await history('undo');
     assert.deepEqual(await tracks(), before);
-    await history(/^Redo/);
+    await history('redo');
     assert.deepEqual(await tracks(), after);
 
     await intro.click({ position: { x: 15, y: 10 } });
@@ -79,7 +81,7 @@ test('the timeline context menu organizes tracks in one undoable edit', { timeou
     assert.deepEqual(moved[0].clips[0], after[0].clips[0]);
     assert.equal(moved[0].clips[1].at, 1);
     assert.deepEqual(moved[0].clips[1].time, [0.5, 1]);
-    await history(/^Undo/);
+    await history('undo');
     assert.deepEqual(await tracks(), after);
   } finally {
     await browser?.close();

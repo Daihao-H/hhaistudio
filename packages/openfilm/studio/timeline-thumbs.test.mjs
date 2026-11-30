@@ -132,8 +132,8 @@ test('a compound clip shows its mixed audio and opens from its menu or a double-
     await page.goto(`${studio.origin}/projects/${project.id}?key=${studio.key}`);
 
     const compound = page.locator('[data-block-id]').filter({ has: page.locator('[data-clip-compound]') });
-    await compound.getByRole('img', { name: 'Compound clip' }).waitFor();
-    assert.match(await compound.getAttribute('title'), /Double-click to open/);
+    await compound.locator('[data-clip-compound]').waitFor();
+    assert.match(String(await compound.getAttribute('title')), /\n/, 'its title says it opens');
     const band = compound.locator('[data-audio-band="on"]');
     const wave = band.locator('canvas');
     await wave.waitFor();
@@ -148,7 +148,8 @@ test('a compound clip shows its mixed audio and opens from its menu or a double-
 
     const back = page.locator('[data-compound-back]');
     await compound.click({ button: 'right' });
-    await page.getByRole('menuitem', { name: 'Open compound clip' }).click();
+    /* by id: a build carries one language (Chinese by default), so the item's words are not the test's to know */
+    await page.locator('#ctxmenu-enter-compound').click();
     await back.waitFor();
     await page.locator('[data-block-title="music.wav"]').waitFor();
     await back.click();

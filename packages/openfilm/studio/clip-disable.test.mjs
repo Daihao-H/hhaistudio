@@ -45,7 +45,8 @@ test('Shift+E and the clip menu disable only the selection, with undo and redo',
     await page.keyboard.press(`${mod}+Shift+z`);
     await until(async () => (await doc()).tracks[0].clips[0].disabled === true);
     await blocks.nth(0).click({ button: 'right', position: { x: 20, y: 10 } });
-    await page.getByRole('menuitem', { name: /^Enable clip/ }).click();
+    /* by id: a build carries one language (Chinese by default), so the item's words are not the test's to know */
+    await page.locator('#ctxmenu-toggle-clip').click();
     await until(async () => !(await doc()).tracks[0].clips[0].disabled);
     assert.equal((await doc()).tracks[0].clips.length, 2);
     assert.deepEqual((await doc()).tracks[0].clips.map((c) => [c.at ?? 0, c.time]), [[0, [0, 2]], [2, [0, 2]]]);
