@@ -28,7 +28,7 @@ import { readPage, writePage } from './page-text.mjs';
 import { FileError, bringIn, collect, extractAudio, freezeFrame, importFile, inside, listFiles, makeFolder, moveCheck, moveFile, readable, relink, sweepImports, trashFile } from './files.mjs';
 import { mediaReferences } from '../../src/media-links.mjs';
 import { ExportError, createExports, draftApps, exportCapabilities, exportsRoot, projectSizes } from './exports.mjs';
-import { MediaError, frame, loudness, mixedWaveform, poster, probe, waveform } from './derived.mjs';
+import { MediaError, frame, loudness, mixedWaveform, poster, probe, sweepCache, waveform } from './derived.mjs';
 import { HistoryError, checkoutVersion, copyVersion, deleteVersions, discardChanges, keepAside, log, recoverVersions, restoreFilm, saveVersion, status as historyStatus, versionFilesChanged } from './history.mjs';
 import * as personEdits from './person-edits.mjs';
 import { createAutoVersions } from './auto-versions.mjs';
@@ -744,7 +744,12 @@ export async function startStudio({ port = 4748, key, openBrowser = systemBrowse
       /* `create` false: only a folder holding a film opens (the editor asks before starting one in a folder) */
       if (req.method === 'POST') {
         const body = /** @type {{ path?: string, name?: string, create?: boolean, subtitleStyle?: unknown }} */ (await readJson(req));
-        if (body.path) return json(res, 200, { project: await openProject(body.path, { create: body.create !== false }) });
+        if (body.path) {
+          const project = await openProject(body.path, { create: body.create !== false });
+          /* the project's derived cache keeps to its 2 GB budget, after the answer: opening never waits on a disk tidy */
+          setImmediate(() => { void sweepCache(project.path).catch(() => { /* next open tries again */ }); });
+          return json(res, 200, { project });
+        }
         const project = await createProject(body.name);
         /* a new film starts in the subtitle look this person used last (Studio remembers it): written before its first
            version, so the project, its exports and Studio agree. An opened project keeps its own, or the default (#286). */

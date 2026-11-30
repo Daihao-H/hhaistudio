@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readdirSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { MediaError, frame, loudness, loudnessOf, peakCounter, poster, probe, soundOf, waveform } from './derived.mjs';
+import { MediaError, frame, loudness, loudnessOf, peakCounter, poster, probe, soundOf, sweepCache, waveform } from './derived.mjs';
 
 let root;
 const hasFfmpeg = (() => { try { execFileSync('ffmpeg', ['-version'], { stdio: 'ignore' }); return true; } catch { return false; } })();
@@ -155,4 +155,20 @@ test('a file\'s sound for the editor is small and in step: a video\'s AAC kept a
   await soundOf(root, 'assets/long.mp4');
   assert.deepEqual(readdirSync(join(root, '.film', 'cache', 'audio')).sort(), made, 'asked again: the copy made');
   await assert.rejects(soundOf(root, 'assets/none.mp4'), (e) => e instanceof MediaError && e.status === 404);
+});
+
+test('sweepCache keeps the newest cache files under the cap, and a project with no cache is quiet', async () => {
+  const own = mkdtempSync(join(tmpdir(), 'of-cache-'));
+  const dir = join(own, '.film', 'cache', 'waves');
+  mkdirSync(dir, { recursive: true });
+  const when = { 'old.json': '2020-01-01T00:00:00Z', 'mid.json': '2021-01-01T00:00:00Z', 'new.json': '2022-01-01T00:00:00Z' };
+  for (const [name, at] of Object.entries(when)) {
+    const file = join(dir, name);
+    writeFileSync(file, Buffer.alloc(100, 1));
+    utimesSync(file, new Date(at), new Date(at));
+  }
+  assert.deepEqual(await sweepCache(own, 150), { bytes: 100, removed: 2 }, 'the two oldest go, the newest stays');
+  assert.deepEqual(readdirSync(dir), ['new.json']);
+  /* a project whose cache was never made: nothing to do, nothing thrown */
+  assert.deepEqual(await sweepCache(join(own, 'nothing'), 10), { bytes: 0, removed: 0 });
 });

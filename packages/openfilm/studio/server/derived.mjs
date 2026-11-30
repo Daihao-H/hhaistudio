@@ -10,7 +10,7 @@
 import { execFile, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { createReadStream, existsSync } from 'node:fs';
-import { mkdir, mkdtemp, readFile, rename, rm, stat } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, rename, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { audioClips, mix } from '../../src/shared.mjs';
@@ -95,6 +95,41 @@ async function cached(/** @type {string} */ root, /** @type {string} */ kind, /*
   await mkdir(dir, { recursive: true });
   await writeAtomic(file, bytes);
   return bytes;
+}
+
+/** The kinds of derived file the project keeps, each in `.film/cache/<kind>/`. */
+const CACHE_KINDS = ['probe', 'posters', 'frames', 'waves'];
+
+/**
+ * Keep the project's derived cache under `maxBytes` (2 GB by default), oldest first: a cache for a long film outgrows
+ * any disk eventually, and what is dropped is worked out again the next time it is asked for. A missing cache is not an
+ * error; a file the filesystem refuses to remove is left (the next sweep tries again).
+ * @param {string} root @param {number} [maxBytes]
+ * @returns {Promise<{ bytes: number, removed: number }>}
+ */
+export async function sweepCache(/** @type {string} */ root, maxBytes = 2 * 1024 ** 3) {
+  /** @type {{ file: string, size: number, mtimeMs: number }[]} */
+  const found = [];
+  for (const kind of CACHE_KINDS) {
+    const dir = join(root, TOOL_DIR, 'cache', kind);
+    let names;
+    try { names = await readdir(dir); } catch { continue; }
+    for (const name of names) {
+      try {
+        const info = await stat(join(dir, name));
+        if (info.isFile()) found.push({ file: join(dir, name), size: info.size, mtimeMs: info.mtimeMs });
+      } catch { /* gone while we looked */ }
+    }
+  }
+  let bytes = found.reduce((sum, one) => sum + one.size, 0);
+  if (bytes <= maxBytes) return { bytes, removed: 0 };
+  found.sort((a, b) => a.mtimeMs - b.mtimeMs);
+  let removed = 0;
+  for (const one of found) {
+    if (bytes <= maxBytes) break;
+    try { await rm(one.file, { force: true }); bytes -= one.size; removed += 1; } catch { /* still there: next time */ }
+  }
+  return { bytes, removed };
 }
 
 /**
