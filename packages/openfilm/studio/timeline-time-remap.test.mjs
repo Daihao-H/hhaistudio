@@ -122,6 +122,7 @@ test('time remap previews while dragging, commits once on release, protects endp
     await page.mouse.up();
     assert.ok((await page.evaluate(() => window.remapSeeks)) > seeksBeforeCancel, 'cancelled drag still previews while held');
     assert.equal(edits, 1, 'Escape cancels without a write');
+    assert.equal(await overlay.locator('[data-remap-point]').count(), 2, 'Escape keeps both endpoints');
     assert.equal(await endpointOut(), extendedOut, 'Escape restores the committed curve');
 
     await overlay.click({ position: { x: addedBox.width * 0.35, y: addedBox.height * 0.2 }, modifiers: ['Control'] });

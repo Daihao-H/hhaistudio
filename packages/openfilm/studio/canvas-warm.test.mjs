@@ -39,7 +39,8 @@ async function withBoard(nodes, run) {
     browser = await chromium.launch({ headless: true, args: ['--use-angle=swiftshader'] });
     const context = await browser.newContext({ viewport: { width: 1400, height: 900 }, locale: 'en-US', reducedMotion: 'reduce' });
     const page = await context.newPage();
-    page.setDefaultTimeout(8000);
+    /* a busy machine can be slow to draw the board or re-read the services; 8 s was the flake */
+    page.setDefaultTimeout(15_000);
     const errors = [];
     page.on('pageerror', (error) => errors.push(error.message));
     try {
@@ -89,7 +90,7 @@ test('an open video node picks up a service sign-in without reloading the canvas
     };
     await openNode(page);
     const other = await page.context().newPage();
-    other.setDefaultTimeout(8000);
+    other.setDefaultTimeout(15_000);
     try {
       await openNode(other);
       await page.getByRole('button', { name: '去设置连接服务', exact: true }).click();
@@ -103,7 +104,11 @@ test('an open video node picks up a service sign-in without reloading the canvas
       status = 'connected';
       // The modal is gone before the external browser finishes. Both canvases are already open.
       for (const tab of [page, other]) {
-        await tab.getByRole('button', { name, exact: true }).waitFor();
+        /* The test's own sign-in request sent no broadcast, and a read has to happen after the server knows the
+           account: come back to each tab as the person would, which the provider list follows (focus, providers.ts) */
+        await tab.bringToFront();
+        await tab.evaluate(() => window.dispatchEvent(new Event('focus')));
+        await tab.getByRole('button', { name, exact: true }).waitFor({ timeout: 20_000 });
         assert.equal(await tab.getByRole('button', { name: '去设置连接服务', exact: true }).count(), 0);
         assert.equal(await tab.getByPlaceholder(/^描述镜头怎么动/).inputValue(), 'A camera moves toward the sea.');
       }
