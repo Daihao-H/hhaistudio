@@ -4219,7 +4219,13 @@ export const Timeline = React.memo(function Timeline({
                       onSelect={setRemapPoint}
                       onPreview={previewRemap}
                       onCommit={(next) => { void commitRemap(next); }}
-                      onDraggingChange={(dragging) => { remapDraggingRef.current = dragging; }}
+                      onDraggingChange={(dragging) => {
+                        remapDraggingRef.current = dragging;
+                        /* The hand is on the curve now, before the next render can say so (inHandRef is rebuilt per
+                           render): otherwise a busy machine still reports "no hand" when Escape arrives, and the
+                           shortcut clears the selection — which leaves the remap mode and drops the drag. */
+                        if (dragging) inHandRef.current = true;
+                      }}
                       label={`${t('timeline.timeRemap')}: ${block.title}`}
                       {...(timeRemapPasteOutTime(timeMsRef.current, block) != null ? { atOutTime: timeRemapPasteOutTime(timeMsRef.current, block) } : {})}
                     />
