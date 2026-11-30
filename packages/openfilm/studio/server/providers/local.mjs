@@ -161,6 +161,12 @@ export default {
       throw new LocalError('bad-request', '模型 id 无效：路径编码不正确，请重新选择本地模型。', '在设置里重新选择这个本地模型。');
     }
     const models = usable()[verb] ?? [];
+    /* 转写：本机一个 Whisper 都没装时，说清装哪一个，而不是让前端的“生成字幕”静默失败 */
+    if (verb === 'asr' && !models.length && !scanPath) {
+      throw new LocalError('model-missing',
+        '本机还没有可用的语音识别模型（Whisper）。',
+        '打开 设置 → 服务 → 本机服务，下载 Whisper Small 或 Whisper Large v3 Turbo 后再试。');
+    }
     /* MOSS-Image can stop after the page last read the services: saying plainly why it cannot run, not "no model" */
     if (verb === 'image' && !mossReadyNow()) {
       throw new LocalError('model-missing', 'MOSS-Image 还没有配置或没有启动（设置 → 服务 → 本机服务）。', '在 设置 → 服务 → 本机服务 里配置并启动 MOSS-Image（ComfyUI），再回来生成。');
