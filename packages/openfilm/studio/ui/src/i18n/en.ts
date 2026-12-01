@@ -1987,6 +1987,7 @@ export const en = {
     voice: { pick: 'Voice', search: 'Search voices', all: 'All', hear: 'Hear it', stop: 'Stop', none: 'No voice by that name', idHint: 'This service\'s voices are not in the library: enter a voice ID as the service names it.', idPlaceholder: 'Voice ID', gender: { m: 'Male', f: 'Female', n: 'Neutral' } },
     empty: 'Double-click the canvas to add any node',
     missing: 'This file is no longer in the project',
+    fullview: { view: 'View fullscreen', hint: 'Scroll to zoom · double-click or Esc to exit · {n}%', close: 'Exit fullscreen' },
     saveFailed: 'The canvas could not be saved: {error}',
     search: 'Add a note or a file…',
     nothing: 'Nothing matches',

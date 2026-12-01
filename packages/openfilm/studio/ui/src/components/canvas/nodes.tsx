@@ -8,10 +8,11 @@
  * with it, in a bar over it.
  */
 import React from 'react';
+import { createPortal } from 'react-dom';
 import { Handle, NodeResizeControl, NodeResizer, NodeToolbar, Position, useStore, useUpdateNodeInternals, type NodeProps } from '@xyflow/react';
 import {
   AlignLeft, AudioLines, BookmarkPlus, Bot, Clapperboard, FileQuestion, Film, Image as ImageIcon, Layers, LayoutGrid, Loader2, Mic, Music, PenLine, Play, Plus, Scissors,
-  Square, Type as TypeIcon, Ungroup, Upload, UserRound, Video,
+  Square, Type as TypeIcon, Ungroup, Upload, UserRound, Video, X,
 } from 'lucide-react';
 import { useT } from '@/i18n';
 import { CARD_H, MAKE_MEDIA, NOTE_H, NOTE_W, type CanvasNode, type GroupColor } from '@/lib/canvas';
@@ -217,19 +218,84 @@ function Frame({ id, selected, icon: Icon, title, meta, by, note, stack = 0, chi
   );
 }
 
-/** A file shown in a card: a picture as it is, or a clip or sound with a player. */
+/**
+ * A picture or a clip over the whole window: double-clicking a card opens it, the wheel zooms it (0.5×–8×),
+ * Esc or another double click closes. Zoom is a transform, so the pixels stay as sharp as the file is.
+ */
+function Fullscreen({ src, video = false, onClose }: { src: string; video?: boolean; onClose: () => void }) {
+  const t = useT();
+  const [scale, setScale] = React.useState(1);
+  const pane = React.useRef<HTMLDivElement>(null);
+  React.useEffect(() => {
+    const key = (event: KeyboardEvent) => { if (event.key === 'Escape' && !event.isComposing) { event.stopPropagation(); onClose(); } };
+    window.addEventListener('keydown', key, true);
+    pane.current?.focus({ preventScroll: true });
+    return () => window.removeEventListener('keydown', key, true);
+  }, [onClose]);
+  /* 原生监听而非 onWheel：React 的 wheel 是被动监听，preventDefault 不生效，滚轮会同时滚到后面的画布 */
+  React.useEffect(() => {
+    const el = pane.current;
+    if (!el) return;
+    const wheel = (event: WheelEvent) => {
+      event.preventDefault();
+      setScale((current) => Math.max(0.5, Math.min(8, current * Math.exp(-event.deltaY * 0.0015))));
+    };
+    el.addEventListener('wheel', wheel, { passive: false });
+    return () => el.removeEventListener('wheel', wheel);
+  }, []);
+  return createPortal(
+    <div ref={pane} data-canvas-fullview="" role="dialog" aria-modal="true" aria-label={t('canvas.fullview.view')} tabIndex={-1}
+      className="cv-fade fixed inset-0 z-[300] overflow-hidden bg-black/95 outline-none"
+      onDoubleClick={(event) => { event.stopPropagation(); onClose(); }}>
+      <div className="flex h-full w-full items-center justify-center p-4" onPointerDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
+        <div className="flex max-h-full max-w-full items-center justify-center" style={{ transform: `scale(${scale})` }}>
+          {video
+            ? <video src={src} autoPlay loop controls playsInline className="max-h-[calc(100vh-2rem)] max-w-[calc(100vw-2rem)]" />
+            : <img src={src} alt="" draggable={false} className="max-h-[calc(100vh-2rem)] max-w-[calc(100vw-2rem)] object-contain" />}
+        </div>
+      </div>
+      <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 bottom-4 text-center text-xs text-white/70">
+        {t('canvas.fullview.hint').replace('{n}', String(Math.round(scale * 100)))}
+      </div>
+      <button type="button" onClick={onClose} aria-label={t('canvas.fullview.close')}
+        className="absolute right-4 top-4 grid size-9 place-items-center rounded-full bg-white/10 text-white transition hover:bg-white/20"><X size={18} /></button>
+    </div>,
+    document.body,
+  );
+}
+
+/** A file shown in a card: a picture as it is, or a clip or sound with a player. Double-click shows it full. */
 function Shown({ id, file, selected, words }: { id: string; file: WorkspaceResource; selected: boolean; words?: string }) {
   const board = useBoard();
   const src = board.sources.file(file);
-  if (file.kind === 'image') return <img src={src} alt="" draggable={false} loading="lazy" className="block h-full w-full object-cover" />;
+  const [full, setFull] = React.useState(false);
+  if (file.kind === 'image') {
+    return (
+      <div className="h-full w-full" onDoubleClick={() => setFull(true)}>
+        <img src={src} alt="" draggable={false} loading="lazy" className="block h-full w-full object-cover" />
+        {full ? <Fullscreen src={src} onClose={() => setFull(false)} /> : null}
+      </div>
+    );
+  }
   if (file.kind === 'video') {
-    return <CanvasVideo key={src} id={id} file={file} selected={selected} />;
+    return (
+      <div className="h-full w-full" onDoubleClick={() => setFull(true)}>
+        <CanvasVideo key={src} id={id} file={file} selected={selected} />
+        {full ? <Fullscreen src={src} video onClose={() => setFull(false)} /> : null}
+      </div>
+    );
   }
   if (file.kind === 'audio') return <SoundCard file={file} words={words} />;
   const page = file.kind === 'mg' ? board.sources.pagePoster?.(file) : undefined;
-  return page
-    ? <img src={page} alt="" draggable={false} className="block h-full w-full object-cover" />
-    : <div className="flex h-full w-full items-center justify-center bg-[var(--cv-card-2)] text-[var(--cv-ghost)]"><Clapperboard size={30} /></div>;
+  if (page) {
+    return (
+      <div className="h-full w-full" onDoubleClick={() => setFull(true)}>
+        <img src={page} alt="" draggable={false} className="block h-full w-full object-cover" />
+        {full ? <Fullscreen src={page} onClose={() => setFull(false)} /> : null}
+      </div>
+    );
+  }
+  return <div className="flex h-full w-full items-center justify-center bg-[var(--cv-card-2)] text-[var(--cv-ghost)]"><Clapperboard size={30} /></div>;
 }
 
 /**

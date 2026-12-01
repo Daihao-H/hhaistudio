@@ -1936,6 +1936,7 @@ export const es: Words = {
     voice: { pick: 'Voz', search: 'Buscar voces', all: 'Todas', hear: 'Escuchar', stop: 'Detener', none: 'No hay ninguna voz con ese nombre', idHint: 'Las voces de este servicio no están en la biblioteca: escribe el ID de la voz tal como lo nombra el servicio.', idPlaceholder: 'ID de la voz', gender: { m: 'Masculina', f: 'Femenina', n: 'Neutra' } },
     empty: 'Doble clic en el lienzo para añadir un nodo',
     missing: 'Este archivo ya no está en el proyecto',
+    fullview: { view: 'Ver a pantalla completa', hint: 'Rueda para ampliar · doble clic o Esc para salir · {n}%', close: 'Salir de pantalla completa' },
     saveFailed: 'No se pudo guardar el lienzo: {error}',
     search: 'Añadir una nota o un archivo…',
     nothing: 'No hay coincidencias',

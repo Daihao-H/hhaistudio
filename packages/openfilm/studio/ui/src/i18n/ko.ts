@@ -1933,6 +1933,7 @@ export const ko: Words = {
     voice: { pick: '목소리', search: '목소리 검색', all: '전체', hear: '미리 듣기', stop: '정지', none: '그 이름의 목소리가 없습니다', idHint: '이 서비스의 목소리는 라이브러리에 없습니다. 서비스에서 쓰는 목소리 ID를 입력하세요.', idPlaceholder: '목소리 ID', gender: { m: '남성', f: '여성', n: '중성' } },
     empty: '캔버스를 더블클릭해 노드 추가',
     missing: '이 파일은 더 이상 프로젝트에 없습니다',
+    fullview: { view: '전체 화면으로 보기', hint: '스크롤로 확대/축소 · 더블클릭 또는 Esc로 종료 · {n}%', close: '전체 화면 종료' },
     saveFailed: '캔버스를 저장하지 못했습니다: {error}',
     search: '메모나 파일 추가…',
     nothing: '일치하는 항목 없음',

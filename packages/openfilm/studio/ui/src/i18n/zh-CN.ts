@@ -1987,6 +1987,7 @@ export const zhCN: Words = {
     voice: { pick: '音色', search: '搜索音色', all: '全部', hear: '试听', stop: '停止', none: '没有这个名字的音色', idHint: '这个服务的音色不在音色库里：填写服务里的音色 ID。', idPlaceholder: '音色 ID', gender: { m: '男声', f: '女声', n: '中性' } },
     empty: '双击画布 自由生成节点',
     missing: '项目里已没有这个文件',
+    fullview: { view: '全屏查看', hint: '滚轮缩放 · 双击或 Esc 退出 · {n}%', close: '退出全屏' },
     saveFailed: '画布没能保存：{error}',
     search: '添加便签或文件…',
     nothing: '没有匹配的内容',

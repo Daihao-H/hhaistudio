@@ -1936,6 +1936,7 @@ export const ja: Words = {
     voice: { pick: '声', search: '声を検索', all: 'すべて', hear: '試聴', stop: '停止', none: 'その名前の声はありません', idHint: 'このサービスの声はライブラリにありません。サービスでの声の ID を入力してください。', idPlaceholder: '声の ID', gender: { m: '男性', f: '女性', n: '中性' } },
     empty: 'キャンバスをダブルクリックしてノードを追加',
     missing: 'このファイルはもうプロジェクトにありません',
+    fullview: { view: '全画面で表示', hint: 'スクロールで拡大縮小 · ダブルクリックか Esc で終了 · {n}%', close: '全画面を終了' },
     saveFailed: 'キャンバスを保存できませんでした：{error}',
     search: 'メモやファイルを追加…',
     nothing: '一致するものはありません',
