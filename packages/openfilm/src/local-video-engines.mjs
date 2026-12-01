@@ -34,11 +34,39 @@ export const WEIGHTS = /** @type {Weight[]} */ ([
   { key: 'lora', folder: 'loras', file: 'minimax_h3_ref2v_turbo_fusion_8step_v1.0_lite_r32_comfyui.safetensors', bytes: 808_241_732, name: 'Turbo Fusion 加速 LoRA（8 步 Lite）' },
 ]);
 
+/**
+ * Preferred text encoders, tried in order. The 32B Q3_K (~12 GB) cannot cold-load on a 12 GB card: GGUF's
+ * `dequantize_blocks_Q3_K` peaks >11 GB. Measured 2026-11-30: Q2_K (~7.9 GB) has the SAME peak (>10.5 GB), proving
+ * the OOM is from Python-level dequantization intermediates, not file size — so shrinking the GGUF cannot fix it.
+ *
+ * The reliable path is the official int8_convrot safetensors: ComfyUI detects the `.comfy_quant` keys, builds
+ * `mixed_precision_ops`, and computes with native int8 kernels (RTX 2060 sm_75 has supports_int8_compute=True;
+ * fp8/nvfp4 are disabled but int8 is not). That avoids the GGUF dequant spike entirely. It loads through the NATIVE
+ * `CLIPLoader` (type='minimax'), not CLIPLoaderGGUF. Verified from the file header (curl -r): 1602 tensors,
+ * `.comfy_quant` keys present, `minimax_h3_te` metadata, 351 visual tensors, 350 weight_scale groups.
+ *
+ * Fallback order: int8_convrot (native) > Q2 GGUF > stock Q3_K_M GGUF. Each entry: exact filename under
+ * text_encoders/, exact byte size, its repo on hf-mirror, and which loader node it needs.
+ * @type {{file: string, bytes: number, repo: string, name: string, loader: 'native' | 'gguf'}[]}
+ */
+export const CLIP_PREFERRED = [
+  { file: 'qwen3vl_32b_minimax_h3_int8_convrot.safetensors', bytes: 27_141_342_152,
+    repo: 'Comfy-Org/MiniMax-H3', name: '文本编码器（INT8 ConvRot，原生加载）', loader: 'native' },
+  { file: 'Qwen3_VL_32B_MiniMax_H3_Q2.gguf', bytes: 8_487_968_160,
+    repo: 'Raretutor/Qwen3-VL-32B-MiniMax-H3-GGUF', name: '文本编码器（Q2）', loader: 'gguf' },
+];
+
 /** Download address of a weight under hf-mirror (直连 huggingface.co times out on this machine). @param {Weight} weight */
 export function weightUrl(weight) {
+  if (weight.folder === 'text_encoders') {
+    const pref = CLIP_PREFERRED.find((p) => p.file === weight.file);
+    /* The official Comfy-Org repo keeps files under text_encoders/; the GGUF repos keep them at the root. */
+    if (pref?.loader === 'native') return `https://hf-mirror.com/${pref.repo}/resolve/main/text_encoders/${weight.file}`;
+    const repo = pref?.repo ?? 'Abiray/Qwen3-VL-32B-Instruct-GGUF';
+    return `https://hf-mirror.com/${repo}/resolve/main/${weight.file}`;
+  }
   const repo = weight.folder === 'diffusion_models' ? VIDEO_REPO
-    : weight.folder === 'text_encoders' ? 'Abiray/Qwen3-VL-32B-Instruct-GGUF'
-      : weight.folder === 'loras' ? 'lightx2v/Minimax-H3-Turbo-Fusion' : 'Comfy-Org/MiniMax-H3';
+    : weight.folder === 'loras' ? 'lightx2v/Minimax-H3-Turbo-Fusion' : 'Comfy-Org/MiniMax-H3';
   return `https://hf-mirror.com/${repo}/resolve/main/${weight.folder}/${weight.file}`;
 }
 
@@ -59,11 +87,62 @@ export function snapFrames(raw) {
 export const sizeOk = (width, height) => width > 0 && height > 0 && width <= MAX_SIDE && height <= MAX_SIDE && width % 32 === 0 && height % 32 === 0;
 
 /**
+ * Largest frame area that fits a 12 GB card with the 32B Q3_K text encoder offloaded. Measured 2026-11-30:
+ * 320×256 succeeds; 832×480 OOMs in `dequantize_blocks_Q3_K` even with --disable-smart-memory and fp16 dequant.
+ * Keeps the requested aspect ratio, snaps to 32 px, and only ever shrinks. `aspectRatio` may be '16:9', '9:16',
+ * '4:3', '3:4' or 'W:H'; pass explicit width/height or a ratio. @param {{width?: number, height?: number, aspectRatio?: string}} asked
+ */
+export function safeSize({ width, height, aspectRatio = '16:9' } = {}) {
+  const MAX_UNITS = Math.floor((320 * 256) / (32 * 32)); // 80 grid cells, verified safe on the 12 GB RTX 2060
+  const snap = (/** @type {number} */ n) => Math.max(1, Math.round(n / 32)) * 32;
+  const askedW = Math.round(Number(width) || 0);
+  const askedH = Math.round(Number(height) || 0);
+  const m = /^(\d+):(\d+)$/.exec(String(aspectRatio || ''));
+  let targetAr = m ? Number(m[1]) / Number(m[2]) : 16 / 9;
+  if (askedW && askedH) {
+    const sw = snap(askedW), sh = snap(askedH);
+    if (sw * sh <= MAX_UNITS * 32 * 32) return { width: sw, height: sh }; // already safe: keep the caller's intent
+    targetAr = askedW / askedH;
+  }
+  /* Enumerate 32-px grid sizes within the area budget, keeping a close ratio and the largest usable frame. */
+  let best = { w: 320, h: 256, err: Infinity, area: 0 };
+  for (let b = 1; b <= MAX_UNITS; b++) {
+    for (const a of [Math.floor(targetAr * b), Math.ceil(targetAr * b)]) {
+      if (a < 1 || a * b > MAX_UNITS) continue;
+      const err = Math.abs(a / b - targetAr) / targetAr;
+      const area = a * b;
+      if (err < best.err - 0.02 || (Math.abs(err - best.err) <= 0.02 && area > best.area)) {
+        best = { w: a * 32, h: b * 32, err, area };
+      }
+    }
+  }
+  return { width: best.w, height: best.h };
+}
+
+/**
+ * A tiny workflow that ONLY loads the DiT through UnetLoaderGGUFAdvanced. ComfyUI-GGUF keeps `dequant_dtype` as a
+ * global on `ops.Linear`, which the H3 text encoder shares. ComfyUI executes nodes in reverse topological order,
+ * so on a fresh process the text encoder can be encoded BEFORE the main workflow's Advanced loader runs — leaving
+ * the global at fp32 and blowing 12 GB up by ~10x in `dequantize_blocks_Q3_K` (OOM). Submitting this warm-up first,
+ * and waiting for it, pins the global to fp16 before any text encoding. Verified 2026-11-30: without it the first
+ * job on a fresh ComfyUI always OOMs; with it every job succeeds.
+ * @param {{ dit?: string }} [names]
+ */
+export function buildPrecisionWorkflow({ dit = WEIGHTS[0].file } = {}) {
+  return {
+    '1': { class_type: 'UnetLoaderGGUFAdvanced',
+      inputs: { unet_name: dit, dequant_dtype: 'float16', patch_dtype: 'default', patch_on_device: false } },
+    '2': { class_type: 'BasicScheduler', inputs: { model: ['1', 0], scheduler: 'simple', steps: 1, denoise: 1.0 } },
+    '3': { class_type: 'PreviewAny', inputs: { source: ['2', 0] } },
+  };
+}
+
+/**
  * The ComfyUI workflow (API format). Built, not pasted, so a later LoRA or node change touches only this function.
  * Node ids are stable because moss.mjs names stages by them (see NODE_SAY_VIDEO there).
  * @param {{ prompt: string, width?: number, height?: number, frames?: number, steps?: number, seed?: number,
  *   firstFrame?: string, lastFrame?: string, turbo?: boolean }} asked
- * @param {{ dit?: string, clip?: string, videoVae?: string, audioVae?: string, lora?: string }} [names]
+ * @param {{ dit?: string, clip?: string, clipLoader?: string, videoVae?: string, audioVae?: string, lora?: string }} [names]
  */
 export function buildVideoWorkflow({ prompt, width = 832, height = 480, frames = 22, steps = 8, seed = -1, firstFrame = '', lastFrame = '', turbo = false }, names = {}) {
   const w = Math.max(256, Math.min(MAX_SIDE, Math.round(width / 32) * 32));
@@ -87,7 +166,11 @@ export function buildVideoWorkflow({ prompt, width = 832, height = 480, frames =
      * which is what keeps the 8.3 GB DiT and the 11.2 GB text encoder inside a 12 GB card. */
     '1': { class_type: 'UnetLoaderGGUFAdvanced',
       inputs: { unet_name: dit, dequant_dtype: 'float16', patch_dtype: 'default', patch_on_device: false } },
-    '2': { class_type: 'CLIPLoaderGGUF', inputs: { clip_name: clip, type: 'minimax' } },
+    /* Native int8_convrot safetensors loads via ComfyUI's CLIPLoader (its type list includes 'minimax'); GGUF
+       quantizations need ComfyUI-GGUF's CLIPLoaderGGUF. Both produce the same CLIP output for the H3 node. */
+    '2': names.clipLoader === 'native'
+      ? { class_type: 'CLIPLoader', inputs: { clip_name: clip, type: 'minimax' } }
+      : { class_type: 'CLIPLoaderGGUF', inputs: { clip_name: clip, type: 'minimax' } },
     '3': { class_type: 'VAELoader', inputs: { vae_name: videoVae } },
     '4': { class_type: 'VAELoader', inputs: { vae_name: audioVae } },
     ...(useTurbo ? { '5': { class_type: 'LoraLoaderModelOnly', inputs: { model: ['1', 0], lora_name: lora, strength_model: 1.0 } } } : {}),
@@ -117,12 +200,33 @@ export function buildVideoWorkflow({ prompt, width = 832, height = 480, frames =
 export function weightsAt(root, inspect) {
   /** @type {Record<string, string>} */
   const found = {};
+  /** @type {Record<string, string>} basename actually picked for each key (loaders take a basename, not a path). */
+  const names = {};
+  /** @type {Record<string, string>} which loader node the picked clip needs: 'native' or 'gguf'. */
+  const loaders = {};
   const missing = [];
   for (const weight of WEIGHTS) {
-    const at = `${root}\\${weight.folder}\\${weight.file}`;
+    /* For the text encoder, prefer a working quantization when present and the right size: official int8_convrot
+       (native loader) first, then Q2 GGUF, then the stock file. Keeps existing installs working unchanged. */
+    let picked = weight;
+    let pickedLoader = 'gguf';
+    if (weight.key === 'clip') {
+      for (const alt of CLIP_PREFERRED) {
+        const altAt = `${root}\\${weight.folder}\\${alt.file}`;
+        const altSeen = inspect ? inspect(altAt) : null;
+        if (altSeen && altSeen.size === alt.bytes) {
+          picked = { ...weight, file: alt.file, bytes: alt.bytes, name: alt.name };
+          pickedLoader = alt.loader;
+          break;
+        }
+      }
+    }
+    const at = `${root}\\${picked.folder}\\${picked.file}`;
     const seen = inspect ? inspect(at) : null;
-    if (seen && seen.size === weight.bytes) found[weight.key] = at;
-    else missing.push({ ...weight, at, wrongSize: seen?.size ?? null });
+    if (seen && seen.size === picked.bytes) {
+      found[weight.key] = at; names[weight.key] = picked.file;
+      if (weight.key === 'clip') loaders.clip = pickedLoader;
+    } else missing.push({ ...picked, at, wrongSize: seen?.size ?? null });
   }
-  return { root, found, missing };
+  return { root, found, names, loaders, missing };
 }

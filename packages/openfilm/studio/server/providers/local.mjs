@@ -29,7 +29,7 @@ import { beginTask, endTask, reportTask } from '../../../src/task-progress.mjs';
 import { breezeEngine } from '../breeze.mjs';
 import { INDEXXTS_ID, indexttsEngine } from '../indextts.mjs';
 import { generateImage, mossReadyNow, generateVideo, videoReadyNow } from '../moss.mjs';
-import { snapFrames } from '../../../src/local-video-engines.mjs';
+import { snapFrames, safeSize } from '../../../src/local-video-engines.mjs';
 import { currentProfile } from '../performance.mjs';
 import { imageRequest } from '../../../src/perf-profile.mjs';
 import { landing, madePicture, needed, number, round, wavSeconds } from './common.mjs';
@@ -50,12 +50,28 @@ const ALL = /** @type {Partial<Record<Verb, { id: string, name: string, spec?: i
     id: 'moss_image_int8', name: 'MOSS-Image INT8',
     spec: { ratios: ['1:1', '4:3', '3:4', '16:9', '9:16'], qualities: ['low', 'medium', 'high', 'xhigh', 'max'], refs: 1 },
   }],
-  /* video by Sulphur-3 / MiniMax-H3 on the same ComfyUI as MOSS (moss.mjs). Small ratios only on a 12 GB card. */
+  /* video by Sulphur-3 / MiniMax-H3 on the same ComfyUI as MOSS (moss.mjs). Small ratios only on a 12 GB card.
+     Both tiers use the same int8_convrot encoder (the only path that fits 12 GB); the toggle changes sampling steps:
+     `quality` = 8 steps (default, finest), `speed` = 4 steps (~half the sampling time, slightly less detail). */
   video: [{
     id: 'sulphur3_h3_video', name: 'Sulphur-3 H3（本机）',
-    spec: { ratios: ['16:9', '9:16', '4:3', '3:4'], seconds: [1, 3] },
+    spec: { ratios: ['16:9', '9:16', '4:3', '3:4'], seconds: [1, 3], qualities: ['quality', 'speed'] },
   }],
 });
+
+/** Steps per tier. Only a different sampling count — the encoder, frames and size are identical for both. */
+const VIDEO_STEPS = /** @type {Record<string, number>} */ ({ quality: 8, speed: 4 });
+
+/**
+ * Sampling steps for a local H3 clip. `quality` = 8 (default, finest), `speed` = 4 (~half the sampling time).
+ * An explicit count wins; anything else falls back to the quality tier.
+ * @param {unknown} tier @param {unknown} explicit
+ */
+export function videoStepsFor(tier, explicit = undefined) {
+  const steps = number(explicit);
+  if (steps !== null) return steps;
+  return VIDEO_STEPS[tier === 'speed' ? 'speed' : 'quality'];
+}
 
 /** The engines that speak and clone voices on this computer, as they were found last time (refresh() asks again). */
 let voices = /** @type {{ id: string, name: string, kinds: string[], available: boolean }[]} */ ([]);
@@ -284,14 +300,19 @@ export default {
         const sec = Math.max(1, Math.min(3, Math.round(number(args.duration) ?? 2)));
         const frames = snapFrames(sec * 24);
         const ratio = typeof args['aspect-ratio'] === 'string' ? args['aspect-ratio'] : '16:9';
-        const dims = ratio === '9:16' ? { width: 480, height: 832 } : ratio === '4:3' ? { width: 640, height: 480 }
-          : ratio === '3:4' ? { width: 480, height: 640 } : { width: 832, height: 480 };
+        /* H3's 32B Q3_K text encoder OOMs a 12 GB card above ~320×256; keep the ratio but shrink to the safe area.
+           A caller that passes explicit width/height still gets them clamped to that area, never silently OOM. */
+        const dims = safeSize({ aspectRatio: ratio,
+          width: number(args.width) ?? undefined, height: number(args.height) ?? undefined });
         const firstRaw = typeof args['first-frame'] === 'string' ? args['first-frame'] : '';
         const lastRaw = typeof args['last-frame'] === 'string' ? args['last-frame'] : '';
         const absOf = (/** @type {string} */ s) => s ? (isAbsolute(s) ? s : join(ctx.root, s)) : '';
-        ctx.say(`用本机的 Sulphur-3 H3 生成视频（${dims.width}×${dims.height}，${frames} 帧）…`);
+        /* speed/quality is a sampling-step trade-off on the same int8 encoder; an explicit --steps still wins. */
+        const tier = args.quality === 'speed' ? 'speed' : 'quality';
+        const steps = videoStepsFor(tier, args.steps);
+        ctx.say(`用本机的 Sulphur-3 H3 生成视频（${dims.width}×${dims.height}，${frames} 帧，${tier === 'speed' ? '速度优先' : '质量优先'}·${steps} 步）…`);
         const made = await generateVideo({
-          prompt, width: dims.width, height: dims.height, frames, steps: number(args.steps) ?? 8,
+          prompt, width: dims.width, height: dims.height, frames, steps, tier,
           seed: number(args.seed) ?? -1, turbo: args.turbo === true,
           firstFrame: absOf(firstRaw), lastFrame: absOf(lastRaw),
           signal: ctx.signal, taskId: typeof args.taskId === 'string' ? args.taskId : '',
@@ -300,11 +321,11 @@ export default {
         return {
           files: [file],
           index: [{ src: path, kind: 'video', dur: sec, hasAudio: true, from: {
-            mode: 'generate', prompt, provider: 'local', model: model.id, seed: made.seed, sec,
+            mode: 'generate', prompt, provider: 'local', model: model.id, seed: made.seed, sec, quality: tier,
             ...(firstRaw ? { firstFrame: firstRaw } : {}), ...(lastRaw ? { lastFrame: lastRaw } : {}),
           } }],
           receipt: { provider: 'local', model: model.id, src: path, dur: sec, hasAudio: true, seed: made.seed,
-            size: made.size, frames: made.length, promptId: made.promptId },
+            size: made.size, frames: made.length, promptId: made.promptId, quality: tier, steps },
         };
       }
       if (verb === 'sfx' || verb === 'music') {

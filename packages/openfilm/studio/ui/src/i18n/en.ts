@@ -2212,7 +2212,7 @@ export const en = {
       count: 'How many',
       countPictures: '×{n}',
       countOthers: '×{n}',
-      qualities: { low: 'Low', medium: 'Standard', high: 'High', xhigh: 'Very high', max: 'Best' },
+      qualities: { low: 'Low', medium: 'Standard', high: 'High', xhigh: 'Very high', max: 'Best', speed: 'Faster', quality: 'Finer' },
       onlyFrames: 'This model starts from the first picture wired in.',
       onlyRefs: 'This model uses the pictures wired in as references.',
       stale: 'Inputs changed',

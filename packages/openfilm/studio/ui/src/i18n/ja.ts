@@ -2161,7 +2161,7 @@ export const ja: Words = {
       count: '生成数',
       countPictures: '{n}枚',
       countOthers: '{n}本',
-      qualities: { low: '低画質', medium: '標準画質', high: '高画質', xhigh: '超高画質', max: '最高画質' },
+      qualities: { low: '低画質', medium: '標準画質', high: '高画質', xhigh: '超高画質', max: '最高画質', speed: '速度優先', quality: '画質優先' },
       onlyFrames: 'このモデルはつないだ最初の画像から作ります。',
       onlyRefs: 'このモデルはつないだ画像を参考画像にします。',
       stale: '入力が変更',

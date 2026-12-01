@@ -125,6 +125,12 @@ test('what is wired into a node comes in its edges\' order; words and pictures, 
   assert.equal(makeRequest({ ...v, opts: { sec: 7 } }, inputs, 'push', { only: [5, 10] }).args.duration, '5');
   assert.deepEqual(makeRequest({ ...v, make: 'image', opts: { quality: 'high' } }, inputs, 'still', { refs: 1, qualities: ['low', 'high'] }).args,
     { out: 'still', prompt: 'cold blue dawn\n\na slow push in', ratio: '16:9', quality: 'high', ref: ['assets/a.png'] });
+  /* a local H3 clip: the speed/quality toggle reaches the provider as --quality, only when the model offers it */
+  const h3 = { ratios: ['16:9'], seconds: [1, 3] as [number, number], qualities: ['quality', 'speed'] };
+  assert.equal(makeRequest({ ...v, opts: { quality: 'speed' } }, inputs, 'push', h3).args.quality, 'speed');
+  assert.equal(makeRequest({ ...v, opts: { quality: 'quality' } }, inputs, 'push', h3).args.quality, 'quality');
+  assert.equal(makeRequest({ ...v, opts: { quality: 'high' } }, inputs, 'push', h3).args.quality, undefined, 'a tier the model does not make is dropped');
+  assert.equal(makeRequest({ ...v, opts: { quality: 'speed' } }, inputs, 'push', { seconds: [1, 3] as [number, number] }).args.quality, undefined, 'a model with no tiers gets none');
   assert.equal(makeRequest({ ...v, make: 'image' }, inputs, 'still', { refs: 0 }).unused, 2, 'a model that takes no pictures leaves them');
   assert.deepEqual(makeRequest({ ...v, make: 'image', opts: { size: '2k', transparent: true } }, [], 'cut', { sizes: ['1k', '2k'], transparent: true }).args,
     { out: 'cut', prompt: 'a slow push in', ratio: '16:9', size: '2k', transparent: 'true' });

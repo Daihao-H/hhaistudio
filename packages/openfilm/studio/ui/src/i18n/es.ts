@@ -2161,7 +2161,7 @@ export const es: Words = {
       count: 'Cuántos',
       countPictures: '×{n}',
       countOthers: '×{n}',
-      qualities: { low: 'Baja', medium: 'Estándar', high: 'Alta', xhigh: 'Muy alta', max: 'Máxima' },
+      qualities: { low: 'Baja', medium: 'Estándar', high: 'Alta', xhigh: 'Muy alta', max: 'Máxima', speed: 'Más rápido', quality: 'Más detalle' },
       onlyFrames: 'Este modelo parte de la primera imagen conectada.',
       onlyRefs: 'Este modelo usa las imágenes conectadas como referencias.',
       stale: 'Entradas cambiadas',

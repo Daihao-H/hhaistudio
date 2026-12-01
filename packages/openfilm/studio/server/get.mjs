@@ -139,6 +139,8 @@ export const VERBS = /** @type {Record<string, VerbSpec>} */ ({
     dir: 'assets/video', timeoutSec: 1200,
     options: { out, prompt, force: {}, duration: { value: 'seconds', min: 2, max: 30, integer: true, default: 5 },
       resolution: { value: 'size', choices: ['480p', '720p', '768p', '1080p', '2K', '4K'] },
+      /* Local MiniMax-H3 trades sampling steps for speed/quality. Other video providers ignore this flag. */
+      quality: { value: 'level', choices: ['speed', 'quality'] },
       'aspect-ratio': { value: 'ratio', choices: ['16:9', '9:16', '4:3', '3:4', '1:1', '21:9', '9:21', '3:2', '2:3', 'adaptive'] },
       'first-frame': { value: 'path', path: 'picture' }, 'last-frame': { value: 'path', path: 'picture' },
       'input-reference': { value: 'path', path: 'picture', repeat: true }, video: { value: 'path', path: 'clip' },

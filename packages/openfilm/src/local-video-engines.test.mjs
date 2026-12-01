@@ -1,7 +1,7 @@
 // @ts-check
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { WEIGHTS, VIDEO_ID, buildVideoWorkflow, weightsAt, sizeOk, snapFrames, MAX_SIDE } from './local-video-engines.mjs';
+import { WEIGHTS, CLIP_PREFERRED, VIDEO_ID, buildVideoWorkflow, weightsAt, sizeOk, snapFrames, safeSize, MAX_SIDE } from './local-video-engines.mjs';
 
 test('the five H3 weights are distinct, with the folders ComfyUI lists', () => {
   assert.equal(WEIGHTS.length, 5);
@@ -81,4 +81,63 @@ test('weightsAt reports exact sizes and names wrong-size files as missing', () =
 
 test('the model id used by the provider is stable', () => {
   assert.equal(VIDEO_ID, 'sulphur3_h3_video');
+});
+
+test('weightsAt prefers native int8 > Q2 GGUF > stock Q3_K_M, and reports the loader', () => {
+  const stock = WEIGHTS.find((w) => w.key === 'clip');
+  const native = CLIP_PREFERRED.find((p) => p.loader === 'native');
+  const q2 = CLIP_PREFERRED.find((p) => p.loader === 'gguf');
+  const others = (overrides = {}) => (at) => {
+    for (const [file, size] of Object.entries(overrides)) if (at.endsWith(file)) return { size };
+    const w = WEIGHTS.find((x) => at.endsWith(x.file));
+    return w ? { size: w.bytes } : null;
+  };
+
+  /* both preferred present: int8 native wins (best path) */
+  const both = weightsAt('C:\\weights', others({ [native.file]: native.bytes, [q2.file]: q2.bytes }));
+  assert.equal(both.missing.length, 0);
+  assert.equal(both.names.clip, native.file);
+  assert.equal(both.loaders.clip, 'native');
+  let wf = buildVideoWorkflow({ prompt: 'a cat', seed: 7 }, { ...both.names, clipLoader: both.loaders.clip });
+  assert.equal(wf.prompt['2'].class_type, 'CLIPLoader', 'native int8 must use the native CLIPLoader');
+  assert.equal(wf.prompt['2'].inputs.clip_name, native.file);
+  assert.equal(wf.prompt['2'].inputs.type, 'minimax');
+
+  /* only Q2: gguf loader */
+  const onlyQ2 = weightsAt('C:\\weights', others({ [q2.file]: q2.bytes }));
+  assert.equal(onlyQ2.names.clip, q2.file);
+  assert.equal(onlyQ2.loaders.clip, 'gguf');
+  wf = buildVideoWorkflow({ prompt: 'a cat', seed: 7 }, { ...onlyQ2.names, clipLoader: onlyQ2.loaders.clip });
+  assert.equal(wf.prompt['2'].class_type, 'CLIPLoaderGGUF');
+  assert.equal(wf.prompt['2'].inputs.type, 'minimax');
+
+  /* nothing preferred: stock GGUF still selected — existing installs keep working */
+  const fallback = weightsAt('C:\\weights', others());
+  assert.equal(fallback.missing.length, 0);
+  assert.equal(fallback.names.clip, stock.file);
+  assert.equal(fallback.loaders.clip, 'gguf');
+
+  /* wrong-sized preferred files are ignored, not accepted */
+  const bad = weightsAt('C:\\weights', others({ [native.file]: 1, [q2.file]: 1 }));
+  assert.equal(bad.names.clip, stock.file, 'truncated preferred encoders must not be picked');
+});
+
+test('buildVideoWorkflow defaults to the GGUF CLIP loader when no clipLoader is given', () => {
+  const { prompt } = buildVideoWorkflow({ prompt: 'a cat', seed: 7 });
+  assert.equal(prompt['2'].class_type, 'CLIPLoaderGGUF');
+});
+
+test('safeSize keeps the aspect ratio but shrinks to the area a 12 GB card can encode', () => {
+  const SAFE = 320 * 256;
+  for (const ratio of ['16:9', '9:16', '4:3', '3:4', '1:1']) {
+    const s = safeSize({ aspectRatio: ratio });
+    assert.equal(s.width % 32, 0);
+    assert.equal(s.height % 32, 0);
+    assert.ok(s.width * s.height <= SAFE, `${ratio} area ${s.width}x${s.height}`);
+  }
+  /* an explicit oversize request is clamped too, so the provider can never submit an OOM workflow */
+  const big = safeSize({ width: 832, height: 480 });
+  assert.ok(big.width * big.height <= SAFE);
+  const arIn = 832 / 480, arOut = big.width / big.height;
+  assert.ok(Math.abs(arIn - arOut) < 0.15, `aspect ratio kept: ${arIn} -> ${arOut}`);
 });

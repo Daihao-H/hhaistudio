@@ -2158,7 +2158,7 @@ export const ko: Words = {
       count: '생성 개수',
       countPictures: '{n}장',
       countOthers: '{n}개',
-      qualities: { low: '저화질', medium: '표준 화질', high: '고화질', xhigh: '초고화질', max: '최고 화질' },
+      qualities: { low: '저화질', medium: '표준 화질', high: '고화질', xhigh: '초고화질', max: '최고 화질', speed: '속도 우선', quality: '화질 우선' },
       onlyFrames: '이 모델은 연결된 첫 이미지에서 시작합니다.',
       onlyRefs: '이 모델은 연결된 이미지를 참고 이미지로 씁니다.',
       stale: '입력 변경됨',

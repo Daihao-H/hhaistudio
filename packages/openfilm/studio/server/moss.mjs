@@ -30,7 +30,7 @@ import { readPrefs, writePrefs } from './prefs.mjs';
 import { studioHome } from './projects.mjs';
 import { LocalError, explain } from '../../src/local-errors.mjs';
 import { MOSS_LICENSE, buildWorkflow, sizeOk, weightsAt } from '../../src/local-image-engines.mjs';
-import { VIDEO_ID, VIDEO_LICENSE, buildVideoWorkflow, sizeOk as videoSizeOk, weightsAt as videoWeightsAt } from '../../src/local-video-engines.mjs';
+import { VIDEO_ID, VIDEO_LICENSE, buildVideoWorkflow, buildPrecisionWorkflow, sizeOk as videoSizeOk, weightsAt as videoWeightsAt } from '../../src/local-video-engines.mjs';
 import { cancelDownload, downloadStates, downloadWeight } from '../../src/local-image-download.mjs';
 import { COMFY_RUNTIME, cancelRuntime, comfyRootIn, installRuntime, runtimeState } from '../../src/local-image-runtime.mjs';
 
@@ -327,9 +327,13 @@ async function startMossOnce({ waitMs = 180_000, needImageWeights = true, weight
     throw new LocalError('weights-missing', `MOSS-Image 还缺 ${weights.missing.length} 个权重文件。`, `把 ${weights.missing.map((one) => one.file).join('、')} 放到权重文件夹（默认在 ComfyUI 的 models 文件夹），或指定已有权重的文件夹。`);
   }
   const port = mossPort();
+  const root = weightsRoot || weights.root;
+  /* 只有原生 int8_convrot 编码器可以常驻：它没有 GGUF Q3_K 的 fp32 反量化尖峰，8.7 GB 的 H3 DiT 留在显存里，
+     下一支视频就不用再付约 107 秒的整块冷加载。GGUF 编码器仍走原来的逐次卸载，否则 12 GB 卡必 OOM。 */
+  const smartMemory = needImageWeights === false && videoWeightsAt(root, inspect).loaders?.clip === 'native';
   if (!(await live(port))) {
     if (await portOpen(port)) throw new LocalError('port-busy', `端口 ${port} 已被其它程序占用，ComfyUI 没法启动。`, '关掉占用该端口的程序，或在设置里换一个端口。');
-    spawnSidecar(folder, python, port, weightsRoot || weights.root);
+    spawnSidecar(folder, python, port, root, smartMemory);
   }
   const until = Date.now() + waitMs;
   while (Date.now() < until) {
@@ -348,27 +352,40 @@ async function startMossOnce({ waitMs = 180_000, needImageWeights = true, weight
 /**
  * ComfyUI decides how much of each model belongs on the GPU. In particular, do not force `--lowvram`: on the
  * pinned runtime that flag runs the text encoder on the CPU whenever DynamicVRAM is unavailable, even on a 12 GB
- * card. `auto` and `normal` therefore add no flag; the others are explicit escape hatches for unusual machines.
+ * card. `auto` and `normal` therefore add no VRAM-capacity flag; the others are explicit escape hatches.
+ *
+ * `--disable-smart-memory` makes ComfyUI drop every model as soon as a workflow ends. It is still required for the
+ * GGUF Q3_K text encoder: its Python-level fp32 dequantization buffer otherwise OOMs a 12 GB card. The native
+ * int8_convrot encoder has no such spike — it loads through ComfyUI's mixed-precision int8 kernels, staged by
+ * DynamicVRAM in ~35 s — so the video path can keep the 8.7 GB DiT resident and skip its ~107 s cold load on the
+ * next clip. MOSS-Image keeps the old eviction behaviour unchanged.
+ *
+ * `HHAI_COMFYUI_SMART_MEMORY=1` forces residency, `=0` forces eviction; both override the per-path choice.
  * @param {string} folder @param {number} port @param {string} modelPaths @param {string} [mode]
+ * @param {{ smartMemory?: boolean }} [options]
  */
-export function comfyArguments(folder, port, modelPaths, mode = process.env.HHAI_COMFYUI_VRAM_MODE ?? 'auto') {
+export function comfyArguments(folder, port, modelPaths, mode = process.env.HHAI_COMFYUI_VRAM_MODE ?? 'auto', options = {}) {
   const flags = { auto: [], normal: [], low: ['--lowvram'], high: ['--highvram'], cpu: ['--cpu'] };
   const selected = Object.hasOwn(flags, mode) ? mode : 'auto';
+  const envSmart = process.env.HHAI_COMFYUI_SMART_MEMORY;
+  const smart = envSmart === '1' ? true : envSmart === '0' ? false : options.smartMemory === true;
+  const memory = smart ? [] : ['--disable-smart-memory'];
   return [join(folder, 'ComfyUI', 'main.py'), '--listen', '127.0.0.1', '--port', String(port),
-    ...flags[/** @type {keyof typeof flags} */ (selected)], '--disable-auto-launch', '--extra-model-paths-config', modelPaths];
+    ...flags[/** @type {keyof typeof flags} */ (selected)], ...memory, '--disable-auto-launch', '--extra-model-paths-config', modelPaths];
 }
 
 /**
  * Spawn ComfyUI in a process of its own; its words go to Studio's log, its last lines are kept for a failure.
  * @param {string} folder @param {string} python @param {number} port @param {string} weightsRoot
+ * @param {boolean} [smartMemory]
  */
-function spawnSidecar(folder, python, port, weightsRoot) {
+function spawnSidecar(folder, python, port, weightsRoot, smartMemory = false) {
   own.stopping = false;
   own.error = null;
   saidLines = [];
   let child;
   try {
-    child = spawn(python, comfyArguments(folder, port, extraModelPaths(weightsRoot)), {
+    child = spawn(python, comfyArguments(folder, port, extraModelPaths(weightsRoot), undefined, { smartMemory }), {
       cwd: join(folder, 'ComfyUI'), windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'],
       env: { ...process.env, PYTHONUNBUFFERED: '1', HF_HUB_OFFLINE: '1' },
     });
@@ -379,7 +396,7 @@ function spawnSidecar(folder, python, port, weightsRoot) {
   }
   own.pid = child.pid ?? null;
   own.child = child;
-  logLine(`started ${python} --port ${port} (pid ${child.pid ?? '?'})`);
+  logLine(`started ${python} --port ${port} (pid ${child.pid ?? '?'}) smartMemory=${smartMemory}`);
   for (const stream of [child.stdout, child.stderr]) {
     stream?.setEncoding('utf8');
     stream?.on('data', (chunk) => keepSaid(String(chunk)));
@@ -502,7 +519,7 @@ let activeRuns = 0;
 let idleTimer = null;
 /** The last runs that ended, for the metrics page and for cold/hot comparisons.
  * @type {Array<{ taskId: string, promptId: string, size: { width: number, height: number }, steps: number,
- *   cold: boolean, state: string, timings: Record<string, number>, endedAt: number,
+ *   cold: boolean, state: string, tier?: string, timings: Record<string, number>, endedAt: number,
  *   durations: { startupMs: number | null, waitMs: number | null, samplingMs: number | null, decodeMs: number | null, totalMs: number | null } }>} */
 const recentRuns = [];
 
@@ -570,7 +587,7 @@ function scheduleIdleRelease() {
 }
 
 /** @param {{ taskId: string, promptId: string, size: { width: number, height: number }, steps: number, cold: boolean,
- *   state: string, timings: Record<string, number> }} run */
+ *   state: string, tier?: string, timings: Record<string, number> }} run */
 function recordRun(run) {
   if (!run.taskId) return;
   const t = run.timings;
@@ -838,14 +855,34 @@ export async function generateImage({ prompt, width = 1024, height = 1024, steps
 }
 
 /**
+ * Pull the saved clip out of ComfyUI's `/history` outputs. The field name changed across core versions: older
+ * SaveVideo emitted `gifs` / `videos`; ComfyUI 0.46's `io.NodeOutput(ui=PreviewVideo(...))` serialises as `images`
+ * with `animated: (True,)` (comfy_api/latest/_ui.py). Accept all three and prefer a real video container extension
+ * so a stray still image can never be handed back as the generated clip.
+ * @param {Record<string, any>} outputs
+ */
+export function findVideoClip(outputs) {
+  const VIDEO_EXT = /\.(mp4|webm|mov|m4v|gif)$/i;
+  const candidates = Object.values(outputs ?? {})
+    .flatMap((/** @type {any} */ out) => [
+      ...(Array.isArray(out?.gifs) ? out.gifs : []),
+      ...(Array.isArray(out?.videos) ? out.videos : []),
+      ...(Array.isArray(out?.images) ? out.images : []),
+    ])
+    .filter((/** @type {any} */ one) => one && typeof one.filename === 'string');
+  return candidates.find((/** @type {any} */ one) => VIDEO_EXT.test(one.filename)) ?? candidates[0] ?? null;
+}
+
+/**
  * One video: Sulphur-3 / MiniMax-H3 on the SAME ComfyUI as MOSS (no second process, no competing VRAM). The workflow
  * is built in src/local-video-engines.mjs; this reuses moss's lifecycle, progress socket and idle release. Returns the
  * MP4 bytes and what it was made with. Long-running: 12 GB cards take minutes even at 320×256; `timeoutMs` is generous.
  * @param {{ prompt: string, width?: number, height?: number, frames?: number, steps?: number, seed?: number,
- *   turbo?: boolean, firstFrame?: string, lastFrame?: string, signal?: AbortSignal, taskId?: string, timeoutMs?: number }} asked
+ *   turbo?: boolean, firstFrame?: string, lastFrame?: string, tier?: string, signal?: AbortSignal,
+ *   taskId?: string, timeoutMs?: number }} asked
  */
 export async function generateVideo({ prompt, width = 832, height = 480, frames = 49, steps = 8, seed = -1, turbo = false,
-  firstFrame = '', lastFrame = '', signal, taskId = '', timeoutMs = 900_000 }) {
+  firstFrame = '', lastFrame = '', tier = '', signal = undefined, taskId = '', timeoutMs = 900_000 }) {
   const text = String(prompt ?? '').trim();
   if (!text) throw new LocalError('bad-request', '先写一句要生成什么。', '例如「一只猫在雨中走过，电影质感」。');
   const w = Math.round(Number(width) || 832);
@@ -883,12 +920,43 @@ export async function generateVideo({ prompt, width = 832, height = 480, frames 
   try {
     step('queued', null, 'queued', '正在启动 ComfyUI…');
     await startMoss({ waitMs: 180_000, needImageWeights: false, weightsRoot: weights.root });
-    const workflow = buildVideoWorkflow({ prompt: text, width: w, height: h, frames, steps, seed, turbo, firstFrame, lastFrame });
-    const clientId = `hhai-v-${taskId || startedAt}-${Math.random().toString(36).slice(2, 8)}`;
     ctrl = new AbortController();
     signal?.addEventListener('abort', stop, { once: true });
     timer = setTimeout(stop, timeoutMs);
     timer.unref?.();
+    const clientIdBase = `hhai-v-${taskId || startedAt}`;
+
+    /* Pin the GGUF dequantization precision to fp16 BEFORE any text encoding. ComfyUI-GGUF keeps dequant_dtype as a
+       global on ops.Linear (shared by DiT and CLIP); on a fresh process the main workflow's text encoder can run
+       first and dequantize the 32B Q3_K weights to fp32 -> `Allocation on device` OOM. A tiny loader-only job,
+       awaited first, removes that race. Verified 2026-11-30.
+       SKIP this for the native int8_convrot encoder: it does not use GGUF dequantization, and leaving the ~8.9 GB
+       DiT resident from the warm-up would only steal VRAM from the int8 encoder's own offload budget. */
+    if (weights.loaders?.clip !== 'native') {
+      step('loading', null, 'loading', '正在准备模型精度…');
+      const warm = buildPrecisionWorkflow();
+      const warmRes = await fetch(`${base(port)}/prompt`, { method: 'POST', signal: ctrl.signal,
+        headers: { 'content-type': 'application/json' }, body: JSON.stringify({ prompt: warm, client_id: `${clientIdBase}-warm` }) });
+      if (!warmRes.ok) {
+        const said = await warmRes.text().catch(() => '');
+        throw new LocalError('engine-failed', 'ComfyUI 没能准备好视频模型精度。', `看 moss.log；${said.trim().replace(/\s+/g, ' ').slice(0, 200)}`);
+      }
+      const warmId = String((await warmRes.json()).prompt_id ?? '');
+      if (warmId) {
+        const warmUntil = Date.now() + 240_000;
+        while (Date.now() < warmUntil && !ctrl.signal.aborted) {
+          const h = await probeJson(`/history/${encodeURIComponent(warmId)}`, port, 5000).catch(() => null);
+          if (h && h[warmId]) break; // finished (success or failure); the loader ran and set the global either way
+          await sleep(1500);
+        }
+      }
+    }
+
+    /* Pass the actually-picked filenames: weightsAt() may have chosen a better text encoder (int8_convrot native,
+       or Q2 GGUF) over the stock Q3_K_M. The loaders take a basename, and clipLoader says which node to use. */
+    const workflow = buildVideoWorkflow({ prompt: text, width: w, height: h, frames, steps, seed, turbo, firstFrame, lastFrame },
+      { ...(weights.names ?? {}), clipLoader: weights.loaders?.clip });
+    const clientId = `${clientIdBase}-${Math.random().toString(36).slice(2, 8)}`;
     step('queued', null, 'queued', '排队中…');
 
     const res = await fetch(`${base(port)}/prompt`, { method: 'POST', signal: ctrl.signal,
@@ -955,10 +1023,7 @@ export async function generateVideo({ prompt, width = 832, height = 480, frames 
       if (signal?.aborted) throw new LocalError('cancelled', '这次生成被停掉了。', '（不用做什么；可以再来一次。）');
       throw new LocalError('timeout', 'ComfyUI 这次视频生成超时了。', '把帧数、分辨率或步数调低，再试一次。');
     }
-    /* SaveVideo outputs a `gifs` entry (animated) or `videos`; fetch it through /view */
-    const clip = Object.values(history.outputs)
-      .flatMap((/** @type {any} */ out) => [...(Array.isArray(out?.gifs) ? out.gifs : []), ...(Array.isArray(out?.videos) ? out.videos : [])])
-      .find((/** @type {any} */ one) => one && typeof one.filename === 'string');
+    const clip = findVideoClip(history.outputs);
     if (!clip) throw new LocalError('engine-failed', 'ComfyUI 没有返回视频。', '看 moss.log，重启后再试。');
     const view = new URL(`${base(port)}/view`);
     view.searchParams.set('filename', clip.filename);
@@ -992,7 +1057,7 @@ export async function generateVideo({ prompt, width = 832, height = 480, frames 
     closeProgress();
     activeRuns = Math.max(0, activeRuns - 1);
     recordRun({ taskId, promptId, size: { width: w, height: h }, steps: Math.max(1, Math.min(20, Math.round(Number(steps) || 8))),
-      cold: !wasLive, state: outcome, timings });
+      cold: !wasLive, state: outcome, tier, timings });
     scheduleIdleRelease();
   }
 }
@@ -1006,9 +1071,10 @@ export function videoReadyNow() {
 export async function videoStatus() {
   const port = mossPort();
   const weights = videoWeightsNow();
+  const running = await live(port);
   return {
     folder: mossFolder(), port, license: VIDEO_LICENSE,
-    running: await live(port), ready: (await live(port)) && weights.missing.length === 0,
+    running, ready: running && weights.missing.length === 0,
     weights: { dit: Boolean(weights.found.dit), clip: Boolean(weights.found.clip), videoVae: Boolean(weights.found.video_vae), audioVae: Boolean(weights.found.audio_vae), lora: Boolean(weights.found.lora) },
     weightsRoot: weights.root, ...(weights.missing.length ? { missing: weights.missing.map((one) => one.file) } : {}),
   };
@@ -1116,7 +1182,7 @@ export async function videoRoute(req, res, parts) {
       const body = await readJson(req);
       const made = await generateVideo({
         prompt: body?.prompt, width: body?.width, height: body?.height, frames: body?.frames,
-        steps: body?.steps, seed: body?.seed, turbo: body?.turbo === true,
+        steps: body?.steps, seed: body?.seed, turbo: body?.turbo === true, tier: body?.tier,
         firstFrame: body?.firstFrame, lastFrame: body?.lastFrame,
         taskId: typeof body?.taskId === 'string' ? body.taskId : '',
       });

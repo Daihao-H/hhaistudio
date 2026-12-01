@@ -2212,7 +2212,7 @@ export const zhCN: Words = {
       count: '生成数量',
       countPictures: '{n}张',
       countOthers: '{n}个',
-      qualities: { low: '低画质', medium: '标准画质', high: '高画质', xhigh: '超高画质', max: '极致画质' },
+      qualities: { low: '低画质', medium: '标准画质', high: '高画质', xhigh: '超高画质', max: '极致画质', speed: '速度优先', quality: '质量优先' },
       onlyFrames: '这个模型从连进来的第一张图开始做。',
       onlyRefs: '这个模型把连进来的图当参考图。',
       stale: '输入已变',

@@ -356,7 +356,8 @@ export function MakePanel({ id, data }: { id: string; data: MakeData }) {
     : mode === 'firstLast' ? [{ label: 'first', input: pictureInputs[0] }, { label: 'last', input: pictureInputs[1] }] : [];
   const firstFrame = slots[0]?.input?.path ? board.fileOf(slots[0].input.path) : null;
   if (!data.opts?.ratio && firstFrame) ratio = frameRatio(firstFrame.w, firstFrame.h, model) ?? ratio;
-  const qualities = data.make === 'image' ? model?.qualities ?? null : null;
+  /* quality tiers where the model declares them: pictures (low..max) and the local H3 clip (speed/quality) */
+  const qualities = data.make === 'image' || data.make === 'video' ? model?.qualities ?? null : null;
   const preset = presetOf(data.preset);
   const hasPicture = inputs.some((i) => i.media === 'image');
   /* a preset picked: its words go first, and the node is made at its shape and quality */

@@ -427,6 +427,7 @@ export function makeRequest(node: CanvasNode & { make: MakeKind }, inputs: reado
     /* a clip made from a clip or a recording is as long as it */
     if (seconds !== null && !used) args.duration = String(seconds);
     if (opts.ratio && !spec?.needs) args['aspect-ratio'] = ratioOf(opts.ratio, spec);
+    if (opts.quality && spec?.qualities?.includes(opts.quality)) args.quality = opts.quality;
     if (opts.size && spec?.sizes?.includes(opts.size)) args.resolution = opts.size;
     if (spec?.needs) {
       /* a person speaking a recording: from a picture of them */
