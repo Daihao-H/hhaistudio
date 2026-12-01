@@ -3133,6 +3133,7 @@ export const ko: Words = {
         fal: '빠른 생성형 미디어 플랫폼: Seedance와 Kling 비디오, FLUX 이미지, 음악, 효과음.',
         groq: '자체 칩으로 하는 초고속 추론: Whisper 받아쓰기와 Orpheus 음성을 몇 초 만에.',
         mimo: 'Xiaomi의 MiMo 모델: 자연스러운 음성 합성과 정확한 받아쓰기, 특히 중국어에 강합니다.',
+        mozartai: 'Mozart AI는 보컬이 있는 노래를 만듭니다. 설명 한 줄로 완성된 노래 두 곡이 나오며, 스템 분할·오디오에서 MIDI로 변환·마스터링도 됩니다. 노래당 과금됩니다.',
         doubao: 'Volcano Engine의 ByteDance Doubao 음성 모델: 정확한 받아쓰기, 특히 중국어에 강합니다.',
         pexels: '대규모 사진가 커뮤니티의 무료 스톡 사진으로, 영화에 무료로 쓸 수 있습니다.',
         pixabay: '무료 스톡 이미지, 일러스트, 벡터로, 영화에 무료로 쓸 수 있습니다.',

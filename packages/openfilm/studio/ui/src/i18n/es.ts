@@ -3137,6 +3137,7 @@ export const es: Words = {
         fal: 'Una plataforma rápida de medios generativos: vídeo de Seedance y Kling, imágenes FLUX, música y efectos de sonido.',
         groq: 'Inferencia muy rápida en sus propios chips: transcripción con Whisper y voces de Orpheus en segundos.',
         mimo: 'Los modelos MiMo de Xiaomi: voz natural y transcripción precisa, sobre todo en chino.',
+        mozartai: 'Mozart AI crea canciones con voz: una descripción da dos temas terminados. También separa pistas, convierte audio en MIDI y masteriza la mezcla. Se paga por canción.',
         doubao: 'Los modelos de voz Doubao de ByteDance en Volcano Engine: transcripción precisa, sobre todo en chino.',
         pexels: 'Fotos de stock gratuitas de una gran comunidad de fotógrafos, libres para usar en tus películas.',
         pixabay: 'Imágenes, ilustraciones y vectores de stock gratuitos, libres para usar en tus películas.',

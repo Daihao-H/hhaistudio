@@ -3,7 +3,7 @@
  * Which provider serves each verb of `openfilm get`, and the API of Studio's Settings → Services.
  *
  * A person's own key for ElevenLabs, Inworld, Cartesia, OpenAI, Google (the Gemini API), fal.ai, OpenRouter, Groq, Microsoft Azure (Azure AI Speech), Pexels,
- * Pixabay, Brave Search, Tavily or HHAIStudio pays that service directly for what it can do. Each makes a kind of media with the model the person chose for
+ * Pixabay, Brave Search, Tavily, Mozart AI or HHAIStudio pays that service directly for what it can do. Each makes a kind of media with the model the person chose for
  * it (the provider's first unless they did). Keenable also works with no key: connected with one click, a key lifts its limits.
  * Who serves a verb: `--via <provider>` on the command, else the person's choice for that kind of media in Settings (`use`),
  * while it can; else nothing does. Every provider is treated alike: a kind with no choice goes to the first provider,
@@ -32,6 +32,7 @@ import groq from './groq.mjs';
 import azure from './azure.mjs';
 import doubao from './doubao.mjs';
 import mimo from './mimo.mjs';
+import mozartai from './mozartai.mjs';
 import keenable from './keenable.mjs';
 import openfilm from './openfilm.mjs';
 import local from './local.mjs';
@@ -48,7 +49,7 @@ import { remoteAllowed, remoteReason } from '../../../src/library-remote.mjs';
 const configured = (/** @type {Provider} */ p) => p.id !== 'openfilm' || Boolean(openfilm.signIn);
 
 /** The providers paid with the person's own key, and Local services, which takes none. */
-const BUILT_IN = [elevenlabs, inworld, cartesia, openai, google, fal, openrouter, pexels, pixabay, brave, tavily, groq, azure, doubao, mimo, keenable, openfilm, local].filter(configured);
+const BUILT_IN = [elevenlabs, inworld, cartesia, openai, google, fal, openrouter, pexels, pixabay, brave, tavily, groq, azure, doubao, mimo, mozartai, keenable, openfilm, local].filter(configured);
 /** Those, then the ones the person added (added.mjs), as last read (changed in place). */
 const OWN = [...BUILT_IN];
 

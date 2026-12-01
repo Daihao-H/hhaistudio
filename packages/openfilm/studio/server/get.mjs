@@ -90,7 +90,7 @@ export const VERBS = /** @type {Record<string, VerbSpec>} */ ({
   },
   music: {
     help: 'Music. Returns src and its measured dur. --sec is a request and the track is often longer: play the part you need with a media fragment on the clip\'s src (#t=in,out). --instrumental asks for music without vocals.',
-    dir: 'assets/audio/music', timeoutSec: 300,
+    dir: 'assets/audio/music', timeoutSec: 600,
     options: { out, prompt, sec: { value: 'seconds', min: 3, max: 300 }, lyrics: { value: 'text' }, style: { value: 'tag' },
       instrumental: {}, seed: { value: 'n', integer: true }, steps: { value: 'n', min: 1, max: 64, integer: true, default: 8 },
       mode: { value: 'mode', choices: ['generate', 'clone', 'continue', 'style'] }, source: { value: 'path', path: 'speech' } },

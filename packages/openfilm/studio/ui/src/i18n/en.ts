@@ -3260,6 +3260,7 @@ export const en = {
         fal: 'A fast platform for generative media: Seedance and Kling video, FLUX pictures, music and sound effects.',
         groq: 'Very fast inference on its own chips: Whisper transcription and Orpheus voices, in seconds.',
         mimo: 'Xiaomi\'s MiMo models: natural speech and accurate transcription, at their best in Chinese.',
+        mozartai: 'Mozart AI makes songs with vocals: one description in, two finished takes out. It also splits stems, turns audio into MIDI and masters a mix. Billed per song.',
         doubao: 'ByteDance\'s Doubao speech models on Volcano Engine: accurate transcription, at its best in Chinese.',
         pexels: 'Free stock photos from a large community of photographers, free to use in your films.',
         pixabay: 'Free stock pictures, illustrations and vectors, free to use in your films.',
