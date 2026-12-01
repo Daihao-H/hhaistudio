@@ -76,6 +76,13 @@ export const MAX_SIDE = 832;
  * we use the smallest valid lengths; below the trained range quality drops, and longer clips get very slow. */
 export const MIN_FRAMES = 22; // 17*1+5
 export const MAX_FRAMES = 124; // 17*7+5, the low end of the trained range
+/**
+ * 12 GB 卡实测能跑完的最大帧数（2026-12-01，RTX 2060 + Q3_K DiT 8784 MB + int8 文本编码器）：
+ * 56 帧（17*3+5，约 2.3 s）正常，388.8 s 出片；73 帧（3 s）无论 320×256 还是 224×128 都卡死在
+ * `Model Initializing`——显存 11921/12288 MiB、GPU 利用率 100% 但功耗仅 75 W，是在反复换页而不是在算。
+ * 调用方应在提交前把帧数限制到这里，别让一张装不下的图去撞 20 分钟的等待上限。
+ */
+export const SAFE_MAX_FRAMES = 56;
 /** Snap any frame count onto the model's 17k+5 grid, clamped to [MIN_FRAMES, MAX_FRAMES]. @param {unknown} raw */
 export function snapFrames(raw) {
   const n = Math.round(Number(raw) || 22);
@@ -141,7 +148,9 @@ export function buildPrecisionWorkflow({ dit = WEIGHTS[0].file } = {}) {
  * The ComfyUI workflow (API format). Built, not pasted, so a later LoRA or node change touches only this function.
  * Node ids are stable because moss.mjs names stages by them (see NODE_SAY_VIDEO there).
  * @param {{ prompt: string, width?: number, height?: number, frames?: number, steps?: number, seed?: number,
- *   firstFrame?: string, lastFrame?: string, turbo?: boolean }} asked
+ *   firstFrame?: string, lastFrame?: string, turbo?: boolean }} asked `firstFrame`/`lastFrame` are file names already
+ *   copied into ComfyUI's input folder (what stageReference returns), not absolute paths: the node reads them via
+ *   LoadImage, which only sees that folder.
  * @param {{ dit?: string, clip?: string, clipLoader?: string, videoVae?: string, audioVae?: string, lora?: string }} [names]
  */
 export function buildVideoWorkflow({ prompt, width = 832, height = 480, frames = 22, steps = 8, seed = -1, firstFrame = '', lastFrame = '', turbo = false }, names = {}) {
@@ -161,6 +170,7 @@ export function buildVideoWorkflow({ prompt, width = 832, height = 480, frames =
   const lora = names.lora ?? WEIGHTS[4].file;
   /** @type {[string, number]} ComfyUI node reference: the sampler/guider model comes from this node's first output. */
   const modelNode = useTurbo ? ['5', 0] : ['1', 0];
+  /** @type {Record<string, { class_type: string, inputs: Record<string, unknown> }>} */
   const nodes = {
     /* Advanced loader sets ops.Linear.dequant_dtype globally; float16 keeps dequantized Q3_K weights half-size,
      * which is what keeps the 8.3 GB DiT and the 11.2 GB text encoder inside a 12 GB card. */
@@ -176,7 +186,7 @@ export function buildVideoWorkflow({ prompt, width = 832, height = 480, frames =
     ...(useTurbo ? { '5': { class_type: 'LoraLoaderModelOnly', inputs: { model: ['1', 0], lora_name: lora, strength_model: 1.0 } } } : {}),
     '6': { class_type: 'MiniMaxH3ImageToVideo', inputs: {
       clip: ['2', 0], vae: ['3', 0], prompt: String(prompt ?? '').trim(), width: w, height: h, length,
-      ...(firstFrame ? { first_frame: firstFrame } : {}), ...(lastFrame ? { last_frame: lastFrame } : {}),
+      ...(firstFrame ? { first_frame: ['16', 0] } : {}), ...(lastFrame ? { last_frame: ['17', 0] } : {}),
     } },
     '7': { class_type: 'BasicScheduler', inputs: { model: modelNode, scheduler: 'simple', steps: count, denoise: 1.0 } },
     '8': { class_type: 'BasicGuider', inputs: { model: modelNode, conditioning: ['6', 0] } },
@@ -190,6 +200,10 @@ export function buildVideoWorkflow({ prompt, width = 832, height = 480, frames =
     '14': { class_type: 'CreateVideo', inputs: { images: ['12', 0], audio: ['13', 0], fps: 24.0 } },
     '15': { class_type: 'SaveVideo', inputs: { video: ['14', 0], filename_prefix: 'h3_video', format: 'auto' } },
   };
+  /* 首/尾帧走 LoadImage：MiniMaxH3ImageToVideo 的 first_frame / last_frame 是 IMAGE 输入，传文件名字符串会在
+     节点里 `first_frame[:1]` 处报 `string indices must be integers`。文件先由调用方放进 ComfyUI 的 input 目录。 */
+  if (firstFrame) nodes['16'] = { class_type: 'LoadImage', inputs: { image: firstFrame } };
+  if (lastFrame) nodes['17'] = { class_type: 'LoadImage', inputs: { image: lastFrame } };
   return { seed: chosen, prompt: nodes, size: { width: w, height: h }, length, steps: count };
 }
 

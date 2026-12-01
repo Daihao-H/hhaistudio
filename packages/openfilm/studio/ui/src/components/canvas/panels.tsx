@@ -223,12 +223,24 @@ function useThumb() {
 }
 
 /** A titled slider of a node's settings (a clip's length, a GIF's frames), what it is set to at its right. */
-function Slider({ label, value, min, max, step, shown, onChange }: { label: string; value: number; min: number; max: number; step: number; shown: string; onChange: (n: number) => void }) {
+function Slider({ label, value, min, max, step, shown, hint, mark, onChange }: {
+  label: string; value: number; min: number; max: number; step: number; shown: string; hint?: string;
+  /** 轨道上的一个基准刻度（如「标准 1.0×」），让人一眼知道该往哪边调 @param at 刻度对应的值 */
+  mark?: { at: number; label: string }; onChange: (n: number) => void;
+}) {
+  const pct = mark ? Math.max(0, Math.min(100, ((mark.at - min) / (max - min)) * 100)) : 0;
   return (
     <div>
       <div className={`flex items-center justify-between ${OPTION_TITLE}`}><span>{label}</span><span className="tabular-nums text-[var(--cv-ink-2)]">{shown}</span></div>
       <input type="range" min={min} max={max} step={step} value={value} onChange={(event) => onChange(Number(event.target.value))}
         className="nodrag h-1 w-full cursor-pointer accent-[var(--cv-ink)]" />
+      {mark ? (
+        <div className="relative h-3">
+          <span className="pointer-events-none absolute top-0 -translate-x-1/2 whitespace-nowrap text-[10px] leading-none text-[var(--cv-label)]"
+            style={{ left: `${pct}%` }}>{mark.label}</span>
+        </div>
+      ) : null}
+      {hint ? <p className="mt-1 text-[10.5px] leading-snug text-[var(--cv-ink-2)]">{hint}</p> : null}
     </div>
   );
 }
@@ -564,6 +576,23 @@ export function MakePanel({ id, data }: { id: string; data: MakeData }) {
                   ) : null}
                   {qualities ? (
                     <Choices title={t('canvas.make.quality')} columns={3} items={qualities.map((q) => ({ key: q, label: t(`canvas.make.qualities.${q}`), on: q === quality, pick: () => setOpts({ quality: q }) }))} />
+                  ) : null}
+                  {data.make === 'image' && pictureInputs.length > 1 ? (
+                    /* 多图参考：接了 edit LoRA 时这个值生效，越高越贴近参考图（1 = 训练值） */
+                    <Slider label={t('canvas.make.refStrength')} value={Math.round((data.opts?.refStrength ?? 1) * 10)} min={5} max={15} step={1}
+                      shown={t('canvas.make.refStrengthShown').replace('{n}', ((data.opts?.refStrength ?? 1)).toFixed(1))}
+                      hint={t('canvas.make.refStrengthHint')}
+                      /* 1.0 是训练值：标出来，让人知道该往下调（更像提示词）而不是一味往上 */
+                      mark={{ at: 10, label: t('canvas.make.refStrengthMark') }}
+                      onChange={(n) => setOpts({ refStrength: n / 10 })} />
+                  ) : null}
+                  {data.make === 'image' && pictureInputs.length && !data.opts?.mask ? (
+                    /* 图生图：接了一张图就按它改。幅度低贴近原图（换背景、调细节），高则整个画面重画。
+                       局部重绘（mask）时引擎把 denoise 钉在 1，这个滑块不起作用，所以那种情况不显示。 */
+                    <Slider label={t('canvas.make.strength')} value={Math.round((data.opts?.strength ?? 0.6) * 100)} min={5} max={95} step={5}
+                      shown={t('canvas.make.strengthShown').replace('{n}', String(Math.round((data.opts?.strength ?? 0.6) * 100)))}
+                      hint={t('canvas.make.strengthHint')}
+                      onChange={(n) => setOpts({ strength: n / 100 })} />
                   ) : null}
                   {sizes ? (
                     <Choices title={t('canvas.make.size')} columns={Math.min(4, sizes.length)} items={sizes.map((z) => ({ key: z, label: z.toUpperCase(), on: z === size, pick: () => setOpts({ size: z }) }))} />

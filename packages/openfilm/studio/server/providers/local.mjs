@@ -29,7 +29,7 @@ import { beginTask, endTask, reportTask } from '../../../src/task-progress.mjs';
 import { breezeEngine } from '../breeze.mjs';
 import { INDEXXTS_ID, indexttsEngine } from '../indextts.mjs';
 import { generateImage, mossReadyNow, generateVideo, videoReadyNow } from '../moss.mjs';
-import { snapFrames, safeSize } from '../../../src/local-video-engines.mjs';
+import { snapFrames, safeSize, SAFE_MAX_FRAMES } from '../../../src/local-video-engines.mjs';
 import { currentProfile } from '../performance.mjs';
 import { imageRequest } from '../../../src/perf-profile.mjs';
 import { landing, madePicture, needed, number, round, wavSeconds } from './common.mjs';
@@ -48,14 +48,19 @@ const ALL = /** @type {Partial<Record<Verb, { id: string, name: string, spec?: i
      wired in is redrawn (imageRequest, strength 0.6 by default) */
   image: [{
     id: 'moss_image_int8', name: 'MOSS-Image INT8',
-    spec: { ratios: ['1:1', '4:3', '3:4', '16:9', '9:16'], qualities: ['low', 'medium', 'high', 'xhigh', 'max'], refs: 1 },
+    /* `mask: true`：画布只在 provider 声明了它时才会把刷出的 mask 传下来（canvas.ts 的 spec?.mask 判断）；
+       没有这一项，局部重绘会被静默降级成整图 img2img。 */
+    /* `refs: 4`：接一张是 img2img，接两张以上走模型的 reference_latents（多图参考）。 */
+    spec: { ratios: ['1:1', '4:3', '3:4', '16:9', '9:16'], qualities: ['low', 'medium', 'high', 'xhigh', 'max'], refs: 4, mask: true },
   }],
   /* video by Sulphur-3 / MiniMax-H3 on the same ComfyUI as MOSS (moss.mjs). Small ratios only on a 12 GB card.
      Both tiers use the same int8_convrot encoder (the only path that fits 12 GB); the toggle changes sampling steps:
-     `quality` = 8 steps (default, finest), `speed` = 4 steps (~half the sampling time, slightly less detail). */
+     `speed` = 4 steps, `quality` = 8 steps (~twice the sampling time, a little more detail). `speed` is listed FIRST
+     because the canvas shows `qualities[0]` until the person picks: on a 12 GB card an 8-step 56-frame clip takes
+     ~10 minutes, and defaulting to it made the first try look hung. */
   video: [{
     id: 'sulphur3_h3_video', name: 'Sulphur-3 H3（本机）',
-    spec: { ratios: ['16:9', '9:16', '4:3', '3:4'], seconds: [1, 3], qualities: ['quality', 'speed'] },
+    spec: { ratios: ['16:9', '9:16', '4:3', '3:4'], seconds: [1, 3], qualities: ['speed', 'quality'] },
   }],
 });
 
@@ -270,9 +275,17 @@ export default {
         }, profile);
         ctx.say(`Making a picture on this computer with ${model.name}…`);
         /* 图生图：面板上传的参考图（绝对路径）与强度；相对路径按项目根解析 */
-        const refRaw = Array.isArray(args.ref) ? String(args.ref[0] ?? '') : typeof args.ref === 'string' ? args.ref : '';
-        const ref = refRaw ? (isAbsolute(refRaw) ? refRaw : join(ctx.root, refRaw)) : '';
+        /* 参考图：一张走 img2img（可配 mask 局部重绘），多张走模型原生的 reference_latents（多图参考） */
+        const refRaws = (Array.isArray(args.ref) ? args.ref : typeof args.ref === 'string' ? [args.ref] : [])
+          .map((one) => String(one ?? '')).filter(Boolean);
+        const refs = refRaws.map((one) => (isAbsolute(one) ? one : join(ctx.root, one)));
+        const ref = refs.length === 1 ? refs[0] ?? '' : '';
+        /* 局部重绘：画布刷出的 mask（透明处重绘）。只在单张参考图时有意义，引擎里也按 pair 判断。 */
+        const maskRaw = typeof args.mask === 'string' ? args.mask : '';
+        const mask = maskRaw && ref ? (isAbsolute(maskRaw) ? maskRaw : join(ctx.root, maskRaw)) : '';
         const strength = Math.max(0.05, Math.min(0.95, number(args.strength) ?? 0.6));
+        /* 多图参考时对参考图的还原强度（装了 edit LoRA 才生效） */
+        const refStrength = Math.max(0.5, Math.min(2, number(args['ref-strength']) ?? 1));
         const made = await generateImage({
           prompt,
           width: run.width,
@@ -281,7 +294,10 @@ export default {
           cfg: run.cfg,
           seed: number(args.seed) ?? -1,
           ref,
+          refs: refs.length > 1 ? refs : undefined,
+          mask,
           strength,
+          refStrength,
           signal: ctx.signal,
           taskId: typeof args.taskId === 'string' ? args.taskId : '',
         });
@@ -298,7 +314,11 @@ export default {
         const path = landing('video', args.out, 'mp4');
         /* duration (s) → frames at 24 fps, snapped to H3's 17k+5 grid; aspect ratio → width/height on 32 px grid */
         const sec = Math.max(1, Math.min(3, Math.round(number(args.duration) ?? 2)));
-        const frames = snapFrames(sec * 24);
+        const askedFrames = snapFrames(sec * 24);
+        /* 12 GB 卡装不下 73 帧：它会在 Model Initializing 里换页卡死十几分钟（2026-12-01 实测）。提交前就截到能跑的上限，
+           而不是让一张注定失败的图去撞 Studio 的等待上限。 */
+        const frames = Math.min(askedFrames, SAFE_MAX_FRAMES);
+        const realSec = Math.round((frames / 24) * 10) / 10;
         const ratio = typeof args['aspect-ratio'] === 'string' ? args['aspect-ratio'] : '16:9';
         /* H3's 32B Q3_K text encoder OOMs a 12 GB card above ~320×256; keep the ratio but shrink to the safe area.
            A caller that passes explicit width/height still gets them clamped to that area, never silently OOM. */
@@ -307,10 +327,13 @@ export default {
         const firstRaw = typeof args['first-frame'] === 'string' ? args['first-frame'] : '';
         const lastRaw = typeof args['last-frame'] === 'string' ? args['last-frame'] : '';
         const absOf = (/** @type {string} */ s) => s ? (isAbsolute(s) ? s : join(ctx.root, s)) : '';
-        /* speed/quality is a sampling-step trade-off on the same int8 encoder; an explicit --steps still wins. */
-        const tier = args.quality === 'speed' ? 'speed' : 'quality';
+        /* speed/quality is a sampling-step trade-off on the same int8 encoder; an explicit --steps still wins.
+           缺省按 speed：画布把 `qualities[0]` 显示成已选中，但没点过的档位不会写进 opts、也就不会传到这里——
+           若这里默认 quality，界面显示"速度优先"却跑 8 步（2026-12-01 实测），一张图要多等约一倍。 */
+        const tier = args.quality === 'quality' ? 'quality' : 'speed';
         const steps = videoStepsFor(tier, args.steps);
-        ctx.say(`用本机的 Sulphur-3 H3 生成视频（${dims.width}×${dims.height}，${frames} 帧，${tier === 'speed' ? '速度优先' : '质量优先'}·${steps} 步）…`);
+        const clipped = frames < askedFrames ? `，${sec} 秒超出 12GB 显存上限，实际约 ${realSec} 秒（${frames} 帧）` : '';
+        ctx.say(`用本机的 Sulphur-3 H3 生成视频（${dims.width}×${dims.height}，${frames} 帧，${tier === 'speed' ? '速度优先' : '质量优先'}·${steps} 步${clipped}）…`);
         const made = await generateVideo({
           prompt, width: dims.width, height: dims.height, frames, steps, tier,
           seed: number(args.seed) ?? -1, turbo: args.turbo === true,
@@ -320,11 +343,11 @@ export default {
         const file = { path, bytes: new Uint8Array(made.bytes) };
         return {
           files: [file],
-          index: [{ src: path, kind: 'video', dur: sec, hasAudio: true, from: {
-            mode: 'generate', prompt, provider: 'local', model: model.id, seed: made.seed, sec, quality: tier,
+          index: [{ src: path, kind: 'video', dur: realSec, hasAudio: true, from: {
+            mode: 'generate', prompt, provider: 'local', model: model.id, seed: made.seed, sec: realSec, quality: tier,
             ...(firstRaw ? { firstFrame: firstRaw } : {}), ...(lastRaw ? { lastFrame: lastRaw } : {}),
           } }],
-          receipt: { provider: 'local', model: model.id, src: path, dur: sec, hasAudio: true, seed: made.seed,
+          receipt: { provider: 'local', model: model.id, src: path, dur: realSec, hasAudio: true, seed: made.seed,
             size: made.size, frames: made.length, promptId: made.promptId, quality: tier, steps },
         };
       }

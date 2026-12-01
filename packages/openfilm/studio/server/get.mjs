@@ -120,7 +120,8 @@ export const VERBS = /** @type {Record<string, VerbSpec>} */ ({
   },
   image: {
     help: 'Make one picture, or a new one from pictures in the project (--ref, up to 16; with --mask, a PNG whose transparent part is what is redrawn of the first; or --markup, a transparent PNG the size of the first with what to change drawn or written on it). --quality low is quick and costs least, max is finest and slowest; --size 1k, 2k or 4k. --format gif makes a looping animation of --frames (2 to 16) frames of --frame-ms each: a GIF clip plays its frames by the film\'s time, looping, so one round lasts frames × frame-ms. --format svg makes a vector picture from the prompt alone, its shapes elements a page can change. Returns its path and size.',
-    dir: 'assets/image', timeoutSec: 300,
+    /* 900 s：装了 edit LoRA 时多图参考要 30 步，1024×1024 约 4–5 分钟，300 s 会把它掐掉（2026-12-01 实测 302 s 超时）。 */
+    dir: 'assets/image', timeoutSec: 900,
     options: { out, prompt, ratio: { value: 'ratio', choices: ['16:9', '9:16', '1:1', '4:3', '3:4', '3:2', '2:3', '21:9'], default: '3:2' },
       quality: { value: 'level', choices: ['low', 'medium', 'high', 'xhigh', 'max'], default: 'low' },
       size: { value: 'size', choices: ['1k', '2k', '4k'], default: '1k' }, transparent: {},
@@ -132,7 +133,9 @@ export const VERBS = /** @type {Record<string, VerbSpec>} */ ({
       /* the panel's optional seed: the local engine takes it (providers/local.mjs); others ignore it */
       seed: { value: 'n', min: 0, max: 2147483647, integer: true },
       /* 图生图强度：越低越接近参考图（本地 MOSS-Image 用，其它提供方忽略） */
-      strength: { value: 'number', min: 0.05, max: 0.95, default: 0.6 } },
+      strength: { value: 'number', min: 0.05, max: 0.95, default: 0.6 },
+      /* 多图参考时「多听参考图」的强度：1 为训练值，>1 更贴近参考图（本地装了 edit LoRA 才生效，其它忽略） */
+      'ref-strength': { value: 'number', min: 0.5, max: 2, default: 1 } },
   },
   video: {
     help: 'Make one video clip. --resolution 480p to 4K, as the model makes them (720p, or its nearest, when not asked): a bigger one costs more. Returns src, dur, its size and preview frames. It spends a lot: the person confirms it in Studio first (--yes when they already agreed). The same request again returns the same clip; --force makes a new one. A person who speaks on screen speaks in the clip, the voice and the lips made together, never a voice laid over a clip made without it: write the words in the prompt, in quotes, and keep the clip\'s own sound (--voice gives a recording of whose voice it is, the same across clips); or give a recording with --audio and the lips follow it word for word (at fal: omnihuman-v2 or kling-avatar-v2 from a picture of the person, --first-frame; sync-3 for a clip, --video). --video makes it from a clip in the project, trimmed to the part to make again (references/ is the place for another\'s footage); what it keeps is the model\'s way, chosen with --model: at fal, kling-o3-edit changes what the prompt names and keeps the rest; kling-o3-reference makes a new clip with its camera and motion; seedance-2.0 takes it as a reference (@Video1 in the prompt); luma-ray-3.2 redraws it, its performance kept; minimax-h3-max-recast puts the people of --input-reference in place of its own, one picture each; at OpenRouter, a Seedance model takes it as a reference too, given a web address (HHAIStudio\'s service gives one; your own key cannot); at Google and OpenRouter, gemini-omni-1.2-flash edits it as the prompt says, or continues it when the prompt asks (a clip of 15 s at most to edit, 30 s in all once continued; --duration: the 3 to 10 s a continuation adds, else the clip\'s own length).',

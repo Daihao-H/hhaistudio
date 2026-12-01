@@ -1,7 +1,7 @@
 // @ts-check
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { WEIGHTS, CLIP_PREFERRED, VIDEO_ID, buildVideoWorkflow, weightsAt, sizeOk, snapFrames, safeSize, MAX_SIDE } from './local-video-engines.mjs';
+import { WEIGHTS, CLIP_PREFERRED, VIDEO_ID, buildVideoWorkflow, weightsAt, sizeOk, snapFrames, safeSize, MAX_SIDE, SAFE_MAX_FRAMES } from './local-video-engines.mjs';
 
 test('the five H3 weights are distinct, with the folders ComfyUI lists', () => {
   assert.equal(WEIGHTS.length, 5);
@@ -56,6 +56,15 @@ test('snapFrames puts arbitrary counts onto the 17k+5 grid', () => {
     assert.equal((n - 5) % 17, 0, `snapFrames(${raw}) = ${n} is off-grid`);
     assert.ok(n >= 22 && n <= 124);
   }
+});
+
+test('3 秒(73 帧)会被截到 12 GB 卡能跑的上限，2 秒仍照常', () => {
+  /* 实测 2026-12-01：73 帧在 Model Initializing 里换页卡死十几分钟，56 帧 388.8 s 正常出片。
+     provider 在提交前用 SAFE_MAX_FRAMES 截断，避免一张注定失败的图去撞 Studio 的等待上限。 */
+  assert.equal(snapFrames(3 * 24), 73, '3 s at 24 fps snaps to 73 frames');
+  assert.equal(SAFE_MAX_FRAMES, 56);
+  assert.equal(Math.min(snapFrames(3 * 24), SAFE_MAX_FRAMES), 56, '3 s must be clipped to the safe frame count');
+  assert.ok(Math.min(snapFrames(2 * 24), SAFE_MAX_FRAMES) <= SAFE_MAX_FRAMES, '2 s stays within the limit');
 });
 
 test('sizeOk guards the 12 GB card and the 32 px grid', () => {
@@ -125,6 +134,29 @@ test('weightsAt prefers native int8 > Q2 GGUF > stock Q3_K_M, and reports the lo
 test('buildVideoWorkflow defaults to the GGUF CLIP loader when no clipLoader is given', () => {
   const { prompt } = buildVideoWorkflow({ prompt: 'a cat', seed: 7 });
   assert.equal(prompt['2'].class_type, 'CLIPLoaderGGUF');
+});
+
+test('first/last frame go through LoadImage, never a bare file-name string', () => {
+  /* MiniMaxH3ImageToVideo 的 first_frame / last_frame 是 IMAGE 输入；把路径字符串直接塞进去会在节点里
+     `first_frame[:1]` 处报 `string indices must be integers, not 'tuple'`（2026-12-01 实测）。 */
+  const { prompt } = buildVideoWorkflow({ prompt: 'a cat', seed: 7,
+    firstFrame: 'hhai-ref-1-first.png', lastFrame: 'hhai-ref-1-last.png' });
+  assert.deepEqual(prompt['6'].inputs.first_frame, ['16', 0]);
+  assert.deepEqual(prompt['6'].inputs.last_frame, ['17', 0]);
+  assert.equal(prompt['16'].class_type, 'LoadImage');
+  assert.equal(prompt['16'].inputs.image, 'hhai-ref-1-first.png');
+  assert.equal(prompt['17'].class_type, 'LoadImage');
+  assert.equal(prompt['17'].inputs.image, 'hhai-ref-1-last.png');
+
+  /* 只有首帧：不该凭空多出尾帧节点 */
+  const onlyFirst = buildVideoWorkflow({ prompt: 'a cat', seed: 7, firstFrame: 'a.png' });
+  assert.ok('16' in onlyFirst.prompt);
+  assert.ok(!('17' in onlyFirst.prompt));
+  assert.ok(!('last_frame' in onlyFirst.prompt['6'].inputs));
+
+  /* 两帧都没有：两个节点都不该出现 */
+  const plain = buildVideoWorkflow({ prompt: 'a cat', seed: 7 });
+  assert.ok(!('16' in plain.prompt) && !('17' in plain.prompt));
 });
 
 test('safeSize keeps the aspect ratio but shrinks to the area a 12 GB card can encode', () => {

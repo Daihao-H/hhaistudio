@@ -177,3 +177,21 @@ test('what a node made is its newest version, shown', () => {
   assert.deepEqual(withVersion({ versions: ['a', 'b'], path: 'a', made: 'k1' }, { path: 'c', made: 'k2' }), { versions: ['a', 'b', 'c'], path: 'c', made: 'k2' });
   assert.deepEqual(withVersion({}, { path: 'a', made: 'k' }), { versions: ['a'], path: 'a', made: 'k' });
 });
+
+test('图生图带着改动幅度；局部重绘或没接参考图时不带', () => {
+  const node = { id: 'n', x: 0, y: 0, make: 'image' as const, prompt: 'a pear', opts: { strength: 0.8 } };
+  const pictures = [{ from: 'f1', path: 'assets/a.png', media: 'image' as const }];
+  const spec = { ratios: ['1:1'], qualities: ['low'], refs: 1, mask: true };
+
+  const plain = makeRequest(node, pictures, 'r', spec).args;
+  assert.deepEqual(plain.ref, ['assets/a.png']);
+  assert.equal(plain.strength, '0.8', '接了参考图就带上改动幅度');
+
+  /* 局部重绘时引擎把 denoise 钉在 1，strength 传过去也不起作用，所以干脆不带 */
+  const masked = makeRequest({ ...node, opts: { strength: 0.8, mask: 'assets/m.png' } }, pictures, 'r', spec).args;
+  assert.equal(masked.mask, 'assets/m.png');
+  assert.equal(masked.strength, undefined, '局部重绘不带改动幅度');
+
+  const noRef = makeRequest(node, [], 'r', spec).args;
+  assert.equal(noRef.strength, undefined, '没接参考图就不带');
+});

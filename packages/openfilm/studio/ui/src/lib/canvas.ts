@@ -60,6 +60,10 @@ export interface MakeOptions {
   /** a picture made as a GIF (its frames and each one's length) or an SVG; one redrawn from the first picture wired in,
       where a mask (a PNG, clear where it is redrawn) or a markup (changes drawn on a clear PNG) says */
   format?: 'gif' | 'svg'; gifFrames?: number; frameMs?: number; mask?: string; markup?: string;
+  /** 图生图的改动幅度（0.05–0.95）：越低越贴近参考图（适合换背景、调细节），越高越按提示词重画整个画面 */
+  strength?: number;
+  /** 多图参考时「多听参考图」的强度（0.5–2）：1 为训练值，越高越贴近参考图（装了 edit LoRA 才生效） */
+  refStrength?: number;
   /** a voice-over's voice, its id at its service (`openfilm get tts --voice`) */
   voice?: string;
 }
@@ -416,6 +420,10 @@ export function makeRequest(node: CanvasNode & { make: MakeKind }, inputs: reado
     }
     const refs = pictures.slice(0, spec?.refs ?? pictures.length);
     if (refs.length) { args.ref = refs; used = refs.length; }
+    /* 图生图的改动幅度：只在接了参考图时有意义；走局部重绘时引擎把 denoise 钉在 1，这时传了也不起作用 */
+    if (refs.length && opts.strength !== undefined && !opts.mask) args.strength = String(opts.strength);
+    /* 多图参考的还原强度：只在接了多张时才有意义（装了 edit LoRA 才生效，没装会被忽略） */
+    if (refs.length > 1 && opts.refStrength !== undefined) args['ref-strength'] = String(opts.refStrength);
     /* the first picture wired in redrawn where the mask leaves it clear, or where the changes are drawn on it */
     if (refs.length && opts.mask && spec?.mask && args.format !== 'gif' && args.format !== 'svg') args.mask = opts.mask;
     else if (refs.length && opts.markup && spec?.markup && args.format !== 'svg') args.markup = opts.markup;

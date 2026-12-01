@@ -47,15 +47,57 @@ export const MAX_PIXELS = 1024 * 1024;
 export const sizeOk = (width, height) => width > 0 && height > 0 && width <= MAX_SIDE && height <= MAX_SIDE && width * height <= MAX_PIXELS;
 
 /**
+ * 多图参考的第二条路：edit LoRA + `TextEncodeMOSSImageEdit`。比 `ReferenceMultiLatent` 更忠实参考图——
+ * 实测同一组参考图，前者把纯蓝釉花瓶还原成纯蓝釉，后者会画成青花瓷。`edit_format` 必须用 ai-toolkit 系，
+ * 否则 `image_strength` 不生效（Moss-Image-Edit 的 vision=False 且带 vae，权重被忽略）。
+ */
+function buildEditWorkflow(
+  /** @type {{ prompt: string, w: number, h: number, steps: number, cfg: number, seed: number, refs: string[],
+   *   refStrength: number, editLora: string, dit: string, clip: string, vae: string }} */
+  { prompt, w, h, steps, cfg, seed, refs, refStrength, editLora, dit, clip, vae },
+) {
+  /** @type {Record<string, { class_type: string, inputs: Record<string, unknown> }>} */
+  const nodes = {
+    '1': { class_type: 'UNETLoader', inputs: { unet_name: dit, weight_dtype: 'default' } },
+    '2': { class_type: 'LoraLoaderModelOnly', inputs: { model: ['1', 0], lora_name: editLora, strength_model: 1 } },
+    '3': { class_type: 'CLIPLoader', inputs: { clip_name: clip, type: 'moss_image' } },
+    '4': { class_type: 'VAELoader', inputs: { vae_name: vae } },
+  };
+  /* 参考图：每张一个 LoadImage；autogrow 要点号平铺（images.image_0），嵌套 dict 会被判缺输入 */
+  refs.forEach((file, i) => {
+    nodes[String(10 + i)] = { class_type: 'LoadImage', inputs: { image: file } };
+  });
+  /** @type {Record<string, unknown>} */
+  const pictures = {};
+  refs.forEach((_, i) => { pictures[`images.image_${i}`] = [String(10 + i), 0]; });
+  nodes['20'] = { class_type: 'TextEncodeMOSSImageEdit', inputs: { clip: ['3', 0], vae: ['4', 0], prompt,
+    edit_format: 'ai-toolkit', image_strength: refStrength, ...pictures } };
+  nodes['21'] = { class_type: 'TextEncodeMOSSImageEdit', inputs: { clip: ['3', 0], vae: ['4', 0],
+    prompt: 'blurry, washed out, deformed, watermark', edit_format: 'ai-toolkit', image_strength: refStrength, ...pictures } };
+  /* flux2 的 VAE 用 128 通道 latent（h//16），不是 EmptyLatentImage 的 4 通道 */
+  nodes['22'] = { class_type: 'EmptyFlux2LatentImage', inputs: { width: w, height: h, batch_size: 1 } };
+  nodes['23'] = { class_type: 'KSampler', inputs: { model: ['2', 0], positive: ['20', 0], negative: ['21', 0],
+    latent_image: ['22', 0], seed, steps, cfg, sampler_name: 'euler', scheduler: 'normal', denoise: 1 } };
+  nodes['24'] = { class_type: 'VAEDecode', inputs: { samples: ['23', 0], vae: ['4', 0] } };
+  nodes['25'] = { class_type: 'SaveImage', inputs: { images: ['24', 0], filename_prefix: 'moss_image' } };
+  return { seed, prompt: nodes, size: { width: w, height: h } };
+}
+
+/**
  * The workflow ComfyUI is asked with (API format): the INT8 DiT, the qwen encoder, the small VAE, Euler at 50 steps
  * and CFG 3 by default. The JSON is built, not pasted, so a later LoRA or layout node only changes this function.
  *
  * The DiT is loaded with `weight_dtype: default`: its file is already INT8 (the name says so), and ComfyUI's loader
  * takes the dtype of the tensors as they are.
- * @param {{ prompt: string, width?: number, height?: number, steps?: number, cfg?: number, seed?: number, ref?: string, strength?: number }} asked
- * @param {{ dit?: string, clip?: string, vae?: string }} [names] the file names as ComfyUI sees them
  */
-export function buildWorkflow({ prompt, width = 1024, height = 1024, steps = 50, cfg = 3, seed = -1, ref = '', strength = 0.6 }, names = {}) {
+export function buildWorkflow(
+  /** @type {{ prompt: string, width?: number, height?: number, steps?: number, cfg?: number, seed?: number, ref?: string,
+   *   refs?: string[], mask?: string, strength?: number, refStrength?: number, editLora?: string }} */
+  { prompt, width = 1024, height = 1024, steps = 50, cfg = 3, seed = -1, ref = '', refs = undefined,
+    mask = '', strength = 0.6, refStrength = 1, editLora = '' },
+  /** @type {{ dit?: string, clip?: string, vae?: string }} */
+  names = {},
+) {
   const w = Math.max(64, Math.min(MAX_SIDE, Math.round(width / 64) * 64));
   const h = Math.max(64, Math.min(MAX_SIDE, Math.round(height / 64) * 64));
   const count = Math.max(1, Math.min(50, Math.round(steps)));
@@ -64,8 +106,28 @@ export function buildWorkflow({ prompt, width = 1024, height = 1024, steps = 50,
   const dit = names.dit ?? WEIGHTS[0].file;
   const clip = names.clip ?? WEIGHTS[1].file;
   const vae = names.vae ?? WEIGHTS[2].file;
-  /* 图生图：参考图先缩到这次要的尺寸，再编码成 latent；denoise 越低越接近参考图 */
-  const denoise = ref ? Math.max(0.05, Math.min(0.95, Number(strength) || 0.6)) : 1;
+  /* 参考图有两条路，语义不同：
+     - 一张：img2img —— 编码成 latent 当采样起点，denoise 由 strength 决定（「照这张改」）。
+     - 多张：ReferenceMultiLatent —— 走模型原生的 reference_latents（model_base.MOSSImage 处理
+       ref_latents / ref_kv / reference_latents_method），参考图只作注意力条件；采样仍从本节点的空 latent 起，
+       尺寸由 ratio/size 决定，不会被第一张参考图带跑。
+     局部重绘（mask）只在单张时成立：SetLatentNoiseMask 把采样限定在刷过的区域。 */
+  const list = (Array.isArray(refs) ? refs : []).filter(Boolean);
+  const one = list.length ? list : (ref ? [ref] : []);
+  const many = one.length > 1;
+  /* 装了 edit LoRA 就优先走它：对参考图的还原度明显更高（见 buildEditWorkflow 的注释） */
+  if (many && editLora) {
+    return buildEditWorkflow({ prompt, w, h, steps: count, cfg: scale, seed: chosen, refs: one,
+      refStrength: Math.max(0, Math.min(4, Number(refStrength) || 1)), editLora, dit, clip, vae });
+  }
+  const redraw = Boolean(mask && one.length === 1);
+  const denoise = redraw || many ? 1 : one.length ? Math.max(0.05, Math.min(0.95, Number(strength) || 0.6)) : 1;
+  /** @type {[string, number]} 采样起点：局部重绘走 mask 后的 latent，单图走编码后的参考图，多图/文生图走空 latent */
+  const latentNode = redraw ? ['14', 0] : one.length && !many ? ['12', 0] : ['6', 0];
+  /** @type {[string, number]} 多图时正/负条件由 ReferenceMultiLatent 带出参考 latent */
+  const positiveNode = many ? ['21', 0] : ['4', 0];
+  /** @type {[string, number]} */
+  const negativeNode = many ? ['21', 1] : ['5', 0];
   /** @type {Record<string, { class_type: string, inputs: Record<string, unknown> }>} */
   const nodes = {
     '1': { class_type: 'UNETLoader', inputs: { unet_name: dit, weight_dtype: 'default' } },
@@ -74,15 +136,40 @@ export function buildWorkflow({ prompt, width = 1024, height = 1024, steps = 50,
     '4': { class_type: 'CLIPTextEncode', inputs: { text: prompt, clip: ['2', 0] } },
     '5': { class_type: 'CLIPTextEncode', inputs: { text: '', clip: ['2', 0] } },
     '6': { class_type: 'EmptyLatentImage', inputs: { width: w, height: h, batch_size: 1 } },
-    '7': { class_type: 'KSampler', inputs: { model: ['1', 0], positive: ['4', 0], negative: ['5', 0], latent_image: ref ? ['12', 0] : ['6', 0],
+    '7': { class_type: 'KSampler', inputs: { model: ['1', 0], positive: positiveNode, negative: negativeNode, latent_image: latentNode,
       seed: chosen, steps: count, cfg: scale, sampler_name: 'euler', scheduler: 'normal', denoise } },
     '8': { class_type: 'VAEDecode', inputs: { samples: ['7', 0], vae: ['3', 0] } },
     '9': { class_type: 'SaveImage', inputs: { images: ['8', 0], filename_prefix: 'moss_image' } },
   };
-  if (ref) {
-    nodes['10'] = { class_type: 'LoadImage', inputs: { image: ref } };
+  if (one.length === 1) {
+    nodes['10'] = { class_type: 'LoadImage', inputs: { image: one[0] ?? '' } };
     nodes['11'] = { class_type: 'ImageScale', inputs: { image: ['10', 0], upscale_method: 'lanczos', width: w, height: h, crop: 'center' } };
     nodes['12'] = { class_type: 'VAEEncode', inputs: { pixels: ['11', 0], vae: ['3', 0] } };
+  }
+  if (redraw) {
+    /* 不要再套 InvertMask：ComfyUI 的 LoadImage 已经把 alpha 反转过了（nodes.py 的 `mask = 1. - alpha`）。
+       画布刷出的 mask 是「刷过处透明」（alpha=0），LoadImage 的第二输出因此正好是 1 = 重绘此处，
+       正是 SetLatentNoiseMask 要的语义。多反一次会把整张变成全图重绘（2026-12-01 实测踩过）。 */
+    nodes['13'] = { class_type: 'LoadImage', inputs: { image: mask } };
+    nodes['14'] = { class_type: 'SetLatentNoiseMask', inputs: { samples: ['12', 0], mask: ['13', 1] } };
+  }
+  if (many) {
+    /* 多图参考：每张一个 LoadImage（从 15 编号，避开单图/mask 用的 10–14），
+       ReferenceMultiLatent 把它们编码进 positive/negative 的 reference_latents；采样起点仍是 6 的空 latent。 */
+    one.forEach((file, i) => {
+      nodes[String(15 + i)] = { class_type: 'LoadImage', inputs: { image: file } };
+    });
+    nodes['21'] = {
+      class_type: 'ReferenceMultiLatent',
+      inputs: {
+        positive: ['4', 0], negative: ['5', 0], vae: ['3', 0],
+        /* COMFY_DYNAMICCOMBO_V3：这里传的是选项 key 本身（字符串）。ComfyUI 的 _expand_schema_for_dynamic
+           拿它去匹配 option["key"] 再展开嵌套输入；写成对象会匹配不上，execute 直接收不到 resolution。 */
+        resolution: 'keep resolution',
+        /* images 是 COMFY_AUTOGROW_V3：键为 image0、image1…，整体挂在 images 下，不能平铺到 inputs 顶层 */
+        images: Object.fromEntries(one.map((_, i) => [`image${i}`, [String(15 + i), 0]])),
+      },
+    };
   }
   return { seed: chosen, prompt: nodes, size: { width: w, height: h } };
 }

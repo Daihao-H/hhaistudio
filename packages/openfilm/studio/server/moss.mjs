@@ -76,7 +76,7 @@ const NODE_SAY_VIDEO = /** @type {Record<string, string>} */ ({
   '4': '正在加载音频 VAE…', '5': '正在加载加速 LoRA…', '6': '正在编码提示词与 latent…',
   '7': '正在准备采样…', '8': '正在构建引导…', '9': '正在选择采样器…', '10': '正在准备噪声…',
   '11': '正在采样视频…', '12': '正在解码画面…', '13': '正在解码音频…',
-  '14': '正在合成视频…', '15': '正在保存…',
+  '14': '正在合成视频…', '15': '正在保存…', '16': '正在读取首帧…', '17': '正在读取尾帧…',
 });
 const VIDEO_SAMPLER_NODE = '11';
 
@@ -209,6 +209,17 @@ function weightRoots() {
   const comfy = mossFolder();
   if (comfy) list.push(join(comfy, 'ComfyUI', 'models'));
   return [...new Set(list.map((one) => resolve(one)))];
+}
+
+/** MOSS-Image 的 edit LoRA：装了它，多图参考才能忠实还原参考图（见 local-image-engines 的 buildEditWorkflow） */
+const EDIT_LORA_FILE = 'moss_image_edit_lora_rank_64_bf16.safetensors';
+
+/** 这套权重旁边装了 edit LoRA 就返回它的文件名（ComfyUI 的 loras 目录视角），没装给空串。 */
+function editLoraName() {
+  for (const root of weightRoots()) {
+    if (existsSync(join(root, 'loras', EDIT_LORA_FILE))) return EDIT_LORA_FILE;
+  }
+  return '';
 }
 
 /** The files as they are on disk, or as if they were. */
@@ -515,6 +526,13 @@ export const mossRun = (taskId) => runs.get(taskId) ?? null;
 
 /** Runs still being worked on: an idle release never unloads a model under one. */
 let activeRuns = 0;
+
+/**
+ * 图片生成一次只跑一个。两个请求同时进来时，ComfyUI 会在 12 GB 卡上反复把对方要的模型换进来又换出去，
+ * 两边都被拖成几十秒一步（2026-12-01 实测 42–105 s/it，正常 2.3 s/it），最后双双超时。
+ * 排队等前一个结束，比让它们互相拆台快得多。
+ */
+let imageGate = /** @type {Promise<void>} */ (Promise.resolve());
 /** @type {ReturnType<typeof setTimeout> | null} */
 let idleTimer = null;
 /** The last runs that ended, for the metrics page and for cold/hot comparisons.
@@ -584,6 +602,35 @@ function scheduleIdleRelease() {
     if (activeRuns === 0) void releaseIdleVram();
   }, ms);
   idleTimer.unref?.();
+}
+
+/* 上一次跑的是哪一类模型（'image' / 'video'）。图片与视频共用这一个 ComfyUI，但两套权重加起来远超 12 GB：
+   图片 MOSSImage + 7 GB 编码器与视频 DiT + 27 GB 编码器同时驻留时，ComfyUI 只能一边保留一边加载，显存不够就
+   把权重换到共享内存，采样节点的 `Model Initializing` 会卡到十分钟以上（2026-12-01 实测 8 分 32 秒仍未完成）。
+   切换类型前先 `/free`，让新模型独占显存；同类型连续生成不动它，保留常驻带来的加速。 */
+let lastEngineKind = '';
+
+/**
+ * 模型类型切换前把上一类模型从显存卸掉。只在新旧类型不同时动作，所以图片→视频→视频不会卸第二次。
+ * `/free` 只清显存、不杀进程，ComfyUI 本身和 Python 解释器都还在，下一次加载不必再付启动代价。
+ * @param {number} port @param {'image' | 'video'} kind
+ */
+async function releaseForKindSwitch(port, kind) {
+  const from = lastEngineKind;
+  if (!from || from === kind) { lastEngineKind = kind; return false; }
+  lastEngineKind = kind;
+  logLine(`engine switch ${from} -> ${kind}: unloading the ${from} models first`);
+  try {
+    const res = await fetch(`${base(port)}/free`, {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ unload_models: true, free_memory: true }), signal: AbortSignal.timeout(10_000),
+    });
+    logLine(res.ok ? `engine switch: ${from} models unloaded` : `engine switch: /free answered HTTP ${res.status}`);
+    return res.ok;
+  } catch (e) {
+    logLine(`engine switch: /free failed: ${e instanceof Error ? e.message : String(e)}`);
+    return false;
+  }
 }
 
 /** @param {{ taskId: string, promptId: string, size: { width: number, height: number }, steps: number, cold: boolean,
@@ -683,14 +730,25 @@ function stageReference(/** @type {string} */ file, /** @type {string} */ tag) {
  * One picture: the workflow is queued, then its history is watched until ComfyUI has written it, then it is fetched.
  * `signal` cancels (`/interrupt` first). Returns the PNG's bytes and what it was made with.
  * @param {{ prompt: string, width?: number, height?: number, steps?: number, cfg?: number, seed?: number, ref?: string,
- *   strength?: number, signal?: AbortSignal, taskId?: string, timeoutMs?: number }} asked
+ *   refs?: string[], mask?: string, strength?: number, refStrength?: number, signal?: AbortSignal, taskId?: string,
+ *   timeoutMs?: number }} asked
+ *   `ref` is one reference picture (img2img); `refs` is several (多图参考) and wins over `ref`.
+ *   `mask` is an absolute path: the PNG whose transparent part is redrawn, only used with a single reference.
+ *   `refStrength` is how strongly the references are followed when the edit LoRA is installed (1 = as trained).
  */
-export async function generateImage({ prompt, width = 1024, height = 1024, steps = 50, cfg = 3, seed = -1, ref = '', strength = 0.6, signal, taskId = '', timeoutMs = 300_000 }) {
+export async function generateImage({ prompt, width = 1024, height = 1024, steps = 50, cfg = 3, seed = -1, ref = '', refs = undefined, mask = '', strength = 0.6, refStrength = 1, signal, taskId = '', timeoutMs = 900_000 }) {
   const text = String(prompt ?? '').trim();
   if (!text) throw new LocalError('bad-request', '先写一句要生成什么。', '例如「雨后的旧巷子，清晨，胶片质感」。');
   const w = Math.round(Number(width) || 1024);
   const h = Math.round(Number(height) || 1024);
   if (!sizeOk(w, h)) throw new LocalError('bad-request', '这个尺寸太大了（首版最长边 1024，总像素不超过 1024×1024）。', '把分辨率降到 1024×1024 以内再试。');
+
+  /* 闸门放在参数校验之后：尺寸不合法的请求不该占住队列。等前一张图做完再往下走。 */
+  const previousRun = imageGate;
+  /** @type {() => void} */
+  let openGate = () => {};
+  imageGate = new Promise((resolve) => { openGate = resolve; });
+  await previousRun;
 
   const port = mossPort();
   /* A run arriving while an idle release waits keeps the model: cancel the release before anything else, so the
@@ -710,6 +768,10 @@ export async function generateImage({ prompt, width = 1024, height = 1024, steps
   let outcome = 'failed';
   /** 放进 ComfyUI input 目录的参考图文件名，跑完就删 */
   let stagedRef = '';
+  /** 多图参考时每张的文件名（同一套 staging 与清理） @type {string[]} */
+  const stagedRefs = [];
+  /** 局部重绘的 mask 文件名，同样先进 input 目录、跑完就删 */
+  let stagedMask = '';
   /** @type {() => void} */
   let closeProgress = () => {};
   const step = (/** @type {string} */ state, /** @type {number | null} */ pct, /** @type {string} */ stage, /** @type {string} */ message) =>
@@ -722,9 +784,16 @@ export async function generateImage({ prompt, width = 1024, height = 1024, steps
   try {
     step('queued', null, 'queued', '正在启动 ComfyUI…');
     await startMoss({ waitMs: 180_000 });
-    /* 图生图：LoadImage 只读 ComfyUI 自己的 input 目录，先把参考图放进去 */
-    if (ref) stagedRef = stageReference(ref, taskId || String(startedAt));
-    const workflow = buildWorkflow({ prompt: text, width: w, height: h, steps, cfg, seed, ref: stagedRef, strength });
+    await releaseForKindSwitch(port, 'image');
+    /* 图生图：LoadImage 只读 ComfyUI 自己的 input 目录，先把参考图放进去（一张或多张同一个去处） */
+    const refList = (Array.isArray(refs) ? refs : []).filter(Boolean);
+    if (refList.length) refList.forEach((file, i) => stagedRefs.push(stageReference(file, `${taskId || startedAt}-ref${i}`)));
+    else if (ref) stagedRef = stageReference(ref, taskId || String(startedAt));
+    /* 局部重绘的 mask 一样要先进 input 目录；只在单张参考图时成立，否则工作流里也会忽略 */
+    if (mask && (stagedRef || stagedRefs.length === 1)) stagedMask = stageReference(mask, `${taskId || startedAt}-mask`);
+    const workflow = buildWorkflow({ prompt: text, width: w, height: h, steps, cfg, seed,
+      ref: stagedRef, refs: stagedRefs.length ? stagedRefs : undefined, mask: stagedMask, strength,
+      refStrength, editLora: refList.length > 1 ? editLoraName() : '' });
     const clientId = `hhai-${taskId || startedAt}-${Math.random().toString(36).slice(2, 8)}`;
 
     ctrl = new AbortController();
@@ -842,9 +911,11 @@ export async function generateImage({ prompt, width = 1024, height = 1024, steps
     signal?.removeEventListener('abort', stop);
     /* the socket, the timer and the run's counter all go, whatever way it ended */
     closeProgress();
-    if (stagedRef) {
-      try { unlinkSync(join(mossFolder(), 'ComfyUI', 'input', stagedRef)); } catch { /* 已经不在了 */ }
+    for (const staged of [stagedRef, stagedMask, ...stagedRefs]) {
+      if (!staged) continue;
+      try { unlinkSync(join(mossFolder(), 'ComfyUI', 'input', staged)); } catch { /* 已经不在了 */ }
     }
+    openGate();
     activeRuns = Math.max(0, activeRuns - 1);
     recordRun({
       taskId, promptId, size: { width: w, height: h }, steps: Math.max(1, Math.min(50, Math.round(Number(steps) || 50))),
@@ -882,7 +953,7 @@ export function findVideoClip(outputs) {
  *   taskId?: string, timeoutMs?: number }} asked
  */
 export async function generateVideo({ prompt, width = 832, height = 480, frames = 49, steps = 8, seed = -1, turbo = false,
-  firstFrame = '', lastFrame = '', tier = '', signal = undefined, taskId = '', timeoutMs = 900_000 }) {
+  firstFrame = '', lastFrame = '', tier = '', signal = undefined, taskId = '', timeoutMs = 1_800_000 }) {
   const text = String(prompt ?? '').trim();
   if (!text) throw new LocalError('bad-request', '先写一句要生成什么。', '例如「一只猫在雨中走过，电影质感」。');
   const w = Math.round(Number(width) || 832);
@@ -908,6 +979,9 @@ export async function generateVideo({ prompt, width = 832, height = 480, frames 
   let timer = null;
   let promptId = '';
   let outcome = 'failed';
+  /** 放进 ComfyUI input 目录的首/尾帧文件名，跑完就删 */
+  let stagedFirst = '';
+  let stagedLast = '';
   /** @type {() => void} */
   let closeProgress = () => {};
   const step = (/** @type {string} */ state, /** @type {number | null} */ pct, /** @type {string} */ stage, /** @type {string} */ message) =>
@@ -920,6 +994,11 @@ export async function generateVideo({ prompt, width = 832, height = 480, frames 
   try {
     step('queued', null, 'queued', '正在启动 ComfyUI…');
     await startMoss({ waitMs: 180_000, needImageWeights: false, weightsRoot: weights.root });
+    await releaseForKindSwitch(port, 'video');
+    /* 首/尾帧走 LoadImage：MiniMaxH3ImageToVideo 要 IMAGE 张量，LoadImage 又只读 ComfyUI 的 input 目录，
+       所以先把文件复制进去，再把文件名交给工作流 */
+    if (firstFrame) stagedFirst = stageReference(firstFrame, `${taskId || startedAt}-first`);
+    if (lastFrame) stagedLast = stageReference(lastFrame, `${taskId || startedAt}-last`);
     ctrl = new AbortController();
     signal?.addEventListener('abort', stop, { once: true });
     timer = setTimeout(stop, timeoutMs);
@@ -954,8 +1033,8 @@ export async function generateVideo({ prompt, width = 832, height = 480, frames 
 
     /* Pass the actually-picked filenames: weightsAt() may have chosen a better text encoder (int8_convrot native,
        or Q2 GGUF) over the stock Q3_K_M. The loaders take a basename, and clipLoader says which node to use. */
-    const workflow = buildVideoWorkflow({ prompt: text, width: w, height: h, frames, steps, seed, turbo, firstFrame, lastFrame },
-      { ...(weights.names ?? {}), clipLoader: weights.loaders?.clip });
+    const workflow = buildVideoWorkflow({ prompt: text, width: w, height: h, frames, steps, seed, turbo,
+      firstFrame: stagedFirst, lastFrame: stagedLast }, { ...(weights.names ?? {}), clipLoader: weights.loaders?.clip });
     const clientId = `${clientIdBase}-${Math.random().toString(36).slice(2, 8)}`;
     step('queued', null, 'queued', '排队中…');
 
@@ -980,7 +1059,13 @@ export async function generateVideo({ prompt, width = 832, height = 480, frames 
       if (type === 'executing') {
         const node = String(data?.node ?? '');
         if (!node) { step('saving', null, 'saving', '正在收尾…'); return; }
-        if (node === VIDEO_SAMPLER_NODE) { timings.samplingAt ??= Date.now(); step('sampling', Math.max(lastPct, 0), 'sampling', '正在采样视频…'); return; }
+        if (node === VIDEO_SAMPLER_NODE) {
+          timings.samplingAt ??= Date.now();
+          /* 进到采样节点不等于开始算：12 GB 卡上 ComfyUI 还要先把 DiT 搬进显存，日志里这段时间是
+             `Model Initializing`，实测可超过 8 分钟。还没收到任何 progress 时如实说在初始化，别显示成"采样"。 */
+          step('sampling', Math.max(lastPct, 0), 'sampling', lastPct < 0 ? '正在把模型搬进显存…' : '正在采样视频…');
+          return;
+        }
         if (node === '12' || node === '13') { timings.samplingEndAt ??= Date.now(); step('decoding', null, 'decoding', '正在解码音视频…'); return; }
         if (node === '15') { step('saving', null, 'saving', '正在保存…'); return; }
         step('loading', null, 'loading', NODE_SAY_VIDEO[node] ?? '正在准备…');
@@ -1056,6 +1141,10 @@ export async function generateVideo({ prompt, width = 832, height = 480, frames 
     signal?.removeEventListener('abort', stop);
     closeProgress();
     activeRuns = Math.max(0, activeRuns - 1);
+    for (const staged of [stagedFirst, stagedLast]) {
+      if (!staged) continue;
+      try { unlinkSync(join(mossFolder(), 'ComfyUI', 'input', staged)); } catch { /* 已经不在了 */ }
+    }
     recordRun({ taskId, promptId, size: { width: w, height: h }, steps: Math.max(1, Math.min(20, Math.round(Number(steps) || 8))),
       cold: !wasLive, state: outcome, tier, timings });
     scheduleIdleRelease();
