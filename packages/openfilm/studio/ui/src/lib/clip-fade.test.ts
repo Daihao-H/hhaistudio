@@ -1,8 +1,27 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { authoredFadeMsOf, defaultFadeEdits, fadeEdits, fadeMsOf, secs } from './clip-fade.ts';
+import { authoredFadeMsOf, defaultFadeEdits, fadeEdits, fadeGainAt, fadeMsOf, secs } from './clip-fade.ts';
 
 const clip = (id: string, startMs: number, endMs: number, fade = [0, 0] as [number, number]) => ({ id, startMs, endMs, fade });
+
+test('the fade curve the waveform draws is the gain the player schedules: two straight ramps, clamped', () => {
+  /* 4 s long, 1 s in and 2 s out */
+  assert.equal(fadeGainAt(0, 4000, [1000, 2000]), 0);
+  assert.equal(fadeGainAt(500, 4000, [1000, 2000]), 0.5, 'half way into the fade in');
+  assert.equal(fadeGainAt(1000, 4000, [1000, 2000]), 1);
+  assert.equal(fadeGainAt(2000, 4000, [1000, 2000]), 1);
+  assert.equal(fadeGainAt(3000, 4000, [1000, 2000]), 0.5, 'half way into the fade out');
+  assert.equal(fadeGainAt(4000, 4000, [1000, 2000]), 0);
+  /* outside the clip, clamped */
+  assert.equal(fadeGainAt(-100, 4000, [1000, 2000]), 0);
+  assert.equal(fadeGainAt(9000, 4000, [1000, 2000]), 0);
+  /* no fade, and a clip of no length (a division the curve must not make) */
+  assert.equal(fadeGainAt(1500, 4000, null), 1);
+  assert.equal(fadeGainAt(1500, 4000, [0, 0]), 1);
+  assert.equal(fadeGainAt(0, 0, [500, 500]), 1);
+  /* fades that would cross: the smaller gain wins, never above 1 */
+  assert.equal(fadeGainAt(1000, 2000, [1500, 1500]), 1000 / 1500);
+});
 
 test('authored fade reading keeps an explicit zero fade distinct from no fade', () => {
   assert.equal(authoredFadeMsOf({ src: 'a.mp4' }), null);

@@ -846,6 +846,17 @@ export function ProjectView({ projectId, onProject, onLeave }: {
          clock; the rest of the editor hears the time a few times a second (each time, all of it renders again) */
       for (const fn of listeners.current) fn();
       if (now - lastTick > 250) { lastTick = now; setTimeMs(t * 1000); }
+      if (player.current.playing && t >= player.current.duration - 1e-3) {
+        /* the whole sequence has played to its end (picture and sound together): from the top again, playing on.
+           Only the ⇧L range loop and a Play range's stop take precedence. */
+        if (!loopRef.current && stopAtRef.current == null && player.current.duration > 0.05) {
+          seek(0);
+          setTimeMs(0);
+          for (const fn of listeners.current) fn();
+          frame = requestAnimationFrame(tick);
+          return;
+        }
+      }
       if (!player.current.playing || t >= player.current.duration - 1e-3) {
         player.current.pause();
         setPlaying(false);
@@ -956,21 +967,28 @@ export function ProjectView({ projectId, onProject, onLeave }: {
     window.addEventListener('keydown', wake, true);
     return () => { window.removeEventListener('pointerdown', wake, true); window.removeEventListener('keydown', wake, true); };
   }, []);
-  /* scrubbing the timeline pauses, and stays paused */
+  /* scrubbing the timeline: paused, it shows the picture where the pointer is and stays paused; playing, the sound
+     goes on untouched (only the picture follows the pointer) and the seek lands on release, without a break */
   /* while scrubbing, the picture and the timecode follow each step the timeline tells (every frame); the rest of the
      editor, which renders whole each time, hears the time a few times a second, and once more as the scrub ends */
   const scrubTold = React.useRef(0);
   const scrubPreview = React.useCallback((ms: number) => {
-    pause();
     const t = Math.max(0, Math.min(ms / 1000, player.current.duration || ms / 1000));
-    player.current.seek(t);
+    if (!player.current.playing) {
+      pause();
+      player.current.seek(t);
+    }
     preview.current?.seek(pictureAt(t));
     for (const fn of listeners.current) fn();
     const now = performance.now();
     if (now - scrubTold.current > 100) { scrubTold.current = now; setTimeMs(t * 1000); }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pause]);
-  const scrubCommit = React.useCallback((ms: number) => { pause(); seek(ms); }, [pause, seek]);
+  const scrubCommit = React.useCallback((ms: number) => {
+    if (!player.current.playing) pause();
+    /* playing, seek() hands the sound over without a gap (player.retime); paused, it stays paused where it lands */
+    seek(ms);
+  }, [pause, seek]);
 
   /* a seek asked for past the film's end as it was (the end of a clip just put on): made once the film is that long */
   const seekWhenLonger = React.useRef<number | null>(null);

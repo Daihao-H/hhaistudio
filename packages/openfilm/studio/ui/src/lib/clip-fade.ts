@@ -41,6 +41,19 @@ export function fadeFromPointer(edge: FadeEdge, pointerMs: number, clip: { start
 }
 
 /**
+ * A clip's fade gain at `localMs` into its `lengthMs`, 0…1: the same straight ramps the player schedules
+ * (`player.fadeSteps`) and the mix draws, so the waveform's curve shows what is heard. No fade (or no length): 1.
+ */
+export function fadeGainAt(localMs: number, lengthMs: number, fade: FadeMs | null | undefined): number {
+  if (!fade || !(lengthMs > 0)) return 1;
+  const u = Math.max(0, Math.min(lengthMs, localMs));
+  let gain = 1;
+  if (fade[0] > 0) gain = Math.min(gain, u / fade[0]);
+  if (fade[1] > 0) gain = Math.min(gain, (lengthMs - u) / fade[1]);
+  return Math.max(0, Math.min(1, gain));
+}
+
+/**
  * Where a fade's handle sits in a clip `widthPx` wide: px from its left edge, where the fade ends, but never nearer
  * either end than `insetPx`, so the handle stays inside the clip (a short fade ends under it).
  */

@@ -105,6 +105,20 @@ export function easedLead(current: number | null, measured: number): number {
   return current + Math.max(-EASE_STEP, Math.min(EASE_STEP, measured - current));
 }
 
+/** The crossfade a seek gives the sounds playing on: the old ones fall silent as the new ones start (s). */
+export const SEEK_FADE = 0.03;
+
+/**
+ * Where a seek during playback puts the film and its sound: film second `t` (clamped to the film) heard at audio time
+ * `ctxNow + LEAD`, and the line the picture follows from there (`lead`: how far the audio clock is ahead of the page's).
+ * The old sounds are faded out over the same `LEAD`, so one ends where the other starts, with no gap and no click.
+ */
+export function seekPlan(t: number, duration: number, rate: number, lead: number, ctxNow: number): { at: number; heardLine: { t: number; at: number }; line: Anchor } {
+  const to = Math.max(0, Math.min(t, duration));
+  const at = ctxNow + LEAD;
+  return { at, heardLine: { t: to, at }, line: { t: to, at: (at - lead) * 1000, rate } };
+}
+
 /**
  * A sound's gain as its fades have it: where it is at `local` seconds into its `length`, then each corner of its ramps
  * after that (the ramp up's end, the ramp down's start, its end), each as [local seconds, gain]. Straight lines between,
@@ -328,6 +342,8 @@ export class Player {
   private versionOf: (src: string) => number | undefined = () => undefined;
   private sounds: Sound[] = [];
   private playingNodes: AudioScheduledSourceNode[] = [];
+  /** each playing sound's entry gain: what a seek fades out, so the old sound never ends on a click */
+  private playingGains = new Map<AudioScheduledSourceNode, GainNode>();
   /** the sounds heard faster or slower, each played by a media element (see stretchRate) */
   private voices: Voice[] = [];
   /** where the film is while playing, on the page's clock (see Anchor) */
@@ -672,9 +688,13 @@ export class Player {
       source.onended = () => {
         const i = this.playingNodes.indexOf(source);
         if (i >= 0) this.playingNodes.splice(i, 1);
+        this.playingGains.delete(source);
         for (const node of made) { try { node.disconnect(); } catch { /* already apart */ } }
       };
       this.playingNodes.push(source);
+      /* the fade node is the first one made: its gain is where a seek fades this sound out */
+      const entry = made[0];
+      if (entry) this.playingGains.set(source, entry as GainNode);
     }
   }
 
@@ -868,16 +888,53 @@ export class Player {
     this.stopNodes();
   }
 
-  /** Move to `t`; playing goes on from there. */
+  /** Fade the sounds playing on out over `seconds`: a seek's new sounds start as the old ones fall silent. */
+  private fadeOutPlaying(seconds = SEEK_FADE) {
+    const ctx = this.ctx;
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const end = now + Math.max(0, seconds);
+    for (const [source, gain] of this.playingGains) {
+      try {
+        const g = gain.gain;
+        if (typeof g.cancelAndHoldAtTime === 'function') g.cancelAndHoldAtTime(now);
+        else { g.cancelScheduledValues(now); g.setValueAtTime(g.value, now); }
+        g.linearRampToValueAtTime(0, end);
+        source.stop(end + 0.01);
+      } catch { /* already stopped */ }
+    }
+    this.playingGains.clear();
+  }
+
+  /**
+   * Move to `t` while playing, without tearing the sound: what plays on fades out over LEAD while the sounds of the new
+   * place start there, so one hands over to the other with no gap and no click.
+   */
+  private retime(t: number) {
+    const ctx = this.context();
+    const measured = this.measuredLead();
+    if (measured != null) this.lead = easedLead(this.lead, measured);
+    this.fadeOutPlaying();
+    const plan = seekPlan(t, this.duration, this.rate, this.lead ?? measured ?? 0, ctx.currentTime);
+    this.heardLine = plan.heardLine;
+    this.line = plan.line;
+    this.started.clear();
+    this.startDue();
+    this.onAnchor?.(this.anchor()!);
+  }
+
+  /** Move to `t`; playing goes on from there, the sound handed over without a gap. */
   seek(t: number) {
     const clamped = Math.max(0, Math.min(t, this.duration));
-    if (this.playing) this.play(clamped);
-    else this.pausedT = clamped;
+    if (!this.playing) { this.pausedT = clamped; return; }
+    if (this.heardLine && this.ctx?.state === 'running') this.retime(clamped);
+    else this.play(clamped);
   }
 
   private stopNodes() {
     for (const node of this.playingNodes) { try { node.onended = null; node.stop(); } catch { /* already stopped */ } }
     this.playingNodes = [];
+    this.playingGains.clear();
     for (const v of [...this.voices]) this.dropVoice(v);
     this.started.clear();
   }

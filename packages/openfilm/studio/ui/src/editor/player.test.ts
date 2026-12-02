@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { anchorTime, decodes, EASE_STEP, LONG_SOUND, easedLead, fadeSteps, fileTime, joinAt, JUMP, panOf, sideGainsOf, soundsDue, stretchRate, volumeSteps } from './player.ts';
+import { anchorTime, decodes, EASE_STEP, LONG_SOUND, easedLead, fadeSteps, fileTime, joinAt, JUMP, panOf, SEEK_FADE, seekPlan, sideGainsOf, soundsDue, stretchRate, volumeSteps } from './player.ts';
 import { easeFraction } from '../../../../src/volume-curve.mjs';
 import { mediaPlays } from '../../../../src/film-doc.mjs';
 import { volumeKnotsOf, volumeStageOf } from '../../../../src/shared.mjs';
@@ -15,6 +15,21 @@ test('a sound\'s fades as ramps: where it is now, then each corner after it', ()
   assert.deepEqual(fadeSteps(1, 4, undefined), [[1, 1]]);
   /* only a fade out: full until it starts */
   assert.deepEqual(fadeSteps(0, 2, [0, 0.5]), [[0, 1], [1.5, 1], [2, 0]]);
+});
+
+test('a seek while playing hands the sound over: the film second heard a lead from now, the line following it', () => {
+  const plan = seekPlan(12.5, 20, 1, 0.3, 1000);
+  assert.equal(plan.heardLine.t, 12.5, 'the sound of the new place starts there');
+  assert.equal(plan.at, 1000 + 0.03, 'one lead from now, where the old sound reaches silence');
+  assert.equal(plan.line.t, 12.5);
+  assert.equal(plan.line.at, (1000.03 - 0.3) * 1000, 'the picture is at t when that is heard');
+  assert.ok(plan.at - 1000 < 0.1, 'the new sound starts well inside 100 ms');
+  assert.ok(SEEK_FADE <= 0.03, 'the old sound falls silent by the time the new one starts');
+  /* clamped to the film, either end */
+  assert.equal(seekPlan(99, 20, 2, 0, 0).heardLine.t, 20);
+  assert.equal(seekPlan(-3, 20, 2, 0, 0).heardLine.t, 0);
+  /* at another speed the line moves on twice as fast, from the same second */
+  assert.equal(seekPlan(4, 20, 2, 0, 0).line.rate, 2);
 });
 
 test('the film plays on a line: held at its second until its moment comes, then on at its rate', () => {

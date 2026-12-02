@@ -190,6 +190,7 @@ import { Tooltip } from './Tooltip';
 import { Toast, useToast } from './Toast';
 import { useBlockDrag, type GestureTip } from './useBlockDrag';
 import { defaultFadeEdits, fadeEdits, fadeFromPointer, fadeHandleX, type FadeEdge, type FadeMs } from '@/lib/clip-fade';
+import { waveWindowMs } from '@/lib/wave-window';
 import { canChangeSpeed, roundSpeed } from '@/lib/clip-speed';
 import { canDetachAudio, hasSoundToDetach, hasVolume, volumeAfterDb, volumeAtLineY, volumeEdit, volumeGroupEdits, volumeLineY, volumeOf, volumeText } from '@/lib/clip-volume';
 import { volumeToDb } from '@/lib/loudness';
@@ -3807,9 +3808,17 @@ export const Timeline = React.memo(function Timeline({
             /* thumbnails are keyed by the source's ms: a sped-up clip covers `speed` times as much source as film */
             const ownSpeed = remapCurve ? 1 : block.speed && block.speed > 0 ? block.speed : 1;
             /* a speed in hand keeps the clip's source and changes its length: the same source, squeezed or spread */
-            const speedLive = live && (drag.preview?.mode === 'speed-start' || drag.preview?.mode === 'speed-end')
-              && Math.abs(endMs - startMs - (block.endMs - block.startMs)) >= 0.5;
-            const thumbSpeed = speedLive ? ((block.endMs - block.startMs) * ownSpeed) / Math.max(1, endMs - startMs) : ownSpeed;
+            const speedLive = Boolean(live && (drag.preview?.mode === 'speed-start' || drag.preview?.mode === 'speed-end')
+              && Math.abs(endMs - startMs - (block.endMs - block.startMs)) >= 0.5);
+            const { thumbSpeed, inMs: windowInMs, durMs: windowDurMs } = waveWindowMs({
+              trimFromMs,
+              committedStartMs: block.startMs,
+              committedEndMs: block.endMs,
+              startMs,
+              endMs,
+              speed: ownSpeed,
+              speedLive,
+            });
             const intoOrigin = speedLive ? trimFromMs : thumbIntoOrigin({
               committedStart: block.startMs,
               committedEnd: block.endMs,
@@ -3820,8 +3829,12 @@ export const Timeline = React.memo(function Timeline({
             });
             /* the source under the clip as drawn, for its waveform: a left trim moves the in point, a speed does not */
             const waveCurve = !live ? waveRemap ?? (block.speedCurve?.length ? block : null) : null;
-            const waveInMs = waveCurve ? 0 : trimFromMs + (!speedLive && endMs === block.endMs ? (startMs - block.startMs) * ownSpeed : 0);
-            const waveDurMs = waveCurve ? endMs - startMs : (endMs - startMs) * thumbSpeed;
+            const waveInMs = waveCurve ? 0 : windowInMs;
+            const waveDurMs = waveCurve ? endMs - startMs : windowDurMs;
+            /* the fades in the waveform's own time base (source ms; a curve draws film ms), so its gradient and curve
+               end exactly where the fade handles are */
+            const waveFadeInMs = waveCurve ? fade[0] : fade[0] * ownSpeed;
+            const waveFadeOutMs = waveCurve ? fade[1] : fade[1] * ownSpeed;
             const waveSourceAt = waveCurve ? (filmMs: number) => curveSourceMs(waveCurve, startMs + filmMs) : undefined;
             const thumbCurve = !live && remapCurve ? {
               startMs: 0,
@@ -4182,6 +4195,10 @@ export const Timeline = React.memo(function Timeline({
                         durMs={waveDurMs}
                         sourceAt={waveSourceAt}
                         sourceKey={curveKey}
+                        live={Boolean(live)}
+                        fadeInMs={waveFadeInMs}
+                        fadeOutMs={waveFadeOutMs}
+                        fadeColor="var(--tl-fade-curve)"
                       />
                     ) : null}
                   </span>
@@ -4215,6 +4232,10 @@ export const Timeline = React.memo(function Timeline({
                     durMs={waveDurMs}
                     sourceAt={waveSourceAt}
                     sourceKey={curveKey}
+                    live={Boolean(live)}
+                    fadeInMs={waveFadeInMs}
+                    fadeOutMs={waveFadeOutMs}
+                    fadeColor="var(--tl-fade-curve)"
                   />
                 ) : null}
                 </div>

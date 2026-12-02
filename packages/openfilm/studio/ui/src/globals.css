@@ -124,6 +124,8 @@
   --tl-wave-band: rgba(255, 255, 255, 0.4);
   /* the part of a waveform a clip's volume pushes past full scale: it will distort */
   --tl-wave-clip: var(--err);
+  /* the fade's own line drawn over a waveform (canvas reads it back from the element) */
+  --tl-fade-curve: rgba(255, 255, 255, 0.9);
 
   --folder-back: #c9c9c9;
   --folder-front: #dedede;
