@@ -22,7 +22,7 @@ import {
   type PublicGenerationEvent,
   type PublicProgressSnapshot,
   type PublicTimelineStep,
-} from '@openfilm/shared';
+} from '@hhai-studio/shared';
 import type { AgentActivityItem } from '@/components/AgentActivityRow';
 
 export interface TranscriptItem {

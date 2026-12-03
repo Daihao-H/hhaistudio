@@ -3,7 +3,7 @@
 from pathlib import Path
 from shutil import copyfile, copy2
 
-DIST = Path(r"C:\Users\USER\AppData\Local\Programs\HHAIStudio\resources\app.asar.unpacked\node_modules\openfilm\studio\ui\dist")
+DIST = Path(r"C:\Users\USER\AppData\Local\Programs\HHAIStudio\resources\app.asar.unpacked\node_modules\hhai-studio\studio\ui\dist")
 JS = DIST / "assets" / "index-C2hVOloE.js"
 SRC_PNG = Path(r"D:\HHAiStudio\packages\openfilm\studio\ui\dist\assets\brand-logo-DyMDrIIh.png")
 SRC_FAV = Path(r"D:\HHAiStudio\packages\openfilm\studio\ui\public")

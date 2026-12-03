@@ -5,7 +5,7 @@
  * 而打包只带 `ui/dist`）会在安装后启动即 ERR_MODULE_NOT_FOUND。构建期就拦下，比装完再崩便宜得多。
  *
  * 关键点（旧版 `asar-import-audit.mjs` 的假阴性来源）：
- *   · `node_modules/openfilm/**` 等条目在 asar header 里是 `unpacked:true`、**没有 offset**，内容在
+ *   · `node_modules/hhai-studio/**` 等条目在 asar header 里是 `unpacked:true`、**没有 offset**，内容在
  *     `<app.asar>.unpacked/` 磁盘上。必须读磁盘，否则这批模块被静默跳过（SKIPPED_NO_CONTENT）。
  *   · import 说明符用 Node 内置 `vm.SourceTextModule` 真解析（只取 dependencySpecifiers = 静态 import + re-export），
  *     注释与模板字符串里的 `import ... from '...'` 字样不会误报。
@@ -72,7 +72,7 @@ function auditAsar(asarPath) {
   const { entries, readEntry } = loadAsar(asarPath);
   const targets = [...entries.keys()].filter((p) =>
     /\.(mjs|cjs|js)$/.test(p) &&
-    (p.startsWith('src/') || p.startsWith('node_modules/openfilm/') || p.startsWith('shell/')) &&
+    (p.startsWith('src/') || p.startsWith('node_modules/hhai-studio/') || p.startsWith('shell/')) &&
     !/\.test\.mjs$/.test(p) && !p.includes('/ui/dist/'));
 
   const exists = (p) => entries.has(p);

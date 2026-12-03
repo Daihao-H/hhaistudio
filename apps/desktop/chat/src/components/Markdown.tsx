@@ -6,7 +6,7 @@ import {
   rescanMarkdown,
   type MarkdownBlock,
   type MarkdownScan,
-} from '@openfilm/shared/markdown';
+} from '@hhai-studio/shared/markdown';
 import type { StudioRef } from '../app-bridge';
 import { audioLinkPath, projectAudioUrl } from '@/lib/audio-link';
 import { AttachmentPreview } from './AttachmentPreview';

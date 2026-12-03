@@ -19,7 +19,7 @@ import {
   splitPromptReferenceText,
   type PromptDisplay,
   type PromptReference as StoredPromptReference,
-} from '@openfilm/shared';
+} from '@hhai-studio/shared';
 import { Tooltip } from '@/components/Tooltip';
 import type { PromptReferenceKind } from './prompt-text';
 

@@ -11,9 +11,9 @@
  * The runtime channel (CUDA on demand and updates, src/runtime/) is the page's own status card, not Studio's host.
  */
 import { flushSync } from 'react-dom';
-import { workspaceChatWidth } from 'openfilm/studio-ui/lib/workspaces.ts';
-import type { CommunityItem, HostAgent, HostAsk, HostPlayhead, HostProject as Project, HostStageState, StudioCommand, StudioHost, StudioRef, StudioSelection } from 'openfilm/studio-ui/lib/host.ts';
-import { AgentShadowTap, type AgentShadowEvent, type RawAgentEvent } from 'openfilm/studio-ui/lib/agent-shadow.ts';
+import { workspaceChatWidth } from 'hhai-studio/studio-ui/lib/workspaces.ts';
+import type { CommunityItem, HostAgent, HostAsk, HostPlayhead, HostProject as Project, HostStageState, StudioCommand, StudioHost, StudioRef, StudioSelection } from 'hhai-studio/studio-ui/lib/host.ts';
+import { AgentShadowTap, type AgentShadowEvent, type RawAgentEvent } from 'hhai-studio/studio-ui/lib/agent-shadow.ts';
 import type { RuntimeBridge } from './runtime-state.ts';
 
 type Listener<T> = (value: T) => void;

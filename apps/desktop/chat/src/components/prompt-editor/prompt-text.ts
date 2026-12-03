@@ -8,14 +8,14 @@
 import {
   splitPromptReferenceText,
   type PromptReference as StoredPromptReference,
-} from '@openfilm/shared';
+} from '@hhai-studio/shared';
 
 export {
   promptReferenceToken,
   splitPromptReferenceText,
   stripPromptReferenceTokens,
   type PromptTextSegment,
-} from '@openfilm/shared';
+} from '@hhai-studio/shared';
 
 /**
  * A reference in the editor.

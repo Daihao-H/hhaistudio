@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 from pathlib import Path
 
-p = Path(r"C:\Users\USER\AppData\Local\Programs\HHAIStudio\resources\app.asar.unpacked\node_modules\openfilm\shell-dist")
+p = Path(r"C:\Users\USER\AppData\Local\Programs\HHAIStudio\resources\app.asar.unpacked\node_modules\hhai-studio\shell-dist")
 print("files:")
 for f in sorted(p.rglob("*")):
     if f.is_file():
@@ -24,7 +24,7 @@ print(js[i : i + 300].decode("utf-8", errors="replace"))
 print("--- index.html ---")
 print((p / "index.html").read_text(encoding="utf-8")[:1500])
 
-srv = Path(r"C:\Users\USER\AppData\Local\Programs\HHAIStudio\resources\app.asar.unpacked\node_modules\openfilm\studio\server\server.mjs")
+srv = Path(r"C:\Users\USER\AppData\Local\Programs\HHAIStudio\resources\app.asar.unpacked\node_modules\hhai-studio\studio\server\server.mjs")
 text = srv.read_text(encoding="utf-8")
 print("--- server startStudio head ---")
 for i, line in enumerate(text.splitlines(), 1):

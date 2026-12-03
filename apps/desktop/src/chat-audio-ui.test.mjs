@@ -6,7 +6,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, truncateSync, symlinkSync, rmSyn
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { chromium } from 'playwright-core';
-import { startStudio } from 'openfilm/studio';
+import { startStudio } from 'hhai-studio/studio';
 import shellConfig from '../shell/vite.config.ts';
 import { enUS } from '../chat/src/i18n/locales/en-US.ts';
 import { zhCN } from '../chat/src/i18n/locales/zh-CN.ts';

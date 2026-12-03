@@ -5,10 +5,10 @@
 import { host } from './bridge';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
-import { App } from 'openfilm/studio-ui/App.tsx';
-import { FocusNav } from 'openfilm/studio-ui/components/FocusNav.tsx';
-import { applyStudioHost } from 'openfilm/studio-ui/lib/host.ts';
-import { installDragGuard } from 'openfilm/studio-ui/lib/resource-drag.ts';
+import { App } from 'hhai-studio/studio-ui/App.tsx';
+import { FocusNav } from 'hhai-studio/studio-ui/components/FocusNav.tsx';
+import { applyStudioHost } from 'hhai-studio/studio-ui/lib/host.ts';
+import { installDragGuard } from 'hhai-studio/studio-ui/lib/resource-drag.ts';
 import { mountChat } from '../chat/src/mount';
 import { CanvasModelPicker, canvasWritingModel } from '../chat/src/components/ModelPopover';
 import './shell.css';

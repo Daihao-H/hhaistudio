@@ -1,5 +1,5 @@
 {
-  "name": "openfilm-desktop",
+  "name": "hhai-studio-desktop",
   "productName": "HHAIStudio",
   "version": "0.3.2",
   "description": "HHAIStudio for desktop: Studio, with a chat beside it for Claude Code and Codex.",
@@ -16,7 +16,7 @@
     "@earendil-works/pi-coding-agent": "1.1.0",
     "diff": "9.0.0",
     "electron-updater": "6.8.9",
-    "openfilm": "file:../openfilm-0.3.2.tgz",
+    "hhai-studio": "file:../hhai-studio-0.3.2.tgz",
     "undici": "8.12.2"
   },
   "overrides": {

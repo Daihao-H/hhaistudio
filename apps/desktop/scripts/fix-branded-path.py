@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 from pathlib import Path
 
-p = Path(r"C:\Users\USER\AppData\Local\Programs\HHAIStudio\resources\app.asar.unpacked\node_modules\openfilm\studio\server\server.mjs")
+p = Path(r"C:\Users\USER\AppData\Local\Programs\HHAIStudio\resources\app.asar.unpacked\node_modules\hhai-studio\studio\server\server.mjs")
 raw = p.read_bytes()
 print("CRLF", raw.count(b"\r\n"), "LF", raw.count(b"\n"), "size", len(raw))
 

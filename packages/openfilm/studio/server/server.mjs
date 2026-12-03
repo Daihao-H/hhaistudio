@@ -1528,7 +1528,7 @@ function runUpdate(version, then) {
   const failed = (/** @type {string} */ error) => then({ status: 'failed', version, error });
   try {
     const out = openSync(file, 'a');
-    const child = spawn('npx', ['-y', `openfilm@${version}`, 'update'], {
+    const child = spawn('npx', ['-y', `hhai-studio@${version}`, 'update'], {
       detached: true, stdio: ['ignore', out, out], windowsHide: true, shell: process.platform === 'win32', env: { ...process.env, OPENFILM_NO_BROWSER: '1' },
     });
     child.once('error', (e) => failed(`npx did not start (it comes with Node.js): ${e.message}`));

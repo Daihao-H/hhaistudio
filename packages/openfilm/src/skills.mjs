@@ -458,7 +458,7 @@ export function offeredSkills({ home, ...where } = {}) {
 }
 
 /**
- * Text for an agent with OpenFilm's commands as `run` types them here (`npx -y openfilm@latest`, the app's own by its
+ * Text for an agent with OpenFilm's commands as `run` types them here (`npx -y hhai-studio@latest`, the app's own by its
  * path): the manual's and OpenFilm's own skills' `openfilm …`, and the official ones' `npx openfilm …`. A skill read
  * from its file says `openfilm`, which is the command on the PATH where OpenFilm is installed and in the desktop app.
  * @param {string} text @param {string} run

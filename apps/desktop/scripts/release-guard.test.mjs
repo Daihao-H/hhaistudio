@@ -47,27 +47,27 @@ const product = (updates) => JSON.stringify({ desktop: { updates } });
 
 test('the upstream\'s update channel in the staged package stops the build', async () => {
   const { assertNoUpstreamFeed } = await loadGuard();
-  const stage = output('stage', { 'node_modules/openfilm/product.json': product('https://openfilm.dev/download/desktop') });
+  const stage = output('stage', { 'node_modules/hhai-studio/product.json': product('https://openfilm.dev/download/desktop') });
   assert.throws(() => assertNoUpstreamFeed(stage, output('out', {})), /upstream's update channel/);
 });
 
 test('the upstream\'s update channel in the built update metadata stops the build', async () => {
   const { assertNoUpstreamFeed } = await loadGuard();
-  const stage = output('stage', { 'node_modules/openfilm/product.json': product('') });
+  const stage = output('stage', { 'node_modules/hhai-studio/product.json': product('') });
   const out = output('out', { 'win-unpacked/resources/app-update.yml': 'provider: generic\nurl: https://openfilm.dev/download/desktop/win/x64\n' });
   assert.throws(() => assertNoUpstreamFeed(stage, out), /upstream's update channel/);
 });
 
 test('our own update channel passes', async () => {
   const { assertNoUpstreamFeed } = await loadGuard();
-  const stage = output('stage', { 'node_modules/openfilm/product.json': product('https://update.hhai.studio/desktop') });
+  const stage = output('stage', { 'node_modules/hhai-studio/product.json': product('https://update.hhai.studio/desktop') });
   const out = output('out', { 'win-unpacked/resources/app-update.yml': 'provider: generic\nurl: https://update.hhai.studio/desktop/win/x64\n' });
   assert.doesNotThrow(() => assertNoUpstreamFeed(stage, out));
 });
 
 test('a build of this source (no update channel at all) passes', async () => {
   const { assertNoUpstreamFeed } = await loadGuard();
-  const stage = output('stage', { 'node_modules/openfilm/product.json': product('') });
+  const stage = output('stage', { 'node_modules/hhai-studio/product.json': product('') });
   assert.doesNotThrow(() => assertNoUpstreamFeed(stage, output('out', {})));
 });
 
@@ -111,25 +111,25 @@ test('an updates block with a provider or download address still stops the build
 
 test('the openfilng.dev typo (an old upstream address) in staged config also stops the build', async () => {
   const { assertNoUpstreamFeed } = await loadGuard();
-  const stage = output('stage', { 'node_modules/openfilm/product.json': product('https://openfilng.dev/download/desktop') });
+  const stage = output('stage', { 'node_modules/hhai-studio/product.json': product('https://openfilng.dev/download/desktop') });
   assert.throws(() => assertNoUpstreamFeed(stage, output('out', {})), /upstream's update channel/);
 });
 
 test('an upstream URL anywhere in a product json stops the build, not just desktop.updates', async () => {
   const { assertNoUpstreamFeed } = await loadGuard();
-  const stage = output('stage', { 'node_modules/openfilm/product.json': JSON.stringify({ links: { site: 'https://openfilm.dev' } }) });
+  const stage = output('stage', { 'node_modules/hhai-studio/product.json': JSON.stringify({ links: { site: 'https://openfilm.dev' } }) });
   assert.throws(() => assertNoUpstreamFeed(stage, output('out', {})), /upstream's update channel/);
 });
 
 test('a bare package name openfilm is not a URL and passes', async () => {
   const { assertNoUpstreamFeed } = await loadGuard();
-  const stage = output('stage', { 'node_modules/openfilm/product.json': JSON.stringify({ name: 'openfilm', deps: ['openfilm@workspace'] }) });
+  const stage = output('stage', { 'node_modules/hhai-studio/product.json': JSON.stringify({ name: 'openfilm', deps: ['openfilm@workspace'] }) });
   assert.doesNotThrow(() => assertNoUpstreamFeed(stage, output('out', {})));
 });
 
 test('an unrelated host that merely starts with openfilm.dev passes', async () => {
   const { assertNoUpstreamFeed } = await loadGuard();
-  const stage = output('stage', { 'node_modules/openfilm/product.json': product('https://openfilm.dev.evil.example/x') });
+  const stage = output('stage', { 'node_modules/hhai-studio/product.json': product('https://openfilm.dev.evil.example/x') });
   assert.doesNotThrow(() => assertNoUpstreamFeed(stage, output('out', {})));
 });
 

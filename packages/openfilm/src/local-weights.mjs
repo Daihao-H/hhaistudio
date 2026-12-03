@@ -26,7 +26,7 @@ const EXE = process.platform === 'win32' ? 'audiocpp_cli.exe' : 'audiocpp_cli';
 /** Where the installer puts the engine, under Electron's `resources` (beside `runtime/ffmpeg`). */
 const PACKAGED_ENGINE = join('runtime', 'audiocpp');
 /** Where the installer puts the bundled weights (MOSS-TTS-Nano 等), under Electron's `resources` —
- *  app.asar.unpacked/node_modules/openfilm/library/models（release.mjs 的 2e3 段随包，bytes+sha256 双校验）。
+ *  app.asar.unpacked/node_modules/hhai-studio/library/models（release.mjs 的 2e3 段随包，bytes+sha256 双校验）。
  *  排在 weightRoots() 链尾：用户自己点名的目录永远优先，包内只是装完即用的兜底。 */
 const PACKAGED_WEIGHTS = join('app.asar.unpacked', 'node_modules', 'openfilm', 'library', 'models');
 /** 这个包自己的目录：dev（没有 Electron 的 resources）时，随包的权重就在它旁边的 `library/models`。 */

@@ -230,7 +230,7 @@ export async function doctor({ run = 'openfilm', env = process.env, studio = nul
   checks.push({ label: 'Film files', text: `${size(usage)} in ${films.length} project${films.length === 1 ? '' : 's'}' .film folders (cache, history and logs)` });
 
   if (network) {
-    const reached = await fetch('https://registry.npmjs.org/openfilm', { method: 'HEAD', signal: AbortSignal.timeout(5000) }).then((r) => r.ok, () => false);
+    const reached = await fetch('https://registry.npmjs.org/hhai-studio', { method: 'HEAD', signal: AbortSignal.timeout(5000) }).then((r) => r.ok, () => false);
     checks.push(reached ? { label: 'Network', text: 'npm reachable' }
       : { label: 'Network', text: 'npm not reachable', problem: 'npx and updates need registry.npmjs.org: check the network, a proxy, or the agent\'s sandbox' });
   }

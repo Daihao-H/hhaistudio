@@ -19,7 +19,7 @@ from pathlib import Path
 
 ASAR = Path(r"C:\Users\USER\AppData\Local\Programs\HHAIStudio\resources\app.asar")
 UNPACKED_OPENFILM = Path(
-    r"C:\Users\USER\AppData\Local\Programs\HHAIStudio\resources\app.asar.unpacked\node_modules\openfilm"
+    r"C:\Users\USER\AppData\Local\Programs\HHAIStudio\resources\app.asar.unpacked\node_modules\hhai-studio"
 )
 SRC_BRAND = Path(r"C:\Users\USER\Doubao\chats\2026-11-16\new-chat\HHAIStudio-icon")
 SERVER = UNPACKED_OPENFILM / "studio" / "server" / "server.mjs"

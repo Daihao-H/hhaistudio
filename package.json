@@ -9,9 +9,9 @@
     "node": ">=22.18"
   },
   "scripts": {
-    "dev": "pnpm --filter openfilm dev",
-    "dev:desktop": "pnpm --filter @openfilm/desktop start",
-    "build": "pnpm --filter openfilm build:ui && pnpm --filter @openfilm/desktop build:shell",
+    "dev": "pnpm --filter hhai-studio dev",
+    "dev:desktop": "pnpm --filter @hhai-studio/desktop start",
+    "build": "pnpm --filter hhai-studio build:ui && pnpm --filter @hhai-studio/desktop build:shell",
     "test": "pnpm -r --workspace-concurrency=1 --if-present test",
     "typecheck": "pnpm -r --if-present typecheck",
     "audit:public": "node scripts/audit-public.mjs",

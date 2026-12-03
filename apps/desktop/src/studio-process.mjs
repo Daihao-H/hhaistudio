@@ -23,9 +23,9 @@ import { spawn, spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
-import { startStudio } from 'openfilm/studio';
-import { desktopAccount } from 'openfilm/desktop-account';
-import { launch } from 'openfilm/host';
+import { startStudio } from 'hhai-studio/studio';
+import { desktopAccount } from 'hhai-studio/desktop-account';
+import { launch } from 'hhai-studio/host';
 
 const parent = process.parentPort;
 const send = (message) => parent.postMessage(message);
@@ -124,7 +124,7 @@ try {
   if (!/Executable doesn't exist/.test(e?.message ?? '')) send({ type: 'browser', state: 'failed', message: e?.message ?? String(e) });
   else {
     send({ type: 'browser', state: 'downloading' });
-    const openfilm = dirname(createRequire(import.meta.url).resolve('openfilm/package.json'));
+    const openfilm = dirname(createRequire(import.meta.url).resolve('hhai-studio/package.json'));
     const cli = join(dirname(createRequire(join(openfilm, 'package.json')).resolve('playwright-core/package.json')), 'cli.js');
     const child = spawn(process.execPath, [cli, 'install', 'chromium-headless-shell'], { env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' }, stdio: 'ignore', windowsHide: true });
     child.once('exit', (code) => send(code === 0 ? { type: 'browser', state: 'ready' } : { type: 'browser', state: 'failed', message: `the download stopped (${code})` }));

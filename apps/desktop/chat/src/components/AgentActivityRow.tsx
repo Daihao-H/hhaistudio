@@ -6,7 +6,7 @@ import {
   FileText, Globe, ImagePlus, Languages, Layers, MessageCircleQuestion, Mic, Music, Pause, PenLine, Play, Search, SquareTerminal,
   UserRound, Video, type LucideIcon,
 } from 'lucide-react';
-import type { AgentActAsset } from '@openfilm/shared';
+import type { AgentActAsset } from '@hhai-studio/shared';
 import { Markdown } from './Markdown';
 import { AttachmentPreview } from './AttachmentPreview';
 import { elapsedLabel, useTick } from './useTicker';

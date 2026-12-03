@@ -54,7 +54,7 @@ import { FLAVORS } from '../src/flavor.mjs';
 const require = createRequire(import.meta.url);
 const desktop = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 /* the `openfilm` package (Studio, the CLI), where node finds it */
-const protocol = dirname(require.resolve('openfilm/package.json'));
+const protocol = dirname(require.resolve('hhai-studio/package.json'));
 const asked = process.argv.find((a) => a.startsWith('--arch='))?.slice('--arch='.length);
 const arch = asked === 'x64' || asked === 'arm64' ? asked : process.arch === 'arm64' ? 'arm64' : 'x64';
 const win = process.argv.includes('--platform=win');
@@ -218,11 +218,11 @@ const diagnosticsTool = join(stage, 'tools', 'diagnostics');
 mkdirSync(diagnosticsTool, { recursive: true });
 cpSync(join(desktop, 'diagnostics'), diagnosticsTool, { recursive: true });
   const pack = (dir) => npmSync(['pack', '--ignore-scripts', '--pack-destination', work, '--silent'], { cwd: dir, encoding: 'utf8' }).trim().split('\n').pop();
-const dependencies = { ...pkg.dependencies, openfilm: `file:../${pack(protocol)}` };
+const dependencies = { ...pkg.dependencies, 'hhai-studio': `file:../${pack(protocol)}` };
 /* npm takes the versions pnpm's lockfile has (locked-versions.mjs): what the tests ran with, not the latest */
 const lockedTree = JSON.parse(pnpmSync(['list', '--prod', '--depth', 'Infinity', '--json'], { cwd: desktop, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 }))[0];
 writeFileSync(join(stage, 'package.json'), `${JSON.stringify({
-  name: 'openfilm-desktop',
+  name: 'hhai-studio-desktop',
   productName: NAME,
   ...(preview ? { openfilmFlavor: 'preview' } : {}),
   version: pkg.version,
@@ -242,14 +242,14 @@ if (offLock.length) {
 }
 /* what actually ships: the staged openfilm package carries the UI that `npm pack` took from the source tree, and the
    window's page is copied from shell/dist. One generation of assets in both — see assertOneAssetGeneration. */
-assertOneAssetGeneration(join(stage, 'node_modules', 'openfilm', 'studio', 'ui', 'dist'), 'the staged openfilm package');
+assertOneAssetGeneration(join(stage, 'node_modules', 'hhai-studio', 'studio', 'ui', 'dist'), 'the staged openfilm package');
 assertOneAssetGeneration(join(stage, 'shell', 'dist'), 'the staged shell');
 /* the build's product file (no update feed is written into it — this edition has no auto-update) */
-cpSync(productFile, join(stage, 'node_modules/openfilm/product.json'));
+cpSync(productFile, join(stage, 'node_modules/hhai-studio/product.json'));
 /* 2e. the cutout model, with the app: BiRefNet Lite and the onnxruntime it runs on (library/models/).
    npm leaves library/models/ out of the package (it is fetched from the library's host on first use instead),
    so the files are put into the staged package here, where the app looks for them
-   (src/local-models.mjs: builtInRoot → node_modules/openfilm/library). The bytes are checked against the
+   (src/local-models.mjs: builtInRoot → node_modules/hhai-studio/library). The bytes are checked against the
    contract (library/local-models.json) first: the app trusts what is in the package (modelBuiltIn checks no
    hash of its own), so a wrong or half-written file here would reach every person. */
 const cutoutModel = JSON.parse(readFileSync(join(protocol, 'library', 'local-models.json'), 'utf8')).models?.find((m) => m.id === 'birefnet-lite');
@@ -261,7 +261,7 @@ for (const file of cutoutModel.files) {
   const bytes = readFileSync(from);
   if (bytes.length !== file.bytes) throw new Error(`${file.path} is ${bytes.length} bytes, not ${file.bytes}: the cutout model cannot be shipped.`);
   if (createHash('sha256').update(bytes).digest('hex') !== file.sha256) throw new Error(`${file.path} does not check against its list: the cutout model cannot be shipped.`);
-  const to = join(stage, 'node_modules', 'openfilm', 'library', ...parts);
+  const to = join(stage, 'node_modules', 'hhai-studio', 'library', ...parts);
   mkdirSync(dirname(to), { recursive: true });
   writeFileSync(to, bytes);
 }
@@ -279,7 +279,7 @@ for (const file of asrModel.files) {
   const bytes = readFileSync(from);
   if (bytes.length !== file.bytes) throw new Error(`${file.path} is ${bytes.length} bytes, not ${file.bytes}: the speech model cannot be shipped.`);
   if (createHash('sha256').update(bytes).digest('hex') !== file.sha256) throw new Error(`${file.path} does not check against its list: the speech model cannot be shipped.`);
-  const to = join(stage, 'node_modules', 'openfilm', 'library', ...parts);
+  const to = join(stage, 'node_modules', 'hhai-studio', 'library', ...parts);
   mkdirSync(dirname(to), { recursive: true });
   writeFileSync(to, bytes);
 }
@@ -297,7 +297,7 @@ for (const file of e5.files) {
   const bytes = readFileSync(from);
   if (bytes.length !== file.bytes) throw new Error(`${file.path} is ${bytes.length} bytes, not ${file.bytes}: the semantic model cannot be shipped.`);
   if (createHash('sha256').update(bytes).digest('hex') !== file.sha256) throw new Error(`${file.path} does not check against its list: the semantic model cannot be shipped.`);
-  const to = join(stage, 'node_modules', 'openfilm', 'library', ...parts);
+  const to = join(stage, 'node_modules', 'hhai-studio', 'library', ...parts);
   mkdirSync(dirname(to), { recursive: true });
   writeFileSync(to, bytes);
 }
@@ -306,7 +306,7 @@ for (const file of e5.files) {
    cutout and e5 models above: npm leaves library/models/ out of the package, and the business side promised
    text-to-speech and voice cloning for this release ("works once installed, nothing to put in by hand"), so the
    weights ship in the installer — with bytes + sha256 checked against the contract first. The app finds them
-   through local-weights.mjs: weightRoots() adds <resources>/app.asar.unpacked/node_modules/openfilm/library/models
+   through local-weights.mjs: weightRoots() adds <resources>/app.asar.unpacked/node_modules/hhai-studio/library/models
    as the last root, so folders the person names still win. */
 const ttsPack = JSON.parse(readFileSync(join(protocol, 'library', 'models.json'), 'utf8')).models ?? [];
 if (!ttsPack.length) throw new Error('library/models.json lists no tts weights: the TTS weights cannot be shipped.');
@@ -317,7 +317,7 @@ for (const model of ttsPack) {
   const bytes = readFileSync(from);
   if (bytes.length !== model.bytes) throw new Error(`${model.path} is ${bytes.length} bytes, not ${model.bytes}: the TTS weights cannot be shipped.`);
   if (createHash('sha256').update(bytes).digest('hex') !== model.sha256) throw new Error(`${model.path} does not check against its list: the TTS weights cannot be shipped.`);
-  const to = join(stage, 'node_modules', 'openfilm', 'library', ...parts);
+  const to = join(stage, 'node_modules', 'hhai-studio', 'library', ...parts);
   mkdirSync(dirname(to), { recursive: true });
   writeFileSync(to, bytes);
 }
@@ -338,14 +338,14 @@ for (const item of emojiItems) {
   const png = join(dir, 'files', 'emoji.png');
   if (!existsSync(png) || readFileSync(png).length === 0) throw new Error(`${item.id}/files/emoji.png is missing or empty: the emoji stickers cannot be shipped.`);
 }
-cpSync(join(protocol, 'library', 'stickers', 'emoji'), join(stage, 'node_modules', 'openfilm', 'library', 'stickers', 'emoji'), { recursive: true });
+cpSync(join(protocol, 'library', 'stickers', 'emoji'), join(stage, 'node_modules', 'hhai-studio', 'library', 'stickers', 'emoji'), { recursive: true });
 
 /* 2f. 影片模板不随包（打包时隐藏）：目录（catalogs/templates.json）与素材（library/templates/）都删掉，
    界面上的分类入口由构建时的 __HHAI_HIDE_TEMPLATES__ 常量一并去掉；源码与发布源保留，
    HHAI_HIDE_TEMPLATES=0 重建即恢复。 */
 if (hideTemplates) {
-  rmSync(join(stage, 'node_modules', 'openfilm', 'library', 'templates'), { recursive: true, force: true });
-  rmSync(join(stage, 'node_modules', 'openfilm', 'library', 'catalogs', 'templates.json'), { force: true });
+  rmSync(join(stage, 'node_modules', 'hhai-studio', 'library', 'templates'), { recursive: true, force: true });
+  rmSync(join(stage, 'node_modules', 'hhai-studio', 'library', 'catalogs', 'templates.json'), { force: true });
 }
 
 /* 2b. ffmpeg and the headless browser, for the platform and chip built for */
@@ -449,7 +449,7 @@ await builder.build({
     },
     nsis: {
       /* electron-builder leaves these out of its archive and adds them back apart, skipping node_modules: the
-         library's previews (node_modules/openfilm/library/.../preview.mp4) would never reach the computer */
+         library's previews (node_modules/hhai-studio/library/.../preview.mp4) would never reach the computer */
       preCompressedFileExtensions: null,
       /* the installer asks where to put the app (the person's own folder by default), so it need not live on C: */
       oneClick: false,
@@ -473,7 +473,7 @@ await builder.build({
     electronVersion,
     asar: true,
     /* run by Electron as Node from outside the archive: the CLI the agents run, the agents' adapters */
-    asarUnpack: ['node_modules/openfilm/**', 'node_modules/@agentclientprotocol/**', 'node_modules/playwright-core/**',
+    asarUnpack: ['node_modules/hhai-studio/**', 'node_modules/@agentclientprotocol/**', 'node_modules/playwright-core/**',
       /* 7-Zip runs as a program (7za.exe): a spawn into the archive cannot start it, the unpacked copy can */
       'node_modules/7zip-min/**', 'node_modules/7zip-bin/**'],
     files: ['src/**/*', 'shell/dist/**/*', 'build/icon.png', 'build/icon_white_black.ico', 'build/icon_white_black_256.png', 'package.json', 'node_modules/**/*'],
@@ -665,10 +665,10 @@ function assertNoUpdateChannel(stageDir, outDir) {
  * @param {string} stageDir @param {string} outDir
  */
 function assertNoDevPaths(stageDir, outDir) {
-  const roots = [join(stageDir, 'node_modules', 'openfilm')];
+  const roots = [join(stageDir, 'node_modules', 'hhai-studio')];
   for (const rel of readdirSync(outDir, { recursive: true }).map(String)) {
     if (basename(rel) !== 'app.asar.unpacked') continue;
-    const one = join(join(outDir, rel), 'node_modules', 'openfilm');
+    const one = join(join(outDir, rel), 'node_modules', 'hhai-studio');
     if (existsSync(one)) roots.push(one);
   }
   const problems = auditDevPaths(roots);

@@ -3,7 +3,7 @@
  * the window, at the version the window runs. A small script in the app's data folder, put first on the agents' PATH;
  * it runs the package's CLI with the app's own Node (Electron as Node). Reads no Electron module.
  *
- * OPENFILM_NO_UPDATE_CHECK: the CLI's "a newer openfilm is out, run npx -y openfilm@latest" is not for this copy. The
+ * OPENFILM_NO_UPDATE_CHECK: the CLI's "a newer openfilm is out, run npx -y hhai-studio@latest" is not for this copy. The
  * app updates itself, and with it this command and the window's Studio: there is nothing for an agent to run.
  *
  * What the command alone needs from the app is set in it, not given to the agent: the app's ffmpeg first on its PATH
@@ -19,7 +19,7 @@ const require = createRequire(import.meta.url);
 
 /** The package's CLI. */
 export function openfilmCli() {
-  const manifest = require.resolve('openfilm/package.json');
+  const manifest = require.resolve('hhai-studio/package.json');
   const bin = JSON.parse(readFileSync(manifest, 'utf8')).bin.openfilm;
   return join(dirname(manifest), bin);
 }

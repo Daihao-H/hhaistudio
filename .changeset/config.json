@@ -4,9 +4,9 @@
   "commit": false,
   "fixed": [
     [
-      "openfilm",
-      "@openfilm/desktop",
-      "@openfilm/shared"
+      "hhai-studio",
+      "@hhai-studio/desktop",
+      "@hhai-studio/shared"
     ]
   ],
   "linked": [],
