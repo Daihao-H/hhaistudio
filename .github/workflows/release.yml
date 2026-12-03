@@ -39,8 +39,8 @@ jobs:
         with:
           node-version: 22
           cache: pnpm
-      # trusted publishing needs npm 11.5.1 or later; pnpm publish hands its tarball to this npm
-      - run: npm install -g npm@^11.5.1
+      # trusted publishing needs npm >= 11.5.1; pin 11.21.0 (OIDC dist-tag needs >= 11.21) rather than a floating tag
+      - run: npm install -g npm@11.21.0
       - run: pnpm install --frozen-lockfile
       - run: pnpm typecheck
       # Ubuntu's packages through apt as ci.yml gets them: from the cache its runs keep, a stalled mirror left after 30 s,
