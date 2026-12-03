@@ -147,7 +147,7 @@ export function thisComputer() {
  * nothing to offer. Resolves once both servers listen.
  * @param {{ port?: number, key?: string, openBrowser?: (url: string) => void, advertise?: boolean, onQuit?: () => void, stays?: boolean, editorDir?: string, working?: () => string[], askAgent?: import('./get.mjs').AskAgent, release?: (path: string) => Promise<void>, desktopFiles?: string }} [options]
  */
-export async function startStudio({ port = 4748, key, openBrowser = systemBrowser, advertise = false, onQuit, stays = false, editorDir = EDITOR_DIR, working = () => [], askAgent, release, desktopFiles = DESKTOP_FILES } = {}) {
+export async function startStudio({ port = 4748, key, openBrowser = systemBrowser, advertise = false, onQuit, stays = false, editorDir = process.env.OPENFILM_TEST_EDITOR_DIR || EDITOR_DIR, working = () => [], askAgent, release, desktopFiles = DESKTOP_FILES } = {}) {
   void refreshCommunity();
   let COOKIE = cookieName(port);
   let FRAMED = framedCookieName(port);

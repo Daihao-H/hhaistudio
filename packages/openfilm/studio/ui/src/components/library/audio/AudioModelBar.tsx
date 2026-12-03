@@ -27,15 +27,12 @@ const isVoice = (kind: LocalKind): kind is 'tts' | 'clon' => kind === 'tts' || k
 /** The kinds whose folders the server configures (`FOLDER_KINDS` in lib/local-models); clon has no folder of its own. */
 const hasFolders = (kind: LocalKind): kind is FolderKind => kind === 'tts' || kind === 'music' || kind === 'sfx';
 
-/** One thing the picker offers: a downloaded model, a scanned one, or an engine; and whether it can be chosen here. */
+/** One thing the picker offers: a downloaded model, a scanned one, or an engine. Only what can run right now is offered. */
 interface Candidate {
   id: string;
   name: string;
   /** the scan families the interface has a word for (yue2: songs with vocals; ace_step: instrumental) */
   family?: string;
-  ok: boolean;
-  /** why it cannot be chosen, as an i18n path */
-  reason?: string;
 }
 
 /** The families with a label: what the model is for, so yue2 is not used as if it were instrumental. */
@@ -90,33 +87,24 @@ export function AudioModelBar({ kind, onOpenSettings }: { kind: LocalKind; onOpe
   const [notice, setNotice] = React.useState<string | null>(null);
   const box = React.useRef<HTMLDivElement | null>(null);
 
-  /* Everything this kind can be made with: its downloaded models, then what its folders' scan found; the voice kinds
-     are their engines, plus any tts model the library has (a downloaded one is still a model of that kind). */
+  /* Everything this kind can be made with, as it is now: its downloaded models that are on, then what its folders' scan
+     found, and, for the voice kinds, the engines that can run here, plus any tts model the library has. A model that is
+     not loaded is left out of the picker entirely: no placeholder, no greyed row, nothing to click that cannot work. */
   const candidates = React.useMemo(() => {
     const list: Candidate[] = [];
     if (isVoice(kind)) {
       for (const engine of engines ?? []) {
-        if (!engine.kinds.includes(kind)) continue;
-        list.push({
-          id: engine.id, name: engine.name, ok: engine.available,
-          ...(engine.available ? {} : {
-            reason: engine.code === 'engine-missing' ? 'audioWork.model.reason.engineMissing'
-              : engine.code === 'runtime-missing' ? 'audioWork.model.reason.runtimeMissing'
-                : 'audioWork.model.reason.noWeights',
-          }),
-        });
+        if (!engine.kinds.includes(kind) || !engine.available) continue;
+        list.push({ id: engine.id, name: engine.name });
       }
     }
     for (const model of models ?? []) {
-      if (model.kind !== kind) continue;
-      list.push({
-        id: model.id, name: model.name, family: familyOf(model.id, model.name), ok: model.installed && model.on,
-        ...(model.installed && model.on ? {} : { reason: model.installed ? 'audioWork.model.turnedOff' : 'audioWork.model.notInstalled' }),
-      });
+      if (model.kind !== kind || !model.installed || !model.on) continue;
+      list.push({ id: model.id, name: model.name, family: familyOf(model.id, model.name) });
     }
     for (const found of perKind?.models ?? []) {
       if (found.kind !== kind) continue;
-      list.push({ id: found.id, name: found.name, family: found.family ?? familyOf(found.id, found.name), ok: true });
+      list.push({ id: found.id, name: found.name, family: found.family ?? familyOf(found.id, found.name) });
     }
     const seen = new Set<string>();
     return list.filter((one) => (seen.has(one.id) ? false : (seen.add(one.id), true)));
@@ -146,7 +134,7 @@ export function AudioModelBar({ kind, onOpenSettings }: { kind: LocalKind; onOpe
   /* Settings' own path, step for step: the kind's per-kind selection, then the shared providers state. Refused at
      either step, nothing is promised and the reason is shown in place. */
   const pick = async (one: Candidate) => {
-    if (!one.ok || saving) return;
+    if (saving) return;
     setSaving(one.id);
     setNotice(null);
     try {
@@ -227,17 +215,15 @@ export function AudioModelBar({ kind, onOpenSettings }: { kind: LocalKind; onOpe
           ) : null}
           <div className="max-h-[240px] overflow-y-auto p-1">
             {shown.length ? shown.map((one) => (
-              <button key={one.id} type="button" disabled={!one.ok || saving !== null} onClick={() => void pick(one)}
-                className="flex w-full min-w-0 items-center gap-1.5 rounded-md px-2 py-1.5 text-left text-[12px] transition hover:bg-[var(--bg-hover)] disabled:cursor-default disabled:opacity-60">
-                <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${one.ok ? 'bg-[var(--ok)]' : 'border border-[var(--text-faint)]'}`} />
+              <button key={one.id} type="button" disabled={saving !== null} onClick={() => void pick(one)}
+                className="flex w-full min-w-0 items-center gap-1.5 rounded-md px-2 py-1.5 text-left text-[12px] transition hover:bg-[var(--bg-hover)] disabled:cursor-default">
+                <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--ok)]" />
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-[var(--text)]">{one.name}</span>
                   {label(one.family) ? <span className="block truncate text-[11px] text-[var(--text-faint)]">{label(one.family)}</span> : null}
                 </span>
                 {saving === one.id ? <span className="shrink-0 text-[11px] text-[var(--accent)]">…</span>
-                  : view.id === one.id ? <Check size={12} className="shrink-0 text-[var(--ok)]" />
-                    : !one.ok && one.reason ? <span className="shrink-0 max-w-[45%] truncate text-[11px] text-[var(--text-faint)]">{t(one.reason)}</span>
-                      : null}
+                  : view.id === one.id ? <Check size={12} className="shrink-0 text-[var(--ok)]" /> : null}
               </button>
             )) : (
               <p className="px-2 py-2 text-[11.5px] leading-relaxed text-[var(--text-faint)]">

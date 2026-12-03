@@ -48,8 +48,8 @@ export function App() {
     setPath(to);
   };
 
-  /* the examples and skills, read as Studio opens: a gallery opened later shows them at once */
-  useEffect(() => { if (!stageScope) sourcesApi.preload(); }, []);
+  /* the examples and skills, read after the first paint: the project in front is usable before this lands */
+  useEffect(() => { if (!stageScope) afterPaintIdle(() => { sourcesApi.preload(); }); }, []);
   /* The launcher is usable first. Warm the optional board's code without opening any project's canvas. */
   useEffect(() => afterPaintIdle(() => { if (!stageScope) void loadCanvas().catch(() => {}); }), []);
 

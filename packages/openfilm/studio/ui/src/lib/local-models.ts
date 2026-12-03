@@ -43,18 +43,49 @@ async function call(path: string, method = 'GET', body?: unknown): Promise<Local
   return data.models;
 }
 
+/* One shared models snapshot for Settings and every workbench instance: read once, seen everywhere, and one poll
+   while a model is coming instead of one per panel (the bar, the settings page and a drawer all ask for the same). */
+interface ModelsStore { models: LocalModel[] | null; problem: string | null }
+let modelsSnapshot: ModelsStore = { models: null, problem: null };
+let modelsReading: Promise<void> | null = null;
+let modelsPoll: number | undefined;
+let modelsPolling = false;
+const modelsSubscribers = new Set<() => void>();
+const modelsCurrent = () => modelsSnapshot;
+const modelsPublish = (patch: Partial<ModelsStore>) => {
+  modelsSnapshot = { ...modelsSnapshot, ...patch };
+  for (const notify of modelsSubscribers) notify();
+};
+const modelsComing = () => Boolean(modelsSnapshot.models?.some((m) => m.installing));
+function followComing() {
+  const wanted = modelsPolling && modelsComing();
+  if (wanted && modelsPoll === undefined) modelsPoll = window.setInterval(() => { void readModels(); }, 1000);
+  else if (!wanted && modelsPoll !== undefined) { window.clearInterval(modelsPoll); modelsPoll = undefined; }
+}
+/** Ask the server again, one read at a time; what it answers is published to everyone. */
+function readModels(): Promise<void> {
+  if (modelsReading) return modelsReading;
+  modelsReading = call('').then(
+    (models) => modelsPublish({ models, problem: null }),
+    (e: Error) => modelsPublish({ problem: e.message }),
+  ).finally(() => { modelsReading = null; followComing(); });
+  return modelsReading;
+}
+function modelsSubscribe(notify: () => void) {
+  modelsSubscribers.add(notify);
+  if (modelsSubscribers.size === 1) { modelsPolling = true; void readModels(); }
+  return () => {
+    modelsSubscribers.delete(notify);
+    if (modelsSubscribers.size) return;
+    modelsPolling = false;
+    followComing();
+  };
+}
+
 /** The models, kept current (asked again every second while one is coming), and what can be done with each. */
 export function useLocalModels() {
-  const [models, setModels] = React.useState<LocalModel[] | null>(null);
-  const [problem, setProblem] = React.useState<string | null>(null);
-  React.useEffect(() => { void call('').then(setModels, (e: Error) => setProblem(e.message)); }, []);
-  const coming = models?.some((m) => m.installing) ?? false;
-  React.useEffect(() => {
-    if (!coming) return;
-    const timer = window.setInterval(() => { void call('').then(setModels, () => {}); }, 1000);
-    return () => window.clearInterval(timer);
-  }, [coming]);
-  const run = (job: Promise<LocalModel[]>) => job.then((next) => { setModels(next); setProblem(null); }, (e: Error) => setProblem(e.message));
+  const { models, problem } = React.useSyncExternalStore(modelsSubscribe, modelsCurrent, modelsCurrent);
+  const run = (job: Promise<LocalModel[]>) => job.then((next) => { modelsPublish({ models: next, problem: null }); followComing(); }, (e: Error) => modelsPublish({ problem: e.message }));
   return {
     models,
     problem,
@@ -304,25 +335,40 @@ export interface VoiceEngine {
   reason?: string;
 }
 
+/* Shared too: the engine list changes only when something is installed or started, so one answer serves every
+   workbench for a short while instead of one request per panel. */
+let voiceSnapshot: VoiceEngine[] | null = null;
+let voiceAskedAt = 0;
+let voiceReading: Promise<void> | null = null;
+const voiceSubscribers = new Set<() => void>();
+const FRESH_VOICES_MS = 30_000;
+const voiceCurrent = () => voiceSnapshot;
+function voicePublish(next: VoiceEngine[]) {
+  voiceSnapshot = next;
+  voiceAskedAt = Date.now();
+  for (const notify of voiceSubscribers) notify();
+}
+function readVoices(): Promise<void> {
+  if (voiceReading) return voiceReading;
+  voiceReading = fetch('/api/local-models/voices', { cache: 'no-store' })
+    .then((res) => res.json().catch(() => null) as Promise<{ models?: VoiceEngine[] } | null>)
+    .then((body) => voicePublish(body?.models ?? []), () => voicePublish([]))
+    .finally(() => { voiceReading = null; });
+  return voiceReading;
+}
+function voiceSubscribe(notify: () => void) {
+  voiceSubscribers.add(notify);
+  if (voiceSubscribers.size === 1 || Date.now() - voiceAskedAt > FRESH_VOICES_MS) void readVoices();
+  return () => { voiceSubscribers.delete(notify); };
+}
+
 /**
  * The voice engines, asked of the server on their own: they are not the library's models (nothing to download here),
- * so they are not in the models' list. They come and go with what is installed on this computer, so they are asked
- * again each time the workbench is opened.
+ * so they are not in the models' list. They come and go with what is installed on this computer, so the answer is
+ * taken again each time a workbench is opened, after a short while.
  */
 export function useVoiceEngines(): VoiceEngine[] | null {
-  const [engines, setEngines] = React.useState<VoiceEngine[] | null>(null);
-  React.useEffect(() => {
-    void (async () => {
-      try {
-        const res = await fetch('/api/local-models/voices', { cache: 'no-store' });
-        const body = await res.json().catch(() => null) as { models?: VoiceEngine[] } | null;
-        setEngines(body?.models ?? []);
-      } catch {
-        setEngines([]);
-      }
-    })();
-  }, []);
-  return engines;
+  return React.useSyncExternalStore(voiceSubscribe, voiceCurrent, voiceCurrent);
 }
 
 /** The server's code for why a voice engine cannot run, as a kind of reason the interface has words for. */

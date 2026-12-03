@@ -128,7 +128,7 @@ export function AiGeneratePanel({ verb, folder, onGenerated }: {
   /* the kind's models: the release list, then what this kind's own folders hold (global subscription), else the one
      it is made with. The provider is offered by the server's usable() now, so a scan: choice can be shown too. */
   const perKind = folders?.[verb];
-  const found = (models ?? []).filter((m) => m.kind === verb);
+  const found = (models ?? []).filter((m) => m.kind === verb && m.installed && m.on);
   const scanned = (perKind?.models ?? []).filter((m) => m.kind === verb);
   /* 真源一元化: providers.state.model[verb] (written by Settings, and by the workbench's AudioModelBar) is the single
      source of truth; this kind's per-kind selected is the fallback. No global folders.selected priority — that used to

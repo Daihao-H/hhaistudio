@@ -47,6 +47,8 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { lockedOverrides, versionsOffLock } from './locked-versions.mjs';
 import { assertPackClean, fingerprintOf } from './pack-audit.mjs';
 import { auditDevPaths } from './check-dev-paths.mjs';
+import { pruneForeignNative, assertNoForeignNative } from './prune-foreign-native.mjs';
+import { verifyPrunedStage } from './verify-pruned-stage.mjs';
 import { FLAVORS } from '../src/flavor.mjs';
 
 const require = createRequire(import.meta.url);
@@ -333,6 +335,29 @@ run(process.execPath, [join(stage, 'node_modules/playwright-core/cli.js'), 'inst
    runtime downloaded later is pointed at with HHAI_AUDIOCPP_DIR. */
 if (win) copyAudioEngine(join(runtime, 'audiocpp'));
 
+/* 2b3. 非本平台的原生库不进包：几个 npm 包把所有平台的二进制装在同一个包里（onnxruntime-node 的
+   bin/napi-v6/<平台>/<CPU>/ 约 307 MB、7zip-bin、@earendil-works/pi-tui），npm 不按目标平台筛选，
+   原样打进安装包就是几百 MB 在任何机器上都跑不起来的 macOS/Linux 库。
+   这里按各包自己的加载规则定点剔除（scripts/prune-foreign-native.mjs：onnxruntime-node 的
+   lib/binding.js 只 require ${process.platform}/${process.arch} 那一份、7zip-bin 的 index.js 只取
+   <平台>/${process.arch}/7za、pi-tui 的 native/<平台> 同理），剔完按文件头复扫一遍 stage 与 runtime，
+   还有别的平台的原生库就停构建。源码树一个字节不动（下次 npm install 会重新装齐），可回滚。 */
+const pruned = pruneForeignNative({ stage, roots: [runtime], platform, arch });
+console.log(pruned.report);
+assertNoForeignNative({ stage, roots: [runtime], platform, arch });
+/* 剔得刚好才叫剔：剩下那一份原生库必须真能加载（原生绑定、7za、WASM 扩展），否则抠图和 7-Zip 在用户机器上
+   才坏（scripts/verify-pruned-stage.mjs）。这里就加载一遍，坏在构建时，别坏在装机后。 */
+const prunedChecks = verifyPrunedStage({ stage, platform, arch });
+for (const one of prunedChecks) console.log(`${one.ok ? 'OK  ' : 'FAIL'}  ${one.name} —— ${one.detail}`);
+const prunedBroken = prunedChecks.filter((one) => !one.ok);
+if (prunedBroken.length) {
+  throw new Error(
+    `剔掉别的平台的原生库之后，剩下那一份不能用（${prunedBroken.map((one) => one.name).join('、')}）：\n` +
+      `${prunedBroken.map((one) => `  ${one.name} —— ${one.detail}`).join('\n')}\n` +
+      'The build stops here: a native library that is missing or broken would only fail on a person\'s machine.'
+  );
+}
+
 /* 2f. what would go into the installer, checked before it is made (scripts/pack-audit.mjs).
    A `.bak-<timestamp>` file is a copy of an older implementation, not part of this one: `npm pack` would take it
    along unless the package's "files" field says otherwise, and those copies carried the upstream's own addresses
@@ -353,6 +378,11 @@ const packAuditFile = join(desktop, '.release', 'artifacts', `${packFingerprint}
 mkdirSync(dirname(packAuditFile), { recursive: true });
 writeFileSync(packAuditFile, packAudit.report);
 console.log(`pack audit: ${packAuditFile}`);
+/* what was taken out of the package, beside the released package too: the names and sizes of the removed
+   native libraries, named after the same fingerprint (so the report matches the build it belongs to) */
+const pruneReportFile = join(desktop, '.release', 'artifacts', `${packFingerprint}-prune-foreign-native.txt`);
+writeFileSync(pruneReportFile, pruned.report);
+console.log(`prune report: ${pruneReportFile}`);
 
 /* 3. the app */
 if (win) console.log('code signing: none (this build never signs)');
@@ -537,7 +567,9 @@ function assertNoUpstreamFeed(stageDir, outDir) {
  *   2. yml 里的 `provider:` + `url:` 组合：electron-updater 的 generic provider 配置（更新地址）；
  *   3. product.json 里非空的 `desktop.updates`：Studio 的"下载桌面端"链接（更新地址）；
  *   4. 暂存区 package.json 依赖 electron-updater：自动更新模块本身。
- * 逐字节读文本，不解析 YAML：只要这些键出现在 yml 里就是更新配置。
+ * 逐字节读文本，不解析 YAML：顶层 `provider:` + 非空 `url:`，或顶层 `updates:` 下两空格缩进的
+ * `url` / `provider` 才算更新配置。Dependabot 的列表项（`updates:\n  - …`）与 `registries.url`
+ * 不是下载通道，不能误伤；深层嵌套也不会被当成 electron-updater 配置。
  * 注意排除 `.blockmap` 之外的误伤面：electron-builder 对每个 NSIS 安装包都会写 .blockmap（差分下载用），
  * 与 publish 无关，因此**不**把 .blockmap 算作更新通道产物——它在 publish:'never' 下同样会生成。
  * @param {string} stageDir @param {string} outDir
@@ -555,11 +587,11 @@ function assertNoUpdateChannel(stageDir, outDir) {
       /* 2. yml 里的更新通道配置（generic provider 的 provider + url） */
       if (/\.(yml|yaml)$/i.test(name)) {
         const text = readFileSync(file, 'utf8');
-        if (/^\s*provider\s*:/mi.test(text) && /^\s*url\s*:\s*\S/mi.test(text)) {
+        if (/^provider\s*:/mi.test(text) && /^url\s*:\s*\S/mi.test(text)) {
           offenders.push(`${file} (an update provider and an address to fetch updates from)`);
           continue;
         }
-        if (/^\s*updates\s*:/mi.test(text)) {
+        if (/^updates\s*:/mi.test(text) && /^ {2}(url|provider)\s*:\s*\S/mi.test(text)) {
           offenders.push(`${file} (an update channel)`);
           continue;
         }

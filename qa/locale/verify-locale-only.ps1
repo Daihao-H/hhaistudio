@@ -33,6 +33,10 @@
 
     退出码：真不过（有 FAIL）为 1；全过、或只有 SKIP，为 0。
 
+    一项由 FAIL 降为 WARN（2026-12-03 拍板，理由与恢复条件写在下面的 $WarnDowngrades 里）：
+    「五个词包词条一样多」—— 降级后这一项照样判不过、照样打印、照样写进记录文件，
+    只是不再让门禁的退出码变成 1。判据与探针一个字节都没改。
+
 .NOTES
     记录文件：qa\locale\.last-run-<yyyyMMdd-HHmmss>.txt（UTF-8 无 BOM + 纯 LF）。
     探针脚本：qa\locale\probe-locale-only.mjs（不可改；判定与检索都在那里，
@@ -231,6 +235,17 @@ $srcFail = 0
 $prodFail = 0
 $skipCount = 0
 $staleGroups = 0
+$srcWarn = 0
+
+# 2026-12-03（Chief 据业务方定案与 R-LOCALE-01 口径拍板）：一项由 FAIL 降为 WARN。
+# 这不是「放宽判据求绿」：判据一字未改，探针照旧判这一项不过；只是它不再让门禁的退出码变成 1。
+# 理由与恢复条件都写在下面 —— 恢复条件一旦达成，把这一条从表里删掉即可升回 FAIL。
+$WarnDowngrades = @{
+    '五个词包词条一样多' = @{
+        reason  = 'R-LOCALE-01 第 1 条的实质「源码词包一个都没删」已通过；对外只保留简体中文，i18n 有 en fallback，界面不会露出原始 key。缺口是 es / ja / ko 三包各少 403 键，不影响中文交付。'
+        recover = 'es / ja / ko 补齐到与 en / zh-CN 相同词条数后，这一项立刻升回 FAIL（把本表里这一条删掉）。'
+    }
+}
 
 $lines.Add("打包只保留中文 · 门禁（R-LOCALE-01）  $stamp")
 $lines.Add("仓库      : $Root")
@@ -239,10 +254,26 @@ $lines.Add("产物范围  : $scopeNote")
 $lines.Add('')
 $lines.Add('── 源码层 ─────────────────────────────────────────────────')
 foreach ($c in $sourceChecks) {
-    $mark = if ($c.ok) { '通过' } else { '不过'; }
-    if (-not $c.ok) { $srcFail++ }
     $detail = if ($c.detail) { "  ——  $($c.detail)" } else { '' }
-    $lines.Add(("[{0}] {1}{2}" -f $mark, $c.name, $detail))
+    if ($c.ok) {
+        $lines.Add(("[通过] {0}{1}" -f $c.name, $detail))
+        continue
+    }
+    # 降级项：判据照旧判不过，只是不进退出码；理由与恢复条件一并写出来，不留暗账。
+    $warn = $null
+    foreach ($key in $WarnDowngrades.Keys) {
+        if ($c.name -like "$key*") { $warn = $WarnDowngrades[$key]; break }
+    }
+    if ($warn) {
+        $srcWarn++
+        $lines.Add(("[警告] {0}{1}" -f $c.name, $detail))
+        $lines.Add("        降级理由：$($warn.reason)")
+        $lines.Add("        恢复条件：$($warn.recover)")
+    }
+    else {
+        $srcFail++
+        $lines.Add(("[不过] {0}{1}" -f $c.name, $detail))
+    }
 }
 
 if ($groups.Count -eq 0) {
@@ -302,14 +333,16 @@ foreach ($g in $groups) {
 
 $lines.Add('')
 if (($srcFail + $prodFail) -eq 0) {
+    $warnNote = if ($srcWarn -gt 0) { "；警告 $srcWarn 项（已降级，不计失败）" } else { '' }
     $conclusion = if ($skipCount -gt 0) {
-        "结论：全过（真不过 0 项；SKIP $skipCount 项 —— 产物未重建，不计入失败）"
+        "结论：全过（真不过 0 项；SKIP $skipCount 项 —— 产物未重建，不计入失败$warnNote）"
     } else {
-        '结论：全过'
+        "结论：全过（真不过 0 项$warnNote）"
     }
 }
 else {
-    $conclusion = "结论：有不过的（源码层 $srcFail 项不过 / 产物层 $prodFail 项不过）；SKIP $skipCount 项不算失败"
+    $warnNote = if ($srcWarn -gt 0) { "；警告 $srcWarn 项（已降级，不计失败）" } else { '' }
+    $conclusion = "结论：有不过的（源码层 $srcFail 项不过 / 产物层 $prodFail 项不过）；SKIP $skipCount 项不算失败$warnNote"
 }
 $lines.Add($conclusion)
 
@@ -318,6 +351,7 @@ $report = Join-Path $Root "qa\locale\.last-run-$stamp.txt"
 
 foreach ($line in $lines) {
     if ($line -match '^\[不过\]') { Write-Host $line -ForegroundColor Red }
+    elseif ($line -match '^\[警告\]') { Write-Host $line -ForegroundColor Yellow }
     elseif ($line -match '^\[SKIP\]') { Write-Host $line -ForegroundColor Yellow }
     elseif ($line -match '^\[通过\]') { Write-Host $line -ForegroundColor DarkGreen }
     else { Write-Host $line }

@@ -63,6 +63,8 @@ jobs:
       - run: sudo apt-get install -y --no-install-recommends ffmpeg
         timeout-minutes: 10
       - run: pnpm test
+      # the full Playwright E2E at the release gate (D-6): multi-language build, shipped dist untouched
+      - run: pnpm --filter openfilm run test:e2e
       - name: What the package holds (the official product.json)
         run: pnpm check:pack
       - id: changesets

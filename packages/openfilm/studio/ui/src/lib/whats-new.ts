@@ -20,28 +20,48 @@ export interface ReleaseNote { kind: NoteKind; text: string }
 export interface ReleaseNotes { version: string; date: string; notes: Record<Language, ReleaseNote[]> }
 
 export const RELEASE: ReleaseNotes = {
-  version: '1.0.2',
-  date: '2026-11-29',
-  notes: {
-    en: LOCALE_ONLY ? [] : [
-      { kind: 'improved', text: 'The installer is smaller: the bundled example projects no longer ship, and the examples entry is gone.' },
-      { kind: 'new', text: 'Whisper Small ships with the app: subtitles and transcripts work offline after install, with no model download.' },
+  "version": "1.0.11",
+  "date": "2026-12-03",
+  "notes": {
+    "en": LOCALE_ONLY ? [] : [
+      { "kind": "new", "text": "The sound library gains combined filters, search suggestions, similar-sound results and quicker folder organisation." },
+      { "kind": "new", "text": "Voice transform can isolate vocals, change pitch, reduce noise, match loudness or use a voice from your own library." },
+      { "kind": "new", "text": "Mozart AI online music is available; sign-in and session renewal persist across restarts." },
+      { "kind": "improved", "text": "Local H3 video gets base and accelerator choices, seed control and clips up to 15 seconds." },
+      { "kind": "new", "text": "Generation metrics show image and video timings, including model loading, sampling and cache hits." },
+      { "kind": "improved", "text": "Startup reads optional library content later, shared model status avoids duplicate requests, and idle voice engines release memory." },
     ],
-    'zh-CN': [
-      { kind: 'improved', text: '安装包更小了：随包示例工程已移除，示例入口也已关闭。' },
-      { kind: 'new', text: 'Whisper Small 随包安装：装好即可离线转写并生成字幕，无需再下载模型。' },
+    "zh-CN": [
+      { "kind": "new", "text": "音效库支持组合筛选、搜索建议、相似音效，并让文件夹归类更顺手。" },
+      { "kind": "new", "text": "新增声音转化：分离人声、变调、降噪、统一响度，或用本机音色换一种声音。" },
+      { "kind": "new", "text": "新增 Mozart AI 在线音乐；登录状态与自动续期可跨重启保留。" },
+      { "kind": "improved", "text": "本地 H3 视频支持基础模型与加速器选择、种子控制，最长可生成 15 秒片段。" },
+      { "kind": "new", "text": "新增生成实测：分别查看出图与视频的模型加载、采样、总耗时和缓存命中。" },
+      { "kind": "improved", "text": "启动时延后读取可选素材，模型状态改为共享请求；配音引擎空闲后自动释放内存。" },
     ],
-    ja: LOCALE_ONLY ? [] : [
-      { kind: 'improved', text: 'インストーラーが小さくなりました。同梱のサンプルプロジェクトを削除し、サンプルの入口もなくなりました。' },
-      { kind: 'new', text: 'Whisper Small を同梱しました。インストール後はモデルをダウンロードせずにオフラインで文字起こしと字幕を作成できます。' },
+    "ja": LOCALE_ONLY ? [] : [
+      { "kind": "new", "text": "サウンドライブラリに複合フィルター、検索候補、似た音、フォルダ整理の新しい操作を追加。" },
+      { "kind": "new", "text": "声の変換で、人声の分離、ピッチ変更、ノイズ低減、音量調整、ライブラリの音色への変更ができます。" },
+      { "kind": "new", "text": "Mozart AI のオンライン音楽を追加。ログインとセッション更新は再起動後も保持されます。" },
+      { "kind": "improved", "text": "ローカル H3 動画にベース・加速器の選択とシード指定を追加。最長 15 秒のクリップを生成できます。" },
+      { "kind": "new", "text": "生成実測で、画像と動画のモデル読み込み、サンプリング、合計時間、キャッシュ命中を確認できます。" },
+      { "kind": "improved", "text": "起動時の任意素材の読み込みを後ろ倒しにし、モデル状態の取得を共有。未使用の音声エンジンはメモリを解放します。" },
     ],
-    ko: LOCALE_ONLY ? [] : [
-      { kind: 'improved', text: '설치 파일이 작아졌습니다. 함께 제공되던 예시 프로젝트를 삭제하고 예시 입구도 없앴습니다.' },
-      { kind: 'new', text: 'Whisper Small이 함께 제공됩니다. 설치 후 모델 다운로드 없이 오프라인으로 전사와 자막 생성이 가능합니다.' },
+    "ko": LOCALE_ONLY ? [] : [
+      { "kind": "new", "text": "사운드 라이브러리에 조합 필터, 검색 추천, 비슷한 사운드, 빠른 폴더 정리 기능이 추가되었습니다." },
+      { "kind": "new", "text": "음성 변환으로 보컬 분리, 피치 변경, 노이즈 감소, 음량 통일 또는 내 라이브러리 음색 사용이 가능합니다." },
+      { "kind": "new", "text": "Mozart AI 온라인 음악이 추가되었으며 로그인과 세션 갱신이 재시작 후에도 유지됩니다." },
+      { "kind": "improved", "text": "로컬 H3 영상의 베이스·가속기 선택과 시드 제어가 추가되었고 최대 15초 클립을 지원합니다." },
+      { "kind": "new", "text": "생성 실측에서 이미지와 영상의 모델 로딩, 샘플링, 총 소요 시간 및 캐시 적중을 확인할 수 있습니다." },
+      { "kind": "improved", "text": "시작 시 선택적 라이브러리를 나중에 읽고 모델 상태 요청을 공유하며, 유휴 음성 엔진은 메모리를 반환합니다." },
     ],
-    es: LOCALE_ONLY ? [] : [
-      { kind: 'improved', text: 'El instalador es más pequeño: los proyectos de ejemplo ya no se incluyen y su entrada ha desaparecido.' },
-      { kind: 'new', text: 'Whisper Small se incluye con la app: la transcripción y los subtítulos funcionan sin conexión tras instalar, sin descargar modelos.' },
+    "es": LOCALE_ONLY ? [] : [
+      { "kind": "new", "text": "La biblioteca de sonidos añade filtros combinados, sugerencias de búsqueda, sonidos similares y organización de carpetas más ágil." },
+      { "kind": "new", "text": "La transformación de voz permite separar voces, cambiar el tono, reducir ruido, igualar volumen o usar una voz de tu biblioteca." },
+      { "kind": "new", "text": "Mozart AI incorpora música en línea; el acceso y la renovación de la sesión se conservan tras reiniciar." },
+      { "kind": "improved", "text": "El vídeo local H3 añade opciones de base y acelerador, control de semilla y clips de hasta 15 segundos." },
+      { "kind": "new", "text": "Las métricas de generación muestran tiempos de imagen y vídeo, incluida la carga del modelo, el muestreo y la caché." },
+      { "kind": "improved", "text": "El inicio difiere la carga de contenido opcional, se comparten las peticiones de estado de modelos y los motores de voz inactivos liberan memoria." },
     ],
   },
 };

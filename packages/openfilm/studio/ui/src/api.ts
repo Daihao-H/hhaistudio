@@ -220,24 +220,6 @@ export interface SeparationTask {
 export type TrackingResult = { keys: Array<{ t: number; v: [number, number] }>; path: Array<{ t: number; v: [number, number] }>; lowConfidence: number; width: number; height: number };
 export type TrackingProgress = { phase: 'idle' | 'analyse'; pct: number };
 
-export class ApiError extends Error {
-  constructor(message: string, readonly status: number, readonly body: Record<string, unknown>) {
-    super(message);
-  }
-}
-
-/** Writes on their way (edits, renames…): a reload for a new Studio waits for them (studioVersion). */
-let writing = 0;
-
-async function call<T>(path: string, init: RequestInit & { json?: unknown } = {}): Promise<T> {
-  const { json, ...rest } = init;
-  const write = (rest.method ?? 'GET') !== 'GET';
-  if (write) writing += 1;
-  try {
-    const res = await fetch(`/api/${path}`, {
-      ...rest,
-      headers: json === undefined ? rest.headers : { 'content-type': 'application/json', ...rest.headers },
-      body: json === undefined ? rest.body : JSON.stringify(json),
 /** 声音转化的五档与它们各自要的数（studio/server/voice-transform.mjs）：面板照它画，不自己写死。 */
 export interface VoiceTransformOptions {
   abilities: string[];
@@ -285,6 +267,24 @@ export interface VoiceTransformTask {
   errorCode?: string;
 }
 
+export class ApiError extends Error {
+  constructor(message: string, readonly status: number, readonly body: Record<string, unknown>) {
+    super(message);
+  }
+}
+
+/** Writes on their way (edits, renames…): a reload for a new Studio waits for them (studioVersion). */
+let writing = 0;
+
+async function call<T>(path: string, init: RequestInit & { json?: unknown } = {}): Promise<T> {
+  const { json, ...rest } = init;
+  const write = (rest.method ?? 'GET') !== 'GET';
+  if (write) writing += 1;
+  try {
+    const res = await fetch(`/api/${path}`, {
+      ...rest,
+      headers: json === undefined ? rest.headers : { 'content-type': 'application/json', ...rest.headers },
+      body: json === undefined ? rest.body : JSON.stringify(json),
     });
     const body = await res.json().catch(() => ({}));
     if (res.status === 401) markLocked();
@@ -591,24 +591,6 @@ export const api = {
   separationTask: (taskId: string) => call<SeparationTask>(`separation/tasks/${encodeURIComponent(taskId)}`),
   /** 取消一次任务 */
   separationCancel: (taskId: string) => call<{ ok: true }>('separation/cancel', { method: 'POST', json: { taskId } }),
-  /** The project's own cover for its card (studio/server/cover.mjs): a picture from this computer, a picture of the project,
-      the film at `ms`, or none (null: its film's poster again). Each answers when it was set. */
-  setCover: (id: string, from: { file: Blob } | { path: string } | { ms: number }) => call<{ cover: number | null }>(`${p(id)}/cover`,
-    'file' in from ? { method: 'PUT', body: from.file, headers: { 'content-type': 'application/octet-stream' } } : { method: 'POST', json: from }).then((r) => r.cover),
-  clearCover: (id: string) => call<{ cover: null }>(`${p(id)}/cover`, { method: 'DELETE' }).then(() => null),
-  /**
-   * Something made with the person's services, as `openfilm get <verb>` makes it (studio/server/get.mjs): answered
-   * once it is made, with its receipt (JSON, as text), or why not. A video asks the person first (SpendAsks), unless
-   * `yes`: the person asked for it themselves (a node's Make). Not a write a reload waits for: it may take minutes,
-   * and aborting it (`signal`) stops it. A run the service's account had too little for throws with `reason: 'balance'`.
-   */
-  make: async (folder: string, verb: string, args: Record<string, unknown>, pick: { via?: string; model?: string; yes?: boolean }, signal?: AbortSignal) => {
-    const res = await fetch('/api/get', { method: 'POST', signal, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ folder, verb, args, ...pick }) });
-    if (res.status === 401) markLocked();
-    const body = await res.json().catch(() => ({})) as { ok?: boolean; text?: string; error?: string; reason?: string };
-    if (!res.ok || !body.ok) throw Object.assign(new Error(body.text ?? body.error ?? `Studio answered ${res.status}`), body.reason ? { reason: body.reason } : {});
-    return body.text ?? '';
-  },
   /* 声音转化（studio/server/voice-transform.mjs）：五种做法与它们要的数，一次任务与它的结果 */
   /** 面板要画的东西：五档位、各自的取值范围 */
   voiceTransformOptions: () => call<VoiceTransformOptions>('voice-transform/options'),
@@ -643,6 +625,24 @@ export const api = {
   voiceTransformPresetRemove: (project: string, id: string) => call<{ ok: true }>(
     `voice-transform/presets/${encodeURIComponent(id)}`, { method: 'DELETE', json: { project } },
   ),
+  /** The project's own cover for its card (studio/server/cover.mjs): a picture from this computer, a picture of the project,
+      the film at `ms`, or none (null: its film's poster again). Each answers when it was set. */
+  setCover: (id: string, from: { file: Blob } | { path: string } | { ms: number }) => call<{ cover: number | null }>(`${p(id)}/cover`,
+    'file' in from ? { method: 'PUT', body: from.file, headers: { 'content-type': 'application/octet-stream' } } : { method: 'POST', json: from }).then((r) => r.cover),
+  clearCover: (id: string) => call<{ cover: null }>(`${p(id)}/cover`, { method: 'DELETE' }).then(() => null),
+  /**
+   * Something made with the person's services, as `openfilm get <verb>` makes it (studio/server/get.mjs): answered
+   * once it is made, with its receipt (JSON, as text), or why not. A video asks the person first (SpendAsks), unless
+   * `yes`: the person asked for it themselves (a node's Make). Not a write a reload waits for: it may take minutes,
+   * and aborting it (`signal`) stops it. A run the service's account had too little for throws with `reason: 'balance'`.
+   */
+  make: async (folder: string, verb: string, args: Record<string, unknown>, pick: { via?: string; model?: string; yes?: boolean }, signal?: AbortSignal) => {
+    const res = await fetch('/api/get', { method: 'POST', signal, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ folder, verb, args, ...pick }) });
+    if (res.status === 401) markLocked();
+    const body = await res.json().catch(() => ({})) as { ok?: boolean; text?: string; error?: string; reason?: string };
+    if (!res.ok || !body.ok) throw Object.assign(new Error(body.text ?? body.error ?? `Studio answered ${res.status}`), body.reason ? { reason: body.reason } : {});
+    return body.text ?? '';
+  },
   answerAsk: (askId: string, allow: boolean) => call<{ answered: boolean }>(`get/asks/${encodeURIComponent(askId)}`, { method: 'POST', json: { allow } }),
   /** the provider's own page for its balance, opened in the person's browser */
   openBilling: (providerId: string) => call<Record<string, never>>(`providers/${encodeURIComponent(providerId)}/billing`, { method: 'POST' }),

@@ -27,7 +27,7 @@ async function loadGuard() {
     "import { basename, join } from 'node:path';",
     host[0],
     source.slice(from, to + 'return found;\n}'.length),
-    'export { assertNoUpstreamFeed };',
+    'export { assertNoUpstreamFeed, assertNoUpdateChannel };',
   ].join('\n\n');
   return import(`data:text/javascript;base64,${Buffer.from(helpers).toString('base64')}`);
 }
@@ -69,6 +69,44 @@ test('a build of this source (no update channel at all) passes', async () => {
   const { assertNoUpstreamFeed } = await loadGuard();
   const stage = output('stage', { 'node_modules/openfilm/product.json': product('') });
   assert.doesNotThrow(() => assertNoUpstreamFeed(stage, output('out', {})));
+});
+
+test('a dependabot updates block without a download address is not an update channel', async () => {
+  const { assertNoUpdateChannel } = await loadGuard();
+  const yaml = 'version: 2\nupdates:\n  - package-ecosystem: npm\n    directory: "/"\n    schedule:\n      interval: monthly\n';
+  for (const rel of ['.github/dependabot.yml', 'node_modules/fast-uri/.github/dependabot.yml']) {
+    const stage = output('stage', { [rel]: yaml });
+    assert.doesNotThrow(() => assertNoUpdateChannel(stage, output('out', {})), rel);
+  }
+});
+
+test('dependabot registry URLs outside the updates block are not a download channel', async () => {
+  const { assertNoUpdateChannel } = await loadGuard();
+  const yaml = `version: 2
+registries:
+  npm-registry:
+    type: npm-registry
+    url: https://registry.npmjs.org
+updates:
+  - package-ecosystem: npm
+    directory: "/"
+    schedule:
+      interval: monthly
+`;
+  const stage = output('stage', { '.github/dependabot.yml': yaml });
+  assert.doesNotThrow(() => assertNoUpdateChannel(stage, output('out', {})));
+});
+
+test('an updates block with a provider or download address still stops the build', async () => {
+  const { assertNoUpdateChannel } = await loadGuard();
+  for (const block of [
+    'updates:\n  provider: generic\n  url: https://update.hhai.studio/desktop\n',
+    'updates:\n  url: https://update.hhai.studio/desktop\n',
+    'registries:\n  npm:\n    url: https://registry.npmjs.org\nupdates:\n  provider: generic\n',
+  ]) {
+    const stage = output('stage', { 'some-config.yml': block });
+    assert.throws(() => assertNoUpdateChannel(stage, output('out', {})), /update channel/);
+  }
 });
 
 test('the openfilng.dev typo (an old upstream address) in staged config also stops the build', async () => {
