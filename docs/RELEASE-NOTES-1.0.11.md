@@ -18,7 +18,7 @@
 三个 workspace 包统一为 `1.0.11`：`@openfilm/desktop`、`openfilm`、`@openfilm/shared`。
 workspace 自身版本不写入 `pnpm-lock.yaml`，本次无需修改依赖锁。
 
-发布提交：<!-- RELEASE_COMMIT -->。
+发布提交：`b46c2929daa085c8a80620b73660d83487fb8417`（构建时 HEAD；语言探针的后续修复见最终收尾提交）。
 
 ## 3. 测试
 
@@ -27,11 +27,12 @@ workspace 自身版本不写入 `pnpm-lock.yaml`，本次无需修改依赖锁�
 | `openfilm` 全量单元/接口测试 | 3492 项：3463 通过、0 失败、29 跳过（约 20 分 07 秒） |
 | Studio 类型检查（server + UI） | 通过 |
 | shared 测试 | 24/24 通过 |
-| 桌面端测试 | 全量串行运行时 `chat-audio-ui` 首次按需编译超过 8 秒；已将首次导航超时放宽到 60 秒（交互仍为 8 秒），最终全量结果待复跑回填 |
+| 桌面端测试 | 最终 515 项：511 通过、0 失败、4 跳过。`chat-audio-ui` 首次导航超时由 8 秒放宽到 60 秒，交互断言仍为 8 秒 |
 | 发布门禁 | 原生库裁剪 6/6；更新通道与上游地址防护 12/12；更新说明 6/6 |
 | `pnpm check:pack` | 通过，openfilm 1.0.11 共 1976 个发布文件 |
-| 语言门禁 `-SkipProduct` | exit 0；es/ja/ko 词条数缺口为已知 P2 WARN |
+| 语言门禁 | 源码层 exit 0；产物层通过，音频域 446/446 中文键齐全。es/ja/ko 词条数缺口仍为已知 P2 WARN。探针已支持反引号模板词条，并有 4 条正反匹配断言 |
 | Playwright E2E | 30 个文件、79 项：73 通过、0 失败、6 跳过；临时多语言 UI 构建成功且已清理，未改写中文 `dist` |
+| 安装器完整性 | 7-Zip `Everything is Ok`，7502 个文件；NSIS 覆盖层导致 `There are data after the end of archive` 提示，无 CRC/解压错误 |
 
 ## 4. 构建输入
 
@@ -44,7 +45,24 @@ workspace 自身版本不写入 `pnpm-lock.yaml`，本次无需修改依赖锁�
 
 ## 5. 产物
 
-<!-- ARTIFACT_RESULT -->
+- 正式安装器：`apps/desktop/.release/win-x64/out/HHAIStudio-v1.0.11-setup.exe`
+- 不可变副本：`apps/desktop/.release/artifacts/HHAIStudio-Setup-x64-1.0.11-0D3778CB.exe`（含 `.blockmap` 与 `.sha256.txt`）
+- 大小：**894,778,146 字节（853.33 MiB）**
+- SHA256：`0D3778CB01CF878BF9B9374D1FDF2C455900157BC0D524EF89579347FC9E38BD`
+- 包审计指纹：`1EC05E72`；构建时间：2026-12-03 13:02:30 +08:00。
+- 版本：安装器与解包程序的 FileVersion / ProductVersion 均为 `1.0.11`；签名 `NotSigned`。
+- 更新通道：无 `app-update.yml` / `latest*.yml`；仅保留 NSIS 自身 `.blockmap`。
+- 原生库：剔除非本平台文件 9 项、249,082,787 字节（237.5 MB），复扫残留 0；原生加载检查 5/5。
+- 构建门禁：asar 静态相对导入 `MISSING=0`，S1–S4 PASS，最终 `GATE: PASS`。
+- 打包态启动：隔离临时 home/library/trash/shared home，`/api/health` 返回 `version=1.0.11 app=true`，编辑器 HTTP 200；验证后进程已关闭、4748/4749 已释放，未读取或迁移真实 Mozart 会话。
+- 暂存目录中的 `.bak-*`、测试 WAV 与日志/临时文件扫描为 0。
+
+### 构建警告（不隐瞒）
+
+1. Studio 与桌面壳主 bundle 分别约 2.4 MB / 3.0 MB，Rollup 提示超过 500 kB。属于既有单入口桌面应用结构；本次未为消除提示而盲目拆包或调高阈值。
+2. `zod@4.6.6` 的两条 `@__PURE__` 注释位置被 Rollup 提示，注释会被移除；没有解析错误，相关单元测试与构建均通过。
+3. Playwright 提示当前 Windows 版本不在其官方支持列表，并回退下载 win64 的 FFmpeg/Winldd；下载成功，S3/S4 与 E2E 通过。
+4. 第一次构建因错误地把 `tools/node` 放到 PATH 前面，导致 npm 找不到自身 `npm-prefix.js`、依赖树无 JSON；改用项目标准 shim PATH 后成功。这是构建环境问题，不是源码或依赖缺陷。成功日志：`apps/desktop/.release/artifacts/1.0.11-build-20261203-r2.log`。
 
 ## 6. 已知限制与放行边界
 

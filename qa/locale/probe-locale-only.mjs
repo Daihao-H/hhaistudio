@@ -197,9 +197,19 @@ const unescapeLiteral = (raw) => raw.replace(/\\(u\{[0-9a-fA-F]+\}|u[0-9a-fA-F]{
 const zhKeyPatterns = zhKeyPairs.map(([key, value]) => ({
   key,
   value: value.slice(0, 12),
-  /* 值那一段是宽松的：允许转义字符（\\ \" \n …），抓出来之后再还原 */
-  re: new RegExp(`"?${esc(key.split('.').pop())}"?\\s*:\\s*"((?:[^"\\\\]|\\\\.)*)"`, 'g'),
+  fullValue: value,
+  /* 值可以是普通字符串，也可以是带 ${TRASH} 等运行时表达式的模板字符串。两种字面量都要抓；
+     只抓双引号会把 deleteHint / binUnavailable 这类合法词条误报成“产物缺键”。 */
+  re: new RegExp(`"?${esc(key.split('.').pop())}"?\\s*:\\s*(?:"((?:[^"\\\\]|\\\\.)*)"|` + '`((?:[^`\\\\]|\\\\.)*)`)', 'g'),
 }));
+/** 模板字面量里的 ${expr} 在产物中已被压缩成变量名；表达式通配，静态文案仍逐字匹配。 */
+const templateMatches = (raw, runtimeValue) => {
+  const parts = raw.split(/(\$\{[^}]*\})/);
+  const pattern = parts.map((part) => part.startsWith('${') && part.endsWith('}')
+    ? '[\\s\\S]*?'
+    : esc(unescapeLiteral(part))).join('');
+  return new RegExp(`^${pattern}$`).test(runtimeValue);
+};
 const zhKeyFound = new Set();
 
 const scanText = (text, where) => {
@@ -209,8 +219,13 @@ const scanText = (text, where) => {
     p.re.lastIndex = 0;
     let mm;
     while ((mm = p.re.exec(text))) {
-      /* 还原之后与词包的运行时值比（前 12 字）—— 两侧形态一致了，才不会再误判 */
-      if (unescapeLiteral(mm[1]).startsWith(p.value)) { zhKeyFound.add(p.key); break; }
+      if (mm[1] !== undefined) {
+        /* 普通字符串：还原转义后与词包运行时值的前 12 字比较。 */
+        if (unescapeLiteral(mm[1]).startsWith(p.value)) { zhKeyFound.add(p.key); break; }
+      } else if (mm[2] !== undefined) {
+        /* 模板字符串：表达式不能按运行时值直接还原；静态片段必须与完整词条一致。 */
+        if (templateMatches(mm[2], p.fullValue)) { zhKeyFound.add(p.key); break; }
+      }
       if (mm.index === p.re.lastIndex) p.re.lastIndex++;
     }
   }
