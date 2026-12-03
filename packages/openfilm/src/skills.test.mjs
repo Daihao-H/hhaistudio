@@ -388,11 +388,11 @@ test("OpenFilm's own skills: in order, each named by the manual, printed with th
   assert.match(text('canvas'), /canvas apply/);
   /* read from their files, they say the command on the PATH (the app's own, or the one installed) */
   for (const s of core) assert.ok(!readFileSync(s.file, 'utf8').includes('npx openfilm'), `${s.name} says \`openfilm\``);
-  assert.equal(asRun('`openfilm-edit`: `openfilm look`, and `openfilm skill <name>`', 'npx -y openfilm@latest'),
-    '`openfilm-edit`: `npx -y openfilm@latest look`, and `npx -y openfilm@latest skill <name>`', 'a skill\'s name stays');
-  const printed = await skillCommand(['openfilm/edit'], 'npx -y openfilm@latest', { cwd: tmpdir() });
+  assert.equal(asRun('`openfilm-edit`: `openfilm look`, and `openfilm skill <name>`', 'npx -y hhai-studio@latest'),
+    '`openfilm-edit`: `npx -y hhai-studio@latest look`, and `npx -y hhai-studio@latest skill <name>`', 'a skill\'s name stays');
+  const printed = await skillCommand(['openfilm/edit'], 'npx -y hhai-studio@latest', { cwd: tmpdir() });
   assert.ok(printed.ok);
-  assert.ok(printed.lines[0].includes('`npx -y openfilm@latest look`') && !/npx openfilm /.test(printed.lines[0]));
+  assert.ok(printed.lines[0].includes('`npx -y hhai-studio@latest look`') && !/npx openfilm /.test(printed.lines[0]));
   assert.equal(findSkill('openfilm-media')?.uid, 'openfilm/media', 'as an agent is given it');
   assert.equal(agentName(core[0]), 'openfilm-edit');
   assert.ok(!listSkills().some((s) => core.some((c) => c.name === s.name)), 'in no library');
