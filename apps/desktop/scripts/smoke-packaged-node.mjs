@@ -66,7 +66,10 @@ if (srcArg >= 0) {
     console.error('usage: smoke-packaged-node.mjs <appRoot>  （win-unpacked 目录或安装目录）');
     process.exit(2);
   }
-  const unpacked = join(appRoot, 'resources', 'app.asar.unpacked', 'node_modules', 'openfilm');
+  /* the package was renamed hhai-studio; an older installed build still has it under its former name */
+  const modules = join(appRoot, 'resources', 'app.asar.unpacked', 'node_modules');
+  const unpacked = ['hhai-studio', 'openfilm'].map((name) => join(modules, name)).find((dir) => existsSync(dir))
+    ?? join(modules, 'hhai-studio');
 
   s1SourceSites(unpacked);
 
