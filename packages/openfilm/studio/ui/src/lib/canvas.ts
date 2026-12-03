@@ -66,7 +66,19 @@ export interface MakeOptions {
   refStrength?: number;
   /** a voice-over's voice, its id at its service (`openfilm get tts --voice`) */
   voice?: string;
+  /** 本地视频的加速器档位（spec.accels 里的一个）；不选就是用模型自己的默认配方 */
+  accel?: string;
+  /** 加速 LoRA 的强度（0.5–1.3，1 为训练值）；只有带 LoRA 的加速器才用得上 */
+  loraStrength?: number;
+  /** 种子（0–2147483647 的整数）：同一个种子 + 同一条提示词，本机引擎给同一份（命中缓存，几十毫秒）；
+      缓存没命中时**不承诺字节一致**。留空就是每次随机。
+      只有服务端那几类收它（SEED_KINDS）；配音的契约里没有这一项。 */
+  seed?: number;
 }
+
+/** 服务端的契约里收「种子」的那几类（studio/server/get.mjs 的 VERBS 选项）：别的类传了会被参数检查挡下。
+    出图 / 音效 / 音乐 / 视频都收（视频的 --seed 已由服务端声明并透传给引擎），配音不收。 */
+export const SEED_KINDS = ['image', 'sfx', 'music', 'video'] as const;
 
 /** how many a node makes at once */
 export const MAKE_COUNTS = [1, 2, 4] as const;
@@ -95,6 +107,15 @@ export interface ModelSpec {
   sizes?: string[]; transparent?: boolean;
   /** a picture's formats beyond PNG (gif, svg); one redrawn where a mask leaves it clear, or where changes are drawn on it */
   formats?: string[]; mask?: boolean; markup?: boolean;
+  /**
+   * 本地视频的加速器（LoRA 配方）：`pika-flex`（lcm + 固定 sigma 串，6 步）、`none`（不加 LoRA）。
+   * 只有这一个列表里的档位才允许被选——后端按「基座 × 加速器」的兼容矩阵给出，画布不会造出不兼容的组合。
+   */
+  accels?: string[];
+  /** 加速器各档显示的名字（后端给的中文名，缺哪个就显示 id） */
+  accelNames?: Record<string, string>;
+  /** 加速 LoRA 的强度范围（0.5–1.3）：只有带 LoRA 的加速器档位才有意义 */
+  loraStrength?: [number, number];
 }
 
 /** What each kind makes, as the board shows it. */
@@ -192,6 +213,8 @@ function readMake(n: Record<string, unknown>): Omit<CanvasNode, 'id' | 'x' | 'y'
     ...(str(o.mask) ? { mask: o.mask as string } : {}),
     ...(str(o.markup) ? { markup: o.markup as string } : {}),
     ...(str(o.voice) ? { voice: o.voice as string } : {}),
+    /* 种子：留着它，这一版的做法就能被复现（同一个种子给出同一张） */
+    ...(num(o.seed) && o.seed >= 0 && o.seed <= 2147483647 ? { seed: o.seed } : {}),
   };
   const versions = Array.isArray(n.versions) ? n.versions.filter((v): v is string => typeof v === 'string' && v.length > 0) : [];
   const fields = {
@@ -437,6 +460,13 @@ export function makeRequest(node: CanvasNode & { make: MakeKind }, inputs: reado
     if (opts.ratio && !spec?.needs) args['aspect-ratio'] = ratioOf(opts.ratio, spec);
     if (opts.quality && spec?.qualities?.includes(opts.quality)) args.quality = opts.quality;
     if (opts.size && spec?.sizes?.includes(opts.size)) args.resolution = opts.size;
+    /* 加速器：只传模型声明过的那一档，别的一律丢掉（画布不该造出后端不支持的配方） */
+    if (opts.accel && spec?.accels?.includes(opts.accel)) args.accel = opts.accel;
+    /* 加速 LoRA 的强度：只有选了带 LoRA 的加速器才传，且夹在声明的范围里 */
+    if (opts.loraStrength !== undefined && spec?.loraStrength && opts.accel && opts.accel !== 'none') {
+      const [lo, hi] = spec.loraStrength;
+      args['lora-strength'] = String(Math.max(lo, Math.min(hi, opts.loraStrength)));
+    }
     if (spec?.needs) {
       /* a person speaking a recording: from a picture of them */
       if (spec.needs === 'audio' && pictures[0]) { args['first-frame'] = pictures[0]; used += 1; }
@@ -455,6 +485,10 @@ export function makeRequest(node: CanvasNode & { make: MakeKind }, inputs: reado
       }
     }
   } else if (seconds !== null) args.sec = String(seconds);
+  /* 种子：只有服务端那几类收它（配音的契约里没有这一项，乱传会被参数检查挡下） */
+  if ((SEED_KINDS as readonly string[]).includes(node.make) && num(opts.seed) && opts.seed >= 0 && opts.seed <= 2147483647) {
+    args.seed = String(Math.trunc(opts.seed));
+  }
   return { verb: node.make, args, unused: pictures.length + clips.length + sounds.length - used };
 }
 

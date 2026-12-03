@@ -1,7 +1,7 @@
 // @ts-check
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { WEIGHTS, CLIP_PREFERRED, VIDEO_ID, buildVideoWorkflow, weightsAt, sizeOk, snapFrames, safeSize, MAX_SIDE, SAFE_MAX_FRAMES } from './local-video-engines.mjs';
+import { WEIGHTS, CLIP_PREFERRED, VIDEO_ID, buildVideoWorkflow, weightsAt, sizeOk, snapFrames, safeSize, MAX_SIDE, MAX_FRAMES, SAFE_MAX_FRAMES, frameCapFor } from './local-video-engines.mjs';
 
 test('the five H3 weights are distinct, with the folders ComfyUI lists', () => {
   assert.equal(WEIGHTS.length, 5);
@@ -21,14 +21,21 @@ test('workflow uses GGUF loaders with the verified minimax CLIP type', () => {
   assert.equal(prompt['1'].inputs.dequant_dtype, 'float16');
 });
 
-test('turbo LoRA is OFF by default: it breaks Q3_K GGUF tensors', () => {
+test('turbo LoRA is OFF by default: Turbo Fusion breaks Q3_K GGUF tensors', () => {
   const plain = buildVideoWorkflow({ prompt: 'a cat', seed: 7 });
-  assert.ok(!('5' in plain.prompt), 'no LoraLoaderModelOnly when turbo is off');
+  assert.ok(!('5' in plain.prompt), 'no LoraLoaderModelOnly on the default Q3_K GGUF base');
   assert.deepEqual(plain.prompt['7'].inputs.model, ['1', 0]);
   assert.deepEqual(plain.prompt['8'].inputs.model, ['1', 0]);
-  const turbo = buildVideoWorkflow({ prompt: 'a cat', seed: 7, turbo: true });
-  assert.equal(turbo.prompt['5'].class_type, 'LoraLoaderModelOnly');
-  assert.deepEqual(turbo.prompt['7'].inputs.model, ['5', 0]);
+  /* 老调用方的 turbo:true 仍被收下，但不再挂已移除的 Turbo Fusion LoRA：它在 Q3_K 上实测报 shape 错 */
+  const legacy = buildVideoWorkflow({ prompt: 'a cat', seed: 7, turbo: true });
+  assert.ok(!('5' in legacy.prompt), 'legacy turbo:true must not attach the incompatible Q3_K LoRA');
+  assert.deepEqual(legacy.prompt['7'].inputs.model, ['1', 0]);
+  /* 官方加速走配方：fl2va-int8 的默认加速器是官方 Turbo（Lightning），6 步 res_multistep */
+  const official = buildVideoWorkflow({ prompt: 'a cat', seed: 7 }, {}, { base: 'fl2va-int8' });
+  assert.equal(official.prompt['5'].class_type, 'LoraLoaderModelOnly');
+  assert.deepEqual(official.prompt['7'].inputs.model, ['5', 0]);
+  assert.equal(official.prompt['7'].inputs.steps, 6);
+  assert.equal(official.prompt['9'].inputs.sampler_name, 'res_multistep');
 });
 
 test('sampler/scheduler names match the pinned ComfyUI (no "euler" scheduler)', () => {
@@ -44,7 +51,7 @@ test('width/height snap to 32 px, frames snap to the 17k+5 grid, seed is stable'
   assert.equal(built.size.width % 32, 0);
   assert.equal(built.size.height % 32, 0);
   assert.equal((built.length - 5) % 17, 0, 'length must be 17k+5 (the model grid)');
-  assert.ok(built.length <= 124 && built.length >= 22);
+  assert.ok(built.length <= MAX_FRAMES && built.length >= 22);
   assert.equal(built.seed, 42);
   const again = buildVideoWorkflow({ prompt: 'a cat', width: 500, height: 700, frames: 100, seed: 42 });
   assert.equal(again.seed, 42);
@@ -54,17 +61,19 @@ test('snapFrames puts arbitrary counts onto the 17k+5 grid', () => {
   for (const raw of [1, 17, 22, 40, 49, 100, 500]) {
     const n = snapFrames(raw);
     assert.equal((n - 5) % 17, 0, `snapFrames(${raw}) = ${n} is off-grid`);
-    assert.ok(n >= 22 && n <= 124);
+    assert.ok(n >= 22 && n <= MAX_FRAMES);
   }
+  assert.equal(snapFrames(500), MAX_FRAMES, 'the model grid tops out at 362 frames (~15 s)');
 });
 
-test('3 秒(73 帧)会被截到 12 GB 卡能跑的上限，2 秒仍照常', () => {
-  /* 实测 2026-12-01：73 帧在 Model Initializing 里换页卡死十几分钟，56 帧 388.8 s 正常出片。
-     provider 在提交前用 SAFE_MAX_FRAMES 截断，避免一张注定失败的图去撞 Studio 的等待上限。 */
+test('frame caps: the model tops out at 362, while a 12 GB card caps 480p at the measured 56', () => {
+  /* 362 = 17*21+5 (~15 s), the model's trained upper bound; 56 = the measured 12 GB limit at 480p.
+     The per-resolution cap lives in frameCapFor, not in snapFrames. */
   assert.equal(snapFrames(3 * 24), 73, '3 s at 24 fps snaps to 73 frames');
   assert.equal(SAFE_MAX_FRAMES, 56);
-  assert.equal(Math.min(snapFrames(3 * 24), SAFE_MAX_FRAMES), 56, '3 s must be clipped to the safe frame count');
-  assert.ok(Math.min(snapFrames(2 * 24), SAFE_MAX_FRAMES) <= SAFE_MAX_FRAMES, '2 s stays within the limit');
+  assert.equal(frameCapFor(480), SAFE_MAX_FRAMES);
+  assert.equal(frameCapFor(736), 124);
+  assert.equal(frameCapFor(1088), MAX_FRAMES);
 });
 
 test('sizeOk guards the 12 GB card and the 32 px grid', () => {

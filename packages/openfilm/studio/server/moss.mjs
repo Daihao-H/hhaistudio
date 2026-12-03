@@ -30,7 +30,7 @@ import { readPrefs, writePrefs } from './prefs.mjs';
 import { studioHome } from './projects.mjs';
 import { LocalError, explain } from '../../src/local-errors.mjs';
 import { MOSS_LICENSE, buildWorkflow, sizeOk, weightsAt } from '../../src/local-image-engines.mjs';
-import { VIDEO_ID, VIDEO_LICENSE, buildVideoWorkflow, buildPrecisionWorkflow, sizeOk as videoSizeOk, weightsAt as videoWeightsAt } from '../../src/local-video-engines.mjs';
+import { VIDEO_ID, VIDEO_LICENSE, VIDEO_BASES, MAX_SIDE, baseWeightsAt, accelReadyAt, videoRecipe, buildVideoWorkflow, buildPrecisionWorkflow, recipeWeightsAt, sizeOk as videoSizeOk, weightsAt as videoWeightsAt } from '../../src/local-video-engines.mjs';
 import { cancelDownload, downloadStates, downloadWeight } from '../../src/local-image-download.mjs';
 import { COMFY_RUNTIME, cancelRuntime, comfyRootIn, installRuntime, runtimeState } from '../../src/local-image-runtime.mjs';
 
@@ -79,6 +79,7 @@ const NODE_SAY_VIDEO = /** @type {Record<string, string>} */ ({
   '7': '正在准备采样…', '8': '正在构建引导…', '9': '正在选择采样器…', '10': '正在准备噪声…',
   '11': '正在采样视频…', '12': '正在解码画面…', '13': '正在解码音频…',
   '14': '正在合成视频…', '15': '正在保存…', '16': '正在读取首帧…', '17': '正在读取尾帧…',
+  '18': '正在切分长片采样窗口…',
 });
 const VIDEO_SAMPLER_NODE = '11';
 
@@ -1115,21 +1116,41 @@ export function findVideoClip(outputs) {
  * is built in src/local-video-engines.mjs; this reuses moss's lifecycle, progress socket and idle release. Returns the
  * MP4 bytes and what it was made with. Long-running: 12 GB cards take minutes even at 320×256; `timeoutMs` is generous.
  * @param {{ prompt: string, width?: number, height?: number, frames?: number, steps?: number, seed?: number,
- *   turbo?: boolean, firstFrame?: string, lastFrame?: string, tier?: string, signal?: AbortSignal,
- *   taskId?: string, timeoutMs?: number }} asked
+ *   turbo?: boolean, firstFrame?: string, lastFrame?: string, tier?: string, base?: string, accel?: string,
+ *   loraStrength?: number, scheme?: string, maxSide?: number, contextWindow?: number, contextOverlap?: number,
+ *   signal?: AbortSignal, taskId?: string, timeoutMs?: number }} asked
+ *   `base` 是基座（src/local-video-engines.mjs 的 VIDEO_BASES：'fl2va-int8' / 'fl2va-gguf' / 'sulphur-gguf'），
+ *   `accel` 是加速器（VIDEO_ACCELS：'pika-flex' / 'none'）。两者是独立的旋钮，组合由后端按兼容矩阵校验，
+ *   不兼容的组合会被 videoRecipe 退回该基座的第一档——画布因此造不出跑不了的工作流。
+ *   老的 `scheme`（'pika-flex' / 'pika-flex-gguf' / 'turbo-8'）仍然照收，按同一张映射表解释。
  */
 export async function generateVideo({ prompt, width = 832, height = 480, frames = 49, steps = 8, seed = -1, turbo = false,
-  firstFrame = '', lastFrame = '', tier = '', signal = undefined, taskId = '', timeoutMs = 1_800_000 }) {
+  firstFrame = '', lastFrame = '', tier = '', base: baseName = '', accel = '', loraStrength = 1, scheme = '', maxSide = 0,
+  contextWindow = 0, contextOverlap = 22,
+  signal = undefined, taskId = '', timeoutMs = 1_800_000 }) {
   const text = String(prompt ?? '').trim();
   if (!text) throw new LocalError('bad-request', '先写一句要生成什么。', '例如「一只猫在雨中走过，电影质感」。');
   const w = Math.round(Number(width) || 832);
   const h = Math.round(Number(height) || 480);
-  if (!videoSizeOk(w, h)) throw new LocalError('bad-request', '视频尺寸要是 32 的倍数，且最长边不超过 832。', '用 832×480、640×384 或 480×832 这样的尺寸再试。');
+  /* 长边上限随所选分辨率走：480p 仍是 12 GB 卡的 832，720p/1080p 是给大显存机器的档 */
+  const sideCap = Number(maxSide) > 0 ? Math.round(Number(maxSide)) : MAX_SIDE;
+  if (!videoSizeOk(w, h, sideCap)) throw new LocalError('bad-request', `视频尺寸要是 32 的倍数，且最长边不超过 ${sideCap}。`, '换一个小一点的尺寸，或把分辨率选低一档再试。');
+  /* 基座 × 加速器 决定权重与采样：缺哪个就当场说清楚，不要等 ComfyUI 加载到一半才报找不到文件。 */
+  const legacy = /** @type {Record<string, [string, string]>} */ ({
+    'pika-flex': ['fl2va-int8', 'pika-flex'], 'pika-flex-gguf': ['fl2va-gguf', 'pika-flex'], 'turbo-8': ['sulphur-gguf', 'none'],
+  })[String(scheme ?? '')];
+  const picked = videoRecipe(baseName || legacy?.[0], accel || (baseName ? undefined : legacy?.[1]));
 
   const weights = videoWeightsNow();
   if (weights.missing.length) {
     throw new LocalError('weights-missing', `Sulphur-3 H3 还缺 ${weights.missing.length} 个权重文件。`,
       `把 ${weights.missing.map((one) => `${one.folder}\\${one.file}`).join('、')} 放到权重文件夹。`);
+  }
+  /* 这一套（基座 + 该加速器的 LoRA）在不在，单独按精确字节数核对一遍。 */
+  const schemeFiles = recipeWeightsAt(weights.root, picked.base, picked.accel, inspect);
+  if (schemeFiles.missing.length) {
+    throw new LocalError('weights-missing', `「${picked.label}」还缺 ${schemeFiles.missing.length} 个权重文件。`,
+      `把 ${schemeFiles.missing.map((one) => `${one.folder}\\${one.file}`).join('、')} 放到 ${weights.root}。`);
   }
   const port = mossPort();
   cancelIdleRelease();
@@ -1182,11 +1203,13 @@ export async function generateVideo({ prompt, width = 832, height = 480, frames 
        global on ops.Linear (shared by DiT and CLIP); on a fresh process the main workflow's text encoder can run
        first and dequantize the 32B Q3_K weights to fp32 -> `Allocation on device` OOM. A tiny loader-only job,
        awaited first, removes that race. Verified 2026-11-30.
-       SKIP this for the native int8_convrot encoder: it does not use GGUF dequantization, and leaving the ~8.9 GB
-       DiT resident from the warm-up would only steal VRAM from the int8 encoder's own offload budget. */
-    if (weights.loaders?.clip !== 'native') {
+       SKIP this when neither the DiT nor the text encoder goes through GGUF: the INT8 ConvRot safetensors base
+       loads with native int8 kernels and has no dequant step at all, and leaving a GGUF DiT resident from the warm-up
+       would only steal VRAM from the int8 encoder's own offload budget. */
+    const ditIsGguf = /\.gguf$/i.test(String(picked.dit.file));
+    if (ditIsGguf && weights.loaders?.clip !== 'native') {
       step('loading', null, 'loading', '正在准备模型精度…');
-      const warm = buildPrecisionWorkflow();
+      const warm = buildPrecisionWorkflow({ dit: picked.dit.file });
       const warmRes = await fetch(`${base(port)}/prompt`, { method: 'POST', signal: ctrl.signal,
         headers: { 'content-type': 'application/json' }, body: JSON.stringify({ prompt: warm, client_id: `${clientIdBase}-warm` }) });
       if (!warmRes.ok) {
@@ -1205,9 +1228,17 @@ export async function generateVideo({ prompt, width = 832, height = 480, frames 
     }
 
     /* Pass the actually-picked filenames: weightsAt() may have chosen a better text encoder (int8_convrot native,
-       or Q2 GGUF) over the stock Q3_K_M. The loaders take a basename, and clipLoader says which node to use. */
+       or Q2 GGUF) over the stock Q3_K_M. The loaders take a basename, and clipLoader says which node to use.
+       基座与 LoRA 由 基座×加速器 决定（picked.dit / picked.lora），文本编码器与 VAE 仍是 weightsAt 挑出来的那一份。 */
     const workflow = buildVideoWorkflow({ prompt: text, width: w, height: h, frames, steps, seed, turbo,
-      firstFrame: stagedFirst, lastFrame: stagedLast }, { ...(weights.names ?? {}), clipLoader: weights.loaders?.clip });
+      firstFrame: stagedFirst, lastFrame: stagedLast },
+    { ...(weights.names ?? {}), dit: picked.dit.file, lora: picked.lora?.file ?? '', clipLoader: weights.loaders?.clip },
+    { base: picked.base, accel: picked.accel, loraStrength: Number(loraStrength) || 1,
+      /* 长片上下文窗口：>0 且小于总帧数时，workflow 插 MiniMaxH3ContextWindows，每步只采一个窗口 */
+      contextWindow: Number(contextWindow) || 0, contextOverlap: Number(contextOverlap) || 22,
+      /* 大显存机器的档位：先确定这一档允许多大的长边，workflow 里按它夹，而不是按 12 GB 的 832 */
+      maxSide: Math.max(Math.round(Number(maxSide) || 0), w, h) || undefined });
+    usedSeed = workflow.seed;
     const clientId = `${clientIdBase}-${Math.random().toString(36).slice(2, 8)}`;
     step('queued', null, 'queued', '排队中…');
 
@@ -1336,6 +1367,29 @@ export function videoReadyNow() {
   return mossFound() && videoWeightsNow().missing.length === 0;
 }
 
+/**
+ * 某一条基座（'fl2va-int8' / 'fl2va-gguf' / 'sulphur-gguf'）的 DiT 在不在：画布的模型下拉据此决定列哪几条，
+ * 没装的基座不出现，免得选了才报缺文件。加速器的 LoRA 单独判断（videoAccelReady），因为它是可切的选择。
+ * @param {unknown} base
+ */
+export function videoBaseReady(base) {
+  if (!mossFound()) return false;
+  const weights = videoWeightsNow();
+  return baseWeightsAt(weights.root, String(base ?? ''), inspect).missing.length === 0;
+}
+
+/** 某个加速器的 LoRA 在不在（'none' 恒为 true）：画布只用它决定这一档要不要出现在加速器列表里。 @param {unknown} accel */
+export function videoAccelReady(accel) {
+  if (!mossFound()) return false;
+  const weights = videoWeightsNow();
+  return accelReadyAt(weights.root, String(accel ?? ''), inspect);
+}
+
+/** 这套基座 + 加速器 全部就绪（基座在、LoRA 在）。 @param {unknown} base @param {unknown} accel */
+export function videoRecipeReady(base, accel) {
+  return videoBaseReady(base) && videoAccelReady(accel);
+}
+
 /** Video status for the settings panel: same ComfyUI, but the five H3 weights instead of MOSS's three. */
 export async function videoStatus() {
   const port = mossPort();
@@ -1452,6 +1506,10 @@ export async function videoRoute(req, res, parts) {
       const made = await generateVideo({
         prompt: body?.prompt, width: body?.width, height: body?.height, frames: body?.frames,
         steps: body?.steps, seed: body?.seed, turbo: body?.turbo === true, tier: body?.tier,
+        base: typeof body?.base === 'string' ? body.base : '',
+        accel: typeof body?.accel === 'string' ? body.accel : '',
+        loraStrength: Number.isFinite(Number(body?.loraStrength)) ? Number(body.loraStrength) : 1,
+        scheme: typeof body?.scheme === 'string' ? body.scheme : '',
         firstFrame: body?.firstFrame, lastFrame: body?.lastFrame,
         taskId: typeof body?.taskId === 'string' ? body.taskId : '',
       });

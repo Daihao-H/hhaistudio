@@ -28,8 +28,8 @@ import { beginCutout, endCutout, reportCutout } from '../../../src/cutout-progre
 import { beginTask, endTask, reportTask } from '../../../src/task-progress.mjs';
 import { breezeEngine } from '../breeze.mjs';
 import { INDEXXTS_ID, indexttsEngine } from '../indextts.mjs';
-import { generateImage, mossReadyNow, generateVideo, videoReadyNow } from '../moss.mjs';
-import { snapFrames, safeSize, SAFE_MAX_FRAMES } from '../../../src/local-video-engines.mjs';
+import { generateImage, mossReadyNow, generateVideo, videoReadyNow, videoBaseReady, videoAccelReady } from '../moss.mjs';
+import { snapFrames, sizeOk, longSideSize, sizeForFrames, FRAME_PIXEL_BUDGET, SAFE_MAX_FRAMES, MAX_FRAMES, MAX_VIDEO_STEPS, VIDEO_ACCELS, VIDEO_LONG_SIDES, frameCapFor, videoRecipe, CONTEXT_WINDOW_FRAMES, CONTEXT_WINDOW_OVERLAP } from '../../../src/local-video-engines.mjs';
 import { currentProfile } from '../performance.mjs';
 import { imageRequest } from '../../../src/perf-profile.mjs';
 import { landing, madePicture, needed, number, round, wavSeconds } from './common.mjs';
@@ -37,8 +37,9 @@ import { landing, madePicture, needed, number, round, wavSeconds } from './commo
 /** @typedef {import('./contract.mjs').Provider} Provider @typedef {import('./contract.mjs').Verb} Verb */
 
 const NAME = 'Local services';
+/** @typedef {{ id: string, name: string, base?: string, spec?: import('./contract.mjs').ModelSpec }} LocalModel */
 /** Every model it could run, by kind, the default first. */
-const ALL = /** @type {Partial<Record<Verb, { id: string, name: string, spec?: import('./contract.mjs').ModelSpec }[]>>} */ ({
+const ALL = /** @type {Partial<Record<Verb, LocalModel[]>>} */ ({
   asr: [{ id: 'whisper-small', name: 'Whisper Small' }, { id: 'whisper-large-v3-turbo', name: 'Whisper Large v3 Turbo' }],
   cutout: [{ id: 'birefnet-lite', name: 'BiRefNet Lite' }],
   music: [{ id: 'ace-step-1.5-turbo', name: 'ACE-Step 1.5 Turbo' }],
@@ -54,27 +55,60 @@ const ALL = /** @type {Partial<Record<Verb, { id: string, name: string, spec?: i
     spec: { ratios: ['1:1', '4:3', '3:4', '16:9', '9:16'], qualities: ['low', 'medium', 'high', 'xhigh', 'max'], refs: 4, mask: true },
   }],
   /* video by Sulphur-3 / MiniMax-H3 on the same ComfyUI as MOSS (moss.mjs). Small ratios only on a 12 GB card.
-     Both tiers use the same int8_convrot encoder (the only path that fits 12 GB); the toggle changes sampling steps:
-     `speed` = 4 steps, `quality` = 8 steps (~twice the sampling time, a little more detail). `speed` is listed FIRST
-     because the canvas shows `qualities[0]` until the person picks: on a 12 GB card an 8-step 56-frame clip takes
-     ~10 minutes, and defaulting to it made the first try look hung. */
-  video: [{
-    id: 'sulphur3_h3_video', name: 'Sulphur-3 H3（本机）',
-    spec: { ratios: ['16:9', '9:16', '4:3', '3:4'], seconds: [1, 3], qualities: ['speed', 'quality'] },
-  }],
+     画布的「模型」下拉列的是**基座**（DiT），每个基座自己声明兼容哪些**加速器**（LoRA 配方，`spec.accels`）。
+     两件事因此是分开的：换基座 = 换下拉项；换/关 LoRA = 画布上独立的加速器开关与强度滑杆。
+     - `fl2va-int8`：官方 FL2VA Pruned INT8 ConvRot 主基座，兼容 `pika-flex`（lcm + 固定 sigma 串的 6 步蒸馏配方）
+       与 `none`（不加 LoRA，euler + BasicScheduler）。
+     - `fl2va-gguf`：同一套加速器，基座换 Q3_K_M GGUF，主基座装不下时的兜底。
+     - `sulphur-gguf`：Sulphur-3 GGUF，**只给 `none`**：它的 turbo LoRA 在量化权重上实测报 shape 错，
+       加速器列表里干脆不出现这一档，画布就造不出那个必崩的组合。
+     分辨率只由 `sizes`（480p / 720p / 1080p）决定；采样步数固定 8（4 步实测出噪点、16 步整支发散），
+     所以画布上不再有「出片/草稿」这第二个尺寸旋钮——它和分辨率是同一件事的两种说法。 */
+  video: [
+    /* FL2VA 是「首/尾帧 → 视频」基座：画布连进来的图必须当首帧用（frames:true + refs:0），
+       否则 modeOf 会选「参考图」、传 --input-reference，而本机后端只认 --first-frame，图会被整段丢掉。
+       Sulphur-3 是纯文生（frames:false），连进来的图不该假装能用，同样把 refs 关掉。 */
+    { id: 'h3_fl2va_int8', name: 'H3 FL2VA（INT8 主基座）', base: 'fl2va-int8',
+      spec: { ratios: ['16:9', '9:16', '4:3', '3:4'], seconds: [5, 15],
+        sizes: ['480p', '720p', '1080p'],
+        frames: true, refs: 0,
+        accels: ['fl2v-turbo', 'none'],
+        accelNames: { 'fl2v-turbo': '官方 Turbo 6步（Lightning LoRA）', none: '无加速（原速采样）' },
+        loraStrength: [0.5, 1.3] } },
+    { id: 'h3_fl2va_gguf', name: 'H3 FL2VA（GGUF 兜底）', base: 'fl2va-gguf',
+      spec: { ratios: ['16:9', '9:16', '4:3', '3:4'], seconds: [5, 15],
+        sizes: ['480p', '720p', '1080p'],
+        frames: true, refs: 0,
+        accels: ['none'], accelNames: { none: '无加速（原速采样）' } } },
+    { id: 'sulphur3_h3_video', name: 'Sulphur-3 H3（本机）', base: 'sulphur-gguf',
+      spec: { ratios: ['16:9', '9:16', '4:3', '3:4'], seconds: [5, 15],
+        sizes: ['480p', '720p', '1080p'],
+        frames: false, refs: 0,
+        accels: ['none'], accelNames: { none: '无加速（原速采样）' } } },
+  ],
 });
 
-/** Steps per tier. Only a different sampling count — the encoder, frames and size are identical for both. */
-const VIDEO_STEPS = /** @type {Record<string, number>} */ ({ quality: 8, speed: 4 });
+/**
+ * Steps for a local H3 clip: 8, always.
+ * 4 步实测出噪声（2026-12-01，480×288 首帧图生视频，画面整片崩成纹理）；16 步整支发散。这个剪枝基座只稳在 8 步，
+ * 所以「快」只能靠小尺寸和少帧，不能靠少步数。tier 不再影响步数，保留参数只是为了老调用方不报错。
+ */
+const VIDEO_STEPS = /** @type {Record<string, number>} */ ({ quality: 8, speed: 8 });
+
+/** 各分辨率档的像素×帧总预算：480p 是 12 GB 实测值，720p 以上按 12 倍放（给 24 GB 以上的机器）。 */
+function frameBudget(/** @type {number} */ longSide) {
+  return longSide <= 480 ? FRAME_PIXEL_BUDGET : FRAME_PIXEL_BUDGET * 12;
+}
 
 /**
- * Sampling steps for a local H3 clip. `quality` = 8 (default, finest), `speed` = 4 (~half the sampling time).
- * An explicit count wins; anything else falls back to the quality tier.
+ * Sampling steps for a local H3 clip: 8 for both tiers.
+ * 2026-12-01 measured: 4 steps collapse into texture and 16 diverge; this pruned base is stable only at 8.
+ * An explicit count wins but is clamped to [1, MAX_VIDEO_STEPS]; unknown tiers fall back to quality.
  * @param {unknown} tier @param {unknown} explicit
  */
 export function videoStepsFor(tier, explicit = undefined) {
   const steps = number(explicit);
-  if (steps !== null) return steps;
+  if (steps !== null) return Math.max(1, Math.min(MAX_VIDEO_STEPS, Math.round(steps)));
   return VIDEO_STEPS[tier === 'speed' ? 'speed' : 'quality'];
 }
 
@@ -93,17 +127,33 @@ function scanAbsOf(id) {
   return modelPathOf(id)?.abs ?? null;
 }
 
+/**
+ * 视频基座清单：装了 DiT 的基座才列；每个基座的加速器只留「LoRA 在盘」的档位（`none` 不需要文件，恒在）。
+ * 这样画布拿到的 spec.accels 永远是一份能跑的清单——开关再怎么拨，也拨不到缺文件的档。
+ * @param {LocalModel[]} [list]
+ */
+function videoList(list) {
+  return (list ?? []).filter((m) => videoBaseReady(m.base)).map((m) => {
+    const declared = m.spec?.accels ?? ['none'];
+    const accels = declared.filter((one) => videoAccelReady(one));
+    const kept = accels.length ? accels : ['none'];
+    return { ...m, spec: { ...(m.spec ?? {}), accels: kept,
+      accelNames: Object.fromEntries(kept.map((one) => [one, VIDEO_ACCELS[one]?.name ?? one])) } };
+  });
+}
+
 /** The models installed and on, by kind, and the voice engines that can run here. */
 function usable() {
-  /** @type {Record<string, { id: string, name: string }[]>} */
+  /** @type {Record<string, LocalModel[]>} */
   const models = Object.fromEntries(Object.entries(ALL).map(([verb, list]) => [verb, (list ?? []).filter((m) => {
     /* an image model is a service: ComfyUI found, and all three weights in place (moss.mjs) */
     if (verb === 'image') return mossReadyNow();
-    /* the H3 video model shares that ComfyUI; it needs its own five weights (moss.mjs) */
-    if (verb === 'video') return videoReadyNow();
+    /* the H3 video models share that ComfyUI; each base needs its own DiT on disk (filtered by videoList below) */
+    if (verb === 'video') return true;
     const entry = modelEntry(m.id);
     return entry && modelReady(entry) && modelOn(entry);
   })]));
+  if (models.video) models.video = videoList(ALL.video);
   const ready = voices.filter((v) => v.available);
   models.tts = ready.filter((v) => v.kinds.includes('tts')).map((v) => ({ id: v.id, name: v.name }));
   models.clon = ready.filter((v) => v.kinds.includes('clon')).map((v) => ({ id: v.id, name: v.name }));
@@ -202,11 +252,23 @@ export default {
       throw new LocalError('model-missing', 'MOSS-Image 还没有配置或没有启动（设置 → 服务 → 本机服务）。', '在 设置 → 服务 → 本机服务 里配置并启动 MOSS-Image（ComfyUI），再回来生成。');
     }
     if (verb === 'video' && !videoReadyNow()) {
-      throw new LocalError('model-missing', 'Sulphur-3 H3 本机视频权重还没齐（设置 → 服务 → 本机服务）。', '把 Sulphur-3 GGUF 五个权重放到 ComfyUI 的 models 文件夹，再回来生成。');
+      throw new LocalError('model-missing', 'MiniMax-H3 本机视频权重还没齐（设置 → 服务 → 本机服务）。', '把 H3 的基座、文本编码器、VAE 与 LoRA 放到 ComfyUI 的 models 文件夹，再回来生成。');
     }
     const model = models.find((m) => m.id === ctx.model)
       ?? (scanPath ? { id: /** @type {string} */ (ctx.model), name: basename(scanPath, extname(scanPath)) } : models[0]);
     if (!model) throw new Error(`No local model for ${verb} is installed and on: install one in Studio (Settings → Services → Local services).`);
+    /* 视频：这一档的基座与所选的加速器不在时，说清是哪一档缺什么，而不是让 ComfyUI 加载到一半才失败。
+       加速器传了不兼容的值时由 videoRecipe 退回该基座的第一档，所以这里检查的是真正会跑的那套。 */
+    const accelAsked = typeof args.accel === 'string' ? args.accel : '';
+    const recipeAsked = verb === 'video' ? videoRecipe(model.base, accelAsked) : null;
+    if (verb === 'video' && !videoBaseReady(model.base)) {
+      throw new LocalError('model-missing', `「${model.name}」的基座还不在这台电脑上。`,
+        '在 设置 → 服务 → 本机服务 里补齐这一档权重，或在画布上换一条已经装好的 H3 基座。');
+    }
+    if (verb === 'video' && recipeAsked && !videoAccelReady(recipeAsked.accel)) {
+      throw new LocalError('model-missing', `「${recipeAsked.label}」的加速 LoRA 还不在这台电脑上。`,
+        '把 Pika Flex LoRA 放到 loras 文件夹，或在画布上把加速器切到「无加速」。');
+    }
     const tmp = await mkdtemp(join(tmpdir(), 'openfilm-local-'));
     try {
       if (verb === 'asr') {
@@ -314,30 +376,64 @@ export default {
       if (verb === 'video') {
         const prompt = needed(args, 'prompt');
         const path = landing('video', args.out, 'mp4');
-        /* duration (s) → frames at 24 fps, snapped to H3's 17k+5 grid; aspect ratio → width/height on 32 px grid */
-        const sec = Math.max(1, Math.min(3, Math.round(number(args.duration) ?? 2)));
+        /* duration (s) → frames at 24 fps, snapped to H3's 17k+5 grid; aspect ratio → width/height on 32 px grid.
+           5 / 10 / 15 秒都按真实帧数出，装不下不是截时长，而是按预算把画面缩小（见下）。 */
+        const secCap = 15;
+        const sec = Math.max(1, Math.min(secCap, Math.round(number(args.duration) ?? 2)));
         const askedFrames = snapFrames(sec * 24);
-        /* 12 GB 卡装不下 73 帧：它会在 Model Initializing 里换页卡死十几分钟（2026-12-01 实测）。提交前就截到能跑的上限，
-           而不是让一张注定失败的图去撞 Studio 的等待上限。 */
-        const frames = Math.min(askedFrames, SAFE_MAX_FRAMES);
-        const realSec = Math.round((frames / 24) * 10) / 10;
         const ratio = typeof args['aspect-ratio'] === 'string' ? args['aspect-ratio'] : '16:9';
-        /* H3's 32B Q3_K text encoder OOMs a 12 GB card above ~320×256; keep the ratio but shrink to the safe area.
-           A caller that passes explicit width/height still gets them clamped to that area, never silently OOM. */
-        const dims = safeSize({ aspectRatio: ratio,
-          width: number(args.width) ?? undefined, height: number(args.height) ?? undefined });
-        const firstRaw = typeof args['first-frame'] === 'string' ? args['first-frame'] : '';
+        /* 两档 = 两个长边（2026-12-01 实测，见 local-video-engines.mjs 的 longSideSize）：
+           quality 长边 480 → 16:9 480×288 / 4:3 480×384，写实干净，热态 5–8 分钟；
+           speed 长边 320 → 16:9 320×192，快但糊，热态约半分钟。中间尺寸没有意义（长边过 320 就进换页档）。 */
+        const tier = args.quality === 'quality' ? 'quality' : 'speed';
+        /* 分辨率只有一套旋钮：480p / 720p / 1080p 三档直接定长边，不再和「出片/草稿」两档尺寸并存——
+           以前 speed 320 / quality 480 与 480p/720p 是同一个东西的两种说法，选起来重复。 */
+        const resLong = VIDEO_LONG_SIDES[String(args.resolution ?? '')] || 480;
+        const longSide = resLong;
+        /* 时长是真的：选 5 / 10 / 15 秒就按 24 fps 出对应帧数。
+           5 秒（124 帧）仍走已实测的单遍 320×192（像素×帧预算内，约 7 分钟，快）。
+           10 / 15 秒（243 / 362 帧）超过单遍上限，走官方 MiniMaxH3ContextWindows：每步只采一个 56 帧窗口，
+           显存由窗口决定而不是总长，画面保持 480×288 满尺寸，不再缩到 128p 换时长（那低于训练分布必糊）。
+           720/1080 档是大显存机器的，维持原预算逻辑。 */
+        const frames = Math.min(askedFrames, MAX_FRAMES);
+        const realSec = Math.round((frames / 24) * 10) / 10;
+        const windowed = longSide <= 480 && frames > 124;
+        const budgetFrames = windowed ? CONTEXT_WINDOW_FRAMES : frames;
+        const askedW = number(args.width) ?? 0;
+        const askedH = number(args.height) ?? 0;
+        /* 长边就是这一档的上限：给了 width/height 也只在档内生效，越档一律按比例重算 */
+        const dims = askedW && askedH && Math.max(askedW, askedH) <= longSide && sizeOk(askedW, askedH, longSide)
+          ? { width: askedW, height: askedH }
+          : sizeForFrames(ratio, budgetFrames, longSide, frameBudget(longSide));
+        /* 首帧：先认显式的 --first-frame；没有时退一步，把 --input-reference 的第一张当首帧。
+           老画布（spec 未声明 frames 时）走的是「参考图」路径，本机 FL2VA 只有首帧能力，接住它比丢掉它有用得多。 */
+        const refGiven = Array.isArray(args['input-reference'])
+          ? args['input-reference'].find((one) => typeof one === 'string' && one)
+          : '';
+        const firstRaw = (typeof args['first-frame'] === 'string' && args['first-frame']) || refGiven || '';
+        const firstFromRef = Boolean(firstRaw) && !(typeof args['first-frame'] === 'string' && args['first-frame']);
         const lastRaw = typeof args['last-frame'] === 'string' ? args['last-frame'] : '';
         const absOf = (/** @type {string} */ s) => s ? (isAbsolute(s) ? s : join(ctx.root, s)) : '';
-        /* speed/quality is a sampling-step trade-off on the same int8 encoder; an explicit --steps still wins.
-           缺省按 speed：画布把 `qualities[0]` 显示成已选中，但没点过的档位不会写进 opts、也就不会传到这里——
-           若这里默认 quality，界面显示"速度优先"却跑 8 步（2026-12-01 实测），一张图要多等约一倍。 */
-        const tier = args.quality === 'quality' ? 'quality' : 'speed';
-        const steps = videoStepsFor(tier, args.steps);
-        const clipped = frames < askedFrames ? `，${sec} 秒超出 12GB 显存上限，实际约 ${realSec} 秒（${frames} 帧）` : '';
-        ctx.say(`用本机的 Sulphur-3 H3 生成视频（${dims.width}×${dims.height}，${frames} 帧，${tier === 'speed' ? '速度优先' : '质量优先'}·${steps} 步${clipped}）…`);
+        /* speed/quality 现在是「尺寸 + 步数」两件事：speed = 320×256 / 4 步（草稿，热态约 20–30 s）；
+           quality = 480×384 / 8 步（出片，热态约 5 min）。显式 --steps 仍会生效，但被 MAX_VIDEO_STEPS 夹住。
+           蒸馏档（Pika Flex 的 lcm + 固定 sigma 串）步数由方案自己定死，speed/quality 对它只影响尺寸。 */
+        const baseName = recipeAsked?.base ?? 'sulphur-gguf';
+        const distilledSteps = recipeAsked?.steps ?? null;
+        const steps = distilledSteps ?? videoStepsFor(tier, args.steps);
+        const loraStrength = number(args['lora-strength']) ?? 1;
+        const squeezed = !windowed && dims.width < longSide ? `，为放下 ${frames} 帧画面缩到 ${dims.width}×${dims.height}` : '';
+        const windowNote = windowed ? `，按 ${CONTEXT_WINDOW_FRAMES} 帧窗口分段采样（耗时较长）` : '';
+        const how = distilledSteps
+          ? `${recipeAsked?.short ?? '加速'}·${steps} 步·强度 ${loraStrength.toFixed(1)}`
+          : `${steps} 步`;
+        const resLabel = `${String(args.resolution ?? '480p')}·`;
+        const fromPicture = firstRaw ? (firstFromRef ? '，以连线的那张图为首帧' : '，以首帧图开头') : '，纯文生';
+        ctx.say(`用本机的 ${model.name} 生成视频（${resLabel}${dims.width}×${dims.height}，${frames} 帧，${how}${fromPicture}${squeezed}${windowNote}）…`);
         const made = await generateVideo({
           prompt, width: dims.width, height: dims.height, frames, steps, tier,
+          base: baseName, accel: recipeAsked?.accel ?? '', loraStrength, maxSide: longSide,
+          contextWindow: windowed ? CONTEXT_WINDOW_FRAMES : 0, contextOverlap: CONTEXT_WINDOW_OVERLAP,
+          timeoutMs: windowed ? 10_800_000 : undefined,
           seed: number(args.seed) ?? -1, turbo: args.turbo === true,
           firstFrame: absOf(firstRaw), lastFrame: absOf(lastRaw),
           signal: ctx.signal, taskId: typeof args.taskId === 'string' ? args.taskId : '',

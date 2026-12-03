@@ -195,3 +195,31 @@ test('图生图带着改动幅度；局部重绘或没接参考图时不带', ()
   const noRef = makeRequest(node, [], 'r', spec).args;
   assert.equal(noRef.strength, undefined, '没接参考图就不带');
 });
+
+test('种子留着（这一版还能再来一遍），并且只给服务端那几类', () => {
+  const doc = readCanvasDoc({
+    nodes: [
+      { id: 'i', x: 0, y: 0, make: 'image', prompt: 'dawn', opts: { seed: 1234 } },
+      { id: 'v', x: 0, y: 0, make: 'video', prompt: 'a push', opts: { seed: 1234 } },
+      { id: 's', x: 0, y: 0, make: 'sfx', prompt: 'a knock', opts: { seed: 7 } },
+    ],
+  });
+  const image = doc.nodes[0] as typeof doc.nodes[0] & { make: 'image' };
+  const video = doc.nodes[1] as typeof doc.nodes[1] & { make: 'video' };
+  const sfx = doc.nodes[2] as typeof doc.nodes[2] & { make: 'sfx' };
+  /* 种子要留着：换了机器、改了提示词，还能照同一个种子再来一次 */
+  assert.equal(image.opts?.seed, 1234);
+  assert.equal(video.opts?.seed, 1234);
+  assert.equal(sfx.opts?.seed, 7);
+
+  /* 出图、音效与视频的契约里收种子（studio/server/get.mjs 的 VERBS 选项） */
+  assert.equal(makeRequest(image, [], 'r').args.seed, '1234');
+  assert.equal(makeRequest(sfx, [], 'r').args.seed, '7');
+  /* 视频也收种子了（服务端已声明 --seed 并透传给引擎）：给了就传，好让同一个种子给出同一段 */
+  assert.equal(makeRequest(video, [], 'r').args.seed, '1234');
+  /* 没写种子就是每次随机：不传 */
+  assert.equal(makeRequest({ ...image, opts: {} } as typeof image, [], 'r').args.seed, undefined);
+  /* 写坏的值不留：超出范围的与小数都不算种子 */
+  const bad = readCanvasDoc({ nodes: [{ id: 'i', x: 0, y: 0, make: 'image', opts: { seed: -1 } }] });
+  assert.equal((bad.nodes[0] as typeof bad.nodes[0]).opts?.seed, undefined);
+});

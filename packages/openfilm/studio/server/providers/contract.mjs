@@ -82,6 +82,9 @@
  * a clip's `--resolution`, as it makes them; `transparent`, a picture with no background (`--transparent`); `formats`,
  * a picture's `--format` beyond PNG (gif, svg); `mask` and `markup`, a picture redrawn where a mask leaves it clear
  * (`--mask`) or where changes are drawn on it (`--markup`).
+ * 视频另有两项独立旋钮（只有本地 H3 提供）：`accels`，这台电脑上**能跑**的加速器（LoRA 配方）档位，
+ * 画布据此渲染一个独立的加速器开关——列表由后端按「基座 × LoRA 文件在盘」给出，画布拨不到别的值，
+ * 所以不会造出跑不了的工作流；`accelNames`，各档的名字；`loraStrength`，加速 LoRA 的强度范围（0.5–1.3，1 为训练值）。
  * @typedef {{
  *   ratios?: string[],
  *   seconds?: [number, number],
@@ -97,6 +100,9 @@
  *   formats?: string[],
  *   mask?: boolean,
  *   markup?: boolean,
+ *   accels?: string[],
+ *   accelNames?: Record<string, string>,
+ *   loraStrength?: [number, number],
  * }} ModelSpec
  */
 

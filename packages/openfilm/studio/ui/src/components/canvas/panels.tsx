@@ -10,7 +10,7 @@ import {
   AlignLeft, ArrowUp, AudioLines, Brush, Palette, UserRound, Eraser, Film, Grid2x2, LayoutDashboard, Orbit, Check, ChevronDown, Clapperboard, CopyPlus, Download, FolderSearch, Group, Images, LayoutGrid, Maximize2, Mic, Minimize2, Music, Plus, Search, Sparkles, Square, Trash2, Ungroup, Video, X,
 } from 'lucide-react';
 import { useLanguage, useT } from '@/i18n';
-import { GIF_FRAMES, GIF_FRAME_MS, IMAGE_RATIOS, MAKE_COUNTS, MAKE_MEDIA, VIDEO_MODES, VIDEO_RATIOS, frameRatio, lengthOf, lengthRange, modeOf, modesFor, ratioOf, type VideoMode } from '@/lib/canvas';
+import { GIF_FRAMES, GIF_FRAME_MS, IMAGE_RATIOS, MAKE_COUNTS, MAKE_MEDIA, SEED_KINDS, VIDEO_MODES, VIDEO_RATIOS, frameRatio, lengthOf, lengthRange, modeOf, modesFor, ratioOf, type VideoMode } from '@/lib/canvas';
 import { PRESETS, PRESET_GROUPS, presetOf, type CanvasPreset } from '@/lib/canvas-presets';
 import type { WorkspaceResource } from '@/lib/workspace-resources';
 import { studioHost } from '@/lib/host';
@@ -26,7 +26,7 @@ import { WRITING_ATTACHMENT_ACCEPT, WRITING_ATTACHMENT_LIMIT, writingAttachmentK
 
 const MOD = typeof navigator !== 'undefined' && /mac/i.test(navigator.platform) ? '⌘' : 'Ctrl+';
 /** the lengths offered for each kind, in seconds */
-const MAKE_LENGTHS: Partial<Record<MakeData['make'], number[]>> = { video: [4, 5, 6, 8, 10, 15], sfx: [1, 2, 3, 5, 10], music: [15, 30, 60, 120] };
+const MAKE_LENGTHS: Partial<Record<MakeData['make'], number[]>> = { video: [5, 10, 15], sfx: [1, 2, 3, 5, 10], music: [15, 30, 60, 120] };
 const CARD = 'cv-pop rounded-[12px] bg-[var(--cv-float)] shadow-[var(--cv-float-shadow)]';
 const CHIP = 'flex h-6 items-center gap-1 rounded-[8px] bg-[var(--cv-chip)] px-2 text-[12px] text-[var(--cv-ink-2)] transition hover:bg-[var(--cv-float-hover)] hover:text-[var(--cv-ink)]';
 /** a choice in a settings popover: a soft cell, the one in use lit with a hairline round it */
@@ -370,6 +370,13 @@ export function MakePanel({ id, data }: { id: string; data: MakeData }) {
   if (!data.opts?.ratio && firstFrame) ratio = frameRatio(firstFrame.w, firstFrame.h, model) ?? ratio;
   /* quality tiers where the model declares them: pictures (low..max) and the local H3 clip (speed/quality) */
   const qualities = data.make === 'image' || data.make === 'video' ? model?.qualities ?? null : null;
+  /* 加速器（LoRA 配方）：后端只给这台电脑上真能跑的档位（基座兼容 + LoRA 在盘），所以这里可以放心渲染成一个开关。
+     不选就是第一档；选了已不存在的档（换了基座）也落回第一档，不会把坏值带进请求。 */
+  const accels = data.make === 'video' ? model?.accels ?? null : null;
+  const accel = accels ? (data.opts?.accel && accels.includes(data.opts.accel) ? data.opts.accel : accels[0]) : null;
+  const accelName = accel ? model?.accelNames?.[accel] ?? accel : null;
+  /* LoRA 强度：只有「选了带 LoRA 的加速器」时才有意义，`none` 档不显示滑杆 */
+  const loraRange = data.make === 'video' && accel && accel !== 'none' ? model?.loraStrength ?? null : null;
   const preset = presetOf(data.preset);
   const hasPicture = inputs.some((i) => i.media === 'image');
   /* a preset picked: its words go first, and the node is made at its shape and quality */
@@ -379,10 +386,20 @@ export function MakePanel({ id, data }: { id: string; data: MakeData }) {
   };
   const quality = qualities ? (data.opts?.quality && qualities.includes(data.opts.quality) ? data.opts.quality : qualities[0]) : null;
   const sizes = model?.sizes?.length ? model.sizes : null;
-  const size = sizes ? (data.opts?.size && sizes.includes(data.opts.size) ? data.opts.size : sizes.find((z) => z === '1k' || z === '720p') ?? sizes.find((z) => z === '768p') ?? sizes[0]!) : null;
+  /* 分辨率的默认：图片认 1k/2k/4k 的书写习惯，视频认档位顺序（480p 在最前，是 12 GB 卡能跑的那档） */
+  const size = sizes ? (data.opts?.size && sizes.includes(data.opts.size) ? data.opts.size
+    : data.make === 'image' ? (sizes.find((z) => z === '1k' || z === '720p') ?? sizes[0]!)
+    : sizes[0]!) : null;
   const count = data.opts?.count ?? 1;
+  /* 种子：只有服务端那几类收它（SEED_KINDS）；留空就是每次随机，写了就固定那一张 */
+  const seedable = (SEED_KINDS as readonly string[]).includes(data.make);
+  const seed = data.opts?.seed;
   const spec = [data.opts?.format && model?.formats?.includes(data.opts.format) ? data.opts.format.toUpperCase() : null, ratios ? ratio : null, quality ? t(`canvas.make.qualities.${quality}`) : null, size ? size.toUpperCase() : null,
+    /* 加速器与强度也进概览：一眼看出这一条走的是哪套配方 */
+    accelName ? (loraRange ? `${accelName}·${(data.opts?.loraStrength ?? 1).toFixed(1)}` : accelName) : null,
     lengths && sec !== null ? t('canvas.make.seconds').replace('{n}', String(sec)) : null,
+    /* 种子也进概览：这一版是不是固定的，看得出来 */
+    seedable && seed !== undefined ? t('canvas.make.seedShown').replace('{n}', String(seed)) : null,
     t(data.make === 'image' ? 'canvas.make.countPictures' : 'canvas.make.countOthers').replace('{n}', String(count))].filter(Boolean).join(' · ');
   const assetRows = board.files.filter((f) => (f.kind === 'image' || (data.make === 'video' && f.kind === 'video')) && !inputs.some((i) => i.path === f.path))
     .map((f) => { const src = thumb(f); return { key: f.path, value: f.path, label: f.name, note: f.dir || undefined, icon: src ? <img src={src} alt="" className="h-8 w-11 rounded object-cover" /> : <Images size={15} /> }; });
@@ -577,6 +594,19 @@ export function MakePanel({ id, data }: { id: string; data: MakeData }) {
                   {qualities ? (
                     <Choices title={t('canvas.make.quality')} columns={3} items={qualities.map((q) => ({ key: q, label: t(`canvas.make.qualities.${q}`), on: q === quality, pick: () => setOpts({ quality: q }) }))} />
                   ) : null}
+                  {accels && accels.length > 1 ? (
+                    /* 独立 LoRA 开关：档位就是后端给出的「基座 × 加速器」兼容清单，拨不到清单外的值 */
+                    <Choices title={t('canvas.make.accelerator')} columns={accels.length}
+                      items={accels.map((one) => ({ key: one, label: model?.accelNames?.[one] ?? one, on: one === accel, pick: () => setOpts({ accel: one }) }))} />
+                  ) : null}
+                  {loraRange ? (
+                    /* LoRA 强度：1.0 是训练值，标出来，让人知道往两边调各是什么效果 */
+                    <Slider label={t('canvas.make.loraStrength')} value={Math.round((data.opts?.loraStrength ?? 1) * 10)}
+                      min={Math.round(loraRange[0] * 10)} max={Math.round(loraRange[1] * 10)} step={1}
+                      shown={t('canvas.make.loraStrengthShown').replace('{n}', (data.opts?.loraStrength ?? 1).toFixed(1))}
+                      hint={t('canvas.make.loraStrengthHint')} mark={{ at: 10, label: t('canvas.make.loraStrengthMark') }}
+                      onChange={(n) => setOpts({ loraStrength: n / 10 })} />
+                  ) : null}
                   {data.make === 'image' && pictureInputs.length > 1 ? (
                     /* 多图参考：接了 edit LoRA 时这个值生效，越高越贴近参考图（1 = 训练值） */
                     <Slider label={t('canvas.make.refStrength')} value={Math.round((data.opts?.refStrength ?? 1) * 10)} min={5} max={15} step={1}
@@ -595,7 +625,10 @@ export function MakePanel({ id, data }: { id: string; data: MakeData }) {
                       onChange={(n) => setOpts({ strength: n / 100 })} />
                   ) : null}
                   {sizes ? (
-                    <Choices title={t('canvas.make.size')} columns={Math.min(4, sizes.length)} items={sizes.map((z) => ({ key: z, label: z.toUpperCase(), on: z === size, pick: () => setOpts({ size: z }) }))} />
+                    /* 视频的 480p 是 12 GB 卡能跑的档，720p 以上要换大显存机器，标签上直接说明 */
+                    <Choices title={t('canvas.make.size')} columns={Math.min(4, sizes.length)} items={sizes.map((z) => ({
+                      key: z, label: data.make === 'video' && z !== '480p' ? `${z.toUpperCase()} ${t('canvas.make.sizeBig')}` : z.toUpperCase(),
+                      on: z === size, pick: () => setOpts({ size: z }) }))} />
                   ) : null}
                   {model?.transparent ? (
                     <Choices title={t('canvas.make.background')} columns={2} items={[
@@ -633,7 +666,13 @@ export function MakePanel({ id, data }: { id: string; data: MakeData }) {
                     </div>
                   ) : null}
                   {lengths && range && sec !== null ? (
-                    model?.only?.length || data.make !== 'video' ? (
+                    /* 视频给 5 / 10 / 15 三档（只列模型允许的），其余类型仍按范围滑 */
+                    data.make === 'video' ? (
+                      <Choices title={t('canvas.make.length')}
+                        columns={Math.min(6, (model?.only?.length ? model.only : lengths.filter((n) => n >= range[0] && n <= range[1])).length)}
+                        items={(model?.only?.length ? model.only : lengths.filter((n) => n >= range[0] && n <= range[1]))
+                          .map((n) => ({ key: String(n), label: t('canvas.make.seconds').replace('{n}', String(n)), on: n === sec, pick: () => setOpts({ sec: n }) }))} />
+                    ) : model?.only?.length ? (
                       <Choices title={t('canvas.make.length')} columns={Math.min(6, lengths.length)} items={lengths.map((n) => ({ key: String(n), label: t('canvas.make.seconds').replace('{n}', String(n)), on: n === sec, pick: () => setOpts({ sec: n }) }))} />
                     ) : (
                       <Slider label={t('canvas.make.length')} value={sec} min={range[0]} max={range[1]} step={1}
@@ -641,6 +680,33 @@ export function MakePanel({ id, data }: { id: string; data: MakeData }) {
                     )
                   ) : null}
                   <Choices title={t('canvas.make.count')} columns={3} items={MAKE_COUNTS.map((c) => ({ key: String(c), label: t(data.make === 'image' ? 'canvas.make.countPictures' : 'canvas.make.countOthers').replace('{n}', String(c)), on: c === count, pick: () => setOpts({ count: c > 1 ? c : undefined }) }))} />
+                  {seedable ? (
+                    /* 种子：写死了就是那一张（可以复现），留空每次随机。服务端那几类才收它 */
+                    <div>
+                      <div className={OPTION_TITLE}>{t('canvas.make.seed')}</div>
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="number" min={0} max={2147483647} step={1} value={seed ?? ''}
+                          placeholder={t('canvas.make.seedRandom')}
+                          aria-label={t('canvas.make.seed')}
+                          onChange={(event) => {
+                            const raw = event.target.value.trim();
+                            if (!raw) { setOpts({ seed: undefined }); return; }
+                            const n = Number(raw);
+                            setOpts({ seed: Number.isFinite(n) ? Math.max(0, Math.min(2147483647, Math.trunc(n))) : undefined });
+                          }}
+                          className="h-8 w-32 rounded-[8px] bg-[var(--cv-chip)] px-2 text-[12.5px] tabular-nums text-[var(--cv-ink)] outline-none"
+                        />
+                        <button type="button" onClick={() => setOpts({ seed: Math.floor(Math.random() * 2147483648) })} className={PICK}>{t('canvas.make.seedRoll')}</button>
+                        {seed !== undefined ? <button type="button" onClick={() => setOpts({ seed: undefined })} className={PICK}>{t('canvas.make.seedClear')}</button> : null}
+                      </div>
+                      <p className="mt-1.5 text-[11.5px] leading-snug text-[var(--cv-ink-3)]">{t('canvas.make.seedHint')}</p>
+                      {/* 固定了种子又要一次做多张：同一个种子、同一条提示词，引擎多半给同一份 —— 说清楚，别让人以为会得到几张不同的 */}
+                      {seed !== undefined && count > 1 ? (
+                        <p className="mt-1 text-[11.5px] leading-snug text-amber-500">{t('canvas.make.seedWithCount')}</p>
+                      ) : null}
+                    </div>
+                  ) : null}
                 </div>
               </Popover>
             </>
