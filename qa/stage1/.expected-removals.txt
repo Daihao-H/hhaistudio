@@ -14,3 +14,43 @@ apps/desktop/src/update-menu.mjs             # P0-3 移除自动更新
 apps/desktop/src/update-menu.test.mjs        # P0-3 移除自动更新
 apps/desktop/src/update-schedule.mjs         # P0-3 移除自动更新
 apps/desktop/src/update-schedule.test.mjs    # P0-3 移除自动更新
+
+# 2026-12-03（Chief）登记：1.0.11 在途的有意删除，不是复制遗漏。
+# ① 26 个上游 provider 实现与测试（azure / brave / cartesia / elevenlabs / fal / groq /
+#    inworld / keenable / mimo / pexels / pixabay / tavily / web + 各自 .test.mjs）：
+#    provider 层已重构为统一契约（providers/common.mjs + contract.mjs + index.mjs），这些实现文件
+#    不再存在；全仓对它们的引用已 grep 0 命中，providers 相关测试全过。
+# ② 5 个上游示例素材文件（packages/openfilm/examples-index/ 4 件 + scripts/sync-examples.mjs）：
+#    示例同步机制下线；examples.mjs 仍读 examples-index/ 目录，缺失即无内置示例，不报错。
+# 判据不变：未列入本清单的缺失仍然判 FAIL。
+packages/openfilm/studio/server/providers/azure.mjs
+packages/openfilm/studio/server/providers/azure.test.mjs
+packages/openfilm/studio/server/providers/brave.mjs
+packages/openfilm/studio/server/providers/brave.test.mjs
+packages/openfilm/studio/server/providers/cartesia.mjs
+packages/openfilm/studio/server/providers/cartesia.test.mjs
+packages/openfilm/studio/server/providers/elevenlabs.mjs
+packages/openfilm/studio/server/providers/elevenlabs.test.mjs
+packages/openfilm/studio/server/providers/fal.mjs
+packages/openfilm/studio/server/providers/fal.test.mjs
+packages/openfilm/studio/server/providers/groq.mjs
+packages/openfilm/studio/server/providers/groq.test.mjs
+packages/openfilm/studio/server/providers/inworld.mjs
+packages/openfilm/studio/server/providers/inworld.test.mjs
+packages/openfilm/studio/server/providers/keenable.mjs
+packages/openfilm/studio/server/providers/keenable.test.mjs
+packages/openfilm/studio/server/providers/mimo.mjs
+packages/openfilm/studio/server/providers/mimo.test.mjs
+packages/openfilm/studio/server/providers/pexels.mjs
+packages/openfilm/studio/server/providers/pexels.test.mjs
+packages/openfilm/studio/server/providers/pixabay.mjs
+packages/openfilm/studio/server/providers/pixabay.test.mjs
+packages/openfilm/studio/server/providers/tavily.mjs
+packages/openfilm/studio/server/providers/tavily.test.mjs
+packages/openfilm/studio/server/providers/web.mjs
+packages/openfilm/studio/server/providers/web.test.mjs
+packages/openfilm/examples-index/SOURCE
+packages/openfilm/examples-index/examples.json
+packages/openfilm/examples-index/one-prompt/look.jpg
+packages/openfilm/examples-index/openfilm-intro/look.jpg
+scripts/sync-examples.mjs

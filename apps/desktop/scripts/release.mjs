@@ -154,11 +154,42 @@ const buildEnv = { ...process.env, HHAI_LOCALE_ONLY: localeOnly ? '1' : '0', HHA
 console.log(`Locale: ${localeOnly ? 'zh-CN only (HHAI_LOCALE_ONLY=1)' : 'all languages (HHAI_LOCALE_ONLY=0)'}`);
 console.log(`Templates: ${hideTemplates ? 'hidden (HHAI_HIDE_TEMPLATES=1)' : 'shown (HHAI_HIDE_TEMPLATES=0)'}`);
 
+/* One generation of assets: `index-<hash>.js` twice means two builds' chunks sit in the same folder. The older ones are
+   dead weight in the installer, and a word that has been fixed in the source still sits in them — which is what kept
+   the locale gate red on a leak that was already gone from the source. The build stops here rather than shipping it. */
+function assertOneAssetGeneration(dir, label) {
+  const assets = join(dir, 'assets');
+  if (!existsSync(assets)) return;
+  const seen = new Map();
+  for (const name of readdirSync(assets)) {
+    const m = /^(.*)-[A-Za-z0-9_-]{8}\.([A-Za-z0-9]+)$/.exec(name);
+    if (!m) continue;
+    const key = `${m[1]}.${m[2]}`;
+    seen.set(key, (seen.get(key) ?? 0) + 1);
+  }
+  const doubled = [...seen.entries()].filter(([, n]) => n > 1).map(([key]) => key);
+  if (doubled.length) {
+    throw new Error(
+      `${label} holds more than one generation of assets (${doubled.join(', ')}): the older build's files would go into ` +
+      'the installer as dead weight, and a word already fixed in the source would still sit in them. Empty the folder ' +
+      'before the build.'
+    );
+  }
+}
+
 /* 1. the window's page, and Studio's editor for the package */
 const vite = join(dirname(require.resolve('vite/package.json')), 'bin', 'vite.js');
 run(process.execPath, [vite, 'build', '--config', 'shell/vite.config.ts', '--logLevel', 'warn'], { cwd: desktop, env: buildEnv });
-/* the old assets stay: a Studio already running from this checkout keeps loading the pages it has open */
-run(process.execPath, [vite, 'build', '--config', 'studio/ui/vite.config.ts', '--emptyOutDir=false', '--logLevel', 'warn'], { cwd: protocol, env: buildEnv });
+/* Studio's editor is built into the source tree's studio/ui/dist, and `npm pack --ignore-scripts` (2.) takes that
+   folder as it is — so every file left in it goes into the installer. The build therefore empties the folder first:
+   one generation of assets only.
+   It used to keep the old files (`--emptyOutDir=false`) so that a Studio already running from this checkout would
+   not lose the pages it has open. The price was paid by every person who installed the app: each earlier build's
+   chunks went into the installer as dead weight (about 3 MB in 1.0.11), and a word that had been fixed in the
+   source still sat in the older chunk — which kept the locale gate (1.10.1) red for no reason. */
+run(process.execPath, [vite, 'build', '--config', 'studio/ui/vite.config.ts', '--logLevel', 'warn'], { cwd: protocol, env: buildEnv });
+assertOneAssetGeneration(join(protocol, 'studio/ui/dist'), 'studio/ui/dist');
+assertOneAssetGeneration(join(desktop, 'shell/dist'), 'shell/dist');
 
 /* 2. the stage */
 rmSync(work, { recursive: true, force: true });
@@ -209,6 +240,10 @@ const offLock = versionsOffLock(lockedTree, join(stage, 'node_modules'));
 if (offLock.length) {
   throw new Error(`The installer's packages are not the lockfile's:\n${offLock.map((p) => `  ${p.name} ${p.version} (locked: ${p.locked.join(', ')})`).join('\n')}`);
 }
+/* what actually ships: the staged openfilm package carries the UI that `npm pack` took from the source tree, and the
+   window's page is copied from shell/dist. One generation of assets in both — see assertOneAssetGeneration. */
+assertOneAssetGeneration(join(stage, 'node_modules', 'openfilm', 'studio', 'ui', 'dist'), 'the staged openfilm package');
+assertOneAssetGeneration(join(stage, 'shell', 'dist'), 'the staged shell');
 /* the build's product file (no update feed is written into it — this edition has no auto-update) */
 cpSync(productFile, join(stage, 'node_modules/openfilm/product.json'));
 /* 2e. the cutout model, with the app: BiRefNet Lite and the onnxruntime it runs on (library/models/).

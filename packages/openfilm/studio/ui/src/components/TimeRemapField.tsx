@@ -97,35 +97,34 @@ export function TimeRemapField({ t, remap, sourceLength, lengthMs, onCommit, onP
   const currentDuration = Math.max(0, Number.isFinite(lengthMs) ? lengthMs / 1000 : 0);
   const graph = TIME_REMAP_GRAPH;
 
-  const text = (key: string, fallback: string) => {
-    const value = t(key);
-    return value && value !== key ? value : fallback;
-  };
+  /* 词条一律走 t()：查不到时它先回落到中文表（中文-only 构建里 FALLBACK_WORDS 就是 zh-CN），
+     再不行就回落到键名本身（见 i18n/index.ts 的 lookup）。
+     组件里不再硬写英文兜底串 —— 那些串会跟着打进中文产物，是 1.10.1「非中文词包独有长句」的命中源。 */
   const labels = {
-    title: text('inspector.timeRemap', 'Time Remap'),
-    graph: text('inspector.timeRemapGraph', 'Output time to source time curve'),
-    enable: text('inspector.timeRemapEnable', 'Enable time remap'),
-    interpolation: text('inspector.timeRemapInterpolation', 'Interpolation'),
-    nearest: text('inspector.timeRemapNearest', 'Nearest'),
-    blend: text('inspector.timeRemapBlend', 'Blend'),
-    optical: text('inspector.timeRemapOptical', 'Optical'),
-    audio: text('inspector.timeRemapAudioFollow', 'Audio follows remap'),
-    reset: text('inspector.timeRemapReset', 'Reset to 100%'),
-    copyCurve: text('inspector.timeRemapCopyCurve', 'Copy curve'),
-    resetPrevious: text('inspector.timeRemapResetPrevious', 'Reset preceding segment'),
-    resetNext: text('inspector.timeRemapResetNext', 'Reset following segment'),
-    opticalFallback: text('inspector.timeRemapOpticalFallback', 'Optical flow falls back to frame blending in the current preview and export.'),
-    hint: text('inspector.timeRemapHint', 'X is output time; Y is source time. Ctrl+click adds a point. Ctrl/Cmd+click a point toggles selection; Shift+click selects a range. Ctrl/Cmd+C and V copy and paste selected keyframes. Drag selected points or blue handles; Delete removes interior points; endpoints are protected.'),
-    output: text('inspector.timeRemapOutput', 'Output'),
-    source: text('inspector.timeRemapSource', 'Source'),
-    keyframe: text('inspector.timeRemapKeyframe', 'Keyframe'),
-    inHandle: text('inspector.timeRemapInHandle', 'In handle'),
-    outHandle: text('inspector.timeRemapOutHandle', 'Out handle'),
-    preset: text('inspector.timeRemapPreset', 'Speed preset'),
-    choosePreset: text('inspector.timeRemapChoosePreset', 'Apply speed preset'),
-    smooth: text('inspector.timeRemapSmooth', 'Smooth tangents'),
-    exportCurve: text('inspector.timeRemapExportCurve', 'Export curve PNG'),
-    exportFailed: text('inspector.timeRemapExportFailed', 'Could not export the curve image.'),
+    title: t('inspector.timeRemap'),
+    graph: t('inspector.timeRemapGraph'),
+    enable: t('inspector.timeRemapEnable'),
+    interpolation: t('inspector.timeRemapInterpolation'),
+    nearest: t('inspector.timeRemapNearest'),
+    blend: t('inspector.timeRemapBlend'),
+    optical: t('inspector.timeRemapOptical'),
+    audio: t('inspector.timeRemapAudioFollow'),
+    reset: t('inspector.timeRemapReset'),
+    copyCurve: t('inspector.timeRemapCopyCurve'),
+    resetPrevious: t('inspector.timeRemapResetPrevious'),
+    resetNext: t('inspector.timeRemapResetNext'),
+    opticalFallback: t('inspector.timeRemapOpticalFallback'),
+    hint: t('inspector.timeRemapHint'),
+    output: t('inspector.timeRemapOutput'),
+    source: t('inspector.timeRemapSource'),
+    keyframe: t('inspector.timeRemapKeyframe'),
+    inHandle: t('inspector.timeRemapInHandle'),
+    outHandle: t('inspector.timeRemapOutHandle'),
+    preset: t('inspector.timeRemapPreset'),
+    choosePreset: t('inspector.timeRemapChoosePreset'),
+    smooth: t('inspector.timeRemapSmooth'),
+    exportCurve: t('inspector.timeRemapExportCurve'),
+    exportFailed: t('inspector.timeRemapExportFailed'),
   };
 
   const select = React.useCallback((next: string | null) => {
