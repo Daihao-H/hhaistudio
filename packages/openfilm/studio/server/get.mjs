@@ -152,13 +152,14 @@ export const VERBS = /** @type {Record<string, VerbSpec>} */ ({
       audio: { value: 'path', path: 'speech' }, voice: { value: 'path', path: 'speech' } },
   },
   'seed-audio': {
-    help: 'Doubao Seed Audio 1.5: --mode text makes audio from a script (which may carry [2.7s:5.7s]"line" timings), --mode dub speaks lines with a project video and recordings as voice references (@音频1 names the first), --mode translate dubs a project video into --target-language and lands the dubbed video with both subtitle tracks. A video must be public to the service: up to 6 minutes, fetched from a temporary public link when one is available, never sent inline. Returns src, dur and mode for each sound (and the dubbed video).',
-    dir: 'assets/audio/seed-audio', timeoutSec: 900,
+    help: 'Doubao Seed Audio 1.5: --mode text makes audio from a script (which may carry [2.7s:5.7s]"line" timings), --mode dub speaks lines with a project video and recordings as voice references (@音频1 names the first), --mode translate dubs a project video into --target-language and lands the dubbed video with both subtitle tracks. A project video (4–360 s, mp4/mov) is uploaded with your ARK_API_KEY to the Ark Files API and fetched back from a temporary address; --video-url skips that upload with a public HTTP(S)/tos:// address. Returns src, dur and mode for each sound (and the dubbed video).',
+    dir: 'assets/audio/seed-audio', timeoutSec: 1200,
     options: {
       out,
       mode: { value: 'mode', required: true, choices: ['text', 'dub', 'translate'] },
       text: { value: 'text' },
       video: { value: 'path', path: 'clip' },
+      'video-url': { value: 'url' },
       'ref-audio': { value: 'path', path: 'speech', repeat: true },
       'target-language': { value: 'code' },
       format: { value: 'format', choices: ['wav', 'mp3', 'pcm', 'ogg_opus'], default: 'wav' },

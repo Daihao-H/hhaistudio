@@ -10,7 +10,8 @@
  * make a temporary public address for a project file (`ctx.link`) it is used; with a person's own key there is usually
  * nowhere to put one, and the run says so instead of inventing an address. Reference recordings may go inline.
  */
-import { billedBy, call, dataUri, download, landing, list, mediaSeconds, mp3Seconds, mp4Facts, needed, number, serviceUrl, text, wavSeconds } from './common.mjs';
+import { basename, extname } from 'node:path';
+import { billedBy, call, dataUri, download, landing, list, mediaSeconds, mimeOf, mp3Seconds, mp4Facts, needed, notes, number, serviceUrl, sleep, text, wavSeconds } from './common.mjs';
 
 /** @typedef {import('./contract.mjs').RunContext} RunContext */
 /** @typedef {import('./contract.mjs').RunResult} RunResult */
@@ -25,7 +26,14 @@ const MODES = /** @type {const} */ (['text', 'dub', 'translate']);
 const INCLUDES = /** @type {const} */ (['video_url', 'subtitles.srt', 'subtitles.jsonl', 'subtitles_source.srt', 'subtitles_source.jsonl']);
 const FORMATS = /** @type {Record<string, string>} */ ({ wav: 'wav', mp3: 'mp3', pcm: 'pcm', ogg_opus: 'ogg' });
 const MAX_VIDEO_SEC = 6 * 60;
-const TIMEOUT_MS = 900_000;
+const MIN_VIDEO_SEC = 4;
+const MAX_VIDEO_BYTES = 200 * 1024 * 1024; /* a video fetched from an HTTP(S) address: 200 MB */
+const MAX_AUDIO_BYTES = 15 * 1024 * 1024;
+const MAX_TEXT_CHARS = 10_000;
+const TIMEOUT_MS = 1_200_000; /* video dubbing takes minutes */
+
+/** The Ark Files API upload/poll knobs, shortening only in tests. */
+export const filePolling = { intervalMs: 1500, timeoutMs: 60_000 };
 
 /** A flag as an optional number. */
 const amount = (/** @type {unknown} */ v) => { const n = number(v); return n === null ? undefined : n; };
@@ -36,23 +44,116 @@ const hasRates = (/** @type {Record<string, unknown>} */ args) => Object.values(
 /** A future stem-separation run refuses the same dials as video dubbing. */
 const separating = (/** @type {Record<string, unknown>} */ args) => args.stem === true || ['stem', 'separate', 'stem-separate'].includes(text(args.mode));
 
-/** A video longer than six minutes is refused before anything is submitted. @param {number | null} seconds */
+/** Ark takes videos from 4 to 360 seconds. Refuse anything outside before anything is submitted. @param {number | null} seconds */
 export function checkVideoLength(seconds) {
-  if (seconds !== null && Number.isFinite(seconds) && seconds > MAX_VIDEO_SEC) {
-    throw new Error(`--video: Doubao Seed Audio takes videos up to 6 minutes; this one is ${Math.round(seconds)} s. Cut a shorter clip first. Nothing was submitted.`);
+  if (seconds === null || !Number.isFinite(seconds)) return;
+  if (seconds < MIN_VIDEO_SEC) throw new Error(`--video: Seed Audio takes videos from ${MIN_VIDEO_SEC} to ${MAX_VIDEO_SEC} seconds; this one is ${Math.round(seconds)} s. Use a longer clip. Nothing was submitted.`);
+  if (seconds > MAX_VIDEO_SEC) throw new Error(`--video: Seed Audio takes videos from ${MIN_VIDEO_SEC} to ${MAX_VIDEO_SEC} seconds; this one is ${Math.round(seconds)} s. Cut a shorter clip first. Nothing was submitted.`);
+}
+
+/** A public address Ark will accept for a video: HTTP(S) or TOS, never a local path or base64. */
+const publicVideoUrl = (/** @type {string} */ url) => /^https?:\/\//i.test(url) || /^tos:\/\//i.test(url);
+
+/** A temporary download address, as Ark's Files API answers it: https, or the configured origin (a local test proxy). */
+function usableDownloadUrl(/** @type {string} */ url, /** @type {string} */ origin) {
+  try {
+    const at = new URL(url);
+    return at.protocol === 'https:' || (at.protocol === 'http:' && at.origin === new URL(origin).origin);
+  } catch { return false; }
+}
+
+/** The key error, named for the person, wherever it happened (generation or upload). */
+function keyError(/** @type {unknown} */ e, /** @type {string} */ what) {
+  if (/did not accept your key/.test(/** @type {Error} */ (e).message)) {
+    return new Error(`${NAME} did not accept ARK_API_KEY (401/403) while ${what}. Set a valid Ark API key in Studio (the HHAIStudio logo at the top left, Settings → Services) or in ARK_API_KEY, and check that this account has Seed Audio access.`);
+  }
+  return e;
+}
+
+/**
+ * Upload a project video to Ark's own Files API with the person's ARK_API_KEY, then wait for the managed file to
+ * become active and use its temporary `download_url` as the video input. No TOS account or public address is needed.
+ * @param {string} path @param {RunContext} ctx
+ * @returns {Promise<{ url: string, notes: string[] }>}
+ */
+async function uploadVideo(path, ctx) {
+  const bytes = await ctx.read(path);
+  const b = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  if (!b.length) throw new Error(`--video ${path} is empty; nothing was uploaded.`);
+  if (b.length > MAX_VIDEO_BYTES) throw new Error(`--video ${path} is ${Math.round(b.length / 1024 / 1024)} MB. Seed Audio takes videos under 200 MB from an HTTP(S) address. Nothing was uploaded.`);
+  const ext = extname(path).slice(1).toLowerCase();
+  if (ext !== 'mp4' && ext !== 'mov') throw new Error(`--video ${path}: Seed Audio takes mp4 or mov videos, not .${ext || '?'}. Nothing was uploaded.`);
+  if (b.toString('ascii', 4, 8) !== 'ftyp' && b.toString('ascii', 4, 8) !== 'moov') throw new Error(`--video ${path} is not an mp4/mov file (its header says otherwise). Nothing was uploaded.`);
+  /** @type {string[]} */
+  const unverified = [];
+  const facts = mp4Facts(bytes);
+  if (facts?.w && facts?.h) {
+    const { w, h } = facts;
+    const ratio = w / h;
+    const pixels = w * h;
+    if (w < 300 || w > 6000 || h < 300 || h > 6000 || ratio < 0.4 || ratio > 2.5 || pixels < 172_800 || pixels > 2_086_876 || ![360, 480, 720, 1080].includes(h)) {
+      throw new Error(`--video ${path}: Seed Audio takes 360p/480p/720p/1080p videos, 300–6000 px a side, aspect 0.4–2.5 and 172,800–2,086,876 pixels; this one is ${w}×${h}. Nothing was uploaded.`);
+    }
+  } else unverified.push('video resolution could not be read, so its size and aspect ratio were not checked');
+  unverified.push('frame rate could not be read, so the 12–60 FPS limit was not checked');
+
+  const origin = serviceUrl('ARK', ORIGIN);
+  const form = new FormData();
+  form.append('purpose', 'user_data');
+  form.append('file', new Blob([new Uint8Array(bytes)], { type: mimeOf(path) }), basename(path));
+  /** @type {Response} */
+  let made;
+  try {
+    made = await call(NAME, `${origin}/api/v3/files`, { method: 'POST', redirect: 'error', headers: { authorization: `Bearer ${ctx.key}` }, body: form }, ctx);
+  } catch (e) { throw keyError(e, 'uploading the video'); }
+  /** @type {any} */
+  let started;
+  try { started = await made.json(); } catch { throw new Error(`${NAME} answered without JSON when uploading ${path}. Nothing was submitted.`); }
+  const id = text(started?.id);
+  if (!id) throw new Error(`${NAME} accepted ${path} for upload but gave no file id. Nothing was submitted.`);
+
+  const deadline = Date.now() + filePolling.timeoutMs;
+  for (;;) {
+    /** @type {Response} */
+    let detail;
+    try { detail = await call(NAME, `${origin}/api/v3/files/${encodeURIComponent(id)}`, { headers: { authorization: `Bearer ${ctx.key}` }, redirect: 'error' }, ctx); }
+    catch (e) { throw keyError(e, 'checking the uploaded video'); }
+    /** @type {any} */
+    let info;
+    try { info = await detail.json(); } catch { throw new Error(`${NAME} answered without JSON while checking the uploaded video. Nothing was submitted.`); }
+    if (info?.status === 'active') {
+      const url = text(info.download_url);
+      if (!usableDownloadUrl(url, origin)) throw new Error(`--video ${path}: Ark made the uploaded file active but gave no usable download_url (a temporary HTTPS address, 24 h / 100 downloads). Pass a public address with --video-url or configure TOS; nothing was submitted.`);
+      return { url, notes: unverified };
+    }
+    if (info?.status === 'failed') throw new Error(`${NAME} could not prepare the uploaded video ${path}: ${text(info?.error?.message ?? info?.message) || 'the service said failed'}. Nothing was submitted.`);
+    if (ctx.signal.aborted) throw ctx.signal.reason;
+    if (Date.now() >= deadline) throw new Error(`${NAME} did not finish preparing ${path} within ${Math.round(filePolling.timeoutMs / 1000)} s. Nothing was submitted; try a smaller video or pass a public address with --video-url.`);
+    await sleep(filePolling.intervalMs, ctx.signal);
   }
 }
 
 /**
- * A project video as an address Ark can fetch: the run's temporary public HTTPS address when it can make one, else a
- * plain sentence saying what is needed. Never base64, never a guessed address.
- * @param {string} path @param {RunContext} ctx
+ * A project video as an address Ark can fetch: an explicit public URL first, then a temporary link when the run can
+ * make one, then Ark's own Files API (upload with the same key, poll to active, use the temporary download_url).
+ * Never base64, never a guessed address.
+ * @param {string} path @param {Record<string, unknown>} args @param {RunContext} ctx
+ * @returns {Promise<{ url: string, notes: string[] }>}
  */
-export async function videoAddress(path, ctx) {
-  const made = typeof ctx.link === 'function' ? text(await ctx.link(path)) : '';
-  if (!made) throw new Error(`--video ${path}: Seed Audio fetches a video from a public HTTP(S) address or a tos:// URI, not from base64. With your own ARK_API_KEY this Studio has nowhere to put a project file online, so nothing was submitted. Make a temporary public link available to this run (ctx.link), or add your own TOS upload in providers/doubao-ark.mjs.`);
-  if (!/^https?:\/\//i.test(made) && !/^tos:\/\//i.test(made)) throw new Error(`--video ${path}: the address made for this project file is neither HTTP(S) nor tos://; Seed Audio would refuse it. Nothing was submitted.`);
-  return made;
+export async function videoAddress(path, args, ctx) {
+  const given = text(args['video-url']);
+  if (given) {
+    if (!publicVideoUrl(given)) throw new Error(`--video-url ${given}: Seed Audio takes a public HTTP(S) address or a tos:// URI, not a local path or base64. Nothing was submitted.`);
+    return { url: given, notes: [] };
+  }
+  if (typeof ctx.link === 'function') {
+    const made = text(await ctx.link(path));
+    if (made) {
+      if (!publicVideoUrl(made)) throw new Error(`--video ${path}: the address made for this project file is neither HTTP(S) nor tos://; Seed Audio would refuse it. Nothing was submitted.`);
+      return { url: made, notes: [] };
+    }
+  }
+  return uploadVideo(path, ctx);
 }
 
 /** A reference recording as an address: the temporary link when there is one, otherwise inline base64 (which Ark takes). */
@@ -64,6 +165,23 @@ async function audioAddress(/** @type {string} */ path, /** @type {RunContext} *
     } catch { /* no link for this file: Ark also takes reference audio inline */ }
   }
   return dataUri(path, ctx);
+}
+
+/**
+ * A reference recording as an address Ark accepts, after the service's own limits: wav/mp3, 2–30 s, 15 MB, at most
+ * six segments and 180 s in all (checked by the caller).
+ * @param {string} path @param {RunContext} ctx
+ * @returns {Promise<{ url: string, dur: number }>}
+ */
+async function referenceAudio(path, ctx) {
+  const bytes = await ctx.read(path);
+  const b = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  if (b.length > MAX_AUDIO_BYTES) throw new Error(`--ref-audio ${path} is ${Math.round(b.length / 1024 / 1024)} MB; Seed Audio takes at most 15 MB per recording. Nothing was submitted.`);
+  const ext = extname(path).slice(1).toLowerCase();
+  if (ext !== 'wav' && ext !== 'mp3') throw new Error(`--ref-audio ${path}: Seed Audio takes wav or mp3 reference recordings, not .${ext || '?'}. Nothing was submitted.`);
+  const dur = ext === 'wav' ? wavSeconds(bytes) : mp3Seconds(bytes);
+  if (dur === null || dur < 2 || dur > 30) throw new Error(`--ref-audio ${path}: Seed Audio takes 2–30 s recordings; this one is ${dur === null ? 'not a readable wav/mp3' : `${Math.round(dur)} s`}. Nothing was submitted.`);
+  return { url: await audioAddress(path, ctx), dur };
 }
 
 /**
@@ -82,6 +200,7 @@ export function buildRequestBody(args, media = {}) {
   if (mode === 'translate' && !media.videoUrl) throw new Error('--video is required in translate mode.');
   if (mode === 'translate' && !target) throw new Error('--target-language is required in translate mode (a code such as fr).');
   if (mode !== 'translate' && !script) throw new Error('--text is required in text and dub mode.');
+  if (Array.from(script).length > MAX_TEXT_CHARS) throw new Error(`--text is ${Array.from(script).length} characters; Seed Audio takes at most ${MAX_TEXT_CHARS} per request. Nothing was submitted.`);
   if ((mode === 'translate' || separating(args)) && hasRates(args)) throw new Error(`--speech-rate, --loudness-rate and --pitch-rate: Seed Audio does not take these in ${separating(args) ? 'stem separation' : `${mode} mode`} (video dubbing and stem separation). Leave them out; --sample-rate still applies.`);
 
   /** @type {Record<string, unknown>[]} */
@@ -182,14 +301,35 @@ export default {
     landing(DIR, out, 'wav'); /* check the landing name before spending anything */
     const mode = text(args.mode);
     const video = text(args.video);
+    const givenUrl = text(args['video-url']);
     const timed = { ...ctx, signal: AbortSignal.any([ctx.signal, AbortSignal.timeout(TIMEOUT_MS)]) };
 
-    /* the six-minute rule is checked on the project file, before any address is made or any request is sent */
+    /* the 4–360 s rule is checked on the project file, before any address is made or any request is sent */
     if (video && (mode === 'dub' || mode === 'translate')) checkVideoLength(await mediaSeconds(ctx.root, video));
-    const videoUrl = video && (mode === 'dub' || mode === 'translate') ? await videoAddress(video, timed) : '';
+    /** @type {string[]} */
+    const unverified = [];
+    let videoUrl = '';
+    if (mode === 'dub' || mode === 'translate') {
+      if (mode === 'translate' && !video && !givenUrl) throw new Error('--video is required in translate mode (or give a public address with --video-url).');
+      if (video || givenUrl) {
+        const made = await videoAddress(video, args, timed);
+        videoUrl = made.url;
+        unverified.push(...made.notes);
+      }
+    }
     /** @type {string[]} */
     const audioUrls = [];
-    if (mode === 'dub') for (const path of list(args['ref-audio'])) audioUrls.push(await audioAddress(path, timed));
+    if (mode === 'dub') {
+      const refs = list(args['ref-audio']);
+      if (refs.length > 6) throw new Error(`--ref-audio: Seed Audio takes at most 6 reference recordings (voice ids included); ${refs.length} were given. Nothing was submitted.`);
+      let total = 0;
+      for (const path of refs) {
+        const one = await referenceAudio(path, timed);
+        total += one.dur;
+        audioUrls.push(one.url);
+      }
+      if (total > 180) throw new Error(`--ref-audio: Seed Audio takes at most 180 s of reference recordings in all; these add up to ${Math.round(total)} s. Nothing was submitted.`);
+    }
     const body = buildRequestBody(args, { videoUrl, audioUrls });
 
     /** @type {Response} */
@@ -198,10 +338,7 @@ export default {
       res = await callGeneration(`${serviceUrl('ARK', ORIGIN)}${ENDPOINT}`, body, ctx.key, timed);
     } catch (e) {
       if (/** @type {{ code?: string }} */ (e)?.code === 'balance') throw e;
-      if (/did not accept your key/.test(/** @type {Error} */ (e).message)) {
-        throw new Error(`${NAME} did not accept ARK_API_KEY (401/403). Set a valid Ark API key in Studio (the HHAIStudio logo at the top left, Settings → Services) or in ARK_API_KEY, and check that this account has Seed Audio access.`);
-      }
-      throw e;
+      throw keyError(e, 'generating the audio');
     }
     /** @type {any} */
     let answer;
@@ -264,6 +401,7 @@ export default {
         ...(mode === 'translate' ? { target_language: text(args['target-language']) } : {}),
         ...(body.include ? { include: body.include } : {}),
         output_format: body.output_format, watermark: body.watermark,
+        ...notes(unverified),
       },
       cost: billedBy(NAME),
     };

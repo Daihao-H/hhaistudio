@@ -2,46 +2,62 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import ark, { buildRequestBody, checkVideoLength, videoAddress } from './doubao-ark.mjs';
+import ark, { buildRequestBody, checkVideoLength, filePolling, videoAddress } from './doubao-ark.mjs';
 
 const KEY = 'ark-test-0123456789';
 const GENERATION = '/api/v3/contents/generations';
+const FILES = '/api/v3/files';
+const FILE_ID = 'file-test-1';
 
-/** A local stand-in for Ark: the generation POST is answered by `reply`, artifacts by fixed fixtures. */
-let server, base;
+/** A local stand-in for Ark: the generation POST, the Files API upload/poll, and the artifact fixtures. */
+let server, base, root, videoBytes;
 let reply = () => [200, {}];
+let fileStatus = 'active', fileDownload = true;
 const seen = [];
 
 before(async () => {
+  root = mkdtempSync(join(tmpdir(), 'ark-fixture-'));
+  mkdirSync(join(root, 'assets/video'), { recursive: true });
+  const video = join(root, 'assets/video/clip.mp4');
+  execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'color=c=gray:s=640x360:r=24:d=5', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', video]);
+  videoBytes = new Uint8Array(readFileSync(video));
+
   server = createServer(async (req, res) => {
     const chunks = [];
     for await (const c of req) chunks.push(c);
-    const call = { method: req.method, url: new URL(req.url, 'http://x'), headers: req.headers, body: Buffer.concat(chunks).toString() };
+    const call = { method: req.method, url: new URL(req.url, 'http://x'), headers: req.headers, body: Buffer.concat(chunks) };
     seen.push(call);
     const path = call.url.pathname;
     let status = 200, body = Buffer.from(''), type = 'application/json';
     if (path === GENERATION) {
       const answer = await reply(call);
       status = answer[0]; body = Buffer.isBuffer(answer[1]) ? answer[1] : Buffer.from(JSON.stringify(answer[1])); type = answer[2] ?? 'application/json';
-    } else if (path === '/artifact/audio') { body = wavBytes(); type = 'audio/wav'; }
-    else if (path === '/artifact/audio-2') { body = wavBytes(); type = 'audio/wav'; }
+    } else if (path === FILES && req.method === 'POST') {
+      body = Buffer.from(JSON.stringify({ object: 'file', id: FILE_ID, status: 'processing', mime_type: 'video/mp4' }));
+    } else if (path === `${FILES}/${FILE_ID}` && req.method === 'GET') {
+      body = Buffer.from(JSON.stringify(fileStatus === 'failed'
+        ? { id: FILE_ID, status: 'failed', error: { message: 'transcode failed' } }
+        : { id: FILE_ID, status: fileStatus, ...(fileDownload && fileStatus === 'active' ? { download_url: `${base}/artifact/uploaded-video` } : {}) }));
+    } else if (path === '/artifact/audio' || path === '/artifact/audio-2') { body = wavBytes(2); type = 'audio/wav'; }
     else if (path === '/artifact/srt') { body = Buffer.from('1\n00:00:00,000 --> 00:00:01,000\nBonjour\n'); type = 'application/x-subrip'; }
     else if (path === '/artifact/jsonl') { body = Buffer.from('{"text":"Bonjour"}\n'); type = 'application/json'; }
-    else if (path === '/artifact/video') { body = Buffer.from('fake-mp4'); type = 'video/mp4'; }
+    else if (path === '/artifact/video' || path === '/artifact/uploaded-video') { body = Buffer.from('fake-mp4'); type = 'video/mp4'; }
     else { status = 404; body = Buffer.from('{"error":{"message":"expired"}}'); }
     res.writeHead(status, { 'content-type': type }).end(body);
   });
   await new Promise((done) => server.listen(0, '127.0.0.1', done));
   base = `http://127.0.0.1:${server.address().port}`;
   process.env.OPENFILM_ARK_URL = base;
+  filePolling.intervalMs = 5;
+  filePolling.timeoutMs = 600;
 });
-after(() => server.close());
+after(() => { server.close(); rmSync(root, { recursive: true, force: true }); });
 
-/** Two seconds of 24 kHz 16-bit mono WAV, so the landed duration can be measured. */
+/** Seconds of 24 kHz 16-bit mono WAV, so landed durations can be measured. */
 function wavBytes(sec = 2, rate = 24000) {
   const pcm = Buffer.alloc(sec * rate * 2);
   const b = Buffer.alloc(44 + pcm.length);
@@ -53,17 +69,20 @@ function wavBytes(sec = 2, rate = 24000) {
   return b;
 }
 
+const files = () => ({ 'assets/video/clip.mp4': videoBytes, 'assets/audio/vo/ref.wav': new Uint8Array(wavBytes(3)) });
 const ctx = (extra = {}) => ({
-  key: KEY, model: undefined, root: '/project', signal: new AbortController().signal, say: () => {},
-  read: async (path) => (path.endsWith('.wav') ? new Uint8Array([1, 2, 3]) : new Uint8Array([4, 5])),
+  key: KEY, model: undefined, root, signal: new AbortController().signal, say: () => {},
+  read: async (path) => files()[path] ?? new Uint8Array([4, 5]),
   ...extra,
 });
 const generation = () => seen.find((c) => c.url.pathname === GENERATION);
-const payload = () => JSON.parse(/** @type {{ body: string }} */ (generation()).body);
+const payload = () => JSON.parse(generation().body.toString());
+const uploaded = () => seen.filter((c) => c.url.pathname.startsWith(FILES));
 const withAudio = (extra = {}) => ({ content: { audios: [{ url: `${base}/artifact/audio` }], ...extra } });
+const reset = () => { seen.length = 0; fileStatus = 'active'; fileDownload = true; reply = () => [200, {}]; };
 
 test('text: one text item, no task polling, the audio downloaded and landed with its duration', async () => {
-  seen.length = 0;
+  reset();
   reply = () => [200, withAudio()];
   const result = await ark.run('seed-audio', { out: 'intro', mode: 'text', text: '[2.7s:5.7s]“你好”', include: ['subtitles.srt'] }, ctx());
   assert.equal(seen.filter((c) => c.url.pathname === GENERATION).length, 1, 'one synchronous call');
@@ -80,13 +99,11 @@ test('text: one text item, no task polling, the audio downloaded and landed with
   assert.deepEqual(result.cost, { note: 'billed by Doubao Ark to your key' });
 });
 
-test('dub: the video comes from a public link, the reference audio inline, and the three rate dials are sent', async () => {
-  seen.length = 0;
+test('dub: a temporary link is preferred, the validated reference audio goes inline, the rate dials are sent', async () => {
+  reset();
   reply = () => [200, withAudio({ audios: [{ url: `${base}/artifact/audio` }, { url: `${base}/artifact/audio-2` }] })];
   const linked = [];
-  const withLink = ctx({
-    link: async (path) => { linked.push(path); return path.endsWith('.mp4') ? 'https://relay.example/clip.mp4?sig=1' : ''; },
-  });
+  const withLink = ctx({ link: async (path) => { linked.push(path); return path.endsWith('.mp4') ? 'https://relay.example/clip.mp4?sig=1' : ''; } });
   const result = await ark.run('seed-audio', {
     out: 'dub', mode: 'dub', text: '@音频1 说：你好', video: 'assets/video/clip.mp4', 'ref-audio': ['assets/audio/vo/ref.wav'],
     'sample-rate': 24000, 'speech-rate': 1.1, 'loudness-rate': 0.9, 'pitch-rate': 1.05, watermark: true,
@@ -95,7 +112,7 @@ test('dub: the video comes from a public link, the reference audio inline, and t
   assert.deepEqual(body.content, [
     { type: 'text', text: '@音频1 说：你好' },
     { type: 'video_url', video_url: { url: 'https://relay.example/clip.mp4?sig=1' }, role: 'reference_video' },
-    { type: 'audio_url', audio_url: { url: 'data:audio/wav;base64,AQID' }, role: 'reference_audio' },
+    { type: 'audio_url', audio_url: { url: `data:audio/wav;base64,${Buffer.from(wavBytes(3)).toString('base64')}` }, role: 'reference_audio' },
   ]);
   assert.deepEqual(body.audio_config, { sample_rate: 24000, speech_rate: 1.1, loudness_rate: 0.9, pitch_rate: 1.05 });
   assert.equal(body.watermark, true);
@@ -103,10 +120,11 @@ test('dub: the video comes from a public link, the reference audio inline, and t
   assert.deepEqual(linked, ['assets/video/clip.mp4', 'assets/audio/vo/ref.wav']);
   assert.deepEqual(result.files.map((f) => f.path), ['assets/audio/seed-audio/dub.wav', 'assets/audio/seed-audio/dub_2.wav']);
   assert.equal(result.index[1].dur, 2);
+  assert.equal(uploaded().length, 0, 'a temporary link needs no Files API upload');
 });
 
-test('translate: dubbing config, both subtitle languages and the dubbed video all land', async () => {
-  seen.length = 0;
+test('translate: a project video is uploaded to the Files API, polled to active, and its download_url used', async () => {
+  reset();
   reply = () => [200, withAudio({
     subtitles: [{ url: `${base}/artifact/srt` }],
     subtitles_source: [{ url: `${base}/artifact/jsonl` }],
@@ -114,9 +132,17 @@ test('translate: dubbing config, both subtitle languages and the dubbed video al
   })];
   const result = await ark.run('seed-audio', {
     out: 'fr', mode: 'translate', video: 'assets/video/clip.mp4', 'target-language': 'fr', 'sample-rate': 24000,
-  }, ctx({ link: async () => 'https://relay.example/clip.mp4' }));
+  }, ctx());
+  const upload = uploaded();
+  assert.deepEqual(upload.map((c) => `${c.method} ${c.url.pathname}`), [`POST ${FILES}`, `GET ${FILES}/${FILE_ID}`], 'upload then poll');
+  assert.equal(upload[0].headers.authorization, `Bearer ${KEY}`);
+  assert.match(upload[0].body.toString(), /name="purpose"/);
+  assert.match(upload[0].body.toString(), /user_data/);
+  assert.match(upload[0].body.toString(), /name="file"; filename="clip.mp4"/);
+  assert.match(upload[0].body.toString(), /ftyp/, 'the project video bytes are sent');
+  assert.equal(upload[1].headers.authorization, `Bearer ${KEY}`);
   const body = payload();
-  assert.deepEqual(body.content, [{ type: 'video_url', video_url: { url: 'https://relay.example/clip.mp4' }, role: 'dubbing_video' }]);
+  assert.deepEqual(body.content, [{ type: 'video_url', video_url: { url: `${base}/artifact/uploaded-video` }, role: 'dubbing_video' }]);
   assert.deepEqual(body.dubbing_config, { target_language: 'fr' });
   assert.deepEqual(body.include, ['video_url', 'subtitles.srt', 'subtitles_source.srt']);
   assert.deepEqual(body.audio_config, { sample_rate: 24000 }, 'rate dials are not sent in translate');
@@ -131,49 +157,83 @@ test('translate: dubbing config, both subtitle languages and the dubbed video al
   assert.equal(result.receipt.target_language, 'fr');
   assert.equal(result.index[1].kind, 'video');
   assert.equal(result.index[1].mode, 'translate');
+  assert.match(result.receipt.notes.join(' '), /frame rate could not be read/);
+  assert.doesNotMatch(JSON.stringify(result.receipt), /ark-test-0123456789|\/api\/v3\/files/, 'no key or upload address in the receipt');
+});
+
+test('--video-url skips the upload and takes a public address as given', async () => {
+  reset();
+  reply = () => [200, withAudio()];
+  const args = { out: 'byurl', mode: 'translate', 'video-url': 'https://public.example/clip.mp4', 'target-language': 'fr' };
+  const result = await ark.run('seed-audio', args, ctx());
+  assert.equal(payload().content[0].video_url.url, 'https://public.example/clip.mp4');
+  assert.equal(uploaded().length, 0);
+  assert.equal(result.receipt.notes, undefined);
+  await assert.rejects(videoAddress('', { 'video-url': 'file:///project/clip.mp4' }, ctx()), /public HTTP\(S\) address or a tos:\/\/ URI/);
+  assert.equal((await videoAddress('', { 'video-url': 'tos://bucket/clip.mp4' }, ctx())).url, 'tos://bucket/clip.mp4');
 });
 
 test('an explicit --include replaces the defaults, and an unknown one is refused', () => {
-  assert.deepEqual(buildRequestBody({ mode: 'translate', 'target-language': 'fr', video: 'v', include: ['subtitles.jsonl'] }, { videoUrl: 'https://x/v' }).include, ['subtitles.jsonl']);
+  assert.deepEqual(buildRequestBody({ mode: 'translate', 'target-language': 'fr', include: ['subtitles.jsonl'] }, { videoUrl: 'https://x/v' }).include, ['subtitles.jsonl']);
   assert.throws(() => buildRequestBody({ mode: 'translate', 'target-language': 'fr', include: ['video.mp4'] }, { videoUrl: 'https://x/v' }), /--include is one of/);
 });
 
 test('the rate dials are refused in translate and stem separation before a request is made', async () => {
-  seen.length = 0;
-  const args = { out: 'x', mode: 'translate', video: 'assets/video/clip.mp4', 'target-language': 'fr', 'speech-rate': 1.2 };
-  await assert.rejects(ark.run('seed-audio', args, ctx({ link: async () => 'https://relay.example/clip.mp4' })), /--speech-rate.*does not take these in translate mode/);
+  reset();
+  const args = { out: 'x', mode: 'translate', 'video-url': 'https://public.example/clip.mp4', 'target-language': 'fr', 'speech-rate': 1.2 };
+  await assert.rejects(ark.run('seed-audio', args, ctx()), /--speech-rate.*does not take these in translate mode/);
   assert.throws(() => buildRequestBody({ mode: 'text', text: 'x', stem: true, 'pitch-rate': 0.8 }), /does not take these in stem separation/);
   assert.equal(seen.length, 0);
 });
 
-test('a video longer than six minutes is refused before a link is made or a request is sent', async () => {
-  const root = mkdtempSync(join(tmpdir(), 'ark-long-'));
-  try {
-    mkdirSync(join(root, 'assets/video'), { recursive: true });
-    execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'color=c=gray:s=16x16:r=1:d=361', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', join(root, 'assets/video/long.mp4')]);
-    seen.length = 0;
-    let linked = false;
-    await assert.rejects(ark.run('seed-audio', { out: 'x', mode: 'translate', video: 'assets/video/long.mp4', 'target-language': 'fr' },
-      ctx({ root, link: async () => { linked = true; return 'https://relay.example/clip.mp4'; } })), /up to 6 minutes; this one is 361 s/);
-    assert.equal(linked, false);
-    assert.equal(seen.length, 0);
-    checkVideoLength(360);
-    checkVideoLength(null);
-  } finally {
-    rmSync(root, { recursive: true, force: true });
+test('videos outside 4–360 s are refused before any upload or request', async () => {
+  reset();
+  for (const [sec, match] of [[361, /from 4 to 360 seconds; this one is 361 s/], [2, /from 4 to 360 seconds; this one is 2 s/]]) {
+    const dir = mkdtempSync(join(tmpdir(), 'ark-video-'));
+    try {
+      mkdirSync(join(dir, 'assets/video'), { recursive: true });
+      execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', `color=c=gray:s=16x16:r=1:d=${sec}`, '-c:v', 'libx264', '-pix_fmt', 'yuv420p', join(dir, 'assets/video/long.mp4')]);
+      seen.length = 0;
+      await assert.rejects(ark.run('seed-audio', { out: 'x', mode: 'translate', video: 'assets/video/long.mp4', 'target-language': 'fr' }, ctx({ root: dir })), match);
+      assert.equal(seen.length, 0, 'nothing was uploaded or submitted');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   }
+  checkVideoLength(4); checkVideoLength(360); checkVideoLength(null);
 });
 
-test('without a public address a project video is refused, never sent as base64 or an invented URL', async () => {
+test('Files API failures: failed status, no download_url and a polling timeout are all said plainly', async () => {
+  reset();
+  fileStatus = 'failed';
+  await assert.rejects(ark.run('seed-audio', { out: 'x', mode: 'translate', video: 'assets/video/clip.mp4', 'target-language': 'fr' }, ctx()), /could not prepare the uploaded video.*transcode failed/);
+  fileStatus = 'active'; fileDownload = false;
+  await assert.rejects(ark.run('seed-audio', { out: 'x', mode: 'translate', video: 'assets/video/clip.mp4', 'target-language': 'fr' }, ctx()), /no usable download_url.*--video-url/);
   seen.length = 0;
-  await assert.rejects(videoAddress('assets/video/clip.mp4', ctx()), /public HTTP\(S\) address or a tos:\/\/ URI.*nothing was submitted/);
-  await assert.rejects(videoAddress('assets/video/clip.mp4', ctx({ link: async () => 'file:///project/clip.mp4' })), /neither HTTP\(S\) nor tos:\/\//);
-  await assert.rejects(ark.run('seed-audio', { out: 'x', mode: 'translate', video: 'assets/video/clip.mp4', 'target-language': 'fr' }, ctx()), /nothing was submitted/);
+  fileStatus = 'processing';
+  await assert.rejects(ark.run('seed-audio', { out: 'x', mode: 'translate', video: 'assets/video/clip.mp4', 'target-language': 'fr' }, ctx()), /did not finish preparing/);
+  assert.equal(generation(), undefined, 'no generation request after a failed upload');
+  fileStatus = 'active'; fileDownload = true;
+});
+
+test('reference audio: at most six segments, each 2–30 s and under 15 MB', async () => {
+  reset();
+  const many = Array.from({ length: 7 }, () => 'assets/audio/vo/ref.wav');
+  await assert.rejects(ark.run('seed-audio', { out: 'x', mode: 'dub', text: 'hi', 'ref-audio': many }, ctx()), /at most 6 reference recordings/);
+  await assert.rejects(ark.run('seed-audio', { out: 'x', mode: 'dub', text: 'hi', 'ref-audio': ['assets/audio/vo/ref.wav'] }, ctx({ read: async () => new Uint8Array(wavBytes(1)) })), /2–30 s recordings/);
+  await assert.rejects(ark.run('seed-audio', { out: 'x', mode: 'dub', text: 'hi', 'ref-audio': ['assets/audio/vo/ref.ogg'] }, ctx()), /wav or mp3 reference recordings/);
+  assert.equal(generation(), undefined);
+});
+
+test('a prompt over 10,000 characters is refused before a request is made', async () => {
+  reset();
+  assert.throws(() => buildRequestBody({ mode: 'text', text: '汉'.repeat(10001) }), /at most 10000/);
+  await assert.rejects(ark.run('seed-audio', { out: 'x', mode: 'text', text: '汉'.repeat(10001) }, ctx()), /at most 10000/);
   assert.equal(seen.length, 0);
 });
 
 test('402 and 401 are said plainly, with the Ark top-up and key names', async () => {
-  seen.length = 0;
+  reset();
   reply = () => [402, { error: { message: 'out of balance' } }];
   await assert.rejects(ark.run('seed-audio', { out: 'x', mode: 'text', text: 'hi' }, ctx()), (e) => { assert.equal(e.code, 'balance'); return true; });
   reply = () => [401, { error: { message: 'invalid token' } }];
@@ -183,7 +243,7 @@ test('402 and 401 are said plainly, with the Ark top-up and key names', async ()
 });
 
 test('an expired artifact link is an explicit error, not a partial landing', async () => {
-  seen.length = 0;
+  reset();
   reply = () => [200, { content: { audios: [{ url: `${base}/artifact/gone` }] } }];
   await assert.rejects(ark.run('seed-audio', { out: 'x', mode: 'text', text: 'hi' }, ctx()), /could not download an audio result.*24 h \/ 100 downloads/);
   reply = () => [200, { content: {} }];
@@ -191,7 +251,7 @@ test('an expired artifact link is an explicit error, not a partial landing', asy
 });
 
 test('the mode and required flags are checked before anything is sent', async () => {
-  seen.length = 0;
+  reset();
   await assert.rejects(ark.run('seed-audio', { out: 'x', mode: 'text' }, ctx()), /--text is required/);
   await assert.rejects(ark.run('seed-audio', { out: 'x', mode: 'translate', 'target-language': 'fr' }, ctx()), /--video is required in translate mode/);
   await assert.rejects(ark.run('seed-audio', { out: 'x', mode: 'nope', text: 'hi' }, ctx()), /--mode is one of/);
@@ -199,22 +259,14 @@ test('the mode and required flags are checked before anything is sent', async ()
   assert.equal(seen.length, 0);
 });
 
-test('the verb contract: choices, defaults and project paths are enforced by checkArgs', async () => {
+test('the verb contract: choices, the video-url flag and project paths are enforced by checkArgs', async () => {
   const { checkArgs, VERBS } = await import('../get.mjs');
-  assert.equal(VERBS['seed-audio'].timeoutSec, 900);
+  assert.equal(VERBS['seed-audio'].timeoutSec, 1200);
   assert.equal(VERBS['seed-audio'].dir, 'assets/audio/seed-audio');
   await assert.rejects(checkArgs('/project', 'seed-audio', { out: 'x', mode: 'text', text: 'hi', format: 'flac' }), /--format is one of wav, mp3, pcm, ogg_opus/);
   await assert.rejects(checkArgs('/project', 'seed-audio', { out: 'x', mode: 'text', text: 'hi', bogus: '1' }), /seed-audio has no --bogus/);
   await assert.rejects(checkArgs('/project', 'seed-audio', { mode: 'text', text: 'hi' }), /needs --out <name>/);
-  const root = mkdtempSync(join(tmpdir(), 'ark-args-'));
-  try {
-    mkdirSync(join(root, 'assets/video'), { recursive: true });
-    execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'color=c=gray:s=16x16:r=1:d=2', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', join(root, 'assets/video/clip.mp4')]);
-    const args = await checkArgs(root, 'seed-audio', { out: 'dub', mode: 'dub', text: 'hi', video: 'assets/video/clip.mp4', include: ['subtitles.srt'] });
-    assert.equal(args.format, 'wav');
-    assert.deepEqual(args.include, ['subtitles.srt']);
-    await assert.rejects(checkArgs(root, 'seed-audio', { out: 'x', mode: 'translate', 'target-language': 'fr', video: 'assets/video/nope.mp4' }), /--video assets\/video\/nope.mp4 is not in the project/);
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
+  const args = await checkArgs(root, 'seed-audio', { out: 'dub', mode: 'translate', 'video-url': 'https://public.example/clip.mp4', 'target-language': 'fr' });
+  assert.equal(args['video-url'], 'https://public.example/clip.mp4');
+  await assert.rejects(checkArgs(root, 'seed-audio', { out: 'x', mode: 'translate', 'target-language': 'fr', video: 'assets/video/nope.mp4' }), /--video assets\/video\/nope.mp4 is not in the project/);
 });
