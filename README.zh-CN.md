@@ -41,7 +41,7 @@ npx skills add Daihao-H/hhaistudio
 > 给我的命令行工具做一支 20 秒的发布视频，带配乐。
 
 它会在 Studio 里打开这部片子，你能看着它一步步成形。如果你的智能体不支持 skill，就对它说：“运行
-`npx -y openfilm@latest`，按它打印的内容来做。”
+`npx -y hhai-studio@latest`，按它打印的内容来做。”
 
 也可以从 [Releases](https://github.com/Daihao-H/hhaistudio/releases) 下载 macOS 或 Windows 桌面版：就是 Studio，
 旁边多了一个对话窗口，接上你已有的智能体。它自带 ffmpeg 和无界面浏览器，不用另外安装。
@@ -55,7 +55,7 @@ OpenRouter、fal 等），或者登录 OpenFilm，不用自己的 key 也能生�
 
 ## 命令
 
-这些命令由你的智能体来运行；你也可以自己运行：`npx -y openfilm@latest <命令>`，或者先 `npm i -g openfilm`。
+这些命令由你的智能体来运行；你也可以自己运行：`npx -y hhai-studio@latest <命令>`，或者先 `npm i -g hhai-studio`。
 
 ```sh
 openfilm                          # 片子是什么，以及 OpenFilm 自带的技能：智能体从这里开始

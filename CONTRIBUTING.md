@@ -26,16 +26,16 @@ From the root:
 | `pnpm typecheck` | every package's types |
 | `pnpm build` | Studio's editor and the desktop app's window |
 | `pnpm audit:public` | what must not be in a public repository: secrets (gitleaks), home folders, paths out of the repository, prose in another language than English outside the translations, dependencies outside this workspace |
-| `pnpm check:pack` | packs `openfilm` as npm would get it, lists its files and checks them |
+| `pnpm check:pack` | packs `hhai-studio` as npm would get it, lists its files and checks them |
 | `pnpm changeset` | adds a changeset to your pull request (below, Releases) |
 
-`pnpm --filter <package> <script>` runs one package's script; the packages are `openfilm`, `@openfilm/shared` and
-`@openfilm/desktop`.
+`pnpm --filter <package> <script>` runs one package's script; the packages are `hhai-studio`, `@hhai-studio/shared` and
+`@hhai-studio/desktop`.
 
 ## Layout
 
 ```
-packages/openfilm/   npm `openfilm`: the format, the CLI and Studio
+packages/openfilm/   npm `hhai-studio`: the format, the CLI and Studio
   SPEC.md, MANUAL.md   the film format; the manual `openfilm` prints for agents
   manual/              OpenFilm's own skills, which the manual names: how a film is made, its media, its canvas
   bin/                 the `openfilm` command
@@ -45,7 +45,7 @@ packages/openfilm/   npm `openfilm`: the format, the CLI and Studio
   studio/client.mjs    how the command finds or starts Studio
   test/                pages the tests draw
   scripts/             `pnpm dev`; product.mjs (which build the package is, below)
-packages/shared/     `@openfilm/shared`: what the desktop app's chat shares with its main process (not published)
+packages/shared/     `@hhai-studio/shared`: what the desktop app's chat shares with its main process (not published)
 apps/desktop/        the desktop app (Electron)
   src/                 the main process: windows, Studio, the agents, updates
   shell/               the window's page: Studio's editor (from packages/openfilm) with the chat beside it
@@ -74,7 +74,7 @@ node --test --test-name-pattern="split" studio/server/film.test.mjs
 
 While `pnpm dev` runs, `packages/openfilm/.dev/bin/openfilm` (`openfilm.cmd` on Windows) is your checkout's command
 on that Studio. Ask Codex, Claude Code or any coding agent for a film and tell it to run that command instead of the
-skill's `npx -y openfilm@latest` (the release); the manual names the same command, so it keeps using it. Your films
+skill's `npx -y hhai-studio@latest` (the release); the manual names the same command, so it keeps using it. Your films
 appear in the Studio `pnpm dev` opened. Its state is in `packages/openfilm/.dev/` and its port is its own, so an
 installed OpenFilm, its Studio on port 4747 and `~/.openfilm` are left alone; projects are the one thing they share:
 every OpenFilm uses the same library, the one Studio's Settings chose (kept in `~/.openfilm/prefs.json`, which
@@ -87,18 +87,18 @@ newer version replaces the older.
 
 ## packages/shared: what the clients share
 
-`@openfilm/shared` holds what the desktop app's chat reads: a chat turn and its events, how an agent's activity
+`@hhai-studio/shared` holds what the desktop app's chat reads: a chat turn and its events, how an agent's activity
 reads, prompt references, title limits and Markdown parsing.
 
-`pnpm --filter @openfilm/shared test`, `pnpm --filter @openfilm/shared typecheck`. It is not published: the
+`pnpm --filter @hhai-studio/shared test`, `pnpm --filter @hhai-studio/shared typecheck`. It is not published: the
 workspace reads its TypeScript in `src/` as it is, and the desktop app bundles it.
 
 ## apps/desktop: the desktop app
 
 ```sh
 pnpm dev:desktop                              # builds the window's page, then runs the app as "OpenFilm Dev"
-pnpm --filter @openfilm/desktop test
-pnpm --filter @openfilm/desktop typecheck
+pnpm --filter @hhai-studio/desktop test
+pnpm --filter @hhai-studio/desktop typecheck
 ```
 
 Run from source, the app is its own "OpenFilm Dev": its own name, data folder, Studio home and port, so it never
@@ -107,7 +107,7 @@ Its renamed copy of Electron lives in `apps/desktop/.dev/` (git-ignored), signed
 certificate to run or change it. Its window's page imports Studio's editor
 from `packages/openfilm` as source, so a change to Studio shows in the app at its next start.
 
-`pnpm --filter @openfilm/desktop release` builds an installable app into `apps/desktop/.release/` (git-ignored),
+`pnpm --filter @hhai-studio/desktop release` builds an installable app into `apps/desktop/.release/` (git-ignored),
 unsigned unless `OPENFILM_SIGN_IDENTITY` and `APPLE_TEAM_ID` are set. A build you make is yours to try; before you
 distribute one, read [TRADEMARK.md](TRADEMARK.md): a fork published as its own needs its own name and icon.
 
@@ -121,13 +121,13 @@ Settings → Services, or each service's variable in the environment (`ELEVENLAB
 ## Releases
 
 Every pull request that changes what a package's users get carries a **changeset**: run `pnpm changeset`, pick the
-packages it changes (`openfilm`, `@openfilm/desktop`, `@openfilm/shared`) and how much (`patch` for a fix, `minor`
+packages it changes (`hhai-studio`, `@hhai-studio/desktop`, `@hhai-studio/shared`) and how much (`patch` for a fix, `minor`
 for something new; `major` only by agreement), and write a line for the changelog, as a user would read it. Commit the
 file it writes in `.changeset/`. A change to tests, docs or CI alone needs none (`pnpm changeset --empty` says so).
 Each line in the changelog links its pull request and thanks its author.
 
 All the packages share one version. When changesets reach `main`, the release workflow opens a "Version packages"
-pull request that bumps it and writes the changelogs; merging it publishes `openfilm` to npm (with provenance, from CI
+pull request that bumps it and writes the changelogs; merging it publishes `hhai-studio` to npm (with provenance, from CI
 only). Then a maintainer pushes the tag `v<version>`: the desktop workflow builds the app, signs and notarizes it, and
 makes a draft GitHub release with the installers. Publishing that release makes it the latest, which the website's
 download links and the apps' update checks follow.

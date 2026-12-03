@@ -42,7 +42,7 @@ Then ask your agent for a film:
 > Make a 20-second launch video for my CLI, with music.
 
 It opens the film in Studio and you watch it take shape. If your agent has no skills, tell it: "Run
-`npx -y openfilm@latest` and follow what it prints."
+`npx -y hhai-studio@latest` and follow what it prints."
 
 Or download the desktop app for macOS or Windows from
 [Releases](https://github.com/Daihao-H/hhaistudio/releases): Studio with a chat beside it for the agents you have. It
@@ -58,7 +58,7 @@ one comes with its pages and music, and becomes a project of its own when you pu
 
 ## Commands
 
-Your agent runs them; so can you, with `npx -y openfilm@latest <command>` or `npm i -g openfilm`.
+Your agent runs them; so can you, with `npx -y hhai-studio@latest <command>` or `npm i -g hhai-studio`.
 
 ```sh
 openfilm                          # what a film is, and OpenFilm's own skills: where an agent starts

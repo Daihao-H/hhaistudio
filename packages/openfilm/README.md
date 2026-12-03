@@ -1,7 +1,7 @@
-# openfilm
+# hhai-studio
 
 The open source AI video agent: films as web pages, the manual that teaches your coding agent to make them, the
-`openfilm` command, and Studio, the editor to change anything in them.
+`hhai-studio` command (still `openfilm` too, as an alias), and Studio, the editor to change anything in them.
 
 Ask Codex, Claude Code or any coding agent to make a film. It writes the film as web pages (`film.html` cuts them
 together with footage, pictures and sound), and Studio, a local editor in your browser (Chrome or Edge: films are drawn with Chromium), shows it taking shape. Then
@@ -15,7 +15,7 @@ Requires Node 22.2+ and ffmpeg, on macOS, Windows or Linux; the first run downlo
 npx skills add Daihao-H/hhaistudio
 ```
 
-Then ask your agent for a film. If your agent has no skills, tell it: "Run `npx -y openfilm@latest` and follow the
+Then ask your agent for a film. If your agent has no skills, tell it: "Run `npx -y hhai-studio@latest` and follow the
 manual it prints."
 
 ## Commands

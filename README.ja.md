@@ -35,7 +35,7 @@ npx skills add Daihao-H/hhaistudio
 
 > 私の CLI の 20 秒のローンチ動画を、音楽付きで作って。
 
-エージェントが動画を Studio で開くので、形になっていく様子を見られます。お使いのエージェントにスキルがない場合は、こう伝えてください：「`npx -y openfilm@latest` を実行して、表示された内容に従って。」
+エージェントが動画を Studio で開くので、形になっていく様子を見られます。お使いのエージェントにスキルがない場合は、こう伝えてください：「`npx -y hhai-studio@latest` を実行して、表示された内容に従って。」
 
 または、macOS / Windows 向けのデスクトップアプリを [Releases](https://github.com/Daihao-H/hhaistudio/releases) からダウンロードしてください。Studio の横に、お使いのエージェント向けのチャットが付いています。ffmpeg とヘッドレスブラウザが同梱されているので、ほかに何もインストールする必要はありません。
 
@@ -45,7 +45,7 @@ npx skills add Daihao-H/hhaistudio
 
 ## コマンド
 
-コマンドはエージェントが実行しますが、あなたも `npx -y openfilm@latest <command>` または `npm i -g openfilm` で実行できます。
+コマンドはエージェントが実行しますが、あなたも `npx -y hhai-studio@latest <command>` または `npm i -g hhai-studio` で実行できます。
 
 ```sh
 openfilm                          # what a film is, and OpenFilm's own skills: where an agent starts
