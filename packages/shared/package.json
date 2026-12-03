@@ -5,14 +5,14 @@
   "type": "module",
   "license": "MIT",
   "description": "What HHAIStudio's clients share: a chat turn and its public events, the agent's activity, prompt references, titles and Markdown parsing. Part of the desktop app; not published.",
-  "homepage": "https://openfilm.dev",
+  "homepage": "https://github.com/Daihao-H/hhaistudio",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/openfilm/openfilm.git",
+    "url": "git+https://github.com/Daihao-H/hhaistudio.git",
     "directory": "packages/shared"
   },
   "bugs": {
-    "url": "https://github.com/openfilm/openfilm/issues"
+    "url": "https://github.com/Daihao-H/hhaistudio/issues"
   },
   "main": "./src/index.ts",
   "module": "./src/index.ts",

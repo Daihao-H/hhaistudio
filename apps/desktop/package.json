@@ -5,6 +5,15 @@
   "type": "module",
   "productName": "HHAIStudio",
   "description": "HHAIStudio for desktop: Studio, with a chat beside it for Claude Code and Codex.",
+  "homepage": "https://github.com/Daihao-H/hhaistudio",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Daihao-H/hhaistudio.git",
+    "directory": "apps/desktop"
+  },
+  "bugs": {
+    "url": "https://github.com/Daihao-H/hhaistudio/issues"
+  },
   "main": "src/main.mjs",
   "scripts": {
     "start": "node scripts/start.mjs",

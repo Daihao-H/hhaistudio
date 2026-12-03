@@ -3,14 +3,14 @@
   "version": "1.0.11",
   "description": "The open source AI video agent: films as web pages, the manual that teaches your coding agent to make them, the `hhai-studio` command (still `openfilm` too, as an alias), and Studio, the editor to change anything in them.",
   "license": "MIT",
-  "homepage": "https://openfilm.dev",
+  "homepage": "https://github.com/Daihao-H/hhaistudio",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/openfilm/openfilm.git",
+    "url": "git+https://github.com/Daihao-H/hhaistudio.git",
     "directory": "packages/openfilm"
   },
   "bugs": {
-    "url": "https://github.com/openfilm/openfilm/issues"
+    "url": "https://github.com/Daihao-H/hhaistudio/issues"
   },
   "keywords": [
     "video",
