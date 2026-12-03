@@ -55,14 +55,13 @@ const CAPTURE_MS = 1500;
 const overlayColours = (t) => ({ color: t === 'dark' ? '#111114' : '#e9e9eb', symbolColor: t === 'dark' ? '#ebebed' : '#161619', height: 32 });
 
 /**
- * The window icon: a white plate with the mark in black, so Windows' taskbar draws it on a white square instead of
- * guessing a background for a transparent picture (it showed a blue block). Packaged, it ships beside the app in
- * resources/icons (release.mjs's extraResources), the same file the installer puts on the desktop; in this repository
- * it is build/icon_white_black.ico. The 256px PNG is the fallback for a .ico this Electron cannot read. The paths tried
- * are named in the warning, so a build that loses the file says where it looked rather than showing a blank button.
+ * The window icon: the R1 mark (black plate, white waveform), the same file the installer puts on the desktop.
+ * Packaged, it ships beside the app in resources/icons (release.mjs's extraResources); in this repository it is
+ * build/icon.ico. The PNG is the fallback for a .ico this Electron cannot read. The paths tried are named in the
+ * warning, so a build that loses the file says where it looked rather than showing a blank button.
  */
 function windowIcon() {
-  const names = ['icon_white_black.ico', 'icon_white_black_256.png'];
+  const names = ['icon.ico', 'icon.png'];
   const places = app.isPackaged
     ? [join(process.resourcesPath, 'icons'), here('../build')]
     : [here('../build')];

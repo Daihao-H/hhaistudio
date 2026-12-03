@@ -1,6 +1,6 @@
 {
   "name": "hhai-studio",
-  "version": "1.0.11",
+  "version": "1.0.12",
   "description": "The open source AI video agent: films as web pages, the manual that teaches your coding agent to make them, the `hhai-studio` command (still `openfilm` too, as an alias), and Studio, the editor to change anything in them.",
   "license": "MIT",
   "homepage": "https://github.com/Daihao-H/hhaistudio",
