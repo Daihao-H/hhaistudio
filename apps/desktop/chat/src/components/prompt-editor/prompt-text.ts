@@ -3,7 +3,7 @@
  * expand to on send.
  *
  * The marker and a reference's stored shape live in `prompt-reference` in
- * `@openfilm/shared`: the text with markers is stored, so it is a shared contract.
+ * `@hhai-studio/shared`: the text with markers is stored, so it is a shared contract.
  */
 import {
   splitPromptReferenceText,
@@ -23,7 +23,7 @@ export {
  * It does not know whether it is an element, a region or a clip; the host translates
  * that. Here it is only an icon, a label, and who handles a click.
  *
- * The shape lives in @openfilm/shared; this narrows `kind` to the kinds the icon table
+ * The shape lives in @hhai-studio/shared; this narrows `kind` to the kinds the icon table
  * knows, since every pill inserted here needs an icon, while stored references can have
  * kinds this UI does not know (see `promptReferenceSchema`).
  */

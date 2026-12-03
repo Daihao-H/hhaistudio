@@ -4,7 +4,7 @@
  * The guard lives in scripts/release.mjs, which is a script (running it starts a build), so its helpers cannot be
  * imported directly. They are taken verbatim out of the source here — the test cannot drift from the code it checks.
  *
- *   node --test scripts/release-guard.test.mjs      (part of `pnpm --filter @openfilm/desktop test`)
+ *   node --test scripts/release-guard.test.mjs      (part of `pnpm --filter @hhai-studio/desktop test`)
  */
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';

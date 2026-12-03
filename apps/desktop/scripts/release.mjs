@@ -1,5 +1,5 @@
 /**
- * Build the app people install: `pnpm --filter @openfilm/desktop release` (`--arch=x64` for Intel Macs, default this
+ * Build the app people install: `pnpm --filter @hhai-studio/desktop release` (`--arch=x64` for Intel Macs, default this
  * Mac's; `--unsigned` for a local try; `--platform=win --arch=x64|arm64` for the Windows installer, built here too;
  * `--official` is refused (the upstream build); `--preview` for "HHAIStudio Preview", an app of its own to try a build in).
  *
@@ -12,7 +12,7 @@
  * brings them back, nothing is rewritten.
  *
  *   1. the window's page (shell/: Studio's editor with the chat beside it) and Studio's editor on its own (the
- *      `openfilm` package's UI) are built (the chat's `@openfilm/shared` is bundled into the page);
+ *      `openfilm` package's UI) are built (the chat's `@hhai-studio/shared` is bundled into the page);
  *   2. a stage folder gets the app's own files and a plain npm install of what it needs at run time: the `openfilm`
  *      package as `npm pack` makes it (what npm would publish) and the agents' ACP adapters. Optional dependencies
  *      are left out: the adapters would bring the makers' own Claude Code and Codex programs (200–330 MB each), and

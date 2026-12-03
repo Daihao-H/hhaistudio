@@ -1,5 +1,5 @@
 /**
- * Studio, inside the app: an Electron utility process running the open-source Studio (the `openfilm` package's
+ * Studio, inside the app: an Electron utility process running the open-source Studio (the `hhai-studio` package's
  * `startStudio`), serving the window's page (shell/) as its editor. It is the machine's Studio (`advertise`): an
  * agent's `openfilm open` finds it and shows its project in the app's window, not in a browser.
  *

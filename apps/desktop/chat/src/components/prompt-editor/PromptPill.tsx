@@ -61,7 +61,7 @@ export const PILL_ICON: Record<PromptReferenceKind, React.ComponentType<{ size?:
  * Unknown kinds fall back to a paperclip.
  *
  * A stored `kind` is a string, not this table's enum (see `promptReferenceSchema` in
- * @openfilm/shared): kinds come and go, but old messages keep theirs. A missing icon is
+ * @hhai-studio/shared): kinds come and go, but old messages keep theirs. A missing icon is
  * better than a message that fails to render.
  */
 function iconFor(kind: string): React.ComponentType<{ size?: number; className?: string }> {

@@ -32,7 +32,7 @@ export interface AgentActivityItem {
   kind: 'text' | 'act' | 'notice' | 'thought' | 'plan';
   /**
    * i18n token.
-   *   · act    — `act.<name>`, a closed set (see AGENT_ACTS in @openfilm/shared)
+   *   · act    — `act.<name>`, a closed set (see AGENT_ACTS in @hhai-studio/shared)
    *   · notice — the note the platform leaves (empty for an agent's own notice: its words are in `text`)
    *   · text   — unused; the body is in `text`
    */

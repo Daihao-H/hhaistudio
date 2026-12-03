@@ -3,7 +3,7 @@
  * per tab (tabs.mjs). A project is picked in Studio's projects window (the tabs' `+`), and its tab opens; with no tab
  * open, the window's page is the projects (HOME).
  *
- * Studio is the open-source one (the `openfilm` package), run in a utility process (studio.mjs). It serves the
+ * Studio is the open-source one (the `hhai-studio` package), run in a utility process (studio.mjs). It serves the
  * window's page: Studio's editor, built together with the chat beside it (shell/), on Studio's own origin, so the
  * editor works as it does in a browser and the chat is a column of the same page. What happens between them happens
  * in the page (shell/bridge.ts); this process does what only the app can: the window, the agents, files on the disk,
@@ -47,7 +47,7 @@ const windows = process.platform === 'win32';
 /** Windows' window buttons over the top bar: the board's color, and the text's */
 const overlayColours = (t) => ({ color: t === 'dark' ? '#111114' : '#e9e9eb', symbolColor: t === 'dark' ? '#ebebed' : '#161619', height: 32 });
 
-/* HTML-in-Canvas in Studio's viewer, as in the renderer (the `openfilm` package's src/host.mjs) */
+/* HTML-in-Canvas in Studio's viewer, as in the renderer (the `hhai-studio` package's src/host.mjs) */
 app.commandLine.appendSwitch('enable-blink-features', 'CanvasDrawElement');
 if (mac) {
   /* Flush small Canvas2D batches: blur on hundreds of strokes otherwise queues gigabytes of intermediate
