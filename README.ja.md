@@ -133,7 +133,7 @@ pnpm test
 
 ## コミュニティ
 
-質問、アイデア、作った動画は [Discussions](https://github.com/Daihao-H/hhaistudio/discussions) へどうぞ。質問は Q&A で、作った動画は Show and tell で共有してください。バグは [Issues](https://github.com/Daihao-H/hhaistudio/issues) へ、Studio の 設定 → 開発者 → レポートをコピー（または `npx openfilm doctor`）で得たレポートを添えて報告してください。
+質問、アイデア、作った動画は [Discussions](https://github.com/Daihao-H/hhaistudio/discussions) へどうぞ。質問は Q&A で、作った動画は Show and tell で共有してください。バグは [Issues](https://github.com/Daihao-H/hhaistudio/issues) へ、Studio の 設定 → 開発者 → レポートをコピー（または `npx hhai-studio doctor`）で得たレポートを添えて報告してください。
 
 ## コントリビューション
 

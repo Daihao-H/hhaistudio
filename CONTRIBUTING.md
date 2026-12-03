@@ -114,9 +114,13 @@ distribute one, read [TRADEMARK.md](TRADEMARK.md): a fork published as its own n
 ## The update feed and product.json
 
 `packages/openfilm/product.json` says where the desktop app looks for updates. It is empty in the repository, so a
-desktop build of your own never looks for them. The official feed is in `product.official.json`; the package npm
-publishes and the official desktop app carry it. Media services are connected with your own keys: in Studio,
-Settings → Services, or each service's variable in the environment (`ELEVENLABS_API_KEY`, `OPENAI_API_KEY`, …).
+desktop build of your own never looks for them. The published package carries the same file with the update source this
+project publishes in it; that source is in `product.official.json` and is empty until this project runs an update
+channel of its own — set `HHAI_UPDATE_FEED` to the base address when packing (`pnpm publish`) to point the published
+`product.json` at it. The desktop app itself takes no feed at all: `apps/desktop/scripts/release.mjs` refuses
+`--official` and `--feed`, and stops a build that carries an update channel. Media services are connected with your own
+keys: in Studio, Settings → Services, or each service's variable in the environment (`ELEVENLABS_API_KEY`,
+`OPENAI_API_KEY`, …).
 
 ## Releases
 
