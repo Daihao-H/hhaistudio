@@ -20,6 +20,13 @@ const DRAWN: Record<string, Draw> = {
       <path d="M9.4 10.6v5.2l4.3-2.6Z" {...cut} />
     </>
   ),
+  /* Seed Audio (NEW): a sound wave with a little spark, for speech made from words, a voice or a video */
+  'seed-audio': ({ fill, ink }) => (
+    <>
+      <path d="M3.5 12h2M7 9v6M10.5 6v12M14 8.5v7M17.5 10.5v3" {...ink} />
+      <path d="m19.2 3.6.8 2.1 2.1.8-2.1.8-.8 2.1-.8-2.1-2.1-.8 2.1-.8Z" {...fill} />
+    </>
+  ),
   /* a voice: a speech bubble, a voice's wave in it */
   voice: ({ fill, ink }) => (
     <>

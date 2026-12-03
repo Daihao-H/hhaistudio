@@ -7,7 +7,7 @@
 import React from 'react';
 import { studioHost } from './host.ts';
 
-export type ProviderVerb = 'voice' | 'tts' | 'sfx' | 'music' | 'asr' | 'cutout' | 'image-search' | 'video-search' | 'image' | 'video' | 'translate';
+export type ProviderVerb = 'voice' | 'tts' | 'sfx' | 'music' | 'asr' | 'cutout' | 'image-search' | 'video-search' | 'image' | 'video' | 'translate' | 'seed-audio';
 
 
 export interface OwnProvider {
@@ -68,7 +68,7 @@ export interface ProvidersState {
 }
 
 /** The providers Settings › Services shows first, in this order: OpenFilm's own, then the large media services. */
-export const RECOMMENDED_PROVIDERS = ['openfilm', 'openai', 'google', 'openrouter'];
+export const RECOMMENDED_PROVIDERS = ['openfilm', 'openai', 'google', 'openrouter', 'doubao-ark'];
 
 /**
  * The providers in the order Services lists them: the connected ones first, then the others; within each, the
@@ -96,12 +96,13 @@ export const USE_VERBS: ProviderVerb[] = ['tts', 'music', 'sfx', 'asr', 'image',
  * Every kind Settings › Services lets the person choose what makes: media. Translating subtitles is the agent's
  * model's work.
  */
-export const SERVICE_VERBS: ProviderVerb[] = ['tts', 'music', 'sfx', 'asr', 'cutout', 'image', 'image-search', 'video', 'video-search'];
+export const SERVICE_VERBS: ProviderVerb[] = ['tts', 'music', 'sfx', 'asr', 'cutout', 'image', 'image-search', 'video', 'video-search', 'seed-audio'];
 
 /** Each provider's website, as its card links it. Ours has none of its own yet (口径③ 的 provider id 保留）。 */
 export const PROVIDER_SITES: Readonly<Record<string, string>> = {
   openai: 'openai.com', google: 'ai.google.dev', openrouter: 'openrouter.ai',
   doubao: 'volcengine.com',
+  'doubao-ark': 'volcengine.com',
 };
 
 async function call<T = ProvidersState>(path: string, init?: { method: string; json?: unknown }): Promise<T> {

@@ -37,12 +37,13 @@ import { AudioWorkbench, type AudioMade, type AudioWorkbenchInitial } from './au
 import { ChartTemplateList } from './chart/ChartTemplateList';
 import { AudioPreview, type AudioPreviewItem } from './audio/AudioPreview';
 import { MossImagePanel } from '../image/MossImagePanel';
+import { SeedAudioPanel, type SeedAudioMade } from './seed-audio/SeedAudioPanel';
 
-type Category = 'media' | 'skill' | 'voice' | 'captions' | 'sfx' | 'image' | LibraryCategory;
+type Category = 'media' | 'skill' | 'voice' | 'captions' | 'sfx' | 'image' | 'seed-audio' | LibraryCategory;
 /* OpenFilm's order (the person's own in Settings › Advanced, lib/library-categories): the media, the skills, then the
    templates, the most a film is made with at once. `image`, `music`, `sfx` and `voice` are the model workbenches; the
    library's own sounds (`sound`) are hidden in this build (HIDDEN_CATEGORIES), kept for old projects only */
-export const CATEGORIES: Category[] = ['media', 'skill', 'template', 'captions', 'voice', 'image', 'sound', 'music', 'sfx', 'text', 'sticker', 'chart', 'filter', 'effect', 'transition'];
+export const CATEGORIES: Category[] = ['media', 'skill', 'template', 'captions', 'voice', 'seed-audio', 'image', 'sound', 'music', 'sfx', 'text', 'sticker', 'chart', 'filter', 'effect', 'transition'];
 
 /** The side bar's starred line: a category's things the person starred ('' is all of it, else one of its groups). */
 const FAVORITES = STARRED;
@@ -104,7 +105,7 @@ export type SkillsRequest = { name?: string; n: number };
 /** A clip's menu asking for the music workbench: its mode and reference, and `n` to tell one request from the next. */
 export type MusicWorkbenchRequest = AudioWorkbenchInitial & { n: number };
 
-export function LibraryDrawer({ media, mediaScope, onMediaScope, mediaRequest, actions, tried, templateStatus, previewBar, previewPicture, dismissRef, onPreviewStart, onDownloadFailed, captions, onServices, projectId = null, projectFolder = null, showSkills, initial, onMusicMade, under = 0, stacked = false, shown: isShown = true, initialCategory }: {
+export function LibraryDrawer({ media, mediaScope, onMediaScope, mediaRequest, actions, tried, templateStatus, previewBar, previewPicture, dismissRef, onPreviewStart, onDownloadFailed, captions, onServices, projectId = null, projectFolder = null, showSkills, initial, onMusicMade, onSeedAudioMade, under = 0, stacked = false, shown: isShown = true, initialCategory }: {
   media: React.ReactNode;
   /** the project's own media, or Saved */
   mediaScope: 'project' | 'saved';
@@ -134,6 +135,8 @@ export function LibraryDrawer({ media, mediaScope, onMediaScope, mediaRequest, a
   initial?: MusicWorkbenchRequest | null;
   /** what a music run made, so a continuation can fill in behind its clip */
   onMusicMade?: (made: AudioMade) => void;
+  /** what a Seed Audio run made, so the page can follow it up */
+  onSeedAudioMade?: (made: SeedAudioMade) => void;
   /** how much of its foot the app's composer floats over: the lists run on under it, their ends scrolled clear of it
       (--drawer-under) */
   under?: number;
@@ -524,7 +527,7 @@ export function LibraryDrawer({ media, mediaScope, onMediaScope, mediaRequest, a
         {/* as wide as the person dragged its edge (RAIL), kept for next time; a category with a rail of its own (the
             person's own sounds) takes the whole width */}
         {/* the workbenches bring their own rails (or none): no second rail */}
-        {cat === 'music' || cat === 'sfx' || cat === 'voice' || cat === 'image' ? null : <div className="relative flex shrink-0" style={{ width: rail }}>
+        {cat === 'music' || cat === 'sfx' || cat === 'voice' || cat === 'image' || cat === 'seed-audio' ? null : <div className="relative flex shrink-0" style={{ width: rail }}>
           <RailEdge width={rail} onWidth={setRail} />
           <nav data-studio-host-panel="" className="flex min-w-0 flex-1 flex-col gap-1 overflow-y-auto border-r border-[var(--border)] px-2 pb-[calc(var(--drawer-under,0px)+10px)] pt-2.5">
             {cat === 'media' ? (
@@ -589,6 +592,7 @@ export function LibraryDrawer({ media, mediaScope, onMediaScope, mediaRequest, a
           {cat === 'media' ? media
             /* 图片、音乐、音效、配音都是工作台：没有另一半栏 */
             : cat === 'image' ? <div className="min-h-0 flex-1 overflow-y-auto px-3 pb-[calc(var(--drawer-under,0px)+12px)] pt-2.5"><MossImagePanel folder={projectFolder} projectId={projectId} onAdd={(path) => addMade(path)} onOpenSettings={() => onServices('local')} /></div>
+            : cat === 'seed-audio' ? <SeedAudioPanel folder={projectFolder} projectId={projectId} onAdd={addMade} onMade={onSeedAudioMade} onOpenSettings={onServices} stacked={stacked} />
             : cat === 'music' ? <AudioWorkbench domain="music" audioPlayer={workbenchControls} folder={projectFolder} projectId={projectId} onAdd={addMade} onMade={onMusicMade} initial={workbenchStart ?? undefined} onOpenSettings={() => onServices('local')} stacked={stacked} />
             : cat === 'sfx' ? <AudioWorkbench domain="sfx" audioPlayer={workbenchControls} folder={projectFolder} projectId={projectId} onAdd={addMade} onOpenSettings={() => onServices('local')} stacked={stacked} />
             : cat === 'voice' ? <AudioWorkbench domain="tts" audioPlayer={workbenchControls} folder={projectFolder} projectId={projectId} onAdd={addMade} onOpenSettings={() => onServices('local')} stacked={stacked} />

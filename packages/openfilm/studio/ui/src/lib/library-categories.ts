@@ -19,7 +19,8 @@ export const FIRST_CATEGORY = 'media';
  * (`sfx`) and AI voice-over (`voice`) — are the way audio is made here. The sound list stays for old projects.
  *
  * Pictures are made from a picture node's own settings (`image` model service, MOSS-Image): there is no separate AI
- * picture page in the drawer, so `image` is hidden too.
+ * picture page in the drawer, so `image` is hidden too. `seed-audio` is the Doubao Seed Audio workbench (NEW), one of
+ * the drawer's own panels: like the other workbenches it needs no arrangement entry to appear.
  *
  * The film templates (`template`) are hidden in the packaged build (`__HHAI_HIDE_TEMPLATES__`, set by
  * apps/desktop/scripts/release.mjs): their catalog and clips are left out of the installer, so there must be no entry

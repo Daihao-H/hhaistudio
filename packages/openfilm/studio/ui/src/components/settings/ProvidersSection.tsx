@@ -12,7 +12,7 @@
  */
 import React from 'react';
 import { createPortal } from 'react-dom';
-import { AudioWaveform, Captions, ChevronRight, Clapperboard, createLucideIcon, ExternalLink, Image, Mic, Music, Plus, ScanSearch, Scissors } from 'lucide-react';
+import { AudioWaveform, Captions, ChevronRight, Clapperboard, createLucideIcon, ExternalLink, Image, Mic, Music, Plus, ScanSearch, Scissors, Sparkles } from 'lucide-react';
 import { useT } from '@/i18n';
 import { BRAND } from '@/lib/brand-links';
 import { PROVIDER_SITES, SERVICE_VERBS, providerOrder, type OwnProvider, type ProviderVerb, type ProvidersHook } from '@/lib/providers';
@@ -32,10 +32,13 @@ const VideoSearch = createLucideIcon('video-search', [
 
 /** Each kind's picture, wherever kinds are listed. */
 export const KIND_ICON: Partial<Record<ProviderVerb, React.ComponentType<{ size?: number; strokeWidth?: number; className?: string }>>> = {
-  tts: Mic, music: Music, sfx: AudioWaveform, asr: Captions, cutout: Scissors, image: Image, 'image-search': ScanSearch, video: Clapperboard, 'video-search': VideoSearch,
+  tts: Mic, music: Music, sfx: AudioWaveform, asr: Captions, cutout: Scissors, image: Image, 'image-search': ScanSearch, video: Clapperboard, 'video-search': VideoSearch, 'seed-audio': Sparkles,
 };
 
 const chipClass = 'inline-flex h-9 items-center gap-2 rounded-full border px-3.5 text-[14px] transition hover:border-[var(--border-strong)] hover:text-[var(--text)]';
+
+/** A service just added in this version: marked NEW wherever the person can find it. */
+const NewBadge = () => <span className="rounded bg-[var(--accent)]/15 px-1.5 py-px text-[9px] font-bold tracking-wide text-[var(--accent)]">NEW</span>;
 
 /**
  * Every service as a chip: OpenFilm's own first, then the connected ones (with a dot), the recommended ones, and the
@@ -55,6 +58,7 @@ export function ServicesBar({ hook, onOpen, local }: { hook: ProvidersHook; onOp
       className={`${chipClass} ${p.source ? 'border-[var(--border-strong)] text-[var(--text)]' : 'border-[var(--border)] text-[var(--text-muted)]'}`}>
       <ProviderMark id={p.id} size={15} />
       {p.name}
+      {p.id === 'doubao-ark' ? <NewBadge /> : null}
       {p.source ? <span className="h-1.5 w-1.5 rounded-full bg-[var(--ok)]" aria-label={t('settings.providers.connected')} /> : null}
     </button>
   );
@@ -147,6 +151,13 @@ export function ProviderDialog({ provider, hook, onClose }: { provider: OwnProvi
           website={site ? { href: `https://${site}`, label: site } : undefined} actions={action} status={status} />
       )} />
       <p className="mt-5 text-[14.5px] leading-relaxed text-[var(--text-muted)]">{t(`settings.providers.about.${provider.id}`)}</p>
+      {provider.id === 'doubao-ark' ? (
+        <div className="mt-2 flex items-center gap-2 text-[12.5px] text-[var(--text-faint)]">
+          <NewBadge />
+          <code className="font-mono text-[11.5px]">{provider.id}</code>
+          <span>{t('settings.providers.envName').replace('{env}', provider.env)}</span>
+        </div>
+      ) : null}
       <h3 className="mb-1 mt-7 text-[13px] font-medium text-[var(--text-faint)]">{t('settings.providers.makes')}</h3>
       <div className="flex flex-col divide-y divide-[var(--border)] border-y border-[var(--border)]">
         {kinds.map((verb) => {
