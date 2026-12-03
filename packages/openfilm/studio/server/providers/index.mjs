@@ -20,6 +20,7 @@ import openai from './openai.mjs';
 import google from './google.mjs';
 import openrouter from './openrouter.mjs';
 import doubao from './doubao.mjs';
+import doubaoArk from './doubao-ark.mjs';
 import mozartai from './mozartai.mjs';
 import openfilm from './openfilm.mjs';
 import local from './local.mjs';
@@ -36,12 +37,12 @@ import { remoteAllowed, remoteReason } from '../../../src/library-remote.mjs';
 const configured = (/** @type {Provider} */ p) => p.id !== 'openfilm' || Boolean(openfilm.signIn);
 
 /** The providers paid with the person's own key, and Local services, which takes none. */
-const BUILT_IN = [openai, google, openrouter, doubao, mozartai, openfilm, local].filter(configured);
+const BUILT_IN = [openai, google, openrouter, doubao, doubaoArk, mozartai, openfilm, local].filter(configured);
 /** Those, then the ones the person added (added.mjs), as last read (changed in place). */
 const OWN = [...BUILT_IN];
 
 /** The kinds of media the person chooses a provider and model for (Settings → Services). */
-const USE_VERBS = /** @type {Verb[]} */ (['tts', 'clon', 'music', 'sfx', 'asr', 'cutout', 'image', 'image-search', 'video-search', 'video', 'translate']);
+const USE_VERBS = /** @type {Verb[]} */ (['tts', 'clon', 'music', 'sfx', 'asr', 'cutout', 'image', 'image-search', 'video-search', 'video', 'translate', 'seed-audio']);
 
 export const listProviders = () => OWN;
 

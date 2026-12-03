@@ -151,6 +151,25 @@ export const VERBS = /** @type {Record<string, VerbSpec>} */ ({
       'input-reference': { value: 'path', path: 'picture', repeat: true }, video: { value: 'path', path: 'clip' },
       audio: { value: 'path', path: 'speech' }, voice: { value: 'path', path: 'speech' } },
   },
+  'seed-audio': {
+    help: 'Doubao Seed Audio 1.5: --mode text makes audio from a script (which may carry [2.7s:5.7s]"line" timings), --mode dub speaks lines with a project video and recordings as voice references (@音频1 names the first), --mode translate dubs a project video into --target-language and lands the dubbed video with both subtitle tracks. A video must be public to the service: up to 6 minutes, fetched from a temporary public link when one is available, never sent inline. Returns src, dur and mode for each sound (and the dubbed video).',
+    dir: 'assets/audio/seed-audio', timeoutSec: 900,
+    options: {
+      out,
+      mode: { value: 'mode', required: true, choices: ['text', 'dub', 'translate'] },
+      text: { value: 'text' },
+      video: { value: 'path', path: 'clip' },
+      'ref-audio': { value: 'path', path: 'speech', repeat: true },
+      'target-language': { value: 'code' },
+      format: { value: 'format', choices: ['wav', 'mp3', 'pcm', 'ogg_opus'], default: 'wav' },
+      'sample-rate': { value: 'hz' },
+      'speech-rate': { value: 'number' },
+      'loudness-rate': { value: 'number' },
+      'pitch-rate': { value: 'number' },
+      include: { value: 'item', repeat: true, choices: ['video_url', 'subtitles.srt', 'subtitles.jsonl', 'subtitles_source.srt', 'subtitles_source.jsonl'] },
+      watermark: {},
+    },
+  },
   call: {
     help: 'A request to one of the person\'s own services (below): how to call it is in the person\'s words or the service\'s docs. Studio adds its key as Authorization: Bearer, or where you write {key} (a --header, the --path\'s query), as the docs say; you never see the key. Its answer comes back as it is: text or JSON here, a file saved under assets/<service>/. What it means is yours to read.',
     timeoutSec: CALL_TIMEOUT_SEC,
@@ -187,7 +206,7 @@ const NO_OWN_SERVICES = 'The person has added no services of their own. In Studi
 /** Each kind of media, in words (finding voices is part of voice-over). */
 const WORDS = /** @type {Record<string, string>} */ ({
   tts: 'voice-over', clon: 'voices made here', music: 'music', sfx: 'sound effects', asr: 'transcripts', cutout: 'backgrounds taken out', image: 'images', 'image-search': 'image search', 'video-search': 'video search',
-  video: 'video', translate: 'subtitle translation',
+  video: 'video', translate: 'subtitle translation', 'seed-audio': 'Seed Audio',
 });
 /** The media services `get` can use, by name (none comes first), what each makes, and where the person connects them. */
 export const services = () => `Media services, each used with the person's own key: ${listProviders()

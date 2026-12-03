@@ -12,14 +12,14 @@ const { chooseProvider, listProviders, shownChoices } = await import('./index.mj
 before(() => {
   /* this machine's own keys must not decide these */
   process.env.OPENFILM_HOME = mkdtempSync(join(tmpdir(), 'of-routing-'));
-  for (const name of ['OPENAI_API_KEY', 'GEMINI_API_KEY', 'GOOGLE_API_KEY', 'OPENROUTER_API_KEY', 'DOUBAO_ASR_API_KEY', 'MOZART_API_TOKEN']) delete process.env[name];
+  for (const name of ['OPENAI_API_KEY', 'GEMINI_API_KEY', 'GOOGLE_API_KEY', 'OPENROUTER_API_KEY', 'DOUBAO_ASR_API_KEY', 'ARK_API_KEY', 'MOZART_API_TOKEN']) delete process.env[name];
 });
 
 const settings = (keys = {}, use = {}) => ({ keys, use, model: {} });
 const id = async (promise) => (await promise)?.id ?? null;
 
 test('the own-key providers, then Local services, in the order Settings lists them', () => {
-  assert.deepEqual(listProviders().map((p) => p.id), ['openai', 'google', 'openrouter', 'doubao', 'mozartai', 'openfilm', 'local']);
+  assert.deepEqual(listProviders().map((p) => p.id), ['openai', 'google', 'openrouter', 'doubao', 'doubao-ark', 'mozartai', 'openfilm', 'local']);
 });
 
 test('each provider paid with a key of its own links its own pricing page; OpenFilm\'s service and Local services none', () => {

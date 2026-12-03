@@ -18,13 +18,15 @@
  *   image         make a picture               --out --prompt --ratio --quality --transparent
  *   video         make a video clip            --out --prompt --duration --aspect-ratio --first-frame --last-frame
  *                                              --input-reference --video
+ *   seed-audio    make audio with Doubao Seed Audio 1.5 (text, reference dubbing or video dubbing)
+ *                                              --out --mode --text --video --ref-audio --target-language --format
  * and `translate` (subtitles: `{ lines, language }` → translated lines), which is not a CLI verb. Its args also carry
  * the voice it comes from (`src`, `text`, `words`, `dur`) and each line's `times` ({ startSec, endSec }); the lines come
  * back as `receipt.lines`, one string per line asked.
  */
 
 /**
- * @typedef {'voice' | 'tts' | 'clon' | 'sfx' | 'music' | 'asr' | 'cutout' | 'image-search' | 'video-search' | 'image' | 'video' | 'translate'} Verb
+ * @typedef {'voice' | 'tts' | 'clon' | 'sfx' | 'music' | 'asr' | 'cutout' | 'image-search' | 'video-search' | 'image' | 'video' | 'translate' | 'seed-audio'} Verb
  */
 
 /**
