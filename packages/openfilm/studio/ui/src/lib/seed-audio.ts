@@ -13,17 +13,17 @@ export const SEED_AUDIO_FORMATS = ['wav', 'mp3', 'pcm', 'ogg_opus'] as const;
 /** The 30 target languages Seed Audio 1.5 dubs into, exactly as named in the service docs (2026-12-02).
  * The code goes to the service (`--target-language`). Spanish and Portuguese are regional there — there is no
  * bare `es`/`pt` — and `he`/`uk` are not supported, so none of those may be offered in the panel. */
-export const SEED_AUDIO_LANGUAGES: readonly { code: string; name: string }[] = [
-  { code: 'zh', name: 'Chinese' }, { code: 'en', name: 'English' }, { code: 'ja', name: 'Japanese' },
-  { code: 'ko', name: 'Korean' }, { code: 'de', name: 'German' }, { code: 'fr', name: 'French' },
-  { code: 'pt-BR', name: 'Portuguese (Brazil)' }, { code: 'th', name: 'Thai' }, { code: 'id', name: 'Indonesian' },
-  { code: 'vi', name: 'Vietnamese' }, { code: 'ms', name: 'Malay' }, { code: 'fil', name: 'Filipino' },
-  { code: 'it', name: 'Italian' }, { code: 'ru', name: 'Russian' }, { code: 'nl', name: 'Dutch' },
-  { code: 'pl', name: 'Polish' }, { code: 'tr', name: 'Turkish' }, { code: 'sv', name: 'Swedish' },
-  { code: 'es-ES', name: 'Spanish (Spain)' }, { code: 'es-MX', name: 'Spanish (Mexico)' }, { code: 'ar', name: 'Arabic' },
-  { code: 'pt-PT', name: 'Portuguese (Portugal)' }, { code: 'fi', name: 'Finnish' }, { code: 'da', name: 'Danish' },
-  { code: 'no', name: 'Norwegian' }, { code: 'cs', name: 'Czech' }, { code: 'hu', name: 'Hungarian' },
-  { code: 'el', name: 'Greek' }, { code: 'ro', name: 'Romanian' }, { code: 'hi', name: 'Hindi' },
+export const SEED_AUDIO_LANGUAGES: readonly { code: string; label: string }[] = [
+  { code: 'zh', label: 'Chinese' }, { code: 'en', label: 'English' }, { code: 'ja', label: 'Japanese' },
+  { code: 'ko', label: 'Korean' }, { code: 'de', label: 'German' }, { code: 'fr', label: 'French' },
+  { code: 'pt-BR', label: 'Portuguese (Brazil)' }, { code: 'th', label: 'Thai' }, { code: 'id', label: 'Indonesian' },
+  { code: 'vi', label: 'Vietnamese' }, { code: 'ms', label: 'Malay' }, { code: 'fil', label: 'Filipino' },
+  { code: 'it', label: 'Italian' }, { code: 'ru', label: 'Russian' }, { code: 'nl', label: 'Dutch' },
+  { code: 'pl', label: 'Polish' }, { code: 'tr', label: 'Turkish' }, { code: 'sv', label: 'Swedish' },
+  { code: 'es-ES', label: 'Spanish (Spain)' }, { code: 'es-MX', label: 'Spanish (Mexico)' }, { code: 'ar', label: 'Arabic' },
+  { code: 'pt-PT', label: 'Portuguese (Portugal)' }, { code: 'fi', label: 'Finnish' }, { code: 'da', label: 'Danish' },
+  { code: 'no', label: 'Norwegian' }, { code: 'cs', label: 'Czech' }, { code: 'hu', label: 'Hungarian' },
+  { code: 'el', label: 'Greek' }, { code: 'ro', label: 'Romanian' }, { code: 'hi', label: 'Hindi' },
 ];
 
 /** One form, kept for each mode: switching tabs never throws the words or dials of another mode away. */

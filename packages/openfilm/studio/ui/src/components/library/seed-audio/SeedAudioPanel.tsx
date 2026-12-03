@@ -228,7 +228,7 @@ export function SeedAudioPanel({ folder, projectId, onAdd, onMade, onOpenSetting
           <label className="block">
             <span className={LABEL}>{t('seedAudio.targetLanguage')}</span>
             <select value={form.targetLanguage} onChange={(e) => change('targetLanguage', e.target.value)} className={FIELD}>
-              {SEED_AUDIO_LANGUAGES.map((lang) => <option key={lang.code} value={lang.code}>{lang.name} · {lang.code}</option>)}
+              {SEED_AUDIO_LANGUAGES.map((lang) => <option key={lang.code} value={lang.code}>{lang.label} · {lang.code}</option>)}
             </select>
           </label>
           <label className="flex items-start gap-2 text-[11.5px] text-[var(--text-muted)]">
