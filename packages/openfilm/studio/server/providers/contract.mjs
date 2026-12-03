@@ -121,6 +121,7 @@
  *   refresh?: (options?: { force?: boolean }) => Promise<void>,
  *   keyless?: boolean,
  *   ready?: () => boolean,
+ *   signedIn?: () => boolean,
  *   speechFormat?: 'mp3',
  *   run: (verb: Verb, args: Record<string, unknown>, ctx: RunContext) => Promise<RunResult>,
  *   added?: boolean,
@@ -138,6 +139,8 @@
  * `keyless`: it also works with no key (a free tier), so the person can connect it with one click and add a key for
  * higher limits. Connected without one, its `key` is ''. Like every provider, it serves nothing until it is connected.
  * `ready`: it takes no key at all (Local services): connected while it can run, which it says.
+ * `signedIn`: it is connected by signing in, and the sign-in is still there (Mozart AI's session): a kept key alone
+ * does not make it connected, so a key left behind after the session was lost is not shown as connected.
  * `added`: one the person added in their shared home (added.mjs), not built in; set when it is read.
  * `pricingUrl`: the provider's own pricing page, linked as "Pricing" in Settings → Providers. Only the link: what is free
  * and what is paid changes on the provider's side. None for OpenFilm's own service (no price is shown in the app) and for

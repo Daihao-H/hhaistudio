@@ -106,7 +106,8 @@ export function providerKey(provider, settings, env = process.env) {
   /* one that takes no key (Local services): connected while it can run */
   if (provider.ready) return provider.ready() ? { key: '', source: 'file', env: '' } : null;
   const kept = settings.keys[provider.id];
-  if (kept) return { key: kept, source: 'file', env: provider.env };
+  /* a sign-in that is gone (its session lost) does not leave the provider connected through the key it left behind */
+  if (kept) return provider.signedIn && !provider.signedIn() ? null : { key: kept, source: 'file', env: provider.env };
   if (settings.off?.includes(provider.id)) return null;
   return envKey(provider, env) ?? (provider.keyless && kept === '' ? { key: '', source: 'file', env: provider.env } : null);
 }

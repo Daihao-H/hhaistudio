@@ -27,6 +27,7 @@ import { localStatusOf, useLocalModelFolders, useLocalModels, useVoiceEngines, v
 import { useProviders, modelChoiceHint } from '@/lib/providers';
 import { AiGeneratePanel } from '../sfx/AiGeneratePanel';
 import { SfxLibraryPanel } from '../sfx/SfxLibraryPanel';
+import { OnlineMusicPanel, type OnlineMusicRefresh } from './OnlineMusicPanel';
 import { AudioDropZone } from './AudioDropZone';
 import { AudioModelBar } from './AudioModelBar';
 import { AudioResultList, type AudioResultItem } from './AudioResultList';
@@ -40,10 +41,13 @@ export type { AudioDomain };
 /** A request from outside (a timeline clip's menu): open this mode with that piece of audio as its reference. */
 export interface AudioWorkbenchInitial {
   domain: 'music';
-  mode: 'remix' | 'continue';
+  /** 'refresh': 翻新已有音频 —— 素材库 → 音乐 → 在线，把这段音频交给在线服务重做 */
+  mode: 'remix' | 'continue' | 'refresh';
   /** the project's own audio file (no `#t=` trim, never Saved's) */
   source: string;
   sourceName?: string;
+  /** 'refresh' 的预设风格：后台随请求发出的提示词，面板里不显示 */
+  stylePrompt?: string;
 }
 
 /** What a run made, told to the page that opened the workbench (a continuation fills in behind its clip there). */
@@ -230,9 +234,10 @@ export function AudioWorkbench({ domain, audioPlayer, folder, projectId, onOpenS
   const modes = MODES[domain];
   const [modeId, setModeId] = React.useState(() => LAST_MODE[domain] ?? modes[0]!.id);
   const mode = modes.find((m) => m.id === modeId) ?? modes[0]!;
-  /* 音乐/音效两页多一个去处：这台电脑上已有的声音（components/library/sfx/SfxLibraryPanel） */
-  const shelfable = domain === 'music' || domain === 'sfx';
-  const [source, setSource] = React.useState<'make' | 'shelf'>('make');
+  /* 音乐/音效两页多一个去处：这台电脑上已有的声音（components/library/sfx/SfxLibraryPanel）；
+     音乐再多一个「在线」：用已登录的服务商（如 Mozart AI）出歌（./OnlineMusicPanel） */
+  const tabs: Array<'make' | 'online' | 'shelf'> = domain === 'music' ? ['make', 'online', 'shelf'] : ['make', 'shelf'];
+  const [source, setSource] = React.useState<'make' | 'online' | 'shelf'>('make');
   const [words, setWords] = React.useState('');
   const [style, setStyle] = React.useState('');
   /* 纯音乐：只有 yue2 的音乐表单显示这个勾；勾上时服务端走「先写谱、再搬旋律」的两段式 */
@@ -243,6 +248,8 @@ export function AudioWorkbench({ domain, audioPlayer, folder, projectId, onOpenS
   const [files, setFiles] = React.useState<AudioFileFacts[]>([]);
   /* a reference brought in from a clip's menu: not a file of this computer, so it has no facts to check */
   const [given, setGiven] = React.useState<{ path: string; name: string } | null>(null);
+  /* 翻新已有音频（在线页）：源音频与后台提示词，交给在线面板一次 */
+  const [onlineStart, setOnlineStart] = React.useState<OnlineMusicRefresh | null>(null);
   const [purpose, setPurpose] = React.useState<AudioPurpose>(mode.purpose ?? 'reference');
   const [results, setResults] = React.useState<AudioResultItem[]>([]);
   const [runs, setRuns] = React.useState<AudioResultItem[]>([]);
@@ -346,11 +353,24 @@ export function AudioWorkbench({ domain, audioPlayer, folder, projectId, onOpenS
   React.useEffect(() => {
     if (!initial || started.current === initial) return;
     started.current = initial;
+    setProblem(null);
+    /* 翻新已有音频：不打开发挥页，直接开「在线」，把这段音频与预设风格带过去 */
+    if (initial.mode === 'refresh') {
+      setSource('online');
+      setOnlineStart({
+        source: { path: initial.source, name: initial.sourceName ?? basenameOf(initial.source) },
+        prompt: initial.stylePrompt ?? '',
+      });
+      return;
+    }
     setModeId(initial.mode);
     setFiles([]);
     setGiven({ path: initial.source, name: initial.sourceName ?? basenameOf(initial.source) });
-    setProblem(null);
   }, [initial]);
+  /* the online panel has taken the refresh request: it is not applied again when the tab is left and come back to */
+  React.useEffect(() => {
+    if (onlineStart && source === 'online') setOnlineStart(null);
+  }, [onlineStart, source]);
 
   /* what has been made (the server's own list), asked again when something new lands.
      Only this workbench's own generations are listed: Saved is flat, so filter by the filename prefix of `domain`. */
@@ -789,9 +809,9 @@ export function AudioWorkbench({ domain, audioPlayer, folder, projectId, onOpenS
     <div className="@container flex h-full min-h-0 min-w-0 flex-col">
       {/* above: 生成 or this computer's own sounds, then the modes of this kind and the model they are made with */}
       <div className="shrink-0 border-b border-[var(--border)] px-3 pb-2 pt-2.5">
-        {shelfable ? (
+        {tabs.length > 1 ? (
           <div className="mb-1.5 flex items-center gap-0.5" role="tablist">
-            {(['make', 'shelf'] as const).map((one) => (
+            {tabs.map((one) => (
               <button key={one} type="button" role="tab" aria-selected={source === one}
                 onClick={() => { setSource(one); setProblem(null); }}
                 className={`h-6 rounded-md px-2.5 text-[12px] font-medium transition ${source === one ? 'bg-[var(--bg-field)] text-[var(--text)]' : 'text-[var(--text-muted)] hover:text-[var(--text)]'}`}>
@@ -829,6 +849,10 @@ export function AudioWorkbench({ domain, audioPlayer, folder, projectId, onOpenS
             scope={domain === 'music' ? 'music' : 'sfx'}
             onAdd={onAdd ? (asset) => onAdd(asset.path, asset.duration > 0 ? Math.round(asset.duration * 1000) : undefined) : undefined}
           />
+        </div>
+      ) : source === 'online' && domain === 'music' ? (
+        <div className="min-h-0 flex-1 overflow-hidden">
+          <OnlineMusicPanel folder={root} projectId={projectId} onAdd={onAdd} onGenerated={() => setMade((n) => n + 1)} initial={onlineStart ?? undefined} />
         </div>
       ) : (
       /* the work: what is asked for on the left, what came of it on the right — two columns only when this

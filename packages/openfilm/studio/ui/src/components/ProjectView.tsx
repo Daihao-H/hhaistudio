@@ -2838,9 +2838,14 @@ export function ProjectView({ projectId, onProject, onLeave }: {
   const musicSeq = React.useRef(0);
   const continueFill = React.useRef<MusicWorkbenchAsk['fill'] | null>(null);
   const askMusic = React.useCallback((ask: MusicWorkbenchAsk) => {
-    continueFill.current = ask.mode === 'continue' ? ask.fill : null;
+    continueFill.current = ask.mode === 'continue' ? ask.fill ?? null : null;
     musicSeq.current += 1;
-    setMusicAsk({ domain: 'music', mode: ask.mode, source: ask.source, ...(ask.sourceName ? { sourceName: ask.sourceName } : {}), n: musicSeq.current });
+    setMusicAsk({
+      domain: 'music', mode: ask.mode, source: ask.source,
+      ...(ask.sourceName ? { sourceName: ask.sourceName } : {}),
+      ...(ask.stylePrompt ? { stylePrompt: ask.stylePrompt } : {}),
+      n: musicSeq.current,
+    });
   }, []);
   const onMusicMade = React.useCallback((made: AudioMade) => {
     const fill = continueFill.current;
@@ -4494,11 +4499,6 @@ export function ProjectView({ projectId, onProject, onLeave }: {
       }),
     };
   };
-  /** `extra` sits under the first group: "Reference in chat" stays the first row of a clip's menu, as it was before FX. */
-  const timelineMenuExtra = React.useCallback((blocks: readonly TimelineBlock[], clicked?: TimelineBlock, extra: readonly ContextMenuEntry[] = []) => {
-    if (!blocks.length) return [];
-    const lead = referEntry(() => blocks.map(refOfBlock));
-    if (clicked && compoundFolder(clicked.src)) {
   /* 声音转化（studio/server/voice-transform.mjs）：右键一个音频 clip，把它变成另一种声音 */
   const [voiceAsk, setVoiceAsk] = React.useState<VoiceTransformTarget[] | null>(null);
   /**
@@ -4648,6 +4648,11 @@ export function ProjectView({ projectId, onProject, onLeave }: {
       }),
     };
   };
+  /** `extra` sits under the first group: "Reference in chat" stays the first row of a clip's menu, as it was before FX. */
+  const timelineMenuExtra = React.useCallback((blocks: readonly TimelineBlock[], clicked?: TimelineBlock, extra: readonly ContextMenuEntry[] = []) => {
+    if (!blocks.length) return [];
+    const lead = referEntry(() => blocks.map(refOfBlock));
+    if (clicked && compoundFolder(clicked.src)) {
       lead.push({ id: 'enter-compound', label: t('timeline.menuEnterCompound'), icon: <FolderOpen size={14} />, onSelect: () => enterCompound(clicked) });
     }
     const sound = clicked && SOUND_KINDS.has(clicked.kind) ? clicked
@@ -6535,16 +6540,16 @@ export function ProjectView({ projectId, onProject, onLeave }: {
           onClose={() => setSeparationAsk(null)}
           onDone={(made) => (separationAsk ? placeSeparatedStems(separationAsk, made) : Promise.resolve(null))} />
       ) : null}
-      {mixOpen ? (
-        <React.Suspense fallback={null}>
-          <MixConsole open projectId={projectId} sources={mixSources} currentMs={timeMs}
-            onClose={() => setMixOpen(false)} />
-        </React.Suspense>
       {voiceAsk && loaded?.project?.path ? (
         <VoiceTransformDialog project={loaded.project.path} folder={loaded.folder} targets={voiceAsk}
           onClose={() => setVoiceAsk(null)}
           onDone={(made) => (voiceAsk ? placeVoiceResults(voiceAsk, made) : Promise.resolve(null))} />
       ) : null}
+      {mixOpen ? (
+        <React.Suspense fallback={null}>
+          <MixConsole open projectId={projectId} sources={mixSources} currentMs={timeMs}
+            onClose={() => setMixOpen(false)} />
+        </React.Suspense>
       ) : null}
       {scopesOpen ? (
         <React.Suspense fallback={null}>

@@ -267,8 +267,8 @@ export function LibraryDrawer({ media, mediaScope, onMediaScope, mediaRequest, a
   React.useEffect(() => {
     if (!initial || initial.n === startSeen.current) return;
     startSeen.current = initial.n;
-    const { domain, mode, source, sourceName } = initial;
-    setWorkbenchStart({ domain, mode, source, ...(sourceName ? { sourceName } : {}) });
+    const { domain, mode, source, sourceName, stylePrompt } = initial;
+    setWorkbenchStart({ domain, mode, source, ...(sourceName ? { sourceName } : {}), ...(stylePrompt ? { stylePrompt } : {}) });
     if (cat !== 'music') show('music');
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initial?.n]);

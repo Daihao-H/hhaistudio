@@ -72,9 +72,11 @@ async function named(id, verb, settings, strict) {
   }
   if (!provider.verbs.includes(verb)) return fail(`${provider.name} does not do ${verb}.`);
   if (!providerKey(provider, settings)) {
-    return fail(provider.keyless
-      ? `${provider.name} is not connected: connect it in Studio (the HHAIStudio logo at the top left opens Settings → Services), no key needed, or set ${provider.env}.`
-      : `There is no ${provider.name} key: add one in Studio (the HHAIStudio logo at the top left opens Settings → Services) or set ${provider.env}.`);
+    return fail(provider.signIn && !provider.env
+      ? `${provider.name} is not connected: sign in to it in Studio (the HHAIStudio logo at the top left opens Settings → Services).`
+      : provider.keyless
+        ? `${provider.name} is not connected: connect it in Studio (the HHAIStudio logo at the top left opens Settings → Services), no key needed, or set ${provider.env}.`
+        : `There is no ${provider.name} key: add one in Studio (the HHAIStudio logo at the top left opens Settings → Services) or set ${provider.env}.`);
   }
   return provider;
 }

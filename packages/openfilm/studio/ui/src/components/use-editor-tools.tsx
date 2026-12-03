@@ -58,11 +58,31 @@ function projectAudioOf(src: string | undefined): string | null {
 
 /** What a clip's menu asks of the music workbench: its mode, its reference, and where a continuation fills in. */
 export interface MusicWorkbenchAsk {
-  mode: 'remix' | 'continue';
+  /** 'refresh': 翻新已有音频，在素材库的音乐「在线」页里把这段音频交给在线服务重做 */
+  mode: 'remix' | 'continue' | 'refresh';
   source: string;
   sourceName?: string;
-  fill: { clipId: string; startMs: number; endMs: number; track: number | null };
+  /** 'refresh' 的预设风格：提示词只在后台随请求发出，在线面板里不显示 */
+  stylePrompt?: string;
+  fill?: { clipId: string; startMs: number; endMs: number; track: number | null };
 }
+
+/**
+ * 「翻新已有音频」的预设风格：点一下就带着这段音频打开素材库 → 音乐 → 在线，提示词由后台填入，
+ * 不写进面板的输入框（面板里看不到这些字）。
+ */
+const MUSIC_REFRESH_STYLES = [
+  {
+    id: 'ancient',
+    word: 'editorTools.aiMusicStyleAncient',
+    prompt: 'This cinematic orchestral score fuses traditional Chinese instruments—erhu, guzheng, bamboo flutes—with sweeping Western strings, brass, and epic percussion',
+  },
+  {
+    id: 'corporate',
+    word: 'editorTools.aiMusicStyleCorporate',
+    prompt: 'Cinematic orchestral trailer, deep ambient drone intro with ethereal textures, slow-building string melody, powerful taiko and brass climax at midpoint, emotional piano outro with long reverb tail, dynamic contrast, wide stereo imaging, 100 BPM, inspiring and majestic, instrumental only',
+  },
+] as const;
 
 /** What a video clip's menu asks of the cutout: its frame, `at` in the video's own seconds (`first`: its first one). */
 export interface VideoCutoutAsk {
@@ -446,6 +466,15 @@ export function useEditorTools({
           fill: { clipId: one.clipId!, startMs: one.startMs, endMs: one.endMs, track: docIndex },
         });
       };
+      /* 翻新已有音频：同样把这段音频带给素材库，但在「在线」页交给在线服务，按预设风格重做 */
+      const refresh = (style: (typeof MUSIC_REFRESH_STYLES)[number]) => {
+        if (!source) { toast.show(t('editorTools.aiMusicNoSource')); return; }
+        onMusicWorkbench({
+          mode: 'refresh', source,
+          ...(one.title ? { sourceName: one.title } : {}),
+          stylePrompt: style.prompt,
+        });
+      };
       out.push({
         id: 'ai-music',
         label: t('editorTools.aiMusic'),
@@ -453,6 +482,15 @@ export function useEditorTools({
         submenu: [
           { id: 'ai-music-remix', label: t('editorTools.aiMusicRemix'), onSelect: () => ask('remix') },
           { id: 'ai-music-continue', label: t('editorTools.aiMusicContinue'), onSelect: () => ask('continue') },
+          {
+            id: 'ai-music-refresh',
+            label: t('editorTools.aiMusicRefresh'),
+            submenu: MUSIC_REFRESH_STYLES.map((style) => ({
+              id: `ai-music-refresh-${style.id}`,
+              label: t(style.word),
+              onSelect: () => refresh(style),
+            })),
+          },
         ],
       });
     }

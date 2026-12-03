@@ -18,8 +18,12 @@ import { hostname } from 'node:os';
 import { listenLocal } from '../../src/host.mjs';
 
 /**
- * @typedef {{ page: string, token: string, revoke: string }} SignIn the provider's connect page, where a code is
- *   traded for a key, and where a key is revoked
+ * @typedef {{ page: string, token: string, revoke: string | (() => Promise<void>),
+ *   authorize?: (p: { port: number, state: string, challenge: string, device: string }) => Promise<string>,
+ *   exchange?: (p: { code: string, verifier: string, state: string, port: number }) => Promise<{ token: string, email: string | null }> }} SignIn
+ *   the provider's connect page, where a code is traded for a key, and where a key is revoked. A provider whose own
+ *   website holds the sign-in (an OAuth one) brings its own `authorize` (the address to open) and `exchange` (how
+ *   the code is traded for a key); one that only has pages of its own keeps the plain way.
  * @typedef {{ id: string, name: string, signIn?: SignIn }} SignInProvider
  */
 
@@ -69,13 +73,11 @@ export async function startSignIn(provider, { openBrowser, done }) {
     if (!code) fail(url.searchParams.get('error') === 'access_denied' ? `Signing in to ${provider.name} was cancelled.` : `Signing in to ${provider.name} did not complete.`);
     else {
       try {
-        const answer = await fetch(provider.signIn.token, {
-          method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ code, verifier }),
-          redirect: 'error', signal: AbortSignal.timeout(30_000),
-        });
-        const body = /** @type {{ token?: unknown, email?: unknown, message?: unknown }} */ (await answer.json().catch(() => ({})));
-        if (!answer.ok || typeof body.token !== 'string') throw new Error(typeof body.message === 'string' ? body.message : `${provider.name} answered ${answer.status}.`);
-        await done({ key: body.token, email: typeof body.email === 'string' ? body.email : null });
+        /* a provider with its own way of trading the code for a key (OAuth) says how; the plain one posts it */
+        const got = provider.signIn.exchange
+          ? await provider.signIn.exchange({ code, verifier, state, port: portOf(server) })
+          : await tradeCode(provider, code, verifier);
+        await done({ key: got.token, email: got.email });
         result = 'connected';
       } catch (e) {
         fail(`${provider.name} could not finish signing in: ${/** @type {Error} */ (e).message}`);
@@ -94,10 +96,41 @@ export async function startSignIn(provider, { openBrowser, done }) {
   await listenLocal(server);
   pending = { id: provider.id, close };
   const port = /** @type {import('node:net').AddressInfo} */ (server.address()).port;
-  openBrowser(`${provider.signIn.page}?${new URLSearchParams({ port: String(port), state, challenge, device: deviceName() })}`);
+  /* a provider whose website holds the sign-in brings the address to open; the plain one has a page of its own */
+  let where;
+  try {
+    where = provider.signIn.authorize
+      ? await provider.signIn.authorize({ port, state, challenge, device: deviceName() })
+      : `${provider.signIn.page}?${new URLSearchParams({ port: String(port), state, challenge, device: deviceName() })}`;
+  } catch (e) {
+    fail(`${provider.name} could not start signing in: ${/** @type {Error} */ (e).message}`);
+    close();
+    return;
+  }
+  openBrowser(where);
+}
+
+/** The port the one-off listener is on. */
+const portOf = (/** @type {import('node:http').Server} */ server) =>
+  /** @type {import('node:net').AddressInfo} */ (server.address()).port;
+
+/** The plain way a code is traded for a key: the provider's own token endpoint, in its own words. */
+async function tradeCode(/** @type {SignInProvider & { signIn: SignIn }} */ provider, /** @type {string} */ code, /** @type {string} */ verifier) {
+  const answer = await fetch(provider.signIn.token, {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ code, verifier }),
+    redirect: 'error', signal: AbortSignal.timeout(30_000),
+  });
+  const body = /** @type {{ token?: unknown, email?: unknown, message?: unknown }} */ (await answer.json().catch(() => ({})));
+  if (!answer.ok || typeof body.token !== 'string') throw new Error(typeof body.message === 'string' ? body.message : `${provider.name} answered ${answer.status}.`);
+  return { token: body.token, email: typeof body.email === 'string' ? body.email : null };
 }
 
 /** Signing out: the key revoked at the provider, so it stops spending at once (best effort: it is forgotten anyway). */
 export async function signOut(/** @type {SignInProvider & { signIn: SignIn }} */ provider, /** @type {string} */ key) {
+  /* a provider that keeps its own session takes it back itself */
+  if (typeof provider.signIn.revoke === 'function') {
+    await provider.signIn.revoke().catch(() => {});
+    return;
+  }
   await fetch(provider.signIn.revoke, { method: 'POST', headers: { authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(10_000) }).catch(() => {});
 }
