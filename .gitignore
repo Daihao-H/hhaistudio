@@ -70,3 +70,50 @@ apps/desktop/dist-cuda/
 # 运行期下载的 Python / ComfyUI / PyTorch 依赖（GB 级，按需下载，不入库）
 runtime/
 
+# ── 公开仓库前的本机证据清理 ─────────────────────────────────────
+# 本组规则只挡「每跑一次就变一次」的本机产物：验收日志、机器状态快照、
+# 打包清单、自检报告。它们留在这台机器上（另有仓库外的归档），公开仓库
+# 只需要能复核的脚本与结论（qa/**.ps1、qa/**.mjs、fixtures/ 照旧入库）。
+# 按文件名形状统一盖住，免得以后新增子目录又漏一个——qa/brand/ 就是
+# 这样漏进来的：它的 .last-run-*.txt 没被任何一条规则覆盖。
+qa/**/.last-run*.txt
+qa/**/.last-*-rounds*.txt
+qa/**/*-stdout.txt
+qa/**/*-stderr.txt
+qa/**/*-out.txt
+qa/**/*-err.txt
+qa/**/out.txt
+qa/**/err.txt
+qa/**/*.out
+qa/**/*.err
+qa/**/.snapshots/
+qa/**/.pack-*.json
+qa/**/.selfcheck-*.txt
+qa/**/.alpha.raw
+
+# 浏览器自动化的本机页面快照（Playwright CLI 的产物）与仓库根那份同源的
+# 页面 dump：都是工具输出，不是源码。
+.playwright-cli/
+/s1.yaml
+
+# 私钥 / 证书 / 密钥文件：任何形态都不进公开仓库（.env* 上面已覆盖）
+*.key
+*.pem
+*.p12
+*.pfx
+*.jks
+*.keystore
+id_rsa*
+id_dsa*
+id_ecdsa*
+id_ed25519*
+
+# 本地打包出的安装器（GB 级，单个 exe 超 GitHub 100MB 上限，随发布通道分发）
+*.Setup-x64.exe
+
+# 根规则 runtime/ 与 asar-extract-tmp/ 不带前导斜杠，会连带命中仓库里
+# 同名的源码目录；那里的新文件会被 git 静默忽略，公开仓库就会缺文件。
+# 显式放行这两个源码目录（内容已确认全是 .mjs / package.json 源码）。
+!apps/desktop/src/runtime/
+!apps/desktop/scripts/asar-extract-tmp/
+
