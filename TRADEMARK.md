@@ -22,4 +22,4 @@ know what comes from the OpenFilm project and what does not.
 
 ## Questions
 
-Write to support@hhai.local. If you are not sure whether a use is fine, ask: most are.
+Write to 1159654881@qq.com. If you are not sure whether a use is fine, ask: most are.
