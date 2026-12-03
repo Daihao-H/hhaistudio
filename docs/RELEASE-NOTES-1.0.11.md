@@ -18,7 +18,7 @@
 三个 workspace 包统一为 `1.0.11`：`@openfilm/desktop`、`openfilm`、`@openfilm/shared`。
 workspace 自身版本不写入 `pnpm-lock.yaml`，本次无需修改依赖锁。
 
-发布提交：`b46c2929daa085c8a80620b73660d83487fb8417`（构建时 HEAD；语言探针的后续修复见最终收尾提交）。
+发布基线：`23694fd588da7ba58b7f42a722cfe5396a46fb58`（Seed Audio 六组提交后的候选 HEAD；最终文档收尾提交另列）。此前 r2 包基于 `b46c2929`，已被后续 UI 单代构建、TimeRemap 文案和 Seed Audio 功能取代，不作为最终交付。
 
 ## 3. 测试
 
