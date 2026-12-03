@@ -793,7 +793,8 @@ export async function generateImage({ prompt, width = 1024, height = 1024, steps
   let closeProgress = () => {};
   const step = (/** @type {string} */ state, /** @type {number | null} */ pct, /** @type {string} */ stage, /** @type {string} */ message) =>
     putRun(taskId, { state, pct, percent: pct, stage, message, timings, cold: !wasLive }, token);
-  const stop = () => {
+  const stop = (/** @type {string} */ why = 'run') => {
+    logLine(`local run stopped (${why})`);
     ctrl?.abort();
     void fetch(`${base(port)}/interrupt`, { method: 'POST', signal: AbortSignal.timeout(3000) }).catch(() => {});
   };
@@ -814,8 +815,8 @@ export async function generateImage({ prompt, width = 1024, height = 1024, steps
     const clientId = `hhai-${taskId || startedAt}-${Math.random().toString(36).slice(2, 8)}`;
 
     ctrl = new AbortController();
-    signal?.addEventListener('abort', stop, { once: true });
-    timer = setTimeout(stop, timeoutMs);
+    signal?.addEventListener('abort', () => stop('request-aborted'), { once: true });
+    timer = setTimeout(() => stop('timeout'), timeoutMs);
     timer.unref?.();
     step('queued', null, 'queued', '排队中…');
 
@@ -921,11 +922,12 @@ export async function generateImage({ prompt, width = 1024, height = 1024, steps
       throw new LocalError('timeout', 'ComfyUI 这次生成超时了。', '把步数调低，再试一次。');
     }
     outcome = 'failed';
-    step('failed', null, 'failed', '没有连上 ComfyUI 服务。');
-    throw new LocalError('engine-failed', '没有连上 ComfyUI 服务。', '确认 ComfyUI 能启动（设置 → 服务 → 本机服务），再试一次。', { detail: e instanceof Error ? e.message : String(e) });
+    const why = e instanceof Error ? e.message : String(e);
+    step('failed', null, 'failed', `生成失败：${why}`);
+    throw new LocalError('engine-failed', `生成失败：${why}`, '看这条原始报错定位：显存不足就把尺寸/帧数调小，连不上才去检查设置 → 服务 → 本机服务。', { detail: why });
   } finally {
     if (timer) clearTimeout(timer);
-    signal?.removeEventListener('abort', stop);
+    signal?.removeEventListener('abort', /** @type {any} */ (stop));
     /* the socket, the timer and the run's counter all go, whatever way it ended */
     closeProgress();
     for (const staged of [stagedRef, stagedMask, ...stagedRefs]) {
@@ -1003,7 +1005,8 @@ export async function generateVideo({ prompt, width = 832, height = 480, frames 
   let closeProgress = () => {};
   const step = (/** @type {string} */ state, /** @type {number | null} */ pct, /** @type {string} */ stage, /** @type {string} */ message) =>
     putRun(taskId, { state, pct, percent: pct, stage, message, timings, cold: !wasLive }, token);
-  const stop = () => {
+  const stop = (/** @type {string} */ why = 'run') => {
+    logLine(`local run stopped (${why})`);
     ctrl?.abort();
     void fetch(`${base(port)}/interrupt`, { method: 'POST', signal: AbortSignal.timeout(3000) }).catch(() => {});
   };
@@ -1017,8 +1020,8 @@ export async function generateVideo({ prompt, width = 832, height = 480, frames 
     if (firstFrame) stagedFirst = stageReference(firstFrame, `${taskId || startedAt}-first`);
     if (lastFrame) stagedLast = stageReference(lastFrame, `${taskId || startedAt}-last`);
     ctrl = new AbortController();
-    signal?.addEventListener('abort', stop, { once: true });
-    timer = setTimeout(stop, timeoutMs);
+    signal?.addEventListener('abort', () => stop('request-aborted'), { once: true });
+    timer = setTimeout(() => stop('timeout'), timeoutMs);
     timer.unref?.();
     const clientIdBase = `hhai-v-${taskId || startedAt}`;
 
@@ -1151,11 +1154,12 @@ export async function generateVideo({ prompt, width = 832, height = 480, frames 
       throw new LocalError('cancelled', '这次生成被停掉了。', '（不用做什么；可以再来一次。）');
     }
     outcome = 'failed';
-    step('failed', null, 'failed', '没有连上 ComfyUI 服务。');
-    throw new LocalError('engine-failed', '没有连上 ComfyUI 服务。', '确认 ComfyUI 能启动（设置 → 服务 → 本机服务），再试一次。', { detail: e instanceof Error ? e.message : String(e) });
+    const why = e instanceof Error ? e.message : String(e);
+    step('failed', null, 'failed', `生成失败：${why}`);
+    throw new LocalError('engine-failed', `生成失败：${why}`, '看这条原始报错定位：显存不足就把尺寸/帧数调小，连不上才去检查设置 → 服务 → 本机服务。', { detail: why });
   } finally {
     if (timer) clearTimeout(timer);
-    signal?.removeEventListener('abort', stop);
+    signal?.removeEventListener('abort', /** @type {any} */ (stop));
     closeProgress();
     activeRuns = Math.max(0, activeRuns - 1);
     for (const staged of [stagedFirst, stagedLast]) {
