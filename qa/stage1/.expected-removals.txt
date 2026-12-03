@@ -54,3 +54,6 @@ packages/openfilm/examples-index/examples.json
 packages/openfilm/examples-index/one-prompt/look.jpg
 packages/openfilm/examples-index/openfilm-intro/look.jpg
 scripts/sync-examples.mjs
+
+# 2026-12-03（1.0.12）登记：上游参考目录里的部署说明，从未导入本仓库。
+部署说明.md                                 # 上游 0.3.2 部署记录（OpenFilm 品牌 / D:\OPENFILM 路径），与本仓库白标化后的文档口径冲突，有意不导入

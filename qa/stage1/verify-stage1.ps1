@@ -560,17 +560,34 @@ if ($missingPaths.Count -eq 0) {
 }
 
 if (Test-Dir $SourceRoot) {
+    # 顶层条目比对也认同一份「已批准删除」清单：清单里点名的顶层条目属有意不导入，不算缺失。
+    $approvedTopPath = Join-Path $PSScriptRoot '.expected-removals.txt'
+    $approvedTop = @{}
+    if (Test-File $approvedTopPath) {
+        foreach ($ln in ([System.IO.File]::ReadAllLines($approvedTopPath))) {
+            $p = ($ln -replace '#.*$', '').Trim()
+            if ($p -eq '') { continue }
+            $approvedTop[($p -replace '/', '\')] = $true
+        }
+    }
     $srcTop = @()
     $dstTop = @()
     foreach ($i in [System.IO.Directory]::GetFileSystemEntries($SourceRoot)) { $srcTop += [System.IO.Path]::GetFileName($i) }
     foreach ($i in [System.IO.Directory]::GetFileSystemEntries($Root)) { $dstTop += [System.IO.Path]::GetFileName($i) }
     $missingTop = @()
-    foreach ($n in $srcTop) { if ($dstTop -notcontains $n) { $missingTop += $n } }
+    $approvedTopGone = @()
+    foreach ($n in $srcTop) {
+        if ($dstTop -contains $n) { continue }
+        if ($approvedTop.ContainsKey($n)) { $approvedTopGone += $n; continue }
+        $missingTop += $n
+    }
     $extraTop = @()
     foreach ($n in $dstTop) { if ($srcTop -notcontains $n) { $extraTop += $n } }
+    $approvedTopNote = ''
+    if ($approvedTopGone.Count -gt 0) { $approvedTopNote = '；批准不导入：' + ($approvedTopGone -join ', ') }
     if ($missingTop.Count -eq 0) {
         Add-Result -Id '1.1.3' -Step '1.1' -Title '与源目录顶层条目一致' -Status 'PASS' `
-            -Evidence ('源 ' + $srcTop.Count + ' 项 / 目标 ' + $dstTop.Count + ' 项，缺失 0') `
+            -Evidence ('源 ' + $srcTop.Count + ' 项 / 目标 ' + $dstTop.Count + ' 项，缺失 0' + $approvedTopNote) `
             -Detail ('目标额外项（应为安装日志等）: ' + $(if ($extraTop.Count -gt 0) { $extraTop -join ', ' } else { '无' }))
     } else {
         Add-Result -Id '1.1.3' -Step '1.1' -Title '与源目录顶层条目一致' -Status 'FAIL' `
