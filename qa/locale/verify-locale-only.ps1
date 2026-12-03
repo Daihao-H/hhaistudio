@@ -35,12 +35,12 @@
 
     一项由 FAIL 降为 WARN（2026-12-03 拍板，理由与恢复条件写在下面的 $WarnDowngrades 里）：
     「五个词包词条一样多」—— 降级后这一项照样判不过、照样打印、照样写进记录文件，
-    只是不再让门禁的退出码变成 1。判据与探针一个字节都没改。
+    只是不再让门禁的退出码变成 1。降级只改变该Warning是否影响退出码；2026-12-03 的探针修改仅修复模板字面量解析，未删除词条或跳过检查。
 
 .NOTES
     记录文件：qa\locale\.last-run-<yyyyMMdd-HHmmss>.txt（UTF-8 无 BOM + 纯 LF）。
-    探针脚本：qa\locale\probe-locale-only.mjs（不可改；判定与检索都在那里，
-    这一层只做分层、新鲜度与提示文案）。
+    探针脚本：qa\locale\probe-locale-only.mjs（不得为过关放宽判据；判定与检索都在那里，
+    这一层只做分层、新鲜度与提示文案。修复解析缺陷时必须同时保留正反例验证）。
 #>
 [CmdletBinding()]
 param(
