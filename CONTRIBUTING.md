@@ -9,9 +9,9 @@ You need Node 22.18 or later (the tests run TypeScript directly), pnpm 9 (`corep
 this repository names in package.json), ffmpeg on the PATH, and git.
 
 ```sh
-git clone https://github.com/openfilm/openfilm && cd openfilm
+git clone https://github.com/Daihao-H/hhaistudio && cd hhaistudio
 pnpm install                 # also builds Studio's editor (packages/openfilm: build:ui)
-pnpm --filter openfilm exec playwright-core install chromium-headless-shell
+pnpm --filter hhai-studio exec playwright-core install chromium-headless-shell
 pnpm dev                     # Studio from this checkout, with a sample film
 pnpm test
 ```
@@ -62,7 +62,7 @@ docs/                pictures for the README
 OpenFilm you have installed; its projects are in the library every OpenFilm shares. It opens a sample film in your browser, rebuilds the editor
 when `studio/ui` changes (reload the page), and restarts Studio when `studio/server` or `src` change. Ctrl+C stops it.
 
-`pnpm --filter openfilm test` runs its tests and `pnpm --filter openfilm typecheck` checks the server's and the
+`pnpm --filter hhai-studio test` runs its tests and `pnpm --filter hhai-studio typecheck` checks the server's and the
 editor's types. One file, or one test in it, from `packages/openfilm`:
 
 ```sh
@@ -136,7 +136,7 @@ download links and the apps' update checks follow.
 
 Issues labeled `good first issue` are small and say what is needed; `help wanted` ones are bigger. Say on the issue
 that you are taking it, and open one before starting a large change, so nobody does it twice. Questions go to
-[Discussions](https://github.com/openfilm/openfilm/discussions).
+[Discussions](https://github.com/Daihao-H/hhaistudio/discussions).
 
 ## What we keep small
 

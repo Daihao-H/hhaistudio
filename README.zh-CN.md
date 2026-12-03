@@ -33,7 +33,7 @@ OpenFilm 让你的编程智能体来做视频，也让你亲手修改。
 Chromium（约 100 MB）。
 
 ```sh
-npx skills add openfilm/openfilm
+npx skills add Daihao-H/hhaistudio
 ```
 
 然后让你的智能体做一部片子：
@@ -43,19 +43,15 @@ npx skills add openfilm/openfilm
 它会在 Studio 里打开这部片子，你能看着它一步步成形。如果你的智能体不支持 skill，就对它说：“运行
 `npx -y openfilm@latest`，按它打印的内容来做。”
 
-也可以从 [openfilm.dev](https://openfilm.dev) 或 [Releases](https://github.com/openfilm/openfilm/releases)
-下载 macOS 或 Windows 桌面版：就是 Studio，旁边多了一个对话窗口，接上你已有的智能体。它自带 ffmpeg 和无界面浏览器，
-不用另外安装。
+也可以从 [Releases](https://github.com/Daihao-H/hhaistudio/releases) 下载 macOS 或 Windows 桌面版：就是 Studio，
+旁边多了一个对话窗口，接上你已有的智能体。它自带 ffmpeg 和无界面浏览器，不用另外安装。
 
 制作、剪辑和渲染片子都不需要账号，OpenFilm 素材库里的音乐、音效、音色、贴纸、转场、特效和模板都可以免费使用。需要生成
 配音、音乐、图片和视频时，在 Studio 的设置 → 服务里，用你自己的 key 连接你在用的服务（ElevenLabs、OpenAI、Google、
 OpenRouter、fal 等），或者登录 OpenFilm，不用自己的 key 也能生成。
 
-想从一部完整的片子开始，可以打开一个[示例](https://github.com/openfilm/examples)：
-
-```sh
-npx -y openfilm@latest open https://github.com/openfilm/examples/tree/main/one-prompt
-```
+想从一部完整的片子开始，就用 Studio 素材库里的模板：素材抽屉里的「模板」里每一个都自带页面和配乐，放进项目就是
+一部片子。
 
 ## 命令
 
@@ -96,7 +92,7 @@ Final Cut Pro、Premiere Pro 和 DaVinci Resolve。
 用 `openfilm skill <名字>` 读取当前任务需要的那个。
 
 其他技能各是一种做片子的方法，用全名 `owner/name` 区分。Studio 素材库的「发现」里列出 OpenFilm 官方和社区的技能，
-来自 [openfilm/skills](https://github.com/openfilm/skills)，那里也说明了怎么写一个技能。可以在那里安装，也可以不安装
+来自 [Daihao-H/hhaistudio](https://github.com/Daihao-H/hhaistudio)，那里也说明了怎么写一个技能。可以在那里安装，也可以不安装
 直接在对话里试用，或者从链接、文件夹添加你自己的（`openfilm skill add <链接>`）。装好的技能所有智能体都能用。
 
 ## 工作原理
@@ -151,7 +147,7 @@ OpenFilm 把功夫花在模型容易出错的地方：检查片子。`look` 会�
 需要 Node 22.18 或更高版本、pnpm 9（`corepack enable` 会自动使用本仓库指定的版本）、PATH 里有 ffmpeg，以及 git。
 
 ```sh
-git clone https://github.com/openfilm/openfilm && cd openfilm
+git clone https://github.com/Daihao-H/hhaistudio && cd hhaistudio
 pnpm install
 pnpm dev            # 用这份源码运行 Studio，带一部示例片，和你安装的 OpenFilm 各用各的端口
 pnpm test
@@ -165,8 +161,8 @@ pnpm test
 
 ## 社区
 
-提问、想法和你做的片子，都欢迎发到 [Discussions](https://github.com/openfilm/openfilm/discussions)：问题发在 Q&A，
-作品发在 Show and tell。发现 bug 请提 [Issue](https://github.com/openfilm/openfilm/issues)。
+提问、想法和你做的片子，都欢迎发到 [Discussions](https://github.com/Daihao-H/hhaistudio/discussions)：问题发在 Q&A，
+作品发在 Show and tell。发现 bug 请提 [Issue](https://github.com/Daihao-H/hhaistudio/issues)。
 
 ## 参与贡献
 
@@ -179,9 +175,9 @@ pnpm test
 
 ## Star 趋势
 
-<a href="https://www.star-history.com/#openfilm/openfilm&Date">
+<a href="https://www.star-history.com/#Daihao-H/hhaistudio&Date">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=openfilm/openfilm&type=Date&theme=dark">
-    <img alt="openfilm/openfilm 的 Star 趋势" src="https://api.star-history.com/svg?repos=openfilm/openfilm&type=Date">
+    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=Daihao-H/hhaistudio&type=Date&theme=dark">
+    <img alt="Daihao-H/hhaistudio 的 Star 趋势" src="https://api.star-history.com/svg?repos=Daihao-H/hhaistudio&type=Date">
   </picture>
 </a>

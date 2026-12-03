@@ -34,7 +34,7 @@ Requires Node 22.2+ and ffmpeg, on macOS, Windows or Linux (git too, for Studio'
 downloads a headless Chromium (about 100 MB).
 
 ```sh
-npx skills add openfilm/openfilm
+npx skills add Daihao-H/hhaistudio
 ```
 
 Then ask your agent for a film:
@@ -44,8 +44,8 @@ Then ask your agent for a film:
 It opens the film in Studio and you watch it take shape. If your agent has no skills, tell it: "Run
 `npx -y openfilm@latest` and follow what it prints."
 
-Or download the desktop app for macOS or Windows from [openfilm.dev](https://openfilm.dev) or
-[Releases](https://github.com/openfilm/openfilm/releases): Studio with a chat beside it for the agents you have. It
+Or download the desktop app for macOS or Windows from
+[Releases](https://github.com/Daihao-H/hhaistudio/releases): Studio with a chat beside it for the agents you have. It
 comes with ffmpeg and the headless browser, so there is nothing else to install.
 
 Making, editing and rendering films needs no account, and OpenFilm's library of music, sounds, voices, stickers,
@@ -53,11 +53,8 @@ transitions, effects and templates is free to use. For generated voice, music, i
 you use (ElevenLabs, OpenAI, Google, OpenRouter, fal and others) with your own keys in Studio's Settings → Services,
 or sign in to OpenFilm there to make them without keys of your own.
 
-To start from a finished film, open one of the [examples](https://github.com/openfilm/examples):
-
-```sh
-npx -y openfilm@latest open https://github.com/openfilm/examples/tree/main/one-prompt
-```
+To start from a finished film, open one of the templates in Studio's library (Templates in the assets drawer): each
+one comes with its pages and music, and becomes a project of its own when you put it in.
 
 ## Commands
 
@@ -102,9 +99,9 @@ skills, which hold the rest: `edit` (the project, film.html and pages, and check
 the services) and `canvas`. An agent reads the one a task needs with `openfilm skill <name>`.
 
 Every other skill is a way of making a kind of film, known by its full name, `owner/name`. Studio's library lists
-OpenFilm's and the community's under Discover, from [openfilm/skills](https://github.com/openfilm/skills), which also
-says how to write one; install one there, try it in a conversation without installing it, or add your own from a link
-or a folder (`openfilm skill add <link>`). An installed skill is offered to every agent.
+OpenFilm's and the community's under Discover, from [Daihao-H/hhaistudio](https://github.com/Daihao-H/hhaistudio),
+which also says how to write one; install one there, try it in a conversation without installing it, or add your own
+from a link or a folder (`openfilm skill add <link>`). An installed skill is offered to every agent.
 
 ## How it works
 
@@ -162,7 +159,7 @@ You need Node 22.18 or later, pnpm 9 (`corepack enable` gives you the version th
 PATH, and git.
 
 ```sh
-git clone https://github.com/openfilm/openfilm && cd openfilm
+git clone https://github.com/Daihao-H/hhaistudio && cd hhaistudio
 pnpm install
 pnpm dev            # Studio from this checkout, with a sample film, beside an installed OpenFilm
 pnpm test
@@ -177,8 +174,8 @@ what they say.
 
 ## Community
 
-Questions, ideas and films you made go to [Discussions](https://github.com/openfilm/openfilm/discussions): ask in
-Q&A, share your film in Show and tell. Bugs go to [Issues](https://github.com/openfilm/openfilm/issues), with the
+Questions, ideas and films you made go to [Discussions](https://github.com/Daihao-H/hhaistudio/discussions): ask in
+Q&A, share your film in Show and tell. Bugs go to [Issues](https://github.com/Daihao-H/hhaistudio/issues), with the
 report from Studio's Settings → Developer → Copy report (or `npx openfilm doctor`).
 
 ## Contributing
@@ -192,9 +189,9 @@ The format, the CLI, Studio and the desktop app are [MIT](LICENSE). The OpenFilm
 
 ## Star History
 
-<a href="https://www.star-history.com/#openfilm/openfilm&Date">
+<a href="https://www.star-history.com/#Daihao-H/hhaistudio&Date">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=openfilm/openfilm&type=Date&theme=dark">
-    <img alt="Star History of openfilm/openfilm" src="https://api.star-history.com/svg?repos=openfilm/openfilm&type=Date">
+    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=Daihao-H/hhaistudio&type=Date&theme=dark">
+    <img alt="Star History of Daihao-H/hhaistudio" src="https://api.star-history.com/svg?repos=Daihao-H/hhaistudio&type=Date">
   </picture>
 </a>

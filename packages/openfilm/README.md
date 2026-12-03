@@ -12,7 +12,7 @@ change anything you like, by hand or by asking.
 Requires Node 22.2+ and ffmpeg, on macOS, Windows or Linux; the first run downloads a headless Chromium.
 
 ```sh
-npx skills add openfilm/openfilm
+npx skills add Daihao-H/hhaistudio
 ```
 
 Then ask your agent for a film. If your agent has no skills, tell it: "Run `npx -y openfilm@latest` and follow the
@@ -31,7 +31,7 @@ openfilm doctor                   # what this computer has for OpenFilm, to past
 
 `MANUAL.md` (in this package) is what `openfilm` tells your agent, and `SPEC.md` is the film format, for anyone
 building a player, renderer or editor. Settings, how it works and the source:
-[github.com/openfilm/openfilm](https://github.com/openfilm/openfilm).
+[github.com/Daihao-H/hhaistudio](https://github.com/Daihao-H/hhaistudio).
 
 ## License
 

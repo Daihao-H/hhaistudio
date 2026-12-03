@@ -28,7 +28,7 @@ Codex、Claude Code、またはお好みのコーディングエージェント�
 Node 22.2 以上と ffmpeg が必要です。macOS、Windows、Linux に対応しています（Studio の保存したバージョンには git も必要です）。初回の実行時に、ヘッドレス Chromium（約 100 MB）をダウンロードします。
 
 ```sh
-npx skills add openfilm/openfilm
+npx skills add Daihao-H/hhaistudio
 ```
 
 そのうえで、エージェントに動画を頼みます。
@@ -37,15 +37,11 @@ npx skills add openfilm/openfilm
 
 エージェントが動画を Studio で開くので、形になっていく様子を見られます。お使いのエージェントにスキルがない場合は、こう伝えてください：「`npx -y openfilm@latest` を実行して、表示された内容に従って。」
 
-または、macOS / Windows 向けのデスクトップアプリを [openfilm.dev](https://openfilm.dev) か [Releases](https://github.com/openfilm/openfilm/releases) からダウンロードしてください。Studio の横に、お使いのエージェント向けのチャットが付いています。ffmpeg とヘッドレスブラウザが同梱されているので、ほかに何もインストールする必要はありません。
+または、macOS / Windows 向けのデスクトップアプリを [Releases](https://github.com/Daihao-H/hhaistudio/releases) からダウンロードしてください。Studio の横に、お使いのエージェント向けのチャットが付いています。ffmpeg とヘッドレスブラウザが同梱されているので、ほかに何もインストールする必要はありません。
 
 動画の制作、編集、レンダリングにアカウントは不要で、OpenFilm の音楽、効果音、音声、ステッカー、トランジション、エフェクト、テンプレートのライブラリは無料で使えます。音声、音楽、画像、動画を生成するには、お使いのサービス（ElevenLabs、OpenAI、Google、OpenRouter、fal など）を Studio の 設定 → サービス で自分のキーで接続するか、そこで OpenFilm にサインインして、自分のキーなしで生成してください。
 
-完成した動画から始めたい場合は、[サンプル](https://github.com/openfilm/examples)のどれかを開きます。
-
-```sh
-npx -y openfilm@latest open https://github.com/openfilm/examples/tree/main/one-prompt
-```
+完成した動画から始めたい場合は、Studio のライブラリのテンプレートを使います。素材のドロワーのテンプレートには、それぞれページと音楽が入っており、プロジェクトに入れると一本の動画になります。
 
 ## コマンド
 
@@ -76,7 +72,7 @@ Studio はあなたのマシン上のブラウザで動きます。動画の描�
 
 動画の作り方は、ツールではなくスキルに入っています。`openfilm` が表示するのは 1 ページだけです。動画とは何か、そして OpenFilm 自身のスキルで、残りはそこにあります。`edit`（プロジェクト、film.html、ページ、およびその確認）、`media`（ライブラリとサービス）、`canvas` です。エージェントは、タスクに必要なものを `openfilm skill <name>` で読みます。
 
-それ以外のスキルはすべて、ある種類の動画の作り方で、フルネームの `owner/name` で知られています。Studio のライブラリには、OpenFilm のものとコミュニティのものが 見つける の下に並び、[openfilm/skills](https://github.com/openfilm/skills) から取得されます。そこにはスキルの書き方も載っています。そこからインストールするか、インストールせずに会話の中で試すか、リンクやフォルダーから自分のものを追加できます（`openfilm skill add <link>`）。インストールしたスキルは、すべてのエージェントに提示されます。
+それ以外のスキルはすべて、ある種類の動画の作り方で、フルネームの `owner/name` で知られています。Studio のライブラリには、OpenFilm のものとコミュニティのものが 見つける の下に並び、[Daihao-H/hhaistudio](https://github.com/Daihao-H/hhaistudio) から取得されます。そこにはスキルの書き方も載っています。そこからインストールするか、インストールせずに会話の中で試すか、リンクやフォルダーから自分のものを追加できます（`openfilm skill add <link>`）。インストールしたスキルは、すべてのエージェントに提示されます。
 
 ## 仕組み
 
@@ -124,7 +120,7 @@ OpenFilm が力を注ぐのは、モデルが失敗しがちなところ、つ�
 Node 22.18 以上、pnpm 9（`corepack enable` でこのリポジトリが指定するバージョンが使えます）、PATH 上の ffmpeg、そして git が必要です。
 
 ```sh
-git clone https://github.com/openfilm/openfilm && cd openfilm
+git clone https://github.com/Daihao-H/hhaistudio && cd hhaistudio
 pnpm install
 pnpm dev            # Studio from this checkout, with a sample film, beside an installed OpenFilm
 pnpm test
@@ -137,7 +133,7 @@ pnpm test
 
 ## コミュニティ
 
-質問、アイデア、作った動画は [Discussions](https://github.com/openfilm/openfilm/discussions) へどうぞ。質問は Q&A で、作った動画は Show and tell で共有してください。バグは [Issues](https://github.com/openfilm/openfilm/issues) へ、Studio の 設定 → 開発者 → レポートをコピー（または `npx openfilm doctor`）で得たレポートを添えて報告してください。
+質問、アイデア、作った動画は [Discussions](https://github.com/Daihao-H/hhaistudio/discussions) へどうぞ。質問は Q&A で、作った動画は Show and tell で共有してください。バグは [Issues](https://github.com/Daihao-H/hhaistudio/issues) へ、Studio の 設定 → 開発者 → レポートをコピー（または `npx openfilm doctor`）で得たレポートを添えて報告してください。
 
 ## コントリビューション
 
@@ -149,9 +145,9 @@ pnpm test
 
 ## Star History
 
-<a href="https://www.star-history.com/#openfilm/openfilm&Date">
+<a href="https://www.star-history.com/#Daihao-H/hhaistudio&Date">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=openfilm/openfilm&type=Date&theme=dark">
-    <img alt="openfilm/openfilm の Star History" src="https://api.star-history.com/svg?repos=openfilm/openfilm&type=Date">
+    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=Daihao-H/hhaistudio&type=Date&theme=dark">
+    <img alt="Daihao-H/hhaistudio の Star History" src="https://api.star-history.com/svg?repos=Daihao-H/hhaistudio&type=Date">
   </picture>
 </a>
