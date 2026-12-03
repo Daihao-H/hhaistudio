@@ -5,7 +5,7 @@
  *   <id>/
  *     reference.wav   the normalized sample (44.1 kHz · 16 bit · stereo) every engine reads
  *     meta.json       what it is: the name, where it came from, when it was made, how long it is,
- *                     the engine and the model, and the parameters that made it
+ *                     the engine and the model, the parameters that made it, and what the sample says
  *     waveform.png    a picture of it (optional; ffmpeg draws it)
  *
  * The folder sits beside the other faces of HHAIStudio's home (`projects/`, `Saved/`, `exports/`) and touches none of
@@ -171,13 +171,13 @@ export function checkSample(seconds) {
  *   id: string, name: string, createdAt: string, duration: number | null, durationSec: number | null,
  *   sampleRate: number | null, channels: number | null, source: string,
  *   engine: string | null, model: string | null, params: Record<string, unknown>,
- *   reference: string, waveform: string | null, peaks: number[], folder: string,
+ *   refText: string, reference: string, waveform: string | null, peaks: number[], folder: string,
  * }} Voice
  */
 
 /**
  * meta.json as it is on disk: only what a voice report reads, each field checked before it is used.
- * @typedef {{ duration?: unknown, name?: unknown, createdAt?: unknown, sampleRate?: unknown, channels?: unknown, source?: unknown, engine?: unknown, model?: unknown, params?: Record<string, unknown> }} VoiceMeta
+ * @typedef {{ duration?: unknown, name?: unknown, createdAt?: unknown, sampleRate?: unknown, channels?: unknown, source?: unknown, engine?: unknown, model?: unknown, params?: Record<string, unknown>, refText?: unknown }} VoiceMeta
  */
 
 /**
@@ -209,6 +209,8 @@ export function readVoice(id) {
     engine: typeof meta.engine === 'string' ? meta.engine : null,
     model: typeof meta.model === 'string' ? meta.model : null,
     params: (meta.params && typeof meta.params === 'object') ? meta.params : {},
+    /* 参考样本里说的那句话（Breeze 这类引擎要它才能克隆；没有就是没有，不猜） */
+    refText: typeof meta.refText === 'string' ? meta.refText : '',
     reference: join(at, REFERENCE_FILE),
     waveform: existsSync(join(at, WAVEFORM_FILE)) ? join(at, WAVEFORM_FILE) : null,
     peaks,
@@ -238,7 +240,8 @@ export function listVoices({ root = voicesRoot() } = {}) {
  * @param {{
  *   id?: string, name: string, reference: string | Buffer, duration?: number | null, sampleRate?: number | null,
  *   channels?: number | null, source?: string, engine?: string | null, model?: string | null,
- *   params?: Record<string, unknown>, createdAt?: string, waveform?: boolean, programs?: { ffmpeg: string, ffprobe: string, dir: string | null },
+ *   params?: Record<string, unknown>, createdAt?: string, waveform?: boolean, refText?: string,
+ *   programs?: { ffmpeg: string, ffprobe: string, dir: string | null },
  * }} voice
  * @returns {Promise<Voice>}
  */
@@ -278,12 +281,21 @@ export async function saveVoice(voice) {
     engine: voice.engine ?? null,
     model: voice.model ?? null,
     params: voice.params ?? {},
+    /* 参考样本里说的那句话：给要它的引擎（Breeze）留着，没有就是没有 */
+    ...(typeof voice.refText === 'string' && voice.refText.trim() ? { refText: voice.refText.trim().slice(0, 600) } : {}),
     reference: REFERENCE_FILE,
     ...(waveformFile ? { waveform: waveformFile } : {}),
   };
   writeFileSync(join(at, META_FILE), `${JSON.stringify(meta, null, 2)}\n`, 'utf8');
   const saved = readVoice(id);
-  return saved ?? { ...meta, durationSec: meta.duration, waveform: null, peaks, folder: at };
+  return saved ?? {
+    ...meta,
+    refText: typeof voice.refText === 'string' ? voice.refText.trim().slice(0, 600) : '',
+    durationSec: meta.duration,
+    waveform: null,
+    peaks,
+    folder: at,
+  };
 }
 
 /**

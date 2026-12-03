@@ -74,6 +74,7 @@ import { shotsRoute } from './shots.mjs';
 import { voicesRoute } from './local-voices.mjs';
 import { sfxLibraryRoute, sfxLibraryStart } from './sfx-library.mjs';
 import { separationRoute } from './separation.mjs';
+import { voiceTransformRoute } from './voice-transform.mjs';
 import { sendMedia as sendFile } from './media.mjs';
 import { captionRoutes, writeSubtitleStyle } from './captions.mjs';
 import { projectSettingsRoute, readProjectSettings } from './project-settings.mjs';
@@ -398,6 +399,9 @@ export async function startStudio({ port = 4748, key, openBrowser = systemBrowse
     if (parts[0] === 'local-models') return localModelsRoute(req, res, parts.slice(1));
     /* a song's four stems on this computer (separation.mjs; src/stem-separation.mjs) */
     if (parts[0] === 'separation') return separationRoute(req, res, parts.slice(1));
+    /* a voice turned into another: separated, leveled, denoised, shifted, or spoken in another voice
+       (voice-transform.mjs; src/voice-transform.mjs) */
+    if (parts[0] === 'voice-transform') return voiceTransformRoute(req, res, parts.slice(1));
     /* Breeze TTS 2's VoiceLab service beside Studio (breeze.mjs): its state, started and stopped, its voices */
     if (parts[0] === 'breeze') return breezeRoute(req, res, parts.slice(1));
     /* IndexTTS 2's own service beside Studio (indextts.mjs): its state, started and stopped, its folder */

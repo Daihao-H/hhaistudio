@@ -428,7 +428,7 @@ async function sseFile(res) {
 
 /**
  * Speech made by IndexTTS 2's own service: the words, spoken in the voice of the sample it is given.
- * @param {{ text: string, out: string, voice: string, language?: string, emotion?: string }} o
+ * @param {{ text: string, out: string, voice: string, language?: string, emotion?: string, seed?: number }} o
  * @param {AbortSignal | undefined} signal @param {((line: string) => void) | undefined} say
  * @returns {Promise<{ path: string, bytes: number, seconds: number | null }>}
  */
@@ -446,6 +446,8 @@ async function runIndextts(o, signal, say) {
   form.set('spk_audio', new Blob([new Uint8Array(sample)], { type: 'audio/wav' }), 'sample.wav');
   if (o.emotion) form.set('emo_text', o.emotion);
   if (o.language) form.set('language', o.language);
+  /* 种子：服务在推理前用它设 torch 与 random（IndexTTS 2 的 server.py），同样的种子出同样的声音 */
+  if (typeof o.seed === 'number') form.set('seed', String(Math.trunc(o.seed)));
   say?.(`indextts2: ${indexttsUrl()}`);
   let res;
   try { res = await fetch(`${indexttsUrl()}/api/v1/tts`, { method: 'POST', body: form, signal }); }
@@ -496,7 +498,7 @@ export async function speak(o) {
   mkdirSync(dirname(o.out), { recursive: true });
   try {
     const made = model.engine === 'indextts2'
-      ? await runIndextts({ text, out: o.out, voice: o.voice ?? '', ...(o.language ? { language: o.language } : {}), ...(o.emotion ? { emotion: o.emotion } : {}) }, o.signal, o.say)
+      ? await runIndextts({ text, out: o.out, voice: o.voice ?? '', ...(o.language ? { language: o.language } : {}), ...(o.emotion ? { emotion: o.emotion } : {}), ...(typeof o.seed === 'number' ? { seed: o.seed } : {}) }, o.signal, o.say)
       : await runAudiocpp(model, {
         text, out: o.out,
         ...(o.voice ? { voice: o.voice } : {}),

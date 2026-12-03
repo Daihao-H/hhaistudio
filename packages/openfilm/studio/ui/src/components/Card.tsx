@@ -19,6 +19,7 @@ export function Card({
   title,
   body,
   onClose,
+  closeLabel,
   children,
   role,
   className = '',
@@ -27,6 +28,8 @@ export function Card({
   title: React.ReactNode;
   body?: React.ReactNode;
   onClose?: () => void;
+  /** what the X button says it does: the default is 「关闭」, and a card that has another 「关闭」 button beside it wants its own words */
+  closeLabel?: string;
   children?: React.ReactNode;
   role?: React.AriaRole;
   className?: string;
@@ -42,7 +45,7 @@ export function Card({
           <button
             type="button"
             onClick={onClose}
-            aria-label={t('project.close')}
+            aria-label={closeLabel ?? t('project.close')}
             className="flex h-6 w-6 items-center justify-center rounded-md text-[var(--text-faint)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)]"
           >
             <X size={14} strokeWidth={1.75} />

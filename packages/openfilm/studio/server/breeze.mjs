@@ -38,6 +38,8 @@ const DEFAULT_PORT = 7870;
 export const BREEZE_ID = 'breeze_tts_2';
 /** Said wherever the engine is named. */
 export const LICENSE = '非商业（BreezeBlue 研究与非商业许可）';
+/** The same licence as a code, for the places that show it in the reader's own language. */
+export const LICENSE_CODE = 'non-commercial';
 const PRESETS_TIMEOUT_MS = 1500;
 const STATUS_TIMEOUT_MS = 1500;
 /** How many of VoiceLab's last stderr lines are kept for a failure's message. */
@@ -57,7 +59,31 @@ let saidLines = [];
  */
 
 /** The instance this Studio started, if it started one. */
-const own = /** @type {{ pid: number | null, child: import('node:child_process').ChildProcess | null, error: string | null, stopping: boolean }} */ ({ pid: null, child: null, error: null, stopping: false });
+const own = /** @type {{ pid: number | null, child: import('node:child_process').ChildProcess | null, error: string | null, stopping: boolean, idleTimer: NodeJS.Timeout | null }} */ ({ pid: null, child: null, error: null, stopping: false, idleTimer: null });
+
+/**
+ * Studio 自己拉起的 VoiceLab：最后一段语音做完这么久仍没再用到，就把它停掉。
+ *
+ * 首次加载模型要读约 7 GB、常驻 4–5 GB 内存（还可能占着显存）；面板一挂载就自动启动，
+ * 之后人走开它也不会自己退——空载时最沉的那几 GB 就是它。做成「用完一段时间就还给电脑」，
+ * 下次生成时 ensureBreeze 再拉起来（模型是本地读盘，不需要重新下载）。
+ */
+const IDLE_STOP_MS = 10 * 60_000;
+
+/** (Re)arm the idle stop: only an instance Studio started itself is ever stopped. */
+function armIdleStop() {
+  if (own.idleTimer) {
+    clearTimeout(own.idleTimer);
+    own.idleTimer = null;
+  }
+  if (!own.child || !own.pid) return;
+  own.idleTimer = setTimeout(() => {
+    own.idleTimer = null;
+    logLine(`idle ${Math.round(IDLE_STOP_MS / 60_000)} min: stopping its own instance`);
+    void stopBreeze().catch(() => {});
+  }, IDLE_STOP_MS);
+  own.idleTimer.unref?.();
+}
 
 /** Whether a path is a VoiceLab folder: its own Python and the service's script. The pack's manifest says where its
  *  entry script is (`portable.profile.json`); without one, the old layout (`app/server/app.py`) is the answer.
@@ -350,6 +376,7 @@ function spawnSidecar(folder, python, port) {
   });
   /* not kept alive by this handle: the service outlives an idle event loop, and Studio ends it in dispose */
   child.unref();
+  armIdleStop();
 }
 
 /** Stop the instance Studio started itself, when Studio goes away. */
@@ -359,6 +386,10 @@ export function dispose() {
   own.stopping = true;
   own.child = null;
   own.pid = null;
+  if (own.idleTimer) {
+    clearTimeout(own.idleTimer);
+    own.idleTimer = null;
+  }
   if (!child || !pid) return;
   logLine(`stopping pid ${pid} with Studio`);
   try { child.kill(); } catch { /* already gone */ }
@@ -454,6 +485,10 @@ export async function stopBreeze() {
   const live = await liveStatus(port);
   const child = own.child;
   const pid = own.pid;
+  if (own.idleTimer) {
+    clearTimeout(own.idleTimer);
+    own.idleTimer = null;
+  }
   if (!child || !pid) return { ok: true, stopped: false, external: Boolean(live), status: await breezeStatus() };
   own.stopping = true;
   try { await fetch(`${base(port)}/api/cancel`, { method: 'POST', signal: AbortSignal.timeout(3000) }); }
@@ -559,12 +594,62 @@ export async function breezeSpeech({ text, instruction = '', presetId = '', refA
     if (!bytes.length) throw new LocalError('engine-failed', 'Breeze TTS 2 没有返回音频。', '看 VoiceLab 的日志（app\\logs），再试一次。');
     const duration = Number(res.headers.get('x-duration'));
     if (out) await writeFile(out, bytes);
+    /* 这台机器上这一段刚做完：空闲计时从现在重新数，下一段之前不会把它停掉 */
+    armIdleStop();
     return { bytes, duration: Number.isFinite(duration) && duration > 0 ? duration : null };
   } catch (e) {
     if (e instanceof LocalError) throw e;
     if (signal?.aborted) throw new LocalError('cancelled', '这次生成被停掉了。', '（不用做什么；改了参数可以再来一次。）');
     if (ctrl.signal.aborted) throw new LocalError('timeout', 'Breeze TTS 2 这次生成超时了。', '把要读的文字调短一些，再试一次。');
     throw new LocalError('engine-failed', '没有连上 Breeze TTS 2 服务。', '确认 VoiceLab 已启动（设置 → 服务 → 本机服务 → Breeze TTS 2），再试一次。', { detail: e instanceof Error ? e.message : String(e) });
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener('abort', stop);
+  }
+}
+
+/**
+ * What the reference audio says: VoiceLab's own faster-whisper writes down the words in it.
+ *
+ * Breeze TTS 2 clones from a sample **and** the sentence in it. A voice that has its words written down
+ * (`meta.json`'s `refText`) needs none of this; this is for the ones that do not — the sample is transcribed once
+ * and remembered by the caller.
+ *
+ * `skipped` is VoiceLab's own word for "this time it did not listen" (near-silence, or its VAD is off): it is not
+ * an error, but there are no words either, and the caller says so in its own words.
+ * @param {{ audio: string, port?: number, signal?: AbortSignal, timeoutMs?: number }} asked
+ * @returns {Promise<{ text: string, language: string, skipped: string | null, message: string }>}
+ */
+export async function breezeTranscribe({ audio, port = breezePort(), signal, timeoutMs = 180_000 }) {
+  const bytes = await readFile(audio).catch(() => null);
+  if (!bytes?.length) throw new LocalError('sample-bad', '这段参考音频读不出来。', '换一段 5 到 60 秒、干净的人声样本。');
+  const form = new FormData();
+  form.set('ref_audio', new Blob([new Uint8Array(bytes)], { type: 'audio/wav' }), basename(audio));
+  const ctrl = new AbortController();
+  const stop = () => ctrl.abort();
+  signal?.addEventListener('abort', stop, { once: true });
+  const timer = setTimeout(stop, timeoutMs);
+  timer.unref?.();
+  try {
+    const res = await fetch(`${base(port)}/api/transcribe`, { method: 'POST', body: form, signal: ctrl.signal });
+    if (!res.ok) {
+      const said = await res.text().catch(() => '');
+      if (res.status === 503) {
+        throw new LocalError('engine-failed', 'Breeze 的自动转写被关掉了。', '在 VoiceLab 里打开自动转写，或自己写下这段录音说的内容。', { detail: readable(said) });
+      }
+      throw new LocalError('engine-failed', 'Breeze 没有转写这段参考音频。', '看它的日志（app\\logs）；也可以自己写下这段录音说的内容。', { detail: readable(said) });
+    }
+    const body = await res.json().catch(() => ({}));
+    return {
+      text: String(body?.text ?? ''),
+      language: String(body?.language ?? ''),
+      skipped: typeof body?.skipped === 'string' ? body.skipped : null,
+      message: String(body?.message ?? ''),
+    };
+  } catch (e) {
+    if (e instanceof LocalError) throw e;
+    if (signal?.aborted) throw new LocalError('cancelled', '这次生成被停掉了。', '（不用做什么；改了参数可以再来一次。）');
+    throw new LocalError('engine-failed', '没有连上 Breeze TTS 2 服务，转写没有做成。', '确认 VoiceLab 已启动（设置 → 服务 → 本机服务 → Breeze TTS 2），再试一次。', { detail: e instanceof Error ? e.message : String(e) });
   } finally {
     clearTimeout(timer);
     signal?.removeEventListener('abort', stop);

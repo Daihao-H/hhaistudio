@@ -15,7 +15,7 @@ import { applyOps } from '../../../server/ops.mjs';
 import { readMotion, withPreset } from '../../../../src/clip-motion.mjs';
 import { PARTS, compoundFolder, compoundOf, dissolvedOf, srcInto, srcOutOf } from '../../../server/compound.mjs';
 import type { FilmValue } from '../../../server/ops.mjs';
-import { api, ApiError, PREFS_EVENT, projectEvents, type Clip, type ClipTimeRemap, type Film, type Listing, type Op, type ProjectFilm, type ProjectSettings, type SavedGroupClip, type SeparationStem } from '@/api';
+import { api, ApiError, PREFS_EVENT, projectEvents, type Clip, type ClipTimeRemap, type Film, type Listing, type Op, type ProjectFilm, type ProjectSettings, type SavedGroupClip, type SeparationStem, type VoiceTransformResult } from '@/api';
 import { useLanguage, useT } from '@/i18n';
 import { useFilm, type OutsideStep, type Step } from '@/editor/use-film';
 import { Player } from '@/editor/player';
@@ -68,7 +68,9 @@ import {
 import { readTimelinePrefs, switchesOf } from '@/lib/timeline-prefs';
 import { authoredFadeMsOf, type FadeMs } from '@/lib/clip-fade';
 import { crossfadeFactsOf, type CrossfadeFacts } from '@/lib/crossfade-place';
-import { hasSoundToDetach } from '@/lib/clip-volume';
+import { hasSoundToDetach, hasVolume, volumeEdit, volumeOf } from '@/lib/clip-volume';
+import { planGain } from '@/lib/voice-loudness-plan';
+import { volumeToDb } from '@/lib/loudness';
 import {
   cutForClick, findTransitions, foldHeads, headsOf, planRemoveTransition, planResizeTransition, planTransition, TRANSITION_MS,
   type ClipFacts, type TransitionAsk, type TransitionPlan,
@@ -152,6 +154,7 @@ import { FilmInspector } from './FilmInspector';
 import { Timeline, timelineFitHeight, type TimelineCommands, type TimelineHistory } from './Timeline';
 import { useEditorTools, type MusicWorkbenchAsk, type VideoCutoutAsk } from './use-editor-tools';
 import { SeparateDialog, type SeparationTarget } from './separation/SeparateDialog';
+import { VoiceTransformDialog, type VoiceTransformTarget } from './voice-transform/VoiceTransformDialog';
 import { withDeclarations } from '@/lib/clip-look';
 import { AudioMeters, METERS_W } from './AudioMeters';
 import { trackFlagStep, type SessionTimeline } from './OperationHistory';
@@ -4496,11 +4499,162 @@ export function ProjectView({ projectId, onProject, onLeave }: {
     if (!blocks.length) return [];
     const lead = referEntry(() => blocks.map(refOfBlock));
     if (clicked && compoundFolder(clicked.src)) {
+  /* 声音转化（studio/server/voice-transform.mjs）：右键一个音频 clip，把它变成另一种声音 */
+  const [voiceAsk, setVoiceAsk] = React.useState<VoiceTransformTarget[] | null>(null);
+  /**
+   * 声音转化的结果落到哪里：
+   *   做出了文件 → 各自原 clip 下面的一条新轨（跟分离一样：原片段不动，这一批一次撤销）
+   *   量出了增益 → 写回各自原 clip 自己的音量（统一响度不生成文件，它改的是那个数）
+   */
+  const placeVoiceResults = React.useCallback(async (asks: readonly VoiceTransformTarget[], results: readonly VoiceTransformResult[]): Promise<string | null> => {
+    const pairs = asks
+      .map((ask, i) => ({ ask, result: results[i] }))
+      .filter((one): one is { ask: VoiceTransformTarget; result: VoiceTransformResult } => Boolean(one.result));
+    if (!pairs.length) return t('voiceTransform.noResult');
+    /* 统一响度不生成文件：改的是各自片段自己的音量 */
+    const gains = pairs.filter((one) => one.result.kind === 'gain');
+    const edits: { clip: string; prop: string; value: unknown }[] = [];
+    let skipped = 0;
+    let already = 0;
+    let capped = 0;
+    let shortfallDb: number | null = null;
+    /** 实际改了多少 dB（第一条）：报的是真改了的那个数，不是量出来的增益 */
+    let appliedDb: number | null = null;
+    for (const one of gains) {
+      const gain = one.result as Extract<VoiceTransformResult, { kind: 'gain' }>;
+      const block = blocksRef.current.find((b) => b.clipId === one.ask.clipId);
+      /* 目标响度是**绝对**的：量的是文件的电平，片段的音量要**设成**这个数，不是把它乘在现在的音量上
+         （早先写成「现在的音量 × 增益」，于是第二遍又加了一遍）。lib/voice-loudness-plan.ts 算这件事。 */
+      const plan = planGain({
+        clipId: one.ask.clipId,
+        rmsDb: gain.rmsDb,
+        targetDb: gain.targetDb,
+        current: block && hasVolume(block) ? volumeOf(block) : null,
+      });
+      if (plan.state === 'already') { already += 1; continue; }
+      if (plan.state === 'no-volume' || plan.state === 'silent') { skipped += 1; continue; }
+      if (plan.state === 'capped') {
+        capped += 1;
+        shortfallDb = plan.shortfallDb != null ? Math.max(shortfallDb ?? 0, plan.shortfallDb) : shortfallDb;
+      }
+      if (!block) { skipped += 1; continue; }
+      const wanted = volumeEdit(block, plan.volume ?? 1);
+      if (!wanted) continue;
+      if (appliedDb == null) {
+        const now = volumeToDb(volumeOf(block));
+        const to = volumeToDb(plan.volume ?? 1);
+        appliedDb = Math.round((to - now) * 10) / 10;
+      }
+      edits.push({ clip: one.ask.clipId, prop: wanted.prop, value: wanted.value });
+    }
+    /* 做出了文件：各自原 clip 下面的一条新轨（一条结果一条轨） */
+    const files = pairs.filter((one) => one.result.kind === 'file');
+    if (files.length) await api.files(projectId).then(setRawListing, () => {});
+    if (files.length) setFilesTick((n) => n + 1);
+    const before = new Set(blocksRef.current.flatMap((b) => (b.clipId ? [b.clipId] : [])));
+    /* 按轨道从前往后排：插入一条新轨会让它后面的轨道往后挪，这个次序算出来的下标才落在对的地方 */
+    const ordered = [...files].sort((a, b) => a.ask.track - b.ask.track || a.ask.startMs - b.ask.startMs);
+    const inserted: number[] = [];
+    const onTrack = new Map<number, number>();
+    const tracks: Op[] = ordered.map((one): Op => {
+      const file = one.result as Extract<VoiceTransformResult, { kind: 'file' }>;
+      const k = onTrack.get(one.ask.track) ?? 0;
+      onTrack.set(one.ask.track, k + 1);
+      /* 原轨道现在的下标：前面插过的轨把它往后推了 */
+      let current = one.ask.track;
+      for (const at of inserted) if (at <= current) current += 1;
+      const index = current + 1 + k;
+      inserted.push(index);
+      const at = Math.max(0, Math.round(one.ask.startMs)) / 1000;
+      const inSec = Math.max(0, Math.round(one.ask.inMs ?? 0)) / 1000;
+      const lenSec = Math.max(0.04, (one.ask.endMs - one.ask.startMs) / 1000);
+      const end = file.duration > 0 ? Math.min(inSec + lenSec, file.duration) : inSec + lenSec;
+      const time: [number, number] = [Math.round(inSec * 1000) / 1000, Math.round(end * 1000) / 1000];
+      return {
+        op: 'insert',
+        clip: { src: file.rel, at, ...(time[1] > time[0] ? { time } : {}) },
+        track: { insert: index },
+      };
+    });
+    const noVolume = (n: number): string => (n === 1
+      ? t('voiceTransform.noVolume')
+      : t('voiceTransform.noVolumeMany').replace('{n}', String(n)));
+    /* 目标够不着：说清还差多少，别只说「改好了」 */
+    const atMax = (): string => t('voiceTransform.gainAtMax')
+      .replace('{n}', String(capped))
+      .replace('{db}', Math.abs(shortfallDb ?? 0).toFixed(1));
+    if (!edits.length && !tracks.length) {
+      /* 已经就在目标上：不是错，是没什么可改 —— 提示一句就好，不要当成失败弹红字 */
+      if (already) { toast.show(t('voiceTransform.gainAlready')); return null; }
+      if (capped) { toast.show(atMax()); return null; }
+      return noVolume(skipped || pairs.length);
+    }
+    /* 这一批一次撤销：写回音量的与插新轨的放在同一次编辑里 */
+    const ops = [...(edits.length ? [{ op: 'props', edits }] as Op[] : []), ...tracks];
+    const why = await guardedEditOps(ops, 'history.stepVoiceTransform');
+    if (!why) {
+      if (edits.length) {
+        /* 报的是真改了的那个 dB（量出来的增益被上限截过时，两者不是一个数） */
+        const one = gains.length === 1 ? appliedDb : null;
+        toast.show(one == null
+          ? t('voiceTransform.gainAppliedMany').replace('{n}', String(edits.length))
+          : t('voiceTransform.gainApplied').replace('{n}', `${one > 0 ? '+' : '−'}${Math.abs(one).toFixed(1)} dB`));
+      }
+      if (tracks.length) {
+        pickNewClip(before);
+        toast.show(tracks.length === 1
+          ? t('voiceTransform.placed')
+          : t('voiceTransform.placedMany').replace('{n}', String(tracks.length)));
+      }
+    }
+    if (capped) toast.show(atMax());
+    if (already) toast.show(t('voiceTransform.gainAlready'));
+    if (skipped) toast.show(noVolume(skipped));
+    return why;
+  }, [projectId, guardedEditOps, pickNewClip, toast, t]);
+  /** 一个声音 clip 能不能做声音转化：写进 film.html 了，文件也在工程文件夹里 */
+  const voiceOk = (block: TimelineBlock): boolean => {
+    const track = block.loc ? parseFilmDocLoc(block.loc)?.track ?? null : null;
+    const src = block.src ?? '';
+    return Boolean(block.clipId) && track != null && Boolean(src) && knownMedia(src);
+  };
+  /** 不行的是哪一条、为什么（批量时整项灰掉，hint 点名） */
+  const voiceWhy = (block: TimelineBlock): string => {
+    const name = block.title || block.src || '';
+    const track = block.loc ? parseFilmDocLoc(block.loc)?.track ?? null : null;
+    if (!block.clipId || track == null) return t('voiceTransform.noTrackOf').replace('{name}', name);
+    return t('voiceTransform.noSourceOf').replace('{name}', name);
+  };
+  /** 它要做的那一条：落轨与写回音量都要它的位置 */
+  const voiceTarget = (block: TimelineBlock): VoiceTransformTarget => ({
+    rel: block.src ?? '',
+    title: block.title,
+    clipId: block.clipId!,
+    track: block.loc ? parseFilmDocLoc(block.loc)?.track ?? 0 : 0,
+    startMs: block.startMs,
+    endMs: block.endMs,
+    ...(block.inMs != null ? { inMs: block.inMs } : {}),
+    ...(block.words ? { words: block.words } : {}),
+  });
+  /** 声音转化的入口：一条或多条声音 clip（文件得在工程里，服务端才读得到） */
+  const voiceTransformEntry = (sounds: readonly TimelineBlock[]): ContextMenuEntry => {
+    const bad = sounds.find((one) => !voiceOk(one));
+    const why = bad ? voiceWhy(bad) : null;
+    return {
+      id: 'voice-transform', label: t('voiceTransform.menu'), icon: <AudioLines size={14} />,
+      ...(why ? { disabled: true, hint: why } : {}),
+      ...(why ? {} : {
+        onSelect: () => setVoiceAsk(sounds.map(voiceTarget)),
+      }),
+    };
+  };
       lead.push({ id: 'enter-compound', label: t('timeline.menuEnterCompound'), icon: <FolderOpen size={14} />, onSelect: () => enterCompound(clicked) });
     }
     const sound = clicked && SOUND_KINDS.has(clicked.kind) ? clicked
       : blocks.length === 1 && SOUND_KINDS.has(blocks[0]!.kind) ? blocks[0]! : null;
-    const separate = sound ? [separationEntry(sound)] : [];
+    /* 声音转化的批量：右键的那条，加上一起选中的其他声音 */
+    const sounds = sound ? [...new Set([sound, ...blocks.filter((b) => SOUND_KINDS.has(b.kind))])] : [];
+    const separate = sound ? [separationEntry(sound), voiceTransformEntry(sounds)] : [];
     return menuGroups(lead, menuGroups(extra, menuGroups(menuGroups(menuGroups(saveEntry(blocks), tools.menuExtra(blocks)), attrsEntries(blocks)), separate)));
   }, [t, keyHint, tools.menuExtra, copiedAttrs, copyAttrs, askPasteAttrs, saveBlocks, enterCompound, knownMedia]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -6386,6 +6540,11 @@ export function ProjectView({ projectId, onProject, onLeave }: {
           <MixConsole open projectId={projectId} sources={mixSources} currentMs={timeMs}
             onClose={() => setMixOpen(false)} />
         </React.Suspense>
+      {voiceAsk && loaded?.project?.path ? (
+        <VoiceTransformDialog project={loaded.project.path} folder={loaded.folder} targets={voiceAsk}
+          onClose={() => setVoiceAsk(null)}
+          onDone={(made) => (voiceAsk ? placeVoiceResults(voiceAsk, made) : Promise.resolve(null))} />
+      ) : null}
       ) : null}
       {scopesOpen ? (
         <React.Suspense fallback={null}>

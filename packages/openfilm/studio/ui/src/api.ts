@@ -220,6 +220,53 @@ async function call<T>(path: string, init: RequestInit & { json?: unknown } = {}
       ...rest,
       headers: json === undefined ? rest.headers : { 'content-type': 'application/json', ...rest.headers },
       body: json === undefined ? rest.body : JSON.stringify(json),
+/** 声音转化的五档与它们各自要的数（studio/server/voice-transform.mjs）：面板照它画，不自己写死。 */
+export interface VoiceTransformOptions {
+  abilities: string[];
+  /** 移调的半音范围（一个八度） */
+  semitoneMin: number;
+  semitoneMax: number;
+  /** 实测误差在 0.3% 以内的半音范围（面板在这一段里说「准」） */
+  semitonePrecise: number;
+  /** 统一响度的默认目标（dB RMS） */
+  defaultTargetDb: number;
+  /** 降噪的三档强度（dB） */
+  denoiseLevels: number[];
+  /** 换音色 will be done by this engine: Breeze TTS 2 when this computer has VoiceLab, else null (the local ones). */
+  cloneEngine: { id: string; name: string; license: string; licenseCode: string } | null;
+}
+/** 本机音色库里可以拿来念台词的音色：它的样本文件就是目标音色。 */
+export interface VoiceTransformVoice { id: string; name: string; seconds: number | null; engine: string | null }
+/** 声音转化的结果：做出了一个文件（kind 'file'），或量出了一个该加的增益（kind 'gain'）。 */
+export type VoiceTransformResult =
+  | { kind: 'file'; rel: string; duration: number }
+  | { kind: 'gain'; gainDb: number; rmsDb: number; peakDb: number | null; targetDb: number };
+/**
+ * 工程级的一条声音转化预设：一种做法加上它要的数（studio/server/voice-transform.mjs 的 presets）。
+ * 台词不是配方，所以预设里没有台词。
+ */
+export interface VoiceTransformPreset {
+  id: string;
+  name: string;
+  /** 五档之一：isolate / pitch / loudness / denoise / voice */
+  ability: string;
+  params: Record<string, unknown>;
+}
+/** 一次声音转化任务：阶段、进度；done 时带着结果，error 时带着原因和它的码。 */
+export interface VoiceTransformTask {
+  taskId: string;
+  state: 'running' | 'done' | 'error' | 'cancelled';
+  phase: string;
+  progress: number;
+  message?: string;
+  /** 第一个结果（只做一段时就是它那一条） */
+  result?: VoiceTransformResult;
+  /** 一次做多条时，每个目标一条（顺序与请求里的 targets 一样） */
+  results?: VoiceTransformResult[];
+  error?: string;
+  errorCode?: string;
+}
+
     });
     const body = await res.json().catch(() => ({}));
     if (res.status === 401) markLocked();
@@ -544,6 +591,40 @@ export const api = {
     if (!res.ok || !body.ok) throw Object.assign(new Error(body.text ?? body.error ?? `Studio answered ${res.status}`), body.reason ? { reason: body.reason } : {});
     return body.text ?? '';
   },
+  /* 声音转化（studio/server/voice-transform.mjs）：五种做法与它们要的数，一次任务与它的结果 */
+  /** 面板要画的东西：五档位、各自的取值范围 */
+  voiceTransformOptions: () => call<VoiceTransformOptions>('voice-transform/options'),
+  /** 本机音色库里可以拿来念台词的音色 */
+  voiceTransformVoices: () => call<{ voices: VoiceTransformVoice[] }>('voice-transform/voices').then((r) => r.voices),
+  /** 开始一次：`project` 是工程文件夹的绝对路径，`rel` 是素材在工程内的相对路径 */
+  voiceTransformStart: (body: {
+    project: string; rel: string; ability: string;
+    /** 一次做多条：给的是好几段素材（工程里的相对路径）；给了它就不再看 rel。
+        换音色时 `text` 是这一条自己的台词（人改了的那一份） */
+    targets?: { rel: string; text?: string }[];
+    semitones?: number; targetDb?: number; denoiseDb?: number;
+    text?: string; voiceId?: string; voiceSample?: string; emotion?: string; seed?: number;
+  }) => call<{ taskId: string }>('voice-transform/start', { method: 'POST', json: body }),
+  /** 问一次任务：阶段、进度，done 时还有结果 */
+  voiceTransformTask: (taskId: string) => call<VoiceTransformTask>(`voice-transform/tasks/${encodeURIComponent(taskId)}`),
+  /** 取消一次任务 */
+  voiceTransformCancel: (taskId: string) => call<{ ok: true }>('voice-transform/cancel', { method: 'POST', json: { taskId } }),
+  /** 一段素材的台词（它旁边的转写文件）：没有转写就是空串，不是错 */
+  voiceTransformTranscript: (project: string, rel: string) => call<{ text: string }>(
+    `voice-transform/transcript?project=${encodeURIComponent(project)}&rel=${encodeURIComponent(rel)}`,
+  ).then((r) => r.text),
+  /** 工程里的预设：做法加上它要的数 */
+  voiceTransformPresets: (project: string) => call<{ presets: VoiceTransformPreset[] }>(
+    `voice-transform/presets?project=${encodeURIComponent(project)}`,
+  ).then((r) => r.presets),
+  /** 存一条预设（不给 id 就是新的一条） */
+  voiceTransformPresetSave: (body: { project: string; name: string; ability: string; params: Record<string, unknown> }) => call<{ preset: VoiceTransformPreset }>(
+    'voice-transform/presets', { method: 'POST', json: body },
+  ).then((r) => r.preset),
+  /** 删掉一条预设 */
+  voiceTransformPresetRemove: (project: string, id: string) => call<{ ok: true }>(
+    `voice-transform/presets/${encodeURIComponent(id)}`, { method: 'DELETE', json: { project } },
+  ),
   answerAsk: (askId: string, allow: boolean) => call<{ answered: boolean }>(`get/asks/${encodeURIComponent(askId)}`, { method: 'POST', json: { allow } }),
   /** the provider's own page for its balance, opened in the person's browser */
   openBilling: (providerId: string) => call<Record<string, never>>(`providers/${encodeURIComponent(providerId)}/billing`, { method: 'POST' }),

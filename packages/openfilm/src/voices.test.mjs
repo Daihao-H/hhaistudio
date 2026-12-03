@@ -85,6 +85,25 @@ test('a voice is kept: the sample, what it is, and its picture', async () => {
   });
 });
 
+test('a voice keeps what its sample says, for the engines that need it', async () => {
+  await withRoot(async (root) => {
+    const work = mkdtempSync(join(FILE_ROOT, 'work-'));
+    try {
+      const reference = sample(work);
+      const said = await saveVoice({ name: '说话的', reference, refText: '这是样本里说的那句话。' });
+      assert.equal(said.refText, '这是样本里说的那句话。');
+      const meta = JSON.parse(readFileSync(join(root, said.id, 'meta.json'), 'utf8'));
+      assert.equal(meta.refText, '这是样本里说的那句话。');
+      assert.equal(readVoice(said.id)?.refText, '这是样本里说的那句话。');
+
+      /* 没有就是没有：不替人编一句 */
+      const quiet = await saveVoice({ name: '安静的', reference });
+      assert.equal(quiet.refText, '');
+      assert.equal(JSON.parse(readFileSync(join(root, quiet.id, 'meta.json'), 'utf8')).refText, undefined);
+    } finally { rmSync(work, { recursive: true, force: true }); }
+  });
+});
+
 test('the voices are listed, newest first', async () => {
   await withRoot(async () => {
     const work = mkdtempSync(join(FILE_ROOT, 'work-'));
