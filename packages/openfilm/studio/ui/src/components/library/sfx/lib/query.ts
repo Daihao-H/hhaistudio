@@ -279,3 +279,155 @@ export function matchesMetadata(
   }
   return true
 }
+
+/* ───────────────────────────── 布尔表达式的错误定位 ───────────────────────────── */
+
+/**
+ * 表达式写错时的**结构化**错误：说清错在哪，而不是静默当成普通文本搜。
+ *
+ * 为什么不给一句现成的话：界面有多语言（zh-CN / en / ja / ko / es），
+ * 所以这里只说「错在哪一类、错在第几个字符」，那句话由界面按 i18n 词条拼。
+ */
+export type QueryErrorKind =
+  /** 引号没有闭合 */
+  | 'unclosedQuote'
+  /** 括号没有闭合 */
+  | 'unclosedParen'
+  /** 多了一个右括号 */
+  | 'unexpectedClose'
+  /** 括号里空的 */
+  | 'emptyGroup'
+  /** 操作符缺了它该带的东西（开头、结尾、或连着写） */
+  | 'danglingOperator'
+
+export interface QueryError {
+  kind: QueryErrorKind
+  /** 出错处在原串里的字符下标（从 0 起） */
+  at: number
+  /** 出错的那个词（操作符或括号），没有就是空串 */
+  word: string
+}
+
+/** 一个带位置的 token（只为定位错误用，不参与求值） */
+interface PositionedToken {
+  kind: 'term' | 'and' | 'or' | 'not' | 'open' | 'close'
+  value: string
+  at: number
+}
+
+/**
+ * 扫一遍表达式，标出每个 token 的位置。
+ *
+ * 与 `tokenizeQuery` 的区别只在于**记位置**：求值用不到位置，报错要用。
+ * 两边的切分规则保持一致（同一个 AND/OR/NOT 词表、同样的引号与括号处理），
+ * 否则会出现「解析器认为合法、报错器认为有错」的分歧。
+ */
+function scanWithPositions(input: string): { tokens: PositionedToken[]; error: QueryError | null } {
+  const tokens: PositionedToken[] = []
+  let buffer = ''
+  let bufferAt = 0
+  let quoted = false
+  let quoteAt = 0
+
+  const flush = () => {
+    const word = buffer.trim()
+    const at = bufferAt
+    buffer = ''
+    if (!word) return
+    const lower = word.toLowerCase()
+    if (AND_WORDS.has(lower)) tokens.push({ kind: 'and', value: lower, at })
+    else if (OR_WORDS.has(lower)) tokens.push({ kind: 'or', value: lower, at })
+    else if (NOT_WORDS.has(lower)) tokens.push({ kind: 'not', value: lower, at })
+    else tokens.push({ kind: 'term', value: lower, at })
+  }
+
+  for (let index = 0; index < input.length; index += 1) {
+    const char = input[index]
+    if (char === '"' || char === '“' || char === '”') {
+      if (!quoted) { quoteAt = index; bufferAt = index }
+      quoted = !quoted
+      continue
+    }
+    if (!quoted && (char === ' ' || char === '　' || char === '\t')) { flush(); continue }
+    if (!quoted && char === '(') {
+      flush()
+      tokens.push({ kind: 'open', value: '(', at: index })
+      continue
+    }
+    if (!quoted && char === ')') {
+      flush()
+      tokens.push({ kind: 'close', value: ')', at: index })
+      continue
+    }
+    if (!buffer) bufferAt = index
+    buffer += char
+  }
+  flush()
+
+  if (quoted) return { tokens, error: { kind: 'unclosedQuote', at: quoteAt, word: '"' } }
+  return { tokens, error: null }
+}
+
+/**
+ * 表达式写错时，说清错在哪：返回错误，没错就返回 null。
+ *
+ * 判据与 `parseQuery` 的语法**同构**（不是另写一套启发式，否则会出现
+ * 「解析器认为非法、这里认为合法」的分歧，用户看到的却是「没报错但搜不出来」）：
+ *  - 引号没闭合；
+ *  - 括号没闭合 / 多出来 / 括号里没有内容；
+ *  - 操作符缺operand：后面跟的是操作符、右括号，或干脆没有了。
+ *
+ * 「缺operand」允许后面跟 `NOT`：`雨 AND NOT 街` 是合法的（NOT 绑定更紧），
+ * 与 `parseQuery` 的 `parsePrimary` 一致。
+ */
+export function describeQueryError(input: string): QueryError | null {
+  if (!input.trim()) return null
+  const { tokens, error } = scanWithPositions(input)
+  if (error) return error
+
+  /* 括号配对 + 每组是否有内容 */
+  const stack: Array<{ token: PositionedToken; terms: number }> = []
+  for (let index = 0; index < tokens.length; index += 1) {
+    const token = tokens[index]
+    if (token.kind === 'open') {
+      /* 嵌套的一组也算外层的内容 */
+      if (stack.length) stack[stack.length - 1].terms += 1
+      stack.push({ token, terms: 0 })
+      continue
+    }
+    if (token.kind === 'close') {
+      const open = stack.pop()
+      if (!open) return { kind: 'unexpectedClose', at: token.at, word: ')' }
+      if (open.terms === 0) return { kind: 'emptyGroup', at: open.token.at, word: '()' }
+      continue
+    }
+    if (token.kind === 'term') {
+      if (stack.length) stack[stack.length - 1].terms += 1
+      continue
+    }
+    /* and / or / not：后面必须还有它该带的东西 */
+    /* 开头不能是 AND / OR（`AND 雨` 缺左边的 operand）；NOT 开头是合法的（`NOT 雨`） */
+    if (index === 0 && token.kind !== 'not') {
+      return { kind: 'danglingOperator', at: token.at, word: token.value }
+    }
+    const next = tokens[index + 1]
+    const operand = next && (next.kind === 'term' || next.kind === 'open' || next.kind === 'not')
+    if (!operand) return { kind: 'danglingOperator', at: token.at, word: token.value }
+  }
+  if (stack.length) {
+    const open = stack[stack.length - 1]
+    return { kind: 'unclosedParen', at: open.token.at, word: '(' }
+  }
+  return null
+}
+
+/**
+ * 这串东西是不是「布尔写法」（带 AND / OR / NOT 或括号）。
+ *
+ * 界面用它决定要不要走表达式求值：普通词（`雨`）按整串关键词搜，
+ * 布尔写法才逐条求值；写坏了就给出错误提示，而不是当成普通文本。
+ */
+export function hasBooleanSyntax(input: string): boolean {
+  const { tokens } = scanWithPositions(input)
+  return tokens.some((token) => token.kind === 'and' || token.kind === 'or' || token.kind === 'not' || token.kind === 'open' || token.kind === 'close')
+}

@@ -13,7 +13,7 @@ import { manifest } from '../../src/library-semantic.mjs';
 import { loadEmbedder } from '../../src/sentence-model.mjs';
 import { cosineSimilarity } from './cosine.mjs';
 import { cancelLibraryFetch, libraryFileFetched, libraryFileState } from './library.mjs';
-import { folderList, readAnalysesByIds, readLibrary, upsertAnalyses } from './sfx-library.mjs';
+import { folderList, assetCount, forEachAnalysesShard, readLibrary, readTextBackfillMark, writeTextBackfillMark } from './sfx-library.mjs';
 
 /** @typedef {(text: string) => Promise<Float32Array>} Embed */
 /** @typedef {{ id: string, meta?: Record<string, unknown> | null, duration?: number }} LocalAsset */
@@ -148,30 +148,44 @@ export function cos(a, b) {
 }
 
 /**
- * 扫描收尾后后台补文本向量：只对缺 textEmbedding 的素材算，经 upsertAnalyses 落 detail 分片。
- * 分批让出事件循环；与扫描共用调用方的 scanning 守护（U-303 在 POST /scan 的同一回调里 await 本函数）。
+ * 扫描收尾后后台补文本向量：只对缺 textEmbedding 的素材算，经 detail 分片落盘。
+ *
+ * 顺序是**先按分片归组、再逐片走**（forEachAnalysesShard）：按 32 条一批地取详情会把
+ * 256 个分片在 24 片上限的 LRU 里反复换入换出，每批都重读重解析几十 MB JSON——那正是
+ * 空载时一核 CPU、400MB/s 读盘、1GB 常驻的来源。素材条数与上次全量补齐时相同则直接跳过，
+ * 连分片都不读（每次打开工程都会触发一次 POST /scan）。
  * @returns {Promise<number>} 本次补齐的条数
  */
 export async function backfillTextEmbeddings({ batch = 32 } = {}) {
-  const embed = await ensureEmbedder();
+  const total = assetCount();
+  if (!total) return 0;
+  const mark = readTextBackfillMark();
+  if (mark && mark.assets === total) return 0;
   const { assets, tags: rawTags } = readLibrary();
   const tags = /** @type {Record<string, unknown[]>} */ (rawTags);
   const byId = new Map(assets.map((/** @type {LocalAsset} */ a) => [a.id, { ...a, folder: folderList(a.meta)[0] ?? '', tags: tags[a.id] ?? [] }]));
-  const ids = [...byId.keys()];
+  const embed = await ensureEmbedder();
   let filled = 0;
-  for (let i = 0; i < ids.length; i += batch) {
-    const part = ids.slice(i, i + batch);
-    const known = /** @type {Record<string, KnownAnalysis>} */ (readAnalysesByIds(part, { withEmbedding: true, withTextEmbedding: true }));
-    const writes = [];
-    for (const id of part) {
-      const have = known[id]?.textEmbedding;
+  await forEachAnalysesShard(async (store, ids) => {
+    /** @type {Array<[string, object]>} */
+    let writes = [];
+    for (const id of ids) {
+      const asset = byId.get(id);
+      if (!asset) continue;
+      const row = /** @type {KnownAnalysis} */ (store.get(id) ?? {});
+      const have = row.textEmbedding;
       if (Array.isArray(have) && have.length) continue;
-      const vec = await embed(passageOfLocal(byId.get(id)));
-      writes.push({ ...(known[id] ?? { assetId: id, duration: byId.get(id)?.duration ?? 0 }), textEmbedding: Array.from(vec) });
+      const vec = await embed(passageOfLocal(asset));
+      writes.push([id, { ...row, textEmbedding: Array.from(vec) }]);
+      filled++;
+      if (writes.length >= batch) {
+        store.setMany(writes);
+        writes = [];
+        await new Promise((done) => setImmediate(done));
+      }
     }
-    if (writes.length) upsertAnalyses(writes);
-    filled += writes.length;
-    await new Promise((done) => setImmediate(done));
-  }
+    if (writes.length) store.setMany(writes);
+  });
+  writeTextBackfillMark(total);
   return filled;
 }

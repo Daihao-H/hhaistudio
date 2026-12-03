@@ -26,8 +26,9 @@ export interface Asset {
   size?: number
 }
 
-/** Asset list order. star = Eagle rating (unrated counts 0), size = bytes, ucs = taxonomy tree order */
-export type LibrarySort = 'name' | 'duration' | 'createdAt' | 'star' | 'size' | 'ucs'
+/** Asset list order. star = Eagle rating (unrated counts 0), size = bytes, ucs = taxonomy tree order
+ * lastUsed = 最近用过（meta.lastUsedAt），loudness = 响度（RMS） */
+export type LibrarySort = 'name' | 'duration' | 'createdAt' | 'star' | 'size' | 'ucs' | 'lastUsed' | 'loudness'
 
 /** What the server measured in the background for one asset. */
 export interface AssetAnalysis {

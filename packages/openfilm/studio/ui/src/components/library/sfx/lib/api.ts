@@ -4,7 +4,7 @@
  *
  * Everything answers with the state it changed, so a caller can take the result as the new truth.
  */
-import type { AssetAnalysis } from './types.ts';
+import type { AssetAnalysis, LibrarySort } from './types.ts';
 
 /** One indexed asset, as the drawer shows and filters it. */
 export interface SfxAsset {
@@ -27,6 +27,22 @@ export interface SfxAsset {
     durationDiff: number;
     matchSource: 'semantic' | 'keyword';
     semanticScore: number | null;
+  };
+  /* —— 以下四组只在请求带 `meta: 1` 时出现，供筛选 / 排序用（A2-15..17）。
+     老调用方拿到的字段与以前逐字相同，不会因为多出这几项而改变形状判断。 —— */
+  /** Eagle 元数据（colors / shapes / star / lastUsedAt / format …），没导入过为 null */
+  readonly meta?: Record<string, unknown> | null;
+  /** ISO 8601 UTC；排序键 createdAt 用 */
+  readonly createdAt?: string;
+  /** UCS 分类 id；'' = 未分类 */
+  readonly ucsCatId?: string;
+  /** 服务端测过的摘要（时长 / 采样率 / 声道 / RMS / 峰值位置），没分析过就没有这个键 */
+  readonly analysis?: {
+    duration: number;
+    sampleRate: number;
+    channels: number;
+    rms: number;
+    peakOffset: number;
   };
 }
 
@@ -78,6 +94,34 @@ export interface LibraryPageParams {
   sec?: number;
   /** 1 enables semantic fusion ranking (API-NEW-02); default 0 */
   semantic?: 0 | 1;
+  /* —— 筛选维度（与服务端 filterSpecOf 一一对应；数组维度内部 OR、维度之间 AND） —— */
+  /** 左栏视角；'all' 不传 */
+  quick?: 'all' | 'uncategorized' | 'untagged' | 'recent' | 'random';
+  colors?: readonly string[];
+  shapes?: readonly string[];
+  /** 0..5；0 = 未评分 */
+  ratings?: readonly number[];
+  /** 小写扩展名（不带点） */
+  formats?: readonly string[];
+  /** UCS 分类 id；'' = 未分类 */
+  ucs?: readonly string[];
+  /** 标签维度：true / 缺省 = 同时包含（AND，服务端默认）；false = 包含任一（OR，发 matchAll=0） */
+  matchAll?: boolean;
+  durationMin?: number;
+  durationMax?: number;
+  sampleRate?: number;
+  channels?: number;
+  rmsMin?: number;
+  rmsMax?: number;
+  peakOffsetMin?: number;
+  peakOffsetMax?: number;
+  /* —— 排序 —— */
+  /** 排序键；不传 = 既有顺序（检索分→名称 / createdAt→名称）。'random' 配合 seed 可复现随机 */
+  sort?: LibrarySort | 'random';
+  /** 'random' 排序的种子 */
+  seed?: number;
+  /** 1 = 每条多带 meta / createdAt / ucsCatId / analysis（筛选与排序要用） */
+  meta?: 0 | 1;
 }
 
 /** Which library the same panel reads: the person's sounds, or their local music (separate roots and index). */
@@ -114,6 +158,25 @@ export function libraryPage(params: LibraryPageParams = {}, scope: LibraryScope 
     const tag = String(one).trim();
     if (tag) search.append('tag', tag);
   }
+  /* 筛选 / 排序 / 富字段（服务端 GET 路由同一套参数名，见 sfx-library.mjs 的 asked 对象） */
+  put('quick', params.quick === 'all' ? undefined : params.quick);
+  for (const one of params.colors ?? []) search.append('color', one);
+  for (const one of params.shapes ?? []) search.append('shape', one);
+  for (const one of params.ratings ?? []) search.append('rating', String(one));
+  for (const one of params.formats ?? []) search.append('format', one);
+  for (const one of params.ucs ?? []) search.append('ucs', one);
+  put('matchAll', params.matchAll === undefined ? undefined : params.matchAll ? 1 : 0);
+  put('durationMin', params.durationMin);
+  put('durationMax', params.durationMax);
+  put('sampleRate', params.sampleRate);
+  put('channels', params.channels);
+  put('rmsMin', params.rmsMin);
+  put('rmsMax', params.rmsMax);
+  put('peakOffsetMin', params.peakOffsetMin);
+  put('peakOffsetMax', params.peakOffsetMax);
+  put('sort', params.sort);
+  put('seed', params.seed);
+  put('meta', params.meta);
   const text = search.toString();
   return call<SfxPage>(text ? `?${text}` : '', 'GET', undefined, scope);
 }

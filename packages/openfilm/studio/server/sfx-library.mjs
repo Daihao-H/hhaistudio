@@ -26,6 +26,9 @@
  *   GET    /api/sfx-library/peaks?ids=a,b,c             a page's peaks in one answer: { analyses }
  *   GET    /api/sfx-library/semantic                     语义模型此刻的状态: { state, model, bytes, total, error, files }
  *   POST   /api/sfx-library/semantic/cancel             停掉正在下的模型下载: { ok, stopped, state }
+ *   GET    /api/sfx-library/saved-filters               保存的筛选（命名的一套条件，随时切回）: { filters: [{ id, name, filter, createdAt }] }
+ *   POST   /api/sfx-library/saved-filters  { name, filter }  存一条: { ok, filter: { id, name, filter, createdAt } }
+ *   DELETE /api/sfx-library/saved-filters/<id> { root? }     删一条（面板上的「一键清空」）: { ok, removed }
  *
  * The index itself is the one HAISFX kept; the code below is that code, moved here whole.
  */
@@ -60,7 +63,7 @@ import path from 'node:path'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { createHash } from 'node:crypto'
 
-import { JournaledMap, JsonFile, registerStoreProvider } from './lib/json-store.mjs'
+import { JournaledMap, JsonFile, readJsonSync, registerStoreProvider, writeJsonAtomicSync } from './lib/json-store.mjs'
 import {
   fileFingerprint,
   walkMediaFiles,
@@ -77,6 +80,8 @@ import { waveformOfFile } from './derived.mjs'
 import { readSettings } from './keys.mjs'
 import { backfillTextEmbeddings, cancelSemanticModel, cos, embedQuery, semanticState } from './sfx-semantic.mjs'
 import { sharedHome } from '../../src/locations.mjs'
+import { LocalError } from '../../src/local-errors.mjs'
+import { readSavedFilters, removeSavedFilter, saveSavedFilter, savedFiltersFile } from '../../src/library-saved-filters.mjs'
 
 /** 分析详情分片数（每片约 254 条素材） */
 const DETAIL_SHARDS = 256
@@ -88,6 +93,8 @@ const DETAIL_CACHE_LIMIT = 24
 const scopeStore = new AsyncLocalStorage()
 const currentScope = () => scopeStore.getStore() ?? 'sfx'
 const rootsFile = () => (currentScope() === 'music' ? state.musicRoots : state.roots)
+/** 保存的筛选存在哪：跟 tags.json 同级，两套库各存各的（跟 roots.json 一个口径） */
+const savedFiltersAt = () => savedFiltersFile(state.dirs.library, currentScope())
 
 const state = {
   ready: false,
@@ -249,6 +256,56 @@ function evictDetailStore() {
   const store = state.detailStores.get(oldestKey)
   state.detailStores.delete(oldestKey)
   store.dispose()
+}
+
+/**
+ * 顺着分片走一遍每条分析详情：同一片只 load 一次。
+ *
+ * 为什么不能按 id 小批地取：256 片、常驻上限 24 片，一批 32 个 id 几乎横跨几十片，
+ * 每批都在 LRU 里反复换入换出，等于每批重读重解析几十 MB JSON（6 万素材库实测：
+ * 空载 1 核、400MB/s 读盘、1GB 常驻）。先按片归组再逐片走，磁盘只碰一次。
+ * @param {(store: JournaledMap, ids: string[]) => void | Promise<void>} visit
+ */
+async function forEachAnalysesShard(visit) {
+  ensureReady()
+  /** @type {Map<string, string[]>} */
+  const byShard = new Map()
+  for (const id of state.analyses.keys()) {
+    const key = shardKeyOf(id)
+    const group = byShard.get(key)
+    if (group) group.push(id)
+    else byShard.set(key, [id])
+  }
+  for (const [key, ids] of byShard) {
+    if (!ids.length) continue
+    await visit(detailStore(key), ids)
+  }
+}
+
+/** 素材总条数（两套库合计）：文本向量补齐的「有没有新东西」只按它判断，不必读分片 */
+function assetCount() {
+  ensureReady()
+  return state.assets.size
+}
+
+/** 文本向量全量补齐跑完的记号：素材条数没变就不再逐片扫一遍 */
+function textBackfillMarkFile() {
+  return path.join(state.dirs.library, 'text-backfill.json')
+}
+
+function readTextBackfillMark() {
+  ensureReady()
+  const mark = readJsonSync(textBackfillMarkFile(), null)
+  return mark && typeof mark.assets === 'number' ? mark : null
+}
+
+function writeTextBackfillMark(assets) {
+  ensureReady()
+  try {
+    writeJsonAtomicSync(textBackfillMarkFile(), { assets, at: new Date().toISOString() })
+  } catch {
+    /* 记号写不下只是下次多扫一遍 */
+  }
 }
 
 function encodePeaks(peaks) {
@@ -1248,6 +1305,261 @@ function searchAssets(projectKey, keyword, limit) {
   return searchScored(projectKey, keyword, limit).map((hit) => hit[0])
 }
 
+// ---------------------------------------------------------------- 布尔检索
+
+/**
+ * 布尔表达式（与 `ui/.../lib/query.ts` 同一套语法与优先级）：
+ *   转场 AND 重击 NOT 长 / whoosh OR impact / (转场 OR 划过) AND NOT 长
+ * 空格默认 AND，支持引号、括号、中英文操作符。这里只做求值，不做打分：
+ * 命中集合由 UI 的排序键（或默认 createdAt→name）决定顺序。
+ */
+const BOOL_AND = new Set(['and', '&&', '且', '并且'])
+const BOOL_OR = new Set(['or', '||', '或'])
+const BOOL_NOT = new Set(['not', '!', '非', '不含'])
+
+function tokenizeBoolean(input) {
+  const tokens = []
+  let buffer = ''
+  let quoted = false
+  const flush = () => {
+    const word = buffer.trim()
+    buffer = ''
+    if (!word) return
+    const lower = word.toLowerCase()
+    if (BOOL_AND.has(lower)) tokens.push({ kind: 'and' })
+    else if (BOOL_OR.has(lower)) tokens.push({ kind: 'or' })
+    else if (BOOL_NOT.has(lower)) tokens.push({ kind: 'not' })
+    else tokens.push({ kind: 'term', value: lower })
+  }
+  for (const char of String(input ?? '')) {
+    if (char === '"' || char === '“' || char === '”') { quoted = !quoted; continue }
+    if (!quoted && (char === ' ' || char === '　' || char === '\t')) { flush(); continue }
+    if (!quoted && char === '(') { flush(); tokens.push({ kind: 'open' }); continue }
+    if (!quoted && char === ')') { flush(); tokens.push({ kind: 'close' }); continue }
+    buffer += char
+  }
+  flush()
+  if (quoted) return null
+  /* 相邻 term 之间补 AND（「转场 重击」= 「转场 AND 重击」），与界面解析器逐条一致 */
+  const out = []
+  for (const token of tokens) {
+    const previous = out[out.length - 1]
+    const needsAnd = previous && (
+      (previous.kind === 'term' && (token.kind === 'term' || token.kind === 'not' || token.kind === 'open'))
+      || (previous.kind === 'close' && (token.kind === 'term' || token.kind === 'not' || token.kind === 'open'))
+    )
+    if (needsAnd) out.push({ kind: 'and' })
+    out.push(token)
+  }
+  return out
+}
+
+/** 这串字是不是布尔写法（带 AND/OR/NOT 或括号）；普通词仍走关键词检索 */
+function hasBooleanSyntax(input) {
+  const tokens = tokenizeBoolean(input)
+  /* 引号没闭合（tokenize 返回 null）是坏表达式：交给 parseBoolean 报 400，
+     不能降级成普通词搜索 —— 那会静默搜不到，和界面「错误提示」的口径不一致 */
+  if (!tokens) return true
+  return tokens.some((token) => token.kind !== 'term')
+}
+
+/** 递归下降：or → and → not → primary。语法不合法返回 null。 */
+function parseBoolean(input) {
+  const tokens = tokenizeBoolean(input)
+  if (!tokens) return null
+  let position = 0
+  const peek = () => tokens[position]
+  const parsePrimary = () => {
+    const token = peek()
+    if (!token) return null
+    if (token.kind === 'open') {
+      position += 1
+      const inner = parseOr()
+      if (!inner || peek()?.kind !== 'close') return null
+      position += 1
+      return inner
+    }
+    if (token.kind === 'not') {
+      position += 1
+      const child = parsePrimary()
+      return child ? { kind: 'not', child } : null
+    }
+    if (token.kind === 'term') {
+      position += 1
+      return { kind: 'term', value: token.value }
+    }
+    return null
+  }
+  const parseAnd = () => {
+    let left = parsePrimary()
+    while (left && peek()?.kind === 'and') {
+      position += 1
+      const right = parsePrimary()
+      if (!right) return null
+      left = { kind: 'and', left, right }
+    }
+    return left
+  }
+  const parseOr = () => {
+    let left = parseAnd()
+    while (left && peek()?.kind === 'or') {
+      position += 1
+      const right = parseAnd()
+      if (!right) return null
+      left = { kind: 'or', left, right }
+    }
+    return left
+  }
+  const root = parseOr()
+  if (!root || position !== tokens.length) return null
+  return root
+}
+
+function booleanMatches(node, entry) {
+  if (node.kind === 'term') {
+    return entry.name.includes(node.value) || entry.path.includes(node.value)
+      || entry.tags.includes(node.value) || entry.folders.includes(node.value)
+  }
+  if (node.kind === 'not') return !booleanMatches(node.child, entry)
+  if (node.kind === 'and') return booleanMatches(node.left, entry) && booleanMatches(node.right, entry)
+  return booleanMatches(node.left, entry) || booleanMatches(node.right, entry)
+}
+
+/** 布尔检索命中的 id：顺序按 `sortedAssets()`（与未筛选列表同一口径） */
+function searchBoolean(root, limit) {
+  ensureReady()
+  const cap = Math.min(Math.max(Math.floor(limit) || 1, 1), 50000)
+  const cache = buildSearchCache()
+  const scope = currentScope()
+  const hits = []
+  for (const row of sortedAssets()) {
+    const entry = cache.get(row.id)
+    if (!entry || entry.scope !== scope) continue
+    if (!booleanMatches(root, entry)) continue
+    hits.push(row.id)
+    if (hits.length >= cap) break
+  }
+  return hits
+}
+
+/** 检索入口：布尔写法走表达式求值，普通词仍走关键词打分。表达式非法直接 400（不静默降级）。 */
+function searchIds(keyword, limit) {
+  const text = String(keyword ?? '').trim()
+  if (!text) return null
+  if (!hasBooleanSyntax(text)) return searchAssets('', text, limit)
+  const root = parseBoolean(text)
+  if (!root) throw new HttpError(400, 'invalid boolean query')
+  return searchBoolean(root, limit)
+}
+
+// ---------------------------------------------------------------- 筛选维度（颜色）
+
+const COLOR_BUCKETS = [
+  'red', 'orange', 'amber', 'yellow', 'lime', 'green', 'teal', 'cyan', 'blue', 'indigo',
+  'purple', 'magenta', 'pink', 'brown', 'gray', 'black', 'white',
+]
+const COLOR_BUCKET_SET = new Set(COLOR_BUCKETS)
+const ACHROMATIC_MAX_SATURATION = 0.12
+const WHITE_MIN_LIGHTNESS = 0.88
+const BLACK_MAX_LIGHTNESS = 0.12
+const BROWN_MIN_HUE = 15
+const BROWN_MAX_HUE = 50
+const BROWN_MAX_LIGHTNESS = 0.42
+const HUE_STOPS = [
+  [42, 'orange'], [50, 'amber'], [75, 'yellow'], [115, 'lime'], [157, 'green'], [182, 'teal'],
+  [205, 'cyan'], [232, 'blue'], [262, 'indigo'], [290, 'purple'], [320, 'magenta'], [345, 'pink'],
+]
+
+function clampRound(value, min, max) {
+  if (!Number.isFinite(value)) return min
+  return Math.min(max, Math.max(min, Math.round(value)))
+}
+
+function parseHexColor(raw) {
+  const text = String(raw ?? '').trim().toLowerCase()
+  const short = /^#?([0-9a-f]{3})$/.exec(text)
+  if (short) {
+    const [r, g, b] = short[1]
+    return [Number.parseInt(r + r, 16), Number.parseInt(g + g, 16), Number.parseInt(b + b, 16)]
+  }
+  const long = /^#?([0-9a-f]{6})$/.exec(text)
+  if (long) {
+    return [
+      Number.parseInt(long[1].slice(0, 2), 16),
+      Number.parseInt(long[1].slice(2, 4), 16),
+      Number.parseInt(long[1].slice(4, 6), 16),
+    ]
+  }
+  const functional = /^rgba?\(\s*([\d.]+)\s*[,\s]\s*([\d.]+)\s*[,\s]\s*([\d.]+)/.exec(text)
+  if (functional) {
+    return [
+      clampRound(Number.parseFloat(functional[1]), 0, 255),
+      clampRound(Number.parseFloat(functional[2]), 0, 255),
+      clampRound(Number.parseFloat(functional[3]), 0, 255),
+    ]
+  }
+  return null
+}
+
+function rgbToHsl(rgb) {
+  const r = clampRound(rgb[0], 0, 255) / 255
+  const g = clampRound(rgb[1], 0, 255) / 255
+  const b = clampRound(rgb[2], 0, 255) / 255
+  const max = Math.max(r, g, b)
+  const min = Math.min(r, g, b)
+  const delta = max - min
+  const l = (max + min) / 2
+  if (delta === 0) return { h: 0, s: 0, l }
+  const s = l > 0.5 ? delta / (2 - max - min) : delta / (max + min)
+  let h
+  if (max === r) h = ((g - b) / delta + (g < b ? 6 : 0)) * 60
+  else if (max === g) h = ((b - r) / delta + 2) * 60
+  else h = ((r - g) / delta + 4) * 60
+  return { h, s, l }
+}
+
+function hueBucket(h) {
+  if (h < 15 || h >= 345) return 'red'
+  for (const [upper, bucket] of HUE_STOPS) {
+    if (h < upper) return bucket
+  }
+  return 'red'
+}
+
+function bucketOfRgb(rgb) {
+  const { h, s, l } = rgbToHsl(rgb)
+  const r = clampRound(rgb[0], 0, 255) / 255
+  const g = clampRound(rgb[1], 0, 255) / 255
+  const b = clampRound(rgb[2], 0, 255) / 255
+  const chroma = Math.max(r, g, b) - Math.min(r, g, b)
+  const atExtreme = l >= WHITE_MIN_LIGHTNESS || l <= BLACK_MAX_LIGHTNESS
+  if (s < ACHROMATIC_MAX_SATURATION || (atExtreme && chroma < ACHROMATIC_MAX_SATURATION)) {
+    if (l >= WHITE_MIN_LIGHTNESS) return 'white'
+    if (l <= BLACK_MAX_LIGHTNESS) return 'black'
+    return 'gray'
+  }
+  if (h >= BROWN_MIN_HUE && h < BROWN_MAX_HUE && l <= BROWN_MAX_LIGHTNESS) return 'brown'
+  return hueBucket(h)
+}
+
+/** meta.colors → 色桶集合；按 meta 对象引用缓存（改了 meta 就是新对象） */
+const colorBucketCache = new WeakMap()
+function colorBucketsOfMeta(meta) {
+  if (!meta || typeof meta !== 'object') return new Set()
+  const cached = colorBucketCache.get(meta)
+  if (cached) return cached
+  const out = new Set()
+  const list = Array.isArray(meta.colors) ? meta.colors : []
+  for (const raw of list) {
+    if (typeof raw !== 'string') continue
+    const rgb = parseHexColor(raw)
+    if (!rgb) continue
+    out.add(bucketOfRgb(rgb))
+  }
+  colorBucketCache.set(meta, out)
+  return out
+}
+
 // ---------------------------------------------------------------- 目录 / 标签倒排
 
 /**
@@ -1350,19 +1662,25 @@ function filterAssetIds(args) {
   ensureReady()
   const folder = normalizeFolderPath((args && args.folder) || '')
   const tags = tagListOf(args)
+  /* 标签维度：缺省 AND（重复 tag 求交集）；`anyTag: true`（界面「包含任一」）改求并集 */
+  const anyTag = args?.anyTag === true
   if (!folder && !tags.length) return []
   const index = filterIndex()
   const byFolder = folder ? index.folders.get(folder) : null
   const byTag = tags.map((tag) => index.tags.get(tag) ?? null)
   if (folder && !byFolder) return []
-  /* 任一标签没有命中素材：交集必为空，直接收口 */
-  if (byTag.some((set) => !set)) return []
+  /* AND：任一标签没有命中素材，交集必为空；OR：全都命不中才是空 */
+  if (anyTag ? tags.length && byTag.every((set) => !set) : byTag.some((set) => !set)) return []
   const raw = args && args.limit
   const limit = Number.isInteger(raw) && raw > 0 ? Math.min(raw, FILTER_LIMIT_MAX) : FILTER_LIMIT_MAX
   const out = []
   for (const asset of sortedAssets()) {
     if (byFolder && !byFolder.has(asset.id)) continue
-    if (byTag.some((set) => !set.has(asset.id))) continue
+    if (anyTag) {
+      if (tags.length && !byTag.some((set) => set && set.has(asset.id))) continue
+    } else if (byTag.some((set) => !set.has(asset.id))) {
+      continue
+    }
     out.push(asset.id)
     if (out.length >= limit) break
   }
@@ -1517,9 +1835,9 @@ function numberFrom(raw, fallback, max) {
 }
 
 /** 一条素材给页面用的样子：名字、路径、它所在的文件夹、时长、标签、扩展名。 */
-function itemOf(row) {
+function itemOf(row, rich = false) {
   const tags = state.tags.get(row.id) ?? []
-  return {
+  const item = {
     id: row.id,
     name: row.name ?? '',
     path: row.path ?? '',
@@ -1530,12 +1848,269 @@ function itemOf(row) {
     tags: Array.isArray(tags) ? [...tags] : [],
     ext: extensionOf(row.path ?? ''),
   }
+  if (!rich) return item
+  /* 筛选 / 排序要用的字段：meta（颜色/形状/评分/最近使用）、UCS、分析摘要。
+     只在调用方要 meta=1 时带上，老调用方看到的页面形状一个字段都不变。 */
+  const analysis = state.analyses.get(row.id)
+  return {
+    ...item,
+    meta: row.meta ?? null,
+    createdAt: row.createdAt ?? '',
+    ucsCatId: row.ucsCatId ?? '',
+    ...(analysis ? {
+      analysis: {
+        duration: analysis.duration ?? 0,
+        sampleRate: analysis.sampleRate ?? 0,
+        channels: analysis.channels ?? 0,
+        rms: analysis.rms ?? 0,
+        peakOffset: analysis.peakOffset ?? 0,
+      },
+    } : {}),
+  }
+}
+
+/** 界面传来的筛选条件（与 `lib/libraryFilter.ts` 的维度一一对应） */
+function filterSpecOf(query) {
+  const quickRaw = String(query.quick ?? '').trim()
+  const quick = ['uncategorized', 'untagged', 'recent', 'random'].includes(quickRaw) ? quickRaw : 'all'
+  const token = (value) => String(value ?? '').trim().replace(/^\.+/, '').toLowerCase()
+  const numbers = (key) => listFrom(query, key)
+    .map((one) => Number.parseInt(one, 10))
+    .filter((one) => Number.isInteger(one) && one >= 0 && one <= 5)
+  return {
+    quick,
+    colors: listFrom(query, 'color').map(token).filter((one) => COLOR_BUCKET_SET.has(one)),
+    shapes: listFrom(query, 'shape').map(token).filter(Boolean),
+    ratings: numbers('rating'),
+    formats: listFrom(query, 'format').map(token).filter(Boolean),
+    ucs: ucsListOf(query),
+    anyTag: tagsAnyOf(query),
+    durationMin: numberOrNull(query.durationMin),
+    durationMax: numberOrNull(query.durationMax),
+    sampleRate: numberOrNull(query.sampleRate),
+    channels: numberOrNull(query.channels),
+    rmsMin: numberOrNull(query.rmsMin),
+    rmsMax: numberOrNull(query.rmsMax),
+    peakOffsetMin: numberOrNull(query.peakOffsetMin),
+    peakOffsetMax: numberOrNull(query.peakOffsetMax),
+  }
+}
+
+/** 重复参数（`?color=red&color=blue`）或逗号串都收；去空去重 */
+function listFrom(query, key) {
+  const raw = query[key]
+  const values = Array.isArray(raw) ? raw : raw == null ? [] : [raw]
+  const out = []
+  for (const item of values) {
+    for (const piece of String(item).split(',')) {
+      const value = piece.trim()
+      if (value && !out.includes(value)) out.push(value)
+    }
+  }
+  return out
+}
+
+/**
+ * `ucs` 维度的取值：`''` 是合法值（未分类），不能被 `listFrom` 当空串丢掉。
+ * `?ucs=` 单独出现 = 只看未分类；`ucs=IMPACT,FOLEY` 仍按逗号拆；完全没给参数才是「不限」。
+ */
+function ucsListOf(query) {
+  const raw = query.ucs
+  const values = Array.isArray(raw) ? raw : raw == null ? [] : [raw]
+  const out = []
+  for (const item of values) {
+    for (const piece of String(item).split(',')) {
+      const value = piece.trim()
+      if (!out.includes(value)) out.push(value)
+    }
+  }
+  return out
+}
+
+/**
+ * 标签维度是否「包含任一」。
+ * 只有显式 `matchAll=0/false` 才是 OR；缺省与旧调用方一致按 AND（重复 tag 求交集）。
+ */
+function tagsAnyOf(query) {
+  const raw = String(query?.matchAll ?? '').trim().toLowerCase()
+  return raw === '0' || raw === 'false'
+}
+
+function numberOrNull(raw) {
+  if (raw == null || String(raw).trim() === '') return null
+  const value = Number(raw)
+  return Number.isFinite(value) ? value : null
+}
+
+function rowAnalysis(row) {
+  return state.analyses.get(row.id)
+}
+
+/** 与模型层 `assetMeta.assetRating` 同口径：只认数字，夹到 0..5 并四舍五入 */
+function rowRating(row) {
+  const raw = row.meta?.star
+  return typeof raw === 'number' && Number.isFinite(raw) ? Math.min(5, Math.max(0, Math.round(raw))) : 0
+}
+
+/** 与模型层 `assetFormat` 同口径：meta.format 优先，否则扩展名 */
+function rowFormat(row) {
+  const raw = row.meta?.format
+  const declared = typeof raw === 'string' ? raw.trim().replace(/^\.+/, '').toLowerCase() : ''
+  return declared || extensionOf(row.path ?? '')
+}
+
+/** 与模型层 `assetShapes` 同口径：meta.shapes 里的字符串，trim + 小写 */
+function rowShapes(row) {
+  const raw = row.meta?.shapes
+  if (!Array.isArray(raw)) return []
+  return raw.filter((one) => typeof one === 'string')
+    .map((one) => one.trim().replace(/^\.+/, '').toLowerCase())
+    .filter(Boolean)
+}
+
+function rowDuration(row) {
+  return rowAnalysis(row)?.duration ?? row.duration ?? 0
+}
+
+function rowLastUsedAt(row) {
+  const raw = row.meta?.lastUsedAt
+  return typeof raw === 'string' ? raw.trim() : ''
+}
+
+/** 「未来时间」容差，与模型层一致：系统时钟回拨不该造出永远排最前的鬼条目 */
+const FUTURE_TOLERANCE_MS = 24 * 60 * 60 * 1000
+
+/**
+ * 一行的筛选判定：目录 / 标签已在 id 阶段取过交集，这里只判其余维度。
+ * 语义必须与 `lib/libraryFilter.ts` 的 `buildLibraryFilter` 逐条一致
+ * （颜色 / 形状 / 评分 / 格式 / UCS / 时长 / 采样率 / 声道 / RMS / 峰值）。
+ */
+function rowPassesFilter(row, spec, now) {
+  if (spec.quick === 'uncategorized' && indexedFolders(row.meta).length > 0) return false
+  if (spec.quick === 'untagged') {
+    const tags = state.tags.get(row.id) ?? []
+    if (tags.some((tag) => !String(tag).startsWith('ucs:'))) return false
+  }
+  if (spec.quick === 'recent') {
+    const at = Date.parse(rowLastUsedAt(row))
+    if (!Number.isFinite(at) || at > now + FUTURE_TOLERANCE_MS) return false
+  }
+  if (spec.colors.length) {
+    const owned = colorBucketsOfMeta(row.meta)
+    if (!spec.colors.some((one) => owned.has(one))) return false
+  }
+  if (spec.shapes.length) {
+    const owned = rowShapes(row)
+    if (!spec.shapes.some((one) => owned.includes(one))) return false
+  }
+  if (spec.ratings.length && !spec.ratings.includes(rowRating(row))) return false
+  if (spec.formats.length && !spec.formats.includes(rowFormat(row))) return false
+  if (spec.ucs.length && !spec.ucs.includes(row.ucsCatId ?? '')) return false
+
+  const needsAnalysis = spec.sampleRate != null || spec.channels != null
+    || spec.rmsMin != null || spec.rmsMax != null
+    || spec.peakOffsetMin != null || spec.peakOffsetMax != null
+  const analysis = needsAnalysis || spec.durationMin != null || spec.durationMax != null ? rowAnalysis(row) : undefined
+  if (spec.durationMin != null || spec.durationMax != null) {
+    const duration = analysis?.duration ?? row.duration ?? 0
+    if (spec.durationMin != null && duration < spec.durationMin) return false
+    if (spec.durationMax != null && duration > spec.durationMax) return false
+  }
+  if (needsAnalysis && !analysis) return false
+  if (analysis) {
+    if (spec.sampleRate != null && analysis.sampleRate !== spec.sampleRate) return false
+    if (spec.channels != null && analysis.channels !== spec.channels) return false
+    if (spec.rmsMin != null && analysis.rms < spec.rmsMin) return false
+    if (spec.rmsMax != null && analysis.rms > spec.rmsMax) return false
+    if (spec.peakOffsetMin != null && analysis.peakOffset < spec.peakOffsetMin) return false
+    if (spec.peakOffsetMax != null && analysis.peakOffset > spec.peakOffsetMax) return false
+  }
+  return true
+}
+
+/** 名称序：与 UI 的 `localeCompare(name, 'zh-Hans-CN')` 同一口径 */
+function nameCompare(a, b) {
+  return String(a.name ?? '').localeCompare(String(b.name ?? ''), 'zh-Hans-CN')
+}
+
+/** Fisher-Yates + mulberry32（与 `shuffleBySeed` 同算法），随机视角可复现 */
+function shuffleRows(rows, seed) {
+  const result = [...rows]
+  let s = Number(seed) | 0
+  if (s === 0) s = 0x9e3779b9
+  const next = () => {
+    s = (s + 0x6d2b79f5) | 0
+    let t = s
+    t = Math.imul(t ^ (t >>> 15), t | 1)
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61)
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+  }
+  for (let i = result.length - 1; i > 0; i -= 1) {
+    const j = Math.floor(next() * (i + 1))
+    const swap = result[i]
+    result[i] = result[j]
+    result[j] = swap
+  }
+  return result
+}
+
+/**
+ * 排序键（与 `lib/libraryOrder.ts` 的 `orderLibraryAssets` 同口径）。
+ * 不给 sort 时保留既有顺序（检索分→名称 或 createdAt→名称）；
+ * 给了 sec 且没有 sort 时仍按 |duration−sec| 升序（老行为）。
+ */
+function sortRows(rows, sortKey, seed, sec, sortBySec) {
+  if (!sortKey) {
+    if (!sortBySec) return rows
+    return rows
+      .map((row, index) => ({ row, index, distance: (row.duration ?? 0) > 0 ? Math.abs(row.duration - sec) : Infinity }))
+      .sort((a, b) => a.distance - b.distance || a.index - b.index)
+      .map((entry) => entry.row)
+  }
+  if (sortKey === 'random') return shuffleRows(rows, seed)
+  const sortedRows = [...rows]
+  if (sortKey === 'name') sortedRows.sort(nameCompare)
+  else if (sortKey === 'duration') sortedRows.sort((a, b) => rowDuration(b) - rowDuration(a) || nameCompare(a, b))
+  else if (sortKey === 'createdAt') {
+    sortedRows.sort((a, b) => {
+      const ca = String(a.createdAt ?? '')
+      const cb = String(b.createdAt ?? '')
+      if (ca !== cb) return ca < cb ? 1 : -1
+      return nameCompare(a, b)
+    })
+  } else if (sortKey === 'lastUsed') {
+    sortedRows.sort((a, b) => {
+      const at = Date.parse(rowLastUsedAt(a))
+      const bt = Date.parse(rowLastUsedAt(b))
+      const av = Number.isFinite(at) ? at : Number.NEGATIVE_INFINITY
+      const bv = Number.isFinite(bt) ? bt : Number.NEGATIVE_INFINITY
+      return bv - av || nameCompare(a, b)
+    })
+  } else if (sortKey === 'loudness') {
+    sortedRows.sort((a, b) => (rowAnalysis(b)?.rms ?? 0) - (rowAnalysis(a)?.rms ?? 0) || nameCompare(a, b))
+  } else if (sortKey === 'star') {
+    const starOf = (row) => {
+      const raw = row.meta?.star
+      return typeof raw === 'number' && Number.isFinite(raw) ? raw : 0
+    }
+    sortedRows.sort((a, b) => starOf(b) - starOf(a) || nameCompare(a, b))
+  } else if (sortKey === 'size') {
+    sortedRows.sort((a, b) => (b.size ?? 0) - (a.size ?? 0) || nameCompare(a, b))
+  } else if (sortKey === 'ucs') {
+    /* 没有 UCS 分类表就不假装按树序：降级为名称（与模型层「没传 rank 就按名称」一致） */
+    sortedRows.sort(nameCompare)
+  }
+  return sortedRows
 }
 
 /**
  * 一页素材：搜索词、目录、标签三样都给就取交集；都不给就是按 createdAt → name 的整库。
- * 给了 sec 就在此基础上按 |duration − sec| 升序（时长为主），未知时长排末尾。
- * @param {{offset?: unknown, limit?: unknown, q?: unknown, folder?: unknown, tag?: unknown, sec?: unknown}} [query]
+ * 布尔写法（AND/OR/NOT/括号）走表达式求值，普通词仍走关键词打分。
+ * 筛选维度与排序键见 `filterSpecOf` / `sortRows`；`meta=1` 时每条多带筛选所需的
+ * meta / createdAt / ucsCatId / 分析摘要。
+ * 给了 sec 且没有 sort 时按 |duration − sec| 升序（时长为主），未知时长排末尾。
+ * @param {{offset?: unknown, limit?: unknown, q?: unknown, folder?: unknown, tag?: unknown, sec?: unknown,
+ *          sort?: unknown, seed?: unknown, meta?: unknown, quick?: unknown}} [query]
  */
 function libraryPage(query = {}) {
   ensureReady()
@@ -1551,27 +2126,34 @@ function libraryPage(query = {}) {
   if (sortBySec && (!Number.isFinite(sec) || sec <= 0 || sec > 3600)) {
     throw new HttpError(400, 'sec must be seconds between 0 and 3600')
   }
+  const sortKey = String(query.sort ?? '').trim()
+  const seed = Number(query.seed ?? 0) || 0
+  const rich = String(query.meta ?? '') === '1' || query.meta === true
+  const spec = filterSpecOf(query)
+
   /** @type {string[] | null} */
-  let ids = q ? searchAssets('', q, FILTER_LIMIT_MAX) : null
+  let ids = searchIds(q, FILTER_LIMIT_MAX)
   if (folder || tags.length) {
-    const chosen = new Set(filterAssetIds({ folder, tags }))
+    const chosen = new Set(filterAssetIds({ folder, tags, anyTag: spec.anyTag }))
     ids = ids ? ids.filter((id) => chosen.has(id)) : [...chosen]
   }
   // rows 此刻已是「既有」顺序（关键词分→名称 或 createdAt→名称），拿它当同差的次级序
   let rows = ids
     ? ids.map((id) => state.assets.get(id)).filter(Boolean)
     : sortedAssets()
-  if (sortBySec) {
-    rows = rows
-      .map((row, index) => ({ row, index, distance: (row.duration ?? 0) > 0 ? Math.abs(row.duration - sec) : Infinity }))
-      .sort((a, b) => a.distance - b.distance || a.index - b.index)
-      .map((entry) => entry.row)
+  const now = Date.now()
+  if (spec.quick !== 'all' || spec.colors.length || spec.shapes.length || spec.ratings.length
+    || spec.formats.length || spec.ucs.length || spec.durationMin != null || spec.durationMax != null
+    || spec.sampleRate != null || spec.channels != null || spec.rmsMin != null || spec.rmsMax != null
+    || spec.peakOffsetMin != null || spec.peakOffsetMax != null) {
+    rows = rows.filter((row) => rowPassesFilter(row, spec, now))
   }
+  rows = sortRows(rows, sortKey, seed, sec, sortBySec)
   const total = rows.length
   return {
     version: state.revision,
     roots: readLibraryRoots(),
-    items: rows.slice(offset, offset + limit).map(itemOf),
+    items: rows.slice(offset, offset + limit).map((row) => itemOf(row, rich)),
     total,
   }
 }
@@ -1601,11 +2183,22 @@ async function libraryPageSemantic(query = {}) {
   const scored = searchScored('', q, FILTER_LIMIT_MAX)
   const scoreOf = new Map(scored.map(([id, score]) => [id, score]))
   let ids = scored.map(([id]) => id)
+  /* 语义检索也吃同一套筛选维度与标签语义（AND / OR），否则「语义 + 评分 4 星」会返回没评分的素材 */
+  const spec = filterSpecOf(query)
   if (folder || tags.length) {
-    const chosen = new Set(filterAssetIds({ folder, tags }))
+    const chosen = new Set(filterAssetIds({ folder, tags, anyTag: spec.anyTag }))
     ids = ids.filter((id) => chosen.has(id))
   }
-  const rows = ids.map((id) => state.assets.get(id)).filter(Boolean)
+  const rich = String(query.meta ?? '') === '1' || query.meta === true
+  const now = Date.now()
+  const filterActive = spec.quick !== 'all' || spec.colors.length || spec.shapes.length || spec.ratings.length
+    || spec.formats.length || spec.ucs.length || spec.durationMin != null || spec.durationMax != null
+    || spec.sampleRate != null || spec.channels != null || spec.rmsMin != null || spec.rmsMax != null
+    || spec.peakOffsetMin != null || spec.peakOffsetMax != null
+  const rows = (filterActive
+    ? ids.map((id) => state.assets.get(id)).filter(Boolean).filter((row) => rowPassesFilter(row, spec, now))
+    : ids.map((id) => state.assets.get(id)).filter(Boolean))
+  ids = rows.map((row) => row.id)
   // kw 归一化分母是「池内最高分」（§4.7.3）：folder/tag 收窄后以最终池为准
   const maxScore = rows.reduce((max, row) => Math.max(max, scoreOf.get(row.id) ?? 0), 0)
   // 查询向量：等待上限内拿不到（下载中/失败/无 q）就降级；embedQuery 自吞错误，下载在单例里继续
@@ -1642,7 +2235,7 @@ async function libraryPageSemantic(query = {}) {
     version: state.revision,
     roots: readLibraryRoots(),
     items: entries.slice(offset, offset + limit).map(({ row, score, durationDiff, semanticScore }) => ({
-      ...itemOf(row),
+      ...itemOf(row, rich),
       match: { score, durationDiff, matchSource, semanticScore },
     })),
     total: entries.length,
@@ -2378,9 +2971,21 @@ async function handleLibraryRoute(req, res, parts) {
   }
   if (!parts.length && req.method === 'GET') {
     /* tag 可重复：`?tag=a&tag=b` 是「同时有 a 和 b」的交集（旧单参数行为不变） */
-    const asked = { offset: query.get('offset'), limit: query.get('limit'), q: query.get('q'), folder: query.get('folder'), tags: query.getAll('tag'), sec: query.get('sec') }
-    // semantic=1 且有查询词才走语义融合；无 q 跳过语义（§4.7.1），老调用方零感知
-    const page = query.get('semantic') === '1' && String(asked.q ?? '').trim()
+    const asked = {
+      offset: query.get('offset'), limit: query.get('limit'), q: query.get('q'), folder: query.get('folder'),
+      tags: query.getAll('tag'), sec: query.get('sec'),
+      /* 筛选 / 排序 / 富字段：都给 libraryPage 与 libraryPageSemantic 同一套解析（见 filterSpecOf / sortRows） */
+      quick: query.get('quick'), color: query.getAll('color'), shape: query.getAll('shape'),
+      rating: query.getAll('rating'), format: query.getAll('format'), ucs: query.getAll('ucs'),
+      matchAll: query.get('matchAll'),
+      durationMin: query.get('durationMin'), durationMax: query.get('durationMax'),
+      sampleRate: query.get('sampleRate'), channels: query.get('channels'),
+      rmsMin: query.get('rmsMin'), rmsMax: query.get('rmsMax'),
+      peakOffsetMin: query.get('peakOffsetMin'), peakOffsetMax: query.get('peakOffsetMax'),
+      sort: query.get('sort'), seed: query.get('seed'), meta: query.get('meta'),
+    }
+    // semantic=1 且有查询词才走语义融合；无 q 跳过语义（§4.7.1），布尔写法也不进语义（打分对布尔无意义）
+    const page = query.get('semantic') === '1' && String(asked.q ?? '').trim() && !hasBooleanSyntax(String(asked.q))
       ? await libraryPageSemantic(asked)
       : libraryPage(asked)
     return json(res, 200, { ...page, roots: roots() })
@@ -2513,6 +3118,26 @@ async function handleLibraryRoute(req, res, parts) {
     if (!one) throw new HttpError(404, 'no analysis for that sound')
     return json(res, 200, one)
   }
+  /* 保存的筛选（P1-5）：一套筛选条件存下来、命名、随时切回。
+     存的是前端那个 LibraryFilter 本身（src/library-saved-filters.mjs），两套库各存各的（跟 roots.json 一个口径）。 */
+  if (parts.length === 1 && parts[0] === 'saved-filters' && req.method === 'GET') {
+    return json(res, 200, { filters: readSavedFilters(savedFiltersAt()) })
+  }
+  if (parts.length === 1 && parts[0] === 'saved-filters' && req.method === 'POST') {
+    const body = /** @type {{ name?: unknown, filter?: unknown, id?: unknown }} */ (await readJson(req) ?? {})
+    try {
+      return json(res, 200, { ok: true, filter: saveSavedFilter(savedFiltersAt(), body) })
+    } catch (e) {
+      /* 名字或筛选不合：一句中文 + 下一步做什么（src/local-errors.mjs 的口径） */
+      if (e instanceof LocalError) throw new HttpError(400, e.message, { action: e.action })
+      throw e
+    }
+  }
+  if (parts.length === 2 && parts[0] === 'saved-filters' && req.method === 'DELETE') {
+    /* body { root? }：跟别的接口一样收下，但筛选是这套库自己的，跟哪一个根无关 */
+    await readJson(req).catch(() => ({}))
+    return json(res, 200, { ok: true, removed: removeSavedFilter(savedFiltersAt(), parts[1]) })
+  }
   throw new HttpError(404, 'no such thing')
 }
 
@@ -2536,6 +3161,11 @@ export {
   readAssetsByIds,
   readAnalysesByIds,
   readFailures,
+  // 文本向量补齐：逐片走 + 「跑过一遍」的记号（见 sfx-semantic.mjs backfillTextEmbeddings）
+  forEachAnalysesShard,
+  assetCount,
+  readTextBackfillMark,
+  writeTextBackfillMark,
   readLibraryRoots,
   readLibraryFileIndex,
   readSearchSignatures,

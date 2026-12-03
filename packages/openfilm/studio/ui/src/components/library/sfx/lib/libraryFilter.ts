@@ -19,7 +19,7 @@
  *  - `matchAllTags` **只作用于 `tags`**；
  *  - 不同维度之间是 **AND**。
  */
-import type { Asset } from './types.ts'
+import type { Asset, AssetAnalysis } from './types.ts'
 import { assetFolders, assetInFolder } from './assetFolderTree.ts'
 import { assetFormat, assetLastUsedAt, assetRating, assetShapes } from './assetMeta.ts'
 import type { ColorBucket } from './colors.ts'
@@ -48,6 +48,19 @@ export interface LibraryFilter {
   ucs: string[]
   /** 只看收藏（原 showFavoritesOnly） */
   favoritesOnly: boolean
+  /** 时长区间（秒）：min / max 各自可空 = 不限 */
+  durationMin?: number | null
+  durationMax?: number | null
+  /** 采样率（Hz）：单值 */
+  sampleRate?: number | null
+  /** 声道数：单值 */
+  channels?: number | null
+  /** 响度（RMS）区间 */
+  rmsMin?: number | null
+  rmsMax?: number | null
+  /** 峰值位置区间（秒）：最响的那一瞬间落在哪儿 */
+  peakOffsetMin?: number | null
+  peakOffsetMax?: number | null
 }
 
 /**
@@ -77,6 +90,13 @@ export interface FilterDeps {
    * 同样要豁免。不传这个字段时退回「有 hitIds 即搜索态」。
    */
   searching?: boolean
+  /**
+   * 素材的分析结果（时长 / 采样率 / 声道 / RMS / 峰值位置）。
+   *
+   * 没有它就查不了这几个维度：依赖注入而不是直接读缓存，筛选层因此仍然零 store 依赖。
+   * 没给（undefined）时，**依赖分析的维度一律视为「该素材不符合」** —— 拿不到分析就不假装它符合。
+   */
+  analysisOf?: (assetId: string) => AssetAnalysis | undefined
 }
 
 /** UCS 系统标签前缀：`ucs:<cat_id>` */
@@ -106,6 +126,14 @@ export const EMPTY_LIBRARY_FILTER: LibraryFilter = Object.freeze({
   matchAllTags: false,
   ucs: Object.freeze([]) as unknown as string[],
   favoritesOnly: false,
+  durationMin: null,
+  durationMax: null,
+  sampleRate: null,
+  channels: null,
+  rmsMin: null,
+  rmsMax: null,
+  peakOffsetMin: null,
+  peakOffsetMax: null,
 })
 
 /** 标签里是否至少有一个「用户标签」（排除 `ucs:` 系统前缀） */
@@ -227,6 +255,38 @@ export function buildLibraryFilter(
     // ⑩ 收藏
     if (filter.favoritesOnly && !deps.favoriteIds.has(asset.id)) return false
 
+    // ⑪ 时长区间（分析里没有就用素材自带的时长；时长是素材自己的属性，不需要分析）
+    if (filter.durationMin != null || filter.durationMax != null) {
+      const analysis = deps.analysisOf?.(asset.id)
+      const duration = analysis?.duration ?? asset.duration ?? 0
+      if (filter.durationMin != null && duration < filter.durationMin) return false
+      if (filter.durationMax != null && duration > filter.durationMax) return false
+    }
+
+    // ⑫ 采样率 / 声道：没有分析的素材一律不通过（拿不到就不能说它符合）
+    if (filter.sampleRate != null || filter.channels != null) {
+      const analysis = deps.analysisOf?.(asset.id)
+      if (!analysis) return false
+      if (filter.sampleRate != null && analysis.sampleRate !== filter.sampleRate) return false
+      if (filter.channels != null && analysis.channels !== filter.channels) return false
+    }
+
+    // ⑬ 响度（RMS）区间
+    if (filter.rmsMin != null || filter.rmsMax != null) {
+      const analysis = deps.analysisOf?.(asset.id)
+      if (!analysis) return false
+      if (filter.rmsMin != null && analysis.rms < filter.rmsMin) return false
+      if (filter.rmsMax != null && analysis.rms > filter.rmsMax) return false
+    }
+
+    // ⑭ 峰值位置区间：最响的那一瞬间落在哪儿（0~n 秒）
+    if (filter.peakOffsetMin != null || filter.peakOffsetMax != null) {
+      const analysis = deps.analysisOf?.(asset.id)
+      if (!analysis) return false
+      if (filter.peakOffsetMin != null && analysis.peakOffset < filter.peakOffsetMin) return false
+      if (filter.peakOffsetMax != null && analysis.peakOffset > filter.peakOffsetMax) return false
+    }
+
     return true
   }
 }
@@ -259,6 +319,14 @@ export function filterResetKey(
     filter.matchAllTags ? '1' : '0',
     arrayKey(filter.ucs),
     filter.favoritesOnly ? '1' : '0',
+    filter.durationMin == null ? '' : String(filter.durationMin),
+    filter.durationMax == null ? '' : String(filter.durationMax),
+    filter.sampleRate == null ? '' : String(filter.sampleRate),
+    filter.channels == null ? '' : String(filter.channels),
+    filter.rmsMin == null ? '' : String(filter.rmsMin),
+    filter.rmsMax == null ? '' : String(filter.rmsMax),
+    filter.peakOffsetMin == null ? '' : String(filter.peakOffsetMin),
+    filter.peakOffsetMax == null ? '' : String(filter.peakOffsetMax),
     extra.view,
     String(extra.columns),
     String(extra.randomSeed),

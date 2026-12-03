@@ -18,6 +18,17 @@ export interface PageRequest {
   query: string
   offset: number
   limit: number
+  /**
+   * 筛选状态（A2-15）：由 `filterResetKey` 之类算出的稳定文本。
+   * 缺省时键与旧版逐字相同——只有真的用了筛选才多出这一段。
+   */
+  filterKey?: string
+  /** 排序键（A2-16）；缺省 = 既有顺序 */
+  sortKey?: string
+  /** 随机排序种子（A2-16） */
+  seed?: number
+  /** 是否语义融合（影响同 q 下的顺序） */
+  semantic?: boolean
 }
 
 /** 标签里的分隔符：用不可见字符，避免和用户标签内容相撞 */
@@ -35,14 +46,20 @@ export function pageKey(scope: string, request: PageRequest): string {
     if (tag && !tags.includes(tag)) tags.push(tag)
   }
   tags.sort()
-  return [
+  const parts = [
     scope,
     request.folder,
     tags.join(TAG_SEPARATOR),
     request.query.trim(),
     String(request.offset),
     String(request.limit),
-  ].join(KEY_SEPARATOR)
+  ]
+  /* 可选段按固定次序追加：默认（无筛选 / 无排序 / 非语义）时与旧键完全一致 */
+  if (request.filterKey) parts.push(`f${KEY_SEPARATOR}${request.filterKey}`)
+  if (request.sortKey) parts.push(`s${KEY_SEPARATOR}${request.sortKey}`)
+  if (request.seed != null) parts.push(`r${KEY_SEPARATOR}${String(request.seed)}`)
+  if (request.semantic) parts.push('semantic')
+  return parts.join(KEY_SEPARATOR)
 }
 
 export interface PageCache<T> {

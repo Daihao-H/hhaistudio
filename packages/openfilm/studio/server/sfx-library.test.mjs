@@ -918,3 +918,231 @@ test('常见音频格式：wav/mp3/flac/aac/m4a/ogg/oga/opus/aiff/aif/wma/caf �
   assert.equal(isAudioPath('C:\\sounds\\notes.txt'), false);
   assert.equal(isAudioPath('C:\\sounds\\no-extension'), false);
 });
+
+// ---- A2-15/16/17：筛选 / 排序 / meta=1（与 UI 模型层同口径）----------------
+
+/**
+ * 筛选 / 排序夹具：7 条同前缀素材（q='fxfs' 正好框住），每个维度都有命中与不命中两侧。
+ *
+ * 走 `upsertLibrary` 直接写索引（不落磁盘）：star / shapes / colors / format / lastUsedAt
+ * 与分析摘要都受控；id 用 `fxfs-*`、标签用 `fxfs-t*`，与别的夹具不撞。
+ * 名字按字母序 alpha…golf 对应 id 1..7，排序断言直接看 id 序即可。
+ */
+function seedFilterSet() {
+  const base = join(home, 'fxfs');
+  const hourAgo = new Date(Date.now() - 3600 * 1000).toISOString();
+  const inTwoDays = new Date(Date.now() + 48 * 3600 * 1000).toISOString();
+  upsertLibrary({
+    assets: [
+      { id: 'fxfs-1', name: 'fxfs-alpha', path: join(base, 'alpha.wav'), kind: 'audio', duration: 2, createdAt: '2021-01-01T00:00:00Z',
+        meta: { colors: ['#ff0000'], shapes: ['Impact', 'HIT'], star: 5, lastUsedAt: hourAgo } },
+      { id: 'fxfs-2', name: 'fxfs-bravo', path: join(base, 'bravo.mp3'), kind: 'audio', duration: 4, createdAt: '2021-01-02T00:00:00Z',
+        meta: { colors: ['#1e90ff'], shapes: ['ambience'], star: 3, lastUsedAt: inTwoDays } },
+      { id: 'fxfs-3', name: 'fxfs-charlie', path: join(base, 'charlie.flac'), kind: 'audio', duration: 10, createdAt: '2021-01-03T00:00:00Z',
+        meta: { colors: ['#00ff00'], shapes: ['ambience', 'loop'], star: 0, lastUsedAt: '2021-06-01T00:00:00Z' } },
+      { id: 'fxfs-4', name: 'fxfs-delta', path: join(base, 'delta.wav'), kind: 'audio', duration: 30, createdAt: '2021-01-04T00:00:00Z',
+        meta: { star: 2 } },
+      { id: 'fxfs-5', name: 'fxfs-echo', path: join(base, 'echo.wav'), kind: 'audio', duration: 6, createdAt: '2021-01-05T00:00:00Z',
+        meta: { star: 3.4, format: 'AIFF', lastUsedAt: '2021-07-01T00:00:00Z' } },
+      { id: 'fxfs-6', name: 'fxfs-foxtrot', path: join(base, 'foxtrot.wav'), kind: 'audio', duration: 8, createdAt: '2021-01-06T00:00:00Z',
+        meta: {} },
+      { id: 'fxfs-7', name: 'fxfs-golf', path: join(base, 'golf.wav'), kind: 'audio', duration: 1, createdAt: '2021-01-07T00:00:00Z',
+        meta: { star: 7, folders: ['fxfs-group'] } },
+    ],
+    tags: { 'fxfs-4': ['fxfs-t1', 'fxfs-t2'], 'fxfs-5': ['fxfs-t2'], 'fxfs-6': ['fxfs-t1'] },
+  });
+  upsertAnalyses([
+    { assetId: 'fxfs-1', duration: 2, sampleRate: 48000, channels: 2, rms: 0.9, peakOffset: 0.1, analyzedAt: '2021-02-01T00:00:00Z' },
+    { assetId: 'fxfs-2', duration: 4, sampleRate: 44100, channels: 1, rms: 0.2, peakOffset: 0.8, analyzedAt: '2021-02-01T00:00:00Z' },
+    { assetId: 'fxfs-3', duration: 10, sampleRate: 48000, channels: 1, rms: 0.4, peakOffset: 0.3, analyzedAt: '2021-02-01T00:00:00Z' },
+    { assetId: 'fxfs-4', duration: 30, sampleRate: 44100, channels: 2, rms: 0.6, peakOffset: 0.5, analyzedAt: '2021-02-01T00:00:00Z' },
+    { assetId: 'fxfs-5', duration: 6, sampleRate: 48000, channels: 1, rms: 0.7, peakOffset: 0.9, analyzedAt: '2021-02-01T00:00:00Z' },
+  ]);
+  setAssetsUcs([{ assetId: 'fxfs-2', catId: 'IMPACT' }, { assetId: 'fxfs-3', catId: 'FOLEY' }]);
+}
+
+const fxIds = (page) => page.items.map((one) => one.id);
+const FX_ALL = ['fxfs-1', 'fxfs-2', 'fxfs-3', 'fxfs-4', 'fxfs-5', 'fxfs-6', 'fxfs-7'];
+
+test('A2-15 筛选：颜色 / 形状 / 评分 / 格式 / UCS / 视角 / 标签 AND-OR / 时长与分析维度都真的收窄结果', () => {
+  seedFilterSet();
+  const ids = (extra) => fxIds(libraryPage({ q: 'fxfs', limit: 50, ...extra }));
+  assert.deepEqual(ids({}), FX_ALL, '不筛选时 7 条按名称序');
+
+  /* 视角（quick） */
+  assert.deepEqual(ids({ quick: 'uncategorized' }), ['fxfs-1', 'fxfs-2', 'fxfs-3', 'fxfs-4', 'fxfs-5', 'fxfs-6'], '有 folders 的 7 被排除');
+  assert.deepEqual(ids({ quick: 'untagged' }), ['fxfs-1', 'fxfs-2', 'fxfs-3', 'fxfs-7'], '只有 ucs: 系统标签的算未打标签');
+  assert.deepEqual(ids({ quick: 'recent' }), ['fxfs-1', 'fxfs-3', 'fxfs-5'], '未来时间（超容差）当没有记录');
+  assert.equal(libraryPage({ q: 'fxfs', quick: 'random', limit: 50 }).total, 7, 'random 不改集合，只影响排序');
+
+  /* 颜色（OR）；#1e90ff 落在蓝桶、#0000ff 会落 indigo，这里用真实分桶 */
+  assert.deepEqual(ids({ color: ['red'] }), ['fxfs-1']);
+  assert.deepEqual(ids({ color: ['blue'] }), ['fxfs-2']);
+  assert.deepEqual(ids({ color: ['red', 'blue'] }), ['fxfs-1', 'fxfs-2']);
+
+  /* 形状（OR；大小写不敏感） */
+  assert.deepEqual(ids({ shape: ['IMPACT'] }), ['fxfs-1']);
+  assert.deepEqual(ids({ shape: ['ambience'] }), ['fxfs-2', 'fxfs-3']);
+  assert.deepEqual(ids({ shape: ['loop', 'hit'] }), ['fxfs-1', 'fxfs-3']);
+
+  /* 评分：0 是合法一档；四舍五入与 0..5 夹取 */
+  assert.deepEqual(ids({ rating: [5] }), ['fxfs-1', 'fxfs-7'], '7 的 star=7 夹到 5');
+  assert.deepEqual(ids({ rating: [3] }), ['fxfs-2', 'fxfs-5'], '3.4 四舍五入为 3');
+  assert.deepEqual(ids({ rating: [0] }), ['fxfs-3', 'fxfs-6']);
+
+  /* 格式：meta.format 优先，否则扩展名；大小写 / 前导点不敏感 */
+  assert.deepEqual(ids({ format: ['wav'] }), ['fxfs-1', 'fxfs-4', 'fxfs-6', 'fxfs-7'], '5 的 meta.format 覆盖了 .wav');
+  assert.deepEqual(ids({ format: ['.AIFF'] }), ['fxfs-5']);
+  assert.deepEqual(ids({ format: ['mp3'] }), ['fxfs-2']);
+
+  /* UCS：空串 = 未分类，不能被当空参数丢掉 */
+  assert.deepEqual(ids({ ucs: ['IMPACT'] }), ['fxfs-2']);
+  assert.deepEqual(ids({ ucs: ['FOLEY', 'IMPACT'] }), ['fxfs-2', 'fxfs-3']);
+  assert.deepEqual(ids({ ucs: [''] }), ['fxfs-1', 'fxfs-4', 'fxfs-5', 'fxfs-6', 'fxfs-7']);
+
+  /* 标签：缺省 / matchAll=1 是交集；matchAll=0 是并集（界面「包含任一」） */
+  assert.deepEqual(ids({ tags: ['fxfs-t1', 'fxfs-t2'] }), ['fxfs-4']);
+  assert.deepEqual(ids({ tags: ['fxfs-t1', 'fxfs-t2'], matchAll: 1 }), ['fxfs-4'], '显式 AND 与旧行为一致');
+  assert.deepEqual(ids({ tags: ['fxfs-t1', 'fxfs-t2'], matchAll: 0 }), ['fxfs-4', 'fxfs-5', 'fxfs-6'], 'OR = 含任一');
+  assert.deepEqual(ids({ tags: ['fxfs-t1'] }), ['fxfs-4', 'fxfs-6']);
+
+  /* 时长（analysis 优先，其次行上的 duration） */
+  assert.deepEqual(ids({ durationMin: 6 }), ['fxfs-3', 'fxfs-4', 'fxfs-5', 'fxfs-6']);
+  assert.deepEqual(ids({ durationMin: 6, durationMax: 8 }), ['fxfs-5', 'fxfs-6']);
+  assert.deepEqual(ids({ durationMax: 2 }), ['fxfs-1', 'fxfs-7']);
+
+  /* 分析维度：没有分析结果的 6 / 7 在这些维度下一律不出现 */
+  assert.deepEqual(ids({ sampleRate: 48000 }), ['fxfs-1', 'fxfs-3', 'fxfs-5']);
+  assert.deepEqual(ids({ sampleRate: 8000 }), []);
+  assert.deepEqual(ids({ channels: 2 }), ['fxfs-1', 'fxfs-4']);
+  assert.deepEqual(ids({ channels: 1 }), ['fxfs-2', 'fxfs-3', 'fxfs-5']);
+  assert.deepEqual(ids({ rmsMin: 0.5 }), ['fxfs-1', 'fxfs-4', 'fxfs-5']);
+  assert.deepEqual(ids({ rmsMax: 0.5 }), ['fxfs-2', 'fxfs-3']);
+  assert.deepEqual(ids({ peakOffsetMin: 0.7 }), ['fxfs-2', 'fxfs-5']);
+  assert.deepEqual(ids({ peakOffsetMax: 0.4 }), ['fxfs-1', 'fxfs-3']);
+
+  /* 维度之间 AND：红了但不够长，一条都不剩 */
+  assert.deepEqual(ids({ color: ['red'], durationMin: 5 }), []);
+  assert.deepEqual(ids({ color: ['red'], durationMax: 5 }), ['fxfs-1']);
+  assert.equal(libraryPage({ q: 'fxfs', color: ['red'], durationMin: 5 }).total, 0, 'total 跟着筛选收窄');
+});
+
+test('A2-16 排序：name / duration / createdAt / lastUsed / loudness / star / UCS 降级都在服务端排好，random 同种子可复现', () => {
+  seedFilterSet();
+  const ids = (extra) => fxIds(libraryPage({ q: 'fxfs', limit: 50, ...extra }));
+
+  assert.deepEqual(ids({ sort: 'name' }), FX_ALL);
+  assert.deepEqual(ids({ sort: 'duration' }), ['fxfs-4', 'fxfs-3', 'fxfs-6', 'fxfs-5', 'fxfs-2', 'fxfs-1', 'fxfs-7'], '时长降序，同长按名称');
+  assert.deepEqual(ids({ sort: 'createdAt' }), ['fxfs-7', 'fxfs-6', 'fxfs-5', 'fxfs-4', 'fxfs-3', 'fxfs-2', 'fxfs-1'], '创建时间降序');
+  assert.deepEqual(ids({ sort: 'lastUsed' }), ['fxfs-2', 'fxfs-1', 'fxfs-5', 'fxfs-3', 'fxfs-4', 'fxfs-6', 'fxfs-7'], '最近使用降序（未来时间只是排前，不参与 recent 筛选），无记录按名称排末尾');
+  assert.deepEqual(ids({ sort: 'loudness' }), ['fxfs-1', 'fxfs-5', 'fxfs-4', 'fxfs-3', 'fxfs-2', 'fxfs-6', 'fxfs-7'], 'RMS 降序');
+  assert.deepEqual(ids({ sort: 'star' }), ['fxfs-7', 'fxfs-1', 'fxfs-5', 'fxfs-2', 'fxfs-4', 'fxfs-3', 'fxfs-6'], '星级按原始 star（7 > 5 > 3.4 > 3 > 2 > 0）');
+  assert.deepEqual(ids({ sort: 'ucs' }), FX_ALL, '没有 UCS 树序就降级为名称，不假装排序');
+
+  /* 排序先于切片：第二页接在第一页后面，不是「先切再做局部排序」 */
+  const first = ids({ sort: 'duration', limit: 3, offset: 0 });
+  const second = ids({ sort: 'duration', limit: 3, offset: 3 });
+  assert.deepEqual(first, ['fxfs-4', 'fxfs-3', 'fxfs-6']);
+  assert.deepEqual(second, ['fxfs-5', 'fxfs-2', 'fxfs-1']);
+  assert.deepEqual([...first, ...second], ids({ sort: 'duration' }).slice(0, 6));
+  assert.equal(libraryPage({ q: 'fxfs', sort: 'duration' }).total, 7, 'total 是排序后的整集');
+
+  /* 随机：同种子同顺序、集合不变、换种子换顺序 */
+  const seed42 = ids({ sort: 'random', seed: 42 });
+  const again42 = ids({ sort: 'random', seed: 42 });
+  assert.deepEqual(seed42, again42, '同一种子逐条可复现');
+  assert.deepEqual([...seed42].sort(), [...FX_ALL].sort(), '随机不丢条');
+  assert.notDeepEqual(ids({ sort: 'random', seed: 7 }), seed42, '换种子顺序不同');
+
+  /* 不传 sort：保持既有顺序（同分按名称），不是随机 */
+  assert.deepEqual(ids({}), FX_ALL);
+});
+
+test('A2-16 size 排序：按真实文件字节降序（先取整库指针再做切片）', () => {
+  const dir = join(home, 'fxsize');
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, 'a-small.wav'), wav(4)); // 52 字节
+  writeFileSync(join(dir, 'b-big.wav'), wav(64)); // 172 字节
+  writeFileSync(join(dir, 'c-mid.wav'), wav(20)); // 84 字节
+  upsertLibraryRoot(dir, true);
+  indexLibrary(true);
+  assert.equal(libraryPage({ q: 'fxsize' }).total, 3, '三条都进了索引');
+  assert.deepEqual(libraryPage({ q: 'fxsize', sort: 'size', limit: 10 }).items.map((one) => one.name),
+    ['b-big', 'c-mid', 'a-small'], '字节降序');
+  assert.deepEqual(libraryPage({ q: 'fxsize', limit: 10 }).items.map((one) => one.name),
+    ['a-small', 'b-big', 'c-mid'], '不排序仍是名称序（保证上面的断言真的在验 size）');
+});
+
+test('A2-17 meta=1：富字段按需带出，默认页仍是 9 键；GET 查询串重复参数 = OR', async () => {
+  seedFilterSet();
+  const plain = libraryPage({ q: 'fxfs', limit: 50 });
+  assert.deepEqual(Object.keys(plain.items[0]).sort(), ['duration', 'ext', 'folder', 'id', 'kind', 'name', 'path', 'size', 'tags'], '老调用方字段逐字不变');
+
+  const rich = libraryPage({ q: 'fxfs', meta: 1, limit: 50 });
+  const byId = Object.fromEntries(rich.items.map((one) => [one.id, one]));
+  assert.deepEqual(Object.keys(byId['fxfs-1']).sort(),
+    ['analysis', 'createdAt', 'duration', 'ext', 'folder', 'id', 'kind', 'meta', 'name', 'path', 'size', 'tags', 'ucsCatId'],
+    'meta=1 多出 meta / createdAt / ucsCatId / analysis');
+  assert.equal(byId['fxfs-1'].createdAt, '2021-01-01T00:00:00Z');
+  assert.equal(byId['fxfs-1'].meta.star, 5);
+  assert.deepEqual(byId['fxfs-1'].analysis, { duration: 2, sampleRate: 48000, channels: 2, rms: 0.9, peakOffset: 0.1 });
+  assert.equal(byId['fxfs-2'].ucsCatId, 'IMPACT');
+  assert.equal(byId['fxfs-7'].folder, 'fxfs-group', 'meta.folders 的首项就是卡片的目录');
+  assert.ok(!('analysis' in byId['fxfs-6']), '没分析过就不带 analysis 键');
+
+  /* 同一套参数经 GET 查询串：重复 color = OR、重复 tag + matchAll=0 = OR、sort 与 meta 都生效 */
+  const { base, close } = await startApi();
+  try {
+    const red = await (await fetch(`${base}?q=fxfs&color=red&meta=1&limit=50`)).json();
+    assert.equal(red.total, 1);
+    assert.equal(red.items[0].id, 'fxfs-1');
+    assert.ok(red.items[0].meta, 'HTTP 路径也按 meta=1 带富字段');
+    const both = await (await fetch(`${base}?q=fxfs&color=red&color=blue`)).json();
+    assert.equal(both.total, 2, '重复 color 参数是 OR');
+    const either = await (await fetch(`${base}?q=fxfs&tag=fxfs-t1&tag=fxfs-t2&matchAll=0`)).json();
+    assert.equal(either.total, 3, 'matchAll=0 走并集');
+    const and = await (await fetch(`${base}?q=fxfs&tag=fxfs-t1&tag=fxfs-t2`)).json();
+    assert.equal(and.total, 1, '缺省 matchAll 仍是交集（旧行为）');
+    const sorted = await (await fetch(`${base}?q=fxfs&sort=duration&limit=3`)).json();
+    assert.deepEqual(sorted.items.map((one) => one.id), ['fxfs-4', 'fxfs-3', 'fxfs-6']);
+    assert.equal(sorted.total, 7, 'total 是筛选后的整集，不是本页');
+    const unclassified = await (await fetch(`${base}?q=fxfs&ucs=&limit=50`)).json();
+    assert.equal(unclassified.total, 5, '?ucs= 是「未分类」，不是「不限」');
+  } finally {
+    await close();
+  }
+});
+
+// ---- A3-13/14：布尔检索（AND / OR / NOT / 括号 / 中文操作符）----------------
+
+/** 布尔夹具：4 条素材，term1 / term2 两个唯一标签拼出全部真值表。 */
+function seedBooleanSet() {
+  const base = join(home, 'fxbool');
+  upsertLibrary({
+    assets: [
+      { id: 'fxb-1', name: 'fxb-one', path: join(base, 'one.wav'), kind: 'audio', duration: 1, createdAt: '2020-02-01T00:00:00Z' },
+      { id: 'fxb-2', name: 'fxb-two', path: join(base, 'two.wav'), kind: 'audio', duration: 1, createdAt: '2020-02-02T00:00:00Z' },
+      { id: 'fxb-3', name: 'fxb-three', path: join(base, 'three.wav'), kind: 'audio', duration: 1, createdAt: '2020-02-03T00:00:00Z' },
+      { id: 'fxb-4', name: 'fxb-four', path: join(base, 'four.wav'), kind: 'audio', duration: 1, createdAt: '2020-02-04T00:00:00Z' },
+    ],
+    tags: { 'fxb-1': ['fxbterm1', 'fxbterm2'], 'fxb-2': ['fxbterm1'], 'fxb-3': ['fxbterm2'] },
+  });
+}
+
+test('A3-13/14 布尔检索：AND / OR / NOT / 括号 / 中文操作符与 UI 解析器一致，坏表达式 400', () => {
+  seedBooleanSet();
+  const ids = (q) => fxIds(libraryPage({ q, limit: 50 }));
+  assert.deepEqual(ids('fxbterm1 AND fxbterm2'), ['fxb-1']);
+  assert.deepEqual(ids('fxbterm1 fxbterm2'), ['fxb-1'], '相邻词默认 AND');
+  assert.deepEqual(ids('fxbterm1 OR fxbterm2'), ['fxb-1', 'fxb-2', 'fxb-3'], 'OR 命中任一，顺序沿用 createdAt');
+  assert.deepEqual(ids('fxbterm1 NOT fxbterm2'), ['fxb-2'], 'NOT 绑定更紧');
+  assert.deepEqual(ids('(fxbterm1 OR fxbterm2) AND NOT fxb-two'), ['fxb-1', 'fxb-3'], '括号分组 + NOT 名称');
+  assert.deepEqual(ids('fxbterm1 且 非 fxb-two'), ['fxb-1'], '中文操作符与英文同义');
+  assert.deepEqual(ids('fxb-one'), ['fxb-1'], '普通词不走布尔求值');
+  assert.deepEqual(ids('fxbterm1 && fxbterm2'), ['fxb-1'], '符号操作符');
+
+  for (const bad of ['fxbterm1 AND', 'AND fxbterm1', '(fxbterm1', 'fxbterm1 AND "oops']) {
+    assert.throws(() => libraryPage({ q: bad }),
+      (e) => e instanceof HttpError && e.status === 400 && e.message === 'invalid boolean query', bad);
+  }
+});

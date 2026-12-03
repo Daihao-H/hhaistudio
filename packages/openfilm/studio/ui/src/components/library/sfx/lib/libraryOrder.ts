@@ -1,4 +1,5 @@
 import type { Asset, LibrarySort } from './types.ts'
+import { byLastUsedDesc } from './libraryFilter.ts'
 
 /**
  * 取素材星级（Eagle `star`，未评分时为 0 或缺失）。
@@ -36,10 +37,23 @@ export function orderLibraryAssets(
   pinnedPaths: readonly string[],
   durationOf: (asset: Asset) => number,
   ucsRankOf?: (asset: Asset) => number,
+  rmsOf?: (asset: Asset) => number,
 ): Asset[] {
   const bySort = (a: Asset, b: Asset): number => {
     if (sortKey === 'name') return a.name.localeCompare(b.name, 'zh-Hans-CN')
     if (sortKey === 'duration') return durationOf(b) - durationOf(a)
+    /* 最近用过：时间倒序；没有记录的排末尾（与 libraryFilter.byLastUsedDesc 同一口径） */
+    if (sortKey === 'lastUsed') {
+      const diff = byLastUsedDesc(a, b)
+      return diff !== 0 ? diff : a.name.localeCompare(b.name, 'zh-Hans-CN')
+    }
+    /* 响度：RMS 由大到小；没有 RMS 的排末尾 */
+    if (sortKey === 'loudness') {
+      const av = rmsOf ? rmsOf(a) : 0
+      const bv = rmsOf ? rmsOf(b) : 0
+      const diff = bv - av
+      return diff !== 0 ? diff : a.name.localeCompare(b.name, 'zh-Hans-CN')
+    }
     if (sortKey === 'ucs') {
       // 按 UCS 分类树序：序号小的排前，未分类/未知排最后，同序按名称稳定收尾。
       // ucsRankOf 必须由调用方传入（依赖 UCS 索引，纯函数本身拿不到），
