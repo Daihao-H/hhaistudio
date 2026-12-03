@@ -11,7 +11,7 @@
  * nowhere to put one, and the run says so instead of inventing an address. Reference recordings may go inline.
  */
 import { basename, extname } from 'node:path';
-import { billedBy, call, dataUri, download, landing, list, mediaSeconds, mimeOf, mp3Seconds, mp4Facts, needed, notes, number, serviceUrl, sleep, text, wavSeconds } from './common.mjs';
+import { billedBy, call, dataUri, download, landing, list, mediaSeconds, mimeOf, mp3Seconds, mp4Facts, needed, notes, number, serviceUrl, text, wavSeconds } from './common.mjs';
 
 /** @typedef {import('./contract.mjs').RunContext} RunContext */
 /** @typedef {import('./contract.mjs').RunResult} RunResult */
@@ -32,8 +32,8 @@ const MAX_AUDIO_BYTES = 15 * 1024 * 1024;
 const MAX_TEXT_CHARS = 10_000;
 const TIMEOUT_MS = 1_200_000; /* video dubbing takes minutes */
 
-/** The Ark Files API upload/poll knobs, shortening only in tests. */
-export const filePolling = { intervalMs: 1500, timeoutMs: 60_000 };
+/** The one bounded detail lookup if an agent upload did not carry `download_url`; shortened only in tests. */
+export const fileFallback = { timeoutMs: 10_000 };
 
 /** A flag as an optional number. */
 const amount = (/** @type {unknown} */ v) => { const n = number(v); return n === null ? undefined : n; };
@@ -71,8 +71,17 @@ function keyError(/** @type {unknown} */ e, /** @type {string} */ what) {
 }
 
 /**
- * Upload a project video to Ark's own Files API with the person's ARK_API_KEY, then wait for the managed file to
- * become active and use its temporary `download_url` as the video input. No TOS account or public address is needed.
+ * Upload a project video to Ark's own Files API with the person's ARK_API_KEY and use the service's temporary
+ * `download_url` as the video input. No TOS account or public address is needed.
+ *
+ * Why `purpose=agent` and not `user_data`: the documented `user_data` upload response has no `download_url`; Ark says
+ * "when purpose is agent, download_url is returned by default" (a presigned HTTPS address, 24 h / 100 downloads).
+ * `agent` files are not preprocessed and are active as soon as the upload succeeds, with no format restriction.
+ * `user_data` file ids are for Responses/Chat multimodal *understanding* (`input_file` + `file_id`), not for Seed
+ * Audio's `contents/generations`; and Seed Audio accepts only HTTP(S)/TOS video inputs (`file://<FILE_ID>` is only a
+ * `purpose=voice` timbre reference). So `agent` → `download_url` → `video_url.url` is the only path with a documented
+ * basis. **Whether Seed Audio's server can actually fetch that presigned URL has NOT been verified against the live
+ * API; this is an inference from the docs. `--video-url` is the manual fallback.**
  * @param {string} path @param {RunContext} ctx
  * @returns {Promise<{ url: string, notes: string[] }>}
  */
@@ -85,7 +94,7 @@ async function uploadVideo(path, ctx) {
   if (ext !== 'mp4' && ext !== 'mov') throw new Error(`--video ${path}: Seed Audio takes mp4 or mov videos, not .${ext || '?'}. Nothing was uploaded.`);
   if (b.toString('ascii', 4, 8) !== 'ftyp' && b.toString('ascii', 4, 8) !== 'moov') throw new Error(`--video ${path} is not an mp4/mov file (its header says otherwise). Nothing was uploaded.`);
   /** @type {string[]} */
-  const unverified = [];
+  const runNotes = ['video uploaded to Ark Files API (purpose=agent), referenced by temporary download_url'];
   const facts = mp4Facts(bytes);
   if (facts?.w && facts?.h) {
     const { w, h } = facts;
@@ -94,12 +103,12 @@ async function uploadVideo(path, ctx) {
     if (w < 300 || w > 6000 || h < 300 || h > 6000 || ratio < 0.4 || ratio > 2.5 || pixels < 172_800 || pixels > 2_086_876 || ![360, 480, 720, 1080].includes(h)) {
       throw new Error(`--video ${path}: Seed Audio takes 360p/480p/720p/1080p videos, 300–6000 px a side, aspect 0.4–2.5 and 172,800–2,086,876 pixels; this one is ${w}×${h}. Nothing was uploaded.`);
     }
-  } else unverified.push('video resolution could not be read, so its size and aspect ratio were not checked');
-  unverified.push('frame rate could not be read, so the 12–60 FPS limit was not checked');
+  } else runNotes.push('video resolution could not be read, so its size and aspect ratio were not checked');
+  runNotes.push('frame rate could not be read, so the 12–60 FPS limit was not checked');
 
   const origin = serviceUrl('ARK', ORIGIN);
   const form = new FormData();
-  form.append('purpose', 'user_data');
+  form.append('purpose', 'agent');
   form.append('file', new Blob([new Uint8Array(bytes)], { type: mimeOf(path) }), basename(path));
   /** @type {Response} */
   let made;
@@ -112,30 +121,32 @@ async function uploadVideo(path, ctx) {
   const id = text(started?.id);
   if (!id) throw new Error(`${NAME} accepted ${path} for upload but gave no file id. Nothing was submitted.`);
 
-  const deadline = Date.now() + filePolling.timeoutMs;
-  for (;;) {
-    /** @type {Response} */
-    let detail;
-    try { detail = await call(NAME, `${origin}/api/v3/files/${encodeURIComponent(id)}`, { headers: { authorization: `Bearer ${ctx.key}` }, redirect: 'error' }, ctx); }
-    catch (e) { throw keyError(e, 'checking the uploaded video'); }
-    /** @type {any} */
-    let info;
-    try { info = await detail.json(); } catch { throw new Error(`${NAME} answered without JSON while checking the uploaded video. Nothing was submitted.`); }
-    if (info?.status === 'active') {
-      const url = text(info.download_url);
-      if (!usableDownloadUrl(url, origin)) throw new Error(`--video ${path}: Ark made the uploaded file active but gave no usable download_url (a temporary HTTPS address, 24 h / 100 downloads). Pass a public address with --video-url or configure TOS; nothing was submitted.`);
-      return { url, notes: unverified };
-    }
-    if (info?.status === 'failed') throw new Error(`${NAME} could not prepare the uploaded video ${path}: ${text(info?.error?.message ?? info?.message) || 'the service said failed'}. Nothing was submitted.`);
-    if (ctx.signal.aborted) throw ctx.signal.reason;
-    if (Date.now() >= deadline) throw new Error(`${NAME} did not finish preparing ${path} within ${Math.round(filePolling.timeoutMs / 1000)} s. Nothing was submitted; try a smaller video or pass a public address with --video-url.`);
-    await sleep(filePolling.intervalMs, ctx.signal);
+  /** An agent upload is active at once; check the status anyway, and look the file up once only if the URL is missing. */
+  const status = text(started?.status);
+  if (status === 'failed') throw new Error(`${NAME} could not upload ${path}: ${text(started?.error?.message ?? started?.message) || 'the service said failed'}. Nothing was submitted.`);
+  const direct = text(started?.download_url);
+  if (usableDownloadUrl(direct, origin)) return { url: direct, notes: runNotes };
+
+  /** @type {Response} */
+  let detail;
+  try {
+    detail = await call(NAME, `${origin}/api/v3/files/${encodeURIComponent(id)}`, { headers: { authorization: `Bearer ${ctx.key}` }, redirect: 'error' }, { ...ctx, signal: AbortSignal.any([ctx.signal, AbortSignal.timeout(fileFallback.timeoutMs)]) });
+  } catch (e) {
+    if (ctx.signal.aborted) throw e;
+    throw new Error(`${NAME} could not check the uploaded video ${path} within ${Math.round(fileFallback.timeoutMs / 1000)} s (${/** @type {Error} */ (e).message}). Nothing was submitted.`);
   }
+  /** @type {any} */
+  let info;
+  try { info = await detail.json(); } catch { throw new Error(`${NAME} answered without JSON while checking the uploaded video. Nothing was submitted.`); }
+  if (info?.status === 'failed') throw new Error(`${NAME} could not prepare the uploaded video ${path}: ${text(info?.error?.message ?? info?.message) || 'the service said failed'}. Nothing was submitted.`);
+  const url = text(info?.download_url);
+  if (!usableDownloadUrl(url, origin)) throw new Error(`--video ${path}: Ark made the uploaded file active but gave no usable download_url (a temporary HTTPS address, 24 h / 100 downloads). Pass a public address with --video-url or configure TOS; nothing was submitted.`);
+  return { url, notes: runNotes };
 }
 
 /**
  * A project video as an address Ark can fetch: an explicit public URL first, then a temporary link when the run can
- * make one, then Ark's own Files API (upload with the same key, poll to active, use the temporary download_url).
+ * make one, then Ark's own Files API (upload with the same key as purpose=agent, use the temporary download_url).
  * Never base64, never a guessed address.
  * @param {string} path @param {Record<string, unknown>} args @param {RunContext} ctx
  * @returns {Promise<{ url: string, notes: string[] }>}
@@ -307,14 +318,14 @@ export default {
     /* the 4–360 s rule is checked on the project file, before any address is made or any request is sent */
     if (video && (mode === 'dub' || mode === 'translate')) checkVideoLength(await mediaSeconds(ctx.root, video));
     /** @type {string[]} */
-    const unverified = [];
+    const runNotes = [];
     let videoUrl = '';
     if (mode === 'dub' || mode === 'translate') {
       if (mode === 'translate' && !video && !givenUrl) throw new Error('--video is required in translate mode (or give a public address with --video-url).');
       if (video || givenUrl) {
         const made = await videoAddress(video, args, timed);
         videoUrl = made.url;
-        unverified.push(...made.notes);
+        runNotes.push(...made.notes);
       }
     }
     /** @type {string[]} */
@@ -401,7 +412,7 @@ export default {
         ...(mode === 'translate' ? { target_language: text(args['target-language']) } : {}),
         ...(body.include ? { include: body.include } : {}),
         output_format: body.output_format, watermark: body.watermark,
-        ...notes(unverified),
+        ...notes(runNotes),
       },
       cost: billedBy(NAME),
     };

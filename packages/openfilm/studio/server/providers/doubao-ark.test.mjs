@@ -6,17 +6,18 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import ark, { buildRequestBody, checkVideoLength, filePolling, videoAddress } from './doubao-ark.mjs';
+import ark, { buildRequestBody, checkVideoLength, fileFallback, videoAddress } from './doubao-ark.mjs';
 
 const KEY = 'ark-test-0123456789';
 const GENERATION = '/api/v3/contents/generations';
 const FILES = '/api/v3/files';
 const FILE_ID = 'file-test-1';
 
-/** A local stand-in for Ark: the generation POST, the Files API upload/poll, and the artifact fixtures. */
+/** A local stand-in for Ark: the generation POST, the Files API `agent` upload, and the artifact fixtures. */
 let server, base, root, videoBytes;
 let reply = () => [200, {}];
-let fileStatus = 'active', fileDownload = true;
+/** `agent` uploads are active at once; these switches make the one detail lookup and its failures testable. */
+let directUrl = true, detailUrl = true, detailDelayMs = 0, failedAt = '';
 const seen = [];
 
 before(async () => {
@@ -37,11 +38,18 @@ before(async () => {
       const answer = await reply(call);
       status = answer[0]; body = Buffer.isBuffer(answer[1]) ? answer[1] : Buffer.from(JSON.stringify(answer[1])); type = answer[2] ?? 'application/json';
     } else if (path === FILES && req.method === 'POST') {
-      body = Buffer.from(JSON.stringify({ object: 'file', id: FILE_ID, status: 'processing', mime_type: 'video/mp4' }));
+      body = Buffer.from(JSON.stringify({
+        object: 'file', id: FILE_ID, purpose: 'agent', status: failedAt === 'upload' ? 'failed' : 'active',
+        ...(failedAt === 'upload' ? { error: { message: 'upload rejected' } } : {}),
+        ...(directUrl && !failedAt ? { download_url: `${base}/artifact/uploaded-video` } : {}),
+      }));
     } else if (path === `${FILES}/${FILE_ID}` && req.method === 'GET') {
-      body = Buffer.from(JSON.stringify(fileStatus === 'failed'
-        ? { id: FILE_ID, status: 'failed', error: { message: 'transcode failed' } }
-        : { id: FILE_ID, status: fileStatus, ...(fileDownload && fileStatus === 'active' ? { download_url: `${base}/artifact/uploaded-video` } : {}) }));
+      if (detailDelayMs) await new Promise((done) => setTimeout(done, detailDelayMs));
+      body = Buffer.from(JSON.stringify({
+        id: FILE_ID, status: failedAt === 'detail' ? 'failed' : 'active',
+        ...(failedAt === 'detail' ? { error: { message: 'detail failed' } } : {}),
+        ...(detailUrl && failedAt !== 'detail' ? { download_url: `${base}/artifact/uploaded-video` } : {}),
+      }));
     } else if (path === '/artifact/audio' || path === '/artifact/audio-2') { body = wavBytes(2); type = 'audio/wav'; }
     else if (path === '/artifact/srt') { body = Buffer.from('1\n00:00:00,000 --> 00:00:01,000\nBonjour\n'); type = 'application/x-subrip'; }
     else if (path === '/artifact/jsonl') { body = Buffer.from('{"text":"Bonjour"}\n'); type = 'application/json'; }
@@ -52,8 +60,7 @@ before(async () => {
   await new Promise((done) => server.listen(0, '127.0.0.1', done));
   base = `http://127.0.0.1:${server.address().port}`;
   process.env.OPENFILM_ARK_URL = base;
-  filePolling.intervalMs = 5;
-  filePolling.timeoutMs = 600;
+  fileFallback.timeoutMs = 60;
 });
 after(() => { server.close(); rmSync(root, { recursive: true, force: true }); });
 
@@ -79,7 +86,12 @@ const generation = () => seen.find((c) => c.url.pathname === GENERATION);
 const payload = () => JSON.parse(generation().body.toString());
 const uploaded = () => seen.filter((c) => c.url.pathname.startsWith(FILES));
 const withAudio = (extra = {}) => ({ content: { audios: [{ url: `${base}/artifact/audio` }], ...extra } });
-const reset = () => { seen.length = 0; fileStatus = 'active'; fileDownload = true; reply = () => [200, {}]; };
+const reset = () => {
+  seen.length = 0; reply = () => [200, {}];
+  directUrl = true; detailUrl = true; detailDelayMs = 0; failedAt = '';
+  fileFallback.timeoutMs = 60;
+};
+const translate = (extra = {}) => ark.run('seed-audio', { out: 'fr', mode: 'translate', video: 'assets/video/clip.mp4', 'target-language': 'fr', ...extra }, ctx());
 
 test('text: one text item, no task polling, the audio downloaded and landed with its duration', async () => {
   reset();
@@ -123,24 +135,20 @@ test('dub: a temporary link is preferred, the validated reference audio goes inl
   assert.equal(uploaded().length, 0, 'a temporary link needs no Files API upload');
 });
 
-test('translate: a project video is uploaded to the Files API, polled to active, and its download_url used', async () => {
+test('translate: purpose=agent upload is active immediately with its download_url, no detail lookup', async () => {
   reset();
   reply = () => [200, withAudio({
     subtitles: [{ url: `${base}/artifact/srt` }],
     subtitles_source: [{ url: `${base}/artifact/jsonl` }],
     video_url: `${base}/artifact/video`,
   })];
-  const result = await ark.run('seed-audio', {
-    out: 'fr', mode: 'translate', video: 'assets/video/clip.mp4', 'target-language': 'fr', 'sample-rate': 24000,
-  }, ctx());
-  const upload = uploaded();
-  assert.deepEqual(upload.map((c) => `${c.method} ${c.url.pathname}`), [`POST ${FILES}`, `GET ${FILES}/${FILE_ID}`], 'upload then poll');
-  assert.equal(upload[0].headers.authorization, `Bearer ${KEY}`);
-  assert.match(upload[0].body.toString(), /name="purpose"/);
-  assert.match(upload[0].body.toString(), /user_data/);
-  assert.match(upload[0].body.toString(), /name="file"; filename="clip.mp4"/);
-  assert.match(upload[0].body.toString(), /ftyp/, 'the project video bytes are sent');
-  assert.equal(upload[1].headers.authorization, `Bearer ${KEY}`);
+  const result = await translate({ 'sample-rate': 24000 });
+  assert.deepEqual(uploaded().map((c) => `${c.method} ${c.url.pathname}`), [`POST ${FILES}`], 'agent upload is active at once');
+  const upload = uploaded()[0];
+  assert.equal(upload.headers.authorization, `Bearer ${KEY}`);
+  assert.match(upload.body.toString(), /name="purpose"\r\n\r\nagent/);
+  assert.match(upload.body.toString(), /name="file"; filename="clip.mp4"/);
+  assert.match(upload.body.toString(), /ftyp/, 'the project video bytes are sent');
   const body = payload();
   assert.deepEqual(body.content, [{ type: 'video_url', video_url: { url: `${base}/artifact/uploaded-video` }, role: 'dubbing_video' }]);
   assert.deepEqual(body.dubbing_config, { target_language: 'fr' });
@@ -157,15 +165,25 @@ test('translate: a project video is uploaded to the Files API, polled to active,
   assert.equal(result.receipt.target_language, 'fr');
   assert.equal(result.index[1].kind, 'video');
   assert.equal(result.index[1].mode, 'translate');
+  assert.match(result.receipt.notes.join(' '), /video uploaded to Ark Files API \(purpose=agent\), referenced by temporary download_url/);
   assert.match(result.receipt.notes.join(' '), /frame rate could not be read/);
   assert.doesNotMatch(JSON.stringify(result.receipt), /ark-test-0123456789|\/api\/v3\/files/, 'no key or upload address in the receipt');
+});
+
+test('one bounded detail lookup supplies a download_url when the upload response did not', async () => {
+  reset();
+  reply = () => [200, withAudio()];
+  directUrl = false;
+  await translate();
+  assert.deepEqual(uploaded().map((c) => `${c.method} ${c.url.pathname}`), [`POST ${FILES}`, `GET ${FILES}/${FILE_ID}`]);
+  assert.equal(uploaded()[1].headers.authorization, `Bearer ${KEY}`);
+  assert.equal(payload().content[0].video_url.url, `${base}/artifact/uploaded-video`);
 });
 
 test('--video-url skips the upload and takes a public address as given', async () => {
   reset();
   reply = () => [200, withAudio()];
-  const args = { out: 'byurl', mode: 'translate', 'video-url': 'https://public.example/clip.mp4', 'target-language': 'fr' };
-  const result = await ark.run('seed-audio', args, ctx());
+  const result = await ark.run('seed-audio', { out: 'byurl', mode: 'translate', 'video-url': 'https://public.example/clip.mp4', 'target-language': 'fr' }, ctx());
   assert.equal(payload().content[0].video_url.url, 'https://public.example/clip.mp4');
   assert.equal(uploaded().length, 0);
   assert.equal(result.receipt.notes, undefined);
@@ -203,17 +221,20 @@ test('videos outside 4–360 s are refused before any upload or request', async 
   checkVideoLength(4); checkVideoLength(360); checkVideoLength(null);
 });
 
-test('Files API failures: failed status, no download_url and a polling timeout are all said plainly', async () => {
+test('Files API failures: failed, no URL and a bounded lookup timeout are all said plainly', async () => {
   reset();
-  fileStatus = 'failed';
-  await assert.rejects(ark.run('seed-audio', { out: 'x', mode: 'translate', video: 'assets/video/clip.mp4', 'target-language': 'fr' }, ctx()), /could not prepare the uploaded video.*transcode failed/);
-  fileStatus = 'active'; fileDownload = false;
-  await assert.rejects(ark.run('seed-audio', { out: 'x', mode: 'translate', video: 'assets/video/clip.mp4', 'target-language': 'fr' }, ctx()), /no usable download_url.*--video-url/);
-  seen.length = 0;
-  fileStatus = 'processing';
-  await assert.rejects(ark.run('seed-audio', { out: 'x', mode: 'translate', video: 'assets/video/clip.mp4', 'target-language': 'fr' }, ctx()), /did not finish preparing/);
+  failedAt = 'upload';
+  await assert.rejects(translate(), /could not upload .*upload rejected/);
+  failedAt = ''; directUrl = false; detailUrl = false;
+  await assert.rejects(translate(), /no usable download_url.*--video-url/);
+  reset();
+  directUrl = false; failedAt = 'detail';
+  await assert.rejects(translate(), /could not prepare the uploaded video .*detail failed/);
+  reset();
+  directUrl = false; detailDelayMs = 200; fileFallback.timeoutMs = 50;
+  await assert.rejects(translate(), /could not check the uploaded video .*within 0 s/);
   assert.equal(generation(), undefined, 'no generation request after a failed upload');
-  fileStatus = 'active'; fileDownload = true;
+  reset();
 });
 
 test('reference audio: at most six segments, each 2–30 s and under 15 MB', async () => {
