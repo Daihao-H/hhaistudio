@@ -88,7 +88,7 @@ const VIDEO_SAMPLER_NODE = '11';
  */
 
 /** The instance this Studio started, if it started one. */
-const own = /** @type {{ pid: number | null, child: import('node:child_process').ChildProcess | null, error: string | null, stopping: boolean }} */ ({ pid: null, child: null, error: null, stopping: false });
+const own = /** @type {{ pid: number | null, child: import('node:child_process').ChildProcess | null, error: string | null, stopping: boolean, smartMemory: boolean }} */ ({ pid: null, child: null, error: null, stopping: false, smartMemory: false });
 /** Concurrent panels share one startup instead of spawning duplicate Python processes on the same port. */
 /** @type {Promise<{ ok: boolean } & MossStatus> | null} */
 let starting = null;
@@ -339,9 +339,19 @@ async function startMossOnce({ waitMs = 180_000, needImageWeights = true, weight
   }
   const port = mossPort();
   const root = weightsRoot || weights.root;
-  /* 只有原生 int8_convrot 编码器可以常驻：它没有 GGUF Q3_K 的 fp32 反量化尖峰，8.7 GB 的 H3 DiT 留在显存里，
-     下一支视频就不用再付约 107 秒的整块冷加载。GGUF 编码器仍走原来的逐次卸载，否则 12 GB 卡必 OOM。 */
-  const smartMemory = needImageWeights === false && videoWeightsAt(root, inspect).loaders?.clip === 'native';
+  /* 图片也走 smart memory：权重留在内存里（DynamicVRAM 按需流式进出显存），下一张只需要从内存重新装，
+     不再把 12.7 GB 权重从机械盘读一遍。只有真遇到显存不足，才把 evictImageSmart 置起来、退回逐次卸载的
+     老行为；GGUF 编码器的 fp32 反量化尖峰不在这里：图片固定用原生 w4a8 编码器。 */
+  const smartMemory = needImageWeights
+    ? imageSmartMemory()
+    : videoWeightsAt(root, inspect).loaders?.clip === 'native';
+  /* 图片与视频共用这一个 ComfyUI 进程，而显存策略是启动参数：切换类型后策略不同就重启一次，别让 GGUF 视频
+     继承图片的常驻模式（12 GB 卡会 OOM），也别让图片继续背着逐次卸载的老参数。 */
+  if ((await live(port)) && own.child && own.smartMemory !== smartMemory) {
+    logLine(`engine memory mode ${own.smartMemory ? 'smart' : 'evict'} -> ${smartMemory ? 'smart' : 'evict'}: restarting ComfyUI`);
+    await stopMoss();
+    for (let i = 0; i < 20 && await live(port); i++) await sleep(500);
+  }
   if (!(await live(port))) {
     if (await portOpen(port)) throw new LocalError('port-busy', `端口 ${port} 已被其它程序占用，ComfyUI 没法启动。`, '关掉占用该端口的程序，或在设置里换一个端口。');
     spawnSidecar(folder, python, port, root, smartMemory);
@@ -365,11 +375,11 @@ async function startMossOnce({ waitMs = 180_000, needImageWeights = true, weight
  * pinned runtime that flag runs the text encoder on the CPU whenever DynamicVRAM is unavailable, even on a 12 GB
  * card. `auto` and `normal` therefore add no VRAM-capacity flag; the others are explicit escape hatches.
  *
- * `--disable-smart-memory` makes ComfyUI drop every model as soon as a workflow ends. It is still required for the
- * GGUF Q3_K text encoder: its Python-level fp32 dequantization buffer otherwise OOMs a 12 GB card. The native
+ * `--disable-smart-memory` makes ComfyUI drop every model as soon as a workflow ends. Pictures and native-encoder
+ * video keep their weights in memory between runs and skip the cold load; a GGUF text encoder still evicts, else a
+ * 12 GB card OOMs. The native
  * int8_convrot encoder has no such spike — it loads through ComfyUI's mixed-precision int8 kernels, staged by
- * DynamicVRAM in ~35 s — so the video path can keep the 8.7 GB DiT resident and skip its ~107 s cold load on the
- * next clip. MOSS-Image keeps the old eviction behaviour unchanged.
+ * DynamicVRAM in ~35 s — so pictures and video never pay a cold load for a second run.
  *
  * `HHAI_COMFYUI_SMART_MEMORY=1` forces residency, `=0` forces eviction; both override the per-path choice.
  * @param {string} folder @param {number} port @param {string} modelPaths @param {string} [mode]
@@ -393,6 +403,7 @@ export function comfyArguments(folder, port, modelPaths, mode = process.env.HHAI
 function spawnSidecar(folder, python, port, weightsRoot, smartMemory = false) {
   own.stopping = false;
   own.error = null;
+  own.smartMemory = smartMemory;
   saidLines = [];
   let child;
   try {
@@ -526,6 +537,12 @@ export const mossRun = (taskId) => runs.get(taskId) ?? null;
 
 /** Runs still being worked on: an idle release never unloads a model under one. */
 let activeRuns = 0;
+
+/** 图片生成遇到显存不足后置为 true：之后启动的 ComfyUI 退回「每轮跑完把模型全部卸载」的老行为。 */
+let evictImageSmart = false;
+
+/** 图片生成是否保留内存缓存（显存仍由 ComfyUI 在每轮结束时释放）。真 OOM 一次后回退为逐次卸载。 */
+export const imageSmartMemory = () => !evictImageSmart;
 
 /**
  * 图片生成一次只跑一个。两个请求同时进来时，ComfyUI 会在 12 GB 卡上反复把对方要的模型换进来又换出去，

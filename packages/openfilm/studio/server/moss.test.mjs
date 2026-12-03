@@ -1,7 +1,16 @@
 // @ts-check
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { comfyArguments, DEFAULT_IDLE_RELEASE_MS, findVideoClip, generateImage, humanError, mossIdleState, mossMetrics } from './moss.mjs';
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+/* 这份测试要喂 ComfyUI 的日志行给引擎（mossComfySaid），它把日志写进 Studio 自己的 home。
+   给它一份临时的 home：测试不该碰这台机器上真的 ~/.hhai-studio。 */
+process.env.OPENFILM_HOME = mkdtempSync(join(tmpdir(), 'hhai-moss-test-'));
+
+const { comfyArguments, DEFAULT_IDLE_RELEASE_MS, findVideoClip, generateImage, humanError, imageSmartMemory,
+  mossIdleState, mossMetrics, mossRunRecord, mossComfySaid } = await import('./moss.mjs');
 
 const base = (mode) => comfyArguments('D:/runtime', 8188, 'D:/models.yaml', mode);
 
@@ -27,7 +36,7 @@ test('MOSS keeps local-only serving and external model paths in every mode', () 
   assert.equal(args.includes('--disable-auto-launch'), true);
 });
 
-test('MOSS releases models after each job so the 12 GB card can hold MiniMax-H3 text encoding', () => {
+test('the GGUF/video default still evicts so a 12 GB card can hold MiniMax-H3 text encoding', () => {
   /* Without this flag the 32B Q3_K text encoder OOMs at `Allocation on device`, even at 320x256 (verified 2026-11-30). */
   for (const mode of [undefined, 'auto', 'normal', 'low']) {
     assert.equal(base(mode).includes('--disable-smart-memory'), true, `mode ${mode}`);
@@ -39,11 +48,11 @@ test('MOSS releases models after each job so the 12 GB card can hold MiniMax-H3 
   finally { if (prev === undefined) delete process.env.HHAI_COMFYUI_SMART_MEMORY; else process.env.HHAI_COMFYUI_SMART_MEMORY = prev; }
 });
 
-test('the native int8 H3 path keeps the DiT resident, while image and GGUF still evict', () => {
+test('the native int8 paths keep models in memory, while the GGUF encoder still evicts', () => {
   const args = (smartMemory) => comfyArguments('D:/runtime', 8188, 'D:/models.yaml', 'auto', { smartMemory });
-  /* the int8_convrot encoder has no GGUF fp32 dequant spike: keeping the 8.7 GB DiT loaded skips its cold load */
+  /* the int8_convrot encoder has no GGUF fp32 dequant spike: keeping weights in memory skips the cold load */
   assert.equal(args(true).includes('--disable-smart-memory'), false);
-  /* MOSS-Image and the GGUF text encoder keep the old behaviour */
+  /* the GGUF text encoder keeps the old eviction behaviour */
   assert.equal(args(false).includes('--disable-smart-memory'), true);
   assert.equal(base('auto').includes('--disable-smart-memory'), true);
   /* an explicit env off switch wins over the per-path request */
@@ -51,6 +60,12 @@ test('the native int8 H3 path keeps the DiT resident, while image and GGUF still
   process.env.HHAI_COMFYUI_SMART_MEMORY = '0';
   try { assert.equal(args(true).includes('--disable-smart-memory'), true); }
   finally { if (prev === undefined) delete process.env.HHAI_COMFYUI_SMART_MEMORY; else process.env.HHAI_COMFYUI_SMART_MEMORY = prev; }
+});
+
+test('pictures keep their weights in memory between runs until a real out-of-memory fallback', () => {
+  /* MOSS-Image used to evict after every picture (1.0.9): a 7.3 GB encoder + 5.4 GB DiT were read from disk again
+     for each one. The VM/OS releases VRAM at the end of each run; RAM keeps the weights, so the next picture is warm. */
+  assert.equal(imageSmartMemory(), true);
 });
 
 test('CUDA out-of-memory errors are not misreported as an unavailable GPU', () => {
