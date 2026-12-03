@@ -10,18 +10,20 @@ export const SEED_AUDIO_MODES: readonly SeedAudioMode[] = ['text', 'dub', 'trans
 /** The output format codes Ark accepts, in the order shown in the panel. */
 export const SEED_AUDIO_FORMATS = ['wav', 'mp3', 'pcm', 'ogg_opus'] as const;
 
-/** The languages offered for video dubbing. The code is what goes to the service (`--target-language`). */
+/** The 30 target languages Seed Audio 1.5 dubs into, exactly as named in the service docs (2026-12-02).
+ * The code goes to the service (`--target-language`). Spanish and Portuguese are regional there — there is no
+ * bare `es`/`pt` — and `he`/`uk` are not supported, so none of those may be offered in the panel. */
 export const SEED_AUDIO_LANGUAGES: readonly { code: string; name: string }[] = [
   { code: 'zh', name: 'Chinese' }, { code: 'en', name: 'English' }, { code: 'ja', name: 'Japanese' },
-  { code: 'ko', name: 'Korean' }, { code: 'fr', name: 'French' }, { code: 'de', name: 'German' },
-  { code: 'es', name: 'Spanish' }, { code: 'it', name: 'Italian' }, { code: 'pt', name: 'Portuguese' },
-  { code: 'ru', name: 'Russian' }, { code: 'ar', name: 'Arabic' }, { code: 'hi', name: 'Hindi' },
-  { code: 'th', name: 'Thai' }, { code: 'vi', name: 'Vietnamese' }, { code: 'id', name: 'Indonesian' },
-  { code: 'tr', name: 'Turkish' }, { code: 'pl', name: 'Polish' }, { code: 'nl', name: 'Dutch' },
-  { code: 'sv', name: 'Swedish' }, { code: 'da', name: 'Danish' }, { code: 'fi', name: 'Finnish' },
-  { code: 'no', name: 'Norwegian' }, { code: 'cs', name: 'Czech' }, { code: 'ro', name: 'Romanian' },
-  { code: 'hu', name: 'Hungarian' }, { code: 'el', name: 'Greek' }, { code: 'he', name: 'Hebrew' },
-  { code: 'ms', name: 'Malay' }, { code: 'fil', name: 'Filipino' }, { code: 'uk', name: 'Ukrainian' },
+  { code: 'ko', name: 'Korean' }, { code: 'de', name: 'German' }, { code: 'fr', name: 'French' },
+  { code: 'pt-BR', name: 'Portuguese (Brazil)' }, { code: 'th', name: 'Thai' }, { code: 'id', name: 'Indonesian' },
+  { code: 'vi', name: 'Vietnamese' }, { code: 'ms', name: 'Malay' }, { code: 'fil', name: 'Filipino' },
+  { code: 'it', name: 'Italian' }, { code: 'ru', name: 'Russian' }, { code: 'nl', name: 'Dutch' },
+  { code: 'pl', name: 'Polish' }, { code: 'tr', name: 'Turkish' }, { code: 'sv', name: 'Swedish' },
+  { code: 'es-ES', name: 'Spanish (Spain)' }, { code: 'es-MX', name: 'Spanish (Mexico)' }, { code: 'ar', name: 'Arabic' },
+  { code: 'pt-PT', name: 'Portuguese (Portugal)' }, { code: 'fi', name: 'Finnish' }, { code: 'da', name: 'Danish' },
+  { code: 'no', name: 'Norwegian' }, { code: 'cs', name: 'Czech' }, { code: 'hu', name: 'Hungarian' },
+  { code: 'el', name: 'Greek' }, { code: 'ro', name: 'Romanian' }, { code: 'hi', name: 'Hindi' },
 ];
 
 /** One form, kept for each mode: switching tabs never throws the words or dials of another mode away. */
@@ -56,7 +58,9 @@ export const refAudioLabel = (index: number) => `@音频${index + 1}`;
  * even when a form filled for another mode still holds them.
  */
 export function seedAudioArgs(mode: SeedAudioMode, form: SeedAudioForm, out: string): Record<string, unknown> {
-  const args: Record<string, unknown> = { out, mode, format: form.format || 'wav', watermark: form.watermark === true };
+  const args: Record<string, unknown> = { out, mode, format: form.format || 'wav' };
+  /* `--watermark` is a switch: leaving it out means no watermark; sending false is refused by get.mjs */
+  if (form.watermark === true) args.watermark = true;
   const sample = Number(form.sampleRate);
   if (form.sampleRate.trim() && Number.isFinite(sample) && sample > 0) args['sample-rate'] = sample;
   if (mode === 'translate') {

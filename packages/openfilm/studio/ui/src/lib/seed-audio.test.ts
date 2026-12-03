@@ -1,6 +1,14 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { emptySeedAudioForm, refAudioLabel, receiptPaths, seedAudioArgs } from './seed-audio.ts';
+import { emptySeedAudioForm, refAudioLabel, receiptPaths, seedAudioArgs, SEED_AUDIO_LANGUAGES } from './seed-audio.ts';
+
+test('seed audio: the dubbing languages are exactly the 30 the service accepts', () => {
+  const official = ['zh', 'en', 'ja', 'ko', 'de', 'fr', 'pt-BR', 'th', 'id', 'vi', 'ms', 'fil', 'it', 'ru', 'nl', 'pl', 'tr', 'sv', 'es-ES', 'es-MX', 'ar', 'pt-PT', 'fi', 'da', 'no', 'cs', 'hu', 'el', 'ro', 'hi'];
+  const codes = SEED_AUDIO_LANGUAGES.map((one) => one.code);
+  assert.equal(codes.length, 30);
+  assert.deepEqual([...codes].sort(), [...official].sort());
+  assert.equal(new Set(codes).size, codes.length, 'no duplicate codes');
+});
 
 test('seed audio: each mode sends only the arguments it supports', () => {
   const form = { ...emptySeedAudioForm(), text: '[2.7s:5.7s]“台词”', video: 'assets/video/a.mp4', refAudio: ['assets/audio/one.wav', 'assets/audio/two.wav'],
@@ -8,7 +16,7 @@ test('seed audio: each mode sends only the arguments it supports', () => {
   const out = 'seed-audio-test';
 
   const text = seedAudioArgs('text', form, out);
-  assert.deepEqual(text, { out, mode: 'text', format: 'wav', watermark: false, 'sample-rate': 48000, text: form.text,
+  assert.deepEqual(text, { out, mode: 'text', format: 'wav', 'sample-rate': 48000, text: form.text,
     'speech-rate': 1.1, 'loudness-rate': 0.9, 'pitch-rate': 1.05 });
 
   const dub = seedAudioArgs('dub', form, out);
@@ -29,6 +37,8 @@ test('seed audio: each mode sends only the arguments it supports', () => {
 
   assert.deepEqual(seedAudioArgs('translate', { ...form, subtitles: false }, out).include, ['video_url']);
   assert.equal(seedAudioArgs('text', { ...form, speechRate: '', pitchRate: '', loudnessRate: '', sampleRate: '' }, out)['sample-rate'], undefined);
+  assert.equal('watermark' in text, false);
+  assert.equal(seedAudioArgs('text', { ...form, watermark: true }, out).watermark, true);
 });
 
 test('seed audio: a receipt says where the audio and subtitles landed', () => {
