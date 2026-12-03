@@ -112,3 +112,110 @@ test('an oversized picture is refused before any ComfyUI process is started', as
     (e) => e && e.code === 'bad-request',
   );
 });
+
+/* ── 生成量化指标线（P0-2 / P0-3 / P0-4，见 docs/plans/OPTIMIZATION-1.0.11-PLAN-2026-12-02.md §2.4）── */
+
+/** 一条运行的骨架，字段与 recordRun 的入参一致。 */
+const aRun = (over = {}) => ({
+  taskId: 't', promptId: 'p', size: { width: 512, height: 512 }, steps: 20,
+  kind: 'image', tier: 'high', seed: 12345, prompt: 'a red circle',
+  processCold: false, state: 'done', ...over,
+});
+
+test('every run carries the four fields the metrics table needs: kind, tier, seed and prompt', () => {
+  const run = mossRunRecord(aRun({ timings: { startedAt: Date.now() - 1000, queuedAt: Date.now() - 900 } }));
+  assert.equal(run.kind, 'image');
+  assert.equal(run.tier, 'high');
+  assert.equal(run.seed, 12345);
+  assert.equal(run.prompt, 'a red circle');
+  /* 没有的就是空值，不是缺字段：前端按固定形状读，不拿旧字段凑 */
+  const bare = mossRunRecord(aRun({ tier: undefined, seed: undefined, prompt: undefined,
+    timings: { startedAt: Date.now() - 10, queuedAt: Date.now() - 5 } }));
+  assert.equal(bare.tier, '');
+  assert.equal(bare.seed, null);
+  assert.equal(bare.prompt, '');
+  for (const key of ['kind', 'tier', 'seed', 'prompt', 'processCold', 'modelCold', 'cacheHit']) {
+    assert.ok(key in bare, `${key} must be there`);
+  }
+});
+
+test('the cold cost is split: a new process and the weights moved into VRAM are two different things', () => {
+  /* 2026-12-02 实测：ComfyUI 进程一直活着，但权重要现搬进显存，那一段是 94,894 ms */
+  const queuedAt = Date.now() - 94_894;
+  mossComfySaid('loaded completely; 9691.96 MB usable, 8784.35 MB loaded, full load: True');
+  const run = mossRunRecord(aRun({
+    processCold: false,
+    timings: { startedAt: queuedAt - 40, queuedAt, samplingAt: Date.now(), samplingEndAt: Date.now(), doneAt: Date.now() },
+  }));
+  assert.equal(run.processCold, false, 'the ComfyUI process was already alive');
+  assert.equal(run.modelCold, true, 'the weights had to be moved into VRAM this time');
+  assert.ok(run.durations.modelLoadMs >= 94_894, `expected about 94,894 ms of weight loading, got ${run.durations.modelLoadMs}`);
+  assert.ok(run.durations.modelLoadMs < 94_894 + 5_000, `weight loading should be about 95 s, got ${run.durations.modelLoadMs}`);
+  /* 搬权重是「等待」里的一段，不是另一段：不能把 95 秒算成两次等待 */
+  assert.ok(run.durations.waitMs >= run.durations.modelLoadMs);
+});
+
+test('unloading the weights is not counted as loading them', () => {
+  /* 这一次的窗口在过去：别的用例留下的搬权重时刻不能落进来（modelLoads 是模块里共用的） */
+  const now = Date.now();
+  mossComfySaid('Unloaded partially: 2047.61 MB freed');
+  const run = mossRunRecord(aRun({ timings: { startedAt: now - 60_000, queuedAt: now - 60_000, samplingAt: now - 55_000, doneAt: now - 50_000 } }));
+  assert.equal(run.modelCold, false);
+  assert.equal(run.durations.modelLoadMs, null);
+});
+
+test('a run that hit the cache is marked, so 30 ms is never read as a fast generation', () => {
+  /* ComfyUI 自己说这次没重算（execution.py:807 发 execution_cached，nodes 是节点号数组） */
+  const cached = mossRunRecord(aRun({
+    seed: 4242, samplerNode: '7',
+    history: { status: { messages: [['execution_cached', { nodes: ['7'] }]] } },
+    timings: { startedAt: Date.now() - 30, queuedAt: Date.now() - 25, doneAt: Date.now() },
+  }));
+  assert.equal(cached.cacheHit, true);
+  assert.equal(cached.durations.samplingMs, null, 'a cached run never sampled');
+
+  /* 真跑了一次：不是命中 */
+  const real = mossRunRecord(aRun({
+    samplerNode: '7', history: { status: { messages: [] } },
+    timings: { startedAt: Date.now() - 19_000, queuedAt: Date.now() - 19_000, samplingAt: Date.now() - 1_000, samplingEndAt: Date.now() - 100, doneAt: Date.now() },
+  }));
+  assert.equal(real.cacheHit, false);
+  assert.ok(real.durations.samplingMs > 0);
+
+  /* 没跑成的（失败 / 取消）不算命中 */
+  const failed = mossRunRecord(aRun({ state: 'failed', cacheHit: true,
+    timings: { startedAt: Date.now() - 30, queuedAt: Date.now() - 25, doneAt: Date.now() } }));
+  assert.equal(failed.cacheHit, false);
+});
+
+test('an image run and a video run have the same shape, so the table can split them by kind', () => {
+  const timings = { startedAt: Date.now() - 100, queuedAt: Date.now() - 90, samplingAt: Date.now() - 70, samplingEndAt: Date.now() - 30, doneAt: Date.now() - 10 };
+  const image = mossRunRecord(aRun({ kind: 'image', tier: 'medium', timings }));
+  const video = mossRunRecord(aRun({ kind: 'video', tier: 'speed', size: { width: 320, height: 192 }, steps: 8, timings }));
+  assert.deepEqual(Object.keys(image).sort(), Object.keys(video).sort());
+  assert.equal(image.kind, 'image');
+  assert.equal(video.kind, 'video');
+  assert.equal(image.tier, 'medium');
+  assert.equal(video.tier, 'speed');
+});
+
+test('the stage timings of a run are all there', () => {
+  const now = Date.now();
+  const run = mossRunRecord(aRun({ timings: { startedAt: now - 100, queuedAt: now - 90, samplingAt: now - 70, samplingEndAt: now - 30, doneAt: now - 10 } }));
+  assert.deepEqual(Object.keys(run.durations).sort(),
+    ['decodeMs', 'modelLoadMs', 'samplingMs', 'startupMs', 'totalMs', 'waitMs']);
+  assert.equal(run.durations.startupMs, 10);
+  assert.equal(run.durations.waitMs, 20);
+  assert.equal(run.durations.samplingMs, 40);
+  assert.equal(run.durations.decodeMs, 20);
+  assert.ok(run.durations.totalMs >= 100);
+});
+
+test('the record that goes out does not carry ComfyUI\'s raw history', () => {
+  const run = mossRunRecord(aRun({
+    samplerNode: '7', history: { status: { messages: [['execution_cached', { nodes: ['7'] }]] }, outputs: { big: 'payload' } },
+    timings: { startedAt: Date.now() - 30, queuedAt: Date.now() - 25, doneAt: Date.now() },
+  }));
+  assert.equal('history' in run, false);
+  assert.equal('samplerNode' in run, false);
+});

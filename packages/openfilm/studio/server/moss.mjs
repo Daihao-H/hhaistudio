@@ -63,6 +63,8 @@ const WS_OPEN_MS = 2500;
 export const DEFAULT_IDLE_RELEASE_MS = 15 * 60 * 1000;
 /** How many finished runs the metrics endpoint remembers. */
 const RECENT_KEEP = 50;
+/** 一次「跑完但没采样」快到多少毫秒就算命中了缓存（ComfyUI 命中缓存时是几十毫秒；真生成至少好几秒）。 */
+const CACHE_HIT_MAX_MS = 2000;
 /* The node ids buildWorkflow uses, so a stage can be named while ComfyUI works through them (src/local-image-engines.mjs). */
 const SAMPLER_NODE = '7';
 const NODE_SAY = /** @type {Record<string, string>} */ ({
@@ -154,14 +156,38 @@ function logLine(line) {
   } catch { /* a log is not worth failing over */ }
 }
 
+/**
+ * ComfyUI 自己说「权重搬进显存了」的那几行 —— 判据来自 ComfyUI 0.46 的源码与本机实测日志（2026-12-02 实测）：
+ *   comfy/model_patcher.py:1119 `loaded completely; 9691.96 MB usable, 8784.35 MB loaded, full load: True`
+ *   comfy/model_patcher.py:1116 `loaded partially; … MB offloaded, …`（同一条路径的另一个分支）
+ *   动态路径（图片的 DynamicVRAM）`Model MOSSImage prepared for dynamic VRAM loading. 5783MB Staged. …`
+ * 热跑时这几行不出现（权重已经在显存里），所以「见到这一行」＝「这一次真的搬了权重」。
+ * `Unloaded partially: …`（卸载）不算：它写的是冒号，不是分号。
+ */
+const MODEL_LOAD_MARK = /loaded completely;|loaded partially;|prepared for dynamic VRAM loading/;
+/** 最近几次「搬权重」的时刻：Studio 收到那一行的时间，和 timings 用同一个钟。 */
+/** @type {{ at: number, line: string }[]} */
+const modelLoads = [];
+
+/**
+ * ComfyUI 说了一行：记进日志，也看看是不是「权重搬进显存了」那一刻。
+ * @param {string} line
+ */
+export function mossComfySaid(line) {
+  const said = String(line ?? '').trim();
+  if (!said) return;
+  saidLines = [...saidLines, said].slice(-SAID_KEEP);
+  logLine(said);
+  /* 搬权重的那一刻：记下来，这次运行才知道自己是不是真的要搬、搬了多久 */
+  if (MODEL_LOAD_MARK.test(said)) {
+    modelLoads.push({ at: Date.now(), line: said.replace(/\u001b\[[0-9;]*m/g, '').trim().slice(0, 200) });
+    if (modelLoads.length > 50) modelLoads.shift();
+  }
+}
+
 /** Keep the last lines of what ComfyUI said; the whole of it goes to the log. @param {string} text */
 function keepSaid(text) {
-  for (const line of String(text).split(/\r?\n/)) {
-    const said = line.trim();
-    if (!said) continue;
-    saidLines = [...saidLines, said].slice(-SAID_KEEP);
-    logLine(said);
-  }
+  for (const line of String(text).split(/\r?\n/)) mossComfySaid(line);
 }
 
 /** @param {number} port */
@@ -554,8 +580,10 @@ let imageGate = /** @type {Promise<void>} */ (Promise.resolve());
 let idleTimer = null;
 /** The last runs that ended, for the metrics page and for cold/hot comparisons.
  * @type {Array<{ taskId: string, promptId: string, size: { width: number, height: number }, steps: number,
- *   cold: boolean, state: string, tier?: string, timings: Record<string, number>, endedAt: number,
- *   durations: { startupMs: number | null, waitMs: number | null, samplingMs: number | null, decodeMs: number | null, totalMs: number | null } }>} */
+ *   kind: 'image' | 'video', tier: string, seed: number | null, prompt: string,
+ *   cold: boolean, processCold: boolean, modelCold: boolean, cacheHit: boolean, state: string,
+ *   timings: Record<string, number>, endedAt: number, modelLoadLine: string,
+ *   durations: { startupMs: number | null, waitMs: number | null, modelLoadMs: number | null, samplingMs: number | null, decodeMs: number | null, totalMs: number | null } }>} */
 const recentRuns = [];
 
 /** The least and most the idle delay may be (0 means never). */
@@ -650,22 +678,116 @@ async function releaseForKindSwitch(port, kind) {
   }
 }
 
-/** @param {{ taskId: string, promptId: string, size: { width: number, height: number }, steps: number, cold: boolean,
- *   state: string, tier?: string, timings: Record<string, number> }} run */
-function recordRun(run) {
-  if (!run.taskId) return;
+/**
+ * 图片生成遇到显存不足：把之后的启动切回「跑完就卸载」的老模式，并停掉当前进程让新参数生效。
+ * 第一次真正 OOM 时返回 true（已经切换）；此后再 OOM 返回 false，交给普通错误提示。
+ */
+async function fallBackToEvictImages() {
+  if (evictImageSmart) return false;
+  evictImageSmart = true;
+  logLine('image run ran out of VRAM: image runs go back to evicting models after each run');
+  await stopMoss();
+  return true;
+}
+
+/**
+ * 这次运行有没有把权重搬进显存、搬了多久：从提交（queuedAt）到采样开始之间，
+ * ComfyUI 说过「搬好了」就是搬了。量不到（ComfyUI 是用户自己起的，我们看不到它的日志）就是 null。
+ * @param {Record<string, number>} timings
+ * @returns {{ modelCold: boolean, modelLoadMs: number | null, modelLoadLine: string }}
+ */
+function modelLoadOf(timings) {
+  const queuedAt = typeof timings.queuedAt === 'number' ? timings.queuedAt : null;
+  if (queuedAt === null) return { modelCold: false, modelLoadMs: null, modelLoadLine: '' };
+  /* 只算采样开始之前的那一段：采样之后才加载的 VAE 之类不算「搬权重」 */
+  const end = typeof timings.samplingAt === 'number' ? timings.samplingAt
+    : typeof timings.doneAt === 'number' ? timings.doneAt : Date.now();
+  const inRun = modelLoads.filter((one) => one.at >= queuedAt && one.at <= end);
+  if (!inRun.length) return { modelCold: false, modelLoadMs: null, modelLoadLine: '' };
+  const last = inRun[inRun.length - 1];
+  return { modelCold: true, modelLoadMs: last.at - queuedAt, modelLoadLine: last.line };
+}
+
+/**
+ * 命中缓存的判据（可靠度从高到低）：
+ *  1) ComfyUI 自己说这次没重算：/history 的 status.messages 里有 execution_cached，
+ *     它的 nodes 里含采样节点（图 '7' / 视频 '11'）。ComfyUI 就是这么记的
+ *     （execution.py:807 发这条消息，nodes 是节点号数组；它自己的测试
+ *     tests/execution/test_force_output_rerun.py 也是从 status.messages 里读它的）。
+ *  2) 兜底：整次跑完不到 2 秒、且没有采样时间（samplingMs 为 null）—— 那不是一次真生成。
+ * @param {any} history ComfyUI 的 /history 里这一条
+ * @param {string} samplerNode 采样节点的号
+ */
+function cachedSampler(history, samplerNode) {
+  const messages = Array.isArray(history?.status?.messages) ? history.status.messages : [];
+  for (const message of messages) {
+    if (!Array.isArray(message) || message[0] !== 'execution_cached') continue;
+    const nodes = Array.isArray(message[1]?.nodes) ? message[1].nodes.map(String) : [];
+    if (nodes.includes(samplerNode)) return true;
+  }
+  return false;
+}
+
+/** ComfyUI 说这些节点是从缓存里拿的（execution_cached 的 nodes 数组）。 @param {any} data */
+const cachedNodesOf = (data) => (Array.isArray(data?.nodes) ? data.nodes.map(String) : []);
+
+/**
+ * 一次运行算出来的那条记录：字段对齐（kind / tier / seed / prompt）、冷的两分（进程冷 / 权重冷）、
+ * 搬权重那一段、命中缓存。真实运行与核对都用这一条路。
+ * @param {{ taskId: string, promptId: string, size: { width: number, height: number }, steps: number,
+ *   kind: 'image' | 'video', tier: string, seed: number | null, prompt: string, processCold: boolean,
+ *   cacheHit?: boolean, history?: any, samplerNode?: string, state: string, timings: Record<string, number> }} run
+ */
+export function mossRunRecord(run) {
   const t = run.timings;
   /** @param {string} from @param {string} to */
   const span = (from, to) => (typeof t[from] === 'number' && typeof t[to] === 'number' ? t[to] - t[from] : null);
+  const load = modelLoadOf(t);
   const durations = {
     /* 进程启动/排队 → 进入采样 → 采样 → 解码与取图：冷启动慢在哪一段，这里直接看得出来 */
     startupMs: span('startedAt', 'queuedAt'),
     waitMs: span('queuedAt', 'samplingAt'),
+    /* 搬权重那一段（从提交到「权重已在显存」）：它是 waitMs 里的一段，不是另一段。量不到就是 null */
+    modelLoadMs: load.modelLoadMs,
     samplingMs: span('samplingAt', 'samplingEndAt'),
     decodeMs: span('samplingEndAt', 'doneAt'),
     totalMs: typeof t.startedAt === 'number' ? Date.now() - t.startedAt : null,
   };
-  recentRuns.unshift({ ...run, durations, endedAt: Date.now() });
+  /* 命中缓存：ComfyUI 说了没重算（websocket 或 /history），或者跑得太快、根本没采样（兜底）。
+     没跑成的（failed / timeout / cancelled）不算命中。 */
+  const saidCached = run.cacheHit === true
+    || (run.history && run.samplerNode ? cachedSampler(run.history, run.samplerNode) : false);
+  const cacheHit = run.state === 'done' && (saidCached
+    || (durations.samplingMs === null && durations.totalMs !== null && durations.totalMs < CACHE_HIT_MAX_MS));
+  /* 对外只有这些字段：ComfyUI 的原始 history 与采样节点号是内部细节，不进记录（前端按固定形状读） */
+  return {
+    taskId: run.taskId,
+    promptId: run.promptId,
+    size: run.size,
+    steps: run.steps,
+    state: run.state,
+    timings: run.timings,
+    /* 旧字段 cold 留着（它是「进程冷」），新的一分为二：进程冷 / 权重冷 */
+    cold: run.processCold,
+    processCold: run.processCold,
+    modelCold: load.modelCold,
+    modelLoadLine: load.modelLoadLine,
+    cacheHit,
+    kind: run.kind,
+    tier: run.tier ?? '',
+    seed: run.seed ?? null,
+    prompt: run.prompt ?? '',
+    durations,
+    endedAt: Date.now(),
+  };
+}
+
+/** @param {{ taskId: string, promptId: string, size: { width: number, height: number }, steps: number,
+ *   kind: 'image' | 'video', tier: string, seed: number | null, prompt: string, processCold: boolean,
+ *   cacheHit?: boolean, history?: any, samplerNode?: string, state: string, timings: Record<string, number> }} run */
+function recordRun(run) {
+  if (!run.taskId) return;
+  recentRuns.unshift(mossRunRecord(run));
   if (recentRuns.length > RECENT_KEEP) recentRuns.length = RECENT_KEEP;
 }
 
@@ -674,8 +796,10 @@ export function mossMetrics() {
   return {
     runs: recentRuns.map((one) => ({ ...one })),
     idle: mossIdleState(),
-    cold: recentRuns.find((one) => one.cold && one.state === 'done') ?? null,
-    warm: recentRuns.find((one) => !one.cold && one.state === 'done') ?? null,
+    /* 「冷」＝这一次真的把权重搬进了显存（modelCold）；进程冷不冷在每条 run 的 processCold 上。
+       命中缓存的那次不是一次生成（契约 §3.3）：两个快捷键都不该指向它 —— 尤其 warm 不能把「30 ms 没重画」当热跑。 */
+    cold: recentRuns.find((one) => one.modelCold && one.state === 'done' && !one.cacheHit) ?? null,
+    warm: recentRuns.find((one) => !one.modelCold && one.state === 'done' && !one.cacheHit) ?? null,
   };
 }
 
@@ -747,13 +871,15 @@ function stageReference(/** @type {string} */ file, /** @type {string} */ tag) {
  * One picture: the workflow is queued, then its history is watched until ComfyUI has written it, then it is fetched.
  * `signal` cancels (`/interrupt` first). Returns the PNG's bytes and what it was made with.
  * @param {{ prompt: string, width?: number, height?: number, steps?: number, cfg?: number, seed?: number, ref?: string,
- *   refs?: string[], mask?: string, strength?: number, refStrength?: number, signal?: AbortSignal, taskId?: string,
+ *   refs?: string[], mask?: string, strength?: number, refStrength?: number, tier?: string, signal?: AbortSignal, taskId?: string,
  *   timeoutMs?: number }} asked
  *   `ref` is one reference picture (img2img); `refs` is several (多图参考) and wins over `ref`.
  *   `mask` is an absolute path: the PNG whose transparent part is redrawn, only used with a single reference.
  *   `refStrength` is how strongly the references are followed when the edit LoRA is installed (1 = as trained).
+ *   `tier` is the画质档位 this run used ('low' … 'max', from providers/local.mjs): it goes into the metrics record so a
+ *   run can be read back as「哪一档、多慢」, the same way a video run carries 'quality' / 'speed'.
  */
-export async function generateImage({ prompt, width = 1024, height = 1024, steps = 50, cfg = 3, seed = -1, ref = '', refs = undefined, mask = '', strength = 0.6, refStrength = 1, signal, taskId = '', timeoutMs = 900_000 }) {
+export async function generateImage({ prompt, width = 1024, height = 1024, steps = 50, cfg = 3, seed = -1, ref = '', refs = undefined, mask = '', strength = 0.6, refStrength = 1, tier = '', signal, taskId = '', timeoutMs = 900_000 }) {
   const text = String(prompt ?? '').trim();
   if (!text) throw new LocalError('bad-request', '先写一句要生成什么。', '例如「雨后的旧巷子，清晨，胶片质感」。');
   const w = Math.round(Number(width) || 1024);
@@ -783,6 +909,12 @@ export async function generateImage({ prompt, width = 1024, height = 1024, steps
   let timer = null;
   let promptId = '';
   let outcome = 'failed';
+  /** 这次实际用的种子（-1 表示随机，工作流里已经定下来了）：记下来才复现得了 */
+  let usedSeed = /** @type {number | null} */ (null);
+  /** 这次是不是命中了缓存（ComfyUI 说了没重算，才算数） */
+  let cacheHit = false;
+  /** ComfyUI 交给我们的这一条历史（判缓存命中要用，跑完了也要留着） @type {any} */
+  let history = null;
   /** 放进 ComfyUI input 目录的参考图文件名，跑完就删 */
   let stagedRef = '';
   /** 多图参考时每张的文件名（同一套 staging 与清理） @type {string[]} */
@@ -812,6 +944,7 @@ export async function generateImage({ prompt, width = 1024, height = 1024, steps
     const workflow = buildWorkflow({ prompt: text, width: w, height: h, steps, cfg, seed,
       ref: stagedRef, refs: stagedRefs.length ? stagedRefs : undefined, mask: stagedMask, strength,
       refStrength, editLora: refList.length > 1 ? editLoraName() : '' });
+    usedSeed = workflow.seed;
     const clientId = `hhai-${taskId || startedAt}-${Math.random().toString(36).slice(2, 8)}`;
 
     ctrl = new AbortController();
@@ -824,6 +957,9 @@ export async function generateImage({ prompt, width = 1024, height = 1024, steps
       headers: { 'content-type': 'application/json' }, body: JSON.stringify({ prompt: workflow.prompt, client_id: clientId }) });
     if (!res.ok) {
       const said = await res.text().catch(() => '');
+      if (/out of memory|OutOfMemory|显存/i.test(said) && await fallBackToEvictImages()) {
+        throw new LocalError('engine-failed', '显存不够：已把这台机器的图片生成切回逐次卸载模式。', '再点一次生成；还不行就把分辨率降到 768×768。');
+      }
       const detail = /Traceback|File "/.test(said) ? '' : said.trim().replace(/\s+/g, ' ').slice(0, 240);
       throw new LocalError(res.status >= 500 ? 'engine-failed' : 'bad-request', 'ComfyUI 没有接受这次生成。', `检查权重是否在 ComfyUI 的模型目录里（看 moss.log）；${detail}`.trim(), { detail });
     }
@@ -837,7 +973,12 @@ export async function generateImage({ prompt, width = 1024, height = 1024, steps
     let lastPct = -1;
     closeProgress = watchProgress({ port, clientId, promptId: id, onEvent: (type, data) => {
       if (type === 'execution_start') { step('loading', null, 'loading', '正在加载模型、编码提示词…'); return; }
-      if (type === 'execution_cached') { step('loading', null, 'loading', '正在读取已缓存的提示词…'); return; }
+      if (type === 'execution_cached') {
+        /* ComfyUI 说这些节点是从缓存里拿的：采样节点在里面＝这次没有重新生成 */
+        if (cachedNodesOf(data).includes(SAMPLER_NODE)) cacheHit = true;
+        step('loading', null, 'loading', '正在读取已缓存的提示词…');
+        return;
+      }
       if (type === 'executing') {
         const node = String(data?.node ?? '');
         if (!node) { step('saving', null, 'saving', '正在收尾…'); return; }
@@ -871,14 +1012,19 @@ export async function generateImage({ prompt, width = 1024, height = 1024, steps
     } });
 
     const until = Date.now() + timeoutMs;
-    /** @type {any} */
-    let history = null;
     while (Date.now() < until) {
       if (ctrl.signal.aborted) break;
       const said = await probeJson(`/history/${encodeURIComponent(id)}`, port, 5000).catch(() => null);
       if (said && said[id]) {
         history = said[id];
+        /* ComfyUI 自己记着哪些节点没重算：采样节点在里面＝这次命中缓存，没有真生成 */
+        if (cachedSampler(history, SAMPLER_NODE)) cacheHit = true;
         if (history?.status?.status_str === 'error') {
+          /* ComfyUI 把真正的异常放在 status.messages 里：只有在这里才认得出是显存不足还是别的 */
+          const said = JSON.stringify(history?.status?.messages ?? '');
+          if (/out of memory|OutOfMemory|显存/i.test(said) && await fallBackToEvictImages()) {
+            throw new LocalError('engine-failed', '显存不够：已把这台机器的图片生成切回逐次卸载模式。', '再点一次生成；还不行就把分辨率降到 768×768。');
+          }
           throw new LocalError('engine-failed', 'ComfyUI 在生成时出错了。', '把分辨率或步数降低再试；显存不足时关掉占显存的程序。日志：moss.log。');
         }
         if (history?.outputs && Object.keys(history.outputs).length) { timings.historyAt = Date.now(); break; }
@@ -938,7 +1084,8 @@ export async function generateImage({ prompt, width = 1024, height = 1024, steps
     activeRuns = Math.max(0, activeRuns - 1);
     recordRun({
       taskId, promptId, size: { width: w, height: h }, steps: Math.max(1, Math.min(50, Math.round(Number(steps) || 50))),
-      cold: !wasLive, state: outcome, timings,
+      kind: 'image', tier: tier ?? '', seed: usedSeed, prompt: text,
+      processCold: !wasLive, cacheHit, history, samplerNode: SAMPLER_NODE, state: outcome, timings,
     });
     scheduleIdleRelease();
   }
@@ -998,6 +1145,12 @@ export async function generateVideo({ prompt, width = 832, height = 480, frames 
   let timer = null;
   let promptId = '';
   let outcome = 'failed';
+  /** 这次实际用的种子（-1 表示随机，工作流里已经定下来了）：记下来才复现得了 */
+  let usedSeed = /** @type {number | null} */ (null);
+  /** 这次是不是命中了缓存（ComfyUI 说了没重算，才算数） */
+  let cacheHit = false;
+  /** ComfyUI 交给我们的这一条历史（判缓存命中要用，跑完了也要留着） @type {any} */
+  let history = null;
   /** 放进 ComfyUI input 目录的首/尾帧文件名，跑完就删 */
   let stagedFirst = '';
   let stagedLast = '';
@@ -1075,7 +1228,12 @@ export async function generateVideo({ prompt, width = 832, height = 480, frames 
     let lastPct = -1;
     closeProgress = watchProgress({ port, clientId, promptId: id, onEvent: (type, data) => {
       if (type === 'execution_start') { step('loading', null, 'loading', '正在加载模型…'); return; }
-      if (type === 'execution_cached') { step('loading', null, 'loading', '正在读取已缓存的模型…'); return; }
+      if (type === 'execution_cached') {
+        /* ComfyUI 说这些节点是从缓存里拿的：采样节点在里面＝这次没有重新生成 */
+        if (cachedNodesOf(data).includes(VIDEO_SAMPLER_NODE)) cacheHit = true;
+        step('loading', null, 'loading', '正在读取已缓存的模型…');
+        return;
+      }
       if (type === 'executing') {
         const node = String(data?.node ?? '');
         if (!node) { step('saving', null, 'saving', '正在收尾…'); return; }
@@ -1110,13 +1268,13 @@ export async function generateVideo({ prompt, width = 832, height = 480, frames 
     } });
 
     const until = Date.now() + timeoutMs;
-    /** @type {any} */
-    let history = null;
     while (Date.now() < until) {
       if (ctrl.signal.aborted) break;
       const said = await probeJson(`/history/${encodeURIComponent(id)}`, port, 5000).catch(() => null);
       if (said && said[id]) {
         history = said[id];
+        /* ComfyUI 自己记着哪些节点没重算：采样节点在里面＝这次命中缓存，没有真生成 */
+        if (cachedSampler(history, VIDEO_SAMPLER_NODE)) cacheHit = true;
         if (history?.status?.status_str === 'error') {
           throw new LocalError('engine-failed', 'ComfyUI 生成视频时出错了。', '把分辨率或帧数降低再试；显存不足时关掉占显存的程序。日志：moss.log。');
         }
@@ -1167,7 +1325,8 @@ export async function generateVideo({ prompt, width = 832, height = 480, frames 
       try { unlinkSync(join(mossFolder(), 'ComfyUI', 'input', staged)); } catch { /* 已经不在了 */ }
     }
     recordRun({ taskId, promptId, size: { width: w, height: h }, steps: Math.max(1, Math.min(20, Math.round(Number(steps) || 8))),
-      cold: !wasLive, state: outcome, tier, timings });
+      kind: 'video', tier: tier ?? '', seed: usedSeed, prompt: text,
+      processCold: !wasLive, cacheHit, history, samplerNode: VIDEO_SAMPLER_NODE, state: outcome, timings });
     scheduleIdleRelease();
   }
 }

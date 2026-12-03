@@ -298,6 +298,8 @@ export default {
           mask,
           strength,
           refStrength,
+          /* 画质档位（'low' … 'max'）进指标记录：出图与视频一样带着自己那一档，跨档才能比 */
+          tier: run.quality,
           signal: ctx.signal,
           taskId: typeof args.taskId === 'string' ? args.taskId : '',
         });

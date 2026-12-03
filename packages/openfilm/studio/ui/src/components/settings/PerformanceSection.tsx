@@ -7,6 +7,7 @@ import { RefreshCw, Cpu as CpuIcon } from 'lucide-react';
 import { api, type PerformanceReport } from '@/api';
 import { useT } from '@/i18n';
 import { SettingsButton, SettingsGroup, SettingsItem, SettingsPage, SettingsSegmented, SettingsSwitch } from './ui';
+import { GenMetricsSection } from './GenMetricsSection';
 
 type Mode = 'auto' | 'speed' | 'balanced' | 'quality' | 'custom';
 
@@ -168,6 +169,9 @@ export function PerformanceSection() {
           </SettingsButton>
         </div>
       </SettingsGroup>
+
+      {/* 这台电脑上最近几次生成的实际耗时：出图与视频分列，冷启动与搬权重分开看 */}
+      <GenMetricsSection />
     </SettingsPage>
   );
 }

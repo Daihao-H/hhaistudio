@@ -145,7 +145,25 @@ export interface MossMetrics {
   runs: Array<{
     taskId: string; promptId: string; size: { width: number; height: number }; steps: number; cold: boolean;
     state: string; timings: Record<string, number>; endedAt: number;
-    durations: { startupMs: number | null; waitMs: number | null; samplingMs: number | null; decodeMs: number | null; totalMs: number | null };
+    durations: {
+      startupMs: number | null; waitMs: number | null; samplingMs: number | null; decodeMs: number | null; totalMs: number | null;
+      /** 权重搬进显存的那一段（进程冷启动 ≠ 权重冷启动）；服务端还没给时为 null */
+      modelLoadMs?: number | null;
+    };
+    /** 出图还是视频（服务端给；还没有这一版时按出图算） */
+    kind?: string;
+    /** 画质档位：出图 low..max、视频 speed|quality；没有就是空串（不是缺字段） */
+    tier?: string;
+    /** 这一次的种子：同一个种子 + 同一条提示词，本机引擎给同一份（命中缓存）；缓存没命中不承诺字节一致 */
+    seed?: number | string | null;
+    /** 这一次的提示词（没有这一版时为 null） */
+    prompt?: string | null;
+    /** 这次是不是新起了一个 ComfyUI 进程 */
+    processCold?: boolean;
+    /** 这次是不是要把权重搬进显存 */
+    modelCold?: boolean;
+    /** 命中缓存：没有重新生成 */
+    cacheHit?: boolean;
   }>;
   idle: { activeRuns: number; pendingRelease: boolean; keepWarm: boolean; idleReleaseMs: number };
   cold: MossMetrics['runs'][number] | null;
