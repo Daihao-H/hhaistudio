@@ -8,7 +8,8 @@
  *
  *   every package   no tests, fixtures, tsconfigs, dev state or scripts; no `workspace:` range; not private; every
  *                   file its package.json points at (main, types, bin, exports) is in the tarball
- *   hhai-studio     product.json is the official one (prepack), and the checkout's own is back afterwards (postpack);
+ *   hhai-studio     product.json is our own file with the update source we publish in it (prepack), and the
+ *                   checkout's own is back afterwards (postpack); the update source is the configured one, and
  *                   Studio's built editor is in
  *
  *   node scripts/check-pack.mjs
@@ -16,7 +17,6 @@
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { isDeepStrictEqual } from 'node:util';
 import { join } from 'node:path';
 
 const ROOT = join(import.meta.dirname, '..');
@@ -33,7 +33,7 @@ const FORBIDDEN = [
   [/(^|\/)(\.dev|\.release|node_modules|scripts)\//, 'dev state or scripts'],
   [/(^|\/)\.env/, 'an env file'],
   [/(^|\/)\.DS_Store$/, 'a Finder file'],
-  [/(^|\/)product\.official\.json$/, 'the official product file (it goes in as product.json)'],
+  [/(^|\/)product\.official\.json$/, 'the official product file (it is read at pack time, not shipped)'],
 ];
 
 const problems = [];
@@ -82,10 +82,19 @@ try {
     for (const file of pointedAt(manifest)) if (!listed.has(file)) problem(name, `package.json points at ${file}, which is not in the package`);
 
     if (name === 'hhai-studio') {
-      const packed = JSON.parse(read('product.json'));
+      const packed = read('product.json');
       const official = JSON.parse(readFileSync(join(pkgDir, 'product.official.json'), 'utf8'));
-      if (!isDeepStrictEqual(packed, official)) problem(name, 'product.json in the package is not product.official.json');
-      else console.log(`  product.json: official (updates ${packed.desktop.updates})`);
+      /* the update source the published package carries: ours (product.official.json), or the one the build named
+         (HHAI_UPDATE_FEED). Nothing of the upstream project's may appear in the published file at all. */
+      const expected = (process.env.HHAI_UPDATE_FEED ?? '').trim() || String(official.desktop?.updates ?? '');
+      const updates = String(JSON.parse(packed).desktop?.updates ?? '');
+      if (updates !== expected) {
+        problem(name, `the published product.json names the update source "${updates}", not the one this project publishes ("${expected || 'none'}")`);
+      } else if (/openfil(?:m|ng)\.dev/i.test(packed)) {
+        problem(name, 'the published product.json names an upstream address');
+      } else {
+        console.log(`  product.json: published (updates ${updates || 'none'})`);
+      }
       if (!readFileSync(join(pkgDir, 'product.json')).equals(productBefore)) problem(name, "the checkout's product.json was not restored after packing");
       if (!listed.has('studio/ui/dist/index.html')) problem(name, "Studio's editor is not built (studio/ui/dist)");
     }

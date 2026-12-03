@@ -87,7 +87,7 @@
     "typecheck": "tsc -p studio/server && tsc -p studio/ui",
     "build:ui": "vite build --config studio/ui/vite.config.ts",
     "prepare": "npm run build:ui",
-    "prepack": "node scripts/product.mjs official",
+    "prepack": "node scripts/product.mjs publish",
     "postpack": "node scripts/product.mjs restore"
   },
   "devDependencies": {
