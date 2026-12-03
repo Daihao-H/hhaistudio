@@ -22,6 +22,9 @@
     "render"
   ],
   "type": "module",
+  "publishConfig": {
+    "access": "public"
+  },
   "bin": {
     "hhai-studio": "bin/openfilm.mjs",
     "openfilm": "bin/openfilm.mjs"

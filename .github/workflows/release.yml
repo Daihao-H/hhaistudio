@@ -1,5 +1,5 @@
 name: release
-# npm releases of `hhai-studio` (CONTRIBUTING.md, Releases). On every push to main, with the
+# npm releases of `hhai-studio` (CONTRIBUTING.md, Releases). On every push to master, with the
 # changesets merged since the last release, changesets/action opens or updates the "Version packages" pull request;
 # merging it publishes the packages whose versions changed. npm trusted publishing: npm takes this workflow's OIDC
 # token instead of a stored token, and adds provenance once the repository is public.
@@ -15,7 +15,7 @@ name: release
 # which the token may start), and its checks are that pull request's.
 on:
   push:
-    branches: [main]
+    branches: [master]
 permissions:
   contents: read
 concurrency:
