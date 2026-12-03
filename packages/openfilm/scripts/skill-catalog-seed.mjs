@@ -1,16 +1,24 @@
 #!/usr/bin/env node
-/** Refresh the offline official catalog from reviewed, pinned index entries. Downloads data only; never runs skills. */
+/**
+ * Refresh the offline official catalog from reviewed, pinned index entries. Downloads data only; never runs skills.
+ *
+ * The index is named by the environment (OPENFILM_SKILLS_INDEX: an https address, or a file on this computer) or
+ * given as the first argument. There is no built-in index: the upstream one is gone, and a catalog that claims to be
+ * official must come from an index this project chose.
+ */
 import { createHash } from 'node:crypto';
 import { readFile, writeFile } from 'node:fs/promises';
-import { INDEX_URL, indexEntries } from '../studio/server/skill-catalog.mjs';
+import { indexEntries, indexSource } from '../studio/server/skill-catalog.mjs';
 
 const input = process.argv[2];
+const from = input || indexSource();
+if (!from) throw new Error('Name the index to seed from: pass its file as an argument, or set OPENFILM_SKILLS_INDEX.');
 const index = input ? JSON.parse(await readFile(input, 'utf8')) : await (async () => {
-  const response = await fetch(INDEX_URL, { signal: AbortSignal.timeout(15000) });
+  const response = await fetch(from, { signal: AbortSignal.timeout(15000) });
   if (!response.ok) throw new Error(`The index answered ${response.status}.`);
   return response.json();
 })();
-const entries = indexEntries(index).filter((e) => new URL(e.repo).pathname.startsWith('/openfilm/'));
+const entries = indexEntries(index);
 if (!entries.length) throw new Error('The index has no official skills.');
 const skills = [], licenses = [];
 for (const entry of entries) {

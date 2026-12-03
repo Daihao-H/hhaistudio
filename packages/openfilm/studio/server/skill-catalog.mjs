@@ -1,8 +1,13 @@
 // @ts-check
 /**
- * The skills Discover shows: the current openfilm/skills index on GitHub. An offline snapshot of official skills is
- * used only until a live index has been read. The index names each skill's repository, its folder there and the commit
- * it is pinned to (its index.json);
+ * The skills Discover shows: the snapshot that comes with this package (skill-catalog-seed.json), and — only when
+ * the environment names one — the index a remote host serves.
+ *
+ * **There is no built-in index any more.** Discover reads the packaged snapshot by default, so a new install works
+ * offline and out of the box: OPENFILM_SKILLS_INDEX names another index (an https address, or a file on this
+ * computer) and that one is read instead. Nothing is fetched from a remote host until one is named.
+ *
+ * The index names each skill's repository, its folder there and the commit it is pinned to (its index.json);
  * each skill at that commit is kept here so Discover shows its picture and words without asking again, and works
  * offline with what it last read.
  *
@@ -25,8 +30,16 @@ import { SKILL_NAME, SOURCE_FILE, discoverDir, discoverFolder, officialSkillsDir
 import { downloadFiles, listFiles } from './fetch-github.mjs';
 import { moveToTrash } from './trash.mjs';
 
-/** The index Discover reads. */
-export const INDEX_URL = 'https://raw.githubusercontent.com/openfilm/skills/main/index.json';
+/**
+ * The index Discover reads: only the one the environment names (OPENFILM_SKILLS_INDEX). Empty when it names none:
+ * the packaged snapshot is then what Discover shows, and nothing is read from a remote host.
+ */
+export const indexSource = () => (process.env.OPENFILM_SKILLS_INDEX || '').trim();
+
+/** What is said when there is no index to read: what to do, not a 404 from a host that is gone. */
+const NO_INDEX = 'No skills index is configured: set OPENFILM_SKILLS_INDEX to an index address '
+  + '(an https address, or a file on this computer).';
+
 /** How long what the index said is fresh enough not to read it again when Discover opens. */
 export const FRESH_MS = 10 * 60 * 1000;
 /** The largest skill fetched for the catalog. */
@@ -51,10 +64,14 @@ const uidOf = (/** @type {IndexEntry} */ e) => skillUid('official', e.name, { fr
 /** @type {Map<string, Promise<Catalog | null>>} */
 const seeding = new Map();
 
-/** Populate a new user's Discover without waiting on the network. Never changes an existing catalog or installs a skill.
+/**
+ * Populate a new user's Discover without waiting on the network. Never changes an existing catalog or installs a skill.
+ *
+ * With no index configured, the snapshot that comes with this package is what Discover shows. With one configured, that
+ * index is the authority: the snapshot is not seeded over it (the catalog that the index reads replaces it anyway).
  * @param {{ file?: string | URL }} [options] @returns {Promise<Catalog | null>} */
 export async function seedCatalog({ file } = {}) {
-  if ((!file && process.env.OPENFILM_SKILLS_INDEX) || readCatalog()) return readCatalog();
+  if ((!file && indexSource()) || readCatalog()) return readCatalog();
   const key = indexFile();
   let work = seeding.get(key);
   if (!work) {
@@ -152,7 +169,9 @@ export async function refreshCatalog({ signal: caller, timeoutMs = REFRESH_TIMEO
 /** @param {{ signal: AbortSignal, hosts?: import('./fetch-github.mjs').GitHubHosts, get: typeof fetch }} options @returns {Promise<Catalog>} */
 async function refresh({ signal, hosts, get }) {
   const before = readCatalog();
-  const from = process.env.OPENFILM_SKILLS_INDEX || INDEX_URL;
+  const from = indexSource();
+  /* 没有索引可读：说清该配什么，而不是去问一个已经不在的地址 */
+  if (!from) throw new Error(NO_INDEX);
   let index;
   if (/^https:\/\//.test(from)) {
     /* asked past any cache between (GitHub's raw files are cached for minutes): what the index says now */
@@ -224,14 +243,22 @@ let reading = null;
 
 /**
  * Discover read again when the person asks for it (opening Discover or its refresh), unless it was read less than
- * `fresh` ms ago; one reading at a time however many ask. The bundled/previous catalog is always usable: a remote index
- * that cannot be reached silently leaves it as it was (no error, no empty Discover).
+ * `fresh` ms ago; one reading at a time however many ask.
+ *
+ * **With no index configured, Discover is the snapshot that comes with the package** and nothing is fetched: there is
+ * no built-in index to read, so there is nothing to refresh. A remote index is read only when OPENFILM_SKILLS_INDEX
+ * names one; one that cannot be reached silently leaves what was read before as it was (no error, no empty Discover).
  * @param {{ fresh?: number }} [options] @returns {Promise<Catalog>}
  */
 export async function readDiscover({ fresh = 0 } = {}) {
   await seedCatalog().catch(() => null);
   const now = readCatalog();
   if (now && !now.incomplete?.length && Date.now() - Date.parse(now.read) < fresh) return Promise.resolve(now);
+  /* 没有配索引：Discover 就是随包的那份，不去远端问 */
+  if (!indexSource()) {
+    if (now) return now;
+    throw new Error('Discover has no catalog: the bundled snapshot could not be read, and no index is configured (set OPENFILM_SKILLS_INDEX).');
+  }
   reading ??= refreshCatalog().catch((error) => {
     /* 远端不可达：随包/上次读到的目录照旧可用，不把 Discover 变成错误 */
     const had = readCatalog();

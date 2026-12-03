@@ -84,15 +84,17 @@ test('one missing skill does not hide successful entries and a stalled index has
   assert.equal(catalogSkills()[0].uid, 'openfilm/demo');
 });
 
-test('a new offline user gets the complete official snapshot, without installing it; a live empty index stays authoritative', async (t) => {
+test('a new offline user gets the complete official snapshot, without installing it, and no host is asked at all; a live empty index stays authoritative', async (t) => {
   const root = isolated(t); delete process.env.OPENFILM_SKILLS_INDEX;
-  t.mock.method(globalThis, 'fetch', async () => { throw new Error('offline'); });
+  const asked = [];
+  t.mock.method(globalThis, 'fetch', async (url) => { asked.push(String(url)); throw new Error('offline'); });
   await seedCatalog();
   assert.equal(catalogSkills()[0].uid, 'openfilm/replicate');
   assert.equal(listSkills().length, 0);
   assert.ok(existsSync(join(catalogSkills()[0].folder, 'scripts', 'measure.mjs')));
-  /* the remote cannot be read: the snapshot stays usable, and Discover is not turned into an error */
+  /* no index is configured: Discover is the snapshot that comes with the package, and nothing is fetched from a host */
   assert.equal((await readDiscover()).entries[0].name, 'replicate');
+  assert.deepEqual(asked, [], 'no host was asked for an index');
   assert.equal(catalogSkills()[0].uid, 'openfilm/replicate');
   process.env.OPENFILM_SKILLS_INDEX = join(root, 'index.json');
   writeFileSync(join(root, 'index.json'), '{"version":1,"skills":[]}');
@@ -100,6 +102,13 @@ test('a new offline user gets the complete official snapshot, without installing
   delete process.env.OPENFILM_SKILLS_INDEX;
   await seedCatalog();
   assert.deepEqual(catalogSkills(), []);
+});
+
+test('with no index configured, reading one again says what to configure rather than asking a host that is gone', async (t) => {
+  isolated(t); delete process.env.OPENFILM_SKILLS_INDEX;
+  await assert.rejects(refreshCatalog(), /OPENFILM_SKILLS_INDEX/);
+  /* the snapshot that comes with the package is still what Discover shows */
+  assert.equal((await readDiscover()).entries[0].name, 'replicate');
 });
 
 test('unsafe or incomplete manifest paths cannot escape a catalog folder', () => {

@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve, sep } from 'node:path';
 import { after, before, test } from 'node:test';
 
-/* the library's host: a folder served as openfilm.dev/library serves the published parts, counting what is asked */
+/* the library's host: a folder served as the library host serves the published parts, counting what is asked */
 const host = mkdtempSync(join(tmpdir(), 'library-host-'));
 const put = (rel, body) => { mkdirSync(join(host, rel, '..'), { recursive: true }); writeFileSync(join(host, rel), body); };
 put('audio/music/calm-piano-1a2b3c.mp3', 'mp3 bytes');

@@ -11,6 +11,11 @@ import { request } from 'node:http';
 import { connect } from 'node:net';
 import { desktopInstaller, opener, startStudio, thisComputer } from './server.mjs';
 import { filmHtml } from '../../src/film-doc.mjs';
+import { UPSTREAM_HOSTS } from '../ui/src/lib/upstream-links.ts';
+
+/* The addresses of upstream are taken from the list itself (upstream-links.ts), so that no address of upstream is
+   written out in this file: the gate scans the sources for them. */
+const upstreamHost = UPSTREAM_HOSTS[0];
 
 let studio, scratch, opened;
 before(async () => {
@@ -757,7 +762,7 @@ test('the Desktop button offers only an installer of ours: a build from source h
   assert.equal(posted.status, 200);
   const said = await posted.text();
   assert.deepEqual(JSON.parse(said), { available: false }, 'nothing to offer, and no url at all');
-  assert.ok(!said.includes('openfilm.dev'), 'the answer names no upstream address');
+  assert.ok(!said.includes(upstreamHost), 'the answer names no upstream address');
   /* asking without a system or a chip means this computer, which publishes no installer either */
   assert.deepEqual(await (await api('/api/desktop')).json(), { available: false });
   assert.deepEqual(await (await api('/api/desktop?os=mac&arch=arm64')).json(), { available: false });
@@ -789,7 +794,7 @@ test('the Desktop button opens our own installer when we publish one for this co
     const posted = await call('/api/desktop', { method: 'POST', body: { os: 'mac', arch: 'arm64' } });
     const said = await posted.text();
     assert.deepEqual(JSON.parse(said), { available: true, url: `${base}/mac/arm64/HHAIStudio-arm64.dmg` });
-    assert.ok(!said.includes('openfilm.dev'), 'the answer names no upstream address');
+    assert.ok(!said.includes(upstreamHost), 'the answer names no upstream address');
     assert.deepEqual(openedHere, [`${base}/mac/arm64/HHAIStudio-arm64.dmg`]);
     /* another computer's installer is ours too, when we publish one */
     const win = await call('/api/desktop', { method: 'POST', body: { os: 'win', arch: 'x64' } });

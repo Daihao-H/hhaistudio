@@ -65,8 +65,17 @@ const SAFE_PLACE = /^[\w.-]+(?:\/[\w.-]+)*$/;
 const libraryHosts = () => (process.env.OPENFILM_LIBRARY_URL || '')
   .split(',').map((host) => host.trim().replace(/\/+$/, '')).filter(Boolean);
 
-/** 权重文件（`models/` 下）的回落源：配置的主机都失败时再试这里，避免白标后本机无源可用。 */
-const MODEL_FALLBACK_HOST = 'https://assets.openfilm.dev/library';
+/**
+ * The weights' own fallback (the files under `models/`): the hosts the environment names, in order (comma separated).
+ * Empty by default: there is no built-in upstream, and a host that is gone answers 404 rather than anything usable.
+ * @see NO_WEIGHT_SOURCE
+ */
+const modelFallbackHosts = () => (process.env.OPENFILM_LIBRARY_FALLBACK_URL || '')
+  .split(',').map((host) => host.trim().replace(/\/+$/, '')).filter(Boolean);
+
+/** What is said when a weight has nowhere to come from: what to do, not a 404 from a host that is gone. */
+const NO_WEIGHT_SOURCE = 'no weight source is configured: set OPENFILM_LIBRARY_URL (the library host) or '
+  + 'OPENFILM_LIBRARY_FALLBACK_URL (the fallback for the weights under models/)';
 
 /** Where the fetched ones are kept. */
 export const libraryCache = () => process.env.OPENFILM_LIBRARY_CACHE || join(sharedHome(), 'library');
@@ -539,6 +548,9 @@ async function downloadTo(/** @type {string} */ at, /** @type {string[]} */ sour
 /**
  * 一个发布的文件进缓存：引擎（`models/` 下的模型文件）和权重都走 downloadTo 这一条路。
  * `check` 是清单里这个文件的大小与 sha256：下完要过这一关才算数。
+ *
+ * 权重另有一个自己的源（OPENFILM_LIBRARY_FALLBACK_URL），在整个库的那些源之后才试。没有内置的上游：什么都没配时，
+ * 失败说的是该配什么，而不是去问一个已经不在的地址、把它回的 404 当成结果。
  * @param {string} rel @param {{ bytes?: number, sha256?: string }} [check] @param {{ signal?: AbortSignal }} [options]
  */
 async function downloadFile(/** @type {string} */ rel, /** @type {{ bytes?: number, sha256?: string }} */ check = {}, /** @type {{ signal?: AbortSignal }} */ options = {}) {
@@ -546,7 +558,10 @@ async function downloadFile(/** @type {string} */ rel, /** @type {{ bytes?: numb
   await mkdir(dirname(at), { recursive: true });
   const path = rel.split('/').map(encodeURIComponent).join('/');
   const urls = libraryHosts().map((host) => `${host}/${path}`);
-  if (rel.startsWith('models/')) urls.push(`${MODEL_FALLBACK_HOST}/${path}`);
+  const weights = rel.startsWith('models/');
+  if (weights) urls.push(...modelFallbackHosts().map((host) => `${host}/${path}`));
+  /* 没地方可问：说清该配什么，而不是去试一个地址、再把它回的 404 当成结果 */
+  if (!urls.length) throw new Error(weights ? NO_WEIGHT_SOURCE : `no source to download ${rel} from: set OPENFILM_LIBRARY_URL`);
   await downloadTo(at, urls, check, options);
 }
 
