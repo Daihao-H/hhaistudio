@@ -34,6 +34,16 @@ test('seed audio: each mode sends only the arguments it supports', () => {
   assert.equal('loudness-rate' in translate, false);
   assert.equal('pitch-rate' in translate, false);
   assert.equal(translate['sample-rate'], 48000);
+  assert.equal(translate.video, form.video);
+
+  /* a public address is the fallback a person can use when the project file's upload fails: it wins over --video */
+  const publicUrl = 'https://example.com/clip.mp4';
+  for (const mode of ['dub', 'translate'] as const) {
+    const byUrl = seedAudioArgs(mode, { ...form, videoUrl: `  ${publicUrl}  ` }, out);
+    assert.equal(byUrl['video-url'], publicUrl);
+    assert.equal('video' in byUrl, false);
+  }
+  assert.equal('video-url' in seedAudioArgs('text', { ...form, videoUrl: publicUrl }, out), false);
 
   assert.deepEqual(seedAudioArgs('translate', { ...form, subtitles: false }, out).include, ['video_url']);
   assert.equal(seedAudioArgs('text', { ...form, speechRate: '', pitchRate: '', loudnessRate: '', sampleRate: '' }, out)['sample-rate'], undefined);

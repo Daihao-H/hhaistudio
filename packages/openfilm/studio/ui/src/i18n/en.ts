@@ -4371,6 +4371,8 @@ export const en = {
     scriptHint: 'Use the same timeline syntax as text mode; @音频1 names the first reference recording picked below.',
     video: 'Video from this project',
     videoNone: 'None (words only)',
+    videoUrl: 'Public video address (optional, advanced)',
+    videoUrlHint: 'Leave this empty normally: a video picked from the project is uploaded to Ark automatically. Fill it only if that upload fails or you already have a public HTTP(S) address; when filled, it is used directly and the project file is not uploaded.',
     noVideos: 'No videos in this project yet: import one to dub or translate it.',
     refAudio: 'Reference voices from this project',
     refAudioHint: 'Pick one or more; they are named @音频1, @音频2, … in the order picked.',

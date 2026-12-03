@@ -70,6 +70,15 @@ export function SeedAudioPanel({ folder, projectId, onAdd, onMade, onOpenSetting
   const videos = React.useMemo(() => files.filter((f) => f.kind === 'video'), [files]);
   const audios = React.useMemo(() => files.filter((f) => f.kind === 'audio'), [files]);
   const fileUrl = React.useCallback((path: string) => `${filmFolder}${path.split('/').map(encodeURIComponent).join('/')}`, [filmFolder]);
+  /** An optional advanced fallback: a public address is sent as-is, instead of uploading the project's video. */
+  const videoUrlField = () => (
+    <label className="block">
+      <span className={LABEL}>{t('seedAudio.videoUrl')}</span>
+      <input type="url" value={form.videoUrl} onChange={(e) => change('videoUrl', e.target.value)}
+        placeholder="https://.../clip.mp4" className={FIELD} />
+      <span className="mt-1 block text-[11px] leading-snug text-[var(--text-faint)]">{t('seedAudio.videoUrlHint')}</span>
+    </label>
+  );
 
   const [running, setRunning] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
@@ -91,7 +100,7 @@ export function SeedAudioPanel({ folder, projectId, onAdd, onMade, onOpenSetting
   }, [result, filmFolder, fileUrl]);
 
   const valid = mode === 'translate'
-    ? Boolean(form.video && form.targetLanguage && root && connected && !running)
+    ? Boolean((form.video || form.videoUrl.trim()) && form.targetLanguage && root && connected && !running)
     : Boolean(form.text.trim() && root && connected && !running);
 
   const generate = async () => {
@@ -181,6 +190,7 @@ export function SeedAudioPanel({ folder, projectId, onAdd, onMade, onOpenSetting
               {videos.map((f) => <option key={f.path} value={f.path}>{f.path.split('/').pop() ?? f.path}</option>)}
             </select>
           </label>
+          {videoUrlField()}
           <div>
             <span className={LABEL}>{t('seedAudio.refAudio')}</span>
             <span className="mb-1.5 block text-[11px] text-[var(--text-faint)]">{t('seedAudio.refAudioHint')}</span>
@@ -214,6 +224,7 @@ export function SeedAudioPanel({ folder, projectId, onAdd, onMade, onOpenSetting
             </select>
             {!videos.length ? <span className="mt-1 block text-[11px] text-[var(--text-faint)]">{t('seedAudio.noVideos')}</span> : null}
           </label>
+          {videoUrlField()}
           <label className="block">
             <span className={LABEL}>{t('seedAudio.targetLanguage')}</span>
             <select value={form.targetLanguage} onChange={(e) => change('targetLanguage', e.target.value)} className={FIELD}>
