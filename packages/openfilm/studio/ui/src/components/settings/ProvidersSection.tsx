@@ -1,23 +1,21 @@
 /**
  * The services at the top of Settings → Services (ServicesBar): what `openfilm get` gets voices, music, sound
- * effects, transcripts, images, video and web searches from, each a chip, the connected ones first, then the
+ * effects, transcripts, images and video from, each a chip, the connected ones first, then the
  * recommended ones (lib/providers RECOMMENDED_PROVIDERS), the rest and adding one behind "N more".
  *
  * A chip opens the service's card (ProviderDialog): who it is, Connect (or how it is connected, its account page for one
  * signed in to, and Disconnect), how it is paid, and every kind it could make with the models it makes it with.
  * Connect is the same for every service:
- * ElevenLabs, OpenAI, Google, Microsoft Azure, fal.ai, OpenRouter, Groq, Pexels, Pixabay, Brave Search and Tavily then
- * take the person's own key, which pays that service directly (a key in the environment shows as such and stays
- * there); OpenFilm signs in to the person's OpenFilm account in their browser; Keenable connects at once and takes a
- * key afterwards, for higher limits.
+ * OpenAI, Google, OpenRouter and Doubao then take the person's own key, which pays that service directly (a key in the
+ * environment shows as such and stays there); OpenFilm signs in to the person's OpenFilm account in their browser.
  * Each links its own pricing page; what is free and what is paid is the service's to say.
  */
 import React from 'react';
 import { createPortal } from 'react-dom';
-import { AudioWaveform, Captions, ChevronRight, Clapperboard, createLucideIcon, ExternalLink, Globe, Image, Mic, Music, Plus, ScanSearch, Scissors } from 'lucide-react';
+import { AudioWaveform, Captions, ChevronRight, Clapperboard, createLucideIcon, ExternalLink, Image, Mic, Music, Plus, ScanSearch, Scissors } from 'lucide-react';
 import { useT } from '@/i18n';
 import { BRAND } from '@/lib/brand-links';
-import { AZURE_SERVICES, PROVIDER_SITES, SERVICE_VERBS, azureKey, providerOrder, type OwnProvider, type ProviderVerb, type ProvidersHook } from '@/lib/providers';
+import { PROVIDER_SITES, SERVICE_VERBS, providerOrder, type OwnProvider, type ProviderVerb, type ProvidersHook } from '@/lib/providers';
 import { safeExternalUrl } from '@/lib/upstream-links';
 import { customProblem } from './CustomServices';
 import { ProviderMark } from './ProviderMark';
@@ -34,7 +32,7 @@ const VideoSearch = createLucideIcon('video-search', [
 
 /** Each kind's picture, wherever kinds are listed. */
 export const KIND_ICON: Partial<Record<ProviderVerb, React.ComponentType<{ size?: number; strokeWidth?: number; className?: string }>>> = {
-  tts: Mic, music: Music, sfx: AudioWaveform, asr: Captions, cutout: Scissors, image: Image, 'image-search': ScanSearch, video: Clapperboard, 'video-search': VideoSearch, 'web-search': Globe,
+  tts: Mic, music: Music, sfx: AudioWaveform, asr: Captions, cutout: Scissors, image: Image, 'image-search': ScanSearch, video: Clapperboard, 'video-search': VideoSearch,
 };
 
 const chipClass = 'inline-flex h-9 items-center gap-2 rounded-full border px-3.5 text-[14px] transition hover:border-[var(--border-strong)] hover:text-[var(--text)]';
@@ -154,7 +152,7 @@ export function ProviderDialog({ provider, hook, onClose }: { provider: OwnProvi
         {kinds.map((verb) => {
           const models = provider.verbs.includes(verb) ? provider.models[verb] ?? [] : [];
           const makes = provider.verbs.includes(verb);
-          const Icon = KIND_ICON[verb] ?? Globe;
+          const Icon = KIND_ICON[verb] ?? Image;
           return (
             <div key={verb} className="flex items-start gap-3 py-3">
               <Icon size={16} strokeWidth={1.75} className={`mt-[3px] shrink-0 ${makes ? 'text-[var(--text-muted)]' : 'text-[var(--text-faint)] opacity-60'}`} />
@@ -175,8 +173,8 @@ export function ProviderDialog({ provider, hook, onClose }: { provider: OwnProvi
 
 /**
  * How a provider is connected, and connecting it: `header` lays out its status beside the name and its action; under
- * it, the key's field while one is being pasted, and why the last try failed. Connect signs in (OpenFilm), connects at
- * once (a keyless one), or asks for the key; Microsoft Azure's key comes with its region (`<region>:<key>`).
+ * it, the key's field while one is being pasted, and why the last try failed. Connect signs in (OpenFilm) or asks for
+ * the key.
  */
 function Connection({ provider, hook, header }: {
   provider: OwnProvider;
@@ -186,19 +184,17 @@ function Connection({ provider, hook, header }: {
   const t = useT();
   const [adding, setAdding] = React.useState(false);
   const [draft, setDraft] = React.useState('');
-  const [region, setRegion] = React.useState('');
-  const azure = provider.id === 'azure';
   const busy = hook.busy === provider.id;
   const signing = hook.state?.signingIn;
   const waiting = signing?.provider === provider.id;
   const signIn = provider.signIn && provider.source !== 'env';
   /* a key can be pasted while there is none: not connected, or a keyless one connected without one */
   const keyWanted = !signIn && (!provider.source || (Boolean(provider.keyless) && !provider.last4));
-  const key = azure ? azureKey(region, draft) : draft.trim() ? draft : null;
-  const close = () => { setAdding(false); setDraft(''); setRegion(''); };
+  const key = draft.trim() ? draft : null;
+  const close = () => { setAdding(false); setDraft(''); };
   const save = async () => { if (key && !busy && await hook.saveKey(provider.id, key)) close(); };
   const problem = (hook.problemFor === provider.id ? hook.problem : null) ?? (signing?.errorFor === provider.id ? signing.error : null) ?? provider.connectionError;
-  const pasteLabel = azure ? t('settings.providers.key') : t('settings.providers.pasteKey').replaceAll('{name}', provider.name);
+  const pasteLabel = t('settings.providers.pasteKey').replaceAll('{name}', provider.name);
   const escape = (e: React.KeyboardEvent) => { if (e.key === 'Escape') { e.preventDefault(); close(); } };
   /* where its key is got: only someone else's own address is drawn (口径 v7) */
   const keysUrl = safeExternalUrl(provider.keysUrl);
@@ -235,17 +231,8 @@ function Connection({ provider, hook, header }: {
       {header(status, action)}
       {adding && keyWanted ? (
         <form className="mt-5 flex flex-col gap-3 rounded-[12px] border border-[var(--border)] p-4" onSubmit={(e) => { e.preventDefault(); void save(); }}>
-          {azure ? (
-            <p className="text-[13.5px] leading-relaxed text-[var(--text-faint)]"><span className="font-medium text-[var(--text)]">{AZURE_SERVICES[0]!.name}</span> · {t('settings.providers.azureNote')}</p>
-          ) : null}
           <div className="flex items-center gap-2">
-            {azure ? (
-              <div className="w-[150px] shrink-0">
-                <SettingsField autoFocus autoComplete="off" spellCheck={false} value={region} onChange={(e) => setRegion(e.target.value)} onKeyDown={escape}
-                  placeholder={t('settings.providers.region')} aria-label={t('settings.providers.region')} className="font-mono placeholder:font-sans" />
-              </div>
-            ) : null}
-            <SettingsField type="password" autoFocus={!azure} autoComplete="off" spellCheck={false} value={draft} onChange={(e) => setDraft(e.target.value)} onKeyDown={escape}
+            <SettingsField type="password" autoFocus autoComplete="off" spellCheck={false} value={draft} onChange={(e) => setDraft(e.target.value)} onKeyDown={escape}
               placeholder={pasteLabel} aria-label={pasteLabel} className="flex-1 font-mono placeholder:font-sans" />
             <SettingsButton variant="quiet" onClick={close}>{t('settings.providers.cancel')}</SettingsButton>
             <SettingsButton type="submit" variant="primary" disabled={!key || busy}>{t('settings.providers.save')}</SettingsButton>

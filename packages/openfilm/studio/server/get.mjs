@@ -19,10 +19,6 @@
  *
  * Subtitle translation (`subtitleTranslator`, for captions.mjs) is the person's agent's own model's work in an app with
  * a chat (`askAgent`), else it goes through the provider chosen for `translate`.
- *
- * Web search and reading web pages (WEB_VERBS) are listed only for an agent without web tools of its own: the app's
- * own agents say so with OPENFILM_GET_WEB=1 (the CLI asks for them); an agent like Claude Code or Codex searches with
- * its own. Either can run them.
  */
 import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
@@ -149,16 +145,6 @@ export const VERBS = /** @type {Record<string, VerbSpec>} */ ({
       'input-reference': { value: 'path', path: 'picture', repeat: true }, video: { value: 'path', path: 'clip' },
       audio: { value: 'path', path: 'speech' }, voice: { value: 'path', path: 'speech' } },
   },
-  'web-search': {
-    help: 'Search the web (up to 3 --query at once). Returns the pages that match: title, URL and an excerpt of each. web-fetch reads a whole page.',
-    timeoutSec: 120,
-    options: { query: { value: 'text', required: true, repeat: true } },
-  },
-  'web-fetch': {
-    help: 'Read public web pages (up to 3 --url at once): each page\'s text is saved as Markdown. Returns its path, title and how it starts.',
-    dir: 'assets/fetch', timeoutSec: 120,
-    options: { url: { value: 'url', required: true, repeat: true } },
-  },
   call: {
     help: 'A request to one of the person\'s own services (below): how to call it is in the person\'s words or the service\'s docs. Studio adds its key as Authorization: Bearer, or where you write {key} (a --header, the --path\'s query), as the docs say; you never see the key. Its answer comes back as it is: text or JSON here, a file saved under assets/<service>/. What it means is yours to read.',
     timeoutSec: CALL_TIMEOUT_SEC,
@@ -169,13 +155,10 @@ export const VERBS = /** @type {Record<string, VerbSpec>} */ ({
   },
 });
 
-/** Listed only for an agent without web tools of its own (see the top). */
-export const WEB_VERBS = ['web-search', 'web-fetch'];
-
 /** Where the person connects a service and picks its models, said the same way everywhere. */
 export const WHERE_TO_CONNECT = 'In Studio, the HHAIStudio logo at the top left opens Settings: under Services the person chooses the model '
   + 'for each kind of media, and connects its service there (signing in, or with their own key).';
-/** The services that make `verb`, by name: "fal.ai, Google or OpenAI". @param {string} verb */
+/** The services that make `verb`, by name: "Google or OpenAI". @param {string} verb */
 const makers = (verb) => {
   const names = listProviders().filter((p) => /** @type {readonly string[]} */ (p.verbs).includes(verb)).map((p) => p.name).sort((a, b) => a.localeCompare(b));
   return names.length > 1 ? `${names.slice(0, -1).join(', ')} or ${names.at(-1)}` : names[0] ?? 'no service here makes it yet';
@@ -189,7 +172,7 @@ const offered = (/** @type {string} */ verb) => listProviders().some((p) => /** 
 const nothing = () => 'Nothing is connected for media here: each kind works only once the person connects a service that makes it (below). '
   + 'Until then, take what HHAIStudio\'s own library has (its verbs are free and need nothing connected), make sound and pictures in code, '
   + 'or use a service the person has a key for (with its API docs), and save them under assets/. '
-  + `\`openfilm get <what> --help\` shows what one kind takes (${Object.keys(VERBS).filter((v) => !WEB_VERBS.includes(v) && offered(v)).join(', ')}).`;
+  + `\`openfilm get <what> --help\` shows what one kind takes (${Object.keys(VERBS).filter((v) => offered(v)).join(', ')}).`;
 
 /** What `call` says when the person has added no service of their own. */
 const NO_OWN_SERVICES = 'The person has added no services of their own. In Studio, the HHAIStudio logo at the top left opens Settings: '
@@ -198,7 +181,7 @@ const NO_OWN_SERVICES = 'The person has added no services of their own. In Studi
 /** Each kind of media, in words (finding voices is part of voice-over). */
 const WORDS = /** @type {Record<string, string>} */ ({
   tts: 'voice-over', clon: 'voices made here', music: 'music', sfx: 'sound effects', asr: 'transcripts', cutout: 'backgrounds taken out', image: 'images', 'image-search': 'image search', 'video-search': 'video search',
-  video: 'video', translate: 'subtitle translation', 'web-search': 'web search',
+  video: 'video', translate: 'subtitle translation',
 });
 /** The media services `get` can use, by name (none comes first), what each makes, and where the person connects them. */
 export const services = () => `Media services, each used with the person's own key: ${listProviders()
@@ -588,12 +571,12 @@ function show(receipt) {
 /**
  * What the agent can get here now: the verbs something connected makes, with their options, and `note`, what is not
  * connected (null: everything is). With nothing connected, no verbs and a note saying what to do instead. `only`: that
- * one verb, connected or not. `web`: with web search and reading web pages (WEB_VERBS), for an agent without its own.
- * @param {string} [only] @param {{ web?: boolean }} [options]
+ * one verb, connected or not.
+ * @param {string} [only]
  * `services`: the services there are and where the person connects them (services()).
  * @returns {Promise<{ verbs: { verb: string, help: string, dir?: string, options: Record<string, Option> }[], note: string | null, services: string }>}
  */
-export async function catalog(only, { web = false } = {}) {
+export async function catalog(only) {
   if (only !== undefined && !VERBS[only]) throw new HttpError(400, `there is no ${only}; there is ${Object.keys(VERBS).join(', ')}`);
   /* what each service offers now, to name the ones that would make what is not connected */
   await freshProviders();
@@ -601,7 +584,7 @@ export async function catalog(only, { web = false } = {}) {
   /* the person's own services: `call`, listed with each of them, whenever there is one */
   const own = settings.custom;
   const listed = Object.entries(VERBS).filter(([verb]) => (only === undefined
-    ? (verb === 'call' ? own.length > 0 : (web || !WEB_VERBS.includes(verb)) && offered(verb))
+    ? (verb === 'call' ? own.length > 0 : offered(verb))
     : verb === only));
   const all = await Promise.all(listed.map(async ([verb, spec]) => ({
     verb, help: verb === 'call' && own.length ? `${spec.help} The person's services: ${servicesHelp(own).join('; ')}` : spec.help,
@@ -762,7 +745,7 @@ export function createAsks(pages) {
 export async function getRoute(req, res, parts, asks) {
   if (!parts.length && req.method === 'GET') {
     const query = new URL(req.url ?? '', 'http://studio').searchParams;
-    return json(res, 200, await catalog(query.get('verb') ?? undefined, { web: query.get('web') === '1' }));
+    return json(res, 200, await catalog(query.get('verb') ?? undefined));
   }
   if (parts[0] === 'asks' && parts[1] && req.method === 'POST') {
     const { allow } = /** @type {{ allow?: unknown }} */ (await readJson(req));

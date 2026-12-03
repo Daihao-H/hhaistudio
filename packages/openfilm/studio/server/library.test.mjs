@@ -134,7 +134,7 @@ test('skill favorites survive saving and reading without a catalog or the projec
 
 test('the voices are the voice-over services\' own, each once, said as `openfilm get tts` takes them; a star can be on one', async () => {
   const { providers, voices } = /** @type {{ providers: any[], voices: any[] }} */ (libraryVoices());
-  assert.deepEqual(providers.map((p) => p.id), ['elevenlabs', 'inworld', 'cartesia']);
+  assert.deepEqual(providers.map((p) => p.id), ['openai']);
   assert.ok(providers.every((p) => p.models.length && p.models.every((/** @type {any} */ m) => m.id && m.name)));
   const seen = new Set();
   for (const v of voices) {
@@ -150,10 +150,8 @@ test('the voices are the voice-over services\' own, each once, said as `openfilm
     if (v.sample) assert.match(v.sample, new RegExp(`^voices/${v.provider}/[\\w.-]+\\.m4a$`));
   }
   for (const p of providers) assert.ok(voices.some((v) => v.provider === p.id), `${p.id} has voices`);
-  /* ElevenLabs: its own voices and its library's featured ones, picked, first */
-  const eleven = voices.filter((v) => v.provider === 'elevenlabs');
-  assert.ok(eleven.length > 300 && eleven.filter((v) => v.featured).length >= 50);
-  assert.ok(eleven.findIndex((v) => !v.featured) > eleven.findLastIndex((v) => v.featured));
+  const openai = voices.filter((v) => v.provider === 'openai');
+  assert.equal(openai.length, 13, 'OpenAI\'s own voices, every one of them');
   const home = mkdtempSync(join(tmpdir(), 'of-voices-'));
   const was = process.env.OPENFILM_SHARED_HOME;
   process.env.OPENFILM_SHARED_HOME = home;

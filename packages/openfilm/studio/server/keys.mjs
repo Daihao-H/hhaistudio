@@ -59,10 +59,10 @@ export async function readSettings(file = providersFile()) {
 }
 
 /**
- * The kind of media a verb is chosen with: voices are found by what speaks them, web pages read by what searches.
+ * The kind of media a verb is chosen with: voices are found by what speaks them.
  * @param {string} verb
  */
-export const kindOf = (verb) => (verb === 'voice' ? 'tts' : verb === 'web-fetch' ? 'web-search' : verb);
+export const kindOf = (verb) => (verb === 'voice' ? 'tts' : verb);
 
 /**
  * The model `provider` makes `verb` with: the person's choice while the provider has it, else its first. Voices are

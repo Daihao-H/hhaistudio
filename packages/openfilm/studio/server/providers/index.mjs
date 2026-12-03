@@ -2,38 +2,25 @@
 /**
  * Which provider serves each verb of `openfilm get`, and the API of Studio's Settings → Services.
  *
- * A person's own key for ElevenLabs, Inworld, Cartesia, OpenAI, Google (the Gemini API), fal.ai, OpenRouter, Groq, Microsoft Azure (Azure AI Speech), Pexels,
- * Pixabay, Brave Search, Tavily, Mozart AI or HHAIStudio pays that service directly for what it can do. Each makes a kind of media with the model the person chose for
- * it (the provider's first unless they did). Keenable also works with no key: connected with one click, a key lifts its limits.
+ * A person's own key for OpenAI, Google (the Gemini API), OpenRouter, Mozart AI, Doubao, HHAIStudio or Local services pays
+ * that service directly for what it can do. Each makes a kind of media with the model the person chose for it (the
+ * provider's first unless they did).
  * Who serves a verb: `--via <provider>` on the command, else the person's choice for that kind of media in Settings (`use`),
  * while it can; else nothing does. Every provider is treated alike: a kind with no choice goes to the first provider,
  * by name, that is connected and makes it (when one is connected, and when the one it had goes), and a choice the
  * person made is never changed.
- * Listing voices is part of voice-over: the provider that speaks finds the voices, so they never differ. Reading a web
- * page is part of web search the same way.
+ * Listing voices is part of voice-over: the provider that speaks finds the voices, so they never differ.
  */
 import { HttpError, json, readJson } from '../http.mjs';
 import { changeSettings, cleanKey, envKey, kindOf, modelFor, providerKey, readSettings } from '../keys.mjs';
 import { shownService, withService } from '../custom-services.mjs';
 import { cancelSignIn, signInState, signOut, startSignIn } from '../sign-in.mjs';
 import { desktopAccount } from '../account.mjs';
-import elevenlabs from './elevenlabs.mjs';
-import inworld from './inworld.mjs';
-import cartesia from './cartesia.mjs';
 import openai from './openai.mjs';
 import google from './google.mjs';
-import fal from './fal.mjs';
 import openrouter from './openrouter.mjs';
-import pexels from './pexels.mjs';
-import pixabay from './pixabay.mjs';
-import brave from './brave.mjs';
-import tavily from './tavily.mjs';
-import groq from './groq.mjs';
-import azure from './azure.mjs';
 import doubao from './doubao.mjs';
-import mimo from './mimo.mjs';
 import mozartai from './mozartai.mjs';
-import keenable from './keenable.mjs';
 import openfilm from './openfilm.mjs';
 import local from './local.mjs';
 import { addedProblems, addedProviders } from './added.mjs';
@@ -49,12 +36,12 @@ import { remoteAllowed, remoteReason } from '../../../src/library-remote.mjs';
 const configured = (/** @type {Provider} */ p) => p.id !== 'openfilm' || Boolean(openfilm.signIn);
 
 /** The providers paid with the person's own key, and Local services, which takes none. */
-const BUILT_IN = [elevenlabs, inworld, cartesia, openai, google, fal, openrouter, pexels, pixabay, brave, tavily, groq, azure, doubao, mimo, mozartai, keenable, openfilm, local].filter(configured);
+const BUILT_IN = [openai, google, openrouter, doubao, mozartai, openfilm, local].filter(configured);
 /** Those, then the ones the person added (added.mjs), as last read (changed in place). */
 const OWN = [...BUILT_IN];
 
 /** The kinds of media the person chooses a provider and model for (Settings → Services). */
-const USE_VERBS = /** @type {Verb[]} */ (['tts', 'clon', 'music', 'sfx', 'asr', 'cutout', 'image', 'image-search', 'video-search', 'video', 'translate', 'web-search']);
+const USE_VERBS = /** @type {Verb[]} */ (['tts', 'clon', 'music', 'sfx', 'asr', 'cutout', 'image', 'image-search', 'video-search', 'video', 'translate']);
 
 export const listProviders = () => OWN;
 
@@ -79,7 +66,9 @@ async function named(id, verb, settings, strict) {
   const fail = (/** @type {string} */ why) => { if (strict) throw new Error(why); return null; };
   if (!provider) return fail(`There is no provider "${id}": use ${OWN.map((p) => p.id).join(', ')}.`);
   if (provider.ready && !provider.verbs.includes(verb)) {
-    return fail(`No local model for ${verb} is installed and on: the person installs one in Studio (the HHAIStudio logo at the top left opens Settings → Services → Local services).`);
+    return fail(provider.id === 'local'
+      ? `No local model for ${verb} is installed and on: the person installs one in Studio (the HHAIStudio logo at the top left opens Settings → Services → Local services).`
+      : `${provider.name} does not do ${verb}.`);
   }
   if (!provider.verbs.includes(verb)) return fail(`${provider.name} does not do ${verb}.`);
   if (!providerKey(provider, settings)) {

@@ -18,15 +18,13 @@
  *   image         make a picture               --out --prompt --ratio --quality --transparent
  *   video         make a video clip            --out --prompt --duration --aspect-ratio --first-frame --last-frame
  *                                              --input-reference --video
- *   web-search    search the web               --query (up to 3)
- *   web-fetch     read web pages               --url (up to 3)
  * and `translate` (subtitles: `{ lines, language }` → translated lines), which is not a CLI verb. Its args also carry
  * the voice it comes from (`src`, `text`, `words`, `dur`) and each line's `times` ({ startSec, endSec }); the lines come
  * back as `receipt.lines`, one string per line asked.
  */
 
 /**
- * @typedef {'voice' | 'tts' | 'clon' | 'sfx' | 'music' | 'asr' | 'cutout' | 'image-search' | 'video-search' | 'image' | 'video' | 'translate' | 'web-search' | 'web-fetch'} Verb
+ * @typedef {'voice' | 'tts' | 'clon' | 'sfx' | 'music' | 'asr' | 'cutout' | 'image-search' | 'video-search' | 'image' | 'video' | 'translate'} Verb
  */
 
 /**

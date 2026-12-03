@@ -4,7 +4,7 @@
  * of its own, which OPENFILM_API_KEY can also hold): media made with other providers' models, run by HHAIStudio's
  * service with its keys and paid from the person's HHAIStudio balance. What it offers is the service's to say
  * (`GET /v1/media/models`, read again every few minutes by `refresh`): only models it can run now, each
- * `<provider>/<its model>`, e.g. `elevenlabs/eleven_v4`. One run is one `POST /v1/media/run`: the verb, the model, the
+ * `<provider>/<its model>`, e.g. `openai/gpt-image-1`. One run is one `POST /v1/media/run`: the verb, the model, the
  * flags, and the project files the flags name; the answer is what that provider made, as it made it. It runs
  * asynchronously (a clip takes minutes): a 202, then `GET /v1/media/run?key=` until it is done.
  */
@@ -12,7 +12,6 @@ import { randomUUID } from 'node:crypto';
 import { billedBy, call, serviceUrl, sleep } from './common.mjs';
 import openai from './openai.mjs';
 import google from './google.mjs';
-import fal from './fal.mjs';
 import openrouter from './openrouter.mjs';
 
 /**
@@ -36,7 +35,7 @@ const RETRY_MS = 30_000;
 /** What it makes each kind of media with, its default first, as the service last said (changed in place). */
 const MODELS = /** @type {Partial<Record<Verb, { id: string, name: string, spec?: import('./contract.mjs').ModelSpec }[]>>} */ ({});
 /** The providers the service runs models of, whose own models say what each makes. */
-const RUNS = [openai, google, fal, openrouter];
+const RUNS = [openai, google, openrouter];
 /** What a model of the service makes: as the provider it is run at says for it (`openrouter/bytedance/seedance-2.0`). */
 function specOf(/** @type {Verb} */ kind, /** @type {string} */ id) {
   const at = id.indexOf('/');

@@ -11,25 +11,8 @@ import { useT } from '@/i18n';
 import type { LibraryVoice } from '@/lib/library-voices';
 import { Card, CardActions, CardButton } from '../Card';
 
-/** Each service's marks: what a kind of mark does (its words in the app's language) and a few to put in. */
-const MARKS: Record<string, { rule: string; marks: string[] }[]> = {
-  elevenlabs: [
-    { rule: 'elevenlabsTone', marks: ['[whispers]', '[laughs]', '[sighs]', '[excited]', '[sarcastic]'] },
-    { rule: 'elevenlabsPause', marks: ['…', ' — '] },
-    { rule: 'elevenlabsStress', marks: [] },
-  ],
-  inworld: [
-    { rule: 'inworldTone', marks: ['[happy]', '[whispering]', '[shouting]', '[reset]'] },
-    { rule: 'inworldSound', marks: ['[laugh]', '[sigh]', '[breathe]', '[clear throat]'] },
-    { rule: 'inworldPause', marks: ['<break time="1s" />', '<break time="500ms" />'] },
-  ],
-  cartesia: [
-    { rule: 'cartesiaPause', marks: ['<break time="1s"/>', '<break time="500ms"/>'] },
-    { rule: 'cartesiaSpeed', marks: ['<speed ratio="1.2"/>', '<volume ratio="1.5"/>'] },
-    { rule: 'cartesiaEmotion', marks: ['<emotion value="excited"/>', '<emotion value="calm"/>', '<emotion value="sad"/>'] },
-    { rule: 'cartesiaLaugh', marks: ['[laughter]'] },
-  ],
-};
+/** Each remaining service's marks: none of them documents any, so the help says so. */
+const MARKS: Record<string, { rule: string; marks: string[] }[]> = {};
 
 export function SpeakDialog({ voice, service, onSpeak, onClose }: {
   voice: LibraryVoice;

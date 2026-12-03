@@ -405,18 +405,16 @@ export async function getMedia(argv, say) {
     return [`  ${v.verb.padEnd(width)}  ${v.help}${v.dir ? ` Saved under ${v.dir}/.` : ''}`, `${' '.repeat(width + 4)}${options}`];
   });
   if (one && free.length) return { code: 0, lines: lines(free, one.length) };
-  /* web search and web pages, for an agent without web tools of its own (the app's own agents say so) */
-  const web = process.env.OPENFILM_GET_WEB === '1';
   /** @type {{ verbs: { verb: string, help: string, dir?: string, options: Record<string, { value?: string, required?: boolean, choices?: string[] }> }[], note: string | null, services?: string, error?: string }} */
   let listed;
   if (run) {
-    const query = new URLSearchParams({ ...(one ? { verb: one } : {}), ...(web ? { web: '1' } : {}) }).toString();
+    const query = new URLSearchParams({ ...(one ? { verb: one } : {}) }).toString();
     const res = await fetch(`${run.origin}/api/get${query ? `?${query}` : ''}`, { headers: { 'x-studio-key': run.key } });
     listed = await res.json();
     if (!res.ok) return { code: 2, lines: [`openfilm get: ${listed.error ?? `Studio answered ${res.status}`}`] };
   } else {
     const { catalog } = await import('./server/get.mjs');
-    try { listed = await catalog(one ?? undefined, { web }); } catch (e) { return { code: 2, lines: [`openfilm get: ${/** @type {Error} */ (e).message}`] }; }
+    try { listed = await catalog(one ?? undefined); } catch (e) { return { code: 2, lines: [`openfilm get: ${/** @type {Error} */ (e).message}`] }; }
   }
   const { verbs, note, services } = listed;
   const where = one || !services ? [] : ['', services];

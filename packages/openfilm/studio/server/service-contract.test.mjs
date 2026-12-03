@@ -246,8 +246,6 @@ test('H2: "no balance left" is a set of words and statuses, and a plan that does
   const { outOfBalance, noBalance } = await import('./providers/common.mjs');
   /* every way a service says its account has no balance left */
   assert.ok(outOfBalance(402, ''), '402 is one, whatever the words');
-  assert.ok(outOfBalance(432, ''), 'a plan limit is one');
-  assert.ok(outOfBalance(433, ''), 'a pay-as-you-go limit is one');
   assert.ok(outOfBalance(429, '{"error":{"message":"You exceeded your current quota.","type":"insufficient_quota"}}'), 'insufficient_quota');
   assert.ok(outOfBalance(401, '{"detail":{"status":"quota_exceeded"}}'), 'quota_exceeded');
   assert.ok(outOfBalance(403, '{"detail":"User is locked. Reason: Exhausted balance."}'), 'exhausted balance');

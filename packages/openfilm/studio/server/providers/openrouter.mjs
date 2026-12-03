@@ -116,7 +116,7 @@ function length(/** @type {{ seconds?: [number, number], only?: number[] }} */ s
 async function addressOf(path, flag, spec, ctx) {
   if (ctx.link) return ctx.link(path);
   if (spec.inline) return dataUri(path, ctx);
-  throw new Error(`--${flag}: ${spec.name} at OpenRouter takes a ${flag === 'voice' ? 'recording' : 'clip'} only from a web address, and with your own key HHAIStudio has nowhere to put your file for it, so this can't be done here. fal takes it straight from the project, and HHAIStudio's own service gives it an address. Anyone who needs it with their own key can add their own storage in providers/openrouter.mjs, for themselves or in a pull request.`);
+  throw new Error(`--${flag}: ${spec.name} at OpenRouter takes a ${flag === 'voice' ? 'recording' : 'clip'} only from a web address, and with your own key HHAIStudio has nowhere to put your file for it, so this can't be done here. HHAIStudio's own service gives it an address. Anyone who needs it with their own key can add their own storage in providers/openrouter.mjs, for themselves or in a pull request.`);
 }
 
 /** What OpenRouter reported a run cost, when it did. */
@@ -135,7 +135,7 @@ export default {
   async run(verb, args, ctx) {
     if (verb === 'image') return picture(args, ctx);
     if (verb === 'video' && text(args.audio)) {
-      throw new Error('--audio: a clip whose lips follow a recording word for word is fal\'s (OmniHuman, Kling Avatar): use fal for it. Here a person speaks the words written in the prompt in quotes, with its own sound, and --voice gives a recording of whose voice it is.');
+      throw new Error('--audio: a clip whose lips follow a recording word for word is not made here. A person speaks the words written in the prompt in quotes, with its own sound, and --voice gives a recording of whose voice it is.');
     }
     if (verb === 'video') return video(args, ctx);
     throw new Error(`${NAME} does not do ${verb}.`);
@@ -200,7 +200,7 @@ async function video(args, ctx) {
   const spec = VIDEO[model];
   const said = [];
   const clip = text(args.video);
-  if (clip && !spec.clip) throw new Error(`--video: ${spec.name} here makes clips from a prompt and pictures. Gemini Omni edits or continues a clip (--model google/gemini-omni-1.2-flash), and Seedance takes one as a reference (--model bytedance/seedance-2.0); fal makes clips from clips too.`);
+  if (clip && !spec.clip) throw new Error(`--video: ${spec.name} here makes clips from a prompt and pictures. Gemini Omni edits or continues a clip (--model google/gemini-omni-1.2-flash), and Seedance takes one as a reference (--model bytedance/seedance-2.0).`);
   /* a clip edited is the clip's own start and end; a reference clip goes with pictures, a first frame among them */
   const editing = Boolean(clip) && spec.clip === 'edit';
   const first = editing ? '' : text(args['first-frame']);
@@ -240,8 +240,7 @@ async function video(args, ctx) {
   const resolution = sizeOf(spec, askedSize);
   if (askedSize && resolution !== askedSize) said.push(`${spec.name} makes ${(spec.sizes ?? [resolution]).join(', ')}: ${resolution}`);
 
-  /* whose voice speaks the words of the prompt: a recording of it, as a reference (Seedance); a clip whose lips follow a
-     recording word for word is fal's (--audio) */
+  /* whose voice speaks the words of the prompt: a recording of it, as a reference (Seedance) */
   const voice = text(args.voice);
   if (voice && !spec.voice) throw new Error(`--voice: ${spec.name} here takes no voice. Seedance takes one: --model bytedance/seedance-2.0, or another Seedance.`);
   /* with a voice or a reference clip, the clip is made from references: the first frame is one of its pictures */

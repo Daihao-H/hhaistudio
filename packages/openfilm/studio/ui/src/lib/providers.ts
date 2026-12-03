@@ -7,7 +7,7 @@
 import React from 'react';
 import { studioHost } from './host.ts';
 
-export type ProviderVerb = 'voice' | 'tts' | 'sfx' | 'music' | 'asr' | 'cutout' | 'image-search' | 'video-search' | 'image' | 'video' | 'translate' | 'web-search' | 'web-fetch';
+export type ProviderVerb = 'voice' | 'tts' | 'sfx' | 'music' | 'asr' | 'cutout' | 'image-search' | 'video-search' | 'image' | 'video' | 'translate';
 
 
 export interface OwnProvider {
@@ -68,7 +68,7 @@ export interface ProvidersState {
 }
 
 /** The providers Settings › Services shows first, in this order: OpenFilm's own, then the large media services. */
-export const RECOMMENDED_PROVIDERS = ['openfilm', 'openai', 'google', 'azure', 'elevenlabs', 'openrouter'];
+export const RECOMMENDED_PROVIDERS = ['openfilm', 'openai', 'google', 'openrouter'];
 
 /**
  * The providers in the order Services lists them: the connected ones first, then the others; within each, the
@@ -87,34 +87,21 @@ export function providerOrder<P extends Pick<OwnProvider, 'id' | 'name' | 'sourc
   };
 }
 
-/**
- * Microsoft Azure's services, each set up with its own key and its resource's region (they are not one key, as
- * Google's are): Azure AI Speech makes the voice-over. More go here as OpenFilm uses them.
- */
-export const AZURE_SERVICES = [{ id: 'speech', name: 'Azure AI Speech', verbs: ['tts'] as ProviderVerb[] }];
-
-/** An Azure service's key as the server takes it: `<region>:<key>`; null while the region is not one (eastus, …). */
-export function azureKey(region: string, key: string): string | null {
-  const place = region.trim().toLowerCase();
-  return /^[a-z0-9]+$/.test(place) && key.trim() ? `${place}:${key.trim()}` : null;
-}
-
 /** Whether any provider here, connected or not, can make `verb`. */
 export const offered = (state: ProvidersState, verb: ProviderVerb) => state.providers.some((p) => p.verbs.includes(verb));
 
 /** The kinds of media the person chooses a provider for, in the order they are listed. */
-export const USE_VERBS: ProviderVerb[] = ['tts', 'music', 'sfx', 'asr', 'image', 'image-search', 'video', 'video-search', 'translate', 'web-search'];
+export const USE_VERBS: ProviderVerb[] = ['tts', 'music', 'sfx', 'asr', 'image', 'image-search', 'video', 'video-search', 'translate'];
 /**
- * Every kind Settings › Services lets the person choose what makes: media, and web search for an agent that has none
- * of its own. Translating subtitles is the agent's model's work.
+ * Every kind Settings › Services lets the person choose what makes: media. Translating subtitles is the agent's
+ * model's work.
  */
-export const SERVICE_VERBS: ProviderVerb[] = ['tts', 'music', 'sfx', 'asr', 'cutout', 'image', 'image-search', 'video', 'video-search', 'web-search'];
+export const SERVICE_VERBS: ProviderVerb[] = ['tts', 'music', 'sfx', 'asr', 'cutout', 'image', 'image-search', 'video', 'video-search'];
 
 /** Each provider's website, as its card links it. Ours has none of its own yet (口径③ 的 provider id 保留）。 */
 export const PROVIDER_SITES: Readonly<Record<string, string>> = {
-  openai: 'openai.com', google: 'ai.google.dev', azure: 'azure.microsoft.com', elevenlabs: 'elevenlabs.io',
-  inworld: 'inworld.ai', cartesia: 'cartesia.ai', openrouter: 'openrouter.ai', fal: 'fal.ai', groq: 'groq.com', mimo: 'platform.xiaomimimo.com',
-  doubao: 'volcengine.com', pexels: 'pexels.com', pixabay: 'pixabay.com', brave: 'brave.com/search/api', tavily: 'tavily.com', keenable: 'keenable.ai',
+  openai: 'openai.com', google: 'ai.google.dev', openrouter: 'openrouter.ai',
+  doubao: 'volcengine.com',
 };
 
 async function call<T = ProvidersState>(path: string, init?: { method: string; json?: unknown }): Promise<T> {

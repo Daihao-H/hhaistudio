@@ -185,7 +185,7 @@ test('mischief requires a single first frame, while Grok can also start from tex
   assert.equal(withSound.index[0].hasAudio, true);
 });
 
-test('a person speaks the words of the prompt with the clip\'s own sound: --voice is whose voice, a reference beside the picture; --audio is fal\'s', async () => {
+test('a person speaks the words of the prompt with the clip\'s own sound: --voice is whose voice, a reference beside the picture; --audio is not made here', async () => {
   seen.length = 0;
   reply = clip();
   const files = { 'assets/image/host.png': new Uint8Array([1, 2, 3]), 'assets/audio/vo/voice.wav': new Uint8Array([4, 5, 6]) };
@@ -206,7 +206,12 @@ test('a person speaks the words of the prompt with the clip\'s own sound: --voic
   await assert.rejects(openrouter.run('video', { prompt: 'p', voice: 'assets/audio/vo/voice.wav', out: 'x' }, ctx(files)), /--voice: Seedance at OpenRouter takes a recording only from a web address.*can't be done here.*pull request/);
   assert.equal(seen.length, 0);
   await assert.rejects(openrouter.run('video', { prompt: 'p', voice: 'assets/audio/vo/voice.wav', out: 'x' }, ctx(files, 'kwaivgi/kling-v3.0-pro')), /Seedance takes one/);
-  await assert.rejects(openrouter.run('video', { prompt: 'p', audio: 'assets/audio/vo/voice.wav', out: 'x' }, ctx(files)), /fal's \(OmniHuman, Kling Avatar\)/);
+  await assert.rejects(openrouter.run('video', { prompt: 'p', audio: 'assets/audio/vo/voice.wav', out: 'x' }, ctx(files)), (err) => {
+    assert.match(err.message, /--audio: a clip whose lips follow a recording word for word is not made here/);
+    /* 白标口径：用户可见报错里不出现上游/他方品牌词（fal / OmniHuman / Kling Avatar） */
+    assert.doesNotMatch(err.message, /\bfal\b|OmniHuman|Kling Avatar/i);
+    return true;
+  });
 });
 
 test('a clip edited or continued (Gemini Omni): sent as a video reference with its own length, unless one is asked; the made length as the file says', async () => {

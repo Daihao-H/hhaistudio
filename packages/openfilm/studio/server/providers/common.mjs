@@ -36,24 +36,20 @@ export async function call(service, url, init, ctx) {
 }
 
 /**
- * What the account's plan does not include, balance or not: ElevenLabs' free plan and its music, or a voice from its
- * library. Its documented codes are `subscription_required` and `feature_not_available` (403s); `paid_plan_required`
- * comes as a 402.
+ * What the account's plan does not include, balance or not: a documented `subscription_required` or
+ * `feature_not_available` (403s), or `paid_plan_required` (a 402).
  */
 const PAID_PLAN = /paid_plan_required|subscription_required|feature_not_available/i;
 
 /**
  * Whether a service's error says its account has no balance left for this, as each says it: 402 Payment Required
- * (but a plan that does not include it); Tavily's 432 and 433; OpenAI's `insufficient_quota` (a 429); ElevenLabs'
- * `quota_exceeded` (a 401); fal's "Exhausted balance" (a 403, the account locked until it is topped up); Gemini's
- * depleted prepayment credits (a 429). A plain rate limit is not one.
+ * (but a plan that does not include it); OpenAI's `insufficient_quota` (a 429); Gemini's depleted prepayment credits
+ * (a 429). A plain rate limit is not one.
  * @param {number} status @param {string} text the error's body
  */
 export function outOfBalance(status, text) {
   if (PAID_PLAN.test(text)) return false;
   if (status === 402) return true;
-  /* Tavily's plan and pay-as-you-go limits */
-  if (status === 432 || status === 433) return true;
   return /insufficient_quota|quota_exceeded|insufficient_credits|insufficient[ _]balance|exhausted balance|credit balance is too low|credits are depleted/i.test(text);
 }
 
