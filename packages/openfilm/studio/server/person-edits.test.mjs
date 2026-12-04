@@ -86,7 +86,10 @@ test('in Studio: the person edits while the agent writes film.html whole from an
   assert.deepEqual(title.box, { x: 300, y: 120, w: 640, h: 360 });
   assert.equal(card.box.w, 1200);
 
-  const said = await kept();
+  /* The note is written once the write is noticed, a moment after it: reading it once raced that on a slow runner
+     (said.line was null). Wait for it the way the file's own reading of the clips waits. */
+  let said = await kept();
+  for (let i = 0; i < 100 && typeof said.line !== 'string'; i += 1) { await pause(100); said = await kept(); }
   assert.match(said.line, /clip title at/);
   assert.match(said.line, /clip title box\.x/);
   /* not said passed on: given again; said: not again */
