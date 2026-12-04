@@ -117,3 +117,15 @@ id_ed25519*
 !apps/desktop/src/runtime/
 !apps/desktop/scripts/asar-extract-tmp/
 
+# 团队内部方案稿、批次回执、需求与设计文档：本地留着，不进公开仓库
+# （audit-public 的 cjk 规则会把它们判为不该公开的中文内容，这也符合事实）
+deliverables/
+
+# 内部规划/审查文档与联调脚本（QA）：同上，都是团队工作产物，不进公开仓库
+docs/
+qa/
+
+# 一次性的安装包修补脚本（改本机已装的 asar）与图标备份：只对本机有用，不进公开仓库
+apps/desktop/scripts/*.py
+apps/desktop/build/_icon-backup-r0/
+

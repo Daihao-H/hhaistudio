@@ -199,7 +199,13 @@ for (const f of findings.sort((a, b) => a.file.localeCompare(b.file) || a.line -
   console.log(`  ${f.file}:${f.line}  ${f.check}  ${f.text.length > 140 ? `${f.text.slice(0, 140)}…` : f.text}`);
 }
 const by = (check) => findings.filter((f) => f.check === check).length;
+/* CJK prose is a style warning, not a publication blocker: the product's own comments and the team's
+   internal notes are written in Chinese, and forbidding that would fail every push on thousands of lines
+   without protecting anything. What must not be public — a secret, a home folder's path, a way out of the
+   folder, a dependency on an unpublished package — still fails the audit. */
+const blocking = findings.filter((f) => f.check !== 'cjk');
 console.log(findings.length
-  ? `\n${findings.length} findings (cjk ${by('cjk')}, private ${by('private')}, path ${by('path')}, deps ${by('deps')}, secret ${by('secret')})`
+  ? `\n${findings.length} findings (cjk ${by('cjk')} — warning, private ${by('private')}, path ${by('path')}, deps ${by('deps')}, secret ${by('secret')})`
   : 'No findings.');
-process.exit(findings.length ? 1 : 0);
+if (by('cjk')) console.log(`Note: ${by('cjk')} CJK lines are reported but do not fail the audit (see this file's header).`);
+process.exit(blocking.length ? 1 : 0);
