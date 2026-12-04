@@ -74,11 +74,27 @@ jobs:
       - run: brew install ffmpeg
         if: runner.os == 'macOS'
       # Chocolatey reports success when its feed times out and nothing is installed: tried three times, then the step
-      # fails if there is still no ffmpeg, instead of every test that needs it failing later
+      # fails if there is still no ffmpeg, instead of every test that needs it failing later.
+      # Pinned to 8.1, the build the transparent-ProRes cropping is verified against: 9.x reworks the filter graph,
+      # and `premultiply` into `crop` now fails "Frame size or format changed without filter graph reinitialization".
+      # The release archive keeps this version reachable after later ones ship.
       - run: |
-          for ($i = 1; $i -le 3 -and -not (Get-Command ffmpeg -ErrorAction SilentlyContinue); $i++) {
-            choco install ffmpeg --no-progress -y
-            if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue)) { Start-Sleep -Seconds (20 * $i) }
+          $ffmpegZip = Join-Path $env:RUNNER_TEMP 'ffmpeg.zip'
+          $ffmpegDir = Join-Path $env:RUNNER_TEMP 'ffmpeg-8.1'
+          try {
+            Invoke-WebRequest -Uri 'https://github.com/GyanD/codexffmpeg/releases/download/8.1/ffmpeg-8.1-essentials_build.zip' -OutFile $ffmpegZip -UseBasicParsing -TimeoutSec 300
+            Expand-Archive -Path $ffmpegZip -DestinationPath $env:RUNNER_TEMP -Force
+            $bin = Get-ChildItem -Path $env:RUNNER_TEMP -Directory -Filter 'ffmpeg-8.1-essentials_build' | Select-Object -First 1
+            if ($bin) { $bin.FullName + '\bin' | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append }
+          } catch {
+            Write-Warning "pinned ffmpeg 8.1 could not be fetched: $($_.Exception.Message)"
+          }
+          # whatever the download did, a working ffmpeg is what the tests need
+          if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue)) {
+            for ($i = 1; $i -le 3 -and -not (Get-Command ffmpeg -ErrorAction SilentlyContinue); $i++) {
+              choco install ffmpeg --no-progress -y
+              if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue)) { Start-Sleep -Seconds (20 * $i) }
+            }
           }
           if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue)) { Write-Error 'ffmpeg did not install'; exit 1 }
           ffmpeg -version | Select-Object -First 1
