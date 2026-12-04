@@ -122,7 +122,12 @@ id_ed25519*
 deliverables/
 
 # 内部规划/审查文档与联调脚本（QA）：同上，都是团队工作产物，不进公开仓库
-docs/
+# （但 README 顶部的 logo 与演示图就在 docs/ 下：用 docs/* 而不是 docs/，否则整目录被忽略、
+#  否定规则也不生效，README 的图在 GitHub 上会变成破图）
+docs/*
+!docs/logo-light.svg
+!docs/logo-dark.svg
+!docs/openfilm.webp
 qa/
 
 # 一次性的安装包修补脚本（改本机已装的 asar）与图标备份：只对本机有用，不进公开仓库

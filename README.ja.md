@@ -1,7 +1,7 @@
 <p align="center">
   <br>
-  <img src="docs/logo-light.svg#gh-light-mode-only" alt="OpenFilm" height="72">
-  <img src="docs/logo-dark.svg#gh-dark-mode-only" alt="OpenFilm" height="72">
+  <img src="docs/logo-light.svg#gh-light-mode-only" alt="HHAIStudio" height="72">
+  <img src="docs/logo-dark.svg#gh-dark-mode-only" alt="HHAIStudio" height="72">
 </p>
 
 <h3 align="center">オープンソースの AI 動画エージェント。</h3>
@@ -12,7 +12,7 @@
 
 ## 概要
 
-OpenFilm を使うと、コーディングエージェントが動画を作り、あなたがそれを編集できます。
+HHAIStudio を使うと、コーディングエージェントが動画を作り、あなたがそれを編集できます。
 
 Codex、Claude Code、またはお好みのコーディングエージェントに動画の制作を頼んでください。エージェントは動画をウェブページとして書き、ブラウザで動くローカルエディタの Studio に、それが形になっていく様子が表示されます。あとは、手作業でも頼んでも、好きなところを変更できます。
 
@@ -25,8 +25,8 @@ Codex、Claude Code、またはお好みのコーディングエージェント�
 - **1 つの関数。** 各ショットは、`frame(t)` で任意の瞬間を描画するウェブページです。three.js、WebGL、canvas、SVG、CSS、GSAP、動画など、ブラウザが描けるものなら何でも使えます。（Remotion や HyperFrames のような）フレームワークは不要で、1 つの関数で足ります。
 - **1 つの本物のエディタ。** ページ内のあらゆる要素を移動、拡大縮小、回転し、テキスト、色、スタイルを変更できます。すべてのクリップを配置、クロップ、スタイル変更し、タイムライン上でトリミングやカットもできます。
 
-<p align="center"><img src="docs/openfilm.webp" alt="エージェントが OpenFilm で動画を作り、その後 Studio で手作業で変更するところ" width="900"><br>
-<sub>▶ OpenFilm だけで最初から最後まで作った、<a href="https://www.youtube.com/watch?v=Qea7v6dtNM0">1 分 42 秒のローンチ動画を見る</a>。</sub></p>
+<p align="center"><img src="docs/openfilm.webp" alt="エージェントが HHAIStudio で動画を作り、その後 Studio で手作業で変更するところ" width="900"><br>
+<sub>▶ HHAIStudio だけで最初から最後まで作った、<a href="https://www.youtube.com/watch?v=Qea7v6dtNM0">1 分 42 秒のローンチ動画を見る</a>。</sub></p>
 
 ## インストール
 
@@ -44,7 +44,7 @@ npx skills add Daihao-H/hhaistudio
 
 または、macOS / Windows 向けのデスクトップアプリを [Releases](https://github.com/Daihao-H/hhaistudio/releases) からダウンロードしてください。Studio の横に、お使いのエージェント向けのチャットが付いています。ffmpeg とヘッドレスブラウザが同梱されているので、ほかに何もインストールする必要はありません。
 
-動画の制作、編集、レンダリングにアカウントは不要で、OpenFilm の音楽、効果音、音声、ステッカー、トランジション、エフェクト、テンプレートのライブラリは無料で使えます。音声、音楽、画像、動画を生成するには、お使いのサービス（ElevenLabs、OpenAI、Google、OpenRouter、fal など）を Studio の 設定 → サービス で自分のキーで接続するか、そこで OpenFilm にサインインして、自分のキーなしで生成してください。
+動画の制作、編集、レンダリングにアカウントは不要で、HHAIStudio の音楽、効果音、音声、ステッカー、トランジション、エフェクト、テンプレートのライブラリは無料で使えます。音声、音楽、画像、動画を生成するには、お使いのサービス（ElevenLabs、OpenAI、Google、OpenRouter、fal など）を Studio の 設定 → サービス で自分のキーで接続するか、そこで HHAIStudio にサインインして、自分のキーなしで生成してください。
 
 完成した動画から始めたい場合は、Studio のライブラリのテンプレートを使います。素材のドロワーのテンプレートには、それぞれページと音楽が入っており、プロジェクトに入れると一本の動画になります。
 
@@ -53,14 +53,14 @@ npx skills add Daihao-H/hhaistudio
 コマンドはエージェントが実行しますが、あなたも `npx -y hhai-studio@latest <command>` または `npm i -g hhai-studio` で実行できます。
 
 ```sh
-openfilm                          # what a film is, and OpenFilm's own skills: where an agent starts
+openfilm                          # what a film is, and HHAIStudio's own skills: where an agent starts
 openfilm open   [folder | url]    # show a film in Studio: a new one, an existing one, one from GitHub, else this one or the last
 openfilm look   [what] [t | a-b]  # check the film, a page or a media file: a contact sheet, one frame, or a range
 openfilm render [a-b]             # the MP4; --4k, --blur (motion blur), --alpha (.webm / .mov), --loudness=-14
-openfilm get    [what]            # media: free from OpenFilm's library first, else made by a connected service
+openfilm get    [what]            # media: free from HHAIStudio's library first, else made by a connected service
 openfilm canvas [apply <steps>]   # the canvas beside the edit: read it, or lay out notes, files and what to make
 openfilm skills                   # the skills a film can be made with; `openfilm skill <name>` prints one
-openfilm doctor                   # what this computer has for OpenFilm, to paste into an issue
+openfilm doctor                   # what this computer has for HHAIStudio, to paste into an issue
 ```
 
 `openfilm <command> --help` でコマンドのオプションを一覧できます。`openfilm get` だけを実行すると、作れるもの、ライブラリにあるもの、Studio でサービスを接続する方法が一覧されます。
@@ -75,9 +75,9 @@ Studio はあなたのマシン上のブラウザで動きます。動画の描�
 
 ## スキル
 
-動画の作り方は、ツールではなくスキルに入っています。`openfilm` が表示するのは 1 ページだけです。動画とは何か、そして OpenFilm 自身のスキルで、残りはそこにあります。`edit`（プロジェクト、film.html、ページ、およびその確認）、`media`（ライブラリとサービス）、`canvas` です。エージェントは、タスクに必要なものを `openfilm skill <name>` で読みます。
+動画の作り方は、ツールではなくスキルに入っています。`openfilm` が表示するのは 1 ページだけです。動画とは何か、そして HHAIStudio 自身のスキルで、残りはそこにあります。`edit`（プロジェクト、film.html、ページ、およびその確認）、`media`（ライブラリとサービス）、`canvas` です。エージェントは、タスクに必要なものを `openfilm skill <name>` で読みます。
 
-それ以外のスキルはすべて、ある種類の動画の作り方で、フルネームの `owner/name` で知られています。Studio のライブラリには、OpenFilm のものとコミュニティのものが 見つける の下に並び、[Daihao-H/hhaistudio](https://github.com/Daihao-H/hhaistudio) から取得されます。そこにはスキルの書き方も載っています。そこからインストールするか、インストールせずに会話の中で試すか、リンクやフォルダーから自分のものを追加できます（`openfilm skill add <link>`）。インストールしたスキルは、すべてのエージェントに提示されます。
+それ以外のスキルはすべて、ある種類の動画の作り方で、フルネームの `owner/name` で知られています。Studio のライブラリには、HHAIStudio のものとコミュニティのものが 見つける の下に並び、[Daihao-H/hhaistudio](https://github.com/Daihao-H/hhaistudio) から取得されます。そこにはスキルの書き方も載っています。そこからインストールするか、インストールせずに会話の中で試すか、リンクやフォルダーから自分のものを追加できます（`openfilm skill add <link>`）。インストールしたスキルは、すべてのエージェントに提示されます。
 
 ## 仕組み
 
@@ -116,9 +116,9 @@ window.film = {
 
 **唯一のルール：** それまでに何が描かれていたかにかかわらず、同じ `t` は必ず同じ絵を描きます。フレームは、順不同で、並列に、そして（モーションブラーのために）フレームの合間にも要求されるので、このルールを守るページは、どんなサイズでも、どんなマシンでも、同じようにレンダリングされます。絵を作るそれ以外のもの（Python、Blender、動画モデル）は、動画または画像として取り込まれます。
 
-OpenFilm が力を注ぐのは、モデルが失敗しがちなところ、つまり動画の確認です。`look` はコンタクトシートのすべてのフレームを、順序を変えて 2 回描画し、変わったものを名指しします。あわせて、ページのエラー、読み込みに失敗したフォント、見つからない音声ファイル、フレームで切れたテキストも報告します。
+HHAIStudio が力を注ぐのは、モデルが失敗しがちなところ、つまり動画の確認です。`look` はコンタクトシートのすべてのフレームを、順序を変えて 2 回描画し、変わったものを名指しします。あわせて、ページのエラー、読み込みに失敗したフォント、見つからない音声ファイル、フレームで切れたテキストも報告します。
 
-[MANUAL.md](packages/openfilm/MANUAL.md) は `openfilm` が表示するページで、[packages/openfilm/manual](packages/openfilm/manual) には OpenFilm 自身のスキルがあります。[SPEC.md](packages/openfilm/SPEC.md) は、プレーヤー、レンダラー、エディタを作る人向けです。
+[MANUAL.md](packages/openfilm/MANUAL.md) は `openfilm` が表示するページで、[packages/openfilm/manual](packages/openfilm/manual) には HHAIStudio 自身のスキルがあります。[SPEC.md](packages/openfilm/SPEC.md) は、プレーヤー、レンダラー、エディタを作る人向けです。
 
 ## ソースから
 
@@ -127,11 +127,11 @@ Node 22.18 以上、pnpm 9（`corepack enable` でこのリポジトリが指定
 ```sh
 git clone https://github.com/Daihao-H/hhaistudio && cd hhaistudio
 pnpm install
-pnpm dev            # Studio from this checkout, with a sample film, beside an installed OpenFilm
+pnpm dev            # Studio from this checkout, with a sample film, beside an installed HHAIStudio
 pnpm test
 ```
 
-コーディングエージェントに `packages/openfilm/.dev/bin/openfilm` を実行するよう伝えると、あなたのチェックアウトを使って、その Studio で動画を作ります。インストール版でもソース版でも、すべての OpenFilm はプロジェクトを同じライブラリに保存します。
+コーディングエージェントに `packages/openfilm/.dev/bin/openfilm` を実行するよう伝えると、あなたのチェックアウトを使って、その Studio で動画を作ります。インストール版でもソース版でも、すべての HHAIStudio はプロジェクトを同じライブラリに保存します。
 
 `pnpm dev:desktop` はデスクトップアプリをソースから実行し、`pnpm typecheck`、`pnpm build`、`pnpm audit:public` は名前のとおりのことをします。
 各パッケージの詳細は [CONTRIBUTING.md](CONTRIBUTING.md) にあります。
@@ -146,7 +146,7 @@ pnpm test
 
 ## ライセンス
 
-フォーマット、CLI、Studio、デスクトップアプリは [MIT](LICENSE) です。OpenFilm の名前とロゴは商標です。[TRADEMARK.md](TRADEMARK.md) を参照してください。
+フォーマット、CLI、Studio、デスクトップアプリは [MIT](LICENSE) です。HHAIStudio の名前とロゴは商標です。[TRADEMARK.md](TRADEMARK.md) を参照してください。
 
 ## Star History
 

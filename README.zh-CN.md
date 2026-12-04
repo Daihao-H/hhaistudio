@@ -1,7 +1,7 @@
 <p align="center">
   <br>
-  <img src="docs/logo-light.svg#gh-light-mode-only" alt="OpenFilm" height="72">
-  <img src="docs/logo-dark.svg#gh-dark-mode-only" alt="OpenFilm" height="72">
+  <img src="docs/logo-light.svg#gh-light-mode-only" alt="HHAIStudio" height="72">
+  <img src="docs/logo-dark.svg#gh-dark-mode-only" alt="HHAIStudio" height="72">
 </p>
 
 <h3 align="center">开源的 AI 视频智能体。</h3>
@@ -12,7 +12,7 @@
 
 ## 简介
 
-OpenFilm 让你的编程智能体来做视频，也让你亲手修改。
+HHAIStudio 让你的编程智能体来做视频，也让你亲手修改。
 
 让 Codex、Claude Code 或任何编程智能体做一部片子。它把片子写成网页，Studio（一个在浏览器里运行的本地剪辑器）
 实时显示片子成形的过程。之后哪里想改就改，可以自己动手，也可以直接跟它说。
@@ -28,8 +28,8 @@ OpenFilm 让你的编程智能体来做视频，也让你亲手修改。
 - **一个真正的剪辑器。** 可以移动、缩放、旋转页面里的任何元素，改它的文字、颜色和样式；摆放、裁剪、调整每个片段的
   样式，在时间线上修剪和切分。
 
-<p align="center"><img src="docs/openfilm.webp" alt="智能体用 OpenFilm 做出一部片子，再在 Studio 里手动修改" width="900"><br>
-<sub>▶ <a href="https://www.youtube.com/watch?v=Qea7v6dtNM0">观看 1 分 42 秒的发布视频</a>（英文），从头到尾都是用 OpenFilm 做的。</sub></p>
+<p align="center"><img src="docs/openfilm.webp" alt="智能体用 HHAIStudio 做出一部片子，再在 Studio 里手动修改" width="900"><br>
+<sub>▶ <a href="https://www.youtube.com/watch?v=Qea7v6dtNM0">观看 1 分 42 秒的发布视频</a>（英文），从头到尾都是用 HHAIStudio 做的。</sub></p>
 
 ## 安装
 
@@ -50,9 +50,9 @@ npx skills add Daihao-H/hhaistudio
 也可以从 [Releases](https://github.com/Daihao-H/hhaistudio/releases) 下载 macOS 或 Windows 桌面版：就是 Studio，
 旁边多了一个对话窗口，接上你已有的智能体。它自带 ffmpeg 和无界面浏览器，不用另外安装。
 
-制作、剪辑和渲染片子都不需要账号，OpenFilm 素材库里的音乐、音效、音色、贴纸、转场、特效和模板都可以免费使用。需要生成
+制作、剪辑和渲染片子都不需要账号，HHAIStudio 素材库里的音乐、音效、音色、贴纸、转场、特效和模板都可以免费使用。需要生成
 配音、音乐、图片和视频时，在 Studio 的设置 → 服务里，用你自己的 key 连接你在用的服务（ElevenLabs、OpenAI、Google、
-OpenRouter、fal 等），或者登录 OpenFilm，不用自己的 key 也能生成。
+OpenRouter、fal 等），或者登录 HHAIStudio，不用自己的 key 也能生成。
 
 想从一部完整的片子开始，就用 Studio 素材库里的模板：素材抽屉里的「模板」里每一个都自带页面和配乐，放进项目就是
 一部片子。
@@ -62,14 +62,14 @@ OpenRouter、fal 等），或者登录 OpenFilm，不用自己的 key 也能生�
 这些命令由你的智能体来运行；你也可以自己运行：`npx -y hhai-studio@latest <命令>`，或者先 `npm i -g hhai-studio`。
 
 ```sh
-openfilm                          # 片子是什么，以及 OpenFilm 自带的技能：智能体从这里开始
+openfilm                          # 片子是什么，以及 HHAIStudio 自带的技能：智能体从这里开始
 openfilm open   [folder | url]    # 在 Studio 里打开片子：新建、打开已有的、从 GitHub 获取，或者当前目录的、上次打开的
 openfilm look   [what] [t | a-b]  # 检查片子、某个页面或媒体文件：缩略图总览、单帧或一段区间
 openfilm render [a-b]             # 渲染成 MP4；--4k、--blur（运动模糊）、--alpha（.webm / .mov）、--loudness=-14
-openfilm get    [what]            # 素材：先从 OpenFilm 素材库免费取，没有再用你接入的服务生成
+openfilm get    [what]            # 素材：先从 HHAIStudio 素材库免费取，没有再用你接入的服务生成
 openfilm canvas [apply <steps>]   # 剪辑旁边的画布：读取，或者摆上笔记、文件和要生成的内容
 openfilm skills                   # 可以用来做片子的技能；`openfilm skill <名字>` 打印其中一个
-openfilm doctor                   # 这台电脑上 OpenFilm 需要的东西，可以直接贴进 issue
+openfilm doctor                   # 这台电脑上 HHAIStudio 需要的东西，可以直接贴进 issue
 ```
 
 `openfilm <命令> --help` 列出某个命令的选项；单独运行 `openfilm get` 会列出能生成什么、素材库里有什么，以及怎么在
@@ -91,11 +91,11 @@ Final Cut Pro、Premiere Pro 和 DaVinci Resolve。
 
 ## 技能
 
-片子怎么做写在技能里，而不是写死在工具里。`openfilm` 只打印一页：片子是什么，以及 OpenFilm 自带的技能，其余的都在
+片子怎么做写在技能里，而不是写死在工具里。`openfilm` 只打印一页：片子是什么，以及 HHAIStudio 自带的技能，其余的都在
 这些技能里：`edit`（项目、film.html 和页面，以及怎么检查）、`media`（素材库和各项服务）、`canvas`（画布）。智能体
 用 `openfilm skill <名字>` 读取当前任务需要的那个。
 
-其他技能各是一种做片子的方法，用全名 `owner/name` 区分。Studio 素材库的「发现」里列出 OpenFilm 官方和社区的技能，
+其他技能各是一种做片子的方法，用全名 `owner/name` 区分。Studio 素材库的「发现」里列出 HHAIStudio 官方和社区的技能，
 来自 [Daihao-H/hhaistudio](https://github.com/Daihao-H/hhaistudio)，那里也说明了怎么写一个技能。可以在那里安装，也可以不安装
 直接在对话里试用，或者从链接、文件夹添加你自己的（`openfilm skill add <链接>`）。装好的技能所有智能体都能用。
 
@@ -140,11 +140,11 @@ window.film = {
 时刻（用于运动模糊），所以遵守这条规则的页面，在任何尺寸、任何电脑上渲染出来都一样。其他能出画面的东西（Python、
 Blender、视频生成模型）以视频或图片的形式接进来。
 
-OpenFilm 把功夫花在模型容易出错的地方：检查片子。`look` 会把总览里的每一帧按两种打乱的顺序各画一遍，指出前后不一致
+HHAIStudio 把功夫花在模型容易出错的地方：检查片子。`look` 会把总览里的每一帧按两种打乱的顺序各画一遍，指出前后不一致
 的帧，同时报告页面错误、加载失败的字体、缺失的声音文件，以及被画面边缘截断的文字。
 
 [MANUAL.md](packages/openfilm/MANUAL.md) 是 `openfilm` 打印的那一页，[packages/openfilm/manual](packages/openfilm/manual)
-里是 OpenFilm 自带的技能；[SPEC.md](packages/openfilm/SPEC.md) 是给想做播放器、渲染器或剪辑器的人看的格式规范。
+里是 HHAIStudio 自带的技能；[SPEC.md](packages/openfilm/SPEC.md) 是给想做播放器、渲染器或剪辑器的人看的格式规范。
 
 ## 从源码运行
 
@@ -153,12 +153,12 @@ OpenFilm 把功夫花在模型容易出错的地方：检查片子。`look` 会�
 ```sh
 git clone https://github.com/Daihao-H/hhaistudio && cd hhaistudio
 pnpm install
-pnpm dev            # 用这份源码运行 Studio，带一部示例片，和你安装的 OpenFilm 各用各的端口
+pnpm dev            # 用这份源码运行 Studio，带一部示例片，和你安装的 HHAIStudio 各用各的端口
 pnpm test
 ```
 
 让你的编程智能体运行 `packages/openfilm/.dev/bin/openfilm`，它就会用这份源码在这个 Studio 里做片子。不管是安装的还是
-源码运行的 OpenFilm，项目都在同一个项目库里。
+源码运行的 HHAIStudio，项目都在同一个项目库里。
 
 `pnpm dev:desktop` 从源码运行桌面版；`pnpm typecheck`、`pnpm build` 和 `pnpm audit:public` 分别是类型检查、构建和
 公开内容审计。各个包的详细说明见 [CONTRIBUTING.md](CONTRIBUTING.md)（英文）。
@@ -174,7 +174,7 @@ pnpm test
 
 ## 许可证
 
-格式、命令行工具、Studio 和桌面版均采用 [MIT](LICENSE) 许可证。OpenFilm 的名称和 Logo 是商标：见
+格式、命令行工具、Studio 和桌面版均采用 [MIT](LICENSE) 许可证。HHAIStudio 的名称和 Logo 是商标：见
 [TRADEMARK.md](TRADEMARK.md)。
 
 ## Star 趋势
