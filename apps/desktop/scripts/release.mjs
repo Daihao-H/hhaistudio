@@ -31,9 +31,10 @@
  *   4. the .dmg is signed and notarized too, so the download itself opens without a warning.
  *
  * Windows: an NSIS installer (HHAIStudio-v<version>-setup.exe, per user, no admin). No feed (latest.yml) is made.
- * It is built on this Mac: the program's icon and version are written into HHAIStudio.exe with resedit (rcedit would
- * need wine). Never code-signed: this build has no certificate and never runs signtool.exe, so SmartScreen asks once,
- * "More info" → "Run anyway".
+ * The program's icon and version are written into HHAIStudio.exe with resedit (rcedit would need wine). Without a
+ * certificate the build stays unsigned and SmartScreen asks once, "More info" → "Run anyway". With --sign=<file.pfx>
+ * (and --sign-pass, or WIN_CSC_LINK / CSC_KEY_PASSWORD) the app exe, installer and uninstaller are signed, and the
+ * build refuses to finish unless the expected certificate is present on both the installer and the app exe.
  *
  * Output: .release/<arch>/out (git-ignored). Nothing is uploaded: official builds are published by the project's
  * release pipeline.
@@ -99,8 +100,18 @@ const NAME = preview ? 'HHAIStudio Preview' : 'HHAIStudio';
 const productFile = join(protocol, 'product.json');
 const NOTARY_PROFILE = process.env.OPENFILM_NOTARY_PROFILE || 'openfilm-notary';
 
-/* This build never signs: no certificate, no signtool.exe, no timestamp server (the work order forbids them, and
-   there is no certificate to use). SmartScreen asks once on first run; "More info" → "Run anyway". */
+/* --sign: a Windows code-signing certificate for this build. Without one the build stays unsigned, exactly as
+   before. With one, electron-builder signs the installer and uninstaller, while the app exe is signed by this build
+   in artifactBuildStarted: electron-builder writes fuses and asar integrity after afterPack, so signing in
+   afterPack would invalidate the signature. Passwords are read from the environment where possible and are never
+   written to the build plan or logs. */
+const signArg = (process.argv.find((a) => a.startsWith('--sign='))?.slice('--sign='.length) ?? '').trim();
+const signPassArg = (process.argv.find((a) => a.startsWith('--sign-pass='))?.slice('--sign-pass='.length) ?? '').trim();
+const signToolArg = (process.argv.find((a) => a.startsWith('--sign-tool='))?.slice('--sign-tool='.length) ?? '').trim();
+const cscLink = (process.env.WIN_CSC_LINK ?? process.env.CSC_LINK ?? '').trim();
+const cscPassword = (process.env.WIN_CSC_KEY_PASSWORD ?? process.env.CSC_KEY_PASSWORD ?? signPassArg).trim();
+const TIMESTAMP_SERVER = (process.env.HHAI_TIMESTAMP_SERVER ?? 'http://timestamp.digicert.com').trim();
+let appExeSigned = false;
 
 /* --locales=en-US,zh-CN,...: keep only these of Electron's own language packs (all 55 are about 48 MiB). The app's
    own translations live in the package and are not affected by this. Without the switch, every one of them is kept. */
@@ -419,7 +430,9 @@ writeFileSync(pruneReportFile, pruned.report);
 console.log(`prune report: ${pruneReportFile}`);
 
 /* 3. the app */
-if (win) console.log('code signing: none (this build never signs)');
+const certificate = win ? resolveCertificate() : null;
+if (certificate) console.log(`code signing: ${certificate.source} -> ${certificate.file}`);
+else if (win) console.log('code signing: none (no certificate given: the build stays unsigned)');
 const builder = require('electron-builder');
 const electronVersion = require('electron/package.json').version;
 const env = unsigned || win ? { CSC_IDENTITY_AUTO_DISCOVERY: 'false' } : { APPLE_KEYCHAIN_PROFILE: NOTARY_PROFILE, APPLE_TEAM_ID: TEAM_ID };
@@ -432,19 +445,31 @@ await builder.build({
     config: {
       ...(electronDistArg ? { electronDist: electronDistArg } : {}),
       afterPack: win ? (context) => windowsResources(context) : undefined,
+    /* The app exe is signed here, after electron-builder has written fuses and asar integrity into it and before
+       the files go into the installer. Signing in afterPack would be invalidated by those later writes. */
+    artifactBuildStarted: win && certificate ? () => signAppExe(certificate) : undefined,
     /* unsigned on a Mac: signed ad hoc, whole, before the .dmg and .zip are made. Electron's fuses are written into
        its framework after the linker signed it, and an Apple chip kills a program whose pages no longer match its
        signature ("Code Signature Invalid") the moment it starts */
     afterSign: !win && unsigned ? (context) => adHocSign(context) : undefined,
     win: {
       icon: join(desktop, 'build/icon.ico'),
-      /* No signing at all. `signExecutable: false` stops every Windows signing step (the app exe and the NSIS
-         uninstaller/installer) before signtool is ever considered, so the build log no longer claims "signing with
-         signtool.exe". `signAndEditExecutable: false` turns off electron-builder's own resedit pass: ours
-         (windowsResources, afterPack) writes the icon and version, and needs no wine anywhere. */
-      signExecutable: false,
+      /* Without a certificate signExecutable:false keeps the old no-signing path. With one it must be true: this
+         switch now gates installer/uninstaller signing too. signAndEditExecutable stays false because our own
+         windowsResources (afterPack) writes the icon and version with resedit. */
+      signExecutable: Boolean(certificate),
       signAndEditExecutable: false,
       artifactName: `${NAME.replace(' ', '-')}-v\${version}-setup.\${ext}`,
+      ...(certificate
+        ? {
+          signtoolOptions: {
+            certificateFile: certificate.file,
+            ...(certificate.password ? { certificatePassword: certificate.password } : {}),
+            timeStampServer: TIMESTAMP_SERVER,
+            rfc3161TimeStampServer: TIMESTAMP_SERVER,
+          },
+        }
+        : {}),
     },
     nsis: {
       /* electron-builder leaves these out of its archive and adds them back apart, skipping node_modules: the
@@ -540,12 +565,126 @@ assertNoDevPaths(stage, out);
    server/local-voices.mjs 的 runLocal 与 src/local-models.mjs 的 startFetch）必须带 ELECTRON_RUN_AS_NODE；本包 exe
    必须能以 Node 身份跑 asar 里的 local-run.mjs；随包引擎可运行且后端档自洽。041 批次缺这个门禁，三路生成带病出厂。 */
 if (win) run(process.execPath, [join(desktop, 'scripts', 'smoke-packaged-node.mjs'), join(out, 'win-unpacked')]);
+/* electron-builder's signing queue can warn without failing the build; when a certificate was supplied, make a
+   missing, broken or wrong signature a hard failure on both the installer and the app exe. Trust is not required:
+   a self-signed test certificate counts, and Get-AuthenticodeSignature reports UnknownError for its chain. */
+if (certificate) verifyWindowsSignatures(out, certificate);
+writeFileSync(join(work, 'signing-plan.json'), `${JSON.stringify({
+  platform: process.platform,
+  arch,
+  version: require(join(protocol, 'package.json')).version,
+  signed: Boolean(certificate),
+  certificate: certificate ? { source: certificate.source, file: certificate.file, password: '(never written down)' } : null,
+  timestampServer: certificate ? TIMESTAMP_SERVER : null,
+  appExe: certificate ? 'signed after fuses/asar-integrity writes (artifactBuildStarted)' : 'not signed',
+  installer: certificate ? 'signed by electron-builder; uninstaller inside it is signed too' : 'not signed',
+}, null, 2)}\n`);
 console.log(`\n${readdirSync(out).filter((f) => /\.(dmg|zip|exe|yml)$/.test(f)).map((f) => join(out, f)).join('\n')}`);
 console.log('更新：无（主程序不含任何更新通道，新版本与 CUDA 运行时都由独立安装包人工分发）');
 
 /** An unsigned Mac app signed ad hoc (no identity), all of it, so it starts. @param {{ appOutDir: string }} context */
 function adHocSign(context) {
   execFileSync('codesign', ['--force', '--deep', '--sign', '-', join(context.appOutDir, `${NAME}.app`)], { stdio: 'inherit' });
+}
+
+/** The app exe, signed once after electron-builder's fuses/asar-integrity writes. */
+function signAppExe(certificate) {
+  if (appExeSigned) return;
+  const file = join(out, 'win-unpacked', `${NAME}.exe`);
+  if (!existsSync(file)) throw new Error(`There is no app exe to sign at ${file}`);
+  signWindowsFile(file, certificate);
+  appExeSigned = true;
+}
+
+/** Resolve --sign / WIN_CSC_LINK / CSC_LINK. A base64 blob becomes a temporary PFX in the build folder. */
+function resolveCertificate() {
+  if (signArg) {
+    const file = resolve(signArg);
+    if (!existsSync(file)) throw new Error(`--sign: there is no certificate file at ${file}`);
+    return { file, password: cscPassword, source: '--sign' };
+  }
+  if (!cscLink) return null;
+  if (cscLink.startsWith('file://')) {
+    const file = resolve(cscLink.slice('file://'.length));
+    if (!existsSync(file)) throw new Error(`WIN_CSC_LINK: there is no certificate file at ${file}`);
+    return { file, password: cscPassword, source: 'WIN_CSC_LINK (file://)' };
+  }
+  const asPath = resolve(cscLink);
+  if (existsSync(asPath)) return { file: asPath, password: cscPassword, source: 'WIN_CSC_LINK (a path)' };
+  const dir = join(work, 'sign');
+  mkdirSync(dir, { recursive: true });
+  const file = join(dir, 'code-signing.pfx');
+  writeFileSync(file, Buffer.from(cscLink, 'base64'));
+  return { file, password: cscPassword, source: 'WIN_CSC_LINK (base64)' };
+}
+
+/** signtool from WIN_SIGNTOOL_PATH, electron-builder's winCodeSign cache, or the Windows SDK. */
+function findSignTool() {
+  const told = (signToolArg || process.env.WIN_SIGNTOOL_PATH || '').trim();
+  if (told) {
+    if (!existsSync(told)) throw new Error(`There is no signtool.exe at ${told}`);
+    return resolve(told);
+  }
+  const local = process.env.LOCALAPPDATA ?? '';
+  const cache = local ? join(local, 'electron-builder', 'Cache', 'winCodeSign') : '';
+  if (cache && existsSync(cache)) {
+    const tools = filesUnder(cache).filter((file) => file.endsWith('signtool.exe'));
+    const best = tools.find((file) => file.includes(join('windows-10', 'x64'))) ?? tools[0];
+    if (best) return best;
+  }
+  const sdk = join('C:\\Program Files (x86)', 'Windows Kits', '10', 'bin');
+  if (existsSync(sdk)) {
+    for (const version of readdirSync(sdk).sort().reverse()) {
+      const tool = join(sdk, version, 'x64', 'signtool.exe');
+      if (existsSync(tool)) return tool;
+    }
+  }
+  throw new Error('No signtool.exe found. Use --sign-tool=<path> or WIN_SIGNTOOL_PATH.');
+}
+
+function signWindowsFile(file, certificate) {
+  const args = ['sign', '/fd', 'sha256', '/tr', TIMESTAMP_SERVER, '/td', 'sha256', '/f', certificate.file];
+  if (certificate.password) args.push('/p', certificate.password);
+  args.push(file);
+  console.log(`signing: ${file}`);
+  execFileSync(findSignTool(), args, { stdio: 'inherit' });
+}
+
+/** @returns {{ Status: string, Thumbprint: string }} */
+function authenticodeInfo(file) {
+  const path = file.replace(/'/g, "''");
+  const script = `$s = Get-AuthenticodeSignature -LiteralPath '${path}' -ErrorAction Stop; ` +
+    `[pscustomobject]@{ Status = "$($s.Status)"; Thumbprint = "$($s.SignerCertificate.Thumbprint)" } | ConvertTo-Json -Compress`;
+  return JSON.parse(String(execFileSync('pwsh.exe', ['-NoProfile', '-NonInteractive', '-Command', script], { encoding: 'utf8' })));
+}
+
+function certificateThumbprint(certificate) {
+  const script = `$c = New-Object System.Security.Cryptography.X509Certificates.X509Certificate2($env:HHAI_PFX_FILE, $env:HHAI_PFX_PASSWORD); $c.Thumbprint`;
+  const out = String(execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], {
+    encoding: 'utf8',
+    env: { ...process.env, HHAI_PFX_PASSWORD: certificate.password ?? '', HHAI_PFX_FILE: certificate.file },
+  }));
+  return out.trim().toUpperCase();
+}
+
+/** Fail when the installer or app exe lacks this build's signature. Trust-chain status is not the criterion. */
+function verifyWindowsSignatures(outDir, certificate) {
+  const version = require(join(protocol, 'package.json')).version;
+  const installer = join(outDir, `${NAME.replace(' ', '-')}-v${version}-setup.exe`);
+  const appExe = join(outDir, 'win-unpacked', `${NAME}.exe`);
+  const files = [installer, appExe].filter((file) => existsSync(file));
+  if (!files.length) throw new Error('The build made no installer: there is nothing to check the signature of.');
+  const expected = certificateThumbprint(certificate);
+  for (const file of files) {
+    const info = authenticodeInfo(file);
+    if (info.Status === 'NotSigned') throw new Error(`The build is not signed: ${file} (NotSigned)`);
+    if (info.Status === 'HashMismatch') throw new Error(`The signature does not match the file any more: ${file} (HashMismatch)`);
+    if (!expected) throw new Error(`The certificate's thumbprint could not be read: ${certificate.file}`);
+    if (info.Thumbprint.toUpperCase() !== expected) {
+      throw new Error(`The build carries another signature: ${file} (${info.Status}, ${info.Thumbprint}, expected ${expected})`);
+    }
+    console.log(`signed: ${file} (${info.Status}, certificate ${info.Thumbprint})`);
+  }
 }
 
 /** HHAIStudio.exe's icon and version, as rcedit would write them. @param {{ appOutDir: string }} context */

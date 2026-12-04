@@ -37,15 +37,17 @@
 
 ## 4. 产物
 
-- 正式安装器：`apps/desktop/.release/win-x64/out/HHAIStudio-v1.0.12-setup.exe`
-- 不可变副本：`apps/desktop/.release/artifacts/HHAIStudio-Setup-x64-1.0.12-5E48927F.exe`（含 `.blockmap` 与 `.sha256.txt`）
-- 大小：**894,280,541 字节**
-- SHA256：`5E48927FB949DAC886FC87CD7A4010188F13C537F9BB1CDC2FC2A019ECA34798`
-- 构建时间：2026-12-03 23:36:37 +08:00；FileVersion / ProductVersion = `1.0.12`；签名 `NotSigned`。
+- **当前签名测试包**：`apps/desktop/.release/artifacts/HHAIStudio-Setup-x64-1.0.12-B8D0E984-test-signed.exe`（含 `.blockmap` 与 `.sha256.txt`）
+- 大小：**894,307,928 字节**
+- SHA256：`B8D0E98426D81FF7F8514F02B3729E3709CA7539F259AB1582ADB3FEEE7BED9E`
+- 构建/签名时间：2026-12-04 08:19:21 +08:00；FileVersion / ProductVersion = `1.0.12`。
+- 签名：`CN=HHAIStudio Test Signing`，SHA256 + DigiCert RFC3161 时间戳；安装器、应用 exe 与构建日志中的卸载器均已签名。签名证书是**自签名测试证书**，`Get-AuthenticodeSignature` 为 `UnknownError`（链不受信任），其他电脑仍显示“未知发布者”，**不是正式 OV/EV 发布签名**。
+- 未签名历史包：`HHAIStudio-Setup-x64-1.0.12-5E48927F.exe`（2026-12-03 23:36:37，894,280,541 字节，SHA256 `5E48927F…34798`），仅留作构建对照，不再作为交付首选。
 - 更新通道：无 `app-update.yml` / `latest*.yml`。
 - 图标：随包 `resources\icons\icon.ico`（40,047 B）与 `icon.png`（85,940 B）为 R1 母版；从 exe 与安装器提取的图标像素统计均为 **83% 黑 / 6% 白**，确认黑底白波形。
 - 原生库：剔除非本平台文件 9 项、249,082,787 字节（237.5 MB），复扫残留 0（报告 `639E8F10-prune-foreign-native.txt`）。
-- 打包态启动：隔离临时 home/library/trash/shared home，`/api/health` 返回 `version=1.0.12 app=true`、`filmOrigin=http://localhost:4749`，编辑器首页 HTTP 200；验证后进程已关闭、4748/4749 已释放，临时 home 无 Mozart 会话。
+- 打包态启动：隔离临时 home/library/trash/shared home，`/api/health` 返回 `version=1.0.12 app=true`、`filmOrigin=http://localhost:4749`，编辑器首页 HTTP 200；验证后进程已关闭、4748/4749 已释放，临时 home 无 Mozart 会话。签名后于 2026-12-04 再次隔离启动，结果相同。
+- 签名后语言内容：直接运行 `probe-locale-only.mjs --product`，产物层 15 项全部通过（中文词包、无四语入口、音频域 446/446）；进程退出码中的 1 仅来自未降级的 es/ja/ko 词条数警告，包装脚本按既有规则降级为 WARN。
 
 ## 5. 构建警告（不隐瞒）
 
