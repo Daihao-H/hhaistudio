@@ -27,12 +27,14 @@ on:
         default: '1.0.13'
 permissions:
   contents: read
-concurrency:
-  group: release
-  cancel-in-progress: false
 jobs:
   release:
-    if: github.repository == 'Daihao-H/hhaistudio'
+    if: github.event_name == 'push' && github.repository == 'Daihao-H/hhaistudio'
+    # Only the full push-driven release is serialized; the manual OIDC check must not queue behind
+    # its 30-minute test gate, or npm's 48-hour validation window could lapse while it waits.
+    concurrency:
+      group: release
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     permissions:
       contents: write       # the version branch, the packages' tags and GitHub releases
