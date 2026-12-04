@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { delimiter, join } from 'node:path';
 import { archDirOf, locateCudaRuntime, probeRuntime, readCudaMeta, withCudaRuntime } from './cuda.mjs';
 
 /** A runtime folder the installer would leave: the marker, the engine, and its DLLs. */
@@ -62,9 +62,12 @@ test('probe: only an engine that reports cuda counts as loaded', async () => {
 });
 
 test('env: the runtime folder is the engine, and its DLLs come first on the PATH', () => {
-  const env = withCudaRuntime({ PATH: 'C:/Windows', Path: 'C:/old' }, 'D:/cuda/sm86');
-  assert.equal(env.HHAI_AUDIOCPP_DIR, 'D:/cuda/sm86');
-  assert.equal(env.HHAI_CUDA_RUNTIME_DIR, 'D:/cuda/sm86');
-  assert.equal(env.PATH.split(process.platform === 'win32' ? ';' : ':')[0], 'D:/cuda/sm86');
+  /* The runtime folder is a POSIX path on CI and a `D:\`-style one on Windows: split with the platform's own
+     delimiter and a path that does not itself contain it, or `D:/cuda` splits at its colon on Linux. */
+  const runtimeDir = process.platform === 'win32' ? 'D:\\cuda\\sm86' : '/opt/cuda/sm86';
+  const env = withCudaRuntime({ PATH: 'C:/Windows', Path: 'C:/old' }, runtimeDir);
+  assert.equal(env.HHAI_AUDIOCPP_DIR, runtimeDir);
+  assert.equal(env.HHAI_CUDA_RUNTIME_DIR, runtimeDir);
+  assert.equal(env.PATH.split(delimiter)[0], runtimeDir);
   assert.equal(env.Path, undefined);
 });
