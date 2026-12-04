@@ -71,7 +71,13 @@ jobs:
         with:
           path: ~/apt-archives
           key: ${{ steps.apt.outputs.key }}
-      - run: brew install ffmpeg
+      # Pinned to 8 for the same reason as Windows below: 9.x reworks the filter graph and the transparent-ProRes
+      # path fails "Frame size or format changed without filter graph reinitialization". `ffmpeg@8` is keg-only,
+      # so link it explicitly and let it win over the formula `ffmpeg` (9.x) the image may already have.
+      - run: |
+          brew install ffmpeg@8
+          brew link --overwrite --force ffmpeg@8
+          ffmpeg -version | head -n 1
         if: runner.os == 'macOS'
       # The runner images ship their own ffmpeg (9.x when this was written). The transparent-ProRes path is verified
       # against 8.1: 9.x reworks the filter graph and `premultiply` into `crop` fails "Frame size or format changed
