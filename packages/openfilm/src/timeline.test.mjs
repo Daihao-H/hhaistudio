@@ -13,12 +13,13 @@ import { makeTimeRemap } from './time-remap.mjs';
 const page = (word, seconds) => `<!doctype html><body style="margin:0;background:#123"><p>${word}</p>
 <script>window.film={duration:${seconds},width:320,height:180,frame(){}}</script></body>`;
 
-/* Windows can retain a media handle briefly after Chromium closes. */
+/* Windows can retain a media handle briefly after Chromium closes: it answers EPERM or EBUSY until
+   the handle is gone, so wait out either rather than failing the test on a race it is not about. */
 function removeTemp(dir) {
   for (let attempt = 0; ; attempt++) {
     try { rmSync(dir, { recursive: true, force: true }); return; }
     catch (error) {
-      if (error.code !== 'EPERM' || attempt === 9) throw error;
+      if ((error.code !== 'EPERM' && error.code !== 'EBUSY') || attempt === 19) throw error;
       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
     }
   }
