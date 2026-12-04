@@ -91,6 +91,9 @@ export function changeSettings(/** @type {(s: ProviderSettings) => void} */ edit
     /* what another OpenFilm keeps here, unknown to this one, stays */
     const kept = plain(await readFile(file, 'utf8').then(JSON.parse, () => null));
     await mkdir(dirname(file), { recursive: true, mode: 0o700 });
+    /* `mkdir`'s mode only applies when it creates the folder: a home that already existed (the tests make one,
+       and so does any other tool) stays as it was, so set it here where the write is about to happen. */
+    try { await chmod(dirname(file), 0o700); } catch { /* a filesystem without modes keeps its own rules */ }
     const tmp = `${file}.${randomBytes(6).toString('hex')}.tmp`;
     await writeFile(tmp, `${JSON.stringify({ ...kept, ...settings }, null, 2)}\n`, { mode: 0o600, flag: 'wx' });
     await replaceFile(tmp, file);
