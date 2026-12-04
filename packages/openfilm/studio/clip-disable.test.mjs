@@ -44,7 +44,10 @@ test('Shift+E and the clip menu disable only the selection, with undo and redo',
     await until(async () => !(await doc()).tracks[0].clips[0].disabled);
     await page.keyboard.press(`${mod}+Shift+z`);
     await until(async () => (await doc()).tracks[0].clips[0].disabled === true);
-    await blocks.nth(0).click({ button: 'right', position: { x: 20, y: 10 } });
+    /* Its middle, not a fixed offset: the block's label strip is as tall as its font, and on the Linux runner it
+       comes out tall enough that y=10 is on the label, whose contextmenu is the lane's — the menus that opened
+       there were the track's. */
+    await blocks.nth(0).click({ button: 'right' });
     /* by id: a build carries one language (Chinese by default), so the item's words are not the test's to know.
        Waited for through the menu itself, so a menu that never opened (or one holding other items) is reported
        with what it held instead of a bare locator timeout — that cost two CI cycles to tell apart. */

@@ -45,7 +45,8 @@ test('the timeline context menu organizes tracks in one undoable edit', { timeou
 
     await page.goto(`${studio.origin}/projects/${project.id}?key=${studio.key}`);
     const intro = page.locator('[data-block-id]').filter({ hasText: 'intro' }).first();
-    await intro.click({ button: 'right', position: { x: 15, y: 10 } });
+    /* its middle: a fixed small y is the label strip on a tall-font runner, and that strip opens the lane's menu */
+    await intro.click({ button: 'right' });
     assert.deepEqual(await page.getByRole('menuitem').evaluateAll((items) => items.slice(0, 2).map((el) => el.id)),
       ['ctxmenu-refer', 'ctxmenu-enter-compound']);
     await page.keyboard.press('Escape');

@@ -53,7 +53,8 @@ test('Detach audio on two selected videos takes the sound off both, each linked 
        studio/ui/src/i18n/locale-only.ts), so "Detach audio" is not what it says there */
     await videos.nth(0).click({ position: { x: 20, y: 10 } });
     await videos.nth(1).click({ position: { x: 20, y: 10 }, modifiers: ['Shift'] });
-    await videos.nth(1).click({ button: 'right', position: { x: 20, y: 10 } });
+    /* its middle: a fixed small y is the label strip on a tall-font runner, and that strip opens the lane's menu */
+    await videos.nth(1).click({ button: 'right' });
     const detach = page.locator('#ctxmenu-detach-audio');
     await detach.waitFor({ state: 'visible', timeout: 5_000 });
     assert.notEqual(await detach.getAttribute('aria-disabled'), 'true', 'Detach audio can be chosen');

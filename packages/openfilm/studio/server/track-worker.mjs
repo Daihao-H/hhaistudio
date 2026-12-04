@@ -67,6 +67,14 @@ port.on('message', (message) => {
   try { child?.stderr?.destroy(); } catch { /* already closed */ }
   try { child?.kill(); } catch { /* it has already stopped */ }
   closePort();
+  /* A cancelled analysis is over: the thread ends once ffmpeg is gone, and at once if it will not go. Without
+     this the worker waited on the killed child's teardown, which on a macOS runner could take the whole test
+     file's 600 s limit (the subtests had all passed). */
+  const end = () => process.exit(0);
+  if (child) {
+    child.once('exit', end);
+    setTimeout(end, 250).unref?.();
+  } else end();
 });
 
 try {

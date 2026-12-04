@@ -56,7 +56,9 @@ test('a click only selects; a right click gives the whole menu, Reference first,
     /* its sound known: the file is probed (ffprobe) after the clip is drawn, and Mute is in the menu only once it is */
     await video.locator('[data-audio-band="on"]').waitFor({ state: 'attached' });
     await video.click({ position: { x: 20, y: 10 } });
-    await video.click({ button: 'right', position: { x: 20, y: 10 } });
+    /* its middle: a fixed small y lands on the block's label strip on a runner whose fonts are taller, and that
+       strip's contextmenu is the lane's (the menus that opened there were the track's) */
+    await video.click({ button: 'right' });
     await until(async () => (await menu())?.length, 'the clip menu opens');
     const clipMenu = await menu();
     assert.match(clipMenu[0], /^refer\|/, `Reference in chat comes first; the clip menu held: ${JSON.stringify(clipMenu)}`);
@@ -71,7 +73,7 @@ test('a click only selects; a right click gives the whole menu, Reference first,
     /* said by the frame's color alone: no bars or dots on its edges */
     assert.equal(await video.locator('[data-block-frame="speed"]').count(), 1);
     assert.equal(await video.locator('[data-speed-handle] *, [data-trim] *, [data-fade-handle]').count(), 0, 'nothing drawn on its edges');
-    await video.click({ button: 'right', position: { x: 20, y: 10 } });
+    await video.click({ button: 'right' });
     await until(async () => (await menu())?.some((row) => row.startsWith('speed|✓')), 'Speed is checked in the menu');
     await page.locator('#ctxmenu-copy-attrs').click();
     await page.locator('[role="status"]').first().waitFor({ state: 'visible' });
