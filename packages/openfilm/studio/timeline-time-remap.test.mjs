@@ -8,6 +8,7 @@ import { chromium } from 'playwright-core';
 import { filmHtml, readFilmFile } from '../src/film-doc.mjs';
 import { openProject } from './server/projects.mjs';
 import { startStudio } from './server/server.mjs';
+import { rightClick } from './test-support.mjs';
 
 const hasFfmpeg = (() => { try { execFileSync('ffmpeg', ['-version'], { stdio: 'ignore' }); return true; } catch { return false; } })();
 
@@ -63,7 +64,7 @@ test('time remap previews while dragging, commits once on release, protects endp
     await second.waitFor({ state: 'visible' });
     await until(async () => page.evaluate(() => window.remapReady), 'the preview bridge is ready');
 
-    await clip.click({ button: 'right' });
+    await rightClick(clip);
     await page.getByRole('menuitem', { name: 'FX', exact: true }).hover();
     await page.getByRole('menuitem', { name: '时间重映射', exact: true }).hover();
     await page.getByRole('menuitem', { name: '速度', exact: true }).click();

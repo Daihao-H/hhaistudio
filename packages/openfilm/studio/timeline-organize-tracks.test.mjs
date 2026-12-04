@@ -7,6 +7,7 @@ import { chromium } from 'playwright-core';
 import { filmHtml, readFilmFile } from '../src/film-doc.mjs';
 import { openProject } from './server/projects.mjs';
 import { startStudio } from './server/server.mjs';
+import { rightClick } from './test-support.mjs';
 
 test('the timeline context menu organizes tracks in one undoable edit', { timeout: 60_000 }, async () => {
   const scratch = await mkdtemp(join(tmpdir(), 'of-track-tools-'));
@@ -45,8 +46,7 @@ test('the timeline context menu organizes tracks in one undoable edit', { timeou
 
     await page.goto(`${studio.origin}/projects/${project.id}?key=${studio.key}`);
     const intro = page.locator('[data-block-id]').filter({ hasText: 'intro' }).first();
-    /* its middle: a fixed small y is the label strip on a tall-font runner, and that strip opens the lane's menu */
-    await intro.click({ button: 'right' });
+    await rightClick(intro);
     assert.deepEqual(await page.getByRole('menuitem').evaluateAll((items) => items.slice(0, 2).map((el) => el.id)),
       ['ctxmenu-refer', 'ctxmenu-enter-compound']);
     await page.keyboard.press('Escape');

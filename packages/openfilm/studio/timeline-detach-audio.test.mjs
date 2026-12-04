@@ -8,6 +8,7 @@ import { chromium } from 'playwright-core';
 import { filmHtml, readFilmFile } from '../src/film-doc.mjs';
 import { openProject } from './server/projects.mjs';
 import { startStudio } from './server/server.mjs';
+import { rightClick } from './test-support.mjs';
 
 const hasFfmpeg = (() => { try { execFileSync('ffmpeg', ['-version'], { stdio: 'ignore' }); return true; } catch { return false; } })();
 
@@ -53,8 +54,7 @@ test('Detach audio on two selected videos takes the sound off both, each linked 
        studio/ui/src/i18n/locale-only.ts), so "Detach audio" is not what it says there */
     await videos.nth(0).click({ position: { x: 20, y: 10 } });
     await videos.nth(1).click({ position: { x: 20, y: 10 }, modifiers: ['Shift'] });
-    /* its middle: a fixed small y is the label strip on a tall-font runner, and that strip opens the lane's menu */
-    await videos.nth(1).click({ button: 'right' });
+    await rightClick(videos.nth(1));
     const detach = page.locator('#ctxmenu-detach-audio');
     await detach.waitFor({ state: 'visible', timeout: 5_000 });
     assert.notEqual(await detach.getAttribute('aria-disabled'), 'true', 'Detach audio can be chosen');
