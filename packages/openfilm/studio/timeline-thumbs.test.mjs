@@ -11,6 +11,7 @@ import { listenLocal } from '../src/host.mjs';
 import { startPages } from './server/pages.mjs';
 import { openProject } from './server/projects.mjs';
 import { startStudio } from './server/server.mjs';
+import { rightClick } from './test-support.mjs';
 
 const hasFfmpeg = (() => { try { execFileSync('ffmpeg', ['-version'], { stdio: 'ignore' }); return true; } catch { return false; } })();
 
@@ -147,7 +148,7 @@ test('a compound clip shows its mixed audio and opens from its menu or a double-
     assert.ok(envelope.peaks.slice(101).every((peak) => peak === 0), 'the source mix keeps the tail');
 
     const back = page.locator('[data-compound-back]');
-    await compound.click({ button: 'right' });
+    await rightClick(compound);
     /* by id: a build carries one language (Chinese by default), so the item's words are not the test's to know */
     await page.locator('#ctxmenu-enter-compound').click();
     await back.waitFor();

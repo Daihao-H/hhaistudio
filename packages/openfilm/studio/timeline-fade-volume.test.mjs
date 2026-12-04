@@ -8,6 +8,7 @@ import { chromium } from 'playwright-core';
 import { clipFade, filmHtml, readFilmFile } from '../src/film-doc.mjs';
 import { openProject } from './server/projects.mjs';
 import { startStudio } from './server/server.mjs';
+import { rightClick } from './test-support.mjs';
 
 const hasFfmpeg = (() => { try { execFileSync('ffmpeg', ['-version'], { stdio: 'ignore' }); return true; } catch { return false; } })();
 
@@ -210,7 +211,7 @@ test('the clip under the pointer, and it alone, has a fade dot just inside each 
     await hover();
     await until(async () => Math.abs((await drawn()).peak - asIs.peak) <= 0.5, 'drawn as it was');
     assert.equal((await drawn()).warm, 0);
-    await sound.click({ button: 'right', position: { x: 40, y: 25 } });
+    await rightClick(sound, { x: 40, y: 25 });
     /* by id: a build carries one language (Chinese by default), so the item's words are not the test's to know */
     await page.locator('#ctxmenu-mute').click();
     await until(async () => (await clipOf('tune'))?.volume === 0, 'muted');
