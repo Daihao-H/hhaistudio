@@ -124,8 +124,10 @@ jobs:
         working-directory: packages/openfilm
         run: npm publish --provenance --access public
       - name: Confirm the version is live
+        # The registry can take a while to show a just-published version; 1.0.13 took about 8 minutes.
+        # A slow read is not a failed publish, so wait well past the usual propagation delay.
         run: |
-          for i in $(seq 1 30); do
+          for i in $(seq 1 72); do
             if npm view "hhai-studio@${{ inputs.version }}" version >/dev/null 2>&1; then
               echo "hhai-studio@${{ inputs.version }} is live"; exit 0
             fi
