@@ -87,8 +87,11 @@ after(() => {
   service?.close();
   rmSync(scratch, { recursive: true, force: true });
   rmSync(weights, { recursive: true, force: true });
-  rmSync(f2Root, { recursive: true, force: true });
-  rmSync(fakeEngine, { recursive: true, force: true });
+  /* These three are declared further down, after the hooks are registered. A failing `before` runs this cleanup
+     at once, before those `const`s are initialised, and reading them then is a ReferenceError that hides the real
+     failure. `typeof` is safe on a const in its temporal dead zone, so take them only once they exist. */
+  if (typeof f2Root !== 'undefined') rmSync(f2Root, { recursive: true, force: true });
+  if (typeof fakeEngine !== 'undefined') rmSync(fakeEngine, { recursive: true, force: true });
 });
 
 test('a service that is not there is said as a missing runtime, with what to do about it', async () => {

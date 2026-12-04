@@ -33,8 +33,9 @@ async function stageOf(dir, query = '') {
   /* a setup that fails closes what it opened: a browser left open keeps the test file, and the run, from ending */
   try {
     await page.goto(`${origin}/film.html${query}`);
-    /* window.film may not be there yet when the page has loaded */
-    await page.waitForFunction(() => Boolean(window.film));
+    /* window.film may not be there yet when the page has loaded; a slow CI runner can take well over the
+       default 30 s to get there (a cold browser, a first Chromium paint), so give it room. */
+    await page.waitForFunction(() => Boolean(window.film), null, { timeout: 90_000 });
     await page.evaluate(async () => { await window.film.ready; await window.film.frame(0.5); });
   } catch (e) {
     await close();

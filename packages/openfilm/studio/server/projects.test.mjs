@@ -282,7 +282,9 @@ test("Studio's own home is refused, except the projects library it keeps there",
   /* the default library of a packaged app: ~/.hhai-studio/projects, inside Studio's own home */
   process.env.OPENFILM_LIBRARY = join(process.env.OPENFILM_HOME, 'projects');
   const made = await createProject('Untitled');
-  assert.equal(made.path, join(process.env.OPENFILM_LIBRARY, 'Untitled'));
+  /* macOS's tmpdir is /var/folders/…, which is a symlink to /private/var/…; the project reports the resolved
+     path, so compare resolved forms on both sides. */
+  assert.equal(realpathSync(made.path), realpathSync(join(process.env.OPENFILM_LIBRARY, 'Untitled')));
   assert.equal((await openProject(made.path)).id, made.id);
   await assert.rejects(openProject(join(process.env.OPENFILM_HOME, 'logs')), (e) => e instanceof ProjectError && /keeps its own files/.test(e.message));
   await assert.rejects(openProject(process.env.OPENFILM_HOME), (e) => e instanceof ProjectError && /keeps its own files/.test(e.message));
@@ -535,7 +537,8 @@ test('a film.html that cannot be written is a warning, not a silent success', { 
   try {
     const p = await openProject(folder);
     assert.equal(p.warning?.reason, 'permission');
-    assert.equal(p.warning?.path, join(folder, 'film.html'));
+    /* macOS's tmpdir is a symlink (/var → /private/var): the warning names the resolved path */
+    assert.equal(realpathSync(p.warning?.path ?? ''), realpathSync(join(folder, 'film.html')));
     assert.equal(existsSync(join(folder, 'film.html')), false);
   } finally { chmodSync(folder, 0o755); }
 });

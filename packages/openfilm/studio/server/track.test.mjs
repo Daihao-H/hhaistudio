@@ -34,7 +34,9 @@ before(async () => {
     ]));
   }
   execFileSync('ffmpeg', ['-v', 'error', '-y', '-framerate', '10', '-i', join(frames, 'frame-%03d.pgm'), '-c:v', 'ffv1', join(root, 'moving.mkv')], { stdio: 'pipe' });
-  execFileSync('ffmpeg', ['-v', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=size=640x360:rate=24:duration=6', '-c:v', 'ffv1', join(root, 'long.mkv')], { stdio: 'pipe' });
+  /* Six seconds of 640x360 was more than the cancellation test needs and cost minutes on a slow runner:
+     it only wants ffmpeg to have buffered frames when abort arrives. Three seconds is enough for that. */
+  execFileSync('ffmpeg', ['-v', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=size=640x360:rate=24:duration=3', '-c:v', 'ffv1', join(root, 'long.mkv')], { stdio: 'pipe' });
   writeFileSync(join(root, 'film.html'), filmHtml({
     stage: { w: 800, h: 450 },
     tracks: [{ clips: [
@@ -197,11 +199,11 @@ test('cancelling a buffered analysis exits the worker promptly', ffmpeg, async (
   const worker = new Worker(new URL('./track-worker.mjs', import.meta.url), {
     workerData: {
       abs: join(root, 'long.mkv'),
-      span: { from: 0, to: 6, speed: 1, length: 6 },
+      span: { from: 0, to: 3, speed: 1, length: 3 },
       width: 160,
       height: 90,
       fps: 12,
-      expected: 72,
+      expected: 36,
       roi: { x: 0.25, y: 0.25, w: 0.5, h: 0.5 },
     },
   });
