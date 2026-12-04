@@ -56,9 +56,12 @@ const calls = [];
    「Cannot access before initialization」，真错会被它盖住。 */
 const fakeEngine = mkdtempSync(join(tmpdir(), 'local-engines-engine-'));
 const fakeExe = join(fakeEngine, process.platform === 'win32' ? 'audiocpp_cli.exe' : 'audiocpp_cli');
+/* A stand-in that exits 0 and knows no flags. `true` is /bin/true on Linux but /usr/bin/true on macOS —
+   there is no /bin/true there, and copying it failed the whole file with ENOENT. */
+const standIn = ['/bin/true', '/usr/bin/true'].find((each) => existsSync(each)) ?? '/usr/bin/true';
 copyFileSync(process.platform === 'win32'
   ? join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'hostname.exe')
-  : '/bin/true', fakeExe);
+  : standIn, fakeExe);
 
 const f2Root = mkdtempSync(join(tmpdir(), 'local-engines-f2-'));
 mkdirSync(join(f2Root, 'TTS', 'IndexTTS2.0_v4', 'checkpoints'), { recursive: true });
