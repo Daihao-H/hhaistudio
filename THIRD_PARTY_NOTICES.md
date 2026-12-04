@@ -1,5 +1,11 @@
 # Third-party notices
 
+## The project this one comes from
+
+This project is built on **OpenFilm** (https://github.com/openfilm), the open-source AI video agent, released under
+the MIT License, © the OpenFilm contributors. The design and the code carried over from it remain their work; the
+changes made here are ours. See `LICENSE`.
+
 Studio's editor (`studio/ui/dist`) bundles:
 
 - **Inter** by Rasmus Andersson, via `@fontsource-variable/inter`: SIL Open Font License 1.1

@@ -17,6 +17,10 @@ OpenFilm 让你的编程智能体来做视频，也让你亲手修改。
 让 Codex、Claude Code 或任何编程智能体做一部片子。它把片子写成网页，Studio（一个在浏览器里运行的本地剪辑器）
 实时显示片子成形的过程。之后哪里想改就改，可以自己动手，也可以直接跟它说。
 
+> **来源说明。** 本项目基于开源项目 [OpenFilm](https://github.com/openfilm) 优化而来：原始设计与代码归 OpenFilm
+> 贡献者所有，采用 [`LICENSE`](LICENSE) 中的 MIT 许可。上游代码在此继续维护，并叠加了我们做的修复、产品调整与
+> 自有打包；另见 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)。
+
 - **一个 HTML 文件。** `film.html` 把动画网页、视频素材、图片和声音按轨道剪在一起，样式用 CSS 写。不用学新东西：
   你的智能体本来就懂网页。
 - **一个函数。** 每个镜头都是一个网页，用 `frame(t)` 画出任意时刻，浏览器能画的都能用：three.js、WebGL、canvas、

@@ -17,6 +17,11 @@ OpenFilm lets your coding agent make videos, and lets you edit them.
 Ask Codex, Claude Code or any coding agent to make a film. It writes the film as web pages, and Studio, a local
 editor that runs in your browser, shows it taking shape. Then change anything you like, by hand or by asking.
 
+> **Where this comes from.** This project is built on [OpenFilm](https://github.com/openfilm), the open-source AI
+> video agent: the design and the original code are the OpenFilm contributors' work, released under the MIT licence
+> in [`LICENSE`](LICENSE). What is here is OpenFilm carried on with fixes, product changes and our own packaging;
+> see also [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).
+
 - **One HTML file.** `film.html` cuts animated web pages, footage, pictures and sound together on tracks, styled
   with CSS. Nothing new to learn: your agent already knows the web.
 - **One function.** Each shot is a web page that draws any moment with `frame(t)`, using anything a browser can
