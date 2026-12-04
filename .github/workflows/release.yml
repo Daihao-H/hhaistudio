@@ -80,6 +80,6 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       - name: Checks for the "Version packages" pull request
         if: steps.changesets.outputs.pullRequestNumber
-        run: gh workflow run ci.yml --ref changeset-release/main
+        run: gh workflow run ci.yml --ref changeset-release/master
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
