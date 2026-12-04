@@ -59,7 +59,7 @@ test('a click only selects; a right click gives the whole menu, Reference first,
     await video.click({ button: 'right', position: { x: 20, y: 10 } });
     await until(async () => (await menu())?.length, 'the clip menu opens');
     const clipMenu = await menu();
-    assert.match(clipMenu[0], /^refer\|/, 'Reference in chat comes first');
+    assert.match(clipMenu[0], /^refer\|/, `Reference in chat comes first; the clip menu held: ${JSON.stringify(clipMenu)}`);
     assert.equal(clipMenu[1], '-');
     for (const id of ['duplicate', 'speed', 'mute', 'copy-attrs']) assert.ok(clipMenu.some((row) => row.startsWith(`${id}|`)), id);
     /* Speed is checked while on, and the clip's edges say so; it is in the menu only, not in the timeline's toolbar */
@@ -82,7 +82,7 @@ test('a click only selects; a right click gives the whole menu, Reference first,
     await row.click({ button: 'right' });
     await until(async () => (await menu())?.length, 'the Layers menu opens');
     const layersMenu = await menu();
-    assert.match(layersMenu[0], /^refer\|/, 'Reference in chat comes first');
+    assert.match(layersMenu[0], /^refer\|/, `Reference in chat comes first; the layers menu held: ${JSON.stringify(layersMenu)}`);
     assert.equal(layersMenu[1], '-');
     for (const id of ['edit-text', 'front', 'hide', 'lock', 'reset', 'copy-layers', 'delete']) assert.ok(layersMenu.some((row) => row.startsWith(`${id}|`)), id);
     assert.equal(await row.getAttribute('aria-selected'), 'true');

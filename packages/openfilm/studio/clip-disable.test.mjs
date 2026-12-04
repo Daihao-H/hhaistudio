@@ -45,7 +45,17 @@ test('Shift+E and the clip menu disable only the selection, with undo and redo',
     await page.keyboard.press(`${mod}+Shift+z`);
     await until(async () => (await doc()).tracks[0].clips[0].disabled === true);
     await blocks.nth(0).click({ button: 'right', position: { x: 20, y: 10 } });
-    /* by id: a build carries one language (Chinese by default), so the item's words are not the test's to know */
+    /* by id: a build carries one language (Chinese by default), so the item's words are not the test's to know.
+       Waited for through the menu itself, so a menu that never opened (or one holding other items) is reported
+       with what it held instead of a bare locator timeout — that cost two CI cycles to tell apart. */
+    await page.waitForSelector('[role="menu"]', { timeout: 30_000 }).catch(async () => {
+      assert.fail(`the clip menu did not open; the page’s menus: ${await page.evaluate(() => document.querySelectorAll('[role="menu"]').length)}`);
+    });
+    await page.locator('#ctxmenu-toggle-clip').waitFor({ state: 'visible', timeout: 15_000 }).catch(async () => {
+      const rows = await page.evaluate(() => [...(document.querySelector('[role="menu"]')?.children ?? [])]
+        .map((row) => `${row.id || row.tagName}:${(row.textContent ?? '').slice(0, 24)}`));
+      assert.fail(`no ctxmenu-toggle-clip; the clip menu held: ${JSON.stringify(rows)}`);
+    });
     await page.locator('#ctxmenu-toggle-clip').click();
     await until(async () => !(await doc()).tracks[0].clips[0].disabled);
     assert.equal((await doc()).tracks[0].clips.length, 2);
