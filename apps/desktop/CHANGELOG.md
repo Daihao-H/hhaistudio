@@ -1,5 +1,22 @@
 # @openfilm/desktop
 
+## 1.1.0
+
+### Minor Changes
+
+- [`cde80c7`](https://github.com/Daihao-H/hhaistudio/commit/cde80c786ea018c24f650bb1af755126cd9721e9) - Let the Viewer detach into the native Monitor window and drag it back over its original slot to dock, with visible snap feedback, preserved playback state, and button/keyboard alternatives.
+
+### Patch Changes
+
+- [`58dadd9`](https://github.com/Daihao-H/hhaistudio/commit/58dadd9ff5445c6557705accb26d8b1a0cc77287) - Desktop: DeepSeek Harness installed with npm on Windows starts again. From 0.2.2 it loads an addon that runs only on the Electron builds it names, and the app started its script on its own Electron, which is not one of them, so it stopped as it started with "unsupported Electron runtime fingerprint". Its npm launcher is used now, which starts it on the Node that installed it.
+
+- [`58dadd9`](https://github.com/Daihao-H/hhaistudio/commit/58dadd9ff5445c6557705accb26d8b1a0cc77287) - Studio: on Windows an open project can be renamed again after its agent has finished a turn. The chat's agent stays running for a while between turns, working in the project's folder, and Windows will not rename a folder a process works in, so every rename failed with "Rename failed. Please retry." until another project was opened. The agent between turns now stops before the rename (its next turn starts in the renamed folder), a folder that is only held for a moment is tried again, and one that something else still holds is refused with a message that says so and what to close.
+
+- [`58dadd9`](https://github.com/Daihao-H/hhaistudio/commit/58dadd9ff5445c6557705accb26d8b1a0cc77287) - Desktop: the Windows openfilm command no longer breaks when an install path contains %
+
+- Updated dependencies [[`43ea387`](https://github.com/Daihao-H/hhaistudio/commit/43ea387577b33a40b1373c7daa0bfe0b848f14c3), [`21897cd`](https://github.com/Daihao-H/hhaistudio/commit/21897cd24d6b5ba7bae2966ffb9506c77113f140), [`58dadd9`](https://github.com/Daihao-H/hhaistudio/commit/58dadd9ff5445c6557705accb26d8b1a0cc77287), [`58dadd9`](https://github.com/Daihao-H/hhaistudio/commit/58dadd9ff5445c6557705accb26d8b1a0cc77287), [`58dadd9`](https://github.com/Daihao-H/hhaistudio/commit/58dadd9ff5445c6557705accb26d8b1a0cc77287), [`58dadd9`](https://github.com/Daihao-H/hhaistudio/commit/58dadd9ff5445c6557705accb26d8b1a0cc77287), [`58dadd9`](https://github.com/Daihao-H/hhaistudio/commit/58dadd9ff5445c6557705accb26d8b1a0cc77287), [`58dadd9`](https://github.com/Daihao-H/hhaistudio/commit/58dadd9ff5445c6557705accb26d8b1a0cc77287), [`58dadd9`](https://github.com/Daihao-H/hhaistudio/commit/58dadd9ff5445c6557705accb26d8b1a0cc77287), [`21897cd`](https://github.com/Daihao-H/hhaistudio/commit/21897cd24d6b5ba7bae2966ffb9506c77113f140), [`cde80c7`](https://github.com/Daihao-H/hhaistudio/commit/cde80c786ea018c24f650bb1af755126cd9721e9)]:
+  - hhai-studio@1.1.0
+
 ## 0.3.2
 
 ### Patch Changes

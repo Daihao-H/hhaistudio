@@ -1,5 +1,33 @@
 # openfilm
 
+## 1.1.0
+
+### Minor Changes
+
+- [`21897cd`](https://github.com/Daihao-H/hhaistudio/commit/21897cd24d6b5ba7bae2966ffb9506c77113f140) - Studio: Add a color-key effect for solid-color backgrounds with live preview, matching exported pixels, adjustable tolerance, softness and spill suppression, and clear guidance about edge and transparency limits.
+
+- [`21897cd`](https://github.com/Daihao-H/hhaistudio/commit/21897cd24d6b5ba7bae2966ffb9506c77113f140) - Studio: Track a video feature into editable translation keyframes, stabilize the path, cancel analysis, and keep results attached to the clip when timeline clips are reordered.
+
+- [`cde80c7`](https://github.com/Daihao-H/hhaistudio/commit/cde80c786ea018c24f650bb1af755126cd9721e9) - Let the Viewer detach into the native Monitor window and drag it back over its original slot to dock, with visible snap feedback, preserved playback state, and button/keyboard alternatives.
+
+### Patch Changes
+
+- [`43ea387`](https://github.com/Daihao-H/hhaistudio/commit/43ea387577b33a40b1373c7daa0bfe0b848f14c3) - Studio: Automatic crossfades now works on ordinary adjacent cuts. The timeline command adds 0.5-second dissolves and audio crossfades in one undoable edit, marks them on the timeline, and leaves existing transitions, authored fades, locked tracks, and clips too short for a full crossfade unchanged. Cuts at the same time on different tracks stay distinct when their transitions are read back.
+
+- [`58dadd9`](https://github.com/Daihao-H/hhaistudio/commit/58dadd9ff5445c6557705accb26d8b1a0cc77287) - Local transcripts and background removal start on Windows: there the runtime is told its folder as a file: address and runs on one thread. Other systems are unchanged.
+
+- [`58dadd9`](https://github.com/Daihao-H/hhaistudio/commit/58dadd9ff5445c6557705accb26d8b1a0cc77287) - Studio: a project that uses a recording of hours opens and plays. A sound longer than thirty minutes is played as it streams instead of being decoded whole, which held some 5 GB for a 3-hour recording and crashed the editor's page; its waveform is drawn too, where one longer than about 70 minutes had none; and a sound request the browser gives up while its copy is being made no longer stops Studio.
+
+- [`58dadd9`](https://github.com/Daihao-H/hhaistudio/commit/58dadd9ff5445c6557705accb26d8b1a0cc77287) - Studio: on Windows an open project can be renamed again after its agent has finished a turn. The chat's agent stays running for a while between turns, working in the project's folder, and Windows will not rename a folder a process works in, so every rename failed with "Rename failed. Please retry." until another project was opened. The agent between turns now stops before the rename (its next turn starts in the renamed folder), a folder that is only held for a moment is tried again, and one that something else still holds is refused with a message that says so and what to close.
+
+- [`58dadd9`](https://github.com/Daihao-H/hhaistudio/commit/58dadd9ff5445c6557705accb26d8b1a0cc77287) - Render: a `--scale` that lands between two pixels writes an even picture. `--scale .667` made the browser's surface 1281 wide for a 1920 film: the MP4 was written, and re-encoding it failed with `width not divisible by 2` in every strict H.264 encoder, so the file could not go on to an editor or a second pass. The odd last column or row is cropped on the way in, so every other pixel stays as drawn; a scale that already lands even is untouched, and the summary now names the size the file actually has.
+
+- [`58dadd9`](https://github.com/Daihao-H/hhaistudio/commit/58dadd9ff5445c6557705accb26d8b1a0cc77287) - Clips and groups saved in the library keep the @keyframes they play, so they still move where they are put. `openfilm get` prints them too.
+
+- [`58dadd9`](https://github.com/Daihao-H/hhaistudio/commit/58dadd9ff5445c6557705accb26d8b1a0cc77287) - Skills added to Favorites stay there after saving, reopening the library or switching projects.
+
+- [`58dadd9`](https://github.com/Daihao-H/hhaistudio/commit/58dadd9ff5445c6557705accb26d8b1a0cc77287) - Studio: a talking head exported to 剪映, CapCut, Premiere or Resolve stays one clip with its own sound. A video filling the frame (`object-fit: cover`, framed anywhere by `object-position`) is placed by the editor's own scale and position instead of being drawn into a new file with its sound split off beside it, and a style that only says what CSS does anyway (`object-fit: contain`, `opacity: 1`, as choosing Fit in the inspector writes) no longer counts as a look of its own. A fill its box cuts inside the frame, a stretch and any other look are drawn as before.
+
 ## 0.3.2
 
 ### Patch Changes
