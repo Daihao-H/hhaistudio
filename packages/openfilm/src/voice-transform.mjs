@@ -251,7 +251,9 @@ export function uniqueName(folder, base, ext) {
  * @returns {string}
  */
 export function baseNameOf(rel) {
-  return basename(rel).replace(/\.[^.]+$/, '') || 'audio';
+  /* A project's stored path can be Windows-shaped (`assets\audio\x.wav`) even when this runs on POSIX,
+     where `basename` only splits on `/`; normalise first so both separators name the same file. */
+  return basename(String(rel).replace(/\\/g, '/')).replace(/\.[^.]+$/, '') || 'audio';
 }
 
 /**

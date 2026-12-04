@@ -50,6 +50,11 @@ export async function readSettings(file = providersFile()) {
     const info = await stat(file);
     /* someone loosened it: keys are this user's alone */
     if (info.mode & 0o077) await chmod(file, 0o600);
+    /* the folder too: `mkdir`'s mode only applies when it creates the folder and recursive mkdir skips it
+       once it exists, so a home made another way can stay group/world-readable — tighten it here as well */
+    const home = dirname(file);
+    const homeInfo = await stat(home);
+    if (homeInfo.mode & 0o077) await chmod(home, 0o700);
     const raw = plain(JSON.parse(await readFile(file, 'utf8')));
     /* 'auto' was a choice once: it means none now */
     const use = Object.fromEntries(Object.entries(strings(raw.use)).filter(([, id]) => id !== 'auto'));

@@ -15,3 +15,17 @@ regexes = ['''0123456789|12345678|123456|abcdef1234|ABCDEFGH9876''', '''^dGhlIHN
 [[allowlists]]
 description = "the library's ids in the order of its vectors, and numbers: nothing else is in the file (the emoji keycap-… reads as a key)"
 paths = ['''(^|/)packages/openfilm/library/vectors\.json$''']
+
+[[allowlists]]
+description = "the redaction check's own fake secrets: the script plants them to prove the diagnostics export strips every one, so the values are written to be found"
+condition = "AND"
+paths = ['''(^|/)qa/stage1/\.verify-diag-redaction\.ps1$''']
+regexTarget = "secret"
+regexes = [
+  '''^0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF$''',
+  '''^tok_live_ABCDEFGHIJKLMNOPQRSTUVWX0123456789$''',
+  '''^P@ssw0rd-Very-Secret-123$''',
+  '''^eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9\.eyJzdWIiOiIxMjM0In0\.c2lnbmF0dXJlLXNlY3JldA$''',
+  '''^sk-proj-ZZZZYYYYXXXXWWWWVVVVUUUUTTTTSSSS$''',
+  '''^QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVphYmNkZWZnaGlqa2xtbm9wcXJz$''',
+]

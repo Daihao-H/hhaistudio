@@ -61,6 +61,10 @@ port.on('message', (message) => {
   if (message?.type !== 'abort' || stopped) return;
   aborted = true;
   stopped = true;
+  /* Destroy the pipes, not just kill ffmpeg: a paused stream keeps the worker's event loop alive, so
+     on a slow machine the process outlives the cancellation by minutes. */
+  try { child?.stdout?.destroy(); } catch { /* already closed */ }
+  try { child?.stderr?.destroy(); } catch { /* already closed */ }
   try { child?.kill(); } catch { /* it has already stopped */ }
   closePort();
 });
