@@ -49,6 +49,24 @@ let base = '';
 /** @type {{ path: string, fields: Record<string, string> }[]} */
 const calls = [];
 
+/* F2：本机的 F:\HHMXK\TTS\IndexTTS2.0_v4 是 IndexTTS2 的 Python 应用目录，不是 audio.cpp 的权重包。
+   它被扫成 index_tts2 家族，但缺引擎要的 w2v-bert-2.0/config.json 等文件。夹具复刻这份布局，外加一个完整的
+   MOSS-TTS-Nano（随包内置的那个），以及一个只用来回答「引擎在」的假引擎（它不认识 --list-loaders，返回 null）。
+   造就放在两个 hook 之前：`after` 要清理它们，而 `before` 失败时 `after` 会立刻跑 —— 放在后面就是
+   「Cannot access before initialization」，真错会被它盖住。 */
+const fakeEngine = mkdtempSync(join(tmpdir(), 'local-engines-engine-'));
+const fakeExe = join(fakeEngine, process.platform === 'win32' ? 'audiocpp_cli.exe' : 'audiocpp_cli');
+copyFileSync(process.platform === 'win32'
+  ? join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'hostname.exe')
+  : '/bin/true', fakeExe);
+
+const f2Root = mkdtempSync(join(tmpdir(), 'local-engines-f2-'));
+mkdirSync(join(f2Root, 'TTS', 'IndexTTS2.0_v4', 'checkpoints'), { recursive: true });
+writeFileSync(join(f2Root, 'TTS', 'IndexTTS2.0_v4', 'checkpoints', 'gpt.pth'), 'pth bytes');
+writeFileSync(join(f2Root, 'TTS', 'IndexTTS2.0_v4', 'checkpoints', 's2mel.pth'), 'pth bytes');
+mkdirSync(join(f2Root, 'moss-tts-nano-100m'), { recursive: true });
+writeFileSync(join(f2Root, 'moss-tts-nano-100m', 'moss-tts-nano-100m-q8_0.gguf'), 'gguf bytes');
+
 before(async () => {
   service = createServer((req, res) => {
     const url = new URL(req.url ?? '/', 'http://x');
@@ -87,11 +105,11 @@ after(() => {
   service?.close();
   rmSync(scratch, { recursive: true, force: true });
   rmSync(weights, { recursive: true, force: true });
-  /* These three are declared further down, after the hooks are registered. A failing `before` runs this cleanup
-     at once, before those `const`s are initialised, and reading them then is a ReferenceError that hides the real
-     failure. `typeof` is safe on a const in its temporal dead zone, so take them only once they exist. */
-  if (typeof f2Root !== 'undefined') rmSync(f2Root, { recursive: true, force: true });
-  if (typeof fakeEngine !== 'undefined') rmSync(fakeEngine, { recursive: true, force: true });
+  /* Made further down, after these hooks are registered. A failing `before` runs this cleanup at once, before
+     that code has run, so they are declared `let` above and are undefined then — not `const`, whose temporal
+     dead zone would make reading them a ReferenceError that hides the real failure. */
+  if (f2Root) rmSync(f2Root, { recursive: true, force: true });
+  if (fakeEngine) rmSync(fakeEngine, { recursive: true, force: true });
 });
 
 test('a service that is not there is said as a missing runtime, with what to do about it', async () => {
@@ -146,22 +164,7 @@ test('ffmpeg is what reads a sample into a plain recording (the tests need it)',
   catch { assert.fail('ffmpeg is not on the PATH: the local services cannot work without it'); }
 });
 
-/* F2：本机的 F:\HHMXK\TTS\IndexTTS2.0_v4 是 IndexTTS2 的 Python 应用目录，不是 audio.cpp 的权重包。
-   它被扫成 index_tts2 家族，但缺引擎要的 w2v-bert-2.0/config.json 等文件。夹具复刻这份布局，外加一个完整的
-   MOSS-TTS-Nano（随包内置的那个），以及一个只用来回答「引擎在」的假引擎（它不认识 --list-loaders，返回 null）。 */
-const fakeEngine = mkdtempSync(join(tmpdir(), 'local-engines-engine-'));
-const fakeExe = join(fakeEngine, process.platform === 'win32' ? 'audiocpp_cli.exe' : 'audiocpp_cli');
-copyFileSync(process.platform === 'win32'
-  ? join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'hostname.exe')
-  : '/bin/true', fakeExe);
-
-const f2Root = mkdtempSync(join(tmpdir(), 'local-engines-f2-'));
-mkdirSync(join(f2Root, 'TTS', 'IndexTTS2.0_v4', 'checkpoints'), { recursive: true });
-writeFileSync(join(f2Root, 'TTS', 'IndexTTS2.0_v4', 'checkpoints', 'gpt.pth'), 'pth bytes');
-writeFileSync(join(f2Root, 'TTS', 'IndexTTS2.0_v4', 'checkpoints', 's2mel.pth'), 'pth bytes');
-mkdirSync(join(f2Root, 'moss-tts-nano-100m'), { recursive: true });
-writeFileSync(join(f2Root, 'moss-tts-nano-100m', 'moss-tts-nano-100m-q8_0.gguf'), 'gguf bytes');
-
+/* F2 的夹具建在两个 hook 之前，见上。 */
 /** 用这份本机布局跑一段：引擎在，服务不在（和第一次用配音的机器一样）。 */
 async function withF2Root(/** @type {() => Promise<void>} */ run) {
   process.env.HHAI_SFX_WEIGHTS = f2Root;

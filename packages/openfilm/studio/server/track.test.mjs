@@ -57,7 +57,9 @@ before(async () => {
   progressBase = `http://127.0.0.1:${api.address().port}/api/track-progress`;
 });
 
-after(() => { api?.close(); });
+/* close() alone stops new connections but waits for the kept-alive ones `fetch` left open, and the file then
+   never finishes (it reached its 600 s limit on a macOS runner with every test already passed). */
+after(() => { api?.closeAllConnections?.(); api?.close(); });
 
 const post = async (body) => {
   const res = await fetch(base, { method: 'POST', body: JSON.stringify(body) });

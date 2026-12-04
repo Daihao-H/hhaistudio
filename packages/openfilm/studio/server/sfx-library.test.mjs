@@ -63,7 +63,10 @@ function fakeEmbed(calls = []) {
 }
 
 before(() => {
-  home = join(mkdtempSync(join(tmpdir(), 'of-sfx-library-')), 'sfx-library');
+  /* realpath now: macOS's tmpdir is /var/folders/…, a symlink to /private/var/…, and the library stores folders
+     as the resolved path. A folder named the unresolved way is then outside every root, and move/delete answer
+     400 for a file plainly inside it. */
+  home = join(realpathSync(mkdtempSync(join(tmpdir(), 'of-sfx-library-'))), 'sfx-library');
   // 全程隔离：settings/共享 home/模型缓存都不许碰到本机真实目录；POST /scan 触发的
   // backfill 也注入假 embedder，单元测试永不发起 ≈139MB 下载
   cache = mkdtempSync(join(tmpdir(), 'of-sfx-libcache-'));

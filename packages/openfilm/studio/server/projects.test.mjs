@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { spawn } from 'node:child_process';
 import { homedir, tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { createFolder, createProject, deleteProject, duplicateProject, forgetProject, importProject, listFolders, listProjects, locateProject, moveFolder, moveLibrary, moveProjectToFolder, openProject, projectById, renameProject, ProjectError } from './projects.mjs';
 import { chooseFolder } from '../../src/locations.mjs';
 import { readFilmFile } from '../../src/film-doc.mjs';
@@ -537,8 +537,11 @@ test('a film.html that cannot be written is a warning, not a silent success', { 
   try {
     const p = await openProject(folder);
     assert.equal(p.warning?.reason, 'permission');
-    /* macOS's tmpdir is a symlink (/var → /private/var): the warning names the resolved path */
-    assert.equal(realpathSync(p.warning?.path ?? ''), realpathSync(join(folder, 'film.html')));
+    /* The warning names the path that could not be written, and that file is deliberately absent, so
+       realpathSync cannot take it. macOS's tmpdir is a symlink (/var → /private/var): resolve the folder it
+       lives in, which does exist, and keep the file's own name. */
+    assert.equal(realpathSync(dirname(p.warning?.path ?? '')), realpathSync(folder));
+    assert.equal(basename(p.warning?.path ?? ''), 'film.html');
     assert.equal(existsSync(join(folder, 'film.html')), false);
   } finally { chmodSync(folder, 0o755); }
 });
