@@ -74,9 +74,10 @@ import { hasSoundToDetach, hasVolume, volumeEdit, volumeOf } from '@/lib/clip-vo
 import { planGain } from '@/lib/voice-loudness-plan';
 import { volumeToDb } from '@/lib/loudness';
 import {
-  cutForClick, findTransitions, foldHeads, headsOf, planRemoveTransition, planResizeTransition, planTransition, TRANSITION_MS,
+  cutForClick, foldHeads, headsOf, planRemoveTransition, planResizeTransition, planTransition, TRANSITION_MS,
   type ClipFacts, type TransitionAsk, type TransitionPlan,
 } from '@/lib/transitions';
+import { transitionsOf } from '@/lib/timeline/transition-edit';
 import { frameMs } from '@/lib/timecode';
 import { planAutomaticCrossfades } from '@/lib/automatic-crossfades';
 import { LoadBoundary } from './canvas/LoadBoundary';
@@ -1494,9 +1495,10 @@ export function ProjectView({ projectId, onProject, onLeave }: {
     }
     return (id: string) => facts.get(id);
   }, [film.film]);
-  /* a move is called by its library transition's name */
+  /* a move is called by its library transition's name; a bare overlap an older film left is read as the automatic
+     crossfade it is (lib/timeline/transition-edit), so it is picked, resized and removed like any other */
   const moveLanguage = useLanguage();
-  const filmTransitions = React.useMemo(() => findTransitions(editModelOf(timelineTracks, clipLinks), clipFacts).map((tr) => {
+  const filmTransitions = React.useMemo(() => transitionsOf(editModelOf(timelineTracks, clipLinks), clipFacts).map((tr) => {
     const item = tr.move ? builtInItem(`${BUILT_IN}/motions/move-${tr.move}`) : null;
     return item ? { ...tr, label: nameOf(item.name, moveLanguage) } : tr;
   }), [timelineTracks, clipLinks, clipFacts, moveLanguage]);
@@ -2188,6 +2190,7 @@ export function ProjectView({ projectId, onProject, onLeave }: {
       ...switchesOf(readTimelinePrefs()),
       stage: stageRef.current,
       facts: dropFacts,
+      autoCrossfade: readTimelinePrefs().autoCrossfade,
     });
     if ('error' in plan) {
       /* a refused track still gets a band, saying it is locked */
@@ -2308,6 +2311,7 @@ export function ProjectView({ projectId, onProject, onLeave }: {
       ...switchesOf(readTimelinePrefs()),
       stage: canvas,
       facts: dropFacts,
+      autoCrossfade: readTimelinePrefs().autoCrossfade,
     });
     if ('error' in placed) return placed.error === 'locked' ? t('timeline.trackLocked') : t('timeline.dropNotClip');
     const pending = pendingDropOf(file, target, placed.startMs);
@@ -2362,7 +2366,7 @@ export function ProjectView({ projectId, onProject, onLeave }: {
     const stage = stageRef.current;
     const follows = firstPictureCanvas(stage, noPictureOnFilm(),
       file.kind === 'video' || file.kind === 'image' ? file : null);
-    const plan = placeMedia(editModel(), { file, range: how.range ?? null, target, at, ...(sourceTrack != null ? { fromTrack: sourceTrack } : {}), ...(how.mode ? { mode: how.mode } : {}), ...switchesOf(readTimelinePrefs()), stage: follows ?? stage, facts: dropFacts });
+    const plan = placeMedia(editModel(), { file, range: how.range ?? null, target, at, ...(sourceTrack != null ? { fromTrack: sourceTrack } : {}), ...(how.mode ? { mode: how.mode } : {}), ...switchesOf(readTimelinePrefs()), stage: follows ?? stage, facts: dropFacts, autoCrossfade: readTimelinePrefs().autoCrossfade });
     if ('error' in plan) { toast.show(plan.error === 'locked' ? t('timeline.trackLocked') : t('timeline.dropNotClip')); return false; }
     const fitStage: Op[] = follows ? [{ op: 'stage', w: follows.w, h: follows.h }] : [];
     const failed = await edit([...fitStage, ...plan.ops], 'history.stepDrop');
@@ -2412,7 +2416,7 @@ export function ProjectView({ projectId, onProject, onLeave }: {
       ...(savedFade ? { fade: savedFade } : {}),
       ...(savedMoves.in || savedMoves.out ? { motion: true } : {}),
     };
-    const plan = placeMedia(editModel(), { file, range: null, target, at: snapToFrame(timeRef.current), ...switchesOf(readTimelinePrefs()), stage: stageRef.current, facts: dropFacts, added });
+    const plan = placeMedia(editModel(), { file, range: null, target, at: snapToFrame(timeRef.current), ...switchesOf(readTimelinePrefs()), stage: stageRef.current, facts: dropFacts, added, autoCrossfade: readTimelinePrefs().autoCrossfade });
     if ('error' in plan) { toast.show(plan.error === 'locked' ? t('timeline.trackLocked') : t('timeline.dropNotClip')); return; }
     const clip = taken.clip;
     const failed = await edit([...keyframesOps(taken.keyframes), ...plan.ops.map((op) => (op.op === 'insert' ? { ...op, clip: clip as never } : op))], 'history.stepDrop');
@@ -3179,6 +3183,7 @@ export function ProjectView({ projectId, onProject, onLeave }: {
     const plan = placeMedia(editModel(), {
       file, target: track?.docIndex ?? null, at: snapToFrame(startMs),
       ...switchesOf(readTimelinePrefs()), stage: stageRef.current, facts: dropFacts,
+      autoCrossfade: readTimelinePrefs().autoCrossfade,
     });
     if ('error' in plan) { toast.show(t('audioWork.sfxMatch.insertFailed')); return false; }
     const failed = await edit(plan.ops, 'history.stepDrop');

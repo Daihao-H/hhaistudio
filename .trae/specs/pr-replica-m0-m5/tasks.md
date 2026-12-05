@@ -266,7 +266,7 @@
   - 新增测试：`lib/timeline/placement-ops.test.ts` 7 项覆盖插入推移与 preview 计数、覆盖 D1（后续片段 `at` 不变）、拖放新轨索引、交叉淡化带、锁定/全锁拒绝、插入与覆盖 undo 全部还原（`editor/undo.ts` 的 `inverse` 走真实历史逆操作）；`components/PlacementPreview.test.ts` 3 项断言 Timeline 预览带字段、ProjectView 接线、media-place 使用 placement 计划。
 
 ## Task M2-3: 编辑点过渡模型、UI 与 xfade 导出
-- **Status**: `pending`
+- **Status**: `completed`
 - **Priority**: high
 - **Depends On**: M2-2, M1-5
 - **Description**:
@@ -275,6 +275,13 @@
 - **Test Requirements**:
   - `rule` TR-M2-3.1: 过渡绑定左右片段，时长越界有约束，默认开启可设置关闭，旧自动淡化可迁移。
   - `rule` TR-M2-3.2: 至少 crossfade/dissolve 的预览参数与 ffmpeg xfade 导出映射有测试，undo 可恢复编辑点。
+- **Completion Evidence**:
+  - 新增 `lib/timeline/transition-edit.ts`：把 film.html 的过渡读成 `EditPointTransition`（M0 `Transition` + `FilmTransition` 字段），绑定左右片段（`leftClipId/rightClipId`、`cutMs`、`on`、`rest/white/move`）、类型、线性缓动与参数；`transitionsOf` = 已写入的过渡 + 旧工程的裸重叠自动淡化（用 film-doc `autoCrossfadeFades` 原规则，按 linked 音画去重），读取不修改文档；`durationLimits` 按 resize 计划实际可实现的长度给出上下界（重叠保留 incoming 的 `REST_MIN_MS`、dip 取两侧各半、限制向前的空位），`clampTransitionDuration` 负责夹取与 0 拒绝。
+  - 预览与导出：`transitionPreview` 给出 cross dissolve（outgoing 画面保持、incoming 淡入、声音交叉）、audio crossfade（两边交叉）、dip（各半）的窗口与淡入淡出；`xfadeOf`/`xfadeFilter`/`acrossfadeFilter` 映射 dissolve/crossfade→`fade`、dip→`fadeblack`/`fadewhite`、move 预设→`wipeleft`/`slideleft`/`zoomin` 等，offset = 左片段长度减过渡长度且不为负，`custom` 明确返回 null。
+  - UI：`ProjectView` 的过渡列表改用 `transitionsOf`，旧自动淡化在时间轴上成为可选中、可拖边调整、可删除的过渡标记（时长手柄沿用现有 `transitionSpan`/resize）；`timeline-prefs` 新增 `autoCrossfade`（默认开启、localStorage 持久化），`Timeline` 工具栏新增 `data-timeline-auto-crossfade` 开关，`media-place` 仅在开关开启时让落位重叠留在同轨（`spec.autoCrossfade !== false`），`ProjectView` 五处落位入口都传入；i18n en/zh-CN 补齐文案。
+  - 测试：`lib/timeline/transition-edit.test.ts` 8 项覆盖左右片段绑定、旧自动淡化迁移（画面/声音/显式 0/0 硬重叠/移动）、长度上界与 resize 计划一致、dip 半程、preview 参数、xfade/acrossfade 映射、add/resize/remove 各一步 undo 完整还原；`components/TransitionPoint.test.ts` 3 项断言开关、五处落位传递与 `transitionsOf` 接线；`timeline-prefs.test.ts` 更新默认值并新增持久化断言。相关 99 项 pass 99 / fail 0 / skipped 0（`M2-3-tests-20261205.log`）；全量 studio UI 测试 1812 项 pass 1812 / fail 0 / skipped 0（`M2-3-ui-tests-20261205.log`）。
+  - typecheck exit 0（`M2-3-typecheck-20261205.log`）；两个新测试文件独立 tsc exit 0（`M2-3-test-tsc-20261205.log`）。
+  - 说明：渲染与导出仍由 film.html 自身的淡化合成（现有页面捕获链）；xfade 映射是同一模型的导出契约，供导出审计与后续路径使用，未替换页面捕获。
 
 ## Task M2-4: 时间轴工具栏状态机与快捷键
 - **Status**: `pending`

@@ -1363,7 +1363,7 @@ export const Timeline = React.memo(function Timeline({
   prefsRef.current = prefs;
   /** What turning the magnet on does to the film: the main track closes up (set once runPlan exists, below). */
   const onMagnetOn = React.useRef<() => void>(() => {});
-  const togglePref = React.useCallback((pref: 'snap' | 'magnet' | 'linkage' | 'timeRemapSpeedLabels') => {
+  const togglePref = React.useCallback((pref: 'snap' | 'magnet' | 'linkage' | 'timeRemapSpeedLabels' | 'autoCrossfade') => {
     const on = !prefsRef.current[pref];
     writeTimelinePref(pref, on);
     if (pref === 'magnet' && on) onMagnetOn.current();
@@ -5452,6 +5452,13 @@ export const Timeline = React.memo(function Timeline({
               label={t('timeline.timeRemapSpeedLabels')}
               hint={prefs.timeRemapSpeedLabels ? t('timeline.timeRemapSpeedLabelsOn') : t('timeline.timeRemapSpeedLabelsOff')}>
               <Gauge size={15} />
+            </ToolButton>
+          </span>
+          <span data-timeline-auto-crossfade={prefs.autoCrossfade ? '1' : '0'}>
+            <ToolButton onClick={() => togglePref('autoCrossfade')} active={prefs.autoCrossfade}
+              label={t('timeline.autoCrossfade')}
+              hint={prefs.autoCrossfade ? t('timeline.autoCrossfadeOn') : t('timeline.autoCrossfadeOff')}>
+              <Blend size={15} />
             </ToolButton>
           </span>
         </> : null}

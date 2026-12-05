@@ -7,7 +7,9 @@
  *   · `linkage` (联动): titles, overlays and sounds riding on a main-track clip move with it, and the titles and
  *     overlays go with it (a sound stays);
  *   · `dragCopy` (拖拽复制): the modifier held while dragging a clip to copy it, in Settings › Keyboard shortcuts;
- *   · `disc` (Ctrl+单击片段的圆盘): which of the disc's six sectors Ctrl+click a clip draws.
+ *   · `disc` (Ctrl+单击片段的圆盘): which of the disc's six sectors Ctrl+click a clip draws;
+ *   · `autoCrossfade` (落位自动淡化): a clip dropped over the tail of the one before it stays on that track and the two
+ *     crossfade (the runtime's own fade), instead of the incoming clip opening a track beside it.
  *
  * Clips sharing a `data-link` (a video and its detached sound) are always selected and edited together; ⌥-click picks
  * one alone. The inspector reads the switches too (a slower speed pushes the next clip only with the magnet on), so a
@@ -29,10 +31,12 @@ export type TimelinePrefs = {
   snap: boolean; magnet: boolean; linkage: boolean; dragCopy: DragCopyMod; timeRemapSpeedLabels: boolean;
   /** The sectors Ctrl+click a clip draws (lib/clip-commands). */
   disc: readonly ClipCommandId[];
+  /** A clip dropped over the one before it crossfades on that track (on by default). */
+  autoCrossfade: boolean;
 };
-type Pref = 'snap' | 'magnet' | 'linkage' | 'timeRemapSpeedLabels';
+type Pref = 'snap' | 'magnet' | 'linkage' | 'timeRemapSpeedLabels' | 'autoCrossfade';
 
-const DEFAULTS: TimelinePrefs = { snap: true, magnet: true, linkage: true, dragCopy: 'alt', timeRemapSpeedLabels: false, disc: DISC_COMMANDS };
+const DEFAULTS: TimelinePrefs = { snap: true, magnet: true, linkage: true, dragCopy: 'alt', timeRemapSpeedLabels: false, disc: DISC_COMMANDS, autoCrossfade: true };
 const KEY: Record<keyof TimelinePrefs, string> = {
   snap: 'openfilm.timeline.snap',
   /* new keys: the main track came back on 10-19 with its magnet and linkage, so choices made for the switches before
@@ -42,6 +46,7 @@ const KEY: Record<keyof TimelinePrefs, string> = {
   dragCopy: 'openfilm.timeline.dragCopy',
   timeRemapSpeedLabels: 'openfilm.timeline.timeRemapSpeedLabels',
   disc: 'openfilm.timeline.disc',
+  autoCrossfade: 'openfilm.timeline.autoCrossfade',
 };
 
 /** Without localStorage (private window), the choices last this session. */
@@ -89,7 +94,7 @@ function readDisc(): readonly ClipCommandId[] {
 export function readTimelinePrefs(): TimelinePrefs {
   current ??= {
     snap: read('snap'), magnet: read('magnet'), linkage: read('linkage'), dragCopy: readDragCopy(),
-    timeRemapSpeedLabels: read('timeRemapSpeedLabels'), disc: readDisc(),
+    timeRemapSpeedLabels: read('timeRemapSpeedLabels'), disc: readDisc(), autoCrossfade: read('autoCrossfade'),
   };
   return current;
 }

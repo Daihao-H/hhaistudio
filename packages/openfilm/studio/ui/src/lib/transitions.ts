@@ -198,7 +198,7 @@ function across(model: EditModel, track: EditTrack, c: EditClip, edge: 'in' | 'o
 }
 
 /** The least of an incoming clip left against the cut when its head goes over it (ms): a sliver is no shot. */
-const REST_MIN_MS = 40;
+export const REST_MIN_MS = 40;
 
 /**
  * The clip that carries on from `h` where it ends, cut from the same shot: on another track, starting where `h` ends,

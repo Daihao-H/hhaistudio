@@ -7,7 +7,7 @@
  */
 import type { Easing } from '../animation/types.ts';
 
-export type TransitionType = 'crossfade' | 'dissolve' | 'wipe' | 'zoom' | 'push' | 'custom';
+export type TransitionType = 'crossfade' | 'dissolve' | 'dip-black' | 'dip-white' | 'move' | 'wipe' | 'zoom' | 'push' | 'custom';
 
 export interface Transition {
   id: string;

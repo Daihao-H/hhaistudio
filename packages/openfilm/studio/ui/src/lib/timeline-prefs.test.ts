@@ -5,8 +5,15 @@ import { discFromStored, readTimelinePrefs, writeDiscCommands, writeDragCopy, wr
 test('the editing switches start on, remap speed labels start off, a dragged clip copies with ⌥, and the disc shows all six', () => {
   assert.deepEqual(readTimelinePrefs(), {
     snap: true, magnet: true, linkage: true, dragCopy: 'alt', timeRemapSpeedLabels: false,
-    disc: ['speed', 'volume', 'subtitle', 'picture', 'duplicate', 'remove'],
+    disc: ['speed', 'volume', 'subtitle', 'picture', 'duplicate', 'remove'], autoCrossfade: true,
   });
+});
+
+test('the automatic crossfade on drop starts on, can be turned off, and is kept', () => {
+  writeTimelinePref('autoCrossfade', false);
+  assert.equal(readTimelinePrefs().autoCrossfade, false);
+  writeTimelinePref('autoCrossfade', true);
+  assert.equal(readTimelinePrefs().autoCrossfade, true);
 });
 
 test('the disc keeps the sectors chosen in settings, in the disc order, and never none', () => {

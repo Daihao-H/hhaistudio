@@ -48,6 +48,8 @@ export interface PlaceSpec extends Partial<Switches> {
   facts?: CrossfadeFactsOf;
   /** The incoming clip's authored state (a clip of Saved may already have a fade or a move; a new file has none). */
   added?: CrossfadeFacts;
+  /** The timeline's "automatic crossfade on drop" switch (lib/timeline-prefs), on unless said off. */
+  autoCrossfade?: boolean;
 }
 
 export type PlacePlan =
@@ -153,8 +155,9 @@ export function placeMedia(model: EditModel, spec: PlaceSpec): PlacePlan {
   const durationMs = Math.max(1, made.durMs);
   /* a new track is the target too: it takes the clip with nothing there to push or cut */
   const targetTrack = opened ?? trackIndex;
-  /* D2: an overlap stays on the track only when the runtime will fade exactly this one (crossfade-place) */
-  const stay = mode === 'place' && trackIndex != null && crossfadeOverlapOf(
+  /* D2: an overlap stays on the track only when the runtime will fade exactly this one (crossfade-place), and only
+     while the timeline's automatic crossfade switch is on (lib/timeline-prefs) */
+  const stay = mode === 'place' && spec.autoCrossfade !== false && trackIndex != null && crossfadeOverlapOf(
     (model.find((track) => track.index === trackIndex)?.clips ?? []).map((clip) => ({ id: clip.id, startMs: clip.startMs, endMs: clip.endMs })),
     atMs, atMs + durationMs, spec.facts, spec.added,
   ) != null;
