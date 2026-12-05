@@ -48,7 +48,8 @@ export type EaseCurve = readonly [number, number, number, number];
 export type Keyframe = {
   t: number;
   value: EffectParamValue;
-  ease?: 'linear' | 'ease-in' | 'ease-out' | 'ease-in-out';
+  /** `hold` keeps the value until the next point; the named curves shape the segment as CSS does. */
+  ease?: 'linear' | 'ease-in' | 'ease-out' | 'ease-in-out' | 'hold';
   curve?: EaseCurve;
 };
 

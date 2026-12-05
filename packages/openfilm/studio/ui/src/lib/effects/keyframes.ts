@@ -163,6 +163,8 @@ export function valueAt(inst: EffectInstance, key: string, t: number): number {
     const p = span > 0 ? (moment - a.t) / span : 1;
     const from = numberOr(a.value, fallback);
     const to = numberOr(b.value, fallback);
+    /* a hold segment keeps the value it left, as the motion model and the channel evaluator already read it */
+    if (a.ease === 'hold' && !a.curve) return from;
     return from + (to - from) * bezierAt(curveOf(a), p);
   }
   return numberOr(last.value, fallback);

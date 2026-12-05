@@ -151,7 +151,7 @@
   - `rule` TR-M1-4.1: 关闭/重开帧数量与值不变，清除后可一步 undo；UI 操作有测试或 E2E 证据。
 
 ## Task M1-5: 统一缓动与贝塞尔手柄约束
-- **Status**: `pending`
+- **Status**: `completed`
 - **Priority**: high
 - **Depends On**: M1-1
 - **Description**:
@@ -159,6 +159,11 @@
 - **Acceptance Criteria Addressed**: AC-3
 - **Test Requirements**:
   - `rule` TR-M1-5.1: 各缓动类型求值、手柄越界约束、linked/unlinked 和名称映射单测通过。
+- **Completion Evidence**:
+  - 新增 `lib/animation/easing.ts`：`easingFromLabel`/`easingLabel` 覆盖 Linear/Hold/Ease In/Ease Out/Ease In Out/Easy Ease/Custom 与空格、大小写、连字符别名；`easingFromCss`/`easingToCss` 在 `hold`↔`steps(1, end)`、preset 与 `cubic-bezier(...)` 间往返；`constrainEasing` 将手柄 x 限 0..1、y 限 -1..1 并保留三位小数；`withHandle` 在 linked 时按 (0.5,0.5) 镜像另一侧，unlinked 只改被拖侧。
+  - FX 补 hold：`effects/model.ts` 的 `Keyframe.ease` 增加 `hold`；`effects/keyframes.ts` 的 `valueAt` 在 hold 段返回左值（曲线段仍按 bezier）。
+  - `easing.test.ts` 5 项 + `effects/keyframes.test.ts` 合计 25 项全过（0 skip），覆盖名称映射、CSS 往返、越界夹取、linked 镜像、unlinked 独立、FX hold 与曲线段。
+  - typecheck exit 0（`M1-5-typecheck-20261205.log`）；测试独立 tsc exit 0（`M1-5-test-tsc-20261205.log`）。
 
 ## Task M1-6: 值图/速率图曲线编辑器
 - **Status**: `pending`
