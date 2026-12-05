@@ -46,8 +46,8 @@
   - `rule` TR-M0-2.2: 同一输入重复计算得到相同计划，不直接修改输入片段数组。
 - **Completion Evidence**:
   - 新增 `lib/timeline/placement.ts`：`planPlacement`（insert 推移/切尾；overwrite 移除/截断/中段 punch，D1 不平移后续）、`planDrop`（D2 交叉淡化例外，否则新建轨）、`planCoupledPlacement`（音视频原子落位）、`applyPlacement`/`invertPlacementOps`（可逆操作）。
-  - `placement.test.ts` 16 项覆盖 §6.4：空轨插入、中间插入、整段覆盖、右半截断、跨多段、长片段 punch、音视频分轨、锁定整体失败、锁定目标、超长素材、淡化关闭新建轨、短重叠过渡、25fps 帧吸附、插入撤销、覆盖撤销、确定性与输入不变；全过。
-  - 验证命令：`node --test .../placement.test.ts`；结果 29/29（三文件合计），exit 0。
+  - `placement.test.ts` 19 项覆盖 §6.4：空轨插入、中间插入（含其他轨不变）、整段覆盖、右半截断、跨多段、长片段 punch、音视频分轨、锁定整体失败、锁定目标、角色轨全锁拒绝、跨角色目标回退、超长素材、淡化关闭新建轨、短重叠过渡、25fps 帧吸附、插入撤销、覆盖撤销（remove/trim/punch 全覆盖）、源入点随切分/速度推进、确定性与输入不变；全过。
+  - 验证命令：`node --test .../placement.test.ts`；结果 33/33（三文件合计），exit 0；修复后 typecheck exit 0（`M0-typecheck-remediation-20261205.log`）。
 
 ## Task M0-3: 面板描述符与工作区预设数据结构
 - **Status**: `completed`

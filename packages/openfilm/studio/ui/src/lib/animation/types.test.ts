@@ -8,6 +8,8 @@ import {
   bezierEasing,
   defaultTransform,
   presetEasing,
+  type PropertyKeyframePoint,
+  type Transform,
 } from './types.ts';
 import { clampTransitionMs } from '../timeline/transition.ts';
 import { graphicLayer, graphicScene, transform } from '../testing/fixtures.ts';
@@ -80,4 +82,19 @@ test('the fixtures build fresh, independent layers and a valid scene', () => {
   assert.equal(scene.layers.length, 2);
   assert.notEqual(scene.layers[0], first);
   assert.equal(scene.layers[0]!.appearance.strokes.length, 0);
+});
+
+test('keyframe points are typed over the fixture transform', () => {
+  const base = transform();
+  const points: PropertyKeyframePoint<Transform>[] = [
+    { t: 0, value: base, easing: LINEAR_EASING },
+    { t: 1, value: transform({ x: 100, anchorX: 0.25 }), easing: presetEasing('ease-out') },
+    { t: 2, value: defaultTransform({ opacity: 0 }), easing: HOLD_EASING },
+  ];
+  assert.equal(points.length, 3);
+  assert.equal(points[1]!.value.x, 100);
+  assert.equal(points[1]!.value.anchorX, 0.25);
+  assert.equal(points[2]!.value.opacity, 0);
+  assert.deepEqual(points.map((point) => point.easing.kind), ['linear', 'preset', 'hold']);
+  assert.equal(base.x, 0);
 });

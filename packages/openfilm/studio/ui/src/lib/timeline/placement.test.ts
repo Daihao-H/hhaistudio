@@ -34,19 +34,46 @@ test('insert on an empty track lands at the playhead with nothing to push', () =
 
 test('insert in the middle of a type pushes the tail and everything after it', () => {
   const tracks = placementModel().tracks;
-  const clips = [clip('v1', 1, 0, 4000), clip('v2', 1, 6000, 10000)];
+  const clips = [clip('v1', 1, 0, 4000), clip('v2', 1, 6000, 10000), clip('a1', 2, 0, 8000)];
   const result = planPlacement({ tracks, clips, mode: 'insert', role: 'video', atMs: 2000, durationMs: 3000 });
   assert.equal(result.ok, true);
   if (!result.ok) return;
   assert.equal(result.plan.pushes.length, 3);
-  const byId = new Map(applied(result, clips).map((item) => [item.id, item]));
+  const after = applied(result, clips);
+  const byId = new Map(after.map((item) => [item.id, item]));
   assert.deepEqual([byId.get('v1~a')!.startMs, byId.get('v1~a')!.endMs], [0, 2000]);
   assert.deepEqual([byId.get('v1~b')!.startMs, byId.get('v1~b')!.endMs], [5000, 7000]);
   assert.deepEqual([byId.get('v2')!.startMs, byId.get('v2')!.endMs], [9000, 13000]);
+  assert.deepEqual(byId.get('a1'), clips[2], 'another track is never moved');
   const lane = [...byId.values()].filter((item) => item.track === 1).sort((a, b) => a.startMs - b.startMs);
   for (let i = 1; i < lane.length; i += 1) {
     assert.ok(lane[i]!.startMs >= lane[i - 1]!.endMs, 'clips on one track never overlap');
   }
+});
+
+test('a split advances the tail source point by its speed, and a punch does too', () => {
+  const tracks = placementModel().tracks;
+  const split = planPlacement({
+    tracks,
+    clips: [clip('v1', 1, 0, 4000, { inMs: 1000, speed: 2 })],
+    mode: 'insert',
+    role: 'video',
+    atMs: 2000,
+    durationMs: 1000,
+    targetTrack: 1,
+  });
+  assert.equal(split.ok, true);
+  if (!split.ok) return;
+  const splitAfter = applied(split, [clip('v1', 1, 0, 4000, { inMs: 1000, speed: 2 })]);
+  const tail = splitAfter.find((item) => item.id === 'v1~b')!;
+  assert.equal(tail.inMs, 5000, '2 source ms per film ms over 2000 film ms');
+
+  const clips = [clip('v1', 1, 0, 10000, { inMs: 500 })];
+  const punch = planPlacement({ tracks, clips, mode: 'overwrite', role: 'video', atMs: 3000, durationMs: 2000, targetTrack: 1 });
+  assert.equal(punch.ok, true);
+  if (!punch.ok) return;
+  const tailAfter = applied(punch, clips).find((item) => item.id === 'v1~b')!;
+  assert.equal(tailAfter.inMs, 5500);
 });
 
 test('overwrite covering a whole clip removes it and leaves later clips alone', () => {
@@ -150,6 +177,22 @@ test('a locked target is refused', () => {
   assert.equal(result.reason, 'locked');
 });
 
+test('a role whose every track is locked fails instead of opening a silent new one', () => {
+  const tracks = [track(1, 'video', { locked: true }), track(2, 'audio', { locked: true })];
+  const result = planPlacement({ tracks, clips: [], mode: 'insert', role: 'video', atMs: 0, durationMs: 1000 });
+  assert.equal(result.ok, false);
+  if (result.ok) return;
+  assert.equal(result.reason, 'locked');
+});
+
+test('a target of the other family is passed over for the role default', () => {
+  const tracks = [track(0, 'video'), track(1, 'audio')];
+  const result = planPlacement({ tracks, clips: [], mode: 'insert', role: 'video', atMs: 0, durationMs: 1000, targetTrack: 1 });
+  assert.equal(result.ok, true);
+  if (!result.ok) return;
+  assert.equal(result.plan.track, 0);
+});
+
 test('a clip longer than the room left still lands at its full length', () => {
   const tracks = placementModel().tracks;
   const clips = [clip('v1', 1, 0, 4000)];
@@ -220,11 +263,22 @@ test('undoing an insert restores every pushed clip', () => {
 
 test('undoing an overwrite restores removed, trimmed and punched clips', () => {
   const tracks = placementModel().tracks;
-  const clips = [clip('v1', 1, 0, 10000), clip('v2', 1, 12000, 14000)];
-  const result = planPlacement({ tracks, clips, mode: 'overwrite', role: 'video', atMs: 3000, durationMs: 2000, targetTrack: 1 });
+  const clips = [
+    clip('v0', 1, 1200, 1800),
+    clip('v1', 1, 0, 2000),
+    clip('v2', 1, 3000, 7000, { inMs: 3000 }),
+    clip('v3', 1, 9000, 11000),
+  ];
+  const result = planPlacement({ tracks, clips, mode: 'overwrite', role: 'video', atMs: 1000, durationMs: 5000, targetTrack: 1 });
   assert.equal(result.ok, true);
   if (!result.ok) return;
+  const kinds = result.plan.replaces.map((op) => op.kind).sort();
+  assert.deepEqual(kinds, ['remove', 'trim', 'trim']);
   const after = applyPlacement(clips, result.plan.ops);
+  assert.equal(after.some((item) => item.id === 'v0'), false);
+  assert.deepEqual([after.find((item) => item.id === 'v1')!.startMs, after.find((item) => item.id === 'v1')!.endMs], [0, 1000]);
+  assert.deepEqual([after.find((item) => item.id === 'v2')!.startMs, after.find((item) => item.id === 'v2')!.endMs], [6000, 7000]);
+  assert.equal(after.find((item) => item.id === 'v2')!.inMs, 6000);
   const restored = applyPlacement(after, invertPlacementOps(result.plan.ops));
   assert.deepEqual(sorted(restored), sorted(clips));
 });

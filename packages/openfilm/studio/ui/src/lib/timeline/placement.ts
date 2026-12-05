@@ -35,12 +35,15 @@ export interface PlacementClip {
   track: number;
   startMs: number;
   endMs: number;
-  /** The source in point; carried through splits and merges untouched. */
+  /** The source in point; advanced when a head is trimmed or a tail moves. */
   inMs?: number;
+  /** Source ms per film ms. The document's `timeRemap` is mapped in M2; here the scalar keeps source points honest. */
+  speed?: number;
   still?: boolean;
 }
 
-export type PlacementSpan = { track: number; startMs: number; endMs: number };
+/** A time range on a track, with the source in point it starts at when an edit moves a head. */
+export type PlacementSpan = { track: number; startMs: number; endMs: number; inMs?: number };
 
 /**
  * One reversible edit. `clip` is the clip as it was before the operation (`split`/`punch`/`merge` carry the
@@ -51,8 +54,16 @@ export type PlacementOp =
   | { kind: 'remove'; clip: PlacementClip }
   | { kind: 'trim'; clip: PlacementClip; to: PlacementSpan }
   | { kind: 'move'; clip: PlacementClip; to: PlacementSpan }
-  | { kind: 'split'; clip: PlacementClip; leftId: string; rightId: string; atMs: number }
-  | { kind: 'punch'; clip: PlacementClip; leftId: string; rightId: string; cutStartMs: number; cutEndMs: number }
+  | { kind: 'split'; clip: PlacementClip; leftId: string; rightId: string; atMs: number; rightInMs?: number }
+  | {
+      kind: 'punch';
+      clip: PlacementClip;
+      leftId: string;
+      rightId: string;
+      cutStartMs: number;
+      cutEndMs: number;
+      rightInMs?: number;
+    }
   | { kind: 'merge'; clip: PlacementClip; leftId: string; rightId: string };
 
 export interface TransitionRef {
@@ -153,6 +164,12 @@ const spanOf = (clip: PlacementClip): PlacementSpan => ({
   endMs: clip.endMs,
 });
 
+/** The source millisecond a clip shows after `offsetMs` of its own playback; a still does not advance. */
+function sourceAt(clip: PlacementClip, offsetMs: number): number {
+  if (clip.still) return clip.inMs ?? 0;
+  return (clip.inMs ?? 0) + offsetMs * (clip.speed ?? 1);
+}
+
 const nextTrackIndex = (tracks: readonly PlacementTrack[]): { insert: number } => ({
   insert: tracks.length ? Math.max(...tracks.map((track) => track.index)) + 1 : 0,
 });
@@ -189,8 +206,9 @@ function chooseTrack(
     }
   }
   const roleTracks = request.tracks.filter((track) => track.role === request.role);
+  if (!roleTracks.length) return { track: openTrack(request.tracks) };
   const unlocked = roleTracks.filter((track) => !track.locked);
-  if (!unlocked.length) return { track: openTrack(request.tracks) };
+  if (!unlocked.length) return { reason: 'locked' };
   const byIndex = [...unlocked].sort((a, b) => a.index - b.index);
   if (request.role === 'video') {
     /* picture prefers the lowest lane (V1); insert may push it, overwrite needs room */
@@ -236,7 +254,7 @@ function insertOps(
     /* the insert point falls inside: the head stays, the tail moves on with everything after it */
     const leftId = pieceId(clip.id, used, 'a');
     const rightId = pieceId(clip.id, used, 'b');
-    ops.push({ kind: 'split', clip: { ...clip }, leftId, rightId, atMs });
+    ops.push({ kind: 'split', clip: { ...clip }, leftId, rightId, atMs, rightInMs: sourceAt(clip, atMs - clip.startMs) });
     ops.push({
       kind: 'move',
       clip: { ...clip, id: rightId, startMs: atMs, endMs: clip.endMs },
@@ -274,14 +292,23 @@ function overwriteOps(
         rightId: pieceId(clip.id, used, 'b'),
         cutStartMs: atMs,
         cutEndMs: endMs,
+        rightInMs: sourceAt(clip, endMs - start),
       });
       continue;
     }
     if (start < atMs) {
-      ops.push({ kind: 'trim', clip: { ...clip }, to: { track, startMs: start, endMs: atMs } });
+      ops.push({
+        kind: 'trim',
+        clip: { ...clip },
+        to: { track, startMs: start, endMs: atMs, inMs: clip.inMs ?? 0 },
+      });
       continue;
     }
-    ops.push({ kind: 'trim', clip: { ...clip }, to: { track, startMs: endMs, endMs: end } });
+    ops.push({
+      kind: 'trim',
+      clip: { ...clip },
+      to: { track, startMs: endMs, endMs: end, inMs: sourceAt(clip, endMs - start) },
+    });
   }
   return ops;
 }
@@ -452,9 +479,13 @@ export function applyPlacement(
         out = out.filter((clip) => clip.id !== op.clip.id);
         break;
       case 'trim':
-        out = out.map((clip) =>
-          clip.id === op.clip.id ? { ...clip, startMs: op.to.startMs, endMs: op.to.endMs } : clip,
-        );
+        out = out.map((clip) => {
+          if (clip.id !== op.clip.id) return clip;
+          const next: PlacementClip = { ...clip, startMs: op.to.startMs, endMs: op.to.endMs };
+          if (op.to.inMs === undefined) delete next.inMs;
+          else next.inMs = op.to.inMs;
+          return next;
+        });
         break;
       case 'move':
         out = out.map((clip) =>
@@ -468,7 +499,12 @@ export function applyPlacement(
         if (index < 0) break;
         const original = out[index]!;
         const left: PlacementClip = { ...original, id: op.leftId, endMs: op.atMs };
-        const right: PlacementClip = { ...original, id: op.rightId, startMs: op.atMs };
+        const right: PlacementClip = {
+          ...original,
+          id: op.rightId,
+          startMs: op.atMs,
+          ...(op.rightInMs === undefined ? {} : { inMs: op.rightInMs }),
+        };
         out = [...out.slice(0, index), left, right, ...out.slice(index + 1)];
         break;
       }
@@ -477,7 +513,12 @@ export function applyPlacement(
         if (index < 0) break;
         const original = out[index]!;
         const left: PlacementClip = { ...original, id: op.leftId, endMs: op.cutStartMs };
-        const right: PlacementClip = { ...original, id: op.rightId, startMs: op.cutEndMs };
+        const right: PlacementClip = {
+          ...original,
+          id: op.rightId,
+          startMs: op.cutEndMs,
+          ...(op.rightInMs === undefined ? {} : { inMs: op.rightInMs }),
+        };
         out = [...out.slice(0, index), left, right, ...out.slice(index + 1)];
         break;
       }
@@ -508,9 +549,15 @@ export function invertPlacementOps(ops: readonly PlacementOp[]): PlacementOp[] {
         inverted.push({ kind: 'insert', clip: { ...op.clip } });
         break;
       case 'trim':
+        inverted.push({
+          kind: 'trim',
+          clip: { ...op.clip, track: op.to.track, startMs: op.to.startMs, endMs: op.to.endMs },
+          to: { ...spanOf(op.clip), inMs: op.clip.inMs },
+        });
+        break;
       case 'move':
         inverted.push({
-          kind: op.kind,
+          kind: 'move',
           clip: { ...op.clip, track: op.to.track, startMs: op.to.startMs, endMs: op.to.endMs },
           to: spanOf(op.clip),
         });
