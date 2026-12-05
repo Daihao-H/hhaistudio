@@ -2361,6 +2361,7 @@ export const zhCN: Words = {
       enable: '开启此动画（关键帧保留）',
       disable: '关闭此动画（关键帧保留）',
       clear: '清除此通道的全部关键帧',
+      graph: { value: '值', rate: '速率', close: '关闭曲线图' },
       ease: { linear: '线性', 'ease-in': '缓入', 'ease-out': '缓出', 'ease-in-out': '缓入缓出', hold: '保持' },
     },
     applying: '正在保存 film.html…',

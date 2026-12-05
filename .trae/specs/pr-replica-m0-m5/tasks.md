@@ -175,7 +175,7 @@
   - typecheck exit 0（`M1-5-typecheck-20261205.log`）；测试独立 tsc exit 0（`M1-5-test-tsc-20261205.log`）。
 
 ## Task M1-6: 值图/速率图曲线编辑器
-- **Status**: `pending`
+- **Status**: `completed`
 - **Priority**: medium
 - **Depends On**: M1-5
 - **Description**:
@@ -184,9 +184,13 @@
 - **Test Requirements**:
   - `rule` TR-M1-6.1: 拖点和手柄操作生成的通道数据可序列化、可撤销，纯逻辑坐标换算有测试。
   - `rubric` TR-M1-6.2: 曲线编辑可用性；1–5；1=只能显示，3=可拖点但手柄/模式切换不足，5=值图/速率图、手柄和反馈均顺畅；阈值 >=4；证据为截图或 Playwright 走查。
+- **Completion Evidence**:
+  - 纯逻辑：`lib/animation/curve-graph.ts` 提供 `graphX/graphY` 互逆映射、1/60 秒差分速率 `rateAt`、值/速率采样 `graphSamples`、拖点约束 `dragGraphPoint`（时间停在邻点与素材/片段边界，值停在通道范围）、SVG 路径 `graphPath`；`curve-graph.test.ts` 6 项覆盖 linear/hold/bezier、平线窗口与拖点边界。
+  - UI：新增 `components/ValueGraphEditor.tsx`（值/速率切换、网格、曲线、可拖帧、关闭），双击 `KeyframeTrack` 任意通道的关键帧后与 `CurveEditor`（贝塞尔手柄）并排显示；拖拽只在松手时提交一次，走 `commitKeyframeChannel` 序列化，一次 undo 可回退。Effect 参数通道同样可开图；`KeyframeDock` 依其“只读、不是第二写入入口”的既有契约不改为编辑器。
+  - 证据：`M1-6-7-8-tests-20261205.log` 176 项全过；`M1-6-7-8-typecheck-20261205.log`、`M1-6-7-8-test-tsc-20261205.log` exit 0；`KeyframeTrack.test.ts` 覆盖 `<ValueGraphEditor`、单次提交与 `graphSamples`。截图/Playwright 走查由 Q-M1 的 rubric 执行。
 
 ## Task M1-7: 关键帧多选、吸附、导航与右键操作
-- **Status**: `pending`
+- **Status**: `completed`
 - **Priority**: medium
 - **Depends On**: M1-1
 - **Description**:
@@ -194,9 +198,13 @@
 - **Acceptance Criteria Addressed**: AC-3, AC-7
 - **Test Requirements**:
   - `rule` TR-M1-7.1: 多选移动/删除/粘贴、吸附和导航纯逻辑或组件测试通过，undo 快照恢复。
+- **Completion Evidence**:
+  - 纯逻辑：`lib/animation/keyframe-edit.ts` 的 `snapAt`（阈值内最近目标）、`boxIndexes`（双向）、`moveGroup`（等距整体移动并停在未选邻点/边界）、`deleteSelection`（不低于下限）、`copySelection`/`pastePoints`（相对间距、去重、限幅、128 上限）、`neighborAt`；`keyframe-edit.test.ts` 6 项覆盖全部边界。
+  - UI：`KeyframeTrack` 支持 Shift 增删选择、空白拖拽框选、选中帧整体拖动并在 6px 内吸附播放头、`data-keyframe-picked` 高亮、Delete/Backspace 删除所选、右键复制/粘贴/删除/整组插值、头部上一/下一与 ←/→ 导航；每次操作一次提交，撤销由既有 edit 历史恢复。
+  - 证据：`M1-6-7-8-tests-20261205.log` 176 项 + 新增 24 项全过，typecheck/test-tsc exit 0；`KeyframeTrack.test.ts` 断言 Shift、框选、`moveGroup`、`snapAt`、导航与组操作。多选交互的 Playwright 走查由 Q-M1 执行。
 
 ## Task M1-8: 关键帧导出采样一致性
-- **Status**: `pending`
+- **Status**: `completed`
 - **Priority**: high
 - **Depends On**: M1-2, M1-3
 - **Description**:
@@ -204,6 +212,10 @@
 - **Acceptance Criteria Addressed**: AC-3, AC-7
 - **Test Requirements**:
   - `rule` TR-M1-8.1: 至少 linear、hold、bezier 三组参数在采样时刻的导出数据与 `valueAt(t)` 一致；不支持项有明确 note。
+- **Completion Evidence**:
+  - 审计：效果参数由 `fxAnimationsForFilm` 在关键帧与每段 eased 段的 8 个等分点用 `valueAt` 采样为 CSS stops（offset 为时长分数，`offset × duration` 即源秒）；运动通道不另采样，`writeMotion` 写出的 `@keyframes` 就是预览与 ffmpeg 播放的同一份 CSS，`readMotion` 用同一解析器读回；关闭的动画已被 `animatableKeyframeEntries` 排除。
+  - `export-sampling.test.ts` 6 项：linear/hold/bezier 在每个 stop 的导出 brightness 与 `valueAt(t)` 一致（容差为导出 3 位小数精度）；hold 在末点前保持、末点跳变；bezier 段间线性逼近误差 ≤4 参数单位；运动导出对三组曲线做 CSS 往返并逐秒与源 `valueAt` 一致，hold 写为 `steps(1, end)`。
+  - 明确 note：速度关键帧是源时间重映射（`speedCurve`，由渲染/ffmpeg 时间轴读取），音量/声像由音频路径按片段字段求值，均不进入 export-css 的视觉采样，故不在本规则的三组视觉参数范围内。
 
 ## Task Q-M1: M1 独立 QA 门禁
 - **Status**: `pending`

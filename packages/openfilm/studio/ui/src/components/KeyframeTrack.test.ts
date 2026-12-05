@@ -21,29 +21,59 @@ test('diamonds drag on the channel clock, commit on release, and cancel on Escap
 });
 
 test('the context menu copies, pastes, deletes and changes easing; double-click opens the curve editor', () => {
-  assert.match(source, /clipboard = shown\.points\[menu\.index\]/);
+  assert.match(source, /clipboard = copySelection\(shown, group\)/);
   assert.match(source, /void paste\(shown\)/);
-  assert.match(source, /void remove\(shown, menu\.index\)/);
-  assert.match(source, /void ease\(shown, menu\.index, value\)/);
+  assert.match(source, /void remove\(shown, group\)/);
+  assert.match(source, /void ease\(shown, group, value\)/);
   assert.match(source, /onDoubleClick/);
   assert.match(source, /<CurveEditor/);
 });
 
-test('Delete removes the picked point only outside typing fields and Timeline mounts the lane', () => {
+test('Delete removes the picked points only outside typing fields and Timeline mounts the lane', () => {
   assert.match(source, /isTypingTarget\(event\.target\)/);
   assert.match(source, /event\.key !== 'Delete' && event\.key !== 'Backspace'/);
-  assert.match(source, /void remove\(shown, index\)/);
+  assert.match(source, /void remove\(shown, indexes\)/);
   assert.match(timeline, /const keyframeBlock = selectedBlocks\.find/);
   assert.match(timeline, /<KeyframeTrack/);
   assert.match(timeline, /onKeyframeEdit\(keyframeBlock, channel\)/);
 });
 
-test('paste is clamped to the clip and capped, and unsupported curve editors stay closed', () => {
-  assert.match(source, /Math\.min\(limit - 0\.001/);
-  assert.match(source, /while \(points\.length > 128\)/);
-  assert.match(source, /channel\.kind !== 'transform' && channel\.kind !== 'effect'/);
+test('paste keeps the clipboard’s spacing, clamped to the channel and capped', () => {
+  assert.match(source, /pastePoints\(channel, usable, at, boundsOf\(channel\)\)/);
+  assert.match(source, /Math\.max\(boundsOf\(channel\)\.minAt, Math\.min\(boundsOf\(channel\)\.maxAt/);
+  assert.match(source, /delete copy\.ease/);
+});
+
+test('Shift and a lane drag select several frames, and a picked drag moves them together', () => {
+  assert.match(source, /if \(event\.shiftKey\) \{/);
+  assert.match(source, /const group = picked\.includes\(index\) && picked\.length \? picked : \[index\]/);
+  assert.match(source, /moveGroup\(before, group, at - before\.points\[index\]!\.at, boundsOf\(channel\)\)/);
+  assert.match(source, /const startBox = \(event: React\.PointerEvent<HTMLDivElement>/);
+  assert.match(source, /boxIndexes\(channel\.points, latest\.from, latest\.to\)/);
+  assert.match(source, /data-keyframe-box/);
+  assert.match(source, /data-keyframe-picked=/);
+});
+
+test('the playhead snaps and the header navigates between frames', () => {
+  assert.match(source, /snapAt\(at, \[onPlayhead\], 6 \/ pxPerMs\)/);
+  assert.match(source, /neighborAt\(channel\.points/);
+  assert.match(source, /data-keyframe-nav="prev"/);
+  assert.match(source, /data-keyframe-nav="next"/);
+  assert.match(source, /event\.key === 'ArrowRight' \? 1 : -1/);
+});
+
+test('double-click opens a value/rate graph for any channel, and its drag is one commit', () => {
+  assert.match(source, /<ValueGraphEditor/);
+  assert.match(source, /onCommit=\{\(next\) => \{ setDraft\(null\); void commit\(next\); \}\}/);
+  assert.match(source, /boundsOf\(shown\)/);
   assert.match(source, /shown\.kind === 'transform' \|\| shown\.kind === 'effect'/);
-  assert.match(source, /shown\.kind === 'pan'/);
+  const graph = readFileSync(new URL('./ValueGraphEditor.tsx', import.meta.url), 'utf8');
+  assert.match(graph, /data-value-graph=\{mode\}/);
+  assert.match(graph, /data-graph-mode=\{each\}/);
+  assert.match(graph, /dragGraphPoint\(drag\.current\.before/);
+  assert.match(graph, /if \(next\) onCommit\(next\)/);
+  assert.match(graph, /data-graph-point=\{point\.index\}/);
+  assert.match(graph, /graphSamples\(shown, mode, range/);
 });
 
 test('each lane has an animation switch that keeps its frames, and a clear that is its own edit', () => {

@@ -2361,6 +2361,7 @@ export const en = {
       enable: 'Switch this animation on (its keyframes are kept)',
       disable: 'Switch this animation off (its keyframes are kept)',
       clear: 'Clear all keyframes of this channel',
+      graph: { value: 'Value', rate: 'Rate', close: 'Close the graph' },
       ease: { linear: 'Linear', 'ease-in': 'Ease in', 'ease-out': 'Ease out', 'ease-in-out': 'Ease in out', hold: 'Hold' },
     },
     applying: 'Saving film.html…',
