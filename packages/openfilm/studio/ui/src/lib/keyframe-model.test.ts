@@ -237,3 +237,78 @@ test('a clip with nothing keyed has no channels, and an unknown channel writes n
   const orphan: KeyframeChannel = { clipId: 'open', kind: 'effect', key: 'effect.gone.amount', label: 'x', min: 0, max: 1, unit: '', clock: 'source', points: [{ at: 0, value: 1 }] };
   assert.equal(withChannel(clip(), undefined, orphan), null);
 });
+
+/* ── the animation switch (plan M1-4) ── */
+
+test('a switched-off motion channel reads as off, keeps its points, and switching it on writes the animation again', () => {
+  const before = withMotion();
+  const scale = channel(channelsOf(before, keyframes), 'scale');
+  const written = withChannel(before, keyframes, { ...scale, enabled: false });
+  assert.ok(written);
+  assert.match(written.clip.style ?? '', /--kf-off-scale: open--scale 2s linear both/);
+  assert.doesNotMatch(written.clip.style ?? '', /animation: [^;]*open--scale/);
+  const readKeys = { ...keyframes, ...written.keyframes } as unknown as Record<string, string>;
+  const after: ChannelClip = { ...before, ...written.clip };
+  const off = channel(channelsOf(after, readKeys), 'scale');
+  assert.equal(off.enabled, false, 'the channel is drawn, its animation switched off');
+  assert.deepEqual(off.points, scale.points, 'every frame is still there');
+
+  /* switching it back on writes the animation it was, with the same frames and the same seconds */
+  const on = withChannel(after, readKeys, { ...off, enabled: true });
+  assert.ok(on);
+  assert.doesNotMatch(on.clip.style ?? '', /--kf-off-scale/);
+  const onKeys = { ...readKeys, ...on.keyframes } as unknown as Record<string, string>;
+  const back = channel(channelsOf({ ...after, ...on.clip }, onKeys), 'scale');
+  assert.equal(back.enabled, true);
+  assert.deepEqual(back.points, scale.points);
+});
+
+test('clearing a motion channel takes its animation and its off entry away in one write', () => {
+  const before = withMotion();
+  const scale = channel(channelsOf(before, keyframes), 'scale');
+  const off = withChannel(before, keyframes, { ...scale, enabled: false });
+  assert.ok(off);
+  const readKeys = { ...keyframes, ...off.keyframes } as unknown as Record<string, string>;
+  const after: ChannelClip = { ...before, ...off.clip };
+  const cleared = withChannel(after, readKeys, { ...channel(channelsOf(after, readKeys), 'scale'), points: [] });
+  assert.ok(cleared);
+  assert.equal(cleared.keyframes?.['open--scale'], null);
+  assert.doesNotMatch(cleared.clip.style ?? '', /--kf-off-scale|animation: [^;]*open--scale/);
+  /* the other channel stays, its frames and its animation */
+  assert.match(cleared.clip.style ?? '', /open--translate 2s linear both/);
+});
+
+test('an effect parameter switched off keeps its frames and only stops driving the value', () => {
+  const fx = {
+    effects: [{
+      id: 'e1', effectId: 'fixed.brightness', enabled: true, params: { amount: 0.2 },
+      keyframes: { amount: [{ t: 2, value: 0.1 }, { t: 3, value: 0.6 }] },
+      keyframesOff: ['amount'],
+    }],
+  };
+  const off = channel(channelsOf(clip({ fx })), 'effect.e1.amount');
+  assert.equal(off.enabled, false);
+  assert.deepEqual(off.points.map(({ at, value }) => ({ at, value })), [{ at: 2, value: 0.1 }, { at: 3, value: 0.6 }], 'the frames stay');
+  /* switching it on drops only the off list; the frames are the same */
+  const bare = (keys: { t: number; value: unknown }[] | undefined) => keys?.map(({ t, value }) => ({ t, value }));
+  const written = withChannel(clip({ fx }), undefined, { ...off, enabled: true });
+  assert.deepEqual(bare(written?.clip.fx?.effects[0]?.keyframes?.amount), bare(fx.effects[0]!.keyframes.amount));
+  assert.equal(written?.clip.fx?.effects[0]?.keyframesOff, undefined);
+  /* switching it off writes the switch beside the frames it keeps */
+  const again = withChannel(clip({ fx: { effects: [{ ...fx.effects[0]!, keyframesOff: undefined }] } }), undefined, { ...off, enabled: false });
+  assert.deepEqual(again?.clip.fx?.effects[0]?.keyframesOff, ['amount']);
+  assert.deepEqual(bare(again?.clip.fx?.effects[0]?.keyframes?.amount), bare(fx.effects[0]!.keyframes.amount));
+});
+
+test('a cleared effect channel removes its parameter frames — the one undoable clear', () => {
+  const fx = {
+    effects: [{
+      id: 'e1', effectId: 'fixed.brightness', enabled: true, params: { amount: 0.2 },
+      keyframes: { amount: [{ t: 2, value: 0.1 }, { t: 3, value: 0.6 }] },
+    }],
+  };
+  const amount = channel(channelsOf(clip({ fx })), 'effect.e1.amount');
+  const written = withChannel(clip({ fx }), undefined, { ...amount, points: [] });
+  assert.equal(written?.clip.fx?.effects[0]?.keyframes, undefined);
+  assert.equal(written?.clip.fx?.effects[0]?.keyframesOff, undefined);
+});

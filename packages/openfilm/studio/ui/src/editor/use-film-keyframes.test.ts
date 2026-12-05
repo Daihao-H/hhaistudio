@@ -36,6 +36,12 @@ test('a keyframe write is an edit through the chain helpers, never a raw documen
   assert.match(removes, /commitChain\(loc, next, 'effects\.step\.keyframe'\)/);
 });
 
+test('the animation switch is one undoable edit through setParamAnimationInChain', () => {
+  const block = between(useFilm, 'const setParamAnimation = useCallback', 'const setKeyframeEasing = useCallback');
+  assert.match(block, /setParamAnimationInChain\(chain, instId, key, enabled\)/);
+  assert.match(block, /commitChain\(loc, next, 'effects\.step\.animation'\)/);
+});
+
 test('the preview evaluates a keyframed chain at the playhead’s source second', () => {
   const preview = between(useFilm, 'const previewFx = useCallback', 'const setKeyframe = useCallback');
   assert.match(preview, /at\?: number/);

@@ -2,7 +2,7 @@
  * fx ↔ document field conversion. Core film-doc only allows a plain JSON object through; every decision about
  * versions, defaults, unknown ids and malformed instances belongs here (UI layer, never in core).
  *
- * Instances are written with a fixed key order (`id, effectId, enabled, params, keyframes?, label?`) so the
+ * Instances are written with a fixed key order (`id, effectId, enabled, params, keyframes?, keyframesOff?, label?`) so the
  * filmHtml() JSON comparison converges instead of rewriting the same clip forever.
  */
 import { effectDefOf } from './registry.ts';
@@ -57,6 +57,11 @@ function instanceOf(raw: unknown, index: number): EffectInstance | null {
     }
     if (Object.keys(keyframes).length) inst.keyframes = keyframes;
   }
+  /* the animation switch, kept beside the frames: a parameter whose switch is off still has its keyframes */
+  if (Array.isArray(raw.keyframesOff)) {
+    const off = raw.keyframesOff.filter((key): key is string => typeof key === 'string' && key.length > 0);
+    if (off.length) inst.keyframesOff = [...new Set(off)].sort();
+  }
   if (typeof raw.label === 'string') inst.label = raw.label;
   return inst;
 }
@@ -103,6 +108,8 @@ export function chainToField(chain: EffectChain | null | undefined): { effects: 
         params,
       };
       if (inst.keyframes && Object.keys(inst.keyframes).length) out.keyframes = inst.keyframes;
+      const off = inst.keyframesOff?.filter((key) => inst.keyframes?.[key]?.length);
+      if (off?.length) out.keyframesOff = off;
       if (inst.label) out.label = inst.label;
       return out as EffectInstance;
     }),

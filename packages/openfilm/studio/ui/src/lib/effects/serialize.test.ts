@@ -54,7 +54,7 @@ test('default parameters do not reach the document; non-defaults and enabled:fal
 });
 
 test('an old project without fx reads as an empty chain and does not invent a field', () => {
-  const clip = { src: 'a.mp4', style: 'opacity: 0.5', overrides: [{ fade: [0.2, 0] }] };
+  const clip = { src: 'a.mp4', style: 'opacity: 0.5', overrides: [{ fade: [0.2, 0] }] } as { fx?: unknown };
   assert.deepEqual(chainOf(clip), { effects: [] });
   assert.equal(chainToField(chainOf(clip)), null);
 });
@@ -63,4 +63,23 @@ test('malformed instances are skipped rather than throwing', () => {
   const chain = normalizeChain({ effects: [null, { id: 'x' }, 42, { id: 'ok', effectId: 'adjust.hue', params: { amount: 10 } }] });
   assert.deepEqual(chain.effects.map((e: EffectInstance) => e.effectId), ['adjust.hue']);
   assert.deepEqual(migrate({ effects: 'not a list' }), { effects: [] });
+});
+
+test('an animation switch is written beside the frames it keeps, and a dangling one is dropped', () => {
+  const raw = {
+    id: 'a',
+    effectId: 'adjust.brightness',
+    enabled: true,
+    params: { amount: 20 },
+    keyframes: { amount: [{ t: 1, value: 10 }, { t: 2, value: 40 }] },
+    keyframesOff: ['amount'],
+  };
+  const chain = normalizeChain({ effects: [raw] });
+  assert.deepEqual(chain.effects[0], raw, 'the switch reads back exactly as it was written');
+  const field = chainToField(chain)!;
+  assert.deepEqual(field.effects[0], raw);
+  assert.deepEqual(Object.keys(field.effects[0]!), ['id', 'effectId', 'enabled', 'params', 'keyframes', 'keyframesOff']);
+  /* a switch left behind without its frames is not written: there is nothing off */
+  const dangling: EffectInstance = { id: 'b', effectId: 'adjust.brightness', enabled: true, params: {}, keyframesOff: ['amount'] };
+  assert.equal(chainToField({ effects: [dangling] })!.effects[0]!.keyframesOff, undefined);
 });

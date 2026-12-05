@@ -183,3 +183,44 @@ test('a fresh channel is enabled and an empty one has no value', () => {
   empty.enabled = false;
   assert.equal(empty.keyframes.length, 0, 'the switch is not the points');
 });
+
+test('the animation switch keeps every point, so switching back on restores the same curve', () => {
+  const points = [
+    { t: 0, value: 1, easing: presetEasing('ease-in') },
+    { t: 1.5, value: 3, easing: LINEAR_EASING },
+  ];
+  const scale = channel([...points]);
+  const before = scale.snapshot();
+  scale.setEnabled(false);
+  assert.equal(scale.enabled, false);
+  assert.equal(scale.keyframes.length, 2, 'off keeps the frames');
+  assert.deepEqual(scale.keyframes.map((point) => point.t), [0, 1.5]);
+  assert.equal(scale.valueAt(0.75), scale.clone().valueAt(0.75), 'the curve is still readable while off');
+  scale.setEnabled(true);
+  assert.equal(scale.enabled, true);
+  assert.deepEqual(scale.snapshot(), before);
+});
+
+test('a clear is its own operation: it hands back a snapshot one restore puts back exactly', () => {
+  const scale = channel<{ n: number }>([
+    { t: 0, value: { n: 1 }, easing: bezierEasing({ dx: 0.2, dy: 0 }, { dx: 0.8, dy: 1 }) },
+    { t: 2, value: { n: 2 }, easing: LINEAR_EASING },
+  ], { enabled: false });
+  const snapshot = scale.clear();
+  assert.equal(scale.keyframes.length, 0, 'every frame is gone');
+  assert.equal(scale.enabled, false, 'a clear is not a switch: the animation stays off');
+  assert.equal(snapshot.enabled, false);
+  assert.deepEqual(snapshot.keyframes.map((point) => point.t), [0, 2], 'the snapshot holds what the clear took');
+
+  /* the snapshot is a copy: changing the channel afterwards cannot change what undo will put back */
+  scale.keyframes.push({ t: 5, value: { n: 9 }, easing: LINEAR_EASING });
+  scale.restore(snapshot);
+  assert.deepEqual(scale.keyframes.map((point) => point.t), [0, 2]);
+  assert.deepEqual(scale.keyframes.map((point) => (point.value as { n: number }).n), [1, 2]);
+  assert.equal(scale.keyframes[0]!.easing.kind, 'bezier');
+  assert.equal(scale.enabled, false);
+  assert.deepEqual(scale.valueAt(2), scale.clone().valueAt(2));
+  /* a clear of an empty channel changes nothing and still answers with a snapshot */
+  const empty = channel<number>([]);
+  assert.deepEqual(empty.clear(), { enabled: true, keyframes: [] });
+});

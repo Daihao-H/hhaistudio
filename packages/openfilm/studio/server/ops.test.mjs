@@ -54,6 +54,24 @@ test('split into halves the timeline worked out: deep copies, the right one name
   assert.equal(taken.tracks[0].clips[2].id, 'b-b');
 });
 
+test('a split carries a switched-off animation to both halves, its frames under each half’s own name', () => {
+  const switched = {
+    stage: { w: 1920, h: 1080 },
+    tracks: [{ clips: [{ src: 'v.html', id: 'v', time: [0, 4], style: 'animation: v--translate 4s linear both; --kf-off-scale: v--scale 4s linear both' }] }],
+    keyframes: {
+      'v--translate': '0% { translate: 0px 0px } 100% { translate: 100px 0px }',
+      'v--scale': '0% { scale: 1 } 100% { scale: 2 }',
+    },
+  };
+  const f = applyOps(switched, [{ op: 'split', clip: 'v', left: { end: 2 }, right: { at: 2, start: 2 } }]);
+  const [left, right] = f.tracks[0].clips;
+  assert.match(left.style, /--kf-off-scale: v--scale 4s linear both/, 'the left half keeps the switch and the timing');
+  assert.match(right.style, /--kf-off-scale: v-b--scale 2s linear both/, 'the right half names its own keyframes');
+  assert.doesNotMatch(right.style, /animation: [^;]*v-b--scale/, 'still switched off: no animation entry');
+  assert.ok(f.keyframes['v-b--scale'] && f.keyframes['v-b--translate'], 'both bodies exist under the right half’s name');
+  assert.equal(f.keyframes['v--scale'], '0% { scale: 1 } 100% { scale: 2 }', 'the left half’s frames are untouched');
+});
+
 test('volumeCurve: a split rebases both halves to their source trims', () => {
   const curve = [{ at: 0, gainDb: 0, interp: 'hold' }, { at: 2, gainDb: -6, interp: 'easeOut' }, { at: 4, gainDb: 3 }];
   const f = applyOps({ stage: { w: 1920, h: 1080 }, tracks: [{ clips: [{ src: 'a.wav', id: 'a', time: [0, 4], volumeCurve: curve }] }] },

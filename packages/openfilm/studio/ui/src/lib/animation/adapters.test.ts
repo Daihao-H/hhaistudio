@@ -115,3 +115,27 @@ test('the stored easing names survive a commit, and every channel adapts', () =>
     { t: 2, value: 0.9, ease: 'linear' },
   ]);
 });
+
+test('the animation switch adapts: off keeps the points and commits as off, on commits as an animation', () => {
+  /* a clip whose scale animation is switched off, as the producer writes it */
+  const offClip: ChannelClip = {
+    ...clip(),
+    style: 'animation: intro--translate 2s linear both, intro--opacity 2s linear both; --kf-off-scale: intro--scale 2s linear both',
+  };
+  const off = adaptChannel(channelOf(motionChannels(offClip, keyframes), 'scale'), offClip);
+  assert.equal(off.editable.enabled, false);
+  assert.deepEqual(off.editable.keyframes.map((point) => point.t), [0, 2], 'the frames read as they always did');
+  const kept = off.commit(offClip, keyframes);
+  assert.ok(kept);
+  assert.match(kept.clip.style ?? '', /--kf-off-scale: intro--scale 2s linear both/);
+  assert.deepEqual(kept.keyframes?.['intro--scale'], keyframes['intro--scale']);
+
+  /* switching it on through the channel writes the animation again */
+  off.editable.setEnabled(true);
+  const on = off.commit(offClip, keyframes);
+  assert.ok(on);
+  assert.doesNotMatch(on.clip.style ?? '', /--kf-off-scale/);
+  assert.match(on.clip.style ?? '', /animation: [^;]*intro--scale 2s linear both/);
+  const reread = adaptChannel(channelOf(motionChannels({ ...offClip, ...on.clip }, { ...keyframes, ...on.keyframes }), 'scale'), offClip);
+  assert.equal(reread.editable.enabled, true);
+});

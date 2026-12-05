@@ -11,7 +11,7 @@ import { Plus } from 'lucide-react';
 import { useT } from '@/i18n';
 import { Section, openSection } from '../inspector-fields';
 import {
-  FIXED_IDS, acceptsEffectDrag, canAddEffectTo, clearEffectDrag, filmTimeOf, keyframesOf, localSourceFilmTimeOf, localSourceTimeOf, newInstanceId,
+  FIXED_IDS, acceptsEffectDrag, canAddEffectTo, clearEffectDrag, filmTimeOf, isKeyframeOff, keyframesOf, localSourceFilmTimeOf, localSourceTimeOf, newInstanceId,
   peekEffectDrag, previewInstanceOf, readEffectDrag, setKeyframeInChain, sourceTimeOf, withExpanded, updateParam,
 } from '@/lib/effects/index.ts';
 import { fixedParamsOf } from '@/lib/effects/fixed-mapping.ts';
@@ -43,6 +43,8 @@ export type FxPanelActions = {
   /** E-13: keyframe writes are edits (one undo each), `t` a source second on the clip. */
   setKeyframe?: (loc: string, instId: string, key: string, t: number, value: EffectParamValue) => void;
   removeKeyframe?: (loc: string, instId: string, key: string, t: number) => void;
+  /** Plan M1-4: a parameter's animation switch, one edit each; the frames stay in the document either way. */
+  setParamAnimation?: (loc: string, instId: string, key: string, enabled: boolean) => void;
   /** E-15: the selected frame's easing, either a named ease or a hand-shaped curve; one edit per write. */
   setKeyframeEasing?: (loc: string, instId: string, key: string, t: number, easing: { ease?: Keyframe['ease']; curve?: EaseCurve }) => void;
   fixedEdit: (loc: string, id: string, patch: Record<string, EffectParamValue>) => void;
@@ -158,6 +160,11 @@ export function EffectChainPanel({
       onSelect: (key: string) => {
         setKeySel({ instId: inst.id, key });
         setKeyframeSelection({ loc, clipId: typeof clip?.id === 'string' ? clip.id : '', key: `effect.${inst.id}.${key}` });
+      },
+      onEnabledChange: (key: string) => {
+        actions.setParamAnimation?.(loc, inst.id, key, isKeyframeOff(inst, key));
+        setDraft(null);
+        actions.previewFx(loc, null);
       },
     }
     : undefined);

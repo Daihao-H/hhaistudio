@@ -5,7 +5,7 @@
  * E-13: an animatable parameter also carries a diamond that writes (or removes) a keyframe at the playhead, and — once
  * it has any — two arrows that take the playhead to the neighbouring frames.
  */
-import { ChevronLeft, ChevronRight, Diamond, X } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Diamond, Power, X } from 'lucide-react';
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { ColorField, NumField, SelectField, SliderField } from '../inspector-fields';
 import { Tooltip } from '../Tooltip';
@@ -175,9 +175,17 @@ export type KeyframeControls = {
   atKeyframe: boolean;
   hasPrev: boolean;
   hasNext: boolean;
+  /**
+   * The animation switch (plan M1-4): off keeps every keyframe and only stops it driving the value. Absent on a panel
+   * that has no switch, where the parameter simply reads as on.
+   */
+  enabled?: boolean;
   onToggle: () => void;
   onPrev: () => void;
   onNext: () => void;
+  onEnabledChange?: () => void;
+  /** Clear every keyframe of this parameter: a separate, undoable edit, never a side effect of the switch. */
+  onClear?: () => void;
 };
 
 export function EffectParamControl({
@@ -287,6 +295,19 @@ export function EffectParamControl({
             <Diamond size={9} fill={keyframe.atKeyframe ? 'currentColor' : 'none'} />
           </button>
         </Tooltip>
+        {keyframe.count && keyframe.onEnabledChange ? (
+          <Tooltip label={t(keyframe.enabled === false ? 'effects.keyframe.enable' : 'effects.keyframe.disable')}>
+            <button type="button" disabled={disabled}
+              data-fx-animation={keyframe.enabled === false ? 'off' : 'on'}
+              aria-pressed={keyframe.enabled !== false}
+              aria-label={t(keyframe.enabled === false ? 'effects.keyframe.enable' : 'effects.keyframe.disable')}
+              onClick={keyframe.onEnabledChange}
+              className={`flex h-[18px] w-[15px] items-center justify-center rounded disabled:opacity-40 ${
+                keyframe.enabled === false ? 'text-[var(--text-faint)]' : 'text-[var(--accent)]'}`}>
+              <Power size={9} />
+            </button>
+          </Tooltip>
+        ) : null}
         {keyframe.count ? (
           <>
             <button type="button" disabled={disabled || !keyframe.hasPrev} aria-label={t('effects.keyframe.prev')}

@@ -45,3 +45,13 @@ test('paste is clamped to the clip and capped, and unsupported curve editors sta
   assert.match(source, /shown\.kind === 'transform' \|\| shown\.kind === 'effect'/);
   assert.match(source, /shown\.kind === 'pan'/);
 });
+
+test('each lane has an animation switch that keeps its frames, and a clear that is its own edit', () => {
+  assert.match(source, /const switchable = \(channel: KeyframeChannel\): boolean => channel\.kind === 'transform' \|\| channel\.kind === 'effect'/);
+  assert.match(source, /data-keyframe-switch=\{on \? 'on' : 'off'\}/);
+  assert.match(source, /void toggleAnimation\(channel\)/);
+  assert.match(source, /await commit\(\{ \.\.\.channel, enabled: channel\.enabled === false \}\)/);
+  assert.match(source, /timeline\.keyframe\.clear/);
+  assert.match(source, /await commit\(\{ \.\.\.channel, points: \[\] \}\)/);
+  assert.match(source, /data-keyframe-enabled=\{on \? 'on' : 'off'\}/);
+});

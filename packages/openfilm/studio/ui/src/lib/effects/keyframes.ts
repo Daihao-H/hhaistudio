@@ -43,9 +43,22 @@ export function keyframesOf(inst: EffectInstance, key: string): Keyframe[] {
   return isAnimatableKey(inst, key) ? [...(inst.keyframes?.[key] ?? [])].sort((a, b) => a.t - b.t) : [];
 }
 
+/**
+ * Whether the parameter's animation switch is off (plan M1-4): its frames are still stored and drawn, and only stop
+ * driving the value. A parameter with no frames is not off — there is nothing to switch.
+ */
+export function isKeyframeOff(inst: EffectInstance, key: string): boolean {
+  return (inst.keyframesOff?.includes(key) ?? false) && (inst.keyframes?.[key]?.length ?? 0) > 0;
+}
+
+/** Every stored keyframe list, the switched-off ones included: what an editor draws. */
+export function keyframeEntries(inst: EffectInstance): [string, Keyframe[]][] {
+  return Object.entries(inst.keyframes ?? {}).filter(([key, points]) => points.length > 0 && isAnimatableKey(inst, key));
+}
+
 /** The stored keyframe entries that can affect preview and export. */
 export function animatableKeyframeEntries(inst: EffectInstance): [string, Keyframe[]][] {
-  return Object.entries(inst.keyframes ?? {}).filter(([key, points]) => points.length > 0 && isAnimatableKey(inst, key));
+  return keyframeEntries(inst).filter(([key]) => !isKeyframeOff(inst, key));
 }
 
 export function hasKeyframes(inst: EffectInstance): boolean {
@@ -147,6 +160,8 @@ export function isLinearCurve(curve: EaseCurve): boolean {
  * evaluator the curve editor and export sampling share. Kept for old callers and the M1-2 dual-run snapshot.
  */
 export function valueAt(inst: EffectInstance, key: string, t: number): number {
+  /* the animation switch is off: the parameter holds its own value, its frames kept for when it is on again */
+  if (isKeyframeOff(inst, key)) return numberOr(inst.params[key], defaultNumber(inst.effectId, key));
   const points = keyframesOf(inst, key);
   const fallback = defaultNumber(inst.effectId, key);
   if (!points.length) return fallback;
@@ -282,7 +297,11 @@ function withPoints(inst: EffectInstance, key: string, points: Keyframe[]): Effe
   const keyframes = { ...(inst.keyframes ?? {}) };
   if (points.length) keyframes[key] = points;
   else delete keyframes[key];
-  return Object.keys(keyframes).length ? { ...inst, keyframes } : { ...inst, keyframes: undefined };
+  const off = inst.keyframesOff?.filter((each) => keyframes[each]?.length);
+  const next: EffectInstance = Object.keys(keyframes).length ? { ...inst, keyframes } : { ...inst, keyframes: undefined };
+  if (off?.length) next.keyframesOff = off;
+  else delete next.keyframesOff;
+  return next;
 }
 
 /** One instance replaced in a chain (the chain itself when that instance is not there or the change is a no-op). */
@@ -305,6 +324,51 @@ export function setKeyframeInChain(chain: EffectChain, instId: string, key: stri
 /** A chain without that keyframe; the parameter keeps its static value once no keyframe is left. */
 export function removeKeyframeInChain(chain: EffectChain, instId: string, key: string, t: number): EffectChain {
   return withInstance(chain, instId, (inst) => removeKeyframe(inst, key, t));
+}
+
+/**
+ * One parameter's animation switched on or off (plan M1-4). Off keeps every frame, so switching it back on restores the
+ * animation exactly; a parameter with no frames has nothing to switch and is handed back unchanged.
+ */
+export function setParamAnimation(inst: EffectInstance, key: string, enabled: boolean): EffectInstance {
+  if (!isAnimatableKey(inst, key) || !(inst.keyframes?.[key]?.length)) return inst;
+  const off = new Set(inst.keyframesOff ?? []);
+  if (enabled) off.delete(key);
+  else off.add(key);
+  const next = [...off].filter((each) => (inst.keyframes?.[each]?.length ?? 0) > 0).sort();
+  const before = [...(inst.keyframesOff ?? [])].sort();
+  if (next.length === before.length && next.every((each, i) => each === before[i])) return inst;
+  if (!next.length) {
+    const copy: EffectInstance = { ...inst };
+    delete copy.keyframesOff;
+    return copy;
+  }
+  return { ...inst, keyframesOff: next };
+}
+
+/** A chain with one parameter's animation switched on or off — the write the inspector's switch makes. */
+export function setParamAnimationInChain(chain: EffectChain, instId: string, key: string, enabled: boolean): EffectChain {
+  return withInstance(chain, instId, (inst) => setParamAnimation(inst, key, enabled));
+}
+
+/**
+ * One parameter's frames cleared (plan M1-4): a separate operation from the switch, so nothing is cleared by turning an
+ * animation off. The parameter keeps its static value; the caller records the edit, which one undo takes back.
+ */
+export function clearKeyframes(inst: EffectInstance, key: string): EffectInstance {
+  if (!inst.keyframes?.[key]?.length && !inst.keyframesOff?.includes(key)) return inst;
+  const keyframes = { ...(inst.keyframes ?? {}) };
+  delete keyframes[key];
+  const off = (inst.keyframesOff ?? []).filter((each) => each !== key);
+  const next: EffectInstance = { ...inst, keyframes: Object.keys(keyframes).length ? keyframes : undefined };
+  if (off.length) next.keyframesOff = off;
+  else delete next.keyframesOff;
+  return next;
+}
+
+/** A chain with one parameter's frames cleared. */
+export function clearKeyframesInChain(chain: EffectChain, instId: string, key: string): EffectChain {
+  return withInstance(chain, instId, (inst) => clearKeyframes(inst, key));
 }
 
 /**

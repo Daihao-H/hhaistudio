@@ -6,7 +6,7 @@
  */
 import { FILM_FILE, clipFade, clipIdFor, clipKind, clipSpeed, kindOf, validFxPresets } from '../../src/film-doc.mjs';
 import { checkVolumeCurve, volumeCurveWindow } from '../../src/volume-curve.mjs';
-import { MOTION_PROPS, animationsOf, motionName, readMotion, shiftMotion, withAnimations, writeMotion } from '../../src/clip-motion.mjs';
+import { MOTION_PROPS, animationsOf, motionName, readMotion, readMotionOff, readMotionOffEntries, shiftMotion, withAnimations, withMotionOff, writeMotion } from '../../src/clip-motion.mjs';
 import { plainTrack } from './track-layout.mjs';
 
 /** @typedef {{ src: string, id: string, [field: string]: unknown }} Clip */
@@ -353,11 +353,14 @@ export const CLIP_LENGTH = '--clip-length';
  */
 function splitMotion(/** @type {FilmValue} */ value, /** @type {Clip} */ clip, /** @type {Clip} */ right) {
   const motion = readMotion(/** @type {{ id: string, style?: string }} */ (clip), value.keyframes);
-  if (!Object.keys(motion).length) return;
+  /* a switched-off animation keeps the clip's frames in its style: the right half gets them too, moved the same way */
+  const off = readMotionOff(/** @type {{ id: string, style?: string }} */ (clip), value.keyframes);
+  if (!Object.keys(motion).length && !Object.keys(off).length) return;
   const own = new Set(MOTION_PROPS.map((p) => motionName(clip.id, p)));
   const style = withAnimations(/** @type {string | undefined} */ (right.style), animationsOf(/** @type {string | undefined} */ (right.style)).filter((e) => !own.has(e.split(/\s+/)[0])));
-  const shifted = shiftMotion(motion, -(Number(right.at ?? 0) - Number(clip.at ?? 0)));
-  const written = writeMotion({ id: right.id, style }, shifted);
+  const dt = -(Number(right.at ?? 0) - Number(clip.at ?? 0));
+  const shifted = { ...shiftMotion(motion, dt), ...shiftMotion(off, dt) };
+  const written = writeMotion({ id: right.id, style }, shifted, /** @type {import('../../src/clip-motion.mjs').MotionProp[]} */ (Object.keys(off)));
   if (written.style) right.style = written.style; else delete right.style;
   value.keyframes = { ...value.keyframes };
   for (const [n, b] of Object.entries(written.keyframes)) if (b != null) value.keyframes[n] = b;
@@ -385,6 +388,23 @@ function ownMotion(/** @type {FilmValue} */ value) {
       return [mine, ...rest].join(' ');
     });
     if (changed) clip.style = withAnimations(/** @type {string | undefined} */ (clip.style), next);
+    /* a switched-off animation names keyframes of its own too: a copy's are renamed, and none reads as unused */
+    const off = readMotionOffEntries(/** @type {{ id: string, style?: string }} */ (clip));
+    const nextOff = { ...off };
+    let offChanged = false;
+    for (const prop of MOTION_PROPS) {
+      const entry = off[prop];
+      if (!entry) continue;
+      const [name, ...rest] = entry.split(/\s+/);
+      const m = own.exec(name);
+      if (!m || m[1] === clip.id || value.keyframes?.[name] == null) { used.add(name); continue; }
+      const mine = `${clip.id}--${m[2]}`;
+      /** @type {Record<string, string>} */ (value.keyframes)[mine] ??= /** @type {Record<string, string>} */ (value.keyframes)[name];
+      used.add(mine);
+      nextOff[prop] = [mine, ...rest].join(' ');
+      offChanged = true;
+    }
+    if (offChanged) clip.style = withMotionOff(/** @type {string | undefined} */ (clip.style), nextOff);
   }
   /* Studio's own (a clip's keyframes, the library's presets) go when nothing moves by them */
   for (const name of Object.keys(value.keyframes)) if ((own.test(name) || /^motion-(in|out|loop)-/.test(name)) && !used.has(name)) delete value.keyframes[name];

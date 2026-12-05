@@ -5,7 +5,7 @@
  * then how long the one on takes (In and Out together fit in the clip).
  */
 import * as React from 'react';
-import { Ban, Diamond } from 'lucide-react';
+import { Ban, Diamond, Power } from 'lucide-react';
 import { useLanguage, useT } from '@/i18n';
 import { nameOf, useLibraryIndex, type LibraryItem } from '@/lib/library';
 import { cardBody, clipMotions, PRESET_SLOTS, type Preset, type PresetSlot } from '@/lib/clip-presets';
@@ -134,6 +134,16 @@ export function ClipMotionSection({ host }: { host: ClipMotionHost }) {
               <div key={field.key} className="flex items-center gap-1" data-transform-keyframe={field.key}>
                 <div className="min-w-0 flex-1"><NumField label={field.label} value={value} min={field.min} max={field.max} step={field.key === 'opacity' ? 0.01 : 0.1} unit={field.unit}
                   onCommit={(next) => writeTransform(field, next)} /></div>
+                {channel ? (
+                  <button type="button" data-transform-switch={channel.enabled === false ? 'off' : 'on'} aria-pressed={channel.enabled !== false}
+                    aria-label={t(channel.enabled === false ? 'timeline.keyframe.enable' : 'timeline.keyframe.disable')}
+                    title={t(channel.enabled === false ? 'timeline.keyframe.enable' : 'timeline.keyframe.disable')}
+                    onClick={() => host.commitKeyframe({ ...channel, enabled: channel.enabled === false })}
+                    className={`flex h-[18px] w-[15px] shrink-0 items-center justify-center rounded ${
+                      channel.enabled === false ? 'text-[var(--text-faint)]' : 'text-[var(--accent)]'}`}>
+                    <Power size={9} />
+                  </button>
+                ) : null}
                 <button type="button" aria-label={t(near ? 'effects.keyframe.remove' : 'effects.keyframe.add')} title={t(near ? 'effects.keyframe.remove' : 'effects.keyframe.add')}
                   onClick={() => {
                     if (!channel) { writeTransform(field, value); return; }

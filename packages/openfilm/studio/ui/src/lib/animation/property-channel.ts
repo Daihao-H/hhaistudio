@@ -37,6 +37,16 @@ export interface ChannelInit<V> {
 }
 
 /**
+ * What a clear takes away (plan M1-4): the points and the animation switch, copied rather than shared, so one undo — or
+ * switching an animation back on — can put the channel back exactly as it was. Clearing is its own operation: the
+ * switch never takes points away.
+ */
+export interface ChannelSnapshot<V> {
+  enabled: boolean;
+  keyframes: PropertyKeyframePoint<V>[];
+}
+
+/**
  * An editable channel of one property. Every operation is in place, as `PropertyChannel` declares; `clone` is the
  * copy that a clipboard, an undo snapshot or a second clip holds.
  */
@@ -143,9 +153,44 @@ export class EditableChannel<V> implements PropertyChannel<V> {
     })));
   }
 
+  /**
+   * The animation switch (plan M1-4): false keeps every point and only stops them driving the value, so switching it
+   * back on restores the animation exactly. A caller that evaluates a channel checks this before it reads `valueAt`.
+   */
+  setEnabled(enabled: boolean): void {
+    this.enabled = enabled !== false;
+  }
+
+  /** What this channel holds, as a copy: the snapshot a clear hands back and an undo keeps. */
+  snapshot(): ChannelSnapshot<V> {
+    return {
+      enabled: this.enabled,
+      keyframes: this.keyframes.map((point) => ({ t: point.t, value: cloneValue(point.value), easing: cloneEasing(point.easing) })),
+    };
+  }
+
+  /**
+   * Take every point away and hand back what was there. Its own operation, never a side effect of the switch: a clear
+   * is an edit a caller records, so one undo puts the points back.
+   */
+  clear(): ChannelSnapshot<V> {
+    const snapshot = this.snapshot();
+    this.keyframes = [];
+    return snapshot;
+  }
+
+  /** Put a snapshot back, switch and points alike; a later point at the same time wins, as a paste does. */
+  restore(snapshot: ChannelSnapshot<V>): void {
+    this.enabled = snapshot.enabled !== false;
+    this.keyframes = sortUnique(snapshot.keyframes.map((point) => ({
+      t: point.t,
+      value: cloneValue(point.value),
+      easing: cloneEasing(point.easing),
+    })));
+  }
+
   /** The film second a channel second is shown at (identity when the channel has no clip). */
-  toFilm(t: number): number {
-    return this.clip ? filmSecondsOf(this.clip, this.clock, t) : t;
+  toFilm(t: number): number {    return this.clip ? filmSecondsOf(this.clip, this.clock, t) : t;
   }
 
   /** The channel second a film second names, the inverse of `toFilm`. */

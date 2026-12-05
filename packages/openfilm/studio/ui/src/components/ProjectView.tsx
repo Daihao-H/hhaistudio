@@ -4259,6 +4259,7 @@ export function ProjectView({ projectId, onProject, onLeave }: {
     setKeyframe: film.fx.setKeyframe,
     removeKeyframe: film.fx.removeKeyframe,
     setKeyframeEasing: film.fx.setKeyframeEasing,
+    setParamAnimation: film.fx.setParamAnimation,
     fixedEdit: film.commitFixed,
     keyframeClip: (loc) => {
       const block = blocksRef.current.find((item) => item.loc === loc);

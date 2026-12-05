@@ -1,6 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { animationsOf, readMotion, shiftMotion, valueAt, withAnimations, withPreset, writeMotion } from './clip-motion.mjs';
+import {
+  animationsOf, readMotion, readMotionOff, readMotionOffEntries, shiftMotion, valueAt, withAnimations, withMotionOff, withPreset, writeMotion,
+} from './clip-motion.mjs';
 
 const clip = { id: 'intro', style: 'object-fit: cover; animation: shake .3s linear both' };
 const motion = {
@@ -15,6 +17,36 @@ test('keyframes are written one animation a property, at seconds of the clip, ot
   assert.equal(keyframes['intro--rotate'], null);
   /* and read back as they were */
   assert.deepEqual(readMotion({ id: 'intro', style }, keyframes), motion);
+});
+
+test('a switched-off animation keeps its keyframes and timing in the style, and switching it on writes it back', () => {
+  const off = writeMotion(clip, motion, ['scale']);
+  assert.match(off.style, /--kf-off-scale: intro--scale 2s linear both/);
+  assert.doesNotMatch(off.style, /animation: [^;]*intro--scale/);
+  /* the frames stay in the film's @keyframes: the switch takes nothing away */
+  assert.equal(off.keyframes['intro--scale'], '/* held */ 0% { scale: 1 } 25% { scale: 1; animation-timing-function: cubic-bezier(0, 0, 0.58, 1) } 100% { scale: 1.2 }');
+  assert.deepEqual(readMotion({ id: 'intro', style: off.style }, off.keyframes), { translate: motion.translate });
+  assert.deepEqual(readMotionOff({ id: 'intro', style: off.style }, off.keyframes), { scale: motion.scale });
+  assert.deepEqual(readMotionOffEntries({ id: 'intro', style: off.style }), { scale: 'intro--scale 2s linear both' });
+
+  /* on again: the same animation, at the same seconds and with the same frames */
+  const on = writeMotion({ id: 'intro', style: off.style }, motion, []);
+  assert.match(on.style, /animation: [^;]*intro--scale 2s linear both/);
+  assert.doesNotMatch(on.style, /--kf-off-scale/);
+  assert.deepEqual(readMotion({ id: 'intro', style: on.style }, { ...off.keyframes, ...on.keyframes }), motion);
+
+  /* a property whose frames are gone leaves no switched-off entry behind */
+  const cleared = writeMotion({ id: 'intro', style: off.style }, { translate: motion.translate }, []);
+  assert.doesNotMatch(cleared.style, /--kf-off-scale/);
+  assert.equal(cleared.keyframes['intro--scale'], null);
+  assert.equal(withMotionOff('object-fit: cover', {}), 'object-fit: cover');
+});
+
+test('a preset animation is not an off entry: before and after a switch it stays as it was', () => {
+  const style = 'object-fit: cover; animation: motion-in-zoom 0.5s ease-out backwards, intro--scale 2s linear both';
+  const off = writeMotion({ id: 'intro', style }, { scale: motion.scale }, ['scale']);
+  assert.match(off.style, /^object-fit: cover; animation: motion-in-zoom 0\.5s ease-out backwards; --kf-off-scale: intro--scale 2s linear both$/);
+  assert.deepEqual(animationsOf(off.style), ['motion-in-zoom 0.5s ease-out backwards']);
 });
 
 test('a property holds its last value after its final keyframe', () => {

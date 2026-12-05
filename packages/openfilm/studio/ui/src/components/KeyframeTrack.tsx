@@ -1,6 +1,6 @@
 /** One timeline lane for every keyframed value of the selected clip, drawn on the film clock. */
 import * as React from 'react';
-import { Diamond } from 'lucide-react';
+import { Diamond, Power } from 'lucide-react';
 import { useT } from '@/i18n';
 import {
   channelSecondsOf, channelsOf, filmSecondsOf, pointsOnFilm,
@@ -13,6 +13,9 @@ import { CurveEditor } from './effects/CurveEditor';
 import { isTypingTarget } from './typing-target';
 
 let clipboard: KeyframePoint | null = null;
+
+/** The channels whose model keeps an animation switch (the clip's motion and an effect parameter's frames). */
+const switchable = (channel: KeyframeChannel): boolean => channel.kind === 'transform' || channel.kind === 'effect';
 
 const effectPointOf = (point: KeyframePoint): Keyframe => {
   if (point.ease?.startsWith('cubic-bezier(')) {
@@ -107,6 +110,18 @@ export function KeyframeTrack({
     setMenu(null); setDraft(null);
     await commit(next);
   }, [commit]);
+  /* Plan M1-4: the animation switch keeps every frame and only stops them driving the value; a clear is its own edit,
+     so one undo puts the frames back. Both are refused where the model keeps no switch. */
+  const toggleAnimation = React.useCallback(async (channel: KeyframeChannel) => {
+    if (!switchable(channel)) return;
+    setDraft(null); setMenu(null);
+    await commit({ ...channel, enabled: channel.enabled === false });
+  }, [commit]);
+  const clearAll = React.useCallback(async (channel: KeyframeChannel) => {
+    if (!switchable(channel) || !channel.points.length) return;
+    setDraft(null); setMenu(null); setCurve(null);
+    await commit({ ...channel, points: [] });
+  }, [commit]);
 
   React.useEffect(() => {
     const onKey = (event: KeyboardEvent): void => {
@@ -171,6 +186,7 @@ export function KeyframeTrack({
     { id: 'paste', label: t('timeline.keyframe.paste'), disabled: !clipboard || shown.kind === 'pan', onSelect: () => void paste(shown) },
     { id: 's1', separator: true as const },
     { id: 'delete', label: t('effects.keyframe.delete'), disabled: shown.kind === 'pan' || shown.points.length <= 2, onSelect: () => void remove(shown, menu.index) },
+    { id: 'clear', label: t('timeline.keyframe.clear'), disabled: !switchable(shown) || !shown.points.length, onSelect: () => void clearAll(shown) },
     ...(shown.kind === 'volume' || shown.kind === 'transform' || shown.kind === 'effect' ? [
       { id: 's2', separator: true as const },
       ...(['linear', 'ease-in', 'ease-out', 'ease-in-out', ...(shown.kind === 'volume' ? ['hold'] : [])].map((value) => ({
@@ -192,12 +208,22 @@ export function KeyframeTrack({
         {channels.map((channel) => {
           const points = pointsOnFilm(clip, channel);
           const isSelected = channel.key === active?.key;
+          const on = channel.enabled !== false;
           return (
-            <div key={channel.key} data-keyframe-channel={channel.key}
-              className={`flex h-[18px] items-stretch text-[10px] ${isSelected ? 'bg-[color-mix(in_srgb,var(--accent)_10%,transparent)]' : ''}`}>
+            <div key={channel.key} data-keyframe-channel={channel.key} data-keyframe-enabled={on ? 'on' : 'off'}
+              className={`flex h-[18px] items-stretch text-[10px] ${isSelected ? 'bg-[color-mix(in_srgb,var(--accent)_10%,transparent)]' : ''} ${on ? '' : 'opacity-60'}`}>
               <button type="button" onClick={() => selectChannel(channel)} disabled={disabled}
-                className={`w-[112px] shrink-0 truncate border-r px-2 text-left ${isSelected ? 'text-[var(--accent)]' : 'text-[var(--text-muted)]'}`}
+                className={`w-[104px] shrink-0 truncate border-r px-2 text-left ${isSelected ? 'text-[var(--accent)]' : 'text-[var(--text-muted)]'}`}
                 style={{ borderColor: 'var(--border)' }} title={channel.label}>{channel.label}</button>
+              <button type="button" disabled={disabled || !switchable(channel)} onClick={() => void toggleAnimation(channel)}
+                data-keyframe-switch={on ? 'on' : 'off'} aria-pressed={on}
+                aria-label={t(on ? 'timeline.keyframe.disable' : 'timeline.keyframe.enable')}
+                title={t(on ? 'timeline.keyframe.disable' : 'timeline.keyframe.enable')}
+                className={`flex w-[18px] shrink-0 items-center justify-center border-r disabled:opacity-30 ${
+                  on ? 'text-[var(--accent)]' : 'text-[var(--text-faint)]'}`}
+                style={{ borderColor: 'var(--border)' }}>
+                <Power size={9} />
+              </button>
               <div className="relative min-w-0 flex-1" style={{ width: widthMs * pxPerMs }}>
                 <div className="absolute inset-y-0 w-px bg-[var(--text)] opacity-60" style={{ left: (playheadMs - leftMs) * pxPerMs }} />
                 {points.map((point, index) => {

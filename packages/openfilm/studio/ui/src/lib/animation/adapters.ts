@@ -38,7 +38,7 @@ export function adaptChannel(source: KeyframeChannel, clip?: ChannelClip): Adapt
     value: point.value,
     easing: easingAt(source.points, index),
   }));
-  const editable = createChannel<number>({ prop: source.key, keyframes: points, clock: source.clock, clip });
+  const editable = createChannel<number>({ prop: source.key, enabled: source.enabled !== false, keyframes: points, clock: source.clock, clip });
   return {
     source,
     editable,
@@ -47,7 +47,9 @@ export function adaptChannel(source: KeyframeChannel, clip?: ChannelClip): Adapt
         const ease = easeAt(editable.keyframes, index);
         return { at: point.t, value: point.value, ...(ease ? { ease } : {}) };
       });
-      return withChannel(clipIn, keyframesIn, { ...source, points: written });
+      return withChannel(clipIn, keyframesIn, {
+        ...source, points: written, enabled: editable.enabled,
+      });
     },
   };
 }

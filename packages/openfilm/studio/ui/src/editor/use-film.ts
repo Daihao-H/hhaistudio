@@ -22,7 +22,7 @@ import {
   add as addFx, applyPreset as applyFxPreset, chainAt, chainOf, chainToField, composeFxCss, deletePreset as deleteFxPreset,
   emptyChain, fixedEditsOf, insertAt as insertAtFx, presetById, readPresets, remove as removeFx,
   removeKeyframeInChain, renamePreset as renameFxPreset, reorder as reorderFx, reset as resetFx, savePreset as saveFxPreset,
-  setEasingInChain, setKeyframeInChain, sourceTimeOf, toggle as toggleFx, updateParam as updateFxParam,
+  setEasingInChain, setKeyframeInChain, setParamAnimationInChain, sourceTimeOf, toggle as toggleFx, updateParam as updateFxParam,
   type EaseCurve, type EffectChain, type EffectParamValue, type EffectPresets, type Keyframe,
 } from '../lib/effects/index.ts';
 import { studioHost } from '../lib/host';
@@ -499,6 +499,12 @@ export function useFilm(projectId: string, initial: FilmState | null, onChange: 
     const next = removeKeyframeInChain(chain, instId, key, t);
     if (next !== chain) commitChain(loc, next, 'effects.step.keyframe');
   }, [commitChain, getChain]);
+  /** Plan M1-4: a parameter's animation switch is one edit; its frames stay in the document, so undo only flips it back. */
+  const setParamAnimation = useCallback((loc: string, instId: string, key: string, enabled: boolean) => {
+    const chain = getChain(loc);
+    const next = setParamAnimationInChain(chain, instId, key, enabled);
+    if (next !== chain) commitChain(loc, next, 'effects.step.animation');
+  }, [commitChain, getChain]);
   /** E-15: a curve drag is one edit, like a keyframe write, so a single undo takes the whole drag back. */
   const setKeyframeEasing = useCallback(
     (loc: string, instId: string, key: string, t: number, easing: { ease?: Keyframe['ease']; curve?: EaseCurve }) => {
@@ -522,7 +528,7 @@ export function useFilm(projectId: string, initial: FilmState | null, onChange: 
     /* FX state bridge: every write above goes through edit(); previewFx deliberately does not. */
     fx: {
       getChain, commitChain, addEffect, addEffectAt, removeEffect, toggleEffect, resetEffect, reorderEffects,
-      updateParam, previewFx, setKeyframe, removeKeyframe, setKeyframeEasing,
+      updateParam, previewFx, setKeyframe, removeKeyframe, setKeyframeEasing, setParamAnimation,
       getPresets, savePreset, applyPreset, deletePreset, renamePreset,
     },
     commitFixed, setFxPreview,

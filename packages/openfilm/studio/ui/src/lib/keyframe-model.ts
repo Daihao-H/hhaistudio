@@ -23,11 +23,11 @@
  *
  * Pure: no DOM, no React, no writes — the same functions the timeline shows and the server writes from.
  */
-import { readMotion, valueAt as motionAt, writeMotion, type Key, type Motion, type MotionProp } from '../../../../src/clip-motion.mjs';
+import { MOTION_PROPS, readMotion, readMotionOff, valueAt as motionAt, writeMotion, type Key, type Motion, type MotionProp } from '../../../../src/clip-motion.mjs';
 import { SPEED_MAX, SPEED_MIN } from '../../../../src/film-doc.mjs';
 import { easeFraction, GAIN_DB_MAX, GAIN_DB_MIN } from '../../../../src/volume-curve.mjs';
 import { sampleTimeRemap, type ClipTimeRemap, type TimeRemapKeyframe } from '../../../../src/time-remap.mjs';
-import { animatableKeyframeEntries, bezierAt, EASE_CURVES, filmTimeOf, localSourceFilmTimeOf, localSourceTimeOf, sourceTimeOf, type KeyframeClip } from './effects/keyframes.ts';
+import { bezierAt, clearKeyframes, EASE_CURVES, filmTimeOf, isKeyframeOff, keyframeEntries, localSourceFilmTimeOf, localSourceTimeOf, sourceTimeOf, type KeyframeClip } from './effects/keyframes.ts';
 import type { EaseCurve, EffectInstance, Keyframe } from './effects/model.ts';
 import { effectDefOf } from './effects/registry.ts';
 
@@ -70,6 +70,11 @@ export interface KeyframeChannel {
   /** The unit shown beside the value: `px`, `deg`, `dB`, `×`, `s`, or none. */
   unit: string;
   clock: KeyframeClock;
+  /**
+   * The animation switch (plan M1-4): false keeps the points, so they can be switched back on and lose nothing, and
+   * stops them driving the value. A model with no switch of its own reads as on.
+   */
+  enabled?: boolean;
   /** Oldest first, on the channel's own clock. */
   points: readonly KeyframePoint[];
 }
@@ -189,36 +194,39 @@ export function channelsOf(clip: ChannelClip, keyframes?: Record<string, string>
   return out;
 }
 
-/** The motion channels of a clip: one per value it keys, on the clip's own clock. */
+/** The motion channels of a clip: one per value it keys, on the clip's own clock. A switched-off animation is a channel
+ *  with `enabled: false`, so its frames stay drawn and editable and only stop moving the picture. */
 export function motionChannels(clip: ChannelClip, keyframes?: Record<string, string>): KeyframeChannel[] {
   const clipId = clip.id ?? '';
   /* an animation is named `<clip id>--<property>`: without an id nothing can name one */
   if (!clipId) return [];
   const motion = readMotion({ id: clipId, style: clip.style }, keyframes);
+  const off = readMotionOff({ id: clipId, style: clip.style }, keyframes);
   const out: KeyframeChannel[] = [];
-  const push = (prop: MotionProp, key: string, label: string, points: KeyframePoint[]): void => {
+  const push = (prop: MotionProp, key: string, label: string, points: KeyframePoint[], enabled = true): void => {
     if (!points.length) return;
     const range = MOTION_RANGE[prop];
-    out.push({ clipId, kind: 'transform', key, label, min: range.min, max: range.max, unit: range.unit, clock: 'clip', points });
+    out.push({ clipId, kind: 'transform', key, label, min: range.min, max: range.max, unit: range.unit, clock: 'clip', enabled, points });
   };
   for (const prop of ['translate', 'scale', 'rotate', 'opacity'] as const) {
-    const keys = motion[prop] ?? [];
+    const keys = motion[prop] ?? off[prop] ?? [];
     if (!keys.length) continue;
+    const enabled = !off[prop];
     if (prop === 'translate') {
       /* the two axes are one animation: each is a channel of its own, so a value stays a number */
       const axis = (index: 0 | 1): KeyframePoint[] => keys.map((key) => {
         const value = Array.isArray(key.v) ? key.v[index] : 0;
         return { at: key.t, value, ...(key.ease ? { ease: key.ease } : {}) };
       });
-      push(prop, 'translate.x', 'translate x', axis(0));
-      push(prop, 'translate.y', 'translate y', axis(1));
+      push(prop, 'translate.x', 'translate x', axis(0), enabled);
+      push(prop, 'translate.y', 'translate y', axis(1), enabled);
       continue;
     }
     push(prop, prop, prop, keys.map((key) => ({
       at: key.t,
       value: Array.isArray(key.v) ? key.v[0] : key.v,
       ...(key.ease ? { ease: key.ease } : {}),
-    })));
+    })), enabled);
   }
   return out;
 }
@@ -285,7 +293,7 @@ export function panChannelOf(clip: ChannelClip): KeyframeChannel | null {
 export function effectChannels(clip: ChannelClip): KeyframeChannel[] {
   const out: KeyframeChannel[] = [];
   for (const inst of clip.fx?.effects ?? []) {
-    for (const [param, keys] of animatableKeyframeEntries(inst as EffectInstance)) {
+    for (const [param, keys] of keyframeEntries(inst as EffectInstance)) {
       const points: KeyframePoint[] = [];
       for (const key of keys) {
         if (typeof key.value !== 'number' || !Number.isFinite(key.value)) continue;
@@ -303,6 +311,7 @@ export function effectChannels(clip: ChannelClip): KeyframeChannel[] {
         max: spec?.max ?? Number.MAX_VALUE,
         unit: spec?.unit ?? '',
         clock: 'source',
+        enabled: !isKeyframeOff(inst as EffectInstance, param),
         points,
       });
     }
@@ -468,7 +477,10 @@ function writeMotionChannel(
   if (!clipId) return null;
   const [prop, axis] = channel.key.split('.') as [MotionProp, 'x' | 'y' | undefined];
   const before = readMotion({ id: clipId, style: clip.style }, keyframes);
-  const old = before[prop] ?? [];
+  const off = readMotionOff({ id: clipId, style: clip.style }, keyframes);
+  /* every property the clip keys, switched off or not, so a write of one leaves the others exactly as they were */
+  const motion: Motion = { ...before, ...off };
+  const old = motion[prop] ?? [];
   const range = MOTION_RANGE[prop];
   const keys: Key[] = [];
   for (const point of [...channel.points].sort((a, b) => a.at - b.at)) {
@@ -486,11 +498,13 @@ function writeMotionChannel(
     }
     keys.push({ t: at, v: written, ...(point.ease && point.ease !== 'linear' ? { ease: point.ease } : {}) });
   }
-  const motion: Motion = { ...before };
   if (keys.length) motion[prop] = keys;
   else delete motion[prop];
+  /* the switch: a property off stays off (its frames kept), one switched on is an animation again, a cleared one is neither */
+  const offProps = MOTION_PROPS.filter((each) => each !== prop && Boolean(off[each]) && Boolean(motion[each]?.length));
+  if (keys.length && channel.enabled === false) offProps.push(prop);
   /* only the clip's style and the film's @keyframes change: the rest of the clip is the caller's to keep */
-  const written = writeMotion({ id: clipId, style: clip.style }, motion);
+  const written = writeMotion({ id: clipId, style: clip.style }, motion, offProps);
   return { clip: { id: clipId, style: written.style }, keyframes: written.keyframes };
 }
 
@@ -512,15 +526,25 @@ function writeEffectChannel(clip: ChannelClip, channel: KeyframeChannel): Channe
     .sort((a, b) => a.at - b.at)
     .filter((point, index, all) => index === 0 || point.at - all[index - 1]!.at > 0.0005)
     .map((point) => ({ at: Math.max(0, point.at), value: point.value, ease: effectEaseOf(point.ease) }));
-  if (!points.length) return null;
+  if (!points.length) {
+    /* clearing a channel: the parameter loses its frames (and its switch), which one undo puts back */
+    const cleared = clearKeyframes(instance, param);
+    if (cleared === instance) return null;
+    return { clip: { id: channel.clipId, fx: { effects: effects.map((each) => (each.id === instId ? cleared : each)) } } };
+  }
   const keyframes: Keyframe[] = points.map((point) => ({
     t: Math.round(point.at * 1000) / 1000,
     value: point.value,
     ...(point.ease?.curve ? { curve: point.ease.curve } : { ease: point.ease?.ease ?? 'linear' }),
   }));
+  /* the animation switch, kept beside the frames: off keeps them and only stops them driving the value */
+  const off = new Set(instance.keyframesOff ?? []);
+  if (channel.enabled === false) off.add(param);
+  else off.delete(param);
   const next: EffectInstance = {
     ...instance,
     keyframes: { ...(instance.keyframes ?? {}), [param]: keyframes },
+    keyframesOff: off.size ? [...off].sort() : undefined,
   };
   return { clip: { id: channel.clipId, fx: { effects: effects.map((each) => (each.id === instId ? next : each)) } } };
 }

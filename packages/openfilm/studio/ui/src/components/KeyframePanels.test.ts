@@ -5,6 +5,7 @@ import { readFileSync } from 'node:fs';
 const motion = readFileSync(new URL('./ClipMotionSection.tsx', import.meta.url), 'utf8');
 const panel = readFileSync(new URL('./effects/EffectChainPanel.tsx', import.meta.url), 'utf8');
 const card = readFileSync(new URL('./effects/EffectCard.tsx', import.meta.url), 'utf8');
+const paramControl = readFileSync(new URL('./effects/EffectParamControl.tsx', import.meta.url), 'utf8');
 const project = readFileSync(new URL('./ProjectView.tsx', import.meta.url), 'utf8');
 
 test('transform fields read the unified motion channels and write a diamond at the playhead', () => {
@@ -42,4 +43,18 @@ test('ProjectView supplies the transform host and fixed-card keyframe bridge', (
   assert.match(project, /keyframeClip: \(loc\) =>/);
   assert.match(project, /commitKeyframe: \(loc, channel\) =>/);
   assert.match(project, /commitKeyframeChannel\(block, channel\)\.then\(\(err\) => \{ if \(err\) toast\.showError\(err\); \}\)/);
+});
+
+test('the animation switch is wired on the inspector, the parameter and the effect card', () => {
+  /* a motion field has a switch only once it has frames: it turns the channel off and on, points untouched */
+  assert.match(motion, /data-transform-switch=/);
+  assert.match(motion, /host\.commitKeyframe\(\{ \.\.\.channel, enabled: channel\.enabled === false \}\)/);
+  /* a parameter's switch writes through the panel: one edit, frames kept */
+  assert.match(paramControl, /data-fx-animation=/);
+  assert.match(paramControl, /keyframe\.onEnabledChange/);
+  assert.match(card, /enabled: !isKeyframeOff\(inst, spec\.key\)/);
+  assert.match(card, /keyframes\.onEnabledChange!/);
+  assert.match(panel, /onEnabledChange: \(key: string\) =>/);
+  assert.match(panel, /actions\.setParamAnimation\?\.\(loc, inst\.id, key, isKeyframeOff\(inst, key\)\)/);
+  assert.match(project, /setParamAnimation: film\.fx\.setParamAnimation/);
 });

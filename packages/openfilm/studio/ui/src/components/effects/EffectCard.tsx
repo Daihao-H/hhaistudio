@@ -14,7 +14,7 @@ import { Tooltip } from '../Tooltip';
 import { effectDefOf, unknownDefOf } from '@/lib/effects/registry.ts';
 import { acceptsEffectDrag } from '@/lib/effects/catalog-drag.ts';
 import { paramsWithDefaults, numberParam } from '@/lib/effects/params.ts';
-import { isAnimatableParam, keyframesOf, neighborKeyframes, valueAt } from '@/lib/effects/keyframes.ts';
+import { isAnimatableParam, isKeyframeOff, keyframesOf, neighborKeyframes, valueAt } from '@/lib/effects/keyframes.ts';
 import { EffectParamControl, type KeyframeControls } from './EffectParamControl';
 import type { EffectInstance, EffectParamPatch, EffectParamValue, Keyframe } from '@/lib/effects/model.ts';
 
@@ -27,6 +27,8 @@ export type CardKeyframes = {
   onSeek: (t: number) => void;
   /** The parameter whose frames the dock shows. */
   onSelect: (key: string) => void;
+  /** The animation switch (plan M1-4): switching it writes one edit and keeps every frame. */
+  onEnabledChange?: (key: string) => void;
   /** Fixed cards read their frames from the unified channel model instead of an EffectInstance. */
   framesFor?: (key: string) => Keyframe[];
   valueAt?: (key: string, t: number) => number;
@@ -154,6 +156,11 @@ export function EffectCard({
                   atKeyframe: near,
                   hasPrev: Boolean(neighbors.prev),
                   hasNext: Boolean(neighbors.next),
+                  /* the switch is the instance's own when the frames live on it; a fixed card reads a clip field */
+                  ...(!fixedId ? { enabled: !isKeyframeOff(inst, spec.key) } : {}),
+                  ...(!fixedId && keyframes.onEnabledChange ? {
+                    onEnabledChange: () => { keyframes.onSelect(spec.key); keyframes.onEnabledChange!(spec.key); },
+                  } : {}),
                   onToggle: () => {
                     keyframes.onSelect(spec.key);
                     keyframes.onToggle(spec.key, !near, typeof shown === 'number' ? shown : Number(spec.default) || 0);

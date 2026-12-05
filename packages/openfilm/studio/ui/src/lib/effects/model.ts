@@ -63,6 +63,11 @@ export type EffectInstance = {
   params: Record<string, EffectParamValue>;
   enabled: boolean;
   keyframes?: KeyframeMap;
+  /**
+   * Parameters whose animation switch is off (plan M1-4): their frames stay in `keyframes` and stop driving the value.
+   * Absent means every parameter's animation is on.
+   */
+  keyframesOff?: string[];
   label?: string;
 };
 

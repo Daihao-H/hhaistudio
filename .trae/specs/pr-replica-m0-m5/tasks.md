@@ -141,7 +141,7 @@
   - `rubric` TR-M1-3.2 的画布截图/导出帧证据在 Q-M1 独立走查时用同一 `transformCss` 渲染隔离场景采集；当前规则项已满足，走查项留给 Q-M1 记录。
 
 ## Task M1-4: 动画开关与清除关键帧保护
-- **Status**: `pending`
+- **Status**: `completed`
 - **Priority**: high
 - **Depends On**: M1-1
 - **Description**:
@@ -149,6 +149,15 @@
 - **Acceptance Criteria Addressed**: AC-3, AC-7
 - **Test Requirements**:
   - `rule` TR-M1-4.1: 关闭/重开帧数量与值不变，清除后可一步 undo；UI 操作有测试或 E2E 证据。
+- **Completion Evidence**:
+  - 引擎：`property-channel.ts` 新增 `ChannelSnapshot`、`setEnabled`、`snapshot`、`clear`（返回清除前的开关与点的深拷贝）、`restore`；`adapters.ts` 把 `enabled` 读入可编辑通道并在 commit 时写回，关闭状态不丢点。
+  - 运动动画持久化：关闭时把动画条目移到自定义属性 `--kf-off-<prop>: <name> <秒>s linear both`，`@keyframes` 关键帧体原样保留；`readMotionOff`/`readMotionOffEntries`/`withMotionOff` 读取，`writeMotion(motion, off)` 写回。`keyframe-model.ts` 的 `motionChannels` 把关闭的运动通道以 `enabled:false` 返回（轨道仍绘制、仍可编辑），`writeMotionChannel` 写入时保留其它已关闭通道。
+  - 无静默清帧：`ops.mjs` 的 split 把关闭动画一起移位并改名到右半段；ownMotion 把 `--kf-off-*` 引用的关键帧体计入 `used` 并在复制/改名时重命名，避免编辑其它属性时被当成孤儿删除。
+  - FX 参数：`EffectInstance.keyframesOff` 与固定键序序列化（`id, effectId, enabled, params, keyframes?, keyframesOff?, label?`）；`isKeyframeOff`/`keyframeEntries` 保留可绘制帧，`animatableKeyframeEntries`、`valueAt`、`keyframeTimesOf`、`chainHasKeyframes` 与导出采样跳过关闭参数；新增 `setParamAnimation(InChain)`、`clearKeyframes(InChain)`。
+  - 清除为独立操作：`withChannel` 传空点即删除该通道全部帧（运动删条目与 off 声明，FX 删参数帧与开关），走既有 edit/undo，一次撤销恢复；与开关互不触发。
+  - UI 接线：`ClipMotionSection` 每个运动字段（有帧时）增加电源开关；`KeyframeTrack` 每条轨道增加开关与右键“清除全部关键帧”，关闭轨道降透明度、`data-keyframe-switch`/`data-keyframe-enabled` 标记；`EffectParamControl` 增加 `Power` 开关（`data-fx-animation`），经 `EffectCard`→`EffectChainPanel`→`use-film.fx.setParamAnimation`→`ProjectView` 接线。
+  - 测试：`M1-4-tests-20261205.log` 156 项全过（0 skip），覆盖开关保帧/往返、清除一步快照恢复、split 保留关闭动画、FX 关闭不求值也不导出、序列化往返与悬空开关丢弃；邻近回归 69 文件 722 项全过；`M1-4-typecheck-20261205.log` exit 0；`M1-4-test-tsc-20261205.log` exit 0。
+  - 行为说明：关闭动画后该通道不再驱动画面（CSS 不再有对应 `animation` 条目），关键帧、时间与缓动仍留在文档，重新开启写回同一条动画；导出的 FX 采样同样跳过关闭参数。
 
 ## Task M1-5: 统一缓动与贝塞尔手柄约束
 - **Status**: `completed`

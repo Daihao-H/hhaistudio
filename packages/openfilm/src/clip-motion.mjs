@@ -36,6 +36,14 @@ export const MOTION_REST = { translate: /** @type {[number, number]} */ ([0, 0])
 export const motionName = (/** @type {string} */ clip, /** @type {MotionProp} */ prop) => `${clip}--${prop}`;
 const round = (/** @type {number} */ n, d = 4) => Math.round(n * 10 ** d) / 10 ** d;
 
+/**
+ * A switched-off animation (the inspector's animation switch, plan M1-4): its keyframes stay in the film's `<style>` and
+ * its timing is kept here, so switching it back on rewrites the same animation and no frame is lost. A custom property
+ * is inert CSS: an element with one simply does not animate, however the film is played.
+ */
+export const MOTION_OFF_PREFIX = '--kf-off-';
+const offDecl = (/** @type {MotionProp} */ prop) => `${MOTION_OFF_PREFIX}${prop}`;
+
 /** A value as CSS. */
 function css(/** @type {MotionProp} */ prop, /** @type {MotionValue} */ v) {
   if (prop === 'translate') { const [x, y] = /** @type {[number, number]} */ (v); return `${round(x, 2)}px ${round(y, 2)}px`; }
@@ -108,28 +116,82 @@ export function readMotion(clip, keyframes) {
   /** @type {Motion} */
   const motion = {};
   for (const entry of animationsOf(clip.style)) {
-    const [name, dur] = entry.split(/\s+/);
+    const [name] = entry.split(/\s+/);
     const prop = MOTION_PROPS.find((p) => name === motionName(clip.id, p));
-    const body = prop && keyframes?.[name];
-    const d = Number.parseFloat(dur ?? '');
-    if (!prop || body == null || !(d > 0)) continue;
-    /** @type {Key[]} */
-    const keys = [];
-    for (const { pct, d: ds } of stops(body)) {
-      if (ds[prop] == null) continue;
-      const v = valueOf(prop, ds[prop]);
-      if (v == null) continue;
-      const t = round((pct / 100) * d);
-      /* the 0% written to hold the first value before it (writeMotion) is no keyframe of the person's */
-      if (keys.length && keys[keys.length - 1].t === t) continue;
-      const ease = easeName(ds['animation-timing-function']);
-      keys.push({ t, v, ...(ease ? { ease } : {}) });
-    }
-    if (/\/\*\s*held-end\s*\*\//.test(body)) keys.pop();
-    if (pct0Only(keys, body)) keys.shift();
-    if (keys.length) motion[prop] = keys;
+    if (!prop) continue;
+    const keys = keysOfEntry(prop, entry, keyframes);
+    if (keys) motion[prop] = keys;
   }
   return motion;
+}
+
+/**
+ * The animations a clip has switched off, by property: the entry each had (name, duration, easing), so switching one on
+ * writes the animation it was. Empty when every animation is on.
+ * @param {{ id: string, style?: string }} clip @param {Record<string, string> | undefined} keyframes @returns {Motion}
+ */
+export function readMotionOff(clip, keyframes) {
+  /** @type {Motion} */
+  const off = {};
+  for (const [name, value] of decls(clip.style ?? '')) {
+    const prop = MOTION_PROPS.find((p) => name === offDecl(p));
+    if (!prop || !value.trim()) continue;
+    const keys = keysOfEntry(prop, value, keyframes);
+    if (keys) off[prop] = keys;
+  }
+  return off;
+}
+
+/**
+ * The entries of the animations a clip has switched off, as their style writes them: `scale` → `intro--scale 2s linear
+ * both`. What `writeMotion` takes back, and what a copy of a clip renames under its own name.
+ * @param {{ id: string, style?: string }} clip
+ */
+export function readMotionOffEntries(clip) {
+  /** @type {Partial<Record<MotionProp, string>>} */
+  const out = {};
+  for (const [name, value] of decls(clip.style ?? '')) {
+    const prop = MOTION_PROPS.find((p) => name === offDecl(p));
+    if (prop && value.trim()) out[prop] = value.trim();
+  }
+  return out;
+}
+
+/** A style with these off entries and no others (the entries keep the order MOTION_PROPS gives them). */
+export function withMotionOff(/** @type {string | undefined} */ style, /** @type {Partial<Record<MotionProp, string>>} */ entries) {
+  const parts = decls(style ?? '').filter(([p]) => !p.startsWith(MOTION_OFF_PREFIX)).map(([p, v]) => `${p}: ${v}`);
+  for (const prop of MOTION_PROPS) {
+    const entry = entries[prop];
+    if (entry) parts.push(`${offDecl(prop)}: ${entry}`);
+  }
+  return parts.join('; ');
+}
+
+/**
+ * One animation entry's keyframes: its own name's body in the film's `@keyframes`, at the entry's duration.
+ * @param {MotionProp} prop @param {string} entry @param {Record<string, string> | undefined} keyframes
+ * @returns {Key[] | null}
+ */
+function keysOfEntry(prop, entry, keyframes) {
+  const [name, dur] = entry.split(/\s+/);
+  const body = keyframes?.[name];
+  const d = Number.parseFloat(dur ?? '');
+  if (body == null || !(d > 0)) return null;
+  /** @type {Key[]} */
+  const keys = [];
+  for (const { pct, d: ds } of stops(body)) {
+    if (ds[prop] == null) continue;
+    const v = valueOf(prop, ds[prop]);
+    if (v == null) continue;
+    const t = round((pct / 100) * d);
+    /* the 0% written to hold the first value before it (writeMotion) is no keyframe of the person's */
+    if (keys.length && keys[keys.length - 1].t === t) continue;
+    const ease = easeName(ds['animation-timing-function']);
+    keys.push({ t, v, ...(ease ? { ease } : {}) });
+  }
+  if (/\/\*\s*held-end\s*\*\//.test(body)) keys.pop();
+  if (pct0Only(keys, body)) keys.shift();
+  return keys.length ? keys : null;
 }
 /* a 0% that only holds the first keyframe's value (marked so by writeMotion) */
 function pct0Only(/** @type {Key[]} */ keys, /** @type {string} */ body) {
@@ -138,16 +200,20 @@ function pct0Only(/** @type {Key[]} */ keys, /** @type {string} */ body) {
 
 /**
  * The clip's keyframes written: its style (its own animations replaced, others kept, in their order) and the film's
- * `@keyframes` to set (null: to take away) by name.
- * @param {{ id: string, style?: string }} clip @param {Motion} motion
+ * `@keyframes` to set (null: to take away) by name. A property in `off` keeps its keyframes and its timing in a custom
+ * property instead of an animation entry: the switch is off, and switching it on writes the same animation again.
+ * @param {{ id: string, style?: string }} clip @param {Motion} motion @param {readonly MotionProp[]} [off]
  * @returns {{ style: string, keyframes: Record<string, string | null> }}
  */
-export function writeMotion(clip, motion) {
+export function writeMotion(clip, motion, off) {
   const own = new Set(MOTION_PROPS.map((p) => motionName(clip.id, p)));
   const others = animationsOf(clip.style).filter((e) => !own.has(e.split(/\s+/)[0]));
+  const offProps = new Set(off ?? Object.keys(readMotionOffEntries(clip)));
   /** @type {Record<string, string | null>} */
   const keyframes = Object.fromEntries([...own].map((n) => [n, null]));
   const entries = [];
+  /** @type {Partial<Record<MotionProp, string>>} */
+  const offEntries = {};
   for (const prop of MOTION_PROPS) {
     const keys = [...(motion[prop] ?? [])].sort((a, b) => a.t - b.t);
     if (!keys.length) continue;
@@ -162,9 +228,11 @@ export function writeMotion(clip, motion) {
     const last = /** @type {Key} */ (keys.at(-1));
     if (last.t === 0) lines.push(`100% { ${prop}: ${css(prop, last.v)} } /* held-end */`);
     keyframes[name] = lines.join(' ');
-    entries.push(`${name} ${round(d, 3)}s linear both`);
+    const entry = `${name} ${round(d, 3)}s linear both`;
+    if (offProps.has(prop)) offEntries[prop] = entry;
+    else entries.push(entry);
   }
-  return { style: withAnimations(clip.style, [...others, ...entries]), keyframes };
+  return { style: withMotionOff(withAnimations(clip.style, [...others, ...entries]), offEntries), keyframes };
 }
 
 /** A cubic bezier easing at x (0–1). */

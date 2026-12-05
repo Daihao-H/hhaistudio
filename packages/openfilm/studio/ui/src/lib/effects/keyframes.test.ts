@@ -2,9 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EFFECT_IDS } from './defaults.ts';
 import {
-  animatableParams, bezierAt, chainAt, chainHasKeyframes, easeAt, easeCss, EASE_CURVES, filmTimeOf,
-  isAnimatableParam, keyframeTimesOf, keyframesOf, localTimeOf, neighborKeyframes, removeKeyframe, removeKeyframeInChain,
-  setKeyframe, setKeyframeInChain, shiftKeyframes, sourceTimeOf, trimKeyframes, valueAt,
+  animatableParams, bezierAt, chainAt, chainHasKeyframes, clearKeyframes, clearKeyframesInChain, easeAt, easeCss, EASE_CURVES, filmTimeOf,
+  isAnimatableParam, isKeyframeOff, keyframeEntries, keyframeTimesOf, keyframesOf, localTimeOf, neighborKeyframes,
+  removeKeyframe, removeKeyframeInChain, setKeyframe, setKeyframeInChain, setParamAnimation, setParamAnimationInChain,
+  shiftKeyframes, sourceTimeOf, trimKeyframes, valueAt,
 } from './keyframes.ts';
 import './builtins.ts';
 import { chainOf, chainToField } from './serialize.ts';
@@ -261,4 +262,48 @@ test('a trim changes when a frame is shown, never the frame itself', () => {
   assert.equal(valueAt(animated, 'amount', sourceTimeOf(after, 1)), 70,
     'the keyframe did not move with the trim; only the second it is shown at did');
   assert.equal(sourceTimeOf({ ...before, at: 9 }, 11), frame, 'moving the clip along the film keeps it too');
+});
+
+/* ── the animation switch (plan M1-4) ── */
+
+test('a parameter\'s animation switch off keeps every frame and stops them driving the value', () => {
+  const keyed = inst(EFFECT_IDS.brightness, { amount: 25 }, {
+    amount: [{ t: 0, value: 10 }, { t: 2, value: 90 }],
+  });
+  const off = setParamAnimation(keyed, 'amount', false);
+  assert.deepEqual(off.keyframes?.amount, keyed.keyframes?.amount, 'the frames are kept');
+  assert.deepEqual(off.keyframesOff, ['amount']);
+  assert.equal(isKeyframeOff(off, 'amount'), true);
+  assert.deepEqual(keyframeEntries(off).map(([key]) => key), ['amount'], 'an editor still draws them');
+  assert.equal(valueAt(off, 'amount', 1), 25, 'the value holds what the parameter was set to');
+  /* the whole chain reads as unanimated: nothing is painted or exported from a switch that is off */
+  assert.equal(chainHasKeyframes(chain(off)), false);
+  assert.deepEqual(keyframeTimesOf(chain(off)), []);
+  assert.equal(chainAt(chain(off), 1).effects[0]!.params.amount, 25);
+  assert.deepEqual(fxAnimationsForFilm({ tracks: [{ clips: [{ id: 'c', src: 'a.mp4', fx: chain(off) }] }] }), [],
+    'a switch that is off paints no animation into the export either');
+
+  /* on again: the same frames, driving the value the way they did */
+  const on = setParamAnimation(off, 'amount', true);
+  assert.equal(on.keyframesOff, undefined);
+  assert.equal(valueAt(on, 'amount', 1), 50);
+  assert.equal(chainHasKeyframes(chain(on)), true);
+  /* a parameter with no frames has nothing to switch */
+  const bare = inst(EFFECT_IDS.brightness);
+  assert.equal(setParamAnimation(bare, 'amount', false), bare);
+});
+
+test('clearing a parameter\'s frames is its own edit, undoable and separate from the switch', () => {
+  const keyed = inst(EFFECT_IDS.brightness, {}, { amount: [{ t: 0, value: 10 }, { t: 2, value: 90 }] });
+  const off = setParamAnimationInChain(chain(keyed), keyed.id, 'amount', false);
+  const cleared = clearKeyframesInChain(off, keyed.id, 'amount');
+  assert.equal(cleared.effects[0]!.keyframes, undefined);
+  assert.equal(cleared.effects[0]!.keyframesOff, undefined);
+  assert.equal(valueAt(cleared.effects[0]!, 'amount', 1), 0, 'the parameter reads its default again');
+  /* clearing a parameter that has no frames is not an edit */
+  const untouched = inst(EFFECT_IDS.brightness);
+  assert.equal(clearKeyframes(untouched, 'amount'), untouched);
+  /* a switch left in the document with no frames reads as on: there is nothing off */
+  const dangling: EffectInstance = { ...untouched, keyframesOff: ['amount'] };
+  assert.equal(isKeyframeOff(dangling, 'amount'), false);
 });
