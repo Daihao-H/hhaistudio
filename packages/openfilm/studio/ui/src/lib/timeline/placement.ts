@@ -17,6 +17,7 @@
  * document or a UI.
  */
 import { snapToFrame } from '../timecode.ts';
+import { clampTransitionMs } from './transition.ts';
 
 /** Clips closer than this are touching: times round to the millisecond. */
 export const TOUCH_MS = 1;
@@ -399,9 +400,9 @@ export function planDrop(
   if (crossfadeOn && overlapping.length === 1) {
     const other = overlapping[0]!;
     const overlapMs = Math.min(endMs, other.endMs) - Math.max(atMs, other.startMs);
-    const room = Math.min(overlapMs, Math.round((other.endMs - other.startMs) / 2), Math.round(durationMs / 2));
+    const shorter = Math.min(other.endMs - other.startMs, durationMs);
     const wanted = request.crossfadeMs ?? 500;
-    const duration = Math.max(0, Math.min(wanted, room));
+    const duration = clampTransitionMs(Math.min(wanted, overlapMs), shorter, shorter);
     if (duration > 0) {
       const incomingFirst = atMs <= other.startMs;
       plan.crossfade = {

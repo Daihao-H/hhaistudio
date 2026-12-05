@@ -77,7 +77,7 @@
   - 被 `placement.test.ts`（多轨与音视频用例）和 `animation/types.test.ts`（图形图层独立性）实际复用；不读取 home、DOM 或文档。
 
 ## Task Q-M0: M0 独立 QA 门禁
-- **Status**: `in_progress`
+- **Status**: `completed`
 - **Priority**: high
 - **Depends On**: M0-1, M0-2, M0-3, M0-4
 - **Description**:
@@ -85,6 +85,13 @@
 - **Acceptance Criteria Addressed**: AC-1, AC-8
 - **Test Requirements**:
   - `rule` TR-Q-M0.1: 独立复跑 typecheck 与 M0 测试，核对 §6.4 用例无 skip/放宽，记录 PASS/FAIL 和证据。
+- **Completion Evidence**:
+  - 第一轮独立 QA 结论 PASS，但提出 3 个 major：撤销未覆盖 remove/trim、切分未推进源入点、角色轨全锁时静默新建轨；均已在 `67133a5` 修复并为每项补测试。
+  - 第二轮全新上下文复审 PASS：独立复跑 33/33 通过（0 skip/todo）、typecheck exit 0、邻近 140 项测试无回归；确认 remove/trim/punch 逆操作、`sourceAt`、locked 分支均有实现与测试证据。
+  - 复审发现的测试类型漏检已修复：`fixtures.clip` 补 `speed`，三类新测试用 `tsc --noEmit` 单独检查 exit 0（测试不在 `studio/ui/tsconfig.json` include 内）。
+  - 交叉淡化时长改为复用 `clampTransitionMs`，消除与 `planDrop` 的双实现；33 项测试仍全过。
+  - 带入 M1/M2 的残余风险：`openTrack` 用 max+1 而非文档 `newTrackSide`，M2 接线时需映射；正向 trim 会给无 `inMs` 的片段写入显式 0，undo 后严格还原。均不阻断 M0。
+- **Notes**: QA 只读，未修改代码；修复由主执行者完成后再复审。
 
 ## Task M1-1: PropertyChannel 求值与编辑操作
 - **Status**: `pending`

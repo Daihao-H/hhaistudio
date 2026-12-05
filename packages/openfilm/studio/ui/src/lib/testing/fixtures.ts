@@ -23,7 +23,7 @@ export function clip(
   trackIndex: number,
   startMs: number,
   endMs: number,
-  opts: Partial<Pick<PlacementClip, 'inMs' | 'still'>> = {},
+  opts: Partial<Pick<PlacementClip, 'inMs' | 'speed' | 'still'>> = {},
 ): PlacementClip {
   return { id, track: trackIndex, startMs, endMs, ...opts };
 }
