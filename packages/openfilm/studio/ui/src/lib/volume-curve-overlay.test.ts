@@ -117,6 +117,8 @@ test('moving a point keeps every hold marker on the curve', () => {
   assert.equal(moved[2]!.gainDb, 5);
   /* the source curve is not mutated */
   assert.deepEqual(HELD.map((p) => p.interp ?? 'linear'), ['hold', 'hold', 'linear']);
+  const heldMiddle = moveVolumeCurvePoint(HELD, 1, 1.5, -3, 4);
+  assert.equal(heldMiddle[1]!.interp, 'hold', 'moving the point that owns a hold keeps its rule');
 });
 
 test('adding a point inside a hold segment inherits its rule, so the envelope is unchanged', () => {

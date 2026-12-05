@@ -606,6 +606,25 @@ async function filmElsewhere(root, dir, value) {
 }
 
 /**
+ * The film document a temporary film is written from: the edit's own root fields, with these tracks. A film is more than
+ * its tracks — a clip's CSS animations are `<id>--<property>` `@keyframes` in the film's root, and `FX` presets are the
+ * project's — so a film of one clip that leaves them behind draws the clip at rest: that is how a clip export lost its
+ * motion, and how an NLE draft lost every effect. Root fields only those `film.html` takes: its stage, its keyframes and
+ * its effect presets (src/film-doc.mjs FILM_FILE's shape), never a made-up one.
+ * @param {import('../../src/film-doc.mjs').FilmDoc} doc
+ * @param {import('./ops.mjs').FilmValue['tracks']} tracks
+ * @returns {import('./ops.mjs').FilmValue}
+ */
+export function clipFilmValue(doc, tracks) {
+  return {
+    stage: doc.stage,
+    tracks,
+    ...(doc.keyframes && Object.keys(doc.keyframes).length ? { keyframes: { ...doc.keyframes } } : {}),
+    ...(doc.fxPresets ? { fxPresets: doc.fxPresets } : {}),
+  };
+}
+
+/**
  * The film with one clip only, from its start: a temporary edit inside the project's .film, whose sources point back
  * at the project's own files. `change`: fields of the clip to change (its `time`); `doc`: the edit to take it from
  * (film.html by default). `remove()` when done.
@@ -618,7 +637,7 @@ async function clipFilm(root, clipId, { change = {}, doc = filmDoc(root) } = {})
   if (!track || !clip) throw new ExportError(`${FILM_FILE} has no clip "${clipId}"`);
   const dir = join(root, '.film', 'cache', 'export', `clip-${process.pid}-${randomBytes(4).toString('hex')}`);
   await mkdir(dir, { recursive: true });
-  await filmElsewhere(root, dir, { stage: doc.stage, tracks: [{ clips: [{ ...clip, ...change, at: 0 }], ...(track.muted ? { muted: true } : {}) }] });
+  await filmElsewhere(root, dir, clipFilmValue(doc, [{ clips: [{ ...clip, ...change, at: 0 }], ...(track.muted ? { muted: true } : {}) }]));
   return { dir, stage: doc.stage, remove: () => tidy(dir) };
 }
 
@@ -659,7 +678,7 @@ async function sourceClipFilm(root, picture, native, doc, shown = null) {
   ];
   const dir = join(root, '.film', 'cache', 'export', `source-${process.pid}-${randomBytes(4).toString('hex')}`);
   await mkdir(dir, { recursive: true });
-  await filmElsewhere(root, dir, { stage: doc.stage, tracks: [{ clips }] });
+  await filmElsewhere(root, dir, clipFilmValue(doc, [{ clips }]));
   return { dir, remove: () => tidy(dir) };
 }
 
@@ -1488,7 +1507,7 @@ export function createExports({ onChange = () => {}, captions = subtitlesForExpo
     const staging = join(dir, `.${basename(final)}.partial-${process.pid}-${job.id}`);
     try {
       await mkdir(scratch, { recursive: true });
-      await filmElsewhere(root, scratch, { stage: doc.stage, tracks: doc.tracks.map((t) => ({ clips: t.clips })) });
+      await filmElsewhere(root, scratch, clipFilmValue(doc, doc.tracks.map((t) => ({ clips: t.clips }))));
       const probe = await open(scratch, { root });
       /** @type {{ id: string, at: number, end: number, from: number, to: number, speed: number, speedCurve?: { at: number; speed: number }[], native: number | null, w: number | null, h: number | null,
        * timeRemap?: import('../../src/time-remap.mjs').ClipTimeRemap, timeRemapOffset?: number, timeRemapLength?: number,

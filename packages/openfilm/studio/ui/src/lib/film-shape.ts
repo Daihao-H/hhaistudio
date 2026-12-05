@@ -140,6 +140,8 @@ export function filmShape(
         ...(volume != null ? { volume } : {}),
         ...(volumeCurve?.length ? { volumeCurve } : {}),
         ...(silent ? { silent: true } : {}),
+        /* the clip's own CSS, which names its animations: the timeline reads its keyframes from it (TimelineBlock.motion) */
+        ...(clip.style ? { style: clip.style } : {}),
       };
 
       if (kind === 'audio') {
@@ -200,5 +202,11 @@ export function filmShape(
   });
 
   /* the timeline also draws tracks with nothing on them (somewhere to drop), named by their kind */
-  return { scenes, videos, sounds, captions: [], ...(unprobed ? { unprobed } : {}), doc: { ...doc, tracks: doc.tracks.map((t) => ({ ...t, kind: filmTrackKind(t) })) } };
+  return {
+    scenes, videos, sounds, captions: [],
+    /* the film's root @keyframes, beside the clips whose styles name them (a clip's motion cannot be read without) */
+    ...(doc.keyframes && Object.keys(doc.keyframes).length ? { keyframes: doc.keyframes } : {}),
+    ...(unprobed ? { unprobed } : {}),
+    doc: { ...doc, tracks: doc.tracks.map((t) => ({ ...t, kind: filmTrackKind(t) })) },
+  };
 }

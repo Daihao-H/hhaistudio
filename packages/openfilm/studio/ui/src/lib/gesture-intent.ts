@@ -6,8 +6,10 @@
  *
  *   · a clip's body, ⌘/Ctrl, released without moving  → the clip disc (T-04)
  *   · a clip's body, ⌘/Ctrl, moved                      → the ordinary move drag (copy / swap modifiers and all)
- *   · empty track space, Ctrl                           → an SFX/range marquee, and Ctrl+click its free search (unchanged)
- *   · empty track space, ⇧ or ⌘                         → add to the selection with a marquee (unchanged)
+ *   · empty track space, Shift+L                         → an SFX/range marquee, and click its free search
+ *   · empty track space, Ctrl                            → a selection marquee (a click keeps the selection)
+ *   · empty track space, ⇧ or ⌘                          → add to the selection with a marquee (unchanged)
+ *   · empty track space, no modifier                     → click seeks; a drag does nothing
  *   · a handle (trim / speed / fade / volume)           → that handle, with or without modifiers (unchanged)
  *   · a curve control point or the curve overlay        → the curve (unchanged: the overlay stops these presses itself)
  *
@@ -53,7 +55,7 @@ export interface GestureMods {
   mod: boolean;
   shift: boolean;
   alt: boolean;
-  /** Literal Ctrl and ⌘: the SFX marquee reads Ctrl itself (Ctrl, not ⌘, boxes a sound range on both platforms). */
+  /** Literal Ctrl and ⌘. Ctrl boxes a selection on empty space; ⌘ keeps the additive selection gesture. */
   ctrl: boolean;
   meta: boolean;
 }
@@ -71,6 +73,8 @@ export interface GestureInput {
   clipEditable: boolean;
   /** The host offers the SFX marquee (Timeline's `onSfxMarquee`). */
   sfxMarquee: boolean;
+  /** Shift+L is being held (Timeline tracks it across the mouse press). */
+  sfxKey?: boolean;
   /** Past the drag threshold already (`DRAG_THRESHOLD_PX`). Always false for a press. */
   moved: boolean;
   /** The pressed clip is in the selection now (the old ⌘/Ctrl-click toggled it off). */
@@ -80,10 +84,9 @@ export interface GestureInput {
 /**
  * What the press is.
  *
- * `sfx-marquee` covers both of the existing empty-space gestures: a drag boxes a span, a click without dragging asks
- * for the free search (`startMarquee`'s own `sfxMode` branch). `marquee` and `add-marquee` are the plain and ⇧/⌘
- * variants of the same handler. Keeping one intent for each modifier shape lets the caller hand the press straight to
- * the existing code instead of re-deriving it.
+ * `sfx-marquee` is Shift+L on empty space: a drag boxes a span, a click asks for free search. `marquee` is Ctrl's
+ * selection box, `add-marquee` is the existing ⇧/⌘ additive box, and `scrub` is a plain click-to-seek whose drag does
+ * nothing. Keeping one intent per input shape lets the caller hand the press straight to `startMarquee`.
  */
 export type GestureIntent =
   | 'none'
@@ -113,6 +116,14 @@ export type GestureIntent =
 /** The clip-disc opens only on a press that never became a drag. */
 export function discOpens(intent: GestureIntent, moved: boolean): boolean {
   return intent === 'disc' && !moved;
+}
+
+/** Empty track space: Shift+L searches sound, Ctrl boxes a selection, ⇧/⌘ adds, and a plain press only seeks. */
+export function emptySpaceIntent(mods: GestureMods, sfxMarquee: boolean, sfxKey = false): GestureIntent {
+  if (sfxKey && sfxMarquee && !mods.ctrl && !mods.meta && !mods.alt) return 'sfx-marquee';
+  if (mods.ctrl && !mods.shift && !mods.meta && !mods.alt) return 'marquee';
+  if (mods.shift || mods.meta) return 'add-marquee';
+  return 'scrub';
 }
 
 /**
@@ -149,10 +160,7 @@ export function gestureOnPress(input: GestureInput): GestureIntent {
     case 'head':
       return 'none';
     case 'lane-empty':
-      /* the SFX box reads literal Ctrl, and only with neither ⇧ nor ⌘ (Timeline `:2115`, unchanged) */
-      if (mods.ctrl && !mods.shift && !mods.meta && input.sfxMarquee) return 'sfx-marquee';
-      if (mods.shift || mods.meta) return 'add-marquee';
-      return 'marquee';
+      return emptySpaceIntent(mods, input.sfxMarquee, input.sfxKey);
     case 'clip-body':
       return clipBodyIntent(input, mode, mods);
     default:

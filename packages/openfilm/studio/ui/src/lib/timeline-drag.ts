@@ -11,13 +11,20 @@ import { snapToFrame } from './timecode.ts';
 
 /** Past this many pixels a press is a drag; under it, a click. */
 export const DRAG_THRESHOLD_PX = 5;
+/** Vertical travel before a move may leave its row: small hand jitter must not change tracks. */
+export const LANE_CHANGE_PX = 12;
+
+/** Whether the pointer has deliberately travelled far enough vertically to change rows. */
+export function laneChangeLifted(dy: number, threshold = LANE_CHANGE_PX): boolean {
+  return Math.abs(dy) >= threshold;
+}
 
 /**
- * Whether a press `dx`, `dy` px along has become a drag. A move lifts past the threshold in either direction (up to
- * another row), so a click on a clip is a click; a trimmed edge follows at once.
+ * Whether a press `dx`, `dy` px along has become a drag. A move lifts horizontally at the usual threshold, but needs
+ * deliberate vertical travel before it can change rows; a trimmed edge follows at once.
  */
 export function dragLifted(mode: DragMode, dx: number, dy: number): boolean {
-  if (mode === 'move') return Math.abs(dx) >= DRAG_THRESHOLD_PX || Math.abs(dy) >= DRAG_THRESHOLD_PX;
+  if (mode === 'move') return Math.abs(dx) >= DRAG_THRESHOLD_PX || laneChangeLifted(dy);
   return Math.abs(dx) >= 1;
 }
 
@@ -459,7 +466,7 @@ export interface DropLane {
   /** A sound track (A): only sounds go on it, and sounds go on nothing else. */
   sound?: boolean;
   /** What is taken on this film.html track besides the clips being dragged. Rows of one track share a docIndex. */
-  occupied?: readonly { startMs: number; endMs: number }[];
+  occupied?: readonly { id?: string; startMs: number; endMs: number }[];
 }
 
 /**

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  clipHitOf, discOpens, gestureModsOf, gestureOnMove, gestureOnPress,
+  clipHitOf, discOpens, emptySpaceIntent, gestureModsOf, gestureOnMove, gestureOnPress,
   type GestureInput, type GestureMods,
 } from './gesture-intent.ts';
 
@@ -57,25 +57,28 @@ test('locked track / read-only project: no disc, the old add-or-take-away instea
 
 /* ── the frozen paths: empty space, ruler, wheel's neighbours ───────────────────────────────────────────────── */
 
-test('Ctrl on empty track space is still the SFX box — literal Ctrl, and only without ⇧ or ⌘', () => {
-  assert.equal(gestureOnPress(press({ hit: 'lane-empty', mods: mods({ ctrl: true }) })), 'sfx-marquee');
+test('empty track space: Shift+L searches sound, Ctrl boxes a selection, and a plain press only seeks', () => {
+  assert.equal(gestureOnPress(press({ hit: 'lane-empty', mods: mods({ shift: true }), sfxKey: true })), 'sfx-marquee');
+  assert.equal(gestureOnPress(press({ hit: 'lane-empty', mods: mods({ ctrl: true }) })), 'marquee');
   /* ⇧/⌘ on empty space add to the selection, as before */
   assert.equal(gestureOnPress(press({ hit: 'lane-empty', mods: mods({ shift: true }) })), 'add-marquee');
   assert.equal(gestureOnPress(press({ hit: 'lane-empty', mods: mods({ meta: true }) })), 'add-marquee');
-  /* plain empty space still boxes a marquee (a click in it seeks, inside that handler) */
-  assert.equal(gestureOnPress(press({ hit: 'lane-empty' })), 'marquee');
-  /* a host without the SFX marquee falls back to the plain box */
-  assert.equal(gestureOnPress(press({ hit: 'lane-empty', mods: mods({ ctrl: true }), sfxMarquee: false })), 'marquee');
+  assert.equal(gestureOnPress(press({ hit: 'lane-empty' })), 'scrub', 'a plain drag must not fall back to a marquee');
+  /* a host without the SFX marquee falls back to the additive box while Shift is held */
+  assert.equal(gestureOnPress(press({ hit: 'lane-empty', mods: mods({ shift: true }), sfxKey: true, sfxMarquee: false })), 'add-marquee');
+  assert.equal(emptySpaceIntent(mods({ ctrl: true }), true, false), 'marquee');
 });
 
-test('on a Mac, Ctrl (not ⌘) is still the SFX key: the marquee reads the key itself', () => {
+test('on a Mac, literal Ctrl boxes a selection, ⌘ still adds, and Shift+L still searches sound', () => {
   const macCtrl = gestureModsOf({ metaKey: false, ctrlKey: true, shiftKey: false, altKey: false }, true);
   assert.equal(macCtrl.mod, false, '⌘ is the reference key there');
-  assert.equal(gestureOnPress(press({ hit: 'lane-empty', mods: macCtrl })), 'sfx-marquee');
+  assert.equal(gestureOnPress(press({ hit: 'lane-empty', mods: macCtrl })), 'marquee');
   const macCmd = gestureModsOf({ metaKey: true, ctrlKey: false, shiftKey: false, altKey: false }, true);
   assert.equal(macCmd.mod, true);
   assert.equal(gestureOnPress(press({ hit: 'lane-empty', mods: macCmd })), 'add-marquee', '⌘ on empty space adds');
   assert.equal(gestureOnPress(press({ mods: macCmd })), 'disc', 'and on a clip opens the disc');
+  const macShiftL = gestureModsOf({ metaKey: false, ctrlKey: false, shiftKey: true, altKey: false }, true);
+  assert.equal(gestureOnPress(press({ hit: 'lane-empty', mods: macShiftL, sfxKey: true })), 'sfx-marquee');
 });
 
 test('the ruler: ⌘/Ctrl refers, ⇧ marks a range, a bare press scrubs', () => {

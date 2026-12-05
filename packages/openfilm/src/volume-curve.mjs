@@ -131,6 +131,71 @@ export function volumeDbAt(curve, sourceTime) {
 }
 
 /**
+ * The part of a curve inside source window `[from, to)`, rebased to start at 0. A trim keeps the value and the segment
+ * rule at the new head; a tail cut gains a point just before its end so the curve remains valid and holds the shape
+ * up to the cut. Negative `from` extends the head with the first value held.
+ *
+ * Null when the window cannot name a legal curve: a curve needs two points at least a millisecond apart, so a window of
+ * one millisecond or less has none (the caller drops the curve and the clip falls back to its constant `volume`, which
+ * is what the file holds for a clip with no curve — never a curve whose points share a second, which no reader takes).
+ * @param {readonly { at: number, gainDb: number, interp?: 'hold' | 'linear' | 'easeIn' | 'easeOut' | 'easeInOut' }[]} curve
+ * @param {number} from @param {number} to
+ * @returns {{ at: number, gainDb: number, interp?: 'hold' | 'easeIn' | 'easeOut' | 'easeInOut' }[] | null}
+ */
+export function volumeCurveWindow(curve, from, to) {
+  if (!Array.isArray(curve) || !curve.length || !isFiniteNumber(from) || !isFiniteNumber(to)) return null;
+  const length = to - from;
+  if (!(length > 0.001)) return null;
+  const first = curve[0];
+  const last = curve[curve.length - 1];
+  const endAt = toMs(length - 0.001);
+  if (!(endAt > 0)) return null;
+  const interpAt = (/** @type {number} */ t) => {
+    if (t <= first.at) return first.interp;
+    for (let i = 1; i < curve.length; i += 1) {
+      if (t < curve[i].at) return curve[i - 1].interp;
+      if (Math.abs(t - curve[i].at) < 1e-9) return curve[i].interp;
+    }
+    return last.interp;
+  };
+  /** @type {{ at: number, gainDb: number, interp?: 'hold' | 'linear' | 'easeIn' | 'easeOut' | 'easeInOut' }[]} */
+  const out = [];
+  const push = (/** @type {{ at: number, gainDb: number, interp?: 'hold' | 'linear' | 'easeIn' | 'easeOut' | 'easeInOut' }} */ point) => {
+    const at = toMs(point.at);
+    const prior = out.at(-1);
+    if (prior && at - prior.at < 0.001) {
+      if (at === 0) out[out.length - 1] = { ...point, at: 0 };
+      else out[out.length - 1] = { ...point, at };
+      return;
+    }
+    out.push({ ...point, at });
+  };
+  const startInterp = interpAt(from);
+  push({ at: 0, gainDb: Math.round(volumeDbAt(curve, from) * 1000) / 1000, ...(startInterp && startInterp !== 'linear' ? { interp: startInterp } : {}) });
+  for (const point of curve) {
+    const at = toMs(point.at - from);
+    if (at > 0 && at < endAt) push({ ...point, at });
+  }
+  if (out.length < 2 || to <= last.at + 0.0005) {
+    push({ at: endAt, gainDb: Math.round(volumeDbAt(curve, to - 0.001) * 1000) / 1000 });
+  }
+  /* A window can add two boundary points to a full 128-point curve. Keep both ends and thin the closest interior
+     points until the file's limit is met, rather than writing a curve the reader would reject. */
+  while (out.length > VOLUME_CURVE_POINTS) {
+    let best = 1;
+    let gap = Infinity;
+    for (let i = 1; i < out.length - 1; i += 1) {
+      const nearest = Math.min(out[i].at - out[i - 1].at, out[i + 1].at - out[i].at);
+      if (nearest < gap) { gap = nearest; best = i; }
+    }
+    out.splice(best, 1);
+  }
+  /** @type {string[]} */
+  const problems = [];
+  return checkVolumeCurve(out, '', problems, length);
+}
+
+/**
  * A clip's gain at a second of its source, as a linear multiplier: its `volumeCurve` read there (in dB, made linear),
  * or its constant `volume` when it has no curve (1 when it has neither). The same function the preview, the player and
  * the mix use; a fade is a gain of its own, applied on top of this one.

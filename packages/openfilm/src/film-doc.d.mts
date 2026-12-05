@@ -140,6 +140,11 @@ export type FilmFxPresets = { version: number; items: FilmFxPreset[] };
 export type FilmDoc = {
   stage: { w: number; h: number };
   tracks: FilmTrack[];
+  /**
+   * The film's root `@keyframes`: each name (a clip's `<id>--<property>`, see src/clip-motion.mjs) its body. A clip
+   * moves by CSS animation on its own time, so this is where its keyframes live, beside the style that names them.
+   */
+  keyframes?: Record<string, string>;
   fxPresets?: FilmFxPresets;
 }
 

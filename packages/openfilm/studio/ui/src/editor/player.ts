@@ -29,6 +29,8 @@ import { SPEED_MAX, SPEED_MIN } from '../lib/playback-speed.ts';
 import { MEDIA_RATE_MAX, MEDIA_RATE_MIN, clipSpan, filmAt, mediaPlays, sourceAt, volumeAt } from '../../../../src/film-doc.mjs';
 import { easeFraction } from '../../../../src/volume-curve.mjs';
 import type { ClipTimeRemap } from '../../../../src/time-remap.mjs';
+import type { FilmAudioFx } from '../../../../src/film-doc.d.mts';
+import { audioFxPreviewPlan } from './audio-fx-preview.ts';
 
 /** Sounds fetched at once; the others wait, the ones nearest to where the film is first. */
 const FETCHES = 3;
@@ -77,6 +79,8 @@ export type Sound = {
   timeRemapLength?: number;
   channelVolume?: { left?: number; right?: number };
   panner?: { balance?: number; mode?: 'balance' | 'pan' };
+  /** Ordered real-time processors, the same chain the export applies after speed and before fades/volume. */
+  audioFx?: FilmAudioFx[];
 };
 
 /**
@@ -682,7 +686,7 @@ export class Player {
       source.playbackRate.value = part.speed * r;
       const made: AudioNode[] = [];
       const gain = this.fades(s, localStart, localWhen, ctxAt, made);
-      source.connect(gain);
+      this.audioStage(s, source, made).connect(gain);
       this.channelStage(s, gain, made);
       source.start(localWhen, offset, rendered ? part.endFilm - localStart : (part.endFilm - localStart) * part.speed);
       source.onended = () => {
@@ -698,17 +702,54 @@ export class Player {
     }
   }
 
+  /** The clip's ordered audio processors as Web Audio nodes, shared by decoded and media-element playback. */
+  private audioStage(s: Sound, input: AudioNode, made: AudioNode[]): AudioNode {
+    const plan = audioFxPreviewPlan(s.audioFx);
+    if (!plan.length) return input;
+    const ctx = this.context();
+    let tail = input;
+    const connect = (node: AudioNode): void => {
+      tail.connect(node);
+      tail = node;
+      made.push(node);
+    };
+    for (const step of plan) {
+      if (step.kind === 'eq') {
+        const filter = ctx.createBiquadFilter();
+        filter.type = step.type;
+        filter.frequency.value = Math.max(20, Math.min(ctx.sampleRate / 2 - 1, step.frequency));
+        filter.Q.value = Math.max(0.0001, step.q);
+        filter.gain.value = step.gainDb;
+        connect(filter);
+        continue;
+      }
+      const compressor = ctx.createDynamicsCompressor();
+      compressor.threshold.value = step.thresholdDb;
+      compressor.knee.value = step.kind === 'compressor' ? step.kneeDb : 0;
+      compressor.ratio.value = step.ratio;
+      compressor.attack.value = step.attack;
+      compressor.release.value = step.release;
+      connect(compressor);
+      if (step.kind === 'compressor' && step.makeupGain !== 1) {
+        const makeup = ctx.createGain();
+        makeup.gain.value = step.makeupGain;
+        connect(makeup);
+      }
+    }
+    return tail;
+  }
+
   /**
    * Feed a voice's gain into the mix through the sound's channel treatment (E-09): two channel gains in a split/merge
    * pair when either side is not 1, then a stereo panner when the panner is a `pan`. A neutral treatment connects
    * straight to the mix, exactly as before. Nodes made here are handed back in `made`, so the caller can let go of them
    * with the voice.
    */
-  private channelStage(s: Sound, gain: GainNode, made: AudioNode[]): void {
+  private channelStage(s: Sound, input: AudioNode, made: AudioNode[]): void {
     const ctx = this.context();
     const mix = this.mix ?? ctx.destination;
     const [left, right] = sideGainsOf(s);
-    let tail: AudioNode = gain;
+    let tail: AudioNode = input;
     if (left !== 1 || right !== 1) {
       /*
        * An explicit two-channel upmix comes first: a mono file reaches a splitter as one channel and its right side
@@ -821,7 +862,7 @@ export class Player {
     const source = ctx.createMediaElementSource(el);
     const made: AudioNode[] = [];
     const gain = this.fades(s, startFilm, when, ctxAt, made);
-    source.connect(gain);
+    this.audioStage(s, source, made).connect(gain);
     this.channelStage(s, gain, made);
     const voice: Voice = { el, source, gain, extra: made, sound: s, settled: 0, timer: 0 };
     /* started once its file is ready, where the film is then (a file not ready in time joins late, in step). Ready

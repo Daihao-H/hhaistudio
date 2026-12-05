@@ -38,6 +38,7 @@ import { ChartTemplateList } from './chart/ChartTemplateList';
 import { AudioPreview, type AudioPreviewItem } from './audio/AudioPreview';
 import { MossImagePanel } from '../image/MossImagePanel';
 import { SeedAudioPanel, type SeedAudioMade } from './seed-audio/SeedAudioPanel';
+import type { SeedAudioPlacement, SeedAudioTimelineSource } from '@/lib/seed-audio';
 
 type Category = 'media' | 'skill' | 'voice' | 'captions' | 'sfx' | 'image' | 'seed-audio' | LibraryCategory;
 /* OpenFilm's order (the person's own in Settings › Advanced, lib/library-categories): the media, the skills, then the
@@ -96,7 +97,7 @@ export interface LibraryActions {
   /** A click: tried in the viewer (null: no longer). */
   tryOut: (item: LibraryItem | null) => void;
   /** A file the project already has, put on the film at the playhead (the audio workbench's made pieces). */
-  addFile?: (file: { path: string; name: string; kind?: 'audio' | 'image'; durationMs?: number }) => void;
+  addFile?: (file: { path: string; name: string; kind?: 'audio' | 'image'; durationMs?: number; placement?: SeedAudioPlacement }) => void | Promise<boolean>;
 }
 
 /** The skills shown from outside the drawer (the app's chat): Discover, or one skill's page; `n` tells one request from the next. */
@@ -105,7 +106,7 @@ export type SkillsRequest = { name?: string; n: number };
 /** A clip's menu asking for the music workbench: its mode and reference, and `n` to tell one request from the next. */
 export type MusicWorkbenchRequest = AudioWorkbenchInitial & { n: number };
 
-export function LibraryDrawer({ media, mediaScope, onMediaScope, mediaRequest, actions, tried, templateStatus, previewBar, previewPicture, dismissRef, onPreviewStart, onDownloadFailed, captions, onServices, projectId = null, projectFolder = null, showSkills, initial, onMusicMade, onSeedAudioMade, under = 0, stacked = false, shown: isShown = true, initialCategory }: {
+export function LibraryDrawer({ media, mediaScope, onMediaScope, mediaRequest, actions, tried, templateStatus, previewBar, previewPicture, dismissRef, onPreviewStart, onDownloadFailed, captions, onServices, projectId = null, projectFolder = null, showSkills, initial, onMusicMade, onSeedAudioMade, seedAudioSources = [], under = 0, stacked = false, shown: isShown = true, initialCategory }: {
   media: React.ReactNode;
   /** the project's own media, or Saved */
   mediaScope: 'project' | 'saved';
@@ -137,6 +138,8 @@ export function LibraryDrawer({ media, mediaScope, onMediaScope, mediaRequest, a
   onMusicMade?: (made: AudioMade) => void;
   /** what a Seed Audio run made, so the page can follow it up */
   onSeedAudioMade?: (made: SeedAudioMade) => void;
+  /** video clips already on the timeline, offered as Seed Audio sources and backfill anchors */
+  seedAudioSources?: readonly SeedAudioTimelineSource[];
   /** how much of its foot the app's composer floats over: the lists run on under it, their ends scrolled clear of it
       (--drawer-under) */
   under?: number;
@@ -441,10 +444,10 @@ export function LibraryDrawer({ media, mediaScope, onMediaScope, mediaRequest, a
     });
   };
   /* a piece of music made here, by a model of this computer (or a picture made by MOSS-Image) */
-  const addMade = (path: string, durationMs?: number) => {
+  const addMade = (path: string, durationMs?: number, placement?: SeedAudioPlacement) => {
     const name = path.split('/').pop() ?? path;
     const kind = /\.(png|jpe?g|webp|gif|avif|bmp)$/i.test(name) ? 'image' as const : 'audio' as const;
-    actions.addFile?.({ path, name, kind, durationMs });
+    return actions.addFile?.({ path, name, kind, durationMs, placement });
   };
   /* a long list (thousands of sounds) is drawn a page at a time, from its top again when what it lists changes */
   const pageSize = cat === 'sticker' ? STICKER_PAGE : PAGE;
@@ -592,7 +595,7 @@ export function LibraryDrawer({ media, mediaScope, onMediaScope, mediaRequest, a
           {cat === 'media' ? media
             /* 图片、音乐、音效、配音都是工作台：没有另一半栏 */
             : cat === 'image' ? <div className="min-h-0 flex-1 overflow-y-auto px-3 pb-[calc(var(--drawer-under,0px)+12px)] pt-2.5"><MossImagePanel folder={projectFolder} projectId={projectId} onAdd={(path) => addMade(path)} onOpenSettings={() => onServices('local')} /></div>
-            : cat === 'seed-audio' ? <SeedAudioPanel folder={projectFolder} projectId={projectId} onAdd={addMade} onMade={onSeedAudioMade} onOpenSettings={onServices} stacked={stacked} />
+            : cat === 'seed-audio' ? <SeedAudioPanel folder={projectFolder} projectId={projectId} onAdd={addMade} onMade={onSeedAudioMade} onOpenSettings={onServices} stacked={stacked} timelineSources={seedAudioSources} />
             : cat === 'music' ? <AudioWorkbench domain="music" audioPlayer={workbenchControls} folder={projectFolder} projectId={projectId} onAdd={addMade} onMade={onMusicMade} initial={workbenchStart ?? undefined} onOpenSettings={() => onServices('local')} stacked={stacked} />
             : cat === 'sfx' ? <AudioWorkbench domain="sfx" audioPlayer={workbenchControls} folder={projectFolder} projectId={projectId} onAdd={addMade} onOpenSettings={() => onServices('local')} stacked={stacked} />
             : cat === 'voice' ? <AudioWorkbench domain="tts" audioPlayer={workbenchControls} folder={projectFolder} projectId={projectId} onAdd={addMade} onOpenSettings={() => onServices('local')} stacked={stacked} />

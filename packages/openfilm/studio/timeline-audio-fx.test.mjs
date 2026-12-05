@@ -69,7 +69,7 @@ test('clip audio effects edit in order, undo once, persist, respect locks and la
     await tune.waitFor({ state: 'visible' });
     await showAudio(tune);
     await chain.waitFor({ state: 'visible' });
-    assert.match(await chain.innerText(), /Export only:.*not heard in the timeline preview/);
+    assert.match(await chain.innerText(), /Heard in the live preview and the export/);
     assert.match(await chain.innerText(), /No audio effects on this clip/);
 
     for (const [name, type] of [['Equalizer', 'eq'], ['Compressor', 'compressor'], ['Noise gate', 'gate'], ['Limiter', 'limiter']]) {

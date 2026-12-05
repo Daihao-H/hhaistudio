@@ -11,7 +11,7 @@
  */
 import * as React from 'react';
 import {
-  CircleDashed, Contrast, Droplet, Palette, Sparkles, Sun, type LucideIcon,
+  CircleDashed, Contrast, Droplet, Palette, Sparkles, Star, Sun, type LucideIcon,
 } from 'lucide-react';
 import { useT } from '@/i18n';
 import { clearEffectDrag, setEffectDragData } from '@/lib/effects/catalog-drag.ts';
@@ -48,13 +48,16 @@ export function CatalogPlaceholderCard({ category, label }: { category: EffectCa
  * clip the panel is open for.
  */
 export function CatalogEffectCard({
-  def, added = false, disabled = false, onAdd, onHover,
+  def, added = false, favorite = false, disabled = false, onAdd, onToggleFavorite, onHover,
 }: {
   def: EffectDef;
   /** The clip already carries this effect (it may still be added again: effects stack). */
   added?: boolean;
+  /** Whether this effect is in the local favorites list. */
+  favorite?: boolean;
   disabled?: boolean;
   onAdd: () => void;
+  onToggleFavorite?: () => void;
   /** T04's hover preview hook: called with the effect under the pointer, and with null when it leaves. */
   onHover?: (def: EffectDef | null) => void;
 }) {
@@ -118,6 +121,16 @@ export function CatalogEffectCard({
             <span className="shrink-0 rounded-[3px] border border-[var(--accent)] px-1 text-[9px] leading-[13px] text-[var(--accent)]">
               {t('effects.catalog.added')}
             </span>
+          ) : null}
+          {onToggleFavorite ? (
+            <button type="button" aria-label={t(favorite ? 'effects.catalog.unfavorite' : 'effects.catalog.favorite')}
+              title={t(favorite ? 'effects.catalog.unfavorite' : 'effects.catalog.favorite')}
+              onPointerDown={(event) => event.stopPropagation()}
+              onKeyDown={(event) => event.stopPropagation()}
+              onClick={(event) => { event.stopPropagation(); onToggleFavorite(); }}
+              className={`flex h-4 w-4 shrink-0 items-center justify-center rounded ${favorite ? 'text-[var(--accent)]' : 'text-[var(--text-faint)] hover:text-[var(--text)]'}`}>
+              <Star size={9} fill={favorite ? 'currentColor' : 'none'} />
+            </button>
           ) : null}
         </span>
         <span className="mt-0.5 block truncate text-[9.5px] text-[var(--text-faint)]">

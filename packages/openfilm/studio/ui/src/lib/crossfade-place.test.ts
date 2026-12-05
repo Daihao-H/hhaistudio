@@ -9,13 +9,20 @@ const before: CrossfadeSpan[] = [{ id: 'a', startMs: 0, endMs: 4000 }];
 test('a bare overlap long enough to fade returns the overlap the runtime will apply', () => {
   /* the new clip is the rear half: 3500..6500 over a..4000 gives a 500 ms automatic crossfade */
   assert.equal(crossfadeOverlapOf(before, 3500, 6500), 500);
+  assert.equal(crossfadeOverlapOf(before, 3800, 6800), 200, 'the 200 ms floor is inclusive');
   /* touching, and overlaps under the 200 ms floor, are still "time taken" for the landing rules */
   assert.equal(crossfadeOverlapOf(before, 4000, 7000), null);
   assert.equal(crossfadeOverlapOf(before, 3950, 6950), null);
+  assert.equal(crossfadeOverlapOf(before, 3801, 6801), null, '199 ms is below the floor');
 });
 
 test('a clip contained in the one before it has no automatic crossfade', () => {
   assert.equal(crossfadeOverlapOf(before, 1000, 2000), null);
+});
+
+test('only the rear half of a cut is a crossfade landing', () => {
+  const after: CrossfadeSpan[] = [{ id: 'b', startMs: 4000, endMs: 8000 }];
+  assert.equal(crossfadeOverlapOf(after, 3500, 6500), null, 'over the next clip\'s head is the front half, not the rear one');
 });
 
 test('authored fades and cut moves block the overlap, on either side', () => {

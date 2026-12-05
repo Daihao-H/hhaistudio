@@ -178,6 +178,9 @@ import { openSection } from './inspector-fields';
 import { canAddEffectTo, chainHasKeyframes, chainOf, notesAcross } from '@/lib/effects/index.ts';
 import { fxCssForFilm, fxAnimationsForFilm } from '@/lib/effects/export-css.ts';
 import type { EffectChain } from '@/lib/effects/model.ts';
+import { withChannel, type ChannelClip, type KeyframeChannel } from '@/lib/keyframe-model';
+import { recordRecentEffect } from '@/lib/effects/catalog-prefs.ts';
+import type { PropEdit } from '@/api';
 import type { FxPanelActions } from './effects/EffectChainPanel';
 import { FontScopeContext, type FontScope } from '@/lib/use-fonts';
 import { stageMenu, stageRecoveryMenu, type StageArrangeResult, type StageMenuContext, type StagePictureActions } from './stage-menu';
@@ -2254,19 +2257,33 @@ export function ProjectView({ projectId, onProject, onLeave }: {
   }, [timelineTracks, edit, roomFor, t, projectId, editModel, language, pickNewClip, insertTemplate, noPictureOnFilm, dropFacts]);
   const dropAssetRef = React.useRef(dropAsset);
   dropAssetRef.current = dropAsset;
+  /** One brush stroke: a run of full-source clips, written as one edit and one undo step. */
+  const brushPlace = React.useCallback(async (file: ResourceDragItem, hit: AssetLaneHit, atMs: number, count: number): Promise<string | null> => {
+    if (structureLocked) return lockNote();
+    const items = Array.from({ length: Math.max(1, Math.min(256, Math.round(count))) }, () => file);
+    const plan = assetRunInsert(items, tracksRef.current, hit, atMs, undefined, stageRef.current, dropFacts);
+    if ('error' in plan) return plan.error === 'locked' ? t('timeline.trackLocked') : t('timeline.dropNotClip');
+    const before = new Set(blocksRef.current.flatMap((b) => (b.clipId ? [b.clipId] : [])));
+    const why = await edit(plan.inserts.map((i): Op => ({
+      op: 'insert', clip: i.element as never, at: i.at, ...(i.track != null ? { track: i.track } : {}),
+    })), 'history.stepDrop');
+    if (!why) pickNewClip(before);
+    return why;
+  }, [structureLocked, lockNote, edit, t, dropFacts, pickNewClip]);
   /**
    * A media file put on the timeline without a drag (lib/media-place): the media pane's "+" and Enter and the library's
    * (at the playhead, which stays where it is), the source viewer's `,` and `.` (insert or overwrite the part marked, at
    * the playhead; the playhead then goes to its end: `follow`); a cut of the canvas, at the end of the film.
    */
-  const addMedia = React.useCallback(async (file: WorkspaceResource, how: { mode?: EditMode; range?: SourceRange | null; atPlayhead?: boolean; follow?: boolean } = {}) => {
-    const target = timelineCommands.current?.target() ?? null;
-    const at = how.atPlayhead || target != null ? snapToFrame(timeRef.current) : 'end';
+  const addMedia = React.useCallback(async (file: WorkspaceResource, how: { mode?: EditMode; range?: SourceRange | null; atPlayhead?: boolean; follow?: boolean; atMs?: number; track?: number; sourceClipId?: string } = {}) => {
+    const target = how.track ?? timelineCommands.current?.target() ?? null;
+    const at = how.atMs != null ? snapToFrame(how.atMs) : how.atPlayhead || target != null ? snapToFrame(timeRef.current) : 'end';
+    const sourceTrack = how.sourceClipId ? tracksRef.current.find((row) => row.blocks.some((block) => block.kind === 'video' && block.clipId === how.sourceClipId))?.docIndex : undefined;
     /* 空项目里放进第一个画面：画布随它的比例（同拖入素材），片段按新画布摆好 */
     const stage = stageRef.current;
     const follows = firstPictureCanvas(stage, noPictureOnFilm(),
       file.kind === 'video' || file.kind === 'image' ? file : null);
-    const plan = placeMedia(editModel(), { file, range: how.range ?? null, target, at, ...(how.mode ? { mode: how.mode } : {}), ...switchesOf(readTimelinePrefs()), stage: follows ?? stage, facts: dropFacts });
+    const plan = placeMedia(editModel(), { file, range: how.range ?? null, target, at, ...(sourceTrack != null ? { fromTrack: sourceTrack } : {}), ...(how.mode ? { mode: how.mode } : {}), ...switchesOf(readTimelinePrefs()), stage: follows ?? stage, facts: dropFacts });
     if ('error' in plan) { toast.show(plan.error === 'locked' ? t('timeline.trackLocked') : t('timeline.dropNotClip')); return false; }
     const fitStage: Op[] = follows ? [{ op: 'stage', w: follows.w, h: follows.h }] : [];
     const failed = await edit([...fitStage, ...plan.ops], 'history.stepDrop');
@@ -2547,7 +2564,12 @@ export function ProjectView({ projectId, onProject, onLeave }: {
          media pane's "+" puts one */
       addFile: (file) => {
         const kind = file.kind ?? (/\.(png|jpe?g|webp|gif|avif|bmp)$/i.test(file.name) ? 'image' : 'audio');
-        void addMedia({ path: file.path, name: file.name, dir: '', size: 0, kind, mtimeMs: 0, ...(file.durationMs ? { durationMs: file.durationMs } : {}) }, { atPlayhead: true });
+        return addMedia({ path: file.path, name: file.name, dir: '', size: 0, kind, mtimeMs: 0, ...(file.durationMs ? { durationMs: file.durationMs } : {}) }, {
+          atPlayhead: true,
+          ...(file.placement?.atMs != null ? { atMs: file.placement.atMs } : {}),
+          ...(file.placement?.track != null ? { track: file.placement.track } : {}),
+          ...(file.placement?.sourceClipId ? { sourceClipId: file.placement.sourceClipId } : {}),
+        });
       },
     };
     /* a look or a fade dropped on the timeline (Timeline onApplyDrop): on that clip, on that cut */
@@ -2847,6 +2869,25 @@ export function ProjectView({ projectId, onProject, onLeave }: {
       n: musicSeq.current,
     });
   }, []);
+  const seedAudioSources = React.useMemo(() => timelineTracks.flatMap((track) => track.blocks
+    .filter((block) => block.kind === 'video' && block.clipId && block.src && block.endMs > block.startMs && !block.speedCurve?.length && !block.timeRemap)
+    .map((block) => {
+      const speed = block.speed ?? 1;
+      const sourceInMs = block.inMs ?? 0;
+      const sourceOutMs = block.trimTo ?? block.sourceDurMs ?? Math.round(sourceInMs + (block.endMs - block.startMs) * speed);
+      return {
+        path: block.src!.split('#')[0]!,
+        name: block.title,
+        durationMs: block.endMs - block.startMs,
+        clipId: block.clipId!,
+        startMs: block.startMs,
+        endMs: block.endMs,
+        sourceInMs,
+        sourceOutMs,
+        speed,
+        track: track.docIndex ?? undefined,
+      };
+    })), [timelineTracks]);
   const onMusicMade = React.useCallback((made: AudioMade) => {
     const fill = continueFill.current;
     if (made.mode !== 'continue' || !fill) return;
@@ -3354,6 +3395,7 @@ export function ProjectView({ projectId, onProject, onLeave }: {
     };
     return <TemplateSection host={host} />;
   }, [listing, language, projectId, tools, edit, editBlocks, toast, folder, loadTemplateFilm, templateFilmHost]);
+  const keyframeCommitRef = React.useRef<(block: TimelineBlock, channel: KeyframeChannel) => Promise<string | null>>(async () => null);
   /* a clip's animation (ClipMotionSection, lib/clip-presets): one of the library's motions in its In, Out or Loop, drawn
      on the clip's own picture, written into its style with the motion's keyframes and played once put on */
   const motionSection = React.useCallback((block: TimelineBlock): React.ReactNode => {
@@ -3372,6 +3414,11 @@ export function ProjectView({ projectId, onProject, onLeave }: {
       cover: block.kind === 'video',
       on: presetsOn(style),
       lengthSecs: (block.endMs - block.startMs) / 1000,
+      clip: { ...(clip as unknown as ChannelClip), id: clip.id },
+      keyframes: filmRef.current?.keyframes,
+      timeSecs: Math.max(0, Math.min((block.endMs - block.startMs) / 1000, (timeMs - block.startMs) / 1000)),
+      loc: block.loc!,
+      commitKeyframe: (channel) => { void keyframeCommitRef.current(block, channel).then((err) => { if (err) toast.showError(err); }); },
       put: (slot: PresetSlot, preset: Preset | null) => {
         const ops = [
           ...(preset ? [{ op: 'keyframes', set: { [preset.name]: preset.body } }] : []),
@@ -4179,11 +4226,29 @@ export function ProjectView({ projectId, onProject, onLeave }: {
     setRevealAsk({ loc, nonce });
     window.setTimeout(() => setRevealAsk((cur) => (cur && cur.nonce === nonce ? null : cur)), 1000);
   }, []);
+  const keyframeClipOf = React.useCallback((block: TimelineBlock): ChannelClip | null => {
+    const clip = block.clipId ? filmClipOf(block.clipId) : null;
+    return clip ? { ...(clip as unknown as ChannelClip), id: clip.id } : null;
+  }, [filmClipOf]);
+  const commitKeyframeChannel = React.useCallback(async (block: TimelineBlock, channel: KeyframeChannel, historyKey = 'history.stepEdit'): Promise<string | null> => {
+    const clip = keyframeClipOf(block);
+    if (!clip?.id) return t('timeline.editFail');
+    const written = withChannel(clip, filmRef.current?.keyframes, channel);
+    if (!written) return t('timeline.editFail');
+    const ops: Op[] = [];
+    if (written.keyframes) ops.push({ op: 'keyframes', set: written.keyframes });
+    const edits: PropEdit[] = Object.entries(written.clip)
+      .filter(([key]) => key !== 'id')
+      .map(([prop, value]) => ({ clip: clip.id!, prop, value: value as never }));
+    if (edits.length) ops.push({ op: 'props', edits });
+    return ops.length ? edit(ops, historyKey) : null;
+  }, [keyframeClipOf, edit, t]);
+  keyframeCommitRef.current = commitKeyframeChannel;
   const fxActions: FxPanelActions = React.useMemo(() => ({
     getChain: film.fx.getChain,
     commitChain: film.fx.commitChain,
-    addEffect: film.fx.addEffect,
-    addEffectAt: film.fx.addEffectAt,
+    addEffect: (loc, effectId) => { film.fx.addEffect(loc, effectId); recordRecentEffect(effectId); },
+    addEffectAt: (loc, effectId, index, id) => { film.fx.addEffectAt(loc, effectId, index, id); recordRecentEffect(effectId); },
     removeEffect: film.fx.removeEffect,
     toggleEffect: film.fx.toggleEffect,
     resetEffect: film.fx.resetEffect,
@@ -4195,6 +4260,14 @@ export function ProjectView({ projectId, onProject, onLeave }: {
     removeKeyframe: film.fx.removeKeyframe,
     setKeyframeEasing: film.fx.setKeyframeEasing,
     fixedEdit: film.commitFixed,
+    keyframeClip: (loc) => {
+      const block = blocksRef.current.find((item) => item.loc === loc);
+      return block ? keyframeClipOf(block) : null;
+    },
+    commitKeyframe: (loc, channel) => {
+      const block = blocksRef.current.find((item) => item.loc === loc);
+      if (block) void commitKeyframeChannel(block, channel).then((err) => { if (err) toast.showError(err); });
+    },
     getPresets: film.fx.getPresets,
     savePreset: film.fx.savePreset,
     applyPreset: film.fx.applyPreset,
@@ -4202,7 +4275,7 @@ export function ProjectView({ projectId, onProject, onLeave }: {
     renamePreset: film.fx.renamePreset,
     revealLast: revealAsk,
     revealLastDone: (nonce: number) => setRevealAsk((cur) => (cur && cur.nonce === nonce ? null : cur)),
-  }), [film.fx, film.commitFixed, revealAsk, seek]);
+  }), [film.fx, film.commitFixed, revealAsk, seek, keyframeClipOf, commitKeyframeChannel, toast]);
   /**
    * An effect dragged out of the catalogue and let go on a timeline clip (E-08, R5): appended to the end of that clip's
    * chain — one `addEffect`, one edit, one undo. The clip is picked and its chain opened, and the chain panel is asked to
@@ -4220,6 +4293,7 @@ export function ProjectView({ projectId, onProject, onLeave }: {
     setInspectorOpen(true);
     openSection('fx-chain');
     film.fx.addEffect(loc, effectId);
+    recordRecentEffect(effectId);
     requestReveal(loc);
   }, [fxClipOf, setSelectedKeys, setStageElement, setInspectorOpen, film.fx, requestReveal]);
   /* Switching selection drops a draft preview: the picture must not keep a look the film does not have. */
@@ -6363,6 +6437,10 @@ export function ProjectView({ projectId, onProject, onLeave }: {
                     onDropAsset={queueDrop}
                     onApplyDrop={(file, at) => (structureLocked ? Promise.resolve(lockNote()) : library.applyDrop(file, at))}
                     onDropFiles={(files, hit, at, mode) => (structureLocked ? Promise.resolve(lockNote()) : dropFiles(files, hit, at, mode))}
+                    onBrushPlace={brushPlace}
+                    keyframes={film.film?.keyframes}
+                    keyframeClipOf={keyframeClipOf}
+                    onKeyframeEdit={commitKeyframeChannel}
                     onExportBlock={openClipExport}
                     hasClipboard={clipboard.length > 0 || layerBoard != null}
                     selected={selectedIds}
@@ -6505,7 +6583,7 @@ export function ProjectView({ projectId, onProject, onLeave }: {
             }}
             speak={speakVoice}
             onServices={(card) => { if (card) askSettingsCard(card); setSettingsOpen('models'); }} projectId={projectId} projectFolder={loaded?.project?.path ?? null} showSkills={skillsShown}
-            initial={musicAsk} onMusicMade={onMusicMade} initialCategory={workspacePage === 'audio' ? 'sfx' : undefined} />
+            initial={musicAsk} onMusicMade={onMusicMade} seedAudioSources={seedAudioSources} initialCategory={workspacePage === 'audio' ? 'sfx' : undefined} />
       </WorkspaceLibraryPane>
       {freeGeometry && workspacePrefs.tree ? <WorkspaceSeams tree={workspacePrefs.tree} frames={freeGeometry} editing={Boolean(layoutDraft.draft)} onChange={tree => updateWorkspace({ tree })} onCheckpoint={layoutDraft.draft ? layoutDraft.checkpoint : undefined} /> : null}
       {layoutDraft.draft && freeGeometry ? <WorkspaceEditor value={layoutDraft.draft} frames={freeGeometry} hasChat={Boolean(hostPanel)} onChange={layoutDraft.change}

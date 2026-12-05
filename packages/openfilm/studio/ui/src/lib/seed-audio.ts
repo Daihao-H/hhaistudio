@@ -7,6 +7,37 @@ export type SeedAudioMode = 'text' | 'dub' | 'translate';
 
 export const SEED_AUDIO_MODES: readonly SeedAudioMode[] = ['text', 'dub', 'translate'];
 
+/** A video clip already on the timeline, offered as a Seed Audio source and as the automatic backfill anchor. */
+export interface SeedAudioTimelineSource {
+  path: string;
+  name: string;
+  durationMs: number;
+  clipId: string;
+  startMs: number;
+  endMs: number;
+  /** Source in/out points and scalar playback rate, so the service receives the timeline cut rather than the whole file. */
+  sourceInMs?: number;
+  sourceOutMs?: number;
+  speed?: number;
+  track?: number;
+}
+
+/** Where a generated file should be inserted. No placement means the editor's playhead. */
+export interface SeedAudioPlacement {
+  atMs?: number;
+  track?: number;
+  sourceClipId?: string;
+}
+
+export function seedAudioPlacement(source: SeedAudioTimelineSource | null | undefined): SeedAudioPlacement {
+  return source ? { atMs: source.startMs, track: source.track, sourceClipId: source.clipId } : {};
+}
+
+/** One completed output does not disable the other audio files returned by the same run. */
+export function seedAudioBackfillPaths(paths: readonly string[], path: string): string[] {
+  return paths.includes(path) ? [...paths] : [...paths, path];
+}
+
 /** The output format codes Ark accepts, in the order shown in the panel. */
 export const SEED_AUDIO_FORMATS = ['wav', 'mp3', 'pcm', 'ogg_opus'] as const;
 
@@ -56,25 +87,66 @@ export function emptySeedAudioForm(): SeedAudioForm {
 /** Which reference audio a `@音频N` in a script names (one-based, as shown in the panel). */
 export const refAudioLabel = (index: number) => `@音频${index + 1}`;
 
+/** The source that is both shown and sent for this mode; a URL or a changed project file cancels the old anchor. */
+export function seedAudioRunSource(mode: SeedAudioMode, form: SeedAudioForm, source: SeedAudioTimelineSource | null | undefined): SeedAudioTimelineSource | null {
+  return mode !== 'text' && source && !form.videoUrl.trim() && form.video === source.path ? source : null;
+}
+
 /** A public address wins over a project file: the backend uses it as-is and skips the project video's upload. */
-function putVideo(args: Record<string, unknown>, form: SeedAudioForm): void {
+function putVideo(args: Record<string, unknown>, form: SeedAudioForm, source: SeedAudioTimelineSource | null): void {
   const url = form.videoUrl.trim();
   if (url) args['video-url'] = url;
-  else if (form.video) args.video = form.video;
+  else if (form.video) {
+    args.video = form.video;
+    if (source) {
+      if (source.sourceInMs != null) args['video-start'] = source.sourceInMs / 1000;
+      if (source.sourceOutMs != null) args['video-end'] = source.sourceOutMs / 1000;
+      if (source.speed != null && source.speed > 0) args['video-speed'] = source.speed;
+    }
+  }
+}
+
+/** Generation is ready only when the current mode has the source it actually requires. */
+export function seedAudioReady(mode: SeedAudioMode, form: SeedAudioForm, root: string, connected: boolean): boolean {
+  if (!root || !connected) return false;
+  if (mode === 'text') return Boolean(form.text.trim());
+  if (!form.video && !form.videoUrl.trim()) return false;
+  return mode === 'translate' ? Boolean(form.targetLanguage) : Boolean(form.text.trim());
+}
+
+/**
+ * Insert once per output path. The in-flight set closes the double-click window; the inserted set keeps a completed
+ * path blocked until the caller's React state has rendered its disabled button.
+ */
+export async function insertSeedAudioOnce(
+  inFlight: Set<string>, inserted: Set<string>, path: string,
+  onAdd: ((path: string, durationMs?: number, placement?: SeedAudioPlacement) => void | Promise<boolean>) | undefined,
+  durationMs: number | undefined, placement: SeedAudioPlacement,
+): Promise<boolean> {
+  if (!onAdd || inFlight.has(path) || inserted.has(path)) return false;
+  inFlight.add(path);
+  try {
+    const ok = await onAdd(path, durationMs, placement);
+    if (ok !== true) return false;
+    inserted.add(path);
+    return true;
+  } catch { return false; }
+  finally { inFlight.delete(path); }
 }
 
 /**
  * The arguments sent to `openfilm get seed-audio`. Video dubbing refuses the three rate dials: they are left out here,
  * even when a form filled for another mode still holds them.
  */
-export function seedAudioArgs(mode: SeedAudioMode, form: SeedAudioForm, out: string): Record<string, unknown> {
+export function seedAudioArgs(mode: SeedAudioMode, form: SeedAudioForm, out: string, source?: SeedAudioTimelineSource | null): Record<string, unknown> {
+  const runSource = seedAudioRunSource(mode, form, source);
   const args: Record<string, unknown> = { out, mode, format: form.format || 'wav' };
   /* `--watermark` is a switch: leaving it out means no watermark; sending false is refused by get.mjs */
   if (form.watermark === true) args.watermark = true;
   const sample = Number(form.sampleRate);
   if (form.sampleRate.trim() && Number.isFinite(sample) && sample > 0) args['sample-rate'] = sample;
   if (mode === 'translate') {
-    putVideo(args, form);
+    putVideo(args, form, runSource);
     if (form.targetLanguage) args['target-language'] = form.targetLanguage;
     /* the service's default answers with two subtitle tracks too; asking for the video alone keeps the checkbox honest */
     args.include = form.subtitles ? ['video_url', 'subtitles.srt', 'subtitles_source.srt'] : ['video_url'];
@@ -82,7 +154,7 @@ export function seedAudioArgs(mode: SeedAudioMode, form: SeedAudioForm, out: str
   }
   if (form.text) args.text = form.text;
   if (mode === 'dub') {
-    putVideo(args, form);
+    putVideo(args, form, runSource);
     if (form.refAudio.length) args['ref-audio'] = [...form.refAudio];
   }
   for (const [key, value] of [['speech-rate', form.speechRate], ['loudness-rate', form.loudnessRate], ['pitch-rate', form.pitchRate]] as const) {

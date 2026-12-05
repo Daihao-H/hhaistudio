@@ -7,6 +7,7 @@
  */
 import { layerBlocks } from '../../../server/track-layout.mjs';
 import { clipSpan } from '../../../../src/film-doc.mjs';
+import { readMotion, type Motion } from '../../../../src/clip-motion.mjs';
 import { curveDuration, curveWindow } from './clip-speed.ts';
 import { fileStem, filmSrcIsLibrary, filmTrackBadges, filmTrackKind, filmTrackPrefix, type FilmBox } from './film.ts';
 import type { FilmAudioFx } from '../../../../src/film-doc.d.mts';
@@ -349,6 +350,12 @@ export function rulerMarks(fromMs: number, toMs: number, steps: RulerSteps): Rul
 /** What a clip on the timeline is — the timeline's own grouping: its color and the kind of row it sits on. */
 export type TimelineBlockKind = 'mg' | 'video' | 'voice' | 'sfx' | 'music' | 'caption';
 
+/**
+ * A clip's keyframes, as `src/clip-motion.mjs` reads them from its style and the film's root `@keyframes`: what it keys
+ * (translate, scale, rotate, opacity) and each key's value, with its second **on the clip's own clock**.
+ */
+export type ClipMotion = Motion;
+
 export interface TimelineBlock {
   id: string;
   title: string;
@@ -411,7 +418,7 @@ export interface TimelineBlock {
   /** Linear volume from film.html; 1 = as is. */
   volume?: number;
   /** Keyframed loudness over the clip's source (`{ at, gainDb }`, `at` seconds from the source's in point); replaces the constant `volume` while it is there. */
-  volumeCurve?: readonly { at: number; gainDb: number }[];
+  volumeCurve?: readonly { at: number; gainDb: number; interp?: 'hold' | 'linear' | 'easeIn' | 'easeOut' | 'easeInOut' }[];
   /** Music: ducks under voices. */
   duck?: boolean;
   /** Video: without its own sound. */
@@ -435,6 +442,15 @@ export interface TimelineBlock {
   durRef?: string;
   /** It has no length (see TimelineClipMeta): the film cannot be drawn until it gets one. */
   noLength?: boolean;
+  /**
+   * The clip's keyframes, on the clip's **own** clock: a key's `t` is a second from the clip's start, not a film
+   * second and not a source second — `at` on the film adds nothing to it, and a trim or a speed does not stretch it
+   * (SPEC §1: a clip moves by CSS animation on its own time, so trimming its end leaves its keys where they are).
+   * Only a picture has them: a video's own sound is the same clip but shows no picture.
+   */
+  motion?: ClipMotion;
+  /** The clip's own CSS as film.html writes it: where its `motion` comes from (with the film's root `@keyframes`). */
+  style?: string;
 }
 
 export interface TimelineTrack {
@@ -513,6 +529,8 @@ export interface TimelineFilm {
     volumeCurve?: TimelineBlock['volumeCurve'];
     ownAudio?: boolean;
     audioFx?: FilmAudioFx[];
+    /** The clip's own CSS (see TimelineBlock.motion): its keyframes are read from it. */
+    style?: string;
   }[];
   sounds: readonly {
     key: string; kind: 'voice' | 'music' | 'sfx'; src: string; startMs: number; durMs: number;
@@ -535,6 +553,8 @@ export interface TimelineFilm {
     track?: DocTrackRef;
     meta?: TimelineClipMeta;
     clipId?: string;
+    /** The clip's own CSS (see TimelineBlock.motion): its keyframes are read from it. */
+    style?: string;
   }[];
   videos: readonly {
     key: string;
@@ -563,8 +583,15 @@ export interface TimelineFilm {
     volumeCurve?: TimelineBlock['volumeCurve'];
     audioFx?: FilmAudioFx[];
     silent?: boolean;
+    /** The clip's own CSS (see TimelineBlock.motion): its keyframes are read from it. */
+    style?: string;
   }[];
   captions: readonly { key: string; startMs: number; durMs: number; text: string; loc?: string }[];
+  /**
+   * The film's root `@keyframes` (name → body), what a clip's `style` names: without it a clip's motion cannot be read,
+   * so it is carried here beside the clips rather than looked up from `doc` each time (see TimelineBlock.motion).
+   */
+  keyframes?: Record<string, string>;
   /** Video clips whose file was not probed (yet): whether they carry sound is not known. */
   unprobed?: number;
   /**
@@ -610,6 +637,8 @@ interface Block {
   atRef?: string;
   durRef?: string;
   noLength?: boolean;
+  style?: string;
+  motion?: ClipMotion;
 }
 
 /** The meta fields onto the block; nothing for empty ones. */
@@ -700,6 +729,21 @@ function docTracksOf(doc: unknown): readonly Record<string, unknown>[] {
   const tracks = (doc as { tracks?: unknown }).tracks;
   if (!Array.isArray(tracks)) return [];
   return tracks.filter((row): row is Record<string, unknown> => !!row && typeof row === 'object');
+}
+
+/**
+ * The film document's root `@keyframes` (name → body), as `film.html` writes them. Read from the value a film reports
+ * rather than from a typed one: an older caller may pass a document without them, and a clip then simply has no motion.
+ */
+function docKeyframesOf(doc: unknown): Record<string, string> | undefined {
+  if (!doc || typeof doc !== 'object' || Array.isArray(doc)) return undefined;
+  const keyframes = (doc as { keyframes?: unknown }).keyframes;
+  if (!keyframes || typeof keyframes !== 'object' || Array.isArray(keyframes)) return undefined;
+  const out: Record<string, string> = {};
+  for (const [name, body] of Object.entries(keyframes as Record<string, unknown>)) {
+    if (typeof body === 'string' && body) out[name] = body;
+  }
+  return Object.keys(out).length ? out : undefined;
 }
 
 /** A film.html track's kind: written on older films, otherwise worked out from its clips (see filmTrackKind). */
@@ -833,6 +877,7 @@ function soundBlockOf(s: TimelineFilm['sounds'][number]): Block {
     ...(s.trimTo != null ? { trimTo: s.trimTo } : {}),
     ...audioExtras(s),
     ...trimRoom(s.durMs, s.sourceDurMs, s.inMs, s.speed ?? s.rate, s.speedCurve, s.timeRemap, s.trimTo),
+    ...(s.style ? { style: s.style } : {}),
     ...metaFields(s.meta),
   };
 }
@@ -896,6 +941,7 @@ function videoBlockOf(
     ...trimRoom(v.durMs, v.sourceDurMs, v.inMs, v.speed, v.speedCurve, v.timeRemap, v.trimTo),
     ...audioExtras(v),
     ...visualExtras(v),
+    ...(v.style ? { style: v.style } : {}),
     ...metaFields(v.meta),
   };
 }
@@ -965,6 +1011,26 @@ export function layoutTracks(evaluated: TimelineFilm): TimelineTrack[] {
 
   const docClips = new Map(docTracksOf(film.doc).flatMap((t) => (Array.isArray(t.clips) ? t.clips as Record<string, unknown>[] : []))
     .filter((c) => typeof c?.id === 'string').map((c) => [c.id as string, c]));
+
+  /*
+   * A clip's keyframes. They are not in the evaluated lists (the preview reports spans, not styles), so they are read
+   * from film.html where they are written: the clip's own `style` names its animations and the film's root `@keyframes`
+   * hold them. film.html wins over the evaluation, as it does for times (withDocTimes): a keyframe just written is in
+   * the file before the preview shows it. An evaluated entry's own `style` is the fallback for a clip the document has
+   * not caught up with yet.
+   */
+  const styles = new Map<string, string>();
+  for (const [id, clip] of docClips) if (typeof clip.style === 'string' && clip.style) styles.set(id, clip.style);
+  const keyframes = film.keyframes ?? docKeyframesOf(film.doc);
+  /* a sound's block is the same clip as a video's, but a picture's keyframes move a picture: only pictures get them */
+  const motionOf = (b: Block): Pick<Block, 'motion'> => {
+    if (!b.clipId || (b.kind !== 'mg' && b.kind !== 'video')) return {};
+    const style = styles.get(b.clipId) ?? b.style;
+    if (!style) return {};
+    const motion = readMotion({ id: b.clipId, style }, keyframes);
+    return Object.keys(motion).length ? { motion } : {};
+  };
+
   for (const s of film.scenes) {
     if (!s.track || s.durMs <= 0 || (s.loc != null && videoLocs.has(s.loc))) continue;
     claim(s.track.index, s.clipId);
@@ -987,6 +1053,7 @@ export function layoutTracks(evaluated: TimelineFilm): TimelineTrack[] {
       ...visualExtras(s),
       ...(s.ownAudio ? { ownAudio: true } : {}),
       ...audioExtras(s),
+      ...(s.style ? { style: s.style } : {}),
       ...metaFields(s.meta),
     });
   }
@@ -1107,7 +1174,12 @@ export function layoutTracks(evaluated: TimelineFilm): TimelineTrack[] {
     const locked = Boolean(flags?.locked);
     const painted = (hidden ? blocks.map((b) => ({ ...b, off: true as const })) : blocks).map((b) => {
       const nextMs = trimFence(b, blocks.filter((o) => o.id !== b.id)).endMs;
-      return { ...b, ...(nextMs != null ? { nextMs } : {}), ...(b.clipId && disabled.has(b.clipId) ? { disabled: true, off: true } : {}) };
+      return {
+        ...b,
+        ...motionOf(b),
+        ...(nextMs != null ? { nextMs } : {}),
+        ...(b.clipId && disabled.has(b.clipId) ? { disabled: true, off: true } : {}),
+      };
     });
     const layers = layered(painted);
     /* an empty track still takes a row: rows split on overlap, no clips is not no track */

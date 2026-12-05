@@ -5,7 +5,7 @@
  * no clock, nothing but the film's value.
  */
 import { FILM_FILE, clipFade, clipIdFor, clipKind, clipSpeed, kindOf, validFxPresets } from '../../src/film-doc.mjs';
-import { checkVolumeCurve } from '../../src/volume-curve.mjs';
+import { checkVolumeCurve, volumeCurveWindow } from '../../src/volume-curve.mjs';
 import { MOTION_PROPS, animationsOf, motionName, readMotion, shiftMotion, withAnimations, writeMotion } from '../../src/clip-motion.mjs';
 import { plainTrack } from './track-layout.mjs';
 
@@ -34,7 +34,7 @@ import { plainTrack } from './track-layout.mjs';
  * )} Op
  */
 /** @typedef {import('../../src/time-remap.mjs').ClipTimeRemap} ClipTimeRemap */
-/** @typedef {number | string | boolean | readonly number[] | readonly { at: number, speed: number }[] | readonly { at: number, gainDb: number }[] | ClipTimeRemap | Record<string, unknown> | null} PropValue */
+/** @typedef {number | string | boolean | readonly number[] | readonly { at: number, speed: number }[] | readonly { at: number, gainDb: number, interp?: 'hold' | 'linear' | 'easeIn' | 'easeOut' | 'easeInOut' }[] | ClipTimeRemap | Record<string, unknown> | null} PropValue */
 /**
  * One property of one clip, as the timeline, the inspector and the picture write it: a field of the clip (`at`,
  * `start` / `end` = its trim in source seconds, `volume`, `speed`, `box`, `overrides`, `link` = its `data-link`, `fade` = its
@@ -190,6 +190,7 @@ export function applyOps(value, ops) {
           for (const [prop, v] of Object.entries(op.left ?? {})) setField(left, prop, snapTime(prop, v));
           for (const [prop, v] of Object.entries(op.right ?? {})) setField(right, prop, snapTime(prop, v));
           splitMotion(value, clip, right);
+          splitVolumeCurve(left, right, clip.volumeCurve, Array.isArray(clip.time) && Number.isFinite(clip.time[0]) ? clip.time[0] : 0);
           value.tracks[t].clips.splice(c, 1, left, right);
           break;
         }
@@ -198,9 +199,12 @@ export function applyOps(value, ops) {
         const [restFrom, restTo] = op.restTime ?? [];
         if (!(typeof op.at === 'number' && op.at > 0) || !(restTo > restFrom)) throw new EditError('a split needs at and both halves\' time', 'invalid');
         const rest = { ...structuredClone(clip), id: op.restId && !usedIds(value).includes(op.restId) ? op.restId : clipIdFor(clip.src, usedIds(value)), at: round(op.at), time: op.restTime };
+        const beforeCurve = clip.volumeCurve;
+        const beforeFrom = Array.isArray(clip.time) && Number.isFinite(clip.time[0]) ? clip.time[0] : 0;
         splitMotion(value, clip, rest);
         clip.time = op.time;
         splitFades(clip, rest);
+        splitVolumeCurve(clip, rest, beforeCurve, beforeFrom);
         value.tracks[t].clips.splice(c + 1, 0, rest);
         break;
       }
@@ -299,6 +303,21 @@ function splitFades(/** @type {Clip} */ left, /** @type {Clip} */ right) {
   if (!fade) return;
   setField(left, 'fade', [fade[0], 0]);
   setField(right, 'fade', [0, fade[1]]);
+}
+
+/** A source-local volume curve cut in two: each half keeps the part of the curve its trim plays. */
+function splitVolumeCurve(/** @type {Clip} */ left, /** @type {Clip} */ right, /** @type {unknown} */ curve, /** @type {number} */ from) {
+  if (!Array.isArray(curve) || !curve.length) return;
+  const leftFrom = Array.isArray(left.time) && Number.isFinite(left.time[0]) ? left.time[0] : from;
+  const leftTo = Array.isArray(left.time) && Number.isFinite(left.time[1]) ? left.time[1] : undefined;
+  const rightFrom = Array.isArray(right.time) && Number.isFinite(right.time[0]) ? right.time[0] : from;
+  const rightTo = Array.isArray(right.time) && Number.isFinite(right.time[1]) ? right.time[1] : undefined;
+  if (leftTo != null && rightTo != null) {
+    const leftCurve = volumeCurveWindow(curve, leftFrom - from, leftTo - from);
+    const rightCurve = volumeCurveWindow(curve, rightFrom - from, rightTo - from);
+    if (leftCurve) setField(left, 'volumeCurve', leftCurve); else delete left.volumeCurve;
+    if (rightCurve) setField(right, 'volumeCurve', rightCurve); else delete right.volumeCurve;
+  }
 }
 
 /**
@@ -420,13 +439,22 @@ function setField(/** @type {Clip} */ clip, /** @type {string} */ prop, /** @typ
   if (prop === 'start' || prop === 'end') {
     /* the trim, in the source's own seconds: `time` [start, end]; start 0 and no end is the default */
     const time = Array.isArray(raw.time) ? /** @type {number[]} */ (raw.time) : [];
-    let start = time[0] ?? 0;
+    const beforeStart = time[0] ?? 0;
+    const beforeEnd = time.length === 2 ? time[1] : undefined;
+    const beforeCurve = raw.volumeCurve;
+    let start = beforeStart;
     /** @type {number | undefined} */
-    let end = time.length === 2 ? time[1] : undefined;
+    let end = beforeEnd;
     if (prop === 'start') start = v === null ? 0 : Number(v);
     else end = v === null ? undefined : Number(v);
     if (!(start > 0) && end == null) delete raw.time;
     else raw.time = end == null ? [start] : [start, end];
+    if (Array.isArray(beforeCurve) && beforeCurve.length && beforeEnd != null && end != null) {
+      const from = start - beforeStart;
+      const next = volumeCurveWindow(beforeCurve, from, from + (end - start));
+      if (next) raw.volumeCurve = next;
+      else delete raw.volumeCurve;
+    }
     return;
   }
   if (prop === 'volume' || prop === 'speed') {
@@ -439,7 +467,10 @@ function setField(/** @type {Clip} */ clip, /** @type {string} */ prop, /** @typ
     if (v === null) { delete raw.volumeCurve; return; }
     /** @type {string[]} */
     const problems = [];
-    const points = checkVolumeCurve(v, '', problems, undefined);
+    const sourceLength = Array.isArray(raw.time) && raw.time.length === 2 && raw.time.every((x) => Number.isFinite(x))
+      ? raw.time[1] - raw.time[0]
+      : undefined;
+    const points = checkVolumeCurve(v, '', problems, sourceLength);
     if (!points) throw new EditError(`volumeCurve: ${problems.join('; ')}`, 'invalid');
     raw.volumeCurve = points;
     return;

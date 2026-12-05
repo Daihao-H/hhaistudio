@@ -158,6 +158,40 @@ test('every rate a project can have puts a labeled tick on each whole second, at
 });
 
 
+/* the main track is marked (below) */
+
+/*
+ * A clip's keyframes are read from film.html: its own style names its animations, the film's root @keyframes hold them.
+ * They come out on the clip's own clock (a key's `t` is a second from the clip's start), which is what the timeline
+ * draws them against — the clip's span, not the film's and not the source's.
+ */
+test('a clip carries its motion, read from its style and the film\'s root keyframes', () => {
+  const animated = {
+    stage: { w: 1920, h: 1080 },
+    keyframes: { 'open--scale': '0% { scale: 1 } 100% { scale: 1.2 }' },
+    tracks: [{ clips: [
+      { src: 'assets/footage/product.mp4', id: 'open', at: 3, time: [2, 4], style: 'animation: open--scale 2s linear both' },
+      { src: 'assets/footage/product.mp4', id: 'still', at: 5, time: [0, 2] },
+    ] }],
+  };
+  const film: TimelineFilm = {
+    scenes: [], sounds: [], captions: [], doc: animated,
+    videos: [video('open', 0, 3000, 2000, 2000), video('still', 1, 5000, 2000, 0)],
+  };
+  const [row] = layoutTracks(film);
+  const open = row!.blocks.find((b) => b.clipId === 'open')!;
+  assert.deepEqual(open.motion, { scale: [{ t: 0, v: 1 }, { t: 2, v: 1.2 }] });
+  assert.equal(open.startMs, 3000, 'the keys are on the clip\'s clock: its `at` on the film is not added to them');
+  assert.equal(row!.blocks.find((b) => b.clipId === 'still')!.motion, undefined);
+});
+
+test('a clip whose animation the film has no keyframes for has no motion, rather than an error', () => {
+  const orphan = { stage: doc.stage, tracks: [{ clips: [{ src: 'assets/footage/product.mp4', id: 'open', time: [2, 4], style: 'animation: open--scale 2s linear both' }] }] };
+  const [row] = layoutTracks({ scenes: [], sounds: [], captions: [], doc: orphan, videos: [video('open', 0, 0, 2000, 2000)] });
+  assert.equal(row!.blocks[0]!.motion, undefined);
+});
+
+
 test('the main track is marked: the lowest picture track, as the magnet takes it', () => {
   const two = { stage: doc.stage, tracks: [{ clips: [{ src: 'assets/footage/product.mp4', id: 'top', time: [0, 2] }] }, doc.tracks[0]!] };
   const top = { key: 'top#0.0', src: 'assets/footage/product.mp4', startMs: 0, durMs: 2000, inMs: 0, sourceDurMs: 10_000, loc: 'film.html#0.0', track: { index: 0, name: 'video', kind: 'video' }, clipId: 'top' };

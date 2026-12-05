@@ -23,6 +23,8 @@ export const ACTIONS = [
   { id: 'split-all', tab: 'timeline', keys: ['mod+shift+b', 'mod+k'] },
   { id: 'select-mode', tab: 'timeline', keys: ['a', 'v'] },
   { id: 'split-mode', tab: 'timeline', keys: ['b'] },
+  { id: 'brush-mode', tab: 'timeline', keys: ['r'] },
+  { id: 'pen-mode', tab: 'timeline', keys: ['u'] },
   { id: 'ripple-start', tab: 'timeline', keys: ['q'] },
   { id: 'ripple-end', tab: 'timeline', keys: ['w'] },
   { id: 'select-left', tab: 'timeline', keys: ['['] },
@@ -153,6 +155,7 @@ const PREMIERE: Partial<Record<ActionId, Binding>> = {
   /* the Selection and Razor tools */
   'select-mode': ['v'],
   'split-mode': ['c'],
+  'brush-mode': ['r'],
   /* Ripple Trim Previous / Next Edit to Playhead */
   'ripple-start': ['q'],
   'ripple-end': ['w'],

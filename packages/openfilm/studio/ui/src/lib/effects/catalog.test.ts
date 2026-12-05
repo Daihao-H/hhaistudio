@@ -97,7 +97,7 @@ test('an empty query filters nothing and hands back a shallow copy', () => {
   assert.deepEqual(ids(all), ids(VIDEO));
   assert.deepEqual(search('   '), ids(VIDEO));
   /* the input is never touched */
-  assert.equal(VIDEO.length, 18);
+  assert.equal(VIDEO.length, 22);
 });
 
 test('special characters are matched literally and never throw', () => {
@@ -120,7 +120,7 @@ test('the category is an intersection with the query, not a replacement for it',
 test('a medium drops fixed items and everything that does not apply', () => {
   const everything = [...effectRegistry.values()];
   const forVideo = searchEffects(everything, '', { resolve: RESOLVE, kind: 'video' });
-  assert.equal(forVideo.length, 18);
+  assert.equal(forVideo.length, 22);
   assert.deepEqual(forVideo.filter((def) => def.fixed === true), []);
   /* no addable audio effect exists yet, and the audio fixed items are not addable */
   assert.deepEqual(searchEffects(everything, '', { resolve: RESOLVE, kind: 'audio' }), []);
@@ -142,7 +142,7 @@ test('the category order is fixed and covers every registered category', () => {
 
 test('counts are the addable cards per category, in the fixed order', () => {
   assert.deepEqual(categoryCounts(VIDEO), {
-    color: 3, adjust: 5, 'blur-sharpen': 4, perspective: 4, motion: 0, audio: 0, keying: 1, generate: 0, ai: 1,
+    color: 3, adjust: 9, 'blur-sharpen': 4, perspective: 4, motion: 0, audio: 0, keying: 1, generate: 0, ai: 1,
   });
 });
 
@@ -162,7 +162,7 @@ test('grouping produces all nine buckets, empty ones included', () => {
 });
 
 test('the panel opens with no query, every category and empty ones hidden', () => {
-  assert.deepEqual({ ...initialCatalogState }, { query: '', category: 'all', showAllCategories: false });
+  assert.deepEqual({ ...initialCatalogState }, { query: '', category: 'all', collection: 'all', showAllCategories: false });
   /* frozen: closing a panel hands this very object back, so a stray write would poison every later opening */
   assert.throws(() => { (initialCatalogState as { query: string }).query = 'x'; }, TypeError);
 });
@@ -283,8 +283,9 @@ test('the catalogue speaks both languages: same keys, no blanks, same placeholde
 
   /* every key the panel reads is there in both tables */
   const required = [
-    'title', 'search.placeholder', 'search.clear', 'category.all', 'showAllCategories', 'soon', 'appliesTo',
-    'added', 'add', 'close', 'empty.search', 'empty.noEffects', 'empty.allHidden', 'drop.invalid', 'drop.chain',
+    'title', 'search.placeholder', 'search.clear', 'category.all', 'collection.all', 'collection.favorites', 'collection.recent',
+    'favorite', 'unfavorite', 'showAllCategories', 'soon', 'appliesTo',
+    'added', 'add', 'close', 'empty.search', 'empty.noEffects', 'empty.allHidden', 'empty.favorites', 'empty.recent', 'drop.invalid', 'drop.chain',
     'preview.simplified', 'hint.dblclick', 'hint.drag',
   ];
   for (const path of required) assert.ok(english.has(path), `effects.catalog.${path} is missing in English`);
@@ -304,8 +305,9 @@ test('every key the catalogue UI asks for is there in both languages', () => {
   /* the paths the panel, the cards, the chain panel and the timeline read, template-built ones expanded */
   const used = [
     'catalog.title', 'catalog.close', 'catalog.search.placeholder', 'catalog.search.clear', 'catalog.category.all',
+    'catalog.collection.all', 'catalog.collection.favorites', 'catalog.collection.recent', 'catalog.favorite', 'catalog.unfavorite',
     'catalog.showAllCategories', 'catalog.soon', 'catalog.appliesTo', 'catalog.added', 'catalog.drop.chain',
-    'catalog.drop.invalid', 'catalog.empty.search', 'catalog.empty.noEffects', 'catalog.empty.allHidden',
+    'catalog.drop.invalid', 'catalog.empty.search', 'catalog.empty.noEffects', 'catalog.empty.allHidden', 'catalog.empty.favorites', 'catalog.empty.recent',
     'catalog.hint.dblclick', 'catalog.hint.drag', 'catalog.preview.simplified',
     ...['video', 'image', 'audio', 'mg'].map((kind) => `catalog.kind.${kind}`),
     ...CATEGORY_ORDER.map((category) => `category.${category}`),
@@ -325,7 +327,7 @@ test('a category and a medium are both applied, and never cancel each other', ()
   /* adjust × sound: the correction effects are pictures', so nothing is left */
   assert.deepEqual(searchEffects(everything, '', { resolve: RESOLVE, category: 'adjust', kind: 'audio' }), []);
   assert.deepEqual(ids(searchEffects(everything, '', { resolve: RESOLVE, category: 'adjust', kind: 'video' })),
-    ['adjust.brightness', 'adjust.contrast', 'adjust.saturate', 'adjust.hue', 'adjust.grayscale']);
+    ['adjust.brightness', 'adjust.contrast', 'adjust.saturate', 'adjust.hue', 'adjust.grayscale', 'adjust.highlights', 'adjust.shadows', 'adjust.light', 'adjust.fade']);
   /* a reserved, empty category stays empty whatever is typed into the search box */
   assert.deepEqual(searchEffects(everything, 'adjust', { resolve: RESOLVE, category: 'ai', kind: 'video' }), []);
 });
@@ -431,6 +433,23 @@ test('the FX badge is gone from the timeline and from the app around it', () => 
   assert.doesNotMatch(timeline, /fxBadge/, 'the timeline takes no badge node');
   assert.doesNotMatch(view, /<FxBadge/, 'and the app draws none');
   assert.doesNotMatch(view, /timelineMenuWithFx/, 'a clip’s menu is the plain one again');
+});
+
+test('collection views keep global order, show their own count and centralize recent-use recording', () => {
+  const panel = readFileSync(new URL('../../components/effects/EffectCatalogPanel.tsx', import.meta.url), 'utf8');
+  assert.match(panel, /ui\.collection === 'all' \? shown\.map\(bucketBlock\)/);
+  assert.match(panel, /\{list\.map\(cardOf\)\}/);
+  assert.match(panel, /category\.all'\)\} \(\{collectionDefs\.length\}\)/);
+
+  const view = readFileSync(new URL('../../components/ProjectView.tsx', import.meta.url), 'utf8');
+  assert.match(view, /addEffect: \(loc, effectId\) => \{ film\.fx\.addEffect\(loc, effectId\); recordRecentEffect\(effectId\); \}/);
+  assert.match(view, /addEffectAt: \(loc, effectId, index, id\) => \{ film\.fx\.addEffectAt\(loc, effectId, index, id\); recordRecentEffect\(effectId\); \}/);
+  assert.match(view, /film\.fx\.addEffect\(loc, effectId\);\s*recordRecentEffect\(effectId\);\s*requestReveal\(loc\)/);
+});
+
+test('the favorite button consumes keyboard activation instead of adding its card', () => {
+  const card = readFileSync(new URL('../../components/effects/CatalogEffectCard.tsx', import.meta.url), 'utf8');
+  assert.match(card, /onKeyDown=\{\(event\) => event\.stopPropagation\(\)\}/);
 });
 
 test('Escape gives up the search words before the panel (B1b)', () => {

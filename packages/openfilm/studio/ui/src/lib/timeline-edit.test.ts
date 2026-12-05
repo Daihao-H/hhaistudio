@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { applyOps } from '../../../server/ops.mjs';
 import { clipSpan } from '../../../../src/film-doc.mjs';
+import { volumeDbAt } from '../../../../src/volume-curve.mjs';
 import type { ClipTimeRemap } from '../../../../src/time-remap.mjs';
 import { curveDuration, curveSourceAtTime, curveWindow } from './clip-speed.ts';
 import type { Op } from '../api.ts';
@@ -57,7 +58,7 @@ const model = (...tracks: (Spec[] | { locked?: boolean; role?: EditTrack['role']
     : { index, clips: t.clips.map(clip), ...(t.locked ? { locked: true } : {}), ...(t.role ? { role: t.role } : {}) }
 ));
 
-type FilmClip = { id: string; src: string; at?: number; time?: number[]; speed?: number; speedCurve?: { at: number; speed: number }[]; timeRemap?: ClipTimeRemap; attrs?: Record<string, string> };
+type FilmClip = { id: string; src: string; at?: number; time?: number[]; speed?: number; speedCurve?: { at: number; speed: number }[]; timeRemap?: ClipTimeRemap; volumeCurve?: { at: number; gainDb: number; interp?: 'hold' | 'linear' | 'easeIn' | 'easeOut' | 'easeInOut' }[]; attrs?: Record<string, string> };
 type FilmValue = { tracks: { clips: FilmClip[]; locked?: boolean }[] };
 
 /** film.html's value for a model: footage with its trim written, stills with their length. */
@@ -73,6 +74,7 @@ function filmOf(m: EditModel): FilmValue {
         ...(c.speed !== 1 ? { speed: c.speed } : {}),
         ...(c.speedCurve ? { speedCurve: c.speedCurve, attrs: { ...(c.link ? { 'data-link': c.link } : {}), speedcurve: JSON.stringify(c.speedCurve) } } : {}),
         ...(c.timeRemap ? { timeRemap: c.timeRemap } : {}),
+        ...(c.volumeCurve ? { volumeCurve: c.volumeCurve } : {}),
         ...(c.link && !c.speedCurve ? { attrs: { 'data-link': c.link } } : {}),
       })),
     })),
@@ -96,6 +98,10 @@ const timeOf = (m: EditModel, plan: { ops: Op[] }, id: string) => {
   const film = applyOps(filmOf(m) as never, plan.ops as never) as unknown as FilmValue;
   return film.tracks.flatMap((t) => t.clips).find((c) => c.id === id)?.time;
 };
+const curveOf = (m: EditModel, plan: { ops: Op[] }, id: string) => {
+  const film = plan.ops.length ? applyOps(filmOf(m) as never, plan.ops as never) as unknown as FilmValue : filmOf(m);
+  return film.tracks.flatMap((t) => t.clips).find((c) => c.id === id)?.volumeCurve;
+};
 
 /** No two clips on a track overlap. */
 function apart(tracks: [string, number, number][][]): void {
@@ -103,6 +109,73 @@ function apart(tracks: [string, number, number][][]): void {
     for (let i = 1; i < t.length; i++) assert.ok(t[i]![1] >= t[i - 1]![2] - 0.001, `${t[i - 1]![0]} and ${t[i]![0]} overlap`);
   }
 }
+
+/* ── volume curves ── */
+
+const volumeCurve = [{ at: 0, gainDb: 0, interp: 'hold' }, { at: 2, gainDb: -6, interp: 'easeOut' }, { at: 4, gainDb: 3 }];
+
+test('a head trim rebases the volume curve to the new source in point', () => {
+  const m = model([['a', 0, 4, { volumeCurve }]]);
+  const plan = planEdges(m, [{ id: 'a', kind: 'start' }], 1000);
+  const curve = curveOf(m, plan, 'a');
+  assert.ok(curve);
+  assert.equal(curve[0]!.at, 0);
+  assert.equal(curve[0]!.gainDb, 0);
+  assert.equal(curve[0]!.interp, 'hold');
+  assert.equal(curve[1]!.at, 1);
+  assert.equal(curve[1]!.interp, 'easeOut');
+  assert.ok(curve.at(-1)!.at < 3);
+});
+
+test('a tail trim keeps the volume curve valid and inside the shorter source', () => {
+  const m = model([['a', 0, 4, { volumeCurve }]]);
+  const plan = planEdges(m, [{ id: 'a', kind: 'end' }], -1000);
+  const curve = curveOf(m, plan, 'a');
+  assert.ok(curve);
+  assert.equal(curve[0]!.at, 0);
+  assert.ok(curve.at(-1)!.at < 3);
+});
+
+/*
+ * A cut rebases the curve into both source windows: each half plays its own stretch of the source, so each keeps the
+ * part of the curve for it. The range has to be a real one — a range no longer than a frame is no edit at all (see
+ * `planCutRange`), and a cut within a millisecond of either edge is refused by `cutAt` — so the halves here are 2 s and
+ * 1.997 s of source.
+ */
+test('a cut rebases the volume curve into both source windows', () => {
+  const m = model([['a', 0, 4, { volumeCurve }]]);
+  const plan = planCutRange(m, { startMs: 2000, endMs: 2003 });
+  const left = curveOf(m, plan, 'a');
+  const right = curveOf(m, plan, 'a-b');
+  assert.ok(left, 'left half keeps its curve');
+  assert.ok(right, 'right half keeps its curve');
+  /* each half opens on the value the curve had where its own window opens */
+  assert.equal(left[0]!.at, 0);
+  assert.equal(left[0]!.gainDb, 0);
+  assert.equal(left[0]!.interp, 'hold');
+  assert.ok(left.at(-1)!.at < 2, 'the left half names no second of the source the right half plays');
+  assert.equal(right[0]!.at, 0);
+  assert.ok(Math.abs(right[0]!.gainDb - volumeDbAt(volumeCurve, 2.003)) < 0.001, 'the right half starts at the value the cut left off at');
+  assert.ok(right.at(-1)!.at < 2, 'and ends before the source end it no longer reaches');
+  assert.ok(Math.abs(right.at(-1)!.gainDb - 3) < 0.001);
+});
+
+/* A window of a millisecond or less of source names no legal curve (two points a millisecond apart do not fit), so the
+   curve goes and the clip falls back to its constant `volume`. Reached by cutting a slowed clip at its very end: 3 ms
+   of film at 0.1x is 0.3 ms of source. */
+test('a cut leaving the right half under a millisecond of source drops its curve instead of writing an illegal one', () => {
+  const m = model([['a', 0, 4, { speed: 0.1, trimToMs: 400, volumeCurve }]]);
+  const plan = planCutRange(m, { startMs: 3994, endMs: 3997 });
+  assert.ok(curveOf(m, plan, 'a'), 'the left half keeps its curve');
+  assert.equal(curveOf(m, plan, 'a-b'), undefined, 'the right half has none: its window holds no second of the source');
+});
+
+/* The cut range must last longer than a frame to be an edit at all: this is why a zero-length range rebases nothing. */
+test('a cut range of no length is no edit, and rebases nothing', () => {
+  const m = model([['a', 0, 4, { volumeCurve }]]);
+  assert.deepEqual(planCutRange(m, { startMs: 3999, endMs: 4000 }).ops, []);
+  assert.deepEqual(planCutRange(m, { startMs: 3000, endMs: 3001 }).ops, []);
+});
 
 /* ── speed curves ── */
 
@@ -587,12 +660,32 @@ test('⇧ overlapping: a clip put down over its neighbor stays on its track, not
   assert.deepEqual(edits.filter((e) => e.prop === 'fade'), [{ clip: 'a', prop: 'fade', value: [0, 0] }]);
 });
 
-test('audio overlap stays eligible for automatic crossfade instead of receiving a picture hard-overlap marker', () => {
+test('⇧ audio overlap writes the hard-overlap marker so the runtime does not crossfade it', () => {
   const m = model({ role: 'audio', clips: [['a', 0, 2], ['b', 2, 4]] });
   const plan = planMove(m, { ids: ['a'], deltaMs: 1000, pointerMs: 2000, mode: 'place', overlap: true })!;
   assert.deepEqual(after(m, plan), [[['a', 1, 3], ['b', 2, 4]]]);
   const edits = plan.ops.flatMap((o) => (o.op === 'props' ? o.edits : []));
-  assert.deepEqual(edits.filter((e) => e.prop === 'fade'), []);
+  assert.deepEqual(edits.filter((e) => e.prop === 'fade'), [{ clip: 'a', prop: 'fade', value: [0, 0] }]);
+});
+
+test('a validated audio crossfade overlap stays on its track without a hard-overlap fade', () => {
+  const m = model({ role: 'audio', clips: [['a', 0, 2], ['b', 2, 4]] });
+  const ordinary = planMove(m, { ids: ['b'], deltaMs: -300, pointerMs: 1700, mode: 'place' })!;
+  assert.deepEqual(after(m, ordinary), [[['a', 0, 2]], [['b', 1.7, 3.7]]], 'without the precise marker the taken spot opens a track');
+  const plan = planMove(m, { ids: ['b'], deltaMs: -300, pointerMs: 1700, mode: 'place', crossfade: true })!;
+  assert.deepEqual(after(m, plan), [[['a', 0, 2], ['b', 1.7, 3.7]]]);
+  assert.deepEqual(plan.placed.get('b'), { startMs: 1700, endMs: 3700, track: 0 });
+  const edits = plan.ops.flatMap((o) => o.op === 'props' ? o.edits : []);
+  assert.deepEqual(edits.filter((e) => e.prop === 'fade'), [], 'the runtime derives the fade from the bare overlap');
+});
+
+test('the crossfade move exception is only one audio clip put down in place mode', () => {
+  const audio = model({ role: 'audio', clips: [['a', 0, 2], ['b', 2, 4], ['c', 4, 6]] });
+  assert.equal(planMove(audio, { ids: ['a', 'b'], deltaMs: -300, pointerMs: 1700, mode: 'place', crossfade: true }), null);
+  assert.equal(planMove(audio, { ids: ['b'], deltaMs: -300, pointerMs: 1700, mode: 'insert', crossfade: true }), null);
+  assert.equal(planMove(audio, { ids: ['b'], deltaMs: -300, pointerMs: 1700, mode: 'place', overlap: true, crossfade: true }), null);
+  const video = model([['a', 0, 2], ['b', 2, 4]]);
+  assert.equal(planMove(video, { ids: ['b'], deltaMs: -300, pointerMs: 1700, mode: 'place', crossfade: true }), null);
 });
 
 test('⇧ overlapping on the main track with the magnet: it lies over, nothing is pushed in', () => {

@@ -175,7 +175,7 @@ export function VolumeCurveOverlay({
               if (event.button !== 0) return;
               event.stopPropagation();
               event.preventDefault();
-              drag.current = { index, origin: JSON.stringify(curve), curve: shown.map(({ at, gainDb }) => ({ at, gainDb })), moved: false, pointerId: event.pointerId };
+              drag.current = { index, origin: JSON.stringify(curve), curve: shown.map((point) => ({ ...point })), moved: false, pointerId: event.pointerId };
               svg.current?.setPointerCapture(event.pointerId);
             }}
           />

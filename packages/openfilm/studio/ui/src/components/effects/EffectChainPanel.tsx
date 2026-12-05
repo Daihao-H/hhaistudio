@@ -11,7 +11,7 @@ import { Plus } from 'lucide-react';
 import { useT } from '@/i18n';
 import { Section, openSection } from '../inspector-fields';
 import {
-  FIXED_IDS, acceptsEffectDrag, canAddEffectTo, clearEffectDrag, filmTimeOf, keyframesOf, newInstanceId,
+  FIXED_IDS, acceptsEffectDrag, canAddEffectTo, clearEffectDrag, filmTimeOf, keyframesOf, localSourceFilmTimeOf, localSourceTimeOf, newInstanceId,
   peekEffectDrag, previewInstanceOf, readEffectDrag, setKeyframeInChain, sourceTimeOf, withExpanded, updateParam,
 } from '@/lib/effects/index.ts';
 import { fixedParamsOf } from '@/lib/effects/fixed-mapping.ts';
@@ -23,6 +23,8 @@ import { EffectCard } from './EffectCard';
 import { EffectPresetRow } from './EffectPresetRow';
 import { KeyframeDock } from './KeyframeDock';
 import { CurveEditor } from './CurveEditor';
+import { channelValueAt, speedChannelOf, volumeChannelOf, type ChannelClip, type KeyframeChannel } from '@/lib/keyframe-model';
+import { setKeyframeSelection, useKeyframeSelection } from '@/lib/keyframe-selection';
 
 export type FxPanelActions = {
   getChain: (loc: string) => EffectChain;
@@ -44,6 +46,9 @@ export type FxPanelActions = {
   /** E-15: the selected frame's easing, either a named ease or a hand-shaped curve; one edit per write. */
   setKeyframeEasing?: (loc: string, instId: string, key: string, t: number, easing: { ease?: Keyframe['ease']; curve?: EaseCurve }) => void;
   fixedEdit: (loc: string, id: string, patch: Record<string, EffectParamValue>) => void;
+  /** Unified keyframe bridge for fixed clip fields (speed, volume and future channels). */
+  keyframeClip?: (loc: string) => ChannelClip | null;
+  commitKeyframe?: (loc: string, channel: KeyframeChannel) => void;
   /** E-11 project presets: reads go through the film; saves, applies, deletes and renames are edits (one undo each). */
   getPresets: () => EffectPresets;
   savePreset: (loc: string, name: string) => void;
@@ -69,6 +74,27 @@ const FIXED_BY_VARIANT: Record<'motion' | 'sound', readonly string[]> = {
   /* the three audio items, in the order an editor reaches for them: level, each channel, then placement (E-09) */
   sound: [FIXED_IDS.volume, FIXED_IDS.channelVolume, FIXED_IDS.panner],
 };
+
+const sourceLengthOf = (clip: ChannelClip | null): number => {
+  const time = clip?.time ?? [];
+  return time.length === 2 && Number.isFinite(time[1]!) && Number.isFinite(time[0]!) ? Math.max(0.001, time[1]! - time[0]!) : 1;
+};
+
+/** A fixed speed or volume channel, even before it has its first point. */
+function fixedChannelOf(clip: ChannelClip | null, id: string): KeyframeChannel | null {
+  if (!clip) return null;
+  if (id === FIXED_IDS.speed) return speedChannelOf(clip) ?? {
+    clipId: clip.id ?? '', kind: 'speed', key: 'speed', label: 'speed', min: 0.01, max: 100, unit: '×', clock: 'source', points: [],
+  };
+  if (id === FIXED_IDS.volume) return volumeChannelOf(clip) ?? {
+    clipId: clip.id ?? '', kind: 'volume', key: 'gainDb', label: 'volume', min: -60, max: 12, unit: 'dB', clock: 'source', points: [],
+  };
+  return null;
+}
+
+const channelFrames = (channel: KeyframeChannel) => channel.points.map((point) => ({
+  t: point.at, value: point.value, ...(point.ease && point.ease !== 'linear' ? { ease: point.ease as Keyframe['ease'] } : {}),
+}));
 
 /** How long the pointer rests on a catalogue tile before its effect is painted (T04): long enough not to flash while
  *  moving across the grid, short enough to feel like the tile answers. */
@@ -99,6 +125,12 @@ export function EffectChainPanel({
   /** E-13: the parameter whose frames the dock shows — set by the diamond or by touching a field. `t` is the frame the
       curve editor has open, once one is picked. */
   const [keySel, setKeySel] = React.useState<{ instId: string; key: string; t?: number } | null>(null);
+  const sharedSelection = useKeyframeSelection();
+  React.useEffect(() => {
+    if (!sharedSelection || sharedSelection.loc !== loc || !sharedSelection.key.startsWith('effect.')) return;
+    const [, instId, ...rest] = sharedSelection.key.split('.');
+    if (instId && rest.length) setKeySel({ instId, key: rest.join('.'), ...(sharedSelection.at != null ? { t: sharedSelection.at } : {}) });
+  }, [sharedSelection, loc]);
   const dragFrom = React.useRef<number | null>(null);
   const section = SECTION_OF[variant];
   const chain = draft ?? actions.getChain(loc);
@@ -111,6 +143,7 @@ export function EffectChainPanel({
    */
   const atFilm = actions.time?.() ?? 0;
   const atSource = sourceTimeOf(clip ?? {}, atFilm);
+  const atLocalSource = localSourceTimeOf(clip ?? {}, atFilm);
   const keyframeAt = (inst: EffectInstance) => (actions.setKeyframe && actions.time
     ? {
       at: atSource,
@@ -122,9 +155,40 @@ export function EffectChainPanel({
         actions.previewFx(loc, null);
       },
       onSeek: (sourceT: number) => actions.seekTo?.(filmTimeOf(clip ?? {}, sourceT)),
-      onSelect: (key: string) => setKeySel({ instId: inst.id, key }),
+      onSelect: (key: string) => {
+        setKeySel({ instId: inst.id, key });
+        setKeyframeSelection({ loc, clipId: typeof clip?.id === 'string' ? clip.id : '', key: `effect.${inst.id}.${key}` });
+      },
     }
     : undefined);
+  const fixedKeyframeAt = (id: string) => {
+    const clip = actions.keyframeClip?.(loc) ?? null;
+    const channel = fixedChannelOf(clip, id);
+    if (!clip || !channel || !actions.commitKeyframe || !actions.time) return undefined;
+    const sourceLength = sourceLengthOf(clip);
+    const at = Math.max(0, Math.min(sourceLength - 0.001, atLocalSource));
+    return {
+      at,
+      framesFor: () => channelFrames(channel),
+      valueAt: (_key: string, t: number) => channelValueAt(channel, t, clip),
+      onSeek: (sourceT: number) => actions.seekTo?.(localSourceFilmTimeOf(clip ?? {}, sourceT)),
+      onSelect: () => setKeyframeSelection({ loc, clipId: clip?.id ?? '', key: channel.key }),
+      onToggle: (_key: string, add: boolean, nextValue: number) => {
+        let points = [...channel.points];
+        if (add) {
+          if (!points.length) points = [{ at: 0, value: nextValue }, { at: Math.max(0.001, sourceLength - 0.001), value: nextValue }];
+          points = points.filter((point) => Math.abs(point.at - at) > 0.001);
+          points.push({ at, value: nextValue });
+          points.sort((a, b) => a.at - b.at);
+        } else {
+          if (points.length <= 2) return;
+          points = points.filter((point) => Math.abs(point.at - at) > 0.001);
+        }
+        actions.commitKeyframe?.(loc, { ...channel, points });
+        setKeyframeSelection({ loc, clipId: clip?.id ?? '', key: channel.key, ...(add ? { at } : {}) });
+      },
+    };
+  };
   const selectedInst = keySel ? chain.effects.find((one) => one.id === keySel.instId) : undefined;
   const selectedPoints = selectedInst && keySel ? keyframesOf(selectedInst, keySel.key) : [];
   /* E-15: the frame the curve editor has open, once the dock's frame is picked */
@@ -328,22 +392,26 @@ export function EffectChainPanel({
 
   const fixedCards = variant === 'effects' ? [] : FIXED_BY_VARIANT[variant]
     .filter((id) => { const def = effectDefOf(id); return !def || effectAppliesTo(def, kind); })
-    .map((id) => (
-    <EffectCard key={id}
-      inst={{ id, effectId: id, params: fixedParamsOf(clip ?? {}, id), enabled: true }}
-      fixedId={id}
-      fixedParams={fixedParamsOf(clip ?? {}, id)}
-      expanded={expanded.includes(id)}
-      disabled={disabled || !clip}
-      onExpand={() => setExpanded((list) => withExpanded(list, id, !list.includes(id)))}
-      onReset={() => commitStructure(() => {
-        const before = fixedParamsOf(clip ?? {}, id);
-        const patch = Object.fromEntries(Object.keys(before).map((key) => [key, defaultFor(id, key)]));
-        actions.fixedEdit(loc, id, patch);
-      })}
-      onParamCommit={(patch) => actions.fixedEdit(loc, id, patch)}
-    />
-  ));
+    .map((id) => {
+      const keyframe = fixedKeyframeAt(id);
+      return (
+        <EffectCard key={id}
+          inst={{ id, effectId: id, params: fixedParamsOf(clip ?? {}, id), enabled: true }}
+          fixedId={id}
+          fixedParams={fixedParamsOf(clip ?? {}, id)}
+          expanded={expanded.includes(id)}
+          disabled={disabled || !clip}
+          {...(keyframe ? { keyframes: keyframe } : {})}
+          onExpand={() => setExpanded((list) => withExpanded(list, id, !list.includes(id)))}
+          onReset={() => commitStructure(() => {
+            const before = fixedParamsOf(clip ?? {}, id);
+            const patch = Object.fromEntries(Object.keys(before).map((key) => [key, defaultFor(id, key)]));
+            actions.fixedEdit(loc, id, patch);
+          })}
+          onParamCommit={(patch) => actions.fixedEdit(loc, id, patch)}
+        />
+      );
+    });
 
   /*
    * E-13/E-15: the frames of the parameter the inspector is on (`keySel`) and the curve of the frame picked in them. They

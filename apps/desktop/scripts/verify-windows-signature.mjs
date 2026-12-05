@@ -15,7 +15,7 @@ if (!out || !expected) {
 }
 
 const files = [
-  join(out, 'HHAIStudio-v1.0.12-setup.exe'),
+  join(out, 'HHAIStudio-v1.0.13-setup.exe'),
   join(out, 'win-unpacked', 'HHAIStudio.exe'),
   join(out, 'win-unpacked', 'Uninstall HHAIStudio.exe'),
 ].filter((file) => existsSync(file));

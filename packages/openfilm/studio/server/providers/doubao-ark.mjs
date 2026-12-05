@@ -10,7 +10,11 @@
  * make a temporary public address for a project file (`ctx.link`) it is used; with a person's own key there is usually
  * nowhere to put one, and the run says so instead of inventing an address. Reference recordings may go inline.
  */
-import { basename, extname } from 'node:path';
+import { basename, extname, join } from 'node:path';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { ffmpeg } from '../../../src/shared.mjs';
+import { readable } from '../files.mjs';
 import { billedBy, call, dataUri, download, landing, list, mediaSeconds, mimeOf, mp3Seconds, mp4Facts, needed, notes, number, serviceUrl, text, wavSeconds } from './common.mjs';
 
 /** @typedef {import('./contract.mjs').RunContext} RunContext */
@@ -83,14 +87,16 @@ function keyError(/** @type {unknown} */ e, /** @type {string} */ what) {
  * basis. **Whether Seed Audio's server can actually fetch that presigned URL has NOT been verified against the live
  * API; this is an inference from the docs. `--video-url` is the manual fallback.**
  * @param {string} path @param {RunContext} ctx
+ * @param {{ bytes: Uint8Array, path: string, seconds: number } | null} [prepared]
  * @returns {Promise<{ url: string, notes: string[] }>}
  */
-async function uploadVideo(path, ctx) {
-  const bytes = await ctx.read(path);
+async function uploadVideo(path, ctx, prepared = null) {
+  const bytes = prepared?.bytes ?? await ctx.read(path);
   const b = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   if (!b.length) throw new Error(`--video ${path} is empty; nothing was uploaded.`);
   if (b.length > MAX_VIDEO_BYTES) throw new Error(`--video ${path} is ${Math.round(b.length / 1024 / 1024)} MB. Seed Audio takes videos under 200 MB from an HTTP(S) address. Nothing was uploaded.`);
-  const ext = extname(path).slice(1).toLowerCase();
+  const uploadPath = prepared?.path ?? path;
+  const ext = extname(uploadPath).slice(1).toLowerCase();
   if (ext !== 'mp4' && ext !== 'mov') throw new Error(`--video ${path}: Seed Audio takes mp4 or mov videos, not .${ext || '?'}. Nothing was uploaded.`);
   if (b.toString('ascii', 4, 8) !== 'ftyp' && b.toString('ascii', 4, 8) !== 'moov') throw new Error(`--video ${path} is not an mp4/mov file (its header says otherwise). Nothing was uploaded.`);
   /** @type {string[]} */
@@ -109,7 +115,7 @@ async function uploadVideo(path, ctx) {
   const origin = serviceUrl('ARK', ORIGIN);
   const form = new FormData();
   form.append('purpose', 'agent');
-  form.append('file', new Blob([new Uint8Array(bytes)], { type: mimeOf(path) }), basename(path));
+  form.append('file', new Blob([new Uint8Array(bytes)], { type: mimeOf(uploadPath) }), basename(uploadPath));
   /** @type {Response} */
   let made;
   try {
@@ -142,6 +148,41 @@ async function uploadVideo(path, ctx) {
   const url = text(info?.download_url);
   if (!usableDownloadUrl(url, origin)) throw new Error(`--video ${path}: Ark made the uploaded file active but gave no usable download_url (a temporary HTTPS address, 24 h / 100 downloads). Pass a public address with --video-url or configure TOS; nothing was submitted.`);
   return { url, notes: runNotes };
+}
+
+/**
+ * The timeline's source in/out and scalar speed, rendered to a short MP4 for Ark. Temporary and removed by `run`;
+ * the original project video is never changed. No-op when no timeline window was given.
+ * @param {string} path @param {Record<string, unknown>} args @param {RunContext} ctx
+ * @returns {Promise<{ bytes: Uint8Array, path: string, seconds: number } | null>}
+ */
+export async function prepareVideo(path, args, ctx) {
+  const start = args['video-start'] === undefined ? null : Number(args['video-start']);
+  const end = args['video-end'] === undefined ? null : Number(args['video-end']);
+  const speed = args['video-speed'] === undefined ? 1 : Number(args['video-speed']);
+  if (start === null && end === null && speed === 1) return null;
+  const source = readable(ctx.root, path);
+  const sourceSeconds = await mediaSeconds(ctx.root, path);
+  const from = start ?? 0;
+  const to = end ?? sourceSeconds;
+  if (to === null) throw new Error('--video-end is required when the source duration cannot be read. Nothing was submitted.');
+  if (to <= from) throw new Error('--video-end must be after --video-start. Nothing was submitted.');
+  if (sourceSeconds !== null && to > sourceSeconds + 0.05) throw new Error(`--video-end ${to} s is past the video's ${sourceSeconds} s. Nothing was submitted.`);
+  const seconds = (to - from) / speed;
+  checkVideoLength(seconds);
+  const dir = await mkdtemp(join(tmpdir(), 'of-seed-video-'));
+  const out = join(dir, 'clip.mp4');
+  /** atempo accepts 0.5–100; slower timeline rates need a chain of half-speed stages. */
+  const rates = [];
+  let remaining = speed;
+  while (remaining < 0.5) { rates.push(0.5); remaining /= 0.5; }
+  rates.push(remaining);
+  const command = ['-ss', String(from), '-t', String(to - from), '-i', source, '-map', '0:v:0', '-map', '0:a:0?', '-vf', `setpts=PTS/${speed}`, '-af', rates.map((rate) => `atempo=${rate}`).join(','), '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '192k', '-movflags', '+faststart', out];
+  try {
+    const renderOptions = { timeoutMs: 120_000, what: `preparing timeline video ${path}`, signal: ctx.signal };
+    await ffmpeg(command, renderOptions).done;
+    return { bytes: await readFile(out), path: out, seconds };
+  } finally { await rm(dir, { recursive: true, force: true }); }
 }
 
 /**
@@ -315,17 +356,25 @@ export default {
     const givenUrl = text(args['video-url']);
     const timed = { ...ctx, signal: AbortSignal.any([ctx.signal, AbortSignal.timeout(TIMEOUT_MS)]) };
 
-    /* the 4–360 s rule is checked on the project file, before any address is made or any request is sent */
-    if (video && (mode === 'dub' || mode === 'translate')) checkVideoLength(await mediaSeconds(ctx.root, video));
+    const hasWindow = args['video-start'] !== undefined || args['video-end'] !== undefined || args['video-speed'] !== undefined;
+    if (hasWindow && mode === 'text') throw new Error('--video-start, --video-end and --video-speed are only for dubbing or translation. Nothing was submitted.');
+    if (hasWindow && !video) throw new Error('--video-start, --video-end and --video-speed need --video. Nothing was submitted.');
+    if (hasWindow && givenUrl) throw new Error('--video-start, --video-end and --video-speed cannot be combined with --video-url. Nothing was submitted.');
+    /* the 4–360 s rule is checked on the rendered timeline window before any request is sent */
+    const prepared = video && (mode === 'dub' || mode === 'translate') ? await prepareVideo(video, args, timed) : null;
+    if (video && !prepared && (mode === 'dub' || mode === 'translate')) checkVideoLength(await mediaSeconds(ctx.root, video));
     /** @type {string[]} */
     const runNotes = [];
     let videoUrl = '';
     if (mode === 'dub' || mode === 'translate') {
       if (mode === 'translate' && !video && !givenUrl) throw new Error('--video is required in translate mode (or give a public address with --video-url).');
       if (video || givenUrl) {
-        const made = await videoAddress(video, args, timed);
+        const made = prepared
+          ? await uploadVideo(video, timed, prepared)
+          : await videoAddress(video, args, timed);
         videoUrl = made.url;
         runNotes.push(...made.notes);
+        if (prepared) runNotes.push(`timeline window rendered locally (${prepared.seconds.toFixed(2)} s after speed)`);
       }
     }
     /** @type {string[]} */

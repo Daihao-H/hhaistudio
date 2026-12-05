@@ -27,6 +27,7 @@ import { MIN_BLOCK_MS, newTrackSide } from './timeline-drag.ts';
 import { frameMs } from './timecode.ts';
 import { curveDuration, curveSourceAtTime, curveTrimWindow, curveWindow, type SpeedCurvePoint } from './clip-speed.ts';
 import { cropTimeRemap, normalizeTimeRemap, sampleTimeRemap, timeRemapAtSource, timeRemapDuration, timeRemapSourceRange, type ClipTimeRemap } from '../../../../src/time-remap.mjs';
+import { volumeCurveWindow } from '../../../../src/volume-curve.mjs';
 
 /** Clips closer than this are touching: film.html rounds each time alone, to the millisecond. */
 export const TOUCH_MS = 1;
@@ -50,6 +51,8 @@ export interface EditClip {
   timeRemap?: ClipTimeRemap;
   /** The source trim's out point in absolute source ms. */
   trimToMs?: number;
+  /** Keyframed loudness in source seconds from this clip's in point. */
+  volumeCurve?: readonly { at: number; gainDb: number; interp?: 'hold' | 'linear' | 'easeIn' | 'easeOut' | 'easeInOut' }[];
   /** How long its source is, in source ms; Infinity when it has no end (a page holds its last frame). */
   sourceMs: number;
   /** A picture: no source to trim into, any length; its in point stays 0. */
@@ -168,6 +171,7 @@ export function editModelOf(tracks: readonly TimelineTrack[], links?: ReadonlyMa
         ...(b.timeRemap ? { timeRemap: b.timeRemap } : {}),
         ...(remap ? { trimToMs } : {}),
         ...(b.speedCurve?.length ? { speedCurve: b.speedCurve, trimToMs } : {}),
+        ...(b.volumeCurve?.length ? { volumeCurve: b.volumeCurve } : {}),
         ...(still ? { still: true } : {}),
         ...(link ? { link } : {}),
         ...(b.cue ? { cue: true } : {}),
@@ -305,8 +309,29 @@ function find(d: Draft, id: string): { track: EditTrack; clip: EditClip } | null
   return null;
 }
 
+/** The clip's played source length in seconds (the window its source-local curves name). */
+function sourceLengthOf(c: EditClip): number {
+  return Math.max(0, (srcEndOf(c) - c.inMs) / 1000);
+}
+
+/** A source-local curve after the clip's in point or out point moved. */
+function rebaseVolumeCurve(c: EditClip, beforeInMs: number): void {
+  if (!c.volumeCurve?.length || c.still) return;
+  setSourceWindowCurve(c, c.volumeCurve, beforeInMs);
+}
+
+/** The curve as the window this clip now plays names it, from the curve as it stood before the edit. */
+function setSourceWindowCurve(c: EditClip, curve: EditClip['volumeCurve'], beforeInMs: number): void {
+  if (!curve?.length) return;
+  const from = (c.inMs - beforeInMs) / 1000;
+  const next = volumeCurveWindow(curve, from, from + sourceLengthOf(c));
+  if (next) c.volumeCurve = next;
+  else delete c.volumeCurve;
+}
+
 /** The head moved to `ms`: the in point follows (a still keeps 0, its moment moves: `vin`). */
 function setStart(c: EditClip, ms: number, minMs = -Infinity): void {
+  const beforeInMs = c.inMs;
   if (c.still) {
     c.vin = (c.vin ?? 0) + (ms - c.startMs);
     c.startMs = ms;
@@ -320,6 +345,7 @@ function setStart(c: EditClip, ms: number, minMs = -Infinity): void {
     c.timeRemap = next.remap;
     c.trimToMs = c.inMs + next.sourceSpanMs;
     c.startMs = c.endMs - Math.round(timeRemapDuration(next.remap) * 1000);
+    rebaseVolumeCurve(c, beforeInMs);
   } else if (c.speedCurve?.length) {
     const total = curveLengthOf(c);
     const local = ms >= c.startMs
@@ -335,14 +361,17 @@ function setStart(c: EditClip, ms: number, minMs = -Infinity): void {
       c.inMs += cut;
       c.speedCurve = next;
       c.startMs = c.endMs - Math.round(curveDuration(next, total - cut / 1000) * 1000);
+      rebaseVolumeCurve(c, beforeInMs);
     }
   } else {
     c.inMs = Math.max(0, c.inMs + (ms - c.startMs) * c.speed);
     c.startMs = ms;
+    rebaseVolumeCurve(c, beforeInMs);
   }
 }
 
 function setEnd(c: EditClip, ms: number, maxMs = Infinity): void {
+  const beforeInMs = c.inMs;
   if (activeRemapOf(c)) {
     const endMs = Math.min(ms, maxMs);
     const offset = (endMs - c.startMs) / 1000;
@@ -353,10 +382,12 @@ function setEnd(c: EditClip, ms: number, maxMs = Infinity): void {
     c.trimToMs = c.inMs + next.sourceSpanMs;
     c.timeRemap = next.remap;
     c.endMs = c.startMs + Math.round(timeRemapDuration(next.remap) * 1000);
+    rebaseVolumeCurve(c, beforeInMs);
     return;
   }
   if (c.still || !c.speedCurve?.length) {
     c.endMs = ms;
+    rebaseVolumeCurve(c, beforeInMs);
     return;
   }
   const total = curveLengthOf(c);
@@ -371,6 +402,7 @@ function setEnd(c: EditClip, ms: number, maxMs = Infinity): void {
     c.speedCurve = next;
     c.trimToMs = c.inMs + cut;
     c.endMs = c.startMs + Math.round(curveDuration(next, cut / 1000) * 1000);
+    rebaseVolumeCurve(c, beforeInMs);
   }
 }
 
@@ -487,6 +519,8 @@ function mapThrough(ms: number, track: number, shifts: readonly Shift[]): number
 function cutAt(d: Draft, track: EditTrack, c: EditClip, ms: number): EditClip | null {
   if (!(ms > c.startMs + TOUCH_MS && ms < c.endMs - TOUCH_MS) || d.cut.has(c.id)) return null;
   const right: EditClip = { ...c, id: `${c.id}~b` };
+  const beforeInMs = c.inMs;
+  const beforeCurve = c.volumeCurve;
   if (activeRemapOf(c)) {
     const duration = remapDurationOf(c);
     const cut = Math.round(ms - c.startMs) / 1000;
@@ -530,6 +564,19 @@ function cutAt(d: Draft, track: EditTrack, c: EditClip, ms: number): EditClip | 
   } else {
     setStart(right, ms);
     c.endMs = ms;
+  }
+  /*
+   * Both halves take the part of the curve their own source window plays, from the curve as it stood before the cut.
+   * The right half was rebased once already by setStart (its in point moved), but a remap or a speed curve moves `inMs`
+   * straight, and the left half's window was never taken. Redoing the right half from the curve before the cut gives
+   * the same points, so both are done here, once, where the halves' trims are final.
+   *
+   * A window of a millisecond or less of source (a slowed clip cut at its very end) names no legal curve: both halves
+   * then fall back to their constant `volume`, the same as a clip that never had a curve.
+   */
+  if (beforeCurve?.length && !c.still) {
+    setSourceWindowCurve(c, beforeCurve, beforeInMs);
+    setSourceWindowCurve(right, beforeCurve, beforeInMs);
   }
   track.clips.push(right);
   d.cut.set(c.id, right);
@@ -659,7 +706,7 @@ function hardFadeEdits(d: Draft, ids: Iterable<string>): { clip: string; prop: s
   const edits: { clip: string; prop: string; value: PropValue }[] = [];
   for (const id of ids) {
     const at = find(d, id);
-    if (!at || at.track.captions || at.track.role === 'audio') continue;
+    if (!at || at.track.captions) continue;
     if (at.track.clips.some((x) => x.id !== id && overlap(x, at.clip))) edits.push({ clip: id, prop: 'fade', value: [0, 0] });
   }
   return edits;
@@ -753,6 +800,7 @@ function changedFields(was: EditClip, now: EditClip): Record<string, PropValue> 
   if (now.speed !== was.speed) out.speed = now.speed === 1 ? null : now.speed;
   if (JSON.stringify(now.speedCurve ?? null) !== JSON.stringify(was.speedCurve ?? null)) out.speedCurve = now.speedCurve ?? null;
   if (JSON.stringify(now.timeRemap ?? null) !== JSON.stringify(was.timeRemap ?? null)) out.timeRemap = now.timeRemap ?? null;
+  if (JSON.stringify(now.volumeCurve ?? null) !== JSON.stringify(was.volumeCurve ?? null)) out.volumeCurve = now.volumeCurve ?? null;
   if ((now.link ?? null) !== (was.link ?? null)) out.link = now.link ?? null;
   return out;
 }
@@ -1063,6 +1111,8 @@ export interface MoveSpec extends Partial<Switches> {
   /** Clips going to another track (an index), or to a new one (`{ insert }`). The rest stay on theirs. */
   to?: ReadonlyMap<string, TrackDest>;
   mode: MoveMode;
+  /** A caller-validated bare audio tail overlap: keep it on the track for the runtime's automatic crossfade. */
+  crossfade?: boolean;
 }
 
 /**
@@ -1081,20 +1131,24 @@ export function planMove(model: EditModel, spec: MoveSpec): (EditPlan & { landMs
   const ids = spec.ids.filter((id) => d.before.has(id));
   const lead = ids[0];
   if (!lead) return null;
+  const crossfadeOn = Boolean(spec.crossfade);
+  /* Only one audio clip, put down on an audio track, can use the precise crossfade exception. */
+  if (crossfadeOn && (ids.length !== 1 || spec.overlap || spec.mode !== 'place')) return null;
   const hand = new Set(ids);
   const destOf = (id: string): TrackDest => spec.to?.get(id) ?? d.before.get(id)!.track;
   for (const id of ids) {
     const dest = destOf(id);
     if (trackAt(d, d.before.get(id)!.track)?.locked) return null;
     if (typeof dest === 'number' && (!trackAt(d, dest) || trackAt(d, dest)!.locked)) return null;
+    if (crossfadeOn && (typeof dest !== 'number' || trackAt(d, dest)?.role !== 'audio')) return null;
     /* a cue onto a caption track, and nothing else: never to a new track */
     const cue = Boolean(d.before.get(id)!.clip.cue);
     if (typeof dest === 'number' ? Boolean(trackAt(d, dest)!.captions) !== cue : cue) return null;
   }
   const main = mainTrackOf(model);
   const magnet = Boolean(spec.magnet) && magnetOn(model, main, true);
-  /* 硬叠（⇧）：素材落在已有素材上，不切割、不闭拢、不新开旁轨 */
-  const overlapOn = Boolean(spec.overlap);
+  /* 硬叠（⇧）与已验证的音频交叉淡化都留在同轨；只有 ⇧ 写硬叠标记。 */
+  const overlapOn = Boolean(spec.overlap || crossfadeOn);
   const rides = spec.linkage ? ridesOf(d, main, hand) : new Map<string, Ride>();
   /* take them off their tracks */
   const lifted = new Map<string, EditClip>();
@@ -1194,7 +1248,7 @@ export function planMove(model: EditModel, spec: MoveSpec): (EditPlan & { landMs
   }
   carry(d, rides, false, !overlapOn);
   const plan = planOf(d);
-  const marks = overlapOn ? hardFadeEdits(d, lifted.keys()) : [];
+  const marks = spec.overlap ? hardFadeEdits(d, lifted.keys()) : [];
   return { ...plan, ...(marks.length ? { ops: [...plan.ops, { op: 'props' as const, edits: marks }] } : {}), landMs };
 }
 

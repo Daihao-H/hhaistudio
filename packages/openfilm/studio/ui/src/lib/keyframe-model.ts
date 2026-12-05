@@ -1,0 +1,526 @@
+/**
+ * One model for every keyframed value a clip has (plan 7.1–7.2): the timeline, the inspector and a curve editor draw
+ * `KeyframeChannel`s, whatever the file stores them as. It is an adapter, never a second document — each channel reads
+ * and writes a model that is already there, and nothing here changes what film.html says:
+ *
+ *   kind        stored as                                                      clock
+ *   transform   `motion`: the clip's CSS animations `<id>--<property>`          clip
+ *   speed       `speedCurve` (a rate per clip-local source second)               source-local
+ *               `timeRemap` (a source second per output second)                 clip
+ *   volume      `volumeCurve` (dB per clip-local source second)                  source-local
+ *   pan         `panner.balance` (one value: the format keys no pan today)      clip
+ *   effect      `fx.effects[].keyframes` (a value per source second)            source
+ *
+ * **Clocks are the whole point of this module.** A key's `at` means a different second in each model, so a channel says
+ * which clock it is on, and every change of clock happens here, at the boundary: `filmSecondsOf` / `channelSecondsOf`.
+ * A caller never adds a clip's `at` to a keyframe itself, and never mixes two channels' seconds on one axis.
+ *
+ *   clock          `at` is                                  written by
+ *   source         an absolute second of the source         effect keyframes
+ *   source-local   a second from the clip's source in point volumeCurve, speedCurve
+ *   clip           a second from the clip's start           motion, timeRemap
+ *   film           a second of the film                     (the playhead: no channel stores one today)
+ *
+ * Pure: no DOM, no React, no writes — the same functions the timeline shows and the server writes from.
+ */
+import { readMotion, valueAt as motionAt, writeMotion, type Key, type Motion, type MotionProp } from '../../../../src/clip-motion.mjs';
+import { SPEED_MAX, SPEED_MIN } from '../../../../src/film-doc.mjs';
+import { easeFraction, GAIN_DB_MAX, GAIN_DB_MIN } from '../../../../src/volume-curve.mjs';
+import { sampleTimeRemap, type ClipTimeRemap, type TimeRemapKeyframe } from '../../../../src/time-remap.mjs';
+import { animatableKeyframeEntries, bezierAt, EASE_CURVES, filmTimeOf, localSourceFilmTimeOf, localSourceTimeOf, sourceTimeOf, type KeyframeClip } from './effects/keyframes.ts';
+import type { EaseCurve, EffectInstance, Keyframe } from './effects/model.ts';
+import { effectDefOf } from './effects/registry.ts';
+
+/** Which second a key's `at` names: absolute source, clip-local source, clip time, or film time. */
+export type KeyframeClock = 'source' | 'source-local' | 'clip' | 'film';
+
+/** What a channel keys. `transform` and `effect` are one channel per value; `speed` and `volume` one per model. */
+export type KeyframeKind = 'transform' | 'speed' | 'volume' | 'pan' | 'effect';
+
+/** One stored loudness point, as `volumeCurve` writes it (src/volume-curve.mjs). */
+export type VolumePoint = { at: number; gainDb: number; interp?: 'hold' | 'linear' | 'easeIn' | 'easeOut' | 'easeInOut' };
+
+/** One keyframe, on its channel's clock. */
+export interface KeyframePoint {
+  /** The second the value is at, on the channel's own clock. */
+  at: number;
+  value: number;
+  /**
+   * The rule of the segment leaving this point, in one vocabulary for every model: `hold`, `ease-in`, `ease-out`,
+   * `ease-in-out`, or `linear` (which is also what an absent rule means). A model that writes a curve of its own keeps
+   * it as written (`cubic-bezier(…)`), so nothing is lost on a round trip. Absent = linear.
+   */
+  ease?: string;
+}
+
+export interface KeyframeChannel {
+  /** The clip's id in film.html: the only lasting name a clip has. */
+  clipId: string;
+  kind: KeyframeKind;
+  /**
+   * Which value of the clip within its kind, stable across reads: `translate.x`, `scale`, `rotate`, `opacity`,
+   * `speed`, `timeRemap`, `gainDb`, `balance`, `effect.<instance id>.<param key>`. The UI finds a channel by it.
+   */
+  key: string;
+  /** A short name for the value (`scale`, `volume`…), or the parameter's own label when its model has one. */
+  label: string;
+  /** The range a value is kept in: a write clamps to it (`min`..`max`), a stored value outside it is read as it is. */
+  min: number;
+  max: number;
+  /** The unit shown beside the value: `px`, `deg`, `dB`, `×`, `s`, or none. */
+  unit: string;
+  clock: KeyframeClock;
+  /** Oldest first, on the channel's own clock. */
+  points: readonly KeyframePoint[];
+}
+
+/**
+ * A clip as the channels see it: the timing that turns a film second into a source second (`effects/keyframes.ts`
+ * reads it), plus the fields that hold the keyframes. Structural, so a `TimelineBlock` and a `film.html` clip both
+ * fit without a conversion.
+ */
+export interface ChannelClip extends KeyframeClip {
+  id?: string;
+  style?: string;
+  volumeCurve?: readonly VolumePoint[];
+  /** Constant loudness fallback used when a pen volume curve is created. */
+  gainDb?: number;
+  volume?: number;
+  timeRemap?: ClipTimeRemap;
+  fx?: { effects: readonly EffectInstance[] };
+  panner?: { balance?: number; mode?: 'balance' | 'pan' };
+}
+
+/** What a channel writes: the clip's own fields, and the film's root `@keyframes` when it is a motion channel. */
+export interface ChannelWrite {
+  clip: Partial<ChannelClip>;
+  /** The film's root `@keyframes` to set, by name (null takes one away): exactly what `clip-motion.mjs` writes. */
+  keyframes?: Record<string, string | null>;
+}
+
+/* ── the clocks (plan 7.2) ─────────────────────────────────────────────────── */
+
+/** Where the clip starts on the film, in seconds. */
+export function clipStartOf(clip: KeyframeClip): number {
+  return typeof clip.at === 'number' && Number.isFinite(clip.at) ? clip.at : 0;
+}
+
+/**
+ * A channel second on the film's clock: what the timeline draws it at, and where the playhead has to be for it to show.
+ * The only place the three clocks meet — a `source` second goes through the trim and the speed, a `clip` second only
+ * adds where the clip starts.
+ */
+export function filmSecondsOf(clip: KeyframeClip, clock: KeyframeClock, at: number): number {
+  const second = Number.isFinite(at) ? at : 0;
+  if (clock === 'film') return second;
+  if (clock === 'clip') return clipStartOf(clip) + second;
+  if (clock === 'source-local') return localSourceFilmTimeOf(clip, second);
+  return filmTimeOf(clip, second);
+}
+
+/** The inverse: the channel second a film second names (`source` before the clip's in point reads as its first frame). */
+export function channelSecondsOf(clip: KeyframeClip, clock: KeyframeClock, filmSeconds: number): number {
+  const second = Number.isFinite(filmSeconds) ? filmSeconds : 0;
+  if (clock === 'film') return second;
+  if (clock === 'clip') return second - clipStartOf(clip);
+  if (clock === 'source-local') return localSourceTimeOf(clip, second);
+  return sourceTimeOf(clip, second);
+}
+
+/** A channel's points on the film's clock, for drawing them against the timeline's own axis. */
+export function pointsOnFilm(clip: KeyframeClip, channel: KeyframeChannel): KeyframePoint[] {
+  return channel.points.map((point) => ({ ...point, at: filmSecondsOf(clip, channel.clock, point.at) }));
+}
+
+/** The named or hand-shaped easing of a channel point, in the effect model's cubic-bezier vocabulary. */
+function easeCurveOf(ease: string | undefined): readonly [number, number, number, number] {
+  if (ease?.startsWith('cubic-bezier(')) {
+    const numbers = ease.slice(ease.indexOf('(') + 1, -1).split(',').map((n) => Number.parseFloat(n.trim()));
+    if (numbers.length === 4 && numbers.every(Number.isFinite)) return numbers as unknown as readonly [number, number, number, number];
+  }
+  return EASE_CURVES[ease ?? ''] ?? EASE_CURVES.linear!;
+}
+
+/** A channel's interpolated value at one of its own seconds; NaN when it has no points. */
+export function channelValueAt(channel: KeyframeChannel, at: number, clip?: ChannelClip): number {
+  const points = channel.points;
+  if (!points.length) return Number.NaN;
+  const moment = Number.isFinite(at) ? at : points[0]!.at;
+  if (channel.key === 'timeRemap' && clip?.timeRemap) {
+    const time = clip.time ?? [];
+    const sourceLength = time.length === 2 && Number.isFinite(time[1]!) && Number.isFinite(time[0]!) ? time[1]! - time[0]! : 1;
+    return sampleTimeRemap(clip.timeRemap, moment, sourceLength).srcTime;
+  }
+  if (moment <= points[0]!.at) return points[0]!.value;
+  const last = points[points.length - 1]!;
+  if (moment >= last.at) return last.value;
+  for (let i = 1; i < points.length; i += 1) {
+    const a = points[i - 1]!;
+    const b = points[i]!;
+    if (moment > b.at) continue;
+    if (a.ease === 'hold') return moment < b.at ? a.value : b.value;
+    const span = b.at - a.at;
+    const p = span > 0 ? (moment - a.at) / span : 1;
+    const fraction = channel.kind === 'volume'
+      ? easeFraction(a.ease === 'ease-in' ? 'easeIn' : a.ease === 'ease-out' ? 'easeOut' : a.ease === 'ease-in-out' ? 'easeInOut' : 'linear', p)
+      : bezierAt(easeCurveOf(a.ease), p);
+    return a.value + (b.value - a.value) * fraction;
+  }
+  return last.value;
+}
+
+/* ── reading ──────────────────────────────────────────────────────────────── */
+
+/** What a motion value is kept in, and what it is called. */
+const MOTION_RANGE: Record<MotionProp, { min: number; max: number; unit: string }> = {
+  translate: { min: -10_000, max: 10_000, unit: 'px' },
+  scale: { min: 0, max: 10, unit: '' },
+  rotate: { min: -3600, max: 3600, unit: 'deg' },
+  opacity: { min: 0, max: 1, unit: '' },
+};
+
+/** Every channel a clip has, in the order a curve editor shows them: pictures, then sound, then effects. */
+export function channelsOf(clip: ChannelClip, keyframes?: Record<string, string>): KeyframeChannel[] {
+  const out = motionChannels(clip, keyframes);
+  for (const each of [speedChannelOf(clip), timeRemapChannelOf(clip), volumeChannelOf(clip), panChannelOf(clip)]) {
+    if (each) out.push(each);
+  }
+  out.push(...effectChannels(clip));
+  return out;
+}
+
+/** The motion channels of a clip: one per value it keys, on the clip's own clock. */
+export function motionChannels(clip: ChannelClip, keyframes?: Record<string, string>): KeyframeChannel[] {
+  const clipId = clip.id ?? '';
+  /* an animation is named `<clip id>--<property>`: without an id nothing can name one */
+  if (!clipId) return [];
+  const motion = readMotion({ id: clipId, style: clip.style }, keyframes);
+  const out: KeyframeChannel[] = [];
+  const push = (prop: MotionProp, key: string, label: string, points: KeyframePoint[]): void => {
+    if (!points.length) return;
+    const range = MOTION_RANGE[prop];
+    out.push({ clipId, kind: 'transform', key, label, min: range.min, max: range.max, unit: range.unit, clock: 'clip', points });
+  };
+  for (const prop of ['translate', 'scale', 'rotate', 'opacity'] as const) {
+    const keys = motion[prop] ?? [];
+    if (!keys.length) continue;
+    if (prop === 'translate') {
+      /* the two axes are one animation: each is a channel of its own, so a value stays a number */
+      const axis = (index: 0 | 1): KeyframePoint[] => keys.map((key) => {
+        const value = Array.isArray(key.v) ? key.v[index] : 0;
+        return { at: key.t, value, ...(key.ease ? { ease: key.ease } : {}) };
+      });
+      push(prop, 'translate.x', 'translate x', axis(0));
+      push(prop, 'translate.y', 'translate y', axis(1));
+      continue;
+    }
+    push(prop, prop, prop, keys.map((key) => ({
+      at: key.t,
+      value: Array.isArray(key.v) ? key.v[0] : key.v,
+      ...(key.ease ? { ease: key.ease } : {}),
+    })));
+  }
+  return out;
+}
+
+/** The clip's speed as a curve of the source (`speedCurve`), on the source's clock. */
+export function speedChannelOf(clip: ChannelClip): KeyframeChannel | null {
+  const curve = clip.speedCurve;
+  if (!curve?.length) return null;
+  const points = curve.map((point) => ({ at: point.at, value: point.speed }));
+  if (points.length < 2) return null;
+  return {
+    clipId: clip.id ?? '', kind: 'speed', key: 'speed', label: 'speed',
+    min: SPEED_MIN, max: SPEED_MAX, unit: '\u00d7', clock: 'source-local', points,
+  };
+}
+
+/** The clip's time remap as the source second shown at each output second, on the clip's clock (`outTime` is one). */
+export function timeRemapChannelOf(clip: ChannelClip): KeyframeChannel | null {
+  const remap = clip.timeRemap;
+  if (!remap?.keyframes?.length) return null;
+  const points = [...remap.keyframes]
+    .filter((key) => Number.isFinite(key.outTime) && Number.isFinite(key.srcTime))
+    .sort((a, b) => a.outTime - b.outTime)
+    .map((key) => ({ at: key.outTime, value: key.srcTime }));
+  if (points.length < 2) return null;
+  const end = clip.time?.[1];
+  return {
+    clipId: clip.id ?? '', kind: 'speed', key: 'timeRemap', label: 'time remap',
+    min: 0, max: typeof end === 'number' && Number.isFinite(end) ? end : Number.POSITIVE_INFINITY, unit: 's', clock: 'clip', points,
+  };
+}
+
+/** The clip's keyframed loudness (`volumeCurve`), on the source's clock. */
+export function volumeChannelOf(clip: ChannelClip): KeyframeChannel | null {
+  const curve = clip.volumeCurve;
+  if (!curve?.length) return null;
+  const points = curve.map((point) => ({ at: point.at, value: point.gainDb, ...(point.interp ? { ease: VOLUME_EASE_OF_INTERP[point.interp] } : {}) }));
+  if (points.length < 2) return null;
+  return {
+    clipId: clip.id ?? '', kind: 'volume', key: 'gainDb', label: 'volume',
+    min: GAIN_DB_MIN, max: GAIN_DB_MAX, unit: 'dB', clock: 'source-local', points,
+  };
+}
+
+/**
+ * The clip's pan (`panner.balance`), on the clip's clock. film.html keeps one balance for the whole clip and no
+ * keyframes, so this is a channel of one point: a curve editor draws it flat and a second point would not be written.
+ */
+export function panChannelOf(clip: ChannelClip): KeyframeChannel | null {
+  const balance = clip.panner?.balance;
+  if (typeof balance !== 'number' || !Number.isFinite(balance) || balance === 0) return null;
+  return {
+    clipId: clip.id ?? '', kind: 'pan', key: 'balance', label: 'pan',
+    min: -1, max: 1, unit: '', clock: 'clip', points: [{ at: 0, value: balance }],
+  };
+}
+
+/**
+ * The channels of the clip's effects: one per keyframed number, each on the source's clock (`fx` keyframes are seconds
+ * of the source). A parameter's range, unit and name are the effect's own, as the registry declares them; an effect this
+ * build does not know still gets a channel — its keyframes are in the film and would otherwise be invisible and
+ * uneditable — with a range wide enough to hold any of its values.
+ */
+export function effectChannels(clip: ChannelClip): KeyframeChannel[] {
+  const out: KeyframeChannel[] = [];
+  for (const inst of clip.fx?.effects ?? []) {
+    for (const [param, keys] of animatableKeyframeEntries(inst as EffectInstance)) {
+      const points: KeyframePoint[] = [];
+      for (const key of keys) {
+        if (typeof key.value !== 'number' || !Number.isFinite(key.value)) continue;
+        const ease = easeOfEffectKey(key);
+        points.push({ at: key.t, value: key.value, ...(ease ? { ease } : {}) });
+      }
+      if (!points.length) continue;
+      const spec = effectDefOf(inst.effectId)?.params.find((each) => each.key === param);
+      out.push({
+        clipId: clip.id ?? '',
+        kind: 'effect',
+        key: `effect.${inst.id}.${param}`,
+        label: `${inst.label ?? inst.effectId} · ${spec?.label ?? param}`,
+        min: spec?.min ?? -Number.MAX_VALUE,
+        max: spec?.max ?? Number.MAX_VALUE,
+        unit: spec?.unit ?? '',
+        clock: 'source',
+        points,
+      });
+    }
+  }
+  return out;
+}
+
+/* ── writing ──────────────────────────────────────────────────────────────── */
+
+/**
+ * The clip's fields with one channel's points written back into the model that holds them, or null when they cannot be
+ * written (a channel whose model needs points it does not have, or one this build does not write). Nothing else on the
+ * clip changes: a value the channel does not own is carried over as it was.
+ */
+export function withChannel(
+  clip: ChannelClip, keyframes: Record<string, string> | undefined, channel: KeyframeChannel,
+): ChannelWrite | null {
+  if (channel.kind === 'transform') return writeMotionChannel(clip, keyframes, channel);
+  if (channel.kind === 'volume') return writeVolumeChannel(clip, channel);
+  if (channel.kind === 'pan') return writePanChannel(clip, channel);
+  if (channel.kind === 'speed') return channel.key === 'timeRemap' ? writeTimeRemapChannel(clip, channel) : writeSpeedChannel(clip, channel);
+  if (channel.kind === 'effect') return writeEffectChannel(clip, channel);
+  return null;
+}
+
+/** The rule a stored volume point's segment follows, in the one vocabulary (plan: `interp` is the file's). */
+const VOLUME_EASE_OF_INTERP: Record<string, string> = {
+  hold: 'hold', easeIn: 'ease-in', easeOut: 'ease-out', easeInOut: 'ease-in-out', linear: 'linear',
+};
+const INTERP_OF_VOLUME_EASE: Record<string, VolumePoint['interp'] & string> = {
+  hold: 'hold', 'ease-in': 'easeIn', 'ease-out': 'easeOut', 'ease-in-out': 'easeInOut',
+};
+const EFFECT_EASES = ['linear', 'ease-in', 'ease-out', 'ease-in-out'] as const;
+
+/** A stored effect point's rule: its named ease, or its own curve (E-15) as CSS spells it. */
+function easeOfEffectKey(key: Keyframe): string | undefined {
+  if (key.curve) return `cubic-bezier(${key.curve.join(', ')})`;
+  return key.ease && key.ease !== 'linear' ? key.ease : undefined;
+}
+
+/** A rule read back as an effect point wants it: a named ease, or a curve of four numbers. */
+function effectEaseOf(ease: string | undefined): { ease?: Keyframe['ease']; curve?: EaseCurve } | null {
+  if (!ease || ease === 'linear') return { ease: 'linear' };
+  if ((EFFECT_EASES as readonly string[]).includes(ease)) return { ease: ease as Keyframe['ease'] };
+  const m = /^cubic-bezier\(([^)]+)\)$/.exec(ease.trim());
+  if (!m) return null;
+  const numbers = m[1]!.split(',').map((n) => Number.parseFloat(n.trim()));
+  if (numbers.length !== 4 || !numbers.every(Number.isFinite)) return null;
+  return { curve: numbers as unknown as EaseCurve };
+}
+
+const clamp = (value: number, min: number, max: number): number => Math.min(max, Math.max(min, value));
+
+/**
+ * Points as a stored curve takes them: whole milliseconds, oldest first, one point per millisecond, inside the value's
+ * range, and the first at 0 (a film's curve names the source from its in point, so its first point is there). Null when
+ * fewer than two points are left: a curve of one point is not a curve the format reads.
+ */
+function curvePointsOf(points: readonly KeyframePoint[], min: number, max: number, endLimit?: number): KeyframePoint[] | null {
+  const kept = points
+    .filter((point) => Number.isFinite(point.at) && Number.isFinite(point.value))
+    .map((point) => ({
+      at: Math.round(Math.max(0, point.at) * 1000) / 1000,
+      value: clamp(point.value, min, max),
+      ...(point.ease && point.ease !== 'linear' ? { ease: point.ease } : {}),
+    }))
+    .sort((a, b) => a.at - b.at)
+    .filter((point, index, all) => index === 0 || point.at - all[index - 1]!.at >= 0.001);
+  if (kept.length < 2 || endLimit != null && kept.at(-1)!.at >= endLimit) return null;
+  kept[0] = { ...kept[0]!, at: 0 };
+  while (kept.length > 128) {
+    let best = 1;
+    let gap = Infinity;
+    for (let i = 1; i < kept.length - 1; i += 1) {
+      const nearest = Math.min(kept[i]!.at - kept[i - 1]!.at, kept[i + 1]!.at - kept[i]!.at);
+      if (nearest < gap) { gap = nearest; best = i; }
+    }
+    kept.splice(best, 1);
+  }
+  return kept;
+}
+
+const sourceLengthOfClip = (clip: ChannelClip): number | undefined => {
+  const time = clip.time ?? [];
+  return time.length === 2 && Number.isFinite(time[1]!) && Number.isFinite(time[0]!) ? time[1]! - time[0]! : undefined;
+};
+
+function writeVolumeChannel(clip: ChannelClip, channel: KeyframeChannel): ChannelWrite | null {
+  if (channel.points.some((point) => point.ease?.startsWith('cubic-bezier('))) return null;
+  const points = curvePointsOf(channel.points, channel.min, channel.max, sourceLengthOfClip(clip));
+  if (!points) return null;
+  const volumeCurve: VolumePoint[] = points.map((point) => ({
+    at: point.at,
+    gainDb: point.value,
+    ...(point.ease && INTERP_OF_VOLUME_EASE[point.ease] ? { interp: INTERP_OF_VOLUME_EASE[point.ease] } : {}),
+  }));
+  return { clip: { id: channel.clipId, volumeCurve } };
+}
+
+function writeSpeedChannel(clip: ChannelClip, channel: KeyframeChannel): ChannelWrite | null {
+  if (channel.points.some((point) => point.ease && point.ease !== 'linear')) return null;
+  const points = curvePointsOf(channel.points, channel.min, channel.max, sourceLengthOfClip(clip));
+  if (!points) return null;
+  return { clip: { id: channel.clipId, speedCurve: points.map((point) => ({ at: point.at, speed: point.value })) } };
+}
+
+/** A pan: the one balance film.html writes, from the channel's first point (it holds for the whole clip). */
+function writePanChannel(clip: ChannelClip, channel: KeyframeChannel): ChannelWrite | null {
+  const first = channel.points[0];
+  if (!first || !Number.isFinite(first.value)) return null;
+  return { clip: { id: channel.clipId, panner: { balance: clamp(first.value, channel.min, channel.max), mode: clip.panner?.mode ?? 'balance' } } };
+}
+
+/**
+ * A time remap from the channel's points: each point is an output second (`at`) and the source second shown at it.
+ * A point at an output second the remap already has keeps that key's handles and interpolation — they say how the curve
+ * travels, which a point of a channel does not — and a new one is linear with both handles at rest.
+ */
+function writeTimeRemapChannel(clip: ChannelClip, channel: KeyframeChannel): ChannelWrite | null {
+  const points = [...channel.points]
+    .filter((point) => Number.isFinite(point.at) && Number.isFinite(point.value))
+    .sort((a, b) => a.at - b.at)
+    .filter((point, index, all) => index === 0 || point.at - all[index - 1]!.at >= 0.001)
+    .map((point) => ({ at: Math.round(Math.max(0, point.at) * 1000) / 1000, value: Math.max(0, point.value) }));
+  if (points.length < 2) return null;
+  const before = clip.timeRemap;
+  const keyframes: TimeRemapKeyframe[] = points.map((point, index) => {
+    const kept = before?.keyframes?.find((key) => Math.abs(key.outTime - point.at) <= 0.001);
+    if (kept) return { ...kept, outTime: point.at, srcTime: point.value };
+    return {
+      id: `k${index + 1}`,
+      outTime: point.at,
+      srcTime: point.value,
+      inHandle: { dx: 0, dy: 0 },
+      outHandle: { dx: 0, dy: 0 },
+      inType: 'linear',
+      outType: 'linear',
+    };
+  });
+  return {
+    clip: {
+      id: channel.clipId,
+      timeRemap: {
+        clipId: before?.clipId ?? channel.clipId,
+        enable: before?.enable ?? true,
+        interpMode: before?.interpMode ?? 'nearest',
+        reverse: before?.reverse ?? false,
+        audioFollow: before?.audioFollow ?? false,
+        keyframes,
+      },
+    },
+  };
+}
+
+/**
+ * A motion channel written back into the clip's CSS: the keys of that property at the channel's seconds, its other
+ * properties as they were (`writeMotion` rewrites only Studio's own animations and the film's `@keyframes`).
+ */
+function writeMotionChannel(
+  clip: ChannelClip, keyframes: Record<string, string> | undefined, channel: KeyframeChannel,
+): ChannelWrite | null {
+  const clipId = channel.clipId;
+  if (!clipId) return null;
+  const [prop, axis] = channel.key.split('.') as [MotionProp, 'x' | 'y' | undefined];
+  const before = readMotion({ id: clipId, style: clip.style }, keyframes);
+  const old = before[prop] ?? [];
+  const range = MOTION_RANGE[prop];
+  const keys: Key[] = [];
+  for (const point of [...channel.points].sort((a, b) => a.at - b.at)) {
+    if (!Number.isFinite(point.at) || !Number.isFinite(point.value)) continue;
+    const at = Math.round(Math.max(0, point.at) * 1000) / 1000;
+    if (keys.length && at - keys[keys.length - 1]!.t < 0.001) continue;
+    const value = clamp(point.value, range.min, range.max);
+    /* the axis this channel does not own keeps the value it already had there, so a pair of channels round-trips */
+    let written: number | [number, number] = value;
+    if (prop === 'translate') {
+      const pair = motionAt('translate', old, at);
+      const kept: [number, number] = Array.isArray(pair) ? [pair[0], pair[1]] : [0, 0];
+      kept[axis === 'y' ? 1 : 0] = value;
+      written = kept;
+    }
+    keys.push({ t: at, v: written, ...(point.ease && point.ease !== 'linear' ? { ease: point.ease } : {}) });
+  }
+  const motion: Motion = { ...before };
+  if (keys.length) motion[prop] = keys;
+  else delete motion[prop];
+  /* only the clip's style and the film's @keyframes change: the rest of the clip is the caller's to keep */
+  const written = writeMotion({ id: clipId, style: clip.style }, motion);
+  return { clip: { id: clipId, style: written.style }, keyframes: written.keyframes };
+}
+
+/**
+ * An effect parameter written back into its instance's keyframes (the value at each of the channel's source seconds,
+ * its rule, and every other parameter as it was). A parameter the chain no longer carries, or one whose effect has
+ * gone, writes nothing.
+ */
+function writeEffectChannel(clip: ChannelClip, channel: KeyframeChannel): ChannelWrite | null {
+  const parts = channel.key.split('.');
+  if (parts.length < 3 || parts[0] !== 'effect') return null;
+  const instId = parts[1]!;
+  const param = parts.slice(2).join('.');
+  const effects = clip.fx?.effects;
+  const instance = effects?.find((inst) => inst.id === instId);
+  if (!effects || !instance) return null;
+  const points = [...channel.points]
+    .filter((point) => Number.isFinite(point.at) && Number.isFinite(point.value))
+    .sort((a, b) => a.at - b.at)
+    .filter((point, index, all) => index === 0 || point.at - all[index - 1]!.at > 0.0005)
+    .map((point) => ({ at: Math.max(0, point.at), value: point.value, ease: effectEaseOf(point.ease) }));
+  if (!points.length) return null;
+  const keyframes: Keyframe[] = points.map((point) => ({
+    t: Math.round(point.at * 1000) / 1000,
+    value: point.value,
+    ...(point.ease?.curve ? { curve: point.ease.curve } : { ease: point.ease?.ease ?? 'linear' }),
+  }));
+  const next: EffectInstance = {
+    ...instance,
+    keyframes: { ...(instance.keyframes ?? {}), [param]: keyframes },
+  };
+  return { clip: { id: channel.clipId, fx: { effects: effects.map((each) => (each.id === instId ? next : each)) } } };
+}

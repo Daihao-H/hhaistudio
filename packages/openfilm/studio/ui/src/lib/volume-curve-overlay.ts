@@ -26,7 +26,7 @@ export interface VolumeCurveBlock {
   trimTo?: number;
   sourceDurMs?: number;
   anchor?: { trimFrom?: number };
-  volumeCurve?: readonly { at: number; gainDb: number }[];
+  volumeCurve?: readonly { at: number; gainDb: number; interp?: 'hold' | 'linear' | 'easeIn' | 'easeOut' | 'easeInOut' }[];
 }
 
 export interface VolumeCurvePoint {
@@ -94,7 +94,7 @@ export function moveVolumeCurvePoint(curve: readonly VolumeCurvePoint[], index: 
   const min = index === 0 ? 0 : points[index - 1]!.at + 0.001;
   const max = index === points.length - 1 ? sourceLenSec - 0.001 : points[index + 1]!.at - 0.001;
   const at = index === 0 ? 0 : Math.max(min, Math.min(Math.max(min, max), clampAt(atSec, sourceLenSec)));
-  points[index] = { at, gainDb: clampDb(gainDb) };
+  points[index] = { ...points[index]!, at, gainDb: clampDb(gainDb) };
   return points;
 }
 

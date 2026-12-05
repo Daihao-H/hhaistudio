@@ -13,6 +13,14 @@ test('an ffmpeg that does not end is stopped, and says what did not finish', { t
   await assert.rejects(done, /mixing the sound did not finish within 0 s/);
 });
 
+test('an aborted ffmpeg is stopped at once and keeps the abort reason', { timeout: 20_000 }, async () => {
+  const controller = new AbortController();
+  const { done, proc } = ffmpeg(['-f', 'lavfi', '-i', 'anullsrc', '-f', 'null', '-'], { what: 'rendering a timeline clip', signal: controller.signal });
+  controller.abort(new Error('stop the SeedAudio render'));
+  await assert.rejects(done, /stop the SeedAudio render/);
+  assert.ok(proc.killed || proc.exitCode != null || proc.signalCode != null, 'ffmpeg is no longer running');
+});
+
 test('a mix is exactly the film\'s length: padded when its sounds end early, cut when one runs on', { timeout: 30_000 }, async () => {
   const dir = mkdtempSync(join(tmpdir(), 'openfilm-mix-'));
   try {

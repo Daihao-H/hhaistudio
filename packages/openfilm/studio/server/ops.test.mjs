@@ -54,6 +54,31 @@ test('split into halves the timeline worked out: deep copies, the right one name
   assert.equal(taken.tracks[0].clips[2].id, 'b-b');
 });
 
+test('volumeCurve: a split rebases both halves to their source trims', () => {
+  const curve = [{ at: 0, gainDb: 0, interp: 'hold' }, { at: 2, gainDb: -6, interp: 'easeOut' }, { at: 4, gainDb: 3 }];
+  const f = applyOps({ stage: { w: 1920, h: 1080 }, tracks: [{ clips: [{ src: 'a.wav', id: 'a', time: [0, 4], volumeCurve: curve }] }] },
+    [{ op: 'split', clip: 'a', at: 2, time: [0, 2], restTime: [2, 4] }]);
+  const [left, right] = f.tracks[0].clips;
+  assert.equal(left.volumeCurve[0].at, 0);
+  assert.ok(left.volumeCurve.at(-1).at < 2);
+  assert.equal(right.volumeCurve[0].at, 0);
+  assert.equal(right.volumeCurve[0].gainDb, -6);
+  assert.equal(right.volumeCurve[0].interp, 'easeOut');
+  assert.ok(right.volumeCurve.at(-1).at < 2);
+});
+
+test('volumeCurve: a trim rebases the existing curve and rejects a curve past the new end', () => {
+  const curve = [{ at: 0, gainDb: 0, interp: 'hold' }, { at: 2, gainDb: -6 }, { at: 4, gainDb: 3 }];
+  const base = { stage: { w: 1920, h: 1080 }, tracks: [{ clips: [{ src: 'a.wav', id: 'a', time: [0, 4], volumeCurve: curve }] }] };
+  const head = applyOps(structuredClone(base), [{ op: 'props', edits: [{ clip: 'a', prop: 'start', value: 1 }] }]);
+  assert.equal(head.tracks[0].clips[0].volumeCurve[0].at, 0);
+  assert.equal(head.tracks[0].clips[0].volumeCurve[0].gainDb, 0);
+  assert.equal(head.tracks[0].clips[0].volumeCurve[0].interp, 'hold');
+  const tail = applyOps(structuredClone(base), [{ op: 'props', edits: [{ clip: 'a', prop: 'end', value: 3 }] }]);
+  assert.ok(tail.tracks[0].clips[0].volumeCurve.at(-1).at < 3);
+  assert.throws(() => applyOps(structuredClone(base), [{ op: 'props', edits: [{ clip: 'a', prop: 'end', value: 3 }, { clip: 'a', prop: 'volumeCurve', value: curve }] }]), EditError);
+});
+
 test('insert: a copy of a clip, after a clip, on a new track, or on the last track of its kind', () => {
   const pasted = applyOps(film(), [{ op: 'insert', from: 'v', at: 12, track: 1 }]);
   assert.deepEqual(pasted.tracks[1].clips.map((c) => [c.id, c.at, c.time]), [['v', undefined, [2, 8]], ['v-2', 12, [2, 8]]]);

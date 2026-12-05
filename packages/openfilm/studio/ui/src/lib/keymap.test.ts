@@ -95,6 +95,8 @@ test('OpenFilm\'s keys are the keys Studio had', () => {
   assert.equal(mac('a'), 'select-mode');
   assert.equal(mac('v'), 'select-mode');
   assert.equal(mac('b'), 'split-mode');
+  assert.equal(mac('r'), 'brush-mode');
+  assert.equal(mac('u'), 'pen-mode');
   assert.equal(mac('Backspace'), 'remove');
   assert.equal(mac('Delete'), 'remove');
   assert.equal(mac('Backspace', { shiftKey: true }), 'ripple-delete');

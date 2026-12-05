@@ -53,6 +53,25 @@ test('a sound aimed at a picture track goes to a sound track with room; a locked
   assert.deepEqual(placeMedia(m, { file: { path: 'notes.pdf', kind: 'other' as never }, target: null, at: 0, mode: 'insert' }), { error: 'not-clip' });
 });
 
+test('a sound from a picture clip prefers a free audio track below that picture track', () => {
+  const m: EditTrack[] = [
+    { index: 0, role: 'audio', clips: [] },
+    { index: 1, role: 'video', clips: [clip('v1', 0, 4)] },
+    { index: 2, role: 'audio', clips: [] },
+  ];
+  const plan = placeMedia(m, { file: sound, target: 1, fromTrack: 1, at: 1000, mode: 'insert' });
+  assert.ok(!('error' in plan));
+  assert.equal(plan.track, 2);
+  /* A currently selected audio track must not override the source clip's anchor. */
+  const selectedAudio = placeMedia(m, { file: sound, target: 0, fromTrack: 1, at: 1000, mode: 'insert' });
+  assert.ok(!('error' in selectedAudio));
+  assert.equal(selectedAudio.track, 2);
+  assert.ok(selectedAudio.ops.every((op) => op.op !== 'split'), 'the selected audio track is not cut');
+  const ordinary = placeMedia(m, { file: sound, target: 1, at: 1000, mode: 'insert' });
+  assert.ok(!('error' in ordinary));
+  assert.equal(ordinary.track, 0);
+});
+
 test('a still keeps its own length; a film with no picture track gets one', () => {
   const m: EditTrack[] = [{ index: 0, role: 'audio', clips: [clip('vo', 0, 3)] }];
   const plan = placeMedia(m, { file: { path: 'assets/p.png', kind: 'image' }, range: { inMs: 0, outMs: 900 }, target: null, at: 1000, mode: 'overwrite' });

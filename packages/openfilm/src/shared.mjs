@@ -139,8 +139,12 @@ export function kill(proc) {
   else proc.kill('SIGKILL');
 }
 
-/** Run ffmpeg; `timeoutMs`: stop it and fail with `what` when it has not finished by then. */
-export function ffmpeg(args, { input = false, timeoutMs = 0, what = 'ffmpeg' } = {}) {
+/**
+ * Run ffmpeg; `timeoutMs`: stop it and fail with `what` when it has not finished by then. `signal` cancels it at once.
+ * @param {string[]} args
+ * @param {{ input?: boolean, timeoutMs?: number, what?: string, signal?: AbortSignal }} [options]
+ */
+export function ffmpeg(args, { input = false, timeoutMs = 0, what = 'ffmpeg', signal } = {}) {
   /* 应用自带的 runtime\ffmpeg 先找（正式安装目录里没有 PATH 上的 ffmpeg），找不到才用 PATH 上的 */
   const bin = ffmpegPrograms().ffmpeg;
   /* -nostdin: ffmpeg never reads keys from a terminal it was started in (an agent's shell is one) */
@@ -148,13 +152,19 @@ export function ffmpeg(args, { input = false, timeoutMs = 0, what = 'ffmpeg' } =
   let err = '';
   proc.stderr.on('data', (d) => { err += d; });
   let late = false;
+  let aborted = false;
+  const abort = () => { aborted = true; kill(proc); };
   const timer = timeoutMs > 0 ? setTimeout(() => { late = true; kill(proc); }, timeoutMs) : null;
   timer?.unref();
+  if (signal?.aborted) queueMicrotask(abort);
+  else signal?.addEventListener('abort', abort, { once: true });
+  const cleanup = () => { if (timer) clearTimeout(timer); signal?.removeEventListener('abort', abort); };
   const done = new Promise((ok, fail) => {
-    proc.on('error', (e) => fail(new Error(e.code === 'ENOENT' ? 'ffmpeg-missing: ffmpeg is not on this computer (not on the PATH, and the app has none of its own)' : e.message)));
+    proc.on('error', (e) => { cleanup(); fail(new Error(e.code === 'ENOENT' ? 'ffmpeg-missing: ffmpeg is not on this computer (not on the PATH, and the app has none of its own)' : e.message)); });
     proc.on('close', (code) => {
-      if (timer) clearTimeout(timer);
-      if (late) fail(new Error(`${what} did not finish within ${Math.round(timeoutMs / 1000)} s`));
+      cleanup();
+      if (aborted || signal?.aborted) fail(signal?.reason ?? new Error(`${what} was cancelled`));
+      else if (late) fail(new Error(`${what} did not finish within ${Math.round(timeoutMs / 1000)} s`));
       else if (code === 0) ok();
       else fail(new Error(`ffmpeg: ${err.trim() || `exit ${code}`}`));
     });

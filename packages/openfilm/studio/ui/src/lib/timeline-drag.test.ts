@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { applyDrag, dragLifted, editsForMoves, groupLaneShift, moveDestFor, moveEditMode, rangeOverlaps, snapTargetsFor, trimFence, type DropLane } from './timeline-drag.ts';
+import { applyDrag, dragLifted, editsForMoves, groupLaneShift, laneChangeLifted, LANE_CHANGE_PX, moveDestFor, moveEditMode, rangeOverlaps, snapTargetsFor, trimFence, type DropLane } from './timeline-drag.ts';
 
 /* Clips on one track do not overlap (SPEC) unless asked: every gesture that writes a time keeps it that way. */
 
@@ -28,6 +28,11 @@ test('useBlockDrag passes overlap to the plan on ⇧, and keeps the fence off wh
   assert.match(src, /rippling \|\| overlapTrim \? undefined : fence/);
   assert.match(src, /p\.dragCopy/);
   assert.match(src, /mode\.startsWith\('speed-'\) && block\.speedCurve\?\.length/);
+  assert.match(src, /crossfadeOverlapOf/);
+  assert.match(src, /crossfadeFacts/);
+  assert.match(src, /crossfade: true/);
+  assert.match(src, /laneChangeLifted/);
+  assert.match(src, /laneUnlocked/);
 });
 
 const open = { id: 'open', startMs: 0, endMs: 4000 };
@@ -204,9 +209,12 @@ test('a left edge pulled all the way out reaches the start of the source exactly
 });
 
 test('a press becomes a drag past the threshold: a click (a few px of jitter) is not a move', () => {
-  assert.equal(dragLifted('move', 0, 5), true, 'a move lifts up to another row');
+  assert.equal(dragLifted('move', 5, 0), true, 'horizontal travel lifts a move');
   assert.equal(dragLifted('move', 4, 4), false);
   assert.equal(dragLifted('move', -5, 0), true);
+  assert.equal(dragLifted('move', 0, LANE_CHANGE_PX - 1), false, 'vertical jitter is not a track change');
+  assert.equal(dragLifted('move', 0, LANE_CHANGE_PX), true, 'deliberate vertical travel lifts a move');
+  assert.equal(laneChangeLifted(-LANE_CHANGE_PX), true, 'either direction can leave the row');
   assert.equal(dragLifted('trim-end', 1, 0), true, 'an edge follows at once');
 });
 

@@ -8,6 +8,7 @@
  */
 import { EFFECT_IDS, defaultOf } from './defaults.ts';
 import { lutPart, primaryPart, wheelsPart } from './color-filter.ts';
+import { tonalSteps } from './tonal.ts';
 import { colorKeyPart, isColorKeyColor } from './color-key.ts';
 import { numberParam, stringParam } from './params.ts';
 import { registerEffect } from './registry.ts';
@@ -184,6 +185,28 @@ export function registerBuiltins(): void {
   adjust(EFFECT_IDS.saturate, 'saturate', 'saturate', [amountSpec(EFFECT_IDS.saturate, 'percent', { min: -100, max: 100, step: 1 })]);
   adjust(EFFECT_IDS.hue, 'hue', 'hue', [amountSpec(EFFECT_IDS.hue, 'angle', { min: -180, max: 180, step: 1 })]);
   adjust(EFFECT_IDS.grayscale, 'grayscale', 'grayscale', [amountSpec(EFFECT_IDS.grayscale, 'percent', { min: 0, max: 100, step: 1 })]);
+
+  const tonal = (id: string, title: 'highlights' | 'shadows' | 'light' | 'fade'): void => {
+    registerEffect({
+      id,
+      category: 'adjust',
+      title: `effects.adjust.${title}.title`,
+      description: `effects.adjust.${title}.description`,
+      icon: `effects.adjust.${title}.icon`,
+      params: [amountSpec(id, 'percent', { min: 0, max: 100, step: 1 })],
+      appliesTo: picture,
+      preview: {
+        supported: true,
+        toPreview: (inst) => tonalSteps(title, numberParam(inst.params, 'amount', 0)),
+      },
+      /* the renderer bakes this exact SVG/CSS, so preview and export cannot drift into two tonal implementations */
+      export: cssBakedAdapter(),
+    });
+  };
+  tonal(EFFECT_IDS.highlights, 'highlights');
+  tonal(EFFECT_IDS.shadows, 'shadows');
+  tonal(EFFECT_IDS.light, 'light');
+  tonal(EFFECT_IDS.fade, 'fade');
 
   /*
    * P1, grading: a primary correction, three wheels and an imported LUT. They are the one group whose picture change is

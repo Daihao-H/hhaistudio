@@ -70,6 +70,8 @@ export interface CatalogUiState {
   query: string;
   /** The selected tab; `'all'` is the default. */
   category: EffectCategory | 'all';
+  /** The local collection shown beside the category tabs. */
+  collection: 'all' | 'favorites' | 'recent';
   /** Q1's switch: when on, empty categories are shown greyed out instead of hidden. */
   showAllCategories: boolean;
 }
@@ -79,7 +81,7 @@ export interface CatalogUiState {
  * because every close hands the very same object back to `setUi`, and a stray write would poison every later opening.
  */
 export const initialCatalogState: CatalogUiState = Object.freeze({
-  query: '', category: 'all', showAllCategories: false,
+  query: '', category: 'all', collection: 'all', showAllCategories: false,
 });
 
 /** `trim` and lower-case the query; anything that is not a string counts as empty. */

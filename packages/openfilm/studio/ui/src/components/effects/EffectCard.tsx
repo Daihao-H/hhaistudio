@@ -16,7 +16,7 @@ import { acceptsEffectDrag } from '@/lib/effects/catalog-drag.ts';
 import { paramsWithDefaults, numberParam } from '@/lib/effects/params.ts';
 import { isAnimatableParam, keyframesOf, neighborKeyframes, valueAt } from '@/lib/effects/keyframes.ts';
 import { EffectParamControl, type KeyframeControls } from './EffectParamControl';
-import type { EffectInstance, EffectParamPatch, EffectParamValue } from '@/lib/effects/model.ts';
+import type { EffectInstance, EffectParamPatch, EffectParamValue, Keyframe } from '@/lib/effects/model.ts';
 
 /** How the panel wires keyframes into an ordinary (non-fixed) card; absent when the panel has no playhead (E-13). */
 export type CardKeyframes = {
@@ -27,6 +27,9 @@ export type CardKeyframes = {
   onSeek: (t: number) => void;
   /** The parameter whose frames the dock shows. */
   onSelect: (key: string) => void;
+  /** Fixed cards read their frames from the unified channel model instead of an EffectInstance. */
+  framesFor?: (key: string) => Keyframe[];
+  valueAt?: (key: string, t: number) => number;
 };
 
 export function EffectCard({
@@ -136,12 +139,16 @@ export function EffectCard({
         ) : (
           <div className="flex flex-col gap-1 border-t border-[var(--border)] px-2 py-1.5">
             {visibleParams.map((spec, position) => {
-              const frames = keyframes && !fixedId ? keyframesOf(inst, spec.key) : [];
+              const frames = keyframes ? keyframes.framesFor?.(spec.key) ?? (fixedId ? [] : keyframesOf(inst, spec.key)) : [];
               /* E-13: a keyframed parameter reads what the playhead says; before any keyframe the committed value */
-              const shown = frames.length ? valueAt(inst, spec.key, keyframes!.at) : params[spec.key] ?? spec.default;
-              const near = frames.some((point) => Math.abs(point.t - keyframes!.at) <= 1e-3);
-              const neighbors = frames.length && keyframes ? neighborKeyframes(inst, spec.key, keyframes.at) : {};
-              const controls: KeyframeControls | undefined = keyframes && !fixedId && isAnimatableParam(spec)
+              const shown = frames.length ? keyframes?.valueAt?.(spec.key, keyframes.at) ?? valueAt(inst, spec.key, keyframes!.at) : params[spec.key] ?? spec.default;
+              const near = frames.some((point) => Math.abs(Number(point.t) - Number(keyframes!.at)) <= 1e-3);
+              const neighbors = frames.length && keyframes
+                ? fixedId
+                  ? { prev: frames.filter((point) => point.t < keyframes.at - 1e-3).at(-1), next: frames.find((point) => point.t > keyframes.at + 1e-3) }
+                  : neighborKeyframes(inst, spec.key, keyframes.at)
+                : {};
+              const controls: KeyframeControls | undefined = keyframes && isAnimatableParam(spec)
                 ? {
                   count: frames.length,
                   atKeyframe: near,

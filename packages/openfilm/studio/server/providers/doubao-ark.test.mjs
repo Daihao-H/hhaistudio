@@ -2,11 +2,11 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import ark, { buildRequestBody, checkVideoLength, fileFallback, videoAddress } from './doubao-ark.mjs';
+import ark, { buildRequestBody, checkVideoLength, fileFallback, prepareVideo, videoAddress } from './doubao-ark.mjs';
 
 const KEY = 'ark-test-0123456789';
 const GENERATION = '/api/v3/contents/generations';
@@ -221,6 +221,22 @@ test('videos outside 4–360 s are refused before any upload or request', async 
   checkVideoLength(4); checkVideoLength(360); checkVideoLength(null);
 });
 
+test('a timeline source window is rendered with its scalar speed before upload', async () => {
+  const prepared = await prepareVideo('assets/video/clip.mp4', { 'video-start': 0, 'video-end': 5, 'video-speed': 1.25 }, ctx());
+  assert.ok(prepared);
+  assert.equal(prepared.seconds, 4);
+  const probe = join(root, 'prepared-check.mp4');
+  try {
+    writeFileSync(probe, prepared.bytes);
+    const duration = Number(execFileSync('ffprobe', ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', probe], { encoding: 'utf8' }).trim());
+    assert.ok(Math.abs(duration - 4) < 0.15, `expected a 4 s rendered window, got ${duration} s`);
+  } finally { rmSync(probe, { force: true }); }
+  await assert.rejects(prepareVideo('assets/video/clip.mp4', { 'video-start': 4, 'video-end': 3 }, ctx()), /--video-end must be after --video-start/);
+  const cancelled = new AbortController();
+  cancelled.abort(new Error('cancelled before timeline render'));
+  await assert.rejects(prepareVideo('assets/video/clip.mp4', { 'video-start': 0, 'video-end': 5 }, ctx({ signal: cancelled.signal })), /cancelled before timeline render/);
+});
+
 test('Files API failures: failed, no URL and a bounded lookup timeout are all said plainly', async () => {
   reset();
   failedAt = 'upload';
@@ -289,5 +305,9 @@ test('the verb contract: choices, the video-url flag and project paths are enfor
   await assert.rejects(checkArgs('/project', 'seed-audio', { mode: 'text', text: 'hi' }), /needs --out <name>/);
   const args = await checkArgs(root, 'seed-audio', { out: 'dub', mode: 'translate', 'video-url': 'https://public.example/clip.mp4', 'target-language': 'fr' });
   assert.equal(args['video-url'], 'https://public.example/clip.mp4');
+  const windowed = await checkArgs(root, 'seed-audio', { out: 'dub', mode: 'translate', video: 'assets/video/clip.mp4', 'video-start': '1', 'video-end': '5', 'video-speed': '1.25', 'target-language': 'fr' });
+  assert.equal(windowed['video-start'], 1);
+  assert.equal(windowed['video-end'], 5);
+  assert.equal(windowed['video-speed'], 1.25);
   await assert.rejects(checkArgs(root, 'seed-audio', { out: 'x', mode: 'translate', 'target-language': 'fr', video: 'assets/video/nope.mp4' }), /--video assets\/video\/nope.mp4 is not in the project/);
 });

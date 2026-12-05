@@ -27,6 +27,8 @@ export interface PlaceSpec extends Partial<Switches> {
   range?: SourceRange | null;
   /** The targeted track (film.html index), or null for the lowest picture track. */
   target: number | null;
+  /** For a sound taken from a picture clip: prefer a free sound track below this film.html track. */
+  fromTrack?: number;
   /** Where: the playhead (ms), or `end`, after the last clip of the track it goes on. */
   at: number | 'end';
   /** Insert or overwrite, asked for (the source viewer's keys); not given, as the timeline's switches say. */
@@ -61,13 +63,18 @@ export function placeMedia(model: EditModel, spec: PlaceSpec): PlacePlan {
   const sound = kind === 'audio';
   const fits = (role: string | undefined) => (sound ? isSoundTrack(role) : !isSoundTrack(role));
   const targeted = spec.target != null ? model.find((t) => t.index === spec.target) : undefined;
+  const anchoredSound = sound && spec.fromTrack != null;
   /* a targeted track of the other family (a sound aimed at a picture track) is passed over for the usual one */
-  if (targeted && fits(targeted.role) && targeted.locked) return { error: 'locked' };
+  if (!anchoredSound && targeted && fits(targeted.role) && targeted.locked) return { error: 'locked' };
   const endOf = (index: number) => Math.max(0, ...(model.find((t) => t.index === index)?.clips ?? []).map((c) => c.endMs));
   let track: TrackDest;
   /* a sound track picked for having room: nothing there to push on or cut */
   let roomy = false;
-  if (targeted && fits(targeted.role)) {
+  if (anchoredSound) {
+    const from = spec.at === 'end' ? 0 : snapToFrame(spec.at);
+    track = soundTrackFor(model, { startMs: from, endMs: from + made.durMs }, spec.fromTrack!);
+    roomy = true;
+  } else if (targeted && fits(targeted.role)) {
     track = targeted.index;
   } else if (sound) {
     const sounds = model.filter((t) => isSoundTrack(t.role) && !t.locked);
@@ -76,7 +83,7 @@ export function placeMedia(model: EditModel, spec: PlaceSpec): PlacePlan {
       track = (sounds.find((t) => t.clips.length) ?? sounds[0]!).index;
     } else {
       const from = spec.at === 'end' ? 0 : snapToFrame(spec.at);
-      track = soundTrackFor(model, { startMs: from, endMs: from + made.durMs }, -1);
+      track = soundTrackFor(model, { startMs: from, endMs: from + made.durMs }, spec.fromTrack ?? -1);
       roomy = true;
     }
   } else {

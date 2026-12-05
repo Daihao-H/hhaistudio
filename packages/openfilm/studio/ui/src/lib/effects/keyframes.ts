@@ -376,6 +376,18 @@ export function filmTimeOf(clip: KeyframeClip, sourceTime: number): number {
   return start + (span ? filmAt(span, at) : Math.max(0, at - from) / speed);
 }
 
+/** The clip-local source second a film second names (volumeCurve / speedCurve are rebased to the clip's in point). */
+export function localSourceTimeOf(clip: KeyframeClip, filmTime: number): number {
+  const from = typeof clip.time?.[0] === 'number' && Number.isFinite(clip.time[0]) ? clip.time[0]! : 0;
+  return Math.max(0, sourceTimeOf(clip, filmTime) - from);
+}
+
+/** The film second where a clip-local source second is shown. */
+export function localSourceFilmTimeOf(clip: KeyframeClip, localSourceTime: number): number {
+  const from = typeof clip.time?.[0] === 'number' && Number.isFinite(clip.time[0]) ? clip.time[0]! : 0;
+  return filmTimeOf(clip, localSourceTime + from);
+}
+
 /** How many seconds into the clip (on the film's clock) a source second is: what a CSS animation's offset measures. */
 export function localTimeOf(clip: KeyframeClip, sourceTime: number): number {
   const from = typeof clip.time?.[0] === 'number' && Number.isFinite(clip.time[0]) ? clip.time[0]! : 0;

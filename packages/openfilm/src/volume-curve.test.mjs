@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { clipTag, fadeGain, filmHtml, parseFilm, readFilm, readFilmFile, volumeAt, volumeDbAt } from './film-doc.mjs';
-import { GAIN_DB_MAX, GAIN_DB_MIN, VOLUME_INTERPS, checkVolumeCurve, easeFraction, volumeCurveFilter } from './volume-curve.mjs';
+import { GAIN_DB_MAX, GAIN_DB_MIN, VOLUME_INTERPS, checkVolumeCurve, easeFraction, volumeCurveFilter, volumeCurveWindow } from './volume-curve.mjs';
 import { audioClips, mixGraph, volumeKnotsOf } from './shared.mjs';
 
 const film = (clip) => ({ stage: { w: 1920, h: 1080 }, tracks: [{ clips: [clip] }] });
@@ -216,6 +216,58 @@ test('an old film — no volumeCurve anywhere — reads, writes and mixes exactl
   const graph = mixGraph([sound], 12).filter;
   assert.match(graph, /volume=0\.8,adelay=2000:all=1/);
   assert.doesNotMatch(graph, /eval=frame/);
+});
+
+/* ── trimming and splitting: the curve keeps the source window it names ── */
+
+test('volumeCurveWindow rebases a head trim and keeps the segment rule at the new start', () => {
+  const curve = [{ at: 0, gainDb: 0, interp: 'hold' }, { at: 2, gainDb: -6, interp: 'easeOut' }, { at: 4, gainDb: 3 }];
+  const window = volumeCurveWindow(curve, 1, 4);
+  assert.ok(window);
+  assert.equal(window[0].at, 0);
+  assert.equal(window[0].gainDb, 0);
+  assert.equal(window[0].interp, 'hold');
+  assert.deepEqual(window[1], { at: 1, gainDb: -6, interp: 'easeOut' });
+  assert.ok(window.at(-1).at < 3);
+  assert.equal(volumeDbAt(window, 0.5), 0, 'the hold that crossed the cut still holds');
+  assert.equal(volumeDbAt(window, 1), -6);
+});
+
+test('volumeCurveWindow trims the tail before the source end without leaving an invalid last point', () => {
+  const curve = [{ at: 0, gainDb: 0 }, { at: 2, gainDb: -6 }, { at: 4, gainDb: 3 }];
+  const window = volumeCurveWindow(curve, 0, 3);
+  assert.ok(window);
+  assert.equal(window[0].at, 0);
+  assert.ok(window.at(-1).at < 3);
+  assert.ok(Math.abs(volumeDbAt(window, 2.999) - volumeDbAt(curve, 2.999)) < 0.001);
+  const problems = [];
+  assert.ok(checkVolumeCurve(window, '', problems, 3));
+  assert.deepEqual(problems, []);
+});
+
+test('volumeCurveWindow splits a curve into adjacent source windows', () => {
+  const curve = [{ at: 0, gainDb: 0, interp: 'hold' }, { at: 2, gainDb: -6, interp: 'easeOut' }, { at: 4, gainDb: 3 }];
+  const left = volumeCurveWindow(curve, 0, 2);
+  const right = volumeCurveWindow(curve, 2, 4);
+  assert.ok(left && right);
+  assert.equal(left[0].at, 0);
+  assert.ok(left.at(-1).at < 2);
+  assert.equal(right[0].at, 0);
+  assert.equal(right[0].gainDb, -6);
+  assert.equal(right[0].interp, 'easeOut');
+  assert.equal(volumeDbAt(right, 0), volumeDbAt(curve, 2));
+});
+
+test('volumeCurveWindow can extend the head with the first value held, and refuses an empty window', () => {
+  const curve = [{ at: 0, gainDb: -3, interp: 'hold' }, { at: 2, gainDb: -6 }];
+  const window = volumeCurveWindow(curve, -1, 2);
+  assert.ok(window);
+  assert.equal(window[0].at, 0);
+  assert.equal(window[0].gainDb, -3);
+  assert.equal(window[0].interp, 'hold');
+  assert.equal(window[1].at, 1);
+  assert.equal(volumeCurveWindow(curve, 1, 1), null);
+  assert.equal(volumeCurveWindow(curve, 0, 0.0005), null);
 });
 
 /* ── the mix: one gain stage from the same points, on the stream's clock ──── */

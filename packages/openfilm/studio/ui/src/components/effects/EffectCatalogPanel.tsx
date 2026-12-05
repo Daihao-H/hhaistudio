@@ -22,6 +22,7 @@ import {
 import { addableEffectsOf } from '@/lib/effects/registry.ts';
 import type { CategoryBucket, CatalogUiState, SearchTextResolver } from '@/lib/effects/index.ts';
 import type { EffectCategory, EffectDef, MediaKind } from '@/lib/effects/model.ts';
+import { favoriteEffectIds, recentEffectIds, subscribeCatalogPrefs, toggleFavoriteEffect } from '@/lib/effects/catalog-prefs.ts';
 import type { FxPanelActions } from './EffectChainPanel';
 
 /** The columns of the tile grid: the arrow keys walk by this many when moving up and down. */
@@ -58,6 +59,12 @@ export function EffectCatalogPanel({
   const t = useT();
   const language = useLanguage();
   const [ui, setUi] = React.useState<CatalogUiState>(initialCatalogState);
+  const [favorites, setFavorites] = React.useState<string[]>(favoriteEffectIds);
+  const [recent, setRecent] = React.useState<string[]>(recentEffectIds);
+  React.useEffect(() => subscribeCatalogPrefs(() => {
+    setFavorites(favoriteEffectIds());
+    setRecent(recentEffectIds());
+  }), []);
   /* which tile the pointer is on: the panel says when that effect has no preview to show (T04) */
   const [hovered, setHovered] = React.useState<EffectDef | null>(null);
   const gridRef = React.useRef<HTMLDivElement | null>(null);
@@ -69,12 +76,18 @@ export function EffectCatalogPanel({
   }), [language]);
 
   const addable = React.useMemo(() => addableEffectsOf(kind), [kind]);
+  const collectionDefs = React.useMemo(() => {
+    if (ui.collection === 'all') return addable;
+    const ids = ui.collection === 'favorites' ? favorites : recent;
+    const rank = new Map(ids.map((id, index) => [id, index]));
+    return addable.filter((def) => rank.has(def.id)).sort((a, b) => (rank.get(a.id) ?? Infinity) - (rank.get(b.id) ?? Infinity));
+  }, [addable, favorites, recent, ui.collection]);
   const list = React.useMemo(
-    () => searchEffects(addable, ui.query, { resolve, category: ui.category, kind }),
-    [addable, ui.query, ui.category, kind, resolve],
+    () => searchEffects(collectionDefs, ui.query, { resolve, category: ui.category, kind }),
+    [collectionDefs, ui.query, ui.category, kind, resolve],
   );
   const buckets = React.useMemo(() => groupByCategory(list), [list]);
-  const counts = React.useMemo(() => categoryCounts(addable), [addable]);
+  const counts = React.useMemo(() => categoryCounts(collectionDefs), [collectionDefs]);
   /* what the clip already carries: read on every render so an add elsewhere shows up at once */
   const addedIds = new Set(targetLoc ? actions.getChain(targetLoc).effects.map((inst) => inst.effectId) : []);
 
@@ -117,7 +130,12 @@ export function EffectCatalogPanel({
   /* Three empty states, each with its own way out: clear the words, turn the switch on, or close. */
   const emptyState: { text: string; action: { label: string; run: () => void } | null } | null = addable.length === 0
     ? { text: t('effects.catalog.empty.noEffects'), action: { label: t('effects.catalog.close'), run: onClose } }
-    : list.length === 0
+    : collectionDefs.length === 0
+      ? {
+        text: t(`effects.catalog.empty.${ui.collection}`),
+        action: { label: t('effects.catalog.collection.all'), run: () => setUi((prev) => ({ ...prev, collection: 'all' })) },
+      }
+      : list.length === 0
       ? query
         ? {
           text: t('effects.catalog.empty.search').replace('{query}', query),
@@ -156,6 +174,12 @@ export function EffectCatalogPanel({
     tiles[next]?.focus();
   };
 
+  const cardOf = (def: EffectDef) => (
+    <CatalogEffectCard key={def.id} def={def} added={addedIds.has(def.id)} disabled={disabled || !targetLoc}
+      favorite={favorites.includes(def.id)} onToggleFavorite={() => setFavorites(toggleFavoriteEffect(def.id))}
+      onAdd={() => add(def)} onHover={hoverCard} />
+  );
+
   const bucketBlock = (bucket: CategoryBucket) => (
     <section key={bucket.category} data-fx-cat-group={bucket.category} className="pt-1.5">
       <h4 className="flex items-center gap-1 pb-1 text-[10px] font-semibold text-[var(--text-muted)]">
@@ -168,10 +192,7 @@ export function EffectCatalogPanel({
         <CatalogPlaceholderCard category={bucket.category} label={t('effects.catalog.soon')} />
       ) : (
         <div className="grid gap-1.5" style={{ gridTemplateColumns: `repeat(${COLUMNS}, minmax(0, 1fr))` }}>
-          {bucket.defs.map((def) => (
-            <CatalogEffectCard key={def.id} def={def} added={addedIds.has(def.id)} disabled={disabled || !targetLoc}
-              onAdd={() => add(def)} onHover={hoverCard} />
-          ))}
+          {bucket.defs.map(cardOf)}
         </div>
       )}
     </section>
@@ -231,12 +252,23 @@ export function EffectCatalogPanel({
           ) : null}
         </div>
 
+        <div className="flex shrink-0 items-center gap-1 border-b border-[var(--border)] px-2 py-1">
+          {(['all', 'favorites', 'recent'] as const).map((collection) => (
+            <button key={collection} type="button" data-fx-collection={collection}
+              aria-pressed={ui.collection === collection}
+              onClick={() => setUi((prev) => ({ ...prev, collection }))}
+              className={`rounded-[4px] px-1.5 py-0.5 text-[10px] transition ${ui.collection === collection ? 'bg-[var(--bg-hover)] font-semibold text-[var(--text)]' : 'text-[var(--text-muted)] hover:text-[var(--text)]'}`}>
+              {t(`effects.catalog.collection.${collection}`)}
+            </button>
+          ))}
+        </div>
+
         <div role="tablist" aria-label={t('effects.catalog.title')}
           className="flex shrink-0 items-center gap-0.5 overflow-x-auto border-b border-[var(--border)] px-2 py-1">
           <button type="button" role="tab" aria-selected={ui.category === 'all'}
             onClick={() => setUi((prev) => ({ ...prev, category: 'all' }))}
             className={tabClass(ui.category === 'all', false)}>
-            {t('effects.catalog.category.all')} ({addable.length})
+            {t('effects.catalog.category.all')} ({collectionDefs.length})
           </button>
           {CATEGORY_ORDER.map((category: EffectCategory) => {
             const count = counts[category];
@@ -272,7 +304,11 @@ export function EffectCatalogPanel({
                 </button>
               ) : null}
             </div>
-          ) : shown.map(bucketBlock)}
+          ) : ui.collection === 'all' ? shown.map(bucketBlock) : (
+            <div className="grid gap-1.5 pt-1.5" style={{ gridTemplateColumns: `repeat(${COLUMNS}, minmax(0, 1fr))` }}>
+              {list.map(cardOf)}
+            </div>
+          )}
         </div>
 
         {/* an effect with no preview adapter: said plainly, rather than painting something that is not there */}

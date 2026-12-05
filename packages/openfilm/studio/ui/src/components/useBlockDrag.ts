@@ -24,6 +24,7 @@ import {
   dragLifted,
   flushShiftMs,
   groupLaneShift,
+  laneChangeLifted,
   MIN_BLOCK_MS,
   moveDestFor,
   rangeOverlaps,
@@ -58,6 +59,7 @@ import { planCopies } from '@/lib/timeline-clipboard';
 import { swapCompanions, swapGestureIntent } from '@/lib/swap-intent';
 import { switchesOf, type TimelinePrefs } from '@/lib/timeline-prefs';
 import type { TimelineBlock, TimelineTrack } from '@/lib/timeline-layout';
+import { crossfadeOverlapOf, type CrossfadeFactsOf } from '@/lib/crossfade-place';
 
 /**
  * What a press on the timeline does: move a clip, trim one of its edges, or change its speed by one of its edges (the
@@ -74,11 +76,11 @@ const isSound = (b: { kind: string }) => b.kind === 'voice' || b.kind === 'sfx' 
 
 function dropLanesOf(lanes: readonly TimelineTrack[], except: readonly string[]): DropLane[] {
   const skip = new Set(except);
-  const occupied = new Map<number, { startMs: number; endMs: number }[]>();
+  const occupied = new Map<number, { id: string; startMs: number; endMs: number }[]>();
   for (const lane of lanes) {
     if (lane.docIndex == null) continue;
     const ranges = occupied.get(lane.docIndex) ?? [];
-    for (const b of lane.blocks) if (!skip.has(b.id)) ranges.push({ startMs: b.startMs, endMs: b.endMs });
+    for (const b of lane.blocks) if (!skip.has(b.id)) ranges.push({ id: b.clipId ?? b.id, startMs: b.startMs, endMs: b.endMs });
     occupied.set(lane.docIndex, ranges);
   }
   return lanes.map((lane) => ({
@@ -220,6 +222,8 @@ export function useBlockDrag(opts: {
   laneHitAtY?: (clientY: number) => { lane: number; band: DropBand };
   /** The selection: dragging one of it moves its independent clips; its selected links stay with their own clip. */
   selectedIds?: readonly string[];
+  /** Authored fades and cut moves, so a legal same-track audio overlap can stay for an automatic crossfade. */
+  crossfadeFacts?: CrossfadeFactsOf;
   /** Write the plan's operations, as one edit. Null = done; a sentence = it did not go through. */
   onCommit?: (ops: Op[], label: string) => Promise<string | null>;
   /**
@@ -342,6 +346,9 @@ export function useBlockDrag(opts: {
     const ripple = magnetOn(model, homeLane?.docIndex, prefs.magnet) && (edgeMode === 'trim-start' || edgeMode === 'trim-end');
 
     let dragging = false;
+    /* A horizontal drag keeps its row until the pointer deliberately travels vertically. Once unlocked, the pointer
+       chooses the row for the rest of the gesture, so a little jitter cannot flip it back and forth. */
+    let laneUnlocked = false;
     let last: DragPreview | null = null;
     let lastPlan: EditPlan | null = null;
     /* a swap in hand (⌃⌥ over another clip): its history step says so */
@@ -487,8 +494,11 @@ export function useBlockDrag(opts: {
       }
 
       /* a move: the clip follows the hand; where it lands, and what it does to what is there, is the plan's */
-      const offsetY = ev.clientY - startY + scrolledY;
-      const hit = latest.current.laneHitAtY?.(ev.clientY) ?? { lane: homeLaneIndex, band: 'body' as const };
+      if (laneChangeLifted(ev.clientY - startY)) laneUnlocked = true;
+      const offsetY = laneUnlocked ? ev.clientY - startY + scrolledY : 0;
+      const hit = laneUnlocked
+        ? latest.current.laneHitAtY?.(ev.clientY) ?? { lane: homeLaneIndex, band: 'body' as const }
+        : { lane: homeLaneIndex, band: 'body' as const };
       const out = applyDrag(geom, 'move', deltaMs, targets, pxPerMs, block.room, crowd);
       const grouped = crowd.length > 0 && homeLaneIndex >= 0;
       /* ⌃⌥ both held, over another clip: the two trade places (lib/timeline-edit planSwap); linked clips trade with
@@ -599,13 +609,27 @@ export function useBlockDrag(opts: {
       /* ⇧ 落点被占：同轨硬叠（不切割、不新开旁轨） */
       const overlapMove = shiftNow && !copies && !grouped && drop.action !== 'insert'
         && rangeOverlaps({ startMs: out.startMs, endMs: out.endMs }, destLane?.occupied ?? []);
-      const flush = !grouped && snapping && drop.action !== 'insert' && !overlapMove
+      /* A bare audio tail overlap the runtime will fade stays on its track instead of opening a new one. The helper
+         checks the 200 ms floor, containment and both clips' authored fades / cut moves. */
+      const facts = latest.current.crossfadeFacts;
+      const crossfadeMove = Boolean(
+        !shiftNow && !copies && !grouped && isSound(block) && block.clipId && facts
+        && drop.action === 'stay' && destLane?.sound
+        && crossfadeOverlapOf(
+          (destLane.occupied ?? []).map((clip) => ({ id: clip.id ?? '', startMs: clip.startMs, endMs: clip.endMs })),
+          out.startMs,
+          out.endMs,
+          facts,
+          facts(block.clipId),
+        ) != null,
+      );
+      const flush = !grouped && snapping && drop.action !== 'insert' && !overlapMove && !crossfadeMove
         ? flushShiftMs({ startMs: out.startMs, endMs: out.endMs }, destLane?.occupied ?? [], SNAP_THRESHOLD_PX / pxPerMs)
         : null;
       const editMode: MoveMode = 'place';
       /* onto the main track with the magnet it goes in between: the insert point decides, not a snap */
       const landsOn = groupOpens != null ? null : drop.action === 'move' ? drop.trackIndex : drop.action === 'stay' ? homeLane?.docIndex : null;
-      const mainInsert = !grouped && !overlapMove && magnetOn(m, landsOn, p.magnet);
+      const mainInsert = !grouped && !overlapMove && !crossfadeMove && magnetOn(m, landsOn, p.magnet);
       const settle = editMode === 'place' && !mainInsert ? flush : null;
       const to = new Map<string, TrackDest>();
       if (drop.action === 'move') to.set(block.clipId!, drop.trackIndex);
@@ -620,7 +644,10 @@ export function useBlockDrag(opts: {
       /* the copy key held: copies land there, the clips stay (planCopies) */
       const plan = outside || drop.action === 'refuse' || !shift.ok ? null : copies
         ? planCopies(m, { ids, deltaMs: moveBy, to, pointerMs: grabMs + deltaMs, ...switchesOf(p) })
-        : planMove(m, { ids, deltaMs: moveBy, pointerMs: grabMs + deltaMs, to, mode: editMode, ...switchesOf(p), ...(overlapMove ? { overlap: true } : {}) });
+        : planMove(m, {
+          ids, deltaMs: moveBy, pointerMs: grabMs + deltaMs, to, mode: editMode, ...switchesOf(p),
+          ...(overlapMove ? { overlap: true } : crossfadeMove ? { crossfade: true } : {}),
+        });
       lastPlan = plan;
       document.body.style.cursor = outside || copies ? 'copy' : 'grabbing';
       const landed = plan?.placed.get(block.clipId!);

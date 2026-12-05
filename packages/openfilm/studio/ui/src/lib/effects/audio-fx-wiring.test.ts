@@ -28,7 +28,7 @@ test('the audio processor panel has every label in all five languages', () => {
   }
 });
 
-test('the inspector offers the ordered export-only chain and reuses parameter controls', () => {
+test('the inspector offers the ordered live-preview chain and reuses parameter controls', () => {
   const inspector = source('../../components/FilmInspector.tsx');
   assert.match(inspector, /<AudioFxChain[\s\S]*?block=\{block\}[\s\S]*?commit=\{commit\}/);
   const panel = source('../../components/AudioFxChain.tsx');
@@ -39,7 +39,8 @@ test('the inspector offers the ordered export-only chain and reuses parameter co
   assert.match(panel, /removeAudioFx\(/);
 });
 
-test('audio effects stay out of the preview player in this first version', () => {
+test('audio effects feed the live preview player on both playback paths', () => {
   const player = source('../../editor/player.ts');
-  assert.doesNotMatch(player, /audioFx/);
+  assert.match(player, /this\.audioStage\(s, source, made\)\.connect\(gain\);/);
+  assert.equal((player.match(/this\.audioStage\(s, source, made\)\.connect\(gain\);/g) ?? []).length, 2);
 });
