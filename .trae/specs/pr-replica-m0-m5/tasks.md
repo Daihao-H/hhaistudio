@@ -1,0 +1,518 @@
+# HHAIStudio PR 功能复刻 M0–M5 - 实施队列
+
+> 执行规则：每个任务先盘点并复用现有实现；同一文件的耦合任务由同一执行者串行完成；子代理不得修改未分配文件。每个里程碑最后由全新只读 QA 上下文复核并记录证据，未通过不得启动下一里程碑。状态只使用 `pending / in_progress / blocked / completed / cancelled`。
+
+## Task S0-1: 核验并固化现有 1.0.13 基线
+- **Status**: `in_progress`
+- **Priority**: high
+- **Depends On**: None
+- **Description**:
+  - 审查 87 个未提交路径，排除临时产物、密钥、PFX、密码和冲突标记；运行桌面与 openfilm 类型检查、相关单元测试、差异检查及现有打包冒烟，修复或明确报告阻断问题后精确提交。
+- **Acceptance Criteria Addressed**: AC-0
+- **Test Requirements**:
+  - `rule` TR-S0-1.1: `git diff --check`、两包 typecheck、相关测试与必要构建冒烟均通过；输出测试计数和日志路径。
+  - `rule` TR-S0-1.2: `git status` 不含 `.release`、PFX、密码、真实用户数据或冲突标记；基线提交哈希与提交内容记录在 Completion Evidence。
+- **Notes**: 不 push、不 amend、不提交无关文件。若测试失败，先定位修复；不得删除/跳过测试或调高阈值。
+
+## Task M0-1: 统一类型与旧模型别名
+- **Status**: `pending`
+- **Priority**: high
+- **Depends On**: S0-1
+- **Description**:
+  - 在现有 `keyframe-model.ts`、`effects/model.ts` 基础上定义/收敛 Easing、KeyframePoint、PropertyChannel、Transform、Placement、Transition、GraphicLayer、PanelDescriptor；保持旧序列化类型可用且无 DOM 依赖。
+- **Acceptance Criteria Addressed**: AC-1, AC-3
+- **Test Requirements**:
+  - `rule` TR-M0-1.1: typecheck 通过，类型模块不引用 DOM/React；旧模型类型别名有编译期兼容测试或现有调用零改动证明。
+
+## Task M0-2: 插入/覆盖落位纯逻辑与边界测试
+- **Status**: `pending`
+- **Priority**: high
+- **Depends On**: M0-1
+- **Description**:
+  - 扩展或新增 `lib/timeline/placement.ts`，实现轨道候选、锁定拒绝、帧对齐、插入推移、覆盖移除/边界截断、新建轨、音视频源修补和自动淡化例外；输出纯数据操作计划。
+- **Acceptance Criteria Addressed**: AC-1, AC-2
+- **Test Requirements**:
+  - `rule` TR-M0-2.1: 方案 §6.4 的 12 个用例全部自动化通过，另覆盖跨多段覆盖和音视频一致；测试只构造纯数据，不依赖 DOM。
+  - `rule` TR-M0-2.2: 同一输入重复计算得到相同计划，不直接修改输入片段数组。
+
+## Task M0-3: 面板描述符与工作区预设数据结构
+- **Status**: `pending`
+- **Priority**: medium
+- **Depends On**: M0-1
+- **Description**:
+  - 包装现有 `workspace-pages.ts`、`workspace-dock.ts` 和面板白名单，增加可注册描述符、默认尺寸、允许页面及预设生成 dock 树的纯逻辑。
+- **Acceptance Criteria Addressed**: AC-1, AC-4
+- **Test Requirements**:
+  - `rule` TR-M0-3.1: 空面板可注册、查询并生成合法 dock 树；重复 id 被拒绝；旧四页预设回归测试通过。
+
+## Task M0-4: 多轨道/关键帧/效果/图形测试夹具
+- **Status**: `pending`
+- **Priority**: medium
+- **Depends On**: M0-1
+- **Description**:
+  - 提供可复用的片段、素材区间、轨道、效果链、关键帧和图形图层工厂，统一毫秒/帧与 clip-local/film 时间语义。
+- **Acceptance Criteria Addressed**: AC-1
+- **Test Requirements**:
+  - `rule` TR-M0-4.1: 夹具被 M0-2 与至少一个关键帧测试实际复用，默认数据通过现有文档校验且不访问真实 home。
+
+## Task Q-M0: M0 独立 QA 门禁
+- **Status**: `pending`
+- **Priority**: high
+- **Depends On**: M0-1, M0-2, M0-3, M0-4
+- **Description**:
+  - 由全新只读 QA 上下文复核类型、落位规则、测试真实性和并行改动整合结果；失败项登记为 I-M0-* 并回到 Implement。
+- **Acceptance Criteria Addressed**: AC-1, AC-8
+- **Test Requirements**:
+  - `rule` TR-Q-M0.1: 独立复跑 typecheck 与 M0 测试，核对 §6.4 用例无 skip/放宽，记录 PASS/FAIL 和证据。
+
+## Task M1-1: PropertyChannel 求值与编辑操作
+- **Status**: `pending`
+- **Priority**: high
+- **Depends On**: Q-M0
+- **Description**:
+  - 基于现有 `keyframe-model.ts` 实现或补齐求值、移位、裁剪、克隆、跨通道粘贴与 Pin To Clip；明确 clip-local 与 film 时间转换。
+- **Acceptance Criteria Addressed**: AC-3
+- **Test Requirements**:
+  - `rule` TR-M1-1.1: linear/hold/bezier、边界外取值、移位裁剪、克隆隔离、粘贴偏移和 Pin To Clip 单测通过。
+
+## Task M1-2: clip-motion 与 FX keyframes 适配统一通道
+- **Status**: `pending`
+- **Priority**: high
+- **Depends On**: M1-1
+- **Description**:
+  - 保留旧序列化读取和 deprecated API，新写入走统一通道；对旧 `valueAt` 与新通道做同输入双跑快照。
+- **Acceptance Criteria Addressed**: AC-3, AC-7
+- **Test Requirements**:
+  - `rule` TR-M1-2.1: 旧工程关键帧 fixture 可读，双跑值在约定误差内一致；旧 API 现有测试全过。
+
+## Task M1-3: Transform 锚点与非等比缩放
+- **Status**: `pending`
+- **Priority**: high
+- **Depends On**: M1-1
+- **Description**:
+  - 完成 anchorX/Y、scaleX/Y、uniformScale、opacity、rotation 的模型、CSS transform-origin 和导出映射衔接，默认中心锚点。
+- **Acceptance Criteria Addressed**: AC-3, AC-7
+- **Test Requirements**:
+  - `rule` TR-M1-3.1: 锚点旋转/缩放几何计算与默认值单测通过；预览样式和导出参数使用同一模型。
+  - `rubric` TR-M1-3.2: 画布操作正确性；scale 1–5；1=明显偏移，3=主路径可用但边界有误差，5=中心/边角锚点、非等比和旋转均自然一致；阈值 >=4；证据为隔离工程截图/导出帧。
+
+## Task M1-4: 动画开关与清除关键帧保护
+- **Status**: `pending`
+- **Priority**: high
+- **Depends On**: M1-1
+- **Description**:
+  - `enabled=false` 保留帧；重新启用恢复；清除帧为独立操作，接入 undo/redo 和确认或撤销保护。
+- **Acceptance Criteria Addressed**: AC-3, AC-7
+- **Test Requirements**:
+  - `rule` TR-M1-4.1: 关闭/重开帧数量与值不变，清除后可一步 undo；UI 操作有测试或 E2E 证据。
+
+## Task M1-5: 统一缓动与贝塞尔手柄约束
+- **Status**: `pending`
+- **Priority**: high
+- **Depends On**: M1-1
+- **Description**:
+  - 在现有 `pen-curve.ts`、time-remap 和 motion 缓动语义上收敛 hold/linear/preset/bezier/linked 与 PR 名称映射，FX 补 hold。
+- **Acceptance Criteria Addressed**: AC-3
+- **Test Requirements**:
+  - `rule` TR-M1-5.1: 各缓动类型求值、手柄越界约束、linked/unlinked 和名称映射单测通过。
+
+## Task M1-6: 值图/速率图曲线编辑器
+- **Status**: `pending`
+- **Priority**: medium
+- **Depends On**: M1-5
+- **Description**:
+  - 改造 CurveEditor/KeyframeDock，支持值/速率共享关键帧、拖时间/值、手柄编辑及引擎一致预览。
+- **Acceptance Criteria Addressed**: AC-3
+- **Test Requirements**:
+  - `rule` TR-M1-6.1: 拖点和手柄操作生成的通道数据可序列化、可撤销，纯逻辑坐标换算有测试。
+  - `rubric` TR-M1-6.2: 曲线编辑可用性；1–5；1=只能显示，3=可拖点但手柄/模式切换不足，5=值图/速率图、手柄和反馈均顺畅；阈值 >=4；证据为截图或 Playwright 走查。
+
+## Task M1-7: 关键帧多选、吸附、导航与右键操作
+- **Status**: `pending`
+- **Priority**: medium
+- **Depends On**: M1-1
+- **Description**:
+  - 增加 Shift/框选多选、吸附播放头/编辑点、前后导航、复制粘贴/删除/插值菜单，全部进 undo。
+- **Acceptance Criteria Addressed**: AC-3, AC-7
+- **Test Requirements**:
+  - `rule` TR-M1-7.1: 多选移动/删除/粘贴、吸附和导航纯逻辑或组件测试通过，undo 快照恢复。
+
+## Task M1-8: 关键帧导出采样一致性
+- **Status**: `pending`
+- **Priority**: high
+- **Depends On**: M1-2, M1-3
+- **Description**:
+  - 审计 export-css 与渲染/ffmpeg 路径，复杂曲线按引擎采样或参数动画导出，不以 CSS 最终帧作为真值。
+- **Acceptance Criteria Addressed**: AC-3, AC-7
+- **Test Requirements**:
+  - `rule` TR-M1-8.1: 至少 linear、hold、bezier 三组参数在采样时刻的导出数据与 `valueAt(t)` 一致；不支持项有明确 note。
+
+## Task Q-M1: M1 独立 QA 门禁
+- **Status**: `pending`
+- **Priority**: high
+- **Depends On**: M1-1, M1-2, M1-3, M1-4, M1-5, M1-6, M1-7, M1-8
+- **Description**:
+  - 全新 QA 上下文复核关键帧兼容、旧工程双跑、undo、曲线 UI 和导出一致性；失败先修复。
+- **Acceptance Criteria Addressed**: AC-3, AC-8
+- **Test Requirements**:
+  - `rule` TR-Q-M1.1: 独立复跑关键帧测试与 typecheck，核对旧/新求值和导出采样证据；无 skipped 阻断用例。
+  - `rubric` TR-Q-M1.2: 关键帧主流程独立走查达到 AC-3 要求，问题均登记并闭环。
+
+## Task M2-1: 源轨道修补与目标轨联动
+- **Status**: `pending`
+- **Priority**: high
+- **Depends On**: Q-M0
+- **Description**:
+  - SourcePreview 增加 V/A 源修补选择，与轨道头选中联动；未选走默认角色规则，锁定轨拒绝。
+- **Acceptance Criteria Addressed**: AC-2, AC-4
+- **Test Requirements**:
+  - `rule` TR-M2-1.1: V/A 选择进入 PlacementRequest，UI 状态与轨道头一致，锁定目标不会产生其他轨写入。
+
+## Task M2-2: 插入/覆盖接入时间轴与 undo
+- **Status**: `pending`
+- **Priority**: high
+- **Depends On**: M2-1
+- **Description**:
+  - 将 placement 计划接入 media-place、Timeline 和拖放手势，显示目标轨/模式/推移/替换/新轨预览，执行纯数据 ops 并支持一步 undo。
+- **Acceptance Criteria Addressed**: AC-2, AC-4
+- **Test Requirements**:
+  - `rule` TR-M2-2.1: 插入、覆盖、拖放默认规则及锁定提示的组件/E2E 测试通过；执行后的轨道数据与计划一致。
+  - `rule` TR-M2-2.2: 插入撤销恢复所有推移，覆盖撤销恢复被截断/移除片段，后续片段位置符合 D1。
+
+## Task M2-3: 编辑点过渡模型、UI 与 xfade 导出
+- **Status**: `pending`
+- **Priority**: high
+- **Depends On**: M2-2, M1-5
+- **Description**:
+  - 将现有 `transitions.ts`、`crossfade-place.ts` 迁移/适配到编辑点 Transition 模型；支持时长手柄、类型/曲线/参数、默认自动淡化开关与 xfade 导出。
+- **Acceptance Criteria Addressed**: AC-2, AC-4, AC-7
+- **Test Requirements**:
+  - `rule` TR-M2-3.1: 过渡绑定左右片段，时长越界有约束，默认开启可设置关闭，旧自动淡化可迁移。
+  - `rule` TR-M2-3.2: 至少 crossfade/dissolve 的预览参数与 ffmpeg xfade 导出映射有测试，undo 可恢复编辑点。
+
+## Task M2-4: 时间轴工具栏状态机与快捷键
+- **Status**: `pending`
+- **Priority**: medium
+- **Depends On**: M2-2
+- **Description**:
+  - 统一选择、轨道选择、波纹、剃刀、滑动、钢笔、手形、文本、形状工具状态、光标、作用域提示和三方案键位。
+- **Acceptance Criteria Addressed**: AC-4, AC-7
+- **Test Requirements**:
+  - `rule` TR-M2-4.1: 每种工具可切换且只处理授权手势，快捷键测试通过；选择工具不误拖素材。
+
+## Task M2-5: 面板注册表接入与工作区预设
+- **Status**: `pending`
+- **Priority**: medium
+- **Depends On**: M0-3
+- **Description**:
+  - 将现有面板包装为描述符，新增 Assembly/Editing/Effects/Audio/Color/Graphics/Deliver 预设；切换只改布局，保留旧布局重置。
+- **Acceptance Criteria Addressed**: AC-4
+- **Test Requirements**:
+  - `rule` TR-M2-5.1: 各预设可生成合法 dock 树并切换/重置，面板允许页面和持久化测试通过。
+  - `rubric` TR-M2-5.2: 布局可用性；1–5；1=面板丢失/错乱，3=可切换但比例或浮动有明显问题，5=七类工作区均完整且重置可靠；阈值 >=4。
+
+## Task M2-6: 效果目录分组、收藏、最近与自定义箱
+- **Status**: `pending`
+- **Priority**: medium
+- **Depends On**: M2-3
+- **Description**:
+  - 扩展 catalog 与 EffectCatalogPanel：过渡分类、预设/收藏/最近、自定义素材箱、搜索计数和拖拽到素材/编辑点；收藏最近持久化。
+- **Acceptance Criteria Addressed**: AC-4
+- **Test Requirements**:
+  - `rule` TR-M2-6.1: 搜索/分组计数、收藏最近持久化、自定义箱引用和过渡拖放数据测试通过；不复制效果实例 id 规则被保持。
+
+## Task M2-7: 效果实例控件与动画入口
+- **Status**: `pending`
+- **Priority**: high
+- **Depends On**: M1-4
+- **Description**:
+  - EffectChainPanel/EffectParamControl 支持多实例、启停、排序、重命名、清除、属性动画开关、关键帧导航；危险操作可撤销。
+- **Acceptance Criteria Addressed**: AC-4, AC-7
+- **Test Requirements**:
+  - `rule` TR-M2-7.1: 实例操作进入现有 undo 链，label 持久化，清除有确认/撤销，关键帧导航定位正确。
+
+## Task M2-8: 监视器代理、安全框与匹配帧
+- **Status**: `pending`
+- **Priority**: medium
+- **Depends On**: M2-5
+- **Description**:
+  - 增加固定 1/2、1/4 代理档位（仅预览）、安全边距/参考线叠加和源/节目匹配帧；导出始终全分辨率。
+- **Acceptance Criteria Addressed**: AC-4, AC-7
+- **Test Requirements**:
+  - `rule` TR-M2-8.1: 代理选择不修改导出分辨率，安全框不进入截图/导出，匹配帧定位到正确源时间。
+
+## Task M2-9: 轨道头部角色、目标、锁定、隐藏与高度
+- **Status**: `pending`
+- **Priority**: medium
+- **Depends On**: M2-1
+- **Description**:
+  - 完成 V/A 角色、目标高亮、锁定、隐藏、高度、源修补指示和音频电平展示；锁定规则与 placement 一致。
+- **Acceptance Criteria Addressed**: AC-2, AC-4
+- **Test Requirements**:
+  - `rule` TR-M2-9.1: 轨道操作持久化并影响落位/显示；锁定和隐藏不会误改片段数据。
+
+## Task Q-M2: M2 独立 QA 门禁
+- **Status**: `pending`
+- **Priority**: high
+- **Depends On**: M2-1, M2-2, M2-3, M2-4, M2-5, M2-6, M2-7, M2-8, M2-9
+- **Description**:
+  - 全新 QA 上下文按方案 §8 流程 1/5 走查取片落位和过渡，核对 D1/D2、undo、工作区和效果链。
+- **Acceptance Criteria Addressed**: AC-2, AC-4, AC-8
+- **Test Requirements**:
+  - `rule` TR-Q-M2.1: 独立复跑 placement、timeline、effects、workspace 相关测试和 typecheck，无跳过阻断用例。
+  - `rubric` TR-Q-M2.2: 编辑主流程评分达到 AC-4 的 >=4，附截图/日志与问题闭环。
+
+## Task M3-1: 基本校正补全与自动校色禁用接口
+- **Status**: `pending`
+- **Priority**: medium
+- **Depends On**: Q-M2
+- **Description**:
+  - 补白平衡吸管、白场/黑场、高光/阴影拆分和自动校色禁用入口；接预览与 ffmpeg eq/colorlevels 映射。
+- **Acceptance Criteria Addressed**: AC-5
+- **Test Requirements**:
+  - `rule` TR-M3-1.1: 参数默认值/范围/序列化、滤镜映射和 undo 测试通过；自动校色入口禁用且显示原因。
+
+## Task M3-2: 色轮亮度与 animatable 策略
+- **Status**: `pending`
+- **Priority**: medium
+- **Depends On**: M3-1
+- **Description**:
+  - 三轮色相/强度/亮度可读写，复核关键帧策略，导出 colorbalance 或 LUT。
+- **Acceptance Criteria Addressed**: AC-5
+- **Test Requirements**:
+  - `rule` TR-M3-2.1: 色轮参数与导出映射单测通过，不支持动画的参数有明确 UI 标识。
+
+## Task M3-3: RGB 主曲线与分通道曲线
+- **Status**: `pending`
+- **Priority**: high
+- **Depends On**: M3-1, M1-6
+- **Description**:
+  - 实现 RGB/R/G/B 曲线数据、打点编辑、CSS 近似预览与 ffmpeg curves 导出。
+- **Acceptance Criteria Addressed**: AC-5, AC-7
+- **Test Requirements**:
+  - `rule` TR-M3-3.1: 曲线单调/控制点/序列化和 ffmpeg 字符串采样测试通过；预览近似误差有说明。
+
+## Task M3-4: 色相-饱和度目标曲线
+- **Status**: `pending`
+- **Priority**: medium
+- **Depends On**: M3-3
+- **Description**:
+  - 按目标色相/饱和度范围调整并限制影响，提供 haldclut/LUT 或等效导出。
+- **Acceptance Criteria Addressed**: AC-5
+- **Test Requirements**:
+  - `rule` TR-M3-4.1: 选区权重纯逻辑测试证明目标颜色受影响、范围外权重为 0，导出步骤可生成且不丢参数。
+
+## Task M3-5: HSL 二级选区与蒙版视图
+- **Status**: `pending`
+- **Priority**: high
+- **Depends On**: M3-1
+- **Description**:
+  - 实现 H/S/L 范围、加减吸管、蒙版视图、降噪/锐化数据与预览/导出映射。
+- **Acceptance Criteria Addressed**: AC-5
+- **Test Requirements**:
+  - `rule` TR-M3-5.1: 选区可序列化并可重复编辑，黑白蒙版对典型颜色样例正确，导出使用同一选区参数。
+  - `rubric` TR-M3-5.2: 蒙版可用性；1–5；1=无法选色，3=可选范围但加减/视图不完整，5=吸管加减、范围和蒙版反馈清晰；阈值 >=4。
+
+## Task M3-6: 创意 Look、强度与染色
+- **Status**: `pending`
+- **Priority**: medium
+- **Depends On**: M3-1
+- **Description**:
+  - 预设库、强度、自然饱和度、褪色和阴影/高光染色；可开关、存项目预设并导出。
+- **Acceptance Criteria Addressed**: AC-5
+- **Test Requirements**:
+  - `rule` TR-M3-6.1: Look 强度 0/100 与混合参数测试通过，预设不含实例 id 的规则保持。
+
+## Task M3-7: 参数化晕影
+- **Status**: `pending`
+- **Priority**: medium
+- **Depends On**: M3-1
+- **Description**:
+  - 增加中点、圆度、羽化、中心高光，迁移旧仅数量参数默认值并映射 ffmpeg vignette。
+- **Acceptance Criteria Addressed**: AC-5, AC-7
+- **Test Requirements**:
+  - `rule` TR-M3-7.1: 旧工程迁移默认值与新参数范围测试通过，预览/导出参数一致或记录明确差异。
+
+## Task M3-8: 调色前后对比与示波器联动
+- **Status**: `pending`
+- **Priority**: medium
+- **Depends On**: M3-1
+- **Description**:
+  - 增加不改变渲染状态的前后对比，示波器随当前帧更新，接入 Color 工作区。
+- **Acceptance Criteria Addressed**: AC-5
+- **Test Requirements**:
+  - `rule` TR-M3-8.1: 对比开关切换不修改参数/工程，示波器帧源与播放器一致；有组件/E2E 证据。
+
+## Task Q-M3: M3 独立 QA 门禁
+- **Status**: `pending`
+- **Priority**: high
+- **Depends On**: M3-1, M3-2, M3-3, M3-4, M3-5, M3-6, M3-7, M3-8
+- **Description**:
+  - 全新 QA 上下文复核调色序列化、预览/导出契约、蒙版与示波器；无需付费素材，使用生成的测试色卡/样片。
+- **Acceptance Criteria Addressed**: AC-5, AC-8
+- **Test Requirements**:
+  - `rule` TR-Q-M3.1: 独立复跑调色与导出映射测试，核对样片/色卡证据和不支持项说明；失败均登记修复。
+
+## Task M4-1: GraphicScene 模型、旧图层升级与 DOM 适配
+- **Status**: `pending`
+- **Priority**: high
+- **Depends On**: Q-M3, M1-3
+- **Description**:
+  - 实现 GraphicScene/GraphicLayer，旧网页图层读时升级，渲染翻译为现有 DOM/CSS；AI 输出旧结构保持兼容。
+- **Acceptance Criteria Addressed**: AC-6, AC-7
+- **Test Requirements**:
+  - `rule` TR-M4-1.1: 旧图层 fixture 升级后文本/变换/资源不丢失，场景可序列化并幂等读回，DOM 适配测试通过。
+
+## Task M4-2: 图层对齐与分布
+- **Status**: `pending`
+- **Priority**: medium
+- **Depends On**: M4-1
+- **Description**:
+  - 实现对齐帧/组/所选、水平垂直等距与间距，确定主对象规则并接入 undo。
+- **Acceptance Criteria Addressed**: AC-6
+- **Test Requirements**:
+  - `rule` TR-M4-2.1: 多选边界框计算、对齐/分布结果和 undo 纯逻辑测试通过。
+
+## Task M4-3: 响应式约束与 Pin To Clip
+- **Status**: `pending`
+- **Priority**: medium
+- **Depends On**: M4-1
+- **Description**:
+  - 父图层变换联动、边缘钉住和片段时长变化时保持时间/布局约束。
+- **Acceptance Criteria Addressed**: AC-6
+- **Test Requirements**:
+  - `rule` TR-M4-3.1: 父变换、各 pinEdges 和片段 trim 场景的数值测试通过，无循环依赖或漂移。
+
+## Task M4-4: 多层描边与阴影外观数组
+- **Status**: `pending`
+- **Priority**: medium
+- **Depends On**: M4-1
+- **Description**:
+  - 支持多条描边/阴影的顺序、颜色、粗细、柔化与独立开关，预览按序合成并接导出。
+- **Acceptance Criteria Addressed**: AC-6, AC-7
+- **Test Requirements**:
+  - `rule` TR-M4-4.1: 外观数组增删排序/序列化测试通过，至少两层的预览指令与导出步骤顺序一致。
+
+## Task M4-5: 文本排版属性
+- **Status**: `pending`
+- **Priority**: medium
+- **Depends On**: M4-1
+- **Description**:
+  - 补字距、行距、基线偏移、垂直文本、换行、点/段落文本；旧文本默认值不丢。
+- **Acceptance Criteria Addressed**: AC-6
+- **Test Requirements**:
+  - `rule` TR-M4-5.1: 文本属性读写、默认值迁移和换行/垂直布局纯逻辑或组件测试通过。
+
+## Task M4-6: 项目内 JSON 模板与参数绑定
+- **Status**: `pending`
+- **Priority**: medium
+- **Depends On**: M4-1, M4-2
+- **Description**:
+  - 模板实例覆盖文本/颜色/尺寸/位置/显隐，不修改原模板；支持素材槽、存项目库，不做交换包。
+- **Acceptance Criteria Addressed**: AC-6
+- **Test Requirements**:
+  - `rule` TR-M4-6.1: 两个实例覆盖互不影响，绑定可序列化，原模板不变，删除/ undo 行为正确。
+
+## Task M4-7: 图层改名、样式复用与文本蒙版
+- **Status**: `pending`
+- **Priority**: low
+- **Depends On**: M4-1
+- **Description**:
+  - 图层重命名持久化、样式跨图层复用、文本蒙版仅显示文字形状内下层。
+- **Acceptance Criteria Addressed**: AC-6
+- **Test Requirements**:
+  - `rule` TR-M4-7.1: 改名/样式引用序列化测试通过，文本蒙版预览/导出有明确实现或不支持原因。
+
+## Task Q-M4: M4 独立 QA 门禁
+- **Status**: `pending`
+- **Priority**: high
+- **Depends On**: M4-1, M4-2, M4-3, M4-4, M4-5, M4-6, M4-7
+- **Description**:
+  - 全新 QA 上下文按方案 §8 流程 4 走查标题/图形，核对旧 AI 网页图层兼容、模板隔离和 undo。
+- **Acceptance Criteria Addressed**: AC-6, AC-8
+- **Test Requirements**:
+  - `rule` TR-Q-M4.1: 独立复跑图形/文本/模板测试与旧工程快照，无数据丢失。
+  - `rubric` TR-Q-M4.2: 图形主流程达到 AC-6 的 >=4，附截图和问题闭环。
+
+## Task M5-1: 旧工程迁移与幂等快照
+- **Status**: `pending`
+- **Priority**: high
+- **Depends On**: Q-M4
+- **Description**:
+  - 汇总 CSS keyframes、固定效果、自动交叉淡化、旧图层和晕影等迁移，提供版本化迁移函数与示例快照。
+- **Acceptance Criteria Addressed**: AC-7
+- **Test Requirements**:
+  - `rule` TR-M5-1.1: 每个旧版本 fixture 可升级、重复迁移结果相同，默认值与关键帧/图层/过渡快照通过。
+
+## Task M5-2: 新操作 undo/redo 全覆盖审计
+- **Status**: `pending`
+- **Priority**: high
+- **Depends On**: M5-1
+- **Description**:
+  - 建立操作清单，逐项核对关键帧、效果、图层、过渡、落位、对齐和模板实例的撤销/重做与危险操作保护。
+- **Acceptance Criteria Addressed**: AC-7
+- **Test Requirements**:
+  - `rule` TR-M5-2.1: 操作清单每项有自动测试或明确 E2E 证据，undo 后工程快照等价，redo 后重新一致。
+
+## Task M5-3: 预览/导出不丢参审计
+- **Status**: `pending`
+- **Priority**: high
+- **Depends On**: M5-1
+- **Description**:
+  - 逐个新效果和参数核对 ParamSpec、PreviewAdapter、ExportAdapter 与 i18n note；形成机器或清单可追溯的审计。
+- **Acceptance Criteria Addressed**: AC-5, AC-7
+- **Test Requirements**:
+  - `rule` TR-M5-3.1: 所有新增可调参数均有导出步骤或同一 i18n key 的不支持原因；审计无“未检查”项，无静默丢弃。
+
+## Task M5-4: 性能预算与代理降级
+- **Status**: `pending`
+- **Priority**: medium
+- **Depends On**: M5-3
+- **Description**:
+  - 将多效果实时预览、SVG/CSS、离线导出和重效果降级接入现有 task-budget/vram；记录基准机器和结果。
+- **Acceptance Criteria Addressed**: AC-7, NFR-5
+- **Test Requirements**:
+  - `rule` TR-M5-4.1: 性能场景有可复现测量与阈值结果；超预算时存在可用降级路径，导出仍全分辨率。
+  - `rubric` TR-M5-4.2: 重效果预览可用性；1–5；1=不可操作，3=明显卡顿但可降级，5=反馈稳定且降级自动明确；阈值 >=4。
+
+## Task M5-5: 三套快捷键与自定义持久化
+- **Status**: `pending`
+- **Priority**: medium
+- **Depends On**: M5-2
+- **Description**:
+  - 为插入/覆盖、工具、关键帧、钢笔等新动作补齐 PR/FCP/OpenFilm 映射，设置页可见可改并持久化。
+- **Acceptance Criteria Addressed**: AC-7
+- **Test Requirements**:
+  - `rule` TR-M5-5.1: 每个新动作在三套方案均有映射或经记录的显式不映射理由；冲突检测、自定义保存/重置测试通过。
+
+## Task M5-6: 效果家族扩展机制与首批代表效果
+- **Status**: `pending`
+- **Priority**: low
+- **Depends On**: M5-3
+- **Description**:
+  - 按扭曲/透视/生成/风格化/时间类建立后续分批目录与适配器模板；本项仅交付 M5 细化时选定的首批代表效果及预览、导出、单测，不声称完成全部数百滤镜。
+- **Acceptance Criteria Addressed**: AC-7
+- **Test Requirements**:
+  - `rule` TR-M5-6.1: 首批清单在实施证据中明确，每个交付效果具备分类、预览、导出/note 和测试；未完成批次列入后续 backlog。
+- **Notes**: 不阻塞 M0–M4 主闭环；扩大首批范围或承诺全部滤镜属于范围变更，需用户批准。
+
+## Task M5-7: 轨道级关键帧扩展点与文档
+- **Status**: `pending`
+- **Priority**: low
+- **Depends On**: M5-1
+- **Description**:
+  - 为轨道音量/不透明度控制线和空间运动路径插值保留模型扩展点，更新 README/MANUAL 的模块职责、落位规则、导出映射和快捷键。
+- **Acceptance Criteria Addressed**: AC-7
+- **Test Requirements**:
+  - `rule` TR-M5-7.1: 扩展点不破坏剪辑级通道，文档与实际行为一致，明确轨道级关键帧和路径插值尚未完整实现。
+
+## Task Q-M5: 最终 QA、打包与交付
+- **Status**: `pending`
+- **Priority**: high
+- **Depends On**: M5-1, M5-2, M5-3, M5-4, M5-5, M5-6, M5-7
+- **Description**:
+  - 全量相关测试、类型检查、UI E2E、标准 release 构建、签名状态核验、隔离启动和健康检查；汇总未执行的人工安装/真实生成 QA。
+- **Acceptance Criteria Addressed**: AC-7, AC-8
+- **Test Requirements**:
+  - `rule` TR-Q-M5.1: 测试/构建/启动命令与结果可复核，安装包版本、SHA256、签名者和产物路径记录完整。
+  - `rule` TR-Q-M5.2: 无阻断冲突、敏感文件或未登记范围变更；Git 提交与工作区状态如实记录，不 push。
