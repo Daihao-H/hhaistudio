@@ -808,6 +808,11 @@ export interface TimelineProps {
    */
   commandsRef?: React.MutableRefObject<TimelineCommands | null>;
   /**
+   * The targeted track changed (a press on a track's head, an empty spot, or a patch set from the source monitor), as
+   * its film.html index; null when no track is targeted. The source monitor's V / A patches follow it (plan M2-1).
+   */
+  onTargetChange?: (docIndex: number | null) => void;
+  /**
    * Split clips in two at a time, in one edit (the clips linked to them are already among them). Null = done.
    * Without it there is no split tool.
    */
@@ -963,6 +968,8 @@ export interface TimelineCommands {
   zoomFit: () => void;
   /** The targeted track (film.html index): the one last pressed; null when none is. */
   target: () => number | null;
+  /** Target a track by its film.html index (the source monitor's V / A patch, plan M2-1); null clears it. */
+  setTarget: (docIndex: number | null) => void;
   /** Scroll a track into view (a drop that opens one below the fold: not dropped into nothing). */
   revealLane: (docIndex: number) => boolean;
 }
@@ -1231,6 +1238,7 @@ export const Timeline = React.memo(function Timeline({
   onAutomaticCrossfades,
   pickedTransition = null,
   onPickTransition,
+  onTargetChange,
 }: TimelineProps) {
   /* the project's frame rate: the ruler's labels, the frame grid and the arrow keys' steps */
   const fps = useTimecodeFps();
@@ -2109,6 +2117,12 @@ export const Timeline = React.memo(function Timeline({
   React.useEffect(() => {
     if (targetLane && !tracks.some((tr) => tr.lane === targetLane)) setTargetLane(null);
   }, [tracks, targetLane]);
+  /* the targeted track, told to whoever keeps the source monitor's patches (plan M2-1): one selection, two panels */
+  const targetChangeRef = React.useRef(onTargetChange);
+  targetChangeRef.current = onTargetChange;
+  React.useEffect(() => {
+    targetChangeRef.current?.(tracks.find((tr) => tr.lane === targetLane)?.docIndex ?? null);
+  }, [targetLane, tracks]);
   /** The track whose name is being typed in its head (film.html index). */
   const headW = HEAD_W + (solo ? HEAD_SOLO_W : 0);
   /* picking clips lets the gap go; so does an edit that fills or moves it */
@@ -4863,6 +4877,10 @@ export const Timeline = React.memo(function Timeline({
       },
       zoomFit: () => zoomToStable(ZOOM_DEFAULT, { scroll: 0 }),
       target: () => tracks.find((tr) => tr.lane === targetLaneRef.current)?.docIndex ?? null,
+      setTarget: (docIndex) => {
+        const row = docIndex == null ? undefined : tracks.find((tr) => tr.docIndex === docIndex);
+        setTargetLane(row?.lane ?? null);
+      },
       revealLane: (docIndex) => {
         const laneIndex = tracks.findIndex((tr) => tr.docIndex === docIndex);
         const el = scrollRef.current;

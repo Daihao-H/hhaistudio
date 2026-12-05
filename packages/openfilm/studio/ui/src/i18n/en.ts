@@ -1294,6 +1294,12 @@ export const en = {
     deleteFolderTitle: 'Delete the folder "{name}"?',
     cannotPreview: 'This file cannot be previewed here.',
     scrub: 'Position',
+    patch: {
+      video: 'Patch the picture to a track',
+      audio: 'Patch the sound to a track',
+      off: 'off',
+      hint: 'V / A: where , and . put this source',
+    },
     search: 'Search media',
     searchShort: "Search",
     clearSearch: 'Clear search',

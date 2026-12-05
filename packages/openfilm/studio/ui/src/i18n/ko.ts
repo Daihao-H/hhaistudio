@@ -1261,6 +1261,12 @@ export const ko: Words = {
     deleteFolderTitle: '“{name}” 폴더를 삭제할까요?',
     cannotPreview: '이 파일은 여기서 미리 볼 수 없습니다.',
     scrub: '위치',
+    patch: {
+      video: '영상을 트랙에 지정',
+      audio: '소리를 트랙에 지정',
+      off: '꺼짐',
+      hint: 'V / A: , 와 . 가 이 소스를 놓을 트랙',
+    },
     search: '미디어 검색',
     searchShort: "검색",
     clearSearch: '검색 지우기',

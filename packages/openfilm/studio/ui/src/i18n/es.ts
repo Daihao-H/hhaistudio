@@ -1264,6 +1264,12 @@ export const es: Words = {
     deleteFolderTitle: '¿Eliminar la carpeta "{name}"?',
     cannotPreview: 'Este archivo no se puede previsualizar aquí.',
     scrub: 'Posición',
+    patch: {
+      video: 'Asignar la imagen a una pista',
+      audio: 'Asignar el sonido a una pista',
+      off: 'no',
+      hint: 'V / A: dónde ponen , y . esta fuente',
+    },
     search: 'Buscar medios',
     searchShort: "Buscar",
     clearSearch: 'Borrar búsqueda',

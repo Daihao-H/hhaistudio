@@ -1264,6 +1264,12 @@ export const ja: Words = {
     deleteFolderTitle: 'フォルダー「{name}」を削除しますか？',
     cannotPreview: 'このファイルはここではプレビューできません。',
     scrub: '位置',
+    patch: {
+      video: '映像のトラックを指定',
+      audio: '音声のトラックを指定',
+      off: 'オフ',
+      hint: 'V / A：, と . でこのソースを置くトラック',
+    },
     search: 'メディアを検索',
     searchShort: "検索",
     clearSearch: '検索をクリア',

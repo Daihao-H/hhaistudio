@@ -12,6 +12,7 @@ import { anchorTime, type Anchor } from '@/editor/player';
 import { useT } from '@/i18n';
 import { STILL_DROP_MS } from '@/lib/asset-timeline';
 import type { SourceRange } from '@/lib/media-place';
+import { nextPatch, patchApplies, type PatchTrack, type SourcePatch, type SourcePatchRole } from '@/lib/source-patch';
 import { clearResourceDrag, dragPicture, setResourceDragData } from '@/lib/resource-drag';
 import { marksOf, rangeOfMarks, setMarksOf, type SourceMarks } from '@/lib/source-marks';
 import { exactRate, formatTimecode, snapToFrame, useTimecodeFps } from '@/lib/timecode';
@@ -28,17 +29,19 @@ import { ViewerBar } from './ViewerBar';
  * The source's keys while it is up (before the editor's own: these are the source monitor's): I / O mark, X lets the
  * marks go, `,` / `.` put the part marked on the film (by default; lib/keymap). Not while typing.
  */
-function useSourceKeys(path: string, time: number, duration: number, onPlace: SourcePreviewProps['onPlace']) {
+function useSourceKeys(
+  path: string, time: number, duration: number, onPlace: SourcePreviewProps['onPlace'], patch?: SourcePatch,
+) {
   const [marks, setMarksState] = React.useState<SourceMarks>(() => marksOf(path));
   React.useEffect(() => { setMarksState(marksOf(path)); }, [path]);
   const setMarks = React.useCallback((next: SourceMarks) => { setMarksOf(path, next); setMarksState(next); }, [path]);
-  const now = React.useRef({ time, duration, marks });
-  now.current = { time, duration, marks };
+  const now = React.useRef({ time, duration, marks, patch });
+  now.current = { time, duration, marks, patch };
   React.useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (isTypingTarget(e.target) || e.defaultPrevented) return;
       if ((e.target as Element | null)?.closest?.('[role="dialog"]')) return;
-      const { time: at, duration: dur, marks: m } = now.current;
+      const { time: at, duration: dur, marks: m, patch: p } = now.current;
       const action = keyAction(e);
       /* on the file's own frame grid, as the film's marks are on the film's */
       const ms = Math.round(Math.min(dur, snapToFrame(at * 1000) / 1000) * 1000);
@@ -49,7 +52,7 @@ function useSourceKeys(path: string, time: number, duration: number, onPlace: So
       else if ((action === 'insert-source' || action === 'overwrite-source') && onPlace) {
         e.preventDefault();
         e.stopPropagation();
-        onPlace(action === 'insert-source' ? 'insert' : 'overwrite', rangeOfMarks(m, dur * 1000));
+        onPlace(action === 'insert-source' ? 'insert' : 'overwrite', rangeOfMarks(m, dur * 1000), p);
         return;
       } else return;
       e.preventDefault();
@@ -150,7 +153,52 @@ export interface SourcePreviewProps {
   sources: MediaSources;
   onClose: () => void;
   /** Put the file on the film at its playhead: the part marked (null: all of it), inserted or over what is there. */
-  onPlace?: (mode: 'insert' | 'overwrite', range: SourceRange | null) => void;
+  onPlace?: (mode: 'insert' | 'overwrite', range: SourceRange | null, patch?: SourcePatch) => void;
+  /** The V / A patches (lib/source-patch): the tracks the source monitor puts its picture and its sound on. */
+  patch?: SourcePatch;
+  patchTracks?: { video: readonly PatchTrack[]; audio: readonly PatchTrack[] };
+  /** A patch pressed: that side's next track, or null for the placement's own rule. */
+  onPatchChange?: (role: SourcePatchRole, patch: number | null) => void;
+}
+
+/**
+ * The source monitor's V / A patches (plan M2-1): which track the picture and the sound of what is shown go to when
+ * `,` or `.` puts it on the film. A press cycles that side's tracks and then off; off leaves the placement's own rule
+ * to choose. A locked track can be patched (its head shows the lock) and the placement then refuses, rather than
+ * writing to a track nobody asked for.
+ */
+function SourcePatchBar({ file, patch, tracks, onChange }: {
+  file: WorkspaceResource;
+  patch?: SourcePatch;
+  tracks?: { video: readonly PatchTrack[]; audio: readonly PatchTrack[] };
+  onChange?: (role: SourcePatchRole, patch: number | null) => void;
+}) {
+  const t = useT();
+  return (
+    <div data-source-patch-bar="" className="flex h-6 shrink-0 items-center gap-1.5 px-3 text-[11px] text-[var(--text-muted)]">
+      {(['video', 'audio'] as const).map((role) => {
+        const list = tracks?.[role] ?? [];
+        const applies = patchApplies(file.kind, role);
+        const current = patch?.[role] ?? null;
+        const found = current == null ? undefined : list.find((track) => track.index === current);
+        const label = current == null ? t('media.patch.off') : found?.label ?? String(current + 1);
+        return (
+          <button key={role} type="button" disabled={!applies || !onChange || !list.length}
+            data-source-patch={role} data-source-patch-track={current ?? ''}
+            data-source-patch-locked={found?.locked ? '' : undefined}
+            aria-label={t(role === 'video' ? 'media.patch.video' : 'media.patch.audio')}
+            title={t(role === 'video' ? 'media.patch.video' : 'media.patch.audio')}
+            onClick={() => onChange?.(role, nextPatch(list, current))}
+            className={`flex h-4 items-center gap-1 rounded border px-1 tabular-nums transition-colors disabled:opacity-35 ${
+              current != null ? 'border-[var(--accent)] text-[var(--accent)]' : 'border-[var(--border)] text-[var(--text-faint)]'}`}>
+            <span className="font-medium">{role === 'video' ? 'V' : 'A'}</span>
+            <span data-source-patch-label="">{label}</span>
+          </button>
+        );
+      })}
+      <span className="ml-auto truncate text-[10px] text-[var(--text-faint)]">{t('media.patch.hint')}</span>
+    </div>
+  );
 }
 
 /** A WebVTT's lines as they read (a transcript, a subtitle file): each one's time, and what it says. */
@@ -198,7 +246,7 @@ export function SourcePreview(props: SourcePreviewProps) {
     : <MediaPreviewPane key={props.file.path} {...props} />;
 }
 
-function MediaPreviewPane({ file, sources, onClose, onPlace }: SourcePreviewProps) {
+function MediaPreviewPane({ file, sources, onClose, onPlace, patch, patchTracks, onPatchChange }: SourcePreviewProps) {
   const t = useT();
   const rootRef = React.useRef<HTMLDivElement>(null);
   const mediaRef = React.useRef<HTMLVideoElement & HTMLAudioElement>(null);
@@ -211,7 +259,7 @@ function MediaPreviewPane({ file, sources, onClose, onPlace }: SourcePreviewProp
 
   React.useEffect(() => { setPlaying(false); setTime(0); setFailed(false); setDuration((file.durationMs ?? 0) / 1000); }, [file.path, file.durationMs]);
   /* a still has no part to mark: `,` and `.` put it whole */
-  const marks = useSourceKeys(file.path, timed ? time : 0, timed ? duration : 0, onPlace);
+  const marks = useSourceKeys(file.path, timed ? time : 0, timed ? duration : 0, onPlace, patch);
 
   /* dragging the source onto the timeline: the part marked with I and O, or all of it (lib/source-marks) */
   const onDragStart = (e: React.DragEvent) => {
@@ -323,6 +371,7 @@ function MediaPreviewPane({ file, sources, onClose, onPlace }: SourcePreviewProp
           </div>
         )}
       </div>
+      {onPlace ? <SourcePatchBar file={file} patch={patch} tracks={patchTracks} onChange={onPatchChange} /> : null}
       {timed ? (
         <SourceBar
           time={time}
@@ -357,7 +406,7 @@ const CLOCK_PINGS = 5;
  * project's frame grid (studio/server/bridge.js `play`): no message a frame, so a busy editor does not hold the picture.
  * A page clip of Saved plays as the film had it: laid out at its clip's size, with the changes made in it.
  */
-function PagePreview({ file, sources, onClose, onPlace }: SourcePreviewProps) {
+function PagePreview({ file, sources, onClose, onPlace, patch, patchTracks, onPatchChange }: SourcePreviewProps) {
   const t = useT();
   const rootRef = React.useRef<HTMLDivElement>(null);
   const frameRef = React.useRef<HTMLIFrameElement>(null);
@@ -445,7 +494,7 @@ function PagePreview({ file, sources, onClose, onPlace }: SourcePreviewProps) {
   const duration = size ? size.duration || STILL_DROP_MS / 1000 : 0;
   /* a page without a duration has no part to mark: it goes with the length a drop gives it */
   const timedPage = Boolean(size?.duration);
-  const marks = useSourceKeys(file.path, timedPage ? time : 0, timedPage ? duration : 0, onPlace);
+  const marks = useSourceKeys(file.path, timedPage ? time : 0, timedPage ? duration : 0, onPlace, patch);
   const play = React.useCallback(() => {
     if (!size) return;
     const from = time >= duration - 0.05 ? 0 : time;
@@ -519,6 +568,7 @@ function PagePreview({ file, sources, onClose, onPlace }: SourcePreviewProps) {
           </div>
         )}
       </div>
+      {onPlace ? <SourcePatchBar file={file} patch={patch} tracks={patchTracks} onChange={onPatchChange} /> : null}
       <SourceBar
         time={time}
         duration={duration}

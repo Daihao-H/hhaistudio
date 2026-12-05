@@ -1294,6 +1294,12 @@ export const zhCN: Words = {
     deleteFolderTitle: '删除文件夹“{name}”？',
     cannotPreview: '此文件无法在这里预览。',
     scrub: '位置',
+    patch: {
+      video: '把画面修补到轨道',
+      audio: '把声音修补到轨道',
+      off: '关',
+      hint: 'V / A：, 与 . 把此源放到哪条轨',
+    },
     search: '搜索媒体',
     searchShort: "搜索",
     clearSearch: '清除搜索',

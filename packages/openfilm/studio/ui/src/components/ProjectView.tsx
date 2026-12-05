@@ -46,6 +46,7 @@ import { attrsOf, pasteAttrs, type AttrGroup, type CopiedAttrs } from '@/lib/cli
 import { cutPoints, nextCut } from '@/lib/timeline-nav';
 import { anyLocked, lockedEdits } from '@/lib/track-lock';
 import { placeMedia, type SourceRange } from '@/lib/media-place';
+import { NO_SOURCE_PATCH, patchRoleOf, patchTargetOf, type PatchTrack, type SourcePatch } from '@/lib/source-patch';
 import { BUILT_IN, TEXT_COMPONENT, builtInItem, cutTrack, cutsOf, defaultTextWords, fromLibrary, isLibraryClip, isTextClip, libraryItemOfClip, libraryBox, libraryDragItem, libraryUrl, nameOf, onCut, pageUrl, placedGroup, useLibraryIndex, withLook, withRootVars, type LibraryItem } from '@/lib/library';
 import { LibraryDrawer, type LibraryActions, type MusicWorkbenchRequest, type SkillsRequest } from '@/components/library/LibraryDrawer';
 import { SfxMatchPopover } from '@/components/library/SfxMatchPopover';
@@ -1138,6 +1139,33 @@ export function ProjectView({ projectId, onProject, onLeave }: {
   const selectedClips = React.useMemo(() => selectedBlocks.filter((b) => !b.cue), [selectedBlocks]);
   /* the timeline's commands (⌘B, Q / W, ⌥← / →, its switches), for the keys bound here */
   const timelineCommands = React.useRef<TimelineCommands | null>(null);
+  /* ── source patching (plan M2-1): the tracks the source monitor's V / A put this source's picture and sound on ── */
+  const [sourcePatch, setSourcePatch] = React.useState<SourcePatch>(NO_SOURCE_PATCH);
+  const sourcePatchTracks = React.useMemo(() => {
+    const byIndex = new Map<number, PatchTrack & { audio: boolean }>();
+    for (const tr of timelineTracks) {
+      if (tr.docIndex == null || byIndex.has(tr.docIndex)) continue;
+      byIndex.set(tr.docIndex, {
+        index: tr.docIndex, label: tr.badge ?? String(tr.docIndex + 1), audio: tr.role === 'audio',
+        ...(tr.locked ? { locked: true } : {}),
+      });
+    }
+    const all = [...byIndex.values()].sort((a, b) => a.index - b.index);
+    return { video: all.filter((track) => !track.audio), audio: all.filter((track) => track.audio) };
+  }, [timelineTracks]);
+  /* a patch pressed in the source monitor targets that track on the timeline too (one selection, two panels) */
+  const onSourcePatch = React.useCallback((role: 'video' | 'audio', patch: number | null) => {
+    setSourcePatch((before) => ({ ...before, [role]: patch }));
+    if (patch != null) timelineCommands.current?.setTarget(patch);
+  }, []);
+  /* the timeline's targeted track, patch for the side it belongs to (a press on a track head, an empty spot) */
+  const onTimelineTarget = React.useCallback((docIndex: number | null) => {
+    if (docIndex == null) return;
+    const role = timelineTracks.find((tr) => tr.docIndex === docIndex)?.role;
+    if (!role) return;
+    const side = role === 'audio' ? 'audio' : 'video';
+    setSourcePatch((before) => (before[side] === docIndex ? before : { ...before, [side]: docIndex }));
+  }, [timelineTracks]);
   /**
    * The picture has the keyboard (the last press was on it; the inspector and the picture's own bars and menus keep
    * it): the arrow keys move what is in hand there. Anywhere else they move the playhead. The frame round what is in
@@ -2311,7 +2339,7 @@ export function ProjectView({ projectId, onProject, onLeave }: {
    * the project first, then as a file of the project goes (`how`), or a clip as it was saved, at the playhead on the
    * targeted track; a group on new tracks at the top, from the playhead.
    */
-  const placeSaved = React.useCallback(async (file: WorkspaceResource, how: { mode?: EditMode; range?: SourceRange | null; atPlayhead?: boolean; follow?: boolean } = {}) => {
+  const placeSaved = React.useCallback(async (file: WorkspaceResource, how: { mode?: EditMode; range?: SourceRange | null; atPlayhead?: boolean; follow?: boolean; track?: number } = {}) => {
     let taken: Awaited<ReturnType<typeof api.takeSaved>>;
     try { taken = await api.takeSaved(projectId, file.path); } catch (e) { toast.show(e instanceof Error ? e.message : String(e)); return; }
     if ('path' in taken) {
@@ -2325,7 +2353,7 @@ export function ProjectView({ projectId, onProject, onLeave }: {
       if (failed) toast.show(failed);
       return;
     }
-    const target = timelineCommands.current?.target() ?? null;
+    const target = how.track ?? timelineCommands.current?.target() ?? null;
     const savedClip = taken.clip as { overrides?: readonly unknown[]; style?: string };
     const savedFade = authoredFadeMsOf(savedClip);
     const savedMoves = cutMovesOn(savedClip.style);
@@ -2339,10 +2367,21 @@ export function ProjectView({ projectId, onProject, onLeave }: {
     const failed = await edit([...keyframesOps(taken.keyframes), ...plan.ops.map((op) => (op.op === 'insert' ? { ...op, clip: clip as never } : op))], 'history.stepDrop');
     if (failed) toast.show(failed);
   }, [projectId, editModel, edit, addMedia, t, toast, dropFacts]);
-  const placeFromSource = React.useCallback((mode: EditMode, range: SourceRange | null) => {
-    if (pickedMedia && pickedSaved) void placeSaved(pickedMedia, { mode, range, atPlayhead: true, follow: true });
-    else if (pickedMedia) void addMedia(pickedMedia, { mode, range, atPlayhead: true, follow: true });
-  }, [addMedia, placeSaved, pickedMedia, pickedSaved]);
+  /* `,` / `.` from the source monitor: the patched track when the person patched one, else the placement's own rule.
+     A patch naming a locked track is refused here, before any write (plan M2-1: never another track's). */
+  const placeFromSource = React.useCallback((mode: EditMode, range: SourceRange | null, asked?: SourcePatch) => {
+    if (!pickedMedia) return;
+    const role = patchRoleOf(pickedMedia.kind);
+    const tracks = role === 'audio' ? sourcePatchTracks.audio : sourcePatchTracks.video;
+    const target = patchTargetOf(tracks, (asked ?? sourcePatch)[role]);
+    if ('error' in target) {
+      toast.show(t(target.error === 'locked' ? 'timeline.trackLocked' : 'timeline.dropNotClip'));
+      return;
+    }
+    const how = { mode, range, atPlayhead: true, follow: true, ...(target.track != null ? { track: target.track } : {}) };
+    if (pickedSaved) void placeSaved(pickedMedia, how);
+    else void addMedia(pickedMedia, how);
+  }, [addMedia, placeSaved, pickedMedia, pickedSaved, sourcePatch, sourcePatchTracks, t, toast]);
   /*
    * OpenFilm's library in the assets drawer (components/library/LibraryDrawer, lib/library). A click tries a thing in
    * the viewer, nothing written (components/library/LibraryTrial; a look through the stage's look preview, on the clip
@@ -6040,7 +6079,8 @@ export function ProjectView({ projectId, onProject, onLeave }: {
                 {pickedMedia ? (
                   <div className="absolute inset-x-0 bottom-0 top-8 z-20">
                     {/* a bundle of Saved plays its page as its clip had it; any other bundle shows its picture */}
-                    <SourcePreview file={pickedSaved && pickedMedia.bundle && !pickedMedia.bundle.page && !pickedMedia.bundle.file ? { ...pickedMedia, kind: 'image' } : pickedMedia} sources={pickedSaved ? savedSources : mediaSources} onClose={() => pickMedia(null)} onPlace={placeFromSource} />
+                    <SourcePreview file={pickedSaved && pickedMedia.bundle && !pickedMedia.bundle.page && !pickedMedia.bundle.file ? { ...pickedMedia, kind: 'image' } : pickedMedia} sources={pickedSaved ? savedSources : mediaSources} onClose={() => pickMedia(null)} onPlace={placeFromSource}
+                      patch={sourcePatch} patchTracks={sourcePatchTracks} onPatchChange={onSourcePatch} />
                   </div>
                 ) : null}
                 {dropped?.length || undone.length ? (
@@ -6378,6 +6418,7 @@ export function ProjectView({ projectId, onProject, onLeave }: {
                       onReferBlocks: referBlocks, rangeRef: markedRangeRef, onReferRuler: referRuler,
                     } : {})}
                     commandsRef={timelineCommands}
+                    onTargetChange={onTimelineTarget}
                     /* an agent writing the film: ⌘/Ctrl-click selects, no disc (the same gate the clip menu sits behind) */
                     editsLocked={structureLocked}
                     onOpenClipSettings={openClipSettings}

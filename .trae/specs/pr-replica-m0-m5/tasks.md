@@ -234,7 +234,7 @@
   - 证据文件：`Q-M1-r4-*`—`Q-M1-r7-*` 截图与 `qa-m1-r4…r7-walkthrough.mjs`/json、探针；本地 `KeyframeTrack.test.ts`/`curve-graph.test.ts`/`KeyframePanels.test.ts`/`keyframe-model.test.ts`/`keyframe-edit.test.ts`/`film.test.mjs` 全过。
 
 ## Task M2-1: 源轨道修补与目标轨联动
-- **Status**: `pending`
+- **Status**: `completed`
 - **Priority**: high
 - **Depends On**: Q-M0
 - **Description**:
@@ -242,6 +242,11 @@
 - **Acceptance Criteria Addressed**: AC-2, AC-4
 - **Test Requirements**:
   - `rule` TR-M2-1.1: V/A 选择进入 PlacementRequest，UI 状态与轨道头一致，锁定目标不会产生其他轨写入。
+- **Completion Evidence**:
+  - 纯逻辑：`lib/source-patch.ts` 定义 `SourcePatch`（video/audio 各为一个 film.html 轨索引或 null）、`patchRoleOf`（声音→audio，其余→video）、`nextPatch`（关→该角色各轨→关的循环）、`patchTargetOf`（null=走落位默认规则；锁定轨返回 `locked` 拒绝而非改投其他轨；已消失轨返回 `not-found`）。`source-patch.test.ts` 5 项覆盖循环、锁定拒绝、角色映射。
+  - UI：`SourcePreview` 在媒体与网页两种预览里都显示 `data-source-patch-bar`，`data-source-patch="video|audio"` 两个按钮循环该侧轨道（`data-source-patch-track` 写当前索引，锁定轨带 `data-source-patch-locked`），不适用的侧禁用；`, / .` 的 `onPlace` 第三个参数带上当前 patch。`ProjectView` 由 `timelineTracks` 生成 `sourcePatchTracks`（按 role 分 V/A、带轨道头 badge 与 locked），`placeFromSource` 用 `patchTargetOf` 先判锁定/失效再落位，`target` 优先用 patch、否则时间轴目标轨；`placeSaved` 也接受 `track`。
+  - 联动：`Timeline` 新增 `onTargetChange(docIndex)`（轨道头/空白处选中目标轨时上报）与 `TimelineCommands.setTarget(docIndex)`；`ProjectView` 用 `onTimelineTarget` 把目标轨写回对应侧的 patch，patch 按钮按下又调 `setTarget` 让轨道头高亮跟随，形成同一选择的两处显示。
+  - 验证：`pnpm --filter hhai-studio typecheck` exit 0；`source-patch.test.ts` + `SourcePatch.test.ts` 5/5 pass、0 fail、0 skipped（后者断言 SourcePreview/ProjectView/Timeline 的接线，含 `track` 先于时间轴目标轨、锁定先判）。
 
 ## Task M2-2: 插入/覆盖接入时间轴与 undo
 - **Status**: `pending`
