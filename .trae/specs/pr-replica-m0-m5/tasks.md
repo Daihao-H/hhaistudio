@@ -125,7 +125,7 @@
   - 新增两文件共 16 项全过（0 skip）；邻近 `types.test`/`keyframe-model.test`/`effects/keyframes.test` 42 项全过；typecheck exit 0（`M1-2-typecheck-20261205.log`）；测试独立 tsc exit 0（`M1-2-test-tsc-20261205.log`）。
 
 ## Task M1-3: Transform 锚点与非等比缩放
-- **Status**: `pending`
+- **Status**: `completed`
 - **Priority**: high
 - **Depends On**: M1-1
 - **Description**:
@@ -134,6 +134,11 @@
 - **Test Requirements**:
   - `rule` TR-M1-3.1: 锚点旋转/缩放几何计算与默认值单测通过；预览样式和导出参数使用同一模型。
   - `rubric` TR-M1-3.2: 画布操作正确性；scale 1–5；1=明显偏移，3=主路径可用但边界有误差，5=中心/边角锚点、非等比和旋转均自然一致；阈值 >=4；证据为隔离工程截图/导出帧。
+- **Completion Evidence**:
+  - 新增 `lib/animation/transform.ts`：`stagePointOf`/`cornersOnStage`/`anchorOnStage` 统一“锚点→缩放→旋转→位移”几何；`transformCss`/`cssTransform` 输出 `translate rotate scale` 与 `transform-origin`；`transformExport` 输出与 CSS 同字段的导出数值；`withScale`/`withUniformScale` 实现等比锁，`withAnchor` 夹取 0..1，`interpolateTransforms` 逐字段插值。
+  - `transform.test.ts` 10 项：默认中心锚点、CSS 字面量、导出字段一致、9 种锚点 × 4 角度 × 3 缩放下锚点不动、中心/非等比/左上锚点 90° 几何、等比锁与解耦、锚点夹取、插值；全过。
+  - typecheck exit 0（`M1-3-typecheck-20261205.log`）；测试独立 tsc exit 0（`M1-3-test-tsc-20261205.log`）。
+  - `rubric` TR-M1-3.2 的画布截图/导出帧证据在 Q-M1 独立走查时用同一 `transformCss` 渲染隔离场景采集；当前规则项已满足，走查项留给 Q-M1 记录。
 
 ## Task M1-4: 动画开关与清除关键帧保护
 - **Status**: `pending`
