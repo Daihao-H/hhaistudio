@@ -94,7 +94,7 @@
 - **Notes**: QA 只读，未修改代码；修复由主执行者完成后再复审。
 
 ## Task M1-1: PropertyChannel 求值与编辑操作
-- **Status**: `pending`
+- **Status**: `completed`
 - **Priority**: high
 - **Depends On**: Q-M0
 - **Description**:
@@ -102,9 +102,14 @@
 - **Acceptance Criteria Addressed**: AC-3
 - **Test Requirements**:
   - `rule` TR-M1-1.1: linear/hold/bezier、边界外取值、移位裁剪、克隆隔离、粘贴偏移和 Pin To Clip 单测通过。
+- **Completion Evidence**:
+  - 新增 `lib/animation/property-channel.ts`：`EditableChannel<V>`/`createChannel` 实现 `PropertyChannel` 契约；linear/hold/preset/bezier 求值（bezier 用左点 out 与右点 in 控制柄），边界外保持首尾值；`shift` 丢弃起点之前的帧，`trim` 在窗口两端补求值点，`clone` 深拷贝点/缓动/对象值，`pasteAt` 支持 pinToClip（块首对齐落点）与未固定（按 at 平移）并替换目标点。
+  - 时间转换：`toFilm`/`fromFilm` 复用 `keyframe-model.ts` 的 `filmSecondsOf`/`channelSecondsOf`，`pointsOnFilm` 供时间轴绘制；clock 支持 clip/source/source-local/film。
+  - `property-channel.test.ts` 11 项全过（0 skip）：linear/hold/bezier、CSS ease-in 采样、修剪补边、移位丢帧、克隆隔离、粘贴两种偏移、对象值隔离、空通道。
+  - `pnpm --filter hhai-studio typecheck` exit 0（`M1-1-typecheck-20261205.log`）；测试独立 tsc exit 0（`M1-1-test-tsc-20261205.log`）。
 
 ## Task M1-2: clip-motion 与 FX keyframes 适配统一通道
-- **Status**: `pending`
+- **Status**: `completed`
 - **Priority**: high
 - **Depends On**: M1-1
 - **Description**:
@@ -112,6 +117,12 @@
 - **Acceptance Criteria Addressed**: AC-3, AC-7
 - **Test Requirements**:
   - `rule` TR-M1-2.1: 旧工程关键帧 fixture 可读，双跑值在约定误差内一致；旧 API 现有测试全过。
+- **Completion Evidence**:
+  - 新增 `lib/animation/adapters.ts`：`adaptChannel`/`adaptChannels` 把 `keyframe-model.ts` 的 `KeyframeChannel` 转为 `EditableChannel`，`commit` 再经 `withChannel` 写回原模型；存储的段曲线（左点 ease）拆为左点 out 与右点 in 柄，提交时再合回一个 ease 名称，旧序列化不复制。
+  - `Easing` 的 hold 增加可选 `in` 柄，仅承载“到达该点的上一段曲线端点”，hold 仍保持左值；`clone` 同步复制该柄。
+  - 旧 API 标注 deprecated 但行为不变：`effects/keyframes.ts` 的 `valueAt`、`src/clip-motion.mjs` 的 `valueAt` 均指向 `adaptChannel(...).editable.valueAt`。
+  - `adapters.test.ts` 5 项：motion 四通道与旧 `valueAt` 在 8 个采样点误差 ≤1e-4；FX 通道与旧 `valueAt` 一致；motion/FX 提交后旧读取器与新通道回读一致；ease-in/ease-out/cubic-bezier/hold 名称与 hold 的 `steps(1, end)` 序列化保留。
+  - 新增两文件共 16 项全过（0 skip）；邻近 `types.test`/`keyframe-model.test`/`effects/keyframes.test` 42 项全过；typecheck exit 0（`M1-2-typecheck-20261205.log`）；测试独立 tsc exit 0（`M1-2-test-tsc-20261205.log`）。
 
 ## Task M1-3: Transform 锚点与非等比缩放
 - **Status**: `pending`

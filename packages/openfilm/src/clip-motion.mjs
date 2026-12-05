@@ -183,7 +183,11 @@ export function eased(/** @type {string | undefined} */ ease, /** @type {number}
   return m ? bezier(m[1].split(',').map(Number), x) : x;
 }
 
-/** A property's value at a clip's second `t`, as its keyframes have it (none: its rest). */
+/**
+ * A property's value at a clip's second `t`, as its keyframes have it (none: its rest).
+ * @deprecated Read through `adaptChannel(...).editable.valueAt` (studio/ui/src/lib/animation/adapters.ts), the one
+ * evaluator the curve editor and export sampling share. Kept for old callers and the M1-2 dual-run snapshot.
+ */
 export function valueAt(/** @type {MotionProp} */ prop, /** @type {Key[] | undefined} */ keys, /** @type {number} */ t) {
   if (!keys?.length) return MOTION_REST[prop];
   if (t <= keys[0].t) return keys[0].v;

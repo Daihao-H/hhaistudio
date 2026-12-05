@@ -142,6 +142,9 @@ export function isLinearCurve(curve: EaseCurve): boolean {
 /**
  * A parameter's value at source second `t`: no keyframes means the default (what the instance would show anyway);
  * before/after the first/last keyframe the ends hold; inside a segment the left keyframe's ease shapes the mix.
+ *
+ * @deprecated Read through `adaptChannel(...).editable.valueAt` (`lib/animation/adapters.ts`), which is the one
+ * evaluator the curve editor and export sampling share. Kept for old callers and the M1-2 dual-run snapshot.
  */
 export function valueAt(inst: EffectInstance, key: string, t: number): number {
   const points = keyframesOf(inst, key);

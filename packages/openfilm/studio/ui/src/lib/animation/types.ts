@@ -18,7 +18,14 @@ export type EasingPreset = 'ease-in' | 'ease-out' | 'ease-in-out';
 /** How a segment leaves a keyframe. Absent easing means `linear`, as the document already reads it. */
 export type Easing =
   | { kind: 'linear' }
-  | { kind: 'hold' }
+  | {
+      kind: 'hold';
+      /**
+       * Only when a stored segment arriving at this keyframe has a curve of its own: the handle it ends on. A hold
+       * still holds its value — the handle shapes the segment before it, which `hold` does not speak for.
+       */
+      in?: Handle2D;
+    }
   | { kind: 'preset'; preset: EasingPreset }
   | { kind: 'bezier'; in: Handle2D; out: Handle2D; linked: boolean };
 
