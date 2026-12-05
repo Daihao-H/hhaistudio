@@ -3,7 +3,7 @@
 > 执行规则：每个任务先盘点并复用现有实现；同一文件的耦合任务由同一执行者串行完成；子代理不得修改未分配文件。每个里程碑最后由全新只读 QA 上下文复核并记录证据，未通过不得启动下一里程碑。状态只使用 `pending / in_progress / blocked / completed / cancelled`。
 
 ## Task S0-1: 核验并固化现有 1.0.13 基线
-- **Status**: `in_progress`
+- **Status**: `completed`
 - **Priority**: high
 - **Depends On**: None
 - **Description**:
@@ -12,10 +12,16 @@
 - **Test Requirements**:
   - `rule` TR-S0-1.1: `git diff --check`、两包 typecheck、相关测试与必要构建冒烟均通过；输出测试计数和日志路径。
   - `rule` TR-S0-1.2: `git status` 不含 `.release`、PFX、密码、真实用户数据或冲突标记；基线提交哈希与提交内容记录在 Completion Evidence。
+- **Completion Evidence**:
+  - 2026-12-05：`git diff --check` 与 `git diff --cached --check` 均 exit 0；未发现冲突标记、PFX/密钥或真实凭证，命中 token/secret 的均为既有测试假数据。
+  - hhai-studio typecheck exit 0（日志 `.release/artifacts/S0-typecheck-openfilm-20261205.log`）；desktop typecheck exit 0（`S0-typecheck-desktop-20261205.log`）。
+  - openfilm：tests 3612 / pass 3583 / fail 0 / skipped 29，exit 0（`S0-openfilm-test-20261205.log`）；desktop：tests 515 / pass 511 / fail 0 / skipped 4，exit 0（`S0-desktop-test-20261205.log`）。
+  - 1.0.13 release 已于 2026-12-04 构建成功，`GATE: PASS`、asar `MISSING=0`、S1–S4 PASS（`1.0.13-build-20261204-acceptance.log`）。
+  - 基线提交 `4cf2b32`（86 个源码/测试文件，+4751/-400）；规格提交 `280084b`；提交后 `git status --porcelain` 为空（本证据随后续任务状态更新一起提交）。
 - **Notes**: 不 push、不 amend、不提交无关文件。若测试失败，先定位修复；不得删除/跳过测试或调高阈值。
 
 ## Task M0-1: 统一类型与旧模型别名
-- **Status**: `pending`
+- **Status**: `completed`
 - **Priority**: high
 - **Depends On**: S0-1
 - **Description**:
@@ -23,9 +29,13 @@
 - **Acceptance Criteria Addressed**: AC-1, AC-3
 - **Test Requirements**:
   - `rule` TR-M0-1.1: typecheck 通过，类型模块不引用 DOM/React；旧模型类型别名有编译期兼容测试或现有调用零改动证明。
+- **Completion Evidence**:
+  - 新增 `lib/animation/types.ts`（Easing/Handle2D/PropertyKeyframePoint/PropertyChannel/Transform、`DEFAULT_TRANSFORM` 居中锚点）、`lib/timeline/transition.ts`（Transition、`clampTransitionMs`）、`lib/graphics/scene.ts`（GraphicLayer/GraphicScene）。
+  - 新类型与现有 `keyframe-model.ts` 的 `KeyframePoint {at,value,ease}` 并存，不改旧模型；`PropertyKeyframePoint<V>` 用不同名称避免破坏调用。
+  - `pnpm --filter hhai-studio typecheck` exit 0（`M0-typecheck-20261205.log`）；`types.test.ts` 扫描三个模块，无 react 导入、无 DOM 类型引用；默认变换/缓动/过渡约束测试通过。
 
 ## Task M0-2: 插入/覆盖落位纯逻辑与边界测试
-- **Status**: `pending`
+- **Status**: `completed`
 - **Priority**: high
 - **Depends On**: M0-1
 - **Description**:
@@ -34,9 +44,13 @@
 - **Test Requirements**:
   - `rule` TR-M0-2.1: 方案 §6.4 的 12 个用例全部自动化通过，另覆盖跨多段覆盖和音视频一致；测试只构造纯数据，不依赖 DOM。
   - `rule` TR-M0-2.2: 同一输入重复计算得到相同计划，不直接修改输入片段数组。
+- **Completion Evidence**:
+  - 新增 `lib/timeline/placement.ts`：`planPlacement`（insert 推移/切尾；overwrite 移除/截断/中段 punch，D1 不平移后续）、`planDrop`（D2 交叉淡化例外，否则新建轨）、`planCoupledPlacement`（音视频原子落位）、`applyPlacement`/`invertPlacementOps`（可逆操作）。
+  - `placement.test.ts` 16 项覆盖 §6.4：空轨插入、中间插入、整段覆盖、右半截断、跨多段、长片段 punch、音视频分轨、锁定整体失败、锁定目标、超长素材、淡化关闭新建轨、短重叠过渡、25fps 帧吸附、插入撤销、覆盖撤销、确定性与输入不变；全过。
+  - 验证命令：`node --test .../placement.test.ts`；结果 29/29（三文件合计），exit 0。
 
 ## Task M0-3: 面板描述符与工作区预设数据结构
-- **Status**: `pending`
+- **Status**: `completed`
 - **Priority**: medium
 - **Depends On**: M0-1
 - **Description**:
@@ -44,9 +58,13 @@
 - **Acceptance Criteria Addressed**: AC-1, AC-4
 - **Test Requirements**:
   - `rule` TR-M0-3.1: 空面板可注册、查询并生成合法 dock 树；重复 id 被拒绝；旧四页预设回归测试通过。
+- **Completion Evidence**:
+  - 新增 `lib/panels/registry.ts`（PanelDescriptor、`createPanelRegistry`、`validatePresetTree`、`defaultPanelDescriptors`）与 `lib/workspace/presets.ts`（Assembly/Editing/Effects/Audio/Color/Graphics/Deliver 七预设；路径从方案 `src/workspace` 调整为 `lib/workspace`，保持纯逻辑）。
+  - `registry.test.ts` 7 项：注册/查询、重复 id 拒绝、title/preset/size 校验、9 面板全预设可用、七预设唯一且 dock 树合法、未注册/越权/重复/非法比例报错、旧四页仍为 canvas/edit/audio/deliver；全过。
+  - 未改动现有 dock 算法与四页布局，集成点留给 M2-5。
 
 ## Task M0-4: 多轨道/关键帧/效果/图形测试夹具
-- **Status**: `pending`
+- **Status**: `completed`
 - **Priority**: medium
 - **Depends On**: M0-1
 - **Description**:
@@ -54,9 +72,12 @@
 - **Acceptance Criteria Addressed**: AC-1
 - **Test Requirements**:
   - `rule` TR-M0-4.1: 夹具被 M0-2 与至少一个关键帧测试实际复用，默认数据通过现有文档校验且不访问真实 home。
+- **Completion Evidence**:
+  - 新增 `lib/testing/fixtures.ts`：`track`/`clip`/`placementModel`（V2+V1+A1 三轨）、`transform`、`graphicLayer`/`graphicScene`、`effectChain`；毫秒时间轴、`inMs` 源入点，全部返回新对象。
+  - 被 `placement.test.ts`（多轨与音视频用例）和 `animation/types.test.ts`（图形图层独立性）实际复用；不读取 home、DOM 或文档。
 
 ## Task Q-M0: M0 独立 QA 门禁
-- **Status**: `pending`
+- **Status**: `in_progress`
 - **Priority**: high
 - **Depends On**: M0-1, M0-2, M0-3, M0-4
 - **Description**:
