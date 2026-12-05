@@ -46,6 +46,7 @@ import { attrsOf, pasteAttrs, type AttrGroup, type CopiedAttrs } from '@/lib/cli
 import { cutPoints, nextCut } from '@/lib/timeline-nav';
 import { anyLocked, lockedEdits } from '@/lib/track-lock';
 import { placeMedia, type SourceRange } from '@/lib/media-place';
+import type { PlacementPreview } from '@/lib/timeline/placement-ops';
 import { NO_SOURCE_PATCH, patchRoleOf, patchTargetOf, type PatchTrack, type SourcePatch } from '@/lib/source-patch';
 import { BUILT_IN, TEXT_COMPONENT, builtInItem, cutTrack, cutsOf, defaultTextWords, fromLibrary, isLibraryClip, isTextClip, libraryItemOfClip, libraryBox, libraryDragItem, libraryUrl, nameOf, onCut, pageUrl, placedGroup, useLibraryIndex, withLook, withRootVars, type LibraryItem } from '@/lib/library';
 import { LibraryDrawer, type LibraryActions, type MusicWorkbenchRequest, type SkillsRequest } from '@/components/library/LibraryDrawer';
@@ -2169,6 +2170,43 @@ export function ProjectView({ projectId, onProject, onLeave }: {
   }, [projectId, buildTemplateFilm, edit, toast, t, language, pickNewClip]);
   /** No picture on the film yet (only sounds, or nothing): a first picture dropped now may set the canvas (canvas-fit). */
   const noPictureOnFilm = React.useCallback(() => !blocksRef.current.some((b) => b.kind === 'video' || b.kind === 'mg'), []);
+  /** What a drag's release will do, for the timeline's band (M2-2): the same plan the drop is written from. */
+  const placementPreviewFor = React.useCallback((
+    file: ResourceDragItem,
+    atMs: number,
+    docIndex: number | null,
+    mode: EditMode | undefined,
+    newTrackAt: number | null,
+  ): PlacementPreview | null => {
+    const plan = placeMedia(editModel(), {
+      file,
+      range: null,
+      target: docIndex,
+      at: atMs,
+      ...(newTrackAt != null ? { openAt: newTrackAt } : {}),
+      mode: mode ?? 'place',
+      ...switchesOf(readTimelinePrefs()),
+      stage: stageRef.current,
+      facts: dropFacts,
+    });
+    if ('error' in plan) {
+      /* a refused track still gets a band, saying it is locked */
+      if (plan.error !== 'locked') return null;
+      return {
+        mode: mode ?? 'place',
+        role: file.kind === 'audio' ? 'audio' as const : 'video' as const,
+        track: docIndex,
+        newTrackAt,
+        startMs: atMs,
+        endMs: atMs,
+        pushes: 0,
+        replaces: 0,
+        crossfade: false,
+        locked: true,
+      };
+    }
+    return plan.preview;
+  }, [editModel, dropFacts]);
   const dropAsset = React.useCallback(async (file: ResourceDragItem, target: AssetDropTarget, atMs: number, hit?: AssetLaneHit | null, askedEdit?: EditMode): Promise<string | null> => {
     /* a sound of the person's own (components/library/sfx): outside the project, so copied in first — a film carries its
        own files — then put in by where it landed, as one of the project's own would be */
@@ -2255,21 +2293,34 @@ export function ProjectView({ projectId, onProject, onLeave }: {
         ...roomFor([{ track: written.track, atSec: written.at, durMs }], target.edit),
       ], 'history.stepDrop'));
     }
-    const pending = pendingDropOf(file, target, atMs);
+    /*
+     * The placement plan decides the landing and the room it makes (lib/media-place, M2-2): the release, the band
+     * drawn while dragging and this write all come from the same plan. Saved things and runs above keep their own path.
+     */
+    const lane = target.lane ? timelineTracks.find((track) => track.lane === target.lane) : undefined;
+    const placed = placeMedia(editModel(), {
+      file,
+      range: null,
+      target: lane?.docIndex ?? null,
+      at: atMs,
+      ...(target.insertTrackAt != null ? { openAt: target.insertTrackAt } : {}),
+      mode: target.edit ?? 'place',
+      ...switchesOf(readTimelinePrefs()),
+      stage: canvas,
+      facts: dropFacts,
+    });
+    if ('error' in placed) return placed.error === 'locked' ? t('timeline.trackLocked') : t('timeline.dropNotClip');
+    const pending = pendingDropOf(file, target, placed.startMs);
     if (pending) setPendingDrops((all) => [...all, pending]);
     const before = new Set(blocksRef.current.flatMap((b) => (b.clipId ? [b.clipId] : [])));
     try {
-      const failed = await edit([
-        ...fitStage,
-        { op: 'insert', clip: plan.element as never, at: plan.at, ...(plan.track != null ? { track: plan.track } : {}) },
-        ...roomFor([{ track: plan.track, atSec: plan.at, durMs: assetRunMs([file]) }], target.edit),
-      ], 'history.stepDrop');
+      const failed = await edit([...fitStage, ...placed.ops], 'history.stepDrop');
       if (!failed) {
         pickNewClip(before);
         /* a sound dropped where the sound tracks are all taken opens one below the fold: show where it went.
            The command is re-registered after the write lands (and a big film lays out slowly), so retry for a while. */
-        if (plan.track != null && typeof plan.track === 'object') {
-          const at = plan.track.insert;
+        if (placed.track != null && typeof placed.track === 'object') {
+          const at = placed.track.insert;
           const until = performance.now() + 4000;
           const show = () => {
             if (timelineCommands.current?.revealLane(at)) return;
@@ -2282,7 +2333,7 @@ export function ProjectView({ projectId, onProject, onLeave }: {
     } finally {
       if (pending) setPendingDrops((all) => all.filter((d) => d.id !== pending.id));
     }
-  }, [timelineTracks, edit, roomFor, t, projectId, editModel, language, pickNewClip, insertTemplate, noPictureOnFilm, dropFacts]);
+  }, [timelineTracks, edit, t, projectId, editModel, language, pickNewClip, insertTemplate, noPictureOnFilm, dropFacts]);
   const dropAssetRef = React.useRef(dropAsset);
   dropAssetRef.current = dropAsset;
   /** One brush stroke: a run of full-source clips, written as one edit and one undo step. */
@@ -6478,6 +6529,7 @@ export function ProjectView({ projectId, onProject, onLeave }: {
                     onCopy={copyBlocks}
                     onPaste={(lane, at, pointed) => (structureLocked ? Promise.resolve(lockNote()) : pasteAt(lane, at, pointed))}
                     onDropAsset={queueDrop}
+                    placementPreviewFor={placementPreviewFor}
                     onApplyDrop={(file, at) => (structureLocked ? Promise.resolve(lockNote()) : library.applyDrop(file, at))}
                     onDropFiles={(files, hit, at, mode) => (structureLocked ? Promise.resolve(lockNote()) : dropFiles(files, hit, at, mode))}
                     onBrushPlace={brushPlace}

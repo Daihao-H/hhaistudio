@@ -8,14 +8,21 @@
  * under the others). How, without `,` / `.`: on the main track with the magnet it goes in between at the playhead (as a
  * clip dragged there does); anywhere else it is put down, never cutting what is there — a taken spot opens a track
  * beside it, except when the overlap is one the runtime will fade (an auto crossfade): that stays on the same track.
+ *
+ * The placement itself is lib/timeline/placement's plan (target track, locked refusal, pushes, trims, punches, drop
+ * rule); this module only picks which track the person meant, maps a new track to where the document opens it, and
+ * hands the plan to placement-ops for the operations film.html takes. The plan's preview travels with the result, so
+ * the timeline's band and the write show the same target, mode and number of clips pushed or replaced.
  */
 import type { Op } from '../api.ts';
 import { assetClipElement, assetClipKindOf, dropDurMsOf, type StageSize } from './asset-timeline.ts';
 import { crossfadeOverlapOf, type CrossfadeFacts, type CrossfadeFactsOf } from './crossfade-place.ts';
 import type { ResourceDragItem } from './resource-drag';
 import { newTrackSide } from './timeline-drag.ts';
-import { insertPointOn, magnetOn, planRoom, soundTrackFor, TOUCH_MS, type EditMode, type EditModel, type Switches, type TrackDest } from './timeline-edit.ts';
+import { insertPointOn, magnetOn, planRoom, soundTrackFor, type EditMode, type EditModel, type Switches, type TrackDest } from './timeline-edit.ts';
 import { snapToFrame } from './timecode.ts';
+import { planDrop, planPlacement, type PlacementClip, type PlacementRole, type PlacementTrack } from './timeline/placement.ts';
+import { cutsCurvedClip, placementOps, placementPreview, type PlacementPreview } from './timeline/placement-ops.ts';
 
 export type PlaceFile = Pick<ResourceDragItem, 'path' | 'kind' | 'durationMs' | 'endless' | 'reflows' | 'w' | 'h'>;
 
@@ -25,14 +32,16 @@ export type SourceRange = { inMs: number; outMs: number };
 export interface PlaceSpec extends Partial<Switches> {
   file: PlaceFile;
   range?: SourceRange | null;
-  /** The targeted track (film.html index), or null for the lowest picture track. */
+  /** The targeted track (film.html index), or null for the role's own default track. */
   target: number | null;
   /** For a sound taken from a picture clip: prefer a free sound track below this film.html track. */
   fromTrack?: number;
   /** Where: the playhead (ms), or `end`, after the last clip of the track it goes on. */
   at: number | 'end';
-  /** Insert or overwrite, asked for (the source viewer's keys); not given, as the timeline's switches say. */
-  mode?: EditMode;
+  /** Insert or overwrite, asked for (the source viewer's keys); `place` for a bare drop; not given, as the switches say. */
+  mode?: EditMode | 'place';
+  /** A track a drop opens at this film.html index (a release between rows), instead of landing on `target`. */
+  openAt?: number | null;
   /** The canvas: a picture of another shape gets a box in its own (asset-timeline assetFitBox). */
   stage?: StageSize | null;
   /** The clips' authored fades and cut moves, so an overlap that will not fade keeps the old new-track rule. */
@@ -41,7 +50,9 @@ export interface PlaceSpec extends Partial<Switches> {
   added?: CrossfadeFacts;
 }
 
-export type PlacePlan = { ops: Op[]; track: TrackDest; startMs: number; durMs: number } | { error: 'not-clip' | 'locked' };
+export type PlacePlan =
+  | { ops: Op[]; track: TrackDest; startMs: number; durMs: number; preview: PlacementPreview }
+  | { error: 'not-clip' | 'locked' };
 
 const isSoundTrack = (role: string | undefined) => role === 'audio';
 
@@ -56,67 +67,113 @@ function elementOf(file: PlaceFile, range: SourceRange | null | undefined, stage
   return { element, durMs: dropDurMsOf(file) };
 }
 
+/** The track a role's new one opens above / below: the main picture track, or the last sound track. */
+function roleAnchor(model: EditModel, role: PlacementRole): number {
+  if (role === 'video') {
+    const pictures = model.filter((track) => !isSoundTrack(track.role));
+    if (pictures.length) return Math.max(...pictures.map((track) => track.index));
+    return Math.min(0, ...model.map((track) => track.index));
+  }
+  const sounds = model.filter((track) => isSoundTrack(track.role));
+  if (sounds.length) return Math.max(...sounds.map((track) => track.index));
+  return Math.max(-1, ...model.map((track) => track.index));
+}
+
 export function placeMedia(model: EditModel, spec: PlaceSpec): PlacePlan {
   const kind = assetClipKindOf(spec.file);
   const made = kind ? elementOf(spec.file, spec.range, spec.stage) : null;
   if (!kind || !made) return { error: 'not-clip' };
-  const sound = kind === 'audio';
-  const fits = (role: string | undefined) => (sound ? isSoundTrack(role) : !isSoundTrack(role));
-  const targeted = spec.target != null ? model.find((t) => t.index === spec.target) : undefined;
-  const anchoredSound = sound && spec.fromTrack != null;
-  /* a targeted track of the other family (a sound aimed at a picture track) is passed over for the usual one */
-  if (!anchoredSound && targeted && fits(targeted.role) && targeted.locked) return { error: 'locked' };
-  const endOf = (index: number) => Math.max(0, ...(model.find((t) => t.index === index)?.clips ?? []).map((c) => c.endMs));
-  let track: TrackDest;
-  /* a sound track picked for having room: nothing there to push on or cut */
-  let roomy = false;
-  if (anchoredSound) {
-    const from = spec.at === 'end' ? 0 : snapToFrame(spec.at);
-    track = soundTrackFor(model, { startMs: from, endMs: from + made.durMs }, spec.fromTrack!);
-    roomy = true;
-  } else if (targeted && fits(targeted.role)) {
-    track = targeted.index;
-  } else if (sound) {
-    const sounds = model.filter((t) => isSoundTrack(t.role) && !t.locked);
-    if (spec.at === 'end' && sounds.length) {
-      /* at the end of a sound track: the first with any sound, or the first */
-      track = (sounds.find((t) => t.clips.length) ?? sounds[0]!).index;
-    } else {
+  const role: PlacementRole = kind === 'audio' ? 'audio' : 'video';
+  const sound = role === 'audio';
+  const fits = (trackRole: string | undefined) => (sound ? isSoundTrack(trackRole) : !isSoundTrack(trackRole));
+  const targeted = spec.target != null ? model.find((track) => track.index === spec.target) : undefined;
+  const endOf = (index: number) => Math.max(0, ...(model.find((track) => track.index === index)?.clips ?? []).map((clip) => clip.endMs));
+
+  /* ── which track the person meant ── */
+  /** An existing film.html track, or the index a new one opens at. */
+  let trackIndex: number | null = null;
+  let opened: number | null = spec.openAt ?? null;
+  if (opened == null) {
+    if (sound && spec.fromTrack != null) {
+      /* a sound taken off a picture: a free sound track below its own first */
       const from = spec.at === 'end' ? 0 : snapToFrame(spec.at);
-      track = soundTrackFor(model, { startMs: from, endMs: from + made.durMs }, spec.fromTrack ?? -1);
-      roomy = true;
+      const dest = soundTrackFor(model, { startMs: from, endMs: from + made.durMs }, spec.fromTrack);
+      if (typeof dest === 'number') trackIndex = dest;
+      else opened = dest.insert;
+    } else if (targeted && fits(targeted.role)) {
+      trackIndex = targeted.index;
+    } else if (sound) {
+      const allSounds = model.filter((track) => isSoundTrack(track.role));
+      const sounds = allSounds.filter((track) => !track.locked);
+      /* every sound track locked: never a silent new one (the same rule the plan keeps) */
+      if (allSounds.length && !sounds.length) return { error: 'locked' };
+      if (spec.at === 'end' && sounds.length) {
+        /* at the end of a sound track: the first with any sound, or the first */
+        trackIndex = (sounds.find((track) => track.clips.length) ?? sounds[0]!).index;
+      } else {
+        const from = spec.at === 'end' ? 0 : snapToFrame(spec.at);
+        const dest = soundTrackFor(model, { startMs: from, endMs: from + made.durMs }, spec.fromTrack ?? -1);
+        if (typeof dest === 'number') trackIndex = dest;
+        else opened = dest.insert;
+      }
+    } else {
+      /* the main track: the lowest picture track (V1), film.html's last picture track */
+      const pictures = model.filter((track) => !isSoundTrack(track.role));
+      const lowest = pictures.at(-1);
+      if (lowest) trackIndex = lowest.index;
+      else opened = 0;
     }
-  } else {
-    /* the main track: the lowest picture track (V1), film.html's last picture track */
-    const pictures = model.filter((t) => !isSoundTrack(t.role));
-    const lowest = pictures.at(-1);
-    if (lowest?.locked) return { error: 'locked' };
-    track = lowest ? lowest.index : { insert: 0 };
   }
-  let startMs = spec.at === 'end' ? (typeof track === 'number' ? endOf(track) : 0) : Math.max(0, snapToFrame(spec.at));
-  if (typeof track !== 'number') return { ops: [{ op: 'insert', clip: made.element as never, at: Math.round(startMs) / 1000, track }], track, startMs, durMs: made.durMs };
+
+  /* ── where and how ── */
+  let startMs = spec.at === 'end' ? (trackIndex != null ? endOf(trackIndex) : 0) : Math.max(0, snapToFrame(spec.at));
   const switches = { magnet: Boolean(spec.magnet), linkage: Boolean(spec.linkage) };
   /* on the main track with the magnet: in between, where the playhead is (before or after the clip under it) */
-  const mode: EditMode | 'place' = spec.mode ?? (magnetOn(model, track, switches.magnet) ? 'insert' : 'place');
-  if (!spec.mode && mode === 'insert') startMs = insertPointOn(model, track, startMs, startMs);
-  const clips = model.find((t) => t.index === track)?.clips ?? [];
-  if (mode === 'place' && clips.some((c) => c.startMs < startMs + made.durMs - TOUCH_MS && c.endMs > startMs + TOUCH_MS)) {
-    /* a bare overlap the runtime turns into a crossfade stays here; it is the one case where two clips share a track */
-    if (crossfadeOverlapOf(
-      clips.map((c) => ({ id: c.id, startMs: c.startMs, endMs: c.endMs })),
-      startMs, startMs + made.durMs, spec.facts, spec.added,
-    ) != null) {
-      const insert: Op = { op: 'insert', clip: made.element as never, at: Math.round(startMs) / 1000, track };
-      return { ops: [insert], track, startMs, durMs: made.durMs };
-    }
-    /* the time is taken: a new track beside, nothing cut */
-    const role = model.find((t) => t.index === track)?.role;
-    const beside: TrackDest = { insert: newTrackSide(track, role) };
-    return { ops: [{ op: 'insert', clip: made.element as never, at: Math.round(startMs) / 1000, track: beside }], track: beside, startMs, durMs: made.durMs };
-  }
-  const insert: Op = { op: 'insert', clip: made.element as never, at: Math.round(startMs) / 1000, track };
-  /* at the very end nothing follows: no room to make */
-  const after = clips.some((c) => c.endMs > startMs + TOUCH_MS);
-  const room = after && !roomy && mode !== 'place' ? planRoom(model, [{ track, startMs, endMs: startMs + made.durMs }], { mode, ...switches }).ops : [];
-  return { ops: [insert, ...room], track, startMs, durMs: made.durMs };
+  const mode: EditMode | 'place' = spec.mode ?? (magnetOn(model, trackIndex, switches.magnet) ? 'insert' : 'place');
+  if (!spec.mode && mode === 'insert' && trackIndex != null) startMs = insertPointOn(model, trackIndex, startMs, startMs);
+
+  /* ── the plan ── */
+  const tracks: PlacementTrack[] = model.map((track) => ({
+    index: track.index,
+    role: isSoundTrack(track.role) ? 'audio' : 'video',
+    ...(track.locked ? { locked: true } : {}),
+  }));
+  /* a new track is not in the model yet: it takes the clip with nothing there to push or cut */
+  if (opened != null && !tracks.some((track) => track.index === opened)) tracks.push({ index: opened, role });
+  const clips: PlacementClip[] = model.flatMap((track) => track.clips.map((clip) => ({
+    id: clip.id,
+    track: track.index,
+    startMs: clip.startMs,
+    endMs: clip.endMs,
+    inMs: clip.inMs,
+    speed: clip.speed,
+    ...(clip.still ? { still: true } : {}),
+  })));
+  const atMs = Math.round(startMs);
+  const durationMs = Math.max(1, made.durMs);
+  /* a new track is the target too: it takes the clip with nothing there to push or cut */
+  const targetTrack = opened ?? trackIndex;
+  /* D2: an overlap stays on the track only when the runtime will fade exactly this one (crossfade-place) */
+  const stay = mode === 'place' && trackIndex != null && crossfadeOverlapOf(
+    (model.find((track) => track.index === trackIndex)?.clips ?? []).map((clip) => ({ id: clip.id, startMs: clip.startMs, endMs: clip.endMs })),
+    atMs, atMs + durationMs, spec.facts, spec.added,
+  ) != null;
+  const result = mode === 'place'
+    ? planDrop({ tracks, clips, role, atMs, durationMs, targetTrack, stay, allowAutoCrossfade: stay })
+    : planPlacement({ tracks, clips, role, mode, atMs, durationMs, targetTrack });
+  if (!result.ok) return { error: result.reason === 'locked' ? 'locked' : 'not-clip' };
+  const plan = result.plan;
+
+  /* a new track opens where the document opens one beside the role's own (newTrackSide), not at the plan's placeholder */
+  const createdIndex = opened ?? (typeof plan.track === 'object' ? newTrackSide(roleAnchor(model, role), role) : null);
+  const track: TrackDest = opened != null ? { insert: opened } : typeof plan.track === 'number' ? plan.track : { insert: createdIndex! };
+  /* a clip whose timing is a speed curve or a remap cannot be cut by the scalar plan: the timeline's own room keeps it */
+  const ops = cutsCurvedClip(model, plan) && typeof track === 'number'
+    ? [
+        { op: 'insert', clip: made.element as never, at: Math.round(plan.startMs) / 1000, track } as Op,
+        ...planRoom(model, [{ track, startMs: plan.startMs, endMs: plan.startMs + made.durMs }], { mode: plan.mode === 'overwrite' ? 'overwrite' : 'insert', ...switches }).ops,
+      ]
+    : placementOps(plan, made.element, createdIndex);
+  const preview = placementPreview(plan, createdIndex);
+  return { ops, track, startMs: plan.startMs, durMs: made.durMs, preview: { ...preview, crossfade: stay || preview.crossfade } };
 }

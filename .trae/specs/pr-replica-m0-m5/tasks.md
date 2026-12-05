@@ -249,7 +249,7 @@
   - 验证：`pnpm --filter hhai-studio typecheck` exit 0；`source-patch.test.ts` + `SourcePatch.test.ts` 5/5 pass、0 fail、0 skipped（后者断言 SourcePreview/ProjectView/Timeline 的接线，含 `track` 先于时间轴目标轨、锁定先判）。
 
 ## Task M2-2: 插入/覆盖接入时间轴与 undo
-- **Status**: `pending`
+- **Status**: `completed`
 - **Priority**: high
 - **Depends On**: M2-1
 - **Description**:
@@ -258,6 +258,12 @@
 - **Test Requirements**:
   - `rule` TR-M2-2.1: 插入、覆盖、拖放默认规则及锁定提示的组件/E2E 测试通过；执行后的轨道数据与计划一致。
   - `rule` TR-M2-2.2: 插入撤销恢复所有推移，覆盖撤销恢复被截断/移除片段，后续片段位置符合 D1。
+- **Completion Evidence**:
+  - 计划成为唯一来源：`lib/media-place.ts` 改为用 `lib/timeline/placement.ts` 的 `planPlacement`/`planDrop` 规划（目标轨、锁定拒绝、插入推移、覆盖移除/截断/punch、D2 例外），`lib/timeline/placement-ops.ts` 把 `PlacementOp` 转成 film.html 的 `insert/move/remove/split/props`：分割与尾段推移合并为一个 `split`（新 id 由 ops.mjs 生成，避免引用不存在的 `~b`），punch 映射为保留首尾的 `split`，trim 只写变化的 `at/start/end`；新建轨按文档 `newTrackSide` 打开（不再用计划的 max+1 占位）。
+  - `planDrop` 新增 `stay` 选项：调用方已用 `crossfadeOverlapOf` 对齐运行时淡化规则时保留同轨，多段重叠的合法淡化不再被误判为新轨；`media-place` 对全部角色轨锁定的声音返回 `locked`，不再静默新建轨。
+  - 预览带：`Timeline` 新增 `placementPreviewFor` 与 `AssetHint.placement`，拖动时渲染 `data-placement-preview`（`data-placement-mode/track/new-track/pushes/replaces/crossfade`，锁定时 `data-placement-locked-label`），文案见 i18n `timeline.placePreview`（en/zh-CN）。`ProjectView` 的同一 `placementPreviewFor` 用 `placeMedia` 计算，并让普通拖放（非 Saved/组/导入）直接执行 `placed.ops`，`openAt` 对应落点新轨；整批仍是一次 `edit`，一步 undo。
+  - 验证：`pnpm --filter hhai-studio typecheck` exit 0（`apps/desktop/.release/artifacts/M2-2-typecheck-20261205.log`）；相关 268 项测试 pass 268 / fail 0 / skipped 0（`M2-2-tests-20261205.log`，含 components、timeline-edit/drag、asset-timeline、placement、media-place、editor/undo）。
+  - 新增测试：`lib/timeline/placement-ops.test.ts` 7 项覆盖插入推移与 preview 计数、覆盖 D1（后续片段 `at` 不变）、拖放新轨索引、交叉淡化带、锁定/全锁拒绝、插入与覆盖 undo 全部还原（`editor/undo.ts` 的 `inverse` 走真实历史逆操作）；`components/PlacementPreview.test.ts` 3 项断言 Timeline 预览带字段、ProjectView 接线、media-place 使用 placement 计划。
 
 ## Task M2-3: 编辑点过渡模型、UI 与 xfade 导出
 - **Status**: `pending`

@@ -368,9 +368,12 @@ export function planPlacement(request: PlacementRequest): PlacementResult {
 /**
  * The default drop rule: nothing is cut. A free spot takes the clip; an overlap stays on the track only when it is
  * the automatic-crossfade exception, otherwise the clip opens a lane beside.
+ *
+ * `stay` is the caller's own D2 answer, already checked against the runtime's fade rule (lib/crossfade-place): the
+ * overlap is one the runtime will fade, so the clip keeps the track even when more than one clip is overlapped.
  */
 export function planDrop(
-  request: Omit<PlacementRequest, 'mode'> & { mode?: 'place' },
+  request: Omit<PlacementRequest, 'mode'> & { mode?: 'place'; stay?: boolean },
 ): PlacementResult {
   const failure = validate({ ...request, mode: 'insert' });
   if (failure) return failure;
@@ -396,6 +399,8 @@ export function planDrop(
       clip.endMs > atMs + TOUCH_MS,
   );
   if (!overlapping.length) return { ok: true, plan };
+  /* the caller has already matched this overlap to the runtime's own fade rule */
+  if (request.stay) return { ok: true, plan };
   const crossfadeOn = request.allowAutoCrossfade !== false;
   if (crossfadeOn && overlapping.length === 1) {
     const other = overlapping[0]!;

@@ -132,6 +132,7 @@ import { curveSourceMs } from '@/lib/curve-timing';
 import { makeTimeRemap, sampleTimeRemap, timeRemapDuration } from '../../../../src/time-remap.mjs';
 import { timeRemapBlockEligibility, timeRemapSourceLength } from '@/lib/time-remap-overlay.ts';
 import { swapPreviewKey } from '@/lib/swap-intent';
+import type { PlacementPreview } from '@/lib/timeline/placement-ops';
 import { THUMB_CELL_PX } from '@/lib/thumb-cache';
 import { switchesOf, useTimelinePrefs, writeTimelinePref } from '@/lib/timeline-prefs';
 import { copyRemapToClipboard, useTimeRemapClipboard } from '@/lib/time-remap-clipboard';
@@ -537,6 +538,8 @@ type AssetHint = AssetDropPreview & {
   editMode: EditMode | undefined;
   /** Where the clips the drop pushes or cuts are drawn meanwhile, by block id; null: it goes. */
   ghosts: ReadonlyMap<string, { startMs: number; endMs: number } | null>;
+  /** The placement plan's own answer, for the band: target, mode, pushes, replaces (M2-2). */
+  placement: PlacementPreview | null;
 };
 
 function sameAssetHint(a: AssetHint | null, b: AssetHint | null): boolean {
@@ -552,7 +555,15 @@ function sameAssetHint(a: AssetHint | null, b: AssetHint | null): boolean {
     && a.title === b.title
     && a.blockKind === b.blockKind
     && a.snapGuideMs === b.snapGuideMs
-    && a.editMode === b.editMode;
+    && a.editMode === b.editMode
+    && a.placement?.mode === b.placement?.mode
+    && a.placement?.track === b.placement?.track
+    && a.placement?.newTrackAt === b.placement?.newTrackAt
+    && a.placement?.startMs === b.placement?.startMs
+    && a.placement?.endMs === b.placement?.endMs
+    && a.placement?.pushes === b.placement?.pushes
+    && a.placement?.replaces === b.placement?.replaces
+    && a.placement?.crossfade === b.placement?.crossfade;
 }
 
 /** The cuts on a row: the clips that touch, end to start, in order. */
@@ -865,6 +876,12 @@ export interface TimelineProps {
    * only arrives after it is taken, so the writer re-checks the landing with those same inputs and the real facts.
    */
   onDropAsset?: (file: ResourceDragItem, target: AssetDropTarget, atMs: number, hit?: AssetLaneHit | null, edit?: EditMode) => Promise<string | null>;
+  /**
+   * What the placement plan says a drop will do, for the band shown while dragging (M2-2): the track it lands on or
+   * the new one it opens, insert / overwrite / place, and how many clips it pushes or replaces. The drop itself asks
+   * for the same plan. Null: no band.
+   */
+  placementPreviewFor?: (file: ResourceDragItem, atMs: number, docIndex: number | null, mode: EditMode | undefined, newTrackAt: number | null) => PlacementPreview | null;
   /**
    * What goes on a clip or a cut rather than on a track (a drag's `apply`, lib/library): a look dropped on a clip (its
    * block id), a fade on the cut nearest where it was let go. Null = done.
@@ -1203,6 +1220,7 @@ export const Timeline = React.memo(function Timeline({
   onPaste,
   onExportBlock,
   onDropAsset,
+  placementPreviewFor,
   onApplyDrop,
   onDropFiles,
   onBrushPlace,
@@ -2812,19 +2830,24 @@ export const Timeline = React.memo(function Timeline({
       }
     }
     const moved = startMs !== preview.startMs;
+    /* the band's answer comes from the same placement plan the drop will be written from */
+    const placement = placementPreviewFor
+      ? placementPreviewFor(file, startMs, preview.newTrack ? null : docIndex ?? null, editMode, preview.newTrack ? preview.docAt : null)
+      : null;
     return {
       ...preview,
       startMs,
       endMs: startMs + preview.endMs - preview.startMs,
       editMode,
       ghosts,
+      placement,
       /* the guide only when release lands right there: not for a new track, a refused spot or an insert moved to a
          cut (same rule as moving clips) */
       snapGuideMs: snapped.target && !preview.newTrack && !preview.error && !moved
         ? snapped.target.ms
         : null,
     };
-  }, [allBlocks, dropAt, dropFacts, dropMsAtClientX, laneHitAtY, onEditOps, tracks]);
+  }, [allBlocks, dropAt, dropFacts, dropMsAtClientX, laneHitAtY, onEditOps, placementPreviewFor, tracks]);
 
   /* the clip a file let go here takes the place of something in: with ⇧ any, else one that takes a file in (dropInto) */
   const replaceTargetAt = React.useCallback((clientX: number, clientY: number, shift: boolean): string | null => {
@@ -5646,6 +5669,36 @@ export const Timeline = React.memo(function Timeline({
                         pxPerMs={pxPerMs}
                       />
                     ))}
+                  </div>
+                ) : null}
+                {/* the placement plan's band: what a release will do, where (M2-2) */}
+                {assetHint?.placement ? (
+                  <div
+                    data-placement-preview=""
+                    data-placement-mode={assetHint.placement.mode}
+                    data-placement-track={assetHint.placement.newTrackAt == null ? assetHint.placement.track ?? '' : ''}
+                    data-placement-new-track={assetHint.placement.newTrackAt ?? ''}
+                    data-placement-pushes={assetHint.placement.pushes}
+                    data-placement-replaces={assetHint.placement.replaces}
+                    data-placement-crossfade={assetHint.placement.crossfade ? 'true' : 'false'}
+                    data-placement-locked={assetHint.placement.locked ? 'true' : 'false'}
+                    className="pointer-events-none absolute z-[61] flex items-center gap-1.5 whitespace-nowrap rounded-[4px] px-2 py-1 text-[11px]"
+                    style={{
+                      left: Math.max(0, assetHint.startMs * pxPerMs),
+                      top: Math.max(0, (assetHint.newTrack ? laneBoundaryY(tracks, assetHint.laneIndex, padTop) : trackSlotTop(tracks, assetHint.laneIndex, padTop)) - 24),
+                      background: 'var(--bg-raised)',
+                      color: assetHint.error || assetHint.placement.locked ? 'var(--err)' : 'var(--text)',
+                      border: '1px solid var(--border-strong)',
+                      boxShadow: 'var(--shadow-sm)',
+                    }}
+                    aria-hidden
+                  >
+                    <span data-placement-mode-label="" style={{ color: 'var(--accent)' }}>{t(`timeline.placePreview.${assetHint.placement.mode}`)}</span>
+                    <span data-placement-track-label="">{assetHint.placement.newTrackAt != null ? t('timeline.placePreview.newTrack') : assetHint.lane ?? (assetHint.placement.track != null ? `T${assetHint.placement.track}` : '')}</span>
+                    {assetHint.placement.pushes ? <span data-placement-pushes-label="">· {t('timeline.placePreview.pushes').replace('{n}', String(assetHint.placement.pushes))}</span> : null}
+                    {assetHint.placement.replaces ? <span data-placement-replaces-label="">· {t('timeline.placePreview.replaces').replace('{n}', String(assetHint.placement.replaces))}</span> : null}
+                    {assetHint.placement.crossfade ? <span data-placement-crossfade-label="">· {t('timeline.placePreview.crossfade')}</span> : null}
+                    {assetHint.error || assetHint.placement.locked ? <span data-placement-locked-label="">· {t('timeline.placePreview.locked')}</span> : null}
                   </div>
                 ) : null}
                 {/* while trimming, rolling, slipping or sliding: how far, beside the edge in hand */}
