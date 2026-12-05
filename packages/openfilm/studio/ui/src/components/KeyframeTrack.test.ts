@@ -54,12 +54,28 @@ test('Shift and a lane drag select several frames, and a picked drag moves them 
   assert.match(source, /data-keyframe-picked=/);
 });
 
-test('the playhead snaps and the header navigates between frames', () => {
-  assert.match(source, /snapAt\(at, \[onPlayhead\], 6 \/ pxPerMs\)/);
+test('the playhead and other frames snap, and the header navigates between frames', () => {
+  assert.match(source, /const targets = \[onPlayhead\]/);
+  assert.match(source, /snapAt\(at, targets, 6 \/ pxPerMs \/ 1000\)/);
   assert.match(source, /neighborAt\(channel\.points/);
   assert.match(source, /data-keyframe-nav="prev"/);
   assert.match(source, /data-keyframe-nav="next"/);
   assert.match(source, /event\.key === 'ArrowRight' \? 1 : -1/);
+  /* the lane draws above the clip blocks, so a real pointer reaches a frame and the graph */
+  assert.match(source, /data-keyframe-track="" className="relative z-20/);
+  const graph = readFileSync(new URL('./ValueGraphEditor.tsx', import.meta.url), 'utf8');
+  assert.match(graph, /data-value-graph=\{mode\} className="relative z-30/);
+});
+
+test('the lane converts its seconds to the timeline’s milliseconds, so a frame lands where it plays', () => {
+  assert.match(source, /const x = \(point\.at \* 1000 - leftMs\) \* pxPerMs/);
+  assert.match(source, /filmSecondsOf\(clip, channel\.clock, box\.from\) \* 1000 - leftMs/);
+  assert.match(source, /atOf = \(clientX: number\): number => channelSecondsOf\(clip, channel\.clock, \(leftMs \+ \(clientX - rect\.left\) \/ pxPerMs\) \/ 1000\)/);
+  assert.match(source, /before\.points\[index\]!\.at \+ \(ev\.clientX - startX\) \/ pxPerMs \/ 1000/);
+  /* the graph opens in a fixed portal above the lane, so no canvas pane over the timeline can cover it */
+  assert.match(source, /data-keyframe-graph-panel=""/);
+  assert.match(source, /createPortal\(/);
+  assert.match(source, /position: 'fixed', left: panel\.left, bottom: panel\.bottom/);
 });
 
 test('double-click opens a value/rate graph for any channel, and its drag is one commit', () => {
@@ -74,6 +90,8 @@ test('double-click opens a value/rate graph for any channel, and its drag is one
   assert.match(graph, /if \(next\) onCommit\(next\)/);
   assert.match(graph, /data-graph-point=\{point\.index\}/);
   assert.match(graph, /graphSamples\(shown, mode, range/);
+  /* the panel is keyed by channel and point, never by the point's second: a drag must not remount it (and reset its mode) */
+  assert.match(source, /<ValueGraphEditor key=\{`\$\{shown\.key\}:\$\{curve\}`\}/);
 });
 
 test('each lane has an animation switch that keeps its frames, and a clear that is its own edit', () => {

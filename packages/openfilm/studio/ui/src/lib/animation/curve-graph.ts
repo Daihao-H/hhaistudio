@@ -77,7 +77,9 @@ export function graphRangeOf(channel: KeyframeChannel, mode: GraphMode): GraphRa
   let min = Math.min(...values);
   let max = Math.max(...values);
   if (!Number.isFinite(min) || !Number.isFinite(max)) { min = 0; max = 1; }
-  if (max - min < 1e-6) { min -= 1; max += 1; }
+  /* A near-flat channel still gets a window to draw in: the span it has is noise (a sampled rate jitters by far less
+     than the value it is taken from), so it is read against the numbers themselves, not as an absolute epsilon. */
+  if (max - min <= Math.max(1e-6, Math.abs(min) * 1e-3, Math.abs(max) * 1e-3)) { min -= 1; max += 1; }
   const pad = (max - min) * 0.1;
   return { from: first, to, min: min - pad, max: max + pad };
 }
@@ -95,37 +97,45 @@ export function graphSamples(
   return out;
 }
 
-/** The frames as graph points: a drag starts from these, and they are the only things a person moves. */
-export function graphPoints(channel: KeyframeChannel, range: GraphRange, width: number, height: number): GraphPoint[] {
-  return channel.points.map((point, index) => ({
-    index,
-    at: point.at,
-    value: point.value,
-    x: graphX(range, point.at, width),
-    y: graphY(range, point.value, height),
-  }));
+/** The frames as graph points: a drag starts from these, and they are the only things a person moves. A rate graph
+ *  draws a frame where its rate sits, not where its value does: the value axis is a derivative there. */
+export function graphPoints(
+  channel: KeyframeChannel, mode: GraphMode, range: GraphRange, width: number, height: number,
+): GraphPoint[] {
+  return channel.points.map((point, index) => {
+    const value = mode === 'value' ? point.value : rateAt(channel, point.at);
+    return {
+      index,
+      at: point.at,
+      value: point.value,
+      x: graphX(range, point.at, width),
+      y: graphY(range, value, height),
+    };
+  });
 }
 
 /**
  * One frame moved by a pointer's offset: its second stays between its neighbours (and inside the clip when the caller
- * gives bounds), its value stays inside the channel's own range. Pure: the caller draws the result and commits it once
- * on release, so a drag is one undo.
+ * gives bounds), its value stays inside the channel's own range. On a rate graph the vertical axis is the slope, not a
+ * value a frame holds, so a drag there moves the frame in time only. Pure: the caller draws the result and commits it
+ * once on release, so a drag is one undo. A pointer offset that changes nothing gives the channel back as it was.
  */
 export function dragGraphPoint(
   channel: KeyframeChannel, index: number, dx: number, dy: number, range: GraphRange, width: number, height: number,
-  bounds: { minAt?: number; maxAt?: number } = {},
+  bounds: { minAt?: number; maxAt?: number; mode?: GraphMode } = {},
 ): KeyframeChannel {
   const point = channel.points[index];
   if (!point) return channel;
   const span = range.to - range.from || 1;
   const dt = width > 0 ? (dx / width) * span : 0;
-  const dv = height > 0 ? -(dy / height) * (range.max - range.min) : 0;
+  const dv = bounds.mode === 'rate' || height <= 0 ? 0 : -(dy / height) * (range.max - range.min);
   const previous = channel.points[index - 1]?.at;
   const next = channel.points[index + 1]?.at;
   const lo = Math.max(bounds.minAt ?? 0, previous != null ? previous + 0.001 : -Infinity);
   const hi = Math.min(bounds.maxAt ?? Infinity, next != null ? next - 0.001 : Infinity);
   const at = hi >= lo ? round(clamp(point.at + dt, lo, hi), 3) : point.at;
   const value = round(clamp(point.value + dv, channel.min, channel.max), 4);
+  if (at === point.at && value === point.value) return channel;
   return {
     ...channel,
     points: channel.points.map((each, i) => (i === index ? { ...each, at, value } : each)),

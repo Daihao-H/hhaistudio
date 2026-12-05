@@ -1,5 +1,6 @@
 /** One timeline lane for every keyframed value of the selected clip, drawn on the film clock. */
 import * as React from 'react';
+import { createPortal } from 'react-dom';
 import { ChevronLeft, ChevronRight, Diamond, Power } from 'lucide-react';
 import { useT } from '@/i18n';
 import {
@@ -49,6 +50,9 @@ export function KeyframeTrack({
   const [draft, setDraft] = React.useState<KeyframeChannel | null>(null);
   const [menu, setMenu] = React.useState<{ x: number; y: number; index: number } | null>(null);
   const [curve, setCurve] = React.useState<number | null>(null);
+  /** Where the graph opens: a fixed panel above the lane, so a canvas pane over the timeline cannot cover it. */
+  const [panel, setPanel] = React.useState<{ left: number; bottom: number } | null>(null);
+  const root = React.useRef<HTMLDivElement | null>(null);
   const [error, setError] = React.useState<string | null>(null);
   /** The frames a group edit acts on, by index on the shown channel (plan M1-7). */
   const [picked, setPicked] = React.useState<number[]>([]);
@@ -58,11 +62,22 @@ export function KeyframeTrack({
   const shown = draft ?? selected;
 
   React.useEffect(() => {
-    setDraft(null); setMenu(null); setCurve(null); setError(null); setPicked([]); setBox(null);
+    setDraft(null); setMenu(null); setCurve(null); setError(null); setPicked([]); setBox(null); setPanel(null);
     drag.current?.cancel(); drag.current = null;
     boxDrag.current?.cancel(); boxDrag.current = null;
   }, [loc, active?.key]);
   React.useEffect(() => () => { drag.current?.cancel(); boxDrag.current?.cancel(); }, []);
+
+  const openCurve = (index: number): void => {
+    const rect = root.current?.getBoundingClientRect();
+    if (rect) {
+      setPanel({
+        left: Math.max(8, Math.min(rect.left + 8, window.innerWidth - 316)),
+        bottom: Math.max(8, window.innerHeight - rect.top),
+      });
+    }
+    setCurve(index);
+  };
 
   const commit = React.useCallback(async (channel: KeyframeChannel) => {
     const why = await onCommit(channel);
@@ -86,7 +101,7 @@ export function KeyframeTrack({
   const boundsOf = (channel: KeyframeChannel): { minAt: number; maxAt: number } => {
     const time = clip.time ?? [];
     const min = channel.clock === 'source' && Number.isFinite(time[0]) ? time[0]! : channel.clock === 'film' && typeof clip.at === 'number' ? clip.at : 0;
-    return { minAt: min, maxAt: limitOf(channel) - 0.001 };
+    return { minAt: min, maxAt: limitOf(channel) };
   };
   const remove = React.useCallback(async (channel: KeyframeChannel, indexes: readonly number[]) => {
     const next = deleteSelection(channel, indexes);
@@ -98,7 +113,7 @@ export function KeyframeTrack({
   const paste = React.useCallback(async (channel: KeyframeChannel) => {
     if (!clipboard?.length || channel.kind === 'pan') return;
     const at = Math.round(Math.max(boundsOf(channel).minAt, Math.min(boundsOf(channel).maxAt,
-      channelSecondsOf(clip, channel.clock, playheadMs))) * 1000) / 1000;
+      channelSecondsOf(clip, channel.clock, playheadMs / 1000))) * 1000) / 1000;
     /* a cubic bezier is a transform or effect rule; the other models would read it as linear, so it is not pasted */
     const usable = clipboard.map((point) => {
       if ((channel.kind === 'speed' || channel.kind === 'volume') && point.ease?.startsWith('cubic-bezier(')) {
@@ -133,7 +148,7 @@ export function KeyframeTrack({
 
   /* Plan M1-7: navigation lands on the channel's neighbouring frame, from the playhead or the picked one. */
   const navigate = (channel: KeyframeChannel, direction: 1 | -1, from?: number): void => {
-    const at = neighborAt(channel.points, from ?? channelSecondsOf(clip, channel.clock, playheadMs), direction);
+    const at = neighborAt(channel.points, from ?? channelSecondsOf(clip, channel.clock, playheadMs / 1000), direction);
     if (at == null) return;
     const index = channel.points.findIndex((point) => Math.abs(point.at - at) <= 0.0005);
     if (index < 0) return;
@@ -190,10 +205,18 @@ export function KeyframeTrack({
     const move = (ev: PointerEvent): void => {
       if (!moved && Math.abs(ev.clientX - startX) < 3) return;
       moved = true;
-      const onPlayhead = channelSecondsOf(clip, channel.clock, playheadMs);
-      let at = before.points[index]!.at + (ev.clientX - startX) / pxPerMs;
-      /* a frame that comes within six pixels of the playhead lands on it */
-      at = snapAt(at, [onPlayhead], 6 / pxPerMs);
+      const onPlayhead = channelSecondsOf(clip, channel.clock, playheadMs / 1000);
+      /* the playhead and every other frame the lane draws (the dragged one excepted) are the snap targets */
+      const targets = [onPlayhead];
+      for (const each of channels) {
+        each.points.forEach((point, i) => {
+          if (each.key === channel.key && i === index) return;
+          targets.push(channelSecondsOf(clip, channel.clock, filmSecondsOf(clip, each.clock, point.at)));
+        });
+      }
+      let at = before.points[index]!.at + (ev.clientX - startX) / pxPerMs / 1000;
+      /* a frame that comes within six pixels of one lands on it */
+      at = snapAt(at, targets, 6 / pxPerMs / 1000);
       if (index === 0 && channel.kind === 'volume') at = 0;
       next = moveGroup(before, group, at - before.points[index]!.at, boundsOf(channel));
       setDraft(next);
@@ -220,7 +243,7 @@ export function KeyframeTrack({
     if (event.button !== 0 || disabled) return;
     if ((event.target as HTMLElement).closest('[data-keyframe-point]')) return;
     const rect = event.currentTarget.getBoundingClientRect();
-    const atOf = (clientX: number): number => channelSecondsOf(clip, channel.clock, leftMs + (clientX - rect.left) / pxPerMs);
+    const atOf = (clientX: number): number => channelSecondsOf(clip, channel.clock, (leftMs + (clientX - rect.left) / pxPerMs) / 1000);
     const from = atOf(event.clientX);
     const additive = event.shiftKey;
     let latest = { from, to: from };
@@ -270,7 +293,7 @@ export function KeyframeTrack({
 
   if (!channels.length) return null;
   return (
-    <div data-keyframe-track="" className="relative shrink-0 border-t bg-[var(--bg-panel)]" style={{ borderColor: 'var(--border)' }}>
+    <div ref={root} data-keyframe-track="" className="relative z-20 shrink-0 border-t bg-[var(--bg-panel)]" style={{ borderColor: 'var(--border)' }}>
       <div className="flex h-5 items-center gap-2 px-2 text-[10px] text-[var(--text-muted)]" style={{ background: 'var(--bg-field)' }}>
         <Diamond size={9} className="text-[var(--accent)]" />
         <span className="font-medium">{t('timeline.keyframe.title')}</span>
@@ -316,13 +339,13 @@ export function KeyframeTrack({
                 data-keyframe-lane={channel.key} onPointerDown={(event) => startBox(event, channel)}>
                 <div className="absolute inset-y-0 w-px bg-[var(--text)] opacity-60" style={{ left: (playheadMs - leftMs) * pxPerMs }} />
                 {box?.key === channel.key ? (() => {
-                  const a = (filmSecondsOf(clip, channel.clock, box.from) - leftMs) * pxPerMs;
-                  const b = (filmSecondsOf(clip, channel.clock, box.to) - leftMs) * pxPerMs;
+                  const a = (filmSecondsOf(clip, channel.clock, box.from) * 1000 - leftMs) * pxPerMs;
+                  const b = (filmSecondsOf(clip, channel.clock, box.to) * 1000 - leftMs) * pxPerMs;
                   return <div data-keyframe-box="" className="pointer-events-none absolute inset-y-0 border-x bg-[color-mix(in_srgb,var(--accent)_18%,transparent)]"
                     style={{ left: Math.min(a, b), width: Math.abs(b - a), borderColor: 'var(--accent)' }} />;
                 })() : null}
                 {points.map((point, index) => {
-                  const x = (point.at - leftMs) * pxPerMs;
+                  const x = (point.at * 1000 - leftMs) * pxPerMs;
                   if (x < -8 || x > widthMs * pxPerMs + 8) return null;
                   const isPicked = picked.includes(index);
                   return (
@@ -331,7 +354,7 @@ export function KeyframeTrack({
                       aria-pressed={isPicked} aria-label={`${channel.label} ${point.at.toFixed(2)}s`}
                       onPointerDown={(event) => startDrag(event, channel, index)}
                       onDoubleClick={(event) => {
-                        event.preventDefault(); event.stopPropagation(); selectPoint(channel, index); setCurve(index);
+                        event.preventDefault(); event.stopPropagation(); selectPoint(channel, index); openCurve(index);
                       }}
                       onContextMenu={(event) => { event.preventDefault(); event.stopPropagation(); selectPoint(channel, index); setMenu({ x: event.clientX, y: event.clientY, index }); }}
                       className={`absolute top-1/2 flex h-4 w-3 -translate-x-1/2 -translate-y-1/2 items-center justify-center ${
@@ -346,12 +369,20 @@ export function KeyframeTrack({
           );
         })}
       </div>
-      {curve != null && shown ? (
-        <div className="space-y-2 border-t p-2" style={{ borderColor: 'var(--border)' }}>
-          <ValueGraphEditor key={`${shown.key}:${shown.points[curve]!.at}`} channel={shown} {...boundsOf(shown)}
-            onClose={() => setCurve(null)} onCommit={(next) => { setDraft(null); void commit(next); }} />
+      {curve != null && shown && panel ? createPortal(
+        <div data-keyframe-graph-panel=""
+          style={{
+            position: 'fixed', left: panel.left, bottom: panel.bottom, width: 300, maxWidth: 'calc(100vw - 16px)',
+            zIndex: 80, maxHeight: Math.max(140, window.innerHeight - panel.bottom - 24),
+          }}
+          className="space-y-2 overflow-y-auto rounded-[6px] border bg-[var(--bg-panel)] p-2 shadow-lg"
+          onPointerDown={(event) => event.stopPropagation()}>
+          {/* keyed by the channel and the point's place on it, not by its second: a drag that moves the frame must not
+              remount the panel (it would drop the graph's value/rate mode back to value) */}
+          <ValueGraphEditor key={`${shown.key}:${curve}`} channel={shown} {...boundsOf(shown)}
+            onClose={() => { setCurve(null); setPanel(null); }} onCommit={(next) => { setDraft(null); void commit(next); }} />
           {shown.kind === 'transform' || shown.kind === 'effect' ? (
-            <CurveEditor key={`${shown.key}:${shown.points[curve]!.at}:curve`} point={effectPointOf(shown.points[curve]!)}
+            <CurveEditor key={`${shown.key}:${curve}:curve`} point={effectPointOf(shown.points[curve]!)}
               onEasing={(value) => {
                 const next = { ...shown, points: shown.points.map((point, i) => i === curve ? {
                   ...point, ease: value.curve ? `cubic-bezier(${value.curve.join(', ')})` : value.ease ?? 'linear',
@@ -359,7 +390,8 @@ export function KeyframeTrack({
                 setDraft(next); void commit(next);
               }} />
           ) : null}
-        </div>
+        </div>,
+        document.body,
       ) : null}
       {menu ? <ContextMenu x={menu.x} y={menu.y} items={menuItems} onClose={() => setMenu(null)} /> : null}
     </div>

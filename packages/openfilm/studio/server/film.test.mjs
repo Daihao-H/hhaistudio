@@ -34,6 +34,23 @@ test('a clip is found by its id wherever the agent moved it', async () => {
   assert.equal(doc.tracks[0].clips[0].volume, undefined, 'the other clip is untouched');
 });
 
+test('clearing a clip’s last animation removes the style instead of writing an empty one', async () => {
+  const root = folder({
+    stage: { w: 1920, h: 1080 },
+    tracks: [{ clips: [{ src: 'a.html', id: 'a', style: 'animation: a--scale 2s linear both' }] }],
+    keyframes: { 'a--scale': '0% { scale: 1 } 100% { scale: 2 }' },
+  });
+  const base = (await readProjectFilm(root)).rev;
+  const { doc } = await editProjectFilm(root, base, [{ op: 'props', edits: [{ clip: 'a', prop: 'style', value: null }] }]);
+  assert.equal(doc.tracks[0].clips[0].style, undefined, 'the attribute is gone');
+  assert.equal(onDisk(root).tracks[0].clips[0].style, undefined);
+  /* an empty declaration list is what the document refuses: removing the attribute is the lane’s clear */
+  await assert.rejects(
+    editProjectFilm(root, null, [{ op: 'props', edits: [{ clip: 'a', prop: 'style', value: '' }] }]),
+    (e) => e instanceof EditError && /style/.test(e.message),
+  );
+});
+
 test('an edit naming a clip the agent removed fails whole, and the file is left as it was', async () => {
   const root = folder(film([{ src: 'a.html', id: 'a' }, { src: 'b.html', id: 'b', at: 3 }]));
   const base = (await readProjectFilm(root)).rev;

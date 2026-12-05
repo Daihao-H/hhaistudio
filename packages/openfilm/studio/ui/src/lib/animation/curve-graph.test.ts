@@ -28,7 +28,7 @@ test('a value graph draws the curve the channel evaluates, at the graph’s own 
     assert.ok(sample.y >= 0 && sample.y <= 100);
   }
   /* the second frame sits at the right edge, its value above the first's */
-  const points = graphPoints(scale, range, 200, 100);
+  const points = graphPoints(scale, 'value', range, 200, 100);
   assert.equal(points[0]!.x, 0);
   near(points[1]!.x, 200);
   assert.ok(points[1]!.y < points[0]!.y, 'a larger value is higher on the graph');
@@ -53,6 +53,25 @@ test('a graph window of one value still has height, so a flat curve draws on a l
   near(graphY(range, 2, 100), 50, 'a value at the middle of the window draws at the middle');
   const rate = graphRangeOf(flat, 'rate');
   assert.ok(rate.max > rate.min);
+  /* a span far smaller than the numbers it sits between is noise: read against them, not against an absolute epsilon */
+  const noisy = channel([{ at: 0, value: 0.4999878 }, { at: 2, value: 0.5000158 }]);
+  const window = graphRangeOf(noisy, 'value');
+  assert.ok(window.max - window.min > 0.5, 'a noisy flat curve still opens a window to draw in');
+});
+
+test('a rate graph draws each frame at its slope, inside the canvas', () => {
+  const rising = channel([{ at: 0, value: 0 }, { at: 1, value: 2 }, { at: 2, value: 4 }]);
+  const range = graphRangeOf(rising, 'rate');
+  for (const point of graphPoints(rising, 'rate', range, 200, 100)) {
+    assert.ok(point.y >= 0 && point.y <= 100, `a rate point stays on the canvas: ${point.y}`);
+  }
+  /* a rate graph's vertical axis is a derivative: a vertical drag writes no value, a sideways drag moves the frame */
+  const still = dragGraphPoint(rising, 1, 0, -40, range, 200, 100, { mode: 'rate' });
+  assert.equal(still, rising);
+  const sideways = dragGraphPoint(rising, 1, 25, 0, range, 200, 100, { mode: 'rate' });
+  near(sideways.points[1]!.at, 1.25);
+  assert.equal(sideways.points[1]!.value, 2);
+  assert.equal(dragGraphPoint(rising, 1, 0, 0, range, 200, 100), rising, 'a press without a move is not an edit');
 });
 
 test('a drag moves one frame in time and value, keeping it between its neighbours and inside the channel', () => {

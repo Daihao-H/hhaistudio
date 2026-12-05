@@ -43,6 +43,8 @@ test('ProjectView supplies the transform host and fixed-card keyframe bridge', (
   assert.match(project, /keyframeClip: \(loc\) =>/);
   assert.match(project, /commitKeyframe: \(loc, channel\) =>/);
   assert.match(project, /commitKeyframeChannel\(block, channel\)\.then\(\(err\) => \{ if \(err\) toast\.showError\(err\); \}\)/);
+  /* a cleared animation leaves no declarations: the write removes the attribute instead of sending "" */
+  assert.match(project, /prop === 'style' && value === '' \? null : value/);
 });
 
 test('the animation switch is wired on the inspector, the parameter and the effect card', () => {

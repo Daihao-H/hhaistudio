@@ -2681,7 +2681,10 @@ export const Timeline = React.memo(function Timeline({
   React.useEffect(() => {
     const onDown = (e: PointerEvent): void => {
       const root = scrollRef.current?.closest('[data-timeline]');
-      activeRef.current = Boolean(root && e.target instanceof Node && root.contains(e.target));
+      const target = e.target;
+      /* the keyframe graph's panel is a portal on the body, still the timeline's own */
+      const inGraph = target instanceof Element && Boolean(target.closest('[data-keyframe-graph-panel]'));
+      activeRef.current = inGraph || Boolean(root && target instanceof Node && root.contains(target));
     };
     window.addEventListener('pointerdown', onDown, true);
     return () => window.removeEventListener('pointerdown', onDown, true);

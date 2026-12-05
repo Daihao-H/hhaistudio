@@ -218,7 +218,7 @@
   - 明确 note：速度关键帧是源时间重映射（`speedCurve`，由渲染/ffmpeg 时间轴读取），音量/声像由音频路径按片段字段求值，均不进入 export-css 的视觉采样，故不在本规则的三组视觉参数范围内。
 
 ## Task Q-M1: M1 独立 QA 门禁
-- **Status**: `pending`
+- **Status**: `completed`
 - **Priority**: high
 - **Depends On**: M1-1, M1-2, M1-3, M1-4, M1-5, M1-6, M1-7, M1-8
 - **Description**:
@@ -227,6 +227,11 @@
 - **Test Requirements**:
   - `rule` TR-Q-M1.1: 独立复跑关键帧测试与 typecheck，核对旧/新求值和导出采样证据；无 skipped 阻断用例。
   - `rubric` TR-Q-M1.2: 关键帧主流程独立走查达到 AC-3 要求，问题均登记并闭环。
+- **Completion Evidence**:
+  - 共 7 轮只读 QA，报告 `apps/desktop/.release/artifacts/Q-M1-qa-report.md`（第 4–7 轮小节全保留）：第 7 轮 PASS，`rubric` TR-Q-M1.2 = 4（阈值 4）。每轮独立复跑 typecheck exit 0、关键帧相关测试全过且 0 skipped；最终走查 22 次 `/edit` 全 200、0 `pageerror`。
+  - 走查实测：三帧定位 x=[248,738,1227]；值图拖点 `1.000s=1.5`→`0.851s=1.225`（at 与 value 都变）、速率图横拖 `1.000s`→`0.851s`（只变 at），均一次 undo 完全恢复；速率图纯纵向拖动不产生 edit；换通道面板仍开、模式按设计回 value。组移动 0.877/1.877s、框选、吸附播放头、←/→ 导航、Delete、右键复制/粘贴、开关关/开、清除+undo 均 PASS。
+  - 本轮闭环的问题：① 图面板按下被 FilmStageSelect/ProjectView/Timeline 三处外部点击判定当作时间轴外部，清空选中导致轨道与面板卸载、拖动收不到 pointerup，文档不写；现已把 `[data-keyframe-graph-panel]` 在三处判定中算作时间轴内部。② 速率窗口退化判定用绝对阈值，采样噪声撑出 2.8e-5 窗口使帧点落在画布外（cy≈-3.4e6）；改为相对阈值。③ 速率图帧点用 `rateAt` 定位、纵向拖动不写值、无位移返回原通道不产生 edit。④ 图面板 key 由 `channel:帧秒` 改为 `channel:点序号`，拖帧不再重挂载并重置值/速率模式。
+  - 证据文件：`Q-M1-r4-*`—`Q-M1-r7-*` 截图与 `qa-m1-r4…r7-walkthrough.mjs`/json、探针；本地 `KeyframeTrack.test.ts`/`curve-graph.test.ts`/`KeyframePanels.test.ts`/`keyframe-model.test.ts`/`keyframe-edit.test.ts`/`film.test.mjs` 全过。
 
 ## Task M2-1: 源轨道修补与目标轨联动
 - **Status**: `pending`

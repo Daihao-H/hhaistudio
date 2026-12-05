@@ -1282,7 +1282,7 @@ export function ProjectView({ projectId, onProject, onLeave }: {
       'button, a[href], input, select, textarea, [contenteditable], [draggable="true"]',
       '[role="button"], [role="tab"], [role="slider"], [role="treeitem"], [role="menu"], [role="listbox"], [role="dialog"]',
       '[data-media-key], [data-library-card], [data-library-audio], [data-library-voice], [data-asset-preview-control]',
-      '[data-workspace-timeline], [data-popover-panel]',
+      '[data-workspace-timeline], [data-popover-panel], [data-keyframe-graph-panel]',
     ].join(', ');
     const onDown = (event: PointerEvent) => {
       if (event.button !== 0 || !(event.target instanceof Element) || event.target.closest(interactive)) return;
@@ -4239,7 +4239,8 @@ export function ProjectView({ projectId, onProject, onLeave }: {
     if (written.keyframes) ops.push({ op: 'keyframes', set: written.keyframes });
     const edits: PropEdit[] = Object.entries(written.clip)
       .filter(([key]) => key !== 'id')
-      .map(([prop, value]) => ({ clip: clip.id!, prop, value: value as never }));
+      /* a cleared animation leaves no declarations: the attribute goes, an empty style is not a style */
+      .map(([prop, value]) => ({ clip: clip.id!, prop, value: (prop === 'style' && value === '' ? null : value) as never }));
     if (edits.length) ops.push({ op: 'props', edits });
     return ops.length ? edit(ops, historyKey) : null;
   }, [keyframeClipOf, edit, t]);

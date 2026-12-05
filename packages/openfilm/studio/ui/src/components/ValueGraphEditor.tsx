@@ -37,7 +37,7 @@ export function ValueGraphEditor({
   /* a drag keeps the window it started on, so the frame follows the pointer instead of the window following the frame */
   const range = frozen ?? graphRangeOf(shown, mode);
   const samples = graphSamples(shown, mode, range, WIDTH, HEIGHT);
-  const points = graphPoints(shown, range, WIDTH, HEIGHT);
+  const points = graphPoints(shown, mode, range, WIDTH, HEIGHT);
 
   React.useEffect(() => { setDraft(null); setFrozen(null); drag.current = null; }, [channel.key, mode]);
 
@@ -55,9 +55,10 @@ export function ValueGraphEditor({
   const move = (event: React.PointerEvent): void => {
     if (!drag.current) return;
     const scale = scaleOf();
-    setDraft(dragGraphPoint(drag.current.before, drag.current.index,
+    const next = dragGraphPoint(drag.current.before, drag.current.index,
       (event.clientX - drag.current.x) * scale.x, (event.clientY - drag.current.y) * scale.y,
-      range, WIDTH, HEIGHT, { minAt, maxAt }));
+      range, WIDTH, HEIGHT, { minAt, maxAt, mode });
+    setDraft(next === drag.current.before ? null : next);
   };
   const release = (): void => {
     if (!drag.current) return;
@@ -68,7 +69,7 @@ export function ValueGraphEditor({
   };
 
   return (
-    <div data-value-graph={mode} className="rounded-[6px] border border-[var(--border)] bg-[var(--bg-field)] px-1.5 py-1">
+    <div data-value-graph={mode} className="relative z-30 rounded-[6px] border border-[var(--border)] bg-[var(--bg-field)] px-1.5 py-1">
       <div className="flex items-center gap-1">
         <span className="min-w-0 flex-1 truncate text-[10px] text-[var(--text-muted)]" title={channel.label}>{channel.label}</span>
         {(['value', 'rate'] as const).map((each) => (
