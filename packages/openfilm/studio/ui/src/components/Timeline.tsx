@@ -65,7 +65,8 @@ import {
 } from 'lucide-react';
 import { useLanguage, useT } from '@/i18n';
 import {
-  acceptsEffectDrag, canAddEffectTo, clearEffectDrag, peekEffectDrag, readEffectDrag,
+  acceptsEffectDrag, acceptsTransitionDrag, canAddEffectTo, clearEffectDrag, clearTransitionDrag, peekEffectDrag,
+  readEffectDrag, readTransitionDrag,
 } from '@/lib/effects/index.ts';
 import type { MediaKind } from '@/lib/effects/model.ts';
 import { CcMark } from './CcMark';
@@ -3747,6 +3748,44 @@ export const Timeline = React.memo(function Timeline({
     onDropEffect(block.loc, payload.effectId);
   }, [onDropEffect]);
 
+  /* ── a transition card held over a cut (M2-6) ──
+     A transition is not added to a clip's chain: it is put on the **edit point** between two clips, through the very
+     `onTransition` the cut's own menu uses (M2-3's planner, one edit and one undo step). The cut is the one nearest the
+     pointer on the row under it, within a few pixels — the same reach a fade's drop uses. Held anywhere else the clip
+     refuses it: `preventDefault` is never called, so the browser draws the forbidden cursor and no drop arrives. */
+  const [transitionOver, setTransitionOver] = React.useState<{ blockId: string; cut: CutRef } | null>(null);
+  const cutUnderPointer = React.useCallback((e: React.DragEvent): CutRef | null => {
+    if (!onTransition || pxPerMs <= 0) return null;
+    const row = tracks[laneHitAtY(e.clientY).lane];
+    if (row?.docIndex == null) return null;
+    return cutNear(modelRef.current, row.docIndex, dropMsAtClientX(e.clientX), 24 / pxPerMs);
+  }, [onTransition, tracks, laneHitAtY, dropMsAtClientX, pxPerMs]);
+  /** True when this drag is a transition's: the caller then leaves the effect handler out of it. */
+  const transitionDragOver = React.useCallback((e: React.DragEvent, block: TimelineBlock): boolean => {
+    if (!acceptsTransitionDrag(e.dataTransfer)) return false;
+    /* neither an effect nor a project file: the asset preview under the tracks must not answer this drag */
+    e.stopPropagation();
+    const cut = cutUnderPointer(e);
+    setTransitionOver(cut ? { blockId: block.id, cut } : null);
+    if (!cut) return true;
+    e.preventDefault();
+    if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
+    return true;
+  }, [cutUnderPointer]);
+  const transitionDropOn = React.useCallback((e: React.DragEvent, block: TimelineBlock): boolean => {
+    if (!acceptsTransitionDrag(e.dataTransfer)) return false;
+    e.preventDefault();
+    e.stopPropagation();
+    const cut = cutUnderPointer(e);
+    setTransitionOver((cur) => (cur && cur.blockId === block.id ? null : cur));
+    const payload = readTransitionDrag(e.dataTransfer);
+    /* the drag's own payload is done with, whether or not a cut took it (its `dragend` never reaches here) */
+    clearTransitionDrag();
+    if (!payload || !cut) return true;
+    void onTransition?.({ kind: 'add', type: payload.kind, cut }).then((err) => { if (err) setDropError(err); });
+    return true;
+  }, [cutUnderPointer, onTransition]);
+
   /* ── fades: the handles at each clip's ends that set them (lib/clip-fade) ── */
   const fadesRef = React.useRef(fades);
   fadesRef.current = fades;
@@ -4370,14 +4409,16 @@ export const Timeline = React.memo(function Timeline({
                 /* after a box or a drag the pointer may already be on it: the next move says so */
                 onPointerMove={() => setPointedBlock(block.id)}
                 onPointerLeave={() => { hoverBlockRef.current?.(null); setPointedBlock((id) => (id === block.id ? null : id)); }}
-                /* an effect from the catalogue lands on the clip: added to the end of its chain, in one edit */
-                onDragOver={(e) => effectDragOver(e, block)}
+                /* an effect from the catalogue lands on the clip: added to the end of its chain, in one edit;
+                   a transition card lands on the cut nearest the pointer instead (M2-6) */
+                onDragOver={(e) => { if (!transitionDragOver(e, block)) effectDragOver(e, block); }}
                 onDragLeave={(e) => {
                   /* dragleave also fires crossing into the clip's own boxes: the pointer is still on the clip */
                   if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
+                  setTransitionOver((cur) => (cur && cur.blockId === block.id ? null : cur));
                   effectDragLeave(block);
                 }}
-                onDrop={(e) => effectDropOn(e, block)}
+                onDrop={(e) => { if (!transitionDropOn(e, block)) effectDropOn(e, block); }}
               >
                 <div
                   className="absolute inset-0 overflow-hidden rounded-[4px]"
@@ -4397,6 +4438,13 @@ export const Timeline = React.memo(function Timeline({
                   <span data-fx-drop-note=""
                     className="pointer-events-none absolute right-1 top-1 z-10 max-w-[calc(100%-8px)] truncate rounded-[3px] border border-[var(--border)] bg-[var(--bg-raised)] px-1 py-0.5 text-[9px] leading-none text-[var(--text)] shadow-sm">
                     {t('effects.catalog.drop.invalid')}
+                  </span>
+                ) : null}
+                {/* a transition card held over the cut this clip makes with its neighbour (M2-6) */}
+                {transitionOver?.blockId === block.id ? (
+                  <span data-transition-drop-note=""
+                    className="pointer-events-none absolute right-1 top-1 z-10 max-w-[calc(100%-8px)] truncate rounded-[3px] border border-[var(--accent)] bg-[var(--bg-raised)] px-1 py-0.5 text-[9px] leading-none text-[var(--accent)] shadow-sm">
+                    {t('effects.catalog.drop.cut')}
                   </span>
                 ) : null}
                 {/* info strip: name and length side by side (one statement), not at opposite ends of a wide clip */}

@@ -31,16 +31,29 @@ export {
   newInstanceId, newInstance, add, insertAt, remove, toggle, reset, reorder, updateParam,
   effectOf, withExpanded, emptyChain,
 } from './chain.ts';
-export type { SearchTextResolver, SearchEffectsOptions, CategoryBucket, CatalogUiState } from './catalog.ts';
+export type {
+  SearchTextResolver, SearchEffectsOptions, CategoryBucket, CatalogUiState, CatalogGroup, CatalogGroupChoice,
+  CatalogCollection, TransitionEntry, TransitionBucket, SearchTransitionsOptions, CatalogGroups,
+} from './catalog.ts';
 export {
   CATEGORY_ORDER, defaultCategoryKeyOf, searchEffects, groupByCategory, categoryCounts, canAddEffectTo,
   initialCatalogState, previewInstanceOf,
+  TRANSITION_GROUP, CUT_TRANSITION_KINDS, binIdOf, transitionEntryIdOf, isTransitionEntryId, transitionEntriesOf,
+  transitionBucketOf, searchTransitionEntries, groupCatalog,
 } from './catalog.ts';
-export type { EffectDragPayload, EffectDropTarget } from './catalog-drag.ts';
+export type { EffectDragPayload, EffectDropTarget, TransitionDragPayload, CatalogDragPayload } from './catalog-drag.ts';
 export {
-  FX_EFFECT_DRAG_TYPE, encodeEffectDrag, decodeEffectDrag, setEffectDragData, peekEffectDrag, readEffectDrag,
-  acceptsEffectDrag, clearEffectDrag,
+  FX_EFFECT_DRAG_TYPE, FX_TRANSITION_DRAG_TYPE, encodeEffectDrag, decodeEffectDrag, setEffectDragData, peekEffectDrag,
+  readEffectDrag, acceptsEffectDrag, clearEffectDrag,
+  encodeTransitionDrag, decodeTransitionDrag, setTransitionDragData, peekTransitionDrag, readTransitionDrag,
+  acceptsTransitionDrag, clearTransitionDrag, clearCatalogDrag, peekCatalogDrag, dropTargetAccepts, dropRefusalKeyOf,
 } from './catalog-drag.ts';
+export type { BinRef, CatalogBin } from './catalog-prefs.ts';
+export {
+  favoriteEffectIds, recentEffectIds, recordRecentEffect, toggleFavoriteEffect, subscribeCatalogPrefs,
+  catalogBins, catalogBinOf, createCatalogBin, renameCatalogBin, deleteCatalogBin, binHasRef, addToCatalogBin,
+  removeFromCatalogBin, toggleCatalogBinRef, sameRef, effectRef, transitionRef, refKindOfId, refOfId,
+} from './catalog-prefs.ts';
 export { fixedParamsOf, fixedEditsOf, nonDefaultFixedOf, isFixedId, isPropValue, gainOfDb, dbOfGain } from './fixed-mapping.ts';
 export type { FxPreviewContext, FxPreviewPatch } from './preview-css.ts';
 export { composeFxCss } from './preview-css.ts';

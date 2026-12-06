@@ -44,6 +44,7 @@ import {
 import { clipFieldPart, clipFields, compactBox, transformOf } from '@/lib/stage-clip';
 import { fitBoxFor, fitModeOf, writtenFitBox } from '@/lib/clip-fit';
 import type { TimelineBlock } from '@/lib/timeline-layout';
+import type { EditPointTransition } from '@/lib/timeline/transition-edit';
 import { editsForMoves } from '@/lib/timeline-drag';
 import { dbToVolume, VOLUME_DB_MAX, VOLUME_DB_MIN, volumeToDb } from '@/lib/loudness';
 import { useTimelinePrefs } from '@/lib/timeline-prefs';
@@ -226,6 +227,7 @@ export const FilmInspector = React.memo(function FilmInspector({
   exportMotionBlur,
   fades,
   transition,
+  transitions,
   propsHostOf,
   pictures,
   layerProps,
@@ -326,6 +328,11 @@ export const FilmInspector = React.memo(function FilmInspector({
   fades?: ReadonlyMap<string, FadeMs>;
   /** The transition picked on the timeline (no clip selected): its kind and length, made longer or taken away here. */
   transition?: TransitionPick | null;
+  /**
+   * Every transition on the film (M2-3's `transitionsOf`), for the effect catalogue's transitions group: a card says
+   * how many cuts already carry its kind. Read only — a transition is written from the timeline, not from the inspector.
+   */
+  transitions?: readonly EditPointTransition[];
   /** A page clip's properties (PropertiesSection): read from its page, written as its overrides and its data-props. */
   propsHostOf?: (block: TimelineBlock) => PropsHost | null;
   /** Another file in the place of a picture inside a page (a layer's Picture section). */
@@ -396,6 +403,7 @@ export const FilmInspector = React.memo(function FilmInspector({
             {...(playheadMs != null ? { playheadMs } : {})}
             {...(fades ? { fades } : {})}
             {...(propsHostOf ? { propsHostOf } : {})}
+            {...(transitions ? { transitions } : {})}
           />
         ) : many ? (
           <MultiClipPanel
@@ -1797,10 +1805,12 @@ function clipsLook(
  */
 function ClipPanel({
   block, onMain, speedFloor, geometry, stage, onEdit, onPreviewClip, onPreviewRemap, pageChangesOf, replaceEntries, templateSection, motionSection, clipLookOf, onPreviewLook, fxClipOf, fxActions, onStartCrop, onEditMask, maskAsk,
-  onMaskAsked, fades, propsHostOf, playheadMs,
+  onMaskAsked, fades, propsHostOf, playheadMs, transitions,
 }: {
   fades?: ReadonlyMap<string, FadeMs>;
   propsHostOf?: (block: TimelineBlock) => PropsHost | null;
+  /** Every transition on the film (M2-3's `transitionsOf`), for the catalogue's transitions group. Read only. */
+  transitions?: readonly EditPointTransition[];
   replaceEntries?: (block: TimelineBlock) => ContextMenuEntry[];
   /** The template of the library the picked clips all belong to, shown first (TemplateSection); null when they are not one template's. */
   templateSection?: (blocks: readonly TimelineBlock[]) => React.ReactNode;
@@ -1928,8 +1938,8 @@ function ClipPanel({
               <EffectChainPanel variant="sound" loc={loc} clip={clip} kind={kind} actions={fxActions} disabled={!editable} />
             ) : (
               <>
-                <EffectChainPanel variant="motion" loc={loc} clip={clip} kind={kind} actions={fxActions} disabled={!editable} />
-                <EffectChainPanel variant="effects" loc={loc} clip={clip} kind={kind} actions={fxActions} disabled={!editable} />
+                <EffectChainPanel variant="motion" loc={loc} clip={clip} kind={kind} actions={fxActions} disabled={!editable} transitions={transitions} />
+                <EffectChainPanel variant="effects" loc={loc} clip={clip} kind={kind} actions={fxActions} disabled={!editable} transitions={transitions} />
               </>
             );
           })() : null}

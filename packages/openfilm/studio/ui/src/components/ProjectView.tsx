@@ -181,7 +181,7 @@ import { PasteAttrsDialog } from './PasteAttrsDialog';
 import { ExportTray, type ExportTrayHandle } from './export/ExportTray';
 import { FilmStageSelect, type FilmStageControl, type FilmStageSelectRequest, type LayerGeometry, type StageClipEdit, type StagePick } from './FilmStageSelect';
 import { openSection } from './inspector-fields';
-import { canAddEffectTo, chainHasKeyframes, chainOf, notesAcross } from '@/lib/effects/index.ts';
+import { canAddEffectTo, chainHasKeyframes, chainOf, notesAcross, transitionEntryIdOf } from '@/lib/effects/index.ts';
 import { fxCssForFilm, fxAnimationsForFilm } from '@/lib/effects/export-css.ts';
 import type { EffectChain } from '@/lib/effects/model.ts';
 import { withChannel, type ChannelClip, type KeyframeChannel } from '@/lib/keyframe-model';
@@ -1572,6 +1572,9 @@ export function ProjectView({ projectId, onProject, onLeave }: {
       }
     }
     const ops = [...plan.ops, ...keyframes, ...(styles.length ? [{ op: 'props', edits: styles } as Op] : [])];
+    /* M2-6: a transition placed (from the catalogue's card or the cut's menu) counts as used, so its card leads the
+       Recent list the next time the catalogue opens. The id is the card's, never an instance's. */
+    if (ask.kind === 'add' && ops.length) recordRecentEffect(transitionEntryIdOf(ask.type));
     return ops.length ? edit(ops, label) : null;
   }, [editModel, clipFacts, filmTransitions, filmClipOf, edit, t]);
   const applyAutomaticCrossfades = React.useCallback(async (): Promise<string | null> => {
@@ -6386,6 +6389,7 @@ export function ProjectView({ projectId, onProject, onLeave }: {
                       element={stageElement}
                       clips={selectedClips}
                       mainTrack={mainTrack}
+                      transitions={filmTransitions}
                       speedFloorOf={speedFloorOf}
                       onEditClips={editClips}
                       width={inspectorShownWidth}

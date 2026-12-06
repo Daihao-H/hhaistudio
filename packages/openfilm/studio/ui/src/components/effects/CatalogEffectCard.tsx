@@ -48,7 +48,7 @@ export function CatalogPlaceholderCard({ category, label }: { category: EffectCa
  * clip the panel is open for.
  */
 export function CatalogEffectCard({
-  def, added = false, favorite = false, disabled = false, onAdd, onToggleFavorite, onHover,
+  def, added = false, favorite = false, disabled = false, onAdd, onToggleFavorite, onHover, onToggleBin, inBin = false,
 }: {
   def: EffectDef;
   /** The clip already carries this effect (it may still be added again: effects stack). */
@@ -60,6 +60,10 @@ export function CatalogEffectCard({
   onToggleFavorite?: () => void;
   /** T04's hover preview hook: called with the effect under the pointer, and with null when it leaves. */
   onHover?: (def: EffectDef | null) => void;
+  /** On the open custom bin or off it (M2-6); absent when no bin is open. */
+  onToggleBin?: () => void;
+  /** Whether the open bin already holds this card. */
+  inBin?: boolean;
 }) {
   const t = useT();
   const name = t(def.title);
@@ -138,6 +142,18 @@ export function CatalogEffectCard({
         </span>
         {addsTo ? <span className="block truncate text-[9.5px] text-[var(--text-faint)]">{addsTo}</span> : null}
       </span>
+      {onToggleBin ? (
+        <button type="button" data-fx-cat-bin-toggle={def.id}
+          aria-pressed={inBin}
+          aria-label={t(inBin ? 'effects.catalog.bin.removeCard' : 'effects.catalog.bin.addCard')}
+          title={t(inBin ? 'effects.catalog.bin.removeCard' : 'effects.catalog.bin.addCard')}
+          onPointerDown={(event) => event.stopPropagation()}
+          onKeyDown={(event) => event.stopPropagation()}
+          onClick={(event) => { event.stopPropagation(); onToggleBin(); }}
+          className={`flex h-4 w-4 shrink-0 items-center justify-center rounded text-[10px] leading-none ${inBin ? 'text-[var(--accent)]' : 'text-[var(--text-faint)] hover:text-[var(--text)]'}`}>
+          {inBin ? '−' : '+'}
+        </button>
+      ) : null}
     </div>
   );
 }

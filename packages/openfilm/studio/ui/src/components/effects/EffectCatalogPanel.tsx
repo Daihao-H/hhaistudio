@@ -4,8 +4,17 @@
  * `addableEffectsOf(kind)` narrowed by the search box and the category tabs. Nothing here writes the document: adding
  * goes through `actions.addEffect`, which is one edit and one undo step.
  *
- * Every piece of state is local: the query, the chosen category and the "show empty categories" switch are this
- * component's `useState` and are reset on close (Q4), never kept in the app store, the document or the undo stack.
+ * M2-6 adds three things around that list, all local:
+ *   · a **transitions** group beside the effect categories. Its cards are `TransitionEntry`s built by
+ *     `transitionEntriesOf` from lib/transitions' own vocabulary and annotated with the film's transitions (M2-3's
+ *     `transitionsOf`, passed in). A transition card is dragged onto an edit point, never added to a chain;
+ *   · **favorites** and **recent** cards, which now cover transitions too (the ids are unique across both kinds);
+ *   · **custom bins**: local shelves of card references (`openfilm.effects.bins.v1`). A bin holds ids, never an
+ *     instance: adding a card from a bin to a clip still makes a fresh instance.
+ *
+ * Every piece of state is local: the query, the chosen category, the collection and the "show empty categories" switch
+ * are this component's `useState` and are reset on close (Q4), never kept in the app store, the document or the undo
+ * stack.
  *
  * The list is computed by the pure functions in `lib/effects/catalog.ts`; the words a search matches come from i18n
  * through an injected resolver, so Chinese, English and the effect id all find the same effect.
@@ -15,21 +24,34 @@ import { Search, X } from 'lucide-react';
 import { phrasesUnder, useLanguage, useT } from '@/i18n';
 import { Popover } from '../Popover';
 import { CatalogEffectCard, CatalogPlaceholderCard } from './CatalogEffectCard';
+import { CatalogTransitionCard } from './CatalogTransitionCard';
 import { EffectAddMenu } from './EffectAddMenu';
 import {
-  CATEGORY_ORDER, canAddEffectTo, categoryCounts, groupByCategory, initialCatalogState, searchEffects,
+  CATEGORY_ORDER, TRANSITION_GROUP, binIdOf, canAddEffectTo, categoryCounts, groupByCategory, initialCatalogState,
+  searchEffects, searchTransitionEntries, transitionEntriesOf,
 } from '@/lib/effects/index.ts';
 import { addableEffectsOf } from '@/lib/effects/registry.ts';
-import type { CategoryBucket, CatalogUiState, SearchTextResolver } from '@/lib/effects/index.ts';
+import type { CategoryBucket, CatalogUiState, SearchTextResolver, TransitionEntry } from '@/lib/effects/index.ts';
 import type { EffectCategory, EffectDef, MediaKind } from '@/lib/effects/model.ts';
-import { favoriteEffectIds, recentEffectIds, subscribeCatalogPrefs, toggleFavoriteEffect } from '@/lib/effects/catalog-prefs.ts';
+import type { EditPointTransition } from '@/lib/timeline/transition-edit.ts';
+import {
+  addToCatalogBin, catalogBins, createCatalogBin, deleteCatalogBin, favoriteEffectIds, recentEffectIds, refOfId,
+  removeFromCatalogBin, subscribeCatalogPrefs, toggleFavoriteEffect,
+} from '@/lib/effects/catalog-prefs.ts';
+import type { CatalogBin, CatalogCollection } from '@/lib/effects/index.ts';
 import type { FxPanelActions } from './EffectChainPanel';
 
 /** The columns of the tile grid: the arrow keys walk by this many when moving up and down. */
 const COLUMNS = 2;
 
+/** What the card's bin button does, when a bin is open: on the bin or off it. */
+interface BinToggle {
+  inBin?: boolean;
+  onToggleBin?: () => void;
+}
+
 export function EffectCatalogPanel({
-  open, onOpen, onClose, targetLoc, kind, actions, onAdded, onHover, disabled = false, anchor,
+  open, onOpen, onClose, targetLoc, kind, actions, onAdded, onHover, disabled = false, anchor, transitions,
 }: {
   /** Controlled from the chain panel: the title bar's `+` and the stack's add row open the same catalogue. */
   open: boolean;
@@ -55,15 +77,22 @@ export function EffectCatalogPanel({
    * header — the add row at the foot of the stack. Empty falls back to the trigger.
    */
   anchor?: { readonly current: HTMLElement | null };
+  /**
+   * The film's transitions (M2-3's `transitionsOf`), read only to say how many cuts already carry each kind. Absent:
+   * every card says "not used yet", which is what a host with no timeline (a detached inspector) honestly knows.
+   */
+  transitions?: readonly EditPointTransition[];
 }) {
   const t = useT();
   const language = useLanguage();
   const [ui, setUi] = React.useState<CatalogUiState>(initialCatalogState);
   const [favorites, setFavorites] = React.useState<string[]>(favoriteEffectIds);
   const [recent, setRecent] = React.useState<string[]>(recentEffectIds);
+  const [bins, setBins] = React.useState<CatalogBin[]>(catalogBins);
   React.useEffect(() => subscribeCatalogPrefs(() => {
     setFavorites(favoriteEffectIds());
     setRecent(recentEffectIds());
+    setBins(catalogBins());
   }), []);
   /* which tile the pointer is on: the panel says when that effect has no preview to show (T04) */
   const [hovered, setHovered] = React.useState<EffectDef | null>(null);
@@ -76,15 +105,61 @@ export function EffectCatalogPanel({
   }), [language]);
 
   const addable = React.useMemo(() => addableEffectsOf(kind), [kind]);
+  /* the transitions group: lib/transitions' kinds, annotated with this film's own transitions (no data copied) */
+  const transitionEntries = React.useMemo(() => transitionEntriesOf(transitions ?? []), [transitions]);
+  /* the bin whose cards are shown, if a bin is the collection in hand */
+  const openBinId = binIdOf(ui.collection);
+  const openBin = React.useMemo(
+    () => (openBinId ? bins.find((bin) => bin.id === openBinId) ?? null : null),
+    [bins, openBinId],
+  );
+
+  /** The ids a collection stands for, in the order it shows them; null for the whole list. */
+  const collectionIds = React.useMemo((): readonly string[] | null => {
+    if (ui.collection === 'all') return null;
+    if (ui.collection === 'favorites') return favorites;
+    if (ui.collection === 'recent') return recent;
+    return (openBin?.refs ?? []).filter((ref) => ref.kind === 'effect').map((ref) => ref.id);
+  }, [favorites, openBin, recent, ui.collection]);
+
+  /** The transition ids of the collection, in the same order rule as the effects. */
+  const collectionTransitionIds = React.useMemo((): readonly string[] | null => {
+    if (ui.collection === 'all') return null;
+    if (ui.collection === 'favorites') return favorites;
+    if (ui.collection === 'recent') return recent;
+    return (openBin?.refs ?? []).filter((ref) => ref.kind === 'transition').map((ref) => ref.id);
+  }, [favorites, openBin, recent, ui.collection]);
+
   const collectionDefs = React.useMemo(() => {
-    if (ui.collection === 'all') return addable;
-    const ids = ui.collection === 'favorites' ? favorites : recent;
-    const rank = new Map(ids.map((id, index) => [id, index]));
-    return addable.filter((def) => rank.has(def.id)).sort((a, b) => (rank.get(a.id) ?? Infinity) - (rank.get(b.id) ?? Infinity));
-  }, [addable, favorites, recent, ui.collection]);
+    if (!collectionIds) return addable;
+    const rank = new Map(collectionIds.map((id, index) => [id, index]));
+    return addable
+      .filter((def) => rank.has(def.id))
+      .sort((a, b) => (rank.get(a.id) ?? Infinity) - (rank.get(b.id) ?? Infinity));
+  }, [addable, collectionIds]);
+
+  const collectionTransitions = React.useMemo(() => {
+    if (!collectionTransitionIds) return transitionEntries;
+    const rank = new Map(collectionTransitionIds.map((id, index) => [id, index]));
+    return transitionEntries
+      .filter((entry) => rank.has(entry.id))
+      .sort((a, b) => (rank.get(a.id) ?? Infinity) - (rank.get(b.id) ?? Infinity));
+  }, [collectionTransitionIds, transitionEntries]);
+
+  /* The transitions tab shows transitions alone; a collection (favorites, recents, a bin) mixes both, effects first. */
+  const transitionsVisible = ui.collection === 'all'
+    ? ui.category === TRANSITION_GROUP
+    : ui.category === 'all' || ui.category === TRANSITION_GROUP;
+
   const list = React.useMemo(
-    () => searchEffects(collectionDefs, ui.query, { resolve, category: ui.category, kind }),
+    () => (ui.category === TRANSITION_GROUP
+      ? []
+      : searchEffects(collectionDefs, ui.query, { resolve, category: ui.category, kind })),
     [collectionDefs, ui.query, ui.category, kind, resolve],
+  );
+  const shownTransitions = React.useMemo(
+    () => (transitionsVisible ? searchTransitionEntries(collectionTransitions, ui.query, { resolve }) : []),
+    [collectionTransitions, ui.query, resolve, transitionsVisible],
   );
   const buckets = React.useMemo(() => groupByCategory(list), [list]);
   const counts = React.useMemo(() => categoryCounts(collectionDefs), [collectionDefs]);
@@ -105,7 +180,7 @@ export function EffectCatalogPanel({
    * of choosing one must not be able to leave the grid empty with no tab to get out through.
    */
   React.useEffect(() => {
-    if (ui.category === 'all' || ui.showAllCategories) return;
+    if (ui.category === 'all' || ui.category === TRANSITION_GROUP || ui.showAllCategories) return;
     if ((counts[ui.category] ?? 0) > 0) return;
     setUi((prev) => ({ ...prev, category: 'all' }));
   }, [counts, ui.category, ui.showAllCategories]);
@@ -126,19 +201,34 @@ export function EffectCatalogPanel({
     onClose();
   }, [actions, disabled, kind, onAdded, onClose, targetLoc]);
 
+  /** The bin button of a card: on the open bin, or off it. No bin open, no button. */
+  const binToggleOf = React.useCallback((id: string): BinToggle => {
+    if (!openBinId) return {};
+    const ref = refOfId(id);
+    const inBin = openBin ? openBin.refs.some((one) => one.kind === ref.kind && one.id === ref.id) : false;
+    return {
+      inBin,
+      onToggleBin: () => setBins(inBin ? removeFromCatalogBin(openBinId, ref) : addToCatalogBin(openBinId, ref)),
+    };
+  }, [openBin, openBinId]);
+
   const query = ui.query.trim();
+  const collectionTotal = collectionDefs.length + collectionTransitions.length;
+  const shownTotal = list.length + shownTransitions.length;
   /* Three empty states, each with its own way out: clear the words, turn the switch on, or close. */
   const emptyState: { text: string; action: { label: string; run: () => void } | null } | null = addable.length === 0
     ? { text: t('effects.catalog.empty.noEffects'), action: { label: t('effects.catalog.close'), run: onClose } }
-    : collectionDefs.length === 0
+    : collectionTotal === 0
       ? {
-        text: t(`effects.catalog.empty.${ui.collection}`),
+        text: t(openBinId ? 'effects.catalog.empty.bin' : `effects.catalog.empty.${ui.collection}`),
         action: { label: t('effects.catalog.collection.all'), run: () => setUi((prev) => ({ ...prev, collection: 'all' })) },
       }
-      : list.length === 0
+      : shownTotal === 0
       ? query
         ? {
-          text: t('effects.catalog.empty.search').replace('{query}', query),
+          text: t(ui.category === TRANSITION_GROUP
+            ? 'effects.catalog.empty.searchTransition'
+            : 'effects.catalog.empty.search').replace('{query}', query),
           action: { label: t('effects.catalog.search.clear'), run: () => setUi((prev) => ({ ...prev, query: '' })) },
         }
         : {
@@ -177,7 +267,14 @@ export function EffectCatalogPanel({
   const cardOf = (def: EffectDef) => (
     <CatalogEffectCard key={def.id} def={def} added={addedIds.has(def.id)} disabled={disabled || !targetLoc}
       favorite={favorites.includes(def.id)} onToggleFavorite={() => setFavorites(toggleFavoriteEffect(def.id))}
+      {...binToggleOf(def.id)}
       onAdd={() => add(def)} onHover={hoverCard} />
+  );
+
+  const transitionCardOf = (entry: TransitionEntry) => (
+    <CatalogTransitionCard key={entry.id} entry={entry} favorite={favorites.includes(entry.id)} disabled={disabled}
+      onToggleFavorite={() => setFavorites(toggleFavoriteEffect(entry.id))}
+      {...binToggleOf(entry.id)} />
   );
 
   const bucketBlock = (bucket: CategoryBucket) => (
@@ -198,11 +295,31 @@ export function EffectCatalogPanel({
     </section>
   );
 
+  /* The transitions group, drawn beside the effect groups (its own tab, and under a mixed collection). */
+  const transitionBlock = shownTransitions.length === 0 ? null : (
+    <section data-fx-cat-group={TRANSITION_GROUP} className="pt-1.5">
+      <h4 className="flex items-center gap-1 pb-1 text-[10px] font-semibold text-[var(--text-muted)]">
+        <span aria-hidden className="h-1.5 w-1.5 rounded-full" style={{ background: 'var(--fx-cat-transitions, var(--accent))' }} />
+        <span className="truncate">{t('effects.catalog.transition.group')}</span>
+        <span className="text-[var(--text-faint)]">{shownTransitions.length}</span>
+      </h4>
+      <div className="grid gap-1.5" style={{ gridTemplateColumns: `repeat(${COLUMNS}, minmax(0, 1fr))` }}>
+        {shownTransitions.map(transitionCardOf)}
+      </div>
+    </section>
+  );
+
   const tabClass = (active: boolean, unavailable: boolean) => [
     'shrink-0 rounded-[4px] px-1.5 py-0.5 text-[10.5px] transition',
     active ? 'bg-[var(--bg-hover)] font-semibold text-[var(--text)]' : 'text-[var(--text-muted)] hover:text-[var(--text)]',
     unavailable ? 'opacity-45' : '',
   ].join(' ');
+
+  /* The bin chips: the local shelves, then the one that makes another. */
+  const openBinCollection = (id: string): void => setUi((prev) => ({
+    ...prev,
+    collection: (prev.collection === `bin:${id}` ? 'all' : `bin:${id}`) as CatalogCollection,
+  }));
 
   return (
     <Popover open={open && !disabled}
@@ -263,6 +380,43 @@ export function EffectCatalogPanel({
           ))}
         </div>
 
+        {/* M2-6: the custom bins. A bin holds card ids, never an instance: adding from it makes a fresh effect. */}
+        <div data-fx-bins="" className="flex shrink-0 items-center gap-1 overflow-x-auto border-b border-[var(--border)] px-2 py-1">
+          <span className="shrink-0 text-[10px] text-[var(--text-faint)]">{t('effects.catalog.bin.label')}</span>
+          {bins.map((bin, index) => {
+            const active = ui.collection === `bin:${bin.id}`;
+            return (
+              <span key={bin.id} className="flex shrink-0 items-center">
+                <button type="button" data-fx-bin={bin.id} aria-pressed={active}
+                  onClick={() => openBinCollection(bin.id)}
+                  className={`rounded-[4px] px-1.5 py-0.5 text-[10px] transition ${active ? 'bg-[var(--bg-hover)] font-semibold text-[var(--text)]' : 'text-[var(--text-muted)] hover:text-[var(--text)]'}`}>
+                  {(bin.name || t('effects.catalog.bin.untitled').replace('{n}', String(index + 1)))} ({bin.refs.length})
+                </button>
+                <button type="button" data-fx-bin-delete={bin.id} aria-label={t('effects.catalog.bin.delete')}
+                  title={t('effects.catalog.bin.delete')}
+                  onClick={() => {
+                    setBins(deleteCatalogBin(bin.id));
+                    if (active) setUi((prev) => ({ ...prev, collection: 'all' }));
+                  }}
+                  className="flex h-4 w-4 shrink-0 items-center justify-center rounded text-[var(--text-faint)] hover:bg-[var(--bg-hover)] hover:text-[var(--text)]">
+                  <X size={9} />
+                </button>
+              </span>
+            );
+          })}
+          <button type="button" data-fx-bin-add="" aria-label={t('effects.catalog.bin.create')}
+            title={t('effects.catalog.bin.create')}
+            onClick={() => {
+              const next = createCatalogBin(t('effects.catalog.bin.defaultName').replace('{n}', String(bins.length + 1)));
+              setBins(next);
+              const made = next[next.length - 1];
+              if (made) setUi((prev) => ({ ...prev, collection: `bin:${made.id}` as CatalogCollection }));
+            }}
+            className="flex h-4 w-4 shrink-0 items-center justify-center rounded text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text)]">
+            +
+          </button>
+        </div>
+
         <div role="tablist" aria-label={t('effects.catalog.title')}
           className="flex shrink-0 items-center gap-0.5 overflow-x-auto border-b border-[var(--border)] px-2 py-1">
           <button type="button" role="tab" aria-selected={ui.category === 'all'}
@@ -284,6 +438,13 @@ export function EffectCatalogPanel({
               </button>
             );
           })}
+          {/* M2-6: the transitions group, beside the effect categories and with its own count */}
+          <button type="button" role="tab" data-fx-category={TRANSITION_GROUP}
+            aria-selected={ui.category === TRANSITION_GROUP}
+            onClick={() => setUi((prev) => ({ ...prev, category: TRANSITION_GROUP }))}
+            className={tabClass(ui.category === TRANSITION_GROUP, false)}>
+            {t('effects.catalog.transition.tab')} ({collectionTransitions.length})
+          </button>
         </div>
 
         <label className="flex shrink-0 items-center gap-1 px-2 py-1 text-[10.5px] text-[var(--text-muted)]">
@@ -309,6 +470,7 @@ export function EffectCatalogPanel({
               {list.map(cardOf)}
             </div>
           )}
+          {emptyState ? null : transitionBlock}
         </div>
 
         {/* an effect with no preview adapter: said plainly, rather than painting something that is not there */}

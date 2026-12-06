@@ -18,6 +18,7 @@ import { fixedParamsOf } from '@/lib/effects/fixed-mapping.ts';
 import { defaultOf } from '@/lib/effects/defaults.ts';
 import { effectAppliesTo, effectDefOf } from '@/lib/effects/registry.ts';
 import type { EaseCurve, EffectChain, EffectDef, EffectInstance, EffectParamPatch, EffectParamValue, EffectPresets, Keyframe, MediaKind } from '@/lib/effects/model.ts';
+import type { EditPointTransition } from '@/lib/timeline/transition-edit.ts';
 import { EffectCatalogPanel } from './EffectCatalogPanel';
 import { EffectCard } from './EffectCard';
 import { EffectPresetRow } from './EffectPresetRow';
@@ -109,7 +110,7 @@ const SECTION_OF = {
 } as const;
 
 export function EffectChainPanel({
-  variant, loc, clip, kind, actions, disabled = false,
+  variant, loc, clip, kind, actions, disabled = false, transitions,
 }: {
   variant: 'effects' | 'motion' | 'sound';
   loc: string;
@@ -117,6 +118,11 @@ export function EffectChainPanel({
   kind: MediaKind;
   actions: FxPanelActions;
   disabled?: boolean;
+  /**
+   * The film's transitions (M2-3's `transitionsOf`), handed to the catalogue's transitions group so a card can say how
+   * many cuts already carry its kind. Read only; this panel writes no transition.
+   */
+  transitions?: readonly EditPointTransition[];
 }) {
   const t = useT();
   const [draft, setDraft] = React.useState<EffectChain | null>(null);
@@ -489,7 +495,8 @@ export function EffectChainPanel({
       aside={variant === 'effects' && !disabled ? (
         <EffectCatalogPanel open={catalogOpen} onOpen={() => setCatalogOpen(true)} onClose={closeCatalog}
           anchor={catalogOpener}
-          targetLoc={loc} kind={kind} actions={actions} onAdded={revealAdded} onHover={hoverEffect} disabled={disabled} />
+          targetLoc={loc} kind={kind} actions={actions} onAdded={revealAdded} onHover={hoverEffect} disabled={disabled}
+          transitions={transitions} />
       ) : undefined}>
       <div className="flex flex-col gap-1.5">
         {variant === 'effects' ? <EffectPresetRow loc={loc} actions={actions} disabled={disabled} /> : null}
