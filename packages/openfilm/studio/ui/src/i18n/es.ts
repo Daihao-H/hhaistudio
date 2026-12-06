@@ -3389,9 +3389,11 @@ export const es: Words = {
         disabled: 'La corrección automática de color no está implementada en esta versión; aún no hay ningún algoritmo conectado.',
       },
       mappingNote: 'La lectura eq/colorlevels de ffmpeg es una aproximación; la exportación hornea el mismo CSS que la vista previa.',
+      wheelsMappingNote: 'La lectura colorbalance de ffmpeg es una aproximación y no incluye la luminancia; la exportación hornea el mismo CSS que la vista previa, con la luminancia incluida.',
     },
     param: {
       blackPoint: 'Punto negro', whitePoint: 'Punto blanco', highlight: 'Altas luces', shadow: 'Sombras',
+      shadowLuma: 'Luminancia de sombras', midLuma: 'Luminancia de medios tonos', highLuma: 'Luminancia de altas luces',
     },
     adjust: {
       highlights: { title: 'Altas luces', description: 'Una aproximación de brillo y contraste que aclara los tonos más brillantes.', icon: 'Sun' },

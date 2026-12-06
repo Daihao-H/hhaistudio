@@ -4343,6 +4343,7 @@ export const zhCN: Words = {
         disabled: '此版本未实现自动校色算法，接口仅保留为禁用入口。',
       },
       mappingNote: 'ffmpeg 的 eq/colorlevels 只是近似说明；实际导出烘焙的是与预览相同的 CSS。',
+      wheelsMappingNote: 'ffmpeg 的 colorbalance 只是近似说明且不含亮度；实际导出烘焙的是与预览相同的 CSS（含亮度）。',
     },
     keying: {
       color: { title: '色键', description: '仅适用于纯色背景。使用线性色彩平面近似抠像；边缘不抗锯齿，也不处理半透明前景细节。', icon: 'Palette' },
@@ -4414,6 +4415,9 @@ export const zhCN: Words = {
       midAmount: '中间调强度',
       highHue: '高光色相',
       highAmount: '高光强度',
+      shadowLuma: '阴影亮度',
+      midLuma: '中间调亮度',
+      highLuma: '高光亮度',
       strength: '强度',
       lut: 'LUT 文件',
       blackPoint: '黑场',

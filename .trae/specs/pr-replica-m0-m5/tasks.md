@@ -484,7 +484,7 @@
   - 全局一致性审查：**IS_PASS: YES**。跨文件导入闭合（`white-balance → model.EffectParamPatch`、`index → white-balance`、`EffectChainPanel → index.whiteBalancePatchOf`）；`colorPointsOf` 单一实现供预览表与 ffmpeg 串；`primaryTables` 新参数可选并用 `??` 回退中性，旧卡逐点 identity；一次取色一条 undo；`color.primary` 的 adapter 仍为 cssBaked（测试钉死）；五语言新键各一次且占位符测试通过；`git diff --check` 干净。
 
 ## Task M3-2: 色轮亮度与 animatable 策略
-- **Status**: `pending`
+- **Status**: `completed`
 - **Priority**: medium
 - **Depends On**: M3-1
 - **Description**:
@@ -492,6 +492,25 @@
 - **Acceptance Criteria Addressed**: AC-5
 - **Test Requirements**:
   - `rule` TR-M3-2.1: 色轮参数与导出映射单测通过，不支持动画的参数有明确 UI 标识。
+- **Completion Evidence**:
+  - 提交（`feat(studio): add wheel luma and lock its animation policy`）：基线 HEAD `f06cf9d`（M3-1 已过独立 QA）。预研已确认 `color.wheels` 早已注册、色盘 UI 与 CSS-baked 导出均已就绪，故本任务主体是**补三轮亮度 + 钉死不可动画口径 + 加 colorbalance 能力串**，未新起 effect id、未改既有六参数的 `animatable`。
+    - **B1 三轮亮度参数**：`defaults.ts` `DEFAULT_PARAMS[colorWheels]` 加 `shadowLuma/midLuma/highLuma`（默认 0 中性）；`builtins.ts` 各加一个 `spec(..., 'number', { min: -100, max: 100, step: 1, animatable: false })`，并**插在各自 amount 之后**，使亮度滑杆紧邻其色盘；命名按裁决用 `shadowLuma/midLuma/highLuma`，未用 `shadow`/`highlight` 裸名（避免与 `color.primary` 色调拆分混淆）。
+    - **B2 色轮数学**：`color-tables.ts` `WheelParams` 加三个可选亮度项；`wheelTables()` 新增 `LUMA_GAIN = 0.5`，亮度按与色相/强度**同一套三轮权重**（`(1-x)²`/`4x(1-x)`/`x²`）叠加，且**在逐通道色相之后、对每个通道加同量**（亮度不是颜色）；权重和为 1 的性质与中性 identity 均保持（测试钉死）；输出仍经 `clamp01`，极端值留在 [0,1]。`color-filter.ts` `wheelsPart` 透传三项（**接口不变**），中性仍返回 null。
+    - **B3 不可动画口径（九参数全 `animatable: false`）**：依据是色轮像素结果是内联 SVG `feComponentTransfer` data-URL（`color-filter.ts partOf`），CSS 无法对 data-URL 内 `tableValues` 逐帧插值，而导出侧 `export-css.ts` `fxAnimationsForFilm` 只采样 `animatableKeyframeEntries`；若只让亮度可动，会与不可动的 hue/amount 形成"部分可动"并产生预览能插值、导出不能的漂移（违反 FR-7）。既有六参数未改，新增三亮度同样 `animatable: false`。UI 复用既有 `data-fx-animation="blocked"` 禁用 Power + `effects.keyframe.notAnimatable` 原因，未新增标识机制。
+    - **B4 colorbalance 能力串（adapter 仍 cssBaked）**：`ffmpeg-map.ts` 新增 `color.wheels` → `colorbalance` **能力/计划串**（`op: 'colorbalance'`，色相方向 × 强度 × 预览同源 `WHEEL_GAIN`，越界钳制到 −1…1）。**注册表 adapter 仍是 `cssBakedAdapter()`，真像素继续走 CSS 烘焙**（测试断言 `adapter.baked === 'css'` 且 `toExport` 返回 null）。亮度**无法**用 colorbalance 表达（实测该滤镜无亮度选项），故只写进 step 的 `params`，并在 i18n 注明。为避免重复硬编码，把 `WHEEL_GAIN` 从 `color-tables.ts` 导出供 `ffmpeg-map.ts` 引用（单一真源），并加进 `index.ts` 导出。
+    - **B5 UI**：亮度作为独立 `number` spec 走既有 `EffectParamControl` 的 `SliderField`（`inspector-fields` 既有控件），**未新增 ParamSpec kind**（`hue-pad` 仍专供色相+强度配对）；一次拖动/按键走既有 `onPreview`/`onCommit`，**未新增历史写入路径**，亮度提交与既有参数一致（一条 undo）。
+    - **B6 五语言 i18n**：`en/zh-CN/es/ja/ko` 全部补 `effects.param.shadowLuma/midLuma/highLuma` 与 `effects.color.wheelsMappingNote`（说明 colorbalance 为近似且不含亮度、导出烘焙含亮度的同一份 CSS）；未扩大 es/ja/ko 既有缺键债务。
+    - **B7 测试（新增 16 项）**：新增 `components/effects/ColorWheels.render.test.ts`（4 项渲染级：三轮色盘 + 三亮度滑杆存在、亮度滑杆提交写自己的 key、六行全 `data-fx-animation="blocked"` 且带原因、无 pageerror）；扩展 `color.test.ts`（+4：中性 identity、亮度只作用于本区且三通道同量、与色相/强度叠加且极端值留 [0,1]、仅亮度也写滤镜）、`keyframes.test.ts`（+1：**注册级**断言九参数顺序与全不可动画，`animatableParams(color.wheels)` 为空）、`params.test.ts`（+1：亮度范围 −100…100 / step 1 / 默认 0 与越界钳制）、`serialize.test.ts`（+2：旧工程缺亮度走默认、非默认才写且固定键序）、`export-css.test.ts`（+1：亮度进烘焙 CSS）、`ffmpeg-map.test.ts`（+3：colorbalance 串与实测选项名、越界钳制、**adapter 仍 cssBaked**）。
+  - **ffmpeg 实测选项名与取值范围（仓库内 `D:\HHAiStudio\tools\ffmpeg\bin\ffmpeg.exe -hide_banner -h filter=colorbalance`）**：选项为 `rs/gs/bs`（shadows）、`rm/gm/bm`（midtones）、`rh/gh/bh`（highlights），**每个均为 float，范围 −1 到 1，默认 0**；另有 `pl`（preserve lightness，boolean，默认 false）。**该滤镜没有任何亮度/luma 选项**，故亮度不能进 colorbalance 串，只在 step `params` 里携带并由 i18n 注明。实现按实测的真实选项名书写（未使用不存在的通用名），取值范围按实测 −1…1 钳制。
+  - 命令与退出码（Git Bash，测试前 `unset NODE_OPTIONS`，node 为 `D:\HHAiStudio\tools\node\node.exe`）：
+    1. M3-2 定向纯逻辑：`node --test --test-concurrency=1 studio/ui/src/lib/effects/{color,keyframes,params,serialize,ffmpeg-map,export-css}.test.ts` → **exit 0**，tests 98 / pass 98 / fail 0 / skipped 0（`apps/desktop/.release/artifacts/M3-2-tests-20261206.log`）。
+    2. M3-2 渲染级：`node --test --test-concurrency=1 --test-timeout=180000 studio/ui/src/components/effects/ColorWheels.render.test.ts` → **exit 0**，tests 4 / pass 4 / fail 0 / skipped 0（`M3-2-ui-tests-20261206.log`）。首跑两项失败**均为测试断言问题、非实现缺陷**：① fixture 页面无样式表，色盘在零尺寸下被 `waitFor` 判为 hidden，改用 `count()`/`getAttribute` 断言 DOM；② blocked 标记实为 **6**（三个 `amountKey` 由色盘承载、被 `pairedKeys` 过滤不单独成行），断言改为 6，"九参数全不可动画"交给 `keyframes.test.ts` 的注册级断言。修正后复跑全绿。
+    3. 全量权威口径：`node --test --test-concurrency=1 --test-timeout=600000 $(find studio/ui/src -name '*.test.ts' | sort)` → **exit 0**，**251 文件 / tests 1965 / pass 1965 / fail 0 / skipped 0 / 54 suites**（`M3-2-ui-tests-full-20261206.log`；较 M3-1 的 250 文件 / 1949 项 +1 文件 / +16 项，即本任务新增）。命令退出 0、日志完整，执行后出现 Sandbox 安全策略清理提示，按纪律不重试、按原日志与退出码记录。
+    4. typecheck：`export PATH="…/tools/node:…/.release/shim:…/npm:$PATH"; export NODE_OPTIONS="--require .../shim/shim.cjs"; pnpm --filter hhai-studio typecheck`（带 shim）→ **exit 0**，`tsc -p studio/server && tsc -p studio/ui` 均通过（`M3-2-typecheck-20261206.log`）。
+    5. 新测试独立 tsc：临时 `packages/openfilm/tsconfig.tests.tmp.json` + `./node_modules/.bin/tsc -p tsconfig.tests.tmp.json` → **exit 0**（`M3-2-test-tsc-20261206.log`）；检查 7 个新增/扩展测试文件（`studio/ui/tsconfig.json` 排除 `*.test.ts`），临时配置已删除且未提交。
+    6. `git diff --check` → **exit 0**。
+  - 未覆盖项：① **未做真 colorbalance / 真 LUT 像素路径**：需改渲染器（引入 ffmpeg 滤镜执行），与"CSS-baked 是像素真源"冲突；本次仅加能力/计划串，真实像素仍走 CSS 烘焙。② **亮度无法进 colorbalance**：实测该滤镜无亮度选项，亮度只在 step `params` 携带并由 i18n 注明近似。③ **es/ja/ko 历史缺键债务未处理**（Q-M2 六项债务之一，本次只补本任务新增键，未扩大）。④ 未触碰 M2-5 预设白名单、未处理 Q-M2 其余债务。
+  - 全局一致性审查：**IS_PASS: YES**。跨文件导入闭合（`ffmpeg-map → color-tables.hueTint/WHEEL_GAIN`、`index → WHEEL_GAIN`、测试 `→ registry.effectDefOf`）；`wheelsPart` 接口不变（透传三亮度）；`WheelParams` 新项可选且 `?? 0` 回退中性，旧卡逐点 identity（测试钉死）；既有六参数 `animatable` 零改动；`color.wheels` adapter 仍 `cssBaked`（测试钉死）；亮度提交走既有 `onParamCommit`、一条 undo；五语言新键齐且占位符为空；`git diff --check` 干净。
 
 ## Task M3-3: RGB 主曲线与分通道曲线
 - **Status**: `pending`

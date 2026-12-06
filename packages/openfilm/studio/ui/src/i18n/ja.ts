@@ -3389,9 +3389,11 @@ export const ja: Words = {
         disabled: 'このビルドでは自動色補正は実装されていません。アルゴリズムはまだ接続されていません。',
       },
       mappingNote: 'ffmpeg の eq/colorlevels は近似表記です。書き出しはプレビューと同じ CSS を焼き込みます。',
+      wheelsMappingNote: 'ffmpeg の colorbalance は近似表記で輝度を含みません。書き出しはプレビューと同じ CSS を（輝度も含めて）焼き込みます。',
     },
     param: {
       blackPoint: '黒レベル', whitePoint: '白レベル', highlight: 'ハイライト', shadow: 'シャドウ',
+      shadowLuma: 'シャドウ輝度', midLuma: '中間調輝度', highLuma: 'ハイライト輝度',
     },
     adjust: {
       highlights: { title: 'ハイライト', description: '明るさとコントラストで最も明るい領域を持ち上げる近似調整です。', icon: 'Sun' },

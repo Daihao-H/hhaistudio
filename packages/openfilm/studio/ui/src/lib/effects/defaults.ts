@@ -69,6 +69,8 @@ export const DEFAULT_PARAMS: Readonly<Record<string, Readonly<Record<string, Eff
   },
   [EFFECT_IDS.colorWheels]: {
     shadowHue: 0, shadowAmount: 0, midHue: 0, midAmount: 0, highHue: 0, highAmount: 0,
+    /* M3-2: one luma offset per zone; neutral at 0 on all three */
+    shadowLuma: 0, midLuma: 0, highLuma: 0,
   },
   /* the encoded LUT is the only string param in the document; 100 % is neutral for the mix */
   [EFFECT_IDS.colorLut]: { lut: '', strength: 100 },

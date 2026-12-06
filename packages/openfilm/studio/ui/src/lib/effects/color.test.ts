@@ -168,6 +168,63 @@ test('a red shadow wheel lifts red at the bottom of the curve and leaves white a
   assert.ok(isIdentity(neutral.r) && isIdentity(neutral.g) && isIdentity(neutral.b));
 });
 
+/* ── M3-2: the per-zone luma ── */
+
+test('M3-2: neutral luma on every wheel is exactly the identity', () => {
+  const base = { shadowHue: 0, shadowAmount: 0, midHue: 0, midAmount: 0, highHue: 0, highAmount: 0 };
+  const omitted = wheelTables(base);
+  const explicit = wheelTables({ ...base, shadowLuma: 0, midLuma: 0, highLuma: 0 });
+  assert.deepEqual(omitted, explicit, 'an older card without the luma keys grades identically');
+  assert.ok(isIdentity(omitted.r) && isIdentity(omitted.g) && isIdentity(omitted.b));
+});
+
+test('M3-2: luma lifts its own zone only, on every channel alike', () => {
+  const base = { shadowHue: 0, shadowAmount: 0, midHue: 0, midAmount: 0, highHue: 0, highAmount: 0 };
+  const neutral = wheelTables(base);
+  const shadows = wheelTables({ ...base, shadowLuma: 100 });
+  /* the shadow weight is (1-x)², so the lift is strongest at black and vanishes at white */
+  assert.ok(shadows.r[0]! > neutral.r[0]!, 'black is lifted');
+  assert.equal(shadows.r[0], shadows.g[0], 'luma is brightness, not colour: the same on every channel');
+  assert.equal(shadows.r[0], shadows.b[0]);
+  assert.equal(shadows.r[16], 1, 'white is outside the shadow zone');
+
+  const highs = wheelTables({ ...base, highLuma: 100 });
+  assert.ok(highs.r[16]! >= 1, 'a full highlight luma clips at white');
+  assert.equal(highs.r[0], 0, 'black is outside the highlight zone');
+
+  const negative = wheelTables({ ...base, midLuma: -100 });
+  assert.ok(negative.r[8]! < neutral.r[8]!, 'a negative luma sinks its zone');
+});
+
+test('M3-2: luma adds to the tint and the result stays inside 0–1', () => {
+  const base = { shadowHue: 0, shadowAmount: 100, midHue: 0, midAmount: 0, highHue: 0, highAmount: 0 };
+  const tintOnly = wheelTables(base);
+  const both = wheelTables({ ...base, shadowLuma: 100 });
+  assert.ok(both.r[0]! > tintOnly.r[0]!, 'the luma adds on top of the tint');
+  /* even the most extreme settings cannot leave the table's own range */
+  const extreme = wheelTables({
+    shadowHue: 0, shadowAmount: 100, midHue: 180, midAmount: 100, highHue: 0, highAmount: 100,
+    shadowLuma: 100, midLuma: 100, highLuma: 100,
+  });
+  for (const table of [extreme.r, extreme.g, extreme.b]) {
+    for (const value of table) assert.ok(value >= 0 && value <= 1, `a sample stays in 0…1, got ${value}`);
+  }
+  const sunk = wheelTables({
+    shadowHue: 0, shadowAmount: 0, midHue: 0, midAmount: 0, highHue: 0, highAmount: 0,
+    shadowLuma: -100, midLuma: -100, highLuma: -100,
+  });
+  for (const table of [sunk.r, sunk.g, sunk.b]) {
+    for (const value of table) assert.ok(value >= 0 && value <= 1, `a sunk sample stays in 0…1, got ${value}`);
+  }
+});
+
+test('M3-2: a luma alone writes a filter part; all-neutral still writes none', () => {
+  assert.equal(wheelsPart({ shadowLuma: 0, midLuma: 0, highLuma: 0 }), null);
+  const lifted = wheelsPart({ shadowLuma: 40 });
+  assert.ok(lifted, 'a luma is a real picture change');
+  assert.ok(lifted!.args.includes('feComponentTransfer'));
+});
+
 test('exposure is a stop of gain and temperature is a warm/cool split', () => {
   const up = primaryTables({ temperature: 0, tint: 0, exposure: 1, contrast: 0 });
   assert.equal(up.r[8], 1, 'mid grey at +1 EV clips to white');

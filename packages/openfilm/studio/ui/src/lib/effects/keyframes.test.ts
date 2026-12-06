@@ -8,6 +8,7 @@ import {
   shiftKeyframes, sourceTimeOf, trimKeyframes, valueAt,
 } from './keyframes.ts';
 import './builtins.ts';
+import { effectDefOf } from './registry.ts';
 import { chainOf, chainToField } from './serialize.ts';
 import { fxAnimationsForFilm } from './export-css.ts';
 import type { EffectChain, EffectInstance, Keyframe } from './model.ts';
@@ -197,6 +198,23 @@ test('isAnimatableParam is the one rule the dock and the inspector both read', (
   assert.equal(isAnimatableParam({ key: 'amount', kind: 'number', default: 0, animatable: false } as never), false);
   assert.equal(isAnimatableParam({ key: 'color', kind: 'color', default: '#fff' } as never), false);
   assert.equal(isAnimatableParam({ key: 'mode', kind: 'enum', default: 'a', options: [] } as never), false);
+});
+
+test('M3-2: every colour-wheel parameter — the six tint keys and the three luma — is non-animatable', () => {
+  /* the wheel's picture change is an inline SVG feComponentTransfer data URL; CSS cannot interpolate tableValues
+     inside a data URL, so a sampled export animation would drift from the preview (spec FR-7) */
+  assert.deepEqual(animatableParams(EFFECT_IDS.colorWheels), [], 'no wheel parameter is offered for keyframing');
+  const def = effectDefOf(EFFECT_IDS.colorWheels)!;
+  const keys = def.params.map((spec) => spec.key);
+  assert.deepEqual(keys, [
+    'shadowHue', 'shadowAmount', 'shadowLuma',
+    'midHue', 'midAmount', 'midLuma',
+    'highHue', 'highAmount', 'highLuma',
+  ], 'all nine parameters are registered');
+  for (const spec of def.params) {
+    assert.equal(spec.animatable, false, `${spec.key} opts out explicitly`);
+    assert.equal(isAnimatableParam(spec), false, `${spec.key} is refused by the one rule the UI reads`);
+  }
 });
 
 test('hand-edited keyframes on non-animatable parameters are ignored by reads, writes and exports', () => {

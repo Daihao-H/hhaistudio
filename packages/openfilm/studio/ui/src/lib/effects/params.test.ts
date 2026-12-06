@@ -1,9 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import './builtins.ts';
 import {
   booleanParam, clampParam, normalizeParams, numberParam, paramsForWrite, paramsWithDefaults,
   percentToFactor, stringParam,
 } from './params.ts';
+import { effectDefOf } from './registry.ts';
+import { EFFECT_IDS } from './defaults.ts';
 import type { EffectDef, EffectInstance } from './model.ts';
 
 const def: EffectDef = {
@@ -75,4 +78,20 @@ test('reading fills defaults, and helpers coerce safely', () => {
   assert.equal(stringParam({ mode: 'b' }, 'mode', 'a'), 'b');
   assert.equal(booleanParam({ on: true }, 'on'), true);
   assert.equal(percentToFactor(20), 1.2);
+});
+
+test('M3-2: wheel luma is clamped to its -100…100 range and snapped to whole steps', () => {
+  const wheel = effectDefOf(EFFECT_IDS.colorWheels)!;
+  for (const key of ['shadowLuma', 'midLuma', 'highLuma']) {
+    const spec = wheel.params.find((one) => one.key === key)!;
+    assert.equal(spec.kind, 'number', `${key} is a plain number, not a new control kind`);
+    assert.equal(spec.min, -100);
+    assert.equal(spec.max, 100);
+    assert.equal(spec.step, 1);
+    assert.equal(spec.default, 0);
+    assert.equal(clampParam(500, spec), 100, `${key} clamps at its maximum`);
+    assert.equal(clampParam(-500, spec), -100, `${key} clamps at its minimum`);
+    assert.equal(clampParam(12.6, spec), 13, `${key} snaps to a whole step`);
+    assert.equal(clampParam('nonsense', spec), 0, `${key} falls back to its neutral default`);
+  }
 });

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import './index.ts';
 import { hasFfmpegMapping, ffmpegStepOf, unsupportedReasonOf } from './ffmpeg-map.ts';
-import { notesAcross } from './export-map.ts';
+import { notesAcross, exportAdapterOf } from './export-map.ts';
 import { EFFECT_IDS } from './defaults.ts';
 import type { EffectChain, EffectInstance } from './model.ts';
 
@@ -146,4 +146,43 @@ test('the dialog, the job, the tray and the server are all wired to those notes'
   const server = source('../../../../server/exports.mjs');
   assert.match(server, /! fx: /, 'and the log says it too, in the file’s own record');
   assert.match(server, /keepLog\(rendered\)/, 'a video’s log is kept between the frames done and the file finished');
+});
+
+test('M3-2: the colour wheels read as colorbalance with this ffmpeg’s real option names', () => {
+  assert.equal(hasFfmpegMapping(EFFECT_IDS.colorWheels), true, 'a capability/plan string exists');
+  /* neutral wheels: every channel of every zone is 0, which is colorbalance's own default */
+  assert.equal(
+    filterOf(EFFECT_IDS.colorWheels),
+    'colorbalance=rs=0:gs=0:bs=0:rm=0:gm=0:bm=0:rh=0:gh=0:bh=0',
+  );
+  /* a red shadow wheel at full strength: hue 0 is the [0.5, -0.5, -0.5] direction at the preview's own 0.5 gain */
+  assert.equal(
+    filterOf(EFFECT_IDS.colorWheels, { shadowHue: 0, shadowAmount: 100 }),
+    'colorbalance=rs=0.25:gs=-0.25:bs=-0.25:rm=0:gm=0:bm=0:rh=0:gh=0:bh=0',
+  );
+  /* the option names are the ones `ffmpeg -h filter=colorbalance` lists: rs/gs/bs, rm/gm/bm, rh/gh/bh */
+  const string = filterOf(EFFECT_IDS.colorWheels, { midHue: 120, midAmount: 50, highHue: 240, highAmount: 80 });
+  for (const option of ['rs=', 'gs=', 'bs=', 'rm=', 'gm=', 'bm=', 'rh=', 'gh=', 'bh=']) {
+    assert.ok(string.includes(option), `${option} is written`);
+  }
+  assert.ok(!string.includes('imin='), 'this filter has no input-level options');
+});
+
+test('M3-2: out-of-range wheel numbers are clamped before they reach the capability string', () => {
+  /* strength is bounded at 100 and the channel shift at colorbalance's own -1…1 */
+  const string = filterOf(EFFECT_IDS.colorWheels, { shadowHue: 0, shadowAmount: 500, highHue: 0, highAmount: -20 });
+  assert.match(string, /^colorbalance=rs=0\.25:gs=-0\.25:bs=-0\.25:/);
+  assert.match(string, /:rh=0:gh=0:bh=0$/, 'a negative strength is floored at 0');
+  /* the luma is carried in the step's params, since colorbalance itself cannot express it */
+  const step = ffmpegStepOf(inst(EFFECT_IDS.colorWheels, { shadowLuma: 500, midLuma: -500 }));
+  assert.equal(step!.params.shadowLuma, 1, 'the luma is clamped to its own range');
+  assert.equal(step!.params.midLuma, -1);
+});
+
+test('M3-2: the wheel’s registered export adapter stays CSS-baked, never an ffmpeg one', () => {
+  /* the capability string above is a plan reading only; the pixels are the preview's own CSS */
+  const adapter = exportAdapterOf(EFFECT_IDS.colorWheels);
+  assert.equal(adapter.supported, true);
+  assert.equal(adapter.baked, 'css', 'cssBaked, not ffmpegExport');
+  assert.equal(adapter.toExport(inst(EFFECT_IDS.colorWheels, { shadowLuma: 40 })), null, 'a baked effect writes no filter step');
 });

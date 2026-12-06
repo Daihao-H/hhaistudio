@@ -3385,9 +3385,11 @@ export const ko: Words = {
         disabled: '이 빌드에서는 자동 색상 보정이 구현되지 않았습니다. 연결된 알고리즘이 없습니다.',
       },
       mappingNote: 'ffmpeg의 eq/colorlevels 표기는 근사값입니다. 내보내기는 미리보기와 같은 CSS를 굽습니다.',
+      wheelsMappingNote: 'ffmpeg의 colorbalance 표기는 근사값이며 휘도를 포함하지 않습니다. 내보내기는 미리보기와 같은 CSS를(휘도 포함) 굽습니다.',
     },
     param: {
       blackPoint: '검은 레벨', whitePoint: '흰 레벨', highlight: '하이라이트', shadow: '섀도',
+      shadowLuma: '섀도 휘도', midLuma: '중간톤 휘도', highLuma: '하이라이트 휘도',
     },
     adjust: {
       highlights: { title: '하이라이트', description: '밝기와 대비로 가장 밝은 영역을 끌어올리는 근사 조정입니다.', icon: 'Sun' },

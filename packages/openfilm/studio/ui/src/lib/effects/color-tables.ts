@@ -12,11 +12,15 @@ export const CURVE_SAMPLES = 17;
 /** One table per output channel, each holding `CURVE_SAMPLES` outputs over 0–1 inputs. */
 export type RgbTables = { r: number[]; g: number[]; b: number[] };
 
-/** The three wheels, each a hue (degrees) and how strongly it tints its zone. */
+/**
+ * The three wheels, each a hue (degrees) and how strongly it tints its zone. M3-2 adds one luma offset per zone; older
+ * projects omit them and read the neutral 0.
+ */
 export type WheelParams = {
   shadowHue: number; shadowAmount: number;
   midHue: number; midAmount: number;
   highHue: number; highAmount: number;
+  shadowLuma?: number; midLuma?: number; highLuma?: number;
 };
 
 /**
@@ -100,7 +104,14 @@ export function hueTint(hue: number): [number, number, number] {
 }
 
 /** How far a full-strength wheel may move a channel: half of the direction's own range. */
-const WHEEL_GAIN = 0.5;
+export const WHEEL_GAIN = 0.5;
+
+/**
+ * M3-2: how far a full-strength luma may lift or sink its zone. The same weight as the tint (so the three zones still
+ * sum to 1 and a neutral grade stays the identity), but the offset is the same on every channel: it is brightness, not
+ * colour. A luma of 0 adds nothing at all.
+ */
+const LUMA_GAIN = 0.5;
 
 /** A point on a colour wheel: x right, y down, both bounded to the unit circle. */
 export type HuePadPoint = { x: number; y: number };
@@ -131,17 +142,22 @@ export function huePadPoint(hue: number, amount: number): HuePadPoint {
  * Three wheels as per-channel tables. Each zone's weight is a bell over the input — `(1-x)²` for shadows,
  * `4x(1-x)` for midtones and `x²` for highlights — and the three weights sum to 1, so a neutral grade is the identity.
  * A wheel is expressed by its hue and strength; the editor's two-dimensional pad converts its position to this pair.
+ *
+ * M3-2 adds a luma offset per zone: it moves every channel by the same amount (brightness, not colour) and is clamped
+ * to its own -1…1 reading before the shared weights apply, so it cannot break the sum-to-one property.
  */
 export function wheelTables(params: WheelParams): RgbTables {
   const zones = [
-    { direction: hueTint(params.shadowHue), strength: clampRange(params.shadowAmount, 0, 100) / 100, weight: (x: number) => (1 - x) ** 2 },
-    { direction: hueTint(params.midHue), strength: clampRange(params.midAmount, 0, 100) / 100, weight: (x: number) => 4 * x * (1 - x) },
-    { direction: hueTint(params.highHue), strength: clampRange(params.highAmount, 0, 100) / 100, weight: (x: number) => x ** 2 },
+    { direction: hueTint(params.shadowHue), strength: clampRange(params.shadowAmount, 0, 100) / 100, luma: clampRange(params.shadowLuma ?? 0, -100, 100) / 100, weight: (x: number) => (1 - x) ** 2 },
+    { direction: hueTint(params.midHue), strength: clampRange(params.midAmount, 0, 100) / 100, luma: clampRange(params.midLuma ?? 0, -100, 100) / 100, weight: (x: number) => 4 * x * (1 - x) },
+    { direction: hueTint(params.highHue), strength: clampRange(params.highAmount, 0, 100) / 100, luma: clampRange(params.highLuma ?? 0, -100, 100) / 100, weight: (x: number) => x ** 2 },
   ];
   const channel = (c: 0 | 1 | 2): number[] => Array.from({ length: CURVE_SAMPLES }, (_, i) => {
     const x = sampleInput(i);
     let out = x;
     for (const zone of zones) out += zone.strength * WHEEL_GAIN * zone.direction[c] * zone.weight(x);
+    /* M3-2: the luma is the same on every channel, so it is added after the per-channel tint */
+    for (const zone of zones) out += zone.luma * LUMA_GAIN * zone.weight(x);
     return round(clamp01(out));
   });
   return { r: channel(0), g: channel(1), b: channel(2) };

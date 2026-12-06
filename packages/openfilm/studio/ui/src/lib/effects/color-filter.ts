@@ -78,6 +78,10 @@ export function wheelsPart(params: Record<string, EffectParamValue>): FxFilterPa
     midAmount: numberParam(params, 'midAmount', 0),
     highHue: numberParam(params, 'highHue', 0),
     highAmount: numberParam(params, 'highAmount', 0),
+    /* M3-1/M3-2: neutral 0 luma keeps an older card's table exactly as it was */
+    shadowLuma: numberParam(params, 'shadowLuma', 0),
+    midLuma: numberParam(params, 'midLuma', 0),
+    highLuma: numberParam(params, 'highLuma', 0),
   });
   return neutral(tables) ? null : partOf(FX_WHEELS_ID, transferXml(tables));
 }

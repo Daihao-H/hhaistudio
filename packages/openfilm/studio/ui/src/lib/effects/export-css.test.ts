@@ -99,6 +99,22 @@ test('M3-1: new primary parameters are baked into the same CSS the preview paint
   assert.deepEqual(fxCssForFilm(film), [patch]);
 });
 
+test('M3-2: a wheel luma is baked into the same CSS the preview paints', () => {
+  const withWheels = (params: Record<string, number>) => ({
+    id: 'w', src: 'a.mp4', style: '',
+    fx: chain([{ id: 'i', effectId: EFFECT_IDS.colorWheels, params, enabled: true }]),
+  });
+  /* a neutral wheel changes nothing, so it is not baked at all */
+  assert.equal(fxPatchOf(withWheels({ shadowLuma: 0, midLuma: 0, highLuma: 0 }), 'video'), null);
+  /* a luma on its own is a real picture change, and it is the preview's own feComponentTransfer part */
+  const patch = fxPatchOf(withWheels({ shadowLuma: 40 }), 'video');
+  assert.ok(patch, 'a lifted shadow luma yields a patch');
+  assert.match(patch!.set.filter ?? '', /data:image\/svg\+xml/);
+  assert.match(patch!.set.filter ?? '', /feComponentTransfer/);
+  const film = { tracks: [{ clips: [withWheels({ midLuma: -30 })] }] };
+  assert.equal(fxCssForFilm(film).length, 1, 'the film-level bake carries the luma clip');
+});
+
 test('media kind follows the clip source, so preview adapters read the same context', () => {
   assert.equal(clipMediaKind({ src: 'a.mp4' }), 'video');
   assert.equal(clipMediaKind({ src: 'bed.mp3' }), 'audio');

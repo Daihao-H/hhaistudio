@@ -17,7 +17,7 @@
  * the same word.
  */
 import { EFFECT_IDS, defaultOf } from './defaults.ts';
-import { colorPointsOf } from './color-tables.ts';
+import { colorPointsOf, hueTint, WHEEL_GAIN } from './color-tables.ts';
 import type { EffectInstance, EffectParamValue, ExportStep } from './model.ts';
 
 /** Read one of an instance's numbers, falling back to the registered default. */
@@ -90,6 +90,40 @@ const MAPPINGS: Readonly<Record<string, Mapping>> = {
       op: 'colorlevels+eq',
       params: { blackPoint: black, whitePoint: white, highlight, shadow, gamma, gammaWeight },
       filter: `colorlevels=${levels},eq=gamma=${num(gamma)}:gamma_weight=${num(gammaWeight)}`,
+    };
+  },
+  /*
+   * M3-2: the three colour wheels as `colorbalance`. The option names are the ones this repo's ffmpeg really has
+   * (`ffmpeg -h filter=colorbalance`): `rs/gs/bs`, `rm/gm/bm` and `rh/gh/bh`, each -1…1 and defaulting to 0, plus `pl`
+   * (preserve lightness). A wheel's hue becomes the channel direction and its strength scales it, at the preview's own
+   * gain, so the plan string reads in the same numbers the table does. The per-zone luma has **no** colorbalance option
+   * — the filter only shifts colour — so it stays CSS-baked and the UI note says so. A capability/plan string only:
+   * the registered adapter stays `cssBakedAdapter()`.
+   */
+  [EFFECT_IDS.colorWheels]: (read) => {
+    const zone = (hue: string, amount: string) => {
+      const direction = hueTint(read(hue));
+      const strength = clamp(read(amount), 0, 100) / 100;
+      return direction.map((value) => clamp(value * strength * WHEEL_GAIN, -1, 1)) as [number, number, number];
+    };
+    const shadows = zone('shadowHue', 'shadowAmount');
+    const mids = zone('midHue', 'midAmount');
+    const highs = zone('highHue', 'highAmount');
+    const options = [
+      `rs=${num(shadows[0])}`, `gs=${num(shadows[1])}`, `bs=${num(shadows[2])}`,
+      `rm=${num(mids[0])}`, `gm=${num(mids[1])}`, `bm=${num(mids[2])}`,
+      `rh=${num(highs[0])}`, `gh=${num(highs[1])}`, `bh=${num(highs[2])}`,
+    ].join(':');
+    return {
+      op: 'colorbalance',
+      /* the luma values are carried for a plan that can express them; colorbalance itself cannot */
+      params: {
+        shadows, mids, highs,
+        shadowLuma: clamp(read('shadowLuma'), -100, 100) / 100,
+        midLuma: clamp(read('midLuma'), -100, 100) / 100,
+        highLuma: clamp(read('highLuma'), -100, 100) / 100,
+      },
+      filter: `colorbalance=${options}`,
     };
   },
   [EFFECT_IDS.gaussian]: (read) => {

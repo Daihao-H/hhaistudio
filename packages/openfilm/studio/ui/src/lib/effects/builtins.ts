@@ -244,10 +244,19 @@ export function registerBuiltins(): void {
     params: [
       spec(EFFECT_IDS.colorWheels, 'shadowHue', 'effects.param.shadowHue', 'hue-pad', { min: 0, max: 360, step: 1, amountKey: 'shadowAmount', animatable: false }),
       spec(EFFECT_IDS.colorWheels, 'shadowAmount', 'effects.param.shadowAmount', 'percent', { min: 0, max: 100, step: 1, animatable: false }),
+      /*
+       * M3-2: one luma per zone, placed right after its own wheel so the slider sits beside the pad it belongs to.
+       * `animatable: false` is deliberate: the wheel's picture change is an inline SVG `feComponentTransfer` data URL,
+       * and CSS cannot interpolate `tableValues` inside a data URL, so the export's sampled animation would drift from
+       * the preview (spec FR-7).
+       */
+      spec(EFFECT_IDS.colorWheels, 'shadowLuma', 'effects.param.shadowLuma', 'number', { min: -100, max: 100, step: 1, animatable: false }),
       spec(EFFECT_IDS.colorWheels, 'midHue', 'effects.param.midHue', 'hue-pad', { min: 0, max: 360, step: 1, amountKey: 'midAmount', animatable: false }),
       spec(EFFECT_IDS.colorWheels, 'midAmount', 'effects.param.midAmount', 'percent', { min: 0, max: 100, step: 1, animatable: false }),
+      spec(EFFECT_IDS.colorWheels, 'midLuma', 'effects.param.midLuma', 'number', { min: -100, max: 100, step: 1, animatable: false }),
       spec(EFFECT_IDS.colorWheels, 'highHue', 'effects.param.highHue', 'hue-pad', { min: 0, max: 360, step: 1, amountKey: 'highAmount', animatable: false }),
       spec(EFFECT_IDS.colorWheels, 'highAmount', 'effects.param.highAmount', 'percent', { min: 0, max: 100, step: 1, animatable: false }),
+      spec(EFFECT_IDS.colorWheels, 'highLuma', 'effects.param.highLuma', 'number', { min: -100, max: 100, step: 1, animatable: false }),
     ],
     appliesTo: picture,
     preview: colorPreview(wheelsPart),

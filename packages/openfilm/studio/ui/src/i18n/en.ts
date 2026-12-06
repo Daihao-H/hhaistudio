@@ -4345,6 +4345,7 @@ export const en = {
         disabled: 'Automatic color correction is not implemented in this build; no algorithm is connected yet.',
       },
       mappingNote: 'The ffmpeg eq/colorlevels reading is an approximation; the export bakes the same CSS as the preview.',
+      wheelsMappingNote: 'The ffmpeg colorbalance reading is an approximation and carries no luma; the export bakes the same CSS as the preview, luma included.',
     },
     keying: {
       color: { title: 'Color key', description: 'Solid-color backgrounds only. A linear color-plane approximation removes the key; edges are not anti-aliased and semi-transparent foreground detail is not modeled.', icon: 'Palette' },
@@ -4416,6 +4417,9 @@ export const en = {
       midAmount: 'Midtone strength',
       highHue: 'Highlight hue',
       highAmount: 'Highlight strength',
+      shadowLuma: 'Shadow luma',
+      midLuma: 'Midtone luma',
+      highLuma: 'Highlight luma',
       strength: 'Strength',
       lut: 'LUT file',
       blackPoint: 'Black point',

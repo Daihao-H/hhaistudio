@@ -76,7 +76,7 @@ export {
 export { CURVE_PRESETS, presetOf, curveOfPoint, withHandle, sampleCurve, curveCss } from './curve.ts';
 export type { RgbTables, WheelParams, PrimaryParams, ColorPoints, HuePadPoint, HuePadValue } from './color-tables.ts';
 export {
-  CURVE_SAMPLES, clamp01, clampRange, round, sampleInput, identityTable, isIdentity, lerpTables, tableAttr,
+  CURVE_SAMPLES, WHEEL_GAIN, clamp01, clampRange, round, sampleInput, identityTable, isIdentity, lerpTables, tableAttr,
   hueTint, huePadValue, huePadPoint, wheelTables, primaryTables, primarySaturation, colorPointsOf,
 } from './color-tables.ts';
 export type { WhiteBalance } from './white-balance.ts';

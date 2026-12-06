@@ -117,3 +117,32 @@ test('M3-1: new parameters only enter the document when non-default, in the fixe
   /* the serialiser keeps its own key order regardless of the new parameter names */
   assert.deepEqual(Object.keys(field.effects[0]!), ['id', 'effectId', 'enabled', 'params']);
 });
+
+test('M3-2: wheel luma reads its neutral default when a project omits it', () => {
+  const def = effectDefOf(EFFECT_IDS.colorWheels)!;
+  /* an old project stores none of the three luma keys; the controls still show a concrete neutral 0 */
+  const filled = paramsWithDefaults(
+    { id: 'w', effectId: EFFECT_IDS.colorWheels, params: { shadowHue: 30 }, enabled: true },
+    def,
+  );
+  assert.equal(filled.shadowLuma, 0);
+  assert.equal(filled.midLuma, 0);
+  assert.equal(filled.highLuma, 0);
+  assert.equal(filled.shadowHue, 30);
+});
+
+test('M3-2: wheel luma only enters the document when non-default, in the fixed key order', () => {
+  const neutral: EffectInstance = {
+    id: 'n', effectId: EFFECT_IDS.colorWheels, enabled: true,
+    params: { shadowLuma: 0, midLuma: 0, highLuma: 0 },
+  };
+  assert.deepEqual(chainToField({ effects: [neutral] })!.effects[0]!.params, {},
+    'a neutral luma is not written');
+  const changed: EffectInstance = {
+    id: 'c', effectId: EFFECT_IDS.colorWheels, enabled: true,
+    params: { shadowLuma: 20, midLuma: -30, highLuma: 40 },
+  };
+  const field = chainToField({ effects: [changed] })!;
+  assert.deepEqual(field.effects[0]!.params, { shadowLuma: 20, midLuma: -30, highLuma: 40 });
+  assert.deepEqual(Object.keys(field.effects[0]!), ['id', 'effectId', 'enabled', 'params']);
+});
