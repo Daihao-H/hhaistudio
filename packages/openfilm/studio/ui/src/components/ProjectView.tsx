@@ -6520,6 +6520,10 @@ export function ProjectView({ projectId, onProject, onLeave }: {
                     } : {})}
                     commandsRef={timelineCommands}
                     onTargetChange={onTimelineTarget}
+                    /* the source monitor's patches, marked on the tracks they name; the programme's level on the
+                        sound tracks' heads (the whole film's mix, not one track's own) */
+                    sourcePatch={sourcePatch}
+                    levels={tools.levels}
                     /* an agent writing the film: ⌘/Ctrl-click selects, no disc (the same gate the clip menu sits behind) */
                     editsLocked={structureLocked}
                     onOpenClipSettings={openClipSettings}

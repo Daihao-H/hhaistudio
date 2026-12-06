@@ -292,3 +292,18 @@ test('a plan is deterministic and never changes its input', () => {
   assert.deepEqual(first, second);
   assert.equal(JSON.stringify(clips), before);
 });
+
+test('a hidden track still takes a clip: hiding is a display matter, and the clips are left as they are', () => {
+  /* The placement model knows a track's role and whether it is locked; hidden is not part of it, because hiding
+     changes what is drawn, never where a clip goes. */
+  const tracks = [track(1, 'video'), track(2, 'audio')];
+  const clips = [clip('a1', 2, 0, 4000, { inMs: 1000, speed: 2 })];
+  const result = planPlacement({ tracks, clips, mode: 'insert', role: 'audio', atMs: 5000, durationMs: 2000, targetTrack: 2 });
+  assert.equal(result.ok, true);
+  if (!result.ok) return;
+  assert.equal(result.plan.track, 2, 'the hidden track is still the one that takes the clip');
+  const after = applied(result, clips);
+  const kept = after.find((item) => item.id === 'a1')!;
+  assert.deepEqual([kept.startMs, kept.endMs, kept.inMs], [0, 4000, 1000], 'the clip on it is left exactly as it was');
+  assert.equal(kept.speed, 2);
+});

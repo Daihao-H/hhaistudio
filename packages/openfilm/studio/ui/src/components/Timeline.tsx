@@ -182,6 +182,9 @@ import {
   type TimelineBlockKind,
   type TimelineTrack,
 } from '@/lib/timeline-layout';
+import { trackHeadState } from '@/lib/track-head';
+import type { SourcePatch } from '@/lib/source-patch';
+import type { MixSamples } from '@/editor/player';
 import {
   rebaseZoomPreview,
   rowBand,
@@ -208,7 +211,7 @@ import { PenCurveStrip } from './PenCurveStrip';
 import { setVolumeCurveInterp, volumeCurveEdit, type CurveInterp, type VolumeCurvePoint } from '@/lib/volume-curve-overlay';
 import { MarkerGlyph } from './TimelineMarkers';
 import { RecordButton, type RecordButtonProps } from './RecordButton';
-import { SoloButton, TrackResizeHandle } from './timeline-head-extras';
+import { SoloButton, TrackLevelBar, TrackPatchMark, TrackResizeHandle } from './timeline-head-extras';
 import { clipAtPoint, markReplaceTarget } from './replace-drop';
 import { Tooltip } from './Tooltip';
 import { Toast, useToast } from './Toast';
@@ -840,6 +843,17 @@ export interface TimelineProps {
    */
   onTargetChange?: (docIndex: number | null) => void;
   /**
+   * The source monitor's V / A patches (lib/source-patch): the track each side of the source is patched to, shown as a
+   * mark on that track's head. It is its own mark, apart from the ring of the targeted track: a patch says where a
+   * source goes, the target says where the next placement goes.
+   */
+  sourcePatch?: SourcePatch | null;
+  /**
+   * The programme's mix levels (editor/player `levels()`): what a sound track's head shows. It is the whole film's
+   * level, not that track's own — there is no per-track level to read.
+   */
+  levels?: () => MixSamples | null;
+  /**
    * Split clips in two at a time, in one edit (the clips linked to them are already among them). Null = done.
    * Without it there is no split tool.
    */
@@ -1273,6 +1287,8 @@ export const Timeline = React.memo(function Timeline({
   pickedTransition = null,
   onPickTransition,
   onTargetChange,
+  sourcePatch,
+  levels,
 }: TimelineProps) {
   /* the project's frame rate: the ruler's labels, the frame grid and the arrow keys' steps */
   const fps = useTimecodeFps();
@@ -3448,9 +3464,9 @@ export const Timeline = React.memo(function Timeline({
 
   /* each head's element is kept while nothing it shows changes (as the clips' are, see clipElements): the heads drawn
      follow the scroll, and rebuilding every one of them each time rendered all their buttons and tooltips again */
-  const headElements = React.useMemo(() => new Map<string, { pose: string; node: React.ReactElement }>(), [
-    tracks, t, onEditBlocks, startLaneReorder, toggleTrack, openHeadMenu, solo, onResizeTrack,
-  ]);
+const headElements = React.useMemo(() => new Map<string, { pose: string; node: React.ReactElement }>(), [
+  tracks, t, onEditBlocks, startLaneReorder, toggleTrack, openHeadMenu, solo, onResizeTrack, sourcePatch, levels,
+]);
   /** The head column (outside the scroller, so drawn apart from the rows). */
   const heads = React.useMemo(() => tracks.map((track, laneIndex) => {
     const h = rowH(track);
@@ -3467,7 +3483,18 @@ export const Timeline = React.memo(function Timeline({
     const mainHead = Boolean(track.main) && track.index === 1;
     /* the track a pill hovered in the app's chat points at */
     const chatLit = chatTrack != null && track.docIndex === chatTrack;
-    const pose = `${liftingHead}:${lit}:${targeted}:${chatLit}`;
+    /* what the head shows: its own marks, and the source monitor's patch beside them (lib/track-head) */
+    const head = trackHeadState({
+      role: track.role,
+      badge: track.badge ?? '',
+      locked: track.locked,
+      hidden: track.hidden,
+      patched: track.docIndex == null ? null
+        : sourcePatch?.video === track.docIndex ? 'video'
+          : sourcePatch?.audio === track.docIndex ? 'audio'
+            : null,
+    });
+    const pose = `${liftingHead}:${lit}:${targeted}:${chatLit}:${head.patched ?? ''}`;
     const cached = headElements.get(track.lane);
     if (cached?.pose === pose) return cached.node;
     const node = (
@@ -3484,6 +3511,8 @@ export const Timeline = React.memo(function Timeline({
         data-lane-hidden={track.hidden ? '1' : '0'}
         data-lane-locked={track.locked ? '1' : '0'}
         data-lane-muted={track.muted ? '1' : '0'}
+        /* the source patched to this track: its own mark, apart from the ring of the targeted track */
+        data-lane-patch={head.patched ?? undefined}
         onPointerDown={(e) => startLaneReorder(e, laneIndex)}
         onContextMenu={(e) => openHeadMenu(e, track)}
         title={mainHead ? t('timeline.mainTrack') : undefined}
@@ -3491,8 +3520,9 @@ export const Timeline = React.memo(function Timeline({
         style={{
           marginTop: GAP,
           height: h,
-          /* what the row holds on the left, a label; its switches after it, each in its own column */
-          gridTemplateColumns: `24px 4px repeat(${solo ? 4 : 3}, minmax(0, 1fr))`,
+          /* what the row holds on the left, a label; the patch and the level beside it; its switches after it,
+             each in its own column */
+          gridTemplateColumns: `24px 4px 8px 6px repeat(${solo ? 4 : 3}, minmax(0, 1fr))`,
           background: laneTone(track, lit),
           boxShadow: chatLit ? CHAT_RING : undefined,
           opacity: liftingHead ? 0.45 : 1,
@@ -3504,6 +3534,10 @@ export const Timeline = React.memo(function Timeline({
           <LaneMark track={track} />
         </span>
         <span aria-hidden />
+        {/* the source patched to this track: its own mark, apart from the ring of the targeted track */}
+        {head.patched ? <TrackPatchMark side={head.patched} /> : <span aria-hidden />}
+        {/* the programme's level on a sound track: the whole film's mix, not this track's own */}
+        {head.showLevel ? <TrackLevelBar levels={levels} /> : <span aria-hidden />}
         {onEditBlocks ? <>
         <TrackHeadButton
           label={track.locked ? t('timeline.unlockTrack') : t('timeline.lockTrack')}
@@ -3544,7 +3578,7 @@ export const Timeline = React.memo(function Timeline({
     );
     headElements.set(track.lane, { pose, node });
     return node;
-  }), [tracks, t, laneOrder, onEditBlocks, startLaneReorder, toggleTrack, selectedLanes, openHeadMenu, chatTrack, targetLane, solo, onResizeTrack, nearFirst, nearLast, headElements]);
+  }), [tracks, t, laneOrder, onEditBlocks, startLaneReorder, toggleTrack, selectedLanes, openHeadMenu, chatTrack, targetLane, solo, onResizeTrack, nearFirst, nearLast, headElements, sourcePatch, levels]);
 
   /* row backgrounds are fixed to the view and only follow vertical scroll; the clips move horizontally above them */
   const laneSkins = React.useMemo(() => tracks.map((track) => (

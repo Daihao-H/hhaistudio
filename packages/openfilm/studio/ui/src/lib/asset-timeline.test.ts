@@ -309,3 +309,18 @@ test('a Saved drag previews as a bare clip and lands there unless its own facts 
   assert.deepEqual(assetDropRecheckTarget(sound, fading, hit, 3500, undefined, bare, { fade: [300, 0] }), { lane: null, insertTrackAt: 1 });
   assert.deepEqual(assetDropRecheckTarget(sound, fading, hit, 3500, undefined, bare, { motion: true }), { lane: null, insertTrackAt: 1 });
 });
+
+test('a locked row is refused when it is pointed at, and passed over when the drop names no row', () => {
+  /* two sound rows: the first locked, the second free */
+  const two = [row(1, 'video', [[0, 10_000]]), row(2, 'audio', [[0, 10_000]]), row(3, 'audio', [[0, 10_000]])];
+  const locked = two.map((tr, i) => (i === 1 ? { ...tr, locked: true } : tr));
+
+  /* pointed at the locked row: refused, never swapped for another */
+  const spot = assetDropSpot(sound, locked, { lane: 1, band: 'body' }, 12_000);
+  assert.deepEqual(spot, { action: 'into', laneIndex: 1, lane: 'doc-2', docIndex: 2, locked: true });
+  assert.deepEqual(assetDropInsert(sound, locked, assetDropTargetOf(spot), 12_000), { error: 'locked' });
+
+  /* let go where no row is named: the locked row is passed over and the free one of that kind takes it */
+  const around = assetDropSpot(sound, locked, { lane: -1, band: 'above' }, 12_000);
+  assert.deepEqual(around, { action: 'into', laneIndex: 2, lane: 'doc-3', docIndex: 3, locked: false });
+});

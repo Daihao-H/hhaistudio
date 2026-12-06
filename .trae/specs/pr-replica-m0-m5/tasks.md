@@ -410,7 +410,7 @@
   - 全局一致性审查：**IS_PASS: YES**。跨文件导入（`Preview → preview-prefs/preview-frames`、`ViewerBar → MatchFrame/PlaybackMenu`、`ProjectView → StageGuides/match-frame`）、`ViewerBar`/`PlaybackMenu` 的可选 props 契约、`MatchBlock` 与 `lib/timeline-layout.ts` 的 `TimelineBlock` 结构兼容、五语言键位一致；未改 `film.stage`、未改导出链、未进入 M2-9。
 
 ## Task M2-9: 轨道头部角色、目标、锁定、隐藏与高度
-- **Status**: `pending`
+- **Status**: `completed`
 - **Priority**: medium
 - **Depends On**: M2-1
 - **Description**:
@@ -418,6 +418,24 @@
 - **Acceptance Criteria Addressed**: AC-2, AC-4
 - **Test Requirements**:
   - `rule` TR-M2-9.1: 轨道操作持久化并影响落位/显示；锁定和隐藏不会误改片段数据。
+- **Completion Evidence**:
+  - 提交 A（`387b688` test(studio): cover every studio ui test file in the package script）：① `packages/openfilm/package.json#test` 的 glob 补上两个漏掉的目录 `studio/ui/src/lib/workspace/*.test.ts` 与 `studio/ui/src/components/library/seed-audio/*.test.ts`（QA 的 I-02：共少 12 项），扩展后脚本覆盖 **246 个文件**，与权威口径 `find studio/ui/src -name '*.test.ts'` 完全一致（按同一批 glob 跑：**tests 1917 / pass 1917 / fail 0**，比扩展前多出正好那 12 项；`apps/desktop/.release/artifacts/M2-9-package-glob-20261206.log`）；② `studio/ui/src/editor/preview-frames.test.ts` 的挤行格式整平（QA 的 I-04）。
+  - 提交 B（M2-9 实现；按预研结论「以补齐与钉死口径为主，不重写既有机制」）：
+    - **B1 纯逻辑轨道头状态**：新增 `studio/ui/src/lib/track-head.ts`——`trackHeadState(input)`（输入 role/badge/locked/hidden/patched，输出 `{badge, locked, hidden, patched, showLevel}`）与 `trackPatchSideOf(role, patched)`（补丁侧必须与轨道角色相符：画面补丁只落在画面轨、声音补丁只落在声音轨）。未改 `lib/timeline-layout.ts` 语义。
+    - **B2 源修补指示**：`ProjectView` 把内存态 `sourcePatch` 传给 `Timeline`，轨道头 root 画 **`data-lane-patch="video"|"audio"`**（无补丁时无该属性）。**与既有 `data-lane-target` 完全分开**：目标高亮仍是 `data-lane-target`，补丁另立标记（`components/TrackHead.test.ts` 有专门断言）。补丁标记与电平条都 `pointer-events-none`，不夺取按头的拖拽。
+    - **B3 节目电平条**：声音轨头画迷你电平条，数据源 `editor/player.ts` 的 `Player.levels()`（整片混音的左右两路），算术复用 `lib/audio-levels.ts`（`channelLevel`/`meterPosition`/`fallTo`/`holdPeak`）。**口径明确标注**：条上带 `data-level-scope="program"`，并有 i18n 文案「整片混音的电平，不是这条轨道自己的电平」（`editorTools.trackLevel` / `editorTools.trackLevelHint`）；绘制每帧只写两个 CSS 变量（`--level-peak` / `--level-rms`），不触发 React 重渲染。头部空间：固定列由 `24px 4px` 扩为 `24px 4px 8px 6px repeat(…)`（补丁标 8px、电平条 6px），**未改 `rowH` 与 `TRACK_MIN_H=28`**，最小头高不变。
+    - **B4 锁定/隐藏口径钉死（只补测试与提示，不改行为）**：既有实现已符合口径——`lib/timeline/placement.ts` 的 `chooseTrack`（显式目标被锁 → `{reason:'locked'}` 整单失败）、`lib/source-patch.ts` 的 `patchTargetOf`（拒绝不换轨）、`lib/media-place.ts` 与 `lib/asset-timeline.ts` 的 `{error:'locked'}`；两条落位路径的提示**已经统一**为 i18n `timeline.trackLocked`（`ProjectView.tsx` 的 2220/2253/2339/2371/2393/2443/2456/5273/5313 各处都是该键，`placeFromSource` 也已显示），故未改任何判定逻辑。
+    - **B5 头部交互约定**：新增的补丁标与电平条均为 `pointer-events-none`，不改变 `TrackHeadButton` 的 `onPointerDown`（preventDefault + stopPropagation）与按头换序（`startLaneReorder`）的行为；隐藏轨在 M2-4 的 track 工具下仍可选（未改 `lib/timeline/tools.ts`）；轨道头不是面板，未在 `lib/panels/registry.ts` 登记。
+    - **B6 测试**：新增 `lib/track-head.test.ts`（4 项：标记集合、补丁侧与角色相符、只有声音轨有电平、`hidden` 是轨道级标志而非片段级——读 `api.ts` 的 track op 与 `src/film-doc.mjs` 的 `TRACK_FIELDS` 断言）与 `components/TrackHead.test.ts`（4 项：补丁标记挂点与目标标记分离、电平条挂点与 `data-level-scope`、头部按钮的按下约定未被破坏、两个新件的**渲染级**断言——Vite `ssrLoadModule` + `renderToStaticMarkup`）；扩展 `lib/timeline/placement.test.ts`（隐藏轨仍可落位、该轨片段的 `startMs/endMs/inMs/speed` 不变）、`lib/asset-timeline.test.ts`（**明确指向**被锁轨 → `{error:'locked'}`；**未明确指向**（落在行外）→ `ownKindSpot` 改投他轨）、`lib/track-heights.test.ts`（`withTrackHeight` → `trackHeightsOf` 深度相等往返，且只对被设置的那条轨生效）。
+  - 命令与退出码（Git Bash，测试前 `unset NODE_OPTIONS`，node 为 `D:\HHAiStudio\tools\node\node.exe`）：
+    1. 新增与扩展的测试：`node --test --test-concurrency=1 studio/ui/src/lib/track-head.test.ts studio/ui/src/components/TrackHead.test.ts studio/ui/src/lib/timeline/placement.test.ts studio/ui/src/lib/asset-timeline.test.ts studio/ui/src/lib/track-heights.test.ts` → **exit 0**，tests 58 / pass 58 / fail 0 / skipped 0（`apps/desktop/.release/artifacts/M2-9-tests-20261206.log`）。
+    2. 全量权威口径：`node --test --test-concurrency=1 --test-timeout=600000 $(find studio/ui/src -name '*.test.ts' | sort)` → **exit 0**，tests 1928 / pass 1928 / fail 0 / skipped 0（`M2-9-ui-tests-20261206.log`）。
+    3. 回归（placement / source-patch / asset-timeline / track-heights / track-lock / timeline-tools / timeline-edit / timeline-layout / TimelineTools + 两个新件）→ **exit 0**，tests 203 / pass 203 / fail 0（`M2-9-regression-20261206.log`）。
+    4. typecheck：`pnpm --filter hhai-studio typecheck`（带 shim）→ **exit 0**（`M2-9-typecheck-20261206.log`）。
+    5. 新测试独立 tsc：临时 `packages/openfilm/tsconfig.tests.tmp.json` + `./node_modules/.bin/tsc -p tsconfig.tests.tmp.json` → **exit 0**（`M2-9-test-tsc-20261206.log`）；临时配置已删除且未提交。
+    6. `git diff --check` → **exit 0**。
+  - 未覆盖项：① **每轨电平未实现**：只有整片节目混音的电平（`Player.levels()` 只有一对 analyser），轨道头上画的是节目电平并已标注口径；真每轨电平需改 `editor/player.ts` 的音频图（每发声元素一路 analyser 并按轨聚合），会牵动 `components/AudioMeters.tsx` 与 `ProjectView.tsx` 的既有调用方，另立任务。② **源修补指示不持久化**：源修补仍是内存态（`ProjectView.tsx` 的 `useState`），M2-9 未新增 `.film/settings.json` 字段，刷新即失。③ **锁定口径**：明确指向被锁轨 → 拒绝落位（既有行为）；落在空处未明确指向 → 允许 `ownKindSpot` 改投他轨（既有行为），两条均有测试钉死。④ 轨道头仍是 `Timeline.tsx` 内联的 memo（未拆成独立组件文件），其纯逻辑已抽到 `lib/track-head.ts`。⑤ 隐藏轨在 track 工具下仍可选（只影响显示），未改 `lib/timeline/tools.ts` 语义。
+  - 全局一致性审查：**IS_PASS: YES**。跨文件导入（`Timeline → track-head/source-patch/player`、`timeline-head-extras → audio-levels/player`、`ProjectView → Timeline`）、`Timeline` 新 props 均可选（旧用法不受影响）、五语言 `editorTools.trackLevel*` 键位一致、头部 grid 列数与子元素数一致、既有锁定/隐藏行为零改动；未处理 M2-6「全部」tab 计数、M2-5 Color scopes 债务与 M2-7 清除关键帧的二次确认弹窗。
 
 ## Task Q-M2: M2 独立 QA 门禁
 - **Status**: `pending`

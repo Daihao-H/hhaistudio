@@ -35,3 +35,14 @@ test('a track of the film is taller than one of things laid over it', () => {
   assert.equal(ownTrackHeight({ kind: 'visual', main: true, overlay: true }), OVERLAY_TRACK_H);
   assert.ok(ownTrackHeight({ kind: 'visual' }) > OVERLAY_TRACK_H * 2);
 });
+
+test('a height set comes back the same, and only for the track it was set on', () => {
+  const now = tracks(['a'], ['b'], ['c']);
+  const saved = withTrackHeight([], now, [1], 96);
+  assert.deepEqual(saved, [{ height: 96, index: 1, clips: ['b'] }]);
+  /* what is kept comes back as it was written */
+  assert.deepEqual([...trackHeightsOf(saved, now)], [[1, 96]]);
+  /* and the tracks it was not set on keep the timeline's own height (nothing is kept for them) */
+  assert.equal(trackHeightsOf(saved, now).has(0), false);
+  assert.equal(trackHeightsOf(saved, now).has(2), false);
+});
