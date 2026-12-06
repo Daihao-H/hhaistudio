@@ -378,6 +378,8 @@
     5. 新测试用临时 `tsconfig.tests.tmp.json` 单独 `./node_modules/.bin/tsc -p tsconfig.tests.tmp.json` → **exit 0**（`M2-7-test-tsc-20261206.log`）；临时配置已删除且未提交。
     6. `git diff --check` → **exit 0**。
   - 全局一致性审查：**IS_PASS: YES**。跨文件导入、`FxPanelActions`/`useFilm.fx` 签名、共享选择 `at`、序列化键序和一次 commit 一条历史一致；未处理 M2-6「全部」tab 计数与 M2-5 Color scopes 债务，未开始 M2-8。
+  - 渲染级补强（QA I-01，新增 `studio/ui/src/components/EffectInstances.render.test.ts`）：用 Vite `ssrLoadModule` 同源的 fixture 在 Chromium 里真实渲染 `EffectCard`（Playwright 驱动，参照 `components/ContextMenu.test.ts`），覆盖内联重命名的 Enter 提交 / Escape 放弃 / blur 提交、动画开关三态（on / off / empty）与不可动画参数被拒并给出原因、上一/下一在首尾禁用且无关键帧时不出现、清除按钮仅在有关键帧时出现并触发清除。5 项全绿（`M2-8-render-tests-20261206.log`）。
+  - 未覆盖项（明确列出）：① 拖拽排序（卡片拖动换序）只做源码接线与纯函数覆盖，未做指针级渲染测试；② 重命名后工程序列化往返由 `lib/effects/instances.test.ts` 的 `chainToField`/`chainOf` 断言覆盖，未做真实编辑历史（undo/redo）的端到端渲染测试；③ 清除关键帧只做一步 undo 的纯函数与接线覆盖，按产品口径**未**加二次确认弹窗（留给 Q-M2 决定）；④ 动画开关在实例被关闭（`enabled=false`）时随控件一起禁用，未单独做渲染断言；⑤ 跨语言的文案只在源码层断言五语言键位，未做多语言渲染快照。
 
 ## Task M2-8: 监视器代理、安全框与匹配帧
 - **Status**: `pending`
