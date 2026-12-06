@@ -5,16 +5,20 @@ import { useT } from '@/i18n';
 import { MAX_WORKSPACES, WORKSPACES_KEY, keepWorkspace, parseWorkspaces, readSavedWorkspaces, sameWorkspace, serializeWorkspaces, workspacePresets, type SavedWorkspace, type WorkspaceLayout } from '@/lib/workspaces';
 import { dockPanels, panelFlag, setDockPanelVisible, type DockPanel } from '@/lib/workspace-dock';
 import { LAYOUT_STRUCTURES, type WorkspacePage } from '@/lib/workspace-pages';
+import { PRESET_IDS, layoutFromPreset } from '@/lib/workspace/preset-layout';
+import type { WorkspacePresetId } from '@/lib/panels/registry';
 import { WorkspacePreview } from './WorkspacePreview';
 import { Popover } from './Popover';
 import styles from './ProjectLayoutMenu.module.css';
 
-export function ProjectLayoutMenu({ className, value, onChange, onReset, hasChat, onEdit, layoutEditing, storageFailed, viewport, timelineFitHeight, inspectorIdle, onSelectPage }: {
+export function ProjectLayoutMenu({ className, value, onChange, onReset, hasChat, onEdit, layoutEditing, storageFailed, viewport, timelineFitHeight, inspectorIdle, onSelectPage, onApplyPreset }: {
   className?: string; value: WorkspaceLayout; onChange: (layout: WorkspaceLayout) => void; onReset: () => void;
   viewport: {width:number;height:number}; timelineFitHeight:number; inspectorIdle:boolean;
   hasChat: boolean; onEdit: () => void; layoutEditing?: boolean; storageFailed?: boolean;
   /** Switch the workspace's editing structure (Edit / Audio / Deliver): their entries live here, not in the top bar. */
   onSelectPage: (page: WorkspacePage) => void;
+  /** Apply one of the seven M2-5 presets, on its own page; the host decides how to switch pages. */
+  onApplyPreset: (id: WorkspacePresetId) => void;
 }) {
   const t = useT();
   /** The one naming rule the editor and this menu share, so a panel reads the same in both places. */
@@ -36,6 +40,8 @@ export function ProjectLayoutMenu({ className, value, onChange, onReset, hasChat
   }, [open]);
   React.useEffect(() => { if (editing) { input.current?.focus(); input.current?.select(); } }, [Boolean(editing)]);
   const show = (next: boolean) => { setOpen(next); if (!next && panel.current?.contains(document.activeElement)) button.current?.focus(); };
+  /* the seven preset layouts are pure data; build them once per menu, not on every layout keystroke */
+  const presetLayouts = React.useMemo(() => PRESET_IDS.map((id) => ({ id, layout: layoutFromPreset(id) })), []);
   const keep = (rows: SavedWorkspace[]) => { setSaved(rows); setNotice(''); try { localStorage.setItem(WORKSPACES_KEY, serializeWorkspaces(rows)); } catch { setNotice(t('layout.storageFailed')); } };
   const name = editing?.name.replace(/\s+/g,' ').trim().slice(0,40) ?? '';
   const duplicate = !!name && saved.some(row => row.id !== editing?.id && row.name.toLocaleLowerCase() === name.toLocaleLowerCase());
@@ -72,10 +78,18 @@ export function ProjectLayoutMenu({ className, value, onChange, onReset, hasChat
     onEscapeKeyDown={event => { event.stopPropagation(); if (editing) setEditing(null); else if (actions) setActions(null); else show(false); }}
     trigger={<button ref={button} data-layout-trigger type="button" disabled={layoutEditing} className={className} aria-label={t('layout.title')} aria-haspopup="dialog" aria-expanded={open} aria-controls={open?id:undefined}><PanelsRightBottom size={16}/></button>}>
     <div ref={panel} id={id} data-layout-menu role="dialog" tabIndex={-1} aria-label={t('layout.title')} className={styles.menu}>
-      <div className={styles.heading}><strong>{t('layout.title')}</strong><button type="button" className={styles.reset} onClick={onReset}><RotateCcw size={12}/>{t('layout.restoreDefault')}</button></div>
+      <div className={styles.heading}><strong>{t('layout.title')}</strong><button type="button" data-layout-reset-legacy="" className={styles.reset} onClick={onReset}><RotateCcw size={12}/>{t('layout.restoreDefault')}</button></div>
       {/* the three editing structures: their entries used to be top-bar tabs, now they are chosen here */}
       <div className={styles.structures} role="group" aria-label={t('workspacePages.title')}>
         {LAYOUT_STRUCTURES.map(id=><button key={id} data-layout-page={id} type="button" aria-pressed={value.page===id} className={styles.structure} onClick={()=>{if(value.page!==id)onSelectPage(id);}}>{t(`workspacePages.${id}`)}</button>)}
+      </div>
+      <p className={styles.modeLabel}>{t('layout.workspacePresets')}</p>
+      <div className={styles.presets} data-workspace-presets="" role="group" aria-label={t('layout.workspacePresets')}>
+        {presetLayouts.map(({ id, layout }) => <button key={id} data-workspace-preset={id} type="button"
+          aria-pressed={sameWorkspace(value, layout, hasChat)} onClick={() => onApplyPreset(id)}>
+          <WorkspacePreview layout={layout} viewport={viewport} hasChat={hasChat} timelineFitHeight={timelineFitHeight} inspectorIdle={inspectorIdle} className={styles.preview}/>
+          <span>{t(`workspace.preset.${id}`)}</span>
+        </button>)}
       </div>
       <p className={styles.modeLabel}>{t(`layout.${value.page}Layouts`)}</p>
       <div className={styles.presets}>{workspacePresets(value.page).map(preset=><button key={preset.id} data-layout-preset={preset.id} type="button" aria-label={t(`layout.preset_${preset.id}`)} aria-pressed={sameWorkspace(value,preset.layout,hasChat)} onClick={()=>onChange(preset.layout)}><WorkspacePreview layout={preset.layout} viewport={viewport} hasChat={hasChat} timelineFitHeight={timelineFitHeight} inspectorIdle={inspectorIdle} className={styles.preview}/><span>{t(`layout.preset_${preset.id}`)}</span></button>)}</div>

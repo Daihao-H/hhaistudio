@@ -1789,7 +1789,20 @@ export const en = {
     hex: 'Hex',
     recent: 'Recent',
   },
+  workspace: {
+    preset: {
+      assembly: 'Assembly',
+      editing: 'Editing',
+      effects: 'Effects',
+      audio: 'Audio',
+      color: 'Color',
+      graphics: 'Graphics',
+      deliver: 'Deliver',
+    },
+  },
   layout: {
+    workspacePresets: 'Workspace presets',
+    presetRejected: 'This workspace preset could not be applied:',
     resizeSplit: "Resize layout split",
     viewer: "Viewer",
     movePanel: "Move {name}",

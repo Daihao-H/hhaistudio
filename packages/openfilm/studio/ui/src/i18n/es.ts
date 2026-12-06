@@ -1759,7 +1759,20 @@ export const es: Words = {
     hex: 'Hex',
     recent: 'Recientes',
   },
+  workspace: {
+    preset: {
+      assembly: 'Ensamblaje',
+      editing: 'Edición',
+      effects: 'Efectos',
+      audio: 'Audio',
+      color: 'Color',
+      graphics: 'Gráficos',
+      deliver: 'Entrega',
+    },
+  },
   layout: {
+    workspacePresets: 'Presets de espacio de trabajo',
+    presetRejected: 'No se pudo aplicar este preset de espacio de trabajo:',
     resizeSplit: "Cambiar tamaño de la división",
     viewer: "Visor",
     movePanel: "Mover {name}",

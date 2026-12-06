@@ -1756,7 +1756,20 @@ export const ko: Words = {
     hex: 'Hex',
     recent: '최근',
   },
+  workspace: {
+    preset: {
+      assembly: '어셈블리',
+      editing: '편집',
+      effects: '효과',
+      audio: '오디오',
+      color: '색상',
+      graphics: '그래픽',
+      deliver: '내보내기',
+    },
+  },
   layout: {
+    workspacePresets: '작업 영역 프리셋',
+    presetRejected: '이 작업 영역 프리셋을 적용할 수 없습니다:',
     resizeSplit: "레이아웃 분할 크기 조절",
     viewer: "미리보기",
     movePanel: "{name} 이동",

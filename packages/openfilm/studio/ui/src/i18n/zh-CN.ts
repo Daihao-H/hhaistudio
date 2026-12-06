@@ -1789,7 +1789,20 @@ export const zhCN: Words = {
     hex: 'Hex',
     recent: '最近使用',
   },
+  workspace: {
+    preset: {
+      assembly: '装配',
+      editing: '剪辑',
+      effects: '效果',
+      audio: '音频',
+      color: '调色',
+      graphics: '图形',
+      deliver: '交付',
+    },
+  },
   layout: {
+    workspacePresets: '工作区预设',
+    presetRejected: '工作区预设无法应用：',
     resizeSplit: "调整布局分隔线",
     viewer: "预览",
     movePanel: "移动{name}",

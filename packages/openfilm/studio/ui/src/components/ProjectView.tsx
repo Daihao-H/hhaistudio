@@ -135,6 +135,9 @@ import { DEFAULT_INSPECTOR, DOCK_GAP, DockPaneDivider, MIN_DOCK_H, MIN_INSPECTOR
 import { defaultWorkspace, readWorkspacePage, workspaceChatWidth, workspaceGeometry, writeWorkspacePage, type WorkspaceLayout, type WorkspacePage } from '@/lib/workspaces';
 import { useWorkspaceDraft, useWorkspaceLayouts } from '@/lib/use-workspaces';
 import { defaultDockTree, dockFrames, visibleDockPanels, type DockPanel } from '@/lib/workspace-dock';
+import { layoutFromPreset } from '@/lib/workspace/preset-layout';
+import { presetOf } from '@/lib/workspace/presets';
+import type { WorkspacePresetId } from '@/lib/panels/registry';
 import { canPopOut, openSatellite, satellitePanelOf } from '@/lib/satellite-window';
 import { WORKSPACE_PAGES, pageProfile } from '@/lib/workspace-pages';
 import { WorkspaceEditor, WorkspaceSeams } from './WorkspaceEditor';
@@ -3655,6 +3658,19 @@ export function ProjectView({ projectId, onProject, onLeave }: {
     updateWorkspace(next); applyHostWorkspace(next);
   };
   const resetWorkspace = () => applyWorkspace(defaultWorkspace(workspacePage));
+  /* A preset belongs to its own page. The profile is written directly (update honours patch.page), then the UI
+     follows; validation throws before anything is written, and the reason is shown instead of a silent fallback. */
+  const applyPreset = React.useCallback((id: WorkspacePresetId) => {
+    try {
+      const preset = presetOf(id);
+      const layout = layoutFromPreset(id);
+      commitWorkspace({ ...layout, page: preset.basePage });
+      if (preset.basePage === workspacePage) applyHostWorkspace(layout);
+      else showPage(preset.basePage);
+    } catch (err) {
+      toast.showError(`${t('layout.presetRejected')} ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }, [commitWorkspace, workspacePage, showPage, toast, t]);
   const beginLayoutEdit = () => layoutDraft.begin({ ...workspaceLayout, tree: workspaceLayout.tree ?? defaultDockTree({ ...workspaceLayout, chatWidth:hostPanel?.width || workspaceLayout.chatWidth, inspectorWidth:inspectorShownWidth, layersWidth:layersShown ? layersShownWidth : layersWidth }, timelineShownHeight) });
   const cancelLayoutEdit = () => { layoutDraft.close(); applyHostWorkspace(storedWorkspace); };
   const finishLayoutEdit = () => { const next = layoutDraft.draft; if (!next) return; layoutDraft.close(); commitWorkspace(next); applyHostWorkspace(next); };
@@ -5982,7 +5998,7 @@ export function ProjectView({ projectId, onProject, onLeave }: {
             <div className="pointer-events-auto flex min-w-0 items-center justify-end gap-1">
               {/* the edit's own: its panes, its versions, its export (the canvas has its own bars) */}
               <ProjectLayoutMenu className={TOP_BTN}
-                value={workspaceLayout} onChange={applyWorkspace} onReset={resetWorkspace} onSelectPage={showPage}
+                value={workspaceLayout} onChange={applyWorkspace} onReset={resetWorkspace} onSelectPage={showPage} onApplyPreset={applyPreset}
                 hasChat={Boolean(hostPanel)} viewport={workspaceViewport} timelineFitHeight={fitTimelineHeight.current} inspectorIdle={inspectorIdle} onEdit={beginLayoutEdit} layoutEditing={Boolean(layoutDraft.draft)} storageFailed={workspaceStorageFailed} />
               {canvasOpen ? null : (<>
               <ProjectHistoryButton open={historyOpen} onClick={openHistory} className={TOP_BTN} />

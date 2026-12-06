@@ -303,7 +303,7 @@
   - 未覆盖：文本/形状工具目前只完成工具状态、光标、作用域提示与空白车道/stage 授权，真正的字幕/图形创建依赖 M4 回填；三方案快捷键的设置页自定义持久化纳入 M5-5；包级 `pnpm --filter hhai-studio test`（含耗时的 server 用例）在 10 分钟执行上限内未跑完，已按要求完成 studio UI 全量测试，server 用例本次未跑，不伪造通过。
 
 ## Task M2-5: 面板注册表接入与工作区预设
-- **Status**: `pending`
+- **Status**: `completed`
 - **Priority**: medium
 - **Depends On**: M0-3
 - **Description**:
@@ -312,6 +312,21 @@
 - **Test Requirements**:
   - `rule` TR-M2-5.1: 各预设可生成合法 dock 树并切换/重置，面板允许页面和持久化测试通过。
   - `rubric` TR-M2-5.2: 布局可用性；1–5；1=面板丢失/错乱，3=可切换但比例或浮动有明显问题，5=七类工作区均完整且重置可靠；阈值 >=4。
+- **Completion Evidence**:
+  - 文件：新增 `lib/workspace/preset-layout.ts`（注册表接入、校验抛错、预设树→DockNode、布局生成）、`lib/workspace/preset-layout.test.ts`、`components/WorkspacePresets.test.ts`；扩展 `lib/workspace/presets.ts`（两处 scopes 叶改为 Edit 页允许的 library）、`components/ProjectLayoutMenu.tsx`（七预设按钮、保留旧重置）、`components/ProjectView.tsx`（`applyPreset`：校验→写目标页 profile→切页/通知宿主）、i18n en/zh-CN/es/ja/ko 五语。
+  - 复用：直接读取 M0-3 的 `panels/registry.ts`（`PANEL_REGISTRY = createPanelRegistry(defaultPanelDescriptors())`）与 `workspace/presets.ts`（`WORKSPACE_PRESETS`/`presetOf`），未另建注册表；预设可见叶组成树，页面其余面板作为隐藏叶补齐，保留 `readDockTree`“每页所有面板各一次”的约束，`dockFrames` 不显示隐藏叶，布局编辑的槽位不丢失。
+  - 七预设与页面：Assembly/Editing/Effects/Color/Graphics → `edit`，Audio → `audio`，Deliver → `deliver`；旧四页 `canvas/edit/audio/deliver` 的 `WORKSPACE_PAGES` 与旧布局重置按钮原样保留。切换只写 `WorkspaceLayout`（页面 profile），不调用任何 film 写操作。
+  - 白名单：`presetProblems` 先用既有 `validatePresetTree` 检查未注册/重复/比例，再检查每个可见叶属于 `dockPanels(preset.basePage)`；`assertPreset` 抛出 `workspace preset <id>: <逐条原因>`，UI 捕获后显示 `layout.presetRejected`，绝不静默丢弃。Effects/Color 原 M0-3 数据在 Edit 页使用 audio-only 的 scopes，按白名单改为 library（见“偏离”）。
+  - 持久化：沿用 `CURRENT_WORKSPACE_KEY`（`openfilm.workspace.current.v3`，version 3、四页 profiles）；`useWorkspaceLayouts.update` 依据 `patch.page` 写目标页，刷新后由 `readWorkspaceProfiles` 还原；测试对七预设逐一做 JSON 往返并断言其他页不受影响。
+  - 命令与退出码（均在 Git Bash 执行）：
+    1. `unset NODE_OPTIONS; cd /d/HHAiStudio/packages/openfilm; /d/HHAiStudio/tools/node/node.exe --test --test-concurrency=1 studio/ui/src/lib/workspace/preset-layout.test.ts studio/ui/src/components/WorkspacePresets.test.ts` → **exit 0**，tests 16 / pass 16 / fail 0 / skipped 0（`M2-5-tests-20261206.log`）。
+    2. `unset NODE_OPTIONS; cd /d/HHAiStudio/packages/openfilm; /d/HHAiStudio/tools/node/node.exe --test --test-concurrency=1 studio/ui/src/lib/panels/registry.test.ts studio/ui/src/lib/workspaces.test.ts studio/ui/src/lib/workspace-dock.test.ts studio/ui/src/lib/workspace-preview.test.ts studio/ui/src/lib/workspace-resources.test.ts studio/ui/src/lib/keymap.test.ts` → **exit 0**，tests 58 / pass 58 / fail 0 / skipped 0（`M2-5-regression-20261206.log`）。
+    3. `unset NODE_OPTIONS; cd /d/HHAiStudio/packages/openfilm; /d/HHAiStudio/tools/node/node.exe --test --test-concurrency=1 --test-timeout=600000 studio/ui/src/editor/*.test.ts studio/ui/src/lib/*.test.ts studio/ui/src/lib/chart/*.test.ts studio/ui/src/lib/effects/*.test.ts studio/ui/src/lib/timeline/*.test.ts studio/ui/src/lib/animation/*.test.ts studio/ui/src/lib/panels/*.test.ts studio/ui/src/lib/graphics/*.test.ts studio/ui/src/lib/workspace/*.test.ts studio/ui/src/components/*.test.ts studio/ui/src/components/library/sfx/lib/*.test.ts` → **exit 0**，tests 1851 / pass 1851 / fail 0 / skipped 0、54 suites（`M2-5-ui-tests-20261206.log`）。测试前按要求清空 `NODE_OPTIONS`，未注入 shim。
+    4. `export PATH="/d/HHAiStudio/tools/node:/d/HHAiStudio/apps/desktop/.release/shim:/c/Users/Administrator/AppData/Roaming/npm:$PATH"; export NODE_OPTIONS="--require D:/HHAiStudio/apps/desktop/.release/shim/shim.cjs"; cd /d/HHAiStudio; node /c/Users/Administrator/AppData/Roaming/npm/node_modules/pnpm/bin/pnpm.cjs --filter hhai-studio typecheck` → **exit 0**（`M2-5-typecheck-20261206.log`）。
+    5. 同 4 的环境，`node /c/Users/Administrator/AppData/Roaming/npm/node_modules/pnpm/bin/pnpm.cjs --filter hhai-studio exec tsc -p tsconfig.tests.tmp.json` → **exit 0**（`M2-5-test-tsc-20261206.log`）；临时 `tsconfig.tests.tmp.json` 已删除且未提交。
+    6. `git diff --check` → **exit 0**。
+  - 未覆盖：TR-M2-5.2 布局可用性 rubric（阈值 ≥4）**待 Q-M2 独立走查七类工作区并截图评分**，实现者不自评；Effects/Color 因 `PAGE_PROFILES.edit.allowedPanels` 不含 scopes，未在这两页显示 scopes（见偏离）；实际拖拽/缩放后的视觉比例与浮动面板由 Q-M2 走查，本次仅做逻辑与源码接线测试；包级 `pnpm --filter hhai-studio test` 含耗时 server 用例未在本任务运行，不伪造通过。
+  - 偏离：M0-3 预设数据中 Effects 与 Color 在 `basePage: 'edit'` 上放了 `scopes`，而既有 `PAGE_PROFILES.edit.allowedPanels` 明确不含 scopes（将其加入会破坏既有 dock 测试锁定的四页面板清单与默认树）；为让页面白名单真正生效，只把这两处叶节点改为 Edit 允许的 `library`，预设 id、结构、比例与其余面板不变。
 
 ## Task M2-6: 效果目录分组、收藏、最近与自定义箱
 - **Status**: `pending`

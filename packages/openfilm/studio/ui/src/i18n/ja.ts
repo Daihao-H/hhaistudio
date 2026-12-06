@@ -1759,7 +1759,20 @@ export const ja: Words = {
     hex: 'Hex',
     recent: '最近使用',
   },
+  workspace: {
+    preset: {
+      assembly: 'アセンブリ',
+      editing: '編集',
+      effects: 'エフェクト',
+      audio: 'オーディオ',
+      color: 'カラー',
+      graphics: 'グラフィックス',
+      deliver: '書き出し',
+    },
+  },
   layout: {
+    workspacePresets: 'ワークスペースプリセット',
+    presetRejected: 'このワークスペースプリセットを適用できませんでした:',
     resizeSplit: "レイアウトの分割を調整",
     viewer: "プレビュー",
     movePanel: "{name}を移動",
