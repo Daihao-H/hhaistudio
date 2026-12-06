@@ -28,7 +28,7 @@ export {
 } from './registry.ts';
 export { registerBuiltins, sharpenPart, isFixedEffectId } from './builtins.ts';
 export {
-  newInstanceId, newInstance, add, insertAt, remove, toggle, reset, reorder, updateParam,
+  newInstanceId, newInstance, add, insertAt, remove, toggle, reset, reorder, updateParam, setLabel,
   effectOf, withExpanded, emptyChain,
 } from './chain.ts';
 export type {

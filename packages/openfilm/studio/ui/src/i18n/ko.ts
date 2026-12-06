@@ -3346,6 +3346,9 @@ export const ko: Words = {
     bandTypes: { highpass: '하이패스', lowpass: '로우패스', peaking: '피킹', lowshelf: '로우 셸프', highshelf: '하이 셸프' },
   },
   effects: {
+    card: { rename: '이 인스턴스 이름 변경' },
+    step: { rename: '효과 인스턴스 이름 변경', animation: '효과 애니메이션 전환', keyframe: '효과 키프레임 변경' },
+    keyframe: { notAnimatable: '이 매개변수는 애니메이션할 수 없습니다', noFrames: '애니메이션을 전환하기 전에 키프레임을 추가하세요' },
     adjust: {
       highlights: { title: '하이라이트', description: '밝기와 대비로 가장 밝은 영역을 끌어올리는 근사 조정입니다.', icon: 'Sun' },
       shadows: { title: '그림자', description: '밝기와 대비로 가장 어두운 영역을 깊게 하는 근사 조정입니다.', icon: 'Contrast' },

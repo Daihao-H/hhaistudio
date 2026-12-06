@@ -19,7 +19,7 @@ import { applyShadowTool, type AgentShadowEvent } from '../lib/agent-shadow';
 import { declared } from '../lib/clip-look.ts';
 import { filmClipKind, parseFilmDocLoc } from '../lib/film.ts';
 import {
-  add as addFx, applyPreset as applyFxPreset, chainAt, chainOf, chainToField, composeFxCss, deletePreset as deleteFxPreset,
+  add as addFx, applyPreset as applyFxPreset, chainAt, chainOf, chainToField, clearKeyframesInChain, composeFxCss, deletePreset as deleteFxPreset,
   emptyChain, fixedEditsOf, insertAt as insertAtFx, presetById, readPresets, remove as removeFx,
   removeKeyframeInChain, renamePreset as renameFxPreset, reorder as reorderFx, reset as resetFx, savePreset as saveFxPreset,
   setEasingInChain, setKeyframeInChain, setParamAnimationInChain, sourceTimeOf, toggle as toggleFx, updateParam as updateFxParam,
@@ -505,6 +505,12 @@ export function useFilm(projectId: string, initial: FilmState | null, onChange: 
     const next = setParamAnimationInChain(chain, instId, key, enabled);
     if (next !== chain) commitChain(loc, next, 'effects.step.animation');
   }, [commitChain, getChain]);
+  /** Clear one parameter's frames as one edit; the switch and the static value are independent of this write. */
+  const clearKeyframes = useCallback((loc: string, instId: string, key: string) => {
+    const chain = getChain(loc);
+    const next = clearKeyframesInChain(chain, instId, key);
+    if (next !== chain) commitChain(loc, next, 'effects.step.keyframe');
+  }, [commitChain, getChain]);
   /** E-15: a curve drag is one edit, like a keyframe write, so a single undo takes the whole drag back. */
   const setKeyframeEasing = useCallback(
     (loc: string, instId: string, key: string, t: number, easing: { ease?: Keyframe['ease']; curve?: EaseCurve }) => {
@@ -528,7 +534,7 @@ export function useFilm(projectId: string, initial: FilmState | null, onChange: 
     /* FX state bridge: every write above goes through edit(); previewFx deliberately does not. */
     fx: {
       getChain, commitChain, addEffect, addEffectAt, removeEffect, toggleEffect, resetEffect, reorderEffects,
-      updateParam, previewFx, setKeyframe, removeKeyframe, setKeyframeEasing, setParamAnimation,
+      updateParam, previewFx, setKeyframe, removeKeyframe, setKeyframeEasing, setParamAnimation, clearKeyframes,
       getPresets, savePreset, applyPreset, deletePreset, renamePreset,
     },
     commitFixed, setFxPreview,

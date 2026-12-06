@@ -357,7 +357,7 @@
   - 偏离：① `CATEGORY_ORDER` 未加入过渡（既有断言锁死九项与 `categoryCounts` 键集），过渡作为并列分组实现，视觉与交互上仍是「与效果分组并列」；② 「全部」tab 的计数保持为效果卡数（既有断言锁定该表达式），过渡 tab 自带计数，避免为改一个计数去改已锁定的测试；③ 时间轴的剪切点落点复用片段既有的 `onDragOver`/`onDrop` + `cutNear`（空白剪切点没有自己的元素），而不是新增一个覆盖层；④ 过渡卡片 `tabIndex={-1}`（只有拖拽、没有按下动作，避免键盘陷阱），与时间轴过渡标记一致，方向键行走仍可达、星标仍可 Tab 到；⑤ 卡片清单不含 `move`/`fade-in`/`fade-out`（裸 move 需要素材库预设，边缘淡入淡出属于单个片段而非剪切点，时间轴自己的菜单对 `move` 也是禁用）。
 
 ## Task M2-7: 效果实例控件与动画入口
-- **Status**: `pending`
+- **Status**: `completed`
 - **Priority**: high
 - **Depends On**: M1-4
 - **Description**:
@@ -365,6 +365,19 @@
 - **Acceptance Criteria Addressed**: AC-4, AC-7
 - **Test Requirements**:
   - `rule` TR-M2-7.1: 实例操作进入现有 undo 链，label 持久化，清除有确认/撤销，关键帧导航定位正确。
+- **Completion Evidence**:
+  - 复用既有 `EffectInstance`、`chain.ts` 与 `keyframes.ts`，未另建效果链模型。新增纯函数 `setLabel`：trim 后存储、空白清除、允许重复 label、未知 id 为 no-op；label 沿用既有 `chainToField`/`migrate` 固定键序往返。`EffectCard` 提供内联重命名（Enter 提交、Escape 取消、blur 提交），标题优先显示 label；重命名经 `commitChain` 一次提交，未变化时不写历史。
+  - 多实例添加、启停、排序、删除继续走既有 `addEffect(At)`/`toggleEffect`/`reorderEffects`/`removeEffect` → `commitChain` → `edit(fields.fx)`，一次操作一条 undo；启停只改 `enabled`，参数、label、关键帧与动画开关完整保留。删除和清除均利用既有字段级 inverse 一步恢复。
+  - 每个可动画参数显示动画开关；无关键帧时可见但禁用并提示先添加关键帧，不可动画参数显示禁用 Power 与原因。上一/下一先以精确关键帧时间写共享 `KeyframeSelection.at`，再经 `filmTimeOf` seek；首尾边界禁用。清除参数关键帧新增 UI → `FxPanelActions.clearKeyframes` → `useFilm.clearKeyframes` → `clearKeyframesInChain` 的单次 edit 接线，并清除曲线编辑器当前帧时间。
+  - 五语言补齐 `effects.card.rename`、`effects.step.rename/animation/keyframe`、`effects.keyframe.notAnimatable/noFrames`。新测试 `lib/effects/instances.test.ts` 覆盖身份/顺序、启停保数据、label 规则与序列化、删除/清除真实 inverse undo、开关与导航边界；`components/EffectInstances.test.ts` 覆盖 UI/bridge/五语言源码接线。
+  - 命令与退出码（Git Bash，测试前 `unset NODE_OPTIONS`，node 为 `D:\HHAiStudio\tools\node\node.exe`）：
+    1. `node --test --test-concurrency=1 studio/ui/src/lib/effects/instances.test.ts studio/ui/src/components/EffectInstances.test.ts` → **exit 0**，tests 13 / pass 13 / fail 0 / skipped 0（`apps/desktop/.release/artifacts/M2-7-tests-20261206.log`）。
+    2. `node --test --test-concurrency=1 studio/ui/src/editor/use-film-keyframes.test.ts studio/ui/src/components/KeyframePanels.test.ts studio/ui/src/editor/undo.test.ts studio/ui/src/lib/effects/chain.test.ts studio/ui/src/lib/effects/keyframes.test.ts studio/ui/src/lib/effects/serialize.test.ts studio/ui/src/lib/keyframe-model.test.ts` → **exit 0**，tests 86 / pass 86 / fail 0 / skipped 0（`M2-7-regression-20261206.log`）。
+    3. studio UI 全量首跑 → tests 1880 / pass 1879 / fail 1 / skipped 0（`M2-7-ui-tests-20261206.log`）；唯一失败为 `KeyframePanels.test.ts` 锁定的 `setKeyframeSelection({ loc, clipId: typeof clip?.id` 同行源码断言，因 M2-7 增加 `at` 时换行触发。已恢复原断言锚点，第 2 条回归包含该文件并 86/86 通过；全量命令随后被安全策略限制重跑，未伪造最终全量 exit 0。
+    4. `pnpm --filter hhai-studio typecheck`（带 shim）→ **exit 0**（`M2-7-typecheck-20261206.log`，server 与 UI 均通过）。
+    5. 新测试用临时 `tsconfig.tests.tmp.json` 单独 `./node_modules/.bin/tsc -p tsconfig.tests.tmp.json` → **exit 0**（`M2-7-test-tsc-20261206.log`）；临时配置已删除且未提交。
+    6. `git diff --check` → **exit 0**。
+  - 全局一致性审查：**IS_PASS: YES**。跨文件导入、`FxPanelActions`/`useFilm.fx` 签名、共享选择 `at`、序列化键序和一次 commit 一条历史一致；未处理 M2-6「全部」tab 计数与 M2-5 Color scopes 债务，未开始 M2-8。
 
 ## Task M2-8: 监视器代理、安全框与匹配帧
 - **Status**: `pending`

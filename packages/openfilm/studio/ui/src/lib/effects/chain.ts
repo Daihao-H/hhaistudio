@@ -78,6 +78,26 @@ export function updateParam(chain: EffectChain, id: string, key: string, value: 
   };
 }
 
+/**
+ * Rename one instance without giving it a new identity. A blank name clears the label (the card falls back to the
+ * effect's own name); surrounding whitespace is not stored. Labels are descriptions, not ids, so two instances may
+ * share one — uniqueness is deliberately not imposed here or by serialization.
+ */
+export function setLabel(chain: EffectChain, id: string, label: string): EffectChain {
+  const name = typeof label === 'string' ? label.trim() : '';
+  let changed = false;
+  const effects = chain.effects.map((inst) => {
+    if (inst.id !== id) return { ...inst, params: { ...inst.params } };
+    if ((inst.label ?? '') === name) return { ...inst, params: { ...inst.params } };
+    changed = true;
+    const next: EffectInstance = { ...inst, params: { ...inst.params } };
+    if (name) next.label = name;
+    else delete next.label;
+    return next;
+  });
+  return changed ? { effects } : chain;
+}
+
 /** Find one instance by id. */
 export function effectOf(chain: EffectChain, id: string): EffectInstance | undefined {
   return chain.effects.find((inst) => inst.id === id);

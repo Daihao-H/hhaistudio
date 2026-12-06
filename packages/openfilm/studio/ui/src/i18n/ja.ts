@@ -3350,6 +3350,9 @@ export const ja: Words = {
     bandTypes: { highpass: 'ハイパス', lowpass: 'ローパス', peaking: 'ピーキング', lowshelf: 'ローシェルフ', highshelf: 'ハイシェルフ' },
   },
   effects: {
+    card: { rename: 'このインスタンスの名前を変更' },
+    step: { rename: '効果インスタンスの名前を変更', animation: '効果アニメーションを切り替え', keyframe: '効果のキーフレームを変更' },
+    keyframe: { notAnimatable: 'このパラメータはアニメーションできません', noFrames: 'アニメーションを切り替える前にキーフレームを追加してください' },
     adjust: {
       highlights: { title: 'ハイライト', description: '明るさとコントラストで最も明るい領域を持ち上げる近似調整です。', icon: 'Sun' },
       shadows: { title: 'シャドウ', description: '明るさとコントラストで最も暗い領域を深める近似調整です。', icon: 'Contrast' },

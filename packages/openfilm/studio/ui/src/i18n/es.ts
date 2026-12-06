@@ -3350,6 +3350,9 @@ export const es: Words = {
     bandTypes: { highpass: 'Paso alto', lowpass: 'Paso bajo', peaking: 'Campana', lowshelf: 'Estante bajo', highshelf: 'Estante alto' },
   },
   effects: {
+    card: { rename: 'Renombrar esta instancia' },
+    step: { rename: 'Renombrar instancia de efecto', animation: 'Cambiar animación del efecto', keyframe: 'Cambiar fotogramas clave del efecto' },
+    keyframe: { notAnimatable: 'Este parámetro no se puede animar', noFrames: 'Añade un fotograma clave antes de cambiar su animación' },
     adjust: {
       highlights: { title: 'Altas luces', description: 'Una aproximación de brillo y contraste que aclara los tonos más brillantes.', icon: 'Sun' },
       shadows: { title: 'Sombras', description: 'Una aproximación de brillo y contraste que profundiza los tonos oscuros.', icon: 'Contrast' },

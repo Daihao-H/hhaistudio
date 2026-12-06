@@ -7,8 +7,8 @@
  * this effect's parameters and — through `footer` — the frame strip and curve editor that belong to it. `selected`
  * marks the one row the inspector is showing frames for, so a curve is never floating beside a card it does not own.
  */
-import type { ReactNode } from 'react';
-import { ChevronRight, EyeOff, GripVertical, Power, RotateCcw, Trash2 } from 'lucide-react';
+import { useState, type ReactNode } from 'react';
+import { ChevronRight, EyeOff, GripVertical, Pencil, Power, RotateCcw, Trash2 } from 'lucide-react';
 import { useT } from '@/i18n';
 import { Tooltip } from '../Tooltip';
 import { effectDefOf, unknownDefOf } from '@/lib/effects/registry.ts';
@@ -25,10 +25,12 @@ export type CardKeyframes = {
   onToggle: (key: string, add: boolean, value: number) => void;
   /** Take the playhead to a keyframe's source second. */
   onSeek: (t: number) => void;
-  /** The parameter whose frames the dock shows. */
-  onSelect: (key: string) => void;
+  /** The parameter whose frames the dock shows; `at` also selects that exact frame in the shared keyframe store. */
+  onSelect: (key: string, at?: number) => void;
   /** The animation switch (plan M1-4): switching it writes one edit and keeps every frame. */
   onEnabledChange?: (key: string) => void;
+  /** Clear this parameter's frames: one edit, one undo, and the static value stays. */
+  onClear?: (key: string) => void;
   /** Fixed cards read their frames from the unified channel model instead of an EffectInstance. */
   framesFor?: (key: string) => Keyframe[];
   valueAt?: (key: string, t: number) => number;
@@ -36,7 +38,7 @@ export type CardKeyframes = {
 
 export function EffectCard({
   inst, expanded, fixedId, fixedParams, index, disabled = false, keyframes, selected = false, footer,
-  onExpand, onToggle, onReset, onRemove, onDragStart, onDrop,
+  onExpand, onToggle, onReset, onRemove, onRename, onDragStart, onDrop,
   onParamPreview, onParamCommit,
 }: {
   inst: EffectInstance;
@@ -55,6 +57,8 @@ export function EffectCard({
   onToggle?: () => void;
   onReset?: () => void;
   onRemove?: () => void;
+  /** Rename this instance (blank clears the label); one commit, one undo. */
+  onRename?: (label: string) => void;
   onDragStart?: (index: number) => void;
   onDrop?: (index: number) => void;
   onParamPreview?: (patch: EffectParamPatch) => void;
@@ -67,10 +71,24 @@ export function EffectCard({
   const pairedKeys = new Set(def.params.flatMap((spec) => spec.kind === 'hue-pad' && spec.amountKey ? [spec.amountKey] : []));
   const visibleParams = def.params.filter((spec) => !pairedKeys.has(spec.key));
   const active = inst.enabled;
+  const [editingLabel, setEditingLabel] = useState(false);
+  const [labelDraft, setLabelDraft] = useState(inst.label ?? '');
+  const title = inst.label?.trim() || t(def.title);
+  const startRename = () => {
+    if (!onRename || disabled) return;
+    setLabelDraft(inst.label ?? '');
+    setEditingLabel(true);
+  };
+  const commitRename = () => {
+    if (!editingLabel) return;
+    onRename?.(labelDraft);
+    setEditingLabel(false);
+  };
 
   return (
     <div
       data-fx-card={inst.id}
+      data-fx-card-label={inst.label ?? ''}
       data-fx-unknown={unknown ? 'true' : undefined}
       {...(selected ? { 'data-fx-card-selected': '' } : {})}
       draggable={!fixedId && !disabled && onDragStart != null}
@@ -95,20 +113,44 @@ export function EffectCard({
       className={`rounded-[6px] border bg-[var(--bg-field)] ${unknown ? 'border-dashed border-[var(--border)] opacity-70' : 'border-[var(--border)]'} ${active ? '' : 'opacity-60'} ${selected ? 'ring-1 ring-[var(--accent)]' : ''}`}
     >
       <div className="flex h-7 items-center gap-1 px-1">
-        <button type="button" aria-expanded={expanded} aria-label={t(def.title)} onClick={onExpand}
-          className="flex min-w-0 flex-1 items-center gap-1 rounded px-0.5 text-left text-[11px] text-[var(--text)]">
-          <ChevronRight size={11} className={`shrink-0 text-[var(--text-faint)] transition-transform ${expanded ? 'rotate-90' : ''}`} />
-          <span className="truncate">{t(def.title)}</span>
-          {unknown ? <span className="shrink-0 text-[9px] text-[var(--text-faint)]">{t('effects.card.unknown')}</span> : null}
-          {fixedId ? <span className="shrink-0 text-[9px] text-[var(--text-faint)]">{t('effects.card.fixed')}</span> : null}
-          {/* E-10: a card whose effect the export cannot run says so here, before the export rather than in the result */}
-          {!fixedId && !unknown && !def.export.supported ? (
-            <Tooltip label={t('effects.card.notExported')}>
-              <span data-fx-not-exported="" aria-label={t('effects.card.notExported')}
-                className="shrink-0 text-[var(--text-faint)]"><EyeOff size={10} /></span>
-            </Tooltip>
-          ) : null}
-        </button>
+        {editingLabel ? (
+          <input
+            autoFocus
+            data-fx-label=""
+            aria-label={t('effects.card.rename')}
+            value={labelDraft}
+            onChange={(event) => setLabelDraft(event.target.value)}
+            onBlur={commitRename}
+            onKeyDown={(event) => {
+              event.stopPropagation();
+              if (event.key === 'Enter') { event.preventDefault(); commitRename(); }
+              else if (event.key === 'Escape') { event.preventDefault(); setEditingLabel(false); }
+            }}
+            className="h-5 min-w-0 flex-1 rounded border border-[var(--accent)] bg-[var(--bg-panel)] px-1 text-[11px] text-[var(--text)] outline-none"
+          />
+        ) : (
+          <button type="button" aria-expanded={expanded} aria-label={title} onClick={onExpand}
+            className="flex min-w-0 flex-1 items-center gap-1 rounded px-0.5 text-left text-[11px] text-[var(--text)]">
+            <ChevronRight size={11} className={`shrink-0 text-[var(--text-faint)] transition-transform ${expanded ? 'rotate-90' : ''}`} />
+            <span className="truncate">{title}</span>
+            {unknown ? <span className="shrink-0 text-[9px] text-[var(--text-faint)]">{t('effects.card.unknown')}</span> : null}
+            {fixedId ? <span className="shrink-0 text-[9px] text-[var(--text-faint)]">{t('effects.card.fixed')}</span> : null}
+            {/* E-10: a card whose effect the export cannot run says so here, before the export rather than in the result */}
+            {!fixedId && !unknown && !def.export.supported ? (
+              <Tooltip label={t('effects.card.notExported')}>
+                <span data-fx-not-exported="" aria-label={t('effects.card.notExported')}
+                  className="shrink-0 text-[var(--text-faint)]"><EyeOff size={10} /></span>
+              </Tooltip>
+            ) : null}
+          </button>
+        )}
+        {!fixedId && !disabled && onRename ? (
+          <Tooltip label={t('effects.card.rename')}>
+            <button type="button" data-fx-rename="" aria-label={t('effects.card.rename')}
+              title={t('effects.card.rename')} onClick={startRename}
+              className="flex h-5 w-5 items-center justify-center rounded text-[var(--text-muted)]"><Pencil size={10} /></button>
+          </Tooltip>
+        ) : null}
         {!fixedId && !disabled && onDragStart ? (
           <Tooltip label={t('effects.card.drag')}>
             <span aria-hidden className="flex h-5 w-4 shrink-0 cursor-grab items-center justify-center text-[var(--text-faint)]"><GripVertical size={11} /></span>
@@ -150,9 +192,10 @@ export function EffectCard({
                   ? { prev: frames.filter((point) => point.t < keyframes.at - 1e-3).at(-1), next: frames.find((point) => point.t > keyframes.at + 1e-3) }
                   : neighborKeyframes(inst, spec.key, keyframes.at)
                 : {};
-              const controls: KeyframeControls | undefined = keyframes && isAnimatableParam(spec)
+              const controls: KeyframeControls | undefined = keyframes
                 ? {
                   count: frames.length,
+                  animatable: isAnimatableParam(spec),
                   atKeyframe: near,
                   hasPrev: Boolean(neighbors.prev),
                   hasNext: Boolean(neighbors.next),
@@ -165,8 +208,17 @@ export function EffectCard({
                     keyframes.onSelect(spec.key);
                     keyframes.onToggle(spec.key, !near, typeof shown === 'number' ? shown : Number(spec.default) || 0);
                   },
-                  onPrev: () => { keyframes.onSelect(spec.key); if (neighbors.prev) keyframes.onSeek(neighbors.prev.t); },
-                  onNext: () => { keyframes.onSelect(spec.key); if (neighbors.next) keyframes.onSeek(neighbors.next.t); },
+                  onPrev: () => {
+                    if (!neighbors.prev) return;
+                    keyframes.onSelect(spec.key, neighbors.prev.t);
+                    keyframes.onSeek(neighbors.prev.t);
+                  },
+                  onNext: () => {
+                    if (!neighbors.next) return;
+                    keyframes.onSelect(spec.key, neighbors.next.t);
+                    keyframes.onSeek(neighbors.next.t);
+                  },
+                  ...(keyframes.onClear ? { onClear: () => keyframes.onClear!(spec.key) } : {}),
                 }
                 : undefined;
               const preview = onParamPreview

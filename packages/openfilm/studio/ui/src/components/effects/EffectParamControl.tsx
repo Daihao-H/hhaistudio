@@ -171,6 +171,8 @@ function HuePadField({
 export type KeyframeControls = {
   /** The parameter's keyframe count: the arrows only appear once there is one. */
   count: number;
+  /** Whether this parameter accepts keyframes at all; a refused one shows a disabled switch with the reason. */
+  animatable: boolean;
   /** A keyframe sits on the playhead's frame, so the diamond is filled and pressing it removes. */
   atKeyframe: boolean;
   hasPrev: boolean;
@@ -282,33 +284,51 @@ export function EffectParamControl({
   })();
 
   if (!keyframe) return <>{body}</>;
+  const animatable = keyframe.animatable;
+  /* A switch exists for every animatable parameter. With no frames it is visible but disabled: M1-4's switch turns an
+     existing animation on and off, it does not create one. A non-animatable parameter says why instead of hiding. */
+  const switchLabel = !animatable
+    ? t('effects.keyframe.notAnimatable')
+    : keyframe.count === 0
+      ? t('effects.keyframe.noFrames')
+      : t(keyframe.enabled === false ? 'effects.keyframe.enable' : 'effects.keyframe.disable');
   return (
     <div className="flex items-center gap-1">
       <div className="flex shrink-0 items-center">
-        <Tooltip label={t(keyframe.atKeyframe ? 'effects.keyframe.remove' : 'effects.keyframe.add')}>
-          <button type="button" disabled={disabled}
-            data-fx-keyframe={keyframe.atKeyframe ? 'on' : keyframe.count ? 'some' : 'off'}
-            aria-pressed={keyframe.atKeyframe} aria-label={t(keyframe.atKeyframe ? 'effects.keyframe.remove' : 'effects.keyframe.add')}
-            onClick={keyframe.onToggle}
-            className={`flex h-[18px] w-[15px] items-center justify-center rounded disabled:opacity-40 ${
-              keyframe.atKeyframe ? 'text-[var(--accent)]' : keyframe.count ? 'text-[var(--text-muted)]' : 'text-[var(--text-faint)]'}`}>
-            <Diamond size={9} fill={keyframe.atKeyframe ? 'currentColor' : 'none'} />
-          </button>
-        </Tooltip>
-        {keyframe.count && keyframe.onEnabledChange ? (
-          <Tooltip label={t(keyframe.enabled === false ? 'effects.keyframe.enable' : 'effects.keyframe.disable')}>
+        {animatable ? (
+          <Tooltip label={t(keyframe.atKeyframe ? 'effects.keyframe.remove' : 'effects.keyframe.add')}>
             <button type="button" disabled={disabled}
-              data-fx-animation={keyframe.enabled === false ? 'off' : 'on'}
-              aria-pressed={keyframe.enabled !== false}
-              aria-label={t(keyframe.enabled === false ? 'effects.keyframe.enable' : 'effects.keyframe.disable')}
-              onClick={keyframe.onEnabledChange}
+              data-fx-keyframe={keyframe.atKeyframe ? 'on' : keyframe.count ? 'some' : 'off'}
+              aria-pressed={keyframe.atKeyframe} aria-label={t(keyframe.atKeyframe ? 'effects.keyframe.remove' : 'effects.keyframe.add')}
+              onClick={keyframe.onToggle}
               className={`flex h-[18px] w-[15px] items-center justify-center rounded disabled:opacity-40 ${
-                keyframe.enabled === false ? 'text-[var(--text-faint)]' : 'text-[var(--accent)]'}`}>
+                keyframe.atKeyframe ? 'text-[var(--accent)]' : keyframe.count ? 'text-[var(--text-muted)]' : 'text-[var(--text-faint)]'}`}>
+              <Diamond size={9} fill={keyframe.atKeyframe ? 'currentColor' : 'none'} />
+            </button>
+          </Tooltip>
+        ) : (
+          <Tooltip label={switchLabel}>
+            <button type="button" disabled data-fx-animation="blocked"
+              aria-label={switchLabel} title={switchLabel}
+              className="flex h-[18px] w-[15px] cursor-not-allowed items-center justify-center rounded text-[var(--text-faint)] opacity-40">
+              <Power size={9} />
+            </button>
+          </Tooltip>
+        )}
+        {animatable && keyframe.onEnabledChange ? (
+          <Tooltip label={switchLabel}>
+            <button type="button" disabled={disabled || keyframe.count === 0}
+              data-fx-animation={keyframe.count === 0 ? 'empty' : keyframe.enabled === false ? 'off' : 'on'}
+              aria-pressed={keyframe.count > 0 && keyframe.enabled !== false}
+              aria-label={switchLabel} title={switchLabel}
+              onClick={keyframe.onEnabledChange}
+              className={`flex h-[18px] w-[15px] items-center justify-center rounded disabled:cursor-not-allowed disabled:opacity-40 ${
+                keyframe.count === 0 ? 'text-[var(--text-faint)]' : keyframe.enabled === false ? 'text-[var(--text-faint)]' : 'text-[var(--accent)]'}`}>
               <Power size={9} />
             </button>
           </Tooltip>
         ) : null}
-        {keyframe.count ? (
+        {animatable && keyframe.count ? (
           <>
             <button type="button" disabled={disabled || !keyframe.hasPrev} aria-label={t('effects.keyframe.prev')}
               onClick={keyframe.onPrev}
@@ -320,6 +340,16 @@ export function EffectParamControl({
               className="flex h-[18px] w-[13px] items-center justify-center rounded text-[var(--text-muted)] disabled:opacity-30">
               <ChevronRight size={10} />
             </button>
+            {keyframe.onClear ? (
+              <Tooltip label={t('effects.keyframe.clear')}>
+                <button type="button" disabled={disabled} data-fx-keyframe-clear=""
+                  aria-label={t('effects.keyframe.clear')} title={t('effects.keyframe.clear')}
+                  onClick={keyframe.onClear}
+                  className="flex h-[18px] w-[13px] items-center justify-center rounded text-[var(--text-muted)] hover:text-[var(--err)] disabled:opacity-30">
+                  <X size={9} />
+                </button>
+              </Tooltip>
+            ) : null}
           </>
         ) : null}
       </div>
