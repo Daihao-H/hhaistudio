@@ -8,9 +8,10 @@
  * marks the one row the inspector is showing frames for, so a curve is never floating beside a card it does not own.
  */
 import { useState, type ReactNode } from 'react';
-import { ChevronRight, EyeOff, GripVertical, Pencil, Power, RotateCcw, Trash2 } from 'lucide-react';
+import { ChevronRight, EyeOff, GripVertical, Pencil, Pipette, Power, RotateCcw, Trash2 } from 'lucide-react';
 import { useT } from '@/i18n';
 import { Tooltip } from '../Tooltip';
+import { EFFECT_IDS } from '@/lib/effects/defaults.ts';
 import { effectDefOf, unknownDefOf } from '@/lib/effects/registry.ts';
 import { acceptsEffectDrag } from '@/lib/effects/catalog-drag.ts';
 import { paramsWithDefaults, numberParam } from '@/lib/effects/params.ts';
@@ -39,7 +40,7 @@ export type CardKeyframes = {
 export function EffectCard({
   inst, expanded, fixedId, fixedParams, index, disabled = false, keyframes, selected = false, footer,
   onExpand, onToggle, onReset, onRemove, onRename, onDragStart, onDrop,
-  onParamPreview, onParamCommit,
+  onParamPreview, onParamCommit, onWhiteBalance,
 }: {
   inst: EffectInstance;
   expanded: boolean;
@@ -63,6 +64,8 @@ export function EffectCard({
   onDrop?: (index: number) => void;
   onParamPreview?: (patch: EffectParamPatch) => void;
   onParamCommit: (patch: EffectParamPatch) => void;
+  /** M3-1: a screen colour picked for white balance; one call is one edit, one undo. */
+  onWhiteBalance?: (hex: string) => void;
 }) {
   const t = useT();
   const def = effectDefOf(inst.effectId) ?? unknownDefOf(inst.effectId);
@@ -83,6 +86,27 @@ export function EffectCard({
     if (!editingLabel) return;
     onRename?.(labelDraft);
     setEditingLabel(false);
+  };
+
+  /* M3-1 tools belong to the primary-correction card only. Auto color is a disabled promise, not an effect instance. */
+  const primary = !fixedId && !unknown && inst.effectId === EFFECT_IDS.colorPrimary && Boolean(onWhiteBalance);
+  const eyeDropper = typeof window !== 'undefined'
+    && 'EyeDropper' in window
+    ? (window as unknown as { EyeDropper?: new () => { open: () => Promise<{ sRGBHex: string }> } }).EyeDropper
+    : undefined;
+  const whiteBalanceState = !primary ? null
+    : !eyeDropper ? 'unsupported'
+      : disabled || !active ? 'disabled' : 'ready';
+  const whiteBalanceReason = whiteBalanceState === 'unsupported'
+    ? t('effects.color.whiteBalance.unsupported')
+    : t('effects.color.whiteBalance.note');
+  const autoReason = t('effects.color.autoFix.disabled');
+  const pickWhiteBalance = async () => {
+    if (whiteBalanceState !== 'ready' || !eyeDropper) return;
+    try {
+      const { sRGBHex } = await new eyeDropper().open();
+      onWhiteBalance?.(sRGBHex);
+    } catch { /* the person cancelled the picker */ }
   };
 
   return (
@@ -243,6 +267,40 @@ export function EffectCard({
                 </div>
               );
             })}
+            {primary ? (
+              <div data-fx-primary-tools="" className="mt-1 flex flex-col gap-1 border-t pt-1" style={{ borderColor: 'var(--border)' }}>
+                <div className="flex items-center gap-1">
+                  <Tooltip label={whiteBalanceReason}>
+                    <button type="button"
+                      data-fx-white-balance={whiteBalanceState ?? undefined}
+                      disabled={whiteBalanceState !== 'ready'}
+                      aria-label={t('effects.color.whiteBalance.pick')}
+                      title={whiteBalanceReason}
+                      onClick={() => { void pickWhiteBalance(); }}
+                      className="flex h-[22px] min-w-0 items-center gap-1 rounded-[5px] border border-[var(--border)] px-1.5 text-[10px] text-[var(--text-muted)] hover:border-[var(--accent)] hover:text-[var(--text)] disabled:cursor-not-allowed disabled:opacity-50">
+                      <Pipette size={11} aria-hidden />
+                      <span className="truncate">{t('effects.color.whiteBalance.pick')}</span>
+                    </button>
+                  </Tooltip>
+                  <Tooltip label={autoReason}>
+                    <button type="button" disabled data-fx-auto-color=""
+                      aria-label={autoReason} title={autoReason}
+                      className="flex h-[22px] shrink-0 cursor-not-allowed items-center rounded-[5px] border border-[var(--border)] px-1.5 text-[10px] text-[var(--text-faint)] opacity-50">
+                      {t('effects.color.autoFix.label')}
+                    </button>
+                  </Tooltip>
+                </div>
+                <p data-fx-white-balance-note="" className="text-[9.5px] leading-4 text-[var(--text-muted)]">
+                  {t('effects.color.whiteBalance.note')}
+                </p>
+                <p data-fx-auto-color-note="" className="text-[9.5px] leading-4 text-[var(--text-muted)]">
+                  {autoReason}
+                </p>
+                <p data-fx-color-mapping-note="" className="text-[9.5px] leading-4 text-[var(--text-faint)]">
+                  {t('effects.color.mappingNote')}
+                </p>
+              </div>
+            ) : null}
             {/* parameters → this card's frames → the curve of the frame picked in them */}
             {footer}
           </div>

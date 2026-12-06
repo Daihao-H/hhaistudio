@@ -65,6 +65,37 @@ test('an instance with no stored parameter reads the registered default, so no s
   assert.equal(filterOf(EFFECT_IDS.sharpen), 'unsharp=5:5:0');
 });
 
+test('M3-1: a primary correction reads as per-channel colorlevels plus an eq tone split', () => {
+  assert.equal(hasFfmpegMapping(EFFECT_IDS.colorPrimary), true, 'a capability/plan string exists');
+  /* neutral defaults: identity input levels and gamma 1 / gamma_weight 1 (a no-op) */
+  assert.equal(
+    filterOf(EFFECT_IDS.colorPrimary),
+    'colorlevels=rimin=0:rimax=1:gimin=0:gimax=1:bimin=0:bimax=1,eq=gamma=1:gamma_weight=1',
+  );
+  /* black/white are written to all three channels with ffmpeg's real per-channel option names */
+  assert.equal(
+    filterOf(EFFECT_IDS.colorPrimary, { blackPoint: 0.1, whitePoint: 0.9 }),
+    'colorlevels=rimin=0.1:rimax=0.9:gimin=0.1:gimax=0.9:bimin=0.1:bimax=0.9,eq=gamma=1:gamma_weight=1',
+  );
+  /* shadow folds into gamma, highlight into gamma_weight */
+  assert.equal(
+    filterOf(EFFECT_IDS.colorPrimary, { shadow: 100, highlight: 100 }),
+    'colorlevels=rimin=0:rimax=1:gimin=0:gimax=1:bimin=0:bimax=1,eq=gamma=1.3:gamma_weight=0.5',
+  );
+  assert.equal(
+    filterOf(EFFECT_IDS.colorPrimary, { shadow: -100, highlight: -100 }),
+    'colorlevels=rimin=0:rimax=1:gimin=0:gimax=1:bimin=0:bimax=1,eq=gamma=0.7:gamma_weight=1',
+  );
+});
+
+test('M3-1: out-of-range primary numbers are clamped before they reach the capability string', () => {
+  /* the white cannot fall below the black: 2 / -1 clamp to 0.9 / 0.91, and gamma bounds hold */
+  assert.equal(
+    filterOf(EFFECT_IDS.colorPrimary, { blackPoint: 2, whitePoint: -1, shadow: 500, highlight: 500 }),
+    'colorlevels=rimin=0.9:rimax=0.91:gimin=0.9:gimax=0.91:bimin=0.9:bimax=0.91,eq=gamma=1.3:gamma_weight=0.5',
+  );
+});
+
 test('the alpha effects have no filter but are baked as CSS; a fixed item is not an export effect at all', () => {
   for (const id of [EFFECT_IDS.dropShadow, EFFECT_IDS.stroke, EFFECT_IDS.innerShadow]) {
     assert.equal(hasFfmpegMapping(id), false, id);

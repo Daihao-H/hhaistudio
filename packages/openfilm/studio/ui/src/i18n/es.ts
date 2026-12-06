@@ -3378,6 +3378,21 @@ export const es: Words = {
     card: { rename: 'Renombrar esta instancia' },
     step: { rename: 'Renombrar instancia de efecto', animation: 'Cambiar animación del efecto', keyframe: 'Cambiar fotogramas clave del efecto' },
     keyframe: { notAnimatable: 'Este parámetro no se puede animar', noFrames: 'Añade un fotograma clave antes de cambiar su animación' },
+    color: {
+      whiteBalance: {
+        pick: 'Tomar blanco neutro de la pantalla',
+        note: 'Usa el píxel de pantalla bajo el puntero, no una muestra exacta de la vista previa.',
+        unsupported: 'Este navegador no tiene un selector de color de pantalla.',
+      },
+      autoFix: {
+        label: 'Color automático',
+        disabled: 'La corrección automática de color no está implementada en esta versión; aún no hay ningún algoritmo conectado.',
+      },
+      mappingNote: 'La lectura eq/colorlevels de ffmpeg es una aproximación; la exportación hornea el mismo CSS que la vista previa.',
+    },
+    param: {
+      blackPoint: 'Punto negro', whitePoint: 'Punto blanco', highlight: 'Altas luces', shadow: 'Sombras',
+    },
     adjust: {
       highlights: { title: 'Altas luces', description: 'Una aproximación de brillo y contraste que aclara los tonos más brillantes.', icon: 'Sun' },
       shadows: { title: 'Sombras', description: 'Una aproximación de brillo y contraste que profundiza los tonos oscuros.', icon: 'Contrast' },

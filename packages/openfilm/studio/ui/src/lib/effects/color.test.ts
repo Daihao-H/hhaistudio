@@ -9,12 +9,13 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import './index.ts';
 import {
-  CURVE_SAMPLES, huePadPoint, huePadValue, hueTint, identityTable, isIdentity, primarySaturation, primaryTables, tableAttr, wheelTables,
+  CURVE_SAMPLES, colorPointsOf, huePadPoint, huePadValue, hueTint, identityTable, isIdentity, primarySaturation, primaryTables, tableAttr, wheelTables,
 } from './color-tables.ts';
 import { decodeLut, encodeLut, lutMatrix, lutNameOf, lutTables, parseCube, type CubeLut } from './lut.ts';
 import { FX_LUT_ID, lutPart, primaryPart, wheelsPart } from './color-filter.ts';
 import { canAddEffectTo } from './catalog.ts';
-import { exportCapabilityOf } from './export-map.ts';
+import { exportAdapterOf, exportCapabilityOf } from './export-map.ts';
+import { EFFECT_IDS, defaultOf } from './defaults.ts';
 import { effectDefOf } from './registry.ts';
 import { chainToField } from './serialize.ts';
 
@@ -263,4 +264,76 @@ test('a card left at its defaults writes no parameters into the document', () =>
     effects: [{ id: 'e1', effectId: 'color.primary', enabled: true, params: {} }],
   });
   assert.deepEqual(field?.effects[0]?.params, {});
+});
+
+/* ── M3-1: input levels, the two-sided tone split, and the export contract ── */
+
+test('M3-1: colour points clamp to range and never let the white fall below the black', () => {
+  assert.deepEqual(colorPointsOf(0, 1), { black: 0, white: 1 });
+  assert.deepEqual(colorPointsOf(0.2, 0.8), { black: 0.2, white: 0.8 });
+  /* a hand-edited document may write the white under the black; both are clamped and reordered */
+  assert.deepEqual(colorPointsOf(0.8, 0.2), { black: 0.8, white: 0.81 });
+  assert.deepEqual(colorPointsOf(2, -1), { black: 0.9, white: 0.91 });
+  assert.deepEqual(colorPointsOf(-1, 5), { black: 0, white: 1 });
+});
+
+test('M3-1: neutral input levels and a zero tone split are exactly the identity', () => {
+  const neutral = primaryTables({ temperature: 0, tint: 0, exposure: 0, contrast: 0 });
+  const explicit = primaryTables({
+    temperature: 0, tint: 0, exposure: 0, contrast: 0,
+    blackPoint: 0, whitePoint: 1, highlight: 0, shadow: 0,
+  });
+  assert.deepEqual(neutral, explicit, 'an older card without the new keys grades identically');
+  assert.ok(isIdentity(neutral.r) && isIdentity(neutral.g) && isIdentity(neutral.b));
+});
+
+test('M3-1: lifting the black point crushes everything below it, with white still pinned', () => {
+  const lifted = primaryTables({
+    temperature: 0, tint: 0, exposure: 0, contrast: 0,
+    blackPoint: 0.5, whitePoint: 1,
+  });
+  assert.equal(lifted.r[0], 0, 'source black stays black');
+  assert.equal(lifted.r[4], 0, 'a source at 0.25 is below the new black, so it clips');
+  assert.equal(lifted.r[8], 0, 'mid grey lands exactly on the lifted black');
+  assert.equal(lifted.r[16], 1, 'source white stays white');
+  assert.ok(lifted.r[12]! > 0 && lifted.r[12]! < 1, 'the range between black and white is remapped');
+});
+
+test('M3-1: highlights and shadows bend their own end of the curve', () => {
+  const base = { temperature: 0, tint: 0, exposure: 0, contrast: 0 };
+  const neutral = primaryTables(base);
+  const high = primaryTables({ ...base, highlight: 100 });
+  const low = primaryTables({ ...base, shadow: 100 });
+  assert.ok(high.r[12]! > neutral.r[12]!, 'highlights lift the bright end');
+  assert.equal(high.r[0], 0, 'highlights leave black alone');
+  assert.ok(low.r[4]! > neutral.r[4]!, 'shadows lift the dark end');
+  assert.equal(low.r[16], 1, 'shadows leave white alone');
+  /* a negative split pulls the respective end down */
+  const cut = primaryTables({ ...base, highlight: -100 });
+  assert.ok(cut.r[12]! < neutral.r[12]!, 'a negative highlight darkens the bright end');
+});
+
+test('M3-1: a non-neutral level writes a filter part; all-neutral still writes none', () => {
+  assert.equal(primaryPart({ blackPoint: 0, whitePoint: 1, highlight: 0, shadow: 0 }), null);
+  const lifted = primaryPart({ blackPoint: 0.3 });
+  assert.ok(lifted, 'a lifted black point is a real picture change');
+  assert.ok(lifted!.args.includes('feComponentTransfer'));
+  assert.ok(primaryPart({ highlight: 40 })?.args.includes('feComponentTransfer'));
+});
+
+test('M3-1: the primary correction keeps its CSS-baked export adapter, never an ffmpeg one', () => {
+  /* every new parameter is registered with a neutral default, so an old card reads them without a migration */
+  assert.equal(defaultOf(EFFECT_IDS.colorPrimary, 'blackPoint'), 0);
+  assert.equal(defaultOf(EFFECT_IDS.colorPrimary, 'whitePoint'), 1);
+  assert.equal(defaultOf(EFFECT_IDS.colorPrimary, 'highlight'), 0);
+  assert.equal(defaultOf(EFFECT_IDS.colorPrimary, 'shadow'), 0);
+  const def = effectDefOf(EFFECT_IDS.colorPrimary)!;
+  for (const key of ['blackPoint', 'whitePoint', 'highlight', 'shadow']) {
+    assert.ok(def.params.some((spec) => spec.key === key), `${key} is an editable control`);
+  }
+  /* the pixel truth is the preview CSS; export bakes that same CSS rather than running ffmpeg steps */
+  const adapter = exportAdapterOf(EFFECT_IDS.colorPrimary);
+  assert.equal(adapter.supported, true);
+  assert.equal(adapter.baked, 'css', 'cssBaked, not ffmpegExport');
+  assert.equal(exportCapabilityOf(EFFECT_IDS.colorPrimary), 'supported');
 });

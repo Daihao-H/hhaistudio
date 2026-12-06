@@ -2,6 +2,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import './index.ts';
 import { chainOf, chainToField, migrate, normalizeChain } from './serialize.ts';
+import { paramsWithDefaults } from './params.ts';
+import { effectDefOf } from './registry.ts';
+import { EFFECT_IDS } from './defaults.ts';
 import type { EffectChain, EffectInstance } from './model.ts';
 
 test('a missing, bare-array or empty fx field migrates to an empty v1 chain', () => {
@@ -82,4 +85,35 @@ test('an animation switch is written beside the frames it keeps, and a dangling 
   /* a switch left behind without its frames is not written: there is nothing off */
   const dangling: EffectInstance = { id: 'b', effectId: 'adjust.brightness', enabled: true, params: {}, keyframesOff: ['amount'] };
   assert.equal(chainToField({ effects: [dangling] })!.effects[0]!.keyframesOff, undefined);
+});
+
+test('M3-1: the four new primary parameters read their neutral defaults when a project omits them', () => {
+  const def = effectDefOf(EFFECT_IDS.colorPrimary)!;
+  /* an old project stores none of the new keys; the controls still show concrete neutral values */
+  const filled = paramsWithDefaults(
+    { id: 'p', effectId: EFFECT_IDS.colorPrimary, params: { exposure: 0.5 }, enabled: true },
+    def,
+  );
+  assert.equal(filled.blackPoint, 0);
+  assert.equal(filled.whitePoint, 1);
+  assert.equal(filled.highlight, 0);
+  assert.equal(filled.shadow, 0);
+  assert.equal(filled.exposure, 0.5);
+});
+
+test('M3-1: new parameters only enter the document when non-default, in the fixed key order', () => {
+  const neutral: EffectInstance = {
+    id: 'n', effectId: EFFECT_IDS.colorPrimary, enabled: true,
+    params: { blackPoint: 0, whitePoint: 1, highlight: 0, shadow: 0 },
+  };
+  assert.deepEqual(chainToField({ effects: [neutral] })!.effects[0]!.params, {},
+    'neutral input levels and split are not written');
+  const changed: EffectInstance = {
+    id: 'c', effectId: EFFECT_IDS.colorPrimary, enabled: true,
+    params: { blackPoint: 0.2, whitePoint: 0.9, highlight: 30, shadow: -20 },
+  };
+  const field = chainToField({ effects: [changed] })!;
+  assert.deepEqual(field.effects[0]!.params, { blackPoint: 0.2, whitePoint: 0.9, highlight: 30, shadow: -20 });
+  /* the serialiser keeps its own key order regardless of the new parameter names */
+  assert.deepEqual(Object.keys(field.effects[0]!), ['id', 'effectId', 'enabled', 'params']);
 });

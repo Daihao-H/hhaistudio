@@ -3378,6 +3378,21 @@ export const ja: Words = {
     card: { rename: 'このインスタンスの名前を変更' },
     step: { rename: '効果インスタンスの名前を変更', animation: '効果アニメーションを切り替え', keyframe: '効果のキーフレームを変更' },
     keyframe: { notAnimatable: 'このパラメータはアニメーションできません', noFrames: 'アニメーションを切り替える前にキーフレームを追加してください' },
+    color: {
+      whiteBalance: {
+        pick: '画面から中立白を取得',
+        note: 'ポインター下の画面ピクセルを使います。プレビュー内の正確なサンプリングではありません。',
+        unsupported: 'このブラウザには画面カラーピッカーがありません。',
+      },
+      autoFix: {
+        label: '自動色補正',
+        disabled: 'このビルドでは自動色補正は実装されていません。アルゴリズムはまだ接続されていません。',
+      },
+      mappingNote: 'ffmpeg の eq/colorlevels は近似表記です。書き出しはプレビューと同じ CSS を焼き込みます。',
+    },
+    param: {
+      blackPoint: '黒レベル', whitePoint: '白レベル', highlight: 'ハイライト', shadow: 'シャドウ',
+    },
     adjust: {
       highlights: { title: 'ハイライト', description: '明るさとコントラストで最も明るい領域を持ち上げる近似調整です。', icon: 'Sun' },
       shadows: { title: 'シャドウ', description: '明るさとコントラストで最も暗い領域を深める近似調整です。', icon: 'Contrast' },

@@ -3374,6 +3374,21 @@ export const ko: Words = {
     card: { rename: '이 인스턴스 이름 변경' },
     step: { rename: '효과 인스턴스 이름 변경', animation: '효과 애니메이션 전환', keyframe: '효과 키프레임 변경' },
     keyframe: { notAnimatable: '이 매개변수는 애니메이션할 수 없습니다', noFrames: '애니메이션을 전환하기 전에 키프레임을 추가하세요' },
+    color: {
+      whiteBalance: {
+        pick: '화면에서 중성 흰색 선택',
+        note: '포인터 아래 화면 픽셀을 사용합니다. 미리보기 프레임의 정확한 샘플은 아닙니다.',
+        unsupported: '이 브라우저에는 화면 색상 선택기가 없습니다.',
+      },
+      autoFix: {
+        label: '자동 색상 보정',
+        disabled: '이 빌드에서는 자동 색상 보정이 구현되지 않았습니다. 연결된 알고리즘이 없습니다.',
+      },
+      mappingNote: 'ffmpeg의 eq/colorlevels 표기는 근사값입니다. 내보내기는 미리보기와 같은 CSS를 굽습니다.',
+    },
+    param: {
+      blackPoint: '검은 레벨', whitePoint: '흰 레벨', highlight: '하이라이트', shadow: '섀도',
+    },
     adjust: {
       highlights: { title: '하이라이트', description: '밝기와 대비로 가장 밝은 영역을 끌어올리는 근사 조정입니다.', icon: 'Sun' },
       shadows: { title: '그림자', description: '밝기와 대비로 가장 어두운 영역을 깊게 하는 근사 조정입니다.', icon: 'Contrast' },

@@ -456,7 +456,7 @@
   - 全局一致性审查：**IS_PASS: YES**。QA 单轮 r1 通过，无 r2；门禁结论为 PASS，Q-M2 后可进入 M3。
 
 ## Task M3-1: 基本校正补全与自动校色禁用接口
-- **Status**: `pending`
+- **Status**: `completed`
 - **Priority**: medium
 - **Depends On**: Q-M2
 - **Description**:
@@ -464,6 +464,24 @@
 - **Acceptance Criteria Addressed**: AC-5
 - **Test Requirements**:
   - `rule` TR-M3-1.1: 参数默认值/范围/序列化、滤镜映射和 undo 测试通过；自动校色入口禁用且显示原因。
+- **Completion Evidence**:
+  - 提交（`feat(studio): add primary color correction and disabled auto fix`）：Q-M2 已 PASS 放行，基线 HEAD `506f99d`（Q-M2 证据提交）。按预研结论「CSS-baked 是像素真源、绝不把 `color.primary` 改成 ffmpeg adapter」实现，关键决策逐条落地：
+    - **B1 四个中性新参数**：`defaults.ts` 给 `color.primary` 补 `blackPoint:0 / whitePoint:1 / highlight:0 / shadow:0`（中性即 identity，旧工程缺键自动回退、无需迁移）；`builtins.ts` 注册四个 `ParamSpec`（黑场 0…0.9、白场 0.1…1、高光/阴影 ±100），`preview` 仍是 `colorPreview(primaryPart)`、`export` 仍是 `cssBakedAdapter()`。
+    - **B2 曲线数学**：`color-tables.ts` 新增 `colorPointsOf(blackPoint, whitePoint)`——黑场钳 0…0.9、白场钳 0.1…1 且至少高于黑场 0.01，同一数值既喂预览表也喂 ffmpeg 能力串；`primaryTables` 先按黑/白场重映射输入，再叠两侧色调拆分（高光 x²、阴影 (1−x)²），中性参数下逐点等于原来的 identity。`color-filter.ts` 的 `primaryPart` 传入四个新参数，中性仍返回 null（不增加滤镜）。
+    - **B3 ffmpeg 能力/计划串（非像素真源）**：`ffmpeg-map.ts` 加 `color.primary` 映射，黑白场写逐通道 `colorlevels=rimin/gimin/bimin…rimax/gimax/bimax`，色调拆分近似为 `eq=gamma/gamma_weight`。**经 `ffmpeg -h filter=colorlevels` 核实无通用 `imin/imax`，故采用真实逐通道选项名**（相对派发建议的偏离点）。该映射只是能力说明/NLE 计划字符串，`ffmpegStepOf`/`exportFilterOf` 无生产调用方；`color.primary` 走 CSS-baked，真实导出由 `export-css.ts` / `fx-css-server.mjs` 烘焙同一份预览 CSS。
+    - **B4 白平衡吸管**：新增纯逻辑 `lib/effects/white-balance.ts`（`whiteBalanceOf` 把 `#rgb/#rrggbb` 归一化为温度/ tint，中性灰写 0；`whiteBalancePatchOf` 一次生成两参数 patch）。`EffectCard` 在基本校正卡展开区挂 `data-fx-white-balance` 按钮，复用浏览器 `EyeDropper`（与 `ColorPicker.tsx` 同款），**取的是指针下的屏幕像素，不是帧内精确取色**；三态 `ready|disabled|unsupported`，不支持/未启用时 disabled 并给同一 i18n 原因。`EffectChainPanel` 接到 `commitParam`，一次取色写两参数、走一次 `commitChain`、一条 undo。
+    - **B5 自动校色只禁用不实现**：`data-fx-auto-color` 恒 disabled，`aria-label`/`title`/Tooltip/下方说明全部读同一 key `effects.color.autoFix.disabled`；无算法、无入口、无 undo 记录。新增说明 `effects.color.mappingNote` 明示「ffmpeg eq/colorlevels 只是近似、导出烘焙与预览相同 CSS」。
+    - **B6 五语言 i18n**：`en/zh-CN/es/ja/ko` 同步新增 `effects.color.whiteBalance.{pick,note,unsupported}`、`effects.color.autoFix.{label,disabled}`、`effects.color.mappingNote`、`effects.param.{blackPoint,whitePoint,highlight,shadow}`；五语言各叶子键各一次、文案一致（Deep<typeof en> 可选键机制兼容缺键现有债务）。
+    - **B7 测试（新增 21 项）**：新增 `white-balance.test.ts`（4 项：中性灰写 0、红蓝驱动温度/绿驱动 tint、非法 hex 拒绝、一次取色两参数 patch）、`components/effects/PrimaryColor.render.test.ts`（5 项渲染级：自动校色 disabled 且 aria/title/note 同一原因、吸管三态与诚实说明、一次取色一次回调、无 EyeDropper 时 unsupported、无 pageerror）；扩展 `color.test.ts`（+6：色点钳制/反转、新参数中性 identity、抬黑场、高光/阴影两端、非空滤镜、CSS-baked adapter 与默认值）、`ffmpeg-map.test.ts`（+2：逐通道 colorlevels + eq 串、越界钳制）、`serialize.test.ts`（+2：旧工程缺参数走默认、非默认才写且固定键序）、`export-css.test.ts`（+1：新参数进烘焙 CSS）、`i18n-placeholders.test.ts`（+1：五语言新键无占位符）。
+  - 命令与退出码（Git Bash，测试前 `unset NODE_OPTIONS`，node 为 `D:\HHAiStudio\tools\node\node.exe`）：
+    1. M3-1 纯逻辑定向：`node --test --test-concurrency=1 studio/ui/src/lib/effects/{white-balance,color,ffmpeg-map,serialize,export-css}.test.ts studio/ui/src/lib/i18n-placeholders.test.ts` → **exit 0**，tests 65 / pass 65 / fail 0 / skipped 0（`apps/desktop/.release/artifacts/M3-1-tests-20261206.log`）。首跑 warm 样例色 `#d9a441` 温度钳到 100 使 `<100` 断言失败（`white-balance.test.ts` 测试样例问题，非实现缺陷），换温和暖色 `#b38c80` 后复跑全绿。
+    2. M3-1 渲染级：`node --test --test-concurrency=1 --test-timeout=180000 studio/ui/src/components/effects/PrimaryColor.render.test.ts studio/ui/src/components/EffectInstances.render.test.ts` → **exit 0**，tests 10 / pass 10 / fail 0 / skipped 0（`M3-1-ui-tests-20261206.log`，含 M2-7 既有 5 项无回归）。首跑因新测试文件路径层级多一级导致 Vite 无法解析 `/src/...`，`uiRoot`/alias 上移一级后复跑全绿。
+    3. 全量权威口径：`node --test --test-concurrency=1 --test-timeout=600000 $(find studio/ui/src -name '*.test.ts' | sort)` → **exit 0**，**250 文件 / tests 1949 / pass 1949 / fail 0 / skipped 0 / 54 suites**（`M3-1-ui-tests-full-20261206.log`；较 Q-M2 基线 248 文件/1928 项 +2 文件/+21 项，即本任务新增；命令退出码 0、日志完整，执行后出现 Sandbox 安全策略清理提示，按纪律不重试、按原日志与退出码记录）。
+    4. typecheck：`export PATH="…/tools/node:…/.release/shim:…/npm:$PATH"; export NODE_OPTIONS="--require .../shim/shim.cjs"; pnpm --filter hhai-studio typecheck`（带 shim）→ **exit 0**，`tsc -p studio/server && tsc -p studio/ui` 均通过（`M3-1-typecheck-20261206.log`）。
+    5. 新测试独立 tsc：临时 `packages/openfilm/tsconfig.tests.tmp.json` + `./node_modules/.bin/tsc -p tsconfig.tests.tmp.json` → **exit 0**（`M3-1-test-tsc-20261206.log`）。`studio/ui/tsconfig.json` 排除 `*.test.ts`，故单独检查 7 个新增/扩展测试文件；临时配置已删除且未提交。
+    6. `git diff --check` → **exit 0**。
+  - 未覆盖项：① **自动校色算法未实现**：按派发只保留 disabled 入口与统一原因文案，无算法、无参数写入、无 undo。② **吸管非帧内取色**：复用浏览器 `EyeDropper`，取屏幕像素，不作预览帧精确采样（i18n 已明示）。③ **ffmpeg 映射仅能力/计划串**：`colorlevels`/`eq` 数值是近似，`ffmpegStepOf`/`exportFilterOf` 无生产调用方；真实导出烘焙预览 CSS，未改任何导出链。④ **`color.primary` 新参数可动画**：沿用既有每参数动画机制，未做色轮/曲线类不可动画策略（属 M3-2）。⑤ 未处理 Q-M2 保留的六项债务（每轨电平、源修补持久化、Color scopes、「全部」计数、es/ja/ko 423 缺键、清除关键帧二次确认）。
+  - 全局一致性审查：**IS_PASS: YES**。跨文件导入闭合（`white-balance → model.EffectParamPatch`、`index → white-balance`、`EffectChainPanel → index.whiteBalancePatchOf`）；`colorPointsOf` 单一实现供预览表与 ffmpeg 串；`primaryTables` 新参数可选并用 `??` 回退中性，旧卡逐点 identity；一次取色一条 undo；`color.primary` 的 adapter 仍为 cssBaked（测试钉死）；五语言新键各一次且占位符测试通过；`git diff --check` 干净。
 
 ## Task M3-2: 色轮亮度与 animatable 策略
 - **Status**: `pending`

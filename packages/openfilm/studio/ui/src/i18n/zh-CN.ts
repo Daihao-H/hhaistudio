@@ -4333,6 +4333,16 @@ export const zhCN: Words = {
       primary: { title: '一级调色', description: '用色温、色调、曝光、对比度与饱和度统一校正画面。', icon: 'SlidersHorizontal' },
       wheels: { title: '色轮', description: '分别给阴影、中间调与高光叠加色彩。', icon: 'Palette' },
       lut: { title: 'LUT', description: '导入 .cube 查找表。以色彩矩阵与灰阶曲线近似，接近但不能完全等同桌面软件的 3D LUT。', icon: 'Layers' },
+      whiteBalance: {
+        pick: '从屏幕吸取中性白',
+        note: '取的是指针下的屏幕像素，不是预览画面内的精确取色。',
+        unsupported: '此浏览器没有屏幕取色器。',
+      },
+      autoFix: {
+        label: '自动校色',
+        disabled: '此版本未实现自动校色算法，接口仅保留为禁用入口。',
+      },
+      mappingNote: 'ffmpeg 的 eq/colorlevels 只是近似说明；实际导出烘焙的是与预览相同的 CSS。',
     },
     keying: {
       color: { title: '色键', description: '仅适用于纯色背景。使用线性色彩平面近似抠像；边缘不抗锯齿，也不处理半透明前景细节。', icon: 'Palette' },
@@ -4406,6 +4416,10 @@ export const zhCN: Words = {
       highAmount: '高光强度',
       strength: '强度',
       lut: 'LUT 文件',
+      blackPoint: '黑场',
+      whitePoint: '白场',
+      highlight: '高光',
+      shadow: '阴影',
     },
     /* E-13：参数旁的菱形、关键帧条，以及每个关键帧按播放头读取的值 */
     keyframe: {

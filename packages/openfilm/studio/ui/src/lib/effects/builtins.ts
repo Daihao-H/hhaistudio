@@ -225,6 +225,11 @@ export function registerBuiltins(): void {
       spec(EFFECT_IDS.colorPrimary, 'exposure', 'effects.param.exposure', 'number', { min: -3, max: 3, step: 0.1, unit: 'EV' }),
       spec(EFFECT_IDS.colorPrimary, 'contrast', 'effects.param.contrast', 'percent', { min: -100, max: 100, step: 1 }),
       spec(EFFECT_IDS.colorPrimary, 'saturation', 'effects.param.saturation', 'percent', { min: -100, max: 100, step: 1 }),
+      /* M3-1: input levels stay a valid range even if a hand-edited document writes them the other way round */
+      spec(EFFECT_IDS.colorPrimary, 'blackPoint', 'effects.param.blackPoint', 'number', { min: 0, max: 0.9, step: 0.01 }),
+      spec(EFFECT_IDS.colorPrimary, 'whitePoint', 'effects.param.whitePoint', 'number', { min: 0.1, max: 1, step: 0.01 }),
+      spec(EFFECT_IDS.colorPrimary, 'highlight', 'effects.param.highlight', 'number', { min: -100, max: 100, step: 1 }),
+      spec(EFFECT_IDS.colorPrimary, 'shadow', 'effects.param.shadow', 'number', { min: -100, max: 100, step: 1 }),
     ],
     appliesTo: picture,
     preview: colorPreview(primaryPart),

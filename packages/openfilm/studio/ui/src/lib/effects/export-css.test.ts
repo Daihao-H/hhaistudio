@@ -82,6 +82,23 @@ test('a film carries one patch per affected clip, in document order (E-10b)', ()
   assert.deepEqual(fxCssForFilm(film).map((p) => p.clipId), ['c1', 'c3']);
 });
 
+test('M3-1: new primary parameters are baked into the same CSS the preview paints', () => {
+  const withPrimary = (params: Record<string, number>) => ({
+    id: 'p', src: 'a.mp4', style: '',
+    fx: chain([{ id: 'i', effectId: EFFECT_IDS.colorPrimary, params, enabled: true }]),
+  });
+  /* a neutral primary changes nothing, so it is not baked at all */
+  assert.equal(fxPatchOf(withPrimary({ blackPoint: 0, whitePoint: 1, highlight: 0, shadow: 0 }), 'video'), null);
+  /* a lifted black point produces the feComponentTransfer part both preview and export share */
+  const patch = fxPatchOf(withPrimary({ blackPoint: 0.4, whitePoint: 0.9 }), 'video');
+  assert.ok(patch, 'a graded primary yields a patch');
+  assert.match(patch!.set.filter ?? '', /data:image\/svg\+xml/);
+  assert.match(patch!.set.filter ?? '', /feComponentTransfer/);
+  /* the film-level bake carries the very same patch for that clip */
+  const film = { tracks: [{ clips: [withPrimary({ blackPoint: 0.4, whitePoint: 0.9 })] }] };
+  assert.deepEqual(fxCssForFilm(film), [patch]);
+});
+
 test('media kind follows the clip source, so preview adapters read the same context', () => {
   assert.equal(clipMediaKind({ src: 'a.mp4' }), 'video');
   assert.equal(clipMediaKind({ src: 'bed.mp3' }), 'audio');

@@ -19,8 +19,17 @@ export type WheelParams = {
   highHue: number; highAmount: number;
 };
 
-/** The primary correction's per-channel parameters (saturation is a matrix, not a table). */
-export type PrimaryParams = { temperature: number; tint: number; exposure: number; contrast: number };
+/**
+ * The primary correction's per-channel parameters (saturation is a matrix, not a table).
+ * M3-1 adds input black/white points and a two-sided tone split; older projects omit them and read the neutral values.
+ */
+export type PrimaryParams = {
+  temperature: number; tint: number; exposure: number; contrast: number;
+  blackPoint?: number; whitePoint?: number; highlight?: number; shadow?: number;
+};
+
+/** A normalised input range: the same black and white are written to every channel. */
+export type ColorPoints = { black: number; white: number };
 
 export const clamp01 = (v: number): number => Math.max(0, Math.min(1, v));
 
@@ -32,6 +41,18 @@ export const round = (v: number, digits = 4): number => {
   const k = 10 ** digits;
   return Math.round(v * k) / k;
 };
+
+/**
+ * M3-1: keep a usable input range even when a hand-edited document writes a white below its black. The black is
+ * bounded to 0…0.9, the white to 0.1…1, and the white is pushed at least 0.01 above the black. The same pair feeds the
+ * preview table and the ffmpeg capability string, so neither can invent a different number.
+ */
+export function colorPointsOf(blackPoint: number, whitePoint: number): ColorPoints {
+  const black = clampRange(blackPoint, 0, 0.9);
+  const wanted = clampRange(whitePoint, 0.1, 1);
+  const white = Math.min(1, Math.max(wanted, black + 0.01));
+  return { black: round(black), white: round(white) };
+}
 
 /** The input of sample `i`, 0 at the first point and 1 at the last. */
 export const sampleInput = (i: number, samples = CURVE_SAMPLES): number => i / (samples - 1);
@@ -128,13 +149,18 @@ export function wheelTables(params: WheelParams): RgbTables {
 
 /**
  * The primary correction as per-channel tables: exposure is a gain, temperature/tint are channel gains, and contrast
- * pivots the result around mid grey. Saturation is cross-channel, so it stays a `feColorMatrix` (`primarySaturation`).
+ * pivots the result around mid grey. M3-1 first remaps the input by black/white point, then applies a two-sided tone
+ * split (highlights use an x² zone, shadows a (1−x)² zone) before those channel gains. Saturation is cross-channel, so
+ * it stays a `feColorMatrix` (`primarySaturation`). With 0/1 and 0/0 the new terms are exactly the identity.
  */
 export function primaryTables(params: PrimaryParams): RgbTables {
   const temperature = clampRange(params.temperature, -100, 100) / 100;
   const tint = clampRange(params.tint, -100, 100) / 100;
   const gain = 2 ** clampRange(params.exposure, -3, 3);
   const contrast = 1 + clampRange(params.contrast, -100, 100) / 100;
+  const { black, white } = colorPointsOf(params.blackPoint ?? 0, params.whitePoint ?? 1);
+  const highlight = clampRange(params.highlight ?? 0, -100, 100) / 100;
+  const shadow = clampRange(params.shadow ?? 0, -100, 100) / 100;
   const gains: [number, number, number] = [
     gain * (1 + 0.25 * temperature) * (1 + 0.1 * tint),
     gain * (1 - 0.2 * tint),
@@ -142,7 +168,11 @@ export function primaryTables(params: PrimaryParams): RgbTables {
   ];
   const channel = (channelGain: number): number[] => Array.from({ length: CURVE_SAMPLES }, (_, i) => {
     const x = sampleInput(i);
-    return round(clamp01((x * channelGain - 0.5) * contrast + 0.5));
+    const levelled = clamp01((x - black) / (white - black));
+    const shaped = clamp01(levelled
+      + highlight * 0.25 * levelled * levelled
+      + shadow * 0.25 * (1 - levelled) * (1 - levelled));
+    return round(clamp01((shaped * channelGain - 0.5) * contrast + 0.5));
   });
   return { r: channel(gains[0]), g: channel(gains[1]), b: channel(gains[2]) };
 }

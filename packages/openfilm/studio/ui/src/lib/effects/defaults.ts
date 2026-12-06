@@ -62,7 +62,11 @@ export const DEFAULT_PARAMS: Readonly<Record<string, Readonly<Record<string, Eff
   [EFFECT_IDS.directional]: { angle: 0, amount: 12 },
   [EFFECT_IDS.mosaic]: { size: 12 },
   [EFFECT_IDS.vignette]: { amount: 60 },
-  [EFFECT_IDS.colorPrimary]: { temperature: 0, tint: 0, exposure: 0, contrast: 0, saturation: 0 },
+  [EFFECT_IDS.colorPrimary]: {
+    temperature: 0, tint: 0, exposure: 0, contrast: 0, saturation: 0,
+    /* M3-1: black/white input levels are neutral at 0/1; the tone split is neutral at 0 on both sides */
+    blackPoint: 0, whitePoint: 1, highlight: 0, shadow: 0,
+  },
   [EFFECT_IDS.colorWheels]: {
     shadowHue: 0, shadowAmount: 0, midHue: 0, midAmount: 0, highHue: 0, highAmount: 0,
   },

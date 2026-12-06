@@ -13,9 +13,10 @@ import { Section, openSection } from '../inspector-fields';
 import {
   FIXED_IDS, acceptsEffectDrag, canAddEffectTo, clearEffectDrag, filmTimeOf, isKeyframeOff, keyframesOf, localSourceFilmTimeOf, localSourceTimeOf, newInstanceId,
   peekEffectDrag, previewInstanceOf, readEffectDrag, setKeyframeInChain, setLabel, sourceTimeOf, withExpanded, updateParam,
+  whiteBalancePatchOf,
 } from '@/lib/effects/index.ts';
 import { fixedParamsOf } from '@/lib/effects/fixed-mapping.ts';
-import { defaultOf } from '@/lib/effects/defaults.ts';
+import { EFFECT_IDS, defaultOf } from '@/lib/effects/defaults.ts';
 import { effectAppliesTo, effectDefOf } from '@/lib/effects/registry.ts';
 import type { EaseCurve, EffectChain, EffectDef, EffectInstance, EffectParamPatch, EffectParamValue, EffectPresets, Keyframe, MediaKind } from '@/lib/effects/model.ts';
 import type { EditPointTransition } from '@/lib/timeline/transition-edit.ts';
@@ -488,6 +489,13 @@ export function EffectChainPanel({
       }}
       onParamPreview={(patch) => previewParam(inst.id, patch)}
       onParamCommit={(patch) => commitParam(inst.id, patch)}
+      {...(inst.effectId === EFFECT_IDS.colorPrimary ? {
+        /* M3-1: one screen pick writes both neutral parameters in the same chain edit, hence one undo step. */
+        onWhiteBalance: (hex: string) => {
+          const patch = whiteBalancePatchOf(hex);
+          if (patch) commitParam(inst.id, patch);
+        },
+      } : {})}
     />
     );
   };

@@ -4335,6 +4335,16 @@ export const en = {
       primary: { title: 'Primary correction', description: 'Even out the picture with temperature, tint, exposure, contrast and saturation.', icon: 'SlidersHorizontal' },
       wheels: { title: 'Color wheels', description: 'Tint the shadows, midtones and highlights separately.', icon: 'Palette' },
       lut: { title: 'LUT', description: 'Import a .cube lookup table. Approximated by a color matrix and gray-axis curves: close to, but not identical with, a desktop 3D LUT.', icon: 'Layers' },
+      whiteBalance: {
+        pick: 'Pick neutral white from the screen',
+        note: 'Uses the screen pixel under the pointer, not a frame-accurate sample from the preview.',
+        unsupported: 'This browser has no screen color picker.',
+      },
+      autoFix: {
+        label: 'Auto color',
+        disabled: 'Automatic color correction is not implemented in this build; no algorithm is connected yet.',
+      },
+      mappingNote: 'The ffmpeg eq/colorlevels reading is an approximation; the export bakes the same CSS as the preview.',
     },
     keying: {
       color: { title: 'Color key', description: 'Solid-color backgrounds only. A linear color-plane approximation removes the key; edges are not anti-aliased and semi-transparent foreground detail is not modeled.', icon: 'Palette' },
@@ -4408,6 +4418,10 @@ export const en = {
       highAmount: 'Highlight strength',
       strength: 'Strength',
       lut: 'LUT file',
+      blackPoint: 'Black point',
+      whitePoint: 'White point',
+      highlight: 'Highlights',
+      shadow: 'Shadows',
     },
     /* E-13: the diamond by a parameter, the frames' strip, and what each frame reads at the playhead */
     keyframe: {

@@ -74,3 +74,10 @@ export {
   setEasing, setEasingInChain, curveOf, isLinearCurve, withInstance, easeAt, easeCss, bezierAt, EASE_CURVES,
 } from './keyframes.ts';
 export { CURVE_PRESETS, presetOf, curveOfPoint, withHandle, sampleCurve, curveCss } from './curve.ts';
+export type { RgbTables, WheelParams, PrimaryParams, ColorPoints, HuePadPoint, HuePadValue } from './color-tables.ts';
+export {
+  CURVE_SAMPLES, clamp01, clampRange, round, sampleInput, identityTable, isIdentity, lerpTables, tableAttr,
+  hueTint, huePadValue, huePadPoint, wheelTables, primaryTables, primarySaturation, colorPointsOf,
+} from './color-tables.ts';
+export type { WhiteBalance } from './white-balance.ts';
+export { whiteBalanceOf, whiteBalancePatchOf } from './white-balance.ts';

@@ -2,9 +2,48 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { en } from '../i18n/en.ts';
 import { es } from '../i18n/es.ts';
+import { zhCN } from '../i18n/zh-CN.ts';
+import { ja } from '../i18n/ja.ts';
+import { ko } from '../i18n/ko.ts';
 
 const placeholders = (text: string) => [...text.matchAll(/\{\w+\}/g)].map((m) => m[0]).sort();
 
+/**
+ * `Words` is a `Deep` (all-optional) shape, so the compiled type does not promise any leaf exists. Pin the few leaves
+ * these checks read with a local, required slice — that is what the English source actually defines.
+ */
+type Slice = {
+  exportCenter: { nleHintDraft: string };
+  effects: {
+    color: {
+      whiteBalance: { pick: string; note: string; unsupported: string };
+      autoFix: { disabled: string };
+      mappingNote: string;
+    };
+  };
+};
+const slice = (words: unknown): Slice => words as Slice;
+
 test('the Spanish editing-export hint names the app as often as the English one', () => {
-  assert.deepEqual(placeholders(es.exportCenter.nleHintDraft), placeholders(en.exportCenter.nleHintDraft));
+  assert.deepEqual(placeholders(slice(es).exportCenter.nleHintDraft), placeholders(slice(en).exportCenter.nleHintDraft));
+});
+
+/**
+ * M3-1's new strings are plain sentences with no interpolation. Every locale must translate them with the same
+ * (empty) set of placeholders, so a later contributor cannot silently add a token one language forgets.
+ */
+test('M3-1 white-balance and auto-colour strings carry no placeholders in any locale', () => {
+  const locales = { en, es, zhCN, ja, ko };
+  const keys = ['pick', 'note', 'unsupported'] as const;
+  for (const words of Object.values(locales)) {
+    const s = slice(words);
+    /* every locale has translated the new group, and none of the sentences interpolates a value */
+    for (const key of keys) {
+      const text = s.effects.color.whiteBalance[key];
+      assert.equal(typeof text, 'string', `${key} translated`);
+      assert.deepEqual(placeholders(text), [], `${key} has no placeholders`);
+    }
+    assert.deepEqual(placeholders(s.effects.color.autoFix.disabled), []);
+    assert.deepEqual(placeholders(s.effects.color.mappingNote), []);
+  }
 });

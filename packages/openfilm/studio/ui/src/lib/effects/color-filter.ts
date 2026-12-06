@@ -56,6 +56,11 @@ export function primaryPart(params: Record<string, EffectParamValue>): FxFilterP
     tint: numberParam(params, 'tint', 0),
     exposure: numberParam(params, 'exposure', 0),
     contrast: numberParam(params, 'contrast', 0),
+    /* M3-1: neutral 0/1 levels and 0/0 tone split keep an older card's table exactly as it was */
+    blackPoint: numberParam(params, 'blackPoint', 0),
+    whitePoint: numberParam(params, 'whitePoint', 1),
+    highlight: numberParam(params, 'highlight', 0),
+    shadow: numberParam(params, 'shadow', 0),
   });
   const saturation = primarySaturation({ saturation: numberParam(params, 'saturation', 0) });
   const saturate = Math.abs(saturation - 1) > 1e-4;

@@ -8,11 +8,16 @@
  * own CSS into every picture path (E-10b), which is why their adapters are `baked: 'css'` in export-map rather than
  * "unsupported". Only an effect this table lists in UNSUPPORTED_REASONS is reported as left out.
  *
+ * M3-1's `color.primary` entry is a **capability/plan string only**: the registered adapter stays `cssBaked`, and the
+ * renderer never consumes ffmpeg steps, so changing it to `ffmpegExport` would drop the effect from real pictures.
+ * The `colorlevels`/`eq` reading below is an approximation of the same preview tables, labelled as such in the UI.
+ *
  * Units are CSS's, translated as scope-frame.mjs already does for the clip's own look (`brightness(x)` → `eq`'s additive
  * offset, `contrast(x)`/`saturate(x)` → `eq`/`hue` multipliers), so one picture does not get two different readings of
  * the same word.
  */
 import { EFFECT_IDS, defaultOf } from './defaults.ts';
+import { colorPointsOf } from './color-tables.ts';
 import type { EffectInstance, EffectParamValue, ExportStep } from './model.ts';
 
 /** Read one of an instance's numbers, falling back to the registered default. */
@@ -42,6 +47,7 @@ type Mapping = (read: Read) => { op: string; params: Record<string, unknown>; fi
  * - saturation: CSS `saturate(1 + p/100)` → `hue`'s `s`, a multiplier.
  * - hue: CSS `hue-rotate(p deg)` → `hue`'s `h`, in degrees.
  * - grayscale: CSS `grayscale(p%)` → `hue`'s `s` of 1 − p/100 (full amount is fully grey).
+ * - primary correction: black/white → `colorlevels` input levels, tone split → `eq`'s gamma/gamma_weight (approximate).
  * - gaussian blur: CSS blur's radius is twice the standard deviation, which is what `gblur`'s `sigma` is.
  * - sharpen: the preview's 3×3 kernel at amount 100 is `unsharp`'s amount 2, so amount/50 (0…2).
  */
@@ -65,6 +71,26 @@ const MAPPINGS: Readonly<Record<string, Mapping>> = {
   [EFFECT_IDS.grayscale]: (read) => {
     const saturation = clamp(1 - read('amount') / 100, 0, 1);
     return { op: 'hue', params: { saturation }, filter: `hue=s=${num(saturation)}` };
+  },
+  /*
+   * M3-1: black/white point are input levels, written to all three channels with ffmpeg's real option names
+   * (`ffmpeg -h filter=colorlevels` has no single `imin`/`imax`). The highlight/shadow split is folded into `eq`'s
+   * gamma and gamma_weight: an honest approximation for a plan string, never a second pixel renderer.
+   */
+  [EFFECT_IDS.colorPrimary]: (read) => {
+    const { black, white } = colorPointsOf(read('blackPoint'), read('whitePoint'));
+    const shadow = clamp(read('shadow'), -100, 100) / 100;
+    const highlight = clamp(read('highlight'), -100, 100) / 100;
+    const gamma = clamp(1 + shadow * 0.3, 0.7, 1.3);
+    const gammaWeight = clamp(1 - highlight * 0.5, 0, 1);
+    const levels = (['r', 'g', 'b'] as const)
+      .map((channel) => `${channel}imin=${num(black)}:${channel}imax=${num(white)}`)
+      .join(':');
+    return {
+      op: 'colorlevels+eq',
+      params: { blackPoint: black, whitePoint: white, highlight, shadow, gamma, gammaWeight },
+      filter: `colorlevels=${levels},eq=gamma=${num(gamma)}:gamma_weight=${num(gammaWeight)}`,
+    };
   },
   [EFFECT_IDS.gaussian]: (read) => {
     const sigma = clamp(read('amount') / 2, 0.1, 40);
