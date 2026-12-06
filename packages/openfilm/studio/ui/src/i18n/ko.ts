@@ -3395,11 +3395,20 @@ export const ko: Words = {
       },
       mappingNote: 'ffmpeg의 eq/colorlevels 표기는 근사값입니다. 내보내기는 미리보기와 같은 CSS를 굽습니다.',
       wheelsMappingNote: 'ffmpeg의 colorbalance 표기는 근사값이며 휘도를 포함하지 않습니다. 내보내기는 미리보기와 같은 CSS를(휘도 포함) 굽습니다.',
+      hsl: {
+        title: '색상-채도 선택',
+        description: '연속적인 색상과 채도 범위를 선택해 해당 픽셀만 이동합니다. 색상 공간은 HSL hue이며 빨강이 0°입니다.',
+        icon: 'Target',
+        mappingNote: '미리보기는 평면 근사입니다. SVG에는 3D LUT 기본 요소가 없어 색 극 근처에서 정확도가 떨어집니다. ffmpeg huesaturation은 여섯 개 색상 버킷만 선택할 수 있습니다. 모든 연속 선택 값은 params에 그대로 보존되고, 실제 내보내기는 미리보기와 같은 CSS를 굽습니다. 색상 공간은 HSL hue이며 빨강이 0°입니다.',
+      },
     },
     param: {
       blackPoint: '검은 레벨', whitePoint: '흰 레벨', highlight: '하이라이트', shadow: '섀도',
       shadowLuma: '섀도 휘도', midLuma: '중간톤 휘도', highLuma: '하이라이트 휘도',
       master: '마스터 곡선', red: '빨강 곡선', green: '초록 곡선', blue: '파랑 곡선',
+      hueCenter: '색상 중심', hueWidth: '색상 반폭', hueSoft: '색상 소프트',
+      satMin: '최소 채도', satMax: '최대 채도', satSoft: '채도 소프트',
+      shiftHue: '색상 이동', shiftSat: '채도 이동',
     },
     adjust: {
       highlights: { title: '하이라이트', description: '밝기와 대비로 가장 밝은 영역을 끌어올리는 근사 조정입니다.', icon: 'Sun' },

@@ -24,8 +24,14 @@ type Slice = {
         channel: { rgb: string; r: string; g: string; b: string };
         points: string; linear: string;
       };
+      hsl: { title: string; description: string; mappingNote: string };
     };
-    param: { master: string; red: string; green: string; blue: string };
+    param: {
+      master: string; red: string; green: string; blue: string;
+      hueCenter: string; hueWidth: string; hueSoft: string;
+      satMin: string; satMax: string; satSoft: string;
+      shiftHue: string; shiftSat: string;
+    };
   };
 };
 const slice = (words: unknown): Slice => words as Slice;
@@ -75,6 +81,30 @@ test('M3-3 curve strings are translated in every locale, with only points interp
     assert.match(curves.approxNote, /CSS/i, 'approxNote mentions the CSS');
     for (const key of ['master', 'red', 'green', 'blue'] as const) {
       assert.equal(typeof s.effects.param[key], 'string', `param.${key} translated`);
+    }
+  }
+});
+
+/**
+ * M3-4's HSL strings are plain sentences. Every locale must carry the effect group and all eight new parameter names,
+ * and the caveat must name both the six ffmpeg buckets and the HSL hue convention in every language.
+ */
+test('M3-4 HSL strings are translated in every locale, with no placeholders', () => {
+  const locales = { en, es, zhCN, ja, ko };
+  for (const words of Object.values(locales)) {
+    const s = slice(words);
+    const hsl = s.effects.color.hsl;
+    for (const key of ['title', 'description', 'mappingNote'] as const) {
+      assert.equal(typeof hsl[key], 'string', `hsl.${key} translated`);
+      assert.deepEqual(placeholders(hsl[key]), [], `hsl.${key} has no placeholders`);
+    }
+    /* the caveat is honest about both approximations and names the colour space */
+    assert.match(hsl.mappingNote, /6|six|seis|六|6つ|여섯/i, 'names the six ffmpeg buckets');
+    assert.match(hsl.mappingNote, /HSL hue/i, 'names the HSL hue colour space');
+    assert.match(hsl.mappingNote, /CSS/i, 'says the export bakes the same CSS');
+    for (const key of ['hueCenter', 'hueWidth', 'hueSoft', 'satMin', 'satMax', 'satSoft', 'shiftHue', 'shiftSat'] as const) {
+      assert.equal(typeof s.effects.param[key], 'string', `param.${key} translated`);
+      assert.deepEqual(placeholders(s.effects.param[key]), [], `param.${key} has no placeholders`);
     }
   }
 });

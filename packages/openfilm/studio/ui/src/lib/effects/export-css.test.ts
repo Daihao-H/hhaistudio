@@ -115,6 +115,24 @@ test('M3-2: a wheel luma is baked into the same CSS the preview paints', () => {
   assert.equal(fxCssForFilm(film).length, 1, 'the film-level bake carries the luma clip');
 });
 
+test('M3-4: an HSL target is baked into the same CSS the preview paints', () => {
+  const withHsl = (params: Record<string, number>) => ({
+    id: 'h', src: 'a.mp4', style: '',
+    fx: chain([{ id: 'i', effectId: EFFECT_IDS.colorHsl, params, enabled: true }]),
+  });
+  /* a neutral target changes nothing, so it is not baked at all */
+  assert.equal(fxPatchOf(withHsl({}), 'video'), null);
+  assert.equal(fxPatchOf(withHsl({ strength: 0, shiftHue: 30 }), 'video'), null);
+  /* a real shift produces the planar SVG part both preview and export share */
+  const patch = fxPatchOf(withHsl({ hueCenter: 120, shiftHue: 20 }), 'video');
+  assert.ok(patch, 'a shifted HSL target yields a patch');
+  assert.match(patch!.set.filter ?? '', /data:image\/svg\+xml/);
+  assert.match(patch!.set.filter ?? '', /feColorMatrix/);
+  assert.match(patch!.set.filter ?? '', /feFuncA/);
+  const film = { tracks: [{ clips: [withHsl({ hueCenter: 240, shiftSat: 15 })] }] };
+  assert.equal(fxCssForFilm(film).length, 1, 'the film-level bake carries the HSL clip');
+});
+
 test('M3-3: grading curves are baked into the same CSS the preview paints', () => {
   const withCurves = (params: Record<string, string>) => ({
     id: 'v', src: 'a.mp4', style: '',

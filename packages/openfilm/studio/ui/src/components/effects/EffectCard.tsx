@@ -18,6 +18,7 @@ import { paramsWithDefaults, numberParam } from '@/lib/effects/params.ts';
 import { isAnimatableParam, isKeyframeOff, keyframesOf, neighborKeyframes, valueAt } from '@/lib/effects/keyframes.ts';
 import { EffectParamControl, type KeyframeControls } from './EffectParamControl';
 import { GradeCurveEditor } from './GradeCurveEditor';
+import { HslTargetEditor } from './HslTargetEditor';
 import type { EffectInstance, EffectParamPatch, EffectParamValue, Keyframe } from '@/lib/effects/model.ts';
 
 /** How the panel wires keyframes into an ordinary (non-fixed) card; absent when the panel has no playhead (E-13). */
@@ -93,6 +94,8 @@ export function EffectCard({
   const primary = !fixedId && !unknown && inst.effectId === EFFECT_IDS.colorPrimary && Boolean(onWhiteBalance);
   /* M3-3: the four grading curves share one canvas; their param rows are only summaries. */
   const curves = !fixedId && !unknown && inst.effectId === EFFECT_IDS.colorCurves;
+  /* M3-4: the HSL target's hue range and sliders share one tool strip. */
+  const hsl = !fixedId && !unknown && inst.effectId === EFFECT_IDS.colorHsl;
   const eyeDropper = typeof window !== 'undefined'
     && 'EyeDropper' in window
     ? (window as unknown as { EyeDropper?: new () => { open: () => Promise<{ sRGBHex: string }> } }).EyeDropper
@@ -314,6 +317,19 @@ export function EffectCard({
                 />
                 <p data-fx-curves-note="" className="text-[9.5px] leading-4 text-[var(--text-faint)]">
                   {t('effects.color.curves.approxNote')}
+                </p>
+              </div>
+            ) : null}
+            {hsl ? (
+              <div className="mt-1 flex flex-col gap-1 border-t pt-1" style={{ borderColor: 'var(--border)' }}>
+                <HslTargetEditor
+                  valueOf={(key) => { const value = params[key]; return typeof value === 'number' ? value : 0; }}
+                  onPreview={(patch) => onParamPreview?.(patch)}
+                  onCommit={onParamCommit}
+                  disabled={disabled || !active}
+                />
+                <p data-fx-hsl-note="" className="text-[9.5px] leading-4 text-[var(--text-faint)]">
+                  {t('effects.color.hsl.mappingNote')}
                 </p>
               </div>
             ) : null}

@@ -1,4 +1,5 @@
 import type { FxFilterPart } from './model.ts';
+import { snapWeight } from './hsl-select.ts';
 
 type Rgb = readonly [number, number, number];
 
@@ -217,7 +218,7 @@ export function keyedAlpha(filter: ColorKeyFilter, rgb: Rgb): number {
   const m = filter.matrix;
   const match = clamp01(m[15]! * rgb[0] + m[16]! * rgb[1] + m[17]! * rgb[2] + m[19]!);
   const alpha = clamp01(filter.alphaTable[0]! + (filter.alphaTable[1]! - filter.alphaTable[0]!) * match);
-  return alpha < 1e-12 ? 0 : alpha > 1 - 1e-12 ? 1 : alpha;
+  return snapWeight(alpha);
 }
 
 export function colorKeyPart(

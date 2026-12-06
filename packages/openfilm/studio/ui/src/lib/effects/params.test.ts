@@ -126,3 +126,31 @@ test('M3-3: curves read and write through the same default-aware helpers', () =>
     master: valid, blue: '',
   });
 });
+
+test('M3-4: HSL numbers use the ordinary clamped numeric branch, never the curve branch', () => {
+  const def = effectDefOf(EFFECT_IDS.colorHsl)!;
+  const byKey = (key: string) => def.params.find((one) => one.key === key)!;
+  const cases: Array<[string, number, number]> = [
+    ['hueCenter', 0, 360], ['hueWidth', 0, 180], ['hueSoft', 0, 180],
+    ['satMin', 0, 100], ['satMax', 0, 100], ['satSoft', 0, 100],
+    ['strength', 0, 100], ['shiftHue', -180, 180], ['shiftSat', -100, 100],
+  ];
+  for (const [key, min, max] of cases) {
+    const spec = byKey(key);
+    assert.equal(spec.kind, key === 'hueCenter' ? 'angle'
+      : key === 'satMin' || key === 'satMax' || key === 'satSoft' || key === 'strength' ? 'percent' : 'number',
+    `${key} keeps its numeric kind`);
+    assert.equal(clampParam(max + 1000, spec), max, `${key} clamps at its maximum`);
+    assert.equal(clampParam(min - 1000, spec), min, `${key} clamps at its minimum`);
+    assert.equal(clampParam('nonsense', spec), spec.default, `${key} falls back to its numeric default`);
+    assert.equal(clampParam(String((min + max) / 2), spec), Math.round((min + max) / 2 / (spec.step ?? 1)) * (spec.step ?? 1),
+      `${key} still reads from a string`);
+  }
+  /* animatable:false is a schema flag, not a clamp behaviour: the value still writes normally */
+  const normalized = normalizeParams({ hueCenter: 30, shiftSat: 25 }, def);
+  assert.equal(normalized.hueCenter, 30);
+  assert.equal(normalized.shiftSat, 25);
+  assert.deepEqual(paramsForWrite({ id: 'h', effectId: EFFECT_IDS.colorHsl, enabled: true, params: normalized }, def), {
+    hueCenter: 30, shiftSat: 25,
+  }, 'only the non-default numbers are written');
+});

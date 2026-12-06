@@ -19,10 +19,13 @@
 import { EFFECT_IDS, defaultOf } from './defaults.ts';
 import { colorPointsOf, hueTint, WHEEL_GAIN } from './color-tables.ts';
 import { decodeCurve, normalizeCurve, type CurvePoint } from './curves.ts';
+import { hueBucketOf } from './hsl-select.ts';
 import type { EffectInstance, EffectParamValue, ExportStep } from './model.ts';
 
 /** i18n key for the curve approximation note; the card and the export step read the same sentence. */
 export const CURVES_NOTE_KEY = 'effects.color.curves.approxNote';
+/** i18n key for the HSL selection's approximation note (six ffmpeg buckets vs a continuous band). */
+export const HSL_NOTE_KEY = 'effects.color.hslMappingNote';
 
 /** Read one of an instance's numbers, falling back to the registered default. */
 type Read = (key: string) => number;
@@ -163,6 +166,37 @@ const MAPPINGS: Readonly<Record<string, Mapping>> = {
       },
       filter: `curves=${entries.join(':')}`,
       note: CURVES_NOTE_KEY,
+    };
+  },
+  /*
+   * M3-4: the HSL target as ffmpeg's `huesaturation`. A capability/plan string only — the adapter stays cssBaked and
+   * the renderer never consumes this step. This filter selects by one of six fixed colour buckets (r/y/g/c/b/m), so
+   * the continuous centre/half-width/soft/band is quantised to the bucket of the centre hue; the exact nine numbers
+   * are kept in `params` (the bucket cannot be reversed into them, same as M3-2's luma). `colors=` is written explicitly
+   * because ffmpeg's default is *all* colours, which would throw the selection away. `strength` defaults to 1 (not
+   * 100) in this ffmpeg, so it is written explicitly too. `haldclut` is not used (two inputs cannot go in one -vf) and
+   * neither is a bare `lut3d` (it silently no-ops without file=).
+   */
+  [EFFECT_IDS.colorHsl]: (read) => {
+    const hueCenter = clamp(read('hueCenter'), 0, 360);
+    const hueWidth = clamp(read('hueWidth'), 0, 180);
+    const hueSoft = clamp(read('hueSoft'), 0, 180);
+    const satMin = clamp(read('satMin'), 0, 100);
+    const satMax = clamp(read('satMax'), 0, 100);
+    const satSoft = clamp(read('satSoft'), 0, 100);
+    const strength = clamp(read('strength'), 0, 100);
+    const shiftHue = clamp(read('shiftHue'), -180, 180);
+    const shiftSat = clamp(read('shiftSat'), -100, 100);
+    const bucket = hueBucketOf(hueCenter);
+    /* this ffmpeg: hue is degrees (-180..180), saturation -1..1, strength 0..100 DEFAULT 1 */
+    const filter = `huesaturation=hue=${num(shiftHue)}:saturation=${num(shiftSat / 100)}`
+      + `:colors=${bucket}:strength=${num(strength)}`;
+    return {
+      op: 'huesaturation',
+      /* all nine continuous values survive verbatim: the bucket is a lossy quantisation, not a round trip */
+      params: { hueCenter, hueWidth, hueSoft, satMin, satMax, satSoft, strength, shiftHue, shiftSat, colors: bucket },
+      filter,
+      note: HSL_NOTE_KEY,
     };
   },
   [EFFECT_IDS.gaussian]: (read) => {

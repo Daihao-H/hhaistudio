@@ -192,3 +192,49 @@ test('M3-3: a hand-added keyframe on a curve is dropped, because curves cannot b
   assert.equal(chain.effects[0]!.keyframes, undefined,
     'an un-animatable parameter keeps no keyframes, even from a hand-edited document');
 });
+
+test('M3-4: an old card without HSL keys reads all nine defaults, and writes none', () => {
+  const old: EffectInstance = {
+    id: 'h', effectId: EFFECT_IDS.colorHsl, enabled: true, params: {},
+  };
+  assert.deepEqual(paramsWithDefaults(old, effectDefOf(EFFECT_IDS.colorHsl)!), {
+    hueCenter: 0, hueWidth: 30, hueSoft: 8,
+    satMin: 0, satMax: 100, satSoft: 10,
+    strength: 100, shiftHue: 0, shiftSat: 0,
+  });
+  assert.deepEqual(chainToField({ effects: [old] })!.effects[0]!.params, {},
+    'no HSL key is written at the defaults');
+});
+
+test('M3-4: nine HSL numbers round-trip character for character, in the fixed key order', () => {
+  const params = {
+    hueCenter: 120, hueWidth: 45, hueSoft: 12,
+    satMin: 20, satMax: 85, satSoft: 7,
+    strength: 60, shiftHue: -35, shiftSat: 25,
+  };
+  const chain: EffectChain = {
+    effects: [{ id: 'h', effectId: EFFECT_IDS.colorHsl, enabled: true, params }],
+  };
+  const written = chainToField(chain)!;
+  assert.deepEqual(written.effects[0]!.params, params, 'every value survives verbatim');
+  assert.deepEqual(Object.keys(written.effects[0]!), ['id', 'effectId', 'enabled', 'params']);
+  const reread = migrate(written);
+  assert.deepEqual(reread.effects[0]!.params, params, 'a read-back keeps every number');
+  assert.equal(JSON.stringify(chainToField(reread)), JSON.stringify(written),
+    'a second round-trip produces the identical document');
+});
+
+test('M3-4: hand-added keyframes on any HSL parameter are dropped (fail-closed)', () => {
+  const chain = migrate({
+    effects: [{
+      id: 'h', effectId: EFFECT_IDS.colorHsl, enabled: true,
+      params: { hueCenter: 120 },
+      keyframes: {
+        hueCenter: [{ t: 0, value: 10, ease: 'linear' }],
+        satMin: [{ t: 1, value: 20 }],
+      },
+    }],
+  });
+  assert.equal(chain.effects[0]!.keyframes, undefined,
+    'all nine parameters opt out, so no HSL keyframe survives a document read');
+});

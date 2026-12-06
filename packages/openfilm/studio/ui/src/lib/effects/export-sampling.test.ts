@@ -121,3 +121,20 @@ test('M3-3: a curve card exports no animation — no parameter can be keyframed'
   }] }] };
   assert.deepEqual(fxAnimationsForFilm(film), [], 'no animation stops are sampled for a curve card');
 });
+
+test('M3-4: an HSL card exports no animation — all nine numbers refuse keyframes', () => {
+  assert.deepEqual(animatableParams(EFFECT_IDS.colorHsl), [],
+    'every HSL parameter opts out explicitly, so none can be keyframed');
+  const hsl = {
+    id: 'h', effectId: EFFECT_IDS.colorHsl, enabled: true,
+    params: { hueCenter: 120, shiftHue: 20 },
+    keyframes: { hueCenter: [{ t: 0, value: 10, ease: 'linear' as const }] },
+  };
+  assert.equal(hasKeyframes(hsl), false, 'a hand-written HSL key is not an animation key');
+  assert.equal(chainHasKeyframes({ effects: [hsl] }), false);
+  const film = { tracks: [{ clips: [{
+    id: 'c1', src: 'a.mp4', style: '', at: 0, time: [0, 4], speed: 1,
+    fx: { effects: [hsl] },
+  }] }] };
+  assert.deepEqual(fxAnimationsForFilm(film), [], 'no animation stops are sampled for an HSL card');
+});

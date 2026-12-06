@@ -12,7 +12,7 @@ import {
   CURVE_SAMPLES, colorPointsOf, huePadPoint, huePadValue, hueTint, identityTable, isIdentity, primarySaturation, primaryTables, tableAttr, wheelTables,
 } from './color-tables.ts';
 import { decodeLut, encodeLut, lutMatrix, lutNameOf, lutTables, parseCube, type CubeLut } from './lut.ts';
-import { curvesPart, FX_LUT_ID, lutPart, primaryPart, wheelsPart } from './color-filter.ts';
+import { curvesPart, FX_HSL_ID, FX_LUT_ID, hslPart, lutPart, primaryPart, wheelsPart } from './color-filter.ts';
 import { canAddEffectTo } from './catalog.ts';
 import { exportAdapterOf, exportCapabilityOf } from './export-map.ts';
 import { EFFECT_IDS, defaultOf } from './defaults.ts';
@@ -426,4 +426,45 @@ test('M3-3: the curves card keeps neutral defaults and a CSS-baked export', () =
   assert.equal(adapter.supported, true);
   assert.equal(adapter.baked, 'css', 'cssBaked, never an ffmpeg export');
   assert.equal(exportCapabilityOf(EFFECT_IDS.colorCurves), 'supported');
+});
+
+/* ── M3-4: the hue-saturation target ── */
+
+test('M3-4: a neutral HSL target writes no part; a real shift writes a parenthesis-free SVG', () => {
+  /* a card left at its defaults, strength 0, or an empty sat band are all no-ops */
+  assert.equal(hslPart({}), null, 'defaults change nothing');
+  assert.equal(hslPart({ strength: 0, shiftHue: 30 }), null, 'zero strength selects nothing');
+  assert.equal(hslPart({ satMin: 80, satMax: 20, shiftHue: 30 }), null, 'an empty band selects nothing');
+  assert.equal(hslPart({ hueCenter: 120, hueWidth: 40, satMin: 20, satMax: 80 }), null, 'no shift is no picture change');
+
+  const part = hslPart({ hueCenter: 120, shiftHue: 20, shiftSat: 10 })!;
+  assert.ok(part, 'a hue shift is a real picture change');
+  assert.equal(part.name, 'url');
+  assert.ok(part.args.startsWith('"data:image/svg+xml,'), 'a quoted data URL, as the composer expects');
+  assert.ok(part.args.includes('feColorMatrix'), 'the hue/sat shift and the projection are matrices');
+  assert.ok(part.args.includes('feFuncA'), 'the band is a 17-point alpha table');
+  assert.ok(part.args.includes('feComposite'), 'the selection is blended over the source');
+  assert.ok(part.args.includes(FX_HSL_ID), 'the unique filter id is referenced');
+  /* clip-look.ts splits on balanced parentheses: the encoded SVG must carry none */
+  assert.ok(!part.args.includes('(') && !part.args.includes(')'), 'no parentheses in the encoded SVG');
+  /* a 3D LUT (17³) would be ~88 KB; this plane must stay tiny */
+  assert.ok(part.args.length < 1500, `the data URL stays small, got ${part.args.length}`);
+});
+
+test('M3-4: the HSL card is registered with nine non-animatable numbers and a CSS-baked export', () => {
+  const def = effectDefOf(EFFECT_IDS.colorHsl)!;
+  assert.equal(def.category, 'color');
+  const keys = ['hueCenter', 'hueWidth', 'hueSoft', 'satMin', 'satMax', 'satSoft', 'strength', 'shiftHue', 'shiftSat'];
+  assert.deepEqual(def.params.map((spec) => spec.key), keys, 'nine parameters in the documented order');
+  for (const key of keys) {
+    const spec = def.params.find((one) => one.key === key)!;
+    assert.equal(typeof spec.default, 'number', `${key} has a numeric default from defaults.ts`);
+    /* unlike M3-3's curve kind, these are all bounded numbers that WOULD animate by default — each opts out */
+    assert.equal(spec.animatable, false, `${key} explicitly refuses animation`);
+    assert.equal(isAnimatableParam(spec), false, `${key} is refused by the keyframe engine`);
+  }
+  const adapter = exportAdapterOf(EFFECT_IDS.colorHsl);
+  assert.equal(adapter.supported, true);
+  assert.equal(adapter.baked, 'css', 'cssBaked, never an ffmpeg export');
+  assert.equal(exportCapabilityOf(EFFECT_IDS.colorHsl), 'supported');
 });

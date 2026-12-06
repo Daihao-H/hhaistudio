@@ -99,3 +99,15 @@ test('M3-3: curves are a supported CSS-baked effect, never listed as an unsuppor
     ],
   }).applied, 1);
 });
+
+test('M3-4: an HSL target is a supported CSS-baked effect, never listed as unsupported', () => {
+  const withHsl: EffectChain = {
+    effects: [{ id: 'h', effectId: EFFECT_IDS.colorHsl, params: { hueCenter: 120, shiftHue: 20 }, enabled: true }],
+  };
+  assert.deepEqual(unsupportedNotesOf(withHsl), [], 'a shifted target is baked, not reported missing');
+  assert.deepEqual(notesAcross([withHsl]), [], 'the same across a whole film');
+  assert.equal(exportCapabilityOf(EFFECT_IDS.colorHsl), 'supported');
+  /* the huesaturation string is a plan reading only: no filter step reaches the applied budget */
+  assert.equal(exportPlanOf(withHsl).steps.length, 0);
+  assert.deepEqual(exportPlanOf(withHsl).notes, []);
+});

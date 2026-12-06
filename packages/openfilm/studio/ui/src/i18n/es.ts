@@ -3399,11 +3399,20 @@ export const es: Words = {
       },
       mappingNote: 'La lectura eq/colorlevels de ffmpeg es una aproximación; la exportación hornea el mismo CSS que la vista previa.',
       wheelsMappingNote: 'La lectura colorbalance de ffmpeg es una aproximación y no incluye la luminancia; la exportación hornea el mismo CSS que la vista previa, con la luminancia incluida.',
+      hsl: {
+        title: 'Selección tono-saturación',
+        description: 'Selecciona un rango continuo de tono y saturación y desplaza solo esos píxeles. El espacio de tono es HSL hue, rojo a 0°.',
+        icon: 'Target',
+        mappingNote: 'La vista previa es una aproximación plana: SVG no tiene primitiva 3D LUT, así que la precisión baja cerca de los polos de color. ffmpeg huesaturation solo puede seleccionar seis cubos de color; cada valor continuo de la selección se conserva entero en params, y la exportación real hornea el mismo CSS que la vista previa. Espacio de tono: HSL hue, rojo a 0°.',
+      },
     },
     param: {
       blackPoint: 'Punto negro', whitePoint: 'Punto blanco', highlight: 'Altas luces', shadow: 'Sombras',
       shadowLuma: 'Luminancia de sombras', midLuma: 'Luminancia de medios tonos', highLuma: 'Luminancia de altas luces',
       master: 'Curva maestra', red: 'Curva roja', green: 'Curva verde', blue: 'Curva azul',
+      hueCenter: 'Centro de tono', hueWidth: 'Semiancho de tono', hueSoft: 'Suavidad de tono',
+      satMin: 'Saturación mínima', satMax: 'Saturación máxima', satSoft: 'Suavidad de saturación',
+      shiftHue: 'Desplazamiento de tono', shiftSat: 'Desplazamiento de saturación',
     },
     adjust: {
       highlights: { title: 'Altas luces', description: 'Una aproximación de brillo y contraste que aclara los tonos más brillantes.', icon: 'Sun' },

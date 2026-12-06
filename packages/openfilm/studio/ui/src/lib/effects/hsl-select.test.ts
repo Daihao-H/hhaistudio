@@ -1,0 +1,164 @@
+/**
+ * M3-4: the HSL target's weight maths. The decisive assertions are exact, not tolerant: a pixel outside the band must
+ * weigh *exactly* 0 (a floating-point crumb would be rounded into a selection by a later alpha step), and grey must
+ * never be claimed by any hue (HSL hue is undefined there; a Cb/Cr atan2(0,0) would call it red).
+ *
+ * Values that genuinely sit on a soft edge are checked with a tolerance, the same way `color-key.test.ts` does.
+ */
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { CURVE_SAMPLES } from './color-tables.ts';
+import {
+  hslWeightOf, hueBucketOf, HSL_BUCKETS, snapWeight, weightTable, type HslTarget,
+} from './hsl-select.ts';
+
+const target = (over: Partial<HslTarget> = {}): HslTarget => ({
+  hueCenter: 0, hueWidth: 30, hueSoft: 8,
+  satMin: 0, satMax: 1, satSoft: 0.1,
+  strength: 1, shiftHue: 0, shiftSat: 0,
+  ...over,
+});
+
+/* ── grey is never a colour ── */
+
+test('grey — black, mid grey and white — weighs exactly zero for every hue', () => {
+  for (const hue of [0, 60, 120, 240, 350]) {
+    const t = target({ hueCenter: hue });
+    assert.equal(hslWeightOf([0.5, 0.5, 0.5], t).weight, 0, `mid grey is not hue ${hue}`);
+    assert.equal(hslWeightOf([0, 0, 0], t).weight, 0, `black is not hue ${hue}`);
+    assert.equal(hslWeightOf([1, 1, 1], t).weight, 0, `white is not hue ${hue}`);
+  }
+  const grey = hslWeightOf([0.5, 0.5, 0.5], target());
+  assert.equal(grey.hue, 0);
+  assert.equal(grey.chroma, 0);
+  assert.equal(grey.l, 0.5);
+});
+
+test('a near-white tint with an inflated HSL s still weighs zero — the test is chroma, not s', () => {
+  /* HSL s here is 0.2 (0.01 / (1 - |2*0.975 - 1|)); chroma is only 0.01. A hard floor of 0.1 must exclude it — if
+     the selector used HSL s instead of chroma it would read 0.2 and wrongly pass. */
+  const nearWhite = [0.98, 0.975, 0.97] as const;
+  assert.equal(hslWeightOf(nearWhite, target({ satMin: 0.1, satSoft: 0 })).weight, 0);
+  /* the same pixels pass when the band really does start at zero */
+  assert.ok(hslWeightOf(nearWhite, target({ satMin: 0 })).weight > 0);
+  const w = hslWeightOf(nearWhite, target());
+  assert.equal(w.chroma, 0.01, 'chroma is max minus min, not HSL s');
+});
+
+/* ── the outer edge is a closed-form zero ── */
+
+test('a red target weighs exactly zero on green and one just outside the soft edge', () => {
+  const red = target({ hueCenter: 0, hueWidth: 30, hueSoft: 8 });
+  /* green is 120° away; outer edge is 38° — far outside */
+  assert.equal(hslWeightOf([0, 1, 0], red).weight, 0, 'green is not red');
+  assert.equal(hslWeightOf([0, 0, 1], red).weight, 0, 'blue is not red');
+  /* a red pixel is fully inside */
+  assert.equal(hslWeightOf([1, 0, 0], red).weight, 1);
+  /* one hair past the outer edge is exactly 0, not a crumb */
+  assert.equal(hslWeightOf(hsv(38.0001, 1), red).weight, 0, 'past outer edge is a closed-form zero');
+  assert.equal(hslWeightOf(hsv(180, 1), red).weight, 0);
+});
+
+test('soft edge ramps linearly and its ends are exact', () => {
+  const t = target({ hueCenter: 0, hueWidth: 30, hueSoft: 10 });
+  assert.equal(hslWeightOf(hsv(30, 1), t).weight, 1, 'at inner edge is full');
+  assert.equal(hslWeightOf(hsv(40, 1), t).weight, 0, 'at outer edge is zero');
+  const mid = hslWeightOf(hsv(35, 1), t).weight;
+  assert.ok(Math.abs(mid - 0.5) < 1e-4, `midpoint of the ramp is a half, got ${mid}`);
+});
+
+/* ── wrapping across zero ── */
+
+test('a centre of 350 wraps: 5° and 355° are both full weight with inner 15', () => {
+  const t = target({ hueCenter: 350, hueWidth: 15, hueSoft: 5 });
+  assert.equal(hslWeightOf(hsv(5, 1), t).weight, 1, '5° wraps to 365 = centre + 15');
+  assert.equal(hslWeightOf(hsv(355, 1), t).weight, 1, '355° is centre + 5');
+  assert.equal(hslWeightOf(hsv(350, 1), t).weight, 1, 'the centre itself');
+  assert.equal(hslWeightOf(hsv(180, 1), t).weight, 0, 'the opposite side is out');
+  /* 5° past the outer edge, on the wrapped side, is exactly zero too */
+  assert.equal(hslWeightOf(hsv(20, 1), t).weight, 0);
+});
+
+/* ── soft = 0, strength = 0 ── */
+
+test('soft = 0 is a hard step and strength = 0 selects nothing', () => {
+  const hard = target({ hueCenter: 120, hueWidth: 20, hueSoft: 0, satSoft: 0 });
+  assert.equal(hslWeightOf(hsv(140, 1), hard).weight, 1, 'at the inner edge, full');
+  assert.equal(hslWeightOf(hsv(140.1, 1), hard).weight, 0, 'past the inner edge, nothing');
+  const off = target({ strength: 0 });
+  assert.equal(hslWeightOf([1, 0, 0], off).weight, 0, 'zero strength selects nothing');
+  const half = target({ strength: 0.5 });
+  assert.equal(hslWeightOf([1, 0, 0], half).weight, 0.5);
+});
+
+/* ── saturation band ── */
+
+test('the chroma band closes below its floor and above its soft ceiling', () => {
+  const band = target({ hueCenter: 0, satMin: 0.3, satMax: 0.6, satSoft: 0.05 });
+  assert.equal(hslWeightOf(hsv(0, 0.1), band).weight, 0, 'below the band');
+  assert.equal(hslWeightOf(hsv(0, 0.7), band).weight, 0, 'above the band');
+  assert.equal(hslWeightOf(hsv(0, 0.45), band).weight, 1, 'inside the band');
+  const low = hslWeightOf(hsv(0, 0.275), band).weight;
+  assert.ok(Math.abs(low - 0.5) < 1e-4, `lower soft edge halfway, got ${low}`);
+  /* an empty band selects nothing at all */
+  assert.equal(hslWeightOf([1, 0, 0], target({ satMin: 0.8, satMax: 0.2 })).weight, 0);
+});
+
+/* ── snap and bucket ── */
+
+test('snapWeight crumbs to exact ends and keeps the middle', () => {
+  assert.equal(snapWeight(1e-13), 0);
+  assert.equal(snapWeight(1 - 1e-13), 1);
+  assert.equal(snapWeight(-3), 0, 'below range clamps to zero');
+  assert.equal(snapWeight(9), 1, 'above range clamps to one');
+  assert.equal(snapWeight(0.5), 0.5);
+});
+
+test('hueBucketOf maps the wheel to six buckets, with 0 and 360 both red', () => {
+  assert.deepEqual([...HSL_BUCKETS], ['r', 'y', 'g', 'c', 'b', 'm']);
+  assert.equal(hueBucketOf(0), 'r');
+  assert.equal(hueBucketOf(360), 'r', '360 wraps to red');
+  assert.equal(hueBucketOf(-10), 'r', 'negative wraps to red');
+  assert.equal(hueBucketOf(30), 'y', 'yellow begins at 30');
+  assert.equal(hueBucketOf(90), 'g');
+  assert.equal(hueBucketOf(150), 'c');
+  assert.equal(hueBucketOf(210), 'b');
+  assert.equal(hueBucketOf(270), 'm');
+  assert.equal(hueBucketOf(329.9), 'm', 'red starts at 330, so 329.9 is still magenta');
+  assert.equal(hueBucketOf(330), 'r', 'red bucket wraps at 330');
+  assert.equal(hueBucketOf(Number.NaN), 'r', 'a bad hue is not a crash');
+});
+
+/* ── the preview table ── */
+
+test('weightTable is a 17-point band that pins grey at zero', () => {
+  const table = weightTable(target({ satMin: 0, satMax: 1, satSoft: 0.1 }));
+  assert.equal(table.length, CURVE_SAMPLES);
+  assert.equal(table[0], 0, 'zero projection (grey) is never selected');
+  assert.equal(table[table.length - 1], 1, 'full projection is fully selected');
+  for (const value of table) assert.ok(value >= 0 && value <= 1, `sample ${value} stays in range`);
+  const hard = weightTable(target({ satMin: 0.2, satMax: 0.8, satSoft: 0 }));
+  assert.equal(hard[0], 0);
+  assert.equal(hard[2], 0, 'sample 2 is below the floor');
+  assert.equal(hard[6], 1, 'sample 6 is inside the hard band');
+  assert.equal(hard[16], 0, 'above the ceiling');
+});
+
+/** A fully-valued pixel of the given HSL hue and saturation, as [r,g,b] in 0…1 (hue 0 is red). */
+function hsv(hue: number, saturation: number): [number, number, number] {
+  const h = ((hue % 360) + 360) % 360;
+  const sector = Math.floor(h / 60) % 6;
+  const f = h / 60 - Math.floor(h / 60);
+  const v = 1;
+  const s = saturation;
+  const c = v * s;
+  const x = c * (1 - Math.abs((h / 60) % 2 - 1));
+  switch (sector) {
+    case 0: return [c, x, 0];
+    case 1: return [x, c, 0];
+    case 2: return [0, c, x];
+    case 3: return [0, x, c];
+    case 4: return [x, 0, c];
+    default: return [c, 0, x];
+  }
+}

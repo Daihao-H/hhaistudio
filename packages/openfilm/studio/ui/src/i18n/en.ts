@@ -4355,6 +4355,12 @@ export const en = {
       },
       mappingNote: 'The ffmpeg eq/colorlevels reading is an approximation; the export bakes the same CSS as the preview.',
       wheelsMappingNote: 'The ffmpeg colorbalance reading is an approximation and carries no luma; the export bakes the same CSS as the preview, luma included.',
+      hsl: {
+        title: 'Hue-saturation target',
+        description: 'Select a continuous hue and saturation range and shift just those pixels. Hue space is HSL hue, red at 0°.',
+        icon: 'Target',
+        mappingNote: 'The preview is a planar approximation: SVG has no 3D-lut primitive, so accuracy drops near the colour poles. ffmpeg huesaturation can only target six colour buckets; every continuous selection value is kept whole in params, and the real export bakes the same CSS as the preview. Hue space is HSL hue, red at 0°.',
+      },
     },
     keying: {
       color: { title: 'Color key', description: 'Solid-color backgrounds only. A linear color-plane approximation removes the key; edges are not anti-aliased and semi-transparent foreground detail is not modeled.', icon: 'Palette' },
@@ -4433,6 +4439,9 @@ export const en = {
       red: 'Red curve',
       green: 'Green curve',
       blue: 'Blue curve',
+      hueCenter: 'Hue centre', hueWidth: 'Hue half-width', hueSoft: 'Hue softness',
+      satMin: 'Min saturation', satMax: 'Max saturation', satSoft: 'Saturation softness',
+      shiftHue: 'Hue shift', shiftSat: 'Saturation shift',
       strength: 'Strength',
       lut: 'LUT file',
       blackPoint: 'Black point',

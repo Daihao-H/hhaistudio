@@ -7,7 +7,7 @@
  * ever needs the barrel.
  */
 import { EFFECT_IDS, defaultOf } from './defaults.ts';
-import { curvesPart, lutPart, primaryPart, wheelsPart } from './color-filter.ts';
+import { curvesPart, hslPart, lutPart, primaryPart, wheelsPart } from './color-filter.ts';
 import { decodeCurve } from './curves.ts';
 import { tonalSteps } from './tonal.ts';
 import { colorKeyPart, isColorKeyColor } from './color-key.ts';
@@ -306,6 +306,33 @@ export function registerBuiltins(): void {
     ],
     appliesTo: picture,
     preview: colorPreview(curvesPart),
+    export: cssBakedAdapter(),
+  });
+  /*
+   * M3-4: one card selects a continuous hue/saturation band and shifts it. All nine parameters are bounded numbers,
+   * so unlike M3-3's `curve` kind they *would* be animatable by default — every one opts out explicitly. The preview
+   * is a baked planar SVG (a 1D table cannot select by a cross-channel hue), so interpolating it frame by frame is not
+   * expressible; the ffmpeg `huesaturation` string in ffmpeg-map is a capability/plan reading only.
+   */
+  registerEffect({
+    id: EFFECT_IDS.colorHsl,
+    category: 'color',
+    title: 'effects.color.hsl.title',
+    description: 'effects.color.hsl.description',
+    icon: 'effects.color.hsl.icon',
+    params: [
+      spec(EFFECT_IDS.colorHsl, 'hueCenter', 'effects.param.hueCenter', 'angle', { min: 0, max: 360, step: 1, animatable: false }),
+      spec(EFFECT_IDS.colorHsl, 'hueWidth', 'effects.param.hueWidth', 'number', { min: 0, max: 180, step: 1, unit: '°', animatable: false }),
+      spec(EFFECT_IDS.colorHsl, 'hueSoft', 'effects.param.hueSoft', 'number', { min: 0, max: 180, step: 1, unit: '°', animatable: false }),
+      spec(EFFECT_IDS.colorHsl, 'satMin', 'effects.param.satMin', 'percent', { min: 0, max: 100, step: 1, animatable: false }),
+      spec(EFFECT_IDS.colorHsl, 'satMax', 'effects.param.satMax', 'percent', { min: 0, max: 100, step: 1, animatable: false }),
+      spec(EFFECT_IDS.colorHsl, 'satSoft', 'effects.param.satSoft', 'percent', { min: 0, max: 100, step: 1, animatable: false }),
+      spec(EFFECT_IDS.colorHsl, 'strength', 'effects.param.strength', 'percent', { min: 0, max: 100, step: 1, animatable: false }),
+      spec(EFFECT_IDS.colorHsl, 'shiftHue', 'effects.param.shiftHue', 'number', { min: -180, max: 180, step: 1, unit: '°', animatable: false }),
+      spec(EFFECT_IDS.colorHsl, 'shiftSat', 'effects.param.shiftSat', 'number', { min: -100, max: 100, step: 1, animatable: false }),
+    ],
+    appliesTo: picture,
+    preview: colorPreview(hslPart),
     export: cssBakedAdapter(),
   });
 

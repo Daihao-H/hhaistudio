@@ -4353,6 +4353,12 @@ export const zhCN: Words = {
       },
       mappingNote: 'ffmpeg 的 eq/colorlevels 只是近似说明；实际导出烘焙的是与预览相同的 CSS。',
       wheelsMappingNote: 'ffmpeg 的 colorbalance 只是近似说明且不含亮度；实际导出烘焙的是与预览相同的 CSS（含亮度）。',
+      hsl: {
+        title: '色相-饱和度选区',
+        description: '选中一段连续的色相与饱和度范围，只调整这些像素。色相空间为 HSL hue，红色为 0°。',
+        icon: 'Target',
+        mappingNote: '预览是平面近似：SVG 没有 3D LUT 原语，色极附近误差较大。ffmpeg huesaturation 只能按六个色相桶选区；每个连续选区值都完整保留在 params 中，真实导出烘焙的是与预览相同的 CSS。色相空间为 HSL hue，红色为 0°。',
+      },
     },
     keying: {
       color: { title: '色键', description: '仅适用于纯色背景。使用线性色彩平面近似抠像；边缘不抗锯齿，也不处理半透明前景细节。', icon: 'Palette' },
@@ -4431,6 +4437,9 @@ export const zhCN: Words = {
       red: '红通道曲线',
       green: '绿通道曲线',
       blue: '蓝通道曲线',
+      hueCenter: '色相中心', hueWidth: '色相半宽', hueSoft: '色相柔和度',
+      satMin: '最低饱和度', satMax: '最高饱和度', satSoft: '饱和度柔和度',
+      shiftHue: '色相偏移', shiftSat: '饱和度偏移',
       strength: '强度',
       lut: 'LUT 文件',
       blackPoint: '黑场',

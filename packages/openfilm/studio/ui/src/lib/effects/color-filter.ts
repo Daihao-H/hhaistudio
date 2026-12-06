@@ -13,6 +13,7 @@ import {
   type RgbTables,
 } from './color-tables.ts';
 import { curvesTables } from './curves.ts';
+import { weightTable, type HslTarget } from './hsl-select.ts';
 import { decodeLut } from './lut.ts';
 import { numberParam, stringParam } from './params.ts';
 import type { EffectParamValue, FxFilterPart } from './model.ts';
@@ -21,6 +22,7 @@ import type { EffectParamValue, FxFilterPart } from './model.ts';
 export const FX_PRIMARY_ID = 'openfilm-fx-color';
 export const FX_WHEELS_ID = 'openfilm-fx-wheels';
 export const FX_CURVES_ID = 'openfilm-fx-curves';
+export const FX_HSL_ID = 'openfilm-fx-hsl';
 export const FX_LUT_ID = 'openfilm-fx-lut';
 
 /** The same escaping `grade.ts` uses: the characters that would end the data URL or the CSS string. */
@@ -102,6 +104,56 @@ export function curvesPart(params: Record<string, EffectParamValue>): FxFilterPa
     blue: stringParam(params, 'blue', ''),
   });
   return neutral(tables) ? null : partOf(FX_CURVES_ID, transferXml(tables));
+}
+
+/**
+ * M3-4: a hue-saturation target, as a planar SVG approximation.
+ *
+ * A 1D `feComponentTransfer` table cannot select by hue — hue is a cross-channel quantity — so this uses the same
+ * three-stage shape as `colorKeyPart`: a `feColorMatrix` projects each pixel's closeness to the target hue into the
+ * alpha channel (a cosine direction vector whose components sum to zero, so grey and white project to exactly 0), a
+ * `feFuncA type='table'` shapes that projection with the target's saturation band and strength, and two more
+ * `feColorMatrix` nodes apply the hue/saturation shift which `feComposite` then blends over the source by that weight.
+ *
+ * This is a *plane*, not the full 3D selection: near the colour poles (very light or very dark) the projection cannot
+ * tell two hues apart as cleanly as the arithmetic in `hsl-select.ts` can, and the i18n note says so. No 3D LUT is
+ * written (17³ ≈ 88 KB would blow the data URL). Every number is computed in JS and interpolated as a plain decimal,
+ * so the generated SVG never carries a `(` or `)` for `clip-look.ts`'s balanced splitter to mistake for a CSS call.
+ */
+export function hslPart(params: Record<string, EffectParamValue>): FxFilterPart | null {
+  const target: HslTarget = {
+    hueCenter: numberParam(params, 'hueCenter', 0),
+    hueWidth: numberParam(params, 'hueWidth', 30),
+    hueSoft: numberParam(params, 'hueSoft', 8),
+    satMin: numberParam(params, 'satMin', 0) / 100,
+    satMax: numberParam(params, 'satMax', 100) / 100,
+    satSoft: numberParam(params, 'satSoft', 10) / 100,
+    strength: numberParam(params, 'strength', 100) / 100,
+    shiftHue: numberParam(params, 'shiftHue', 0),
+    shiftSat: numberParam(params, 'shiftSat', 0),
+  };
+  const k = Math.max(0, Math.min(1, target.strength));
+  if (k <= 0 || target.satMax <= target.satMin) return null;
+  /* no shift is no picture change, whatever the band: an untouched card must not add a filter */
+  if (Math.abs(target.shiftHue) < 1e-9 && Math.abs(target.shiftSat) < 1e-9) return null;
+
+  const radians = target.hueCenter * Math.PI / 180;
+  const direction = [0, 1, 2].map((i) => round(Math.cos(radians - i * 2 * Math.PI / 3), 6));
+  const projection = [
+    1, 0, 0, 0, 0,
+    0, 1, 0, 0, 0,
+    0, 0, 1, 0, 0,
+    direction[0]!, direction[1]!, direction[2]!, 0, 0,
+  ].join(' ');
+  const table = weightTable(target).map((value) => round(value * k)).join(' ');
+  const saturate = round(1 + Math.max(-100, Math.min(100, target.shiftSat)) / 100, 6);
+  const inner = `<feColorMatrix in='SourceGraphic' type='matrix' values='${projection}' result='proj'/>`
+    + `<feComponentTransfer in='proj' result='mask'><feFuncA type='table' tableValues='${table}'/></feComponentTransfer>`
+    + `<feColorMatrix in='SourceGraphic' type='hueRotate' values='${round(target.shiftHue, 4)}' result='hued'/>`
+    + `<feColorMatrix in='hued' type='saturate' values='${saturate}' result='shifted'/>`
+    + `<feComposite in='shifted' in2='mask' operator='in' result='on'/>`
+    + `<feComposite in='on' in2='SourceGraphic' operator='over'/>`;
+  return partOf(FX_HSL_ID, inner);
 }
 
 /**

@@ -3399,11 +3399,20 @@ export const ja: Words = {
       },
       mappingNote: 'ffmpeg の eq/colorlevels は近似表記です。書き出しはプレビューと同じ CSS を焼き込みます。',
       wheelsMappingNote: 'ffmpeg の colorbalance は近似表記で輝度を含みません。書き出しはプレビューと同じ CSS を（輝度も含めて）焼き込みます。',
+      hsl: {
+        title: '色相・彩度セレクション',
+        description: '連続した色相と彩度の範囲を選び、そのピクセルだけをシフトします。色相空間は HSL hue で、赤が 0° です。',
+        icon: 'Target',
+        mappingNote: 'プレビューは平面近似です。SVG には 3D LUT プリミティブがなく、色極付近では精度が落ちます。ffmpeg huesaturation は 6 つの色相バケットしか選べません。連続した選択値はすべて params にそのまま保持され、実際の書き出しはプレビューと同じ CSS を焼き込みます。色相空間は HSL hue で、赤が 0° です。',
+      },
     },
     param: {
       blackPoint: '黒レベル', whitePoint: '白レベル', highlight: 'ハイライト', shadow: 'シャドウ',
       shadowLuma: 'シャドウ輝度', midLuma: '中間調輝度', highLuma: 'ハイライト輝度',
       master: 'マスターカーブ', red: '赤カーブ', green: '緑カーブ', blue: '青カーブ',
+      hueCenter: '色相中心', hueWidth: '色相半幅', hueSoft: '色相ソフト',
+      satMin: '彩度最小', satMax: '彩度最大', satSoft: '彩度ソフト',
+      shiftHue: '色相シフト', shiftSat: '彩度シフト',
     },
     adjust: {
       highlights: { title: 'ハイライト', description: '明るさとコントラストで最も明るい領域を持ち上げる近似調整です。', icon: 'Sun' },

@@ -4,7 +4,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import './index.ts';
-import { CURVES_NOTE_KEY, hasFfmpegMapping, ffmpegStepOf, unsupportedReasonOf } from './ffmpeg-map.ts';
+import { CURVES_NOTE_KEY, HSL_NOTE_KEY, hasFfmpegMapping, ffmpegStepOf, unsupportedReasonOf } from './ffmpeg-map.ts';
 import { notesAcross, exportAdapterOf } from './export-map.ts';
 import { EFFECT_IDS } from './defaults.ts';
 import type { EffectChain, EffectInstance } from './model.ts';
@@ -233,6 +233,64 @@ test('M3-3: a real ffmpeg accepts the generated curves filter (no exit 127)', { 
   const ffmpeg = fileURLToPath(new URL('../../../../../../../tools/ffmpeg/bin/ffmpeg.exe', import.meta.url));
   assert.equal(existsSync(ffmpeg), true, 'the bundled ffmpeg is present');
   const filter = curveStep({ master: '0/0 0.5/0.8 1/1', red: '0/0 0.25/0.1 1/1' }).filter;
+  const result = spawnSync(ffmpeg, [
+    '-hide_banner', '-loglevel', 'error', '-f', 'lavfi',
+    '-i', 'color=c=black:s=16x16:r=1:d=1', '-vf', filter, '-f', 'null', '-',
+  ], { encoding: 'utf8', timeout: 30_000 });
+  assert.equal(result.status, 0, `ffmpeg must accept ${filter}; stderr: ${result.stderr ?? ''}`);
+});
+
+/* ── M3-4: the HSL target as a huesaturation capability/plan string ── */
+
+const hslStep = (params: Record<string, number> = {}): { op: string; filter: string; params: Record<string, unknown>; note?: string } => {
+  const step = ffmpegStepOf({ id: 'h', effectId: EFFECT_IDS.colorHsl, enabled: true, params })!;
+  return { ...step, filter: step.filter ?? '' };
+};
+
+test('M3-4: huesaturation writes an explicit colors= and strength=100, and carries all nine numbers', () => {
+  assert.equal(hasFfmpegMapping(EFFECT_IDS.colorHsl), true, 'a capability/plan string exists');
+  const step = hslStep();
+  assert.equal(step.op, 'huesaturation');
+  /* strength defaults to 1 in this ffmpeg (not 100) — it must always be written */
+  assert.ok(step.filter.includes('strength=100'), `explicit strength, got ${step.filter}`);
+  /* colors= must be explicit: ffmpeg's default is ALL colours, which would drop the selection */
+  assert.match(step.filter, /colors=[rygcbm]/, `an explicit bucket, got ${step.filter}`);
+  assert.ok(!step.filter.includes('colors=a'), 'never the all-colours flag');
+  assert.ok(!step.filter.includes('lut3d') && !step.filter.includes('haldclut'),
+    'no 3D LUT filters — a bare lut3d silently no-ops and haldclut needs a second input');
+  assert.equal(step.note, HSL_NOTE_KEY);
+  for (const key of ['hueCenter', 'hueWidth', 'hueSoft', 'satMin', 'satMax', 'satSoft', 'strength', 'shiftHue', 'shiftSat']) {
+    assert.equal(typeof step.params[key], 'number', `${key} survives as a continuous number`);
+  }
+  assert.equal((step.params as Record<string, unknown>).colors, 'r', 'centre 0 is the red bucket');
+});
+
+test('M3-4: the colour bucket comes from hueCenter and the shifts map to ffmpeg units', () => {
+  assert.match(hslStep({ hueCenter: 120 }).filter, /colors=g/, 'green centre');
+  assert.match(hslStep({ hueCenter: 240 }).filter, /colors=b/, 'blue centre');
+  assert.match(hslStep({ hueCenter: 350 }).filter, /colors=r/, 'wrap to red');
+  const shifted = hslStep({ shiftHue: 45, shiftSat: -50 });
+  assert.match(shifted.filter, /hue=45/, 'hue shift is in degrees');
+  assert.match(shifted.filter, /saturation=-0\.5/, 'saturation shift is -1..1');
+  /* out-of-range inputs clamp before they reach the filter */
+  const clamped = hslStep({ strength: 500, shiftHue: 999, shiftSat: -999 });
+  assert.match(clamped.filter, /strength=100/);
+  assert.match(clamped.filter, /hue=180/);
+  assert.match(clamped.filter, /saturation=-1/);
+});
+
+test('M3-4: the HSL card keeps its CSS-baked export adapter', () => {
+  const adapter = exportAdapterOf(EFFECT_IDS.colorHsl);
+  assert.equal(adapter.supported, true);
+  assert.equal(adapter.baked, 'css', 'cssBaked, not ffmpegExport');
+  assert.equal(adapter.toExport({ id: 'h', effectId: EFFECT_IDS.colorHsl, enabled: true, params: {} }), null,
+    'a baked effect writes no filter step');
+});
+
+test('M3-4: a real ffmpeg accepts the generated huesaturation filter (no exit 127)', { timeout: 60_000 }, () => {
+  const ffmpeg = fileURLToPath(new URL('../../../../../../../tools/ffmpeg/bin/ffmpeg.exe', import.meta.url));
+  assert.equal(existsSync(ffmpeg), true, 'the bundled ffmpeg is present');
+  const filter = hslStep({ hueCenter: 120, shiftHue: 20, shiftSat: 15 }).filter;
   const result = spawnSync(ffmpeg, [
     '-hide_banner', '-loglevel', 'error', '-f', 'lavfi',
     '-i', 'color=c=black:s=16x16:r=1:d=1', '-vf', filter, '-f', 'null', '-',
