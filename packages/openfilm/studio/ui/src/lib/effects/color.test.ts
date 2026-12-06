@@ -12,10 +12,11 @@ import {
   CURVE_SAMPLES, colorPointsOf, huePadPoint, huePadValue, hueTint, identityTable, isIdentity, primarySaturation, primaryTables, tableAttr, wheelTables,
 } from './color-tables.ts';
 import { decodeLut, encodeLut, lutMatrix, lutNameOf, lutTables, parseCube, type CubeLut } from './lut.ts';
-import { FX_LUT_ID, lutPart, primaryPart, wheelsPart } from './color-filter.ts';
+import { curvesPart, FX_LUT_ID, lutPart, primaryPart, wheelsPart } from './color-filter.ts';
 import { canAddEffectTo } from './catalog.ts';
 import { exportAdapterOf, exportCapabilityOf } from './export-map.ts';
 import { EFFECT_IDS, defaultOf } from './defaults.ts';
+import { isAnimatableParam } from './keyframes.ts';
 import { effectDefOf } from './registry.ts';
 import { chainToField } from './serialize.ts';
 
@@ -393,4 +394,36 @@ test('M3-1: the primary correction keeps its CSS-baked export adapter, never an 
   assert.equal(adapter.supported, true);
   assert.equal(adapter.baked, 'css', 'cssBaked, not ffmpegExport');
   assert.equal(exportCapabilityOf(EFFECT_IDS.colorPrimary), 'supported');
+});
+
+/* ── M3-3: the four grading curves ── */
+
+test('M3-3: neutral curves write no part; a graded curve writes the same inline SVG', () => {
+  assert.equal(curvesPart({}), null, 'an untouched card has no filter at all');
+  assert.equal(curvesPart({ master: '', red: '', green: '', blue: '' }), null,
+    'explicitly empty curves are still neutral');
+  const part = curvesPart({ master: '0/0 0.5/0.8 1/1' })!;
+  assert.ok(part, 'a real curve is a picture change');
+  assert.equal(part.name, 'url');
+  assert.ok(part.args.startsWith('"data:image/svg+xml,'), 'a quoted data URL, as the composer expects');
+  assert.ok(part.args.includes('feComponentTransfer'), 'the table is read by feComponentTransfer');
+  /* bracket-balancing cut in clip-look.ts counts parentheses: the generated SVG must not contain any */
+  assert.ok(!part.args.includes('(') && !part.args.includes(')'), 'no parentheses in the encoded SVG');
+  assert.equal(curvesPart({ red: '0/0 1/1' }), null, 'a hand-written diagonal is the identity');
+});
+
+test('M3-3: the curves card keeps neutral defaults and a CSS-baked export', () => {
+  const def = effectDefOf(EFFECT_IDS.colorCurves)!;
+  assert.equal(def.category, 'color');
+  assert.equal(def.params.length, 4, 'master, red, green and blue');
+  for (const key of ['master', 'red', 'green', 'blue']) {
+    assert.equal(defaultOf(EFFECT_IDS.colorCurves, key), '', `${key} defaults to no curve`);
+    const spec = def.params.find((one) => one.key === key)!;
+    assert.equal(spec.kind, 'curve', `${key} is a curve, not a slider`);
+    assert.equal(isAnimatableParam(spec), false, 'the curve kind is refused by the keyframe engine');
+  }
+  const adapter = exportAdapterOf(EFFECT_IDS.colorCurves);
+  assert.equal(adapter.supported, true);
+  assert.equal(adapter.baked, 'css', 'cssBaked, never an ffmpeg export');
+  assert.equal(exportCapabilityOf(EFFECT_IDS.colorCurves), 'supported');
 });

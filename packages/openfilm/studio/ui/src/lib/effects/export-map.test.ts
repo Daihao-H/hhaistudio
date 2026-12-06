@@ -2,8 +2,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import './index.ts';
 import { effectRegistry } from './registry.ts';
+import { EFFECT_IDS } from './defaults.ts';
 import {
-  exportFilterOf, exportCapabilityOf, exportPlanOf, mapChainToExport, noExportAdapter, toExport, unsupportedNotesOf,
+  exportFilterOf, exportCapabilityOf, exportPlanOf, mapChainToExport, noExportAdapter, notesAcross, toExport, unsupportedNotesOf,
 } from './export-map.ts';
 import type { EffectChain } from './model.ts';
 
@@ -78,4 +79,23 @@ test('the plan reads a chain once: steps, filter, notes and how many landed', ()
   /* the drop shadow has no filter step, but the renderer bakes it, so it is not a note */
   assert.deepEqual(plan.notes, []);
   assert.deepEqual(exportPlanOf({ effects: [] }), { steps: [], filter: '', notes: [], applied: 0 });
+});
+
+test('M3-3: curves are a supported CSS-baked effect, never listed as an unsupported note', () => {
+  const withCurves: EffectChain = {
+    effects: [{ id: 'v', effectId: EFFECT_IDS.colorCurves, params: { master: '0/0 0.5/0.8 1/1' }, enabled: true }],
+  };
+  assert.deepEqual(unsupportedNotesOf(withCurves), [], 'a graded curve is baked, not reported as missing');
+  assert.deepEqual(notesAcross([withCurves]), [], 'the same across a whole film');
+  assert.equal(exportCapabilityOf(EFFECT_IDS.colorCurves), 'supported');
+  /* no filter step (the pixels are the preview's CSS), so it is not counted in the applied filter plan */
+  assert.equal(exportPlanOf(withCurves).steps.length, 0);
+  assert.deepEqual(exportPlanOf(withCurves).notes, []);
+  /* a chain that also has a real filter keeps only that filter applied */
+  assert.equal(exportPlanOf({
+    effects: [
+      ...withCurves.effects,
+      { id: 'b', effectId: 'adjust.brightness', params: { amount: 20 }, enabled: true },
+    ],
+  }).applied, 1);
 });

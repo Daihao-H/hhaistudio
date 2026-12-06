@@ -97,7 +97,7 @@ test('an empty query filters nothing and hands back a shallow copy', () => {
   assert.deepEqual(ids(all), ids(VIDEO));
   assert.deepEqual(search('   '), ids(VIDEO));
   /* the input is never touched */
-  assert.equal(VIDEO.length, 22);
+  assert.equal(VIDEO.length, 23);
 });
 
 test('special characters are matched literally and never throw', () => {
@@ -120,7 +120,7 @@ test('the category is an intersection with the query, not a replacement for it',
 test('a medium drops fixed items and everything that does not apply', () => {
   const everything = [...effectRegistry.values()];
   const forVideo = searchEffects(everything, '', { resolve: RESOLVE, kind: 'video' });
-  assert.equal(forVideo.length, 22);
+  assert.equal(forVideo.length, 23);
   assert.deepEqual(forVideo.filter((def) => def.fixed === true), []);
   /* no addable audio effect exists yet, and the audio fixed items are not addable */
   assert.deepEqual(searchEffects(everything, '', { resolve: RESOLVE, kind: 'audio' }), []);
@@ -142,7 +142,7 @@ test('the category order is fixed and covers every registered category', () => {
 
 test('counts are the addable cards per category, in the fixed order', () => {
   assert.deepEqual(categoryCounts(VIDEO), {
-    color: 3, adjust: 9, 'blur-sharpen': 4, perspective: 4, motion: 0, audio: 0, keying: 1, generate: 0, ai: 1,
+    color: 4, adjust: 9, 'blur-sharpen': 4, perspective: 4, motion: 0, audio: 0, keying: 1, generate: 0, ai: 1,
   });
 });
 

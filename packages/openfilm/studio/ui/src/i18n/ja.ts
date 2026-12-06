@@ -3379,6 +3379,15 @@ export const ja: Words = {
     step: { rename: '効果インスタンスの名前を変更', animation: '効果アニメーションを切り替え', keyframe: '効果のキーフレームを変更' },
     keyframe: { notAnimatable: 'このパラメータはアニメーションできません', noFrames: 'アニメーションを切り替える前にキーフレームを追加してください' },
     color: {
+      curves: {
+        title: 'RGB カーブ',
+        description: 'マスターと赤・緑・青の各チャンネルを個別に整えます。各ポイントは入力レベルを出力レベルに割り当てます。',
+        icon: 'Spline',
+        approxNote: 'プレビューは 17 点の区分線形近似です。書き出しはプレビューと同じ CSS を焼き込み、ffmpeg の curves 文字列は能力表記または NLE 計画の参考にすぎません。',
+        channel: { rgb: 'RGB', r: 'R', g: 'G', b: 'B' },
+        points: '{count} 点',
+        linear: 'リニア',
+      },
       whiteBalance: {
         pick: '画面から中立白を取得',
         note: 'ポインター下の画面ピクセルを使います。プレビュー内の正確なサンプリングではありません。',
@@ -3394,6 +3403,7 @@ export const ja: Words = {
     param: {
       blackPoint: '黒レベル', whitePoint: '白レベル', highlight: 'ハイライト', shadow: 'シャドウ',
       shadowLuma: 'シャドウ輝度', midLuma: '中間調輝度', highLuma: 'ハイライト輝度',
+      master: 'マスターカーブ', red: '赤カーブ', green: '緑カーブ', blue: '青カーブ',
     },
     adjust: {
       highlights: { title: 'ハイライト', description: '明るさとコントラストで最も明るい領域を持ち上げる近似調整です。', icon: 'Sun' },

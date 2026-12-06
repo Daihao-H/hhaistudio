@@ -146,3 +146,49 @@ test('M3-2: wheel luma only enters the document when non-default, in the fixed k
   assert.deepEqual(field.effects[0]!.params, { shadowLuma: 20, midLuma: -30, highLuma: 40 });
   assert.deepEqual(Object.keys(field.effects[0]!), ['id', 'effectId', 'enabled', 'params']);
 });
+
+test('M3-3: an old card without curve keys reads them all as empty, and writes none', () => {
+  const old: EffectInstance = {
+    id: 'c', effectId: EFFECT_IDS.colorCurves, enabled: true, params: {},
+  };
+  assert.deepEqual(paramsWithDefaults(old, effectDefOf(EFFECT_IDS.colorCurves)!), {
+    master: '', red: '', green: '', blue: '',
+  });
+  assert.deepEqual(chainToField({ effects: [old] })!.effects[0]!.params, {},
+    'no curve key is written at the defaults');
+});
+
+test('M3-3: only non-default curves are written, in the registered key order', () => {
+  const changed: EffectInstance = {
+    id: 'c', effectId: EFFECT_IDS.colorCurves, enabled: true,
+    params: { master: '0/0 0.5/0.8 1/1', red: '', green: '', blue: '0/0 0.5/0.3 1/1' },
+  };
+  const field = chainToField({ effects: [changed] })!;
+  assert.deepEqual(field.effects[0]!.params, {
+    master: '0/0 0.5/0.8 1/1', blue: '0/0 0.5/0.3 1/1',
+  }, 'empty channels are dropped but real curves survive verbatim');
+  assert.deepEqual(Object.keys(field.effects[0]!), ['id', 'effectId', 'enabled', 'params']);
+});
+
+test('M3-3: a curve round-trips through the document character for character', () => {
+  const curve = '0/0 0.125/0.0625 0.5/0.5 0.875/0.9375 1/1';
+  const chain: EffectChain = {
+    effects: [{ id: 'c', effectId: EFFECT_IDS.colorCurves, enabled: true, params: { master: curve } }],
+  };
+  const written = chainToField(chain)!;
+  const reread = migrate(written);
+  assert.equal(reread.effects[0]!.params.master, curve, 'the string is not re-encoded on read');
+  assert.equal(JSON.stringify(chainToField(reread)), JSON.stringify(written),
+    'a second round-trip produces the identical document');
+});
+
+test('M3-3: a hand-added keyframe on a curve is dropped, because curves cannot be animated', () => {
+  const chain = migrate({
+    effects: [{
+      id: 'c', effectId: EFFECT_IDS.colorCurves, enabled: true, params: { master: '0/0 1/1' },
+      keyframes: { master: [{ t: 0, value: 0.4, ease: 'ease-in' }] },
+    }],
+  });
+  assert.equal(chain.effects[0]!.keyframes, undefined,
+    'an un-animatable parameter keeps no keyframes, even from a hand-edited document');
+});

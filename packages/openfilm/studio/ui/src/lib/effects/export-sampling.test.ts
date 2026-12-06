@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import './index.ts';
 import { fxAnimationsForFilm } from './export-css.ts';
 import { normalizeChain } from './serialize.ts';
-import { valueAt } from './keyframes.ts';
+import { animatableParams, chainHasKeyframes, hasKeyframes, valueAt } from './keyframes.ts';
 import { EFFECT_IDS } from './defaults.ts';
 import { readMotion, valueAt as motionAt, writeMotion, type Key } from '../../../../../src/clip-motion.mjs';
 
@@ -102,4 +102,22 @@ test('the motion export reads back through the same parser: linear, hold and bez
       assert.match(written.keyframes['c1--scale'] ?? '', /steps\(1, end\)/);
     }
   }
+});
+
+test('M3-3: a curve card exports no animation — no parameter can be keyframed', () => {
+  assert.deepEqual(animatableParams(EFFECT_IDS.colorCurves), [],
+    'the curve kind is refused by isAnimatableParam, so it has no animatable parameters');
+  /* even a hand-written keyframe map cannot make a curve card animate: a curve key is not an animation key */
+  const curve = {
+    id: 'c', effectId: EFFECT_IDS.colorCurves, enabled: true,
+    params: { master: '0/0 0.5/0.8 1/1' },
+    keyframes: { master: [{ t: 0, value: 0.4, ease: 'linear' as const }] },
+  };
+  assert.equal(hasKeyframes(curve), false);
+  assert.equal(chainHasKeyframes({ effects: [curve] }), false);
+  const film = { tracks: [{ clips: [{
+    id: 'c1', src: 'a.mp4', style: '', at: 0, time: [0, 4], speed: 1,
+    fx: { effects: [curve] },
+  }] }] };
+  assert.deepEqual(fxAnimationsForFilm(film), [], 'no animation stops are sampled for a curve card');
 });

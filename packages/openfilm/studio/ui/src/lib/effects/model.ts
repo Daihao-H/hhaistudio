@@ -15,7 +15,7 @@ export type EffectParamValue = number | string | boolean;
 export type EffectParamPatch = Record<string, EffectParamValue>;
 
 /** How a parameter is presented and validated. `file` is a path-less import (a LUT's `.cube`), stored as a string. */
-export type ParamKind = 'number' | 'percent' | 'angle' | 'color' | 'enum' | 'boolean' | 'file' | 'hue-pad';
+export type ParamKind = 'number' | 'percent' | 'angle' | 'color' | 'enum' | 'boolean' | 'file' | 'hue-pad' | 'curve';
 
 /** The schema of one parameter of an effect. `label` is an i18n key, not display text. */
 export type ParamSpec = {
@@ -31,6 +31,8 @@ export type ParamSpec = {
   animatable?: boolean;
   /** `color` only: an extra deterministic check when browser CSS accepts more than the effect can render. */
   validateColor?: (value: string) => boolean;
+  /** `curve` only: reject a point string the curve renderer cannot read. */
+  validateCurve?: (value: string) => boolean;
   /** `file` only: the file types the picker accepts (e.g. `.cube`). */
   accept?: string;
   /** `hue-pad` only: the strength parameter written together with this hue. */

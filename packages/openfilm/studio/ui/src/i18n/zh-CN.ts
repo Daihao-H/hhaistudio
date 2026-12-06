@@ -4332,6 +4332,15 @@ export const zhCN: Words = {
     color: {
       primary: { title: '一级调色', description: '用色温、色调、曝光、对比度与饱和度统一校正画面。', icon: 'SlidersHorizontal' },
       wheels: { title: '色轮', description: '分别给阴影、中间调与高光叠加色彩。', icon: 'Palette' },
+      curves: {
+        title: 'RGB 曲线',
+        description: '分别调整主曲线与红、绿、蓝通道；每个点把输入亮度映射到输出亮度。',
+        icon: 'Spline',
+        approxNote: '预览是 17 点分段线性近似；导出烘焙的是与预览相同的 CSS，ffmpeg curves 串仅作能力或 NLE 计划参考。',
+        channel: { rgb: 'RGB', r: 'R', g: 'G', b: 'B' },
+        points: '{count} 个点',
+        linear: '线性',
+      },
       lut: { title: 'LUT', description: '导入 .cube 查找表。以色彩矩阵与灰阶曲线近似，接近但不能完全等同桌面软件的 3D LUT。', icon: 'Layers' },
       whiteBalance: {
         pick: '从屏幕吸取中性白',
@@ -4418,6 +4427,10 @@ export const zhCN: Words = {
       shadowLuma: '阴影亮度',
       midLuma: '中间调亮度',
       highLuma: '高光亮度',
+      master: '主曲线',
+      red: '红通道曲线',
+      green: '绿通道曲线',
+      blue: '蓝通道曲线',
       strength: '强度',
       lut: 'LUT 文件',
       blackPoint: '黑场',

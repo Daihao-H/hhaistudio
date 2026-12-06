@@ -37,6 +37,13 @@ export function clampParam(value: unknown, spec: ParamSpec): EffectParamValue {
     const text = typeof value === 'string' ? value.trim() : '';
     return text && (!spec.validateColor || spec.validateColor(text)) ? text : spec.default;
   }
+  /* M3-3: a grading curve is one opaque point string. The empty string is a legitimate identity; a validator rejects
+     a malformed string rather than silently replacing a user's curve on the next read/write (chain.ts updateParam). */
+  if (spec.kind === 'curve') {
+    if (typeof value !== 'string') return spec.default;
+    const text = value.trim();
+    return !spec.validateCurve || spec.validateCurve(text) ? text : spec.default;
+  }
   const n = typeof value === 'number'
     ? value
     : typeof value === 'string' && value.trim() ? Number(value) : NaN;

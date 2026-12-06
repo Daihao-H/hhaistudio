@@ -17,6 +17,7 @@ import { acceptsEffectDrag } from '@/lib/effects/catalog-drag.ts';
 import { paramsWithDefaults, numberParam } from '@/lib/effects/params.ts';
 import { isAnimatableParam, isKeyframeOff, keyframesOf, neighborKeyframes, valueAt } from '@/lib/effects/keyframes.ts';
 import { EffectParamControl, type KeyframeControls } from './EffectParamControl';
+import { GradeCurveEditor } from './GradeCurveEditor';
 import type { EffectInstance, EffectParamPatch, EffectParamValue, Keyframe } from '@/lib/effects/model.ts';
 
 /** How the panel wires keyframes into an ordinary (non-fixed) card; absent when the panel has no playhead (E-13). */
@@ -90,6 +91,8 @@ export function EffectCard({
 
   /* M3-1 tools belong to the primary-correction card only. Auto color is a disabled promise, not an effect instance. */
   const primary = !fixedId && !unknown && inst.effectId === EFFECT_IDS.colorPrimary && Boolean(onWhiteBalance);
+  /* M3-3: the four grading curves share one canvas; their param rows are only summaries. */
+  const curves = !fixedId && !unknown && inst.effectId === EFFECT_IDS.colorCurves;
   const eyeDropper = typeof window !== 'undefined'
     && 'EyeDropper' in window
     ? (window as unknown as { EyeDropper?: new () => { open: () => Promise<{ sRGBHex: string }> } }).EyeDropper
@@ -298,6 +301,19 @@ export function EffectCard({
                 </p>
                 <p data-fx-color-mapping-note="" className="text-[9.5px] leading-4 text-[var(--text-faint)]">
                   {t('effects.color.mappingNote')}
+                </p>
+              </div>
+            ) : null}
+            {curves ? (
+              <div data-fx-curves-tools="" className="mt-1 flex flex-col gap-1 border-t pt-1" style={{ borderColor: 'var(--border)' }}>
+                <GradeCurveEditor
+                  valueOf={(key) => { const value = params[key]; return typeof value === 'string' ? value : ''; }}
+                  onPreview={(key, value) => onParamPreview?.({ [key]: value })}
+                  onCommit={(key, value) => onParamCommit({ [key]: value })}
+                  disabled={disabled || !active}
+                />
+                <p data-fx-curves-note="" className="text-[9.5px] leading-4 text-[var(--text-faint)]">
+                  {t('effects.color.curves.approxNote')}
                 </p>
               </div>
             ) : null}

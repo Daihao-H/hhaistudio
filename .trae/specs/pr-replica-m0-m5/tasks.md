@@ -513,7 +513,7 @@
   - 全局一致性审查：**IS_PASS: YES**。跨文件导入闭合（`ffmpeg-map → color-tables.hueTint/WHEEL_GAIN`、`index → WHEEL_GAIN`、测试 `→ registry.effectDefOf`）；`wheelsPart` 接口不变（透传三亮度）；`WheelParams` 新项可选且 `?? 0` 回退中性，旧卡逐点 identity（测试钉死）；既有六参数 `animatable` 零改动；`color.wheels` adapter 仍 `cssBaked`（测试钉死）；亮度提交走既有 `onParamCommit`、一条 undo；五语言新键齐且占位符为空；`git diff --check` 干净。
 
 ## Task M3-3: RGB 主曲线与分通道曲线
-- **Status**: `pending`
+- **Status**: `completed`
 - **Priority**: high
 - **Depends On**: M3-1, M1-6
 - **Description**:
@@ -521,6 +521,26 @@
 - **Acceptance Criteria Addressed**: AC-5, AC-7
 - **Test Requirements**:
   - `rule` TR-M3-3.1: 曲线单调/控制点/序列化和 ffmpeg 字符串采样测试通过；预览近似误差有说明。
+- **Completion Evidence**:
+  - 提交（`feat(studio): add RGB primary and channel grading curves`）：基线 HEAD `ab5f924`（M3-2 已过独立 QA）。新建独立 effect `color.curves`（非复用 `color.lut`、非塞入 `KeyframeChannel`），主体是**曲线纯逻辑 + 四通道打点编辑 + CSS 烘焙预览 + ffmpeg 能力串**，像素真源仍是预览 CSS。
+    - **B1 纯逻辑 `curves.ts`（新建）**：点语法 `x0/y0 x1/y1 …`（ffmpeg 同源）的 `encodeCurve/decodeCurve`；`normalizeCurve` 钳 x/y∈[0,1]、按 x 排序、同 x 后者胜、y 单调非递减、强制补齐 `(0,0)`/`(1,1)`；`monotoneAt` 用 **Fritsch–Carlson PCHIP** 形状保持三次插值，结果钳在相邻 y 之间不产生过冲；`curveTable` 采样到 `CURVE_SAMPLES=17`（未改常量）；`curvesTables` 先分通道后 master（`out = master(channel(x))`，与 ffmpeg 顺序一致），空/畸形曲线读 identity。17 点是实测强 S 曲线分段线性最大误差约 2/255 内的分辨率，UI 明示近似。
+    - **B2 参数与校验（最高危点）**：`model.ts` `ParamKind` 增 `'curve'`、`ParamSpec` 增 `validateCurve`；`params.ts` `clampParam` 增 `curve` 分支——非 string 回退 `spec.default`、空串合法、合法串原样保留（**否则 `normalizeParams`/`paramsForWrite`/`updateParam` 会把曲线串静默替换成默认值**）。`defaults.ts` 增 `EFFECT_IDS.colorCurves` 与四个空串默认，旧工程缺键回退 identity。
+    - **B3 注册与预览**：`builtins.ts` 注册 `color.curves`（category color，`appliesTo: picture`，四参数 `curve` kind + `validateCurve`，`preview: colorPreview(curvesPart)`，**`export: cssBakedAdapter()`**）。`curve` kind 不在 `isAnimatableParam` 接受的 `number|percent|angle` 内，自动不可动画。`color-filter.ts` 增 `FX_CURVES_ID` 与 `curvesPart()`，输出仅含 `feComponentTransfer` 与 tableValues、**无括号**（避免 `clip-look.ts` 平衡括号切分误判），中性返回 null。
+    - **B4 编辑器 UI（新建 `GradeCurveEditor.tsx`）**：一张卡四 tab（RGB/R/G/B）、160×160 SVG、4×4 网格+对角参考线；空白按下加点（≤16）、拖点改点（x 夹在邻点间、y 钳 [0,1] 且单调）、双击/右键删点（≥2）、Escape 取消；`role="application"`、每点 `role="slider"`+方向键微调；拖拽中 `onPreview`（草稿）、松手一次 `onCommit`（一条 undo）。`EffectCard.tsx` 增 `data-fx-curves-tools`/`data-fx-curves-note` 区；`EffectParamControl.tsx` 增 `CurveField` 摘要行（点数/Linear）并 body 早退，**不 fall-through 到 SliderField**、不新增动画入口。
+    - **B5 ffmpeg 能力串（adapter 仍 cssBaked）**：`ffmpeg-map.ts` 新增 `colorCurves` 映射，decode→normalize→逐点 `num(x)/num(y)`，用 **`m=`**（通道之后合成）而非 `all=`（会覆盖 r/g/b），空曲线不写对应 flag，恒带 `interp=pchip`；`params` 保留四条原始字符串，step 带 `note: CURVES_NOTE_KEY`。**注册表 adapter 仍是 `cssBakedAdapter()`**，真像素仍走 CSS 烘焙，ffmpeg `curves` 串仅供能力/NLE 计划。
+    - **B6 五语言 i18n**：`en/zh-CN/es/ja/ko` 全补 `effects.color.curves.{title,description,icon,approxNote,channel,points,linear}` 与 `effects.param.{master,red,green,blue}`；approxNote 统一说明"预览是 17 点分段线性近似 / 导出烘焙同一份 CSS / ffmpeg curves 串仅能力或 NLE 参考"。
+    - **B7 测试（新增 33 项）**：新建 `lib/effects/curves.test.ts`（11 项：编解码/畸形串、normalize、单调性逐 1/256 采样、17 点表误差 ≤2/255、合成顺序、单通道隔离）；新建 `components/effects/GradeCurve.render.test.ts`（6 项渲染级：四 tab、近似说明、切 tab 换画布、整段拖动一次 commit、禁用卡、无 pageerror）。扩展 `color.test.ts`（+2）、`params.test.ts`（+2）、`serialize.test.ts`（+4）、`ffmpeg-map.test.ts`（+4，**含真跑 ffmpeg `-f null` 冒烟**）、`export-css.test.ts`（+1）、`export-sampling.test.ts`（+1）、`export-map.test.ts`（+1）、`i18n-placeholders.test.ts`（+1）、`catalog.test.ts`（计数 22→23、color 3→4，新卡入目录）。另修 `package.json#test` glob 补 `studio/ui/src/components/effects/*.test.ts`（I-M3-2-01 债务），扩展后与权威 `find` 口径一致。
+  - **ffmpeg 实测（仓库内 `D:\HHAiStudio\tools\ffmpeg\bin\ffmpeg.exe`）**：`curves` 选项顺序为 `m/r/g/b` 后接 `interp=natural|pchip`；`all=` 会覆盖 r/g/b，故用 `m=` 在通道之后合成。新增真跑冒烟：`ffmpeg -f lavfi -i color=... -vf "<生成的 curves 串>" -f null -` → exit 0（无 exit 127）。
+  - 命令与退出码（Git Bash，测试前 `unset NODE_OPTIONS`，node 为 `D:\HHAiStudio\tools\node\node.exe`）：
+    1. 曲线纯逻辑：`node --test --test-concurrency=1 studio/ui/src/lib/effects/curves.test.ts` → **exit 0**，tests 11 / pass 11 / fail 0（`M3-3-curves-unit-20261206.log`）。
+    2. 渲染级：`node --test --test-concurrency=1 studio/ui/src/components/effects/GradeCurve.render.test.ts` → **exit 0**，tests 6 / pass 6 / fail 0（`M3-3-render-20261206.log`）。
+    3. 受影响逻辑合并：`node --test --test-concurrency=1`（curves/params/serialize/color/ffmpeg-map/export-css/export-sampling/export-map/i18n-placeholders 九文件）→ **exit 0**，tests 115 / pass 115 / fail 0。
+    4. 全量权威口径：`node --test --test-concurrency=1 --test-timeout=600000 $(find studio/ui/src -name '*.test.ts' | sort)` → **exit 0**，**253 文件 / tests 1998 / pass 1998 / fail 0 / skipped 0 / 54 suites**（`M3-3-ui-tests-full-20261206.log`；较 M3-2 的 251 文件 / 1965 项 +2 文件 / +33 项，即本任务新增）。首跑有 3 处失败均为 `catalog.test.ts` 硬编码计数（22→23、color 3→4），系新 effect 入目录的预期变化，按最小变更更新断言后复跑全绿。
+    5. typecheck：`export PATH="…/tools/node:…/.release/shim:…/npm:$PATH"; export NODE_OPTIONS="--require .../shim/shim.cjs"; pnpm --filter hhai-studio typecheck`（带 shim）→ **exit 0**，`tsc -p studio/server && tsc -p studio/ui` 均通过（`M3-3-typecheck-20261206.log`）。期间修正 4 处 TS 错误：`EffectParamControl` 插值改为 `.replace('{count}', …)`（useT 只收一参）、`GradeCurveEditor` 双击处理改 `MouseEvent`（PointerEvent 父类型）、`curves.ts` 去未用 `identityTable` 导入、`ffmpeg-map.ts` `entries` 改 `string[]`。
+    6. 新测试独立 tsc：临时 `packages/openfilm/tsconfig.tests.tmp.json` + `./node_modules/.bin/tsc -p tsconfig.tests.tmp.json` → **exit 0**（`M3-3-test-tsc-20261206.log`）；检查 10 个新增/扩展测试文件，临时配置已删除且未提交。
+    7. `git diff --check` → **exit 0**。
+  - 未覆盖项：① **未做 ffmpeg 真曲线像素路径**：需改渲染器执行 ffmpeg 滤镜，与"CSS-baked 是像素真源"冲突；本次仅加能力串，真像素仍走 CSS 烘焙。② **预览是 17 点分段线性近似**：与 ffmpeg PCHIP 平滑曲线不完全逐像素相同，误差 ≤2/255，UI/i18n 已明示。③ **EyeDropper/自动校色沿用 M3-1 口径**，本任务未触碰。④ **es/ja/ko 历史 423 缺键债务未扩大**（Q-M2 债务之一，本次只补本任务新增键）。⑤ 未处理 Q-M2 其余债务、未触碰 M2-5 预设白名单。
+  - 全局一致性审查：**IS_PASS: YES**。跨文件导入闭合（`color-filter → curves.curvesTables`、`builtins → color-filter.curvesPart + curves.decodeCurve`、`ffmpeg-map → curves.decodeCurve/normalizeCurve`、`index → curves.*`）；`clampParam` 的 `curve` 分支钉死（最高危点）；`color.curves` 四参数默认空串、旧工程逐点 identity；`curvesPart` 接口与 `wheelsPart/primaryPart` 同构、中性返回 null；`color.curves` adapter 仍 `cssBaked`（测试钉死）；`curve` kind 自动不可动画（serialize 静默丢弃手写关键帧、export-sampling 无不动画画）；五语言新键齐、占位符一致（仅 `points` 带 `{count}`）；`git diff --check` 干净。
 
 ## Task M3-4: 色相-饱和度目标曲线
 - **Status**: `pending`

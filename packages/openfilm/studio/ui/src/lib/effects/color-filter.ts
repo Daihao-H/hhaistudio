@@ -12,13 +12,15 @@ import {
   identityTable, isIdentity, lerpTables, primarySaturation, primaryTables, round, tableAttr, wheelTables,
   type RgbTables,
 } from './color-tables.ts';
+import { curvesTables } from './curves.ts';
 import { decodeLut } from './lut.ts';
-import { numberParam } from './params.ts';
+import { numberParam, stringParam } from './params.ts';
 import type { EffectParamValue, FxFilterPart } from './model.ts';
 
 /** The inline SVG filter ids, one per effect, so two cards of the same kind cannot overwrite each other's reading. */
 export const FX_PRIMARY_ID = 'openfilm-fx-color';
 export const FX_WHEELS_ID = 'openfilm-fx-wheels';
+export const FX_CURVES_ID = 'openfilm-fx-curves';
 export const FX_LUT_ID = 'openfilm-fx-lut';
 
 /** The same escaping `grade.ts` uses: the characters that would end the data URL or the CSS string. */
@@ -84,6 +86,22 @@ export function wheelsPart(params: Record<string, EffectParamValue>): FxFilterPa
     highLuma: numberParam(params, 'highLuma', 0),
   });
   return neutral(tables) ? null : partOf(FX_WHEELS_ID, transferXml(tables));
+}
+
+/**
+ * M3-3: the four grading curves as one transfer. Each channel is shaped first and the master last (ffmpeg's order).
+ * `curvesTables` reads malformed or absent strings as the identity, so a neutral card writes no filter at all. The
+ * resulting SVG contains only table numbers and spaces; no parentheses that clip-look's balanced splitter could read
+ * as a CSS function boundary.
+ */
+export function curvesPart(params: Record<string, EffectParamValue>): FxFilterPart | null {
+  const tables = curvesTables({
+    master: stringParam(params, 'master', ''),
+    red: stringParam(params, 'red', ''),
+    green: stringParam(params, 'green', ''),
+    blue: stringParam(params, 'blue', ''),
+  });
+  return neutral(tables) ? null : partOf(FX_CURVES_ID, transferXml(tables));
 }
 
 /**

@@ -19,7 +19,13 @@ type Slice = {
       whiteBalance: { pick: string; note: string; unsupported: string };
       autoFix: { disabled: string };
       mappingNote: string;
+      curves: {
+        title: string; description: string; icon: string; approxNote: string;
+        channel: { rgb: string; r: string; g: string; b: string };
+        points: string; linear: string;
+      };
     };
+    param: { master: string; red: string; green: string; blue: string };
   };
 };
 const slice = (words: unknown): Slice => words as Slice;
@@ -45,5 +51,30 @@ test('M3-1 white-balance and auto-colour strings carry no placeholders in any lo
     }
     assert.deepEqual(placeholders(s.effects.color.autoFix.disabled), []);
     assert.deepEqual(placeholders(s.effects.color.mappingNote), []);
+  }
+});
+
+/**
+ * M3-3's curve strings are prose except `points`, which interpolates a control-point count. Each of the five locales
+ * must have translated every leaf, and only `points` may (and must) carry the single `{count}` token.
+ */
+test('M3-3 curve strings are translated in every locale, with only points interpolating a count', () => {
+  const locales = { en, es, zhCN, ja, ko };
+  for (const words of Object.values(locales)) {
+    const s = slice(words);
+    const curves = s.effects.color.curves;
+    for (const key of ['title', 'description', 'icon', 'approxNote', 'linear'] as const) {
+      assert.equal(typeof curves[key], 'string', `curves.${key} translated`);
+      assert.deepEqual(placeholders(curves[key]), [], `curves.${key} has no placeholders`);
+    }
+    for (const ch of ['rgb', 'r', 'g', 'b'] as const) {
+      assert.equal(typeof curves.channel[ch], 'string', `curves.channel.${ch} translated`);
+    }
+    assert.deepEqual(placeholders(curves.points), ['{count}'], 'points names the count');
+    /* the caveat says the preview is approximate and the export bakes the same CSS, in every locale */
+    assert.match(curves.approxNote, /CSS/i, 'approxNote mentions the CSS');
+    for (const key of ['master', 'red', 'green', 'blue'] as const) {
+      assert.equal(typeof s.effects.param[key], 'string', `param.${key} translated`);
+    }
   }
 });

@@ -3379,6 +3379,15 @@ export const es: Words = {
     step: { rename: 'Renombrar instancia de efecto', animation: 'Cambiar animación del efecto', keyframe: 'Cambiar fotogramas clave del efecto' },
     keyframe: { notAnimatable: 'Este parámetro no se puede animar', noFrames: 'Añade un fotograma clave antes de cambiar su animación' },
     color: {
+      curves: {
+        title: 'Curvas RGB',
+        description: 'Da forma a la curva maestra y a los canales rojo, verde y azul por separado. Cada punto asigna un nivel de entrada a un nivel de salida.',
+        icon: 'Spline',
+        approxNote: 'La vista previa es una aproximación lineal por tramos de 17 puntos; la exportación hornea el mismo CSS que la vista previa, y la cadena curves de ffmpeg solo es una referencia de capacidad o plan para NLE.',
+        channel: { rgb: 'RGB', r: 'R', g: 'G', b: 'B' },
+        points: '{count} puntos',
+        linear: 'Lineal',
+      },
       whiteBalance: {
         pick: 'Tomar blanco neutro de la pantalla',
         note: 'Usa el píxel de pantalla bajo el puntero, no una muestra exacta de la vista previa.',
@@ -3394,6 +3403,7 @@ export const es: Words = {
     param: {
       blackPoint: 'Punto negro', whitePoint: 'Punto blanco', highlight: 'Altas luces', shadow: 'Sombras',
       shadowLuma: 'Luminancia de sombras', midLuma: 'Luminancia de medios tonos', highLuma: 'Luminancia de altas luces',
+      master: 'Curva maestra', red: 'Curva roja', green: 'Curva verde', blue: 'Curva azul',
     },
     adjust: {
       highlights: { title: 'Altas luces', description: 'Una aproximación de brillo y contraste que aclara los tonos más brillantes.', icon: 'Sun' },

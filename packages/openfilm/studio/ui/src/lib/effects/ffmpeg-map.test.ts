@@ -1,8 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { spawnSync } from 'node:child_process';
 import './index.ts';
-import { hasFfmpegMapping, ffmpegStepOf, unsupportedReasonOf } from './ffmpeg-map.ts';
+import { CURVES_NOTE_KEY, hasFfmpegMapping, ffmpegStepOf, unsupportedReasonOf } from './ffmpeg-map.ts';
 import { notesAcross, exportAdapterOf } from './export-map.ts';
 import { EFFECT_IDS } from './defaults.ts';
 import type { EffectChain, EffectInstance } from './model.ts';
@@ -185,4 +187,55 @@ test('M3-2: the wheel’s registered export adapter stays CSS-baked, never an ff
   assert.equal(adapter.supported, true);
   assert.equal(adapter.baked, 'css', 'cssBaked, not ffmpegExport');
   assert.equal(adapter.toExport(inst(EFFECT_IDS.colorWheels, { shadowLuma: 40 })), null, 'a baked effect writes no filter step');
+});
+
+/* ── M3-3: the four grading curves as a capability/plan string ── */
+
+const curveStep = (params: Record<string, string>): { op: string; filter: string; params: Record<string, unknown>; note?: string } => {
+  const step = ffmpegStepOf({ id: 'c', effectId: EFFECT_IDS.colorCurves, enabled: true, params })!;
+  return { ...step, filter: step.filter ?? '' };
+};
+
+test('M3-3: curves read as ffmpeg curves, using m= (never all=) so channels compose first', () => {
+  assert.equal(hasFfmpegMapping(EFFECT_IDS.colorCurves), true, 'a capability/plan string exists');
+  const neutral = curveStep({});
+  assert.equal(neutral.op, 'curves');
+  assert.equal(neutral.filter, 'curves=interp=pchip', 'an empty curve writes no channel flag');
+  assert.deepEqual(neutral.params, { master: '', red: '', green: '', blue: '' });
+  assert.equal(neutral.note, CURVES_NOTE_KEY, 'the step carries the approximation note key');
+
+  const step = curveStep({ master: '0/0 0.5/0.8 1/1', red: '0/0 0.25/0.1 1/1' });
+  assert.match(step.filter, /^curves=m='[^']+':r='[^']+':interp=pchip$/,
+    'm= and r= are written in order, after the channels');
+  assert.ok(!step.filter.includes('all='), 'all= would override r/g/b, not compose after them');
+  assert.deepEqual(step.params, {
+    master: '0/0 0.5/0.8 1/1', red: '0/0 0.25/0.1 1/1', green: '', blue: '',
+  }, 'the raw strings are preserved even where no flag is written');
+});
+
+test('M3-3: a hand-edited curve is normalised before it can reach ffmpeg', () => {
+  /* a descending x and a duplicate x would make ffmpeg exit hard; the last sample at a duplicate wins */
+  const step = curveStep({ master: '1/1 0.5/0.9 0.5/0.1 0/0' });
+  assert.ok(step.filter.includes("m='0/0 0.5/0.1 1/1'"), `normalised points reach the filter, got ${step.filter}`);
+  /* a malformed curve simply writes no flag, rather than a half-parsed one */
+  assert.equal(curveStep({ master: 'garbage' }).filter, 'curves=interp=pchip');
+});
+
+test('M3-3: the curves card keeps its CSS-baked export adapter', () => {
+  const adapter = exportAdapterOf(EFFECT_IDS.colorCurves);
+  assert.equal(adapter.supported, true);
+  assert.equal(adapter.baked, 'css', 'cssBaked, not ffmpegExport');
+  assert.equal(adapter.toExport({ id: 'c', effectId: EFFECT_IDS.colorCurves, enabled: true, params: {} }), null,
+    'a baked effect writes no filter step');
+});
+
+test('M3-3: a real ffmpeg accepts the generated curves filter (no exit 127)', { timeout: 60_000 }, () => {
+  const ffmpeg = fileURLToPath(new URL('../../../../../../../tools/ffmpeg/bin/ffmpeg.exe', import.meta.url));
+  assert.equal(existsSync(ffmpeg), true, 'the bundled ffmpeg is present');
+  const filter = curveStep({ master: '0/0 0.5/0.8 1/1', red: '0/0 0.25/0.1 1/1' }).filter;
+  const result = spawnSync(ffmpeg, [
+    '-hide_banner', '-loglevel', 'error', '-f', 'lavfi',
+    '-i', 'color=c=black:s=16x16:r=1:d=1', '-vf', filter, '-f', 'null', '-',
+  ], { encoding: 'utf8', timeout: 30_000 });
+  assert.equal(result.status, 0, `ffmpeg must accept ${filter}; stderr: ${result.stderr ?? ''}`);
 });

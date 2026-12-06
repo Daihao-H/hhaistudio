@@ -11,6 +11,7 @@ import { ColorField, NumField, SelectField, SliderField } from '../inspector-fie
 import { Tooltip } from '../Tooltip';
 import { useT } from '@/i18n';
 import { encodeLut, lutNameOf, parseCube } from '@/lib/effects/lut.ts';
+import { decodeCurve } from '@/lib/effects/curves.ts';
 import { huePadPoint, huePadValue, type HuePadValue } from '@/lib/effects/color-tables.ts';
 import type { EffectParamPatch, EffectParamValue, ParamSpec } from '@/lib/effects/model.ts';
 
@@ -167,6 +168,25 @@ function HuePadField({
   );
 }
 
+/**
+ * M3-3: a grading-curve parameter's row. The real editing happens on the card's shared `GradeCurveEditor` canvas; this
+ * row only names the channel and says how many control points it holds, so the parameter still reads correctly in any
+ * panel that renders specs generically and never falls through to the number slider below.
+ */
+function CurveField({ label, value }: { label: string; value: EffectParamValue }) {
+  const t = useT();
+  const text = typeof value === 'string' ? value : '';
+  const count = decodeCurve(text)?.length ?? 0;
+  return (
+    <div className="flex h-[22px] items-center gap-2">
+      <span className="w-[64px] shrink-0 truncate text-[11px] text-[var(--text-muted)]" title={label}>{label}</span>
+      <span data-fx-curve-summary="" className="min-w-0 flex-1 truncate text-[10px] text-[var(--text-faint)]">
+        {count ? t('effects.color.curves.points').replace('{count}', String(count)) : t('effects.color.curves.linear')}
+      </span>
+    </div>
+  );
+}
+
 /** What the card hands down so a parameter can be keyframed (E-13); absent for fixed items and unwired panels. */
 export type KeyframeControls = {
   /** The parameter's keyframe count: the arrows only appear once there is one. */
@@ -215,6 +235,8 @@ export function EffectParamControl({
   const revert = () => onPreview?.(spec.default);
 
   const body = ((): ReactNode => {
+    if (spec.kind === 'curve') return <CurveField label={label} value={value} />;
+
     if (spec.kind === 'hue-pad') {
       return pair ? (
         <HuePadField paramKey={spec.key} amountKey={pair.amountKey} hue={number} amount={pair.amount}

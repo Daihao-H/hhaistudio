@@ -18,7 +18,11 @@
  */
 import { EFFECT_IDS, defaultOf } from './defaults.ts';
 import { colorPointsOf, hueTint, WHEEL_GAIN } from './color-tables.ts';
+import { decodeCurve, normalizeCurve, type CurvePoint } from './curves.ts';
 import type { EffectInstance, EffectParamValue, ExportStep } from './model.ts';
+
+/** i18n key for the curve approximation note; the card and the export step read the same sentence. */
+export const CURVES_NOTE_KEY = 'effects.color.curves.approxNote';
 
 /** Read one of an instance's numbers, falling back to the registered default. */
 type Read = (key: string) => number;
@@ -35,8 +39,10 @@ const clamp = (v: number, lo: number, hi: number): number => Math.max(lo, Math.m
 /** Three decimals at most: an ffmpeg argument, not a float's full expansion. */
 const num = (v: number): string => String(Math.round(v * 1000) / 1000);
 
-/** One effect's filter, from the numbers the instance carries. */
-type Mapping = (read: Read) => { op: string; params: Record<string, unknown>; filter: string };
+/** One effect's filter, from the numbers and strings the instance carries. Numeric effects ignore the second argument. */
+type Mapping = (read: Read, params: Record<string, EffectParamValue>) => {
+  op: string; params: Record<string, unknown>; filter: string; note?: string;
+};
 
 /**
  * The table. A key with no entry, or one listed in UNSUPPORTED_REASONS, has no filter; every other id in it does.
@@ -126,6 +132,39 @@ const MAPPINGS: Readonly<Record<string, Mapping>> = {
       filter: `colorbalance=${options}`,
     };
   },
+  /*
+   * M3-3: the four grading curves as ffmpeg's `curves` filter. A capability/plan string only — the registered adapter
+   * stays `cssBakedAdapter()`, and the renderer never consumes ffmpeg steps. Points come from the same normaliser the
+   * preview uses, so a hand-edited document cannot hand ffmpeg a duplicate or decreasing x (which it rejects hard).
+   * The option is `m=` (master), never `all=`: ffmpeg applies `all` as an override of r/g/b, while `m` composes after
+   * them, which is the order the preview uses. An absent curve writes no key (master defaults to identity), but the raw
+   * strings are kept in params so no control point is silently lost.
+   */
+  [EFFECT_IDS.colorCurves]: (_read, params) => {
+    const pointString = (key: string): string | null => {
+      const raw = params[key];
+      if (typeof raw !== 'string' || !raw.trim()) return null;
+      const decoded = decodeCurve(raw);
+      if (!decoded) return null;
+      const norm = normalizeCurve(decoded as CurvePoint[]);
+      return norm.map((point) => `${num(point.x)}/${num(point.y)}`).join(' ');
+    };
+    const entries: string[] = [];
+    for (const [flag, key] of [['m', 'master'], ['r', 'red'], ['g', 'green'], ['b', 'blue']] as const) {
+      const points = pointString(key);
+      if (points) entries.push(`${flag}='${points}'`);
+    }
+    entries.push('interp=pchip');
+    return {
+      op: 'curves',
+      params: {
+        master: params.master ?? '', red: params.red ?? '',
+        green: params.green ?? '', blue: params.blue ?? '',
+      },
+      filter: `curves=${entries.join(':')}`,
+      note: CURVES_NOTE_KEY,
+    };
+  },
   [EFFECT_IDS.gaussian]: (read) => {
     const sigma = clamp(read('amount') / 2, 0.1, 40);
     return { op: 'gblur', params: { sigma }, filter: `gblur=sigma=${num(sigma)}` };
@@ -174,8 +213,8 @@ export function hasFfmpegMapping(effectId: string): boolean {
 export function ffmpegStepOf(inst: EffectInstance): ExportStep | null {
   const mapping = MAPPINGS[inst.effectId];
   if (!mapping) return null;
-  const { op, params, filter } = mapping(reader(inst.effectId, inst.params));
-  return { effectId: inst.effectId, op, params, filter };
+  const { op, params, filter, note } = mapping(reader(inst.effectId, inst.params), inst.params);
+  return { effectId: inst.effectId, op, params, filter, ...(note ? { note } : {}) };
 }
 
 /** An export adapter for a supported effect: what the registry's `export` field holds. */

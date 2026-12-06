@@ -30,6 +30,7 @@ export const EFFECT_IDS = {
   /* P1: grading — a primary correction, three colour wheels and an imported LUT. */
   colorPrimary: 'color.primary',
   colorWheels: 'color.wheels',
+  colorCurves: 'color.curves',
   colorLut: 'color.lut',
   colorKey: 'keying.color',
   /* E-14: the AI cut-out card; the backend task channel lands with D-13. */
@@ -72,6 +73,8 @@ export const DEFAULT_PARAMS: Readonly<Record<string, Readonly<Record<string, Eff
     /* M3-2: one luma offset per zone; neutral at 0 on all three */
     shadowLuma: 0, midLuma: 0, highLuma: 0,
   },
+  /* M3-3: four grading curves, encoded as ffmpeg point strings; empty is the identity */
+  [EFFECT_IDS.colorCurves]: { master: '', red: '', green: '', blue: '' },
   /* the encoded LUT is the only string param in the document; 100 % is neutral for the mix */
   [EFFECT_IDS.colorLut]: { lut: '', strength: 100 },
   [EFFECT_IDS.colorKey]: { keyColor: '#00ff00', tolerance: 40, softness: 10, spill: 50 },

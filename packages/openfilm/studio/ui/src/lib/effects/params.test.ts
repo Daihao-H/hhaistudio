@@ -95,3 +95,34 @@ test('M3-2: wheel luma is clamped to its -100…100 range and snapped to whole s
     assert.equal(clampParam('nonsense', spec), 0, `${key} falls back to its neutral default`);
   }
 });
+
+test('M3-3: a curve string is kept verbatim; a malformed one falls back to the empty default', () => {
+  const curves = effectDefOf(EFFECT_IDS.colorCurves)!;
+  const spec = curves.params.find((one) => one.key === 'master')!;
+  assert.equal(spec.kind, 'curve', 'a curve is its own parameter kind');
+  assert.equal(spec.default, '');
+  const valid = '0/0 0.5/0.8 1/1';
+  assert.equal(clampParam(valid, spec), valid, 'a legal curve survives unchanged');
+  assert.equal(clampParam(`  ${valid}  `, spec), valid, 'surrounding whitespace is trimmed, points are not rewritten');
+  assert.equal(clampParam('', spec), '', 'the empty string means no curve and is legal');
+  assert.equal(clampParam('garbage', spec), '', 'a malformed string falls back to the default');
+  assert.equal(clampParam('2/0 1/1', spec), '', 'coordinates outside the unit square are rejected');
+  assert.equal(clampParam(42, spec), '', 'a non-string never becomes a curve');
+});
+
+test('M3-3: curves read and write through the same default-aware helpers', () => {
+  const curves = effectDefOf(EFFECT_IDS.colorCurves)!;
+  const valid = '0/0 0.25/0.1 1/1';
+  const instance: EffectInstance = {
+    id: 'c', effectId: EFFECT_IDS.colorCurves, enabled: true,
+    params: { master: valid, red: 'garbage' },
+  };
+  assert.deepEqual(paramsWithDefaults(instance, curves), {
+    master: valid, red: '', green: '', blue: '',
+  }, 'missing channels read as empty and a bad one reads as empty');
+  assert.deepEqual(paramsForWrite(instance, curves), { master: valid },
+    'only the real curve is written; the malformed one is dropped');
+  assert.deepEqual(normalizeParams({ master: valid, blue: 'garbage' }, curves), {
+    master: valid, blue: '',
+  });
+});

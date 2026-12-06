@@ -4334,6 +4334,15 @@ export const en = {
     color: {
       primary: { title: 'Primary correction', description: 'Even out the picture with temperature, tint, exposure, contrast and saturation.', icon: 'SlidersHorizontal' },
       wheels: { title: 'Color wheels', description: 'Tint the shadows, midtones and highlights separately.', icon: 'Palette' },
+      curves: {
+        title: 'RGB curves',
+        description: 'Shape the master and the red, green and blue channels separately. Each point maps an input level to an output level.',
+        icon: 'Spline',
+        approxNote: 'The preview is a 17-point piecewise-linear approximation; the export bakes the same CSS as the preview, and the ffmpeg curves string is only a capability or NLE-plan reference.',
+        channel: { rgb: 'RGB', r: 'R', g: 'G', b: 'B' },
+        points: '{count} points',
+        linear: 'Linear',
+      },
       lut: { title: 'LUT', description: 'Import a .cube lookup table. Approximated by a color matrix and gray-axis curves: close to, but not identical with, a desktop 3D LUT.', icon: 'Layers' },
       whiteBalance: {
         pick: 'Pick neutral white from the screen',
@@ -4420,6 +4429,10 @@ export const en = {
       shadowLuma: 'Shadow luma',
       midLuma: 'Midtone luma',
       highLuma: 'Highlight luma',
+      master: 'Master curve',
+      red: 'Red curve',
+      green: 'Green curve',
+      blue: 'Blue curve',
       strength: 'Strength',
       lut: 'LUT file',
       blackPoint: 'Black point',

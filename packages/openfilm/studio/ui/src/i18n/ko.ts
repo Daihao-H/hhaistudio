@@ -3375,6 +3375,15 @@ export const ko: Words = {
     step: { rename: '효과 인스턴스 이름 변경', animation: '효과 애니메이션 전환', keyframe: '효과 키프레임 변경' },
     keyframe: { notAnimatable: '이 매개변수는 애니메이션할 수 없습니다', noFrames: '애니메이션을 전환하기 전에 키프레임을 추가하세요' },
     color: {
+      curves: {
+        title: 'RGB 곡선',
+        description: '마스터와 빨강, 초록, 파랑 채널을 각각 조정합니다. 각 점은 입력 레벨을 출력 레벨로 매핑합니다.',
+        icon: 'Spline',
+        approxNote: '미리보기는 17점 구간 선형 근사입니다. 내보내기는 미리보기와 같은 CSS를 굽고, ffmpeg curves 문자열은 기능 표기 또는 NLE 계획 참고용입니다.',
+        channel: { rgb: 'RGB', r: 'R', g: 'G', b: 'B' },
+        points: '{count}개 점',
+        linear: '선형',
+      },
       whiteBalance: {
         pick: '화면에서 중성 흰색 선택',
         note: '포인터 아래 화면 픽셀을 사용합니다. 미리보기 프레임의 정확한 샘플은 아닙니다.',
@@ -3390,6 +3399,7 @@ export const ko: Words = {
     param: {
       blackPoint: '검은 레벨', whitePoint: '흰 레벨', highlight: '하이라이트', shadow: '섀도',
       shadowLuma: '섀도 휘도', midLuma: '중간톤 휘도', highLuma: '하이라이트 휘도',
+      master: '마스터 곡선', red: '빨강 곡선', green: '초록 곡선', blue: '파랑 곡선',
     },
     adjust: {
       highlights: { title: '하이라이트', description: '밝기와 대비로 가장 밝은 영역을 끌어올리는 근사 조정입니다.', icon: 'Sun' },

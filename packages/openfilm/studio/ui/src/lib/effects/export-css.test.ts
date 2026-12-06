@@ -115,6 +115,24 @@ test('M3-2: a wheel luma is baked into the same CSS the preview paints', () => {
   assert.equal(fxCssForFilm(film).length, 1, 'the film-level bake carries the luma clip');
 });
 
+test('M3-3: grading curves are baked into the same CSS the preview paints', () => {
+  const withCurves = (params: Record<string, string>) => ({
+    id: 'v', src: 'a.mp4', style: '',
+    fx: chain([{ id: 'i', effectId: EFFECT_IDS.colorCurves, params, enabled: true }]),
+  });
+  /* neutral or absent curves change nothing, so they are not baked at all */
+  assert.equal(fxPatchOf(withCurves({}), 'video'), null);
+  assert.equal(fxPatchOf(withCurves({ master: '', red: '', green: '', blue: '' }), 'video'), null);
+  assert.equal(fxPatchOf(withCurves({ master: '0/0 1/1' }), 'video'), null, 'a written diagonal is still the identity');
+  /* a shaped curve produces the feComponentTransfer part the preview and export share */
+  const patch = fxPatchOf(withCurves({ master: '0/0 0.5/0.8 1/1' }), 'video');
+  assert.ok(patch, 'a graded curve yields a patch');
+  assert.match(patch!.set.filter ?? '', /data:image\/svg\+xml/);
+  assert.match(patch!.set.filter ?? '', /feComponentTransfer/);
+  const film = { tracks: [{ clips: [withCurves({ red: '0/0 0.5/0.3 1/1' })] }] };
+  assert.equal(fxCssForFilm(film).length, 1, 'the film-level bake carries the curve clip');
+});
+
 test('media kind follows the clip source, so preview adapters read the same context', () => {
   assert.equal(clipMediaKind({ src: 'a.mp4' }), 'video');
   assert.equal(clipMediaKind({ src: 'bed.mp3' }), 'audio');

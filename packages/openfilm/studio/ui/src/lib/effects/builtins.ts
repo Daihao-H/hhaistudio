@@ -7,7 +7,8 @@
  * ever needs the barrel.
  */
 import { EFFECT_IDS, defaultOf } from './defaults.ts';
-import { lutPart, primaryPart, wheelsPart } from './color-filter.ts';
+import { curvesPart, lutPart, primaryPart, wheelsPart } from './color-filter.ts';
+import { decodeCurve } from './curves.ts';
 import { tonalSteps } from './tonal.ts';
 import { colorKeyPart, isColorKeyColor } from './color-key.ts';
 import { numberParam, stringParam } from './params.ts';
@@ -275,6 +276,36 @@ export function registerBuiltins(): void {
     ],
     appliesTo: picture,
     preview: colorPreview((params) => lutPart(stringParam(params, 'lut', ''), numberParam(params, 'strength', 100))),
+    export: cssBakedAdapter(),
+  });
+  /*
+   * M3-3: one card with four grading curves. Each curve is an ffmpeg-style point string in a `curve` parameter — that
+   * kind is not numeric, so it is non-animatable by isAnimatableParam, which is correct: the preview is a baked SVG
+   * table and cannot interpolate its tableValues over time. The export is CSS-baked; the ffmpeg `curves` string lives
+   * in ffmpeg-map as a capability/plan reading only.
+   */
+  registerEffect({
+    id: EFFECT_IDS.colorCurves,
+    category: 'color',
+    title: 'effects.color.curves.title',
+    description: 'effects.color.curves.description',
+    icon: 'effects.color.curves.icon',
+    params: [
+      spec(EFFECT_IDS.colorCurves, 'master', 'effects.param.master', 'curve', {
+        validateCurve: (value) => value === '' || decodeCurve(value) !== null,
+      }),
+      spec(EFFECT_IDS.colorCurves, 'red', 'effects.param.red', 'curve', {
+        validateCurve: (value) => value === '' || decodeCurve(value) !== null,
+      }),
+      spec(EFFECT_IDS.colorCurves, 'green', 'effects.param.green', 'curve', {
+        validateCurve: (value) => value === '' || decodeCurve(value) !== null,
+      }),
+      spec(EFFECT_IDS.colorCurves, 'blue', 'effects.param.blue', 'curve', {
+        validateCurve: (value) => value === '' || decodeCurve(value) !== null,
+      }),
+    ],
+    appliesTo: picture,
+    preview: colorPreview(curvesPart),
     export: cssBakedAdapter(),
   });
 
