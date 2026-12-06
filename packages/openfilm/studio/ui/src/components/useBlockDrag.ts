@@ -65,7 +65,7 @@ import { crossfadeOverlapOf, type CrossfadeFactsOf } from '@/lib/crossfade-place
  * What a press on the timeline does: move a clip, trim one of its edges, or change its speed by one of its edges (the
  * clip toolbar's Speed: the clip keeps its source, its length follows the edge; lib/clip-speed).
  */
-export type GestureMode = DragMode | 'speed-start' | 'speed-end';
+export type GestureMode = DragMode | 'speed-start' | 'speed-end' | 'slip';
 
 /**
  * The tracks as places to drop. `except` are the clips in hand (the dragged one and the selection moving with it):
@@ -93,7 +93,7 @@ function dropLanesOf(lanes: readonly TimelineTrack[], except: readonly string[])
 
 /** What the label beside the pointer says while trimming or changing a speed. */
 export interface GestureTip {
-  kind: 'trim' | 'ripple' | 'speed';
+  kind: 'trim' | 'ripple' | 'slip' | 'speed';
   /** The clip's speed now, for a speed. */
   speed?: number;
   /** How far the edge, the cut, the content or the clip moved (film ms). */
@@ -168,7 +168,7 @@ export interface BlockDrag {
    * Keyboard shortcuts, ⌥ by default) copies, and may be pressed or let go mid-drag. ⇧ on a move over taken time lies the
    * clips over it, ⇧ on an edge trims into the neighbor. ⌥ held pauses snapping for the gesture.
    */
-  start: (e: React.PointerEvent, block: TimelineBlock, mode: GestureMode, selected?: readonly string[]) => void;
+  start: (e: React.PointerEvent, block: TimelineBlock, mode: GestureMode, selected?: readonly string[], opts?: { ripple?: boolean }) => void;
   /** Whether a clip can move / be trimmed: decides handles and cursors. */
   can: (block: TimelineBlock) => { move: boolean; resize: boolean };
   dismissError: () => void;
@@ -198,8 +198,9 @@ function opensOf(
 /** The history label of a gesture, naming the clip (see OperationHistory's stepText). */
 function stepOf(mode: GestureMode, ripple: boolean, clipId: string): string {
   const key = mode === 'move' ? 'history.stepMoved'
-    : mode === 'speed-start' || mode === 'speed-end' ? 'history.stepSpeed'
-      : ripple ? 'history.stepRippleTrimmed' : 'history.stepTrimmed';
+    : mode === 'slip' ? 'history.stepSlipped'
+      : mode === 'speed-start' || mode === 'speed-end' ? 'history.stepSpeed'
+        : ripple ? 'history.stepRippleTrimmed' : 'history.stepTrimmed';
   return `${key}|${clipId}`;
 }
 
@@ -278,11 +279,12 @@ export function useBlockDrag(opts: {
     block: TimelineBlock,
     mode: GestureMode,
     selected?: readonly string[],
+    opts?: { ripple?: boolean },
   ) => {
     if (e.button !== 0) return;
     if (mode.startsWith('speed-') && block.speedCurve?.length) return;
     const able = can(block);
-    if (mode === 'move' ? !able.move : !able.resize) return;
+    if (mode === 'move' || mode === 'slip' ? !able.move : !able.resize) return;
 
     cancelGesture.current?.();
     setError(null);
@@ -304,7 +306,9 @@ export function useBlockDrag(opts: {
     const grabMs = block.startMs + (startX - pointerTarget.getBoundingClientRect().left) / pxPerMs;
     /* a speed's edge goes where a trim's would; then the clip keeps its source instead of its speed */
     const speedEdge: 'start' | 'end' | null = mode === 'speed-start' ? 'start' : mode === 'speed-end' ? 'end' : null;
-    const edgeMode: DragMode = mode === 'speed-start' ? 'trim-start' : mode === 'speed-end' ? 'trim-end' : mode;
+    /* a slip is measured like a trim for the threshold and the source fences, but keeps the clip where it is */
+    const edgeMode: DragMode = mode === 'speed-start' ? 'trim-start'
+      : mode === 'speed-end' ? 'trim-end' : mode === 'slip' ? 'trim-start' : mode;
     const geom: Block = { id: block.id, startMs: block.startMs, endMs: block.endMs };
     /* a trim also leaves out where the dragged edge is now: with clips end to end the neighbor's edge sits right
        there and would hold the edge in place (see snapTargetsFor) */
@@ -342,8 +346,9 @@ export function useBlockDrag(opts: {
     const snapCache = new Map<string, SnapTarget[]>();
     /* a trim stops at the neighbors on the clip's own track (every row of it) */
     const fence = edgeMode === 'trim-start' || edgeMode === 'trim-end' ? trimFence(geom, singleLanes[homeLaneIndex]?.occupied ?? []) : undefined;
-    /* on the main track with the magnet a trim ripples: what follows moves with the edge */
-    const ripple = magnetOn(model, homeLane?.docIndex, prefs.magnet) && (edgeMode === 'trim-start' || edgeMode === 'trim-end');
+    /* the tool can force a ripple; otherwise the main track's magnet decides, and only for a real trim */
+    const ripple = (opts?.ripple ?? magnetOn(model, homeLane?.docIndex, prefs.magnet))
+      && (edgeMode === 'trim-start' || edgeMode === 'trim-end');
 
     let dragging = false;
     /* A horizontal drag keeps its row until the pointer deliberately travels vertically. Once unlocked, the pointer
@@ -449,6 +454,26 @@ export function useBlockDrag(opts: {
             kind: 'speed', speed, deltaMs: endMs - startMs - (geom.endMs - geom.startMs), lengthMs: endMs - startMs,
             atMs: speedEdge === 'end' || ripple ? endMs : startMs, lane: homeLaneIndex,
           },
+        };
+        setPreview(last);
+        return;
+      }
+
+      if (mode === 'slip') {
+        /* a slip moves the footage inside clips that stay put. planEdges clamps the shared amount to what every
+           source allows, so no clip's in/out window is pushed past the end of its media (lib/timeline-edit). */
+        const plan = planEdges(m, ids.map((id) => ({ id, kind: 'slip' as const })), deltaMs, switchesOf(p));
+        lastPlan = plan;
+        document.body.style.cursor = 'grabbing';
+        last = {
+          ...base,
+          startMs: geom.startMs,
+          endMs: geom.endMs,
+          landStartMs: geom.startMs,
+          landEndMs: geom.endMs,
+          snappedTo: null,
+          ghosts: ghostsOf(plan, new Set([block.id])),
+          tip: { kind: 'slip', deltaMs: plan.deltaMs, atMs: geom.endMs, lane: homeLaneIndex },
         };
         setPreview(last);
         return;
@@ -808,8 +833,10 @@ export function useBlockDrag(opts: {
         return;
       }
       const commit = latest.current.onCommit;
-      /* it cannot go here, or it changes nothing: nothing is written, the clip goes back */
-      if (!last.droppable || !lastPlan?.ops.length || !commit) {
+      /* it cannot go here, or it changes nothing: nothing is written, the clip goes back. A slip needs at least a
+         millisecond of real content movement — dragging by a pixel must not add an undo step for no edit. */
+      const slipTooSmall = mode === 'slip' && Math.abs(last.tip?.deltaMs ?? 0) < 1;
+      if (!last.droppable || slipTooSmall || !lastPlan?.ops.length || !commit) {
         setPreview(null);
         return;
       }

@@ -15,6 +15,7 @@ import React from 'react';
 import { flushSync } from 'react-dom';
 import { compoundFolder } from '../../../server/compound.mjs';
 import {
+  ArrowLeftRight,
   ArrowUpRight,
   Brush,
   Check,
@@ -26,6 +27,7 @@ import {
   EyeOff,
   Film,
   Gauge,
+  Hand,
   ListRestart,
   Lock,
   LockOpen,
@@ -37,8 +39,9 @@ import {
   MousePointer2,
   Play,
   Redo2,
+  Shapes,
+  Type,
   Scissors,
-  SplitSquareHorizontal,
   Trash2,
   Undo2,
   X,
@@ -133,6 +136,18 @@ import { makeTimeRemap, sampleTimeRemap, timeRemapDuration } from '../../../../s
 import { timeRemapBlockEligibility, timeRemapSourceLength } from '@/lib/time-remap-overlay.ts';
 import { swapPreviewKey } from '@/lib/swap-intent';
 import type { PlacementPreview } from '@/lib/timeline/placement-ops';
+import {
+  availableTools,
+  cursorOf,
+  nextTool,
+  toolGesture,
+  toolOfAction,
+  toolScopeKey,
+  TOOLS,
+  trackRangeAt,
+  type TimelineTool,
+  type ToolMeta,
+} from '@/lib/timeline/tools';
 import { THUMB_CELL_PX } from '@/lib/thumb-cache';
 import { switchesOf, useTimelinePrefs, writeTimelinePref } from '@/lib/timeline-prefs';
 import { copyRemapToClipboard, useTimeRemapClipboard } from '@/lib/time-remap-clipboard';
@@ -1435,9 +1450,19 @@ export const Timeline = React.memo(function Timeline({
   const playheadMove = React.useRef<((x: number) => void) | null>(null);
   /** When the time was last told upward (see SCRUB_TELL_MS). */
   const lastTold = React.useRef(0);
-  /* select / split / brush: a mode, because a rough cut or a brush run is a dozen actions in a row */
-  const [selectedMode, setMode] = React.useState<TimelineMode>('select');
-  const mode = onSplit || onBrushPlace || (onKeyframeEdit && keyframeClipOf) ? selectedMode : 'select';
+  /* One tool state for the whole timeline: the authorization table (lib/timeline/tools) says what each press does. */
+  const [selectedMode, setMode] = React.useState<TimelineTool>('select');
+  const captionRow = tracks.find((track) => track.captions)?.captions;
+  const canText = Boolean(captionRow && onAddCaption);
+  const tools = React.useMemo(
+    () => availableTools({
+      split: Boolean(onSplit), brush: Boolean(onBrushPlace),
+      pen: Boolean(onKeyframeEdit && keyframeClipOf), text: canText,
+    }),
+    [onSplit, onBrushPlace, onKeyframeEdit, keyframeClipOf, canText],
+  );
+  /* a capability can disappear (a clip is deselected, a caption track is removed): never leave a tool that cannot act */
+  const mode: TimelineTool = tools.includes(selectedMode) ? selectedMode : 'select';
   const [brushAsset, setBrushAsset] = React.useState<ResourceDragItem | null>(null);
   const [brushGhosts, setBrushGhosts] = React.useState<readonly { startMs: number; endMs: number; laneIndex: number }[] | null>(null);
   const brushCancelRef = React.useRef<(() => void) | null>(null);
@@ -2437,6 +2462,48 @@ export const Timeline = React.memo(function Timeline({
   }, [playable, hasLanes, playheadGapPx, startScrub]);
 
   /**
+   * The hand tool pans the scroller with a left press: the same map gesture as a right drag, but it owns the press, so
+   * it neither seeks nor selects nor writes anything. The pointer is captured on `.tl-scroll`, not on a clip.
+   */
+  const startHandPan = React.useCallback((e: React.PointerEvent) => {
+    if (e.button !== 0 || mode !== 'hand') return;
+    const el = scrollRef.current;
+    if (!el) return;
+    e.preventDefault();
+    /* the capture handler owns the press: clips and empty lanes must not also act on it */
+    e.stopPropagation();
+    const pointerId = e.pointerId;
+    const startX = e.clientX;
+    const startY = e.clientY;
+    const fromLeft = el.scrollLeft;
+    const fromTop = el.scrollTop;
+    const oldCursor = document.body.style.cursor;
+    const oldSelect = document.body.style.userSelect;
+    try { el.setPointerCapture(pointerId); } catch { /* Detached. */ }
+    document.body.style.cursor = 'grabbing';
+    document.body.style.userSelect = 'none';
+    const move = (ev: PointerEvent): void => {
+      if (ev.pointerId !== pointerId) return;
+      el.scrollLeft = Math.max(0, Math.min(Math.max(0, el.scrollWidth - el.clientWidth), fromLeft - (ev.clientX - startX)));
+      el.scrollTop = Math.max(0, Math.min(Math.max(0, el.scrollHeight - el.clientHeight), fromTop - (ev.clientY - startY)));
+    };
+    const up = (ev: Event): void => {
+      if ('pointerId' in ev && ev.pointerId !== pointerId) return;
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      window.removeEventListener('pointercancel', up);
+      window.removeEventListener('blur', up);
+      document.body.style.cursor = oldCursor;
+      document.body.style.userSelect = oldSelect;
+      try { if (el.hasPointerCapture(pointerId)) el.releasePointerCapture(pointerId); } catch { /* Detached. */ }
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+    window.addEventListener('pointercancel', up);
+    window.addEventListener('blur', up);
+  }, [mode]);
+
+  /**
    * A right press dragged in the track area pans it (a hand over a map): sideways the timeline's scrollLeft, up and
    * down the rows' scrollTop. Under the 4 px threshold nothing pans, so a right click still opens its menu (clips,
    * empty space, a track head); past it the menus stay shut until the button is let go (see pannedJustNow). It changes
@@ -2513,7 +2580,7 @@ export const Timeline = React.memo(function Timeline({
    * (MIN_BLOCK_MS from either end, unlocked; the same rule as the click): seeing the line means the cut will happen.
    */
   const splitSpots = React.useMemo(() => {
-    if (mode !== 'split') return null;
+    if (mode !== 'razor') return null;
     const out = new Map<string, { fromMs: number; toMs: number }>();
     for (const tr of tracks) {
       if (tr.locked) continue;
@@ -2959,8 +3026,9 @@ export const Timeline = React.memo(function Timeline({
   }, [onSplit, splitting, tracks]);
 
   /**
-   * The tool keys: A / V select, B splits, R brushes, U pens (by default; lib/keymap). ⌘B, "cut here", is the editor's
-   * (see TimelineCommands.split). Esc cancels an active brush/pen gesture first, then leaves the tool.
+   * Tool keys: A / V select, ⇧A track, ⇧B ripple, B razor, Y slip, U pen, R brush, H hand, T text, ⇧R shape (by
+   * default; lib/keymap). ⌘B, "cut here", is the editor's (see TimelineCommands.split). Esc cancels a brush/pen
+   * gesture first, then leaves whichever tool is active. An action whose tool is not available does nothing.
    */
   React.useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
@@ -2974,18 +3042,27 @@ export const Timeline = React.memo(function Timeline({
         else setMode('select');
         return;
       }
-      if (!onSplit && !onBrushPlace && !(onKeyframeEdit && keyframeClipOf)) return;
+      if (e.key === 'Escape' && mode !== 'select') {
+        e.preventDefault();
+        setMode('select');
+        return;
+      }
       const action = keyAction(e);
-      if (action !== 'select-mode' && action !== 'split-mode' && action !== 'brush-mode' && action !== 'pen-mode') return;
-      if (action === 'split-mode' && !onSplit) return;
-      if (action === 'brush-mode' && !onBrushPlace) return;
-      if (action === 'pen-mode' && !(onKeyframeEdit && keyframeClipOf)) return;
+      /* the four keys Studio had keep their explicit meaning; the six new ones read the shared tool table */
+      const legacy = action === 'select-mode' ? 'select'
+        : action === 'split-mode' ? 'razor'
+          : action === 'brush-mode' ? 'brush'
+            : action === 'pen-mode' ? 'pen' : null;
+      const tool = legacy ?? toolOfAction(action);
+      if (action !== 'select-mode' && action !== 'split-mode' && action !== 'brush-mode' && action !== 'pen-mode' && !tool) return;
+      /* ⇧A in Premiere is a track selection, not OpenFilm's select: layered() already picked the scheme's key */
+      if (!tool || !tools.includes(tool)) return;
       e.preventDefault();
-      setMode(action === 'split-mode' ? 'split' : action === 'brush-mode' ? 'brush' : action === 'pen-mode' ? 'pen' : 'select');
+      setMode(tool);
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [onSplit, onBrushPlace, onKeyframeEdit, keyframeClipOf, mode]);
+  }, [tools, mode]);
 
   /**
    * The context menu: on a clip, on a selection, or on empty track space. On a clip outside the selection the clip
@@ -3323,6 +3400,33 @@ export const Timeline = React.memo(function Timeline({
     window.addEventListener('pointercancel', cancel);
     window.addEventListener('blur', cancel);
   }, [playable, onBrushPlace, brushAsset, laneHitAtY, tracks, dropAt, msAtClientX, t]);
+
+  /**
+   * Empty lane space: only the gesture the tool is authorized for runs here. Everything else keeps the old
+   * seek / marquee behaviour, and pen keeps its "no marquee" rule.
+   */
+  const startEmptyLanePress = React.useCallback((e: React.PointerEvent) => {
+    const gesture = toolGesture(mode, 'lane-empty');
+    if (gesture === 'pan') { startHandPan(e); return; }
+    if (gesture === 'track-select') {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      const lane = tracks[laneAtY(e.clientY)];
+      const at = Math.max(0, msAtClientX(e.clientX));
+      setSelected(trackRangeAt(lane?.blocks ?? [], at));
+      return;
+    }
+    if (gesture === 'text') {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      if (!captionRow || !onAddCaption) { setNotice(t('timeline.toolUnavailable.text')); return; }
+      const at = Math.max(0, msAtClientX(e.clientX));
+      void onAddCaption(captionRow.src, at).then((err) => { if (err) setNotice(err); });
+      return;
+    }
+    if (gesture === 'paint') { startBrush(e); return; }
+    return mode === 'pen' ? undefined : startMarquee(e);
+  }, [mode, startHandPan, tracks, laneAtY, msAtClientX, setSelected, captionRow, onAddCaption, setNotice, t, startBrush, startMarquee]);
 
   /* what the app's chat points at: read in the memoized rows and heads (they rebuild only when it changes) */
   const chatTrack = chat?.track ?? null;
@@ -4137,19 +4241,19 @@ export const Timeline = React.memo(function Timeline({
                   transform: floating
                     ? `translateY(${drag.preview?.offsetY ?? 0}px)`
                     : undefined,
-                  /* always a pointer (a grab hand would promise a drag some clips cannot do); empty in split mode, where
-                     .tl-blade on the scroller sets the blade and an inline cursor would override it */
-                  cursor: mode === 'split'
+                  /* the active tool's cursor; empty in razor mode, where .tl-blade on the scroller sets the blade and
+                     an inline cursor would override it */
+                  cursor: mode === 'razor'
                     ? undefined
                     : drag.preview?.swapBlocked && (floating || drag.preview.swapTargetId === block.id)
                       ? 'not-allowed'
                       : floating
                         ? (drag.preview?.copying ? 'copy' : 'grabbing')
-                        : 'pointer',
+                        : cursorOf(mode),
                 }}
                 title={trouble ? `${blockTitleOf(block)}\n${t(trouble === 'length' ? 'timeline.noLengthHint' : trouble === 'missing' ? 'timeline.mediaMissingHint' : trouble === 'waiting' ? 'timeline.mediaWaitingHint' : trouble === 'decode' ? 'timeline.mediaCannotPlay' : 'timeline.mediaReconnecting')}` : compound && onEnterCompound ? `${blockTitleOf(block)}\n${t('timeline.compoundOpenHint')}` : onOpenSource && block.src ? `${blockTitleOf(block)}\n${t('timeline.sourceOpenHint')}` : blockTitleOf(block)}
                 onDoubleClick={(e) => {
-                  if (mode === 'split' || mode === 'brush' || mode === 'pen') return;
+                  if (mode === 'razor' || mode === 'brush' || mode === 'pen') return;
                   /* a compound clip opens: its own film, edited as any (a breadcrumb leads back) */
                   if (compound && onEnterCompound) { e.stopPropagation(); onEnterCompound(block); return; }
                   /* any other clip opens its media in the source monitor, the part it uses marked (I / O) */
@@ -4185,10 +4289,14 @@ export const Timeline = React.memo(function Timeline({
                   const inGroup = current.includes(block.id);
                   /* the clip with the clips linked to it (⌥ 点击: this clip alone) */
                   const own = withLinked([block.id], e.altKey);
+                  /* The tool's gesture is the only authority here. A combination the matrix does not allow ends the
+                     press: no tool may fall through to the move drag, and select may not split or slip. */
+                  const gesture = toolGesture(mode, 'clip-body');
+                  if (gesture === null || gesture === 'pan' || gesture === 'text' || gesture === 'shape') return;
                   /* ⌘/Ctrl click: the disc (lib/gesture-intent). ⇧ with it keeps the old add/take-away, and so does a
                      locked track or a project being written — selecting still works there. Either way this returns:
                      falling through would start a drag of 0 px, which collapses the selection (collapseIfClick). */
-                  if ((e.metaKey || e.ctrlKey) && mode !== 'split') {
+                  if ((e.metaKey || e.ctrlKey) && gesture === 'move') {
                     e.preventDefault();
                     const intent = gestureOnPress({
                       domain: 'timeline', hit: 'clip-body', button: 0, mode,
@@ -4207,14 +4315,14 @@ export const Timeline = React.memo(function Timeline({
                       return;
                     }
                   }
-                  if (e.shiftKey && !inGroup && mode !== 'split') {
+                  if (e.shiftKey && !inGroup && gesture === 'move') {
                     const next = [...new Set([...current, ...own])];
                     setSelected(next);
                     if (able.move) drag.start(e, block, 'move', next);
                     return;
                   }
-                  /* split mode: cut where clicked (the clips linked to it too), no need to move the playhead first */
-                  if (mode === 'split') {
+                  /* razor: cut where clicked (the clips linked to it too), no need to move the playhead first */
+                  if (gesture === 'split') {
                     if (!inGroup) setSelected(own);
                     if (track.locked) return;
                     const at = msAtClientX(e.clientX);
@@ -4224,6 +4332,29 @@ export const Timeline = React.memo(function Timeline({
                     void runSplit(tracks.flatMap((tr) => tr.blocks).filter((b) => cut.has(b.id)), at);
                     return;
                   }
+                  if (gesture === 'track-select') {
+                    e.preventDefault();
+                    const row = tracks.find((tr) => tr.lane === track.lane);
+                    setSelected(trackRangeAt(row?.blocks ?? [], msAtClientX(e.clientX)));
+                    return;
+                  }
+                  if (gesture === 'ripple-trim') {
+                    e.preventDefault();
+                    if (!inGroup) setSelected(own);
+                    /* the nearer edge is the one the hand reached for */
+                    const at = msAtClientX(e.clientX);
+                    const edge = at - block.startMs <= block.endMs - at ? 'trim-start' : 'trim-end';
+                    drag.start(e, block, edge, inGroup ? current : own, { ripple: true });
+                    return;
+                  }
+                  if (gesture === 'slip') {
+                    e.preventDefault();
+                    if (!inGroup) setSelected(own);
+                    drag.start(e, block, 'slip', inGroup ? current : own);
+                    return;
+                  }
+                  if (gesture === 'keyframe' || gesture === 'paint') return;
+                  if (gesture !== 'move') return;
                   if (!inGroup) setSelected(own);
                   /* in a group: select it alone or drag the group — known on release */
                   if (inGroup) collapseIfClick(e, block.id);
@@ -4529,7 +4660,7 @@ export const Timeline = React.memo(function Timeline({
                 {/* handles on clips down to 6 px wide (short sounds zoomed out are often a dozen pixels), each never more
                     than a quarter of the clip: the middle half always takes the press that selects or moves it. Pressing
                     one selects the clip too (⌥: alone, and trims it alone) */}
-                {able.resize && width > 6 && !floating && !remapping && mode !== 'pen' ? (
+                {toolGesture(mode, 'clip-trim') !== null && able.resize && width > 6 && !floating && !remapping && mode !== 'pen' ? (
                   <>
                     {able.move ? (
                       <TrimHandle
@@ -4538,7 +4669,7 @@ export const Timeline = React.memo(function Timeline({
                         hit={trimHit(width)}
                         speed={speeding}
                         title={speeding ? t('timeline.speedHandle') : undefined}
-                        onDown={(e) => { e.stopPropagation(); pickForTrim(e, block); drag.start(e, block, speeding ? 'speed-start' : 'trim-start'); }}
+                        onDown={(e) => { e.stopPropagation(); pickForTrim(e, block); drag.start(e, block, speeding ? 'speed-start' : 'trim-start', undefined, mode === 'ripple' ? { ripple: true } : undefined); }}
                       />
                     ) : null}
                     <TrimHandle
@@ -4547,7 +4678,7 @@ export const Timeline = React.memo(function Timeline({
                       hit={trimHit(width)}
                       speed={speeding}
                       title={speeding ? t('timeline.speedHandle') : undefined}
-                      onDown={(e) => { e.stopPropagation(); pickForTrim(e, block); drag.start(e, block, speeding ? 'speed-end' : 'trim-end'); }}
+                      onDown={(e) => { e.stopPropagation(); pickForTrim(e, block); drag.start(e, block, speeding ? 'speed-end' : 'trim-end', undefined, mode === 'ripple' ? { ripple: true } : undefined); }}
                     />
                   </>
                 ) : null}
@@ -5297,6 +5428,7 @@ export const Timeline = React.memo(function Timeline({
       data-speed-mode={speedOn ? '' : undefined}
       data-time-remap-mode={remapOn ? '' : undefined}
       data-pen-mode={mode === 'pen' ? '' : undefined}
+      data-timeline-tool={mode}
       className="relative isolate overflow-hidden flex min-h-0 min-w-0 flex-1 flex-col"
       /* any press here takes focus out of a text field: most presses preventDefault (which also stops the browser's
          own blur), and a focused field would keep eating Space */
@@ -5317,14 +5449,30 @@ export const Timeline = React.memo(function Timeline({
       {/* ── Toolbar: mode (select / split) · undo / redo / history · split · status · the switches · zoom · subtitles ── */}
       <div
         ref={toolbarRef}
+        data-timeline-tool={mode}
         className="@container relative flex h-[34px] shrink-0 items-center gap-1.5 border-b px-2"
         style={{ background: TL.head, borderColor: TL.line }}
       >
-        {onSplit || onBrushPlace || (onKeyframeEdit && keyframeClipOf) ? <>
-          <ModePicker mode={mode} onPick={setMode} canSplit={Boolean(onSplit)} canBrush={Boolean(onBrushPlace)}
-            canPen={Boolean(onKeyframeEdit && keyframeClipOf)} />
-          <span className="mx-0.5 h-4 w-px" style={{ background: TL.line }} />
-        </> : null}
+        <ModePicker
+          mode={mode}
+          onPick={setMode}
+          tools={tools}
+          canSplit={Boolean(onSplit)}
+          canBrush={Boolean(onBrushPlace)}
+          canPen={Boolean(onKeyframeEdit && keyframeClipOf)}
+          canText={canText}
+        />
+        {mode !== 'select' ? (
+          <span
+            data-tool-scope=""
+            title={t(toolScopeKey(mode))}
+            className="max-w-[190px] truncate rounded-[4px] px-1.5 py-0.5 text-[10.5px] leading-4"
+            style={{ color: 'var(--accent)', background: 'var(--accent-soft)' }}
+          >
+            {t(toolScopeKey(mode))}
+          </span>
+        ) : null}
+        <span className="mx-0.5 h-4 w-px" style={{ background: TL.line }} />
 
         {history ? (
           <>
@@ -5611,14 +5759,19 @@ export const Timeline = React.memo(function Timeline({
             }}
             /* capture phase: a press on the playhead line goes to the scrub before clips and marquee (grabPlayhead);
                a right press may become a pan outside brush mode; move / leave only manage the cursor */
-            onPointerDownCapture={(e) => { grabPlayhead(e); if (mode !== 'brush') startPan(e); }}
+            onPointerDownCapture={(e) => {
+              /* the hand tool owns the press: no playhead grab, no right-drag pan, no clip gesture */
+              if (mode === 'hand') { startHandPan(e); return; }
+              grabPlayhead(e);
+              if (mode !== 'brush') startPan(e);
+            }}
             onPointerMove={(e) => { hotPlayhead(e); aimBlade(e); }}
             onPointerLeave={() => { coldPlayhead(); hideBlade(); }}
             /* no rubber-band: a ruler that bounces makes people think they dragged wrong */
             className={`tl-scroll absolute inset-0 overflow-y-auto overflow-x-hidden overscroll-none bg-transparent${
-              mode === 'split' ? ' tl-blade' : ''
+              mode === 'razor' ? ' tl-blade' : ''
             }`}
-            style={mode === 'brush' || mode === 'pen' ? { cursor: 'crosshair' } : undefined}
+            style={mode === 'brush' || mode === 'pen' ? { cursor: 'crosshair' } : { cursor: cursorOf(mode) }}
           >
             {!hasLanes && !landings.length ? (
               /* empty timeline: a dashed drop hint. Drops are handled on the whole right column, so dropping on the
@@ -5645,7 +5798,7 @@ export const Timeline = React.memo(function Timeline({
                 style={{
                   width: trackPx, minWidth: '100%', minHeight: '100%', paddingTop: padTop, paddingBottom: TL_VPAD,
                 }}
-                onPointerDown={(e) => mode === 'brush' ? startBrush(e) : mode === 'pen' ? undefined : startMarquee(e)}
+                onPointerDown={startEmptyLanePress}
               >
                 {rows}
                 {brushGhosts?.length ? (
@@ -5727,7 +5880,7 @@ export const Timeline = React.memo(function Timeline({
                   />
                 ) : null}
                 {/* the blade (positioned by aimBlade): white with a dark halo so it shows on every clip color */}
-                {mode === 'split' ? (
+                {mode === 'razor' ? (
                   <div
                     ref={bladeRef}
                     aria-hidden
@@ -6175,36 +6328,70 @@ function ToolButton({
   );
 }
 
-/** What the pointer does on the timeline. */
-export type TimelineMode = 'select' | 'split' | 'brush' | 'pen';
+/** Legacy name for callers of the old four-mode API. `split` was the razor tool; the state itself is `TimelineTool`. */
+export type TimelineMode = 'select' | 'split' | 'brush' | 'pen' | TimelineTool;
 
-/**
- * Select / split / brush — a button and a dropdown. Split and brush are modes, not only buttons: a rough cut or a
- * brush run is a dozen actions in a row.
- */
+interface ToolItem {
+  id: TimelineTool;
+  label: string;
+  action: ToolMeta['action'];
+  key: string | undefined;
+  icon: React.ReactNode;
+  disabled: boolean;
+  reason: string;
+}
+
+/** All ten tools in one picker, with the unavailable ones shown and explained rather than hidden. */
 function ModePicker({
-  mode, onPick, canSplit, canBrush, canPen,
-}: { mode: TimelineMode; onPick: (m: TimelineMode) => void; canSplit: boolean; canBrush: boolean; canPen: boolean }) {
+  mode, onPick, tools, canSplit, canBrush, canPen, canText,
+}: {
+  mode: TimelineTool;
+  onPick: (m: TimelineTool) => void;
+  tools: readonly TimelineTool[];
+  canSplit: boolean;
+  canBrush: boolean;
+  canPen: boolean;
+  canText: boolean;
+}) {
   const t = useT();
   const keyHint = useKeyHint();
   const [open, setOpen] = React.useState(false);
+  const missing: Partial<Record<TimelineTool, boolean>> = {
+    razor: !canSplit, brush: !canBrush, pen: !canPen, text: !canText,
+  };
+  const unavailable = (id: TimelineTool): string => {
+    const meta = TOOLS.find((tool) => tool.id === id);
+    return meta?.reasonKey ? t(meta.reasonKey) : '';
+  };
+  const item = (id: TimelineTool, label: string, action: ToolItem['action'], icon: React.ReactNode): ToolItem => ({
+    id, label, action, icon, key: keyHint(action),
+    disabled: missing[id] === true || !tools.includes(id),
+    reason: unavailable(id),
+  });
 
-  const items: { id: TimelineMode; label: string; key: string | undefined; icon: React.ReactNode }[] = [
-    { id: 'select', label: t('timeline.modeSelect'), key: keyHint('select-mode'), icon: <MousePointer2 size={16} /> },
-    ...(canSplit ? [{ id: 'split' as const, label: t('timeline.modeSplit'), key: keyHint('split-mode'), icon: <SplitSquareHorizontal size={16} /> }] : []),
-    ...(canBrush ? [{ id: 'brush' as const, label: t('timeline.modeBrush'), key: keyHint('brush-mode'), icon: <Brush size={16} /> }] : []),
-    ...(canPen ? [{ id: 'pen' as const, label: t('timeline.modePen'), key: keyHint('pen-mode'), icon: <PenTool size={16} /> }] : []),
+  const items: ToolItem[] = [
+    item('select', t('timeline.modeSelect'), 'select-mode', <MousePointer2 size={16} />),
+    item('track', t('timeline.modeTrack'), 'track-mode', <Layers size={16} />),
+    item('ripple', t('timeline.modeRipple'), 'ripple-mode', <ListRestart size={16} />),
+    { id: 'razor', label: t('timeline.modeSplit'), action: 'split-mode', key: keyHint('split-mode'), icon: <Scissors size={16} />, disabled: !canSplit || !tools.includes('razor'), reason: unavailable('razor') },
+    item('slip', t('timeline.modeSlip'), 'slip-mode', <ArrowLeftRight size={16} />),
+    { id: 'pen' as const, label: t('timeline.modePen'), action: 'pen-mode', key: keyHint('pen-mode'), icon: <PenTool size={16} />, disabled: !canPen || !tools.includes('pen'), reason: unavailable('pen') },
+    { id: 'brush' as const, label: t('timeline.modeBrush'), action: 'brush-mode', key: keyHint('brush-mode'), icon: <Brush size={16} />, disabled: !canBrush || !tools.includes('brush'), reason: unavailable('brush') },
+    item('hand', t('timeline.modeHand'), 'hand-mode', <Hand size={16} />),
+    item('text', t('timeline.modeText'), 'text-mode', <Type size={16} />),
+    item('shape', t('timeline.modeShape'), 'shape-mode', <Shapes size={16} />),
   ];
   const current = items.find((i) => i.id === mode) ?? items[0]!;
-  const next = mode === 'select' ? items.find((i) => i.id !== 'select')?.id ?? 'select' : 'select';
+  const next = nextTool(mode, tools);
+  const nextItem = items.find((i) => i.id === next) ?? current;
 
   return (
     <div className="relative flex items-center">
       {/* the cursor, blade and brush ghosts already say which mode is on; the tooltip names the mode it switches to. */}
       <ToolButton
         onClick={() => onPick(next)}
-        label={t(`timeline.mode${next === 'split' ? 'Split' : next === 'brush' ? 'Brush' : next === 'pen' ? 'Pen' : 'Select'}`)}
-        hint={keyHint(next === 'split' ? 'split-mode' : next === 'brush' ? 'brush-mode' : next === 'pen' ? 'pen-mode' : 'select-mode')}
+        label={nextItem.label}
+        hint={keyHint(nextItem.action)}
       >
         {current.icon}
       </ToolButton>
@@ -6228,23 +6415,26 @@ function ModePicker({
         }
       >
         <div
-          className="min-w-[150px] rounded-[8px] border p-1 shadow-lg"
+          className="min-w-[180px] rounded-[8px] border p-1 shadow-lg"
           style={{ background: 'var(--bg-raised)', borderColor: 'var(--border)' }}
         >
           {items.map((item) => (
             <button
               key={item.id}
               type="button"
-              onClick={() => { onPick(item.id); setOpen(false); }}
+              data-timeline-tool={item.id}
+              aria-disabled={item.disabled}
+              title={item.disabled && item.reason ? item.reason : undefined}
+              onClick={() => { if (!item.disabled) { onPick(item.id); setOpen(false); } }}
               className="flex w-full items-center gap-2 rounded-[4px] px-2 py-1.5 text-[12px] transition hover:bg-[var(--bg-hover)]"
               style={{
-                color: 'var(--text-muted)',
-                /* the current row: --tl-line (a gray in both themes; translucent white vanishes on light) */
+                color: item.disabled ? 'var(--text-faint)' : 'var(--text-muted)',
                 background: item.id === mode ? 'var(--border)' : undefined,
               }}
             >
               {item.icon}
               <span className="flex-1 text-left">{item.label}</span>
+              {item.disabled && item.reason ? <span data-tool-reason="" className="max-w-[110px] truncate text-[10px]" title={item.reason}>{item.reason}</span> : null}
               <span style={{ color: 'var(--text-faint)' }}>{item.key}</span>
             </button>
           ))}

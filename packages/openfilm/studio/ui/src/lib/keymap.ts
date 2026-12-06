@@ -25,6 +25,12 @@ export const ACTIONS = [
   { id: 'split-mode', tab: 'timeline', keys: ['b'] },
   { id: 'brush-mode', tab: 'timeline', keys: ['r'] },
   { id: 'pen-mode', tab: 'timeline', keys: ['u'] },
+  { id: 'track-mode', tab: 'timeline', keys: ['shift+a'] },
+  { id: 'ripple-mode', tab: 'timeline', keys: ['shift+b'] },
+  { id: 'slip-mode', tab: 'timeline', keys: ['y'] },
+  { id: 'hand-mode', tab: 'timeline', keys: ['h'] },
+  { id: 'text-mode', tab: 'timeline', keys: ['t'] },
+  { id: 'shape-mode', tab: 'timeline', keys: ['shift+r'] },
   { id: 'ripple-start', tab: 'timeline', keys: ['q'] },
   { id: 'ripple-end', tab: 'timeline', keys: ['w'] },
   { id: 'select-left', tab: 'timeline', keys: ['['] },
@@ -156,6 +162,13 @@ const PREMIERE: Partial<Record<ActionId, Binding>> = {
   'select-mode': ['v'],
   'split-mode': ['c'],
   'brush-mode': ['r'],
+  /* the Track Select, Ripple Edit, Slip, Hand, Text and Shape tools */
+  'track-mode': ['a'],
+  'ripple-mode': ['b'],
+  'slip-mode': ['y'],
+  'hand-mode': ['h'],
+  'text-mode': ['t'],
+  'shape-mode': ['shift+r'],
   /* Ripple Trim Previous / Next Edit to Playhead */
   'ripple-start': ['q'],
   'ripple-end': ['w'],
@@ -223,6 +236,13 @@ const FINAL_CUT: Partial<Record<ActionId, Binding>> = {
   /* the Select and Blade tools */
   'select-mode': ['a'],
   'split-mode': ['b'],
+  /* the Select with ⇧, Ripple Edit, Slip, Hand, Text and Shape tools */
+  'track-mode': ['shift+a'],
+  'ripple-mode': ['t'],
+  'slip-mode': ['y'],
+  'hand-mode': ['h'],
+  'text-mode': ['shift+t'],
+  'shape-mode': ['shift+r'],
   /* Trim Start, Trim End */
   'ripple-start': ['alt+['],
   'ripple-end': ['alt+]'],

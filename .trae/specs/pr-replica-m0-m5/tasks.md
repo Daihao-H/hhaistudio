@@ -284,7 +284,7 @@
   - 说明：渲染与导出仍由 film.html 自身的淡化合成（现有页面捕获链）；xfade 映射是同一模型的导出契约，供导出审计与后续路径使用，未替换页面捕获。
 
 ## Task M2-4: 时间轴工具栏状态机与快捷键
-- **Status**: `pending`
+- **Status**: `completed`
 - **Priority**: medium
 - **Depends On**: M2-2
 - **Description**:
@@ -292,6 +292,15 @@
 - **Acceptance Criteria Addressed**: AC-4, AC-7
 - **Test Requirements**:
   - `rule` TR-M2-4.1: 每种工具可切换且只处理授权手势，快捷键测试通过；选择工具不误拖素材。
+- **Completion Evidence**:
+  - 文件：新增 `lib/timeline/tools.ts`（工具元数据、三方案动作映射、唯一授权矩阵、`availableTools`/`nextTool`/`trackRangeAt`/`cursorOf`/`toolScopeKey`）、`lib/timeline/tools.test.ts`、`components/TimelineTools.test.ts`；扩展 `Timeline.tsx`（ModePicker 十工具、禁用原因、`data-timeline-tool`/`data-tool-scope`、press 分派、手形平移、光标）、`useBlockDrag.ts`（slip 手势、强制波纹、阈值提交）、`gesture-intent.ts`、`lib/keymap.ts`，i18n en/zh-CN/es/ja/ko 五语同步。
+  - 工具清单（十项）：select / track / ripple / razor / slip / pen / brush / hand / text / shape。`razor` 是旧 `split` 状态的新名字；`TimelineMode` 保留为包含旧拼写的兼容别名，工具栏根节点与内部状态均使用 `TimelineTool`。
+  - 键位表（OpenFilm / Premiere / FCP）：选择 A、V / V / A；轨道选择 ⇧A / A / ⇧A；波纹编辑 ⇧B / B / T；剃刀 B / C / B；滑动 Y / Y / Y；钢笔 U / U / U；笔刷 R / R / R；手形 H / H / H；文本 T / T / ⇧T；形状 ⇧R / ⇧R / ⇧R。新增动作均进入 `settings.shortcuts.actions.*`，`layered()` 显式键优先保持不变，既有 A/V/B/U/R 断言未改。
+  - 授权矩阵摘要：`toolGesture` 是唯一真值。select 的 clip-body 仅 move、clip-trim 仅 trim；track 的 clip-body 与空白车道仅 track-select；ripple 仅 clip-trim→ripple-trim；razor 仅 clip-body→split；slip 仅 clip-body→slip；pen 仅 clip-body→keyframe；brush 仅 clip-body/空白车道→paint；hand 在时间轴只 pan、stage 为 null；text 仅空白车道→text；shape 仅 stage→shape。其余组合一律 null，UI 不回落 move。
+  - 设计说明：片段按下先取 `toolGesture(mode,'clip-body')`，再分派 move / track-select / ripple-trim / slip / split / keyframe / paint，其余直接 return；轨道选择用 `trackRangeAt` 选中同轨从按下时刻到结尾，不启动拖拽。波纹由 `drag.start(...,{ripple:true})` 强制，不改变磁铁默认规则；slip 复用 `planEdges(...,'slip')` 保证不越素材边界，预览保持片段原位，释放需 `|deltaMs|>=1` 且有 ops，历史标签 `history.stepSlipped`。选择工具的 5px 阈值仍由 `useBlockDrag`/`DRAG_THRESHOLD_PX` 保证，点击不写编辑。
+  - 测试：`node --test --test-concurrency=1` 新测试 26 项 pass 26 / fail 0 / skipped 0（`M2-4-tests-20261206.log`）；回归 keymap / gesture-intent / timeline-drag / timeline-edit / TimelinePen / TimelineBrush / TransitionPoint 共 161 项 pass 161 / fail 0 / skipped 0（`M2-4-regression-20261206.log`）；studio UI 全量 1835 项 pass 1835 / fail 0 / skipped 0、54 suites（`M2-4-ui-tests-20261206.log`）。命令均在 `D:\\HHAiStudio\\packages\\openfilm` 下用 `D:\\HHAiStudio\\tools\\node\\node.exe` 执行。
+  - typecheck：`pnpm --filter hhai-studio typecheck` exit 0（`M2-4-typecheck-20261206.log`）；两个新测试文件用临时 `tsconfig.tests.tmp.json` 独立 tsc exit 0（`M2-4-test-tsc-20261206.log`），临时文件已删除未提交。
+  - 未覆盖：文本/形状工具目前只完成工具状态、光标、作用域提示与空白车道/stage 授权，真正的字幕/图形创建依赖 M4 回填；三方案快捷键的设置页自定义持久化纳入 M5-5；包级 `pnpm --filter hhai-studio test`（含耗时的 server 用例）在 10 分钟执行上限内未跑完，已按要求完成 studio UI 全量测试，server 用例本次未跑，不伪造通过。
 
 ## Task M2-5: 面板注册表接入与工作区预设
 - **Status**: `pending`

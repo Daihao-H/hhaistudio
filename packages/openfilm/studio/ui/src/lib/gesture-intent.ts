@@ -22,8 +22,13 @@
  *   2. ⇧ must be looked at before it, or the ⇧-add branch and ⇧-copy drag are unreachable (Timeline `:3764`).
  */
 
-/** The two work modes of the timeline (Timeline's own `TimelineMode`, kept separate so this file imports no JSX). */
-export type GestureMode = 'select' | 'split';
+import type { TimelineTool } from './timeline/tools.ts';
+
+/**
+ * The tool a timeline press is read under. `TimelineTool` is the one truth (lib/timeline/tools); `split` stays as the
+ * old spelling of `razor` for callers that still use it. This file imports no JSX.
+ */
+export type GestureMode = TimelineTool | 'split';
 
 /** Which hit domain a press is in. The preview picture is `stage`; the timeline proper is `timeline`. */
 export type GestureDomain = 'timeline' | 'stage';
@@ -176,8 +181,8 @@ function stageIntent(hit: GestureHit, mods: GestureMods): GestureIntent {
 }
 
 function clipBodyIntent(input: GestureInput, mode: GestureMode, mods: GestureMods): GestureIntent {
-  /* split mode cuts where clicked, ⇧ across every track: the press belongs to that (Timeline `:3771`) */
-  if (mode === 'split') return 'none';
+  /* every tool other than select owns its press; none of them may fall through to the select tool's move drag */
+  if (mode !== 'select') return 'none';
   /* locked track or nothing to write with: the old add/take-away, so selecting still works on a locked row */
   if (!input.clipEditable) return 'select-toggle';
   /* ⇧ with ⌘/Ctrl keeps the old toggle: the escape hatch for a selection now that the disc took plain ⌘/Ctrl-click */
