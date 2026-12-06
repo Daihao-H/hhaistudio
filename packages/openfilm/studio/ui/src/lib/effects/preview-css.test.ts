@@ -1,9 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import './index.ts';
 import { declared, filterParts, isMaskStroke } from '../clip-look.ts';
 import { gradeFilter, isLookPart } from '../grade.ts';
 import { composeFxCss } from './preview-css.ts';
+import { FX_HSL_MASK_ID, hslMaskPart } from './hsl-mask.ts';
+import { hslSecondaryFrom } from './hsl-select.ts';
 import { EFFECT_IDS } from './defaults.ts';
 import type { EffectChain } from './model.ts';
 
@@ -110,4 +113,20 @@ test('E-16: a vignette leaves an outer box-shadow alone and a zero amount paints
   ] as const) {
     assert.deepEqual(preview('', chain(effectId, params)), { css: null, filter: null, changed: false }, effectId);
   }
+});
+
+test('M3-5: the HSL mask is a Studio overlay, never composed into the film CSS', () => {
+  const selection = hslSecondaryFrom((key) => ({
+    hueCenter: 0, shiftHue: 20, lMin: 0, lMax: 100,
+  }[key] ?? Number.NaN));
+  const mask = hslMaskPart(selection)!;
+  assert.ok(mask.args.includes(FX_HSL_MASK_ID), 'the diagram is its own filter part');
+  /* the very same card composes the grading SVG, but never the mask diagram: it stays in the editor's overlay layer */
+  const patch = preview('', chain(EFFECT_IDS.colorHsl, { hueCenter: 0, shiftHue: 20 }));
+  assert.ok(patch.filter?.includes('data:image/svg+xml'), 'the grade is baked');
+  assert.ok(!patch.filter!.includes(FX_HSL_MASK_ID), 'the mask never enters the film iframe');
+  /* the overlay's capture mark is a fixed contract with bridge.ts's `[data-capturing] [data-capture-hide]` rule */
+  const source = readFileSync(new URL('../../components/effects/HslSecondaryEditor.tsx', import.meta.url), 'utf8');
+  assert.match(source, /data-fx-hsl-mask-view/, 'the mask has a dedicated overlay container');
+  assert.match(source, /data-capture-hide/, 'that overlay is hidden from viewer captures');
 });

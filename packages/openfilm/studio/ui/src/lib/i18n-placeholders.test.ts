@@ -24,13 +24,20 @@ type Slice = {
         channel: { rgb: string; r: string; g: string; b: string };
         points: string; linear: string;
       };
-      hsl: { title: string; description: string; mappingNote: string };
+      hsl: {
+        title: string; description: string; mappingNote: string;
+        pickAdd: string; pickSubtract: string; pickNote: string; pickUnsupported: string;
+        maskLabel: string; maskNote: string; denoisePreviewNote: string;
+      };
+      hslSecondaryMappingNote: string;
     };
     param: {
       master: string; red: string; green: string; blue: string;
       hueCenter: string; hueWidth: string; hueSoft: string;
       satMin: string; satMax: string; satSoft: string;
       shiftHue: string; shiftSat: string;
+      lMin: string; lMax: string; lSoft: string;
+      denoiseLuma: string; denoiseChroma: string;
     };
   };
 };
@@ -103,6 +110,30 @@ test('M3-4 HSL strings are translated in every locale, with no placeholders', ()
     assert.match(hsl.mappingNote, /HSL hue/i, 'names the HSL hue colour space');
     assert.match(hsl.mappingNote, /CSS/i, 'says the export bakes the same CSS');
     for (const key of ['hueCenter', 'hueWidth', 'hueSoft', 'satMin', 'satMax', 'satSoft', 'shiftHue', 'shiftSat'] as const) {
+      assert.equal(typeof s.effects.param[key], 'string', `param.${key} translated`);
+      assert.deepEqual(placeholders(s.effects.param[key]), [], `param.${key} has no placeholders`);
+    }
+  }
+});
+
+/**
+ * M3-5 adds the L-band and denoise parameter names, the picker/mask UI words and a second export note. Every locale
+ * must carry all of them; the notes must stay honest about the CSS-baked preview and name the two export limits.
+ */
+test('M3-5 secondary-selection strings are translated in every locale, with no placeholders', () => {
+  const locales = { en, es, zhCN, ja, ko };
+  for (const words of Object.values(locales)) {
+    const s = slice(words);
+    const hsl = s.effects.color.hsl;
+    for (const key of [
+      'pickAdd', 'pickSubtract', 'pickNote', 'pickUnsupported', 'maskLabel', 'maskNote', 'denoisePreviewNote',
+    ] as const) {
+      assert.equal(typeof hsl[key], 'string', `hsl.${key} translated`);
+      assert.deepEqual(placeholders(hsl[key]), [], `hsl.${key} has no placeholders`);
+    }
+    assert.match(hsl.denoisePreviewNote, /CSS/i, 'the denoise note names the CSS-baked preview');
+    assert.match(s.effects.color.hslSecondaryMappingNote, /CSS/i, 'the export note names the CSS bake');
+    for (const key of ['lMin', 'lMax', 'lSoft', 'denoiseLuma', 'denoiseChroma'] as const) {
       assert.equal(typeof s.effects.param[key], 'string', `param.${key} translated`);
       assert.deepEqual(placeholders(s.effects.param[key]), [], `param.${key} has no placeholders`);
     }

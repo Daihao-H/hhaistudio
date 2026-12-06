@@ -134,11 +134,14 @@ test('M3-4: HSL numbers use the ordinary clamped numeric branch, never the curve
     ['hueCenter', 0, 360], ['hueWidth', 0, 180], ['hueSoft', 0, 180],
     ['satMin', 0, 100], ['satMax', 0, 100], ['satSoft', 0, 100],
     ['strength', 0, 100], ['shiftHue', -180, 180], ['shiftSat', -100, 100],
+    ['lMin', 0, 100], ['lMax', 0, 100], ['lSoft', 0, 100],
+    ['denoiseLuma', 0, 100], ['denoiseChroma', 0, 100],
   ];
   for (const [key, min, max] of cases) {
     const spec = byKey(key);
     assert.equal(spec.kind, key === 'hueCenter' ? 'angle'
-      : key === 'satMin' || key === 'satMax' || key === 'satSoft' || key === 'strength' ? 'percent' : 'number',
+      : key === 'satMin' || key === 'satMax' || key === 'satSoft' || key === 'strength'
+        || key === 'lMin' || key === 'lMax' || key === 'lSoft' ? 'percent' : 'number',
     `${key} keeps its numeric kind`);
     assert.equal(clampParam(max + 1000, spec), max, `${key} clamps at its maximum`);
     assert.equal(clampParam(min - 1000, spec), min, `${key} clamps at its minimum`);

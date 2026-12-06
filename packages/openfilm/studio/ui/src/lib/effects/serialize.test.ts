@@ -193,7 +193,7 @@ test('M3-3: a hand-added keyframe on a curve is dropped, because curves cannot b
     'an un-animatable parameter keeps no keyframes, even from a hand-edited document');
 });
 
-test('M3-4: an old card without HSL keys reads all nine defaults, and writes none', () => {
+test('M3-4/M3-5: an old card without HSL keys reads all fourteen defaults, and writes none', () => {
   const old: EffectInstance = {
     id: 'h', effectId: EFFECT_IDS.colorHsl, enabled: true, params: {},
   };
@@ -201,16 +201,20 @@ test('M3-4: an old card without HSL keys reads all nine defaults, and writes non
     hueCenter: 0, hueWidth: 30, hueSoft: 8,
     satMin: 0, satMax: 100, satSoft: 10,
     strength: 100, shiftHue: 0, shiftSat: 0,
+    lMin: 0, lMax: 100, lSoft: 0,
+    denoiseLuma: 0, denoiseChroma: 0,
   });
   assert.deepEqual(chainToField({ effects: [old] })!.effects[0]!.params, {},
     'no HSL key is written at the defaults');
 });
 
-test('M3-4: nine HSL numbers round-trip character for character, in the fixed key order', () => {
+test('M3-4/M3-5: fourteen HSL numbers round-trip character for character, in the fixed key order', () => {
   const params = {
     hueCenter: 120, hueWidth: 45, hueSoft: 12,
     satMin: 20, satMax: 85, satSoft: 7,
     strength: 60, shiftHue: -35, shiftSat: 25,
+    lMin: 15, lMax: 90, lSoft: 5,
+    denoiseLuma: 30, denoiseChroma: 12,
   };
   const chain: EffectChain = {
     effects: [{ id: 'h', effectId: EFFECT_IDS.colorHsl, enabled: true, params }],
@@ -232,9 +236,11 @@ test('M3-4: hand-added keyframes on any HSL parameter are dropped (fail-closed)'
       keyframes: {
         hueCenter: [{ t: 0, value: 10, ease: 'linear' }],
         satMin: [{ t: 1, value: 20 }],
+        lMin: [{ t: 2, value: 30 }],
+        denoiseLuma: [{ t: 3, value: 40 }],
       },
     }],
   });
   assert.equal(chain.effects[0]!.keyframes, undefined,
-    'all nine parameters opt out, so no HSL keyframe survives a document read');
+    'all fourteen parameters opt out, so no HSL keyframe survives a document read');
 });

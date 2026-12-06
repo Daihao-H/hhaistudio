@@ -133,6 +133,22 @@ test('M3-4: an HSL target is baked into the same CSS the preview paints', () => 
   assert.equal(fxCssForFilm(film).length, 1, 'the film-level bake carries the HSL clip');
 });
 
+test('M3-5: the L band bakes into the same CSS; denoise is an export-plan promise only', () => {
+  const withHsl = (params: Record<string, number>) => ({
+    id: 'hl', src: 'a.mp4', style: '',
+    fx: chain([{ id: 'i', effectId: EFFECT_IDS.colorHsl, params, enabled: true }]),
+  });
+  /* a picked L band is a real selection change even with no hue/saturation shift */
+  const patch = fxPatchOf(withHsl({ lMin: 30, lMax: 70, shiftHue: 10 }), 'video');
+  assert.ok(patch, 'the L band is baked, not only the hue bucket');
+  assert.match(patch!.set.filter ?? '', /data:image\/svg\+xml/);
+  /* denoise alone paints nothing in the CSS: it lives in the export plan, never a fake preview */
+  assert.equal(fxPatchOf(withHsl({ denoiseLuma: 40, denoiseChroma: 20 }), 'video'), null,
+    'denoise never invents a CSS filter');
+  const film = { tracks: [{ clips: [withHsl({ lMin: 30, lMax: 70, shiftHue: 10 })] }] };
+  assert.equal(fxCssForFilm(film).length, 1, 'the film-level bake carries the secondary HSL clip');
+});
+
 test('M3-3: grading curves are baked into the same CSS the preview paints', () => {
   const withCurves = (params: Record<string, string>) => ({
     id: 'v', src: 'a.mp4', style: '',

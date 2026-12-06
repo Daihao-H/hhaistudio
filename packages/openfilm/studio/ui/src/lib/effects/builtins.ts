@@ -330,6 +330,13 @@ export function registerBuiltins(): void {
       spec(EFFECT_IDS.colorHsl, 'strength', 'effects.param.strength', 'percent', { min: 0, max: 100, step: 1, animatable: false }),
       spec(EFFECT_IDS.colorHsl, 'shiftHue', 'effects.param.shiftHue', 'number', { min: -180, max: 180, step: 1, unit: '°', animatable: false }),
       spec(EFFECT_IDS.colorHsl, 'shiftSat', 'effects.param.shiftSat', 'number', { min: -100, max: 100, step: 1, animatable: false }),
+      /* M3-5: the L band and the export-plan denoise scalars. Every one is a bounded number that would animate by
+         default, so each opts out explicitly — the same lesson as M3-4, never rely on a kind to refuse animation. */
+      spec(EFFECT_IDS.colorHsl, 'lMin', 'effects.param.lMin', 'percent', { min: 0, max: 100, step: 1, animatable: false }),
+      spec(EFFECT_IDS.colorHsl, 'lMax', 'effects.param.lMax', 'percent', { min: 0, max: 100, step: 1, animatable: false }),
+      spec(EFFECT_IDS.colorHsl, 'lSoft', 'effects.param.lSoft', 'percent', { min: 0, max: 100, step: 1, animatable: false }),
+      spec(EFFECT_IDS.colorHsl, 'denoiseLuma', 'effects.param.denoiseLuma', 'number', { min: 0, max: 100, step: 1, animatable: false }),
+      spec(EFFECT_IDS.colorHsl, 'denoiseChroma', 'effects.param.denoiseChroma', 'number', { min: 0, max: 100, step: 1, animatable: false }),
     ],
     appliesTo: picture,
     preview: colorPreview(hslPart),

@@ -451,11 +451,14 @@ test('M3-4: a neutral HSL target writes no part; a real shift writes a parenthes
   assert.ok(part.args.length < 1500, `the data URL stays small, got ${part.args.length}`);
 });
 
-test('M3-4: the HSL card is registered with nine non-animatable numbers and a CSS-baked export', () => {
+test('M3-4/M3-5: the HSL card is registered with fourteen non-animatable numbers and a CSS-baked export', () => {
   const def = effectDefOf(EFFECT_IDS.colorHsl)!;
   assert.equal(def.category, 'color');
-  const keys = ['hueCenter', 'hueWidth', 'hueSoft', 'satMin', 'satMax', 'satSoft', 'strength', 'shiftHue', 'shiftSat'];
-  assert.deepEqual(def.params.map((spec) => spec.key), keys, 'nine parameters in the documented order');
+  const keys = [
+    'hueCenter', 'hueWidth', 'hueSoft', 'satMin', 'satMax', 'satSoft', 'strength', 'shiftHue', 'shiftSat',
+    'lMin', 'lMax', 'lSoft', 'denoiseLuma', 'denoiseChroma',
+  ];
+  assert.deepEqual(def.params.map((spec) => spec.key), keys, 'fourteen parameters in the documented order');
   for (const key of keys) {
     const spec = def.params.find((one) => one.key === key)!;
     assert.equal(typeof spec.default, 'number', `${key} has a numeric default from defaults.ts`);

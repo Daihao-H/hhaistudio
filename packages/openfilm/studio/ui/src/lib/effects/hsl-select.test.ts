@@ -9,7 +9,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { CURVE_SAMPLES } from './color-tables.ts';
 import {
-  hslWeightOf, hueBucketOf, HSL_BUCKETS, snapWeight, weightTable, type HslTarget,
+  hslWeightOf, hueBucketOf, HSL_BUCKETS, snapWeight, weightTable,
+  hslSecondaryFrom, lumaWeightOf, secondaryWeightOf, mergedWeight, mergeSelection, selectionMaskOf,
+  type HslTarget, type HslSecondary,
 } from './hsl-select.ts';
 
 const target = (over: Partial<HslTarget> = {}): HslTarget => ({
@@ -148,7 +150,6 @@ test('weightTable is a 17-point band that pins grey at zero', () => {
 function hsv(hue: number, saturation: number): [number, number, number] {
   const h = ((hue % 360) + 360) % 360;
   const sector = Math.floor(h / 60) % 6;
-  const f = h / 60 - Math.floor(h / 60);
   const v = 1;
   const s = saturation;
   const c = v * s;
@@ -162,3 +163,111 @@ function hsv(hue: number, saturation: number): [number, number, number] {
     default: return [c, 0, x];
   }
 }
+
+/* ── M3-5: the lightness dimension ── */
+
+const secondary = (over: Partial<HslSecondary> = {}): HslSecondary => ({
+  ...target(),
+  lMin: 0, lMax: 1, lSoft: 0,
+  ...over,
+});
+
+/** A colour with a given HSL hue, chroma and lightness, as [r,g,b] in 0…1. */
+function hcl(hue: number, chroma: number, l: number): [number, number, number] {
+  if (chroma < 1e-12) return [l, l, l];
+  const h = ((hue % 360) + 360) % 360;
+  /* HSL cannot carry more chroma than 2·min(l, 1−l); clamp so every sample is a real RGB pixel. */
+  const c = Math.min(chroma, 2 * Math.min(l, 1 - l));
+  const x = c * (1 - Math.abs((h / 60) % 2 - 1));
+  const m = l - c / 2;
+  const rgb: [number, number, number] = (() => {
+    switch (Math.floor(h / 60) % 6) {
+      case 0: return [c, x, 0];
+      case 1: return [x, c, 0];
+      case 2: return [0, c, x];
+      case 3: return [0, x, c];
+      case 4: return [x, 0, c];
+      default: return [c, 0, x];
+    }
+  })();
+  return [rgb[0] + m, rgb[1] + m, rgb[2] + m];
+}
+
+test('M3-5 lumaWeightOf is a trapezoid over HSL l, with a closed-form zero outside', () => {
+  const band = secondary({ lMin: 0.2, lMax: 0.8, lSoft: 0.1 });
+  assert.equal(lumaWeightOf(hcl(0, 1, 0.5), band), 1, 'inside is full');
+  assert.equal(lumaWeightOf(hcl(0, 1, 0.09), band), 0, 'below the soft floor is exactly zero');
+  assert.equal(lumaWeightOf(hcl(0, 1, 0.91), band), 0, 'above the soft ceiling is exactly zero');
+  const mid = lumaWeightOf(hcl(0, 1, 0.15), band);
+  assert.ok(Math.abs(mid - 0.5) < 1e-4, `lower ramp midpoint is a half, got ${mid}`);
+  const hard = secondary({ lMin: 0.2, lMax: 0.8, lSoft: 0 });
+  assert.equal(lumaWeightOf(hcl(0, 1, 0.2), hard), 1, 'hard inner edge is full');
+  assert.equal(lumaWeightOf(hcl(0, 1, 0.199), hard), 0, 'one thousandth below is nothing');
+});
+
+test('M3-5 the lightness weight keeps the chroma guard: grey is never selected by L alone', () => {
+  const full = secondary({ lMin: 0, lMax: 1, lSoft: 0 });
+  assert.equal(lumaWeightOf([0.5, 0.5, 0.5], full), 0, 'mid grey');
+  assert.equal(lumaWeightOf([0, 0, 0], full), 0, 'black');
+  assert.equal(lumaWeightOf([1, 1, 1], full), 0, 'white');
+  /* a near-white tint has real chroma, so a lightness-only band does select it — the chroma band is what rejects it */
+  assert.equal(lumaWeightOf([0.98, 0.98, 0.975], full), 1, 'L alone is lightness-only');
+  assert.equal(secondaryWeightOf([0.98, 0.98, 0.975], secondary({ satMin: 0.4 })), 0, 'the chroma band rejects the tint');
+  assert.equal(lumaWeightOf(hcl(120, 0.5, 0.5), full), 1, 'a coloured pixel inside L is full');
+});
+
+test('M3-5 secondaryWeightOf is the conjunction of hue, chroma and lightness', () => {
+  const red = secondary({ hueCenter: 0, hueWidth: 30, hueSoft: 8, satMin: 0.4, satMax: 1, satSoft: 0, lMin: 0.2, lMax: 0.8, lSoft: 0 });
+  assert.equal(secondaryWeightOf(hcl(0, 1, 0.5), red), 1, 'red inside all three bands');
+  assert.equal(secondaryWeightOf(hcl(120, 1, 0.5), red), 0, 'green is out of hue');
+  assert.equal(secondaryWeightOf(hcl(0, 0.2, 0.5), red), 0, 'low chroma is out of the sat band');
+  assert.equal(secondaryWeightOf(hcl(0, 1, 0.1), red), 0, 'low lightness is out of the L band');
+  assert.equal(secondaryWeightOf(hcl(0, 1, 0.9), red), 0, 'high lightness is out of the L band');
+  const half = secondary({ ...red, strength: 0.5 });
+  assert.equal(secondaryWeightOf(hcl(0, 1, 0.5), half), 0.5, 'strength still scales the conjunction');
+});
+
+test('M3-5 five typical colour samples give the documented binary mask', () => {
+  const red = secondary({ hueCenter: 0, hueWidth: 30, hueSoft: 8, satMin: 0.4, satMax: 1, satSoft: 0, lMin: 0.2, lMax: 0.8, lSoft: 0 });
+  assert.equal(selectionMaskOf([1, 0, 0], red), 1, 'target red');
+  assert.equal(selectionMaskOf([0, 1, 0], red), 0, 'green');
+  assert.equal(selectionMaskOf([0, 0, 1], red), 0, 'blue');
+  assert.equal(selectionMaskOf([128 / 255, 128 / 255, 128 / 255], red), 0, 'mid grey');
+  assert.equal(selectionMaskOf([250 / 255, 250 / 255, 248 / 255], red), 0, 'near-white tint');
+});
+
+test('M3-5 mergedWeight is the soft union and soft difference of two weights', () => {
+  assert.equal(mergedWeight(0.5, 0.5, 'add'), 0.75, '1 − (1−0.5)(1−0.5)');
+  assert.equal(mergedWeight(0.5, 0.5, 'subtract'), 0.25, '0.5 · (1−0.5)');
+  assert.equal(mergedWeight(0, 1, 'add'), 1, 'a full brush selects everything');
+  assert.equal(mergedWeight(1, 1, 'subtract'), 0, 'a full brush removes everything');
+  assert.equal(mergedWeight(0, 1, 'subtract'), 0, 'nothing selected stays nothing');
+  assert.equal(mergedWeight(1, 0, 'add'), 1, 'an empty brush changes nothing');
+  assert.equal(snapWeight(1e-13), 0, 'the snap threshold is shared with color-key');
+});
+
+test('M3-5 mergeSelection folds a picked pixel into the single trapezoid', () => {
+  const base = secondary({ hueCenter: 0, hueWidth: 10, hueSoft: 5, satMin: 0.4, satMax: 1, satSoft: 0, lMin: 0.2, lMax: 0.8, lSoft: 0 });
+  const green = hcl(120, 0.9, 0.5);
+  const added = mergeSelection(base, green, 'add');
+  assert.equal(secondaryWeightOf(green, added), 1, 'after add the sample is fully inside');
+  assert.ok(added.hueWidth >= 110, `the hue half-width grew to contain green, got ${added.hueWidth}`);
+  const removed = mergeSelection(base, hcl(10, 0.9, 0.5), 'subtract');
+  assert.equal(secondaryWeightOf(hcl(10, 0.9, 0.5), removed), 0, 'after subtract the sample is outside');
+  assert.ok(removed.hueWidth < base.hueWidth, 'subtract narrows the band');
+  const centre = mergeSelection(base, hcl(0, 0.9, 0.5), 'subtract');
+  assert.equal(centre.strength, 0, 'a single peak cannot carve a hole at its own centre');
+});
+
+test('M3-5 hslSecondaryFrom reads percent scalars with neutral fallbacks', () => {
+  const sel = hslSecondaryFrom(() => Number.NaN);
+  assert.equal(sel.hueCenter, 0);
+  assert.equal(sel.satMax, 1, '100 percent becomes 1');
+  assert.equal(sel.lMin, 0);
+  assert.equal(sel.lMax, 1, 'a full L range by default');
+  assert.equal(sel.lSoft, 0);
+  const read = (key: string): number => (key === 'lMin' ? 30 : key === 'hueCenter' ? 120 : Number.NaN);
+  const custom = hslSecondaryFrom(read);
+  assert.equal(custom.lMin, 0.3);
+  assert.equal(custom.hueCenter, 120);
+});

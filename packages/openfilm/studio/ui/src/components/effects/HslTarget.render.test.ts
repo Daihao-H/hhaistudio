@@ -156,11 +156,11 @@ test('a ring drag commits centre and width together in one edit', { timeout: 60_
   assert.ok(Object.prototype.hasOwnProperty.call(patch, 'hueWidth'), 'half-width written together');
 });
 
-test('all nine parameters refuse animation, with the reason said', { timeout: 60_000 }, async () => {
+test('all fourteen parameters refuse animation, with the reason said', { timeout: 60_000 }, async () => {
   const card = cardOf('hsl');
-  /* nine param rows, each with a refused Power switch; no diamond anywhere */
+  /* nine M3-4 rows + five M3-5 rows, each with a refused Power switch; no diamond anywhere */
   const blocked = card.locator('[data-fx-animation="blocked"]');
-  assert.equal(await blocked.count(), 9, 'nine HSL rows, nine refused markers');
+  assert.equal(await blocked.count(), 14, 'fourteen HSL rows, fourteen refused markers');
   assert.equal(await blocked.first().isDisabled(), true);
   assert.equal(await blocked.first().getAttribute('title'), 'This parameter cannot be animated');
   assert.equal(await card.locator('[data-fx-keyframe]').count(), 0, 'no keyframe diamond on any HSL row');

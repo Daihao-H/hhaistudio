@@ -122,7 +122,7 @@ test('M3-3: a curve card exports no animation — no parameter can be keyframed'
   assert.deepEqual(fxAnimationsForFilm(film), [], 'no animation stops are sampled for a curve card');
 });
 
-test('M3-4: an HSL card exports no animation — all nine numbers refuse keyframes', () => {
+test('M3-4/M3-5: an HSL card exports no animation — all fourteen numbers refuse keyframes', () => {
   assert.deepEqual(animatableParams(EFFECT_IDS.colorHsl), [],
     'every HSL parameter opts out explicitly, so none can be keyframed');
   const hsl = {

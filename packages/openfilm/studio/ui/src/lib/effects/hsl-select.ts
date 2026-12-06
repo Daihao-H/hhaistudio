@@ -21,7 +21,7 @@ import { clamp01, clampRange, round } from './color-tables.ts';
 /** The snap threshold shared with `color-key.ts` (a crumb below it is not a colour). */
 export const HSL_EPS = 1e-12;
 
-type Rgb = readonly [number, number, number];
+export type Rgb = readonly [number, number, number];
 
 /** The continuous selection a target card holds. All values are the document's own units after clamping. */
 export type HslTarget = {
@@ -164,4 +164,138 @@ export function hueBucketOf(hue: number): HslBucket {
   if (h < 210) return 'c';
   if (h < 270) return 'b';
   return 'm';
+}
+
+/* ── M3-5: the lightness dimension, the secondary (H/S/L) selection, the picker and the binary mask ── */
+
+/** The M3-4 target plus the three L-band scalars M3-5 adds. All values stay in the selector's own units ([0,1]). */
+export type HslSecondary = HslTarget & {
+  /** Lower HSL-lightness bound, [0,1] (document percent / 100). */
+  lMin: number;
+  /** Upper HSL-lightness bound, [0,1]. */
+  lMax: number;
+  /** Soft lightness edge, [0,1]. */
+  lSoft: number;
+};
+
+/** Which way an eyedropper sample folds into the selection. UI-only transient state, never stored in the document. */
+export type HslPickMode = 'add' | 'subtract';
+
+/** Build a secondary selection from document scalars (percent units), filling any absent key with its neutral default. */
+export function hslSecondaryFrom(read: (key: string) => number): HslSecondary {
+  const num = (key: string, fallback: number): number => {
+    const value = read(key);
+    return Number.isFinite(value) ? value : fallback;
+  };
+  return {
+    hueCenter: num('hueCenter', 0),
+    hueWidth: num('hueWidth', 30),
+    hueSoft: num('hueSoft', 8),
+    satMin: num('satMin', 0) / 100,
+    satMax: num('satMax', 100) / 100,
+    satSoft: num('satSoft', 10) / 100,
+    strength: num('strength', 100) / 100,
+    shiftHue: num('shiftHue', 0),
+    shiftSat: num('shiftSat', 0),
+    lMin: num('lMin', 0) / 100,
+    lMax: num('lMax', 100) / 100,
+    lSoft: num('lSoft', 0) / 100,
+  };
+}
+
+/** Shortest distance between two hues in degrees, wrapped into [0,180]. */
+function circularDistance(a: number, b: number): number {
+  return Math.abs(((a - b + 540) % 360) - 180);
+}
+
+/**
+ * The L-dimension weight: a trapezoid over **HSL lightness** `(max+min)/2`. The same chroma short-circuit as
+ * `hslWeightOf` stays first — at the colour poles HSL l sits at 0 or 1 and `s` inflates, so a grey guard is what keeps
+ * a near-white tint from being claimed by a lightness band. Outside `[lMin−lSoft, lMax+lSoft]` the answer is a
+ * closed-form 0; nothing leaks through as a floating-point crumb.
+ */
+export function lumaWeightOf(rgb: Rgb, sel: HslSecondary): number {
+  const r = clamp01(rgb[0]);
+  const g = clamp01(rgb[1]);
+  const b = clamp01(rgb[2]);
+  const max = Math.max(r, g, b);
+  const min = Math.min(r, g, b);
+  if (max - min < HSL_EPS) return 0;
+  const l = (max + min) / 2;
+  const low = clamp01(sel.lMin);
+  const high = clamp01(sel.lMax);
+  const soft = clamp01(sel.lSoft);
+  if (high < low) return 0;
+  if (soft < HSL_EPS) return l >= low && l <= high ? 1 : 0;
+  if (l < low - soft || l > high + soft) return 0;
+  if (l < low) return clamp01((l - (low - soft)) / soft);
+  if (l > high) return clamp01((high + soft - l) / soft);
+  return 1;
+}
+
+/** HSL hue, chroma and lightness of a pixel, without any selection applied. */
+function coordinatesOf(rgb: Rgb): { hue: number; chroma: number; l: number } {
+  const r = clamp01(rgb[0]);
+  const g = clamp01(rgb[1]);
+  const b = clamp01(rgb[2]);
+  const max = Math.max(r, g, b);
+  const min = Math.min(r, g, b);
+  const chroma = max - min;
+  if (chroma < HSL_EPS) return { hue: 0, chroma: 0, l: round((max + min) / 2) };
+  return { hue: hueOf([r, g, b], max, chroma), chroma, l: (max + min) / 2 };
+}
+
+/**
+ * The secondary selection: hue ∧ saturation ∧ lightness. The first two come from `hslWeightOf` (already snapped and
+ * chroma-based), the third from `lumaWeightOf`; the product goes through the single `snapWeight` threshold one last
+ * time so the arithmetic and the mask agree at both ends.
+ */
+export function secondaryWeightOf(rgb: Rgb, sel: HslSecondary): number {
+  const hs = hslWeightOf(rgb, sel).weight;
+  if (hs <= 0) return 0;
+  return snapWeight(hs * lumaWeightOf(rgb, sel));
+}
+
+/**
+ * Soft union / soft difference of two weights: `1−(1−wa)(1−wb)` to add, `wa(1−wb)` to subtract. Exported on its own so
+ * the two closed forms can be asserted exactly; `mergeSelection` uses it to decide whether the picked pixel should end
+ * up fully inside or fully outside the single trapezoid it folds everything into.
+ */
+export function mergedWeight(wa: number, wb: number, mode: HslPickMode): number {
+  const a = clamp01(wa);
+  const b = clamp01(wb);
+  return snapWeight(mode === 'add' ? 1 - (1 - a) * (1 - b) : a * (1 - b));
+}
+
+/**
+ * Fold an eyedropper sample into the selection's **single** trapezoid (EffectParamValue has no nested lists, so a
+ * second interval cannot be represented). The sample's own brush weight is 1: add targets the sample at weight 1 and
+ * widens the hue/chroma/L bands just enough to contain it; subtract targets 0 and narrows the hue band away from it.
+ * An add never moves the centre; a subtract at the centre itself clears strength, since a single peak cannot carve a
+ * hole at its own middle. The result is snapped once more via `mergedWeight`.
+ */
+export function mergeSelection(base: HslSecondary, sample: Rgb, mode: HslPickMode): HslSecondary {
+  const at = coordinatesOf(sample);
+  const wa = secondaryWeightOf(sample, base);
+  const target = mergedWeight(wa, 1, mode);
+  if (target >= 1) {
+    const distance = circularDistance(at.hue, base.hueCenter);
+    return {
+      ...base,
+      hueWidth: round(clampRange(Math.max(base.hueWidth, distance), 0, 180)),
+      satMin: round(clamp01(Math.min(base.satMin, at.chroma))),
+      satMax: round(clamp01(Math.max(base.satMax, at.chroma))),
+      lMin: round(clamp01(Math.min(base.lMin, at.l))),
+      lMax: round(clamp01(Math.max(base.lMax, at.l))),
+    };
+  }
+  const distance = circularDistance(at.hue, base.hueCenter);
+  if (distance <= HSL_EPS) return { ...base, strength: 0 };
+  const soft = clampRange(base.hueSoft, 0, 180);
+  return { ...base, hueWidth: round(clampRange(Math.max(0, distance - soft - HSL_EPS * 10), 0, 180)) };
+}
+
+/** The mask view's black/white decision: 1 where the secondary selection is more than half on, else 0. */
+export function selectionMaskOf(rgb: Rgb, sel: HslSecondary): 0 | 1 {
+  return secondaryWeightOf(rgb, sel) >= 0.5 ? 1 : 0;
 }

@@ -4,7 +4,9 @@ import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import './index.ts';
-import { CURVES_NOTE_KEY, HSL_NOTE_KEY, hasFfmpegMapping, ffmpegStepOf, unsupportedReasonOf } from './ffmpeg-map.ts';
+import {
+  CURVES_NOTE_KEY, HSL_NOTE_KEY, HSL_SECONDARY_NOTE_KEY, hasFfmpegMapping, ffmpegStepOf, unsupportedReasonOf,
+} from './ffmpeg-map.ts';
 import { notesAcross, exportAdapterOf } from './export-map.ts';
 import { EFFECT_IDS } from './defaults.ts';
 import type { EffectChain, EffectInstance } from './model.ts';
@@ -247,7 +249,7 @@ const hslStep = (params: Record<string, number> = {}): { op: string; filter: str
   return { ...step, filter: step.filter ?? '' };
 };
 
-test('M3-4: huesaturation writes an explicit colors= and strength=100, and carries all nine numbers', () => {
+test('M3-4: huesaturation writes an explicit colors= and strength=100, and carries all fourteen numbers', () => {
   assert.equal(hasFfmpegMapping(EFFECT_IDS.colorHsl), true, 'a capability/plan string exists');
   const step = hslStep();
   assert.equal(step.op, 'huesaturation');
@@ -258,8 +260,12 @@ test('M3-4: huesaturation writes an explicit colors= and strength=100, and carri
   assert.ok(!step.filter.includes('colors=a'), 'never the all-colours flag');
   assert.ok(!step.filter.includes('lut3d') && !step.filter.includes('haldclut'),
     'no 3D LUT filters — a bare lut3d silently no-ops and haldclut needs a second input');
-  assert.equal(step.note, HSL_NOTE_KEY);
-  for (const key of ['hueCenter', 'hueWidth', 'hueSoft', 'satMin', 'satMax', 'satSoft', 'strength', 'shiftHue', 'shiftSat']) {
+  assert.equal(step.note, HSL_SECONDARY_NOTE_KEY, 'M3-5 uses its own note, not M3-4\'s');
+  assert.equal(HSL_NOTE_KEY, 'effects.color.hsl.mappingNote', 'the M3-4 note key points at a real nested i18n leaf');
+  for (const key of [
+    'hueCenter', 'hueWidth', 'hueSoft', 'satMin', 'satMax', 'satSoft', 'strength', 'shiftHue', 'shiftSat',
+    'lMin', 'lMax', 'lSoft', 'denoiseLuma', 'denoiseChroma',
+  ]) {
     assert.equal(typeof step.params[key], 'number', `${key} survives as a continuous number`);
   }
   assert.equal((step.params as Record<string, unknown>).colors, 'r', 'centre 0 is the red bucket');
@@ -291,6 +297,45 @@ test('M3-4: a real ffmpeg accepts the generated huesaturation filter (no exit 12
   const ffmpeg = fileURLToPath(new URL('../../../../../../../tools/ffmpeg/bin/ffmpeg.exe', import.meta.url));
   assert.equal(existsSync(ffmpeg), true, 'the bundled ffmpeg is present');
   const filter = hslStep({ hueCenter: 120, shiftHue: 20, shiftSat: 15 }).filter;
+  const result = spawnSync(ffmpeg, [
+    '-hide_banner', '-loglevel', 'error', '-f', 'lavfi',
+    '-i', 'color=c=black:s=16x16:r=1:d=1', '-vf', filter, '-f', 'null', '-',
+  ], { encoding: 'utf8', timeout: 30_000 });
+  assert.equal(result.status, 0, `ffmpeg must accept ${filter}; stderr: ${result.stderr ?? ''}`);
+});
+
+/* ── M3-5: the L band and the export-plan-only denoise ── */
+
+test('M3-5: hqdn3d is written only when denoising is on, with the measured option names', () => {
+  assert.ok(!hslStep().filter.includes('hqdn3d'), 'a neutral card writes no denoise filter');
+  assert.ok(!hslStep({ denoiseLuma: 0, denoiseChroma: 0 }).filter.includes('hqdn3d'));
+  const step = hslStep({ denoiseLuma: 20, denoiseChroma: 8 });
+  /* measured from `ffmpeg -h filter=hqdn3d`: luma_spatial and chroma_spatial, both 0..DBL_MAX */
+  assert.match(step.filter, /hqdn3d=luma_spatial=20:chroma_spatial=8/, 'the two measured options, in order');
+  assert.ok(step.filter.includes('huesaturation='), 'denoise composes after the hue selection, in one -vf');
+  assert.ok(!step.filter.includes('feGaussianBlur') && !step.filter.includes('nlmeans') && !step.filter.includes('bm3d'),
+    'no fake-preview denoise and no unmeasured filters');
+  assert.equal(step.note, HSL_SECONDARY_NOTE_KEY);
+});
+
+test('M3-5: the L band and denoise scalars survive in params even though the filter cannot carry them', () => {
+  const step = hslStep({
+    lMin: 25, lMax: 75, lSoft: 10, denoiseLuma: 30, denoiseChroma: 12, shiftHue: 7,
+  });
+  assert.equal(step.params.lMin, 25, 'the lightness lower bound is not lost');
+  assert.equal(step.params.lMax, 75);
+  assert.equal(step.params.lSoft, 10);
+  assert.equal(step.params.denoiseLuma, 30);
+  assert.equal(step.params.denoiseChroma, 12);
+  assert.ok(!step.filter.includes('lMin'), 'the filter honestly carries only the bucket and denoise strengths');
+  /* out-of-range denoise clamps before it reaches ffmpeg */
+  assert.match(hslStep({ denoiseLuma: 999, denoiseChroma: -999 }).filter, /luma_spatial=100:chroma_spatial=0/);
+});
+
+test('M3-5: a real ffmpeg accepts the huesaturation+hqdn3d plan (no exit 127)', { timeout: 60_000 }, () => {
+  const ffmpeg = fileURLToPath(new URL('../../../../../../../tools/ffmpeg/bin/ffmpeg.exe', import.meta.url));
+  assert.equal(existsSync(ffmpeg), true, 'the bundled ffmpeg is present');
+  const filter = hslStep({ hueCenter: 120, shiftHue: 10, denoiseLuma: 20, denoiseChroma: 8 }).filter;
   const result = spawnSync(ffmpeg, [
     '-hide_banner', '-loglevel', 'error', '-f', 'lavfi',
     '-i', 'color=c=black:s=16x16:r=1:d=1', '-vf', filter, '-f', 'null', '-',

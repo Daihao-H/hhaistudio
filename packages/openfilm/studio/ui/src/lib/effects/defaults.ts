@@ -77,11 +77,14 @@ export const DEFAULT_PARAMS: Readonly<Record<string, Readonly<Record<string, Eff
   },
   /* M3-3: four grading curves, encoded as ffmpeg point strings; empty is the identity */
   [EFFECT_IDS.colorCurves]: { master: '', red: '', green: '', blue: '' },
-  /* M3-4: the HSL target band. All nine are neutral at their defaults (full hue+saturation, no shift). */
+  /* M3-4: the HSL target band. All nine are neutral at their defaults (full hue+saturation, no shift).
+     M3-5 appends the L band (full range, no soft edge) and the two export-plan denoise scalars (off). */
   [EFFECT_IDS.colorHsl]: {
     hueCenter: 0, hueWidth: 30, hueSoft: 8,
     satMin: 0, satMax: 100, satSoft: 10,
     strength: 100, shiftHue: 0, shiftSat: 0,
+    lMin: 0, lMax: 100, lSoft: 0,
+    denoiseLuma: 0, denoiseChroma: 0,
   },
   /* the encoded LUT is the only string param in the document; 100 % is neutral for the mix */
   [EFFECT_IDS.colorLut]: { lut: '', strength: 100 },

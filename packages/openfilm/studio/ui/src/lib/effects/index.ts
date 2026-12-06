@@ -83,7 +83,11 @@ export type { CurvePoint, CurvePoints } from './curves.ts';
 export {
   IDENTITY_CURVE, isIdentityCurve, encodeCurve, decodeCurve, normalizeCurve, monotoneAt, curveTable, curvesTables,
 } from './curves.ts';
-export type { HslTarget, HslWeight, HslBucket } from './hsl-select.ts';
-export { HSL_BUCKETS, HSL_EPS, snapWeight, hslWeightOf, weightTable, hueBucketOf } from './hsl-select.ts';
+export type { HslTarget, HslWeight, HslBucket, Rgb, HslSecondary, HslPickMode } from './hsl-select.ts';
+export {
+  HSL_BUCKETS, HSL_EPS, snapWeight, hslWeightOf, weightTable, hueBucketOf,
+  hslSecondaryFrom, lumaWeightOf, secondaryWeightOf, mergedWeight, mergeSelection, selectionMaskOf,
+} from './hsl-select.ts';
+export { FX_HSL_MASK_ID, MASK_SAMPLES, maskRampColor, maskTableOf, hslMaskPart } from './hsl-mask.ts';
 export type { WhiteBalance } from './white-balance.ts';
 export { whiteBalanceOf, whiteBalancePatchOf } from './white-balance.ts';

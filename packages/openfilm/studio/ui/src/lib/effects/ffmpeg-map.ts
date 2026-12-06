@@ -24,8 +24,10 @@ import type { EffectInstance, EffectParamValue, ExportStep } from './model.ts';
 
 /** i18n key for the curve approximation note; the card and the export step read the same sentence. */
 export const CURVES_NOTE_KEY = 'effects.color.curves.approxNote';
-/** i18n key for the HSL selection's approximation note (six ffmpeg buckets vs a continuous band). */
-export const HSL_NOTE_KEY = 'effects.color.hslMappingNote';
+/** i18n key for the M3-4 HSL selection's approximation note — the nested leaf the cards already render. */
+export const HSL_NOTE_KEY = 'effects.color.hsl.mappingNote';
+/** M3-5's separate note: the export plan carries only the hue bucket, not the L band or the picker's add/subtract. */
+export const HSL_SECONDARY_NOTE_KEY = 'effects.color.hslSecondaryMappingNote';
 
 /** Read one of an instance's numbers, falling back to the registered default. */
 type Read = (key: string) => number;
@@ -187,16 +189,31 @@ const MAPPINGS: Readonly<Record<string, Mapping>> = {
     const strength = clamp(read('strength'), 0, 100);
     const shiftHue = clamp(read('shiftHue'), -180, 180);
     const shiftSat = clamp(read('shiftSat'), -100, 100);
+    /* M3-5: the L band and the two export-plan denoise scalars are continuous document values. */
+    const lMin = clamp(read('lMin'), 0, 100);
+    const lMax = clamp(read('lMax'), 0, 100);
+    const lSoft = clamp(read('lSoft'), 0, 100);
+    const denoiseLuma = clamp(read('denoiseLuma'), 0, 100);
+    const denoiseChroma = clamp(read('denoiseChroma'), 0, 100);
     const bucket = hueBucketOf(hueCenter);
     /* this ffmpeg: hue is degrees (-180..180), saturation -1..1, strength 0..100 DEFAULT 1 */
-    const filter = `huesaturation=hue=${num(shiftHue)}:saturation=${num(shiftSat / 100)}`
+    let filter = `huesaturation=hue=${num(shiftHue)}:saturation=${num(shiftSat / 100)}`
       + `:colors=${bucket}:strength=${num(strength)}`;
+    /* hqdn3d is an export-plan string only — the CSS-baked preview cannot reproduce denoising. The two spatial
+       strengths are written in the document's 0..100 units; ffmpeg accepts 0..DBL_MAX. `slice threading supported`. */
+    if (denoiseLuma > 0 || denoiseChroma > 0) {
+      filter += `,hqdn3d=luma_spatial=${num(denoiseLuma)}:chroma_spatial=${num(denoiseChroma)}`;
+    }
     return {
       op: 'huesaturation',
-      /* all nine continuous values survive verbatim: the bucket is a lossy quantisation, not a round trip */
-      params: { hueCenter, hueWidth, hueSoft, satMin, satMax, satSoft, strength, shiftHue, shiftSat, colors: bucket },
+      /* every continuous value survives verbatim: the bucket is a lossy quantisation, not a round trip. The L band and
+         the picker's add/subtract cannot be carried by the filter but stay in params for NLE/round-trip fidelity. */
+      params: {
+        hueCenter, hueWidth, hueSoft, satMin, satMax, satSoft, strength, shiftHue, shiftSat,
+        lMin, lMax, lSoft, denoiseLuma, denoiseChroma, colors: bucket,
+      },
       filter,
-      note: HSL_NOTE_KEY,
+      note: HSL_SECONDARY_NOTE_KEY,
     };
   },
   [EFFECT_IDS.gaussian]: (read) => {

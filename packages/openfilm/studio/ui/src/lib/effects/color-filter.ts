@@ -28,7 +28,7 @@ export const FX_LUT_ID = 'openfilm-fx-lut';
 /** The same escaping `grade.ts` uses: the characters that would end the data URL or the CSS string. */
 const svgData = (svg: string): string => svg.replace(/[%#<>"]/g, (ch) => encodeURIComponent(ch));
 
-function partOf(id: string, inner: string): FxFilterPart {
+export function partOf(id: string, inner: string): FxFilterPart {
   const svg = `<svg xmlns='http://www.w3.org/2000/svg'><filter id='${id}' x='0' y='0' width='1' height='1' color-interpolation-filters='sRGB'>${inner}</filter></svg>`;
   return { name: 'url', args: `"data:image/svg+xml,${svgData(svg)}#${id}"` };
 }

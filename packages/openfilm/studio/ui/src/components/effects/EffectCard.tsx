@@ -19,6 +19,7 @@ import { isAnimatableParam, isKeyframeOff, keyframesOf, neighborKeyframes, value
 import { EffectParamControl, type KeyframeControls } from './EffectParamControl';
 import { GradeCurveEditor } from './GradeCurveEditor';
 import { HslTargetEditor } from './HslTargetEditor';
+import { HslSecondaryEditor } from './HslSecondaryEditor';
 import type { EffectInstance, EffectParamPatch, EffectParamValue, Keyframe } from '@/lib/effects/model.ts';
 
 /** How the panel wires keyframes into an ordinary (non-fixed) card; absent when the panel has no playhead (E-13). */
@@ -331,6 +332,11 @@ export function EffectCard({
                 <p data-fx-hsl-note="" className="text-[9.5px] leading-4 text-[var(--text-faint)]">
                   {t('effects.color.hsl.mappingNote')}
                 </p>
+                <HslSecondaryEditor
+                  valueOf={(key) => { const value = params[key]; return typeof value === 'number' ? value : 0; }}
+                  onCommit={onParamCommit}
+                  disabled={disabled || !active}
+                />
               </div>
             ) : null}
             {/* parameters → this card's frames → the curve of the frame picked in them */}
