@@ -30,6 +30,13 @@ type Slice = {
         maskLabel: string; maskNote: string; denoisePreviewNote: string;
       };
       hslSecondaryMappingNote: string;
+      lookMappingNote: string;
+    };
+    look: {
+      creative: {
+        title: string; description: string; icon: string; vibranceNote: string;
+        presetLabel: string; noPreset: string;
+      };
     };
     param: {
       master: string; red: string; green: string; blue: string;
@@ -38,6 +45,7 @@ type Slice = {
       shiftHue: string; shiftSat: string;
       lMin: string; lMax: string; lSoft: string;
       denoiseLuma: string; denoiseChroma: string;
+      lookVibrance: string; lookFade: string; lookShadowTint: string; lookHighlightTint: string;
     };
   };
 };
@@ -134,6 +142,30 @@ test('M3-5 secondary-selection strings are translated in every locale, with no p
     assert.match(hsl.denoisePreviewNote, /CSS/i, 'the denoise note names the CSS-baked preview');
     assert.match(s.effects.color.hslSecondaryMappingNote, /CSS/i, 'the export note names the CSS bake');
     for (const key of ['lMin', 'lMax', 'lSoft', 'denoiseLuma', 'denoiseChroma'] as const) {
+      assert.equal(typeof s.effects.param[key], 'string', `param.${key} translated`);
+      assert.deepEqual(placeholders(s.effects.param[key]), [], `param.${key} has no placeholders`);
+    }
+  }
+});
+
+/**
+ * M3-6 adds the creative look: its own group of strings, four new parameter names and a second export note. Every
+ * locale must carry all of them, the caveat must stay honest about the approximation, and none of the sentences may
+ * interpolate a value.
+ */
+test('M3-6 creative-look strings are translated in every locale, with no placeholders', () => {
+  const locales = { en, es, zhCN, ja, ko };
+  for (const words of Object.values(locales)) {
+    const s = slice(words);
+    const creative = s.effects.look.creative;
+    for (const key of ['title', 'description', 'icon', 'vibranceNote', 'presetLabel', 'noPreset'] as const) {
+      assert.equal(typeof creative[key], 'string', `look.creative.${key} translated`);
+      assert.deepEqual(placeholders(creative[key]), [], `look.creative.${key} has no placeholders`);
+    }
+    /* the caveat says the vibrance is an approximation, and the export note names the CSS bake */
+    assert.match(creative.vibranceNote, /SVG/i, 'the vibrance caveat names the SVG limit');
+    assert.match(s.effects.color.lookMappingNote, /CSS/i, 'the export note names the CSS bake');
+    for (const key of ['lookVibrance', 'lookFade', 'lookShadowTint', 'lookHighlightTint'] as const) {
       assert.equal(typeof s.effects.param[key], 'string', `param.${key} translated`);
       assert.deepEqual(placeholders(s.effects.param[key]), [], `param.${key} has no placeholders`);
     }

@@ -7,8 +7,9 @@
  * ever needs the barrel.
  */
 import { EFFECT_IDS, defaultOf } from './defaults.ts';
-import { curvesPart, hslPart, lutPart, primaryPart, wheelsPart } from './color-filter.ts';
+import { curvesPart, hslPart, lookPart, lutPart, primaryPart, wheelsPart } from './color-filter.ts';
 import { decodeCurve } from './curves.ts';
+import { isLookColor } from './look.ts';
 import { tonalSteps } from './tonal.ts';
 import { colorKeyPart, isColorKeyColor } from './color-key.ts';
 import { numberParam, stringParam } from './params.ts';
@@ -340,6 +341,35 @@ export function registerBuiltins(): void {
     ],
     appliesTo: picture,
     preview: colorPreview(hslPart),
+    export: cssBakedAdapter(),
+  });
+
+  /*
+   * M3-6: the creative look — vibrance, a faded matte and a shadow/highlight tint, in one card with a strength.
+   *
+   * All five parameters are bounded numbers (or a colour), so unlike M3-3's `curve` kind they *would* be animatable by
+   * default — every one opts out explicitly, the same lesson as M3-4 and M3-5: never rely on a kind to refuse
+   * animation. The preview is a baked SVG (a saturation matrix plus a table), and `filter:url()` cannot be
+   * interpolated by WAAPI, so a frame-by-frame export would drift from the preview.
+   *
+   * The export stays `cssBakedAdapter()`: the renderer bakes the preview's own CSS, and the ffmpeg `vibrance`/`eq`/
+   * `colorbalance` string in ffmpeg-map is a capability/plan reading only.
+   */
+  registerEffect({
+    id: EFFECT_IDS.lookCreative,
+    category: 'color',
+    title: 'effects.look.creative.title',
+    description: 'effects.look.creative.description',
+    icon: 'effects.look.creative.icon',
+    params: [
+      spec(EFFECT_IDS.lookCreative, 'strength', 'effects.param.strength', 'percent', { min: 0, max: 100, step: 1, animatable: false }),
+      spec(EFFECT_IDS.lookCreative, 'vibrance', 'effects.param.lookVibrance', 'number', { min: -100, max: 100, step: 1, animatable: false }),
+      spec(EFFECT_IDS.lookCreative, 'fade', 'effects.param.lookFade', 'percent', { min: 0, max: 100, step: 1, animatable: false }),
+      spec(EFFECT_IDS.lookCreative, 'shadowTint', 'effects.param.lookShadowTint', 'color', { animatable: false, validateColor: isLookColor }),
+      spec(EFFECT_IDS.lookCreative, 'highlightTint', 'effects.param.lookHighlightTint', 'color', { animatable: false, validateColor: isLookColor }),
+    ],
+    appliesTo: picture,
+    preview: colorPreview(lookPart),
     export: cssBakedAdapter(),
   });
 

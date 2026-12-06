@@ -89,5 +89,10 @@ export {
   hslSecondaryFrom, lumaWeightOf, secondaryWeightOf, mergedWeight, mergeSelection, selectionMaskOf,
 } from './hsl-select.ts';
 export { FX_HSL_MASK_ID, MASK_SAMPLES, maskRampColor, maskTableOf, hslMaskPart } from './hsl-mask.ts';
+export type { LookParams, LookTint } from './look.ts';
+export {
+  LOOK_NEUTRAL_TINT, LOOK_TINT_GAIN, parseLookColor, isLookColor, lookAlphaOf, lookHsl, lookTintOf, lookStrengthOf,
+  lookSaturation, lookContrast, lookTintBalances, lookTables, lookIsNeutral,
+} from './look.ts';
 export type { WhiteBalance } from './white-balance.ts';
 export { whiteBalanceOf, whiteBalancePatchOf } from './white-balance.ts';

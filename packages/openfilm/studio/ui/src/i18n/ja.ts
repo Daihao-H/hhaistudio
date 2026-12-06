@@ -3413,6 +3413,17 @@ export const ja: Words = {
         denoisePreviewNote: 'ノイズ低減は書き出しプランにのみ適用されます。CSS 焼き込みのプレビューでは再現されません。',
       },
       hslSecondaryMappingNote: 'ffmpeg の書き出しプランは色相バケットのみを運びます。輝度帯とスポイトの追加・減算は CSS 焼き込みプレビューの機能です。すべての連続値は params にそのまま保持され、実際の書き出しはプレビューと同じ CSS を焼き込みます。',
+      lookMappingNote: 'ffmpeg の書き出しプランはルックを vibrance、eq、colorbalance として読みます。vibrance は本来の実装で、フェードと着色は近似です。実際の書き出しはプレビューと同じ CSS を焼き込みます。',
+    },
+    look: {
+      creative: {
+        title: 'クリエイティブルック',
+        description: 'フィルムルックを 1 枚のカードで。バイブランス、マットなフェード、シャドウ／ハイライトの着色、そして全体を絞る強度。',
+        icon: 'Sparkles',
+        vibranceNote: 'バイブランスは単純な彩度シフトによる近似です。本来のバイブランスは彩度の低い色をより強く持ち上げますが、SVG の 1 パスではできません。',
+        presetLabel: 'ルックプリセット',
+        noPreset: 'ルックプリセットなし',
+      },
     },
     param: {
       blackPoint: '黒レベル', whitePoint: '白レベル', highlight: 'ハイライト', shadow: 'シャドウ',
@@ -3423,6 +3434,10 @@ export const ja: Words = {
       shiftHue: '色相シフト', shiftSat: '彩度シフト',
       lMin: '最小輝度', lMax: '最大輝度', lSoft: '輝度のソフト',
       denoiseLuma: 'ルマノイズ低減', denoiseChroma: 'クロマノイズ低減',
+      lookVibrance: 'バイブランス',
+      lookFade: 'フェード',
+      lookShadowTint: 'シャドウの着色',
+      lookHighlightTint: 'ハイライトの着色',
     },
     adjust: {
       highlights: { title: 'ハイライト', description: '明るさとコントラストで最も明るい領域を持ち上げる近似調整です。', icon: 'Sun' },

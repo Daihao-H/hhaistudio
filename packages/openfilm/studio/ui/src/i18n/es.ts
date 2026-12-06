@@ -3413,6 +3413,17 @@ export const es: Words = {
         denoisePreviewNote: 'La reducción de ruido se aplica solo en el plan de exportación; la vista previa horneada en CSS no la reproduce.',
       },
       hslSecondaryMappingNote: 'El plan de exportación ffmpeg solo lleva el cubo de tono. La banda de luminancia y el cuentagotas de añadir/quitar son funciones de la vista previa horneada en CSS; cada valor continuo se conserva entero en params, y la exportación real hornea el mismo CSS que la vista previa.',
+      lookMappingNote: 'El plan de exportación ffmpeg lee el look como vibrance, eq y colorbalance: el vibrance es el real, mientras que el desvanecido y los tintes son aproximaciones. La exportación real hornea el mismo CSS que la vista previa.',
+    },
+    look: {
+      creative: {
+        title: 'Look creativo',
+        description: 'Un look de cine en una sola tarjeta: vibrance, un desvanecido mate y un tinte de sombras y altas luces, con una fuerza para modularlo.',
+        icon: 'Sparkles',
+        vibranceNote: 'El vibrance es una aproximación con un simple desplazamiento de saturación; un vibrance real sube más los colores apagados que los fuertes, y una sola pasada SVG no puede hacerlo.',
+        presetLabel: 'Look guardado',
+        noPreset: 'Ningún look guardado',
+      },
     },
     param: {
       blackPoint: 'Punto negro', whitePoint: 'Punto blanco', highlight: 'Altas luces', shadow: 'Sombras',
@@ -3423,6 +3434,10 @@ export const es: Words = {
       shiftHue: 'Desplazamiento de tono', shiftSat: 'Desplazamiento de saturación',
       lMin: 'Luminancia mínima', lMax: 'Luminancia máxima', lSoft: 'Suavizado de luminancia',
       denoiseLuma: 'Reducción de ruido de luma', denoiseChroma: 'Reducción de ruido de croma',
+      lookVibrance: 'Vibrance',
+      lookFade: 'Desvanecido',
+      lookShadowTint: 'Tinte de sombras',
+      lookHighlightTint: 'Tinte de altas luces',
     },
     adjust: {
       highlights: { title: 'Altas luces', description: 'Una aproximación de brillo y contraste que aclara los tonos más brillantes.', icon: 'Sun' },

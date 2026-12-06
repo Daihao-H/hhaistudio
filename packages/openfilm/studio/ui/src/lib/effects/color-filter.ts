@@ -15,6 +15,9 @@ import {
 import { curvesTables } from './curves.ts';
 import { weightTable, type HslTarget } from './hsl-select.ts';
 import { decodeLut } from './lut.ts';
+import {
+  LOOK_NEUTRAL_TINT, lookIsNeutral, lookSaturation, lookStrengthOf, lookTables, type LookParams,
+} from './look.ts';
 import { numberParam, stringParam } from './params.ts';
 import type { EffectParamValue, FxFilterPart } from './model.ts';
 
@@ -24,6 +27,7 @@ export const FX_WHEELS_ID = 'openfilm-fx-wheels';
 export const FX_CURVES_ID = 'openfilm-fx-curves';
 export const FX_HSL_ID = 'openfilm-fx-hsl';
 export const FX_LUT_ID = 'openfilm-fx-lut';
+export const FX_LOOK_ID = 'openfilm-fx-look';
 
 /** The same escaping `grade.ts` uses: the characters that would end the data URL or the CSS string. */
 const svgData = (svg: string): string => svg.replace(/[%#<>"]/g, (ch) => encodeURIComponent(ch));
@@ -154,6 +158,35 @@ export function hslPart(params: Record<string, EffectParamValue>): FxFilterPart 
     + `<feComposite in='shifted' in2='mask' operator='in' result='on'/>`
     + `<feComposite in='on' in2='SourceGraphic' operator='over'/>`;
   return partOf(FX_HSL_ID, inner);
+}
+
+/**
+ * M3-6: the creative look, as one SVG filter part.
+ *
+ * The vibrance is a `feColorMatrix type='saturate'` — a plain saturation multiplier, which is an **approximation** of
+ * a real vibrance (that one weights each pixel by how saturated it already is, and SVG has no per-pixel branch). The
+ * fade and the two tints are one `feComponentTransfer`: the fade draws the picture towards mid grey, and the tints are
+ * added with the colour wheels' own zone weights.
+ *
+ * A strength of 0 is the picture as it was, so it returns `null` — no filter at all, not a filter that does nothing.
+ * Every number is computed in JS and interpolated as a plain decimal, so the generated SVG never carries a `(` or `)`
+ * for `clip-look.ts`'s balanced splitter to mistake for a CSS call.
+ */
+export function lookPart(params: Record<string, EffectParamValue>): FxFilterPart | null {
+  const look: LookParams = {
+    strength: numberParam(params, 'strength', 100),
+    vibrance: numberParam(params, 'vibrance', 0),
+    fade: numberParam(params, 'fade', 0),
+    shadowTint: stringParam(params, 'shadowTint', LOOK_NEUTRAL_TINT),
+    highlightTint: stringParam(params, 'highlightTint', LOOK_NEUTRAL_TINT),
+  };
+  if (lookStrengthOf(look) <= 0) return null;
+  if (lookIsNeutral(look)) return null;
+  const tables = lookTables(look);
+  const saturation = lookSaturation(look);
+  const saturate = Math.abs(saturation - 1) > 1e-4;
+  const inner = `${saturate ? `<feColorMatrix type='saturate' values='${round(saturation)}'/>` : ''}${transferXml(tables)}`;
+  return partOf(FX_LOOK_ID, inner);
 }
 
 /**

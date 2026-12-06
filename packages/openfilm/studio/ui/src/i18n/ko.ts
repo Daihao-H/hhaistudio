@@ -3409,6 +3409,17 @@ export const ko: Words = {
         denoisePreviewNote: '노이즈 감소는 내보내기 계획에만 적용됩니다. CSS 구워진 미리보기는 이를 재현하지 않습니다.',
       },
       hslSecondaryMappingNote: 'ffmpeg 내보내기 계획은 색상 버킷만 전달합니다. 명도 범위와 스포이트 추가/빼기는 CSS 구워진 미리보기 기능입니다. 모든 연속 값은 params에 그대로 보존되고, 실제 내보내기는 미리보기와 같은 CSS를 굽습니다.',
+      lookMappingNote: 'ffmpeg 내보내기 계획은 룩을 vibrance, eq, colorbalance로 읽습니다. vibrance는 실제 구현이고 페이드와 틴트는 근사입니다. 실제 내보내기는 미리보기와 같은 CSS를 굽습니다.',
+    },
+    look: {
+      creative: {
+        title: '크리에이티브 룩',
+        description: '필름 룩을 한 카드로. 바이브런스, 매트한 페이드, 그림자/하이라이트 틴트, 그리고 전체를 조절할 세기.',
+        icon: 'Sparkles',
+        vibranceNote: '바이브런스는 단순 채도 이동으로 근사한 것입니다. 진짜 바이브런스는 채도가 낮은 색을 더 많이 올리지만, SVG 한 번의 패스로는 할 수 없습니다.',
+        presetLabel: '룩 프리셋',
+        noPreset: '룩 프리셋 없음',
+      },
     },
     param: {
       blackPoint: '검은 레벨', whitePoint: '흰 레벨', highlight: '하이라이트', shadow: '섀도',
@@ -3419,6 +3430,10 @@ export const ko: Words = {
       shiftHue: '색상 이동', shiftSat: '채도 이동',
       lMin: '최소 명도', lMax: '최대 명도', lSoft: '명도 소프트',
       denoiseLuma: '루마 노이즈 감소', denoiseChroma: '크로마 노이즈 감소',
+      lookVibrance: '바이브런스',
+      lookFade: '페이드',
+      lookShadowTint: '그림자 틴트',
+      lookHighlightTint: '하이라이트 틴트',
     },
     adjust: {
       highlights: { title: '하이라이트', description: '밝기와 대비로 가장 밝은 영역을 끌어올리는 근사 조정입니다.', icon: 'Sun' },

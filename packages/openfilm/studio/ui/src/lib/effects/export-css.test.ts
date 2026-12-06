@@ -149,6 +149,25 @@ test('M3-5: the L band bakes into the same CSS; denoise is an export-plan promis
   assert.equal(fxCssForFilm(film).length, 1, 'the film-level bake carries the secondary HSL clip');
 });
 
+test('M3-6: the look is baked into the same CSS the preview paints', () => {
+  const withLook = (params: Record<string, number | string>) => ({
+    id: 'l', src: 'a.mp4', style: '',
+    fx: chain([{ id: 'i', effectId: EFFECT_IDS.lookCreative, params, enabled: true }]),
+  });
+  /* an untouched look changes nothing, so it is not baked at all */
+  assert.equal(fxPatchOf(withLook({}), 'video'), null);
+  assert.equal(fxPatchOf(withLook({ strength: 0, vibrance: 50, fade: 40 }), 'video'), null,
+    'a look at strength 0 is the picture as it was');
+  /* a real look produces the SVG part both preview and export share */
+  const patch = fxPatchOf(withLook({ vibrance: 40 }), 'video');
+  assert.ok(patch, 'a graded look yields a patch');
+  assert.match(patch!.set.filter ?? '', /data:image\/svg\+xml/);
+  assert.match(patch!.set.filter ?? '', /feColorMatrix/);
+  assert.match(patch!.set.filter ?? '', /feComponentTransfer/);
+  const film = { tracks: [{ clips: [withLook({ fade: 30, shadowTint: '#ff0000' })] }] };
+  assert.equal(fxCssForFilm(film).length, 1, 'the film-level bake carries the look clip');
+});
+
 test('M3-3: grading curves are baked into the same CSS the preview paints', () => {
   const withCurves = (params: Record<string, string>) => ({
     id: 'v', src: 'a.mp4', style: '',

@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import './index.ts';
 import {
-  CURVES_NOTE_KEY, HSL_NOTE_KEY, HSL_SECONDARY_NOTE_KEY, hasFfmpegMapping, ffmpegStepOf, unsupportedReasonOf,
+  CURVES_NOTE_KEY, HSL_NOTE_KEY, HSL_SECONDARY_NOTE_KEY, LOOK_NOTE_KEY, hasFfmpegMapping, ffmpegStepOf, unsupportedReasonOf,
 } from './ffmpeg-map.ts';
 import { notesAcross, exportAdapterOf } from './export-map.ts';
 import { EFFECT_IDS } from './defaults.ts';
@@ -336,6 +336,75 @@ test('M3-5: a real ffmpeg accepts the huesaturation+hqdn3d plan (no exit 127)', 
   const ffmpeg = fileURLToPath(new URL('../../../../../../../tools/ffmpeg/bin/ffmpeg.exe', import.meta.url));
   assert.equal(existsSync(ffmpeg), true, 'the bundled ffmpeg is present');
   const filter = hslStep({ hueCenter: 120, shiftHue: 10, denoiseLuma: 20, denoiseChroma: 8 }).filter;
+  const result = spawnSync(ffmpeg, [
+    '-hide_banner', '-loglevel', 'error', '-f', 'lavfi',
+    '-i', 'color=c=black:s=16x16:r=1:d=1', '-vf', filter, '-f', 'null', '-',
+  ], { encoding: 'utf8', timeout: 30_000 });
+  assert.equal(result.status, 0, `ffmpeg must accept ${filter}; stderr: ${result.stderr ?? ''}`);
+});
+
+/* ── M3-6: the creative look as a vibrance/eq/colorbalance capability string ── */
+
+const lookStep = (params: Record<string, number | string> = {}): {
+  op: string; filter: string; params: Record<string, unknown>; note?: string;
+} => {
+  const step = ffmpegStepOf({ id: 'l', effectId: EFFECT_IDS.lookCreative, enabled: true, params })!;
+  return { ...step, filter: step.filter ?? '' };
+};
+
+test('M3-6: the look reads as vibrance, eq and colorbalance, with this ffmpeg’s own option names', () => {
+  assert.equal(hasFfmpegMapping(EFFECT_IDS.lookCreative), true, 'a capability/plan string exists');
+  const step = lookStep({ strength: 100, vibrance: 50, fade: 100, shadowTint: '#ff0000', highlightTint: '#0000ff' });
+  assert.equal(step.op, 'look');
+  assert.equal(step.note, LOOK_NOTE_KEY, 'the step carries the look’s own approximation note');
+  assert.equal(LOOK_NOTE_KEY, 'effects.color.lookMappingNote', 'the note key points at a real i18n leaf');
+  /* `intensity` is -2…2 in this ffmpeg: our -100…100 percentage is mapped onto it */
+  assert.match(step.filter, /^vibrance=intensity=1,/, 'the vibrance comes first');
+  assert.match(step.filter, /,eq=contrast=0\.5,/, 'the fade is eq’s own contrast');
+  assert.match(step.filter, /colorbalance=rs=0\.25:gs=-0\.25:bs=-0\.25:rh=-0\.25:gh=-0\.25:bh=0\.25$/);
+  /* `rbal`/`gbal`/`bbal` default to 1 in this ffmpeg, not 0: writing them as 0 would throw the colour balance away */
+  assert.ok(!step.filter.includes('rbal='), 'the balance options are left at their own default');
+  assert.ok(!step.filter.includes('rlum='), 'the luma coefficients are left at their own default');
+  assert.ok(!step.filter.includes('alternate='), 'the alternate flag stays false');
+});
+
+test('M3-6: every continuous value survives in the step’s params, the two tint colours included', () => {
+  const step = lookStep({ strength: 60, vibrance: 25, fade: 30, shadowTint: '#123456', highlightTint: '#abcdef' });
+  assert.equal(step.params.strength, 60);
+  assert.equal(step.params.vibrance, 25);
+  assert.equal(step.params.fade, 30);
+  assert.equal(step.params.shadowTint, '#123456', 'the tint colours are carried, not only their numbers');
+  assert.equal(step.params.highlightTint, '#abcdef');
+  assert.deepEqual(lookStep({ shadowTint: '#808080' }).params.shadows, [0, 0, 0],
+    'the neutral grey tints nothing');
+  assert.equal(step.params.intensity, 0.3, 'the vibrance is carried as ffmpeg’s own intensity, scaled by the strength');
+});
+
+test('M3-6: a neutral look writes no filter at all, and out-of-range numbers are clamped', () => {
+  const neutral = lookStep({ strength: 100, vibrance: 0, fade: 0, shadowTint: '#808080', highlightTint: '#808080' });
+  assert.equal(neutral.filter, '', 'there is nothing to run');
+  assert.equal(neutral.params.intensity, 0);
+  assert.equal(neutral.params.contrast, 1);
+  /* the strength scales everything: at 0 the look is the picture as it was */
+  assert.equal(lookStep({ strength: 0, vibrance: 80, fade: 60 }).filter, '');
+  /* and the numbers are clamped before they reach a filter */
+  const clamped = lookStep({ strength: 500, vibrance: 500, fade: -20 });
+  assert.match(clamped.filter, /vibrance=intensity=2/, 'the intensity stops at ffmpeg’s own maximum');
+  assert.equal(clamped.params.contrast, 1, 'a negative fade is no fade');
+});
+
+test('M3-6: the Look card keeps its CSS-baked export adapter', () => {
+  const adapter = exportAdapterOf(EFFECT_IDS.lookCreative);
+  assert.equal(adapter.supported, true);
+  assert.equal(adapter.baked, 'css', 'cssBaked, not ffmpegExport');
+  assert.equal(adapter.toExport({ id: 'l', effectId: EFFECT_IDS.lookCreative, enabled: true, params: {} }), null,
+    'a baked effect writes no filter step');
+});
+
+test('M3-6: a real ffmpeg accepts the generated look filter (no exit 127)', { timeout: 60_000 }, () => {
+  const ffmpeg = fileURLToPath(new URL('../../../../../../../tools/ffmpeg/bin/ffmpeg.exe', import.meta.url));
+  assert.equal(existsSync(ffmpeg), true, 'the bundled ffmpeg is present');
+  const filter = lookStep({ strength: 100, vibrance: 40, fade: 30, shadowTint: '#ff0000', highlightTint: '#0000ff' }).filter;
   const result = spawnSync(ffmpeg, [
     '-hide_banner', '-loglevel', 'error', '-f', 'lavfi',
     '-i', 'color=c=black:s=16x16:r=1:d=1', '-vf', filter, '-f', 'null', '-',

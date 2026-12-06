@@ -21,7 +21,7 @@ import { effectAppliesTo, effectDefOf } from '@/lib/effects/registry.ts';
 import type { EaseCurve, EffectChain, EffectDef, EffectInstance, EffectParamPatch, EffectParamValue, EffectPresets, Keyframe, MediaKind } from '@/lib/effects/model.ts';
 import type { EditPointTransition } from '@/lib/timeline/transition-edit.ts';
 import { EffectCatalogPanel } from './EffectCatalogPanel';
-import { EffectCard } from './EffectCard';
+import { EffectCard, type LookPresets } from './EffectCard';
 import { EffectPresetRow } from './EffectPresetRow';
 import { KeyframeDock } from './KeyframeDock';
 import { CurveEditor } from './CurveEditor';
@@ -462,6 +462,19 @@ export function EffectChainPanel({
     </>
   );
 
+  /*
+   * M3-6: the Look card's own preset picker. It reads the project's presets — the ones that carry a look of their
+   * own — and calls the very same `savePreset`/`applyPreset` actions the chain's preset row calls, so a save is one
+   * edit and one undo and no second history is written.
+   */
+  const lookPresets: LookPresets = {
+    items: actions.getPresets().items
+      .filter((preset) => preset.effects.some((entry) => entry.effectId === EFFECT_IDS.lookCreative))
+      .map((preset) => ({ id: preset.id, name: preset.name })),
+    onSave: (name: string) => actions.savePreset(loc, name),
+    onApply: (presetId: string) => actions.applyPreset(loc, presetId),
+  };
+
   const cardOf = (inst: EffectInstance, index: number) => {
     const keyframe = keyframeAt(inst);
     /* the card the dock and the curve belong to, marked so the row itself says which effect is being shaped */
@@ -473,6 +486,7 @@ export function EffectChainPanel({
       selected={selected}
       {...(keyframe ? { keyframes: keyframe } : {})}
       {...(selected ? { footer: keyframeArea } : {})}
+      {...(inst.effectId === EFFECT_IDS.lookCreative ? { lookPresets } : {})}
       onExpand={() => setExpanded((list) => withExpanded(list, inst.id, !list.includes(inst.id)))}
       onToggle={() => commitStructure(() => actions.toggleEffect(loc, inst.id))}
       onReset={() => commitStructure(() => actions.resetEffect(loc, [inst.id]))}

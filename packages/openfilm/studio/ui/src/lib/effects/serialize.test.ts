@@ -244,3 +244,47 @@ test('M3-4: hand-added keyframes on any HSL parameter are dropped (fail-closed)'
   assert.equal(chain.effects[0]!.keyframes, undefined,
     'all fourteen parameters opt out, so no HSL keyframe survives a document read');
 });
+
+test('M3-6: an old card without Look keys reads all five defaults, and writes none', () => {
+  const old: EffectInstance = {
+    id: 'l', effectId: EFFECT_IDS.lookCreative, enabled: true, params: {},
+  };
+  assert.deepEqual(paramsWithDefaults(old, effectDefOf(EFFECT_IDS.lookCreative)!), {
+    strength: 100, vibrance: 0, fade: 0,
+    shadowTint: '#808080', highlightTint: '#808080',
+  });
+  assert.deepEqual(chainToField({ effects: [old] })!.effects[0]!.params, {},
+    'no Look key is written at the defaults');
+});
+
+test('M3-6: the Look’s five values round-trip character for character, in the fixed key order', () => {
+  const params = {
+    strength: 60, vibrance: -25, fade: 30, shadowTint: '#123456', highlightTint: '#abcdef',
+  };
+  const chain: EffectChain = {
+    effects: [{ id: 'l', effectId: EFFECT_IDS.lookCreative, enabled: true, params }],
+  };
+  const written = chainToField(chain)!;
+  assert.deepEqual(written.effects[0]!.params, params, 'every value survives verbatim');
+  assert.deepEqual(Object.keys(written.effects[0]!), ['id', 'effectId', 'enabled', 'params']);
+  const reread = migrate(written);
+  assert.deepEqual(reread.effects[0]!.params, params, 'a read-back keeps every value');
+  assert.equal(JSON.stringify(chainToField(reread)), JSON.stringify(written),
+    'a second round-trip produces the identical document');
+});
+
+test('M3-6: hand-added keyframes on any Look parameter are dropped (fail-closed)', () => {
+  const chain = migrate({
+    effects: [{
+      id: 'l', effectId: EFFECT_IDS.lookCreative, enabled: true,
+      params: { vibrance: 20 },
+      keyframes: {
+        strength: [{ t: 0, value: 50 }],
+        vibrance: [{ t: 1, value: 10 }],
+        fade: [{ t: 2, value: 30 }],
+      },
+    }],
+  });
+  assert.equal(chain.effects[0]!.keyframes, undefined,
+    'all five parameters opt out, so no Look keyframe survives a document read');
+});

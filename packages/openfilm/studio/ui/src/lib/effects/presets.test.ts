@@ -6,6 +6,7 @@ import {
   readPresets, renamePreset, savePreset,
 } from './presets.ts';
 import { paramsWithDefaults } from './params.ts';
+import { EFFECT_IDS } from './defaults.ts';
 import type { EffectChain, EffectDef, EffectPresets } from './model.ts';
 
 const empty = (): EffectPresets => ({ version: 1, items: [] });
@@ -164,4 +165,56 @@ test('reading a document field drops defaults and tolerates a hand-edited shape'
   assert.equal(read.items.length, 1);
   assert.equal(read.items[0]!.name, 'Look');
   assert.deepEqual(read.items[0]!.effects[0]!.params, { vendor: 'x' });
+});
+
+/*
+ * M3-6, TR-M3-6.1: the Look rides on the very same preset system — no second one, and no id of its own. The rule that a
+ * preset entry never stores an instance id stays exactly as it was: ids belong to a clip, not to a look.
+ */
+test('M3-6: a Look preset stores no instance id, and the default strength is dropped by the diff', () => {
+  const saved = savePreset(empty(), chain(
+    { id: 'clip-1', effectId: EFFECT_IDS.lookCreative, params: { strength: 100, vibrance: 30 } },
+  ), 'Warm', { id: 'p1' });
+
+  assert.deepEqual(saved.items[0]!.effects, [
+    { effectId: EFFECT_IDS.lookCreative, enabled: true, params: { vibrance: 30 } },
+  ], 'the default strength 100 is the default, so it is not written');
+  assert.equal(Object.prototype.hasOwnProperty.call(saved.items[0]!.effects[0]!, 'id'), false,
+    'a preset entry carries no instance id');
+  assert.deepEqual(Object.keys(saved.items[0]!.effects[0]!), ['effectId', 'enabled', 'params']);
+});
+
+test('M3-6: a saved Look preset applies to a chain and gets a fresh instance id', () => {
+  const saved = savePreset(empty(), chain(
+    { id: 'clip-1', effectId: EFFECT_IDS.lookCreative, params: { vibrance: 40, fade: 20 } },
+  ), 'Film look', { id: 'p1' });
+  const start = chain({ id: 'other', effectId: 'adjust.brightness', params: { amount: 5 } });
+
+  const { chain: merged, applied } = applyPreset(start, saved.items[0]!);
+  assert.equal(applied, true);
+  const look = merged.effects.find((one) => one.effectId === EFFECT_IDS.lookCreative)!;
+  assert.ok(look, 'the look is on the chain');
+  assert.notEqual(look.id, 'clip-1', 'the instance id is made on the spot: it belongs to a clip, not to a preset');
+  assert.deepEqual(look.params, { vibrance: 40, fade: 20 });
+  /* the neighbour is untouched */
+  assert.deepEqual(merged.effects[0]!.params, { amount: 5 });
+
+  /* and the round trip: what was saved reads back the same, look entry and all */
+  const again = savePreset(empty(), merged, 'Film look', { id: 'p2' });
+  assert.deepEqual(
+    again.items[0]!.effects.find((entry) => entry.effectId === EFFECT_IDS.lookCreative),
+    saved.items[0]!.effects[0],
+    'save → apply → save is the same preset',
+  );
+});
+
+test('M3-6: a Look preset is not written with the strength it never changed', () => {
+  const saved = savePreset(empty(), chain(
+    { id: 'a', effectId: EFFECT_IDS.lookCreative, params: { strength: 40 } },
+  ), 'Soft', { id: 'p1' });
+  assert.deepEqual(saved.items[0]!.effects[0]!.params, { strength: 40 },
+    'a strength that differs from the default is kept');
+  /* and a build that later changes the default moves every preset that never overrode it */
+  const applied = applyPreset(chain({ id: 'a', effectId: EFFECT_IDS.lookCreative, params: {} }), saved.items[0]!).chain;
+  assert.deepEqual(applied.effects[0]!.params, { strength: 40 }, 'the explicit strength stays');
 });

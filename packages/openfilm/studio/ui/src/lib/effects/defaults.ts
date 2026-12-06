@@ -35,6 +35,8 @@ export const EFFECT_IDS = {
   colorHsl: 'color.hsl',
   colorLut: 'color.lut',
   colorKey: 'keying.color',
+  /* M3-6: the creative look — vibrance, a faded matte and a shadow/highlight tint, in one card */
+  lookCreative: 'look.creative',
   /* E-14: the AI cut-out card; the backend task channel lands with D-13. */
   cutout: 'ai.cutout',
   dropShadow: 'perspective.dropShadow',
@@ -88,6 +90,14 @@ export const DEFAULT_PARAMS: Readonly<Record<string, Readonly<Record<string, Eff
   },
   /* the encoded LUT is the only string param in the document; 100 % is neutral for the mix */
   [EFFECT_IDS.colorLut]: { lut: '', strength: 100 },
+  /*
+   * M3-6: the creative look. The strength is 100 by default — the look is applied in full unless it is pulled back —
+   * and the two tints are the neutral mid grey that tints nothing at all.
+   */
+  [EFFECT_IDS.lookCreative]: {
+    strength: 100, vibrance: 0, fade: 0,
+    shadowTint: '#808080', highlightTint: '#808080',
+  },
   [EFFECT_IDS.colorKey]: { keyColor: '#00ff00', tolerance: 40, softness: 10, spill: 50 },
   [EFFECT_IDS.cutout]: { threshold: 50, feather: 2 },
   [EFFECT_IDS.dropShadow]: { x: 0, y: 8, blur: 24, color: '#00000073' },

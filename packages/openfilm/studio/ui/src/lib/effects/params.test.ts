@@ -157,3 +157,31 @@ test('M3-4: HSL numbers use the ordinary clamped numeric branch, never the curve
     hueCenter: 30, shiftSat: 25,
   }, 'only the non-default numbers are written');
 });
+
+test('M3-6: the Look’s numbers use the ordinary clamped numeric branch, and no parameter animates', () => {
+  const def = effectDefOf(EFFECT_IDS.lookCreative)!;
+  const byKey = (key: string) => def.params.find((one) => one.key === key)!;
+  const cases: Array<[string, number, number]> = [
+    ['strength', 0, 100], ['vibrance', -100, 100], ['fade', 0, 100],
+  ];
+  for (const [key, min, max] of cases) {
+    const spec = byKey(key);
+    assert.equal(spec.animatable, false, `${key} opts out of animation explicitly`);
+    assert.equal(clampParam(max + 1000, spec), max, `${key} clamps at its maximum`);
+    assert.equal(clampParam(min - 1000, spec), min, `${key} clamps at its minimum`);
+    assert.equal(clampParam('nonsense', spec), spec.default, `${key} falls back to its numeric default`);
+  }
+  /* the two tints are colours: the ordinary colour branch, with the neutral grey as their default */
+  for (const key of ['shadowTint', 'highlightTint']) {
+    const spec = byKey(key);
+    assert.equal(spec.kind, 'color');
+    assert.equal(spec.animatable, false, `${key} opts out of animation explicitly`);
+    assert.equal(spec.default, '#808080', 'the neutral tint is mid grey');
+    assert.equal(clampParam('#123456', spec), '#123456', 'a real colour survives');
+    assert.equal(clampParam('nonsense', spec), '#808080', 'an unreadable colour falls back to the neutral tint');
+  }
+  /* the default strength is 100, so a look that never changed it drops it from the diff */
+  assert.deepEqual(paramsForWrite({
+    id: 'l', effectId: EFFECT_IDS.lookCreative, enabled: true, params: { strength: 100, vibrance: 30 },
+  }, def), { vibrance: 30 });
+});

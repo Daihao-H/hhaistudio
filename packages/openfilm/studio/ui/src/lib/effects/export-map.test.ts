@@ -111,3 +111,22 @@ test('M3-4: an HSL target is a supported CSS-baked effect, never listed as unsup
   assert.equal(exportPlanOf(withHsl).steps.length, 0);
   assert.deepEqual(exportPlanOf(withHsl).notes, []);
 });
+
+test('M3-6: a Look is a supported CSS-baked effect, never listed as unsupported', () => {
+  const withLook: EffectChain = {
+    effects: [{ id: 'l', effectId: EFFECT_IDS.lookCreative, params: { vibrance: 30 }, enabled: true }],
+  };
+  assert.deepEqual(unsupportedNotesOf(withLook), [], 'a graded look is baked, not reported missing');
+  assert.deepEqual(notesAcross([withLook]), [], 'the same across a whole film');
+  assert.equal(exportCapabilityOf(EFFECT_IDS.lookCreative), 'supported');
+  /* the vibrance/eq/colorbalance string is a plan reading only: no filter step reaches the applied budget */
+  assert.equal(exportPlanOf(withLook).steps.length, 0);
+  assert.deepEqual(exportPlanOf(withLook).notes, []);
+  /* a chain that also has a real filter keeps only that filter applied */
+  assert.equal(exportPlanOf({
+    effects: [
+      ...withLook.effects,
+      { id: 'b', effectId: EFFECT_IDS.brightness, params: { amount: 20 }, enabled: true },
+    ],
+  }).applied, 1);
+});

@@ -20,6 +20,9 @@ import { EFFECT_IDS, defaultOf } from './defaults.ts';
 import { colorPointsOf, hueTint, WHEEL_GAIN } from './color-tables.ts';
 import { decodeCurve, normalizeCurve, type CurvePoint } from './curves.ts';
 import { hueBucketOf } from './hsl-select.ts';
+import {
+  LOOK_NEUTRAL_TINT, lookContrast, lookStrengthOf, lookTintBalances, type LookParams,
+} from './look.ts';
 import type { EffectInstance, EffectParamValue, ExportStep } from './model.ts';
 
 /** i18n key for the curve approximation note; the card and the export step read the same sentence. */
@@ -28,6 +31,8 @@ export const CURVES_NOTE_KEY = 'effects.color.curves.approxNote';
 export const HSL_NOTE_KEY = 'effects.color.hsl.mappingNote';
 /** M3-5's separate note: the export plan carries only the hue bucket, not the L band or the picker's add/subtract. */
 export const HSL_SECONDARY_NOTE_KEY = 'effects.color.hslSecondaryMappingNote';
+/** M3-6's own note: the look's plan string approximates the preview's vibrance and zone split. */
+export const LOOK_NOTE_KEY = 'effects.color.lookMappingNote';
 
 /** Read one of an instance's numbers, falling back to the registered default. */
 type Read = (key: string) => number;
@@ -214,6 +219,61 @@ const MAPPINGS: Readonly<Record<string, Mapping>> = {
       },
       filter,
       note: HSL_SECONDARY_NOTE_KEY,
+    };
+  },
+  /*
+   * M3-6: the creative look as ffmpeg's `vibrance`, `eq` and `colorbalance`, in that order. A capability/plan string
+   * only — the registered adapter stays `cssBakedAdapter()` and the renderer bakes the preview's own CSS.
+   *
+   * The option names are the ones this ffmpeg really has (`ffmpeg -h filter=vibrance`): `intensity` is -2…2 and
+   * defaults to 0, so our -100…100 percentage is mapped linearly onto it. `rbal`/`gbal`/`bbal` are -10…10 and default
+   * to **1** (not 0) — they are left alone, because writing them as 0 would throw the picture's own colour balance
+   * away. `rlum`/`glum`/`blum` are the luma coefficients (0.072186/0.715158/0.212656 by default) and are left alone
+   * too. `alternate` stays false.
+   *
+   * `vibrance` is measured to lift the muted colours more than the loud ones (a muted orange at intensity 1 goes from
+   * 191/126/62 to 255/139/0) — that is a true vibrance, where the preview's plain saturation matrix is only an
+   * approximation of it. The fade's `eq=contrast` is measured to pivot at 0.5, which is the very same curve the
+   * preview draws, so those two agree. `colorbalance` splits the picture into its own zones, so the tint reading is
+   * close, not identical.
+   */
+  [EFFECT_IDS.lookCreative]: (read, params) => {
+    const strength = clamp(read('strength'), 0, 100);
+    const vibrance = clamp(read('vibrance'), -100, 100);
+    const fade = clamp(read('fade'), 0, 100);
+    const readTint = (key: string): string => {
+      const value = params[key];
+      if (typeof value === 'string' && value.trim()) return value;
+      const fallback = defaultOf(EFFECT_IDS.lookCreative, key);
+      return typeof fallback === 'string' ? fallback : LOOK_NEUTRAL_TINT;
+    };
+    const look: LookParams = {
+      strength, vibrance, fade,
+      shadowTint: readTint('shadowTint'),
+      highlightTint: readTint('highlightTint'),
+    };
+    const k = lookStrengthOf(look);
+    const intensity = clamp(vibrance / 100 * 2 * k, -2, 2);
+    const contrast = lookContrast(look);
+    const { shadows, highlights } = lookTintBalances(look);
+    const filters: string[] = [];
+    if (Math.abs(intensity) > 1e-6) filters.push(`vibrance=intensity=${num(intensity)}`);
+    if (contrast < 1 - 1e-6) filters.push(`eq=contrast=${num(contrast)}`);
+    if ([...shadows, ...highlights].some((value) => Math.abs(value) > 1e-6)) {
+      filters.push(`colorbalance=rs=${num(shadows[0])}:gs=${num(shadows[1])}:bs=${num(shadows[2])}`
+        + `:rh=${num(highlights[0])}:gh=${num(highlights[1])}:bh=${num(highlights[2])}`);
+    }
+    return {
+      op: 'look',
+      /* every continuous value survives verbatim: the filters cannot carry the tint colours themselves, and the
+         vibrance is a different algorithm, so the numbers the preview used stay in params for a round trip. */
+      params: {
+        strength, vibrance, fade,
+        shadowTint: look.shadowTint, highlightTint: look.highlightTint,
+        intensity, contrast, shadows, highlights,
+      },
+      filter: filters.join(','),
+      note: LOOK_NOTE_KEY,
     };
   },
   [EFFECT_IDS.gaussian]: (read) => {

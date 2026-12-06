@@ -4367,6 +4367,17 @@ export const zhCN: Words = {
         denoisePreviewNote: '降噪仅用于导出计划；CSS 烘焙的预览不会重现降噪效果。',
       },
       hslSecondaryMappingNote: 'ffmpeg 导出计划只携带色相桶。亮度范围与吸管加减是 CSS 烘焙预览的功能；每个连续值都完整保留在 params 中，真实导出烘焙的是与预览相同的 CSS。',
+      lookMappingNote: 'ffmpeg 导出计划把 Look 读作 vibrance、eq 与 colorbalance：vibrance 是真实现，褪色与染色是近似。真实导出烘焙的是与预览相同的 CSS。',
+    },
+    look: {
+      creative: {
+        title: '创意 Look',
+        description: '一张卡片装下一个影调：自然饱和度、褪色哑光、阴影/高光染色，强度可把整体收回。',
+        icon: 'Sparkles',
+        vibranceNote: '自然饱和度只是普通饱和度偏移的近似；真正的自然饱和度会按画面本身的饱和度加权、更多抬升低饱和的颜色，SVG 单遍无法做到。',
+        presetLabel: 'Look 预设',
+        noPreset: '没有 Look 预设',
+      },
     },
     keying: {
       color: { title: '色键', description: '仅适用于纯色背景。使用线性色彩平面近似抠像；边缘不抗锯齿，也不处理半透明前景细节。', icon: 'Palette' },
@@ -4450,6 +4461,10 @@ export const zhCN: Words = {
       shiftHue: '色相偏移', shiftSat: '饱和度偏移',
       lMin: '最小亮度', lMax: '最大亮度', lSoft: '亮度柔化',
       denoiseLuma: '亮度降噪', denoiseChroma: '色度降噪',
+      lookVibrance: '自然饱和度',
+      lookFade: '褪色',
+      lookShadowTint: '阴影染色',
+      lookHighlightTint: '高光染色',
       strength: '强度',
       lut: 'LUT 文件',
       blackPoint: '黑场',

@@ -138,3 +138,20 @@ test('M3-4/M3-5: an HSL card exports no animation — all fourteen numbers refus
   }] }] };
   assert.deepEqual(fxAnimationsForFilm(film), [], 'no animation stops are sampled for an HSL card');
 });
+
+test('M3-6: a Look card exports no animation — all five parameters refuse keyframes', () => {
+  assert.deepEqual(animatableParams(EFFECT_IDS.lookCreative), [],
+    'every Look parameter opts out explicitly, so none can be keyframed');
+  const look = {
+    id: 'l', effectId: EFFECT_IDS.lookCreative, enabled: true,
+    params: { strength: 50, vibrance: 20 },
+    keyframes: { strength: [{ t: 0, value: 10, ease: 'linear' as const }] },
+  };
+  assert.equal(hasKeyframes(look), false, 'a hand-written Look key is not an animation key');
+  assert.equal(chainHasKeyframes({ effects: [look] }), false);
+  const film = { tracks: [{ clips: [{
+    id: 'c1', src: 'a.mp4', style: '', at: 0, time: [0, 4], speed: 1,
+    fx: { effects: [look] },
+  }] }] };
+  assert.deepEqual(fxAnimationsForFilm(film), [], 'no animation stops are sampled for a Look card');
+});

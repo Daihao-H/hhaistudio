@@ -4369,6 +4369,17 @@ export const en = {
         denoisePreviewNote: 'Denoise is applied in the export plan only; the CSS-baked preview does not reproduce it.',
       },
       hslSecondaryMappingNote: 'The ffmpeg export plan carries the hue bucket only. The lightness band and the eyedropper add/subtract are CSS-baked preview features; every continuous value is kept whole in params, and the real export bakes the same CSS as the preview.',
+      lookMappingNote: 'The ffmpeg export plan reads the look as vibrance, eq and colorbalance: the vibrance is the real one, while the fade and the tints are approximations. The real export bakes the same CSS as the preview.',
+    },
+    look: {
+      creative: {
+        title: 'Creative look',
+        description: 'A film look in one card: vibrance, a faded matte and a shadow/highlight tint, with a strength that dials the whole thing back.',
+        icon: 'Sparkles',
+        vibranceNote: 'Vibrance is approximated by a plain saturation shift; a true vibrance lifts the muted colours more than the loud ones, which one SVG pass cannot do.',
+        presetLabel: 'Look preset',
+        noPreset: 'No look preset',
+      },
     },
     keying: {
       color: { title: 'Color key', description: 'Solid-color backgrounds only. A linear color-plane approximation removes the key; edges are not anti-aliased and semi-transparent foreground detail is not modeled.', icon: 'Palette' },
@@ -4452,6 +4463,10 @@ export const en = {
       shiftHue: 'Hue shift', shiftSat: 'Saturation shift',
       lMin: 'Min lightness', lMax: 'Max lightness', lSoft: 'Lightness softness',
       denoiseLuma: 'Luma denoise', denoiseChroma: 'Chroma denoise',
+      lookVibrance: 'Vibrance',
+      lookFade: 'Fade',
+      lookShadowTint: 'Shadow tint',
+      lookHighlightTint: 'Highlight tint',
       strength: 'Strength',
       lut: 'LUT file',
       blackPoint: 'Black point',
