@@ -63,7 +63,8 @@ test('the preview\'s own level makes the picture draw less of itself, and never 
   assert.equal(zoomedPageScale(fitted * 3, 3, 3, 2, hd, 0.5), 0.75);
 });
 
-test('a zoom on the move keeps the film as it was drawn; settled, the film is drawn as sharp as it is seen', () => {  const hd = { w: 1920, h: 1080 };
+test('a zoom on the move keeps the film as it was drawn; settled, the film is drawn as sharp as it is seen', () => {
+  const hd = { w: 1920, h: 1080 };
   /* a 1920-wide film fitted at 480 px on a 2× screen: drawn at 0.5 */
   const fitted = 480 / 1920;
   assert.equal(zoomedPageScale(fitted, 1, 1, 2, hd), 0.5);
