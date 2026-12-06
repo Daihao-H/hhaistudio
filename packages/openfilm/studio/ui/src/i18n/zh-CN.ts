@@ -1406,6 +1406,27 @@ export const zhCN: Words = {
     playback: '播放设置',
     speed: '播放速度',
   },
+  preview: {
+    resolution: {
+      label: '预览分辨率',
+      full: '完整',
+      half: '一半',
+      quarter: '四分之一',
+      note: '预览只画画面的一部分，在慢机器上更流畅；导出始终使用完整分辨率。',
+    },
+    guides: {
+      label: '参考线',
+      title: '标题安全框',
+      action: '动作安全框',
+      thirds: '三分线',
+    },
+    match: {
+      sourceLabel: '素材',
+      source: '当前画面在素材里的时间与帧号',
+      assumed: '不知道素材自身的帧率，帧号按工程帧率计算',
+      none: '播放头下没有素材',
+    },
+  },
   inspector: {
     workspace: {
       categories: "属性分类",

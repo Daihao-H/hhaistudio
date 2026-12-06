@@ -41,8 +41,29 @@ test('a page draws at what the viewer shows of the film: in quarter steps up, ne
   assert.equal(pageScaleFor(0.05, 1), 0.25, 'a tiny viewer: a quarter at least');
 });
 
-test('a zoom on the move keeps the film as it was drawn; settled, the film is drawn as sharp as it is seen', () => {
+test('the preview\'s own level makes the picture draw less of itself, and never more', () => {
   const hd = { w: 1920, h: 1080 };
+  /* the whole picture is what it was */
+  assert.equal(pageScaleFor(1, 2, 2), 2);
+  /* half of it: half the pixels a stage px */
+  assert.equal(pageScaleFor(1, 2, 2, 0.5), 1);
+  assert.equal(pageScaleFor(1, 1, 1, 0.5), 0.5);
+  /* a quarter of it */
+  assert.equal(pageScaleFor(1, 2, 2, 0.25), 0.5);
+  assert.equal(pageScaleFor(1, 1, 1, 0.25), 0.25);
+  /* a small picture keeps its quarter at least */
+  assert.equal(pageScaleFor(0.5, 1, 1, 0.25), 0.25);
+  /* a level that is not one is the whole picture */
+  assert.equal(pageScaleFor(1, 2, 2, 0), 2);
+  assert.equal(pageScaleFor(1, 2, 2, 2), 2, 'the preview never draws more than the screen has');
+  /* the zoomed picture is drawn at the level too */
+  const fitted = 480 / 1920;
+  assert.equal(zoomedPageScale(fitted, 1, 1, 2, hd), 0.5);
+  assert.equal(zoomedPageScale(fitted, 1, 1, 2, hd, 0.5), 0.25);
+  assert.equal(zoomedPageScale(fitted * 3, 3, 3, 2, hd, 0.5), 0.75);
+});
+
+test('a zoom on the move keeps the film as it was drawn; settled, the film is drawn as sharp as it is seen', () => {  const hd = { w: 1920, h: 1080 };
   /* a 1920-wide film fitted at 480 px on a 2× screen: drawn at 0.5 */
   const fitted = 480 / 1920;
   assert.equal(zoomedPageScale(fitted, 1, 1, 2, hd), 0.5);

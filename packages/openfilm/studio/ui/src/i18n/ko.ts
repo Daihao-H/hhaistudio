@@ -1373,6 +1373,27 @@ export const ko: Words = {
     playback: '재생 설정',
     speed: '재생 속도',
   },
+  preview: {
+    resolution: {
+      label: '미리보기 해상도',
+      full: '전체',
+      half: '절반',
+      quarter: '4분의 1',
+      note: '뷰어는 화면을 덜 그려서 느린 컴퓨터에서도 부드럽게 재생됩니다. 내보내기는 항상 전체 크기를 씁니다.',
+    },
+    guides: {
+      label: '안내선',
+      title: '타이틀 안전 영역',
+      action: '액션 안전 영역',
+      thirds: '3분할 그리드',
+    },
+    match: {
+      sourceLabel: '원본',
+      source: '화면 속 순간에 해당하는 원본의 시간과 프레임',
+      assumed: '원본의 프레임레이트를 알 수 없어 프로젝트 속도로 프레임을 셉니다',
+      none: '재생 헤드 아래에 원본이 없습니다',
+    },
+  },
   inspector: {
     workspace: {
       categories: "속성 분류",

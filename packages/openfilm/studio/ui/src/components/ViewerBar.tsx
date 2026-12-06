@@ -6,9 +6,11 @@ import type React from 'react';
 import { Expand, Pause, Play } from 'lucide-react';
 import { useT } from '@/i18n';
 import { formatTimecode, useTimecodeFps } from '@/lib/timecode';
+import type { MatchFrame as MatchFrameValue } from '@/lib/match-frame';
 import { PANE_BTN, PANE_ICON } from './dock-pane-bar';
 import { LiveText, type PlaybackClock } from './LiveTime';
-import { PlaybackMenu, type PlaybackSettings } from './PlaybackMenu';
+import { MatchFrame } from './MatchFrame';
+import { PlaybackMenu, type PlaybackSettings, type GuidesChoice, type ResolutionChoice } from './PlaybackMenu';
 import { Tooltip } from './Tooltip';
 import { useKeyHint } from '@/lib/keymap-store';
 
@@ -23,6 +25,9 @@ export function ViewerBar({
   onPlayPause,
   onFullscreen,
   playback,
+  resolution,
+  guides,
+  match,
   extra,
 }: {
   timeMs: number;
@@ -35,6 +40,12 @@ export function ViewerBar({
   onFullscreen?: () => void;
   /** Loop and speed (see PlaybackMenu). Without it there is no settings button. */
   playback?: PlaybackSettings | null;
+  /** The preview's own resolution (lib/preview-prefs); absent where the viewer has none. */
+  resolution?: ResolutionChoice;
+  /** The guides over the picture (components/StageGuides). */
+  guides?: GuidesChoice;
+  /** The footage's own time and frame at the moment on screen (lib/match-frame). */
+  match?: MatchFrameValue | null;
   /** Shown before the buttons on the right (the source viewer: the part marked). */
   extra?: React.ReactNode;
 }) {
@@ -56,6 +67,11 @@ export function ViewerBar({
         <span className="text-[11px] text-[var(--text-faint)]">
           {' / '}{formatTimecode(totalMs, { hours })}
         </span>
+        {match !== undefined ? (
+          <span className="ml-2 inline-flex items-center align-middle">
+            <MatchFrame match={match} hours={hours} />
+          </span>
+        ) : null}
       </span>
       <Tooltip label={playing ? t('viewer.pause') : t('viewer.play')} shortcut={keyHint('play-pause')}>
         <button
@@ -76,6 +92,8 @@ export function ViewerBar({
           <PlaybackMenu
             settings={playback}
             disabled={!playable}
+            {...(resolution ? { resolution } : {})}
+            {...(guides ? { guides } : {})}
             className={`${VIEW_BTN} !w-auto min-w-[22px] gap-1 px-1 disabled:pointer-events-none disabled:opacity-30`}
           />
         ) : null}

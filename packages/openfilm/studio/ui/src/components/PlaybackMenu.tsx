@@ -1,9 +1,11 @@
 import React from 'react';
 import { createPortal } from 'react-dom';
-import { Gauge, Repeat } from 'lucide-react';
+import { Gauge, Grid3x3, Monitor, Repeat } from 'lucide-react';
 import { useT } from '@/i18n';
 import { useKeyHint } from '@/lib/keymap-store';
 import { PLAYBACK_SPEEDS, speedStep, speedText } from '@/lib/playback-speed';
+import { PREVIEW_RESOLUTIONS, type PreviewResolution } from '@/lib/preview-prefs';
+import { type GuideSet } from './StageGuides';
 import { Tooltip } from './Tooltip';
 
 export type PlaybackSettings = {
@@ -15,16 +17,28 @@ export type PlaybackSettings = {
   onSpeed: (speed: number) => void;
 };
 
+/** The preview's own resolution (lib/preview-prefs): the whole picture, half of it or a quarter of it. */
+export type ResolutionChoice = { value: PreviewResolution; onChange: (value: PreviewResolution) => void };
+
+/** Which guides are drawn over the picture (components/StageGuides). */
+export type GuidesChoice = { value: GuideSet; onChange: (value: GuideSet) => void };
+
 /**
  * The viewer's playback settings: loop and the speed. What is not the default shows on the
  * button itself (the loop icon, "1.5×"), so it is seen without opening the menu. Laid out as the layout menu beside
  * it is (a row each, its icon in a tile); the speed is one segmented control. Nothing here takes focus on click: the next
  * Space still plays.
+ *
+ * The preview's own resolution and the guides over the picture live here too: both are the picture's, not the film's.
  */
-export function PlaybackMenu({ className, disabled, settings }: {
+export function PlaybackMenu({ className, disabled, settings, resolution, guides }: {
   className?: string;
   disabled?: boolean;
   settings: PlaybackSettings;
+  /** The preview's resolution; absent on a viewer that has none (the window of a page on its own). */
+  resolution?: ResolutionChoice;
+  /** The guides over the picture; absent where there are none. */
+  guides?: GuidesChoice;
 }) {
   const t = useT();
   const keyHint = useKeyHint();
@@ -96,6 +110,25 @@ export function PlaybackMenu({ className, disabled, settings }: {
         <span className="flex-1">{t('viewer.speed')}</span>
       </div>
       <SpeedRow label={t('viewer.speed')} speed={speed} onSpeed={onSpeed} keep={keep} />
+      {resolution ? (
+        <>
+          <div className="flex items-center gap-2.5 px-2 pb-1 pt-1.5 text-[13px] text-[var(--text)]">
+            {tile(Monitor)}
+            <span className="flex-1">{t('preview.resolution.label')}</span>
+          </div>
+          <ResolutionRow value={resolution.value} onChange={resolution.onChange} keep={keep} />
+          <p className="px-2 pb-1.5 text-[10.5px] leading-4 text-[var(--text-faint)]">{t('preview.resolution.note')}</p>
+        </>
+      ) : null}
+      {guides ? (
+        <>
+          <div className="flex items-center gap-2.5 px-2 pb-1 pt-1.5 text-[13px] text-[var(--text)]">
+            {tile(Grid3x3)}
+            <span className="flex-1">{t('preview.guides.label')}</span>
+          </div>
+          <GuideRows value={guides.value} onChange={guides.onChange} keep={keep} />
+        </>
+      ) : null}
     </div>, document.body)}
   </>;
 }
@@ -131,6 +164,75 @@ function SpeedRow({ label, speed, onSpeed, keep }: {
             i === at ? 'font-medium text-[var(--text)]' : 'text-[var(--text-muted)] hover:text-[var(--text)]'
           }`}>
           {speedText(s)}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/** The words of a resolution level: the whole picture, half of it, a quarter of it. */
+const RESOLUTION_WORDS: Record<PreviewResolution, string> = {
+  1: 'preview.resolution.full',
+  0.5: 'preview.resolution.half',
+  0.25: 'preview.resolution.quarter',
+};
+
+/**
+ * The preview's resolution as one segmented control: the whole picture, half of it or a quarter of it. It is the
+ * viewer's own drawing size — the film is exported at its full size whatever this says.
+ */
+function ResolutionRow({ value, onChange, keep }: {
+  value: PreviewResolution;
+  onChange: (value: PreviewResolution) => void;
+  keep: (e: React.MouseEvent) => void;
+}) {
+  const t = useT();
+  const levels = PREVIEW_RESOLUTIONS;
+  const at = Math.max(0, levels.indexOf(value));
+  return (
+    <div role="radiogroup" aria-label={t('preview.resolution.label')} data-playback="resolution"
+      className="relative mx-2 mb-1.5 grid rounded-[8px] bg-[var(--bg-field)] p-[2px]"
+      style={{ gridTemplateColumns: `repeat(${levels.length}, minmax(0, 1fr))` }}>
+      <span aria-hidden className="absolute left-[2px] top-[2px] rounded-[6px] bg-[var(--bg-panel)] shadow-[0_0_0_0.5px_var(--border-strong),0_1px_2px_rgba(0,0,0,0.12)] transition-transform duration-200 ease-out"
+        style={{
+          width: `calc((100% - 4px) / ${levels.length})`,
+          height: 'calc(100% - 4px)',
+          transform: `translateX(${at * 100}%)`,
+        }} />
+      {levels.map((level, i) => (
+        <button key={level} type="button" role="radio" aria-checked={i === at} onClick={() => onChange(level)} onMouseDown={keep}
+          className={`relative h-[28px] rounded-[6px] text-[12px] transition-colors focus-visible:outline focus-visible:outline-[var(--border-strong)] ${
+            i === at ? 'font-medium text-[var(--text)]' : 'text-[var(--text-muted)] hover:text-[var(--text)]'
+          }`}>
+          {t(RESOLUTION_WORDS[level])}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/** The guides over the picture: the title safe area, the action safe area and the rule of thirds. */
+function GuideRows({ value, onChange, keep }: {
+  value: GuideSet;
+  onChange: (value: GuideSet) => void;
+  keep: (e: React.MouseEvent) => void;
+}) {
+  const t = useT();
+  const rows: { key: keyof GuideSet; label: string }[] = [
+    { key: 'title', label: t('preview.guides.title') },
+    { key: 'action', label: t('preview.guides.action') },
+    { key: 'thirds', label: t('preview.guides.thirds') },
+  ];
+  return (
+    <div className="flex flex-col gap-0.5 px-1 pb-1.5" data-playback="guides">
+      {rows.map((row) => (
+        <button key={row.key} type="button" role="switch" aria-checked={value[row.key]} data-guide-toggle={row.key}
+          onClick={() => onChange({ ...value, [row.key]: !value[row.key] })} onMouseDown={keep}
+          className="flex w-full items-center gap-2.5 rounded-[7px] px-1 py-1 text-[12.5px] text-[var(--text)] hover:bg-[var(--bg-hover)] focus-visible:outline focus-visible:outline-[var(--border-strong)]">
+          <span className="flex-1 text-left">{row.label}</span>
+          <span aria-hidden className={`relative h-[18px] w-[30px] shrink-0 rounded-full transition-colors ${value[row.key] ? 'bg-[var(--switch-on)]' : 'bg-[var(--bg-field)] ring-1 ring-inset ring-[var(--border)]'}`}>
+            <span className={`absolute top-[3px] h-3 w-3 rounded-full transition-all ${value[row.key] ? 'left-[15px] bg-white' : 'left-[3px] bg-[var(--text-faint)]'}`} />
+          </span>
         </button>
       ))}
     </div>

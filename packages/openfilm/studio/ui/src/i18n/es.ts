@@ -1376,6 +1376,27 @@ export const es: Words = {
     playback: 'Reproducción',
     speed: 'Velocidad',
   },
+  preview: {
+    resolution: {
+      label: 'Resolución de la vista previa',
+      full: 'Completa',
+      half: 'Mitad',
+      quarter: 'Cuarto',
+      note: 'El visor dibuja menos de la imagen, lo que se reproduce más fluido en un equipo lento. Las exportaciones siempre usan el tamaño completo.',
+    },
+    guides: {
+      label: 'Guías',
+      title: 'Área segura de título',
+      action: 'Área segura de acción',
+      thirds: 'Regla de tercios',
+    },
+    match: {
+      sourceLabel: 'Original',
+      source: 'El tiempo y el fotograma del material en el momento en pantalla',
+      assumed: 'No se conoce la tasa de fotogramas del material: se cuentan a la del proyecto',
+      none: 'No hay material bajo el cabezal de reproducción',
+    },
+  },
   inspector: {
     workspace: {
       categories: "Categorías de propiedades",

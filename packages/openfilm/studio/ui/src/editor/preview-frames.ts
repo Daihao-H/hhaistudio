@@ -47,9 +47,13 @@ export function updateKeys(shown: number, up: ReadonlySet<number>): number[] {
  * The device pixels a page draws per CSS px in the viewer (its devicePixelRatio there): what the viewer shows of the
  * film (`k`, viewer px per stage px, times the screen's `dpr`), in quarter steps rounded up, so a small resize does not
  * load the film again; never more than the screen's own, nor under a quarter.
+ *
+ * `resolution` is the preview's own level (lib/preview-prefs): the whole picture, half of it or a quarter of it. It
+ * only ever makes the preview draw less — an export never reads it, and draws the film at its full size.
  */
-export function pageScaleFor(k: number, dpr: number, most = dpr): number {
-  const shown = Math.max(0.25, k * dpr);
+export function pageScaleFor(k: number, dpr: number, most = dpr, resolution = 1): number {
+  const factor = Number.isFinite(resolution) && resolution > 0 && resolution <= 1 ? resolution : 1;
+  const shown = Math.max(0.25, k * dpr * factor);
   return Math.min(most, Math.ceil(shown * 4 - 1e-9) / 4);
 }
 
@@ -78,10 +82,12 @@ export const ZOOMED_AREA_MAX = 64e6;
  * for `drawn` times it, the zoom it last settled at (components/ViewerZoom): a zoom on the move never loads the film
  * again, and once it settles the film is drawn as sharp as it is seen. Zoomed in, that may be more than the screen's
  * pixels per film px, up to ZOOMED_SIDE_MAX and ZOOMED_AREA_MAX for the film's `stage`.
+ *
+ * `resolution` is the preview's own level (lib/preview-prefs): it only ever draws less of the picture.
  */
-export function zoomedPageScale(k: number, zoom: number, drawn: number, dpr: number, stage: { w: number; h: number }): number {
+export function zoomedPageScale(k: number, zoom: number, drawn: number, dpr: number, stage: { w: number; h: number }, resolution = 1): number {
   const shown = (k / zoom) * drawn;
-  if (drawn <= 1) return pageScaleFor(shown, dpr);
+  if (drawn <= 1) return pageScaleFor(shown, dpr, dpr, resolution);
   const fits = Math.min(ZOOMED_SIDE_MAX / Math.max(stage.w, stage.h), Math.sqrt(ZOOMED_AREA_MAX / (stage.w * stage.h)));
-  return pageScaleFor(shown, dpr, Math.max(dpr, Math.floor(fits * 4) / 4));
+  return pageScaleFor(shown, dpr, Math.max(dpr, Math.floor(fits * 4) / 4), resolution);
 }

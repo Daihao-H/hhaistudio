@@ -39,6 +39,7 @@ import { filmClipKind, filmDocLoc, filmSrcIsPage, filmSrcKind, filmTrackBadges, 
 import { applyTimeRemapPreview } from '@/lib/time-remap-preview';
 import { setMarksOf } from '@/lib/source-marks';
 import { exactRate, footageFps, setTimecodeFps, snapToFrame, stepFrames } from '@/lib/timecode';
+import { clipAtProgramTime, matchFrameAt } from '@/lib/match-frame';
 import { JUMP_FRAMES, loopBack, playStart, shuttleRate } from '@/lib/timeline-keys';
 import { comboOf, parseCombo } from '@/lib/keymap';
 import { currentKeymap, keyAction, useKeyHint } from '@/lib/keymap-store';
@@ -171,6 +172,7 @@ import { historyMoved } from '@/lib/project-history';
 import { ProjectsPopover } from './ProjectsLibrary';
 import { FilmFullscreenBar, useFullscreenKeys } from './FilmFullscreenBar';
 import { ViewerBar } from './ViewerBar';
+import { NO_GUIDES, StageGuides, type GuideSet } from './StageGuides';
 import { ViewerZoom, ViewerZoomButton } from './ViewerZoom';
 import type { PlaybackClock } from './LiveTime';
 import { Toast, useToast } from './Toast';
@@ -211,7 +213,7 @@ import type { MaskSession } from '@/lib/stage-mask';
 import type { MaskShape } from '@/lib/clip-mask';
 import { nextOverrides, overrideOf, type OverrideAnim, type OverrideGeometry, type OverrideTarget } from '@/lib/film-overrides';
 import { compactScale, type MgTransform, type NodeOverride, type OverridePivot, type StageElement, type StageElementStyle, type StageGeometry } from '@/lib/stage-types';
-import { usePreviewPrefs } from '@/lib/preview-prefs';
+import { usePreviewPrefs, usePreviewResolution, writePreviewResolution } from '@/lib/preview-prefs';
 import { isTextField, isTypingTarget } from './typing-target';
 
 /** How far a caption track's translation sits above it (% of the frame): about a line. */
@@ -1116,6 +1118,21 @@ export function ProjectView({ projectId, onProject, onLeave }: {
     ...(rawListing?.files ?? []).filter((f) => f.kind === 'video').map((f) => facts.get(f.path)?.fps),
   ]), [timelineTracks, rawListing, facts]);
   const projectFps = settings?.fps ?? footageRate;
+  /* the match frame: the footage's own time and frame at the playhead (lib/match-frame). Only the footage under the
+     playhead answers; the footage's own rate is used when it is known, else the project's, and the place says so. */
+  const matchFrame = React.useMemo(() => {
+    const blocks = baseTracks.flatMap((tr) => tr.blocks).filter((b) => b.kind === 'video' && b.src);
+    const under = clipAtProgramTime(blocks, timeMs);
+    return matchFrameAt(blocks, timeMs, {
+      fps: exactRate(projectFps),
+      sourceFps: under?.src ? facts.get(under.src)?.fps ?? null : null,
+    });
+  }, [baseTracks, timeMs, projectFps, facts]);
+  /* the preview's own resolution (lib/preview-prefs): the whole picture, half of it or a quarter of it. The film is
+     exported at its full size whatever this says — the level is read by the viewer only. */
+  const previewResolution = usePreviewResolution();
+  /* the guides over the picture (components/StageGuides) */
+  const [guides, setGuides] = React.useState<GuideSet>(NO_GUIDES);
   /* stretches that play late, rendered in the background to play smoothly (editor/use-preview-renders); the stage
      window (W2) renders nothing: the main window is the one that plays */
   const { renders: rendersOn, stats: statsOn } = usePreviewPrefs();
@@ -6236,6 +6253,10 @@ export function ProjectView({ projectId, onProject, onLeave }: {
                             onInfo={onInfo} onKey={previewKey} onError={setPreviewError} onPlayed={onPlayed} onUndecoded={onUndecoded} waiting={agentWorking}
                             onSpans={(next) => setInfo((had) => (had ? { ...had, spans: next } : had))}
                             onShown={() => setPageShown((n) => n + 1)}>
+                            {/* the guides over the picture: Studio's own page, never inside the film's frame, so an
+                                export carries none of them (and `data-capture-hide` keeps them out of the app's
+                                picture of the viewer) */}
+                            <StageGuides {...guides} />
                             {!fullscreen ? (
                               <FilmStageSelect
                                 previewRef={preview}
@@ -6327,6 +6348,9 @@ export function ProjectView({ projectId, onProject, onLeave }: {
                       speed: rate,
                       onSpeed: setSpeed,
                     }}
+                    resolution={{ value: previewResolution, onChange: (value) => { writePreviewResolution(value); } }}
+                    guides={{ value: guides, onChange: setGuides }}
+                    match={matchFrame}
                     onFullscreen={toggleFullscreen}
                     extra={<>
                       <Tooltip label={t('mix.open')} side="bottom">

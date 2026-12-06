@@ -1376,6 +1376,27 @@ export const ja: Words = {
     playback: '再生設定',
     speed: '再生速度',
   },
+  preview: {
+    resolution: {
+      label: 'プレビューの解像度',
+      full: 'フル',
+      half: '半分',
+      quarter: '4分の1',
+      note: 'ビューアは絵を少なく描画するため、遅い環境でもなめらかに再生されます。書き出しは常にフルサイズです。',
+    },
+    guides: {
+      label: 'ガイド',
+      title: 'タイトルセーフエリア',
+      action: 'アクションセーフエリア',
+      thirds: '三分割グリッド',
+    },
+    match: {
+      sourceLabel: '素材',
+      source: '画面上の瞬間に写っている素材の時間とフレーム',
+      assumed: '素材自身のフレームレートが不明なため、フレームはプロジェクトのレートで数えます',
+      none: '再生ヘッドの下に素材がありません',
+    },
+  },
   inspector: {
     workspace: {
       categories: "プロパティの分類",

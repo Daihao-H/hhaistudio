@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { defaultPlatformFor, draftAppFor, exportEstimateBytes, exportFilmPixels, exportFramedDims, exportGifDims, exportGifEstimateBytes, exportPreset, exportPresetsFor, knownDraftAppFor, presetFps, rangeMarks } from './export-spec.ts';
 import { filmFrameBox } from './film-frame.ts';
 
@@ -126,4 +127,30 @@ test('a platform gets the film\'s own frames a second, up to the most it shows',
   assert.equal(presetFps(bilibili, 23.976), 23.976);
   assert.equal(presetFps(douyin, 60), 30, 'up to what the platform shows');
   assert.equal(presetFps(douyin, 0), 30, 'no rate known: the platform\'s');
+});
+
+test('the preview\'s own resolution never reaches an export: the sizes come from the stage alone', () => {
+  /* the level is the preview's (lib/preview-prefs); the export reads the film's stage and nothing else */
+  const sizes = ['full', 'half', 'quarter'].map(() => exportFramedDims(stage, '16:9', 'contain', 1080));
+  assert.deepEqual(sizes[0], { w: 1920, h: 1080 });
+  assert.deepEqual(sizes[1], sizes[0]);
+  assert.deepEqual(sizes[2], sizes[0], 'a smaller preview is the same export');
+  assert.deepEqual(exportFilmPixels(stage, '16:9', 'contain', exportFramedDims(stage, '16:9', 'contain', 1080)),
+    exportFilmPixels(stage, '16:9', 'contain', { w: 1920, h: 1080 }));
+
+  /* and the export chain never reads the preview's level */
+  const read = (path: string): string => readFileSync(new URL(path, import.meta.url), 'utf8');
+  const chain = [
+    '../components/export/ExportCenter.tsx',
+    './export-spec.ts',
+    '../../../server/exports.mjs',
+  ];
+  for (const file of chain) {
+    const source = read(file);
+    assert.doesNotMatch(source, /preview-prefs/, `${file} does not read the preview's switches`);
+    assert.doesNotMatch(source, /previewResolution|PreviewResolution/, `${file} does not read the preview's level`);
+  }
+  /* the renderer draws the film at the size it is asked for, never at the preview's */
+  const render = readFileSync(new URL('../../../../src/render.mjs', import.meta.url), 'utf8');
+  assert.doesNotMatch(render, /preview-prefs|PreviewResolution/);
 });

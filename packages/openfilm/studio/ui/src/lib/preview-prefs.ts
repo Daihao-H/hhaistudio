@@ -6,6 +6,10 @@
  *   · `renders` (on by default): a stretch that plays late is rendered in the background once the film stops, and
  *     played from that render from then on (studio/server/preview-cache.mjs, editor/use-preview-renders).
  *   · `stats` (off by default, Settings → Developer): the viewer's corner says how playing goes.
+ *
+ * And the preview's own resolution (`resolution`): how many of the film's pixels the viewer draws — the whole picture,
+ * half of it or a quarter of it. It is a preview's switch only: it is read by the viewer (editor/Preview) and never
+ * by an export, which always draws the film at its full size.
  */
 import { useSyncExternalStore } from 'react';
 
@@ -15,10 +19,23 @@ type Pref = keyof PreviewPrefs;
 const DEFAULTS: PreviewPrefs = { fitPages: true, renders: true, stats: false };
 const KEY: Record<Pref, string> = { fitPages: 'openfilm.preview.fitPages', renders: 'openfilm.preview.renders', stats: 'openfilm.preview.stats' };
 
+/**
+ * How much of the picture the preview draws: all of it, half of it or a quarter of it. The levels are the ones the
+ * viewer offers (editor/Preview): a smaller one draws fewer pixels and plays more smoothly on a slow machine.
+ */
+export type PreviewResolution = 1 | 0.5 | 0.25;
+
+/** The levels, from the sharpest to the smallest. */
+export const PREVIEW_RESOLUTIONS: readonly PreviewResolution[] = [1, 0.5, 0.25];
+
+/** Where the level is kept; its own key, so an older Studio's settings are not read as one. */
+const RESOLUTION_KEY = 'openfilm.preview.resolution.v1';
+
 /** Without localStorage (private window), the choices last this session. */
 const memory: Partial<PreviewPrefs> = {};
 const listeners = new Set<() => void>();
 let current: PreviewPrefs | null = null;
+let resolution: PreviewResolution | null = null;
 
 function read(pref: Pref): boolean {
   try {
@@ -40,7 +57,45 @@ export function writePreviewPref(pref: Pref, on: boolean): void {
   for (const fn of listeners) fn();
 }
 
+/**
+ * The level a number names: the largest of the levels that is not above it. A number that is not one of them is
+ * brought to the nearest one below it (0.3 → a quarter, 0.75 → a half), and anything larger than the whole picture
+ * is the whole picture — the viewer never draws more than the film has.
+ */
+export function previewResolutionOf(value: number): PreviewResolution {
+  if (!Number.isFinite(value)) return 1;
+  let level: PreviewResolution = PREVIEW_RESOLUTIONS[PREVIEW_RESOLUTIONS.length - 1]!;
+  for (const one of PREVIEW_RESOLUTIONS) if (one <= value + 1e-9 && one > level) level = one;
+  return level;
+}
+
+/** The level the preview draws at now (the whole picture until it is changed). */
+export function readPreviewResolution(): PreviewResolution {
+  if (resolution != null) return resolution;
+  let stored: number | null = null;
+  try {
+    const raw = localStorage.getItem(RESOLUTION_KEY);
+    if (raw != null) stored = Number(raw);
+  } catch { /* no localStorage: this session's choice */ }
+  resolution = stored != null && Number.isFinite(stored) ? previewResolutionOf(stored) : 1;
+  return resolution;
+}
+
+/** Draw the preview at this level; the level it settles on is the one that was stored. */
+export function writePreviewResolution(value: number): PreviewResolution {
+  const next = previewResolutionOf(value);
+  resolution = next;
+  try { localStorage.setItem(RESOLUTION_KEY, String(next)); } catch { /* not stored: the level lasts this session */ }
+  for (const fn of listeners) fn();
+  return next;
+}
+
 /** The switches, kept up to date wherever one is changed. */
 export function usePreviewPrefs(): PreviewPrefs {
   return useSyncExternalStore((fn) => { listeners.add(fn); return () => { listeners.delete(fn); }; }, readPreviewPrefs, () => DEFAULTS);
+}
+
+/** The level the preview draws at, kept up to date wherever it is changed. */
+export function usePreviewResolution(): PreviewResolution {
+  return useSyncExternalStore((fn) => { listeners.add(fn); return () => { listeners.delete(fn); }; }, readPreviewResolution, () => 1);
 }

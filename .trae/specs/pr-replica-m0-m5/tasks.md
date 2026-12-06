@@ -382,7 +382,7 @@
   - 未覆盖项（明确列出）：① 拖拽排序（卡片拖动换序）只做源码接线与纯函数覆盖，未做指针级渲染测试；② 重命名后工程序列化往返由 `lib/effects/instances.test.ts` 的 `chainToField`/`chainOf` 断言覆盖，未做真实编辑历史（undo/redo）的端到端渲染测试；③ 清除关键帧只做一步 undo 的纯函数与接线覆盖，按产品口径**未**加二次确认弹窗（留给 Q-M2 决定）；④ 动画开关在实例被关闭（`enabled=false`）时随控件一起禁用，未单独做渲染断言；⑤ 跨语言的文案只在源码层断言五语言键位，未做多语言渲染快照。
 
 ## Task M2-8: 监视器代理、安全框与匹配帧
-- **Status**: `pending`
+- **Status**: `completed`
 - **Priority**: medium
 - **Depends On**: M2-5
 - **Description**:
@@ -390,6 +390,24 @@
 - **Acceptance Criteria Addressed**: AC-4, AC-7
 - **Test Requirements**:
   - `rule` TR-M2-8.1: 代理选择不修改导出分辨率，安全框不进入截图/导出，匹配帧定位到正确源时间。
+- **Completion Evidence**:
+  - 提交 A（测试补强，`fac607e`）：新增渲染级测试 `studio/ui/src/components/EffectInstances.render.test.ts`（Vite fixture + Playwright/Chromium，参照 `components/ContextMenu.test.ts`），覆盖 M2-7 的内联重命名（Enter 提交 / Escape 放弃 / blur 提交）、动画开关三态（on / off / empty）与不可动画参数被拒并给出原因、上一/下一在首尾禁用且无关键帧时不出现、清除按钮仅在有关键帧时出现并触发清除，5 项全绿；M2-7 段补「未覆盖项」清单。
+  - 提交 B（M2-8 实现）：**B1 预览分辨率档位**——`studio/ui/src/lib/preview-prefs.ts` 新增 `PreviewResolution = 1 | 0.5 | 0.25`、`PREVIEW_RESOLUTIONS`、`previewResolutionOf`（非法值夹取到下一档）、`readPreviewResolution` / `writePreviewResolution` / `usePreviewResolution`，持久化键 `openfilm.preview.resolution.v1`（客户端 localStorage，与既有 `openfilm.preview.*` 同一处）；生效点是 `studio/ui/src/editor/Preview.tsx` 的 `pageScale` 计算，经 `editor/preview-frames.ts` 的 `pageScaleFor` / `zoomedPageScale` 新增的 `resolution` 因子，最终写入 iframe 地址的 `film-dpr`（`Preview.tsx` 的 `src`），由 `studio/server/pages.mjs` 的 `PAGE_SCALE` 覆盖页面的 `devicePixelRatio`——预览因此少画像素。界面：预览区播放设置弹层（`components/PlaybackMenu.tsx`）内三档分段控件（完整 / 一半 / 四分之一）+ 说明文案（i18n `preview.resolution.note`），开关位于 `components/ViewerBar.tsx` 的播放设置里。
+  - **B1 的「只影响预览」如何保证（证明方式）**：① 档位只经 `film-dpr` 进入预览的 iframe（`Preview.tsx`），导出自己打开 film.html（`src/render.mjs:158/278`）不带该参数；② 档位**从不**写 `film.stage`，也不产生任何 stage op（`studio/ui/src/editor/undo.ts` 的 `stage` op 未被引用），因此导出的尺寸来源（`studio/ui/src/lib/export-spec.ts:112-194` 的 `exportFramedDims` / `exportFilmPixels`、`components/export/ExportCenter.tsx`、`studio/server/exports.mjs:214-225`、`src/render.mjs`）一行未改；③ 测试断言：`lib/export-spec.test.ts` 新增用例断言三档下 `exportFramedDims` 结果深度相等，并对 `ExportCenter.tsx` / `export-spec.ts` / `exports.mjs` / `src/render.mjs` 做源码级断言（均不引用 `preview-prefs` / `PreviewResolution`）。
+  - **B2 安全框 / 参考线叠加层**：新增 `studio/ui/src/components/StageGuides.tsx`（标题安全框 90%、动作安全框 93%、三分参考线，各可开关），作为 `Preview` 的 children 渲染在 `.stage` 内、`.stage-frames` 之上、`FilmStageSelect`（z-4）之下（z-[3]），`pointer-events-none`。
+  - **B2 的「不进截图 / 不进导出」如何保证（证明方式）**：① 叠加层是 Studio 页面自己的 DOM，**不在 film iframe 内**（`Preview.tsx` 不引用 `StageGuides`；`ProjectView.tsx` 以 `<StageGuides {...guides} />` 作为 `Preview` 的子节点渲染），而导出由 `src/render.mjs` 在浏览器里渲染 film.html，故导出画面不含叠加层；② 桌面壳取「viewer 截图」时（`apps/desktop/shell/bridge.ts:214-216`）注入 `[data-capturing] [data-capture-hide] { visibility: hidden !important; }`，叠加层根节点带 `data-capture-hide`，故截图不含叠加层；③ 测试断言：`components/StageGuides.test.ts` 渲染级断言根节点带 `data-stage-guides` / `data-capture-hide` / `pointer-events-none`，各安全框与三分线的几何，并读 `apps/desktop/shell/bridge.ts` 断言其选择器与 `data-capturing` 的开关确实存在，同时断言 `Preview.tsx` 不引用 `StageGuides`（即不进 iframe）、`ProjectView.tsx` 以 children 方式渲染它。
+  - **B3 源 / 节目匹配帧**：新增纯逻辑 `studio/ui/src/lib/match-frame.ts`——`clipAtProgramTime`（命中口径 `startMs <= t < endMs`，与 `lib/film-shape.ts:26` 的 `spanShows` 同义）、`sourceMsOfBlock`（标量速率走 `inMs + (t - startMs) * speed`；有速度曲线或时间重映射的片段复用 `lib/curve-timing.ts` 的 `curveSourceMs`，即 film-doc 的 `sourceAt` 同一套映射，预览与导出用的就是它）、`matchFrameAt`（输出节目帧号、源时间、源帧号、源帧率与「是否在假设」）。**没有**使用 `lib/source-marks.ts`（那是素材监视器的 I/O 标记，不是时间换算）。新增 `studio/ui/src/components/MatchFrame.tsx`，在 `components/ViewerBar.tsx` 的节目时间码旁显示源时间码与源帧号；未命中片段时显示「播放头下没有素材」并标 `data-match-frame="none"`。
+  - **B3 的时钟口径与假设**：节目帧号按项目帧率（`lib/timecode.ts` 的 `frameAt`，项目的帧率来自 `.film/settings.json` 或首段素材）；源帧号优先用素材自身帧率（`ProjectView.tsx` 用 `facts.get(under.src)?.fps`，即探测到的素材帧率），**未知时回退项目帧率并在界面标注该假设**（`data-assumed="1"` + 提示文案 `preview.match.assumed`）。素材帧率与项目帧率不同时，源帧号是按素材帧率数的，界面同时显示所用帧率（`data-source-fps`）。
+  - i18n 五语言（en / zh-CN / es / ja / ko）新增 `preview.resolution.*`、`preview.guides.*`、`preview.match.*`。
+  - 命令与退出码（Git Bash，测试前 `unset NODE_OPTIONS`，node 为 `D:\HHAiStudio\tools\node\node.exe`）：
+    1. 新增测试：`node --test --test-concurrency=1 --test-timeout=180000 studio/ui/src/lib/preview-resolution.test.ts studio/ui/src/lib/match-frame.test.ts studio/ui/src/components/StageGuides.test.ts studio/ui/src/components/MatchFrame.test.ts studio/ui/src/components/EffectInstances.render.test.ts` → **exit 0**，tests 23 / pass 23 / fail 0 / skipped 0（`apps/desktop/.release/artifacts/M2-8-tests-20261206.log`）。
+    2. 全量权威口径：`node --test --test-concurrency=1 --test-timeout=600000 $(find studio/ui/src -name '*.test.ts' | sort)` → **exit 0**，tests 1917 / pass 1917 / fail 0 / skipped 0（`M2-8-ui-tests-20261206.log`；口径用 `find`，包级 test 脚本的 glob 少 12 项）。
+    3. 回归：`node --test --test-concurrency=1 studio/ui/src/lib/film-shape.test.ts studio/ui/src/lib/clip-speed.test.ts studio/ui/src/lib/curve-timing.test.ts studio/ui/src/lib/timecode.test.ts studio/ui/src/lib/effects/keyframes.test.ts studio/ui/src/editor/preview-frames.test.ts studio/ui/src/lib/export-spec.test.ts` → **exit 0**，tests 全绿（`M2-8-regression-20261206.log`）。
+    4. typecheck：`pnpm --filter hhai-studio typecheck`（带 shim）→ **exit 0**（`M2-8-typecheck-20261206.log`，server 与 UI 均通过）。
+    5. 新测试独立 tsc：临时 `packages/openfilm/tsconfig.tests.tmp.json` + `./node_modules/.bin/tsc -p tsconfig.tests.tmp.json` → **exit 0**（`M2-8-test-tsc-20261206.log`）；临时配置已删除且未提交。
+    6. `git diff --check` → **exit 0**。
+  - 未覆盖项：① 档位切换会让预览重载影片（`Preview.tsx` 的比例变化重载，`RESCALE_MS` 去抖），只做源码级与纯函数级覆盖，未做重载时序的端到端测试；② 安全框/参考线的开关状态只存在内存（未持久化，需求未要求），未做跨会话测试；③ 匹配帧只覆盖标量速率、速度曲线与时间重映射三种映射，`timeRemap` 的逐帧采样口径未单独出用例（与 `lib/curve-timing.test.ts` 同一套实现）；④ 素材自身帧率未知时的「按项目帧率计」是产品口径上的假设，界面已标注，未做多素材不同帧率的端到端渲染测试；⑤ 桌面壳的 `capturePage` 桩（`apps/desktop/src/page-presentation.test.mjs`）属于 apps/desktop 范围，本次未改动该包，叠加层不进截图以源码选择器断言为证。
+  - 全局一致性审查：**IS_PASS: YES**。跨文件导入（`Preview → preview-prefs/preview-frames`、`ViewerBar → MatchFrame/PlaybackMenu`、`ProjectView → StageGuides/match-frame`）、`ViewerBar`/`PlaybackMenu` 的可选 props 契约、`MatchBlock` 与 `lib/timeline-layout.ts` 的 `TimelineBlock` 结构兼容、五语言键位一致；未改 `film.stage`、未改导出链、未进入 M2-9。
 
 ## Task M2-9: 轨道头部角色、目标、锁定、隐藏与高度
 - **Status**: `pending`

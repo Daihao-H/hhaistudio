@@ -136,7 +136,7 @@ test('the inline rename commits on Enter, gives it up on Escape, and commits whe
 
   await field.fill('Hero look');
   await field.press('Enter');
-  await page.waitForFunction(() => (window as any).fxState.renames.length === 1);
+  await page!.waitForFunction(() => (window as any).fxState.renames.length === 1);
   assert.deepEqual((await state()).renames, [{ id: 'a', label: 'Hero look' }]);
 
   /* Escape gives the name up: nothing is written */
@@ -154,7 +154,7 @@ test('the inline rename commits on Enter, gives it up on Escape, and commits whe
   await blurred.waitFor();
   await blurred.fill('Kept name');
   await blurred.press('Tab');
-  await page.waitForFunction(() => (window as any).fxState.renames.length === 2);
+  await page!.waitForFunction(() => (window as any).fxState.renames.length === 2);
   assert.deepEqual((await state()).renames, [{ id: 'a', label: 'Hero look' }, { id: 'a', label: 'Kept name' }]);
 });
 
@@ -165,7 +165,7 @@ test('the animation switch shows its three states and refuses the parameter that
   assert.equal(await on.getAttribute('aria-pressed'), 'true');
   assert.equal(await on.isDisabled(), false);
   await on.click();
-  await page.waitForFunction(() => (window as any).fxState.enabled.length === 1);
+  await page!.waitForFunction(() => (window as any).fxState.enabled.length === 1);
   assert.deepEqual((await state()).enabled, [{ id: 'a', key: 'amount' }]);
 
   /* two: the same frames, the switch off: pressed, and saying so */
@@ -211,7 +211,7 @@ test('the button that clears a parameter’s frames is there only when there are
   await clear.waitFor();
   assert.equal(await clear.isDisabled(), false);
   await clear.click();
-  await page.waitForFunction(() => (window as any).fxState.clears.length === 1);
+  await page!.waitForFunction(() => (window as any).fxState.clears.length === 1);
   assert.deepEqual((await state()).clears, [{ id: 'a', key: 'amount' }]);
   assert.equal(await cardOf('c').locator('[data-fx-keyframe-clear]').count(), 0, 'nothing to clear, nothing to press');
 });

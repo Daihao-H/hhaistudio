@@ -1406,6 +1406,27 @@ export const en = {
     playback: 'Playback',
     speed: 'Speed',
   },
+  preview: {
+    resolution: {
+      label: 'Preview resolution',
+      full: 'Full',
+      half: 'Half',
+      quarter: 'Quarter',
+      note: 'The viewer draws less of the picture, which plays more smoothly on a slow machine. Exports always use the full size.',
+    },
+    guides: {
+      label: 'Guides',
+      title: 'Title safe area',
+      action: 'Action safe area',
+      thirds: 'Rule of thirds',
+    },
+    match: {
+      sourceLabel: 'Source',
+      source: "The footage's own time and frame at the moment on screen",
+      assumed: "The footage's own frame rate is not known: its frames are counted at the project's rate",
+      none: 'No footage under the playhead',
+    },
+  },
   inspector: {
     workspace: {
       categories: "Property categories",

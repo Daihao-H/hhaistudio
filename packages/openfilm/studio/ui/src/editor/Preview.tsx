@@ -16,8 +16,8 @@ import type { Film } from '../api';
 import { useT } from '@/i18n';
 import type { ClipSpan } from '@/lib/film-shape';
 import type { Anchor, Sound } from './player';
-import { heldNext, left, reloaded, shownAfter, shownOf, updateKeys, zoomedPageScale, type Frame } from './preview-frames';
-import { usePreviewPrefs } from '@/lib/preview-prefs';
+import { heldNext, left, reloaded, shownAfter, shownOf, updateKeys, zoomedPageScale, pageScaleFor, type Frame } from './preview-frames';
+import { usePreviewPrefs, usePreviewResolution } from '@/lib/preview-prefs';
 import { chromiumBased } from '@/lib/browser';
 import { PictureZoom } from '@/lib/viewer-zoom';
 
@@ -143,9 +143,18 @@ export const Preview = forwardRef<PreviewHandle, Props>(function Preview({ folde
    * the film again behind the picture.
    */
   const { fitPages } = usePreviewPrefs();
+  /* the preview's own resolution (lib/preview-prefs): the whole picture, half of it or a quarter of it. It is read
+     here and nowhere else — the film is drawn at less, the export always at its full size. */
+  const resolution = usePreviewResolution();
   /* for the zoom the picture settled at: one on the move only scales it (components/ViewerZoom) */
   const zoom = useContext(PictureZoom);
-  const pageScale = fitPages && fit.w > 0 ? zoomedPageScale(fit.k, zoom.z, zoom.drawn, window.devicePixelRatio || 1, stage) : null;
+  const dpr = window.devicePixelRatio || 1;
+  /* The level makes the viewer draw less of the picture: with the pages drawn at the viewer's size, their drawing is
+     scaled down; with them drawn at the screen's own size (that switch off), that size is scaled down instead — so the
+     level is the level either way. */
+  const pageScale = fit.w === 0 ? null
+    : fitPages ? zoomedPageScale(fit.k, zoom.z, zoom.drawn, dpr, stage, resolution)
+      : (resolution < 1 ? pageScaleFor(1, dpr, dpr, resolution) : null);
   const busyRef = useRef(zoom.busy);
   busyRef.current = zoom.busy;
   const scaleOf = useRef(new Map<number, number | null>());
