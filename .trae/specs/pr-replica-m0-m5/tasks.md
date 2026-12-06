@@ -438,7 +438,7 @@
   - 全局一致性审查：**IS_PASS: YES**。跨文件导入（`Timeline → track-head/source-patch/player`、`timeline-head-extras → audio-levels/player`、`ProjectView → Timeline`）、`Timeline` 新 props 均可选（旧用法不受影响）、五语言 `editorTools.trackLevel*` 键位一致、头部 grid 列数与子元素数一致、既有锁定/隐藏行为零改动；未处理 M2-6「全部」tab 计数、M2-5 Color scopes 债务与 M2-7 清除关键帧的二次确认弹窗。
 
 ## Task Q-M2: M2 独立 QA 门禁
-- **Status**: `pending`
+- **Status**: `completed`
 - **Priority**: high
 - **Depends On**: M2-1, M2-2, M2-3, M2-4, M2-5, M2-6, M2-7, M2-8, M2-9
 - **Description**:
@@ -447,6 +447,13 @@
 - **Test Requirements**:
   - `rule` TR-Q-M2.1: 独立复跑 placement、timeline、effects、workspace 相关测试和 typecheck，无跳过阻断用例。
   - `rubric` TR-Q-M2.2: 编辑主流程评分达到 AC-4 的 >=4，附截图/日志与问题闭环。
+- **Completion Evidence**:
+  - 门禁基线：HEAD `f09be99`，提交链 `8cac69a→6c63fa6→ecea746→ff38be0→2e8c574→fac607e→ea5b463→387b688→f09be99`，工作区干净；M2-4…M2-9 六项均 `completed` 且各自有 Completion Evidence；无 `.skip/.todo/.only(` 阻断用例。QA 报告 `apps/desktop/.release/artifacts/Q-M2-qa-report.md` 与 `Q-M2-*.png` 截图均为 gitignore 的 artifact，只写不提交。
+  - TR-Q-M2.1（`rule`，PASS）：QA 独立复跑，测试前 `unset NODE_OPTIONS`，node 为 `D:\HHAiStudio\tools\node\node.exe`（v22.23.5），工作目录 `packages/openfilm`。① 定向 placement/timeline/effects/workspace/asset-timeline/source-patch/match-frame 等 **43 文件 / 420/420，fail 0 / skipped 0，exit 0**；② D1/D2 专项 placement + asset-timeline + transitions + media-place + transition-edit **5 文件 / 100/100，fail 0 / skipped 0，exit 0**；③ typecheck `pnpm --filter hhai-studio typecheck`（带 shim）**exit 0**，tsc server + tsc ui 均通过；④ studio UI 全量权威口径 `node --test --test-concurrency=1 --test-timeout=600000 $(find studio/ui/src -name '*.test.ts' | sort)` 分 12 批，**248 文件 / 1928/1928，fail 0 / skipped 0，12 批 exit 均 0**（分批计数 115、289、157、155、160、148、152、100、102、125、264、161，合计 1928）。与包级脚本 `package.json#test` 的 248 文件口径一致，未删用例、未跳过、未放宽阈值。
+  - TR-Q-M2.2（`rubric`，PASS **4/5**，阈值 ≥4）：真实 UI（Playwright-core + Chromium，1440×950，zh-CN）按流程 1/5 走查七套工作区预设（7/7）、布局恢复、工具栏快捷键（select→razor，scope 提示）、轨道头锁定/隐藏/源修补标/节目电平口径、效果目录六组 22 卡 + 收藏/最近/自定义箱 + 过渡 tab 12 卡，以及 undo 入口；pageerror 0。锚点依据：主路径与目标提示、撤销（一次 commit 一条历史）、预设切页、目录/过渡计数均有可见反馈，达到 4 分基础且明显高于锚点 3；未给 5 分（未达「均有一致反馈」）：① 每轨电平未实现，只有标注 `data-level-scope="program"` 的整片节目混音电平；② 源修补指示是内存态、刷新即失；③ Color 预设不含 scopes；④「全部」tab 计数只算效果卡，过渡在独立 tab 自带计数；⑤ es/ja/ko 相对 en 各缺 423 叶子键；⑥ 清除关键帧只有撤销保护、无二次确认。截图：`Q-M2-wp-assembly.png`、`Q-M2-wp-effects.png`、`Q-M2-wp-deliver.png`、`Q-M2-workspace-presets.png`、`Q-M2-tool-razor-scope.png`、`Q-M2-track-heads.png`、`Q-M2-effect-catalog-open.png`、`Q-M2-effect-catalog-transitions.png`。
+  - 问题登记：`I-Q-M2-01`（临时库无 `data-library-card`，素材库→时间轴 E2E 记为 blocked/部分覆盖，非失败；落位语义由 420+100 项定向测试钉死）；`I-Q-M2-02`（仓库 `studio/ui/dist/` 陈旧，QA 先临时构建最新源码并用 `editorDir` 提供，未触碰仓库 dist）；`I-Q-M2-03`（六项已知债务，见上）；`I-Q-M2-04`（清除关键帧无二次确认，但可一次 undo，符合 FR-8，产品若要求确认另立任务）。无 P0/P1 阻断缺陷，无需转交工程师。
+  - 六项保留债务（不阻断 M2，转后续任务）：① 每轨电平未实现，仅节目电平；② 源修补指示不持久化；③ Color 预设无 scopes；④「全部」tab 计数只算效果卡；⑤ es/ja/ko 相对 en 缺 423 叶子键；⑥ 清除关键帧只有撤销无二次确认。
+  - 全局一致性审查：**IS_PASS: YES**。QA 单轮 r1 通过，无 r2；门禁结论为 PASS，Q-M2 后可进入 M3。
 
 ## Task M3-1: 基本校正补全与自动校色禁用接口
 - **Status**: `pending`
