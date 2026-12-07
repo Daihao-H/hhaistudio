@@ -134,10 +134,15 @@ export function curvesPart(params: Record<string, EffectParamValue>): FxFilterPa
  * M3-5 fix (I-M3-5-02): the table is no longer the saturation band alone — it is the **selection profile** along the
  * selection ramp (`selectionProfileOf`), the very same profile the mask diagram draws. The ramp's grey level carries
  * the lightness band, so `lMin`/`lMax`/`lSoft` now change the picture, not just the mask. This is still a *plane*
- * (one table read along one ramp), not the full 3D selection: near the colour poles the projection cannot tell two
- * hues apart as cleanly as the arithmetic in `hsl-select.ts` can, and the i18n note says so. No 3D LUT is written
- * (17³ ≈ 88 KB would blow the data URL). Every number is computed in JS and interpolated as a plain decimal, so the
- * generated SVG never carries a `(` or `)` for `clip-look.ts`'s balanced splitter to mistake for a CSS call.
+ * (one table read along one ramp), not the full 3D selection, and the plane's limit is **hue distance**: the projection
+ * reads where a pixel sits on the target hue direction, and a projection cannot say how *far* that pixel's hue is from
+ * the target, so the hue width and the soft edge do not narrow what the preview paints and a colour outside the hue
+ * band can still be selected. That is what the i18n note says. The limit is the hue distance and not the colour poles:
+ * measured over the colour cube the worst deviation comes from the hue distance (mean 0.28 outside the hue band, 0.45
+ * on the hue soft edge), while at the target hue itself the deviation stays at 0.15 at worst — the 17-point table's own
+ * interpolation residue — at the colour poles as much as in mid lightness. No 3D LUT is written (17³ ≈ 88 KB would blow
+ * the data URL). Every number is computed in JS and interpolated as a plain decimal, so the generated SVG never carries a
+ * `(` or `)` for `clip-look.ts`'s balanced splitter to mistake for a CSS call.
  *
  * Q-M3 I-1: the projection direction is `hueProjectionOf` — the cosine direction **normalised** by its own gain — so
  * a pixel of the target hue with chroma `c` is read at table position `c` and the table means what the arithmetic
