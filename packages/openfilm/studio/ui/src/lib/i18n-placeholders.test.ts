@@ -178,10 +178,10 @@ test('M3-6 creative-look strings are translated in every locale, with no placeho
 });
 
 /**
- * M3-7 adds the parametric vignette's own strings: the four new parameter names (the fifth, the feather, was already
- * there for the cut-out), the card's note about the two channels the parameters ride on, and the export plan's note
- * about the two values ffmpeg cannot express. Every locale must carry all of them, and both notes must stay honest
- * about the CSS-baked export.
+ * M3-7 adds the parametric vignette's own strings: the four new parameter names (the fifth, the feather, already
+ * existed in en/zh-CN for the cut-out and is new in es/ja/ko), the card's note about the two channels the parameters
+ * ride on, and the export plan's note about the two values ffmpeg cannot express. Every locale must carry all of them,
+ * and both notes must stay honest about the CSS-baked export.
  */
 test('M3-7 vignette strings are translated in every locale, with no placeholders', () => {
   const locales = { en, es, zhCN, ja, ko };

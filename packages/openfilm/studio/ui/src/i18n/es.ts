@@ -3438,7 +3438,7 @@ export const es: Words = {
       lookFade: 'Desvanecido',
       lookShadowTint: 'Tinte de sombras',
       lookHighlightTint: 'Tinte de altas luces',
-      /* M3-7: the parametric vignette's own parameters (`feather` was already there, for the cut-out) */
+      /* M3-7: the parametric vignette's own parameters (`feather` already existed in en/zh-CN for the cut-out; this locale adds it here) */
       feather: 'Difuminado',
       centerX: 'Centro X',
       centerY: 'Centro Y',

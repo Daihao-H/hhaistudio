@@ -107,6 +107,8 @@ test('the vignette card shows the export plan\'s note, in the words of the chose
   const card = cardOf('vignette');
   const note = card.locator('[data-fx-vignette-mapping-note]');
   assert.equal(await note.count(), 1, 'the export-plan note is drawn on the card');
+  /* textContent() reads a hidden element's text back too, so being in the DOM is not being on screen */
+  assert.ok(await note.isVisible(), 'the note is actually on screen, not merely in the DOM');
   const text = (await note.textContent()) ?? '';
   assert.ok(text.trim().length > 0, 'the note is not an empty line');
   assert.match(text, /ffmpeg/i, 'the note names the export plan it belongs to');

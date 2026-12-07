@@ -3434,7 +3434,7 @@ export const ko: Words = {
       lookFade: '페이드',
       lookShadowTint: '그림자 틴트',
       lookHighlightTint: '하이라이트 틴트',
-      /* M3-7: the parametric vignette's own parameters (`feather` was already there, for the cut-out) */
+      /* M3-7: the parametric vignette's own parameters (`feather` already existed in en/zh-CN for the cut-out; this locale adds it here) */
       feather: '페더',
       centerX: '중심 X',
       centerY: '중심 Y',
