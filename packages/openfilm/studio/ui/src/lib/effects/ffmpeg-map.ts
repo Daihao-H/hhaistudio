@@ -23,6 +23,7 @@ import { hueBucketOf } from './hsl-select.ts';
 import {
   LOOK_NEUTRAL_TINT, lookContrast, lookStrengthOf, lookTintBalances, type LookParams,
 } from './look.ts';
+import { roundnessFactor } from './vignette.ts';
 import type { EffectInstance, EffectParamValue, ExportStep } from './model.ts';
 
 /** i18n key for the curve approximation note; the card and the export step read the same sentence. */
@@ -33,6 +34,8 @@ export const HSL_NOTE_KEY = 'effects.color.hsl.mappingNote';
 export const HSL_SECONDARY_NOTE_KEY = 'effects.color.hslSecondaryMappingNote';
 /** M3-6's own note: the look's plan string approximates the preview's vibrance and zone split. */
 export const LOOK_NOTE_KEY = 'effects.color.lookMappingNote';
+/** M3-7's own note: the vignette's plan string has no feather and no centre highlight. */
+export const VIGNETTE_NOTE_KEY = 'effects.perspective.vignetteMappingNote';
 
 /** Read one of an instance's numbers, falling back to the registered default. */
 type Read = (key: string) => number;
@@ -48,6 +51,23 @@ const clamp = (v: number, lo: number, hi: number): number => Math.max(lo, Math.m
 
 /** Three decimals at most: an ffmpeg argument, not a float's full expansion. */
 const num = (v: number): string => String(Math.round(v * 1000) / 1000);
+
+/**
+ * A factor as the simplest rational that carries it: ffmpeg's `aspect` is a rational, and 1.5 reads better as 3/2
+ * than as 1.5. The factor is taken to three decimals, which is what the rest of this table writes.
+ */
+const ratioOf = (factor: number): readonly [number, number] => {
+  const scaled = Math.round(factor * 1000);
+  let a = Math.abs(scaled);
+  let b = 1000;
+  while (b) {
+    const rest = a % b;
+    a = b;
+    b = rest;
+  }
+  const divisor = a || 1;
+  return [scaled / divisor, 1000 / divisor];
+};
 
 /** One effect's filter, from the numbers and strings the instance carries. Numeric effects ignore the second argument. */
 type Mapping = (read: Read, params: Record<string, EffectParamValue>) => {
@@ -292,11 +312,43 @@ const MAPPINGS: Readonly<Record<string, Mapping>> = {
     const radius = clamp(read('amount'), 0, 80);
     return { op: 'dblur', params: { angle: degrees, radius }, filter: `dblur=angle=${num(degrees)}:radius=${num(radius)}` };
   },
+  /*
+   * M3-7: the vignette as ffmpeg's `vignette` filter, in the option names this ffmpeg really has
+   * (`ffmpeg -h filter=vignette`): `angle` (the lens angle), `x0`/`y0` (the centre, expressions — the defaults are
+   * "w/2" and "h/2", so `w*0.3` is a centre a third of the way in) and `aspect` (the ellipse's ratio).
+   *
+   * The centre is written as an expression of the frame's own width/height, because the centre is stored in percent of
+   * the frame and the export step has no frame size to turn it into pixels. The ellipse's width (`roundness`) becomes
+   * the ratio the ramp itself uses.
+   *
+   * Two of the card's parameters have **no** counterpart in this filter: the feather (ffmpeg's vignette has one
+   * falloff, the lens angle) and the centre highlight (there is no glow in the filter at all). They are not in the
+   * string, and they are not dropped either: every continuous value stays in `params`, and the note says so.
+   *
+   * A capability/plan string only — the registered adapter stays `cssBakedAdapter()` and the renderer bakes the
+   * preview's own CSS.
+   */
   [EFFECT_IDS.vignette]: (read) => {
     /* the lens angle shrinks as the effect grows: PI/2 is barely there, PI/8 is its strongest reading */
     const amount = clamp(read('amount'), 0, 100);
     const angle = Math.PI / 2 - (amount / 100) * (Math.PI / 2 - Math.PI / 8);
-    return { op: 'vignette', params: { amount, angle }, filter: `vignette=angle=${num(angle)}` };
+    const centerX = clamp(read('centerX'), 0, 100);
+    const centerY = clamp(read('centerY'), 0, 100);
+    const roundness = clamp(read('roundness'), 0, 100);
+    const feather = clamp(read('feather'), 0, 100);
+    const centerHighlight = clamp(read('centerHighlight'), 0, 100);
+    /* the ramp's own width factor: 50 % is the ellipse inscribed in the frame (1/1), the rest scales it */
+    const factor = roundnessFactor(roundness);
+    const aspect = ratioOf(factor);
+    return {
+      op: 'vignette',
+      params: {
+        amount, angle, centerX, centerY, roundness, feather, centerHighlight,
+        aspect: factor, aspectRatio: `${aspect[0]}/${aspect[1]}`,
+      },
+      filter: `vignette=angle=${num(angle)}:x0=w*${num(centerX / 100)}:y0=h*${num(centerY / 100)}:aspect=${aspect[0]}/${aspect[1]}`,
+      note: VIGNETTE_NOTE_KEY,
+    };
   },
   [EFFECT_IDS.mosaic]: (read) => {
     const size = Math.round(clamp(read('size'), 2, 64));

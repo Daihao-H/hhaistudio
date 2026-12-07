@@ -4400,7 +4400,12 @@ export const en = {
       dropShadow: { title: 'Drop shadow', description: 'A shadow cast behind the picture.' },
       stroke: { title: 'Stroke', description: 'A border drawn around the picture.' },
       innerShadow: { title: 'Inner shadow', description: 'A shadow cast just inside the edges.' },
-      vignette: { title: 'Vignette', description: 'Darken the edges to draw the eye to the center.' },
+      vignette: {
+        title: 'Vignette',
+        description: 'Darken the edges to draw the eye to the center.',
+        note: 'The amount keeps the old inset shadow — the only channel CSS can animate. The five parameters that place and shape the falloff ride a CSS filter, which cannot be animated; the real export bakes the same CSS as the preview.',
+      },
+      vignetteMappingNote: 'The ffmpeg export plan carries the vignette as angle, x0, y0 and aspect. It has no feather and no centre highlight, so those two stay whole in params and are not in the filter string; the real export bakes the same CSS as the preview.',
     },
     ai: {
       cutout: { title: 'AI cutout', description: 'Cut the subject out with AI matting. Needs the matting service.' },
@@ -4473,6 +4478,11 @@ export const en = {
       whitePoint: 'White point',
       highlight: 'Highlights',
       shadow: 'Shadows',
+      /* M3-7: the parametric vignette's own parameters (`feather` was already there, for the cut-out) */
+      centerX: 'Centre X',
+      centerY: 'Centre Y',
+      roundness: 'Roundness',
+      centerHighlight: 'Centre highlight',
     },
     /* E-13: the diamond by a parameter, the frames' strip, and what each frame reads at the playhead */
     keyframe: {

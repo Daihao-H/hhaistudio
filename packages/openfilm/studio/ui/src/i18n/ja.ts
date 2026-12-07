@@ -3438,6 +3438,18 @@ export const ja: Words = {
       lookFade: 'フェード',
       lookShadowTint: 'シャドウの着色',
       lookHighlightTint: 'ハイライトの着色',
+      /* M3-7: the parametric vignette's own parameters (`feather` was already there, for the cut-out) */
+      feather: 'フェザー',
+      centerX: '中心 X',
+      centerY: '中心 Y',
+      roundness: '丸み',
+      centerHighlight: '中心のハイライト',
+    },
+    perspective: {
+      vignette: {
+        note: '「強さ」は従来の内側シャドウのままです。CSS が補間できる唯一のチャンネルです。減衰の位置と形を作る 5 つのパラメータは CSS フィルターを使うため補間できません。実際の書き出しはプレビューと同じ CSS を焼き込みます。',
+      },
+      vignetteMappingNote: 'ffmpeg の書き出しプランはビネットを angle、x0、y0、aspect として持ちます。フェザーと中心のハイライトに相当するオプションはないため、この 2 値は params にそのまま保持され、フィルター文字列には入りません。実際の書き出しはプレビューと同じ CSS を焼き込みます。',
     },
     adjust: {
       highlights: { title: 'ハイライト', description: '明るさとコントラストで最も明るい領域を持ち上げる近似調整です。', icon: 'Sun' },

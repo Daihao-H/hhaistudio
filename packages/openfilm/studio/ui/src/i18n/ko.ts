@@ -3434,6 +3434,18 @@ export const ko: Words = {
       lookFade: '페이드',
       lookShadowTint: '그림자 틴트',
       lookHighlightTint: '하이라이트 틴트',
+      /* M3-7: the parametric vignette's own parameters (`feather` was already there, for the cut-out) */
+      feather: '페더',
+      centerX: '중심 X',
+      centerY: '중심 Y',
+      roundness: '둥근 정도',
+      centerHighlight: '중심 하이라이트',
+    },
+    perspective: {
+      vignette: {
+        note: '「강도」는 예전 안쪽 그림자를 그대로 씁니다. CSS가 보간할 수 있는 유일한 통로입니다. 감쇠의 위치와 형태를 정하는 다섯 매개변수는 CSS 필터를 쓰므로 보간할 수 없습니다. 실제 내보내기는 미리보기와 같은 CSS를 굽습니다.',
+      },
+      vignetteMappingNote: 'ffmpeg 내보내기 계획은 비네트를 angle, x0, y0, aspect로 담습니다. 페더와 중심 하이라이트에 해당하는 옵션이 없어 이 두 값은 params에 그대로 남고 필터 문자열에는 들어가지 않습니다. 실제 내보내기는 미리보기와 같은 CSS를 굽습니다.',
     },
     adjust: {
       highlights: { title: '하이라이트', description: '밝기와 대비로 가장 밝은 영역을 끌어올리는 근사 조정입니다.', icon: 'Sun' },

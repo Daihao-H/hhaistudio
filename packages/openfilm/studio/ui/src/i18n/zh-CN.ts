@@ -4398,7 +4398,12 @@ export const zhCN: Words = {
       dropShadow: { title: '投影', description: '在画面背后生成阴影。' },
       stroke: { title: '描边', description: '沿画面边缘画边框。' },
       innerShadow: { title: '内阴影', description: '在画面边缘内侧生成阴影。' },
-      vignette: { title: '暗角', description: '压暗画面四周，把视线收向中心。' },
+      vignette: {
+        title: '暗角',
+        description: '压暗画面四周，把视线收向中心。',
+        note: '“数量”沿用旧的内阴影——那是 CSS 唯一能插值的通道。定位与塑形的五个参数走 CSS 滤镜，无法做动画；真实导出烘焙的是与预览相同的 CSS。',
+      },
+      vignetteMappingNote: 'ffmpeg 导出计划把暗角读作 angle、x0、y0 与 aspect。它没有羽化、也没有中心高光，这两项完整保留在 params 中、不写进滤镜串；真实导出烘焙的是与预览相同的 CSS。',
     },
     ai: {
       cutout: { title: 'AI 抠图', description: '用 AI 抠像把主体从画面中分离，需要接入抠像服务。' },
@@ -4471,6 +4476,11 @@ export const zhCN: Words = {
       whitePoint: '白场',
       highlight: '高光',
       shadow: '阴影',
+      /* M3-7：参数化暗角的参数（“羽化”已存在，抠像在用） */
+      centerX: '中心 X',
+      centerY: '中心 Y',
+      roundness: '椭圆度',
+      centerHighlight: '中心高光',
     },
     /* E-13：参数旁的菱形、关键帧条，以及每个关键帧按播放头读取的值 */
     keyframe: {

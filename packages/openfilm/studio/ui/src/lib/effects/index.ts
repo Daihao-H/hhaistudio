@@ -97,3 +97,8 @@ export {
 } from './look.ts';
 export type { WhiteBalance } from './white-balance.ts';
 export { whiteBalanceOf, whiteBalancePatchOf } from './white-balance.ts';
+export type { VignetteParams } from './vignette.ts';
+export {
+  FX_VIGNETTE_ID, vignetteParamsOf, isLegacyVignette, vignetteShadowCss, vignettePart,
+  roundnessFactor, featherStops,
+} from './vignette.ts';

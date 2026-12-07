@@ -66,7 +66,16 @@ export const DEFAULT_PARAMS: Readonly<Record<string, Readonly<Record<string, Eff
   [EFFECT_IDS.sharpen]: { amount: 0 },
   [EFFECT_IDS.directional]: { angle: 0, amount: 12 },
   [EFFECT_IDS.mosaic]: { size: 12 },
-  [EFFECT_IDS.vignette]: { amount: 60 },
+  /*
+   * M3-7: the vignette is parameterised. `amount` is the old one and keeps its meaning (how dark the edges get); the
+   * five new ones place and shape the falloff — the centre in percent of the frame, the ellipse's width, how soft the
+   * falloff is, and the glow in the middle. Their defaults are the *legacy* reading (a centred, inscribed ellipse with
+   * no glow), so a project written before M3-7 — which carries `amount` alone — reads as unchanged and renders exactly
+   * as it did (see vignette.ts).
+   */
+  [EFFECT_IDS.vignette]: {
+    amount: 60, centerX: 50, centerY: 50, roundness: 50, feather: 50, centerHighlight: 0,
+  },
   [EFFECT_IDS.colorPrimary]: {
     temperature: 0, tint: 0, exposure: 0, contrast: 0, saturation: 0,
     /* M3-1: black/white input levels are neutral at 0/1; the tone split is neutral at 0 on both sides */

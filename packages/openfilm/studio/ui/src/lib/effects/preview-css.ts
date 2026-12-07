@@ -10,6 +10,7 @@ import {
 } from '../clip-look.ts';
 import { isLookPart, withGrade } from '../grade.ts';
 import { effectDefOf } from './registry.ts';
+import { vignetteShadowCss } from './vignette.ts';
 import type { EffectChain, FxFilterPart, MediaKind, PreviewContext } from './model.ts';
 
 export type FxPreviewContext = {
@@ -35,13 +36,8 @@ type Part = { name: string; args: string };
 const partText = (part: Part): string => `${part.name}(${part.args})`;
 const joinParts = (parts: readonly Part[]): string => parts.map(partText).join(' ');
 
-/** E-16: a vignette as one inset shadow — the composer writes declarations for the clip's own element only. */
-function vignetteCss(amount: number): string {
-  const a = Math.max(0, Math.min(100, Number.isFinite(amount) ? amount : 0));
-  const blur = Math.round(20 + a * 1.2);
-  const spread = Math.round(a * 0.5);
-  return `inset 0px 0px ${blur}px ${spread}px #000000`;
-}
+/** E-16: a vignette as one inset shadow — the composer writes declarations for the clip's own element only.
+ *  M3-7: the shape itself lives in vignette.ts, so the legacy card and the parametric one cannot drift apart. */
 
 /** Insert an adjustment through clip-look, then keep the result as structured parts. */
 function withAdjustParts(parts: Part[], key: AdjustKey, value: number): Part[] {
@@ -115,7 +111,9 @@ export function composeFxCss(chain: EffectChain, ctx: FxPreviewContext): FxPrevi
           break;
         }
         case 'vignette':
-          if (canWriteBoxShadow()) set['box-shadow'] = vignetteCss(step.amount);
+          /* M3-7: the legacy card (a project that carries `amount` alone) still writes the very same inset shadow, so a
+             migrated project renders exactly as it did. The parametric ramp rides a filter part instead (see vignette.ts). */
+          if (canWriteBoxShadow()) set['box-shadow'] = vignetteShadowCss(step.amount);
           break;
       }
     }

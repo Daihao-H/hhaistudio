@@ -50,16 +50,17 @@ test('out-of-range numbers are clamped to what a filter takes, never passed thro
 test('E-16: directional blur, vignette and mosaic each map to their own ffmpeg filter', () => {
   assert.equal(filterOf(EFFECT_IDS.directional, { angle: 30, amount: 20 }), 'dblur=angle=30:radius=20');
   assert.equal(filterOf(EFFECT_IDS.mosaic, { size: 16 }), 'pixelize=width=16:height=16');
-  /* the lens angle shrinks as the effect grows: 100 is PI/8, 0 is PI/2 */
-  assert.equal(filterOf(EFFECT_IDS.vignette, { amount: 100 }), 'vignette=angle=0.393');
-  assert.equal(filterOf(EFFECT_IDS.vignette, { amount: 0 }), 'vignette=angle=1.571');
+  /* the lens angle shrinks as the effect grows: 100 is PI/8, 0 is PI/2. M3-7 added the centre and the ellipse's
+     ratio to the string; the other three options are ffmpeg's own, so the plan reads them by name. */
+  assert.equal(filterOf(EFFECT_IDS.vignette, { amount: 100 }), 'vignette=angle=0.393:x0=w*0.5:y0=h*0.5:aspect=1/1');
+  assert.equal(filterOf(EFFECT_IDS.vignette, { amount: 0 }), 'vignette=angle=1.571:x0=w*0.5:y0=h*0.5:aspect=1/1');
 });
 
 test('E-16: the new effects clamp their numbers before they reach a filter', () => {
   assert.equal(filterOf(EFFECT_IDS.directional, { angle: 400, amount: -5 }), 'dblur=angle=360:radius=0');
   assert.equal(filterOf(EFFECT_IDS.mosaic, { size: 1 }), 'pixelize=width=2:height=2');
   assert.equal(filterOf(EFFECT_IDS.mosaic, { size: 900 }), 'pixelize=width=64:height=64');
-  assert.equal(filterOf(EFFECT_IDS.vignette, { amount: 500 }), 'vignette=angle=0.393');
+  assert.equal(filterOf(EFFECT_IDS.vignette, { amount: 500 }), 'vignette=angle=0.393:x0=w*0.5:y0=h*0.5:aspect=1/1');
 });
 
 test('an instance with no stored parameter reads the registered default, so no second default exists', () => {

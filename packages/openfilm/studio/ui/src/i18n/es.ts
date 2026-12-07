@@ -3438,6 +3438,18 @@ export const es: Words = {
       lookFade: 'Desvanecido',
       lookShadowTint: 'Tinte de sombras',
       lookHighlightTint: 'Tinte de altas luces',
+      /* M3-7: the parametric vignette's own parameters (`feather` was already there, for the cut-out) */
+      feather: 'Difuminado',
+      centerX: 'Centro X',
+      centerY: 'Centro Y',
+      roundness: 'Redondeidad',
+      centerHighlight: 'Realce central',
+    },
+    perspective: {
+      vignette: {
+        note: 'La cantidad conserva la antigua sombra interior: es el único canal que CSS puede animar. Los cinco parámetros que colocan y dan forma a la caída usan un filtro CSS, que no se puede animar; la exportación real hornea el mismo CSS que la vista previa.',
+      },
+      vignetteMappingNote: 'El plan de exportación ffmpeg lleva la viñeta como angle, x0, y0 y aspect. No tiene difuminado ni realce central, así que esos dos se conservan enteros en params y no van en la cadena del filtro; la exportación real hornea el mismo CSS que la vista previa.',
     },
     adjust: {
       highlights: { title: 'Altas luces', description: 'Una aproximación de brillo y contraste que aclara los tonos más brillantes.', icon: 'Sun' },

@@ -124,6 +124,8 @@ export function EffectCard({
   const curves = !fixedId && !unknown && inst.effectId === EFFECT_IDS.colorCurves;
   /* M3-4: the HSL target's hue range and sliders share one tool strip. */
   const hsl = !fixedId && !unknown && inst.effectId === EFFECT_IDS.colorHsl;
+  /* M3-7: the vignette says out loud which channel its parameters ride on — the amount animates, the rest does not. */
+  const vignette = !fixedId && !unknown && inst.effectId === EFFECT_IDS.vignette;
   const eyeDropper = typeof window !== 'undefined'
     && 'EyeDropper' in window
     ? (window as unknown as { EyeDropper?: new () => { open: () => Promise<{ sRGBHex: string }> } }).EyeDropper
@@ -434,6 +436,11 @@ export function EffectCard({
                   {t('effects.color.lookMappingNote')}
                 </p>
               </div>
+            ) : null}
+            {vignette ? (
+              <p data-fx-vignette-note="" className="text-[9.5px] leading-4 text-[var(--text-faint)]">
+                {t('effects.perspective.vignette.note')}
+              </p>
             ) : null}
             {/* parameters → this card's frames → the curve of the frame picked in them */}
             {footer}

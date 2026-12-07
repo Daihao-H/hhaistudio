@@ -38,6 +38,10 @@ type Slice = {
         presetLabel: string; noPreset: string;
       };
     };
+    perspective: {
+      vignette: { note: string };
+      vignetteMappingNote: string;
+    };
     param: {
       master: string; red: string; green: string; blue: string;
       hueCenter: string; hueWidth: string; hueSoft: string;
@@ -46,6 +50,7 @@ type Slice = {
       lMin: string; lMax: string; lSoft: string;
       denoiseLuma: string; denoiseChroma: string;
       lookVibrance: string; lookFade: string; lookShadowTint: string; lookHighlightTint: string;
+      feather: string; centerX: string; centerY: string; roundness: string; centerHighlight: string;
     };
   };
 };
@@ -169,5 +174,30 @@ test('M3-6 creative-look strings are translated in every locale, with no placeho
       assert.equal(typeof s.effects.param[key], 'string', `param.${key} translated`);
       assert.deepEqual(placeholders(s.effects.param[key]), [], `param.${key} has no placeholders`);
     }
+  }
+});
+
+/**
+ * M3-7 adds the parametric vignette's own strings: the four new parameter names (the fifth, the feather, was already
+ * there for the cut-out), the card's note about the two channels the parameters ride on, and the export plan's note
+ * about the two values ffmpeg cannot express. Every locale must carry all of them, and both notes must stay honest
+ * about the CSS-baked export.
+ */
+test('M3-7 vignette strings are translated in every locale, with no placeholders', () => {
+  const locales = { en, es, zhCN, ja, ko };
+  for (const words of Object.values(locales)) {
+    const s = slice(words);
+    for (const key of ['centerX', 'centerY', 'roundness', 'centerHighlight', 'feather'] as const) {
+      assert.equal(typeof s.effects.param[key], 'string', `param.${key} translated`);
+      assert.deepEqual(placeholders(s.effects.param[key]), [], `param.${key} has no placeholders`);
+    }
+    /* the card says out loud which channel each parameter rides on */
+    assert.equal(typeof s.effects.perspective.vignette.note, 'string', 'the vignette note is translated');
+    assert.deepEqual(placeholders(s.effects.perspective.vignette.note), [], 'the vignette note has no placeholders');
+    assert.match(s.effects.perspective.vignette.note, /CSS/i, 'the card note names the CSS filter');
+    /* and the export plan says what its string cannot carry */
+    assert.equal(typeof s.effects.perspective.vignetteMappingNote, 'string', 'the export note is translated');
+    assert.deepEqual(placeholders(s.effects.perspective.vignetteMappingNote), [], 'the export note has no placeholders');
+    assert.match(s.effects.perspective.vignetteMappingNote, /CSS/i, 'the export note names the CSS bake');
   }
 });

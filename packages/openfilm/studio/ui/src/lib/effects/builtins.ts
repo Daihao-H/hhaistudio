@@ -14,6 +14,7 @@ import { tonalSteps } from './tonal.ts';
 import { colorKeyPart, isColorKeyColor } from './color-key.ts';
 import { numberParam, stringParam } from './params.ts';
 import { registerEffect } from './registry.ts';
+import { isLegacyVignette, vignetteParamsOf, vignettePart } from './vignette.ts';
 import { cssBakedAdapter, noExportAdapter } from './export-map.ts';
 import { ffmpegExport } from './ffmpeg-map.ts';
 import { FX_DIRBLUR_ID, FX_MOSAIC_ID, FX_SHARPEN_ID, FIXED_IDS, type EffectCategory, type EffectDef, type EffectParamValue, type MediaKind, type ParamKind, type ParamSpec, type PreviewAdapter, type FxFilterPart } from './model.ts';
@@ -468,16 +469,32 @@ export function registerBuiltins(): void {
     category: 'perspective',
     title: 'effects.perspective.vignette.title',
     description: 'effects.perspective.vignette.description',
-    params: [spec(EFFECT_IDS.vignette, 'amount', 'effects.param.amount', 'percent', { min: 0, max: 100, step: 1 })],
+    params: [
+      /* M3-7: `amount` stays animatable — it is the one parameter CSS can interpolate (the legacy inset shadow), and
+         the five that place and shape the falloff ride a filter part, which CSS cannot interpolate, so each one opts
+         out explicitly. */
+      spec(EFFECT_IDS.vignette, 'amount', 'effects.param.amount', 'percent', { min: 0, max: 100, step: 1, animatable: true }),
+      spec(EFFECT_IDS.vignette, 'centerX', 'effects.param.centerX', 'percent', { min: 0, max: 100, step: 1, animatable: false }),
+      spec(EFFECT_IDS.vignette, 'centerY', 'effects.param.centerY', 'percent', { min: 0, max: 100, step: 1, animatable: false }),
+      spec(EFFECT_IDS.vignette, 'roundness', 'effects.param.roundness', 'percent', { min: 0, max: 100, step: 1, animatable: false }),
+      spec(EFFECT_IDS.vignette, 'feather', 'effects.param.feather', 'percent', { min: 0, max: 100, step: 1, animatable: false }),
+      spec(EFFECT_IDS.vignette, 'centerHighlight', 'effects.param.centerHighlight', 'percent', { min: 0, max: 100, step: 1, animatable: false }),
+    ],
     appliesTo: picture,
     preview: {
       supported: true,
       toPreview: (inst) => {
-        const amount = numberParam(inst.params, 'amount', Number(defaultOf(EFFECT_IDS.vignette, 'amount') ?? 0));
-        return amount <= 0 ? [] : [{ kind: 'vignette', amount }];
+        const params = vignetteParamsOf(inst.params);
+        if (params.amount <= 0 && params.centerHighlight <= 0) return [];
+        /* M3-7: a card that still carries only the legacy `amount` keeps the old inset shadow, byte for byte, so an
+           older project renders exactly as it did (TR-M3-7.1). The parametric ramp — a filter part, the only channel
+           that paints on a media element — takes over as soon as one of the new parameters moves. */
+        if (isLegacyVignette(params)) return [{ kind: 'vignette', amount: params.amount }];
+        const part = vignettePart(params);
+        return part ? [{ kind: 'filterPart', part }] : [];
       },
     },
-    export: ffmpegExport(EFFECT_IDS.vignette),
+    export: cssBakedAdapter(),
   });
   /*
    * E-14: the AI cut-out. It is registered now so it is one card like any other — catalogue, badge menu and chain all
