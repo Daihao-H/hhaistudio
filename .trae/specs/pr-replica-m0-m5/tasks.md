@@ -759,7 +759,7 @@
   - 全局一致性审查：**IS_PASS: YES**。跨文件导入闭合（`color-compare.ts` → `clip-look.ts` / `film.ts` / `keyframes.ts` / `preview-css.ts` / `serialize.ts` / `model.ts` + `src/film-doc.mjs`（`clipSpan` / `kindOf` / `sourceAt`）与 `src/time-remap.mjs`（`ClipTimeRemap` 类型）；`index.ts` 导出 color-compare API（含 `scopeFrameMs`）；`use-film.ts` / `ProjectView.tsx` / `ScopesPanel.tsx` 从同一处取 API）；画面与示波器共用 `composedLookOf` / `paintedLookOf`，仓库里不再有第二个 composer（`use-film.ts` 原先内联的拼装已删）；**帧源与播放器同源**（`clipSpan` + `sourceAt`，与 `src/timeline.mjs` 同一对函数），**且输入与退路也与播放器同源**（真实 `native`、镜像 SKIP_MISSING），**帧源对任何输入都不抛**（示波器在渲染期被读，而 `App.tsx` 挂 `ProjectView` 处没有错误边界），**调色时钟仍是 `sourceTimeOf`**（预览/导出/示波器三者同源，画面与示波器不会漂移）；五语言新键齐（en/zh-CN 在既有 `scopes` 块内，es/ja/ko 新建只含 `compare` 的 `scopes` 块）、占位符一致（`i18n-placeholders.test.ts` 新增 M3-8 用例五语言全绿）；`readDockTree` 的 `pad` 是**可选参数**（默认严格，dock 自身校验不变），旧 edit 布局补隐藏叶子后仍可读（`workspace-dock.test.ts` 新增用例）；`git diff --check` 干净；工作树除本任务文件外无改动，临时探针与临时 tsconfig 已删未提交。
 
 ## Task Q-M3: M3 独立 QA 门禁
-- **Status**: `pending`
+- **Status**: `in_progress`
 - **Priority**: high
 - **Depends On**: M3-1, M3-2, M3-3, M3-4, M3-5, M3-6, M3-7, M3-8
 - **Description**:
@@ -767,6 +767,89 @@
 - **Acceptance Criteria Addressed**: AC-5, AC-8
 - **Test Requirements**:
   - `rule` TR-Q-M3.1: 独立复跑调色与导出映射测试，核对样片/色卡证据和不支持项说明；失败均登记修复。
+- **Completion Evidence**:
+  - **门禁基线**：主仓 `master` HEAD `da9805d`（`feat(studio): before/after comparison with scopes that read the frame on screen (M3-8)`）；M3 阶段提交链（自 Q-M2 证据提交 `506f99d` 起）`f06cf9d→ab5f924→c07e7ff→272e316→44c8b59→c933ad1→b88af2d→30847bc→a7a2d60→28187b8→df9c351→da9805d`，共 12 个提交，历史线性、无 merge commit、未 push，主仓工作区干净；M3-1…M3-8 八项均 `completed` 且各有 Completion Evidence。本门禁记录只改本文件（规格记录），**不动产品代码与测试**；记录在新建的本地工作树 `D:\HHAiStudio\.worktrees\q-m3-gate`、分支 `docs/q-m3-gate` 上以**单个提交**落地，未 push / 未 amend / 未强推；主仓 `master` 仍停在 `da9805d`。
+  - **本轮范围与未做事项**：本轮按派发只做「M3 阶段 knowingly 留下的债务、偏离与未覆盖项的集中登记」+ 可复跑的只读验证，**不修任何债务**。**未做**：Description 要求的「全新 QA 上下文复核调色序列化、预览/导出契约、蒙版与示波器（无需付费素材，使用生成的测试色卡/样片）」这一独立 QA 轮次，以及 TR-Q-M3.1 中「核对样片/色卡证据」的走查部分——那需要一次独立 QA 轮次，属需人拍板的范围扩张；故 **Status 保持 `in_progress`、门禁结论（PASS / IS_PASS）未定**，待人裁定（见文末「待人定事项」）。
+  - **TR-Q-M3.1（`rule`）本轮已完成的部分**：
+    1. **独立复跑调色与导出映射测试**：主仓口径（cwd `D:\HHAiStudio\packages\openfilm`、清空 `NODE_OPTIONS`、node `D:\HHAiStudio\tools\node\node.exe` v22.23.5、HEAD `da9805d`）复跑调色/导出映射定向集合 **29 文件 / tests 326 / pass 326 / fail 0 / skipped 0 / exit 0**（`apps/desktop/.release/artifacts/q-m3-color-export-tests-20261207.log`），并复跑权威口径全量 `node --test --test-concurrency=1 --test-timeout=600000 $(find studio/ui/src -name '*.test.ts' | sort)`（PowerShell 等价枚举并排序）**266 文件 / tests 2152 / pass 2152 / fail 0 / skipped 0 / cancelled 0 / 54 suites / exit 0**（`q-m3-full-tests-20261207.log`；主仓非工作树，Vite `/@fs` 字体 403 出现 0 次）。复跑由本会话执行，本会话未参与 M3 任何实现（实现与各轮独立 QA 均在先前会话完成），故复跑上下文与实现方独立。
+    2. **两条 tsc**（沿用 `apps/desktop/.release/shim/` 既有 shim，tsc 5.9.3）：`tsc -p studio/server` **exit 0**（0 行输出）、`tsc -p studio/ui` **exit 0**（0 行输出）（`q-m3-typecheck-20261207.log`）。
+    3. **核对样片/色卡证据（存在性与口径核对，非重新走查）**：M3 各任务的色卡/样片证据与各轮独立 QA 报告均落在 `apps/desktop/.release/artifacts/`（gitignore，只写不提交）且逐项存在——`m3-5-fix-lband-{wide,narrow,plain}.png`、`m3-5-fix-mask-overlay.png`、`m3-5-fix-evidence-probe-20261207.log`、`M3-5-reqa-mask-strip.png`、`M3-5-reqa-{render,arith,preview-equivalence,mask-meaning,dimension-reach}.log`、`M3-5-reqa-report.md`、`M3-6-qa-report.md`、`M3-6-i1-reqa-report.md`、`M3-7-qa-report.md`、`M3-6-M3-7-minor-reqa-report.md`、`QA-minor-cleanup-reqa-report.md`、`M3-8-qa-report{,-round2,-round3,-round4}.md`、`m3-8-framesrc-probe.log`、`m3-8-reverse-verification.log`、`m3-8-round3-reverse-verification.log`；本轮只核对「报告结论 ↔ 证据文件」的存在与对应关系，**未重新做 UI 走查**。
+    4. **不支持项说明核对**：M3-6 段未覆盖项①–⑥、M3-7 段未覆盖项①–⑥、M3-8 段未覆盖项①–⑪ 均在位；面向用户的近似/不支持说明（五语言 `effects.perspective.vignette.note`、`effects.color.lookMappingNote`、`effects.color.hsl.mappingNote` 等）与服务端 `scope-frame.mjs` 的 `cssFilterToFfmpeg`「只认 grayscale/saturate/brightness/contrast/hue-rotate/sepia，其余（如 `url(data:image/svg+xml…)`）进 `skipped` 诚实上报」的口径未变；其中「knowingly 留下」的项已逐条登记进下方债务表。
+    5. **失败均登记修复**：本轮复跑 **0 失败**（全量与定向均 fail 0），故无「失败登记修复」条目。
+  - **TR-Q-M3.1 本轮未完成的部分**：「全新 QA 上下文」的独立复核与样片/色卡 UI 走查（见上「本轮范围与未做事项」）。
+  - **债务与偏离登记（Q-M3-①～Q-M3-⑮；描述以原始 QA 报告为准）**：
+    - **Q-M3-① N-1 · 蒙版色带与预览对色相维度（`hueWidth` / `hueSoft`）不敏感**（分级：中等，遗留）
+      - **来源**：`apps/desktop/.release/artifacts/M3-5-reqa-report.md` §5「N-1（中等，遗留）— 蒙版色带与预览表对**色相维度不敏感**」与 §6.3「建议在 Q-M3 登记的债务」表 `I-M3-5R-01`；性质为 **M3-4 平面近似的固有遗留**（一张 1D `feFuncA` 表无法表达「色相距离」），M3-4 的 i18n note 已诚实标注 planar approximation。
+      - **影响**：复审方像素级探针实测（工作树 `b88af2d`）——`hueWidth 30→90`、`hueWidth 30→10`、`hueSoft 8→40` 三项的**预览像素差均为 0/57600、蒙版 data URL 为 IDENTICAL**；只有 `data-fx-hsl-selection` 的读数（`H 200° ±30°`）会变。蒙版色带画的是「沿目标色相渐变线的**一维剖面**」，天然只编码彩度 × 亮度在该色相上的分布，色相宽度与色相软边既不进画面也不进蒙版。复审方因此把 rubric 判为 **4 分而非 5 分**（5 分要求「范围和蒙版反馈**清晰**」）。**非本次修复引入**：同一探针测修复前主仓 `c933ad1`，结果完全相同。
+      - **计划处理方式**：复审方给出二选一——**A（文案诚实，改动最小）** 在 `effects.color.hsl.maskNote` 与 `hslSecondaryMappingNote` 补一句「色带沿**目标色相**的渐变线剖面，**不反映色相宽度**（色相距离由平面投影近似）」，约 5 语言 × 2 句、不动任何逻辑；**B（补蒙版维度）** 蒙版改为二维（色相 × 彩度/亮度）或在色带旁并排画一条色相带，工程量明显更大，且会让蒙版与预览「同源剖面」的一致性断言（`mask[i] === (profile[i] >= 0.5)` 那一族）需要重写。复审方建议**留到 Q-M3 作为可选债务**；本门禁只登记，不在本阶段处理。
+    - **Q-M3-② I-1 · `eq=contrast` 与预览的 fade 并非同一条曲线**（分级：重要；**本阶段已闭环**，残余为可选增强）
+      - **来源**：`M3-6-qa-report.md` §「I-1【重要】`eq=contrast` 与预览的 fade **并非同一条曲线**；源码注释与 tasks.md 中的「同一曲线 / 同构」断言不成立」；闭环证据 `M3-6-i1-reqa-report.md`（判定 1–3 全 PASS）与本文件 M3-6 段「M3-6 独立 QA 的 I-1 更正轮」（提交 `a7a2d60`）。
+      - **影响（原始报告口径）**：**不影响像素真源**——真实导出走 CSS 烘焙（adapter = `cssBakedAdapter()`、`toExport()===null`），导出的画面与预览逐字节一致，**用户的成片不会因此出错**；影响的是断言与描述：能力串 `eq=contrast=` 的语义描述、`look.ts` / `ffmpeg-map.ts` 的源码注释、本文件 B1 / B6 表述。QA 实测反证（`eq=contrast=0.5`，1×1 rgb24）：`808080` 两侧同为 128/128/128（仅灰阶相同），`404040` 预览 96/96/96 vs eq 95/95/95、`C08040` 160/128/96 vs 187/122/57、`FF8000` 191/128/64 vs 243/116/0、`FF0000` 191/64/64 vs 255/25/25；在 `eq` 前加 `format=gbrp` 结果完全不变，说明差异来自 `eq` 自身在亮度/色度域缩放并带动色度，**不是**逐 RGB 通道绕 0.5 的仿射。
+      - **现状**：`a7a2d60` 已把 `look.ts` / `ffmpeg-map.ts` 两处注释、五语言 `effects.color.lookMappingNote` 与本文件 B1 / B6 全部改为「**只在灰阶上同形**」的如实表述；复审方用三种独立方法（TS AST printer 去注释逐字节比较、注释行范围与 `git diff -U0` 交集、人工逐行）证明**非注释改动行数 = 0**，能力串 / `ExportStep.params` / note 键 / adapter 均未变。
+      - **计划处理方式**：登记为「已闭环 + 残余可选增强」。**残余项**为 QA 最小修复建议第 4 条（可选）：把该报告的 `eq` 对照表作为像素级回归固化进 `ffmpeg-map.test.ts` 或 `look.test.ts`，钉死「能力串是近似、不是等价」——该轮只改注释与文案、未增删用例，故**未做**。若后续要把能力串当作真实导出路径（NLE 导出）使用，必须先补该像素级回归。
+    - **Q-M3-③ M-1 · `effects.param.strength` 在 es / ja / ko 缺失**（分级：轻微；**维持既有 Q-M2-⑤ 债务**）
+      - **来源**：`M3-6-qa-report.md` §「M-1【轻微】`effects.param.strength` 在 es / ja / ko 缺失」；`M3-6-i1-reqa-report.md` §二 L-2（复审方独立确认基线 `b88af2d` 与 HEAD `26e7a91` 均缺，**非 M3-6 引入**）；本文件 M3-6 段「未动项」。
+      - **影响**：`en` = `"Strength"`、`zh-CN` = `"强度"`；`es` / `ja` / `ko` 该叶为 `undefined`（`node --input-type=module` 实测），三语言界面上该参数名回退。归属：该键由 M3-4 的 `color.hsl`（`272e316`）引入缺口，属既有 **Q-M2-⑤**（es/ja/ko 相对 en 各缺 423 叶子键）的一部分，不阻塞任何里程碑。
+      - **计划处理方式**：**维持既有 Q-M2-⑤ 债务登记，不新增独立条目**（与 `M3-6-i1-reqa-report.md` L-2 的建议一致）；最小修复是 es / ja / ko 的 `effects.param` 各补 `strength` 叶（强度 / .forceza / 強度 / 강도），随 es/ja/ko 缺键整体补齐时一并处理。
+    - **Q-M3-④ M-2 · 卡上两条 note 并列，「vibrance 是近似」与「vibrance 是真实现」相隔两行，未交叉指代**（分级：轻微；**本阶段已闭环**）
+      - **来源**：`M3-6-qa-report.md` §「M-2【轻微】」；闭环证据 `M3-6-i1-reqa-report.md` 判定 2「M-2 前缀到位核对」。
+      - **影响（原始报告口径）**：`EffectCard.tsx:430-435` 上条 `vibranceNote`（「Vibrance is approximated by a plain saturation shift … one SVG pass cannot do」，指**预览侧**）与下条 `lookMappingNote`（「The ffmpeg export plan … the vibrance is the real one … The real export bakes the same CSS as the preview」，指**导出计划串**）相隔两行；两条各自都带自己的作用域标记，并非无主语的绝对断言，不构成虚假承诺，只是措辞上容易让读者在两行之间来回对账。
+      - **现状**：`a7a2d60` 已给两条各加作用域前缀（en `Preview: ` / `Export plan: `，zh-CN `预览：` / `导出计划：`，es `Vista previa: ` / `Plan de exportación: `，ja `プレビュー：` / `書き出しプラン：`，ko `미리보기: ` / `내보내기 계획: `），键位与占位符集合变化 = 0，渲染点确认在 `EffectCard.tsx:431` / `:434`。
+      - **计划处理方式**：无需后续处理；此处留档以免后续复审按旧措辞重复登记。
+    - **Q-M3-⑤ L-1（轻微项清理复审）·「260 文件」这一数字在日志内无出处**（分级：轻微，开放）
+      - **来源**：`QA-minor-cleanup-reqa-report.md` §8「L-1 · 轻微 ·「260 文件」这一数字在日志内无出处」。
+      - **影响**：`m3-6-i1-fix-full-tests.log` 自身缺表头，且其 TAP 正文**完全不含文件路径**（检索 `.test.ts` 命中 0 行），因此「260 文件」无法由该日志自身证实，只能由仓库历史佐证（`26e7a91` 与 `b88af2d` 均为 260 个测试文件，复审方已独立测量）。数字本身**正确**，仅出处未标注；后续复审者若只看日志会无法复核该数。
+      - **计划处理方式**：可选最小修复——在该句末补「（260 由 `git ls-tree -r 26e7a91 -- packages/openfilm/studio/ui/src` 复核）」。本门禁登记为开放轻微项，不强制处理。
+    - **Q-M3-⑥ L-2（轻微项清理复审）· 新断言只加在第一个用例上**（分级：轻微，开放但报告判「无需改动」）
+      - **来源**：`QA-minor-cleanup-reqa-report.md` §8「L-2 · 轻微 · 新断言只加在第一个用例上」。
+      - **影响**：**无**。`isVisible()` 只加在「the vignette card shows the export plan's note…」这一条用例里，同文件另外 3 条用例（note 是独立段落 / 关掉的卡仍带 note / 卡片无报错）未做可见性断言；§5.4 反向验证已证明该断言在说明被隐藏时**确实失败**，鉴别力成立，且首个用例正是「note 在卡上」这一命题的归属者，覆盖位置合理。
+      - **计划处理方式**：报告判定**无需改动**；若后续想加固，可给第 3 条用例（`a switched-off card still carries the note`）也补一条可见性断言。
+    - **Q-M3-⑦ M3-7 · 参数化模式下 `amount` 动画只能离散跳变**（分级：偏离，可放行，登记债务）
+      - **来源**：`M3-7-qa-report.md` §2「偏离 B：参数化模式下 `amount` 被烘焙进渐变，该模式下 amount 动画只能离散跳变」（判定：「**不违反 TR-M3-7.1；但需登记为 Q-M3 债务**」，含建议条目原文）；本文件 M3-7 段未覆盖项①。
+      - **影响**：参数化通道下两个停靠点各带**不同的 `filter: url(...)`**，`url()` 不可插值 → **离散跳变**；旧通道（仅 amount 的旧工程）两条停靠点 `box-shadow: inset 0px 0px 44px 10px` / `inset 0px 0px 116px 40px` 同形不同值，CSS **可插值**。复审方确认**逐帧烘焙仍然正确**——`composeFxCss` 在 amount=20 与 amount=80 处产出各自不同的渐变 url，故逐帧导出的每一帧画面是对的，只是帧间无法由 CSS 补间，不产生错帧。这是**用户可感知的体验降级**（启用任一新参数后拖 amount 会跳变）；五语言 `effects.perspective.vignette.note` 已写明「amount 沿用旧的内阴影 / 五个参数走 CSS 滤镜、无法做动画」，符合 spec.md FR-5「无法精确映射的预览差异有 UI 标注」的最低要求。
+      - **计划处理方式（复审方建议原文）**：把 `amount` 也拆成可插值的独立通道（如与 `box-shadow` 叠加的强度层），或让参数化渐变接受连续强度输入；本门禁只登记，不在本阶段处理。
+    - **Q-M3-⑧ M3-7 · `roundness` 无法做像素级正圆**（分级：轻微）
+      - **来源**：`M3-7-qa-report.md` §2「已知限制是否登记」表第 1 行（复审方判「**登记（轻微）**……**建议登记 Q-M3**」）；本文件 M3-7 段未覆盖项④。
+      - **影响**：`roundness` 是渐变自身空间的宽度因子（50 = 内接椭圆），CSS 是静态的、渐变在 256 方形里按画幅纵横比拉伸，故**在未知画幅尺寸下无法做成正圆**；它限制的是「画幅已知的成片」这一常见场景，而当前实现无法利用画幅信息。
+      - **计划处理方式**：若后续需要，可让晕影通道在画幅已知时按画幅构造正圆（需改渐变几何，非本阶段范围）；本门禁只登记。
+    - **Q-M3-⑨ M3-7 · 旧工程仍走 box-shadow 通道，图片/iframe 上看不到晕影**（分级：轻微）
+      - **来源**：`M3-7-qa-report.md` §2「已知限制是否登记」表第 3 行（复审方：「**建议以"轻微"条目记入 Q-M3 债务**」）；本文件 M3-7 段未覆盖项②。
+      - **影响**：复审方独立实测——`box-shadow: inset` 与 `background-image: radial-gradient` 在 `<img>`（替换元素）上**都不显影**（中心 `[255,0,0]`），`<div>` 对照组显影；真实 app DOM 里 clip 元素**就是** `<img>/<video>/<iframe>` 本体（`host.mjs:67`，`object-fit: contain`）。旧工程迁移后**继续走旧的 box-shadow 通道**（TR-M3-7.1 要求迁移不突变），因此旧工程在图片上**依旧看不到晕影**——保持不变是正确取舍，但用户可能困惑；参数化渐变改走 filter 后在图片上才真正显影。
+      - **计划处理方式**：后续版本考虑是否让「参数保持默认」的新卡片也走 filter 通道——**那会改变旧工程渲染，需单独裁决**（与 TR-M3-7.1「迁移不突变」口径相关）。本门禁只登记。
+    - **Q-M3-⑩ M3-8 · 真 ffmpeg 的示波器端到端证据（本阶段不补）**（分级：债务，按用户既定口径不补）
+      - **来源**：本文件 M3-8 段未覆盖项①；`M3-8-qa-report-round2.md` L2-05（补边界）、`M3-8-qa-report-round3.md` §五.5、`M3-8-qa-report-round4.md` §一.4 与 §七.5（复审方核实该债务「**描述准确、范围如实**」）。
+      - **影响**：渲染测试的「服务器」是**页内假服务器**（`ColorCompare.render.test.ts` 的 `fakeApiModule` / `\0fake-api` 虚拟模块，把片段的 CSS grade 施加到像素后自行统计波形 / parade / 直方图），**真实 `studio/server/scope-frame.mjs` 路径未被覆盖**（`git diff --name-only df9c351 da9805d` 无任何 `studio/server/` 文件）；其 `cssFilterToFfmpeg` 的翻译与量化行为不在证据内；**毫秒 → ffmpeg 取帧的量化语义（含重映射片段的最近解码帧 / blend）同样未端到端覆盖**（QA L2-05 补入）。
+      - **计划处理方式**：**本阶段不补**；后续里程碑若要补，需针对真实 `scope-frame.mjs` + 真 ffmpeg 的端到端用例，并覆盖重映射片段的最近帧 / blend 语义。
+    - **Q-M3-⑪ L4-01 · 未裁剪片段的速度曲线末点落在「文件长度向下取整到整毫秒」的 < 1 ms 窗口内时，示波器答 `null` 而播放器正常播放**（分级：轻微，开放）
+      - **来源**：`M3-8-qa-report-round4.md` §二 轻微表 **L4-01** 与 §八.3（建议「在合入后或 Q-M3 一并处理」，不阻塞）；本轮已由 `color-compare.test.ts` 的 `edge` 用例**如实披露**。
+      - **影响**：示波器读到调用方回退读法（未裁剪 + 曲线 t=1 s → 读 1000，画面是 1718 一类），即 M3-8 未覆盖项⑩ 那一类；**不是崩溃、不写任何数据**；窗口在书写值上 ≤ 1 ms。复审方实测：`native = 10.010667`（应用取整为 `10.010`）、曲线末点写 `10.0095 / 10.01 / 10.0104`（文档读取器按毫秒取整后存为 `10.010`）→ 文档**被接受**、播放器 **3498 ms 正常播放**、示波器 **`null`**；`native = 4.9999`（取整 `4.999`）与 `native = 30.0004`（取整 `30`）同样复现。根因：`film-doc.mjs:778` 的曲线末点检查 `speedCurve.at(-1).at >= to - from` **没有 `PAST_END_EPS` 余量**（裁剪检查有，见 `:766-767`），而 `film-shape.ts:129` 把 `c.native` 向下取整到整毫秒（第三轮 L3-01）。**界面上不可写**：`clip-speed.ts:70-73` 的 `curveEnd` 把可写末点夹在「取整后的源末 − 1 ms」，`moveCurvePoint`（`:172-177`）同样夹取；只有手写 / agent 通道的 film.html 能落进这个窗口。复审方另注：若采用「任何可达不一致即 FAIL」的更严口径，本条是唯一可能翻转判定的项。
+      - **计划处理方式**：最小修法**约 4 行**——让时间线块额外暴露**原始** `span.native`（`film-shape.ts` 加一个 `nativeSec` 字段，`scopeFrameMs` 优先用它）；或 `scopeFrameMs` 在未裁剪片段首次 `clipSpan` 失败时用 `nativeSec + 0.001` 重试一次；或维持现状（已由 `edge` 用例披露）。本门禁登记为待处理项。
+    - **Q-M3-⑫ L4-02 · `compareFrameMs` / `scopeFrameMs` 仍可能答出非有限数（`Infinity`）**（分级：观察，纵深防御，今天不可达）
+      - **来源**：`M3-8-qa-report-round4.md` §二 轻微表 **L4-02** 与 §八.4。
+      - **影响**：`seek` 的守卫 `if (!Number.isFinite(source)) return null`（`color-compare.ts:96`）在 `source * 1000` **之前**，极端量级下 `Math.round(source * 1000)` 溢出；复审方实测 **339 例**（`filmMs = 1e308` 且 `native = 1e308` 的曲线片段、`time: [1e308, 1e308]` 等），已交付的「永不抛」性质测试覆盖不到（长度只有 `undefined / 0 / 30 / NaN`、电影秒只有 `3000 / NaN`）。需要播放头或文件长度 ≳ 1e305 秒，**应用不可达**；不抛异常，只是读数非有限（会被示波器请求层当作非法帧）。
+      - **计划处理方式**：`color-compare.ts:96` 改成 `if (!Number.isFinite(source * 1000)) return null;`（一行），并把 `1e308` 量级加进性质测试的长度/电影秒集合；本门禁登记为观察项，不在本阶段处理。
+    - **Q-M3-⑬ L4-03 · `paintedLookOf` → `composedLookOf` → `sourceTimeOf` 链没有 `try`**（分级：观察，纵深防御，今天不可达）
+      - **来源**：`M3-8-qa-report-round4.md` §二 轻微表 **L4-03** 与 §八.4。
+      - **影响**：`sourceTimeOf` → `curveSpanOf`（`keyframes.ts:417-422`）→ `clipSpan` **没有 try**，与帧源在**同一个 `useMemo`** 里（`ProjectView.tsx:1174`），而 `App.tsx:89` 挂 `ProjectView` 处**没有错误边界**（`LoadBoundary` 只包 `CanvasView`）。复审方实测它**会抛**（`time: [10,20]` + 末点 `at=99` 的曲线 → `clip: speedCurve last point has to be before the clip's source end (10 s)`），但**这种片段不可达**：文档读取器 `checkSpeedCurve`（`film-doc.mjs:210-241`）拒绝它，`applyShadowTool` 的文本经 `readFilmFile` 校验后才进 `shadowFilm`（`use-film.ts:193-201`），UI 三个写曲线的地方都夹取；复审方在 **104 个被接受的片段 + 21 个被接受的 `fx` 值 + 81 个重映射/源页面片段**上实测 **0 次抛出**。一旦将来有写路径绕过读取器校验，会在同一处把异常抛进渲染期。
+      - **计划处理方式**：`composedLookOf` 里把 `sourceTimeOf(clip, at)` 包一层 `try`（失败时按无关键帧求值），或 `paintedLookOf` 整体兜底返回 committed style（3 行）；本门禁登记为观察项，不在本阶段处理。
+    - **Q-M3-⑭ L4-04 · 渲染夹具新加的 `clipD` 形状偏合成**（分级：观察，建议保持现状）
+      - **来源**：`M3-8-qa-report-round4.md` §二 轻微表 **L4-04**。
+      - **影响**：**无**。`clipD`（`time: [20, 10]`，`ColorCompare.render.test.ts:169`）**不是文档能持有的形状**（`checkTime`，`film-doc.mjs:201-208`，要求 `v[1] > v[0]`），可达的 SKIP_MISSING 形状是「裁剪越过文件末尾」（`[0,40]` 配 30 s 文件）与「未裁剪曲线末点越过源末」；渲染层对 SKIP_MISSING 分支的覆盖是真的（该用例确实走到退路并读到 3000），断言有鉴别力（旧读法给 23000，`notEqual(23000)` 钉得住）。
+      - **计划处理方式**：**建议保持现状**——复审方指出换成 `time: [0, 40]` 会**丢掉鉴别力**（`inMs` 为 0 时旧读法也是 3000）；若要动，只在注释里写明「该形状文档读取器会拒绝，此处直接构造以钉住退路」。
+    - **Q-M3-⑮ 调色时钟不跟时间重映射走**（分级：债务；**用户 2026-12-07 决定新立**）
+      - **描述**：`composedLookOf` 继续用 `sourceTimeOf`——关键帧链仍按 `keyframes.ts` 的约定在**片段的源秒**上求值；预览、导出与示波器三者同源（画面与示波器因此不会漂移），但它与播放器的**时间重映射时钟**不是同一个：对重映射片段来说「帧」与「关键帧」用的是两个时钟。
+      - **来源**：本文件 M3-8 段未覆盖项②（「这是仓库既有的关键帧约定，**本轮未改**；改它会动到预览与导出两处，超出 M3-8 的规则口径」）+ 用户 2026-12-07 决定。
+      - **影响**：重映射片段上，调色关键帧的求值时点与播放器实际播放的源帧时点不同步；画面与示波器不会互相漂移（三者同源），但「关键帧在哪个时钟上」与「播放器在哪一帧上」不一致。若将来把调色时钟改成跟重映射走，必须预览与导出两处同改，否则预览 / 导出 / 示波器会漂移。
+      - **与 M3-8 帧源修法的分工**：M3-8 的帧源修法是「**帧源跟重映射走**」——示波器取哪一帧用播放器同一对函数（`clipSpan` + `sourceAt`，含真实 `native` 与镜像 SKIP_MISSING 退路），因此示波器**读到的帧**与播放器一致（240 格矩阵逐格相等）。本条债务管的是**关键帧在哪个时钟上求值**（`composedLookOf` → `sourceTimeOf`）。两者是不同层面：**帧源已对齐、关键帧时钟未对齐**；改本条不破坏帧源一致性，但必须预览 / 导出（/ 示波器）三处同源同改。
+      - **计划处理方式**：**维持现状**（用户决定）；若将来要改，需同步修改预览与导出两处的关键帧时钟，并补「预览 / 导出 / 示波器三者同源」的一致性断言。
+  - **本阶段已闭环、不计入开放债务的轻微项（留档，避免后续复审重复登记）**：
+    - **M3-7 QA L-1**（`effects.perspective.vignetteMappingNote` 在 UI 中无渲染点，复审方对全部 `.tsx` 检索零命中）→ 已由 `28187b8`（`fix(studio): put the vignette's export-plan note on the card and correct two spec lines`）修复，`M3-6-M3-7-minor-reqa-report.md` §1 判 **PASS**（含真实浏览器可见性探针与元素级截图）。
+    - **M3-7 QA L-2**（`feather` 归属表述与实测不符：en/zh-CN 基线已有、es/ja/ko 本次新增）→ 已由 `df9c351`（`fix(studio): assert the vignette note is on screen and correct the feather comments`）更正本文件 B7 表述，并一并修掉 es/ja/ko 源码注释与 `i18n-placeholders.test.ts` 注释的同源残留（`M3-6-M3-7-minor-reqa-report.md` §2.3 / §7 第 2 项）；`QA-minor-cleanup-reqa-report.md` §2 判 **PASS**。
+    - **`M3-6-i1-reqa-report.md` L-1**（上一轮证据日志缺表头）→ 已由本文件 M3-6 段第 686 行的「日志表头说明」与带完整表头的新日志 `m3-6-i1-merge-master-full-tests.log` 消解；**L-3**（M3-7 的 L-1 仍未修）→ 随 `28187b8` 修好；**L-4**（`FF8000` 一组数字未写进源码注释）→ 复审方判「可不动」，未做。
+    - **`M3-6-M3-7-minor-reqa-report.md` §7 四项轻微**（渲染测试未断言「可见」/ es-ja-ko 注释 / tasks.md:686 计数口径 / 历史报告措辞）→ 前三项已由 `df9c351` 与本文件第 686 行处理（`QA-minor-cleanup-reqa-report.md` §1.4、§3、§5.4 为证），第四项在 gitignore 的报告文件内按实测更正并保留原文痕迹。
+  - **不登记为债务的偏离**：**M3-7 用 filter 通道替代 `radial-gradient` / `background-image`**——`M3-7-qa-report.md` §2 偏离 A 判定「**依据成立，偏离可接受，不登记债务**」：复审方独立实测复现（`<div>` 对照组显影、`<img>` 上两种写法都不显影）、原方案「走 `background-image`」的前提在本仓库不成立（clip 元素就是替换元素本体，按原方案实现会得到「参数动了但画面毫无变化」的静默失败）、filter part 通道是 M3-1～M3-6 全部已在用的既有通道、且像素级确实生效。按用户既定口径**不登记**。
+  - **全局一致性审查（针对本轮登记本身）**：**IS_PASS（登记口径）**——债务编号 Q-M3-①～Q-M3-⑮ 连续且无重复；每条均给出**来源报告 + 章节/编号**、原始分级、影响与计划处理方式；已闭环项（②④与「已闭环留档」小节）与开放项分开，不把已修项重复记为债务；M-1 明确**维持 Q-M2-⑤**、不新增独立条目；M3-7 的 filter 通道偏离按 QA 判定**不登记**；未改动任何产品代码与测试，本工作树除本文件外无改动；主仓 `master` 仍为 `da9805d` 且工作区干净。**门禁结论（PASS / IS_PASS）未定**，见下条。
+  - **待人定事项**：① **门禁是否关闭**——TR-Q-M3.1 尚缺「全新 QA 上下文复核 + 样片/色卡走查」，需人裁定是另起一次独立 QA 轮次，还是以本轮复跑 + M3 各轮独立 QA 证据视为满足后把 Status 置 `completed` 并给出 IS_PASS；② **`M3-5-reqa-report.md` §6.3 另建议登记的两条**（`I-M3-5R-02` 蒙版视图不再提供色相空间直觉——报告写「**必须**在 Q-M3 的债务表里留一条」；`I-M3-5R-03` `svgData` 转义规则变更需 Q-M3 复核其余 effect 的 part 产出——复审方已验 5/5 相同）本轮派发清单未含，**未登记**，待人定是否补登；③ **Q-M3-① N-1 选 A（文案诚实）还是 B（二维蒙版）**；④ **Q-M3-⑪ L4-01 是否在 M4/M5 顺手修**（约 4 行）；⑤ **Q-M3-⑨ 是否让「参数保持默认」的新卡片也走 filter 通道**（会改变旧工程渲染，需单独裁决）。
 
 ## Task M4-1: GraphicScene 模型、旧图层升级与 DOM 适配
 - **Status**: `pending`
