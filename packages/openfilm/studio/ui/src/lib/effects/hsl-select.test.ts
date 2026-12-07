@@ -7,11 +7,11 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { CURVE_SAMPLES } from './color-tables.ts';
+import { CURVE_SAMPLES, round } from './color-tables.ts';
 import {
   hslWeightOf, hueBucketOf, HSL_BUCKETS, snapWeight, weightTable,
   hslSecondaryFrom, lumaWeightOf, secondaryWeightOf, mergedWeight, mergeSelection, selectionMaskOf,
-  rampColorOf, selectionProfileOf,
+  rampColorOf, selectionProfileOf, hueProjectionOf, projectionGainOf,
   type HslTarget, type HslSecondary,
 } from './hsl-select.ts';
 
@@ -328,4 +328,93 @@ test('M3-5 fix I-M3-5-02: the selection profile is the selector sampled on the r
   /* the ramp itself carries the band: its grey level is the middle of the L band */
   assert.deepEqual(rampColorOf(0, wide), [0.5, 0.5, 0.5], 'a wide band starts at mid grey');
   assert.deepEqual(rampColorOf(0, narrow), [0.7, 0.7, 0.7], 'a narrow band starts higher');
+});
+
+/* ── Q-M3 I-1: the projection direction the two SVG writers share ── */
+
+/**
+ * The row both `hslPart` and `hslMaskPart` write is `alpha = cos(h)·R + cos(h−120°)·G + cos(h−240°)·B`. That raw
+ * direction is **not** normalised: a fully saturated pixel of the target hue reads 1 only at the six primary hues and
+ * down to 0.8660 everywhere else, so a ramp sample `t` used to project to `f(h)·t` and the 17-point table was read at
+ * the wrong place — the `satMax` ceiling left the preview at 258 of the 360 hues and the mask image contradicted its
+ * own table. `hueProjectionOf` divides the direction by that gain; these assertions pin both halves of the story.
+ */
+test('Q-M3 I-1: the raw cosine direction is not normalised, and the shared direction is', () => {
+  for (const hue of [0, 60, 120, 180, 240, 300]) {
+    assert.ok(Math.abs(projectionGainOf(hue) - 1) < 1e-12, `the primary hue ${hue} reads exactly 1`);
+  }
+  assert.ok(Math.abs(projectionGainOf(270) - 0.8660254) < 1e-6, `270° is the floor, got ${projectionGainOf(270)}`);
+  assert.ok(Math.abs(projectionGainOf(200) - 0.8818099) < 1e-6, `200° is the case the QA measured, got ${projectionGainOf(200)}`);
+  for (let hue = 0; hue < 360; hue += 1) {
+    const gain = projectionGainOf(hue);
+    assert.ok(gain <= 1 + 1e-12 && gain >= 0.8660254 - 1e-9, `hue ${hue} reads ${gain}, inside [0.866, 1]`);
+  }
+
+  /* the six primary hues keep the direction they always had, so an existing card at those hues renders as it did */
+  for (const hue of [0, 60, 120, 180, 240, 300]) {
+    const radians = hue * Math.PI / 180;
+    assert.deepEqual(
+      hueProjectionOf(hue),
+      [0, 1, 2].map((i) => round(Math.cos(radians - i * 2 * Math.PI / 3), 6)),
+      `hue ${hue} is byte-identical to the raw direction`,
+    );
+  }
+
+  /* and at every hue the ramp sample `t` lands on table sample `t` — the invariant `rampColorOf` documents */
+  for (let hue = 0; hue < 360; hue += 1) {
+    const sel = secondary({ hueCenter: hue });
+    const direction = hueProjectionOf(hue);
+    for (const t of [0, 1 / 16, 0.5, 15 / 16, 1]) {
+      const colour = rampColorOf(t, sel);
+      const projected = direction[0] * colour[0] + direction[1] * colour[1] + direction[2] * colour[2];
+      assert.ok(Math.abs(projected - t) < 1e-5, `hue ${hue} at t=${t} projects to ${projected}`);
+    }
+  }
+});
+
+/**
+ * The `satMax` ceiling, checked at the level the preview reads it: the picture takes its weight from the 17-point
+ * table, and a pixel reaches the table at its **projection** on the target hue direction. A fully saturated pixel of the
+ * target hue is above `satMax + satSoft`, so the arithmetic selector says 0 — and the preview must say 0 too, at every
+ * one of the 360 hues.
+ *
+ * This is not a restatement of the rule: with the raw (un-normalised) direction the saturated pixel projected to
+ * `f(h)` and the ceiling fell off the end of the ramp at 258 of the 360 hues, where the preview still moved it. The
+ * expectation here comes from the arithmetic selector, and the projection under test is what decides whether the
+ * preview can honour it — so a direction that is off by 2 % fails this at those hues.
+ */
+test('Q-M3 I-1: the satMax ceiling reaches the preview at all 360 hues', () => {
+  const tableAt = (table: readonly number[], x: number): number => {
+    const scaled = Math.min(1, Math.max(0, x)) * (table.length - 1);
+    const low = Math.floor(scaled);
+    if (low >= table.length - 1) return table[table.length - 1]!;
+    return table[low]! + (table[low + 1]! - table[low]!) * (scaled - low);
+  };
+  const violations: string[] = [];
+  for (let hue = 0; hue < 360; hue += 1) {
+    const sel = secondary({ hueCenter: hue, satMin: 0.32, satMax: 0.80, satSoft: 0.10 });
+    const saturated = rampColorOf(1, sel);
+    const arith = secondaryWeightOf(saturated, sel);
+    assert.equal(arith, 0, `hue ${hue}: chroma 1.0 is above the satMax ceiling`);
+    const direction = hueProjectionOf(hue);
+    const projected = direction[0] * saturated[0] + direction[1] * saturated[1] + direction[2] * saturated[2];
+    const preview = tableAt(selectionProfileOf(sel), projected);
+    if (preview !== 0) violations.push(`hue ${hue}: the preview reads ${preview.toFixed(3)} for a colour the selector rejects`);
+  }
+  assert.deepEqual(violations, [], `${violations.length} hues where the ceiling did not reach the preview`);
+
+  /* The same sweep with the **raw** direction, which is what the two SVG writers used before the fix: the ceiling fell
+     off the end of the ramp at 258 of the 360 hues and the preview moved a colour the selector rejects. Pinning that
+     number here is what makes the assertion above discriminating rather than a restatement of the rule — a direction
+     that drifts by 2 % would put the ceiling back off the ramp at those hues. */
+  let rawViolations = 0;
+  for (let hue = 0; hue < 360; hue += 1) {
+    const sel = secondary({ hueCenter: hue, satMin: 0.32, satMax: 0.80, satSoft: 0.10 });
+    const saturated = rampColorOf(1, sel);
+    const radians = hue * Math.PI / 180;
+    const raw = [0, 1, 2].map((i) => Math.cos(radians - i * 2 * Math.PI / 3));
+    const projected = raw[0]! * saturated[0] + raw[1]! * saturated[1] + raw[2]! * saturated[2];
+    if (tableAt(selectionProfileOf(sel), projected) !== 0) rawViolations += 1;
+  }
+  assert.equal(rawViolations, 258, 'the raw direction left the satMax ceiling off the ramp at 258 hues');
 });

@@ -13,7 +13,7 @@ import {
   type RgbTables,
 } from './color-tables.ts';
 import { curvesTables } from './curves.ts';
-import { selectionProfileOf, type HslSecondary, type HslTarget } from './hsl-select.ts';
+import { hueProjectionOf, selectionProfileOf, type HslSecondary, type HslTarget } from './hsl-select.ts';
 import { decodeLut } from './lut.ts';
 import {
   LOOK_NEUTRAL_TINT, lookIsNeutral, lookSaturation, lookStrengthOf, lookTables, type LookParams,
@@ -138,6 +138,13 @@ export function curvesPart(params: Record<string, EffectParamValue>): FxFilterPa
  * hues apart as cleanly as the arithmetic in `hsl-select.ts` can, and the i18n note says so. No 3D LUT is written
  * (17³ ≈ 88 KB would blow the data URL). Every number is computed in JS and interpolated as a plain decimal, so the
  * generated SVG never carries a `(` or `)` for `clip-look.ts`'s balanced splitter to mistake for a CSS call.
+ *
+ * Q-M3 I-1: the projection direction is `hueProjectionOf` — the cosine direction **normalised** by its own gain — so
+ * a pixel of the target hue with chroma `c` is read at table position `c` and the table means what the arithmetic
+ * selector means, at every hue. With the raw direction the position was `f(h)·c`, which slid the whole saturation band
+ * along the ramp with the hue: at 258 of the 360 hues the `satMax` ceiling fell off the end of the ramp (`satMax`
+ * stopped working in the preview altogether) and a colour above it was still moved, and the mask diagram contradicted
+ * its own table. `hslMaskPart` reads the same direction, so the two cannot drift apart again.
  */
 export function hslPart(params: Record<string, EffectParamValue>): FxFilterPart | null {
   const target: HslTarget = {
@@ -164,8 +171,7 @@ export function hslPart(params: Record<string, EffectParamValue>): FxFilterPart 
   /* no shift is no picture change, whatever the band: an untouched card must not add a filter */
   if (Math.abs(target.shiftHue) < 1e-9 && Math.abs(target.shiftSat) < 1e-9) return null;
 
-  const radians = target.hueCenter * Math.PI / 180;
-  const direction = [0, 1, 2].map((i) => round(Math.cos(radians - i * 2 * Math.PI / 3), 6));
+  const direction = hueProjectionOf(target.hueCenter);
   const projection = [
     1, 0, 0, 0, 0,
     0, 1, 0, 0, 0,

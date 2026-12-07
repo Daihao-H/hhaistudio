@@ -15,9 +15,9 @@
  * The band is computed in JS so the encoded data URL carries pure numbers and no parentheses (`clip-look.ts` splits on
  * balanced parens).
  */
-import { clamp01, round } from './color-tables.ts';
+import { clamp01 } from './color-tables.ts';
 import { partOf, svgData } from './color-filter.ts';
-import { rampColorOf, selectionMaskOf, type HslSecondary, type Rgb } from './hsl-select.ts';
+import { hueProjectionOf, rampColorOf, selectionMaskOf, type HslSecondary, type Rgb } from './hsl-select.ts';
 
 /** The mask's unique filter id, so two cards showing a mask cannot overwrite each other's reading. */
 export const FX_HSL_MASK_ID = 'openfilm-fx-hsl-mask';
@@ -55,12 +55,14 @@ function stopColor(rgb: Rgb): string {
  * (`maskTableOf`), and a second `feColorMatrix` copies the decision into R/G/B while forcing the alpha to 1 — white
  * where the selection takes, black where it does not. Not a picture effect: no caller in the preview or export
  * composer consumes it.
+ *
+ * Q-M3 I-1: the direction is `hueProjectionOf`, the normalised one, so a ramp sample `t` is read at table sample `t`
+ * and the diagram is its own table at every hue. The same function feeds `hslPart`, so the picture cannot drift from
+ * the diagram again.
  */
 export function hslMaskPart(sel: HslSecondary): ReturnType<typeof partOf> | null {
   if (clamp01(sel.strength) <= 0 || sel.satMax <= sel.satMin || sel.lMax <= sel.lMin) return null;
-  const centre = ((sel.hueCenter % 360) + 360) % 360;
-  const radians = centre * Math.PI / 180;
-  const direction = [0, 1, 2].map((i) => round(Math.cos(radians - i * 2 * Math.PI / 3), 6));
+  const direction = hueProjectionOf(sel.hueCenter);
   const projection = [
     1, 0, 0, 0, 0,
     0, 1, 0, 0, 0,

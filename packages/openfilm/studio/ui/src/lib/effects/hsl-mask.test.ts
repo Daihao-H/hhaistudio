@@ -6,7 +6,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  hslSecondaryFrom, selectionMaskOf, selectionProfileOf, type HslSecondary,
+  hslSecondaryFrom, rampColorOf, selectionMaskOf, selectionProfileOf, type HslSecondary,
 } from './hsl-select.ts';
 import { hslPart } from './color-filter.ts';
 import { FX_HSL_MASK_ID, MASK_SAMPLES, hslMaskPart, maskRampColor, maskTableOf } from './hsl-mask.ts';
@@ -103,4 +103,27 @@ test('M3-5 the mask diagram agrees with the five typical colour samples', () => 
     [[250 / 255, 250 / 255, 248 / 255], 0],
   ];
   for (const [rgb, expected] of samples) assert.equal(selectionMaskOf(rgb, sel), expected);
+});
+
+/**
+ * Q-M3 I-1: the diagram and the picture must project with **one** direction. Both read `hueProjectionOf`, so a later
+ * writer cannot normalise only its own half and put the two back out of step. The raw cosine direction at 200° read
+ * 0.8818 on a saturated pixel, which is what slid the band along the ramp; the normalised one reads 1.
+ */
+test('Q-M3 I-1: the mask and the preview write the same normalised projection row', () => {
+  const params = {
+    hueCenter: 200, hueWidth: 30, hueSoft: 8, satMin: 40, satMax: 100, satSoft: 0,
+    strength: 100, shiftHue: 20, shiftSat: 0, lMin: 20, lMax: 100, lSoft: 0,
+  };
+  const sel = hslSecondaryFrom((key) => params[key as keyof typeof params] ?? Number.NaN);
+  const rowOf = (args: string): number[] => {
+    const match = /values='([^']+)'/.exec(args);
+    assert.ok(match, 'the part carries a colour matrix');
+    return match![1]!.split(' ').slice(15, 18).map(Number);
+  };
+  const maskRow = rowOf(hslMaskPart(sel)!.args);
+  assert.deepEqual(maskRow, rowOf(hslPart(params)!.args), 'one direction, two writers');
+  const saturated = rampColorOf(1, sel);
+  const projected = maskRow[0]! * saturated[0] + maskRow[1]! * saturated[1] + maskRow[2]! * saturated[2];
+  assert.ok(Math.abs(projected - 1) < 1e-5, `a saturated 200° pixel projects to ${projected}, not 1`);
 });

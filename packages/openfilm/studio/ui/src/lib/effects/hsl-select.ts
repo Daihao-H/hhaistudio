@@ -316,9 +316,15 @@ function hueColor(hue: number): Rgb {
 
 /**
  * The colour a ramp sample `t ∈ [0,1]` stands for: a grey at the middle of the L band rising to a fully saturated
- * pixel of the target hue. Its projection onto the target hue direction is exactly `t` (grey sums to zero on that
- * direction, the saturated pixel reads one), which is what lets a one-dimensional table stand in for the selection.
- * The lightness dimension is carried by the grey level, so the real L band decides the sample.
+ * pixel of the target hue. Its projection onto the **normalised** target-hue direction (`hueProjectionOf`) is exactly
+ * `t` — grey sums to zero on that direction and the saturated pixel reads one — which is what lets a one-dimensional
+ * table stand in for the selection. The lightness dimension is carried by the grey level, so the real L band decides
+ * the sample.
+ *
+ * Q-M3 I-1: the raw cosine direction does **not** have that property. `d(h)·hueColor(h)` is 1 only at the six primary
+ * hues and falls to 0.8660 in between, so before the direction was divided by `projectionGainOf` a ramp sample
+ * projected to `f(h)·t` and the table was read at the wrong place at 354 of the 360 hues. The invariant above holds
+ * for the direction `hueProjectionOf` returns, and only for that one; both SVG writers take it from there.
  *
  * The ramp lives here, next to the selector that reads it, because **two** consumers need it: the mask diagram
  * (`hsl-mask.ts`) and the picture preview (`hslPart` in `color-filter.ts`). One ramp, one profile, no drift.
@@ -332,6 +338,47 @@ export function rampColorOf(t: number, sel: HslSecondary): Rgb {
     clamp01(mid * (1 - step) + hue[1] * step),
     clamp01(mid * (1 - step) + hue[2] * step),
   ];
+}
+
+/**
+ * The three cosine components of the direction that projects a pixel onto the target hue's plane. The components sum
+ * to zero, so grey — and white, and black — project to exactly 0. It is **not** normalised (see `projectionGainOf`).
+ */
+function hueDirectionOf(hue: number): Rgb {
+  const degrees = ((Number.isFinite(hue) ? hue : 0) % 360 + 360) % 360;
+  const radians = degrees * Math.PI / 180;
+  const cosine = (i: number): number => Math.cos(radians - i * 2 * Math.PI / 3);
+  return [cosine(0), cosine(1), cosine(2)];
+}
+
+/**
+ * How much of a fully saturated pixel of `hue` the raw cosine direction reads: `f(h) = d(h)·hueColor(h)`.
+ *
+ * It is 1 at the six primary hues and smaller everywhere else — 0.8660 at 270°, 0.8818 at 200° — because `hueColor`
+ * is neither a unit vector nor parallel to `d`. Q-M3 I-1: both SVG writers used this direction as it was, so the
+ * projection of a ramp sample came out as `f(h)·t` and the saturation band slid along the ramp with the hue. Measured
+ * on the shipped 17-point table: the direction is not 1 at 354 of the 360 hues, and wherever `f(h)` sits below the last
+ * knot that still carries weight (15/16 = 0.9375) — 258 of the 360 hues — the `satMax` ceiling fell off the end of the
+ * ramp and a fully saturated pixel was still moved by the preview.
+ */
+export function projectionGainOf(hue: number): number {
+  const direction = hueDirectionOf(hue);
+  const colour = hueColor(hue);
+  return direction[0] * colour[0] + direction[1] * colour[1] + direction[2] * colour[2];
+}
+
+/**
+ * The projection direction both SVG writers must use: the cosine direction **divided by its own gain**, so a fully
+ * saturated pixel of the target hue projects to exactly 1 and a ramp sample `t` projects to exactly `t`. One function
+ * for `hslPart` and `hslMaskPart` alike — a direction only one of them normalised would put the diagram and the
+ * picture back out of step, which is the very defect this closes.
+ */
+export function hueProjectionOf(hue: number): Rgb {
+  const direction = hueDirectionOf(hue);
+  const gain = projectionGainOf(hue);
+  /* the gain never drops below 0.866, so this only guards a hue the cosine cannot read at all */
+  const scale = Number.isFinite(gain) && Math.abs(gain) > 1e-9 ? 1 / gain : 1;
+  return [round(direction[0] * scale, 6), round(direction[1] * scale, 6), round(direction[2] * scale, 6)];
 }
 
 /**
