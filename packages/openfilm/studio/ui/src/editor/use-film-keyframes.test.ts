@@ -17,6 +17,7 @@ const between = (source: string, from: string, to: string): string => {
 };
 
 const useFilm = read('./use-film.ts');
+const compare = read('../lib/effects/color-compare.ts');
 const panel = read('../components/effects/EffectChainPanel.tsx');
 const dock = read('../components/effects/KeyframeDock.tsx');
 const stage = read('../components/FilmStageSelect.tsx');
@@ -45,7 +46,10 @@ test('the animation switch is one undoable edit through setParamAnimationInChain
 test('the preview evaluates a keyframed chain at the playhead’s source second', () => {
   const preview = between(useFilm, 'const previewFx = useCallback', 'const setKeyframe = useCallback');
   assert.match(preview, /at\?: number/);
-  assert.match(preview, /chainAt\(chain, sourceTimeOf\(hit\.clip, at\)\)/);
+  /* M3-8: the editor no longer composes the look itself — it reads the one composer the scopes read too, and that
+     composer is where the chain is evaluated at the playhead's source second. */
+  assert.match(preview, /composedLookOf\(hit\.clip as unknown as CompareClip, chain, at\)/);
+  assert.match(compare, /const shown = typeof at === 'number' && Number\.isFinite\(at\) \? chainAt\(chain, sourceTimeOf\(clip, at\)\) : chain;/);
 });
 
 test('the panel writes keyframes at the playhead and previews the chain at that second', () => {
@@ -68,19 +72,21 @@ test('the selected chain repaints on commit and paused scrubbing without repaint
   assert.match(project, /setKeyframe: film\.fx\.setKeyframe/);
   assert.match(project, /removeKeyframe: film\.fx\.removeKeyframe/);
   assert.match(project, /time: \(\) => player\.current\.time\(\)/);
-  const repaint = between(project, 'const fxShownLoc =', '}, [fxShownLoc, playing, film.rev]);');
+  /* the slice ends at the playing effect's own dependency line, so the paused effect's one is inside it */
+  const repaint = between(project, 'const fxShownLoc =', '}, [fxShownLoc, playing, film.rev, compareView]);');
   assert.match(repaint, /if \(!fxShownLoc\) return;/);
   assert.match(repaint, /const animated = chainHasKeyframes\(chain\);/);
   assert.match(repaint, /if \(playing && animated\) return;/);
-  assert.match(repaint, /previewFx\(fxShownLoc, chain, playing \? undefined : timeMs \/ 1000, playing\)/);
-  assert.match(repaint, /\}, \[fxShownLoc, playing \? undefined : timeMs, playing, film\.rev\]\);/);
+  /* M3-8: the before side of the comparison hands the painter no chain at all */
+  assert.match(repaint, /previewFx\(fxShownLoc, compareView === 'before' \? null : chain, playing \? undefined : timeMs \/ 1000, playing\)/);
+  assert.match(repaint, /\}, \[fxShownLoc, playing \? undefined : timeMs, playing, film\.rev, compareView\]\);/);
   assert.match(project, /fxAnimations=\{fxExportAnimations\}/);
 });
 
 test('an animated chain keeps painting while the player runs, without recording a live look', () => {
-  const playing = between(project, 'E-13, playing:', '}, [fxShownLoc, playing, film.rev]);');
+  const playing = between(project, 'E-13, playing:', '}, [fxShownLoc, playing, film.rev, compareView]);');
   assert.match(playing, /requestAnimationFrame\(paint\)/);
-  assert.match(playing, /previewFx\(fxShownLoc, chain, player\.current\.time\(\), true\)/);
+  assert.match(playing, /previewFx\(fxShownLoc, compareView === 'before' \? null : chain, player\.current\.time\(\), true\)/);
   assert.match(playing, /previewFx\(fxShownLoc, null\)/, 'stopping hands the picture back to the committed look');
   assert.match(useFilm, /transient\?: boolean/);
   assert.match(stage, /if \(!transient\) setLookLive/);

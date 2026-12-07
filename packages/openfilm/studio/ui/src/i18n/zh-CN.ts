@@ -4052,6 +4052,14 @@ export const zhCN: Words = {
     paused: '暂停 · 高精度',
     applied: '调色：{n} 个滤镜',
     skipped: '{n} 个滤镜未识别',
+    /* M3-8：前后对比。只是画面与示波器的一种视图，不写入任何内容。 */
+    compare: {
+      open: '前后对比',
+      label: '前后对比',
+      before: '调色前',
+      after: '调色后',
+      beforeNote: '读取未加效果的画面，不写入任何内容。',
+    },
   },
   /* 混音台：查看器上的按钮，和它打开的轨道 / 总线 / master 控制台（.film/mix.json） */
   mix: {

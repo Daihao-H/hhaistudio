@@ -14,6 +14,7 @@ const placeholders = (text: string) => [...text.matchAll(/\{\w+\}/g)].map((m) =>
  */
 type Slice = {
   exportCenter: { nleHintDraft: string };
+  scopes: { compare: { open: string; label: string; before: string; after: string; beforeNote: string } };
   effects: {
     color: {
       whiteBalance: { pick: string; note: string; unsupported: string };
@@ -199,5 +200,22 @@ test('M3-7 vignette strings are translated in every locale, with no placeholders
     assert.equal(typeof s.effects.perspective.vignetteMappingNote, 'string', 'the export note is translated');
     assert.deepEqual(placeholders(s.effects.perspective.vignetteMappingNote), [], 'the export note has no placeholders');
     assert.match(s.effects.perspective.vignetteMappingNote, /CSS/i, 'the export note names the CSS bake');
+  }
+});
+
+/**
+ * M3-8 adds the before/after comparison's own words. Every locale must carry all five leaves with no interpolation, and
+ * the note must say out loud that the "before" side writes nothing.
+ */
+test('M3-8 comparison strings are translated in every locale, with no placeholders', () => {
+  const locales = { en, es, zhCN, ja, ko };
+  for (const words of Object.values(locales)) {
+    const compare = slice(words).scopes.compare;
+    for (const key of ['open', 'label', 'before', 'after', 'beforeNote'] as const) {
+      assert.equal(typeof compare[key], 'string', `scopes.compare.${key} translated`);
+      assert.deepEqual(placeholders(compare[key]), [], `scopes.compare.${key} has no placeholders`);
+    }
+    assert.notEqual(compare.before, compare.after, 'the two sides are named apart');
+    assert.match(compare.beforeNote, /nothing|no|nada|不|なし|ません|않/i, 'the note says the before side writes nothing');
   }
 });

@@ -13,7 +13,7 @@ export const panelFlag = (panel: DockPanel): 'assets' | 'chat' | 'layers' | 'ins
 export { defaultDockTree } from './workspace-pages.ts';
 const leaf = (panel: DockPanel): DockNode => ({ panel });
 
-export function readDockTree(value: unknown, page: WorkspacePage): DockNode | null {
+export function readDockTree(value: unknown, page: WorkspacePage, pad = false): DockNode | null {
   const allowed = new Set(dockPanels(page)), seen = new Set<DockPanel>();
   const read = (value: unknown, depth: number): DockNode | null => {
     if (!value || typeof value !== 'object' || Array.isArray(value) || depth > 12) return null;
@@ -28,7 +28,15 @@ export function readDockTree(value: unknown, page: WorkspacePage): DockNode | nu
     return first && second ? { axis: node.axis as 'x'|'y', ratio: node.ratio, first, second, ...(node.size !== undefined ? { size: node.size as number, anchor: node.anchor as 'first'|'second' } : {}) } : null;
   };
   const node = read(value,0);
-  return node && seen.size === allowed.size ? node : null;
+  if (!node) return null;
+  if (seen.size === allowed.size) return node;
+  /* M3-8: a tree written before a panel joined this page (the scopes on Edit) is kept, its missing leaves added as
+     hidden ones — so an old layout keeps its shape instead of being thrown away. `pad` is asked for by the reader of
+     stored layouts only; the dock's own checks stay strict. */
+  if (!pad) return null;
+  let padded = node;
+  for (const panel of dockPanels(page)) if (!seen.has(panel)) padded = { axis:'x', ratio:.5, first:padded, second:leaf(panel) };
+  return padded;
 }
 
 export function visibleDockPanels(layout: WorkspaceLayout, hasChat: boolean): Set<DockPanel> {

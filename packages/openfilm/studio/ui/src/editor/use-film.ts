@@ -16,14 +16,13 @@ import { applyOps, EditError } from '../../../server/ops.mjs';
 import { filmHead, readFilmFile } from '../../../../src/film-doc.mjs';
 import { api, ApiError, projectEvents, type Film, type Op, type ProjectFilm } from '../api';
 import { applyShadowTool, type AgentShadowEvent } from '../lib/agent-shadow';
-import { declared } from '../lib/clip-look.ts';
-import { filmClipKind, parseFilmDocLoc } from '../lib/film.ts';
+import { parseFilmDocLoc } from '../lib/film.ts';
 import {
-  add as addFx, applyPreset as applyFxPreset, chainAt, chainOf, chainToField, clearKeyframesInChain, composeFxCss, deletePreset as deleteFxPreset,
+  add as addFx, applyPreset as applyFxPreset, chainOf, chainToField, clearKeyframesInChain, composedLookOf, deletePreset as deleteFxPreset,
   emptyChain, fixedEditsOf, insertAt as insertAtFx, presetById, readPresets, remove as removeFx,
   removeKeyframeInChain, renamePreset as renameFxPreset, reorder as reorderFx, reset as resetFx, savePreset as saveFxPreset,
-  setEasingInChain, setKeyframeInChain, setParamAnimationInChain, sourceTimeOf, toggle as toggleFx, updateParam as updateFxParam,
-  type EaseCurve, type EffectChain, type EffectParamValue, type EffectPresets, type Keyframe,
+  setEasingInChain, setKeyframeInChain, setParamAnimationInChain, toggle as toggleFx, updateParam as updateFxParam,
+  type CompareClip, type EaseCurve, type EffectChain, type EffectParamValue, type EffectPresets, type Keyframe,
 } from '../lib/effects/index.ts';
 import { studioHost } from '../lib/host';
 import { inverse } from './undo';
@@ -476,16 +475,9 @@ export function useFilm(projectId: string, initial: FilmState | null, onChange: 
     if (!hit) return;
     if (!chain) { fxPreview.current?.(loc, null, transient); return; }
     /* E-13: with a playhead, keyframed parameters read their value at that film second; without one the chain is
-       previewed as committed (a hover or a drag on a still value needs no time). */
-    const shown = typeof at === 'number' ? chainAt(chain, sourceTimeOf(hit.clip, at)) : chain;
-    const css = typeof hit.clip.style === 'string' ? hit.clip.style : '';
-    const patch = composeFxCss(shown, {
-      css,
-      read: (prop) => declared(css, prop),
-      kind: filmClipKind(hit.clip as { src: string; sound?: boolean }),
-      clip: hit.clip as unknown as { src: string; style?: string; overrides?: unknown[] },
-    });
-    fxPreview.current?.(loc, patch.changed ? patch.css : null, transient);
+       previewed as committed (a hover or a drag on a still value needs no time). M3-8: the composition is the one the
+       scopes read too (lib/effects/color-compare.ts), so the picture and the scopes cannot drift apart. */
+    fxPreview.current?.(loc, composedLookOf(hit.clip as unknown as CompareClip, chain, at), transient);
   }, [fxClipAt]);
 
   /** E-13: writing a keyframe is an edit like any other, so one undo takes it back. `t` is a source second. */

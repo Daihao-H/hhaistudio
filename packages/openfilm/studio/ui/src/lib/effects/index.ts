@@ -57,6 +57,10 @@ export {
 export { fixedParamsOf, fixedEditsOf, nonDefaultFixedOf, isFixedId, isPropValue, gainOfDb, dbOfGain } from './fixed-mapping.ts';
 export type { FxPreviewContext, FxPreviewPatch } from './preview-css.ts';
 export { composeFxCss } from './preview-css.ts';
+export type { CompareView, CompareClip } from './color-compare.ts';
+export {
+  COMPARE_VIEWS, otherCompareView, compareFrameMs, scopeFrameMs, composedLookOf, paintedLookOf,
+} from './color-compare.ts';
 export type { FxExportCapability, FxExportNote, FxEffectNote, FxExportPlan } from './export-map.ts';
 export {
   noExportAdapter, cssBakedAdapter, exportAdapterOf, exportCapabilityOf, toExport, mapChainToExport,

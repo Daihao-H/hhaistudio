@@ -72,11 +72,23 @@ test('an unknown panel is rejected with a named error, not dropped', () => {
 test('a panel outside the preset page is rejected even when the registry allows it', () => {
   const preset = {
     ...presetOf('editing'),
-    tree: { axis: 'x' as const, ratio: .5, first: { panel: 'viewer' as const }, second: { panel: 'scopes' as const } },
+    tree: { axis: 'x' as const, ratio: .5, first: { panel: 'viewer' as const }, second: { panel: 'mixer' as const } },
   };
   const problems = presetProblems(preset);
   assert.ok(problems.some((problem) => problem.includes('not allowed on page edit')), problems.join('; '));
   assert.throws(() => assertPreset(preset), /not allowed on page edit/);
+});
+
+test('M3-8: the Color workspace shows the scopes beside the picture, and its layout opens them', () => {
+  const color = presetOf('color');
+  assert.equal(color.basePage, 'edit');
+  assert.ok(presetPanels(color.tree).includes('scopes'), 'the scopes are part of the Color tree');
+  assert.deepEqual(presetProblems(color), []);
+  const layout = layoutFromPreset('color');
+  assert.equal(layout.page, 'edit');
+  assert.equal(layout.scopes, true, 'the Color workspace opens the scopes panel');
+  assert.equal(layout.inspector, true, 'the grade is edited in the inspector');
+  assert.ok(layout.tree && readDockTree(layout.tree, 'edit'), 'its tree is a valid Edit tree');
 });
 
 test('a duplicated panel and a broken ratio are rejected', () => {

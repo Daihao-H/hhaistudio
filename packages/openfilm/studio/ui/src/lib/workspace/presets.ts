@@ -46,7 +46,7 @@ export const WORKSPACE_PRESETS: readonly WorkspacePreset[] = [
     id: 'effects',
     labelKey: 'workspace.preset.effects',
     basePage: 'edit',
-    /* scopes are an audio-page panel (PAGE_PROFILES); Effects keeps its second slot on a panel Edit allows */
+    /* the scopes are the Color workspace's; Effects keeps its second slot on the inspector and the library */
     tree: split('x', 0.68, panel('viewer'), split('y', 0.55, panel('inspector'), panel('library'))),
   },
   {
@@ -64,8 +64,8 @@ export const WORKSPACE_PRESETS: readonly WorkspacePreset[] = [
     id: 'color',
     labelKey: 'workspace.preset.color',
     basePage: 'edit',
-    /* the scopes belong to the audio page; Color's edit-page tree uses the panels Edit allows */
-    tree: split('x', 0.66, panel('viewer'), split('y', 0.6, panel('library'), panel('inspector'))),
+    /* M3-8: the scopes beside the picture, the grade in the inspector below them, the library under it */
+    tree: split('x', 0.62, panel('viewer'), split('y', 0.55, panel('scopes'), split('y', 0.6, panel('inspector'), panel('library')))),
   },
   {
     id: 'graphics',

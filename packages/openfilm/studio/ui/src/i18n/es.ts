@@ -1780,6 +1780,16 @@ export const es: Words = {
     hex: 'Hex',
     recent: 'Recientes',
   },
+  /* M3-8: la comparación antes / después. Es una vista de la imagen y de los osciloscopios; no se escribe nada. */
+  scopes: {
+    compare: {
+      open: 'Antes / después',
+      label: 'Comparación antes / después',
+      before: 'Antes',
+      after: 'Después',
+      beforeNote: 'Se lee la imagen sin sus efectos. No se escribe nada.',
+    },
+  },
   workspace: {
     preset: {
       assembly: 'Ensamblaje',

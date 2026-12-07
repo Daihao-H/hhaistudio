@@ -1780,6 +1780,16 @@ export const ja: Words = {
     hex: 'Hex',
     recent: '最近使用',
   },
+  /* M3-8: 前後の比較。映像とスコープの見え方の一つで、何も書き込みません。 */
+  scopes: {
+    compare: {
+      open: '比較（前 / 後）',
+      label: '前後の比較',
+      before: '前',
+      after: '後',
+      beforeNote: 'エフェクトを適用していない映像を読み取ります。書き込みは行いません。',
+    },
+  },
   workspace: {
     preset: {
       assembly: 'アセンブリ',

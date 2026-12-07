@@ -65,7 +65,9 @@ export function readWorkspaceLayout(value: unknown): WorkspaceLayout | null {
   for (const k of ['mixerHeight', 'scopesWidth', 'exportQueueWidth']) if (d[k] !== undefined && (typeof d[k] !== 'number' || !Number.isFinite(d[k]))) return null;
   const page = isWorkspacePage(d.page) ? d.page : pageOfMode((d.mode as WorkspaceBaseMode) ?? 'edit');
   const profile = PAGE_PROFILES[page];
-  const tree = d.tree == null ? null : readDockTree(d.tree, page);
+  /* M3-8: a stored tree may predate a panel joining its page (the scopes on Edit); it is read with its missing leaves
+     added as hidden ones, so an old layout keeps its shape and its sizes instead of being thrown away. */
+  const tree = d.tree == null ? null : readDockTree(d.tree, page, true);
   if (d.tree != null && !tree) return null;
   return {
     page, mode: profile.mode, tree,

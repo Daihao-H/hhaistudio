@@ -10,6 +10,7 @@ import { createPortal } from 'react-dom';
 import { Activity, Loader2, PictureInPicture2, X } from 'lucide-react';
 import { api, type ScopeReport } from '@/api';
 import { useT } from '@/i18n';
+import { COMPARE_VIEWS, type CompareView } from '@/lib/effects/color-compare.ts';
 import { SKIN_TONE_PHASE, VECTOR_TARGETS } from '../../../../../src/scopes.mjs';
 
 type Mode = 'waveform' | 'parade' | 'vector' | 'histogram';
@@ -200,7 +201,7 @@ function paint(canvas: HTMLCanvasElement | null, report: ScopeReport | null, mod
   else drawHistogram(ctx, report);
 }
 
-export function ScopesPanel({ open, projectId, source, playing, onClose, embedded = false, onPopout }: {
+export function ScopesPanel({ open, projectId, source, playing, onClose, embedded = false, onPopout, view = 'after', onView }: {
   open: boolean;
   projectId: string;
   source: ScopeSource | null;
@@ -210,6 +211,10 @@ export function ScopesPanel({ open, projectId, source, playing, onClose, embedde
   embedded?: boolean;
   /** a window of its own, when the build has windows (P3) */
   onPopout?: () => void;
+  /** M3-8: which side of the before/after comparison is read — the picture shows the same side. */
+  view?: CompareView;
+  /** M3-8: flip the comparison. A view only: no parameter and no document is written. */
+  onView?: (view: CompareView) => void;
 }) {
   const t = useT();
   const [mode, setMode] = React.useState<Mode>('waveform');
@@ -264,6 +269,8 @@ export function ScopesPanel({ open, projectId, source, playing, onClose, embedde
     <div {...(embedded
       ? { 'data-scopes-embedded': '' }
       : { role: 'dialog', 'aria-label': t('scopes.title'), 'aria-modal': false })}
+      data-scopes-view={view}
+      data-scopes-frame={source ? String(source.ms) : ''}
       className={embedded
         ? 'flex h-full min-h-0 flex-col overflow-auto bg-[var(--bg-panel)]'
         : 'fixed bottom-4 right-4 z-[70] flex w-[460px] max-w-[calc(100vw-1rem)] flex-col overflow-hidden rounded-lg border shadow-2xl'}
@@ -272,6 +279,17 @@ export function ScopesPanel({ open, projectId, source, playing, onClose, embedde
         <Activity size={14} className="text-[var(--text-muted)]" aria-hidden />
         <span className="text-[12.5px] font-medium">{t('scopes.title')}</span>
         <span className="min-w-0 flex-1 truncate text-right text-[11px] text-[var(--text-faint)]">{source?.name ?? t('scopes.noSource')}</span>
+        {onView ? (
+          <div role="group" aria-label={t('scopes.compare.label')} className="flex items-center gap-0.5">
+            {COMPARE_VIEWS.map((side) => (
+              <button key={side} type="button" data-scopes-side={side} aria-pressed={view === side} onClick={() => onView(side)}
+                className={SEG}
+                style={view === side ? { background: 'var(--bg-hover)', color: 'var(--text)' } : { color: 'var(--text-muted)' }}>
+                {t(`scopes.compare.${side}`)}
+              </button>
+            ))}
+          </div>
+        ) : null}
         {embedded && onPopout ? <button type="button" aria-label={t('scopes.popout')} title={t('scopes.popout')} onClick={onPopout}
           className="grid h-6 w-6 place-items-center rounded text-[var(--text-muted)] outline-none transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)] focus-visible:ring-1 focus-visible:ring-[var(--accent)]">
           <PictureInPicture2 size={13} />
@@ -336,6 +354,7 @@ export function ScopesPanel({ open, projectId, source, playing, onClose, embedde
             {report.skipped.length ? <span className="text-[var(--warn)]" title={report.skipped.join(', ')}>{t('scopes.skipped').replace('{n}', String(report.skipped.length))}</span> : null}
           </>
         ) : <span>{t('scopes.noSource')}</span>}
+        {view === 'before' ? <span data-scopes-before-note="" className="text-[var(--text-muted)]">{t('scopes.compare.beforeNote')}</span> : null}
       </div>
     </div>
   );

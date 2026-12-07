@@ -46,6 +46,9 @@ export function defaultDockTree(layout: WorkspaceLayout, timelineHeight = 200): 
     return split('y', withScopes, leaf('mixer'), layout.mixerHeight ?? 260, 'second');
   }
   if (layout.page === 'deliver') return split('x', base, leaf('exportQueue'), layout.exportQueueWidth ?? 340, 'second');
+  /* M3-8: the scopes are an Edit panel as well (the Color workspace shows them beside the picture). Edit's own default
+     layout keeps the leaf hidden — `layout.scopes` is false — so no panel of an existing layout moves. */
+  if (layout.page === 'edit') return split('x', base, leaf('scopes'), layout.scopesWidth ?? 320, 'second');
   return base;
 }
 
@@ -65,7 +68,9 @@ function editDockTree(layout: WorkspaceLayout, timelineHeight = 200): DockNode {
   return layout.chatSide === 'left' ? split('x', leaf('chat'), node, layout.chatWidth, 'first') : split('x', node, leaf('chat'), layout.chatWidth, 'second');
 }
 
-const EDIT_PANELS: DockPanel[] = ['viewer', 'chat', 'library', 'layers', 'inspector', 'timeline'];
+/* M3-8: the scopes joined Edit — the Color workspace shows them beside the picture. A tree written before that is read
+   with the leaf added as a hidden one (readDockTree's `pad`), so every old layout still validates. */
+const EDIT_PANELS: DockPanel[] = ['viewer', 'chat', 'library', 'layers', 'inspector', 'timeline', 'scopes'];
 const AUDIO_PANELS: DockPanel[] = ['viewer', 'chat', 'library', 'inspector', 'timeline', 'mixer', 'scopes'];
 const DELIVER_PANELS: DockPanel[] = ['viewer', 'chat', 'library', 'inspector', 'timeline', 'exportQueue'];
 

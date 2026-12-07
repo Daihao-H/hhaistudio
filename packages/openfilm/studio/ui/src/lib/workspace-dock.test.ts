@@ -14,9 +14,9 @@ test('every preset stays in its own page and defaults retain the original chat/l
   assert.equal(DEFAULT_CANVAS_WORKSPACE.assets,false);
   assert.deepEqual(workspacePresets('edit').map(p=>p.id),['standard','library','focus']);
 });
-test('each page has its own allowed panels and default tree; edit keeps the original six leaves',()=>{
+test('each page has its own allowed panels and default tree; edit keeps its original six leaves and gains the scopes',()=>{
   assert.deepEqual(dockPanels('canvas'),['canvas','chat','library']);
-  assert.deepEqual(dockPanels('edit'),['viewer','chat','library','layers','inspector','timeline']);
+  assert.deepEqual(dockPanels('edit'),['viewer','chat','library','layers','inspector','timeline','scopes']);
   assert.deepEqual(dockPanels('audio'),['viewer','chat','library','inspector','timeline','mixer','scopes']);
   assert.deepEqual(dockPanels('deliver'),['viewer','chat','library','inspector','timeline','exportQueue']);
   for(const page of ['edit','canvas','audio','deliver'] as const){
@@ -106,4 +106,19 @@ test('library embedding and visibility remain separate and reversible without ch
     assert.equal(parentHidden.chat,false);assert.equal(parentHidden.assets,false);
     assert.equal(setDockPanelVisible(parentHidden,'library',true).chat,true);
   }
+});
+
+test('M3-8: an edit tree written before the scopes joined the page is kept, its missing leaf added hidden',()=>{
+  /* the six leaves Edit had: a picture over a timeline, the inspector, the chat, the library and the layers beside it */
+  const old={axis:'x' as const,ratio:.5,first:{axis:'y' as const,ratio:.5,first:{panel:'viewer' as const},second:{panel:'timeline' as const}},second:{axis:'y' as const,ratio:.5,first:{panel:'inspector' as const},second:{axis:'x' as const,ratio:.5,first:{panel:'chat' as const},second:{axis:'y' as const,ratio:.5,first:{panel:'library' as const},second:{panel:'layers' as const}}}}};
+  assert.equal(readDockTree(old,'edit'),null,'the strict reader still refuses a tree that is missing a panel');
+  const padded=readDockTree(old,'edit',true);
+  assert.ok(padded,'the reader of stored layouts keeps it');
+  assert.deepEqual(leaves(padded).sort(),[...dockPanels('edit')].sort(),'every panel the page allows is there, once');
+  /* padding rescues an incomplete tree, never a wrong one: a panel of another page is still refused */
+  assert.equal(readDockTree({...old,second:{panel:'mixer' as const}},'edit',true),null);
+  const layout=readWorkspaceLayout({...all,tree:old});
+  assert.ok(layout,'an old saved edit layout is not thrown away');
+  assert.equal(layout.scopes,false,'the new panel stays hidden until it is asked for');
+  assert.deepEqual(leaves(layout.tree!).sort(),[...dockPanels('edit')].sort());
 });

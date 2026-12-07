@@ -4053,6 +4053,14 @@ export const en = {
     paused: 'Paused · full detail',
     applied: 'Look: {n} filters',
     skipped: '{n} filters not read',
+    /* M3-8: the before/after comparison. It is a view of the picture and of the scopes — nothing is written. */
+    compare: {
+      open: 'Before / after',
+      label: 'Before / after comparison',
+      before: 'Before',
+      after: 'After',
+      beforeNote: 'Reading the picture without its effects. Nothing is written.',
+    },
   },
   /* mix: the viewer's button and the console of tracks, buses and master it opens (`.film/mix.json`) */
   mix: {

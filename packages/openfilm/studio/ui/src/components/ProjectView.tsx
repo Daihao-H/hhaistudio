@@ -10,7 +10,7 @@ import * as React from 'react';
 import { afterPaintIdle } from '@/lib/after-paint-idle';
 import { loadCanvas } from './canvas/load';
 import { CanvasLoading } from './canvas/CanvasLoading';
-import { Activity, ArrowLeft, AudioLines, BookmarkPlus, ClipboardCopy, ClipboardPaste, FolderOpen, Layers, LayoutGrid, MessageSquarePlus, MonitorDown, MonitorUp, PictureInPicture2, Settings2, TriangleAlert, Upload, Waves } from 'lucide-react';
+import { Activity, ArrowLeft, AudioLines, BookmarkPlus, ClipboardCopy, ClipboardPaste, Columns2, FolderOpen, Layers, LayoutGrid, MessageSquarePlus, MonitorDown, MonitorUp, PictureInPicture2, Settings2, TriangleAlert, Upload, Waves } from 'lucide-react';
 import { applyOps } from '../../../server/ops.mjs';
 import { readMotion, withPreset } from '../../../../src/clip-motion.mjs';
 import { PARTS, compoundFolder, compoundOf, dissolvedOf, srcInto, srcOutOf } from '../../../server/compound.mjs';
@@ -184,6 +184,7 @@ import { ExportTray, type ExportTrayHandle } from './export/ExportTray';
 import { FilmStageSelect, type FilmStageControl, type FilmStageSelectRequest, type LayerGeometry, type StageClipEdit, type StagePick } from './FilmStageSelect';
 import { openSection } from './inspector-fields';
 import { canAddEffectTo, chainHasKeyframes, chainOf, notesAcross, transitionEntryIdOf } from '@/lib/effects/index.ts';
+import { otherCompareView, paintedLookOf, scopeFrameMs, type CompareClip, type CompareView } from '@/lib/effects/color-compare.ts';
 import { fxCssForFilm, fxAnimationsForFilm } from '@/lib/effects/export-css.ts';
 import type { EffectChain } from '@/lib/effects/model.ts';
 import { withChannel, type ChannelClip, type KeyframeChannel } from '@/lib/keyframe-model';
@@ -340,6 +341,9 @@ export function ProjectView({ projectId, onProject, onLeave }: {
   const [facts, setFacts] = React.useState<Map<string, ReturnType<typeof factsOfProbe> & { audio?: boolean }>>(new Map());
   const [multicamOpen, setMulticamOpen] = React.useState(false);
   const [scopesOpen, setScopesOpen] = React.useState(false);
+  /* M3-8: which side of the before/after comparison the picture and the scopes show. A view only — no parameter, no
+     document field and no undo step is written by flipping it (TR-M3-8.1). */
+  const [compareView, setCompareView] = React.useState<CompareView>('after');
   const [mixOpen, setMixOpen] = React.useState(false);
   const [info, setInfo] = React.useState<FilmInfo | null>(null);
   const preview = React.useRef<PreviewHandle>(null);
@@ -1063,24 +1067,6 @@ export function ProjectView({ projectId, onProject, onLeave }: {
   }, [editModel]);
   const blocksRef = React.useRef<readonly TimelineBlock[]>([]);
   blocksRef.current = React.useMemo(() => baseTracks.flatMap((tr) => tr.blocks), [baseTracks]);
-  /* 示波器的来源：播放头下的一段画面（片段自己的 in 点 + 已走进的长度）；空处回退到素材里第一张画面 */
-  const scopeSource = React.useMemo(() => {
-    const under = baseTracks.flatMap((tr) => tr.blocks)
-      .find((b) => b.kind === 'video' && b.src && timeMs >= b.startMs && timeMs < b.endMs);
-    if (under?.src) {
-      const style = under.clipId
-        ? (shadowFilm?.tracks.flatMap((tr) => tr.clips).find((c) => c.id === under.clipId)?.style ?? null)
-        : null;
-      return {
-        path: under.src,
-        name: under.src.split('/').pop() ?? under.src,
-        ms: Math.max(0, Math.round(timeMs - under.startMs + (under.inMs ?? 0))),
-        style,
-      };
-    }
-    const first = (listing?.files ?? []).find((f) => f.kind === 'video' || f.kind === 'image');
-    return first ? { path: first.path, name: first.name, ms: 0, style: null } : null;
-  }, [baseTracks, timeMs, shadowFilm, listing]);
   /* 混音台的通道：每个有声音的素材文件一条，id 与导出（exports.mjs 的 chainTrackId）同一规则 */
   const mixSources = React.useMemo(() => {
     const seen = new Map<string, { id: string; label: string }>();
@@ -1157,6 +1143,40 @@ export function ProjectView({ projectId, onProject, onLeave }: {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [timelineTracks, selectedKeys]);
   const selectedIds = React.useMemo(() => selectedBlocks.map((b) => b.id), [selectedBlocks]);
+  /**
+   * M3-8 示波器的来源：播放头下的一段画面，读的是**播放器此刻显示的那一帧**（`scopeFrameMs` → `compareFrameMs`，变速与曲线都算在内），
+   * 以及**播放器此刻画在它上面的样子**（`paintedLookOf`）：手里那段片段的效果链，或对比切到「调色前」时片段自己的
+   * style。空处回退到素材里第一张画面。
+   */
+  const scopeSource = React.useMemo(() => {
+    const under = baseTracks.flatMap((tr) => tr.blocks)
+      .find((b) => b.kind === 'video' && b.src && timeMs >= b.startMs && timeMs < b.endMs);
+    if (under?.src) {
+      const clip = under.clipId
+        ? shadowFilm?.tracks.flatMap((tr) => tr.clips).find((c) => c.id === under.clipId)
+        : undefined;
+      /* the painter has a chain on screen for the clip in hand only (see fxShownLoc below) */
+      const painted = Boolean(clip?.id) && selectedBlocks[0]?.clipId === clip?.id;
+      /* M3-8: the frame source is the player's own reading, and it needs the file's own length (the timeline's
+         `c.native`) to time an untrimmed clip — without it the scopes cannot know the frame on screen. The length
+         is the block's own, else the project's probe of the same file; `scopeFrameMs` holds that choice, so the
+         value is covered by a test and not only by the shape of this call (QA L3-02) */
+      return {
+        path: under.src,
+        name: under.src.split('/').pop() ?? under.src,
+        ms: scopeFrameMs({
+          clip: clip as CompareClip | undefined,
+          filmMs: timeMs,
+          sourceDurMs: under.sourceDurMs,
+          probedMs: facts.get(under.src)?.durationMs,
+          fallbackMs: Math.max(0, Math.round(timeMs - under.startMs + (under.inMs ?? 0))),
+        }),
+        style: paintedLookOf({ clip: clip as CompareClip | undefined, filmMs: timeMs, view: compareView, painted }),
+      };
+    }
+    const first = (listing?.files ?? []).find((f) => f.kind === 'video' || f.kind === 'image');
+    return first ? { path: first.path, name: first.name, ms: 0, style: null } : null;
+  }, [baseTracks, timeMs, shadowFilm, listing, compareView, selectedBlocks, facts]);
   /* the clips of film.html among them: a caption track's cues are picked with them, and have their own inspector */
   const selectedClips = React.useMemo(() => selectedBlocks.filter((b) => !b.cue), [selectedBlocks]);
   /* the timeline's commands (⌘B, Q / W, ⌥← / →, its switches), for the keys bound here */
@@ -1250,7 +1270,8 @@ export function ProjectView({ projectId, onProject, onLeave }: {
     updateWorkspace({ assets: true });
   }, [satellitePanel, updateWorkspace]);
   const mixerOpen = workspacePage === 'audio' && editPrefs.mixer;
-  const scopesPanelOpen = workspacePage === 'audio' && editPrefs.scopes;
+  /* M3-8: the scopes are an Edit panel as well — the Color workspace shows them beside the picture. */
+  const scopesPanelOpen = (workspacePage === 'audio' || workspacePage === 'edit') && editPrefs.scopes;
   const exportQueueOpen = workspacePage === 'deliver' && editPrefs.exportQueue;
   const commitMixerHeight = React.useCallback((value: number) => updateWorkspace({ mixerHeight: value }), [updateWorkspace]);
   const commitScopesWidth = React.useCallback((value: number) => updateWorkspace({ scopesWidth: value }), [updateWorkspace]);
@@ -4438,15 +4459,17 @@ export function ProjectView({ projectId, onProject, onLeave }: {
     fxLastLoc.current = fxShownLoc;
   }, [fxShownLoc, film.fx.previewFx]);
   /* The selected chain is painted after every committed change. A paused keyframed chain reads the playhead; a static
-     chain keeps its look while playing, while an animated one is repainted by the frame loop below. */
+     chain keeps its look while playing, while an animated one is repainted by the frame loop below.
+     M3-8: the comparison's "before" side asks for no chain at all — the painter puts the clip's committed style back,
+     which is a view and never an edit. */
   React.useEffect(() => {
     if (!fxShownLoc) return;
     const chain = film.fx.getChain(fxShownLoc);
     const animated = chainHasKeyframes(chain);
     if (playing && animated) return;
-    film.fx.previewFx(fxShownLoc, chain, playing ? undefined : timeMs / 1000, playing);
+    film.fx.previewFx(fxShownLoc, compareView === 'before' ? null : chain, playing ? undefined : timeMs / 1000, playing);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [fxShownLoc, playing ? undefined : timeMs, playing, film.rev]);
+  }, [fxShownLoc, playing ? undefined : timeMs, playing, film.rev, compareView]);
   /*
    * E-13, playing: the same read, one paint per displayed frame, so an animated parameter moves while the player runs
    * instead of freezing at the frame Play was pressed on. The look is painted transiently — not recorded as a live
@@ -4463,7 +4486,7 @@ export function ProjectView({ projectId, onProject, onLeave }: {
       /* ~30 fps: enough for the eye, half the stage repaints a 60 Hz player would ask for */
       if (now - last < 33) return;
       last = now;
-      film.fx.previewFx(fxShownLoc, chain, player.current.time(), true);
+      film.fx.previewFx(fxShownLoc, compareView === 'before' ? null : chain, player.current.time(), true);
     };
     frame = requestAnimationFrame(paint);
     return () => {
@@ -4472,7 +4495,7 @@ export function ProjectView({ projectId, onProject, onLeave }: {
       film.fx.previewFx(fxShownLoc, null);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [fxShownLoc, playing, film.rev]);
+  }, [fxShownLoc, playing, film.rev, compareView]);
   /* the inspector's Crop: crop mode on the picture, for the video or still in hand there */
   const startStageCrop = React.useCallback(() => { stageControl.current?.startCrop(); }, []);
   const editStageMask = React.useCallback((session: MaskSession | null) => { stageControl.current?.editMask(session); }, []);
@@ -6367,6 +6390,15 @@ export function ProjectView({ projectId, onProject, onLeave }: {
                           <Activity size={14} />
                         </button>
                       </Tooltip>
+                      {/* M3-8: before/after — the picture and the scopes show the clip in hand without its effects. A view: nothing is written. */}
+                      <Tooltip label={t('scopes.compare.open')} side="bottom">
+                        <button type="button" aria-label={t('scopes.compare.open')} aria-pressed={compareView === 'before'} disabled={!fxShownLoc}
+                          data-compare-view={compareView}
+                          onClick={() => setCompareView((view) => otherCompareView(view))}
+                          className="grid h-[22px] w-[22px] place-items-center rounded-md text-[var(--text-muted)] outline-none transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)] focus-visible:ring-1 focus-visible:ring-[var(--accent)] disabled:pointer-events-none disabled:opacity-40">
+                          <Columns2 size={14} />
+                        </button>
+                      </Tooltip>
                       <Tooltip label={t('multicam.open')} side="bottom">
                         <button type="button" aria-label={t('multicam.open')} aria-haspopup="dialog" disabled={!multicamSources.length}
                           onClick={() => setMulticamOpen(true)}
@@ -6385,7 +6417,7 @@ export function ProjectView({ projectId, onProject, onLeave }: {
               {scopesPanelOpen ? (
                 <div className={`${PANE} shrink-0 bg-[var(--bg-panel)]`} data-workspace-scopes style={{ width: scopesShownWidth, order: 74, ...freeStyle('scopes') }}>
                   <React.Suspense fallback={null}>
-                    <ScopesPanel open embedded projectId={projectId} source={scopeSource} playing={playing} onClose={() => updateWorkspace({ scopes: false })} onPopout={canPopOut() ? () => openSatellite(projectId, 'scopes') : undefined} />
+                    <ScopesPanel open embedded projectId={projectId} source={scopeSource} playing={playing} view={compareView} {...(fxShownLoc ? { onView: setCompareView } : {})} onClose={() => updateWorkspace({ scopes: false })} onPopout={canPopOut() ? () => openSatellite(projectId, 'scopes') : undefined} />
                   </React.Suspense>
                 </div>
               ) : null}
@@ -6629,7 +6661,7 @@ export function ProjectView({ projectId, onProject, onLeave }: {
                   </React.Suspense>
                 ) : (
                   <React.Suspense fallback={null}>
-                    <ScopesPanel open embedded projectId={projectId} source={scopeSource} playing={playing} onClose={() => {}} />
+                    <ScopesPanel open embedded projectId={projectId} source={scopeSource} playing={playing} view={compareView} {...(fxShownLoc ? { onView: setCompareView } : {})} onClose={() => {}} />
                   </React.Suspense>
                 )}
               </div>
@@ -6780,7 +6812,7 @@ export function ProjectView({ projectId, onProject, onLeave }: {
       ) : null}
       {scopesOpen ? (
         <React.Suspense fallback={null}>
-          <ScopesPanel open projectId={projectId} source={scopeSource} playing={playing}
+          <ScopesPanel open projectId={projectId} source={scopeSource} playing={playing} view={compareView} {...(fxShownLoc ? { onView: setCompareView } : {})}
             onClose={() => setScopesOpen(false)} />
         </React.Suspense>
       ) : null}

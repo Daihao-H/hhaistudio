@@ -1777,6 +1777,16 @@ export const ko: Words = {
     hex: 'Hex',
     recent: '최근',
   },
+  /* M3-8: 전 / 후 비교. 영상과 스코프의 보기 방식이며 아무것도 기록하지 않습니다. */
+  scopes: {
+    compare: {
+      open: '전 / 후 비교',
+      label: '전후 비교',
+      before: '전',
+      after: '후',
+      beforeNote: '효과를 적용하지 않은 영상을 읽습니다. 아무것도 기록하지 않습니다.',
+    },
+  },
   workspace: {
     preset: {
       assembly: '어셈블리',
