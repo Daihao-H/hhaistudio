@@ -438,9 +438,20 @@ export function EffectCard({
               </div>
             ) : null}
             {vignette ? (
-              <p data-fx-vignette-note="" className="text-[9.5px] leading-4 text-[var(--text-faint)]">
-                {t('effects.perspective.vignette.note')}
-              </p>
+              /*
+               * M3-7: the vignette's two sentences are both on the card, as the Look card's are. The first says which
+               * channel the parameters ride on (the preview); the second says what the export plan cannot carry. The
+               * export step's `note` field has no reader in the production chain, so without this paragraph the second
+               * sentence existed in the code and nowhere on the screen.
+               */
+              <>
+                <p data-fx-vignette-note="" className="text-[9.5px] leading-4 text-[var(--text-faint)]">
+                  {t('effects.perspective.vignette.note')}
+                </p>
+                <p data-fx-vignette-mapping-note="" className="text-[9.5px] leading-4 text-[var(--text-faint)]">
+                  {t('effects.perspective.vignetteMappingNote')}
+                </p>
+              </>
             ) : null}
             {/* parameters → this card's frames → the curve of the frame picked in them */}
             {footer}
