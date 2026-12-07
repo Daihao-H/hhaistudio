@@ -4369,14 +4369,14 @@ export const en = {
         denoisePreviewNote: 'Denoise is applied in the export plan only; the CSS-baked preview does not reproduce it.',
       },
       hslSecondaryMappingNote: 'The ffmpeg export plan carries the hue bucket only. The lightness band and the eyedropper add/subtract are CSS-baked preview features: the preview applies the lightness band as a one-dimensional profile along the hue ramp, and the mask diagram draws that very profile. Every continuous value is kept whole in params, and the real export bakes the same CSS as the preview.',
-      lookMappingNote: 'The ffmpeg export plan reads the look as vibrance, eq and colorbalance: the vibrance is the real one, while the fade and the tints are approximations. The real export bakes the same CSS as the preview.',
+      lookMappingNote: 'Export plan: the ffmpeg capability string reads the look as vibrance, eq and colorbalance: the vibrance is the real one, while the fade and the tints are approximations. Its fade is eq=contrast, which is not the same curve as the preview’s per-channel fade — the two agree on greys only. The real export bakes the same CSS as the preview.',
     },
     look: {
       creative: {
         title: 'Creative look',
         description: 'A film look in one card: vibrance, a faded matte and a shadow/highlight tint, with a strength that dials the whole thing back.',
         icon: 'Sparkles',
-        vibranceNote: 'Vibrance is approximated by a plain saturation shift; a true vibrance lifts the muted colours more than the loud ones, which one SVG pass cannot do.',
+        vibranceNote: 'Preview: vibrance is approximated by a plain saturation shift; a true vibrance lifts the muted colours more than the loud ones, which one SVG pass cannot do.',
         presetLabel: 'Look preset',
         noPreset: 'No look preset',
       },

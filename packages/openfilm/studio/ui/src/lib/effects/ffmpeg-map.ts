@@ -253,9 +253,11 @@ const MAPPINGS: Readonly<Record<string, Mapping>> = {
    *
    * `vibrance` is measured to lift the muted colours more than the loud ones (a muted orange at intensity 1 goes from
    * 191/126/62 to 255/139/0) — that is a true vibrance, where the preview's plain saturation matrix is only an
-   * approximation of it. The fade's `eq=contrast` is measured to pivot at 0.5, which is the very same curve the
-   * preview draws, so those two agree. `colorbalance` splits the picture into its own zones, so the tint reading is
-   * close, not identical.
+   * approximation of it. The fade's `eq=contrast` is **not** the preview's per-channel curve: `eq` scales in the
+   * luma/chroma domain and carries the chroma along, so the two agree on greys only — measured at `contrast=0.5`,
+   * `808080` is 128,128,128 in both, while `C08040` is 160,128,96 in the preview and 187,122,57 under `eq` (a leading
+   * `format=gbrp` changes nothing, so the difference is `eq`'s own scaling). The fade reading is an approximation, not
+   * an equivalent. `colorbalance` splits the picture into its own zones, so the tint reading is close, not identical.
    */
   [EFFECT_IDS.lookCreative]: (read, params) => {
     const strength = clamp(read('strength'), 0, 100);

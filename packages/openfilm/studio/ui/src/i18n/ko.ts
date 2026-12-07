@@ -3409,14 +3409,14 @@ export const ko: Words = {
         denoisePreviewNote: '노이즈 감소는 내보내기 계획에만 적용됩니다. CSS 구워진 미리보기는 이를 재현하지 않습니다.',
       },
       hslSecondaryMappingNote: 'ffmpeg 내보내기 계획은 색상 버킷만 전달합니다. 명도 범위와 스포이트 추가/빼기는 CSS 구워진 미리보기 기능입니다. 미리보기는 명도 범위를 색상 램프 위의 1차원 프로필로 적용하고, 마스크 그림은 바로 그 프로필을 그립니다. 모든 연속 값은 params에 그대로 보존되고, 실제 내보내기는 미리보기와 같은 CSS를 굽습니다.',
-      lookMappingNote: 'ffmpeg 내보내기 계획은 룩을 vibrance, eq, colorbalance로 읽습니다. vibrance는 실제 구현이고 페이드와 틴트는 근사입니다. 실제 내보내기는 미리보기와 같은 CSS를 굽습니다.',
+      lookMappingNote: '내보내기 계획: ffmpeg 역량 문자열은 룩을 vibrance, eq, colorbalance로 읽습니다. vibrance는 실제 구현이고 페이드와 틴트는 근사입니다. 역량 문자열의 페이드는 eq=contrast로, 미리보기의 채널별 페이드와는 다른 곡선입니다. 둘이 일치하는 것은 회색조뿐입니다. 실제 내보내기는 미리보기와 같은 CSS를 굽습니다.',
     },
     look: {
       creative: {
         title: '크리에이티브 룩',
         description: '필름 룩을 한 카드로. 바이브런스, 매트한 페이드, 그림자/하이라이트 틴트, 그리고 전체를 조절할 세기.',
         icon: 'Sparkles',
-        vibranceNote: '바이브런스는 단순 채도 이동으로 근사한 것입니다. 진짜 바이브런스는 채도가 낮은 색을 더 많이 올리지만, SVG 한 번의 패스로는 할 수 없습니다.',
+        vibranceNote: '미리보기: 바이브런스는 단순 채도 이동으로 근사한 것입니다. 진짜 바이브런스는 채도가 낮은 색을 더 많이 올리지만, SVG 한 번의 패스로는 할 수 없습니다.',
         presetLabel: '룩 프리셋',
         noPreset: '룩 프리셋 없음',
       },

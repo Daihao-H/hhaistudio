@@ -8,8 +8,10 @@
  * Three honest approximations live here, and the card says so in every language:
  * - **Vibrance** is a plain saturation multiplier. A real vibrance weights each pixel by how saturated it already is
  *   and lifts the muted colours more than the loud ones; SVG has one cross-channel matrix and no per-pixel branch.
- * - **Fade** draws the picture towards mid grey. `eq`'s contrast is measured to pivot at 0.5, which is the very same
- *   curve, so the preview and the export plan read the same fade.
+ * - **Fade** draws the picture towards mid grey, channel by channel. ffmpeg's `eq=contrast` is **not** that curve: it
+ *   scales in the luma/chroma domain and carries the chroma along with it, so the two agree on greys only. Measured at
+ *   `eq=contrast=0.5`: `C08040` is 160,128,96 in the preview but 187,122,57 under `eq`, and `FF0000` is 191,64,64 against
+ *   255,25,25 — so the export plan's fade is an approximation of the preview's, not the same fade.
  * - The **tints** use the colour wheels' own zone weights (`(1-x)²` for the shadows, `x²` for the highlights) and the
  *   wheels' own gain; ffmpeg's `colorbalance` splits the picture its own way, so its reading is close, not identical.
  */
@@ -127,8 +129,11 @@ export function lookSaturation(params: LookParams): number {
 /**
  * The contrast the fade leaves behind: a matte print, drawn towards mid grey.
  *
- * `eq`'s contrast is measured to pivot at 0.5 — at contrast 0.5 ffmpeg turns 0 into 0.25, 0.5 into 0.5 and 1 into
- * 0.75 — which is exactly this curve. So the preview's fade and the export plan's `eq=contrast` read the same number.
+ * The number is the one the export plan writes into `eq=contrast`, so the preview and the plan read the same dial — but
+ * the two curves are **not** the same. `eq` scales in the luma/chroma domain and carries the chroma with it, so it
+ * agrees with this per-channel curve on greys only (measured at `contrast=0.5`: `808080` is 128,128,128 in both, while
+ * `C08040` is 160,128,96 here and 187,122,57 under `eq`). The plan's fade is therefore an approximation, not an
+ * equivalent.
  */
 export function lookContrast(params: LookParams): number {
   const k = lookStrengthOf(params);

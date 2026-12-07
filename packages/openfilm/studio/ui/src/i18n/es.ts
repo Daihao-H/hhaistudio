@@ -3413,14 +3413,14 @@ export const es: Words = {
         denoisePreviewNote: 'La reducción de ruido se aplica solo en el plan de exportación; la vista previa horneada en CSS no la reproduce.',
       },
       hslSecondaryMappingNote: 'El plan de exportación ffmpeg solo lleva el cubo de tono. La banda de luminancia y el cuentagotas de añadir/quitar son funciones de la vista previa horneada en CSS: la vista previa aplica la banda de luminancia como un perfil unidimensional a lo largo de la rampa del tono, y el diagrama de máscara dibuja ese mismo perfil. Cada valor continuo se conserva entero en params, y la exportación real hornea el mismo CSS que la vista previa.',
-      lookMappingNote: 'El plan de exportación ffmpeg lee el look como vibrance, eq y colorbalance: el vibrance es el real, mientras que el desvanecido y los tintes son aproximaciones. La exportación real hornea el mismo CSS que la vista previa.',
+      lookMappingNote: 'Plan de exportación: la cadena de capacidad de ffmpeg lee el look como vibrance, eq y colorbalance: el vibrance es el real, mientras que el desvanecido y los tintes son aproximaciones. Su desvanecido es eq=contrast, que no es la misma curva que el desvanecido por canal de la vista previa: ambos coinciden solo en la escala de grises. La exportación real hornea el mismo CSS que la vista previa.',
     },
     look: {
       creative: {
         title: 'Look creativo',
         description: 'Un look de cine en una sola tarjeta: vibrance, un desvanecido mate y un tinte de sombras y altas luces, con una fuerza para modularlo.',
         icon: 'Sparkles',
-        vibranceNote: 'El vibrance es una aproximación con un simple desplazamiento de saturación; un vibrance real sube más los colores apagados que los fuertes, y una sola pasada SVG no puede hacerlo.',
+        vibranceNote: 'Vista previa: el vibrance es una aproximación con un simple desplazamiento de saturación; un vibrance real sube más los colores apagados que los fuertes, y una sola pasada SVG no puede hacerlo.',
         presetLabel: 'Look guardado',
         noPreset: 'Ningún look guardado',
       },

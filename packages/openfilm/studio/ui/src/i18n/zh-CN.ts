@@ -4367,14 +4367,14 @@ export const zhCN: Words = {
         denoisePreviewNote: '降噪仅用于导出计划；CSS 烘焙的预览不会重现降噪效果。',
       },
       hslSecondaryMappingNote: 'ffmpeg 导出计划只携带色相桶。亮度范围与吸管加减是 CSS 烘焙预览的功能：预览把亮度范围当作色相渐变曲线上的单维剖面施加，蒙版图画的是同一条剖面。每个连续值都完整保留在 params 中，真实导出烘焙的是与预览相同的 CSS。',
-      lookMappingNote: 'ffmpeg 导出计划把 Look 读作 vibrance、eq 与 colorbalance：vibrance 是真实现，褪色与染色是近似。真实导出烘焙的是与预览相同的 CSS。',
+      lookMappingNote: '导出计划：ffmpeg 能力串把 Look 读作 vibrance、eq 与 colorbalance：vibrance 是真实现，褪色与染色是近似。能力串里的褪色走 eq=contrast，与预览的逐通道曲线不是同一条曲线——两者只在灰阶上同形。真实导出烘焙的是与预览相同的 CSS。',
     },
     look: {
       creative: {
         title: '创意 Look',
         description: '一张卡片装下一个影调：自然饱和度、褪色哑光、阴影/高光染色，强度可把整体收回。',
         icon: 'Sparkles',
-        vibranceNote: '自然饱和度只是普通饱和度偏移的近似；真正的自然饱和度会按画面本身的饱和度加权、更多抬升低饱和的颜色，SVG 单遍无法做到。',
+        vibranceNote: '预览：自然饱和度只是普通饱和度偏移的近似；真正的自然饱和度会按画面本身的饱和度加权、更多抬升低饱和的颜色，SVG 单遍无法做到。',
         presetLabel: 'Look 预设',
         noPreset: '没有 Look 预设',
       },
