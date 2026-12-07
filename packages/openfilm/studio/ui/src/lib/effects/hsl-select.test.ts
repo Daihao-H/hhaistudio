@@ -11,6 +11,7 @@ import { CURVE_SAMPLES } from './color-tables.ts';
 import {
   hslWeightOf, hueBucketOf, HSL_BUCKETS, snapWeight, weightTable,
   hslSecondaryFrom, lumaWeightOf, secondaryWeightOf, mergedWeight, mergeSelection, selectionMaskOf,
+  rampColorOf, selectionProfileOf,
   type HslTarget, type HslSecondary,
 } from './hsl-select.ts';
 
@@ -270,4 +271,61 @@ test('M3-5 hslSecondaryFrom reads percent scalars with neutral fallbacks', () =>
   const custom = hslSecondaryFrom(read);
   assert.equal(custom.lMin, 0.3);
   assert.equal(custom.hueCenter, 120);
+});
+
+/* ── M3-5 fix: the regression gates the QA report asked for ── */
+
+/**
+ * I-M3-5-01, **arithmetic gate**: a subtract may only ever narrow the selection. The old code took the new half-width
+ * straight from `distance − soft`, so subtracting a colour that was never inside *widened* the band (the QA measured
+ * 112 against a half-width of 30, and ten new hues entered the selection).
+ */
+test('M3-5 fix I-M3-5-01: subtracting a colour that was never selected leaves the selection exactly as it was', () => {
+  const base = secondary({
+    hueCenter: 0, hueWidth: 30, hueSoft: 8, satMin: 0, satMax: 1, satSoft: 0, lMin: 0, lMax: 1, lSoft: 0,
+  });
+  const green = hcl(120, 0.9, 0.5);
+  const removed = mergeSelection(base, green, 'subtract');
+  assert.equal(removed.hueWidth, base.hueWidth, 'the half-width is untouched — the old formula wrote 112');
+  assert.equal(removed.strength, base.strength, 'and the strength is untouched too');
+
+  /* not one hue may enter the selection that was not in it before */
+  const selected = (sel: HslSecondary): number[] => {
+    const hues: number[] = [];
+    for (let hue = 0; hue < 360; hue += 5) {
+      if (secondaryWeightOf(hcl(hue, 0.9, 0.5), sel) > 0) hues.push(hue);
+    }
+    return hues;
+  };
+  const before = selected(base);
+  assert.ok(before.length > 0, 'the base selection really does select something');
+  assert.deepEqual(selected(removed), before, 'the selection holds exactly the same hues');
+
+  /* a colour that *is* inside is still removed */
+  const inside = mergeSelection(base, hcl(20, 0.9, 0.5), 'subtract');
+  assert.ok(inside.hueWidth < base.hueWidth, 'a sample inside the band narrows it');
+  assert.equal(secondaryWeightOf(hcl(20, 0.9, 0.5), inside), 0, 'and the sample itself falls out');
+});
+
+/**
+ * I-M3-5-02, **consistency gate (arithmetic half)**: the profile the picture preview paints is the selector itself,
+ * sampled along the ramp — and the lightness band rides that profile.
+ */
+test('M3-5 fix I-M3-5-02: the selection profile is the selector sampled on the ramp, and the L band moves it', () => {
+  const wide = secondary({
+    hueCenter: 0, hueWidth: 30, hueSoft: 8, satMin: 0.4, satMax: 1, satSoft: 0, lMin: 0, lMax: 1, lSoft: 0,
+  });
+  const narrow = secondary({ ...wide, lMin: 0.6, lMax: 0.8, lSoft: 0 });
+  const profile = selectionProfileOf(wide);
+  assert.equal(profile.length, 17, 'the profile has the table resolution');
+  for (let i = 0; i < profile.length; i += 1) {
+    /* the annotation is not decoration: `assert.equal` is an assertion function, so without it the inference of `t`
+       circles back through the narrowed `profile.length` */
+    const t: number = i / (profile.length - 1);
+    assert.equal(profile[i], secondaryWeightOf(rampColorOf(t, wide), wide), `sample ${i} is the selector itself`);
+  }
+  assert.notDeepEqual(selectionProfileOf(narrow), profile, 'the lightness band moves the profile');
+  /* the ramp itself carries the band: its grey level is the middle of the L band */
+  assert.deepEqual(rampColorOf(0, wide), [0.5, 0.5, 0.5], 'a wide band starts at mid grey');
+  assert.deepEqual(rampColorOf(0, narrow), [0.7, 0.7, 0.7], 'a narrow band starts higher');
 });

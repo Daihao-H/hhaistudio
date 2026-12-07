@@ -87,6 +87,7 @@ export type { HslTarget, HslWeight, HslBucket, Rgb, HslSecondary, HslPickMode } 
 export {
   HSL_BUCKETS, HSL_EPS, snapWeight, hslWeightOf, weightTable, hueBucketOf,
   hslSecondaryFrom, lumaWeightOf, secondaryWeightOf, mergedWeight, mergeSelection, selectionMaskOf,
+  rampColorOf, selectionProfileOf,
 } from './hsl-select.ts';
 export { FX_HSL_MASK_ID, MASK_SAMPLES, maskRampColor, maskTableOf, hslMaskPart } from './hsl-mask.ts';
 export type { LookParams, LookTint } from './look.ts';

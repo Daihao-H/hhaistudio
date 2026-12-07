@@ -6,8 +6,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  hslSecondaryFrom, selectionMaskOf, type HslSecondary,
+  hslSecondaryFrom, selectionMaskOf, selectionProfileOf, type HslSecondary,
 } from './hsl-select.ts';
+import { hslPart } from './color-filter.ts';
 import { FX_HSL_MASK_ID, MASK_SAMPLES, hslMaskPart, maskRampColor, maskTableOf } from './hsl-mask.ts';
 
 const selection = (over: Record<string, number> = {}): HslSecondary => hslSecondaryFrom((key) => {
@@ -45,17 +46,51 @@ test('M3-5 hslMaskPart is null for a selection that selects nothing', () => {
   assert.equal(hslMaskPart(selection({ lMin: 80, lMax: 20 })), null, 'empty L band');
 });
 
-test('M3-5 the mask SVG uses the colour-key idiom and carries no parentheses', () => {
+test('M3-5 the mask SVG is a self-contained drawing with an opaque black and white output', () => {
   const part = hslMaskPart(selection())!;
   assert.ok(part, 'a real selection writes a mask');
   assert.equal(part.name, 'url');
   assert.ok(part.args.startsWith('"data:image/svg+xml,'), 'a quoted data URL');
   assert.ok(part.args.includes('feColorMatrix'), 'projection and grey conversion are matrices');
   assert.ok(part.args.includes('feFuncA'), 'the binary band is a table');
-  assert.ok(part.args.includes('feComposite'), 'the diagram is clipped to the source alpha');
   assert.ok(part.args.includes(FX_HSL_MASK_ID), 'the unique filter id is referenced');
+  /* I-M3-5-05: the old SVG was a bare `<filter>` definition, which a browser rasterises as nothing at all */
+  assert.ok(part.args.includes('rect'), 'the SVG carries a source graphic of its own');
+  assert.ok(part.args.includes('linearGradient'), 'and that graphic is the selection ramp');
+  /* the old `feComposite operator='in'` made "not selected" transparent; unselected must be black */
+  assert.ok(!part.args.includes('feComposite'), 'nothing is clipped away: unselected is black, not transparent');
   assert.ok(!part.args.includes('(') && !part.args.includes(')'), 'no parentheses for clip-look.ts to miscount');
   assert.ok(part.args.length < 1500, `the data URL stays small, got ${part.args.length}`);
+});
+
+/**
+ * I-M3-5-02, **consistency gate (mask half)**: the diagram and the picture preview read one profile, so the mask can
+ * never say "not selected" while the picture says otherwise.
+ */
+test('M3-5 fix I-M3-5-02: the mask diagram is the picture profile, decided', () => {
+  const params = {
+    hueCenter: 0, hueWidth: 30, hueSoft: 8, satMin: 40, satMax: 100, satSoft: 0,
+    strength: 100, shiftHue: 20, shiftSat: 0, lMin: 20, lMax: 100, lSoft: 0,
+  };
+  const sel = hslSecondaryFrom((key) => params[key as keyof typeof params] ?? Number.NaN);
+  const profile = selectionProfileOf(sel);
+  assert.deepEqual(
+    maskTableOf(sel),
+    profile.map((value) => (value >= 0.5 ? 1 : 0)),
+    'the mask table is the profile at the half-way mark',
+  );
+  const part = hslPart(params)!;
+  const match = /tableValues='([^']+)'/.exec(part.args);
+  assert.ok(match, 'the preview part carries an alpha table');
+  assert.deepEqual(
+    match![1]!.split(' ').map(Number),
+    profile,
+    'and the preview paints the very same profile',
+  );
+  /* and the lightness band moves both of them together */
+  const narrow = hslSecondaryFrom((key) => (key === 'lMin' ? 60 : key === 'lMax' ? 80 : params[key as keyof typeof params] ?? Number.NaN));
+  assert.notDeepEqual(maskTableOf(narrow), maskTableOf(sel), 'the mask follows the lightness band');
+  assert.notDeepEqual(selectionProfileOf(narrow), profile, 'and so does the preview');
 });
 
 test('M3-5 the mask diagram agrees with the five typical colour samples', () => {

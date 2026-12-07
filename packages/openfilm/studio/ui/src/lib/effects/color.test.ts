@@ -13,6 +13,7 @@ import {
 } from './color-tables.ts';
 import { decodeLut, encodeLut, lutMatrix, lutNameOf, lutTables, parseCube, type CubeLut } from './lut.ts';
 import { curvesPart, FX_HSL_ID, FX_LUT_ID, hslPart, lutPart, primaryPart, wheelsPart } from './color-filter.ts';
+import { hslSecondaryFrom, selectionProfileOf } from './hsl-select.ts';
 import { canAddEffectTo } from './catalog.ts';
 import { exportAdapterOf, exportCapabilityOf } from './export-map.ts';
 import { EFFECT_IDS, defaultOf } from './defaults.ts';
@@ -449,6 +450,50 @@ test('M3-4: a neutral HSL target writes no part; a real shift writes a parenthes
   assert.ok(!part.args.includes('(') && !part.args.includes(')'), 'no parentheses in the encoded SVG');
   /* a 3D LUT (17³) would be ~88 KB; this plane must stay tiny */
   assert.ok(part.args.length < 1500, `the data URL stays small, got ${part.args.length}`);
+});
+
+/* ── M3-5 fix: the lightness band reaches the CSS-baked preview ── */
+
+/** The alpha table the encoded SVG carries, read back out of the part. */
+const hslTableOf = (args: string): number[] => {
+  const match = /tableValues='([^']+)'/.exec(args);
+  assert.ok(match, 'the part carries an alpha table');
+  return match![1]!.split(' ').map(Number);
+};
+
+/**
+ * I-M3-5-02, **consistency gate (preview half)**: `lMin`/`lMax`/`lSoft` change the SVG the preview bakes. Before the
+ * fix the three scalars were read by nobody: `L=0–100` and `L=60–80` produced byte-identical parts, so the mask and
+ * the picture could contradict each other.
+ */
+test('M3-5 fix I-M3-5-02: the lightness band changes the preview SVG and the table it paints', () => {
+  const wide = hslPart({ hueCenter: 0, shiftHue: 60, lMin: 0, lMax: 100, lSoft: 0 })!;
+  const narrow = hslPart({ hueCenter: 0, shiftHue: 60, lMin: 60, lMax: 80, lSoft: 0 })!;
+  assert.ok(wide && narrow, 'a real shift writes a part');
+  assert.notEqual(wide.args, narrow.args, 'the two lightness bands write different SVGs');
+  assert.notDeepEqual(hslTableOf(wide.args), hslTableOf(narrow.args), 'and different alpha tables');
+  /* an empty lightness band selects nothing, so it is no picture change at all */
+  assert.equal(hslPart({ hueCenter: 0, shiftHue: 60, lMin: 80, lMax: 20 }), null, 'an empty L band writes no part');
+  /* a band that covers the whole ramp leaves the ordinary preview alone */
+  const neutral = hslPart({ hueCenter: 0, shiftHue: 60, lMin: 0, lMax: 100, lSoft: 0 })!;
+  const plain = hslPart({ hueCenter: 0, shiftHue: 60 })!;
+  assert.equal(neutral.args, plain.args, 'a full lightness band is the plain preview');
+});
+
+test('M3-5 fix: the preview paints the selection profile, the very profile the mask diagram draws', () => {
+  const params = {
+    hueCenter: 0, hueWidth: 30, hueSoft: 8, satMin: 40, satMax: 100, satSoft: 0,
+    strength: 100, shiftHue: 20, shiftSat: 0, lMin: 20, lMax: 100, lSoft: 0,
+  };
+  const sel = hslSecondaryFrom((key) => params[key as keyof typeof params] ?? Number.NaN);
+  const part = hslPart(params)!;
+  assert.ok(part, 'a real shift writes a part');
+  const table = hslTableOf(part.args);
+  const profile = selectionProfileOf(sel);
+  assert.equal(table.length, profile.length, 'the preview table has the profile resolution');
+  for (let i = 0; i < table.length; i += 1) {
+    assert.equal(table[i], profile[i], `sample ${i} is the profile`);
+  }
 });
 
 test('M3-4/M3-5: the HSL card is registered with fourteen non-animatable numbers and a CSS-baked export', () => {

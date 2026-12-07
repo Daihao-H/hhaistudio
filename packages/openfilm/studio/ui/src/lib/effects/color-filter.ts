@@ -13,7 +13,7 @@ import {
   type RgbTables,
 } from './color-tables.ts';
 import { curvesTables } from './curves.ts';
-import { weightTable, type HslTarget } from './hsl-select.ts';
+import { selectionProfileOf, type HslSecondary, type HslTarget } from './hsl-select.ts';
 import { decodeLut } from './lut.ts';
 import {
   LOOK_NEUTRAL_TINT, lookIsNeutral, lookSaturation, lookStrengthOf, lookTables, type LookParams,
@@ -29,8 +29,20 @@ export const FX_HSL_ID = 'openfilm-fx-hsl';
 export const FX_LUT_ID = 'openfilm-fx-lut';
 export const FX_LOOK_ID = 'openfilm-fx-look';
 
-/** The same escaping `grade.ts` uses: the characters that would end the data URL or the CSS string. */
-const svgData = (svg: string): string => svg.replace(/[%#<>"]/g, (ch) => encodeURIComponent(ch));
+/**
+ * The same escaping `grade.ts` uses: the characters that would end the data URL or the CSS string. Parentheses join
+ * them, because `clip-look.ts` splits a filter list on balanced parentheses and an encoded `url(#id)` reference would
+ * otherwise be read as a CSS call. Percent-encoding them changes nothing for the browser — the data URL is decoded
+ * before the SVG is parsed — and it keeps every part of this family parenthesis-free by construction.
+ *
+ * `encodeURIComponent` is not enough on its own: it leaves `(` and `)` alone, so the two are spelled out here.
+ */
+const SVG_ESCAPES: Record<string, string> = {
+  '%': '%25', '#': '%23', '<': '%3C', '>': '%3E', '"': '%22', '(': '%28', ')': '%29',
+};
+
+export const svgData = (svg: string): string =>
+  svg.replace(/[%#<>()"]/g, (ch) => SVG_ESCAPES[ch] ?? ch);
 
 export function partOf(id: string, inner: string): FxFilterPart {
   const svg = `<svg xmlns='http://www.w3.org/2000/svg'><filter id='${id}' x='0' y='0' width='1' height='1' color-interpolation-filters='sRGB'>${inner}</filter></svg>`;
@@ -119,10 +131,13 @@ export function curvesPart(params: Record<string, EffectParamValue>): FxFilterPa
  * `feFuncA type='table'` shapes that projection with the target's saturation band and strength, and two more
  * `feColorMatrix` nodes apply the hue/saturation shift which `feComposite` then blends over the source by that weight.
  *
- * This is a *plane*, not the full 3D selection: near the colour poles (very light or very dark) the projection cannot
- * tell two hues apart as cleanly as the arithmetic in `hsl-select.ts` can, and the i18n note says so. No 3D LUT is
- * written (17³ ≈ 88 KB would blow the data URL). Every number is computed in JS and interpolated as a plain decimal,
- * so the generated SVG never carries a `(` or `)` for `clip-look.ts`'s balanced splitter to mistake for a CSS call.
+ * M3-5 fix (I-M3-5-02): the table is no longer the saturation band alone — it is the **selection profile** along the
+ * selection ramp (`selectionProfileOf`), the very same profile the mask diagram draws. The ramp's grey level carries
+ * the lightness band, so `lMin`/`lMax`/`lSoft` now change the picture, not just the mask. This is still a *plane*
+ * (one table read along one ramp), not the full 3D selection: near the colour poles the projection cannot tell two
+ * hues apart as cleanly as the arithmetic in `hsl-select.ts` can, and the i18n note says so. No 3D LUT is written
+ * (17³ ≈ 88 KB would blow the data URL). Every number is computed in JS and interpolated as a plain decimal, so the
+ * generated SVG never carries a `(` or `)` for `clip-look.ts`'s balanced splitter to mistake for a CSS call.
  */
 export function hslPart(params: Record<string, EffectParamValue>): FxFilterPart | null {
   const target: HslTarget = {
@@ -136,8 +151,16 @@ export function hslPart(params: Record<string, EffectParamValue>): FxFilterPart 
     shiftHue: numberParam(params, 'shiftHue', 0),
     shiftSat: numberParam(params, 'shiftSat', 0),
   };
+  const sel: HslSecondary = {
+    ...target,
+    lMin: numberParam(params, 'lMin', 0) / 100,
+    lMax: numberParam(params, 'lMax', 100) / 100,
+    lSoft: numberParam(params, 'lSoft', 0) / 100,
+  };
   const k = Math.max(0, Math.min(1, target.strength));
   if (k <= 0 || target.satMax <= target.satMin) return null;
+  /* an empty lightness band selects nothing, so it is no picture change either */
+  if (sel.lMax <= sel.lMin) return null;
   /* no shift is no picture change, whatever the band: an untouched card must not add a filter */
   if (Math.abs(target.shiftHue) < 1e-9 && Math.abs(target.shiftSat) < 1e-9) return null;
 
@@ -149,7 +172,8 @@ export function hslPart(params: Record<string, EffectParamValue>): FxFilterPart 
     0, 0, 1, 0, 0,
     direction[0]!, direction[1]!, direction[2]!, 0, 0,
   ].join(' ');
-  const table = weightTable(target).map((value) => round(value * k)).join(' ');
+  /* the profile already carries the strength (the selector applies it), so it is not scaled a second time */
+  const table = selectionProfileOf(sel).map((value) => round(value)).join(' ');
   const saturate = round(1 + Math.max(-100, Math.min(100, target.shiftSat)) / 100, 6);
   const inner = `<feColorMatrix in='SourceGraphic' type='matrix' values='${projection}' result='proj'/>`
     + `<feComponentTransfer in='proj' result='mask'><feFuncA type='table' tableValues='${table}'/></feComponentTransfer>`

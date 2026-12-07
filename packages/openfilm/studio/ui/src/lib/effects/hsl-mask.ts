@@ -3,49 +3,33 @@
  *
  * The mask is a Studio-page overlay: it is drawn from `selectionMaskOf` (the same pure selector the grading reads),
  * marked `data-capture-hide`, and never enters the film iframe — the desktop shell's one screenshot cut hides it so an
- * agent never mistakes the grey diagram for the picture. What is generated here is a plain SVG `feColorMatrix` /
- * `feFuncA type='table'` / `feComposite` chain in the same idiom as `color-key.ts:233-242`; the whole band is computed
- * in JS so the encoded data URL carries pure numbers and no parentheses (`clip-look.ts` splits on balanced parens).
+ * agent never mistakes the grey diagram for the picture.
+ *
+ * M3-5 fix (I-M3-5-05): the SVG is a **self-contained document**, not a bare `<filter>` definition. It carries its own
+ * source graphic — a `<rect>` filled with the selection ramp (`rampColorOf`, the same ramp the picture preview reads)
+ * — and the filter turns that ramp into the black/white diagram: the ramp's projection is the table's input, and the
+ * table is `selectionMaskOf` itself, so the diagram cannot drift from the grade. The output is **opaque**: the alpha
+ * decision is copied into R/G/B and the alpha channel is forced to 1, so "not selected" is *black*, not transparent
+ * (the old `feComposite operator='in'` made it transparent, which is why the note's "black is not selected" never held).
+ *
+ * The band is computed in JS so the encoded data URL carries pure numbers and no parentheses (`clip-look.ts` splits on
+ * balanced parens).
  */
 import { clamp01, round } from './color-tables.ts';
-import { partOf } from './color-filter.ts';
-import { selectionMaskOf, type HslSecondary, type Rgb } from './hsl-select.ts';
+import { partOf, svgData } from './color-filter.ts';
+import { rampColorOf, selectionMaskOf, type HslSecondary, type Rgb } from './hsl-select.ts';
 
 /** The mask's unique filter id, so two cards showing a mask cannot overwrite each other's reading. */
 export const FX_HSL_MASK_ID = 'openfilm-fx-hsl-mask';
 /** The number of samples in the `feFuncA` table (the same resolution the preview tables use). */
 export const MASK_SAMPLES = 17;
 
-/** The fully-saturated colour of an HSL hue at lightness 0.5 (chroma 1). */
-function hueColor(hue: number): Rgb {
-  const h = ((Number.isFinite(hue) ? hue : 0) % 360 + 360) % 360;
-  const x = 1 - Math.abs((h / 60) % 2 - 1);
-  switch (Math.floor(h / 60) % 6) {
-    case 0: return [1, x, 0];
-    case 1: return [x, 1, 0];
-    case 2: return [0, 1, x];
-    case 3: return [0, x, 1];
-    case 4: return [x, 0, 1];
-    default: return [1, 0, x];
-  }
-}
-
 /**
- * The colour the table sample `t ∈ [0,1]` stands for: a grey at the middle of the L band rising to a fully saturated
- * pixel of the target hue. Its projection onto the target hue direction is exactly `t` (grey sums to zero on that
- * direction, the saturated pixel reads one), which is what lets a one-dimensional `feFuncA` table stand in for the
- * selection. The lightness dimension is carried by the grey level, so `selectionMaskOf` still sees the real L band.
+ * The colour the table sample `t ∈ [0,1]` stands for. It now lives in `hsl-select.ts` (as `rampColorOf`), because the
+ * picture preview reads the very same ramp; the name is kept here so the mask's own callers do not change.
  */
-export function maskRampColor(t: number, sel: HslSecondary): Rgb {
-  const step = clamp01(t);
-  const mid = clamp01((clamp01(sel.lMin) + clamp01(sel.lMax)) / 2);
-  const hue = hueColor(sel.hueCenter);
-  return [
-    clamp01(mid * (1 - step) + hue[0] * step),
-    clamp01(mid * (1 - step) + hue[1] * step),
-    clamp01(mid * (1 - step) + hue[2] * step),
-  ];
-}
+const maskRampColor = rampColorOf;
+export { maskRampColor };
 
 /**
  * The 17-point `feFuncA type='table'` the mask reads. Every value is `selectionMaskOf` applied to a ramp colour, so
@@ -56,11 +40,21 @@ export function maskTableOf(sel: HslSecondary): number[] {
     selectionMaskOf(maskRampColor(i / (MASK_SAMPLES - 1), sel), sel));
 }
 
+/** An RGB triple as the `#rrggbb` a gradient stop wants (eight bits per channel, no parentheses for clip-look.ts). */
+function stopColor(rgb: Rgb): string {
+  const hex = rgb.map((value) => Math.round(clamp01(value) * 255).toString(16).padStart(2, '0')).join('');
+  return `#${hex}`;
+}
+
 /**
- * The mask as a filter part, or null for a selection that selects nothing. `feColorMatrix` projects the pixel onto
- * the target hue direction into alpha, `feFuncA` turns that projection into the black/white decision, a second
- * `feColorMatrix` copies alpha into R/G/B (white = selected, black = not), and `feComposite operator='in'` clips the
- * diagram to the source's own alpha. Not a picture effect: no caller in the preview or export composer consumes it.
+ * The mask as a filter part, or null for a selection that selects nothing.
+ *
+ * The part is an **image**, not a filter to be applied to the page: `args` is the quoted data URL of the whole SVG
+ * document, which the editor paints as a `background-image`. `feColorMatrix` projects each pixel of the ramp onto the
+ * target hue direction into the alpha channel, `feFuncA` turns that projection into the black/white decision
+ * (`maskTableOf`), and a second `feColorMatrix` copies the decision into R/G/B while forcing the alpha to 1 — white
+ * where the selection takes, black where it does not. Not a picture effect: no caller in the preview or export
+ * composer consumes it.
  */
 export function hslMaskPart(sel: HslSecondary): ReturnType<typeof partOf> | null {
   if (clamp01(sel.strength) <= 0 || sel.satMax <= sel.satMin || sel.lMax <= sel.lMin) return null;
@@ -74,11 +68,19 @@ export function hslMaskPart(sel: HslSecondary): ReturnType<typeof partOf> | null
     direction[0]!, direction[1]!, direction[2]!, 0, 0,
   ].join(' ');
   const table = maskTableOf(sel).join(' ');
-  /* copy alpha into each of R/G/B, leave alpha as it is */
-  const toGrey = '0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0';
-  const inner = `<feColorMatrix in='SourceGraphic' type='matrix' values='${projection}' result='proj'/>`
+  /* copy the decision into each of R/G/B and force the alpha opaque: unselected is black, not transparent */
+  const toGrey = '0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 0 1';
+  const filter = `<filter id='${FX_HSL_MASK_ID}' x='0' y='0' width='1' height='1' color-interpolation-filters='sRGB'>`
+    + `<feColorMatrix in='SourceGraphic' type='matrix' values='${projection}' result='proj'/>`
     + `<feComponentTransfer in='proj' result='mask'><feFuncA type='table' tableValues='${table}'/></feComponentTransfer>`
-    + `<feColorMatrix in='mask' type='matrix' values='${toGrey}' result='grey'/>`
-    + `<feComposite in='grey' in2='SourceGraphic' operator='in'/>`;
-  return partOf(FX_HSL_MASK_ID, inner);
+    + `<feColorMatrix in='mask' type='matrix' values='${toGrey}'/></filter>`;
+  /* the source graphic: the ramp itself, so the picture the diagram talks about is on the canvas */
+  const ramp = `<linearGradient id='${FX_HSL_MASK_ID}-ramp' x1='0' y1='0' x2='1' y2='0'>`
+    + `<stop offset='0' stop-color='${stopColor(maskRampColor(0, sel))}'/>`
+    + `<stop offset='1' stop-color='${stopColor(maskRampColor(1, sel))}'/></linearGradient>`;
+  const svg = `<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1 1' preserveAspectRatio='none'>`
+    + `<defs>${filter}${ramp}</defs>`
+    + `<rect x='0' y='0' width='1' height='1' fill='url(#${FX_HSL_MASK_ID}-ramp)' filter='url(#${FX_HSL_MASK_ID})'/>`
+    + `</svg>`;
+  return { name: 'url', args: `"data:image/svg+xml,${svgData(svg)}"` };
 }

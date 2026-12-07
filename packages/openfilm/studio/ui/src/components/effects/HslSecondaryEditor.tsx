@@ -52,13 +52,16 @@ export function HslSecondaryEditor({
     ? t('effects.color.hsl.pickNote')
     : t('effects.color.hsl.pickUnsupported');
 
-  const pick = async (): Promise<void> => {
+  const pick = async (kind: HslPickMode): Promise<void> => {
     if (!ready || !eyeDropper) return;
     try {
       const { sRGBHex } = await new eyeDropper().open();
       const rgb = hexRgb(sRGBHex);
       if (!rgb) return;
-      const next = mergeSelection(sel, rgb, mode);
+      /* M3-5 fix (I-M3-5-03): the mode is the one the pressed button carries. The old handler called `setMode(kind)`
+         and `pick()` in the same tick, so `pick()` closed over the *previous* mode and the first subtract behaved
+         like an add. The mode is now an argument, so one click is one mode. */
+      const next = mergeSelection(sel, rgb, kind);
       onCommit({
         hueCenter: Math.round(next.hueCenter),
         hueWidth: Math.round(next.hueWidth),
@@ -76,7 +79,10 @@ export function HslSecondaryEditor({
   };
 
   const part = maskOn ? hslMaskPart(sel) : null;
-  const url = part?.args.replace(/^"|"$/g, '') ?? '';
+  /* M3-5 fix (I-M3-5-04): `part.args` is already a *quoted* data URL ("data:image/svg+xml,…"), which is exactly what a
+     CSS `url()` token wants. The old code stripped those quotes and wrote a bare token; the data URL carries spaces and
+     single quotes, so Chromium dropped the whole declaration and the mask never painted. */
+  const url = part?.args ?? '';
   const range = `H ${Math.round(sel.hueCenter)}° ±${Math.round(sel.hueWidth)}°`
     + ` · S ${Math.round(sel.satMin * 100)}–${Math.round(sel.satMax * 100)}%`
     + ` · L ${Math.round(sel.lMin * 100)}–${Math.round(sel.lMax * 100)}%`;
@@ -93,7 +99,7 @@ export function HslSecondaryEditor({
             aria-pressed={mode === kind}
             disabled={!ready}
             title={note}
-            onClick={() => { setMode(kind); void pick(); }}
+            onClick={() => { setMode(kind); void pick(kind); }}
             className={`flex h-[22px] min-w-0 items-center gap-1 rounded-[5px] border px-1.5 text-[10px] disabled:cursor-not-allowed disabled:opacity-50 ${mode === kind ? 'border-[var(--accent)] text-[var(--text)]' : 'border-[var(--border)] text-[var(--text-muted)]'}`}>
             <Pipette size={11} aria-hidden />
             <span className="truncate">{t(kind === 'add' ? 'effects.color.hsl.pickAdd' : 'effects.color.hsl.pickSubtract')}</span>
@@ -111,10 +117,12 @@ export function HslSecondaryEditor({
       </div>
       {maskOn ? (
         <div data-fx-hsl-mask-view="" data-capture-hide=""
-          className="relative h-[64px] w-full overflow-hidden rounded-[4px] border border-[var(--border)]">
-          <div className="absolute inset-0"
-            style={{ background: 'conic-gradient(from 0deg, #ff0000 0deg, #ffff00 60deg, #00ff00 120deg, #00ffff 180deg, #0000ff 240deg, #ff00ff 300deg, #ff0000 360deg)' }} />
+          className="relative h-[64px] w-full overflow-hidden rounded-[4px] border border-[var(--border)]"
+          style={{ background: 'var(--bg-panel)' }}>
           {url ? (
+            /* M3-5 fix (I-M3-5-05): the mask is a self-contained SVG that paints the black/white selection profile —
+               white where the selection takes, black where it does not. It covers the box, so the strip is all the
+               user sees: a diagram of the very profile the picture preview applies. */
             <div data-fx-hsl-mask-image="" className="absolute inset-0"
               style={{ backgroundImage: `url(${url})`, backgroundSize: '100% 100%' }} />
           ) : null}

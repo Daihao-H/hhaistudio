@@ -272,7 +272,8 @@ export function mergedWeight(wa: number, wb: number, mode: HslPickMode): number 
  * second interval cannot be represented). The sample's own brush weight is 1: add targets the sample at weight 1 and
  * widens the hue/chroma/L bands just enough to contain it; subtract targets 0 and narrows the hue band away from it.
  * An add never moves the centre; a subtract at the centre itself clears strength, since a single peak cannot carve a
- * hole at its own middle. The result is snapped once more via `mergedWeight`.
+ * hole at its own middle. A subtract only ever narrows: a sample that was outside the band to begin with leaves it
+ * exactly as it was. The result is snapped once more via `mergedWeight`.
  */
 export function mergeSelection(base: HslSecondary, sample: Rgb, mode: HslPickMode): HslSecondary {
   const at = coordinatesOf(sample);
@@ -292,7 +293,60 @@ export function mergeSelection(base: HslSecondary, sample: Rgb, mode: HslPickMod
   const distance = circularDistance(at.hue, base.hueCenter);
   if (distance <= HSL_EPS) return { ...base, strength: 0 };
   const soft = clampRange(base.hueSoft, 0, 180);
-  return { ...base, hueWidth: round(clampRange(Math.max(0, distance - soft - HSL_EPS * 10), 0, 180)) };
+  /* M3-5 fix (I-M3-5-01): a subtract may only ever *narrow* the band. The old code took the new half-width straight
+     from `distance − soft`, so a sample that was never inside the selection (a green against a red band) widened the
+     band instead of leaving it alone. The `min` keeps the current half-width: outside stays outside. */
+  const narrowed = clampRange(Math.max(0, distance - soft - HSL_EPS * 10), 0, 180);
+  return { ...base, hueWidth: round(Math.min(base.hueWidth, narrowed)) };
+}
+
+/** The fully-saturated colour of an HSL hue at lightness 0.5 (chroma 1). */
+function hueColor(hue: number): Rgb {
+  const h = ((Number.isFinite(hue) ? hue : 0) % 360 + 360) % 360;
+  const x = 1 - Math.abs((h / 60) % 2 - 1);
+  switch (Math.floor(h / 60) % 6) {
+    case 0: return [1, x, 0];
+    case 1: return [x, 1, 0];
+    case 2: return [0, 1, x];
+    case 3: return [0, x, 1];
+    case 4: return [x, 0, 1];
+    default: return [1, 0, x];
+  }
+}
+
+/**
+ * The colour a ramp sample `t ∈ [0,1]` stands for: a grey at the middle of the L band rising to a fully saturated
+ * pixel of the target hue. Its projection onto the target hue direction is exactly `t` (grey sums to zero on that
+ * direction, the saturated pixel reads one), which is what lets a one-dimensional table stand in for the selection.
+ * The lightness dimension is carried by the grey level, so the real L band decides the sample.
+ *
+ * The ramp lives here, next to the selector that reads it, because **two** consumers need it: the mask diagram
+ * (`hsl-mask.ts`) and the picture preview (`hslPart` in `color-filter.ts`). One ramp, one profile, no drift.
+ */
+export function rampColorOf(t: number, sel: HslSecondary): Rgb {
+  const step = clamp01(t);
+  const mid = clamp01((clamp01(sel.lMin) + clamp01(sel.lMax)) / 2);
+  const hue = hueColor(sel.hueCenter);
+  return [
+    clamp01(mid * (1 - step) + hue[0] * step),
+    clamp01(mid * (1 - step) + hue[1] * step),
+    clamp01(mid * (1 - step) + hue[2] * step),
+  ];
+}
+
+/**
+ * The selection profile along that ramp: the very selector (`secondaryWeightOf`) sampled at 17 points. This is the
+ * one-dimensional reading of a three-dimensional selection — hue is the plane, chroma and lightness ride the ramp —
+ * and it is what both the picture preview and the mask diagram draw, so the two can never disagree.
+ *
+ * M3-5 fix (I-M3-5-02): the profile is where the **lightness band** enters the CSS-baked preview. The old preview
+ * table was the saturation band alone, so `lMin`/`lMax`/`lSoft` changed nothing on screen; now the ramp's grey
+ * level carries the L band and the profile follows it.
+ */
+export function selectionProfileOf(sel: HslSecondary, samples = 17): number[] {
+  if (samples <= 1) return [0];
+  return Array.from({ length: samples }, (_, i) =>
+    secondaryWeightOf(rampColorOf(i / (samples - 1), sel), sel));
 }
 
 /** The mask view's black/white decision: 1 where the secondary selection is more than half on, else 0. */

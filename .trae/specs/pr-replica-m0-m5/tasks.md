@@ -606,6 +606,41 @@
   - 未覆盖项：① **未做 ffmpeg 真 LUT / 亮度像素路径**：`huesaturation` 能力串只按六桶 + 显式 `colors=`/`strength=100`，L 维度与吸管加减由 CSS 烘焙预览执行、不进 ffmpeg；真像素仍走 CSS 烘焙。② **单峰选区近似**：`mergeSelection` 把加减折进同一梯形（EffectParamValue 无嵌套），无法表达多区间/环形减区；中心处减去退化为清 strength。③ **蒙版为平面近似**：17 点 alpha 表沿色相方向塑形，色极附近精度下降；仅编辑器覆盖层，不进画面/截图。④ **denoise 无预览**：按裁决③只作导出计划串，SVG 不含 feGaussianBlur/nlmeans/bm3d。⑤ **EyeDropper 沿 M3-1 口径**：读屏幕像素非帧精确采样；phase↔hue 属 M3-8、Look/晕影属 M3-6，本任务未碰；Q-M2 其余债务、es/ja/ko 历史 423 缺键（strength）未扩大。
   - 全局一致性审查：**IS_PASS: YES**。跨文件导入闭合（`hsl-select` 追加函数单一真源；`hsl-mask → hsl-select.selectionMaskOf + color-filter.partOf`；`ffmpeg-map → hsl-select.hueBucketOf`；`index → hsl-select.* + hsl-mask.*`；`EffectCard → HslSecondaryEditor`）；14 参数 defaults/builtins 键序逐项一致、全显式 `animatable:false`（serialize fail-closed、export-sampling `animatableParams=[]`/`fxAnimationsForFilm=[]` 钉死）；`maskTableOf` 与 `selectionMaskOf` 同源、`hslMaskPart` 无括号且 <1500 字节、蒙版不进 fx CSS（preview-css 断言）；`ffmpegStepOf` 显式 `colors=`/`strength=100`、hqdn3d 两实测选项、params 保留 14 连续值、note 独立 key、真跑 exit 0；两处 hygiene（note key 指向真实叶子、测试未用变量删除）已修；五语言新键齐、占位符一致（均无插值）；`git diff --check` 干净。
 
+## Task M3-5R: M3-5 五缺陷修复（独立 QA 复审 I-M3-5-01 ~ I-M3-5-05）
+- **Status**: `completed`
+- **Priority**: high
+- **Depends On**: M3-5
+- **Description**:
+  - 修复独立 QA（`apps/desktop/.release/artifacts/M3-5-qa-report.md`）判 FAIL 的五个缺陷：I-M3-5-01 subtract 反而撑大选区、I-M3-5-02 L 维度不进 CSS 烘焙预览且诚实说明与实现相反、I-M3-5-03 首击 subtract 实际走 add 分支、I-M3-5-04 蒙版 `background-image` 声明被整条丢弃、I-M3-5-05 蒙版 SVG 自身没有任何可绘制内容。只做这五项，**不做** M3-7/M3-8/M4/M5。
+- **Acceptance Criteria Addressed**: AC-5
+- **Test Requirements**:
+  - `rule` TR-M3-5.3: 五个缺陷各有实测证据（算术级/像素级/模式级/一致性级四类回归门槛齐备且实际跑通）。
+  - `rubric` TR-M3-5.4: 蒙版可用性复审；1–5；1=无法选色、3=加减或视图不完整、5=吸管加减、范围与蒙版反馈清晰；阈值 >=4。
+- **Completion Evidence**:
+  - 提交（`fix(studio): repair the five M3-5 defects`）：基线 HEAD `c933ad1`（M3-6 已提交）。按"不在主目录改产品代码"的约定，改动做在**工作树** `D:/HHAiStudio/.worktrees/m3-5-fix`（分支 `fix/m3-5-defects`），主目录 `D:\HHAiStudio` 未动。
+  - **B1 I-M3-5-01（subtract 只收窄）**：`hsl-select.ts` 的 `mergeSelection` subtract 分支新半宽改为 `min(base.hueWidth, distance − soft)`；取样色本就在选区外时选区一字不动（strength 也不动）。实测（`m3-5-fix-evidence-probe-20261207.log`）：base 半宽 30，减去 `#00ff00`（hue 120，在选区外）后仍为 **30**（旧公式写 112）；以 5° 步长扫全 360 个色相，减去前后的选中集合完全相同（`0,5,…,30,275,…,355`），**新增色相 0 个**。
+  - **B2 I-M3-5-02（方案 A：L 带进 CSS 烘焙预览）**：`hslPart` 改用选区剖面 `selectionProfileOf(sel)`（`hsl-select.ts` 新增，与蒙版表同源），`lMin/lMax/lSoft` 真正参与预览；L 带为空（`lMax<=lMin`）时不出 part。五语言 `hslSecondaryMappingNote`/`maskNote`/`mappingNote` 改为诚实表述（"预览把亮度范围当作色相渐变曲线上的单维剖面施加"，仍写明 CSS 烘焙与平面近似；不改键位）。实测：`L=0–100` 与 `L=60–80` 的 alpha 表不同（`0 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1` vs `0 1 1 1 1 1 1 1 1 0 0 0 0 0 0 0 0`）；同一色轮分别套两个滤镜，**ffmpeg 解码 PNG 后 17255 / 40000 像素不同**（与未滤镜版相差 29945）。
+  - **B3 I-M3-5-03（首击 subtract 走 subtract 分支）**：`HslSecondaryEditor` 的取色改为 `pick(kind)` 显式传模式，模式与取色在同一次更新里取值（不再依赖 `setMode` 的异步更新）。渲染级实测（`m3-5-fix-render-20261207.log`）：刷新页面后**首击** subtract 提交 `hueWidth=30`（add 分支会写 120），断言 `≠ 120`。
+  - **B4 I-M3-5-04（声明不再被丢弃）**：`part.args` 本就带引号，组件不再剥引号，直接写 `url("data:…")`。实测：computed `background-image` = `url("data:image/svg+xml,…")`，**不是 `none`**；断言 computed 值非 `none` 且以 `url("data:image/svg+xml,` 开头。
+  - **B5 I-M3-5-05（蒙版真画出黑白二值图）**：`hslMaskPart` 由"只有 `<filter>` 定义"改为**自带源图形**的 SVG 文档（铺满的渐变 rect + 滤镜），输出**不透明**：alpha 决策复制进 R/G/B 并把 alpha 强制为 1，故"未选中"是**黑**而不是透明；SVG 仍无括号（`svgData` 追加转义 `(`/`)`——`encodeURIComponent` 并不转义括号）、946 字节 < 1500。实测（ffmpeg 解码 `m3-5-fix-mask-overlay.png`，320×64 = 20480 像素）：**黑 7656、白 11544、灰 1280、彩色 0**。
+  - **B6 四类新增回归门槛**：① **像素级**——`HslPreviewFilter.render.test.ts`（L 带两档滤镜的色轮逐像素比对）与 `HslSecondary.render.test.ts`（蒙版元素截图后统计黑/白/彩色）；② **算术级**——`hsl-select.test.ts`：减去一个从未被选中的颜色后，选中的色相集合必须逐个相同；③ **模式级**——首击 subtract 的提交值必须是 subtract 分支的值（30）且 ≠ add 分支的值（120）；④ **一致性级**——`color.test.ts`/`hsl-mask.test.ts`：预览 alpha 表 ≡ 选区剖面 `selectionProfileOf`，蒙版表 ≡ 该剖面在 0.5 处的判定，L 带一改两者同改。
+  - **命令与退出码**（node `D:\HHAiStudio\tools\node\node.exe` v22.23.5，测试前清 `NODE_OPTIONS`；工作树 `D:/HHAiStudio/.worktrees/m3-5-fix`）：
+    1. 选区/蒙版/预览单元：`node --test --test-concurrency=1 studio/ui/src/lib/effects/{hsl-select,hsl-mask,color}.test.ts` → **exit 0**，tests 61 / pass 61 / fail 0（`m3-5-fix-unit-20261207.log`）。
+    2. 渲染级 rubric：`node --test --test-concurrency=1 --test-timeout=180000 studio/ui/src/components/effects/{HslSecondary,HslPreviewFilter}.render.test.ts` → **exit 0**，tests 9 / pass 9 / fail 0（`m3-5-fix-render-20261207.log`）。
+    3. 全量权威口径：`node --test --test-concurrency=1 --test-timeout=600000 $(find studio/ui/src -name '*.test.ts' | sort)` → **exit 0**，**260 文件 / tests 2100 / pass 2100 / fail 0 / skipped 0 / 54 suites**（`m3-5-fix-full-tests-20261207.log`；较基线 259 文件 / 2091 项 +1 文件 / +9 项，即本任务新增）。
+    4. typecheck（带 shim，直跑两条 tsc）：`tsc -p studio/server` → **exit 0**，`tsc -p studio/ui` → **exit 0**（`m3-5-fix-typecheck-20261207.log`）。
+    5. 新测试独立 tsc：临时 `packages/openfilm/tsconfig.tests.tmp.json` **extends `studio/ui/tsconfig.json` 继承 `noUnusedLocals/noUnusedParameters` 严格口径** + `tsc -p` → **exit 0**（`m3-5-fix-test-tsc-20261207.log`）；检查 5 个新增/扩展测试文件，临时配置已删未提交。修 1 处 TS7022（`node:assert/strict` 的 `equal` 是断言函数，`profile.length` 被窄化后与 `t` 的推断成环，显式标注 `const t: number` 断开）。
+    6. `git diff --check` → **exit 0**。
+    7. 五缺陷证据探针（Chromium 出图 + ffmpeg 解码统计像素）→ **exit 0**（`m3-5-fix-evidence-probe-20261207.log`；探针跑完已删，未提交）。
+  - **未覆盖项与降级说明**：
+    ① **附件 §3 与 QA 报告的一处算术冲突（已按"先修 01"取舍）**：附件要求 I-M3-5-01 的 subtract 取 `min(base.hueWidth, distance − soft)`（取样色在选区外时保持不变），同时要求 I-M3-5-03「首击 subtract 必须得到 112」。两者不能同时成立：修好 01 后，首击 subtract（`#00ff00` 在 base 半宽 30 之外）必然是 **30**，既不是 112 也不是 120。本轮按"01 的语义优先"取 **30**，并以"≠ add 分支的 120"作为模式级判据（QA 报告里的 112 是旧公式的算术）。
+    ② **蒙版视图形态改变（有意为之）**：旧实现是"色轮 + 上面盖一层蒙版"，而旧蒙版 SVG 自身画不出任何东西（QA 实测 15360 像素全是原始色轮）。新实现的蒙版是**自带源图形的黑白剖面色带**（白=选中、黑=未选中、彩色=0）：`maskTableOf` 本就是 1 维选区剖面，色带是它的忠实呈现，且与画面预览用**同一条剖面**（一致性门槛即钉这一点）。未采纳 QA 建议里的"作为 CSS filter 作用在色轮层上"：色轮是二维色相盘，而剖面是一维量，逐像素套剖面会把"色相距离"误当成"彩度"，反而更不诚实。代价：蒙版视图不再显示彩色色轮（色带取代它），说明文字已同步改为诚实表述。
+    ③ **工作树环境的字体 403（与本次改动无关，已消解并留证）**：工作树用 junction 接主仓库 `node_modules`，Vite 的 `/@fs` 白名单按工作区根判定，主仓库 `node_modules` 里的 Inter 字体被 403 拒绝，导致 `ContextMenu.test.ts`(3 项) 与 `TimeRemapClipboard.test.ts`(11 项) 报 "no browser errors"。两文件在**主仓库未改动的 `c933ad1`** 上实测 **20/20 全绿**（`m3-5-fix-baseline-mainrepo-20261207.log`）；临时把工作树的 `pnpm-workspace.yaml` 移出、让白名单上溯到 `D:\HHAiStudio` 后，同两文件在工作树内亦 **20/20 全绿**（`m3-5-fix-font403-worktree-20261207.log`），该标记已原样还原（`git status` 不含此文件）。
+    ④ **未做真实片源 ffmpeg 像素回归**：像素真源仍是 CSS 烘焙，ffmpeg 只用于把浏览器出的 PNG 解码统计像素。
+    ⑤ **未做 M3-7/M3-8/M4/M5**；未新增 i18n key（五语言只改既有句子，键位与占位符不变）；14 个 `color.hsl` 参数、`animatable:false`、导出能力串与 `huesaturation`/`hqdn3d` 选项本轮一字未改。
+  - **附件第 3 节末尾已通过项复核（未被破坏）**：① `maskTableOf` 17 点仍逐点 ≡ `selectionMaskOf`（`hsl-mask.test.ts` 钉死）；② 五典型样例仍精确二值（红 1、绿 0、蓝 0、灰 0、近白微偏色 0，无容差）；③ 权重闭式与 `mergedWeight` 软并 `1−(1−wa)(1−wb)`、差 `wa(1−wb)` 逐位相等，未改；④ `color.hsl` 14 参数逐个 `animatable:false`、`hasOwnProperty` 为真且 `=== false`、`animatableParams → []` 未改；⑤ 导出 `params` 保留 14 个连续值、`huesaturation` 显式 `colors=`/`strength=100`、`hqdn3d` 两项为 0 时不写，未改；⑥ 五语言 × 14 键 = 70 个叶子齐全非空，本轮只改既有句子文本，未动键位；⑦ 生成的 SVG 仍无括号且体积 < 1500（蒙版 946 字节；`svgData` 追加转义括号后，对既有无括号的 part 逐字节不变）；⑧ 蒙版 filter id 仍不进 `fxCssForFilm` 画面 patch；⑨ 蒙版仍带 `data-capture-hide`，不进截图。
+  - **全局一致性审查**：IS_PASS: YES。跨文件导入闭合（`hsl-select` 新增 `rampColorOf`/`selectionProfileOf` 为选区剖面单一真源；`hsl-mask → hsl-select` + `color-filter.svgData`；`color-filter.hslPart → hsl-select.selectionProfileOf`；`index → hsl-select.*`；`EffectCard → HslSecondaryEditor`）；`HslSecondary = HslTarget + {lMin,lMax,lSoft}` 未替换既有统一类型；`isAnimatableParam` 策略未动；CSS-baked 仍是像素真源；蒙版只在编辑器覆盖层、不进画面/截图；`git diff --check` 干净。
+
 ## Task M3-6: 创意 Look、强度与染色
 - **Status**: `completed`
 - **Priority**: medium
