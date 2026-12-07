@@ -4052,7 +4052,7 @@ export const en = {
     playing: 'Playing · downsampled',
     paused: 'Paused · full detail',
     applied: 'Look: {n} filters',
-    skipped: '{n} filters not read',
+    skipped: '{n} not read',
     /* M3-8: the before/after comparison. It is a view of the picture and of the scopes — nothing is written. */
     compare: {
       open: 'Before / after',

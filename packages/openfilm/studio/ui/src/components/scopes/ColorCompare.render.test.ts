@@ -10,8 +10,9 @@
  *
  * The panel is the app's own (`components/scopes/ScopesPanel.tsx`) and the look it is handed is the one the app's own
  * `paintedLookOf` computes for the clip in hand. `@/api` is this page's server: it applies the clip's CSS grade to the
- * frame and analyses the pixels — the way `studio/server/scope-frame.mjs` does it with ffmpeg — and it refuses every
- * call that is not a read. The clips are frozen: a write anywhere on the path would throw.
+ * frame and analyses the pixels — the way `studio/server/scope-frame.mjs` does it (there, in the browser, which is what
+ * draws an SVG filter part; here the fixture's look is a plain CSS function, which both paths draw the same way) — and
+ * it refuses every call that is not a read. The clips are frozen: a write anywhere on the path would throw.
  */
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -36,17 +37,73 @@ const b64 = (bytes) => { let text = ''; for (let i = 0; i < bytes.length; i += 1
 const u16 = (counts) => { const out = new Uint16Array(counts.length); for (let i = 0; i < counts.length; i += 1) out[i] = counts[i]; return b64(new Uint8Array(out.buffer)); };
 const u32 = (counts) => { const out = new Uint32Array(counts.length); for (let i = 0; i < counts.length; i += 1) out[i] = counts[i]; return b64(new Uint8Array(out.buffer)); };
 
-/* the server's job: the frame as the clip's CSS grade leaves it, then the counts the panel draws */
+/* the server's job: the frame as the clip's CSS grade leaves it, then the counts the panel draws.
+   What it reports is the real server's contract (studio/server/scope-frame.mjs): a filter part's NAME — never the
+   data URL itself — and, of the declarations the scopes cannot read, only those that change the picture. */
+const UNREAD = ['opacity', 'box-shadow', 'outline', 'outline-offset', 'mix-blend-mode', 'clip-path', 'mask', 'mask-image', 'backdrop-filter', 'background', 'background-image', 'background-blend-mode'];
+
+/* a style's declarations, one by one: a ';' inside quotes or brackets does not end one */
+const declarationsOf = (style) => {
+  const out = [];
+  let depth = 0, quote = '', from = 0;
+  for (let i = 0; i < style.length; i += 1) {
+    const ch = style[i];
+    if (quote) { if (ch === quote) quote = ''; continue; }
+    if (ch === '"' || ch === "'") quote = ch;
+    else if (ch === '(') depth += 1;
+    else if (ch === ')') depth = Math.max(0, depth - 1);
+    else if (ch === ';' && depth === 0) { out.push(style.slice(from, i)); from = i + 1; }
+  }
+  out.push(style.slice(from));
+  return out.map((part) => part.trim()).filter(Boolean).map((part) => {
+    const colon = part.indexOf(':');
+    return colon > 0 ? [part.slice(0, colon).trim().toLowerCase(), part.slice(colon + 1).trim()] : [part.toLowerCase(), ''];
+  });
+};
+
+/* a filter value's parts: a space inside quotes or brackets does not separate them */
+const partsOf = (value) => {
+  const out = [];
+  let depth = 0, quote = '', from = 0;
+  for (let i = 0; i < value.length; i += 1) {
+    const ch = value[i];
+    if (quote) { if (ch === quote) quote = ''; continue; }
+    if (ch === '"' || ch === "'") quote = ch;
+    else if (ch === '(') depth += 1;
+    else if (ch === ')') depth = Math.max(0, depth - 1);
+    else if (/\\s/.test(ch) && depth === 0) { out.push(value.slice(from, i)); from = i + 1; }
+  }
+  out.push(value.slice(from));
+  return out.map((part) => part.trim()).filter(Boolean);
+};
+
+/* one part's name — never the data URL itself */
+const nameOf = (part) => {
+  const url = /^url\\(\\s*([\\s\\S]*)\\s*\\)$/i.exec(part);
+  if (url) {
+    const inner = url[1].trim().replace(/^["']|["']$/g, '');
+    const hash = inner.lastIndexOf('#');
+    const id = hash >= 0 ? inner.slice(hash + 1) : '';
+    return id ? 'svg filter ' + id : 'svg filter';
+  }
+  const fn = /^([a-z-]+)\\s*\\(/i.exec(part);
+  return fn ? fn[1].toLowerCase() : part.slice(0, 40);
+};
+
 const analyse = (ask) => {
   const css = typeof ask.style === 'string' ? ask.style : '';
   const applied = [];
   const skipped = [];
   let filter = 'none';
-  for (const part of css.split(';')) {
-    const decl = part.trim();
-    if (!decl) continue;
-    const match = /^filter\\s*:\\s*(.+)$/i.exec(decl);
-    if (match) { filter = match[1].trim(); applied.push(filter); } else skipped.push(decl);
+  for (const [prop, value] of declarationsOf(css)) {
+    if (prop === 'filter') {
+      if (value && value.toLowerCase() !== 'none') {
+        filter = value;
+        for (const part of partsOf(value)) applied.push(nameOf(part));
+      }
+      continue;
+    }
+    if (UNREAD.includes(prop)) skipped.push(prop);
   }
   const canvas = document.createElement('canvas');
   canvas.width = SIZE; canvas.height = SIZE;

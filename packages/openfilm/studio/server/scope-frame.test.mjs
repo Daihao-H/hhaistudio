@@ -1,17 +1,22 @@
-// 示波器服务端采样的测试：base64 打包、CSS 滤镜翻译、真实 ffmpeg 解出的灰阶/彩条/红图与视频取帧。
-import { test, before } from 'node:test';
+// 示波器服务端采样的测试：base64 打包、读哪些 CSS、真实 ffmpeg 解出的灰阶/彩条/红图与视频取帧，以及带调色的那一帧
+// 由浏览器画出来再分析。
+import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { cssFilterToFfmpeg, encodeSamples, packScopes, scopesOf } from './scope-frame.mjs';
+import { encodeSamples, packScopes, readLookOf, scopesOf } from './scope-frame.mjs';
+import { closeScopeRenderer } from './scope-render.mjs';
 import { analyzeFrame } from '../../src/scopes.mjs';
+import { launch } from '../../src/host.mjs';
 
 let root;
 const hasFfmpeg = (() => { try { execFileSync('ffmpeg', ['-version'], { stdio: 'ignore' }); return true; } catch { return false; } })();
+/** 带调色的那一帧要浏览器来画：没有浏览器就跳过这些用例（未调色的读数不依赖它）。 */
+let hasBrowser = false;
 
-before(() => {
+before(async () => {
   root = mkdtempSync(join(tmpdir(), 'of-scopes-'));
   mkdirSync(join(root, 'assets'));
   if (!hasFfmpeg) return;
@@ -21,7 +26,12 @@ before(() => {
   for (let i = 0; i < red.length; i += 4) { red[i] = 255; red[i + 1] = 0; red[i + 2] = 0; red[i + 3] = 255; }
   execFileSync('ffmpeg', ['-v', 'error', '-f', 'rawvideo', '-pix_fmt', 'rgba', '-s', '64x64', '-i', '-', '-frames:v', '1', join(root, 'assets', 'red.png')], { input: red });
   execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'testsrc=size=320x180:rate=25:duration=2', '-pix_fmt', 'yuv420p', join(root, 'assets', 'clip.mp4')]);
+  const probe = await launch().catch(() => null);
+  hasBrowser = Boolean(probe);
+  await probe?.close().catch(() => {});
 });
+
+after(async () => { await closeScopeRenderer(); });
 
 /** @param {string} text base64 小端 Uint16 @returns {Uint16Array} */
 function u16(text) {
@@ -37,6 +47,9 @@ function u32(text) {
   for (let i = 0; i < out.length; i += 1) out[i] = bytes.readUInt32LE(i * 4);
   return out;
 }
+
+/** M3 的调色在 CSS 里就是这样的 SVG filter part（primary + wheels 各一段）。 */
+const SVG_LOOK = 'filter: url("data:image/svg+xml,%3Csvg xmlns=\'http://www.w3.org/2000/svg\'%3E%3Cfilter id=\'openfilm-fx-color\'%3E%3CfeColorMatrix type=\'saturate\' values=\'0\'/%3E%3C/filter%3E%3C/svg%3E#openfilm-fx-color")';
 
 test('encodeSamples: 小端打包，Uint16/Uint32/字节都能还原', () => {
   const a = Uint16Array.from([0, 1, 255, 0xffff]);
@@ -69,18 +82,41 @@ test('packScopes: 元数据与各数组长度一致，波形计数守恒', () =>
   assert.equal(vectorTotal, packed.sampled);
 });
 
-test('cssFilterToFfmpeg: 常用子集翻译，未知函数如实跳过', () => {
-  assert.deepEqual(cssFilterToFfmpeg('filter: grayscale(1)').filters, ['hue=s=0']);
-  assert.deepEqual(cssFilterToFfmpeg('object-fit: cover; filter: contrast(1.2) saturate(0.5)').filters, ['eq=contrast=1.2', 'hue=s=0.5']);
-  assert.deepEqual(cssFilterToFfmpeg('filter: brightness(1.1) hue-rotate(30deg)').filters, ['eq=brightness=0.1', 'hue=h=30']);
-  const sepia = cssFilterToFfmpeg('filter: sepia(1)');
-  assert.equal(sepia.filters.length, 1);
-  assert.match(sepia.filters[0], /^colorchannelmixer=rr=0\.393:/);
-  const unknown = cssFilterToFfmpeg('filter: blur(3px) url(#lut)');
-  assert.deepEqual(unknown.filters, []);
-  assert.deepEqual(unknown.skipped, ['blur(3px)', 'url(#lut)']);
-  assert.deepEqual(cssFilterToFfmpeg(null), { filters: [], skipped: [] });
-  assert.deepEqual(cssFilterToFfmpeg('width: 10px'), { filters: [], skipped: [] });
+test('readLookOf: filter 的各个部分给名字，data URL 原文绝不进 applied/skipped', () => {
+  assert.deepEqual(readLookOf(null), { filter: null, applied: [], skipped: [] });
+  assert.deepEqual(readLookOf('width: 10px'), { filter: null, applied: [], skipped: [] });
+  assert.deepEqual(readLookOf('filter: none'), { filter: null, applied: [], skipped: [] });
+  assert.deepEqual(readLookOf('filter: grayscale(1)'), { filter: 'grayscale(1)', applied: ['grayscale'], skipped: [] });
+  assert.deepEqual(readLookOf('object-fit: cover; filter: contrast(1.2) saturate(0.5)'),
+    { filter: 'contrast(1.2) saturate(0.5)', applied: ['contrast', 'saturate'], skipped: [] });
+  const svg = readLookOf(SVG_LOOK);
+  assert.deepEqual(svg.applied, ['svg filter openfilm-fx-color']);
+  assert.deepEqual(svg.skipped, []);
+  for (const name of [...svg.applied, ...svg.skipped]) assert.ok(!name.includes('data:'), `a name carries no data URL: ${name}`);
+});
+
+test('readLookOf: 读不到的东西如实列出——不是 filter 却能改变画面的声明，和页面里没有的滤镜引用', () => {
+  const other = readLookOf('position:absolute;left:0px;opacity: 0.8; filter: brightness(1.2); box-shadow: inset 0 0 9px #000');
+  assert.deepEqual(other.applied, ['brightness']);
+  assert.deepEqual(other.skipped, ['opacity', 'box-shadow']);
+  /* 布局声明不在其中：它们决定片段放在哪里，不改变这一帧的像素 */
+  const layout = readLookOf('position:absolute;left:0px;top:0px;width:480px;height:270px');
+  assert.deepEqual(layout.skipped, []);
+  /* 页面里没有 url(#lut) 这份滤镜：整条声明都不画，也不猜 */
+  const missing = readLookOf('filter: brightness(1.2) url(#lut)');
+  assert.equal(missing.filter, null);
+  assert.deepEqual(missing.applied, []);
+  assert.deepEqual(missing.skipped, ['url(#lut)']);
+  /* 一份不是 SVG 的 data URL：浏览器会照常画、只是不套滤镜，所以这份调色读不到，如实说出来 */
+  const broken = readLookOf('filter: url("data:image/svg+xml,not-an-svg-at-all")');
+  assert.equal(broken.filter, null);
+  assert.deepEqual(broken.applied, []);
+  assert.deepEqual(broken.skipped, ['svg filter']);
+  for (const name of broken.skipped) assert.ok(!name.includes('data:'), `a name carries no data URL: ${name}`);
+  /* data URL 里没有那个滤镜：同样画不出来 */
+  const noId = readLookOf('filter: url("data:image/svg+xml,%3Csvg xmlns=\'http://www.w3.org/2000/svg\'%3E%3Cfilter id=\'other\'/%3E%3C/svg%3E#wanted")');
+  assert.equal(noId.filter, null);
+  assert.deepEqual(noId.skipped, ['svg filter wanted']);
 });
 
 test('彩条：256 宽整帧都被统计，直方图与矢量有计数', { skip: !hasFfmpeg && 'no ffmpeg' }, async () => {
@@ -101,7 +137,7 @@ test('彩条：256 宽整帧都被统计，直方图与矢量有计数', { skip:
   assert.equal(again.cached, true);
 });
 
-test('红图：R 全 255、G/B 全 0；grayscale 滤镜把 R 峰值拉下来', { skip: !hasFfmpeg && 'no ffmpeg' }, async () => {
+test('红图：R 全 255、G/B 全 0；grayscale 由浏览器画出来，R 峰值被拉下来', { skip: !hasFfmpeg && 'no ffmpeg' }, async () => {
   /* 分析宽度有下限 96：64 宽的图会被放大到 96×96 再统计 */
   const red = await scopesOf(root, 'assets/red.png', { width: 64 });
   assert.equal(red.width, 96);
@@ -111,11 +147,26 @@ test('红图：R 全 255、G/B 全 0；grayscale 滤镜把 R 峰值拉下来', {
   assert.equal(u32(red.histogram.b)[0], 96 * 96);
 
   const gray = await scopesOf(root, 'assets/red.png', { width: 64, style: 'filter: grayscale(1)' });
-  assert.ok(gray.applied.includes('hue=s=0'));
+  assert.deepEqual(gray.applied, ['grayscale']);
+  assert.deepEqual(gray.skipped, []);
   assert.ok(u32(gray.histogram.r)[255] < 96 * 96);
   let total = 0;
   for (const n of u32(gray.histogram.luma)) total += n;
   assert.equal(total, gray.sampled);
+});
+
+test('SVG filter part（M3 调色的样子）真的进了读数：调色前后不再相同', { skip: !hasFfmpeg && 'no ffmpeg' }, async (t) => {
+  if (!hasBrowser) { t.skip('no browser'); return; }
+  const plain = await scopesOf(root, 'assets/bars.png', { width: 256, style: null });
+  const graded = await scopesOf(root, 'assets/bars.png', { width: 256, style: SVG_LOOK });
+  assert.deepEqual(graded.applied, ['svg filter openfilm-fx-color']);
+  assert.deepEqual(graded.skipped, []);
+  assert.notEqual(graded.histogram.luma, plain.histogram.luma, 'the graded reading is not the ungraded one');
+  assert.notEqual(graded.rgbParade.r, plain.rgbParade.r);
+  /* 再读一次是同一帧的缓存：读数逐字节相同 */
+  const again = await scopesOf(root, 'assets/bars.png', { width: 256, style: SVG_LOOK });
+  assert.equal(again.cached, true);
+  assert.equal(again.histogram.luma, graded.histogram.luma);
 });
 
 test('视频：任意时刻都能取帧；播放降采样列数与行步长有上界', { skip: !hasFfmpeg && 'no ffmpeg' }, async () => {

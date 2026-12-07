@@ -82,6 +82,7 @@ import { markersRoute } from './markers.mjs';
 import { multicamRoute } from './multicam-groups.mjs';
 import { mixChainRoute } from './mix-chain.mjs';
 import { SCOPE_RANGES, SCOPE_SPACES, scopesOf } from './scope-frame.mjs';
+import { closeScopeRenderer } from './scope-render.mjs';
 import { CANVAS_FILE, agentCanvasRoute, canvasRoute, canvasWriteRoute, readCanvas } from './canvas.mjs';
 import { copyBoardInto, projectTemplatesRoute, templatesRoute } from './canvas-templates.mjs';
 import { canvasMadeRoute } from './canvas-history.mjs';
@@ -253,7 +254,7 @@ export async function startStudio({ port = 4748, key, openBrowser = systemBrowse
       if (!watchers.roots().includes(project.path)) {
         cancelPreviews(project.path);
         unwarmFilmPoster(project.path);
-        if (!watchers.roots().length) void closePageFrames().catch(() => {});
+        if (!watchers.roots().length) { void closePageFrames().catch(() => {}); void closeScopeRenderer().catch(() => {}); }
       }
     };
   };
@@ -1209,7 +1210,7 @@ export async function startStudio({ port = 4748, key, openBrowser = systemBrowse
         return json(res, 200, await mixedWaveform(root, local, duration));
       }
       if (what === 'wave') return json(res, 200, await waveform(project.path, at));
-      /* 示波器：只读一帧的 RGBA，按 Rec.709/HLG/PQ 与 full/video 分析；片段的 CSS 调色翻译成 ffmpeg 滤镜后一并分析 */
+      /* 示波器：只读一帧的 RGBA，按 Rec.709/HLG/PQ 与 full/video 分析；片段的 CSS 调色由浏览器按同一份 CSS 画进这一帧 */
       if (what === 'scopes') {
         if (isPage(at)) throw new HttpError(422, 'scopes: a media file, not a page');
         /** @param {string} key @param {number} fallback @param {number} lo @param {number} hi */
@@ -1469,6 +1470,7 @@ export async function startStudio({ port = 4748, key, openBrowser = systemBrowse
     /* ComfyUI (MOSS-Image), if this Studio started it: an instance the person started is left alone */
     disposeMoss();
     await closePageFrames();
+    await closeScopeRenderer();
     watchers.closeAll();
     await pages.close();
     editor.closeAllConnections();

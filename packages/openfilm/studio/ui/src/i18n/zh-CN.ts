@@ -4051,7 +4051,7 @@ export const zhCN: Words = {
     playing: '播放中 · 已降采样',
     paused: '暂停 · 高精度',
     applied: '调色：{n} 个滤镜',
-    skipped: '{n} 个滤镜未识别',
+    skipped: '{n} 项未读取',
     /* M3-8：前后对比。只是画面与示波器的一种视图，不写入任何内容。 */
     compare: {
       open: '前后对比',

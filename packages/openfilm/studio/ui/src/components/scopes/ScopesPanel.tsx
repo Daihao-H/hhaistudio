@@ -3,7 +3,9 @@
  * 不改动源文件或渲染结果。播放时每 500ms 取一次（≤256 列、隔行），暂停时取高精度（≤512 列、逐行）。
  *
  * 色彩管理：Rec.709 / HLG / PQ 与 Full / Video 由服务端换算到 Rec.709 显示参考；片段的 CSS 调色（style 里的
- * filter）由服务端翻译成等价的 ffmpeg 滤镜后一并分析，所以这里的读数和画面看到的一致。
+ * filter）由服务端交给真正的浏览器按同一份 CSS 画进这一帧，读回浏览器合成出来的那一幅像素，所以这里的读数和
+ * 画面看到的一致。读不到的东西（不是 filter 却能改变画面的声明、画不出来的滤镜引用）服务端如实列在 `skipped` 里，
+ * 只有名字，没有 data URL 原文。
  */
 import * as React from 'react';
 import { createPortal } from 'react-dom';
@@ -44,6 +46,11 @@ function u32(text: string): Uint32Array {
     out[i] = bin.charCodeAt(i * 4) | (bin.charCodeAt(i * 4 + 1) << 8) | (bin.charCodeAt(i * 4 + 2) << 16) | (bin.charCodeAt(i * 4 + 3) << 24);
   }
   return out;
+}
+
+/** 悬停提示里的名字：服务端只给滤镜/声明的名字，这里再截一次——一条 data URL 有六七百字节，不该进提示。 */
+function namesOf(list: string[]): string {
+  return list.map((name) => (name.length > 48 ? `${name.slice(0, 47)}…` : name)).join(', ');
 }
 
 /** 网格与刻度（0/25/50/75/100 IRE）。 */
@@ -350,8 +357,8 @@ export function ScopesPanel({ open, projectId, source, playing, onClose, embedde
           <>
             <span>{t('scopes.sampled').replace('{n}', String(report.sampled)).replace('{columns}', String(report.columns)).replace('{step}', String(report.step))}</span>
             <span>{playing ? t('scopes.playing') : t('scopes.paused')}</span>
-            {report.applied.length ? <span title={report.applied.join(', ')}>{t('scopes.applied').replace('{n}', String(report.applied.length))}</span> : null}
-            {report.skipped.length ? <span className="text-[var(--warn)]" title={report.skipped.join(', ')}>{t('scopes.skipped').replace('{n}', String(report.skipped.length))}</span> : null}
+            {report.applied.length ? <span title={namesOf(report.applied)}>{t('scopes.applied').replace('{n}', String(report.applied.length))}</span> : null}
+            {report.skipped.length ? <span className="text-[var(--warn)]" title={namesOf(report.skipped)}>{t('scopes.skipped').replace('{n}', String(report.skipped.length))}</span> : null}
           </>
         ) : <span>{t('scopes.noSource')}</span>}
         {view === 'before' ? <span data-scopes-before-note="" className="text-[var(--text-muted)]">{t('scopes.compare.beforeNote')}</span> : null}
