@@ -128,6 +128,14 @@ export function aiPlatformsOf(workflow: AIWorkflow | undefined): Platform[] {
   return workflow?.platforms?.length ? [...workflow.platforms] : ['local-comfyui'];
 }
 
+/**
+ * The card a task was made from, in the cards the page has: the task says which card it was, and the page's own
+ * list (the built-in ones and the ones the server has) is where that card is found.
+ */
+export function aiCardOfTask(task: Pick<AITask, 'workflowId'>, catalog: readonly AIWorkflow[]): AIWorkflow | null {
+  return catalog.find((one) => one.id === task.workflowId) ?? null;
+}
+
 /** One parameter of a run, as the input column draws it. The label is a word key: the page says it in its own language. */
 export interface AIParamField {
   key: string;

@@ -11,6 +11,7 @@ import {
   aiAssistantError,
   aiCatalogFrom,
   aiCategoriesFor,
+  aiCardOfTask,
   aiEventReduce,
   aiInputsFor,
   aiMediaOfMake,
@@ -182,4 +183,11 @@ test('what the page was left like is read back and written down', () => {
   assert.equal(fresh.media, 'image');
   assert.equal(fresh.workflowId, null);
   assert.equal(fresh.inputSplit, DEFAULT_AI_WORKSPACE.inputSplit);
+});
+
+test('a task says which card it was made from, and the page finds that card in its own list', () => {
+  const catalog = [{ id: 'kook-krea2-real-fantasy', media: 'image', category: 'krea2', summary: 's', defaults: { prompt: '' }, platforms: ['local-comfyui'], custom: false }];
+  assert.equal(aiCardOfTask({ workflowId: 'kook-krea2-real-fantasy' }, catalog)?.id, 'kook-krea2-real-fantasy');
+  /* a card the page does not have (an imported one that was deleted) is not made up */
+  assert.equal(aiCardOfTask({ workflowId: 'custom:abcd1234' }, catalog), null);
 });

@@ -653,8 +653,11 @@ export const api = {
   aiWorkflowDelete: (id: string, projectId?: string) => call<{ ok: true }>(
     `ai/workflows/${encodeURIComponent(id)}${aiQuery({ projectId })}`, { method: 'DELETE' },
   ),
-  /* a task run again: the server makes a new task out of the old one's own inputs */
-  aiRetryTask: (taskId: string) => call<{ taskId: string }>(`ai/tasks/${encodeURIComponent(taskId)}/retry`, { method: 'POST', json: {} }),
+  /* a task run again: the server makes a new task out of the old one's own card and what is asked now
+     (the server keeps no inputs of its own, so they travel with the ask) */
+  aiRetryTask: (taskId: string, body: { inputs: Record<string, unknown>; platform?: string; refs?: string[] }) => call<{ taskId: string }>(
+    `ai/tasks/${encodeURIComponent(taskId)}/retry`, { method: 'POST', json: body },
+  ),
   /* ── the prompt assistant (方案一 组 E): the server's side comes in the next stage, so these answer 404 until
        then — the page says the assistant is not connected yet rather than pretending it worked ── */
   aiPromptConfig: () => call<AIPromptConfig>('ai/prompt/config'),

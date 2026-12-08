@@ -32,8 +32,8 @@
  *   no-such-api     404  not a route of this module
  *   bad-request     400  a field a run needs is missing or is not what it must be
  *   bad-platform    400  prepare was asked for a platform Studio does not run on (AI_PLATFORMS: local-comfyui,
- *                        comfyui-mirror, runninghub-cn, runninghub-global). `studio-api` is an AIChannel a task can
- *                        have, not a platform a run is prepared on: it cannot be prepared until it is one.
+ *                        comfyui-mirror, runninghub-cn, runninghub-global). `studio-api` is an AIChannel the contract
+ *                        has, not a platform a run is prepared on: it cannot be prepared until it is one.
  *   token-unknown   410  the run is not waiting to be confirmed any more (never was, spent, or expired)
  *   token-mismatch  409  what is asked is not what was prepared (project, tab, inputs, refs, workflow, platform)
  *   task-ended      409  the task is over (settle takes nothing more; one result, once)
@@ -49,7 +49,8 @@
  *   no-task         there is no such task
  *   bad-state       the state named is not one of AI_STATES
  *   bad-transition  the task cannot go from the state it is in to the state asked for
- *   task-landing    the task's results are landing: nothing may end it meanwhile
+ *   task-landing    the task's results are landing: nothing may end it meanwhile (a report of a live state still
+ *                   goes through — only ending it is refused)
  *
  * A settle that is refused after the task's results have started landing leaves the task failed (and told, ai-task),
  * never queued: a run whose files were refused is over, and the page says so.

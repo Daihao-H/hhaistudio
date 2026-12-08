@@ -394,11 +394,14 @@ test('a project that is gone between preparing and confirming does not take the 
 test('an engine that gives up after its results have landed does not take the task back', async () => {
   /** @type {(why: Error) => void} */
   let late = () => {};
-  const w = world({ submit: () => new Promise((_, reject) => { late = reject; }) });
+  /** how many times the engine was handed a task: without this the test would pass even if it never was */
+  let handed = 0;
+  const w = world({ submit: () => { handed += 1; return new Promise((_, reject) => { late = reject; }); } });
   try {
     const ready = await prepare(w.ai);
     const { body: { taskId } } = await call(w.ai, 'POST', 'generate', { token: ready.body.token, projectId: 'p1', tabId: 'tab-a', inputs: { prompt: 'a fox' } });
     await settleMicrotasks();
+    assert.equal(handed, 1, 'the engine was handed the task: the rest is about what it does with it');
     const made = join(w.outside, 'dawn.png');
     writeFileSync(made, 'png');
     /* the engine's promise is still open when the result lands, and it gives up after */

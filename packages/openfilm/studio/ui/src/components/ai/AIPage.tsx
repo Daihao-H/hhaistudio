@@ -22,6 +22,7 @@ import {
   aiAssistantError,
   aiCatalogFrom,
   aiCategoriesFor,
+  aiCardOfTask,
   aiEventReduce,
   aiInputsFor,
   aiParamsFor,
@@ -230,11 +231,14 @@ export function AIPage({ projectId, onClose }: { projectId: string; onClose: () 
   };
 
   const retry = async (task: AITask) => {
+    /* the server keeps no inputs of its own, so the run is asked for again with what is on the page now — and with
+       the card the task was made from, so a card the person has since changed does not run the old task's words */
+    const own = aiCardOfTask(task, catalog) ?? card;
+    if (!own) { setError(t('ai.submit.noCard')); return; }
     try {
-      await api.aiRetryTask(task.taskId);
+      await api.aiRetryTask(task.taskId, { inputs: aiInputsFor(own, params, prompt), platform, refs });
     } catch (why) {
-      /* the route that runs a task again is not written yet: the page says so rather than showing the server's
-         raw answer */
+      /* the route that runs a task again: no such task, or nothing to run it with */
       const status = (why as { status?: number } | null)?.status;
       setError(status === 404 ? t('ai.submit.retryNotYet') : errorText(why));
     }
