@@ -27,10 +27,15 @@ export interface SpeedPopoverProps {
   onConfirm(): void;
   onCancel(): void;
   busy?: boolean;
+  /**
+   * Set while the capability behind this popover is not wired: the note is shown and 确定 does nothing, rather
+   * than closing the popover and quietly throwing the choices away.
+   */
+  notWired?: string;
 }
 
 export function SpeedPopover({
-  seconds, speed, mode, pitchLock, neighbours, startSec, endSec, onChange, onConfirm, onCancel, busy,
+  seconds, speed, mode, pitchLock, neighbours, startSec, endSec, onChange, onConfirm, onCancel, busy, notWired,
 }: SpeedPopoverProps) {
   const t = useT();
   const next = speedDuration(seconds, speed);
@@ -130,15 +135,23 @@ export function SpeedPopover({
         </p>
       ) : null}
 
+      {notWired ? (
+        <p role="status" className="mt-3 rounded-md bg-[var(--warn)]/10 px-2 py-1.5 text-[11.5px] text-[var(--warn)]">
+          {notWired}
+        </p>
+      ) : null}
+
       <div className="mt-3 flex justify-end gap-2">
         <button type="button" onClick={onCancel} className="rounded-md px-2 py-1 text-[12px] text-[var(--text-muted)] hover:bg-[var(--bg-hover)]">
           {t('audioNode.cancel')}
         </button>
         <button
           type="button"
-          onClick={onConfirm}
+          onClick={() => { if (!notWired) onConfirm(); }}
           disabled={busy}
-          className="rounded-md bg-[var(--accent)] px-2.5 py-1 text-[12px] font-medium text-white disabled:opacity-50"
+          aria-disabled={notWired ? true : undefined}
+          title={notWired}
+          className="rounded-md bg-[var(--accent)] px-2.5 py-1 text-[12px] font-medium text-white disabled:opacity-50 aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
         >
           {t('audioNode.confirm')}
         </button>

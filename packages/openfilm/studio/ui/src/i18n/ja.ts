@@ -4458,6 +4458,8 @@ export const ja: Words = {
   audioNode: {
     toolbar: '音声ノードのツールバー',
     more: 'その他',
+    notWired: 'この機能はまだ接続されていません。設定はクリップに反映されません。',
+    close: '閉じる',
     action: {
       analyze: '内容を解析',
       trim: '切り取り',

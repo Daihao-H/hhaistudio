@@ -4454,6 +4454,8 @@ export const ko: Words = {
   audioNode: {
     toolbar: '오디오 노드 도구 모음',
     more: '더 보기',
+    notWired: '이 기능은 아직 연결되지 않았습니다. 설정이 클립에 적용되지 않습니다.',
+    close: '닫기',
     action: {
       analyze: '내용 분석',
       trim: '잘라내기',

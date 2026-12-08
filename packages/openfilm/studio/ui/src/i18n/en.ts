@@ -4908,6 +4908,8 @@ export const en = {
   audioNode: {
     toolbar: 'Audio node toolbar',
     more: 'More',
+    notWired: 'Not wired yet: these settings are not applied to the clip.',
+    close: 'Close',
     action: {
       analyze: 'Analyze content',
       trim: 'Trim',

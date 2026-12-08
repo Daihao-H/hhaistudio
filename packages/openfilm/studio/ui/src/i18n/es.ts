@@ -4458,6 +4458,8 @@ export const es: Words = {
   audioNode: {
     toolbar: 'Barra de herramientas del nodo de audio',
     more: 'Más',
+    notWired: 'Esta función aún no está conectada: estos ajustes no se aplican al clip.',
+    close: 'Cerrar',
     action: {
       analyze: 'Analizar el contenido',
       trim: 'Recortar',

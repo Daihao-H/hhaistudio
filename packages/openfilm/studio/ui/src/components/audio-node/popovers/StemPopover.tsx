@@ -22,10 +22,15 @@ export interface StemPopoverProps {
   onConfirm(): void;
   onCancel(): void;
   busy?: boolean;
+  /**
+   * Set while the capability behind this popover is not wired: the note is shown and the start button does
+   * nothing, rather than closing the popover and quietly throwing the choices away.
+   */
+  notWired?: string;
 }
 
 export function StemPopover({
-  tier, output, alignLoudness, muteOriginal, vramChecked, vramFreeGb, onChange, onConfirm, onCancel, busy,
+  tier, output, alignLoudness, muteOriginal, vramChecked, vramFreeGb, onChange, onConfirm, onCancel, busy, notWired,
 }: StemPopoverProps) {
   const t = useT();
   const chosen = STEM_TIERS.find((one) => one.id === tier) ?? STEM_TIERS[1];
@@ -88,15 +93,23 @@ export function StemPopover({
         <span>{t('audioNode.stem.muteOriginal')}</span>
       </label>
 
+      {notWired ? (
+        <p role="status" className="mt-3 rounded-md bg-[var(--warn)]/10 px-2 py-1.5 text-[11.5px] text-[var(--warn)]">
+          {notWired}
+        </p>
+      ) : null}
+
       <div className="mt-3 flex justify-end gap-2">
         <button type="button" onClick={onCancel} className="rounded-md px-2 py-1 text-[12px] text-[var(--text-muted)] hover:bg-[var(--bg-hover)]">
           {t('audioNode.cancel')}
         </button>
         <button
           type="button"
-          onClick={onConfirm}
+          onClick={() => { if (!notWired) onConfirm(); }}
           disabled={busy || !check.allowed}
-          className="rounded-md bg-[var(--accent)] px-2.5 py-1 text-[12px] font-medium text-white disabled:cursor-not-allowed disabled:opacity-50"
+          aria-disabled={notWired ? true : undefined}
+          title={notWired}
+          className="rounded-md bg-[var(--accent)] px-2.5 py-1 text-[12px] font-medium text-white disabled:cursor-not-allowed disabled:opacity-50 aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
         >
           {t('audioNode.stem.start')}
         </button>

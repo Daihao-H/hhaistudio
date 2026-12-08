@@ -4900,6 +4900,8 @@ export const zhCN: Words = {
   audioNode: {
     toolbar: '音频节点工具栏',
     more: '更多',
+    notWired: '该能力尚未接通：这些设置不会写入片段。',
+    close: '关闭',
     action: {
       analyze: '内容解析',
       trim: '截取',

@@ -4,14 +4,14 @@
  */
 import { useT } from '@/i18n';
 import {
-  EXPORT_FORMATS, EXPORT_LOUDNESS, EXPORT_RATES,
+  EXPORT_FORMATS, EXPORT_LOUDNESS, EXPORT_RATES, exportFileName, exportFileNames,
   type ExportFormat, type ExportRate,
 } from '../../../lib/audio-node/audio-export.ts';
 
 const FIELD = 'w-full rounded-md bg-[var(--bg-field)] px-2.5 py-1.5 text-[12.5px] text-[var(--text)] outline-none focus:ring-1 focus:ring-[var(--accent)]';
 const LABEL = 'mb-1 block text-[11.5px] font-medium text-[var(--text-faint)]';
 
-export { EXPORT_FORMATS, EXPORT_RATES, EXPORT_LOUDNESS };
+export { EXPORT_FORMATS, EXPORT_RATES, EXPORT_LOUDNESS, exportFileName, exportFileNames };
 export type { ExportFormat, ExportRate };
 
 export interface ExportPopoverProps {
@@ -27,18 +27,15 @@ export interface ExportPopoverProps {
   onConfirm(): void;
   onCancel(): void;
   busy?: boolean;
-}
-
-/** The file name a clip's export gets: on its own, its name; among several, its name and its place. */
-export function exportFileName(name: string, index: number, count: number, format: ExportFormat): string {
-  const ext = format === 'wav24' || format === 'wav16' ? 'wav' : format;
-  const base = name.replace(/\.[^.]+$/, '') || 'audio';
-  const serial = count > 1 ? `_${index + 1}` : '';
-  return `${base}${serial}.${ext}`;
+  /**
+   * Set while the capability behind this popover is not wired: the note is shown and the start button does
+   * nothing, rather than closing the popover and quietly throwing the choices away.
+   */
+  notWired?: string;
 }
 
 export function ExportPopover({
-  format, rate, scope, loudness, count, onChange, onConfirm, onCancel, busy,
+  format, rate, scope, loudness, count, onChange, onConfirm, onCancel, busy, notWired,
 }: ExportPopoverProps) {
   const t = useT();
   return (
@@ -94,15 +91,23 @@ export function ExportPopover({
         </p>
       ) : null}
 
+      {notWired ? (
+        <p role="status" className="mt-2 rounded-md bg-[var(--warn)]/10 px-2 py-1.5 text-[11.5px] text-[var(--warn)]">
+          {notWired}
+        </p>
+      ) : null}
+
       <div className="mt-3 flex justify-end gap-2">
         <button type="button" onClick={onCancel} className="rounded-md px-2 py-1 text-[12px] text-[var(--text-muted)] hover:bg-[var(--bg-hover)]">
           {t('audioNode.cancel')}
         </button>
         <button
           type="button"
-          onClick={onConfirm}
+          onClick={() => { if (!notWired) onConfirm(); }}
           disabled={busy}
-          className="rounded-md bg-[var(--accent)] px-2.5 py-1 text-[12px] font-medium text-white disabled:opacity-50"
+          aria-disabled={notWired ? true : undefined}
+          title={notWired}
+          className="rounded-md bg-[var(--accent)] px-2.5 py-1 text-[12px] font-medium text-white disabled:opacity-50 aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
         >
           {t('audioNode.export.start')}
         </button>
