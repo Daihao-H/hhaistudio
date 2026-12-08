@@ -14,6 +14,8 @@ test("a local run's states are translated the same way by the page and by the se
   assert.equal(aiStateOf('done'), 'done');
   assert.equal(aiStateOf('nonsense'), null);
   assert.equal(aiStateOf(undefined), null);
+  /* a key of Object.prototype is not a state of a run: null, never a function that says it is an AIState */
+  for (const state of ['toString', 'constructor', 'hasOwnProperty', '__proto__', 'valueOf']) assert.equal(aiStateOf(state), null, state);
 });
 
 test('a local run has a percentage only while sampling: loading and decoding are not a made-up 99%', () => {

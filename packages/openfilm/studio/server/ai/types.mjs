@@ -61,7 +61,8 @@ export const MOSS_TO_AI = {
 
 /** The contract's state for a local run's state; null when it is not one of them. @param {unknown} state */
 export function mossStateToAI(state) {
-  return typeof state === 'string' && state in MOSS_TO_AI ? MOSS_TO_AI[state] : null;
+  /* of its own keys: `toString` and the rest of the prototype are not states of a run */
+  return typeof state === 'string' && Object.hasOwn(MOSS_TO_AI, state) ? MOSS_TO_AI[state] : null;
 }
 
 const ORDER = /** @type {Record<string, number>} */ ({ queued: 0, preparing: 1, running: 2 });
