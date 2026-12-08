@@ -17,7 +17,10 @@
  * Pure: no DOM, no React.
  */
 import { appearanceCss, type AppearanceKind } from './appearance.ts';
-import { maskCssFor, NAME_ATTR, STYLE_ATTR, type MaskBox } from './layers.ts';
+import {
+  ADDRESS_MAX, NAME_ATTR, STYLE_ATTR, STYLE_KEY, STYLE_PROP_MAX, STYLE_VALUE_MAX, TEXT_VALUE_MAX, attrValueOf,
+  maskCssFor, maskNotes, type MaskBox,
+} from './layers.ts';
 import type { GraphicLayer, GraphicScene } from './scene.ts';
 import { textCss } from './typography.ts';
 
@@ -48,20 +51,51 @@ export interface DomInstruction {
 /** The kind of element a layer is, as the CSS that draws it needs it. */
 const kindOf = (layer: GraphicLayer): AppearanceKind => (layer.type === 'text' ? 'text' : 'shape');
 
+/** A style entry the document gate takes: the key camelCase or a custom property, the value text within the limit or a finite number. */
+function usableStyleEntry(key: string, value: string | number): boolean {
+  if (!STYLE_KEY.test(key)) return false;
+  if (typeof value === 'string') return value.length <= STYLE_VALUE_MAX;
+  return typeof value === 'number' && Number.isFinite(value);
+}
+
+/** An override's `src` the document gate takes: a path inside the project, or an https address. */
+function usableSrc(value: unknown): value is string {
+  if (typeof value !== 'string') return false;
+  if (value !== value.trim() || /[\u0000-\u001F\u007F]/.test(value)) return false;
+  if (!(value.length > 0 && value.length <= ADDRESS_MAX)) return false;
+  return /^https:\/\//i.test(value) || (!/^[a-z][a-z0-9+.-]*:/i.test(value) && !value.startsWith('/'));
+}
+
 /**
- * The CSS a layer is given: its look, and the words' own properties.
+ * The CSS a layer is given: its look, and the words' own properties — **only what the document gate takes**.
  *
- * The properties the model does not own (the layer's `extra`) are written first, so the model's own properties are
- * written over them — a layer that is read and written back keeps the CSS it had.
+ * The model's own declarations come first and are the ones that stay; the CSS the model does not own (the layer's
+ * `extra`) is written after them, as far as the document's own limit leaves room for it (`film-doc.mjs` takes at most
+ * `STYLE_PROP_MAX` properties in an override's `style`). A property the gate would refuse is not written at all — a
+ * film that cannot be read is worse than a layer that lost one property of its own CSS.
+ *
+ * The gate's rules are mirrored here; `dom.test.ts` feeds what is written to the gate itself, so the two cannot drift.
  */
 export function layerStyle(layer: GraphicLayer): Record<string, string | number> {
-  const out: Record<string, string | number> = { ...(layer.extra ?? {}) };
-  for (const d of appearanceCss(layer.appearance, kindOf(layer))) out[d.prop] = d.value;
-  if (layer.text) for (const d of textCss(layer.text)) out[d.prop] = d.value;
-  if (layer.appearance.fill?.color && layer.type === 'text') out.color = layer.appearance.fill.color;
-  if (layer.appearance.background?.color && layer.type !== 'text') out.backgroundColor = layer.appearance.background.color;
-  if (layer.transform.opacity !== 1) out.opacity = layer.transform.opacity;
-  if (!layer.visible) out.visibility = 'hidden';
+  const own: Record<string, string | number> = {};
+  for (const d of appearanceCss(layer.appearance, kindOf(layer))) own[d.prop] = d.value;
+  if (layer.text) for (const d of textCss(layer.text)) own[d.prop] = d.value;
+  if (layer.appearance.fill?.color && layer.type === 'text') own.color = layer.appearance.fill.color;
+  if (layer.appearance.background?.color && layer.type !== 'text') own.backgroundColor = layer.appearance.background.color;
+  if (layer.transform.opacity !== 1) own.opacity = layer.transform.opacity;
+  if (!layer.visible) own.visibility = 'hidden';
+
+  const out: Record<string, string | number> = {};
+  for (const [key, value] of Object.entries(own)) if (usableStyleEntry(key, value)) out[key] = value;
+  let room = STYLE_PROP_MAX - Object.keys(out).length;
+  for (const [key, value] of Object.entries(layer.extra ?? {})) {
+    /* a property the model writes itself is written by the model; the layer's own copy of it adds nothing */
+    if (key in out) continue;
+    if (!usableStyleEntry(key, value)) continue;
+    if (room <= 0) break;
+    room -= 1;
+    out[key] = value;
+  }
   return out;
 }
 
@@ -73,24 +107,36 @@ export function layerStyle(layer: GraphicLayer): Record<string, string | number>
  *
  * The layer's own **name** and the **look it wears** are written as attributes on the element (`data-layer-name`,
  * `data-layer-style`), which is where the page keeps them: they survive a reload, a save and an export.
+ *
+ * **Only what the document gate takes is written.** A name with an edge space or a control character is cleaned
+ * (`attrValueOf`); a name or a style reference that would still be refused, a text longer than the gate's limit, an
+ * offset that is not a pair of numbers, a scale that is not above zero, a picture that is not a path inside the
+ * project — none of those is written. A layer whose address the gate would refuse is not painted at all.
  */
 export function layerInstruction(layer: GraphicLayer): DomInstruction | null {
   const at = layer.target?.at ?? layer.id;
-  if (!at) return null;
+  if (typeof at !== 'string' || !at || at.length > ADDRESS_MAX) return null;
   const { transform } = layer;
   const style = layerStyle(layer);
   const attrs: Record<string, string | null> = {};
-  if (layer.name && layer.name !== layer.id) attrs[NAME_ATTR] = layer.name;
-  if (layer.styleRef) attrs[STYLE_ATTR] = layer.styleRef;
-  const instruction: DomInstruction = { at, ...(layer.target?.n != null ? { n: layer.target.n } : {}) };
-  if (transform.x !== 0 || transform.y !== 0) instruction.t = [transform.x, transform.y];
-  if (transform.scaleX !== 1 || transform.scaleY !== 1) {
+  const name = layer.name && layer.name !== layer.id ? attrValueOf(layer.name) : null;
+  if (name) attrs[NAME_ATTR] = name;
+  const ref = attrValueOf(layer.styleRef);
+  if (ref) attrs[STYLE_ATTR] = ref;
+  const instruction: DomInstruction = { at };
+  const n = layer.target?.n;
+  if (n != null && Number.isInteger(n) && n > 0) instruction.n = n;
+  if ((transform.x !== 0 || transform.y !== 0) && Number.isFinite(transform.x) && Number.isFinite(transform.y)) {
+    instruction.t = [transform.x, transform.y];
+  }
+  const scales = [transform.scaleX, transform.scaleY];
+  if ((transform.scaleX !== 1 || transform.scaleY !== 1) && scales.every((one) => Number.isFinite(one) && one > 0)) {
     instruction.s = transform.uniformScale ? transform.scaleX : [transform.scaleX, transform.scaleY];
   }
-  if (transform.rotation !== 0) instruction.r = transform.rotation;
+  if (transform.rotation !== 0 && Number.isFinite(transform.rotation)) instruction.r = transform.rotation;
   if (Object.keys(style).length) instruction.style = style;
-  if (layer.text && layer.text.content) instruction.text = layer.text.content;
-  if (layer.resource) instruction.src = layer.resource;
+  if (layer.text && layer.text.content && layer.text.content.length <= TEXT_VALUE_MAX) instruction.text = layer.text.content;
+  if (usableSrc(layer.resource)) instruction.src = layer.resource;
   if (layer.locked) instruction.lock = true;
   if (Object.keys(attrs).length) instruction.attrs = attrs;
   return instruction;
@@ -108,6 +154,10 @@ export function layerInstruction(layer: GraphicLayer): DomInstruction | null {
  * The mask is drawn where the words are, so it needs the mask layer's **box** on the stage: the boxes are given by
  * the caller (the stage knows where it measured the elements). A mask layer whose box is not known masks nothing —
  * there is no shape to cut with.
+ *
+ * **A mask whose properties would not fit into the layer's style is not applied either**: the document takes at most
+ * `STYLE_PROP_MAX` properties in an override's `style`, and the mask adds up to three of its own (`maskNotesOf` says
+ * when that is what stopped it).
  */
 export function domInstructions(
   scene: GraphicScene,
@@ -120,12 +170,37 @@ export function domInstructions(
     if (!instruction) continue;
     const css = maskCss.get(layer.id);
     if (css?.length) {
-      instruction.style = { ...(instruction.style ?? {}) };
-      for (const d of css) instruction.style[d.prop] = d.value;
+      const style = { ...(instruction.style ?? {}) };
+      const added = css.filter((d) => !(d.prop in style)).length;
+      if (Object.keys(style).length + added <= STYLE_PROP_MAX) {
+        for (const d of css) style[d.prop] = d.value;
+        instruction.style = style;
+      }
     }
     out.push(instruction);
   }
   return out;
+}
+
+/**
+ * Why a text mask was not applied — the reasons `maskNotes` gives, and the one only the instructions know: a mask
+ * whose own properties would not fit into the style the document takes for the layer it cuts.
+ */
+export function maskNotesOf(scene: GraphicScene, boxes?: Readonly<Record<string, MaskBox>>): string[] {
+  const notes = maskNotes(scene, boxes ?? {});
+  if (!boxes) return notes;
+  const masks = maskCssByLayer(scene, boxes);
+  for (const layer of scene.layers) {
+    const css = masks.get(layer.id);
+    const instruction = layerInstruction(layer);
+    if (!css?.length || !instruction) continue;
+    const style = instruction.style ?? {};
+    const added = css.filter((d) => !(d.prop in style)).length;
+    if (Object.keys(style).length + added > STYLE_PROP_MAX) {
+      notes.push(`“${layer.name}” is cut by a text mask, but the mask's own properties would not fit into the style the document takes for it (${Object.keys(style).length} properties, the document takes ${STYLE_PROP_MAX}): it is not cut.`);
+    }
+  }
+  return notes;
 }
 
 /** The mask CSS each layer is given: the layers under a text mask are cut by the words. */

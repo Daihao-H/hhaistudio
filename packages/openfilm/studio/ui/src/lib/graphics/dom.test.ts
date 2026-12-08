@@ -13,7 +13,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { override } from '../../../../../src/overrides.mjs';
 import { readFilm } from '../../../../../src/film-doc.mjs';
-import { domInstructions, layerInstruction, layerStyle } from './dom.ts';
+import { domInstructions, layerInstruction, layerStyle, maskNotesOf } from './dom.ts';
 import { upgradeScene, type OldWebLayer } from './upgrade.ts';
 
 /** An element that records what is put on it, the way a DOM element would. */
@@ -176,4 +176,49 @@ test('what the scene writes back is a film.html the document gate accepts — th
   };
   const { problems } = readFilm(film);
   assert.deepEqual(problems, [], 'the mask does not break the document');
+});
+
+test('the write-back writes only what the gate takes: a film that cannot be read is worse than a lost property', () => {
+  /* a name is cleaned; a name or a style reference that would still be refused is not written at all */
+  const scene = upgradeScene([
+    { at: '#a', attrs: { 'data-layer-name': ' Title ', 'data-layer-style': 'brand\t' } },
+    { at: '#b', text: 'W'.repeat(2100) },
+    { at: '#c', src: '/outside.png', style: { 'bad-key': '1px', borderRadius: 'x'.repeat(2100) } },
+  ]);
+  scene.layers[2]!.transform.scaleX = 0;
+  scene.layers[2]!.transform.scaleY = 0;
+  scene.layers[2]!.transform.uniformScale = true;
+  const instructions = domInstructions(scene);
+  assert.deepEqual(instructions[0]!.attrs, { 'data-layer-name': 'Title', 'data-layer-style': 'brand' },
+    'the name and the style reference are cleaned the way the gate takes them');
+  assert.equal(instructions[1]!.text, undefined, 'words the gate would refuse are not written');
+  assert.equal(instructions[2]!.src, undefined, 'a picture outside the project is not written');
+  assert.equal(instructions[2]!.s, undefined, 'a scale the gate would refuse is not written');
+  assert.equal(instructions[2]!.style?.['bad-key'], undefined, 'a key the gate would refuse is not written');
+  assert.equal(instructions[2]!.style?.borderRadius, undefined, 'a value the gate would refuse is not written');
+  const film = {
+    stage: { w: 1920, h: 1080 },
+    tracks: [{ clips: [{ src: 'scenes/page.html', overrides: instructions }] }],
+  };
+  assert.deepEqual(readFilm(film).problems, [], 'the film still opens');
+
+  /* and a layer that already fills the document's own limit of properties is not cut by a mask */
+  const own: Record<string, string> = { backgroundColor: '#333333' };
+  for (const letter of 'abcdefghijklmnopqrstuvw') own[`gap${letter}`] = '1px';
+  const full = upgradeScene([
+    { at: '.photo', style: own },
+    { at: '#title', text: 'Hello there' },
+  ]);
+  full.layers[1]!.appearance.textMask = true;
+  const boxes = { '#title': { x: 300, y: 120, w: 200, h: 60 }, '.photo': { x: 280, y: 100, w: 400, h: 120 } };
+  const cut = domInstructions(full, boxes);
+  assert.equal(Object.keys(cut[0]!.style ?? {}).length, 24, 'the layer keeps the properties the document takes');
+  assert.equal(cut[0]!.style?.maskImage, undefined, 'the mask does not fit: it is not applied');
+  const fullFilm = {
+    stage: { w: 1920, h: 1080 },
+    tracks: [{ clips: [{ src: 'scenes/page.html', overrides: cut }] }],
+  };
+  assert.deepEqual(readFilm(fullFilm).problems, [], 'and the film still opens');
+  assert.ok(maskNotesOf(full, boxes).some((note) => /would not fit into the style/.test(note)),
+    'and the reason is said');
 });

@@ -36,12 +36,36 @@ export const NAME_ATTR = 'data-layer-name';
 export const STYLE_ATTR = 'data-layer-style';
 
 /**
- * The longest an attribute's value may be (the document gate's own limit, `film-doc.mjs`'s `OVERRIDE_ATTR_MAX`) and
- * the longest a **style value** may be (`OVERRIDE_STYLE_VALUE_MAX` there: the same 2000 the gate checks a `style`
- * entry against).
+ * The document gate's own limits for one entry of a page clip's `overrides` (`src/film-doc.mjs`): the longest an
+ * attribute's value may be (`OVERRIDE_ATTR_MAX`), the longest a **style value** may be, the most properties a
+ * `style` may hold, the longest a `text` may be and the longest an address (`at`, `src`) may be.
+ *
+ * The write-back path writes only what these limits take: a value that would be refused would make the whole
+ * `film.html` unreadable, which is worse than a picture that lost one property.
  */
 export const ATTR_VALUE_MAX = 4096;
 export const STYLE_VALUE_MAX = 2000;
+export const STYLE_PROP_MAX = 24;
+export const TEXT_VALUE_MAX = 2000;
+export const ADDRESS_MAX = 512;
+
+/** A style key the gate takes: a CSS property in camelCase, or a custom property as CSS writes it (`--accent`). */
+export const STYLE_KEY = /^(?:[a-zA-Z]{1,40}|--[A-Za-z0-9_-]{1,60})$/;
+
+/**
+ * An attribute's value the way the document gate takes it, or null when there is nothing that may be written.
+ *
+ * The gate takes an attribute's value only when it is text with no leading or trailing whitespace, no control
+ * characters, at most `ATTR_VALUE_MAX` characters, and no `javascript:` / `data:` protocol (a name is only a name, but
+ * the value is written into a page). A value that would still be refused is not written at all.
+ */
+export function attrValueOf(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  const clean = value.replace(/[\u0000-\u001F\u007F]/g, '').trim();
+  if (!clean || clean.length > ATTR_VALUE_MAX) return null;
+  if (/^(?:javascript|data):/i.test(clean)) return null;
+  return clean;
+}
 
 /**
  * The patch that writes a layer's own name onto its element.
@@ -49,14 +73,12 @@ export const STYLE_VALUE_MAX = 2000;
  * The name is an attribute of the element (`data-layer-name`), not a property of the clip: the page's own element
  * keeps it, so it is there for the preview, for the export and for the next time the project is opened.
  *
- * **The name is cleaned before it is written**: the document gate takes an attribute's value only when it has no
- * leading or trailing whitespace and no control characters (`film-doc.mjs`), so a name that would be refused is
- * trimmed and stripped here — a name that would still be refused (empty, or too long) writes nothing at all.
+ * **The name is cleaned before it is written** (`attrValueOf`): a name that would be refused is trimmed and stripped;
+ * a name that would still be refused (empty, too long, a protocol) writes nothing at all.
  */
 export function renamePatch(name: string): OverrideGeometry {
-  const clean = name.replace(/[\u0000-\u001F\u007F]/g, '').trim();
-  if (!clean || clean.length > ATTR_VALUE_MAX) return {};
-  return { attrs: { [NAME_ATTR]: clean } };
+  const clean = attrValueOf(name);
+  return clean ? { attrs: { [NAME_ATTR]: clean } } : {};
 }
 
 /** A layer's own name, from the attributes it has. */
