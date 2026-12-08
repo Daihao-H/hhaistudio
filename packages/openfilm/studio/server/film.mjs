@@ -16,6 +16,7 @@ import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { FILM_FILE, filmHtml, readFilm, readFilmFile } from '../../src/film-doc.mjs';
+import { graphicSceneList, readGraphicSceneAttr } from '../../src/graphic-scene.mjs';
 import { EditError, applyOps } from './ops.mjs';
 import { filmMerged, filmToMerge, filmWritten, keepAside, mergeFilmWrite, replaceIfStill } from './person-edits.mjs';
 
@@ -48,9 +49,25 @@ export async function readProjectFilm(root) {
 }
 
 /**
- * How a page clip is drawn, by its id, as film.html has it now: its overrides (SPEC §1, null when none) and the size
- * its page is laid out at (its `size`, null when it has none). What its thumbnails are drawn with; null when no clip
- * has that id.
+ * The list a page clip is drawn with, as the runtime paints it (SPEC §1): the clip's own entries, or — when the clip
+ * carries a scene (M5) — the scene's layers and the entries it keeps, in the order the scene says; null when it is
+ * drawn with none. The scene is read from the clip's attributes, as the document holds it, so a thumbnail drawn with
+ * this list shows what the film shows.
+ * @param {{ overrides?: object[], attrs?: Record<string, unknown> }} clip
+ * @returns {object[] | null}
+ */
+export function drawnListOf(clip) {
+  const scene = readGraphicSceneAttr(clip.attrs).scene;
+  const drawn = scene ? graphicSceneList(scene, clip.overrides ?? []) : (clip.overrides ?? []);
+  return drawn.length ? drawn : null;
+}
+
+/**
+ * How a page clip is drawn, by its id, as film.html has it now: the list it is drawn with (SPEC §1, null when none)
+ * and the size its page is laid out at (its `size`, null when it has none). What its thumbnails are drawn with; null
+ * when no clip has that id.
+ *
+ * **The list is the one the runtime paints** (`src/graphic-scene.mjs`, `drawnListOf`).
  * @param {string} root @param {string} id
  * @returns {Promise<{ overrides: object[] | null, size: { w: number, h: number } | null } | null>}
  */
@@ -58,7 +75,8 @@ export async function pageClipLook(root, id) {
   const { value } = await readProjectFilm(root);
   for (const track of value?.tracks ?? []) {
     for (const clip of track.clips ?? []) {
-      if (clip.id === id) return { overrides: clip.overrides?.length ? clip.overrides : null, size: clip.size?.w && clip.size?.h ? clip.size : null };
+      if (clip.id !== id) continue;
+      return { overrides: drawnListOf(clip), size: clip.size?.w && clip.size?.h ? clip.size : null };
     }
   }
   return null;

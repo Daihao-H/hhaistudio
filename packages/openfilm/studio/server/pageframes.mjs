@@ -350,9 +350,12 @@ function draw(/** @type {string} */ url, /** @type {number} */ ms, /** @type {nu
     for (const t of moments) {
       const apply = (/** @type {boolean} */ before) => page.page.evaluate(async ({ list, before }) => {
         if (Boolean(Reflect.get(window, 'film')?.frameReadsOverrides) !== before) return false;
-        const { override, restore } = await import(new URL('__film/overrides.mjs', location.href).href);
+        /* the runtime's own painting (src/overrides.mjs): the list the film draws the clip with — the clip's own
+           entries, or, when the clip carries a scene (M5), the scene's layers and the entries it keeps, in the order
+           the scene says (the list is read from the film by pageClipLook, studio/server/film.mjs) */
+        const { paintList, restore } = await import(new URL('__film/overrides.mjs', location.href).href);
         const clip = { win: window, touched: new Map(), found: [] };
-        override(clip, list);
+        paintList(clip, list);
         if (before) Reflect.set(window, '__filmRestoreFrameOverrides', () => restore(clip));
         return true;
       }, { list: overrides, before });

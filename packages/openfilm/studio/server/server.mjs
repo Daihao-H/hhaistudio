@@ -21,7 +21,7 @@ import { pipeline } from 'node:stream';
 import { mkdir, readFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { spawn } from 'node:child_process';
-import { EditError, editProjectFilm, pageClipLook, readProjectFilm, settleProjectFilm } from './film.mjs';
+import { EditError, drawnListOf, editProjectFilm, pageClipLook, readProjectFilm, settleProjectFilm } from './film.mjs';
 import { compoundOuter, readPartFilm, writePartFilm } from './parts.mjs';
 import { PARTS, compoundFolder, srcInto } from './compound.mjs';
 import { readPage, writePage } from './page-text.mjs';
@@ -1623,7 +1623,7 @@ async function savedCall(fn) {
  * A saved clip's picture, from the middle of what it shows: a page drawn with the changes made in it, a video's frame,
  * a still's own; a sound has none.
  * @param {string} root @param {string} base the project's folder as the pages are served (pageframes.mjs)
- * @param {{ src: string, time?: unknown, overrides?: unknown, size?: unknown }} clip @param {number} durationMs
+ * @param {{ src: string, time?: unknown, overrides?: unknown, attrs?: unknown, size?: unknown }} clip @param {number} durationMs
  * @returns {Promise<Buffer | null>}
  */
 async function clipPoster(root, base, clip, durationMs) {
@@ -1632,7 +1632,8 @@ async function clipPoster(root, base, clip, durationMs) {
   const ms = durationMs > 0 ? from + durationMs / 2 : -1;
   /* laid out at the clip's size, as the film lays it out (a page without one of its own is the clip's `size`) */
   const size = /** @type {{ w?: number, h?: number } | undefined} */ (clip.size);
-  if (kind === 'page') return pageFrame(root, base, clip.src, ms, 480, Array.isArray(clip.overrides) ? clip.overrides : null, size?.w && size?.h ? { w: size.w, h: size.h } : null);
+  /* a page is drawn with the list the runtime paints it with: its own entries, or its scene's order (film.mjs) */
+  if (kind === 'page') return pageFrame(root, base, clip.src, ms, 480, drawnListOf(/** @type {{ overrides?: object[], attrs?: Record<string, unknown> }} */ (clip)), size?.w && size?.h ? { w: size.w, h: size.h } : null);
   if (kind === 'video') return frame(root, clip.src, Math.max(0, ms), 480);
   if (kind === 'still') return poster(root, clip.src);
   return null;

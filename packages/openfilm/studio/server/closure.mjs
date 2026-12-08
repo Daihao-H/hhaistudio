@@ -23,6 +23,7 @@
 import { readdir, readFile, stat } from 'node:fs/promises';
 import { join, posix } from 'node:path';
 import { FILM_FILE, readFilmFile } from '../../src/film-doc.mjs';
+import { readGraphicSceneAttr } from '../../src/graphic-scene.mjs';
 import { mediaReferences, referenceSource } from '../../src/media-links.mjs';
 import { TOOL_DIR } from './projects.mjs';
 
@@ -302,7 +303,7 @@ export async function filmClosure(view) {
   let value = null;
   try { value = readFilmFile(filmText).value; } catch { /* read as HTML below */ }
   for (const track of value?.tracks ?? []) {
-    for (const clip of /** @type {{ src?: unknown, overrides?: unknown }[]} */ (track.clips ?? [])) {
+    for (const clip of /** @type {{ src?: unknown, overrides?: unknown, attrs?: Record<string, unknown> }[]} */ (track.clips ?? [])) {
       if (typeof clip?.src !== 'string') continue;
       const file = clipFile(clip.src);
       if (file) await take(file, FILM_FILE);
@@ -310,6 +311,11 @@ export async function filmClosure(view) {
       const dir = posix.dirname(clip.src) === '.' ? '' : posix.dirname(clip.src);
       for (const o of Array.isArray(clip.overrides) ? clip.overrides : []) {
         for (const v of Object.values(o?.style ?? {})) if (typeof v === 'string') for (const r of cssRefs(v)) await ref(r, [dir], clip.src);
+      }
+      /* the layers of the clip's scene (M5): their pictures carry CSS of their own, and a `url()` in it is a file of
+         the project as much as one in an override's style is */
+      for (const layer of readGraphicSceneAttr(clip.attrs).scene?.layers ?? []) {
+        for (const v of Object.values(layer.picture?.style ?? {})) if (typeof v === 'string') for (const r of cssRefs(v)) await ref(r, [dir], clip.src);
       }
     }
   }

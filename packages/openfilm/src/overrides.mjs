@@ -3,6 +3,7 @@
 // too (studio/server/pageframes.mjs), so the timeline's pictures of a clip show what was changed in it. `c` is the
 // clip as the timeline keeps it: its page's window (`win`), what its tweaks changed (`touched`), which ones found an
 // element (`found`).
+import { graphicSceneList, readGraphicSceneAttr } from './graphic-scene.mjs';
 
 /**
  * Overrides: a person's tweak of one element inside a page, applied after the page draws each frame. `found` keeps,
@@ -84,6 +85,52 @@ export function override(c, list = []) {
       }
     }
   }
+}
+
+/**
+ * Paint a clip's page: the clip's own entries, or — when the clip carries a scene (M5) — the order the scene says.
+ *
+ * **A clip without a scene is painted exactly as it was**: the list it holds, untouched, in the order it holds it.
+ * A clip with a scene is painted in the scene's order: the pictures of its layers and the clip's own entries, in the
+ * order the scene's `paint` lists them (the later one wins on an element two of them name — `src/graphic-scene.mjs`).
+ *
+ * The list the scene counts in is the clip's `overrides` **as the document holds it** — the same list the document's
+ * gate counts in (film-doc.mjs) — so a scene written against the document is painted as it was written. It is `own`
+ * here, and it is not always the list that is painted: a clip's own entry (its fades) is not an element's, so the
+ * runtime's list of elements leaves it out.
+ *
+ * The list that was painted is kept on the clip (`painted`), and the scene it came from (`paintedScene`), so that what
+ * is said about a clip (what `look` says) is about what was drawn, and each entry's `found` (whether its selector
+ * found an element) is about that list.
+ *
+ * @param {{ win?: object, touched: Map<any, any>, found: any[], attrs?: Record<string, unknown>, row?: { attrs?: Record<string, unknown> } }} c
+ *   the clip: its page's window, what it changed, what it found, and its attributes (where the scene is)
+ * @param {unknown[]} [list] the entries to paint: the clip's own, or a preview's
+ * @param {unknown[]} [own] the list the scene's `keep` items count in: the clip's `overrides` as the document holds it
+ * @returns {unknown[]} the list that was painted
+ */
+export function paintList(c, list = c?.overrides ?? [], own = list) {
+  const scene = readGraphicSceneAttr(c?.attrs ?? c?.row?.attrs).scene;
+  const painted = scene ? graphicSceneList(scene, own) : list;
+  override(c, painted);
+  if (scene) {
+    c.painted = painted;
+    c.paintedScene = scene;
+  }
+  return painted;
+}
+
+/**
+ * Whether a list stands in for a clip's own list entry by entry: the same number of entries, each one naming the same
+ * element. A scene's `keep` items count in the clip's own list, so they count the same in a list that stands in for
+ * it — and in no other.
+ *
+ * @param {unknown} list the list offered in place of the clip's own (a preview's)
+ * @param {unknown} own the clip's own list, as the document holds it
+ */
+export function standsInFor(list, own) {
+  return Array.isArray(list) && Array.isArray(own) && list.length === own.length
+    && list.every((entry, at) => /** @type {{ at?: unknown }} */ (entry)?.at === /** @type {{ at?: unknown }} */ (own[at])?.at);
 }
 
 /**

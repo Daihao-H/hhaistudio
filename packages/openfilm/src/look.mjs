@@ -59,13 +59,20 @@ export async function look(args, opts = {}) {
     const missing = await film.page.evaluate(() => [...(document.fonts ?? [])].filter((f) => f.status === 'error').map((f) => f.family)).catch(() => []);
     for (const family of new Set(missing)) errors.push(`font failed to load: ${family}`);
     /* what the person changed inside pages in Studio (film.html `overrides`): said, so a page that draws differently
-       from its source is not a surprise, and a change that lost its element (the page was rewritten) is caught */
+       from its source is not a surprise, and a change that lost its element (the page was rewritten) is caught. What
+       is said is the list the clip was painted with: its own entries, or — when the clip carries a scene (M5) — the
+       scene's layers and the entries it keeps, so a layer that lost its element is caught as well. */
     const edits = await film.page.evaluate(() => window.__filmOverrides?.() ?? []).catch(() => []);
     for (const clip of edits) {
       const fade = clip.fade ? [`fades ${[clip.fade[0] > 0 && `in ${fmt(clip.fade[0])}`, clip.fade[1] > 0 && `out ${fmt(clip.fade[1])}`].filter(Boolean).join(', ')}`] : [];
-      sounds.push(`✎ ${clip.id}  changed in Studio: ${[...fade, ...clip.overrides.map((o) => `${o.at} ${[o.text != null && 'text', o.t && 'moved', o.s != null && 'scaled', o.r != null && 'rotated', ...Object.keys(o.style ?? {})].filter(Boolean).join(', ')}`)].join(' · ')}`);
+      const hasScene = clip.overrides.some((o) => o.scene);
+      sounds.push(`✎ ${clip.id}  changed in Studio${hasScene ? ' (its scene)' : ''}: ${[...fade, ...clip.overrides.map((o) => `${o.at} ${[o.text != null && 'text', o.t && 'moved', o.s != null && 'scaled', o.r != null && 'rotated', ...Object.keys(o.style ?? {})].filter(Boolean).join(', ')}`)].join(' · ')}`);
       for (const o of clip.overrides) {
-        if (clip.drawn && !o.found) warnings.push(`${clip.id}: the person's change to ${o.at} finds nothing in ${clip.src} any more; keep that element (and its id) in the page, or drop the entry from the clip's overrides`);
+        if (!clip.drawn || o.found) continue;
+        /* the scene's own layer (M5) is not an entry of the clip's list: what is said about it is said about the scene */
+        warnings.push(o.scene
+          ? `${clip.id}: the scene's layer ${o.at} finds nothing in ${clip.src} any more; keep that element (and its id) in the page, or take that layer off the scene`
+          : `${clip.id}: the person's change to ${o.at} finds nothing in ${clip.src} any more; keep that element (and its id) in the page, or drop the entry from the clip's overrides`);
       }
     }
     return finish();

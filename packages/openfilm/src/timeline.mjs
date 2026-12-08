@@ -3,7 +3,7 @@
 // <audio> a sound for the mix. Where each plays and sits is what film-doc.mjs reads in the file, the same reading
 // Studio plays and exports by; how each looks is the file's own CSS. Track 0, the first <section>, is on top.
 import { MEDIA_RATE_MAX, MEDIA_RATE_MIN, autoCrossfadeFades, clipFade, clipSpan, clipTag, declarations, fadeGain, filmHead, fittedFade, keyframeBlocks, kindOf, mediaPlays, originOf, parseFilm, pictureRect, readFilmFile, sourceAt, sourceOf, speedAt, speedCurvePlayback, srcHref } from './film-doc.mjs';
-import { override, restore } from './overrides.mjs';
+import { paintList, restore, standsInFor } from './overrides.mjs';
 import { installEditApi, resolveAnim } from './edit-api.mjs';
 import { CAPTION_BASE_CSS, cueCss, cueLayout, cueNodes, readVtt, regionBox } from './captions.mjs';
 import { planRemapFrame } from './time-remap-frames.mjs';
@@ -1199,10 +1199,30 @@ async function loaded(c) {
 const clips = [];
 const sounds = [];
 
+/**
+ * Paint a clip's page: its own entries, or — when the clip carries a scene (M5) — the order the scene says.
+ *
+ * The list the scene's `keep` items count in is the clip's `overrides` **as the document holds it** — the same list the
+ * document's gate counts in — so a scene written against the document is painted as it was written. A preview's list
+ * stands in for it only when it holds the clip's entries in the same places (`standsInFor`): then the entries the
+ * scene keeps are the preview's, and the scene's layers are drawn either way. A list that does not stand in for it
+ * cannot be painted by the scene's order, so the scene is painted as the document wrote it.
+ *
+ * @param {object} c the clip @param {boolean} [preview] whether a preview's list is shown in place of the clip's own
+ */
+function paintClip(c, preview = false) {
+  const own = c.row?.overrides ?? c.overrides;
+  if (preview && c.preview) return paintList(c, c.preview, standsInFor(c.preview, own) ? c.preview : own);
+  return paintList(c, c.overrides, own);
+}
+
 /** A clip's timing, volume and placement from its film.html row (its source already loaded). */
 function settle(c, row, track, ti) {
   const where = `clip "${row.id}" (${row.src})`;
   c.row = row;
+  /* the clip's own attributes (its `data-*`, `aria-*` …): its scene (M5) is one of them, and the runtime paints the
+     clip by it (see paintClip) */
+  c.attrs = row.attrs;
   c.ti = ti;
   c.track = ti;
   c.at = row.at ?? 0;
@@ -1668,14 +1688,14 @@ async function drawClip(c, t, live, play, turn, coming, going) {
   if (!live) await pageLoaded(c);
   const local = sourceAt(c.span, t - c.at, c.row, c.native);
   c.win.filmHost?.time?.(local);
-  if (c.child.frameReadsOverrides) override(c, c.preview ?? c.overrides);
+  if (c.child.frameReadsOverrides) paintClip(c, true);
   /* a page's error says which clip and which of its own seconds, not only the film's t */
   try { await c.child.frame(local); }
   catch (e) { throw new Error(`clip "${c.id}" (${c.src}) at its ${Number(local.toFixed(3))}s: ${e?.message ?? e}`); }
   c.win.filmHost?.settle?.(local);
   if (!live) await mediaShown(c.win.document);
   c.drawn = true;
-  override(c, c.preview ?? c.overrides);
+  paintClip(c, true);
   held(c, local);
   /* drawn again once they are in: the page laid its frame out without them */
   if (!live && await overrideFonts(c)) {
@@ -1921,11 +1941,20 @@ function lookOf(c) {
     blend: css.mixBlendMode, clip: css.clipPath, filter: css.filter,
   };
 }
-/* for `look`: the person's tweaks inside pages, whether each still finds its element in the frames drawn, and fades */
-window.__filmOverrides = () => clips.filter((c) => (c.overrides?.length || c.fade) && !c.hidden).map((c) => ({
-  id: c.id, src: c.src, drawn: c.drawn, overrides: (c.overrides ?? []).map((o, i) => ({ ...o, found: Boolean(c.found[i]) })),
-  ...(c.fade ? { fade: clipFade(c.row) } : {}),
-}));
+/* for `look`: the person's tweaks inside pages, whether each still finds its element in the frames drawn, and fades.
+   What is said is the list that was painted: the clip's own entries, or — when the clip carries a scene (M5) — the
+   scene's layers and the entries it keeps, in the order the scene says. Each `found` is about that list. */
+window.__filmOverrides = () => clips.filter((c) => ((c.painted ?? c.overrides)?.length || c.fade) && !c.hidden).map((c) => {
+  const painted = c.painted ?? c.overrides ?? [];
+  /* the scene's own layers (M5): what is said about them is said about the scene, not about the clip's list */
+  const layers = new Set((c.paintedScene?.layers ?? []).map((layer) => layer.picture));
+  return {
+    id: c.id, src: c.src, drawn: c.drawn,
+    overrides: painted.map((o, i) => ({ ...o, found: Boolean(c.found[i]), ...(layers.has(o) ? { scene: true } : {}) }))
+      .filter((o) => o.at !== undefined),
+    ...(c.fade ? { fade: clipFade(c.row) } : {}),
+  };
+});
 
 /* ── for an editor: change the film in place, find what is under a point, show a tweak before it is kept ── */
 
@@ -2083,11 +2112,11 @@ async function cue(c, row, track, t, fresh) {
     if (!c.child) return;
     const local = sourceAt(span, t - at, row, c.native);
     c.win.filmHost?.time?.(local);
-    if (c.child.frameReadsOverrides) override(c, c.overrides);
+    if (c.child.frameReadsOverrides) paintClip(c);
     await c.child.frame(local);
     c.win.filmHost?.settle?.(local);
     c.drawn = true;
-    override(c, c.overrides);
+    paintClip(c);
     held(c, local);
   } finally { cueing.delete(c); }
 }
@@ -2228,7 +2257,7 @@ window.__filmEditor = {
     restore(c);
     c.preview = overrides ?? undefined;
     if (!c.drawn) return;
-    override(c, c.preview ?? c.overrides);
+    paintClip(c, true);
     if (c.local != null) held(c, c.local);
   },
   /** What is on top under the stage point (x, y) now: an element of a page, or a clip. */
