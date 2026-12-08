@@ -234,6 +234,8 @@ export function maskNotes(scene: GraphicScene, boxes: Readonly<Record<string, Ma
   const cutters = new Map<string, string[]>();
   for (const mask of masks) {
     const words = boxes[mask.id];
+    const text = mask.text;
+    if (!text) continue;
     if (!words) {
       notes.push(`“${mask.name}” is a text mask, but its place on the stage is not known: nothing is cut by it.`);
       continue;
@@ -248,7 +250,7 @@ export function maskNotes(scene: GraphicScene, boxes: Readonly<Record<string, Ma
         notes.push(`“${under.name}” carries a mask of its own, so the text mask “${mask.name}” does not cut it.`);
         continue;
       }
-      const css = textMaskCss(mask.text, box, words);
+      const css = textMaskCss(text, box, words);
       const long = css.find((one) => one.value.length > STYLE_VALUE_MAX);
       if (long) {
         notes.push(`The text mask “${mask.name}” is too long to be written into the document (${long.value.length} characters, the document takes ${STYLE_VALUE_MAX}): “${under.name}” is not cut.`);
