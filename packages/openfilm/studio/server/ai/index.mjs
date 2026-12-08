@@ -192,7 +192,8 @@ export function createAI({ emit, project, submit, cancel, now = () => Date.now()
     const landed = [];
     for (const file of files) {
       const make = typeof file?.make === 'string' ? file.make : '';
-      const media = MEDIA_FOLDER[make];
+      /* only a kind of its own: `toString` and the rest of the prototype are not kinds, whatever a lookup says */
+      const media = Object.hasOwn(MEDIA_FOLDER, make) ? MEDIA_FOLDER[make] : undefined;
       if (!media) throw new HttpError(400, `not a kind of thing Studio notes: ${make || '(none)'}`, { code: 'bad-made-kind' });
       if (typeof file?.path !== 'string' || !file.path) throw bad('a file path');
       landed.push({ path: await land(root, file.path, media), make });

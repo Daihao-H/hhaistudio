@@ -255,6 +255,23 @@ test('when noting is refused the file stays where it is, the task fails, and no 
   } finally { w.close(); }
 });
 
+test('a kind that only looks like one is refused before anything is copied into the project', async () => {
+  const w = world();
+  try {
+    const ready = await prepare(w.ai);
+    const { body: { taskId } } = await call(w.ai, 'POST', 'generate', { token: ready.body.token, projectId: 'p1', tabId: 'tab-a', inputs: { prompt: 'a fox' } });
+    const odd = join(w.outside, 'odd.png');
+    writeFileSync(odd, 'png');
+    /* every one of these is a key of Object.prototype, not a kind Studio notes */
+    for (const make of ['toString', 'constructor', 'hasOwnProperty', '__proto__', 'valueOf']) {
+      await assert.rejects(() => w.ai.settle(taskId, { files: [{ path: odd, make }] }), (e) => e.status === 400 && e.extra?.code === 'bad-made-kind', make);
+      assert.equal(existsSync(join(w.root, 'assets')), false, `nothing was copied in for ${make}`);
+    }
+    assert.deepEqual(await readMade(w.root), []);
+    assert.deepEqual(w.events.map((one) => one.type), ['ai-task'], 'and nothing was told');
+  } finally { w.close(); }
+});
+
 test('a run not gone on with is let go, and a project that is not there is refused before anything is made', async () => {
   const w = world();
   try {
