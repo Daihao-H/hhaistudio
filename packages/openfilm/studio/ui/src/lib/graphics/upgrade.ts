@@ -4,67 +4,57 @@
  * **What an old web layer is.** A page clip is a web page; its layers are that page's own elements, and what a
  * person changed in them is kept in the clip's `overrides` (`film.html`). There is no layer list on disk: the layers
  * are the page's DOM, and the changes to them are a flat list of selector-addressed patches. This module reads that
- * pair — the element and its patch — into one `GraphicLayer`, and the whole set into a `GraphicScene`.
+ * patch list — one entry per element — into one `GraphicLayer`, and the whole set into a `GraphicScene`.
  *
  * **Nothing is migrated on disk.** The scene is what the layers look like when they are read (a view), so an old
  * project opens exactly as it did, and what an agent writes in the old shape still reads. Writing a scene back gives
- * the old shape again (`sceneToOld`), so the two are one another's inverse for everything the model holds.
+ * the old shape again (`sceneToOld`), so the two are one another's inverse for everything the old structure has a
+ * place for.
  *
  * Pure: no DOM, no React.
  */
 import { defaultTransform } from '../animation/types.ts';
 import type { Transform } from '../animation/types.ts';
-import { appearanceOf } from './appearance.ts';
+import { APPEARANCE_KEYS, appearanceOf } from './appearance.ts';
+import { domInstructions, type DomInstruction } from './dom.ts';
+import { nameOf, styleRefOf } from './layers.ts';
 import type { GraphicAppearance, GraphicLayer, GraphicLayerType, GraphicScene, GraphicTarget, PinEdge, TextProps } from './scene.ts';
-import { upgradeText } from './typography.ts';
+import { TEXT_KEYS, upgradeText } from './typography.ts';
 
 /** The version the scene is written in. */
 export const SCENE_VERSION = 1;
 
 /**
- * One old web layer, as a page clip holds it: the element's address, what it shows, and the patch a person made
- * to it. This is the old structure the model is read from — the shape an agent writes and an old project holds.
+ * One old web layer, as a page clip holds it: one entry of the clip's `overrides`.
+ *
+ * This is the shape the runtime reads (`src/overrides.mjs`) and the shape the document gate checks
+ * (`film-doc.mjs`'s `OVERRIDE_FIELDS`): the element's address, the offset, the scale, the turn, a bag of CSS, the
+ * words, the picture, the editor's lock and the attributes written on the element.
  */
-export interface OldWebLayer {
-  /** The CSS selector of the element in the page. */
-  at: string;
-  /** Which match of the selector, from 1; absent = every match. */
-  n?: number;
-  /** What the layer is: words, a picture, a drawing, a box that paints, a group of them. */
-  kind: 'text' | 'image' | 'shape' | 'group' | 'box';
-  /** What the person calls it. */
-  label?: string;
-  /** The words it shows. */
-  text?: string;
-  /** The picture it draws (the file put in its place). */
-  resource?: string;
-  /** Its own CSS: the properties the page's own CSS does not hold. */
-  style?: Record<string, string | number>;
-  /** Its offset in px. */
-  t?: [number, number];
-  /** Its scale: one factor, or one per axis. */
-  s?: number | [number, number];
-  /** Its turn in degrees. */
-  r?: number;
-  /** Hidden by the person. */
-  hidden?: boolean;
-  /** Locked by the person. */
-  locked?: boolean;
-}
+export type OldWebLayer = DomInstruction;
 
 /** The layer's own address in a scene: its selector, with its match number. */
 export const layerIdOf = (target: GraphicTarget): string => (target.n != null ? `${target.at}#${target.n}` : target.at);
 
-/** What kind of layer an old layer becomes. */
-const typeOf = (kind: OldWebLayer['kind']): GraphicLayerType => (
-  kind === 'text' ? 'text'
-    : kind === 'image' ? 'image'
-      : kind === 'group' ? 'group'
-        : 'shape'
-);
+/**
+ * What kind of layer an old layer is.
+ *
+ * **The old structure does not say**: an override is a patch on an element, and the element's kind is the page's own
+ * business. What the patch says is enough to tell the kinds apart: the words it writes make it a text layer, the
+ * picture it puts in its place makes it an image, the words' own properties (the size, the family, the spacing) make
+ * it a text layer too — anything else is a shape.
+ */
+const typeOf = (old: OldWebLayer): GraphicLayerType => {
+  if (old.text != null) return 'text';
+  if (old.src != null) return 'image';
+  const style = old.style ?? {};
+  const textual = ['fontSize', 'fontFamily', 'fontWeight', 'letterSpacing', 'lineHeight', 'verticalAlign', 'textAlign', 'whiteSpace', 'writingMode'];
+  if (textual.some((key) => key in style)) return 'text';
+  return 'shape';
+};
 
 /** The scale of an old layer, as one factor per axis. */
-const scaleOf = (s: OldWebLayer['s'] | undefined): [number, number] => {
+const scaleOf = (s: OldWebLayer['s']): [number, number] => {
   if (Array.isArray(s)) return [s[0] ?? 1, s[1] ?? 1];
   if (typeof s === 'number' && s > 0) return [s, s];
   return [1, 1];
@@ -108,10 +98,31 @@ export function appearanceOfLayer(old: OldWebLayer): GraphicAppearance {
 }
 
 /**
+ * The style properties the model does **not** own: the layer's own CSS that says nothing the model holds.
+ *
+ * They are kept as they were, so a layer that is read and written back is the same layer — a rounded corner, a
+ * letter spacing the words do not set, a grid the page laid the element out in: none of it is the model's business,
+ * and none of it may be lost.
+ */
+const OWNED_KEYS = new Set<string>([...APPEARANCE_KEYS, ...TEXT_KEYS, 'opacity', 'visibility']);
+
+function extraOf(style: Record<string, string | number> | undefined): Record<string, string | number> | undefined {
+  if (!style) return undefined;
+  const out: Record<string, string | number> = {};
+  for (const [key, value] of Object.entries(style)) {
+    if (OWNED_KEYS.has(key)) continue;
+    out[key] = value;
+  }
+  return Object.keys(out).length ? out : undefined;
+}
+
+/**
  * One old web layer, read into the scene model.
  *
  * **The words, the transform and the picture are not lost**: the words become the layer's text, the offset, the
- * scale and the turn become its transform, and the picture it draws stays its resource.
+ * scale and the turn become its transform, and the picture it draws stays its resource. The layer's own **name** and
+ * the **look it wears** are read from the attributes on the element (`data-layer-name`, `data-layer-style`), and a
+ * layer that is hidden (its visibility) or locked comes back as it is.
  */
 export function upgradeLayer(old: OldWebLayer): GraphicLayer {
   const target: GraphicTarget = { at: old.at, ...(old.n != null ? { n: old.n } : {}) };
@@ -119,16 +130,20 @@ export function upgradeLayer(old: OldWebLayer): GraphicLayer {
   const layer: GraphicLayer = {
     id,
     target,
-    type: typeOf(old.kind),
-    name: old.label || id,
-    visible: old.hidden !== true,
-    locked: old.locked === true,
+    type: typeOf(old),
+    name: nameOf(old.attrs) ?? id,
+    visible: old.style?.visibility !== 'hidden',
+    locked: old.lock === true,
     transform: transformOf(old),
     appearance: appearanceOfLayer(old),
   };
   const text = upgradeText({ ...(old.text != null ? { text: old.text } : {}), ...(old.style ? { style: old.style } : {}) });
   if (text) layer.text = text;
-  if (old.resource) layer.resource = old.resource;
+  if (old.src) layer.resource = old.src;
+  const extra = extraOf(old.style);
+  if (extra) layer.extra = extra;
+  const ref = styleRefOf(old.attrs);
+  if (ref) layer.styleRef = ref;
   return layer;
 }
 
@@ -140,34 +155,17 @@ export function upgradeScene(olds: readonly OldWebLayer[]): GraphicScene {
 /**
  * A scene written back into the old structure: the layers as the page clip holds them.
  *
- * The scene keeps the parts the old structure has — the address, the words, the transform, the picture — and what
- * the old structure has no place for (a layer's own name, the responsive rules) is left out rather than invented.
+ * **What the old structure has a place for comes back**: the address, the offset, the scale, the turn, the look, the
+ * words, the picture, the hiding, the lock, the layer's own name and the look it wears (the last two as attributes on
+ * the element). What the old structure has **no place for** is left out rather than invented: the responsive rules
+ * and the template bindings — those live in the scene's own text (`serializeScene`).
+ *
+ * **One difference is known and stated**: a shadow read from a `box-shadow` or a `text-shadow` is written back as a
+ * `filter` chain, because that is the channel the model's own shadows are drawn in. The picture of a shadow therefore
+ * changes when a scene is written back. (Everything else is written back as it was read.)
  */
 export function sceneToOld(scene: GraphicScene): OldWebLayer[] {
-  return scene.layers.map((layer) => {
-    const { transform, text, resource, target } = layer;
-    const style: Record<string, string | number> = {};
-    if (layer.appearance.fill?.color) style.color = layer.appearance.fill.color;
-    if (layer.appearance.background?.color) style.backgroundColor = layer.appearance.background.color;
-    if (transform.opacity !== 1) style.opacity = transform.opacity;
-    const old: OldWebLayer = {
-      at: target?.at ?? layer.id,
-      ...(target?.n != null ? { n: target.n } : {}),
-      kind: layer.type === 'group' ? 'group' : layer.type === 'text' ? 'text' : layer.type === 'image' ? 'image' : 'shape',
-      ...(layer.name !== layer.id ? { label: layer.name } : {}),
-      ...(text ? { text: text.content } : {}),
-      ...(resource ? { resource } : {}),
-      ...(Object.keys(style).length ? { style } : {}),
-      ...(transform.x !== 0 || transform.y !== 0 ? { t: [transform.x, transform.y] as [number, number] } : {}),
-      ...(transform.scaleX !== 1 || transform.scaleY !== 1
-        ? { s: transform.uniformScale ? transform.scaleX : [transform.scaleX, transform.scaleY] as [number, number] }
-        : {}),
-      ...(transform.rotation !== 0 ? { r: transform.rotation } : {}),
-      ...(layer.visible ? {} : { hidden: true }),
-      ...(layer.locked ? { locked: true } : {}),
-    };
-    return old;
-  });
+  return domInstructions(scene);
 }
 
 /**
@@ -191,6 +189,7 @@ export function serializeScene(scene: GraphicScene): string {
     },
     ...(layer.text ? { text: { ...layer.text } } : {}),
     ...(layer.resource ? { resource: layer.resource } : {}),
+    ...(layer.extra ? { extra: { ...layer.extra } } : {}),
     ...(layer.styleRef ? { styleRef: layer.styleRef } : {}),
     ...(layer.responsive ? { responsive: { ...layer.responsive, pinEdges: [...layer.responsive.pinEdges] } } : {}),
     ...(layer.templateBindings ? { templateBindings: layer.templateBindings.map((b) => ({ ...b })) } : {}),
@@ -295,9 +294,16 @@ function readLayer(raw: unknown): GraphicLayer | null {
     if (text) layer.text = text;
   }
   if (typeof r.resource === 'string' && r.resource) layer.resource = r.resource;
+  if (r.extra && typeof r.extra === 'object' && !Array.isArray(r.extra)) {
+    const extra: Record<string, string | number> = {};
+    for (const [key, value] of Object.entries(r.extra as Record<string, unknown>)) {
+      if (typeof value === 'string' || (typeof value === 'number' && Number.isFinite(value))) extra[key] = value;
+    }
+    if (Object.keys(extra).length) layer.extra = extra;
+  }
   if (typeof r.styleRef === 'string' && r.styleRef) layer.styleRef = r.styleRef;
   if (r.responsive && typeof r.responsive === 'object' && !Array.isArray(r.responsive)) {
-    const resp = r.responsive as { pinToLayerId?: unknown; pinEdges?: unknown; pinToClipTime?: unknown };
+    const resp = r.responsive as { pinToLayerId?: unknown; pinEdges?: unknown; pinToClipTime?: unknown; clipTimeMs?: unknown };
     const pinEdges = Array.isArray(resp.pinEdges)
       ? resp.pinEdges.filter((e): e is PinEdge => e === 'top' || e === 'right' || e === 'bottom' || e === 'left' || e === 'center')
       : [];
@@ -305,6 +311,7 @@ function readLayer(raw: unknown): GraphicLayer | null {
       ...(typeof resp.pinToLayerId === 'string' ? { pinToLayerId: resp.pinToLayerId } : {}),
       pinEdges,
       pinToClipTime: resp.pinToClipTime === true,
+      ...(typeof resp.clipTimeMs === 'number' && Number.isFinite(resp.clipTimeMs) ? { clipTimeMs: resp.clipTimeMs } : {}),
     };
   }
   if (Array.isArray(r.templateBindings)) {
@@ -319,7 +326,9 @@ function readLayer(raw: unknown): GraphicLayer | null {
             ? [...b.value] as number[]
             : '') as string | number | boolean | readonly number[],
       }));
-    if (bindings.length) layer.templateBindings = bindings;
+    /* the field is kept as it was written, even when it is empty: a layer that was written with no binding is read
+       back with no binding, not with a field that appeared out of nowhere */
+    layer.templateBindings = bindings;
   }
   return layer;
 }

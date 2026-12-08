@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { TEMPLATE_FILE, readTemplates, removeTemplate, saveTemplate, templatesFile } from './graphic-templates.mjs';
+import { TEMPLATE_FILE, readStyles, readTemplates, removeStyle, removeTemplate, saveStyle, saveTemplate, templatesFile } from './graphic-templates.mjs';
 
 /** 一个空的工程文件夹。 */
 const root = () => mkdtempSync(join(tmpdir(), 'hhai-graphic-templates-'));
@@ -80,5 +80,67 @@ test('a template with no name is refused, and the refusal says what is wrong', (
       return true;
     });
     assert.deepEqual(readTemplates(dir), [], 'nothing was written');
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('a named style is stored in the project itself, and read back', () => {
+  const dir = root();
+  try {
+    const style = { strokes: [{ width: 4, style: 'solid', color: '#00ff00', position: 'center' }], shadows: [] };
+    saveStyle(dir, 'brand', style);
+    const read = readStyles(dir);
+    assert.ok(read.brand, 'the style is there, by its name');
+    assert.equal(read.brand.strokes[0].color, '#00ff00');
+    /* the style lives in the project’s own file, next to the templates */
+    const onDisk = JSON.parse(readFileSync(join(dir, '.film', 'graphic-templates.json'), 'utf8'));
+    assert.ok(onDisk.styles.brand, 'the file holds the styles too');
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('storing a template does not wipe the project’s styles', () => {
+  const dir = root();
+  try {
+    saveStyle(dir, 'brand', { strokes: [{ width: 4, color: '#00ff00' }], shadows: [] });
+    saveTemplate(dir, { name: 'Lower third', scene });
+    assert.ok(readStyles(dir).brand, 'the style is still there after a template was stored');
+    assert.equal(readTemplates(dir).length, 1);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('a style that is taken away is gone, and one that is not there changes nothing', () => {
+  const dir = root();
+  try {
+    saveStyle(dir, 'brand', { strokes: [{ width: 4, color: '#00ff00' }], shadows: [] });
+    assert.equal(removeStyle(dir, 'brand'), true);
+    assert.deepEqual(readStyles(dir), {});
+    assert.equal(removeStyle(dir, 'brand'), false, 'there is none to take away');
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('a style with no name, or no look, is refused, and the refusal says what is wrong', () => {
+  const dir = root();
+  try {
+    assert.throws(() => saveStyle(dir, '', { strokes: [{ width: 4, color: '#00ff00' }], shadows: [] }), (e) => {
+      assert.equal(e.code, 'bad-request');
+      return true;
+    });
+    assert.throws(() => saveStyle(dir, 'brand', { strokes: [], shadows: [] }), (e) => {
+      assert.equal(e.code, 'bad-request');
+      return true;
+    });
+    assert.deepEqual(readStyles(dir), {}, 'nothing was written');
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('a style that is not a style is no style', () => {
+  const dir = root();
+  try {
+    mkdirSync(join(dir, '.film'), { recursive: true });
+    writeFileSync(join(dir, TEMPLATE_FILE), JSON.stringify({
+      version: 1,
+      items: [],
+      styles: { good: { strokes: [{ width: 2, color: '#fff' }], shadows: [] }, empty: { strokes: [], shadows: [] }, bad: 'nope' },
+    }), 'utf8');
+    assert.deepEqual(Object.keys(readStyles(dir)), ['good'], 'only the entry that is a style is kept');
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });

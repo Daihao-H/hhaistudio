@@ -100,6 +100,12 @@ export interface GraphicLayer {
   text?: TextProps;
   /** The picture the layer draws (the file put in its place), when it draws one. */
   resource?: string;
+  /**
+   * The CSS the layer carried that **the model does not own** — the properties it says nothing about (a rounded
+   * corner, a letter spacing the words do not set). They are kept as they were, so a layer that is read and written
+   * back is the same layer; the model's own properties are written over them.
+   */
+  extra?: Record<string, string | number>;
   /** A named style this layer borrows (M4-7): several layers can share one look by name. */
   styleRef?: string;
   responsive?: GraphicResponsive;

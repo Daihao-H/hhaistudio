@@ -185,8 +185,14 @@ export function distributeItems(
 export interface AlignRequest {
   /** The film.html clip the layers live in. */
   clip: string;
-  /** That clip's `overrides` now. */
-  overrides?: readonly FilmOverride[];
+  /**
+   * That clip's `overrides` now.
+   *
+   * **It is not optional**: the whole change is written as one `overrides` property of the clip, so the list that is
+   * there now is what the change is made on — a list that is not known cannot be changed without losing the parts of
+   * it that are not about these layers.
+   */
+  overrides: readonly FilmOverride[];
   /** The layers to move. */
   items: readonly AlignItem[];
   /** The edge to align by. */
@@ -212,7 +218,9 @@ export function alignOps(request: AlignRequest): Op[] {
     ? distributeItems(request.items, request.axis)
     : alignItems(request.items, request.edge ?? 'left', request.reference ?? 'selection', request.frame, request.primaryId);
   if (!Object.keys(offsets).length) return [];
-  let overrides = request.overrides ?? [];
+  /* the list the change is made on has to be there: without it the write would drop every other patch of the clip */
+  if (!Array.isArray(request.overrides)) return [];
+  let overrides: readonly FilmOverride[] = request.overrides;
   for (const item of request.items) {
     const offset = offsets[item.id];
     if (!offset) continue;

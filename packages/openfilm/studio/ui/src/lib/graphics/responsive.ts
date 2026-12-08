@@ -90,6 +90,9 @@ export function pinOrder(layers: readonly ResponsiveLayer[]): { order: string[];
  *
  * A layer pinned on **both** sides of an axis is stretched with the layer it is pinned to (its edges stay put); a
  * layer pinned on one side only moves with it; a layer pinned on neither side of that axis stays where it is.
+ *
+ * **A cycle is reported, not followed**: the layers in it keep the boxes they have (a change to one of them is still
+ * that change, and nothing else), so nobody is moved twice and nothing drifts.
  */
 export function resolveResponsive(
   layers: readonly ResponsiveLayer[],
@@ -101,8 +104,11 @@ export function resolveResponsive(
   for (const [id, change] of Object.entries(changes)) {
     if (byId.has(id)) boxes[id] = { ...change.after };
   }
-  const { order } = pinOrder(layers);
+  const { order, cycles } = pinOrder(layers);
+  /* a cycle is **reported, not followed**: the layers in it keep the boxes they have, so nobody is moved twice */
+  const inCycle = new Set(cycles.flat());
   for (const id of order) {
+    if (inCycle.has(id)) continue;
     const layer = byId.get(id);
     const rules = layer?.responsive;
     const parentId = rules?.pinToLayerId;

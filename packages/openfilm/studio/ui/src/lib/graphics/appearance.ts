@@ -182,6 +182,16 @@ export function appearanceOf(style: Record<string, string | number> | undefined)
 /** The look of a layer with nothing in it: no fill, no stroke, no shadow. */
 export const EMPTY_APPEARANCE: GraphicAppearance = { strokes: [], shadows: [] };
 
+/**
+ * The style properties the look owns — the ones it reads a stroke or a shadow out of, plus the colour of the layer
+ * itself. A style property that is not in this list is not the model's business: it is kept as it was (the layer's
+ * `extra`), so reading a layer and writing it back does not lose it.
+ */
+export const APPEARANCE_KEYS: readonly string[] = [
+  'WebkitTextStroke', 'outline', 'outlineOffset', 'border', 'filter', 'textShadow', 'boxShadow',
+  'color', 'backgroundColor',
+];
+
 /** A new stroke, with the defaults of the old one. */
 export const newStroke = (overrides: Partial<GraphicStroke> = {}): GraphicStroke => ({ ...PLACED_STROKE_DEFAULT, ...overrides });
 
@@ -249,12 +259,19 @@ function drawn<T extends { enabled?: boolean }>(entry: T): boolean {
   return entry.enabled !== false;
 }
 
-/** The CSS a stroke draws: the first stroke is the element's own, the later ones are rings around it. */
+/**
+ * The CSS a stroke draws: the first stroke that is **drawn** is the element's own, the later ones are rings around it.
+ *
+ * The keys are the ones the runtime writes them as: **camelCase**, because the document gate only accepts a property
+ * in camelCase or a custom property (`film-doc.mjs`'s `STYLE_KEY`) — a key with a hyphen in it (`paint-order`) would
+ * make the whole `film.html` unreadable. The runtime turns camelCase back into the CSS spelling when it paints
+ * (`src/overrides.mjs`), so the picture is the same either way.
+ */
 function strokeCss(stroke: GraphicStroke, kind: AppearanceKind, first: boolean): string {
   const w = round(Math.max(0, stroke.width), 1);
   const style = stroke.style ?? 'solid';
   if (kind === 'text') {
-    if (first) return `WebkitTextStroke: ${w}px ${stroke.color}; paint-order: stroke fill`;
+    if (first) return `WebkitTextStroke: ${w}px ${stroke.color}; paintOrder: stroke fill`;
     /* a ring around the words: the same words drawn eight ways, the fill on top */
     const r = round(w, 1);
     const ring = [
@@ -265,7 +282,7 @@ function strokeCss(stroke: GraphicStroke, kind: AppearanceKind, first: boolean):
   }
   if (first) {
     const off = stroke.position === 'inside' ? -w : stroke.position === 'center' ? -w / 2 : 0;
-    return `outline: ${w}px ${style} ${stroke.color}; outline-offset: ${round(off, 1)}px`;
+    return `outline: ${w}px ${style} ${stroke.color}; outlineOffset: ${round(off, 1)}px`;
   }
   return `boxShadow: 0 0 0 ${w}px ${stroke.color}`;
 }
@@ -279,12 +296,18 @@ function shadowCss(shadow: GraphicShadow): string {
  * The plan: the entries of the look in the order they are drawn, each with the CSS it draws.
  *
  * Both the preview and the export are compiled from this one plan, so their order cannot drift apart.
+ *
+ * **The first stroke that is drawn is the one on the glyph** — not the one at the head of the array: a stroke that is
+ * switched off stays in the list (it can be switched on again) but is drawn as nothing, so the stroke drawn after it
+ * is the one on the glyph.
  */
 export function appearancePlan(appearance: GraphicAppearance, kind: AppearanceKind = 'shape'): AppearanceStep[] {
   const steps: AppearanceStep[] = [];
+  let drawnStrokes = 0;
   appearance.strokes.forEach((stroke, index) => {
     if (!drawn(stroke)) return;
-    steps.push({ kind: 'stroke', index, css: strokeCss(stroke, kind, index === 0) });
+    steps.push({ kind: 'stroke', index, css: strokeCss(stroke, kind, drawnStrokes === 0) });
+    drawnStrokes += 1;
   });
   appearance.shadows.forEach((shadow, index) => {
     if (!drawn(shadow)) return;
@@ -303,16 +326,25 @@ export function appearanceCss(appearance: GraphicAppearance, kind: AppearanceKin
   const shadows: string[] = [];
   for (const step of plan) {
     if (step.kind === 'shadow') { shadows.push(step.css); continue; }
-    const [head, ...rest] = step.css.split('; ');
-    const prop = (head ?? '').split(':')[0] ?? '';
-    const value = (head ?? '').slice(prop.length + 1);
-    out.push({ prop, value });
-    for (const extra of rest) {
-      const [p, ...v] = extra.split(':');
-      out.push({ prop: (p ?? '').trim(), value: v.join(':').trim() });
-    }
+    for (const { prop, value } of declarationsOf(step.css)) out.push({ prop, value });
   }
   if (shadows.length) out.push({ prop: 'filter', value: shadows.join(' ') });
+  return out;
+}
+
+/**
+ * The declarations one step draws: the property and what it is set to.
+ *
+ * The step is written as CSS (`prop: value; prop: value`), and what comes back is what the runtime writes into an
+ * element's style — the property in the spelling the runtime uses (camelCase), the value as it was written.
+ */
+function declarationsOf(css: string): { prop: string; value: string }[] {
+  const out: { prop: string; value: string }[] = [];
+  for (const part of css.split('; ')) {
+    const at = part.indexOf(':');
+    if (at < 0) continue;
+    out.push({ prop: part.slice(0, at).trim(), value: part.slice(at + 1).trim() });
+  }
   return out;
 }
 

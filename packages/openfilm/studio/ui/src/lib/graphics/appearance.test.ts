@@ -102,10 +102,35 @@ test('the preview’s instructions and the export’s steps are in the same orde
   /* and the preview's CSS draws them in that order: the strokes, then the shadows as one filter chain */
   const css = appearanceCss(twoStrokesTwoShadows, 'text');
   const props = css.map((d) => d.prop);
-  assert.deepEqual(props, ['WebkitTextStroke', 'paint-order', 'textShadow', 'filter']);
+  assert.deepEqual(props, ['WebkitTextStroke', 'paintOrder', 'textShadow', 'filter']);
   const filter = css.find((d) => d.prop === 'filter')!;
   assert.ok(filter.value.indexOf('drop-shadow(0px 8px 24px #00000073)') < filter.value.indexOf('drop-shadow(2px 2px 4px #00000033)'),
     'the first shadow in the list is the first in the chain — the outermost one');
+});
+
+test('the CSS is written the way the document gate accepts it: camelCase, no hyphen in a key', () => {
+  /* the gate only accepts a property in camelCase or a custom property (`film-doc.mjs`'s `STYLE_KEY`), so a key with
+     a hyphen in it would make the whole film.html unreadable */
+  for (const kind of ['text', 'shape'] as const) {
+    for (const declaration of appearanceCss(twoStrokesTwoShadows, kind)) {
+      assert.match(declaration.prop, /^(?:[a-zA-Z]{1,40}|--[A-Za-z0-9_-]{1,60})$/, `the key ${declaration.prop} is one the gate takes`);
+    }
+  }
+});
+
+test('a stroke that is switched off does not take the place of the one drawn on the glyph', () => {
+  /* the first stroke that is *drawn* is the one on the glyph — not the one at the head of the list */
+  const look: GraphicAppearance = {
+    strokes: [
+      { width: 2, style: 'solid', color: '#111111', position: 'center', enabled: false },
+      { width: 6, style: 'solid', color: '#ff0000', position: 'outside' },
+    ],
+    shadows: [],
+  };
+  const css = appearanceCss(look, 'text');
+  assert.deepEqual(css.map((d) => d.prop), ['WebkitTextStroke', 'paintOrder'],
+    'the stroke that is drawn is the one on the glyph, even though the other one is first in the list');
+  assert.equal(css[0]!.value, '6px #ff0000');
 });
 
 test('a shape’s strokes are drawn on the shape, the later ones around it', () => {
@@ -113,5 +138,5 @@ test('a shape’s strokes are drawn on the shape, the later ones around it', () 
   assert.ok(plan[0]!.css.startsWith('outline:'), 'the first stroke is the shape’s own outline');
   assert.ok(plan[1]!.css.startsWith('boxShadow:'), 'the second stroke is a ring around it');
   const css = appearanceCss(twoStrokesTwoShadows, 'shape');
-  assert.deepEqual(css.map((d) => d.prop), ['outline', 'outline-offset', 'boxShadow', 'filter']);
+  assert.deepEqual(css.map((d) => d.prop), ['outline', 'outlineOffset', 'boxShadow', 'filter']);
 });

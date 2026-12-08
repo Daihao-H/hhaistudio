@@ -5,23 +5,28 @@
  *   - an old layer's **words, its transform and its picture** are not lost when it is read into the scene;
  *   - the scene is **written down and read back**, and reading it again gives the same thing;
  *   - the old structure comes back out of the scene, so the two are one another's inverse.
+ *
+ * The old structure here is the **real** one: one entry of a page clip's `overrides` (the shape the runtime reads
+ * and the document gate checks), not a shape made up for the model.
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   SCENE_VERSION, layerIdOf, readScene, sceneToOld, serializeScene, upgradeLayer, upgradeScene, type OldWebLayer,
 } from './upgrade.ts';
+import type { GraphicScene } from './scene.ts';
 
 /** The old structure, as a page clip holds it: a page's own elements and what a person changed in them. */
 const olds: OldWebLayer[] = [
   {
-    at: '#title', kind: 'text', label: 'Main title', text: 'Hello there',
+    at: '#title', text: 'Hello there',
     style: { fontSize: '64px', color: '#ffffff', letterSpacing: '2px' },
     t: [12, -8], s: 1.5, r: 15,
+    attrs: { 'data-layer-name': 'Main title' },
   },
-  { at: 'body > p', n: 2, kind: 'text', text: 'Second one', style: { opacity: 0.4 } },
-  { at: '.logo', kind: 'image', resource: 'assets/logo.png', style: { borderRadius: '8px' } },
-  { at: '#card', kind: 'box', hidden: true, locked: true, style: { backgroundColor: '#101010' } },
+  { at: 'body > p', n: 2, text: 'Second one', style: { opacity: 0.4 } },
+  { at: '.logo', src: 'assets/logo.png', style: { borderRadius: '8px' } },
+  { at: '#card', style: { backgroundColor: '#101010', visibility: 'hidden' }, lock: true },
 ];
 
 test('the old layers are read into the scene: the words, the transform and the picture are not lost', () => {
@@ -33,7 +38,7 @@ test('the old layers are read into the scene: the words, the transform and the p
   assert.equal(title.id, '#title');
   assert.equal(title.target?.at, '#title');
   assert.equal(title.type, 'text');
-  assert.equal(title.name, 'Main title');
+  assert.equal(title.name, 'Main title', 'the name the page keeps on the element is the layer’s name');
   assert.equal(title.text?.content, 'Hello there');
   assert.equal(title.text?.fontSize, 64);
   assert.equal(title.text?.letterSpacing, 2);
@@ -61,6 +66,13 @@ test('the old layers are read into the scene: the words, the transform and the p
   assert.equal(scene.layers[3]!.type, 'shape');
 });
 
+test('the CSS the model does not own is kept as it was', () => {
+  const scene = upgradeScene(olds);
+  /* a rounded corner is not the model's business — but it may not be lost either */
+  assert.deepEqual(scene.layers[2]!.extra, { borderRadius: '8px' });
+  assert.equal(scene.layers[0]!.extra, undefined, 'a layer whose CSS is all the model’s own has nothing else');
+});
+
 test('the scene is written down and read back, and reading it again gives the same thing', () => {
   const scene = upgradeScene(olds);
   const text = serializeScene(scene);
@@ -69,6 +81,26 @@ test('the scene is written down and read back, and reading it again gives the sa
   /* reading is idempotent: the text of the text is the same text */
   assert.equal(serializeScene(back), text);
   assert.deepEqual(readScene(serializeScene(back)), back);
+});
+
+test('a scene with rules and bindings is read back the same way', () => {
+  /* the two things the model holds that the old structure has no place for: the responsive rules (with the layer's
+     own place in the clip's time) and the template bindings. Both are written down and read back. */
+  const scene: GraphicScene = {
+    ...upgradeScene(olds),
+    layers: [
+      {
+        ...upgradeScene(olds).layers[0]!,
+        responsive: { pinToLayerId: '#card', pinEdges: ['left', 'top'], pinToClipTime: true, clipTimeMs: 1500 },
+        templateBindings: [],
+      },
+      ...upgradeScene(olds).layers.slice(1),
+    ],
+  };
+  const back = readScene(serializeScene(scene));
+  assert.deepEqual(back, scene, 'the rules and the bindings come back as they were written');
+  assert.equal(back.layers[0]!.responsive?.clipTimeMs, 1500, 'the layer’s own place in the clip’s time is kept');
+  assert.deepEqual(back.layers[0]!.templateBindings, [], 'a layer written with no binding is read back with no binding');
 });
 
 test('the scene is written down in one order, so the same scene always writes the same text', () => {
@@ -88,10 +120,19 @@ test('the old structure comes back out of the scene: what the model holds is wha
   assert.deepEqual(back[0]!.t, [12, -8]);
   assert.equal(back[0]!.s, 1.5);
   assert.equal(back[0]!.r, 15);
+  assert.equal(back[0]!.attrs?.['data-layer-name'], 'Main title', 'the name is on the element, as it was');
   assert.equal(back[1]!.n, 2);
-  assert.equal(back[2]!.resource, 'assets/logo.png');
-  assert.equal(back[3]!.hidden, true);
-  assert.equal(back[3]!.locked, true);
+  assert.equal(back[2]!.src, 'assets/logo.png');
+  assert.equal(back[2]!.style?.borderRadius, '8px', 'the CSS the model does not own is written back as it was');
+  assert.equal(back[3]!.lock, true);
+  assert.equal(back[3]!.style?.visibility, 'hidden');
+  /* what is written back is the shape the runtime reads — nothing else */
+  for (const entry of back) {
+    for (const key of Object.keys(entry)) {
+      assert.ok(['at', 'n', 't', 's', 'r', 'style', 'text', 'src', 'lock', 'attrs'].includes(key),
+        `${key} is one the runtime reads`);
+    }
+  }
 });
 
 test('a file that is not a scene is no scene, and nothing is thrown at the reader', () => {
@@ -105,7 +146,7 @@ test('a file that is not a scene is no scene, and nothing is thrown at the reade
 });
 
 test('one old layer is read on its own, and the model holds what it said', () => {
-  const layer = upgradeLayer({ at: '#x', kind: 'shape', style: { outline: '2px solid #ff0000' } });
+  const layer = upgradeLayer({ at: '#x', style: { outline: '2px solid #ff0000' } });
   assert.equal(layer.id, '#x');
   assert.equal(layer.appearance.strokes.length, 1);
   assert.equal(layer.appearance.strokes[0]!.color, '#ff0000');

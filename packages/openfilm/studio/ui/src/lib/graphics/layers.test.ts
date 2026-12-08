@@ -11,7 +11,7 @@ import assert from 'node:assert/strict';
 import { graphicLayer, graphicScene } from '../testing/fixtures.ts';
 import {
   NAME_ATTR, STYLE_ATTR, maskCssFor, maskedLayers, nameOf, renamePatch, resolveStyles, stylePatch, styleRefOf,
-  textMaskCss, textMaskSvg,
+  textMaskSvg,
 } from './layers.ts';
 import { nextOverrides } from '../film-overrides.ts';
 import { domInstructions } from './dom.ts';
@@ -82,17 +82,24 @@ test('the text mask shows only what is under the words', () => {
   assert.deepEqual(maskCssFor(empty, 'title', { x: 0, y: 0, w: 400, h: 200 }), {});
 });
 
-test('the export takes the same mask as the preview: the CSS the mask is, in the same words', () => {
+test('the mask is in the instructions: the preview and the export are the same declarations', () => {
+  /* the export of a page clip is the page rendered by a browser: the same declarations are what it draws — so the
+     mask has to be in the instructions the runtime paints, not only in a function nobody calls */
   const scene = graphicScene([
     graphicLayer('photo', { type: 'image' }),
-    graphicLayer('title', { type: 'text', text: { content: 'Hello' } }),
+    graphicLayer('title', { type: 'text', text: { content: 'Hello' }, appearance: { strokes: [], shadows: [], textMask: true } }),
   ]);
-  const preview = maskCssFor(scene, 'title', { x: 0, y: 0, w: 400, h: 200 });
-  /* the export of a page clip is the page rendered by a browser: the same declarations are what it draws */
-  const exported = textMaskCss({ content: 'Hello' }, { x: 0, y: 0, w: 400, h: 200 });
-  assert.deepEqual(preview.photo, exported);
-  /* and the mask is a property the runtime paints */
-  const instructions = domInstructions(scene);
+  const box = { x: 0, y: 0, w: 400, h: 200 };
+  const instructions = domInstructions(scene, { title: box });
   assert.equal(instructions.length, 2);
-  assert.equal(instructions[0]!.at, 'photo');
+  const photo = instructions[0]!;
+  assert.equal(photo.at, 'photo');
+  /* the layer under the words is cut by them */
+  assert.ok(photo.style?.maskImage, 'the layer under the text is given the mask');
+  assert.equal(photo.style?.maskImage, maskCssFor(scene, 'title', box).photo![0]!.value,
+    'the mask in the instructions is the mask the scene holds');
+  assert.equal(photo.style?.maskSize, '100% 100%');
+  assert.equal(photo.style?.maskRepeat, 'no-repeat');
+  /* the mask layer itself is not cut */
+  assert.equal(instructions[1]!.style?.maskImage, undefined);
 });

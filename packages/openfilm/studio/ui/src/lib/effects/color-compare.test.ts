@@ -211,6 +211,11 @@ test('a clip the player itself refuses has no frame to name, and nothing is thro
   assert.doesNotThrow(() => compareFrameMs(edge, 3000, 10.010));
   assert.equal(compareFrameMs(edge, 3000, 10.010), null,
     'asked with the rounded length: no frame — the player refuses such a clip too');
+  /* and the player does refuse it: the same length, the same clip — the player's own check on a speed curve's last
+     point (`film-doc.mjs`, `clipSpan`) compares that point with the length it is given */
+  assert.throws(() => clipSpan(edge as never, 10.010 as never),
+    /speedCurve last point has to be before the clip's source end/,
+    'the player refuses the same clip for the same reason — the two agree');
 });
 
 test('the scope frame source never throws, whatever the clip says (I-M3-8-03)', () => {

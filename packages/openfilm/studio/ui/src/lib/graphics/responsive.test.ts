@@ -75,6 +75,9 @@ test('a cycle of pins is reported, not followed', () => {
   /* and the resolution does not loop: it answers */
   const boxes = resolveResponsive(layers, { a: { before: { x: 0, y: 0, w: 10, h: 10 }, after: { x: 5, y: 0, w: 10, h: 10 } } });
   assert.equal(Object.keys(boxes).length, 2);
+  /* the layers in the cycle keep the boxes they have: the change to `a` is that change, and nothing else */
+  assert.deepEqual(boxes.a, { x: 5, y: 0, w: 10, h: 10 }, 'the layer that was changed moved once — not twice');
+  assert.deepEqual(boxes.b, { x: 0, y: 0, w: 10, h: 10 }, 'the layer in the cycle did not follow the cycle');
 });
 
 test('the resolution does not drift: resolving the same change twice gives the same boxes', () => {

@@ -107,3 +107,17 @@ test('an alignment that moves nothing is no write at all', () => {
   });
   assert.deepEqual(ops, [], 'nothing moved: nothing is written');
 });
+
+test('an alignment without the clip’s own list of overrides writes nothing', () => {
+  /* the whole change is written as the clip’s `overrides`: without the list that is there now, the write would drop
+     every other patch of that clip — so nothing is written at all */
+  const ops = alignOps({
+    clip: 'page1',
+    overrides: undefined as never,
+    items: [item('a', 100, 50, 100, 40), item('b', 300, 50, 100, 40)],
+    edge: 'left',
+    reference: 'frame',
+    frame,
+  });
+  assert.deepEqual(ops, [], 'the list of the clip is not known: nothing is written over it');
+});

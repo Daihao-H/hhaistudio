@@ -6,9 +6,11 @@
  * remembers for the session.
  *
  * **A look several layers share** is a **named style**: the layers that wear it name it, and the style itself is
- * held in the project (with the templates). The layers keep the *name*, not a copy of the look, so changing the
- * style changes every layer that wears it — that is what "reused" means here. A layer whose style is resolved is
- * written out as the CSS the runtime paints, so the page never has to know about styles at all.
+ * held in the project — in the project's own editor state, next to the templates
+ * (`src/graphic-templates.mjs`: `.film/graphic-templates.json`'s `styles` section). The layers keep the *name*, not a
+ * copy of the look, so changing the style changes every layer that wears it — that is what "reused" means here. A
+ * layer whose style is resolved is written out as the CSS the runtime paints, so the page never has to know about
+ * styles at all.
  *
  * **The text that masks what is under it**: a text layer marked as a mask shows the layers under it **only inside
  * the shape of the words**. The mask is an SVG the text draws, given to the layers under it as `mask-image`. The

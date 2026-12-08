@@ -4,10 +4,15 @@
  * The adaptation is checked against **the runtime's own code** (`src/overrides.mjs`), not against a stand-in: the
  * instructions the scene compiles to are put on a fake element by the very function the player uses, and what the
  * element ends up carrying is read back. So the test says what the browser will do, not what a copy of it would do.
+ *
+ * And it is checked against **the document's own gate** (`src/film-doc.mjs`): what the scene writes back has to be a
+ * `film.html` the project can open again — a property name the gate does not take would make the whole file
+ * unreadable.
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { override } from '../../../../../src/overrides.mjs';
+import { readFilm } from '../../../../../src/film-doc.mjs';
 import { domInstructions, layerInstruction, layerStyle } from './dom.ts';
 import { upgradeScene, type OldWebLayer } from './upgrade.ts';
 
@@ -47,8 +52,8 @@ const fakeClip = (elements: Record<string, unknown[]>) => ({
 
 test('a scene is compiled into the instructions the runtime reads', () => {
   const olds: OldWebLayer[] = [
-    { at: '#title', kind: 'text', text: 'Hello there', style: { color: '#ffffff', fontSize: '64px' }, t: [10, 20], s: 2, r: 30 },
-    { at: '.logo', kind: 'image', resource: 'assets/logo.png' },
+    { at: '#title', text: 'Hello there', style: { color: '#ffffff', fontSize: '64px' }, t: [10, 20], s: 2, r: 30 },
+    { at: '.logo', src: 'assets/logo.png' },
   ];
   const scene = upgradeScene(olds);
   const instructions = domInstructions(scene);
@@ -64,7 +69,7 @@ test('a scene is compiled into the instructions the runtime reads', () => {
 
 test('the instructions put the layer on the element, the way the player does it', () => {
   const scene = upgradeScene([
-    { at: '#title', kind: 'text', text: 'Hello there', style: { color: '#ffffff', fontSize: '64px' }, t: [10, 20], s: 2, r: 30 },
+    { at: '#title', text: 'Hello there', style: { color: '#ffffff', fontSize: '64px' }, t: [10, 20], s: 2, r: 30 },
   ]);
   const { element, props } = fakeElement('h1', 'Old words');
   const clip = fakeClip({ '#title': [element] });
@@ -79,7 +84,7 @@ test('the instructions put the layer on the element, the way the player does it'
 });
 
 test('the element keeps what the scene did not say: a layer with nothing to say is not painted at all', () => {
-  const scene = upgradeScene([{ at: '#plain', kind: 'shape' }]);
+  const scene = upgradeScene([{ at: '#plain' }]);
   const { element, props } = fakeElement('div');
   const clip = fakeClip({ '#plain': [element] });
   override(clip as never, domInstructions(scene) as never);
@@ -92,7 +97,7 @@ test('the element keeps what the scene did not say: a layer with nothing to say 
 
 test('the CSS of a layer is the look and the words, and nothing else', () => {
   const scene = upgradeScene([
-    { at: '#title', kind: 'text', text: 'Hi', style: { color: '#ff0000', fontSize: '40px', letterSpacing: '2px', lineHeight: '1.5' } },
+    { at: '#title', text: 'Hi', style: { color: '#ff0000', fontSize: '40px', letterSpacing: '2px', lineHeight: '1.5' } },
   ]);
   const style = layerStyle(scene.layers[0]!);
   assert.equal(style.color, '#ff0000');
@@ -103,10 +108,55 @@ test('the CSS of a layer is the look and the words, and nothing else', () => {
 });
 
 test('a hidden layer is hidden the way the old structure hides one: with visibility', () => {
-  const scene = upgradeScene([{ at: '#gone', kind: 'shape', hidden: true }]);
+  const scene = upgradeScene([{ at: '#gone', style: { visibility: 'hidden' } }]);
   const { element, props } = fakeElement('div');
   const clip = fakeClip({ '#gone': [element] });
   override(clip as never, domInstructions(scene) as never);
   assert.equal(props.size, 1);
   assert.equal(props.get('visibility')?.value, 'hidden');
+});
+
+test('what the scene writes back is a film.html the document gate accepts', () => {
+  /* the gate only takes a property in camelCase or a custom property, and only the fields the runtime reads: a
+     property name with a hyphen in it would make the whole project unreadable */
+  const scene = upgradeScene([
+    {
+      at: '#title', text: 'Hello there',
+      style: { color: '#ffffff', fontSize: '64px', outline: '2px solid #ff0000', outlineOffset: '-2px' },
+      t: [10, 20], s: 2, r: 30,
+      attrs: { 'data-layer-name': 'Main title' },
+      lock: true,
+    },
+    { at: '.logo', src: 'assets/logo.png', style: { borderRadius: '8px' } },
+  ]);
+  const instructions = domInstructions(scene);
+  const film = {
+    stage: { w: 1920, h: 1080 },
+    tracks: [{ clips: [{ src: 'scenes/page.html', overrides: instructions }] }],
+  };
+  const { problems } = readFilm(film);
+  assert.deepEqual(problems, [], 'the scene written back opens as a film.html again');
+});
+
+test('a text mask cuts the layers under it: the mask is in the instructions', () => {
+  /* the mask is drawn where the words are, so it needs the box of the mask layer on the stage */
+  const scene = upgradeScene([
+    { at: '.photo', style: { backgroundColor: '#333333' } },
+    { at: '#title', text: 'Hello there', style: { fontSize: '64px' } },
+  ]);
+  scene.layers[1]!.appearance.textMask = true;
+  const boxes = { '#title': { x: 0, y: 0, w: 200, h: 100 } };
+  const instructions = domInstructions(scene, boxes);
+  const photo = instructions.find((one) => one.at === '.photo')!;
+  assert.ok(photo.style?.maskImage, 'the layer under the mask is cut by the words');
+  assert.match(String(photo.style?.maskImage), /^url\("data:image\/svg\+xml,/);
+  assert.equal(photo.style?.maskSize, '100% 100%');
+  assert.equal(photo.style?.maskRepeat, 'no-repeat');
+  /* the mask layer itself is not cut */
+  const title = instructions.find((one) => one.at === '#title')!;
+  assert.equal(title.style?.maskImage, undefined);
+
+  /* without the box there is no shape to cut with: nothing is cut */
+  const without = domInstructions(scene);
+  assert.equal(without.find((one) => one.at === '.photo')!.style?.maskImage, undefined);
 });
