@@ -272,6 +272,23 @@ test('a kind that only looks like one is refused before anything is copied into 
   } finally { w.close(); }
 });
 
+test('a file the engine says it made but is not there ends the task, and says why', async () => {
+  const w = world();
+  try {
+    const ready = await prepare(w.ai);
+    const { body: { taskId } } = await call(w.ai, 'POST', 'generate', { token: ready.body.token, projectId: 'p1', tabId: 'tab-a', inputs: { prompt: 'a fox' } });
+    await assert.rejects(
+      () => w.ai.settle(taskId, { files: [{ path: join(w.outside, 'never-written.png'), make: 'image' }] }),
+      (e) => e instanceof HttpError && e.status === 400 && e.extra?.code === 'bad-made-file',
+    );
+    const task = w.ai.tasks.get(taskId);
+    assert.equal(task?.state, 'failed', 'not left running for ever');
+    assert.match(task?.error ?? '', /no such file or directory|ENOENT/i);
+    assert.deepEqual(w.events.map((one) => [one.type, one.task?.state]), [['ai-task', 'queued'], ['ai-task', 'failed']], 'the pages are told, and no result is');
+    assert.deepEqual(await readMade(w.root), []);
+  } finally { w.close(); }
+});
+
 test('a run not gone on with is let go, and a project that is not there is refused before anything is made', async () => {
   const w = world();
   try {

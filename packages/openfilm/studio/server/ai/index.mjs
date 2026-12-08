@@ -196,7 +196,15 @@ export function createAI({ emit, project, submit, cancel, now = () => Date.now()
       const media = Object.hasOwn(MEDIA_FOLDER, make) ? MEDIA_FOLDER[make] : undefined;
       if (!media) throw new HttpError(400, `not a kind of thing Studio notes: ${make || '(none)'}`, { code: 'bad-made-kind' });
       if (typeof file?.path !== 'string' || !file.path) throw bad('a file path');
-      landed.push({ path: await land(root, file.path, media), make });
+      let where;
+      try {
+        where = await land(root, file.path, media);
+      } catch (why) {
+        /* the file it says it made is not there, or cannot be brought in: the task is over and says why, not left running */
+        await fail(taskId, why);
+        throw new HttpError(400, `a file it made could not be brought into the project: ${/** @type {any} */ (why)?.message ?? why}`, { code: 'bad-made-file' });
+      }
+      landed.push({ path: where, make });
     }
     /* 2. noted; a refusal leaves the files where they are and fails the task */
     /** @type {object[]} */
