@@ -175,3 +175,42 @@ M5 的做法：**先给文档一个新的、能无损承载模型的通道（新
 ### 6.6 重复地址
 
 旧列表里两条条目指向同一地址 → 场景里就是两个图层（同 id），各写各的画面，按 `paint` 顺序绘制（后者胜），**不丢**。`writeScene` 不做「按地址合并」，因此不存在 M4 `writeBackOf` 里 `index` 只留第一条、另一条被静默丢掉的问题。
+
+### 6.7 通道校验边界与拒绝清单（2026-12-09 补，独立复核 #1 的 D/E/F）
+
+- **通道只校验「编辑器完全读不回来的东西」**：`id`（非空字符串）、`target.at`（非空字符串）、`target.n`（正整数）、`attrs` 值（字符串或 `null`）、`extra` 值（字符串或有限数）。外观、文字、响应式规则仍由编辑器读，通道**不重复校验**——一段被闸门接受的段落，编辑器能整段读回。
+- **拒绝清单取并集**：`pictureRefusals` 对每个读到的图层都跑；`paint` 校验在每层都读到时（`read.whole`）才跑。一次把话说完，不让人修完一处又撞下一处。
+- **层级命名用场景里的原始下标**：每层带 `index`，拒绝文案写 `layers[3] (#id)` 用的是场景里的位置，不是「读到的第几个」。
+- **整段容量按字节**：`new TextEncoder().encode(text).length`（不是字符数）；拒绝文案带 `unit`（默认 `characters`，整段是 `bytes`）。
+
+### 6.8 写回：重复地址按出现次序配对（阻断 B 的修法）
+
+`writeScene` 用 `layerIndexesOfKey`（地址 → 下标数组）+ `placeOfHeld`（第 k 条同址条目 ↔ 场景里第 k 个同址图层）配对，不再「每个地址只记第一个图层」。`[twin, hand, twin]` 写回后画出来仍是 `[twin, hand, twin]`。
+
+### 6.9 外观编译：`values` 是唯一真相（阻断 A 的修法）
+
+`appearance.ts` 的 `compile` 删掉收尾的「已有属性就跳过」循环，`declarations` 直接由 `values`（按属性 join 后的值）产出：同通道的环与阴影在同一个值里，两个都画。`exportSteps` 走同一个 `compile`，语义不改（step 仍是「该条目自己画的 CSS」，同属性的 step 不合并）。
+
+### 6.10 画面蒙版不预裁（应修 C）
+
+`scenePictures` 传 `Number.POSITIVE_INFINITY`，蒙版不再被 `maskFits` 预裁后跳过 + note；写不下由通道拒绝。`sceneNotes` 用同一口径（`whole = Number.POSITIVE_INFINITY`），不谎报「未画」。
+
+### 6.11 引擎：绘制列表与 `keep` 基准
+
+- 运行时实际绘制的列表 = `graphicSceneList(scene, clip.overrides)`；`window.__filmOverrides` 报告的也是它，`look` 的告警按它说。
+- **`keep` 的基准永远是文档里的 `clip.overrides`**。预览列表（`c.preview`）只有在 `standsInFor(list, own)`（同长且逐位 `at` 相同）时才顶替基准；否则按文档所写绘制——绝不把 `keep` 指到别的条目。
+- `drawnListOf(clip)`（`studio/server/film.mjs`）是「运行时实际绘制的列表」的一份函数，`pageClipLook` 与 `clipPoster` 共用；缩略图（`pageframes.mjs`）用运行时 `paintList`。
+
+### 6.12 导出：拒绝与列表对齐
+
+- **导出前拒绝**：`refuseScene(root)` 在 `start` 与 `startAll` 入队前调用；三条路径——闸门 problems 兜底 / 文档可读时逐片段复算 / 文档读不出时自带标记读取器取片段（闸门已让 `value`/`doc` 为 null）。消息 = `refusalText` 清单，经 `ExportError` → `ExportCenter` 报错区原样显示（**用户可见**）。
+- **导出自己造的列表必须重指**：`withFade`（fade 放第 0 位）与 `sourceClipFilm`（去掉 fade）用 `sceneAttrsFor(clip, to)` 按对象同一性把 `paint` 的 `keep` 重新指向新列表；找不到的条目抛 `ExportError`，不画别的条目。
+- **读法复用闸门**：`markup` / `srcPath` 从 `src/film-doc.mjs` 导出，导出侧不再自带一份标记读取器（去掉重复实现与 `<style>`/`<script>` 原文误读的隐患）。
+
+### 6.13 本轮如实登记的遗留（不掩盖）
+
+- `kind: 'project'`（打包工程本身、不渲染画面）**一律拒绝**（按「导出前明确拒绝」的字面口径；改一行即可豁免）。
+- 预览 API `timeline.preview(id, overrides)` 只能带列表、不能带新 section → 面板无法预览「场景图层本身的改动」；本轮只做 `standsInFor` 守卫，不扩 API（面板里程碑的遗留项）。
+- `studio/ui/src/lib/dropped-overrides.ts` 不认识 `data-graphic-scene`：Agent 整份重写 `film.html` 时可能静默丢掉整段。
+- `exportSteps` 的 step 是该条目自己的 CSS（同属性的 step 不合并）；接 ffmpeg 步骤导出时须按 `appearanceCss` 的方式合并。
+- `writeScene` / `sceneOfClip` / `readSceneSection` 仍无生产调用方（写回不接生产，Q-M4-② 仍开放）。
