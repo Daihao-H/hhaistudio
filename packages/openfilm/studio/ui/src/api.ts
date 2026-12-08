@@ -665,7 +665,7 @@ export const api = {
   ),
   /* a task run again: the server makes a new task out of the old one's own card and what is asked now
      (the server keeps no inputs of its own, so they travel with the ask) */
-  aiRetryTask: (taskId: string, body: { inputs: Record<string, unknown>; platform?: string; refs?: string[] }) => call<{ taskId: string }>(
+  aiRetryTask: (taskId: string, body: { inputs: Record<string, unknown>; platform?: string; refs?: string[]; seed?: number; seedStep?: number }) => call<{ taskId: string }>(
     `ai/tasks/${encodeURIComponent(taskId)}/retry`, { method: 'POST', json: body },
   ),
   /* ── the prompt assistant (方案一 组 E; studio/server/ai/prompt.mjs): the server answers with a code, and the page
