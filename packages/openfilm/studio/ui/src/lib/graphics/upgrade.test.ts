@@ -184,6 +184,42 @@ test('the write-back keeps the entries the scene does not model', () => {
   assert.deepEqual(back[2], { at: '#hand-made', attrs: { class: 'x' } }, 'the entry the scene does not model is kept');
 });
 
+test('the write-back keeps the list in its order — the runtime applies the entries in order', () => {
+  /* the runtime paints the entries in the order they stand in, and the later one wins on an element two of them name
+     (`src/overrides.mjs`): moving an entry would change the picture, so the list is rebuilt in place */
+  const current: OldOverride[] = [
+    { at: '.logo', style: { color: '#aaaaaa' } },
+    { at: 'img.logo', style: { color: '#bbbbbb' } },
+    { fade: [0.5, 0.25] },
+  ];
+  const scene = upgradeScene([{ at: 'img.logo', style: { color: '#bbbbbb' } }]);
+  const back = writeBack(scene, current);
+  assert.deepEqual(back.map((one) => (one as OldWebLayer).at ?? '(own)'), ['.logo', 'img.logo', '(own)'],
+    'the entries keep their places');
+  assert.deepEqual(back[1], { at: 'img.logo', style: { color: '#bbbbbb' } }, 'and the one the scene models is written in place');
+});
+
+test('the write-back keeps the list in its order, and the picture does not change', () => {
+  /* the same element named by two selectors: the later entry wins, so a write-back that moved one of them would
+     change the colour that is painted */
+  const current: OldOverride[] = [
+    { at: '.logo', style: { color: '#aaaaaa' } },
+    { at: 'img.logo', style: { color: '#bbbbbb' } },
+  ];
+  const scene = upgradeScene([{ at: 'img.logo', style: { color: '#bbbbbb' } }]);
+  const back = writeBack(scene, current);
+  assert.deepEqual(back.map((one) => (one as OldWebLayer).at), ['.logo', 'img.logo']);
+  const paint = (list: readonly OldOverride[]): string | undefined => {
+    let color: string | undefined;
+    for (const entry of list) {
+      const value = (entry as OldWebLayer).style?.color;
+      if (value != null) color = String(value);
+    }
+    return color;
+  };
+  assert.equal(paint(back), paint(current), 'the colour that is painted does not change');
+});
+
 test('the list stays within what the document takes, and the film still opens', () => {
   /* the document takes at most 200 overrides in one clip, and the clip’s own entry is one of them: the layers that do
      not fit are the last ones, and the list the write-back returns is one the document accepts */
@@ -213,4 +249,30 @@ test('what the write-back leaves out is said', () => {
   const notes = writeNotesOf(scene);
   assert.ok(notes.some((note) => /has no address/.test(note)), 'the layer that is not painted is said');
   assert.ok(notes.some((note) => /words of/.test(note)), 'the words that are not written are said');
+});
+
+test('the notes do not say a layer lost its words when it never had any', () => {
+  /* a layer that is read with a style of its own gets an empty text (`upgradeText`), and the page keeps its own words
+     either way: saying the words were left out would be a lie */
+  const scene = upgradeScene([{ at: '#box', style: { backgroundColor: '#101010' } }]);
+  assert.deepEqual(writeNotesOf(scene), [], 'a shape with a style of its own has nothing to say');
+});
+
+test('a name the document would refuse is said', () => {
+  /* the name of a layer, and the name of the look it wears, are written on the element: a name the document refuses
+     is not written, and the page keeps its own */
+  const scene = upgradeScene([{ at: '#a' }]);
+  scene.layers[0]!.name = 'N'.repeat(5000);
+  scene.layers[0]!.styleRef = 'javascript:alert(1)';
+  const notes = writeNotesOf(scene);
+  assert.ok(notes.some((note) => /name of the layer/.test(note)), 'the name that is not written is said');
+  assert.ok(notes.some((note) => /name of the look/.test(note)), 'the name of the look is said');
+});
+
+test('the scene’s layers leave room for the clip’s own entry', () => {
+  /* `sceneToOld` writes the scene’s layers, not the clip’s whole list: the caller says how much room is left */
+  const scene = upgradeScene(Array.from({ length: 250 }, (_, i) => ({ at: `#L${i}` })));
+  assert.equal(sceneToOld(scene).length, 200, 'the layers are written as far as the room allows');
+  assert.equal(sceneToOld(scene, 199).length, 199, 'and the room the caller gives is the room the layers get');
+  assert.equal(sceneToOld(scene, 0).length, 0);
 });
