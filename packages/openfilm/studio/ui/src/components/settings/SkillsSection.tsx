@@ -6,8 +6,8 @@
  *  - 按媒体指定优化 Skill：哪种媒体用哪个技能（存 StudioPrefs.optimizeSkill）。
  *
  * 存的是**配置的 id**（技能 uid，或 'auto' / 'default'），不是密钥也不是脚本。
- * 服务端（组 E，线 F 在写）还没接上的时候这里照样能存能读（prefs 已经收这个字段），
- * 但真正去跑的时候会说"还没接入"——不假装技能已保存。
+ * 技能本身来自既有的技能来源（studio/server/ai/skills.mjs 读 src/skills.mjs 的 offeredSkills），
+ * 优化提示词时服务端按这里定的选择取那个技能的话；没有可选的技能时它照实说没有。
  */
 import React from 'react';
 import { useT } from '@/i18n';

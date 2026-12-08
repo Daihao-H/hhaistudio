@@ -12,8 +12,9 @@
  *  - Services 一节（settings.models / settings.providers）里连好的服务（lib/providers.ts 的 useProviders）；
  *  - 本地三后端。
  *
- * 诚实：这一节只管"用哪个模型"。真正去跑的是服务端（组 E，线 F 在写）；还没接上的时候，
- * 调它会 404，页面会照实说"还没接入"，不假装优化过。
+ * 诚实：这一节只管"用哪个模型"。真正去跑的是服务端（组 E，studio/server/ai/prompt.mjs）：
+ * 优化、翻译、反推都走 OpenAI 兼容的 chat/completions。没配模型或没配密钥时它照实拒绝
+ * （no-prompt-model / no-key），页面照实说为什么，不假装优化过。
  */
 import React from 'react';
 import { useT } from '@/i18n';
