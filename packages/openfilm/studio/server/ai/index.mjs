@@ -101,7 +101,11 @@ export function createAI({ emit, project, submit, cancel, now = () => Date.now()
     if (!inputs) throw bad('inputs: what to make, as an object');
     const refs = refsOf(body.refs);
     const options = plain(body.options) ?? {};
-    const platform = /** @type {AIPlatform} */ (AI_PLATFORMS.includes(/** @type {AIPlatform} */ (body.platform)) ? body.platform : 'local-comfyui');
+    /* the platform a run is prepared on is bound to its token, and generate compares what is asked with what was
+     * bound: one that is not a platform Studio runs on is refused here, not quietly turned into another */
+    const asked = body.platform === undefined || body.platform === null ? 'local-comfyui' : body.platform;
+    if (!AI_PLATFORMS.includes(/** @type {AIPlatform} */ (asked))) throw new HttpError(400, `not a platform Studio runs on: ${String(asked)}`, { code: 'bad-platform' });
+    const platform = /** @type {AIPlatform} */ (asked);
     await rootOf(projectId);
     const inputsHash = hashInputs(inputs);
     const refsHash = hashRefs(refs);
@@ -125,7 +129,8 @@ export function createAI({ emit, project, submit, cancel, now = () => Date.now()
     const held = tokens.peek(body.token);
     if (!held) throw new HttpError(410, 'that run is not waiting to be confirmed any more', { code: 'token-unknown' });
     if (body.workflowId !== undefined && text(body.workflowId) !== held.workflowId) throw new HttpError(409, 'that token is for another workflow', { code: 'token-mismatch' });
-    if (body.platform !== undefined && body.platform !== held.platform) throw new HttpError(409, 'that token is for another platform', { code: 'token-mismatch' });
+    /* not given (or null) is not a mismatch: the token's own platform is what the run is on */
+    if (body.platform !== undefined && body.platform !== null && body.platform !== held.platform) throw new HttpError(409, 'that token is for another platform', { code: 'token-mismatch' });
     const spent = tokens.consume(body.token, { projectId, tabId, inputsHash: hashInputs(inputs), refsHash: hashRefs(refs) });
     if (!spent.ok) {
       throw new HttpError(spent.code === 'token-unknown' ? 410 : 409,

@@ -312,6 +312,33 @@ test('a task cannot be taken back while its results are landing: no cancel, no o
   } finally { w.close(); }
 });
 
+test('a run is prepared on the platform asked for, or on none that Studio does not run on', async () => {
+  const w = world();
+  try {
+    /* not a platform: refused here, with nothing prepared and nothing made up */
+    for (const platform of ['nonsense-platform', 'studio-api', 'LOCAL-COMFYUI', 7]) {
+      const refused = await prepare(w.ai, { platform });
+      assert.deepEqual([refused.status, refused.body.code], [400, 'bad-platform'], String(platform));
+    }
+    assert.equal(w.ai.tokens.size(), 0);
+    assert.deepEqual(w.events, []);
+
+    /* one it does run on: the token is bound to it, and confirming with the same platform goes */
+    const ready = await prepare(w.ai, { platform: 'runninghub-cn' });
+    assert.equal(ready.status, 200);
+    const made = await call(w.ai, 'POST', 'generate', { token: ready.body.token, projectId: 'p1', tabId: 'tab-a', inputs: { prompt: 'a fox' }, platform: 'runninghub-cn' });
+    assert.equal(made.status, 200);
+    assert.equal(w.ai.tasks.get(made.body.taskId)?.channel, 'runninghub-cn');
+    /* and another one is still refused, without spending the token */
+    const other = await prepare(w.ai, { inputs: { prompt: 'a wolf' } });
+    const wrong = await call(w.ai, 'POST', 'generate', { token: other.body.token, projectId: 'p1', tabId: 'tab-a', inputs: { prompt: 'a wolf' }, platform: 'comfyui-mirror' });
+    assert.deepEqual([wrong.status, wrong.body.code], [409, 'token-mismatch']);
+    /* none given, or null: the default platform, not a mismatch */
+    const plain = await prepare(w.ai, { inputs: { prompt: 'a bird' } });
+    assert.equal((await call(w.ai, 'POST', 'generate', { token: plain.body.token, projectId: 'p1', tabId: 'tab-a', inputs: { prompt: 'a bird' }, platform: null })).status, 200);
+  } finally { w.close(); }
+});
+
 test('a run not gone on with is let go, and a project that is not there is refused before anything is made', async () => {
   const w = world();
   try {
