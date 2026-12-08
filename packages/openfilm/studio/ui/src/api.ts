@@ -110,13 +110,19 @@ export interface AITask {
 }
 /** A model already on this computer that can stand in for one a workflow asks for. */
 export interface LocalSimilar { path: string; name: string; size: number; reason: string }
-/** What a workflow needs that this computer has not got (studio/server/ai/types.mjs; the check itself is not written yet). */
+/** What a workflow needs that this computer has not got (studio/server/ai/types.mjs). */
 export interface DepReport {
   missingNodes: Array<{ name: string; source: 'workflow-meta' | 'builtin-map' | 'manager-index' | 'package-name'; repo?: string; cnrId?: string; alreadyInstalled?: boolean }>;
   missingModels: Array<{ fileName: string; url?: string; source: 'workflow-meta' | 'curated' | 'manifest'; localSimilar?: LocalSimilar }>;
   unsupportedApiNodes: string[];
   notice?: string;
+  /** the same notice as a code, so the page can say it in its own language */
+  noticeCode?: 'offline';
   indexStatus: { cachedAt: number | null; sources: string[] };
+  /** where a model it cannot fetch is fetched by hand: the server's own answer, never a link written in a component */
+  netdiskUrl?: string;
+  /** the python packages the workflow says it needs: shown, never installed */
+  requirements?: string[];
 }
 /** One step of putting right what a DepReport found; `pip-requirements` is only ever shown, never run. */
 export type RepairStep =
@@ -126,6 +132,10 @@ export type RepairStep =
   | { kind: 'download-model'; url: string; dest: string; mirror: 'netdisk' | 'modelscope' | 'huggingface' }
   | { kind: 'restart-comfy' };
 export interface RepairPlan { planId: string; steps: RepairStep[]; warnings: string[] }
+/** How a step of a repair went: done by the server, left to the person, or failed. */
+export interface RepairJobStep { kind: string; state: 'done' | 'needs-manual' | 'failed' | 'notice'; detail: string }
+/** The repair as it goes: 'partial' means some steps are the person's to do (that is said, not hidden). */
+export interface RepairJob { jobId: string; planId?: string; state: 'queued' | 'running' | 'done' | 'partial' | 'failed'; steps: RepairJobStep[]; error?: string; at?: number }
 /** Where a clip can be cut by what is heard or seen in it (the detection itself is not written yet). */
 export interface CutPreview {
   taskId: string;
@@ -669,6 +679,26 @@ export const api = {
   ),
   aiPromptReverse: (body: { refs: string[]; media: MediaKind }) => call<{ text: string; via: string }>(
     'ai/prompt/reverse', { method: 'POST', json: body },
+  ),
+  /* ── the dependency check and the repair plan (方案一 组 D; studio/server/ai/repair.mjs) ── */
+  /** what a workflow needs that this computer has not got: the report, and where the models are fetched by hand */
+  aiDepsInspect: (body: { workflow: unknown; projectId: string }) => call<DepReport>('ai/deps/inspect', { method: 'POST', json: body }),
+  /** the steps that would put it right: the local model that will do comes first, so nothing is downloaded needlessly */
+  aiDepsRepairPlan: (body: { report: DepReport }) => call<RepairPlan>('ai/deps/repair-plan', { method: 'POST', json: body }),
+  /** do it: the server binds what it can and says what is left to the person */
+  aiDepsRepairExecute: (body: { planId: string; confirm: true }) => call<{ jobId: string }>('ai/deps/repair/execute', { method: 'POST', json: body }),
+  /** how that repair is going */
+  aiDepsRepairJob: (jobId: string) => call<RepairJob>(`ai/deps/repair/job/${encodeURIComponent(jobId)}`),
+  /** ask the index sources again (there are none set: offline, only what is installed here) */
+  aiDepsRefreshIndex: () => call<{ cachedAt: number | null; sources: string[] }>('ai/deps/refresh-index', { method: 'POST', json: {} }),
+  /* ── the smart cut (方案一 组 F): where a clip can be cut by what is seen or heard in it ── */
+  /** the cut points of a clip: the server reads it with ffmpeg, nothing is written to the project */
+  aiDetectCuts: (body: { folder?: string; projectId?: string; src: string; mode: CutPreview['mode']; threshold?: number }) => call<CutPreview>(
+    'ai/detect-cuts', { method: 'POST', json: body },
+  ),
+  /** cut the timeline at those points: the server's own split path, one write per cut */
+  aiApplyCuts: (body: { projectId: string; cuts: number[]; src?: string; track?: number }) => call<{ applied: number; track: number | null }>(
+    'ai/detect-cuts/apply', { method: 'POST', json: body },
   ),
   /* ── the person's prompts, kept for every project (studio/server/prompts.mjs) ── */
   prompts: (ask: { q?: string; tag?: string; favorite?: boolean } = {}) => {

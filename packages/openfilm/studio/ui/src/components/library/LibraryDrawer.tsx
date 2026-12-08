@@ -18,6 +18,7 @@ import {
   BUILT_IN, TEXT_COMPONENT, askHere, builtInItem, prepareLibraryItem, isLibraryItemReady, libraryDragItem, libraryUrl, mayNeedFetch, nameOf, posterUrl, prepareTemplatePreview, previewUrl, templateExamplePath, templatePreviewUrl, toggleFavorite, waveUrl,
   useLibraryFavorites, useLibraryHere, useLibraryIndex, type HereState, type LibraryCategory, type LibraryItem,
 } from '@/lib/library';
+import { PromptPane } from './PromptPane';
 import { clearResourceDrag, dragPicture, setResourceDragData } from '@/lib/resource-drag';
 import { useLibraryVoices, type LibraryVoice, type VoiceAccess } from '@/lib/library-voices';
 import { ADD_COLOR, AudioArtwork, FOOT_ROOM, HereButton, MiniPlayer, ROUND, SoundRow, usePlayer, type LibraryHover } from './AudioList';
@@ -40,11 +41,11 @@ import { MossImagePanel } from '../image/MossImagePanel';
 import { SeedAudioPanel, type SeedAudioMade } from './seed-audio/SeedAudioPanel';
 import type { SeedAudioPlacement, SeedAudioTimelineSource } from '@/lib/seed-audio';
 
-type Category = 'media' | 'skill' | 'voice' | 'captions' | 'sfx' | 'image' | 'seed-audio' | LibraryCategory;
+type Category = 'media' | 'skill' | 'voice' | 'captions' | 'sfx' | 'image' | 'seed-audio' | 'prompt' | LibraryCategory;
 /* OpenFilm's order (the person's own in Settings › Advanced, lib/library-categories): the media, the skills, then the
    templates, the most a film is made with at once. `image`, `music`, `sfx` and `voice` are the model workbenches; the
    library's own sounds (`sound`) are hidden in this build (HIDDEN_CATEGORIES), kept for old projects only */
-export const CATEGORIES: Category[] = ['media', 'skill', 'template', 'captions', 'voice', 'seed-audio', 'image', 'sound', 'music', 'sfx', 'text', 'sticker', 'chart', 'filter', 'effect', 'transition'];
+export const CATEGORIES: Category[] = ['media', 'skill', 'prompt', 'template', 'captions', 'voice', 'seed-audio', 'image', 'sound', 'music', 'sfx', 'text', 'sticker', 'chart', 'filter', 'effect', 'transition'];
 
 /** The side bar's starred line: a category's things the person starred ('' is all of it, else one of its groups). */
 const FAVORITES = STARRED;
@@ -575,6 +576,11 @@ export function LibraryDrawer({ media, mediaScope, onMediaScope, mediaRequest, a
                 {/* caption tracks made here; their look is the caption inspector's */}
                 <SideBox on onClick={() => pickGroup('')}>{t('assetDrawer.captionsNewLine')}</SideBox>
               </>
+            ) : cat === 'prompt' ? (
+              <>
+                {/* the person's own prompts: they are theirs, the same for every project */}
+                <SideBox on onClick={() => pickGroup('')}>{t('ai.prompts.all')}</SideBox>
+              </>
             ) : (
               <>
                 <SideBox on={group === FAVORITES && !q} onClick={() => pickGroup(FAVORITES)}>{t('assetDrawer.favorites')}</SideBox>
@@ -599,7 +605,9 @@ export function LibraryDrawer({ media, mediaScope, onMediaScope, mediaRequest, a
             : cat === 'music' ? <AudioWorkbench domain="music" audioPlayer={workbenchControls} folder={projectFolder} projectId={projectId} onAdd={addMade} onMade={onMusicMade} initial={workbenchStart ?? undefined} onOpenSettings={() => onServices('local')} stacked={stacked} />
             : cat === 'sfx' ? <AudioWorkbench domain="sfx" audioPlayer={workbenchControls} folder={projectFolder} projectId={projectId} onAdd={addMade} onOpenSettings={() => onServices('local')} stacked={stacked} />
             : cat === 'voice' ? <AudioWorkbench domain="tts" audioPlayer={workbenchControls} folder={projectFolder} projectId={projectId} onAdd={addMade} onOpenSettings={() => onServices('local')} stacked={stacked} />
-            : cat === 'captions' ? <CaptionsPane actions={captions} /> : (
+            : cat === 'captions' ? <CaptionsPane actions={captions} />
+            /* 提示词是这个人自己留着的，全局一份：搜索 / 新建 / 编辑 / 复制 / 删除 / 收藏 */
+            : cat === 'prompt' ? <PromptPane /> : (
             <>
               {/* a skill's page has its own way back instead */}
               <div className="flex gap-2 px-3 pb-2 pt-2.5" hidden={cat === 'skill' && skillOpen != null}>

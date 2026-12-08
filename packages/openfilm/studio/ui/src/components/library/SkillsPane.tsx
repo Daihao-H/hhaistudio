@@ -18,6 +18,7 @@ import { useT } from '@/i18n';
 import { studioHost, type HostAgentId } from '@/lib/host';
 import { toggleFavorite, useLibraryFavorites } from '@/lib/library';
 import { communityOf, makerOf, seenCatalog, seenSkills, sourcesApi, SourceError, watchSkills, type SkillEntry } from '@/lib/project-sources';
+import { skillCategory, skillsByCategory, type SkillCategory } from '@/lib/prompts';
 import { byOrder, SkillCover, SkillMark, SkillPage, useSkillWords } from '../SkillPage';
 import { SettingsSwitch } from '../settings/ui';
 import { ADD_COLOR, PANEL_ROUND, ROUND } from './AudioList';
@@ -44,7 +45,7 @@ const FOLDED = new Set<string>();
 type AgentSkill = { name: string; description: string; allowed: boolean };
 type AgentGroup = { id: HostAgentId; name: string; skills: AgentSkill[] };
 
-export function SkillsPane({ line, query, projectId, opened, onOpen, onDiscover }: {
+export function SkillsPane({ line, query, projectId, opened, onOpen, onDiscover, group, onGroup, optimize, onOptimize }: {
   line: SkillsLine;
   /** Discover, from the community's invitation */
   onDiscover: () => void;
@@ -53,6 +54,14 @@ export function SkillsPane({ line, query, projectId, opened, onOpen, onDiscover 
   /** the skill whose page is shown (its name), none: the list */
   opened: string | null;
   onOpen: (name: string | null) => void;
+  /** C25b: which kind of media's skills are shown (image / music / video / other); none: all of them, as before */
+  group?: SkillCategory | null;
+  /** C25b: the kind of media whose group was picked */
+  onGroup?: (group: SkillCategory) => void;
+  /** C25b: the skill that writes a better prompt for this kind of media ('auto', 'default', or a skill's uid) */
+  optimize?: 'auto' | 'default' | string | null;
+  /** C25b: that skill was picked */
+  onOptimize?: (value: 'auto' | 'default' | string) => void;
 }) {
   const t = useT();
   const words = useSkillWords();
@@ -87,9 +96,12 @@ export function SkillsPane({ line, query, projectId, opened, onOpen, onDiscover 
   const fold = (key: string) => { if (FOLDED.has(key)) FOLDED.delete(key); else FOLDED.add(key); refold(); };
   const agents = useAgentSkills(installed);
   const q = query.trim().toLowerCase();
+  /* C25b: the three kinds of media (and the rest) are kept apart when a group is picked */
   const found = skills
     .filter((k) => !q || [words(k).title, words(k).summary, k.name, k.uid].some((w) => w?.toLowerCase().includes(q)))
+    .filter((k) => !group || skillCategory(k) === group)
     .sort(byOrder);
+  const grouped = group ? skillsByCategory(skills) : null;
   /* OpenFilm's own in the order agents are given them, as the API lists them */
   const system = installed ? skills.filter((k) => k.core && found.includes(k)) : [];
   /* Discover's installed: OpenFilm's own, then the community's (each made by someone else, under their name) */
@@ -172,6 +184,45 @@ export function SkillsPane({ line, query, projectId, opened, onOpen, onDiscover 
     );
   }
   const importSkill = studioHost?.skills?.add;
+  /* C25b: the three kinds of media, and the rest; each with the skill that writes a better prompt for it */
+  const GROUPS: { id: SkillCategory; label: string }[] = [
+    { id: 'image', label: t('ai.skills.image') },
+    { id: 'music', label: t('ai.skills.music') },
+    { id: 'video', label: t('ai.skills.video') },
+    { id: 'other', label: t('ai.skills.other') },
+  ];
+  const groupRow = onGroup ? (
+    <div className="flex flex-wrap gap-1.5">
+      {GROUPS.map((one) => {
+        const count = (grouped ?? skillsByCategory(found))[one.id].length;
+        return (
+          <button key={one.id} type="button" aria-pressed={group === one.id} onClick={() => onGroup(one.id)}
+            className={`flex h-7 items-center gap-1 rounded-full px-3 text-[12px] font-medium ${group === one.id ? 'bg-[var(--bg-pressed)] text-[var(--text)]' : 'text-[var(--text-muted)] hover:bg-[var(--bg-hover)]'}`}>
+            {one.label}<span className="tabular-nums text-[var(--text-faint)]">{count}</span>
+          </button>
+        );
+      })}
+    </div>
+  ) : null;
+  /* C25b: which skill writes a better prompt for the picked kind of media */
+  const optimizeRow = onOptimize ? (
+    <div className="flex flex-wrap items-center gap-1.5">
+      <span className="text-[12px] text-[var(--text-muted)]">{t('ai.skills.optimizeFor')}</span>
+      {([
+        { value: 'auto', label: t('ai.skills.auto') },
+        { value: 'default', label: t('ai.skills.none') },
+      ] as { value: 'auto' | 'default'; label: string }[]).map((one) => (
+        <button key={one.value} type="button" aria-pressed={optimize === one.value} onClick={() => onOptimize(one.value)}
+          className={`h-7 rounded-full px-3 text-[12px] font-medium ${optimize === one.value ? 'bg-[var(--bg-pressed)] text-[var(--text)]' : 'text-[var(--text-muted)] hover:bg-[var(--bg-hover)]'}`}>
+          {one.label}
+        </button>
+      ))}
+      {found.filter((k) => optimize && optimize !== 'auto' && optimize !== 'default' ? k.uid === optimize : false).map((k) => (
+        <button key={k.uid} type="button" aria-pressed onClick={() => onOptimize(k.uid)}
+          className="h-7 rounded-full bg-[var(--bg-pressed)] px-3 text-[12px] font-medium text-[var(--text)]">{words(k).title || k.name}</button>
+      ))}
+    </div>
+  ) : null;
   type Part = { key: string; title: string; lines: React.ReactNode[]; empty?: React.ReactNode };
   const parts = ([
     /* the person's own first, and the community's: with none, an invitation (not while searching) */
@@ -193,9 +244,11 @@ export function SkillsPane({ line, query, projectId, opened, onOpen, onDiscover 
         label={t(k.allowed ? 'gallery.turnOff' : 'gallery.turnOn').replace('{name}', k.name)} onChange={(on) => agents.allow(g.id, k.name, on)} />),
     })),
   ] as Part[]).filter((p) => p.lines.length || p.empty);
-  if (!parts.length) return <Empty text={t('assetDrawer.noSkillsFound')} />;
+  if (!parts.length && !groupRow && !optimizeRow) return <Empty text={t('assetDrawer.noSkillsFound')} />;
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-3 pb-[calc(var(--drawer-under,0px)+12px)] pt-0.5">
+      {groupRow}
+      {optimizeRow}
       {parts.map((p) => {
         const folded = FOLDED.has(p.key) && !q;
         return (

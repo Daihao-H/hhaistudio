@@ -1,7 +1,8 @@
 /**
  * The AI page (C04): three columns — the cards on the left, what to make in the middle, the result on the right.
- * The right column is a place-holder: the big preview comes with the next stage; what has been made is listed
- * under "My creations" until then.
+ * The right column is the big preview (C19): what has been made, as large as the column is. Under the columns is
+ * the strip of what has been made (C20), and each result there may be put on the canvas, on the timeline or in the
+ * library (C21).
  *
  * The page is a stage of its own, like the canvas: while it is open the film's panes, its timeline and its chat
  * are not there, and the film is paused where it was — the playhead does not move.
@@ -13,8 +14,9 @@
 import React from 'react';
 import { History, Images, Sparkles, Workflow } from 'lucide-react';
 import { useT, useLanguage } from '@/i18n';
-import { api, listen, type AITask } from '@/api';
+import { api, listen, type AITask, type DepReport, type RepairJob, type RepairPlan } from '@/api';
 import { PaneDivider } from '@/components/PaneDivider';
+import { aiComparePair } from '@/lib/ai-deliver';
 import {
   AI_MIN_CATALOG,
   AI_MIN_INPUT,
@@ -46,6 +48,10 @@ import { PromptTools } from './PromptTools';
 import { PromptExpandModal } from './PromptExpandModal';
 import { TranslateReview } from './TranslateReview';
 import { SubmitBar } from './SubmitBar';
+import { PreviewStage } from './PreviewStage';
+import { ResultStrip } from './ResultStrip';
+import { DependencyCheck } from './DependencyCheck';
+import { RepairPlanView } from './RepairPlanView';
 
 type LeftView = 'catalog' | 'mine' | 'creations';
 
@@ -78,6 +84,16 @@ export function AIPage({ projectId, onClose }: { projectId: string; onClose: () 
   const [importError, setImportError] = React.useState<string | null>(null);
   const [importWarnings, setImportWarnings] = React.useState<string[]>([]);
   const [importing, setImporting] = React.useState(false);
+  /* the result shown big, and the one it is compared with */
+  const [previewPath, setPreviewPath] = React.useState<string | null>(null);
+  const [comparePath, setComparePath] = React.useState<string | null>(null);
+  /* the dependency check (C22) and the plan that puts it right (C23) */
+  const [depsOpen, setDepsOpen] = React.useState(false);
+  const [depsReport, setDepsReport] = React.useState<DepReport | null>(null);
+  const [depsPlan, setDepsPlan] = React.useState<RepairPlan | null>(null);
+  const [depsJob, setDepsJob] = React.useState<RepairJob | null>(null);
+  const [depsBusy, setDepsBusy] = React.useState(false);
+  const [depsError, setDepsError] = React.useState<string | null>(null);
 
   /* the two seams: the catalog's width and the split between the input and the preview */
   const rowRef = React.useRef<HTMLDivElement>(null);
@@ -272,8 +288,94 @@ export function AIPage({ projectId, onClose }: { projectId: string; onClose: () 
     }
   };
 
+  /* ── the dependency check (C22) and the plan that puts it right (C23) ── */
+  const checkDeps = async (workflow: AIWorkflow) => {
+    setDepsOpen(true);
+    setDepsBusy(true);
+    setDepsError(null);
+    setDepsPlan(null);
+    setDepsJob(null);
+    try {
+      /* the imported workflow carries its own json; a card without one is asked for by its id */
+      const report = await api.aiDepsInspect({ workflow: workflow.json ?? workflow.id, projectId });
+      setDepsReport(report);
+    } catch (why) {
+      setDepsReport(null);
+      setDepsError(errorText(why));
+    } finally {
+      setDepsBusy(false);
+    }
+  };
+
+  const refreshIndex = async () => {
+    setDepsBusy(true);
+    setDepsError(null);
+    try {
+      await api.aiDepsRefreshIndex();
+    } catch (why) {
+      setDepsError(errorText(why));
+    } finally {
+      setDepsBusy(false);
+    }
+  };
+
+  const makePlan = async () => {
+    if (!depsReport) return;
+    setDepsBusy(true);
+    setDepsError(null);
+    try {
+      setDepsPlan(await api.aiDepsRepairPlan({ report: depsReport }));
+    } catch (why) {
+      setDepsError(errorText(why));
+    } finally {
+      setDepsBusy(false);
+    }
+  };
+
+  const runRepair = async () => {
+    if (!depsPlan) return;
+    setDepsBusy(true);
+    setDepsError(null);
+    try {
+      const asked = await api.aiDepsRepairExecute({ planId: depsPlan.planId, confirm: true });
+      setDepsJob(await api.aiDepsRepairJob(asked.jobId));
+    } catch (why) {
+      setDepsError(errorText(why));
+    } finally {
+      setDepsBusy(false);
+    }
+  };
+
   const blocked = !card ? t('ai.submit.noCard') : !prompt.trim() ? t('ai.submit.noPrompt') : null;
   const results = state.results;
+
+  /* the result shown big: the one that was picked, else the one that landed last */
+  const activeMade = React.useMemo(() => {
+    if (!results.length) return null;
+    return results.find((one) => one.path === previewPath) ?? results[0] ?? null;
+  }, [results, previewPath]);
+
+  /* the two compared: the earlier one is the one before (方案二 §2.5) */
+  const comparePair = React.useMemo(() => {
+    if (!comparePath || !activeMade) return null;
+    const other = results.find((one) => one.path === comparePath) ?? null;
+    if (!other || other.path === activeMade.path) return null;
+    return aiComparePair(activeMade, other);
+  }, [activeMade, comparePath, results]);
+
+  /* the run that made what is shown: the tasks do not name the file, so the one that ended when the file landed
+     is taken for it (and only when it ended close by) */
+  const activeTask = React.useMemo(() => {
+    if (!activeMade) return null;
+    let best: AITask | null = null;
+    let gap = Number.POSITIVE_INFINITY;
+    for (const task of state.tasks) {
+      const ended = task.endedAt ?? task.at;
+      const distance = Math.abs(ended - activeMade.at);
+      if (distance < gap) { gap = distance; best = task; }
+    }
+    return best && gap < 120000 ? best : null;
+  }, [activeMade, state.tasks]);
 
   return (
     <div className="flex min-h-0 flex-1 flex-col bg-[var(--bg-panel)]" data-ai-page="">
@@ -345,15 +447,36 @@ export function AIPage({ projectId, onClose }: { projectId: string; onClose: () 
               onPlatform={setPlatform}
             />
           ) : leftView === 'mine' ? (
-            <MyWorkflows
-              workflows={mine}
-              onImport={(body) => void importWorkflow(body)}
-              onDelete={(workflow) => void deleteWorkflow(workflow)}
-              onCheck={() => setImportError(t('ai.mine.checkNotYet'))}
-              busy={importing}
-              error={importError}
-              warnings={importWarnings}
-            />
+            <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto">
+              <MyWorkflows
+                workflows={mine}
+                onImport={(body) => void importWorkflow(body)}
+                onDelete={(workflow) => void deleteWorkflow(workflow)}
+                onCheck={(workflow) => void checkDeps(workflow)}
+                busy={importing}
+                error={importError}
+                warnings={importWarnings}
+              />
+              {depsOpen ? (
+                <DependencyCheck
+                  report={depsReport}
+                  loading={depsBusy}
+                  error={depsError}
+                  busy={depsBusy}
+                  onRefresh={() => void refreshIndex()}
+                  onPlan={() => void makePlan()}
+                />
+              ) : null}
+              {depsPlan ? (
+                <RepairPlanView
+                  plan={depsPlan}
+                  job={depsJob}
+                  busy={depsBusy}
+                  error={depsError}
+                  onExecute={() => void runRepair()}
+                />
+              ) : null}
+            </div>
           ) : (
             <div className="flex min-h-0 flex-1 flex-col gap-1.5 overflow-y-auto" data-ai-my-creations="">
               {results.length ? results.map((one) => (
@@ -430,11 +553,29 @@ export function AIPage({ projectId, onClose }: { projectId: string; onClose: () 
             relative
           />
         ) : null}
-        <section className="flex min-h-0 min-w-0 flex-1 flex-col items-center justify-center gap-2 bg-[var(--bg-viewer)] p-4 text-center" data-ai-preview="">
-          <Sparkles size={22} className="text-[var(--text-faint)]" />
-          <p className="max-w-[320px] text-[12px] leading-relaxed text-[var(--text-muted)]">{t('ai.page.previewPlaceholder')}</p>
+        <section className="flex min-h-0 min-w-0 flex-1 flex-col bg-[var(--bg-viewer)]" data-ai-preview="">
+          <PreviewStage
+            projectId={projectId}
+            made={activeMade}
+            task={activeTask}
+            platform={activeMade?.via ?? platform}
+            workflow={card?.id ?? null}
+            compare={comparePair}
+            onCloseCompare={() => setComparePath(null)}
+          />
         </section>
       </div>
+      {results.length ? (
+        <ResultStrip
+          projectId={projectId}
+          results={results}
+          activePath={activeMade?.path ?? null}
+          comparePath={comparePath}
+          onPreview={(one) => { setPreviewPath(one.path); setComparePath(null); }}
+          onCompare={(one) => setComparePath((was) => (was === one.path ? null : one.path))}
+          onCloseCompare={() => setComparePath(null)}
+        />
+      ) : null}
       <PromptExpandModal
         open={expandOpen}
         prompt={prompt}

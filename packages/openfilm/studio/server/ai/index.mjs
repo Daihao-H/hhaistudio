@@ -13,6 +13,27 @@
  *   POST /api/ai/tasks/:taskId/cancel          → { ok, task }
  *   POST /api/ai/tasks/:taskId/retry           { inputs, platform?, refs? } → { taskId }  (the run again, as a new task)
  *
+ * The prompt assistant and the skills are routes of this module too (方案一 组 E), in their own files:
+ *
+ *   GET  /api/ai/prompt/config · PUT …         → { optimize, translate, vision }
+ *   POST /api/ai/prompt/optimize  { text, media }       → { text, via }
+ *   POST /api/ai/prompt/translate { text, targetLang }  → { text, via }
+ *   POST /api/ai/prompt/reverse   { refs, media }       → { text, via }
+ *   GET  /api/ai/skills · PUT /api/ai/skills/optimize   → { skills, optimizeSkill }
+ *
+ * The dependency check and the repair plan are routes of this module too (方案一 组 D), in their own file:
+ *
+ *   POST /api/ai/deps/inspect         { workflow, projectId }    → DepReport
+ *   POST /api/ai/deps/repair-plan      { report }                → RepairPlan
+ *   POST /api/ai/deps/repair/execute   { planId, confirm: true } → { jobId }
+ *   GET  /api/ai/deps/repair/job/:jobId                        → RepairJob
+ *   POST /api/ai/deps/refresh-index                            → { cachedAt, sources }
+ *
+ * The smart cut is one too (方案一 组 F), in its own file:
+ *
+ *   POST /api/ai/detect-cuts        { folder, src, mode, threshold? } → CutPreview
+ *   POST /api/ai/detect-cuts/apply  { projectId, cuts, src?, track? } → { applied, track }
+ *
  * What runs a task is the engine (ai/engine.mjs): it takes a confirmed task up and says how it goes and when its files
  * are there. Without one behind it, a confirmed task stays `queued`, and these are what an engine says:
  *
@@ -65,6 +86,10 @@ import { createTaskTable, deriveBatch, seedOf } from './tasks.mjs';
 import { createTokenStore } from './tokens.mjs';
 import { AI_PLATFORMS, MEDIA_FOLDER, TERMINAL_STATES, canMove, mossStateToAI } from './types.mjs';
 import { workflowsRoute } from './workflows.mjs';
+import { promptRoute } from './prompt.mjs';
+import { skillsRoute } from './skills.mjs';
+import { depsRoute } from './repair.mjs';
+import { cutsRoute } from './cuts.mjs';
 
 /** @typedef {import('./types.mjs').AITask} AITask */
 /** @typedef {import('./types.mjs').AIChannel} AIChannel */
@@ -323,6 +348,13 @@ export function createAI({ emit, project, submit, cancel, now = () => Date.now()
     }
     /* the workflow catalog (方案一 组 A): what is neither a prepare nor a task is the catalog's */
     if (rest[0] === 'workflows') return workflowsRoute(req, res, rest, { project });
+    /* the prompt assistant and the skills (方案一 组 E): their own files, their own deps */
+    if (rest[0] === 'prompt') return promptRoute(req, res, rest, { project });
+    if (rest[0] === 'skills') return skillsRoute(req, res, rest, { project });
+    /* the dependency check and the repair plan (方案一 组 D) */
+    if (rest[0] === 'deps') return depsRoute(req, res, rest, { project });
+    /* the smart cut (方案一 组 F) */
+    if (rest[0] === 'detect-cuts') return cutsRoute(req, res, rest, { project });
     if (rest[0] === 'tasks') {
       const url = new URL(req.url ?? '/', 'http://studio');
       if (rest.length === 1 && method === 'GET') return json(res, 200, { tasks: tasks.list(url.searchParams.get('projectId') ?? undefined) });

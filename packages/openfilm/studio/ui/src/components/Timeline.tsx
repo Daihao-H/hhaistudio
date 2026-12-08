@@ -42,6 +42,7 @@ import {
   Shapes,
   Type,
   Scissors,
+  Sparkles,
   Trash2,
   Undo2,
   X,
@@ -949,6 +950,11 @@ export interface TimelineProps {
   markerLane?: { shown: boolean; render: (lane: MarkerLaneView) => React.ReactNode };
   /** The toolbar's Add marker (left of split); M does the same. */
   onAddMarker?: () => void;
+  /**
+   * The toolbar's smart cut (方案一 C28): where a clip can be cut by what is seen or heard in it.
+   * The button opens the panel; the panel does the work (components/ai/SmartCutPanel).
+   */
+  smartCut?: { onOpen: () => void; disabled?: boolean };
   /** The toolbar's record button (components/RecordButton): sound from the microphone, put on at the playhead. */
   recorder?: Pick<RecordButtonProps, 'now' | 'onSave'>;
   /** A button beside the record button: the mixer console, floating over the film (the audio page's). */
@@ -1272,6 +1278,7 @@ export const Timeline = React.memo(function Timeline({
   solo,
   markerLane,
   onAddMarker,
+  smartCut,
   recorder,
   onOpenMixer,
   rulerMenu,
@@ -5598,6 +5605,17 @@ const headElements = React.useMemo(() => new Map<string, { pose: string; node: R
             hint={keyHint('split')}
           >
             <Scissors size={16} />
+          </ToolButton>
+        ) : null}
+        {/* the smart cut (方案一 C28): where this clip can be cut by what is seen or heard in it */}
+        {smartCut ? (
+          <ToolButton
+            onClick={smartCut.onOpen}
+            disabled={smartCut.disabled}
+            label={t('ai.cuts.title')}
+            testId="smart-cut"
+          >
+            <Sparkles size={16} />
           </ToolButton>
         ) : null}
         {/* the middle is for status: "Editing source…" and errors (not among the tools, where it would look like one) */}

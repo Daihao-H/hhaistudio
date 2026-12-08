@@ -1,0 +1,340 @@
+// @ts-check
+/**
+ * 提示词助手（方案一 组 E）的服务端：优化、翻译、反推三个动作，和它们各用哪个模型的配置。
+ *
+ *   GET  /api/ai/prompt/config                                  → { optimize, translate, vision }
+ *   PUT  /api/ai/prompt/config { optimize?, translate?, vision? } → 同上
+ *   POST /api/ai/prompt/optimize  { text, media }                → { text, via }
+ *   POST /api/ai/prompt/translate { text, targetLang }           → { text, via }
+ *   POST /api/ai/prompt/reverse   { refs, media }                → { text, via }
+ *
+ * 这里的推理是**纯文本往返**，不是媒体生成：既有的 provider 体系按媒体类型（verb）组织，没有「文本对话」这一类，
+ * 所以**不套** chooseProvider（它选不出文本服务）。走的是 OpenAI 兼容的 chat/completions：请求的形状与鉴权
+ * 沿用 providers/openai.mjs 的写法（同样的 `authorization: Bearer <key>`、同样的 JSON 体、同样用
+ * providers/common.mjs 判定余额与限额的那几个函数）；取 fetch 的那一步做成可注入的依赖，测试因此能用假的
+ * 服务驱动 —— 这是与 common.mjs 的 call() 唯一的差别，其余约定都一样。
+ *
+ * 配置存在既有的 prefs.promptAssistant 里（**不存密钥**，只存用哪个服务、哪个模型、哪个地址）。prefs 的清洗
+ * 只留字符串（prefsOf 里的 word()，而且 200 字封顶），所以每个槽存的是一小段 JSON 文本：写得进去、读得出来，
+ * 超长的当场报错（config-too-long），不留半截。
+ *
+ * 密钥从既有的 keys.mjs 取（providerKey 那一条路：文件里的、环境变量里的、被人关掉的，都一样）。
+ *
+ * **说实话**：没配模型、服务没有密钥、服务连不上、服务答了错 —— 都如实报错（带一个稳定的 code 和一句读得懂
+ * 的话），**绝不**把原文原样还回去假装优化过。
+ *
+ * 没配的那一档，读出来是 null（不是空对象）：空对象看不出「没配」和「配了但没填」。
+ *
+ * 拒绝码：no-such-api(404)、bad-request(400)、no-prompt-model(400)、no-key(400)、unknown-provider(400)、
+ *         config-too-long(400)、no-project(404)、balance(402)、provider-unavailable(502)、provider-failed(502)、
+ *         empty-answer(502)。
+ */
+
+import { readFile } from 'node:fs/promises';
+import { isAbsolute, relative, resolve } from 'node:path';
+import { HttpError, json, readJson } from '../http.mjs';
+import { mimeOf, outOfBalance, serviceUrl } from '../providers/common.mjs';
+import { providerKey, readSettings } from '../keys.mjs';
+import { readPrefs, writePrefs } from '../prefs.mjs';
+import { instructionsOf, optimizeSkillOf, readSkills, shapeOf, skillFor } from './skills.mjs';
+
+/** 提示词助手认识的服务：都是 OpenAI 兼容的 chat/completions。地址与既有 provider 的一致。 */
+const SERVICES = /** @type {Record<string, { name: string, base: () => string, path: string, env: string, local: boolean }>} */ ({
+  openai: { name: 'OpenAI', base: () => `${serviceUrl('OPENAI', 'https://api.openai.com')}/v1`, path: '/chat/completions', env: 'OPENAI_API_KEY', local: false },
+  openrouter: { name: 'OpenRouter', base: () => `${serviceUrl('OPENROUTER', 'https://openrouter.ai')}/api/v1`, path: '/chat/completions', env: 'OPENROUTER_API_KEY', local: false },
+  ollama: { name: 'Ollama', base: () => 'http://127.0.0.1:11434/v1', path: '/chat/completions', env: '', local: true },
+  lmstudio: { name: 'LM Studio', base: () => 'http://127.0.0.1:1234/v1', path: '/chat/completions', env: '', local: true },
+  'comfyui-qwen': { name: 'ComfyUI (Qwen H3)', base: () => '', path: '/chat/completions', env: '', local: true },
+  local: { name: '本地服务', base: () => '', path: '/chat/completions', env: '', local: true },
+});
+
+/** 媒体的中文说法（写进提问里）。 */
+const MEDIA_NAMES = /** @type {Record<string, string>} */ ({ image: '图片', video: '视频', music: '音乐', other: '素材' });
+
+/** prefs 里一个槽最多能放多少字（prefs 自己的上限：prefsOf 的清洗只留 200 字以内的字符串）。 */
+const SLOT_MAX = 200;
+/** 一张参考图最多多少字节。 */
+const REF_MAX = 10 * 1024 * 1024;
+/** 一次最多几张参考图。 */
+const REFS_MAX = 8;
+
+/**
+ * 一段文字（只当字符串看）。
+ * @param {unknown} value
+ * @returns {string}
+ */
+const asText = (value) => (typeof value === 'string' ? value.trim() : '');
+
+/**
+ * 一个地址（只当 http(s) 看）。
+ * @param {unknown} value
+ * @returns {string}
+ */
+const asUrl = (value) => {
+  const one = asText(value);
+  if (!one) return '';
+  try {
+    const at = new URL(one);
+    return at.protocol === 'http:' || at.protocol === 'https:' ? at.href : '';
+  } catch { return ''; }
+};
+
+/**
+ * prefs 里那三个槽（optimize / translate / vision）现在是各用什么。槽里放的是一小段 JSON 文本。
+ * @param {{ promptAssistant?: Record<string, string> | null }} [prefs]
+ * @returns {{ optimize: Record<string, string> | null, translate: Record<string, string> | null, vision: Record<string, string> | null }}
+ */
+export function readConfig(prefs = {}) {
+  const kept = prefs.promptAssistant ?? {};
+  /** @param {string} slot */
+  const one = (slot) => {
+    const raw = kept[slot];
+    if (typeof raw !== 'string' || !raw.trim()) return null;
+    try {
+      const parsed = JSON.parse(raw);
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+      /** @type {Record<string, string>} */
+      const out = {};
+      for (const [key, value] of Object.entries(parsed)) if (typeof value === 'string' && value.trim()) out[key] = value.trim();
+      return Object.keys(out).length ? out : null;
+    } catch {
+      /* 不是 JSON：那就是一个服务名（页面那边存的就是这种） */
+      const provider = raw.trim();
+      return SERVICES[provider] ? { provider } : null;
+    }
+  };
+  return { optimize: one('optimize'), translate: one('translate'), vision: one('vision') };
+}
+
+/**
+ * 一个槽（optimize / translate / vision）写回去时的那段 JSON 文本。
+ * @param {Record<string, string> | null} value
+ * @returns {string}
+ */
+function encodeSlot(value) {
+  if (!value) return '';
+  const raw = JSON.stringify(value);
+  if (raw.length > SLOT_MAX) throw new HttpError(400, `这段配置太长了（最多 ${SLOT_MAX} 字）`, { code: 'config-too-long' });
+  return raw;
+}
+
+/**
+ * 校验并整理一个槽：它是什么服务、哪个模型、哪个地址。
+ * @param {unknown} value
+ * @param {'optimize' | 'translate' | 'vision'} slot
+ * @returns {Record<string, string> | null}
+ */
+function slotOf(value, slot) {
+  if (value === null || value === undefined) return null;
+  if (typeof value !== 'object' || Array.isArray(value)) throw new HttpError(400, `${slot}: 要一个对象`, { code: 'bad-request' });
+  const raw = /** @type {Record<string, unknown>} */ (value);
+  /** @type {Record<string, string>} */
+  const out = {};
+  if ('provider' in raw) {
+    const provider = asText(raw.provider);
+    if (!provider) throw new HttpError(400, `${slot}: 要哪个服务`, { code: 'bad-request' });
+    if (!SERVICES[provider]) throw new HttpError(400, `${slot}: 不认识的服务 ${provider}`, { code: 'unknown-provider' });
+    out.provider = provider;
+  }
+  if ('modelId' in raw) {
+    const modelId = asText(raw.modelId);
+    if (modelId) out.modelId = modelId;
+  }
+  if ('baseUrl' in raw) {
+    const baseUrl = asUrl(raw.baseUrl);
+    if (asText(raw.baseUrl) && !baseUrl) throw new HttpError(400, `${slot}: baseUrl 要是 http(s) 的地址`, { code: 'bad-request' });
+    if (baseUrl) out.baseUrl = baseUrl;
+  }
+  if (slot !== 'vision' && !out.provider) throw new HttpError(400, `${slot}: 要哪个服务`, { code: 'bad-request' });
+  return Object.keys(out).length ? out : null;
+}
+
+/**
+ * 这个动作这一次用哪个服务、哪个模型、哪个地址。vision 落在 optimize 那一档上（视觉投影器多半跟语言模型
+ * 同一个服务）；都没有，就是没配模型 —— 如实说。
+ * @param {{ optimize: Record<string, string> | null, translate: Record<string, string> | null, vision: Record<string, string> | null }} config
+ * @param {'optimize' | 'translate' | 'vision'} slot
+ * @returns {{ provider: string, modelId: string, baseUrl: string | null }}
+ */
+function targetOf(config, slot) {
+  const own = slot === 'vision' ? config.vision : config[slot];
+  const other = config.optimize;
+  const provider = own?.provider ?? (slot === 'vision' ? other?.provider : undefined);
+  const modelId = own?.modelId ?? (slot === 'vision' ? other?.modelId : undefined);
+  const baseUrl = own?.baseUrl ?? (slot === 'vision' ? other?.baseUrl : undefined);
+  if (!provider || !modelId) throw new HttpError(400, '提示词助手还没配模型：设置 → 提示词助手', { code: 'no-prompt-model' });
+  const service = SERVICES[provider];
+  if (!service) throw new HttpError(400, `不认识的服务 ${provider}`, { code: 'unknown-provider' });
+  if (service.local && !baseUrl && !service.base()) throw new HttpError(400, `${provider}: 要它的地址（baseUrl）`, { code: 'bad-request' });
+  return { provider, modelId, baseUrl: baseUrl ?? null };
+}
+
+/**
+ * 问一个服务一句话。答不回来就说答不回来。
+ * @param {{ provider: string, modelId: string, baseUrl: string | null }} target
+ * @param {any[]} messages
+ * @param {{ fetchImpl?: typeof fetch, keys: { settings: () => any, providerKey: (provider: any, settings: any) => any } }} deps
+ * @returns {Promise<string>}
+ */
+async function askService(target, messages, deps) {
+  const service = SERVICES[target.provider];
+  const base = target.baseUrl ?? service.base();
+  const url = `${base.replace(/\/+$/, '')}${service.path}`;
+  /** @type {string} */
+  let key = '';
+  if (!service.local) {
+    const settings = await deps.keys.settings();
+    const found = deps.keys.providerKey({ id: target.provider, name: service.name, env: service.env }, settings);
+    key = typeof found?.key === 'string' ? found.key : '';
+    if (!key) throw new HttpError(400, `${service.name} 没有密钥：设置 → 服务`, { code: 'no-key' });
+  }
+  /** @type {Record<string, string>} */
+  const headers = { 'content-type': 'application/json' };
+  if (key) headers.authorization = `Bearer ${key}`;
+  const doFetch = deps.fetchImpl ?? fetch;
+  let res;
+  try {
+    res = await doFetch(url, { method: 'POST', headers, body: JSON.stringify({ model: target.modelId, messages }), signal: AbortSignal.timeout(120_000) });
+  } catch (e) {
+    throw new HttpError(502, `${service.name} 连不上（${e instanceof Error ? e.message : String(e)}）`, { code: 'provider-unavailable' });
+  }
+  if (!res.ok) {
+    const body = await res.text().catch(() => '');
+    if (outOfBalance(res.status, body)) throw new HttpError(402, `${service.name} 的余额不够了`, { code: 'balance' });
+    if (res.status === 401 || res.status === 403) throw new HttpError(400, `${service.name} 没有接受这个密钥（${res.status}）`, { code: 'no-key' });
+    throw new HttpError(502, `${service.name} 答了 ${res.status}${body ? `：${body.slice(0, 200)}` : ''}`, { code: 'provider-failed' });
+  }
+  const answer = await res.json().catch(() => null);
+  const content = answer?.choices?.[0]?.message?.content;
+  const out = typeof content === 'string' ? content
+    : Array.isArray(content) ? content.map((/** @type {any} */ part) => (typeof part?.text === 'string' ? part.text : '')).join('')
+      : '';
+  if (!out.trim()) throw new HttpError(502, `${service.name} 没有答出内容`, { code: 'empty-answer' });
+  return out.trim();
+}
+
+/**
+ * 这个动作是谁答的：服务与模型，外加自己配的地址（默认地址不算）。
+ * @param {{ provider: string, modelId: string, baseUrl: string | null }} target
+ */
+const viaOf = (target) => `${target.provider}/${target.modelId}${target.baseUrl ? `@${target.baseUrl}` : ''}`;
+
+/**
+ * 读一张参考图（项目里的文件）：读不出来就说读不出来。
+ * @param {string} ref @param {string | null} root
+ * @returns {Promise<string>}
+ */
+async function refToDataUri(ref, root) {
+  if (/^https?:\/\//i.test(ref)) return ref;
+  if (!root) throw new HttpError(404, '参考图要在这个项目里', { code: 'no-project' });
+  const at = isAbsolute(ref) ? resolve(ref) : resolve(root, ref);
+  const inside = relative(root, at);
+  if (!inside || inside.startsWith('..') || isAbsolute(inside)) throw new HttpError(400, '参考图不在这个项目里', { code: 'bad-request' });
+  let bytes;
+  try {
+    bytes = await readFile(at);
+  } catch (e) {
+    throw new HttpError(400, `读不了这张参考图（${e instanceof Error ? e.message : String(e)}）`, { code: 'bad-request' });
+  }
+  if (bytes.length > REF_MAX) throw new HttpError(400, '这张参考图太大了', { code: 'bad-request' });
+  return `data:${mimeOf(at)};base64,${bytes.toString('base64')}`;
+}
+
+/**
+ * `/api/ai/prompt*`。总是有回答：这里没有的路径是它自己的 404。
+ * @param {import('node:http').IncomingMessage} req @param {import('node:http').ServerResponse} res @param {string[]} rest
+ * @param {{ prefs?: { read: () => any, write: (patch: any) => any },
+ *   keys?: { settings: () => any, providerKey: (provider: any, settings: any) => any },
+ *   fetchImpl?: typeof fetch, skills?: () => any[],
+ *   project?: (id: string) => Promise<{ path: string } | null>, currentProject?: () => Promise<{ path: string } | null> }} [deps]
+ */
+export async function promptRoute(req, res, rest, deps = {}) {
+  const method = req.method ?? 'GET';
+  /* 接线的人给的是 ['prompt', …] 还是 ['config'] 都认（两种都试过） */
+  const tail = rest[0] === 'prompt' ? rest.slice(1) : rest;
+  const prefs = deps.prefs ?? { read: () => readPrefs(), write: (patch) => writePrefs(patch) };
+  const keys = deps.keys ?? { settings: () => readSettings(), providerKey: (provider, settings) => providerKey(provider, settings) };
+  const rootOf = async (/** @type {string} */ id) => {
+    const asked = id.trim();
+    if (!asked) {
+      const open = deps.currentProject ? await deps.currentProject().catch(() => null) : null;
+      return open?.path ?? null;
+    }
+    const found = deps.project ? await deps.project(asked).catch(() => null) : null;
+    if (!found?.path) throw new HttpError(404, '没有这个项目', { code: 'no-project' });
+    return found.path;
+  };
+
+  if (tail.length === 1 && tail[0] === 'config' && method === 'GET') {
+    return json(res, 200, readConfig(prefs.read()));
+  }
+
+  if (tail.length === 1 && tail[0] === 'config' && method === 'PUT') {
+    const body = /** @type {Record<string, unknown>} */ ((await readJson(req)) ?? {});
+    for (const key of Object.keys(body)) if (!['optimize', 'translate', 'vision'].includes(key)) throw new HttpError(400, `${key}: 不认识`, { code: 'bad-request' });
+    /** @type {Record<string, string>} */
+    const patch = {};
+    for (const slot of /** @type {const} */ (['optimize', 'translate', 'vision'])) {
+      if (!(slot in body)) continue;
+      patch[slot] = encodeSlot(slotOf(body[slot], slot));
+    }
+    if (Object.keys(patch).length) prefs.write({ promptAssistant: patch });
+    return json(res, 200, readConfig(prefs.read()));
+  }
+
+  if (tail.length === 1 && tail[0] === 'optimize' && method === 'POST') {
+    const body = /** @type {Record<string, unknown>} */ ((await readJson(req)) ?? {});
+    const text = asText(body.text);
+    if (!text) throw new HttpError(400, '要优化的提示词呢', { code: 'bad-request' });
+    const media = body.media === undefined ? 'image' : asText(body.media);
+    if (!Object.keys(MEDIA_NAMES).includes(media)) throw new HttpError(400, 'media: 图片、视频还是音乐', { code: 'bad-request' });
+    const config = readConfig(prefs.read());
+    const target = targetOf(config, 'optimize');
+    /* 技能按这个项目找（找不着就只用这个人有的那些 —— 优化一句提示词不因为没有项目就不做） */
+    const project = await rootOf(asText(body.projectId)).catch(() => null);
+    const skills = (await readSkills({ skills: deps.skills, project })).map(shapeOf);
+    const skill = skillFor(skills, optimizeSkillOf(prefs.read()), media);
+    const instruction = `你是提示词助手。把这条用来生成${MEDIA_NAMES[media]}的提示词改写得更好：更具体、更有画面感，保留原来的意思。只回答改写后的提示词本身，不要解释。`;
+    const messages = [
+      { role: 'system', content: skill ? `${instruction}\n\n按这个技能的要求来：\n${instructionsOf(skill)}` : instruction },
+      { role: 'user', content: text },
+    ];
+    return json(res, 200, { text: await askService(target, messages, { ...deps, keys }), via: viaOf(target) });
+  }
+
+  if (tail.length === 1 && tail[0] === 'translate' && method === 'POST') {
+    const body = /** @type {Record<string, unknown>} */ ((await readJson(req)) ?? {});
+    const text = asText(body.text);
+    if (!text) throw new HttpError(400, '要翻译的文字呢', { code: 'bad-request' });
+    const targetLang = asText(body.targetLang);
+    if (!targetLang) throw new HttpError(400, '要翻成哪种语言', { code: 'bad-request' });
+    const config = readConfig(prefs.read());
+    const target = targetOf(config, 'translate');
+    const messages = [
+      { role: 'system', content: `你是提示词助手。把下面这段话翻译成${targetLang}。只回答译文本身，不要解释。` },
+      { role: 'user', content: text },
+    ];
+    return json(res, 200, { text: await askService(target, messages, { ...deps, keys }), via: viaOf(target) });
+  }
+
+  if (tail.length === 1 && tail[0] === 'reverse' && method === 'POST') {
+    const body = /** @type {Record<string, unknown>} */ ((await readJson(req)) ?? {});
+    const refs = Array.isArray(body.refs) ? body.refs.map(asText).filter(Boolean) : [];
+    if (!refs.length) throw new HttpError(400, '参考图呢', { code: 'bad-request' });
+    if (refs.length > REFS_MAX) throw new HttpError(400, `参考图最多 ${REFS_MAX} 张`, { code: 'bad-request' });
+    const media = body.media === undefined ? 'image' : asText(body.media);
+    if (!Object.keys(MEDIA_NAMES).includes(media)) throw new HttpError(400, 'media: 图片、视频还是音乐', { code: 'bad-request' });
+    const config = readConfig(prefs.read());
+    const target = targetOf(config, 'vision');
+    const root = await rootOf(asText(body.projectId));
+    const pictures = await Promise.all(refs.map((ref) => refToDataUri(ref, root)));
+    const instruction = `你是提示词助手。看着这些参考，写出能做出它们的${MEDIA_NAMES[media]}提示词。只回答提示词本身，不要解释。`;
+    /** @type {any[]} */
+    const content = [{ type: 'text', text: instruction }];
+    for (const picture of pictures) content.push({ type: 'image_url', image_url: { url: picture } });
+    const messages = [{ role: 'user', content }];
+    return json(res, 200, { text: await askService(target, messages, { ...deps, keys }), via: viaOf(target) });
+  }
+
+  throw new HttpError(404, '没有这个提示词助手 API', { code: 'no-such-api' });
+}

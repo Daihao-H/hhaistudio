@@ -12,7 +12,13 @@
  *   pulse     how clear that beat is, 0–1
  *   steady    how even its loudness is, 0–1 (1: the same all along)
  *   seam      how alike its last and first seconds are, 0–1 (1: the end runs on into the start)
+ *
+ * **拍点（方案一 C27）**：`measure(samples, rate, { beats: true })` 另给三样东西 ——
+ * `energy`（时域能量通量：一格比上一格响多少）、`beats`（拍点，秒）与 `bars`（小节线，每四拍一条）。
+ * 智能切分的「节拍」与「小节」那两种看法用的就是它们（src/detect-cuts.mjs 是同一套算法）。
+ * 不开口这个选项时，量的东西与以前一模一样（library/audio.json 不会多出什么）。
  */
+import { barsFromBeats, beatsFromFlux, energyFlux } from '../src/detect-cuts.mjs';
 
 const FFT = 1024;
 const HOP = 256;
@@ -90,8 +96,9 @@ function tempoOf(onset, fps) {
 /**
  * What the sound in `samples` is like (see above).
  * @param {Float32Array} samples @param {number} rate
+ * @param {{ beats?: boolean }} [options] `beats`: also give the beat times, the bar lines and the energy flux
  */
-export function measure(samples, rate) {
+export function measure(samples, rate, options = {}) {
   const frames = Math.max(0, Math.floor((samples.length - FFT) / HOP) + 1);
   const window = Float32Array.from({ length: FFT }, (_, i) => 0.5 - 0.5 * Math.cos((2 * Math.PI * i) / (FFT - 1)));
   const rms = new Float32Array(frames);
@@ -148,9 +155,20 @@ export function measure(samples, rate) {
     const gap = Math.abs(levelOf(0) - levelOf(frames - span));
     seam = Math.round(Math.max(0, alike * Math.max(0, 1 - gap / 12)) * 100) / 100;
   }
-  return {
+  const measured = {
     db, peak, flux: Math.round(flux * 1000) / 1000,
     centroid: centroidWeight ? Math.round(centroidSum / centroidWeight) : 0,
     ...tempoOf(onset, rate / HOP), steady, seam,
+  };
+  if (!options.beats) return measured;
+  /* 拍点与能量通量（方案一 C27）：智能切分的节拍与小节那两种看法用的就是它们 */
+  const timeFlux = energyFlux(Array.from(samples), HOP);
+  const found = beatsFromFlux(timeFlux, rate / HOP);
+  const beats = found.beats.slice(0, 1024);
+  return {
+    ...measured,
+    energy: Math.round((timeFlux.length ? timeFlux.reduce((s, v) => s + v, 0) / timeFlux.length : 0) * 1000) / 1000,
+    beats,
+    bars: barsFromBeats(beats),
   };
 }

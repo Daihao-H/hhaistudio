@@ -1,0 +1,192 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { Readable } from 'node:stream';
+import { HttpError } from '../http.mjs';
+import { promptRoute } from './prompt.mjs';
+
+/**
+ * 这个测试钉住什么：
+ *  - 提示词助手的配置写进去再读出来还是它写的样子（存的就是既有的 prefs.promptAssistant）；
+ *  - 没配模型的时候，三个动作都**如实报错**（有稳定的 code），绝不把原文原样还回来假装优化过；
+ *  - 配好了的服务是真的被问到的（OpenAI 的对话形状：地址、请求头、请求体），答回来的话连同它来自哪个服务一起给回；
+ *  - 服务连不上、没填密钥，都说清楚是什么问题，不说成别的；
+ *  - 按媒体指定的 Skill，它的那些话真的进了这次的提问里。
+ */
+
+/** 记住问了哪些、问了什么样的一次调用。 */
+const spy = () => {
+  const calls = [];
+  const fetchImpl = async (/** @type {string} */ url, /** @type {any} */ init) => {
+    calls.push({ url, init });
+    return new Response(JSON.stringify({ choices: [{ message: { content: '改写之后的提示词' } }] }), { status: 200, headers: { 'content-type': 'application/json' } });
+  };
+  return { calls, fetchImpl };
+};
+
+/** 一份在内存里的 prefs：写进去的东西读回来还是它写的样子（像 prefs.json 那样一个键一个键地合）。 */
+const prefsOf = (start = {}) => {
+  const data = { promptAssistant: null, optimizeSkill: null, ...start };
+  return {
+    data,
+    read: () => data,
+    write: (/** @type {Record<string, any>} */ patch) => {
+      for (const [key, value] of Object.entries(patch)) {
+        if (value && typeof value === 'object' && !Array.isArray(value) && data[key] && typeof data[key] === 'object') data[key] = { ...data[key], ...value };
+        else data[key] = value;
+      }
+      return data;
+    },
+  };
+};
+
+/** 一次调用（像 server.mjs 那样：路径拆开，每一段解码）。 */
+const call = async (/** @type {any} */ deps, /** @type {string} */ method, /** @type {string} */ path, /** @type {unknown} */ body) => {
+  const res = { status: 0, body: '', writeHead(/** @type {number} */ s) { this.status = s; }, end(/** @type {string} */ b) { this.body = b; } };
+  const parts = path.split('?')[0].split('/').filter(Boolean).map(decodeURIComponent);
+  const req = Object.assign(Readable.from(body === undefined ? [] : [Buffer.from(JSON.stringify(body))]), { method, url: `/api/ai/${path}` });
+  try {
+    await promptRoute(/** @type {any} */ (req), /** @type {any} */ (res), parts, deps);
+    return { status: res.status, body: res.body ? JSON.parse(res.body) : null, error: null };
+  } catch (e) {
+    if (e instanceof HttpError) return { status: e.status, body: { error: e.message, ...(e.extra ?? {}) }, error: e };
+    throw e;
+  }
+};
+
+/** 一个有钥匙的服务、一份本地服务、一个没钥匙的服务。 */
+const keysOf = (/** @type {string} */ key) => ({
+  settings: async () => ({ keys: {}, use: {}, model: {}, off: [], custom: [], accounts: {}, libraryOff: false, librarySemanticRemote: false }),
+  providerKey: (/** @type {any} */ service) => (service.id === 'openai' && key ? { key, source: 'file', env: '' } : null),
+});
+
+test('配置写进去再读出来，还是写进去的样子', async () => {
+  const prefs = prefsOf();
+  const deps = { prefs };
+  const put = await call(deps, 'PUT', 'prompt/config', {
+    optimize: { provider: 'openai', modelId: 'gpt-4o-mini' },
+    translate: { provider: 'ollama', baseUrl: 'http://127.0.0.1:11434/v1', modelId: 'qwen3' },
+    vision: { modelId: 'qwen2.5vl' },
+  });
+  assert.equal(put.status, 200);
+  assert.deepEqual(put.body.optimize, { provider: 'openai', modelId: 'gpt-4o-mini' });
+  assert.deepEqual(put.body.translate, { provider: 'ollama', baseUrl: 'http://127.0.0.1:11434/v1', modelId: 'qwen3' });
+  assert.deepEqual(put.body.vision, { modelId: 'qwen2.5vl' });
+  /* 存在既有的 prefs 里（promptAssistant），不另建存储 */
+  assert.match(String(prefs.data.promptAssistant.optimize), /"provider":"openai"/);
+  const got = await call(deps, 'GET', 'prompt/config');
+  assert.equal(got.status, 200);
+  assert.deepEqual(got.body.optimize, { provider: 'openai', modelId: 'gpt-4o-mini' });
+  assert.deepEqual(got.body.translate, { provider: 'ollama', baseUrl: 'http://127.0.0.1:11434/v1', modelId: 'qwen3' });
+  assert.deepEqual(got.body.vision, { modelId: 'qwen2.5vl' });
+});
+
+test('prefs 里存的是一个服务名（页面那边存的就是这种），也读得出服务', async () => {
+  const deps = { prefs: prefsOf({ promptAssistant: { optimize: 'openai' } }) };
+  const got = await call(deps, 'GET', 'prompt/config');
+  assert.equal(got.status, 200);
+  assert.deepEqual(got.body.optimize, { provider: 'openai' });
+});
+
+test('没配模型的时候，如实报错，不把原文还回来', async () => {
+  const { calls, fetchImpl } = spy();
+  const deps = { prefs: prefsOf(), keys: keysOf('sk-test'), fetchImpl };
+  const optimize = await call(deps, 'POST', 'prompt/optimize', { text: 'a cat', media: 'image' });
+  assert.equal(optimize.status, 400);
+  assert.equal(optimize.error?.extra?.code, 'no-prompt-model');
+  assert.ok(!('text' in (optimize.body ?? {})), '没有优化过的话，就不该有 text');
+  const translate = await call(deps, 'POST', 'prompt/translate', { text: 'hello', targetLang: 'Chinese' });
+  assert.equal(translate.status, 400);
+  assert.equal(translate.error?.extra?.code, 'no-prompt-model');
+  assert.ok(!('text' in (translate.body ?? {})));
+  const reverse = await call(deps, 'POST', 'prompt/reverse', { refs: ['https://example.com/a.png'], media: 'image' });
+  assert.equal(reverse.status, 400);
+  assert.equal(reverse.error?.extra?.code, 'no-prompt-model');
+  assert.equal(calls.length, 0, '没有模型，就一次也不该去问服务');
+});
+
+test('配好了的服务是真的被问到的，答回来的话带着它来自哪个服务', async () => {
+  const { calls, fetchImpl } = spy();
+  const deps = { prefs: prefsOf({ promptAssistant: { optimize: JSON.stringify({ provider: 'openai', modelId: 'gpt-4o-mini' }) } }), keys: keysOf('sk-test'), fetchImpl };
+  const done = await call(deps, 'POST', 'prompt/optimize', { text: 'a cat', media: 'image' });
+  assert.equal(done.status, 200);
+  assert.equal(done.body.text, '改写之后的提示词');
+  assert.equal(done.body.via, 'openai/gpt-4o-mini');
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].url, 'https://api.openai.com/v1/chat/completions');
+  assert.equal(calls[0].init.headers.authorization, 'Bearer sk-test');
+  const sent = JSON.parse(String(calls[0].init.body));
+  assert.equal(sent.model, 'gpt-4o-mini');
+  assert.ok(sent.messages.some((/** @type {any} */ m) => m.content.includes('a cat')));
+});
+
+test('翻译按给的语言问，答回来的是服务的话', async () => {
+  const { calls, fetchImpl } = spy();
+  const deps = { prefs: prefsOf({ promptAssistant: { translate: JSON.stringify({ provider: 'openai', modelId: 'gpt-4o-mini' }) } }), keys: keysOf('sk-test'), fetchImpl };
+  const done = await call(deps, 'POST', 'prompt/translate', { text: 'hello', targetLang: 'Chinese' });
+  assert.equal(done.status, 200);
+  assert.equal(done.body.text, '改写之后的提示词');
+  assert.equal(done.body.via, 'openai/gpt-4o-mini');
+  const sent = JSON.parse(String(calls[0].init.body));
+  assert.ok(sent.messages[0].content.includes('Chinese'), '要问的是给的那种语言');
+});
+
+test('反推把参考图当图片发去，问的是配好的视觉模型', async () => {
+  const { calls, fetchImpl } = spy();
+  const deps = {
+    prefs: prefsOf({
+      promptAssistant: {
+        optimize: JSON.stringify({ provider: 'ollama', baseUrl: 'http://127.0.0.1:11434/v1', modelId: 'qwen3' }),
+        vision: JSON.stringify({ modelId: 'qwen2.5vl' }),
+      },
+    }),
+    keys: keysOf('sk-test'),
+    fetchImpl,
+  };
+  const done = await call(deps, 'POST', 'prompt/reverse', { refs: ['https://example.com/a.png'], media: 'image' });
+  assert.equal(done.status, 200);
+  assert.equal(done.body.via, 'ollama/qwen2.5vl@http://127.0.0.1:11434/v1');
+  assert.equal(calls[0].url, 'http://127.0.0.1:11434/v1/chat/completions');
+  const sent = JSON.parse(String(calls[0].init.body));
+  assert.equal(sent.model, 'qwen2.5vl');
+  const parts = sent.messages.at(-1).content;
+  assert.ok(Array.isArray(parts));
+  assert.ok(parts.some((/** @type {any} */ p) => p.type === 'image_url' && p.image_url.url === 'https://example.com/a.png'));
+});
+
+test('服务连不上，如实说是连不上', async () => {
+  const deps = {
+    prefs: prefsOf({ promptAssistant: { optimize: JSON.stringify({ provider: 'openai', modelId: 'gpt-4o-mini' }) } }),
+    keys: keysOf('sk-test'),
+    fetchImpl: async () => { throw new Error('connect ECONNREFUSED 127.0.0.1:443'); },
+  };
+  const done = await call(deps, 'POST', 'prompt/optimize', { text: 'a cat', media: 'image' });
+  assert.equal(done.status, 502);
+  assert.equal(done.error?.extra?.code, 'provider-unavailable');
+  assert.ok(!('text' in (done.body ?? {})));
+});
+
+test('服务没有钥匙，说清楚是缺钥匙', async () => {
+  const { fetchImpl } = spy();
+  const deps = { prefs: prefsOf({ promptAssistant: { optimize: JSON.stringify({ provider: 'openai', modelId: 'gpt-4o-mini' }) } }), keys: keysOf(''), fetchImpl };
+  const done = await call(deps, 'POST', 'prompt/optimize', { text: 'a cat', media: 'image' });
+  assert.equal(done.status, 400);
+  assert.equal(done.error?.extra?.code, 'no-key');
+  assert.ok(!('text' in (done.body ?? {})));
+});
+
+test('按媒体指定的 Skill，它的话进了这次的提问', async () => {
+  const { calls, fetchImpl } = spy();
+  const deps = {
+    prefs: prefsOf({
+      promptAssistant: { optimize: JSON.stringify({ provider: 'openai', modelId: 'gpt-4o-mini' }) },
+      optimizeSkill: { image: 'local/gold' },
+    }),
+    keys: keysOf('sk-test'),
+    fetchImpl,
+    skills: () => [{ uid: 'local/gold', name: 'gold', category: 'image', instructions: 'golden hour light', refs: [] }],
+  };
+  const done = await call(deps, 'POST', 'prompt/optimize', { text: 'a cat', media: 'image' });
+  assert.equal(done.status, 200);
+  const sent = JSON.parse(String(calls[0].init.body));
+  assert.ok(sent.messages[0].content.includes('golden hour light'), '指定的那个 Skill 的话要进去');
+});

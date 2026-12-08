@@ -160,6 +160,7 @@ import { SourcePreview } from './SourcePreview';
 import { ResourceInspector } from './ResourceInspector';
 import { FilmInspector } from './FilmInspector';
 import { Timeline, timelineFitHeight, type TimelineCommands, type TimelineHistory } from './Timeline';
+import { SmartCutPanel, type SmartCutClip } from './ai/SmartCutPanel';
 import { useEditorTools, type MusicWorkbenchAsk, type VideoCutoutAsk } from './use-editor-tools';
 import { SeparateDialog, type SeparationTarget } from './separation/SeparateDialog';
 import { VoiceTransformDialog, type VoiceTransformTarget } from './voice-transform/VoiceTransformDialog';
@@ -5009,6 +5010,22 @@ export function ProjectView({ projectId, onProject, onLeave }: {
     if (e) void editBlocks([{ ...e, value: e.value as unknown as Record<string, unknown> | null }]).then((f) => { if (f) toast.show(f); });
   }, t), [editBlocks, t, toast]);
   const selectedLocs = React.useMemo(() => selectedClips.flatMap((b) => (b.loc ? [b.loc] : [])), [selectedClips]);
+  /* the smart cut (方案一 C28): the panel over the timeline, and the video clips it can cut */
+  const [smartCutOpen, setSmartCutOpen] = React.useState(false);
+  const smartCutClips = React.useMemo<SmartCutClip[]>(() => {
+    const out: SmartCutClip[] = [];
+    for (const track of film.film?.tracks ?? []) {
+      for (const clip of track.clips ?? []) {
+        const src = String(clip.src ?? '');
+        if (!/\.(mp4|mov|webm|mkv|m4v|avi|mpe?g)$/i.test(src)) continue;
+        const time = Array.isArray(clip.time) && clip.time.length === 2
+          ? [Number(clip.time[0]), Number(clip.time[1])] as [number, number]
+          : undefined;
+        out.push({ id: String(clip.id ?? src), src, ...(time ? { time } : {}) });
+      }
+    }
+    return out;
+  }, [film.film]);
   /* what the inspector shows is on a locked track: shown, not changed */
   const inspectorLocked = anyLocked(film.film, [stageElement?.clipLoc, ...selectedLocs]);
 
@@ -6587,10 +6604,26 @@ export function ProjectView({ projectId, onProject, onLeave }: {
                       {film.preview.mode === 'shadow' && film.preview.stale ? <span className="truncate opacity-70">{agentText('shadowStale')}</span> : null}
                     </div>
                   ) : null}
+                  {/* the smart cut (方案一 C28): where a clip can be cut by what is seen or heard in it */}
+                  {smartCutOpen ? (
+                    <div className="absolute right-2 top-2 z-40 w-[300px] max-w-[calc(100%-1rem)]" data-smart-cut-host="">
+                      <SmartCutPanel
+                        projectId={projectId}
+                        clips={smartCutClips}
+                        onClose={() => setSmartCutOpen(false)}
+                        onApplied={(applied) => {
+                          setSmartCutOpen(false);
+                          toast.show(`${t('ai.cuts.applied')} (${applied})`);
+                        }}
+                      />
+                    </div>
+                  ) : null}
                   <Timeline
                     blockMenuExtra={timelineMenuExtra}
                     {...(structureLocked ? {} : { onDropEffect: dropEffectOnClip })}
                     chat={timelineChat}
+                    /* the smart cut (方案一 C28): the panel over the timeline cuts what is seen or heard in a clip */
+                    smartCut={{ onOpen: () => setSmartCutOpen(true), disabled: structureLocked }}
                     {...(hostHover ? { onHoverBlock: hoverBlock } : {})}
                     /* the range (I / O, ⇧-drag on the ruler, Play range) is Studio's own; referring it is the app's */
                     range={markedRange}
