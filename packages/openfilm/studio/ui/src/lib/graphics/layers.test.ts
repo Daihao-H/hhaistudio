@@ -97,6 +97,14 @@ test('the mask is drawn in the layer it cuts, so the words are inside it', () =>
   const css = textMaskCss({ content: 'Hello', fontSize: 40 }, layer, words);
   assert.equal(css[1]!.prop, 'maskSize');
   assert.equal(css[1]!.value, '100% 100%');
+
+  /* the words hang from the edge their own alignment says: centred words hang from the middle of their box */
+  const centred = textMaskSvg({ content: 'Hello', fontSize: 40, align: 'center' }, layer, words);
+  assert.ok(centred.includes("x='120'"), 'the middle of their own box, relative to the layer');
+  assert.ok(centred.includes("text-anchor='middle'"));
+  const right = textMaskSvg({ content: 'Hello', fontSize: 40, align: 'right' }, layer, words);
+  assert.ok(right.includes("x='220'"), 'the right edge of their own box, relative to the layer');
+  assert.ok(right.includes("text-anchor='end'"));
 });
 
 test('a mask that is too long to be written down is not applied, and the reason is said', () => {

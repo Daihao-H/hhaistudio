@@ -146,13 +146,16 @@ export function textMaskSvg(text: TextProps, layer: MaskBox, words: MaskBox): st
   const size = text.fontSize ?? 16;
   const family = text.fontFamily ?? 'sans-serif';
   const weight = text.fontWeight != null ? ` font-weight='${fmt(text.fontWeight)}'` : '';
-  const anchor = text.align === 'center' ? " text-anchor='middle'" : text.align === 'right' ? " text-anchor='end'" : '';
-  /* where the words sit, relative to the layer they are cut into */
-  const x = words.x - layer.x;
+  const anchor = text.align === 'center' ? 'middle' : text.align === 'right' ? 'end' : 'start';
+  /* where the words sit, relative to the layer they are cut into — the anchor says which edge of their own box the
+     words hang from, so the words are placed by that edge and not by their left one */
+  const x = text.align === 'center' ? words.x + words.w / 2 - layer.x
+    : text.align === 'right' ? words.x + words.w - layer.x
+    : words.x - layer.x;
   const y = words.y + words.h - layer.y;
   return `<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 ${fmt(layer.w)} ${fmt(layer.h)}' preserveAspectRatio='none'>`
     + `<defs><mask id='m' maskUnits='userSpaceOnUse' x='0' y='0' width='${fmt(layer.w)}' height='${fmt(layer.h)}'>`
-    + `<text x='${fmt(x)}' y='${fmt(y)}' fill='#ffffff' font-family='${xmlText(family)}' font-size='${fmt(size)}'${weight}${anchor}>${xmlText(text.content)}</text>`
+    + `<text x='${fmt(x)}' y='${fmt(y)}' fill='#ffffff' font-family='${xmlText(family)}' font-size='${fmt(size)}'${weight} text-anchor='${anchor}'>${xmlText(text.content)}</text>`
     + `</mask></defs>`
     + `<rect x='0' y='0' width='${fmt(layer.w)}' height='${fmt(layer.h)}' fill='#ffffff' mask='url(#m)'/>`
     + `</svg>`;
