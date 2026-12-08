@@ -21,7 +21,7 @@ import {
 } from '../../../../../src/graphic-scene.mjs';
 import { appearanceNotes, appearanceOf } from './appearance.ts';
 import {
-  PICTURE_LIMITS, domInstructions, kindOf, layerInstruction, scenePictures, styleLeftOut, type DomInstruction,
+  domInstructions, kindOf, layerInstruction, scenePictures, styleLeftOut, type DomInstruction,
 } from './dom.ts';
 import {
   nameOf, styleRefOf, attrValueOf, ATTR_COUNT_MAX, NAME_ATTR, OVERRIDES_MAX, STYLE_ATTR, STYLE_PROP_MAX, TEXT_VALUE_MAX, maskNotes, type MaskBox,
@@ -743,10 +743,25 @@ export function writeScene(
   const keyOfLayer = (layer: GraphicLayer): string => targetKey(layer.target?.at ?? layer.id, layer.target?.n);
   const held = new Set(scene.layers.map(keyOfLayer));
   const heldBefore = new Set((previous?.layers ?? []).map(keyOfLayer));
-  const layerIndexOfKey = new Map<string, number>();
+  /* the layers that share one address, in the scene's order: the k-th entry of the list with that address is the k-th
+     of them (two layers on one element are told apart by nothing but their place in the scene) */
+  const layerIndexesOfKey = new Map<string, number[]>();
   scene.layers.forEach((layer, index) => {
     const key = keyOfLayer(layer);
-    if (!layerIndexOfKey.has(key)) layerIndexOfKey.set(key, index);
+    const indexes = layerIndexesOfKey.get(key);
+    if (indexes) indexes.push(index);
+    else layerIndexesOfKey.set(key, [index]);
+  });
+  /* which of them each entry of the list is: its place among the entries of the list that hold that address now */
+  const placeOfHeld = new Map<number, number>();
+  const seenOfKey = new Map<string, number>();
+  current.forEach((entry, at) => {
+    if (isOwn(entry)) return;
+    const key = targetKey(entry.at, entry.n);
+    if (!held.has(key)) return;
+    const place = seenOfKey.get(key) ?? 0;
+    placeOfHeld.set(at, place);
+    seenOfKey.set(key, place + 1);
   });
 
   /* the entries of the clip's list that stay, in the order the clip held them */
@@ -761,16 +776,16 @@ export function writeScene(
     kept.push({ entry, at });
   });
 
-  /* where each kept entry stood: right before the first entry after it that the scene holds now */
+  /* where each kept entry stood: right before the layer of the first entry after it that the scene holds now */
   const anchorOfKept = new Map<number, number | null>();
-  let nextHeld: string | null = null;
+  let nextHeld: { key: string; place: number } | null = null;
   for (let at = current.length - 1; at >= 0; at -= 1) {
     const entry = current[at]!;
     if (isOwn(entry)) continue;
     const key = targetKey(entry.at, entry.n);
-    if (held.has(key)) { nextHeld = key; continue; }
+    if (held.has(key)) { nextHeld = { key, place: placeOfHeld.get(at)! }; continue; }
     if (heldBefore.has(key)) continue;
-    anchorOfKept.set(at, nextHeld == null ? null : layerIndexOfKey.get(nextHeld) ?? null);
+    anchorOfKept.set(at, nextHeld == null ? null : layerIndexesOfKey.get(nextHeld.key)?.[nextHeld.place] ?? null);
   }
 
   const overrides = kept.map((one) => one.entry);
@@ -827,7 +842,10 @@ function sceneNotes(
   removed: readonly string[],
 ): string[] {
   const notes: string[] = [];
-  for (const note of maskNotes(scene, boxes ?? {}, PICTURE_LIMITS.value)) notes.push(note);
+  /* the picture is compiled without a capacity of its own (nothing is left out to fit), so what is said about it is
+     compiled the same way: a note about something "not drawn" would be a lie about a picture that was written whole */
+  const whole = Number.POSITIVE_INFINITY;
+  for (const note of maskNotes(scene, boxes ?? {}, whole)) notes.push(note);
   for (const layer of scene.layers) {
     if (layer.name && layer.name !== layer.id && !attrValueOf(layer.name)) {
       notes.push(`The name of the layer “${layer.id}” is not written onto its element (the document would refuse it): the layer keeps its name all the same.`);
@@ -835,7 +853,7 @@ function sceneNotes(
     if (layer.styleRef && !attrValueOf(layer.styleRef)) {
       notes.push(`The name of the look the layer “${layer.id}” wears is not written onto its element (the document would refuse it): the layer keeps it all the same.`);
     }
-    for (const note of appearanceNotes(layer.appearance, kindOf(layer), { value: PICTURE_LIMITS.value })) {
+    for (const note of appearanceNotes(layer.appearance, kindOf(layer), { value: whole })) {
       notes.push(`“${layer.name}”: ${note}`);
     }
   }

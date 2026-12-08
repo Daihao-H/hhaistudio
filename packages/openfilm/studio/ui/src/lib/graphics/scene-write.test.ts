@@ -13,7 +13,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  GRAPHIC_SCENE_LIMITS, graphicSceneList, readGraphicScene, sceneRefusals,
+  GRAPHIC_SCENE_ATTR, GRAPHIC_SCENE_LIMITS, graphicSceneList, readGraphicScene, sceneRefusals,
 } from '../../../../../src/graphic-scene.mjs';
 import { readFilm } from '../../../../../src/film-doc.mjs';
 import type { GraphicScene } from './scene.ts';
@@ -28,8 +28,11 @@ const keyOf = (entry: { at?: string; n?: number }): string => JSON.stringify([en
 /** The list the runtime paints for a written clip: the section's order, over the list the write left behind. */
 const painted = (section: string, overrides: readonly OldOverride[]) => graphicSceneList(readGraphicScene(section), overrides);
 
-/** A page clip's list, as the document holds it. */
-const clip = (overrides: OldOverride[]) => ({ id: 'edit', src: 'scenes/a.html', at: 1, time: [0, 4], overrides });
+/** A page clip's list, as the document holds it — with the section it carries, when it has one. */
+const clip = (overrides: OldOverride[], section?: string) => ({
+  id: 'edit', src: 'scenes/a.html', at: 1, time: [0, 4], overrides,
+  ...(section ? { attrs: { [GRAPHIC_SCENE_ATTR]: section } } : {}),
+});
 
 const olds: OldWebLayer[] = [
   {
@@ -116,6 +119,24 @@ test('two entries of the same address are two layers: neither is dropped', () =>
   assert.equal((list[1]!.style as Record<string, unknown>).color, '#ff0000');
 });
 
+test('an entry between two layers of one address is painted between them, not before both', () => {
+  /* the list: the first twin, an entry no scene holds, the second twin. The two layers on one address are told apart
+     by nothing but their place, so the k-th entry of the list with that address is the k-th of them — and the entry
+     that stood between the twins is painted between them, as it stood */
+  const first: OldWebLayer = { at: '#twin', text: 'first' };
+  const second: OldWebLayer = { at: '#twin', style: { color: '#ff0000' } };
+  const kept: OldWebLayer = { at: '#hand', text: 'made by hand' };
+  const scene = upgradeScene([first, second]);
+  for (const current of [[first, kept, second], [kept, first, second], [first, second, kept]] as OldOverride[][]) {
+    const write = writeScene(scene, current);
+    assert.equal(write.written, true, write.refusals.map((one) => `${one.where}: ${one.property}`).join('; '));
+    assert.deepEqual(write.overrides, [kept]);
+    const list = painted(write.section, write.overrides);
+    assert.deepEqual(list.map(keyOf), current.map(keyOf), 'the order of the list is the order it is painted in');
+    assert.equal(list[current.indexOf(kept)]!.text, 'made by hand');
+  }
+});
+
 test('a thing that does not fit the channel stops the whole write, and is said by name', () => {
   const words = 'w'.repeat(GRAPHIC_SCENE_LIMITS.text + 1);
   const scene = upgradeScene([{ at: '#long', text: words }]);
@@ -171,6 +192,28 @@ test('a text mask the old channel could not hold is written here (the capacity M
   assert.deepEqual(write.notes.filter((note) => /too long to be written/.test(note)), []);
 });
 
+test('a text mask the channel cannot hold stops the write: it is not dropped with a note', () => {
+  /* words just under the channel's own limit for text: the mask is the whole SVG as a data URL, so it is over the
+     limit for a style value — the write stops and says which property, instead of writing a layer that is not cut */
+  const words = 'word '.repeat(3256);
+  const mask: OldWebLayer = { at: '#mask', text: words, style: { fontSize: '48px' } };
+  const under: OldWebLayer = { at: '#under', style: { backgroundColor: '#101010' } };
+  const scene = upgradeScene([under, mask]);
+  scene.layers[1]!.appearance.textMask = true;
+  const boxes = {
+    '#mask': { x: 0, y: 0, w: 800, h: 120 },
+    '#under': { x: 0, y: 0, w: 800, h: 400 },
+  };
+  const write = writeScene(scene, [under, mask], { boxes });
+  assert.equal(write.written, false);
+  assert.equal(write.section, '');
+  assert.deepEqual(write.overrides, [under, mask], 'the clip\'s list is left as it was');
+  assert.deepEqual(write.notes, [], 'nothing is said to have been dropped: the write was refused');
+  const said = writeSceneRefusalText(write).join('\n');
+  assert.match(said, /maskImage/, 'the property that does not fit is named');
+  assert.match(said, new RegExp(`${GRAPHIC_SCENE_LIMITS.styleValue} characters`), 'and what the channel takes');
+});
+
 test('a look whose colour cannot be written is drawn without it, and said', () => {
   const scene = upgradeScene([{ at: '#a', style: { color: '#fff' } }]);
   scene.layers[0]!.appearance.strokes.push({ width: 2, style: 'solid', color: 'red; background: url(x)', position: 'center' });
@@ -186,7 +229,18 @@ test('the clip a write leaves behind is a document the gate reads', () => {
   const write = writeScene(scene, [...olds, { fade: [0.5, 0.25] }]);
   assert.equal(write.written, true);
   assert.deepEqual(sceneRefusals(write.section, write.overrides), []);
-  assert.deepEqual(readFilm({ stage: { w: 1920, h: 1080 }, tracks: [{ clips: [clip(write.overrides)] }] }).problems, []);
+  const film = (clips: unknown[]) => ({ stage: { w: 1920, h: 1080 }, tracks: [{ clips }] });
+  assert.deepEqual(readFilm(film([clip(write.overrides)])).problems, []);
+  /* and with the section it carries — the gate's own check of the section is what says a section that does not fit */
+  assert.deepEqual(readFilm(film([clip(write.overrides, write.section)])).problems, [],
+    'the section the write leaves behind is one the gate takes');
+  const tooLong = JSON.stringify({
+    version: 2, modelVersion: 1,
+    layers: [{ id: '#a', picture: { at: '#a', text: 'w'.repeat(GRAPHIC_SCENE_LIMITS.text + 1) } }],
+    paint: [{ layer: 0 }],
+  });
+  assert.ok(readFilm(film([clip(write.overrides, tooLong)])).problems.some((problem) => problem.includes(GRAPHIC_SCENE_ATTR)),
+    'a section that does not fit is said by the gate');
 });
 
 test('the scene of a clip is the one it carries, or the one its entries make', () => {

@@ -16,7 +16,6 @@
  *
  * Pure: no DOM, no React.
  */
-import { GRAPHIC_SCENE_LIMITS } from '../../../../../src/graphic-scene.mjs';
 import { appearanceCss, type AppearanceKind } from './appearance.ts';
 import type { OverrideAnim } from '../film-overrides.ts';
 import {
@@ -275,21 +274,6 @@ function maskCssByLayer(
 /* ── M5: the picture of a layer, for the scene channel ─────────────────────────── */
 
 /**
- * The capacity of the scene channel: what one layer's picture may hold (`src/graphic-scene.mjs`).
- *
- * The picture is written **whole** — every declaration the model makes, every property the layer carried — and what
- * does not fit is refused by the channel (`sceneRefusals`), not trimmed here. A picture trimmed in the silence is
- * exactly what M5 is here to stop.
- */
-export const PICTURE_LIMITS = Object.freeze({
-  value: GRAPHIC_SCENE_LIMITS.styleValue,
-  props: GRAPHIC_SCENE_LIMITS.styleProps,
-  text: GRAPHIC_SCENE_LIMITS.text,
-  attrs: GRAPHIC_SCENE_LIMITS.attrs,
-  attrValue: GRAPHIC_SCENE_LIMITS.attrValue,
-});
-
-/**
  * One layer's picture for the scene channel: everything the model says it is drawn as.
  *
  * **Nothing is left out to fit a limit** — not a property of the layer's own CSS, not a word, not an attribute, not
@@ -355,11 +339,11 @@ export interface ScenePictures {
  * pictures have to come back in that same order. A layer with no address has no picture: it is named in `missing`,
  * and the write is refused rather than quietly dropping the layer.
  *
- * The text masks are compiled for the channel's own capacity (`PICTURE_LIMITS.value`), so a mask that the old channel
- * could not hold is written here.
+ * The text masks are written whole as well: a mask the channel cannot hold is refused by the channel when the scene
+ * is written (`writeScene`), not left out here — a mask dropped in the silence is a layer that is no longer cut.
  */
 export function scenePictures(scene: GraphicScene, boxes?: Readonly<Record<string, MaskBox>>): ScenePictures {
-  const masks = maskCssByLayer(scene, boxes, PICTURE_LIMITS.value);
+  const masks = maskCssByLayer(scene, boxes, Number.POSITIVE_INFINITY);
   const pictures = scene.layers.map((layer) => pictureEntry(layer, masks.get(layer.id) ?? []));
   const missing = scene.layers.filter((_, index) => pictures[index] == null).map((layer) => layer.name || layer.id);
   return { pictures, missing };

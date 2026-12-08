@@ -157,6 +157,57 @@ test('a scene bigger than the document takes is refused', () => {
   assert.equal(refusals[0].limit, GRAPHIC_SCENE_LIMITS.bytes);
 });
 
+test('the whole scene is measured in bytes, not in characters', () => {
+  /* 400 000 Chinese characters are 400 000 characters — and 1 200 000 bytes */
+  const text = sceneText([{ id: '#a', picture: picture('#a'), extra: { '--big': '字'.repeat(400000) } }]);
+  assert.ok(text.length < GRAPHIC_SCENE_LIMITS.bytes, 'fewer characters than the limit');
+  const refusals = sceneRefusals(text);
+  assert.equal(refusals.length, 1);
+  assert.equal(refusals[0].limit, GRAPHIC_SCENE_LIMITS.bytes);
+  assert.match(refusalText(refusals[0]), /bytes/);
+});
+
+test('what the editor could not hold is refused: no id, no address, an attribute that is not text', () => {
+  /* the editor reads a layer by its id and its address, and holds its attributes as text or null: a section the gate
+     takes is a section the editor reads back whole, so the gate does not take what would come back as nothing */
+  const noId = sceneRefusals(sceneText([{ id: 123, picture: picture('#a') }]));
+  assert.equal(noId.length, 1);
+  assert.equal(noId[0].property, 'id');
+  const noAt = sceneRefusals(sceneText([{ id: '#a', target: { n: 2 }, picture: picture('#a') }]));
+  assert.equal(noAt.length, 1);
+  assert.match(noAt[0].where, /layers\[0\]\.target/);
+  const notText = sceneRefusals(sceneText([{ id: '#a', attrs: { 'data-x': 42 }, picture: picture('#a') }]));
+  assert.equal(notText.length, 1);
+  assert.match(notText[0].where, /layers\[0\]\.attrs/);
+  /* and what it holds is taken */
+  const held = sceneText([{
+    id: '#a', target: { at: '#a', n: 2 }, attrs: { 'data-x': 'y', class: null }, extra: { color: 'red', opacity: 0.5 },
+    picture: picture('#a', { n: 2 }),
+  }]);
+  assert.deepEqual(sceneRefusals(held), []);
+});
+
+test('everything that does not fit is said at once, not one kind after another', () => {
+  /* a picture whose value is too long, and a scene that does not say in which order it is painted */
+  const text = sceneText(
+    [{ id: '#a', picture: picture('#a', { style: { maskImage: 'x'.repeat(GRAPHIC_SCENE_LIMITS.styleValue + 1) } }) }],
+    GRAPHIC_SCENE_VERSION, { paint: undefined },
+  );
+  const refusals = sceneRefusals(text);
+  assert.equal(refusals.length, 2);
+  assert.ok(refusals.some((one) => /maskImage/.test(one.where)), 'the picture is said');
+  assert.ok(refusals.some((one) => one.property === 'paint'), 'and the paint order');
+  /* a layer without a picture does not hide the next layer's own trouble — and each is named by its own place */
+  const two = sceneRefusals(JSON.stringify({
+    version: GRAPHIC_SCENE_VERSION,
+    layers: [{ id: '#a' }, { id: '#b', picture: picture('#b', { text: 'w'.repeat(GRAPHIC_SCENE_LIMITS.text + 1) }) }],
+    paint: [{ layer: 1 }],
+  }));
+  assert.equal(two.length, 2);
+  assert.ok(two.some((one) => one.where === 'layers[0]' && one.property === 'picture'));
+  assert.ok(two.some((one) => one.where === 'layers[1] (#b)'), 'the second layer is named by its place in the scene');
+});
+
 test('an old document carries no scene: the old path is taken, with nothing said', () => {
   const read = readGraphicSceneAttr({ class: 'page' });
   assert.equal(read.scene, null);

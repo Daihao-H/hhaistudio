@@ -393,7 +393,8 @@ export function appearancePlan(appearance: GraphicAppearance, kind: AppearanceKi
  * around words is a `text-shadow` — and a CSS property holds **one** value, so the entries are **joined into one
  * list** in the plan's order instead of the later one replacing the earlier one (which would silently lose every
  * ring between the first and the last). CSS paints the **first** item of a shadow list on top, and the rings are
- * concentric, so the earlier (inner) ring stays visible under the later (outer) one.
+ * concentric, so the earlier (inner) ring stays visible under the later (outer) one. A shadow that was read from
+ * that channel is in the same list (M5, Q-M4-①): the ring and the shadow are both drawn, the ring on top.
  */
 export function appearanceCss(appearance: GraphicAppearance, kind: AppearanceKind = 'shape', limits: AppearanceLimits = LEGACY_APPEARANCE_LIMITS): AppearanceDeclaration[] {
   return compile(appearance, kind, limits).declarations;
@@ -428,7 +429,6 @@ function compile(appearance: GraphicAppearance, kind: AppearanceKind, limits: Ap
   badColour: number;
 } {
   const steps: AppearanceStep[] = [];
-  const declarations: AppearanceDeclaration[] = [];
   /* the value each property holds at the moment, and how long it is */
   const values = new Map<string, { value: string; length: number }>();
   /* the separator between the entries that share one property: a filter chain is joined by a space, a shadow list by a comma */
@@ -479,18 +479,11 @@ function compile(appearance: GraphicAppearance, kind: AppearanceKind, limits: Ap
     steps.push({ kind: 'shadow', index, css: `${css.prop}: ${css.value}` });
   }
 
-  /* the declarations: the strokes' own properties in the order they are met, then the shadows' own properties */
-  for (const step of steps) {
-    if (step.kind === 'shadow') continue;
-    for (const { prop, value } of declarationsOf(step.css)) {
-      const at = declarations.findIndex((one) => one.prop === prop);
-      if (at < 0) declarations.push({ prop, value });
-      else declarations[at] = { prop, value: `${declarations[at]!.value}${JOIN}${value}` };
-    }
-  }
-  for (const [prop, value] of values) {
-    if (!declarations.some((one) => one.prop === prop)) declarations.push({ prop, value: value.value });
-  }
+  /* the declarations: every property the look writes, in the order it was first written — and each holds the value the
+     entries that share it were joined into. A ring and a shadow of one channel share the property (a `box-shadow` ring
+     around a shape and the shape's own `box-shadow` shadow), and both are in the value: what the model holds is what
+     the element is given, and nothing the model holds is left out because another entry wrote the same property. */
+  const declarations: AppearanceDeclaration[] = [...values].map(([prop, value]) => ({ prop, value: value.value }));
   return { steps, declarations, left: { strokes: leftStrokes, shadows: leftShadows }, badColour };
 }
 
@@ -543,6 +536,9 @@ function declarationsOf(css: string): { prop: string; value: string }[] {
  * **The plan holds only the steps that fit into the document** (the rings of a look share one property, and a
  * style's value may be at most `STYLE_VALUE_MAX` characters), so the export draws the same rings as the preview and
  * as the written document.
+ * **A step is the CSS its own entry draws**: steps that write the same property (a ring and a shadow of one channel)
+ * are not joined here — the declarations are — so steps put onto one element one after another have to be joined the
+ * way `appearanceCss` joins them, or the later step replaces the earlier one.
  */
 export function exportSteps(appearance: GraphicAppearance, kind: AppearanceKind = 'shape', limits: AppearanceLimits = LEGACY_APPEARANCE_LIMITS): AppearanceStep[] {
   return appearancePlan(appearance, kind, limits);

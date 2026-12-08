@@ -69,7 +69,7 @@ export const GRAPHIC_SCENE_LIMITS = Object.freeze({
   animChannels: 8,
   /** The keys one animation channel may hold. */
   animKeys: 64,
-  /** The characters the whole scene may be. */
+  /** The bytes the whole scene may be, as it is written down. */
   bytes: 1048576,
 });
 
@@ -109,16 +109,18 @@ const validAnimValue = (channel, value) => channel === 'opacity'
  *
  * `where` names the layer and the property (`layers[3].picture.style.maskImage`), `size` is what it measures now,
  * `limit` is what the channel takes, and `fix` says what to do about it. The export refuses with these, and the
- * editor refuses to write with them — a picture that cannot be written is not written half-way.
+ * editor refuses to write with them — a picture that cannot be written is not written half-way. `unit` is what the
+ * two are counted in (characters, unless said).
  */
-export function refusal(where, property, size, limit, fix) {
-  return { where, property, size, limit, fix };
+export function refusal(where, property, size, limit, fix, unit) {
+  return { where, property, size, limit, fix, ...(unit ? { unit } : {}) };
 }
 
 /** What a refusal says, in one line: where it is, how big it is, what the limit is and what to do. */
 export function refusalText(one) {
-  const size = typeof one.size === 'number' ? `${one.size} characters` : String(one.size);
-  const limit = typeof one.limit === 'number' ? `${one.limit} characters` : String(one.limit);
+  const unit = one.unit ?? 'characters';
+  const size = typeof one.size === 'number' ? `${one.size} ${unit}` : String(one.size);
+  const limit = typeof one.limit === 'number' ? `${one.limit} ${unit}` : String(one.limit);
   return `${one.where}: ${one.property} is ${size}, the document takes ${limit} — ${one.fix}.`;
 }
 
@@ -302,25 +304,30 @@ function pictureRefusals(entry, where, out) {
  *
  * **Only what the runtime needs is read here**: the version, and each layer's **picture** (the entries it paints).
  * The model — the look, the words, the responsive rules — is the editor's business and is read by
- * `studio/ui/src/lib/graphics/upgrade.ts`; the gate checks the channel's capacity, not the model's sense.
+ * `studio/ui/src/lib/graphics/upgrade.ts`; the gate checks the channel's capacity, not the model's sense. What the
+ * editor **cannot hold at all** is refused here, though: a layer without an id, an address it cannot read, an
+ * attribute or a CSS value of a kind it drops — a section the gate takes is a section the editor reads back whole.
  *
  * **Nothing is thrown**: a scene that does not read comes back as no scene, with what was wrong said. A document that
  * carries a broken scene is still a document that opens — the scene is simply not painted, and the gate has already
  * said what is wrong with it.
  *
  * `problems` says what is wrong in words (the gate's language); `refusals` says the same in parts (what the export
- * refuses with, and what the editor refuses to write).
+ * refuses with, and what the editor refuses to write). Each layer read keeps the place it has in the scene (`index`);
+ * `whole` says that every layer of the scene was read.
  *
  * @param {string} text the scene's text, as it is written in the document
  */
 export function readGraphicScene(text) {
-  /** @type {{ version: number, layers: { id: string, picture: object }[], paint: object[] | null, problems: string[], refusals: SceneRefusal[] }} */
-  const out = { version: GRAPHIC_SCENE_VERSION, layers: [], paint: null, problems: [], refusals: [] };
+  /** @type {{ version: number, layers: { id: string, index: number, picture: object }[], paint: object[] | null, whole: boolean, problems: string[], refusals: SceneRefusal[] }} */
+  const out = { version: GRAPHIC_SCENE_VERSION, layers: [], paint: null, whole: false, problems: [], refusals: [] };
   if (!isText(text) || !text.trim()) return out;
-  if (text.length > GRAPHIC_SCENE_LIMITS.bytes) {
-    out.problems.push(`the scene is ${text.length} characters, the document takes ${GRAPHIC_SCENE_LIMITS.bytes}.`);
-    out.refusals.push(refusal('the scene', 'size', text.length, GRAPHIC_SCENE_LIMITS.bytes,
-      'the scene is too big to be written — fewer layers, or shorter words'));
+  /* the scene as it is written down: bytes, not characters — words that are not ASCII take more than one byte each */
+  const size = new TextEncoder().encode(text).length;
+  if (size > GRAPHIC_SCENE_LIMITS.bytes) {
+    out.problems.push(`the scene is ${size} bytes, the document takes ${GRAPHIC_SCENE_LIMITS.bytes}.`);
+    out.refusals.push(refusal('the scene', 'size', size, GRAPHIC_SCENE_LIMITS.bytes,
+      'the scene is too big to be written — fewer layers, or shorter words', 'bytes'));
     return out;
   }
   let raw;
@@ -360,15 +367,56 @@ export function readGraphicScene(text) {
       out.refusals.push(refusal(where, 'layer', 'not an object', 'an object', 'write the layer as an object'));
       return;
     }
+    /* the model's own identity, and the fields the editor holds as they are written: what the editor cannot hold it
+       would read back as nothing (a layer without an id as no layer, an attribute that is not text as no attribute) —
+       so the document does not take it either. The model's sense (the look, the words, the rules) is the editor's to
+       read, and is not checked here. */
     const id = isText(layer.id) ? layer.id : where;
+    if (!isText(layer.id) || !layer.id) {
+      out.problems.push(`${where}: a layer needs an id, a text that is not empty.`);
+      out.refusals.push(refusal(where, 'id', isText(layer.id) ? 'empty' : typeof layer.id, 'a text that is not empty',
+        'every layer is named by its id'));
+    }
+    if (layer.target !== undefined && layer.target !== null) {
+      const target = layer.target;
+      if (!isObject(target) || !isText(target.at) || !target.at) {
+        out.problems.push(`${where}.target: a layer's address is { "at": a CSS selector, "n"?: which match }.`);
+        out.refusals.push(refusal(`${where}.target`, 'at', isObject(target) ? typeof target.at : 'not an object', 'a CSS selector',
+          'the layer needs the element it is drawn as'));
+      } else if (target.n !== undefined && !(Number.isInteger(target.n) && target.n > 0)) {
+        out.problems.push(`${where}.target.n: which match of the selector the layer is, a whole number from 1.`);
+        out.refusals.push(refusal(`${where}.target.n`, 'n', String(target.n), 'a whole number from 1',
+          'the layer needs to say which match of the selector it is'));
+      }
+    }
+    const held = [['attrs', (v) => isText(v) || v === null], ['extra', (v) => isText(v) || isFinite(v)]];
+    for (const [field, holds] of held) {
+      const value = layer[field];
+      if (value === undefined || value === null) continue;
+      if (!isObject(value)) {
+        out.problems.push(`${where}.${field}: a name → value map.`);
+        out.refusals.push(refusal(`${where}.${field}`, field, 'not an object', 'a name → value map',
+          `the layer's ${field} are written as a name → value map`));
+        continue;
+      }
+      const lost = Object.keys(value).filter((key) => !holds(value[key]));
+      if (lost.length) {
+        out.problems.push(`${where}.${field}: ${lost.join(', ')} ${lost.length > 1 ? 'are' : 'is'} not what the editor holds.`);
+        out.refusals.push(refusal(`${where}.${field}`, lost.join(' · '), 'not what the editor holds',
+          field === 'attrs' ? 'text, or null to take the attribute off' : 'text or a number',
+          `the layer's ${field} are held as they are written`));
+      }
+    }
     const picture = layer.picture;
     if (picture === undefined) {
       out.problems.push(`${where}: the layer has no picture — nothing would be drawn for it.`);
       out.refusals.push(refusal(where, 'picture', 'nothing', 'a picture', 'the layer needs its picture, or it is not written'));
       return;
     }
-    out.layers.push({ id, picture });
+    out.layers.push({ id, index, picture });
   });
+  /* every layer of the scene was read: the paint order counts in the layers as they are written */
+  out.whole = out.layers.length === layers.length;
   return out;
 }
 
@@ -392,6 +440,10 @@ export function graphicScenePicture(scene) {
  * half-way (the old channel's way — "the first 200 layers are written, the rest are not, here is a note" — is what
  * the M4 QA rounds kept calling a silent loss).
  *
+ * **Everything that does not fit is said at once**: what is wrong with one picture is said even when another layer
+ * is wrong, and the paint order is checked when the layers were all read. A person is met by one list to act on, not
+ * by the next thing after fixing the first.
+ *
  * `own` is the clip's own `overrides` list, when the caller has it (the gate does): the paint order is then checked
  * against it too — every entry of the list that names an element has to be painted, once.
  *
@@ -401,12 +453,13 @@ export function graphicScenePicture(scene) {
 export function sceneRefusals(text, own) {
   const read = readGraphicScene(text);
   const out = [...read.refusals];
-  if (!out.length) {
-    read.layers.forEach((layer, index) => {
-      pictureRefusals(layer.picture, `layers[${index}] (${layer.id})`, out);
-    });
-  }
-  if (!out.length) paintRefusals(read, Array.isArray(own) ? own : null, out);
+  /* everything that does not fit is said at once — a person changes one thing, writes again, and is not met by the
+     next: what is wrong with a picture is said even when another layer is wrong */
+  read.layers.forEach((layer) => {
+    pictureRefusals(layer.picture, `layers[${layer.index}] (${layer.id})`, out);
+  });
+  /* the paint order counts in the layers as they are written: it is checked when every one of them was read */
+  if (read.whole) paintRefusals(read, Array.isArray(own) ? own : null, out);
   return out;
 }
 

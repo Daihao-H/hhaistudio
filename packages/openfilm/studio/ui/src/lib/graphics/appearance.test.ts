@@ -319,3 +319,31 @@ test('the capacity is the channel\'s: the scene channel takes a value the old on
   assert.ok(scene, 'the scene channel draws it');
   assert.ok(scene!.value.includes(long), 'the whole value is there');
 });
+
+test('a ring and a shadow of one channel are both drawn: one property, both entries', () => {
+  /* a shape with a shadow of its own (read from `box-shadow`) and a second stroke, a ring around it: both are drawn in
+     `box-shadow`, and the model holds both — neither may be left out because the other wrote the same property */
+  const look: GraphicAppearance = {
+    strokes: [
+      { width: 2, style: 'solid', color: '#ffffff', position: 'center' },
+      { width: 3, style: 'solid', color: '#ff0000', position: 'outside' },
+    ],
+    shadows: [{ x: 0, y: 2, blur: 4, color: '#000000', channel: 'boxShadow' }],
+  };
+  const shape = appearanceCss(look, 'shape').find((d) => d.prop === 'boxShadow')!;
+  assert.equal(shape.value, '0 0 0 3px #ff0000, 0px 2px 4px #000000', 'the ring and the shadow are in the one value');
+  /* the words' ring is eight shadows in `text-shadow`, and the shadow read from `text-shadow` is in that list too */
+  const words: GraphicAppearance = {
+    strokes: [
+      { width: 2, style: 'solid', color: '#ffffff', position: 'center' },
+      { width: 3, style: 'solid', color: '#ff0000', position: 'outside' },
+    ],
+    shadows: [{ x: 1, y: 2, blur: 3, color: '#00ff00', channel: 'textShadow' }],
+  };
+  const text = appearanceCss(words, 'text').find((d) => d.prop === 'textShadow')!;
+  assert.equal(text.value.split(', ').length, 9, 'the ring\'s eight and the shadow');
+  assert.ok(text.value.endsWith('1px 2px 3px #00ff00'), 'the shadow is drawn, after the ring');
+  /* nothing was left out, so nothing is said to be */
+  assert.deepEqual(appearanceNotes(look, 'shape'), []);
+  assert.deepEqual(appearanceNotes(words, 'text'), []);
+});

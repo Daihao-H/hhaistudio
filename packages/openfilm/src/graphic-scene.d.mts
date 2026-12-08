@@ -46,12 +46,16 @@ export interface SceneRefusal {
   limit: number | string;
   /** What to do about it. */
   fix: string;
+  /** What the two are counted in, when it is not characters (bytes, for the whole scene). */
+  unit?: string;
 }
 
 /** One layer of a scene, as the runtime reads it: its address and what it is drawn as. */
 export interface GraphicSceneLayer {
   /** The layer's own address in the scene. */
   id: string;
+  /** The place the layer has in the scene, as written. */
+  index: number;
   /** The layer's picture: one entry of the runtime's own shape. */
   picture: Record<string, unknown>;
 }
@@ -62,6 +66,8 @@ export interface GraphicSceneRead {
   layers: GraphicSceneLayer[];
   /** The order the clip's entries are painted in, as written; null when the scene does not say (the gate refuses that). */
   paint: Record<string, unknown>[] | null;
+  /** Whether every layer of the scene was read (the paint order counts in the layers as they are written). */
+  whole: boolean;
   problems: string[];
   refusals: SceneRefusal[];
 }
@@ -73,6 +79,7 @@ export function refusal(
   size: number | string,
   limit: number | string,
   fix: string,
+  unit?: string,
 ): SceneRefusal;
 
 /** What a refusal says, in one line. */
