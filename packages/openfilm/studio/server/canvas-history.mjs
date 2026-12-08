@@ -39,6 +39,16 @@ export async function readMade(root) {
 }
 
 /**
+ * Everything the file holds, as it is, for a writer that adds to it: what this one does not note (a kind from a newer
+ * OpenFilm, a hand-edited entry) is not erased because a write read the file through the filter.
+ * @param {string} root @returns {Promise<any[]>}
+ */
+async function readFileMade(root) {
+  const raw = await readFile(join(root, MADE_FILE), 'utf8').then((text) => JSON.parse(text), () => null).catch(() => null);
+  return Array.isArray(raw?.made) ? raw.made : [];
+}
+
+/**
  * One write of a project's record at a time: two things landing together (a batch of generations finishing at once, a
  * board saved while an AI result comes in) must not each read the file before the other wrote it and lose one. Every
  * writer of the file goes through here, not only the AI page's.
@@ -80,7 +90,8 @@ export async function addMade(root, made) {
     if (there) return { added: false, made: there };
     /* a project that never had a board may not have Studio's folder yet */
     await mkdir(join(root, TOOL_DIR), { recursive: true });
-    await writeAtomic(join(root, MADE_FILE), `${JSON.stringify({ made: [...known, fresh].slice(-MADE_MAX) }, null, 1)}\n`);
+    const file = await readFileMade(root);
+    await writeAtomic(join(root, MADE_FILE), `${JSON.stringify({ made: [...file, fresh].slice(-MADE_MAX) }, null, 1)}\n`);
     return { added: true, made: fresh };
   });
 }
@@ -109,7 +120,8 @@ export async function noteMade(root, canvas, { byFile = false } = {}) {
     if (byFile) fresh.sort((a, b) => a.at - b.at);
     /* a project that never had Studio's folder yet (no board was ever written through Studio) */
     await mkdir(join(root, TOOL_DIR), { recursive: true });
-    await writeAtomic(join(root, MADE_FILE), `${JSON.stringify({ made: [...made, ...fresh].slice(-MADE_MAX) }, null, 1)}\n`);
+    const file = await readFileMade(root);
+    await writeAtomic(join(root, MADE_FILE), `${JSON.stringify({ made: [...file, ...fresh].slice(-MADE_MAX) }, null, 1)}\n`);
   });
 }
 

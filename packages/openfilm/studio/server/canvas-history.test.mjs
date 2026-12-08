@@ -110,6 +110,27 @@ test('things landing together are all noted: each write reads what the one befor
   }
 });
 
+test('what this one does not note in the file is left as it is when it writes', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'of-made-odd-'));
+  try {
+    mkdirSync(join(root, '.film'), { recursive: true });
+    const good = { path: 'assets/image/good.png', make: 'image', at: 2 };
+    const odd = { path: 'assets/image/odd.png', make: 'audio', at: 1 };
+    const late = { path: 'assets/image/late.png', make: 'image', at: 'yesterday' };
+    writeFileSync(join(root, MADE_FILE), JSON.stringify({ made: [good, odd, late] }));
+    assert.deepEqual((await readMade(root)).map((m) => m.path), ['assets/image/good.png'], 'read through the filter');
+
+    await addMade(root, { path: 'assets/image/new.png', make: 'image', at: 3 });
+    await noteMade(root, { nodes: [{ id: 'm', x: 0, y: 0, make: 'image', versions: ['assets/image/board.png'] }] });
+    const file = JSON.parse(readFileSync(join(root, MADE_FILE), 'utf8')).made;
+    assert.deepEqual(file.map((m) => m.path), ['assets/image/good.png', 'assets/image/odd.png', 'assets/image/late.png', 'assets/image/new.png', 'assets/image/board.png'],
+      'neither writer erased what it could not read');
+    assert.deepEqual((await readMade(root)).map((m) => m.path), ['assets/image/good.png', 'assets/image/new.png', 'assets/image/board.png'], 'and the answers are the same as before');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('a board saved while an AI result lands keeps both: every writer of the file waits for the one before it', async () => {
   const root = mkdtempSync(join(tmpdir(), 'of-made-race-'));
   try {
