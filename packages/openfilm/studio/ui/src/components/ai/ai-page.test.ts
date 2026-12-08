@@ -173,8 +173,10 @@ test('the person’s own workflows are imported here, and the dependency check h
   assert.match(mine, /data-ai-import-input=""/);
   assert.match(mine, /onImport\(\{ json, file: file\.name \}\)/);
   assert.match(mine, /data-ai-dependency-check=\{one\.id\}/);
-  /* the check itself is not written yet, and the page says so */
-  assert.match(page, /onCheck=\{\(\) => setImportError\(t\('ai\.mine\.checkNotYet'\)\)\}/);
+  /* the check is written now (方案一 组 D): the button asks for the report, it does not say "not yet" */
+  assert.match(page, /onCheck=\{\(workflow\) => void checkDeps\(workflow\)\}/);
+  assert.match(page, /api\.aiDepsInspect/);
+  assert.doesNotMatch(page, /onCheck=\{\(\) => setImportError\(t\('ai\.mine\.checkNotYet'\)\)\}/);
 });
 
 test('every language carries the AI page’s words, with the same placeholders', () => {
