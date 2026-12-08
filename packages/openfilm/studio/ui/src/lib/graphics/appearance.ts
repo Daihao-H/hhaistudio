@@ -320,6 +320,12 @@ export function appearancePlan(appearance: GraphicAppearance, kind: AppearanceKi
 /**
  * The declarations the painter puts on the element: the strokes in order, and the shadows as one filter chain
  * (CSS draws a filter chain from left to right, so the first shadow in the array is the outermost).
+ *
+ * **Two entries of the look can draw the same property** — every ring around a shape is a `box-shadow`, every ring
+ * around words is a `text-shadow` — and a CSS property holds **one** value, so the entries are **joined into one
+ * list** in the plan's order instead of the later one replacing the earlier one (which would silently lose every
+ * ring between the first and the last). CSS paints the **first** item of a shadow list on top, and the rings are
+ * concentric, so the earlier (inner) ring stays visible under the later (outer) one.
  */
 export function appearanceCss(appearance: GraphicAppearance, kind: AppearanceKind = 'shape'): AppearanceDeclaration[] {
   const plan = appearancePlan(appearance, kind);
@@ -327,7 +333,11 @@ export function appearanceCss(appearance: GraphicAppearance, kind: AppearanceKin
   const shadows: string[] = [];
   for (const step of plan) {
     if (step.kind === 'shadow') { shadows.push(step.css); continue; }
-    for (const { prop, value } of declarationsOf(step.css)) out.push({ prop, value });
+    for (const { prop, value } of declarationsOf(step.css)) {
+      const at = out.findIndex((one) => one.prop === prop);
+      if (at < 0) out.push({ prop, value });
+      else out[at] = { prop, value: `${out[at]!.value}, ${value}` };
+    }
   }
   if (shadows.length) out.push({ prop: 'filter', value: shadows.join(' ') });
   return out;

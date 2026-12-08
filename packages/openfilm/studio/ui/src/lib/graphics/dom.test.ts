@@ -222,3 +222,24 @@ test('the write-back writes only what the gate takes: a film that cannot be read
   assert.ok(maskNotesOf(full, boxes).some((note) => /would not fit into the style/.test(note)),
     'and the reason is said');
 });
+
+test('the gate takes words only as text, and a property of the layer’s own may be called toString', () => {
+  const scene = upgradeScene([
+    { at: '#a', style: { toString: '1px', borderRadius: '8px' } },
+    { at: '#b', text: 'Hi' },
+  ]);
+  /* a layer's own CSS may carry a name that Object.prototype also has: it is the layer's own property, and it is
+     written — `key in out` would have taken it for one the model had already written */
+  assert.equal(layerStyle(scene.layers[0]!)['toString'], '1px');
+  assert.equal(layerStyle(scene.layers[0]!).borderRadius, '8px');
+
+  /* an array and a String object have a length too, and the gate takes words only as text */
+  (scene.layers[1]!.text as { content: unknown }).content = ['a', 'b'];
+  const instructions = domInstructions(scene);
+  assert.equal(instructions[1]!.text, undefined, 'words that are not text are not written');
+  const film = {
+    stage: { w: 1920, h: 1080 },
+    tracks: [{ clips: [{ src: 'scenes/page.html', overrides: instructions }] }],
+  };
+  assert.deepEqual(readFilm(film).problems, [], 'the film still opens');
+});

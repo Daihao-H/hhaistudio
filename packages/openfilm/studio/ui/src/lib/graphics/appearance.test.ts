@@ -141,6 +141,30 @@ test('a shape’s strokes are drawn on the shape, the later ones around it', () 
   assert.deepEqual(css.map((d) => d.prop), ['outline', 'outlineOffset', 'boxShadow', 'filter']);
 });
 
+test('every ring survives: three strokes are three steps and two rings in one declaration', () => {
+  /* a CSS property holds one value, so the rings of the later strokes are joined into one shadow list — writing the
+     later ring over the earlier one would silently lose every ring between the first and the last */
+  const look: GraphicAppearance = {
+    strokes: [
+      { width: 2, style: 'solid', color: '#ff0000', position: 'outside' },
+      { width: 8, style: 'solid', color: '#00ff00', position: 'outside' },
+      { width: 16, style: 'solid', color: '#0000ff', position: 'outside' },
+    ],
+    shadows: [],
+  };
+  /* the plan still has one step per entry, in the order they are drawn */
+  assert.equal(appearancePlan(look, 'shape').length, 3);
+  const css = appearanceCss(look, 'shape');
+  assert.deepEqual(css.map((d) => d.prop), ['outline', 'outlineOffset', 'boxShadow'],
+    'three strokes are three properties, not four declarations');
+  assert.equal(css[2]!.value, '0 0 0 8px #00ff00, 0 0 0 16px #0000ff',
+    'both rings are in the one value, the inner one first: CSS paints the first item of a shadow list on top');
+  /* and the rings around words are joined the same way */
+  const words = appearanceCss(look, 'text').find((d) => d.prop === 'textShadow')!;
+  assert.equal(words.value.split(', ').length, 16, 'eight offsets for each of the two rings');
+  assert.ok(words.value.indexOf('#00ff00') < words.value.indexOf('#0000ff'), 'the inner ring comes first');
+});
+
 test('the line type of a stroke is kept, and the text stroke is read by its own syntax', () => {
   /* an outline carries a line type — it is part of the stroke, not lost on the way in */
   const outline = appearanceOf({ outline: '3px dashed #00ff00' });

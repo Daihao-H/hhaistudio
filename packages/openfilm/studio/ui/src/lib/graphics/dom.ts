@@ -89,8 +89,9 @@ export function layerStyle(layer: GraphicLayer): Record<string, string | number>
   for (const [key, value] of Object.entries(own)) if (usableStyleEntry(key, value)) out[key] = value;
   let room = STYLE_PROP_MAX - Object.keys(out).length;
   for (const [key, value] of Object.entries(layer.extra ?? {})) {
-    /* a property the model writes itself is written by the model; the layer's own copy of it adds nothing */
-    if (key in out) continue;
+    /* a property the model writes itself is written by the model; the layer's own copy of it adds nothing (an own
+       property, not one inherited from the prototype: a layer's own CSS may be called `toString`) */
+    if (Object.hasOwn(out, key)) continue;
     if (!usableStyleEntry(key, value)) continue;
     if (room <= 0) break;
     room -= 1;
@@ -135,7 +136,9 @@ export function layerInstruction(layer: GraphicLayer): DomInstruction | null {
   }
   if (transform.rotation !== 0 && Number.isFinite(transform.rotation)) instruction.r = transform.rotation;
   if (Object.keys(style).length) instruction.style = style;
-  if (layer.text && layer.text.content && layer.text.content.length <= TEXT_VALUE_MAX) instruction.text = layer.text.content;
+  /* the gate takes words only as text: a length alone is not enough (an array and a String object have a length too) */
+  const words = layer.text?.content;
+  if (typeof words === 'string' && words && words.length <= TEXT_VALUE_MAX) instruction.text = words;
   if (usableSrc(layer.resource)) instruction.src = layer.resource;
   if (layer.locked) instruction.lock = true;
   if (Object.keys(attrs).length) instruction.attrs = attrs;

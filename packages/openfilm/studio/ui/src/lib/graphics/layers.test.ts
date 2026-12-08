@@ -169,6 +169,21 @@ test('the name is cleaned before it is written: the document gate takes no leadi
   assert.deepEqual(renamePatch('   ').attrs, undefined, 'a name that is nothing writes nothing');
 });
 
+test('the name of a look is cleaned the same way: a patch the gate refuses is not written at all', () => {
+  /* the style reference goes into the clip's `overrides` as an attribute, exactly as a layer's name does — an
+     attribute value with an edge space, a control character, too many characters or a protocol is refused by the
+     document gate, and one refused override makes the whole film.html unreadable */
+  assert.deepEqual(stylePatch('brand'), { attrs: { [STYLE_ATTR]: 'brand' } });
+  assert.deepEqual(stylePatch(' brand\t'), { attrs: { [STYLE_ATTR]: 'brand' } }, 'trimmed and stripped, as a name is');
+  assert.deepEqual(stylePatch('   '), {}, 'a reference that is nothing writes nothing');
+  assert.deepEqual(stylePatch('x'.repeat(5000)), {}, 'and neither does one the gate would refuse for its length');
+  assert.deepEqual(stylePatch('javascript:alert(1)'), {}, 'nor a protocol');
+  /* and what is written is an override the gate takes */
+  const overrides = nextOverrides([], { at: '#title' }, stylePatch(' brand\t'));
+  assert.deepEqual(overrides?.[0]?.attrs, { [STYLE_ATTR]: 'brand' });
+  assert.equal(styleRefOf(overrides?.[0]?.attrs), 'brand');
+});
+
 test('a layer that carries a mask of its own keeps it: the text mask does not take it away', () => {
   const scene = graphicScene([
     graphicLayer('photo', { type: 'image', extra: { maskImage: 'url("data:image/svg+xml,own")' } }),

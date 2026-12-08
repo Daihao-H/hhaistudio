@@ -92,9 +92,14 @@ export function nameOf(attrs: Record<string, string | null> | undefined): string
  *
  * The name is kept on the element; the look itself is resolved when the scene is written out (see `resolveStyles`),
  * so the page never has to know what a style is.
+ *
+ * **The name is cleaned before it is written, exactly as a layer's own name is** (`attrValueOf`): a name that would
+ * be refused by the document gate is trimmed and stripped; a name that would still be refused (empty, too long, a
+ * protocol) writes nothing at all — a film that cannot be read is worse than a layer that wears no named look.
  */
 export function stylePatch(ref: string): OverrideGeometry {
-  return { attrs: { [STYLE_ATTR]: ref } };
+  const clean = attrValueOf(ref);
+  return clean ? { attrs: { [STYLE_ATTR]: clean } } : {};
 }
 
 /** The name of the look a layer wears, from the attributes it has. */
