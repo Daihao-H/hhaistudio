@@ -187,6 +187,41 @@ test('what the editor could not hold is refused: no id, no address, an attribute
   assert.deepEqual(sceneRefusals(held), []);
 });
 
+test('what the editor would drop or rewrite is refused: a fill without a colour, words without content, a field it does not read', () => {
+  /* the editor reads a layer back field by field (studio/ui/src/lib/graphics/upgrade.ts readLayer): what it would drop
+     or rewrite is not taken, so that a section the gate takes is a section the editor reads back whole */
+  const dropped = {
+    'a fill without a colour': { appearance: { fill: { opacity: 0.5 } } },
+    'words without content': { text: { fontSize: 12 } },
+    'a stroke that is not an object': { appearance: { strokes: [42] } },
+    'a field the editor does not read': { colour: 'red' },
+    'a type it does not know': { type: 'sticker' },
+    'an empty name': { name: '' },
+    'text of a kind it does not hold': { text: { content: 'x', fontSize: '12px' } },
+    'a pin edge it does not know': { responsive: { pinEdges: ['top', 'diagonal'], pinToClipTime: false } },
+    'a binding without a parameter': { templateBindings: [{ value: 'x' }] },
+    'a text mask that is not true': { appearance: { textMask: false } },
+  };
+  for (const [name, more] of Object.entries(dropped)) {
+    const refusals = sceneRefusals(sceneText([{ id: '#a', ...more, picture: picture('#a') }]));
+    assert.ok(refusals.length > 0, `${name}: the gate takes what the editor would drop`);
+    assert.match(refusalText(refusals[0]), /layers\[0\]/, name);
+  }
+  /* and what it reads back whole is taken */
+  const whole = sceneText([{
+    id: '#a', target: { at: '#a', n: 2 }, type: 'text', name: 'Title', visible: false, locked: true,
+    transform: { x: 1 },
+    appearance: { fill: { color: '#ff0000', opacity: 0.5 }, strokes: [{ width: 2 }], shadows: [], background: { color: '#ffffff' }, textMask: true },
+    text: { content: 'Hi', fontSize: 12, align: 'center', vertical: false, wrap: 'point' },
+    resource: 'assets/a.png', extra: {}, styleRef: 'brand',
+    responsive: { pinToLayerId: '#b', pinEdges: ['top', 'center'], pinToClipTime: true, clipTimeMs: 120 },
+    templateBindings: [{ param: 'p', value: [1, 2] }],
+    anim: { opacity: { keys: [[0, 0]] } }, attrs: { 'data-x': 'y', class: null },
+    picture: picture('#a', { n: 2 }),
+  }]);
+  assert.deepEqual(sceneRefusals(whole), []);
+});
+
 test('everything that does not fit is said at once, not one kind after another', () => {
   /* a picture whose value is too long, and a scene that does not say in which order it is painted */
   const text = sceneText(

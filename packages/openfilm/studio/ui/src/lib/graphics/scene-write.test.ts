@@ -13,7 +13,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  GRAPHIC_SCENE_ATTR, GRAPHIC_SCENE_LIMITS, graphicSceneList, readGraphicScene, sceneRefusals,
+  GRAPHIC_SCENE_ATTR, GRAPHIC_SCENE_LIMITS, GRAPHIC_SCENE_VERSION, graphicSceneList, readGraphicScene, sceneRefusals,
 } from '../../../../../src/graphic-scene.mjs';
 import { readFilm } from '../../../../../src/film-doc.mjs';
 import type { GraphicScene } from './scene.ts';
@@ -260,4 +260,58 @@ test('writing the same scene twice writes the same text', () => {
   /* and reading the written scene and writing it again changes nothing */
   const again = writeScene(readSceneSection(once.section)!, once.overrides);
   assert.equal(again.section, once.section);
+});
+
+test('a section the gate takes is one the editor reads back whole', () => {
+  /* the editor reads a layer back field by field (upgrade.ts readLayer). What it would drop or rewrite is refused by
+     the channel (src/graphic-scene.mjs), so that a section the gate takes comes back with every field that was written
+     still in it — the model's own fields, the ones M5 added included */
+  const textOf = (layer: Record<string, unknown>) => JSON.stringify({
+    version: GRAPHIC_SCENE_VERSION, modelVersion: 1,
+    layers: [{ ...layer, picture: { at: '#a' } }],
+    paint: [{ layer: 0 }],
+  });
+  const keeps = (written: unknown, read: unknown): boolean => {
+    if (Array.isArray(written)) {
+      return Array.isArray(read) && written.length === read.length && written.every((one, at) => keeps(one, (read as unknown[])[at]));
+    }
+    if (written !== null && typeof written === 'object') {
+      return read !== null && typeof read === 'object'
+        && Object.keys(written).every((key) => keeps((written as Record<string, unknown>)[key], (read as Record<string, unknown>)[key]));
+    }
+    return Object.is(written, read);
+  };
+  const readsWhole = (layer: Record<string, unknown>) => {
+    const back = readSceneSection(textOf(layer));
+    return !!back && back.layers.length === 1 && keeps(layer, back.layers[0] as unknown as Record<string, unknown>);
+  };
+
+  const dropped = {
+    'a fill without a colour': { appearance: { fill: { opacity: 0.5 } } },
+    'words without content': { text: { fontSize: 12 } },
+    'a stroke that is not an object': { appearance: { strokes: [42] } },
+    'a field the editor does not read': { colour: 'red' },
+    'a type it does not know': { type: 'sticker' },
+    'an empty name': { name: '' },
+    'text of a kind it does not hold': { text: { content: 'x', fontSize: '12px' } },
+    'a pin edge it does not know': { responsive: { pinEdges: ['top', 'diagonal'], pinToClipTime: false } },
+    'a binding without a parameter': { templateBindings: [{ value: 'x' }] },
+    'a text mask that is not true': { appearance: { textMask: false } },
+  };
+  for (const [name, more] of Object.entries(dropped)) {
+    assert.ok(sceneRefusals(textOf({ id: '#a', ...more }), []).length > 0, `${name}: the gate takes what the editor would drop`);
+  }
+
+  const whole: Record<string, unknown> = {
+    id: '#a', target: { at: '#a', n: 2 }, type: 'text', name: 'Title', visible: false, locked: true,
+    transform: { x: 1 },
+    appearance: { fill: { color: '#ff0000', opacity: 0.5 }, strokes: [{ width: 2 }], shadows: [], background: { color: '#ffffff' }, textMask: true },
+    text: { content: 'Hi', fontSize: 12, align: 'center', vertical: false, wrap: 'point' },
+    resource: 'assets/a.png', extra: {}, styleRef: 'brand',
+    responsive: { pinToLayerId: '#b', pinEdges: ['top', 'center'], pinToClipTime: true, clipTimeMs: 120 },
+    templateBindings: [{ param: 'p', value: [1, 2] }],
+    anim: { opacity: { keys: [[0, 0]] } }, attrs: { 'data-x': 'y', class: null },
+  };
+  assert.deepEqual(sceneRefusals(textOf(whole), []), [], 'a section the editor reads back whole is taken');
+  assert.ok(readsWhole(whole), 'every field that was written comes back');
 });

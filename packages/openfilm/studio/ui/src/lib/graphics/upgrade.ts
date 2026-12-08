@@ -545,7 +545,7 @@ function readText(raw: Record<string, unknown>): TextProps | null {
   if (typeof raw.lineHeight === 'number') text.lineHeight = raw.lineHeight;
   if (typeof raw.baselineShift === 'number') text.baselineShift = raw.baselineShift;
   if (raw.align === 'left' || raw.align === 'center' || raw.align === 'right') text.align = raw.align;
-  if (raw.vertical === true) text.vertical = true;
+  if (typeof raw.vertical === 'boolean') text.vertical = raw.vertical;
   if (raw.wrap === 'point' || raw.wrap === 'paragraph') text.wrap = raw.wrap;
   if (typeof raw.color === 'string') text.color = raw.color;
   return text;
@@ -600,7 +600,9 @@ function readLayer(raw: unknown): GraphicLayer | null {
     for (const [key, value] of Object.entries(r.extra as Record<string, unknown>)) {
       if (typeof value === 'string' || (typeof value === 'number' && Number.isFinite(value))) extra[key] = value;
     }
-    if (Object.keys(extra).length) layer.extra = extra;
+    /* the field is kept as it was written, even when it is empty: a layer written with no extra is read back with an
+       empty extra, not with a field that vanished (the channel refuses what the editor would drop) */
+    layer.extra = extra;
   }
   if (typeof r.styleRef === 'string' && r.styleRef) layer.styleRef = r.styleRef;
   /* M5 (Q-M4-⑨): the animation of the element and the element's own attributes come back as they were written. A

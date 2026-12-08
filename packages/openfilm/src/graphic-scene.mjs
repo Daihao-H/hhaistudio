@@ -93,6 +93,13 @@ const isFinite = (v) => typeof v === 'number' && Number.isFinite(v);
 const isText = (v) => typeof v === 'string';
 const isPositive = (v) => isFinite(v) && v > 0;
 const isPair = (v, ok) => Array.isArray(v) && v.length === 2 && v.every(ok);
+/* what the editor reads back (studio/ui/src/lib/graphics/upgrade.ts readLayer) */
+const isBool = (v) => typeof v === 'boolean';
+const isNonEmpty = (v) => isText(v) && v !== '';
+const isOneOf = (...values) => (v) => values.includes(v);
+const isNumberList = (v) => Array.isArray(v) && v.every(isFinite);
+/** What a value is, said in a few words — a refusal's "how big it is now". */
+const whatItIs = (v) => (Array.isArray(v) ? 'a list' : isText(v) ? (v ? 'a text' : 'an empty text') : typeof v);
 /** A control character: never part of a path or of an attribute's value (a browser trims and resolves what it is given). */
 const CONTROL = /[\u0000-\u001F\u007F]/;
 /** A scheme at the start of an address (`javascript:`, `data:`, `https:` …). */
@@ -305,8 +312,9 @@ function pictureRefusals(entry, where, out) {
  * **Only what the runtime needs is read here**: the version, and each layer's **picture** (the entries it paints).
  * The model — the look, the words, the responsive rules — is the editor's business and is read by
  * `studio/ui/src/lib/graphics/upgrade.ts`; the gate checks the channel's capacity, not the model's sense. What the
- * editor **cannot hold at all** is refused here, though: a layer without an id, an address it cannot read, an
- * attribute or a CSS value of a kind it drops — a section the gate takes is a section the editor reads back whole.
+ * editor **would drop or rewrite** is refused here, though: a layer without an id, an address it cannot read, an
+ * attribute or a CSS value of a kind it drops, a fill without a colour, words without content — a section the gate
+ * takes is a section the editor reads back whole.
  *
  * **Nothing is thrown**: a scene that does not read comes back as no scene, with what was wrong said. A document that
  * carries a broken scene is still a document that opens — the scene is simply not painted, and the gate has already
@@ -367,28 +375,17 @@ export function readGraphicScene(text) {
       out.refusals.push(refusal(where, 'layer', 'not an object', 'an object', 'write the layer as an object'));
       return;
     }
-    /* the model's own identity, and the fields the editor holds as they are written: what the editor cannot hold it
-       would read back as nothing (a layer without an id as no layer, an attribute that is not text as no attribute) —
-       so the document does not take it either. The model's sense (the look, the words, the rules) is the editor's to
-       read, and is not checked here. */
+    /* the model's own identity, and what the editor reads back: a field written that the editor would drop or rewrite
+       (a layer without an id as no layer, an attribute that is not text as no attribute, a fill without a colour as no
+       fill) is not taken either — a section the gate takes is a section the editor reads back whole. The model's sense
+       (what a look means, what the words say) is the editor's to read, and is not checked here. */
     const id = isText(layer.id) ? layer.id : where;
     if (!isText(layer.id) || !layer.id) {
       out.problems.push(`${where}: a layer needs an id, a text that is not empty.`);
       out.refusals.push(refusal(where, 'id', isText(layer.id) ? 'empty' : typeof layer.id, 'a text that is not empty',
         'every layer is named by its id'));
     }
-    if (layer.target !== undefined && layer.target !== null) {
-      const target = layer.target;
-      if (!isObject(target) || !isText(target.at) || !target.at) {
-        out.problems.push(`${where}.target: a layer's address is { "at": a CSS selector, "n"?: which match }.`);
-        out.refusals.push(refusal(`${where}.target`, 'at', isObject(target) ? typeof target.at : 'not an object', 'a CSS selector',
-          'the layer needs the element it is drawn as'));
-      } else if (target.n !== undefined && !(Number.isInteger(target.n) && target.n > 0)) {
-        out.problems.push(`${where}.target.n: which match of the selector the layer is, a whole number from 1.`);
-        out.refusals.push(refusal(`${where}.target.n`, 'n', String(target.n), 'a whole number from 1',
-          'the layer needs to say which match of the selector it is'));
-      }
-    }
+    modelRefusals(layer, where, out);
     const held = [['attrs', (v) => isText(v) || v === null], ['extra', (v) => isText(v) || isFinite(v)]];
     for (const [field, holds] of held) {
       const value = layer[field];
@@ -418,6 +415,142 @@ export function readGraphicScene(text) {
   /* every layer of the scene was read: the paint order counts in the layers as they are written */
   out.whole = out.layers.length === layers.length;
   return out;
+}
+
+/* ── the model: what the editor reads back (studio/ui/src/lib/graphics/upgrade.ts readLayer) ──────────────
+   A field written that the editor would drop or rewrite is refused here, so that **a section the gate takes is a
+   section the editor reads back whole**. A field that is not written (absent, or null) is not a field: the editor
+   writes the fields a layer has, and nothing for the ones it has not. What the model means is still the editor's to
+   read — only what it cannot read back is refused. */
+const LAYER_KEYS = ['id', 'target', 'type', 'name', 'visible', 'locked', 'transform', 'appearance', 'text', 'resource',
+  'extra', 'styleRef', 'responsive', 'templateBindings', 'anim', 'attrs', 'picture'];
+const TARGET_FIELDS = {
+  at: [isNonEmpty, 'a CSS selector'],
+  n: [(v) => Number.isInteger(v) && v > 0, 'a whole number from 1'],
+};
+const APPEARANCE_FIELDS = {
+  fill: [isObject, 'an object'],
+  strokes: [Array.isArray, 'a list'],
+  shadows: [Array.isArray, 'a list'],
+  background: [isObject, 'an object'],
+  textMask: [(v) => v === true, 'true'],
+};
+const FILL_FIELDS = {
+  color: [isNonEmpty, 'a text that is not empty'],
+  opacity: [isFinite, 'a number'],
+};
+const TEXT_FIELDS = {
+  content: [isText, 'the words'],
+  fontFamily: [isText, 'a text'],
+  fontSize: [isFinite, 'a number'],
+  fontWeight: [isFinite, 'a number'],
+  letterSpacing: [isFinite, 'a number'],
+  lineHeight: [isFinite, 'a number'],
+  baselineShift: [isFinite, 'a number'],
+  align: [isOneOf('left', 'center', 'right'), 'left, center or right'],
+  vertical: [isBool, 'true or false'],
+  wrap: [isOneOf('point', 'paragraph'), 'point or paragraph'],
+  color: [isText, 'a text'],
+};
+const RESPONSIVE_FIELDS = {
+  pinToLayerId: [isText, 'a text'],
+  pinEdges: [(v) => Array.isArray(v) && v.every(isOneOf('top', 'right', 'bottom', 'left', 'center')), 'a list of top, right, bottom, left, center'],
+  pinToClipTime: [isBool, 'true or false'],
+  clipTimeMs: [isFinite, 'a number'],
+};
+const BINDING_FIELDS = {
+  param: [isText, 'a text'],
+  value: [(v) => isText(v) || isFinite(v) || isBool(v) || isNumberList(v), 'text, a number, true or false, or a list of numbers'],
+};
+const MODEL_FIX = 'write the model as the editor reads it back';
+
+/** One field that is not what the editor reads it as: said in the gate's words and as a refusal. */
+function refuseField(out, where, property, one, takes) {
+  const now = one === undefined || one === null ? 'nothing' : whatItIs(one);
+  out.problems.push(`${where}: ${property} is ${now}, the document takes ${takes}.`);
+  out.refusals.push(refusal(where, property, now, takes, MODEL_FIX));
+}
+
+/**
+ * One value of the model, field by field: every key written is a field the editor reads back, and is what the editor
+ * reads it as. `required` names the keys a value of this kind cannot do without.
+ * @param {{ problems: string[], refusals: SceneRefusal[] }} out
+ * @param {string} where
+ * @param {Record<string, unknown>} value
+ * @param {Record<string, [(v: unknown) => boolean, string]>} fields
+ * @param {string[]} required
+ */
+function modelFields(out, where, value, fields, required) {
+  const unknown = Object.keys(value).filter((key) => !(key in fields));
+  if (unknown.length) {
+    out.problems.push(`${where}: ${unknown.join(', ')} ${unknown.length > 1 ? 'are' : 'is'} not a field the editor reads back.`);
+    out.refusals.push(refusal(where, unknown.join(' · '), 'not a field the editor reads back', Object.keys(fields).join(', '), MODEL_FIX));
+  }
+  for (const [key, [holds, takes]] of Object.entries(fields)) {
+    const one = value[key];
+    if (one === undefined || one === null) {
+      if (required.includes(key)) refuseField(out, where, key, one, takes);
+      continue;
+    }
+    if (!holds(one)) refuseField(out, where, key, one, takes);
+  }
+}
+
+/**
+ * The model of one layer, field by field: what the editor reads back.
+ * @param {Record<string, unknown>} layer
+ * @param {string} where
+ * @param {{ problems: string[], refusals: SceneRefusal[] }} out
+ */
+function modelRefusals(layer, where, out) {
+  const unknown = Object.keys(layer).filter((key) => !LAYER_KEYS.includes(key));
+  if (unknown.length) {
+    out.problems.push(`${where}: ${unknown.join(', ')} ${unknown.length > 1 ? 'are' : 'is'} not a field the editor reads back.`);
+    out.refusals.push(refusal(where, unknown.join(' · '), 'not a field the editor reads back', LAYER_KEYS.join(', '), MODEL_FIX));
+  }
+  for (const [key, holds, takes] of [
+    ['type', isOneOf('text', 'shape', 'image', 'group'), 'text, shape, image or group'],
+    ['name', isNonEmpty, 'a text that is not empty'],
+    ['visible', isBool, 'true or false'],
+    ['locked', isBool, 'true or false'],
+    ['transform', isObject, 'an object'],
+    ['anim', isObject, 'an object'],
+    ['resource', isNonEmpty, 'a text that is not empty'],
+    ['styleRef', isNonEmpty, 'a text that is not empty'],
+  ]) {
+    const one = layer[key];
+    if (one === undefined || one === null) continue;
+    if (!holds(one)) refuseField(out, where, key, one, takes);
+  }
+  for (const key of ['target', 'appearance', 'text', 'responsive']) {
+    const one = layer[key];
+    if (one === undefined || one === null) continue;
+    if (!isObject(one)) { refuseField(out, `${where}.${key}`, key, one, 'an object'); continue; }
+    if (key === 'target') modelFields(out, `${where}.target`, one, TARGET_FIELDS, ['at']);
+    if (key === 'text') modelFields(out, `${where}.text`, one, TEXT_FIELDS, ['content']);
+    if (key === 'responsive') modelFields(out, `${where}.responsive`, one, RESPONSIVE_FIELDS, []);
+    if (key === 'appearance') {
+      modelFields(out, `${where}.appearance`, one, APPEARANCE_FIELDS, []);
+      for (const part of ['fill', 'background']) {
+        const value = one[part];
+        if (isObject(value)) modelFields(out, `${where}.appearance.${part}`, value, FILL_FIELDS, ['color']);
+      }
+      for (const part of ['strokes', 'shadows']) {
+        const list = one[part];
+        if (!Array.isArray(list)) continue;
+        list.forEach((entry, at) => {
+          if (!isObject(entry)) refuseField(out, `${where}.appearance.${part}[${at}]`, part, entry, 'an object');
+        });
+      }
+    }
+  }
+  const bindings = layer.templateBindings;
+  if (bindings === undefined || bindings === null) return;
+  if (!Array.isArray(bindings)) { refuseField(out, `${where}.templateBindings`, 'templateBindings', bindings, 'a list'); return; }
+  bindings.forEach((entry, at) => {
+    if (!isObject(entry)) { refuseField(out, `${where}.templateBindings[${at}]`, 'binding', entry, 'an object'); return; }
+    modelFields(out, `${where}.templateBindings[${at}]`, entry, BINDING_FIELDS, ['param']);
+  });
 }
 
 /**
