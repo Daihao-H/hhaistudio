@@ -14,6 +14,7 @@
  * Pure: no DOM, no React.
  */
 import { PLACED_STROKE_DEFAULT, SHADOW_DEFAULT, placedStrokeOf } from '../clip-look.ts';
+import { STYLE_VALUE_MAX } from './layers.ts';
 import type { GraphicAppearance, GraphicShadow, GraphicStroke } from './scene.ts';
 
 /** What kind of element a layer is: the CSS that draws a stroke differs between words and a shape. */
@@ -301,20 +302,14 @@ function shadowCss(shadow: GraphicShadow): string {
  * **The first stroke that is drawn is the one on the glyph** — not the one at the head of the array: a stroke that is
  * switched off stays in the list (it can be switched on again) but is drawn as nothing, so the stroke drawn after it
  * is the one on the glyph.
+ *
+ * **A plan holds only what the document can hold**: the rings of a look share one property, and a style's value may
+ * be at most `STYLE_VALUE_MAX` characters (`film-doc.mjs`'s own limit), so the rings after the first one that does
+ * not fit are not in the plan. The preview, the export and the write-back are compiled from the same plan, so they
+ * draw the same rings — and none of them writes a value the document would refuse.
  */
 export function appearancePlan(appearance: GraphicAppearance, kind: AppearanceKind = 'shape'): AppearanceStep[] {
-  const steps: AppearanceStep[] = [];
-  let drawnStrokes = 0;
-  appearance.strokes.forEach((stroke, index) => {
-    if (!drawn(stroke)) return;
-    steps.push({ kind: 'stroke', index, css: strokeCss(stroke, kind, drawnStrokes === 0) });
-    drawnStrokes += 1;
-  });
-  appearance.shadows.forEach((shadow, index) => {
-    if (!drawn(shadow)) return;
-    steps.push({ kind: 'shadow', index, css: shadowCss(shadow) });
-  });
-  return steps;
+  return compile(appearance, kind).steps;
 }
 
 /**
@@ -328,19 +323,108 @@ export function appearancePlan(appearance: GraphicAppearance, kind: AppearanceKi
  * concentric, so the earlier (inner) ring stays visible under the later (outer) one.
  */
 export function appearanceCss(appearance: GraphicAppearance, kind: AppearanceKind = 'shape'): AppearanceDeclaration[] {
-  const plan = appearancePlan(appearance, kind);
-  const out: AppearanceDeclaration[] = [];
+  return compile(appearance, kind).declarations;
+}
+
+/** The separator between the entries that share one property (a CSS property holds one value). */
+const JOIN = ', ';
+
+/** The length of the value a property holds once the entries that share it are joined into it. */
+function joinedLength(at: number, value: string, separator = JOIN): number {
+  return at === 0 ? value.length : at + separator.length + value.length;
+}
+
+/**
+ * The compiled look: the steps that are drawn, and the declarations they draw.
+ *
+ * **The preview, the export and the write-back are all compiled from this**, so they cannot disagree — neither about
+ * the order of the entries nor about how many of them are drawn.
+ *
+ * **The entries that share a property are joined into one value** (the rings of a shape are one `box-shadow`, the
+ * rings of words one `text-shadow`, the shadows one filter chain), and the joined value has to fit into the
+ * document: a style's value may be at most `STYLE_VALUE_MAX` characters (`film-doc.mjs`'s own limit). The entries are
+ * joined **as far as they fit** — the ones after the first that does not fit are not drawn at all, so the picture is
+ * the same in the preview, in the export and in the written document, and the written document always opens.
+ */
+function compile(appearance: GraphicAppearance, kind: AppearanceKind): {
+  steps: AppearanceStep[];
+  declarations: AppearanceDeclaration[];
+} {
+  const steps: AppearanceStep[] = [];
+  const declarations: AppearanceDeclaration[] = [];
+  /* the length of the value each property holds at the moment */
+  const lengths = new Map<string, number>();
   const shadows: string[] = [];
-  for (const step of plan) {
-    if (step.kind === 'shadow') { shadows.push(step.css); continue; }
+  let filterLength = 0;
+  let drawnStrokes = 0;
+
+  for (let index = 0; index < appearance.strokes.length; index += 1) {
+    const stroke = appearance.strokes[index]!;
+    if (!drawn(stroke)) continue;
+    const first = drawnStrokes === 0;
+    const css = strokeCss(stroke, kind, first);
+    const parts = declarationsOf(css);
+    /* the stroke is drawn only if every property it writes fits into the document */
+    let fits = true;
+    for (const part of parts) {
+      if (joinedLength(lengths.get(part.prop) ?? 0, part.value) > STYLE_VALUE_MAX) { fits = false; break; }
+    }
+    if (!fits) {
+      /* the first stroke that is drawn is the element's own: when it does not fit, the next stroke takes its place;
+         the rings stop at the first one that does not fit — the rings after it are not drawn */
+      if (!first) break;
+      continue;
+    }
+    for (const part of parts) lengths.set(part.prop, joinedLength(lengths.get(part.prop) ?? 0, part.value));
+    steps.push({ kind: 'stroke', index, css });
+    drawnStrokes += 1;
+  }
+
+  for (let index = 0; index < appearance.shadows.length; index += 1) {
+    const shadow = appearance.shadows[index]!;
+    if (!drawn(shadow)) continue;
+    const css = shadowCss(shadow);
+    const length = joinedLength(filterLength, css, ' ');
+    if (length > STYLE_VALUE_MAX) break;
+    filterLength = length;
+    shadows.push(css);
+    steps.push({ kind: 'shadow', index, css });
+  }
+
+  /* the declarations: the strokes' own properties in the order they are met, and the filter chain at the end */
+  for (const step of steps) {
+    if (step.kind === 'shadow') continue;
     for (const { prop, value } of declarationsOf(step.css)) {
-      const at = out.findIndex((one) => one.prop === prop);
-      if (at < 0) out.push({ prop, value });
-      else out[at] = { prop, value: `${out[at]!.value}, ${value}` };
+      const at = declarations.findIndex((one) => one.prop === prop);
+      if (at < 0) declarations.push({ prop, value });
+      else declarations[at] = { prop, value: `${declarations[at]!.value}${JOIN}${value}` };
     }
   }
-  if (shadows.length) out.push({ prop: 'filter', value: shadows.join(' ') });
-  return out;
+  if (shadows.length) declarations.push({ prop: 'filter', value: shadows.join(' ') });
+  return { steps, declarations };
+}
+
+/**
+ * Why some of the look was not drawn: the entries that do not fit into the document.
+ *
+ * The rings of a look share one property, and a style's value may be at most `STYLE_VALUE_MAX` characters
+ * (`film-doc.mjs`'s own limit), so a look with many rings has more rings than the document can hold: the ones after
+ * the first that does not fit are not drawn — in the preview, in the export and in the write-back alike.
+ */
+export function appearanceNotes(appearance: GraphicAppearance, kind: AppearanceKind = 'shape'): string[] {
+  const plan = compile(appearance, kind);
+  const strokes = appearance.strokes.filter(drawn).length;
+  const shadows = appearance.shadows.filter(drawn).length;
+  const keptStrokes = plan.steps.filter((step) => step.kind === 'stroke').length;
+  const keptShadows = plan.steps.filter((step) => step.kind === 'shadow').length;
+  const notes: string[] = [];
+  if (keptStrokes < strokes) {
+    notes.push(`The look has ${strokes} strokes, but the document takes a style value of at most ${STYLE_VALUE_MAX} characters: ${strokes - keptStrokes} of them are not drawn.`);
+  }
+  if (keptShadows < shadows) {
+    notes.push(`The look has ${shadows} shadows, but the document takes a style value of at most ${STYLE_VALUE_MAX} characters: ${shadows - keptShadows} of them are not drawn.`);
+  }
+  return notes;
 }
 
 /**
@@ -364,6 +448,10 @@ function declarationsOf(css: string): { prop: string; value: string }[] {
  *
  * A page clip is exported by rendering the page in a browser, so the export writes the same CSS the preview does;
  * the steps are kept apart so a clip exported by ffmpeg can take the same order as filter steps.
+ *
+ * **The plan holds only the steps that fit into the document** (the rings of a look share one property, and a
+ * style's value may be at most `STYLE_VALUE_MAX` characters), so the export draws the same rings as the preview and
+ * as the written document.
  */
 export function exportSteps(appearance: GraphicAppearance, kind: AppearanceKind = 'shape'): AppearanceStep[] {
   return appearancePlan(appearance, kind);

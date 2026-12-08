@@ -10,7 +10,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  addShadow, addStroke, appearanceCss, appearanceOf, appearancePlan, exportSteps, moveShadow, moveStroke,
+  addShadow, addStroke, appearanceCss, appearanceNotes, appearanceOf, appearancePlan, exportSteps, moveShadow, moveStroke,
   newShadow, newStroke, removeShadow, removeStroke, shadowsOfFilter, toggleShadow, toggleStroke,
 } from './appearance.ts';
 import type { GraphicAppearance } from './scene.ts';
@@ -187,4 +187,26 @@ test('the line type of a stroke is kept, and the text stroke is read by its own 
   /* and a property the look did not take is not taken: it stays where it was */
   const other = appearanceOf({ borderRadius: '4px' });
   assert.deepEqual(other.took, [], 'nothing was read out of that one');
+});
+
+test('a look with more rings than the document can hold is drawn as far as it fits', () => {
+  /* a CSS property holds one value, so the rings of a look are joined into one list — and a style's value may be at
+     most 2000 characters (`film-doc.mjs`'s own limit): the rings that do not fit are not drawn. The preview, the
+     export and the write-back are compiled from the same plan, so they draw the same rings */
+  const look: GraphicAppearance = {
+    strokes: Array.from({ length: 200 }, (_, i) => ({
+      width: 2 + i, style: 'solid' as const, color: '#ff0000', position: 'outside' as const,
+    })),
+    shadows: [],
+  };
+  const css = appearanceCss(look, 'shape');
+  const rings = css.find((d) => d.prop === 'boxShadow')!;
+  assert.ok(rings.value.length <= 2000, 'the joined value fits into the document');
+  const kept = rings.value.split(', ').length;
+  assert.ok(kept > 10, `the rings that fit are kept, not dropped (${kept} of 199)`);
+  const plan = appearancePlan(look, 'shape');
+  assert.equal(plan.length, kept + 1, 'the plan holds the outline and the rings that fit');
+  assert.deepEqual(exportSteps(look, 'shape'), plan, 'the export is the same plan');
+  assert.ok(appearanceNotes(look, 'shape').some((note) => /not drawn/.test(note)),
+    'and it is said that the rest is not drawn');
 });

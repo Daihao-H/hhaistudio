@@ -16,9 +16,9 @@
  *
  * Pure: no DOM, no React.
  */
-import { appearanceCss, type AppearanceKind } from './appearance.ts';
+import { appearanceCss, appearanceNotes, type AppearanceKind } from './appearance.ts';
 import {
-  ADDRESS_MAX, NAME_ATTR, STYLE_ATTR, STYLE_KEY, STYLE_PROP_MAX, STYLE_VALUE_MAX, TEXT_VALUE_MAX, attrValueOf,
+  ADDRESS_MAX, NAME_ATTR, OVERRIDES_MAX, STYLE_ATTR, STYLE_KEY, STYLE_PROP_MAX, STYLE_VALUE_MAX, TEXT_VALUE_MAX, attrValueOf,
   maskCssFor, maskNotes, type MaskBox,
 } from './layers.ts';
 import type { GraphicLayer, GraphicScene } from './scene.ts';
@@ -161,6 +161,10 @@ export function layerInstruction(layer: GraphicLayer): DomInstruction | null {
  * **A mask whose properties would not fit into the layer's style is not applied either**: the document takes at most
  * `STYLE_PROP_MAX` properties in an override's `style`, and the mask adds up to three of its own (`maskNotesOf` says
  * when that is what stopped it).
+ *
+ * **Only as many layers as the document has room for are written**: a page clip holds at most `OVERRIDES_MAX`
+ * overrides and one layer is one override, so a scene with more layers than that is written as far as it goes — the
+ * first ones, the order the scene is drawn in (`writeNotesOf` says when that is what stopped it).
  */
 export function domInstructions(
   scene: GraphicScene,
@@ -169,6 +173,7 @@ export function domInstructions(
   const maskCss = maskCssByLayer(scene, boxes);
   const out: DomInstruction[] = [];
   for (const layer of scene.layers) {
+    if (out.length >= OVERRIDES_MAX) break;
     const instruction = layerInstruction(layer);
     if (!instruction) continue;
     const css = maskCss.get(layer.id);
@@ -183,6 +188,27 @@ export function domInstructions(
     out.push(instruction);
   }
   return out;
+}
+
+/**
+ * Why some of the scene was not written — the reasons a panel can show.
+ *
+ * Two things stop the write-back: the document has no room for more layers (a page clip holds at most
+ * `OVERRIDES_MAX` overrides, and one layer is one override), and a look has more rings than a style's value can
+ * hold (the rings of a look share one property, and a style's value may be at most `STYLE_VALUE_MAX` characters).
+ */
+export function writeNotesOf(scene: GraphicScene): string[] {
+  const notes: string[] = [];
+  const written = scene.layers.filter((layer) => layerInstruction(layer) != null).length;
+  if (written > OVERRIDES_MAX) {
+    notes.push(`The scene has ${written} layers, but the document takes at most ${OVERRIDES_MAX} overrides in one clip: the last ${written - OVERRIDES_MAX} of them are not written.`);
+  }
+  for (const layer of scene.layers) {
+    for (const note of appearanceNotes(layer.appearance, kindOf(layer))) {
+      notes.push(`“${layer.name}”: ${note}`);
+    }
+  }
+  return notes;
 }
 
 /**

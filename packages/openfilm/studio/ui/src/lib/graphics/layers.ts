@@ -49,6 +49,16 @@ export const STYLE_PROP_MAX = 24;
 export const TEXT_VALUE_MAX = 2000;
 export const ADDRESS_MAX = 512;
 
+/**
+ * The most entries a page clip's `overrides` may hold (`src/film-doc.mjs`).
+ *
+ * This one is a limit on the **list**, not on one entry: the write-back writes one entry per layer, so a scene with
+ * more layers than this cannot be written whole. The layers that are written are the first ones — the order the
+ * scene is drawn in — and the rest are not written at all, because a film that cannot be read is worse than a scene
+ * that lost some of its layers.
+ */
+export const OVERRIDES_MAX = 200;
+
 /** A style key the gate takes: a CSS property in camelCase, or a custom property as CSS writes it (`--accent`). */
 export const STYLE_KEY = /^(?:[a-zA-Z]{1,40}|--[A-Za-z0-9_-]{1,60})$/;
 

@@ -13,8 +13,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { override } from '../../../../../src/overrides.mjs';
 import { readFilm } from '../../../../../src/film-doc.mjs';
-import { domInstructions, layerInstruction, layerStyle, maskNotesOf } from './dom.ts';
+import { domInstructions, layerInstruction, layerStyle, maskNotesOf, writeNotesOf } from './dom.ts';
 import { upgradeScene, type OldWebLayer } from './upgrade.ts';
+import { appearanceCss } from './appearance.ts';
 
 /** An element that records what is put on it, the way a DOM element would. */
 const fakeElement = (localName: string, words = 'Hello') => {
@@ -242,4 +243,40 @@ test('the gate takes words only as text, and a property of the layer’s own may
     tracks: [{ clips: [{ src: 'scenes/page.html', overrides: instructions }] }],
   };
   assert.deepEqual(readFilm(film).problems, [], 'the film still opens');
+});
+
+test('a look with more rings than the document can hold is written back as far as it fits', () => {
+  /* the rings of a look share one property, and a style's value may be at most 2000 characters: the rings that do
+     not fit are not written — but the ones that do fit are, and the preview and the write-back draw the same rings */
+  const scene = upgradeScene([{ at: '#ring' }]);
+  scene.layers[0]!.appearance.strokes = Array.from({ length: 200 }, (_, i) => ({
+    width: 2 + i, style: 'solid' as const, color: '#ff0000', position: 'outside' as const,
+  }));
+  const instructions = domInstructions(scene);
+  const written = String(instructions[0]!.style?.boxShadow ?? '');
+  assert.ok(written.length > 0, 'the rings are written, not dropped');
+  assert.ok(written.length <= 2000, 'and what is written fits into the document');
+  const preview = appearanceCss(scene.layers[0]!.appearance, 'shape').find((d) => d.prop === 'boxShadow');
+  assert.equal(preview?.value, written, 'the preview and the write-back draw the same rings');
+  const film = {
+    stage: { w: 1920, h: 1080 },
+    tracks: [{ clips: [{ src: 'scenes/page.html', overrides: instructions }] }],
+  };
+  assert.deepEqual(readFilm(film).problems, [], 'the film still opens');
+});
+
+test('a scene with more layers than the document takes is written back as far as it fits', () => {
+  /* the document takes at most 200 overrides in one clip, and one layer is one override: a scene with more layers
+     than that cannot be written whole — and a film that cannot be read is worse than a scene that lost some layers */
+  const olds: OldWebLayer[] = Array.from({ length: 260 }, (_, i) => ({ at: `#l${i}` }));
+  const scene = upgradeScene(olds);
+  const instructions = domInstructions(scene);
+  assert.equal(instructions.length, 200, 'the document takes at most 200 overrides in one clip');
+  const film = {
+    stage: { w: 1920, h: 1080 },
+    tracks: [{ clips: [{ src: 'scenes/page.html', overrides: instructions }] }],
+  };
+  assert.deepEqual(readFilm(film).problems, [], 'the film still opens');
+  assert.ok(writeNotesOf(scene).some((note) => /at most 200 overrides/.test(note)),
+    'and the reason the rest is not written is said');
 });
