@@ -178,7 +178,7 @@ M5 的做法：**先给文档一个新的、能无损承载模型的通道（新
 
 ### 6.7 通道校验边界与拒绝清单（2026-12-09 补，独立复核 #1 的 D/E/F）
 
-- **通道只校验「编辑器完全读不回来的东西」**：`id`（非空字符串）、`target.at`（非空字符串）、`target.n`（正整数）、`attrs` 值（字符串或 `null`）、`extra` 值（字符串或有限数）。外观、文字、响应式规则仍由编辑器读，通道**不重复校验**——一段被闸门接受的段落，编辑器能整段读回。
+- **通道只校验「编辑器读回会丢或改写的东西」**（`modelRefusals`，2026-12-09 扩）：`id`、`target{at,n}`、`type`、`name`、`visible`、`locked`、`transform`、`appearance`（`fill`/`background` 需非空字符串 `color`、`opacity` 需有限数；`strokes`/`shadows` 须为对象数组；`textMask` 须为 `true`）、`text`（需字符串 `content`，各属性类型与读回一致，不接受编辑器不读的键）、`resource`、`styleRef`、`anim`、`responsive`、`templateBindings`、`attrs` 值、`extra` 值，以及图层上编辑器不读的键。**没写出的字段（缺省或 `null`）不拒**；外观与文字的**含义**仍由编辑器读，通道不重复校验语义——只保证「闸门收下的段落，编辑器能整段读回」。
 - **拒绝清单取并集**：`pictureRefusals` 对每个读到的图层都跑；`paint` 校验在每层都读到时（`read.whole`）才跑。一次把话说完，不让人修完一处又撞下一处。
 - **层级命名用场景里的原始下标**：每层带 `index`，拒绝文案写 `layers[3] (#id)` 用的是场景里的位置，不是「读到的第几个」。
 - **整段容量按字节**：`new TextEncoder().encode(text).length`（不是字符数）；拒绝文案带 `unit`（默认 `characters`，整段是 `bytes`）。
@@ -214,3 +214,11 @@ M5 的做法：**先给文档一个新的、能无损承载模型的通道（新
 - `studio/ui/src/lib/dropped-overrides.ts` 不认识 `data-graphic-scene`：Agent 整份重写 `film.html` 时可能静默丢掉整段。
 - `exportSteps` 的 step 是该条目自己的 CSS（同属性的 step 不合并）；接 ffmpeg 步骤导出时须按 `appearanceCss` 的方式合并。
 - `writeScene` / `sceneOfClip` / `readSceneSection` 仍无生产调用方（写回不接生产，Q-M4-② 仍开放）。
+
+### 6.14 三项落点决策（2026-12-09 主对话按用户授权拍板确认）
+
+- ① **段落落在 clip 的 `data-graphic-scene` 属性**（每片段一份场景 JSON，见 §6.1）。
+- ② **旧文档零改动 + 显式幂等迁移**（不自动迁移；新段是模型写回的唯一可写通道，见 §1.4）。
+- ③ **本阶段引擎消费新段**（运行时、缩略图、海报、导出都按 `paint` 绘制，见 §6.11–6.12）。
+- **理由**：与 M4-7 B7 已获用户认可的两条口径一致——「预览与导出用同一份 CSS」「超限即拒绝、不静默丢弃」；旧文档逐字节不变，可回退。
+- **拍板方式**：主对话按用户「需要拍板确认的先按推荐执行」的授权确认；如需改，改点见 §6.1 与 §1.4。
