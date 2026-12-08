@@ -777,7 +777,7 @@
     4. **不支持项说明核对**：M3-6 段未覆盖项①–⑥、M3-7 段未覆盖项①–⑥、M3-8 段未覆盖项①–⑪ 均在位；面向用户的近似/不支持说明（五语言 `effects.perspective.vignette.note`、`effects.color.lookMappingNote`、`effects.color.hsl.mappingNote` 等）在位。**服务端口径已变（`df6f252` / `523174e`）**：原「`scope-frame.mjs` 的 `cssFilterToFfmpeg` 只认 grayscale/saturate/brightness/contrast/hue-rotate/sepia，其余（如 `url(data:image/svg+xml…)`）进 `skipped`」这一翻译层**已整体移除**（`Q-M3-scopes-graded-frame-qa-report.md` §6：全仓搜 `cssFilterToFfmpeg` **已无任何引用**，只剩本文件与 M3-8 段的历史叙述），改为**由真实浏览器按同一份 CSS 画这一帧、合成器合成后读回像素**；读不到的东西（不是 filter 却能改变画面的声明、画不出来的滤镜引用）仍**按名字如实列进 `skipped`**（`scope-frame.mjs:224-226`）。`effects.color.hsl.mappingNote` 与 `maskNote` 的五语言文案已由 `5529d07` 改写（`mappingNote` 不再写「色极附近误差较大」，改为「按目标色相方向的投影选区、读不出色相距离」；`maskNote` 补上「边界落在两个采样点之间时为过渡灰」）。**M3-8 段未覆盖项⑤ 的「服务端翻译边界未动」一句因此已被取代**——按本轮只改 Q-M3 章节的范围约定，M3-8 段的历史叙述本轮不改，此处留档。其中**被 QA 明确要求进 Q-M3 债务表的项**已登记（M3-8 未覆盖项①→Q-M3-⑩、②→Q-M3-⑮），**其余仍在各任务段的「未覆盖项」里留档**（M3-7 未覆盖项③⑤⑥、M3-6 未覆盖项①③⑤⑥、M3-8 未覆盖项③④⑤⑦⑧⑨⑩⑪）。
     5. **失败均登记修复**：本轮复跑 **0 失败**（全量与定向均 fail 0），故无「失败登记修复」条目；门禁复核（HEAD `da9805d`）与合入后复跑（HEAD `523174e`）亦均 **fail 0**。
   - **TR-Q-M3.1 本轮未完成的部分**：**无**。三个可执行部分（独立复跑、核对样片/色卡证据、核对不支持项说明）已由门禁复核 `Q-M3-qa-report.md` 在全新 QA 上下文中全部完成，该报告判 **rule TR-Q-M3.1 满足**；复跑 0 失败，故「失败均登记修复」无条目。
-  - **债务与偏离登记（Q-M3-①～Q-M3-㉙；描述以原始 QA 报告为准）**：本节**分三类，不统称「开放债务」**——**开放债务 24 条**（①⑤⑥⑦⑧⑨⑩⑪⑫⑬⑭⑮⑯⑰⑲⑳㉑㉒㉓㉔㉖㉗㉘㉙）、**本阶段已闭环 4 条**（②④⑱㉕）、**维持既有债务 1 条**（③，`effects.param.strength` 缺 es/ja/ko，仍归 Q-M2-⑤，不新增独立条目）。**其中 Q-M3-①～⑰ 是前三轮登记的 M3 阶段债务**——门禁复核 `Q-M3-qa-report.md` §四 **M-3** 点名「小标题口径」问题（原文：「统称三类：开放债务 14 条（①⑤⑥⑦⑧⑨⑩⑪⑫⑬⑭⑮⑯⑰）+ 本阶段已闭环 2 条（②④）+ 维持既有债务 1 条（③）。易被读成『17 条开放债务』」；最小修复「小标题加一句分类说明」），本轮按此把三类分开写明。**Q-M3-⑱～㉙ 是本轮新写的两条新发现的最终处置**（HSL 选区色带偏移 → ⑱～㉔；示波器改读渲染后画面帧 → ㉕～㉙），编号接在 Q-M3-⑰ 之后、连续无跳号。下文按编号顺序排列；每条均给出**来源报告 + 章节/编号**、原始分级、影响与计划处理方式，**报告未载的项如实标注「报告未载」**，不凭转述改写。
+  - **债务与偏离登记（Q-M3-①～Q-M3-㉙；描述以原始 QA 报告为准）**：本节**分三类，不统称「开放债务」**——**开放债务 24 条**（①⑤⑥⑦⑧⑨⑩⑪⑫⑬⑭⑮⑯⑰⑲⑳㉑㉒㉓㉔㉖㉗㉘㉙；**此分类截至 Q-M3 门禁关闭时**——**Q-M3-⑪ 已于 M4 阶段闭环**，见 M4-1 段，其修法与证据见该条）、**本阶段已闭环 4 条**（②④⑱㉕）、**维持既有债务 1 条**（③，`effects.param.strength` 缺 es/ja/ko，仍归 Q-M2-⑤，不新增独立条目）。**其中 Q-M3-①～⑰ 是前三轮登记的 M3 阶段债务**——门禁复核 `Q-M3-qa-report.md` §四 **M-3** 点名「小标题口径」问题（原文：「统称三类：开放债务 14 条（①⑤⑥⑦⑧⑨⑩⑪⑫⑬⑭⑮⑯⑰）+ 本阶段已闭环 2 条（②④）+ 维持既有债务 1 条（③）。易被读成『17 条开放债务』」；最小修复「小标题加一句分类说明」），本轮按此把三类分开写明。**Q-M3-⑱～㉙ 是本轮新写的两条新发现的最终处置**（HSL 选区色带偏移 → ⑱～㉔；示波器改读渲染后画面帧 → ㉕～㉙），编号接在 Q-M3-⑰ 之后、连续无跳号。下文按编号顺序排列；每条均给出**来源报告 + 章节/编号**、原始分级、影响与计划处理方式，**报告未载的项如实标注「报告未载」**，不凭转述改写。
     - **Q-M3-① N-1 · 蒙版色带与预览对色相维度（`hueWidth` / `hueSoft`）不敏感**（分级：中等，遗留）
       - **来源**：`apps/desktop/.release/artifacts/M3-5-reqa-report.md` §5「N-1（中等，遗留）— 蒙版色带与预览表对**色相维度不敏感**」与 §6.3「建议在 Q-M3 登记的债务」表 `I-M3-5R-01`；性质为 **M3-4 平面近似的固有遗留**（一张 1D `feFuncA` 表无法表达「色相距离」），M3-4 的 i18n note 已诚实标注 planar approximation。
       - **影响**：复审方像素级探针实测（工作树 `b88af2d`）——`hueWidth 30→90`、`hueWidth 30→10`、`hueSoft 8→40` 三项的**预览像素差均为 0/57600、蒙版 data URL 为 IDENTICAL**；只有 `data-fx-hsl-selection` 的读数（`H 200° ±30°`）会变。蒙版色带画的是「沿目标色相渐变线的**一维剖面**」，天然只编码彩度 × 亮度在该色相上的分布，色相宽度与色相软边既不进画面也不进蒙版。复审方因此把 rubric 判为 **4 分而非 5 分**（5 分要求「范围和蒙版反馈**清晰**」）。**非本次修复引入**：同一探针测修复前主仓 `c933ad1`，结果完全相同。
@@ -821,17 +821,17 @@
       - **来源**：本文件 M3-8 段未覆盖项①；`M3-8-qa-report-round2.md` L2-05（补边界）、`M3-8-qa-report-round3.md` §七.5、`M3-8-qa-report-round4.md` §一.4 与 §八.5（复审方核实该债务「**描述准确、范围如实**」）。**门禁复核 `Q-M3-qa-report.md` §四 B-1 判本条「影响描述被实质缩小」**（「这不是『缺证据』，而是『已实测证实 M3-8 的示波器侧主张在真实应用里不成立』」），并要求把影响段改为实测口径、把计划处理方式从「本阶段不补」改为需人裁定。
       - **影响（按门禁复核 B-1 的实测口径改写，并按 `df6f252` / `523174e` 之后的现状更新）**：**① 修复前（`da9805d`）**——真实 `scope-frame.mjs` 路径下 M3 全部调色效果（8 段 SVG filter part）进 `skipped`，实测 `applied = 0`、`skipped = 2`（两条 `url("data:image/svg+xml,…")`，611 B / 705 B），**「调色后」读数与「调色前」读数逐字节相同**且等于原图读数、不等于调色后画面读数；M3-8 的前后对比在示波器上是**空操作**；UI 仅以「{n} filters not read」披露（`Q-M3-qa-report.md` §3.4，探针 2 D6–D10）。**② 修复后（`523174e`）**——示波器改读**渲染后的画面帧**，真实 `studio/server/scope-frame.mjs` + 真 ffmpeg 取帧 + 真浏览器合成这条路径**已被两轮独立 QA 在真实 HTTP 端点上端到端覆盖**（`Q-M3-scopes-graded-frame-qa-report.md` §1/§2/§5、`Q-M3-scopes-rework-qa-report.md` §5(a)(b)），故原句「真实 `scope-frame.mjs` 路径未被覆盖」「其 `cssFilterToFfmpeg` 的翻译与量化行为不在证据内」**已过时**（`cssFilterToFfmpeg` 已整体移除）。**③ 仍未覆盖的一半**——**毫秒 → ffmpeg 取帧的量化语义（含重映射片段的最近解码帧 / blend）仍未端到端覆盖**（QA L2-05）：`Q-M3-scopes-rework-qa-report.md` §5(c) 实测 `3_frameSourceDiffLines = []`，即**帧源（`-ss` 取帧、`scale=${w}:-2`、宽高、色彩空间、ruler）逐行未动**——本次修复只改「滤镜怎么画」、没改「帧怎么取」。
       - **计划处理方式（用户 2026-12-08 决定）**：**① ② 已随 `df6f252` / `523174e` 闭环**（见 Q-M3-㉕）；**③ 仍不在本阶段补**——后续里程碑若要补，需针对真实 `scope-frame.mjs` + 真 ffmpeg 的端到端用例，并覆盖重映射片段的最近帧 / blend 语义。**本条保留登记，范围收窄为「取帧量化语义」这一半**（本轮对门禁复核 B-1 登记侧的最小修复即此改写）。
-    - **Q-M3-⑪ L4-01 · 未裁剪片段的速度曲线末点落在「文件长度向下取整到整毫秒」的 < 1 ms 窗口内时，示波器答 `null` 而播放器正常播放**（分级：轻微，开放）
-      - **来源**：`M3-8-qa-report-round4.md` §二 轻微表 **L4-01** 与 §八.3（建议「在合入后或 Q-M3 一并处理」，不阻塞）；本轮已由 `color-compare.test.ts` 的 `edge` 用例**如实披露**。
+    - **Q-M3-⑪ L4-01 · 未裁剪片段的速度曲线末点落在「文件长度向下取整到整毫秒」的 < 1 ms 窗口内时，示波器答 `null` 而播放器正常播放**（分级：轻微，**已闭环——随 M4 阶段修好，见 M4-1 段的完成证据**）
+      - **来源**：`M3-8-qa-report-round4.md` §二 轻微表 **L4-01** 与 §八.3（建议「在合入后或 Q-M3 一并处理」，不阻塞）；本轮已由 `color-compare.test.ts` 的 `edge` 用例**如实披露**。**M4 阶段的独立复核（按源码与测试查证，不按报告转述）**：① **登记中对测试的描述是准确的**——`22765ee` 的 `studio/ui/src/lib/effects/color-compare.test.ts` 第 206–209 行确有 `speedCurve: [{ at: 0, speed: 1 }, { at: 10.0102, speed: 2 }]`、文件长度 `10.010`、`assert.equal(compareFrameMs(edge, 3000, 10.010), null)`，注释写「the < 1 ms window the repository's rounding opens: the player still plays it, the scopes have no frame」。② **此前记录的「在四份 M3-8 报告里检索零命中」不成立，本条登记口径按实测更正**：`M3-8-qa-report-round4.md` 命中 **L4-01 七处**（L24 总结、L42 §二 轻微表整行、L47 不判 FAIL 的理由、L118 §三.2 矩阵行、L124、L213、L256 §八.3 建议）；`M3-8-qa-report-round3.md` §二 **I-M3-8-03** 块已量化**同一个**窗口（L55 表格行「`speedCurve` 末点落在源末前 0.5 ms（`native=10.010667`）→ 播放器 **1052（正常播放）** / 示波器抛」、L72 「另有一个 < 1 ms 的窗口」）；**round3 另有 L3-01 一条**记着同一个取整问题（L94 / L335：`nativeSec` 与播放器的 `c.native` 同源但向下取整到整毫秒，实测 `native=4.9999` → 播放器 2500 / 示波器 2499）。**真正零命中的只有字面值 `10.0102`**——四份报告写的是 `10.0095 / 10.01 / 10.0104` 与「< 1 ms 窗口」；故「零命中」这一前提须更正为「**报告未逐字写出测试里的 `10.0102`**」，而「该窗口在三、四轮报告里已被反复量化」这一事实成立。③ 报告 §八.3（L42 表格行「计划处理方式」列）给出的最小修法实际是**三条**：① 让块额外暴露**原始** `span.native`；② `scopeFrameMs` 首次 `clipSpan` 失败时用 `nativeSec + 0.001` 重试一次；③ **维持现状并把本条写进 `tasks.md` 未覆盖项**——本登记原文只保留了 ①②，此处按实测补回 ③ 的原文口径。
       - **影响**：示波器读到调用方回退读法（未裁剪 + 曲线 t=1 s → 读 1000，画面是 1718 一类），即 M3-8 未覆盖项⑩ 那一类；**不是崩溃、不写任何数据**；窗口在书写值上 ≤ 1 ms。复审方实测：`native = 10.010667`（应用取整为 `10.010`）、曲线末点写 `10.0095 / 10.01 / 10.0104`（文档读取器按毫秒取整后存为 `10.010`）→ 文档**被接受**、播放器 **3498 ms 正常播放**、示波器 **`null`**；`native = 4.9999`（取整 `4.999`）与 `native = 30.0004`（取整 `30`）同样复现。根因：`film-doc.mjs:778` 的曲线末点检查 `speedCurve.at(-1).at >= to - from` **没有 `PAST_END_EPS` 余量**（裁剪检查有，见 `:766-767`），而 `film-shape.ts:129` 把 `c.native` 向下取整到整毫秒（第三轮 L3-01）。**界面上不可写**：`clip-speed.ts:70-73` 的 `curveEnd` 把可写末点夹在「取整后的源末 − 1 ms」，`moveCurvePoint`（`:172-177`）同样夹取；只有手写 / agent 通道的 film.html 能落进这个窗口。复审方另注：若采用「任何可达不一致即 FAIL」的更严口径，本条是唯一可能翻转判定的项。
-      - **计划处理方式（用户 2026-12-07 决定：在 M4 里顺手修并补测试）**：**不再只是「待处理」**——在 M4 里顺手修掉并补测试。两个可选最小修法（**约 4 行**）：① 让时间线块额外暴露**原始** `span.native`（`film-shape.ts` 加一个 `nativeSec` 字段，`scopeFrameMs` 优先用它）；② `scopeFrameMs` 在未裁剪片段首次 `clipSpan` 失败时用 `nativeSec + 0.001` 重试一次。补测试要求：现有 `color-compare.test.ts` 的 `edge` 用例（`speedCurve` 末点 `10.0102`、文件长度 `10.010`）目前断言 `compareFrameMs(edge, 3000, 10.010) === null`、注释写「the < 1 ms window the repository's rounding opens: the player still plays it, the scopes have no frame」；M4 修好后该断言须随之更新为「读到与播放器一致的帧」，并补一条钉住该 < 1 ms 取整窗口的用例。**本门禁只登记与定方向，不在本阶段实施**。
+      - **计划处理方式（用户 2026-12-07 决定：在 M4 里顺手修并补测试）→ 已在 M4 阶段实施（提交 `036f832` + `76afede`，分支 `feat/m4-graphics`）**：采用**修法 ①**——`film-shape.ts` 额外暴露**原始** `span.native`（新增 `nativeSec` 字段；`TimelineBlock` 与 `TimelineFilm.videos` 同步，`videoBlockOf` 复制它），`scopeFrameMs` **优先**用它（取整的 `sourceDurMs` / `probedMs` 退为后备），`ProjectView.tsx` 调用点传 `nativeSec: under.nativeSec`。**未采用修法 ②**（`+0.001` 重试），两条理由：① 修法 ① 用的是**与播放器同一个数**，误差为 0；② 那个数会被文档读取器的毫秒取整抹掉，重试等于猜。**修法 ③ 未被采用**（不维持现状）。**测试形态（按实测；与本登记原文「该断言须随之更新为『读到与播放器一致的帧』」有一处必要偏差，如实记录）**：① 原 `edge` 用例**保留 `null` 断言**——用**取整**长度（`10.010`）问时，播放器**同样拒绝**该片段（`clipSpan` 抛「speedCurve last point has to be before the clip's source end (10.01 s)」），故此时两边**一致**（不再是分歧），断言与注释按事实改写为「asked with the rounded length: no frame — the player refuses such a clip too」；② **新增**一条用例钉住该 < 1 ms 窗口：文件真实长度 `10.010667`、曲线末点 `10.0102` → 电影秒 3 时**播放器读 3498 ms**（用例内用 `clipSpan` + `sourceAt` 实算，与报告 L118 矩阵行「3498 / 3498」同值），应用那一个调用点 `scopeFrameMs({ clip, filmMs: 3000, nativeSec: 10.010667, sourceDurMs: 10010, fallbackMs: 3000 })` **读到同一个 3498**（不再回退调用方自己的 3000），只给取整长度时仍回退 3000（无帧可命名时调用方保留自己的读法）；③ `film-shape.test.ts` 新增用例钉住块头：视频块 `sourceDurMs === 10010` 且 `nativeSec === 10.010667`；④ `ColorCompare.test.ts` 加接线断言 `nativeSec: under.nativeSec,`。**本条已闭环**（不再计入开放债务）。
     - **Q-M3-⑫ L4-02 · `compareFrameMs` / `scopeFrameMs` 仍可能答出非有限数（`Infinity`）**（分级：**轻微**；与 `M3-8-qa-report-round4.md` §二 **轻微（Minor）** 表一致——L4-02 原文无「观察」二字，写「观察」的是 L4-03 与 L4-04；`§八.4` 另把 L4-02 / L4-03 一起列为纵深防御建议；今天不可达）
       - **来源**：`M3-8-qa-report-round4.md` §二 轻微表 **L4-02** 与 §八.4。
-      - **影响**：`seek` 的守卫 `if (!Number.isFinite(source)) return null`（`color-compare.ts:96`）在 `source * 1000` **之前**，极端量级下 `Math.round(source * 1000)` 溢出；复审方实测 **339 例**（`filmMs = 1e308` 且 `native = 1e308` 的曲线片段、`time: [1e308, 1e308]` 等），已交付的「永不抛」性质测试覆盖不到（长度只有 `undefined / 0 / 30 / NaN`、电影秒只有 `3000 / NaN`）。需要播放头或文件长度 ≳ 1e305 秒，**应用不可达**；不抛异常，只是读数非有限（会被示波器请求层当作非法帧）。
-      - **计划处理方式**：`color-compare.ts:96` 改成 `if (!Number.isFinite(source * 1000)) return null;`（一行），并把 `1e308` 量级加进性质测试的长度/电影秒集合；本门禁登记为**轻微**项（纵深防御），不在本阶段处理。
+      - **影响**：`seek` 的守卫 `if (!Number.isFinite(source)) return null`（`color-compare.ts:97`）在 `source * 1000` **之前**，极端量级下 `Math.round(source * 1000)` 溢出；复审方实测 **339 例**（`filmMs = 1e308` 且 `native = 1e308` 的曲线片段、`time: [1e308, 1e308]` 等），已交付的「永不抛」性质测试覆盖不到（长度只有 `undefined / 0 / 30 / NaN`、电影秒只有 `3000 / NaN`）。需要播放头或文件长度 ≳ 1e305 秒，**应用不可达**；不抛异常，只是读数非有限（会被示波器请求层当作非法帧）。
+      - **计划处理方式**：`color-compare.ts:97` 改成 `if (!Number.isFinite(source * 1000)) return null;`（一行），并把 `1e308` 量级加进性质测试的长度/电影秒集合；本门禁登记为**轻微**项（纵深防御），不在本阶段处理。
     - **Q-M3-⑬ L4-03 · `paintedLookOf` → `composedLookOf` → `sourceTimeOf` 链没有 `try`**（分级：观察，纵深防御，今天不可达）
       - **来源**：`M3-8-qa-report-round4.md` §二 轻微表 **L4-03** 与 §八.4。
-      - **影响**：`sourceTimeOf` → `curveSpanOf`（`keyframes.ts:417-422`）→ `clipSpan` **没有 try**，与帧源在**同一个 `useMemo`** 里（`ProjectView.tsx:1174`），而 `App.tsx:89` 挂 `ProjectView` 处**没有错误边界**（`LoadBoundary` 只包 `CanvasView`）。复审方实测它**会抛**（`time: [10,20]` + 末点 `at=99` 的曲线 → `clip: speedCurve last point has to be before the clip's source end (10 s)`），但**这种片段不可达**：文档读取器 `checkSpeedCurve`（`film-doc.mjs:210-241`）拒绝它，`applyShadowTool` 的文本经 `readFilmFile` 校验后才进 `shadowFilm`（`use-film.ts:193-201`），UI 三个写曲线的地方都夹取；复审方在 **104 个被接受的片段 + 21 个被接受的 `fx` 值 + 81 个重映射/源页面片段**上实测 **0 次抛出**。一旦将来有写路径绕过读取器校验，会在同一处把异常抛进渲染期。
+      - **影响**：`sourceTimeOf` → `curveSpanOf`（`keyframes.ts:417-422`）→ `clipSpan` **没有 try**，与帧源在**同一个 `useMemo`** 里（`ProjectView.tsx:1175`，行号随 L4-01 修复加了一行 `nativeSec` 而移位），而 `App.tsx:89` 挂 `ProjectView` 处**没有错误边界**（`LoadBoundary` 只包 `CanvasView`）。复审方实测它**会抛**（`time: [10,20]` + 末点 `at=99` 的曲线 → `clip: speedCurve last point has to be before the clip's source end (10 s)`），但**这种片段不可达**：文档读取器 `checkSpeedCurve`（`film-doc.mjs:210-241`）拒绝它，`applyShadowTool` 的文本经 `readFilmFile` 校验后才进 `shadowFilm`（`use-film.ts:193-201`），UI 三个写曲线的地方都夹取；复审方在 **104 个被接受的片段 + 21 个被接受的 `fx` 值 + 81 个重映射/源页面片段**上实测 **0 次抛出**。一旦将来有写路径绕过读取器校验，会在同一处把异常抛进渲染期。
       - **计划处理方式**：`composedLookOf` 里把 `sourceTimeOf(clip, at)` 包一层 `try`（失败时按无关键帧求值），或 `paintedLookOf` 整体兜底返回 committed style（3 行）；本门禁登记为观察项，不在本阶段处理。
     - **Q-M3-⑭ L4-04 · 渲染夹具新加的 `clipD` 形状偏合成**（分级：观察，建议保持现状）
       - **来源**：`M3-8-qa-report-round4.md` §二 轻微表 **L4-04**。
@@ -925,12 +925,12 @@
     - **`M3-6-i1-reqa-report.md` L-1**（上一轮证据日志缺表头）→ 已由本文件 M3-6 段第 686 行的「日志表头说明」与带完整表头的新日志 `m3-6-i1-merge-master-full-tests.log` 消解；**L-3**（M3-7 的 L-1 仍未修）→ 随 `28187b8` 修好；**L-4**（`FF8000` 一组数字未写进源码注释）→ 复审方判「可不动」，未做。
     - **`M3-6-M3-7-minor-reqa-report.md` §7 四项轻微**（渲染测试未断言「可见」/ es-ja-ko 注释 / tasks.md:686 计数口径 / 历史报告措辞）→ 前三项已由 `df9c351` 与本文件第 686 行处理（`QA-minor-cleanup-reqa-report.md` §1.4、§3、§5.4 为证），第四项在 gitignore 的报告文件内按实测更正并保留原文痕迹。
   - **不登记为债务的偏离**：**M3-7 用 filter 通道替代 `radial-gradient` / `background-image`**——`M3-7-qa-report.md` §2 偏离 A 判定「**依据成立，偏离可接受，不登记债务**」：复审方独立实测复现（`<div>` 对照组显影、`<img>` 上两种写法都不显影）、原方案「走 `background-image`」的前提在本仓库不成立（clip 元素就是替换元素本体，按原方案实现会得到「参数动了但画面毫无变化」的静默失败）、filter part 通道是 M3-1～M3-6 全部已在用的既有通道、且像素级确实生效。按用户既定口径**不登记**。
-  - **全局一致性审查（针对本轮登记本身）**：**IS_PASS（登记口径）**——债务编号 **Q-M3-①～Q-M3-㉙ 连续、无跳号、无重号**（①～⑰ 为前三轮登记，⑱～㉙ 为本轮新写的两条新发现的最终处置）；每条均给出**来源报告 + 章节/编号**、原始分级、影响与计划处理方式；**三类分开**（开放债务 24 条 / 本阶段已闭环 4 条 / 维持既有债务 1 条），不把已修项重复记为债务；**报告未载的项如实标注「报告未载」**（Q-M3-㉓ 的 `probe` 字段、Q-M3-㉔ 的 0.65–0.83、Q-M3-㉗ 遗留①③、Q-M3-㉘），不凭转述改写；`es`/`ja`/`ko` 的 `scopes` 缺键与 `effects.param.strength` 缺键均明确**维持 Q-M2-⑤**、不新增独立条目；M3-7 的 filter 通道偏离按 QA 判定**不登记**；门禁复核 **M-4** 两半（`maskNote` 措辞 / `skipped` 的 `title` 过长）**均已随 `5529d07` / `df6f252` 关闭**；未改动任何产品代码与测试，本工作树除本文件外无改动；主仓 `master` 仍为 `523174e` 且工作区干净。**门禁结论：Status 置 `completed`（用户 2026-12-08 决定）**，依据见下条。
+  - **全局一致性审查（针对本轮登记本身）**：**IS_PASS（登记口径）**——债务编号 **Q-M3-①～Q-M3-㉙ 连续、无跳号、无重号**（①～⑰ 为前三轮登记，⑱～㉙ 为本轮新写的两条新发现的最终处置）；每条均给出**来源报告 + 章节/编号**、原始分级、影响与计划处理方式；**三类分开**（开放债务 24 条 / 本阶段已闭环 4 条 / 维持既有债务 1 条；**此分类截至 Q-M3 门禁关闭时**——其中 **Q-M3-⑪ 已于 M4 阶段闭环**，故今天的开放债务为 23 条），不把已修项重复记为债务；**报告未载的项如实标注「报告未载」**（Q-M3-㉓ 的 `probe` 字段、Q-M3-㉔ 的 0.65–0.83、Q-M3-㉗ 遗留①③、Q-M3-㉘），不凭转述改写；`es`/`ja`/`ko` 的 `scopes` 缺键与 `effects.param.strength` 缺键均明确**维持 Q-M2-⑤**、不新增独立条目；M3-7 的 filter 通道偏离按 QA 判定**不登记**；门禁复核 **M-4** 两半（`maskNote` 措辞 / `skipped` 的 `title` 过长）**均已随 `5529d07` / `df6f252` 关闭**；未改动任何产品代码与测试，本工作树除本文件外无改动；主仓 `master` 仍为 `523174e` 且工作区干净。**门禁结论：Status 置 `completed`（用户 2026-12-08 决定）**，依据见下条。
   - **门禁关闭依据（用户 2026-12-08 决定置 `completed`）**：门禁复核 `Q-M3-qa-report.md` 判 **rule TR-Q-M3.1 满足**，并给出「关闭门禁前的 3 项最小动作」——① 改写 Q-M3-⑩ 的影响段 + 改正两处来源章节号（B-1 登记侧 / B-2）**已做**；② 修正 Q-M3-⑫ 分级与 Q-M3-⑮ 来源（I-2 / I-3）**已做**；③ 由人裁定两条新发现是登记为债务还是本阶段修——**用户 2026-12-08 裁定：两条都修（HSL 四提交 `5529d07`/`08418a7`/`38e0067`/`dc5c700`、示波器两提交 `df6f252`/`523174e`，均已合入 master），并把最终处置与遗留登记进本章节（Q-M3-⑱～㉙）**。该报告 §八第 3 条的建议口径是「完成 3 项修正 + 人对第 1、2 条作出裁定后」再置 `completed`，条件已全部满足；报告 §四的三处轻微 **M-1 / M-2 / M-3** 亦已逐条改掉。**本会话未自行判定门禁 PASS**——历史口径由用户 2026-12-08 决定覆盖。
-  - **待人定事项（用户 2026-12-07 已就 ②③④ 拍板，2026-12-08 已就 ①⑥ 拍板）**：① **门禁是否关闭**——**用户 2026-12-08 决定置 `completed`**（依据见上条）；② `M3-5-reqa-report.md` §6.3 建议登记的两条——**已补登**为 **Q-M3-⑯ I-M3-5R-02**（蒙版视图不再提供色相空间直觉）与 **Q-M3-⑰ I-M3-5R-03**（`svgData` 转义规则变更需复核其余 effect 的 part 产出），编号接在 Q-M3-⑮ 之后；③ **Q-M3-① N-1 已定走 B**（蒙版改二维或色带旁并排色相带；A 作为备选留档；本门禁只登记、不在本阶段实施）；④ **Q-M3-⑪ L4-01 已定在 M4 里顺手修并补测试**（两个可选最小修法，约 4 行）；⑤ **Q-M3-⑨**（是否让「参数保持默认」的新卡片也走 filter 通道）——**仍待以后单独裁决**（会改变旧工程渲染，与 TR-M3-7.1「迁移不突变」口径相关）；⑥ **两条新发现的处置**——**用户 2026-12-08 决定**：示波器「混排 filter 声明」登记为 Q-M3 债务（Q-M3-㉖）、以后按「可读段照常读、读不到的引用单独列进未读取」方向改；示波器**四个遗留按现状登记、以后再定**（Q-M3-㉗）；HSL 侧的遗留项按原始报告分级登记（Q-M3-⑲～㉔）；Q-M3-⑩ 的范围收窄为「取帧量化语义」这一半。
+  - **待人定事项（用户 2026-12-07 已就 ②③④ 拍板，2026-12-08 已就 ①⑥ 拍板）**：① **门禁是否关闭**——**用户 2026-12-08 决定置 `completed`**（依据见上条）；② `M3-5-reqa-report.md` §6.3 建议登记的两条——**已补登**为 **Q-M3-⑯ I-M3-5R-02**（蒙版视图不再提供色相空间直觉）与 **Q-M3-⑰ I-M3-5R-03**（`svgData` 转义规则变更需复核其余 effect 的 part 产出），编号接在 Q-M3-⑮ 之后；③ **Q-M3-① N-1 已定走 B**（蒙版改二维或色带旁并排色相带；A 作为备选留档；本门禁只登记、不在本阶段实施）；④ **Q-M3-⑪ L4-01 已定在 M4 里顺手修并补测试**（两个可选最小修法，约 4 行）——**已随 M4 阶段实施并闭环**（提交 `036f832` + `76afede`，采用修法 ①；修法 ③「维持现状」未采用，登记口径按实测更正见该条）；⑤ **Q-M3-⑨**（是否让「参数保持默认」的新卡片也走 filter 通道）——**仍待以后单独裁决**（会改变旧工程渲染，与 TR-M3-7.1「迁移不突变」口径相关）；⑥ **两条新发现的处置**——**用户 2026-12-08 决定**：示波器「混排 filter 声明」登记为 Q-M3 债务（Q-M3-㉖）、以后按「可读段照常读、读不到的引用单独列进未读取」方向改；示波器**四个遗留按现状登记、以后再定**（Q-M3-㉗）；HSL 侧的遗留项按原始报告分级登记（Q-M3-⑲～㉔）；Q-M3-⑩ 的范围收窄为「取帧量化语义」这一半。
 
 ## Task M4-1: GraphicScene 模型、旧图层升级与 DOM 适配
-- **Status**: `pending`
+- **Status**: `completed`
 - **Priority**: high
 - **Depends On**: Q-M3, M1-3
 - **Description**:
@@ -938,9 +938,18 @@
 - **Acceptance Criteria Addressed**: AC-6, AC-7
 - **Test Requirements**:
   - `rule` TR-M4-1.1: 旧图层 fixture 升级后文本/变换/资源不丢失，场景可序列化并幂等读回，DOM 适配测试通过。
+- **Completion Evidence**:
+  - **提交与位置**：M4 实现提交 `10ded35`（`feat(studio): the graphic scene reads the old web layers and writes them back (M4)`，23 文件 +2898 行）、第一轮 QA 返工 `f419e59`（`fix(studio): the graphic scene writes back what the document gate accepts (M4, after the QA)`，17 文件）、第二轮 QA 返工 `5a6fd44`（`fix(studio): the graphic scene reads the mask, the line type and the CSS it cannot hold (M4, after the second QA)`，8 文件）、`38342fc`（类型收窄）、`c7bc488`（文字描边语法 / 只带 mask 的样式 / 文档）、`f2c1775`（蒙版锚点）、L4-01 修复 `036f832` + `76afede`。**基线 HEAD `22765ee`**（master，M4 开工前）；按「不在主目录改已跟踪产品代码」的约定，全部改动做在**工作树 `D:\HHAiStudio\.worktrees\m4-graphics`**（分支 **`feat/m4-graphics`**），主目录 `D:\HHAiStudio` 的产品代码未动（HEAD 仍 `22765ee`）、**未 push / 未 fetch / 未 amend / 未强推**；工作树相对基线 **8 个提交、线性、无 merge commit**。
+  - **B1 场景是「读时视图模型」，不是新文档格式（定位）**：旧网页图层 = **页面片段 `overrides` 里的一条**（元素的地址 + 一个人改过的补丁），运行时唯一通道是 `src/overrides.mjs`（`src/timeline.mjs` 播放时、预览、导出都走它）。故：旧工程照旧打开（磁盘上的旧结构**零改动**）、agent 写的旧结构照旧读懂；场景本身不落盘成新格式，它只是「这些图层被读进来之后的样子」。
+  - **B2 模型（`studio/ui/src/lib/graphics/scene.ts`）**：`GraphicTarget{at,n}`、`GraphicStroke/GraphicShadow.enabled`（关掉的条目留在数组里、画作无事）、`GraphicLayer.target/resource/styleRef/extra`、`GraphicResponsive.clipTimeMs`、`GraphicScene.version/templateId`、`TemplateParamBinding.value` 允许 `readonly number[]`；`SCENE_VERSION = 1`。
+  - **B3 升级与写回（`graphics/upgrade.ts`）**：`OldWebLayer` **就是真实的 override 条目**（`at/n/t/s/r/style/text/src/lock/attrs`，与 `film-doc.mjs` 的 `OVERRIDE_FIELDS` 一致）——不再是一个为模型另造的形状；`upgradeLayer`/`upgradeScene` 把它读进场景（文字、位移/缩放/旋转/透明度、外观、资源、名字（`data-layer-name`）、样式引用（`data-layer-style`）、隐藏（`visibility`）、锁定（`lock`）都不丢）；`sceneToOld` 走 `dom.ts` 的同一条通道写回，**产物就是运行时读的那个形状**（可直接进 `film.html`）；`serializeScene`/`readScene` 幂等（写出来再读回来是同一个场景，见 B5 的 QA 返工）。
+  - **B4 DOM 适配（`graphics/dom.ts`）**：`layerStyle`（外观声明 + 文字属性 + 模型不拥有的 CSS `extra`）、`layerInstruction`（`at/n/t/s/r/style/text/src/lock/attrs`）、`domInstructions`（场景 → 指令列表，**含文本蒙版**，见 M4-7）。**属性名一律 camelCase**：`src/overrides.mjs` 上屏时把 camelCase 转回 CSS 拼写，而文档闸门（`film-doc.mjs` 的 `STYLE_KEY`）**只收 camelCase 或 `--自定义属性`**——带短横线的键会让整份 `film.html` 读不出来。**新增用例把写回的东西喂给闸门本身**（`dom.test.ts`：把 `domInstructions()` 的产物放进一份 film 值交给 `readFilm`，`problems` 必须为空）。**第三轮 QA 的 P-1（写回路径没有闸门安全网）已修**：`layerInstruction` 现在**只写闸门收得下的东西**——属性值按 `attrValueOf` 清洗（仍会被拒的不写）、样式键/值不合闸门的不写、图层自己的 CSS 只写到闸门 24 个属性上限为止（**模型自己的声明优先**）、`text`/`t`/`s`/`r`/`src` 闸门不收的不写、地址不收的图层不上屏；蒙版自己的属性放不进那份样式就不切（`maskNotesOf` 说明原因）。
+  - **B5 独立 QA 的返工（`f419e59`，详见 Q-M4 段）**：**B-1 阻塞**（DOM 适配产出的 `paint-order` / `outline-offset` 被闸门拒收 → 写回即让整份 `film.html` 不可读）、**I-1 重要**（`readScene` 读不回 `responsive.clipTimeMs`、空 `templateBindings` 读成「没有这个字段」→ 读回不幂等）、**I-2 重要**（`sceneToOld` 静默丢字段、`kind/label/hidden/locked` 四个字段根本不在 `OVERRIDE_FIELDS` 里 → 产物写不回 `film.html`）、**I-3/I-4/I-5 重要**（pin 环、文本蒙版、命名样式）、**M-1/M-2/M-3/M-5 轻微**（第一条**画出来**的描边、`alignOps` 的 `overrides` 可选、空绑定、播放器拒绝那一半只有注释）。**M-4 轻微（旧种类 `box` 降成 `shape`）按重构后的口径消解**：旧结构**根本没有种类字段**（一条 override 只是补丁），模型按补丁内容推断种类（写文字 → 文本层；放图片 → 图片层；写了文字自身属性（字号/字族/间距）→ 文本层；其余 → 形状层；`group` 只来自模板场景），这是旧结构本身的信息边界，不是本轮引入的退化。**第二轮返工（提交 `5a6fd44` 等）**：**N-2**（蒙版值可超闸门 2000 字上限 → 写回即让整份 `film.html` 不可读，与 B-1 同类后果）、**N-3**（模型读不动的值原样写回）、**N-6**（名字写前清洗）——详见 Q-M4 段与 M4-7 的 B5。
+  - **B6 模型不拥有的 CSS 不丢（`extra`）**：图层读的旧 CSS 里，模型不说的属性（圆角、网格……）存进 `GraphicLayer.extra`，写回时先写它们、再写模型自己的属性 → **读进来再写回去还是同一层**。**「模型读不动的值」也算模型不拥有的**（第二轮 QA 轻微 N-3）：`opacity: 50%`、`font-size: 2em`、`font-weight: bold`、`letter-spacing: 0.05em`——模型没有这些值的容身处，故**原样留在 `extra` 里写回**，而不是丢掉（丢掉会让页面自己的 CSS 接管、画面变了）。判据从「属性名在不在自有表里」改成「**模型到底读走了没有**」（`appearanceOf` 返回 `took`：读走了哪些属性键）。
+  - **B7 测试**：`graphics/upgrade.test.ts`（**8 项**：升级不丢文字/变换/资源、`extra` 保留、幂等读回、**带规则与绑定的场景也幂等**、写回是运行时读的形状且键都在白名单内、坏文件不当场景、单层读入）、`graphics/dom.test.ts`（**8 项**：编译成指令、用**运行时自己的 `override`** 上到假元素上、没说的就不画、CSS 只有外观与文字、隐藏层用 `visibility`、**写回的东西过文档闸门**、**文本蒙版进指令**、**带蒙版的那份也过闸门**）。
 
 ## Task M4-2: 图层对齐与分布
-- **Status**: `pending`
+- **Status**: `completed`
 - **Priority**: medium
 - **Depends On**: M4-1
 - **Description**:
@@ -948,9 +957,17 @@
 - **Acceptance Criteria Addressed**: AC-6
 - **Test Requirements**:
   - `rule` TR-M4-2.1: 多选边界框计算、对齐/分布结果和 undo 纯逻辑测试通过。
+- **Completion Evidence**:
+  - **B1 模块（`graphics/align.ts`）**：`boundsOf`（多选边界框）、`primaryOf`（主对象规则）、`referenceBox`（对齐参考）、`alignItems`（六种边 + 三种参考）、`distributeItems`（水平/垂直等距）、`alignOps`（产 `Op[]`）。
+  - **B2 主对象规则（已定方向）**：**在手的那个**就是主对象；**没人指明时取所选中的第一个**（场景顺序即绘制顺序，第一个在最底层）。规则只写在这一处，面板、右键菜单与 agent 取的是同一个。
+  - **B3 对齐参考**：**帧 / 选区 / 主对象**三种；主对象可以是 group 图层，故「对齐组」由命名 primary 覆盖。
+  - **B4 分布**：**三层及以上**才有间距（两层无从分布）；**首尾不动**，中间等距。
+  - **B5 接 undo（真链路）**：对齐/分布的结果是**操作**不是画面——页面片段的图层住在该片段的 `overrides` 里，故整个改动是**一个片段的一个属性**：`{op:'props', edits:[{clip, prop:'overrides', value}]}`。`align.test.ts` 走的是仓库真链路：`alignOps` → `studio/server/ops.mjs` 的 `applyOps` → `studio/ui/src/editor/undo.ts` 的 `inverse` → 再 `applyOps`，断言回到原样。
+  - **B6 QA 返工（轻微 M-2）**：`AlignRequest.overrides` 原为**可选**，而改动是**整表替换**——不传就会把该片段其余的 override（文字、样式、别的图层）全部抹掉。改为**必填**，且缺省时 **fail-closed**（不生成任何 op：`if (!Array.isArray(request.overrides)) return []`），并补一条用例。
+  - **B7 测试**：`graphics/align.test.ts`（**7 项**，含边界框、六边对齐、三种参考、主对象规则、分布、**真 undo 链路**、无位移不写、**没有列表就不写**）。
 
 ## Task M4-3: 响应式约束与 Pin To Clip
-- **Status**: `pending`
+- **Status**: `completed`
 - **Priority**: medium
 - **Depends On**: M4-1
 - **Description**:
@@ -958,9 +975,15 @@
 - **Acceptance Criteria Addressed**: AC-6
 - **Test Requirements**:
   - `rule` TR-M4-3.1: 父变换、各 pinEdges 和片段 trim 场景的数值测试通过，无循环依赖或漂移。
+- **Completion Evidence**:
+  - **B1 模块（`graphics/responsive.ts`）**：`pinOrder`（拓扑序 + **环的报告**）、`resolveResponsive`（父图层变换联动）、`clipTrimShift`（钉到片段时间者随裁剪头移动保持源内位置）、`PIN_EDGES`（`top/right/bottom/left/center`）。
+  - **B2 边缘语义**：左右都钉 → 随父**拉伸**（两边的间隙不变）；单边钉 → 随父**移动**；钉中心 → 随父中心；该轴上一边都不钉 → 不动。
+  - **B3 钉到片段时间**：图层保住**自己在源里的位置**——裁剪头往后移 0.5 s，坐在片段第 2 s 的图层就坐在片段第 1.5 s（源没动，片段的起点动了）。
+  - **B4 QA 返工（重要 I-3）**：**pin 环此前是被跟随而不是被报告**——`a ⇄ b` 环里把 `a` 改到 x=5，`a` 先随变更 +5、再随 `b` 跟随 +5，落在 x=10（**移动了两次、2× 漂移**），与模块自己的文档承诺相反；测试里那条 `Object.keys(boxes).length === 2` 是**恒真**的，钉不住任何东西。现改为：**环内图层跳过 pin 解析、保持自己的框**（被直接改动的那一层只受一次变更），并把恒真断言换成**对具体框的断言**（`boxes.a` = 改后的框、`boxes.b` = 原框）。
+  - **B5 测试**：`graphics/responsive.test.ts`（**6 项**：父变换跟随、双边拉伸、每条边各自的语义、裁剪保持源内位置、**环被报告且不被跟随**、解析两次不漂移）。
 
 ## Task M4-4: 多层描边与阴影外观数组
-- **Status**: `pending`
+- **Status**: `completed`
 - **Priority**: medium
 - **Depends On**: M4-1
 - **Description**:
@@ -968,9 +991,16 @@
 - **Acceptance Criteria Addressed**: AC-6, AC-7
 - **Test Requirements**:
   - `rule` TR-M4-4.1: 外观数组增删排序/序列化测试通过，至少两层的预览指令与导出步骤顺序一致。
+- **Completion Evidence**:
+  - **B1 模块（`graphics/appearance.ts`）**：`appearanceOf`（读旧 CSS：`outline`/`border`/文字描边/`filter` 链/`text-shadow`/`box-shadow` → 描边与阴影数组）、`add/remove/move/toggle`（描边与阴影各一套）、`appearancePlan`（**唯一真源**：条目按画出的顺序，每条带它画的 CSS）、`appearanceCss`（预览声明）、`exportSteps`（导出步骤，**同一个 plan**）、`styleReader`、`shadowsOfFilter`/`shadowsOfList`。
+  - **B2 多描边的画法**：**第一条画出来的描边用元素自身**（文字：`-webkit-text-stroke` + `paint-order`；图形：`outline` + `outline-offset`），**后面的描边画成外圈**（文字：`text-shadow` 八向环；图形：`box-shadow` 外圈）。阴影走 `filter` 的 `drop-shadow` 链，**数组首个是最外层**（CSS 的滤镜链自左向右画）。
+  - **B3 预览与导出同源**：预览的声明与导出的步骤**由同一个 `appearancePlan` 编译**，顺序不可能漂移。
+  - **B4 每条独立开关**：关掉的条目**留在数组里**（还能再打开），但**画作无事**。
+  - **B5 QA 返工**：**B-1 阻塞**（`paint-order` / `outline-offset` 的键名不被文档闸门接受 → 写回即让整份 `film.html` 不可读；改为 camelCase，并新增「产出的键名闸门都收」的用例）；**M-1 轻微**（「第一条描边」原按**数组下标**判，关掉第 0 条后第 1 条就不再画在字形上 → 改为按**画出来的条数**判）。**第二轮 QA 返工（提交 `5a6fd44`）**：**N-3 轻微**（模型读不动的值原样写回，见 M4-1 的 B6）、**N-4 轻微**（**描边的线型此前被写死成 `solid`**——`dashed` / `dotted` 读进来就没了；现改用仓库既有的 `clip-look.ts` 的 `strokeOf` / `placedStrokeOf` 读，线型保留，且**从 `border` 读来的描边会说明自己是 `border`**）。**文字描边仍按它自己的语法读**（`-webkit-text-stroke` 的语法是「宽度 + 颜色」，没有线型关键字，故不用 border 简写的读法）。
+  - **B6 测试**：`graphics/appearance.test.ts`（**10 项**：旧 CSS 读入、滤镜链里的多个阴影、增删改序、每条独立开关、按序序列化、**预览与导出同序**、**键名合闸门**、**关掉一条不夺走字形描边**、形状的描边画法、**线型保留且文字描边按自己的语法读**）。
 
 ## Task M4-5: 文本排版属性
-- **Status**: `pending`
+- **Status**: `completed`
 - **Priority**: medium
 - **Depends On**: M4-1
 - **Description**:
@@ -978,9 +1008,14 @@
 - **Acceptance Criteria Addressed**: AC-6
 - **Test Requirements**:
   - `rule` TR-M4-5.1: 文本属性读写、默认值迁移和换行/垂直布局纯逻辑或组件测试通过。
+- **Completion Evidence**:
+  - **B1 模块（`graphics/typography.ts`）**：`textPropsOf`（读：字族/字号/字重/字距/行高/基线偏移/对齐/垂直/换行/颜色，**只读说出来的**）、`textCss`（写：同一条属性表，键为 camelCase）、`textStyle`（样式记录）、`upgradeText`（旧结构 → 文字属性）、`withTextDefaults`（填旧结构的默认值）、`TEXT_DEFAULTS`（`align:left`/`wrap:paragraph`/`vertical:false`）。**「自有属性表」这个做法已撤**（第二轮 QA 轻微 N-3）：原 `TEXT_KEYS` 列的是「文字的属性」，据此判某个属性该不该写回——但模型读不动的值（`font-size: 2em`、`font-weight: bold`、`letter-spacing: 0.05em`）**也会被当成自有而丢掉**；现改为**按「模型到底读走了没有」判**（见 M4-1 的 B6），故 `TEXT_KEYS` 已删。
+  - **B2 换行与方向**：**点文本**（每行一行、文本不回流）→ `white-space: pre`；**段落**（在图层的盒子里回流）→ `white-space: pre-wrap`；**垂直文本** → `writing-mode: vertical-rl`；**基线偏移** → `vertical-align`。
+  - **B3 「没说出来的就仍然没说」**：页面自己的 CSS 仍在画这个图层，所以一个没说过间距的旧文本层**保持页面的间距**——读场景**不造值**，写回**只写有的**；默认值只在需要时由 `withTextDefaults` 填。
+  - **B4 测试**：`graphics/typography.test.ts`（**5 项**：读、写、往返、**旧默认值不丢**、点排/段落/垂直）。
 
 ## Task M4-6: 项目内 JSON 模板与参数绑定
-- **Status**: `pending`
+- **Status**: `completed`
 - **Priority**: medium
 - **Depends On**: M4-1, M4-2
 - **Description**:
@@ -988,9 +1023,16 @@
 - **Acceptance Criteria Addressed**: AC-6
 - **Test Requirements**:
   - `rule` TR-M4-6.1: 两个实例覆盖互不影响，绑定可序列化，原模板不变，删除/ undo 行为正确。
+- **Completion Evidence**:
+  - **B1 模型（`graphics/templates.ts`）**：`TemplateParam`（`text`/`color`/`size`/`position`/`boolean` 五种参数，`TEMPLATE_PARAM_TYPES`）、`applyBinding`（**参数不接受这个值就返回 null**，不硬套）、`instantiate`（**深拷贝**模板的场景，参数**只作用于它指名的那个 `layerId`**）、`bindingsOf`、`serializeTemplate`/`readTemplate`、`removeTemplate`/`restoreTemplate`（模型层的删除/恢复）。
+  - **B2 模板不被实例改**：实例是自己的东西（自己的一份图层、自己的参数值）；两个实例各改各的，**互不可见**，**模板逐字节不变**；被设过的值留在图层上作为**绑定**（哪个参数、什么值），故实例写得下、读得回，面板也读得出设了什么。
+  - **B3 存项目内（`src/graphic-templates.mjs`）**：`.film/graphic-templates.json`（沿 `.film/` 的既有惯例，跟工程走）；`TEMPLATE_VERSION = 1`；**逐条校验**（谁写的都当别人写的：id 不像、名字太长、参数不认识、文件不是合法 JSON、`items` 不是数组 → **都当没有**）；**原子写**（先写临时文件再改名换上去）；**删除是整文件一次写**；**坏文件读回 `[]`**；**只写工程目录内**。**不做交换包**（不导出、不导入）。
+  - **B4 QA 返工（重要 I-5）**：**命名样式此前无处存放**（模块文档写「样式本体在工程里」，实现里它不在工程里；`resolveStyles` 的注册表只能由调用方凭空造）。现文件新增 **`styles` 段**：`readStyles`/`saveStyle`/`removeStyle`，逐条校验（不合的当没有）；**存模板时样式段原样保留**（否则存一次模板就把工程里的样式抹了）。**第二轮 QA 观察 N-8**：**只带「这一层是文本蒙版」这一个标记的样式存不进去**（校验只认描边/阴影/填充/背景，把标记当成了「没有外观」）——现按事实把它也算一种样式（标记本身**不是外观**，故样式不会用它覆盖图层自己的标记，见 M4-7 的 B5）。
+  - **B5 存储层删除的 undo（观察 O-6）**：存储层的 `removeTemplate(root, id)` 只管文件（整文件一次写）；**撤销是编辑器那一步的事**（编辑器把改动前的文件写回去）——注释已按事实改写，不再提一个不存在的「editor 的 outside step」。模型层的 `removeTemplate`/`restoreTemplate` 负责「拿掉一条、再放回去」这一对，测试钉的是它。
+  - **B6 测试**：`graphics/templates.test.ts`（**7 项**：两个实例互不影响、模板不变、绑定可序列化、删除/恢复）+ `src/graphic-templates.test.mjs`（**10 项**：存取、删、坏文件、名字不合、**样式的存取/删除/拒绝/坏条目**、**存模板不抹样式**、**只带 textMask 的样式也存得进去**）。
 
 ## Task M4-7: 图层改名、样式复用与文本蒙版
-- **Status**: `pending`
+- **Status**: `completed`
 - **Priority**: low
 - **Depends On**: M4-1
 - **Description**:
@@ -998,9 +1040,16 @@
 - **Acceptance Criteria Addressed**: AC-6
 - **Test Requirements**:
   - `rule` TR-M4-7.1: 改名/样式引用序列化测试通过，文本蒙版预览/导出有明确实现或不支持原因。
+- **Completion Evidence**:
+  - **B1 模块（`graphics/layers.ts`）**：`NAME_ATTR = 'data-layer-name'`、`STYLE_ATTR = 'data-layer-style'`、`renamePatch`/`nameOf`、`stylePatch`/`styleRefOf`、`resolveStyles`、`GraphicStyles`、`textMaskSvg`/`textMaskCss`、`maskedLayers`/`maskCssFor`。
+  - **B2 改名持久化**：名字**存在元素上**（`data-layer-name`），不是面板这一次的记忆——**随页面保存、随导出留存**；`data-*` 是运行时允许写的属性（`src/overrides.mjs` 的 `attrs` 通道，闸门的 `OVERRIDE_ATTR_KEY` 收 `data-*`）。
+  - **B3 样式复用**：图层**只存样式名字**（`styleRef`），样式本体在**工程库**（`.film/graphic-templates.json` 的 `styles` 段，见 M4-6 的 B4）；写回时由 `resolveStyles` 解出 CSS → **改一个样式，所有穿它的图层都变**；图层解析后写出去的是运行时画的 CSS，**页面完全不需要知道有「样式」这回事**。
+  - **B4 文本蒙版（已接进预览/导出）**：文字图层标为蒙版 → 它**下面**的图层只在那几个字的形状里看得见；蒙版是**文字自己画的 SVG**，作为 `mask-image` 给下层图层（`maskImage`/`maskSize`/`maskRepeat`，键为 camelCase，闸门收）。**页面片段的导出就是浏览器渲染该页面**，故**预览与导出是同一份 CSS**。蒙版要画在文字所在处，故需要蒙版层在舞台上的**盒子**（由调用方给：舞台知道它量到的元素位置）——**没有盒子就没有形状可切**（此时不切，文档写明）。**两个必须守住的规则（第二轮 QA 的重要项，见 B5）**：**① SVG 画在被遮图层自己的盒子里**（每个被遮图层一份 SVG：`viewBox` 是**那一层**的盒子，字相对那个盒子放，基线取文字盒底）——把舞台坐标塞进那个盒子的 `viewBox`，字就落在视口外，**被遮图层整层消失**；**② 蒙版的值必须写得进文档**（样式值上限 2000 字，而蒙版的值是整份 SVG 的 data URL——字太多就写不进去，写进去会让整份 `film.html` 读不出来）→ **这样的蒙版不切**，由 `maskNotes` 说明原因。
+  - **B5 QA 返工（重要 I-4 / I-5）**：**文本蒙版此前只在一个没人调用的函数里**（`maskCssFor` 全仓只有它自己和测试引用；`domInstructions` 不含蒙版）——TR-M4-7.1 的「预览/导出」一半**两个口径都不满足**（既没有实现，也没有写明不支持原因）。现**接进 `domInstructions`**（下层图层的指令 `style` 里带上蒙版），并把那条近乎恒真的用例（「预览与导出同序」拿同一个函数比较两次）改成**断言指令里带着 `maskImage`**。命名样式的存放见 M4-6 的 B4。**第二轮 QA 返工（提交 `5a6fd44`）**：**I-4 只修了一半**——蒙版进了指令，但**画错了地方**（N-1 重要：`viewBox` 是盒子的本地坐标，却把字画在舞台坐标上 → 字被裁 → **被遮图层整层消失**）；现改为**每个被遮图层一份 SVG，画在它自己的盒子里**。**N-2 重要**（蒙版值可超闸门的 2000 字上限 → `readFilm` 拒收 → 整份 `film.html` 不可读，与 B-1 同类后果）→ **超限的蒙版不切**，`maskNotes` 说明原因。**N-5 轻微**（`resolveStyles` 整体替换外观，丢掉图层自己的 `fill` 与 `textMask` 标记）→ **样式是外观，不是标记**：图层自己的颜色留着，**功能性的标记（文本蒙版）永不被样式覆盖**。**N-6 轻微**（改名不校验名字，尾随空格/控制字符会被闸门拒收）→ **名字写前先清洗**（去控制字符、trim；空或超 4096 字则**不写**）。**N-7 观察**（蒙版盖掉图层自己的 `mask-image`；两层蒙版只吃第一个）→ **图层自带的蒙版留着**（文本蒙版不夺走它），**两层蒙版切同一层时以上面那层为准**（元素只有一个 `mask-image`，在前面遮着的那层才是透出来看到的形状）。**同处自查补修（提交 `f2c1775`）**：**字在蒙版里挂哪条边，此前一律按自己盒子的左边算**——居中/右对齐的字会被画偏半个身位，切出来的形状也不对；现按对齐挂边（居中挂中、右对齐挂右、否则挂左）。
+  - **B6 测试**：`graphics/layers.test.ts`（**12 项**：名字在元素上、样式引用按名保存、**一个样式几个图层穿**、穿不到样式的层保持自己的外观、**蒙版进指令**、**蒙版画在它切的那一层里（含居中/右对齐的字挂在各自那条边）**、**太长的蒙版不切且说明原因**、**样式不夺走图层自己的颜色与蒙版标记**、**名字写前先清洗**、**图层自带的蒙版留着**、**两层蒙版以上面那层为准**）。
 
 ## Task Q-M4: M4 独立 QA 门禁
-- **Status**: `pending`
+- **Status**: `pending`（**三轮独立 QA：前两轮都判 FAIL 并已返工（`f419e59` / `5a6fd44` 等）；第三轮**未跑完**——子 Agent 撞到 Token Plan 用量上限而中止，未产出报告**；第三轮确认的那条新缺陷已修（`b74ce7f`）但**尚未经独立复核**；门禁是否关闭由用户拍板**，沿 Q-M3 的口径）
 - **Priority**: high
 - **Depends On**: M4-1, M4-2, M4-3, M4-4, M4-5, M4-6, M4-7
 - **Description**:
@@ -1009,6 +1058,45 @@
 - **Test Requirements**:
   - `rule` TR-Q-M4.1: 独立复跑图形/文本/模板测试与旧工程快照，无数据丢失。
   - `rubric` TR-Q-M4.2: 图形主流程达到 AC-6 的 >=4，附截图和问题闭环。
+- **Completion Evidence**:
+  - **第一轮独立 QA（全新上下文子 Agent，不看实现方的自述）**：报告 `apps/desktop/.release/artifacts/M4-qa-report.md`（工作树 `D:\HHAiStudio\.worktrees\m4-graphics`，分支 `feat/m4-graphics`，受审提交 `036f832`/`10ded35`/`76afede`）。**判 FAIL**：**阻塞 1**（B-1：DOM 适配产出的 `style` 键名被文档闸门拒收 → 写回即让整份 `film.html` 不可读）、**重要 5**（I-1 读回不幂等、I-2 `sceneToOld` 静默丢字段且产物写不回、I-3 pin 环被跟随致 2× 漂移、I-4 文本蒙版没接进预览/导出、I-5 命名样式无处存放）、**轻微 5**（M-1～M-5）、**观察 8**（O-1～O-8）。QA 自跑：graphics 8 文件 / 48 项、帧源 3 文件 / 33 项、存储 1 文件 / 4 项、**UI 全量 275 文件 / 2209 项全绿**、**服务端全量 189 文件 / 0 失败**、**两条 tsc exit 0**、新测试单独 tsc exit 0；并**独立复算**了 L4-01 的三个方向（修前 `null` / 修后 **3498** / 只用取整长度时示波器与播放器都拒绝）。
+  - **返工（提交 `f419e59`）**：**阻塞 1 条**（键名改 camelCase + 新增「写回过文档闸门」的用例）、**重要 5 条**（幂等读回、`OldWebLayer` 对齐真实 override 结构且 `sceneToOld` 走同一条通道、pin 环只报告不跟随、蒙版进指令、命名样式进工程库）全部修掉；**轻微 4 条**（M-1/M-2/M-3/M-5）一并修掉，**M-4**（旧种类 `box` 降成 `shape`）按重构后的口径消解（旧结构本就没有种类字段，见 M4-1 的 B5）。**观察 O-2**（值的空格）随 B1 修掉、**O-7**（升级适配器的输入形状不是真实旧结构）随 B3 修掉、**O-8**（类型声明与运行时相符）经 QA 核对无不实声明。
+  - **仍未覆盖 / 需人定（不自行替用户决定）**：
+    1. **全部新模块尚无生产调用方（观察 O-1）**：`studio/ui/src/lib/graphics/*` 与 `src/graphic-templates.mjs` 除各自测试外**没有任何生产代码 import**——M4 目前是**模型层**，还没有任何用户动作能触发它（对齐、外观数组、模板、改名都还没有面板）。这与「模型里程碑」的定位相符，但 **AC-6 的 rubric（≥4）要靠方案 §8 流程 4 的 UI 走查来评**，故「M4 是否止于模型层」需要用户裁决。
+    2. **写回时阴影与边框换通道（观察 O-4 + 轻微 M-4）**：`appearanceOf` 把 `text-shadow`/`box-shadow` 读进阴影数组，`appearanceCss` 又把所有阴影写成一条 `filter: drop-shadow(...)` 链；`border` 读成描边、写回成 `outline`。故**把一个场景写回页面片段时，旧画面的像素会变**（写回路径尚无生产调用方，故目前只是潜伏）。登记为 **Q-M4-①**。
+    3. **存储层删除模板的 undo 未接线到编辑器（观察 O-6）**：模型层有 `removeTemplate`/`restoreTemplate`（测试已钉），存储层只管文件；编辑器那一步（把改动前的文件写回去）还没有接线。登记为 **Q-M4-②**（与 1 同源：都属「还没有 UI 接线」）。
+    4. **文字图层的颜色有两个来源（观察 O-3）**：`scene.ts` 同时有 `appearance.fill.color` 与 `text.color`；升级时两者来自同一个 `style.color`，只有调用方自己把两者写成不同值才会分叉（写回时 `fill.color` 覆盖 `text.color`）。**本轮不改**，登记为观察。
+    5. **`exportSteps` 与 `appearancePlan` 是同一个函数（观察 O-5）**：两者恒等，「导出与预览同序」真正有鉴别力的是 CSS 属性顺序与滤镜链顺序那两条断言。**本轮不改**（导出步骤与预览同源正是设计），登记为观察。
+  - **Q-M4 债务与观察登记（沿 Q-M3 的写法：来源报告 + 章节/编号 + 分级 + 影响 + 计划处理方式）**：
+    - **第二轮新增的发现已全部返工修完，不另立债务条目**（`M4-qa-report-round2.md` 的 **N-1 ～ N-8、N-10**：N-1/N-2 重要，N-3～N-6 轻微，N-7/N-8/N-10 观察）——修法与证据见上方「第二轮返工」条与 M4-1/M4-4/M4-6/M4-7 各段的 B 条；**其中 N-4 的两处通道变化（阴影 → `filter` 链、`border` → 本模型自己的描边通道）仍按下方 Q-M4-① 登记为已知差异**（未修，只写进了模块文档）。**仍开放的是第一轮那两条**：Q-M4-①（通道变化）与 Q-M4-②（无生产调用方 / 删除与撤销未接线）。
+    - **Q-M4-① M4 · 把场景写回页面片段时，阴影与边框换了自己的通道**（分级：轻微）
+      - **来源**：`M4-qa-report.md` 观察 **O-4** 与轻微 **M-4**（`border` → `outline` 同类）。
+      - **影响**：读进来的 `box-shadow`（画在边框盒之后）与 `text-shadow`（逐字阴影）写回时都变成 `filter: drop-shadow(...)`（画在 alpha 之后），**成片像素会变**；`border` 写回成 `outline`。写回路径尚无生产调用方，故今天只是潜伏；一旦接线，写回就会改动旧工程的画面。
+      - **计划处理方式**：给阴影/描边记住**原来的通道**（`box-shadow` / `text-shadow` / `filter`），写回时用同一个通道画；本轮只登记，**不在 M4 内实施**。
+    - **Q-M4-② M4 · 新模块尚无生产调用方，删除/撤销等编辑器那一步未接线**（分级：重要）
+      - **来源**：`M4-qa-report.md` 观察 **O-1** 与 **O-6**。
+      - **影响**：M4 的功能目前是「模型层」而非「可用功能」：没有任何用户动作能触发对齐、分布、外观数组、模板、改名、蒙版；存储层的删除与撤销也没有接到编辑器的 undo 步。**AC-6 的 rubric 走查因此无法在本轮进行**（没有可走的界面）。
+      - **计划处理方式**：**需人定**——M4 是否止于模型层（把 UI 接线留给后续里程碑），还是本阶段就要把面板接上。**本轮不自行决定**。
+  - **第一轮返工后的命令与退出码**（node `D:\HHAiStudio\.worktrees\m4-graphics\tools\node\node.exe` v22.23.5，测试前清 `NODE_OPTIONS`；工作树 `D:\HHAiStudio\.worktrees\m4-graphics`，分支 `feat/m4-graphics`，HEAD `f419e59`）：
+    1. **定向测试**（graphics 8 文件 + 帧源 3 文件 + 存储 1 文件）`node --test --test-concurrency=1 --test-timeout=600000 studio/ui/src/lib/graphics/*.test.ts studio/ui/src/lib/effects/color-compare.test.ts studio/ui/src/lib/film-shape.test.ts studio/ui/src/components/scopes/ColorCompare.test.ts src/graphic-templates.test.mjs` → **exit 0**，**tests 97 / pass 97 / fail 0 / skipped 0**（graphics 55 + 帧源 33 + 存储 9）；graphics 逐文件：align 7 / appearance 9 / dom 7 / layers 6 / responsive 6 / templates 7 / typography 5 / upgrade 8。
+    2. **权威口径 UI 全量** `node --test --test-concurrency=1 --test-timeout=600000 $(find studio/ui/src -name '*.test.ts' | sort)`（`pnpm-workspace.yaml` 临时改名，让 Vite 的 fs 白名单上溯到主仓；跑完原样改回，**SHA256 前后一致** `AF261372…FBE3`）→ **exit 0**，**275 文件 / tests 2216 / pass 2216 / fail 0 / skipped 0**（`m4-full-tests-r2-ui.log`）。同口径**裸跑**（工作树的 node_modules junction 引起的 Vite `/@fs` 字体 403，与本次改动无关）→ **exit 1**，2216 tests / 2202 pass / **14 fail**（`ContextMenu.test.ts` 3 项 + `TimeRemapClipboard.test.ts` 11 项），403 计数 21（`m4-full-tests-r2-ui-bare.log`）。
+    3. **服务端全量**（`src` / `scripts` / `studio/server` / `studio/server/providers`）→ **exit 0**，**189 文件 / tests 1950 / pass 1919 / fail 0 / skipped 31**（`m4-full-tests-r2-server.log`）；基线对照（主仓 master `22765ee` 同口径）**188 文件 / 1941 / 1911 / fail 0 / skipped 30 / exit 0**（`m4-baseline-master-server-full.log`）→ **+1 文件 / +9 项**（新增 `src/graphic-templates.test.mjs`），无回归。
+    4. **两条 tsc**（带仓库既有 shim `apps/desktop/.release/shim/shim.cjs`）：`tsc -p studio/server` → **exit 0**（0 行输出），`tsc -p studio/ui` → **exit 0**（0 行输出）；**新测试单独 tsc**（临时 `packages/openfilm/tsconfig.tests.tmp.json`，extends `studio/ui/tsconfig.json` 继承 `strict`/`noUnusedLocals`/`noUnusedParameters`，未放宽配置）→ **exit 0**，临时配置跑完已移出仓库。
+    5. **基线对照（主仓 master `22765ee`，无回归佐证）**：UI 全量 **267 文件 / 2159 项全绿 / exit 0 / 403 计数 0**（`m4-baseline-master-ui-full.log`）→ 本分支 **+8 文件 / +57 项**（8 个 graphics 测试文件共 **55** 项 + L4-01 的 **2** 项：`color-compare.test.ts` 与 `film-shape.test.ts` 各 1），无回归；服务端全量 **188 文件 / 1941 项** → 本分支 **189 文件 / 1950 项**（+1 文件 `src/graphic-templates.test.mjs`，+9 项），无回归。
+  - **第二轮独立 QA（复核第一轮返工）**：报告 `apps/desktop/.release/artifacts/M4-qa-report-round2.md`（工作树 `D:\HHAiStudio\.worktrees\m4-graphics`，分支 `feat/m4-graphics`，受审提交 `036f832`/`10ded35`/`76afede`/`f419e59`）。**判 FAIL**：**第一轮的 B-1 / I-1 / I-2 / I-3 / I-5 与 M-1 / M-2 / M-3 / M-5 已复现为「已修好」**；**但 I-4（文本蒙版）只修了一半**——蒙版进了指令，**却切的是错的形状**。本轮**新发现**：**重要 2**（**N-1** 蒙版几何错：SVG 的 `viewBox` 是盒子本地坐标却把字画在舞台坐标上 → 字被裁 → **被遮图层整层消失**；**N-2** 蒙版内联 SVG 值可超闸门 2000 字上限 → `readFilm` 拒收 → **整份 `film.html` 不可读**，与 B-1 同类后果）、**轻微 4**（**N-3** 模型读不动的值写回时被静默丢掉、`opacity:'50%'`/`fontSize:'2em'`/`fontWeight:'bold'`/`letterSpacing:'0.05em'`；**N-4** 描边线型丢失、`border`→`outline` 的通道变化没写进文档；**N-5** `resolveStyles` 整体替换外观、丢掉图层自己的 `fill` 与 `textMask` 标记；**N-6** `renamePatch` 不校验名字、尾随空格/控制字符会被闸门拒收）、**观察 4**（**N-7** 蒙版盖掉图层自己的 `mask-image`、两层蒙版只吃第一个；**N-8** 只带 `textMask` 的样式存不进去；**N-9** 第一轮的 O-1/O-5 仍在；**N-10** 闸门用例没带蒙版——这正是 N-2 没被用例挡住的原因）。QA 自跑：graphics 8 文件 64 项、**UI 全量 275 文件全绿**、**服务端全量因并发负载有 1 项偶发超时（单独复跑 21/21 全过）**、两条 tsc exit 0；并**独立复算**了 L4-01（修前 `null` / 修后 **3498** / 只用取整长度时示波器与播放器都拒绝）。
+  - **第二轮返工（提交 `5a6fd44` + `38342fc` + `c7bc488`）**：**N-1 重要**（蒙版**每个被遮图层一份 SVG，画在它自己的盒子里**，字相对那个盒子放、基线取文字盒底）、**N-2 重要**（超 2000 字的蒙版**不切**，`maskNotes` 说明原因；闸门上限写进常量 `STYLE_VALUE_MAX`）、**N-3 轻微**（判据从「属性名在不在自有表里」改成「**模型到底读走了没有**」（`appearanceOf` 返回 `took`），读不动的值原样留在 `extra` 写回）、**N-4 轻微**（改用仓库既有的 `clip-look.ts` 的 `strokeOf`/`placedStrokeOf` 读描边，**线型保留**；**文字描边按它自己的语法读**（`-webkit-text-stroke` 是「宽度 + 颜色」，没有线型关键字）；**两处通道变化写进模块文档**）、**N-5 轻微**（**样式是外观不是标记**：图层自己的颜色留着，**功能性的标记永不被样式覆盖**）、**N-6 轻微**（名字写前**清洗**：去控制字符、trim，空或超 4096 字则**不写**）、**N-7 观察**（**图层自带的 `mask-image` 留着**；**两层蒙版切同一层时以上面那层为准**，并有说明）、**N-8 观察**（只带 `textMask` 的样式**存得进去**）、**N-10 观察**（闸门用例**带上了蒙版**）。
+  - **第三轮独立 QA（**未完成**）**：子 Agent（全新上下文、verifier）在 `f2c1775` 上开工，**独立复核了前两轮的全部返工并判「Round‑1/Round‑2 fixes check out」**，随后专门找返工引入的新缺陷，**确认了一条新的真实缺陷族**（见下），**在写报告前撞到 Token Plan 用量上限而中止**（`已达到 Token Plan 用量上限：请升级 Token Plan 套餐或购买积分补充用量`）。**故第三轮没有报告文件**（`M4-qa-report-round3.md` **不存在**），其结论不可采信为「已复核」。它留下的探针（`$env:TEMP\qa3-m4\p1.mjs` / `p2a.mjs` / `p2b.mjs`）已由实现方逐条复跑，结论如下：
+    - **P-1（重要，已修，提交 `b74ce7f`）· 写回路径没有闸门安全网**：前两轮是**逐条**补闸门边界的（键名、蒙版值、名字清洗），而**场景写回真正走的那条路（`dom.ts` 的 `layerInstruction`）仍是原样写出**——`layer.name` 带首尾空白或控制字符（探针 A1/A2）、`layer.styleRef` 带尾随空白（A3）、名字超 4096 字（A4）、`text` 超 2000 字、`s` ≤ 0、`t` 含 NaN、`src` 指向工程外、样式键带短横线、样式值超 2000 字——**每一条都被闸门拒收，而一条被拒收的 override 会让整份 `film.html` 读不出来**（与 B-1 / N-2 / N-6 同类后果）。探针实测（修前）：A1/A2/A3/A4 四条均 `problems` 非空。
+    - **修法**：把闸门规则做成写回路径上的**一道网**——属性值按 `attrValueOf` 清洗（仍会被拒的则**不写**）；样式键/值不合闸门的不写，**图层自己的 CSS 只写到闸门 24 个属性上限为止，模型自己的声明优先**；`text`/`t`/`s`/`r`/`src` 闸门不收的不写；地址闸门不收的图层**不上屏**。**蒙版同规则**：蒙版自己的属性若放不进被遮图层那份样式就**不切**，`maskNotesOf` 说明原因。**用例**：把恶意值喂给写回路径，再把产物交给闸门本身（`dom.test.ts` 新增一项），断言 `problems` 为空。
+    - **QA 自己的探针数据缺陷（不影响结论，如实记录）**：它第一版计数探针用了带数字的键名（`prop0`…），而闸门的 `STYLE_KEY` 本来就只收字母键名——该版结论不成立；它自行发现并改用合法键名重跑。实现方按合法键名复测：属性数 21 / 23 / 25 / 27 四档（各带蒙版）修后 `problems` 均为 0。
+    - **它没来得及做的**：写报告、per-rule 表、未覆盖清单、L4-01 的独立复算（它已排进计划但未执行）。
+  - **第三轮返工后的命令与退出码**（node `D:\HHAiStudio\.worktrees\m4-graphics\tools\node\node.exe` v22.23.5，测试前清 `NODE_OPTIONS`；工作树 `D:\HHAiStudio\.worktrees\m4-graphics`，分支 `feat/m4-graphics`，HEAD `b74ce7f`）：
+    1. **定向测试**（graphics 8 文件 + 帧源 3 文件 + 存储 1 文件）`node --test --test-concurrency=1 --test-timeout=600000 studio/ui/src/lib/graphics/*.test.ts studio/ui/src/lib/effects/color-compare.test.ts studio/ui/src/lib/film-shape.test.ts studio/ui/src/components/scopes/ColorCompare.test.ts src/graphic-templates.test.mjs` → **exit 0**，**tests 106 / pass 106 / fail 0 / skipped 0**（graphics 63 + 帧源 33 + 存储 10；`b74ce7f` 后 graphics 自身 64 项）；graphics 逐文件：align 7 / appearance 10 / dom 9 / layers 12 / responsive 6 / templates 7 / typography 5 / upgrade 8。
+    2. **权威口径 UI 全量** `node --test --test-concurrency=1 --test-timeout=600000 $(find studio/ui/src -name '*.test.ts' | sort)`（`pnpm-workspace.yaml` 临时改名，让 Vite 的 fs 白名单上溯到主仓；跑完原样改回，**SHA256 前后一致** `AF261372…FBE3`）→ **exit 0**，**275 文件 / tests 2225 / pass 2225 / fail 0 / skipped 0**（`m4-full-tests-r6-ui.log`）。同口径**裸跑**（工作树的 node_modules junction 引起的 Vite `/@fs` 字体 403，与本次改动无关）→ **exit 1**，2225 tests / 2211 pass / **14 fail**（`ContextMenu.test.ts` 3 项 + `TimeRemapClipboard.test.ts` 11 项）（`m4-full-tests-r6-ui-bare.log`）。
+    3. **服务端全量**（`src` / `scripts` / `studio/server` / `studio/server/providers`）`node --test --test-concurrency=1 --test-timeout=600000 $(find src scripts studio/server studio/server/providers -name '*.test.mjs' | sort)` → **exit 0**，**189 文件 / tests 1951 / pass 1920 / fail 0 / skipped 31**（`m4-full-tests-r6-server.log`）。
+    4. **两条 tsc**（带仓库既有 shim `apps/desktop/.release/shim/shim.cjs`）：`tsc -p studio/server` → **exit 0**（0 行输出），`tsc -p studio/ui` → **exit 0**（0 行输出）（`m4-typecheck-r6.log`）；**新测试单独 tsc**（临时 `packages/openfilm/tsconfig.tests.tmp.json`，extends `studio/ui/tsconfig.json` 继承 `strict`/`noUnusedLocals`/`noUnusedParameters`，未放宽配置）→ **exit 0**（0 行输出）（`m4-typecheck-r6-tests.log`），临时配置跑完已移出仓库。
+    5. **基线对照（主仓 master `22765ee`，无回归佐证）**：UI 全量 **267 文件 / 2159 项全绿 / exit 0 / 403 计数 0**（`m4-baseline-master-ui-full.log`）→ 本分支 **+8 文件 / +66 项**，无回归；服务端全量 **188 文件 / 1941 项** → 本分支 **189 文件 / 1951 项**（+1 文件 `src/graphic-templates.test.mjs`，+10 项），无回归。
+  - **门禁结论**：**未自行判定**——TR-Q-M4.1/TR-Q-M4.2 的关闭由用户拍板（沿 Q-M3 的口径）。**第三轮独立 QA 未完成，故本轮「改完必须过独立 QA」这一条**尚未满足**：`b74ce7f`（第三轮缺陷的修法）没有经过独立复核。
 
 ## Task M5-1: 旧工程迁移与幂等快照
 - **Status**: `pending`
