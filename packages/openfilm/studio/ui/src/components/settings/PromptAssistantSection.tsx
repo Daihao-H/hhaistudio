@@ -24,9 +24,15 @@ import { useProviders, type ProviderVerb } from '@/lib/providers';
 import { SettingsGroup, SettingsItem, SettingsPage, SettingsStatus } from './ui';
 import { SettingsSelect } from './SettingsSelect';
 
-/** 本地三后端（方案一 §2.6）：存进 prefs 的 id 与它们默认在哪儿。 */
+/**
+ * 本地三后端（方案一 §2.6）：存进 prefs 的 id 与它们默认在哪儿。
+ *
+ * id 与服务端那张表（studio/server/ai/prompt.mjs 的 SERVICES）**必须一样**：
+ * 页面存的就是这个 id，服务端照它找服务；不一样的话这一档永远解析不出来，
+ * 页面只会说「还没配模型」，而那个人明明刚选过。
+ */
 export interface LocalBackend {
-  /** 存进 promptAssistant 的那一个 id */
+  /** 存进 promptAssistant 的那一个 id（与服务端 SERVICES 的键一字不差） */
   id: string;
   /** 默认地址（地址不进 prefs：这里只说用哪个后端） */
   address: string;
@@ -36,7 +42,7 @@ export interface LocalBackend {
 
 /** 本地三后端：ComfyUI 的 Qwen H3、Ollama、LM Studio。 */
 export const LOCAL_BACKENDS: readonly LocalBackend[] = [
-  { id: 'comfy-qwen', address: 'http://127.0.0.1:8188', verbs: ['image', 'video', 'translate'] },
+  { id: 'comfyui-qwen', address: 'http://127.0.0.1:8188', verbs: ['image', 'video', 'translate'] },
   { id: 'ollama', address: 'http://127.0.0.1:11434', verbs: ['translate'] },
   { id: 'lmstudio', address: 'http://127.0.0.1:1234', verbs: ['translate'] },
 ];
@@ -98,6 +104,48 @@ export function assistantPatch(current: AssistantConfig, media: 'optimize' | 'tr
   return { ...current, [media]: id };
 }
 
+/**
+ * 本地后端那一档存的是什么。
+ *
+ * Ollama 与 LM Studio 自己的清单里就有模型名，服务端问它要就行（`firstModelAt`），
+ * 所以只存 id 就够。**ComfyUI 没有**：它的 `/models` 是模型目录，不是 OpenAI 那样的
+ * 清单，而且 ComfyUI 核心根本没有 `/v1/chat/completions`（那是第三方扩展才有的）——
+ * 所以那一档必须由人自己说清楚「地址」和「模型名」，它才跑得起来。
+ *
+ * 服务端本来就认这个形状（studio/server/ai/prompt.mjs 的 resolveSlot：那段 JSON
+ * 照着来），所以这里存 JSON 字符串，与服务端那一份对得上。
+ */
+export interface LocalSlot {
+  /** 服务端 SERVICES 的键 */
+  provider: string;
+  /** 他自己配的地址（http(s)） */
+  baseUrl?: string;
+  /** 模型名 */
+  modelId?: string;
+}
+
+/**
+ * 本地后端这一档存进 prefs 的那个字符串。
+ *
+ * Ollama / LM Studio：光有 id 就够（服务端问它要模型清单），存 id。
+ * ComfyUI：要有地址和模型名才跑得起来，存成 JSON。
+ * 别的（不是本地后端的）：存什么就是什么。
+ */
+export function localSlotValue(slot: LocalSlot): string {
+  if (slot.provider !== 'comfyui-qwen') return slot.provider;
+  const out: Record<string, string> = { provider: slot.provider };
+  if (slot.baseUrl?.trim()) out.baseUrl = slot.baseUrl.trim();
+  if (slot.modelId?.trim()) out.modelId = slot.modelId.trim();
+  /* 地址和模型名都给全了才存 JSON；只给一半，那一档还是跑不起来，不如让服务端照实说缺哪个 */
+  if (!out.baseUrl || !out.modelId) return slot.provider;
+  return JSON.stringify(out);
+}
+
+/** 这个 id 是不是本地后端（本地后端才要地址与模型名那两栏）。 */
+export function isLocalBackend(id: string): boolean {
+  return LOCAL_BACKENDS.some((backend) => backend.id === id);
+}
+
 export function PromptAssistantSection() {
   const t = useT();
   const providers = useProviders();
@@ -131,6 +179,33 @@ export function PromptAssistantSection() {
 
   const change = (media: 'optimize' | 'translate' | 'vision', id: string) => {
     const next = assistantPatch(config, media, id);
+    const before = config;
+    setConfig(next);
+    setError(null);
+    void api.setPrefs({ promptAssistant: next })
+      .catch((e: unknown) => {
+        setConfig(before);
+        setError(e instanceof Error ? e.message : String(e));
+      });
+  };
+
+  /* ComfyUI 那一档：地址与模型名是人自己说的（ComfyUI 核心没有 OpenAI 那样的
+     模型清单，也没有 /v1/chat/completions）。改了就把那一档写成 JSON 存回去。 */
+  const comfy = React.useMemo(() => {
+    const raw = config.optimize;
+    if (!raw.startsWith('{')) return { provider: 'comfyui-qwen', baseUrl: '', modelId: '' };
+    try {
+      const parsed = JSON.parse(raw) as { provider?: string; baseUrl?: string; modelId?: string };
+      return {
+        provider: parsed.provider ?? 'comfyui-qwen',
+        baseUrl: parsed.baseUrl ?? '',
+        modelId: parsed.modelId ?? '',
+      };
+    } catch { return { provider: 'comfyui-qwen', baseUrl: '', modelId: '' }; }
+  }, [config.optimize]);
+
+  const saveComfy = (baseUrl: string, modelId: string) => {
+    const next = assistantPatch(config, 'optimize', localSlotValue({ provider: 'comfyui-qwen', baseUrl, modelId }));
     const before = config;
     setConfig(next);
     setError(null);
@@ -193,8 +268,57 @@ export function PromptAssistantSection() {
         ))}
       </SettingsGroup>
 
+      {/* ComfyUI 那一档要人自己说地址与模型名：ComfyUI 核心没有 OpenAI 那样的模型清单，
+          也没有 /v1/chat/completions（那是第三方扩展才有的），所以它跑不跑得起来全看这两栏。 */}
+      {config.optimize.startsWith('comfyui-qwen') ? (
+        <SettingsGroup title={t('ai.assistant.comfyGroup')} footnote={t('ai.assistant.comfyHint')}>
+          <SettingsItem
+            title={t('ai.assistant.comfyAddress')}
+            description={t('ai.assistant.comfyAddressHint')}
+            control={(
+              <ComfyField
+                value={comfy.baseUrl}
+                placeholder="http://127.0.0.1:8188/v1"
+                onCommit={(value) => saveComfy(value, comfy.modelId)}
+              />
+            )}
+          />
+          <SettingsItem
+            title={t('ai.assistant.comfyModel')}
+            description={t('ai.assistant.comfyModelHint')}
+            control={(
+              <ComfyField
+                value={comfy.modelId}
+                placeholder="Qwen3-8B"
+                onCommit={(value) => saveComfy(comfy.baseUrl, value)}
+              />
+            )}
+          />
+        </SettingsGroup>
+      ) : null}
+
       {error ? <p role="alert" className="text-[13px] leading-relaxed text-[var(--danger)]">{error}</p> : null}
       <p className="mt-6 text-[13px] leading-relaxed text-[var(--text-faint)]">{t('ai.assistant.notConnected')}</p>
     </SettingsPage>
+  );
+}
+
+/** 一栏输入：改完按回车（或点开失焦）才写回去 —— 改一个字就存一次不好。 */
+function ComfyField({ value, placeholder, onCommit }: { value: string; placeholder: string; onCommit: (value: string) => void }) {
+  const [text, setText] = React.useState(value);
+  React.useEffect(() => { setText(value); }, [value]);
+  return (
+    <input
+      type="text"
+      value={text}
+      placeholder={placeholder}
+      onChange={(e) => setText(e.target.value)}
+      onBlur={() => { if (text !== value) onCommit(text.trim()); }}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter') { e.currentTarget.blur(); }
+        if (e.key === 'Escape') { setText(value); e.currentTarget.blur(); }
+      }}
+      className="h-10 w-[260px] rounded-[8px] border border-[var(--border)] bg-[var(--bg-panel)] px-3 text-[14.5px] text-[var(--text)] outline-none transition placeholder:text-[var(--text-faint)] focus:border-[var(--text-muted)]"
+    />
   );
 }
