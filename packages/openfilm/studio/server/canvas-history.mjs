@@ -39,8 +39,9 @@ export async function readMade(root) {
 }
 
 /**
- * One write of a project's record at a time: two things landing together (a batch of generations finishing at once)
- * must not each read the file before the other wrote it and lose one.
+ * One write of a project's record at a time: two things landing together (a batch of generations finishing at once, a
+ * board saved while an AI result comes in) must not each read the file before the other wrote it and lose one. Every
+ * writer of the file goes through here, not only the AI page's.
  * @param {string} root @param {() => Promise<T>} work @returns {Promise<T>} @template T
  */
 const oneAtATime = (root, work) => {
@@ -86,25 +87,30 @@ export async function addMade(root, made) {
 
 /**
  * What a board holds that is not noted yet, noted (its node's words and model with it); `byFile`: when its file was
- * written (what boards made before there was a history), else now.
+ * written (what boards made before there was a history), else now. Written under the same lock as addMade: a board
+ * saved while an AI result lands must not read the file before the other wrote it, or one of the two is lost.
  * @param {string} root @param {{ nodes: Array<Record<string, unknown>> }} canvas @param {{ byFile?: boolean }} [o]
  */
 export async function noteMade(root, canvas, { byFile = false } = {}) {
   const given = canvas.nodes.flatMap((n) => (typeof n.make === 'string' && Array.isArray(n.versions) ? n.versions.map((path) => ({ n, path: String(path) })) : []));
   if (!given.length) return;
-  const made = await readMade(root);
-  const known = new Set(made.map((m) => m.path));
-  const now = Date.now();
-  const unknown = given.filter(({ path }) => !known.has(path) && inProject(path));
-  const when = byFile ? await Promise.all(unknown.map(({ path }) => stat(join(root, path)).then((s) => Math.round(s.mtimeMs), () => 0))) : [];
-  const fresh = unknown.map(({ n, path }, i) => /** @type {Made} */ ({
-    path, make: /** @type {string} */ (n.make), at: byFile ? when[i] || now : now + i,
-    ...(typeof n.prompt === 'string' && n.prompt.trim() ? { prompt: n.prompt.trim().slice(0, PROMPT_MAX) } : {}),
-    ...(typeof n.via === 'string' ? { via: n.via } : {}), ...(typeof n.model === 'string' ? { model: n.model } : {}),
-  }));
-  if (!fresh.length) return;
-  if (byFile) fresh.sort((a, b) => a.at - b.at);
-  await writeAtomic(join(root, MADE_FILE), `${JSON.stringify({ made: [...made, ...fresh].slice(-MADE_MAX) }, null, 1)}\n`);
+  return oneAtATime(root, async () => {
+    const made = await readMade(root);
+    const known = new Set(made.map((m) => m.path));
+    const now = Date.now();
+    const unknown = given.filter(({ path }) => !known.has(path) && inProject(path));
+    const when = byFile ? await Promise.all(unknown.map(({ path }) => stat(join(root, path)).then((s) => Math.round(s.mtimeMs), () => 0))) : [];
+    const fresh = unknown.map(({ n, path }, i) => /** @type {Made} */ ({
+      path, make: /** @type {string} */ (n.make), at: byFile ? when[i] || now : now + i,
+      ...(typeof n.prompt === 'string' && n.prompt.trim() ? { prompt: n.prompt.trim().slice(0, PROMPT_MAX) } : {}),
+      ...(typeof n.via === 'string' ? { via: n.via } : {}), ...(typeof n.model === 'string' ? { model: n.model } : {}),
+    }));
+    if (!fresh.length) return;
+    if (byFile) fresh.sort((a, b) => a.at - b.at);
+    /* a project that never had Studio's folder yet (no board was ever written through Studio) */
+    await mkdir(join(root, TOOL_DIR), { recursive: true });
+    await writeAtomic(join(root, MADE_FILE), `${JSON.stringify({ made: [...made, ...fresh].slice(-MADE_MAX) }, null, 1)}\n`);
+  });
 }
 
 /** what each of a project's boards holds, as written (`.film/canvas.json`, `.film/canvases/*.json`) @param {string} root */

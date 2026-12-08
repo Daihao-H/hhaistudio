@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import { writeCanvas } from './canvas.mjs';
-import { MADE_FILE, addMade, canvasMadeRoute, readMade } from './canvas-history.mjs';
+import { MADE_FILE, addMade, canvasMadeRoute, noteMade, readMade } from './canvas-history.mjs';
 
 test("what a board's making nodes were given is noted, and stays noted when the node is gone", async () => {
   const root = mkdtempSync(join(tmpdir(), 'of-made-'));
@@ -105,6 +105,29 @@ test('things landing together are all noted: each write reads what the one befor
     const landed = await Promise.all(Array.from({ length: 12 }, (_, i) => addMade(root, { path: `assets/image/r${i}.png`, make: 'image', at: i })));
     assert.deepEqual(landed.map((one) => one.added), Array.from({ length: 12 }, () => true));
     assert.deepEqual((await readMade(root)).map((m) => m.path).sort(), Array.from({ length: 12 }, (_, i) => `assets/image/r${i}.png`).sort());
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('a board saved while an AI result lands keeps both: every writer of the file waits for the one before it', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'of-made-race-'));
+  try {
+    const node = (path) => ({ id: 'm', x: 0, y: 0, make: 'image', versions: [path] });
+    /* no .film yet: the board's own write makes Studio's folder, as addMade does */
+    for (let round = 0; round < 6; round++) {
+      await Promise.all([
+        noteMade(root, { nodes: [node(`assets/image/board${round}.png`)] }),
+        addMade(root, { path: `assets/image/ai${round}.png`, make: 'image', at: round }),
+      ]);
+    }
+    const want = Array.from({ length: 6 }, (_, r) => [`assets/image/board${r}.png`, `assets/image/ai${r}.png`]).flat().sort();
+    assert.deepEqual((await readMade(root)).map((m) => m.path).sort(), want, 'neither the board nor the AI result was lost');
+    /* and a board with nothing new to note still writes nothing */
+    const before = readFileSync(join(root, MADE_FILE), 'utf8');
+    await noteMade(root, { nodes: [node('assets/image/board0.png')] });
+    await noteMade(root, { nodes: [] });
+    assert.equal(readFileSync(join(root, MADE_FILE), 'utf8'), before);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
