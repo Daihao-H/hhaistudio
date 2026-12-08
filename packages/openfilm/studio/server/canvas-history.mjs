@@ -8,8 +8,10 @@
  *   GET canvas-made?all=1      → the same for every project, each with `project` and `projectName`
  *   GET canvas-made/file?project=&path=     → the file itself, one noted there (its picture in the list)
  *   POST canvas-made/bring { project, path } → { path }: one made in another project, copied into this one's assets
+ *
+ * addMade(root, made) notes one thing made without a board (the AI page), in the same file and by the same rules.
  */
-import { readFile, readdir, stat } from 'node:fs/promises';
+import { mkdir, readFile, readdir, stat } from 'node:fs/promises';
 import { dirname, extname, join } from 'node:path';
 import { writeAtomic } from './atomic.mjs';
 import { bringIn } from './files.mjs';
@@ -34,6 +36,52 @@ export async function readMade(root) {
   const raw = await readFile(join(root, MADE_FILE), 'utf8').then(JSON.parse, () => null);
   const list = Array.isArray(raw?.made) ? raw.made : [];
   return list.filter((/** @type {any} */ m) => m && typeof m.path === 'string' && inProject(m.path) && KINDS.includes(m.make) && typeof m.at === 'number');
+}
+
+/**
+ * One write of a project's record at a time: two things landing together (a batch of generations finishing at once)
+ * must not each read the file before the other wrote it and lose one.
+ * @param {string} root @param {() => Promise<T>} work @returns {Promise<T>} @template T
+ */
+const oneAtATime = (root, work) => {
+  const next = (writing.get(root) ?? Promise.resolve()).then(work);
+  const tail = next.then(() => {}, () => {});
+  writing.set(root, tail);
+  void tail.then(() => { if (writing.get(root) === tail) writing.delete(root); });
+  return next;
+};
+/** @type {Map<string, Promise<void>>} */
+const writing = new Map();
+
+/**
+ * One thing made without a board (the AI page: a generation that never went through a canvas node), noted as a board's
+ * are: the same file, the same kinds (`tts` among them), the same path rule, the newest last, 5000 at most. A path
+ * already noted is left as it was (`added: false`, with what is noted for it). `at` is now when it is not given; a
+ * wrong one, a path out of the project or a kind Studio does not note is refused (nothing is written).
+ * @param {string} root @param {{ path?: unknown, make?: unknown, prompt?: unknown, via?: unknown, model?: unknown, at?: unknown }} made
+ * @returns {Promise<{ added: boolean, made: Made }>}
+ */
+export async function addMade(root, made) {
+  const path = typeof made?.path === 'string' ? made.path : '';
+  if (!inProject(path)) throw new HttpError(400, 'that path is not in the project', { code: 'bad-made-path' });
+  const make = typeof made?.make === 'string' ? made.make : '';
+  if (!KINDS.includes(make)) throw new HttpError(400, 'not a kind of thing Studio notes', { code: 'bad-made-kind' });
+  const given = made?.at === undefined ? Date.now() : made.at;
+  if (typeof given !== 'number' || !Number.isFinite(given)) throw new HttpError(400, 'when it was made is not a number', { code: 'bad-made-at' });
+  const text = (/** @type {unknown} */ v, /** @type {number} */ max) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, max) : undefined);
+  const prompt = text(made?.prompt, PROMPT_MAX);
+  const via = text(made?.via, 200);
+  const model = text(made?.model, 200);
+  const fresh = /** @type {Made} */ ({ path, make, at: given, ...(prompt ? { prompt } : {}), ...(via ? { via } : {}), ...(model ? { model } : {}) });
+  return oneAtATime(root, async () => {
+    const known = await readMade(root);
+    const there = known.find((m) => m.path === path);
+    if (there) return { added: false, made: there };
+    /* a project that never had a board may not have Studio's folder yet */
+    await mkdir(join(root, TOOL_DIR), { recursive: true });
+    await writeAtomic(join(root, MADE_FILE), `${JSON.stringify({ made: [...known, fresh].slice(-MADE_MAX) }, null, 1)}\n`);
+    return { added: true, made: fresh };
+  });
 }
 
 /**

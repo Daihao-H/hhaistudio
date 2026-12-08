@@ -1,11 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import { writeCanvas } from './canvas.mjs';
-import { canvasMadeRoute, readMade } from './canvas-history.mjs';
+import { MADE_FILE, addMade, canvasMadeRoute, readMade } from './canvas-history.mjs';
 
 test("what a board's making nodes were given is noted, and stays noted when the node is gone", async () => {
   const root = mkdtempSync(join(tmpdir(), 'of-made-'));
@@ -28,6 +28,83 @@ test("what a board's making nodes were given is noted, and stays noted when the 
     const req = Object.assign(Readable.from([]), { method: 'GET' });
     assert.equal(await canvasMadeRoute(/** @type {any} */ (req), /** @type {any} */ (res), root, 'canvas-made', new URL('http://x/canvas-made')), true);
     assert.deepEqual(JSON.parse(res.body).made.map((m) => m.path), ['assets/image/b.png', 'assets/image/a.png']);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("a thing made without a board is noted as a board's is, tts among the kinds, and only once", async () => {
+  const root = mkdtempSync(join(tmpdir(), 'of-addmade-'));
+  try {
+    const before = Date.now();
+    const first = await addMade(root, { path: 'assets/audio/dawn.mp3', make: 'tts', prompt: '  a fox at dawn  ', via: 'ai:krea2', model: 'moss-tts' });
+    assert.equal(first.added, true);
+    assert.deepEqual({ ...first.made, at: 0 }, { path: 'assets/audio/dawn.mp3', make: 'tts', prompt: 'a fox at dawn', via: 'ai:krea2', model: 'moss-tts', at: 0 });
+    assert.ok(first.made.at >= before && first.made.at <= Date.now(), 'at is now when it is not given');
+
+    /* the same path again is left as it was, whatever else is asked */
+    const again = await addMade(root, { path: 'assets/audio/dawn.mp3', make: 'image', prompt: 'something else', at: 5 });
+    assert.equal(again.added, false);
+    assert.deepEqual(again.made, first.made);
+    assert.deepEqual(await readMade(root), [first.made]);
+
+    /* a prompt longer than the record keeps is cut, as a board's is */
+    const long = await addMade(root, { path: 'assets/image/b.png', make: 'image', prompt: 'x'.repeat(600), at: 7 });
+    assert.equal(long.made.prompt?.length, 400);
+    assert.equal(long.made.at, 7);
+
+    /* a board noting the same path afterwards does not note it twice (one file, one rule) */
+    await writeCanvas(root, { nodes: [{ id: 'm', x: 0, y: 0, make: 'image', versions: ['assets/image/b.png'] }], edges: [] });
+    assert.deepEqual((await readMade(root)).map((m) => m.path), ['assets/audio/dawn.mp3', 'assets/image/b.png']);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('addMade refuses a path out of the project, a kind it does not note and a wrong time, and writes nothing', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'of-addmade-bad-'));
+  try {
+    for (const path of ['/abs/x.png', 'C:\\x.png', 'assets\\x.png', '../x.png', 'assets/../x.png', 'assets//x.png', '.film/x.png', 'assets/.film/x.png', '', 'x'.repeat(1025), undefined, 42]) {
+      await assert.rejects(() => addMade(root, { path, make: 'image' }), (e) => e.status === 400 && e.extra?.code === 'bad-made-path', `path ${String(path)}`);
+    }
+    for (const make of ['audio', 'IMAGE', '', undefined, null, 3]) {
+      await assert.rejects(() => addMade(root, { path: 'assets/image/x.png', make }), (e) => e.status === 400 && e.extra?.code === 'bad-made-kind', `kind ${String(make)}`);
+    }
+    for (const at of ['12', null, Number.NaN, Number.POSITIVE_INFINITY, {}]) {
+      await assert.rejects(() => addMade(root, { path: 'assets/image/x.png', make: 'image', at }), (e) => e.status === 400 && e.extra?.code === 'bad-made-at', `at ${String(at)}`);
+    }
+    assert.deepEqual(await readMade(root), []);
+    assert.throws(() => readFileSync(join(root, MADE_FILE)), 'nothing was written');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("the record keeps 5000 at most, the oldest going, and a project without Studio's folder gets one", async () => {
+  const root = mkdtempSync(join(tmpdir(), 'of-addmade-max-'));
+  try {
+    /* a project that never had a board: no .film yet */
+    const first = await addMade(root, { path: 'assets/image/first.png', make: 'image', at: 1 });
+    assert.equal(first.added, true);
+    const seeded = Array.from({ length: 5000 }, (_, i) => ({ path: `assets/image/n${i}.png`, make: 'image', at: i + 2 }));
+    writeFileSync(join(root, MADE_FILE), JSON.stringify({ made: seeded }));
+    const last = await addMade(root, { path: 'assets/image/last.png', make: 'video', at: 9999 });
+    assert.equal(last.added, true);
+    const made = await readMade(root);
+    assert.equal(made.length, 5000);
+    assert.equal(made[0].path, 'assets/image/n1.png', 'the oldest went');
+    assert.equal(made.at(-1)?.path, 'assets/image/last.png', 'the newest is last');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('things landing together are all noted: each write reads what the one before it wrote', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'of-addmade-race-'));
+  try {
+    const landed = await Promise.all(Array.from({ length: 12 }, (_, i) => addMade(root, { path: `assets/image/r${i}.png`, make: 'image', at: i })));
+    assert.deepEqual(landed.map((one) => one.added), Array.from({ length: 12 }, () => true));
+    assert.deepEqual((await readMade(root)).map((m) => m.path).sort(), Array.from({ length: 12 }, (_, i) => `assets/image/r${i}.png`).sort());
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
