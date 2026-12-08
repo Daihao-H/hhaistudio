@@ -6,7 +6,7 @@
  */
 import React from 'react';
 import { createPortal } from 'react-dom';
-import { X, Settings2, Keyboard, Sun, Moon, Monitor, Boxes, Bot, Search, SquareTerminal, Loader2, Scale, SlidersHorizontal, Cpu } from 'lucide-react';
+import { X, Settings2, Keyboard, Sun, Moon, Monitor, Boxes, Bot, Search, SquareTerminal, Loader2, Scale, SlidersHorizontal, Cpu, Sparkles } from 'lucide-react';
 import { LANGUAGES, phrasesUnder, useLanguage, useLanguageChoice, useT, type LanguageChoice } from '@/i18n';
 import { studioHost, type HostDeveloper, type HostUpdateState } from '@/lib/host';
 import { showWhatsNew } from '@/lib/whats-new';
@@ -218,6 +218,7 @@ function GeneralSection({ onSection }: { onSection: (section: SettingsSection) =
                 { value: 'system', label: t('settings.appearance.system'), icon: <Monitor size={15} /> },
                 { value: 'light', label: t('settings.appearance.light'), icon: <Sun size={15} /> },
                 { value: 'dark', label: t('settings.appearance.dark'), icon: <Moon size={15} /> },
+                { value: 'adx-like', label: t('settings.appearance.adxLike'), icon: <Sparkles size={15} /> },
               ]}
             />
           )}

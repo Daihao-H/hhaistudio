@@ -260,20 +260,38 @@ const AI_FIELDS = /** @type {Record<string, Record<string, any> | null>} */ ({
  * What to write for one of the AI page's fields: the keys this version does not know (a newer OpenFilm's) as they were
  * in the file, and the keys it does know from what this one wrote — so one the page cleared, or one this one refused,
  * does not come back out of the file. An object it knows the keys of (ai.thumbnailCache) is merged the same way.
+ *
+ * Three things it does now (the first batch's review, leftovers 2/3/4):
+ *  - a known container this one does not write keeps the keys of it this one does not know (a newer OpenFilm's): they
+ *    used to go with the container, and a newer OpenFilm's data was lost on any write;
+ *  - the object it builds has no prototype, so a key called `__proto__` is kept as a key of its own instead of being
+ *    swallowed by the assignment;
+ *  - a known key's own value is taken from the file only where this one knows the container it is in.
  * @param {any} was what the file holds @param {any} mine what this one writes @param {Record<string, any> | null} known
  * @returns {Record<string, any>}
  */
 function unknownOf(was, mine, known) {
   if (!known || !was || typeof was !== 'object' || Array.isArray(was)) return mine && typeof mine === 'object' ? mine : {};
   /** @type {Record<string, any>} */
-  const out = {};
+  const out = Object.create(null);
+  const innerOf = (/** @type {string} */ key) => (Object.hasOwn(known, key) ? known[key] : undefined);
   for (const [key, value] of Object.entries(was)) if (!Object.hasOwn(known, key)) out[key] = value;
   for (const [key, value] of Object.entries(mine)) {
-    const inner = known[key];
+    const inner = innerOf(key);
     const before = was[key];
     out[key] = inner && value && typeof value === 'object' && !Array.isArray(value) && before && typeof before === 'object' && !Array.isArray(before)
       ? unknownOf(before, value, inner)
       : value;
+  }
+  /* a container this one knows but does not write (its own keys are ones it refused): the keys of it this one does not
+   * know are a newer OpenFilm's, and they stay — they used to go with the container */
+  for (const [key, inner] of Object.entries(known)) {
+    if (!inner || typeof inner !== 'object' || Array.isArray(inner)) continue;
+    if (Object.hasOwn(mine, key) || !Object.hasOwn(was, key)) continue;
+    const before = was[key];
+    if (!before || typeof before !== 'object' || Array.isArray(before)) continue;
+    const kept = unknownOf(before, {}, inner);
+    if (Object.keys(kept).length) out[key] = kept;
   }
   return out;
 }

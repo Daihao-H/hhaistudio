@@ -179,3 +179,45 @@ test("the AI page's preferences are written one key at a time, read back, and nu
     if (was === undefined) delete process.env.OPENFILM_HOME; else process.env.OPENFILM_HOME = was;
   }
 });
+
+test('a newer OpenFilm’s own keys inside a container this one refuses to write are not lost', () => {
+  const home = mkdtempSync(join(tmpdir(), 'of-prefs-ai-container-'));
+  const was = process.env.OPENFILM_HOME;
+  process.env.OPENFILM_HOME = home;
+  try {
+    /* this version refuses `maxEntries` (it is not a number), so it does not write the container — but the keys of it
+     * a newer OpenFilm put there are that version's, and they used to go with the container on any write */
+    writeFileSync(join(home, 'prefs.json'), JSON.stringify({
+      ai: { thumbnailCache: { maxEntries: 'many', futureFormat: 'webp' } },
+    }));
+    writePrefs({ optimizeSkill: { image: 'auto' } });
+    const file = JSON.parse(readFileSync(join(home, 'prefs.json'), 'utf8'));
+    assert.equal(file.ai.thumbnailCache.futureFormat, 'webp', 'the key this one does not know stayed');
+    assert.equal(file.ai.thumbnailCache.maxEntries, undefined, 'and the value this one refused did not come back');
+    /* a container this one does write keeps both: its own value and the key it does not know */
+    writeFileSync(join(home, 'prefs.json'), JSON.stringify({
+      ai: { thumbnailCache: { maxEntries: 10, futureFormat: 'webp' } },
+    }));
+    writePrefs({ ai: { thumbnailCache: { maxEntries: 20 } } });
+    assert.deepEqual(JSON.parse(readFileSync(join(home, 'prefs.json'), 'utf8')).ai.thumbnailCache, { futureFormat: 'webp', maxEntries: 20 });
+  } finally {
+    if (was === undefined) delete process.env.OPENFILM_HOME; else process.env.OPENFILM_HOME = was;
+  }
+});
+
+test('a key called `__proto__` is kept as a key of its own, and does not become the prototype of anything', () => {
+  const home = mkdtempSync(join(tmpdir(), 'of-prefs-proto-'));
+  const was = process.env.OPENFILM_HOME;
+  process.env.OPENFILM_HOME = home;
+  try {
+    /* the key is written as text: in a source literal `__proto__:` would set the prototype instead of being a key */
+    writeFileSync(join(home, 'prefs.json'), '{"ai":{"__proto__":{"kept":true}}}');
+    writePrefs({ optimizeSkill: { image: 'auto' } });
+    const ai = JSON.parse(readFileSync(join(home, 'prefs.json'), 'utf8')).ai;
+    assert.ok(Object.hasOwn(ai, '__proto__'), 'the key is still a key of its own');
+    assert.equal(ai['__proto__'].kept, true, 'and what was in it stayed');
+    assert.equal({}.kept, undefined, 'and nothing was put on the prototype of an object');
+  } finally {
+    if (was === undefined) delete process.env.OPENFILM_HOME; else process.env.OPENFILM_HOME = was;
+  }
+});

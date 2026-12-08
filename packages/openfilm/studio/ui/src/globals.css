@@ -2,8 +2,9 @@
 @import '@fontsource-variable/inter';
 
 /* `dark:` follows the app's theme (`<html data-theme>`, set at startup from the saved choice), not the system's
-   directly: when the two differ, a system-driven `dark:` would paint the wrong side. */
-@custom-variant dark (&:where([data-theme='dark'], [data-theme='dark'] *));
+   directly: when the two differ, a system-driven `dark:` would paint the wrong side. `adx-like` is a dark palette
+   too, so it is on the dark side of it as well. */
+@custom-variant dark (&:where([data-theme='dark'], [data-theme='dark'] *, [data-theme='adx-like'], [data-theme='adx-like'] *));
 
 /* ── Design system ───────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -137,7 +138,8 @@
 }
 
 /* ── Dark ── */
-[data-theme='dark'] {
+[data-theme='dark'],
+[data-theme='adx-like'] {
   color-scheme: dark;
 
   /* the window's ground (rgb 20): what shows between the panes; every pane's inside, its top bars, the viewer round
@@ -220,6 +222,77 @@
   --brand-wind-from: #5ecb92;
   --brand-wind-mid: #66d8b8;
   --brand-wind-to: #7fd3e4;
+}
+
+/* ── ADX-like ──
+   A third palette over the very same names: only the values change, so nothing in the pages has to know about it and
+   the edit pages are not broken by it. It is the dark palette with a cooler ground and a periwinkle accent, and the
+   colors that carry a meaning of their own (the categories of the catalogue, the clips on the timeline, the states)
+   are left as they are. */
+[data-theme='adx-like'] {
+  color-scheme: dark;
+
+  --bg-app: #0d0f14;
+  --bg-titlebar: #161a22;
+  --bg-panel: #141821;
+  --bg-raised: #1b2029;
+  --bg-viewer: #141821;
+  --dock-line: #05070a;
+  --bg-field: rgba(255, 255, 255, 0.07);
+  --bg-hover: rgba(255, 255, 255, 0.055);
+  --bg-pressed: rgba(255, 255, 255, 0.11);
+  --bg-selected: rgba(124, 140, 255, 0.16);
+
+  --text: #e9eaf0;
+  --text-muted: #9ea4b4;
+  --text-faint: #7f8698;
+
+  --border: rgba(220, 225, 245, 0.08);
+  --border-strong: rgba(220, 225, 245, 0.16);
+
+  --primary: #eceef5;
+  --generate-bg: #0a0c12;
+  --generate-fg: #f2f3f8;
+  --generate-border: #39404f;
+  --primary-hover: #ffffff;
+  --on-primary: #0a0c12;
+
+  --accent: #7c8cff;
+  --accent-soft: rgba(124, 140, 255, 0.15);
+  --on-accent: #0a0d1c;
+  --switch-on: #6b7cf0;
+  --bg-picked: rgba(124, 140, 255, 0.16);
+  --text-selection: rgba(124, 140, 255, 0.32);
+
+  --ok: #4fc98a;
+  --warn: #f2b355;
+  --err: #f4706a;
+
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.34), 0 1px 3px rgba(0, 0, 0, 0.3);
+  --shadow-lg: 0 16px 40px rgba(0, 0, 0, 0.52), 0 4px 10px rgba(0, 0, 0, 0.32);
+
+  --clip-video: #3a4f74;
+  --clip-image: #2f4f68;
+  --clip-page: #4e4680;
+  --clip-text: #7a4f2c;
+  --clip-sticker: #26613f;
+  --clip-filter: #4c41a0;
+  --clip-effect: #743a64;
+  --clip-audio: #1d5568;
+
+  --tl-lane: #12151d;
+  --tl-row: rgba(220, 225, 245, 0.035);
+  --tl-gap: var(--bg-panel);
+  --tl-lane-on: rgba(220, 225, 245, 0.085);
+  --tl-playhead: #ffffff;
+  --tl-select: #ffffff;
+  --tl-wave: rgba(255, 255, 255, 0.4);
+  --tl-wave-band: rgba(255, 255, 255, 0.32);
+  --tl-wave-clip: var(--err);
+
+  --folder-back: #363c48;
+  --folder-front: #48505f;
+  --folder-front-hi: #565f70;
 }
 
 * {
@@ -658,7 +731,8 @@ html[data-file-drag] iframe { pointer-events: none; }
   --cv-modal: #ffffff;
   --cv-group: rgba(0, 0, 0, 0.08);
 }
-[data-theme='dark'] {
+[data-theme='dark'],
+[data-theme='adx-like'] {
   /* the board is a pane's inside, the panels' grey (rgb 24), as everything on it and over it; a group a step up */
   --cv-bg: #181818;
   --cv-dot: #474747;
@@ -685,6 +759,35 @@ html[data-file-drag] iframe { pointer-events: none; }
   --cv-shadow: none;
   --cv-float-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08), 0 16px 24px -8px rgba(0, 0, 0, 0.06), 0 4px 8px -4px rgba(0, 0, 0, 0.04);
   --cv-modal: #181818;
+  --cv-group: rgba(255, 255, 255, 0.08);
+}
+/* the canvas under ADX-like: the board a step down from the panels, and the picked edge in the accent of that theme */
+[data-theme='adx-like'] {
+  --cv-bg: #141821;
+  --cv-dot: #444b5c;
+  --cv-card: #141821;
+  --cv-card-2: #141821;
+  --cv-line: #4d5566;
+  --cv-line-hover: #666f83;
+  --cv-ring: #a9b1c4;
+  --cv-label: #8d95a8;
+  --cv-ghost: #4d5566;
+  --cv-ink: #ffffff;
+  --cv-ink-2: rgba(255, 255, 255, 0.6);
+  --cv-ink-3: rgba(255, 255, 255, 0.3);
+  --cv-edge: #666f83;
+  --cv-edge-lit: #7c8cff;
+  --cv-float: #141821;
+  --cv-float-line: rgba(255, 255, 255, 0.08);
+  --cv-float-hover: rgba(255, 255, 255, 0.07);
+  --cv-chip: rgba(255, 255, 255, 0.05);
+  --cv-bar: #141821;
+  --cv-bar-line: #333a48;
+  --cv-invert: #ffffff;
+  --cv-on-invert: #000000;
+  --cv-shadow: none;
+  --cv-float-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08), 0 16px 24px -8px rgba(0, 0, 0, 0.06), 0 4px 8px -4px rgba(0, 0, 0, 0.04);
+  --cv-modal: #141821;
   --cv-group: rgba(255, 255, 255, 0.08);
 }
 .openfilm-canvas {
@@ -755,8 +858,11 @@ html[data-file-drag] iframe { pointer-events: none; }
    black words. `color-scheme` asks Chromium for its dark list; the option colors cover what is painted from CSS (the
    desktop window's own theme is kept in step too, components/settings/theme.ts). */
 [data-theme='dark'] select { color-scheme: dark; }
+[data-theme='adx-like'] select { color-scheme: dark; }
 [data-theme='dark'] select option,
-[data-theme='dark'] select optgroup {
+[data-theme='dark'] select optgroup,
+[data-theme='adx-like'] select option,
+[data-theme='adx-like'] select optgroup {
   background-color: var(--bg-raised);
   color: var(--text);
 }

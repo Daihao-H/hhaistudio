@@ -1,11 +1,15 @@
 /**
- * The theme: light, dark or the system's, dark until the person chooses. The choice is kept in localStorage `openfilm.theme` and shown as
+ * The theme: light, dark, the system's, or ADX-like. The choice is kept in localStorage `openfilm.theme` and shown as
  * `<html data-theme>`; index.html applies it before the first paint, this keeps it current afterwards, in every page
  * of Studio that is open.
+ *
+ * `adx-like` is a third palette over the same semantic names (globals.css): it changes the values of the variables,
+ * not the components, so the edit pages are not broken by it. It is a dark palette, so the window's own theme is told
+ * `dark` for it.
  */
 import React from 'react';
 
-export type ThemeMode = 'light' | 'dark' | 'system';
+export type ThemeMode = 'light' | 'dark' | 'system' | 'adx-like';
 
 const KEY = 'openfilm.theme';
 const dark = () => window.matchMedia('(prefers-color-scheme: dark)');
@@ -18,7 +22,7 @@ function nativeTheme(theme: 'dark' | 'light') {
 function saved(): ThemeMode {
   try {
     const value = localStorage.getItem(KEY);
-    return value === 'light' || value === 'system' ? value : 'dark';
+    return value === 'light' || value === 'system' || value === 'adx-like' ? value : 'dark';
   } catch { return 'dark'; }
 }
 
@@ -26,7 +30,7 @@ function apply(mode: ThemeMode) {
   const theme = mode === 'system' ? (dark().matches ? 'dark' : 'light') : mode;
   document.documentElement.dataset.theme = theme;
   /* without this the window keeps the system's light theme, and every native <select> list (and menu) opens white */
-  try { nativeTheme(theme); } catch { /* a browser has no native theme */ }
+  try { nativeTheme(theme === 'adx-like' ? 'dark' : theme); } catch { /* a browser has no native theme */ }
 }
 
 const listeners = new Set<() => void>();
