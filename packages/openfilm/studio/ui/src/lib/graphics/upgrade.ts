@@ -15,9 +15,9 @@
  */
 import { defaultTransform } from '../animation/types.ts';
 import type { Transform } from '../animation/types.ts';
-import { appearanceOf } from './appearance.ts';
-import { domInstructions, type DomInstruction } from './dom.ts';
-import { nameOf, styleRefOf } from './layers.ts';
+import { appearanceNotes, appearanceOf } from './appearance.ts';
+import { domInstructions, kindOf, layerInstruction, type DomInstruction } from './dom.ts';
+import { nameOf, styleRefOf, OVERRIDES_MAX, TEXT_VALUE_MAX, type MaskBox } from './layers.ts';
 import type { GraphicAppearance, GraphicLayer, GraphicLayerType, GraphicScene, GraphicTarget, PinEdge, TextProps } from './scene.ts';
 import { upgradeText } from './typography.ts';
 
@@ -32,6 +32,29 @@ export const SCENE_VERSION = 1;
  * words, the picture, the editor's lock and the attributes written on the element.
  */
 export type OldWebLayer = DomInstruction;
+
+/**
+ * The clip's own entry: the one **without an address**, holding the clip's fades (`[in, out]` in seconds).
+ *
+ * The document allows exactly one of them in a clip's `overrides` (`film-doc.mjs`), and it is not a layer: it says
+ * nothing about an element. It belongs to the clip, so it is **kept** by the write-back rather than modelled by the
+ * scene.
+ */
+export interface OldOwn {
+  /** The clip's own entry has no address. */
+  at?: undefined;
+  /** The clip's fades: the in point and the out point, in seconds, 0 or more. */
+  fade?: [number, number];
+}
+
+/** One entry of a page clip's `overrides`: an element's entry, or the clip's own entry. */
+export type OldOverride = OldWebLayer | OldOwn;
+
+/** Whether an entry is the clip's own (the one without an address). */
+const isOwn = (entry: OldOverride): entry is OldOwn => entry.at === undefined;
+
+/** The address of an entry: the selector, with its match number. */
+const targetKey = (at: string, n: number | undefined): string => JSON.stringify([at, n ?? null]);
 
 /** The layer's own address in a scene: its selector, with its match number. */
 export const layerIdOf = (target: GraphicTarget): string => (target.n != null ? `${target.at}#${target.n}` : target.at);
@@ -183,9 +206,14 @@ export function upgradeLayer(old: OldWebLayer): GraphicLayer {
   return layer;
 }
 
-/** The old web layers of a page clip, read into a scene. */
-export function upgradeScene(olds: readonly OldWebLayer[]): GraphicScene {
-  return { version: SCENE_VERSION, layers: olds.map(upgradeLayer) };
+/**
+ * The old web layers of a page clip, read into a scene.
+ *
+ * **The clip's own entry is not a layer**: it has no address and holds the clip's fades, so it is left out here and
+ * **kept by the write-back** (`writeBack`) — it belongs to the clip, not to the graphics of a page.
+ */
+export function upgradeScene(olds: readonly OldOverride[]): GraphicScene {
+  return { version: SCENE_VERSION, layers: olds.filter((old) => !isOwn(old)).map(upgradeLayer) };
 }
 
 /**
@@ -198,6 +226,9 @@ export function upgradeScene(olds: readonly OldWebLayer[]): GraphicScene {
  * rather than invented: the responsive rules and the template bindings — those live in the scene's own text
  * (`serializeScene`).
  *
+ * **This is the scene's layers, not the clip's list**: the clip's own entry (its fades) and the entries the scene does
+ * not model are kept by `writeBack`, which writes the whole list.
+ *
  * **One difference is known and stated**: a shadow read from a `box-shadow` or a `text-shadow` is written back as a
  * `filter` chain, and a stroke read from a `border` is written back as the model's own stroke — an `outline` on a
  * shape, a stroke on the glyph of a text — because those are the channels the model's own shadows and strokes are
@@ -207,6 +238,82 @@ export function upgradeScene(olds: readonly OldWebLayer[]): GraphicScene {
  */
 export function sceneToOld(scene: GraphicScene): OldWebLayer[] {
   return domInstructions(scene);
+}
+
+/**
+ * The clip's `overrides` after the scene is written back into the list the clip already holds.
+ *
+ * **The entries the scene does not model are kept**: the clip's own entry (its fades) and the entries for elements the
+ * scene does not hold (an override a person made by hand) stay where they were — the way the repository writes an edit
+ * into a clip (`film-overrides.ts`'s `nextOverrides` keeps the other entries). The entries the scene *does* model are
+ * the scene's own.
+ *
+ * **The list stays within what the document takes**: a page clip holds at most `OVERRIDES_MAX` overrides
+ * (`film-doc.mjs`), so the room left for the scene's layers is what the other entries do not take, and the layers
+ * that do not fit are the last ones (the order the scene is drawn in). `writeNotesOf` says when that is what stopped
+ * it — and a list that would be refused by the gate would make the whole `film.html` unreadable.
+ *
+ * **What the model does not hold is not written**: the attributes of an element that are not its name or the name of
+ * its look (`class`, `aria-label`, `title`) and the animation channels of an entry are not in the scene, so they are
+ * not in the list this returns.
+ */
+export function writeBack(
+  scene: GraphicScene,
+  current: readonly OldOverride[] = [],
+  boxes?: Readonly<Record<string, MaskBox>>,
+): OldOverride[] {
+  const own = current.find(isOwn);
+  const kept = keptOf(current, scene);
+  const room = OVERRIDES_MAX - (own ? 1 : 0) - kept.length;
+  return [...(own ? [own] : []), ...domInstructions(scene, boxes, room), ...kept];
+}
+
+/**
+ * The entries of the clip's list that the scene does not model: they stay where they were.
+ *
+ * An entry is the scene's own when the scene holds a layer for the same address (the selector and its match number) —
+ * the way the repository matches an edit to its target (`film-overrides.ts`'s `sameTarget`). The clip's own entry (the
+ * one without an address) is not a layer at all: it is kept as it is.
+ */
+function keptOf(current: readonly OldOverride[], scene: GraphicScene): OldOverride[] {
+  const keys = new Set(scene.layers.map((layer) => targetKey(layer.target?.at ?? layer.id, layer.target?.n)));
+  return current.filter((entry) => !isOwn(entry) && !keys.has(targetKey(entry.at, entry.n)));
+}
+
+/**
+ * Why some of the scene was not written — the reasons a panel can show.
+ *
+ * Four things stop the write-back, and each of them is said:
+ *   - the clip's list has no room for more layers (a page clip holds at most `OVERRIDES_MAX` overrides, and one layer
+ *     is one override — the entries the scene does not model take their place first);
+ *   - a layer has no address the document takes (it is not painted at all);
+ *   - a layer's words are not written (they are not text, or they are empty, or they are over the document's limit);
+ *   - a look has more rings than a style's value can hold (the rings of a look share one property).
+ */
+export function writeNotesOf(scene: GraphicScene, current: readonly OldOverride[] = []): string[] {
+  const notes: string[] = [];
+  const kept = keptOf(current, scene);
+  const own = current.some(isOwn);
+  const room = OVERRIDES_MAX - (own ? 1 : 0) - kept.length;
+  const painted = scene.layers.filter((layer) => layerInstruction(layer) != null).length;
+  const written = domInstructions(scene, undefined, room).length;
+  if (painted > written) {
+    notes.push(`The scene has ${painted} layers, but the document takes at most ${OVERRIDES_MAX} overrides in one clip: the last ${painted - written} of them are not written.`);
+  }
+  for (const layer of scene.layers) {
+    if (!layerInstruction(layer)) {
+      notes.push(`“${layer.name}” has no address the document takes: it is not painted.`);
+      continue;
+    }
+    const words = layer.text?.content;
+    if (words !== undefined && !(typeof words === 'string' && words && words.length <= TEXT_VALUE_MAX)) {
+      notes.push(`The words of “${layer.name}” are not written into the document: the page keeps its own words.`);
+    }
+    for (const note of appearanceNotes(layer.appearance, kindOf(layer))) {
+      notes.push(`“${layer.name}”: ${note}`);
+    }
+  }
+  return notes;
 }
 
 /**

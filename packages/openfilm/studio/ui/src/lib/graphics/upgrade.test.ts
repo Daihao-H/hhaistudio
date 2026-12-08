@@ -11,8 +11,10 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFilm } from '../../../../../src/film-doc.mjs';
 import {
-  SCENE_VERSION, layerIdOf, readScene, sceneToOld, serializeScene, upgradeLayer, upgradeScene, type OldWebLayer,
+  SCENE_VERSION, layerIdOf, readScene, sceneToOld, serializeScene, upgradeLayer, upgradeScene, writeBack, writeNotesOf,
+  type OldOverride, type OldWebLayer,
 } from './upgrade.ts';
 import type { GraphicScene } from './scene.ts';
 
@@ -151,4 +153,64 @@ test('one old layer is read on its own, and the model holds what it said', () =>
   assert.equal(layer.appearance.strokes.length, 1);
   assert.equal(layer.appearance.strokes[0]!.color, '#ff0000');
   assert.equal(layer.appearance.strokes[0]!.width, 2);
+});
+
+test('the clip’s own entry is not a layer, and the write-back keeps it', () => {
+  /* the entry without an address is the clip's own (its fades): it says nothing about an element, so it is not a
+     layer — and it is kept by the write-back, because it belongs to the clip */
+  const current: OldOverride[] = [{ fade: [0.5, 0.25] }, { at: '#a', text: 'Hi' }];
+  const scene = upgradeScene(current);
+  assert.equal(scene.layers.length, 1, 'the clip’s own entry is not a layer');
+  assert.equal(scene.layers[0]!.id, '#a');
+
+  const back = writeBack(scene, current);
+  assert.equal(back.length, 2, 'the list keeps its own entry and the layer');
+  assert.deepEqual(back[0], { fade: [0.5, 0.25] }, 'the clip’s fades are kept as they were');
+  assert.equal((back[1] as OldWebLayer).at, '#a');
+});
+
+test('the write-back keeps the entries the scene does not model', () => {
+  /* an override a person made by hand for an element the scene does not hold stays where it was — the way the
+     repository writes an edit into a clip (`film-overrides.ts` keeps the other entries) */
+  const current: OldOverride[] = [
+    { fade: [0.5, 0.25] },
+    { at: '#a', text: 'Hi' },
+    { at: '#hand-made', attrs: { class: 'x' } },
+  ];
+  /* the scene holds one layer of the three entries: the hand-made one is not in it */
+  const scene = upgradeScene([{ at: '#a', text: 'Hi' }]);
+  const back = writeBack(scene, current);
+  assert.equal(back.length, 3);
+  assert.deepEqual(back[2], { at: '#hand-made', attrs: { class: 'x' } }, 'the entry the scene does not model is kept');
+});
+
+test('the list stays within what the document takes, and the film still opens', () => {
+  /* the document takes at most 200 overrides in one clip, and the clip’s own entry is one of them: the layers that do
+     not fit are the last ones, and the list the write-back returns is one the document accepts */
+  const current: OldOverride[] = [
+    { fade: [0.5, 0.25] },
+    ...Array.from({ length: 240 }, (_, i) => ({ at: `#L${i}` })),
+  ];
+  const scene = upgradeScene(current);
+  const back = writeBack(scene, current);
+  assert.equal(back.length, 200, 'the list holds at most what the document takes');
+  assert.deepEqual(back[0], { fade: [0.5, 0.25] }, 'the clip’s own entry is kept');
+  const film = {
+    stage: { w: 1920, h: 1080 },
+    tracks: [{ clips: [{ src: 'scenes/page.html', overrides: back }] }],
+  };
+  assert.deepEqual(readFilm(film).problems, [], 'the film still opens');
+  assert.ok(writeNotesOf(scene, current).some((note) => /at most 200 overrides/.test(note)),
+    'and the reason the rest is not written is said');
+});
+
+test('what the write-back leaves out is said', () => {
+  /* a layer with no address the document takes is not painted, and the words that are not written are said too */
+  const scene = upgradeScene([{ at: '#ok' }]);
+  scene.layers[0]!.target = { at: '' };
+  scene.layers.push({ ...scene.layers[0]!, id: '#words', target: { at: '#words' } });
+  scene.layers[1]!.text = { content: 'W'.repeat(2100) };
+  const notes = writeNotesOf(scene);
+  assert.ok(notes.some((note) => /has no address/.test(note)), 'the layer that is not painted is said');
+  assert.ok(notes.some((note) => /words of/.test(note)), 'the words that are not written are said');
 });

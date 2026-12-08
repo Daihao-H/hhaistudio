@@ -210,3 +210,46 @@ test('a look with more rings than the document can hold is drawn as far as it fi
   assert.ok(appearanceNotes(look, 'shape').some((note) => /not drawn/.test(note)),
     'and it is said that the rest is not drawn');
 });
+
+test('every shadow of a ring carries the colour of the ring', () => {
+  /* a shadow in a list is one shadow of its own, and a shadow without a colour is drawn in the text's own colour
+     (`currentcolor`): a colour written only at the end of the list would draw seven of the eight shadows in the
+     fill's colour instead of the ring's */
+  const look: GraphicAppearance = {
+    strokes: [
+      { width: 2, style: 'solid', color: '#ffffff', position: 'center' },
+      { width: 8, style: 'solid', color: '#ff0000', position: 'outside' },
+    ],
+    shadows: [],
+  };
+  const words = appearanceCss(look, 'text').find((d) => d.prop === 'textShadow')!;
+  const items = words.value.split(', ');
+  assert.equal(items.length, 8, 'the ring is eight shadows');
+  for (const item of items) {
+    assert.match(item, /#ff0000$/, `the shadow “${item}” carries the colour of the ring`);
+  }
+  /* and the shape's ring is one shadow with one colour */
+  const shape = appearanceCss(look, 'shape').find((d) => d.prop === 'boxShadow')!;
+  assert.equal(shape.value, '0 0 0 8px #ff0000');
+});
+
+test('a shadow that does not fit does not take the ones that do with it', () => {
+  /* the shadows are one filter chain, and a chain that is too long for the document holds as many of them as fit */
+  const look: GraphicAppearance = {
+    strokes: [],
+    shadows: [
+      { x: 0, y: 0, blur: 0, color: `#${'0'.repeat(2100)}` },
+      { x: 1, y: 1, blur: 2, color: '#00ff00' },
+      { x: 2, y: 2, blur: 2, color: '#0000ff' },
+    ],
+  };
+  const css = appearanceCss(look, 'shape');
+  const filter = css.find((d) => d.prop === 'filter')!;
+  assert.ok(filter, 'the chain is written');
+  assert.ok(filter.value.length <= 2000, 'and it fits into the document');
+  assert.ok(filter.value.includes('#00ff00'), 'the shadow that fits is drawn');
+  assert.ok(filter.value.includes('#0000ff'), 'and the one after it too');
+  assert.ok(!filter.value.includes('#000000000'), 'the one that does not fit is not drawn');
+  assert.ok(appearanceNotes(look, 'shape').some((note) => /1 of them are not drawn/.test(note)),
+    'and the one that was left out is said');
+});

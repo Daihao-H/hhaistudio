@@ -16,7 +16,7 @@
  *
  * Pure: no DOM, no React.
  */
-import { appearanceCss, appearanceNotes, type AppearanceKind } from './appearance.ts';
+import { appearanceCss, type AppearanceKind } from './appearance.ts';
 import {
   ADDRESS_MAX, NAME_ATTR, OVERRIDES_MAX, STYLE_ATTR, STYLE_KEY, STYLE_PROP_MAX, STYLE_VALUE_MAX, TEXT_VALUE_MAX, attrValueOf,
   maskCssFor, maskNotes, type MaskBox,
@@ -49,7 +49,7 @@ export interface DomInstruction {
 }
 
 /** The kind of element a layer is, as the CSS that draws it needs it. */
-const kindOf = (layer: GraphicLayer): AppearanceKind => (layer.type === 'text' ? 'text' : 'shape');
+export const kindOf = (layer: GraphicLayer): AppearanceKind => (layer.type === 'text' ? 'text' : 'shape');
 
 /** A style entry the document gate takes: the key camelCase or a custom property, the value text within the limit or a finite number. */
 function usableStyleEntry(key: string, value: string | number): boolean {
@@ -132,7 +132,9 @@ export function layerInstruction(layer: GraphicLayer): DomInstruction | null {
   }
   const scales = [transform.scaleX, transform.scaleY];
   if ((transform.scaleX !== 1 || transform.scaleY !== 1) && scales.every((one) => Number.isFinite(one) && one > 0)) {
-    instruction.s = transform.uniformScale ? transform.scaleX : [transform.scaleX, transform.scaleY];
+    /* one factor only when the two axes are the same: a scene that says otherwise (a scene file is not checked) would
+       lose the other axis */
+    instruction.s = transform.scaleX === transform.scaleY ? transform.scaleX : [transform.scaleX, transform.scaleY];
   }
   if (transform.rotation !== 0 && Number.isFinite(transform.rotation)) instruction.r = transform.rotation;
   if (Object.keys(style).length) instruction.style = style;
@@ -162,18 +164,20 @@ export function layerInstruction(layer: GraphicLayer): DomInstruction | null {
  * `STYLE_PROP_MAX` properties in an override's `style`, and the mask adds up to three of its own (`maskNotesOf` says
  * when that is what stopped it).
  *
- * **Only as many layers as the document has room for are written**: a page clip holds at most `OVERRIDES_MAX`
- * overrides and one layer is one override, so a scene with more layers than that is written as far as it goes — the
- * first ones, the order the scene is drawn in (`writeNotesOf` says when that is what stopped it).
+ * **Only as many layers as the room allows are written**: a page clip holds at most `OVERRIDES_MAX` overrides and one
+ * layer is one override, so the caller says how much room is left in the clip's list (`room`) — the list may hold
+ * other entries too (the clip's own entry, the ones the scene does not model). The layers that do not fit are the last
+ * ones, the order the scene is drawn in.
  */
 export function domInstructions(
   scene: GraphicScene,
   boxes?: Readonly<Record<string, MaskBox>>,
+  room: number = OVERRIDES_MAX,
 ): DomInstruction[] {
   const maskCss = maskCssByLayer(scene, boxes);
   const out: DomInstruction[] = [];
   for (const layer of scene.layers) {
-    if (out.length >= OVERRIDES_MAX) break;
+    if (out.length >= room) break;
     const instruction = layerInstruction(layer);
     if (!instruction) continue;
     const css = maskCss.get(layer.id);
@@ -188,27 +192,6 @@ export function domInstructions(
     out.push(instruction);
   }
   return out;
-}
-
-/**
- * Why some of the scene was not written — the reasons a panel can show.
- *
- * Two things stop the write-back: the document has no room for more layers (a page clip holds at most
- * `OVERRIDES_MAX` overrides, and one layer is one override), and a look has more rings than a style's value can
- * hold (the rings of a look share one property, and a style's value may be at most `STYLE_VALUE_MAX` characters).
- */
-export function writeNotesOf(scene: GraphicScene): string[] {
-  const notes: string[] = [];
-  const written = scene.layers.filter((layer) => layerInstruction(layer) != null).length;
-  if (written > OVERRIDES_MAX) {
-    notes.push(`The scene has ${written} layers, but the document takes at most ${OVERRIDES_MAX} overrides in one clip: the last ${written - OVERRIDES_MAX} of them are not written.`);
-  }
-  for (const layer of scene.layers) {
-    for (const note of appearanceNotes(layer.appearance, kindOf(layer))) {
-      notes.push(`“${layer.name}”: ${note}`);
-    }
-  }
-  return notes;
 }
 
 /**

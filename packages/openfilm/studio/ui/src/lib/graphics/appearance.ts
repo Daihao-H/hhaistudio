@@ -274,13 +274,16 @@ function strokeCss(stroke: GraphicStroke, kind: AppearanceKind, first: boolean):
   const style = stroke.style ?? 'solid';
   if (kind === 'text') {
     if (first) return `WebkitTextStroke: ${w}px ${stroke.color}; paintOrder: stroke fill`;
-    /* a ring around the words: the same words drawn eight ways, the fill on top */
+    /* a ring around the words: the same words drawn eight ways, the fill on top.
+       **Every shadow carries the colour of the ring**: a shadow in a list is one shadow of its own, and a shadow
+       without a colour is drawn in the text's own colour (`currentcolor`) — so a colour written only at the end of the
+       list would draw seven of the eight shadows in the fill's colour instead of the ring's. */
     const r = round(w, 1);
     const ring = [
       `${r}px 0`, `-${r}px 0`, `0 ${r}px`, `0 -${r}px`,
       `${r}px ${r}px`, `-${r}px ${r}px`, `${r}px -${r}px`, `-${r}px -${r}px`,
-    ].join(', ');
-    return `textShadow: ${ring} ${stroke.color}`;
+    ].map((offset) => `${offset} ${stroke.color}`).join(', ');
+    return `textShadow: ${ring}`;
   }
   if (first) {
     const off = stroke.position === 'inside' ? -w : stroke.position === 'center' ? -w / 2 : 0;
@@ -304,9 +307,9 @@ function shadowCss(shadow: GraphicShadow): string {
  * is the one on the glyph.
  *
  * **A plan holds only what the document can hold**: the rings of a look share one property, and a style's value may
- * be at most `STYLE_VALUE_MAX` characters (`film-doc.mjs`'s own limit), so the rings after the first one that does
- * not fit are not in the plan. The preview, the export and the write-back are compiled from the same plan, so they
- * draw the same rings — and none of them writes a value the document would refuse.
+ * be at most `STYLE_VALUE_MAX` characters (`film-doc.mjs`'s own limit), so an entry that does not fit is not in the
+ * plan. The preview, the export and the write-back are compiled from the same plan, so they draw the same rings — and
+ * none of them writes a value the document would refuse.
  */
 export function appearancePlan(appearance: GraphicAppearance, kind: AppearanceKind = 'shape'): AppearanceStep[] {
   return compile(appearance, kind).steps;
@@ -343,8 +346,9 @@ function joinedLength(at: number, value: string, separator = JOIN): number {
  * **The entries that share a property are joined into one value** (the rings of a shape are one `box-shadow`, the
  * rings of words one `text-shadow`, the shadows one filter chain), and the joined value has to fit into the
  * document: a style's value may be at most `STYLE_VALUE_MAX` characters (`film-doc.mjs`'s own limit). The entries are
- * joined **as far as they fit** — the ones after the first that does not fit are not drawn at all, so the picture is
- * the same in the preview, in the export and in the written document, and the written document always opens.
+ * joined **as far as they fit**: an entry that does not fit is not drawn — and it does not take the entries after it
+ * with it, a shorter one may still fit — so the picture is the same in the preview, in the export and in the written
+ * document, and the written document always opens.
  */
 function compile(appearance: GraphicAppearance, kind: AppearanceKind): {
   steps: AppearanceStep[];
@@ -369,12 +373,10 @@ function compile(appearance: GraphicAppearance, kind: AppearanceKind): {
     for (const part of parts) {
       if (joinedLength(lengths.get(part.prop) ?? 0, part.value) > STYLE_VALUE_MAX) { fits = false; break; }
     }
-    if (!fits) {
-      /* the first stroke that is drawn is the element's own: when it does not fit, the next stroke takes its place;
-         the rings stop at the first one that does not fit — the rings after it are not drawn */
-      if (!first) break;
-      continue;
-    }
+    /* a stroke that does not fit is not drawn — and it does not take the ones after it with it: the next stroke may
+       be shorter, and it is drawn when it fits. The first stroke that is drawn is the element's own, so a stroke that
+       does not fit in that place lets the next one take it */
+    if (!fits) continue;
     for (const part of parts) lengths.set(part.prop, joinedLength(lengths.get(part.prop) ?? 0, part.value));
     steps.push({ kind: 'stroke', index, css });
     drawnStrokes += 1;
@@ -385,7 +387,8 @@ function compile(appearance: GraphicAppearance, kind: AppearanceKind): {
     if (!drawn(shadow)) continue;
     const css = shadowCss(shadow);
     const length = joinedLength(filterLength, css, ' ');
-    if (length > STYLE_VALUE_MAX) break;
+    /* a shadow that does not fit is not drawn, and it does not take the ones after it with it */
+    if (length > STYLE_VALUE_MAX) continue;
     filterLength = length;
     shadows.push(css);
     steps.push({ kind: 'shadow', index, css });
@@ -408,8 +411,8 @@ function compile(appearance: GraphicAppearance, kind: AppearanceKind): {
  * Why some of the look was not drawn: the entries that do not fit into the document.
  *
  * The rings of a look share one property, and a style's value may be at most `STYLE_VALUE_MAX` characters
- * (`film-doc.mjs`'s own limit), so a look with many rings has more rings than the document can hold: the ones after
- * the first that does not fit are not drawn — in the preview, in the export and in the write-back alike.
+ * (`film-doc.mjs`'s own limit), so a look with many rings has more rings than the document can hold: the ones that do
+ * not fit are not drawn — in the preview, in the export and in the write-back alike.
  */
 export function appearanceNotes(appearance: GraphicAppearance, kind: AppearanceKind = 'shape'): string[] {
   const plan = compile(appearance, kind);

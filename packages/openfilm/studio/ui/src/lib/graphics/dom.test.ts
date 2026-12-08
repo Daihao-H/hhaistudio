@@ -13,8 +13,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { override } from '../../../../../src/overrides.mjs';
 import { readFilm } from '../../../../../src/film-doc.mjs';
-import { domInstructions, layerInstruction, layerStyle, maskNotesOf, writeNotesOf } from './dom.ts';
-import { upgradeScene, type OldWebLayer } from './upgrade.ts';
+import { domInstructions, layerInstruction, layerStyle, maskNotesOf } from './dom.ts';
+import { upgradeScene, writeNotesOf, type OldWebLayer } from './upgrade.ts';
 import { appearanceCss } from './appearance.ts';
 
 /** An element that records what is put on it, the way a DOM element would. */
