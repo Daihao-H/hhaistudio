@@ -377,8 +377,8 @@ export interface StudioPrefs {
   ai?: { netdiskUrl?: string; thumbnailCache?: { maxEntries?: number }; workflowIndexSources?: string[] } | null;
   /** which configured model does each prompt job: ids of the person's own configuration, never a key */
   promptAssistant?: { optimize?: string; translate?: string; vision?: string } | null;
-  /** which skill writes a better prompt for each kind of media: 'auto', 'default', or a skill's uid */
-  optimizeSkill?: Record<'image' | 'music' | 'video', 'auto' | 'default' | string> | null;
+  /** which skill writes a better prompt for each kind of media: 'auto', 'default', or a skill's uid — only the kinds one was set for (the server answers with the keys that are there) */
+  optimizeSkill?: Partial<Record<'image' | 'music' | 'video', 'auto' | 'default' | string>> | null;
 }
 
 /** 这台电脑的硬件与推荐运行参数（studio/server/performance.mjs，src/hardware-probe.mjs + perf-profile.mjs）。 */

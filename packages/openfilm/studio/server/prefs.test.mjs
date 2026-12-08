@@ -115,6 +115,10 @@ test("the AI page's own preferences are kept in shape; unset ones are not in the
   assert.equal(prefsOf({ promptAssistant: { optimize: '' } }).promptAssistant, undefined);
   assert.deepEqual(prefsOf({ optimizeSkill: { image: 'auto', music: 'default', video: 'uid-1', other: 'x' } }).optimizeSkill, { image: 'auto', music: 'default', video: 'uid-1' });
   assert.equal(prefsOf({ optimizeSkill: ['auto'] }).optimizeSkill, undefined);
+  /* only the kinds one was set for: the page's type (ui/src/api.ts StudioPrefs['optimizeSkill']) must say so too */
+  assert.deepEqual(prefsOf({ optimizeSkill: { image: 'auto' } }).optimizeSkill, { image: 'auto' });
+  assert.deepEqual(Object.keys(prefsOf({ optimizeSkill: { video: 'uid-2' } }).optimizeSkill ?? {}), ['video']);
+  assert.deepEqual(prefsOf({ optimizeSkill: { image: '', music: 7 } }).optimizeSkill, undefined, 'none of them is a skill: not in the answer at all');
 });
 
 test('what a newer OpenFilm keeps inside the AI page\'s own preferences stays when this one writes them', () => {
