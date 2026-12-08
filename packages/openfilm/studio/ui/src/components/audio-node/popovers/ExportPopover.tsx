@@ -3,15 +3,16 @@
  * and the loudness it is brought to. Several picked clips export as `名称_序号` files.
  */
 import { useT } from '@/i18n';
+import {
+  EXPORT_FORMATS, EXPORT_LOUDNESS, EXPORT_RATES,
+  type ExportFormat, type ExportRate,
+} from '../../../lib/audio-node/audio-export.ts';
 
 const FIELD = 'w-full rounded-md bg-[var(--bg-field)] px-2.5 py-1.5 text-[12.5px] text-[var(--text)] outline-none focus:ring-1 focus:ring-[var(--accent)]';
 const LABEL = 'mb-1 block text-[11.5px] font-medium text-[var(--text-faint)]';
 
-export const EXPORT_FORMATS = ['wav24', 'wav16', 'mp3', 'flac'] as const;
-export type ExportFormat = (typeof EXPORT_FORMATS)[number];
-export const EXPORT_RATES = [44100, 48000] as const;
-export type ExportRate = (typeof EXPORT_RATES)[number];
-export const EXPORT_LOUDNESS = [-14, -16] as const;
+export { EXPORT_FORMATS, EXPORT_RATES, EXPORT_LOUDNESS };
+export type { ExportFormat, ExportRate };
 
 export interface ExportPopoverProps {
   format: ExportFormat;
