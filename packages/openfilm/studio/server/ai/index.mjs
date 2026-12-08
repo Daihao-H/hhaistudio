@@ -59,6 +59,8 @@ const bad = (/** @type {string} */ message, /** @type {string} */ code = 'bad-re
 export function createAI({ emit, project, submit, cancel, now = () => Date.now(), tokens = createTokenStore({ now }), tasks = createTaskTable({ now }) } = {}) {
   /** A page that went away must not fail a task. */
   const tell = (/** @type {string} */ root, /** @type {any} */ event) => { try { emit?.(root, event); } catch { /* nobody to tell */ } };
+  /** The tasks whose results are landing in the project right now: nothing may cancel or end one meanwhile (settle). */
+  const landing = new Set();
   const rootOf = async (/** @type {string} */ projectId) => {
     const found = project ? await project(projectId).catch(() => null) : null;
     if (!found?.path) throw new HttpError(404, 'no such project', { code: 'no-project' });
@@ -146,10 +148,14 @@ export function createAI({ emit, project, submit, cancel, now = () => Date.now()
   };
 
   /**
-   * A task as it is now, and the pages are told.
+   * A task as it is now, and the pages are told. Nothing may end a task whose results are landing (see `landing`):
+   * the files are already in the project, and a task that is over while they land would have no `done` to tell.
    * @param {string} taskId @param {{ state?: unknown, progress?: unknown, stage?: unknown, error?: unknown, resultPaths?: unknown }} patch
    */
   const report = async (taskId, patch) => {
+    if (landing.has(taskId) && typeof patch.state === 'string' && TERMINAL_STATES.has(/** @type {any} */ (patch.state))) {
+      return { ok: /** @type {const} */ (false), code: /** @type {const} */ ('task-landing') };
+    }
     const done = tasks.update(taskId, patch);
     if (done.ok) tell(await rootOf(done.task.projectId), { type: 'ai-task', task: done.task });
     return done;
@@ -186,43 +192,54 @@ export function createAI({ emit, project, submit, cancel, now = () => Date.now()
     if (TERMINAL_STATES.has(task.state)) throw new HttpError(409, 'that task is over', { code: 'task-ended' });
     const files = Array.isArray(done?.files) ? done.files : [];
     if (!files.length) throw bad('files: what was made');
-    const root = await rootOf(task.projectId);
-    /* 1. the files, in the project */
-    /** @type {Array<{ path: string, make: string }>} */
-    const landed = [];
-    for (const file of files) {
-      const make = typeof file?.make === 'string' ? file.make : '';
-      /* only a kind of its own: `toString` and the rest of the prototype are not kinds, whatever a lookup says */
-      const media = Object.hasOwn(MEDIA_FOLDER, make) ? MEDIA_FOLDER[make] : undefined;
-      if (!media) throw new HttpError(400, `not a kind of thing Studio notes: ${make || '(none)'}`, { code: 'bad-made-kind' });
-      if (typeof file?.path !== 'string' || !file.path) throw bad('a file path');
-      let where;
-      try {
-        where = await land(root, file.path, media);
-      } catch (why) {
-        /* the file it says it made is not there, or cannot be brought in: the task is over and says why, not left running */
-        await fail(taskId, why);
-        throw new HttpError(400, `a file it made could not be brought into the project: ${/** @type {any} */ (why)?.message ?? why}`, { code: 'bad-made-file' });
-      }
-      landed.push({ path: where, make });
-    }
-    /* 2. noted; a refusal leaves the files where they are and fails the task */
-    /** @type {object[]} */
-    const made = [];
+    /* from here to the end this task's results are landing, and nothing may take it back or end it another way: a
+     * cancel that got in between would leave files in the project and noted, an `ai-made` told, and a task that never
+     * reaches `done`. The claim is taken before the first await, so no request can slip in front of it. */
+    if (landing.has(taskId)) throw new HttpError(409, 'that task is landing its results already', { code: 'task-landing' });
+    landing.add(taskId);
     try {
-      for (const one of landed) {
-        const noted = await addMade(root, { path: one.path, make: one.make, prompt: done.prompt, via: `ai:${task.workflowId}`, model: done.model, at: now() });
-        made.push(noted.made);
+      const root = await rootOf(task.projectId);
+      /* 1. the files, in the project */
+      /** @type {Array<{ path: string, make: string }>} */
+      const landed = [];
+      for (const file of files) {
+        const make = typeof file?.make === 'string' ? file.make : '';
+        /* only a kind of its own: `toString` and the rest of the prototype are not kinds, whatever a lookup says */
+        const media = Object.hasOwn(MEDIA_FOLDER, make) ? MEDIA_FOLDER[make] : undefined;
+        if (!media) throw new HttpError(400, `not a kind of thing Studio notes: ${make || '(none)'}`, { code: 'bad-made-kind' });
+        if (typeof file?.path !== 'string' || !file.path) throw bad('a file path');
+        let where;
+        try {
+          where = await land(root, file.path, media);
+        } catch (why) {
+          /* the file it says it made is not there, or cannot be brought in: the task is over and says why, not left running */
+          await fail(taskId, why);
+          throw new HttpError(400, `a file it made could not be brought into the project: ${/** @type {any} */ (why)?.message ?? why}`, { code: 'bad-made-file' });
+        }
+        landed.push({ path: where, make });
       }
-    } catch (why) {
-      await fail(taskId, why);
-      throw why;
+      /* 2. noted; a refusal leaves the files where they are and fails the task */
+      /** @type {object[]} */
+      const made = [];
+      try {
+        for (const one of landed) {
+          const noted = await addMade(root, { path: one.path, make: one.make, prompt: done.prompt, via: `ai:${task.workflowId}`, model: done.model, at: now() });
+          made.push(noted.made);
+        }
+      } catch (why) {
+        await fail(taskId, why);
+        throw why;
+      }
+      /* 3. told: the task is done, then each result. Nothing could end it meanwhile (see `landing`); if one ever does,
+       * the results are in the project and noted, but no result is told for a task that is not done. */
+      const finished = tasks.update(taskId, { state: 'done', resultPaths: made.map((/** @type {any} */ one) => one.path), progress: null, stage: null });
+      if (!finished.ok) throw new HttpError(409, 'that task is over', { code: 'task-ended' });
+      tell(root, { type: 'ai-task', task: finished.task });
+      for (const one of made) tell(root, { type: 'ai-made', made: one, taskId });
+      return { task: finished.task, made };
+    } finally {
+      landing.delete(taskId);
     }
-    /* 3. told: the task is done, then each result */
-    const finished = tasks.update(taskId, { state: 'done', resultPaths: made.map((/** @type {any} */ one) => one.path), progress: null, stage: null });
-    if (finished.ok) tell(root, { type: 'ai-task', task: finished.task });
-    for (const one of made) tell(root, { type: 'ai-made', made: one, taskId });
-    return { task: finished.ok ? finished.task : task, made };
   };
 
   /**
@@ -255,6 +272,8 @@ export function createAI({ emit, project, submit, cancel, now = () => Date.now()
       if (rest.length === 3 && rest[2] === 'cancel' && method === 'POST') {
         const before = tasks.get(taskId);
         if (!before) throw new HttpError(404, 'no such task', { code: 'no-task' });
+        /* its results are in the project already: a cancel now would leave them there with no task to show them */
+        if (landing.has(taskId)) throw new HttpError(409, 'that task is landing its results', { code: 'task-landing' });
         const stopped = tasks.update(taskId, { state: 'canceled' });
         if (stopped.ok) {
           try { await cancel?.(taskId); } catch { /* the engine's own answer is not the task's */ }

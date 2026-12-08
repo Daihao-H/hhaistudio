@@ -289,6 +289,29 @@ test('a file the engine says it made but is not there ends the task, and says wh
   } finally { w.close(); }
 });
 
+test('a task cannot be taken back while its results are landing: no cancel, no other end, and then it is done', async () => {
+  const w = world();
+  try {
+    const ready = await prepare(w.ai);
+    const { body: { taskId } } = await call(w.ai, 'POST', 'generate', { token: ready.body.token, projectId: 'p1', tabId: 'tab-a', inputs: { prompt: 'a fox' } });
+    const made = join(w.outside, 'dawn.png');
+    writeFileSync(made, 'png');
+    /* settle takes its claim before its first await, so both of these are asked while the files are being brought in */
+    const landing = w.ai.settle(taskId, { files: [{ path: made, make: 'image' }] });
+    const cancelled = await call(w.ai, 'POST', `tasks/${taskId}/cancel`);
+    assert.deepEqual([cancelled.status, cancelled.body.code], [409, 'task-landing']);
+    assert.deepEqual(await w.ai.report(taskId, { state: 'failed', error: 'too late' }), { ok: false, code: 'task-landing' });
+    assert.deepEqual(await w.ai.reportMoss(taskId, { state: 'timeout', message: 'too late' }), { ok: false, code: 'task-landing' });
+
+    const settled = await landing;
+    assert.equal(settled.task.state, 'done', 'the task it said it would finish, it finishes');
+    assert.deepEqual(settled.task.resultPaths, [settled.made[0].path]);
+    assert.deepEqual(w.events.map((one) => [one.type, one.task?.state ?? null]), [['ai-task', 'queued'], ['ai-task', 'done'], ['ai-made', null]]);
+    /* and once it is over, it is over */
+    assert.deepEqual((await call(w.ai, 'POST', `tasks/${taskId}/cancel`)).body.ok, false);
+  } finally { w.close(); }
+});
+
 test('a run not gone on with is let go, and a project that is not there is refused before anything is made', async () => {
   const w = world();
   try {
