@@ -36,9 +36,10 @@ test('the old CSS is read into the list: the strokes it had, and the shadows it 
   assert.equal(strokes[0]!.width, 3);
   assert.equal(strokes[0]!.color, '#00ff00');
   assert.equal(strokes[0]!.position, 'inside');
+  assert.equal(strokes[0]!.channel, 'outline', 'M5: the stroke remembers the channel it was read from');
   assert.equal(shadows.length, 2, 'both shadows of the filter are read, in order');
-  assert.deepEqual(shadows[0], { x: 0, y: 4, blur: 8, color: '#00000080' });
-  assert.deepEqual(shadows[1], { x: 1, y: 1, blur: 2, color: '#00000040' });
+  assert.deepEqual(shadows[0], { x: 0, y: 4, blur: 8, color: '#00000080', channel: 'filter' });
+  assert.deepEqual(shadows[1], { x: 1, y: 1, blur: 2, color: '#00000040', channel: 'filter' });
 });
 
 test('the shadows of a filter chain are read in order', () => {
@@ -268,4 +269,53 @@ test('a shadow that does not fit does not take the ones that do with it', () => 
   assert.ok(!filter.value.includes('#000000000'), 'the one that does not fit is not drawn');
   assert.ok(appearanceNotes(look, 'shape').some((note) => /1 of them are not drawn/.test(note)),
     'and the one that was left out is said');
+});
+
+/* ── M5: the channel a look is drawn in (Q-M4-①) and the capacity of the channel ── */
+
+test('a shadow is drawn in the channel it was read from', () => {
+  /* a shadow of a filter chain is drawn after the alpha, a shadow of a `text-shadow` per glyph, a shadow of a
+     `box-shadow` behind the box: drawing them in another channel changes the picture */
+  const look = appearanceOf({
+    filter: 'drop-shadow(0 4px 8px #00000080)',
+    textShadow: '1px 2px 3px #00ff00',
+    boxShadow: '2px 3px 4px #0000ff',
+  });
+  const css = appearanceCss(look, 'shape');
+  const props = css.map((d) => d.prop);
+  assert.ok(props.includes('filter'), 'the shadow of the filter chain is a filter again');
+  assert.ok(props.includes('textShadow'), 'the shadow of the text-shadow is a text-shadow again');
+  assert.ok(props.includes('boxShadow'), 'the shadow of the box-shadow is a box-shadow again');
+  assert.equal(css.find((d) => d.prop === 'filter')!.value, 'drop-shadow(0px 4px 8px #00000080)');
+  assert.equal(css.find((d) => d.prop === 'textShadow')!.value, '1px 2px 3px #00ff00');
+  assert.equal(css.find((d) => d.prop === 'boxShadow')!.value, '2px 3px 4px #0000ff');
+});
+
+test('a stroke read from a border is drawn as a border again', () => {
+  /* a border is part of the box and an outline is not: drawing the border as an outline changes the picture (the box
+     grows) — so the stroke remembers the channel it was read from (M5, Q-M4-①) */
+  const look = appearanceOf({ border: '2px dotted #112233' });
+  const css = appearanceCss(look, 'shape');
+  assert.deepEqual(css.map((d) => d.prop), ['border']);
+  assert.equal(css[0]!.value, '2px dotted #112233');
+  assert.ok(!css.some((d) => d.prop === 'outline'), 'and not as an outline');
+});
+
+test('the stroke of the words is drawn as the stroke of the words again', () => {
+  const look = appearanceOf({ WebkitTextStroke: '2px #ff0000' });
+  const css = appearanceCss(look, 'text');
+  assert.deepEqual(css.map((d) => d.prop), ['WebkitTextStroke', 'paintOrder']);
+  assert.equal(css[0]!.value, '2px #ff0000');
+});
+
+test('the capacity is the channel\'s: the scene channel takes a value the old one would not', () => {
+  /* a text mask is an SVG of the words as a data URL — 2000 characters of it is about 1500 characters of words, so the
+     old channel could not write a long title's mask at all (M5 lifts the capacity) */
+  const long = 'x'.repeat(3000);
+  const look: GraphicAppearance = { strokes: [], shadows: [{ x: 0, y: 0, blur: 0, color: long }] };
+  const old = appearanceCss(look, 'shape').find((d) => d.prop === 'filter');
+  assert.ok(!old || old.value.length <= 2000, 'the old channel does not take it');
+  const scene = appearanceCss(look, 'shape', { value: 16384 }).find((d) => d.prop === 'filter');
+  assert.ok(scene, 'the scene channel draws it');
+  assert.ok(scene!.value.includes(long), 'the whole value is there');
 });

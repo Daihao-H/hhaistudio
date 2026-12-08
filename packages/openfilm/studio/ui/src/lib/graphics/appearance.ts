@@ -20,6 +20,24 @@ import type { GraphicAppearance, GraphicShadow, GraphicStroke } from './scene.ts
 /** What kind of element a layer is: the CSS that draws a stroke differs between words and a shape. */
 export type AppearanceKind = 'text' | 'shape';
 
+/**
+ * The capacity a look is compiled for (M5).
+ *
+ * **How long a style value may be** is the document's own limit, and it is not the same in every channel: the old
+ * `overrides` channel takes 2000 characters, the scene channel (M5) takes 16384 — a text mask is an SVG of the words
+ * as a data URL, and 2000 characters of it is about 1500 characters of words.
+ *
+ * The capacity is a parameter, not a constant, so the preview, the export and the write-back all compile the same look
+ * **for the channel it is written into**.
+ */
+export interface AppearanceLimits {
+  /** The longest a style value may be. */
+  value: number;
+}
+
+/** The old channel's capacity: a style's value may be at most 2000 characters (`film-doc.mjs`). */
+export const LEGACY_APPEARANCE_LIMITS: AppearanceLimits = Object.freeze({ value: STYLE_VALUE_MAX });
+
 /** One entry of the look, as it is drawn: which entry it is, and the CSS it draws. */
 export interface AppearanceStep {
   /** Which array of the look the step draws. */
@@ -173,12 +191,14 @@ export function appearanceOf(style: Record<string, string | number> | undefined)
   const strokes: GraphicStroke[] = [];
   const text = textStrokeOf(read);
   if (text) {
-    strokes.push(text);
+    strokes.push({ ...text, channel: 'text' });
     took.push('WebkitTextStroke');
   }
   const placed = placedStrokeOf(read);
   if (placed) {
-    strokes.push({ ...placed });
+    /* the channel the stroke was read from is remembered (M5, Q-M4-①): a border is drawn as a border again, an outline
+       as an outline — swapping them changes the picture (a border is part of the box, an outline is not) */
+    strokes.push({ ...placed, channel: placed.border ? 'border' : 'outline' });
     took.push(placed.border ? 'border' : 'outline');
   }
   const filter = shadowsOfFilter(read('filter'));
@@ -187,7 +207,13 @@ export function appearanceOf(style: Record<string, string | number> | undefined)
   if (filter.length) took.push('filter');
   if (textShadow.length) took.push('textShadow');
   if (boxShadow.length) took.push('boxShadow');
-  const shadows = [...filter, ...textShadow, ...boxShadow];
+  /* the channel each shadow was read from is remembered too: a shadow of a filter chain is drawn after the alpha, a
+     shadow of a `text-shadow` per glyph, a shadow of a `box-shadow` behind the box */
+  const shadows = [
+    ...filter.map((shadow) => ({ ...shadow, channel: 'filter' as const })),
+    ...textShadow.map((shadow) => ({ ...shadow, channel: 'textShadow' as const })),
+    ...boxShadow.map((shadow) => ({ ...shadow, channel: 'boxShadow' as const })),
+  ];
   return { strokes, shadows, took };
 }
 
@@ -284,12 +310,20 @@ function colourOk(colour: unknown): colour is string {
  * make the whole `film.html` unreadable. The runtime turns camelCase back into the CSS spelling when it paints
  * (`src/overrides.mjs`), so the picture is the same either way.
  *
+ * **A stroke is drawn in the channel it was read from** (M5, Q-M4-①): a `border` as a border, an `outline` as an
+ * outline, the stroke of the words as `-webkit-text-stroke`. Only a stroke the model made itself (no channel) follows
+ * the rule of the first one drawn — the layer's own stroke, the later ones rings around it.
+ *
  * **A stroke whose colour cannot be written draws nothing**: an empty CSS, which the plan leaves out.
  */
 function strokeCss(stroke: GraphicStroke, kind: AppearanceKind, first: boolean): string {
   if (!colourOk(stroke.color)) return '';
   const w = round(Math.max(0, stroke.width), 1);
   const style = stroke.style ?? 'solid';
+  /* the channel it was read from: the stroke is drawn there again, so the picture does not change */
+  if (stroke.channel === 'text') return `WebkitTextStroke: ${w}px ${stroke.color}; paintOrder: stroke fill`;
+  if (stroke.channel === 'border') return `border: ${w}px ${style} ${stroke.color}`;
+  if (stroke.channel === 'outline') return outlineCss(stroke, w, style);
   if (kind === 'text') {
     if (first) return `WebkitTextStroke: ${w}px ${stroke.color}; paintOrder: stroke fill`;
     /* a ring around the words: the same words drawn eight ways, the fill on top.
@@ -303,21 +337,34 @@ function strokeCss(stroke: GraphicStroke, kind: AppearanceKind, first: boolean):
     ].map((offset) => `${offset} ${stroke.color}`).join(', ');
     return `textShadow: ${ring}`;
   }
-  if (first) {
-    const off = stroke.position === 'inside' ? -w : stroke.position === 'center' ? -w / 2 : 0;
-    return `outline: ${w}px ${style} ${stroke.color}; outlineOffset: ${round(off, 1)}px`;
-  }
+  if (first) return outlineCss(stroke, w, style);
   return `boxShadow: 0 0 0 ${w}px ${stroke.color}`;
 }
 
+/** The CSS an element's own stroke is drawn as: an outline, and where it lies against the edge. */
+function outlineCss(stroke: GraphicStroke, w: number, style: string): string {
+  const off = stroke.position === 'inside' ? -w : stroke.position === 'center' ? -w / 2 : 0;
+  return `outline: ${w}px ${style} ${stroke.color}; outlineOffset: ${round(off, 1)}px`;
+}
+
 /**
- * The CSS a shadow draws: one filter function of the chain.
+ * The CSS a shadow draws, and the property it is drawn in.
  *
- * **A shadow whose colour cannot be written draws nothing**: an empty CSS, which the plan leaves out.
+ * **A shadow is drawn in the channel it was read from** (M5, Q-M4-①): a shadow of a filter chain as a
+ * `drop-shadow(…)` of the chain, a shadow of a `text-shadow` as an item of that list, a shadow of a `box-shadow` as an
+ * item of that list. A shadow the model made itself (no channel) is drawn as a shadow of a filter chain.
+ *
+ * **A shadow whose colour cannot be written draws nothing**: no CSS, which the plan leaves out.
  */
-function shadowCss(shadow: GraphicShadow): string {
-  if (!colourOk(shadow.color)) return '';
-  return `drop-shadow(${round(shadow.x, 1)}px ${round(shadow.y, 1)}px ${round(Math.max(0, shadow.blur), 1)}px ${shadow.color})`;
+function shadowCss(shadow: GraphicShadow): { prop: string; value: string } | null {
+  if (!colourOk(shadow.color)) return null;
+  const x = round(shadow.x, 1);
+  const y = round(shadow.y, 1);
+  const blur = round(Math.max(0, shadow.blur), 1);
+  const channel = shadow.channel ?? 'filter';
+  if (channel === 'textShadow') return { prop: 'textShadow', value: `${x}px ${y}px ${blur}px ${shadow.color}` };
+  if (channel === 'boxShadow') return { prop: 'boxShadow', value: `${x}px ${y}px ${blur}px ${shadow.color}` };
+  return { prop: 'filter', value: `drop-shadow(${x}px ${y}px ${blur}px ${shadow.color})` };
 }
 
 /**
@@ -334,8 +381,8 @@ function shadowCss(shadow: GraphicShadow): string {
  * plan. The preview, the export and the write-back are compiled from the same plan, so they draw the same rings — and
  * none of them writes a value the document would refuse.
  */
-export function appearancePlan(appearance: GraphicAppearance, kind: AppearanceKind = 'shape'): AppearanceStep[] {
-  return compile(appearance, kind).steps;
+export function appearancePlan(appearance: GraphicAppearance, kind: AppearanceKind = 'shape', limits: AppearanceLimits = LEGACY_APPEARANCE_LIMITS): AppearanceStep[] {
+  return compile(appearance, kind, limits).steps;
 }
 
 /**
@@ -348,17 +395,12 @@ export function appearancePlan(appearance: GraphicAppearance, kind: AppearanceKi
  * ring between the first and the last). CSS paints the **first** item of a shadow list on top, and the rings are
  * concentric, so the earlier (inner) ring stays visible under the later (outer) one.
  */
-export function appearanceCss(appearance: GraphicAppearance, kind: AppearanceKind = 'shape'): AppearanceDeclaration[] {
-  return compile(appearance, kind).declarations;
+export function appearanceCss(appearance: GraphicAppearance, kind: AppearanceKind = 'shape', limits: AppearanceLimits = LEGACY_APPEARANCE_LIMITS): AppearanceDeclaration[] {
+  return compile(appearance, kind, limits).declarations;
 }
 
 /** The separator between the entries that share one property (a CSS property holds one value). */
 const JOIN = ', ';
-
-/** The length of the value a property holds once the entries that share it are joined into it. */
-function joinedLength(at: number, value: string, separator = JOIN): number {
-  return at === 0 ? value.length : at + separator.length + value.length;
-}
 
 /**
  * The compiled look: the steps that are drawn, and the declarations they draw.
@@ -367,13 +409,17 @@ function joinedLength(at: number, value: string, separator = JOIN): number {
  * the order of the entries nor about how many of them are drawn.
  *
  * **The entries that share a property are joined into one value** (the rings of a shape are one `box-shadow`, the
- * rings of words one `text-shadow`, the shadows one filter chain), and the joined value has to fit into the
- * document: a style's value may be at most `STYLE_VALUE_MAX` characters (`film-doc.mjs`'s own limit). The entries are
- * joined **as far as they fit**: an entry that does not fit is not drawn — and it does not take the entries after it
- * with it, a shorter one may still fit — so the picture is the same in the preview, in the export and in the written
- * document, and the written document always opens.
+ * rings of words one `text-shadow`, the shadows of a filter chain one chain), and the joined value has to fit into the
+ * document: a style's value may be at most `limits.value` characters. The entries are joined **as far as they fit**: an
+ * entry that does not fit is not drawn — and it does not take the entries after it with it, a shorter one may still
+ * fit — so the picture is the same in the preview, in the export and in the written document, and the written document
+ * always opens.
+ *
+ * **A shadow is drawn in its own channel** (M5, Q-M4-①): the shadows of a filter chain are one `filter`, the shadows
+ * of a `text-shadow` one `text-shadow`, the shadows of a `box-shadow` one `box-shadow` — each list joined with a comma,
+ * the filter chain with a space.
  */
-function compile(appearance: GraphicAppearance, kind: AppearanceKind): {
+function compile(appearance: GraphicAppearance, kind: AppearanceKind, limits: AppearanceLimits): {
   steps: AppearanceStep[];
   declarations: AppearanceDeclaration[];
   /** the strokes and the shadows that were not drawn because they did not fit into the document */
@@ -383,10 +429,16 @@ function compile(appearance: GraphicAppearance, kind: AppearanceKind): {
 } {
   const steps: AppearanceStep[] = [];
   const declarations: AppearanceDeclaration[] = [];
-  /* the length of the value each property holds at the moment */
-  const lengths = new Map<string, number>();
-  const shadows: string[] = [];
-  let filterLength = 0;
+  /* the value each property holds at the moment, and how long it is */
+  const values = new Map<string, { value: string; length: number }>();
+  /* the separator between the entries that share one property: a filter chain is joined by a space, a shadow list by a comma */
+  const separatorOf = (prop: string) => (prop === 'filter' ? ' ' : JOIN);
+  const join = (prop: string, value: string) => {
+    const at = values.get(prop);
+    if (!at) return { value, length: value.length };
+    const separator = separatorOf(prop);
+    return { value: `${at.value}${separator}${value}`, length: at.length + separator.length + value.length };
+  };
   let drawnStrokes = 0;
   let leftStrokes = 0;
   let leftShadows = 0;
@@ -403,13 +455,13 @@ function compile(appearance: GraphicAppearance, kind: AppearanceKind): {
     /* the stroke is drawn only if every property it writes fits into the document */
     let fits = true;
     for (const part of parts) {
-      if (joinedLength(lengths.get(part.prop) ?? 0, part.value) > STYLE_VALUE_MAX) { fits = false; break; }
+      if (join(part.prop, part.value).length > limits.value) { fits = false; break; }
     }
     /* a stroke that does not fit is not drawn — and it does not take the ones after it with it: the next stroke may
        be shorter, and it is drawn when it fits. The first stroke that is drawn is the element's own, so a stroke that
        does not fit in that place lets the next one take it */
     if (!fits) { leftStrokes += 1; continue; }
-    for (const part of parts) lengths.set(part.prop, joinedLength(lengths.get(part.prop) ?? 0, part.value));
+    for (const part of parts) values.set(part.prop, join(part.prop, part.value));
     steps.push({ kind: 'stroke', index, css });
     drawnStrokes += 1;
   }
@@ -420,15 +472,14 @@ function compile(appearance: GraphicAppearance, kind: AppearanceKind): {
     const css = shadowCss(shadow);
     /* a shadow whose colour cannot be written draws nothing */
     if (!css) { badColour += 1; continue; }
-    const length = joinedLength(filterLength, css, ' ');
+    const joined = join(css.prop, css.value);
     /* a shadow that does not fit is not drawn, and it does not take the ones after it with it */
-    if (length > STYLE_VALUE_MAX) { leftShadows += 1; continue; }
-    filterLength = length;
-    shadows.push(css);
-    steps.push({ kind: 'shadow', index, css });
+    if (joined.length > limits.value) { leftShadows += 1; continue; }
+    values.set(css.prop, joined);
+    steps.push({ kind: 'shadow', index, css: `${css.prop}: ${css.value}` });
   }
 
-  /* the declarations: the strokes' own properties in the order they are met, and the filter chain at the end */
+  /* the declarations: the strokes' own properties in the order they are met, then the shadows' own properties */
   for (const step of steps) {
     if (step.kind === 'shadow') continue;
     for (const { prop, value } of declarationsOf(step.css)) {
@@ -437,7 +488,9 @@ function compile(appearance: GraphicAppearance, kind: AppearanceKind): {
       else declarations[at] = { prop, value: `${declarations[at]!.value}${JOIN}${value}` };
     }
   }
-  if (shadows.length) declarations.push({ prop: 'filter', value: shadows.join(' ') });
+  for (const [prop, value] of values) {
+    if (!declarations.some((one) => one.prop === prop)) declarations.push({ prop, value: value.value });
+  }
   return { steps, declarations, left: { strokes: leftStrokes, shadows: leftShadows }, badColour };
 }
 
@@ -445,19 +498,19 @@ function compile(appearance: GraphicAppearance, kind: AppearanceKind): {
  * Why some of the look was not drawn: the entries that do not fit into the document, and the entries whose colour
  * cannot be written.
  *
- * The rings of a look share one property, and a style's value may be at most `STYLE_VALUE_MAX` characters
- * (`film-doc.mjs`'s own limit), so a look with many rings has more rings than the document can hold: the ones that do
- * not fit are not drawn — in the preview, in the export and in the write-back alike. A colour that cannot be written
- * into a declaration (one that carries a `;`, or one that is not text at all) is not drawn either.
+ * The rings of a look share one property, and a style's value may be at most `limits.value` characters (the old
+ * channel's 2000, the scene channel's 16384), so a look with many rings has more rings than the document can hold: the
+ * ones that do not fit are not drawn — in the preview, in the export and in the write-back alike. A colour that cannot
+ * be written into a declaration (one that carries a `;`, or one that is not text at all) is not drawn either.
  */
-export function appearanceNotes(appearance: GraphicAppearance, kind: AppearanceKind = 'shape'): string[] {
-  const plan = compile(appearance, kind);
+export function appearanceNotes(appearance: GraphicAppearance, kind: AppearanceKind = 'shape', limits: AppearanceLimits = LEGACY_APPEARANCE_LIMITS): string[] {
+  const plan = compile(appearance, kind, limits);
   const notes: string[] = [];
   if (plan.left.strokes) {
-    notes.push(`The look has strokes that do not fit into the document (a style's value may be at most ${STYLE_VALUE_MAX} characters): ${plan.left.strokes} of them are not drawn.`);
+    notes.push(`The look has strokes that do not fit into the document (a style's value may be at most ${limits.value} characters): ${plan.left.strokes} of them are not drawn.`);
   }
   if (plan.left.shadows) {
-    notes.push(`The look has shadows that do not fit into the document (a style's value may be at most ${STYLE_VALUE_MAX} characters): ${plan.left.shadows} of them are not drawn.`);
+    notes.push(`The look has shadows that do not fit into the document (a style's value may be at most ${limits.value} characters): ${plan.left.shadows} of them are not drawn.`);
   }
   if (plan.badColour) {
     notes.push(`The look has ${plan.badColour} entries whose colour cannot be written into the document: they are not drawn.`);
@@ -491,6 +544,6 @@ function declarationsOf(css: string): { prop: string; value: string }[] {
  * style's value may be at most `STYLE_VALUE_MAX` characters), so the export draws the same rings as the preview and
  * as the written document.
  */
-export function exportSteps(appearance: GraphicAppearance, kind: AppearanceKind = 'shape'): AppearanceStep[] {
-  return appearancePlan(appearance, kind);
+export function exportSteps(appearance: GraphicAppearance, kind: AppearanceKind = 'shape', limits: AppearanceLimits = LEGACY_APPEARANCE_LIMITS): AppearanceStep[] {
+  return appearancePlan(appearance, kind, limits);
 }

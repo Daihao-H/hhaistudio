@@ -124,10 +124,14 @@ export function textStyle(props: TextProps): Record<string, string> {
  * The old structure's text, read into the scene model: the words, and the properties the layer's own CSS stated.
  * **Nothing is invented** — a layer that said nothing about its spacing keeps nothing about it, so the page's own
  * spacing still draws it.
+ *
+ * **A layer whose words were cleared keeps them cleared** (M5): an entry that holds `text: ""` says the person emptied
+ * the layer, which is not the same as an entry that says nothing about words. The model holds an empty text for the
+ * first and no text for the second, so writing the scene back does not let the page's own words come back.
  */
 export function upgradeText(old: { text?: string; style?: Record<string, string | number> }): TextProps | undefined {
   const content = typeof old.text === 'string' ? old.text : '';
-  if (!content && !old.style) return undefined;
+  if (old.text === undefined && !old.style) return undefined;
   return textPropsOf(old.style, content);
 }
 

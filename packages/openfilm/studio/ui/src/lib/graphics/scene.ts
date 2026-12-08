@@ -11,6 +11,7 @@
  */
 import type { Transform } from '../animation/types.ts';
 import type { PlacedStroke, Shadow } from '../clip-look.ts';
+import type { OverrideAnim } from '../film-overrides.ts';
 
 export type GraphicLayerType = 'text' | 'shape' | 'image' | 'group';
 
@@ -52,12 +53,33 @@ export interface GraphicTarget {
 export interface GraphicStroke extends PlacedStroke {
   /** A stroke that is switched off is kept in the array but drawn as nothing (so it can be switched on again). */
   enabled?: boolean;
+  /**
+   * The channel the stroke was read from — the CSS it is drawn in (M5, Q-M4-①).
+   *
+   * **A stroke is drawn in the channel it came from.** A stroke read from a `border` is drawn as a `border` again (a
+   * border is part of the box and an outline is not — swapping them changes the picture), a stroke read from an
+   * `outline` is drawn as an outline, and the stroke of the words themselves (`-webkit-text-stroke`) as that.
+   *
+   * A stroke the model made itself has no channel: it is drawn as the layer's own stroke when it is the first one
+   * drawn, and as a ring around it after that.
+   */
+  channel?: 'text' | 'outline' | 'border';
 }
 
 /** One shadow of a layer's look: the shadow itself, and whether it is drawn. */
 export interface GraphicShadow extends Shadow {
   /** A shadow that is switched off is kept in the array but drawn as nothing. */
   enabled?: boolean;
+  /**
+   * The channel the shadow was read from — the CSS it is drawn in (M5, Q-M4-①).
+   *
+   * A shadow of a filter chain (`drop-shadow(…)`) is drawn as a filter again, a shadow of a `text-shadow` as a
+   * `text-shadow`, a shadow of a `box-shadow` as a `box-shadow`: the three are drawn in different places (the first
+   * after the alpha, the second per glyph, the third behind the box), so swapping them changes the picture.
+   *
+   * A shadow the model made itself has no channel: it is drawn as a shadow of a filter chain.
+   */
+  channel?: 'filter' | 'textShadow' | 'boxShadow';
 }
 
 /** One layer's look: one fill, any number of strokes and shadows, painted in array order. */
@@ -110,6 +132,22 @@ export interface GraphicLayer {
   styleRef?: string;
   responsive?: GraphicResponsive;
   templateBindings?: TemplateParamBinding[];
+  /**
+   * The animation of the element itself (M5, Q-M4-⑨): the channels it moves by, and the keys of each.
+   *
+   * **The model holds it now**, so a layer that is read and written back keeps its motion: before, the animation
+   * lived only in the document's entry for the layer and the model did not know of it, so a layer that was read,
+   * changed and written back lost its movement.
+   */
+  anim?: OverrideAnim;
+  /**
+   * The attributes of the element itself (M5, Q-M4-⑨): the ones that describe it (`class`, `aria-label`, `title`, a
+   * `data-*` of its own), `null` meaning the attribute is taken off.
+   *
+   * **The name of the layer and the name of the look it wears are not here** — the model owns those two (`name` and
+   * `styleRef`), and they are written onto the element as their own attributes.
+   */
+  attrs?: Record<string, string | null>;
 }
 
 export interface GraphicScene {
