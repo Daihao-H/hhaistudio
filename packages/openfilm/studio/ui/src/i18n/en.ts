@@ -4659,7 +4659,6 @@ export const en = {
     page: {
       title: 'AI features',
       hint: 'Choose a card on the left and write what you want in the middle; what is made lands in this project.',
-      previewPlaceholder: 'The big preview arrives in the next stage. What you make is listed under "My creations" until then.',
       resizeCatalog: 'Resize the column of cards',
       resizePreview: 'Resize the input and the preview',
     },
@@ -4738,11 +4737,11 @@ export const en = {
       empty: 'No workflow imported yet',
       delete: 'Remove',
       check: 'Dependency check',
-      checkNotYet: 'The dependency check arrives in the next stage.',
     },
     creations: {
       empty: 'Nothing has been made yet: what you generate is listed here.',
-      placeholder: 'The comparison slider arrives with the next stage.',
+      placeholder: 'Pick "Compare with this" to see two results one over the other.',
+      compare: 'Compare with this',
     },
     input: {
       prompt: 'What to make',
@@ -4772,7 +4771,9 @@ export const en = {
     sparkle: {
       label: 'The prompt assistant',
       busy: 'Working…',
-      notConnected: 'The prompt assistant is not connected yet.',
+      notConnected: 'This Studio has no prompt assistant: it is an older one.',
+      noModel: 'The prompt assistant has no model yet: choose one in Settings → Prompt assistant.',
+      noKey: 'That service has no key yet: add it in Settings → Services.',
       failed: 'The prompt assistant did not answer.',
     },
     expand: {
@@ -4788,7 +4789,7 @@ export const en = {
       use: 'Use the translation',
       cancel: 'Cancel',
       notConfigured: 'No translation model is set yet: choose one in Settings → Models first.',
-      notConnected: 'The prompt assistant is not connected yet.',
+      notConnected: 'This Studio has no prompt assistant: it is an older one.',
     },
     submit: {
       submit: 'Generate',
@@ -4807,7 +4808,7 @@ export const en = {
       timeout: 'It did not finish',
       noCard: 'Choose a card first',
       noPrompt: 'Write what you want to make first',
-      retryNotYet: 'Running a task again is not connected yet.',
+      retryNotYet: 'This Studio cannot run a task again: it is an older one.',
     },
     /* the prompt assistant (Settings › Prompt assistant, 方案一 C25): which model does each job */
     assistant: {
@@ -4823,7 +4824,7 @@ export const en = {
       localGroup: 'The three local backends',
       localHint: 'They run on this computer. Their address is theirs to keep; this page only says which one is used.',
       localOnly: 'On this computer',
-      notConnected: 'The prompt assistant is not connected to a server yet: the models above are kept, but nothing runs until it is.',
+      notConnected: 'The assistant uses the model picked above; without one it says which one is missing.',
     },
     /* the skills (Settings › Skills, 方案一 C25b): which skill writes a better prompt for which kind of media */
     skills: {
@@ -4842,7 +4843,7 @@ export const en = {
       auto: 'Let it pick one',
       none: 'Do without one',
       chooseHint: 'The skill that writes a better prompt for this kind of media.',
-      notConnected: 'The skills are not connected to a server yet: what is picked here is kept, but nothing runs until it is.',
+      notConnected: 'The skills are yours: what is picked here goes with every request.',
     },
     /* the prompts this person keeps (the library's prompt kind, 方案一 C26) */
     prompts: {

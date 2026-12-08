@@ -4199,7 +4199,6 @@ export const es: Words = {
     page: {
       title: 'Funciones de IA',
       hint: 'Elige una tarjeta a la izquierda y escribe lo que quieres en el centro; lo que sale acaba en este proyecto.',
-      previewPlaceholder: 'La vista grande llega en la próxima etapa. Lo que hagas aparece en «Mis creaciones» hasta entonces.',
       resizeCatalog: 'Cambiar el ancho de la columna de tarjetas',
       resizePreview: 'Cambiar la proporción entre la entrada y la vista previa',
     },
@@ -4278,11 +4277,11 @@ export const es: Words = {
       empty: 'Todavía no has importado ningún flujo',
       delete: 'Quitar',
       check: 'Revisar dependencias',
-      checkNotYet: 'La revisión de dependencias llega en la próxima etapa.',
     },
     creations: {
       empty: 'Todavía no hay nada hecho: lo que generes aparecerá aquí.',
-      placeholder: 'El comparador llega con la próxima etapa.',
+      placeholder: 'Elige «Comparar con esta» para ver dos resultados superpuestos.',
+      compare: 'Comparar con esta',
     },
     input: {
       prompt: 'Qué quieres',
@@ -4312,7 +4311,9 @@ export const es: Words = {
     sparkle: {
       label: 'El asistente de prompts',
       busy: 'Trabajando…',
-      notConnected: 'El asistente de prompts todavía no está conectado.',
+      notConnected: 'Este Studio no tiene asistente de prompts: es uno viejo.',
+      noModel: 'El asistente de prompts no tiene modelo todavía: elige uno en Ajustes → Asistente de prompts.',
+      noKey: 'Ese servicio no tiene clave todavía: añádela en Ajustes → Servicios.',
       failed: 'El asistente de prompts no respondió.',
     },
     expand: {
@@ -4328,7 +4329,7 @@ export const es: Words = {
       use: 'Usar la traducción',
       cancel: 'Cancelar',
       notConfigured: 'Todavía no hay un modelo de traducción: elige uno en Ajustes → Modelos.',
-      notConnected: 'El asistente de prompts todavía no está conectado.',
+      notConnected: 'Este Studio no tiene asistente de prompts: es uno viejo.',
     },
     submit: {
       submit: 'Generar',
@@ -4347,7 +4348,7 @@ export const es: Words = {
       timeout: 'No terminó',
       noCard: 'Elige primero una tarjeta',
       noPrompt: 'Escribe primero qué quieres hacer',
-      retryNotYet: 'Repetir una tarea todavía no está conectado.',
+      retryNotYet: 'Este Studio no puede repetir una tarea: es uno viejo.',
     },
     /* el asistente de prompts, las habilidades y los prompts (方案一 C24–C26), y la vista previa y los resultados (C19–C21) */
     assistant: {
@@ -4363,7 +4364,7 @@ export const es: Words = {
       localGroup: 'Los tres backends locales',
       localHint: 'Se ejecutan en este ordenador. Su dirección es cosa suya; esta página solo dice cuál se usa.',
       localOnly: 'En este ordenador',
-      notConnected: 'El asistente de prompts todavía no está conectado a un servidor: los modelos de arriba se guardan, pero nada se ejecuta hasta que lo esté.',
+      notConnected: 'El asistente usa el modelo elegido arriba; sin ninguno, dice cuál falta.',
     },
     skills: {
       intro: 'Una habilidad puede escribir un prompt mejor para un tipo de contenido. Di cuál lo hace, o deja que elija una, o prescinde de ella.',
@@ -4381,7 +4382,7 @@ export const es: Words = {
       auto: 'Deja que elija una',
       none: 'Sin ninguna',
       chooseHint: 'La habilidad que escribe un prompt mejor para este tipo de contenido.',
-      notConnected: 'Las habilidades todavía no están conectadas a un servidor: lo que se elija aquí se guarda, pero nada se ejecuta hasta que lo estén.',
+      notConnected: 'Las habilidades son tuyas: lo que elijas aquí va con cada petición.',
     },
     prompts: {
       all: 'Todos los prompts',

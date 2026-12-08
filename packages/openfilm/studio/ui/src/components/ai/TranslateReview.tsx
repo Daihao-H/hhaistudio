@@ -3,8 +3,8 @@
  * the translation is used only when it is taken. A translation model that is not set says so, and the page says
  * where to set one.
  *
- * The assistant itself is not written yet (方案一 组 E): the page says that plainly rather than showing a
- * translation that was never made.
+ * The assistant is written (方案一 组 E; studio/server/ai/prompt.mjs): when it refuses, the page says why rather than
+ * showing a translation that was never made.
  */
 import React from 'react';
 import { createPortal } from 'react-dom';

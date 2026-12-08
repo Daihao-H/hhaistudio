@@ -58,9 +58,16 @@ test('the strip of results: every result carries the three places it may be put'
   assert.match(strip, /data-ai-deliver-error=/);
 });
 
-test('the three deliveries are apart: each has its own catch, so one that fails leaves the other two alone', () => {
-  const catches = strip.match(/catch\s*\(/g) ?? [];
-  assert.ok(catches.length >= 3, `each delivery catches on its own (${catches.length} catches)`);
+test('the three deliveries are apart: each has its own try/catch, and each error belongs to its own target', () => {
+  /* three handlers, three try blocks, three catch blocks —— not one shared path that could swallow them all */
+  const handlers = strip.match(/const to(Canvas|Timeline|Library) = async \(made: CanvasMade\) => \{/g) ?? [];
+  assert.equal(handlers.length, 3, 'the three deliveries are three handlers');
+  assert.equal((strip.match(/\btry \{/g) ?? []).length, 3, 'each delivery has its own try');
+  assert.equal((strip.match(/\bcatch \(/g) ?? []).length, 3, 'each delivery has its own catch');
+  /* and the state of each one is keyed by its own target: one that fails does not touch the other two */
+  for (const target of ['canvas', 'timeline', 'library']) {
+    assert.ok(strip.includes(`|${target}\``), `the state of ${target} is its own`);
+  }
   /* the three places are told apart by the page, not by one shared call */
   assert.match(strip, /'canvas'/);
   assert.match(strip, /'timeline'/);

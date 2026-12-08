@@ -136,7 +136,7 @@ export interface RepairPlan { planId: string; steps: RepairStep[]; warnings: str
 export interface RepairJobStep { kind: string; state: 'done' | 'needs-manual' | 'failed' | 'notice'; detail: string }
 /** The repair as it goes: 'partial' means some steps are the person's to do (that is said, not hidden). */
 export interface RepairJob { jobId: string; planId?: string; state: 'queued' | 'running' | 'done' | 'partial' | 'failed'; steps: RepairJobStep[]; error?: string; at?: number }
-/** Where a clip can be cut by what is heard or seen in it (the detection itself is not written yet). */
+/** Where a clip can be cut by what is heard or seen in it (the detection is `src/detect-cuts.mjs`, read by the server's `ai/cuts.mjs`). */
 export interface CutPreview {
   taskId: string;
   mode: 'shots' | 'breaths' | 'beats' | 'bars';
@@ -148,7 +148,7 @@ export interface CutPreview {
 export interface PromptAsset { id: string; title?: string; content: string; tags: string[]; favorite: boolean; created: number; updated: number }
 /**
  * Which model does each prompt job (方案一 组 E): the person's own settings, read from where they already are
- * (Settings → Models), never a key. The server's side of this is not written yet.
+ * (Settings → Models), never a key. The server's side of this is `studio/server/ai/prompt.mjs`.
  */
 export interface AIPromptConfig {
   optimize: { provider: 'api' | 'comfy-qwen' | 'ollama'; modelId?: string; baseUrl?: string };
@@ -668,9 +668,13 @@ export const api = {
   aiRetryTask: (taskId: string, body: { inputs: Record<string, unknown>; platform?: string; refs?: string[] }) => call<{ taskId: string }>(
     `ai/tasks/${encodeURIComponent(taskId)}/retry`, { method: 'POST', json: body },
   ),
-  /* ── the prompt assistant (方案一 组 E): the server's side comes in the next stage, so these answer 404 until
-       then — the page says the assistant is not connected yet rather than pretending it worked ── */
+  /* ── the prompt assistant (方案一 组 E; studio/server/ai/prompt.mjs): the server answers with a code, and the page
+       says that — no model, no key, or a service that cannot be reached ── */
   aiPromptConfig: () => call<AIPromptConfig>('ai/prompt/config'),
+  /** write the shape itself (方案一 §2.6 的 PUT): the settings page keeps ids in prefs instead, and the server reads those */
+  aiPromptConfigSave: (body: { optimize?: { provider: string; modelId?: string; baseUrl?: string } | null; translate?: { provider: string; modelId?: string; baseUrl?: string } | null; vision?: { modelId?: string } | null }) => call<AIPromptConfig>(
+    'ai/prompt/config', { method: 'PUT', json: body },
+  ),
   aiPromptOptimize: (body: { text: string; media: MediaKind }) => call<{ text: string; via: string }>(
     'ai/prompt/optimize', { method: 'POST', json: body },
   ),

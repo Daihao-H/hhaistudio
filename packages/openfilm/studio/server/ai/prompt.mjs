@@ -28,6 +28,10 @@
  * 拒绝码：no-such-api(404)、bad-request(400)、no-prompt-model(400)、no-key(400)、unknown-provider(400)、
  *         config-too-long(400)、no-project(404)、balance(402)、provider-unavailable(502)、provider-failed(502)、
  *         empty-answer(502)。
+ *
+ * **页面那边存的是一个 id，服务端读它**：resolveConfig 把 prefs 里那三格读成「这一次用哪个服务、哪个模型、哪个
+ * 地址」——服务 id 从它自己的清单里取模型，本地后端问它自己要，应用里自己的模型（密钥在应用里）服务端看不到，
+ * 如实说没配模型，不假装。
  */
 
 import { readFile } from 'node:fs/promises';
@@ -107,6 +111,126 @@ export function readConfig(prefs = {}) {
 }
 
 /**
+ * 服务自己的模型清单里，那个人为这个动作选的那个（没有就用它的第一个）。
+ * @param {{ id: string, models?: Record<string, { id: string }[]> } | null} provider
+ * @param {any} settings @param {string} verb
+ * @returns {string | null}
+ */
+const modelOf = (provider, settings, verb) => {
+  const list = provider?.models?.[verb] ?? [];
+  if (!list.length) return null;
+  const wanted = settings?.model?.[verb];
+  return list.find((m) => m.id === wanted)?.id ?? list[0]?.id ?? null;
+};
+
+/**
+ * 那些 provider：动态要（那个模块拉进来的东西不少），测试可以给一份假的。
+ * @param {{ providers?: any[] }} deps
+ * @returns {Promise<any[]>}
+ */
+/** @type {any[] | null} */
+let providerList = null;
+/** @param {{ providers?: any[] }} deps */
+const providersOf = async (deps) => {
+  if (deps.providers) return deps.providers;
+  if (!providerList) {
+    const mod = await import('../providers/index.mjs');
+    providerList = mod.listProviders();
+  }
+  return providerList;
+};
+
+/**
+ * 本地后端自己说的模型（它没有别的清单）：问它要，它说的第一个就是。
+ * @param {string} base @param {{ fetchImpl?: typeof fetch }} deps
+ * @returns {Promise<string | null>}
+ */
+async function firstModelAt(base, deps) {
+  const doFetch = deps.fetchImpl ?? fetch;
+  try {
+    const res = await doFetch(`${base.replace(/\/+$/, '')}/models`, { method: 'GET', signal: AbortSignal.timeout(10_000) });
+    if (!res.ok) return null;
+    const body = await res.json().catch(() => null);
+    const list = Array.isArray(body?.data) ? body.data : Array.isArray(body?.models) ? body.models : [];
+    for (const one of list) {
+      const id = typeof one?.id === 'string' ? one.id : typeof one?.name === 'string' ? one.name : '';
+      if (id) return id;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * 一个动作这一次用哪一组：服务、模型、地址（地址是那个人自己配的那个，没有就是服务自己的默认那个）。
+ * @typedef {{ provider: string, modelId: string | null, baseUrl: string | null }} Target
+ * @typedef {{ optimize: Target | null, translate: Target | null, vision: Target | null }} ResolvedConfig
+ */
+
+/**
+ * prefs 里那一个 id → 这一次用哪个服务、哪个模型、哪个地址。
+ *
+ * 页面那边存的就是一个 **id**（设置 → 提示词助手那一节：那个人的服务、或者本地后端、或者他在应用里配的
+ * 自己的模型）。这里把它读成服务端真的能用的那一组：
+ *   · 一段 JSON（PUT /api/ai/prompt/config 写进来的）：照着它来；
+ *   · 服务 id（openai / openrouter）：模型从它自己的清单里取（那个人选的那个，没有就它第一个），地址从上面那张表取；
+ *   · 本地后端（ollama / lmstudio）：地址是它默认的那个，模型是问它自己要的；
+ *   · 应用里自己的模型（byok）：**服务端看不到它**（密钥在应用里）—— 如实说没配模型，不假装。
+ *
+ * null：服务端用不了它。
+ * @param {string} raw
+ * @param {{ providers: any[], settings: any, fetchImpl?: typeof fetch }} ctx
+ * @returns {Promise<Target | null>}
+ */
+async function resolveSlot(raw, ctx) {
+  /* 一段 JSON（PUT 写进来的）：照着它来 */
+  try {
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      /** @type {Record<string, string>} */
+      const out = {};
+      for (const [key, value] of Object.entries(parsed)) if (typeof value === 'string' && value.trim()) out[key] = value.trim();
+      /* 只有视觉投影器那一档可以不写服务（它多半跟语言模型同一个）：服务从另一档来 */
+      return { provider: out.provider ?? '', modelId: out.modelId ?? null, baseUrl: out.baseUrl ?? null };
+    }
+  } catch {
+    /* 不是 JSON：那就是一个 id */
+  }
+
+  const id = raw.trim();
+  const service = SERVICES[id];
+  const provider = ctx.providers.find((p) => p.id === id) ?? null;
+  if (!service && !provider) return null;
+  const modelId = modelOf(provider, ctx.settings, 'translate');
+  /* 地址是它自己的默认那个（via 里不写出来：那是「自己配的地址」那一栏） */
+  const baseUrl = null;
+  /* 本地后端没有清单：问它自己 */
+  if (!modelId && service?.local && service.base()) return { provider: id, modelId: await firstModelAt(service.base(), ctx), baseUrl };
+  return { provider: id, modelId, baseUrl };
+}
+
+/**
+ * prefs 里那三格 → 三个动作各自用哪一组。readConfig 读的是「写进去的样子」，这里读的是「真的能用的那一组」。
+ * @param {any} [prefs]
+ * @param {{ providers?: any[], settings?: any, keys?: { settings: () => any }, fetchImpl?: typeof fetch }} [deps]
+ * @returns {Promise<ResolvedConfig>}
+ */
+export async function resolveConfig(prefs = {}, deps = {}) {
+  const providers = await providersOf(deps);
+  const settings = deps.settings ?? (deps.keys?.settings ? await deps.keys.settings() : {});
+  const kept = prefs?.promptAssistant ?? {};
+  /** @type {{ optimize: any, translate: any, vision: any }} */
+  const out = { optimize: null, translate: null, vision: null };
+  for (const slot of /** @type {const} */ (['optimize', 'translate', 'vision'])) {
+    const raw = kept[slot];
+    if (typeof raw !== 'string' || !raw.trim()) continue;
+    out[slot] = await resolveSlot(raw.trim(), { providers, settings, fetchImpl: deps.fetchImpl });
+  }
+  return out;
+}
+
+/**
  * 一个槽（optimize / translate / vision）写回去时的那段 JSON 文本。
  * @param {Record<string, string> | null} value
  * @returns {string}
@@ -152,16 +276,17 @@ function slotOf(value, slot) {
 /**
  * 这个动作这一次用哪个服务、哪个模型、哪个地址。vision 落在 optimize 那一档上（视觉投影器多半跟语言模型
  * 同一个服务）；都没有，就是没配模型 —— 如实说。
- * @param {{ optimize: Record<string, string> | null, translate: Record<string, string> | null, vision: Record<string, string> | null }} config
+ * @param {ResolvedConfig} config
  * @param {'optimize' | 'translate' | 'vision'} slot
  * @returns {{ provider: string, modelId: string, baseUrl: string | null }}
  */
 function targetOf(config, slot) {
   const own = slot === 'vision' ? config.vision : config[slot];
   const other = config.optimize;
-  const provider = own?.provider ?? (slot === 'vision' ? other?.provider : undefined);
-  const modelId = own?.modelId ?? (slot === 'vision' ? other?.modelId : undefined);
-  const baseUrl = own?.baseUrl ?? (slot === 'vision' ? other?.baseUrl : undefined);
+  /* 视觉投影器多半跟语言模型同一个服务：那一档没写服务，就用另一档的 */
+  const provider = own?.provider || (slot === 'vision' ? other?.provider : undefined);
+  const modelId = own?.modelId || (slot === 'vision' ? other?.modelId : undefined);
+  const baseUrl = own?.baseUrl || (slot === 'vision' ? other?.baseUrl : undefined);
   if (!provider || !modelId) throw new HttpError(400, '提示词助手还没配模型：设置 → 提示词助手', { code: 'no-prompt-model' });
   const service = SERVICES[provider];
   if (!service) throw new HttpError(400, `不认识的服务 ${provider}`, { code: 'unknown-provider' });
@@ -288,7 +413,7 @@ export async function promptRoute(req, res, rest, deps = {}) {
     if (!text) throw new HttpError(400, '要优化的提示词呢', { code: 'bad-request' });
     const media = body.media === undefined ? 'image' : asText(body.media);
     if (!Object.keys(MEDIA_NAMES).includes(media)) throw new HttpError(400, 'media: 图片、视频还是音乐', { code: 'bad-request' });
-    const config = readConfig(prefs.read());
+    const config = await resolveConfig(prefs.read(), { ...deps, keys });
     const target = targetOf(config, 'optimize');
     /* 技能按这个项目找（找不着就只用这个人有的那些 —— 优化一句提示词不因为没有项目就不做） */
     const project = await rootOf(asText(body.projectId)).catch(() => null);
@@ -308,7 +433,7 @@ export async function promptRoute(req, res, rest, deps = {}) {
     if (!text) throw new HttpError(400, '要翻译的文字呢', { code: 'bad-request' });
     const targetLang = asText(body.targetLang);
     if (!targetLang) throw new HttpError(400, '要翻成哪种语言', { code: 'bad-request' });
-    const config = readConfig(prefs.read());
+    const config = await resolveConfig(prefs.read(), { ...deps, keys });
     const target = targetOf(config, 'translate');
     const messages = [
       { role: 'system', content: `你是提示词助手。把下面这段话翻译成${targetLang}。只回答译文本身，不要解释。` },
@@ -324,7 +449,7 @@ export async function promptRoute(req, res, rest, deps = {}) {
     if (refs.length > REFS_MAX) throw new HttpError(400, `参考图最多 ${REFS_MAX} 张`, { code: 'bad-request' });
     const media = body.media === undefined ? 'image' : asText(body.media);
     if (!Object.keys(MEDIA_NAMES).includes(media)) throw new HttpError(400, 'media: 图片、视频还是音乐', { code: 'bad-request' });
-    const config = readConfig(prefs.read());
+    const config = await resolveConfig(prefs.read(), { ...deps, keys });
     const target = targetOf(config, 'vision');
     const root = await rootOf(asText(body.projectId));
     const pictures = await Promise.all(refs.map((ref) => refToDataUri(ref, root)));

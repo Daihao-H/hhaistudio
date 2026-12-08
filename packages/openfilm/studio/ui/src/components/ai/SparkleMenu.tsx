@@ -3,8 +3,8 @@
  * does — improve it, or write one from the reference files. While the assistant is at work the star says so and
  * does not answer twice.
  *
- * The assistant itself is not written yet (方案一 组 E): the page says that plainly rather than pretending the
- * prompt was improved.
+ * The assistant is written (方案一 组 E; studio/server/ai/prompt.mjs): when it refuses, the page says why — no model,
+ * no key — rather than pretending the prompt was improved.
  */
 import React from 'react';
 import { ChevronDown, Sparkles } from 'lucide-react';

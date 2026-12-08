@@ -190,3 +190,45 @@ test('按媒体指定的 Skill，它的话进了这次的提问', async () => {
   const sent = JSON.parse(String(calls[0].init.body));
   assert.ok(sent.messages[0].content.includes('golden hour light'), '指定的那个 Skill 的话要进去');
 });
+
+/* 下面三条钉的是「页面那边存的就是一个 id」这件事：服务端要把它读成真的能用的那一组。 */
+
+test('页面存的是服务 id（openai），服务端真的拿它去问，模型从它自己的清单里取', async () => {
+  const { calls, fetchImpl } = spy();
+  const deps = {
+    prefs: prefsOf({ promptAssistant: { optimize: 'openai' } }),
+    keys: keysOf('sk-test'),
+    fetchImpl,
+    providers: [{ id: 'openai', models: { translate: [{ id: 'gpt-4o-mini' }] } }],
+  };
+  const done = await call(deps, 'POST', 'prompt/optimize', { text: 'a cat', media: 'image' });
+  assert.equal(done.status, 200);
+  assert.equal(done.body.via, 'openai/gpt-4o-mini');
+  assert.equal(calls.length, 1, '只问一次');
+  assert.equal(calls[0].url, 'https://api.openai.com/v1/chat/completions');
+  assert.equal(JSON.parse(String(calls[0].init.body)).model, 'gpt-4o-mini');
+});
+
+test('本地后端（ollama）：地址是它默认的那个，模型是问它自己要来的', async () => {
+  const calls = [];
+  const fetchImpl = async (/** @type {string} */ url) => {
+    calls.push(url);
+    const body = url.endsWith('/models') ? { data: [{ id: 'qwen3' }] } : { choices: [{ message: { content: '改写之后的提示词' } }] };
+    return new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } });
+  };
+  const deps = { prefs: prefsOf({ promptAssistant: { optimize: 'ollama' } }), keys: keysOf(''), fetchImpl, providers: [] };
+  const done = await call(deps, 'POST', 'prompt/optimize', { text: 'a cat', media: 'image' });
+  assert.equal(done.status, 200);
+  assert.equal(done.body.via, 'ollama/qwen3');
+  assert.equal(calls[0], 'http://127.0.0.1:11434/v1/models', '先问它自己有什么模型');
+  assert.equal(calls[1], 'http://127.0.0.1:11434/v1/chat/completions');
+});
+
+test('应用里自己的模型（密钥在应用里），服务端看不到它，如实说没配模型，一次也不问', async () => {
+  const { calls, fetchImpl } = spy();
+  const deps = { prefs: prefsOf({ promptAssistant: { optimize: 'byok-my-own-model' } }), keys: keysOf('sk-test'), fetchImpl, providers: [] };
+  const done = await call(deps, 'POST', 'prompt/optimize', { text: 'a cat', media: 'image' });
+  assert.equal(done.status, 400);
+  assert.equal(done.error?.extra?.code, 'no-prompt-model');
+  assert.equal(calls.length, 0);
+});

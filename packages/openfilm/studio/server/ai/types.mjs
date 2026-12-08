@@ -25,19 +25,21 @@
  *   inputsHash: string, refsHash: string, batch: BatchSpec, expiresAt: number, used: boolean }} RunToken
  */
 /**
- * What a workflow needs that this computer has not got (方案二 D-R4). The check that fills it is not written yet.
+ * What a workflow needs that this computer has not got (方案二 D-R4). The check that fills it is written: `ai/repair.mjs`
+ * inspects a workflow and says what is missing (offline by default: only what is installed here is compared).
  * @typedef {{ missingNodes: Array<{ name: string, source: 'workflow-meta' | 'builtin-map' | 'manager-index' | 'package-name', repo?: string, cnrId?: string, alreadyInstalled?: boolean }>,
  *   missingModels: Array<{ fileName: string, url?: string, source: 'workflow-meta' | 'curated' | 'manifest', localSimilar?: { path: string, name: string, size: number, reason: string } }>,
  *   unsupportedApiNodes: string[], notice?: string, indexStatus: { cachedAt: number | null, sources: string[] } }} DepReport
  */
 /**
  * The steps that put right what a DepReport found (方案二 D-R4). `pip-requirements` is only ever shown, never run;
- * a local model that will do (`bind-local-model`) comes before any download. The plan itself is not written yet.
+ * a local model that will do (`bind-local-model`) comes before any download. The plan is written: `ai/repair.mjs` puts the
+ * steps in order, and only `bind-local-model` is ever run by the server.
  * @typedef {{ planId: string, steps: Array<{ kind: 'install-node', repo: string, name: string } | { kind: 'pip-requirements', file: string } | { kind: 'bind-local-model', from: string, to: string } | { kind: 'download-model', url: string, dest: string, mirror: 'netdisk' | 'modelscope' | 'huggingface' } | { kind: 'restart-comfy' }>, warnings: string[] }} RepairPlan
  */
 /**
- * Where a clip can be cut by what is seen or heard in it (方案二 D-R5). The detection is not written yet; applied, its
- * cuts become the timeline's own `split` ops.
+ * Where a clip can be cut by what is seen or heard in it (方案二 D-R5). The detection is written (`src/detect-cuts.mjs`,
+ * read by `ai/cuts.mjs`); applied, its cuts become the timeline's own `split` ops.
  * @typedef {{ taskId: string, mode: 'shots' | 'breaths' | 'beats' | 'bars', cuts: Array<{ at: number, source: 'scene' | 'silence' | 'beat' | 'bar', confidence?: number }>, elapsedMs: number, engine: 'ffmpeg-native' }} CutPreview
  */
 

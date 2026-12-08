@@ -4654,7 +4654,6 @@ export const zhCN: Words = {
     page: {
       title: 'AI 功能',
       hint: '左边挑一张卡片，中间写下想做什么；做出来的东西会落进这个工程。',
-      previewPlaceholder: '右边的大预览在下一阶段补上；在此之前，做出来的东西先列在「我的创作」里。',
       resizeCatalog: '调整卡片栏的宽度',
       resizePreview: '调整输入区与预览区的比例',
     },
@@ -4733,11 +4732,11 @@ export const zhCN: Words = {
       empty: '还没有导入工作流',
       delete: '删除',
       check: '依赖体检',
-      checkNotYet: '依赖体检在下一阶段补上。',
     },
     creations: {
       empty: '还没做出东西：生成的结果会列在这里。',
-      placeholder: '前后对比滑杆在下一阶段补上。',
+      placeholder: '点「对比这张」，两个结果叠着看。',
+      compare: '对比这张',
     },
     input: {
       prompt: '想做什么',
@@ -4767,7 +4766,9 @@ export const zhCN: Words = {
     sparkle: {
       label: '提示词助手',
       busy: '正在处理…',
-      notConnected: '提示词助手还没接入。',
+      notConnected: '这个 Studio 没有提示词助手：它是个旧版本。',
+      noModel: '提示词助手还没有模型：先在 设置 → 提示词助手 里选一个。',
+      noKey: '那个服务还没有密钥：先在 设置 → 服务 里添上。',
       failed: '提示词助手没有回答。',
     },
     expand: {
@@ -4783,7 +4784,7 @@ export const zhCN: Words = {
       use: '使用译文',
       cancel: '取消',
       notConfigured: '还没有设置翻译模型：先在「设置 → 模型」里选一个。',
-      notConnected: '提示词助手还没接入。',
+      notConnected: '这个 Studio 没有提示词助手：它是个旧版本。',
     },
     submit: {
       submit: '生成',
@@ -4802,7 +4803,7 @@ export const zhCN: Words = {
       timeout: '没有跑完',
       noCard: '先挑一张卡片',
       noPrompt: '先写下想做什么',
-      retryNotYet: '把一个任务重跑一遍，还没接上。',
+      retryNotYet: '这个 Studio 不能把一个任务重跑一遍：它是个旧版本。',
     },
     /* 提示词助手、技能、提示词库（方案一 C24–C26）与预览和结果（C19–C21） */
     assistant: {
@@ -4818,7 +4819,7 @@ export const zhCN: Words = {
       localGroup: '三个本地后端',
       localHint: '它们跑在这台电脑上。地址是它们自己的事；这一页只说用哪一个。',
       localOnly: '本机',
-      notConnected: '提示词助手还没接上服务：上面的模型先存着，接上之前什么也不跑。',
+      notConnected: '助手用的是上面挑的那个模型；没有挑的时候，它会说是哪一个没有。',
     },
     skills: {
       intro: '一个技能可以给某一种东西写出更好的提示词。说清用哪个技能，或让它自己挑，或不用。',
@@ -4836,7 +4837,7 @@ export const zhCN: Words = {
       auto: '让它自己挑',
       none: '不用',
       chooseHint: '给这一种东西写更好提示词的技能。',
-      notConnected: '技能还没接上服务：这里挑的先存着，接上之前什么也不跑。',
+      notConnected: '技能是你自己的：这里挑的，每一次请求都带着它。',
     },
     prompts: {
       all: '全部提示词',

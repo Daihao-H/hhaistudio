@@ -103,7 +103,7 @@ export function aiEventReduce(state: AIPageState, event: FolderEvent): AIPageSta
 
 /**
  * The cards of one tab (C07): the built-in cards always, and the server's own catalog beside them — the catalog
- * API is not written yet (方案一 组 A), so the page must still show its cards when it cannot be reached.
+ * API is the server's answer (方案一 组 A); when it cannot be reached, the page still shows its own cards.
  */
 export function aiCatalogFrom(server: readonly AIWorkflow[] | null, media: MediaKind): AIWorkflow[] {
   const merged = [...BUILTIN_WORKFLOWS];
@@ -214,12 +214,16 @@ export function aiSeedsOf(batch: { size: number; seed: number; seedStep: number 
 }
 
 /**
- * Why a prompt assistant call did not come back (方案一 组 E): the assistant's API is not written yet, so it
- * answers 404 — the page says so instead of pretending the prompt was improved.
+ * Why a prompt assistant call did not come back (方案一 组 E): the server answers with a code, and the page
+ * says **that** — 没有配模型、没有密钥、连不上，都不是一句「没答出来」盖过去的。
  */
-export function aiAssistantError(why: unknown): 'not-connected' | 'failed' {
+export function aiAssistantError(why: unknown): 'not-connected' | 'no-model' | 'no-key' | 'failed' {
   const status = (why as { status?: unknown } | null | undefined)?.status;
-  return status === 404 || status === 501 ? 'not-connected' : 'failed';
+  const code = (why as { body?: { code?: unknown } } | null | undefined)?.body?.code;
+  if (status === 404 || status === 501) return 'not-connected';
+  if (code === 'no-prompt-model') return 'no-model';
+  if (code === 'no-key') return 'no-key';
+  return 'failed';
 }
 
 /** The tab a made thing belongs to: a picture, a video, a sound (a voice is a sound too). */

@@ -128,8 +128,13 @@ test('the assistant is honest: it is asked, and when it is not there the page sa
   assert.match(page, /api\.aiPromptOptimize\(\{ text: prompt, media \}\)/);
   assert.match(page, /api\.aiPromptTranslate\(\{ text: prompt, targetLang: language \}\)/);
   assert.match(page, /api\.aiPromptReverse\(\{ refs: \[\.\.\.refs\], media \}\)/);
-  /* a 404 is the assistant not being connected yet — not a failure, and not a pretended success */
-  assert.match(page, /aiAssistantError\(why\) === 'not-connected' \? t\('ai\.sparkle\.notConnected'\) : t\('ai\.sparkle\.failed'\)/);
+  /* a 404 is the assistant not being connected yet — not a failure, and not a pretended success; and the server's own
+     reasons (no model, no key) are said in their own words */
+  assert.match(page, /const kind = aiAssistantError\(why\);/);
+  assert.match(page, /kind === 'not-connected' \? t\('ai\.sparkle\.notConnected'\)/);
+  assert.match(page, /kind === 'no-model' \? t\('ai\.sparkle\.noModel'\)/);
+  assert.match(page, /kind === 'no-key' \? t\('ai\.sparkle\.noKey'\)/);
+  assert.match(page, /: t\('ai\.sparkle\.failed'\);/);
 });
 
 test('the big prompt editor writes back only when it is saved', () => {
@@ -154,7 +159,7 @@ test('the submit bar says what is going on, and can stop, try again and run agai
   assert.match(submit, /data-ai-stop=\{one\.taskId\}/);
   assert.match(submit, /data-ai-retry=\{one\.taskId\}/);
   assert.match(submit, /data-ai-rerun=""/);
-  /* the route that runs a task again is not written yet, and the page says so */
+  /* the route that runs a task again is written (ai/tasks/:id/retry); a server without it answers 404 and the page says so */
   assert.match(page, /status === 404 \? t\('ai\.submit\.retryNotYet'\) : errorText\(why\)/);
   /* a progress is shown only when there is one */
   assert.match(submit, /one\.progress !== null && one\.progress !== undefined \? ` \$\{Math\.round\(one\.progress\)\}%` : ''/);

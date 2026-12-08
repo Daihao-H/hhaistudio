@@ -3,7 +3,8 @@
  * Importing is a JSON file of their own; no key is ever kept in it (方案二 D-S2).
  *
  * The dependency check hangs here (C22): a card that needs a node or a model this computer has not got says so
- * and offers to put it right. That check is not written yet — the button is here, and it says so.
+ * and offers to put it right. That check is written (`studio/server/ai/repair.mjs`): the button asks for the report
+ * and offers the steps that would put it right.
  */
 import React from 'react';
 import { FileJson, Trash2 } from 'lucide-react';
@@ -24,7 +25,7 @@ export function MyWorkflows({
   /** a workflow JSON is asked for: `{ json, file }` — the file's name and what is in it */
   onImport: (body: { json: string; file: string }) => void;
   onDelete: (workflow: AIWorkflow) => void;
-  /** the dependency check (C22): it is not written yet, and the page says so when it is asked for */
+  /** the dependency check (C22): the report comes from the server's `ai/deps/inspect` */
   onCheck: (workflow: AIWorkflow) => void;
   busy?: boolean;
   error?: string | null;

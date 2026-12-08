@@ -14,7 +14,7 @@
 import React from 'react';
 import { History, Images, Sparkles, Workflow } from 'lucide-react';
 import { useT, useLanguage } from '@/i18n';
-import { api, listen, type AITask, type DepReport, type RepairJob, type RepairPlan } from '@/api';
+import { api, listen, type AITask, type CanvasMade, type DepReport, type RepairJob, type RepairPlan } from '@/api';
 import { PaneDivider } from '@/components/PaneDivider';
 import { aiComparePair } from '@/lib/ai-deliver';
 import {
@@ -27,6 +27,7 @@ import {
   aiCardOfTask,
   aiEventReduce,
   aiInputsFor,
+  aiMediaOfMake,
   aiParamsFor,
   aiParamsOf,
   aiPlatformsOf,
@@ -115,7 +116,7 @@ export function AIPage({ projectId, onClose }: { projectId: string; onClose: () 
   React.useEffect(() => {
     let alive = true;
     void api.aiWorkflows(media, projectId).then((rows) => { if (alive) setServerCatalog(rows); }, () => {
-      /* the catalog API is not written yet (方案一 组 A): the built-in cards are what there is */
+      /* the catalog API did not answer: the built-in cards are what there is */
       if (alive) setServerCatalog(null);
     });
     return () => { alive = false; };
@@ -185,7 +186,7 @@ export function AIPage({ projectId, onClose }: { projectId: string; onClose: () 
     if (typeof own === 'string' && own) setPrompt(own);
   };
 
-  /* ── the prompt assistant (方案一 组 E): not written yet, and the page says so ── */
+  /* ── the prompt assistant (方案一 组 E): the server answers; when it refuses, it says why ── */
   const askAssistant = async (what: 'optimize' | 'reverse' | 'translate') => {
     setAssistantBusy(true);
     setAssistantError(null);
@@ -203,7 +204,11 @@ export function AIPage({ projectId, onClose }: { projectId: string; onClose: () 
       const answer = await api.aiPromptReverse({ refs: [...refs], media });
       setPrompt(answer.text);
     } catch (why) {
-      const message = aiAssistantError(why) === 'not-connected' ? t('ai.sparkle.notConnected') : t('ai.sparkle.failed');
+      const kind = aiAssistantError(why);
+      const message = kind === 'not-connected' ? t('ai.sparkle.notConnected')
+        : kind === 'no-model' ? t('ai.sparkle.noModel')
+          : kind === 'no-key' ? t('ai.sparkle.noKey')
+            : t('ai.sparkle.failed');
       setAssistantError(message);
       if (what === 'translate') setTranslate({ open: true, text: null, via: null, error: message });
     } finally {
@@ -349,19 +354,30 @@ export function AIPage({ projectId, onClose }: { projectId: string; onClose: () 
   const blocked = !card ? t('ai.submit.noCard') : !prompt.trim() ? t('ai.submit.noPrompt') : null;
   const results = state.results;
 
+  /* 我的创作（C11）：这个项目自己做过的东西（canvas-made.json —— 生成的真相源），按媒体分开 */
+  const [made, setMade] = React.useState<CanvasMade[]>([]);
+  React.useEffect(() => {
+    if (leftView !== 'creations') return;
+    let alive = true;
+    void api.canvasMade(projectId).then((rows) => { if (alive) setMade(rows); }, () => { if (alive) setMade([]); });
+    return () => { alive = false; };
+  }, [leftView, projectId]);
+  const madeHere = React.useMemo(() => made.filter((one) => aiMediaOfMake(one.make) === media), [made, media]);
+
   /* the result shown big: the one that was picked, else the one that landed last */
   const activeMade = React.useMemo(() => {
-    if (!results.length) return null;
-    return results.find((one) => one.path === previewPath) ?? results[0] ?? null;
-  }, [results, previewPath]);
+    const all = [...results, ...made];
+    if (!all.length) return null;
+    return all.find((one) => one.path === previewPath) ?? results[0] ?? made[0] ?? null;
+  }, [results, made, previewPath]);
 
   /* the two compared: the earlier one is the one before (方案二 §2.5) */
   const comparePair = React.useMemo(() => {
     if (!comparePath || !activeMade) return null;
-    const other = results.find((one) => one.path === comparePath) ?? null;
+    const other = [...results, ...made].find((one) => one.path === comparePath) ?? null;
     if (!other || other.path === activeMade.path) return null;
     return aiComparePair(activeMade, other);
-  }, [activeMade, comparePath, results]);
+  }, [activeMade, comparePath, results, made]);
 
   /* the run that made what is shown: the tasks do not name the file, so the one that ended when the file landed
      is taken for it (and only when it ended close by) */
@@ -479,10 +495,26 @@ export function AIPage({ projectId, onClose }: { projectId: string; onClose: () 
             </div>
           ) : (
             <div className="flex min-h-0 flex-1 flex-col gap-1.5 overflow-y-auto" data-ai-my-creations="">
-              {results.length ? results.map((one) => (
-                <div key={one.path} className="flex shrink-0 items-center gap-1.5 rounded-xl border border-[var(--border)] bg-[var(--bg-panel)] p-2.5">
+              {madeHere.length ? madeHere.map((one) => (
+                <div key={`${one.path}-${one.at}`} className="flex shrink-0 items-center gap-1.5 rounded-xl border border-[var(--border)] bg-[var(--bg-panel)] p-2.5">
                   <History size={12} className="shrink-0 text-[var(--text-faint)]" />
-                  <span className="min-w-0 flex-1 truncate text-[11.5px] text-[var(--text-muted)]" title={one.path}>{one.path}</span>
+                  <button
+                    type="button"
+                    onClick={() => setPreviewPath(one.path)}
+                    data-ai-made={one.path}
+                    className="min-w-0 flex-1 truncate text-left text-[11.5px] text-[var(--text-muted)] hover:text-[var(--text)]"
+                    title={one.path}
+                  >
+                    {one.path}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setComparePath(one.path)}
+                    data-ai-made-compare={one.path}
+                    className="shrink-0 rounded-md border border-[var(--border)] px-1.5 py-0.5 text-[11px] text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)]"
+                  >
+                    {t('ai.creations.compare')}
+                  </button>
                 </div>
               )) : (
                 <p className="px-1 py-3 text-[12px] text-[var(--text-muted)]">{t('ai.creations.empty')}</p>

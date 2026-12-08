@@ -4195,7 +4195,6 @@ export const ko: Words = {
     page: {
       title: 'AI 기능',
       hint: '왼쪽에서 카드를 고르고 가운데에 만들려는 것을 적습니다. 만들어진 것은 이 프로젝트에 들어갑니다.',
-      previewPlaceholder: '큰 미리보기는 다음 단계에서 옵니다. 그때까지 만든 것은 「내 창작물」에 모입니다.',
       resizeCatalog: '카드 열 너비 바꾸기',
       resizePreview: '입력과 미리보기 비율 바꾸기',
     },
@@ -4274,11 +4273,11 @@ export const ko: Words = {
       empty: '아직 가져온 워크플로가 없습니다',
       delete: '삭제',
       check: '의존성 점검',
-      checkNotYet: '의존성 점검은 다음 단계에서 옵니다.',
     },
     creations: {
       empty: '아직 만들어진 것이 없습니다: 생성한 것이 여기에 모입니다.',
-      placeholder: '비교 슬라이더는 다음 단계에서 옵니다.',
+      placeholder: '「이것과 비교」를 누르면 두 결과를 겹쳐 봅니다.',
+      compare: '이것과 비교',
     },
     input: {
       prompt: '만들 것',
@@ -4308,7 +4307,9 @@ export const ko: Words = {
     sparkle: {
       label: '프롬프트 도우미',
       busy: '일하는 중…',
-      notConnected: '프롬프트 도우미는 아직 연결되지 않았습니다.',
+      notConnected: '이 Studio에는 프롬프트 도우미가 없습니다: 오래된 버전입니다.',
+      noModel: '프롬프트 어시스턴트에 아직 모델이 없습니다: 설정 → 프롬프트 어시스턴트에서 먼저 고르세요.',
+      noKey: '그 서비스에 아직 키가 없습니다: 설정 → 서비스에서 먼저 추가하세요.',
       failed: '프롬프트 도우미가 답하지 않았습니다.',
     },
     expand: {
@@ -4324,7 +4325,7 @@ export const ko: Words = {
       use: '번역 쓰기',
       cancel: '취소',
       notConfigured: '번역 모델이 아직 없습니다: 먼저 「설정 → 모델」에서 고르세요.',
-      notConnected: '프롬프트 도우미는 아직 연결되지 않았습니다.',
+      notConnected: '이 Studio에는 프롬프트 도우미가 없습니다: 오래된 버전입니다.',
     },
     submit: {
       submit: '만들기',
@@ -4343,7 +4344,7 @@ export const ko: Words = {
       timeout: '끝나지 않았습니다',
       noCard: '먼저 카드를 고르세요',
       noPrompt: '먼저 만들 것을 적으세요',
-      retryNotYet: '작업 다시 실행은 아직 연결되지 않았습니다.',
+      retryNotYet: '이 Studio는 작업을 다시 실행할 수 없습니다: 오래된 버전입니다.',
     },
     /* 프롬프트 도우미, 스킬, 프롬프트（方案一 C24–C26）、그리고 미리 보기와 결과（C19–C21） */
     assistant: {
@@ -4359,7 +4360,7 @@ export const ko: Words = {
       localGroup: '세 개의 로컬 백엔드',
       localHint: '이 컴퓨터에서 돕니다. 주소는 각자의 것이며, 이 페이지는 어느 것을 쓰는지만 말합니다.',
       localOnly: '이 컴퓨터',
-      notConnected: '프롬프트 도우미가 아직 서버에 연결되지 않았습니다: 위의 모델은 저장되지만, 연결되기 전까지는 아무것도 실행되지 않습니다.',
+      notConnected: '도우미는 위에서 고른 모델을 씁니다: 고르지 않으면 뭐가 없는지 말해 줍니다.',
     },
     skills: {
       intro: '스킬은 한 종류의 결과물에 대해 더 나은 프롬프트를 쓸 수 있습니다. 어떤 스킬로 할지 정하거나, 자동으로 고르게 하거나, 아예 쓰지 않아도 됩니다.',
@@ -4377,7 +4378,7 @@ export const ko: Words = {
       auto: '자동으로 고르게',
       none: '쓰지 않기',
       chooseHint: '이 종류의 결과물에 대해 더 나은 프롬프트를 쓰는 스킬.',
-      notConnected: '스킬이 아직 서버에 연결되지 않았습니다: 여기서 고른 것은 저장되지만, 연결되기 전까지는 아무것도 실행되지 않습니다.',
+      notConnected: '스킬은 당신의 것입니다: 여기서 고른 것은 매 요청마다 함께 갑니다.',
     },
     prompts: {
       all: '모든 프롬프트',
