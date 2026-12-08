@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
-  anchorInView, boxOf, NARROW_CLIP, TOOLBAR_GAP, TOOLBAR_SAFE, TOOLBAR_TOP_MARGIN, toolbarFolds, toolbarPlacement,
+  anchorInView, boxOf, NARROW_CLIP, POPOVER_GAP, popoverPlacement, TOOLBAR_GAP, TOOLBAR_SAFE, TOOLBAR_TOP_MARGIN,
+  toolbarFolds, toolbarPlacement,
   type AnchorBox,
 } from './audio-node-anchor.ts';
 import {
@@ -80,6 +81,46 @@ test('anchor: the toolbar folds its last buttons away when there is not the room
   assert.equal(toolbarFolds(400, 420), true);
   assert.equal(toolbarFolds(420, 420), false);
   assert.equal(toolbarFolds(500, 420), false);
+});
+
+const POPOVER = { width: 264, height: 220 };
+
+test('anchor: a popover hangs on the side of the toolbar away from the clip, so the clip stays in sight', () => {
+  const bar = { left: 300, top: 400, width: 420, height: 40 };
+  /* the toolbar is above the clip, so the popover goes above the toolbar */
+  const up = popoverPlacement(bar, 'top', POPOVER, VIEW);
+  assert.equal(up.side, 'above');
+  assert.equal(up.top, 400 - POPOVER_GAP - POPOVER.height);
+  assert.equal(up.left, 300, 'left-aligned with the toolbar');
+  /* the toolbar was flipped under the clip, so the popover goes below it */
+  const down = popoverPlacement(bar, 'bottom', POPOVER, VIEW);
+  assert.equal(down.side, 'below');
+  assert.equal(down.top, 400 + 40 + POPOVER_GAP);
+});
+
+test('anchor: a popover that would leave the window takes the other side, still inside it', () => {
+  /* the toolbar is at the very top, so there is no room above it for the popover */
+  const high = popoverPlacement({ left: 300, top: 20, width: 420, height: 40 }, 'top', POPOVER, VIEW);
+  assert.equal(high.side, 'below');
+  assert.equal(high.top, 20 + 40 + POPOVER_GAP);
+  /* the toolbar is at the very bottom, so there is no room below it */
+  const low = popoverPlacement({ left: 300, top: VIEW.height - 60, width: 420, height: 40 }, 'bottom', POPOVER, VIEW);
+  assert.equal(low.side, 'above');
+  assert.ok(low.top >= TOOLBAR_SAFE, 'never past the top of the window');
+  assert.ok(low.top + POPOVER.height <= VIEW.height - TOOLBAR_SAFE);
+});
+
+test('anchor: a popover is kept inside the sides of the window', () => {
+  const atRight = popoverPlacement({ left: VIEW.width - 100, top: 400, width: 420, height: 40 }, 'top', POPOVER, VIEW);
+  assert.equal(atRight.left, VIEW.width - TOOLBAR_SAFE - POPOVER.width);
+  const atLeft = popoverPlacement({ left: -200, top: 400, width: 420, height: 40 }, 'top', POPOVER, VIEW);
+  assert.equal(atLeft.left, TOOLBAR_SAFE);
+});
+
+test('anchor: a popover taller than the window is pinned inside it rather than pushed out', () => {
+  const tall = { width: 264, height: VIEW.height + 500 };
+  const p = popoverPlacement({ left: 300, top: 400, width: 420, height: 40 }, 'top', tall, VIEW);
+  assert.equal(p.top, TOOLBAR_SAFE, 'the top of it stays in the window');
 });
 
 test('actions: one clip picked — every one of the seven can be done', () => {

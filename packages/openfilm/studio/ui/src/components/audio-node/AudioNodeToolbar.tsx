@@ -6,8 +6,12 @@
  * what overflows it and its stacking context would keep the toolbar under the panes around it. It sits above the
  * clip disc (10055) and under the context menu (10060), so a right-click menu still opens over it.
  *
- * A popover hangs below it at 10057 and a drawer at 10058: both above the toolbar, both under the context menu,
+ * A popover hangs off it at 10057 and a drawer at 10058: both above the toolbar, both under the context menu,
  * which keeps Escape's one-layer-at-a-time order (popover → drawer → toolbar) the same on screen as in the store.
+ *
+ * Keyboard: one tab stop into the bar, then Left/Right (and Home/End) walk the seven buttons. A button that
+ * cannot be used stays reachable — it is `aria-disabled`, not `disabled` — so the reason is announced and its
+ * tooltip shows, which a disabled element would swallow.
  */
 import React from 'react';
 import { createPortal } from 'react-dom';
@@ -16,7 +20,7 @@ import {
 } from 'lucide-react';
 import { useAudioNodeToolbar, TOOLBAR_PRIMARY, TOOLBAR_SECONDARY, type ToolbarAction } from '../../lib/audio-node/audio-toolbar-store.ts';
 import { toolbarAvailability, type ToolbarContext } from '../../lib/audio-node/audio-node-actions.ts';
-import { boxOf, toolbarFolds, toolbarPlacement, TOOLBAR_SAFE } from '../../lib/audio-node/audio-node-anchor.ts';
+import { boxOf, popoverPlacement, toolbarFolds, toolbarPlacement, TOOLBAR_SAFE } from '../../lib/audio-node/audio-node-anchor.ts';
 import { useAudioNodeAnchor, type AnchorLookup } from './useAudioNodeAnchor.ts';
 import { useT } from '@/i18n';
 
@@ -41,9 +45,14 @@ const BAR = 'fixed flex h-10 items-center gap-[2px] rounded-[8px] px-[6px] '
 
 const BUTTON = 'flex h-7 items-center gap-[6px] rounded-[6px] px-[8px] text-[12px] font-normal text-[var(--text)] '
   + 'transition-colors hover:bg-[var(--bg-hover)] active:bg-[var(--bg-pressed)] '
-  + 'disabled:cursor-not-allowed disabled:opacity-35 aria-expanded:bg-[var(--accent)]/18 aria-expanded:text-[var(--accent)]';
+  + 'aria-disabled:cursor-not-allowed aria-disabled:opacity-35 aria-disabled:hover:bg-transparent '
+  + 'aria-expanded:bg-[var(--accent)]/18 aria-expanded:text-[var(--accent)]';
 
 const DIVIDER = 'mx-[4px] h-4 w-px bg-[var(--border-strong)]';
+
+/** SPEC §3: 出现 scale(0.96)→1 + 淡入 140ms，位移 4px；节点滚出可视区时淡出 120ms（§2.3）。 */
+const ENTER_MS = 140;
+const ENTER_EASE = 'cubic-bezier(0.2,0.8,0.2,1)';
 
 export interface AudioNodeToolbarProps {
   /** How to find the clip in the document and what it scrolls inside. */
@@ -54,7 +63,7 @@ export interface AudioNodeToolbarProps {
   context: ToolbarContext;
   /** What each button does. */
   onAction(action: ToolbarAction): void;
-  /** The popover drawn under the toolbar, when one is open. */
+  /** The popover drawn off the toolbar, when one is open. */
   popover?: React.ReactNode;
   /** The drawer drawn beside the timeline, when one is open. */
   drawer?: React.ReactNode;
@@ -63,6 +72,7 @@ export interface AudioNodeToolbarProps {
 export function AudioNodeToolbar({ lookup, anchorKey, context, onAction, popover, drawer }: AudioNodeToolbarProps) {
   const t = useT();
   const barRef = React.useRef<HTMLDivElement | null>(null);
+  const popoverRef = React.useRef<HTMLDivElement | null>(null);
   const toolbar = useAudioNodeToolbar;
   const visible = toolbar((s) => s.visible);
   const anchorRect = toolbar((s) => s.anchorRect);
@@ -75,6 +85,9 @@ export function AudioNodeToolbar({ lookup, anchorKey, context, onAction, popover
   const available = React.useMemo(() => toolbarAvailability(context), [context]);
   const [folded, setFolded] = React.useState(false);
   const [moreOpen, setMoreOpen] = React.useState(false);
+  const [entered, setEntered] = React.useState(false);
+  /** the one button a Tab lands on; the arrows move it (the toolbar pattern's roving tab stop) */
+  const [current, setCurrent] = React.useState<string>(TOOLBAR_PRIMARY[0]);
 
   /* Escape, in the capture phase, before the timeline's own handler can clear the selection */
   React.useEffect(() => {
@@ -90,6 +103,13 @@ export function AudioNodeToolbar({ lookup, anchorKey, context, onAction, popover
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
   }, [visible, escape, moreOpen]);
+
+  /* the appear motion runs once per showing */
+  React.useEffect(() => {
+    if (!visible) { setEntered(false); return; }
+    const id = requestAnimationFrame(() => setEntered(true));
+    return () => cancelAnimationFrame(id);
+  }, [visible]);
 
   const [size, setSize] = React.useState({ width: 0, height: 40 });
   React.useEffect(() => {
@@ -113,6 +133,53 @@ export function AudioNodeToolbar({ lookup, anchorKey, context, onAction, popover
     setFolded(toolbarFolds(room, 470));
   }, [size.width]);
 
+  /* the popover's own size, measured before it is painted and again whenever its content changes height */
+  const [popoverSize, setPopoverSize] = React.useState({ width: 0, height: 0 });
+  React.useLayoutEffect(() => {
+    const el = popoverRef.current;
+    if (!el) { setPopoverSize({ width: 0, height: 0 }); return; }
+    const measure = () => setPopoverSize({ width: el.offsetWidth, height: el.offsetHeight });
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [popover]);
+
+  const popoverPlaced = React.useMemo(() => {
+    if (!placed || !popover || !popoverSize.width) return null;
+    return popoverPlacement(
+      { left: placed.left, top: placed.top, width: size.width, height: size.height },
+      placed.placement,
+      popoverSize,
+      { width: window.innerWidth, height: window.innerHeight },
+    );
+  }, [placed, popover, popoverSize, size]);
+
+  /* opening a popover moves the keyboard into it, so the next key press lands where the person is looking */
+  React.useEffect(() => {
+    const host = popoverRef.current;
+    if (!host || !activePopover) return;
+    if (!barRef.current?.contains(document.activeElement)) return;
+    const first = host.querySelector<HTMLElement>('input:not([disabled]), select:not([disabled]), button:not([disabled]), textarea:not([disabled])');
+    first?.focus();
+  }, [activePopover, popoverPlaced]);
+
+  const onBarKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft' && e.key !== 'Home' && e.key !== 'End') return;
+    const host = barRef.current;
+    if (!host) return;
+    const items = Array.from(host.querySelectorAll<HTMLElement>('[data-toolbar-item]'));
+    if (!items.length) return;
+    const at = items.indexOf(document.activeElement as HTMLElement);
+    const next = e.key === 'Home' ? 0
+      : e.key === 'End' ? items.length - 1
+      : e.key === 'ArrowRight' ? (at < 0 ? 0 : (at + 1) % items.length)
+      : (at <= 0 ? items.length - 1 : at - 1);
+    e.preventDefault();
+    items[next].focus();
+  };
+
   if (!visible || !placed || typeof document === 'undefined') return null;
 
   const one = (action: ToolbarAction) => {
@@ -129,11 +196,15 @@ export function AudioNodeToolbar({ lookup, anchorKey, context, onAction, popover
         key={action}
         type="button"
         className={BUTTON}
-        disabled={!state.enabled}
+        data-toolbar-item={action}
+        tabIndex={current === action ? 0 : -1}
+        /* kept focusable so the reason is announced and the tooltip shows */
+        aria-disabled={!state.enabled || undefined}
         aria-expanded={open || undefined}
-        aria-label={words}
+        aria-label={state.reason ? `${words} — ${state.reason}` : words}
         title={state.reason ?? words}
-        onClick={() => onAction(action)}
+        onFocus={() => setCurrent(action)}
+        onClick={() => { if (state.enabled) onAction(action); }}
       >
         <Icon size={14} />
         <span>{words}</span>
@@ -151,6 +222,8 @@ export function AudioNodeToolbar({ lookup, anchorKey, context, onAction, popover
     );
   };
 
+  const moreWords = t('audioNode.more');
+
   return createPortal(
     <>
       <div
@@ -163,11 +236,13 @@ export function AudioNodeToolbar({ lookup, anchorKey, context, onAction, popover
           left: placed.left,
           top: placed.top,
           zIndex: TOOLBAR_Z,
-          opacity: inView ? 1 : 0,
-          transition: `opacity ${fadeMs}ms ease`,
+          opacity: inView && entered ? 1 : 0,
+          transform: entered ? 'none' : 'scale(0.96) translateY(4px)',
+          transition: `opacity ${inView ? ENTER_MS : fadeMs}ms ease, transform ${ENTER_MS}ms ${ENTER_EASE}`,
           pointerEvents: inView ? 'auto' : 'none',
         }}
         className={BAR}
+        onKeyDown={onBarKeyDown}
         /* a press on the toolbar is not a press on the timeline under it */
         onPointerDown={(e) => e.stopPropagation()}
         onContextMenu={(e) => e.stopPropagation()}
@@ -179,9 +254,12 @@ export function AudioNodeToolbar({ lookup, anchorKey, context, onAction, popover
             <button
               type="button"
               className={`${BUTTON} w-7 justify-center px-0`}
+              data-toolbar-item="more"
+              tabIndex={current === 'more' ? 0 : -1}
               aria-expanded={moreOpen || undefined}
-              aria-label="更多"
-              title="更多"
+              aria-label={moreWords}
+              title={moreWords}
+              onFocus={() => setCurrent('more')}
               onClick={() => setMoreOpen((open2) => !open2)}
             >
               <MoreHorizontal size={14} />
@@ -200,13 +278,27 @@ export function AudioNodeToolbar({ lookup, anchorKey, context, onAction, popover
           TOOLBAR_SECONDARY.map(one)
         )}
       </div>
-      {popover ? (
-        <div style={{ zIndex: POPOVER_Z }} data-audio-node-popover="">
+      {popover && popoverPlaced ? (
+        <div
+          ref={popoverRef}
+          data-audio-node-popover=""
+          style={{ left: popoverPlaced.left, top: popoverPlaced.top, zIndex: POPOVER_Z }}
+          className="fixed"
+        >
+          {popover}
+        </div>
+      ) : popover ? (
+        /* measured on the next layout pass; drawn nowhere rather than in the wrong place */
+        <div ref={popoverRef} data-audio-node-popover="" className="fixed -left-[9999px] top-0 invisible">
           {popover}
         </div>
       ) : null}
       {drawer ? (
-        <div style={{ zIndex: DRAWER_Z }} data-audio-node-drawer="">
+        <div
+          data-audio-node-drawer=""
+          style={{ zIndex: DRAWER_Z }}
+          className="fixed bottom-0 right-0 top-0 flex shadow-[var(--shadow-lg)]"
+        >
           {drawer}
         </div>
       ) : null}
