@@ -137,10 +137,14 @@ export function curvesPart(params: Record<string, EffectParamValue>): FxFilterPa
  * (one table read along one ramp), not the full 3D selection, and the plane's limit is **hue distance**: the projection
  * reads where a pixel sits on the target hue direction, and a projection cannot say how *far* that pixel's hue is from
  * the target, so the hue width and the soft edge do not narrow what the preview paints and a colour outside the hue
- * band can still be selected. That is what the i18n note says. The limit is the hue distance and not the colour poles:
- * measured over the colour cube the worst deviation comes from the hue distance (mean 0.28 outside the hue band, 0.45
- * on the hue soft edge), while at the target hue itself the deviation stays at 0.15 at worst — the 17-point table's own
- * interpolation residue — at the colour poles as much as in mid lightness. No 3D LUT is written (17³ ≈ 88 KB would blow
+ * band can still be selected. That is what the i18n note says. Measured on the shipped default selection (`hueWidth 30`,
+ * `hueSoft 8`, `satMin 0`, `satMax 100`, `satSoft 10`, the lightness band open), over the RGB cube and bucketed by the
+ * circular distance `d` from the target hue, the mean deviation between the preview's table weight and the arithmetic
+ * weight is 0.33 outside the hue band (`d > hueWidth + hueSoft`), 0.51 on the hue soft edge
+ * (`hueWidth < d <= hueWidth + hueSoft`), 0.004 inside the hard band (`d <= hueWidth`) and 0.002 at the target hue
+ * (`d <= 0.5`) — so the limit is the hue distance, not the colour poles. The target hue's mean is tiny, but single
+ * pixels there can deviate much more: the 17-point table's sample 0 is forced to 0 (the grey short-circuit), so below a
+ * chroma of 1/16 the preview reads 16·chroma where the arithmetic reads 1. No 3D LUT is written (17³ ≈ 88 KB would blow
  * the data URL). Every number is computed in JS and interpolated as a plain decimal, so the generated SVG never carries a
  * `(` or `)` for `clip-look.ts`'s balanced splitter to mistake for a CSS call.
  *
