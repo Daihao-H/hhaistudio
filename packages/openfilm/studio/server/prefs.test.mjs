@@ -117,6 +117,31 @@ test("the AI page's own preferences are kept in shape; unset ones are not in the
   assert.equal(prefsOf({ optimizeSkill: ['auto'] }).optimizeSkill, undefined);
 });
 
+test('what a newer OpenFilm keeps inside the AI page\'s own preferences stays when this one writes them', () => {
+  const home = mkdtempSync(join(tmpdir(), 'of-prefs-ai-inside-'));
+  const was = process.env.OPENFILM_HOME;
+  process.env.OPENFILM_HOME = home;
+  try {
+    writeFileSync(join(home, 'prefs.json'), JSON.stringify({
+      ai: { netdiskUrl: 'https://pan.quark.cn/s/x', workflowIndexSources: ['https://a/x'], futureThing: { on: true } },
+      promptAssistant: { optimize: 'agent:fast', futureModel: 'x' },
+    }));
+    const written = writePrefs({ ai: { thumbnailCache: { maxEntries: 300 } } });
+    const file = JSON.parse(readFileSync(join(home, 'prefs.json'), 'utf8'));
+    assert.deepEqual(file.ai, {
+      netdiskUrl: 'https://pan.quark.cn/s/x', workflowIndexSources: ['https://a/x'], futureThing: { on: true }, thumbnailCache: { maxEntries: 300 },
+    }, 'its own key changed, the one this version does not know stayed');
+    assert.deepEqual(file.promptAssistant, { optimize: 'agent:fast', futureModel: 'x' }, 'and a field not written this time is untouched');
+    assert.deepEqual(written.ai, { netdiskUrl: 'https://pan.quark.cn/s/x', workflowIndexSources: ['https://a/x'], thumbnailCache: { maxEntries: 300 } }, 'the answer is the same as before: only what this one knows');
+    /* a cleared one is still null, not brought back by what was kept */
+    writePrefs({ ai: null });
+    assert.equal(JSON.parse(readFileSync(join(home, 'prefs.json'), 'utf8')).ai, null);
+    assert.equal(readPrefs().ai, undefined);
+  } finally {
+    if (was === undefined) delete process.env.OPENFILM_HOME; else process.env.OPENFILM_HOME = was;
+  }
+});
+
 test("the AI page's preferences are written one key at a time, read back, and null clears one for good", () => {
   const home = mkdtempSync(join(tmpdir(), 'of-prefs-ai-'));
   const was = process.env.OPENFILM_HOME;

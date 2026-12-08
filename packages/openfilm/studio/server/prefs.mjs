@@ -289,10 +289,19 @@ export function writePrefs(patch) {
   /** @type {Record<string, null>} */
   const cleared = {};
   for (const key of /** @type {const} */ (['aiWorkspace', 'ai', 'promptAssistant', 'optimizeSkill'])) if (asked[key] === null) cleared[key] = null;
+  /* inside the AI page's own fields this one knows only some keys: what a newer OpenFilm keeps in them is written back
+   * as it was, as the top-level keys it does not know are */
+  /** @type {Record<string, object>} */
+  const inside = {};
+  for (const key of /** @type {const} */ (['aiWorkspace', 'ai', 'promptAssistant', 'optimizeSkill'])) {
+    const was = /** @type {any} */ (kept)[key];
+    const mine = /** @type {any} */ (own)[key];
+    if (was && typeof was === 'object' && !Array.isArray(was) && mine && typeof mine === 'object' && !Array.isArray(mine)) inside[key] = { ...was, ...mine };
+  }
   mkdirSync(studioHome(), { recursive: true });
   /* 每次写用独立的 tmp 名（pid + 自增序号），重叠写不会落到同一个临时文件上 */
   const tmp = `${at}.${process.pid}.${++writeSeq}.tmp`;
-  writeFileSync(tmp, `${JSON.stringify({ ...kept, ...own, ...cleared, proxies: { ...(/** @type {{ proxies?: object }} */ (kept).proxies ?? {}), ...next.proxies } }, null, 2)}\n`);
+  writeFileSync(tmp, `${JSON.stringify({ ...kept, ...own, ...inside, ...cleared, proxies: { ...(/** @type {{ proxies?: object }} */ (kept).proxies ?? {}), ...next.proxies } }, null, 2)}\n`);
   renameSync(tmp, at);
   /* where the library is: in the home that holds it (src/locations.mjs) */
   if ('projectsFolder' in asked) chooseFolder('projectsFolder', projectsFolder);
