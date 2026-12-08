@@ -52,7 +52,9 @@ import { NO_SOURCE_PATCH, patchRoleOf, patchTargetOf, type PatchTrack, type Sour
 import { BUILT_IN, TEXT_COMPONENT, builtInItem, cutTrack, cutsOf, defaultTextWords, fromLibrary, isLibraryClip, isTextClip, libraryItemOfClip, libraryBox, libraryDragItem, libraryUrl, nameOf, onCut, pageUrl, placedGroup, useLibraryIndex, withLook, withRootVars, type LibraryItem } from '@/lib/library';
 import { LibraryDrawer, type LibraryActions, type MusicWorkbenchRequest, type SkillsRequest } from '@/components/library/LibraryDrawer';
 import { AIPage } from '@/components/ai/AIPage';
-import { SeedAudioPanelHost } from '@/components/audio-node/SeedAudioPanelHost.tsx';
+import { SeedAudioPanelHost, type AudioGenDone } from '@/components/audio-node/SeedAudioPanelHost.tsx';
+import { audioMetaFor, newSoundTrackAt, withAudioMetaOps } from '@/lib/audio-node/audio-gen-place';
+import { audioMetaAttrs } from '@/lib/audio-node/audio-node-meta';
 import { useSeedAudioPanel } from '@/lib/audio-node/seed-audio-panel-store.ts';
 import { SfxMatchPopover } from '@/components/library/SfxMatchPopover';
 import type { AudioMade } from '@/components/library/audio/AudioWorkbench';
@@ -2460,6 +2462,48 @@ export function ProjectView({ projectId, onProject, onLeave }: {
     }
     return true;
   }, [editModel, edit, pause, seek, t, toast, noPictureOnFilm, dropFacts]);
+  /**
+   * A sound the SeedAudio panel made (components/audio-node/SeedAudioPanelHost), put on the film the way the
+   * panel's 插入方式 asked (SPEC §9.3, §15.14) and born with the record of what made it, so double-clicking it
+   * fills the panel back in (SPEC §12, §15.10).
+   *
+   * `playhead` and `newTrack` go through the same planner a dropped asset does; `replace` takes the clip it
+   * replaces off the film and puts the new sound exactly where it was.
+   */
+  const placeGenerated = React.useCallback(async (done: AudioGenDone): Promise<boolean> => {
+    const file = {
+      path: done.path, name: done.path.split('/').pop() ?? done.path, dir: '', size: 0,
+      kind: 'audio' as const, mtimeMs: 0, ...(done.durationMs ? { durationMs: done.durationMs } : {}),
+    };
+    const meta = audioMetaFor(done.taskId, done.origin);
+    const sourceBlock = done.sourceClipId ? blocksRef.current.find((block) => block.clipId === done.sourceClipId) : undefined;
+    const sourceTrack = done.sourceClipId ? tracksRef.current.find((row) => row.blocks.some((block) => block.clipId === done.sourceClipId)) : undefined;
+
+    if (done.insertMode === 'replace' && done.sourceClipId && sourceBlock && sourceTrack) {
+      const element = assetClipElement(file, stageRef.current);
+      if (!element) { toast.show(t('timeline.dropNotClip')); return false; }
+      const ops: Op[] = [
+        { op: 'remove', clip: done.sourceClipId },
+        { op: 'insert', clip: { ...element, attrs: audioMetaAttrs(meta) } as never, at: sourceBlock.startMs / 1000, track: sourceTrack.docIndex },
+      ];
+      const failed = await edit(ops, 'history.stepDrop');
+      if (failed) { toast.show(failed); return false; }
+      return true;
+    }
+
+    const plan = placeMedia(editModel(), {
+      file, range: null,
+      target: done.insertMode === 'newTrack' ? null : (timelineCommands.current?.target() ?? null),
+      at: snapToFrame(timeRef.current),
+      mode: 'place',
+      ...(done.insertMode === 'newTrack' ? { openAt: newSoundTrackAt(editModel()) } : {}),
+      stage: stageRef.current, facts: dropFacts, autoCrossfade: false,
+    });
+    if ('error' in plan) { toast.show(plan.error === 'locked' ? t('timeline.trackLocked') : t('timeline.dropNotClip')); return false; }
+    const failed = await edit(withAudioMetaOps(plan.ops, meta), 'history.stepDrop');
+    if (failed) { toast.show(failed); return false; }
+    return true;
+  }, [editModel, edit, t, toast, dropFacts]);
   /* a cut on the canvas: its files at the timeline's end, one after the other, then the edit shown */
   const sendFromCanvas = React.useCallback(async (list: WorkspaceResource[]) => {
     for (const file of list) if (!(await addMedia(file))) return;
@@ -6890,7 +6934,11 @@ export function ProjectView({ projectId, onProject, onLeave }: {
       </React.Suspense>
       <PasteAttrsDialog attrs={pasteAttrsOpen ? copiedAttrs : null} onPaste={doPasteAttrs} onCancel={() => setPasteAttrsOpen(false)} />
       {/* the SeedAudio generation panel, over the workspace (it draws itself on the document) */}
-      <SeedAudioPanelHost />
+      <SeedAudioPanelHost
+        folder={loaded?.project?.path}
+        secondsOf={(path) => mediaFacts.get(path)?.duration}
+        onMade={placeGenerated}
+      />
       {separationAsk && loaded?.project?.path ? (
         <SeparateDialog project={loaded.project.path} rel={separationAsk.rel} title={separationAsk.title}
           onClose={() => setSeparationAsk(null)}
