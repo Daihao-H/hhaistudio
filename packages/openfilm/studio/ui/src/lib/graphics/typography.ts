@@ -55,16 +55,6 @@ export const TEXT_DEFAULTS: Readonly<Required<Pick<TextProps, 'align' | 'wrap' |
 });
 
 /**
- * The style properties the words own — the ones the text is read out of. A style property that is not in this list is
- * not the model's business: it is kept as it was (the layer's `extra`), so reading a layer and writing it back does
- * not lose it.
- */
-export const TEXT_KEYS: readonly string[] = [
-  'fontFamily', 'fontSize', 'fontWeight', 'letterSpacing', 'lineHeight', 'verticalAlign', 'textAlign',
-  'whiteSpace', 'writingMode', 'color',
-];
-
-/**
  * The words of a layer, read from the CSS it holds: the text itself, and only the properties that are stated.
  *
  * `content` is what the words are — the page's own, or the ones a person wrote over them.

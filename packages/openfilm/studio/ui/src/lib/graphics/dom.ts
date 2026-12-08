@@ -134,12 +134,14 @@ function maskCssByLayer(
   boxes?: Readonly<Record<string, MaskBox>>,
 ): Map<string, { prop: string; value: string }[]> {
   const out = new Map<string, { prop: string; value: string }[]>();
+  if (!boxes) return out;
   for (const layer of scene.layers) {
     if (!layer.appearance?.textMask) continue;
-    const box = boxes?.[layer.id];
-    if (!box) continue;
-    for (const [id, css] of Object.entries(maskCssFor(scene, layer.id, box))) {
-      if (!out.has(id)) out.set(id, css);
+    if (!boxes[layer.id]) continue;
+    for (const [id, css] of Object.entries(maskCssFor(scene, layer.id, boxes))) {
+      /* the upper mask wins: a layer under two masks is cut by the one drawn on top of it (an element carries one
+         mask, and the mask that is in front is the one whose shape is seen through it) */
+      out.set(id, css);
     }
   }
   return out;

@@ -116,7 +116,7 @@ function usableStyle(value) {
   const shadows = Array.isArray(v.shadows)
     ? v.shadows.filter((s) => s && typeof s === 'object' && !Array.isArray(s)).map((s) => ({ ...s }))
     : [];
-  if (!strokes.length && !shadows.length && !colour(v.fill) && !colour(v.background)) return null;
+  if (!strokes.length && !shadows.length && !colour(v.fill) && !colour(v.background) && v.textMask !== true) return null;
   const fill = colour(v.fill);
   const background = colour(v.background);
   return {

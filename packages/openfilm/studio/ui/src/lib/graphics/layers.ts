@@ -17,6 +17,12 @@
  * export of a page clip is the page rendered by a browser, so what the preview shows is what the export draws —
  * the text mask is in the export as it is in the preview.
  *
+ * **Two rules the mask has to keep**: the SVG is drawn in **the masked layer's own box** (the words are placed
+ * relative to it — mixing the stage's coordinates into that box would put the glyphs outside the SVG and cut
+ * everything away), and the mask's value has to fit into the document (a style's value may be at most 2000
+ * characters there, so words that are too long make a mask that cannot be written down — such a mask is not
+ * applied, and `maskNotes` says why).
+ *
  * Pure: no DOM, no React.
  */
 import { svgData } from '../effects/color-filter.ts';
@@ -30,13 +36,27 @@ export const NAME_ATTR = 'data-layer-name';
 export const STYLE_ATTR = 'data-layer-style';
 
 /**
+ * The longest an attribute's value may be (the document gate's own limit, `film-doc.mjs`'s `OVERRIDE_ATTR_MAX`) and
+ * the longest a **style value** may be (`OVERRIDE_STYLE_VALUE_MAX` there: the same 2000 the gate checks a `style`
+ * entry against).
+ */
+export const ATTR_VALUE_MAX = 4096;
+export const STYLE_VALUE_MAX = 2000;
+
+/**
  * The patch that writes a layer's own name onto its element.
  *
  * The name is an attribute of the element (`data-layer-name`), not a property of the clip: the page's own element
  * keeps it, so it is there for the preview, for the export and for the next time the project is opened.
+ *
+ * **The name is cleaned before it is written**: the document gate takes an attribute's value only when it has no
+ * leading or trailing whitespace and no control characters (`film-doc.mjs`), so a name that would be refused is
+ * trimmed and stripped here — a name that would still be refused (empty, or too long) writes nothing at all.
  */
 export function renamePatch(name: string): OverrideGeometry {
-  return { attrs: { [NAME_ATTR]: name } };
+  const clean = name.replace(/[\u0000-\u001F\u007F]/g, '').trim();
+  if (!clean || clean.length > ATTR_VALUE_MAX) return {};
+  return { attrs: { [NAME_ATTR]: clean } };
 }
 
 /** A layer's own name, from the attributes it has. */
@@ -70,6 +90,10 @@ export type GraphicStyles = Readonly<Record<string, GraphicAppearance>>;
  * A layer that wears a style that is not in the registry keeps its own look — a style that is not there is no
  * style, not an empty one. Nothing is written back to the registry: the layers wear the style by name, so the
  * style can still be changed for all of them.
+ *
+ * **A style is a look, not a flag**: the layer's own `fill` and `background` are kept where the style says nothing
+ * about them, and the layer's **functional** marks (the one that says it is a text mask) are never replaced by a
+ * style — a style that lost the mask mark would make the mask disappear from the preview and the export.
  */
 export function resolveStyles(scene: GraphicScene, styles: GraphicStyles): GraphicScene {
   return {
@@ -79,7 +103,15 @@ export function resolveStyles(scene: GraphicScene, styles: GraphicStyles): Graph
       if (!ref) return layer;
       const style = styles[ref];
       if (!style) return layer;
-      return { ...layer, appearance: { ...style, strokes: [...style.strokes], shadows: [...style.shadows] } };
+      return {
+        ...layer,
+        appearance: {
+          ...layer.appearance,
+          ...style,
+          strokes: style.strokes.length ? [...style.strokes] : [...layer.appearance.strokes],
+          shadows: style.shadows.length ? [...style.shadows] : [...layer.appearance.shadows],
+        },
+      };
     }),
   };
 }
@@ -100,26 +132,35 @@ const xmlText = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').re
 /**
  * The SVG that masks a layer: white where the words are, black where they are not.
  *
+ * **One SVG per masked layer, drawn in that layer's own box.** The mask is painted onto the layer under the words
+ * (`mask-image`, scaled to the layer's own box), so the SVG's viewBox is **that** layer's box and the words are
+ * placed where they are **relative to it** — the words sit on the bottom of their own box, which is where their
+ * baseline is. Mixing the stage's coordinates into the box's own viewBox would put the glyphs outside the SVG's
+ * viewport, and the mask would cut everything away.
+ *
  * The words are drawn as they are set — the same family, the same size, the same weight — so the mask follows the
  * shape of the text. The SVG is a document of its own, and the house escaping (`effects/color-filter.ts`'s `svgData`)
  * is used, so the data URL carries no parenthesis for a filter list to mistake for a CSS call.
  */
-export function textMaskSvg(text: TextProps, box: MaskBox): string {
+export function textMaskSvg(text: TextProps, layer: MaskBox, words: MaskBox): string {
   const size = text.fontSize ?? 16;
   const family = text.fontFamily ?? 'sans-serif';
   const weight = text.fontWeight != null ? ` font-weight='${fmt(text.fontWeight)}'` : '';
   const anchor = text.align === 'center' ? " text-anchor='middle'" : text.align === 'right' ? " text-anchor='end'" : '';
-  return `<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 ${fmt(box.w)} ${fmt(box.h)}' preserveAspectRatio='none'>`
-    + `<defs><mask id='m' maskUnits='userSpaceOnUse' x='0' y='0' width='${fmt(box.w)}' height='${fmt(box.h)}'>`
-    + `<text x='${fmt(box.x)}' y='${fmt(box.y)}' fill='#ffffff' font-family='${xmlText(family)}' font-size='${fmt(size)}'${weight}${anchor}>${xmlText(text.content)}</text>`
+  /* where the words sit, relative to the layer they are cut into */
+  const x = words.x - layer.x;
+  const y = words.y + words.h - layer.y;
+  return `<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 ${fmt(layer.w)} ${fmt(layer.h)}' preserveAspectRatio='none'>`
+    + `<defs><mask id='m' maskUnits='userSpaceOnUse' x='0' y='0' width='${fmt(layer.w)}' height='${fmt(layer.h)}'>`
+    + `<text x='${fmt(x)}' y='${fmt(y)}' fill='#ffffff' font-family='${xmlText(family)}' font-size='${fmt(size)}'${weight}${anchor}>${xmlText(text.content)}</text>`
     + `</mask></defs>`
-    + `<rect x='0' y='0' width='${fmt(box.w)}' height='${fmt(box.h)}' fill='#ffffff' mask='url(#m)'/>`
+    + `<rect x='0' y='0' width='${fmt(layer.w)}' height='${fmt(layer.h)}' fill='#ffffff' mask='url(#m)'/>`
     + `</svg>`;
 }
 
 /** The CSS that masks a layer with a text layer's shape. */
-export function textMaskCss(text: TextProps, box: MaskBox): { prop: string; value: string }[] {
-  const url = `url("data:image/svg+xml,${svgData(textMaskSvg(text, box))}")`;
+export function textMaskCss(text: TextProps, layer: MaskBox, words: MaskBox): { prop: string; value: string }[] {
+  const url = `url("data:image/svg+xml,${svgData(textMaskSvg(text, layer, words))}")`;
   return [
     { prop: 'maskImage', value: url },
     { prop: 'maskSize', value: '100% 100%' },
@@ -142,18 +183,91 @@ export function maskedLayers(scene: GraphicScene, maskId: string): GraphicLayer[
 /**
  * The CSS the layers under a text mask are given.
  *
- * The mask layer's own box is needed: the mask is drawn in the same place as the words. A mask layer with no words
- * masks nothing.
+ * The boxes are needed on both sides: the **words'** box (where the text sits on the stage) and the **masked
+ * layer's** box (the shape the mask is cut to). A layer whose box is not known is not cut — there is no shape to
+ * cut it with.
  */
 export function maskCssFor(
   scene: GraphicScene,
   maskId: string,
-  box: MaskBox,
+  boxes: Readonly<Record<string, MaskBox>>,
 ): Record<string, { prop: string; value: string }[]> {
   const mask = scene.layers.find((layer) => layer.id === maskId);
   if (!mask?.text?.content) return {};
-  const css = textMaskCss(mask.text, box);
+  const words = boxes[maskId];
+  if (!words) return {};
   const out: Record<string, { prop: string; value: string }[]> = {};
-  for (const layer of maskedLayers(scene, maskId)) out[layer.id] = css;
+  for (const layer of maskedLayers(scene, maskId)) {
+    const box = boxes[layer.id];
+    if (!box) continue;
+    /* a layer that carries a mask of its own keeps it: the text mask does not take it away */
+    if (layer.extra?.maskImage) continue;
+    const css = textMaskCss(mask.text, box, words);
+    if (!maskFits(css)) continue;
+    out[layer.id] = css;
+  }
   return out;
+}
+
+/**
+ * Whether a mask fits into the document: a style's value may be at most `STYLE_VALUE_MAX` characters
+ * (`film-doc.mjs`'s own limit), and the mask's value is the whole SVG as a data URL — so words that are too long
+ * make a mask that **cannot be written down** (writing it would make the whole `film.html` unreadable).
+ */
+export function maskFits(css: readonly { prop: string; value: string }[]): boolean {
+  return css.every((one) => one.value.length <= STYLE_VALUE_MAX);
+}
+
+/**
+ * Why a mask was not applied — the reasons a panel can show.
+ *
+ * A mask is not applied when the words have no box (there is no place to draw them), when the layer under them has
+ * no box (there is no shape to cut), when the mask is too long to be written into the document, when the layer under
+ * them carries a mask of its own (that one is kept — the text mask does not take it away), or when an upper mask
+ * already cuts that layer (a layer under two masks is cut by the one drawn on top of it).
+ */
+export function maskNotes(scene: GraphicScene, boxes: Readonly<Record<string, MaskBox>>): string[] {
+  const notes: string[] = [];
+  /* the text masks, in the order they are drawn (the upper one is the one drawn on top) */
+  const masks = scene.layers.filter((layer) => layer.appearance?.textMask && layer.text?.content);
+  /* for each layer, the masks that cut it — the last one is the upper one, and the upper one is the one that cuts */
+  const cutters = new Map<string, string[]>();
+  for (const mask of masks) {
+    const words = boxes[mask.id];
+    if (!words) {
+      notes.push(`“${mask.name}” is a text mask, but its place on the stage is not known: nothing is cut by it.`);
+      continue;
+    }
+    for (const under of maskedLayers(scene, mask.id)) {
+      const box = boxes[under.id];
+      if (!box) {
+        notes.push(`“${under.name}” is cut by the text mask “${mask.name}”, but its place on the stage is not known: it is not cut.`);
+        continue;
+      }
+      if (under.extra?.maskImage) {
+        notes.push(`“${under.name}” carries a mask of its own, so the text mask “${mask.name}” does not cut it.`);
+        continue;
+      }
+      const css = textMaskCss(mask.text, box, words);
+      const long = css.find((one) => one.value.length > STYLE_VALUE_MAX);
+      if (long) {
+        notes.push(`The text mask “${mask.name}” is too long to be written into the document (${long.value.length} characters, the document takes ${STYLE_VALUE_MAX}): “${under.name}” is not cut.`);
+        continue;
+      }
+      const list = cutters.get(under.id) ?? [];
+      list.push(mask.id);
+      cutters.set(under.id, list);
+    }
+  }
+  /* where two masks cut the same layer, the upper one is the one that cuts it */
+  const nameOfMask = (id: string) => masks.find((m) => m.id === id)?.name ?? id;
+  for (const [underId, ids] of cutters) {
+    if (ids.length < 2) continue;
+    const under = scene.layers.find((layer) => layer.id === underId);
+    const upper = nameOfMask(ids[ids.length - 1]!);
+    for (const id of ids.slice(0, -1)) {
+      notes.push(`“${under?.name ?? underId}” is cut by the upper text mask “${upper}”, so the text mask “${nameOfMask(id)}” does not cut it.`);
+    }
+  }
+  return notes;
 }

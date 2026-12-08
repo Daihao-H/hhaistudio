@@ -139,13 +139,13 @@ test('what the scene writes back is a film.html the document gate accepts', () =
 });
 
 test('a text mask cuts the layers under it: the mask is in the instructions', () => {
-  /* the mask is drawn where the words are, so it needs the box of the mask layer on the stage */
+  /* the mask is drawn in the box of the layer it cuts, and the words are placed relative to that box */
   const scene = upgradeScene([
     { at: '.photo', style: { backgroundColor: '#333333' } },
     { at: '#title', text: 'Hello there', style: { fontSize: '64px' } },
   ]);
   scene.layers[1]!.appearance.textMask = true;
-  const boxes = { '#title': { x: 0, y: 0, w: 200, h: 100 } };
+  const boxes = { '#title': { x: 300, y: 120, w: 200, h: 60 }, '.photo': { x: 280, y: 100, w: 400, h: 120 } };
   const instructions = domInstructions(scene, boxes);
   const photo = instructions.find((one) => one.at === '.photo')!;
   assert.ok(photo.style?.maskImage, 'the layer under the mask is cut by the words');
@@ -156,7 +156,24 @@ test('a text mask cuts the layers under it: the mask is in the instructions', ()
   const title = instructions.find((one) => one.at === '#title')!;
   assert.equal(title.style?.maskImage, undefined);
 
-  /* without the box there is no shape to cut with: nothing is cut */
+  /* without the boxes there is no shape to cut with: nothing is cut */
   const without = domInstructions(scene);
   assert.equal(without.find((one) => one.at === '.photo')!.style?.maskImage, undefined);
+});
+
+test('what the scene writes back is a film.html the document gate accepts — the mask and all', () => {
+  /* the gate takes a style's value only when it is at most 2000 characters: a mask that is longer is not written */
+  const scene = upgradeScene([
+    { at: '.photo', style: { backgroundColor: '#333333' } },
+    { at: '#title', text: 'Hello there', style: { fontSize: '64px' } },
+  ]);
+  scene.layers[1]!.appearance.textMask = true;
+  const boxes = { '#title': { x: 300, y: 120, w: 200, h: 60 }, '.photo': { x: 280, y: 100, w: 400, h: 120 } };
+  const withMask = domInstructions(scene, boxes);
+  const film = {
+    stage: { w: 1920, h: 1080 },
+    tracks: [{ clips: [{ src: 'scenes/page.html', overrides: withMask }] }],
+  };
+  const { problems } = readFilm(film);
+  assert.deepEqual(problems, [], 'the mask does not break the document');
 });

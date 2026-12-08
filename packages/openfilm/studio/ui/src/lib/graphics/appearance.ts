@@ -13,7 +13,7 @@
  *
  * Pure: no DOM, no React.
  */
-import { PLACED_STROKE_DEFAULT, SHADOW_DEFAULT } from '../clip-look.ts';
+import { PLACED_STROKE_DEFAULT, SHADOW_DEFAULT, placedStrokeOf, strokeOf } from '../clip-look.ts';
 import type { GraphicAppearance, GraphicShadow, GraphicStroke } from './scene.ts';
 
 /** What kind of element a layer is: the CSS that draws a stroke differs between words and a shape. */
@@ -129,15 +129,9 @@ export function shadowsOfList(list: string | undefined): GraphicShadow[] {
 function textStrokeOf(read: (prop: string) => string | undefined): GraphicStroke | null {
   const raw = read('-webkit-text-stroke');
   if (!raw) return null;
-  const lengths: number[] = [];
-  const color: string[] = [];
-  for (const w of words(raw)) {
-    const n = pxOf(w);
-    if (n != null) lengths.push(n);
-    else color.push(w);
-  }
-  if (!lengths.length || color.length > 1) return null;
-  return { width: lengths[0]!, style: 'solid', color: color[0] ?? 'currentcolor', position: 'center' };
+  const stroke = strokeOf(raw);
+  if (!stroke) return null;
+  return { ...stroke, position: 'center' };
 }
 
 /**
@@ -146,51 +140,44 @@ function textStrokeOf(read: (prop: string) => string | undefined): GraphicStroke
  * The old CSS had room for one stroke of its own (`outline`, `border`, or a text stroke) and for shadows in a
  * filter chain or a shadow list — so a layer read here has at most one stroke, and as many shadows as its CSS
  * lists. A layer with more strokes than that is one this repository has never written.
+ *
+ * **The stroke is read the house way** (`clip-look.ts`'s `placedStrokeOf`): the line type is kept (`dashed`,
+ * `dotted`), and a stroke that came from a `border` says so — the house writes a changed border as an outline
+ * (see `placedStrokeCss`), and this model does the same.
+ *
+ * **Which properties were read** comes back as well (`took`): a property the look did not take is not the model's
+ * business — it is kept as it was (the layer's `extra`), so reading a layer and writing it back does not lose it.
  */
 export function appearanceOf(style: Record<string, string | number> | undefined): {
   strokes: GraphicStroke[];
   shadows: GraphicShadow[];
+  took: string[];
 } {
   const read = styleReader(style);
+  const took: string[] = [];
   const strokes: GraphicStroke[] = [];
   const text = textStrokeOf(read);
-  if (text) strokes.push(text);
-  const outline = read('outline');
-  const border = read('border');
-  if (outline && outline !== 'none' && outline !== '0') {
-    const off = pxOf(read('outline-offset')) ?? 0;
-    const width = pxOf(outline.split(/\s+/)[0]) ?? 0;
-    strokes.push({
-      width,
-      style: 'solid',
-      color: words(outline).filter((w) => pxOf(w) == null && !/^(solid|dashed|dotted)$/i.test(w))[0] ?? 'currentcolor',
-      position: off <= -0.75 * width ? 'inside' : off <= -0.25 * width ? 'center' : 'outside',
-    });
-  } else if (border && border !== 'none' && border !== '0') {
-    const width = pxOf(border.split(/\s+/)[0]) ?? 0;
-    strokes.push({
-      width,
-      style: 'solid',
-      color: words(border).filter((w) => pxOf(w) == null && !/^(solid|dashed|dotted)$/i.test(w))[0] ?? 'currentcolor',
-      position: 'inside',
-    });
+  if (text) {
+    strokes.push(text);
+    took.push('WebkitTextStroke');
   }
-  const shadows = [...shadowsOfFilter(read('filter')), ...shadowsOfList(read('text-shadow')), ...shadowsOfList(read('box-shadow'))];
-  return { strokes, shadows };
+  const placed = placedStrokeOf(read);
+  if (placed) {
+    strokes.push({ ...placed });
+    took.push(placed.border ? 'border' : 'outline');
+  }
+  const filter = shadowsOfFilter(read('filter'));
+  const textShadow = shadowsOfList(read('text-shadow'));
+  const boxShadow = shadowsOfList(read('box-shadow'));
+  if (filter.length) took.push('filter');
+  if (textShadow.length) took.push('textShadow');
+  if (boxShadow.length) took.push('boxShadow');
+  const shadows = [...filter, ...textShadow, ...boxShadow];
+  return { strokes, shadows, took };
 }
 
 /** The look of a layer with nothing in it: no fill, no stroke, no shadow. */
 export const EMPTY_APPEARANCE: GraphicAppearance = { strokes: [], shadows: [] };
-
-/**
- * The style properties the look owns — the ones it reads a stroke or a shadow out of, plus the colour of the layer
- * itself. A style property that is not in this list is not the model's business: it is kept as it was (the layer's
- * `extra`), so reading a layer and writing it back does not lose it.
- */
-export const APPEARANCE_KEYS: readonly string[] = [
-  'WebkitTextStroke', 'outline', 'outlineOffset', 'border', 'filter', 'textShadow', 'boxShadow',
-  'color', 'backgroundColor',
-];
 
 /** A new stroke, with the defaults of the old one. */
 export const newStroke = (overrides: Partial<GraphicStroke> = {}): GraphicStroke => ({ ...PLACED_STROKE_DEFAULT, ...overrides });

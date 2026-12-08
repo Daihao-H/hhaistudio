@@ -15,11 +15,11 @@
  */
 import { defaultTransform } from '../animation/types.ts';
 import type { Transform } from '../animation/types.ts';
-import { APPEARANCE_KEYS, appearanceOf } from './appearance.ts';
+import { appearanceOf } from './appearance.ts';
 import { domInstructions, type DomInstruction } from './dom.ts';
 import { nameOf, styleRefOf } from './layers.ts';
 import type { GraphicAppearance, GraphicLayer, GraphicLayerType, GraphicScene, GraphicTarget, PinEdge, TextProps } from './scene.ts';
-import { TEXT_KEYS, upgradeText } from './typography.ts';
+import { upgradeText } from './typography.ts';
 
 /** The version the scene is written in. */
 export const SCENE_VERSION = 1;
@@ -103,17 +103,53 @@ export function appearanceOfLayer(old: OldWebLayer): GraphicAppearance {
  * They are kept as they were, so a layer that is read and written back is the same layer — a rounded corner, a
  * letter spacing the words do not set, a grid the page laid the element out in: none of it is the model's business,
  * and none of it may be lost.
+ *
+ * **A property the model could not read is kept too**: `opacity: 50%`, `font-size: 2em`, `font-weight: bold` — the
+ * model has no way to hold those, so it keeps the value it was given rather than dropping it (which would let the
+ * page's own CSS take over and change the picture). Only the properties the model really took something from are
+ * written by the model itself.
  */
-const OWNED_KEYS = new Set<string>([...APPEARANCE_KEYS, ...TEXT_KEYS, 'opacity', 'visibility']);
-
-function extraOf(style: Record<string, string | number> | undefined): Record<string, string | number> | undefined {
+function extraOf(style: Record<string, string | number> | undefined, taken: Set<string>): Record<string, string | number> | undefined {
   if (!style) return undefined;
   const out: Record<string, string | number> = {};
   for (const [key, value] of Object.entries(style)) {
-    if (OWNED_KEYS.has(key)) continue;
-    out[key] = value;
+    const camel = camelOf(key);
+    if (taken.has(key) || taken.has(camel)) continue;
+    out[camel] = value;
   }
   return Object.keys(out).length ? out : undefined;
+}
+
+/** The spelling the runtime writes a property in (camelCase; a custom property keeps its own name). */
+function camelOf(key: string): string {
+  if (key.startsWith('--')) return key;
+  return key.replace(/-([a-z])/g, (_, ch: string) => ch.toUpperCase());
+}
+
+/**
+ * The style properties the model took something from — the ones it writes back itself.
+ *
+ * A property is taken when the model could read it: the look it read into strokes and shadows, the words' own
+ * properties, the layer's opacity, its colour and its background.
+ */
+function takenKeys(old: OldWebLayer, text: TextProps | undefined, transform: Transform): Set<string> {
+  const taken = new Set<string>();
+  for (const key of appearanceOf(old.style).took) taken.add(key);
+  if (transform.opacity !== 1) taken.add('opacity');
+  if (text) {
+    if (text.fontFamily != null) taken.add('fontFamily');
+    if (text.fontSize != null) taken.add('fontSize');
+    if (text.fontWeight != null) taken.add('fontWeight');
+    if (text.letterSpacing != null) taken.add('letterSpacing');
+    if (text.lineHeight != null) taken.add('lineHeight');
+    if (text.baselineShift != null) taken.add('verticalAlign');
+    if (text.align != null) taken.add('textAlign');
+    if (text.wrap != null) taken.add('whiteSpace');
+    if (text.vertical === true) taken.add('writingMode');
+    if (text.color != null) taken.add('color');
+  }
+  if (typeof old.style?.backgroundColor === 'string') taken.add('backgroundColor');
+  return taken;
 }
 
 /**
@@ -140,7 +176,7 @@ export function upgradeLayer(old: OldWebLayer): GraphicLayer {
   const text = upgradeText({ ...(old.text != null ? { text: old.text } : {}), ...(old.style ? { style: old.style } : {}) });
   if (text) layer.text = text;
   if (old.src) layer.resource = old.src;
-  const extra = extraOf(old.style);
+  const extra = extraOf(old.style, takenKeys(old, text, layer.transform));
   if (extra) layer.extra = extra;
   const ref = styleRefOf(old.attrs);
   if (ref) layer.styleRef = ref;
@@ -157,12 +193,16 @@ export function upgradeScene(olds: readonly OldWebLayer[]): GraphicScene {
  *
  * **What the old structure has a place for comes back**: the address, the offset, the scale, the turn, the look, the
  * words, the picture, the hiding, the lock, the layer's own name and the look it wears (the last two as attributes on
- * the element). What the old structure has **no place for** is left out rather than invented: the responsive rules
- * and the template bindings — those live in the scene's own text (`serializeScene`).
+ * the element), and **the CSS the model could not read** (a rounded corner, `opacity: 50%`, `font-size: 2em` — kept
+ * as they were, so the page's own CSS does not take over). What the old structure has **no place for** is left out
+ * rather than invented: the responsive rules and the template bindings — those live in the scene's own text
+ * (`serializeScene`).
  *
  * **One difference is known and stated**: a shadow read from a `box-shadow` or a `text-shadow` is written back as a
- * `filter` chain, because that is the channel the model's own shadows are drawn in. The picture of a shadow therefore
- * changes when a scene is written back. (Everything else is written back as it was read.)
+ * `filter` chain, and a stroke read from a `border` is written back as an `outline` — because those are the channels
+ * the model's own shadows and strokes are drawn in (the house does the same: `clip-look.ts`'s `placedStrokeCss` writes
+ * a changed border as an outline). The picture of a shadow, and of a border, therefore changes when a scene is written
+ * back. Everything else is written back as it was read.
  */
 export function sceneToOld(scene: GraphicScene): OldWebLayer[] {
   return domInstructions(scene);
