@@ -42,6 +42,7 @@ test('the scopes are given the frame the player shows and the look it paints', (
      an untrimmed clip cannot be timed at all. This group pins the *wiring*; the *value* is pinned by
      `color-compare.test.ts`'s `scopeFrameMs` case and by the render fixture, which read the same frame (QA L3-02) */
   assert.match(view, /ms: scopeFrameMs\(\{/);
+  assert.match(view, /nativeSec: under\.nativeSec,/);
   assert.match(view, /sourceDurMs: under\.sourceDurMs,/);
   assert.match(view, /probedMs: facts\.get\(under\.src\)\?\.durationMs,/);
   assert.match(view, /fallbackMs: Math\.max\(0, Math\.round\(timeMs - under\.startMs \+ \(under\.inMs \?\? 0\)\)\),/);

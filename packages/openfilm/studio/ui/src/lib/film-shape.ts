@@ -127,6 +127,10 @@ export function filmShape(
       /* rounded down: a limit worked out from it (a trim's end, the inspector's longest length) must stay inside the
          file; rounded to the nearest, 10.010667 s became 10.011 and the film refused the trim written up to it */
       const sourceDurMs = span.native != null && Number.isFinite(span.native) ? Math.floor(span.native * 1000 + 1e-6) : undefined;
+      /* the file's own length in **seconds, as the player holds it** — the same number, not rounded. The scopes time a
+         clip by it (Q-M3-⑪ L4-01): the player's own check on a speed curve's last point compares it against the file's
+         real length, so the rounded `sourceDurMs` can make the player play a clip the scopes cannot time */
+      const nativeSec = span.native != null && Number.isFinite(span.native) && span.native > 0 ? span.native : undefined;
       const trimTo = typeof to === 'number' && to >= from ? Math.floor(to * 1000 + 1e-6) : sourceDurMs;
       const shared = {
         key: `${fileStem(clip.src)}#${ti}.${ci}`,
@@ -187,6 +191,7 @@ export function filmShape(
           ...(timeRemap ? { timeRemap } : {}),
           ...(trimTo != null ? { trimTo } : {}),
           ...(!still && sourceDurMs != null ? { sourceDurMs } : {}),
+          ...(!still && nativeSec != null ? { nativeSec } : {}),
           label,
           ...(box ? { box } : {}),
           z: -ti,

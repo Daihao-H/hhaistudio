@@ -399,6 +399,13 @@ export interface TimelineBlock {
   /** The source's own length (ms of the source): a trim is written inside `[0, sourceDurMs]`. */
   sourceDurMs?: number;
   /**
+   * The source's own length in **seconds, as the player holds it** (`c.native`) — the same number, not rounded
+   * down to whole milliseconds like `sourceDurMs`. The scopes time a clip by it: the player's own check on a
+   * speed curve compares the curve's last point against the file's real length, so a length rounded down can
+   * make the player play a clip the scopes cannot time (Q-M3-⑪ L4-01).
+   */
+  nativeSec?: number;
+  /**
    * The source millisecond the clip starts at (its in point). The waveform needs it: the peaks are the whole file's,
    * and the clip shows only `[inMs, inMs + length)` of it.
    */
@@ -568,6 +575,8 @@ export interface TimelineFilm {
     trimTo?: number;
     /** The file's whole length: how far the clip can still be pulled. */
     sourceDurMs?: number;
+    /** The file's whole length in seconds, as the player holds it (not rounded): the scopes time a clip by it. */
+    nativeSec?: number;
     label?: string;
     loc?: string;
     track?: DocTrackRef;
@@ -939,6 +948,7 @@ function videoBlockOf(
     ...(v.timeRemap ? { timeRemap: v.timeRemap } : {}),
     ...(v.trimTo != null ? { trimTo: v.trimTo } : {}),
     ...trimRoom(v.durMs, v.sourceDurMs, v.inMs, v.speed, v.speedCurve, v.timeRemap, v.trimTo),
+    ...(v.nativeSec != null ? { nativeSec: v.nativeSec } : {}),
     ...audioExtras(v),
     ...visualExtras(v),
     ...(v.style ? { style: v.style } : {}),

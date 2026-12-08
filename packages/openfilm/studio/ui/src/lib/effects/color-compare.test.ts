@@ -203,10 +203,14 @@ test('a clip the player itself refuses has no frame to name, and nothing is thro
   assert.equal(compareFrameMs(onePoint, 3000, 30), null);
   assert.equal(compareFrameMs(notAtZero, 3000, 30), null);
 
-  /* the < 1 ms window the repository’s rounding opens: the player still plays it, the scopes have no frame */
+  /* the < 1 ms window the repository’s rounding opened: the player still plays it, the scopes had no frame
+     (Q-M3-⑪ L4-01). Asked with the *rounded* length the scopes still answer null — and so does the player, which
+     refuses a speed curve that ends past the length it is given; the fix is to hand the scopes the player’s own
+     length, and the case below pins that */
   const edge: CompareClip = { src: 'a.mp4', speedCurve: [{ at: 0, speed: 1 }, { at: 10.0102, speed: 2 }] };
   assert.doesNotThrow(() => compareFrameMs(edge, 3000, 10.010));
-  assert.equal(compareFrameMs(edge, 3000, 10.010), null);
+  assert.equal(compareFrameMs(edge, 3000, 10.010), null,
+    'asked with the rounded length: no frame — the player refuses such a clip too');
 });
 
 test('the scope frame source never throws, whatever the clip says (I-M3-8-03)', () => {
@@ -271,6 +275,29 @@ test('the scopes read the file’s own length, as the app’s call site reads it
   assert.notEqual(scopeFrameMs({ clip: remapped, filmMs: 3000, sourceDurMs: 3000, fallbackMs: 3000 }),
     scopeFrameMs({ clip: remapped, filmMs: 3000, sourceDurMs: 30000, fallbackMs: 3000 }),
     'the length decides the frame: a wrong one reads another frame');
+});
+
+test('the scopes read the frame of a clip whose speed curve ends inside the < 1 ms window (Q-M3-⑪ L4-01)', () => {
+  /* the file's real length is 10.010667 s and the curve's last point is at 10.0102 s: inside the file, but inside the
+     window the repository's rounding opened — the length rounded down to whole milliseconds is 10.010 s, and the
+     player's own check (`film-doc.mjs`, the speed curve's last point against the length it is given) refuses it */
+  const edge: CompareClip = { src: 'a.mp4', speedCurve: [{ at: 0, speed: 1 }, { at: 10.0102, speed: 2 }] };
+  const native = 10.010667;
+  /* what the player shows: its own span and its own sourceAt, on the file's real length */
+  const span = clipSpan(edge as never, native as never, 'the player');
+  const playerMs = Math.max(0, Math.round(sourceAt(span, 3, edge as never, native as never) * 1000));
+  assert.equal(playerMs, 3498, 'the player reads this frame at film second 3');
+  /* the app's one call site: the block's own length, unrounded (`nativeSec`), with the rounded one beside it */
+  assert.equal(scopeFrameMs({ clip: edge, filmMs: 3000, nativeSec: native, sourceDurMs: 10010, fallbackMs: 3000 }), playerMs,
+    'the scopes read the frame the player shows');
+  assert.notEqual(scopeFrameMs({ clip: edge, filmMs: 3000, nativeSec: native, sourceDurMs: 10010, fallbackMs: 3000 }), 3000,
+    'and not the caller’s own reading: the curve puts its own second on screen');
+  /* with the rounded length alone the clip cannot be timed at all, so the caller’s own reading stands */
+  assert.equal(scopeFrameMs({ clip: edge, filmMs: 3000, sourceDurMs: 10010, fallbackMs: 3000 }), 3000,
+    'the rounded length alone: no frame to name, so the caller keeps its own reading');
+  /* and the unrounded length is preferred over the rounded one wherever both are given */
+  assert.equal(scopeFrameMs({ clip: remapped, filmMs: 3000, nativeSec: 30, sourceDurMs: 3000, fallbackMs: 3000 }), 6000,
+    'the player’s own length comes first');
 });
 
 test('the composed look is the committed style with the chain over it, at the playhead', () => {

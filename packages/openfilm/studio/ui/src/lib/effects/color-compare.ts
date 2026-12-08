@@ -68,8 +68,9 @@ export type CompareClip = {
  * timeline holds (`src/timeline.mjs:1214`); without it an untrimmed clip cannot be timed at all, and the caller has
  * to say so rather than read a frame that is not on screen. A length that is not known stays unknown (`undefined`),
  * as it is on the player: a page with no duration of its own has no end to hold its last frame at. The app's length
- * is the player's own `c.native` **by the same source**, rounded down to whole milliseconds the way the repository
- * rounds it (`film-shape.ts:129`), so it can be up to a millisecond off the player's own value.
+ * is the player's own `c.native` **by the same source**, and it is handed over unrounded (`nativeSec`, from
+ * `film-shape.ts`), so the two agree exactly: a length rounded down to whole milliseconds can fall a hair short of
+ * a speed curve's last point, and then the player plays the clip while the scopes cannot time it (Q-M3-⑪ L4-01).
  *
  * A clip the player itself cannot time takes the player's own way out (`src/timeline.mjs:1215-1222`): a sound or a
  * video plays what it has, anything else takes no time. A clip we cannot time at all — no file length to play it by —
@@ -128,6 +129,12 @@ export function compareFrameMs(clip: CompareClip | null | undefined, filmMs: num
  * `c.native`, in milliseconds), then the project's probed length, and with that length the frame the player shows.
  * When there is no frame to name, `fallbackMs` — the caller's own reading — stands.
  *
+ * **The file's own length is taken as the player holds it** (`nativeSec`, seconds, unrounded) when the block carries
+ * it; the millisecond lengths (`sourceDurMs`, `probedMs`) are the rounded-down ones, and the player's own check on a
+ * speed curve's last point compares that point against the file's **real** length. A length rounded down to whole
+ * milliseconds can therefore fall a hair short of the curve's end, and the player plays the clip while the scopes
+ * cannot time it (Q-M3-⑪ L4-01). The unrounded length is the same number the player uses, so the two agree.
+ *
  * It is here, and not only in the call site, so the **value** the app passes is covered by a test and not only by
  * the shape of the call (QA L3-02).
  */
@@ -135,16 +142,24 @@ export function scopeFrameMs(input: {
   clip: CompareClip | null | undefined;
   /** Where the playhead is, in film milliseconds. */
   filmMs: number;
-  /** The block's own length in milliseconds (`TimelineBlock.sourceDurMs`) — the player's `c.native`. */
+  /** The block's own length in milliseconds (`TimelineBlock.sourceDurMs`) — the player's `c.native`, rounded down. */
   sourceDurMs?: number;
+  /** The file's own length in seconds, as the player holds it (`TimelineBlock.nativeSec`) — the player's `c.native`. */
+  nativeSec?: number;
   /** The file's probed length in milliseconds, used when the block has none of its own. */
   probedMs?: number;
   /** The caller's own reading, used when there is no frame to name. */
   fallbackMs: number;
 }): number {
-  const nativeMs = input.sourceDurMs ?? input.probedMs;
-  const nativeSec = typeof nativeMs === 'number' && Number.isFinite(nativeMs) && nativeMs > 0 ? nativeMs / 1000 : undefined;
+  const nativeSec = typeof input.nativeSec === 'number' && Number.isFinite(input.nativeSec) && input.nativeSec > 0
+    ? input.nativeSec
+    : nativeSecOf(input.sourceDurMs ?? input.probedMs);
   return compareFrameMs(input.clip, input.filmMs, nativeSec) ?? input.fallbackMs;
+}
+
+/** A length in milliseconds as the seconds the player times a clip by; undefined when there is none to time it by. */
+function nativeSecOf(milliseconds: number | undefined): number | undefined {
+  return typeof milliseconds === 'number' && Number.isFinite(milliseconds) && milliseconds > 0 ? milliseconds / 1000 : undefined;
 }
 
 /**

@@ -1167,6 +1167,7 @@ export function ProjectView({ projectId, onProject, onLeave }: {
         ms: scopeFrameMs({
           clip: clip as CompareClip | undefined,
           filmMs: timeMs,
+          nativeSec: under.nativeSec,
           sourceDurMs: under.sourceDurMs,
           probedMs: facts.get(under.src)?.durationMs,
           fallbackMs: Math.max(0, Math.round(timeMs - under.startMs + (under.inMs ?? 0))),
