@@ -86,6 +86,8 @@ import { closeScopeRenderer } from './scope-render.mjs';
 import { CANVAS_FILE, agentCanvasRoute, canvasRoute, canvasWriteRoute, readCanvas } from './canvas.mjs';
 import { copyBoardInto, projectTemplatesRoute, templatesRoute } from './canvas-templates.mjs';
 import { canvasMadeRoute } from './canvas-history.mjs';
+import { createAI } from './ai/index.mjs';
+import { promptsRoute } from './prompts.mjs';
 import { charactersRoute, projectCharactersRoute } from './canvas-characters.mjs';
 import { transitionPageRoutes } from './transition-pages.mjs';
 import { createAsks, getRoute, subtitleTranscriber, subtitleTranslator } from './get.mjs';
@@ -159,6 +161,8 @@ export async function startStudio({ port = 4748, key, openBrowser = systemBrowse
   const watchers = createWatchers({ onChange: (root, e) => { if (e.type === 'film' || e.type === 'files') autoVersions.changed(root); } });
   /** questions about spending for the person, in the pages showing a project (see get.mjs) */
   const asks = createAsks({ emit: (root, event) => watchers.emit(root, event), roots: watchers.roots });
+  /** the AI page's runs (ai/index.mjs): a token to confirm with, the tasks it made, and what the engines tell of them */
+  const ai = createAI({ emit: (root, event) => watchers.emit(root, event), project: (id) => projectById(id) });
   /** the editor pages open right now, and whether each is in sight: `/open` switches them to a project */
   /** @type {Map<(event: unknown) => void, { visible: boolean }>} */
   const editorPages = new Map();
@@ -396,6 +400,10 @@ export async function startStudio({ port = 4748, key, openBrowser = systemBrowse
     }
     /* ── own keys and who makes each kind of media (Settings → Services): never a key back; see providers/index.mjs ── */
     if (parts[0] === 'providers') return providersRoute(req, res, parts.slice(1), { openBrowser });
+    /* the AI page's runs and tasks (ai/index.mjs): prepared, confirmed, watched, settled; no engine is wired yet */
+    if (parts[0] === 'ai') return ai.route(req, res, parts.slice(1));
+    /* the prompts the person keeps, the same for every project (prompts.mjs) */
+    if (parts[0] === 'prompts') return promptsRoute(req, res, parts.slice(1));
     /* the models that run on this computer (Settings → Services → Local services; local-models.mjs) */
     if (parts[0] === 'local-models') return localModelsRoute(req, res, parts.slice(1));
     /* a song's four stems on this computer (separation.mjs; src/stem-separation.mjs) */

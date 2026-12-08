@@ -1,0 +1,261 @@
+// @ts-check
+/**
+ * The AI page's server side: a run is prepared (a token, five minutes), confirmed (the token is spent, the tasks are
+ * made), watched (ai-task events) and settled (files into the project, noted in canvas-made.json, then ai-made).
+ *
+ *   POST /api/ai/workflows/:id/prepare         { projectId, tabId, platform?, inputs, refs?, options? }
+ *        → { token, expiresAt, inputsHash, batch, cost, warnings, notice? }
+ *   POST /api/ai/workflows/:id/prepare/cancel  { token, projectId, tabId } → { ok }
+ *   POST /api/ai/generate                      { token, projectId, tabId, workflowId?, platform?, inputs, refs? }
+ *        → { taskId, taskIds, batch }
+ *   GET  /api/ai/tasks?projectId=…             → { tasks }   (the project's; every project's without the id)
+ *   GET  /api/ai/tasks/:taskId                 → AITask
+ *   POST /api/ai/tasks/:taskId/cancel          → { ok, task }
+ *
+ * What runs a task is not written yet. Until it is, a confirmed task stays `queued`, and the engine that takes it up
+ * tells this module how it goes and when its files are there:
+ *
+ *   report(taskId, { state?, progress?, stage?, error? })  → the task as it is now; the pages hear of it (ai-task)
+ *   reportMoss(taskId, mossRun)                            → the same, from a local ComfyUI run's own states
+ *   settle(taskId, { files: [{ path, make }], prompt?, model? })
+ *        → each file in the project's assets/, then noted (addMade), then told (ai-task, ai-made) — in that order
+ *
+ * The order is the point (方案二 §2.4): a file is in the project before it is noted, and noted before any page hears
+ * of it. If noting is refused the file stays where it is (a stray in assets/, never deleted), the task fails, and the
+ * refusal is thrown on with its code (`bad-made-path`, `bad-made-kind`, `bad-made-at`) so whoever asked is told.
+ */
+import { isAbsolute, join, relative, sep } from 'node:path';
+import { stat } from 'node:fs/promises';
+import { addMade } from '../canvas-history.mjs';
+import { bringIn } from '../files.mjs';
+import { HttpError, json, readJson } from '../http.mjs';
+import { hashInputs, hashRefs } from './inputs.mjs';
+import { createTaskTable, deriveBatch, seedOf } from './tasks.mjs';
+import { createTokenStore } from './tokens.mjs';
+import { AI_PLATFORMS, MEDIA_FOLDER, TERMINAL_STATES, canMove, mossStateToAI } from './types.mjs';
+
+/** @typedef {import('./types.mjs').AITask} AITask */
+/** @typedef {import('./types.mjs').AIPlatform} AIPlatform */
+/** @typedef {import('./types.mjs').BatchSpec} BatchSpec */
+/** @typedef {import('../http.mjs').Req} Req */
+/** @typedef {import('../http.mjs').Res} Res */
+
+const text = (/** @type {unknown} */ v, max = 200) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, max) : '');
+const plain = (/** @type {unknown} */ v) => (v && typeof v === 'object' && !Array.isArray(v) ? /** @type {Record<string, unknown>} */ (v) : null);
+const refsOf = (/** @type {unknown} */ v) => (Array.isArray(v) ? v.filter((one) => typeof one === 'string' && one.trim()).map((one) => one.trim().slice(0, 1024)).slice(0, 32) : []);
+const bad = (/** @type {string} */ message, /** @type {string} */ code = 'bad-request') => new HttpError(400, message, { code });
+
+/**
+ * @param {{
+ *   emit?: (root: string, event: { type: 'ai-task', task: AITask } | { type: 'ai-made', made: object, taskId: string }) => void,
+ *   project?: (id: string) => Promise<{ path: string } | null>,
+ *   submit?: (run: { task: AITask, inputs: Record<string, unknown>, refs: string[], seed: number, index: number }) => unknown,
+ *   cancel?: (taskId: string) => unknown,
+ *   now?: () => number,
+ *   tokens?: ReturnType<typeof createTokenStore>,
+ *   tasks?: ReturnType<typeof createTaskTable>,
+ * }} [o]
+ */
+export function createAI({ emit, project, submit, cancel, now = () => Date.now(), tokens = createTokenStore({ now }), tasks = createTaskTable({ now }) } = {}) {
+  /** A page that went away must not fail a task. */
+  const tell = (/** @type {string} */ root, /** @type {any} */ event) => { try { emit?.(root, event); } catch { /* nobody to tell */ } };
+  const rootOf = async (/** @type {string} */ projectId) => {
+    const found = project ? await project(projectId).catch(() => null) : null;
+    if (!found?.path) throw new HttpError(404, 'no such project', { code: 'no-project' });
+    return found.path;
+  };
+
+  /**
+   * A file into the project's `assets/<media>/`: where it already is inside the project it is taken as it is; one
+   * from anywhere else on this computer is copied in (files.mjs bringIn, as a canvas-made brought from another
+   * project is).
+   * @param {string} root @param {string} from @param {string} media
+   */
+  const land = async (root, from, media) => {
+    const abs = isAbsolute(from) ? from : join(root, from);
+    const rel = relative(root, abs);
+    if (rel && !rel.startsWith('..') && !isAbsolute(rel) && await stat(abs).then((s) => s.isFile(), () => false)) return rel.split(sep).join('/');
+    const [landed] = await bringIn(root, `assets/${media}`, [abs], 'copy');
+    return landed;
+  };
+
+  /** @param {string} taskId @param {unknown} why */
+  const fail = async (taskId, why) => {
+    const failed = tasks.update(taskId, { state: 'failed', error: String(/** @type {any} */ (why)?.message ?? why) });
+    if (failed.ok) {
+      const root = await rootOf(failed.task.projectId).catch(() => null);
+      if (root) tell(root, { type: 'ai-task', task: failed.task });
+    }
+    return failed;
+  };
+
+  /** Prepare a run: nothing is made yet, only a token that says what was asked. */
+  const prepare = async (/** @type {string} */ workflowId, /** @type {Record<string, unknown>} */ body) => {
+    const projectId = text(body.projectId);
+    const tabId = text(body.tabId);
+    if (!projectId) throw bad('projectId: which project');
+    if (!tabId) throw bad('tabId: which browser tab');
+    const inputs = plain(body.inputs);
+    if (!inputs) throw bad('inputs: what to make, as an object');
+    const refs = refsOf(body.refs);
+    const options = plain(body.options) ?? {};
+    const platform = /** @type {AIPlatform} */ (AI_PLATFORMS.includes(/** @type {AIPlatform} */ (body.platform)) ? body.platform : 'local-comfyui');
+    await rootOf(projectId);
+    const inputsHash = hashInputs(inputs);
+    const refsHash = hashRefs(refs);
+    const batch = deriveBatch({ fingerprint: `${workflowId}\n${projectId}\n${inputsHash}\n${refsHash}`, size: options.batchSize, seed: options.seed, seedStep: options.seedStep });
+    const token = tokens.issue({ projectId, tabId, workflowId, platform, inputsHash, refsHash, batch });
+    return {
+      token: token.token, expiresAt: token.expiresAt, inputsHash, batch,
+      /* what a run costs is the workflow catalog's to say (方案一 组 A); until it is in, none is made up */
+      cost: null, warnings: [], notice: 'no cost estimate until the workflow catalog is in',
+    };
+  };
+
+  /** Confirm a run: the token is spent, and one task per batch entry is made and handed to the engine. */
+  const generate = async (/** @type {Record<string, unknown>} */ body) => {
+    const projectId = text(body.projectId);
+    const tabId = text(body.tabId);
+    const inputs = plain(body.inputs);
+    if (!projectId || !tabId || !inputs) throw bad('token, projectId, tabId and inputs are needed to confirm a run');
+    const refs = refsOf(body.refs);
+    /* what the token was made for must be what is asked: checked before it is spent, so a refused ask leaves it usable */
+    const held = tokens.peek(body.token);
+    if (!held) throw new HttpError(410, 'that run is not waiting to be confirmed any more', { code: 'token-unknown' });
+    if (body.workflowId !== undefined && text(body.workflowId) !== held.workflowId) throw new HttpError(409, 'that token is for another workflow', { code: 'token-mismatch' });
+    if (body.platform !== undefined && body.platform !== held.platform) throw new HttpError(409, 'that token is for another platform', { code: 'token-mismatch' });
+    const spent = tokens.consume(body.token, { projectId, tabId, inputsHash: hashInputs(inputs), refsHash: hashRefs(refs) });
+    if (!spent.ok) {
+      throw new HttpError(spent.code === 'token-unknown' ? 410 : 409,
+        spent.code === 'token-unknown' ? 'that run is not waiting to be confirmed any more' : 'that run is not the one that was prepared',
+        { code: spent.code });
+    }
+    const { workflowId, platform, batch } = spent.token;
+    const root = await rootOf(projectId);
+    /** @type {AITask[]} */
+    const made = [];
+    for (let index = 0; index < batch.size; index++) {
+      const { fresh, task } = tasks.create({ key: batch.keys[index], channel: platform, workflowId, projectId, batch });
+      made.push(task);
+      if (!fresh) continue;
+      tell(root, { type: 'ai-task', task });
+      /* handed over, not waited for: the answer is the task's id, and how it goes comes as events */
+      void Promise.resolve().then(() => submit?.({ task, inputs, refs, seed: seedOf(batch, index), index })).catch((why) => fail(task.taskId, why));
+    }
+    return { taskId: made[0].taskId, taskIds: made.map((one) => one.taskId), batch };
+  };
+
+  /**
+   * A task as it is now, and the pages are told.
+   * @param {string} taskId @param {{ state?: unknown, progress?: unknown, stage?: unknown, error?: unknown, resultPaths?: unknown }} patch
+   */
+  const report = async (taskId, patch) => {
+    const done = tasks.update(taskId, patch);
+    if (done.ok) tell(await rootOf(done.task.projectId), { type: 'ai-task', task: done.task });
+    return done;
+  };
+
+  /**
+   * The same, from a local ComfyUI run as `GET /api/local-image/runs/:taskId` gives it: its states translated, and a
+   * percentage only while sampling (方案二 §2.3). That engine reports `loading` for other nodes while it is sampling
+   * too, so a state behind the one the task is in leaves the task where it is (never back).
+   * @param {string} taskId @param {{ state?: unknown, stage?: unknown, percent?: unknown, pct?: unknown, message?: unknown }} run
+   */
+  const reportMoss = async (taskId, run) => {
+    const state = mossStateToAI(run?.state);
+    if (!state) return { ok: /** @type {const} */ (false), code: /** @type {const} */ ('bad-state') };
+    const now = tasks.get(taskId);
+    const percent = typeof run.percent === 'number' ? run.percent : typeof run.pct === 'number' ? run.pct : null;
+    const said = typeof run.message === 'string' && (state === 'failed' || state === 'timeout') ? run.message : undefined;
+    return report(taskId, {
+      state: now && !canMove(now.state, state) ? now.state : state,
+      stage: typeof run.stage === 'string' ? run.stage : null,
+      progress: run.state === 'sampling' ? percent : null,
+      ...(said ? { error: said } : {}),
+    });
+  };
+
+  /**
+   * A task's files are there: each into the project's assets, then each noted, then told — in that order.
+   * @param {string} taskId @param {{ files: Array<{ path: string, make: string }>, prompt?: string, model?: string }} done
+   */
+  const settle = async (taskId, done) => {
+    const task = tasks.get(taskId);
+    if (!task) throw new HttpError(404, 'no such task', { code: 'no-task' });
+    /* a task that is over (done, failed, canceled, timed out) takes nothing more: one result, once */
+    if (TERMINAL_STATES.has(task.state)) throw new HttpError(409, 'that task is over', { code: 'task-ended' });
+    const files = Array.isArray(done?.files) ? done.files : [];
+    if (!files.length) throw bad('files: what was made');
+    const root = await rootOf(task.projectId);
+    /* 1. the files, in the project */
+    /** @type {Array<{ path: string, make: string }>} */
+    const landed = [];
+    for (const file of files) {
+      const make = typeof file?.make === 'string' ? file.make : '';
+      const media = MEDIA_FOLDER[make];
+      if (!media) throw new HttpError(400, `not a kind of thing Studio notes: ${make || '(none)'}`, { code: 'bad-made-kind' });
+      if (typeof file?.path !== 'string' || !file.path) throw bad('a file path');
+      landed.push({ path: await land(root, file.path, media), make });
+    }
+    /* 2. noted; a refusal leaves the files where they are and fails the task */
+    /** @type {object[]} */
+    const made = [];
+    try {
+      for (const one of landed) {
+        const noted = await addMade(root, { path: one.path, make: one.make, prompt: done.prompt, via: `ai:${task.workflowId}`, model: done.model, at: now() });
+        made.push(noted.made);
+      }
+    } catch (why) {
+      await fail(taskId, why);
+      throw why;
+    }
+    /* 3. told: the task is done, then each result */
+    const finished = tasks.update(taskId, { state: 'done', resultPaths: made.map((/** @type {any} */ one) => one.path), progress: null, stage: null });
+    if (finished.ok) tell(root, { type: 'ai-task', task: finished.task });
+    for (const one of made) tell(root, { type: 'ai-made', made: one, taskId });
+    return { task: finished.ok ? finished.task : task, made };
+  };
+
+  /**
+   * `/api/ai/*`. Always answers: what is not a route here is a 404 of its own.
+   * @param {Req} req @param {Res} res @param {string[]} rest
+   */
+  const route = async (req, res, rest) => {
+    const method = req.method ?? 'GET';
+    if (rest[0] === 'workflows' && rest[2] === 'prepare' && method === 'POST') {
+      const workflowId = text(rest[1]);
+      if (!workflowId) throw bad('which workflow');
+      const body = /** @type {Record<string, unknown>} */ ((await readJson(req)) ?? {});
+      if (rest.length === 3) return json(res, 200, await prepare(workflowId, body));
+      if (rest.length === 4 && rest[3] === 'cancel') {
+        return json(res, 200, { ok: tokens.release(body.token, { projectId: text(body.projectId), tabId: text(body.tabId) }) });
+      }
+    }
+    if (rest[0] === 'generate' && rest.length === 1 && method === 'POST') {
+      return json(res, 200, await generate(/** @type {Record<string, unknown>} */ ((await readJson(req)) ?? {})));
+    }
+    if (rest[0] === 'tasks') {
+      const url = new URL(req.url ?? '/', 'http://studio');
+      if (rest.length === 1 && method === 'GET') return json(res, 200, { tasks: tasks.list(url.searchParams.get('projectId') ?? undefined) });
+      const taskId = rest[1] ?? '';
+      if (rest.length === 2 && method === 'GET') {
+        const task = tasks.get(taskId);
+        if (!task) throw new HttpError(404, 'no such task', { code: 'no-task' });
+        return json(res, 200, task);
+      }
+      if (rest.length === 3 && rest[2] === 'cancel' && method === 'POST') {
+        const before = tasks.get(taskId);
+        if (!before) throw new HttpError(404, 'no such task', { code: 'no-task' });
+        const stopped = tasks.update(taskId, { state: 'canceled' });
+        if (stopped.ok) {
+          try { await cancel?.(taskId); } catch { /* the engine's own answer is not the task's */ }
+          tell(await rootOf(before.projectId), { type: 'ai-task', task: stopped.task });
+        }
+        return json(res, 200, { ok: stopped.ok, task: stopped.ok ? stopped.task : before });
+      }
+    }
+    throw new HttpError(404, 'no such AI API', { code: 'no-such-api' });
+  };
+
+  return { route, prepare, generate, report, reportMoss, settle, tasks, tokens };
+}

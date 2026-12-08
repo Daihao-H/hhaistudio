@@ -11,6 +11,6 @@
     "skipLibCheck": true,
     "types": ["node"]
   },
-  "include": ["*.mjs", "providers/*.mjs", "../client.mjs"],
-  "exclude": ["*.test.mjs", "providers/*.test.mjs"]
+  "include": ["*.mjs", "providers/*.mjs", "ai/*.mjs", "../client.mjs"],
+  "exclude": ["*.test.mjs", "providers/*.test.mjs", "ai/*.test.mjs"]
 }
