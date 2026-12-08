@@ -1,0 +1,451 @@
+/**
+ * The AI page (C04): three columns — the cards on the left, what to make in the middle, the result on the right.
+ * The right column is a place-holder: the big preview comes with the next stage; what has been made is listed
+ * under "My creations" until then.
+ *
+ * The page is a stage of its own, like the canvas: while it is open the film's panes, its timeline and its chat
+ * are not there, and the film is paused where it was — the playhead does not move.
+ *
+ * What is running is heard from the project's own event stream: a task as it is now, and a result that has landed
+ * in the project. When the stream comes back after a break, the tasks are asked for again, and one the server no
+ * longer knows (its table is in memory) is said to have timed out (方案二 §2.3, §2.6).
+ */
+import React from 'react';
+import { History, Images, Sparkles, Workflow } from 'lucide-react';
+import { useT, useLanguage } from '@/i18n';
+import { api, listen, type AITask } from '@/api';
+import { PaneDivider } from '@/components/PaneDivider';
+import {
+  AI_MIN_CATALOG,
+  AI_MIN_INPUT,
+  AI_MIN_PREVIEW,
+  aiAssistantError,
+  aiCatalogFrom,
+  aiCategoriesFor,
+  aiEventReduce,
+  aiInputsFor,
+  aiParamsFor,
+  aiParamsOf,
+  aiPlatformsOf,
+  aiPrefsRead,
+  aiPrefsWrite,
+  aiTabId,
+  aiTasksFrom,
+  DEFAULT_AI_WORKSPACE,
+  EMPTY_AI_STATE,
+  type AIWorkflow,
+  type MediaKind,
+  type Platform,
+} from '@/lib/ai-page';
+import { MediaTabs } from './MediaTabs';
+import { WorkflowCatalog } from './WorkflowCatalog';
+import { MyWorkflows } from './MyWorkflows';
+import { GenerationInput } from './GenerationInput';
+import { PromptTools } from './PromptTools';
+import { PromptExpandModal } from './PromptExpandModal';
+import { TranslateReview } from './TranslateReview';
+import { SubmitBar } from './SubmitBar';
+
+type LeftView = 'catalog' | 'mine' | 'creations';
+
+const errorText = (why: unknown) => (why instanceof Error ? why.message : String(why));
+
+export function AIPage({ projectId, onClose }: { projectId: string; onClose: () => void }) {
+  const t = useT();
+  const language = useLanguage();
+
+  const prefs = React.useMemo(() => aiPrefsRead(projectId), [projectId]);
+  const [media, setMedia] = React.useState<MediaKind>(prefs.media);
+  const [category, setCategory] = React.useState('all');
+  const [leftView, setLeftView] = React.useState<LeftView>('catalog');
+  const [workflowId, setWorkflowId] = React.useState<string | null>(prefs.workflowId);
+  const [platform, setPlatform] = React.useState<Platform>('local-comfyui');
+  const [prompt, setPrompt] = React.useState('');
+  const [params, setParams] = React.useState<Record<string, unknown>>(() => aiParamsOf(undefined, prefs.media));
+  const [refs, setRefs] = React.useState<string[]>([]);
+  const [state, setState] = React.useState(EMPTY_AI_STATE);
+  const [serverCatalog, setServerCatalog] = React.useState<AIWorkflow[] | null>(null);
+  const [busy, setBusy] = React.useState(false);
+  const [assistantBusy, setAssistantBusy] = React.useState(false);
+  const [error, setError] = React.useState<string | null>(null);
+  const [assistantError, setAssistantError] = React.useState<string | null>(null);
+  const [seed, setSeed] = React.useState(-1);
+  const [randomSeed, setRandomSeed] = React.useState(true);
+  const [expandOpen, setExpandOpen] = React.useState(false);
+  const [savedPrompt, setSavedPrompt] = React.useState(false);
+  const [translate, setTranslate] = React.useState<{ open: boolean; text: string | null; via: string | null; error: string | null }>({ open: false, text: null, via: null, error: null });
+  const [importError, setImportError] = React.useState<string | null>(null);
+  const [importWarnings, setImportWarnings] = React.useState<string[]>([]);
+  const [importing, setImporting] = React.useState(false);
+
+  /* the two seams: the catalog's width and the split between the input and the preview */
+  const rowRef = React.useRef<HTMLDivElement>(null);
+  const [rowWidth, setRowWidth] = React.useState(0);
+  const [catalogSplit, setCatalogSplit] = React.useState(DEFAULT_AI_WORKSPACE.catalogSplit);
+  const [inputSplit, setInputSplit] = React.useState(prefs.inputSplit);
+  React.useEffect(() => {
+    const node = rowRef.current;
+    if (!node || typeof ResizeObserver === 'undefined') return;
+    const watch = new ResizeObserver(() => setRowWidth(node.clientWidth));
+    watch.observe(node);
+    setRowWidth(node.clientWidth);
+    return () => watch.disconnect();
+  }, []);
+  const catalogWidth = Math.round(rowWidth * catalogSplit);
+  const inputWidth = Math.round(rowWidth * inputSplit);
+
+  /* the cards: the built-in ones, and the server's own catalog beside them when it answers */
+  React.useEffect(() => {
+    let alive = true;
+    void api.aiWorkflows(media, projectId).then((rows) => { if (alive) setServerCatalog(rows); }, () => {
+      /* the catalog API is not written yet (方案一 组 A): the built-in cards are what there is */
+      if (alive) setServerCatalog(null);
+    });
+    return () => { alive = false; };
+  }, [media, projectId]);
+  const catalog = React.useMemo(() => aiCatalogFrom(serverCatalog, media), [serverCatalog, media]);
+  const categories = React.useMemo(() => aiCategoriesFor(media, catalog), [media, catalog]);
+  const card = React.useMemo(
+    () => catalog.find((one) => one.id === workflowId) ?? null,
+    [catalog, workflowId],
+  );
+  const mine = React.useMemo(() => catalog.filter((one) => one.custom), [catalog]);
+
+  /* what the page was left like */
+  React.useEffect(() => { aiPrefsWrite(projectId, { media }); }, [projectId, media]);
+  React.useEffect(() => { aiPrefsWrite(projectId, { workflowId: workflowId ?? '' }); }, [projectId, workflowId]);
+  React.useEffect(() => { aiPrefsWrite(projectId, { inputSplit }); }, [projectId, inputSplit]);
+
+  /* the tab's own parameters: a picture's are not a video's. They are set when the tab is changed, and when a card
+     is chosen — not here, or the card's own numbers would be thrown away. */
+
+  /* the tasks and the results: heard from the project's own stream */
+  React.useEffect(() => {
+    if (!projectId) return;
+    const stop = listen(`projects/${encodeURIComponent(projectId)}/events`, (event) => {
+      if (event.type !== 'ai-task' && event.type !== 'ai-made') return;
+      setState((was) => aiEventReduce(was, event));
+    }, {
+      onBack: () => {
+        /* Studio was away and is back: what happened meanwhile was not told. The tasks are asked for again, and
+           one the server no longer knows is said to have timed out. */
+        void api.aiTasks(projectId).then((pulled) => {
+          setState((was) => ({ ...was, tasks: aiTasksFrom(pulled, was.tasks) }));
+        }, () => {});
+      },
+    });
+    return stop;
+  }, [projectId]);
+
+  /* the tasks the server still has, when the page opens */
+  React.useEffect(() => {
+    let alive = true;
+    void api.aiTasks(projectId).then((pulled) => {
+      if (alive) setState((was) => ({ ...was, tasks: aiTasksFrom(pulled, was.tasks) }));
+    }, () => {});
+    return () => { alive = false; };
+  }, [projectId]);
+
+  const choose = (next: AIWorkflow) => {
+    setWorkflowId(next.id);
+    setParams(aiParamsOf(next, media));
+    const platforms = aiPlatformsOf(next);
+    setPlatform((was) => (platforms.includes(was) ? was : platforms[0]!));
+  };
+
+  const changeTab = (next: MediaKind) => {
+    setMedia(next);
+    setCategory('all');
+    setParams(aiParamsOf(card && card.media === next ? card : undefined, next));
+    if (card && card.media !== next) setWorkflowId(null);
+  };
+
+  const restoreDefaults = () => {
+    setParams(aiParamsOf(card ?? undefined, media));
+    /* the card's own words are put back only when it has any: a card whose default prompt is empty would
+       otherwise wipe what the person wrote */
+    const own = card?.defaults?.prompt;
+    if (typeof own === 'string' && own) setPrompt(own);
+  };
+
+  /* ── the prompt assistant (方案一 组 E): not written yet, and the page says so ── */
+  const askAssistant = async (what: 'optimize' | 'reverse' | 'translate') => {
+    setAssistantBusy(true);
+    setAssistantError(null);
+    try {
+      if (what === 'translate') {
+        const answer = await api.aiPromptTranslate({ text: prompt, targetLang: language });
+        setTranslate({ open: true, text: answer.text, via: answer.via, error: null });
+        return;
+      }
+      if (what === 'optimize') {
+        const answer = await api.aiPromptOptimize({ text: prompt, media });
+        setPrompt(answer.text);
+        return;
+      }
+      const answer = await api.aiPromptReverse({ refs: [...refs], media });
+      setPrompt(answer.text);
+    } catch (why) {
+      const message = aiAssistantError(why) === 'not-connected' ? t('ai.sparkle.notConnected') : t('ai.sparkle.failed');
+      setAssistantError(message);
+      if (what === 'translate') setTranslate({ open: true, text: null, via: null, error: message });
+    } finally {
+      setAssistantBusy(false);
+    }
+  };
+
+  /* the prompt kept for later (C17) */
+  const savePrompt = async () => {
+    try {
+      const title = prompt.trim().split('\n')[0]!.slice(0, 60);
+      await api.promptCreate({ title, content: prompt, tags: [media] });
+      setSavedPrompt(true);
+      window.setTimeout(() => setSavedPrompt(false), 2500);
+    } catch (why) {
+      setError(errorText(why));
+    }
+  };
+
+  /* ── the run: prepare, then confirm ── */
+  const run = async () => {
+    if (!card) { setError(t('ai.submit.noCard')); return; }
+    if (!prompt.trim()) { setError(t('ai.submit.noPrompt')); return; }
+    setBusy(true);
+    setError(null);
+    const tabId = aiTabId();
+    const inputs = aiInputsFor(card, params, prompt);
+    const options = { batchSize: Number(params.batch ?? 1) || 1, seed: randomSeed ? -1 : seed, seedStep: 1 };
+    try {
+      const prepared = await api.aiPrepare(card.id, { projectId, tabId, platform, inputs, refs, options });
+      await api.aiGenerate({ token: prepared.token, projectId, tabId, workflowId: card.id, platform, inputs, refs });
+    } catch (why) {
+      setError(errorText(why));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const stop = async (task: AITask) => {
+    try { await api.aiCancelTask(task.taskId); } catch (why) { setError(errorText(why)); }
+  };
+
+  const retry = async (task: AITask) => {
+    try {
+      await api.aiRetryTask(task.taskId);
+    } catch (why) {
+      /* the route that runs a task again is not written yet: the page says so rather than showing the server's
+         raw answer */
+      const status = (why as { status?: number } | null)?.status;
+      setError(status === 404 ? t('ai.submit.retryNotYet') : errorText(why));
+    }
+  };
+
+  /* ── the workflows the person imported (C10) ── */
+  const importWorkflow = async (body: { json: string; file: string }) => {
+    setImporting(true);
+    setImportError(null);
+    setImportWarnings([]);
+    try {
+      /* the server takes the workflow's own text, or a file inside the project — never both (the server refuses
+         that), so the text of the file the person picked is what is sent, with the project it belongs to */
+      const answer = await api.aiWorkflowImport({ json: body.json, projectId });
+      setImportWarnings(answer.warnings ?? []);
+      setServerCatalog((was) => [...(was ?? []), answer.workflow]);
+    } catch (why) {
+      setImportError(errorText(why));
+    } finally {
+      setImporting(false);
+    }
+  };
+
+  const deleteWorkflow = async (workflow: AIWorkflow) => {
+    setImportError(null);
+    try {
+      await api.aiWorkflowDelete(workflow.id, projectId);
+      setServerCatalog((was) => (was ?? []).filter((one) => one.id !== workflow.id));
+    } catch (why) {
+      setImportError(errorText(why));
+    }
+  };
+
+  const blocked = !card ? t('ai.submit.noCard') : !prompt.trim() ? t('ai.submit.noPrompt') : null;
+  const results = state.results;
+
+  return (
+    <div className="flex min-h-0 flex-1 flex-col bg-[var(--bg-panel)]" data-ai-page="">
+      <div className="flex shrink-0 items-center gap-2 border-b border-[var(--border)] px-3 py-2">
+        <Sparkles size={14} className="text-[var(--accent)]" />
+        <span className="text-[12.5px] font-semibold text-[var(--text)]">{t('ai.page.title')}</span>
+        <span className="min-w-0 flex-1 truncate text-[11.5px] text-[var(--text-muted)]">{t('ai.page.hint')}</span>
+        <button
+          type="button"
+          onClick={onClose}
+          data-ai-close=""
+          className="flex h-[24px] shrink-0 items-center rounded-md px-2 text-[11.5px] font-medium text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)]"
+        >
+          {t('ai.back')}
+        </button>
+      </div>
+      <div ref={rowRef} className="flex min-h-0 flex-1 flex-row">
+        <aside
+          className="flex min-h-0 shrink-0 flex-col gap-2 bg-[var(--bg-panel)] p-2"
+          style={{ width: catalogWidth || undefined }}
+          data-ai-catalog-column=""
+        >
+          <MediaTabs media={media} onChange={changeTab} />
+          <div className="flex shrink-0 items-center gap-1">
+            <button
+              type="button"
+              onClick={() => setLeftView('catalog')}
+              aria-pressed={leftView === 'catalog'}
+              className={`flex h-[22px] items-center gap-1 rounded-md px-1.5 text-[11.5px] font-medium transition ${
+                leftView === 'catalog' ? 'bg-[var(--bg-hover)] text-[var(--text)]' : 'text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text)]'
+              }`}
+            >
+              <Workflow size={12} />
+              {t('ai.mine.catalog')}
+            </button>
+            <button
+              type="button"
+              onClick={() => setLeftView('mine')}
+              aria-pressed={leftView === 'mine'}
+              className={`flex h-[22px] items-center gap-1 rounded-md px-1.5 text-[11.5px] font-medium transition ${
+                leftView === 'mine' ? 'bg-[var(--bg-hover)] text-[var(--text)]' : 'text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text)]'
+              }`}
+            >
+              <Workflow size={12} />
+              {t('ai.mine.workflows')}
+            </button>
+            <button
+              type="button"
+              onClick={() => setLeftView('creations')}
+              aria-pressed={leftView === 'creations'}
+              className={`flex h-[22px] items-center gap-1 rounded-md px-1.5 text-[11.5px] font-medium transition ${
+                leftView === 'creations' ? 'bg-[var(--bg-hover)] text-[var(--text)]' : 'text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text)]'
+              }`}
+            >
+              <Images size={12} />
+              {t('ai.mine.creations')}
+            </button>
+          </div>
+          {leftView === 'catalog' ? (
+            <WorkflowCatalog
+              media={media}
+              categories={categories}
+              category={category}
+              onCategory={setCategory}
+              workflows={catalog}
+              selectedId={workflowId}
+              onSelect={choose}
+              platform={platform}
+              onPlatform={setPlatform}
+            />
+          ) : leftView === 'mine' ? (
+            <MyWorkflows
+              workflows={mine}
+              onImport={(body) => void importWorkflow(body)}
+              onDelete={(workflow) => void deleteWorkflow(workflow)}
+              onCheck={() => setImportError(t('ai.mine.checkNotYet'))}
+              busy={importing}
+              error={importError}
+              warnings={importWarnings}
+            />
+          ) : (
+            <div className="flex min-h-0 flex-1 flex-col gap-1.5 overflow-y-auto" data-ai-my-creations="">
+              {results.length ? results.map((one) => (
+                <div key={one.path} className="flex shrink-0 items-center gap-1.5 rounded-xl border border-[var(--border)] bg-[var(--bg-panel)] p-2.5">
+                  <History size={12} className="shrink-0 text-[var(--text-faint)]" />
+                  <span className="min-w-0 flex-1 truncate text-[11.5px] text-[var(--text-muted)]" title={one.path}>{one.path}</span>
+                </div>
+              )) : (
+                <p className="px-1 py-3 text-[12px] text-[var(--text-muted)]">{t('ai.creations.empty')}</p>
+              )}
+              <p className="px-1 text-[11px] leading-snug text-[var(--text-faint)]">{t('ai.creations.placeholder')}</p>
+            </div>
+          )}
+        </aside>
+        {rowWidth ? (
+          <PaneDivider
+            width={catalogWidth}
+            onResize={(next) => setCatalogSplit(Math.min(Math.max(next / rowWidth, 0.12), 0.45))}
+            containerRef={rowRef}
+            label={t('ai.page.resizeCatalog')}
+            min={AI_MIN_CATALOG}
+            minRest={AI_MIN_INPUT + AI_MIN_PREVIEW}
+            relative
+          />
+        ) : null}
+        <section className="flex min-h-0 shrink-0 flex-col gap-2 border-l border-[var(--border)] p-3" style={{ width: inputWidth || undefined }} data-ai-input-column="">
+          <GenerationInput
+            media={media}
+            prompt={prompt}
+            onPrompt={setPrompt}
+            fields={aiParamsFor(media)}
+            params={params}
+            onParam={(key, value) => setParams((was) => ({ ...was, [key]: value }))}
+            refs={refs}
+            onAddRef={(path) => setRefs((was) => (was.includes(path) ? was : [...was, path]))}
+            onRemoveRef={(path) => setRefs((was) => was.filter((one) => one !== path))}
+            onExpand={() => setExpandOpen(true)}
+          >
+            <PromptTools
+              chars={prompt.length}
+              onRestore={restoreDefaults}
+              onOptimize={() => void askAssistant('optimize')}
+              onReverse={() => void askAssistant('reverse')}
+              onTranslate={() => void askAssistant('translate')}
+              onSave={() => void savePrompt()}
+              busy={assistantBusy}
+              saved={savedPrompt}
+            />
+            {assistantError ? <p className="text-[11.5px] text-[var(--err)]" data-ai-assistant-error="">{assistantError}</p> : null}
+          </GenerationInput>
+          <SubmitBar
+            tasks={state.tasks}
+            seed={seed}
+            randomSeed={randomSeed}
+            onSeed={setSeed}
+            onRandomSeed={setRandomSeed}
+            onSubmit={() => void run()}
+            onStop={(task) => void stop(task)}
+            onRetry={(task) => void retry(task)}
+            onRerun={() => void run()}
+            busy={busy}
+            error={error}
+            blocked={blocked}
+          />
+        </section>
+        {rowWidth ? (
+          <PaneDivider
+            width={inputWidth}
+            onResize={(next) => setInputSplit(Math.min(Math.max(next / rowWidth, 0.2), 0.7))}
+            containerRef={rowRef}
+            label={t('ai.page.resizePreview')}
+            min={AI_MIN_INPUT}
+            minRest={AI_MIN_PREVIEW}
+            relative
+          />
+        ) : null}
+        <section className="flex min-h-0 min-w-0 flex-1 flex-col items-center justify-center gap-2 bg-[var(--bg-viewer)] p-4 text-center" data-ai-preview="">
+          <Sparkles size={22} className="text-[var(--text-faint)]" />
+          <p className="max-w-[320px] text-[12px] leading-relaxed text-[var(--text-muted)]">{t('ai.page.previewPlaceholder')}</p>
+        </section>
+      </div>
+      <PromptExpandModal
+        open={expandOpen}
+        prompt={prompt}
+        onSave={(next) => { setPrompt(next); setExpandOpen(false); }}
+        onCancel={() => setExpandOpen(false)}
+      />
+      <TranslateReview
+        open={translate.open}
+        original={prompt}
+        translated={translate.text}
+        via={translate.via}
+        error={translate.error}
+        onUse={(next) => { setPrompt(next); setTranslate({ open: false, text: null, via: null, error: null }); }}
+        onCancel={() => setTranslate({ open: false, text: null, via: null, error: null })}
+      />
+    </div>
+  );
+}

@@ -10,7 +10,7 @@ import * as React from 'react';
 import { afterPaintIdle } from '@/lib/after-paint-idle';
 import { loadCanvas } from './canvas/load';
 import { CanvasLoading } from './canvas/CanvasLoading';
-import { Activity, ArrowLeft, AudioLines, BookmarkPlus, ClipboardCopy, ClipboardPaste, Columns2, FolderOpen, Layers, LayoutGrid, MessageSquarePlus, MonitorDown, MonitorUp, PictureInPicture2, Settings2, TriangleAlert, Upload, Waves } from 'lucide-react';
+import { Activity, ArrowLeft, AudioLines, BookmarkPlus, ClipboardCopy, ClipboardPaste, Columns2, FolderOpen, Layers, LayoutGrid, MessageSquarePlus, MonitorDown, MonitorUp, PictureInPicture2, Settings2, Sparkles, TriangleAlert, Upload, Waves } from 'lucide-react';
 import { applyOps } from '../../../server/ops.mjs';
 import { readMotion, withPreset } from '../../../../src/clip-motion.mjs';
 import { PARTS, compoundFolder, compoundOf, dissolvedOf, srcInto, srcOutOf } from '../../../server/compound.mjs';
@@ -51,6 +51,7 @@ import type { PlacementPreview } from '@/lib/timeline/placement-ops';
 import { NO_SOURCE_PATCH, patchRoleOf, patchTargetOf, type PatchTrack, type SourcePatch } from '@/lib/source-patch';
 import { BUILT_IN, TEXT_COMPONENT, builtInItem, cutTrack, cutsOf, defaultTextWords, fromLibrary, isLibraryClip, isTextClip, libraryItemOfClip, libraryBox, libraryDragItem, libraryUrl, nameOf, onCut, pageUrl, placedGroup, useLibraryIndex, withLook, withRootVars, type LibraryItem } from '@/lib/library';
 import { LibraryDrawer, type LibraryActions, type MusicWorkbenchRequest, type SkillsRequest } from '@/components/library/LibraryDrawer';
+import { AIPage } from '@/components/ai/AIPage';
 import { SfxMatchPopover } from '@/components/library/SfxMatchPopover';
 import type { AudioMade } from '@/components/library/audio/AudioWorkbench';
 import { fileUrl, libraryPage, matchSfx, type SfxAsset } from '@/components/library/sfx/lib/api';
@@ -255,6 +256,8 @@ const TIMELINE_SPARE = 48;
 const CanvasView = React.lazy(loadCanvas);
 /** whether a project shows its canvas, kept on this computer by project */
 const CANVAS_KEY = 'openfilm.canvas.open';
+/** whether a project shows its AI page, kept on this computer by project (方案二 D-S5) */
+const AI_KEY = 'openfilm.ai.open';
 /* the canvas is shown again in 0.6.6 (it was hidden in T3, see docs/tasks/T3-hide-canvas.md): the switch stays so it can be hidden again */
 const CANVAS_HIDDEN = false;
 
@@ -583,10 +586,21 @@ export function ProjectView({ projectId, onProject, onLeave }: {
   const canvasOpen = workspacePage === 'canvas';
   /** the last edit-family page (Edit, Audio, Deliver): Canvas returns to it */
   const lastEditorPage = React.useRef<WorkspacePage>(canvasOpen ? 'edit' : workspacePage);
+  /**
+   * The AI page is a stage of its own, like the canvas: while it is open the film's panes, its timeline and its
+   * chat are not there, and the film is paused where it was — the playhead does not move.
+   *
+   * It is a switch of its own and not one of the workspace pages: the four pages, their layouts and their presets
+   * stay exactly as they are, and leaving the AI page comes back to the page the project was on.
+   */
+  const [aiOpen, setAiOpen] = React.useState(() => {
+    /* the page a project was left on is kept on this computer by project (方案二 D-S5), as the canvas's is */
+    try { return localStorage.getItem(`${AI_KEY}:${projectId}`) === '1'; } catch { return false; }
+  });
   /* opening the canvas stops the film playing (the panes under it are hidden): the player's pause, set once it is made */
   const pauseRef = React.useRef<() => void>(() => {});
   /* the four pages are all live: Audio and Deliver carry their own panels */
-  const showPage = React.useCallback((next: WorkspacePage) => {
+  const goPage = React.useCallback((next: WorkspacePage) => {
     if (next === 'canvas' && CANVAS_HIDDEN) return;
     if (layoutEditingRef.current) return;
     if (!pageProfile(next).enabled) return;
@@ -594,6 +608,31 @@ export function ProjectView({ projectId, onProject, onLeave }: {
     setWorkspacePageState(next);
     writeWorkspacePage(projectId, next);
     try { localStorage.setItem(`${CANVAS_KEY}:${projectId}`, next === 'canvas' ? '1' : '0'); } catch { /* for this launch only */ }
+  }, [projectId]);
+  /* a page change leaves the AI page: it is a stage over the panes, and the panes come back */
+  const showPage = React.useCallback((next: WorkspacePage) => {
+    setAiOpen(false);
+    try { localStorage.setItem(`${AI_KEY}:${projectId}`, '0'); } catch { /* for this launch only */ }
+    goPage(next);
+  }, [goPage, projectId]);
+  /**
+   * The AI page's own switch. Opening it pauses the film where it is, and the canvas is left for it (the AI page
+   * is over the panes, and the canvas is one of them), so that leaving it comes back to the edit.
+   */
+  const showAi = React.useCallback((open: boolean) => {
+    if (open) {
+      pauseRef.current();
+      if (workspacePage === 'canvas') goPage('edit');
+      else lastEditorPage.current = workspacePage;
+    }
+    setAiOpen(open);
+    try { localStorage.setItem(`${AI_KEY}:${projectId}`, open ? '1' : '0'); } catch { /* for this launch only */ }
+  }, [workspacePage, goPage, projectId]);
+  /* another project opens: the AI page is the one that project was left on */
+  React.useEffect(() => {
+    let on = false;
+    try { on = localStorage.getItem(`${AI_KEY}:${projectId}`) === '1'; } catch { on = false; }
+    setAiOpen(on);
   }, [projectId]);
   /* the first time a page is opened, one line says what it is for; it never comes back after being read */
   const [pageHint, setPageHint] = React.useState<WorkspacePage | null>(null);
@@ -6073,6 +6112,19 @@ export function ProjectView({ projectId, onProject, onLeave }: {
                   <WorkspacePageTabs page={workspacePage} onSelect={showPage} pages={TOP_BAR_PAGES} disabled={Boolean(layoutDraft.draft)} />
                 )
               ) : null}
+              {/* the AI page is a stage of its own: it has its own button, and while it is open the button is the
+                  way back to the page below it. It is not one of the workspace pages, so it is not in the tab list. */}
+              <button type="button" data-ai-entry="" disabled={Boolean(layoutDraft.draft)} aria-pressed={aiOpen}
+                title={t('ai.page.title')} aria-label={t('ai.page.title')}
+                onClick={() => showAi(!aiOpen)}
+                className={`flex h-[32px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border px-2.5 text-[12px] font-semibold transition disabled:opacity-50 ${
+                  aiOpen
+                    ? 'border-[var(--accent)] bg-[var(--bg-hover)] text-[var(--text)]'
+                    : 'border-[var(--border)] bg-[var(--bg-field)] text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text)]'
+                }`}>
+                <Sparkles size={14} />
+                {aiOpen ? t('ai.back') : t('ai.page.title')}
+              </button>
               {workspacePage === 'audio' && canPopOut() ? (
                 <button type="button" title={t('workspacePages.popoutLibrary')} aria-label={t('workspacePages.popoutLibrary')}
                   onClick={() => openSatellite(projectId, 'library')}
@@ -6094,8 +6146,8 @@ export function ProjectView({ projectId, onProject, onLeave }: {
 
           {/* the panes, edge to edge on the board of lines (--dock-line): a line under the top bar, and one beside the
               app's own panel (lib/host.ts `panel`), which sits left of this, under the top bar: room left for it */}
-          <section ref={dockColRef} inert={canvasOpen} aria-hidden={canvasOpen} className="relative flex min-h-0 min-w-0 flex-col bg-[var(--dock-line)]"
-            style={{ gridArea: 'main', paddingTop: DOCK_GAP, ...(editFree ? null : insetStyle(editDock)), ...(canvasOpen ? { visibility: 'hidden', opacity: 0 } : null) }}>
+          <section ref={dockColRef} inert={canvasOpen || aiOpen} aria-hidden={canvasOpen || aiOpen} className="relative flex min-h-0 min-w-0 flex-col bg-[var(--dock-line)]"
+            style={{ gridArea: 'main', paddingTop: DOCK_GAP, ...(editFree ? null : insetStyle(editDock)), ...(canvasOpen || aiOpen ? { visibility: 'hidden', opacity: 0 } : null) }}>
             {viewerDetach ? (
               <div aria-hidden className="pointer-events-none fixed z-[100] rounded-lg border border-[var(--accent)] bg-black/80 shadow-2xl ring-2 ring-[var(--accent)]/35"
                 style={{ left: viewerDetach.left, top: viewerDetach.top, width: viewerDetach.width, height: viewerDetach.height }}>
@@ -6672,8 +6724,8 @@ export function ProjectView({ projectId, onProject, onLeave }: {
               panes' lines (the one under the top bar, the one by the chat) */}
           {!CANVAS_HIDDEN && (canvasKept || canvasOpen) ? (
             /* hidden with opacity too: the canvas's library writes `visibility: visible` on each of its nodes */
-            <div data-workspace-canvas className="relative z-[2] flex min-h-0 min-w-0 bg-[var(--dock-line)]" aria-hidden={!canvasOpen} inert={!canvasOpen}
-              style={{ gridArea: 'main', paddingTop: DOCK_GAP, ...(canvasFree ? null : insetStyle(canvasDock)), ...freeStyle('canvas'), ...(canvasOpen ? null : { visibility: 'hidden', opacity: 0, zIndex: 0 }) }}>
+            <div data-workspace-canvas className="relative z-[2] flex min-h-0 min-w-0 bg-[var(--dock-line)]" aria-hidden={!canvasOpen || aiOpen} inert={!canvasOpen || aiOpen}
+              style={{ gridArea: 'main', paddingTop: DOCK_GAP, ...(canvasFree ? null : insetStyle(canvasDock)), ...freeStyle('canvas'), ...(canvasOpen && !aiOpen ? null : { visibility: 'hidden', opacity: 0, zIndex: 0 }) }}>
               <div className="relative min-h-0 min-w-0 flex-1 bg-[var(--bg-panel)]">
                 <LoadBoundary title={t('canvas.loadFailed')} action={t('canvas.reload')}>
                   <React.Suspense fallback={<CanvasLoading />}>
@@ -6685,6 +6737,15 @@ export function ProjectView({ projectId, onProject, onLeave }: {
                       onError={toast.showError} onNotice={(message) => toast.show(message)} />
                   </React.Suspense>
                 </LoadBoundary>
+              </div>
+            </div>
+          ) : null}
+          {/* the AI page in the panes' place, the same way the canvas is: the panes stay laid out as they were,
+              hidden under it, and the film is paused where it was */}
+          {aiOpen ? (
+            <div data-workspace-ai className="relative z-[2] flex min-h-0 min-w-0 bg-[var(--dock-line)]" style={{ gridArea: 'main', paddingTop: DOCK_GAP }}>
+              <div className="relative flex min-h-0 min-w-0 flex-1 flex-col bg-[var(--bg-panel)]">
+                <AIPage projectId={projectId} onClose={() => showAi(false)} />
               </div>
             </div>
           ) : null}
@@ -6747,13 +6808,13 @@ export function ProjectView({ projectId, onProject, onLeave }: {
         />
       ) : null}
       {!freeGeometry && !independentLibrary && hostAssets?.open && hostPanel ? <PanelSeam panel={hostPanel} bottom={hostAssets.bottom} side={workspacePrefs.chatSide} /> : null}
-      <WorkspaceLibraryPane open={libraryOpen} dock={independentLibrary ? dockGeometry.dock : 'chat'}
+      <WorkspaceLibraryPane open={libraryOpen && !aiOpen} dock={independentLibrary ? dockGeometry.dock : 'chat'}
         rect={independentLibrary ? freeGeometry?.panels.library ?? dockGeometry.library : chatLibraryRect}
         free={Boolean(freeGeometry)}
         onResize={updateWorkspace}>
           <LibraryDrawer media={mediaPool(true)} mediaScope={mediaScope} onMediaScope={switchMedia} mediaRequest={revealMedia?.seq} actions={canvasOpen ? { ...library.actions, add: item => { if (['page', 'sound', 'group'].includes(item.kind)) void requestCanvasFiles(`${BUILT_IN}/${item.id}`, true); else { setCanvasOpen(false); library.actions.add(item); } }, tryOut: () => {} } : library.actions}
             tried={libraryTrial?.id ?? null} templateStatus={templateStatus} previewBar={canvasOpen ? null : libraryPreviewBar} previewPicture={canvasOpen || fullscreen ? null : libraryPreviewPicture} dismissRef={dismissLibraryPreview}
-            onPreviewStart={canvasOpen ? pause : beginLibraryPreview} onDownloadFailed={onLibraryDownloadFailed} shown={libraryOpen} under={!independentLibrary ? hostAssets?.bottom ?? 0 : 0}
+            onPreviewStart={canvasOpen ? pause : beginLibraryPreview} onDownloadFailed={onLibraryDownloadFailed} shown={libraryOpen && !aiOpen} under={!independentLibrary ? hostAssets?.bottom ?? 0 : 0}
             stacked={independentLibrary && !freeGeometry && dockGeometry.dock === 'bottom'}
             captions={{
               heard: heardClips, making: captionsMaking || subs.transcribing, problem: subtitleProblem,

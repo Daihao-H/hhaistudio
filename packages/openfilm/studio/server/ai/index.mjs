@@ -11,9 +11,10 @@
  *   GET  /api/ai/tasks?projectId=…             → { tasks }   (the project's; every project's without the id)
  *   GET  /api/ai/tasks/:taskId                 → AITask
  *   POST /api/ai/tasks/:taskId/cancel          → { ok, task }
+ *   POST /api/ai/tasks/:taskId/retry           { inputs, platform?, refs? } → { taskId }  (the run again, as a new task)
  *
- * What runs a task is not written yet. Until it is, a confirmed task stays `queued`, and the engine that takes it up
- * tells this module how it goes and when its files are there:
+ * What runs a task is the engine (ai/engine.mjs): it takes a confirmed task up and says how it goes and when its files
+ * are there. Without one behind it, a confirmed task stays `queued`, and these are what an engine says:
  *
  *   report(taskId, { state?, progress?, stage?, error? })  → the task as it is now; the pages hear of it (ai-task)
  *   reportMoss(taskId, mossRun)                            → the same, from a local ComfyUI run's own states
@@ -24,7 +25,7 @@
  * of it. If noting is refused the file stays where it is (a stray in assets/, never deleted), the task fails, and the
  * refusal is thrown on with its code (`bad-made-path`, `bad-made-kind`, `bad-made-at`) so whoever asked is told.
  *
- * Every refusal carries a code, and these are all of them:
+ * Every refusal carries a code. These are the ones that are thrown (they end the request):
  *
  *   no-project      404  the project is not there (nothing is made, and a token is not spent)
  *   no-task         404  no such task
@@ -37,9 +38,21 @@
  *   token-mismatch  409  what is asked is not what was prepared (project, tab, inputs, refs, workflow, platform)
  *   task-ended      409  the task is over (settle takes nothing more; one result, once)
  *   task-landing    409  the task's results are landing in the project: it cannot be cancelled or ended meanwhile
- *                        (a cancel asks; report()/reportMoss()/fail() answer { ok: false, code: 'task-landing' })
  *   bad-made-file   400  a file the engine says it made is not there, or cannot be brought into the project
- *   bad-made-path / bad-made-kind / bad-made-at  400  addMade refused to note it (see canvas-history.mjs)
+ *   bad-made-kind   400  the engine named a kind of thing Studio does not note (settle refuses it)
+ *   bad-made-path / bad-made-at  400  addMade refused to note it (see canvas-history.mjs)
+ *   engine-unavailable  400  the engine behind that platform is not in this repository (see ai/engine.mjs)
+ *
+ * And these are answered with a value, not thrown (the request itself is fine; the answer says no). report(),
+ * reportMoss(), fail() and tasks.update() answer { ok: false, code } with them:
+ *
+ *   no-task         there is no such task
+ *   bad-state       the state named is not one of AI_STATES
+ *   bad-transition  the task cannot go from the state it is in to the state asked for
+ *   task-landing    the task's results are landing: nothing may end it meanwhile
+ *
+ * A settle that is refused after the task's results have started landing leaves the task failed (and told, ai-task),
+ * never queued: a run whose files were refused is over, and the page says so.
  */
 import { isAbsolute, join, relative, sep } from 'node:path';
 import { stat } from 'node:fs/promises';
@@ -50,8 +63,10 @@ import { hashInputs, hashRefs } from './inputs.mjs';
 import { createTaskTable, deriveBatch, seedOf } from './tasks.mjs';
 import { createTokenStore } from './tokens.mjs';
 import { AI_PLATFORMS, MEDIA_FOLDER, TERMINAL_STATES, canMove, mossStateToAI } from './types.mjs';
+import { workflowsRoute } from './workflows.mjs';
 
 /** @typedef {import('./types.mjs').AITask} AITask */
+/** @typedef {import('./types.mjs').AIChannel} AIChannel */
 /** @typedef {import('./types.mjs').AIPlatform} AIPlatform */
 /** @typedef {import('./types.mjs').BatchSpec} BatchSpec */
 /** @typedef {import('../http.mjs').Req} Req */
@@ -228,7 +243,14 @@ export function createAI({ emit, project, submit, cancel, now = () => Date.now()
     if (landing.has(taskId)) throw new HttpError(409, 'that task is landing its results already', { code: 'task-landing' });
     landing.add(taskId);
     try {
-      const root = await rootOf(task.projectId);
+      let root;
+      try {
+        root = await rootOf(task.projectId);
+      } catch (why) {
+        /* the project is gone while its results were landing: the task is over and says why, not left running */
+        await fail(taskId, why, true);
+        throw why;
+      }
       /* 1. the files, in the project */
       /** @type {Array<{ path: string, make: string }>} */
       const landed = [];
@@ -236,8 +258,16 @@ export function createAI({ emit, project, submit, cancel, now = () => Date.now()
         const make = typeof file?.make === 'string' ? file.make : '';
         /* only a kind of its own: `toString` and the rest of the prototype are not kinds, whatever a lookup says */
         const media = Object.hasOwn(MEDIA_FOLDER, make) ? MEDIA_FOLDER[make] : undefined;
-        if (!media) throw new HttpError(400, `not a kind of thing Studio notes: ${make || '(none)'}`, { code: 'bad-made-kind' });
-        if (typeof file?.path !== 'string' || !file.path) throw bad('a file path');
+        if (!media) {
+          const why = new HttpError(400, `not a kind of thing Studio notes: ${make || '(none)'}`, { code: 'bad-made-kind' });
+          await fail(taskId, why, true);
+          throw why;
+        }
+        if (typeof file?.path !== 'string' || !file.path) {
+          const why = bad('a file path');
+          await fail(taskId, why, true);
+          throw why;
+        }
         let where;
         try {
           where = await land(root, file.path, media);
@@ -290,6 +320,8 @@ export function createAI({ emit, project, submit, cancel, now = () => Date.now()
     if (rest[0] === 'generate' && rest.length === 1 && method === 'POST') {
       return json(res, 200, await generate(/** @type {Record<string, unknown>} */ ((await readJson(req)) ?? {})));
     }
+    /* the workflow catalog (方案一 组 A): what is neither a prepare nor a task is the catalog's */
+    if (rest[0] === 'workflows') return workflowsRoute(req, res, rest, { project });
     if (rest[0] === 'tasks') {
       const url = new URL(req.url ?? '/', 'http://studio');
       if (rest.length === 1 && method === 'GET') return json(res, 200, { tasks: tasks.list(url.searchParams.get('projectId') ?? undefined) });
@@ -310,6 +342,29 @@ export function createAI({ emit, project, submit, cancel, now = () => Date.now()
           tell(await rootOf(before.projectId), { type: 'ai-task', task: stopped.task });
         }
         return json(res, 200, { ok: stopped.ok, task: stopped.ok ? stopped.task : before });
+      }
+      /* the run again: a new task (one result, once), made of the old one's card with what is asked now */
+      if (rest.length === 3 && rest[2] === 'retry' && method === 'POST') {
+        const body = /** @type {Record<string, unknown>} */ ((await readJson(req)) ?? {});
+        const inputs = plain(body.inputs);
+        if (!inputs) throw bad('inputs: what to make, as an object');
+        const before = tasks.get(taskId);
+        if (!before) throw new HttpError(404, 'no such task', { code: 'no-task' });
+        if (landing.has(taskId)) throw new HttpError(409, 'that task is landing its results', { code: 'task-landing' });
+        /* the platform it runs on is the old task's, unless another one is asked for */
+        const asked = body.platform === undefined || body.platform === null ? before.channel : text(body.platform);
+        if (body.platform !== undefined && body.platform !== null && !AI_PLATFORMS.includes(/** @type {AIPlatform} */ (asked))) {
+          throw new HttpError(400, `not a platform Studio runs on: ${asked}`, { code: 'bad-platform' });
+        }
+        const refs = refsOf(body.refs);
+        const root = await rootOf(before.projectId);
+        const batch = deriveBatch({ fingerprint: `${before.workflowId}\n${before.projectId}\n${hashInputs(inputs)}\n${hashRefs(refs)}`, size: 1, seed: body.seed, seedStep: body.seedStep });
+        const { fresh, task } = tasks.create({ key: batch.keys[0], channel: /** @type {AIChannel} */ (asked), workflowId: before.workflowId, projectId: before.projectId, batch });
+        if (fresh) {
+          tell(root, { type: 'ai-task', task });
+          void Promise.resolve().then(() => submit?.({ task, inputs, refs, seed: seedOf(batch, 0), index: 0 })).catch((why) => fail(task.taskId, why));
+        }
+        return json(res, 200, { taskId: task.taskId });
       }
     }
     throw new HttpError(404, 'no such AI API', { code: 'no-such-api' });

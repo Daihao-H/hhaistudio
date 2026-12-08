@@ -10,7 +10,7 @@ import { createAI } from './index.mjs';
 import { seedOf } from './tasks.mjs';
 
 /** A project folder, a folder outside it, and an AI module that tells what happens into `events`. */
-const world = (/** @type {{ submit?: (run: any) => unknown, cancel?: (taskId: string) => unknown }} */ o = {}) => {
+const world = (/** @type {{ submit?: (run: any) => unknown, cancel?: (taskId: string) => unknown, project?: (id: string) => Promise<{ path: string } | null> }} */ o = {}) => {
   const root = mkdtempSync(join(tmpdir(), 'of-ai-'));
   const outside = mkdtempSync(join(tmpdir(), 'of-ai-out-'));
   /** @type {any[]} */
@@ -248,9 +248,16 @@ test('when noting is refused the file stays where it is, the task fails, and no 
     writeFileSync(odd, 'png');
     await assert.rejects(() => w.ai.settle(second.body.taskId, { files: [{ path: odd, make: 'audio' }] }), (e) => e.status === 400 && e.extra?.code === 'bad-made-kind');
     assert.equal(existsSync(join(w.root, 'assets')), false, 'nothing was copied in');
-    await assert.rejects(() => w.ai.settle(second.body.taskId, { files: [] }), (e) => e.status === 400);
+    /* the files it said it made were refused: the run is over, not waiting for a result that will not come */
+    assert.equal(w.ai.tasks.get(second.body.taskId)?.state, 'failed');
+    await assert.rejects(() => w.ai.settle(second.body.taskId, { files: [] }), (e) => e.status === 409 && e.extra?.code === 'task-ended');
     await assert.rejects(() => w.ai.settle('nope', { files: [{ path: odd, make: 'image' }] }), (e) => e.status === 404 && e.extra?.code === 'no-task');
-    /* a task that already failed is over: settling it again changes nothing */
+
+    /* an empty list of files is refused before anything is claimed: that task is still waiting */
+    const third = await prepare(w.ai);
+    const thirdTask = await call(w.ai, 'POST', 'generate', { token: third.body.token, projectId: 'p1', tabId: 'tab-a', inputs: { prompt: 'a fox' } });
+    await assert.rejects(() => w.ai.settle(thirdTask.body.taskId, { files: [] }), (e) => e.status === 400 && e.extra?.code === 'bad-request');
+    assert.equal(w.ai.tasks.get(thirdTask.body.taskId)?.state, 'queued');
     assert.deepEqual((await readMade(w.root)), []);
   } finally { w.close(); }
 });
@@ -258,17 +265,42 @@ test('when noting is refused the file stays where it is, the task fails, and no 
 test('a kind that only looks like one is refused before anything is copied into the project', async () => {
   const w = world();
   try {
-    const ready = await prepare(w.ai);
-    const { body: { taskId } } = await call(w.ai, 'POST', 'generate', { token: ready.body.token, projectId: 'p1', tabId: 'tab-a', inputs: { prompt: 'a fox' } });
     const odd = join(w.outside, 'odd.png');
     writeFileSync(odd, 'png');
     /* every one of these is a key of Object.prototype, not a kind Studio notes */
     for (const make of ['toString', 'constructor', 'hasOwnProperty', '__proto__', 'valueOf']) {
+      /* a run of its own: the one before it is over (a refused settle ends it) */
+      const ready = await prepare(w.ai);
+      const { body: { taskId } } = await call(w.ai, 'POST', 'generate', { token: ready.body.token, projectId: 'p1', tabId: 'tab-a', inputs: { prompt: 'a fox' } });
       await assert.rejects(() => w.ai.settle(taskId, { files: [{ path: odd, make }] }), (e) => e.status === 400 && e.extra?.code === 'bad-made-kind', make);
       assert.equal(existsSync(join(w.root, 'assets')), false, `nothing was copied in for ${make}`);
+      assert.equal(w.ai.tasks.get(taskId)?.state, 'failed', `the run is over for ${make}`);
     }
     assert.deepEqual(await readMade(w.root), []);
-    assert.deepEqual(w.events.map((one) => one.type), ['ai-task'], 'and nothing was told');
+    assert.deepEqual(w.events.map((one) => one.type), Array(10).fill('ai-task'), 'only tasks were told, and no result');
+  } finally { w.close(); }
+});
+
+test('a settle that is refused once the results started landing ends the task, and tells the pages', async () => {
+  let alive = true;
+  /** @type {any} */
+  let w;
+  w = world({ project: async (id) => (id === 'p1' && alive ? { path: w.root } : null) });
+  try {
+    /* a file with no path */
+    const ready = await prepare(w.ai);
+    const { body: { taskId } } = await call(w.ai, 'POST', 'generate', { token: ready.body.token, projectId: 'p1', tabId: 'tab-a', inputs: { prompt: 'a fox' } });
+    await assert.rejects(() => w.ai.settle(taskId, { files: [{ path: '', make: 'image' }] }), (e) => e.status === 400 && e.extra?.code === 'bad-request');
+    assert.equal(w.ai.tasks.get(taskId)?.state, 'failed', 'not left queued for ever');
+    assert.deepEqual(w.events.map((one) => [one.type, one.task?.state]), [['ai-task', 'queued'], ['ai-task', 'failed']]);
+
+    /* a project that is gone while the results were landing */
+    const other = await prepare(w.ai);
+    const second = await call(w.ai, 'POST', 'generate', { token: other.body.token, projectId: 'p1', tabId: 'tab-a', inputs: { prompt: 'a fox' } });
+    alive = false;
+    await assert.rejects(() => w.ai.settle(second.body.taskId, { files: [{ path: join(w.outside, 'x.png'), make: 'image' }] }), (e) => e.status === 404 && e.extra?.code === 'no-project');
+    assert.equal(w.ai.tasks.get(second.body.taskId)?.state, 'failed', 'the run is over too');
+    assert.match(w.ai.tasks.get(second.body.taskId)?.error ?? '', /no such project/);
   } finally { w.close(); }
 });
 
@@ -402,5 +434,44 @@ test('nothing of a run outlives the server: another one starting on the same pro
     const restarted = createAI({ project: async (id) => (id === 'p1' ? { path: w.root } : null) });
     assert.deepEqual(restarted.tasks.list('p1'), []);
     assert.equal(existsSync(join(w.root, '.film/canvas-made.json')), false, 'and nothing was written to the project for a run that has no result');
+  } finally { w.close(); }
+});
+
+test('the workflow catalog is a route of this API too, and the cards are there', async () => {
+  const w = world();
+  try {
+    const listed = await call(w.ai, 'GET', 'workflows?projectId=p1');
+    assert.equal(listed.status, 200);
+    assert.ok(listed.body.workflows.length > 0, 'the cards that ship with the app');
+    assert.ok(listed.body.workflows.some((/** @type {any} */ one) => one.id === 'moss_image_int8'));
+    const one = await call(w.ai, 'GET', 'workflows/moss_image_int8?projectId=p1');
+    assert.equal(one.body.id, 'moss_image_int8');
+    assert.equal(one.body.media, 'image');
+    assert.deepEqual((await call(w.ai, 'GET', 'workflows/nope')).body.code, 'no-such-workflow');
+    /* the prepare of a card is still this module's own */
+    assert.equal((await call(w.ai, 'POST', 'workflows/moss_image_int8/prepare', { projectId: 'p1', tabId: 'tab-a', inputs: { prompt: 'a fox' } })).status, 200);
+  } finally { w.close(); }
+});
+
+test('a run can be asked again: a new task, made of the old one, and the engine takes it', async () => {
+  /** @type {any[]} */
+  const handed = [];
+  const w = world({ submit: (run) => { handed.push(run); } });
+  try {
+    const ready = await prepare(w.ai);
+    const made = await call(w.ai, 'POST', 'generate', { token: ready.body.token, projectId: 'p1', tabId: 'tab-a', inputs: { prompt: 'a fox' } });
+    const again = await call(w.ai, 'POST', `tasks/${made.body.taskId}/retry`, { inputs: { prompt: 'a wolf' } });
+    assert.equal(again.status, 200);
+    assert.ok(again.body.taskId);
+    assert.notEqual(again.body.taskId, made.body.taskId, 'a run again is a new task: one result, once');
+    await settleMicrotasks();
+    assert.equal(handed.length, 2);
+    assert.deepEqual(handed[1].inputs, { prompt: 'a wolf' });
+    assert.equal(handed[1].task.workflowId, 'krea2');
+    assert.equal(handed[1].task.channel, 'local-comfyui');
+    assert.deepEqual(w.events.map((one) => [one.type, one.task?.state]), [['ai-task', 'queued'], ['ai-task', 'queued']]);
+    /* without inputs there is nothing to run */
+    assert.deepEqual((await call(w.ai, 'POST', `tasks/${made.body.taskId}/retry`, {})).body.code, 'bad-request');
+    assert.deepEqual((await call(w.ai, 'POST', 'tasks/nope/retry', { inputs: { prompt: 'x' } })).body.code, 'no-task');
   } finally { w.close(); }
 });

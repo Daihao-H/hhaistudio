@@ -9,6 +9,7 @@ export type { ClipTimeRemap } from '../../../src/time-remap.mjs';
 import type { ClipTimeRemap } from '../../../src/time-remap.mjs';
 import { studioHost, type HostWritingModel } from '@/lib/host';
 import { watchStudioVersion } from '@/lib/studio-version';
+import type { AIWorkflow, MediaKind } from '@/lib/ai-workflows';
 
 /** `working`: an agent of the app's chat is working in it right now (it cannot be deleted meanwhile). */
 /** GET /api/version: this Studio's, and npm's latest (null when never learnt; `checking` false: never asked). */
@@ -135,6 +136,15 @@ export interface CutPreview {
 }
 /** A prompt the person keeps (studio/server/prompts.mjs): theirs, not a project's. */
 export interface PromptAsset { id: string; title?: string; content: string; tags: string[]; favorite: boolean; created: number; updated: number }
+/**
+ * Which model does each prompt job (方案一 组 E): the person's own settings, read from where they already are
+ * (Settings → Models), never a key. The server's side of this is not written yet.
+ */
+export interface AIPromptConfig {
+  optimize: { provider: 'api' | 'comfy-qwen' | 'ollama'; modelId?: string; baseUrl?: string };
+  translate: { provider: 'api' | 'comfy-qwen' | 'ollama'; modelId?: string; baseUrl?: string };
+  vision: { modelId?: string };
+}
 
 /** Breeze TTS 2 的状态（studio/server/breeze.mjs 的 GET /api/breeze/status）：它的目录、运行/就绪/加载中、进度与原因。 */
 export interface BreezeStatus {
@@ -330,6 +340,16 @@ export class ApiError extends Error {
 
 /** Writes on their way (edits, renames…): a reload for a new Studio waits for them (studioVersion). */
 let writing = 0;
+
+/** The query of the AI catalog's own endpoints: the media to filter by and the project it is about (方案一 组 A).
+ *  The project is asked for by name so the server does not have to guess which project is open. */
+function aiQuery(ask: { media?: string; projectId?: string }): string {
+  const query = new URLSearchParams();
+  if (ask.media) query.set('media', ask.media);
+  if (ask.projectId) query.set('projectId', ask.projectId);
+  const text = query.toString();
+  return text ? `?${text}` : '';
+}
 
 async function call<T>(path: string, init: RequestInit & { json?: unknown } = {}): Promise<T> {
   const { json, ...rest } = init;
@@ -621,6 +641,32 @@ export const api = {
   aiTasks: (projectId: string) => call<{ tasks: AITask[] }>(`ai/tasks?projectId=${encodeURIComponent(projectId)}`).then((r) => r.tasks),
   aiTask: (taskId: string) => call<AITask>(`ai/tasks/${encodeURIComponent(taskId)}`),
   aiCancelTask: (taskId: string) => call<{ ok: boolean; task: AITask }>(`ai/tasks/${encodeURIComponent(taskId)}/cancel`, { method: 'POST', json: {} }),
+  /* ── the workflow catalog (方案一 组 A; studio/server/ai/workflows.mjs): the server's own answer is the
+       catalog; the built-in cards in lib/ai-workflows.ts are what the page shows when it cannot be reached ── */
+  aiWorkflows: (media?: MediaKind, projectId?: string) => call<{ workflows: AIWorkflow[] }>(
+    `ai/workflows${aiQuery({ media, projectId })}`,
+  ).then((r) => r.workflows),
+  aiWorkflow: (id: string, projectId?: string) => call<AIWorkflow>(`ai/workflows/${encodeURIComponent(id)}${aiQuery({ projectId })}`),
+  aiWorkflowImport: (body: { file?: string; json?: string; category?: string; projectId?: string }) => call<{ workflow: AIWorkflow; warnings: string[] }>(
+    'ai/workflows/import', { method: 'POST', json: body },
+  ),
+  aiWorkflowDelete: (id: string, projectId?: string) => call<{ ok: true }>(
+    `ai/workflows/${encodeURIComponent(id)}${aiQuery({ projectId })}`, { method: 'DELETE' },
+  ),
+  /* a task run again: the server makes a new task out of the old one's own inputs */
+  aiRetryTask: (taskId: string) => call<{ taskId: string }>(`ai/tasks/${encodeURIComponent(taskId)}/retry`, { method: 'POST', json: {} }),
+  /* ── the prompt assistant (方案一 组 E): the server's side comes in the next stage, so these answer 404 until
+       then — the page says the assistant is not connected yet rather than pretending it worked ── */
+  aiPromptConfig: () => call<AIPromptConfig>('ai/prompt/config'),
+  aiPromptOptimize: (body: { text: string; media: MediaKind }) => call<{ text: string; via: string }>(
+    'ai/prompt/optimize', { method: 'POST', json: body },
+  ),
+  aiPromptTranslate: (body: { text: string; targetLang: string }) => call<{ text: string; via: string }>(
+    'ai/prompt/translate', { method: 'POST', json: body },
+  ),
+  aiPromptReverse: (body: { refs: string[]; media: MediaKind }) => call<{ text: string; via: string }>(
+    'ai/prompt/reverse', { method: 'POST', json: body },
+  ),
   /* ── the person's prompts, kept for every project (studio/server/prompts.mjs) ── */
   prompts: (ask: { q?: string; tag?: string; favorite?: boolean } = {}) => {
     const query = new URLSearchParams();

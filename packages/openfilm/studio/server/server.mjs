@@ -66,7 +66,7 @@ import { freshProviders, providersRoute } from './providers/index.mjs';
 import { localModelsRoute } from './local-models.mjs';
 import { breezeRoute, dispose as disposeBreeze } from './breeze.mjs';
 import { indexttsRoute, dispose as disposeIndextts } from './indextts.mjs';
-import { mossRoute, videoRoute, dispose as disposeMoss } from './moss.mjs';
+import { mossRoute, videoRoute, dispose as disposeMoss, generateImage, generateVideo, mossFound, mossReadyNow, videoReadyNow, mossRun } from './moss.mjs';
 import { performanceRoute } from './performance.mjs';
 import { cutoutRoute } from './cutout.mjs';
 import { trackProgressRoute, trackRoute } from './track.mjs';
@@ -87,6 +87,7 @@ import { CANVAS_FILE, agentCanvasRoute, canvasRoute, canvasWriteRoute, readCanva
 import { copyBoardInto, projectTemplatesRoute, templatesRoute } from './canvas-templates.mjs';
 import { canvasMadeRoute } from './canvas-history.mjs';
 import { createAI } from './ai/index.mjs';
+import { createEngine } from './ai/engine.mjs';
 import { promptsRoute } from './prompts.mjs';
 import { charactersRoute, projectCharactersRoute } from './canvas-characters.mjs';
 import { transitionPageRoutes } from './transition-pages.mjs';
@@ -162,7 +163,22 @@ export async function startStudio({ port = 4748, key, openBrowser = systemBrowse
   /** questions about spending for the person, in the pages showing a project (see get.mjs) */
   const asks = createAsks({ emit: (root, event) => watchers.emit(root, event), roots: watchers.roots });
   /** the AI page's runs (ai/index.mjs): a token to confirm with, the tasks it made, and what the engines tell of them */
-  const ai = createAI({ emit: (root, event) => watchers.emit(root, event), project: (id) => projectById(id) });
+  /** the engines behind them (ai/engine.mjs): the local ComfyUI, the local sounds. The cloud platforms are not in this
+   * repository, and the engine says so rather than pretending. `engine` is read by the two arrows below, and they are
+   * only called once a run is confirmed — long after it is filled in. */
+  /** @type {ReturnType<typeof createEngine>} */
+  let engine;
+  const ai = createAI({
+    emit: (root, event) => watchers.emit(root, event),
+    project: (id) => projectById(id),
+    submit: (run) => engine.submit(run),
+    cancel: (taskId) => engine.cancel(taskId),
+  });
+  engine = createEngine({
+    ai,
+    project: (id) => projectById(id),
+    moss: { generateImage, generateVideo, mossFound, mossReadyNow, videoReadyNow, mossRun },
+  });
   /** the editor pages open right now, and whether each is in sight: `/open` switches them to a project */
   /** @type {Map<(event: unknown) => void, { visible: boolean }>} */
   const editorPages = new Map();
