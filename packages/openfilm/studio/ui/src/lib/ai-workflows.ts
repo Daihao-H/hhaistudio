@@ -1,0 +1,117 @@
+/**
+ * The AI page's workflow templates: what each card is, which media it makes, on which platforms it can run, and the
+ * parameters it starts from (方案二 D-S2). The built-in ones ship with the app and are never written into a project;
+ * a workflow the person imports is `custom`, kept as `<project>/.film/ai/workflows/<id>.json`, and listed beside these
+ * (the API that lists, imports and deletes them is 方案一 组 A).
+ *
+ * What is here now is the P0 skeleton: one card each for Krea2 (image), MiniMax H3 (video) and the two upscales, with
+ * the whole shape of D-S2. The rest of the catalog (Moss, Qwen2.1, the feature apps, the closed API-key cards) and the
+ * workflow JSON files themselves (`workflowFile`) come with 组 A; no card names a file that is not in the app yet.
+ * No platform key is ever kept here: those stay in Settings → Services.
+ */
+
+/** what a card makes */
+export type MediaKind = 'image' | 'video' | 'audio';
+/** where a card can run: the one ComfyUI beside Studio, a mirror of it, or a cloud platform */
+export type Platform = 'local-comfyui' | 'comfyui-mirror' | 'runninghub-cn' | 'runninghub-global';
+
+/** The categories the catalog's tabs are grouped by (the left column of the AI page). */
+export const AI_CATEGORIES = ['krea2', 'moss', 'qwen2.1', 'image-upscale', 'video-upscale', 'apps', 'api-key'] as const;
+export type AICategory = (typeof AI_CATEGORIES)[number];
+
+export interface AIWorkflow {
+  /** 'kook-krea2-real-fantasy' (built in) or 'custom:<sha8>' (imported) */
+  id: string;
+  name: string;
+  media: MediaKind;
+  /** one of AI_CATEGORIES */
+  category: string;
+  summary: string;
+  /** ui: the ComfyUI "file → load" canvas form of the workflow; api: its API form */
+  format?: 'ui' | 'api';
+  /** what the workflow needs of the engine, e.g. `comfyui: '0.45+'` (the dependency check reads it) */
+  requires?: { comfyui?: string };
+  /** the parameters a new run starts from */
+  defaults: Record<string, unknown>;
+  platforms: Platform[];
+  /** a card of its own for one model */
+  featureApp?: boolean;
+  /** the person imported it */
+  custom?: boolean;
+  /** built in: the workflow JSON's path in the app; imported: `.film/ai/workflows/<id>.json` in the project */
+  workflowFile?: string;
+  importedAt?: number;
+}
+
+/** Every platform a ComfyUI workflow can be handed to: the local one, a mirror of it, or a cloud runner of the same JSON. */
+const COMFYUI_PLATFORMS: Platform[] = ['local-comfyui', 'comfyui-mirror', 'runninghub-cn', 'runninghub-global'];
+
+export const BUILTIN_WORKFLOWS: readonly AIWorkflow[] = [
+  {
+    id: 'kook-krea2-real-fantasy',
+    name: 'Kook Krea2 真实幻想 · ComfyUI 画布版',
+    media: 'image',
+    category: 'krea2',
+    summary: '写实与幻想之间的图片：Krea2 的 ComfyUI 工作流，提示词进去，一张图出来。',
+    format: 'ui',
+    requires: { comfyui: '0.45+' },
+    /* the size, steps and cfg come from the workflow JSON when 组 A ships it; what every run has is these */
+    defaults: { prompt: '', seed: -1, batch: 1 },
+    platforms: COMFYUI_PLATFORMS,
+  },
+  {
+    id: 'sulphur3_h3_video',
+    name: 'Sulphur-3 H3 视频（本机）',
+    media: 'video',
+    category: 'apps',
+    summary: 'MiniMax H3 的视频生成，跑在 Studio 旁边的那个 ComfyUI 上：纯文生，5 到 15 秒，480p 到 1080p。',
+    format: 'api',
+    /* what the local H3 engine takes (providers/local.mjs): ratios, seconds, sizes; its steps are 8 and not a knob */
+    defaults: { prompt: '', ratio: '16:9', seconds: 5, size: '480p', seed: -1, batch: 1 },
+    platforms: ['local-comfyui', 'comfyui-mirror'],
+    featureApp: true,
+  },
+  {
+    id: 'image-upscale',
+    name: '图片超分',
+    media: 'image',
+    category: 'image-upscale',
+    summary: '把一张图放大到原来的两倍或四倍，前后可以拖动对比。',
+    format: 'api',
+    defaults: { scale: 2 },
+    platforms: COMFYUI_PLATFORMS,
+  },
+  {
+    id: 'video-upscale',
+    name: '视频超分',
+    media: 'video',
+    category: 'video-upscale',
+    summary: '把一段视频放大到原来的两倍或四倍，前后可以同步播放对比。',
+    format: 'api',
+    defaults: { scale: 2 },
+    platforms: COMFYUI_PLATFORMS,
+  },
+];
+
+/** The cards of one media tab (image / video / audio), in the order they are listed. */
+export function workflowsFor(media: MediaKind, all: readonly AIWorkflow[] = BUILTIN_WORKFLOWS): AIWorkflow[] {
+  return all.filter((one) => one.media === media);
+}
+
+/** One card by its id, built in or imported. */
+export function workflowById(id: string, all: readonly AIWorkflow[] = BUILTIN_WORKFLOWS): AIWorkflow | undefined {
+  return all.find((one) => one.id === id);
+}
+
+/**
+ * What the AI page remembers of a project in the browser (方案二 D-S5): only what the page was left like — open or
+ * not, which tab, which card, how wide the input is beside the preview. Nothing here is a result or a task.
+ */
+export function aiStorageKeys(projectId: string) {
+  return {
+    open: `openfilm.ai.open:${projectId}`,
+    tab: `openfilm.ai.tab:${projectId}`,
+    workflow: `openfilm.ai.workflow:${projectId}`,
+    previewSplit: `openfilm.ai.previewSplit:${projectId}`,
+  } as const;
+}

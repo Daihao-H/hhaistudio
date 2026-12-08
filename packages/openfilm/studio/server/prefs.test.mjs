@@ -91,3 +91,47 @@ test('the performance tier keeps known modes and whitelisted manual values only'
   );
   assert.equal(prefsOf({ perfManual: { bogus: 1 } }).perfManual, null);
 });
+
+test("the AI page's own preferences are kept in shape; a prefs.json without them reads as none", () => {
+  assert.deepEqual(
+    [prefsOf(null).aiWorkspace, prefsOf(null).ai, prefsOf(null).promptAssistant, prefsOf(null).optimizeSkill],
+    [null, null, null, null],
+  );
+  assert.deepEqual(prefsOf({ aiWorkspace: { open: true, lastPage: 'image' } }).aiWorkspace, { open: true, lastPage: 'image' });
+  assert.equal(prefsOf({ aiWorkspace: { open: 'yes' } }).aiWorkspace, null, 'open must be a boolean');
+  assert.deepEqual(prefsOf({ aiWorkspace: { open: false, lastPage: 7 } }).aiWorkspace, { open: false });
+
+  assert.deepEqual(
+    prefsOf({ ai: { netdiskUrl: 'https://pan.quark.cn/s/437e01bca2c9', thumbnailCache: { maxEntries: 300.7 }, workflowIndexSources: ['https://a/x', ' ', 3, 'https://b/y'] } }).ai,
+    { netdiskUrl: 'https://pan.quark.cn/s/437e01bca2c9', thumbnailCache: { maxEntries: 300 }, workflowIndexSources: ['https://a/x', 'https://b/y'] },
+  );
+  assert.deepEqual(prefsOf({ ai: { netdiskUrl: 'javascript:alert(1)', thumbnailCache: { maxEntries: -1 }, workflowIndexSources: 'https://a' } }).ai, { workflowIndexSources: [] });
+  assert.deepEqual(prefsOf({ ai: { workflowIndexSources: Array.from({ length: 30 }, (_, i) => `https://s${i}`) } }).ai?.workflowIndexSources.length, 20, 'no more than twenty sources');
+  assert.equal(prefsOf({ ai: 'offline' }).ai, null);
+
+  assert.deepEqual(prefsOf({ promptAssistant: { optimize: 'agent:fast', translate: '  ', vision: 7 } }).promptAssistant, { optimize: 'agent:fast' });
+  assert.equal(prefsOf({ promptAssistant: { optimize: '' } }).promptAssistant, null);
+  assert.deepEqual(prefsOf({ optimizeSkill: { image: 'auto', music: 'default', video: 'uid-1', other: 'x' } }).optimizeSkill, { image: 'auto', music: 'default', video: 'uid-1' });
+  assert.equal(prefsOf({ optimizeSkill: ['auto'] }).optimizeSkill, null);
+});
+
+test("the AI page's preferences are written one key at a time, read back, and null clears one", () => {
+  const home = mkdtempSync(join(tmpdir(), 'of-prefs-ai-'));
+  const was = process.env.OPENFILM_HOME;
+  process.env.OPENFILM_HOME = home;
+  try {
+    writePrefs({ aiWorkspace: { open: true, lastPage: 'video' } });
+    writePrefs({ promptAssistant: { optimize: 'agent:fast' } });
+    const both = writePrefs({ promptAssistant: { translate: 'comfy:qwen' } });
+    assert.deepEqual(both.promptAssistant, { optimize: 'agent:fast', translate: 'comfy:qwen' }, 'the other key stayed');
+    assert.deepEqual(both.aiWorkspace, { open: true, lastPage: 'video' });
+    const written = JSON.parse(readFileSync(join(home, 'prefs.json'), 'utf8'));
+    assert.deepEqual(written.promptAssistant, { optimize: 'agent:fast', translate: 'comfy:qwen' });
+    const cleared = writePrefs({ promptAssistant: null });
+    assert.equal(cleared.promptAssistant, null);
+    assert.deepEqual(cleared.aiWorkspace, { open: true, lastPage: 'video' }, 'clearing one leaves the others');
+    assert.equal(JSON.parse(readFileSync(join(home, 'prefs.json'), 'utf8')).promptAssistant, null);
+  } finally {
+    if (was === undefined) delete process.env.OPENFILM_HOME; else process.env.OPENFILM_HOME = was;
+  }
+});

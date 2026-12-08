@@ -79,7 +79,62 @@ export interface CanvasBoard { id: string; name?: string; nodes: number }
 /** one of the person's characters: its pictures by what they show */
 export interface CanvasCharacter { id: string; name: string; about?: string; created: number; pictures: Array<{ role: 'face' | 'body' | 'expressions' | 'turnaround' | 'other'; url: string }> }
 /** one thing a canvas made: in this project, or (`project`) another */
-export interface CanvasMade { path: string; make: 'image' | 'video' | 'sfx' | 'music'; prompt?: string; via?: string; model?: string; at: number; project?: string; projectName?: string }
+export interface CanvasMade { path: string; make: 'image' | 'video' | 'sfx' | 'music' | 'tts'; prompt?: string; via?: string; model?: string; at: number; project?: string; projectName?: string }
+
+/** The platforms an AI workflow card can run on: the one ComfyUI beside Studio, a mirror of it, or a cloud platform. */
+export type AIPlatform = 'local-comfyui' | 'comfyui-mirror' | 'runninghub-cn' | 'runninghub-global';
+/** Where a generation runs: a platform, or Studio's own API. */
+export type AIChannel = AIPlatform | 'studio-api';
+/** A batch of generations from one confirmation: `size` tasks, seeds derived from the first, a key each so none is submitted twice. */
+export interface BatchSpec { size: number; seed: number; seedStep: number; keys: string[] }
+/**
+ * One generation of the AI page, as the server keeps it while it runs (studio/server/ai). `canceled` is the spelling
+ * of the contract everywhere; a local run's own `cancelled` is translated to it. `progress` is only there while
+ * sampling: null while loading or decoding (never a made-up 99%).
+ */
+export interface AITask {
+  taskId: string;
+  state: 'queued' | 'preparing' | 'running' | 'done' | 'failed' | 'canceled' | 'timeout';
+  channel: AIChannel;
+  workflowId: string;
+  projectId: string;
+  progress: number | null;
+  stage: string | null;
+  batch?: BatchSpec;
+  /** project-relative paths, once the files are written and noted */
+  resultPaths?: string[];
+  error?: string;
+  at: number;
+  endedAt?: number;
+}
+/** A model already on this computer that can stand in for one a workflow asks for. */
+export interface LocalSimilar { path: string; name: string; size: number; reason: string }
+/** What a workflow needs that this computer has not got (studio/server/ai/types.mjs; the check itself is not written yet). */
+export interface DepReport {
+  missingNodes: Array<{ name: string; source: 'workflow-meta' | 'builtin-map' | 'manager-index' | 'package-name'; repo?: string; cnrId?: string; alreadyInstalled?: boolean }>;
+  missingModels: Array<{ fileName: string; url?: string; source: 'workflow-meta' | 'curated' | 'manifest'; localSimilar?: LocalSimilar }>;
+  unsupportedApiNodes: string[];
+  notice?: string;
+  indexStatus: { cachedAt: number | null; sources: string[] };
+}
+/** One step of putting right what a DepReport found; `pip-requirements` is only ever shown, never run. */
+export type RepairStep =
+  | { kind: 'install-node'; repo: string; name: string }
+  | { kind: 'pip-requirements'; file: string }
+  | { kind: 'bind-local-model'; from: string; to: string }
+  | { kind: 'download-model'; url: string; dest: string; mirror: 'netdisk' | 'modelscope' | 'huggingface' }
+  | { kind: 'restart-comfy' };
+export interface RepairPlan { planId: string; steps: RepairStep[]; warnings: string[] }
+/** Where a clip can be cut by what is heard or seen in it (the detection itself is not written yet). */
+export interface CutPreview {
+  taskId: string;
+  mode: 'shots' | 'breaths' | 'beats' | 'bars';
+  cuts: Array<{ at: number; source: 'scene' | 'silence' | 'beat' | 'bar'; confidence?: number }>;
+  elapsedMs: number;
+  engine: 'ffmpeg-native';
+}
+/** A prompt the person keeps (studio/server/prompts.mjs): theirs, not a project's. */
+export interface PromptAsset { id: string; title?: string; content: string; tags: string[]; favorite: boolean; created: number; updated: number }
 
 /** Breeze TTS 2 的状态（studio/server/breeze.mjs 的 GET /api/breeze/status）：它的目录、运行/就绪/加载中、进度与原因。 */
 export interface BreezeStatus {
@@ -316,6 +371,14 @@ export interface StudioPrefs {
   perfMode?: 'auto' | 'speed' | 'balanced' | 'quality' | 'custom';
   /** custom 档位的手动参数（宽高/步数/cfg/CPU 线程/显存模式等） */
   perfManual?: Record<string, number | boolean | string> | null;
+  /** the AI page's own state, the same for every project: whether it is open, and the page it was left on */
+  aiWorkspace?: { open: boolean; lastPage?: string } | null;
+  /** the AI page's settings: the netdisk link for models it cannot fetch, the thumbnail cache's size, the node index sources (empty: offline, only what is installed here) */
+  ai?: { netdiskUrl?: string; thumbnailCache?: { maxEntries?: number }; workflowIndexSources?: string[] } | null;
+  /** which configured model does each prompt job: ids of the person's own configuration, never a key */
+  promptAssistant?: { optimize?: string; translate?: string; vision?: string } | null;
+  /** which skill writes a better prompt for each kind of media: 'auto', 'default', or a skill's uid */
+  optimizeSkill?: Record<'image' | 'music' | 'video', 'auto' | 'default' | string> | null;
 }
 
 /** 这台电脑的硬件与推荐运行参数（studio/server/performance.mjs，src/hardware-probe.mjs + perf-profile.mjs）。 */
@@ -474,7 +537,7 @@ export const api = {
   revealProject: (id: string) => call<object>(`projects/${encodeURIComponent(id)}/reveal`, { method: 'POST', json: {} }),
   /** one of them in the system's file manager */
   openLocation: (which: keyof StudioLocations) => call<{ ok: true }>(`locations/${which}`, { method: 'POST', json: {} }),
-  setPrefs: (patch: { proxies?: Partial<StudioPrefs['proxies']>; seenVersion?: string; projectsFolder?: string | null; keys?: unknown; autoVersions?: boolean; libraryCategories?: StudioPrefs['libraryCategories']; mossKeepWarm?: boolean; mossIdleReleaseMs?: number; perfMode?: StudioPrefs['perfMode']; perfManual?: StudioPrefs['perfManual'] }) => call<StudioPrefs>('prefs', { method: 'PATCH', json: patch }).then((prefs) => {
+  setPrefs: (patch: { proxies?: Partial<StudioPrefs['proxies']>; seenVersion?: string; projectsFolder?: string | null; keys?: unknown; autoVersions?: boolean; libraryCategories?: StudioPrefs['libraryCategories']; mossKeepWarm?: boolean; mossIdleReleaseMs?: number; perfMode?: StudioPrefs['perfMode']; perfManual?: StudioPrefs['perfManual']; aiWorkspace?: StudioPrefs['aiWorkspace']; ai?: StudioPrefs['ai']; promptAssistant?: StudioPrefs['promptAssistant']; optimizeSkill?: Partial<NonNullable<StudioPrefs['optimizeSkill']>> }) => call<StudioPrefs>('prefs', { method: 'PATCH', json: patch }).then((prefs) => {
     window.dispatchEvent(new Event(PREFS_EVENT));
     return prefs;
   }),
@@ -544,6 +607,32 @@ export const api = {
   canvasMade: (id: string, all = false) => call<{ made: CanvasMade[] }>(`${p(id)}/canvas-made${all ? '?all=1' : ''}`).then((r) => r.made),
   canvasMadeFile: (id: string, made: CanvasMade) => `/api/${p(id)}/canvas-made/file?path=${encodeURIComponent(made.path)}${made.project ? `&project=${encodeURIComponent(made.project)}` : ''}`,
   bringMade: (id: string, made: CanvasMade) => call<{ path: string }>(`${p(id)}/canvas-made/bring`, { method: 'POST', json: { project: made.project, path: made.path } }).then((r) => r.path),
+  /* ── the AI page (studio/server/ai): a token to confirm with, then the tasks it made ── */
+  /** what a run is going to cost and warn about, and the token that confirms it; the token is bound to this tab and to these inputs, and dies in five minutes */
+  aiPrepare: (workflowId: string, body: { projectId: string; tabId: string; platform?: AIPlatform; inputs: Record<string, unknown>; refs?: string[]; options?: { batchSize?: number; seed?: number; seedStep?: number } }) =>
+    call<{ token: string; expiresAt: number; inputsHash: string; batch: BatchSpec; cost: null; warnings: string[] }>(`ai/workflows/${encodeURIComponent(workflowId)}/prepare`, { method: 'POST', json: body }),
+  /** the person did not go on: the token is let go at once */
+  aiCancelPrepare: (workflowId: string, body: { token: string; projectId: string; tabId: string }) =>
+    call<{ ok: boolean }>(`ai/workflows/${encodeURIComponent(workflowId)}/prepare/cancel`, { method: 'POST', json: body }),
+  /** the confirmed run: the token is spent, one task per batch entry is made (the first one's id is `taskId`) */
+  aiGenerate: (body: { token: string; projectId: string; tabId: string; workflowId?: string; platform?: AIPlatform; inputs: Record<string, unknown>; refs?: string[]; options?: { batchSize?: number; seed?: number; seedStep?: number } }) =>
+    call<{ taskId: string; taskIds: string[]; batch: BatchSpec }>('ai/generate', { method: 'POST', json: body }),
+  /** this project's tasks as the server still has them (it keeps them in memory: after a restart there are none, and what was unfinished is gone) */
+  aiTasks: (projectId: string) => call<{ tasks: AITask[] }>(`ai/tasks?projectId=${encodeURIComponent(projectId)}`).then((r) => r.tasks),
+  aiTask: (taskId: string) => call<AITask>(`ai/tasks/${encodeURIComponent(taskId)}`),
+  aiCancelTask: (taskId: string) => call<{ ok: boolean; task: AITask }>(`ai/tasks/${encodeURIComponent(taskId)}/cancel`, { method: 'POST', json: {} }),
+  /* ── the person's prompts, kept for every project (studio/server/prompts.mjs) ── */
+  prompts: (ask: { q?: string; tag?: string; favorite?: boolean } = {}) => {
+    const query = new URLSearchParams();
+    if (ask.q) query.set('q', ask.q);
+    if (ask.tag) query.set('tag', ask.tag);
+    if (ask.favorite) query.set('favorite', '1');
+    const search = query.toString();
+    return call<{ prompts: PromptAsset[] }>(`prompts${search ? `?${search}` : ''}`).then((r) => r.prompts);
+  },
+  promptCreate: (body: { title?: string; content: string; tags?: string[] }) => call<PromptAsset>('prompts', { method: 'POST', json: body }),
+  promptUpdate: (id: string, patch: { title?: string; content?: string; tags?: string[]; favorite?: boolean }) => call<PromptAsset>(`prompts/${encodeURIComponent(id)}`, { method: 'PUT', json: patch }),
+  promptDelete: (id: string) => call<{ ok: true }>(`prompts/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   /** the person's characters (studio/server/canvas-characters.mjs): listed, kept from this project's pictures, changed, removed, brought in */
   canvasCharacters: () => call<{ characters: CanvasCharacter[] }>('canvas-characters').then((r) => r.characters),
   saveCanvasCharacter: (id: string, body: { name: string; about?: string; pictures: Array<{ role: string; path: string }> }) =>
@@ -688,6 +777,9 @@ export type FolderEvent = { type: 'film'; rev: string } | { type: 'files'; paths
   | { type: 'ask'; ask: SpendAsk } | { type: 'asked'; id: string } | { type: 'notice'; notice: StudioNotice } | { type: 'project'; project: Project }
   /* an agent changed the canvas (`openfilm canvas apply`) */
   | { type: 'canvas', reset?: boolean }
+  /* the AI page (studio/server/ai): a generation task as it is now, and a result that has been written into the
+     project and noted in canvas-made.json (its task's id with it) */
+  | { type: 'ai-task'; task: AITask } | { type: 'ai-made'; made: CanvasMade; taskId: string }
   /* its folder is there but film.html is not (an agent writing it again, or it lost): the project stays open and
      says so, until a `film` event says it is back */
   | { type: 'film-missing' }
