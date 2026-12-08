@@ -23,6 +23,23 @@
  * The order is the point (方案二 §2.4): a file is in the project before it is noted, and noted before any page hears
  * of it. If noting is refused the file stays where it is (a stray in assets/, never deleted), the task fails, and the
  * refusal is thrown on with its code (`bad-made-path`, `bad-made-kind`, `bad-made-at`) so whoever asked is told.
+ *
+ * Every refusal carries a code, and these are all of them:
+ *
+ *   no-project      404  the project is not there (nothing is made, and a token is not spent)
+ *   no-task         404  no such task
+ *   no-such-api     404  not a route of this module
+ *   bad-request     400  a field a run needs is missing or is not what it must be
+ *   bad-platform    400  prepare was asked for a platform Studio does not run on (AI_PLATFORMS: local-comfyui,
+ *                        comfyui-mirror, runninghub-cn, runninghub-global). `studio-api` is an AIChannel a task can
+ *                        have, not a platform a run is prepared on: it cannot be prepared until it is one.
+ *   token-unknown   410  the run is not waiting to be confirmed any more (never was, spent, or expired)
+ *   token-mismatch  409  what is asked is not what was prepared (project, tab, inputs, refs, workflow, platform)
+ *   task-ended      409  the task is over (settle takes nothing more; one result, once)
+ *   task-landing    409  the task's results are landing in the project: it cannot be cancelled or ended meanwhile
+ *                        (a cancel asks; report()/reportMoss()/fail() answer { ok: false, code: 'task-landing' })
+ *   bad-made-file   400  a file the engine says it made is not there, or cannot be brought into the project
+ *   bad-made-path / bad-made-kind / bad-made-at  400  addMade refused to note it (see canvas-history.mjs)
  */
 import { isAbsolute, join, relative, sep } from 'node:path';
 import { stat } from 'node:fs/promises';
@@ -81,8 +98,13 @@ export function createAI({ emit, project, submit, cancel, now = () => Date.now()
     return landed;
   };
 
-  /** @param {string} taskId @param {unknown} why */
-  const fail = async (taskId, why) => {
+  /**
+   * @param {string} taskId @param {unknown} why @param {boolean} [inside] said by the landing itself: that is the one
+   * that ends a task whose results are landing. Any other word about such a task (an engine giving up after its files
+   * are already in the project) leaves it to the landing — otherwise the results would be there with no `done` to tell.
+   */
+  const fail = async (taskId, why, inside = false) => {
+    if (!inside && landing.has(taskId)) return { ok: /** @type {const} */ (false), code: /** @type {const} */ ('task-landing') };
     const failed = tasks.update(taskId, { state: 'failed', error: String(/** @type {any} */ (why)?.message ?? why) });
     if (failed.ok) {
       const root = await rootOf(failed.task.projectId).catch(() => null);
@@ -221,7 +243,7 @@ export function createAI({ emit, project, submit, cancel, now = () => Date.now()
           where = await land(root, file.path, media);
         } catch (why) {
           /* the file it says it made is not there, or cannot be brought in: the task is over and says why, not left running */
-          await fail(taskId, why);
+          await fail(taskId, why, true);
           throw new HttpError(400, `a file it made could not be brought into the project: ${/** @type {any} */ (why)?.message ?? why}`, { code: 'bad-made-file' });
         }
         landed.push({ path: where, make });
@@ -235,7 +257,7 @@ export function createAI({ emit, project, submit, cancel, now = () => Date.now()
           made.push(noted.made);
         }
       } catch (why) {
-        await fail(taskId, why);
+        await fail(taskId, why, true);
         throw why;
       }
       /* 3. told: the task is done, then each result. Nothing could end it meanwhile (see `landing`); if one ever does,

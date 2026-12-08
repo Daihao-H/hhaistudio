@@ -359,6 +359,25 @@ test('a project that is gone between preparing and confirming does not take the 
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
+test('an engine that gives up after its results have landed does not take the task back', async () => {
+  /** @type {(why: Error) => void} */
+  let late = () => {};
+  const w = world({ submit: () => new Promise((_, reject) => { late = reject; }) });
+  try {
+    const ready = await prepare(w.ai);
+    const { body: { taskId } } = await call(w.ai, 'POST', 'generate', { token: ready.body.token, projectId: 'p1', tabId: 'tab-a', inputs: { prompt: 'a fox' } });
+    await settleMicrotasks();
+    const made = join(w.outside, 'dawn.png');
+    writeFileSync(made, 'png');
+    /* the engine's promise is still open when the result lands, and it gives up after */
+    const landing = w.ai.settle(taskId, { files: [{ path: made, make: 'image' }] });
+    late(new Error('the engine gave up afterwards'));
+    const settled = await landing;
+    assert.equal(settled.task.state, 'done', 'the results are in the project: the task is done, not failed');
+    assert.deepEqual(w.events.map((one) => [one.type, one.task?.state ?? null]), [['ai-task', 'queued'], ['ai-task', 'done'], ['ai-made', null]]);
+  } finally { w.close(); }
+});
+
 test('a run not gone on with is let go, and a project that is not there is refused before anything is made', async () => {
   const w = world();
   try {
