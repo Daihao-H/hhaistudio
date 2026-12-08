@@ -46,10 +46,12 @@ import { chooseFolder, chosenFolder } from '../../src/locations.mjs';
 /** @typedef {{ netdiskUrl?: string, thumbnailCache?: { maxEntries: number }, workflowIndexSources: string[] }} AiPrefs */
 /** @typedef {{ optimize?: string, translate?: string, vision?: string }} PromptAssistant */
 /** @typedef {{ image?: string, music?: string, video?: string }} OptimizeSkill */
-/** @typedef {{ proxies: { on: boolean, height: 540 | 720 | 1080 }, seenVersion: string | null, projectsFolder: string | null, keys: Keys | null, autoVersions: boolean, showAutoVersions: boolean, libraryCategories: LibraryCategories | null, modelRoot: string | null, modelFolders: string[], modelChoice: string | null, modelFoldersByKind: Record<string, KindFolders>, breezeFolder: string | null, breezePort: number, indexttsFolder: string | null, mossFolder: string | null, mossPort: number | null, imageWeightRoots: string[], loadedModels: Record<string, number>, lastBackend: { backend: string, model: string, at: number } | null, mossKeepWarm: boolean, mossIdleReleaseMs: number, perfMode: string, perfManual: Record<string, number | boolean | string> | null, aiWorkspace: AiWorkspace | null, ai: AiPrefs | null, promptAssistant: PromptAssistant | null, optimizeSkill: OptimizeSkill | null }} Prefs */
+/* The AI page's four are optional on purpose: what is not set is not in the answer at all (prefsOf), so a prefs.json
+   without them reads, and answers, exactly as it did before the AI page. */
+/** @typedef {{ proxies: { on: boolean, height: 540 | 720 | 1080 }, seenVersion: string | null, projectsFolder: string | null, keys: Keys | null, autoVersions: boolean, showAutoVersions: boolean, libraryCategories: LibraryCategories | null, modelRoot: string | null, modelFolders: string[], modelChoice: string | null, modelFoldersByKind: Record<string, KindFolders>, breezeFolder: string | null, breezePort: number, indexttsFolder: string | null, mossFolder: string | null, mossPort: number | null, imageWeightRoots: string[], loadedModels: Record<string, number>, lastBackend: { backend: string, model: string, at: number } | null, mossKeepWarm: boolean, mossIdleReleaseMs: number, perfMode: string, perfManual: Record<string, number | boolean | string> | null, aiWorkspace?: AiWorkspace | null, ai?: AiPrefs | null, promptAssistant?: PromptAssistant | null, optimizeSkill?: OptimizeSkill | null }} Prefs */
 
 /** Proxies on by default, at 720p; versions saved by the person only, and only theirs listed. */
-export const DEFAULT_PREFS = /** @type {Prefs} */ ({ proxies: { on: true, height: 720 }, seenVersion: null, projectsFolder: null, keys: null, autoVersions: false, showAutoVersions: false, libraryCategories: null, modelRoot: null, modelFolders: [], modelChoice: null, modelFoldersByKind: {}, breezeFolder: null, breezePort: 7870, indexttsFolder: null, mossFolder: null, mossPort: null, imageWeightRoots: [], loadedModels: {}, lastBackend: null, mossKeepWarm: true, mossIdleReleaseMs: 15 * 60 * 1000, perfMode: 'auto', perfManual: null, aiWorkspace: null, ai: null, promptAssistant: null, optimizeSkill: null });
+export const DEFAULT_PREFS = /** @type {Prefs} */ ({ proxies: { on: true, height: 720 }, seenVersion: null, projectsFolder: null, keys: null, autoVersions: false, showAutoVersions: false, libraryCategories: null, modelRoot: null, modelFolders: [], modelChoice: null, modelFoldersByKind: {}, breezeFolder: null, breezePort: 7870, indexttsFolder: null, mossFolder: null, mossPort: null, imageWeightRoots: [], loadedModels: {}, lastBackend: null, mossKeepWarm: true, mossIdleReleaseMs: 15 * 60 * 1000, perfMode: 'auto', perfManual: null });
 const VERSION = /^\d+\.\d+\.\d+(?:-[\w.]+)?$/;
 const HEIGHTS = [540, 720, 1080];
 
@@ -233,10 +235,11 @@ export function prefsOf(raw) {
     mossIdleReleaseMs,
     perfMode,
     perfManual,
-    aiWorkspace,
-    ai,
-    promptAssistant,
-    optimizeSkill,
+    /* the AI page's four, only once they are set: an unset one is not in the answer at all, as it never was */
+    ...(aiWorkspace ? { aiWorkspace } : {}),
+    ...(ai ? { ai } : {}),
+    ...(promptAssistant ? { promptAssistant } : {}),
+    ...(optimizeSkill ? { optimizeSkill } : {}),
   };
 }
 
@@ -282,10 +285,14 @@ export function writePrefs(patch) {
   let kept = {};
   try { const raw = JSON.parse(readFileSync(at, 'utf8')); if (raw && typeof raw === 'object' && !Array.isArray(raw)) kept = raw; } catch { /* none yet */ }
   const { projectsFolder, ...own } = next;
+  /* a field the page cleared (null) is not in `own` any more: it is written as null, so what was kept in the file does not bring it back */
+  /** @type {Record<string, null>} */
+  const cleared = {};
+  for (const key of /** @type {const} */ (['aiWorkspace', 'ai', 'promptAssistant', 'optimizeSkill'])) if (asked[key] === null) cleared[key] = null;
   mkdirSync(studioHome(), { recursive: true });
   /* 每次写用独立的 tmp 名（pid + 自增序号），重叠写不会落到同一个临时文件上 */
   const tmp = `${at}.${process.pid}.${++writeSeq}.tmp`;
-  writeFileSync(tmp, `${JSON.stringify({ ...kept, ...own, proxies: { ...(/** @type {{ proxies?: object }} */ (kept).proxies ?? {}), ...next.proxies } }, null, 2)}\n`);
+  writeFileSync(tmp, `${JSON.stringify({ ...kept, ...own, ...cleared, proxies: { ...(/** @type {{ proxies?: object }} */ (kept).proxies ?? {}), ...next.proxies } }, null, 2)}\n`);
   renameSync(tmp, at);
   /* where the library is: in the home that holds it (src/locations.mjs) */
   if ('projectsFolder' in asked) chooseFolder('projectsFolder', projectsFolder);
