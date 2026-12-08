@@ -108,6 +108,19 @@ export interface AITask {
   at: number;
   endedAt?: number;
 }
+/**
+ * What one platform can do on this computer (studio/server/ai/engine.mjs `describe`): whether it is connected at
+ * all, what it can make, and — when it cannot — why. The engine says so plainly; it never pretends.
+ */
+export interface AIPlatformStatus {
+  platform: AIPlatform;
+  name: string;
+  connected: boolean;
+  /** what it can make here: 'image' | 'video' (a platform that makes nothing has none) */
+  kinds: string[];
+  /** why it cannot run, when it cannot (empty when it can) */
+  reason: string;
+}
 /** A model already on this computer that can stand in for one a workflow asks for. */
 export interface LocalSimilar { path: string; name: string; size: number; reason: string }
 /** What a workflow needs that this computer has not got (studio/server/ai/types.mjs). */
@@ -651,6 +664,8 @@ export const api = {
   aiTasks: (projectId: string) => call<{ tasks: AITask[] }>(`ai/tasks?projectId=${encodeURIComponent(projectId)}`).then((r) => r.tasks),
   aiTask: (taskId: string) => call<AITask>(`ai/tasks/${encodeURIComponent(taskId)}`),
   aiCancelTask: (taskId: string) => call<{ ok: boolean; task: AITask }>(`ai/tasks/${encodeURIComponent(taskId)}/cancel`, { method: 'POST', json: {} }),
+  /** which platforms can run on this computer, and which cannot (and why): the engine says, it does not pretend */
+  aiPlatforms: () => call<{ platforms: AIPlatformStatus[] }>('ai/platforms').then((r) => r.platforms),
   /* ── the workflow catalog (方案一 组 A; studio/server/ai/workflows.mjs): the server's own answer is the
        catalog; the built-in cards in lib/ai-workflows.ts are what the page shows when it cannot be reached ── */
   aiWorkflows: (media?: MediaKind, projectId?: string) => call<{ workflows: AIWorkflow[] }>(

@@ -170,8 +170,11 @@ test('the three tabs are the three kinds of media, and the cards come from the c
   assert.match(catalog, /data-ai-card=\{one\.id\}/);
   assert.match(catalog, /data-ai-category=\{one\}/);
   /* the platform of the chosen card is switched from the card */
-  assert.match(catalog, /<PlatformBadge platform=\{platform\} platforms=\{one\.platforms\} onChange=\{onPlatform\} \/>/);
+  assert.match(catalog, /<PlatformBadge platform=\{platform\} platforms=\{one\.platforms\} onChange=\{onPlatform\} statuses=\{statuses\} \/>/);
   assert.match(platform, /data-ai-platform=\{platform\}/);
+  /* and the badge knows which platforms cannot run here (the server says), and says so */
+  assert.match(platform, /ai\.platforms\.unavailable/);
+  assert.match(page, /api\.aiPlatforms\(\)/);
 });
 
 test('the person’s own workflows are imported here, and the dependency check has its place', () => {

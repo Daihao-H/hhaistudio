@@ -1112,6 +1112,7 @@ export const zhCN: Words = {
     cat_filter: '滤镜',
     cat_template: '模板',
     cat_skill: '技能',
+    cat_prompt: '提示词',
     'cat_seed-audio': 'Seed Audio 新功能',
     captionsNoSpeech: "影片里还没有人声",
     captionsNoTranscriber: "没有文字稿的声音要连接转写服务才能识别；其余的会先做成字幕。",
@@ -4666,6 +4667,7 @@ export const zhCN: Words = {
     platforms: {
       'local-comfyui': '本机 ComfyUI', 'comfyui-mirror': 'ComfyUI 镜像',
       'runninghub-cn': 'RunningHub（国内）', 'runninghub-global': 'RunningHub（国际）',
+      unavailable: '未接入',
     },
     catalog: { title: '卡片', empty: '这里还没有卡片', featureApp: '模型卡片', needs: '需要' },
     deps: {
@@ -4819,6 +4821,12 @@ export const zhCN: Words = {
       localGroup: '三个本地后端',
       localHint: '它们跑在这台电脑上。地址是它们自己的事；这一页只说用哪一个。',
       localOnly: '本机',
+      comfyGroup: 'ComfyUI (Qwen H3)',
+      comfyHint: 'ComfyUI 自己没有模型清单，也没有 OpenAI 兼容的接口，所以要写提示词，地址和模型名都得你来填。',
+      comfyAddress: '它的地址',
+      comfyAddressHint: '放着那个模型的服务，它的 OpenAI 兼容地址。',
+      comfyModel: '它的模型',
+      comfyModelHint: '那个服务里，这个模型叫什么名字。',
       notConnected: '助手用的是上面挑的那个模型；没有挑的时候，它会说是哪一个没有。',
     },
     skills: {

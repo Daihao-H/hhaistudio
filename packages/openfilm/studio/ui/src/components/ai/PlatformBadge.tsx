@@ -6,6 +6,7 @@
 import React from 'react';
 import { ChevronDown } from 'lucide-react';
 import { useT } from '@/i18n';
+import type { AIPlatformStatus } from '@/api';
 import type { Platform } from '@/lib/ai-page';
 
 export function PlatformBadge({
@@ -14,6 +15,8 @@ export function PlatformBadge({
   onChange,
   disabled = false,
   className = '',
+  /** what each platform can do here (the server says); one that cannot is shown, and says why */
+  statuses = [],
 }: {
   /** the platform the run is on now */
   platform: Platform;
@@ -22,6 +25,7 @@ export function PlatformBadge({
   onChange: (next: Platform) => void;
   disabled?: boolean;
   className?: string;
+  statuses?: readonly AIPlatformStatus[];
 }) {
   const t = useT();
   const [open, setOpen] = React.useState(false);
@@ -38,6 +42,9 @@ export function PlatformBadge({
     return () => { document.removeEventListener('mousedown', away); window.removeEventListener('keydown', key); };
   }, [open]);
   const others = platforms.filter((one) => one !== platform);
+  /** 这个平台在这儿能不能跑；不知道就当它能（服务端说不知道的时候，不替它下结论） */
+  const statusOf = (one: Platform): AIPlatformStatus | undefined => statuses.find((s) => s.platform === one);
+  const now = statusOf(platform);
   return (
     <div ref={root} className={`relative ${className}`} data-ai-platform={platform}>
       <button
@@ -46,7 +53,7 @@ export function PlatformBadge({
         aria-haspopup={others.length ? 'listbox' : undefined}
         aria-expanded={others.length ? open : undefined}
         onClick={() => others.length && setOpen((was) => !was)}
-        title={t(`ai.platforms.${platform}`)}
+        title={now && !now.connected && now.reason ? now.reason : t(`ai.platforms.${platform}`)}
         className="flex h-[22px] max-w-full items-center gap-1 rounded-md border border-[var(--border)] bg-[var(--bg-field)] px-1.5 text-[11px] font-medium text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)] disabled:opacity-50"
       >
         <span className="truncate">{t(`ai.platforms.${platform}`)}</span>
@@ -58,18 +65,26 @@ export function PlatformBadge({
           data-ai-platform-menu=""
           className="absolute left-0 top-[26px] z-30 min-w-[150px] overflow-hidden rounded-lg border border-[var(--border-strong)] bg-[var(--bg-raised)] py-1 shadow-[var(--shadow-lg)]"
         >
-          {others.map((one) => (
-            <button
-              key={one}
-              type="button"
-              role="option"
-              aria-selected={one === platform}
-              onClick={() => { setOpen(false); onChange(one); }}
-              className="flex w-full items-center gap-2 px-2.5 py-1.5 text-left text-[12px] text-[var(--text)] transition hover:bg-[var(--bg-hover)]"
-            >
-              <span className="truncate">{t(`ai.platforms.${one}`)}</span>
-            </button>
-          ))}
+          {others.map((one) => {
+            const status = statusOf(one);
+            /* 跑不了的那个还是列出来，并说清为什么 —— 不藏起来，让人以为只有这一个可选 */
+            const off = status ? !status.connected : false;
+            return (
+              <button
+                key={one}
+                type="button"
+                role="option"
+                aria-selected={one === platform}
+                disabled={off}
+                title={off ? status?.reason ?? '' : t(`ai.platforms.${one}`)}
+                onClick={() => { setOpen(false); onChange(one); }}
+                className="flex w-full items-center gap-2 px-2.5 py-1.5 text-left text-[12px] text-[var(--text)] transition hover:bg-[var(--bg-hover)] disabled:opacity-50"
+              >
+                <span className="truncate">{t(`ai.platforms.${one}`)}</span>
+                {off ? <span className="ml-auto shrink-0 text-[10.5px] text-[var(--text-faint)]">{t('ai.platforms.unavailable')}</span> : null}
+              </button>
+            );
+          })}
         </div>
       ) : null}
     </div>

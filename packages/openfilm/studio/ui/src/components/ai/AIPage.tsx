@@ -14,7 +14,7 @@
 import React from 'react';
 import { History, Images, Sparkles, Workflow } from 'lucide-react';
 import { useT, useLanguage } from '@/i18n';
-import { api, listen, type AITask, type CanvasMade, type DepReport, type RepairJob, type RepairPlan } from '@/api';
+import { api, listen, type AIPlatformStatus, type AITask, type CanvasMade, type DepReport, type RepairJob, type RepairPlan } from '@/api';
 import { PaneDivider } from '@/components/PaneDivider';
 import { aiComparePair } from '@/lib/ai-deliver';
 import {
@@ -123,6 +123,15 @@ export function AIPage({ projectId, onClose }: { projectId: string; onClose: () 
   }, [media, projectId]);
   const catalog = React.useMemo(() => aiCatalogFrom(serverCatalog, media), [serverCatalog, media]);
   const categories = React.useMemo(() => aiCategoriesFor(media, catalog), [media, catalog]);
+
+  /* which platforms can run on this computer: the server says (the engine does not pretend).
+   * without it a card that can only run on a platform that is not there looks like it can. */
+  const [platformStatuses, setPlatformStatuses] = React.useState<AIPlatformStatus[]>([]);
+  React.useEffect(() => {
+    let alive = true;
+    void api.aiPlatforms().then((rows) => { if (alive) setPlatformStatuses(rows); }, () => { if (alive) setPlatformStatuses([]); });
+    return () => { alive = false; };
+  }, []);
   const card = React.useMemo(
     () => catalog.find((one) => one.id === workflowId) ?? null,
     [catalog, workflowId],
@@ -461,6 +470,7 @@ export function AIPage({ projectId, onClose }: { projectId: string; onClose: () 
               onSelect={choose}
               platform={platform}
               onPlatform={setPlatform}
+              statuses={platformStatuses}
             />
           ) : leftView === 'mine' ? (
             <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto">

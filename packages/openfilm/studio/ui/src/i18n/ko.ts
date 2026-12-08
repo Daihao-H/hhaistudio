@@ -1079,6 +1079,7 @@ export const ko: Words = {
     cat_filter: '필터',
     cat_template: '템플릿',
     cat_skill: '스킬',
+    cat_prompt: '프롬프트',
     'cat_seed-audio': 'Seed Audio NEW',
     captionsNoSpeech: "아직 말하는 내용이 없습니다",
     captionsNoTranscriber: "받아쓰기가 없는 클립은 받아쓰기 서비스가 필요합니다. 나머지는 먼저 자막으로 만듭니다.",
@@ -4207,6 +4208,7 @@ export const ko: Words = {
     platforms: {
       'local-comfyui': '로컬 ComfyUI', 'comfyui-mirror': 'ComfyUI 미러',
       'runninghub-cn': 'RunningHub(중국)', 'runninghub-global': 'RunningHub(해외)',
+      unavailable: '연결 안 됨',
     },
     catalog: { title: '카드', empty: '아직 카드가 없습니다', featureApp: '모델 카드', needs: '필요한 것' },
     deps: {
@@ -4360,6 +4362,12 @@ export const ko: Words = {
       localGroup: '세 개의 로컬 백엔드',
       localHint: '이 컴퓨터에서 돕니다. 주소는 각자의 것이며, 이 페이지는 어느 것을 쓰는지만 말합니다.',
       localOnly: '이 컴퓨터',
+      comfyGroup: 'ComfyUI (Qwen H3)',
+      comfyHint: 'ComfyUI에는 모델 목록도, OpenAI 호환 단자점도 없으므로 프롬프트를 쓰려면 이 둘이 필요합니다.',
+      comfyAddress: '그 주소',
+      comfyAddressHint: '모델이 있는 서비스의 OpenAI 호환 주소.',
+      comfyModel: '그 모델',
+      comfyModelHint: '그 서비스가 부르는 모델 이름.',
       notConnected: '도우미는 위에서 고른 모델을 씁니다: 고르지 않으면 뭐가 없는지 말해 줍니다.',
     },
     skills: {

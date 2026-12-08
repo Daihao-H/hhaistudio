@@ -1112,6 +1112,7 @@ export const en = {
     cat_filter: 'Filters',
     cat_template: 'Templates',
     cat_skill: 'Skills',
+    cat_prompt: 'Prompts',
     'cat_seed-audio': 'Seed Audio NEW',
     captionsNoSpeech: "Nothing is said yet",
     captionsNoTranscriber: "Clips with no transcript need a transcription service; the rest are made captions without them.",
@@ -4671,6 +4672,7 @@ export const en = {
     platforms: {
       'local-comfyui': 'Local ComfyUI', 'comfyui-mirror': 'ComfyUI mirror',
       'runninghub-cn': 'RunningHub (China)', 'runninghub-global': 'RunningHub (Global)',
+      unavailable: 'not connected',
     },
     catalog: { title: 'The cards', empty: 'There are no cards here yet', featureApp: 'Model card', needs: 'Needs' },
     deps: {
@@ -4824,6 +4826,12 @@ export const en = {
       localGroup: 'The three local backends',
       localHint: 'They run on this computer. Their address is theirs to keep; this page only says which one is used.',
       localOnly: 'On this computer',
+      comfyGroup: 'ComfyUI (Qwen H3)',
+      comfyHint: 'ComfyUI has no model list of its own and no OpenAI-compatible endpoint of its own, so it needs both of these to run a prompt.',
+      comfyAddress: 'Its address',
+      comfyAddressHint: 'The OpenAI-compatible address of the service that holds the model.',
+      comfyModel: 'Its model',
+      comfyModelHint: 'The name of the model, the way that service calls it.',
       notConnected: 'The assistant uses the model picked above; without one it says which one is missing.',
     },
     /* the skills (Settings › Skills, 方案一 C25b): which skill writes a better prompt for which kind of media */

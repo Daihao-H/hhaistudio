@@ -4,6 +4,7 @@
  * card itself (C09).
  */
 import { useT } from '@/i18n';
+import type { AIPlatformStatus } from '@/api';
 import type { AIWorkflow, MediaKind, Platform } from '@/lib/ai-page';
 import { PlatformBadge } from './PlatformBadge';
 
@@ -32,6 +33,7 @@ export function WorkflowCatalog({
   onSelect,
   platform,
   onPlatform,
+  statuses = [],
 }: {
   /** the tab that is open now */
   media: MediaKind;
@@ -48,6 +50,8 @@ export function WorkflowCatalog({
   /** the platform the chosen card runs on */
   platform: Platform;
   onPlatform: (next: Platform) => void;
+  /** what each platform can do here; a platform that cannot run says why (the server's own words) */
+  statuses?: readonly AIPlatformStatus[];
 }) {
   const t = useT();
   const shown = category === 'all' ? workflows : workflows.filter((one) => one.category === category);
@@ -117,7 +121,7 @@ export function WorkflowCatalog({
                 ) : null}
                 {active ? (
                   <span className="ml-auto shrink-0">
-                    <PlatformBadge platform={platform} platforms={one.platforms} onChange={onPlatform} />
+                    <PlatformBadge platform={platform} platforms={one.platforms} onChange={onPlatform} statuses={statuses} />
                   </span>
                 ) : null}
               </span>

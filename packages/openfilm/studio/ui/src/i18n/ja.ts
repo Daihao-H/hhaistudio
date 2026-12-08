@@ -1082,6 +1082,7 @@ export const ja: Words = {
     cat_filter: 'フィルター',
     cat_template: 'テンプレート',
     cat_skill: 'スキル',
+    cat_prompt: 'プロンプト',
     'cat_seed-audio': 'Seed Audio NEW',
     captionsNoSpeech: "まだ何も話されていません",
     captionsNoTranscriber: "文字起こしのないクリップには文字起こしサービスが必要です。それ以外は先に字幕にします。",
@@ -4211,6 +4212,7 @@ export const ja: Words = {
     platforms: {
       'local-comfyui': 'ローカルの ComfyUI', 'comfyui-mirror': 'ComfyUI のミラー',
       'runninghub-cn': 'RunningHub（中国）', 'runninghub-global': 'RunningHub（グローバル）',
+      unavailable: '未接続',
     },
     catalog: { title: 'カード', empty: 'ここにまだカードがありません', featureApp: 'モデルカード', needs: '必要なもの' },
     deps: {
@@ -4364,6 +4366,12 @@ export const ja: Words = {
       localGroup: '三つのローカルバックエンド',
       localHint: 'このコンピューターで動きます。アドレスは各バックエンドのもの；このページはどれを使うかを示すだけです。',
       localOnly: 'このコンピューター',
+      comfyGroup: 'ComfyUI (Qwen H3)',
+      comfyHint: 'ComfyUI にはモデル一覧も OpenAI 互換のエンドポイントもないため、プロンプトを書くにはこの 2 つが必要です。',
+      comfyAddress: 'そのアドレス',
+      comfyAddressHint: 'モデルを持つサービスの OpenAI 互換のアドレス。',
+      comfyModel: 'そのモデル',
+      comfyModelHint: 'そのサービスが呼ぶときのモデル名。',
       notConnected: 'アシスタントは上で選んだモデルを使います：選んでいないときは、どれが足りないかを言います。',
     },
     skills: {

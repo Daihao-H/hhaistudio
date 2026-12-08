@@ -107,6 +107,13 @@ const DRAWN: Record<string, Draw> = {
   skill: ({ fill }) => (
     <path d="M13.4 3 5.6 13.2h5.6L10.4 21l8-10.4h-5.6Z" {...fill} />
   ),
+  /* a prompt: a page with words on it, and the person writing them */
+  prompt: ({ fill, ink }) => (
+    <>
+      <path d="M5.6 3.8h9L18.6 8v12.2a2.6 2.6 0 0 1-2.6 2.6H5.6A2.6 2.6 0 0 1 3 20.2V6.4a2.6 2.6 0 0 1 2.6-2.6Z" {...fill} />
+      <path d="M14.4 3.8V8h4.2M6.6 11.6h7.8M6.6 15.2h9.4" {...ink} />
+    </>
+  ),
   /* a template: a picture laid out, one big place and two small */
   template: ({ fill, ink }) => (
     <>

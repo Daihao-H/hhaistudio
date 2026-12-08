@@ -1082,6 +1082,7 @@ export const es: Words = {
     cat_filter: 'Filtros',
     cat_template: 'Plantillas',
     cat_skill: 'Habilidades',
+    cat_prompt: 'Indicaciones',
     'cat_seed-audio': 'Seed Audio NEW',
     captionsNoSpeech: "Aún no se dice nada",
     captionsNoTranscriber: "Los clips sin transcripción necesitan un servicio de transcripción; el resto se hace subtítulos sin ellos.",
@@ -4211,6 +4212,7 @@ export const es: Words = {
     platforms: {
       'local-comfyui': 'ComfyUI local', 'comfyui-mirror': 'Espejo de ComfyUI',
       'runninghub-cn': 'RunningHub (China)', 'runninghub-global': 'RunningHub (global)',
+      unavailable: 'sin conectar',
     },
     catalog: { title: 'Las tarjetas', empty: 'Aquí no hay tarjetas todavía', featureApp: 'Tarjeta de modelo', needs: 'Necesita' },
     deps: {
@@ -4364,6 +4366,12 @@ export const es: Words = {
       localGroup: 'Los tres backends locales',
       localHint: 'Se ejecutan en este ordenador. Su dirección es cosa suya; esta página solo dice cuál se usa.',
       localOnly: 'En este ordenador',
+      comfyGroup: 'ComfyUI (Qwen H3)',
+      comfyHint: 'ComfyUI no tiene lista de modelos propia ni un endpoint compatible con OpenAI, así que necesita estos dos datos para escribir un prompt.',
+      comfyAddress: 'Su dirección',
+      comfyAddressHint: 'La dirección compatible con OpenAI del servicio que tiene el modelo.',
+      comfyModel: 'Su modelo',
+      comfyModelHint: 'El nombre del modelo, tal como lo llama ese servicio.',
       notConnected: 'El asistente usa el modelo elegido arriba; sin ninguno, dice cuál falta.',
     },
     skills: {
