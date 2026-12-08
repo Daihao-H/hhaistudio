@@ -1,0 +1,209 @@
+/**
+ * M5: the scene written into the clip's own channel — the model whole, the picture whole, and the order everything is
+ * painted in.
+ *
+ * What this file pins:
+ *   - **nothing is lost**: the model read back from the section is the model that was written (motion and attributes
+ *     included), and an entry the scene holds is in the section while an entry no scene holds stays in the clip's list;
+ *   - **the order is kept**: a scene read from a clip and written straight back is painted in the order it was painted
+ *     in, kept entries included;
+ *   - **a write is whole or nothing**: one thing that does not fit the channel stops the write and is said by name;
+ *   - **the capacity is the channel's**: a text mask the old channel could not hold is written here.
+ */
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  GRAPHIC_SCENE_LIMITS, graphicSceneList, readGraphicScene, sceneRefusals,
+} from '../../../../../src/graphic-scene.mjs';
+import { readFilm } from '../../../../../src/film-doc.mjs';
+import type { GraphicScene } from './scene.ts';
+import {
+  readSceneSection, sceneOfClip, upgradeScene, writeScene, writeSceneRefusalText,
+  type OldOverride, type OldWebLayer,
+} from './upgrade.ts';
+
+/** The address of an entry, as the runtime paints it. */
+const keyOf = (entry: { at?: string; n?: number }): string => JSON.stringify([entry.at ?? null, entry.n ?? null]);
+
+/** The list the runtime paints for a written clip: the section's order, over the list the write left behind. */
+const painted = (section: string, overrides: readonly OldOverride[]) => graphicSceneList(readGraphicScene(section), overrides);
+
+/** A page clip's list, as the document holds it. */
+const clip = (overrides: OldOverride[]) => ({ id: 'edit', src: 'scenes/a.html', at: 1, time: [0, 4], overrides });
+
+const olds: OldWebLayer[] = [
+  {
+    at: '#title', text: 'Hello there',
+    style: { fontSize: '64px', color: '#ffffff', letterSpacing: '2px', boxShadow: '0 2px 4px #000000' },
+    t: [12, -8], s: 1.5, r: 15,
+    attrs: { 'data-layer-name': 'Main title', 'data-note': 'a note', class: null },
+    anim: { opacity: { keys: [[0, 0], [1, 1]], easing: 'easeInOut' } },
+  },
+  { at: 'body > p', n: 2, text: 'Second one', style: { opacity: 0.4 } },
+  { at: '.logo', src: 'assets/logo.png', style: { borderRadius: '8px' } },
+  { at: '#card', style: { backgroundColor: '#101010', visibility: 'hidden' }, lock: true },
+];
+
+test('the scene read from a clip is written whole, and read back as the same model', () => {
+  const scene = upgradeScene(olds);
+  const write = writeScene(scene, olds);
+  assert.equal(write.written, true, write.refusals.map((one) => `${one.where}: ${one.property}`).join('; '));
+  assert.deepEqual(write.refusals, []);
+  /* the model comes back as it was written — the animation and the element's own attributes included */
+  assert.deepEqual(readSceneSection(write.section), scene);
+  /* the words, the transform and the picture are in the picture too */
+  const list = painted(write.section, write.overrides);
+  assert.equal(list[0]!.text, 'Hello there');
+  assert.deepEqual(list[0]!.t, [12, -8]);
+  assert.equal(list[2]!.src, 'assets/logo.png');
+  assert.deepEqual(list[0]!.anim, olds[0]!.anim);
+  assert.equal((list[0]!.attrs as Record<string, unknown>)['data-note'], 'a note');
+  assert.equal((list[0]!.attrs as Record<string, unknown>).class, null);
+  /* a shadow read from a box-shadow is drawn as a box-shadow again (Q-M4-①) */
+  assert.match(String((list[0]!.style as Record<string, unknown>).boxShadow), /0px 2px 4px/);
+  assert.equal((list[0]!.style as Record<string, unknown>).filter, undefined);
+});
+
+test('a scene written straight back is painted in the order it was painted in', () => {
+  const scene = upgradeScene(olds);
+  const write = writeScene(scene, olds);
+  assert.deepEqual(painted(write.section, write.overrides).map(keyOf), olds.map(keyOf));
+  /* the clip's list holds nothing the scene took over, and nothing else was added to it */
+  assert.deepEqual(write.overrides, []);
+  assert.equal(write.modelled, olds.length);
+  assert.deepEqual(write.removed, []);
+});
+
+test('an entry no scene holds is kept in the clip\'s list, and painted where it stood', () => {
+  const kept: OldWebLayer = { at: '#hand', text: 'made by hand' };
+  const current: OldOverride[] = [olds[0]!, kept, olds[1]!, { fade: [0.2, 0.2] }];
+  const scene = upgradeScene([olds[0]!, olds[1]!]);
+  const write = writeScene(scene, current);
+  assert.equal(write.written, true, write.refusals.map((one) => `${one.where}: ${one.property}`).join('; '));
+  assert.deepEqual(write.overrides, [kept, { fade: [0.2, 0.2] }]);
+  assert.deepEqual(write.paint, [{ layer: 0 }, { keep: 0 }, { layer: 1 }]);
+  /* the clip's own entry (its fades) paints nothing, so it is not in the order the runtime paints */
+  assert.deepEqual(painted(write.section, write.overrides).map(keyOf), current.filter((one) => one.at !== undefined).map(keyOf));
+  assert.ok(write.notes.some((note) => /1 entries the scene does not model/.test(note)));
+});
+
+test('a layer the scene no longer holds has its entry taken out of the clip\'s list', () => {
+  const current: OldOverride[] = [...olds, { fade: [0, 0] }];
+  const previous = upgradeScene(olds);
+  const scene = upgradeScene(olds.slice(0, 2));
+  const write = writeScene(scene, current, { previous });
+  assert.equal(write.written, true);
+  assert.deepEqual(write.removed, ['.logo', '#card']);
+  assert.deepEqual(write.overrides, [{ fade: [0, 0] }]);
+  assert.deepEqual(painted(write.section, write.overrides).map(keyOf), [olds[0], olds[1]].map(keyOf));
+  /* without the scene the clip carried before, an entry no scene holds is kept: nothing is taken out on a guess */
+  const blind = writeScene(scene, current);
+  assert.deepEqual(blind.removed, []);
+  assert.deepEqual(blind.overrides, [olds[2], olds[3], { fade: [0, 0] }]);
+});
+
+test('two entries of the same address are two layers: neither is dropped', () => {
+  const first: OldWebLayer = { at: '#twin', text: 'first' };
+  const second: OldWebLayer = { at: '#twin', style: { color: '#ff0000' } };
+  const scene = upgradeScene([first, second]);
+  const write = writeScene(scene, [first, second]);
+  assert.equal(write.written, true, write.refusals.map((one) => `${one.where}: ${one.property}`).join('; '));
+  assert.equal(write.modelled, 2);
+  assert.deepEqual(write.overrides, []);
+  const list = painted(write.section, write.overrides);
+  assert.equal(list.length, 2);
+  assert.equal(list[0]!.text, 'first');
+  assert.equal((list[1]!.style as Record<string, unknown>).color, '#ff0000');
+});
+
+test('a thing that does not fit the channel stops the whole write, and is said by name', () => {
+  const words = 'w'.repeat(GRAPHIC_SCENE_LIMITS.text + 1);
+  const scene = upgradeScene([{ at: '#long', text: words }]);
+  const current: OldOverride[] = [{ at: '#long', text: words }];
+  const write = writeScene(scene, current);
+  assert.equal(write.written, false);
+  assert.equal(write.section, '');
+  assert.deepEqual(write.overrides, current, 'the clip\'s list is left as it was');
+  assert.equal(write.refusals.length, 1);
+  assert.equal(write.refusals[0]!.property, 'picture.text');
+  assert.equal(write.refusals[0]!.size, GRAPHIC_SCENE_LIMITS.text + 1);
+  assert.equal(write.refusals[0]!.limit, GRAPHIC_SCENE_LIMITS.text);
+  assert.match(writeSceneRefusalText(write)[0]!, /#long/);
+  assert.match(writeSceneRefusalText(write)[0]!, /shorten/);
+});
+
+test('a layer with no address stops the write: it is not quietly left out of the scene', () => {
+  const scene = upgradeScene([{ at: '#a', text: 'A' }]);
+  scene.layers.push({ ...scene.layers[0]!, id: '', target: undefined, name: 'Nowhere' });
+  const write = writeScene(scene, [{ at: '#a', text: 'A' }]);
+  assert.equal(write.written, false);
+  assert.equal(write.refusals.length, 1);
+  assert.match(write.refusals[0]!.where, /Nowhere/);
+  assert.match(writeSceneRefusalText(write)[0]!, /address/);
+});
+
+test('the channel\'s own capacity is what a write is checked against: more properties than it takes is refused', () => {
+  const style = Object.fromEntries(Array.from({ length: GRAPHIC_SCENE_LIMITS.styleProps + 1 }, (_, i) => [`--p${i}`, '1px']));
+  const scene = upgradeScene([{ at: '#a', style }]);
+  const write = writeScene(scene, [{ at: '#a', style }]);
+  assert.equal(write.written, false);
+  assert.equal(write.refusals[0]!.property, 'picture.style');
+  assert.equal(write.refusals[0]!.limit, GRAPHIC_SCENE_LIMITS.styleProps);
+});
+
+test('a text mask the old channel could not hold is written here (the capacity M5 lifts)', () => {
+  /* a mask is an SVG of the words as a data URL: the old channel took 2000 characters of it */
+  const words = 'A title long enough that its mask is far over two thousand characters '.repeat(40);
+  const mask: OldWebLayer = { at: '#mask', text: words, style: { fontSize: '48px' } };
+  const under: OldWebLayer = { at: '#under', style: { backgroundColor: '#101010' } };
+  const scene = upgradeScene([under, mask]);
+  scene.layers[1]!.appearance.textMask = true;
+  const boxes = {
+    '#mask': { x: 0, y: 0, w: 800, h: 120 },
+    '#under': { x: 0, y: 0, w: 800, h: 400 },
+  };
+  const write = writeScene(scene, [under, mask], { boxes });
+  assert.equal(write.written, true, write.refusals.map((one) => `${one.where}: ${one.property}`).join('; '));
+  const list = painted(write.section, write.overrides);
+  const cut = String((list[0]!.style as Record<string, unknown>).maskImage ?? '');
+  assert.ok(cut.length > 2000, `the mask is longer than the old channel took (${cut.length} characters)`);
+  assert.ok(cut.length <= GRAPHIC_SCENE_LIMITS.styleValue);
+  assert.deepEqual(write.notes.filter((note) => /too long to be written/.test(note)), []);
+});
+
+test('a look whose colour cannot be written is drawn without it, and said', () => {
+  const scene = upgradeScene([{ at: '#a', style: { color: '#fff' } }]);
+  scene.layers[0]!.appearance.strokes.push({ width: 2, style: 'solid', color: 'red; background: url(x)', position: 'center' });
+  const write = writeScene(scene, [{ at: '#a', style: { color: '#fff' } }]);
+  assert.equal(write.written, true);
+  assert.ok(write.notes.some((note) => /colour cannot be written/.test(note)));
+  /* the model keeps the stroke: nothing is lost from the document */
+  assert.equal(readSceneSection(write.section)!.layers[0]!.appearance.strokes.length, 1);
+});
+
+test('the clip a write leaves behind is a document the gate reads', () => {
+  const scene = upgradeScene(olds);
+  const write = writeScene(scene, [...olds, { fade: [0.5, 0.25] }]);
+  assert.equal(write.written, true);
+  assert.deepEqual(sceneRefusals(write.section, write.overrides), []);
+  assert.deepEqual(readFilm({ stage: { w: 1920, h: 1080 }, tracks: [{ clips: [clip(write.overrides)] }] }).problems, []);
+});
+
+test('the scene of a clip is the one it carries, or the one its entries make', () => {
+  const scene = upgradeScene(olds);
+  const write = writeScene(scene, olds);
+  assert.deepEqual(sceneOfClip(write.overrides, write.section), scene);
+  assert.deepEqual(sceneOfClip(olds), scene, 'a clip without a section is read as it always was');
+  assert.deepEqual(sceneOfClip(olds, 'not a scene'), scene, 'a section that cannot be read falls back to the entries');
+});
+
+test('writing the same scene twice writes the same text', () => {
+  const scene: GraphicScene = upgradeScene(olds);
+  const once = writeScene(scene, olds);
+  const twice = writeScene(scene, olds);
+  assert.equal(once.section, twice.section);
+  assert.deepEqual(once.overrides, twice.overrides);
+  /* and reading the written scene and writing it again changes nothing */
+  const again = writeScene(readSceneSection(once.section)!, once.overrides);
+  assert.equal(again.section, once.section);
+});

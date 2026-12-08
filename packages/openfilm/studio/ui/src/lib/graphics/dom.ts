@@ -16,6 +16,7 @@
  *
  * Pure: no DOM, no React.
  */
+import { GRAPHIC_SCENE_LIMITS } from '../../../../../src/graphic-scene.mjs';
 import { appearanceCss, type AppearanceKind } from './appearance.ts';
 import type { OverrideAnim } from '../film-overrides.ts';
 import {
@@ -99,16 +100,27 @@ export function styleLeftOut(layer: GraphicLayer): number {
   return styleOf(layer).left;
 }
 
-/** The style a layer is given, and how much of its own CSS did not fit into it. */
-function styleOf(layer: GraphicLayer): { style: Record<string, string | number>; left: number } {
+/**
+ * What the model says a layer is drawn as: its own declarations, in the order the model writes them.
+ *
+ * `valueMax` is how long a style value may be in the channel this is compiled for: the old channel's 2000 characters,
+ * or nothing at all for the picture (the scene channel's own check refuses what does not fit, and a picture trimmed in
+ * silence is exactly what M5 is here to stop).
+ */
+function ownDeclarations(layer: GraphicLayer, valueMax: number): Record<string, string | number> {
   const own: Record<string, string | number> = {};
-  for (const d of appearanceCss(layer.appearance, kindOf(layer))) own[d.prop] = d.value;
+  for (const d of appearanceCss(layer.appearance, kindOf(layer), { value: valueMax })) own[d.prop] = d.value;
   if (layer.text) for (const d of textCss(layer.text)) own[d.prop] = d.value;
   if (layer.appearance.fill?.color && layer.type === 'text') own.color = layer.appearance.fill.color;
   if (layer.appearance.background?.color && layer.type !== 'text') own.backgroundColor = layer.appearance.background.color;
   if (layer.transform.opacity !== 1) own.opacity = layer.transform.opacity;
   if (!layer.visible) own.visibility = 'hidden';
+  return own;
+}
 
+/** The style a layer is given, and how much of its own CSS did not fit into it. */
+function styleOf(layer: GraphicLayer): { style: Record<string, string | number>; left: number } {
+  const own = ownDeclarations(layer, STYLE_VALUE_MAX);
   const out: Record<string, string | number> = {};
   for (const [key, value] of Object.entries(own)) if (usableStyleEntry(key, value)) out[key] = value;
   let room = STYLE_PROP_MAX - Object.keys(out).length;
@@ -244,17 +256,111 @@ export function maskNotesOf(scene: GraphicScene, boxes?: Readonly<Record<string,
 function maskCssByLayer(
   scene: GraphicScene,
   boxes?: Readonly<Record<string, MaskBox>>,
+  valueMax: number = STYLE_VALUE_MAX,
 ): Map<string, { prop: string; value: string }[]> {
   const out = new Map<string, { prop: string; value: string }[]>();
   if (!boxes) return out;
   for (const layer of scene.layers) {
     if (!layer.appearance?.textMask) continue;
     if (!boxes[layer.id]) continue;
-    for (const [id, css] of Object.entries(maskCssFor(scene, layer.id, boxes))) {
+    for (const [id, css] of Object.entries(maskCssFor(scene, layer.id, boxes, valueMax))) {
       /* the upper mask wins: a layer under two masks is cut by the one drawn on top of it (an element carries one
          mask, and the mask that is in front is the one whose shape is seen through it) */
       out.set(id, css);
     }
   }
   return out;
+}
+
+/* ── M5: the picture of a layer, for the scene channel ─────────────────────────── */
+
+/**
+ * The capacity of the scene channel: what one layer's picture may hold (`src/graphic-scene.mjs`).
+ *
+ * The picture is written **whole** — every declaration the model makes, every property the layer carried — and what
+ * does not fit is refused by the channel (`sceneRefusals`), not trimmed here. A picture trimmed in the silence is
+ * exactly what M5 is here to stop.
+ */
+export const PICTURE_LIMITS = Object.freeze({
+  value: GRAPHIC_SCENE_LIMITS.styleValue,
+  props: GRAPHIC_SCENE_LIMITS.styleProps,
+  text: GRAPHIC_SCENE_LIMITS.text,
+  attrs: GRAPHIC_SCENE_LIMITS.attrs,
+  attrValue: GRAPHIC_SCENE_LIMITS.attrValue,
+});
+
+/**
+ * One layer's picture for the scene channel: everything the model says it is drawn as.
+ *
+ * **Nothing is left out to fit a limit** — not a property of the layer's own CSS, not a word, not an attribute, not
+ * the animation. What the channel cannot hold is refused when the scene is written (`writeScene`), and said by name.
+ *
+ * What is left out is what the runtime would paint anyway: an offset of 0, a scale of 1, a turn of 0 (writing them
+ * would change the picture — the page's own transform would be overridden by a no-op) and a layer that is not locked.
+ * The layer's own name and the name of the look it wears are written on the element, cleaned the way the document
+ * takes them (`attrValueOf`); a name that cannot be written at all is left out — the model keeps it either way.
+ *
+ * Null when the layer has no address: there is no element to paint, so the layer cannot be written.
+ */
+export function pictureEntry(layer: GraphicLayer, maskCss: readonly { prop: string; value: string }[] = []): DomInstruction | null {
+  const at = layer.target?.at ?? layer.id;
+  if (typeof at !== 'string' || !at) return null;
+  const { transform } = layer;
+  /* the layer's own CSS first, then the model's own declarations over it, then the mask: the model's own property
+     wins over the layer's copy of it, as it does in the old channel */
+  const style: Record<string, string | number> = { ...(layer.extra ?? {}) };
+  Object.assign(style, ownDeclarations(layer, Number.POSITIVE_INFINITY));
+  for (const d of maskCss) style[d.prop] = d.value;
+  const entry: DomInstruction = { at };
+  const n = layer.target?.n;
+  if (n != null && Number.isInteger(n) && n > 0) entry.n = n;
+  if (transform.x !== 0 || transform.y !== 0) entry.t = [transform.x, transform.y];
+  if (transform.scaleX !== 1 || transform.scaleY !== 1) {
+    entry.s = transform.scaleX === transform.scaleY ? transform.scaleX : [transform.scaleX, transform.scaleY];
+  }
+  if (transform.rotation !== 0) entry.r = transform.rotation;
+  if (Object.keys(style).length) entry.style = style;
+  /* the words as the model holds them, an empty text included: a layer whose words were cleared stays cleared */
+  const words = layer.text?.content;
+  if (typeof words === 'string') entry.text = words;
+  if (typeof layer.resource === 'string' && layer.resource) entry.src = layer.resource;
+  if (layer.locked) entry.lock = true;
+  const attrs: Record<string, string | null> = {};
+  if (layer.name && layer.name !== layer.id) {
+    const name = attrValueOf(layer.name);
+    if (name) attrs[NAME_ATTR] = name;
+  }
+  const ref = attrValueOf(layer.styleRef);
+  if (ref) attrs[STYLE_ATTR] = ref;
+  for (const [key, value] of Object.entries(layer.attrs ?? {})) attrs[key] = value;
+  if (Object.keys(attrs).length) entry.attrs = attrs;
+  /* the animation is the layer's own now (M5, Q-M4-⑨): it is written as the model holds it, not patched from the
+     entry the clip happened to hold */
+  if (layer.anim) entry.anim = JSON.parse(JSON.stringify(layer.anim)) as OverrideAnim;
+  return entry;
+}
+
+/** A scene's pictures: one per layer, in the scene's own order — the order the section's `paint` counts in. */
+export interface ScenePictures {
+  /** One picture per layer; null where the layer has no address and so cannot be painted. */
+  pictures: (DomInstruction | null)[];
+  /** The layers that cannot be painted at all, by name: they stop the write rather than being left out of it. */
+  missing: string[];
+}
+
+/**
+ * The pictures of a scene, for the scene channel.
+ *
+ * **One picture per layer, in the scene's order** — the section's `paint` names layers by their place in it, so the
+ * pictures have to come back in that same order. A layer with no address has no picture: it is named in `missing`,
+ * and the write is refused rather than quietly dropping the layer.
+ *
+ * The text masks are compiled for the channel's own capacity (`PICTURE_LIMITS.value`), so a mask that the old channel
+ * could not hold is written here.
+ */
+export function scenePictures(scene: GraphicScene, boxes?: Readonly<Record<string, MaskBox>>): ScenePictures {
+  const masks = maskCssByLayer(scene, boxes, PICTURE_LIMITS.value);
+  const pictures = scene.layers.map((layer) => pictureEntry(layer, masks.get(layer.id) ?? []));
+  const missing = scene.layers.filter((_, index) => pictures[index] == null).map((layer) => layer.name || layer.id);
+  return { pictures, missing };
 }

@@ -234,11 +234,15 @@ export function maskedLayers(scene: GraphicScene, maskId: string): GraphicLayer[
  * The boxes are needed on both sides: the **words'** box (where the text sits on the stage) and the **masked
  * layer's** box (the shape the mask is cut to). A layer whose box is not known is not cut — there is no shape to
  * cut it with.
+ *
+ * `valueMax` is how long a style value may be in the channel the mask is written into: the old channel's 2000
+ * characters, or the scene channel's 16384 (M5) — a mask that does not fit is not applied, and `maskNotes` says so.
  */
 export function maskCssFor(
   scene: GraphicScene,
   maskId: string,
   boxes: Readonly<Record<string, MaskBox>>,
+  valueMax: number = STYLE_VALUE_MAX,
 ): Record<string, { prop: string; value: string }[]> {
   const mask = scene.layers.find((layer) => layer.id === maskId);
   if (!mask?.text?.content) return {};
@@ -251,19 +255,19 @@ export function maskCssFor(
     /* a layer that carries a mask of its own keeps it: the text mask does not take it away */
     if (layer.extra?.maskImage) continue;
     const css = textMaskCss(mask.text, box, words);
-    if (!maskFits(css)) continue;
+    if (!maskFits(css, valueMax)) continue;
     out[layer.id] = css;
   }
   return out;
 }
 
 /**
- * Whether a mask fits into the document: a style's value may be at most `STYLE_VALUE_MAX` characters
- * (`film-doc.mjs`'s own limit), and the mask's value is the whole SVG as a data URL — so words that are too long
- * make a mask that **cannot be written down** (writing it would make the whole `film.html` unreadable).
+ * Whether a mask fits into the channel it is written into: a style's value may be at most `valueMax` characters
+ * (the old channel's `STYLE_VALUE_MAX`, or the scene channel's own limit), and the mask's value is the whole SVG as a
+ * data URL — so words that are too long make a mask that **cannot be written down** in that channel.
  */
-export function maskFits(css: readonly { prop: string; value: string }[]): boolean {
-  return css.every((one) => one.value.length <= STYLE_VALUE_MAX);
+export function maskFits(css: readonly { prop: string; value: string }[], valueMax: number = STYLE_VALUE_MAX): boolean {
+  return css.every((one) => one.value.length <= valueMax);
 }
 
 /**
@@ -274,7 +278,7 @@ export function maskFits(css: readonly { prop: string; value: string }[]): boole
  * them carries a mask of its own (that one is kept — the text mask does not take it away), or when an upper mask
  * already cuts that layer (a layer under two masks is cut by the one drawn on top of it).
  */
-export function maskNotes(scene: GraphicScene, boxes: Readonly<Record<string, MaskBox>>): string[] {
+export function maskNotes(scene: GraphicScene, boxes: Readonly<Record<string, MaskBox>>, valueMax: number = STYLE_VALUE_MAX): string[] {
   const notes: string[] = [];
   /* the text masks, in the order they are drawn (the upper one is the one drawn on top) */
   const masks = scene.layers.filter((layer) => layer.appearance?.textMask && layer.text?.content);
@@ -299,9 +303,9 @@ export function maskNotes(scene: GraphicScene, boxes: Readonly<Record<string, Ma
         continue;
       }
       const css = textMaskCss(text, box, words);
-      const long = css.find((one) => one.value.length > STYLE_VALUE_MAX);
+      const long = css.find((one) => one.value.length > valueMax);
       if (long) {
-        notes.push(`The text mask “${mask.name}” is too long to be written into the document (${long.value.length} characters, the document takes ${STYLE_VALUE_MAX}): “${under.name}” is not cut.`);
+        notes.push(`The text mask “${mask.name}” is too long to be written into the document (${long.value.length} characters, the document takes ${valueMax}): “${under.name}” is not cut.`);
         continue;
       }
       const list = cutters.get(under.id) ?? [];

@@ -15,9 +15,17 @@
  */
 import { defaultTransform } from '../animation/types.ts';
 import type { Transform } from '../animation/types.ts';
+import type { OverrideAnim } from '../film-overrides.ts';
+import {
+  GRAPHIC_SCENE_ATTR, GRAPHIC_SCENE_VERSION, refusal, refusalText, sceneRefusals, type SceneRefusal,
+} from '../../../../../src/graphic-scene.mjs';
 import { appearanceNotes, appearanceOf } from './appearance.ts';
-import { domInstructions, kindOf, layerInstruction, styleLeftOut, type DomInstruction } from './dom.ts';
-import { nameOf, styleRefOf, attrValueOf, ATTR_COUNT_MAX, OVERRIDES_MAX, STYLE_PROP_MAX, TEXT_VALUE_MAX, type MaskBox } from './layers.ts';
+import {
+  PICTURE_LIMITS, domInstructions, kindOf, layerInstruction, scenePictures, styleLeftOut, type DomInstruction,
+} from './dom.ts';
+import {
+  nameOf, styleRefOf, attrValueOf, ATTR_COUNT_MAX, NAME_ATTR, OVERRIDES_MAX, STYLE_ATTR, STYLE_PROP_MAX, TEXT_VALUE_MAX, maskNotes, type MaskBox,
+} from './layers.ts';
 import type { GraphicAppearance, GraphicLayer, GraphicLayerType, GraphicScene, GraphicTarget, PinEdge, TextProps } from './scene.ts';
 import { upgradeText } from './typography.ts';
 
@@ -186,6 +194,11 @@ function takenKeys(old: OldWebLayer, text: TextProps | undefined, transform: Tra
  * scale and the turn become its transform, and the picture it draws stays its resource. The layer's own **name** and
  * the **look it wears** are read from the attributes on the element (`data-layer-name`, `data-layer-style`), and a
  * layer that is hidden (its visibility) or locked comes back as it is.
+ *
+ * **The animation and the element's own attributes are not lost either** (M5, Q-M4-⑨): the entry's animation channels
+ * become the layer's `anim`, and the attributes that are not the layer's name or the name of its look become the
+ * layer's `attrs` — `null` (an attribute taken off) kept as it is. Before, the model held neither, so a layer that was
+ * read and written back had to be patched from the entry the clip held; now the model holds them itself.
  */
 export function upgradeLayer(old: OldWebLayer): GraphicLayer {
   const target: GraphicTarget = { at: old.at, ...(old.n != null ? { n: old.n } : {}) };
@@ -207,7 +220,27 @@ export function upgradeLayer(old: OldWebLayer): GraphicLayer {
   if (extra) layer.extra = extra;
   const ref = styleRefOf(old.attrs);
   if (ref) layer.styleRef = ref;
+  if (old.anim) layer.anim = old.anim;
+  const attrs = ownAttrsOf(old.attrs);
+  if (attrs) layer.attrs = attrs;
   return layer;
+}
+
+/**
+ * The attributes of the element that are not the layer's own name or the name of the look it wears.
+ *
+ * The model owns those two (`name`, `styleRef`): they are written onto the element from the model's fields, so they
+ * are not kept twice here. Everything else the entry wrote onto the element is the element's own and belongs to the
+ * layer, `null` (taken off) included.
+ */
+function ownAttrsOf(attrs: Record<string, string | null> | undefined): Record<string, string | null> | undefined {
+  if (!attrs) return undefined;
+  const out: Record<string, string | null> = {};
+  for (const [key, value] of Object.entries(attrs)) {
+    if (key === NAME_ATTR || key === STYLE_ATTR) continue;
+    out[key] = value;
+  }
+  return Object.keys(out).length ? out : undefined;
 }
 
 /**
@@ -427,7 +460,21 @@ export function writeNotesOf(scene: GraphicScene, current: readonly OldOverride[
  * The scene as text: the shape it is written in, in a fixed order, so the same scene always writes the same text.
  */
 export function serializeScene(scene: GraphicScene): string {
-  const layers = scene.layers.map((layer) => ({
+  return JSON.stringify({
+    version: scene.version,
+    ...(scene.templateId ? { templateId: scene.templateId } : {}),
+    layers: scene.layers.map(modelOf),
+  });
+}
+
+/**
+ * One layer as the scene's text holds it: the model, in a fixed order — the same layer always writes the same text.
+ *
+ * The channel's own `picture` is written beside it by `serializeSceneSection`; a scene file (a template's, an
+ * exported scene) holds the model alone.
+ */
+function modelOf(layer: GraphicLayer) {
+  return {
     id: layer.id,
     ...(layer.target ? { target: { at: layer.target.at, ...(layer.target.n != null ? { n: layer.target.n } : {}) } } : {}),
     type: layer.type,
@@ -448,12 +495,11 @@ export function serializeScene(scene: GraphicScene): string {
     ...(layer.styleRef ? { styleRef: layer.styleRef } : {}),
     ...(layer.responsive ? { responsive: { ...layer.responsive, pinEdges: [...layer.responsive.pinEdges] } } : {}),
     ...(layer.templateBindings ? { templateBindings: layer.templateBindings.map((b) => ({ ...b })) } : {}),
-  }));
-  return JSON.stringify({
-    version: scene.version,
-    ...(scene.templateId ? { templateId: scene.templateId } : {}),
-    layers,
-  });
+    /* M5 (Q-M4-⑨): the animation of the element and the element's own attributes are the layer's, and are written
+       as they are — a layer that is written and read back is the same layer, motion and attributes included */
+    ...(layer.anim ? { anim: JSON.parse(JSON.stringify(layer.anim)) as OverrideAnim } : {}),
+    ...(layer.attrs ? { attrs: { ...layer.attrs } } : {}),
+  };
 }
 
 /**
@@ -557,6 +603,17 @@ function readLayer(raw: unknown): GraphicLayer | null {
     if (Object.keys(extra).length) layer.extra = extra;
   }
   if (typeof r.styleRef === 'string' && r.styleRef) layer.styleRef = r.styleRef;
+  /* M5 (Q-M4-⑨): the animation of the element and the element's own attributes come back as they were written. A
+     malformed one is not dropped in silence — it is kept as it is, and the write-back refuses to write a scene whose
+     animation the document would not take (so the loss is said, not hidden). */
+  if (r.anim && typeof r.anim === 'object' && !Array.isArray(r.anim)) layer.anim = r.anim as OverrideAnim;
+  if (r.attrs && typeof r.attrs === 'object' && !Array.isArray(r.attrs)) {
+    const attrs: Record<string, string | null> = {};
+    for (const [key, value] of Object.entries(r.attrs as Record<string, unknown>)) {
+      if (typeof value === 'string' || value === null) attrs[key] = value;
+    }
+    layer.attrs = attrs;
+  }
   if (r.responsive && typeof r.responsive === 'object' && !Array.isArray(r.responsive)) {
     const resp = r.responsive as { pinToLayerId?: unknown; pinEdges?: unknown; pinToClipTime?: unknown; clipTimeMs?: unknown };
     const pinEdges = Array.isArray(resp.pinEdges)
@@ -586,4 +643,247 @@ function readLayer(raw: unknown): GraphicLayer | null {
     layer.templateBindings = bindings;
   }
   return layer;
+}
+
+/* ── M5: the scene written into the clip's own channel ──────────────────────────── */
+
+/**
+ * One item of a section's paint order: a layer of the scene (by its place in it), or an entry of the clip's own list
+ * (by its place in the list the write leaves behind).
+ */
+export type PaintItem = { layer: number } | { keep: number };
+
+/**
+ * The scene as the clip carries it: the model of every layer **and the picture it is drawn as**, and the order the
+ * clip's entries are painted in.
+ *
+ * `version` is the **channel's** version (`src/graphic-scene.mjs`); `modelVersion` is the model's own, so a reader
+ * knows which model it is reading without mistaking the channel's version for it.
+ */
+export function serializeSceneSection(
+  scene: GraphicScene,
+  pictures: readonly (DomInstruction | null)[],
+  paint: readonly PaintItem[],
+): string {
+  return JSON.stringify({
+    version: GRAPHIC_SCENE_VERSION,
+    modelVersion: scene.version,
+    ...(scene.templateId ? { templateId: scene.templateId } : {}),
+    layers: scene.layers.map((layer, index) => ({ ...modelOf(layer), picture: pictures[index] ?? null })),
+    paint,
+  });
+}
+
+/** What a write of the scene into the clip's channel comes back with. */
+export interface WriteScene {
+  /**
+   * Whether anything may be written at all. **False when `refusals` is not empty** — and then `overrides` is the list
+   * the clip already had and `section` is empty: the caller writes nothing (a scene that cannot be written whole is
+   * not written half-way).
+   */
+  written: boolean;
+  /** The clip's `overrides` after the write: the entries the scene does not model, each in the place it had. */
+  overrides: OldOverride[];
+  /** The scene's text, for the clip's `data-graphic-scene` attribute. */
+  section: string;
+  /** The attribute the clip carries its scene by. */
+  attrs: Record<string, string>;
+  /** The order the clip's entries are painted in, as written. */
+  paint: PaintItem[];
+  /** What stopped the write: which layer, which property, how big it is, what the channel takes, and what to do. */
+  refusals: SceneRefusal[];
+  /** What a person should know about the picture that was written (a look that could not be drawn, a mask not applied). */
+  notes: string[];
+  /** How many of the clip's entries the scene now holds — they are not in `overrides` any more. */
+  modelled: number;
+  /** The addresses of the entries that were taken out because the scene no longer holds their layer. */
+  removed: string[];
+}
+
+/** What a write of the scene needs to know beyond the scene and the clip's list. */
+export interface WriteSceneOptions {
+  /** The boxes of the layers on the stage, for the text masks (a mask is drawn in the masked layer's own box). */
+  boxes?: Readonly<Record<string, MaskBox>>;
+  /**
+   * The scene the clip carried before this write. An entry of the clip's list whose layer the previous scene held and
+   * this one does not is **taken out** (the layer was deleted); an entry no scene ever held is kept as it was (an
+   * override made by hand).
+   */
+  previous?: GraphicScene | null;
+}
+
+/**
+ * The scene written into the clip's own channel (M5): the model and the picture of every layer, the clip's list
+ * without the entries the scene now holds, and the order everything is painted in.
+ *
+ * **This is the whole write, or nothing.** The picture is compiled without a capacity of its own (`scenePictures`),
+ * the section is checked by the channel's own rules (`sceneRefusals`), and a single thing that does not fit stops the
+ * write and is said by name — which layer, which property, how big, what the channel takes, what to do about it.
+ *
+ * **Nothing is painted in an order nobody chose.** The scene's layers are painted in the scene's order (the panel's
+ * order is the one way a person says which layer lies on top), and the entries of the clip's list that the scene does
+ * not model stay where they stood: each is painted right before the layer whose entry followed it in the list. A
+ * scene read from a clip and written straight back is painted in exactly the order it was painted in before.
+ *
+ * **Nothing is lost.** An entry the scene holds is in the section now (model and picture), an entry no scene holds is
+ * kept as it was, and an entry whose layer was deleted is taken out — with its address in `removed`.
+ */
+export function writeScene(
+  scene: GraphicScene,
+  current: readonly OldOverride[] = [],
+  options: WriteSceneOptions = {},
+): WriteScene {
+  const { boxes, previous } = options;
+  const { pictures, missing } = scenePictures(scene, boxes);
+  const refusals: SceneRefusal[] = missing.map((name) => refusal(
+    `layer “${name}”`, 'picture', 'no address', 'a CSS selector of the element it is drawn as',
+    'the layer needs the element it is drawn as, or it is taken off the scene',
+  ));
+
+  const keyOfLayer = (layer: GraphicLayer): string => targetKey(layer.target?.at ?? layer.id, layer.target?.n);
+  const held = new Set(scene.layers.map(keyOfLayer));
+  const heldBefore = new Set((previous?.layers ?? []).map(keyOfLayer));
+  const layerIndexOfKey = new Map<string, number>();
+  scene.layers.forEach((layer, index) => {
+    const key = keyOfLayer(layer);
+    if (!layerIndexOfKey.has(key)) layerIndexOfKey.set(key, index);
+  });
+
+  /* the entries of the clip's list that stay, in the order the clip held them */
+  const kept: { entry: OldOverride; at: number }[] = [];
+  const removed: string[] = [];
+  let modelled = 0;
+  current.forEach((entry, at) => {
+    if (isOwn(entry)) { kept.push({ entry, at }); return; }
+    const key = targetKey(entry.at, entry.n);
+    if (held.has(key)) { modelled += 1; return; }
+    if (heldBefore.has(key)) { removed.push(entry.at); return; }
+    kept.push({ entry, at });
+  });
+
+  /* where each kept entry stood: right before the first entry after it that the scene holds now */
+  const anchorOfKept = new Map<number, number | null>();
+  let nextHeld: string | null = null;
+  for (let at = current.length - 1; at >= 0; at -= 1) {
+    const entry = current[at]!;
+    if (isOwn(entry)) continue;
+    const key = targetKey(entry.at, entry.n);
+    if (held.has(key)) { nextHeld = key; continue; }
+    if (heldBefore.has(key)) continue;
+    anchorOfKept.set(at, nextHeld == null ? null : layerIndexOfKey.get(nextHeld) ?? null);
+  }
+
+  const overrides = kept.map((one) => one.entry);
+  const keptIndexOf = new Map<number, number>();
+  kept.forEach((one, index) => keptIndexOf.set(one.at, index));
+  const before = new Map<number, PaintItem[]>();
+  const after: PaintItem[] = [];
+  for (const one of kept) {
+    /* the clip's own entry (its fades) paints nothing: it needs no place in the order */
+    if (isOwn(one.entry)) continue;
+    const item: PaintItem = { keep: keptIndexOf.get(one.at)! };
+    const anchor = anchorOfKept.get(one.at);
+    if (anchor == null) after.push(item);
+    else before.set(anchor, [...(before.get(anchor) ?? []), item]);
+  }
+  const paint: PaintItem[] = [];
+  scene.layers.forEach((_, index) => {
+    for (const item of before.get(index) ?? []) paint.push(item);
+    paint.push({ layer: index });
+  });
+  for (const item of after) paint.push(item);
+
+  const notes = refusals.length ? [] : sceneNotes(scene, boxes, overrides, removed);
+
+  if (refusals.length) {
+    return { written: false, overrides: [...current], section: '', attrs: {}, paint, refusals, notes, modelled, removed };
+  }
+  const section = serializeSceneSection(scene, pictures, paint);
+  const channel = sceneRefusals(section, overrides);
+  if (channel.length) {
+    return { written: false, overrides: [...current], section: '', attrs: {}, paint, refusals: channel, notes: [], modelled, removed };
+  }
+  return {
+    written: true, overrides, section, attrs: { [GRAPHIC_SCENE_ATTR]: section }, paint, refusals: [], notes, modelled, removed,
+  };
+}
+
+/**
+ * What stopped a write, in words a panel can show: one line per refusal (where it is, how big it is, what the channel
+ * takes, and what to do about it).
+ */
+export function writeSceneRefusalText(result: WriteScene): string[] {
+  return result.refusals.map(refusalText);
+}
+
+/**
+ * What a person should know about the picture that was written — the things that are not refusals (nothing was
+ * dropped from the document for any of them), but that change what is drawn.
+ */
+function sceneNotes(
+  scene: GraphicScene,
+  boxes: Readonly<Record<string, MaskBox>> | undefined,
+  overrides: readonly OldOverride[],
+  removed: readonly string[],
+): string[] {
+  const notes: string[] = [];
+  for (const note of maskNotes(scene, boxes ?? {}, PICTURE_LIMITS.value)) notes.push(note);
+  for (const layer of scene.layers) {
+    if (layer.name && layer.name !== layer.id && !attrValueOf(layer.name)) {
+      notes.push(`The name of the layer “${layer.id}” is not written onto its element (the document would refuse it): the layer keeps its name all the same.`);
+    }
+    if (layer.styleRef && !attrValueOf(layer.styleRef)) {
+      notes.push(`The name of the look the layer “${layer.id}” wears is not written onto its element (the document would refuse it): the layer keeps it all the same.`);
+    }
+    for (const note of appearanceNotes(layer.appearance, kindOf(layer), { value: PICTURE_LIMITS.value })) {
+      notes.push(`“${layer.name}”: ${note}`);
+    }
+  }
+  const kept = overrides.filter((entry) => !isOwn(entry)).length;
+  if (kept) {
+    notes.push(`The clip holds ${kept} entries the scene does not model: they are kept as they were, and painted where they stood.`);
+  }
+  if (removed.length) {
+    notes.push(`${removed.length} entries of the clip's list are taken out, their layers being gone from the scene: ${removed.map((at) => `“${at}”`).join(', ')}.`);
+  }
+  return notes;
+}
+
+/**
+ * The scene a clip carries, read back from the clip's `data-graphic-scene` text; null when the text is not a scene.
+ *
+ * **The model comes back as it was written** — the layer's own animation and attributes included — and each layer's
+ * `picture` (what the runtime paints) is left to the runtime: it is not part of the model.
+ */
+export function readSceneSection(text: string): GraphicScene | null {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(text);
+  } catch {
+    return null;
+  }
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const record = raw as { modelVersion?: unknown; templateId?: unknown; layers?: unknown };
+  if (!Array.isArray(record.layers)) return null;
+  const layers = record.layers.map(readLayer).filter((layer): layer is GraphicLayer => layer != null);
+  const version = typeof record.modelVersion === 'number' && Number.isFinite(record.modelVersion) ? record.modelVersion : SCENE_VERSION;
+  return {
+    version,
+    ...(typeof record.templateId === 'string' && record.templateId ? { templateId: record.templateId } : {}),
+    layers,
+  };
+}
+
+/**
+ * The scene of a clip: **the one it carries** (M5), or the one its old entries make (M4).
+ *
+ * A clip without a section is read exactly as it was; a clip whose section cannot be read falls back to its own
+ * entries, so a project still opens (the gate has already said what is wrong with the section).
+ */
+export function sceneOfClip(overrides: readonly OldOverride[], section?: string): GraphicScene {
+  if (typeof section === 'string' && section.trim()) {
+    const carried = readSceneSection(section);
+    if (carried) return carried;
+  }
+  return upgradeScene(overrides);
 }
