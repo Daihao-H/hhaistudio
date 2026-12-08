@@ -260,9 +260,10 @@ const AUDIO_DOUBLE_CLICK_MS = 250;
 /**
  * How long the toolbar's showing is held back after a single click. SPEC §15.1 gives it 300 ms to appear and
  * §15.4 asks for no flash on a double-click; showing it at once would flash it for the whole window between
- * the two clicks, so it waits just long enough for the second one to take it away.
+ * the two clicks, so it waits longer than that window — a second click inside it can then take it away before
+ * it is ever drawn. It must stay longer than AUDIO_DOUBLE_CLICK_MS for that to hold.
  */
-const AUDIO_TOOLBAR_DELAY_MS = 180;
+const AUDIO_TOOLBAR_DELAY_MS = 280;
 /** How near the window's edge the clip disc's centre may sit: its radius plus a little air. */
 const DISC_EDGE = 112;
 /* the key the ruler refers time with, the one a box is drawn with on the picture (FilmStageSelect): ⌘ on a Mac (its
@@ -1681,17 +1682,37 @@ export const Timeline = React.memo(function Timeline({
   const audioLookup = React.useMemo<AnchorLookup | null>(() => {
     if (!audioAnchor) return null;
     const id = audioAnchor.block.id;
+    const ids = audioPicked.map((one) => one.block.id);
+    const elementOf = (blockId: string): HTMLElement | null => {
+      const host = scrollRef.current;
+      if (!host) return null;
+      const escaped = typeof CSS === 'undefined' ? blockId.replace(/"/g, '\\"') : CSS.escape(blockId);
+      const el = host.querySelector(`[data-block-id="${escaped}"]`);
+      return el instanceof HTMLElement ? el : null;
+    };
     return {
-      clip: () => {
-        const host = scrollRef.current;
-        if (!host) return null;
-        const escaped = typeof CSS === 'undefined' ? id.replace(/"/g, '\\"') : CSS.escape(id);
-        const el = host.querySelector(`[data-block-id="${escaped}"]`);
-        return el instanceof HTMLElement ? el : null;
+      clip: () => elementOf(id),
+      /* several picked clips: the box around them all (SPEC §5), so the toolbar sits over the selection */
+      box: () => {
+        if (ids.length < 2) return null;
+        let top = Infinity;
+        let left = Infinity;
+        let right = -Infinity;
+        let bottom = -Infinity;
+        for (const one of ids) {
+          const rect = elementOf(one)?.getBoundingClientRect();
+          if (!rect) continue;
+          top = Math.min(top, rect.top);
+          left = Math.min(left, rect.left);
+          right = Math.max(right, rect.right);
+          bottom = Math.max(bottom, rect.bottom);
+        }
+        if (!Number.isFinite(top)) return null;
+        return new DOMRect(left, top, right - left, bottom - top);
       },
       scroller: () => scrollRef.current,
     };
-  }, [audioAnchor]);
+  }, [audioAnchor, audioPicked]);
   /** The clip's own facts, for the popovers. */
   const audioFacts = React.useMemo<AudioClipFacts | null>(() => {
     const block = audioAnchor?.block;

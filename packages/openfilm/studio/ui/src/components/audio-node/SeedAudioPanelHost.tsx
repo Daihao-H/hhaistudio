@@ -63,6 +63,8 @@ export function SeedAudioPanelHost() {
 
   /** The button: the request is queued, and the queue keeps it until it settles. */
   const run = React.useCallback((built: BuiltRequest) => {
+    /* SPEC §10: the same request is not submitted twice while it waits or runs */
+    if (audioTaskQueue.isQueued('generate', built.request)) return;
     const model = useSeedAudioPanel.getState().selectedModelId;
     audioTaskQueue.submit({
       kind: 'generate',

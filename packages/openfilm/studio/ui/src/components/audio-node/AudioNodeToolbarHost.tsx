@@ -7,7 +7,8 @@
  * 变速 / 音频分轨 / 导出 open a popover that needs nothing but the clip's own facts. 内容解析 / AI 分镜 open
  * a drawer. The work behind all five is not wired yet, so the popovers say so and the drawer says so too:
  * a button that stays pressed with nothing beside it reads as a bug, and a popover that closes on 确定
- * throws the choices away. 截取 / 加入素材库 do nothing at all — they are on the bar, and they change nothing.
+ * throws the choices away. 截取 / 加入素材库 are refused on the bar itself, with the reason, rather than left
+ * enabled and doing nothing.
  */
 import React from 'react';
 import { useT } from '@/i18n';
@@ -22,6 +23,9 @@ import {
   ExportPopover, EXPORT_FORMATS, EXPORT_RATES,
   type ExportFormat, type ExportRate,
 } from './popovers/ExportPopover.tsx';
+
+/** The two buttons whose work is not built: refused on the bar, with the reason, instead of doing nothing. */
+const NOT_WIRED_ACTIONS: readonly ToolbarAction[] = ['trim', 'library'];
 
 /** What the popovers need to know about the clip the toolbar floats over. */
 export interface AudioClipFacts {
@@ -84,8 +88,9 @@ export function AudioNodeToolbarHost({ lookup, anchorKey, context, clip, neighbo
   }, [clipId, clip]);
 
   /**
-   * What each of the seven buttons does. The three popovers and the two drawers are opened here; the
-   * two that change the clip itself (截取 / 加入素材库) change nothing yet, and say so by doing nothing.
+   * What each of the seven buttons does. The three popovers and the two drawers are opened here; the two whose
+   * work is not built (截取 / 加入素材库) are refused on the bar with the reason, rather than left enabled and
+   * doing nothing.
    */
   const runAction = React.useCallback((action: ToolbarAction) => {
     const state = useAudioNodeToolbar.getState();
@@ -160,6 +165,7 @@ export function AudioNodeToolbarHost({ lookup, anchorKey, context, clip, neighbo
       lookup={lookup}
       anchorKey={anchorKey}
       context={context}
+      notWired={NOT_WIRED_ACTIONS}
       onAction={runAction}
       popover={popover}
       drawer={activeDrawer ? <NotWiredDrawer drawer={activeDrawer} onClose={closeDrawer} /> : null}

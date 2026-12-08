@@ -133,9 +133,9 @@ test('actions: one clip picked — every one of the seven can be done', () => {
 
 test('actions: several clips picked — three are refused with the reason, the rest say how they run', () => {
   const a = toolbarAvailability({ count: 3, locked: false, missing: false, cachedWave: false });
-  assert.deepEqual(a.trim, { enabled: false, reason: '多选不支持。' });
-  assert.deepEqual(a.speed, { enabled: false, reason: '多选不支持。' });
-  assert.deepEqual(a.storyboard, { enabled: false, reason: '多选不支持。' });
+  assert.deepEqual(a.trim, { enabled: false, reason: 'multi' });
+  assert.deepEqual(a.speed, { enabled: false, reason: 'multi' });
+  assert.deepEqual(a.storyboard, { enabled: false, reason: 'multi' });
   assert.deepEqual(a.analyze, { enabled: true, batch: 'serial' });
   assert.deepEqual(a.library, { enabled: true, batch: 'batch' });
   assert.deepEqual(a.export, { enabled: true, batch: 'batch' });
@@ -147,7 +147,7 @@ test('actions: a locked track leaves only export', () => {
   assert.equal(a.export.enabled, true);
   for (const name of ['analyze', 'trim', 'speed', 'stem', 'storyboard', 'library'] as const) {
     assert.equal(a[name].enabled, false, `${name} is refused`);
-    assert.equal(a[name].reason, '轨道已锁定。');
+    assert.equal(a[name].reason, 'locked');
   }
 });
 
@@ -163,7 +163,7 @@ test('actions: a lost source file leaves analysis off the cached waveform and ex
   assert.equal(a.analyze.enabled, true);
   assert.equal(a.export.enabled, true);
   assert.equal(a.stem.enabled, false);
-  assert.equal(a.stem.reason, '素材文件丢了。');
+  assert.equal(a.stem.reason, 'missing');
 
   const noWave = toolbarAvailability({ count: 1, locked: false, missing: true, cachedWave: false });
   assert.equal(noWave.analyze.enabled, false, 'without a cached waveform there is nothing to analyse');
@@ -175,6 +175,19 @@ test('actions: a lost file outranks a locked track, and the lock outranks a mult
   assert.equal(a.analyze.enabled, true);
   assert.equal(a.export.enabled, true);
   assert.equal(a.library.enabled, false);
+});
+
+test('actions: what is not built is refused whatever the selection is, with its own reason', () => {
+  const one = toolbarAvailability({ count: 1, locked: false, missing: false, cachedWave: false }, ['trim', 'library']);
+  assert.deepEqual(one.trim, { enabled: false, reason: 'notWired' });
+  assert.deepEqual(one.library, { enabled: false, reason: 'notWired' });
+  assert.equal(one.speed.enabled, true, 'the rest are untouched');
+
+  /* it outranks the rules that would otherwise allow it */
+  const locked = toolbarAvailability({ count: 1, locked: true, missing: false, cachedWave: false }, ['export']);
+  assert.deepEqual(locked.export, { enabled: false, reason: 'notWired' });
+  const multi = toolbarAvailability({ count: 3, locked: false, missing: false, cachedWave: false }, ['trim']);
+  assert.deepEqual(multi.trim, { enabled: false, reason: 'notWired' }, 'not "multi": the reason is the real one');
 });
 
 test('stem: the light and standard tiers run anywhere; the six-way needs the card', () => {

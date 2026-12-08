@@ -50,6 +50,13 @@ const BUTTON = 'flex h-7 items-center gap-[6px] rounded-[6px] px-[8px] text-[12p
 
 const DIVIDER = 'mx-[4px] h-4 w-px bg-[var(--border-strong)]';
 
+/**
+ * The width all seven buttons need. The bar cannot be asked for it while it is folded — folding is what makes it
+ * narrower — so it is a stated number: the bar's own measured width when it was last unfolded would be the exact
+ * one, and this is the same decision made once, in the open.
+ */
+export const TOOLBAR_FULL_WIDTH = 470;
+
 /** SPEC §3: 出现 scale(0.96)→1 + 淡入 140ms，位移 4px；节点滚出可视区时淡出 120ms（§2.3）。 */
 const ENTER_MS = 140;
 const ENTER_EASE = 'cubic-bezier(0.2,0.8,0.2,1)';
@@ -61,6 +68,8 @@ export interface AudioNodeToolbarProps {
   anchorKey: string;
   /** What can be done right now (how many clips, locked, missing…). */
   context: ToolbarContext;
+  /** The actions whose work is not built: refused with a reason rather than left enabled and doing nothing. */
+  notWired?: readonly ToolbarAction[];
   /** What each button does. */
   onAction(action: ToolbarAction): void;
   /** The popover drawn off the toolbar, when one is open. */
@@ -69,7 +78,7 @@ export interface AudioNodeToolbarProps {
   drawer?: React.ReactNode;
 }
 
-export function AudioNodeToolbar({ lookup, anchorKey, context, onAction, popover, drawer }: AudioNodeToolbarProps) {
+export function AudioNodeToolbar({ lookup, anchorKey, context, notWired, onAction, popover, drawer }: AudioNodeToolbarProps) {
   const t = useT();
   const barRef = React.useRef<HTMLDivElement | null>(null);
   const popoverRef = React.useRef<HTMLDivElement | null>(null);
@@ -82,8 +91,7 @@ export function AudioNodeToolbar({ lookup, anchorKey, context, onAction, popover
   const escape = toolbar((s) => s.escape);
   const { inView, fadeMs } = useAudioNodeAnchor(lookup, barRef, anchorKey);
 
-  const available = React.useMemo(() => toolbarAvailability(context), [context]);
-  const [folded, setFolded] = React.useState(false);
+  const available = React.useMemo(() => toolbarAvailability(context, notWired), [context, notWired]);
   const [moreOpen, setMoreOpen] = React.useState(false);
   const [entered, setEntered] = React.useState(false);
   /** the one button a Tab lands on; the arrows move it (the toolbar pattern's roving tab stop) */
@@ -127,11 +135,15 @@ export function AudioNodeToolbar({ lookup, anchorKey, context, onAction, popover
     );
   }, [anchorRect, size]);
 
-  /* the room the toolbar has decides whether its last three fold away */
+  /* the room the toolbar has decides whether its last three fold away; the window's size is watched for it,
+     because the bar's own width does not change when the window does */
+  const [room, setRoom] = React.useState(() => (typeof window === 'undefined' ? 0 : window.innerWidth - TOOLBAR_SAFE * 2));
   React.useEffect(() => {
-    const room = window.innerWidth - TOOLBAR_SAFE * 2;
-    setFolded(toolbarFolds(room, 470));
-  }, [size.width]);
+    const onResize = () => setRoom(window.innerWidth - TOOLBAR_SAFE * 2);
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+  const folded = toolbarFolds(room, TOOLBAR_FULL_WIDTH);
 
   /* the popover's own size, measured before it is painted and again whenever its content changes height */
   const [popoverSize, setPopoverSize] = React.useState({ width: 0, height: 0 });
@@ -191,6 +203,8 @@ export function AudioNodeToolbar({ lookup, anchorKey, context, onAction, popover
     const open = (action === 'speed' || action === 'stem' || action === 'export') && activePopover === action
       || (action === 'analyze' || action === 'storyboard') && activeDrawer === action;
     const words = t(`audioNode.action.${action}`);
+    /* the reason is a code; the words come from the language shown */
+    const why = state.reason ? t(`audioNode.reason.${state.reason}`) : null;
     return (
       <button
         key={action}
@@ -201,8 +215,8 @@ export function AudioNodeToolbar({ lookup, anchorKey, context, onAction, popover
         /* kept focusable so the reason is announced and the tooltip shows */
         aria-disabled={!state.enabled || undefined}
         aria-expanded={open || undefined}
-        aria-label={state.reason ? `${words} — ${state.reason}` : words}
-        title={state.reason ?? words}
+        aria-label={why ? `${words} — ${why}` : words}
+        title={why ?? words}
         onFocus={() => setCurrent(action)}
         onClick={() => { if (state.enabled) onAction(action); }}
       >

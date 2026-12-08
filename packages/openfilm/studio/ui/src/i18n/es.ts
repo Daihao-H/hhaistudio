@@ -4459,6 +4459,12 @@ export const es: Words = {
     toolbar: 'Barra de herramientas del nodo de audio',
     more: 'Más',
     notWired: 'Esta función aún no está conectada: estos ajustes no se aplican al clip.',
+    reason: {
+      multi: 'No disponible con varios clips.',
+      missing: 'El archivo de origen ya no está.',
+      locked: 'Esta pista está bloqueada.',
+      notWired: 'Esta función aún no está conectada.',
+    },
     close: 'Cerrar',
     action: {
       analyze: 'Analizar el contenido',
@@ -4521,6 +4527,7 @@ export const es: Words = {
     entry: 'Generación de audio con IA',
     queue: 'Cola de tareas',
     cancelTask: 'Cancelar',
+    taskPosition: 'puesto {n} en la cola',
     task: {
       pending: 'En espera',
       running: 'Generando',

@@ -4901,6 +4901,12 @@ export const zhCN: Words = {
     toolbar: '音频节点工具栏',
     more: '更多',
     notWired: '该能力尚未接通：这些设置不会写入片段。',
+    reason: {
+      multi: '多选不支持。',
+      missing: '素材文件丢了。',
+      locked: '轨道已锁定。',
+      notWired: '该能力尚未接通。',
+    },
     close: '关闭',
     action: {
       analyze: '内容解析',
@@ -4963,6 +4969,7 @@ export const zhCN: Words = {
     entry: 'AI 音频生成',
     queue: '任务队列',
     cancelTask: '取消',
+    taskPosition: '排队第 {n} 位',
     task: {
       pending: '排队中',
       running: '生成中',

@@ -342,6 +342,8 @@ export function SeedAudioGenPanel({
                       <span className="shrink-0 text-[var(--text-faint)]">
                         {t(`audioGen.task.${one.state}`)}
                         {one.state === 'running' ? ` ${Math.round(one.progress * 100)}%` : ''}
+                        {one.state === 'pending' && one.position >= 0
+                          ? ` · ${t('audioGen.taskPosition').replace('{n}', String(one.position + 1))}` : ''}
                       </span>
                       {live && onCancelTask ? (
                         <button

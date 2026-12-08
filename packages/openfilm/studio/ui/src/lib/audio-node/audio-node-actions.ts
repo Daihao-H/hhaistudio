@@ -23,18 +23,30 @@ export interface ToolbarContext {
 
 export interface ActionAvailability {
   enabled: boolean;
-  /** Shown as the tooltip when it is not. */
-  reason?: string;
+  /** Why not, as a code the interface turns into words in the language shown (SPEC §5: Tooltip 给原因). */
+  reason?: ToolbarReason;
   /** How the action runs with several clips picked (SPEC §5 多选). */
   batch?: 'serial' | 'batch' | 'queue';
 }
+
+/** Why an action cannot be done; the toolbar looks each one up as `audioNode.reason.<code>`. */
+export type ToolbarReason = 'multi' | 'missing' | 'locked' | 'notWired';
 
 /** The heaviest separation needs more card memory than the 12 GB a mid-range card has free after the editor's own share. */
 export const HEAVY_STEM_MIN_GB = 11;
 
 const OK: ActionAvailability = { enabled: true };
 
-export function toolbarAvailability(context: ToolbarContext): Record<ToolbarAction, ActionAvailability> {
+/**
+ * What can be done right now.
+ *
+ * `notWired` are the actions whose work is not built: they are refused with their own reason rather than left
+ * enabled and doing nothing, which is what a button that changes nothing looks like.
+ */
+export function toolbarAvailability(
+  context: ToolbarContext,
+  notWired: readonly ToolbarAction[] = [],
+): Record<ToolbarAction, ActionAvailability> {
   const multi = context.count > 1;
   const out = {} as Record<ToolbarAction, ActionAvailability>;
 
@@ -45,7 +57,7 @@ export function toolbarAvailability(context: ToolbarContext): Record<ToolbarActi
   /* a multi-selection: three things cannot mean anything for more than one clip */
   if (multi) {
     for (const action of ['trim', 'speed', 'storyboard'] as const) {
-      out[action] = { enabled: false, reason: '多选不支持。' };
+      out[action] = { enabled: false, reason: 'multi' };
     }
     out.analyze = { enabled: true, batch: 'serial' };
     out.library = { enabled: true, batch: 'batch' };
@@ -58,17 +70,18 @@ export function toolbarAvailability(context: ToolbarContext): Record<ToolbarActi
     for (const action of TOOLBAR_ACTIONS) {
       if (action === 'analyze' && context.cachedWave) { out[action] = { enabled: true }; continue; }
       if (action === 'export') { out[action] = { enabled: true }; continue; }
-      out[action] = { enabled: false, reason: '素材文件丢了。' };
+      out[action] = { enabled: false, reason: 'missing' };
     }
-    return out;
+  } else if (context.locked) {
+    /* a locked track or a read-only project: nothing is changed, but a sound can still be taken out */
+    for (const action of TOOLBAR_ACTIONS) {
+      out[action] = action === 'export' ? { enabled: true } : { enabled: false, reason: 'locked' };
+    }
   }
 
-  /* a locked track or a read-only project: nothing is changed, but a sound can still be taken out */
-  if (context.locked) {
-    for (const action of TOOLBAR_ACTIONS) {
-      out[action] = action === 'export' ? { enabled: true } : { enabled: false, reason: '轨道已锁定。' };
-    }
-    return out;
+  /* what is not built at all is refused whatever the selection is */
+  for (const action of notWired) {
+    out[action] = { enabled: false, reason: 'notWired' };
   }
 
   return out;

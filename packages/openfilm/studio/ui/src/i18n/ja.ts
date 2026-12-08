@@ -4459,6 +4459,12 @@ export const ja: Words = {
     toolbar: '音声ノードのツールバー',
     more: 'その他',
     notWired: 'この機能はまだ接続されていません。設定はクリップに反映されません。',
+    reason: {
+      multi: '複数選択では使えません。',
+      missing: '素材ファイルがありません。',
+      locked: 'このトラックはロックされています。',
+      notWired: 'この機能はまだ接続されていません。',
+    },
     close: '閉じる',
     action: {
       analyze: '内容を解析',
@@ -4521,6 +4527,7 @@ export const ja: Words = {
     entry: 'AI 音声生成',
     queue: 'タスクキュー',
     cancelTask: 'キャンセル',
+    taskPosition: 'キュー {n} 番目',
     task: {
       pending: '待機中',
       running: '生成中',

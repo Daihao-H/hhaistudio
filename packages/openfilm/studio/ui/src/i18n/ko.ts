@@ -4455,6 +4455,12 @@ export const ko: Words = {
     toolbar: '오디오 노드 도구 모음',
     more: '더 보기',
     notWired: '이 기능은 아직 연결되지 않았습니다. 설정이 클립에 적용되지 않습니다.',
+    reason: {
+      multi: '여러 개 선택에서는 사용할 수 없습니다.',
+      missing: '소스 파일이 없습니다.',
+      locked: '이 트랙은 잠겨 있습니다.',
+      notWired: '이 기능은 아직 연결되지 않았습니다.',
+    },
     close: '닫기',
     action: {
       analyze: '내용 분석',
@@ -4517,6 +4523,7 @@ export const ko: Words = {
     entry: 'AI 오디오 생성',
     queue: '작업 대기열',
     cancelTask: '취소',
+    taskPosition: '대기열 {n}번째',
     task: {
       pending: '대기 중',
       running: '생성 중',

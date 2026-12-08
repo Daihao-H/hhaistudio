@@ -18,6 +18,11 @@ import { useAudioNodeToolbar } from '../../lib/audio-node/audio-toolbar-store.ts
 export interface AnchorLookup {
   /** The clip's element, or null when it is not drawn (deleted, or filtered out). */
   clip(): HTMLElement | null;
+  /**
+   * The box the toolbar belongs over, when it is not one clip's own: the bounding box of a multi-selection
+   * (SPEC §5: 多选时浮在选区包围盒上方居中). Null falls back to `clip()`'s own box.
+   */
+  box?(): DOMRect | null;
   /** The element the clip scrolls inside; null to use the window. */
   scroller(): HTMLElement | null;
 }
@@ -46,7 +51,8 @@ export function useAudioNodeAnchor(
     if (!now) return;
     const el = now.clip();
     if (!el) { setInView(false); setAnchor(null, 'top'); return; }
-    const clipRect = el.getBoundingClientRect();
+    /* with several clips picked the toolbar floats over the box around them all, not over the first one */
+    const clipRect = now.box?.() ?? el.getBoundingClientRect();
     const scroller = now.scroller();
     const viewBox: AnchorBox = scroller
       ? boxOf(scroller.getBoundingClientRect())

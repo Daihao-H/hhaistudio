@@ -4909,6 +4909,12 @@ export const en = {
     toolbar: 'Audio node toolbar',
     more: 'More',
     notWired: 'Not wired yet: these settings are not applied to the clip.',
+    reason: {
+      multi: 'Not available for several clips.',
+      missing: 'The source file is gone.',
+      locked: 'This track is locked.',
+      notWired: 'Not wired yet.',
+    },
     close: 'Close',
     action: {
       analyze: 'Analyze content',
@@ -4971,6 +4977,7 @@ export const en = {
     entry: 'AI audio generation',
     queue: 'Task queue',
     cancelTask: 'Cancel',
+    taskPosition: 'place {n} in the queue',
     task: {
       pending: 'Waiting',
       running: 'Running',
