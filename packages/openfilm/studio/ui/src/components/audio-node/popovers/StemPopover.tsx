@@ -64,7 +64,7 @@ export function StemPopover({
       ) : null}
 
       <fieldset className="mt-3">
-        <legend className={LABEL}>{t('audioNode.stem.output')}</legend>
+        <legend className={LABEL}>{t('audioNode.stem.outputLabel')}</legend>
         {(['newTrack', 'replace', 'keepSelected'] as const).map((one) => (
           <label key={one} className="mt-1 flex items-center gap-2 text-[11.5px] text-[var(--text-muted)]">
             <input

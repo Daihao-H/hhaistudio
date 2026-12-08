@@ -49,7 +49,7 @@ export function ExportPopover({
       onPointerDown={(e) => e.stopPropagation()}
     >
       <label className="block">
-        <span className={LABEL}>{t('audioNode.export.format')}</span>
+        <span className={LABEL}>{t('audioNode.export.formatLabel')}</span>
         <select value={format} onChange={(e) => onChange({ format: e.target.value as ExportFormat })} className={FIELD}>
           {EXPORT_FORMATS.map((one) => (
             <option key={one} value={one}>{t(`audioNode.export.format.${one}`)}</option>
@@ -65,7 +65,7 @@ export function ExportPopover({
       </label>
 
       <fieldset className="mt-2">
-        <legend className={LABEL}>{t('audioNode.export.scope')}</legend>
+        <legend className={LABEL}>{t('audioNode.export.scopeLabel')}</legend>
         {(['all', 'selection'] as const).map((one) => (
           <label key={one} className="mt-1 flex items-center gap-2 text-[11.5px] text-[var(--text-muted)]">
             <input type="radio" name="audio-export-scope" checked={scope === one} onChange={() => onChange({ scope: one })} className="accent-[var(--accent)]" />
@@ -75,7 +75,7 @@ export function ExportPopover({
       </fieldset>
 
       <fieldset className="mt-2">
-        <legend className={LABEL}>{t('audioNode.export.loudness')}</legend>
+        <legend className={LABEL}>{t('audioNode.export.loudnessLabel')}</legend>
         <label className="mt-1 flex items-center gap-2 text-[11.5px] text-[var(--text-muted)]">
           <input type="radio" name="audio-export-loudness" checked={loudness === null} onChange={() => onChange({ loudness: null })} className="accent-[var(--accent)]" />
           <span>{t('audioNode.export.loudness.none')}</span>

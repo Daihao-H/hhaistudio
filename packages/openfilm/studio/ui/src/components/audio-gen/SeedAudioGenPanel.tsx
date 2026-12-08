@@ -134,8 +134,8 @@ export function SeedAudioGenPanel({
         <div className="grid min-h-0 flex-1 grid-cols-[28%_44%_28%] overflow-hidden">
           <section className="flex min-h-0 flex-col border-r border-[var(--border)]">
             <div className="min-h-0 flex-1 overflow-y-auto px-3 py-3">
-              <span className={LABEL}>{t('audioGen.mode')}</span>
-              <div role="radiogroup" aria-label={t('audioGen.mode')} className="flex flex-col gap-1">
+              <span className={LABEL}>{t('audioGen.modeLabel')}</span>
+              <div role="radiogroup" aria-label={t('audioGen.modeLabel')} className="flex flex-col gap-1">
                 {AUDIO_GEN_MODES.map((one: AudioGenMode) => (
                   <button
                     key={one}
@@ -271,7 +271,7 @@ export function SeedAudioGenPanel({
           </section>
 
           <section className="min-h-0 overflow-y-auto border-l border-[var(--border)] px-3 py-3" aria-label={t('audioGen.smartSection')}>
-            <span className={LABEL}>{t('audioGen.smart')}</span>
+            <span className={LABEL}>{t('audioGen.smartLabel')}</span>
             <label className={CHECK}>
               <input type="checkbox" checked={smart.polish} onChange={(e) => setSmart({ polish: e.target.checked })} className="accent-[var(--accent)]" />
               <span>{t('audioGen.smart.polish')}</span>
@@ -292,7 +292,7 @@ export function SeedAudioGenPanel({
             </label>
 
             <label className="mt-3 block">
-              <span className={LABEL}>{t('audioGen.insert')}</span>
+              <span className={LABEL}>{t('audioGen.insertLabel')}</span>
               <select value={insertMode} onChange={(e) => setInsertMode(e.target.value as 'playhead' | 'replace' | 'newTrack')} className={FIELD}>
                 <option value="playhead">{t('audioGen.insert.playhead')}</option>
                 <option value="replace">{t('audioGen.insert.replace')}</option>
@@ -337,7 +337,7 @@ export function SeedAudioGenPanel({
             className="flex items-center gap-1.5 rounded-md bg-[var(--accent)] px-3 py-1.5 text-[12px] font-medium text-white disabled:cursor-not-allowed disabled:opacity-50"
           >
             {running.length ? <LoaderCircle size={13} className="animate-spin" /> : null}
-            <span>{running.length ? t('audioGen.generating').replace('{n}', String(running.length)) : t('audioGen.generate')}</span>
+            <span>{running.length ? t('audioGen.generating').replace('{n}', String(running.length)) : t('audioGen.generateButton')}</span>
           </button>
         </footer>
       </div>
