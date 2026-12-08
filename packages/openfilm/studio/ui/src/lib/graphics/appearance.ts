@@ -13,7 +13,7 @@
  *
  * Pure: no DOM, no React.
  */
-import { PLACED_STROKE_DEFAULT, SHADOW_DEFAULT, placedStrokeOf, strokeOf } from '../clip-look.ts';
+import { PLACED_STROKE_DEFAULT, SHADOW_DEFAULT, placedStrokeOf } from '../clip-look.ts';
 import type { GraphicAppearance, GraphicShadow, GraphicStroke } from './scene.ts';
 
 /** What kind of element a layer is: the CSS that draws a stroke differs between words and a shape. */
@@ -125,13 +125,26 @@ export function shadowsOfList(list: string | undefined): GraphicShadow[] {
   return out;
 }
 
-/** The stroke of a text element (`-webkit-text-stroke`), read as a stroke of the look. */
+/**
+ * The stroke of a text element (`-webkit-text-stroke`), read as a stroke of the look.
+ *
+ * **This property has no line type of its own** — its syntax is a width and a colour (`<length> || <colour>`), so it
+ * is read by that syntax and not by the border shorthand's reader (`clip-look.ts`'s `strokeOf`, which wants the style
+ * keyword a border carries). A value that does not fit the syntax is not read at all: the property then stays where
+ * it was, in the layer's own CSS.
+ */
 function textStrokeOf(read: (prop: string) => string | undefined): GraphicStroke | null {
   const raw = read('-webkit-text-stroke');
   if (!raw) return null;
-  const stroke = strokeOf(raw);
-  if (!stroke) return null;
-  return { ...stroke, position: 'center' };
+  const lengths: number[] = [];
+  const color: string[] = [];
+  for (const w of words(raw)) {
+    const n = pxOf(w);
+    if (n != null) lengths.push(n);
+    else color.push(w);
+  }
+  if (!lengths.length || color.length > 1) return null;
+  return { width: lengths[0]!, style: 'solid', color: color[0] ?? 'currentcolor', position: 'center' };
 }
 
 /**
@@ -142,8 +155,9 @@ function textStrokeOf(read: (prop: string) => string | undefined): GraphicStroke
  * lists. A layer with more strokes than that is one this repository has never written.
  *
  * **The stroke is read the house way** (`clip-look.ts`'s `placedStrokeOf`): the line type is kept (`dashed`,
- * `dotted`), and a stroke that came from a `border` says so — the house writes a changed border as an outline
- * (see `placedStrokeCss`), and this model does the same.
+ * `dotted`), and a stroke that came from a `border` says so (`border: true`) — the house writes a changed border as
+ * an outline (see `placedStrokeCss`), and this model does the same: the border's stroke is drawn in the channel this
+ * model's own strokes are drawn in (an outline on a shape, a stroke on the glyph of a text).
  *
  * **Which properties were read** comes back as well (`took`): a property the look did not take is not the model's
  * business — it is kept as it was (the layer's `extra`), so reading a layer and writing it back does not lose it.

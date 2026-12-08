@@ -132,6 +132,18 @@ test('a style with no name, or no look, is refused, and the refusal says what is
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
+test('a style that says only that a layer is a text mask is a style too', () => {
+  /* the mark that says "this layer is a text mask" is a mark, not a look — but a style that carries only that mark is
+     still a style, and it has to be storable (else the mask cannot be shared between layers) */
+  const dir = root();
+  try {
+    saveStyle(dir, 'mask', { strokes: [], shadows: [], textMask: true });
+    const read = readStyles(dir);
+    assert.ok(read.mask, 'the style is there, by its name');
+    assert.equal(read.mask.textMask, true, 'and it keeps what it says');
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
 test('a style that is not a style is no style', () => {
   const dir = root();
   try {

@@ -140,3 +140,27 @@ test('a shape’s strokes are drawn on the shape, the later ones around it', () 
   const css = appearanceCss(twoStrokesTwoShadows, 'shape');
   assert.deepEqual(css.map((d) => d.prop), ['outline', 'outlineOffset', 'boxShadow', 'filter']);
 });
+
+test('the line type of a stroke is kept, and the text stroke is read by its own syntax', () => {
+  /* an outline carries a line type — it is part of the stroke, not lost on the way in */
+  const outline = appearanceOf({ outline: '3px dashed #00ff00' });
+  assert.equal(outline.strokes[0]!.style, 'dashed');
+  assert.deepEqual(outline.took, ['outline'], 'the outline was read');
+
+  /* a border says where it lies: it is drawn inside the box */
+  const border = appearanceOf({ border: '2px dotted #112233' });
+  assert.equal(border.strokes[0]!.style, 'dotted');
+  assert.equal(border.strokes[0]!.position, 'inside');
+  assert.deepEqual(border.took, ['border'], 'the border was read');
+
+  /* the text stroke has no line type of its own — its syntax is a width and a colour */
+  const text = appearanceOf({ WebkitTextStroke: '2px #ff0000' });
+  assert.equal(text.strokes[0]!.width, 2);
+  assert.equal(text.strokes[0]!.color, '#ff0000');
+  assert.equal(text.strokes[0]!.position, 'center');
+  assert.deepEqual(text.took, ['WebkitTextStroke'], 'the text stroke was read');
+
+  /* and a property the look did not take is not taken: it stays where it was */
+  const other = appearanceOf({ borderRadius: '4px' });
+  assert.deepEqual(other.took, [], 'nothing was read out of that one');
+});

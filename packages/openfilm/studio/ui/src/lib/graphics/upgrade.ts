@@ -199,10 +199,11 @@ export function upgradeScene(olds: readonly OldWebLayer[]): GraphicScene {
  * (`serializeScene`).
  *
  * **One difference is known and stated**: a shadow read from a `box-shadow` or a `text-shadow` is written back as a
- * `filter` chain, and a stroke read from a `border` is written back as an `outline` — because those are the channels
- * the model's own shadows and strokes are drawn in (the house does the same: `clip-look.ts`'s `placedStrokeCss` writes
- * a changed border as an outline). The picture of a shadow, and of a border, therefore changes when a scene is written
- * back. Everything else is written back as it was read.
+ * `filter` chain, and a stroke read from a `border` is written back as the model's own stroke — an `outline` on a
+ * shape, a stroke on the glyph of a text — because those are the channels the model's own shadows and strokes are
+ * drawn in (the house does the same: `clip-look.ts`'s `placedStrokeCss` writes a changed border as an outline). The
+ * picture of a shadow, and of a border, therefore changes when a scene is written back. Everything else is written back
+ * as it was read.
  */
 export function sceneToOld(scene: GraphicScene): OldWebLayer[] {
   return domInstructions(scene);
