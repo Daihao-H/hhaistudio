@@ -137,6 +137,16 @@ test('what a newer OpenFilm keeps inside the AI page\'s own preferences stays wh
     }, 'its own key changed, the one this version does not know stayed');
     assert.deepEqual(file.promptAssistant, { optimize: 'agent:fast', futureModel: 'x' }, 'and a field not written this time is untouched');
     assert.deepEqual(written.ai, { netdiskUrl: 'https://pan.quark.cn/s/x', workflowIndexSources: ['https://a/x'], thumbnailCache: { maxEntries: 300 } }, 'the answer is the same as before: only what this one knows');
+    /* a key this one does know is this one's to write: one the page cleared, or one this one refused, does not come back */
+    writePrefs({ optimizeSkill: { image: 'auto', music: 'default' } });
+    writePrefs({ optimizeSkill: { image: '' } });
+    assert.deepEqual(JSON.parse(readFileSync(join(home, 'prefs.json'), 'utf8')).optimizeSkill, { music: 'default' }, 'the cleared skill is gone, not kept from the file');
+    writePrefs({ ai: { netdiskUrl: 'javascript:alert(1)' } });
+    assert.equal('netdiskUrl' in JSON.parse(readFileSync(join(home, 'prefs.json'), 'utf8')).ai, false, 'and a refused link does not leave the old one behind');
+    /* an unknown key inside a key this one knows stays too (ai.thumbnailCache), and its own value is this one's */
+    writeFileSync(join(home, 'prefs.json'), JSON.stringify({ ai: { thumbnailCache: { maxEntries: 10, format: 'webp' } } }));
+    writePrefs({ ai: { thumbnailCache: { maxEntries: 20 } } });
+    assert.deepEqual(JSON.parse(readFileSync(join(home, 'prefs.json'), 'utf8')).ai.thumbnailCache, { format: 'webp', maxEntries: 20 });
     /* a cleared one is still null, not brought back by what was kept */
     writePrefs({ ai: null });
     assert.equal(JSON.parse(readFileSync(join(home, 'prefs.json'), 'utf8')).ai, null);

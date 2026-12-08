@@ -246,6 +246,39 @@ export function prefsOf(raw) {
 const file = () => join(studioHome(), 'prefs.json');
 
 /**
+ * What this version knows of each of the AI page's fields (`null` for a key whose value is not an object of its own).
+ * A key not in here is one a newer OpenFilm keeps; a key in here is this one's to write.
+ */
+const AI_FIELDS = /** @type {Record<string, Record<string, any> | null>} */ ({
+  aiWorkspace: { open: null, lastPage: null },
+  ai: { netdiskUrl: null, thumbnailCache: { maxEntries: null }, workflowIndexSources: null },
+  promptAssistant: { optimize: null, translate: null, vision: null },
+  optimizeSkill: { image: null, music: null, video: null },
+});
+
+/**
+ * What to write for one of the AI page's fields: the keys this version does not know (a newer OpenFilm's) as they were
+ * in the file, and the keys it does know from what this one wrote — so one the page cleared, or one this one refused,
+ * does not come back out of the file. An object it knows the keys of (ai.thumbnailCache) is merged the same way.
+ * @param {any} was what the file holds @param {any} mine what this one writes @param {Record<string, any> | null} known
+ * @returns {Record<string, any>}
+ */
+function unknownOf(was, mine, known) {
+  if (!known || !was || typeof was !== 'object' || Array.isArray(was)) return mine && typeof mine === 'object' ? mine : {};
+  /** @type {Record<string, any>} */
+  const out = {};
+  for (const [key, value] of Object.entries(was)) if (!Object.hasOwn(known, key)) out[key] = value;
+  for (const [key, value] of Object.entries(mine)) {
+    const inner = known[key];
+    const before = was[key];
+    out[key] = inner && value && typeof value === 'object' && !Array.isArray(value) && before && typeof before === 'object' && !Array.isArray(before)
+      ? unknownOf(before, value, inner)
+      : value;
+  }
+  return out;
+}
+
+/**
  * 同进程内的写串行化：writePrefs 的「读 → 合并 → 写 tmp → rename」全程只用同步 fs API
  * （readFileSync / writeFileSync / renameSync），在单线程事件循环里不会被别的 JS 抢占，
  * 整段天然是一个原子临界区——同进程并发调用不会交错，后写者总是基于前一次已落盘的结果。
@@ -289,14 +322,15 @@ export function writePrefs(patch) {
   /** @type {Record<string, null>} */
   const cleared = {};
   for (const key of /** @type {const} */ (['aiWorkspace', 'ai', 'promptAssistant', 'optimizeSkill'])) if (asked[key] === null) cleared[key] = null;
-  /* inside the AI page's own fields this one knows only some keys: what a newer OpenFilm keeps in them is written back
-   * as it was, as the top-level keys it does not know are */
+  /* inside the AI page's own fields this one knows only some keys: a key it does not know (a newer OpenFilm's) is
+   * written back as it was, as the top-level keys it does not know are; a key it does know comes from what this one
+   * wrote, so one the page cleared, or one this one refused, does not come back out of the file */
   /** @type {Record<string, object>} */
   const inside = {};
   for (const key of /** @type {const} */ (['aiWorkspace', 'ai', 'promptAssistant', 'optimizeSkill'])) {
     const was = /** @type {any} */ (kept)[key];
     const mine = /** @type {any} */ (own)[key];
-    if (was && typeof was === 'object' && !Array.isArray(was) && mine && typeof mine === 'object' && !Array.isArray(mine)) inside[key] = { ...was, ...mine };
+    if (was && typeof was === 'object' && !Array.isArray(was) && mine && typeof mine === 'object' && !Array.isArray(mine)) inside[key] = unknownOf(was, mine, AI_FIELDS[key]);
   }
   mkdirSync(studioHome(), { recursive: true });
   /* 每次写用独立的 tmp 名（pid + 自增序号），重叠写不会落到同一个临时文件上 */
