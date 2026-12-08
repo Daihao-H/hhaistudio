@@ -4626,6 +4626,18 @@ export const es: Words = {
     },
     dub: {
       segments: '{n} segmentos',
+      source: {
+        label: 'Leer de',
+        selection: 'Solo el clip seleccionado',
+        track: 'Toda la pista',
+      },
+      segmentation: {
+        label: 'Dividir por',
+        subtitle: 'Bloques de subtítulo',
+        punctuation: 'Puntuación',
+        manual: 'A mano',
+      },
+      noCues: 'Este proyecto no tiene pista de subtítulos, o el clip seleccionado no tiene subtítulos.',
       voice: 'Voz',
       align: 'Alineación inteligente (se estira según los subtítulos)',
     },

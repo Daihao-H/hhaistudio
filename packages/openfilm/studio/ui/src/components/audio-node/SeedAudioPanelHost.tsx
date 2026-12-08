@@ -20,7 +20,8 @@ import { useSeedAudioPanel } from '../../lib/audio-node/seed-audio-panel-store.t
 import { seedAudioRequest, type SeedAudioConfig } from '../../lib/audio-node/seed-audio-api.ts';
 import { audioTaskQueue } from '../../lib/audio-node/audio-task-queue.ts';
 import { audioGenCall, audioGenMade, AUDIO_GEN_VERB } from '../../lib/audio-node/audio-gen-provider.ts';
-import { originOf, type BuiltRequest } from '../../lib/audio-node/seed-audio-request.ts';
+import { originOf, type BuiltRequest, type CaptionCue } from '../../lib/audio-node/seed-audio-request.ts';
+import { dubSegmentsFor } from '../../lib/audio-node/audio-gen-place.ts';
 import type { AudioGenMode, AudioOrigin } from '../../lib/audio-node/audio-node-meta.ts';
 import type { InsertMode } from '../../lib/audio-node/seed-audio-panel-store.ts';
 import { useProviders } from '../../lib/providers';
@@ -50,9 +51,13 @@ export interface SeedAudioPanelHostProps {
   secondsOf?(path: string): number | undefined;
   /** A finished sound, to be put on the film the way the panel's 插入方式 says. */
   onMade?(done: AudioGenDone): void | Promise<boolean>;
+  /** Every cue of the project's caption tracks, in film seconds: what dubbing reads its pieces from (SPEC §7.3). */
+  captionCues?: readonly CaptionCue[];
+  /** The picked clip's place on the film, when the panel was opened from one: `仅选中片段` reads inside it. */
+  selectionRange?: { startMs: number; endMs: number } | null;
 }
 
-export function SeedAudioPanelHost({ folder, secondsOf, onMade }: SeedAudioPanelHostProps = {}) {
+export function SeedAudioPanelHost({ folder, secondsOf, onMade, captionCues, selectionRange }: SeedAudioPanelHostProps = {}) {
   const t = useT();
   const open = useSeedAudioPanel((s) => s.open);
   const tasks = useSeedAudioPanel((s) => s.tasks);
@@ -183,6 +188,19 @@ export function SeedAudioPanelHost({ folder, secondsOf, onMade }: SeedAudioPanel
   /* the reference sound's own length, so a too-long one is refused before anything is sent (SPEC §15.15) */
   const referenceAudio = useSeedAudioPanel((s) => s.smart.referenceAudio);
   const referenceSeconds = referenceAudio && secondsOf ? secondsOf(referenceAudio) : undefined;
+
+  /*
+   * Dubbing reads its pieces from the project's captions (SPEC §7.3, §15.11). An untouched form is filled from
+   * them; one the person has already typed into or edited is left alone, so a re-read never throws work away.
+   * `仅选中片段` keeps the cues that fall inside the clip the panel was opened from.
+   */
+  const dubSource = useSeedAudioPanel((s) => s.forms.dub.source);
+  const dubFilled = useSeedAudioPanel((s) => s.forms.dub.segments.length);
+  React.useEffect(() => {
+    if (!open || mode !== 'dub' || !captionCues?.length || dubFilled) return;
+    const wanted = dubSegmentsFor(captionCues, dubSource, selectionRange ?? null);
+    if (wanted.length) useSeedAudioPanel.getState().setForm('dub', { segments: wanted });
+  }, [open, mode, captionCues, selectionRange, dubSource, dubFilled]);
 
   return (
     <SeedAudioGenPanel

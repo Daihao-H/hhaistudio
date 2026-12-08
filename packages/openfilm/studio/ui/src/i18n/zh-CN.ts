@@ -5068,6 +5068,18 @@ export const zhCN: Words = {
     },
     dub: {
       segments: '{n} 段',
+      source: {
+        label: '数据源',
+        selection: '仅选中片段',
+        track: '整条轨道',
+      },
+      segmentation: {
+        label: '分段策略',
+        subtitle: '按字幕块',
+        punctuation: '按标点断句',
+        manual: '手动分段',
+      },
+      noCues: '这个项目没有字幕轨，或者选中片段里没有字幕。',
       voice: '音色',
       align: '智能对齐（按字幕时间拉伸）',
     },

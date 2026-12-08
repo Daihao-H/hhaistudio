@@ -10,6 +10,8 @@
  */
 import type { Op } from '../../api.ts';
 import { audioMetaAttrs, type AudioNodeMeta, type AudioOrigin } from './audio-node-meta.ts';
+import { dubSegmentsOf, type CaptionCue } from './seed-audio-request.ts';
+import type { DubSegment } from './seed-audio-api.ts';
 
 /** The record a clip the panel made keeps: its own id, that the panel made it, and the request that did. */
 export function audioMetaFor(taskId: string, origin: AudioOrigin): AudioNodeMeta {
@@ -42,4 +44,22 @@ export function newSoundTrackAt(model: readonly SoundTrackLike[]): number {
   const sounds = model.filter((track) => track.role === 'audio');
   const anchor = sounds.length ? Math.max(...sounds.map((track) => track.index)) : Math.max(-1, ...model.map((track) => track.index));
   return anchor + 1;
+}
+
+/**
+ * The pieces dubbing reads from the project's captions (SPEC §7.3, §15.11).
+ *
+ * `selection` keeps the cues that fall inside the clip the panel was opened from — a cue that overlaps it at all
+ * counts, so a subtitle straddling the cut is not lost; with no clip, or `track`, every cue is a piece.
+ */
+export function dubSegmentsFor(
+  cues: readonly CaptionCue[],
+  source: 'selection' | 'track',
+  range: { startMs: number; endMs: number } | null,
+): DubSegment[] {
+  const all = dubSegmentsOf(cues);
+  if (source !== 'selection' || !range) return all;
+  const from = range.startMs / 1000;
+  const to = range.endMs / 1000;
+  return all.filter((one) => one.end > from && one.start < to);
 }

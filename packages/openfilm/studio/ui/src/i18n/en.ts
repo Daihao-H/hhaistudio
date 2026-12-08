@@ -5076,6 +5076,18 @@ export const en = {
     },
     dub: {
       segments: '{n} segments',
+      source: {
+        label: 'Read from',
+        selection: 'The selected clip only',
+        track: 'The whole track',
+      },
+      segmentation: {
+        label: 'Split by',
+        subtitle: 'Subtitle blocks',
+        punctuation: 'Punctuation',
+        manual: 'By hand',
+      },
+      noCues: 'This project has no caption track, or the selected clip has no captions.',
       voice: 'Voice',
       align: 'Smart alignment (stretch to the subtitle timing)',
     },

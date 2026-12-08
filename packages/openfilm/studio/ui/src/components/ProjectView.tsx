@@ -1069,6 +1069,8 @@ export function ProjectView({ projectId, onProject, onLeave }: {
   /* the caption tracks' files, read: their cues are blocks of their rows (lib/caption-blocks) */
   const captionSrcs = React.useMemo(() => (shadowFilm?.tracks ?? []).flatMap((tr) => (tr.captions ? [tr.captions.src] : [])), [shadowFilm]);
   const cuesOf = useCaptionTracksOf(projectId, captionSrcs);
+  /* every cue of the project's caption tracks, in film seconds: what the SeedAudio panel's dubbing reads its pieces from */
+  const captionCues = React.useMemo(() => captionSrcs.flatMap((src) => cuesOf(src)?.cues ?? []), [captionSrcs, cuesOf]);
   /* the film on disk as an edit model (the baseline a person's edits apply to, even while a shadow is shown) */
   const baseTracks = React.useMemo<TimelineTrack[]>(() => {
     if (!film.film) return [];
@@ -1082,6 +1084,13 @@ export function ProjectView({ projectId, onProject, onLeave }: {
   }, [shadowFilm, info, mediaFacts, pendingDrops, previewError, cuesOf]);
   const tracksRef = React.useRef(baseTracks);
   tracksRef.current = baseTracks;
+  /* the clip the SeedAudio panel was opened from, and where it sits: dubbing's 仅选中片段 reads inside it */
+  const audioGenSource = useSeedAudioPanel((s) => s.sourceClipId);
+  const audioGenRange = React.useMemo(() => {
+    if (!audioGenSource) return null;
+    const block = timelineTracks.flatMap((row) => row.blocks).find((one) => one.clipId === audioGenSource);
+    return block ? { startMs: block.startMs, endMs: block.endMs } : null;
+  }, [audioGenSource, timelineTracks]);
   /* the clips' links (`data-link`, by clip id): clips sharing one are edited together (lib/timeline-edit) */
   const clipLinks = React.useMemo(() => new Map((shadowFilm?.tracks ?? []).flatMap((tr) => tr.clips.flatMap((c) => (
     c.attrs?.['data-link'] ? [[c.id, c.attrs['data-link']] as const] : []
@@ -6938,6 +6947,8 @@ export function ProjectView({ projectId, onProject, onLeave }: {
         folder={loaded?.project?.path}
         secondsOf={(path) => mediaFacts.get(path)?.duration}
         onMade={placeGenerated}
+        captionCues={captionCues}
+        selectionRange={audioGenRange}
       />
       {separationAsk && loaded?.project?.path ? (
         <SeparateDialog project={loaded.project.path} rel={separationAsk.rel} title={separationAsk.title}

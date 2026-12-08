@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { audioMetaFor, newSoundTrackAt, withAudioMetaOps } from './audio-gen-place.ts';
+import { audioMetaFor, dubSegmentsFor, newSoundTrackAt, withAudioMetaOps } from './audio-gen-place.ts';
 import { audioMetaAttrs, parseAudioMeta, type AudioGenMode } from './audio-node-meta.ts';
 import { applyOrigin, emptyForms } from './seed-audio-panel-store.ts';
 import { originOf } from './seed-audio-request.ts';
@@ -118,4 +118,41 @@ test('place: a new sound track opens right below the last one there is', () => {
   assert.equal(newSoundTrackAt([{ index: 0, role: 'video' }]), 1, 'no sound track yet: below the last track of any kind');
   assert.equal(newSoundTrackAt([]), 0, 'no track at all: at the top');
   assert.equal(newSoundTrackAt([{ index: 3, role: 'audio' }, { index: 1, role: 'video' }]), 4);
+});
+
+const cues = [
+  { text: 'before', start: 0, end: 1 },
+  { text: 'straddles the cut', start: 1.5, end: 2.5 },
+  { text: 'inside', start: 3, end: 4 },
+  { text: 'after', start: 6, end: 7 },
+];
+
+test('dubbing: the whole track is every cue that has text and a length', () => {
+  assert.deepEqual(dubSegmentsFor(cues, 'track', null), [
+    { text: 'before', start: 0, end: 1 },
+    { text: 'straddles the cut', start: 1.5, end: 2.5 },
+    { text: 'inside', start: 3, end: 4 },
+    { text: 'after', start: 6, end: 7 },
+  ]);
+  assert.deepEqual(dubSegmentsFor(cues, 'track', { startMs: 2000, endMs: 4000 }), dubSegmentsFor(cues, 'track', null), 'the whole track ignores the clip');
+});
+
+test('dubbing: only the selected clip keeps the cues that overlap it, including one straddling the cut', () => {
+  assert.deepEqual(dubSegmentsFor(cues, 'selection', { startMs: 2000, endMs: 4000 }), [
+    { text: 'straddles the cut', start: 1.5, end: 2.5 },
+    { text: 'inside', start: 3, end: 4 },
+  ]);
+});
+
+test('dubbing: with no clip to read inside, only the selected clip is still every cue', () => {
+  assert.deepEqual(dubSegmentsFor(cues, 'selection', null), dubSegmentsFor(cues, 'track', null));
+});
+
+test('dubbing: a cue with no text or no length is not a piece', () => {
+  const bad = [...cues, { text: '', start: 8, end: 9 }, { text: 'no length', start: 10, end: 10 }];
+  assert.equal(dubSegmentsFor(bad, 'track', null).length, cues.length);
+});
+
+test('dubbing: a clip that holds no caption gives no piece', () => {
+  assert.deepEqual(dubSegmentsFor(cues, 'selection', { startMs: 4500, endMs: 5500 }), []);
 });

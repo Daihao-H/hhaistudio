@@ -4622,6 +4622,18 @@ export const ko: Words = {
     },
     dub: {
       segments: '{n}개 구간',
+      source: {
+        label: '읽어올 범위',
+        selection: '선택한 클립만',
+        track: '트랙 전체',
+      },
+      segmentation: {
+        label: '분할 방식',
+        subtitle: '자막 블록',
+        punctuation: '문장 부호',
+        manual: '수동',
+      },
+      noCues: '이 프로젝트에 자막 트랙이 없거나, 선택한 클립에 자막이 없습니다.',
       voice: '목소리',
       align: '스마트 정렬(자막 시간에 맞춰 늘이기)',
     },

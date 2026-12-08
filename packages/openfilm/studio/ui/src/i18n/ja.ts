@@ -4626,6 +4626,18 @@ export const ja: Words = {
     },
     dub: {
       segments: '{n} セグメント',
+      source: {
+        label: '読み込む範囲',
+        selection: '選択中のクリップだけ',
+        track: 'トラック全体',
+      },
+      segmentation: {
+        label: '分割のしかた',
+        subtitle: '字幕のブロック',
+        punctuation: '句読点',
+        manual: '手動',
+      },
+      noCues: 'このプロジェクトには字幕トラックがないか、選択中のクリップに字幕がありません。',
       voice: '声',
       align: 'スマートな整列（字幕の時間に合わせて伸縮）',
     },

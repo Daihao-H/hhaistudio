@@ -255,6 +255,33 @@ export function SeedAudioGenPanel({
                   {t('audioGen.dub.segments').replace('{n}', String(forms.dub.segments.length))}
                 </p>
                 <label className="mt-2 block">
+                  <span className={LABEL}>{t('audioGen.dub.source.label')}</span>
+                  <select value={forms.dub.source} onChange={(e) => setForm('dub', { source: e.target.value as 'selection' | 'track' })} className={FIELD}>
+                    <option value="selection">{t('audioGen.dub.source.selection')}</option>
+                    <option value="track">{t('audioGen.dub.source.track')}</option>
+                  </select>
+                </label>
+                <label className="mt-2 block">
+                  <span className={LABEL}>{t('audioGen.dub.segmentation.label')}</span>
+                  <select value={forms.dub.segmentation} onChange={(e) => setForm('dub', { segmentation: e.target.value as 'subtitle' | 'punctuation' | 'manual' })} className={FIELD}>
+                    <option value="subtitle">{t('audioGen.dub.segmentation.subtitle')}</option>
+                    <option value="punctuation">{t('audioGen.dub.segmentation.punctuation')}</option>
+                    <option value="manual">{t('audioGen.dub.segmentation.manual')}</option>
+                  </select>
+                </label>
+                {forms.dub.segments.length ? (
+                  <ol className="mt-2 flex max-h-32 flex-col gap-1 overflow-y-auto rounded-md border border-[var(--border)] p-1.5" data-seedaudio-dub-segments="">
+                    {forms.dub.segments.map((one, at) => (
+                      <li key={`${at}-${one.start}`} className="flex items-baseline gap-2 text-[11px] text-[var(--text-muted)]">
+                        <span className="shrink-0 font-mono text-[10px] text-[var(--text-faint)]">{one.start.toFixed(1)}–{one.end.toFixed(1)}s</span>
+                        <span className="min-w-0 flex-1 truncate">{one.text}</span>
+                      </li>
+                    ))}
+                  </ol>
+                ) : (
+                  <p role="status" className="mt-2 text-[11px] text-[var(--text-faint)]">{t('audioGen.dub.noCues')}</p>
+                )}
+                <label className="mt-2 block">
                   <span className={LABEL}>{t('audioGen.dub.voice')}</span>
                   <input value={forms.dub.voiceId} onChange={(e) => setForm('dub', { voiceId: e.target.value })} className={FIELD} />
                 </label>
