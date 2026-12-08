@@ -152,3 +152,15 @@ test('placed time remaps reach audio/video timeline blocks with their source tri
   assert.deepEqual(blocks.find((block) => block.kind === 'voice')?.timeRemap, timeRemap);
   assert.equal(blocks.find((block) => block.kind === 'voice')?.trimTo, 5000);
 });
+
+test('a video block carries the file’s own length, unrounded (Q-M3-⑪ L4-01)', () => {
+  /* the player times a clip by the file’s real length; the block now hands that length over as it is, so the scopes
+     time the clip by the very same number (the rounded one is a millisecond short and can refuse a speed curve the
+     player plays) */
+  const film = doc([{ src: 'assets/a.mp4', id: 'a' }]);
+  const spans: ClipSpan[] = [{ id: 'a', src: 'assets/a.mp4', at: 0, end: 10.010667, native: 10.010667 }];
+  const blocks = layoutTracks(filmShape(film, spans)).flatMap((row) => row.blocks);
+  const video = blocks.find((block) => block.kind === 'video');
+  assert.equal(video?.sourceDurMs, 10010, 'the rounded length, the way the repository rounds it');
+  assert.equal(video?.nativeSec, 10.010667, 'the length as the player holds it');
+});
