@@ -295,8 +295,10 @@ export async function seedAudioRequest(
   const send = currentSeedAudioTransport();
   let attempt = 0;
   for (;;) {
+    /* a request cancelled before it was sent is never sent */
+    if (signal.aborted) throw new SeedAudioError('timeout', '已取消。');
     try {
-      return await withTimeout(send.send(call, config, signal), call.timeoutMs, signal);
+      return await withTimeout(() => send.send(call, config, signal), call.timeoutMs, signal);
     } catch (cause) {
       attempt += 1;
       if (signal.aborted || attempt > MAX_RETRIES || !isRetryable(cause)) throw cause;
@@ -305,21 +307,31 @@ export async function seedAudioRequest(
   }
 }
 
-function withTimeout<T>(work: Promise<T>, ms: number, signal: AbortSignal): Promise<T> {
-  return new Promise<T>((resolve, reject) => {
-    if (signal.aborted) { reject(new SeedAudioError('timeout', '已取消。')); return; }
-    const timer = setTimeout(() => {
+/**
+ * The work with the mode's time allowance on it. The work is only started once the signal is known to be live, and
+ * its late settling is always caught, so a call that is given up on leaves nothing unhandled behind.
+ */
+function withTimeout(start: () => Promise<SeedAudioResult>, ms: number, signal: AbortSignal): Promise<SeedAudioResult> {
+  if (signal.aborted) return Promise.reject(new SeedAudioError('timeout', '已取消。'));
+  return new Promise<SeedAudioResult>((resolve, reject) => {
+    let settled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const finish = (settle: () => void) => {
+      if (settled) return;
+      settled = true;
+      if (timer !== undefined) clearTimeout(timer);
       signal.removeEventListener('abort', onAbort);
-      reject(new SeedAudioError('timeout', `超过 ${Math.round(ms / 1000)} 秒没有应答。`, 408));
-    }, ms);
-    const onAbort = () => {
-      clearTimeout(timer);
-      reject(new SeedAudioError('timeout', '已取消。'));
+      settle();
     };
+    const onAbort = () => finish(() => reject(new SeedAudioError('timeout', '已取消。')));
+    timer = setTimeout(
+      () => finish(() => reject(new SeedAudioError('timeout', `超过 ${Math.round(ms / 1000)} 秒没有应答。`, 408))),
+      ms,
+    );
     signal.addEventListener('abort', onAbort, { once: true });
-    work.then(
-      (value) => { clearTimeout(timer); signal.removeEventListener('abort', onAbort); resolve(value); },
-      (cause: unknown) => { clearTimeout(timer); signal.removeEventListener('abort', onAbort); reject(cause); },
+    start().then(
+      (value) => finish(() => resolve(value)),
+      (cause: unknown) => finish(() => reject(cause)),
     );
   });
 }
