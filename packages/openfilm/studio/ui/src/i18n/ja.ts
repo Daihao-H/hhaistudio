@@ -4518,6 +4518,16 @@ export const ja: Words = {
   /* SeedAudio の生成パネル（components/audio-gen/SeedAudioGenPanel.tsx） */
   audioGen: {
     title: 'SeedAudio 音声生成',
+    entry: 'AI 音声生成',
+    queue: 'タスクキュー',
+    cancelTask: 'キャンセル',
+    task: {
+      pending: '待機中',
+      running: '生成中',
+      done: '完了',
+      error: '失敗',
+      canceled: 'キャンセル済み',
+    },
     close: '閉じる',
     unsaved: 'まだ処理していない生成結果があります。閉じますか？',
     discard: '破棄する',

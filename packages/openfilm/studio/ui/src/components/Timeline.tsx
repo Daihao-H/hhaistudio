@@ -228,6 +228,12 @@ import { CategoryIcon } from './library/icons';
 import { cutNear, TRANSFORM_KINDS, transitionSpan, type CutRef, type FilmTransition, type TransitionAsk, type TransitionKind } from '@/lib/transitions';
 import { discOpens, emptySpaceIntent, gestureModsOf, gestureOnPress } from '@/lib/gesture-intent';
 import type { ClipCommandDeps } from '@/lib/clip-commands';
+import { useAudioNodeToolbar } from '@/lib/audio-node/audio-toolbar-store.ts';
+import { useSeedAudioPanel } from '@/lib/audio-node/seed-audio-panel-store.ts';
+import { parseAudioMeta } from '@/lib/audio-node/audio-node-meta.ts';
+import type { ToolbarContext } from '@/lib/audio-node/audio-node-actions.ts';
+import { AudioNodeToolbarHost, type AudioClipFacts } from './audio-node/AudioNodeToolbarHost.tsx';
+import type { AnchorLookup } from './audio-node/useAudioNodeAnchor.ts';
 
 /** Track head column: kind badge + lock + hide + original sound. */
 const HEAD_W = 108;
@@ -249,6 +255,14 @@ const RIPPLE_WAIT_MS = 1000;
 const PLAYHEAD_GRAB_PX = 4;
 /** A right press dragged this far (either way) pans the track area instead of opening a menu. */
 const PAN_THRESHOLD_PX = 4;
+/** Two clicks on the same audio clip within this are one double-click (SPEC §1). */
+const AUDIO_DOUBLE_CLICK_MS = 250;
+/**
+ * How long the toolbar's showing is held back after a single click. SPEC §15.1 gives it 300 ms to appear and
+ * §15.4 asks for no flash on a double-click; showing it at once would flash it for the whole window between
+ * the two clicks, so it waits just long enough for the second one to take it away.
+ */
+const AUDIO_TOOLBAR_DELAY_MS = 180;
 /** How near the window's edge the clip disc's centre may sit: its radius plus a little air. */
 const DISC_EDGE = 112;
 /* the key the ruler refers time with, the one a box is drawn with on the picture (FilmStageSelect): ⌘ on a Mac (its
@@ -612,6 +626,14 @@ function trackKindHeight(kind: string): number {
 
 function laneKindForHint(kind: string): 'visual' | 'audio' {
   return kind === 'voice' || kind === 'sfx' || kind === 'music' || kind === 'audio' ? 'audio' : 'visual';
+}
+
+/**
+ * The audio clips of the timeline: a sound of its own (voice / sfx / music). These are the clips the audio
+ * module's floating toolbar belongs to; a picture clip, a caption or a page is none of its business.
+ */
+function isAudioKind(kind: TimelineBlock['kind']): boolean {
+  return kind === 'voice' || kind === 'sfx' || kind === 'music';
 }
 
 /**
@@ -1564,6 +1586,141 @@ export const Timeline = React.memo(function Timeline({
     }, 150);
     return () => clearTimeout(timer);
   }, [onViewChange, view.left, view.width, pxPerMs]);
+
+  /* ── the audio node's floating toolbar (SPEC §1) ──
+     A single click on an audio clip picks it and floats the toolbar over it at once; a second click inside
+     the double-click window opens the SeedAudio panel instead, and the toolbar goes with it. The window and
+     the decision live here, in one place, and they are read from the pointer's own down and up: a drag of
+     more than the threshold is neither a click nor a double-click. */
+  /** The click before this one, for the double-click window (SPEC §1). */
+  const audioClick = React.useRef<{ id: string; at: number } | null>(null);
+  /** The toolbar's showing, held back so a double-click can take it away before it is ever drawn. */
+  const audioShow = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+  const cancelAudioShow = React.useCallback(() => {
+    if (audioShow.current === null) return;
+    clearTimeout(audioShow.current);
+    audioShow.current = null;
+  }, []);
+  /** Show the toolbar after the short wait, unless the panel has opened in the meantime. */
+  const scheduleAudioShow = React.useCallback(() => {
+    cancelAudioShow();
+    if (useSeedAudioPanel.getState().open) return;
+    audioShow.current = setTimeout(() => {
+      audioShow.current = null;
+      if (!useSeedAudioPanel.getState().open) useAudioNodeToolbar.getState().setVisible(true);
+    }, AUDIO_TOOLBAR_DELAY_MS);
+  }, [cancelAudioShow]);
+  /**
+   * A press on an audio clip: the click it may become decides between the toolbar and the panel. The pointer's
+   * own movement is watched here, so a drag is neither.
+   */
+  const watchAudioClick = React.useCallback((e: React.PointerEvent, block: TimelineBlock) => {
+    const fromX = e.clientX;
+    const fromY = e.clientY;
+    let moved = false;
+    const move = (ev: PointerEvent): void => {
+      if (Math.abs(ev.clientX - fromX) >= DRAG_THRESHOLD_PX
+        || Math.abs(ev.clientY - fromY) >= DRAG_THRESHOLD_PX) moved = true;
+    };
+    const up = (): void => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      /* a drag is not a click: nothing is opened, nothing is closed */
+      if (moved) return;
+      const now = Date.now();
+      const last = audioClick.current;
+      if (last && last.id === block.id && now - last.at <= AUDIO_DOUBLE_CLICK_MS) {
+        /* the second click of a double-click: the panel opens instead, filled in with the clip's own record */
+        audioClick.current = null;
+        cancelAudioShow();
+        const meta = parseAudioMeta(block.attrs);
+        useSeedAudioPanel.getState().openPanel(meta?.origin ?? null, block.clipId ?? block.id);
+        /* the panel and the toolbar are never both up (SPEC §0) */
+        useAudioNodeToolbar.getState().setVisible(false);
+        return;
+      }
+      audioClick.current = { id: block.id, at: now };
+      /* a single click: the toolbar floats over the clip that is now picked */
+      scheduleAudioShow();
+    };
+    window.addEventListener('pointermove', move, { passive: true });
+    window.addEventListener('pointerup', up);
+  }, [cancelAudioShow, scheduleAudioShow]);
+  /** The audio node's two levels go away together: the toolbar and the panel (SPEC §1). */
+  const closeAudioNode = React.useCallback(() => {
+    cancelAudioShow();
+    /* the panel may put the toolbar back as it closes, so it is taken down after it */
+    useSeedAudioPanel.getState().closePanel();
+    useAudioNodeToolbar.getState().setVisible(false);
+  }, [cancelAudioShow]);
+  /** The audio clips that are picked: the toolbar belongs to these alone. */
+  const audioPicked = React.useMemo(() => {
+    const wanted = new Set(selected);
+    const out: { block: TimelineBlock; track: TimelineTrack }[] = [];
+    for (const track of tracks) {
+      for (const block of track.blocks) {
+        if (wanted.has(block.id) && isAudioKind(block.kind)) out.push({ block, track });
+      }
+    }
+    return out;
+  }, [tracks, selected]);
+  const audioIds = React.useMemo(() => audioPicked.map((one) => one.block.id), [audioPicked]);
+  /* the toolbar follows the picked audio clips: a picture clip, or an empty selection, takes it away */
+  React.useLayoutEffect(() => {
+    const toolbar = useAudioNodeToolbar.getState();
+    toolbar.select(audioIds);
+    /* select() shows the bar at once; it is taken down again here and shown after the short wait instead, so
+       the second click of a double-click finds nothing to flash (SPEC §15.4) */
+    toolbar.setVisible(false);
+    if (audioIds.length) scheduleAudioShow();
+    return cancelAudioShow;
+  }, [audioIds, scheduleAudioShow, cancelAudioShow]);
+  /** The clip the toolbar floats over: the first picked audio clip. */
+  const audioAnchor = audioPicked[0] ?? null;
+  /** Where the toolbar finds the clip in the document (the way the clip disc finds it). */
+  const audioLookup = React.useMemo<AnchorLookup | null>(() => {
+    if (!audioAnchor) return null;
+    const id = audioAnchor.block.id;
+    return {
+      clip: () => {
+        const host = scrollRef.current;
+        if (!host) return null;
+        const escaped = typeof CSS === 'undefined' ? id.replace(/"/g, '\\"') : CSS.escape(id);
+        const el = host.querySelector(`[data-block-id="${escaped}"]`);
+        return el instanceof HTMLElement ? el : null;
+      },
+      scroller: () => scrollRef.current,
+    };
+  }, [audioAnchor]);
+  /** The clip's own facts, for the popovers. */
+  const audioFacts = React.useMemo<AudioClipFacts | null>(() => {
+    const block = audioAnchor?.block;
+    if (!block) return null;
+    return {
+      id: block.id,
+      seconds: Math.max(0, (block.endMs - block.startMs) / 1000),
+      speed: block.speed ?? 1,
+      startSec: block.startMs / 1000,
+      endSec: block.endMs / 1000,
+    };
+  }, [audioAnchor]);
+  /** The clips to the right of it on the same track (变速's conflict count). */
+  const audioNeighbours = React.useMemo(() => {
+    if (!audioAnchor) return [];
+    const block = audioAnchor.block;
+    return audioAnchor.track.blocks
+      .filter((one) => one.id !== block.id && one.startMs >= block.endMs)
+      .map((one) => ({ startSec: one.startMs / 1000, endSec: one.endMs / 1000 }));
+  }, [audioAnchor]);
+  /** What can be done right now (SPEC §5). */
+  const audioContext = React.useMemo<ToolbarContext>(() => ({
+    count: audioPicked.length,
+    locked: audioPicked.some((one) => one.track.locked === true),
+    missing: Boolean(audioAnchor && !audioAnchor.block.src),
+    cachedWave: false,
+  }), [audioPicked, audioAnchor]);
+  /** The view the toolbar is measured against: it moves when the view does (as the clip disc's does). */
+  const audioAnchorKey = `${view.left}:${view.width}:${pxPerMs}:${audioAnchor?.block.id ?? ''}`;
   /*
    * Rows are centered vertically: a few rows pinned to the top of a tall pane leave a meaningless empty half. Heights
    * are computed from constants, not measured (measuring costs a render, right when the rows appear).
@@ -4336,6 +4493,9 @@ const headElements = React.useMemo(() => new Map<string, { pose: string; node: R
                   if (mode === 'razor' || mode === 'brush' || mode === 'pen') return;
                   /* a compound clip opens: its own film, edited as any (a breadcrumb leads back) */
                   if (compound && onEnterCompound) { e.stopPropagation(); onEnterCompound(block); return; }
+                  /* an audio clip opens the SeedAudio panel instead (SPEC §1): the click that made this
+                     double-click has already opened it, and the source monitor is not its place */
+                  if (isAudioKind(block.kind)) return;
                   /* any other clip opens its media in the source monitor, the part it uses marked (I / O) */
                   if (!block.src) return;
                   e.stopPropagation();
@@ -4435,6 +4595,8 @@ const headElements = React.useMemo(() => new Map<string, { pose: string; node: R
                   }
                   if (gesture === 'keyframe' || gesture === 'paint') return;
                   if (gesture !== 'move') return;
+                  /* an audio clip: the press may become a click, and a click is what opens the toolbar or the panel */
+                  if (isAudioKind(block.kind)) watchAudioClick(e, block);
                   if (!inGroup) setSelected(own);
                   /* in a group: select it alone or drag the group — known on release */
                   if (inGroup) collapseIfClick(e, block.id);
@@ -4444,6 +4606,8 @@ const headElements = React.useMemo(() => new Map<string, { pose: string; node: R
                 }}
                 onContextMenu={(e) => {
                   if (mode === 'brush') { e.preventDefault(); return; }
+                  /* a right click takes the audio node's two levels away, and the clip's menu comes as it does (SPEC §1) */
+                  closeAudioNode();
                   openBlockMenu(e, block);
                 }}
                 onPointerEnter={() => { hoverBlockRef.current?.(block); setPointedBlock(block.id); }}
@@ -5855,6 +6019,8 @@ const headElements = React.useMemo(() => new Map<string, { pose: string; node: R
             onScroll={onScroll}
             onContextMenu={(e) => {
               if (mode === 'brush' || mode === 'pen') { e.preventDefault(); return; }
+              /* a right click takes the audio node's two levels away, wherever it lands in the track area (SPEC §1) */
+              closeAudioNode();
               if (onOrganizeTracks && hasLanes) openLaneMenu(e, null);
             }}
             /* capture phase: a press on the playhead line goes to the scrub before clips and marquee (grabPlayhead);
@@ -6252,6 +6418,15 @@ const headElements = React.useMemo(() => new Map<string, { pose: string; node: R
           onClose={closeDisc}
         />
       ) : null}
+      {/* the audio node's floating toolbar, over the picked audio clip (SPEC §1); it is drawn outside the
+          timeline's own box, so it is not clipped by it and not under the panes around it */}
+      <AudioNodeToolbarHost
+        lookup={audioLookup}
+        anchorKey={audioAnchorKey}
+        context={audioContext}
+        clip={audioFacts}
+        neighbours={audioNeighbours}
+      />
       <Toast toast={toast.current} />
     </div>
   );

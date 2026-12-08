@@ -4514,6 +4514,16 @@ export const ko: Words = {
   /* SeedAudio 생성 패널 (components/audio-gen/SeedAudioGenPanel.tsx) */
   audioGen: {
     title: 'SeedAudio 오디오 생성',
+    entry: 'AI 오디오 생성',
+    queue: '작업 대기열',
+    cancelTask: '취소',
+    task: {
+      pending: '대기 중',
+      running: '생성 중',
+      done: '완료',
+      error: '실패',
+      canceled: '취소됨',
+    },
     close: '닫기',
     unsaved: '아직 처리하지 않은 생성 결과가 있습니다. 닫을까요?',
     discard: '버리기',

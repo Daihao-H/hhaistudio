@@ -272,3 +272,9 @@ export class AudioTaskQueue {
     for (const fn of [...this.listeners]) fn();
   }
 }
+
+/**
+ * The queue the app uses. One instance, so a job submitted from the panel and one submitted from the toolbar
+ * wait for the same two slots — a test makes its own instead, with its own clock.
+ */
+export const audioTaskQueue = new AudioTaskQueue();

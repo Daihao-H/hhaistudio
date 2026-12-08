@@ -10,7 +10,7 @@ import * as React from 'react';
 import { afterPaintIdle } from '@/lib/after-paint-idle';
 import { loadCanvas } from './canvas/load';
 import { CanvasLoading } from './canvas/CanvasLoading';
-import { Activity, ArrowLeft, AudioLines, BookmarkPlus, ClipboardCopy, ClipboardPaste, Columns2, FolderOpen, Layers, LayoutGrid, MessageSquarePlus, MonitorDown, MonitorUp, PictureInPicture2, Settings2, TriangleAlert, Upload, Waves } from 'lucide-react';
+import { Activity, ArrowLeft, AudioLines, BookmarkPlus, ClipboardCopy, ClipboardPaste, Columns2, FolderOpen, Layers, LayoutGrid, MessageSquarePlus, MonitorDown, MonitorUp, PictureInPicture2, Settings2, Sparkles, TriangleAlert, Upload, Waves } from 'lucide-react';
 import { applyOps } from '../../../server/ops.mjs';
 import { readMotion, withPreset } from '../../../../src/clip-motion.mjs';
 import { PARTS, compoundFolder, compoundOf, dissolvedOf, srcInto, srcOutOf } from '../../../server/compound.mjs';
@@ -52,6 +52,8 @@ import { NO_SOURCE_PATCH, patchRoleOf, patchTargetOf, type PatchTrack, type Sour
 import { BUILT_IN, TEXT_COMPONENT, builtInItem, cutTrack, cutsOf, defaultTextWords, fromLibrary, isLibraryClip, isTextClip, libraryItemOfClip, libraryBox, libraryDragItem, libraryUrl, nameOf, onCut, pageUrl, placedGroup, useLibraryIndex, withLook, withRootVars, type LibraryItem } from '@/lib/library';
 import { LibraryDrawer, type LibraryActions, type MusicWorkbenchRequest, type SkillsRequest } from '@/components/library/LibraryDrawer';
 import { AIPage } from '@/components/ai/AIPage';
+import { SeedAudioPanelHost } from '@/components/audio-node/SeedAudioPanelHost.tsx';
+import { useSeedAudioPanel } from '@/lib/audio-node/seed-audio-panel-store.ts';
 import { SfxMatchPopover } from '@/components/library/SfxMatchPopover';
 import type { AudioMade } from '@/components/library/audio/AudioWorkbench';
 import { fileUrl, libraryPage, matchSfx, type SfxAsset } from '@/components/library/sfx/lib/api';
@@ -1175,6 +1177,8 @@ export function ProjectView({ projectId, onProject, onLeave }: {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [timelineTracks, selectedKeys]);
   const selectedIds = React.useMemo(() => selectedBlocks.map((b) => b.id), [selectedBlocks]);
+  /** The SeedAudio panel, opened with no clip of its own: the audio page's own fixed entry (SPEC §1). */
+  const openSeedAudioPanel = useSeedAudioPanel((s) => s.openPanel);
   /**
    * M3-8 示波器的来源：播放头下的一段画面，读的是**播放器此刻显示的那一帧**（`scopeFrameMs` → `compareFrameMs`，变速与曲线都算在内），
    * 以及**播放器此刻画在它上面的样子**（`paintedLookOf`）：手里那段片段的效果链，或对比切到「调色前」时片段自己的
@@ -6128,6 +6132,16 @@ export function ProjectView({ projectId, onProject, onLeave }: {
               ) : null}
               {/* The AI page is one of the workspace pages now (方案一 §〇 C01): its switch is in the tab list above,
                   the same kind of switch the Canvas is — so it has exactly one entry, not a button of its own too. */}
+              {/* the audio page's own entry to the SeedAudio panel: it opens with no clip of its own (SPEC §1) */}
+              {workspacePage === 'audio' ? (
+                <button type="button" data-audio-node-generate=""
+                  title={t('audioGen.entry')} aria-label={t('audioGen.entry')}
+                  onClick={() => openSeedAudioPanel()}
+                  className="flex h-[26px] shrink-0 items-center gap-1.5 rounded-md px-2 text-[12px] font-medium text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)] focus-visible:ring-1 focus-visible:ring-[var(--accent)]">
+                  <Sparkles size={13} />
+                  {t('audioGen.entry')}
+                </button>
+              ) : null}
               {workspacePage === 'audio' && canPopOut() ? (
                 <button type="button" title={t('workspacePages.popoutLibrary')} aria-label={t('workspacePages.popoutLibrary')}
                   onClick={() => openSatellite(projectId, 'library')}
@@ -6875,6 +6889,8 @@ export function ProjectView({ projectId, onProject, onLeave }: {
         />
       </React.Suspense>
       <PasteAttrsDialog attrs={pasteAttrsOpen ? copiedAttrs : null} onPaste={doPasteAttrs} onCancel={() => setPasteAttrsOpen(false)} />
+      {/* the SeedAudio generation panel, over the workspace (it draws itself on the document) */}
+      <SeedAudioPanelHost />
       {separationAsk && loaded?.project?.path ? (
         <SeparateDialog project={loaded.project.path} rel={separationAsk.rel} title={separationAsk.title}
           onClose={() => setSeparationAsk(null)}

@@ -33,6 +33,8 @@ export interface SeedAudioGenPanelProps {
   preview?: { path: string; duration: number } | null;
   /** Whether a finished sound is still waiting to be dealt with (it asks before closing). */
   unsaved?: boolean;
+  /** Stop a job that is waiting or running; the queue list offers it beside each of them. */
+  onCancelTask?(id: string): void;
   /** How long the chosen reference sound is, when it is known. */
   referenceSeconds?: number;
 }
@@ -44,7 +46,7 @@ const STATUS_DOT: Record<'ok' | 'degraded' | 'down', string> = {
 };
 
 export function SeedAudioGenPanel({
-  models, onGenerate, preview, unsaved = false, referenceSeconds,
+  models, onGenerate, preview, unsaved = false, referenceSeconds, onCancelTask,
 }: SeedAudioGenPanelProps) {
   const t = useT();
   const panel = useSeedAudioPanel;
@@ -69,6 +71,7 @@ export function SeedAudioGenPanel({
 
   const [confirmClose, setConfirmClose] = React.useState(false);
   const [showAdvanced, setShowAdvanced] = React.useState(false);
+  const [queueOpen, setQueueOpen] = React.useState(false);
 
   const built = React.useMemo(
     () => buildRequest({ mode, forms, smart, sampleRate, referenceSeconds }),
@@ -108,7 +111,7 @@ export function SeedAudioGenPanel({
         role="dialog"
         aria-modal="true"
         aria-label={t('audioGen.title')}
-        className="flex h-[560px] min-h-[480px] w-[880px] min-w-[720px] max-w-[96vw] flex-col overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--bg-topbar-popover)] shadow-[var(--shadow-lg)]"
+        className="relative flex h-[560px] min-h-[480px] w-[880px] min-w-[720px] max-w-[96vw] flex-col overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--bg-topbar-popover)] shadow-[var(--shadow-lg)]"
       >
         <header className="flex shrink-0 items-center gap-2 border-b border-[var(--border)] px-3 py-2.5">
           <Sparkles size={16} className="shrink-0 text-[var(--accent)]" />
@@ -321,14 +324,58 @@ export function SeedAudioGenPanel({
           </section>
         </div>
 
+        {queueOpen ? (
+          <div
+            role="region"
+            aria-label={t('audioGen.queue')}
+            data-seedaudio-queue=""
+            className="absolute bottom-[46px] left-3 right-3 z-10 max-h-[220px] overflow-y-auto rounded-lg border border-[var(--border)] bg-[var(--bg-raised)] p-2 shadow-[var(--shadow-lg)]"
+          >
+            <p className="mb-1 text-[11.5px] font-medium text-[var(--text-faint)]">{t('audioGen.queue')}</p>
+            {tasks.length ? (
+              <ul className="flex flex-col gap-1">
+                {tasks.map((one: AudioTask) => {
+                  const live = one.state === 'pending' || one.state === 'running';
+                  return (
+                    <li key={one.id} className="flex items-center gap-2 text-[11.5px] text-[var(--text-muted)]">
+                      <span className="min-w-0 flex-1 truncate">{one.label}</span>
+                      <span className="shrink-0 text-[var(--text-faint)]">
+                        {t(`audioGen.task.${one.state}`)}
+                        {one.state === 'running' ? ` ${Math.round(one.progress * 100)}%` : ''}
+                      </span>
+                      {live && onCancelTask ? (
+                        <button
+                          type="button"
+                          onClick={() => onCancelTask(one.id)}
+                          aria-label={`${t('audioGen.cancelTask')} — ${one.label}`}
+                          className="shrink-0 rounded px-1.5 py-0.5 text-[11.5px] text-[var(--err)] hover:bg-[var(--bg-hover)]"
+                        >
+                          {t('audioGen.cancelTask')}
+                        </button>
+                      ) : null}
+                    </li>
+                  );
+                })}
+              </ul>
+            ) : (
+              <p className="text-[11.5px] text-[var(--text-faint)]">{t('audioGen.idle')}</p>
+            )}
+          </div>
+        ) : null}
+
         <footer className="flex shrink-0 items-center gap-3 border-t border-[var(--border)] px-3 py-2">
           <span className="flex items-center gap-1.5 text-[11.5px] text-[var(--text-muted)]">
             <span aria-hidden="true" className={`h-2 w-2 rounded-full ${STATUS_DOT[apiStatus]}`} />
             <span>{t(`audioGen.status.${apiStatus}`)}</span>
           </span>
-          <span className="min-w-0 flex-1 truncate text-[11.5px] text-[var(--text-faint)]">
+          <button
+            type="button"
+            aria-expanded={queueOpen || undefined}
+            onClick={() => setQueueOpen((open2) => !open2)}
+            className="min-w-0 flex-1 truncate rounded px-1 py-0.5 text-left text-[11.5px] text-[var(--text-faint)] hover:bg-[var(--bg-hover)]"
+          >
             {running.length ? t('audioGen.queued').replace('{n}', String(running.length)) : t('audioGen.idle')}
-          </span>
+          </button>
           {problem ? <span role="alert" className="text-[11.5px] text-[var(--err)]">{problem}</span> : null}
           <button
             type="button"

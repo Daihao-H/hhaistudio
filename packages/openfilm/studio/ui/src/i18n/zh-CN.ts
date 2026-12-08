@@ -4960,6 +4960,16 @@ export const zhCN: Words = {
   /* SeedAudio 生成面板（components/audio-gen/SeedAudioGenPanel.tsx） */
   audioGen: {
     title: 'SeedAudio 音频生成',
+    entry: 'AI 音频生成',
+    queue: '任务队列',
+    cancelTask: '取消',
+    task: {
+      pending: '排队中',
+      running: '生成中',
+      done: '已完成',
+      error: '失败',
+      canceled: '已取消',
+    },
     close: '关闭',
     unsaved: '还有生成结果没处理，确定关闭吗？',
     discard: '放弃',

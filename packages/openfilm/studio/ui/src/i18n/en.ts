@@ -4968,6 +4968,16 @@ export const en = {
   /* The SeedAudio generation panel (components/audio-gen/SeedAudioGenPanel.tsx) */
   audioGen: {
     title: 'SeedAudio audio generation',
+    entry: 'AI audio generation',
+    queue: 'Task queue',
+    cancelTask: 'Cancel',
+    task: {
+      pending: 'Waiting',
+      running: 'Running',
+      done: 'Done',
+      error: 'Failed',
+      canceled: 'Cancelled',
+    },
     close: 'Close',
     unsaved: 'There are generated results you have not dealt with. Close anyway?',
     discard: 'Discard',

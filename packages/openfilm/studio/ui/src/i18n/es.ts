@@ -4518,6 +4518,16 @@ export const es: Words = {
   /* El panel de generación de SeedAudio (components/audio-gen/SeedAudioGenPanel.tsx) */
   audioGen: {
     title: 'Generación de audio de SeedAudio',
+    entry: 'Generación de audio con IA',
+    queue: 'Cola de tareas',
+    cancelTask: 'Cancelar',
+    task: {
+      pending: 'En espera',
+      running: 'Generando',
+      done: 'Hecho',
+      error: 'Falló',
+      canceled: 'Cancelada',
+    },
     close: 'Cerrar',
     unsaved: 'Hay resultados generados sin resolver. ¿Cerrar de todos modos?',
     discard: 'Descartar',
