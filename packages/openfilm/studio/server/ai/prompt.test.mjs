@@ -104,6 +104,22 @@ test('没配模型的时候，如实报错，不把原文还回来', async () =>
   assert.equal(calls.length, 0, '没有模型，就一次也不该去问服务');
 });
 
+test('音频那一档也是认的：页面上第三个 tab 就是它', async () => {
+  const { calls, fetchImpl } = spy();
+  const deps = { prefs: prefsOf({ promptAssistant: { optimize: JSON.stringify({ provider: 'openai', modelId: 'gpt-4o-mini' }) } }), keys: keysOf('sk-test'), fetchImpl };
+  /* audio（页面的 MediaKind）要认；music 是它的别名，也要认 */
+  for (const media of ['audio', 'music']) {
+    const done = await call(deps, 'POST', 'prompt/optimize', { text: 'a cat', media });
+    assert.equal(done.status, 200, media);
+    assert.equal(done.body.text, '改写之后的提示词', media);
+  }
+  assert.equal(calls.length, 2);
+  /* 不认的还是不认 */
+  const wrong = await call(deps, 'POST', 'prompt/optimize', { text: 'a cat', media: 'nonsense' });
+  assert.equal(wrong.status, 400);
+  assert.equal(wrong.error?.extra?.code, 'bad-request');
+});
+
 test('配好了的服务是真的被问到的，答回来的话带着它来自哪个服务', async () => {
   const { calls, fetchImpl } = spy();
   const deps = { prefs: prefsOf({ promptAssistant: { optimize: JSON.stringify({ provider: 'openai', modelId: 'gpt-4o-mini' }) } }), keys: keysOf('sk-test'), fetchImpl };

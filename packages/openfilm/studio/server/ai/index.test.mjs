@@ -69,7 +69,12 @@ test('a run is prepared, confirmed once, and its tasks are told of as queued', a
     assert.deepEqual([again.status, again.body.code], [410, 'token-unknown'], 'the token is spent');
 
     const listed = await call(w.ai, 'GET', 'tasks?projectId=p1');
-    assert.deepEqual(listed.body.tasks.map((/** @type {any} */ one) => one.taskId), made.body.taskIds);
+    /* 列出来的是最新的在前（tasks.list 的契约），而 taskIds 是做出来的顺序：
+       两者在同一毫秒里可能一样，跨一毫秒就反过来。所以这里比的是那两张卡，不比它们的先后。 */
+    assert.deepEqual(
+      listed.body.tasks.map((/** @type {any} */ one) => one.taskId).sort(),
+      [...made.body.taskIds].sort(),
+    );
     assert.equal((await call(w.ai, 'GET', `tasks/${made.body.taskId}`)).body.taskId, made.body.taskId);
     assert.deepEqual(await call(w.ai, 'GET', 'tasks/nope'), { status: 404, body: { error: 'no such task', code: 'no-task' } });
     assert.deepEqual((await call(w.ai, 'GET', 'tasks?projectId=p2')).body.tasks, []);
@@ -476,5 +481,31 @@ test('a run can be asked again: a new task, made of the old one, and the engine 
     /* without inputs there is nothing to run */
     assert.deepEqual((await call(w.ai, 'POST', `tasks/${made.body.taskId}/retry`, {})).body.code, 'bad-request');
     assert.deepEqual((await call(w.ai, 'POST', 'tasks/nope/retry', { inputs: { prompt: 'x' } })).body.code, 'no-task');
+  } finally { w.close(); }
+});
+
+test('a card that is not there is refused when the run is prepared, not when it is run', async () => {
+  const w = world({ workflow: async (_root, id) => (id === 'krea2' ? { id: 'krea2' } : null) });
+  try {
+    /* 拼错的卡 id：在这里就被拒，不会先发一个 token */
+    const wrong = await call(w.ai, 'POST', 'workflows/does-not-exist/prepare', { projectId: 'p1', tabId: 'tab-a', inputs: { prompt: 'a fox' } });
+    assert.equal(wrong.status, 404);
+    assert.equal(wrong.body.code, 'no-workflow');
+    assert.equal(w.ai.tokens.size(), 0, 'and no token was handed out');
+    /* 真的有的卡：照旧 */
+    assert.equal((await prepare(w.ai)).status, 200);
+  } finally { w.close(); }
+});
+
+test('which platforms can run here is asked for and answered: the engine says which, and why not', async () => {
+  const w = world({ describe: (platform) => ({ platform, name: platform, connected: platform === 'local-comfyui', kinds: platform === 'local-comfyui' ? ['image'] : [], reason: platform === 'local-comfyui' ? '' : '这个平台还没有接入。' }) });
+  try {
+    const said = await call(w.ai, 'GET', 'platforms');
+    assert.equal(said.status, 200);
+    assert.equal(said.body.platforms.length, 4, 'the four platforms the contract has');
+    assert.deepEqual(said.body.platforms.map((/** @type {any} */ one) => [one.platform, one.connected]), [
+      ['local-comfyui', true], ['comfyui-mirror', false], ['runninghub-cn', false], ['runninghub-global', false],
+    ]);
+    assert.match(said.body.platforms[1].reason, /还没有接入/, 'and it says why the other one cannot');
   } finally { w.close(); }
 });

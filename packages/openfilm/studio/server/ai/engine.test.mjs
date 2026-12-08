@@ -170,6 +170,25 @@ test('a card the engine does not know what it makes is refused, and says so', as
   } finally { w.close(); }
 });
 
+test('a workflow the person imported runs: the engine reads its card back out of the project', async () => {
+  const w = world();
+  try {
+    /* 导入一张卡：它在项目里，内置表里没有 */
+    const imported = await call(w.ai, 'POST', 'workflows/import', { projectId: 'p1', json: { nodes: [] }, category: 'custom', media: 'image' });
+    assert.equal(imported.status, 200);
+    const id = /** @type {any} */ (imported.body.workflow).id;
+    assert.match(id, /^custom:[a-f0-9]{4,}$/);
+    /* 它跑得起来：引擎从项目里读回这张卡，知道它是画面的 */
+    const ready = await prepare(w.ai, id, { prompt: 'a fox' });
+    assert.equal(ready.status, 200);
+    const made = await call(w.ai, 'POST', 'generate', { token: ready.body.token, projectId: 'p1', tabId: 'tab-a', inputs: { prompt: 'a fox' } });
+    await until(() => w.ai.tasks.get(made.body.taskId)?.state === 'done');
+    const task = w.ai.tasks.get(made.body.taskId);
+    assert.equal(task?.state, 'done', `the imported card ran: ${task?.error ?? ''}`);
+    assert.match(/** @type {string} */ (task?.resultPaths?.[0]), /^assets\/image\//);
+  } finally { w.close(); }
+});
+
 test('a machine without ComfyUI is told so, and the task fails with that reason', async () => {
   const w = world({ moss: { mossFound: () => false } });
   try {

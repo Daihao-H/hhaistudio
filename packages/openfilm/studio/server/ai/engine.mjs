@@ -32,7 +32,7 @@ import { isAbsolute, join } from 'node:path';
 import { MAX_PIXELS, MAX_SIDE as IMAGE_MAX_SIDE, sizeOk as imageSizeOk } from '../../../src/local-image-engines.mjs';
 import { CONTEXT_WINDOW_FRAMES, MAX_FRAMES, VIDEO_LONG_SIDES, sizeForFrames, snapFrames } from '../../../src/local-video-engines.mjs';
 import { HttpError } from '../http.mjs';
-import { BUILTIN_WORKFLOWS } from './workflows.mjs';
+import { BUILTIN_WORKFLOWS, workflowById } from './workflows.mjs';
 
 /** @typedef {import('./types.mjs').AITask} AITask */
 /** @typedef {import('./types.mjs').AIChannel} AIChannel */
@@ -203,7 +203,10 @@ export function createEngine({ ai = {}, project, moss = {}, local = {} } = {}) {
    */
   const submit = async ({ task, inputs, refs, seed, index }) => {
     const platform = String(task.channel ?? '');
-    const card = BUILTIN_WORKFLOWS.find((one) => one.id === task.workflowId);
+    /* 这一张卡做什么：内置的表里没有导入的卡，所以导入的那张要从项目里读回来
+     * （ai/workflows.mjs 的 workflowById）——不然导入的工作流就永远跑不起来 */
+    const card = BUILTIN_WORKFLOWS.find((one) => one.id === task.workflowId)
+      ?? (await workflowById(await rootOf(task.projectId), task.workflowId).catch(() => null));
     const make = text(inputs?.make) || text(inputs?.verb);
     const media = MEDIA_OF_MAKE[make] || text(inputs?.media) || card?.media || '';
     if (CLOUD.includes(/** @type {AIPlatform} */ (platform))) {

@@ -88,6 +88,7 @@ import { copyBoardInto, projectTemplatesRoute, templatesRoute } from './canvas-t
 import { canvasMadeRoute } from './canvas-history.mjs';
 import { createAI } from './ai/index.mjs';
 import { createEngine } from './ai/engine.mjs';
+import { workflowById } from './ai/workflows.mjs';
 import { promptsRoute } from './prompts.mjs';
 import { charactersRoute, projectCharactersRoute } from './canvas-characters.mjs';
 import { transitionPageRoutes } from './transition-pages.mjs';
@@ -171,6 +172,8 @@ export async function startStudio({ port = 4748, key, openBrowser = systemBrowse
   const ai = createAI({
     emit: (root, event) => watchers.emit(root, event),
     project: (id) => projectById(id),
+    workflow: (root, workflowId) => workflowById(root, workflowId),
+    describe: (platform) => engine.describe(platform),
     submit: (run) => engine.submit(run),
     cancel: (taskId) => engine.cancel(taskId),
   });

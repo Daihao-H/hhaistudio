@@ -52,8 +52,14 @@ const SERVICES = /** @type {Record<string, { name: string, base: () => string, p
   local: { name: '本地服务', base: () => '', path: '/chat/completions', env: '', local: true },
 });
 
-/** 媒体的中文说法（写进提问里）。 */
-const MEDIA_NAMES = /** @type {Record<string, string>} */ ({ image: '图片', video: '视频', music: '音乐', other: '素材' });
+/**
+ * 媒体的说法（写进提问里）。
+ *
+ * 键与前端的 MediaKind 一样：`image | video | audio`（studio/ui/src/lib/ai-workflows.ts）。
+ * `music` 是它的一个别名：早期这里写的是 music，而页面那边是 audio，两边对不上，
+ * 音频那一档就永远被拒。`other` 是兜底（素材）。
+ */
+const MEDIA_NAMES = /** @type {Record<string, string>} */ ({ image: '图片', video: '视频', audio: '音频', music: '音频', other: '素材' });
 
 /** prefs 里一个槽最多能放多少字（prefs 自己的上限：prefsOf 的清洗只留 200 字以内的字符串）。 */
 const SLOT_MAX = 200;
@@ -287,9 +293,14 @@ function targetOf(config, slot) {
   const provider = own?.provider || (slot === 'vision' ? other?.provider : undefined);
   const modelId = own?.modelId || (slot === 'vision' ? other?.modelId : undefined);
   const baseUrl = own?.baseUrl || (slot === 'vision' ? other?.baseUrl : undefined);
-  if (!provider || !modelId) throw new HttpError(400, '提示词助手还没配模型：设置 → 提示词助手', { code: 'no-prompt-model' });
+  if (!provider) throw new HttpError(400, '提示词助手还没配模型：设置 → 提示词助手', { code: 'no-prompt-model' });
   const service = SERVICES[provider];
   if (!service) throw new HttpError(400, `不认识的服务 ${provider}`, { code: 'unknown-provider' });
+  /* 一个本地后端若自己没地址（ComfyUI 没有），又没有人为它配了地址：说清楚缺的是哪两样 */
+  if (service.local && !service.base() && !baseUrl && !modelId) {
+    throw new HttpError(400, `${provider}: 要它的地址与模型名（设置 → 提示词助手）`, { code: 'no-local-address' });
+  }
+  if (!modelId) throw new HttpError(400, '提示词助手还没配模型：设置 → 提示词助手', { code: 'no-prompt-model' });
   if (service.local && !baseUrl && !service.base()) throw new HttpError(400, `${provider}: 要它的地址（baseUrl）`, { code: 'bad-request' });
   return { provider, modelId, baseUrl: baseUrl ?? null };
 }

@@ -435,6 +435,26 @@ const readImported = async (root) => {
 };
 
 /**
+ * 一张卡：内置的，还是这个人导入的。
+ *
+ * 引擎（ai/engine.mjs）要靠它知道「这一张卡做什么」——内置表里没有导入的卡，
+ * 所以只查内置表的话，导入的工作流就永远跑不起来（引擎会说「这张卡要做什么，
+ * 没有说清楚」）。
+ *
+ * @param {string} root 项目的根
+ * @param {string} id 卡片的 id（内置的，或 `custom:<sha8>`）
+ * @returns {Promise<AIWorkflow | null>}
+ */
+export async function workflowById(root, id) {
+  const builtin = BUILTIN_WORKFLOWS.find((one) => one.id === id);
+  if (builtin) return builtin;
+  const wanted = String(id ?? '');
+  if (!wanted.startsWith('custom:')) return null;
+  const imported = await readImported(root);
+  return imported.find((one) => one.id === wanted) ?? null;
+}
+
+/**
  * The project that is open: the one opened last (the order studio.json keeps them in). Null when none is.
  * @returns {Promise<{ id: string, path: string } | null>}
  */

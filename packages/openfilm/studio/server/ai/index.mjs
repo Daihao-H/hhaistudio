@@ -51,6 +51,7 @@
  *   no-project      404  the project is not there (nothing is made, and a token is not spent)
  *   no-task         404  no such task
  *   no-such-api     404  not a route of this module
+ *   no-workflow     404  no such card (a workflow id that is not in the catalog and not imported)
  *   bad-request     400  a field a run needs is missing or is not what it must be
  *   bad-platform    400  prepare was asked for a platform Studio does not run on (AI_PLATFORMS: local-comfyui,
  *                        comfyui-mirror, runninghub-cn, runninghub-global). `studio-api` is an AIChannel the contract
@@ -107,6 +108,8 @@ const bad = (/** @type {string} */ message, /** @type {string} */ code = 'bad-re
  * @param {{
  *   emit?: (root: string, event: { type: 'ai-task', task: AITask } | { type: 'ai-made', made: object, taskId: string }) => void,
  *   project?: (id: string) => Promise<{ path: string } | null>,
+ *   workflow?: (root: string, workflowId: string) => Promise<unknown>,
+ *   describe?: (platform: string) => { platform: string, name: string, connected: boolean, kinds: string[], reason: string },
  *   submit?: (run: { task: AITask, inputs: Record<string, unknown>, refs: string[], seed: number, index: number }) => unknown,
  *   cancel?: (taskId: string) => unknown,
  *   now?: () => number,
@@ -114,7 +117,7 @@ const bad = (/** @type {string} */ message, /** @type {string} */ code = 'bad-re
  *   tasks?: ReturnType<typeof createTaskTable>,
  * }} [o]
  */
-export function createAI({ emit, project, submit, cancel, now = () => Date.now(), tokens = createTokenStore({ now }), tasks = createTaskTable({ now }) } = {}) {
+export function createAI({ emit, project, workflow, describe, submit, cancel, now = () => Date.now(), tokens = createTokenStore({ now }), tasks = createTaskTable({ now }) } = {}) {
   /** A page that went away must not fail a task. */
   const tell = (/** @type {string} */ root, /** @type {any} */ event) => { try { emit?.(root, event); } catch { /* nobody to tell */ } };
   /** The tasks whose results are landing in the project right now: nothing may cancel or end one meanwhile (settle). */
@@ -169,7 +172,12 @@ export function createAI({ emit, project, submit, cancel, now = () => Date.now()
     const asked = body.platform === undefined || body.platform === null ? 'local-comfyui' : body.platform;
     if (!AI_PLATFORMS.includes(/** @type {AIPlatform} */ (asked))) throw new HttpError(400, `not a platform Studio runs on: ${String(asked)}`, { code: 'bad-platform' });
     const platform = /** @type {AIPlatform} */ (asked);
-    await rootOf(projectId);
+    const root = await rootOf(projectId);
+    /* 这张卡得是真的：拼错的 id 就在这里被拒，而不是先发一个 token，到引擎那里才失败 */
+    if (workflow) {
+      const card = await workflow(root, workflowId).catch(() => null);
+      if (!card) throw new HttpError(404, '没有这张卡', { code: 'no-workflow' });
+    }
     const inputsHash = hashInputs(inputs);
     const refsHash = hashRefs(refs);
     const batch = deriveBatch({ fingerprint: `${workflowId}\n${projectId}\n${inputsHash}\n${refsHash}`, size: options.batchSize, seed: options.seed, seedStep: options.seedStep });
@@ -345,6 +353,12 @@ export function createAI({ emit, project, submit, cancel, now = () => Date.now()
     }
     if (rest[0] === 'generate' && rest.length === 1 && method === 'POST') {
       return json(res, 200, await generate(/** @type {Record<string, unknown>} */ ((await readJson(req)) ?? {})));
+    }
+    /* which platforms can run here, and which cannot: the engine says (ai/engine.mjs describe).
+     * without it the page cannot know a platform is out of reach until a run is submitted and fails. */
+    if (rest[0] === 'platforms' && rest.length === 1 && method === 'GET') {
+      const list = AI_PLATFORMS.map((one) => describe?.(one) ?? { platform: one, name: one, connected: false, kinds: [], reason: '这个平台的状态不知道。' });
+      return json(res, 200, { platforms: list });
     }
     /* the workflow catalog (方案一 组 A): what is neither a prepare nor a task is the catalog's */
     if (rest[0] === 'workflows') return workflowsRoute(req, res, rest, { project });
