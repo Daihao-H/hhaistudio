@@ -166,6 +166,21 @@ export declare function isStill(src: string): boolean;
 export declare function isPage(src: string): boolean;
 /** A clip's src as an address: its path with `%`, `#` and `?` escaped; a src with a scheme as written. */
 export declare function srcHref(src: string): string;
+/** The path a src attribute names: its escapes read (`%23` is `#`), a `%` that escapes nothing kept as it is. */
+export declare function srcPath(value: string): string;
+/** One mark of a film's markup: a start tag (with its attributes, in order), an end tag, a comment, a doctype or text. */
+export interface FilmMark {
+  type: 'open' | 'close' | 'comment' | 'doctype' | 'text';
+  /** The tag's name, in lower case; none for a comment, a doctype or text. */
+  name?: string;
+  /** A start tag's attributes, in the order they are written, each with its text as a browser reads it. */
+  attrs?: { name: string; value: string }[];
+  /** Where it is in the text. */
+  start: number;
+  end: number;
+}
+/** The markup of a film.html as a list of marks — the one reading of a film's file, shared by the gate and the export. */
+export declare function markup(text: string): FilmMark[];
 export declare function soundRole(src: string): 'voice' | 'music' | 'sfx';
 export declare function clipKind(src: unknown): FilmClipKind | null;
 export declare function hasPicture(src: unknown): boolean;

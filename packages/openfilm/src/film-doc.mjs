@@ -83,7 +83,7 @@ export function srcHref(src) {
 }
 
 /** The path a src attribute names: its escapes read (`%23` is `#`), a `%` that escapes nothing kept as it is. */
-function srcPath(value) {
+export function srcPath(value) {
   if (ADDRESS.test(value)) return value;
   return value.replace(/(?:%[0-9a-f]{2})+/gi, (m) => { try { return decodeURIComponent(m); } catch { return m; } });
 }
@@ -1102,9 +1102,10 @@ const escapeAttr = (v) => String(v).replace(/&/g, '&amp;').replace(/"/g, '&quot;
 /**
  * The markup of an HTML text, as a list: start tags (with their attributes, in order), end tags, comments and text,
  * each with where it is. The content of an element of RAW_TEXT is one text. Enough of HTML for a film's file: tags,
- * quoted and bare attribute values, comments, a doctype.
+ * quoted and bare attribute values, comments, a doctype. **One reading of the file's markup, shared**: the export
+ * reads a film's tags with it when the gate cannot read the document (studio/server/exports.mjs).
  */
-function markup(text) {
+export function markup(text) {
   const out = [];
   let i = 0;
   const textUpTo = (end) => { if (end > i) out.push({ type: 'text', start: i, end, text: text.slice(i, end) }); i = end; };

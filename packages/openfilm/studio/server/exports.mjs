@@ -87,7 +87,8 @@ import { isLoudness, LOUDNESS_RANGE } from '../../src/loudness.mjs';
 import { selectionClips } from '../../src/render-ranges.mjs';
 import { cropTimeRemap, normalizeTimeRemap, timeRemapDuration, timeRemapSourceRange } from '../../src/time-remap.mjs';
 import { filmVideos } from '../../src/seekable.mjs';
-import { FILM_FILE, clipFade, filmHtml, fittedFade, kindOf, pictureRect, readFilmFile } from '../../src/film-doc.mjs';
+import { FILM_FILE, clipFade, clipIdFor, filmHtml, fittedFade, kindOf, markup, pictureRect, readFilmFile, srcPath } from '../../src/film-doc.mjs';
+import { GRAPHIC_SCENE_ATTR, refusalText, sceneRefusals } from '../../src/graphic-scene.mjs';
 import { layerBlocks, rowBadges, trackKind } from './track-layout.mjs';
 import { fcpxmlDocument } from './fcpxml.mjs';
 import { markHevcStraightAlpha } from './hevc-alpha.mjs';
@@ -160,6 +161,128 @@ export class ExportError extends Error {
  * @param {{ effectId: string, note: string }[]} notes
  */
 const fxLogLines = (notes) => notes.map((n) => `! fx: ${n.effectId} — ${n.note} (not exported)`);
+
+/* ── the film's graphic scene (M5): what does not fit is refused before the export ── */
+
+/** The tags a clip of a film is written as (film-doc.mjs clipTag). */
+const CLIP_TAGS = new Set(['iframe', 'video', 'img', 'audio']);
+
+/**
+ * A clip's own list of entries, as the file writes it; undefined when the file's text does not read (the document's
+ * own path says what is wrong with it).
+ * @param {string | undefined} text
+ */
+const ownEntries = (text) => {
+  if (typeof text !== 'string' || !text.trim()) return undefined;
+  try {
+    const list = JSON.parse(text);
+    return Array.isArray(list) ? list : undefined;
+  } catch {
+    return undefined;
+  }
+};
+
+/**
+ * The clips of a film.html, in the order the file writes them: the id it gives each, the file it plays, the list of
+ * its own entries and the graphic scene it carries.
+ *
+ * **The file is read as markup, not through the document's gate.** A scene that does not fit is exactly what the
+ * export refuses, and a document that does not read (the gate refuses such a scene — src/film-doc.mjs) says nothing
+ * about which clip it was: there would be no clip to name. The markup is read by the document's own reader
+ * (`markup`, `srcPath` — the one reading of a film's file), so a clip is found where the gate finds it.
+ *
+ * @param {string} text the film's text
+ */
+function filmClips(text) {
+  /** @type {{ id: string, src: string, own: unknown[] | undefined, scene: string }[]} */
+  const clips = [];
+  for (const mark of markup(text)) {
+    if (mark.type !== 'open' || !CLIP_TAGS.has(mark.name ?? '')) continue;
+    const attrs = mark.attrs ?? [];
+    const attr = (/** @type {string} */ name) => attrs.find((one) => one.name === name)?.value ?? '';
+    clips.push({
+      id: attr('id'),
+      src: attr('src'),
+      own: ownEntries(attr('overrides')),
+      scene: attr(GRAPHIC_SCENE_ATTR),
+    });
+  }
+  /* the ids the document gives the clips that have none (film-doc.mjs fillClipIds) */
+  const taken = new Set(clips.filter((clip) => clip.id).map((clip) => clip.id));
+  for (const clip of clips) {
+    if (clip.id) continue;
+    const hash = clip.src.indexOf('#');
+    clip.id = clipIdFor(srcPath(hash < 0 ? clip.src : clip.src.slice(0, hash)), taken);
+    taken.add(clip.id);
+  }
+  return clips;
+}
+
+/**
+ * The clips of a document that carry a graphic scene: the id of each, the list of its own entries and the scene.
+ * @param {{ tracks?: { clips?: unknown[] }[] }} value the film's value, as readFilmFile gives it
+ */
+function clipsOf(value) {
+  return (value.tracks ?? []).flatMap((track) => track.clips ?? []).map((clip) => {
+    const one = /** @type {{ id?: string, overrides?: unknown, attrs?: Record<string, unknown> }} */ (clip);
+    const scene = one.attrs?.[GRAPHIC_SCENE_ATTR];
+    return {
+      id: one.id ?? '',
+      own: Array.isArray(one.overrides) ? one.overrides : undefined,
+      scene: typeof scene === 'string' ? scene : '',
+    };
+  });
+}
+
+/**
+ * The export is refused when the film's graphic scene does not fit the document (M5).
+ *
+ * **A refusal, not a warning**: a scene that does not fit is a picture that cannot be written whole, and a file that
+ * comes out without it says nothing of what is missing. The message is the refusal list itself — which clip, which
+ * layer, which property, how big it is, what the document takes and what to do about it — so the person can go and
+ * change it.
+ *
+ * **Two ways in, because the document does not read when a scene does not fit** (the gate in src/film-doc.mjs refuses
+ * it, and then the film's value is null): the clips of the document when it reads, and the clips of the file itself
+ * when it does not. What the gate said of the scenes is said with them — the file and the line — and is the third
+ * way in, the one that refuses when the export's own check found nothing.
+ *
+ * @param {string} root the project's folder
+ */
+function refuseScene(root) {
+  const file = join(root, FILM_FILE);
+  /* no film, or none that can be read: the export's own path says what is missing — this is not a new way to fail */
+  if (!existsSync(file)) return;
+  let text = '';
+  try { text = readFileSync(file, 'utf8'); } catch { return; }
+  const read = readFilmFile(text);
+  /* what the gate said of the scenes: the file and the line it is on, and the refusal in full */
+  const problems = read.problems.filter((problem) => problem.includes(GRAPHIC_SCENE_ATTR));
+  const clips = read.value ? clipsOf(read.value) : filmClips(text);
+  /** @type {string[]} */
+  const said = [];
+  for (const clip of clips) {
+    if (!clip.scene) continue;
+    const refusals = sceneRefusals(clip.scene, clip.own);
+    if (!refusals.length) continue;
+    said.push(`clip "${clip.id}":\n${refusals.map((one) => `  ${saidBy(one, problems)}`).join('\n')}`);
+  }
+  if (said.length) {
+    throw new ExportError(`the film has a graphic scene that does not fit the document, so this export is refused. Change it and export again:\n${said.join('\n')}`);
+  }
+  /* the gate's own refusals, when the export's own check found none: the film's own path would say "film.html has N
+     problems" and leave it at that */
+  if (problems.length) {
+    throw new ExportError(`the film has a graphic scene that does not fit the document, so this export is refused. Change it and export again:\n${problems.join('\n')}`);
+  }
+}
+
+/**
+ * What a refusal is said as: the gate's own line about it — the file and the line it is on, and the refusal in full
+ * — or the refusal itself when the gate said nothing of it.
+ * @param {import('../../src/graphic-scene.mjs').SceneRefusal} one @param {string[]} problems
+ */
+const saidBy = (one, problems) => problems.find((problem) => problem.includes(refusalText(one))) ?? refusalText(one);
 
 /* ── what this machine can encode ───────────────────────────────────────── */
 
@@ -637,8 +760,40 @@ async function clipFilm(root, clipId, { change = {}, doc = filmDoc(root) } = {})
   if (!track || !clip) throw new ExportError(`${FILM_FILE} has no clip "${clipId}"`);
   const dir = join(root, '.film', 'cache', 'export', `clip-${process.pid}-${randomBytes(4).toString('hex')}`);
   await mkdir(dir, { recursive: true });
-  await filmElsewhere(root, dir, clipFilmValue(doc, [{ clips: [{ ...clip, ...change, at: 0 }], ...(track.muted ? { muted: true } : {}) }]));
+  const next = { ...clip, ...change, at: 0 };
+  /* a list the export gives the clip is its own: the scene's order is re-pointed at it */
+  if (Array.isArray(change.overrides)) next.attrs = sceneAttrsFor(clip, change.overrides);
+  await filmElsewhere(root, dir, clipFilmValue(doc, [{ clips: [next], ...(track.muted ? { muted: true } : {}) }]));
   return { dir, stage: doc.stage, remove: () => tidy(dir) };
+}
+
+/**
+ * The attributes a clip carries when its `overrides` list is rewritten from its own: the scene's `keep` items count in
+ * the list the document holds, so a list the export builds itself (a fade put first, a fade left out) gets the scene's
+ * order re-pointed at it. The clip's own entry (its fades) paints nothing: a list that has none needs no place for it.
+ * An entry the new list does not hold stops the export — painting another entry in its place would be a picture the
+ * document does not say.
+ * @param {{ id?: string, overrides?: unknown, attrs?: Record<string, string> }} clip
+ * @param {unknown[]} to the list the clip is given
+ * @returns {Record<string, string> | undefined}
+ */
+export function sceneAttrsFor(clip, to) {
+  const text = clip.attrs?.[GRAPHIC_SCENE_ATTR];
+  if (typeof text !== 'string' || !text) return clip.attrs;
+  /** @type {{ paint?: unknown } | null} */
+  let raw;
+  try { raw = JSON.parse(text); } catch { return clip.attrs; }
+  if (!raw || typeof raw !== 'object' || !Array.isArray(raw.paint)) return clip.attrs;
+  const from = Array.isArray(clip.overrides) ? clip.overrides : [];
+  const paint = raw.paint.flatMap((/** @type {any} */ item) => {
+    if (!item || typeof item !== 'object' || !Number.isInteger(item.keep)) return [item];
+    const entry = from[item.keep];
+    const at = to.indexOf(entry);
+    if (at >= 0) return [{ keep: at }];
+    if (entry && typeof entry === 'object' && !Array.isArray(entry) && entry.at === undefined) return [];
+    throw new ExportError(`clip "${clip.id}": its graphic scene paints entry ${item.keep} of the clip's list, which this export cannot give it — the export is refused rather than painting another entry in its place.`);
+  });
+  return { ...clip.attrs, [GRAPHIC_SCENE_ATTR]: JSON.stringify({ ...raw, paint }) };
 }
 
 /**
@@ -664,16 +819,17 @@ async function sourceClipFilm(root, picture, native, doc, shown = null) {
   const to = Math.min(native, from + (picture.end - picture.at) * picture.speed);
   const tweaks = clip.overrides?.filter((o) => o.at !== undefined) ?? [];
   const fade = shown ?? fittedFade(clipFade(clip), picture.end - picture.at);
-  const plain = { ...clip, disabled: undefined, speed: 1, overrides: tweaks.length ? tweaks : undefined };
+  const plain = { ...clip, disabled: undefined, speed: 1, overrides: tweaks.length ? tweaks : undefined, ...(clip.attrs ? { attrs: sceneAttrsFor(clip, tweaks) } : {}) };
   /* The source is drawn at 1x and the draft plays it at its native speed. Keep CSS motion on the original film's
      clock too, including the handles before and after the cut. */
   const timed = (/** @type {number} */ at) => picture.animationTiming ? { style: [clip.style,
     `animation-duration: ${picture.animationTiming.durations.map((v) => `${v * picture.speed}s`).join(', ')}`,
     `animation-delay: ${picture.animationTiming.delays.map((v) => `${v * picture.speed + from - at}s`).join(', ')}`,
   ].filter(Boolean).join('; ') } : {};
+  const shownList = fade ? [{ fade: fade.map((v) => v * picture.speed) }, ...tweaks] : null;
   const clips = [
     ...(from > 0 ? [{ ...plain, ...timed(0), id: `${clip.id}-head`, at: 0, time: [0, from] }] : []),
-    { ...plain, ...timed(from), at: from, time: [from, to], ...(fade ? { overrides: [{ fade: fade.map((v) => v * picture.speed) }, ...tweaks] } : {}) },
+    { ...plain, ...timed(from), at: from, time: [from, to], ...(shownList ? { overrides: shownList, ...(clip.attrs ? { attrs: sceneAttrsFor(clip, shownList) } : {}) } : {}) },
     ...(to < native ? [{ ...plain, ...timed(to), id: `${clip.id}-tail`, at: to, time: [to, native] }] : []),
   ];
   const dir = join(root, '.film', 'cache', 'export', `source-${process.pid}-${randomBytes(4).toString('hex')}`);
@@ -1988,6 +2144,8 @@ export function createExports({ onChange = () => {}, captions = subtitlesForExpo
   return {
     /** Queue an export of the project at `root`. @param {{ id: string, name: string, path: string }} project @param {ExportAsk} ask @param {{ folder?: string }} [where] */
     start(project, ask, where = {}) {
+      /* the film's graphic scene is checked before anything is queued: a scene that does not fit refuses the export */
+      refuseScene(project.path);
       const job = queue(project, checked(ask), folderOf(where.folder));
       next();
       return { ...job };
@@ -1997,6 +2155,8 @@ export function createExports({ onChange = () => {}, captions = subtitlesForExpo
      * @param {{ id: string, name: string, path: string }} project @param {{ jobs?: unknown, folder?: unknown }} body
      */
     startAll(project, body) {
+      /* the film's graphic scene is checked before anything is queued: a scene that does not fit refuses the export */
+      refuseScene(project.path);
       /* Up to 100 selected stretches for each of the destinations a single export could already queue. */
       if (!Array.isArray(body?.jobs) || !body.jobs.length || body.jobs.length > 2400) throw new ExportError('jobs: a list of 1 to 2400 exports');
       const asks = body.jobs.map((ask) => checked(/** @type {ExportAsk} */ (ask)));
