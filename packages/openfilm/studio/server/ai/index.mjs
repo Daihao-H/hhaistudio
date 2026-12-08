@@ -131,6 +131,10 @@ export function createAI({ emit, project, submit, cancel, now = () => Date.now()
     if (body.workflowId !== undefined && text(body.workflowId) !== held.workflowId) throw new HttpError(409, 'that token is for another workflow', { code: 'token-mismatch' });
     /* not given (or null) is not a mismatch: the token's own platform is what the run is on */
     if (body.platform !== undefined && body.platform !== null && body.platform !== held.platform) throw new HttpError(409, 'that token is for another platform', { code: 'token-mismatch' });
+    /* the project and the tab are part of what it is bound to: asked here too, so that a project that has gone since
+     * (deleted, or moved out from under Studio) answers 404 and leaves the token to be confirmed when it is back */
+    if (projectId !== held.projectId || tabId !== held.tabId) throw new HttpError(409, 'that token is for another project or tab', { code: 'token-mismatch' });
+    const root = await rootOf(projectId);
     const spent = tokens.consume(body.token, { projectId, tabId, inputsHash: hashInputs(inputs), refsHash: hashRefs(refs) });
     if (!spent.ok) {
       throw new HttpError(spent.code === 'token-unknown' ? 410 : 409,
@@ -138,7 +142,6 @@ export function createAI({ emit, project, submit, cancel, now = () => Date.now()
         { code: spent.code });
     }
     const { workflowId, platform, batch } = spent.token;
-    const root = await rootOf(projectId);
     /** @type {AITask[]} */
     const made = [];
     for (let index = 0; index < batch.size; index++) {

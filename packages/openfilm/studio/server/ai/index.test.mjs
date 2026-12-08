@@ -339,6 +339,26 @@ test('a run is prepared on the platform asked for, or on none that Studio does n
   } finally { w.close(); }
 });
 
+test('a project that is gone between preparing and confirming does not take the token with it', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'of-ai-gone-'));
+  /** @type {any[]} */
+  const events = [];
+  let there = true;
+  const ai = createAI({ emit: (at, event) => events.push({ at, ...event }), project: async (id) => (id === 'p1' && there ? { path: root } : null) });
+  try {
+    const ready = await call(ai, 'POST', 'workflows/krea2/prepare', { projectId: 'p1', tabId: 'tab-a', inputs: { prompt: 'a fox' } });
+    assert.equal(ready.status, 200);
+    there = false;
+    const gone = await call(ai, 'POST', 'generate', { token: ready.body.token, projectId: 'p1', tabId: 'tab-a', inputs: { prompt: 'a fox' } });
+    assert.deepEqual([gone.status, gone.body.code], [404, 'no-project']);
+    assert.equal(ai.tokens.size(), 1, 'the run is still waiting to be confirmed');
+    assert.deepEqual(events, [], 'and nothing was made');
+    there = true;
+    const made = await call(ai, 'POST', 'generate', { token: ready.body.token, projectId: 'p1', tabId: 'tab-a', inputs: { prompt: 'a fox' } });
+    assert.equal(made.status, 200, 'it goes when the project is back');
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
 test('a run not gone on with is let go, and a project that is not there is refused before anything is made', async () => {
   const w = world();
   try {
