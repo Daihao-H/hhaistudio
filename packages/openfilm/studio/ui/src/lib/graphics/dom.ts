@@ -17,6 +17,7 @@
  * Pure: no DOM, no React.
  */
 import { appearanceCss, type AppearanceKind } from './appearance.ts';
+import type { OverrideAnim } from '../film-overrides.ts';
 import {
   ADDRESS_MAX, NAME_ATTR, OVERRIDES_MAX, STYLE_ATTR, STYLE_KEY, STYLE_PROP_MAX, STYLE_VALUE_MAX, TEXT_VALUE_MAX, attrValueOf,
   maskCssFor, maskNotes, type MaskBox,
@@ -46,6 +47,14 @@ export interface DomInstruction {
   lock?: boolean;
   /** The attributes written onto the element (a name, the look it wears). */
   attrs?: Record<string, string | null>;
+  /**
+   * The animation channels of the entry.
+   *
+   * **The model does not hold them** — a layer's look is its strokes and its shadows, not the page's motion — so a
+   * scene never writes them. The field is here because the entry the clip holds for the layer may carry them, and the
+   * write-back keeps them.
+   */
+  anim?: OverrideAnim;
 }
 
 /** The kind of element a layer is, as the CSS that draws it needs it. */
@@ -77,6 +86,21 @@ function usableSrc(value: unknown): value is string {
  * The gate's rules are mirrored here; `dom.test.ts` feeds what is written to the gate itself, so the two cannot drift.
  */
 export function layerStyle(layer: GraphicLayer): Record<string, string | number> {
+  return styleOf(layer).style;
+}
+
+/**
+ * How many of the layer's own CSS properties did not fit into the style the document takes for it.
+ *
+ * The document takes at most `STYLE_PROP_MAX` properties in an override's `style`, and the model's own declarations
+ * come first — so the layer's own CSS is written as far as the room allows, and what does not fit is not written.
+ */
+export function styleLeftOut(layer: GraphicLayer): number {
+  return styleOf(layer).left;
+}
+
+/** The style a layer is given, and how much of its own CSS did not fit into it. */
+function styleOf(layer: GraphicLayer): { style: Record<string, string | number>; left: number } {
   const own: Record<string, string | number> = {};
   for (const d of appearanceCss(layer.appearance, kindOf(layer))) own[d.prop] = d.value;
   if (layer.text) for (const d of textCss(layer.text)) own[d.prop] = d.value;
@@ -88,16 +112,17 @@ export function layerStyle(layer: GraphicLayer): Record<string, string | number>
   const out: Record<string, string | number> = {};
   for (const [key, value] of Object.entries(own)) if (usableStyleEntry(key, value)) out[key] = value;
   let room = STYLE_PROP_MAX - Object.keys(out).length;
+  let left = 0;
   for (const [key, value] of Object.entries(layer.extra ?? {})) {
     /* a property the model writes itself is written by the model; the layer's own copy of it adds nothing (an own
        property, not one inherited from the prototype: a layer's own CSS may be called `toString`) */
     if (Object.hasOwn(out, key)) continue;
     if (!usableStyleEntry(key, value)) continue;
-    if (room <= 0) break;
+    if (room <= 0) { left += 1; continue; }
     room -= 1;
     out[key] = value;
   }
-  return out;
+  return { style: out, left };
 }
 
 /**

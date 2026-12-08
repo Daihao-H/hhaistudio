@@ -233,8 +233,24 @@ test('every shadow of a ring carries the colour of the ring', () => {
   assert.equal(shape.value, '0 0 0 8px #ff0000');
 });
 
+test('a colour that cannot be written into a declaration draws nothing', () => {
+  /* the CSS is read back by splitting it on `; `, so a colour that carries a `;` would split the declaration and put a
+     property of its own into the document — and a colour that is not text would write the word `undefined` */
+  const look: GraphicAppearance = {
+    strokes: [{ width: 2, style: 'solid', color: 'red; background: url(evil.png)', position: 'outside' }],
+    shadows: [],
+  };
+  assert.deepEqual(appearanceCss(look, 'shape'), [], 'the stroke draws nothing');
+  assert.ok(appearanceNotes(look, 'shape').some((note) => /colour cannot be written/.test(note)),
+    'and it is said that the colour cannot be written');
+  const missing = {
+    strokes: [{ width: 2, style: 'solid' as const, position: 'outside' as const }],
+    shadows: [],
+  } as unknown as GraphicAppearance;
+  assert.deepEqual(appearanceCss(missing, 'shape'), [], 'a stroke without a colour draws nothing');
+});
+
 test('a shadow that does not fit does not take the ones that do with it', () => {
-  /* the shadows are one filter chain, and a chain that is too long for the document holds as many of them as fit */
   const look: GraphicAppearance = {
     strokes: [],
     shadows: [

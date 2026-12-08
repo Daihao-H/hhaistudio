@@ -50,6 +50,14 @@ export const TEXT_VALUE_MAX = 2000;
 export const ADDRESS_MAX = 512;
 
 /**
+ * The most attributes one override may hold (`src/film-doc.mjs`).
+ *
+ * The attributes an element carries are the editable ones (`data-*`, `aria-*`, `class`, `alt`, `title`, `role`), and
+ * the document takes at most this many of them.
+ */
+export const ATTR_COUNT_MAX = 32;
+
+/**
  * The most entries a page clip's `overrides` may hold (`src/film-doc.mjs`).
  *
  * This one is a limit on the **list**, not on one entry: the write-back writes one entry per layer, so a scene with

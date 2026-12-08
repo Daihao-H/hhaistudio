@@ -276,3 +276,50 @@ test('the scene’s layers leave room for the clip’s own entry', () => {
   assert.equal(sceneToOld(scene, 199).length, 199, 'and the room the caller gives is the room the layers get');
   assert.equal(sceneToOld(scene, 0).length, 0);
 });
+
+test('the write-back writes the scene’s layers in the model’s order', () => {
+  /* the panel’s order is the one way a person can say which layer lies on top, and the runtime paints the entries in
+     the order they stand in — so the list the scene writes has to be the list the panel shows */
+  const current: OldOverride[] = [{ at: '.shared', style: { fontSize: '40px', color: '#222222' } }];
+  const scene = upgradeScene(current);
+  const shared = scene.layers[0]!;
+  /* the panel puts another layer under it */
+  scene.layers = [{ ...shared, id: '#a', target: { at: '#a' } }, shared];
+  const back = writeBack(scene, current);
+  assert.deepEqual(back.map((one) => (one as OldWebLayer).at), ['#a', '.shared'],
+    'the layers are written in the order the panel shows');
+});
+
+test('the entry the clip holds is merged into the model’s entry', () => {
+  /* the model does not hold the animation channels of an entry, nor the attributes of the element that are not its
+     name — they are kept, the way the repository writes an edit into a clip (`film-overrides.ts`) */
+  const current: OldOverride[] = [{
+    at: '#a',
+    style: { color: '#ff0000' },
+    anim: { opacity: { keys: [[0, 0], [1, 1]] } },
+    attrs: { class: 'hero', title: 'ti' },
+  }];
+  const scene = upgradeScene(current);
+  const back = writeBack(scene, current);
+  assert.deepEqual((back[0] as OldWebLayer).anim, (current[0] as OldWebLayer).anim, 'the animation channels are kept');
+  assert.deepEqual((back[0] as OldWebLayer).attrs, { class: 'hero', title: 'ti' }, 'the attributes are kept');
+});
+
+test('a layer whose words were cleared keeps them cleared', () => {
+  /* the model holds no words for it, but the clip says the words are empty — the write-back keeps them empty, or the
+     page’s own words would come back */
+  const current: OldOverride[] = [{ at: '#a', text: '' }];
+  const scene = upgradeScene(current);
+  const back = writeBack(scene, current);
+  assert.equal((back[0] as OldWebLayer).text, '', 'the cleared words are kept');
+});
+
+test('the properties that do not fit into the style are said', () => {
+  /* the document takes at most 24 properties in an override’s style, and the model’s own declarations come first */
+  const scene = upgradeScene([{ at: '#a', style: { backgroundColor: '#333333' } }]);
+  const own: Record<string, string> = {};
+  for (const letter of 'abcdefghijklmnopqrstuvwxyz') own[`gap${letter}`] = '1px';
+  scene.layers[0]!.extra = own;
+  const notes = writeNotesOf(scene);
+  assert.ok(notes.some((note) => /do not fit into the style/.test(note)), 'the properties that did not fit are said');
+});

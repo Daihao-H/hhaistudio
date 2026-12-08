@@ -262,14 +262,32 @@ function drawn<T extends { enabled?: boolean }>(entry: T): boolean {
 }
 
 /**
+ * A colour that may be written into a declaration.
+ *
+ * The look's colours go into the CSS as they are (`outline: 2px solid #ff0000`), and the CSS is read back by splitting
+ * it on `; ` — so a colour that carries a `;` would split the declaration and put a property of its own into the
+ * document (a `background: url(…)` the page would load). A colour that is not text at all would write the word
+ * `undefined` into the document.
+ *
+ * The colours the house uses are text (`#rrggbb`, `#rrggbbaa`, `rgb(…)`, a named colour, `currentcolor`, `var(…)`), so
+ * only the characters that could end the declaration or start another one are refused.
+ */
+function colourOk(colour: unknown): colour is string {
+  return typeof colour === 'string' && colour.length > 0 && !/[;{}<>\r\n]|\/\*|\*\//.test(colour);
+}
+
+/**
  * The CSS a stroke draws: the first stroke that is **drawn** is the element's own, the later ones are rings around it.
  *
  * The keys are the ones the runtime writes them as: **camelCase**, because the document gate only accepts a property
  * in camelCase or a custom property (`film-doc.mjs`'s `STYLE_KEY`) — a key with a hyphen in it (`paint-order`) would
  * make the whole `film.html` unreadable. The runtime turns camelCase back into the CSS spelling when it paints
  * (`src/overrides.mjs`), so the picture is the same either way.
+ *
+ * **A stroke whose colour cannot be written draws nothing**: an empty CSS, which the plan leaves out.
  */
 function strokeCss(stroke: GraphicStroke, kind: AppearanceKind, first: boolean): string {
+  if (!colourOk(stroke.color)) return '';
   const w = round(Math.max(0, stroke.width), 1);
   const style = stroke.style ?? 'solid';
   if (kind === 'text') {
@@ -292,8 +310,13 @@ function strokeCss(stroke: GraphicStroke, kind: AppearanceKind, first: boolean):
   return `boxShadow: 0 0 0 ${w}px ${stroke.color}`;
 }
 
-/** The CSS a shadow draws: one filter function of the chain. */
+/**
+ * The CSS a shadow draws: one filter function of the chain.
+ *
+ * **A shadow whose colour cannot be written draws nothing**: an empty CSS, which the plan leaves out.
+ */
 function shadowCss(shadow: GraphicShadow): string {
+  if (!colourOk(shadow.color)) return '';
   return `drop-shadow(${round(shadow.x, 1)}px ${round(shadow.y, 1)}px ${round(Math.max(0, shadow.blur), 1)}px ${shadow.color})`;
 }
 
@@ -353,6 +376,10 @@ function joinedLength(at: number, value: string, separator = JOIN): number {
 function compile(appearance: GraphicAppearance, kind: AppearanceKind): {
   steps: AppearanceStep[];
   declarations: AppearanceDeclaration[];
+  /** the strokes and the shadows that were not drawn because they did not fit into the document */
+  left: { strokes: number; shadows: number };
+  /** the strokes and the shadows that were not drawn because their colour cannot be written */
+  badColour: number;
 } {
   const steps: AppearanceStep[] = [];
   const declarations: AppearanceDeclaration[] = [];
@@ -361,12 +388,17 @@ function compile(appearance: GraphicAppearance, kind: AppearanceKind): {
   const shadows: string[] = [];
   let filterLength = 0;
   let drawnStrokes = 0;
+  let leftStrokes = 0;
+  let leftShadows = 0;
+  let badColour = 0;
 
   for (let index = 0; index < appearance.strokes.length; index += 1) {
     const stroke = appearance.strokes[index]!;
     if (!drawn(stroke)) continue;
     const first = drawnStrokes === 0;
     const css = strokeCss(stroke, kind, first);
+    /* a stroke whose colour cannot be written draws nothing */
+    if (!css) { badColour += 1; continue; }
     const parts = declarationsOf(css);
     /* the stroke is drawn only if every property it writes fits into the document */
     let fits = true;
@@ -376,7 +408,7 @@ function compile(appearance: GraphicAppearance, kind: AppearanceKind): {
     /* a stroke that does not fit is not drawn — and it does not take the ones after it with it: the next stroke may
        be shorter, and it is drawn when it fits. The first stroke that is drawn is the element's own, so a stroke that
        does not fit in that place lets the next one take it */
-    if (!fits) continue;
+    if (!fits) { leftStrokes += 1; continue; }
     for (const part of parts) lengths.set(part.prop, joinedLength(lengths.get(part.prop) ?? 0, part.value));
     steps.push({ kind: 'stroke', index, css });
     drawnStrokes += 1;
@@ -386,9 +418,11 @@ function compile(appearance: GraphicAppearance, kind: AppearanceKind): {
     const shadow = appearance.shadows[index]!;
     if (!drawn(shadow)) continue;
     const css = shadowCss(shadow);
+    /* a shadow whose colour cannot be written draws nothing */
+    if (!css) { badColour += 1; continue; }
     const length = joinedLength(filterLength, css, ' ');
     /* a shadow that does not fit is not drawn, and it does not take the ones after it with it */
-    if (length > STYLE_VALUE_MAX) continue;
+    if (length > STYLE_VALUE_MAX) { leftShadows += 1; continue; }
     filterLength = length;
     shadows.push(css);
     steps.push({ kind: 'shadow', index, css });
@@ -404,28 +438,29 @@ function compile(appearance: GraphicAppearance, kind: AppearanceKind): {
     }
   }
   if (shadows.length) declarations.push({ prop: 'filter', value: shadows.join(' ') });
-  return { steps, declarations };
+  return { steps, declarations, left: { strokes: leftStrokes, shadows: leftShadows }, badColour };
 }
 
 /**
- * Why some of the look was not drawn: the entries that do not fit into the document.
+ * Why some of the look was not drawn: the entries that do not fit into the document, and the entries whose colour
+ * cannot be written.
  *
  * The rings of a look share one property, and a style's value may be at most `STYLE_VALUE_MAX` characters
  * (`film-doc.mjs`'s own limit), so a look with many rings has more rings than the document can hold: the ones that do
- * not fit are not drawn — in the preview, in the export and in the write-back alike.
+ * not fit are not drawn — in the preview, in the export and in the write-back alike. A colour that cannot be written
+ * into a declaration (one that carries a `;`, or one that is not text at all) is not drawn either.
  */
 export function appearanceNotes(appearance: GraphicAppearance, kind: AppearanceKind = 'shape'): string[] {
   const plan = compile(appearance, kind);
-  const strokes = appearance.strokes.filter(drawn).length;
-  const shadows = appearance.shadows.filter(drawn).length;
-  const keptStrokes = plan.steps.filter((step) => step.kind === 'stroke').length;
-  const keptShadows = plan.steps.filter((step) => step.kind === 'shadow').length;
   const notes: string[] = [];
-  if (keptStrokes < strokes) {
-    notes.push(`The look has ${strokes} strokes, but the document takes a style value of at most ${STYLE_VALUE_MAX} characters: ${strokes - keptStrokes} of them are not drawn.`);
+  if (plan.left.strokes) {
+    notes.push(`The look has strokes that do not fit into the document (a style's value may be at most ${STYLE_VALUE_MAX} characters): ${plan.left.strokes} of them are not drawn.`);
   }
-  if (keptShadows < shadows) {
-    notes.push(`The look has ${shadows} shadows, but the document takes a style value of at most ${STYLE_VALUE_MAX} characters: ${shadows - keptShadows} of them are not drawn.`);
+  if (plan.left.shadows) {
+    notes.push(`The look has shadows that do not fit into the document (a style's value may be at most ${STYLE_VALUE_MAX} characters): ${plan.left.shadows} of them are not drawn.`);
+  }
+  if (plan.badColour) {
+    notes.push(`The look has ${plan.badColour} entries whose colour cannot be written into the document: they are not drawn.`);
   }
   return notes;
 }

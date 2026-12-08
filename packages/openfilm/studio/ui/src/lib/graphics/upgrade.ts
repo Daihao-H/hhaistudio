@@ -16,8 +16,8 @@
 import { defaultTransform } from '../animation/types.ts';
 import type { Transform } from '../animation/types.ts';
 import { appearanceNotes, appearanceOf } from './appearance.ts';
-import { domInstructions, kindOf, layerInstruction, type DomInstruction } from './dom.ts';
-import { nameOf, styleRefOf, attrValueOf, OVERRIDES_MAX, TEXT_VALUE_MAX, type MaskBox } from './layers.ts';
+import { domInstructions, kindOf, layerInstruction, styleLeftOut, type DomInstruction } from './dom.ts';
+import { nameOf, styleRefOf, attrValueOf, ATTR_COUNT_MAX, OVERRIDES_MAX, STYLE_PROP_MAX, TEXT_VALUE_MAX, type MaskBox } from './layers.ts';
 import type { GraphicAppearance, GraphicLayer, GraphicLayerType, GraphicScene, GraphicTarget, PinEdge, TextProps } from './scene.ts';
 import { upgradeText } from './typography.ts';
 
@@ -114,10 +114,14 @@ export function appearanceOfLayer(old: OldWebLayer): GraphicAppearance {
   const { strokes, shadows } = appearanceOf(old.style);
   const color = old.style?.color;
   const background = old.style?.backgroundColor;
-  const appearance: GraphicAppearance = { strokes, shadows };
-  if (typeof color === 'string') appearance.fill = { color };
-  if (typeof background === 'string') appearance.background = { color: background };
-  return appearance;
+  /* the keys stand in the order the scene is written in (`serializeScene`), so a scene that is read back is the scene
+     that was written — down to the order of the keys */
+  return {
+    ...(typeof color === 'string' ? { fill: { color } } : {}),
+    strokes,
+    shadows,
+    ...(typeof background === 'string' ? { background: { color: background } } : {}),
+  };
 }
 
 /**
@@ -245,23 +249,23 @@ export function sceneToOld(scene: GraphicScene, room: number = OVERRIDES_MAX): O
 /**
  * The clip's `overrides` after the scene is written back into the list the clip already holds.
  *
- * **The list keeps its order.** The runtime applies the entries in the order they stand in, and the later one wins on
- * an element two of them name (`src/overrides.mjs`), so moving an entry changes what is painted. The list is rebuilt
- * **in place**, the way the repository writes an edit into a clip (`film-overrides.ts`'s `nextOverrides` splices the
- * changed entry back where it was):
- *   - an entry the scene has a layer for is **replaced where it is**;
- *   - an entry the scene does not model — an override a person made by hand, or another match of a selector — **stays
- *     where it was**, and the picture does not change because of it;
- *   - the clip's own entry (its fades) is not a layer at all: it stays where it was;
- *   - a layer the list does not hold yet is **appended**, as many as the document has room for.
+ * **The scene's layers are written in the model's order.** The panel's order is the one way a person can say which
+ * layer lies on top, and the runtime paints the entries in the order they stand in (the later one wins on an element
+ * two of them name, `src/overrides.mjs`) — so the list the scene writes has to be the list the panel shows.
+ *
+ * **The entry the clip holds for a layer is merged into the model's entry, not replaced by it** — the way the
+ * repository writes an edit into a clip (`film-overrides.ts`'s `nextOverrides` merges the patch into the entry that is
+ * already there). The fields the model does not write are kept: the animation channels of the entry, the attributes of
+ * the element that are not its name or the name of its look, and the words when the model has none (a layer whose words
+ * were cleared keeps them cleared).
+ *
+ * **The entries the scene does not hold are kept**, each in the place it had: the one the clip holds for an element
+ * the scene does not model (an override a person made by hand), and the clip's own entry (its fades). They keep their
+ * place relative to the scene's layers, so the picture does not change because of them.
  *
  * **The list stays within what the document takes**: a page clip holds at most `OVERRIDES_MAX` overrides
- * (`film-doc.mjs`). `writeNotesOf` says when something was left out — and a list that would be refused by the gate
- * would make the whole `film.html` unreadable.
- *
- * **What the model does not hold is not written**: the attributes of an element that are not its name or the name of
- * its look (`class`, `aria-label`, `title`) and the animation channels of an entry are not in the scene, so they are
- * not in the list this returns.
+ * (`film-doc.mjs`). `writeNotesOf` says what was left out — and a list that would be refused by the gate would make
+ * the whole `film.html` unreadable.
  */
 export function writeBack(
   scene: GraphicScene,
@@ -281,64 +285,112 @@ function writeBackOf(
   scene: GraphicScene,
   current: readonly OldOverride[],
   boxes?: Readonly<Record<string, MaskBox>>,
-): { list: OldOverride[]; written: number; left: number; kept: number; dropped: number } {
+): {
+  list: OldOverride[];
+  /** the layers that were written */
+  written: string[];
+  /** the layers that were not written */
+  left: string[];
+  /** the clip's entries the scene does not hold: they are kept */
+  kept: number;
+  /** the clip's entries that did not fit into the list */
+  dropped: number;
+} {
   const instructions = domInstructions(scene, boxes, Number.POSITIVE_INFINITY);
-  /* the scene's layer for each address it holds */
-  const pending = new Map<string, OldWebLayer[]>();
-  for (const instruction of instructions) {
-    const key = targetKey(instruction.at, instruction.n);
-    const list = pending.get(key) ?? [];
-    list.push(instruction);
-    pending.set(key, list);
+  /* the scene's entry for each layer, in the model's order */
+  const model = instructions.map((instruction) => ({
+    instruction,
+    key: targetKey(instruction.at, instruction.n),
+    id: instruction.n != null ? `${instruction.at}#${instruction.n}` : instruction.at,
+  }));
+  const index = new Map<string, number>();
+  model.forEach((one, at) => { if (!index.has(one.key)) index.set(one.key, at); });
+  /* the clip's entries: the ones the scene holds are replaced where they are, the others are kept where they were */
+  const kept: { entry: OldOverride; anchor: number }[] = [];
+  const previous = new Map<number, OldOverride>();
+  let anchor = -1;
+  for (let at = current.length - 1; at >= 0; at -= 1) {
+    const entry = current[at]!;
+    const held = isOwn(entry) ? undefined : index.get(targetKey(entry.at, entry.n));
+    if (held == null) { kept.push({ entry, anchor }); continue; }
+    previous.set(held, entry);
+    anchor = held;
   }
+  kept.reverse();
+  const byAnchor = new Map<number, OldOverride[]>();
+  for (const one of kept) {
+    const list = byAnchor.get(one.anchor) ?? [];
+    list.push(one.entry);
+    byAnchor.set(one.anchor, list);
+  }
+
   const out: OldOverride[] = [];
-  let written = 0;
-  let kept = 0;
+  const written: string[] = [];
+  const left: string[] = [];
   let dropped = 0;
-  for (const entry of current) {
-    /* the list is written as far as the document takes — a clip whose list is over the limit already is brought back
-       into it here (the last entries are the ones that do not fit) */
-    if (out.length >= OVERRIDES_MAX) { dropped += 1; continue; }
-    /* the clip's own entry (its fades) is not a layer: it stays where it was */
-    if (isOwn(entry)) { out.push(entry); continue; }
-    const list = pending.get(targetKey(entry.at, entry.n));
-    const instruction = list?.shift();
-    if (instruction) { out.push(instruction); written += 1; continue; }
+  const push = (entry: OldOverride): boolean => {
+    if (out.length >= OVERRIDES_MAX) return false;
     out.push(entry);
-    kept += 1;
+    return true;
+  };
+  for (let at = 0; at < model.length; at += 1) {
+    /* the entries the clip held for the layers after this one keep their place before it */
+    for (const entry of byAnchor.get(at) ?? []) { if (!push(entry)) dropped += 1; }
+    const one = model[at]!;
+    if (push(mergedEntry(one.instruction, previous.get(at)))) written.push(one.id);
+    else left.push(one.id);
   }
-  /* a layer the list does not hold yet is appended — as many as the document has room for */
-  let left = 0;
-  for (const [, list] of pending) {
-    for (const instruction of list) {
-      if (out.length >= OVERRIDES_MAX) { left += 1; continue; }
-      out.push(instruction);
-      written += 1;
-    }
+  /* the entries that had no layer after them */
+  for (const entry of byAnchor.get(-1) ?? []) { if (!push(entry)) dropped += 1; }
+  return { list: out, written, left, kept: kept.length, dropped };
+}
+
+/**
+ * The model's entry for a layer, merged into the entry the clip holds for it.
+ *
+ * **The fields the model does not write are kept** — the animation channels of the entry, the attributes of the
+ * element that are not its name or the name of its look, and the words when the model has none (a layer whose words
+ * were cleared keeps them cleared). This is how the repository writes an edit into a clip (`film-overrides.ts`'s
+ * `nextOverrides` merges the patch into the entry that is already there).
+ */
+function mergedEntry(model: OldWebLayer, previous: OldOverride | undefined): OldWebLayer {
+  if (!previous || isOwn(previous)) return model;
+  const out: OldWebLayer = { ...model };
+  if (previous.anim != null) out.anim = previous.anim;
+  if (previous.text != null && out.text == null) out.text = previous.text;
+  if (previous.src != null && out.src == null) out.src = previous.src;
+  const attrs: Record<string, string | null> = { ...(model.attrs ?? {}) };
+  let room = ATTR_COUNT_MAX - Object.keys(attrs).length;
+  for (const [key, value] of Object.entries(previous.attrs ?? {})) {
+    if (room <= 0) break;
+    if (Object.hasOwn(attrs, key)) continue;
+    attrs[key] = value;
+    room -= 1;
   }
-  return { list: out, written, left, kept, dropped };
+  if (Object.keys(attrs).length) out.attrs = attrs;
+  return out;
 }
 
 /**
  * Why some of the scene was not written — the reasons a panel can show.
  *
- * Five things stop the write-back, and each of them is said:
+ * Six things stop the write-back, and each of them is said:
  *   - the clip's list has no room for more layers (a page clip holds at most `OVERRIDES_MAX` overrides, and one layer
- *     is one override — the entries the list already holds take their place first);
+ *     is one override) — the layers that did not fit are named;
  *   - a layer has no address the document takes (it is not painted at all);
  *   - a layer's words are not written (they are not text, or they are over the document's limit);
  *   - a layer's name, or the name of the look it wears, is not written (the document would refuse it);
- *   - a look has more rings than a style's value can hold (the rings of a look share one property).
+ *   - a layer's own CSS does not fit into the style the document takes for it;
+ *   - a look has more rings than a style's value can hold, or a colour that cannot be written.
  */
 export function writeNotesOf(scene: GraphicScene, current: readonly OldOverride[] = []): string[] {
   const notes: string[] = [];
-  const { written, kept, dropped } = writeBackOf(scene, current, undefined);
-  const painted = scene.layers.filter((layer) => layerInstruction(layer) != null).length;
-  if (painted > written) {
-    notes.push(`The scene has ${painted} layers, but the document takes at most ${OVERRIDES_MAX} overrides in one clip: the last ${painted - written} of them are not written.`);
+  const { left, kept, dropped } = writeBackOf(scene, current, undefined);
+  if (left.length) {
+    notes.push(`The document takes at most ${OVERRIDES_MAX} overrides in one clip: ${left.length} of the scene's layers did not fit and are not written (${left.map((id) => `“${id}”`).join(', ')}).`);
   }
   if (dropped) {
-    notes.push(`The clip's list holds ${current.length} entries, more than the document takes (${OVERRIDES_MAX}): the last ${dropped} of them are not written.`);
+    notes.push(`The clip's list holds more entries than the document takes (${OVERRIDES_MAX}): ${dropped} of them are not written.`);
   }
   if (kept) {
     notes.push(`The clip holds ${kept} entries the scene does not hold: they are kept as they were.`);
@@ -359,6 +411,10 @@ export function writeNotesOf(scene: GraphicScene, current: readonly OldOverride[
     }
     if (layer.styleRef && !attrValueOf(layer.styleRef)) {
       notes.push(`The name of the look the layer “${layer.id}” wears is not written into the document: the page keeps its own.`);
+    }
+    const leftOut = styleLeftOut(layer);
+    if (leftOut) {
+      notes.push(`“${layer.name}” has ${leftOut} properties that do not fit into the style the document takes (at most ${STYLE_PROP_MAX}): they are not written.`);
     }
     for (const note of appearanceNotes(layer.appearance, kindOf(layer))) {
       notes.push(`“${layer.name}”: ${note}`);
