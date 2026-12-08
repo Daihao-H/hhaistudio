@@ -30,6 +30,8 @@ export const HOST_FLAG = `window.filmHost={version:'0.1',name:'film'};${SEEK_INS
 const TIMELINE = readFileSync(fileURLToPath(new URL('./timeline.mjs', import.meta.url)), 'utf8');
 /* what film.html says, as Studio reads it too: the timeline imports it from here */
 const FILM_DOC = readFileSync(fileURLToPath(new URL('./film-doc.mjs', import.meta.url)), 'utf8');
+/* the graphic scene channel (M5): film-doc checks a clip's scene with it, and the timeline paints it */
+const GRAPHIC_SCENE = readFileSync(fileURLToPath(new URL('./graphic-scene.mjs', import.meta.url)), 'utf8');
 const TIME_REMAP = readFileSync(fileURLToPath(new URL('./time-remap.mjs', import.meta.url)), 'utf8');
 const TIME_REMAP_FRAMES = readFileSync(fileURLToPath(new URL('./time-remap-frames.mjs', import.meta.url)), 'utf8');
 const AUDIO_FX = readFileSync(fileURLToPath(new URL('./audio-fx.mjs', import.meta.url)), 'utf8');
@@ -103,6 +105,10 @@ export function folderFiles(root, { inject = `<script>${HOST_FLAG}</script>`, ti
     }
     if (path.endsWith('/__film/film-doc.mjs')) {
       res.writeHead(200, { ...extraHeaders, 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'no-store' }).end(FILM_DOC);
+      return true;
+    }
+    if (path.endsWith('/__film/graphic-scene.mjs')) {
+      res.writeHead(200, { ...extraHeaders, 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'no-store' }).end(GRAPHIC_SCENE);
       return true;
     }
     if (path.endsWith('/__film/time-remap.mjs')) {

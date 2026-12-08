@@ -16,6 +16,7 @@
  */
 
 import { normalizeAudioFx } from './audio-fx.mjs';
+import { GRAPHIC_SCENE_ATTR, refusalText, sceneRefusals } from './graphic-scene.mjs';
 import { normalizeTimeRemap, sampleTimeRemap, timeRemapAtSource, timeRemapDuration } from './time-remap.mjs';
 import { checkVolumeCurve } from './volume-curve.mjs';
 
@@ -489,6 +490,19 @@ function readClip(raw, where, problems) {
   if (raw.style !== undefined && (typeof raw.style !== 'string' || !raw.style.trim())) problems.push(`${at}style has to be CSS declarations.`);
   if (raw.attrs !== undefined && !(isObject(raw.attrs) && Object.entries(raw.attrs).every(([k, v]) => (KEPT_ATTRIBUTE.test(k) || (kind === 'sound' && k === 'class')) && typeof v === 'string'))) {
     problems.push(`${at}attrs has to be text attributes: alt, title, lang, dir, data-* or aria-*.`);
+  }
+  /* M5: the graphic scene a clip carries — its layers' model and picture, and the order they are painted in among the
+     clip's own entries (`src/graphic-scene.mjs` holds the channel's rules and its capacity). A scene that does not fit
+     is said here, as every other thing that does not fit: the file is not read, so nothing is painted half-way. */
+  const sceneText = isObject(raw.attrs) ? raw.attrs[GRAPHIC_SCENE_ATTR] : undefined;
+  if (typeof sceneText === 'string') {
+    if (kind !== 'page' && !hasSource) {
+      problems.push(`${at}${GRAPHIC_SCENE_ATTR} holds the layers of a web page's elements; this clip is not one (its own entry has no at: { "fade": [in, out] }).`);
+    } else {
+      for (const one of sceneRefusals(sceneText, Array.isArray(raw.overrides) ? raw.overrides : [])) {
+        problems.push(`${at}${GRAPHIC_SCENE_ATTR}: ${refusalText(one)}`);
+      }
+    }
   }
   if (raw.fx !== undefined && !validFx(raw.fx)) {
     problems.push(`${at}fx has to be an object with an effects list: each effect has an id, an effectId, and optional boolean enabled and primitive params.`);
