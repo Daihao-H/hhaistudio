@@ -37,6 +37,12 @@ export type FilmOverride = {
   lock?: true;
   /** The element's text (only where it holds text alone). */
   text?: string;
+  /** The picture drawn in the element's place (an <img> / <video> really takes a `src`). */
+  src?: string | null;
+  /** The element's own keyframes, by channel. */
+  anim?: Record<string, { keys: [number, number | number[]][]; easing?: string }>;
+  /** Attributes written onto the element (`data-*` / `aria-*`, `class`, `alt`, `title`, `role`); `null` removes one. */
+  attrs?: Record<string, string | null>;
   /** The clip's own entry only: seconds its picture and sound ramp up from 0 at its start, and down to 0 at its end. */
   fade?: [number, number];
 }

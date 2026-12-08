@@ -1,0 +1,327 @@
+/**
+ * M4-4: a layer's look as an ordered list — its strokes and its shadows, each with its own switch.
+ *
+ * The old structure wrote **one** stroke and **one** shadow into a layer's CSS (`outline`, `text-shadow`): a layer
+ * with two strokes had nowhere to put the second one. Here the look is a list. The order is the order the entries
+ * are drawn: the first stroke is the one on the glyph, the later ones outside it; the first shadow is the outermost,
+ * because CSS draws a filter chain from left to right.
+ *
+ * One list compiles to two things, and they are compiled **from the same plan**, so they cannot disagree:
+ *   - the **preview**: the declarations the painter puts on the element;
+ *   - the **export**: the steps the export writes into the page (the export of a page clip is the page rendered by
+ *     a browser, so what the preview writes is what the export draws — in the same order).
+ *
+ * Pure: no DOM, no React.
+ */
+import { PLACED_STROKE_DEFAULT, SHADOW_DEFAULT } from '../clip-look.ts';
+import type { GraphicAppearance, GraphicShadow, GraphicStroke } from './scene.ts';
+
+/** What kind of element a layer is: the CSS that draws a stroke differs between words and a shape. */
+export type AppearanceKind = 'text' | 'shape';
+
+/** One entry of the look, as it is drawn: which entry it is, and the CSS it draws. */
+export interface AppearanceStep {
+  /** Which array of the look the step draws. */
+  kind: 'stroke' | 'shadow';
+  /** Its place in that array. */
+  index: number;
+  /** The CSS the step draws: a declaration for a stroke, a filter function for a shadow. */
+  css: string;
+}
+
+/** A declaration the painter puts on the element. */
+export interface AppearanceDeclaration {
+  prop: string;
+  value: string;
+}
+
+const round = (n: number, digits = 2) => {
+  const k = 10 ** digits;
+  return Math.round(n * k) / k;
+};
+
+/** A length in px from a CSS value (`24px`, `0`, a bare number), or undefined. */
+const pxOf = (v: string | number | undefined): number | undefined => {
+  if (v == null) return undefined;
+  const m = /^(-?\d+(?:\.\d+)?|-?\.\d+)(px)?$/.exec(String(v).trim());
+  return m ? Number(m[1]) : undefined;
+};
+
+/** The top-level words of a value (a colour's own brackets kept whole). */
+function words(s: string): string[] {
+  const out: string[] = [];
+  let depth = 0;
+  let cur = '';
+  for (const ch of s) {
+    if (ch === '(') depth += 1;
+    if (ch === ')') depth -= 1;
+    if (/\s/.test(ch) && depth === 0) { if (cur) out.push(cur); cur = ''; } else cur += ch;
+  }
+  if (cur) out.push(cur);
+  return out;
+}
+
+/** A style record's own reader: the property as CSS writes it, the record's own key as the overrides write it. */
+export function styleReader(style: Record<string, string | number> | undefined): (prop: string) => string | undefined {
+  const record = style ?? {};
+  return (prop: string) => {
+    const camel = prop.replace(/-([a-z])/g, (_, ch: string) => ch.toUpperCase());
+    const value = record[prop] ?? record[camel] ?? record[camel.charAt(0).toUpperCase() + camel.slice(1)];
+    return value == null ? undefined : String(value);
+  };
+}
+
+/** One `drop-shadow()`'s arguments read (lengths in px, the colour before or after them); null when not readable. */
+function shadowArgs(args: string): GraphicShadow | null {
+  const lengths: number[] = [];
+  const color: string[] = [];
+  for (const w of words(args)) {
+    const n = pxOf(w);
+    if (n != null) lengths.push(n);
+    else color.push(w);
+  }
+  if (lengths.length < 2 || lengths.length > 3 || color.length > 1) return null;
+  return { x: lengths[0]!, y: lengths[1]!, blur: lengths[2] ?? 0, color: color[0] ?? 'currentcolor' };
+}
+
+/** The `drop-shadow()`s of a filter chain, in order. */
+export function shadowsOfFilter(filter: string | undefined): GraphicShadow[] {
+  const s = (filter ?? '').trim();
+  if (!s || s === 'none') return [];
+  const out: GraphicShadow[] = [];
+  let i = 0;
+  while (i < s.length) {
+    while (i < s.length && /\s/.test(s[i]!)) i += 1;
+    if (i >= s.length) break;
+    const m = /^([a-z-]+)\(/i.exec(s.slice(i));
+    if (!m) break;
+    let depth = 0;
+    let j = i + m[1]!.length;
+    for (; j < s.length; j += 1) {
+      if (s[j] === '(') depth += 1;
+      else if (s[j] === ')') { depth -= 1; if (depth === 0) break; }
+    }
+    if (depth !== 0) break;
+    if (m[1]!.toLowerCase() === 'drop-shadow') {
+      const shadow = shadowArgs(s.slice(i + m[1]!.length + 1, j).trim());
+      if (shadow) out.push(shadow);
+    }
+    i = j + 1;
+  }
+  return out;
+}
+
+/** The shadows of a `text-shadow` / `box-shadow` list, in order (an inset shadow is not a drop shadow). */
+export function shadowsOfList(list: string | undefined): GraphicShadow[] {
+  const s = (list ?? '').trim();
+  if (!s || s === 'none') return [];
+  const out: GraphicShadow[] = [];
+  for (const part of s.split(',')) {
+    const one = part.trim();
+    if (!one || /\binset\b/i.test(one)) continue;
+    const shadow = shadowArgs(one);
+    if (shadow) out.push(shadow);
+  }
+  return out;
+}
+
+/** The stroke of a text element (`-webkit-text-stroke`), read as a stroke of the look. */
+function textStrokeOf(read: (prop: string) => string | undefined): GraphicStroke | null {
+  const raw = read('-webkit-text-stroke');
+  if (!raw) return null;
+  const lengths: number[] = [];
+  const color: string[] = [];
+  for (const w of words(raw)) {
+    const n = pxOf(w);
+    if (n != null) lengths.push(n);
+    else color.push(w);
+  }
+  if (!lengths.length || color.length > 1) return null;
+  return { width: lengths[0]!, style: 'solid', color: color[0] ?? 'currentcolor', position: 'center' };
+}
+
+/**
+ * The look the old structure holds: the strokes and the shadows a layer's own CSS says.
+ *
+ * The old CSS had room for one stroke of its own (`outline`, `border`, or a text stroke) and for shadows in a
+ * filter chain or a shadow list — so a layer read here has at most one stroke, and as many shadows as its CSS
+ * lists. A layer with more strokes than that is one this repository has never written.
+ */
+export function appearanceOf(style: Record<string, string | number> | undefined): {
+  strokes: GraphicStroke[];
+  shadows: GraphicShadow[];
+} {
+  const read = styleReader(style);
+  const strokes: GraphicStroke[] = [];
+  const text = textStrokeOf(read);
+  if (text) strokes.push(text);
+  const outline = read('outline');
+  const border = read('border');
+  if (outline && outline !== 'none' && outline !== '0') {
+    const off = pxOf(read('outline-offset')) ?? 0;
+    const width = pxOf(outline.split(/\s+/)[0]) ?? 0;
+    strokes.push({
+      width,
+      style: 'solid',
+      color: words(outline).filter((w) => pxOf(w) == null && !/^(solid|dashed|dotted)$/i.test(w))[0] ?? 'currentcolor',
+      position: off <= -0.75 * width ? 'inside' : off <= -0.25 * width ? 'center' : 'outside',
+    });
+  } else if (border && border !== 'none' && border !== '0') {
+    const width = pxOf(border.split(/\s+/)[0]) ?? 0;
+    strokes.push({
+      width,
+      style: 'solid',
+      color: words(border).filter((w) => pxOf(w) == null && !/^(solid|dashed|dotted)$/i.test(w))[0] ?? 'currentcolor',
+      position: 'inside',
+    });
+  }
+  const shadows = [...shadowsOfFilter(read('filter')), ...shadowsOfList(read('text-shadow')), ...shadowsOfList(read('box-shadow'))];
+  return { strokes, shadows };
+}
+
+/** The look of a layer with nothing in it: no fill, no stroke, no shadow. */
+export const EMPTY_APPEARANCE: GraphicAppearance = { strokes: [], shadows: [] };
+
+/** A new stroke, with the defaults of the old one. */
+export const newStroke = (overrides: Partial<GraphicStroke> = {}): GraphicStroke => ({ ...PLACED_STROKE_DEFAULT, ...overrides });
+
+/** A new shadow, with the defaults of the old one. */
+export const newShadow = (overrides: Partial<GraphicShadow> = {}): GraphicShadow => ({ ...SHADOW_DEFAULT, ...overrides });
+
+/** The list with one more stroke at the end. */
+export function addStroke(appearance: GraphicAppearance, stroke: GraphicStroke): GraphicAppearance {
+  return { ...appearance, strokes: [...appearance.strokes, stroke] };
+}
+
+/** The list with one more shadow at the end. */
+export function addShadow(appearance: GraphicAppearance, shadow: GraphicShadow): GraphicAppearance {
+  return { ...appearance, shadows: [...appearance.shadows, shadow] };
+}
+
+/** The list without that stroke (an index out of the list changes nothing). */
+export function removeStroke(appearance: GraphicAppearance, index: number): GraphicAppearance {
+  if (index < 0 || index >= appearance.strokes.length) return appearance;
+  return { ...appearance, strokes: appearance.strokes.filter((_, i) => i !== index) };
+}
+
+/** The list without that shadow (an index out of the list changes nothing). */
+export function removeShadow(appearance: GraphicAppearance, index: number): GraphicAppearance {
+  if (index < 0 || index >= appearance.shadows.length) return appearance;
+  return { ...appearance, shadows: appearance.shadows.filter((_, i) => i !== index) };
+}
+
+/** The list with that stroke moved (an index out of the list changes nothing). */
+export function moveStroke(appearance: GraphicAppearance, from: number, to: number): GraphicAppearance {
+  const strokes = appearance.strokes;
+  if (from < 0 || from >= strokes.length) return appearance;
+  const at = Math.max(0, Math.min(strokes.length - 1, to));
+  const rest = strokes.filter((_, i) => i !== from);
+  rest.splice(at, 0, strokes[from]!);
+  return { ...appearance, strokes: rest };
+}
+
+/** The list with that shadow moved (an index out of the list changes nothing). */
+export function moveShadow(appearance: GraphicAppearance, from: number, to: number): GraphicAppearance {
+  const shadows = appearance.shadows;
+  if (from < 0 || from >= shadows.length) return appearance;
+  const at = Math.max(0, Math.min(shadows.length - 1, to));
+  const rest = shadows.filter((_, i) => i !== from);
+  rest.splice(at, 0, shadows[from]!);
+  return { ...appearance, shadows: rest };
+}
+
+/** The list with that stroke switched on or off (it stays in the list, drawn as nothing when it is off). */
+export function toggleStroke(appearance: GraphicAppearance, index: number, on?: boolean): GraphicAppearance {
+  if (index < 0 || index >= appearance.strokes.length) return appearance;
+  const strokes = appearance.strokes.map((s, i) => (i === index ? { ...s, enabled: on ?? !drawn(s) } : s));
+  return { ...appearance, strokes };
+}
+
+/** The list with that shadow switched on or off (it stays in the list, drawn as nothing when it is off). */
+export function toggleShadow(appearance: GraphicAppearance, index: number, on?: boolean): GraphicAppearance {
+  if (index < 0 || index >= appearance.shadows.length) return appearance;
+  const shadows = appearance.shadows.map((s, i) => (i === index ? { ...s, enabled: on ?? !drawn(s) } : s));
+  return { ...appearance, shadows };
+}
+
+/** A stroke that is drawn (a stroke that is switched off is kept, not drawn). */
+function drawn<T extends { enabled?: boolean }>(entry: T): boolean {
+  return entry.enabled !== false;
+}
+
+/** The CSS a stroke draws: the first stroke is the element's own, the later ones are rings around it. */
+function strokeCss(stroke: GraphicStroke, kind: AppearanceKind, first: boolean): string {
+  const w = round(Math.max(0, stroke.width), 1);
+  const style = stroke.style ?? 'solid';
+  if (kind === 'text') {
+    if (first) return `WebkitTextStroke: ${w}px ${stroke.color}; paint-order: stroke fill`;
+    /* a ring around the words: the same words drawn eight ways, the fill on top */
+    const r = round(w, 1);
+    const ring = [
+      `${r}px 0`, `-${r}px 0`, `0 ${r}px`, `0 -${r}px`,
+      `${r}px ${r}px`, `-${r}px ${r}px`, `${r}px -${r}px`, `-${r}px -${r}px`,
+    ].join(', ');
+    return `textShadow: ${ring} ${stroke.color}`;
+  }
+  if (first) {
+    const off = stroke.position === 'inside' ? -w : stroke.position === 'center' ? -w / 2 : 0;
+    return `outline: ${w}px ${style} ${stroke.color}; outline-offset: ${round(off, 1)}px`;
+  }
+  return `boxShadow: 0 0 0 ${w}px ${stroke.color}`;
+}
+
+/** The CSS a shadow draws: one filter function of the chain. */
+function shadowCss(shadow: GraphicShadow): string {
+  return `drop-shadow(${round(shadow.x, 1)}px ${round(shadow.y, 1)}px ${round(Math.max(0, shadow.blur), 1)}px ${shadow.color})`;
+}
+
+/**
+ * The plan: the entries of the look in the order they are drawn, each with the CSS it draws.
+ *
+ * Both the preview and the export are compiled from this one plan, so their order cannot drift apart.
+ */
+export function appearancePlan(appearance: GraphicAppearance, kind: AppearanceKind = 'shape'): AppearanceStep[] {
+  const steps: AppearanceStep[] = [];
+  appearance.strokes.forEach((stroke, index) => {
+    if (!drawn(stroke)) return;
+    steps.push({ kind: 'stroke', index, css: strokeCss(stroke, kind, index === 0) });
+  });
+  appearance.shadows.forEach((shadow, index) => {
+    if (!drawn(shadow)) return;
+    steps.push({ kind: 'shadow', index, css: shadowCss(shadow) });
+  });
+  return steps;
+}
+
+/**
+ * The declarations the painter puts on the element: the strokes in order, and the shadows as one filter chain
+ * (CSS draws a filter chain from left to right, so the first shadow in the array is the outermost).
+ */
+export function appearanceCss(appearance: GraphicAppearance, kind: AppearanceKind = 'shape'): AppearanceDeclaration[] {
+  const plan = appearancePlan(appearance, kind);
+  const out: AppearanceDeclaration[] = [];
+  const shadows: string[] = [];
+  for (const step of plan) {
+    if (step.kind === 'shadow') { shadows.push(step.css); continue; }
+    const [head, ...rest] = step.css.split('; ');
+    const prop = (head ?? '').split(':')[0] ?? '';
+    const value = (head ?? '').slice(prop.length + 1);
+    out.push({ prop, value });
+    for (const extra of rest) {
+      const [p, ...v] = extra.split(':');
+      out.push({ prop: (p ?? '').trim(), value: v.join(':').trim() });
+    }
+  }
+  if (shadows.length) out.push({ prop: 'filter', value: shadows.join(' ') });
+  return out;
+}
+
+/**
+ * The steps the export writes, in the order they are drawn — the same plan the preview is compiled from.
+ *
+ * A page clip is exported by rendering the page in a browser, so the export writes the same CSS the preview does;
+ * the steps are kept apart so a clip exported by ffmpeg can take the same order as filter steps.
+ */
+export function exportSteps(appearance: GraphicAppearance, kind: AppearanceKind = 'shape'): AppearanceStep[] {
+  return appearancePlan(appearance, kind);
+}

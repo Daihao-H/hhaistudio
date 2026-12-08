@@ -63,7 +63,21 @@ test('a transition never takes more than half of the shorter neighbour', () => {
 });
 
 test('the contract modules carry no DOM or React reference', () => {
-  for (const file of ['./types.ts', '../timeline/transition.ts', '../graphics/scene.ts']) {
+  const files = [
+    './types.ts',
+    '../timeline/transition.ts',
+    '../graphics/scene.ts',
+    /* M4: the graphics modules are pure too — they are read and written without a DOM */
+    '../graphics/upgrade.ts',
+    '../graphics/dom.ts',
+    '../graphics/align.ts',
+    '../graphics/responsive.ts',
+    '../graphics/appearance.ts',
+    '../graphics/typography.ts',
+    '../graphics/templates.ts',
+    '../graphics/layers.ts',
+  ];
+  for (const file of files) {
     const source = readFileSync(new URL(file, import.meta.url), 'utf8');
     assert.doesNotMatch(source, /from '(react|react-dom|react\/)/, file);
     assert.doesNotMatch(source, /\b(HTMLElement|CSSStyleDeclaration|SVGElement)\b/, file);

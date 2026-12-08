@@ -1,0 +1,117 @@
+/**
+ * M4-4: a layer's look as an ordered list — its strokes and its shadows.
+ *
+ * What this file pins (TR-M4-4.1):
+ *   - the list can be **added to, taken from and put in order**, and it is written down in that order;
+ *   - **each entry has its own switch**: a stroke that is off is kept, and drawn as nothing;
+ *   - the **preview's instructions and the export's steps are in the same order** — at least two strokes and two
+ *     shadows, so the order can really be seen.
+ */
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  addShadow, addStroke, appearanceCss, appearanceOf, appearancePlan, exportSteps, moveShadow, moveStroke,
+  newShadow, newStroke, removeShadow, removeStroke, shadowsOfFilter, toggleShadow, toggleStroke,
+} from './appearance.ts';
+import type { GraphicAppearance } from './scene.ts';
+
+const twoStrokesTwoShadows: GraphicAppearance = {
+  strokes: [
+    { width: 2, style: 'solid', color: '#ffffff', position: 'center' },
+    { width: 6, style: 'solid', color: '#ff0000', position: 'outside' },
+  ],
+  shadows: [
+    { x: 0, y: 8, blur: 24, color: '#00000073' },
+    { x: 2, y: 2, blur: 4, color: '#00000033' },
+  ],
+};
+
+test('the old CSS is read into the list: the strokes it had, and the shadows it had', () => {
+  const { strokes, shadows } = appearanceOf({
+    outline: '3px solid #00ff00',
+    'outline-offset': '-3px',
+    filter: 'drop-shadow(0 4px 8px #00000080) drop-shadow(1px 1px 2px #00000040)',
+  });
+  assert.equal(strokes.length, 1);
+  assert.equal(strokes[0]!.width, 3);
+  assert.equal(strokes[0]!.color, '#00ff00');
+  assert.equal(strokes[0]!.position, 'inside');
+  assert.equal(shadows.length, 2, 'both shadows of the filter are read, in order');
+  assert.deepEqual(shadows[0], { x: 0, y: 4, blur: 8, color: '#00000080' });
+  assert.deepEqual(shadows[1], { x: 1, y: 1, blur: 2, color: '#00000040' });
+});
+
+test('the shadows of a filter chain are read in order', () => {
+  assert.deepEqual(shadowsOfFilter('drop-shadow(0 0 0 #fff)'), [{ x: 0, y: 0, blur: 0, color: '#fff' }]);
+  assert.deepEqual(shadowsOfFilter('brightness(1.2)'), [], 'a filter that is not a shadow has no shadows');
+  assert.deepEqual(shadowsOfFilter(undefined), []);
+});
+
+test('the list is added to, taken from and put in order', () => {
+  let look: GraphicAppearance = { strokes: [], shadows: [] };
+  look = addStroke(look, newStroke({ width: 2, color: '#111111' }));
+  look = addStroke(look, newStroke({ width: 4, color: '#222222' }));
+  look = addShadow(look, newShadow({ x: 1, y: 1, blur: 2, color: '#333333' }));
+  assert.equal(look.strokes.length, 2);
+  assert.equal(look.shadows.length, 1);
+
+  look = moveStroke(look, 1, 0);
+  assert.equal(look.strokes[0]!.color, '#222222', 'the stroke that was second is now first');
+  look = moveShadow(look, 0, 5);
+  assert.equal(look.shadows.length, 1, 'a move out of the list changes nothing');
+  look = removeStroke(look, 0);
+  assert.equal(look.strokes.length, 1);
+  look = removeShadow(look, 9);
+  assert.equal(look.shadows.length, 1, 'taking away a shadow that is not there changes nothing');
+  look = removeShadow(look, 0);
+  assert.equal(look.shadows.length, 0);
+});
+
+test('each entry has its own switch: one that is off is kept, and drawn as nothing', () => {
+  let look = addStroke({ strokes: [], shadows: [] }, newStroke({ color: '#111111' }));
+  look = addShadow(look, newShadow());
+  look = toggleStroke(look, 0);
+  assert.equal(look.strokes[0]!.enabled, false);
+  assert.equal(look.strokes.length, 1, 'the stroke is still in the list');
+  assert.equal(appearancePlan(look).some((step) => step.kind === 'stroke'), false, 'and it is not drawn');
+  look = toggleStroke(look, 0, true);
+  assert.equal(look.strokes[0]!.enabled, true);
+  assert.equal(appearancePlan(look).some((step) => step.kind === 'stroke'), true, 'and it is drawn again');
+  /* the shadows have their own switch */
+  look = toggleShadow(look, 0);
+  assert.equal(appearancePlan(look).some((step) => step.kind === 'shadow'), false);
+});
+
+test('the list is written down in its order, and read back the same', () => {
+  const text = JSON.stringify(twoStrokesTwoShadows);
+  const back = JSON.parse(text) as GraphicAppearance;
+  assert.deepEqual(back, twoStrokesTwoShadows);
+  assert.deepEqual(back.strokes.map((s) => s.color), ['#ffffff', '#ff0000']);
+  assert.deepEqual(back.shadows.map((s) => s.blur), [24, 4]);
+});
+
+test('the preview’s instructions and the export’s steps are in the same order', () => {
+  const plan = appearancePlan(twoStrokesTwoShadows, 'text');
+  assert.equal(plan.length, 4, 'two strokes and two shadows');
+  assert.deepEqual(plan.map((step) => `${step.kind}${step.index}`), ['stroke0', 'stroke1', 'shadow0', 'shadow1']);
+
+  /* the export takes the same plan — the order cannot drift apart */
+  const exported = exportSteps(twoStrokesTwoShadows, 'text');
+  assert.deepEqual(exported, plan);
+
+  /* and the preview's CSS draws them in that order: the strokes, then the shadows as one filter chain */
+  const css = appearanceCss(twoStrokesTwoShadows, 'text');
+  const props = css.map((d) => d.prop);
+  assert.deepEqual(props, ['WebkitTextStroke', 'paint-order', 'textShadow', 'filter']);
+  const filter = css.find((d) => d.prop === 'filter')!;
+  assert.ok(filter.value.indexOf('drop-shadow(0px 8px 24px #00000073)') < filter.value.indexOf('drop-shadow(2px 2px 4px #00000033)'),
+    'the first shadow in the list is the first in the chain — the outermost one');
+});
+
+test('a shape’s strokes are drawn on the shape, the later ones around it', () => {
+  const plan = appearancePlan(twoStrokesTwoShadows, 'shape');
+  assert.ok(plan[0]!.css.startsWith('outline:'), 'the first stroke is the shape’s own outline');
+  assert.ok(plan[1]!.css.startsWith('boxShadow:'), 'the second stroke is a ring around it');
+  const css = appearanceCss(twoStrokesTwoShadows, 'shape');
+  assert.deepEqual(css.map((d) => d.prop), ['outline', 'outline-offset', 'boxShadow', 'filter']);
+});

@@ -62,7 +62,7 @@ export function graphicLayer(id: string, overrides: Partial<GraphicLayer> = {}):
 }
 
 export function graphicScene(layers: readonly GraphicLayer[]): GraphicScene {
-  return { layers: layers.map((layer) => ({ ...layer })) };
+  return { version: 1, layers: layers.map((layer) => ({ ...layer })) };
 }
 
 export function effectChain(ids: readonly string[], effectId = 'color.exposure'): EffectChain {
