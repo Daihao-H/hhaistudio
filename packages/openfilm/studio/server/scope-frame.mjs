@@ -11,6 +11,10 @@
  * 于是是未调色的源帧。现在这一帧交给真正的浏览器按同一份 CSS 画出来（`scope-render.mjs`），示波器分析的是浏览器
  * 合成出来的那一幅像素：预览怎么画，示波器就分析同一幅画面。没有 `filter` 的片段不启动浏览器，直接分析解码出的那一帧。
  *
+ * 读不到的东西一律说「读不到」，绝不把未调色的帧报成调过了：页面里没有的滤镜引用、不是 SVG 的 data URL、
+ * 没有 fragment 的 data URL SVG，都是读不到的；浏览器拒绝了一个新值（它会把上一个值留在原处），那一段也是
+ * 没套上的——这时读数就是画面上那幅没有滤镜的画面，如实说出来。
+ *
  * 播放时由调用方传 `playing: true`：`downsampleStep` 会降到 ≤256 列并隔行采样；暂停时 ≤512 列逐行，
  * 且结果写进 `.film/cache/scopes/`，同一帧不重复解码。
  */
@@ -122,7 +126,7 @@ function filterParts(value) {
  * 浏览器遇到画不出来的滤镜引用时，是**照常画、只是不套滤镜**——所以示波器若照着它读，读到的会是未调色的帧，
  * 却报成调过了。这里先替浏览器看一眼：画不出来的引用如实报成读不到，绝不把未调色的帧当成调过的读数。
  * @param {string} inner the whole url (without the `url(` … `)`)
- * @param {string} id the filter the url names (may be empty)
+ * @param {string} id the filter the url names (empty: the url names no filter at all)
  * @returns {boolean}
  */
 function svgCarries(inner, id) {
@@ -139,12 +143,16 @@ function svgCarries(inner, id) {
     try { payload = decodeURIComponent(payload); } catch { /* a stray % is not a reason to give the SVG up */ }
   }
   if (!/<svg[\s>]/i.test(payload)) return false;
-  return !id || payload.includes(id);
+  /* the fragment names the filter inside the SVG: without one, the url names no filter at all. The browser keeps the
+     declaration and paints the frame unfiltered, so this look is not something the scopes can read (QA's I-2) */
+  if (!id) return false;
+  return payload.includes(id);
 }
 
 /**
  * 一个 filter 部分 → 给人看的名字（**绝不带 data URL 原文**）。`readable: false` 是画不出来的滤镜引用
- * （页面里没有的 `url(#lut)`，或一份不是 SVG 的 data URL）：示波器的页面里没有那份滤镜，整条声明都不能画。
+ * （页面里没有的 `url(#lut)`，一份不是 SVG 的 data URL，或一份没有 fragment 的 data URL SVG）：
+ * 示波器的页面里没有那份滤镜，整条声明都不能画。
  * @param {string} part
  * @returns {{ name: string, readable: boolean }}
  */
@@ -157,12 +165,44 @@ function partOf(part) {
     if (!/^data:/i.test(inner)) return { name: `url(${hash >= 0 ? inner.slice(hash) : '…'})`, readable: false };
     let id = hash >= 0 ? inner.slice(hash + 1) : '';
     try { id = decodeURIComponent(id); } catch { /* the id stays as it is written */ }
-    const name = id ? `svg filter ${id}` : 'svg filter';
-    return { name, readable: svgCarries(inner, id) };
+    /* no fragment: the url names no filter, so the browser paints the frame unfiltered — this look is not readable */
+    if (!id) return { name: 'svg filter', readable: false };
+    return { name: `svg filter ${id}`, readable: svgCarries(inner, id) };
   }
   const fn = /^([a-z-]+)\s*\(/i.exec(part);
   if (fn) return { name: fn[1].toLowerCase(), readable: true };
   return { name: part.slice(0, 40), readable: true };
+}
+
+/**
+ * 浏览器自己的话（它保留下来的 `filter` 值）→ 它真的会套用的各个部分的名字。
+ * `none` 是它拒绝了这个值时的回答：一个部分也没有套上。
+ * @param {string} said
+ * @returns {string[]}
+ */
+export function saidNames(said) {
+  const value = typeof said === 'string' ? said.trim() : '';
+  if (!value || value.toLowerCase() === 'none') return [];
+  return filterParts(value).map((part) => partOf(part).name);
+}
+
+/**
+ * 我们要的各段与浏览器说的各段对上号：名字一样的（按顺序，各用一次）就是它真的套上了；其余的是它没套的。
+ * 浏览器拒绝一个新值时会把上一帧的值留在原处（QA's I-1），所以这里比的是它**自己说的**，不是我们给的。
+ * @param {string[]} wanted @param {string[]} said
+ * @returns {{ applied: string[], missing: string[] }}
+ */
+function alignParts(wanted, said) {
+  const used = new Set();
+  const applied = [];
+  const missing = [];
+  for (const name of wanted) {
+    const at = said.findIndex((other, i) => !used.has(i) && other === name);
+    if (at < 0) { missing.push(name); continue; }
+    used.add(at);
+    applied.push(name);
+  }
+  return { applied, missing };
 }
 
 /**
@@ -265,8 +305,12 @@ export async function scopesOf(root, rel, options = {}) {
       /* 没有浏览器就画不出这一帧的画面：不拿未调色的帧冒充，如实报错 */
       throw new MediaError(e instanceof Error ? e.message : String(e), 503);
     }
-    if (drawn.accepted) pixels = drawn.pixels;
-    else { applied = []; skipped = [...skipped, 'filter']; }
+    /* 浏览器自己的话：它真的套上了哪几段。它拒绝的值，它画出来的那一幅就是没有滤镜的那一幅——那正是画面上的
+       样子，所以读数照它画的样子读，只是如实说「这一段没套上」（QA's I-1） */
+    const taken = alignParts(look.applied, saidNames(drawn.said));
+    applied = taken.applied;
+    if (taken.missing.length) skipped = [...skipped, ...taken.missing];
+    pixels = drawn.pixels;
   }
 
   const analysis = analyzeFrame(pixels, { width: w, height, colorSpace: /** @type {'rec709'|'hlg'|'pq'} */ (colorSpace), inputRange: /** @type {'full'|'video'} */ (inputRange), playing });

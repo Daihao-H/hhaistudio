@@ -9,10 +9,13 @@
  *   - does flipping the comparison write anything at all: a parameter, the document, an api that is not a read?
  *
  * The panel is the app's own (`components/scopes/ScopesPanel.tsx`) and the look it is handed is the one the app's own
- * `paintedLookOf` computes for the clip in hand. `@/api` is this page's server: it applies the clip's CSS grade to the
- * frame and analyses the pixels — the way `studio/server/scope-frame.mjs` does it (there, in the browser, which is what
- * draws an SVG filter part; here the fixture's look is a plain CSS function, which both paths draw the same way) — and
- * it refuses every call that is not a read. The clips are frozen: a write anywhere on the path would throw.
+ * `paintedLookOf` computes for the clip in hand. `@/api` is this page's own stand-in for the server: it applies the
+ * clip's CSS grade to the frame and analyses the pixels, and it refuses every call that is not a read. It is **not** the
+ * real server: the real one (`studio/server/scope-frame.mjs`) draws the frame in a browser — that is what draws an SVG
+ * filter part — while here the fixture's look is a plain CSS function, which the canvas draws the same way the
+ * compositor does (measured: 0 differing bytes). What this page has to match is the *shape* of what the real server
+ * reports: names only, never a data URL, and the declarations the scopes cannot read said to be unread. The clips are
+ * frozen: a write anywhere on the path would throw.
  */
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -38,8 +41,10 @@ const u16 = (counts) => { const out = new Uint16Array(counts.length); for (let i
 const u32 = (counts) => { const out = new Uint32Array(counts.length); for (let i = 0; i < counts.length; i += 1) out[i] = counts[i]; return b64(new Uint8Array(out.buffer)); };
 
 /* the server's job: the frame as the clip's CSS grade leaves it, then the counts the panel draws.
-   What it reports is the real server's contract (studio/server/scope-frame.mjs): a filter part's NAME — never the
-   data URL itself — and, of the declarations the scopes cannot read, only those that change the picture. */
+   What it reports follows the real server's shape (studio/server/scope-frame.mjs): a filter part's NAME — never the
+   data URL itself — and, of the declarations the scopes cannot read, only those that change the picture. A filter
+   reference the page cannot draw (a filter that is not there, a data URL that is not an SVG, a data URL SVG without a
+   fragment) is unread: the browser paints the frame without it, so the scopes say so instead of calling it applied. */
 const UNREAD = ['opacity', 'box-shadow', 'outline', 'outline-offset', 'mix-blend-mode', 'clip-path', 'mask', 'mask-image', 'backdrop-filter', 'background', 'background-image', 'background-blend-mode'];
 
 /* a style's declarations, one by one: a ';' inside quotes or brackets does not end one */
@@ -77,17 +82,35 @@ const partsOf = (value) => {
   return out.map((part) => part.trim()).filter(Boolean);
 };
 
-/* one part's name — never the data URL itself */
-const nameOf = (part) => {
+/* a data URL SVG that really carries the filter it names */
+const svgCarries = (inner, id) => {
+  const at = inner.search(/data:image\\/svg\\+xml/i);
+  if (at < 0) return false;
+  const comma = inner.indexOf(',', at);
+  if (comma < 0) return false;
+  const head = inner.slice(at, comma);
+  let payload = inner.slice(comma + 1).split('#')[0];
+  if (/;base64/i.test(head)) { try { payload = atob(payload); } catch { return false; } }
+  else { try { payload = decodeURIComponent(payload); } catch { /* a stray % is no reason to give the SVG up */ } }
+  if (!/<svg[\\s>]/i.test(payload)) return false;
+  if (!id) return false;
+  return payload.includes(id);
+};
+
+/* one part: its name, and whether the page can draw it at all — the real server's rule, part for part */
+const partOf = (part) => {
   const url = /^url\\(\\s*([\\s\\S]*)\\s*\\)$/i.exec(part);
   if (url) {
     const inner = url[1].trim().replace(/^["']|["']$/g, '');
     const hash = inner.lastIndexOf('#');
-    const id = hash >= 0 ? inner.slice(hash + 1) : '';
-    return id ? 'svg filter ' + id : 'svg filter';
+    if (!/^data:/i.test(inner)) return { name: 'url(' + (hash >= 0 ? inner.slice(hash) : '…') + ')', readable: false };
+    let id = hash >= 0 ? inner.slice(hash + 1) : '';
+    try { id = decodeURIComponent(id); } catch { /* the id stays as it is written */ }
+    if (!id) return { name: 'svg filter', readable: false };
+    return { name: 'svg filter ' + id, readable: svgCarries(inner, id) };
   }
   const fn = /^([a-z-]+)\\s*\\(/i.exec(part);
-  return fn ? fn[1].toLowerCase() : part.slice(0, 40);
+  return { name: fn ? fn[1].toLowerCase() : part.slice(0, 40), readable: true };
 };
 
 const analyse = (ask) => {
@@ -98,8 +121,11 @@ const analyse = (ask) => {
   for (const [prop, value] of declarationsOf(css)) {
     if (prop === 'filter') {
       if (value && value.toLowerCase() !== 'none') {
-        filter = value;
-        for (const part of partsOf(value)) applied.push(nameOf(part));
+        const parts = partsOf(value).map(partOf);
+        const unread = parts.filter((part) => !part.readable);
+        /* a reference the page cannot draw: the browser paints the frame without it, so the scopes cannot read it */
+        if (unread.length) skipped.push(...unread.map((part) => part.name));
+        else { filter = value; applied.push(...parts.map((part) => part.name)); }
       }
       continue;
     }
@@ -146,6 +172,10 @@ const analyse = (ask) => {
     histogram: { r: u32(hist.r), g: u32(hist.g), b: u32(hist.b), luma: u32(hist.luma) },
   };
 };
+
+/* the report this page's server gives, for a look of one's own: the test asks it directly about the references it
+   cannot draw */
+window.fxAnalyse = analyse;
 
 const reads = {
   scopes: (id, ask, signal) => new Promise((resolve, reject) => {
@@ -556,4 +586,37 @@ test('M3-8: the scopes read a clip the player cannot time the way the player doe
   assert.equal(ask.ask.ms, 3000, 'the scopes read the frame the player shows');
   assert.notEqual(ask.ask.ms, 23000, 'and not the frame a reading without the player’s way out would name');
   assert.deepEqual((page as Page & { fxErrors?: string[] }).fxErrors ?? [], [], 'and nothing fell over');
+});
+
+test('M3-8: 这页的假服务器照真实服务端的规矩——画不出来的滤镜引用报「未读取」，不报「已套用」', { timeout: 60_000 }, async () => {
+  /* 这页的服务器是替身，不是真服务器；但它报出的形状必须跟真服务器一样，否则测试就在自说自话 */
+  const report = async (style: string) => page!.evaluate((value) => {
+    const w = window as unknown as { fxAnalyse: (ask: { style: string }) => { applied: string[]; skipped: string[] } };
+    return w.fxAnalyse({ style: value });
+  }, style);
+
+  /* 页面里没有的那份滤镜：浏览器照常画、只是不套滤镜 */
+  const missing = await report('filter: brightness(1.2) url(#openfilm-fx-nope)');
+  assert.deepEqual(missing.applied, [], 'nothing is applied');
+  assert.deepEqual(missing.skipped, ['url(#openfilm-fx-nope)'], 'and it is said to be unread');
+
+  /* 不是 SVG 的 data URL */
+  const notSvg = await report('filter: url("data:image/svg+xml,not-an-svg-at-all")');
+  assert.deepEqual(notSvg.applied, [], 'nothing is applied');
+  assert.deepEqual(notSvg.skipped, ['svg filter'], 'and it is said to be unread');
+
+  /* 没有 fragment 的 data URL SVG：它没有指名任何滤镜 */
+  const noFragment = await report('filter: url("data:image/svg+xml,%3Csvg xmlns=\'http://www.w3.org/2000/svg\'%3E%3C/svg%3E")');
+  assert.deepEqual(noFragment.applied, [], 'nothing is applied');
+  assert.deepEqual(noFragment.skipped, ['svg filter'], 'and it is said to be unread');
+
+  /* 一份真的调色：普通 CSS 函数，浏览器画得出来 */
+  const plain = await report('filter: brightness(1.5)');
+  assert.deepEqual(plain.applied, ['brightness'], 'the look that can be drawn is applied');
+  assert.deepEqual(plain.skipped, [], 'and nothing is unread');
+
+  /* 名字里绝不带 data URL 原文 */
+  for (const name of [...missing.skipped, ...notSvg.skipped, ...noFragment.skipped]) {
+    assert.ok(!name.includes('data:'), `a name carries no data URL: ${name}`);
+  }
 });

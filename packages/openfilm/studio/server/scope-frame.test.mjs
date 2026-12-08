@@ -117,6 +117,12 @@ test('readLookOf: 读不到的东西如实列出——不是 filter 却能改变
   const noId = readLookOf('filter: url("data:image/svg+xml,%3Csvg xmlns=\'http://www.w3.org/2000/svg\'%3E%3Cfilter id=\'other\'/%3E%3C/svg%3E#wanted")');
   assert.equal(noId.filter, null);
   assert.deepEqual(noId.skipped, ['svg filter wanted']);
+  /* 没有 fragment 的 data URL SVG：它没有指名任何滤镜，浏览器保留这条声明却照常画（不套滤镜）——读不到，如实说 */
+  const noFragment = readLookOf('filter: url("data:image/svg+xml,%3Csvg xmlns=\'http://www.w3.org/2000/svg\'%3E%3C/svg%3E")');
+  assert.equal(noFragment.filter, null, 'a data URL without a fragment names no filter');
+  assert.deepEqual(noFragment.applied, [], 'so nothing is applied');
+  assert.deepEqual(noFragment.skipped, ['svg filter'], 'and it is said to be unread');
+  for (const name of noFragment.skipped) assert.ok(!name.includes('data:'), `a name carries no data URL: ${name}`);
 });
 
 test('彩条：256 宽整帧都被统计，直方图与矢量有计数', { skip: !hasFfmpeg && 'no ffmpeg' }, async () => {

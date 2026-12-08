@@ -12,8 +12,17 @@
  * 编码与解码，无损）。这与播放器画那一帧走的是同一条路（同一个合成器、同一份 CSS、同一种合成），所以示波器读到的
  * 就是画面上那一幅：实测与「同一 filter 画在页面元素上、再截图读回」的像素逐字节相同。
  *
- * （画布自己的 `ctx.filter` 也画得出同一幅画，但那是软件光栅那条路：遇到产生半透明的滤镜（色键）再接一个把 alpha
- * 拉回不透明的矩阵（LUT）时，它与浏览器合成器的结果会有 1/255 的舍入差。走合成这条路就没有这层差。）
+ * （为什么不用画布自己的 `ctx.filter`：那是**另一条光栅器**，与合成器不保证一致。本机实测（256×144 = 147456 字节，
+ * 应用自己合成的调色）：画布路径确实套上了滤镜（`ctx.filter` 读回原值），但**完整 8 段**的 M3 调色画出来仍与合成器
+ * 差 85 字节（最大通道差 1）；单段 SVG、单段色键 + LUT、纯 CSS 函数则差 0 字节——所以差 1/255 的不是「色键 + LUT」
+ * 这一对（`c966b9c` 的提交说明那样写，复现不出来），而是整条链走画布光栅器时的累积舍入。而独立 QA 在另一套调用
+ * 方式下测到画布路径**根本没有套用**滤镜——与合成器差 108440/147456 字节、最大通道差 255。两种结果都指向同一件事：
+ * 画布路径不能被当成「画面上那一幅」，只有合成器这条路是画面自己的画法。测量见
+ * `apps/desktop/.release/artifacts/q-m3-scopes-rework-canvas-vs-compositor.log`。
+ *
+ * 滤镜是**逐帧清空再赋值**的：浏览器拒绝一个新值时，`style.filter` 会留着上一个值，若不清空就会把上一帧的滤镜
+ * 悄悄带进这一帧，还误判为「已套用」（QA 的 I-1）。这里先置 `none`，再赋值，再把浏览器自己的话带回去给服务端判断
+ * （服务端拿它与自己要的各部分逐一对：浏览器说 `none`、或说的不是要的那几段，就是没套上，如实报「未读取」）。
  *
  * 一个浏览器、一块页面，一帧一帧地画（播放时调用方每 500 ms 只要一格）；一分钟没有请求就关掉。
  */
@@ -74,10 +83,11 @@ async function opened() {
 
 /**
  * One frame as the browser draws it with `filter`, read back as RGBA (`width` × `height`).
- * `accepted` is false when the browser refused the value, so nothing was applied and the caller must say so.
+ * `said` is the browser's own words for the filter it will draw: `none` when it refused the value, otherwise the
+ * value it took. The caller compares it with what it asked for — a filter it did not take is not applied.
  * @param {Uint8Array} frame RGBA, `width * height * 4` bytes
  * @param {number} width @param {number} height @param {string} filter a CSS `filter` value
- * @returns {Promise<{ pixels: Uint8Array, accepted: boolean }>}
+ * @returns {Promise<{ pixels: Uint8Array, said: string }>}
  */
 export function renderLook(frame, width, height, filter) {
   const run = queue.then(() => draw(frame, width, height, filter));
@@ -89,7 +99,7 @@ export function renderLook(frame, width, height, filter) {
  * The page's own work, as plain JS: this function is serialised and run in the browser, so it may not use TypeScript
  * syntax (only JSDoc casts, which are comments).
  * @param {{ frame: string, width: number, height: number, filter: string }} ask
- * @returns {Promise<boolean>} whether the browser took the filter
+ * @returns {Promise<string>} the browser's own words for the filter
  */
 async function paintInPage({ frame: data, width: w, height: h, filter: css }) {
   const bin = atob(data);
@@ -103,12 +113,16 @@ async function paintInPage({ frame: data, width: w, height: h, filter: css }) {
   const ctx = element.getContext('2d');
   if (!ctx) throw new Error('no 2d context for the frame');
   ctx.putImageData(new ImageData(px, w, h), 0, 0);
+  /* the last frame's filter goes first: a value the browser refuses would otherwise stay in place (and be read as
+     this frame's filter) — QA's I-1. What the browser says about a value it took or refused is measured in
+     `apps/desktop/.release/artifacts/q-m3-scopes-rework-browser-words.log` */
+  element.style.filter = 'none';
   element.style.filter = css;
   /* two frames: the first commits the style and the layout, the second lets the filter finish rasterizing — the
      screenshot must not catch the picture before the browser has composed it (as host.mjs does for a film's frame) */
   await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done(undefined))));
-  /* a value the browser refuses leaves the element's own `none` in place */
-  return element.style.filter !== '' && element.style.filter !== 'none';
+  /* what the browser says it will draw: `none` when it refused the value */
+  return element.style.filter;
 }
 
 /**
@@ -145,11 +159,13 @@ async function draw(frame, width, height, filter) {
     on = await opened();
     /* the frame's own box has to be on the page, so the browser can composite it */
     await on.setViewportSize({ width: width + 8, height: height + 8 });
-    const accepted = await on.evaluate(paintInPage, { frame: Buffer.from(frame).toString('base64'), width, height, filter });
-    if (!accepted) return { pixels: new Uint8Array(0), accepted: false };
+    /* the browser's own words for the filter: it refused the value when it says `none` (or something else than we
+       asked for). The picture is read either way: a refused filter leaves the frame as it was, which is what the
+       player shows too — the caller decides what to report */
+    const said = await on.evaluate(paintInPage, { frame: Buffer.from(frame).toString('base64'), width, height, filter });
     const shot = await on.locator('#of-scope').screenshot();
     const back = await on.evaluate(readBack, { png: shot.toString('base64'), width, height });
-    return { pixels: new Uint8Array(Buffer.from(back, 'base64')), accepted: true };
+    return { pixels: new Uint8Array(Buffer.from(back, 'base64')), said };
   } catch (e) {
     /* a page that went away is not drawn on again: the next frame opens another */
     if (on && page === on) { page = null; await on.close().catch(() => {}); }

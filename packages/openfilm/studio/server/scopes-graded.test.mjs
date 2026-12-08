@@ -19,7 +19,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { startStudio } from './server.mjs';
-import { packScopes, scopesOf } from './scope-frame.mjs';
+import { packScopes, saidNames, scopesOf } from './scope-frame.mjs';
 import { closeScopeRenderer, renderLook } from './scope-render.mjs';
 import { analyzeFrame } from '../../src/scopes.mjs';
 import { launch } from '../../src/host.mjs';
@@ -125,9 +125,10 @@ const api = (path, { method = 'GET', body } = {}) => fetch(`${studio.origin}${pa
 });
 
 /** The scopes of the card, asked for the way the app asks: with a look, or without one. @param {string | null} style */
-async function scopesViaHttp(style) {
+async function scopesViaHttp(style, { playing = false } = {}) {
   const query = new URLSearchParams({ what: 'scopes', path: 'assets/card.png', ms: '0', w: String(WIDTH), colorSpace: 'rec709', range: 'full' });
   if (style) query.set('style', style);
+  if (playing) query.set('playing', '1');
   const res = await api(`/api/projects/${project.id}/media?${query.toString()}`);
   assert.equal(res.status, 200, `the scopes answer (${res.status})`);
   return await res.json();
@@ -231,9 +232,19 @@ test('方法自检：示波器的像素与「同一份 CSS 画在页面上」的
   assert.ok(filter.startsWith('url('), 'the composed look is an SVG filter part');
 
   const { pixels, height } = frameBytes();
-  /* 示波器读的那一幅：画布上的 `ctx.filter`（服务端自己的路径） */
+  /* 示波器读的那一幅：浏览器按同一份 CSS 画出来的那一幅（服务端自己的路径，走的是同一个合成器） */
   const drawn = await renderLook(pixels, WIDTH, height, filter);
-  assert.equal(drawn.accepted, true, 'the browser took the filter');
+  /* 浏览器自己的话：它要画的正是我们要它画的（它拒绝时会说 `none`） */
+  assert.deepEqual(saidNames(drawn.said), [
+    'svg filter openfilm-fx-color',
+    'svg filter openfilm-fx-wheels',
+    'svg filter openfilm-fx-curves',
+    'svg filter openfilm-fx-hsl',
+    'svg filter openfilm-fx-look',
+    'svg filter openfilm-fx-vignette',
+    'svg filter openfilm-fx-color-key',
+    'svg filter openfilm-fx-lut',
+  ], 'the browser says it will draw the very look we asked for');
   /* 画面上那一幅：页面元素上的 `style.filter`（播放器自己的路径） */
   const painted = await paintedOnPage(pixels, WIDTH, height, filter);
   assert.equal(painted.length, drawn.pixels.length, 'the same number of pixels');
@@ -270,3 +281,45 @@ async function plainLuma() {
   const plain = await scopesViaHttp(null);
   return plain.histogram.luma;
 }
+
+/* A filter the browser refuses: `blur()` wants a length, so `blur(3)` is not valid CSS. A browser that refuses a
+   value keeps the one it had — the frame before's — so a renderer that does not clear it would read the previous
+   frame's filter and call it applied (QA's I-1). */
+const REFUSED = 'filter: blur(3)';
+/* A data URL SVG with no fragment: it names no filter at all, so the browser keeps the declaration and paints the
+   frame unfiltered — the scopes cannot read it (QA's I-2). */
+const NO_FRAGMENT = 'filter: url("data:image/svg+xml,%3Csvg xmlns=\'http://www.w3.org/2000/svg\'%3E%3C/svg%3E")';
+
+test('I-1: 浏览器拒绝的滤镜值如实报「未读取」，读数是未调色的那一帧，上一帧的滤镜不泄漏', { skip: !hasFfmpeg && 'no ffmpeg' }, async () => {
+  /* the first read: a look the browser takes */
+  const gray = await scopesViaHttp('filter: grayscale(1)');
+  assert.deepEqual(gray.applied, ['grayscale'], 'the first look was read');
+  assert.deepEqual(gray.skipped, []);
+
+  /* the second read, right after it: a value the browser refuses. It leaves the previous value in place, so the
+     frame it paints is the one the player paints — without any filter */
+  const refused = await scopesViaHttp(REFUSED);
+  assert.deepEqual(refused.applied, [], 'the refused filter is not applied');
+  assert.deepEqual(refused.skipped, ['blur'], 'and it is said to be unread');
+  assert.ok(!refused.skipped.includes('grayscale'), 'the frame before’s filter did not leak into this one');
+
+  /* the reading is the ungraded frame: not the frame before it */
+  const plain = await scopesViaHttp(null);
+  assert.notEqual(refused.histogram.luma, gray.histogram.luma, 'the refused look did not read the frame before');
+  assert.equal(refused.histogram.luma, plain.histogram.luma, 'the refused look reads the ungraded frame');
+  assert.equal(refused.waveform.data, plain.waveform.data, 'waveform for byte');
+  assert.equal(refused.rgbParade.r, plain.rgbParade.r, 'parade for byte');
+});
+
+test('I-2: 没有 fragment 的 data URL SVG 读不到，如实报「未读取」，读数是未调色的那一帧', { skip: !hasFfmpeg && 'no ffmpeg' }, async () => {
+  const read = await scopesViaHttp(NO_FRAGMENT);
+  assert.deepEqual(read.applied, [], 'no filter is applied');
+  assert.deepEqual(read.skipped, ['svg filter'], 'and it is said to be unread');
+  for (const name of read.skipped) assert.ok(!name.includes('data:'), `a name carries no data URL: ${name}`);
+
+  const plain = await scopesViaHttp(null);
+  assert.equal(read.histogram.luma, plain.histogram.luma, 'the reading is the ungraded frame');
+  assert.equal(read.waveform.data, plain.waveform.data, 'waveform for byte');
+  const graded = await scopesViaHttp(composedLook());
+  assert.notEqual(read.histogram.luma, graded.histogram.luma, 'and not the graded one');
+});
