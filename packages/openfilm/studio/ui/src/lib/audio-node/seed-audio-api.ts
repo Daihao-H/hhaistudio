@@ -336,10 +336,16 @@ function withTimeout(start: () => Promise<SeedAudioResult>, ms: number, signal: 
   });
 }
 
-/** Whether the service answers with the key it has, for the panel's status dot. */
+/**
+ * Whether the service answers with the key it has, for the panel's status dot.
+ *
+ * A transport that cannot be asked (`probe` absent) is not known to answer: this says `false` rather than reading
+ * the configuration and calling that a connection. "It has an address and a key" is not "it is reachable", and a
+ * dot that showed green on the strength of a filled-in form would be telling the person something nobody checked.
+ */
 export async function probeSeedAudio(config: SeedAudioConfig, signal: AbortSignal = new AbortController().signal): Promise<boolean> {
   const send = currentSeedAudioTransport();
-  if (!send.probe) return Boolean(config.endpoint && config.apiKey);
+  if (!send.probe) return false;
   try { return await send.probe(config, signal); } catch { return false; }
 }
 

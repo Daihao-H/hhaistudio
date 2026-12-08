@@ -14,6 +14,7 @@ import { LoaderCircle, Sparkles, X } from 'lucide-react';
 import { AUDIO_GEN_MODES, type AudioGenMode } from '../../lib/audio-node/audio-node-meta.ts';
 import { useSeedAudioPanel, type ModeForm } from '../../lib/audio-node/seed-audio-panel-store.ts';
 import { buildRequest, ttsEstimateSeconds, type BuildProblem, type BuiltRequest } from '../../lib/audio-node/seed-audio-request.ts';
+import { AUDIO_GEN_UNHONOURED } from '../../lib/audio-node/audio-gen-provider.ts';
 import type { AudioTask } from '../../lib/audio-node/audio-task-queue.ts';
 import { useT } from '@/i18n';
 
@@ -39,7 +40,9 @@ export interface SeedAudioGenPanelProps {
   referenceSeconds?: number;
 }
 
-const STATUS_DOT: Record<'ok' | 'degraded' | 'down', string> = {
+const STATUS_DOT: Record<'unknown' | 'ok' | 'degraded' | 'down', string> = {
+  /* nothing has asked yet: a hollow dot, not a colour that would mean the service is fine */
+  unknown: 'border border-[var(--text-faint)] bg-transparent',
   ok: 'bg-[var(--ok)]',
   degraded: 'bg-[var(--warn)]',
   down: 'bg-[var(--err)]',
@@ -58,6 +61,7 @@ export function SeedAudioGenPanel({
   const insertMode = panel((s) => s.insertMode);
   const sampleRate = panel((s) => s.sampleRate);
   const localInference = panel((s) => s.localInference);
+  const channel = panel((s) => s.channel);
   const tasks = panel((s) => s.tasks);
   const apiStatus = panel((s) => s.apiStatus);
   const setMode = panel((s) => s.setMode);
@@ -67,6 +71,7 @@ export function SeedAudioGenPanel({
   const setInsertMode = panel((s) => s.setInsertMode);
   const setSampleRate = panel((s) => s.setSampleRate);
   const setLocalInference = panel((s) => s.setLocalInference);
+  const setChannel = panel((s) => s.setChannel);
   const closePanel = panel((s) => s.closePanel);
 
   const [confirmClose, setConfirmClose] = React.useState(false);
@@ -79,6 +84,11 @@ export function SeedAudioGenPanel({
   );
   const problem = 'problem' in built ? (built as BuildProblem).problem : null;
   const running = tasks.filter((one: AudioTask) => one.state === 'running' || one.state === 'pending');
+  /* nothing to run with: the button is refused with the reason, rather than starting a job that cannot succeed */
+  const usableModels = React.useMemo(() => models.filter((one) => one.available), [models]);
+  const noModel = usableModels.length === 0;
+  /* the dials of this mode its verb has no argument for — named beside the form, never dropped in silence */
+  const unhonoured = AUDIO_GEN_UNHONOURED[mode];
 
   const askClose = React.useCallback(() => {
     if (unsaved && !confirmClose) { setConfirmClose(true); return; }
@@ -171,14 +181,30 @@ export function SeedAudioGenPanel({
           <section className="min-h-0 overflow-y-auto px-3 py-3" aria-label={t('audioGen.modelSection')}>
             <label className="block">
               <span className={LABEL}>{t('audioGen.model')}</span>
-              <select value={modelId} onChange={(e) => setModel(e.target.value)} className={FIELD}>
-                {models.map((one) => (
-                  <option key={one.id} value={one.id} disabled={!one.available}>
-                    {one.name}{one.available ? '' : ` · ${one.reason ?? t('audioGen.modelUnavailable')}`}
-                  </option>
-                ))}
-              </select>
+              {models.length ? (
+                <select value={modelId} onChange={(e) => setModel(e.target.value)} className={FIELD}>
+                  {models.map((one) => (
+                    <option key={one.id} value={one.id} disabled={!one.available}>
+                      {one.name}{one.available ? '' : ` · ${one.reason ?? t('audioGen.modelUnavailable')}`}
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                /* no service offers a model: the field says so instead of showing a picker with nothing in it */
+                <span role="status" className={`${FIELD} block text-[var(--text-faint)]`}>{t('audioGen.modelNone')}</span>
+              )}
             </label>
+            {usableModels.length ? null : (
+              <p role="status" className="mt-2 text-[11.5px] text-[var(--warn)]">{t('audioGen.modelConnectHint')}</p>
+            )}
+            {/*
+              What the verb this mode runs on cannot take. Said beside the form, because a dial that is dropped in
+              silence reads as though it had worked (SPEC §11: the four modes, the app's own verbs).
+            */}
+            <p className="mt-2 text-[11px] leading-snug text-[var(--text-faint)]">
+              {t(`audioGen.verb.${mode}`)}
+              {unhonoured.length ? ` ${t('audioGen.verbDropped').replace('{list}', unhonoured.map((one) => t(`audioGen.dial.${one}`)).join('、'))}` : ''}
+            </p>
 
             {mode === 'generate' ? (
               <>
@@ -315,6 +341,14 @@ export function SeedAudioGenPanel({
 
             <details className="mt-3" open={showAdvanced} onToggle={(e) => setShowAdvanced((e.currentTarget as HTMLDetailsElement).open)}>
               <summary className="cursor-pointer text-[11.5px] text-[var(--text-faint)]">{t('audioGen.advanced')}</summary>
+              <label className="mt-2 block">
+                <span className={LABEL}>{t('audioGen.channel.label')}</span>
+                <select value={channel} onChange={(e) => setChannel(e.target.value as 'app' | 'spec')} className={FIELD}>
+                  <option value="app">{t('audioGen.channel.app')}</option>
+                  <option value="spec">{t('audioGen.channel.spec')}</option>
+                </select>
+              </label>
+              <p className="mt-1 text-[11px] text-[var(--text-faint)]">{t(`audioGen.channelHint.${channel}`)}</p>
               <label className={`${CHECK} mt-2`}>
                 <input type="checkbox" checked={localInference} onChange={(e) => setLocalInference(e.target.checked)} className="accent-[var(--accent)]" />
                 <span>{t('audioGen.localInference')}</span>
@@ -381,8 +415,8 @@ export function SeedAudioGenPanel({
           {problem ? <span role="alert" className="text-[11.5px] text-[var(--err)]">{problem}</span> : null}
           <button
             type="button"
-            disabled={Boolean(problem) || !('request' in built)}
-            onClick={() => { if ('request' in built) onGenerate(built as BuiltRequest); }}
+            disabled={Boolean(problem) || noModel || !('request' in built)}
+            onClick={() => { if ('request' in built && !noModel) onGenerate(built as BuiltRequest); }}
             className="flex items-center gap-1.5 rounded-md bg-[var(--accent)] px-3 py-1.5 text-[12px] font-medium text-white disabled:cursor-not-allowed disabled:opacity-50"
           >
             {running.length ? <LoaderCircle size={13} className="animate-spin" /> : null}

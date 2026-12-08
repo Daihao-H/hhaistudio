@@ -116,9 +116,17 @@ export interface SeedAudioPanelState {
   previewPrompt: boolean;
   /** 本地推理: local weights instead of the service. */
   localInference: boolean;
+  /**
+   * Which interface a run goes to: the app's own generation channel (`openfilm get <verb>` with a connected
+   * provider), or the spec's `/v1/audio/*` contract. The second has no server in this repository, so it refuses.
+   */
+  channel: 'app' | 'spec';
   tasks: AudioTask[];
-  /** The service's reachability, for the dot at the bottom. */
-  apiStatus: 'ok' | 'degraded' | 'down';
+  /**
+   * The service's reachability, for the dot at the bottom. `unknown` is what it starts as and what it stays when
+   * nothing has asked yet: a dot that has not been told anything must not show a colour that means "fine".
+   */
+  apiStatus: 'unknown' | 'ok' | 'degraded' | 'down';
   /** Which clip the panel was opened from, so a result can replace it. */
   sourceClipId: string | null;
 
@@ -132,8 +140,9 @@ export interface SeedAudioPanelState {
   setSampleRate(rate: 44100 | 48000): void;
   setPreviewPrompt(on: boolean): void;
   setLocalInference(on: boolean): void;
+  setChannel(channel: 'app' | 'spec'): void;
   setTasks(tasks: AudioTask[]): void;
-  setApiStatus(status: 'ok' | 'degraded' | 'down'): void;
+  setApiStatus(status: 'unknown' | 'ok' | 'degraded' | 'down'): void;
   reset(): void;
 }
 
@@ -147,8 +156,9 @@ const initial = {
   sampleRate: 44100 as 44100 | 48000,
   previewPrompt: false,
   localInference: false,
+  channel: 'app' as const,
   tasks: [] as AudioTask[],
-  apiStatus: 'ok' as const,
+  apiStatus: 'unknown' as const,
   sourceClipId: null as string | null,
 };
 
@@ -244,6 +254,7 @@ export const useSeedAudioPanel = create<SeedAudioPanelState>((set, get) => ({
   setSampleRate: (rate) => set({ sampleRate: rate }),
   setPreviewPrompt: (on) => set({ previewPrompt: on }),
   setLocalInference: (on) => set({ localInference: on }),
+  setChannel: (channel) => set({ channel }),
   setTasks: (tasks) => set({ tasks }),
   setApiStatus: (status) => set({ apiStatus: status }),
 
