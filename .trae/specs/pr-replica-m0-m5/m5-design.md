@@ -211,6 +211,8 @@ M5 的做法：**先给文档一个新的、能无损承载模型的通道（新
 ### 6.13 本轮如实登记的遗留（不掩盖）
 
 - `kind: 'project'`（打包工程本身、不渲染画面）：**场景超限时与其它 kind 一样拒绝，不豁免**（`refuseScene` 在 `start`/`startAll` 入队前调用，不看 kind）；**场景合规时不拒**——项目包把工程的 `film.html` 整份带走，段落不丢，没有可拒的东西。2026-12-09 主对话按用户授权拍板（独立复核 #2 的口径-1）：**不改实现，改口径措辞**；若日后要「超限时也放行 project」，改 `refuseScene` 的调用点一行即可。
+- **带着段落重写时，同址的手工条目会被静默吞掉**（2026-12-09 登记；独立复核 #3 死前留下的 W11，主对话复现取证）：`writeScene` 按**出现次序**配对（第 k 条同址条目 ↔ 场景第 k 个同址图层），而写回会把场景已建模的条目**从列表里移除**——于是下一次写入时，列表里剩下的手工条目下标前移，被当成「场景那一层的条目」收进段落：`removed=[]`、`notes=[]`、段落文本也变了（不幂等）。证据：`apps/desktop/.release/artifacts/probe-r5-rewrite.mjs`（首次写入 `overrides=["#twin|second","fade"]` 正确保留；重写后 `overrides=["fade"]`、`removed=[]`、`notes=[]`）；全部条目都被建模时重写幂等（列表为空，无可吞）。**这是既有缺陷的延续，不是 `1cb6bc7` 引入的回归**：修复前同址手工条目在**第一次**写入就被静默丢掉（`probe-r4-old.mjs` 的 OLD W2），`1cb6bc7` 把窗口从「首次写入」收窄到「带段落重写」，这一类尚未关掉。
+  - **建议改法（待下一轮按 TDD 实施并复核）**：`writeScene` 增加 `previousSection`（片段此前携带的段落文本）；**片段已带段落时，列表里的条目一律不被当成场景的图层**（场景已建模的条目早已不在列表里，列表里的都是被留下的），并按**此前段落的 `paint`** 还原每条被留下条目的位置（`{ keep: k }` 之后最近的 `{ layer: i }` 作锚点），以保持重写幂等与画序不变；不带段落（首次写入 / 旧文档）时仍按出现次序配对。
 - 预览 API `timeline.preview(id, overrides)` 只能带列表、不能带新 section → 面板无法预览「场景图层本身的改动」；本轮只做 `standsInFor` 守卫，不扩 API（面板里程碑的遗留项）。
 - `studio/ui/src/lib/dropped-overrides.ts` 不认识 `data-graphic-scene`：Agent 整份重写 `film.html` 时可能静默丢掉整段。
 - `exportSteps` 的 step 是该条目自己的 CSS（同属性的 step 不合并）；接 ffmpeg 步骤导出时须按 `appearanceCss` 的方式合并。
