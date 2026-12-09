@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import {
-  ERROR_TEXT, IMAGE_STAGES, RIG_STAGES, errorCodeOf, imageInfo, injectParams, progressAfter, stageForNode,
-  stagePercent, uiToApi,
+  ERROR_TEXT, IMAGE_STAGES, RIG_STAGES, activityAfter, errorCodeOf, imageInfo, injectParams, progressAfter,
+  stageForNode, stagePercent, uiToApi,
 } from './model3d.mjs';
 
 /* ── 工作流 UI → API ── */
@@ -181,6 +181,39 @@ test('progress never goes backwards and ignores unrelated nodes', () => {
   assert.deepEqual(progressAfter('image2mesh', at, { type: 'executing', data: { node: '999' } }), at);
   /* 缓存命中也会发 executing，但它没跑，不能抬进度 */
   assert.deepEqual(progressAfter('image2mesh', at, { type: 'executing', data: { node: '147', cached: true } }), at);
+});
+
+test('a later sampler is alive even when its progress cannot raise the global bar', () => {
+  /* 实测：20 步的 KSampler 先把 shape 顶到 50%，随后 12 步的 23 号进入 Model Initializing；
+     2 分 42 秒后它发出的第一条 progress 是 1/12（折算 39%，被 50% 盖住）。旧逻辑不刷新停滞
+     计时，executing 之后整 5 分钟就被 E_TIMEOUT 误杀。这里同时验证：节点自己的步数前进算活动，
+     初始化期间（没有第一个 progress）不算停滞，真正没有新进展仍会被停滞判定拦住。 */
+  let at = { stage: 'prepare', percent: 0 };
+  at = progressAfter('image2mesh', at, { type: 'executing', data: { node: '18' } });
+  at = progressAfter('image2mesh', at, { type: 'progress', data: { node: '18', value: 20, max: 20 } });
+  assert.deepEqual(at, { stage: 'shape', percent: 50 });
+
+  let activity = { node: '', value: -1, awaitingFirst: false };
+  /* 23 号开始执行：还没出第一个 progress，模型初始化期间不能判停滞 */
+  activity = activityAfter(activity, { type: 'executing', data: { node: '23' } });
+  assert.deepEqual([activity.node, activity.awaitingFirst, activity.moved], ['23', true, true]);
+
+  /* 初始化后的第一条 progress：全局百分比停在 50%，但本节点 0→1 是真实活动 */
+  const before = { ...at };
+  at = progressAfter('image2mesh', at, { type: 'progress', data: { node: '23', value: 1, max: 12 } });
+  assert.deepEqual(at, before);
+  activity = activityAfter(activity, { type: 'progress', data: { node: '23', value: 1, max: 12 } });
+  assert.deepEqual([activity.awaitingFirst, activity.moved, activity.value], [false, true, 1]);
+
+  /* 同一帧重复（预览）不算新推进；真正卡住的节点不会被误判成活动 */
+  activity = activityAfter(activity, { type: 'progress', data: { node: '23', value: 1, max: 12 } });
+  assert.equal(activity.moved, false);
+
+  /* 换成下一个节点后重新进入「等第一个 progress」的初始化保护 */
+  activity = activityAfter(activity, { type: 'executing', data: { node: '12' } });
+  assert.deepEqual([activity.node, activity.awaitingFirst], ['12', true]);
+  activity = activityAfter(activity, { type: 'progress', data: { node: '12', value: 3, max: 12 } });
+  assert.equal(activity.moved, true);
 });
 
 /* ── 错误码 ── */

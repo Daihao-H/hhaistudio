@@ -132,6 +132,34 @@ export function progressAfter(kind, current, event) {
 }
 
 /**
+ * 停滞计时用：这次 WS 事件有没有让「当前执行节点」真的动一步，与界面进度条无关。
+ * 关键场景：多个 KSampler 同属 shape 阶段，先跑的节点已经把全局百分比顶到阶段上限；
+ * 后一个节点初始化几分钟后发出的第一条 progress 只有 1/12，全局百分比不再变化，
+ * 但它自己的步数在前进，仍是有效的活动信号（实测 23 号 KSampler 的 1/12 被 50% 盖住，
+ * 旧逻辑不刷新停滞计时，executing 之后整 5 分钟就误判 E_TIMEOUT）。
+ * @param {{ node: string, value: number, awaitingFirst: boolean }} state
+ * @param {{ type: string, data?: any }} event
+ * @returns {{ node: string, value: number, awaitingFirst: boolean, moved: boolean }}
+ */
+export function activityAfter(state, event) {
+  if (event.type === 'executing' && event.data?.node != null && event.data?.cached !== true) {
+    /* 换执行节点：这个节点还没出过 progress，模型初始化期间不算停滞。 */
+    return { node: String(event.data.node), value: -1, awaitingFirst: true, moved: true };
+  }
+  if (event.type === 'progress' && String(event.data?.node ?? '') === state.node) {
+    const value = Number(event.data?.value);
+    /* 只认本节点自己的步数前进；重复的同一帧（预览）不算新推进。 */
+    if (Number.isFinite(value) && value > state.value) return { ...state, value, awaitingFirst: false, moved: true };
+    return { ...state, moved: false };
+  }
+  if (event.type === 'executed' && (event.data?.node == null || String(event.data.node) === state.node)) {
+    return { ...state, awaitingFirst: false, moved: true };
+  }
+  if (event.type === 'execution_start') return { ...state, moved: true };
+  return { ...state, moved: false };
+}
+
+/**
  * ComfyUI 的失败归到四个错误码（§8）。OOM 的字样来自 CUDA/ComfyUI 的异常文本。
  * @param {{ statusStr?: string, messages?: any[], detail?: string, error?: string }} [said]
  * @returns {'E_OOM'|'E_ENGINE'|'E_WORKFLOW'|''}
@@ -498,16 +526,15 @@ async function runTask(task, graph, plan) {
   let closeProgress = () => {};
   /** @type {string[]} */
   const written = [];
-  /* 最近一次「动了」的时刻：阶段变化、百分比前进、或引擎换了执行节点都会刷新它。 */
+  /* 最近一次「动了」的时刻：阶段变化、全局百分比前进、当前节点自己的步数前进、或换了执行节点都会刷新它。 */
   let lastMoveAt = Date.now();
   /* WS 是否连着。断线时没有进度信号，停滞判定会误杀，按 §8 降级为只靠总上限。 */
   let linked = false;
-  /* 当前节点是否还没出过第一个 progress。模型初始化（Model Initializing）可能无声跑 5 分钟以上，
-     这段不算停滞；一旦该节点开始推进，5 分钟没再动才算卡住。 */
-  let awaitingFirst = false;
-  /* 当前执行节点。progress 只认当前节点的，避免上一个节点迟到的最后一条 progress
-     把「当前节点还没开始推进」这个状态清掉。 */
-  let currentNode = '';
+  /* 当前执行节点及其进度：是否还没出过第一个 progress、已经走到第几步。
+     不能只看全局百分比——多个 KSampler 共用 shape 阶段时，先跑的节点把百分比顶满后，
+     后一个节点的 progress 不再抬高 percent，但它自己的步数在前进，仍要算「动了」。 */
+  /** @type {{ node: string, value: number, awaitingFirst: boolean, moved: boolean }} */
+  let activity = { node: '', value: -1, awaitingFirst: false, moved: false };
   /* 阶段只前进不回退：引擎执行顺序不是线性的，靠后的阶段跑过之后又收到靠前的节点事件时，
      标签不能跟着退回去（例如 uv 之后又报 shape）。 */
   let stageIndex = 0;
@@ -539,22 +566,14 @@ async function runTask(task, graph, plan) {
       clientId, promptId,
       onLink: (open) => {
         linked = open;
-        if (open) { lastMoveAt = Date.now(); awaitingFirst = true; }
+        if (open) { lastMoveAt = Date.now(); activity = { ...activity, awaitingFirst: true }; }
       },
       onEvent: (type, data) => {
-        if (type === 'executing' && data?.node != null && data?.cached !== true) {
-          currentNode = String(data.node);
-          awaitingFirst = true;
-        } else if (type === 'progress' && String(data?.node ?? '') === currentNode) {
-          awaitingFirst = false;
-        } else if (type === 'executed' && (data?.node == null || String(data.node) === currentNode)) {
-          awaitingFirst = false;
-        }
         const before = { stage: task.stage, percent: task.percent };
         const next = progressAfter(task.kind, before, { type, data });
         say(next.stage, next.percent);
-        if (next.stage !== before.stage || next.percent > before.percent
-          || type === 'executing' || type === 'executed' || type === 'execution_start') {
+        activity = activityAfter(activity, { type, data });
+        if (activity.moved || next.stage !== before.stage || next.percent > before.percent) {
           lastMoveAt = Date.now();
         }
       },
@@ -568,7 +587,7 @@ async function runTask(task, graph, plan) {
       if (cancelled.has(task.id)) return;
       /* 总上限之外再看停滞：WS 连着、且当前节点已经在推进，却 5 分钟不动才算卡住；
          WS 断了或节点还在初始化（没有第一个 progress）时没有进度信号，交给总上限（§8）。 */
-      if (linked && !awaitingFirst && Date.now() - lastMoveAt > STALL_TIMEOUT_MS) {
+      if (linked && !activity.awaitingFirst && Date.now() - lastMoveAt > STALL_TIMEOUT_MS) {
         throw Object.assign(new Error('stalled'), { code: 'E_TIMEOUT', detail: `no progress for ${Math.round(STALL_TIMEOUT_MS / 60000)} min` });
       }
       const said = await probeJson(`/history/${encodeURIComponent(promptId)}`, 5000).catch(() => null);
