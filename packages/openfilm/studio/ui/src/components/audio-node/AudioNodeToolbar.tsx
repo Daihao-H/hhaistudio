@@ -125,8 +125,12 @@ export function AudioNodeToolbar({ lookup, anchorKey, context, notWired, onActio
    * to be decided from this and the bar cannot be asked for it while it is folded — folding is what makes it
    * narrower. The stated number is only where it starts: the words are a different width in every language, and a
    * fold decided from a number that is too small leaves the bar wider than the room it was given.
+   *
+   * It is **state, not a ref**: the fold is read from it while drawing, so a number written into a ref would not
+   * make the bar draw again — the bar would stay out in full in a window it does not fit, until something else
+   * happened to re-render it. (A ref was the bug: the width was remembered and never used.)
    */
-  const fullWidth = React.useRef(TOOLBAR_FULL_WIDTH);
+  const [fullWidth, setFullWidth] = React.useState(TOOLBAR_FULL_WIDTH);
 
   const placed = React.useMemo(() => {
     if (!anchorRect) return null;
@@ -158,10 +162,10 @@ export function AudioNodeToolbar({ lookup, anchorKey, context, notWired, onActio
     window.addEventListener('resize', onResize);
     return () => window.removeEventListener('resize', onResize);
   }, []);
-  const folded = toolbarFolds(room, fullWidth.current);
+  const folded = toolbarFolds(room, fullWidth);
   /* while the bar is out in full, what it measures is what the next fold has to be decided from */
   React.useEffect(() => {
-    if (!folded && size.width > 0) fullWidth.current = size.width;
+    if (!folded && size.width > 0) setFullWidth(size.width);
   }, [folded, size.width]);
 
   /* the popover's own size, measured before it is painted and again whenever its content changes height */
