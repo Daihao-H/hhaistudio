@@ -5719,8 +5719,11 @@ export function ProjectView({ projectId, onProject, onLeave }: {
     const cmd = keyAction(event);
     if (cmd === 'undo' || cmd === 'redo') {
       if (isTypingTarget(el) || el?.closest('[role="dialog"]')) return;
-      /* not checked against canUndo: a nudge on the picture not written yet is written first, and is the step undone */
       event.preventDefault();
+      /* the toolbar's buttons are disabled while the agent writes; the keys are the same door, so they are closed too
+         (the step is not lost: the person can undo it when the write is done) */
+      if (structureLocked) { lockNote(); return; }
+      /* not checked against canUndo: a nudge on the picture not written yet is written first, and is the step undone */
       stepHistory(cmd);
       return;
     }

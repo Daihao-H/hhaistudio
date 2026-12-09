@@ -1199,7 +1199,7 @@
     - **复核 #3 的四条观察**：观察-1（触发条件是「地址 + 次序」而非只「同址」）已写进 §6.13；观察-2（`modelled` 语义易误读）已在 `WriteScene.modelled` 的注释里写明两条路径各自的口径；观察-3（`transform`/`anim` 内层形状不校验）延续复核 #2 的宽松项登记，不收紧；观察-4（本文件关于 `templateId: ''` 的旧说明已过时）——**已更正**：闸门现确实拒 `templateId: ''`（`probe-r6-top.mjs` 实测 REFUSED），先前「编辑器对空 `templateId` 根本不写、闸门无从拒」的说法不再成立（先前登记的「W13/W14 经复跑不成立」中的 W13 一并更正）。
   - **M5-1…M5-7 与 Q-M5 的本轮现状（2026-12-09 登记；2026-12-09 接手会话复核时为七项全部 `pending`，其中 `M5-1` 已由阶段 3 的 S3-1 完成；其余六项逐条现状如下）**：
     - `M5-1` 旧工程迁移与幂等快照：**已完成**（`completed`，2026-12-09；版本化迁移函数、旧版本 fixture、快照与幂等测试、独立复核 PASS，详见下方 `Task M5-1` 的 Completion Evidence）。
-    - `M5-2` undo/redo 审计：**未做**（`pending`）。本轮没有新增可撤销的生产操作（写回不接生产），审计对象尚不存在，按已定决策本就不该在本轮完成。
+    - `M5-2` undo/redo 审计：**已完成**（`completed`，2026-12-10；机器可读清单 `lib/undo-audit.ts` 85 项 / 9 类，测试 `lib/undo-audit.test.ts` 86/86，补齐「智能体写入期间键盘撤销/重做绕过写入锁」一项，三件套全绿，详见下方 `Task M5-2` 的 Completion Evidence）。
     - `M5-3` 预览/导出不丢参审计：**未做**（`pending`）。本轮落地的导出前拒绝（`refuseScene`）与 `kind:'project'` 一律拒绝属于「不静默丢弃」面；参数级审计（ParamSpec / PreviewAdapter / ExportAdapter / i18n note）未做。
     - `M5-4` 性能预算与代理降级：**未做**（`pending`）。本轮新增的 1 MiB 整段上限是容量口径，不是性能预算。
     - `M5-5` 三套快捷键与自定义持久化：**未做**（`pending`），与本轮无关。
@@ -1230,7 +1230,7 @@
   - **未接线（按已定决策）**：迁移不自动触发、写回不接生产；`Q-M4` 保持 `pending`（未改为 `completed`）。
 
 ## Task M5-2: 新操作 undo/redo 全覆盖审计
-- **Status**: `pending`
+- **Status**: `completed`
 - **Priority**: high
 - **Depends On**: M5-1
 - **Description**:
@@ -1238,6 +1238,19 @@
 - **Acceptance Criteria Addressed**: AC-7
 - **Test Requirements**:
   - `rule` TR-M5-2.1: 操作清单每项有自动测试或明确 E2E 证据，undo 后工程快照等价，redo 后重新一致。
+- **Completion Evidence**（2026-12-10，主目录 `D:\HHAiStudio` 的 `master`，基线 `fe1d039`，未新建分支）:
+  - **操作清单（机器可读，测试强制执行）**：`packages/openfilm/studio/ui/src/lib/undo-audit.ts`，共 **85 项 / 9 类**：关键帧 10（含通道清空/快照恢复、动态跟踪、动作预设）、效果 12（含预设四项、固定效果）、图层 5（含页面组件属性 data-props）、过渡 5（含自动交叉淡化、带动作的复合过渡）、落位 4（含 `placement.ts` 的 `applyPlacement`/`invertPlacementOps` 模型层）、对齐 3（检查器单层 + `alignOps` 对齐/分布）、模板实例 5（插入/文字/图片/变量/重定时）、**时间线基础操作 32**（删除/分割/粘贴/移动/波纹修剪/淡变/链接/速度/时间重映射/音量与静音/启停片段/轨道排序字段/字幕轨增删/删整轨/轨道重排与整理/轨道开关/舞台尺寸/复合与解除复合/分离音频/变声/多机位/AI 分离落位/抠像/续写/替换素材/就地改字/标记/粘贴图层另写页面/字幕文件改动）、危险操作保护 9（含恢复被智能体冲突丢弃的编辑）。每项都有 `producer`（产生 ops 的模块与调用）、`undo`（反做方式）、`protection`（锁定轨道/写入锁/历史边界）与 `evidence`；**无「未检查」项**。
+  - **审计对象边界**：只审**当前已存在的可撤销操作**。写回（`film.writeback`，`M5-0`）未接生产，按任务书 S3-2 不在审计范围内，未纳入清单。
+  - **测试**：`packages/openfilm/studio/ui/src/lib/undo-audit.test.ts`（`node --test`，**86 tests / 86 pass / 0 fail**；85 项逐项一条 + 1 条清单完整性）。roundtrip 用例都由**生产模块自己**产出 ops（`withChannel`、`setKeyframeInChain`、`effects/index`、`presets`、`fixedEditsOf`、`nextOverrides`、`alignOps`、`planTransition/planResize/planRemove`、`planAutomaticCrossfades`、`placeMedia`、`template-controls`、`planMove/planRippleTrim/planLink/planSpeed/planTimeRemap/planDetachAudio`、`fadeEdits`、`compoundOf`、`organizeTracks`、`withTranslate`、`withPreset`、`propsAttr`），再断言 `applyOps(before, ops) = after`、`applyOps(after, inverse(before, after, ops)) = before`、`applyOps(back, ops) = after`。另一个文件（标记、复制出来的页面、字幕）的一步按其 `outside.undo/redo` 断言：先还原、再重做；写不回时丢弃该步（与 `use-film` 的 `runOutside` 同义）。快照等价按文档口径比较（`readFilm` 会丢掉空的 `keyframes` 映射与空的 `fxPresets.items`，即同一份 film.html），其余字段严格深比较；守卫项（历史边界、冲突丢弃）用 `editor/steps` 的真实函数断言。
+  - **补齐的缺口（1 项）**：**智能体写入期间键盘 ⌘Z/⌘⇧Z 绕过写入锁**——工具栏按钮与历史跳转已被 `structureLocked` 拦下（`ProjectView.tsx` 的 `timelineHistory`），但键盘分支直接调 `stepHistory`。已在 `ProjectView.tsx` 的 `keyNowRef` undo/redo 分支加 `if (structureLocked) { lockNote(); return; }`（与工具栏同一扇门，提示 `lockedHint`，步不丢、写完后可撤销），由 DG-6 的源码断言钉住。
+  - **危险操作保护（已核对）**：锁定轨道拒绝片段字段（`lockedEdits`，DG-1）、拒绝过渡（`planTransition` 返回 `locked`，DG-2）、拒绝落位（`planMedia` 返回 `locked`，DG-3）；锁定轨道的「删除轨道」菜单 `disabled` + `danger`（DG-4）；写入锁下工具栏撤销/重做与历史跳转禁用（DG-5）、键盘同样禁用（DG-6）；智能体已改掉的片段：撤销步被 `dropStep` 丢弃而不是强行覆盖（DG-7）；新编辑清空重做、历史两端空操作（DG-8）。
+  - **新增测试的独立 tsc**：临时 `tsconfig.tests.tmp.json`（`extends` `studio/ui/tsconfig.json`，未放宽 `strict`/`noUnusedLocals`/`noUnusedParameters`）对 `undo-audit.ts` + `undo-audit.test.ts` **exit 0**，跑完已移出仓库。新测试位于既有 `scripts.test` glob `studio/ui/src/lib/*.test.ts` 内，`package.json` 未增删。
+  - **权威三件套（附录 A 口径，`packages/openfilm` 下，清空 `NODE_OPTIONS`，仓库自带 node v22.23.5）**：
+    - **① UI 全量**：**301 文件 / tests 2607 / pass 2607 / fail 0 / skipped 0 / exit 0**。日志 `apps/desktop/.release/artifacts/m5-2-ui-tests-20261210.log`。
+    - **② 服务端全量**（`src` / `scripts` / `studio/server` / `studio/server/providers`）：**218 文件 / tests 2143 / pass 2114 / fail 0 / skipped 29 / exit 0**。日志 `apps/desktop/.release/artifacts/m5-2-server-tests-20261210.log`。既有偶发项（`exports.test.mjs:299`、`look.test.mjs`）本轮**未出现**，无需单独重跑判定。
+    - **③ 两条 tsc**：`tsc -p studio/server` **exit 0**（`apps/desktop/.release/artifacts/m5-2-tsc-server-20261210.log`）、`tsc -p studio/ui` **exit 0**（`apps/desktop/.release/artifacts/m5-2-tsc-ui-20261210.log`）。
+  - **提交**：本地提交 + `.changeset/m5-2-undo-audit.md`（`hhai-studio: patch`）；不 push、不使用 `git add -A`。
+  - **独立复核**：全新上下文子 Agent 只读复核，报告 `apps/desktop/.release/artifacts/m5-2-review-20261210.md`，通过标准 **阻断项 = 0**。
 
 ## Task M5-3: 预览/导出不丢参审计
 - **Status**: `pending`
