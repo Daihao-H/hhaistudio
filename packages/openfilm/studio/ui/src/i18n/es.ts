@@ -4372,6 +4372,7 @@ export const es: Words = {
       comfyAddressHint: 'La dirección compatible con OpenAI del servicio que tiene el modelo.',
       comfyModel: 'Su modelo',
       comfyModelHint: 'El nombre del modelo, tal como lo llama ese servicio.',
+      comfyTooLong: 'La dirección y el nombre del modelo juntos son demasiado largos (los ajustes guardan 200 caracteres como máximo): acórtalos e inténtalo otra vez. No se guardó nada.',
       notConnected: 'El asistente usa el modelo elegido arriba; sin ninguno, dice cuál falta.',
     },
     skills: {

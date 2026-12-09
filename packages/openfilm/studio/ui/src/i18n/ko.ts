@@ -4368,6 +4368,7 @@ export const ko: Words = {
       comfyAddressHint: '모델이 있는 서비스의 OpenAI 호환 주소.',
       comfyModel: '그 모델',
       comfyModelHint: '그 서비스가 부르는 모델 이름.',
+      comfyTooLong: '주소와 모델 이름을 합치면 너무 깁니다(설정에는 최대 200자까지만 남습니다). 줄여서 다시 시도하세요. 이번에는 저장하지 않았습니다.',
       notConnected: '도우미는 위에서 고른 모델을 씁니다: 고르지 않으면 뭐가 없는지 말해 줍니다.',
     },
     skills: {

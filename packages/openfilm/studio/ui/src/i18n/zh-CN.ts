@@ -4827,6 +4827,7 @@ export const zhCN: Words = {
       comfyAddressHint: '放着那个模型的服务，它的 OpenAI 兼容地址。',
       comfyModel: '它的模型',
       comfyModelHint: '那个服务里，这个模型叫什么名字。',
+      comfyTooLong: '地址与模型名加起来太长了（设置里最多留 200 个字）：缩短一点再试。这一次没有存进去。',
       notConnected: '助手用的是上面挑的那个模型；没有挑的时候，它会说是哪一个没有。',
     },
     skills: {

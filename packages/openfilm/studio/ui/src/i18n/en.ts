@@ -4832,6 +4832,7 @@ export const en = {
       comfyAddressHint: 'The OpenAI-compatible address of the service that holds the model.',
       comfyModel: 'Its model',
       comfyModelHint: 'The name of the model, the way that service calls it.',
+      comfyTooLong: 'That address and model name together are too long to keep (the settings keep 200 characters at most): shorten them and try again. Nothing was saved.',
       notConnected: 'The assistant uses the model picked above; without one it says which one is missing.',
     },
     /* the skills (Settings › Skills, 方案一 C25b): which skill writes a better prompt for which kind of media */

@@ -21,6 +21,10 @@ import { useT } from '@/i18n';
 import { api } from '@/api';
 import { studioHost } from '@/lib/host';
 import { useProviders, type ProviderVerb } from '@/lib/providers';
+import {
+  COMFY_ID, comfyDraftOf, comfySlotProblem, comfySlotValue, isComfySlot, sameComfyDraft, slotProvider,
+  withComfyField, type ComfyDraft,
+} from '@/lib/prompt-assistant-slot';
 import { SettingsGroup, SettingsItem, SettingsPage, SettingsStatus } from './ui';
 import { SettingsSelect } from './SettingsSelect';
 
@@ -112,39 +116,11 @@ export function assistantPatch(current: AssistantConfig, media: 'optimize' | 'tr
  * 清单，而且 ComfyUI 核心根本没有 `/v1/chat/completions`（那是第三方扩展才有的）——
  * 所以那一档必须由人自己说清楚「地址」和「模型名」，它才跑得起来。
  *
- * 服务端本来就认这个形状（studio/server/ai/prompt.mjs 的 resolveSlot：那段 JSON
- * 照着来），所以这里存 JSON 字符串，与服务端那一份对得上。
+ * 这一档的状态机（两栏共用一份草稿、存成 JSON、存完仍然显示、超长不存）不在这个组件里，
+ * 在 `lib/prompt-assistant-slot.ts` —— 那里是纯函数，`node --test` 能直接跑（见它的 .test.ts）。
+ * 以前这里有一份 `localSlotValue` / `isLocalBackend`，正是「填了两栏却一个字都没存进去」与
+ * 「存成 JSON 之后这一组就不显示」两个缺陷的所在，已经整段搬走并修好。
  */
-export interface LocalSlot {
-  /** 服务端 SERVICES 的键 */
-  provider: string;
-  /** 他自己配的地址（http(s)） */
-  baseUrl?: string;
-  /** 模型名 */
-  modelId?: string;
-}
-
-/**
- * 本地后端这一档存进 prefs 的那个字符串。
- *
- * Ollama / LM Studio：光有 id 就够（服务端问它要模型清单），存 id。
- * ComfyUI：要有地址和模型名才跑得起来，存成 JSON。
- * 别的（不是本地后端的）：存什么就是什么。
- */
-export function localSlotValue(slot: LocalSlot): string {
-  if (slot.provider !== 'comfyui-qwen') return slot.provider;
-  const out: Record<string, string> = { provider: slot.provider };
-  if (slot.baseUrl?.trim()) out.baseUrl = slot.baseUrl.trim();
-  if (slot.modelId?.trim()) out.modelId = slot.modelId.trim();
-  /* 地址和模型名都给全了才存 JSON；只给一半，那一档还是跑不起来，不如让服务端照实说缺哪个 */
-  if (!out.baseUrl || !out.modelId) return slot.provider;
-  return JSON.stringify(out);
-}
-
-/** 这个 id 是不是本地后端（本地后端才要地址与模型名那两栏）。 */
-export function isLocalBackend(id: string): boolean {
-  return LOCAL_BACKENDS.some((backend) => backend.id === id);
-}
 
 export function PromptAssistantSection() {
   const t = useT();
@@ -152,7 +128,19 @@ export function PromptAssistantSection() {
   const [config, setConfig] = React.useState<AssistantConfig>({ optimize: NONE, translate: NONE, vision: NONE });
   const [error, setError] = React.useState<string | null>(null);
   const [own, setOwn] = React.useState<{ id: string; name: string }[]>([]);
-  React.useEffect(() => { void api.prefs().then((prefs) => setConfig(assistantPrefs(prefs))).catch(() => {}); }, []);
+  /* ComfyUI 那一档的两栏共用**一份草稿**：任何一栏提交都带着另一栏当前的内容。
+     ref 与 state 是同一份 —— 提交那一刻读 ref，不会因为一次还没重渲染的输入而丢掉最后一两个字。 */
+  const [comfy, setComfy] = React.useState<ComfyDraft>({ baseUrl: '', modelId: '' });
+  const comfyRef = React.useRef<ComfyDraft>({ baseUrl: '', modelId: '' });
+  const setDraft = (next: ComfyDraft) => { comfyRef.current = next; setComfy(next); };
+  React.useEffect(() => {
+    void api.prefs().then((prefs) => {
+      const next = assistantPrefs(prefs);
+      setConfig(next);
+      setDraft(comfyDraftOf(next.optimize));
+    }).catch(() => {});
+  }, []);
+
 
   /* 桌面端 Agents 一节里那个人自己的模型（AgentsSection 读的就是这一份） */
   React.useEffect(() => {
@@ -190,23 +178,19 @@ export function PromptAssistantSection() {
   };
 
   /* ComfyUI 那一档：地址与模型名是人自己说的（ComfyUI 核心没有 OpenAI 那样的
-     模型清单，也没有 /v1/chat/completions）。改了就把那一档写成 JSON 存回去。 */
-  const comfy = React.useMemo(() => {
-    const raw = config.optimize;
-    if (!raw.startsWith('{')) return { provider: 'comfyui-qwen', baseUrl: '', modelId: '' };
-    try {
-      const parsed = JSON.parse(raw) as { provider?: string; baseUrl?: string; modelId?: string };
-      return {
-        provider: parsed.provider ?? 'comfyui-qwen',
-        baseUrl: parsed.baseUrl ?? '',
-        modelId: parsed.modelId ?? '',
-      };
-    } catch { return { provider: 'comfyui-qwen', baseUrl: '', modelId: '' }; }
-  }, [config.optimize]);
-
-  const saveComfy = (baseUrl: string, modelId: string) => {
-    const next = assistantPatch(config, 'optimize', localSlotValue({ provider: 'comfyui-qwen', baseUrl, modelId }));
+     模型清单，也没有 /v1/chat/completions）。两栏共用 comfyRef 那份草稿，改完提交时
+     **两栏当前的内容一起**存回去 —— 以前这里送的是另一栏「已经存着的值」，于是每次提交
+     都只有一半，而只给一半就不写 JSON，结果一个字都没存进去。 */
+  const commitComfy = (draft: ComfyDraft) => {
+    const problem = comfySlotProblem(draft);
+    if (problem) {
+      /* 存不进去的东西不存：超长的会被 prefs 截成半截 JSON，服务端读不出来。草稿留着让人改。 */
+      setError(t('ai.assistant.comfyTooLong'));
+      return;
+    }
     const before = config;
+    const next = assistantPatch(config, 'optimize', comfySlotValue(draft));
+    setDraft(draft);
     setConfig(next);
     setError(null);
     void api.setPrefs({ promptAssistant: next })
@@ -214,6 +198,22 @@ export function PromptAssistantSection() {
         setConfig(before);
         setError(e instanceof Error ? e.message : String(e));
       });
+  };
+
+  /* 一栏失焦（或按回车）：草稿没变就不必再存一次 */
+  const commitField = () => {
+    const draft = comfyRef.current;
+    if (isComfySlot(config.optimize) && sameComfyDraft(draft, comfyDraftOf(config.optimize))) return;
+    commitComfy(draft);
+  };
+
+  /* Esc：这一栏回到存着的那一份 */
+  const revertComfy = () => { setDraft(comfyDraftOf(config.optimize)); };
+
+  /* 下拉里选「ComfyUI (Qwen H3)」：已经填过的两栏不丢（存回去的就是草稿里的两栏） */
+  const chooseOptimize = (id: string) => {
+    if (id === COMFY_ID) { commitComfy(comfyRef.current); return; }
+    change('optimize', id);
   };
 
   return (
@@ -225,9 +225,9 @@ export function PromptAssistantSection() {
           control={(
             <SettingsSelect
               label={t('ai.assistant.optimize')}
-              value={config.optimize}
-              options={options(language, config.optimize)}
-              onChange={(id) => change('optimize', id)}
+              value={slotProvider(config.optimize)}
+              options={options(language, slotProvider(config.optimize))}
+              onChange={chooseOptimize}
             />
           )}
         />
@@ -269,8 +269,9 @@ export function PromptAssistantSection() {
       </SettingsGroup>
 
       {/* ComfyUI 那一档要人自己说地址与模型名：ComfyUI 核心没有 OpenAI 那样的模型清单，
-          也没有 /v1/chat/completions（那是第三方扩展才有的），所以它跑不跑得起来全看这两栏。 */}
-      {config.optimize.startsWith('comfyui-qwen') ? (
+          也没有 /v1/chat/completions（那是第三方扩展才有的），所以它跑不跑得起来全看这两栏。
+          判据认两种形态：裸 id 与存进去的 JSON —— 存成 JSON 之后这一组仍然要显示。 */}
+      {isComfySlot(config.optimize) ? (
         <SettingsGroup title={t('ai.assistant.comfyGroup')} footnote={t('ai.assistant.comfyHint')}>
           <SettingsItem
             title={t('ai.assistant.comfyAddress')}
@@ -279,7 +280,9 @@ export function PromptAssistantSection() {
               <ComfyField
                 value={comfy.baseUrl}
                 placeholder="http://127.0.0.1:8188/v1"
-                onCommit={(value) => saveComfy(value, comfy.modelId)}
+                onEdit={(text) => setDraft(withComfyField(comfyRef.current, 'baseUrl', text))}
+                onCommit={commitField}
+                onRevert={revertComfy}
               />
             )}
           />
@@ -290,7 +293,9 @@ export function PromptAssistantSection() {
               <ComfyField
                 value={comfy.modelId}
                 placeholder="Qwen3-8B"
-                onCommit={(value) => saveComfy(comfy.baseUrl, value)}
+                onEdit={(text) => setDraft(withComfyField(comfyRef.current, 'modelId', text))}
+                onCommit={commitField}
+                onRevert={revertComfy}
               />
             )}
           />
@@ -303,20 +308,27 @@ export function PromptAssistantSection() {
   );
 }
 
-/** 一栏输入：改完按回车（或点开失焦）才写回去 —— 改一个字就存一次不好。 */
-function ComfyField({ value, placeholder, onCommit }: { value: string; placeholder: string; onCommit: (value: string) => void }) {
-  const [text, setText] = React.useState(value);
-  React.useEffect(() => { setText(value); }, [value]);
+/**
+ * 一栏输入：字写进**共用的一份草稿**（所以另一栏提交时带着这一栏现在写着的字），
+ * 失焦或按回车才存 —— 改一个字就存一次不好。Esc 回到存着的那一份。
+ */
+function ComfyField({ value, placeholder, onEdit, onCommit, onRevert }: {
+  value: string;
+  placeholder: string;
+  onEdit: (text: string) => void;
+  onCommit: () => void;
+  onRevert: () => void;
+}) {
   return (
     <input
       type="text"
-      value={text}
+      value={value}
       placeholder={placeholder}
-      onChange={(e) => setText(e.target.value)}
-      onBlur={() => { if (text !== value) onCommit(text.trim()); }}
+      onChange={(e) => onEdit(e.target.value)}
+      onBlur={onCommit}
       onKeyDown={(e) => {
         if (e.key === 'Enter') { e.currentTarget.blur(); }
-        if (e.key === 'Escape') { setText(value); e.currentTarget.blur(); }
+        if (e.key === 'Escape') { onRevert(); e.currentTarget.blur(); }
       }}
       className="h-10 w-[260px] rounded-[8px] border border-[var(--border)] bg-[var(--bg-panel)] px-3 text-[14.5px] text-[var(--text)] outline-none transition placeholder:text-[var(--text-faint)] focus:border-[var(--text-muted)]"
     />

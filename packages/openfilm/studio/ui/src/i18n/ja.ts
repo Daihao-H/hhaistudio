@@ -4372,6 +4372,7 @@ export const ja: Words = {
       comfyAddressHint: 'モデルを持つサービスの OpenAI 互換のアドレス。',
       comfyModel: 'そのモデル',
       comfyModelHint: 'そのサービスが呼ぶときのモデル名。',
+      comfyTooLong: 'アドレスとモデル名を合わせると長すぎます（設定に残せるのは 200 文字まで）。短くしてやり直してください。今回は保存していません。',
       notConnected: 'アシスタントは上で選んだモデルを使います：選んでいないときは、どれが足りないかを言います。',
     },
     skills: {
