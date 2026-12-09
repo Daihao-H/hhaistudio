@@ -536,10 +536,13 @@ async function runTask(task, graph, plan) {
       for (const name of plan.outputNames) {
         const from = join(outputFolder(), name);
         if (!existsSync(from)) continue;
-        const to = join(taskDir, name);
+        /* 落盘用固定名，下载口只认 model/rigged（见 asset 路由的正则）；原始名只在引擎临时区用 */
+        const ext = extname(name).slice(1).toLowerCase();
+        const named = ext === 'glb' ? 'rigged.glb' : ext === 'fbx' ? 'rigged.fbx' : basename(name);
+        const to = join(taskDir, named);
         await copyFile(from, to);
         written.push(from);
-        outputs.push({ file: name, kind: extname(name).slice(1).toLowerCase(), bytes: (await stat(to)).size });
+        outputs.push({ file: named, kind: ext, bytes: (await stat(to)).size });
       }
       if (!outputs.length) throw Object.assign(new Error('no output'), { code: 'E_NO_OUTPUT' });
     }
