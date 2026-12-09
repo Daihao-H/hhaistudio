@@ -51,9 +51,9 @@ const BUTTON = 'flex h-7 items-center gap-[6px] rounded-[6px] px-[8px] text-[12p
 const DIVIDER = 'mx-[4px] h-4 w-px bg-[var(--border-strong)]';
 
 /**
- * The width all seven buttons need. The bar cannot be asked for it while it is folded — folding is what makes it
- * narrower — so it is a stated number: the bar's own measured width when it was last unfolded would be the exact
- * one, and this is the same decision made once, in the open.
+ * Where the fold's idea of the bar's full width starts, before the bar has ever been measured out in full. The
+ * exact number is what the bar measured the last time all seven were out (`fullWidth` below); this is what is used
+ * until then, and it is deliberately a little under the real width so the first fold errs towards showing more.
  */
 export const TOOLBAR_FULL_WIDTH = 470;
 
@@ -120,13 +120,13 @@ export function AudioNodeToolbar({ lookup, anchorKey, context, notWired, onActio
   }, [visible]);
 
   const [size, setSize] = React.useState({ width: 0, height: 40 });
-  React.useEffect(() => {
-    const el = barRef.current;
-    if (!el || typeof ResizeObserver === 'undefined') return;
-    const observer = new ResizeObserver(() => setSize({ width: el.offsetWidth, height: el.offsetHeight }));
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, [visible]);
+  /**
+   * How wide the bar is with all seven buttons out, remembered from the last time it was out in full. The fold has
+   * to be decided from this and the bar cannot be asked for it while it is folded — folding is what makes it
+   * narrower. The stated number is only where it starts: the words are a different width in every language, and a
+   * fold decided from a number that is too small leaves the bar wider than the room it was given.
+   */
+  const fullWidth = React.useRef(TOOLBAR_FULL_WIDTH);
 
   const placed = React.useMemo(() => {
     if (!anchorRect) return null;
@@ -134,6 +134,21 @@ export function AudioNodeToolbar({ lookup, anchorKey, context, notWired, onActio
       boxOf(anchorRect), { width: window.innerWidth, height: window.innerHeight }, size,
     );
   }, [anchorRect, size]);
+
+  /**
+   * The bar is drawn only once it has an anchor to sit on, so the first time it shows this effect would run before
+   * the bar exists, find nothing to observe and never measure it — and a bar measured as 0 wide is placed from the
+   * clip's centre instead of centred on it, because the width it is centred by is 0. So it runs again when the bar
+   * starts being drawn.
+   */
+  const drawn = Boolean(placed);
+  React.useEffect(() => {
+    const el = barRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(() => setSize({ width: el.offsetWidth, height: el.offsetHeight }));
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [visible, drawn]);
 
   /* the room the toolbar has decides whether its last three fold away; the window's size is watched for it,
      because the bar's own width does not change when the window does */
@@ -143,7 +158,11 @@ export function AudioNodeToolbar({ lookup, anchorKey, context, notWired, onActio
     window.addEventListener('resize', onResize);
     return () => window.removeEventListener('resize', onResize);
   }, []);
-  const folded = toolbarFolds(room, TOOLBAR_FULL_WIDTH);
+  const folded = toolbarFolds(room, fullWidth.current);
+  /* while the bar is out in full, what it measures is what the next fold has to be decided from */
+  React.useEffect(() => {
+    if (!folded && size.width > 0) fullWidth.current = size.width;
+  }, [folded, size.width]);
 
   /* the popover's own size, measured before it is painted and again whenever its content changes height */
   const [popoverSize, setPopoverSize] = React.useState({ width: 0, height: 0 });
