@@ -1,0 +1,21 @@
+{
+  "comfyui": "0.46.0",
+  "capturedAt": "2026-12-09",
+  "source": "ComfyUI/user/default/workflows",
+  "workflows": [
+    {
+      "purpose": "image2mesh",
+      "file": "01-图片生成3D-10万面.json",
+      "sourceFile": "01-图片生成3D-10万面.json",
+      "bytes": 85053,
+      "sha256": "0ca01e72282782f034b2d7c471b33397edc17a8b5650538362c20314b3e7f629"
+    },
+    {
+      "purpose": "autorig",
+      "file": "02-自动绑骨-52骨骼.json",
+      "sourceFile": "02-自动绑骨-52骨骼.json",
+      "bytes": 6339,
+      "sha256": "4be68eec5844dba87aafff02de2633ce8abf3c90c438eaa415acc3d21cc57c7c"
+    }
+  ]
+}

@@ -521,6 +521,24 @@ export function receiptOf(text: string): Record<string, unknown> {
   return JSON.parse(json) as Record<string, unknown>;
 }
 
+/** 3D 建模（studio/server/model3d.mjs）：两个任务、进度、产物与引擎状态。 */
+export type Model3DTaskKind = 'image2mesh' | 'autorig';
+export interface Model3DTaskOutput { file: string; kind: 'glb' | 'fbx'; bytes: number }
+export interface Model3DTaskState {
+  id: string;
+  kind: Model3DTaskKind;
+  state: 'running' | 'done' | 'failed' | 'cancelled';
+  stage: string;
+  percent: number;
+  startedAt: number;
+  endedAt?: number;
+  error?: string;
+  errorCode?: string;
+  detail?: string;
+  outputs?: Model3DTaskOutput[];
+}
+export interface Model3DEngineStatus { engine: 'ready' | 'offline'; starting: boolean; port: number; folder: string }
+
 export const api = {
   /** this Studio's version and the latest openfilm on npm; `check`: ask npm now */
   version: (check = false) => call<StudioVersion>(`version${check ? '?check=1' : ''}`),
@@ -561,6 +579,33 @@ export const api = {
   mossMetrics: () => call<MossMetrics>('local-image/metrics'),
   /** 立即卸载模型、把显存还回去（不动用户自己启动的 ComfyUI 进程） */
   mossRelease: () => call<{ ok: boolean; released: boolean; reason?: string; status: MossStatus }>('local-image/release', { method: 'POST', json: {} }),
+  /** 3D 建模：ComfyUI 是否在跑、启动它（不等启动完，页面轮询状态） */
+  model3dStatus: () => call<Model3DEngineStatus>('model3d/status'),
+  model3dStart: () => call<Model3DEngineStatus>('model3d/start', { method: 'POST', json: {} }),
+  /** 上传原图到 ComfyUI 的 input/uploads（原始字节；不经过 JSON） */
+  model3dUploadImage: (file: File) => call<{ id: string; upload: string; name: string; width: number; height: number }>('model3d/upload', {
+    method: 'POST', body: file,
+    headers: { 'content-type': file.type || 'application/octet-stream', 'x-file-name': encodeURIComponent(file.name) },
+  }),
+  /** 本地上传的 GLB 先放进项目的 assets/3d/uploads，绑骨时再从那里取 */
+  model3dUploadMesh: (projectId: string, file: File) => call<{ path: string; name: string }>(`model3d/mesh?projectId=${encodeURIComponent(projectId)}`, {
+    method: 'POST', body: file,
+    headers: { 'content-type': 'model/gltf-binary', 'x-file-name': encodeURIComponent(file.name) },
+  }),
+  model3dImage2Mesh: (body: { projectId: string; taskId: string; upload: string; workflow: string; workflowName: string; params: { faces: number; texture: number; removeBg: boolean } }) =>
+    call<Model3DTaskState>('model3d/image2mesh', { method: 'POST', json: body }),
+  model3dAutoRig: (body: { projectId: string; source: { kind: 'fromMesh'; taskId: string } | { kind: 'local'; path: string }; mode: 'human' | 'generic'; workflow: string; workflowName: string }) =>
+    call<Model3DTaskState>('model3d/autorig', { method: 'POST', json: body }),
+  model3dTask: (id: string) => call<Model3DTaskState>(`model3d/tasks/${encodeURIComponent(id)}`),
+  model3dCancelTask: (id: string) => call<Model3DTaskState>(`model3d/tasks/${encodeURIComponent(id)}/cancel`, { method: 'POST', json: {} }),
+  /** 产物的地址：model-viewer 与下载都用它（同源 cookie 自动带上） */
+  model3dAssetUrl: (projectId: string, target: { taskId: string; file: string } | { path: string }, download = false) => {
+    const query = new URLSearchParams({ projectId });
+    if ('taskId' in target) { query.set('taskId', target.taskId); query.set('file', target.file); }
+    else query.set('path', target.path);
+    if (download) query.set('download', '1');
+    return `/api/model3d/asset?${query.toString()}`;
+  },
   /** 这台电脑的硬件与自动性能档位（设置 › 性能） */
   performance: () => call<PerformanceReport>('performance'),
   /** 重新探测硬件（换显卡/加内存后不用重启 Studio） */

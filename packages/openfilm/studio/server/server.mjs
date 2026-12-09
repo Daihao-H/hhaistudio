@@ -67,6 +67,7 @@ import { localModelsRoute } from './local-models.mjs';
 import { breezeRoute, dispose as disposeBreeze } from './breeze.mjs';
 import { indexttsRoute, dispose as disposeIndextts } from './indextts.mjs';
 import { mossRoute, videoRoute, dispose as disposeMoss, generateImage, generateVideo, mossFound, mossReadyNow, videoReadyNow, mossRun } from './moss.mjs';
+import { model3dRoute } from './model3d.mjs';
 import { performanceRoute } from './performance.mjs';
 import { cutoutRoute } from './cutout.mjs';
 import { trackProgressRoute, trackRoute } from './track.mjs';
@@ -421,6 +422,8 @@ export async function startStudio({ port = 4748, key, openBrowser = systemBrowse
     if (parts[0] === 'providers') return providersRoute(req, res, parts.slice(1), { openBrowser });
     /* the AI page's runs and tasks (ai/index.mjs): prepared, confirmed, watched, settled; no engine is wired yet */
     if (parts[0] === 'ai') return ai.route(req, res, parts.slice(1));
+    /* AI 功能页的 3D 建模（model3d.mjs）：引擎探测/启动、图片生 3D、自动绑骨、进度、产物下载 */
+    if (parts[0] === 'model3d') return model3dRoute(req, res, parts.slice(1), url);
     /* the prompts the person keeps, the same for every project (prompts.mjs) */
     if (parts[0] === 'prompts') return promptsRoute(req, res, parts.slice(1));
     /* the models that run on this computer (Settings → Services → Local services; local-models.mjs) */

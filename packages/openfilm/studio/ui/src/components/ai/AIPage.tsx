@@ -12,7 +12,7 @@
  * longer knows (its table is in memory) is said to have timed out (方案二 §2.3, §2.6).
  */
 import React from 'react';
-import { History, Images, Sparkles, Workflow } from 'lucide-react';
+import { Box, History, Images, Sparkles, Workflow } from 'lucide-react';
 import { useT, useLanguage } from '@/i18n';
 import { api, listen, type AIPlatformStatus, type AITask, type CanvasMade, type DepReport, type RepairJob, type RepairPlan } from '@/api';
 import { PaneDivider } from '@/components/PaneDivider';
@@ -53,6 +53,7 @@ import { PreviewStage } from './PreviewStage';
 import { ResultStrip } from './ResultStrip';
 import { DependencyCheck } from './DependencyCheck';
 import { RepairPlanView } from './RepairPlanView';
+import { Model3DSection } from './model3d/Model3DSection';
 
 type LeftView = 'catalog' | 'mine' | 'creations';
 
@@ -95,6 +96,8 @@ export function AIPage({ projectId, onClose }: { projectId: string; onClose: () 
   const [depsJob, setDepsJob] = React.useState<RepairJob | null>(null);
   const [depsBusy, setDepsBusy] = React.useState(false);
   const [depsError, setDepsError] = React.useState<string | null>(null);
+  /* 3D 建模：AI 功能页里的一个新入口，点进去是两个页签 */
+  const [model3dOpen, setModel3dOpen] = React.useState(false);
 
   /* the two seams: the catalog's width and the split between the input and the preview */
   const rowRef = React.useRef<HTMLDivElement>(null);
@@ -410,6 +413,19 @@ export function AIPage({ projectId, onClose }: { projectId: string; onClose: () 
         <span className="min-w-0 flex-1 truncate text-[11.5px] text-[var(--text-muted)]">{t('ai.page.hint')}</span>
         <button
           type="button"
+          onClick={() => setModel3dOpen((open) => !open)}
+          aria-pressed={model3dOpen}
+          data-ai-model3d-entry=""
+          title={t('model3d.entryHint')}
+          className={`flex h-[24px] shrink-0 items-center gap-1 rounded-md px-2 text-[11.5px] font-medium transition ${
+            model3dOpen ? 'bg-[var(--bg-hover)] text-[var(--text)]' : 'text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text)]'
+          }`}
+        >
+          <Box size={12} />
+          {t('model3d.title')}
+        </button>
+        <button
+          type="button"
           onClick={onClose}
           data-ai-close=""
           className="flex h-[24px] shrink-0 items-center rounded-md px-2 text-[11.5px] font-medium text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)]"
@@ -417,7 +433,8 @@ export function AIPage({ projectId, onClose }: { projectId: string; onClose: () 
           {t('ai.back')}
         </button>
       </div>
-      <div ref={rowRef} className="flex min-h-0 flex-1 flex-row">
+      {model3dOpen ? <Model3DSection projectId={projectId} onBack={() => setModel3dOpen(false)} /> : null}
+      <div ref={rowRef} className={`flex min-h-0 flex-1 flex-row ${model3dOpen ? 'hidden' : ''}`}>
         <aside
           className="flex min-h-0 shrink-0 flex-col gap-2 bg-[var(--bg-panel)] p-2"
           style={{ width: catalogWidth || undefined }}
