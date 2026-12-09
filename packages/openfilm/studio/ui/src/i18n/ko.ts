@@ -1057,6 +1057,9 @@ export const ko: Words = {
     failed: '누끼 실패: {reason}',
     retry: '다시 시도',
     cancel: '취소',
+    compareBefore: '원본',
+    compareAfter: '누끼',
+    compareHandle: '드래그하여 원본과 누끼 결과 비교',
   },
   assetDrawer: {
     catsMore: '더 보기',

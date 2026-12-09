@@ -9,13 +9,7 @@ import { createPortal } from 'react-dom';
 import { api } from '@/api';
 import { useT } from '@/i18n';
 import { Card, CardActions, CardButton } from '../Card';
-
-/** 棋盘格：抠出来的透明处看得见 */
-const CHECKER: React.CSSProperties = {
-  backgroundImage: 'linear-gradient(45deg, rgba(128,128,128,.22) 25%, transparent 25%, transparent 75%, rgba(128,128,128,.22) 75%), linear-gradient(45deg, rgba(128,128,128,.22) 25%, transparent 25%, transparent 75%, rgba(128,128,128,.22) 75%)',
-  backgroundSize: '16px 16px',
-  backgroundPosition: '0 0, 8px 8px',
-};
+import { CHECKER, CompareSlider } from './CompareSlider';
 
 type Phase = 'brush' | 'running' | 'done' | 'failed';
 
@@ -316,8 +310,14 @@ export function CutoutStudio({ projectId, folder, paths, onBack, onMade }: {
             </>
           ) : (
             <>
-              <div className="relative mt-2 overflow-hidden rounded-md border border-[var(--border)]" style={CHECKER}>
-                <img src={urlOf(result?.src ?? src, version)} alt="" className="block h-auto w-full" />
+              <div className="mt-2">
+                <CompareSlider
+                  before={urlOf(src, 0)}
+                  after={urlOf(result?.src ?? src, version)}
+                  beforeLabel={t('cutoutStudio.compareBefore')}
+                  afterLabel={t('cutoutStudio.compareAfter')}
+                  handleLabel={t('cutoutStudio.compareHandle')}
+                />
               </div>
               <label className="mt-3 block text-[11.5px] text-[var(--text-muted)]">
                 {t('cutoutStudio.feather')}

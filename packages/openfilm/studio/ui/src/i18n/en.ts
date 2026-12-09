@@ -1090,6 +1090,9 @@ export const en = {
     failed: 'Cutout failed: {reason}',
     retry: 'Retry',
     cancel: 'Cancel',
+    compareBefore: 'Original',
+    compareAfter: 'Cutout',
+    compareHandle: 'Drag to compare the original with the cutout',
   },
   assetDrawer: {
     catsMore: 'More categories',

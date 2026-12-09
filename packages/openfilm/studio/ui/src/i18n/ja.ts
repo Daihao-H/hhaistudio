@@ -1060,6 +1060,9 @@ export const ja: Words = {
     failed: '切り抜きに失敗しました：{reason}',
     retry: '再試行',
     cancel: 'キャンセル',
+    compareBefore: '元画像',
+    compareAfter: '切り抜き',
+    compareHandle: 'ドラッグして元画像と切り抜き結果を比較',
   },
   assetDrawer: {
     catsMore: 'もっと見る',

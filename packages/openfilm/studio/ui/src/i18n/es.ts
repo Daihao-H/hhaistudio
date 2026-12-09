@@ -1060,6 +1060,9 @@ export const es: Words = {
     failed: 'El recorte falló: {reason}',
     retry: 'Reintentar',
     cancel: 'Cancelar',
+    compareBefore: 'Original',
+    compareAfter: 'Recorte',
+    compareHandle: 'Arrastra para comparar el original con el recorte',
   },
   assetDrawer: {
     catsMore: 'Más categorías',

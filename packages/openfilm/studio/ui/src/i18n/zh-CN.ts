@@ -1090,6 +1090,9 @@ export const zhCN: Words = {
     failed: '抠图没有成功：{reason}',
     retry: '重试',
     cancel: '取消',
+    compareBefore: '原图',
+    compareAfter: '抠图',
+    compareHandle: '左右拖动对比原图与抠图效果',
   },
   assetDrawer: {
     catsMore: '更多',
