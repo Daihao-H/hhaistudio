@@ -12,6 +12,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { createReadStream, existsSync, statSync } from 'node:fs';
 import { copyFile, mkdir, stat, unlink, writeFile } from 'node:fs/promises';
+import { connect } from 'node:net';
 import { basename, extname, join, resolve, sep } from 'node:path';
 
 import { json, readJson } from './http.mjs';
@@ -24,9 +25,10 @@ export const IMAGE_STAGES = ['prepare', 'bg_removal', 'geometry', 'shape', 'reme
 /** 自动绑骨的 4 个阶段。Blender 导出在 MIAAutoRig 内部，排在 rig 之后。 */
 export const RIG_STAGES = ['weights', 'rig', 'skin', 'export'];
 
-/* 单任务总上限。冷启动实测：本机 100k 面 + 1024 贴图的一次图片生 3D 已超过 15 分钟；
+/* 单任务总上限。冷启动实测：本机 100k 面 + 1024 贴图的一次图片生 3D 用了 45 分 39 秒，
+   瓶颈是两个 KSampler（1536 那步约 140 秒/步、贴图那步约 82 秒/步，GPU 满载且与 smart memory 无关）；
    任务书里的 5–7 分钟是 ComfyUI 缓存命中后的数字（见 D:\H3D\test\result_history.json 的 execution_cached）。 */
-const IMAGE_TIMEOUT_MS = 30 * 60 * 1000;
+const IMAGE_TIMEOUT_MS = 60 * 60 * 1000;
 const RIG_TIMEOUT_MS = 5 * 60 * 1000;
 /* 进度停滞判定：这么久没有新阶段、没有 progress 前进、也没换执行节点，就当中断。 */
 const STALL_TIMEOUT_MS = 5 * 60 * 1000;
@@ -44,14 +46,18 @@ const IMAGE_NODE_STAGE = /** @type {Record<string, string>} */ ({
   '192': 'bg_removal', '193': 'bg_removal', '248': 'bg_removal', '303': 'bg_removal',
   '55': 'geometry', '56': 'geometry', '242': 'geometry', '298': 'geometry', '299': 'geometry', '15': 'geometry',
   '3': 'shape', '4': 'shape', '87': 'shape', '108': 'shape', '117': 'shape', '119': 'shape', '125': 'shape',
+  /* 18 / 23 / 12 是形状精修用的 KSampler（20/12/12 步），在烘焙之前跑；归到 shape，
+     否则进度条会在第一分钟就跳到 texture 的 75–88%，之后长时间不动。 */
+  '18': 'shape', '23': 'shape', '12': 'shape',
   '126': 'shape', '199': 'shape', '279': 'shape', '314': 'shape', '315': 'shape', '316': 'shape', '318': 'shape', '319': 'shape', '40': 'shape',
   '186': 'remesh', '202': 'remesh', '238': 'remesh', '241': 'remesh',
   '196': 'uv', '261': 'uv',
-  '12': 'texture', '18': 'texture', '23': 'texture', '93': 'texture', '94': 'texture', '98': 'texture',
+  /* texture 只放真正烘焙/写贴图的节点；288 是参数节点，别让它提前抬进度。 */
   '147': 'texture', '164': 'texture', '207': 'texture', '208': 'texture', '210': 'texture', '224': 'texture',
   '226': 'texture', '233': 'texture', '235': 'texture', '252': 'texture', '260': 'texture', '282': 'texture',
-  '285': 'texture', '288': 'texture', '118': 'texture',
-  '246': 'export', '247': 'export', '322': 'export', '323': 'export',
+  '285': 'texture',
+  /* 246/247 是很早就会跑的临时预览节点，别算 export，否则进度在 1 分钟内冲到 88%。 */
+  '322': 'export', '323': 'export',
 });
 /** 节点号 → 阶段（自动绑骨）。 */
 const RIG_NODE_STAGE = /** @type {Record<string, string>} */ ({ '41': 'weights', '42': 'rig', '10': 'skin' });
@@ -109,6 +115,8 @@ export function progressAfter(kind, current, event) {
   if (event.type === 'executing') {
     const node = event.data?.node;
     if (node == null) return current;
+    /* 缓存命中的节点也会发 executing，但它没真的跑，别拿它抬进度。 */
+    if (event.data?.cached === true) return current;
     const stage = stageForNode(kind, node);
     return stage ? keep(stage) : current;
   }
@@ -295,6 +303,22 @@ const comfyFolder = () => join(mossFolder(), 'ComfyUI');
 const outputFolder = () => join(comfyFolder(), 'output');
 const inputFolder = () => join(comfyFolder(), 'input');
 
+/**
+ * 端口有人监听就说明引擎进程还在。重节点会把 HTTP 线程占住几十秒，但监听套接字不会被关掉，
+ * 所以不能用 /system_stats 或 /queue 的临时无响应来判死。
+ * @param {number} [timeoutMs]
+ */
+function portOpen(timeoutMs = 1200) {
+  return new Promise((resolve) => {
+    const socket = connect({ host: '127.0.0.1', port: mossPort() });
+    /** @type {(ok: boolean) => void} */
+    const done = (ok) => { socket.removeAllListeners(); socket.destroy(); resolve(ok); };
+    socket.setTimeout(timeoutMs, () => done(false));
+    socket.once('connect', () => done(true));
+    socket.once('error', () => done(false));
+  });
+}
+
 /** @param {string} path @param {number} [timeoutMs] */
 async function probeJson(path, timeoutMs = 5000) {
   const res = await fetch(`${base()}${path}`, { signal: AbortSignal.timeout(timeoutMs) });
@@ -333,36 +357,59 @@ async function stopEngineRun() {
   }).catch(() => {});
 }
 
-/** 监听 ComfyUI 自己的进度；打开失败也没关系，/history 轮询仍能跑完。 */
-function watchProgress(/** @type {{ clientId: string, promptId: string, onEvent: (type: string, data: any) => void }} */ opts) {
+/** 监听 ComfyUI 自己的进度；断了自动重连。打开失败也没关系，/history 轮询仍能跑完。 */
+function watchProgress(/** @type {{ clientId: string, promptId: string, onEvent: (type: string, data: any) => void, onLink?: (open: boolean) => void }} */ opts) {
   const Ctor = /** @type {any} */ (globalThis).WebSocket;
   if (typeof Ctor !== 'function') return () => {};
   /** @type {any} */
   let socket;
-  let closed = false;
+  let stopped = false;
+  /** @type {any} */
+  let retry;
   const stop = () => {
-    if (closed) return;
-    closed = true;
+    stopped = true;
+    clearTimeout(retry);
     try { socket?.close(); } catch { /* already closed */ }
   };
-  try {
-    socket = new Ctor(`ws://127.0.0.1:${mossPort()}/ws?clientId=${encodeURIComponent(opts.clientId)}`);
-  } catch { return stop; }
-  const openTimer = setTimeout(stop, 2500);
-  openTimer.unref?.();
-  socket.addEventListener('open', () => clearTimeout(openTimer));
-  socket.addEventListener('message', (/** @type {{ data: unknown }} */ event) => {
-    if (closed || typeof event.data !== 'string') return;
-    /** @type {any} */
-    let said;
-    try { said = JSON.parse(event.data); } catch { return; }
-    const data = said?.data;
-    const about = data?.prompt_id;
-    if (about && about !== opts.promptId) return;
-    opts.onEvent(String(said?.type ?? ''), data);
-  });
-  socket.addEventListener('error', stop);
-  socket.addEventListener('close', () => { closed = true; });
+  const url = `ws://127.0.0.1:${mossPort()}/ws?clientId=${encodeURIComponent(opts.clientId)}`;
+  const open = () => {
+    if (stopped) return;
+    try {
+      socket = new Ctor(url);
+    } catch {
+      retry = setTimeout(open, 1500);
+      return;
+    }
+    const openTimer = setTimeout(() => { try { socket.close(); } catch { /* noop */ } }, 2500);
+    openTimer.unref?.();
+    /* 引擎在模型初始化时可能几分钟不发一条消息；200 秒没动静就当连接静默掉了，主动重连。 */
+    const idle = setTimeout(() => { try { socket.close(); } catch { /* noop */ } }, 200000);
+    idle.unref?.();
+    let gone = false;
+    socket.addEventListener('open', () => { clearTimeout(openTimer); opts.onLink?.(true); });
+    socket.addEventListener('message', (/** @type {{ data: unknown }} */ event) => {
+      idle.refresh?.();
+      if (stopped || typeof event.data !== 'string') return;
+      /** @type {any} */
+      let said;
+      try { said = JSON.parse(event.data); } catch { return; }
+      const data = said?.data;
+      const about = data?.prompt_id;
+      if (about && about !== opts.promptId) return;
+      opts.onEvent(String(said?.type ?? ''), data);
+    });
+    const dropped = () => {
+      if (gone) return;
+      gone = true;
+      clearTimeout(openTimer);
+      clearTimeout(idle);
+      opts.onLink?.(false);
+      if (!stopped) retry = setTimeout(open, 1500);
+    };
+    socket.addEventListener('error', dropped);
+    socket.addEventListener('close', dropped);
+  };
+  open();
   return stop;
 }
 
@@ -453,8 +500,21 @@ async function runTask(task, graph, plan) {
   const written = [];
   /* 最近一次「动了」的时刻：阶段变化、百分比前进、或引擎换了执行节点都会刷新它。 */
   let lastMoveAt = Date.now();
+  /* WS 是否连着。断线时没有进度信号，停滞判定会误杀，按 §8 降级为只靠总上限。 */
+  let linked = false;
+  /* 当前节点是否还没出过第一个 progress。模型初始化（Model Initializing）可能无声跑 5 分钟以上，
+     这段不算停滞；一旦该节点开始推进，5 分钟没再动才算卡住。 */
+  let awaitingFirst = false;
+  /* 当前执行节点。progress 只认当前节点的，避免上一个节点迟到的最后一条 progress
+     把「当前节点还没开始推进」这个状态清掉。 */
+  let currentNode = '';
+  /* 阶段只前进不回退：引擎执行顺序不是线性的，靠后的阶段跑过之后又收到靠前的节点事件时，
+     标签不能跟着退回去（例如 uv 之后又报 shape）。 */
+  let stageIndex = 0;
   const say = (/** @type {string} */ stage, /** @type {number} */ percent) => {
-    task.stage = stage;
+    const stages = stagesOf(task.kind);
+    const at = stages.indexOf(stage);
+    if (at >= 0 && at >= stageIndex) { task.stage = stage; stageIndex = at; }
     task.percent = Math.max(task.percent, percent);
   };
   try {
@@ -477,7 +537,19 @@ async function runTask(task, graph, plan) {
 
     closeProgress = watchProgress({
       clientId, promptId,
+      onLink: (open) => {
+        linked = open;
+        if (open) { lastMoveAt = Date.now(); awaitingFirst = true; }
+      },
       onEvent: (type, data) => {
+        if (type === 'executing' && data?.node != null && data?.cached !== true) {
+          currentNode = String(data.node);
+          awaitingFirst = true;
+        } else if (type === 'progress' && String(data?.node ?? '') === currentNode) {
+          awaitingFirst = false;
+        } else if (type === 'executed' && (data?.node == null || String(data.node) === currentNode)) {
+          awaitingFirst = false;
+        }
         const before = { stage: task.stage, percent: task.percent };
         const next = progressAfter(task.kind, before, { type, data });
         say(next.stage, next.percent);
@@ -494,8 +566,9 @@ async function runTask(task, graph, plan) {
     let misses = 0;
     while (Date.now() < until) {
       if (cancelled.has(task.id)) return;
-      /* 总上限之外再看停滞：长时间没有任何推进，就当卡住，立刻停下（§8 的超时动作在 catch 里）。 */
-      if (Date.now() - lastMoveAt > STALL_TIMEOUT_MS) {
+      /* 总上限之外再看停滞：WS 连着、且当前节点已经在推进，却 5 分钟不动才算卡住；
+         WS 断了或节点还在初始化（没有第一个 progress）时没有进度信号，交给总上限（§8）。 */
+      if (linked && !awaitingFirst && Date.now() - lastMoveAt > STALL_TIMEOUT_MS) {
         throw Object.assign(new Error('stalled'), { code: 'E_TIMEOUT', detail: `no progress for ${Math.round(STALL_TIMEOUT_MS / 60000)} min` });
       }
       const said = await probeJson(`/history/${encodeURIComponent(promptId)}`, 5000).catch(() => null);
@@ -504,7 +577,11 @@ async function runTask(task, graph, plan) {
         /* 重任务会把 ComfyUI 的 HTTP 线程一起占住，/history 暂时读不到并不等于引擎没了。
            连续约 8 秒读不到，再用 /queue 确认一次；只有它也不通才判 E_ENGINE。 */
         if (misses >= 8) {
-          if (!(await engineReady())) throw Object.assign(new Error('engine gone'), { code: 'E_ENGINE' });
+          /* 端口还在就继续等（重节点会把 HTTP 线程占住几十秒）；端口也不通了才判引擎没了。 */
+          if (!(await portOpen())) {
+            await sleep(15000);
+            if (!(await portOpen())) throw Object.assign(new Error('engine gone'), { code: 'E_ENGINE' });
+          }
           misses = 0;
         }
       } else {

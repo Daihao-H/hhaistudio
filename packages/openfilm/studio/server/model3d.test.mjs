@@ -145,6 +145,16 @@ test('node ids name the stage of each run', () => {
   assert.equal(stageForNode('image2mesh', '192'), 'bg_removal');
   assert.equal(stageForNode('image2mesh', '56'), 'geometry');
   assert.equal(stageForNode('image2mesh', 4), 'shape');
+  /* 形状精修的两个 KSampler 属于 shape，不能算 texture，否则进度第一分钟就冲到 75%+ */
+  assert.equal(stageForNode('image2mesh', '18'), 'shape');
+  assert.equal(stageForNode('image2mesh', '23'), 'shape');
+  assert.equal(stageForNode('image2mesh', '12'), 'shape');
+  assert.equal(stageForNode('image2mesh', '147'), 'texture');
+  assert.equal(stageForNode('image2mesh', '322'), 'export');
+  /* 246/247 是早期临时预览节点，不能算 export */
+  assert.equal(stageForNode('image2mesh', '246'), '');
+  assert.equal(stageForNode('image2mesh', '247'), '');
+  assert.equal(stageForNode('image2mesh', '288'), '');
   assert.equal(stageForNode('image2mesh', 'unknown'), '');
   assert.equal(stageForNode('autorig', '41'), 'weights');
   assert.equal(stageForNode('autorig', '42'), 'rig');
@@ -169,6 +179,8 @@ test('progress never goes backwards and ignores unrelated nodes', () => {
   at = progressAfter('image2mesh', at, { type: 'progress', data: { node: '56', value: 0, max: 2 } });
   assert.equal(at.percent, 31);
   assert.deepEqual(progressAfter('image2mesh', at, { type: 'executing', data: { node: '999' } }), at);
+  /* 缓存命中也会发 executing，但它没跑，不能抬进度 */
+  assert.deepEqual(progressAfter('image2mesh', at, { type: 'executing', data: { node: '147', cached: true } }), at);
 });
 
 /* ── 错误码 ── */
