@@ -1805,6 +1805,10 @@ export const es: Words = {
       deliver: 'Entrega',
     },
   },
+  workspacePages: {
+    ai: "IA",
+    aiTip: "IA: los flujos de trabajo, el prompt y la imagen que generan",
+  },
   layout: {
     workspacePresets: 'Presets de espacio de trabajo',
     presetRejected: 'No se pudo aplicar este preset de espacio de trabajo:',
@@ -1824,6 +1828,7 @@ export const es: Words = {
     doneEditing: "Listo",
     editLayouts: "Diseños de edición",
     canvasLayouts: "Diseños del lienzo",
+    aiLayouts: "Diseños de IA",
     preset_standard: "Predeterminado",
     editLayout: "Editar diseño",
     canvasEffectInEdit: "Este recurso se aplica a un clip. Cambia a edición para usarlo.",

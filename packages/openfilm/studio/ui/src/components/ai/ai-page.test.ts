@@ -210,4 +210,14 @@ test('every language carries the AI page’s words, with the same placeholders',
     const own = leaves(table);
     assert.notEqual(own.get('ai.page.title'), leaves(en).get('ai.page.title'), `${name} says its own for the page title`);
   }
+  /* and the words of its switch in the workspace: the tab, its tip, and the layout menu's own label for the page */
+  for (const [name, table] of Object.entries(tables)) {
+    const own = leaves(table);
+    for (const path of ['workspacePages.ai', 'workspacePages.aiTip', 'layout.aiLayouts']) {
+      assert.equal(typeof own.get(path), 'string', `${name} has ${path}`);
+    }
+    if (name === 'en') continue;
+    assert.notEqual(own.get('workspacePages.aiTip'), leaves(en).get('workspacePages.aiTip'), `${name} says its own for the tab's tip`);
+    assert.notEqual(own.get('layout.aiLayouts'), leaves(en).get('layout.aiLayouts'), `${name} says its own for the layout label`);
+  }
 });

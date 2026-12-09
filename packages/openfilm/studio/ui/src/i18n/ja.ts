@@ -1805,6 +1805,10 @@ export const ja: Words = {
       deliver: '書き出し',
     },
   },
+  workspacePages: {
+    ai: "AI",
+    aiTip: "AI：ワークフロー・プロンプト・作られる映像",
+  },
   layout: {
     workspacePresets: 'ワークスペースプリセット',
     presetRejected: 'このワークスペースプリセットを適用できませんでした:',
@@ -1824,6 +1828,7 @@ export const ja: Words = {
     doneEditing: "完了",
     editLayouts: "編集レイアウト",
     canvasLayouts: "キャンバスレイアウト",
+    aiLayouts: "AI レイアウト",
     preset_standard: "デフォルト",
     editLayout: "レイアウトを編集",
     canvasEffectInEdit: "この素材は動画クリップ用です。編集モードに切り替えて使用してください。",

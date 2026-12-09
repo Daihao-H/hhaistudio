@@ -1802,6 +1802,10 @@ export const ko: Words = {
       deliver: '내보내기',
     },
   },
+  workspacePages: {
+    ai: "AI",
+    aiTip: "AI: 워크플로, 프롬프트, 만들어지는 영상",
+  },
   layout: {
     workspacePresets: '작업 영역 프리셋',
     presetRejected: '이 작업 영역 프리셋을 적용할 수 없습니다:',
@@ -1821,6 +1825,7 @@ export const ko: Words = {
     doneEditing: "완료",
     editLayouts: "편집 레이아웃",
     canvasLayouts: "캔버스 레이아웃",
+    aiLayouts: "AI 레이아웃",
     preset_standard: "기본값",
     editLayout: "레이아웃 편집",
     canvasEffectInEdit: "이 소재는 영상 클립에 적용됩니다. 편집 모드에서 사용하세요.",
