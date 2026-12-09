@@ -288,6 +288,98 @@ test('writing the same scene twice writes the same text', () => {
   assert.equal(again.section, once.section);
 });
 
+test('a clip that already carries a section keeps every entry of its list, and paints each where the section had it', () => {
+  /* the write that made the section moved the scene's entries into it: what is left in the list is what that write left
+     behind, and no entry of it is one of the scene's layers any more — an entry made by hand at an address the scene
+     holds is not swallowed by the next write */
+  const first: OldWebLayer = { at: '#twin', text: 'first' };
+  const second: OldWebLayer = { at: '#twin', text: 'second' };
+  const fade = { fade: [0.2, 0.2] };
+  const once = writeScene(upgradeScene([first]), [first, second, fade]);
+  assert.equal(once.written, true, once.refusals.map((one) => `${one.where}: ${one.property}`).join('; '));
+  assert.deepEqual(once.overrides, [second, fade]);
+  const carried = readSceneSection(once.section)!;
+  const twice = writeScene(carried, once.overrides, { previousSection: once.section });
+  assert.equal(twice.written, true, twice.refusals.map((one) => `${one.where}: ${one.property}`).join('; '));
+  assert.deepEqual(twice.overrides, [second, fade], 'the entry made by hand is still in the list');
+  assert.equal(twice.section, once.section, 'the same scene written again is the same text');
+  assert.deepEqual(twice.removed, [], 'nothing is taken out: the list holds no entry of the scene');
+  assert.equal(twice.modelled, 1, 'the scene holds the layer its section carries');
+  assert.ok(twice.notes.some((note) => /1 entries the scene does not model/.test(note)), 'and the entry that stays is still said');
+  assert.deepEqual(painted(twice.section, twice.overrides).map((one) => one.text), ['first', 'second']);
+  /* and again: a re-write is idempotent */
+  const thrice = writeScene(readSceneSection(twice.section)!, twice.overrides, { previousSection: twice.section });
+  assert.equal(thrice.section, twice.section);
+  assert.deepEqual(thrice.overrides, twice.overrides);
+});
+
+test('an entry made by hand between two layers stays between them when the section is written again', () => {
+  const a: OldWebLayer = { at: '#a', text: 'A' };
+  const b: OldWebLayer = { at: '#b', text: 'B' };
+  const hand: OldWebLayer = { at: '#hand', text: 'made by hand' };
+  const once = writeScene(upgradeScene([a, b]), [a, hand, b]);
+  assert.deepEqual(once.paint, [{ layer: 0 }, { keep: 0 }, { layer: 1 }]);
+  const twice = writeScene(readSceneSection(once.section)!, once.overrides, { previousSection: once.section });
+  assert.equal(twice.written, true, twice.refusals.map((one) => `${one.where}: ${one.property}`).join('; '));
+  assert.deepEqual(twice.overrides, [hand]);
+  assert.deepEqual(twice.paint, once.paint);
+  assert.deepEqual(painted(twice.section, twice.overrides).map((one) => one.text), ['A', 'made by hand', 'B']);
+});
+
+test('when the layers are reordered, an entry made by hand stays with the layer it stood before', () => {
+  /* the section's order says the entry stands before the layer of #b; the panel turns the two layers round, and the
+     entry is still painted before the layer of #b — told by its id, not by the place it had */
+  const a: OldWebLayer = { at: '#a', text: 'A' };
+  const b: OldWebLayer = { at: '#b', text: 'B' };
+  const hand: OldWebLayer = { at: '#hand', text: 'made by hand' };
+  const once = writeScene(upgradeScene([a, b]), [a, hand, b]);
+  const read = readSceneSection(once.section)!;
+  const reordered: GraphicScene = { ...read, layers: [read.layers[1]!, read.layers[0]!] };
+  const twice = writeScene(reordered, once.overrides, { previousSection: once.section });
+  assert.equal(twice.written, true, twice.refusals.map((one) => `${one.where}: ${one.property}`).join('; '));
+  assert.deepEqual(twice.paint, [{ keep: 0 }, { layer: 0 }, { layer: 1 }]);
+  assert.deepEqual(painted(twice.section, twice.overrides).map((one) => one.text), ['made by hand', 'B', 'A']);
+});
+
+test('when the layer an entry stood before is gone from the scene, the entry stands before the next layer that is left', () => {
+  const a: OldWebLayer = { at: '#a', text: 'A' };
+  const b: OldWebLayer = { at: '#b', text: 'B' };
+  const c: OldWebLayer = { at: '#c', text: 'C' };
+  const hand: OldWebLayer = { at: '#hand', text: 'made by hand' };
+  const once = writeScene(upgradeScene([a, b, c]), [a, hand, b, c]);
+  assert.deepEqual(once.paint, [{ layer: 0 }, { keep: 0 }, { layer: 1 }, { layer: 2 }]);
+  const read = readSceneSection(once.section)!;
+  const withoutB: GraphicScene = { ...read, layers: read.layers.filter((layer) => layer.id !== '#b') };
+  const twice = writeScene(withoutB, once.overrides, { previousSection: once.section });
+  assert.equal(twice.written, true, twice.refusals.map((one) => `${one.where}: ${one.property}`).join('; '));
+  assert.deepEqual(twice.paint, [{ layer: 0 }, { keep: 0 }, { layer: 1 }]);
+  assert.deepEqual(painted(twice.section, twice.overrides).map((one) => one.text), ['A', 'made by hand', 'C']);
+});
+
+test('a list that was changed by hand since its section was written stops the write: nothing is painted in its place', () => {
+  const first: OldWebLayer = { at: '#twin', text: 'first' };
+  const second: OldWebLayer = { at: '#twin', text: 'second' };
+  const fade = { fade: [0.2, 0.2] };
+  const once = writeScene(upgradeScene([first]), [first, second, fade]);
+  const carried = readSceneSection(once.section)!;
+  /* an entry added by hand: the section's order says nothing of it */
+  const added: OldOverride[] = [second, { at: '#new', text: 'added by hand' }, fade];
+  const refused = writeScene(carried, added, { previousSection: once.section });
+  assert.equal(refused.written, false);
+  assert.equal(refused.section, '');
+  assert.deepEqual(refused.overrides, added, 'the clip\'s list is left as it was');
+  assert.equal(refused.refusals.length, 1);
+  assert.match(writeSceneRefusalText(refused)[0]!, /section the clip carries/);
+  /* an entry taken out of the list: the order counts an entry the list no longer holds */
+  const taken = writeScene(carried, [fade], { previousSection: once.section });
+  assert.equal(taken.written, false);
+  assert.deepEqual(taken.overrides, [fade]);
+  /* and a section that is not a scene at all stops the write too: it cannot say where anything is painted */
+  const broken = writeScene(carried, once.overrides, { previousSection: 'not a scene' });
+  assert.equal(broken.written, false);
+  assert.deepEqual(broken.overrides, once.overrides);
+});
+
 test('a section the gate takes is one the editor reads back whole', () => {
   /* the editor reads a layer back field by field (upgrade.ts readLayer). What it would drop or rewrite is refused by
      the channel (src/graphic-scene.mjs), so that a section the gate takes comes back with every field that was written

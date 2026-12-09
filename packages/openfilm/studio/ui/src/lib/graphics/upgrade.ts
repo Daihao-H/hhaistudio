@@ -696,7 +696,12 @@ export interface WriteScene {
   refusals: SceneRefusal[];
   /** What a person should know about the picture that was written (a look that could not be drawn, a mask not applied). */
   notes: string[];
-  /** How many of the clip's entries the scene now holds — they are not in `overrides` any more. */
+  /**
+   * How many of the clip's entries the scene now holds — they are not in `overrides` any more.
+   *
+   * A clip that carried no section: the entries of its list the scene took over. A clip that already carried one (a
+   * re-write): the layers its section carries — the list holds none of them, and none of it is taken out of the list.
+   */
   modelled: number;
   /** The addresses of the entries that were taken out because the scene no longer holds their layer. */
   removed: string[];
@@ -712,6 +717,104 @@ export interface WriteSceneOptions {
    * override made by hand).
    */
   previous?: GraphicScene | null;
+  /**
+   * The section the clip carried before this write (`data-graphic-scene`, as the document holds it). A clip that carries
+   * a section has had the scene's entries moved into it by the write that made it: **no entry of its list is one of the
+   * scene's layers any more**, every one of them is kept, and each keeps the place the section's own order gave it.
+   * Without it (a clip that carries no section) the entries are paired with the scene's layers by their place among the
+   * entries of their address, as before.
+   */
+  previousSection?: string;
+}
+
+/** The place each entry of a clip's list is painted in, read from the section the clip already carries. */
+type CarriedOrder =
+  | { read: true; anchorOfKept: Map<number, number | null> }
+  | { read: false; refusal: SceneRefusal };
+
+/**
+ * The order a clip that already carries a section paints its list's entries in, read from that section.
+ *
+ * Each entry of the list keeps the place the previous section's `paint` gave it: right before the layer that followed
+ * it there, or after every layer when no layer followed it. The layers are told apart by **id and place among the layers
+ * of that id** (two layers on one element share an id), so an entry stays with its layer when the layers are reordered
+ * in the panel, and an entry whose layer is gone from the scene stands before the next layer that is still there.
+ *
+ * A section's `keep` items count in the list the document holds, as the channel says they do. A list that was changed by
+ * hand since the section was written no longer holds what those items count in: the write cannot say where its entries
+ * are painted, and refuses rather than paint another entry in their place.
+ */
+function carriedOrderOf(text: string, scene: GraphicScene, current: readonly OldOverride[]): CarriedOrder {
+  const say = (why: string): CarriedOrder => ({
+    read: false,
+    refusal: refusal('the section the clip carries', 'paint', why, 'the order the clip painted its entries in',
+      'the clip\'s list was changed since its section was written: write the scene into a clip that carries no section, or put the list back as the section was written against'),
+  });
+  let raw: unknown;
+  try {
+    raw = JSON.parse(text);
+  } catch {
+    return say('not a scene this write can read');
+  }
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return say('not a scene this write can read');
+  const record = raw as { layers?: unknown; paint?: unknown };
+  if (!Array.isArray(record.layers) || !Array.isArray(record.paint)) return say('not a scene this write can read');
+
+  /* a layer is its id, and its place among the layers of that id: the k-th layer of an id is the k-th of them */
+  const keyOfId = (id: string, seen: Map<string, number>): string => {
+    const place = seen.get(id) ?? 0;
+    seen.set(id, place + 1);
+    return `${id}#${place}`;
+  };
+  const keysBefore: string[] = [];
+  const seenBefore = new Map<string, number>();
+  for (const layer of record.layers) {
+    const id = layer && typeof layer === 'object' && !Array.isArray(layer) ? (layer as { id?: unknown }).id : undefined;
+    if (typeof id !== 'string' || !id) return say('a layer of it that is not named');
+    keysBefore.push(keyOfId(id, seenBefore));
+  }
+  const indexNow = new Map<string, number>();
+  const seenNow = new Map<string, number>();
+  scene.layers.forEach((layer, index) => {
+    const key = keyOfId(layer.id, seenNow);
+    if (!indexNow.has(key)) indexNow.set(key, index);
+  });
+
+  /* walking back through the order: an entry's place is the nearest layer after it that the scene still holds */
+  const anchorOfKept = new Map<number, number | null>();
+  const counted = new Set<number>();
+  let nextAnchor: number | null = null;
+  for (let at = record.paint.length - 1; at >= 0; at -= 1) {
+    const item = record.paint[at];
+    if (!item || typeof item !== 'object' || Array.isArray(item)) return say('not an order of layers and entries');
+    const keys = Object.keys(item);
+    if (keys.length !== 1) return say('not an order of layers and entries');
+    const value = (item as Record<string, unknown>)[keys[0]!];
+    if (keys[0] === 'layer') {
+      if (!Number.isInteger(value) || (value as number) < 0 || (value as number) >= keysBefore.length) {
+        return say('naming a layer it does not hold');
+      }
+      const now = indexNow.get(keysBefore[value as number]!);
+      if (now !== undefined) nextAnchor = now;
+      continue;
+    }
+    if (keys[0] === 'keep') {
+      if (!Number.isInteger(value) || (value as number) < 0 || (value as number) >= current.length) {
+        return say('counting an entry the clip\'s list no longer holds');
+      }
+      const entry = current[value as number]!;
+      if (isOwn(entry) || counted.has(value as number)) return say('counting an entry the clip\'s list no longer holds');
+      counted.add(value as number);
+      anchorOfKept.set(value as number, nextAnchor);
+      continue;
+    }
+    return say('not an order of layers and entries');
+  }
+  /* and every entry of the list that paints something has a place in that order */
+  for (let at = 0; at < current.length; at += 1) {
+    if (!isOwn(current[at]!) && !anchorOfKept.has(at)) return say('saying nothing of an entry the clip\'s list holds');
+  }
+  return { read: true, anchorOfKept };
 }
 
 /**
@@ -731,92 +834,133 @@ export interface WriteSceneOptions {
  * kept as it was, and an entry whose layer was deleted is taken out — with its address in `removed`. An entry is the
  * scene's by its place among the entries of its address (the k-th entry is the k-th layer of that address), so an
  * entry over that count is never taken for one of the scene's.
+ *
+ * **A clip that already carries a section is written from that section** (`previousSection`): the write that made the
+ * section moved the scene's entries into it, so no entry of the clip's list is one of the scene's layers any more — an
+ * entry made by hand at an address the scene holds is not swallowed by the next write. Every entry of the list is kept,
+ * and each is painted where the section painted it (the layer it stood before is told by its id, so reordering the
+ * layers keeps the entry with its layer). A list that was changed by hand since the section was written stops the
+ * write: the write cannot say where its entries are painted, and refuses rather than paint another entry in their place.
  */
 export function writeScene(
   scene: GraphicScene,
   current: readonly OldOverride[] = [],
   options: WriteSceneOptions = {},
 ): WriteScene {
-  const { boxes, previous } = options;
+  const { boxes, previous, previousSection } = options;
   const { pictures, missing } = scenePictures(scene, boxes);
   const refusals: SceneRefusal[] = missing.map((name) => refusal(
     `layer “${name}”`, 'picture', 'no address', 'a CSS selector of the element it is drawn as',
     'the layer needs the element it is drawn as, or it is taken off the scene',
   ));
 
-  const keyOfLayer = (layer: GraphicLayer): string => targetKey(layer.target?.at ?? layer.id, layer.target?.n);
-  /* the layers that share one address, in the scene's order: the k-th entry of the list with that address is the k-th
-     of them (two layers on one element are told apart by nothing but their place in the scene) */
-  const layerIndexesOfKey = new Map<string, number[]>();
-  scene.layers.forEach((layer, index) => {
-    const key = keyOfLayer(layer);
-    const indexes = layerIndexesOfKey.get(key);
-    if (indexes) indexes.push(index);
-    else layerIndexesOfKey.set(key, [index]);
-  });
-  /* how many layers the scene before this one held on each address: an entry whose place is under that count is the
-     entry of a layer that was deleted, and is taken out and said; an entry over it is one no scene ever held */
-  const countBeforeOfKey = new Map<string, number>();
-  for (const layer of previous?.layers ?? []) {
-    const key = keyOfLayer(layer);
-    countBeforeOfKey.set(key, (countBeforeOfKey.get(key) ?? 0) + 1);
-  }
-  /* which of them each entry of the list is: its place among the entries of the list that hold that address */
-  const placeOfEntry = new Map<number, number>();
-  const seenOfKey = new Map<string, number>();
-  current.forEach((entry, at) => {
-    if (isOwn(entry)) return;
-    const key = targetKey(entry.at, entry.n);
-    const place = seenOfKey.get(key) ?? 0;
-    placeOfEntry.set(at, place);
-    seenOfKey.set(key, place + 1);
-  });
+  /* a clip that already carries a section: its list holds what the write that made the section left behind, and no entry
+     of it is one of the scene's layers any more — each keeps the place the section's own order gave it */
+  const carried = typeof previousSection === 'string' && previousSection.trim()
+    ? carriedOrderOf(previousSection, scene, current)
+    : null;
+  if (carried && !carried.read) refusals.push(carried.refusal);
 
-  /* the entries of the clip's list that stay, in the order the clip held them */
-  const kept: { entry: OldOverride; at: number }[] = [];
-  const removed: string[] = [];
-  let modelled = 0;
-  current.forEach((entry, at) => {
-    if (isOwn(entry)) { kept.push({ entry, at }); return; }
-    const key = targetKey(entry.at, entry.n);
-    const place = placeOfEntry.get(at)!;
-    if ((layerIndexesOfKey.get(key)?.length ?? 0) > place) { modelled += 1; return; }
-    if ((countBeforeOfKey.get(key) ?? 0) > place) { removed.push(entry.at); return; }
-    kept.push({ entry, at });
-  });
-
-  /* where each kept entry stood: right before the layer of the first entry after it that the scene holds now */
-  const anchorOfKept = new Map<number, number | null>();
-  let nextHeld: { key: string; place: number } | null = null;
-  for (let at = current.length - 1; at >= 0; at -= 1) {
-    const entry = current[at]!;
-    if (isOwn(entry)) continue;
-    const key = targetKey(entry.at, entry.n);
-    const place = placeOfEntry.get(at)!;
-    if ((layerIndexesOfKey.get(key)?.length ?? 0) > place) { nextHeld = { key, place }; continue; }
-    if ((countBeforeOfKey.get(key) ?? 0) > place) continue;
-    anchorOfKept.set(at, nextHeld == null ? null : layerIndexesOfKey.get(nextHeld.key)?.[nextHeld.place] ?? null);
-  }
-
-  const overrides = kept.map((one) => one.entry);
-  const keptIndexOf = new Map<number, number>();
-  kept.forEach((one, index) => keptIndexOf.set(one.at, index));
-  const before = new Map<number, PaintItem[]>();
-  const after: PaintItem[] = [];
-  for (const one of kept) {
-    /* the clip's own entry (its fades) paints nothing: it needs no place in the order */
-    if (isOwn(one.entry)) continue;
-    const item: PaintItem = { keep: keptIndexOf.get(one.at)! };
-    const anchor = anchorOfKept.get(one.at);
-    if (anchor == null) after.push(item);
-    else before.set(anchor, [...(before.get(anchor) ?? []), item]);
-  }
+  /** the entries of the clip's list that stay, in the order the clip held them */
+  let overrides: OldOverride[] = [...current];
+  /** the order the clip's entries are painted in, as written */
   const paint: PaintItem[] = [];
-  scene.layers.forEach((_, index) => {
-    for (const item of before.get(index) ?? []) paint.push(item);
-    paint.push({ layer: index });
-  });
-  for (const item of after) paint.push(item);
+  /** how many of the clip's entries the scene holds */
+  let modelled = 0;
+  /** the addresses of the entries that were taken out because the scene no longer holds their layer */
+  const removed: string[] = [];
+
+  if (carried && carried.read) {
+    /* the scene's layers come from the section the clip carries: no entry of the list is taken for one of them, and
+       none is taken out — every entry stays where the clip held it, and is painted where the section painted it */
+    modelled = scene.layers.length;
+    const before = new Map<number, PaintItem[]>();
+    const after: PaintItem[] = [];
+    current.forEach((entry, at) => {
+      /* the clip's own entry (its fades) paints nothing: it needs no place in the order */
+      if (isOwn(entry)) return;
+      const item: PaintItem = { keep: at };
+      const anchor = carried.anchorOfKept.get(at) ?? null;
+      if (anchor == null) after.push(item);
+      else before.set(anchor, [...(before.get(anchor) ?? []), item]);
+    });
+    scene.layers.forEach((_, index) => {
+      for (const item of before.get(index) ?? []) paint.push(item);
+      paint.push({ layer: index });
+    });
+    for (const item of after) paint.push(item);
+  } else if (!carried) {
+    const keyOfLayer = (layer: GraphicLayer): string => targetKey(layer.target?.at ?? layer.id, layer.target?.n);
+    /* the layers that share one address, in the scene's order: the k-th entry of the list with that address is the k-th
+       of them (two layers on one element are told apart by nothing but their place in the scene) */
+    const layerIndexesOfKey = new Map<string, number[]>();
+    scene.layers.forEach((layer, index) => {
+      const key = keyOfLayer(layer);
+      const indexes = layerIndexesOfKey.get(key);
+      if (indexes) indexes.push(index);
+      else layerIndexesOfKey.set(key, [index]);
+    });
+    /* how many layers the scene before this one held on each address: an entry whose place is under that count is the
+       entry of a layer that was deleted, and is taken out and said; an entry over it is one no scene ever held */
+    const countBeforeOfKey = new Map<string, number>();
+    for (const layer of previous?.layers ?? []) {
+      const key = keyOfLayer(layer);
+      countBeforeOfKey.set(key, (countBeforeOfKey.get(key) ?? 0) + 1);
+    }
+    /* which of them each entry of the list is: its place among the entries of the list that hold that address */
+    const placeOfEntry = new Map<number, number>();
+    const seenOfKey = new Map<string, number>();
+    current.forEach((entry, at) => {
+      if (isOwn(entry)) return;
+      const key = targetKey(entry.at, entry.n);
+      const place = seenOfKey.get(key) ?? 0;
+      placeOfEntry.set(at, place);
+      seenOfKey.set(key, place + 1);
+    });
+
+    /* the entries of the clip's list that stay, in the order the clip held them */
+    const kept: { entry: OldOverride; at: number }[] = [];
+    current.forEach((entry, at) => {
+      if (isOwn(entry)) { kept.push({ entry, at }); return; }
+      const key = targetKey(entry.at, entry.n);
+      const place = placeOfEntry.get(at)!;
+      if ((layerIndexesOfKey.get(key)?.length ?? 0) > place) { modelled += 1; return; }
+      if ((countBeforeOfKey.get(key) ?? 0) > place) { removed.push(entry.at); return; }
+      kept.push({ entry, at });
+    });
+
+    /* where each kept entry stood: right before the layer of the first entry after it that the scene holds now */
+    const anchorOfKept = new Map<number, number | null>();
+    let nextHeld: { key: string; place: number } | null = null;
+    for (let at = current.length - 1; at >= 0; at -= 1) {
+      const entry = current[at]!;
+      if (isOwn(entry)) continue;
+      const key = targetKey(entry.at, entry.n);
+      const place = placeOfEntry.get(at)!;
+      if ((layerIndexesOfKey.get(key)?.length ?? 0) > place) { nextHeld = { key, place }; continue; }
+      if ((countBeforeOfKey.get(key) ?? 0) > place) continue;
+      anchorOfKept.set(at, nextHeld == null ? null : layerIndexesOfKey.get(nextHeld.key)?.[nextHeld.place] ?? null);
+    }
+
+    overrides = kept.map((one) => one.entry);
+    const keptIndexOf = new Map<number, number>();
+    kept.forEach((one, index) => keptIndexOf.set(one.at, index));
+    const before = new Map<number, PaintItem[]>();
+    const after: PaintItem[] = [];
+    for (const one of kept) {
+      /* the clip's own entry (its fades) paints nothing: it needs no place in the order */
+      if (isOwn(one.entry)) continue;
+      const item: PaintItem = { keep: keptIndexOf.get(one.at)! };
+      const anchor = anchorOfKept.get(one.at);
+      if (anchor == null) after.push(item);
+      else before.set(anchor, [...(before.get(anchor) ?? []), item]);
+    }
+    scene.layers.forEach((_, index) => {
+      for (const item of before.get(index) ?? []) paint.push(item);
+      paint.push({ layer: index });
+    });
+    for (const item of after) paint.push(item);
+  }
 
   const notes = refusals.length ? [] : sceneNotes(scene, boxes, overrides, removed);
 

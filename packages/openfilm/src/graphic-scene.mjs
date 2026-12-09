@@ -363,17 +363,18 @@ export function readGraphicScene(text) {
   /* the section's own fields, which the editor reads back as the scene it carries (`readSceneSection`): a field written
      that the editor would drop or rewrite is not taken — a section the gate takes is a section the editor reads back
      whole. `version` and `paint` are the channel's own (the editor does not read them, and the channel checks them
-     itself); `modelVersion` and `templateId` are the editor's. A field that is not written (absent, or null) is not a
-     field. */
+     itself); `modelVersion` and `templateId` are the editor's. A field that is not written (absent) is not a field;
+     one written as `null` is written all the same, and comes back as something else — a `templateId` of `null` as no
+     template id at all, a `modelVersion` of `null` as the current version — so it is not taken either. */
   const unknown = Object.keys(raw).filter((key) => !SECTION_KEYS.includes(key));
   if (unknown.length) {
     out.problems.push(`the scene: ${unknown.join(', ')} ${unknown.length > 1 ? 'are' : 'is'} not a field of a scene.`);
     out.refusals.push(refusal('the scene', unknown.join(' · '), 'not a field of a scene', SECTION_KEYS.join(', '), MODEL_FIX));
   }
-  if (raw.modelVersion !== undefined && raw.modelVersion !== null && !isFinite(raw.modelVersion)) {
+  if (raw.modelVersion !== undefined && !isFinite(raw.modelVersion)) {
     refuseField(out, 'the scene', 'modelVersion', raw.modelVersion, 'a number');
   }
-  if (raw.templateId !== undefined && raw.templateId !== null && !isNonEmpty(raw.templateId)) {
+  if (raw.templateId !== undefined && !isNonEmpty(raw.templateId)) {
     refuseField(out, 'the scene', 'templateId', raw.templateId, 'a text that is not empty');
   }
   if (!Array.isArray(raw.layers)) refuseField(out, 'the scene', 'layers', raw.layers, 'a list of layers');
@@ -486,7 +487,7 @@ const MODEL_FIX = 'write the model as the editor reads it back';
 
 /** One field that is not what the editor reads it as: said in the gate's words and as a refusal. */
 function refuseField(out, where, property, one, takes) {
-  const now = one === undefined || one === null ? 'nothing' : whatItIs(one);
+  const now = one === undefined ? 'nothing' : one === null ? 'null' : whatItIs(one);
   out.problems.push(`${where}: ${property} is ${now}, the document takes ${takes}.`);
   out.refusals.push(refusal(where, property, now, takes, MODEL_FIX));
 }

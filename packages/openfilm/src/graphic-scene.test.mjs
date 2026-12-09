@@ -232,7 +232,9 @@ test('the section\'s own fields the editor would drop or rewrite are refused, as
   const dropped = {
     'a template id that is not text': { templateId: 123 },
     'a template id that is empty': { templateId: '' },
+    'a template id that is null': { templateId: null },
     'a model version that is not a number': { modelVersion: '1' },
+    'a model version that is null': { modelVersion: null },
     'a field the editor does not hold': { zzz: 1 },
   };
   for (const [name, more] of Object.entries(dropped)) {
@@ -242,9 +244,15 @@ test('the section\'s own fields the editor would drop or rewrite are refused, as
   const noLayers = sceneRefusals(JSON.stringify({ version: GRAPHIC_SCENE_VERSION, paint: [] }));
   assert.ok(noLayers.some((one) => one.property === 'layers'),
     'a section with no list of layers is refused: the editor would read no scene at all');
-  /* and what it reads back whole is taken — a field that is not written (absent, or null) is not a field */
+  /* and what it reads back whole is taken — a field that is not written (absent) is not a field, while one written as
+     `null` comes back as something else (no template id at all, the current model version) and is not taken */
   assert.deepEqual(sceneRefusals(section({ modelVersion: 1, templateId: 'brand' })), []);
-  assert.deepEqual(sceneRefusals(section({ modelVersion: null, templateId: null })), []);
+  assert.deepEqual(sceneRefusals(section({ modelVersion: undefined, templateId: undefined })), [],
+    'a field that is not written is not a field');
+  const nulled = sceneRefusals(section({ modelVersion: null, templateId: null }));
+  assert.deepEqual(nulled.map((one) => one.property).sort(), ['modelVersion', 'templateId'],
+    'both are said, and each by its own name');
+  assert.match(refusalText(nulled[0]), /null/, 'and what it is, is said');
 });
 
 test('everything that does not fit is said at once, not one kind after another', () => {
