@@ -180,12 +180,15 @@ export function workflowById(id: string, all: readonly AIWorkflow[] = BUILTIN_WO
 }
 
 /**
- * What the AI page remembers of a project in the browser (方案二 D-S5): only what the page was left like — open or
- * not, which tab, which card, how wide the input is beside the preview. Nothing here is a result or a task.
+ * What the AI page remembers of a project in the browser (方案二 D-S5): only what the page was left like — which
+ * tab, which card, how wide the input is beside the preview. Nothing here is a result or a task.
+ *
+ * **Whether the page is open is not one of these keys any more**: the AI page is a page of the workspace
+ * (方案一 §〇 C01), so where a project was left is the workspace page's own business (`openfilm.workspacePage:<id>`),
+ * the same key the Canvas and the other pages use.
  */
 export function aiStorageKeys(projectId: string) {
   return {
-    open: `openfilm.ai.open:${projectId}`,
     tab: `openfilm.ai.tab:${projectId}`,
     workflow: `openfilm.ai.workflow:${projectId}`,
     previewSplit: `openfilm.ai.previewSplit:${projectId}`,

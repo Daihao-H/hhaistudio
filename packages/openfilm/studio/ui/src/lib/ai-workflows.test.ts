@@ -90,12 +90,13 @@ test('the cards are listed by the media they make, and found by id', () => {
   assert.equal(workflowById('custom:ab12cd34', mine)?.custom, true);
 });
 
-test('what the AI page remembers of a project: four keys, one project each, nothing else', () => {
+test('what the AI page remembers of a project: three keys, one project each, nothing else', () => {
   assert.deepEqual(aiStorageKeys('p1'), {
-    open: 'openfilm.ai.open:p1',
     tab: 'openfilm.ai.tab:p1',
     workflow: 'openfilm.ai.workflow:p1',
     previewSplit: 'openfilm.ai.previewSplit:p1',
   });
-  assert.notEqual(aiStorageKeys('p1').open, aiStorageKeys('p2').open);
+  assert.notEqual(aiStorageKeys('p1').tab, aiStorageKeys('p2').tab);
+  /* whether the page is open is the workspace page's business now, not a key of this table */
+  assert.equal('open' in aiStorageKeys('p1'), false);
 });
