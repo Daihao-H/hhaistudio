@@ -4682,7 +4682,7 @@ export const ja: Words = {
     elapsed: '経過 {time}',
     preview: {
       empty: '完成したモデルがここに表示されます', loading: 'プレビューを読み込み中…', failed: 'プレビューを読み込めませんでした。ファイルをダウンロードして確認してください。',
-      reload: '再読み込み', animations: 'アニメーション', rest: '静止ポーズ', fbxOnly: 'FBX はダウンロード用です。プレビューは GLB を表示します。',
+      reload: '再読み込み', fbxOnly: 'FBX はダウンロード用です。プレビューは GLB を表示します。',
     },
     source: {
       title: 'モデルのソース', fromMesh: '前回の成果物', fromMeshEmpty: '完成したモデルがありません',

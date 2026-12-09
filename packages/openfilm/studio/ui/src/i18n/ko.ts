@@ -4678,7 +4678,7 @@ export const ko: Words = {
     elapsed: '경과 {time}',
     preview: {
       empty: '모델이 완성되면 여기에 표시됩니다', loading: '미리보기 불러오는 중…', failed: '미리보기를 불러오지 못했습니다. 파일을 다운로드해 확인하세요.',
-      reload: '다시 불러오기', animations: '애니메이션', rest: '정지 자세', fbxOnly: 'FBX는 다운로드용이며, 미리보기는 GLB를 표시합니다.',
+      reload: '다시 불러오기', fbxOnly: 'FBX는 다운로드용이며, 미리보기는 GLB를 표시합니다.',
     },
     source: {
       title: '모델 소스', fromMesh: '이전 결과물', fromMeshEmpty: '완성된 모델이 없습니다',

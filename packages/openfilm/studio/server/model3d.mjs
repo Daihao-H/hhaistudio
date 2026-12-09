@@ -24,8 +24,12 @@ export const IMAGE_STAGES = ['prepare', 'bg_removal', 'geometry', 'shape', 'reme
 /** 自动绑骨的 4 个阶段。Blender 导出在 MIAAutoRig 内部，排在 rig 之后。 */
 export const RIG_STAGES = ['weights', 'rig', 'skin', 'export'];
 
-const IMAGE_TIMEOUT_MS = 15 * 60 * 1000;
+/* 单任务总上限。冷启动实测：本机 100k 面 + 1024 贴图的一次图片生 3D 已超过 15 分钟；
+   任务书里的 5–7 分钟是 ComfyUI 缓存命中后的数字（见 D:\H3D\test\result_history.json 的 execution_cached）。 */
+const IMAGE_TIMEOUT_MS = 30 * 60 * 1000;
 const RIG_TIMEOUT_MS = 5 * 60 * 1000;
+/* 进度停滞判定：这么久没有新阶段、没有 progress 前进、也没换执行节点，就当中断。 */
+const STALL_TIMEOUT_MS = 5 * 60 * 1000;
 const MAX_IMAGE_BYTES = 10 << 20;
 const MAX_MESH_BYTES = 200 << 20;
 const MIN_LONG_SIDE = 512;
@@ -298,9 +302,10 @@ async function probeJson(path, timeoutMs = 5000) {
   return await res.json();
 }
 
-/** 引擎现在能否接活（/system_stats 通就算，不等模型加载）。 */
+/** 引擎现在能否接活。GPU 忙时 /system_stats 会阻塞数秒，所以再用 /queue 兜底。 */
 async function engineReady() {
-  try { await probeJson('/system_stats', 2500); return true; } catch { return false; }
+  try { await probeJson('/system_stats', 2500); return true; } catch { /* 忙或没起 */ }
+  try { await probeJson('/queue', 2500); return true; } catch { return false; }
 }
 
 let starting = false;
@@ -446,6 +451,8 @@ async function runTask(task, graph, plan) {
   let closeProgress = () => {};
   /** @type {string[]} */
   const written = [];
+  /* 最近一次「动了」的时刻：阶段变化、百分比前进、或引擎换了执行节点都会刷新它。 */
+  let lastMoveAt = Date.now();
   const say = (/** @type {string} */ stage, /** @type {number} */ percent) => {
     task.stage = stage;
     task.percent = Math.max(task.percent, percent);
@@ -471,8 +478,13 @@ async function runTask(task, graph, plan) {
     closeProgress = watchProgress({
       clientId, promptId,
       onEvent: (type, data) => {
-        const next = progressAfter(task.kind, { stage: task.stage, percent: task.percent }, { type, data });
+        const before = { stage: task.stage, percent: task.percent };
+        const next = progressAfter(task.kind, before, { type, data });
         say(next.stage, next.percent);
+        if (next.stage !== before.stage || next.percent > before.percent
+          || type === 'executing' || type === 'executed' || type === 'execution_start') {
+          lastMoveAt = Date.now();
+        }
       },
     });
 
@@ -482,10 +494,19 @@ async function runTask(task, graph, plan) {
     let misses = 0;
     while (Date.now() < until) {
       if (cancelled.has(task.id)) return;
+      /* 总上限之外再看停滞：长时间没有任何推进，就当卡住，立刻停下（§8 的超时动作在 catch 里）。 */
+      if (Date.now() - lastMoveAt > STALL_TIMEOUT_MS) {
+        throw Object.assign(new Error('stalled'), { code: 'E_TIMEOUT', detail: `no progress for ${Math.round(STALL_TIMEOUT_MS / 60000)} min` });
+      }
       const said = await probeJson(`/history/${encodeURIComponent(promptId)}`, 5000).catch(() => null);
       if (!said) {
         misses += 1;
-        if (misses >= 3 && !(await engineReady())) throw Object.assign(new Error('engine gone'), { code: 'E_ENGINE' });
+        /* 重任务会把 ComfyUI 的 HTTP 线程一起占住，/history 暂时读不到并不等于引擎没了。
+           连续约 8 秒读不到，再用 /queue 确认一次；只有它也不通才判 E_ENGINE。 */
+        if (misses >= 8) {
+          if (!(await engineReady())) throw Object.assign(new Error('engine gone'), { code: 'E_ENGINE' });
+          misses = 0;
+        }
       } else {
         misses = 0;
         if (said[promptId]) { history = said[promptId]; break; }

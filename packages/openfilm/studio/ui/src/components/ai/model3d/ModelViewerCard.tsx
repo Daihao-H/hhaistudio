@@ -1,6 +1,9 @@
 /**
  * 只读 3D 预览：`<model-viewer>` 读 GLB（同源地址，cookie 自动带上）。
- * 加载失败给海报与「重新加载」，不白屏；GLB 里有时列出动作片段，没有时显示静置姿势。
+ * 加载失败给海报与「重新加载」，不白屏。
+ *
+ * P0 只展示静置姿势：绑骨产物不含动作片段（见交付说明），页面不承诺可播放的动作；
+ * 动作播放留到 P1（套 Mixamo 或回 Blender 烤片段）。
  */
 import '@google/model-viewer';
 import React from 'react';
@@ -18,37 +21,21 @@ export function ModelViewerCard({ src, poster, autoRotate = false, empty }: {
   const [loading, setLoading] = React.useState(false);
   const [failed, setFailed] = React.useState(false);
   const [attempt, setAttempt] = React.useState(0);
-  const [animations, setAnimations] = React.useState<string[]>([]);
-  const [animation, setAnimation] = React.useState('');
 
   React.useEffect(() => {
     setLoading(Boolean(src));
     setFailed(false);
-    setAnimations([]);
-    setAnimation('');
   }, [src, attempt]);
 
   React.useEffect(() => {
     const viewer = host.current?.querySelector('model-viewer');
     if (!viewer) return undefined;
-    const loaded = () => {
-      setLoading(false);
-      const names = /** @type {any} */ (viewer).availableAnimations;
-      setAnimations(Array.isArray(names) ? names.map(String) : []);
-    };
+    const loaded = () => setLoading(false);
     const broke = () => { setLoading(false); setFailed(true); };
     viewer.addEventListener('load', loaded);
     viewer.addEventListener('error', broke);
     return () => { viewer.removeEventListener('load', loaded); viewer.removeEventListener('error', broke); };
   }, [src, attempt]);
-
-  /* 选了动作就播放；没有动作时停在静置姿势 */
-  React.useEffect(() => {
-    const viewer = /** @type {any} */ (host.current?.querySelector('model-viewer'));
-    if (!viewer) return;
-    if (animations.length && animation) { viewer.animationName = animation; viewer.play?.({ repetitions: Number.POSITIVE_INFINITY, pingpong: false }); }
-    else viewer.pause?.();
-  }, [animation, animations]);
 
   if (!src) {
     return (
@@ -96,19 +83,6 @@ export function ModelViewerCard({ src, poster, autoRotate = false, empty }: {
           </div>
         ) : null}
       </div>
-      {animations.length ? (
-        <label className="flex shrink-0 items-center gap-2 border-t border-[var(--border)] px-2 py-1.5 text-[11px] text-[var(--text-muted)]">
-          {t('model3d.preview.animations')}
-          <select
-            value={animation}
-            onChange={(event) => setAnimation(event.target.value)}
-            className="h-[22px] min-w-0 flex-1 rounded-md border border-[var(--border)] bg-[var(--bg-panel)] px-1 text-[11px] text-[var(--text)] outline-none"
-          >
-            <option value="">{t('model3d.preview.rest')}</option>
-            {animations.map((name) => <option key={name} value={name}>{name}</option>)}
-          </select>
-        </label>
-      ) : null}
     </div>
   );
 }

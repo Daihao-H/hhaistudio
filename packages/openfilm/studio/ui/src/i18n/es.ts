@@ -4682,7 +4682,7 @@ export const es: Words = {
     elapsed: 'Transcurrido {time}',
     preview: {
       empty: 'El modelo aparecerá aquí al terminar', loading: 'Cargando vista previa…', failed: 'No se pudo cargar la vista previa. Descarga el archivo para verlo.',
-      reload: 'Recargar vista previa', animations: 'Animación', rest: 'Pose de reposo', fbxOnly: 'El FBX es para descargar; la vista previa muestra el GLB.',
+      reload: 'Recargar vista previa', fbxOnly: 'El FBX es para descargar; la vista previa muestra el GLB.',
     },
     source: {
       title: 'Origen del modelo', fromMesh: 'Resultado anterior', fromMeshEmpty: 'Aún no hay un modelo terminado',

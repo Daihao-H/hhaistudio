@@ -5124,7 +5124,7 @@ export const zhCN: Words = {
     elapsed: '已用 {time}',
     preview: {
       empty: '模型完成后在这里预览', loading: '正在加载预览…', failed: '预览加载失败，可下载文件后查看',
-      reload: '重新加载', animations: '动作', rest: '静置姿势', fbxOnly: 'FBX 供下载使用，预览显示 GLB',
+      reload: '重新加载', fbxOnly: 'FBX 供下载使用，预览显示 GLB',
     },
     source: {
       title: '模型来源', fromMesh: '上一步产物', fromMeshEmpty: '还没有完成的模型',

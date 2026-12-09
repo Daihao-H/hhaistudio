@@ -5132,7 +5132,7 @@ export const en = {
     elapsed: 'Elapsed {time}',
     preview: {
       empty: 'The model appears here when it is done', loading: 'Loading preview…', failed: 'The preview could not load. Download the file to view it.',
-      reload: 'Reload preview', animations: 'Animation', rest: 'Rest pose', fbxOnly: 'FBX is for download; the preview shows GLB.',
+      reload: 'Reload preview', fbxOnly: 'FBX is for download; the preview shows GLB.',
     },
     source: {
       title: 'Mesh source', fromMesh: 'Previous result', fromMeshEmpty: 'No finished model yet',
