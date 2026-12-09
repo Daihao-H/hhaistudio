@@ -205,7 +205,7 @@ test('audio toolbar: the first time it appears it is centred on its clip, not be
   }
 });
 
-test('audio toolbar: it folds the first time it opens in a window too narrow for it', { timeout: 300_000 }, async () => {
+test('audio toolbar: it folds the first time it opens in a window too narrow for it', { timeout: 600_000 }, async () => {
   /* how wide the bar is when all seven buttons are out — measured, because it is the width of the words */
   const wide = await openFixture({ width: 1440, height: 900 });
   let full: number;
@@ -231,12 +231,18 @@ test('audio toolbar: it folds the first time it opens in a window too narrow for
    * The band is worked out from the measurements, not written here: the font that is installed decides how wide the
    * words are, and the bar's own floor for the full width is read out of the bar itself. The band is the windows
    * whose room is between the floor (the bar starts out in full) and the real width (the bar does not fit).
+   *
+   * **Every width in the band is walked, one pixel at a time.** Whether a given width ends up folded depends on the
+   * order the measurements and the draws come in, and that order turns on the width: a walk that skipped widths
+   * would step over the very ones that break. A walk in steps of 6 from a band that starts at 494 was tried and
+   * missed all of them — it lands only on widths that are 2 or 8 more than a multiple of 12, and the widths that
+   * stayed out in full were 504, 516, 528, 540, 552, 564, 576 and 578.
    */
   const narrowest = Math.floor(floor) + SAFE * 2;
   const widest = Math.ceil(full) + SAFE * 2;
   assert.ok(widest > narrowest, `there is a band of windows to walk (${narrowest}…${widest})`);
 
-  for (let width = narrowest; width <= widest; width += 6) {
+  for (let width = narrowest; width <= widest; width += 1) {
     const room = width - SAFE * 2;
     const narrow = await openFixture({ width, height: 900 });
     try {
