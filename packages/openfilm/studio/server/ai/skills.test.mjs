@@ -5,14 +5,15 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import { HttpError } from '../http.mjs';
-import { skillsRoute } from './skills.mjs';
+import { skillFor, skillsRoute } from './skills.mjs';
 
 /**
  * 这个测试钉住什么：
  *  - 技能按图片/音乐/视频三类分好（分类是**推出来的**，不是既有字段 —— 这一点钉住，免得以后当成事实）；
  *  - 一个技能的话与它带来的文件都在答案里；
  *  - 「按媒体用哪个技能优化」读写往返存在既有的 prefs.optimizeSkill 里；
- *  - 写一个不存在的技能 uid 是拒绝的，不拿别的顶替。
+ *  - 写一个不存在的技能 uid 是拒绝的，不拿别的顶替；
+ *  - 音频那一档（页面的 MediaKind 说 audio）走的是音乐那一类：自动挑与指定的那个都挑得到，说 audio 也能指定。
  */
 
 /** 一次调用（像 server.mjs 那样：路径拆开，每一段解码）。 */
@@ -121,6 +122,45 @@ test('写一个不存在的技能，是拒绝的', async () => {
   const put = await call(deps, 'PUT', 'skills/optimize', { image: 'local/nope' });
   assert.equal(put.status, 400);
   assert.equal(put.error?.extra?.code, 'no-such-skill');
+});
+
+test('音频那一档走音乐那一类：自动挑与指定的那个都挑得到', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'of-skills-audio-'));
+  try {
+    const skills = [
+      skillOf(root, 'poster', 'make a poster of a cat', 'poster rules'),
+      skillOf(root, 'song', 'write a song for a film', 'song rules'),
+    ];
+    /* 修之前：categoryOf 永远不会返回 'audio'，所以音频档的 auto 永远挑不到，指定的也查不到（恒为 null） */
+    assert.equal(skillFor(skills, {}, 'audio')?.name, 'song', 'auto：音频档挑的是音乐那一类');
+    assert.equal(skillFor(skills, { music: 'local/song' }, 'audio')?.name, 'song', '指定的按 uid 认');
+    assert.equal(skillFor(skills, { music: 'default' }, 'audio'), null, '不用技能就是不用');
+    /* 别的媒体不受影响 */
+    assert.equal(skillFor(skills, {}, 'image')?.name, 'poster');
+    assert.equal(skillFor(skills, {}, 'video'), null);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('说 audio 的人指的是音乐那一档：存进去的是 music；两个都给而且不一样，照实拒', async () => {
+  const prefs = prefsOf();
+  const deps = { prefs, skills: () => [{ uid: 'local/song', name: 'song', description: 'a song', folder: '', file: '', source: 'mine', scripts: [] }] };
+  const put = await call(deps, 'PUT', 'skills/optimize', { audio: 'local/song' });
+  assert.equal(put.status, 200);
+  assert.equal(put.body.optimizeSkill.music, 'local/song');
+  assert.deepEqual(prefs.data.optimizeSkill, { music: 'local/song' }, '存的是 music 那一档，不另开一个 audio 键');
+  /* 两个都给了而且不一样：不替人猜要哪一个 */
+  const both = await call(deps, 'PUT', 'skills/optimize', { music: 'default', audio: 'local/song' });
+  assert.equal(both.status, 400);
+  assert.equal(both.error?.extra?.code, 'bad-request');
+  /* 两个给的是同一个：不算冲突 */
+  const same = await call(deps, 'PUT', 'skills/optimize', { music: 'local/song', audio: 'local/song' });
+  assert.equal(same.status, 200);
+  /* 说 audio 也一样要校验：不存在的技能仍然是 no-such-skill */
+  const nope = await call(deps, 'PUT', 'skills/optimize', { audio: 'local/nope' });
+  assert.equal(nope.status, 400);
+  assert.equal(nope.error?.extra?.code, 'no-such-skill');
 });
 
 test('这里没有的路径，是它自己的 404', async () => {

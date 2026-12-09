@@ -3,6 +3,9 @@ import assert from 'node:assert/strict';
 import { Readable } from 'node:stream';
 import { HttpError } from '../http.mjs';
 import { promptRoute } from './prompt.mjs';
+/* 设置页存进 prefs 的那个字符串就是这一份纯函数算出来的（studio/ui/src/lib/prompt-assistant-slot.ts）：
+   import 它，才是真的把「页面存进去的」与「服务端读出来的」钉在一起，而不是各写各的形状。 */
+import { COMFY_ID, comfySlotValue } from '../../ui/src/lib/prompt-assistant-slot.ts';
 
 /**
  * 这个测试钉住什么：
@@ -10,7 +13,8 @@ import { promptRoute } from './prompt.mjs';
  *  - 没配模型的时候，三个动作都**如实报错**（有稳定的 code），绝不把原文原样还回来假装优化过；
  *  - 配好了的服务是真的被问到的（OpenAI 的对话形状：地址、请求头、请求体），答回来的话连同它来自哪个服务一起给回；
  *  - 服务连不上、没填密钥，都说清楚是什么问题，不说成别的；
- *  - 按媒体指定的 Skill，它的那些话真的进了这次的提问里。
+ *  - 按媒体指定的 Skill，它的那些话真的进了这次的提问里 —— 音频那一档（页面的第三个 tab）也一样；
+ *  - 设置页「ComfyUI (Qwen H3)」那两栏存进来的字符串，服务端真的读得出来、真的照它去问。
  */
 
 /** 记住问了哪些、问了什么样的一次调用。 */
@@ -205,6 +209,56 @@ test('按媒体指定的 Skill，它的话进了这次的提问', async () => {
   assert.equal(done.status, 200);
   const sent = JSON.parse(String(calls[0].init.body));
   assert.ok(sent.messages[0].content.includes('golden hour light'), '指定的那个 Skill 的话要进去');
+});
+
+test('音频那一档的提示词优化也套得上技能（页面的第三个 tab 就是它）', async () => {
+  const { calls, fetchImpl } = spy();
+  const skills = () => [{ uid: 'local/song', name: 'song', category: 'music', instructions: 'four bars, then the chorus', refs: [] }];
+  const stored = { promptAssistant: { optimize: JSON.stringify({ provider: 'openai', modelId: 'gpt-4o-mini' }) } };
+  /* 指定的那个：按 uid 认（存的是 music 那一档） */
+  const named = await call({ prefs: prefsOf({ ...stored, optimizeSkill: { music: 'local/song' } }), keys: keysOf('sk-test'), fetchImpl, skills }, 'POST', 'prompt/optimize', { text: 'a soft piano loop', media: 'audio' });
+  assert.equal(named.status, 200);
+  assert.ok(JSON.parse(String(calls[0].init.body)).messages[0].content.includes('four bars, then the chorus'), '指定的那个技能的话要进去');
+  /* 自动挑：音频档挑的是音乐那一类的技能（修之前恒为 null，一个字都不套） */
+  const auto = await call({ prefs: prefsOf({ ...stored, optimizeSkill: {} }), keys: keysOf('sk-test'), fetchImpl, skills }, 'POST', 'prompt/optimize', { text: 'a soft piano loop', media: 'audio' });
+  assert.equal(auto.status, 200);
+  assert.ok(JSON.parse(String(calls[1].init.body)).messages[0].content.includes('four bars, then the chorus'), '自动挑也要挑到音乐那一类');
+  /* 不用技能：那就是不用 */
+  const none = await call({ prefs: prefsOf({ ...stored, optimizeSkill: { music: 'default' } }), keys: keysOf('sk-test'), fetchImpl, skills }, 'POST', 'prompt/optimize', { text: 'a soft piano loop', media: 'audio' });
+  assert.equal(none.status, 200);
+  assert.ok(!JSON.parse(String(calls[2].init.body)).messages[0].content.includes('four bars, then the chorus'), '设为不用技能，就不套');
+});
+
+/* 下面两条钉的是「设置页那两栏存进来的字符串，服务端真的读得出来」这件事。 */
+
+test('设置页的 ComfyUI 两栏（地址与模型名）存进来，服务端读得出、真的照它去问', async () => {
+  const { calls, fetchImpl } = spy();
+  /* 页面那边存的就是这个字符串（studio/ui/src/lib/prompt-assistant-slot.ts 的 comfySlotValue） */
+  const stored = comfySlotValue({ baseUrl: 'http://127.0.0.1:8188/v1', modelId: 'Qwen3-8B' });
+  const deps = { prefs: prefsOf({ promptAssistant: { optimize: stored } }), keys: keysOf(''), fetchImpl, providers: [] };
+  const done = await call(deps, 'POST', 'prompt/optimize', { text: 'a cat', media: 'image' });
+  assert.equal(done.status, 200, '两栏都存进去了，就不该再被拒');
+  assert.equal(done.body.via, 'comfyui-qwen/Qwen3-8B@http://127.0.0.1:8188/v1');
+  assert.equal(calls.length, 1, '只问一次');
+  assert.equal(calls[0].url, 'http://127.0.0.1:8188/v1/chat/completions', '照它自己配的地址去问');
+  assert.equal(JSON.parse(String(calls[0].init.body)).model, 'Qwen3-8B', '照它自己说的模型名去问');
+  /* 读回来的配置也是这两栏 */
+  const got = await call(deps, 'GET', 'prompt/config');
+  assert.deepEqual(got.body.optimize, { provider: COMFY_ID, baseUrl: 'http://127.0.0.1:8188/v1', modelId: 'Qwen3-8B' });
+});
+
+test('ComfyUI 那一档只选了后端、或者只填了一栏：照实说缺的是哪一样，一次也不去问', async () => {
+  const { calls, fetchImpl } = spy();
+  const ask = (optimize) => call({ prefs: prefsOf({ promptAssistant: { optimize } }), keys: keysOf(''), fetchImpl, providers: [] }, 'POST', 'prompt/optimize', { text: 'a cat', media: 'image' });
+  /* 只选了后端（两栏都空，页面存的是裸 id）：缺地址与模型名 */
+  const bare = await ask(COMFY_ID);
+  assert.equal(bare.status, 400);
+  assert.equal(bare.error?.extra?.code, 'no-local-address');
+  /* 只填了地址：存着的那一栏读得出来，缺的是模型名 */
+  const half = await ask(comfySlotValue({ baseUrl: 'http://127.0.0.1:8188/v1', modelId: '' }));
+  assert.equal(half.status, 400);
+  assert.equal(half.error?.extra?.code, 'no-prompt-model');
+  assert.equal(calls.length, 0, '没有配全，就一次也不该去问服务');
 });
 
 /* 下面三条钉的是「页面那边存的就是一个 id」这件事：服务端要把它读成真的能用的那一组。 */

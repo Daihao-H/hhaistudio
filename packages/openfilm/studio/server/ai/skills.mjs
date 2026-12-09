@@ -4,7 +4,7 @@
  * 技能来优化提示词。
  *
  *   GET /api/ai/skills                              → { skills: [{ uid, name, category, instructions, refs }], optimizeSkill: { image, music, video } }
- *   PUT /api/ai/skills/optimize { image?, music?, video? } → 同上
+ *   PUT /api/ai/skills/optimize { image?, music?, video?, audio? } → 同上（audio 是 music 的别名：页面的 MediaKind 说 audio）
  *
  * 技能本身**不另建存储**：来自既有的技能来源（../../src/skills.mjs 的 offeredSkills —— 自己的、装好的、
  * Discover 里可以试用的那些）。分类是**推出来的**：技能的文件里没有「这是给图片还是给视频用的」这一项，
@@ -190,15 +190,20 @@ export function optimizeSkillOf(prefs = {}) {
 /**
  * 按媒体优化提示词时用哪个技能：auto 是这一类里自动挑一个（没有就谁也不用），default 是用内置的那一套，
  * 其余是某个技能的 uid（找不到就是没有 —— 不拿别的顶替）。
+ *
+ * **audio 走 music 那一档**：页面的 MediaKind 是 `image | video | audio`（studio/ui/src/lib/ai-workflows.ts），
+ * 而技能的分类里声音那一类叫 `music`（categoryOf 永远不会返回 'audio'）。不映射的话，AI 页音频档的提示词优化
+ * 永远套不上任何技能 —— auto 挑不到（找不到 category 为 'audio' 的技能），指定的那个也查不到。
  * @param {SkillLike[]} skills
  * @param {Record<string, string>} optimizeSkill
  * @param {string} media
  * @returns {SkillLike | null}
  */
 export function skillFor(skills, optimizeSkill, media) {
-  const choice = optimizeSkill[media] ?? 'auto';
+  const key = media === 'audio' ? 'music' : media;
+  const choice = optimizeSkill[key] ?? 'auto';
   if (choice === 'default') return null;
-  if (choice === 'auto') return skills.find((one) => categoryOf(one) === media) ?? null;
+  if (choice === 'auto') return skills.find((one) => categoryOf(one) === key) ?? null;
   return skills.find((one) => String(one.uid) === choice) ?? null;
 }
 
@@ -236,11 +241,22 @@ export async function skillsRoute(req, res, rest, deps = {}) {
     const project = await rootOf((url.searchParams.get('project') ?? url.searchParams.get('projectId') ?? '').trim());
     const skills = await readSkills({ skills: deps.skills, project });
     const uids = new Set(skills.map((one) => String(one.uid)));
+    /** @type {Record<string, unknown>} */
+    const asked = { ...body };
+    /* audio 是 music 的别名（页面的 MediaKind 说 audio，技能的分类叫 music）：说 audio 的人指的是同一档。
+       两个都给了而且不一样，就照实拒 —— 不替人猜要哪一个。 */
+    if ('audio' in asked) {
+      if ('music' in asked && String(asked.music ?? '') !== String(asked.audio ?? '')) {
+        throw new HttpError(400, 'music 与 audio 是同一档：只给其中一个', { code: 'bad-request' });
+      }
+      asked.music = asked.audio;
+      delete asked.audio;
+    }
     /** @type {Record<string, string>} */
     const patch = {};
     for (const media of OPTIMIZABLE) {
-      if (!(media in body)) continue;
-      const value = body[media];
+      if (!(media in asked)) continue;
+      const value = asked[media];
       if (value === null) { patch[media] = 'auto'; continue; }
       const one = typeof value === 'string' ? value.trim() : '';
       if (!one) { patch[media] = 'auto'; continue; }
