@@ -154,6 +154,9 @@ export function filmShape(
           kind: filmAudioRoleOf(clip.src),
           src: clip.src,
           anchor,
+          /* the clip's kept attrs, as on a page or footage clip: the audio module's own record (`data-audio`) is read
+             from the block a double-click hands over, so it has to travel with the sound */
+          ...(clip.attrs && Object.keys(clip.attrs).length ? { attrs: clip.attrs } : {}),
           ...(sourceDurMs != null ? { sourceDurMs } : {}),
           ...(inMs ? { inMs } : {}),
           ...(speedCurve ? { speed, speedCurve } : speed !== 1 ? { speed } : {}),

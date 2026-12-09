@@ -15,6 +15,10 @@
  * asks for and its verb cannot take. The panel shows that list beside the form: a dial dropped in silence reads
  * as though it had worked.
  *
+ * **Every value goes as text.** `openfilm get` reads its options the way a command line gives them
+ * (studio/server/get.mjs `checkArgs`: a value that is not a string is refused with `--<name> needs a value`), so a
+ * number is written as its digits — the real run refused `sec: 3` before this.
+ *
  * Kept free of `api` so the argument shapes can be checked without a server or a browser; the host makes the call.
  */
 import type { AudioGenMode } from './audio-node-meta.ts';
@@ -73,7 +77,7 @@ export interface AudioGenCall {
 export function audioGenCall(mode: AudioGenMode, request: unknown, out: string): AudioGenCall {
   if (mode === 'generate') {
     const r = request as GenerateRequest;
-    const args: Record<string, unknown> = { out, prompt: r.prompt, sec: clamp(r.duration, 0.5, SFX_MAX_SEC) };
+    const args: Record<string, unknown> = { out, prompt: r.prompt, sec: String(clamp(r.duration, 0.5, SFX_MAX_SEC)) };
     /* a reference sound is a recording to make the effect after: sfx's clone mode takes it */
     if (r.referenceAudio) { args.source = r.referenceAudio; args.mode = 'clone'; }
     return { verb: 'sfx', args };
@@ -92,7 +96,7 @@ export function audioGenCall(mode: AudioGenMode, request: unknown, out: string):
       .map((one) => `[${one.start.toFixed(2)}s:${one.end.toFixed(2)}s]"${one.text.replace(/"/g, "'")}"`)
       .join('\n');
     const args: Record<string, unknown> = { out, mode: 'text', text: script, format: 'wav' };
-    if (finite(r.sampleRate)) args['sample-rate'] = r.sampleRate;
+    if (finite(r.sampleRate)) args['sample-rate'] = String(r.sampleRate);
     return { verb: 'seed-audio', args };
   }
 
@@ -106,7 +110,7 @@ export function audioGenCall(mode: AudioGenMode, request: unknown, out: string):
     r.withDrums === false ? 'no drums' : '',
     r.structure?.length ? r.structure.join(' / ') : '',
   ].filter((one) => typeof one === 'string' && one.trim()).join(', ');
-  const args: Record<string, unknown> = { out, prompt: words, sec: clamp(r.duration, MUSIC_MIN_SEC, MUSIC_MAX_SEC) };
+  const args: Record<string, unknown> = { out, prompt: words, sec: String(clamp(r.duration, MUSIC_MIN_SEC, MUSIC_MAX_SEC)) };
   if (r.genre.trim()) args.style = r.genre.trim();
   if (r.withVocals === false) args.instrumental = true;
   return { verb: 'music', args };

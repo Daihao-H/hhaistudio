@@ -65,6 +65,8 @@ export function SeedAudioPanelHost({ folder, secondsOf, onMade, captionCues, sel
   const channel = useSeedAudioPanel((s) => s.channel);
   const providers = useProviders();
   const [preview, setPreview] = React.useState<{ path: string; duration: number } | null>(null);
+  /** The sound already put on the film: a preview that is dealt with, so closing the panel has nothing to ask about. */
+  const [placed, setPlaced] = React.useState<string | null>(null);
 
   const verb = AUDIO_GEN_VERB[mode];
   const root = (folder ?? '').trim();
@@ -169,11 +171,15 @@ export function SeedAudioPanelHost({ folder, secondsOf, onMade, captionCues, sel
       if (done?.state !== 'done' || !done.result?.localPath) return;
       off();
       const dur = done.result.duration;
-      void onMade?.({
-        taskId, mode: built.mode, model, path: done.result.localPath,
+      const made = done.result.localPath;
+      const put = onMade?.({
+        taskId, mode: built.mode, model, path: made,
         ...(dur ? { durationMs: Math.round(dur * 1000) } : {}),
         origin, insertMode, sourceClipId,
       });
+      /* nobody was there to put it on the film (or the page answered nothing): it is still only previewed */
+      if (put === undefined) return;
+      void Promise.resolve(put).then((ok) => { if (ok !== false) setPlaced(made); });
     });
   }, [root, t, onMade]);
 
@@ -209,8 +215,9 @@ export function SeedAudioPanelHost({ folder, secondsOf, onMade, captionCues, sel
       onCancelTask={cancel}
       preview={preview}
       referenceSeconds={referenceSeconds}
-      /* a sound that is only previewed is not in the film yet: the panel asks before it is let go */
-      unsaved={preview !== null}
+      /* a sound that is only previewed is not in the film yet: the panel asks before it is let go. One the page has
+         already put on the film is dealt with, so closing asks nothing about it. */
+      unsaved={preview !== null && preview.path !== placed}
     />
   );
 }

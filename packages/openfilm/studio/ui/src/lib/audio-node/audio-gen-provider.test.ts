@@ -16,13 +16,32 @@ test('provider: every mode runs on a verb that exists, and the four are not all 
 test('provider: the sound effect goes to sfx with the prompt and the seconds it will take', () => {
   const call = audioGenCall('generate', { prompt: 'rain on a roof', duration: 8, sampleRate: 48000 }, 'task-1');
   assert.equal(call.verb, 'sfx');
-  assert.deepEqual(call.args, { out: 'task-1', prompt: 'rain on a roof', sec: 8 });
+  assert.deepEqual(call.args, { out: 'task-1', prompt: 'rain on a roof', sec: '8' });
 });
 
 test('provider: a sound longer than sfx will ask for is cut to what it will take', () => {
   /* the panel's own dial goes to 60 s; sfx stops at 22, and the panel says so */
-  assert.equal(audioGenCall('generate', { prompt: 'x', duration: 60 }, 'o').args.sec, SFX_MAX_SEC);
-  assert.equal(audioGenCall('generate', { prompt: 'x', duration: 0.1 }, 'o').args.sec, 0.5);
+  assert.equal(audioGenCall('generate', { prompt: 'x', duration: 60 }, 'o').args.sec, String(SFX_MAX_SEC));
+  assert.equal(audioGenCall('generate', { prompt: 'x', duration: 0.1 }, 'o').args.sec, '0.5');
+});
+
+/**
+ * `openfilm get` reads its options the way a command line gives them: a value that is not a string is refused
+ * (`--sec needs a value`). The first real run sent `sec: 3` and every sound effect was refused by the server.
+ */
+test('provider: every value a verb is given is text, or the flag itself', () => {
+  const calls = [
+    audioGenCall('generate', { prompt: 'rain', duration: 2.5, referenceAudio: 'assets/audio/ref.wav' }, 'o'),
+    audioGenCall('tts', { text: ['one', 'two'], voiceId: 'v-1' }, 'o'),
+    audioGenCall('dub', { segments: [{ text: 'hi', start: 0, end: 1 }], sampleRate: 48000 }, 'o'),
+    audioGenCall('music', { genre: 'pop', duration: 30, withVocals: false }, 'o'),
+  ];
+  for (const call of calls) {
+    for (const [name, value] of Object.entries(call.args)) {
+      assert.ok(typeof value === 'string' || value === true, `${call.verb} --${name} is ${typeof value}, not text`);
+    }
+  }
+  assert.equal(audioGenCall('dub', { segments: [], sampleRate: 48000 }, 'o').args['sample-rate'], '48000');
 });
 
 test('provider: a reference sound makes the effect a clone of it', () => {
@@ -45,7 +64,7 @@ test('provider: dubbing becomes a Seed Audio script whose lines carry their own 
   assert.equal(call.verb, 'seed-audio');
   assert.equal(call.args.mode, 'text');
   assert.equal(call.args.text, '[0.00s:1.50s]"first"\n[2.00s:3.25s]"say \'hi\'"');
-  assert.equal(call.args['sample-rate'], 44100);
+  assert.equal(call.args['sample-rate'], '44100');
   /* Seed Audio's text mode has no voice argument: the form's voice is one of the dials it says it cannot take */
   assert.ok(AUDIO_GEN_UNHONOURED.dub.includes('voiceId'));
 });
@@ -58,13 +77,13 @@ test('provider: music says its BPM and key in the words, and asks for no vocals 
   assert.equal(call.args.prompt, 'lo-fi, calm, 84 BPM, A minor, no drums');
   assert.equal(call.args.style, 'lo-fi');
   assert.equal(call.args.instrumental, true);
-  assert.equal(call.args.sec, 30);
+  assert.equal(call.args.sec, '30');
 });
 
 test('provider: music with vocals asks for none of the instrumental switch', () => {
   const call = audioGenCall('music', { genre: 'pop', duration: 180, withVocals: true }, 'o');
   assert.equal(call.args.instrumental, undefined);
-  assert.equal(call.args.sec, 180);
+  assert.equal(call.args.sec, '180');
   assert.ok(MUSIC_MAX_SEC >= 180, 'the panel\'s longest music is inside what the verb takes');
 });
 

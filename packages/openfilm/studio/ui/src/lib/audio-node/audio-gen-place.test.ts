@@ -4,6 +4,8 @@ import { audioMetaFor, dubSegmentsFor, newSoundTrackAt, withAudioMetaOps } from 
 import { audioMetaAttrs, parseAudioMeta, type AudioGenMode } from './audio-node-meta.ts';
 import { applyOrigin, emptyForms } from './seed-audio-panel-store.ts';
 import { originOf } from './seed-audio-request.ts';
+import { filmShape } from '../film-shape.ts';
+import { layoutTracks } from '../timeline-layout.ts';
 import type { Op } from '../../api.ts';
 
 /**
@@ -118,6 +120,29 @@ test('place: a new sound track opens right below the last one there is', () => {
   assert.equal(newSoundTrackAt([{ index: 0, role: 'video' }]), 1, 'no sound track yet: below the last track of any kind');
   assert.equal(newSoundTrackAt([]), 0, 'no track at all: at the top');
   assert.equal(newSoundTrackAt([{ index: 3, role: 'audio' }, { index: 1, role: 'video' }]), 4);
+});
+
+/**
+ * The record has to reach the block the timeline hands to a double-click, not only film.html. The first version of
+ * this passed while feeding the attributes straight to `parseAudioMeta`, and the real timeline gave an audio block
+ * no attributes at all (`filmShape` kept them for pages and footage only) — so a made sound opened an empty panel.
+ * This walks the whole way: film.html's clip → filmShape → layoutTracks → the block → the panel's form.
+ */
+test('backfill: the timeline hands an audio clip\'s own record back on a double-click', () => {
+  const made = emptyForms();
+  made.generate = { ...made.generate, prompt: 'rain on a roof', duration: 3 };
+  const origin = originOf('generate', made, 'local/stable-audio-3-small-sfx');
+  const doc = {
+    stage: { w: 1280, h: 720 },
+    tracks: [{ clips: [{ id: 'made', src: 'assets/audio/sfx/audio-9.wav', at: 0, time: [0, 2], attrs: audioMetaAttrs(audioMetaFor('audio-9', origin)) }] }],
+  } as unknown as Parameters<typeof filmShape>[0];
+  const block = layoutTracks(filmShape(doc, [])).flatMap((row) => row.blocks).find((one) => one.clipId === 'made');
+  assert.ok(block, 'the sound is a block on the timeline');
+  const read = parseAudioMeta(block.attrs);
+  assert.ok(read, 'the block carries the record film.html kept');
+  assert.equal(read.id, 'audio-9');
+  assert.equal(read.origin?.mode, 'generate');
+  assert.equal(applyOrigin(emptyForms(), read.origin!).generate.prompt, 'rain on a roof');
 });
 
 const cues = [

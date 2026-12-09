@@ -560,6 +560,8 @@ export interface TimelineFilm {
     track?: DocTrackRef;
     meta?: TimelineClipMeta;
     clipId?: string;
+    /** The clip's kept attrs (`data-audio` is the audio module's own record of what made the sound). */
+    attrs?: TimelineBlock['attrs'];
     /** The clip's own CSS (see TimelineBlock.motion): its keyframes are read from it. */
     style?: string;
   }[];
@@ -879,6 +881,8 @@ function soundBlockOf(s: TimelineFilm['sounds'][number]): Block {
     ...(s.anchor ? { anchor: s.anchor } : {}),
     ...(s.inMs ? { inMs: s.inMs } : {}),
     ...(s.clipId ? { clipId: s.clipId } : {}),
+    /* the clip's kept attrs (`data-audio` is the audio module's own record of what made the sound) */
+    ...(s.attrs && Object.keys(s.attrs).length ? { attrs: s.attrs } : {}),
     ...(s.off ? { off: true } : {}),
     ...(s.speedCurve ? { speed: s.speed ?? 1 } : speedOf(s.speed ?? s.rate)),
     ...(s.speedCurve ? { speedCurve: s.speedCurve } : {}),

@@ -398,23 +398,32 @@ export function SeedAudioGenPanel({
                 {tasks.map((one: AudioTask) => {
                   const live = one.state === 'pending' || one.state === 'running';
                   return (
-                    <li key={one.id} className="flex items-center gap-2 text-[11.5px] text-[var(--text-muted)]">
-                      <span className="min-w-0 flex-1 truncate">{one.label}</span>
-                      <span className="shrink-0 text-[var(--text-faint)]">
-                        {t(`audioGen.task.${one.state}`)}
-                        {one.state === 'running' ? ` ${Math.round(one.progress * 100)}%` : ''}
-                        {one.state === 'pending' && one.position >= 0
-                          ? ` · ${t('audioGen.taskPosition').replace('{n}', String(one.position + 1))}` : ''}
-                      </span>
-                      {live && onCancelTask ? (
-                        <button
-                          type="button"
-                          onClick={() => onCancelTask(one.id)}
-                          aria-label={`${t('audioGen.cancelTask')} — ${one.label}`}
-                          className="shrink-0 rounded px-1.5 py-0.5 text-[11.5px] text-[var(--err)] hover:bg-[var(--bg-hover)]"
-                        >
-                          {t('audioGen.cancelTask')}
-                        </button>
+                    <li key={one.id} className="flex flex-col gap-0.5 text-[11.5px] text-[var(--text-muted)]">
+                      <div className="flex items-center gap-2">
+                        <span className="min-w-0 flex-1 truncate">{one.label}</span>
+                        <span className="shrink-0 text-[var(--text-faint)]">
+                          {t(`audioGen.task.${one.state}`)}
+                          {one.state === 'running' ? ` ${Math.round(one.progress * 100)}%` : ''}
+                          {one.state === 'pending' && one.position >= 0
+                            ? ` · ${t('audioGen.taskPosition').replace('{n}', String(one.position + 1))}` : ''}
+                        </span>
+                        {live && onCancelTask ? (
+                          <button
+                            type="button"
+                            onClick={() => onCancelTask(one.id)}
+                            aria-label={`${t('audioGen.cancelTask')} — ${one.label}`}
+                            className="shrink-0 rounded px-1.5 py-0.5 text-[11.5px] text-[var(--err)] hover:bg-[var(--bg-hover)]"
+                          >
+                            {t('audioGen.cancelTask')}
+                          </button>
+                        ) : null}
+                      </div>
+                      {/* what the service said: a job that only says 失败 leaves the person guessing which of the
+                          five kinds of refusal it was (SPEC §10), and the message is already in their own words */}
+                      {one.state === 'error' && one.error?.message ? (
+                        <p className="break-words text-[11px] leading-snug text-[var(--err)]" title={one.error.message}>
+                          {one.error.message}
+                        </p>
                       ) : null}
                     </li>
                   );
