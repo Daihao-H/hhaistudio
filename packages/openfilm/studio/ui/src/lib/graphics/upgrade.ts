@@ -1059,3 +1059,148 @@ export function sceneOfClip(overrides: readonly OldOverride[], section?: string)
   }
   return upgradeScene(overrides);
 }
+
+/* ── M5-1: an old project's graphics, migrated explicitly ───────────────────────── */
+
+/**
+ * The version of a clip's graphics this build writes: the **channel's** version (`src/graphic-scene.mjs`).
+ *
+ * It is not the model's version (`SCENE_VERSION`): the channel says what a section is, the model says what a scene is.
+ * A migration is spoken of in the channel's versions, because that is what a clip carries.
+ */
+export const CLIP_GRAPHICS_VERSION = GRAPHIC_SCENE_VERSION;
+
+/**
+ * A clip's graphics, as one version of an old project wrote them.
+ *
+ * The versions the migration reads (`migrateClipGraphics`):
+ *   - **0** — the old project: the clip's layers are its `overrides`, the flat selector-addressed list the old channel
+ *     wrote. There is no scene anywhere.
+ *   - **1** — the M4 scene file: `serializeScene`'s text, the model before a clip carried its pictures and paint order.
+ *   - **2** (`CLIP_GRAPHICS_VERSION`) — the M5 clip: the section the clip carries. Reading it is not a migration: a clip
+ *     at this version is returned as it is.
+ */
+export interface OldClipGraphics {
+  /** The clip's `overrides` — the channel the versions 0 and 1 wrote their layers in. */
+  overrides?: readonly OldOverride[];
+  /** A scene file's text (`serializeScene`): the version 1 wrote the model in. */
+  scene?: string;
+  /** The section the clip carries (`data-graphic-scene`): the version this build writes. */
+  section?: string;
+}
+
+/** What a migration writes: the clip's graphics at `CLIP_GRAPHICS_VERSION`. */
+export interface MigratedClipGraphics {
+  /** The version the clip's graphics were read at. */
+  from: number;
+  /** The version they are written at (`CLIP_GRAPHICS_VERSION`). */
+  to: number;
+  /** The scene, at `to`. */
+  scene: GraphicScene;
+  /** The clip's `overrides` after the migration: the entries the scene took over are gone, the others stay. */
+  overrides: OldOverride[];
+  /** The section the clip carries at `to`; empty when the write was refused. */
+  section: string;
+  /** The attribute the section is carried by; empty when the write was refused. */
+  attrs: Record<string, string>;
+  /** Whether the write went through whole (`false`: nothing is written, and `refusals` says why). */
+  written: boolean;
+  /** What stopped the write, when it did not go through. */
+  refusals: SceneRefusal[];
+  /** What a person should know about the picture that was written. */
+  notes: string[];
+}
+
+/** A scene file read whole; null when the text is not one. */
+function readSceneFile(text: string): GraphicScene | null {
+  if (!text.trim()) return null;
+  let raw: unknown;
+  try {
+    raw = JSON.parse(text);
+  } catch {
+    return null;
+  }
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  if (!Array.isArray((raw as { layers?: unknown }).layers)) return null;
+  return readScene(text);
+}
+
+/** A migration that writes nothing, with the reason it could not read what it was given. */
+function refusedMigration(from: number, clip: OldClipGraphics, why: string): MigratedClipGraphics {
+  return {
+    from,
+    to: CLIP_GRAPHICS_VERSION,
+    scene: { version: SCENE_VERSION, layers: [] },
+    overrides: [...(clip.overrides ?? [])],
+    section: '',
+    attrs: {},
+    written: false,
+    refusals: [refusal(
+      'the clip’s graphics', 'scene', why, 'a scene this build reads',
+      'migrate the clip at the version it was written with, or open it in the build that wrote it',
+    )],
+    notes: [],
+  };
+}
+
+/**
+ * One old project's graphics, migrated into the channel this build writes — **explicitly, and only when called**.
+ *
+ * **The version is the caller's word**: 0 (the old project: the layers are the clip's `overrides`), 1 (an M4 scene
+ * file), or `CLIP_GRAPHICS_VERSION` (a clip that already carries its section, which comes back as it is). A version
+ * this build does not know is not guessed at: it throws.
+ *
+ * **Nothing calls this on its own.** Opening a clip does not migrate it (`sceneOfClip` still reads an old clip exactly
+ * as it was), no production path writes the result, and the clip that was given is not changed: a caller decides to
+ * migrate, calls this once, and gets a new list and a section back.
+ *
+ * **The same input gives the same output, and the output migrated again gives itself back**: the section is written by
+ * the channel's one writer (`writeScene`), and a clip at the channel's version is returned unchanged.
+ */
+export function migrateClipGraphics(clip: OldClipGraphics, fromVersion: number): MigratedClipGraphics {
+  if (fromVersion === CLIP_GRAPHICS_VERSION) {
+    const section = typeof clip.section === 'string' ? clip.section : '';
+    if (!section.trim()) return refusedMigration(fromVersion, clip, `no scene of channel version ${CLIP_GRAPHICS_VERSION}`);
+    const scene = readSceneSection(section);
+    if (!scene) return refusedMigration(fromVersion, clip, 'not a scene this build reads');
+    return {
+      from: fromVersion,
+      to: fromVersion,
+      scene,
+      overrides: [...(clip.overrides ?? [])],
+      section,
+      attrs: { [GRAPHIC_SCENE_ATTR]: section },
+      written: true,
+      refusals: [],
+      notes: [],
+    };
+  }
+
+  let scene: GraphicScene;
+  if (fromVersion === 0) {
+    scene = upgradeScene(clip.overrides ?? []);
+  } else if (fromVersion === 1) {
+    const read = readSceneFile(typeof clip.scene === 'string' ? clip.scene : '');
+    if (!read) return refusedMigration(fromVersion, clip, 'no scene file this build reads');
+    if (read.version !== SCENE_VERSION) {
+      const age = read.version > SCENE_VERSION ? 'newer' : 'older';
+      return refusedMigration(fromVersion, clip, `a scene of model version ${read.version}, ${age} than this build’s ${SCENE_VERSION}`);
+    }
+    scene = read;
+  } else {
+    throw new Error(`no migration from graphics version ${fromVersion}: this build reads 0, 1 and ${CLIP_GRAPHICS_VERSION}`);
+  }
+
+  const write = writeScene(scene, clip.overrides ?? []);
+  return {
+    from: fromVersion,
+    to: CLIP_GRAPHICS_VERSION,
+    scene,
+    overrides: write.overrides,
+    section: write.section,
+    attrs: write.attrs,
+    written: write.written,
+    refusals: write.refusals,
+    notes: write.notes,
+  };
+}

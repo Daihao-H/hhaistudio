@@ -1197,8 +1197,8 @@
     - **§6.13 的写回缺陷（带段落重写吞同址手工条目）已修于 `b2ccf34`**：修法与口径见 `m5-design.md` §6.8 / §6.13，5 条用例钉住（手工条目存活且重写幂等、夹在两层之间、图层重排、层被删、列表被改→拒绝）。**遗留**：调用方不传 `previousSection` 时仍按出现次序配对（这是片段不带段落时的口径），**带段落而不传会落回旧缺陷**——写回当前无生产调用方，接线时必须传参。
     - **债务登记（S1-6，2026-12-09；与 `Q-M4-②` 同源）**：**写回路径无生产调用方**；且**调用方不传 `previousSection` 时，带段落的片段会落回旧缺陷**（按出现次序配对，可能吞掉同址手工条目，见上条 §6.13 的「遗留」）。按默认决策**先不接生产**：**本轮不改任何写回相关代码、不接线**；将来接线时必须传 `previousSection`，并同时关闭 `Q-M4-②`（写回无生产调用方 / 删除与撤销未接线）。`M5-0` 因此保持 `in_progress`，不置 `completed`。
     - **复核 #3 的四条观察**：观察-1（触发条件是「地址 + 次序」而非只「同址」）已写进 §6.13；观察-2（`modelled` 语义易误读）已在 `WriteScene.modelled` 的注释里写明两条路径各自的口径；观察-3（`transform`/`anim` 内层形状不校验）延续复核 #2 的宽松项登记，不收紧；观察-4（本文件关于 `templateId: ''` 的旧说明已过时）——**已更正**：闸门现确实拒 `templateId: ''`（`probe-r6-top.mjs` 实测 REFUSED），先前「编辑器对空 `templateId` 根本不写、闸门无从拒」的说法不再成立（先前登记的「W13/W14 经复跑不成立」中的 W13 一并更正）。
-  - **M5-1…M5-7 与 Q-M5 的本轮现状（2026-12-09 登记；2026-12-09 接手会话复核：七项仍全部 `pending`，本轮未动，逐条现状如下）**：
-    - `M5-1` 旧工程迁移与幂等快照：**未做**（`pending`）。通道侧已有 `upgradeScene` / `writeScene` 与「写同一场景两次写同一文本」的幂等用例，但版本化迁移函数与 fixture 快照未做；按已定决策，写回不接生产、迁移不自动触发，本轮不该接线。
+  - **M5-1…M5-7 与 Q-M5 的本轮现状（2026-12-09 登记；2026-12-09 接手会话复核时为七项全部 `pending`，其中 `M5-1` 已由阶段 3 的 S3-1 完成；其余六项逐条现状如下）**：
+    - `M5-1` 旧工程迁移与幂等快照：**已完成**（`completed`，2026-12-09；版本化迁移函数、旧版本 fixture、快照与幂等测试、独立复核 PASS，详见下方 `Task M5-1` 的 Completion Evidence）。
     - `M5-2` undo/redo 审计：**未做**（`pending`）。本轮没有新增可撤销的生产操作（写回不接生产），审计对象尚不存在，按已定决策本就不该在本轮完成。
     - `M5-3` 预览/导出不丢参审计：**未做**（`pending`）。本轮落地的导出前拒绝（`refuseScene`）与 `kind:'project'` 一律拒绝属于「不静默丢弃」面；参数级审计（ParamSpec / PreviewAdapter / ExportAdapter / i18n note）未做。
     - `M5-4` 性能预算与代理降级：**未做**（`pending`）。本轮新增的 1 MiB 整段上限是容量口径，不是性能预算。
@@ -1208,7 +1208,7 @@
     - `Q-M5` 最终 QA、打包与交付：**未做**（`pending`）；本轮只跑 M5-0 的权威口径三件套，不含打包、签名与安装包。
 
 ## Task M5-1: 旧工程迁移与幂等快照
-- **Status**: `pending`
+- **Status**: `completed`
 - **Priority**: high
 - **Depends On**: Q-M4
 - **Description**:
@@ -1216,6 +1216,18 @@
 - **Acceptance Criteria Addressed**: AC-7
 - **Test Requirements**:
   - `rule` TR-M5-1.1: 每个旧版本 fixture 可升级、重复迁移结果相同，默认值与关键帧/图层/过渡快照通过。
+- **Completion Evidence**（2026-12-09，主目录 `D:\HHAiStudio` 的 `master`，未新建分支）:
+  - **实现（显式、幂等、带版本号入参/出版本号）**：`packages/openfilm/studio/ui/src/lib/graphics/upgrade.ts` 末尾新增 `migrateClipGraphics(clip, fromVersion)`。版本轴用**通道版本**：`CLIP_GRAPHICS_VERSION = GRAPHIC_SCENE_VERSION = 2`；入参版本 `0` = 旧工程（图层只在片段 `overrides` 里）、`1` = M4 场景文件（`serializeScene` 文本）、`2` = 已携带 `data-graphic-scene` 段的片段（**原样返回，不重写**）。写出段由唯一写入器 `writeScene` 产生；版本 1 的模型版本不等于 `SCENE_VERSION` 时拒绝（新于本构建标 "newer"），0/1/2 之外的入参版本**直接抛错、不猜**。**迁移不自动触发、不接生产写回**：打开片段仍走 `sceneOfClip` 原样读取（既有读取函数一字未改），`migrateClipGraphics` 无任何生产调用方（全仓仅定义 + 测试引用），入参不被修改。
+  - **fixture**：`packages/openfilm/studio/ui/src/lib/testing/fixtures.ts` 新增 `legacyClipV0()`（旧工程片段：标题含 `anim` 关键帧、`#card` 全默认、`.logo` 带 `src` 与 `borderRadius` extra、`body > p` 的 `n: 2`，以及片段自有 `fade` 条目）、`legacyClipV1()`（同一片段的 M4 场景文件文本）、`legacyAutoCrossfadeTrack()`（旧工程裸重叠 = 自动交叉淡化）。
+  - **测试**：`packages/openfilm/studio/ui/src/lib/graphics/migrate.test.ts`（7 项）。用例：两个旧版本都可升级且给出同一 `scene`/`section`、段被文档闸门接受（`readFilm(...).problems == []`）；重复迁移（以版本 2 再迁 + 同输入两次迁移）`section`/`overrides`/`scene` 完全相同；**默认值/关键帧/图层/片段自有 fade（过渡）** 的逐字段手写快照；旧工程自动交叉淡化 `autoCrossfadeFades` 迁移前后读数不变；打开片段不改写、迁移不改入参；未知版本抛错、更新模型被拒。**覆盖红线**：新测试落在 `packages/openfilm/package.json` 既有 `scripts.test` glob `studio/ui/src/lib/graphics/*.test.ts` 内，`package.json` **未改**（`git diff -- packages/openfilm/package.json` 为空）。
+  - **权威三件套（附录 A 口径；`D:\HHAiStudio\tools\node\node.exe` v22.23.5；清空 `NODE_OPTIONS`；主目录无需改 `pnpm-workspace.yaml`）**：
+    - ① **UI 全量**（`studio/ui/src` 下 `*.test.ts`，按路径排序，300 文件）：**tests 2521 / pass 2521 / fail 0 / skipped 0 / exit 0**。日志 `apps/desktop/.release/artifacts/m5-1-ui.log`。
+    - ② **服务端全量**（`find src scripts studio/server studio/server/providers -name '*.test.mjs'` 等价口径：218 个文件参数，`studio/server/providers` 被重复列出，去重 206）：**tests 2143 / pass 2113 / fail 1 / skipped 29 / exit 1**。唯一失败是 `studio/server/exports.test.mjs:299`「a video whose browser is ended partway…」（`window.film with a frame() function did not appear within 10 s`）——**任务书附录 A 已登记的同一行、同一消息的既有偶发项**；该文件最近改动为 `554b5b5`，本步 diff 不含任何 `src/` 或 `studio/server/` 文件。**如实记录重跑**：整文件重跑两次（`m5-1-server-exports-rerun.log` / `-rerun2.log`）仍失败同一用例；按名只跑该用例一次失败（`-single.log`，1.4 s）、空闲后再次按名跑通过（`-single2.log`，1/1，7.4 s）→ 时间敏感的环境性偶发，**非本步引入，未判回归**。日志 `apps/desktop/.release/artifacts/m5-1-server.log`。
+    - ③ **两条 tsc**：`tsc -p studio/server` **exit 0**、`tsc -p studio/ui` **exit 0**（均 0 行输出）。日志 `apps/desktop/.release/artifacts/m5-1-tsc.log`。
+    - ④ **新增测试独立 tsc**（`tsc -p studio/ui` 的 `exclude` 不含测试，故单列）：临时 `packages/openfilm/tsconfig.tests.tmp.json`（`extends` `studio/ui/tsconfig.json`，保持 `strict`/`noUnusedLocals`/`noUnusedParameters`，仅补 `types: ["node","vite/client"]`）→ **exit 0**；跑完已移出仓库。日志 `apps/desktop/.release/artifacts/m5-1-tests-tsc.log`。
+  - **独立复核（全新上下文子 Agent、只读）**：报告 `apps/desktop/.release/artifacts/m5-1-review-20261209.md`（受审 HEAD `a7486e1` 的工作区；复核前后 `git status` 一致，未改任何跟踪文件）。**总判 PASS：阻断 0 / 重要 0 / 轻微 4 / 观察 6**。逐条：① 每个旧版本 fixture 可升级（v0/v1 都 `written === true`、同一 scene/section、段过文档闸门）；② 重复迁移结果相同（同输入两次逐字节相同；输出以版本 2 再迁 `section`/`overrides`/`scene` 相同；另在仓库外探针验证 `writeScene(..., { previousSection })` 再写同文本）；③ 默认值/关键帧/图层/过渡快照为手写字面量、非自比，`autoCrossfadeFades` 手算与断言一致；④ 迁移不自动触发（全仓 15 处命中 = 1 定义 + 14 测试，无生产调用方；`sceneOfClip`/`readScene` 未改；入参不可变）。复核者独立复跑两条 tsc 均 exit 0、定向 graphics 120/120。
+  - **登记的遗留（复核的 4 轻微 + 6 观察；均不要求本轮返工，未改实现）**：轻微-1（`tsc -p studio/ui` 不覆盖测试）已用独立 tsc 补证；轻微-2（版本 2 分支未校验段的通道版本/契约完整性，`readSceneSection` 只要求 `layers` 数组）、轻微-3（版本 1 对缺省 `version` 的 JSON 过于宽容）、轻微-4（快照只钉 v0 输出，非名字 `attrs`/`styleRef`/隐藏锁定/模板绑定等未逐项钉）；观察-1（返回的 `overrides` 是浅拷贝，条目/子对象与入参共享引用）、观察-2（「再迁移」的 `section` 相等含直通成分，真正有鉴别力的是 scene 往返）、观察-3（v1 fixture 由 v0 场景构造，未取自独立真实 M4 文件）、观察-5（S3-1 原文的「固定效果/晕影」不在本函数覆盖面：本步按 S3-1 范围只做片段图形通道 `overrides`→scene 与 M4 场景文件；效果链与晕影迁移已分别由 M3-7/M2-3 落地并有既有测试）。**接生产前应优先处理轻微-2（迁移前先过 `sceneRefusals`/通道版本校验）**。
+  - **未接线（按已定决策）**：迁移不自动触发、写回不接生产；`Q-M4` 保持 `pending`（未改为 `completed`）。
 
 ## Task M5-2: 新操作 undo/redo 全覆盖审计
 - **Status**: `pending`
