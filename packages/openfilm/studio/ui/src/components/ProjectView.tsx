@@ -10,7 +10,7 @@ import * as React from 'react';
 import { afterPaintIdle } from '@/lib/after-paint-idle';
 import { loadCanvas } from './canvas/load';
 import { CanvasLoading } from './canvas/CanvasLoading';
-import { Activity, ArrowLeft, AudioLines, BookmarkPlus, ClipboardCopy, ClipboardPaste, Columns2, FolderOpen, Layers, LayoutGrid, MessageSquarePlus, MonitorDown, MonitorUp, PictureInPicture2, Settings2, Sparkles, TriangleAlert, Upload, Waves } from 'lucide-react';
+import { Activity, ArrowLeft, AudioLines, BookmarkPlus, ClipboardCopy, ClipboardPaste, Columns2, FolderOpen, Layers, LayoutGrid, MessageSquarePlus, MonitorDown, MonitorUp, PictureInPicture2, Settings2, TriangleAlert, Upload, Waves } from 'lucide-react';
 import { applyOps } from '../../../server/ops.mjs';
 import { readMotion, withPreset } from '../../../../src/clip-motion.mjs';
 import { PARTS, compoundFolder, compoundOf, dissolvedOf, srcInto, srcOutOf } from '../../../server/compound.mjs';
@@ -136,7 +136,7 @@ import { fetchTranscribeProgress } from '@/lib/subtitles';
 import { DEFAULT_INSPECTOR, DOCK_GAP, DockPaneDivider, MIN_DOCK_H, MIN_INSPECTOR, MIN_STAGE_H, MIN_VIEWER, PaneDivider } from './PaneDivider';
 import { defaultWorkspace, readWorkspacePage, workspaceChatWidth, workspaceGeometry, writeWorkspacePage, type WorkspaceLayout, type WorkspacePage } from '@/lib/workspaces';
 import { useWorkspaceDraft, useWorkspaceLayouts } from '@/lib/use-workspaces';
-import { defaultDockTree, dockFrames, visibleDockPanels, type DockPanel } from '@/lib/workspace-dock';
+import { defaultDockTree, dockFrames, dockPanels, visibleDockPanels, type DockPanel } from '@/lib/workspace-dock';
 import { layoutFromPreset } from '@/lib/workspace/preset-layout';
 import { presetOf } from '@/lib/workspace/presets';
 import type { WorkspacePresetId } from '@/lib/panels/registry';
@@ -257,13 +257,16 @@ const TIMELINE_SPARE = 48;
 const CanvasView = React.lazy(loadCanvas);
 /** whether a project shows its canvas, kept on this computer by project */
 const CANVAS_KEY = 'openfilm.canvas.open';
-/** whether a project shows its AI page, kept on this computer by project (方案二 D-S5) */
-const AI_KEY = 'openfilm.ai.open';
 /* the canvas is shown again in 0.6.6 (it was hidden in T3, see docs/tasks/T3-hide-canvas.md): the switch stays so it can be hidden again */
 const CANVAS_HIDDEN = false;
 
-/** The top bar carries only the Canvas switch: Edit, Audio and Deliver are the layout menu's three structures. */
-const TOP_BAR_PAGES: readonly WorkspacePage[] = ['canvas'];
+/**
+ * The top bar carries the Canvas and AI switches: Edit, Audio and Deliver are the layout menu's three structures.
+ *
+ * The AI page is a page of the workspace (方案一 §〇 C01) — the same kind of switch the Canvas is, in the same list —
+ * so it has exactly one entry: this one. It is not also a button of its own somewhere else.
+ */
+const TOP_BAR_PAGES: readonly WorkspacePage[] = ['canvas', 'ai'];
 
 const TOP_BTN =
   'flex h-[26px] w-[26px] shrink-0 items-center justify-center rounded-md text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)]';
@@ -585,56 +588,43 @@ export function ProjectView({ projectId, onProject, onLeave }: {
   const layoutEditingRef = React.useRef(false);
   const [workspacePage, setWorkspacePageState] = React.useState<WorkspacePage>(() => readWorkspacePage(projectId));
   const canvasOpen = workspacePage === 'canvas';
-  /** the last edit-family page (Edit, Audio, Deliver): Canvas returns to it */
-  const lastEditorPage = React.useRef<WorkspacePage>(canvasOpen ? 'edit' : workspacePage);
+  /** the last edit-family page (Edit, Audio, Deliver): the Canvas and the AI page return to it */
+  const lastEditorPage = React.useRef<WorkspacePage>(canvasOpen || workspacePage === 'ai' ? 'edit' : workspacePage);
   /**
-   * The AI page is a stage of its own, like the canvas: while it is open the film's panes, its timeline and its
-   * chat are not there, and the film is paused where it was — the playhead does not move.
+   * The AI page is a page of the workspace (方案一 §〇 C01), like the canvas: while it is open the film's panes, its
+   * timeline and its chat are not there, and the film is paused where it was — the playhead does not move.
    *
-   * It is a switch of its own and not one of the workspace pages: the four pages, their layouts and their presets
-   * stay exactly as they are, and leaving the AI page comes back to the page the project was on.
+   * It draws its own three columns over the panes (C04), so it has no panels of its own; leaving it comes back to
+   * the page the project was on, as leaving the canvas does.
    */
-  const [aiOpen, setAiOpen] = React.useState(() => {
-    /* the page a project was left on is kept on this computer by project (方案二 D-S5), as the canvas's is */
-    try { return localStorage.getItem(`${AI_KEY}:${projectId}`) === '1'; } catch { return false; }
-  });
+  const aiOpen = workspacePage === 'ai';
   /* opening the canvas stops the film playing (the panes under it are hidden): the player's pause, set once it is made */
   const pauseRef = React.useRef<() => void>(() => {});
-  /* the four pages are all live: Audio and Deliver carry their own panels */
+  /* the five pages are all live: Audio and Deliver carry their own panels, the AI page its own columns */
   const goPage = React.useCallback((next: WorkspacePage) => {
     if (next === 'canvas' && CANVAS_HIDDEN) return;
     if (layoutEditingRef.current) return;
     if (!pageProfile(next).enabled) return;
-    if (next === 'canvas') pauseRef.current(); else lastEditorPage.current = next;
+    /* the canvas and the AI page are stages over the panes: the film under them is paused, and the page the
+       project was on is kept so that leaving comes back to it */
+    if (next === 'canvas' || next === 'ai') {
+      pauseRef.current();
+      if (workspacePage !== 'canvas' && workspacePage !== 'ai') lastEditorPage.current = workspacePage;
+    } else lastEditorPage.current = next;
     setWorkspacePageState(next);
     writeWorkspacePage(projectId, next);
     try { localStorage.setItem(`${CANVAS_KEY}:${projectId}`, next === 'canvas' ? '1' : '0'); } catch { /* for this launch only */ }
-  }, [projectId]);
-  /* a page change leaves the AI page: it is a stage over the panes, and the panes come back */
+  }, [projectId, workspacePage]);
+  /* a page change: the page is switched, and the panes come back */
   const showPage = React.useCallback((next: WorkspacePage) => {
-    setAiOpen(false);
-    try { localStorage.setItem(`${AI_KEY}:${projectId}`, '0'); } catch { /* for this launch only */ }
     goPage(next);
-  }, [goPage, projectId]);
+  }, [goPage]);
   /**
-   * The AI page's own switch. Opening it pauses the film where it is, and the canvas is left for it (the AI page
-   * is over the panes, and the canvas is one of them), so that leaving it comes back to the edit.
+   * The AI page's own way back: the button inside it returns to the page the project was on, the same way the
+   * canvas's button does (`lastEditorPage` only ever holds an edit-family page). Opening it is the top bar's tab,
+   * like every other page.
    */
-  const showAi = React.useCallback((open: boolean) => {
-    if (open) {
-      pauseRef.current();
-      if (workspacePage === 'canvas') goPage('edit');
-      else lastEditorPage.current = workspacePage;
-    }
-    setAiOpen(open);
-    try { localStorage.setItem(`${AI_KEY}:${projectId}`, open ? '1' : '0'); } catch { /* for this launch only */ }
-  }, [workspacePage, goPage, projectId]);
-  /* another project opens: the AI page is the one that project was left on */
-  React.useEffect(() => {
-    let on = false;
-    try { on = localStorage.getItem(`${AI_KEY}:${projectId}`) === '1'; } catch { on = false; }
-    setAiOpen(on);
-  }, [projectId]);
+  const leaveAi = React.useCallback(() => showPage(lastEditorPage.current), [showPage]);
   /* the first time a page is opened, one line says what it is for; it never comes back after being read */
   const [pageHint, setPageHint] = React.useState<WorkspacePage | null>(null);
   React.useEffect(() => {
@@ -648,12 +638,12 @@ export function ProjectView({ projectId, onProject, onLeave }: {
       return null;
     });
   }, []);
-  /* Ctrl+Alt+1..4: the four pages, in the tab list's order */
+  /* Ctrl+Alt+1..5: the five pages, in the page list's order */
   React.useEffect(() => {
     if (CANVAS_HIDDEN) return;
     const onKey = (event: KeyboardEvent) => {
       if (!event.ctrlKey || !event.altKey || event.shiftKey || event.metaKey) return;
-      const index = ['1', '2', '3', '4'].indexOf(event.key);
+      const index = ['1', '2', '3', '4', '5'].indexOf(event.key);
       if (index < 0) return;
       const target = event.target as HTMLElement | null;
       if (target && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName))) return;
@@ -670,7 +660,9 @@ export function ProjectView({ projectId, onProject, onLeave }: {
   React.useEffect(() => {
     if (CANVAS_HIDDEN) return;
     const page = readWorkspacePage(projectId);
-    lastEditorPage.current = page === 'canvas' ? 'edit' : page;
+    /* the AI page is a page like the others: it is restored onto, and the page the project was on is kept
+       separately so that leaving it comes back there (the same way the canvas's is) */
+    lastEditorPage.current = page === 'canvas' || page === 'ai' ? 'edit' : page;
     setWorkspacePageState(page);
   }, [projectId]);
   /* the canvas node a chat's reference asked to be shown (`n`: each time again) */
@@ -3753,7 +3745,12 @@ export function ProjectView({ projectId, onProject, onLeave }: {
       toast.showError(`${t('layout.presetRejected')} ${err instanceof Error ? err.message : String(err)}`);
     }
   }, [commitWorkspace, workspacePage, showPage, toast, t]);
-  const beginLayoutEdit = () => layoutDraft.begin({ ...workspaceLayout, tree: workspaceLayout.tree ?? defaultDockTree({ ...workspaceLayout, chatWidth:hostPanel?.width || workspaceLayout.chatWidth, inspectorWidth:inspectorShownWidth, layersWidth:layersShown ? layersShownWidth : layersWidth }, timelineShownHeight) });
+  /* a page that allows no dock panels (the AI page draws its own columns over the panes) has no dock layout to
+     edit: the menu's button is off there, and this is the one place a tree would be made for it */
+  const beginLayoutEdit = () => {
+    if (!dockPanels(workspacePage).length) return;
+    layoutDraft.begin({ ...workspaceLayout, tree: workspaceLayout.tree ?? defaultDockTree({ ...workspaceLayout, chatWidth:hostPanel?.width || workspaceLayout.chatWidth, inspectorWidth:inspectorShownWidth, layersWidth:layersShown ? layersShownWidth : layersWidth }, timelineShownHeight) });
+  };
   const cancelLayoutEdit = () => { layoutDraft.close(); applyHostWorkspace(storedWorkspace); };
   const finishLayoutEdit = () => { const next = layoutDraft.draft; if (!next) return; layoutDraft.close(); commitWorkspace(next); applyHostWorkspace(next); };
   const chatBounds = freeGeometry?.panels.chat ?? null;
@@ -6129,19 +6126,8 @@ export function ProjectView({ projectId, onProject, onLeave }: {
                   <WorkspacePageTabs page={workspacePage} onSelect={showPage} pages={TOP_BAR_PAGES} disabled={Boolean(layoutDraft.draft)} />
                 )
               ) : null}
-              {/* the AI page is a stage of its own: it has its own button, and while it is open the button is the
-                  way back to the page below it. It is not one of the workspace pages, so it is not in the tab list. */}
-              <button type="button" data-ai-entry="" disabled={Boolean(layoutDraft.draft)} aria-pressed={aiOpen}
-                title={t('ai.page.title')} aria-label={t('ai.page.title')}
-                onClick={() => showAi(!aiOpen)}
-                className={`flex h-[32px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border px-2.5 text-[12px] font-semibold transition disabled:opacity-50 ${
-                  aiOpen
-                    ? 'border-[var(--accent)] bg-[var(--bg-hover)] text-[var(--text)]'
-                    : 'border-[var(--border)] bg-[var(--bg-field)] text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text)]'
-                }`}>
-                <Sparkles size={14} />
-                {aiOpen ? t('ai.back') : t('ai.page.title')}
-              </button>
+              {/* The AI page is one of the workspace pages now (方案一 §〇 C01): its switch is in the tab list above,
+                  the same kind of switch the Canvas is — so it has exactly one entry, not a button of its own too. */}
               {workspacePage === 'audio' && canPopOut() ? (
                 <button type="button" title={t('workspacePages.popoutLibrary')} aria-label={t('workspacePages.popoutLibrary')}
                   onClick={() => openSatellite(projectId, 'library')}
@@ -6778,7 +6764,7 @@ export function ProjectView({ projectId, onProject, onLeave }: {
           {aiOpen ? (
             <div data-workspace-ai className="relative z-[2] flex min-h-0 min-w-0 bg-[var(--dock-line)]" style={{ gridArea: 'main', paddingTop: DOCK_GAP }}>
               <div className="relative flex min-h-0 min-w-0 flex-1 flex-col bg-[var(--bg-panel)]">
-                <AIPage projectId={projectId} onClose={() => showAi(false)} />
+                <AIPage projectId={projectId} onClose={leaveAi} />
               </div>
             </div>
           ) : null}

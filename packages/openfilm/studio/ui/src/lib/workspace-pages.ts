@@ -1,12 +1,12 @@
-/** The pages of the workspace: Canvas, Edit, Audio and Deliver. A page is a role, its base mode the geometry that
+/** The pages of the workspace: Canvas, Edit, Audio, Deliver and AI. A page is a role, its base mode the geometry that
  * draws it. Both keep the original edit and canvas trees exactly, so old layouts never change shape. */
 import type { DockNode, DockPanel } from './workspace-dock.ts';
 import type { WorkspaceLayout } from './workspaces.ts';
 
-export type WorkspacePage = 'canvas' | 'edit' | 'audio' | 'deliver';
+export type WorkspacePage = 'canvas' | 'edit' | 'audio' | 'deliver' | 'ai';
 export type WorkspaceBaseMode = 'edit' | 'canvas';
 
-export const WORKSPACE_PAGES: readonly WorkspacePage[] = ['canvas', 'edit', 'audio', 'deliver'];
+export const WORKSPACE_PAGES: readonly WorkspacePage[] = ['canvas', 'edit', 'audio', 'deliver', 'ai'];
 
 /**
  * The three editing structures the layout menu switches between. They share the edit geometry and differ in the
@@ -30,7 +30,7 @@ export interface PageProfile {
   defaultTree: (layout: WorkspaceLayout, timelineHeight?: number) => DockNode;
   accent: string;
   agentRole: 'director' | 'editor' | 'audio' | 'delivery';
-  /** All four pages are selectable in the one switcher; their own panels (mixer/scopes, export queue) are in place. */
+  /** All five pages are selectable in the one switcher; their own panels (mixer/scopes, export queue) are in place. */
   enabled: boolean;
 }
 
@@ -95,6 +95,18 @@ export const PAGE_PROFILES: Record<WorkspacePage, PageProfile> = {
     id: 'deliver', mode: 'edit', allowedPanels: DELIVER_PANELS,
     defaultVisibility: { canvas: false, viewer: true, chat: true, library: true, layers: false, inspector: false, timeline: true, exportQueue: true },
     defaultTree: defaultDockTree, accent: '#b08a4b', agentRole: 'delivery', enabled: true,
+  },
+  /* The AI page (方案一 §〇 C01/C04): it is a page of the workspace like the others, and it draws its own three
+     columns — the catalog, the input, the preview — over the panes, exactly as the canvas draws its own board.
+     So it has **no dock panels of its own**: `allowedPanels` is empty and its layout carries no tree, which is why
+     no tree validates on it (`readDockTree` refuses every leaf of an empty allow-list). What is drawn here is
+     `AIPage.tsx`, whose own column widths live in `lib/ai-page.ts`. `defaultTree` is the shared edit one and is
+     never asked for on this page: there is no dock layout to edit, so the layout menu's edit button is off for a
+     page with no panels. */
+  ai: {
+    id: 'ai', mode: 'edit', allowedPanels: [],
+    defaultVisibility: { canvas: false, viewer: false, chat: false, library: false, layers: false, inspector: false, timeline: false },
+    defaultTree: defaultDockTree, accent: '#7a5cc9', agentRole: 'director', enabled: true,
   },
 };
 

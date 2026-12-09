@@ -42,8 +42,21 @@ export const DEFAULT_WORKSPACE: WorkspaceLayout = { ...BASE_WORKSPACE, page: 'ed
 export const DEFAULT_CANVAS_WORKSPACE: WorkspaceLayout = { ...BASE_WORKSPACE, page: 'canvas', mode: 'canvas', timeline: false, inspector: false };
 export const DEFAULT_AUDIO_WORKSPACE: WorkspaceLayout = { ...BASE_WORKSPACE, page: 'audio', mode: 'edit', libraryDock: 'left', assets: true, chatSide: 'right', mixer: false };
 export const DEFAULT_DELIVER_WORKSPACE: WorkspaceLayout = { ...BASE_WORKSPACE, page: 'deliver', mode: 'edit', libraryDock: 'left', assets: true, inspector: false, exportQueue: true };
+/**
+ * The AI page (方案一 §〇 C01/C02/C04): like the canvas, the film is not edited here — no timeline, no inspector,
+ * no chat, no library. The page draws its own three columns (the catalog, the input, the preview) over the panes,
+ * so its own proportions live in `lib/ai-page.ts` — a different table of the same name there (`AIWorkspaceLayout`:
+ * the catalog and input splits), not this one.
+ *
+ * Its workspace layout is the shape of what surrounds it: nothing of the editor's own panels is on, and it keeps
+ * `tree: null` — the page allows no dock panels, so there is no dock tree of its own to keep.
+ */
+export const DEFAULT_AI_WORKSPACE: WorkspaceLayout = {
+  ...BASE_WORKSPACE, page: 'ai', mode: 'edit',
+  assets: false, timeline: false, inspector: false, chat: false, stage: false,
+};
 const PAGE_DEFAULTS: Record<WorkspacePage, WorkspaceLayout> = {
-  canvas: DEFAULT_CANVAS_WORKSPACE, edit: DEFAULT_WORKSPACE, audio: DEFAULT_AUDIO_WORKSPACE, deliver: DEFAULT_DELIVER_WORKSPACE,
+  canvas: DEFAULT_CANVAS_WORKSPACE, edit: DEFAULT_WORKSPACE, audio: DEFAULT_AUDIO_WORKSPACE, deliver: DEFAULT_DELIVER_WORKSPACE, ai: DEFAULT_AI_WORKSPACE,
 };
 export const defaultWorkspace = (page: WorkspacePage): WorkspaceLayout => ({ ...(PAGE_DEFAULTS[page] ?? DEFAULT_WORKSPACE) });
 const bound = (v: number, min: number, max: number) => Math.round(Math.max(min, Math.min(max, v)));
@@ -118,6 +131,9 @@ export function keepWorkspace(rows: readonly SavedWorkspace[], entry: SavedWorks
   return rows.some(row => row.id === entry.id) ? rows.map(row => row.id === entry.id ? next : row) : [...rows, next];
 }
 export function workspacePresets(page: WorkspacePage): Array<{ id: string; layout: WorkspaceLayout }> {
+  /* The AI page draws its own three columns (the catalog, the input, the preview) over the panes, and it has no
+     panels of its own — so there is nothing for a layout preset to arrange here. Only its own shape is kept. */
+  if (page === 'ai') return [{ id: 'standard', layout: defaultWorkspace(page) }];
   return [
     { id: 'standard', layout: defaultWorkspace(page) },
     { id: 'library', layout: { ...defaultWorkspace(page), libraryDock: 'bottom', assets: true, libraryHeight: 280, chat: false, inspector: false } },

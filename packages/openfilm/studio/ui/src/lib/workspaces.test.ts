@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { CURRENT_WORKSPACE_KEY, DEFAULT_WORKSPACE, DEFAULT_CANVAS_WORKSPACE, DEFAULT_AUDIO_WORKSPACE, DEFAULT_DELIVER_WORKSPACE, defaultWorkspace, parseWorkspaces, readWorkspaceLayout, readWorkspaceProfiles, readWorkspacePage, writeWorkspacePage, workspacePageKey, sameWorkspace, serializeWorkspaces, keepWorkspace, MAX_WORKSPACES, workspaceGeometry, workspacePresets } from './workspaces.ts';
+import { CURRENT_WORKSPACE_KEY, DEFAULT_WORKSPACE, DEFAULT_CANVAS_WORKSPACE, DEFAULT_AUDIO_WORKSPACE, DEFAULT_DELIVER_WORKSPACE, DEFAULT_AI_WORKSPACE, defaultWorkspace, parseWorkspaces, readWorkspaceLayout, readWorkspaceProfiles, readWorkspacePage, writeWorkspacePage, workspacePageKey, sameWorkspace, serializeWorkspaces, keepWorkspace, MAX_WORKSPACES, workspaceGeometry, workspacePresets } from './workspaces.ts';
 import { LAYOUT_STRUCTURES, PAGE_PROFILES, isWorkspacePage } from './workspace-pages.ts';
 import { defaultDockTree } from './workspace-dock.ts';
 
@@ -58,9 +58,9 @@ test('the workspace bank holds 24 layouts, and permits renaming or updating at c
 test('every page profile restores independently, recovering a broken page without losing the others', () => {
   const edit = { ...DEFAULT_WORKSPACE, libraryDock: 'right' as const, assetsWidth: 487 };
   const canvas = { ...DEFAULT_CANVAS_WORKSPACE, libraryDock: 'bottom' as const, libraryHeight: 333, chat: false };
-  assert.deepEqual(readWorkspaceProfiles(storage({ [CURRENT_WORKSPACE_KEY]: JSON.stringify({ version: 2, edit, canvas }) })), { edit, canvas, audio: DEFAULT_AUDIO_WORKSPACE, deliver: DEFAULT_DELIVER_WORKSPACE });
-  assert.deepEqual(readWorkspaceProfiles(storage({ [CURRENT_WORKSPACE_KEY]: JSON.stringify({ version: 2, edit: {}, canvas }) })), { edit: DEFAULT_WORKSPACE, canvas, audio: DEFAULT_AUDIO_WORKSPACE, deliver: DEFAULT_DELIVER_WORKSPACE });
-  assert.deepEqual(readWorkspaceProfiles({ getItem: () => { throw new Error('Storage unavailable'); } }), { edit: DEFAULT_WORKSPACE, canvas: DEFAULT_CANVAS_WORKSPACE, audio: DEFAULT_AUDIO_WORKSPACE, deliver: DEFAULT_DELIVER_WORKSPACE });
+  assert.deepEqual(readWorkspaceProfiles(storage({ [CURRENT_WORKSPACE_KEY]: JSON.stringify({ version: 2, edit, canvas }) })), { edit, canvas, audio: DEFAULT_AUDIO_WORKSPACE, deliver: DEFAULT_DELIVER_WORKSPACE, ai: DEFAULT_AI_WORKSPACE });
+  assert.deepEqual(readWorkspaceProfiles(storage({ [CURRENT_WORKSPACE_KEY]: JSON.stringify({ version: 2, edit: {}, canvas }) })), { edit: DEFAULT_WORKSPACE, canvas, audio: DEFAULT_AUDIO_WORKSPACE, deliver: DEFAULT_DELIVER_WORKSPACE, ai: DEFAULT_AI_WORKSPACE });
+  assert.deepEqual(readWorkspaceProfiles({ getItem: () => { throw new Error('Storage unavailable'); } }), { edit: DEFAULT_WORKSPACE, canvas: DEFAULT_CANVAS_WORKSPACE, audio: DEFAULT_AUDIO_WORKSPACE, deliver: DEFAULT_DELIVER_WORKSPACE, ai: DEFAULT_AI_WORKSPACE });
 });
 
 test('legacy panel preferences migrate once into edit, leaving canvas defaults independent', () => {
@@ -116,6 +116,10 @@ test('browser layouts ignore unavailable chat, canvas ignores edit-only controls
     assert.equal(presets.find(row => row.id === 'focus')?.layout.page, page);
     assert.equal(presets.find(row => row.id === 'library')?.layout.libraryDock, 'bottom');
   }
+  /* the AI page draws its own three columns over the panes and allows no dock panels: one preset, its own shape */
+  assert.deepEqual(workspacePresets('ai').map(row => row.id), ['standard']);
+  assert.equal(workspacePresets('ai')[0].layout.page, 'ai');
+  assert.deepEqual(readWorkspaceLayout(DEFAULT_AI_WORKSPACE), DEFAULT_AI_WORKSPACE, 'the AI page layout is valid as it stands');
 });
 
 test('a page validates; a missing one is read from its mode and an unknown one falls back instead of losing the layout', () => {

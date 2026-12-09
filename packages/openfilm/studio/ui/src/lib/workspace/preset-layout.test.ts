@@ -116,8 +116,8 @@ test('preset switches and the legacy layout round-trip through the existing work
   }
 });
 
-test('the reset keeps restoring the old layout, and the old four pages stay selectable', () => {
-  assert.deepEqual([...WORKSPACE_PAGES], ['canvas', 'edit', 'audio', 'deliver']);
+test('the reset keeps restoring the old layout, and all five pages stay selectable', () => {
+  assert.deepEqual([...WORKSPACE_PAGES], ['canvas', 'edit', 'audio', 'deliver', 'ai']);
   for (const page of WORKSPACE_PAGES) assert.deepEqual(legacyLayout(page), defaultWorkspace(page));
   for (const id of PRESET_IDS) assert.ok(WORKSPACE_PAGES.includes(layoutFromPreset(id).page));
 });

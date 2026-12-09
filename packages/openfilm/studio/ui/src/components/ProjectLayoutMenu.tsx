@@ -21,6 +21,9 @@ export function ProjectLayoutMenu({ className, value, onChange, onReset, hasChat
   onApplyPreset: (id: WorkspacePresetId) => void;
 }) {
   const t = useT();
+  /** The panels this page allows. A page with none of its own (the AI page draws its own columns over the panes) has
+   *  no chips to toggle and no dock layout to edit. */
+  const pagePanels = dockPanels(value.page);
   /** The one naming rule the editor and this menu share, so a panel reads the same in both places. */
   const label = (panel: DockPanel): string => t(panel === 'library' ? 'layout.assets' : panel === 'viewer' ? 'layout.viewer' : panel === 'canvas' ? 'canvas.title' : `layout.${panel}`);
   const [open, setOpen] = React.useState(false);
@@ -93,20 +96,23 @@ export function ProjectLayoutMenu({ className, value, onChange, onReset, hasChat
       </div>
       <p className={styles.modeLabel}>{t(`layout.${value.page}Layouts`)}</p>
       <div className={styles.presets}>{workspacePresets(value.page).map(preset=><button key={preset.id} data-layout-preset={preset.id} type="button" aria-label={t(`layout.preset_${preset.id}`)} aria-pressed={sameWorkspace(value,preset.layout,hasChat)} onClick={()=>onChange(preset.layout)}><WorkspacePreview layout={preset.layout} viewport={viewport} hasChat={hasChat} timelineFitHeight={timelineFitHeight} inspectorIdle={inspectorIdle} className={styles.preview}/><span>{t(`layout.preset_${preset.id}`)}</span></button>)}</div>
-      {/* every panel this structure allows, toggled here and saved with the layout */}
-      <section className={styles.section}>
-        <div className={styles.customHeading}><h3>{t('layout.visiblePanels')}</h3></div>
-        <div className={styles.panels}>
-          {dockPanels(value.page).filter(panel=>panel!=='chat'||hasChat).map(panel=>{
-            const flag=panelFlag(panel); if(!flag) return null;
-            const visible=Boolean(value[flag]);
-            return <button key={panel} data-layout-toggle={panel} type="button" aria-pressed={visible} className={styles.chip} onClick={()=>onChange(setDockPanelVisible(value,panel,!visible))}>
-              {visible?<Eye size={12}/>:<EyeOff size={12}/>}<span>{label(panel)}</span>
-            </button>;
-          })}
-        </div>
-      </section>
-      <button data-layout-edit type="button" className={styles.editLayout} onClick={()=>{show(false);onEdit();}}><GripVertical size={15}/><span>{t('layout.editLayout')}</span><Pencil size={13}/></button>
+      {/* every panel this structure allows, toggled here and saved with the layout; a page that allows none has no
+          chips and nothing to arrange, so the section and the editor are not offered there */}
+      {pagePanels.length ? (
+        <section className={styles.section}>
+          <div className={styles.customHeading}><h3>{t('layout.visiblePanels')}</h3></div>
+          <div className={styles.panels}>
+            {pagePanels.filter(panel=>panel!=='chat'||hasChat).map(panel=>{
+              const flag=panelFlag(panel); if(!flag) return null;
+              const visible=Boolean(value[flag]);
+              return <button key={panel} data-layout-toggle={panel} type="button" aria-pressed={visible} className={styles.chip} onClick={()=>onChange(setDockPanelVisible(value,panel,!visible))}>
+                {visible?<Eye size={12}/>:<EyeOff size={12}/>}<span>{label(panel)}</span>
+              </button>;
+            })}
+          </div>
+        </section>
+      ) : null}
+      <button data-layout-edit type="button" className={styles.editLayout} disabled={!pagePanels.length} onClick={()=>{show(false);onEdit();}}><GripVertical size={15}/><span>{t('layout.editLayout')}</span><Pencil size={13}/></button>
       <section className={styles.section}><div className={styles.customHeading}><h3>{t('layout.savedLayouts')}</h3><span>{saved.length}/{MAX_WORKSPACES}</span><button type="button" disabled={saved.length>=MAX_WORKSPACES} aria-label={t('layout.saveCurrentShort')} onClick={()=>begin()}><Plus size={14}/>{t('layout.saveCurrentShort')}</button></div>
         {editing?<form className={styles.nameForm} onSubmit={event=>{event.preventDefault();save();}}><input ref={input} aria-label={t('layout.name')} value={editing.name} maxLength={40} onChange={event=>setEditing({...editing,name:event.target.value})}/><button type="button" className={styles.iconButton} aria-label={t('layout.cancel')} onClick={()=>setEditing(null)}><X size={13}/></button><button type="submit" className={styles.done} disabled={!name||duplicate}>{t('layout.save')}</button></form>:null}
         {saved.filter(row=>row.layout.page===value.page).map(row=><div key={row.id} className={styles.slot}><div className={styles.slotRow}><button type="button" className={styles.savedName} aria-pressed={sameWorkspace(value,row.layout,hasChat)} onClick={()=>{onChange(row.layout);setActions(null);}}><span>{row.name}</span>{sameWorkspace(value,row.layout,hasChat)?<Check size={13}/>:null}</button><button type="button" className={styles.iconButton} aria-label={t('layout.moreNamed').replace('{name}',row.name)} aria-expanded={actions===row.id} onClick={()=>setActions(actions===row.id?null:row.id)}><MoreHorizontal size={15}/></button></div>{actions===row.id?<div className={styles.actions}><button type="button" onClick={()=>begin(row)}><Pencil size={12}/>{t('layout.rename')}</button><button type="button" onClick={()=>{const next=keepWorkspace(saved,{...row,layout:value});if(next)keep(next);setActions(null);}}><Save size={12}/>{t('layout.update')}</button><button type="button" onClick={()=>{setRemoved(row);keep(saved.filter(r=>r.id!==row.id));setActions(null);}}><Trash2 size={12}/>{t('layout.removeShort')}</button></div>:null}</div>)}

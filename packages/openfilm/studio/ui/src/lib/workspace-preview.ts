@@ -28,7 +28,9 @@ export function workspacePreviewFrames(layout: WorkspaceLayout, viewport: {width
   const order:Array<[DockPanel,number]>=[];
   if(layers&&layout.layersSide==='left')order.push(['layers',layers]);
   if(inspector&&layout.inspectorSide==='left')order.push(['inspector',inspector]);
-  order.push(['viewer',viewer]);
+  /* the picture's own pane is drawn only while it is on (`stage`): the tree path honours that through
+     `visibleDockPanels`, and a page whose layout keeps no panels at all (the AI page) shows none either */
+  if(layout.stage)order.push(['viewer',viewer]);
   if(layers&&layout.layersSide==='right')order.push(['layers',layers]);
   if(inspector&&layout.inspectorSide==='right')order.push(['inspector',inspector]);
   let x=left;

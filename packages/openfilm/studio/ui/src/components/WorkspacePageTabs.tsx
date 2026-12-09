@@ -1,12 +1,12 @@
 /** The workspace pages as a top-bar tab list, in the order the caller wants. The Edit / Audio / Deliver entries were
- * moved into the layout menu (their three editing structures); the top bar now keeps only the Canvas switch. */
+ * moved into the layout menu (their three editing structures); the top bar now keeps the Canvas and AI switches. */
 import React from 'react';
-import { Scissors, Send, Volume2, Workflow } from 'lucide-react';
+import { Scissors, Send, Sparkles, Volume2, Workflow } from 'lucide-react';
 import { useT } from '@/i18n';
 import { WORKSPACE_PAGES, pageProfile, type WorkspacePage } from '@/lib/workspace-pages';
 
 const ICONS: Record<WorkspacePage, React.ComponentType<{ size?: number; className?: string }>> = {
-  canvas: Workflow, edit: Scissors, audio: Volume2, deliver: Send,
+  canvas: Workflow, edit: Scissors, audio: Volume2, deliver: Send, ai: Sparkles,
 };
 
 export function WorkspacePageTabs({ page, onSelect, disabled = false, className = '', pages = WORKSPACE_PAGES }: {

@@ -8,7 +8,7 @@ const leaves = (node: DockNode): string[] => 'panel' in node ? [node.panel] : [.
 const equalRect = (a: object|undefined,b:object|undefined) => assert.deepEqual(a,b);
 
 test('every preset stays in its own page and defaults retain the original chat/library UI',()=>{
-  for(const page of ['edit','canvas','audio','deliver'] as const)for(const preset of workspacePresets(page))assert.equal(preset.layout.page,page);
+  for(const page of ['edit','canvas','audio','deliver','ai'] as const)for(const preset of workspacePresets(page))assert.equal(preset.layout.page,page);
   assert.equal(DEFAULT_WORKSPACE.libraryDock,'chat');
   assert.equal(DEFAULT_WORKSPACE.assets,false);
   assert.equal(DEFAULT_CANVAS_WORKSPACE.assets,false);
@@ -28,6 +28,15 @@ test('each page has its own allowed panels and default tree; edit keeps its orig
   assert.equal(readDockTree(defaultDockTree(DEFAULT_CANVAS_WORKSPACE),'edit'),null,'a canvas tree is not an edit tree');
   assert.equal(readDockTree(defaultDockTree(defaultWorkspace('audio')),'edit'),null,'an audio tree with its mixer is not an edit tree');
   assert.equal(defaultWorkspace('audio').mixer,false,'the audio page opens without its mixer');
+});
+test('the AI page has no dock panels of its own: its layout keeps no tree, and no tree validates on it',()=>{
+  assert.deepEqual(dockPanels('ai'),[]);
+  assert.equal(defaultWorkspace('ai').tree,null);
+  assert.ok(readWorkspaceLayout(defaultWorkspace('ai')),'the AI page layout itself is valid');
+  /* it draws its own three columns over the panes (AIPage.tsx), so nothing of the dock is arranged here */
+  assert.equal(readDockTree(defaultDockTree(defaultWorkspace('ai')),'ai'),null);
+  assert.equal(readWorkspaceLayout({...defaultWorkspace('ai'),tree:defaultDockTree(defaultWorkspace('ai'))}),null,'a tree is never written into it');
+  assert.deepEqual([...visibleDockPanels(defaultWorkspace('ai'),true)],[]);
 });
 test('all moves and center swaps preserve each panel exactly once and remain valid portable trees',()=>{
   const tree=defaultDockTree(all);

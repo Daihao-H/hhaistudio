@@ -1,8 +1,8 @@
 /**
- * The AI page's own wiring: the page is a stage of its own (the panes, the timeline and the chat are hidden while
- * it is open, and the playhead does not move), the tasks and the results are heard from the project's own event
- * stream, the prompt assistant is honest about not being connected yet, and the five word tables carry the same
- * words.
+ * The AI page's own wiring: the page is the fifth page of the workspace (a stage over the panes: they, the timeline
+ * and the chat are hidden while it is open, and the playhead does not move), the tasks and the results are heard
+ * from the project's own event stream, the prompt assistant is honest about not being connected yet, and the five
+ * word tables carry the same words.
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -16,6 +16,7 @@ import { zhCN } from '../../i18n/zh-CN.ts';
 const read = (name: string) => readFileSync(new URL(`./${name}`, import.meta.url), 'utf8');
 const page = read('AIPage.tsx');
 const project = read('../ProjectView.tsx');
+const pageTabs = read('../WorkspacePageTabs.tsx');
 const input = read('GenerationInput.tsx');
 const tools = read('PromptTools.tsx');
 const sparkle = read('SparkleMenu.tsx');
@@ -40,8 +41,9 @@ const leaves = (table: unknown, prefix = ''): Map<string, string> => {
 };
 const placeholders = (text: string) => [...text.matchAll(/\{\w+\}/g)].map((one) => one[0]).sort();
 
-test('the AI page is a stage of its own: the panes, the timeline and the chat are hidden while it is open', () => {
-  assert.match(project, /const \[aiOpen, setAiOpen\] = React\.useState\(\(\) => \{/);
+test('the AI page is a stage over the panes: the panes, the timeline and the chat are hidden while it is open', () => {
+  /* it is open exactly when the workspace is on it: there is no flag of its own any more */
+  assert.match(project, /const aiOpen = workspacePage === 'ai';/);
   /* the dock column (the panes and the timeline) is put away */
   assert.match(project, /inert=\{canvasOpen \|\| aiOpen\} aria-hidden=\{canvasOpen \|\| aiOpen\}/);
   assert.match(project, /\.\.\.\(canvasOpen \|\| aiOpen \? \{ visibility: 'hidden', opacity: 0 \} : null\)/);
@@ -51,38 +53,41 @@ test('the AI page is a stage of its own: the panes, the timeline and the chat ar
   /* the library is a pane as well */
   assert.match(project, /<WorkspaceLibraryPane open=\{libraryOpen && !aiOpen\}/);
   /* the page itself is drawn in the panes' place */
-  assert.match(project, /<AIPage projectId=\{projectId\} onClose=\{\(\) => showAi\(false\)\} \/>/);
+  assert.match(project, /<AIPage projectId=\{projectId\} onClose=\{leaveAi\} \/>/);
 });
 
-test('the AI page does not change the workspace pages: the four pages, their layouts and their presets stay as they are', () => {
-  /* the page is a switch of its own, not a WorkspacePage */
-  assert.doesNotMatch(page, /WorkspacePage/);
-  assert.doesNotMatch(project, /showPage\('ai'\)/);
-  /* the existing assertion on the page list is untouched */
+test('the AI page is the fifth workspace page: its profile, its layout and its presets are its own', () => {
   const pages = readFileSync(new URL('../../lib/workspace-pages.ts', import.meta.url), 'utf8');
-  assert.match(pages, /export const WORKSPACE_PAGES: readonly WorkspacePage\[\] = \['canvas', 'edit', 'audio', 'deliver'\];/);
-  assert.doesNotMatch(pages, /'ai'/);
+  assert.match(pages, /export type WorkspacePage = 'canvas' \| 'edit' \| 'audio' \| 'deliver' \| 'ai';/);
+  assert.match(pages, /export const WORKSPACE_PAGES: readonly WorkspacePage\[\] = \['canvas', 'edit', 'audio', 'deliver', 'ai'\];/);
+  /* it is a page of the workspace, so it is not one of the layout menu's three editing structures */
+  assert.match(pages, /export const LAYOUT_STRUCTURES: readonly WorkspacePage\[\] = \['edit', 'audio', 'deliver'\];/);
+  /* it allows no dock panels of its own: it draws its three columns over the panes */
+  assert.match(pages, /ai: \{\s*id: 'ai', mode: 'edit', allowedPanels: \[\],/);
+  /* the page's own component knows nothing of the workspace pages: it is handed a project and a way back */
+  assert.doesNotMatch(page, /WorkspacePage/);
 });
 
 test('opening the AI page pauses the film where it is, and leaving it comes back to the page below', () => {
-  assert.match(project, /const showAi = React\.useCallback\(\(open: boolean\) => \{/);
-  assert.match(project, /if \(open\) \{\s*pauseRef\.current\(\);/);
-  /* the canvas is left for it, so that leaving comes back to the edit */
-  assert.match(project, /if \(workspacePage === 'canvas'\) goPage\('edit'\);/);
-  assert.match(project, /else lastEditorPage\.current = workspacePage;/);
-  /* a page change leaves the AI page */
-  assert.match(project, /const showPage = React\.useCallback\(\(next: WorkspacePage\) => \{\s*setAiOpen\(false\);/);
-  assert.match(project, /goPage\(next\);\s*\}, \[goPage, projectId\]\);/);
-  /* the page a project was left on is kept, as the canvas's is (方案二 D-S5) */
-  assert.match(project, /const AI_KEY = 'openfilm\.ai\.open';/);
-  assert.match(project, /localStorage\.setItem\(`\$\{AI_KEY\}:\$\{projectId\}`, open \? '1' : '0'\)/);
+  /* the page change is the workspace's own: the canvas and the AI page are the two stages over the panes */
+  assert.match(project, /if \(next === 'canvas' \|\| next === 'ai'\) \{\s*pauseRef\.current\(\);/);
+  assert.match(project, /if \(workspacePage !== 'canvas' && workspacePage !== 'ai'\) lastEditorPage\.current = workspacePage;/);
+  /* the page the project was on is kept, so that leaving comes back to it — as the canvas's is */
+  assert.match(project, /const lastEditorPage = React\.useRef<WorkspacePage>\(canvasOpen \|\| workspacePage === 'ai' \? 'edit' : workspacePage\);/);
+  assert.match(project, /lastEditorPage\.current = page === 'canvas' \|\| page === 'ai' \? 'edit' : page;/);
+  assert.match(project, /const leaveAi = React\.useCallback\(\(\) => showPage\(lastEditorPage\.current\), \[showPage\]\);/);
+  /* the workspace page is the only thing that says it is open: there is no second flag for it */
+  assert.doesNotMatch(project, /openfilm\.ai\.open/);
+  assert.doesNotMatch(project, /setAiOpen/);
 });
 
-test('the top bar has the AI page’s own button, and it is not in the tab list', () => {
-  assert.match(project, /data-ai-entry=""/);
-  assert.match(project, /onClick=\{\(\) => showAi\(!aiOpen\)\}/);
-  /* the tab list still carries only the canvas */
-  assert.match(project, /const TOP_BAR_PAGES: readonly WorkspacePage\[\] = \['canvas'\];/);
+test('the top bar’s tab list is the AI page’s only entry: it has no button of its own', () => {
+  assert.match(project, /const TOP_BAR_PAGES: readonly WorkspacePage\[\] = \['canvas', 'ai'\];/);
+  assert.match(project, /<WorkspacePageTabs page=\{workspacePage\} onSelect=\{showPage\} pages=\{TOP_BAR_PAGES\}/);
+  /* the tab list carries it, with its own icon, and it is reached the way every other page is */
+  assert.match(pageTabs, /canvas: Workflow, edit: Scissors, audio: Volume2, deliver: Send, ai: Sparkles,/);
+  assert.doesNotMatch(project, /data-ai-entry/);
+  assert.doesNotMatch(project, /showAi/);
 });
 
 test('the page has three columns and the seams between them', () => {

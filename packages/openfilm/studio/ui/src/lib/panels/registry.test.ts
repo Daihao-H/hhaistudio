@@ -88,8 +88,8 @@ test('a preset tree reports an unregistered panel, a foreign panel and a broken 
   assert.ok(problems.some((problem) => problem.includes('out of range')));
 });
 
-test('the legacy four pages still exist and every preset belongs to one of them', () => {
-  assert.deepEqual([...WORKSPACE_PAGES], ['canvas', 'edit', 'audio', 'deliver']);
+test('the five pages exist and every preset belongs to one of them', () => {
+  assert.deepEqual([...WORKSPACE_PAGES], ['canvas', 'edit', 'audio', 'deliver', 'ai']);
   for (const preset of WORKSPACE_PRESETS) {
     assert.ok((WORKSPACE_PAGES as readonly string[]).includes(preset.basePage), preset.id);
   }
