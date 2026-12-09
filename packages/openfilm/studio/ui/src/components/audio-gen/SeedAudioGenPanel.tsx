@@ -149,13 +149,29 @@ export function SeedAudioGenPanel({
             <div className="min-h-0 flex-1 overflow-y-auto px-3 py-3">
               <span className={LABEL}>{t('audioGen.modeLabel')}</span>
               <div role="radiogroup" aria-label={t('audioGen.modeLabel')} className="flex flex-col gap-1">
-                {AUDIO_GEN_MODES.map((one: AudioGenMode) => (
+                {AUDIO_GEN_MODES.map((one: AudioGenMode, at: number) => (
                   <button
                     key={one}
                     type="button"
                     role="radio"
                     aria-checked={mode === one}
+                    /* one tab stop into the group, then the arrows walk it: a radiogroup's own keyboard (SPEC §15.17) */
+                    tabIndex={mode === one ? 0 : -1}
                     onClick={() => setMode(one)}
+                    onKeyDown={(e) => {
+                      const last = AUDIO_GEN_MODES.length - 1;
+                      const next = e.key === 'ArrowDown' || e.key === 'ArrowRight' ? (at + 1) % AUDIO_GEN_MODES.length
+                        : e.key === 'ArrowUp' || e.key === 'ArrowLeft' ? (at <= 0 ? last : at - 1)
+                          : e.key === 'Home' ? 0
+                            : e.key === 'End' ? last
+                              : -1;
+                      if (next < 0) return;
+                      e.preventDefault();
+                      const picked = AUDIO_GEN_MODES[next];
+                      if (!picked) return;
+                      setMode(picked);
+                      e.currentTarget.parentElement?.querySelectorAll<HTMLElement>('[role="radio"]')[next]?.focus();
+                    }}
                     className={`rounded-md px-2 py-1.5 text-left text-[12px] ${mode === one
                       ? 'bg-[var(--accent)]/18 text-[var(--accent)]'
                       : 'text-[var(--text-muted)] hover:bg-[var(--bg-field)]'}`}
