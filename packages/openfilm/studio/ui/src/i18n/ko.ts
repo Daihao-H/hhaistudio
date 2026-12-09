@@ -1802,9 +1802,20 @@ export const ko: Words = {
       deliver: '내보내기',
     },
   },
+  /* the pages of the workspace: the top bar's tab list carries the Canvas and AI switches (方案一 §〇 C01) */
   workspacePages: {
+    title: '작업 공간 페이지',
+    canvas: '캔버스',
+    edit: '편집',
+    audio: '오디오',
+    deliver: '납품',
     ai: "AI",
+    canvasTip: '캔버스: 작품과 소재를 배치합니다',
+    editTip: '편집: 화면과 소리를 자릅니다',
+    audioTip: '오디오: 믹싱과 소리 작업',
+    deliverTip: '납품: 내보내기 대기열과 완성된 작품',
     aiTip: "AI: 워크플로, 프롬프트, 만들어지는 영상",
+    backToMain: '기본 작업 공간으로 돌아가기',
   },
   layout: {
     workspacePresets: '작업 영역 프리셋',

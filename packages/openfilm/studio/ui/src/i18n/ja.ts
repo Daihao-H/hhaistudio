@@ -1805,9 +1805,20 @@ export const ja: Words = {
       deliver: '書き出し',
     },
   },
+  /* the pages of the workspace: the top bar's tab list carries the Canvas and AI switches (方案一 §〇 C01) */
   workspacePages: {
+    title: 'ワークスペースのページ',
+    canvas: 'キャンバス',
+    edit: '編集',
+    audio: 'オーディオ',
+    deliver: '納品',
     ai: "AI",
+    canvasTip: 'キャンバス：作品とその素材を配置する',
+    editTip: '編集：画面と音を切り刻む',
+    audioTip: 'オーディオ：ミックスと音まわし',
+    deliverTip: '納品：書き出しの列と完成した作品',
     aiTip: "AI：ワークフロー・プロンプト・作られる映像",
+    backToMain: 'メインのワークスペースへ戻る',
   },
   layout: {
     workspacePresets: 'ワークスペースプリセット',

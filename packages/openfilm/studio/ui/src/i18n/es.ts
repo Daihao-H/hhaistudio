@@ -1805,9 +1805,20 @@ export const es: Words = {
       deliver: 'Entrega',
     },
   },
+  /* the pages of the workspace: the top bar's tab list carries the Canvas and AI switches (方案一 §〇 C01) */
   workspacePages: {
+    title: 'Páginas del espacio de trabajo',
+    canvas: 'Lienzo',
+    edit: 'Edición',
+    audio: 'Audio',
+    deliver: 'Entrega',
     ai: "IA",
+    canvasTip: 'Lienzo: organiza la película y sus materiales',
+    editTip: 'Edición: corta la imagen y el sonido',
+    audioTip: 'Audio: mezcla y trabajo del sonido',
+    deliverTip: 'Entrega: la cola de exportación y la película terminada',
     aiTip: "IA: los flujos de trabajo, el prompt y la imagen que generan",
+    backToMain: 'Volver al espacio de trabajo principal',
   },
   layout: {
     workspacePresets: 'Presets de espacio de trabajo',

@@ -221,3 +221,19 @@ test('every language carries the AI page’s words, with the same placeholders',
     assert.notEqual(own.get('layout.aiLayouts'), leaves(en).get('layout.aiLayouts'), `${name} says its own for the layout label`);
   }
 });
+
+test('the top bar’s tab list says the AI page in every language, not only its tip', () => {
+  /* The AI page is now one of the pages in the top bar's tab list (方案一 §〇 C01), so the label that list draws —
+     `workspacePages.<page>` — is a word somebody reads. Every table carries it, and the other languages say it in
+     their own words: the tab sits next to the Canvas one, and a half-translated bar is worse than none. */
+  const tables = { en, es, ja, ko, zhCN };
+  for (const [name, table] of Object.entries(tables)) {
+    const own = leaves(table);
+    for (const path of ['workspacePages.canvas', 'workspacePages.ai', 'workspacePages.title']) {
+      assert.equal(typeof own.get(path), 'string', `${name} has ${path}`);
+    }
+    if (name === 'en') continue;
+    assert.notEqual(own.get('workspacePages.canvas'), leaves(en).get('workspacePages.canvas'), `${name} says its own for the Canvas tab`);
+    assert.notEqual(own.get('workspacePages.title'), leaves(en).get('workspacePages.title'), `${name} says its own for the tab list's title`);
+  }
+});
