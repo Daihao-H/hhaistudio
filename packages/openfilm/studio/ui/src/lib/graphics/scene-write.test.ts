@@ -137,6 +137,32 @@ test('an entry between two layers of one address is painted between them, not be
   }
 });
 
+test('two entries of one address and one layer gone from the scene: the entry that is left is kept, or taken out and said', () => {
+  /* the k-th entry of the list with an address is the k-th layer of that address: the scene holds one layer now, so the
+     second entry is not the scene's — it is the entry of a layer that was deleted (said by name, never dropped in the
+     silence), or, with no scene before this one to say so, an entry no scene ever held (kept as it was) */
+  const first: OldWebLayer = { at: '#twin', text: 'first' };
+  const second: OldWebLayer = { at: '#twin', style: { color: '#ff0000' } };
+  const fade = { fade: [0.2, 0.2] };
+  const current: OldOverride[] = [first, second, fade];
+  const gone = writeScene(upgradeScene([first]), current, { previous: upgradeScene([first, second]) });
+  assert.equal(gone.written, true, gone.refusals.map((one) => `${one.where}: ${one.property}`).join('; '));
+  assert.equal(gone.modelled, 1, 'the scene holds one entry of the list, not two');
+  assert.deepEqual(gone.removed, ['#twin'], 'the entry whose layer is gone is named');
+  assert.deepEqual(gone.overrides, [fade]);
+  assert.ok(gone.notes.some((note) => /taken out/.test(note)), 'and what was taken out is said');
+  assert.deepEqual(painted(gone.section, gone.overrides).map(keyOf), [first].map(keyOf));
+  const blind = writeScene(upgradeScene([first]), current);
+  assert.equal(blind.written, true, blind.refusals.map((one) => `${one.where}: ${one.property}`).join('; '));
+  assert.equal(blind.modelled, 1, 'the scene holds one entry of the list, not two');
+  assert.deepEqual(blind.removed, [], 'nothing is taken out on a guess');
+  assert.deepEqual(blind.overrides, [second, fade], 'the second entry is kept as it was');
+  const list = painted(blind.section, blind.overrides);
+  assert.deepEqual(list.map(keyOf), [first, second].map(keyOf), 'painted where it stood: after the layer that stayed');
+  assert.equal(list[0]!.text, 'first', 'the layer keeps the first entry\'s own words');
+  assert.equal((list[1]!.style as Record<string, unknown>).color, '#ff0000', 'and the second entry is the second one');
+});
+
 test('a thing that does not fit the channel stops the whole write, and is said by name', () => {
   const words = 'w'.repeat(GRAPHIC_SCENE_LIMITS.text + 1);
   const scene = upgradeScene([{ at: '#long', text: words }]);

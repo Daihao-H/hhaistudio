@@ -728,7 +728,9 @@ export interface WriteSceneOptions {
  * scene read from a clip and written straight back is painted in exactly the order it was painted in before.
  *
  * **Nothing is lost.** An entry the scene holds is in the section now (model and picture), an entry no scene holds is
- * kept as it was, and an entry whose layer was deleted is taken out — with its address in `removed`.
+ * kept as it was, and an entry whose layer was deleted is taken out — with its address in `removed`. An entry is the
+ * scene's by its place among the entries of its address (the k-th entry is the k-th layer of that address), so an
+ * entry over that count is never taken for one of the scene's.
  */
 export function writeScene(
   scene: GraphicScene,
@@ -743,8 +745,6 @@ export function writeScene(
   ));
 
   const keyOfLayer = (layer: GraphicLayer): string => targetKey(layer.target?.at ?? layer.id, layer.target?.n);
-  const held = new Set(scene.layers.map(keyOfLayer));
-  const heldBefore = new Set((previous?.layers ?? []).map(keyOfLayer));
   /* the layers that share one address, in the scene's order: the k-th entry of the list with that address is the k-th
      of them (two layers on one element are told apart by nothing but their place in the scene) */
   const layerIndexesOfKey = new Map<string, number[]>();
@@ -754,15 +754,21 @@ export function writeScene(
     if (indexes) indexes.push(index);
     else layerIndexesOfKey.set(key, [index]);
   });
-  /* which of them each entry of the list is: its place among the entries of the list that hold that address now */
-  const placeOfHeld = new Map<number, number>();
+  /* how many layers the scene before this one held on each address: an entry whose place is under that count is the
+     entry of a layer that was deleted, and is taken out and said; an entry over it is one no scene ever held */
+  const countBeforeOfKey = new Map<string, number>();
+  for (const layer of previous?.layers ?? []) {
+    const key = keyOfLayer(layer);
+    countBeforeOfKey.set(key, (countBeforeOfKey.get(key) ?? 0) + 1);
+  }
+  /* which of them each entry of the list is: its place among the entries of the list that hold that address */
+  const placeOfEntry = new Map<number, number>();
   const seenOfKey = new Map<string, number>();
   current.forEach((entry, at) => {
     if (isOwn(entry)) return;
     const key = targetKey(entry.at, entry.n);
-    if (!held.has(key)) return;
     const place = seenOfKey.get(key) ?? 0;
-    placeOfHeld.set(at, place);
+    placeOfEntry.set(at, place);
     seenOfKey.set(key, place + 1);
   });
 
@@ -773,8 +779,9 @@ export function writeScene(
   current.forEach((entry, at) => {
     if (isOwn(entry)) { kept.push({ entry, at }); return; }
     const key = targetKey(entry.at, entry.n);
-    if (held.has(key)) { modelled += 1; return; }
-    if (heldBefore.has(key)) { removed.push(entry.at); return; }
+    const place = placeOfEntry.get(at)!;
+    if ((layerIndexesOfKey.get(key)?.length ?? 0) > place) { modelled += 1; return; }
+    if ((countBeforeOfKey.get(key) ?? 0) > place) { removed.push(entry.at); return; }
     kept.push({ entry, at });
   });
 
@@ -785,8 +792,9 @@ export function writeScene(
     const entry = current[at]!;
     if (isOwn(entry)) continue;
     const key = targetKey(entry.at, entry.n);
-    if (held.has(key)) { nextHeld = { key, place: placeOfHeld.get(at)! }; continue; }
-    if (heldBefore.has(key)) continue;
+    const place = placeOfEntry.get(at)!;
+    if ((layerIndexesOfKey.get(key)?.length ?? 0) > place) { nextHeld = { key, place }; continue; }
+    if ((countBeforeOfKey.get(key) ?? 0) > place) continue;
     anchorOfKept.set(at, nextHeld == null ? null : layerIndexesOfKey.get(nextHeld.key)?.[nextHeld.place] ?? null);
   }
 

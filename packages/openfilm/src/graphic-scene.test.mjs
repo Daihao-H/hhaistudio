@@ -222,6 +222,31 @@ test('what the editor would drop or rewrite is refused: a fill without a colour,
   assert.deepEqual(sceneRefusals(whole), []);
 });
 
+test('the section\'s own fields the editor would drop or rewrite are refused, as its layers\' are', () => {
+  /* the editor reads a section as the scene it carries (studio/ui/src/lib/graphics/upgrade.ts readSceneSection): a
+     template id that is not a text that is not empty comes back as none, a model version that is not a number comes
+     back as the current one, a field it does not hold comes back as nothing, and a section with no list of layers
+     comes back as no scene at all — so the gate does not take what would not come back */
+  const layer = { id: '#a', picture: picture('#a') };
+  const section = (more) => JSON.stringify({ version: GRAPHIC_SCENE_VERSION, layers: [layer], paint: [{ layer: 0 }], ...more });
+  const dropped = {
+    'a template id that is not text': { templateId: 123 },
+    'a template id that is empty': { templateId: '' },
+    'a model version that is not a number': { modelVersion: '1' },
+    'a field the editor does not hold': { zzz: 1 },
+  };
+  for (const [name, more] of Object.entries(dropped)) {
+    const refusals = sceneRefusals(section(more));
+    assert.ok(refusals.length > 0, `${name}: the gate takes what the editor would drop or rewrite`);
+  }
+  const noLayers = sceneRefusals(JSON.stringify({ version: GRAPHIC_SCENE_VERSION, paint: [] }));
+  assert.ok(noLayers.some((one) => one.property === 'layers'),
+    'a section with no list of layers is refused: the editor would read no scene at all');
+  /* and what it reads back whole is taken — a field that is not written (absent, or null) is not a field */
+  assert.deepEqual(sceneRefusals(section({ modelVersion: 1, templateId: 'brand' })), []);
+  assert.deepEqual(sceneRefusals(section({ modelVersion: null, templateId: null })), []);
+});
+
 test('everything that does not fit is said at once, not one kind after another', () => {
   /* a picture whose value is too long, and a scene that does not say in which order it is painted */
   const text = sceneText(

@@ -313,8 +313,9 @@ function pictureRefusals(entry, where, out) {
  * The model — the look, the words, the responsive rules — is the editor's business and is read by
  * `studio/ui/src/lib/graphics/upgrade.ts`; the gate checks the channel's capacity, not the model's sense. What the
  * editor **would drop or rewrite** is refused here, though: a layer without an id, an address it cannot read, an
- * attribute or a CSS value of a kind it drops, a fill without a colour, words without content — a section the gate
- * takes is a section the editor reads back whole.
+ * attribute or a CSS value of a kind it drops, a fill without a colour, words without content, a section whose own
+ * `templateId` / `modelVersion` it could not read back, a field it does not hold — a section the gate takes is a
+ * section the editor reads back whole.
  *
  * **Nothing is thrown**: a scene that does not read comes back as no scene, with what was wrong said. A document that
  * carries a broken scene is still a document that opens — the scene is simply not painted, and the gate has already
@@ -359,6 +360,23 @@ export function readGraphicScene(text) {
       'write the scene in the version this document reads'));
     return out;
   }
+  /* the section's own fields, which the editor reads back as the scene it carries (`readSceneSection`): a field written
+     that the editor would drop or rewrite is not taken — a section the gate takes is a section the editor reads back
+     whole. `version` and `paint` are the channel's own (the editor does not read them, and the channel checks them
+     itself); `modelVersion` and `templateId` are the editor's. A field that is not written (absent, or null) is not a
+     field. */
+  const unknown = Object.keys(raw).filter((key) => !SECTION_KEYS.includes(key));
+  if (unknown.length) {
+    out.problems.push(`the scene: ${unknown.join(', ')} ${unknown.length > 1 ? 'are' : 'is'} not a field of a scene.`);
+    out.refusals.push(refusal('the scene', unknown.join(' · '), 'not a field of a scene', SECTION_KEYS.join(', '), MODEL_FIX));
+  }
+  if (raw.modelVersion !== undefined && raw.modelVersion !== null && !isFinite(raw.modelVersion)) {
+    refuseField(out, 'the scene', 'modelVersion', raw.modelVersion, 'a number');
+  }
+  if (raw.templateId !== undefined && raw.templateId !== null && !isNonEmpty(raw.templateId)) {
+    refuseField(out, 'the scene', 'templateId', raw.templateId, 'a text that is not empty');
+  }
+  if (!Array.isArray(raw.layers)) refuseField(out, 'the scene', 'layers', raw.layers, 'a list of layers');
   const layers = Array.isArray(raw.layers) ? raw.layers : [];
   if (layers.length > GRAPHIC_SCENE_LIMITS.layers) {
     out.problems.push(`the scene has ${layers.length} layers, the document takes ${GRAPHIC_SCENE_LIMITS.layers}.`);
@@ -424,6 +442,8 @@ export function readGraphicScene(text) {
    read — only what it cannot read back is refused. */
 const LAYER_KEYS = ['id', 'target', 'type', 'name', 'visible', 'locked', 'transform', 'appearance', 'text', 'resource',
   'extra', 'styleRef', 'responsive', 'templateBindings', 'anim', 'attrs', 'picture'];
+/* the section's own fields: `version` and `paint` are the channel's, `modelVersion` and `templateId` the editor's */
+const SECTION_KEYS = ['version', 'modelVersion', 'templateId', 'layers', 'paint'];
 const TARGET_FIELDS = {
   at: [isNonEmpty, 'a CSS selector'],
   n: [(v) => Number.isInteger(v) && v > 0, 'a whole number from 1'],
