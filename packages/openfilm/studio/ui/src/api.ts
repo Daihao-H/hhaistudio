@@ -162,11 +162,19 @@ export interface PromptAsset { id: string; title?: string; content: string; tags
 /**
  * Which model does each prompt job (方案一 组 E): the person's own settings, read from where they already are
  * (Settings → Models), never a key. The server's side of this is `studio/server/ai/prompt.mjs`.
+ *
+ * 没配的那一档是 null（服务端照实说没配），配了的那个 provider 是服务端 SERVICES 的键：
+ * openai / openrouter / ollama / lmstudio / comfyui-qwen / local。
  */
+export interface AIPromptSlot {
+  provider?: string;
+  modelId?: string;
+  baseUrl?: string;
+}
 export interface AIPromptConfig {
-  optimize: { provider: 'api' | 'comfy-qwen' | 'ollama'; modelId?: string; baseUrl?: string };
-  translate: { provider: 'api' | 'comfy-qwen' | 'ollama'; modelId?: string; baseUrl?: string };
-  vision: { modelId?: string };
+  optimize: AIPromptSlot | null;
+  translate: AIPromptSlot | null;
+  vision: AIPromptSlot | null;
 }
 
 /** Breeze TTS 2 的状态（studio/server/breeze.mjs 的 GET /api/breeze/status）：它的目录、运行/就绪/加载中、进度与原因。 */

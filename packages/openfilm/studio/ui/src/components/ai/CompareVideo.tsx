@@ -30,7 +30,7 @@ function clipAt(percent: number): string {
 /** The divider is moved by this much with one press of a key (and by ten with shift). */
 const KEY_STEP = 2;
 
-/** The two are put on the same frame when they are further apart than this (a second). */
+/** The two are put on the same frame when they are further apart than this (a fortieth of a second). */
 const SAME_FRAME = 0.04;
 
 /** One frame, for the keys that step a frame forward or back. */
