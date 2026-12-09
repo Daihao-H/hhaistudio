@@ -37,7 +37,7 @@ export interface SeedAudioResult {
 export interface GenerateRequest {
   prompt: string;
   negativePrompt?: string;
-  /** Seconds, 0.5–60. */
+  /** Seconds, 0.5–22. */
   duration: number;
   loop?: boolean;
   referenceAudio?: string;
@@ -141,7 +141,7 @@ export const SEED_AUDIO_PATHS: Record<AudioGenMode, string> = {
 
 /** What each mode may be asked for, so the interface can refuse before a request is sent. */
 export const DURATION_RANGE: Record<AudioGenMode, [number, number]> = {
-  generate: [0.5, 60],
+  generate: [0.5, 22],
   tts: [0.5, 600],
   dub: [0.5, 3600],
   music: [5, 180],
@@ -159,7 +159,7 @@ export function seedAudioProblem(mode: AudioGenMode, request: unknown): string |
   const r = (request ?? {}) as Record<string, unknown>;
   if (mode === 'generate') {
     if (typeof r.prompt !== 'string' || !r.prompt.trim()) return '写一句要生成的声音。';
-    if (!inRange(r.duration as number, DURATION_RANGE.generate)) return '时长要在 0.5 到 60 秒之间。';
+    if (!inRange(r.duration as number, DURATION_RANGE.generate)) return '时长要在 0.5 到 22 秒之间。';
     return null;
   }
   if (mode === 'tts') {

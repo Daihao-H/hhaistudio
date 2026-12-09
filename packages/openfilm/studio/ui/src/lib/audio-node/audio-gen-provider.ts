@@ -54,7 +54,7 @@ export const AUDIO_GEN_LIMIT: Readonly<Record<AudioGenMode, string>> = {
   music: 'musicDials',
 };
 
-/** The longest sound `sfx` will ask for; the panel's own dial goes to 60 s (SPEC §7.1). */
+/** The longest sound `sfx` will ask for; the panel's own dial stops at the same 22 s (SPEC §7.1). */
 export const SFX_MAX_SEC = 22;
 /** The shortest and longest `music` will ask for; the panel's own dial is 5–180 s (SPEC §7.4), inside both. */
 export const MUSIC_MIN_SEC = 3;

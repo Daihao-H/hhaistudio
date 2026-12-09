@@ -20,7 +20,7 @@ test('provider: the sound effect goes to sfx with the prompt and the seconds it 
 });
 
 test('provider: a sound longer than sfx will ask for is cut to what it will take', () => {
-  /* the panel's own dial goes to 60 s; sfx stops at 22, and the panel says so */
+  /* the panel's dial now stops at 22 s too; a request that still goes over is cut to what sfx will take */
   assert.equal(audioGenCall('generate', { prompt: 'x', duration: 60 }, 'o').args.sec, String(SFX_MAX_SEC));
   assert.equal(audioGenCall('generate', { prompt: 'x', duration: 0.1 }, 'o').args.sec, '0.5');
 });

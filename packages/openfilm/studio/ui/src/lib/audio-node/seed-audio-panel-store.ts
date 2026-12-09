@@ -19,7 +19,7 @@ import type { DubSegment } from './seed-audio-api.ts';
 export interface GenerateForm {
   prompt: string;
   negativePrompt: string;
-  /** Seconds, 0.5–60. */
+  /** Seconds, 0.5–22. */
   duration: number;
   /** 清晰度 / 降噪 preset. */
   clarity: 'standard' | 'clean' | 'raw';

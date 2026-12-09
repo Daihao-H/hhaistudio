@@ -234,7 +234,7 @@ export function SeedAudioGenPanel({
                 </label>
                 <label className="mt-2 block">
                   <span className={LABEL}>{t('audioGen.generate.duration')}</span>
-                  <input type="number" min={0.5} max={60} step={0.5} value={forms.generate.duration} onChange={(e) => setForm('generate', { duration: Number(e.target.value) })} className={FIELD} />
+                  <input type="number" min={0.5} max={22} step={0.5} value={forms.generate.duration} onChange={(e) => setForm('generate', { duration: Number(e.target.value) })} className={FIELD} />
                 </label>
                 <label className={`${CHECK} mt-2`}>
                   <input type="checkbox" checked={forms.generate.loop} onChange={(e) => setForm('generate', { loop: e.target.checked })} className="accent-[var(--accent)]" />
