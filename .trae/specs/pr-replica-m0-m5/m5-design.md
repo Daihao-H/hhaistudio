@@ -179,6 +179,7 @@ M5 的做法：**先给文档一个新的、能无损承载模型的通道（新
 ### 6.7 通道校验边界与拒绝清单（2026-12-09 补，独立复核 #1 的 D/E/F）
 
 - **通道只校验「编辑器读回会丢或改写的东西」**（`modelRefusals`，2026-12-09 扩）：`id`、`target{at,n}`、`type`、`name`、`visible`、`locked`、`transform`、`appearance`（`fill`/`background` 需非空字符串 `color`、`opacity` 需有限数；`strokes`/`shadows` 须为对象数组；`textMask` 须为 `true`）、`text`（需字符串 `content`，各属性类型与读回一致，不接受编辑器不读的键）、`resource`、`styleRef`、`anim`、`responsive`、`templateBindings`、`attrs` 值、`extra` 值，以及图层上编辑器不读的键。**没写出的字段（缺省或 `null`）不拒**；外观与文字的**含义**仍由编辑器读，通道不重复校验语义——只保证「闸门收下的段落，编辑器能整段读回」。
+- **段落顶层键同样按读回能力校验**（2026-12-09 补，独立复核 #2 的应修-2）：`layers` 必须是数组（缺或不是数组 → 编辑器整段读回为 `null`，故拒）；`modelVersion` 写出时须为有限数（否则读回会换成当前版本）；`templateId` 写出时须为非空字符串（否则读回会丢）；编辑器不持有的顶层键一律拒。`version` 与 `paint` 是**通道自己的字段**（编辑器不读，由通道自己校验）；缺省或 `null` 仍不拒。
 - **拒绝清单取并集**：`pictureRefusals` 对每个读到的图层都跑；`paint` 校验在每层都读到时（`read.whole`）才跑。一次把话说完，不让人修完一处又撞下一处。
 - **层级命名用场景里的原始下标**：每层带 `index`，拒绝文案写 `layers[3] (#id)` 用的是场景里的位置，不是「读到的第几个」。
 - **整段容量按字节**：`new TextEncoder().encode(text).length`（不是字符数）；拒绝文案带 `unit`（默认 `characters`，整段是 `bytes`）。
@@ -209,7 +210,7 @@ M5 的做法：**先给文档一个新的、能无损承载模型的通道（新
 
 ### 6.13 本轮如实登记的遗留（不掩盖）
 
-- `kind: 'project'`（打包工程本身、不渲染画面）**一律拒绝**（按「导出前明确拒绝」的字面口径；改一行即可豁免）。
+- `kind: 'project'`（打包工程本身、不渲染画面）：**场景超限时与其它 kind 一样拒绝，不豁免**（`refuseScene` 在 `start`/`startAll` 入队前调用，不看 kind）；**场景合规时不拒**——项目包把工程的 `film.html` 整份带走，段落不丢，没有可拒的东西。2026-12-09 主对话按用户授权拍板（独立复核 #2 的口径-1）：**不改实现，改口径措辞**；若日后要「超限时也放行 project」，改 `refuseScene` 的调用点一行即可。
 - 预览 API `timeline.preview(id, overrides)` 只能带列表、不能带新 section → 面板无法预览「场景图层本身的改动」；本轮只做 `standsInFor` 守卫，不扩 API（面板里程碑的遗留项）。
 - `studio/ui/src/lib/dropped-overrides.ts` 不认识 `data-graphic-scene`：Agent 整份重写 `film.html` 时可能静默丢掉整段。
 - `exportSteps` 的 step 是该条目自己的 CSS（同属性的 step 不合并）；接 ffmpeg 步骤导出时须按 `appearanceCss` 的方式合并。
