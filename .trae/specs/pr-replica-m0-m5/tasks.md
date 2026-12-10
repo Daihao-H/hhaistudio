@@ -322,8 +322,8 @@
     1. `unset NODE_OPTIONS; cd /d/HHAiStudio/packages/openfilm; /d/HHAiStudio/tools/node/node.exe --test --test-concurrency=1 studio/ui/src/lib/workspace/preset-layout.test.ts studio/ui/src/components/WorkspacePresets.test.ts` → **exit 0**，tests 16 / pass 16 / fail 0 / skipped 0（`M2-5-tests-20261206.log`）。
     2. `unset NODE_OPTIONS; cd /d/HHAiStudio/packages/openfilm; /d/HHAiStudio/tools/node/node.exe --test --test-concurrency=1 studio/ui/src/lib/panels/registry.test.ts studio/ui/src/lib/workspaces.test.ts studio/ui/src/lib/workspace-dock.test.ts studio/ui/src/lib/workspace-preview.test.ts studio/ui/src/lib/workspace-resources.test.ts studio/ui/src/lib/keymap.test.ts` → **exit 0**，tests 58 / pass 58 / fail 0 / skipped 0（`M2-5-regression-20261206.log`）。
     3. `unset NODE_OPTIONS; cd /d/HHAiStudio/packages/openfilm; /d/HHAiStudio/tools/node/node.exe --test --test-concurrency=1 --test-timeout=600000 studio/ui/src/editor/*.test.ts studio/ui/src/lib/*.test.ts studio/ui/src/lib/chart/*.test.ts studio/ui/src/lib/effects/*.test.ts studio/ui/src/lib/timeline/*.test.ts studio/ui/src/lib/animation/*.test.ts studio/ui/src/lib/panels/*.test.ts studio/ui/src/lib/graphics/*.test.ts studio/ui/src/lib/workspace/*.test.ts studio/ui/src/components/*.test.ts studio/ui/src/components/library/sfx/lib/*.test.ts` → **exit 0**，tests 1851 / pass 1851 / fail 0 / skipped 0、54 suites（`M2-5-ui-tests-20261206.log`）。测试前按要求清空 `NODE_OPTIONS`，未注入 shim。
-    4. `export PATH="/d/HHAiStudio/tools/node:/d/HHAiStudio/apps/desktop/.release/shim:/c/Users/Administrator/AppData/Roaming/npm:$PATH"; export NODE_OPTIONS="--require D:/HHAiStudio/apps/desktop/.release/shim/shim.cjs"; cd /d/HHAiStudio; node /c/Users/Administrator/AppData/Roaming/npm/node_modules/pnpm/bin/pnpm.cjs --filter hhai-studio typecheck` → **exit 0**（`M2-5-typecheck-20261206.log`）。
-    5. 同 4 的环境，`node /c/Users/Administrator/AppData/Roaming/npm/node_modules/pnpm/bin/pnpm.cjs --filter hhai-studio exec tsc -p tsconfig.tests.tmp.json` → **exit 0**（`M2-5-test-tsc-20261206.log`）；临时 `tsconfig.tests.tmp.json` 已删除且未提交。
+    4. `export PATH="/d/HHAiStudio/tools/node:/d/HHAiStudio/apps/desktop/.release/shim:/c/Users/user/AppData/Roaming/npm:$PATH"; export NODE_OPTIONS="--require D:/HHAiStudio/apps/desktop/.release/shim/shim.cjs"; cd /d/HHAiStudio; node /c/Users/user/AppData/Roaming/npm/node_modules/pnpm/bin/pnpm.cjs --filter hhai-studio typecheck` → **exit 0**（`M2-5-typecheck-20261206.log`）。
+    5. 同 4 的环境，`node /c/Users/user/AppData/Roaming/npm/node_modules/pnpm/bin/pnpm.cjs --filter hhai-studio exec tsc -p tsconfig.tests.tmp.json` → **exit 0**（`M2-5-test-tsc-20261206.log`）；临时 `tsconfig.tests.tmp.json` 已删除且未提交。
     6. `git diff --check` → **exit 0**。
   - 未覆盖：TR-M2-5.2 布局可用性 rubric（阈值 ≥4）**待 Q-M2 独立走查七类工作区并截图评分**，实现者不自评；Effects/Color 因 `PAGE_PROFILES.edit.allowedPanels` 不含 scopes，未在这两页显示 scopes（见偏离）；实际拖拽/缩放后的视觉比例与浮动面板由 Q-M2 走查，本次仅做逻辑与源码接线测试；包级 `pnpm --filter hhai-studio test` 含耗时 server 用例未在本任务运行，不伪造通过。
   - 偏离：M0-3 预设数据中 Effects 与 Color 在 `basePage: 'edit'` 上放了 `scopes`，而既有 `PAGE_PROFILES.edit.allowedPanels` 明确不含 scopes（将其加入会破坏既有 dock 测试锁定的四页面板清单与默认树）；为让页面白名单真正生效，只把这两处叶节点改为 Edit 允许的 `library`，预设 id、结构、比例与其余面板不变。
@@ -350,8 +350,8 @@
     1. `unset NODE_OPTIONS; cd /d/HHAiStudio/packages/openfilm; /d/HHAiStudio/tools/node/node.exe --test --test-concurrency=1 studio/ui/src/lib/effects/catalog-transitions.test.ts studio/ui/src/lib/effects/catalog-bins.test.ts studio/ui/src/lib/effects/catalog-drag.test.ts studio/ui/src/components/EffectCatalogGroups.test.ts` → **exit 0**，tests 25 / pass 25 / fail 0 / skipped 0（`M2-6-tests-20261206.log`）。
     2. `unset NODE_OPTIONS; cd /d/HHAiStudio/packages/openfilm; /d/HHAiStudio/tools/node/node.exe --test --test-concurrency=1 studio/ui/src/lib/effects/catalog.test.ts studio/ui/src/lib/effects/catalog-prefs.test.ts studio/ui/src/lib/effects/registry.test.ts studio/ui/src/lib/timeline/transition-edit.test.ts studio/ui/src/components/TransitionPoint.test.ts studio/ui/src/lib/keymap.test.ts` → **exit 0**，tests 57 / pass 57 / fail 0 / skipped 0（`M2-6-regression-20261206.log`）。
     3. `unset NODE_OPTIONS; cd /d/HHAiStudio/packages/openfilm; /d/HHAiStudio/tools/node/node.exe --test --test-concurrency=1 --test-timeout=600000 studio/ui/src/editor/*.test.ts studio/ui/src/lib/*.test.ts studio/ui/src/lib/chart/*.test.ts studio/ui/src/lib/effects/*.test.ts studio/ui/src/lib/timeline/*.test.ts studio/ui/src/lib/animation/*.test.ts studio/ui/src/lib/panels/*.test.ts studio/ui/src/lib/graphics/*.test.ts studio/ui/src/lib/workspace/*.test.ts studio/ui/src/components/*.test.ts studio/ui/src/components/library/sfx/lib/*.test.ts` → **exit 0**，tests 1876 / pass 1876 / fail 0 / skipped 0、54 suites（`M2-6-ui-tests-20261206.log`，较 M2-5 的 1851 增 25 项，即本任务新增用例）。
-    4. `export PATH="/d/HHAiStudio/tools/node:/d/HHAiStudio/apps/desktop/.release/shim:/c/Users/Administrator/AppData/Roaming/npm:$PATH"; export NODE_OPTIONS="--require D:/HHAiStudio/apps/desktop/.release/shim/shim.cjs"; cd /d/HHAiStudio; node /c/Users/Administrator/AppData/Roaming/npm/node_modules/pnpm/bin/pnpm.cjs --filter hhai-studio typecheck` → **exit 0**（`M2-6-typecheck-20261206.log`，`tsc -p studio/server && tsc -p studio/ui`）。
-    5. 同 4 的环境，`node /c/Users/Administrator/AppData/Roaming/npm/node_modules/pnpm/bin/pnpm.cjs --filter hhai-studio exec tsc -p tsconfig.tests.tmp.json` → **exit 0**（`M2-6-test-tsc-20261206.log`；`studio/ui/tsconfig.json` 排除 `*.test.ts`，故用临时配置单独检查四个新测试文件，检查后已删除且未提交）。
+    4. `export PATH="/d/HHAiStudio/tools/node:/d/HHAiStudio/apps/desktop/.release/shim:/c/Users/user/AppData/Roaming/npm:$PATH"; export NODE_OPTIONS="--require D:/HHAiStudio/apps/desktop/.release/shim/shim.cjs"; cd /d/HHAiStudio; node /c/Users/user/AppData/Roaming/npm/node_modules/pnpm/bin/pnpm.cjs --filter hhai-studio typecheck` → **exit 0**（`M2-6-typecheck-20261206.log`，`tsc -p studio/server && tsc -p studio/ui`）。
+    5. 同 4 的环境，`node /c/Users/user/AppData/Roaming/npm/node_modules/pnpm/bin/pnpm.cjs --filter hhai-studio exec tsc -p tsconfig.tests.tmp.json` → **exit 0**（`M2-6-test-tsc-20261206.log`；`studio/ui/tsconfig.json` 排除 `*.test.ts`，故用临时配置单独检查四个新测试文件，检查后已删除且未提交）。
     6. `git diff --check` → **exit 0**。
   - 未覆盖：包级 `pnpm --filter hhai-studio test` 含耗时 server 用例，未在本任务运行，不伪造通过；过渡卡片的「本片已用 N 处」只做只读展示，真正的过渡写入仍只经时间轴（剪切点菜单与本次的拖放）；自定义箱未提供改名入口（`renameCatalogBin` 已有且被测试覆盖，界面只做新建/选择/删除/装箱），避免在 318px 弹层里塞输入框。
   - 偏离：① `CATEGORY_ORDER` 未加入过渡（既有断言锁死九项与 `categoryCounts` 键集），过渡作为并列分组实现，视觉与交互上仍是「与效果分组并列」；② 「全部」tab 的计数保持为效果卡数（既有断言锁定该表达式），过渡 tab 自带计数，避免为改一个计数去改已锁定的测试；③ 时间轴的剪切点落点复用片段既有的 `onDragOver`/`onDrop` + `cutNear`（空白剪切点没有自己的元素），而不是新增一个覆盖层；④ 过渡卡片 `tabIndex={-1}`（只有拖拽、没有按下动作，避免键盘陷阱），与时间轴过渡标记一致，方向键行走仍可达、星标仍可 Tab 到；⑤ 卡片清单不含 `move`/`fade-in`/`fade-out`（裸 move 需要素材库预设，边缘淡入淡出属于单个片段而非剪切点，时间轴自己的菜单对 `move` 也是禁用）。
@@ -1247,10 +1247,10 @@
   - **新增测试的独立 tsc**：临时 `tsconfig.tests.tmp.json`（`extends` `studio/ui/tsconfig.json`，未放宽 `strict`/`noUnusedLocals`/`noUnusedParameters`）对 `undo-audit.ts` + `undo-audit.test.ts` **exit 0**，跑完已移出仓库。新测试位于既有 `scripts.test` glob `studio/ui/src/lib/*.test.ts` 内，`package.json` 未增删。
   - **权威三件套（附录 A 口径，`packages/openfilm` 下，清空 `NODE_OPTIONS`，仓库自带 node v22.23.5）**：
     - **① UI 全量**：**301 文件 / tests 2607 / pass 2607 / fail 0 / skipped 0 / exit 0**。日志 `apps/desktop/.release/artifacts/m5-2-ui-tests-20261210.log`。
-    - **② 服务端全量**（`src` / `scripts` / `studio/server` / `studio/server/providers`）：**218 文件 / tests 2143 / pass 2114 / fail 0 / skipped 29 / exit 0**。日志 `apps/desktop/.release/artifacts/m5-2-server-tests-20261210.log`。既有偶发项（`exports.test.mjs:299`、`look.test.mjs`）本轮**未出现**，无需单独重跑判定。
+    - **② 服务端全量**（`src` / `scripts` / `studio/server` / `studio/server/providers`）：**218 个文件参数（`studio/server/providers` 被重复列出，磁盘唯一文件 206）/ tests 2143 / pass 2114 / fail 0 / skipped 29 / exit 0**。日志 `apps/desktop/.release/artifacts/m5-2-server-tests-20261210.log`。既有偶发项（`exports.test.mjs:299`、`look.test.mjs`）本轮**未出现**，无需单独重跑判定。
     - **③ 两条 tsc**：`tsc -p studio/server` **exit 0**（`apps/desktop/.release/artifacts/m5-2-tsc-server-20261210.log`）、`tsc -p studio/ui` **exit 0**（`apps/desktop/.release/artifacts/m5-2-tsc-ui-20261210.log`）。
   - **提交**：本地提交 + `.changeset/m5-2-undo-audit.md`（`hhai-studio: patch`）；不 push、不使用 `git add -A`。
-  - **独立复核**：全新上下文子 Agent 只读复核，报告 `apps/desktop/.release/artifacts/m5-2-review-20261210.md`，通过标准 **阻断项 = 0**。
+  - **独立复核**：全新上下文子 Agent 只读复核，报告 `apps/desktop/.release/artifacts/m5-2-review-20261210.md`，**总判 PASS：阻断 0 / 重要 0 / 轻微 0 / 应修（文档级）3 / 观察 6**，通过标准 **阻断项 = 0**。
 
 ## Task M5-3: 预览/导出不丢参审计
 - **Status**: `completed`
@@ -1262,7 +1262,7 @@
 - **Test Requirements**:
   - `rule` TR-M5-3.1: 所有新增可调参数均有导出步骤或同一 i18n key 的不支持原因；审计无“未检查”项，无静默丢弃。
 - **Completion Evidence**（2026-12-10，主目录 `D:\HHAiStudio` 的 `master`，未新建分支）:
-  - **审计清单（机器可读，测试强制执行）**：`packages/openfilm/studio/ui/src/lib/effects/export-audit.ts` 的 `paramExportAudit()` 从注册表展开，**25 个效果 / 82 个参数，每个参数一行**，字段 `effectId`、`key`、`carrier`（`preview-css` 或 `none`）、`adapter`（`ffmpeg` / `css-baked` / `none`）；`carrier: 'none'` 必须带 `note`。其中 **76 个 `preview-css`**、**6 个 `none`**；按 ExportAdapter 声明计 **10 个 ffmpeg 步骤 / 70 个 css-baked / 2 个不导出（AI 抠像）**。审计只覆盖新增的效果链卡片；`fixed.*` 是片段自身字段（`box`/`style`/`speed`/`volume`/`channelVolume`/`panner`），由 film.html 与渲染器携带，不属于 `ParamSpec`/`PreviewAdapter`/`ExportAdapter` 链路口径（既有 `fixed-mapping.test.ts` 覆盖），未纳入本清单。
+  - **审计清单（机器可读，测试强制执行）**：`packages/openfilm/studio/ui/src/lib/effects/export-audit.ts` 的 `paramExportAudit()` 从注册表展开，**25 个效果 / 82 个参数，每个参数一行**，字段 `effectId`、`key`、`carrier`（`preview-css` 或 `none`）、`adapter`（`ffmpeg` / `css-baked` / `none`）；`carrier: 'none'` 必须带 `note`。其中 **76 个 `preview-css`**、**6 个 `none`**；按 ExportAdapter 声明计 **10 个参数挂在 ffmpeg 效果下（9 个效果）/ 70 个参数挂在 css-baked 效果下（15 个效果）/ 2 个参数不导出（AI 抠像，1 个效果）**（此处是参数口径，不是效果或 ffmpeg step 数）。审计只覆盖新增的效果链卡片；`fixed.*` 是片段自身字段（`box`/`style`/`speed`/`volume`/`channelVolume`/`panner`），由 film.html 与渲染器携带，不属于 `ParamSpec`/`PreviewAdapter`/`ExportAdapter` 链路口径（既有 `fixed-mapping.test.ts` 覆盖），未纳入本清单。
   - **“导出步骤”的口径**：真实渲染器只消费 `fxCssForFilm` 烘焙的 CSS（`composeFxCss` → 片段 `el.style`），不消费 ffmpeg `ExportStep` 列表；因此 `preview-css` 表示“参数改变了导出帧所烘焙的同一份 CSS”，`adapter` 列另行记录效果声明的 ffmpeg/css-baked 能力。逐参数行为由测试实际调用 `composeFxCss`，不是读注释或猜。
   - **6 个显式不支持项（均非静默）**：`color.hsl.hueWidth`、`color.hsl.hueSoft` → `effects.color.hsl.mappingNote`（平面投影沿目标色相方向读取，色相距离恒为 0，宽度/软边无法收窄预览画面；卡片显示该键）；`color.hsl.denoiseLuma`、`color.hsl.denoiseChroma` → `effects.color.hsl.denoisePreviewNote`（CSS 烘焙预览不重现，ffmpeg 计划串仅作参考携带 hqdn3d，当前导出不应用）；`ai.cutout.threshold`、`ai.cutout.feather` → `effects.export.note.aiCutout`（抠像需 matting 服务，导出任务在托盘与日志中报告同一键）。
   - **测试**：`packages/openfilm/studio/ui/src/lib/effects/export-audit.test.ts`（**5 tests / 5 pass / 0 fail**）。断言：① 清单与注册表非 fixed 参数的集合/数量逐项相等（无未检查、无多余）；② 每个 `preview-css` 参数在非中性基线上实际改变 `composeFxCss` 的输出（76 个逐一跑真实合成器），每个 `none` 参数实际不改变输出且带 note；③ 不支持项只有上述 6 个、note 键三种；④ `adapter` 与 `hasFfmpegMapping`/`def.export.baked`/`unsupportedReasonOf` 一致；⑤ 三个 note 键在 en/es/ja/ko/zh-CN 五语均可解析，且卡片/导出托盘确实引用（源码断言）。同目录定向全跑 **393/393**。
@@ -1273,7 +1273,7 @@
     - **② 服务端全量**（`src` / `scripts` / `studio/server` / `studio/server/providers`）：**218 文件参数（providers 重复列出，去重 206）/ tests 2143 / pass 2114 / fail 0 / skipped 29 / exit 0**。日志 `apps/desktop/.release/artifacts/m5-3-server-full-20261210.log`。既有偶发项（`exports.test.mjs:299`、`look.test.mjs`）本轮**未出现**，无需单独重跑判定。
     - **③ 两条 tsc**：`tsc -p studio/server` **exit 0**（`apps/desktop/.release/artifacts/m5-3-tsc-server-20261210.log`）、`tsc -p studio/ui` **exit 0**（`apps/desktop/.release/artifacts/m5-3-tsc-ui-20261210.log`）。
   - **提交**：本地提交 + `.changeset/m5-3-param-audit.md`（`hhai-studio: patch`）；不 push、不使用 `git add -A`。
-  - **独立复核**：全新上下文子 Agent 只读复核，报告 `apps/desktop/.release/artifacts/m5-3-review-20261210.md`，通过标准 **阻断项 = 0**。
+  - **独立复核**：全新上下文子 Agent 只读复核，报告 `apps/desktop/.release/artifacts/m5-3-review-20261210.md`，**总判 PASS：阻断 0 / 重要 0 / 轻微 2 / 观察 5**，通过标准 **阻断项 = 0**。
 
 ## Task M5-4: 性能预算与代理降级
 - **Status**: `completed`
@@ -1301,6 +1301,7 @@
     - **③ 两条 tsc**：`tsc -p studio/server` **exit 0**（`m5-4-tsc-server-20261210.log`）、`tsc -p studio/ui` **exit 0**（`m5-4-tsc-ui-20261210.log`）。
   - **rubric `TR-M5-4.2` 自评 4/5（≥4）**：降级是自动的且在设置里明确写出原因与「恢复原预览参数」入口，效果不跳过、导出全分辨率，手动选择不被覆盖（对应 5 分的「反馈稳定且降级自动明确」）；未在弱机上实测逐帧稳定性（本机 12GB 显存不触发真实降级，走查以强制低内存档完成），故不给自己 5 分。
   - **提交**：本地提交 + `.changeset/m5-4-preview-budget.md`（`hhai-studio: patch`）；不 push、不使用 `git add -A`。`Q-M4-②` 与 `Q-M4` 的 `pending` 状态不变。
+  - **独立复核（2026-12-10，全新上下文子 Agent、只读）**：报告 `apps/desktop/.release/artifacts/m5-4-review-20261210.md`，**总判 PASS：阻断 0 / 应修 2 / 观察 3**。S-1（tsc 日志缺失或内容与文字不一致）已由补跑的两份 0 字节日志消除；S-2（测量脚本 `effectsKept` 为同参恒真检查）登记为债务，不影响预算判定与功能；O-1～O-3 为预热窗口、旧手动分辨率无标记、再启用入口可见性三项观察。
 
 ## Task M5-5: 三套快捷键与自定义持久化
 - **Status**: `completed`
@@ -1397,3 +1398,133 @@
 - **Test Requirements**:
   - `rule` TR-Q-M5.1: 测试/构建/启动命令与结果可复核，安装包版本、SHA256、签名者和产物路径记录完整。
   - `rule` TR-Q-M5.2: 无阻断冲突、敏感文件或未登记范围变更；Git 提交与工作区状态如实记录，不 push。
+  - **Completion Evidence（阶段 3 部分，2026-12-10）**：见文末「阶段 3 收口核对与债务登记（2026-12-10）」；打包/签名/隔离启动/健康检查属阶段 4，未执行，`Q-M5` 保持 `pending`。
+
+---
+
+## 阶段 3 收口核对与债务登记（2026-12-10）
+
+> 范围：只核对阶段 3（S3-1…S3-8）。`Q-M4` 保持 `pending`；`M5-0` 保持 `in_progress`；`Q-M5` 保持 `pending`（打包/签名/隔离启动/健康检查属阶段 4）。核对基线 `58d34a4`；M5-1…M5-7 各有独立复核报告且阻断 0。阶段 3 独立复核报告：`apps/desktop/.release/artifacts/final-qa-1.0.13-20261210.md`，**总判 FAIL（阻断 2 / 重要 5 / 轻微 3 / 观察 4）**。
+
+### 3-A 阶段 3 退出条件
+
+| 步骤 | 通过标准 | 结论 | 证据 |
+|---|---|---|---|
+| S3-1 旧工程迁移 | 三件套无新增失败；独立复核阻断 0；逐 fixture 升级、再迁移不变、快照、不自动迁移 | **PASS** | `m5-1-review-20261209.md`；`migrate.test.ts` 7/7；`stage3-tr-targeted-20261210.log` |
+| S3-2 撤销/重做覆盖 | 独立复核阻断 0；未覆盖项必须明说；undo/redo 真实路径断言 | **PASS** | `m5-2-review-20261210.md`（阻断 0 / 应修 3 文档级 / 观察 6）；`undo-audit.test.ts` 86/86 |
+| S3-3 效果导出映射 | 独立复核阻断 0；未覆盖项不得默认成功；三类 unsupported 同一 i18n key | **PASS** | `m5-3-review-20261210.md`（阻断 0 / 轻微 2 / 观察 5）；`export-audit.test.ts` 5/5 |
+| S3-4 预览降级 | 独立复核阻断 0；TR-M5-4.1 与 TR-M5-4.2（≥4）成立；导出仍全分辨率 | **PASS** | `m5-4-review-20261210.md`（阻断 0 / 应修 2 / 观察 3）；定向 13/13；`stage3-m5-4-measure-20261210.log` |
+| S3-5 快捷键 | 独立复核阻断 0；三套方案无遗漏；自定义保存/恢复/冲突破坏有测试 | **PASS** | `m5-5-review-20261210.md`（阻断 0 / 轻微 1 / 观察 4）；定向 38/38 |
+| S3-6 效果首批 | 独立复核阻断 0；首批清单明确；每个效果四件事；不得声称全部滤镜完成 | **PASS** | `m5-6-review-20261210.md`（阻断 0 / 观察 1）；`families.test.ts` 12/12 + `FamilyPreview.render.test.ts` 8/8 |
+| S3-7 轨道通道 | 独立复核阻断 0；文档与实现一致；明确「未实现」 | **PASS** | `m5-7-review-20261210.md`（阻断 0 / 轻微 1 / 观察 3）；`track-channels.test.ts` 5/5 |
+| S3-8 最终 QA | 三件套 + E2E + 仓库门禁 + 未执行项 + 独立复核阻断 0 | **FAIL（阻断 2）** | 三件套、tsc、typecheck、check:pack、audit（无 secret）通过；**UI E2E 两次全量均红；独立复核确认 54/60/73/75 单文件稳定失败（非环境偶发），且原「逐名重跑」日志为 `1..0`（0 用例执行）**。独立复核报告 `final-qa-1.0.13-20261210.md` 判 **FAIL（阻断 2 / 重要 5 / 轻微 3 / 观察 4）**。见 3-B、3-D、3-E |
+
+### 3-A2 TR 逐条
+
+| 编号 | 结论 | 证据 |
+|---|---|---|
+| TR-M5-1.1 | **PASS** | `migrate.test.ts` 7/7；v0/v1 升级、再迁移不变、快照字面量、入参不可变、未知版本抛错 |
+| TR-M5-2.1 | **PASS** | `undo-audit.test.ts` 86/86；85 项清单、真实 undo/redo、DG-1…DG-9 保护 |
+| TR-M5-3.1 | **PASS** | `export-audit.test.ts` 5/5；25 效果 / 82 参数；6 个 none 项带同一 i18n key 的三类 note |
+| TR-M5-4.1 | **PASS（证据有一处恒真）** | `measure-preview-budget.mjs` 按预算判 PASS；`export-spec.test.ts` 断言导出全分辨率；`effectsKept` 同参恒真已登记债务 |
+| TR-M5-4.2（rubric ≥4） | **PASS** | 自评 4/5；强制低内存档走查；真实低配机未复测（未执行项） |
+| TR-M5-5.1 | **PASS** | `keymap-audit.test.ts` 10/10、定向 38/38；12 动作 × 3 方案 × 2 平台 |
+| TR-M5-6.1 | **PASS** | `families.test.ts` 12/12 + `FamilyPreview.render.test.ts` 8/8；首批 7 个效果；未交付候选有原因码 |
+| TR-M5-7.1 | **PASS** | `track-channels.test.ts` 5/5；通道键序/kind/clipId/逐点值往返；三处文档明写未实现 |
+| TR-Q-M5.1 | **部分成立 / 阶段 4 未执行** | 测试/构建命令可复核；安装包版本、SHA256、签名者、产物路径属阶段 4，未执行、未伪造 |
+| TR-Q-M5.2 | **FAIL（不可完全证明）** | 未 push、无阻断冲突、非 M5 提交已登记；但 `audit:public` 的 secret 扫描未执行（无 gitleaks），E2E/`pnpm test` 门禁未绿 |
+
+### 3-B 本次权威运行记录
+
+| 项目 | 口径 | 结果 | 日志 |
+|---|---|---|---|
+| UI 全量 | `studio/ui/src/**/*.test.ts`，`--test-concurrency=1 --test-timeout=600000` | **PASS**：308 文件 / 2495 顶层 / tests 2658 / pass 2658 / fail 0 / skipped 0 / exit 0（178s） | `stage3-ui-full-20261210.log` |
+| 服务端全量 | `src` / `scripts` / `studio/server`（递归，含 `ai`、`providers`）`*.test.mjs`，208 唯一文件 | **PASS（1 偶发）**：tests 2155 / pass 2125 / fail 1 / skipped 29 / exit 1（1577s）；失败为 `look.test.mjs` 已知偶发截图协议错误，按名重跑 **1/1 PASS** | `stage3-server-full-20261210.log`、`stage3-look-rerun-20261210.log` |
+| tsc ×2 | `node node_modules/typescript/bin/tsc -p studio/server`、`-p studio/ui` | **PASS**：两份日志均 `EXIT=0` | `stage3-tsc-server-20261210.log`、`stage3-tsc-ui-20261210.log` |
+| 定向 TR 测试 | M5-1…M5-7 的 TR 对应文件 | **PASS**：174/174 / fail 0 / skipped 0 | `stage3-tr-targeted-20261210.log` |
+| UI E2E | `pnpm --filter hhai-studio run test:e2e`（多语言临时产物） | **FAIL**：首轮 tests 79 / pass 68 / fail 4 / cancelled 1 / skipped 6；次轮 tests 79 / pass 67 / fail 5 / cancelled 1 / skipped 6。两轮并集 7 个不同用例（12/18/54/60/66/73/75）；独立复核用单文件复跑确认 **54/60/73/75 稳定失败**；原逐名重跑日志均为 `1..0`，未执行任何用例，不能作为通过证据 | `stage3-e2e-20261210.log`、`stage3-e2e-20261210-r2.log`、`stage3-e2e-rerun-*.log`、`final-qa-1.0.13-20261210.md` |
+| `pnpm typecheck` | 根 `pnpm typecheck` | **PASS**：`EXIT=0` | `stage3-repo-typecheck-20261210.log` |
+| `pnpm test` | 根 `pnpm test` | **未通过（exit 1）**：tests 4796 / pass 4761 / fail 0 / cancelled 6 / skipped 29（2003s）；6 个 cancelled 为长跑超时，逐名重跑 **6/6 PASS**，但门禁本身未绿，不能写成 PASS | `stage3-repo-test-20261210.log`、`stage3-repo-test-rerun-20261210.log` |
+| `pnpm check:pack` | 根 `pnpm check:pack`（系统 npm 提供 `prepare`） | **PASS**：`EXIT=0`，输出「The packages hold what they should.」 | `stage3-check-pack-20261210-r2.log` |
+| `audit:public` | `node scripts/audit-public.mjs --no-secrets` | **PASS（secret 未扫）**：private 0 / path 0 / deps 0 / cjk 7440 warning；`EXIT=0`。`gitleaks` 未安装，secret 扫描未执行 | `stage3-audit-public-nosecrets-20261210-r2.log` |
+| M5-4 预算测量 | `node scripts/measure-preview-budget.mjs` | **PASS**：`effectsKept: true`；脚本 `plain`/`withPlan` 同参的恒真检查已登记债务 | `stage3-m5-4-measure-20261210.log` |
+
+### 3-C 轻微/观察项欠账表
+
+> 处置标签：`本阶段修`（本次改动）、`后续债务`（登记）、`已失效`（不再构成未处理风险，细分见说明：已修/已补证/已登记/不再适用）、`需用户裁定`。
+
+| 来源 | 级别 | 项 | 处置 | 说明 |
+|---|---|---|---|---|
+| M5-1 | 轻微-1 | `tsc -p studio/ui` 不覆盖测试文件 | 已补证 | 已补 `m5-1-tests-tsc.log`（exit 0） |
+| M5-1 | 轻微-2 | 版本 2 分支未校验段的通道版本/契约 | **后续债务（接生产前必修）** | `readSceneSection` 只要求 `layers`；当前无生产调用方，接生产前优先补校验 |
+| M5-1 | 轻微-3 | 版本 1 把缺省 `version` 当 `SCENE_VERSION` | 后续债务 | API 语义风险，补严格拒绝 |
+| M5-1 | 轻微-4 | 快照覆盖缺口（非名字 attrs/styleRef/隐藏锁定/模板绑定） | 后续债务 | 测试补充 |
+| M5-1 | 观察-1 | 返回值浅拷贝 | 后续债务 | 接生产前处理 |
+| M5-1 | 观察-2 | 再迁移的直通成分 | 后续债务 | 补 `writeScene` 往返探针 |
+| M5-1 | 观察-3 | v1 fixture 由 v0 自构造 | 后续债务 | 补独立真实 M4 样本 |
+| M5-1 | 观察-4 | tasks.md 未登记 | 已失效 | 本节点登记 |
+| M5-1 | 观察-5 | 固定效果/晕影不在该函数覆盖 | 已失效 | 与 S3-1 范围一致；M3-7/M2-3 已覆盖 |
+| M5-1 | 观察-6 | `readSceneFile` 未导出 | 已失效 | API 面未扩大，无需处理 |
+| M5-2 | 应修-1 | TL-30/31/32 用局部闭包模拟「另一文件」 | 后续债务 | 文档级；行为有源码接线 |
+| M5-2 | 应修-2 | DG-7 producer 写成 `pushStep` 冲突判定 | 后续债务 | 实际丢弃在 `use-film` 的 dropStep；文档级 |
+| M5-2 | 应修-3 | 「218 文件」是参数个数，磁盘唯一 206 | **本阶段修** | tasks.md 已改为「218 参数 / 唯一 206」 |
+| M5-2 | 观察-1 | ops 来源表述略强于实现 | 后续债务 | 文档措辞 |
+| M5-2 | 观察-2 | `set`/`fields` 未直接 roundtrip | 后续债务 | 机制覆盖 |
+| M5-2 | 观察-3 | 同类机制别名无专行 | 后续债务 | 口径不齐 |
+| M5-2 | 观察-4 | LY-4 只断言 overrides 未断言 props | 后续债务 | 组合未断言 |
+| M5-2 | 观察-5 | UI glob 未含 `components/scopes`、`components/audio-node` | 后续债务 | 覆盖缺口，需评估扩 glob |
+| M5-2 | 观察-6 | 空日志不能证明 exit 0 | 已失效 | 本次日志均带 `EXIT=` |
+| M5-3 | 轻微-1 | es/ja/ko `effects.export.notes` 托盘汇总句缺失 | 后续债务 | 既有缺口，回退英文；后续补三语 |
+| M5-3 | 轻微-2 | 证据把「10 个参数」写成「10 个 ffmpeg steps」 | **本阶段修** | tasks.md 已改为参数/效果口径（9/15/1） |
+| M5-3 | 观察-1 | `fixed.*` 被排除 | 已失效 | 理由成立，`fixed-mapping.test` 覆盖 |
+| M5-3 | 观察-2 | carrier 只断言存在性 | 已失效 | TR 满足；无需处理 |
+| M5-3 | 观察-3 | 日志不打印文件名 | 已失效 | 文件数由文件系统统计；无需处理 |
+| M5-3 | 观察-4 | M5-2 提交曾 amend | **需用户裁定** | 见 3-E；违反 §0.3 红线 8 |
+| M5-3 | 观察-5 | AI 抠像卡片只显示通用标记 | 后续债务 | UI 小改进 |
+| M5-4 | 应修-1 | tsc 日志缺失/内容与文字不一致 | 已补证 | 阶段 3 两份 tsc 日志已落盘（`EXIT=0`）；M5-4 两份 0 字节日志本身不足以证明 exit 0 |
+| M5-4 | 应修-2 | 测量脚本 `effectsKept` 是同参恒真检查 | **后续债务** | 证据工具缺陷；不影响预算判定与功能 |
+| M5-4 | 观察-1 | 预热窗口内的瞬态 | 后续债务 | 观察 |
+| M5-4 | 观察-2 | 旧手动分辨率无用户标记 | 后续债务 | 无害 |
+| M5-4 | 观察-3 | 再启用入口仅 overBudget 可见 | 已失效 | 无降级时无实际影响；无需处理 |
+| M5-5 | 轻微-1 | tasks.md 指针 `ok 1216` 应为 `ok 1214` | 已失效 | 已修正 |
+| M5-5 | 观察-1 | 独立测试 tsc 输出未留档 | 后续债务 | 建议落 artifacts |
+| M5-5 | 观察-2 | `toggle-magnet` 冗余 | 已失效 | 意图明确；无需处理 |
+| M5-5 | 观察-3 | 重复断言 | 已失效 | 风格问题；无需处理 |
+| M5-5 | 观察-4 | 基线 commit 说明 | 已失效 | 本节点记录基线 |
+| M5-6 | 观察-1 | 提交行仍是计划 | 已失效 | `8c03358` 已提交 |
+| M5-7 | 轻微-1 | README/MANUAL 的 fx 引用错误 | 已失效 | `58d34a4` 已修正 |
+| M5-7 | 观察-1 | 报告待登记 | 已失效 | 已登记 |
+| M5-7 | 观察-2 | tsc 不覆盖测试 | 已失效 | 独立严格 CLI exit 0 |
+| M5-7 | 观察-3 | writer null 类型的必要性 | 已失效 | 测试同时用真实 channels；无需处理 |
+
+### 3-D 未执行项
+
+- **UI E2E 全绿**：两次全量均红；独立复核确认 54/60/73/75 单文件稳定失败，原逐名重跑日志为 `1..0`（0 用例执行），不能按环境性偶发登记。**S3-8 未通过**；需修复/定位 54/60/73/75（并复核 12/18/66）后重跑全量至 0 fail / 0 cancelled。
+- **`pnpm test` 全绿**：exit 1，6 个 cancelled（长跑超时）；逐名重跑 6/6 通过，但门禁本身未绿，需在干净环境复跑一次。
+- **S3-8 独立复核**：已执行，报告 `final-qa-1.0.13-20261210.md`，总判 **FAIL（阻断 2 / 重要 5 / 轻微 3 / 观察 4）**；阶段 4 暂缓。
+- **`audit:public` 的 secret 扫描**：本机无 `gitleaks`，只跑了 `--no-secrets`；非 secret 检查全部为 0。
+- **阶段 4 项**：标准 release 构建、签名状态核验、隔离启动、健康检查、安装包版本/SHA256/签名者/产物路径。
+- **人工安装与真实付费生成 QA**：未执行。
+- **低配机 5 分评分**：只在 12GB / RTX 2060 上用强制低内存档走查，未在真实低配机复测。
+- **push**：按任务书不 push；`master` 比 `origin/master` 多 156 个提交。
+
+### 3-E 过程偏差与需用户裁定
+
+1. **M5-2 提交曾 amend（违反 §0.3 红线 8）**：`git reflog` 显示 `fcba121` 由 `484d6ca` amend 而来，`c7a6cf2`/`756cd5c`/`5f72ff6`/`484d6ca` 共 4 次 amend。历史已在本地 `master`，未 push；在不改写历史（同样被禁止）的前提下无法还原。**需用户裁定**：接受该历史继续，或按任务书重做 M5-2 提交。功能验收（TR-M5-2.1、独立复核阻断 0）不受影响。
+2. **非 M5 提交**：`42491a3`（项目导出目录）、`3590be0`（恢复被误清的 agent cursor）、`20f720a`（恢复时间线框选与 Ctrl 声音搜索）在 M5-4 与 M5-5 之间进入 `master`，各有 changeset。它们不扩大 M5 范围，已在本节点登记，避免 TR-Q-M5.2「未登记范围变更」。M5-5 的复核基线是 `20f720a`。
+3. **tasks.md 个人路径脱敏**：M2-5/M2-6 历史命令里的 `Users/Administrator` 已改为 `Users/user`，使 `audit:public` 的 private 检查归零；命令语义不变。
+4. **E2E 确定性失败（阻断 B-1）**：两次全量并集为 7 个用例（12/18/54/60/66/73/75）；独立复核用单文件复跑确认 **54/60/73/75 稳定失败**（color-key 的 `72000 !== 472164`、retiming 的 crossfade 断言、workspaces 的 73/75）；原「逐名重跑」7 份日志均为 `1..0`，未执行任何用例，不能作为通过证据。S3-8 不成立，阶段 3 不能收口为 PASS。
+5. **M5-4 清理另一会话未提交工作（重要 I-4）**：M5-4 证据自述把 5 个已跟踪文件 `git restore --source=HEAD`、删除 3 个未跟踪文件，后以 `3590be0` 恢复；与 §0.3 红线 10 的字面要求冲突，需用户确认没有有效工作丢失。
+6. **既往证据文本脱敏（轻微 M-1）**：M2-5/M2-6 的 `Users/Administrator` → `Users/user`，目的是让 `audit:public` 的 private 检查归零；需用户确认是否接受改写既往证据文本。
+
+### 3-F 独立复核发现摘要（详见 `final-qa-1.0.13-20261210.md`）
+
+- **阻断 B-1**：S3-8 的 UI E2E 门禁未通过；两次全量并集 7 个用例，独立复核确认 54/60/73/75 单文件稳定失败；原「逐名重跑」7 份日志为 `1..0`，未执行用例，不能作为通过证据。
+- **阻断 B-2**：M5-2 提交 4 次 amend，违反 §0.3 红线 8；任务书明文「违反即作废」，需用户裁定。
+- **重要 I-1**：3-B 原引用的两条阶段 3 tsc 日志不存在；本次已补跑落盘（`stage3-tsc-server-20261210.log` / `stage3-tsc-ui-20261210.log`，均 `EXIT=0`，8 字节）。
+- **重要 I-2**：`pnpm test` 实为 exit 1（6 cancelled），不能写成 PASS；已按「未通过」更正。
+- **重要 I-3**：`audit:public` 的 secret 扫描未执行（无 gitleaks），TR-Q-M5.2 的「无敏感文件」不能完全证明。
+- **重要 I-4**：M5-4 期间清理另一会话未提交工作，需用户确认无有效工作丢失（见 3-E-5）。
+- **重要 I-5**：3-A/3-B/3-D/3-E 原「6 个失败 / 环境性偶发 / 逐名重跑全过」描述错误；已更正为「7 个并集 / 4 个确定性 / 重跑空转」。
+- **轻微**：M-1 既往证据脱敏（见 3-E-6）；M-2 处置标签不统一（已加标签说明）；M-3 cjk 计数差 1（7439→7440，已改）。
+- **观察**：O-1 12/18/66 未复核；O-2 三笔非 M5 提交改变基线；O-3 E2E 失败与 M5 代码关联未定位；O-4 `m5-1-tsc.log` 为 0 字节。
