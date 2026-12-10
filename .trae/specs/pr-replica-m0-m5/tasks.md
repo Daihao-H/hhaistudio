@@ -1398,13 +1398,13 @@
 - **Test Requirements**:
   - `rule` TR-Q-M5.1: 测试/构建/启动命令与结果可复核，安装包版本、SHA256、签名者和产物路径记录完整。
   - `rule` TR-Q-M5.2: 无阻断冲突、敏感文件或未登记范围变更；Git 提交与工作区状态如实记录，不 push。
-  - **Completion Evidence（阶段 3 部分，2026-12-10）**：见文末「阶段 3 收口核对与债务登记（2026-12-10）」；打包/签名/隔离启动/健康检查属阶段 4，未执行，`Q-M5` 保持 `pending`。
+  - **Completion Evidence（阶段 3 部分，2026-12-10）**：见文末「阶段 3 收口核对与债务登记（2026-12-10）」。B-1 关闭后阶段 3 证据：UI E2E 单文件 tests 11 / pass 11 / fail 0 / cancelled 0 / skipped 0，全量两轮均 tests 79 / pass 73 / fail 0 / cancelled 0 / skipped 6 / `EXIT=0`（`stage3-e2e-fixed-single-20261210.log`、`stage3-e2e-fixed-r1-20261210.log`、`stage3-e2e-fixed-r2-20261210.log`）；根 `pnpm test` openfilm 4796/4767/0/0/29、shared 24/24、desktop 515/511/0/0/4、`EXIT=0`（`stage3-repo-test-fixed-20261210.log`）、`pnpm typecheck` `EXIT=0`（`stage3-repo-typecheck-fixed-20261210.log`）；独立复核 r2 阻断 0（`final-qa-1.0.13-20261210-r2.md`）。打包/签名/隔离启动/健康检查属阶段 4，未执行，`Q-M5` 保持 `pending`。
 
 ---
 
 ## 阶段 3 收口核对与债务登记（2026-12-10）
 
-> 范围：只核对阶段 3（S3-1…S3-8）。`Q-M4` 保持 `pending`；`M5-0` 保持 `in_progress`；`Q-M5` 保持 `pending`（打包/签名/隔离启动/健康检查属阶段 4）。核对基线 `58d34a4`；M5-1…M5-7 各有独立复核报告且阻断 0。阶段 3 独立复核报告：`apps/desktop/.release/artifacts/final-qa-1.0.13-20261210.md`，**总判 FAIL（阻断 2 / 重要 5 / 轻微 3 / 观察 4）**。
+> 范围：只核对阶段 3（S3-1…S3-8）。`Q-M4` 保持 `pending`；`M5-0` 保持 `in_progress`；`Q-M5` 保持 `pending`（打包/签名/隔离启动/健康检查属阶段 4）。核对基线 `58d34a4`；M5-1…M5-7 各有独立复核报告且阻断 0。阶段 3 首次独立复核报告：`apps/desktop/.release/artifacts/final-qa-1.0.13-20261210.md`，**总判 FAIL（阻断 2 / 重要 5 / 轻微 3 / 观察 4）**；B-1 修复后收口复核 `apps/desktop/.release/artifacts/final-qa-1.0.13-20261210-r2.md`，**总判 PASS（阻断 0）**。
 
 ### 3-A 阶段 3 退出条件
 
@@ -1417,7 +1417,7 @@
 | S3-5 快捷键 | 独立复核阻断 0；三套方案无遗漏；自定义保存/恢复/冲突破坏有测试 | **PASS** | `m5-5-review-20261210.md`（阻断 0 / 轻微 1 / 观察 4）；定向 38/38 |
 | S3-6 效果首批 | 独立复核阻断 0；首批清单明确；每个效果四件事；不得声称全部滤镜完成 | **PASS** | `m5-6-review-20261210.md`（阻断 0 / 观察 1）；`families.test.ts` 12/12 + `FamilyPreview.render.test.ts` 8/8 |
 | S3-7 轨道通道 | 独立复核阻断 0；文档与实现一致；明确「未实现」 | **PASS** | `m5-7-review-20261210.md`（阻断 0 / 轻微 1 / 观察 3）；`track-channels.test.ts` 5/5 |
-| S3-8 最终 QA | 三件套 + E2E + 仓库门禁 + 未执行项 + 独立复核阻断 0 | **FAIL（阻断 2）** | 三件套、tsc、typecheck、check:pack、audit（无 secret）通过；**UI E2E 两次全量均红；独立复核确认 54/60/73/75 单文件稳定失败（非环境偶发），且原「逐名重跑」日志为 `1..0`（0 用例执行）**。独立复核报告 `final-qa-1.0.13-20261210.md` 判 **FAIL（阻断 2 / 重要 5 / 轻微 3 / 观察 4）**。见 3-B、3-D、3-E |
+| S3-8 最终 QA | 三件套 + E2E + 仓库门禁 + 未执行项 + 独立复核阻断 0 | **PASS** | B-1 已关闭：测试侧确定性修复（提交 `3f828436c9a88e2e2f5a8601a89738a3c8c48bc0`）后，UI E2E 单文件 tests 11 / pass 11 / fail 0 / cancelled 0 / skipped 0，全量两轮均 tests 79 / pass 73 / fail 0 / cancelled 0 / skipped 6 / `EXIT=0`；根 `pnpm test` `EXIT=0` / cancelled 0，`pnpm typecheck` `EXIT=0`。独立复核 r2 报告 `final-qa-1.0.13-20261210-r2.md` 判 **PASS（阻断 0）**（前次 `final-qa-1.0.13-20261210.md` 的 B-1 阻断已消除）。见 3-B、3-E-4、3-F |
 
 ### 3-A2 TR 逐条
 
@@ -1442,9 +1442,9 @@
 | 服务端全量 | `src` / `scripts` / `studio/server`（递归，含 `ai`、`providers`）`*.test.mjs`，208 唯一文件 | **PASS（1 偶发）**：tests 2155 / pass 2125 / fail 1 / skipped 29 / exit 1（1577s）；失败为 `look.test.mjs` 已知偶发截图协议错误，按名重跑 **1/1 PASS** | `stage3-server-full-20261210.log`、`stage3-look-rerun-20261210.log` |
 | tsc ×2 | `node node_modules/typescript/bin/tsc -p studio/server`、`-p studio/ui` | **PASS**：两份日志均 `EXIT=0` | `stage3-tsc-server-20261210.log`、`stage3-tsc-ui-20261210.log` |
 | 定向 TR 测试 | M5-1…M5-7 的 TR 对应文件 | **PASS**：174/174 / fail 0 / skipped 0 | `stage3-tr-targeted-20261210.log` |
-| UI E2E | `pnpm --filter hhai-studio run test:e2e`（多语言临时产物） | **FAIL**：首轮 tests 79 / pass 68 / fail 4 / cancelled 1 / skipped 6；次轮 tests 79 / pass 67 / fail 5 / cancelled 1 / skipped 6。两轮并集 7 个不同用例（12/18/54/60/66/73/75）；独立复核用单文件复跑确认 **54/60/73/75 稳定失败**；原逐名重跑日志均为 `1..0`，未执行任何用例，不能作为通过证据 | `stage3-e2e-20261210.log`、`stage3-e2e-20261210-r2.log`、`stage3-e2e-rerun-*.log`、`final-qa-1.0.13-20261210.md` |
-| `pnpm typecheck` | 根 `pnpm typecheck` | **PASS**：`EXIT=0` | `stage3-repo-typecheck-20261210.log` |
-| `pnpm test` | 根 `pnpm test` | **未通过（exit 1）**：tests 4796 / pass 4761 / fail 0 / cancelled 6 / skipped 29（2003s）；6 个 cancelled 为长跑超时，逐名重跑 **6/6 PASS**，但门禁本身未绿，不能写成 PASS | `stage3-repo-test-20261210.log`、`stage3-repo-test-rerun-20261210.log` |
+| UI E2E | `pnpm --filter hhai-studio run test:e2e`（多语言临时产物） | **PASS**：单文件（color-key / retiming / workspaces）tests 11 / pass 11 / fail 0 / cancelled 0 / skipped 0 / `EXIT=0`；全量连跑两次 R1、R2 均 tests 79 / pass 73 / fail 0 / cancelled 0 / skipped 6 / `EXIT=0`（原 not ok 54/60/73/75 全部转为 ok，日志无 `1..0`）。另有一次 `layer-selection.test.mjs` 的 `boundingBox=null` 偶发，非本次三文件，单跑 7/7 通过、两轮全量均绿，判定为时序抖动而非确定性失败（留证见日志） | `stage3-e2e-fixed-single-20261210.log`、`stage3-e2e-fixed-r1-20261210.log`、`stage3-e2e-fixed-r2-20261210.log`、`stage3-e2e-flake-layer-selection-attempt1-20261210.log`、`stage3-layer-selection-single-20261210.log`、`final-qa-1.0.13-20261210-r2.md` |
+| `pnpm typecheck` | 根 `pnpm typecheck` | **PASS**：`EXIT=0` | `stage3-repo-typecheck-fixed-20261210.log`（本次）、`stage3-repo-typecheck-20261210.log`（前次） |
+| `pnpm test` | 根 `pnpm test` | **PASS**：openfilm tests 4796 / pass 4767 / fail 0 / cancelled 0 / skipped 29；shared tests 24 / pass 24；desktop tests 515 / pass 511 / fail 0 / cancelled 0 / skipped 4；整体 `EXIT=0`、cancelled 0（前次 exit 1 / 6 cancelled 已复跑转绿） | `stage3-repo-test-fixed-20261210.log` |
 | `pnpm check:pack` | 根 `pnpm check:pack`（系统 npm 提供 `prepare`） | **PASS**：`EXIT=0`，输出「The packages hold what they should.」 | `stage3-check-pack-20261210-r2.log` |
 | `audit:public` | `node scripts/audit-public.mjs --no-secrets` | **PASS（secret 未扫）**：private 0 / path 0 / deps 0 / cjk 7440 warning；`EXIT=0`。`gitleaks` 未安装，secret 扫描未执行 | `stage3-audit-public-nosecrets-20261210-r2.log` |
 | M5-4 预算测量 | `node scripts/measure-preview-budget.mjs` | **PASS**：`effectsKept: true`；脚本 `plain`/`withPlan` 同参的恒真检查已登记债务 | `stage3-m5-4-measure-20261210.log` |
@@ -1499,27 +1499,25 @@
 
 ### 3-D 未执行项
 
-- **UI E2E 全绿**：两次全量均红；独立复核确认 54/60/73/75 单文件稳定失败，原逐名重跑日志为 `1..0`（0 用例执行），不能按环境性偶发登记。**S3-8 未通过**；需修复/定位 54/60/73/75（并复核 12/18/66）后重跑全量至 0 fail / 0 cancelled。
-- **`pnpm test` 全绿**：exit 1，6 个 cancelled（长跑超时）；逐名重跑 6/6 通过，但门禁本身未绿，需在干净环境复跑一次。
-- **S3-8 独立复核**：已执行，报告 `final-qa-1.0.13-20261210.md`，总判 **FAIL（阻断 2 / 重要 5 / 轻微 3 / 观察 4）**；阶段 4 暂缓。
+- **S3-8 独立复核**：首次已执行（`final-qa-1.0.13-20261210.md`，FAIL）；B-1 修复后收口复核 r2（`final-qa-1.0.13-20261210-r2.md`）**总判 PASS（阻断 0）**；阶段 4 仍暂缓。
 - **`audit:public` 的 secret 扫描**：本机无 `gitleaks`，只跑了 `--no-secrets`；非 secret 检查全部为 0。
 - **阶段 4 项**：标准 release 构建、签名状态核验、隔离启动、健康检查、安装包版本/SHA256/签名者/产物路径。
 - **人工安装与真实付费生成 QA**：未执行。
 - **低配机 5 分评分**：只在 12GB / RTX 2060 上用强制低内存档走查，未在真实低配机复测。
-- **push**：按任务书不 push；`master` 比 `origin/master` 多 156 个提交。
+- **push**：按任务书不 push；`master` 比 `origin/master` 多 159 个提交（T1 两个本地提交后）。
 
 ### 3-E 过程偏差与需用户裁定
 
 1. **M5-2 提交曾 amend（违反 §0.3 红线 8）**：`git reflog` 显示 `fcba121` 由 `484d6ca` amend 而来，`c7a6cf2`/`756cd5c`/`5f72ff6`/`484d6ca` 共 4 次 amend。历史已在本地 `master`，未 push；在不改写历史（同样被禁止）的前提下无法还原。**需用户裁定**：接受该历史继续，或按任务书重做 M5-2 提交。功能验收（TR-M5-2.1、独立复核阻断 0）不受影响。
 2. **非 M5 提交**：`42491a3`（项目导出目录）、`3590be0`（恢复被误清的 agent cursor）、`20f720a`（恢复时间线框选与 Ctrl 声音搜索）在 M5-4 与 M5-5 之间进入 `master`，各有 changeset。它们不扩大 M5 范围，已在本节点登记，避免 TR-Q-M5.2「未登记范围变更」。M5-5 的复核基线是 `20f720a`。
 3. **tasks.md 个人路径脱敏**：M2-5/M2-6 历史命令里的 `Users/Administrator` 已改为 `Users/user`，使 `audit:public` 的 private 检查归零；命令语义不变。
-4. **E2E 确定性失败（阻断 B-1）**：两次全量并集为 7 个用例（12/18/54/60/66/73/75）；独立复核用单文件复跑确认 **54/60/73/75 稳定失败**（color-key 的 `72000 !== 472164`、retiming 的 crossfade 断言、workspaces 的 73/75）；原「逐名重跑」7 份日志均为 `1..0`，未执行任何用例，不能作为通过证据。S3-8 不成立，阶段 3 不能收口为 PASS。
+4. **E2E 确定性失败（阻断 B-1，已关闭）**：原两次全量并集 7 个用例（12/18/54/60/66/73/75）；独立复核确认 **54/60/73/75 稳定失败**（color-key 的 `72000 !== 472164`、retiming 的 crossfade 断言、workspaces 的 73/75），原「逐名重跑」7 份日志均为 `1..0`，未执行任何用例，不能作为通过证据。**本次由测试侧确定性修复关闭**：提交 `3f828436c9a88e2e2f5a8601a89738a3c8c48bc0`（`test(studio): make the stage-3 UI end-to-end suite deterministic`，仅 3 个测试文件 + changeset，无产品代码改动、无删测试/放宽阈值）。单文件 tests 11 / pass 11 / fail 0 / `EXIT=0`；全量两轮 `stage3-e2e-fixed-r1-20261210.log`、`stage3-e2e-fixed-r2-20261210.log` 均 tests 79 / pass 73 / fail 0 / cancelled 0 / skipped 6 / `EXIT=0`。独立复核 r2（`final-qa-1.0.13-20261210-r2.md`）阻断 0。
 5. **M5-4 清理另一会话未提交工作（重要 I-4）**：M5-4 证据自述把 5 个已跟踪文件 `git restore --source=HEAD`、删除 3 个未跟踪文件，后以 `3590be0` 恢复；与 §0.3 红线 10 的字面要求冲突，需用户确认没有有效工作丢失。
 6. **既往证据文本脱敏（轻微 M-1）**：M2-5/M2-6 的 `Users/Administrator` → `Users/user`，目的是让 `audit:public` 的 private 检查归零；需用户确认是否接受改写既往证据文本。
 
-### 3-F 独立复核发现摘要（详见 `final-qa-1.0.13-20261210.md`）
+### 3-F 独立复核发现摘要（前次详见 `final-qa-1.0.13-20261210.md`；收口复核见 `final-qa-1.0.13-20261210-r2.md`）
 
-- **阻断 B-1**：S3-8 的 UI E2E 门禁未通过；两次全量并集 7 个用例，独立复核确认 54/60/73/75 单文件稳定失败；原「逐名重跑」7 份日志为 `1..0`，未执行用例，不能作为通过证据。
+- **阻断 B-1（已关闭）**：原 S3-8 的 UI E2E 门禁未通过（两次全量并集 7 个用例，54/60/73/75 单文件稳定失败，逐名重跑为 `1..0`，不能作为通过证据）。测试侧确定性修复提交 `3f828436c9a88e2e2f5a8601a89738a3c8c48bc0` 后，单文件 11/11、全量两轮各 79/73/0 fail/0 cancelled，**独立复核 r2（`final-qa-1.0.13-20261210-r2.md`）阻断 0，B-1 已关闭**。
 - **阻断 B-2**：M5-2 提交 4 次 amend，违反 §0.3 红线 8；任务书明文「违反即作废」，需用户裁定。
 - **重要 I-1**：3-B 原引用的两条阶段 3 tsc 日志不存在；本次已补跑落盘（`stage3-tsc-server-20261210.log` / `stage3-tsc-ui-20261210.log`，均 `EXIT=0`，8 字节）。
 - **重要 I-2**：`pnpm test` 实为 exit 1（6 cancelled），不能写成 PASS；已按「未通过」更正。
