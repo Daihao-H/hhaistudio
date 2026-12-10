@@ -10,6 +10,10 @@
  * And the preview's own resolution (`resolution`): how many of the film's pixels the viewer draws — the whole picture,
  * half of it or a quarter of it. It is a preview's switch only: it is read by the viewer (editor/Preview) and never
  * by an export, which always draws the film at its full size.
+ *
+ * The server may say the preview is over its performance budget (studio/server/performance.mjs, src/preview-budget.mjs):
+ * then the preview draws at half. That is a default, not a lock — once the person picks a level themselves, their choice
+ * is kept (`openfilm.preview.resolution.user.v1`) and the budget no longer overrides it.
  */
 import { useSyncExternalStore } from 'react';
 
@@ -30,12 +34,20 @@ export const PREVIEW_RESOLUTIONS: readonly PreviewResolution[] = [1, 0.5, 0.25];
 
 /** Where the level is kept; its own key, so an older Studio's settings are not read as one. */
 const RESOLUTION_KEY = 'openfilm.preview.resolution.v1';
+/** Whether the person has picked a level themselves: after that, the server's budget leaves it alone. */
+const RESOLUTION_USER_KEY = 'openfilm.preview.resolution.user.v1';
+/** The level the server's budget asks for when it is tight (src/preview-budget.mjs). */
+const DEGRADED_RESOLUTION: PreviewResolution = 0.5;
 
 /** Without localStorage (private window), the choices last this session. */
 const memory: Partial<PreviewPrefs> = {};
 const listeners = new Set<() => void>();
 let current: PreviewPrefs | null = null;
 let resolution: PreviewResolution | null = null;
+/** What the server last said of the preview's budget: tight enough to draw at half. */
+let serverDegraded = false;
+/** Whether the person picked a level in this session (kept in a private window too, where localStorage refuses). */
+let userChosen = false;
 
 function read(pref: Pref): boolean {
   try {
@@ -69,8 +81,8 @@ export function previewResolutionOf(value: number): PreviewResolution {
   return level;
 }
 
-/** The level the preview draws at now (the whole picture until it is changed). */
-export function readPreviewResolution(): PreviewResolution {
+/** The level the person stored (the whole picture until it is changed). */
+function storedResolution(): PreviewResolution {
   if (resolution != null) return resolution;
   let stored: number | null = null;
   try {
@@ -81,11 +93,39 @@ export function readPreviewResolution(): PreviewResolution {
   return resolution;
 }
 
-/** Draw the preview at this level; the level it settles on is the one that was stored. */
+/** Whether a level was picked by the person, rather than only by the budget. */
+function chosenByPerson(): boolean {
+  if (userChosen) return true;
+  try { return localStorage.getItem(RESOLUTION_USER_KEY) === '1'; } catch { return false; }
+}
+
+/**
+ * Tell the preview what the server's budget says: tight (half) or not. Called by the viewer when it reads
+ * `/api/performance`; it does not touch the person's own choice, which wins.
+ */
+export function setPreviewDegraded(degraded: boolean): void {
+  if (serverDegraded === degraded) return;
+  serverDegraded = degraded;
+  for (const fn of listeners) fn();
+}
+
+/**
+ * The level the preview draws at now: the server's half when the budget is tight and the person has not picked one,
+ * else the person's own level (the whole picture until it is changed).
+ */
+export function readPreviewResolution(): PreviewResolution {
+  return serverDegraded && !chosenByPerson() ? DEGRADED_RESOLUTION : storedResolution();
+}
+
+/** Draw the preview at this level; the level it settles on is the one that was stored, and it is the person's own from now on. */
 export function writePreviewResolution(value: number): PreviewResolution {
   const next = previewResolutionOf(value);
   resolution = next;
-  try { localStorage.setItem(RESOLUTION_KEY, String(next)); } catch { /* not stored: the level lasts this session */ }
+  userChosen = true;
+  try {
+    localStorage.setItem(RESOLUTION_KEY, String(next));
+    localStorage.setItem(RESOLUTION_USER_KEY, '1');
+  } catch { /* not stored: the level lasts this session */ }
   for (const fn of listeners) fn();
   return next;
 }

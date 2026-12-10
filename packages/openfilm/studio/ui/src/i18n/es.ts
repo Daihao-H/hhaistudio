@@ -2727,6 +2727,15 @@ export const es: Words = {
       skills: 'Habilidades',
     },
     performance: {
+      previewDegrade: 'Degradación de la vista previa',
+      previewDegradeTitle: 'El presupuesto de rendimiento está ajustado',
+      previewDegradeReason: 'Para que la vista previa vaya fluida, ahora usa proxies de 540p y dibuja a media resolución; se conservan todos los efectos y las exportaciones siguen leyendo los originales a resolución completa.',
+      previewRestoredReason: 'El presupuesto de rendimiento está ajustado, pero se conservaron tus ajustes originales de vista previa.',
+      previewPlanDegraded: 'Proxies 540p · 1/2 de resolución',
+      previewPlanOriginal: 'Tus propios ajustes',
+      previewRestore: 'Restaurar la vista previa original',
+      previewReenable: 'Volver a activar la degradación automática',
+      previewRestoreHint: 'Al restaurar, la vista previa deja de degradarse sola; puedes volver a activarla cuando quieras.',
       metrics: {
         title: 'Medición de generación',
         summary: 'Lo que costaron las últimas generaciones',

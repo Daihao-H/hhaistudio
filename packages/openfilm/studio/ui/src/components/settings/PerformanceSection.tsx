@@ -19,6 +19,8 @@ export function PerformanceSection() {
   const [draft, setDraft] = React.useState({ width: 768, height: 768, steps: 28, cfg: 3 });
   const [busy, setBusy] = React.useState(false);
   const [problem, setProblem] = React.useState('');
+  /* 预算偏紧时预览会自动降级；这是「仍允许自动降级」，false 表示用户已恢复原参数（src/preview-budget.mjs） */
+  const [autoDegrade, setAutoDegrade] = React.useState(true);
 
   const load = React.useCallback(async (force = false) => {
     setBusy(true);
@@ -30,6 +32,7 @@ export function PerformanceSection() {
       const prefs = await api.prefs();
       setMode((prefs.perfMode ?? 'auto') as Mode);
       setManual(prefs.perfManual ?? {});
+      setAutoDegrade(prefs.previewAutoDegrade !== false);
     } catch (e) {
       setProblem(e instanceof Error && e.message ? e.message : String(e));
     } finally {
@@ -48,6 +51,18 @@ export function PerformanceSection() {
     setManual(merged);
     try { await api.setPrefs({ perfManual: merged }); await load(false); }
     catch (e) { setProblem(e instanceof Error && e.message ? e.message : String(e)); }
+  };
+  /* 关掉自动降级 = 恢复原预览参数；再打开 = 重新允许预算把预览降到 540p + 1/2 分辨率 */
+  const saveAutoDegrade = async (on: boolean) => {
+    setAutoDegrade(on);
+    try { await api.setPrefs({ previewAutoDegrade: on }); await load(false); }
+    catch (e) { setProblem(e instanceof Error && e.message ? e.message : String(e)); }
+  };
+  /* 服务器给的原因按 key 换成当前语言；不认识的 key 原样显示（与上面 profile.reasons 的口径一致） */
+  const reasonText = (one: { key: string; text: string }) => {
+    if (one.key === 'preview.auto-degrade') return t('settings.performance.previewDegradeReason');
+    if (one.key === 'preview.user-restored') return t('settings.performance.previewRestoredReason');
+    return one.text;
   };
 
   const hw = report?.hardware;
@@ -169,6 +184,29 @@ export function PerformanceSection() {
           </SettingsButton>
         </div>
       </SettingsGroup>
+
+      {/* 预览的性能预算（src/preview-budget.mjs）：偏紧时自动降级到 540p 代理 + 1/2 分辨率，效果全部保留；恢复入口在这里 */}
+      {report?.preview?.overBudget ? (
+        <SettingsGroup title={t('settings.performance.previewDegrade')}>
+          <SettingsItem
+            title={t('settings.performance.previewDegradeTitle')}
+            description={report.preview.reasons.map(reasonText).join(' ')}
+            control={(
+              <span className="text-[13px] text-[var(--text-muted)]">
+                {report.preview.degraded ? t('settings.performance.previewPlanDegraded') : t('settings.performance.previewPlanOriginal')}
+              </span>
+            )}
+          />
+          <div className="flex items-center justify-between py-4">
+            <p className="min-w-0 flex-1 pr-4 text-[12.5px] leading-relaxed text-[var(--text-faint)]">
+              {t('settings.performance.previewRestoreHint')}
+            </p>
+            <SettingsButton variant="quiet" onClick={() => void saveAutoDegrade(!autoDegrade)}>
+              {autoDegrade ? t('settings.performance.previewRestore') : t('settings.performance.previewReenable')}
+            </SettingsButton>
+          </div>
+        </SettingsGroup>
+      ) : null}
 
       {/* 这台电脑上最近几次生成的实际耗时：出图与视频分列，冷启动与搬权重分开看 */}
       <GenMetricsSection />

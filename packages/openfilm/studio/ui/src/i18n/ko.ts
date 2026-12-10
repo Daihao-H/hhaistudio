@@ -2723,6 +2723,15 @@ export const ko: Words = {
       skills: '스킬',
     },
     performance: {
+      previewDegrade: '미리보기 경량화',
+      previewDegradeTitle: '성능 예산이 빠듯합니다',
+      previewDegradeReason: '미리보기를 부드럽게 유지하기 위해 540p 프록시와 1/2 해상도로 표시합니다. 효과는 모두 유지되며, 내보내기는 원본을 전체 해상도로 읽습니다.',
+      previewRestoredReason: '성능 예산이 빠듯하지만, 선택하신 대로 원래 미리보기 설정을 유지합니다.',
+      previewPlanDegraded: '540p 프록시 · 1/2 해상도',
+      previewPlanOriginal: '설정한 원래 값',
+      previewRestore: '원래 미리보기 설정으로 복원',
+      previewReenable: '자동 경량화 다시 켜기',
+      previewRestoreHint: '복원하면 미리보기가 자동으로 경량화되지 않습니다. 언제든 다시 켤 수 있습니다.',
       metrics: {
         title: '생성 실측',
         summary: '최근 몇 번의 생성이 실제로 걸린 시간',

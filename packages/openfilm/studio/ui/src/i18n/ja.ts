@@ -2727,6 +2727,15 @@ export const ja: Words = {
       skills: 'スキル',
     },
     performance: {
+      previewDegrade: 'プレビューの軽量化',
+      previewDegradeTitle: 'パフォーマンス予算が厳しい状態です',
+      previewDegradeReason: 'プレビューを滑らかに保つため、540p プロキシと 1/2 解像度で表示しています。エフェクトはすべて残り、書き出しは元素材をフル解像度で読み込みます。',
+      previewRestoredReason: 'パフォーマンス予算は厳しいですが、選んだとおり元のプレビュー設定を保持しています。',
+      previewPlanDegraded: '540p プロキシ · 1/2 解像度',
+      previewPlanOriginal: '設定どおりの元の値',
+      previewRestore: '元のプレビュー設定に戻す',
+      previewReenable: '自動の軽量化を再び有効にする',
+      previewRestoreHint: '戻すと自動の軽量化は行われません。いつでも再び有効にできます。',
       metrics: {
         title: '生成の実測',
         summary: '直近の生成にかかった実測時間',

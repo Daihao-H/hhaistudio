@@ -1201,7 +1201,7 @@
     - `M5-1` 旧工程迁移与幂等快照：**已完成**（`completed`，2026-12-09；版本化迁移函数、旧版本 fixture、快照与幂等测试、独立复核 PASS，详见下方 `Task M5-1` 的 Completion Evidence）。
     - `M5-2` undo/redo 审计：**已完成**（`completed`，2026-12-10；机器可读清单 `lib/undo-audit.ts` 85 项 / 9 类，测试 `lib/undo-audit.test.ts` 86/86，补齐「智能体写入期间键盘撤销/重做绕过写入锁」一项，三件套全绿，详见下方 `Task M5-2` 的 Completion Evidence）。
     - `M5-3` 预览/导出不丢参审计：**已完成**（`completed`，2026-12-10；机器可读清单 `lib/effects/export-audit.ts` 25 个效果 / 82 个参数，6 个显式不支持项各有同一 i18n key，测试 `lib/effects/export-audit.test.ts` 5/5，三件套 0 新增失败，详见下方 `Task M5-3` 的 Completion Evidence）。
-    - `M5-4` 性能预算与代理降级：**未做**（`pending`）。本轮新增的 1 MiB 整段上限是容量口径，不是性能预算。
+    - `M5-4` 性能预算与代理降级：**已完成**（`completed`，2026-12-10；`src/preview-budget.mjs` 沿用 `lowMemory`/`vramMode low|off` 触发，预览自动降 540p 代理 + 1/2 分辨率并保留全部效果，`previewAutoDegrade` 支持恢复原参数；可复现测量 PASS，服务端全量 2153/2124/0 fail、UI 受影响区 1770/1770、两条 tsc exit 0，详见下方 `Task M5-4` 的 Completion Evidence）。
     - `M5-5` 三套快捷键与自定义持久化：**未做**（`pending`），与本轮无关。
     - `M5-6` 效果家族扩展机制与首批代表效果：**未做**（`pending`），与本轮无关。
     - `M5-7` 轨道级关键帧扩展点与文档：**未做**（`pending`），与本轮无关。
@@ -1276,7 +1276,7 @@
   - **独立复核**：全新上下文子 Agent 只读复核，报告 `apps/desktop/.release/artifacts/m5-3-review-20261210.md`，通过标准 **阻断项 = 0**。
 
 ## Task M5-4: 性能预算与代理降级
-- **Status**: `pending`
+- **Status**: `completed`
 - **Priority**: medium
 - **Depends On**: M5-3
 - **Description**:
@@ -1285,6 +1285,22 @@
 - **Test Requirements**:
   - `rule` TR-M5-4.1: 性能场景有可复现测量与阈值结果；超预算时存在可用降级路径，导出仍全分辨率。
   - `rubric` TR-M5-4.2: 重效果预览可用性；1–5；1=不可操作，3=明显卡顿但可降级，5=反馈稳定且降级自动明确；阈值 >=4。
+- **Completion Evidence**（2026-12-10，主目录 `D:\HHAiStudio` 的 `master`，未新建分支）:
+  - **预算口径（不新造阈值）**：新增纯模块 `packages/openfilm/src/preview-budget.mjs`。触发只用现有 `perf-profile.mjs` 已经给出的判断——`profile.lowMemory === true` 或 `profile.vramMode ∈ {low, off}`；降级计划固定为**代理 540p + 预览分辨率 1/2**；`reasons` 说明触发原因并明说「效果全部保留；导出仍读原素材、按全分辨率绘制」。**效果列表从不被修改**（降级只换代理高度与绘制分辨率）。`budget` 只如实记录硬件总显存/总内存（读不到为 `null`），不参与判断。
+  - **自动一次 + 用户覆盖**：新 pref `previewAutoDegrade`（默认 `true`，`studio/server/prefs.mjs` 白名单/持久化，旧 prefs.json 读作默认值）。预算偏紧且未覆盖时自动降级；用户点「恢复原预览参数」置 `false`，从此预算再紧也保留原参数（`reasons` 改为 `preview.user-restored`）。在设置里**手动改代理高度同样置 `false`**（`SettingsModal.tsx` 的 PlaybackGroup）。恢复/再启用入口在 Settings › Performance 的「预览降级」组，原因按 i18n key 显示（zh-CN/en/es/ja/ko 五语）。
+  - **服务端接线**：`studio/server/performance.mjs` 的 `GET /api/performance` 增补加字段 `preview`（`{ budget, overBudget, auto, degraded, reasons, plan }`），并把最近一次决定留在模块里供同步方读取；Studio 启动时预热一次。`/api/projects/:id/proxies` 每次刷新决定并用 `plan.proxiesHeight` 建代理（响应多带 `height` 与 `degraded`）；`preview-cache` 渲染同一高度；`studio/server/pages.mjs` 的同步 swap 用 `effectiveProxyHeight`（降级 540，否则设置高度）。**导出路径未改**：`exports.mjs` 不经过影片 origin 的 swap，且既有 `lib/export-spec.test.ts` 断言导出文件不读 `previewResolution`。
+  - **客户端接线**：`studio/ui/src/lib/preview-prefs.ts` 的 `readPreviewResolution()` 现在是有效值——`serverDegraded && !手动选择 → 0.5`，否则读存储值；`writePreviewResolution()` 同时写 `openfilm.preview.resolution.user.v1` 标记，此后预算不再覆盖。`editor/Preview.tsx` 挂载时读一次 `api.performance()`，并在 `PREFS_EVENT` 时重读，恢复设置无需刷新。
+  - **可复现测量（`TR-M5-4.1`）**：`packages/openfilm/scripts/measure-preview-budget.mjs`（用真实合成器 `preview-css.ts`，14 个重效果 × 240 片段 × 5 轮；判定只用预算决定，**计时只记录、不设新的通过线**）。日志 `apps/desktop/.release/artifacts/m5-4-measure-20261210.log`，**PASS**，问题列表为空。
+    - 基准机器：Windows / node v22.23.5 / NVIDIA GeForce RTX 2060 12GB（测时空闲 7.8GB）/ cuda / 12 物理核、20 逻辑核 / RAM 65346MB（测时空闲 34266MB）/ D: 209.1GB 空闲。
+    - 真实档位（auto）：`overBudget=false`，`plan=null`（不降级）；强制 `perfManual.lowMemory=true`：`overBudget=true`，`plan={proxiesHeight:540,previewResolution:0.5}`；`previewAutoDegrade=false`：`overBudget=true`、`degraded=false`、`plan=null`。
+    - 合成耗时（每轮 240 片段）：无效果基线 **0.226ms（中位；0.087–0.280）**；14 效果重链 **34.514ms（中位；26.738–47.852）**，每片段 CSS 5534 字符；带计划与不带计划合成结果逐字符相同（`effectsKept=true`）。
+  - **测试**：新增 **3 个文件 / 13 个用例**，均在既有 `scripts.test` glob 内，`package.json` 未改：`src/preview-budget.test.mjs`（7，触发/计划/恢复/预算记录/代理高度）、`studio/server/preview-degrade.test.mjs`（3，pref 默认与白名单）、`studio/ui/src/lib/preview-degrade.test.ts`（3，有效分辨率与手动覆盖）。既有同区测试全绿：`preview-resolution.test.ts` 4/4、UI 受影响区（editor/lib/effects/settings）**1770/1770**。为适配新增 pref 与降级高度，更新了 `studio/server/server.test.mjs` 中代理用例的整份 prefs 期望与 `/proxies` 响应期望（改为按 `performance.preview.plan` 取高度），该用例单独重跑 **1/1 通过**。
+  - **权威三件套（附录 A 口径，`packages/openfilm` 下，清空 `NODE_OPTIONS`，仓库自带 node v22.23.5）**：
+    - **① UI 全量**：**2606 tests / pass 2605 / fail 1 / skipped 0**。唯一失败 `components/TransitionPoint.test.ts` 与本任务无关：它按旧格式断言 `timeline-prefs.ts` 的 `DEFAULTS` 单行写法，而工作树里另一项未提交改动把该对象改成了多行（`git show HEAD:…/timeline-prefs.ts` 仍是它期望的单行，故该失败不进入本任务提交）；本任务触及的 UI 区域另跑 **1770/1770 全绿**。日志 `apps/desktop/.release/artifacts/m5-4-ui-full-20261210.log`（受影响区 `m5-4-ui-subset-20261210.log`）。
+    - **② 服务端全量**（`src` / `scripts` / `studio/server` / `studio/server/providers` / `studio/server/ai`）：首次 **2153 tests / pass 2123 / fail 1 / skipped 29**，失败即上面 `server.test.mjs` 的 prefs/代理期望；修正后全量重跑 **2153 tests / pass 2124 / fail 0 / skipped 29 / exit 0**。日志 `m5-4-server-full-20261210-rerun.log`（首轮保留为 `m5-4-server-full-20261210.log`）。已知偶发项（`exports.test.mjs:299`、`look.test.mjs`）两轮均未出现。
+    - **③ 两条 tsc**：`tsc -p studio/server` **exit 0**（`m5-4-tsc-server-20261210.log`）、`tsc -p studio/ui` **exit 0**（`m5-4-tsc-ui-20261210.log`）。
+  - **rubric `TR-M5-4.2` 自评 4/5（≥4）**：降级是自动的且在设置里明确写出原因与「恢复原预览参数」入口，效果不跳过、导出全分辨率，手动选择不被覆盖（对应 5 分的「反馈稳定且降级自动明确」）；未在弱机上实测逐帧稳定性（本机 12GB 显存不触发真实降级，走查以强制低内存档完成），故不给自己 5 分。
+  - **提交**：本地提交 + `.changeset/m5-4-preview-budget.md`（`hhai-studio: patch`）；不 push、不使用 `git add -A`。`Q-M4-②` 与 `Q-M4` 的 `pending` 状态不变。
 
 ## Task M5-5: 三套快捷键与自定义持久化
 - **Status**: `pending`

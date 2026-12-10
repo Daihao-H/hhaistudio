@@ -29,6 +29,8 @@
  *   mossIdleReleaseMs  空闲多久后卸载模型、把显存还回去（毫秒；0 表示从不自动释放，默认 15 分钟）
  *   perfMode      性能档位：auto（按硬件自适应）/speed/balanced/quality/custom（src/perf-profile.mjs）
  *   perfManual    自定义档位下的手动参数（宽高、步数、cfg、CPU 线程数、显存模式等），只存白名单里的值
+ *   previewAutoDegrade  性能预算偏紧时是否允许预览自动降级（代理 540p + 1/2 分辨率，src/preview-budget.mjs）；
+ *                 默认 true，用户恢复原参数或手动改过代理高度后为 false，此后不再自动降级
  *   aiWorkspace   AI 功能页自己的状态（跨项目）：开没开、上次停在哪个页面（方案二 D-S4）
  *   ai            AI 页的设置：体检用的网盘链接、缩略图缓存条数、节点索引源（空数组 = 离线，只比对本机已装节点）
  *   promptAssistant  提示词助手三类任务各用哪个已配置的模型：只存配置 id，不存密钥
@@ -48,10 +50,10 @@ import { chooseFolder, chosenFolder } from '../../src/locations.mjs';
 /** @typedef {{ image?: string, music?: string, video?: string }} OptimizeSkill */
 /* The AI page's four are optional on purpose: what is not set is not in the answer at all (prefsOf), so a prefs.json
    without them reads, and answers, exactly as it did before the AI page. */
-/** @typedef {{ proxies: { on: boolean, height: 540 | 720 | 1080 }, seenVersion: string | null, projectsFolder: string | null, keys: Keys | null, autoVersions: boolean, showAutoVersions: boolean, libraryCategories: LibraryCategories | null, modelRoot: string | null, modelFolders: string[], modelChoice: string | null, modelFoldersByKind: Record<string, KindFolders>, breezeFolder: string | null, breezePort: number, indexttsFolder: string | null, mossFolder: string | null, mossPort: number | null, imageWeightRoots: string[], loadedModels: Record<string, number>, lastBackend: { backend: string, model: string, at: number } | null, mossKeepWarm: boolean, mossIdleReleaseMs: number, perfMode: string, perfManual: Record<string, number | boolean | string> | null, aiWorkspace?: AiWorkspace | null, ai?: AiPrefs | null, promptAssistant?: PromptAssistant | null, optimizeSkill?: OptimizeSkill | null }} Prefs */
+/** @typedef {{ proxies: { on: boolean, height: 540 | 720 | 1080 }, seenVersion: string | null, projectsFolder: string | null, keys: Keys | null, autoVersions: boolean, showAutoVersions: boolean, libraryCategories: LibraryCategories | null, modelRoot: string | null, modelFolders: string[], modelChoice: string | null, modelFoldersByKind: Record<string, KindFolders>, breezeFolder: string | null, breezePort: number, indexttsFolder: string | null, mossFolder: string | null, mossPort: number | null, imageWeightRoots: string[], loadedModels: Record<string, number>, lastBackend: { backend: string, model: string, at: number } | null, mossKeepWarm: boolean, mossIdleReleaseMs: number, perfMode: string, perfManual: Record<string, number | boolean | string> | null, previewAutoDegrade: boolean, aiWorkspace?: AiWorkspace | null, ai?: AiPrefs | null, promptAssistant?: PromptAssistant | null, optimizeSkill?: OptimizeSkill | null }} Prefs */
 
-/** Proxies on by default, at 720p; versions saved by the person only, and only theirs listed. */
-export const DEFAULT_PREFS = /** @type {Prefs} */ ({ proxies: { on: true, height: 720 }, seenVersion: null, projectsFolder: null, keys: null, autoVersions: false, showAutoVersions: false, libraryCategories: null, modelRoot: null, modelFolders: [], modelChoice: null, modelFoldersByKind: {}, breezeFolder: null, breezePort: 7870, indexttsFolder: null, mossFolder: null, mossPort: null, imageWeightRoots: [], loadedModels: {}, lastBackend: null, mossKeepWarm: true, mossIdleReleaseMs: 15 * 60 * 1000, perfMode: 'auto', perfManual: null });
+/** Proxies on by default, at 720p; versions saved by the person only, and only theirs listed; the preview may degrade itself once. */
+export const DEFAULT_PREFS = /** @type {Prefs} */ ({ proxies: { on: true, height: 720 }, seenVersion: null, projectsFolder: null, keys: null, autoVersions: false, showAutoVersions: false, libraryCategories: null, modelRoot: null, modelFolders: [], modelChoice: null, modelFoldersByKind: {}, breezeFolder: null, breezePort: 7870, indexttsFolder: null, mossFolder: null, mossPort: null, imageWeightRoots: [], loadedModels: {}, lastBackend: null, mossKeepWarm: true, mossIdleReleaseMs: 15 * 60 * 1000, perfMode: 'auto', perfManual: null, previewAutoDegrade: true });
 const VERSION = /^\d+\.\d+\.\d+(?:-[\w.]+)?$/;
 const HEIGHTS = [540, 720, 1080];
 
@@ -100,7 +102,7 @@ export function libraryCategoriesOf(raw) {
 
 /** What is kept, each field checked; anything missing or wrong is its default. @param {unknown} raw @returns {Prefs} */
 export function prefsOf(raw) {
-  const p = /** @type {{ proxies?: { on?: unknown, height?: unknown }, seenVersion?: unknown, projectsFolder?: unknown, keys?: unknown, autoVersions?: unknown, showAutoVersions?: unknown, libraryCategories?: unknown, modelRoot?: unknown, modelFolders?: unknown, modelChoice?: unknown, modelFoldersByKind?: unknown, breezeFolder?: unknown, breezePort?: unknown, indexttsFolder?: unknown, mossFolder?: unknown, mossPort?: unknown, imageWeightRoots?: unknown, loadedModels?: unknown, lastBackend?: unknown, mossKeepWarm?: unknown, mossIdleReleaseMs?: unknown, perfMode?: unknown, perfManual?: unknown, aiWorkspace?: unknown, ai?: unknown, promptAssistant?: unknown, optimizeSkill?: unknown } | null} */ (raw && typeof raw === 'object' ? raw : null);
+  const p = /** @type {{ proxies?: { on?: unknown, height?: unknown }, seenVersion?: unknown, projectsFolder?: unknown, keys?: unknown, autoVersions?: unknown, showAutoVersions?: unknown, libraryCategories?: unknown, modelRoot?: unknown, modelFolders?: unknown, modelChoice?: unknown, modelFoldersByKind?: unknown, breezeFolder?: unknown, breezePort?: unknown, indexttsFolder?: unknown, mossFolder?: unknown, mossPort?: unknown, imageWeightRoots?: unknown, loadedModels?: unknown, lastBackend?: unknown, mossKeepWarm?: unknown, mossIdleReleaseMs?: unknown, perfMode?: unknown, perfManual?: unknown, previewAutoDegrade?: unknown, aiWorkspace?: unknown, ai?: unknown, promptAssistant?: unknown, optimizeSkill?: unknown } | null} */ (raw && typeof raw === 'object' ? raw : null);
   const folder = (/** @type {unknown} */ v) => (typeof v === 'string' && isAbsolute(v) ? resolve(v) : null);
   const height = Number(p?.proxies?.height);
   /* VoiceLab 的端口：只认 1–65535 的整数，其余回落 7870（breeze.mjs 不再自己判） */
@@ -184,6 +186,8 @@ export function prefsOf(raw) {
     if (typeof raw.vramMode === 'string' && ['low', 'balanced', 'high', 'off'].includes(raw.vramMode)) kept.vramMode = raw.vramMode;
     perfManual = Object.keys(kept).length ? kept : null;
   }
+  /* 预览自动降级：只认布尔；没有这项（旧配置）按默认 true，与「预算紧就自动降一次」的出厂行为一致 */
+  const previewAutoDegrade = typeof p?.previewAutoDegrade === 'boolean' ? p.previewAutoDegrade : DEFAULT_PREFS.previewAutoDegrade;
   /* AI 功能页（方案二 D-S4）：四个字段各自校验，错的整项当没有；旧配置里没有这些字段，读取不报错 */
   const thing = (/** @type {unknown} */ v) => (v && typeof v === 'object' && !Array.isArray(v) ? /** @type {Record<string, unknown>} */ (v) : null);
   const word = (/** @type {unknown} */ v, max = 200) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, max) : undefined);
@@ -235,6 +239,7 @@ export function prefsOf(raw) {
     mossIdleReleaseMs,
     perfMode,
     perfManual,
+    previewAutoDegrade,
     /* the AI page's four, only once they are set: an unset one is not in the answer at all, as it never was */
     ...(aiWorkspace ? { aiWorkspace } : {}),
     ...(ai ? { ai } : {}),
@@ -319,7 +324,7 @@ export function readPrefs() {
  */
 export function writePrefs(patch) {
   const now = readPrefs();
-  const asked = /** @type {{ proxies?: object, seenVersion?: unknown, projectsFolder?: unknown, keys?: unknown, autoVersions?: unknown, showAutoVersions?: unknown, libraryCategories?: unknown, modelRoot?: unknown, modelFolders?: unknown, modelChoice?: unknown, modelFoldersByKind?: unknown, breezeFolder?: unknown, breezePort?: unknown, indexttsFolder?: unknown, loadedModels?: unknown, lastBackend?: unknown, mossKeepWarm?: unknown, mossIdleReleaseMs?: unknown, perfMode?: unknown, perfManual?: unknown, aiWorkspace?: unknown, ai?: unknown, promptAssistant?: unknown, optimizeSkill?: unknown }} */ (patch && typeof patch === 'object' ? patch : {});
+  const asked = /** @type {{ proxies?: object, seenVersion?: unknown, projectsFolder?: unknown, keys?: unknown, autoVersions?: unknown, showAutoVersions?: unknown, libraryCategories?: unknown, modelRoot?: unknown, modelFolders?: unknown, modelChoice?: unknown, modelFoldersByKind?: unknown, breezeFolder?: unknown, breezePort?: unknown, indexttsFolder?: unknown, loadedModels?: unknown, lastBackend?: unknown, mossKeepWarm?: unknown, mossIdleReleaseMs?: unknown, perfMode?: unknown, perfManual?: unknown, previewAutoDegrade?: unknown, aiWorkspace?: unknown, ai?: unknown, promptAssistant?: unknown, optimizeSkill?: unknown }} */ (patch && typeof patch === 'object' ? patch : {});
   /* the AI page's own fields are changed one key at a time too: a patch of { optimize: … } keeps `translate`; null clears the whole field */
   const nest = (/** @type {unknown} */ was, /** @type {unknown} */ ask) => (ask === undefined ? was
     : ask === null || typeof ask !== 'object' || Array.isArray(ask) ? ask

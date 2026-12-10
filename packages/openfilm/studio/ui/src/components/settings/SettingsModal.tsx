@@ -292,9 +292,9 @@ function PlaybackGroup() {
   const [prefs, setPrefs] = React.useState<StudioPrefs | null>(null);
   React.useEffect(() => { void api.prefs().then(setPrefs).catch(() => {}); }, []);
   if (!prefs) return null;
-  const change = (proxies: Partial<StudioPrefs['proxies']>) => {
-    setPrefs({ ...prefs, proxies: { ...prefs.proxies, ...proxies } });
-    void api.setPrefs({ proxies }).then(setPrefs).catch(() => {});
+  const change = (proxies: Partial<StudioPrefs['proxies']>, also: { previewAutoDegrade?: boolean } = {}) => {
+    setPrefs({ ...prefs, ...also, proxies: { ...prefs.proxies, ...proxies } });
+    void api.setPrefs({ proxies, ...also }).then(setPrefs).catch(() => {});
   };
   return (
     <SettingsGroup title={t('settings.playback.group')}>
@@ -311,7 +311,8 @@ function PlaybackGroup() {
             <SettingsSegmented<'540' | '720' | '1080'>
               label={t('settings.playback.proxySize')}
               value={String(prefs.proxies.height) as '540' | '720' | '1080'}
-              onChange={(v) => change({ height: Number(v) as 540 | 720 | 1080 })}
+              /* a height picked here is the person's own choice: the budget stops moving the proxies from now on */
+              onChange={(v) => change({ height: Number(v) as 540 | 720 | 1080 }, { previewAutoDegrade: false })}
               options={[{ value: '540', label: '540p' }, { value: '720', label: '720p' }, { value: '1080', label: '1080p' }]}
             />
           )}

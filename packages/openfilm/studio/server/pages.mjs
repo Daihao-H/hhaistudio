@@ -28,6 +28,7 @@ import { HOST_FLAG, folderFiles, listenLocal } from '../../src/host.mjs';
 import { readableLink, referenceSource } from '../../src/media-links.mjs';
 import { clipKind } from '../../src/film-doc.mjs';
 import { readPrefs } from './prefs.mjs';
+import { effectiveProxyHeight } from './performance.mjs';
 import { readyProxy, undecodable } from './proxies.mjs';
 import { madeCopy } from '../../src/seekable.mjs';
 import { isPreviewKey, previewDir } from './preview-cache.mjs';
@@ -140,12 +141,13 @@ export async function startPages({ port, editorOrigin, secret, projects }) {
     headers: policy(),
     /* heavy footage is played from its proxy once it is made, while proxies are on, and footage the editor's browser
        does not decode whether they are or not (proxies.mjs); else from a copy made for footage a render's browser does
-       not decode, or that seeks slowly (src/seekable.mjs), when there is one */
+       not decode, or that seeks slowly (src/seekable.mjs), when there is one. When the performance budget is tight the
+       proxy is the lighter 540p one (src/preview-budget.mjs); exports never come through here, so they keep the originals */
     swap: (file) => {
       if (clipKind(file) !== 'video') return null;
       const { proxies } = readPrefs();
       const rel = relative(root, file).split(sep).join('/');
-      return (proxies.on || undecodable(root, rel) ? readyProxy(root, rel, proxies.height) : null) ?? madeCopy(referenceSource(root, file) ?? file, root);
+      return (proxies.on || undecodable(root, rel) ? readyProxy(root, rel, effectiveProxyHeight(proxies)) : null) ?? madeCopy(referenceSource(root, file) ?? file, root);
     },
   });
 

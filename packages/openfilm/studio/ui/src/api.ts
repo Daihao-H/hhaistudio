@@ -422,6 +422,8 @@ export interface StudioPrefs {
   perfMode?: 'auto' | 'speed' | 'balanced' | 'quality' | 'custom';
   /** custom 档位的手动参数（宽高/步数/cfg/CPU 线程/显存模式等） */
   perfManual?: Record<string, number | boolean | string> | null;
+  /** 性能预算偏紧时是否允许预览自动降级（代理 540p + 1/2 分辨率；src/preview-budget.mjs）；默认 true */
+  previewAutoDegrade?: boolean;
   /** the AI page's own state, the same for every project: whether it is open, and the page it was left on */
   aiWorkspace?: { open: boolean; lastPage?: string } | null;
   /** the AI page's settings: the netdisk link for models it cannot fetch, the thumbnail cache's size, the node index sources (empty: offline, only what is installed here) */
@@ -457,6 +459,15 @@ export interface PerformanceReport {
   };
   tier: { key: string; cap: number; auto: number; steps: number } | null;
   modes: Array<{ id: string; preset: unknown }>;
+  /** 预览的性能预算（src/preview-budget.mjs）：预算紧时预览降级，导出不受影响 */
+  preview?: {
+    budget: { vramGb: number | null; ramMb: number | null };
+    overBudget: boolean;
+    auto: boolean;
+    degraded: boolean;
+    reasons: Array<{ key: string; text: string }>;
+    plan: { proxiesHeight: number; previewResolution: number } | null;
+  } | null;
   probeAt: number;
   cached: boolean;
 }
@@ -633,7 +644,7 @@ export const api = {
   revealProject: (id: string) => call<object>(`projects/${encodeURIComponent(id)}/reveal`, { method: 'POST', json: {} }),
   /** one of them in the system's file manager */
   openLocation: (which: keyof StudioLocations) => call<{ ok: true }>(`locations/${which}`, { method: 'POST', json: {} }),
-  setPrefs: (patch: { proxies?: Partial<StudioPrefs['proxies']>; seenVersion?: string; projectsFolder?: string | null; keys?: unknown; autoVersions?: boolean; libraryCategories?: StudioPrefs['libraryCategories']; mossKeepWarm?: boolean; mossIdleReleaseMs?: number; perfMode?: StudioPrefs['perfMode']; perfManual?: StudioPrefs['perfManual']; aiWorkspace?: StudioPrefs['aiWorkspace']; ai?: StudioPrefs['ai']; promptAssistant?: StudioPrefs['promptAssistant']; optimizeSkill?: Partial<NonNullable<StudioPrefs['optimizeSkill']>> }) => call<StudioPrefs>('prefs', { method: 'PATCH', json: patch }).then((prefs) => {
+  setPrefs: (patch: { proxies?: Partial<StudioPrefs['proxies']>; seenVersion?: string; projectsFolder?: string | null; keys?: unknown; autoVersions?: boolean; libraryCategories?: StudioPrefs['libraryCategories']; mossKeepWarm?: boolean; mossIdleReleaseMs?: number; perfMode?: StudioPrefs['perfMode']; perfManual?: StudioPrefs['perfManual']; previewAutoDegrade?: boolean; aiWorkspace?: StudioPrefs['aiWorkspace']; ai?: StudioPrefs['ai']; promptAssistant?: StudioPrefs['promptAssistant']; optimizeSkill?: Partial<NonNullable<StudioPrefs['optimizeSkill']>> }) => call<StudioPrefs>('prefs', { method: 'PATCH', json: patch }).then((prefs) => {
     window.dispatchEvent(new Event(PREFS_EVENT));
     return prefs;
   }),

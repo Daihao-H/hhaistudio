@@ -68,7 +68,7 @@ import { breezeRoute, dispose as disposeBreeze } from './breeze.mjs';
 import { indexttsRoute, dispose as disposeIndextts } from './indextts.mjs';
 import { mossRoute, videoRoute, dispose as disposeMoss, generateImage, generateVideo, mossFound, mossReadyNow, videoReadyNow, mossRun } from './moss.mjs';
 import { model3dRoute } from './model3d.mjs';
-import { performanceRoute } from './performance.mjs';
+import { effectiveProxyHeight, performanceReport, performanceRoute } from './performance.mjs';
 import { cutoutRoute } from './cutout.mjs';
 import { trackProgressRoute, trackRoute } from './track.mjs';
 import { shotsRoute } from './shots.mjs';
@@ -1103,8 +1103,11 @@ export async function startStudio({ port = 4748, key, openBrowser = systemBrowse
       const { undecoded } = /** @type {{ undecoded?: unknown }} */ (await readJson(req));
       const videos = (await listFiles(project.path)).files.filter((f) => f.kind === 'video').map((f) => f.path);
       const told = Array.isArray(undecoded) ? undecoded.filter((rel) => typeof rel === 'string' && videos.includes(rel)) : [];
-      const states = await ensureProxies(project.path, videos, proxies.height, { on: proxies.on, undecoded: told });
-      return json(res, 200, { on: proxies.on, height: proxies.height, states, checks: await playChecks(project.path, videos) });
+      /* the preview's budget decides the proxy height (src/preview-budget.mjs): tight, it is the lighter 540p one */
+      const { preview } = await performanceReport();
+      const height = preview.plan?.proxiesHeight ?? proxies.height;
+      const states = await ensureProxies(project.path, videos, height, { on: proxies.on, undecoded: told });
+      return json(res, 200, { on: proxies.on, height, degraded: Boolean(preview.plan), states, checks: await playChecks(project.path, videos) });
     }
     /* renders of the stretches the preview played late (preview-cache.mjs), asked for when not made yet: each one's
        name and state, at the proxies' size */
@@ -1117,7 +1120,9 @@ export async function startStudio({ port = 4748, key, openBrowser = systemBrowse
       const list = Array.isArray(ranges) ? ranges.filter((r) => Array.isArray(r) && r.length === 2 && r.every(Number.isFinite) && r[1] > r[0] && r[0] >= 0).slice(0, 50) : [];
       if (!(rate > 0 && rate <= 240)) throw new HttpError(400, 'fps: a frame rate');
       const { proxies } = readPrefs();
-      return json(res, 200, { late: list, ranges: list.length ? ensurePreviews(project.path, /** @type {[number, number][]} */ (list), rate, proxies.height) : [] });
+      /* the same height the proxies are made at (a tight budget: 540p), so a rendered stretch matches the proxy it stands in for */
+      const height = effectiveProxyHeight(proxies);
+      return json(res, 200, { late: list, ranges: list.length ? ensurePreviews(project.path, /** @type {[number, number][]} */ (list), rate, height) : [] });
     }
     /* what a link leads to copied into the project in its place (files.mjs collect) */
     if (rest === 'files/collect' && req.method === 'POST') {
@@ -1455,6 +1460,9 @@ export async function startStudio({ port = 4748, key, openBrowser = systemBrowse
   await listenLocal(editor, port);
   /* the examples index is asked for as Studio starts, so the Examples tab has GitHub's newest when it opens */
   void listExamples().catch(() => {});
+  /* the preview's budget is worked out once as Studio starts, so the film's origin knows from the first page whether the
+     preview should take the lighter 540p proxies (src/preview-budget.mjs); the result is kept for the synchronous swap */
+  void performanceReport().catch(() => {});
   /* and what each service offers (HHAIStudio's models are its service's to say), so Settings → Services opens with them */
   void freshProviders().catch(() => {});
   const address = /** @type {import('node:net').AddressInfo} */ (editor.address());

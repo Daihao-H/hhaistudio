@@ -12,12 +12,12 @@
  */
 import { forwardRef, useContext, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
-import type { Film } from '../api';
+import { api, PREFS_EVENT, type Film } from '../api';
 import { useT } from '@/i18n';
 import type { ClipSpan } from '@/lib/film-shape';
 import type { Anchor, Sound } from './player';
 import { heldNext, left, reloaded, shownAfter, shownOf, updateKeys, zoomedPageScale, pageScaleFor, type Frame } from './preview-frames';
-import { usePreviewPrefs, usePreviewResolution } from '@/lib/preview-prefs';
+import { setPreviewDegraded, usePreviewPrefs, usePreviewResolution } from '@/lib/preview-prefs';
 import { chromiumBased } from '@/lib/browser';
 import { PictureZoom } from '@/lib/viewer-zoom';
 
@@ -180,6 +180,22 @@ export const Preview = forwardRef<PreviewHandle, Props>(function Preview({ folde
   /* the stretches rendered to play in the film's place: told to each load of the film once it is up */
   const rendered = useRef<PreviewRender[]>([]);
   useEffect(() => { onErrorRef.current?.(failed); }, [failed]);
+  /*
+   * What the server says of the preview's performance budget (src/preview-budget.mjs): tight, the picture is drawn at
+   * half (lib/preview-prefs), unless the person picked a level themselves. Read again when the preferences change, so
+   * restoring the original settings takes effect without a reload.
+   */
+  useEffect(() => {
+    let alive = true;
+    const ask = () => {
+      void api.performance()
+        .then((report) => { if (alive) setPreviewDegraded(Boolean(report.preview?.degraded)); })
+        .catch(() => { /* the server is not there: keep what we have */ });
+    };
+    ask();
+    window.addEventListener(PREFS_EVENT, ask);
+    return () => { alive = false; window.removeEventListener(PREFS_EVENT, ask); };
+  }, []);
 
   const post = (key: number | undefined, message: object) => {
     if (key == null) return;
