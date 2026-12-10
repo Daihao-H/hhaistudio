@@ -5,8 +5,9 @@
  * One at a time, in the order asked, each cancellable. A video export is `openfilm render` itself and the sound is the
  * same mix, so what Studio exports is what the agent checked with `look` and `render`.
  *
- * Files go to the exports folder (the Desktop, <OPENFILM_HOME>/exports when that is set, or OPENFILM_EXPORTS), or a
- * folder the person chose, named after the project, never over an earlier one.
+ * Files go to `exports` inside the project's own folder (the directory the person chose when they made the project),
+ * named after the project, never over an earlier one. A folder asked for in the request wins, for an API caller that
+ * writes somewhere else.
  *
  * What an export asks (POST exports, one ask or `{ jobs: [ask…], folder? }`):
  *
@@ -64,7 +65,7 @@
  * (how the person's list names it); any of them takes `name` (what the file is called; the project's own when there is
  * none); those with a picture (not one clip alone) take `burnSubtitles: true`, the subtitles drawn into the picture as
  * the editor shows them (captions.mjs: the cues and the person's style). `folder`: an absolute path (or ~/…) to write
- * to instead of the exports folder.
+ * to instead of the project's `exports` folder.
  * Time-based exports also accept `ranges: [[from, to], ...]` (1–100, seconds) to join the selections in their given
  * order, with the picture, sound and subtitles on the joined clock. Choose either `range` or `ranges`.
  */
@@ -105,11 +106,11 @@ import { inProject } from './files.mjs';
 import { filmClosure, folderView } from './closure.mjs';
 import { mediaReferences, referenceSource } from '../../src/media-links.mjs';
 import { PROJECT_PARTS, TOOL_DIR } from './projects.mjs';
-import { exportsRoot } from '../../src/locations.mjs';
+import { exportsRoot, projectExportsFolder } from '../../src/locations.mjs';
 import { recordProblem } from '../../src/problems.mjs';
 
-/** The exports folder: the one chosen in Settings, else the Desktop, where a file just made is found (src/locations.mjs). */
-export { exportsRoot };
+/** Where a project's exports go (`exports` in its folder), and Studio's own default (src/locations.mjs). */
+export { exportsRoot, projectExportsFolder };
 
 /**
  * @typedef {'h264' | 'hevc' | 'vp9' | 'prores422hq' | 'prores4444' | 'hevc_alpha' | 'png'} VideoCodec
@@ -560,9 +561,9 @@ function checked(/** @type {ExportAsk} */ ask) {
   return ask;
 }
 
-/** Where to write: the folder asked (absolute, or under ~), else the exports folder. */
-function folderOf(/** @type {unknown} */ folder) {
-  if (folder === undefined || folder === null || folder === '') return exportsRoot();
+/** Where to write: the folder asked (absolute, or under ~), else `exports` in the project's folder. */
+function folderOf(/** @type {unknown} */ folder, /** @type {string} */ projectRoot) {
+  if (folder === undefined || folder === null || folder === '') return projectExportsFolder(projectRoot);
   if (typeof folder !== 'string') throw new ExportError('folder: a path');
   const path = folder === '~' ? homedir() : folder.startsWith('~/') ? join(homedir(), folder.slice(2)) : folder;
   if (!isAbsolute(path)) throw new ExportError('folder: a full path, like ~/Movies/Exports');
@@ -2146,7 +2147,7 @@ export function createExports({ onChange = () => {}, captions = subtitlesForExpo
     start(project, ask, where = {}) {
       /* the film's graphic scene is checked before anything is queued: a scene that does not fit refuses the export */
       refuseScene(project.path);
-      const job = queue(project, checked(ask), folderOf(where.folder));
+      const job = queue(project, checked(ask), folderOf(where.folder, project.path));
       next();
       return { ...job };
     },
@@ -2160,7 +2161,7 @@ export function createExports({ onChange = () => {}, captions = subtitlesForExpo
       /* Up to 100 selected stretches for each of the destinations a single export could already queue. */
       if (!Array.isArray(body?.jobs) || !body.jobs.length || body.jobs.length > 2400) throw new ExportError('jobs: a list of 1 to 2400 exports');
       const asks = body.jobs.map((ask) => checked(/** @type {ExportAsk} */ (ask)));
-      const folder = folderOf(body.folder);
+      const folder = folderOf(body.folder, project.path);
       /* asks the same but for their name (platforms that take the same frame, size and rate: 抖音, 快手, 视频号) are
          drawn once, and the others get that one's files */
       /** @type {Map<string, string>} */

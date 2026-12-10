@@ -5,7 +5,7 @@ import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createExports, exportsRoot } from './exports.mjs';
+import { createExports, projectExportsFolder } from './exports.mjs';
 import { cssTextOfEffects } from '../../src/fx-css-server.mjs';
 import { filmHtml } from '../../src/film-doc.mjs';
 
@@ -70,7 +70,7 @@ test('a still, a slide and an editing project say the effects they left out; no 
 
 test('a poster is drawn with the effect CSS the preview shows: a patch changes the pixels', ffmpeg, async () => {
   const plain = await poster({ kind: 'poster', format: 'png', at: 0.5, shortEdge: 120, name: 'Plain' });
-  assert.equal(plain.out, join(exportsRoot(), 'Plain poster.png'));
+  assert.equal(plain.out, join(projectExportsFolder(root), 'Plain poster.png'));
   assert.deepEqual(centre(plain.out), [255, 255, 255], 'without effects the page is as it always was');
 
   /* the same patch the editor's composer sends for an inverted clip */

@@ -8,21 +8,21 @@
  * exports are queued, and the export tray follows them.
  *
  * What was chosen last time for each destination is kept in this browser (localStorage) and comes back next time.
+ * Where the files go is not a choice: they go into `exports` inside the project's own folder, which the server answers
+ * with, and no folder kept from an earlier version moves them elsewhere.
  */
 import {
-  AlertTriangle, AudioLines, Captions, ChevronDown, Clapperboard, Film, FolderArchive, FolderOpen, Images, Layers, Loader2,
+  AlertTriangle, AudioLines, Captions, Clapperboard, Film, FolderArchive, FolderOpen, Images, Layers, Loader2,
   Sparkles, X,
 } from 'lucide-react';
 import React from 'react';
 import { createPortal } from 'react-dom';
 
 import { useLanguage, useT } from '@/i18n';
-import { studioHost } from '@/lib/host';
 import { MenuSelect } from '@/components/MenuSelect';
 import { CustomFrame } from '@/components/FramePicker';
 import { FRAME_RATES } from '@/lib/timecode';
 import { applyRangeDelivery, readExportRanges, requestDurationMs, type ExportRangeDraft, type RangeDelivery } from '@/lib/export-range';
-import { api } from '@/api';
 import { DEFAULT_VIDEO_EXPORT, legacySocialVideo, patchVideoExport, readVideoExport, videoExportPreset, type VideoExportSettings } from '@/lib/video-export-preset';
 import {
   CODEC_LABEL,
@@ -114,8 +114,6 @@ interface Settings {
   images: { as: ImageOutput; format: 'png' | 'jpg'; shortEdge: number; frame: FrameChoice; fill: FilmFrameFill; burn: boolean };
   /** The project itself: a zip or a folder, and which parts besides its work (conversations and logs are private). */
   project: { as: 'zip' | 'folder' } & Record<ProjectPart, boolean>;
-  /** Where exports are written. Empty = the default folder. */
-  folder: string;
 }
 
 const DEFAULTS: Settings = {
@@ -128,7 +126,6 @@ const DEFAULTS: Settings = {
   subtitles: { format: 'srt' },
   images: { as: 'files', format: 'png', shortEdge: 1080, frame: 'current', fill: 'contain', burn: false },
   project: { as: 'zip', history: false, chat: false, logs: false },
-  folder: '',
 };
 
 const STORE_KEY = 'openfilm.exportCenter.v1';
@@ -137,13 +134,16 @@ const STORE_KEY = 'openfilm.exportCenter.v1';
 function loadSettings(language: string, projectFps: number): Settings {
   const first = DEFAULTS;
   try {
-    const raw = JSON.parse(localStorage.getItem(STORE_KEY) ?? 'null') as (Omit<Partial<Settings>, 'dest' | 'nle'> & {
+    const parsed = JSON.parse(localStorage.getItem(STORE_KEY) ?? 'null') as (Omit<Partial<Settings>, 'dest' | 'nle'> & {
       nle?: Partial<Settings['nle']> & { footage?: unknown; subtitles?: unknown };
       dest?: Dest | 'social' | 'slides';
       presets?: string[]; socialQuality?: ExportQuality; socialSubs?: 'auto' | 'on' | 'off';
       slides?: Omit<Settings['images'], 'as' | 'format'> & { format?: 'pdf' | 'pptx' };
+      /** an earlier version's own export folder: exports now go into the project's folder, so it is dropped */
+      folder?: unknown;
     }) | null;
-    if (!raw || typeof raw !== 'object') return first;
+    if (!parsed || typeof parsed !== 'object') return first;
+    const { folder: _oldFolder, ...raw } = parsed;
     const { footage: _oldFootage, subtitles: _oldSubtitles, ...savedNle } = raw.nle ?? {};
     const nle = { ...DEFAULTS.nle, ...savedNle };
     if (nle.media !== 'link' && nle.media !== 'copy') nle.media = DEFAULTS.nle.media;
@@ -298,8 +298,6 @@ export function ExportCenter(props: ExportCenterProps) {
   const [projectSizes, setProjectSizes] = React.useState<ProjectSizes | null>(null);
   /** The footage's frame rate, as an editor's rate (an editor wants the source's exact rate: 29.97 in a 30 timeline slips a frame every 1,000). */
   const [nleSourceFps, setNleSourceFps] = React.useState<number | null>(null);
-  /** The folder being typed after "Change…" (null when not editing). */
-  const [folderDraft, setFolderDraft] = React.useState<string | null>(null);
   /** What the files are called, as typed here: the project's name to begin with, and when left empty. */
   const [exportName, setExportName] = React.useState<string>('');
   /** Whether that name was typed over: only then is it sent, so a dialog left alone exports as it always did. */
@@ -314,7 +312,6 @@ export function ExportCenter(props: ExportCenterProps) {
     setHydrated(true);
     setResult(null);
     setWorking(null);
-    setFolderDraft(null);
     /* a name is this export's, not a setting: each visit starts from the project's own */
     setExportName(props.title);
     setNameTyped(false);
@@ -543,7 +540,8 @@ export function ExportCenter(props: ExportCenterProps) {
   /* "about 0.8 MB–8 MB"; one size when both ends read the same */
   const estText = estBytes[1] > 0 ? [...new Set(estBytes.map((b) => formatBytes(b)))].join('–') : '';
 
-  const folder = s.folder || defaultFolder;
+  /** Where the server writes: `exports` in the project's folder, which follows the project if it is moved or renamed. */
+  const folder = defaultFolder;
 
   const fileCount = requests.reduce((n, r) => {
     if (r.kind === 'stills' && r.as === 'files') return n + (r.at?.length ?? 1);
@@ -583,38 +581,13 @@ export function ExportCenter(props: ExportCenterProps) {
          of this screen comes through here */
       const typed = nameTyped && !toDrafts ? exportName.trim() : '';
       const named = typed ? jobs.map((job, index) => ({ ...job, name: typed + (canRange && range && rangeDelivery === 'separate' && (parsedRanges?.length ?? 0) > 1 ? ` - ${String(index + 1).padStart(2, '0')}` : '') })) : jobs;
-      const queued = await startExports(props.projectId, named, s.folder || undefined);
+      const queued = await startExports(props.projectId, named);
       props.onQueued?.(queued);
       onClose();
     } catch (e) {
       setResult({ ok: false, text: e instanceof TypeError ? t('exportCenter.engineDown') : (e instanceof Error ? e.message : String(e)) });
     } finally {
       setWorking(null);
-    }
-  };
-
-  const commitFolder = () => {
-    if (folderDraft == null) return;
-    const next = folderDraft.trim();
-    patch('folder', next === defaultFolder ? '' : next);
-    setFolderDraft(null);
-  };
-  /* the app's own folder dialog where there is an app (lib/host.ts `folders`); in a browser, the path typed */
-  /* the system's folder dialog: the app's own where there is an app (lib/host.ts `folders`), else the one Studio opens
-     on this computer for the page; only where neither can, the path is typed */
-  const [picking, setPicking] = React.useState(false);
-  const changeFolder = async () => {
-    if (picking) return;
-    setPicking(true);
-    try {
-      const ask = { title: t('exportCenter.pickTitle'), button: t('exportCenter.pickButton'), ...(folder ? { at: folder } : {}) };
-      const pick = studioHost?.folders?.pick;
-      const picked = pick ? await pick(ask) : await api.pickFolder(ask.title, ask.at);
-      if (picked) patch('folder', picked === defaultFolder ? '' : picked);
-    } catch {
-      setFolderDraft(folder);
-    } finally {
-      setPicking(false);
     }
   };
 
@@ -1166,8 +1139,8 @@ export function ExportCenter(props: ExportCenterProps) {
             </div>
           </div>
 
-          {/* bottom: where it goes (a button like the dialog's other pickers: a click picks another folder), what it is
-              called, what comes out, and the primary button */}
+          {/* bottom: where it goes (the project's own `exports` folder, not a choice), what it is called, what comes
+              out, and the primary button */}
           <div className="flex shrink-0 flex-wrap items-center gap-x-5 gap-y-3 border-t border-[var(--border)] px-5 py-3.5">
             <div className="flex min-w-[280px] max-w-[560px] flex-1 items-center gap-2">
               {toDrafts ? (
@@ -1175,37 +1148,18 @@ export function ExportCenter(props: ExportCenterProps) {
                   <Clapperboard size={15} className="shrink-0" />
                   <span className="truncate">{tApp('exportCenter.nleDraftTitle')}</span>
                 </span>
-              ) : folderDraft != null ? (
-                <input
-                  autoFocus
-                  value={folderDraft}
-                  spellCheck={false}
-                  aria-label={t('exportCenter.saveTo')}
-                  onChange={(e) => setFolderDraft(e.target.value)}
-                  onFocus={(e) => e.currentTarget.select()}
-                  onBlur={commitFolder}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') { e.preventDefault(); commitFolder(); }
-                    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); setFolderDraft(null); }
-                  }}
-                  className="h-10 min-w-0 flex-1 rounded-lg border border-[var(--border)] bg-[var(--bg-panel)] px-3 font-mono text-[12px] text-[var(--text)] outline-none focus:border-[var(--text-faint)]"
-                />
               ) : (
-                <button
-                  type="button"
-                  onClick={() => void changeFolder()}
-                  disabled={picking}
+                <span
                   title={folder}
-                  aria-label={`${t('exportCenter.saveTo')}: ${folder || '—'}. ${t('exportCenter.change')}`}
-                  className="flex h-10 min-w-0 max-w-[45%] shrink-0 items-center gap-2 rounded-lg border border-[var(--border)] pl-3 pr-2.5 text-[13px] text-[var(--text)] outline-none transition hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)] focus-visible:border-[var(--accent)] disabled:opacity-60"
+                  aria-label={`${t('exportCenter.saveTo')}: ${folder || '—'}`}
+                  className="flex h-10 min-w-0 max-w-[45%] shrink-0 items-center gap-2 rounded-lg border border-[var(--border)] px-3 text-[13px] text-[var(--text)]"
                 >
-                  {picking ? <Loader2 size={15} className="shrink-0 animate-spin text-[var(--text-muted)]" /> : <FolderOpen size={15} className="shrink-0 text-[var(--text-muted)]" />}
+                  <FolderOpen size={15} className="shrink-0 text-[var(--text-muted)]" />
                   <span className="min-w-0 truncate">{folderName(folder) || '—'}</span>
-                  <ChevronDown size={12} aria-hidden className="shrink-0 text-[var(--text-faint)]" />
-                </button>
+                </span>
               )}
               {/* what the files are called: the project's own name unless typed over (a draft is named by its app) */}
-              {!toDrafts && folderDraft == null && (
+              {!toDrafts && (
                 <input
                   value={exportName}
                   spellCheck={false}

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { exportsRoot, libraryDefault, libraryProjects, libraryRoot, locations, usableFolder } from './locations.mjs';
+import { exportsRoot, libraryDefault, libraryProjects, libraryRoot, locations, projectExportsFolder, usableFolder } from './locations.mjs';
 
 const KEYS = ['OPENFILM_HOME', 'OPENFILM_LIBRARY', 'OPENFILM_EXPORTS', 'OPENFILM_SHARED_HOME'];
 let saved;
@@ -33,7 +33,11 @@ test('new projects go to the folder chosen, before any default', () => {
   assert.equal(libraryRoot(), join(home, 'lib'));
 });
 
-test('exports go to the default: no folder kept in prefs.json moves them (the export dialog picks one)', () => {
+test('a project\'s exports go into `exports` inside its own folder, wherever the person made it', () => {
+  assert.equal(projectExportsFolder(join(home, 'Films', 'My Film')), join(home, 'Films', 'My Film', 'exports'));
+});
+
+test('exports go to the default: no folder kept in prefs.json moves them', () => {
   process.env.OPENFILM_EXPORTS = join(home, 'out');
   prefs({ exportsFolder: join(tmpdir(), 'D', 'OpenFilm', 'Exports') });
   assert.equal(exportsRoot(), join(home, 'out'));

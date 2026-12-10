@@ -1,11 +1,11 @@
 import { test, before } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createExports, diskFull, exportCapabilities, exportsRoot, ExportError, filterGraphCommand, frameBox, dimsForShortEdge, keepChanges, projectFiles, projectSizes, shareOf, writableFolder } from './exports.mjs';
+import { createExports, diskFull, exportCapabilities, exportsRoot, projectExportsFolder, ExportError, filterGraphCommand, frameBox, dimsForShortEdge, keepChanges, projectFiles, projectSizes, shareOf, writableFolder } from './exports.mjs';
 import { encoders, hardwareEncoder } from '../../src/encoders.mjs';
 import { allocateLanes, containMotion, fadeKeyframes, frameSpan, nleRate, ownLook, planNleTimeline, probeSource, xmemlDocument } from './nle.mjs';
 import { fcpxmlDocument } from './fcpxml.mjs';
@@ -63,6 +63,8 @@ before(() => {
 });
 
 const project = (name = 'Tiny', path = root) => ({ id: 'p', name, path });
+/** Where a project's exports go: `exports` in its own folder. */
+const exportFolder = (path = root) => projectExportsFolder(path);
 
 test('a long mixer command moves its filter graph to a script without changing inputs or outputs', () => {
   const short = ['-vn', '-i', 'tone.wav', '-filter_complex', 'anullsrc[out]', '-map', '[out]', 'out.wav'];
@@ -206,13 +208,33 @@ test('the exports folder: OPENFILM_EXPORTS, else `exports` in OPENFILM_HOME, els
   }
 });
 
+test('a project\'s exports go into `exports` inside its folder, and follow it when the folder moves or is renamed', async () => {
+  const one = join(scratch, 'Moving one');
+  const two = join(scratch, 'Moving two');
+  mkdirSync(one, { recursive: true });
+  writeFileSync(join(one, 'film.html'), filmHtml({ stage: { w: 64, h: 36 }, tracks: [] }));
+  const exports = createExports({ captions: subtitles });
+  try {
+    const first = await ended(exports, exports.start(project('Moving', one), { kind: 'subtitles', name: 'First' }));
+    assert.equal(first.status, 'done', first.error);
+    assert.equal(first.out, join(projectExportsFolder(one), 'First.srt'));
+    renameSync(one, two);
+    const second = await ended(exports, exports.start(project('Moving', two), { kind: 'subtitles', name: 'Second' }));
+    assert.equal(second.status, 'done', second.error);
+    assert.equal(second.out, join(projectExportsFolder(two), 'Second.srt'));
+  } finally {
+    rmSync(one, { recursive: true, force: true });
+    rmSync(two, { recursive: true, force: true });
+  }
+});
+
 test('a video export is render: an MP4 named after the project, with progress, never over an earlier one', ffmpeg, async () => {
   const seen = [];
   const exports = createExports({ onChange: (job) => seen.push(job) });
   const job = exports.start(project(), { kind: 'video', fps: 24 });
   const done = await ended(exports, job);
   assert.equal(done.status, 'done', done.error);
-  assert.equal(done.out, join(exportsRoot(), 'Tiny.mp4'));
+  assert.equal(done.out, join(exportFolder(), 'Tiny.mp4'));
   assert.deepEqual(done.outputs, [done.out]);
   assert.ok(done.bytes > 0 && done.finishedAt >= done.startedAt);
   /* Use the same platform-aware hardware selection as video exports. */
@@ -235,17 +257,17 @@ test('a video export is render: an MP4 named after the project, with progress, n
   const again = exports.start(project(), { kind: 'audio', format: 'm4a', range: [0, 0.5] });
   const sound = await ended(exports, again);
   assert.equal(sound.status, 'done', sound.error);
-  assert.ok(existsSync(join(exportsRoot(), 'Tiny 0-0.5s - mix.m4a')), 'the mix, named so');
+  assert.ok(existsSync(join(exportFolder(), 'Tiny 0-0.5s - mix.m4a')), 'the mix, named so');
 });
 
 test('an export named where it is asked for: that is the file, and the project is not asked', ffmpeg, async () => {
   const done = await exported({ kind: 'video', fps: 24, name: '预告片' });
-  assert.equal(done.out, join(exportsRoot(), '预告片.mp4'));
+  assert.equal(done.out, join(exportFolder(), '预告片.mp4'));
 });
 
 test('a name of nothing but spaces: the project names the file, as before', ffmpeg, async () => {
   const done = await exported({ kind: 'video', fps: 24, name: '   ' }, 'Blank');
-  assert.equal(done.out, join(exportsRoot(), 'Blank.mp4'));
+  assert.equal(done.out, join(exportFolder(), 'Blank.mp4'));
 });
 
 test('a name is text, at most 120 characters', () => {
@@ -325,7 +347,7 @@ test('a cancelled export stops and leaves no file, and a bad ask is refused befo
   const stopped = await ended(exports, job);
   assert.equal(stopped.status, 'cancelled');
   assert.ok(!existsSync(running.out), 'the half-written file is gone');
-  assert.deepEqual(readdirSync(exportsRoot()).filter((n) => n.startsWith('Cancel') || n.includes('.partial-')), [], 'nothing under its name, nothing half made');
+  assert.deepEqual(readdirSync(exportFolder()).filter((n) => n.startsWith('Cancel') || n.includes('.partial-')), [], 'nothing under its name, nothing half made');
   for (const bad of [{ kind: 'pdf' }, { kind: 'video', range: [3, 1] }, { kind: 'video', codec: 'av1' }, { kind: 'video', frame: '9:1' }, { kind: 'video', frame: 'wide' },
     { kind: 'audio', mix: false }, { kind: 'stills', range: [0, 1] }, { kind: 'stills', as: 'pdf' }, { kind: 'gif', width: 5000 }, { kind: 'subtitles', format: 'ass' },
     { kind: 'slides', format: 'key' }, { kind: 'slides', range: [0, 1] }, { kind: 'nle', fps: 500 }, { kind: 'nle', audio: 'mix' }, { kind: 'nle', range: [0, 1] },
@@ -348,7 +370,7 @@ test('what an export Studio could not finish left behind goes before the next on
   await new Promise((r) => gone.on('exit', r));
   const live = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 60000)']);
   try {
-    const out = exportsRoot();
+    const out = exportFolder();
     const cache = (sub) => join(root, '.film', 'cache', sub);
     const left = (pid) => [join(out, `.Old.partial-${pid}-0123456789ab.mp4`), join(out, `.Old draft.partial-${pid}-0123456789ab`, 'media', 'p.mov'),
       join(cache('export'), `nle-${pid}-0123abcd`, 'film.html'), join(cache('render'), `.parts-${pid}`, 'part-0.mov'),
@@ -374,7 +396,7 @@ test('Studio closing stops its exports and waits for their half-made files to go
   await exports.stopAll();
   const [a, b] = [first, second].map((j) => exports.list('p').find((x) => x.id === j.id));
   assert.deepEqual([a.status, b.status], ['cancelled', 'cancelled']);
-  assert.deepEqual(readdirSync(exportsRoot()).filter((n) => n.startsWith('Closing') || n.includes('.partial-')), [], 'nothing under their names, nothing half made');
+  assert.deepEqual(readdirSync(exportFolder()).filter((n) => n.startsWith('Closing') || n.includes('.partial-')), [], 'nothing under their names, nothing half made');
   const parts = join(root, '.film', 'cache', 'render');
   assert.deepEqual(existsSync(parts) ? readdirSync(parts).filter((n) => n.startsWith('.parts-')) : [], [], 'no render parts');
 });
@@ -497,7 +519,7 @@ test('a trim to the file\'s end, written to the millisecond, exports as a video 
 
 test('a PNG sequence comes zipped, one PNG with alpha per frame', ffmpeg, async () => {
   const done = await exported({ kind: 'video', codec: 'png', fps: 5, range: [0, 0.4] });
-  assert.equal(done.out, join(exportsRoot(), 'Tiny (alpha) 0-0.4s.zip'));
+  assert.equal(done.out, join(exportFolder(), 'Tiny (alpha) 0-0.4s.zip'));
   const { names, buf } = zipNames(done.out);
   assert.deepEqual(names, ['Tiny (alpha) 0-0.4s_000000.png', 'Tiny (alpha) 0-0.4s_000001.png']);
   const png = buf.indexOf(Buffer.from([0x89, 0x50, 0x4e, 0x47]));
@@ -506,7 +528,7 @@ test('a PNG sequence comes zipped, one PNG with alpha per frame', ffmpeg, async 
 
 test('transparent: one clip alone from its start, with alpha; the whole film without the stage behind it', ffmpeg, async () => {
   const clip = await exported({ kind: 'video', codec: 'prores4444', clip: 'badge', fps: 10, scale: 0.5 });
-  assert.equal(clip.out, join(exportsRoot(), 'Tiny · badge (alpha).mov'));
+  assert.equal(clip.out, join(exportFolder(), 'Tiny · badge (alpha).mov'));
   assert.equal(probe(clip.out, 'stream=width,height'), '160,90');
   assert.equal(execFileSync('ffprobe', ['-v', 'error', '-count_frames', '-select_streams', 'v', '-show_entries', 'stream=nb_read_frames', '-of', 'csv=p=0', clip.out]).toString().trim(), '5');
   assert.deepEqual(clip.alpha, { any: true }, 'around the badge is transparent');
@@ -551,7 +573,7 @@ test('the sound: the mix and the stems, by where each sound is, each named for w
   const can = await exportCapabilities();
   const format = can.mp3 ? 'mp3' : 'wav';
   const done = await exported({ kind: 'audio', format, mix: true, stems: true }, 'Stems');
-  assert.deepEqual(done.outputs.map((f) => f.slice(exportsRoot().length + 1)), ['Stems - mix', 'Stems - voice', 'Stems - music', 'Stems - sfx'].map((n) => `${n}.${format}`));
+  assert.deepEqual(done.outputs.map((f) => f.slice(exportFolder().length + 1)), ['Stems - mix', 'Stems - voice', 'Stems - music', 'Stems - sfx'].map((n) => `${n}.${format}`));
   for (const f of done.outputs) assert.ok(Math.abs(Number(execFileSync('ffprobe', ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', f]).toString()) - 1) < 0.1, f);
   const stemsOnly = await exported({ kind: 'audio', mix: false, stems: true }, 'Only');
   assert.equal(stemsOnly.outputs.length, 3);
@@ -566,7 +588,7 @@ test('the sound: the mix and the stems, by where each sound is, each named for w
     { clips: [{ src: 'take.mp4', id: 'take' }] }, { clips: [{ src: 'narration.wav', id: 'narration' }] },
   ] }));
   const footage = await exported({ kind: 'audio', format: 'wav', stems: true }, 'Shot', shot);
-  assert.deepEqual(footage.outputs.map((f) => f.slice(exportsRoot().length + 1)), ['Shot - mix.wav', 'Shot - voice.wav', 'Shot - footage.wav']);
+  assert.deepEqual(footage.outputs.map((f) => f.slice(exportFolder(shot).length + 1)), ['Shot - mix.wav', 'Shot - voice.wav', 'Shot - footage.wav']);
 });
 
 test('a curved NLE stem follows the curve’s source timing and integrated film duration', { ...ffmpeg, timeout: 180_000 }, async () => {
@@ -728,13 +750,13 @@ test('the project\'s mix chain keeps a speed curve in the full mix and track ste
 
 test('scene stills: the middle of each picture clip, zipped; a poster: one frame', ffmpeg, async () => {
   const stills = await exported({ kind: 'stills', format: 'png', shortEdge: 90 });
-  assert.equal(stills.out, join(exportsRoot(), 'Tiny stills.zip'));
+  assert.equal(stills.out, join(exportFolder(), 'Tiny stills.zip'));
   assert.deepEqual(zipNames(stills.out).names, ['01 title.png', '02 badge.png']);
   /* the moments picked, each named by the scene it is in: of two showing, the one that started last */
   const picked = await exported({ kind: 'stills', format: 'png', shortEdge: 90, at: [0.2, 0.7, 0.9] }, 'Picked');
   assert.deepEqual(zipNames(picked.out).names, ['01 title.png', '02 badge.png', '03 badge.png']);
   const poster = await exported({ kind: 'poster', format: 'jpg', at: 0.25, frame: '1:1', shortEdge: 100 });
-  assert.equal(poster.out, join(exportsRoot(), 'Tiny poster.jpg'));
+  assert.equal(poster.out, join(exportFolder(), 'Tiny poster.jpg'));
   const jpg = readFileSync(poster.out);
   assert.equal(jpg[0], 0xff);
   assert.equal(probe(poster.out, 'stream=width,height'), '100,100');
@@ -771,10 +793,10 @@ test('several exports at once, into a folder of the person\'s; one wrong ask que
 
 test('subtitles: SRT, WebVTT or a transcript of the film\'s cues; a film without cues is refused', async () => {
   const srt = await exported({ kind: 'subtitles' }, 'Subs');
-  assert.equal(srt.out, join(exportsRoot(), 'Subs.srt'));
+  assert.equal(srt.out, join(exportFolder(), 'Subs.srt'));
   assert.equal(readFileSync(srt.out, 'utf8'), '1\n00:00:00,000 --> 00:00:00,800\nAnn:Hello there\n\n2\n00:00:00,800 --> 00:00:01,600\nAnd welcome\n');
   const vtt = await exported({ kind: 'subtitles', format: 'vtt', range: [1, 2] }, 'Subs');
-  assert.equal(vtt.out, join(exportsRoot(), 'Subs 1-2s.vtt'));
+  assert.equal(vtt.out, join(exportFolder(), 'Subs 1-2s.vtt'));
   assert.equal(readFileSync(vtt.out, 'utf8'), 'WEBVTT\n\n00:00:00.000 --> 00:00:00.600\nAnd welcome\n');
   const txt = await exported({ kind: 'subtitles', format: 'txt' }, 'Subs');
   assert.ok(txt.out.endsWith('Subs.txt'));
@@ -788,7 +810,7 @@ test('subtitles: SRT, WebVTT or a transcript of the film\'s cues; a film without
 
 test('slides: a PowerPoint deck and a PDF, one page per scene, the scene named in the notes', ffmpeg, async () => {
   const deck = await exported({ kind: 'slides', format: 'pptx', shortEdge: 180 }, 'Deck');
-  assert.equal(deck.out, join(exportsRoot(), 'Deck.pptx'));
+  assert.equal(deck.out, join(exportFolder(), 'Deck.pptx'));
   const parts = zipEntries(deck.out);
   assert.equal([...parts.keys()][0], '[Content_Types].xml');
   for (const name of ['_rels/.rels', 'ppt/presentation.xml', 'ppt/slides/slide1.xml', 'ppt/slides/slide2.xml', 'ppt/notesSlides/notesSlide2.xml', 'ppt/theme/theme1.xml']) {
@@ -815,7 +837,7 @@ test('slides: a PowerPoint deck and a PDF, one page per scene, the scene named i
   assert.ok(picked.has('ppt/slides/slide3.xml') && !picked.has('ppt/slides/slide4.xml'), 'three moments, three slides');
   assert.deepEqual([1, 2, 3].map((n) => picked.get(`ppt/notesSlides/notesSlide${n}.xml`).toString().match(/<a:t>([^<]*)<\/a:t>/)?.[1]), ['title', 'title', 'badge']);
   const pdf = await exported({ kind: 'slides', format: 'pdf', shortEdge: 180, frame: '1:1' }, 'Deck');
-  assert.equal(pdf.out, join(exportsRoot(), 'Deck.pdf'));
+  assert.equal(pdf.out, join(exportFolder(), 'Deck.pdf'));
   const bytes = readFileSync(pdf.out).toString('latin1');
   assert.ok(bytes.startsWith('%PDF-'));
   assert.equal(bytes.match(/\/Type\s*\/Page(?![a-z])/g)?.length, 2, 'two pages');
@@ -1102,7 +1124,8 @@ test('Final Cut Pro reports unreadable subtitles before writing an incomplete ex
   assert.equal(done.status, 'failed');
   assert.match(done.error, /subtitle storage is unreadable/);
   assert.deepEqual(done.outputs, []);
-  assert.ok(!readdirSync(process.env.OPENFILM_EXPORTS).some((entry) => entry.includes(name)), 'no incomplete folder is published');
+  const out = projectExportsFolder(root);
+  assert.ok(!existsSync(out) || !readdirSync(out).some((entry) => entry.includes(name)), 'no incomplete folder is published');
 });
 
 test('Final Cut Pro connections retain their parent and sequence positions across cuts, trims and gaps', async () => {
@@ -1228,7 +1251,7 @@ test('editing software: an xmeml folder; pages rendered with alpha, footage plac
   ] }));
 
   const done = await exported({ kind: 'nle', footage: 'render', fps: 25 }, 'Cut', cut);
-  const folder = join(exportsRoot(), 'Cut · Editor XML');
+  const folder = join(exportFolder(cut), 'Cut · Editor XML');
   /* the outputs are this system's paths: Windows separates them with \ */
   const rel = done.outputs.map((f) => f.slice(folder.length + 1).replaceAll('\\', '/'));
   assert.deepEqual(rel, ['Cut.xml', 'Cut.srt', 'media/badge.png', 'media/bed x2.wav', 'media/shot one x0.5.wav', 'media/shot one.mp4', 'media/slow.mov',
@@ -1244,7 +1267,7 @@ test('editing software: an xmeml folder; pages rendered with alpha, footage plac
   assert.equal(probe(join(folder, 'media', 'badge.png'), 'stream=width,height'), '160,80', 'the drawing drawn as big as it shows');
   assert.ok(Math.abs(Number(execFileSync('ffprobe', ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', join(folder, 'media', 'bed x2.wav')]).toString()) - 1) < 0.05, 'the bed at twice the speed');
   assert.ok(!existsSync(join(cut, '.film', 'cache', 'export')) || readdirSync(join(cut, '.film', 'cache', 'export')).length === 0, 'nothing left behind');
-  assert.deepEqual(readdirSync(exportsRoot()).filter((n) => n.startsWith('.')), [], 'no half-made folder');
+  assert.deepEqual(readdirSync(exportFolder(cut)).filter((n) => n.startsWith('.')), [], 'no half-made folder');
 
   const [{ error, found }] = await parseXml([readFileSync(done.out, 'utf8')], (doc) => {
     const text = (el, sel) => el.querySelector(sel)?.textContent ?? null;
@@ -1288,7 +1311,7 @@ test('editing software: an xmeml folder; pages rendered with alpha, footage plac
 
   /* the mixed stems instead, the media left where it is */
   const stems = await exported({ kind: 'nle', footage: 'render', fps: 25, audio: 'stems', media: 'link', subtitles: false }, 'Cut', cut);
-  const folder2 = join(exportsRoot(), 'Cut · Editor XML 2');
+  const folder2 = join(exportFolder(cut), 'Cut · Editor XML 2');
   assert.deepEqual(stems.outputs.map((f) => f.slice(folder2.length + 1).replaceAll('\\', '/')),
     ['Cut.xml', 'Cut.srt', 'media/Cut - footage.wav', 'media/Cut - voice.wav', 'media/badge.png', 'media/slow.mov', 'media/title-2.mov', 'media/title.mov']);
   const xml = readFileSync(stems.out, 'utf8');
@@ -1345,7 +1368,7 @@ test('剪映: the same timeline as a draft in 剪映\'s drafts folder, its media
     const refused = await ended(exports, exports.start(project('Cut', cut), { kind: 'nle', format: 'jianying', fps: 25 }));
     assert.equal(refused.status, 'done', refused.error);
     assert.equal(refused.draftsRefused, drafts);
-    assert.ok(refused.out.startsWith(exportsRoot()), refused.out);
+    assert.ok(refused.out.startsWith(exportFolder(cut)), refused.out);
   } finally {
     chmodSync(drafts, 0o755);
   }
@@ -1512,7 +1535,7 @@ test('an export is written under a name of its own until it is whole, then renam
     assert.equal(done.status, 'done', `${ask.kind}: ${done.error}`);
     assert.ok(done.outputs.length && done.outputs.every((f) => existsSync(f) && basename(f).startsWith('Whole')), `${ask.kind}: ${done.outputs.join(', ')}`);
   }
-  assert.deepEqual(readdirSync(exportsRoot()).filter((n) => n.includes('.partial-')), []);
+  assert.deepEqual(readdirSync(exportFolder()).filter((n) => n.includes('.partial-')), []);
 });
 
 test('a PNG video keeps each picture once, for as long as it shows: a pixel apart is not a repeat', ffmpeg, async () => {
@@ -1581,7 +1604,7 @@ test('burned-in subtitles: drawn over the frame, bars included; a subtitle file 
   assert.equal(probe(tall.out, 'stream=width,height'), '360,640');
   const video = await exported({ kind: 'video', fps: 5, range: [0, 1], shortEdge: 360, burnSubtitles: true, sidecar: 'vtt' }, 'Burn');
   assert.ok(bright(video.out) > 20, 'burned into the video');
-  assert.deepEqual(video.outputs.map((f) => f.slice(exportsRoot().length + 1)), ['Burn 360p 0-1s.mp4', 'Burn 360p 0-1s.vtt']);
+  assert.deepEqual(video.outputs.map((f) => f.slice(exportFolder().length + 1)), ['Burn 360p 0-1s.mp4', 'Burn 360p 0-1s.vtt']);
   assert.match(readFileSync(video.outputs[1], 'utf8'), /^WEBVTT\n\n00:00:00\.000 --> 00:00:00\.800\n<v Ann>Hello there\n\n00:00:00\.800 --> 00:00:01\.000\nAnd welcome\n$/);
   assert.equal(frameCount(video.out), 5);
   assert.deepEqual(readdirSync(join(root, '.film', 'cache', 'export')), [], 'the page drawing them is gone');
@@ -1694,17 +1717,17 @@ test('a project\'s export takes its work and the parts asked, never its id, cach
 test('a project exports as a zip holding its folder, or as the folder, each opened like any project', async () => {
   const dir = fullProject();
   const zipped = await exported({ kind: 'project', parts: ['history'] }, 'My Film', dir);
-  assert.equal(zipped.out, join(exportsRoot(), 'My Film.zip'));
+  assert.equal(zipped.out, join(exportFolder(dir), 'My Film.zip'));
   const entries = zipEntries(zipped.out);
   assert.deepEqual([...entries.keys()].sort(), ['My Film/.film/history/HEAD', 'My Film/.film/subtitles.json', 'My Film/assets/audio/vo/line.mp3', 'My Film/assets/shoot.mov', 'My Film/film.html', 'My Film/scenes/one.html']);
   assert.equal(entries.get('My Film/assets/shoot.mov').toString(), 'footage');
   const copied = await exported({ kind: 'project', as: 'folder', parts: ['chat', 'logs'] }, 'My Film', dir);
-  assert.equal(copied.out, join(exportsRoot(), 'My Film'));
+  assert.equal(copied.out, join(exportFolder(dir), 'My Film'));
   assert.ok(existsSync(join(copied.out, 'film.html')) && existsSync(join(copied.out, '.film', 'chat', 'sessions.json')) && existsSync(join(copied.out, '.film', 'logs', 't1.jsonl')));
   assert.ok(!existsSync(join(copied.out, '.film', 'id')) && !existsSync(join(copied.out, '.film', 'history')) && !existsSync(join(copied.out, '.film', 'cache')));
   assert.equal(readFileSync(join(copied.out, 'assets', 'shoot.mov'), 'utf8'), 'footage');
   /* never over an earlier one */
-  assert.equal((await exported({ kind: 'project', as: 'folder' }, 'My Film', dir)).out, join(exportsRoot(), 'My Film 2'));
+  assert.equal((await exported({ kind: 'project', as: 'folder' }, 'My Film', dir)).out, join(exportFolder(dir), 'My Film 2'));
   assert.throws(() => createExports().start(project('My Film', dir), { kind: 'project', parts: ['cache'] }), ExportError);
   assert.throws(() => createExports().start(project('My Film', dir), { kind: 'project', range: [0, 1] }), ExportError);
 });
@@ -1740,9 +1763,9 @@ test('a project\'s export takes the files of a linked folder the film uses, as f
 test('a project export named where it is asked for: the zip and the folder in it take that name', async () => {
   const dir = fullProject();
   const zipped = await exported({ kind: 'project', name: 'Hand-off' }, 'My Film', dir);
-  assert.equal(zipped.out, join(exportsRoot(), 'Hand-off.zip'));
+  assert.equal(zipped.out, join(exportFolder(dir), 'Hand-off.zip'));
   assert.ok([...zipEntries(zipped.out).keys()].every((n) => n.startsWith('Hand-off/')));
-  assert.equal((await exported({ kind: 'project', as: 'folder', name: 'Hand-off' }, 'My Film', dir)).out, join(exportsRoot(), 'Hand-off'));
+  assert.equal((await exported({ kind: 'project', as: 'folder', name: 'Hand-off' }, 'My Film', dir)).out, join(exportFolder(dir), 'Hand-off'));
 });
 
 test('the API: where exports go and what can be made here; several at once; open and reveal only what is there', async () => {
@@ -1757,7 +1780,7 @@ test('the API: where exports go and what can be made here; several at once; open
     const { project } = await (await api('/projects', { method: 'POST', body: { path: join(scratch, 'Api') } })).json();
     const listed = await (await api(`/projects/${project.id}/exports`)).json();
     assert.deepEqual(listed.exports, []);
-    assert.equal(listed.folder, exportsRoot());
+    assert.equal(listed.folder, exportFolder(project.path));
     assert.deepEqual(Object.keys(listed.can).sort(), ['h264', 'hevc', 'hevcAlpha', 'mp3', 'prores', 'proresChip', 'vp9']);
     assert.deepEqual(Object.keys(listed.drafts).sort(), ['capcut', 'jianying'], 'whether 剪映 and CapCut are here, for an editing project');
     assert.equal(listed.subtitles, 0, 'no subtitle cues in a new project');
@@ -1784,8 +1807,8 @@ test('an editing-software export of a film whose clip leads out of the project (
   const done = await ended(exports, exports.start(project('Outside', film), { kind: 'nle', fps: 25 }));
   assert.equal(done.status, 'failed');
   assert.match(done.error, /\.\.\/private\.wav is not a file inside the project/);
-  const made = readdirSync(exportsRoot()).filter((n) => n.startsWith('Outside'));
-  assert.deepEqual(made.flatMap((n) => readdirSync(join(exportsRoot(), n), { recursive: true })).filter((f) => /private/.test(String(f))), []);
+  const made = readdirSync(exportFolder(film)).filter((n) => n.startsWith('Outside'));
+  assert.deepEqual(made.flatMap((n) => readdirSync(join(exportFolder(film), n), { recursive: true })).filter((f) => /private/.test(String(f))), []);
 });
 
 

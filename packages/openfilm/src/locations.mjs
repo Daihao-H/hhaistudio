@@ -6,8 +6,9 @@
  * a project fetched from the command line lands where Studio's go. A Studio with a home of its own (OPENFILM_HOME, as
  * `pnpm dev` and the desktop app's dev and preview builds have) shares the person's library when OPENFILM_SHARED_HOME
  * names the home that keeps it (~/.hhai-studio). OPENFILM_LIBRARY sets the default (a build, or a Studio kept apart);
- * what the person chose comes first. Exports go to the folder picked when exporting (the export dialog keeps the last
- * one), else to the exports default.
+ * what the person chose comes first. A project's exports go into `exports` inside its own folder (the directory the
+ * person chose when they made it), so moving or renaming the project moves them with it; `exportsDefault` is only for
+ * what Studio itself writes (a diagnostics report).
  *
  * Reads no Studio module, so the command can use it.
  */
@@ -99,7 +100,10 @@ export function libraryProjects(root = libraryRoot()) {
   }
 }
 
-/** Where exports go when no folder is picked. */
+/** Where a project's exports go: `exports` inside the project's own folder, the directory it was made in. */
+export const projectExportsFolder = (/** @type {string} */ projectFolder) => join(projectFolder, 'exports');
+
+/** The folder Studio's own exports (a diagnostics report) go into, when there is no project to write into. */
 export const exportsRoot = () => exportsDefault();
 
 /** The free space, in bytes, on the disk a folder is on (the folder, or the nearest one above it that is there), or null. */
