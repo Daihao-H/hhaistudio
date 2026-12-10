@@ -29,7 +29,11 @@ export type AgentCollabKey =
   | 'queueLockedTrack'
   | 'queueBadTime'
   | 'queueApplied'
-  | 'queueEmpty';
+  | 'queueEmpty'
+  | 'cursorsTitle'
+  | 'cursorsHint'
+  | 'cursorsCount'
+  | 'cursorsCountHint';
 
 const TEXT: Record<Language, Record<AgentCollabKey, string>> = {
   'zh-CN': {
@@ -56,6 +60,10 @@ const TEXT: Record<Language, Record<AgentCollabKey, string>> = {
     queueBadTime: '时间点无效',
     queueApplied: '已应用待投放队列',
     queueEmpty: '队列为空',
+    cursorsTitle: '智能体执行光标',
+    cursorsHint: '智能体改写时间线时，用彩色光标显示正在编辑的位置；仅作演示，不影响剪辑',
+    cursorsCount: '同时显示的光标数',
+    cursorsCountHint: '同时可见的光标上限，1 到 6 个',
   },
   en: {
     lockTitle: 'Agent is writing',
@@ -81,6 +89,10 @@ const TEXT: Record<Language, Record<AgentCollabKey, string>> = {
     queueBadTime: 'The time is not valid',
     queueApplied: 'The waiting queue was applied',
     queueEmpty: 'The queue is empty',
+    cursorsTitle: 'Agent execution cursors',
+    cursorsHint: 'Colored cursors show where the agent is editing the timeline; display only, editing is unaffected',
+    cursorsCount: 'Cursors shown at once',
+    cursorsCountHint: 'Maximum cursors visible at the same time, from 1 to 6',
   },
   ja: {
     lockTitle: 'エージェントが編集中',
@@ -106,6 +118,10 @@ const TEXT: Record<Language, Record<AgentCollabKey, string>> = {
     queueBadTime: '時刻が無効です',
     queueApplied: '待機キューを適用しました',
     queueEmpty: 'キューは空です',
+    cursorsTitle: 'エージェント実行カーソル',
+    cursorsHint: 'エージェントがタイムラインを書き換えるとき、編集中の場所を色付きカーソルで表示します。表示のみで編集には影響しません',
+    cursorsCount: '同時に表示するカーソル数',
+    cursorsCountHint: '同時に表示するカーソルの上限（1〜6）',
   },
   ko: {
     lockTitle: '에이전트가 수정 중',
@@ -131,6 +147,10 @@ const TEXT: Record<Language, Record<AgentCollabKey, string>> = {
     queueBadTime: '시간이 올바르지 않습니다',
     queueApplied: '대기 큐를 적용했습니다',
     queueEmpty: '큐가 비어 있습니다',
+    cursorsTitle: '에이전트 실행 커서',
+    cursorsHint: '에이전트가 타임라인을 수정할 때 편집 중인 위치를 색상 커서로 표시합니다. 표시용이며 편집에는 영향이 없습니다',
+    cursorsCount: '동시에 표시할 커서 수',
+    cursorsCountHint: '동시에 보이는 커서의 상한, 1~6개',
   },
   es: {
     lockTitle: 'El agente está editando',
@@ -156,6 +176,10 @@ const TEXT: Record<Language, Record<AgentCollabKey, string>> = {
     queueBadTime: 'El tiempo no es válido',
     queueApplied: 'Se aplicó la cola de espera',
     queueEmpty: 'La cola está vacía',
+    cursorsTitle: 'Cursores de ejecución del agente',
+    cursorsHint: 'Unos cursores de colores muestran dónde edita el agente; solo es visual y no afecta a la edición',
+    cursorsCount: 'Cursores visibles a la vez',
+    cursorsCountHint: 'Máximo de cursores visibles al mismo tiempo, de 1 a 6',
   },
 };
 

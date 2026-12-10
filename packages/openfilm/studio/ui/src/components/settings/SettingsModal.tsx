@@ -11,6 +11,8 @@ import { LANGUAGES, phrasesUnder, useLanguage, useLanguageChoice, useT, type Lan
 import { studioHost, type HostDeveloper, type HostUpdateState } from '@/lib/host';
 import { showWhatsNew } from '@/lib/whats-new';
 import { usePreviewPrefs, writePreviewPref } from '@/lib/preview-prefs';
+import { useTimelinePrefs, writeTimelinePref, writeAgentCursorCount } from '@/lib/timeline-prefs';
+import { useAgentCollabText } from '@/lib/agent-collab-text';
 import { hasNotes } from '../WhatsNew';
 import { useWebUpdate } from '../UpdateButton';
 import { api, type StudioPrefs, type StudioVersion } from '@/api';
@@ -356,6 +358,41 @@ function VersionsGroup() {
   );
 }
 
+/** Personified cursors drawn while an agent rewrites film.html: whether to show them, and how many at once. */
+function AgentCursorsGroup() {
+  const agentText = useAgentCollabText();
+  const prefs = useTimelinePrefs();
+  return (
+    <SettingsGroup title={agentText('cursorsTitle')}>
+      <SettingsItem
+        title={agentText('cursorsTitle')}
+        description={agentText('cursorsHint')}
+        control={
+          <SettingsSwitch
+            checked={prefs.agentCursors}
+            label={agentText('cursorsTitle')}
+            onChange={(on) => writeTimelinePref('agentCursors', on)}
+          />
+        }
+      />
+      {prefs.agentCursors ? (
+        <SettingsItem
+          title={agentText('cursorsCount')}
+          description={agentText('cursorsCountHint')}
+          control={
+            <SettingsSegmented<string>
+              label={agentText('cursorsCount')}
+              value={String(prefs.agentCursorCount)}
+              onChange={(v) => writeAgentCursorCount(Number(v))}
+              options={['1', '2', '3', '4', '5', '6'].map((n) => ({ value: n, label: n }))}
+            />
+          }
+        />
+      ) : null}
+    </SettingsGroup>
+  );
+}
+
 /** What is already set for the best experience, for whoever wants it otherwise: versions saved on their own
  * (VersionsGroup), how the preview plays (PlaybackGroup), the library's categories (LibraryCategoriesGroup). */
 function AdvancedSection() {
@@ -365,6 +402,7 @@ function AdvancedSection() {
       {studioHost?.notifications ? <NotificationsGroup /> : null}
       <VersionsGroup />
       <PlaybackGroup />
+      <AgentCursorsGroup />
       <LibraryCategoriesGroup />
     </SettingsPage>
   );

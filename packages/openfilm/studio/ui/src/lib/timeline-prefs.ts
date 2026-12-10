@@ -33,11 +33,18 @@ export type TimelinePrefs = {
   disc: readonly ClipCommandId[];
   /** A clip dropped over the one before it crossfades on that track (on by default). */
   autoCrossfade: boolean;
+  /** Personified cursors drawn while an agent writes film.html (lib/agent-cursors). */
+  agentCursors: boolean;
+  /** How many of those cursors may be on screen at once (1..6, clamped by lib/agent-cursors). */
+  agentCursorCount: number;
 };
-type Pref = 'snap' | 'magnet' | 'linkage' | 'timeRemapSpeedLabels' | 'autoCrossfade';
+type Pref = 'snap' | 'magnet' | 'linkage' | 'timeRemapSpeedLabels' | 'autoCrossfade' | 'agentCursors';
 
-const DEFAULTS: TimelinePrefs = { snap: true, magnet: true, linkage: true, dragCopy: 'alt', timeRemapSpeedLabels: false, disc: DISC_COMMANDS, autoCrossfade: true };
-const KEY: Record<keyof TimelinePrefs, string> = {
+const DEFAULTS: TimelinePrefs = {
+  snap: true, magnet: true, linkage: true, dragCopy: 'alt', timeRemapSpeedLabels: false,
+  disc: DISC_COMMANDS, autoCrossfade: true, agentCursors: true, agentCursorCount: 3,
+};
+const KEY: Record<Exclude<keyof TimelinePrefs, 'agentCursorCount'>, string> = {
   snap: 'openfilm.timeline.snap',
   /* new keys: the main track came back on 10-19 with its magnet and linkage, so choices made for the switches before
      do not carry over */
@@ -47,7 +54,9 @@ const KEY: Record<keyof TimelinePrefs, string> = {
   timeRemapSpeedLabels: 'openfilm.timeline.timeRemapSpeedLabels',
   disc: 'openfilm.timeline.disc',
   autoCrossfade: 'openfilm.timeline.autoCrossfade',
+  agentCursors: 'openfilm.timeline.agentCursors',
 };
+const AGENT_CURSOR_COUNT_KEY = 'openfilm.timeline.agentCursorCount';
 
 /** Without localStorage (private window), the choices last this session. */
 const memory: Partial<TimelinePrefs> = {};
@@ -91,10 +100,24 @@ function readDisc(): readonly ClipCommandId[] {
   return kept?.length ? kept : DEFAULTS.disc;
 }
 
+/** The cursor count, as a number in 1..6; a bad stored value falls back to the default. */
+function readAgentCursorCount(): number {
+  const fallback = memory.agentCursorCount ?? DEFAULTS.agentCursorCount;
+  try {
+    const raw = localStorage.getItem(AGENT_CURSOR_COUNT_KEY);
+    if (raw != null) {
+      const n = Number(raw);
+      if (Number.isFinite(n)) return Math.max(1, Math.min(6, Math.round(n)));
+    }
+  } catch { /* no localStorage: this session's choice */ }
+  return fallback;
+}
+
 export function readTimelinePrefs(): TimelinePrefs {
   current ??= {
     snap: read('snap'), magnet: read('magnet'), linkage: read('linkage'), dragCopy: readDragCopy(),
     timeRemapSpeedLabels: read('timeRemapSpeedLabels'), disc: readDisc(), autoCrossfade: read('autoCrossfade'),
+    agentCursors: read('agentCursors'), agentCursorCount: readAgentCursorCount(),
   };
   return current;
 }
@@ -110,6 +133,17 @@ export function writeTimelinePref(pref: Pref, on: boolean): void {
     localStorage.setItem(KEY[pref], on ? '1' : '0');
   } catch { /* not stored: `memory` has it */ }
   current = { ...readTimelinePrefs(), [pref]: on };
+  for (const fn of listeners) fn();
+}
+
+/** How many personified cursors the agent's edits may draw (Settings › Advanced). */
+export function writeAgentCursorCount(count: number): void {
+  const kept = Math.max(1, Math.min(6, Math.round(count)));
+  memory.agentCursorCount = kept;
+  try {
+    localStorage.setItem(AGENT_CURSOR_COUNT_KEY, String(kept));
+  } catch { /* not stored: `memory` has it */ }
+  current = { ...readTimelinePrefs(), agentCursorCount: kept };
   for (const fn of listeners) fn();
 }
 

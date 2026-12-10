@@ -1,12 +1,28 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { discFromStored, readTimelinePrefs, writeDiscCommands, writeDragCopy, writeTimelinePref } from './timeline-prefs.ts';
+import { discFromStored, readTimelinePrefs, writeAgentCursorCount, writeDiscCommands, writeDragCopy, writeTimelinePref } from './timeline-prefs.ts';
 
 test('the editing switches start on, remap speed labels start off, a dragged clip copies with ⌥, and the disc shows all six', () => {
   assert.deepEqual(readTimelinePrefs(), {
     snap: true, magnet: true, linkage: true, dragCopy: 'alt', timeRemapSpeedLabels: false,
     disc: ['speed', 'volume', 'subtitle', 'picture', 'duplicate', 'remove'], autoCrossfade: true,
+    agentCursors: true, agentCursorCount: 3,
   });
+});
+
+test('the agent-cursor switch and count are kept, and the count is clamped to 1..6', () => {
+  writeTimelinePref('agentCursors', false);
+  assert.equal(readTimelinePrefs().agentCursors, false);
+  writeTimelinePref('agentCursors', true);
+  assert.equal(readTimelinePrefs().agentCursors, true);
+
+  writeAgentCursorCount(5);
+  assert.equal(readTimelinePrefs().agentCursorCount, 5);
+  writeAgentCursorCount(99);
+  assert.equal(readTimelinePrefs().agentCursorCount, 6, 'too many becomes the maximum');
+  writeAgentCursorCount(0);
+  assert.equal(readTimelinePrefs().agentCursorCount, 1, 'too few becomes the minimum');
+  writeAgentCursorCount(3);
 });
 
 test('the automatic crossfade on drop starts on, can be turned off, and is kept', () => {

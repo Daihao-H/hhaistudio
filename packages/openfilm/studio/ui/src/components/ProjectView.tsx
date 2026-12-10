@@ -98,6 +98,7 @@ import { canDetachViewer, detachedStageBounds, pointerInWindow, watchViewerDockT
 import { useStageText } from '@/lib/stage-window-text';
 import { StageWindowView } from '@/components/StageWindowView';
 import { StagingQueue } from '@/components/StagingQueue';
+import { AgentCursors } from '@/components/AgentCursors';
 import type { LibraryVoice, VoiceAccess } from '@/lib/library-voices';
 import { ladderStepMs, THUMB_CELL_PX, thumbAnchorTimes } from '@/lib/thumb-cache';
 import { clipThumbId, overridesToken } from '@/lib/thumb-frame';
@@ -6660,6 +6661,8 @@ export function ProjectView({ projectId, onProject, onLeave }: {
                       {film.preview.mode === 'shadow' && film.preview.stale ? <span className="truncate opacity-70">{agentText('shadowStale')}</span> : null}
                     </div>
                   ) : null}
+                  {/* personified cursors: a view of the agent's edits, switched on in Settings › Advanced */}
+                  <AgentCursors />
                   {/* the smart cut (方案一 C28): where a clip can be cut by what is seen or heard in it */}
                   {smartCutOpen ? (
                     <div className="absolute right-2 top-2 z-40 w-[300px] max-w-[calc(100%-1rem)]" data-smart-cut-host="">
