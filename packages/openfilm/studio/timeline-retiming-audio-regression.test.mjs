@@ -14,7 +14,7 @@ const hasFfmpeg = (() => { try { execFileSync('ffmpeg', ['-version'], { stdio: '
 /* the picture is 25 fps and the timeline snaps to frames: half a second is 12.5 frames, so 0.48 or 0.52 is the drop */
 const halfFrame = 0.5 / 25 + 1e-6;
 
-test('Studio preserves a 2x clip when enabling remapping and applies an audio overlap crossfade after Shift-dragging', {
+test('Studio preserves a 2x clip when enabling remapping and applies an audio overlap crossfade after dragging', {
   timeout: 120_000,
   skip: !hasFfmpeg && 'no ffmpeg',
 }, async () => {
@@ -90,18 +90,19 @@ test('Studio preserves a 2x clip when enabling remapping and applies an audio ov
     const a = page.locator('[data-block-id^="a#"]');
     await a.click();
     await page.getByRole('switch', { name: '启用时间重映射', exact: true }).waitFor({ state: 'hidden' });
-    const aBox = await a.boundingBox();
-    assert.ok(aBox);
-    await page.keyboard.down('Shift');
-    await page.mouse.move(aBox.x + aBox.width / 2, aBox.y + aBox.height / 2);
+    /* ⇧ over a taken spot is a hard overlap (it writes fade [0, 0]); a bare drag of the later clip into the
+       earlier one's tail keeps the overlap on the track, for the runtime's automatic crossfade. */
+    const b = page.locator('[data-block-id^="b#"]');
+    const bBox = await b.boundingBox();
+    assert.ok(bBox);
+    await page.mouse.move(bBox.x + bBox.width / 2, bBox.y + bBox.height / 2);
     await page.mouse.down();
-    await page.mouse.move(aBox.x + aBox.width * 0.75, aBox.y + aBox.height / 2, { steps: 8 });
+    await page.mouse.move(bBox.x + bBox.width * 0.25, bBox.y + bBox.height / 2, { steps: 8 });
     await page.mouse.up();
-    await page.keyboard.up('Shift');
-    await until(async () => Math.abs(((await clips()).find((clip) => clip.id === 'a')?.at ?? 0) - 0.5) < halfFrame, 'Shift-dragging moves the audio into a half-second overlap');
+    await until(async () => Math.abs(((await clips()).find((clip) => clip.id === 'b')?.at ?? 0) - 1.5) < halfFrame, 'dragging moves the later audio into a half-second overlap');
     const moved = await clips();
-    assert.equal(moved.find((clip) => clip.id === 'a').fade, undefined, 'the audio overlap stays eligible for automatic fades');
-    assert.equal(moved.find((clip) => clip.id === 'b').fade, undefined);
+    assert.equal(moved.find((clip) => clip.id === 'b').fade, undefined, 'the audio overlap stays eligible for automatic fades');
+    assert.equal(moved.find((clip) => clip.id === 'a').fade, undefined);
 
     const frame = page.frameLocator('iframe[title="film"]:not([data-loading]):not([data-leaving])').last();
     await until(async () => {

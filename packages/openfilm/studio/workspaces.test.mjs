@@ -187,7 +187,11 @@ test('normal panels have no new library header and every preset stays in the cur
     await closeLayout(page);await showPage(page,'canvas');
     await page.waitForFunction(()=>document.querySelector('[data-studio-canvas]')?.dataset.canvasReady==='1');
     await openLayout(page);await layout.getByText('Canvas layouts',{exact:true}).waitFor();
-    assert.equal(await layout.getByRole('button',{name:'Editing',exact:true}).count(),0);
+    assert.deepEqual(
+      await layout.locator('[data-layout-preset]').evaluateAll((els) => els.map((el) => el.textContent?.trim())),
+      ['Default','Library','Focus'],
+      'the canvas layout group offers only the canvas presets; the seven workspace presets stay in their own group',
+    );
     for(const preset of ['library','focus','standard']){
       await layout.locator(`[data-layout-preset="${preset}"]`).click();
       await expectPage(page,'canvas');
@@ -259,7 +263,20 @@ test('edit mode moves real panels into nested splits, supports undo and cancel, 
     await editor(page).getByRole('button',{name:'Redo layout change'}).click();
     assert.equal(await library(page).isVisible(),true);
     await editor(page).getByRole('button',{name:'Redo layout change'}).click();
-    const seam=page.locator('[data-workspace-seam=""]'),edge=await rect(seam),oldChat=await rect(page.locator('#test-chat'));
+    /* the edit tree now ends in a hidden scopes split, so the seam that resizes chat is the vertical one at its edge,
+       not necessarily the root path */
+    const chat=page.locator('#test-chat'), beforeChat=await rect(chat);
+    const seamPath=await page.locator('[data-workspace-seam]').evaluateAll((els, right) => {
+      let best=null,bestDistance=Infinity;
+      for(const el of els){
+        if(el.getAttribute('aria-orientation')!=='vertical')continue;
+        const distance=Math.abs(el.getBoundingClientRect().left+4.5-right);
+        if(distance<bestDistance){bestDistance=distance;best=el.getAttribute('data-workspace-seam');}
+      }
+      return best;
+    }, beforeChat.x+beforeChat.width);
+    assert.ok(seamPath!=null,'the chat split has a vertical seam');
+    const seam=page.locator(`[data-workspace-seam="${seamPath}"]`),edge=await rect(seam),oldChat=await rect(chat);
     await page.mouse.move(edge.x+edge.width/2,edge.y+100);await page.mouse.down();
     await page.mouse.move(edge.x+50,edge.y+100,{steps:8});
     assert.ok((await rect(page.locator('#test-chat'))).width>oldChat.width+35,'resizing is visible before release');

@@ -121,6 +121,7 @@ test('color key edits in Studio and the real preview matches a poster export at 
 
     const films = page.locator('iframe[title="film"]');
     let film = page.frameLocator('iframe[title="film"]:not([data-loading]):not([data-leaving])').last();
+    let filmElement = page.locator('iframe[title="film"]:not([data-loading]):not([data-leaving])').last();
     const green = film.locator('#green');
     await green.waitFor({ state: 'visible' });
     await until(async () => {
@@ -151,7 +152,6 @@ test('color key edits in Studio and the real preview matches a poster export at 
       assert.ok(done.every((job) => job.status === 'done'), JSON.stringify(done.map(({ status, error, log }) => ({ status, error, log }))));
       return done;
     };
-    let previewFrame = films.last();
     const capturePreview = async () => {
       const stage = readFilmFile(await readFile(join(root, 'film.html'), 'utf8')).doc.stage;
       await until(async () => await film.locator('body').evaluate((el, size) =>
@@ -160,13 +160,27 @@ test('color key edits in Studio and the real preview matches a poster export at 
       const stageOverlay = page.locator('[data-film-select]');
       const overlayVisibility = await stageOverlay.evaluate((el) => el.style.visibility);
       await stageOverlay.evaluate((el) => { el.style.visibility = 'hidden'; });
-      const filmFrame = previewFrame;
-      const frameStyle = await filmFrame.evaluate((el) => ({ transform: el.style.transform, borderRadius: el.style.borderRadius }));
-      await filmFrame.evaluate((el) => { el.style.transform = 'none'; el.style.borderRadius = '0'; });
+      /* Pin the shown preview's own iframe: a reload may already have its next frame in the DOM, and the transform
+         to undo belongs to the frame whose body we screenshot, not to whichever iframe comes last. */
+      const token = `color-key-${Date.now()}`;
+      await filmElement.evaluate((el, token) => el.setAttribute('data-color-key-capture', token), token);
+      const shotElement = page.locator(`iframe[data-color-key-capture="${token}"]`);
+      const shot = page.frameLocator(`iframe[data-color-key-capture="${token}"]`);
+      const frameStyle = await shotElement.evaluate((el) => ({ transform: el.style.transform, borderRadius: el.style.borderRadius }));
+      await shotElement.evaluate((el) => {
+        el.style.setProperty('transform', 'none', 'important');
+        el.style.setProperty('border-radius', '0', 'important');
+      });
       await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-      const png = await film.locator('body').screenshot();
+      const png = await shot.locator('body').screenshot();
+      await shotElement.evaluate((el, style) => {
+        el.style.removeProperty('transform');
+        el.style.removeProperty('border-radius');
+        if (style.transform) el.style.transform = style.transform;
+        if (style.borderRadius) el.style.borderRadius = style.borderRadius;
+        el.removeAttribute('data-color-key-capture');
+      }, frameStyle);
       await stageOverlay.evaluate((el, visibility) => { el.style.visibility = visibility; }, overlayVisibility);
-      await filmFrame.evaluate((el, style) => { el.style.transform = style.transform; el.style.borderRadius = style.borderRadius; }, frameStyle);
       const { width, height } = pngSize(png);
       return { png, pixels: pngPixels(png), width, height };
     };
@@ -338,8 +352,8 @@ test('color key edits in Studio and the real preview matches a poster export at 
       return blackFrameIndex >= 0;
     }, 'the preview iframe contains the black clip');
     await films.nth(blackFrameIndex).evaluate((el) => el.setAttribute('data-color-key-frame', ''));
-    previewFrame = films.nth(blackFrameIndex);
     film = page.frameLocator('iframe[title="film"][data-color-key-frame]');
+    filmElement = page.locator('iframe[title="film"][data-color-key-frame]');
     const black = film.locator('#black');
     await black.waitFor({ state: 'visible' });
     await until(async () => decodeURIComponent(await black.evaluate((el) => getComputedStyle(el).filter)).includes("data-key-color='#000000'"),
