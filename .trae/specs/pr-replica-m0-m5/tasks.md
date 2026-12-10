@@ -1202,7 +1202,7 @@
     - `M5-2` undo/redo 审计：**已完成**（`completed`，2026-12-10；机器可读清单 `lib/undo-audit.ts` 85 项 / 9 类，测试 `lib/undo-audit.test.ts` 86/86，补齐「智能体写入期间键盘撤销/重做绕过写入锁」一项，三件套全绿，详见下方 `Task M5-2` 的 Completion Evidence）。
     - `M5-3` 预览/导出不丢参审计：**已完成**（`completed`，2026-12-10；机器可读清单 `lib/effects/export-audit.ts` 25 个效果 / 82 个参数，6 个显式不支持项各有同一 i18n key，测试 `lib/effects/export-audit.test.ts` 5/5，三件套 0 新增失败，详见下方 `Task M5-3` 的 Completion Evidence）。
     - `M5-4` 性能预算与代理降级：**已完成**（`completed`，2026-12-10；`src/preview-budget.mjs` 沿用 `lowMemory`/`vramMode low|off` 触发，预览自动降 540p 代理 + 1/2 分辨率并保留全部效果，`previewAutoDegrade` 支持恢复原参数；可复现测量 PASS，服务端全量 2153/2124/0 fail、UI 全量 2598/2598/0 fail、两条 tsc exit 0，详见下方 `Task M5-4` 的 Completion Evidence）。
-    - `M5-5` 三套快捷键与自定义持久化：**未做**（`pending`），与本轮无关。
+    - `M5-5` 三套快捷键与自定义持久化：**已完成**（`completed`，2026-12-10；机器可读审计 `lib/keymap-audit.ts` 覆盖 10 个工具 + 插入/覆盖 2 个动作 × 三方案，补 Premiere 钢笔 P（主轨磁吸回到 ⇧N），FCP 的钢笔/画笔保留 OpenFilm U/R 并记录理由；冲突检测、自定义保存/重置测试 `lib/keymap-audit.test.ts` 10/10，三件套 0 新增失败，详见下方 `Task M5-5` 的 Completion Evidence）。
     - `M5-6` 效果家族扩展机制与首批代表效果：**未做**（`pending`），与本轮无关。
     - `M5-7` 轨道级关键帧扩展点与文档：**未做**（`pending`），与本轮无关。
     - `Q-M5` 最终 QA、打包与交付：**未做**（`pending`）；本轮只跑 M5-0 的权威口径三件套，不含打包、签名与安装包。
@@ -1303,7 +1303,7 @@
   - **提交**：本地提交 + `.changeset/m5-4-preview-budget.md`（`hhai-studio: patch`）；不 push、不使用 `git add -A`。`Q-M4-②` 与 `Q-M4` 的 `pending` 状态不变。
 
 ## Task M5-5: 三套快捷键与自定义持久化
-- **Status**: `pending`
+- **Status**: `completed`
 - **Priority**: medium
 - **Depends On**: M5-2
 - **Description**:
@@ -1311,6 +1311,19 @@
 - **Acceptance Criteria Addressed**: AC-7
 - **Test Requirements**:
   - `rule` TR-M5-5.1: 每个新动作在三套方案均有映射或经记录的显式不映射理由；冲突检测、自定义保存/重置测试通过。
+- **Completion Evidence**（2026-12-10，主目录 `D:\HHAiStudio` 的 `master`，未新建分支）:
+  - **“新动作”清单（以实际新增为准）**：M5-1…M5-4 本身未新增用户可触发的快捷键动作（迁移函数、undo/导出审计、预览降级均无新键）。本里程碑覆盖 M5 汇总口径里的新动作：**10 个时间轴工具**（`select-mode`/`split-mode`/`pen-mode`/`brush-mode` 来自 1.0.13 运动线，`track-mode`/`ripple-mode`/`slip-mode`/`hand-mode`/`text-mode`/`shape-mode` 来自 M2-4 工具状态机）+ **插入/覆盖两个源落位动作**（`insert-source`/`overwrite-source`，FR-4）。关键帧本身没有独立的方案级动作：钢笔工具的 `keyframe` 手势就是它；`KeyframeTrack` 的 ⌫/←/→ 只在选中该轨时作用于所点关键帧（元素级，不是全局快捷键），故不纳入方案映射。
+  - **机器可读审计（测试强制执行）**：新增 `packages/openfilm/studio/ui/src/lib/keymap-audit.ts` 的 `KEYMAP_AUDIT`，**12 行 × 三方案**，每行记录 `group`（tool/placement）、`source` 与每方案 `coverage`（`own` 方案自有键 / `inherited` 继承 OpenFilm 键 / `none` 无键且必须带理由）。`lib/keymap.ts` 新增 `schemeOwnKeys()` 让审计能区分“方案自己写的键”和“继承”，不是自比。`UNMAPPED_REASONS` 登记唯一的空映射：FCP 的 `refer`（⌘L 在 FCP 是 Loop；引用是宿主 App 动作，无宿主时 Studio 不显示该行）。
+  - **补齐/调整的映射（只动方案表，不改 OpenFilm 默认键）**：Premiere 增加 `pen-mode: ['p']`（P 是 Premiere 自己的钢笔键），原继承到 P 的 `toggle-magnet` 改为方案自有的 `['shift+n']`（Premiere 没有主轨磁吸键；OpenFilm 默认 P 仍是磁吸、U 仍是钢笔，未改）。FCP 无钢笔/画笔工具：两者继承 OpenFilm 的 U/R，理由写进审计行（“FCP 在检查器里加关键帧、无画笔，继承键保证工具可达”）。其余工具与插入/覆盖在三方案均是方案自有键。
+  - **测试**：新增 `packages/openfilm/studio/ui/src/lib/keymap-audit.test.ts`（**10 tests / 10 pass / 0 fail**）。断言：① 审计 12 项与 `tools.ts` 的 10 个工具 + 插入/覆盖集合逐项相等、无重复，且审计项 + 非审计项 = 全部动作；② 每项×三方案的 `coverage` 与 `schemeOwnKeys`/`schemeKeymap` 实际一致（own 必须真有键且逐键相等；inherited 必须非空；none 必须为空且有理由）；③ 全动作×三方案：空映射必须有登记理由，有理由的必须真的为空（无过期理由）；④ 三方案在 Mac/Windows 上均无“一键两用”；⑤ OpenFilm 新动作默认键逐键写死断言（A/V、B、U、R、⇧A、⇧B、Y、H、T、⇧R、,、.）；⑥ Premiere 的 P=钢笔、磁吸只剩 ⇧N，FCP 的 U/R 仍可达；⑦ 冲突检测：`conflictOf` 先报占用者、替换后不留重复；⑧ 自定义保存/重置：从 Premiere 复制到 custom1 → 改键 → JSON 往返读回相同 → `restoreDefaults` 回到 Premiere 全套 → “清除”只拿走该项。既有 `keymap.test.ts` 仅把 Premiere 磁吸的期望从继承式 `['p','shift+n']` 更新为方案自有 `['shift+n']`，未放宽任何断言。定向三文件（keymap / keymap-audit / tools）**38/38 pass**。
+  - **新增测试独立 tsc**：临时 `packages/openfilm/tsconfig.tests.tmp.json`（`extends` `studio/ui/tsconfig.json`，未放宽 `strict`/`noUnusedLocals`/`noUnusedParameters`，仅补 `types: ["vite/client","node"]`）对 `keymap.ts`、`keymap-audit.ts`、两个测试文件 **exit 0**；跑完已移出仓库。新测试位于既有 `scripts.test` glob `studio/ui/src/lib/*.test.ts` 内，`packages/openfilm/package.json` 未改（`git diff -- packages/openfilm/package.json` 为空）。
+  - **设置页可见可改并持久化**：`ShortcutsSection.tsx` 直接遍历 `ACTIONS`（含上述 12 个动作），内置方案点击即复制到空闲自定义槽、键冲突先“替换”确认、`restoreDefaults` 重置、Save 走 `saveKeyPrefs` → `api.setPrefs({ keys })`；服务端 `prefs.mjs` 的 `keysOf` 白名单与 `prefs.test.mjs` 的 keys 读写/往返用例本轮随服务端全量通过。以上保存/重置路径由新增测试直接覆盖。
+  - **权威三件套（附录 A 口径，`packages/openfilm` 下，清空 `NODE_OPTIONS`，仓库自带 node v22.23.5）**：
+    - **① UI 全量**（`studio/ui/src` 下 `*.test.ts`，按路径排序）：**2470 个 test 顶层项 / tests 2633 / pass 2633 / fail 0 / skipped 0 / exit 0**。日志 `apps/desktop/.release/artifacts/m5-5-ui-full-20261210.log`。
+    - **② 服务端全量**（`src` / `scripts` / `studio/server` / `studio/server/providers`）：**tests 2155 / pass 2126 / fail 0 / skipped 29 / exit 0**。日志 `apps/desktop/.release/artifacts/m5-5-server-full-20261210.log`。既有偶发项：`studio/server/exports.test.mjs` 中含 `:299` 断言的「a full disk is said plainly…」用例本轮**实际通过**（日志 `ok 1214`；复核者指出先前把 `ok 1216` 误当成本用例，`ok 1216` 是另一用例，此处已更正）；`src/look.test.mjs` 本轮**未失败**（日志 `ok 472`/`ok 477`，全文 0 个 `not ok`）。两项均无需按名重跑判定。
+    - **③ 两条 tsc**：`tsc -p studio/server` **exit 0**（`apps/desktop/.release/artifacts/m5-5-tsc-server-20261210.log`）、`tsc -p studio/ui` **exit 0**（`apps/desktop/.release/artifacts/m5-5-tsc-ui-20261210.log`）。
+  - **提交**：本地提交 + `.changeset/m5-5-shortcut-schemes.md`（`hhai-studio: patch`）；不 push、不使用 `git add -A`。`Q-M4` 及其相关 pending 状态不变。
+  - **独立复核（2026-12-10，全新上下文子 Agent、只读）**：报告 `apps/desktop/.release/artifacts/m5-5-review-20261210.md`（受审 HEAD `20f720a` 的工作树；复核前后 `git status` 一致，除报告本身未改任何文件）。**总判 PASS：阻断 0 / 重要 0 / 轻微 1 / 观察 4**。逐条：① 6 项改动全部在范围内、`git diff --cached` 为空（未 `git add`）、`package.json` 未改、新测试落在既有 glob；② 审计 12 动作与 `tools.ts` 一致，每项×三方案×两平台与 `schemeOwnKeys`/`schemeKeymap` 实比，唯一空映射 FCP `refer` 有登记理由，三方案均无“一键两用”，OpenFilm 默认键未改，既有断言仅改精确值未放宽；③ 复核者独立重跑定向三文件 **38/38、exit 0**；④ tasks.md 数字与日志一致（UI 2633/2633/0、服务端 2155/2126/0/skipped 29、两条 tsc EXIT=0），并独立以严格参数复核新增测试 **exit 0**；⑤ 设置页遍历 `ACTIONS`、保存走 `saveKeyPrefs`→`api.setPrefs({ keys })`、`prefs.mjs` 的 `keysOf` 白名单存在。**轻微-1 已按复核修正**（`:299` 所在用例的日志指针由 `ok 1216` 更正为 `ok 1214`）；观察 1–4 为留档/风格/基线说明，不改实现。通过标准 **阻断项 = 0**，已满足。
 
 ## Task M5-6: 效果家族扩展机制与首批代表效果
 - **Status**: `pending`

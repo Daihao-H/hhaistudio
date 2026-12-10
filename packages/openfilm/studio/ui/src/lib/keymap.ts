@@ -169,6 +169,8 @@ const PREMIERE: Partial<Record<ActionId, Binding>> = {
   'hand-mode': ['h'],
   'text-mode': ['t'],
   'shape-mode': ['shift+r'],
+  /* the Pen tool: P is Premiere's own key for it */
+  'pen-mode': ['p'],
   /* Ripple Trim Previous / Next Edit to Playhead */
   'ripple-start': ['q'],
   'ripple-end': ['w'],
@@ -177,6 +179,8 @@ const PREMIERE: Partial<Record<ActionId, Binding>> = {
   'nudge-forward': { mac: ['mod+ArrowRight'], other: ['alt+ArrowRight'] },
   /* Snap in Timeline */
   'toggle-snap': ['s'],
+  /* Premiere has no main-track magnet key of its own (P is the Pen tool), so Studio's second key stays alone */
+  'toggle-magnet': ['shift+n'],
   'zoom-in': ['='],
   'zoom-out': ['-'],
   /* Zoom to Sequence */
@@ -390,6 +394,17 @@ export function schemeKeymap(id: BuiltInScheme, mac: boolean): Keymap {
   const own = SCHEMES[id];
   const keys = Object.fromEntries(Object.entries(own).map(([action, b]) => [action, bindingFor(b, mac)])) as Partial<Record<ActionId, readonly string[]>>;
   return layered((action) => DEFAULTS[action], keys, mac);
+}
+
+/**
+ * The keys a built-in scheme itself names for an action, or undefined when it has no word on it and keeps OpenFilm's.
+ * OpenFilm's own table is the action table. `keymap-audit.ts` reads this to tell a scheme's own mapping from an
+ * inherited one.
+ */
+export function schemeOwnKeys(id: BuiltInScheme, action: ActionId, mac: boolean): readonly string[] | undefined {
+  if (id === 'openfilm') return DEFAULTS[action];
+  const binding = SCHEMES[id][action];
+  return binding === undefined ? undefined : bindingFor(binding, mac);
 }
 
 /** A custom scheme: the scheme it was copied from (whose keys fill in actions it has no word on), and its keys. */

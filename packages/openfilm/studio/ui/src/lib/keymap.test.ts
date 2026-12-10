@@ -182,7 +182,8 @@ test('the built-in schemes: each app\'s keys where Studio has the action, OpenFi
   assert.deepEqual(premiere['split-all'], ['mod+shift+k']);
   assert.deepEqual(premiere['split-mode'], ['c'], 'the Razor tool');
   assert.deepEqual(premiere['toggle-snap'], ['s']);
-  assert.deepEqual(premiere['toggle-magnet'], ['p', 'shift+n'], 'what the app has no key for keeps OpenFilm\'s');
+  assert.deepEqual(premiere['toggle-magnet'], ['shift+n'], 'P is Premiere\'s Pen tool, so the magnet keeps Studio\'s second key');
+  assert.deepEqual(premiere['pen-mode'], ['p'], 'the Pen tool');
   assert.deepEqual(premiere.refer, ['mod+l']);
   assert.deepEqual(premiere['nudge-back'], ['mod+ArrowLeft'], 'macOS');
   assert.deepEqual(schemeKeymap('premiere', false)['nudge-back'], ['alt+ArrowLeft'], 'Windows');
