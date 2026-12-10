@@ -13,7 +13,10 @@ test('Timeline keeps Shift+L live for the mouse chord and resets it on release o
   assert.match(source, /emptySpaceIntent\(gestureModsOf\(e, MAC\), Boolean\(onSfxMarquee\), sfxKeyHeldRef\.current\)/);
 });
 
-test('only Ctrl or an additive modifier drag selects; a plain empty-space drag does nothing', () => {
+test('a plain empty-space drag boxes a selection again, and Ctrl asks for sound search', () => {
+  /* plain drag and the additive ⇧/⌘ drag both select; Ctrl is the SFX box (a click of it opens the free search) */
+  assert.match(source, /const sfxMode = intent === 'sfx-marquee'/);
+  assert.match(source, /const boxMode = sfxMode \|\| intent === 'marquee' \|\| intent === 'add-marquee'/);
   assert.match(source, /if \(intent === 'marquee' \|\| additive\)/);
   assert.match(source, /if \(intent === 'marquee'\) \{\s*onScrubCommit\(fromMs\);/);
   assert.match(source, /if \(!boxMode\) return;/);

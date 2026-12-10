@@ -797,7 +797,7 @@ export interface TimelineProps {
   onHoverBlock?: (block: TimelineBlock | null) => void;
   /** With it, ⇧-dragging along the ruler marks a range. */
   onRangeChange?: (range: FilmRange | null) => void;
-  /** Shift+L+drag on empty track space: emit the boxed span as an SFX match range; a click asks for free search. */
+  /** Ctrl+drag on empty track space: emit the boxed span as an SFX match range; Ctrl+click asks for free search. */
   onSfxMarquee?: (r: SfxRange) => void;
   /** With it, the range's label can be dragged into the app's chat (STUDIO_REF_TYPE), and says the key that refers it. */
   rangeRef?: (range: FilmRange) => StudioRef;
@@ -2438,8 +2438,9 @@ export const Timeline = React.memo(function Timeline({
     return clientY - el.getBoundingClientRect().top + el.scrollTop;
   }, []);
   /**
-   * A press on empty track space: Shift+L boxes an SFX range, Ctrl boxes a selection, and ⇧/⌘ add to it. A plain
-   * click moves the playhead on release; a plain drag does nothing.
+   * A press on empty track space: dragging ≥5 px draws a marquee; otherwise it is a click that moves the playhead
+   * (on release, so a marquee never throws the playhead to its start). Ctrl boxes an SFX range instead, and a Ctrl
+   * click asks for free search; ⇧/⌘ add to the selection.
    */
   const startMarquee = React.useCallback((e: React.PointerEvent) => {
     if (e.button !== 0 || !playable) return;
@@ -2516,7 +2517,7 @@ export const Timeline = React.memo(function Timeline({
         });
         return;
       }
-      /* Shift+L + 单击空白：不开选区，直接开同一弹层按自由检索；选区时长为 0 */
+      /* Ctrl + 单击空白（无拖拽，R6）：不开选区，直接开同一弹层按自由检索；选区时长为 0 */
       if (sfxMode) {
         const atMs = Math.max(0, Math.min(extentMs, fromMs));
         onSfxMarquee?.({

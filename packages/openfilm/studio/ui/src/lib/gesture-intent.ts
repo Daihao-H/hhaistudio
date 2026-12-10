@@ -6,10 +6,10 @@
  *
  *   · a clip's body, ⌘/Ctrl, released without moving  → the clip disc (T-04)
  *   · a clip's body, ⌘/Ctrl, moved                      → the ordinary move drag (copy / swap modifiers and all)
- *   · empty track space, Shift+L                         → an SFX/range marquee, and click its free search
- *   · empty track space, Ctrl                            → a selection marquee (a click keeps the selection)
+ *   · empty track space, Ctrl                            → an SFX/range marquee, and Ctrl+click its free search
+ *   · empty track space, Shift+L                         → the same SFX/range marquee (an alternate chord)
  *   · empty track space, ⇧ or ⌘                          → add to the selection with a marquee (unchanged)
- *   · empty track space, no modifier                     → click seeks; a drag does nothing
+ *   · empty track space, no modifier                     → drag boxes a selection; a click seeks
  *   · a handle (trim / speed / fade / volume)           → that handle, with or without modifiers (unchanged)
  *   · a curve control point or the curve overlay        → the curve (unchanged: the overlay stops these presses itself)
  *
@@ -60,7 +60,7 @@ export interface GestureMods {
   mod: boolean;
   shift: boolean;
   alt: boolean;
-  /** Literal Ctrl and ⌘. Ctrl boxes a selection on empty space; ⌘ keeps the additive selection gesture. */
+  /** Literal Ctrl and ⌘: the SFX marquee reads Ctrl itself (Ctrl, not ⌘, boxes a sound range on both platforms). */
   ctrl: boolean;
   meta: boolean;
 }
@@ -89,9 +89,10 @@ export interface GestureInput {
 /**
  * What the press is.
  *
- * `sfx-marquee` is Shift+L on empty space: a drag boxes a span, a click asks for free search. `marquee` is Ctrl's
- * selection box, `add-marquee` is the existing ⇧/⌘ additive box, and `scrub` is a plain click-to-seek whose drag does
- * nothing. Keeping one intent per input shape lets the caller hand the press straight to `startMarquee`.
+ * `sfx-marquee` covers both Ctrl gestures on empty space: a drag boxes a span, a click without dragging asks for the
+ * free search (`startMarquee`'s own `sfxMode` branch). `marquee` is the plain drag's selection box, `add-marquee` is
+ * the ⇧/⌘ additive box, and `scrub` is a click-to-seek. Keeping one intent per input shape lets the caller hand the
+ * press straight to the existing code instead of re-deriving it.
  */
 export type GestureIntent =
   | 'none'
@@ -123,12 +124,14 @@ export function discOpens(intent: GestureIntent, moved: boolean): boolean {
   return intent === 'disc' && !moved;
 }
 
-/** Empty track space: Shift+L searches sound, Ctrl boxes a selection, ⇧/⌘ adds, and a plain press only seeks. */
+/** Empty track space: Ctrl searches sound (drag or click), ⇧/⌘ adds, and a plain drag boxes a selection. */
 export function emptySpaceIntent(mods: GestureMods, sfxMarquee: boolean, sfxKey = false): GestureIntent {
+  /* the SFX box reads literal Ctrl, and only with neither ⇧ nor ⌘ (Timeline `:2115`, unchanged) */
+  if (sfxMarquee && mods.ctrl && !mods.shift && !mods.meta) return 'sfx-marquee';
+  /* Shift+L is an alternate chord for the same box, for whoever finds Ctrl awkward */
   if (sfxKey && sfxMarquee && !mods.ctrl && !mods.meta && !mods.alt) return 'sfx-marquee';
-  if (mods.ctrl && !mods.shift && !mods.meta && !mods.alt) return 'marquee';
   if (mods.shift || mods.meta) return 'add-marquee';
-  return 'scrub';
+  return 'marquee';
 }
 
 /**
