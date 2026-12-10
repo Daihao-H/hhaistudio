@@ -1,0 +1,34 @@
+# 第三方组件声明 — Tools3000 Recorder Worker
+
+本产品（HHAIStudio）捆绑分发以下以 GNU General Public License v3.0 授权的独立程序组件。
+
+## 组件信息
+
+| 项 | 内容 |
+| --- | --- |
+| 组件名称 | Tools3000 Recorder Worker（Tools3000 的裁剪定制版本） |
+| 上游项目 | https://github.com/yuan278501381/Tools3000 |
+| 上游版本 | v1.6.42（本产品锁定此版本，不追踪上游后续提交） |
+| 上游作者 | Copyright (c) 2026 Yy1 (yuan278501381) & Tools3000 contributors |
+| 本产品修改 | Copyright (c) 2026 HHAIStudio contributors |
+| 许可证 | GNU General Public License v3.0 |
+| 许可证全文 | 随组件提供于 `LICENSE-GPL-3.0.txt` |
+| 组件源码 | https://github.com/Daihao-H/tools3000，或可向 1159654881@qq.com 书面索取 |
+
+## 修改内容说明
+
+对上游 v1.6.42 的修改仅限于新增无窗口录制入口，未改动上游既有行为：
+
+1. `src/capture/CaptureWorkerCommon.h` — 新增 Worker 模式常量 `kModeRecord`。
+2. `src/capture/CaptureWorkerEntry.cpp` — 在策略表中注册 `record` 模式。
+3. `src/capture/RecordWorker.h` / `RecordWorker.cpp` — 新增文件（无窗口录制入口）。
+4. 构建产物 — 仅打包 `Plugin_Capture` 及其运行期依赖，移除其余插件。
+
+对应源码已按 GPL-3.0 第 6 条以源码形式提供。
+
+## 隔离说明
+
+该组件与本产品主体通过**进程边界**通信：本产品以命令行参数启动该组件进程，
+通过标准输入输出与磁盘文件交换数据，不与其进行动态链接、静态链接或共享地址空间。
+本产品主体（HHAIStudio）为独立作品，依据 MIT 许可证分发，不受 GPL-3.0 约束。
+该组件为独立可执行程序，用户亦可单独获取其源码并自行编译替换。

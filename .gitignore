@@ -134,3 +134,10 @@ qa/
 apps/desktop/scripts/*.py
 apps/desktop/build/_icon-backup-r0/
 
+# 桌面打包需要内置 Tools3000 录制 Worker；上面的 runtime/ 规则会把它整目录挡掉。
+# git 不能复活「已被忽略目录」内的文件，所以先放行父目录、再排除其余内容，
+# 只重新纳入这一个子目录，runtime/ 下其他内容保持忽略。
+!apps/desktop/runtime/
+apps/desktop/runtime/*
+!apps/desktop/runtime/tools3000-worker/
+
