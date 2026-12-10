@@ -31,6 +31,13 @@ contextBridge.exposeInMainWorld('openfilmNative', {
   /* part of the window as a JPEG (base64), for a reference's picture: null when it could not be taken */
   capture: (rect) => ipcRenderer.invoke('desktop:capture', rect),
 
+  /* the Tools3000 recording worker (GPL-3.0, a process of its own): the internal verification entry */
+  record: {
+    start: (opts) => ipcRenderer.invoke('desktop:record:start', opts ?? null),
+    stop: () => ipcRenderer.invoke('desktop:record:stop'),
+    status: () => ipcRenderer.invoke('desktop:record:status'),
+  },
+
   /* the window's tabs (tabs.mjs), drawn by the page in Studio's top bar */
   tabs: {
     list: () => ipcRenderer.invoke('desktop:tabs:list'),

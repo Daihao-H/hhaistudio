@@ -28,6 +28,7 @@ import { beginStageDock, finishStageDock, moveStageDock, setStageDockTarget, sta
 import { SATELLITE_PANELS, placeSatelliteWindow, readSatelliteState, satelliteMinimum, writeSatelliteState } from './satellite-window.mjs';
 import { appLanguage } from './i18n/language.mjs';
 import { applicationMenuTemplate } from './menu.mjs';
+import { RecordWorker, resolveWorkerExe } from './record-worker.mjs';
 import { registerLocalAgentIpc } from './local-agents-ipc.mjs';
 import { readPreferences, registerChatIpc } from './chat-ipc.mjs';
 import { registerSkillsIpc } from './skills-ipc.mjs';
@@ -1090,6 +1091,48 @@ async function start() {
     return { flavor: FLAVOR, version: app.getVersion(), ffmpeg: ffmpegFound, chatOpen: state.chatOpen, chatWidth: state.chatWidth, chatMin: CHAT_MIN, studioMin: STUDIO_MIN, fullScreen: Boolean(win?.isFullScreen()) };
   });
 
+  /* ── the Tools3000 recording worker (GPL-3.0, a process of its own; never linked): the internal verification entry ── */
+  let recordWorker = null;
+  const recordState = { running: false, last: null, error: null };
+  const recordWorkerExe = () => (app.isPackaged
+    ? resolveWorkerExe(process.resourcesPath)
+    : join(app.getAppPath(), 'runtime', 'tools3000-worker', 'Tools3000.exe'));
+  const beginRecording = (job) => {
+    if (!recordWorker) recordWorker = new RecordWorker(recordWorkerExe());
+    if (recordState.running) throw new Error('a recording is already running');
+    recordState.running = true;
+    recordState.error = null;
+    recordWorker.start(job).then((result) => { recordState.last = result; }, (error) => {
+      recordState.error = String(error?.message ?? error);
+      log(`record: ${recordState.error}\n`);
+    }).finally(() => { recordState.running = false; });
+  };
+  /* 内部验证入口：菜单「录制测试」30 秒后停止录制，输出到 %TEMP%\hhai-record-smoke\ */
+  const startRecordSmoke = () => {
+    const dir = join(app.getPath('temp'), 'hhai-record-smoke');
+    beginRecording({
+      outputPath: join(dir, 'raw.mp4'),
+      timelineOutPath: join(dir, 'timeline.json'),
+      keysOutPath: join(dir, 'keys.json'),
+    });
+    setTimeout(() => recordWorker?.stop(), 30_000).unref();
+    log('record: internal 30 s smoke started\n');
+  };
+  ipcMain.handle('desktop:record:start', (event, opts) => {
+    if (!fromPage(event)) throw new Error('not the window\'s page');
+    beginRecording(opts ?? {});
+    return { ok: true };
+  });
+  ipcMain.handle('desktop:record:stop', (event) => {
+    if (!fromPage(event)) throw new Error('not the window\'s page');
+    recordWorker?.stop();
+    return { ok: true };
+  });
+  ipcMain.handle('desktop:record:status', (event) => {
+    if (!fromPage(event)) throw new Error('not the window\'s page');
+    return { running: recordState.running, last: recordState.last, error: recordState.error };
+  });
+
   /* 运行环境（runtime/ipc.mjs）：状态卡片与显卡架构选择的通道，只接受本页自己的调用；本版没有更新通道 */
   registerRuntimeIpc({
     ipcMain,
@@ -1408,6 +1451,7 @@ async function start() {
       toggleChat: () => activeView()?.webContents.send('desktop:toggle-chat'),
       openProject: () => void openProjectFolder(),
       openSettings: () => { focusWindow(); activeView()?.webContents.send('desktop:open-settings'); },
+      recordTest: startRecordSmoke,
       reload: () => activeView()?.webContents.reload(),
       devTools: () => activeView()?.webContents.toggleDevTools(),
       tabs: {

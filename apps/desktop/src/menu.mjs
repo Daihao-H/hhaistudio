@@ -10,11 +10,11 @@ import { MENU_WORDS } from './i18n/menu.mjs';
  * `tabs`: a new tab (its launcher), the one in front closed, the one closed last opened again, the next or previous,
  * the nth (9: the last).
  * @param {{ productName: string, packaged: boolean, language?: string, toggleChat: () => void, openProject: () => void,
- *           reload: () => void, devTools: () => void, openSettings: () => void,
+ *           reload: () => void, devTools: () => void, openSettings: () => void, recordTest?: () => void,
  *           tabs: { open: () => void, close: () => void, reopen: () => void, step: (by: number) => void, pick: (n: number) => void } }} actions
  * @returns {Electron.MenuItemConstructorOptions[]}
  */
-export function applicationMenuTemplate({ productName, packaged, language = 'en', toggleChat, openProject, reload, devTools, openSettings, tabs }, platform = process.platform) {
+export function applicationMenuTemplate({ productName, packaged, language = 'en', toggleChat, openProject, reload, devTools, openSettings, recordTest, tabs }, platform = process.platform) {
   const mac = platform === 'darwin';
   const words = MENU_WORDS[language] ?? MENU_WORDS.en;
   /** @param {keyof typeof MENU_WORDS.en} key */
@@ -97,6 +97,10 @@ export function applicationMenuTemplate({ productName, packaged, language = 'en'
         { role: 'zoomOut', label: say('zoomOut') },
         { type: 'separator' },
         { role: 'togglefullscreen', label: say('toggleFullScreen') },
+        ...(process.env.HHAI_INTERNAL_RECORD === '1' && recordTest ? [
+          { type: 'separator' },
+          { label: '录制测试（Tools3000，30 秒）', click: recordTest },
+        ] : []),
         ...(packaged ? [] : [
           { type: 'separator' },
           { label: say('reload'), accelerator: 'CmdOrCtrl+Shift+R', click: reload },

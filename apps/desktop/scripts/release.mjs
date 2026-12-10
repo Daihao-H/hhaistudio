@@ -507,6 +507,8 @@ await builder.build({
       /* the window/taskbar icon, beside the archive: src/main.mjs reads <resources>/icons/icon.ico */
       { from: join(desktop, 'build', 'icon.ico'), to: 'icons/icon.ico' },
       { from: join(desktop, 'build', 'icon.png'), to: 'icons/icon.png' },
+      /* the GPL recording worker (Tools3000 v1.6.42 fork): a program of its own beside the archive, never in it */
+      { from: join(desktop, 'runtime', 'tools3000-worker'), to: 'tools3000-worker' },
       /* macOS 侧保留独立的 remove-old-openfilm-app.sh 供需要时手动使用；自 P0-2 起首次启动不再自动调用，
          双应用并存为已接受场景（业务方 2026-11-18 拍板）。Windows 侧 installer.nsh 同样不再清理上游。 */
       ...(win ? [] : [{ from: join(desktop, 'scripts', 'remove-old-openfilm-app.sh'), to: 'scripts' }]),

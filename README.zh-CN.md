@@ -174,7 +174,9 @@ pnpm test
 
 ## 许可证
 
-格式、命令行工具、Studio 和桌面版均采用 [MIT](LICENSE) 许可证。HHAIStudio 的名称和 Logo 是商标：见
+格式、命令行工具、Studio 和桌面版均采用 [MIT](LICENSE) 许可证。桌面版还以独立进程方式捆绑分发以 GPL-3.0
+授权的 Tools3000 Recorder Worker，源码与许可信息见
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) 及安装目录下的 `runtime\tools3000-worker`。HHAIStudio 的名称和 Logo 是商标：见
 [TRADEMARK.md](TRADEMARK.md)。
 
 ## Star 趋势
