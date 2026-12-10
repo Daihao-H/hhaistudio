@@ -3486,7 +3486,29 @@ export const ja: Words = {
       centerY: '中心 Y',
       roundness: '丸み',
       centerHighlight: '中心のハイライト',
+      /* M5-6: エフェクトファミリー固有のパラメータ */
+      wavelength: '波長',
+      seed: 'シード',
+      spacing: '間隔',
+      direction: '方向',
+      levels: '階調数',
+      shadowColor: 'シャドウ色',
+      highlightColor: 'ハイライト色',
     },
+    distort: {
+      ripple: { title: '波紋', description: '波状のノイズ場で画像をわずかに歪ませます。' },
+    },
+    generate: {
+      grain: { title: '粒子', description: '再現可能なフィルム粒子を画像に重ねます。' },
+      scanlines: { title: '走査線', description: '設定した間隔で画像に細い暗い線を入れます。' },
+      lightLeak: { title: '光漏れ', description: '一角から差し込む柔らかな色の光です。' },
+    },
+    stylize: {
+      posterize: { title: 'ポスタリゼーション', description: '各チャンネルを均等な数段階に減らします。' },
+      duotone: { title: 'デュオトーン', description: '画像の明暗を 2 色の間に対応させます。' },
+      negate: { title: 'ネガ', description: '画像の色を反転します。' },
+    },
+    direction: { horizontal: '水平', vertical: '垂直' },
     perspective: {
       vignette: {
         note: '「強さ」は従来の内側シャドウのままです。CSS が補間できる唯一のチャンネルです。減衰の位置と形を作る 5 つのパラメータは CSS フィルターを使うため補間できません。実際の書き出しはプレビューと同じ CSS を焼き込みます。',
@@ -3514,7 +3536,7 @@ export const ja: Words = {
       bin: { label: 'ビン', create: '新しいビン', delete: 'ビンを削除', untitled: 'ビン {n}', defaultName: 'ビン {n}', addCard: 'このビンに入れる', removeCard: 'このビンから出す' },
     },
     lut: { clear: 'LUT をクリア' },
-    category: { keying: 'キーイング' },
+    category: { keying: 'キーイング', distort: '歪み', stylize: 'スタイル', temporal: '時間' },
     keying: { color: { title: 'カラーキー', description: '単色背景専用です。線形カラープレーンで近似してキーを除去します。エッジはアンチエイリアスされず、半透明の前景ディテールは扱いません。', icon: 'Palette' } },
     /* E-10: 書き出しが実行するものと、実行できない理由 */
     export: {

@@ -3482,7 +3482,29 @@ export const ko: Words = {
       centerY: '중심 Y',
       roundness: '둥근 정도',
       centerHighlight: '중심 하이라이트',
+      /* M5-6: 효과 패밀리 고유 매개변수 */
+      wavelength: '파장',
+      seed: '시드',
+      spacing: '간격',
+      direction: '방향',
+      levels: '단계 수',
+      shadowColor: '그림자 색',
+      highlightColor: '하이라이트 색',
     },
+    distort: {
+      ripple: { title: '물결', description: '파동 노이즈 필드로 화면을 살짝 왜곡합니다.' },
+    },
+    generate: {
+      grain: { title: '그레인', description: '재현 가능한 필름 그레인을 화면에 얹습니다.' },
+      scanlines: { title: '주사선', description: '설정한 간격으로 화면에 가는 어두운 선을 넣습니다.' },
+      lightLeak: { title: '빛 번짐', description: '한쪽 모서리에서 새어 드는 부드러운 색광입니다.' },
+    },
+    stylize: {
+      posterize: { title: '포스터라이즈', description: '각 채널을 몇 단계의 균등한 값으로 줄입니다.' },
+      duotone: { title: '듀오톤', description: '화면의 명암을 두 색 사이로 대응시킵니다.' },
+      negate: { title: '네거티브', description: '화면 색을 반전합니다.' },
+    },
+    direction: { horizontal: '가로', vertical: '세로' },
     perspective: {
       vignette: {
         note: '「강도」는 예전 안쪽 그림자를 그대로 씁니다. CSS가 보간할 수 있는 유일한 통로입니다. 감쇠의 위치와 형태를 정하는 다섯 매개변수는 CSS 필터를 쓰므로 보간할 수 없습니다. 실제 내보내기는 미리보기와 같은 CSS를 굽습니다.',
@@ -3510,7 +3532,7 @@ export const ko: Words = {
       bin: { label: '보관함', create: '새 보관함', delete: '보관함 삭제', untitled: '보관함 {n}', defaultName: '보관함 {n}', addCard: '이 보관함에 넣기', removeCard: '이 보관함에서 빼기' },
     },
     lut: { clear: 'LUT 지우기' },
-    category: { keying: '키잉' },
+    category: { keying: '키잉', distort: '왜곡', stylize: '스타일', temporal: '시간' },
     keying: { color: { title: '컬러 키', description: '단색 배경 전용입니다. 선형 색상 평면 근사로 키를 제거합니다. 가장자리는 안티앨리어싱되지 않으며 반투명 전경 디테일은 처리하지 않습니다.', icon: 'Palette' } },
     /* E-10: 내보내기가 실행하는 것과 실행할 수 없는 이유 */
     export: {

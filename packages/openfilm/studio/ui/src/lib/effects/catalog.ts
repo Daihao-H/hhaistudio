@@ -22,7 +22,8 @@ import type { EditPointTransition } from '../timeline/transition-edit.ts';
  * order, never registration order, so tabs do not move when builtins self-register.
  */
 export const CATEGORY_ORDER: readonly EffectCategory[] = [
-  'color', 'adjust', 'blur-sharpen', 'perspective', 'motion', 'audio', 'keying', 'generate', 'ai',
+  'color', 'adjust', 'blur-sharpen', 'distort', 'perspective', 'stylize',
+  'motion', 'generate', 'temporal', 'audio', 'keying', 'ai',
 ];
 
 /** The i18n key a category's display name lives at, unless the resolver says otherwise. */
@@ -32,7 +33,7 @@ export function defaultCategoryKeyOf(category: EffectCategory): string {
 
 /**
  * The group that sits beside the effect categories: transitions. It is not an `EffectCategory` (an effect definition
- * has no such category, and the nine effect buckets must keep their fixed order), so it is a group of its own that the
+ * has no such category, and the effect buckets must keep their fixed order), so it is a group of its own that the
  * catalogue draws next to them.
  */
 export const TRANSITION_GROUP = 'transitions' as const;
@@ -204,7 +205,7 @@ export function searchEffects(
 }
 
 /**
- * Partition definitions into all nine categories, in `CATEGORY_ORDER` — empty buckets included, because the panel
+ * Partition definitions into every category, in `CATEGORY_ORDER` — empty buckets included, because the panel
  * hides or greys them and must not have to know which categories exist.
  *
  * The definitions are taken as given: the caller passes an addable list, so `count` really is the number of cards.
@@ -223,7 +224,8 @@ export function groupByCategory(
 /** How many definitions each category has; the key set is exactly `CATEGORY_ORDER`. */
 export function categoryCounts(defs: readonly EffectDef[]): Record<EffectCategory, number> {
   const counts: Record<EffectCategory, number> = {
-    color: 0, adjust: 0, 'blur-sharpen': 0, perspective: 0, motion: 0, audio: 0, keying: 0, generate: 0, ai: 0,
+    color: 0, adjust: 0, 'blur-sharpen': 0, distort: 0, perspective: 0, stylize: 0,
+    motion: 0, generate: 0, temporal: 0, audio: 0, keying: 0, ai: 0,
   };
   for (const def of defs) {
     if (Object.prototype.hasOwnProperty.call(counts, def.category)) counts[def.category] += 1;

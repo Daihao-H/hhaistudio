@@ -193,7 +193,7 @@ test('the bucket counts its cards, empty included, and the grid adds up', () => 
 
   const defs = addableEffectsOf('video');
   const grid = groupCatalog(defs, FILM);
-  assert.equal(grid.buckets.length, 9, 'the nine effect categories keep their fixed order beside it');
+  assert.equal(grid.buckets.length, 12, 'every effect category keeps its fixed order beside it');
   assert.equal(grid.transitions.count, CUT_TRANSITION_KINDS.length);
   assert.equal(grid.total, defs.length + grid.transitions.count);
   /* the effect buckets are untouched by the group beside them */

@@ -12,6 +12,9 @@ import { decodeCurve } from './curves.ts';
 import { isLookColor } from './look.ts';
 import { tonalSteps } from './tonal.ts';
 import { colorKeyPart, isColorKeyColor } from './color-key.ts';
+import {
+  duotonePart, grainPart, lightLeakPart, negatePart, posterizePart, ripplePart, scanlinesPart,
+} from './families.ts';
 import { numberParam, stringParam } from './params.ts';
 import { registerEffect } from './registry.ts';
 import { isLegacyVignette, vignetteParamsOf, vignettePart } from './vignette.ts';
@@ -608,6 +611,107 @@ export function registerBuiltins(): void {
         },
       }],
     },
+    export: cssBakedAdapter(),
+  });
+
+  /*
+   * M5-6: the first batch of the effect families. Every one of them is a filter part the preview composes and the
+   * export bakes (the renderer applies the same CSS), so none is preview-only and none needs an export note. The
+   * families whose effects cannot ride that channel (perspective needs a transform channel, temporal needs frame
+   * history) ship no effect here; their catalogue and backlog live in families.ts.
+   */
+  registerEffect({
+    id: EFFECT_IDS.ripple,
+    category: 'distort',
+    title: 'effects.distort.ripple.title',
+    description: 'effects.distort.ripple.description',
+    params: [
+      spec(EFFECT_IDS.ripple, 'amount', 'effects.param.amount', 'number', { min: 0, max: 40, step: 1, unit: 'px' }),
+      spec(EFFECT_IDS.ripple, 'wavelength', 'effects.param.wavelength', 'number', { min: 4, max: 80, step: 1, unit: 'px' }),
+      spec(EFFECT_IDS.ripple, 'seed', 'effects.param.seed', 'number', { min: 0, max: 99, step: 1 }),
+    ],
+    appliesTo: picture,
+    preview: colorPreview(ripplePart),
+    export: cssBakedAdapter(),
+  });
+  registerEffect({
+    id: EFFECT_IDS.grain,
+    category: 'generate',
+    title: 'effects.generate.grain.title',
+    description: 'effects.generate.grain.description',
+    params: [
+      spec(EFFECT_IDS.grain, 'amount', 'effects.param.amount', 'percent', { min: 0, max: 100, step: 1 }),
+      spec(EFFECT_IDS.grain, 'size', 'effects.param.size', 'number', { min: 0.5, max: 4, step: 0.5, unit: 'px' }),
+      spec(EFFECT_IDS.grain, 'seed', 'effects.param.seed', 'number', { min: 0, max: 99, step: 1 }),
+    ],
+    appliesTo: picture,
+    preview: colorPreview(grainPart),
+    export: cssBakedAdapter(),
+  });
+  registerEffect({
+    id: EFFECT_IDS.scanlines,
+    category: 'generate',
+    title: 'effects.generate.scanlines.title',
+    description: 'effects.generate.scanlines.description',
+    params: [
+      spec(EFFECT_IDS.scanlines, 'spacing', 'effects.param.spacing', 'number', { min: 2, max: 24, step: 1, unit: 'px' }),
+      spec(EFFECT_IDS.scanlines, 'opacity', 'effects.param.opacity', 'percent', { min: 0, max: 100, step: 1 }),
+      spec(EFFECT_IDS.scanlines, 'direction', 'effects.param.direction', 'enum', {
+        options: ['horizontal', 'vertical'].map((v) => ({ value: v, label: `effects.direction.${v}` })),
+      }),
+    ],
+    appliesTo: picture,
+    preview: colorPreview(scanlinesPart),
+    export: cssBakedAdapter(),
+  });
+  registerEffect({
+    id: EFFECT_IDS.lightLeak,
+    category: 'generate',
+    title: 'effects.generate.lightLeak.title',
+    description: 'effects.generate.lightLeak.description',
+    params: [
+      spec(EFFECT_IDS.lightLeak, 'x', 'effects.param.x', 'percent', { min: 0, max: 100, step: 1 }),
+      spec(EFFECT_IDS.lightLeak, 'y', 'effects.param.y', 'percent', { min: 0, max: 100, step: 1 }),
+      spec(EFFECT_IDS.lightLeak, 'size', 'effects.param.size', 'percent', { min: 10, max: 150, step: 1 }),
+      spec(EFFECT_IDS.lightLeak, 'amount', 'effects.param.amount', 'percent', { min: 0, max: 100, step: 1 }),
+      spec(EFFECT_IDS.lightLeak, 'color', 'effects.param.color', 'color'),
+    ],
+    appliesTo: picture,
+    preview: colorPreview(lightLeakPart),
+    export: cssBakedAdapter(),
+  });
+  registerEffect({
+    id: EFFECT_IDS.posterize,
+    category: 'stylize',
+    title: 'effects.stylize.posterize.title',
+    description: 'effects.stylize.posterize.description',
+    params: [spec(EFFECT_IDS.posterize, 'levels', 'effects.param.levels', 'number', { min: 2, max: 32, step: 1 })],
+    appliesTo: picture,
+    preview: colorPreview(posterizePart),
+    export: cssBakedAdapter(),
+  });
+  registerEffect({
+    id: EFFECT_IDS.duotone,
+    category: 'stylize',
+    title: 'effects.stylize.duotone.title',
+    description: 'effects.stylize.duotone.description',
+    params: [
+      spec(EFFECT_IDS.duotone, 'shadowColor', 'effects.param.shadowColor', 'color'),
+      spec(EFFECT_IDS.duotone, 'highlightColor', 'effects.param.highlightColor', 'color'),
+      spec(EFFECT_IDS.duotone, 'amount', 'effects.param.amount', 'percent', { min: 0, max: 100, step: 1 }),
+    ],
+    appliesTo: picture,
+    preview: colorPreview(duotonePart),
+    export: cssBakedAdapter(),
+  });
+  registerEffect({
+    id: EFFECT_IDS.negate,
+    category: 'stylize',
+    title: 'effects.stylize.negate.title',
+    description: 'effects.stylize.negate.description',
+    params: [spec(EFFECT_IDS.negate, 'amount', 'effects.param.amount', 'percent', { min: 0, max: 100, step: 1 })],
+    appliesTo: picture,
+    preview: colorPreview(negatePart),
     export: cssBakedAdapter(),
   });
 }

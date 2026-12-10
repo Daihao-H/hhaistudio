@@ -31,7 +31,7 @@ const TIMELINE = read('./Timeline.tsx');
 /* ── the transitions group in the catalogue ── */
 
 test('the catalogue draws the transitions group beside the effect categories, from the model', () => {
-  /* the group is a tab of its own, with its own count, next to the nine effect categories */
+  /* the group is a tab of its own, with its own count, next to the effect categories */
   assert.match(PANEL, /data-fx-category=\{TRANSITION_GROUP\}/, 'the transitions tab is its own control');
   assert.match(PANEL, /t\('effects\.catalog\.transition\.tab'\)/, 'and says what it is');
   assert.match(PANEL, /\{t\('effects\.catalog\.transition\.tab'\)\} \(\{collectionTransitions\.length\}\)/,

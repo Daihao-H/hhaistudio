@@ -3486,7 +3486,29 @@ export const es: Words = {
       centerY: 'Centro Y',
       roundness: 'Redondeidad',
       centerHighlight: 'Realce central',
+      /* M5-6: los parámetros propios de las familias de efectos. */
+      wavelength: 'Longitud de onda',
+      seed: 'Semilla',
+      spacing: 'Espaciado',
+      direction: 'Dirección',
+      levels: 'Niveles',
+      shadowColor: 'Color de sombras',
+      highlightColor: 'Color de altas luces',
     },
+    distort: {
+      ripple: { title: 'Ondulación', description: 'Deforma la imagen con un campo de ruido ondulado.' },
+    },
+    generate: {
+      grain: { title: 'Grano', description: 'Superpone grano de película reproducible a la imagen.' },
+      scanlines: { title: 'Líneas de barrido', description: 'Oscurece finas líneas sobre la imagen con el espaciado elegido.' },
+      lightLeak: { title: 'Fuga de luz', description: 'Un resplandor suave de color que entra desde una esquina.' },
+    },
+    stylize: {
+      posterize: { title: 'Posterizar', description: 'Reduce cada canal a unos pocos pasos uniformes.' },
+      duotone: { title: 'Dúotono', description: 'Asigna los tonos de la imagen entre dos colores.' },
+      negate: { title: 'Negativo', description: 'Invierte los colores de la imagen.' },
+    },
+    direction: { horizontal: 'Horizontal', vertical: 'Vertical' },
     perspective: {
       vignette: {
         note: 'La cantidad conserva la antigua sombra interior: es el único canal que CSS puede animar. Los cinco parámetros que colocan y dan forma a la caída usan un filtro CSS, que no se puede animar; la exportación real hornea el mismo CSS que la vista previa.',
@@ -3514,7 +3536,7 @@ export const es: Words = {
       bin: { label: 'Cajas', create: 'Nueva caja', delete: 'Borrar caja', untitled: 'Caja {n}', defaultName: 'Caja {n}', addCard: 'Poner en esta caja', removeCard: 'Quitar de esta caja' },
     },
     lut: { clear: 'Borrar LUT' },
-    category: { keying: 'Clave de color' },
+    category: { keying: 'Clave de color', distort: 'Distorsión', stylize: 'Estilizar', temporal: 'Temporal' },
     keying: { color: { title: 'Clave de color', description: 'Solo para fondos de color sólido. Una aproximación de plano de color lineal elimina la clave; los bordes no tienen suavizado y no se modelan los detalles semitransparentes del primer plano.', icon: 'Palette' } },
     /* E-10: lo que la exportación ejecuta y el motivo por el que no puede ejecutar el resto */
     export: {

@@ -4297,9 +4297,12 @@ export const zhCN: Words = {
       motion: '运动',
       adjust: '调整',
       'blur-sharpen': '模糊与锐化',
+      distort: '扭曲',
       perspective: '透视',
+      stylize: '风格化',
       keying: '抠像',
       generate: '生成',
+      temporal: '时间',
       audio: '音频',
       ai: 'AI',
     },
@@ -4435,6 +4438,20 @@ export const zhCN: Words = {
     ai: {
       cutout: { title: 'AI 抠图', description: '用 AI 抠像把主体从画面中分离，需要接入抠像服务。' },
     },
+    /* M5-6：效果家族首批代表效果。 */
+    distort: {
+      ripple: { title: '波纹', description: '用波浪噪声场轻微扭曲画面。' },
+    },
+    generate: {
+      grain: { title: '噪点', description: '在画面上叠加可复现的胶片颗粒。' },
+      scanlines: { title: '扫描线', description: '按设定间距压暗画面上的细线。' },
+      lightLeak: { title: '漏光', description: '从一角透入的柔和彩色光晕。' },
+    },
+    stylize: {
+      posterize: { title: '色调分离', description: '把每个通道压成几级均匀色阶。' },
+      duotone: { title: '双色调', description: '把画面明暗映射到两种颜色之间。' },
+      negate: { title: '负片', description: '反转画面颜色。' },
+    },
     unknown: { title: '无法识别的效果', description: '已保留在工程里，当前版本不显示。' },
     source: { title: '来自素材', description: '随原始素材附带的效果。' },
     param: {
@@ -4508,7 +4525,16 @@ export const zhCN: Words = {
       centerY: '中心 Y',
       roundness: '椭圆度',
       centerHighlight: '中心高光',
+      /* M5-6：效果家族自有参数 */
+      wavelength: '波长',
+      seed: '种子',
+      spacing: '间距',
+      direction: '方向',
+      levels: '色阶数',
+      shadowColor: '暗部颜色',
+      highlightColor: '亮部颜色',
     },
+    direction: { horizontal: '水平', vertical: '垂直' },
     /* E-13：参数旁的菱形、关键帧条，以及每个关键帧按播放头读取的值 */
     keyframe: {
       add: '在播放头处添加关键帧',

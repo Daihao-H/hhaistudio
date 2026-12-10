@@ -42,6 +42,14 @@ export const EFFECT_IDS = {
   dropShadow: 'perspective.dropShadow',
   stroke: 'perspective.stroke',
   innerShadow: 'perspective.innerShadow',
+  /* M5-6: the first batch of the effect families (distort, generate, stylize). */
+  ripple: 'distort.ripple',
+  grain: 'generate.grain',
+  scanlines: 'generate.scanlines',
+  lightLeak: 'generate.lightLeak',
+  posterize: 'stylize.posterize',
+  duotone: 'stylize.duotone',
+  negate: 'stylize.negate',
 } as const;
 
 export const DEFAULT_PARAMS: Readonly<Record<string, Readonly<Record<string, EffectParamValue>>>> = {
@@ -112,6 +120,18 @@ export const DEFAULT_PARAMS: Readonly<Record<string, Readonly<Record<string, Eff
   [EFFECT_IDS.dropShadow]: { x: 0, y: 8, blur: 24, color: '#00000073' },
   [EFFECT_IDS.stroke]: { width: 0, style: 'solid', color: '#ffffff', position: 'inside' },
   [EFFECT_IDS.innerShadow]: { x: 0, y: 4, blur: 12, spread: 0, color: '#00000066' },
+  /*
+   * M5-6: every first-batch effect is visible at its defaults, so adding a card paints at once. The two noise
+   * effects carry a seed: the same seed and numbers always produce the same filter, so a preview, a re-open and an
+   * export agree.
+   */
+  [EFFECT_IDS.ripple]: { amount: 10, wavelength: 24, seed: 7 },
+  [EFFECT_IDS.grain]: { amount: 35, size: 1, seed: 3 },
+  [EFFECT_IDS.scanlines]: { spacing: 6, opacity: 40, direction: 'horizontal' },
+  [EFFECT_IDS.lightLeak]: { x: 85, y: 15, size: 60, amount: 45, color: '#ff8a3d' },
+  [EFFECT_IDS.posterize]: { levels: 6 },
+  [EFFECT_IDS.duotone]: { shadowColor: '#1b2a4a', highlightColor: '#f2c14e', amount: 100 },
+  [EFFECT_IDS.negate]: { amount: 100 },
 };
 
 /** A fresh copy of an effect's defaults; an unknown effect has none. */

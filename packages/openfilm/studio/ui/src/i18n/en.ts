@@ -4299,9 +4299,12 @@ export const en = {
       motion: 'Motion',
       adjust: 'Adjust',
       'blur-sharpen': 'Blur & sharpen',
+      distort: 'Distort',
       perspective: 'Perspective',
+      stylize: 'Stylize',
       keying: 'Keying',
       generate: 'Generate',
+      temporal: 'Temporal',
       audio: 'Audio',
       ai: 'AI',
     },
@@ -4437,6 +4440,20 @@ export const en = {
     ai: {
       cutout: { title: 'AI cutout', description: 'Cut the subject out with AI matting. Needs the matting service.' },
     },
+    /* M5-6: the first batch of the effect families. */
+    distort: {
+      ripple: { title: 'Ripple', description: 'Warp the picture with a wavy noise field.' },
+    },
+    generate: {
+      grain: { title: 'Grain', description: 'Overlay seeded film grain on the picture.' },
+      scanlines: { title: 'Scanlines', description: 'Darken thin lines across the picture at the chosen spacing.' },
+      lightLeak: { title: 'Light leak', description: 'A soft coloured glow leaking in from one corner.' },
+    },
+    stylize: {
+      posterize: { title: 'Posterize', description: 'Reduce each channel to a few even steps.' },
+      duotone: { title: 'Duotone', description: 'Map the picture’s tones between two colors.' },
+      negate: { title: 'Negate', description: 'Invert the picture’s colors.' },
+    },
     unknown: { title: 'Unrecognized effect', description: 'Kept in the project, but not shown in this version.' },
     source: { title: 'From source', description: 'An effect that came with the source media.' },
     param: {
@@ -4510,7 +4527,16 @@ export const en = {
       centerY: 'Centre Y',
       roundness: 'Roundness',
       centerHighlight: 'Centre highlight',
+      /* M5-6: the effect families' own parameters. */
+      wavelength: 'Wavelength',
+      seed: 'Seed',
+      spacing: 'Spacing',
+      direction: 'Direction',
+      levels: 'Levels',
+      shadowColor: 'Shadow color',
+      highlightColor: 'Highlight color',
     },
+    direction: { horizontal: 'Horizontal', vertical: 'Vertical' },
     /* E-13: the diamond by a parameter, the frames' strip, and what each frame reads at the playhead */
     keyframe: {
       add: 'Add a keyframe at the playhead',

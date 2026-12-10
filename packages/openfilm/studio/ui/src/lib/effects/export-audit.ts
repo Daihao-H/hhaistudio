@@ -78,6 +78,19 @@ const ROUTES: Readonly<Record<string, EffectRoute>> = {
   [EFFECT_IDS.innerShadow]: { carrier: 'preview-css', adapter: 'css-baked' },
 
   /*
+   * M5-6: the first batch of the effect families. Every one of them paints a filter part (or, for negate, a CSS
+   * filter function), and the renderer bakes that same CSS into the exported frames — so every parameter is
+   * `preview-css` and no note is needed.
+   */
+  [EFFECT_IDS.ripple]: { carrier: 'preview-css', adapter: 'css-baked' },
+  [EFFECT_IDS.grain]: { carrier: 'preview-css', adapter: 'css-baked' },
+  [EFFECT_IDS.scanlines]: { carrier: 'preview-css', adapter: 'css-baked' },
+  [EFFECT_IDS.lightLeak]: { carrier: 'preview-css', adapter: 'css-baked' },
+  [EFFECT_IDS.posterize]: { carrier: 'preview-css', adapter: 'css-baked' },
+  [EFFECT_IDS.duotone]: { carrier: 'preview-css', adapter: 'css-baked' },
+  [EFFECT_IDS.negate]: { carrier: 'preview-css', adapter: 'css-baked' },
+
+  /*
    * The HSL target is a planar approximation: the ramp is read along the target hue's direction, so a pixel on that
    * ramp is always at hue distance 0 and `hueWidth`/`hueSoft` cannot narrow what is painted. The card's mappingNote
    * says exactly that. Denoise is an export-plan scalar: the preview cannot reproduce it and the renderer never runs

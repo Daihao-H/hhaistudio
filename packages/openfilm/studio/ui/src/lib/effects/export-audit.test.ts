@@ -114,6 +114,14 @@ const SAMPLES: Readonly<Record<string, Readonly<Record<string, Sample>>>> = {
   },
   [EFFECT_IDS.innerShadow]: { x: S(10), y: S(10), blur: S(20), spread: S(10), color: S('#ff0000') },
   [EFFECT_IDS.cutout]: { threshold: S(70), feather: S(10) },
+  /* M5-6: the first batch of the effect families. */
+  [EFFECT_IDS.ripple]: { amount: S(30), wavelength: S(50), seed: S(12) },
+  [EFFECT_IDS.grain]: { amount: S(80), size: S(3), seed: S(11) },
+  [EFFECT_IDS.scanlines]: { spacing: S(12), opacity: S(75), direction: S('vertical') },
+  [EFFECT_IDS.lightLeak]: { x: S(20), y: S(80), size: S(30), amount: S(80), color: S('#0066ff') },
+  [EFFECT_IDS.posterize]: { levels: S(4) },
+  [EFFECT_IDS.duotone]: { shadowColor: S('#004466'), highlightColor: S('#ffcc00'), amount: S(50) },
+  [EFFECT_IDS.negate]: { amount: S(60) },
 };
 
 const chainEffects = () => [...effectRegistry.values()].filter((def) => !def.fixed);

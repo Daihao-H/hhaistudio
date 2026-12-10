@@ -151,10 +151,13 @@ export type ExportAdapter = {
   toExport: (inst: EffectInstance) => ExportStep | null;
 };
 
-/** Effect catalogue groups. `keying` and `ai` are reserved for later milestones. */
+/**
+ * Effect catalogue groups. `keying` and `ai` are reserved for later milestones; M5-6 adds the three family buckets
+ * `distort`, `stylize` and `temporal`, so a later batch has a home before it has an effect.
+ */
 export type EffectCategory =
-  | 'color' | 'motion' | 'adjust' | 'blur-sharpen' | 'perspective'
-  | 'keying' | 'generate' | 'audio' | 'ai';
+  | 'color' | 'motion' | 'adjust' | 'blur-sharpen' | 'distort' | 'perspective' | 'stylize'
+  | 'keying' | 'generate' | 'temporal' | 'audio' | 'ai';
 
 /** The single metadata record used by the add menu, cards, badge and preview composer. */
 export type EffectDef = {

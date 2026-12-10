@@ -44,11 +44,14 @@ const PHRASES: Record<string, readonly string[]> = {
   'effects.ai.cutout.description': ['用 AI 抠像把主体从画面中分离，需要接入抠像服务。', 'Cut the subject out with AI matting. Needs the matting service.'],
   'effects.category.adjust': ['调整', 'Adjust'],
   'effects.category.blur-sharpen': ['模糊与锐化', 'Blur & sharpen'],
+  'effects.category.distort': ['扭曲', 'Distort'],
   'effects.category.perspective': ['透视', 'Perspective'],
+  'effects.category.stylize': ['风格化', 'Stylize'],
   'effects.category.motion': ['运动', 'Motion'],
   'effects.category.audio': ['音频', 'Audio'],
   'effects.category.keying': ['抠像', 'Keying'],
   'effects.category.generate': ['生成', 'Generate'],
+  'effects.category.temporal': ['时间', 'Temporal'],
   'effects.category.ai': ['AI', 'AI'],
 };
 
@@ -97,7 +100,7 @@ test('an empty query filters nothing and hands back a shallow copy', () => {
   assert.deepEqual(ids(all), ids(VIDEO));
   assert.deepEqual(search('   '), ids(VIDEO));
   /* the input is never touched */
-  assert.equal(VIDEO.length, 25);
+  assert.equal(VIDEO.length, 32);
 });
 
 test('special characters are matched literally and never throw', () => {
@@ -120,7 +123,7 @@ test('the category is an intersection with the query, not a replacement for it',
 test('a medium drops fixed items and everything that does not apply', () => {
   const everything = [...effectRegistry.values()];
   const forVideo = searchEffects(everything, '', { resolve: RESOLVE, kind: 'video' });
-  assert.equal(forVideo.length, 25);
+  assert.equal(forVideo.length, 32);
   assert.deepEqual(forVideo.filter((def) => def.fixed === true), []);
   /* no addable audio effect exists yet, and the audio fixed items are not addable */
   assert.deepEqual(searchEffects(everything, '', { resolve: RESOLVE, kind: 'audio' }), []);
@@ -133,7 +136,7 @@ test('a medium drops fixed items and everything that does not apply', () => {
 
 test('the category order is fixed and covers every registered category', () => {
   assert.deepEqual([...CATEGORY_ORDER],
-    ['color', 'adjust', 'blur-sharpen', 'perspective', 'motion', 'audio', 'keying', 'generate', 'ai']);
+    ['color', 'adjust', 'blur-sharpen', 'distort', 'perspective', 'stylize', 'motion', 'generate', 'temporal', 'audio', 'keying', 'ai']);
   for (const def of effectRegistry.values()) {
     assert.ok(CATEGORY_ORDER.includes(def.category), `${def.id} has an unknown category ${def.category}`);
   }
@@ -142,11 +145,12 @@ test('the category order is fixed and covers every registered category', () => {
 
 test('counts are the addable cards per category, in the fixed order', () => {
   assert.deepEqual(categoryCounts(VIDEO), {
-    color: 6, adjust: 9, 'blur-sharpen': 4, perspective: 4, motion: 0, audio: 0, keying: 1, generate: 0, ai: 1,
+    color: 6, adjust: 9, 'blur-sharpen': 4, distort: 1, perspective: 4, stylize: 3,
+    motion: 0, generate: 3, temporal: 0, audio: 0, keying: 1, ai: 1,
   });
 });
 
-test('grouping produces all nine buckets, empty ones included', () => {
+test('grouping produces every category bucket, empty ones included', () => {
   const buckets = groupByCategory(VIDEO);
   assert.deepEqual(buckets.map((bucket) => bucket.category), [...CATEGORY_ORDER]);
   assert.equal(buckets.reduce((sum, bucket) => sum + bucket.count, 0), VIDEO.length);
@@ -156,7 +160,7 @@ test('grouping produces all nine buckets, empty ones included', () => {
     for (const def of bucket.defs) assert.equal(def.category, bucket.category);
   }
   assert.deepEqual(buckets.filter((bucket) => bucket.empty).map((bucket) => bucket.category),
-    ['motion', 'audio', 'generate']);
+    ['motion', 'temporal', 'audio']);
   assert.deepEqual(buckets.find((bucket) => bucket.category === 'blur-sharpen')?.defs.map((def) => def.id),
     ['blur.gaussian', 'blur.sharpen', 'blur.directional', 'blur.mosaic']);
 });
@@ -332,7 +336,7 @@ test('a category and a medium are both applied, and never cancel each other', ()
   assert.deepEqual(searchEffects(everything, 'adjust', { resolve: RESOLVE, category: 'ai', kind: 'video' }), []);
 });
 
-test('an empty list still yields the nine buckets, all of them empty', () => {
+test('an empty list still yields every category bucket, all of them empty', () => {
   const buckets = groupByCategory([]);
   assert.deepEqual(buckets.map((bucket) => bucket.category), [...CATEGORY_ORDER]);
   for (const bucket of buckets) {
@@ -341,7 +345,8 @@ test('an empty list still yields the nine buckets, all of them empty', () => {
     assert.equal(bucket.empty, true);
   }
   assert.deepEqual(categoryCounts([]), {
-    color: 0, adjust: 0, 'blur-sharpen': 0, perspective: 0, motion: 0, audio: 0, keying: 0, generate: 0, ai: 0,
+    color: 0, adjust: 0, 'blur-sharpen': 0, distort: 0, perspective: 0, stylize: 0,
+    motion: 0, generate: 0, temporal: 0, audio: 0, keying: 0, ai: 0,
   });
 });
 

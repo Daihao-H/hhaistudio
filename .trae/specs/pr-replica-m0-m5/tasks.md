@@ -1326,7 +1326,7 @@
   - **独立复核（2026-12-10，全新上下文子 Agent、只读）**：报告 `apps/desktop/.release/artifacts/m5-5-review-20261210.md`（受审 HEAD `20f720a` 的工作树；复核前后 `git status` 一致，除报告本身未改任何文件）。**总判 PASS：阻断 0 / 重要 0 / 轻微 1 / 观察 4**。逐条：① 6 项改动全部在范围内、`git diff --cached` 为空（未 `git add`）、`package.json` 未改、新测试落在既有 glob；② 审计 12 动作与 `tools.ts` 一致，每项×三方案×两平台与 `schemeOwnKeys`/`schemeKeymap` 实比，唯一空映射 FCP `refer` 有登记理由，三方案均无“一键两用”，OpenFilm 默认键未改，既有断言仅改精确值未放宽；③ 复核者独立重跑定向三文件 **38/38、exit 0**；④ tasks.md 数字与日志一致（UI 2633/2633/0、服务端 2155/2126/0/skipped 29、两条 tsc EXIT=0），并独立以严格参数复核新增测试 **exit 0**；⑤ 设置页遍历 `ACTIONS`、保存走 `saveKeyPrefs`→`api.setPrefs({ keys })`、`prefs.mjs` 的 `keysOf` 白名单存在。**轻微-1 已按复核修正**（`:299` 所在用例的日志指针由 `ok 1216` 更正为 `ok 1214`）；观察 1–4 为留档/风格/基线说明，不改实现。通过标准 **阻断项 = 0**，已满足。
 
 ## Task M5-6: 效果家族扩展机制与首批代表效果
-- **Status**: `pending`
+- **Status**: `completed`
 - **Priority**: low
 - **Depends On**: M5-3
 - **Description**:
@@ -1335,6 +1335,29 @@
 - **Test Requirements**:
   - `rule` TR-M5-6.1: 首批清单在实施证据中明确，每个交付效果具备分类、预览、导出/note 和测试；未完成批次列入后续 backlog。
 - **Notes**: 不阻塞 M0–M4 主闭环；扩大首批范围或承诺全部滤镜属于范围变更，需用户批准。
+- **Completion Evidence**（2026-12-10，master，基线 HEAD `0d7a4c1`；**首批清单由用户 2026-12-10 拍板为方案 B · 7 个**）：
+  - **首批 7 个效果（每个四件齐全，均为真实预览 + 真进导出帧，无 note-only）**：
+
+    | 效果 | id | 分类 | 预览部件 | 导出 |
+    |---|---|---|---|---|
+    | 波纹 Ripple | `distort.ripple` | distort（1 张） | `feTurbulence` + `feDisplacementMap`（种子可复现） | `css-baked`：渲染器烘焙同一份预览 CSS |
+    | 噪点 Grain | `generate.grain` | generate（3 张） | `fractalNoise` + overlay（种子可复现） | 同上 |
+    | 扫描线 Scanlines | `generate.scanlines` | generate | `feImage` + `feTile` + multiply（横/竖） | 同上 |
+    | 漏光 Light leak | `generate.lightLeak` | generate | 径向渐变 `feImage` + screen，objectBoundingBox 铺满任意画幅 | 同上 |
+    | 色调分离 Posterize | `stylize.posterize` | stylize（3 张） | `feComponentTransfer type=discrete` | 同上 |
+    | 双色调 Duotone | `stylize.duotone` | stylize | 亮度矩阵 + 线性 transfer + arithmetic 混合 | 同上 |
+    | 负片 Negate | `stylize.negate` | stylize | CSS `invert()`（唯一无需 SVG 的精确实现） | 同上 |
+
+  - **分类目录**：`EffectCategory` 与 `CATEGORY_ORDER` 新增 `distort`/`stylize`/`temporal`，固定顺序变为 12 项（color/adjust/blur-sharpen/distort/perspective/stylize/motion/generate/temporal/audio/keying/ai）；`catalog.ts` 的 `categoryCounts` 同步 12 键；五语言均自带 3 个分类名与 7 个效果的标题/描述/参数名（不靠英文回退，`families.test.ts` 直接读原始 locale 断言 26/26：7 标题 + 7 描述 + 7 新增参数名 + direction 2 + 分类名 3）；`catalog.test.ts` 的顺序、计数（含 `distort:1/generate:3/stylize:3/temporal:0`）、空桶（`motion/temporal/audio`）断言同步。
+  - **适配器模板与 backlog**：`families.ts` 为 5 个家族各建一条模板（adapter + shipped + note）。**透视**（Keystone/Mirror，需 `transform` 通道，与剪辑运动通道冲突）和**时间类**（Echo/Motion blur，需帧历史，单帧 CSS 与 CSS 烘焙导出都承载不了）`shipped` 为空、`adapter:'none'`，只留目录与 backlog，**不真交付、不引入 transform 通道**；其余 6 个未交付候选（`distort.glass`/`distort.lens`/`stylize.sketch` 及上述 4 个）登记在 `FAMILY_BACKLOG`，原因码为 `duplicate-mechanism`/`needs-radial-displacement-map`/`deferred-visual-review`/`needs-transform-channel`/`needs-frame-history`，测试证明这些 id 均未注册，且模板 `shipped` 与 registry 双向绑死。
+  - **测试**：新增 `effects/families.test.ts`（12 项：模板/backlog 一致性、7 个部件的零值中性端点、clamp、种子确定性、默认值即作画、禁用不画、分类计数、五语言）与 `components/effects/FamilyPreview.render.test.ts`（8 项浏览器像素验证：波纹位移仍保留色阶、噪点结构、扫描线横竖方向、漏光角落定位、色调分离级数、双色调端点、负片反色）；`export-audit.test.ts` 为 7 个效果逐个参数登记非默认样本，断言每个参数变化都改变组合 CSS（无静默丢参）。两个新文件均落在既有 `scripts.test` glob `studio/ui/src/lib/effects/*.test.ts` 与 `studio/ui/src/components/effects/*.test.ts` 内，`packages/openfilm/package.json` 未改（只增不删）。
+  - **权威三件套（附录 A.1 口径，`packages/openfilm` 下，清空 `NODE_OPTIONS`，仓库自带 node v22.23.5）**：
+    - **① UI 全量**（`studio/ui/src` 下 `*.test.ts`，按路径排序）：**tests 2653 / pass 2653 / fail 0 / skipped 0 / exit 0**（较 M5-5 的 2633 恰多 20 = 12 + 8）；日志 `apps/desktop/.release/artifacts/m5-6-ui-full-20261210.log`。
+    - **② 服务端全量**（`src` / `scripts` / `studio/server` / `studio/server/providers`，按 `scripts.test` 的服务端 glob 计 **208 个唯一文件**）：**tests 2155 / pass 2126 / fail 0 / skipped 29 / exit 0**；日志 `apps/desktop/.release/artifacts/m5-6-server-full-20261210.log`。既有偶发项本轮均未失败：`studio/server/exports.test.mjs` 的「a full disk is said plainly…」为 `ok 1214`，全文 0 个 `not ok`，故无需按名重跑；`src/look.test.mjs` 同样未失败。
+    - **③ 两条 tsc**：`tsc -p studio/server` **exit 0**（`apps/desktop/.release/artifacts/m5-6-tsc-server-20261210.log`）、`tsc -p studio/ui` **exit 0**（`apps/desktop/.release/artifacts/m5-6-tsc-ui-20261210.log`）。
+  - **提交**：一个本地提交 + `.changeset/m5-6-effect-families.md`（`hhai-studio: patch`）；不 push、不使用 `git add -A`、不使用 amend。`Q-M4` 保持 `pending`，相关 pending 状态不变。
+  - **独立复核（2026-12-10，全新上下文子 Agent、只读，共三轮收尾）**：报告 `apps/desktop/.release/artifacts/m5-6-review-20261210.md`（受审 HEAD `0d7a4c1` 的工作树；复核前后 `git status` 一致，除报告本身未改任何文件）。**首轮 PASS：阻断 0 / 重要 1 / 轻微 2 / 观察 3**；按建议修复后（本段落地证据、五语言测试改直读原始 locale、`catalog-transitions` 恢复字面量 `12`、四条日志补实测 `EXIT=…`、透视模板 note 与注释更正、证据数字改为 26/26 与 208 个唯一文件），**末轮 PASS：阻断 0 / 重要 0 / 轻微 0 / 观察 1**（唯一观察是「提交行在提交前仍是计划」，本提交后即成为事实）。复核者独立重跑 families+catalog+export-audit **45/45**、catalog-transitions+EffectCatalogGroups **12/12**、像素渲染 **8/8**、两条 tsc **exit 0**，并程序化转储确认 7 个效果的分类/参数/预览/导出、五语言 26/26、backlog 全未注册。通过标准 **阻断项 = 0**，已满足。
+
 
 ## Task M5-7: 轨道级关键帧扩展点与文档
 - **Status**: `pending`
