@@ -3408,7 +3408,7 @@ export const es: Words = {
     bandTypes: { highpass: 'Paso alto', lowpass: 'Paso bajo', peaking: 'Campana', lowshelf: 'Estante bajo', highshelf: 'Estante alto' },
   },
   effects: {
-    card: { rename: 'Renombrar esta instancia' },
+    card: { rename: 'Renombrar esta instancia', notExported: 'Solo vista previa — aún no en la exportación' },
     step: { rename: 'Renombrar instancia de efecto', animation: 'Cambiar animación del efecto', keyframe: 'Cambiar fotogramas clave del efecto' },
     keyframe: { notAnimatable: 'Este parámetro no se puede animar', noFrames: 'Añade un fotograma clave antes de cambiar su animación' },
     color: {
@@ -3443,7 +3443,7 @@ export const es: Words = {
         pickUnsupported: 'Este navegador no tiene selector de color de pantalla.',
         maskLabel: 'Máscara',
         maskNote: 'Blanco es seleccionado, negro no, con un gris de transición cuando un borde de la banda cae entre dos muestras de la tabla. La franja es el perfil de la selección a lo largo de la rampa del tono objetivo, el mismo perfil que aplica la vista previa. La máscara es solo una capa del editor; nunca se hornea en la película ni aparece en las capturas.',
-        denoisePreviewNote: 'La reducción de ruido se aplica solo en el plan de exportación; la vista previa horneada en CSS no la reproduce.',
+        denoisePreviewNote: 'La reducción de ruido no se reproduce en la vista previa horneada en CSS; la cadena del plan ffmpeg lleva hqdn3d solo como referencia, y la exportación actual no la aplica.',
       },
       hslSecondaryMappingNote: 'El plan de exportación ffmpeg solo lleva el cubo de tono. La banda de luminancia y el cuentagotas de añadir/quitar son funciones de la vista previa horneada en CSS: la vista previa aplica la banda de luminancia como un perfil unidimensional a lo largo de la rampa del tono, y el diagrama de máscara dibuja ese mismo perfil. Cada valor continuo se conserva entero en params, y la exportación real hornea el mismo CSS que la vista previa.',
       lookMappingNote: 'Plan de exportación: la cadena de capacidad de ffmpeg lee el look como vibrance, eq y colorbalance: el vibrance es el real, mientras que el desvanecido y los tintes son aproximaciones. Su desvanecido es eq=contrast, que no es la misma curva que el desvanecido por canal de la vista previa: ambos coinciden solo en la escala de grises. La exportación real hornea el mismo CSS que la vista previa.',
@@ -3507,6 +3507,12 @@ export const es: Words = {
     lut: { clear: 'Borrar LUT' },
     category: { keying: 'Clave de color' },
     keying: { color: { title: 'Clave de color', description: 'Solo para fondos de color sólido. Una aproximación de plano de color lineal elimina la clave; los bordes no tienen suavizado y no se modelan los detalles semitransparentes del primer plano.', icon: 'Palette' } },
+    /* E-10: lo que la exportación ejecuta y el motivo por el que no puede ejecutar el resto */
+    export: {
+      note: {
+        aiCutout: 'El recorte con IA necesita el servicio de matting, que aún no está conectado.',
+      },
+    },
   },
   /* Un efecto de sonido o música hechos en este ordenador (components/library/sfx/AiGeneratePanel) */
   aiAudio: {

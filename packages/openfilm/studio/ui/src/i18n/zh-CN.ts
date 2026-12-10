@@ -4382,7 +4382,7 @@ export const zhCN: Words = {
         pickUnsupported: '此浏览器没有屏幕取色器。',
         maskLabel: '蒙版',
         maskNote: '白色为选中，黑色为未选中；色带边界落在两个采样点之间时为过渡灰。色带是目标色相渐变曲线上的选区剖面，与预览施加的是同一条剖面。蒙版只是编辑器覆盖层，永不烘焙进画面，也不会出现在截图中。',
-        denoisePreviewNote: '降噪仅用于导出计划；CSS 烘焙的预览不会重现降噪效果。',
+        denoisePreviewNote: '降噪不会在 CSS 烘焙的预览中重现；ffmpeg 计划字符串仅作参考携带 hqdn3d，当前导出不会应用它。',
       },
       hslSecondaryMappingNote: 'ffmpeg 导出计划只携带色相桶。亮度范围与吸管加减是 CSS 烘焙预览的功能：预览把亮度范围当作色相渐变曲线上的单维剖面施加，蒙版图画的是同一条剖面。每个连续值都完整保留在 params 中，真实导出烘焙的是与预览相同的 CSS。',
       lookMappingNote: '导出计划：ffmpeg 能力串把 Look 读作 vibrance、eq 与 colorbalance：vibrance 是真实现，褪色与染色是近似。能力串里的褪色走 eq=contrast，与预览的逐通道曲线不是同一条曲线——两者只在灰阶上同形。真实导出烘焙的是与预览相同的 CSS。',

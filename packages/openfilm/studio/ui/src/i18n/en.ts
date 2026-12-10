@@ -4384,7 +4384,7 @@ export const en = {
         pickUnsupported: 'This browser has no screen color picker.',
         maskLabel: 'Mask',
         maskNote: 'White is selected, black is not, with a transition grey where a band edge falls between two table samples. The strip is the selection profile along the target hue ramp, the same profile the preview applies. The mask is an editor overlay only; it is never baked into the film or shown in captured pictures.',
-        denoisePreviewNote: 'Denoise is applied in the export plan only; the CSS-baked preview does not reproduce it.',
+        denoisePreviewNote: 'Denoise is not reproduced by the CSS-baked preview; the ffmpeg plan string carries hqdn3d for reference only, and the current export does not apply it.',
       },
       hslSecondaryMappingNote: 'The ffmpeg export plan carries the hue bucket only. The lightness band and the eyedropper add/subtract are CSS-baked preview features: the preview applies the lightness band as a one-dimensional profile along the hue ramp, and the mask diagram draws that very profile. Every continuous value is kept whole in params, and the real export bakes the same CSS as the preview.',
       lookMappingNote: 'Export plan: the ffmpeg capability string reads the look as vibrance, eq and colorbalance: the vibrance is the real one, while the fade and the tints are approximations. Its fade is eq=contrast, which is not the same curve as the preview’s per-channel fade — the two agree on greys only. The real export bakes the same CSS as the preview.',

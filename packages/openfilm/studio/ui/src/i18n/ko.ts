@@ -3404,7 +3404,7 @@ export const ko: Words = {
     bandTypes: { highpass: '하이패스', lowpass: '로우패스', peaking: '피킹', lowshelf: '로우 셸프', highshelf: '하이 셸프' },
   },
   effects: {
-    card: { rename: '이 인스턴스 이름 변경' },
+    card: { rename: '이 인스턴스 이름 변경', notExported: '미리보기 전용 — 아직 내보내기에 없음' },
     step: { rename: '효과 인스턴스 이름 변경', animation: '효과 애니메이션 전환', keyframe: '효과 키프레임 변경' },
     keyframe: { notAnimatable: '이 매개변수는 애니메이션할 수 없습니다', noFrames: '애니메이션을 전환하기 전에 키프레임을 추가하세요' },
     color: {
@@ -3439,7 +3439,7 @@ export const ko: Words = {
         pickUnsupported: '이 브라우저에는 화면 색상 선택기가 없습니다.',
         maskLabel: '마스크',
         maskNote: '흰색이 선택, 검은색이 미선택이며, 띠의 경계가 테이블의 두 샘플 사이에 놓이면 전환 회색이 됩니다. 띠는 대상 색상 램프를 따른 선택 프로파일로, 미리보기가 적용하는 것과 같은 프로파일입니다. 마스크는 편집기 오버레이일 뿐, 필름에 구워지거나 캡처에 나타나지 않습니다.',
-        denoisePreviewNote: '노이즈 감소는 내보내기 계획에만 적용됩니다. CSS 구워진 미리보기는 이를 재현하지 않습니다.',
+        denoisePreviewNote: '노이즈 감소는 CSS 구워진 미리보기에서 재현되지 않습니다. ffmpeg 계획 문자열은 참고용으로 hqdn3d를 담을 뿐이며, 현재 내보내기는 적용하지 않습니다.',
       },
       hslSecondaryMappingNote: 'ffmpeg 내보내기 계획은 색상 버킷만 전달합니다. 명도 범위와 스포이트 추가/빼기는 CSS 구워진 미리보기 기능입니다. 미리보기는 명도 범위를 색상 램프 위의 1차원 프로필로 적용하고, 마스크 그림은 바로 그 프로필을 그립니다. 모든 연속 값은 params에 그대로 보존되고, 실제 내보내기는 미리보기와 같은 CSS를 굽습니다.',
       lookMappingNote: '내보내기 계획: ffmpeg 역량 문자열은 룩을 vibrance, eq, colorbalance로 읽습니다. vibrance는 실제 구현이고 페이드와 틴트는 근사입니다. 역량 문자열의 페이드는 eq=contrast로, 미리보기의 채널별 페이드와는 다른 곡선입니다. 둘이 일치하는 것은 회색조뿐입니다. 실제 내보내기는 미리보기와 같은 CSS를 굽습니다.',
@@ -3503,6 +3503,12 @@ export const ko: Words = {
     lut: { clear: 'LUT 지우기' },
     category: { keying: '키잉' },
     keying: { color: { title: '컬러 키', description: '단색 배경 전용입니다. 선형 색상 평면 근사로 키를 제거합니다. 가장자리는 안티앨리어싱되지 않으며 반투명 전경 디테일은 처리하지 않습니다.', icon: 'Palette' } },
+    /* E-10: 내보내기가 실행하는 것과 실행할 수 없는 이유 */
+    export: {
+      note: {
+        aiCutout: 'AI 컷아웃에는 매팅 서비스가 필요하지만 아직 연결되지 않았습니다.',
+      },
+    },
   },
   /* 이 컴퓨터에서 효과음이나 음악 만들기 (components/library/sfx/AiGeneratePanel) */
   aiAudio: {

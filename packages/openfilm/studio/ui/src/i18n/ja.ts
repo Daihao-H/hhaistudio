@@ -3408,7 +3408,7 @@ export const ja: Words = {
     bandTypes: { highpass: 'ハイパス', lowpass: 'ローパス', peaking: 'ピーキング', lowshelf: 'ローシェルフ', highshelf: 'ハイシェルフ' },
   },
   effects: {
-    card: { rename: 'このインスタンスの名前を変更' },
+    card: { rename: 'このインスタンスの名前を変更', notExported: 'プレビューのみ — 書き出しには未対応' },
     step: { rename: '効果インスタンスの名前を変更', animation: '効果アニメーションを切り替え', keyframe: '効果のキーフレームを変更' },
     keyframe: { notAnimatable: 'このパラメータはアニメーションできません', noFrames: 'アニメーションを切り替える前にキーフレームを追加してください' },
     color: {
@@ -3443,7 +3443,7 @@ export const ja: Words = {
         pickUnsupported: 'このブラウザには画面カラーピッカーがありません。',
         maskLabel: 'マスク',
         maskNote: '白が選択、黒が未選択です。帯の端がテーブルの 2 つのサンプル間に来る場合は遷移のグレーになります。帯は対象色相のランプに沿った選択プロファイルで、プレビューが適用するものと同じプロファイルです。マスクは編集用オーバーレイだけで、映画に焼き込まれることもキャプチャに映ることもありません。',
-        denoisePreviewNote: 'ノイズ低減は書き出しプランにのみ適用されます。CSS 焼き込みのプレビューでは再現されません。',
+        denoisePreviewNote: 'ノイズ低減は CSS 焼き込みのプレビューでは再現されません。ffmpeg のプラン文字列は参照用に hqdn3d を持つだけで、現在の書き出しは適用しません。',
       },
       hslSecondaryMappingNote: 'ffmpeg の書き出しプランは色相バケットのみを運びます。輝度帯とスポイトの追加・減算は CSS 焼き込みプレビューの機能です。プレビューは輝度帯を色相ランプ上の 1 次元プロファイルとして適用し、マスク図はまったく同じプロファイルを描きます。すべての連続値は params にそのまま保持され、実際の書き出しはプレビューと同じ CSS を焼き込みます。',
       lookMappingNote: '書き出しプラン：ffmpeg の能力文字列はルックを vibrance、eq、colorbalance として読みます。vibrance は本来の実装で、フェードと着色は近似です。能力文字列のフェードは eq=contrast であり、プレビューのチャンネルごとのフェードとは別の曲線です。両者が一致するのはグレースケールだけです。実際の書き出しはプレビューと同じ CSS を焼き込みます。',
@@ -3507,6 +3507,12 @@ export const ja: Words = {
     lut: { clear: 'LUT をクリア' },
     category: { keying: 'キーイング' },
     keying: { color: { title: 'カラーキー', description: '単色背景専用です。線形カラープレーンで近似してキーを除去します。エッジはアンチエイリアスされず、半透明の前景ディテールは扱いません。', icon: 'Palette' } },
+    /* E-10: 書き出しが実行するものと、実行できない理由 */
+    export: {
+      note: {
+        aiCutout: 'AI 切り抜きにはマッティングサービスが必要ですが、まだ接続されていません。',
+      },
+    },
   },
   /* このコンピューターで効果音や音楽を作る（components/library/sfx/AiGeneratePanel） */
   aiAudio: {

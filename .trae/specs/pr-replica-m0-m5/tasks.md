@@ -1200,7 +1200,7 @@
   - **M5-1…M5-7 与 Q-M5 的本轮现状（2026-12-09 登记；2026-12-09 接手会话复核时为七项全部 `pending`，其中 `M5-1` 已由阶段 3 的 S3-1 完成；其余六项逐条现状如下）**：
     - `M5-1` 旧工程迁移与幂等快照：**已完成**（`completed`，2026-12-09；版本化迁移函数、旧版本 fixture、快照与幂等测试、独立复核 PASS，详见下方 `Task M5-1` 的 Completion Evidence）。
     - `M5-2` undo/redo 审计：**已完成**（`completed`，2026-12-10；机器可读清单 `lib/undo-audit.ts` 85 项 / 9 类，测试 `lib/undo-audit.test.ts` 86/86，补齐「智能体写入期间键盘撤销/重做绕过写入锁」一项，三件套全绿，详见下方 `Task M5-2` 的 Completion Evidence）。
-    - `M5-3` 预览/导出不丢参审计：**未做**（`pending`）。本轮落地的导出前拒绝（`refuseScene`）与 `kind:'project'` 一律拒绝属于「不静默丢弃」面；参数级审计（ParamSpec / PreviewAdapter / ExportAdapter / i18n note）未做。
+    - `M5-3` 预览/导出不丢参审计：**已完成**（`completed`，2026-12-10；机器可读清单 `lib/effects/export-audit.ts` 25 个效果 / 82 个参数，6 个显式不支持项各有同一 i18n key，测试 `lib/effects/export-audit.test.ts` 5/5，三件套 0 新增失败，详见下方 `Task M5-3` 的 Completion Evidence）。
     - `M5-4` 性能预算与代理降级：**未做**（`pending`）。本轮新增的 1 MiB 整段上限是容量口径，不是性能预算。
     - `M5-5` 三套快捷键与自定义持久化：**未做**（`pending`），与本轮无关。
     - `M5-6` 效果家族扩展机制与首批代表效果：**未做**（`pending`），与本轮无关。
@@ -1253,7 +1253,7 @@
   - **独立复核**：全新上下文子 Agent 只读复核，报告 `apps/desktop/.release/artifacts/m5-2-review-20261210.md`，通过标准 **阻断项 = 0**。
 
 ## Task M5-3: 预览/导出不丢参审计
-- **Status**: `pending`
+- **Status**: `completed`
 - **Priority**: high
 - **Depends On**: M5-1
 - **Description**:
@@ -1261,6 +1261,19 @@
 - **Acceptance Criteria Addressed**: AC-5, AC-7
 - **Test Requirements**:
   - `rule` TR-M5-3.1: 所有新增可调参数均有导出步骤或同一 i18n key 的不支持原因；审计无“未检查”项，无静默丢弃。
+- **Completion Evidence**（2026-12-10，主目录 `D:\HHAiStudio` 的 `master`，未新建分支）:
+  - **审计清单（机器可读，测试强制执行）**：`packages/openfilm/studio/ui/src/lib/effects/export-audit.ts` 的 `paramExportAudit()` 从注册表展开，**25 个效果 / 82 个参数，每个参数一行**，字段 `effectId`、`key`、`carrier`（`preview-css` 或 `none`）、`adapter`（`ffmpeg` / `css-baked` / `none`）；`carrier: 'none'` 必须带 `note`。其中 **76 个 `preview-css`**、**6 个 `none`**；按 ExportAdapter 声明计 **10 个 ffmpeg 步骤 / 70 个 css-baked / 2 个不导出（AI 抠像）**。审计只覆盖新增的效果链卡片；`fixed.*` 是片段自身字段（`box`/`style`/`speed`/`volume`/`channelVolume`/`panner`），由 film.html 与渲染器携带，不属于 `ParamSpec`/`PreviewAdapter`/`ExportAdapter` 链路口径（既有 `fixed-mapping.test.ts` 覆盖），未纳入本清单。
+  - **“导出步骤”的口径**：真实渲染器只消费 `fxCssForFilm` 烘焙的 CSS（`composeFxCss` → 片段 `el.style`），不消费 ffmpeg `ExportStep` 列表；因此 `preview-css` 表示“参数改变了导出帧所烘焙的同一份 CSS”，`adapter` 列另行记录效果声明的 ffmpeg/css-baked 能力。逐参数行为由测试实际调用 `composeFxCss`，不是读注释或猜。
+  - **6 个显式不支持项（均非静默）**：`color.hsl.hueWidth`、`color.hsl.hueSoft` → `effects.color.hsl.mappingNote`（平面投影沿目标色相方向读取，色相距离恒为 0，宽度/软边无法收窄预览画面；卡片显示该键）；`color.hsl.denoiseLuma`、`color.hsl.denoiseChroma` → `effects.color.hsl.denoisePreviewNote`（CSS 烘焙预览不重现，ffmpeg 计划串仅作参考携带 hqdn3d，当前导出不应用）；`ai.cutout.threshold`、`ai.cutout.feather` → `effects.export.note.aiCutout`（抠像需 matting 服务，导出任务在托盘与日志中报告同一键）。
+  - **测试**：`packages/openfilm/studio/ui/src/lib/effects/export-audit.test.ts`（**5 tests / 5 pass / 0 fail**）。断言：① 清单与注册表非 fixed 参数的集合/数量逐项相等（无未检查、无多余）；② 每个 `preview-css` 参数在非中性基线上实际改变 `composeFxCss` 的输出（76 个逐一跑真实合成器），每个 `none` 参数实际不改变输出且带 note；③ 不支持项只有上述 6 个、note 键三种；④ `adapter` 与 `hasFfmpegMapping`/`def.export.baked`/`unsupportedReasonOf` 一致；⑤ 三个 note 键在 en/es/ja/ko/zh-CN 五语均可解析，且卡片/导出托盘确实引用（源码断言）。同目录定向全跑 **393/393**。
+  - **i18n note 补齐**：`effects.export.note.aiCutout` 原仅 en/zh-CN 有，补齐 es/ja/ko；`effects.card.notExported`（卡片“仅预览”标记）补齐 es/ja/ko；五语的 `denoisePreviewNote` 改为与实现一致的口径（预览不重现、FFmpeg 计划串仅参考、当前导出不应用）。未改任何阈值或测试覆盖。
+  - **新增测试的独立 tsc**：临时 `packages/openfilm/tsconfig.tests.tmp.json`（`extends` `studio/ui/tsconfig.json`，未放宽 `strict`/`noUnusedLocals`/`noUnusedParameters`，仅补 `types: ["vite/client","node"]`）对 `export-audit.ts` + `export-audit.test.ts` **exit 0**；跑完已移出仓库。新测试位于既有 `scripts.test` glob `studio/ui/src/lib/effects/*.test.ts` 内，`package.json` 未改。
+  - **权威三件套（附录 A 口径，`packages/openfilm` 下，清空 `NODE_OPTIONS`，仓库自带 node v22.23.5）**：
+    - **① UI 全量**：**302 文件 / tests 2612 / pass 2612 / fail 0 / skipped 0 / exit 0**。日志 `apps/desktop/.release/artifacts/m5-3-ui-full-20261210.log`。
+    - **② 服务端全量**（`src` / `scripts` / `studio/server` / `studio/server/providers`）：**218 文件参数（providers 重复列出，去重 206）/ tests 2143 / pass 2114 / fail 0 / skipped 29 / exit 0**。日志 `apps/desktop/.release/artifacts/m5-3-server-full-20261210.log`。既有偶发项（`exports.test.mjs:299`、`look.test.mjs`）本轮**未出现**，无需单独重跑判定。
+    - **③ 两条 tsc**：`tsc -p studio/server` **exit 0**（`apps/desktop/.release/artifacts/m5-3-tsc-server-20261210.log`）、`tsc -p studio/ui` **exit 0**（`apps/desktop/.release/artifacts/m5-3-tsc-ui-20261210.log`）。
+  - **提交**：本地提交 + `.changeset/m5-3-param-audit.md`（`hhai-studio: patch`）；不 push、不使用 `git add -A`。
+  - **独立复核**：全新上下文子 Agent 只读复核，报告 `apps/desktop/.release/artifacts/m5-3-review-20261210.md`，通过标准 **阻断项 = 0**。
 
 ## Task M5-4: 性能预算与代理降级
 - **Status**: `pending`
