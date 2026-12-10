@@ -103,6 +103,11 @@ where, and CSS that says how each looks. A page draws a shot.
     long the clip is on the film (`4.2s`), so a way out can be timed from its end:
     `animation: out .6s ease-in calc(var(--clip-length) - .6s) both`. A `transition`, whose progress is history, is an
     error.
+  - Keyframes are a clip's, never a track's: there is no track volume or opacity control line, and no spatial motion
+    path. A track is a plain `<section>`, which may not even have an `id` to key one by, and a clip's movement is
+    `translate` x and y interpolated independently. An attribute proposing either is unknown to this format and an
+    error, like any other (§1, "Anything else is an error"). Studio's animation model reserves both shapes and writes
+    neither until a later version of this format defines them.
   - `overrides` are the person's changes made in Studio, as JSON, a list of entries. An entry with `at` (a CSS
     selector), on a page clip only, tweaks an element of the page, applied by the host after each frame: optional `n`
     (which match, from 1), `t` (translate px), `s` (scale), `r` (rotate degrees) as the independent CSS transform

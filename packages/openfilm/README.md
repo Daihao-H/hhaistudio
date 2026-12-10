@@ -7,6 +7,21 @@ Ask Codex, Claude Code or any coding agent to make a film. It writes the film as
 together with footage, pictures and sound), and Studio, a local editor in your browser (Chrome or Edge: films are drawn with Chromium), shows it taking shape. Then
 change anything you like, by hand or by asking.
 
+## Animation, today
+
+Studio animates a clip, never a track. A clip's motion (`translate`, `scale`, `rotate`, `opacity`), speed, time remap,
+volume curve, pan and effect parameters each read as a keyframe channel through one model
+(`studio/ui/src/lib/keyframe-model.ts`); each channel names its clock — clip time, clip-local source time or source
+time — so a key dropped at the playhead lands on the frame that was on screen. Preview and export read the same
+channels: motion is written as the film's `@keyframes`, volume as `volumecurve` and speed as `speedcurve` (SPEC.md
+§1), and effects carry their own per-parameter keyframes in the clip's `fx` data.
+
+Track-level volume and opacity control lines and spatial motion paths are reserved model extension points, not
+features: `studio/ui/src/lib/animation/track-channels.ts` fixes their shape and reports them unimplemented, and
+`film.html` has no attribute for either. Keyframes are edited with the actions in Settings → Shortcuts — the OpenFilm,
+Premiere Pro and Final Cut Pro X schemes in `studio/ui/src/lib/keymap.ts` — and the timeline's keyframe lane keeps its
+own Backspace/arrow keys while it has focus.
+
 ## Install
 
 Requires Node 22.2+ and ffmpeg, on macOS, Windows or Linux; the first run downloads a headless Chromium.

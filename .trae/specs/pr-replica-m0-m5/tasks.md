@@ -1204,7 +1204,7 @@
     - `M5-4` 性能预算与代理降级：**已完成**（`completed`，2026-12-10；`src/preview-budget.mjs` 沿用 `lowMemory`/`vramMode low|off` 触发，预览自动降 540p 代理 + 1/2 分辨率并保留全部效果，`previewAutoDegrade` 支持恢复原参数；可复现测量 PASS，服务端全量 2153/2124/0 fail、UI 全量 2598/2598/0 fail、两条 tsc exit 0，详见下方 `Task M5-4` 的 Completion Evidence）。
     - `M5-5` 三套快捷键与自定义持久化：**已完成**（`completed`，2026-12-10；机器可读审计 `lib/keymap-audit.ts` 覆盖 10 个工具 + 插入/覆盖 2 个动作 × 三方案，补 Premiere 钢笔 P（主轨磁吸回到 ⇧N），FCP 的钢笔/画笔保留 OpenFilm U/R 并记录理由；冲突检测、自定义保存/重置测试 `lib/keymap-audit.test.ts` 10/10，三件套 0 新增失败，详见下方 `Task M5-5` 的 Completion Evidence）。
     - `M5-6` 效果家族扩展机制与首批代表效果：**未做**（`pending`），与本轮无关。
-    - `M5-7` 轨道级关键帧扩展点与文档：**未做**（`pending`），与本轮无关。
+    - `M5-7` 轨道级关键帧扩展点与文档：**已完成**（`completed`，2026-12-10；`lib/animation/track-channels.ts` 只保留轨道音量/不透明度控制线与空间路径的模型扩展点，运行时明确三项 `implemented:false`；新增测试 5/5 证明剪辑级通道不变；README/MANUAL/SPEC 均明写未实现；三件套 0 新增失败，详见下方 `Task M5-7` 的 Completion Evidence）。
     - `Q-M5` 最终 QA、打包与交付：**未做**（`pending`）；本轮只跑 M5-0 的权威口径三件套，不含打包、签名与安装包。
 
 ## Task M5-1: 旧工程迁移与幂等快照
@@ -1360,7 +1360,7 @@
 
 
 ## Task M5-7: 轨道级关键帧扩展点与文档
-- **Status**: `pending`
+- **Status**: `completed`
 - **Priority**: low
 - **Depends On**: M5-1
 - **Description**:
@@ -1368,6 +1368,24 @@
 - **Acceptance Criteria Addressed**: AC-7
 - **Test Requirements**:
   - `rule` TR-M5-7.1: 扩展点不破坏剪辑级通道，文档与实际行为一致，明确轨道级关键帧和路径插值尚未完整实现。
+- **Completion Evidence**（2026-12-10，主目录 `D:\HHAiStudio` 的 `master`，未新建分支；基线 HEAD `8c03358`）：
+  - **扩展点（只保留模型形状，不实现、不写 film.html）**：新增 `packages/openfilm/studio/ui/src/lib/animation/track-channels.ts`。
+    - **轨道控制线**：`TrackKeyframePoint`（film 时钟）、`TrackChannel`（`trackId`/`prop`/`enabled`/`min`/`max`/`unit`/`clock:'film'`/`points`/`valueAt`）、`TRACK_CHANNEL_RANGE`（volume −60..+12 dB、opacity 0..1，与剪辑级 `volumeChannelOf` 的 min/max/unit 逐项一致）、`TRACK_CHANNEL_CLOCK='film'`；`trackChannelsOf(tracks)` 恒为 `[]`（没有存储模型持有轨道线，且 `<section>` 可能没有 id 可键），`withTrackChannel(...)` 恒为 `null`。
+    - **空间运动路径**：`MotionPathValue` / `MotionPathPoint`（clip 时钟 + 空间切线 `in`/`out`）/ `MotionPathChannel`；`motionPathOf(clip)` 恒 `null`、`withMotionPath(...)` 恒 `null`；`translate.x`/`translate.y` 仍是两条独立标量通道，插值语义不变。
+    - **运行时支持矩阵** `ANIMATION_FEATURE_SUPPORT`：`track-volume` / `track-opacity` / `spatial-motion-path` 三项均 `implemented: false`，各带原因（格式无对应属性、轨道可能无 id、`translate` 两轴独立且预览/导出都不插值路径），文档与测试共用同一份理由。
+  - **测试**：新增 `packages/openfilm/studio/ui/src/lib/animation/track-channels.test.ts`（**5 tests / 5 pass / 0 fail**），落在既有 `scripts.test` glob `studio/ui/src/lib/animation/*.test.ts` 内，`packages/openfilm/package.json` 未改（`git diff -- packages/openfilm/package.json` 为空）。断言：① 支持矩阵恰三项且全部 `implemented:false`、理由非空且点名原因；② 轨道线用 film 时钟，音量范围与剪辑级 `volumeChannelOf` 完全一致；③ `trackChannelsOf` 对空列表、有 id、无 id 的轨道均返回 `[]`，`withTrackChannel` 返回 `null`；④ `motionPathOf`/`withMotionPath` 均为 null，而 `translate` 仍是两条标量通道，改 x 往返后 y 的逐点值不变；⑤ 富剪辑（motion + `volumeCurve` + `panner` + `fx` 关键帧）的通道键与顺序完全不变（`translate.x`/`translate.y`/`scale`/`gainDb`/`balance`/`effect.f1.amount`），每个通道仍是既有 kind 且 `clipId` 不变，音量通道写回后读回 −3/−9 dB。
+  - **新增测试独立 tsc**：临时 `packages/openfilm/tsconfig.tests.tmp.json`（`extends` `studio/ui/tsconfig.json`，**未放宽** `strict`/`noUnusedLocals`/`noUnusedParameters`，仅补 `types:["vite/client","node"]`）对扩展点与测试 **exit 0**，跑完已移出仓库到 `%TEMP%\qa-m5-7\`。
+  - **文档（与实际行为一致，均明写未实现）**：
+    - `packages/openfilm/README.md` 新增 “Animation, today”：**模块职责**（`keyframe-model.ts` 是剪辑级通道的唯一模型；`animation/track-channels.ts` 只保留扩展点）、**落位规则**（每条通道声明自己的时钟——剪辑时间/剪辑内源时间/源时间，播放头落键即屏幕上的帧）、**导出映射**（motion→`@keyframes`、volume→`volumecurve`、speed→`speedcurve`、effects→`fx`）、**快捷键**（Settings → Shortcuts 的 OpenFilm/Premiere/FCP 三方案 `keymap.ts`；关键帧轨自身聚焦时用 Backspace/方向键），并写明两类轨道级能力 “reserved model extension points, not features … `film.html` has no attribute for either”。
+    - `packages/openfilm/MANUAL.md` 新增一段：关键帧属于剪辑不属于轨道；格式没有轨道音量/不透明度控制线、也没有空间运动路径属性；Studio 只保留形状不实现，不要写这类属性（宿主把未知属性当错误）。
+    - `packages/openfilm/SPEC.md` §1 新增一条：轨道级关键帧与路径插值不属于本格式，未知属性按错误处理；Studio 模型保留形状、在格式定义前不写。
+  - **权威三件套（附录 A.1 口径，`packages/openfilm` 下，清空 `NODE_OPTIONS`，仓库自带 node v22.23.5）**：
+    - **① UI 全量**（`studio/ui/src` 下 **308** 个 `*.test.ts`，按路径排序）：**顶层项 2495 / tests 2658 / pass 2658 / fail 0 / skipped 0 / exit 0**（较 M5-6 的 2653 恰多 5）；日志 `apps/desktop/.release/artifacts/m5-7-ui-full-20261210.log`。
+    - **② 服务端全量**（`src` / `scripts` / `studio/server` / `studio/server/providers`，按 `scripts.test` 的服务端 glob 计 **208 个唯一文件**）：**tests 2155 / pass 2126 / fail 0 / skipped 29 / exit 0**；日志 `apps/desktop/.release/artifacts/m5-7-server-full-20261210.log`。全文 **0 个 `not ok`**；既有偶发项本轮均未失败：`studio/server/exports.test.mjs` 的 “a full disk is said plainly…” 为 `ok 1214`，`src/look.test.mjs` 未失败，故均无需按名重跑判定。
+    - **③ 两条 tsc**：`tsc -p studio/server` **exit 0**（`apps/desktop/.release/artifacts/m5-7-tsc-server-20261210.log`）、`tsc -p studio/ui` **exit 0**（`apps/desktop/.release/artifacts/m5-7-tsc-ui-20261210.log`）。
+  - **范围与既有状态**：本里程碑**不实现**完整轨道级控制线与空间路径插值（`spec.md` Non-Goals），不新增 UI、不改写 film.html、不改导出路径；`Q-M4` 保持 `pending`（沿 S3-1 先例，未置 `completed`）。
+  - **提交**：一个本地提交 + `.changeset/m5-7-track-keyframe-seams.md`（`hhai-studio: patch`）；不 push、不使用 `git add -A`、不使用 amend。
+  - **独立复核（2026-12-10，全新上下文子 Agent、只读）**：报告 `apps/desktop/.release/artifacts/m5-7-review-20261210.md`（受审对象为基线 `8c03358` 的工作树；复核前后 `git status` 一致，除报告本身未改任何文件）。**总判 PASS：阻断 0 / 重要 0 / 轻微 1 / 观察 3**。逐条：① 7 项改动与预期一致，无暂存、无新分支/amend/push，`package.json` 未改；② 扩展点确为空读空写 seam（`trackChannelsOf` 恒 `[]`，`withTrackChannel`/`motionPathOf`/`withMotionPath` 恒 `null`），未混入 `channelsOf`，未写 film.html；③ 复核者独立重跑新测试 **5/5、exit 0**；④ README/MANUAL/SPEC 三处均明写未实现，tasks.md 数字与三条日志逐项吻合（UI 2658/2658/0、服务端 2155/2126/0/skipped 29、两条 tsc 0），`Q-M4` 仍 `pending`；⑤ changeset 符合仓库格式。**轻微-1（README/MANUAL 把 `fx` 效果关键帧的来源指到 `SPEC.md §1`，而 SPEC 未描述 `fx`）已按复核修正**：README 改为 motion/volume/speed 见 SPEC §1、effects 的逐参数关键帧在剪辑的 `fx` 数据里；MANUAL 去掉该 SPEC 引用。观察 1（本段复核登记）已随本段补齐；观察 2（`tsc -p studio/ui` 不覆盖测试文件）复核者已用等价严格 CLI 独立验证新测试 **exit 0**；观察 3（writer 的 `null` 有类型必然性）复核者确认测试同时用真实 `channelsOf`/`withChannel` 做键序、kind、`clipId` 与逐点值往返断言，不是同义反复。通过标准 **阻断项 = 0**，已满足。
 
 ## Task Q-M5: 最终 QA、打包与交付
 - **Status**: `pending`
