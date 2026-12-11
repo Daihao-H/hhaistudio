@@ -184,6 +184,8 @@ export function TimeRemapOverlay({
     return () => window.removeEventListener('keydown', onKey, true);
   }, []);
 
+  /* `w-full` pins the box to the clip: while a hand is on the curve the graph (`viewBox`) can be wider than the clip,
+     so a later output time draws further right — and the pointer still counts from the clip's own width. */
   return (
     <svg
       ref={svg}
@@ -193,7 +195,7 @@ export function TimeRemapOverlay({
       role="img"
       aria-label={label}
       tabIndex={0}
-      className="absolute inset-x-0 z-[6] touch-none overflow-visible outline-none"
+      className="absolute inset-x-0 z-[6] w-full touch-none overflow-visible outline-none"
       style={{ top: 0, height, cursor: drag.current ? 'grabbing' : 'crosshair' }}
       onPointerMove={(event) => {
         if (drag.current) { update(event); return; }

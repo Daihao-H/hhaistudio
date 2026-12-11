@@ -301,6 +301,13 @@ const TRACK_H = { visual: 56, audio: 44 } as const;
 /** The info strip at the top of a clip (name + length). */
 const INFO_H = 15;
 /**
+ * While a hand is on a time-remap curve the graph is authored against a time base a quarter longer than the clip, and
+ * its drawing width grows by that same factor (the box stays on the clip: see TimeRemapOverlay's `w-full`). A later
+ * output time therefore always draws further right — out into the tail past the clip — instead of folding back into it,
+ * and one drag can extend an endpoint by up to a quarter. Released, the graph returns to the clip's own time base.
+ */
+const REMAP_DRAG_TAIL = 1.25;
+/**
  * While scrubbing, how often the time is told upward: each frame (the editor seeks the picture there and writes the
  * timecode, and renders the rest of itself a few times a second, see ProjectView's scrubPreview). The line itself
  * follows every frame from local state.
@@ -4933,11 +4940,11 @@ const headElements = React.useMemo(() => new Map<string, { pose: string; node: R
                   <div className="absolute inset-x-0 z-[7]" style={{ top: INFO_H, height: previewH }}>
                     <TimeRemapOverlay
                       remap={remapEdit.initialRemap}
-                      graphDuration={remapDragging
-                        ? Math.max(timeRemapDuration(remapEdit.initialRemap), timeRemapDuration(remapDraft ?? remapEdit.initialRemap)) * 1.1
-                        : remapEdit.graphDuration}
+                      graphDuration={remapDragging ? remapEdit.graphDuration * REMAP_DRAG_TAIL : remapEdit.graphDuration}
                       sourceLength={timeRemapSourceLength(block)}
-                      width={width}
+                      /* the same factor as the time base, so a later output time always sits further right (the graph
+                         reaches a quarter past the clip while the box stays on it: see REMAP_DRAG_TAIL) */
+                      width={remapDragging ? width * REMAP_DRAG_TAIL : width}
                       height={previewH}
                       selectedId={remapPoint}
                       onSelect={setRemapPoint}
