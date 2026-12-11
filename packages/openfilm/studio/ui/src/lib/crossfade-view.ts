@@ -66,7 +66,7 @@ export interface TrackCrossfade {
   inMs: number;
   /** The fade-out the outgoing clip plays with, fitted to its length (ms). */
   outMs: number;
-  /** Both sides wrote a non-zero fade here: the editor's crossfade, not the runtime's bare overlap. */
+  /** Both sides wrote their own fade entry here (an explicit `[0, 0]` too): the editor's crossfade, not the runtime's bare overlap. */
   manual: boolean;
   /* The two clips' places and authored fades (ms): a ramp handle sits where its authored fade ends, and a drag writes
      both sides from them. */
@@ -139,14 +139,15 @@ export function trackCrossfades(
       if (after.endMs < before.endMs) continue;
       const fade = auto[i];
       /* the authored fades at the overlap: a side that wrote one is left to the editor, not to film-doc's rule */
-      const aFade = fades?.get(before.clipId!) ?? [0, 0];
-      const bFade = fades?.get(after.clipId!) ?? [0, 0];
-      const [aInMs, aOutMs] = [aFade[0], aFade[1]];
-      const [bInMs, bOutMs] = [bFade[0], bFade[1]];
+      const aFade = fades?.get(before.clipId!) ?? null;
+      const bFade = fades?.get(after.clipId!) ?? null;
+      const [aInMs, aOutMs] = aFade ?? [0, 0];
+      const [bInMs, bOutMs] = bFade ?? [0, 0];
       const automatic = Boolean(fade && fade[0] > 0);
-      /* both sides wrote their fade: the crossfade is the editor's own, and keeps its ramps and hands */
-      const manual = !automatic && aOutMs > 0 && bInMs > 0 && !clips[j]!.motion && !clips[i]!.motion;
-      if (!automatic && !manual) continue;
+      /* both sides wrote their own entry, a zero-length one (`[0, 0]`) included: the crossfade is the editor's own,
+         and keeps its ramps and hands. A cut motion still owns its look, so it is no crossfade to draw. */
+      const manual = aFade != null && bFade != null;
+      if (!automatic && !(manual && !clips[j]!.motion && !clips[i]!.motion)) continue;
       const startMs = Math.max(before.startMs, after.startMs);
       const endMs = Math.min(before.endMs, after.endMs);
       out.push({
@@ -160,7 +161,7 @@ export function trackCrossfades(
         fadeMs: endMs - startMs,
         inMs: Math.round((effective[i] ?? [0, 0])[0] * 1000),
         outMs: Math.round((effective[j] ?? [0, 0])[1] * 1000),
-        manual: aOutMs > 0 || bInMs > 0,
+        manual,
         aStartMs: before.startMs,
         aEndMs: before.endMs,
         aInMs,
@@ -175,8 +176,16 @@ export function trackCrossfades(
   return out.sort((x, y) => (x.track ?? 0) - (y.track ?? 0) || x.startMs - y.startMs);
 }
 
-/** The narrowest overlap, px, that still has room for the two ramp handles (below it the clips' own fade dots do). */
+/** The narrowest overlap, px, that still has room for the two ramp handles (below it the overlap band is the hand). */
 export const RAMP_HANDLE_MIN_PX = 26;
+
+/** Which ramp a hand shapes: one side's, or a narrow overlap's whole band (both sides at once). */
+export type RampEdge = FadeEdge | 'both';
+
+/** How far in from an overlap's ends a band hand starts, px, so the clips' trim edges keep their own press. */
+const BAND_EDGE_PX = 4;
+/** The narrowest band hand, px: on an overlap 15 px wide it is still this wide. */
+const BAND_MIN_PX = 6;
 
 /**
  * Where a crossfade's two ramp handles sit, px from the row's left: the outgoing one where its authored fade-out
@@ -197,6 +206,23 @@ export function rampHandlesOf(
   ];
 }
 
+/**
+ * The single hand a narrow overlap gets instead of the two ramp handles: the whole overlap band, px from the row's
+ * left, a few px in from its ends so the clips' trim edges (which are the overlap's ends) keep their own press. Null
+ * when the overlap is wide enough for the two ramp handles, or when an authored transition mark owns the pair.
+ */
+export function rampBandOf(
+  crossfade: TrackCrossfade,
+  pxPerMs: number,
+  opts: { marked?: boolean } = {},
+): { x: number; width: number } | null {
+  if (opts.marked || !(pxPerMs > 0)) return null;
+  const width = (crossfade.endMs - crossfade.startMs) * pxPerMs;
+  if (!(width > 0) || width >= RAMP_HANDLE_MIN_PX) return null;
+  const guard = Math.min(BAND_EDGE_PX, Math.max(0, (width - BAND_MIN_PX) / 2));
+  return { x: crossfade.startMs * pxPerMs + guard, width: Math.max(1, width - guard * 2) };
+}
+
 /** The fade both sides get when a ramp handle is dragged to `pointerMs`, on the frame grid and fitted to its clip. */
 export function rampMsAt(crossfade: TrackCrossfade, edge: FadeEdge, pointerMs: number, frameMs: number): number {
   const dragged = edge === 'out'
@@ -205,19 +231,45 @@ export function rampMsAt(crossfade: TrackCrossfade, edge: FadeEdge, pointerMs: n
   return fadeFromPointer(edge, pointerMs, dragged, dragged.other, frameMs);
 }
 
+/** The fade both sides get when a narrow overlap's band is dragged to `pointerMs`: from the overlap's start, on the
+ * frame grid, never past the overlap. */
+export function bandMsAt(crossfade: TrackCrossfade, pointerMs: number, frameMs: number): number {
+  const room = crossfade.fadeMs;
+  const raw = pointerMs - crossfade.startMs;
+  const snapped = frameMs > 0 ? Math.round(raw / frameMs) * frameMs : raw;
+  const fit = snapped > room && frameMs > 0 ? Math.floor(room / frameMs) * frameMs : snapped;
+  return Math.round(Math.max(0, Math.min(room, fit)) * 1000) / 1000;
+}
+
 /**
  * The fades a ramp handle dragged to `pointerMs` writes: the outgoing clip's fade-out and the incoming clip's
  * fade-in, both the same length, each fitted to its clip and keeping its other edge (one edit each, in one op —
- * `fadeOp`). Dragged back to its end (or start) the length is 0 and `fadeEdits` drops both entries (`value: null`):
- * the overlap is the runtime's bare crossfade again, and its ramps stay drawn.
+ * `fadeOp`). Dragged back to its end (or start) the length is 0, and both entries are written as `[0, 0]` rather than
+ * dropped: the person has authored a hard crossfade there, and deleting the entries would let the runtime's automatic
+ * fade come back next frame. (The clip's own fade dot still deletes its entry — see `fadeEdits`.)
  */
 export function rampFadeEdits(
   crossfade: TrackCrossfade,
   edge: FadeEdge,
   pointerMs: number,
   frameMs: number,
-): { clip: string; prop: 'fade'; value: [number, number] | null }[] {
-  const ms = rampMsAt(crossfade, edge, pointerMs, frameMs);
+): { clip: string; prop: 'fade'; value: [number, number] }[] {
+  return rampEditsAt(crossfade, rampMsAt(crossfade, edge, pointerMs, frameMs));
+}
+
+/** The same edits for a narrow overlap's band dragged to `pointerMs`: both sides get the length the pointer marks. */
+export function bandFadeEdits(
+  crossfade: TrackCrossfade,
+  pointerMs: number,
+  frameMs: number,
+): { clip: string; prop: 'fade'; value: [number, number] }[] {
+  return rampEditsAt(crossfade, bandMsAt(crossfade, pointerMs, frameMs));
+}
+
+function rampEditsAt(
+  crossfade: TrackCrossfade,
+  ms: number,
+): { clip: string; prop: 'fade'; value: [number, number] }[] {
   return [
     ...fadeEdits('out', ms, {
       id: crossfade.a, startMs: crossfade.aStartMs, endMs: crossfade.aEndMs, fade: [crossfade.aInMs, crossfade.aOutMs],
@@ -225,5 +277,5 @@ export function rampFadeEdits(
     ...fadeEdits('in', ms, {
       id: crossfade.b, startMs: crossfade.bStartMs, endMs: crossfade.bEndMs, fade: [crossfade.bInMs, crossfade.bOutMs],
     }),
-  ];
+  ].map((edit) => ({ ...edit, value: edit.value ?? ([0, 0] as [number, number]) }));
 }

@@ -210,7 +210,7 @@ import { KeyframeTrack } from './KeyframeTrack';
 import { ClipCurveOverlay } from './ClipCurveOverlay';
 import { CrossfadeOverlay } from './CrossfadeOverlay';
 import { CURVE_EDIT_TRACK_H, clipCurveChannel } from '@/lib/clip-curve';
-import { rampFadeEdits, rampMsAt, type TrackCrossfade } from '@/lib/crossfade-view';
+import { bandFadeEdits, bandMsAt, rampFadeEdits, rampMsAt, type RampEdge, type TrackCrossfade } from '@/lib/crossfade-view';
 import { volumeCurveEdit } from '@/lib/volume-curve-overlay';
 import { MarkerGlyph } from './TimelineMarkers';
 import { RecordButton, type RecordButtonProps } from './RecordButton';
@@ -4104,19 +4104,24 @@ const headElements = React.useMemo(() => new Map<string, { pose: string; node: R
   }, [onEditOps, pickForTrim, tracks, withLinked, fps, dropMsAtClientX]);
 
   /* ── crossfade ramps: the two hands on a same-track overlap's ramps (lib/crossfade-view, CrossfadeOverlay) ── */
-  /** A ramp in hand: the crossfade's key, which ramp, and the fade both sides get while the hand is on it. */
-  const [rampDrag, setRampDrag] = React.useState<{ key: string; edge: FadeEdge; ms: number } | null>(null);
+  /** A ramp in hand: the crossfade's key, which ramp (one side, or a narrow overlap's band = both sides), and the fade
+      both sides get while the hand is on it. */
+  const [rampDrag, setRampDrag] = React.useState<{ key: string; edge: RampEdge; ms: number } | null>(null);
   /**
    * A ramp handle pressed: dragged inward both clips' fades at the overlap grow (the outgoing one's out, the incoming
-   * one's in), on release written together in one step; dragged back to its end they are dropped, and the overlap is
-   * the runtime's bare crossfade again (its ramps stay drawn).
+   * one's in), on release written together in one step; dragged back to its end they are written as `[0, 0]`, a hard
+   * crossfade the runtime's auto rule cannot take back. The band of an overlap too narrow for the two hands drags both
+   * sides at once.
    */
-  const startCrossfadeRamp = React.useCallback((e: React.PointerEvent, crossfade: TrackCrossfade, edge: FadeEdge) => {
+  const startCrossfadeRamp = React.useCallback((e: React.PointerEvent, crossfade: TrackCrossfade, edge: RampEdge) => {
     e.stopPropagation();
     if (e.button !== 0 || !onEditOps) return;
     e.preventDefault();
     const frame = frameMs(1, fps);
-    let ms = edge === 'out' ? crossfade.aOutMs : crossfade.bInMs;
+    const msAt = (atX: number) => edge === 'both'
+      ? bandMsAt(crossfade, dropMsAtClientX(atX), frame)
+      : rampMsAt(crossfade, edge, dropMsAtClientX(atX), frame);
+    let ms = edge === 'both' ? msAt(e.clientX) : edge === 'out' ? crossfade.aOutMs : crossfade.bInMs;
     let x = e.clientX;
     setRampDrag({ key: crossfade.key, edge, ms });
     let moved = false;
@@ -4124,7 +4129,7 @@ const headElements = React.useMemo(() => new Map<string, { pose: string; node: R
       if (!moved && Math.abs(ev.clientX - e.clientX) < 3) return;
       moved = true;
       x = ev.clientX;
-      ms = rampMsAt(crossfade, edge, dropMsAtClientX(x), frame);
+      ms = msAt(x);
       setRampDrag({ key: crossfade.key, edge, ms });
     };
     const up = () => {
@@ -4133,7 +4138,9 @@ const headElements = React.useMemo(() => new Map<string, { pose: string; node: R
       window.removeEventListener('pointercancel', up);
       setRampDrag(null);
       if (!moved) return;
-      const op = fadeOp(rampFadeEdits(crossfade, edge, dropMsAtClientX(x), frame));
+      const op = fadeOp(edge === 'both'
+        ? bandFadeEdits(crossfade, dropMsAtClientX(x), frame)
+        : rampFadeEdits(crossfade, edge, dropMsAtClientX(x), frame));
       if (op) void onEditOps([op], 'history.stepFade').then((err) => { if (err) setDropError(err); });
     };
     window.addEventListener('pointermove', move);
@@ -5155,11 +5162,15 @@ const headElements = React.useMemo(() => new Map<string, { pose: string; node: R
         })}
         {/* the crossfades the runtime applies on bare same-track overlaps: the ramps sit over the clips themselves,
             after the transition marks and before anything the app draws on the row. In the select tool each ramp has
-            a hand (dragged to shape both fades), unless an authored transition mark already owns the pair. */}
+            a hand (dragged to shape both fades), and an overlap too narrow for two gets its band as one hand, unless
+            an authored transition mark already owns the pair. */}
         {near && !track.folded && !track.locked && !liftingHere && pxPerMs > 0 ? (
           <CrossfadeOverlay
             crossfades={(crossfades ?? []).filter((crossfade) => track.blocks.some((b) => b.clipId === crossfade.on)).map((crossfade) => {
               if (!rampDrag || rampDrag.key !== crossfade.key) return crossfade;
+              if (rampDrag.edge === 'both') {
+                return { ...crossfade, aOutMs: rampDrag.ms, outMs: rampDrag.ms, bInMs: rampDrag.ms, inMs: rampDrag.ms };
+              }
               return rampDrag.edge === 'out'
                 ? { ...crossfade, aOutMs: rampDrag.ms, outMs: rampDrag.ms }
                 : { ...crossfade, bInMs: rampDrag.ms, inMs: rampDrag.ms };

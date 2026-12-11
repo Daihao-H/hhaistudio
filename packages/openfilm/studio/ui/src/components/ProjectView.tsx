@@ -1592,8 +1592,8 @@ export function ProjectView({ projectId, onProject, onLeave }: {
     }
     return (id: string) => facts.get(id);
   }, [film.film]);
-  /* a move is called by its library transition's name; a bare overlap an older film left is read as the automatic
-     crossfade it is (lib/timeline/transition-edit), so it is picked, resized and removed like any other */
+  /* a move is called by its library transition's name; a bare overlap is the runtime's automatic crossfade, with no
+     mark of its own (lib/timeline/transition-edit): only an authored fade or move is picked, resized and removed */
   const moveLanguage = useLanguage();
   const filmTransitions = React.useMemo(() => transitionsOf(editModelOf(timelineTracks, clipLinks), clipFacts).map((tr) => {
     const item = tr.move ? builtInItem(`${BUILT_IN}/motions/move-${tr.move}`) : null;

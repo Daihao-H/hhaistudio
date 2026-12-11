@@ -26,7 +26,7 @@ test('a drop keeps its same-track crossfade only while the switch is on', () => 
   assert.ok(handed.length >= 5, `five placeMedia calls pass the switch, found ${handed.length}`);
 });
 
-test('the timeline reads its transitions from the edit-point model, so an older automatic crossfade is a mark too', () => {
+test('the timeline reads its transitions from the edit-point model, so an authored fade is a mark (a bare overlap is not)', () => {
   assert.match(project, /import \{ transitionsOf \} from '@\/lib\/timeline\/transition-edit';/);
   assert.match(project, /const filmTransitions = React\.useMemo\(\(\) => transitionsOf\(editModelOf\(timelineTracks, clipLinks\), clipFacts\)/);
 });

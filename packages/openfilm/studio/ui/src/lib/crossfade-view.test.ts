@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { rampFadeEdits, rampHandlesOf, trackCrossfades, type CrossfadeClipView, type CrossfadeTrackView } from './crossfade-view.ts';
+import { bandFadeEdits, bandMsAt, rampBandOf, rampFadeEdits, rampHandlesOf, trackCrossfades, type CrossfadeClipView, type CrossfadeTrackView } from './crossfade-view.ts';
 import { fadeOp, type FadeMs } from './clip-fade.ts';
 
 const clip = (clipId: string, startMs: number, endMs: number, more: Partial<CrossfadeClipView> = {}): CrossfadeClipView =>
@@ -90,6 +90,16 @@ test('both sides wrote a fade: the overlap stays a manual crossfade instead of d
   assert.deepEqual([crossfade.inMs, crossfade.outMs], [800, 800]);
 });
 
+test('an authored entry on both sides is manual even at zero length, and one side alone is not', () => {
+  const hard = new Map<string, FadeMs>([['a', [0, 0]], ['b', [0, 0]]]);
+  const found = trackCrossfades([track([clip('a', 0, 4000), clip('b', 3500, 8000)])], hard);
+  assert.equal(found.length, 1, 'a hard fade still keeps its ramps and hands');
+  assert.equal(found[0]!.manual, true);
+  assert.deepEqual([found[0]!.aOutMs, found[0]!.bInMs], [0, 0]);
+  /* one side authored is left authored: no crossfade of the editor's to draw */
+  assert.deepEqual(trackCrossfades([track([clip('a', 0, 4000), clip('b', 3500, 8000)])], new Map([['a', [0, 0]]])), []);
+});
+
 test('a ramp handle sits where its authored fade ends, and only on a wide enough, unmarked overlap', () => {
   const bare = trackCrossfades([track([clip('a', 0, 4000), clip('b', 3500, 8000)])])[0]!;
   assert.deepEqual(rampHandlesOf(bare, 0.1), [
@@ -100,9 +110,36 @@ test('a ramp handle sits where its authored fade ends, and only on a wide enough
   /* 300 ms of overlap at 0.05 px/ms is 15 px: too narrow for two 12 px hands */
   const narrow = trackCrossfades([track([clip('a', 0, 4000), clip('b', 3700, 8000)])])[0]!;
   assert.deepEqual(rampHandlesOf(narrow, 0.05), []);
+  assert.ok(rampBandOf(narrow, 0.05), 'a narrow overlap gets the band hand, not nothing');
 });
 
-test('dragging a ramp writes both clips’ fades in one step, and back to the end returns it to the runtime’s', () => {
+test('a narrow overlap bands its hand a few px in from the trim edges, and leaves authored marks alone', () => {
+  /* 15 px: 300 ms at 0.05 px/ms */
+  const narrow = trackCrossfades([track([clip('a', 0, 4000), clip('b', 3700, 8000)])])[0]!;
+  const band15 = rampBandOf(narrow, 0.05);
+  assert.ok(band15, '15 px is still usable');
+  assert.ok(band15!.x > 3700 * 0.05, 'the incoming clip’s trim edge keeps its press');
+  assert.ok(band15!.x + band15!.width < 4000 * 0.05, 'the outgoing clip’s trim edge keeps its press');
+  assert.ok(band15!.width >= 6, `15 px overlap, ${band15!.width} px band`);
+  assert.deepEqual(rampBandOf(narrow, 0.05, { marked: true }), null, 'an authored transition edge still owns the pair');
+  /* 25 px: 500 ms at 0.05 px/ms */
+  const wide = trackCrossfades([track([clip('a', 0, 4000), clip('b', 3500, 8000)])])[0]!;
+  const band25 = rampBandOf(wide, 0.05);
+  assert.ok(band25, '25 px is usable too');
+  assert.ok(band25!.width >= 6, `25 px overlap, ${band25!.width} px band`);
+  assert.ok(band25!.x > 3500 * 0.05 && band25!.x + band25!.width < 4000 * 0.05);
+  assert.equal(rampBandOf(wide, 0.1), null, 'a wide overlap keeps its two ramp handles instead');
+});
+
+test('dragging a narrow overlap’s band sets both sides to the length the pointer marks', () => {
+  const narrow = trackCrossfades([track([clip('a', 0, 4000), clip('b', 3700, 8000)])])[0]!;
+  assert.equal(bandMsAt(narrow, 3800, 0), 100);
+  assert.equal(bandMsAt(narrow, 1000, 0), 0, 'never before the overlap');
+  assert.equal(bandMsAt(narrow, 9000, 0), 300, 'never past the overlap');
+  assert.deepEqual(bandFadeEdits(narrow, 3800, 0).map((edit) => [edit.clip, edit.value]), [['a', [0, 0.1]], ['b', [0.1, 0]]]);
+});
+
+test('dragging a ramp writes both clips’ fades in one step, and back to 0 authors a hard fade', () => {
   const bare = trackCrossfades([track([clip('a', 0, 4000), clip('b', 3500, 8000)])])[0]!;
   const edits = rampFadeEdits(bare, 'out', 3200, 0);
   assert.deepEqual(edits.map((edit) => [edit.clip, edit.prop, edit.value]).sort(), [['a', 'fade', [0, 0.8]], ['b', 'fade', [0.8, 0]]]);
@@ -112,8 +149,8 @@ test('dragging a ramp writes both clips’ fades in one step, and back to the en
   const authored = new Map<string, FadeMs>([['a', [0, 800]], ['b', [800, 0]]]);
   const manual = trackCrossfades([track([clip('a', 0, 4000), clip('b', 3500, 8000)])], authored)[0]!;
   const cleared = rampFadeEdits(manual, 'out', 4000, 0);
-  assert.deepEqual(cleared.map((edit) => [edit.clip, edit.value]), [['a', null], ['b', null]], 'dragged to 0: both entries go');
-  /* and with them gone the runtime’s bare crossfade is back */
-  const back = trackCrossfades([track([clip('a', 0, 4000), clip('b', 3500, 8000)])])[0]!;
-  assert.equal(back.manual, false);
+  assert.deepEqual(cleared.map((edit) => [edit.clip, edit.value]), [['a', [0, 0]], ['b', [0, 0]]], 'dragged to 0: both entries are written as [0, 0], not dropped');
+  /* and the pair stays drawn: a hard crossfade, not the runtime’s bare overlap */
+  const hard = new Map<string, FadeMs>([['a', [0, 0]], ['b', [0, 0]]]);
+  assert.equal(trackCrossfades([track([clip('a', 0, 4000), clip('b', 3500, 8000)])], hard)[0]!.manual, true);
 });

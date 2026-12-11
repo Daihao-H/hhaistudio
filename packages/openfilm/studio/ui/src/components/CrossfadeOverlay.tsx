@@ -5,15 +5,18 @@
  * The root takes no press at all, so move, trim, fade dots, volume, transitions and the pen keep every hit they had.
  * The only things that do take one are the two small hot squares at the ends of the ramps (`data-crossfade-handle`),
  * and only while `onRampDown` is given (select tool, an editable film): dragging one writes both clips' fades
- * (lib/crossfade-view `rampFadeEdits`). The ramps are sized by the effective fades (lib/crossfade-view): an authored
- * fade stacked on the overlap shows as the longer ramp the runtime really plays, not as the bare overlap.
+ * (lib/crossfade-view `rampFadeEdits`). An overlap too narrow for the two squares gets one hand over the whole band
+ * instead (`data-crossfade-band-handle`), a few px in from the clips' trim edges so those keep their press; dragging
+ * it sets both sides together (`bandFadeEdits`). The ramps are sized by the effective fades (lib/crossfade-view): an
+ * authored fade stacked on the overlap shows as the longer ramp the runtime really plays, not as the bare overlap.
  */
-import { rampHandlesOf, type TrackCrossfade } from '@/lib/crossfade-view';
-import type { FadeEdge } from '@/lib/clip-fade';
+import { rampBandOf, rampHandlesOf, type RampEdge, type TrackCrossfade } from '@/lib/crossfade-view';
 
 /** A ramp handle's hit square (px) and how far its centre sits in from the top or bottom of the row. */
 const HANDLE_PX = 12;
 const HANDLE_INSET = 5;
+/** A band hand's vertical inset (px): the row's top and bottom edges stay the clips' own. */
+const BAND_INSET = 4;
 
 export function CrossfadeOverlay({
   crossfades, pxPerMs, width, height, fromPx, toPx, markedKeys, onRampDown,
@@ -31,7 +34,7 @@ export function CrossfadeOverlay({
   /** The pairs an authored transition mark already owns (its key `a|b`): no ramp handles there. */
   markedKeys?: ReadonlySet<string>;
   /** A ramp handle pressed; absent: the overlay is display only (no handles at all). */
-  onRampDown?: (event: React.PointerEvent, crossfade: TrackCrossfade, edge: FadeEdge) => void;
+  onRampDown?: (event: React.PointerEvent, crossfade: TrackCrossfade, edge: RampEdge) => void;
 }) {
   if (!(pxPerMs > 0) || !(height > 0) || !crossfades.length) return null;
   const shown = crossfades.filter((crossfade) => {
@@ -80,21 +83,41 @@ export function CrossfadeOverlay({
         })}
       </svg>
       {/* the two hands on the ramps: tiny squares just inside the row's top (out) and bottom (in), only on a wide
-          enough overlap and when no authored mark already sits on the pair */}
-      {down ? shown.flatMap((crossfade) => rampHandlesOf(crossfade, pxPerMs, { marked: markedKeys?.has(crossfade.key) })
-        .map(({ edge, x }) => (
-          <span key={`${crossfade.key}:${edge}`} role="presentation"
-            data-crossfade-handle={edge}
-            className="pointer-events-auto absolute z-[1] -translate-x-1/2 -translate-y-1/2 cursor-ew-resize rounded-full hover:bg-[var(--accent)]/25"
+          enough overlap and when no authored mark already sits on the pair. Too narrow for two, the overlap band
+          itself is one hand (a few px in from the trim edges, which keep their press) */}
+      {down ? shown.flatMap((crossfade) => {
+        const marked = markedKeys?.has(crossfade.key);
+        const handles = rampHandlesOf(crossfade, pxPerMs, { marked });
+        if (handles.length) {
+          return handles.map(({ edge, x }) => (
+            <span key={`${crossfade.key}:${edge}`} role="presentation"
+              data-crossfade-handle={edge}
+              className="pointer-events-auto absolute z-[1] -translate-x-1/2 -translate-y-1/2 cursor-ew-resize rounded-full hover:bg-[var(--accent)]/25"
+              style={{
+                left: x,
+                top: edge === 'out' ? HANDLE_INSET : height - HANDLE_INSET,
+                width: HANDLE_PX,
+                height: HANDLE_PX,
+              }}
+              onPointerDown={(event) => down(event, crossfade, edge)}
+            />
+          ));
+        }
+        const band = rampBandOf(crossfade, pxPerMs, { marked });
+        return band ? [(
+          <span key={`${crossfade.key}:band`} role="presentation"
+            data-crossfade-band-handle=""
+            className="pointer-events-auto absolute z-[1] cursor-ew-resize rounded-[3px] bg-[var(--accent)]/15 hover:bg-[var(--accent)]/25"
             style={{
-              left: x,
-              top: edge === 'out' ? HANDLE_INSET : height - HANDLE_INSET,
-              width: HANDLE_PX,
-              height: HANDLE_PX,
+              left: band.x,
+              top: BAND_INSET,
+              width: band.width,
+              height: Math.max(2, height - BAND_INSET * 2),
             }}
-            onPointerDown={(event) => down(event, crossfade, edge)}
+            onPointerDown={(event) => down(event, crossfade, 'both')}
           />
-        ))) : null}
+        )] : [];
+      }) : null}
     </div>
   );
 }
