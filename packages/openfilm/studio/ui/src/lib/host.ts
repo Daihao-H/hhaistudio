@@ -28,6 +28,30 @@ export interface HostPlayhead { t: number; playing: boolean; rate: number; rev?:
 /** A panel shown in a window of its own (P3): which project, which panel. */
 export interface HostSatellitePanel { projectId: string; panel: 'mixer' | 'scopes' | 'library' }
 
+/** Why the app cannot record the screen here: it is not Windows, or the recorder is not in this build. */
+export type HostScreenRecordReason = 'platform' | 'missing';
+
+/** The screen recorder as the app has it (`screenRecording` below). */
+export interface HostScreenRecordStatus {
+  available: boolean;
+  reason: HostScreenRecordReason | null;
+  /** a recording is running now */
+  running: boolean;
+  /** when it began (ms since the epoch); null when none is running */
+  startedAt: number | null;
+  /** the recording that just ended: the file on this computer, and how long it ran */
+  last: { rawPath: string; durationMs: number } | null;
+  /** why the last one failed, as the recorder said it; null when it did not */
+  error: string | null;
+}
+
+/** The app's screen recorder (see `screenRecording` below). */
+export interface HostScreenRecording {
+  start(opts?: { captureSystemAudio?: boolean; captureMicrophone?: boolean }): Promise<{ ok: boolean; reason?: HostScreenRecordReason | null }>;
+  stop(): Promise<{ ok: boolean }>;
+  status(): Promise<HostScreenRecordStatus>;
+}
+
 export interface StudioHost {
   /** the version of this interface the app speaks */
   version: 1;
@@ -224,6 +248,15 @@ export interface StudioHost {
     /** another page shown in front of this one (a tab it opened, ready): what it showed meanwhile can go */
     onCovered?: (listener: () => void) => () => void;
   };
+
+  /**
+   * The app's screen recorder: the whole screen, recorded to an MP4 on this computer by the Tools3000 worker the app
+   * bundles (a separate process, a plugin of its own). `start` begins it, `stop` ends it and lets the file be written,
+   * and `status` says whether it can record here at all, whether one is running (and since when), and what the last one
+   * made. Studio's top bar records through it and then brings the file into the project's media by the media pane's own
+   * import; nothing is put on the timeline. Null in a page with no app behind it.
+   */
+  screenRecording?: HostScreenRecording;
 
   /**
    * The picture in a window of its own, on a second screen (W2): the main window asks for it (`open`), takes it back

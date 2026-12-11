@@ -186,6 +186,7 @@ import { StageGuides } from './StageGuides';
 import { ViewerZoom, ViewerZoomButton } from './ViewerZoom';
 import type { PlaybackClock } from './LiveTime';
 import { Toast, useToast } from './Toast';
+import { ScreenRecordButton } from './ScreenRecordButton';
 import { SpendAsks } from './SpendAsks';
 const ExportCenter = React.lazy(() => import('./export/ExportCenter').then((m) => ({ default: m.ExportCenter })));
 const ExportQueuePanel = React.lazy(() => import('./export/ExportQueuePanel').then((m) => ({ default: m.ExportQueuePanel })));
@@ -5334,6 +5335,16 @@ export function ProjectView({ projectId, onProject, onLeave }: {
     if (!ok) throw new Error(String(answer.error ?? t('assets.uploadFailed')));
     return Array.isArray(answer.landed) ? answer.landed.map(String) : [];
   }, [projectApi, postJson, t]);
+  /* the screen the app recorded: into the project's media by the path an import takes (a copy, under a name no other
+     file has), the media pane reads the folder again, and a toast says where it landed. Never the timeline: the person
+     places it, as with any file brought in. */
+  const saveScreenRecording = React.useCallback(async (rawPath: string): Promise<string> => {
+    const [landed] = await onBring([rawPath], 'assets', 'copy');
+    if (!landed) throw new Error(t('assets.uploadFailed'));
+    await api.files(projectId).then(setRawListing, () => {});
+    toast.show(t('screenRecord.saved').replace('{path}', landed));
+    return landed;
+  }, [onBring, projectId, t, toast]);
   const onRelink = React.useCallback(async (path: string, folder: boolean): Promise<MediaResult> => {
     const to = (await onPick(t('media.pickRelink'), folder));
     if (to === 'no-dialog' || !to.length) return 'ok';
@@ -6231,6 +6242,9 @@ export function ProjectView({ projectId, onProject, onLeave }: {
                   <WorkspacePageTabs page={workspacePage} onSelect={showPage} pages={TOP_BAR_PAGES} disabled={Boolean(layoutDraft.draft)} />
                 )
               ) : null}
+              {/* the screen the app records (the Tools3000 worker): into the project's media, on the timeline only if the
+                  person drops it there. Beside the page tabs: a project's action, on every page. */}
+              <ScreenRecordButton bridge={studioHost?.screenRecording ?? null} onSave={saveScreenRecording} onProblem={toast.showError} />
               {/* The AI page is one of the workspace pages now (方案一 §〇 C01): its switch is in the tab list above,
                   the same kind of switch the Canvas is — so it has exactly one entry, not a button of its own too. */}
               {/* the audio page's own entry to the SeedAudio panel: it opens with no clip of its own (SPEC §1) */}

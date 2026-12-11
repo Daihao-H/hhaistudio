@@ -12,7 +12,7 @@
  */
 import { flushSync } from 'react-dom';
 import { workspaceChatWidth } from 'hhai-studio/studio-ui/lib/workspaces.ts';
-import type { CommunityItem, HostAgent, HostAsk, HostPlayhead, HostProject as Project, HostStageState, StudioCommand, StudioHost, StudioRef, StudioSelection } from 'hhai-studio/studio-ui/lib/host.ts';
+import type { CommunityItem, HostAgent, HostAsk, HostPlayhead, HostProject as Project, HostScreenRecording, HostStageState, StudioCommand, StudioHost, StudioRef, StudioSelection } from 'hhai-studio/studio-ui/lib/host.ts';
 import { AgentShadowTap, type AgentShadowEvent, type RawAgentEvent } from 'hhai-studio/studio-ui/lib/agent-shadow.ts';
 import type { RuntimeBridge } from './runtime-state.ts';
 
@@ -34,6 +34,8 @@ interface Native {
   stage: NonNullable<StudioHost['stageWindow']>;
   /* satellite windows (P3, src/main.mjs): one panel alone in a window of its own */
   satellite: NonNullable<StudioHost['satelliteWindow']>;
+  /* the screen recorder (src/main.mjs, src/record-worker.mjs): the top bar's record button */
+  record: HostScreenRecording;
   /* CUDA on demand and updates (src/runtime/): the status card's calls */
   runtime: RuntimeBridge;
   localAgents: Record<string, unknown>;
@@ -368,6 +370,8 @@ export const host: StudioHost = {
   stageWindow: native.stage,
   /* a panel in a window of its own (P3) */
   satelliteWindow: native.satellite,
+  /* the screen recorder (src/preload.cjs → src/main.mjs): the top bar records with it */
+  screenRecording: native.record,
   useSkill: (skill) => skillPicked.set(skill),
   skills: { add: () => skillAdd.set(undefined) },
   ask: (request) => { if (!layout.open) setChatOpen(true); asked.set(request); },

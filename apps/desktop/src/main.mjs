@@ -1091,21 +1091,28 @@ async function start() {
     return { flavor: FLAVOR, version: app.getVersion(), ffmpeg: ffmpegFound, chatOpen: state.chatOpen, chatWidth: state.chatWidth, chatMin: CHAT_MIN, studioMin: STUDIO_MIN, fullScreen: Boolean(win?.isFullScreen()) };
   });
 
-  /* ── the Tools3000 recording worker (GPL-3.0, a process of its own; never linked): the internal verification entry ── */
+  /* ── the Tools3000 recording worker (GPL-3.0, a process of its own; never linked): the screen the top bar records ── */
   let recordWorker = null;
-  const recordState = { running: false, last: null, error: null };
+  const recordState = { running: false, startedAt: null, last: null, error: null };
   const recordWorkerExe = () => (app.isPackaged
     ? resolveWorkerExe(process.resourcesPath)
     : join(app.getAppPath(), 'runtime', 'tools3000-worker', 'Tools3000.exe'));
+  /* Whether this app can record the screen at all: the worker is a Windows program, and it ships with the app. The page
+     asks before it offers the button, so an unavailable one says why instead of failing on the first click. */
+  const recordAvailability = () => (process.platform !== 'win32'
+    ? { available: false, reason: 'platform' }
+    : existsSync(recordWorkerExe()) ? { available: true, reason: null } : { available: false, reason: 'missing' });
   const beginRecording = (job) => {
     if (!recordWorker) recordWorker = new RecordWorker(recordWorkerExe());
     if (recordState.running) throw new Error('a recording is already running');
     recordState.running = true;
+    recordState.startedAt = Date.now();
+    recordState.last = null;
     recordState.error = null;
     recordWorker.start(job).then((result) => { recordState.last = result; }, (error) => {
       recordState.error = String(error?.message ?? error);
       log(`record: ${recordState.error}\n`);
-    }).finally(() => { recordState.running = false; });
+    }).finally(() => { recordState.running = false; recordState.startedAt = null; });
   };
   /* 内部验证入口：菜单「录制测试」30 秒后停止录制，输出到 %TEMP%\hhai-record-smoke\ */
   const startRecordSmoke = () => {
@@ -1120,7 +1127,17 @@ async function start() {
   };
   ipcMain.handle('desktop:record:start', (event, opts) => {
     if (!fromPage(event)) throw new Error('not the window\'s page');
-    beginRecording(opts ?? {});
+    const here = recordAvailability();
+    if (!here.available) return { ok: false, reason: here.reason };
+    /* the top bar names no paths: the recording lands in this computer's temp folder, and the page brings the file into
+       the project's media through the media pane's own import (its own copy, under its own name) */
+    const dir = join(app.getPath('temp'), 'hhai-studio-recordings', String(Date.now()));
+    beginRecording({
+      outputPath: join(dir, 'screen.mp4'),
+      timelineOutPath: join(dir, 'timeline.json'),
+      keysOutPath: join(dir, 'keys.json'),
+      ...(opts && typeof opts === 'object' ? opts : {}),
+    });
     return { ok: true };
   });
   ipcMain.handle('desktop:record:stop', (event) => {
@@ -1130,7 +1147,13 @@ async function start() {
   });
   ipcMain.handle('desktop:record:status', (event) => {
     if (!fromPage(event)) throw new Error('not the window\'s page');
-    return { running: recordState.running, last: recordState.last, error: recordState.error };
+    return {
+      ...recordAvailability(),
+      running: recordState.running,
+      startedAt: recordState.startedAt,
+      last: recordState.last,
+      error: recordState.error,
+    };
   });
 
   /* 运行环境（runtime/ipc.mjs）：状态卡片与显卡架构选择的通道，只接受本页自己的调用；本版没有更新通道 */
