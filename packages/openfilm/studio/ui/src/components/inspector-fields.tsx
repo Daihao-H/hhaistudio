@@ -28,7 +28,7 @@ import { InspectorEditable, InspectorWorkspaceContext, requestInspectorSection }
 /* ───────────────────────────── skin ───────────────────────────── */
 
 /** A field: light fill, no border; a thin edge on hover, the accent ring on focus. */
-export const FIELD = 'group/field relative flex h-[26px] min-w-0 w-full items-center overflow-hidden rounded-[5px] bg-[var(--bg-field)] ring-1 ring-inset ring-transparent transition-[box-shadow,background-color] hover:ring-[var(--border)] focus-within:bg-[var(--bg-panel)] focus-within:ring-[1.5px] focus-within:ring-[var(--accent)]';
+export const FIELD = 'group/field @container relative flex h-[26px] min-w-0 w-full items-center overflow-hidden rounded-[5px] bg-[var(--bg-field)] ring-1 ring-inset ring-transparent transition-[box-shadow,background-color] hover:ring-[var(--border)] focus-within:bg-[var(--bg-panel)] focus-within:ring-[1.5px] focus-within:ring-[var(--accent)]';
 export const INPUT = 'h-[26px] min-w-0 flex-1 border-0 bg-transparent pr-2 text-[11px] text-[var(--text)] outline-none tabular-nums placeholder:text-[var(--text-faint)]';
 const PREFIX = 'flex h-[26px] w-[22px] shrink-0 select-none items-center justify-center text-[10.5px] text-[var(--text-faint)]';
 /** A one-icon button in a header or beside a section title. */
@@ -445,7 +445,7 @@ export function NumField({
   const alt = useAltHeld();
   return (
     <Tooltip label={label}>
-      <div ref={fieldRef} className={`${FIELD} ${dragging ? 'ring-[var(--border-strong)]' : ''} ${disabled ? 'opacity-50' : ''}`}>
+      <div ref={fieldRef} className={`${FIELD} ${trailing ? 'pr-[13px]' : ''} ${dragging ? 'ring-[var(--border-strong)]' : ''} ${disabled ? 'opacity-50' : ''}`}>
         {bare ? <span className="w-2 shrink-0" /> : (
           <span
             {...scrubProps}
@@ -517,13 +517,13 @@ export function NumField({
               nudge((e.key === 'ArrowUp' ? 1 : -1) * step * (e.shiftKey ? 10 : e.altKey ? 0.1 : 1));
             }
           }}
-          className={`${INPUT} pl-0`}
+          className={`${INPUT} min-w-[56px] pl-0`}
         />
         {unit && raw !== '' && !/[a-z%°×:]$/i.test(raw) ? (
-          <span className={`pointer-events-none ${trailing ? 'pr-0.5' : 'pr-2'} text-[10.5px] text-[var(--text-faint)]`}>{unit}</span>
+          <span className={`pointer-events-none ${trailing ? 'pr-0.5' : 'pr-[15px]'} text-[10.5px] text-[var(--text-faint)] @max-[110px]:hidden`}>{unit}</span>
         ) : null}
         {trailing}
-        <span className="flex h-full w-[13px] shrink-0 flex-col border-l border-[var(--border)] opacity-0 transition-opacity group-hover/field:opacity-100 group-focus-within/field:opacity-100">
+        <span className="absolute right-0 top-0 flex h-full w-[13px] flex-col border-l border-[var(--border)] bg-inherit opacity-0 transition-opacity group-hover/field:opacity-100 group-focus-within/field:opacity-100">
           <button
             type="button"
             tabIndex={-1}

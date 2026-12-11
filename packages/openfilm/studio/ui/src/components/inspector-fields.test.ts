@@ -38,6 +38,17 @@ test('the number field steps by + and − buttons, drawn as those glyphs and kep
   assert.match(markup, /type="text"/);
 });
 
+test('the stepper floats over the field instead of holding a column, and the unit gives way when it is narrow', async () => {
+  const { NumField } = await fields();
+  const markup = renderToStaticMarkup(React.createElement(NumField, {
+    label: 'Opacity', value: 100, step: 1, unit: '%', onCommit: () => {},
+  }));
+  assert.match(markup, /@container/, 'the field is the container the unit is measured against');
+  assert.match(markup, /class="absolute right-0 top-0[^"]*w-\[13px\][^"]*"/, 'the stepper no longer takes 13px out of the value row');
+  assert.match(markup, /data-insp-field[^>]*min-w-0[^>]*min-w-\[56px\]/, 'the number keeps a readable minimum width');
+  assert.match(markup, /@max-\[110px\]:hidden/, 'the unit leaves before the number is cut');
+});
+
 test('no drag cursor until Alt is down — the number field and the type measure alike', async () => {
   const { NumField, MetricField } = await fields();
   const markup = [
