@@ -1432,6 +1432,14 @@ export const en = {
     },
   },
   inspector: {
+    /* the diamond at the end of a parameter's row */
+    paramKeyframe: {
+      clearTitle: "Clear this parameter's animation?",
+      clearAsk: "Every keyframe of this parameter is removed; undo puts them back.",
+      clearYes: "Clear animation",
+      keepTwo: "A volume curve keeps its first and last keyframes: use Clear this parameter's animation to take them all",
+      sourceEnd: "The playhead is on the last frame of the source: move it inside the clip to add a keyframe",
+    },
     workspace: {
       categories: "Property categories",
       source: "Source",

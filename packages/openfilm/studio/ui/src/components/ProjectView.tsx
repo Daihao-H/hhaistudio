@@ -29,6 +29,8 @@ import { fillFor, filmLength, filmTemplate, isSlotSrc, markedClips, placeFrame, 
 import { keepTemplateFilm, TemplateFilmSection, TemplateSection, type TemplateHost } from '@/components/TemplateSection';
 import { cutMovesOn, headStyle, joinedStyle, presetsOn, restStyle, takesMotion, withCutMove, type Preset, type PresetSlot } from '@/lib/clip-presets';
 import { ClipMotionSection, type ClipMotionHost } from '@/components/ClipMotionSection';
+import type { ParamKeyframeHost } from '@/components/KeyframeDiamond';
+import { volumeCurveEdit } from '@/lib/volume-curve-overlay';
 import { TrackSection } from '@/components/TrackSection';
 import { withTranslate, type TranslateKey } from '@/lib/tracking';
 import { TemplatePicker } from '@/components/TemplatePicker';
@@ -194,7 +196,7 @@ import { canAddEffectTo, chainHasKeyframes, chainOf, notesAcross, transitionEntr
 import { otherCompareView, paintedLookOf, scopeFrameMs, type CompareClip, type CompareView } from '@/lib/effects/color-compare.ts';
 import { fxCssForFilm, fxAnimationsForFilm } from '@/lib/effects/export-css.ts';
 import type { EffectChain } from '@/lib/effects/model.ts';
-import { withChannel, type ChannelClip, type KeyframeChannel } from '@/lib/keyframe-model';
+import { channelSecondsOf, withChannel, type ChannelClip, type KeyframeChannel } from '@/lib/keyframe-model';
 import { recordRecentEffect } from '@/lib/effects/catalog-prefs.ts';
 import type { PropEdit } from '@/api';
 import type { FxPanelActions } from './effects/EffectChainPanel';
@@ -3629,8 +3631,7 @@ export function ProjectView({ projectId, onProject, onLeave }: {
   }, [listing, language, projectId, tools, edit, editBlocks, toast, folder, loadTemplateFilm, templateFilmHost]);
   const keyframeCommitRef = React.useRef<(block: TimelineBlock, channel: KeyframeChannel) => Promise<string | null>>(async () => null);
   /* a clip's animation (ClipMotionSection, lib/clip-presets): one of the library's motions in its In, Out or Loop, drawn
-     on the clip's own picture, written into its style with the motion's keyframes and played once put on */
-  const motionSection = React.useCallback((block: TimelineBlock): React.ReactNode => {
+     on the clip's own picture, written into its style with the motion's keyframes and played once put on */  const motionSection = React.useCallback((block: TimelineBlock): React.ReactNode => {
     const clip = block.clipId ? filmClipOf(block.clipId) : null;
     if (!clip || !block.src || !takesMotion(block)) return null;
     const path = block.src.split('#')[0]!;
@@ -3646,11 +3647,6 @@ export function ProjectView({ projectId, onProject, onLeave }: {
       cover: block.kind === 'video',
       on: presetsOn(style),
       lengthSecs: (block.endMs - block.startMs) / 1000,
-      clip: { ...(clip as unknown as ChannelClip), id: clip.id },
-      keyframes: filmRef.current?.keyframes,
-      timeSecs: Math.max(0, Math.min((block.endMs - block.startMs) / 1000, (timeMs - block.startMs) / 1000)),
-      loc: block.loc!,
-      commitKeyframe: (channel) => { void keyframeCommitRef.current(block, channel).then((err) => { if (err) toast.showError(err); }); },
       put: (slot: PresetSlot, preset: Preset | null) => {
         const ops = [
           ...(preset ? [{ op: 'keyframes', set: { [preset.name]: preset.body } }] : []),
@@ -3679,7 +3675,7 @@ export function ProjectView({ projectId, onProject, onLeave }: {
         clipId: clip.id,
         picture: `${api}?what=frame&path=${encodeURIComponent(path)}&ms=${Math.round(block.inMs ?? 0)}&w=480`,
         lengthSecs: (block.endMs - block.startMs) / 1000,
-        timeSecs: Math.max(0, Math.min((block.endMs - block.startMs) / 1000, (timeMs - block.startMs) / 1000)),
+        timeSecs: Math.max(0, Math.min((block.endMs - block.startMs) / 1000, channelSecondsOf(clip, 'clip', timeMs / 1000))),
         keys: (motion.translate ?? []) as TranslateKey[],
         put: putTracking,
         analysis: JSON.stringify([clip.src, clip.time, clip.speedCurve, clip.box, clip.style, motion, filmRef.current?.stage, block.inMs, block.endMs - block.startMs]),
@@ -4495,6 +4491,33 @@ export function ProjectView({ projectId, onProject, onLeave }: {
     return ops.length ? edit(ops, historyKey) : null;
   }, [keyframeClipOf, edit, t]);
   keyframeCommitRef.current = commitKeyframeChannel;
+  /* the inspector's parameter diamonds: the clip behind a location, the film's keyframes, the playhead, one write */
+  const paramKeyframes = React.useMemo<ParamKeyframeHost>(() => ({
+    keyframes: film.film?.keyframes,
+    clipOf: (loc) => {
+      const block = blocksRef.current.find((item) => item.loc === loc);
+      return block ? keyframeClipOf(block) : null;
+    },
+    filmSeconds: timeMs / 1000,
+    commit: (loc, channel) => {
+      const block = blocksRef.current.find((item) => item.loc === loc);
+      if (!block) return;
+      void keyframeCommitRef.current(block, channel).then((err) => { if (err) toast.showError(err); });
+    },
+    clear: (loc, channel) => {
+      const block = blocksRef.current.find((item) => item.loc === loc);
+      const clip = block ? keyframeClipOf(block) : null;
+      if (!clip?.id) return;
+      /* a volume curve is a field with no empty form: clearing it takes the attribute away, one undo */
+      if (channel.kind === 'volume') {
+        void edit([{ op: 'props', edits: [volumeCurveEdit(clip.id, null)] }], 'history.stepEdit')
+          .then((err) => { if (err) toast.showError(err); });
+        return;
+      }
+      void keyframeCommitRef.current(block!, { ...channel, points: [] }).then((err) => { if (err) toast.showError(err); });
+    },
+    seek: (sec) => seek(sec * 1000),
+  }), [film.film, keyframeClipOf, timeMs, seek, toast, edit]);
   const fxActions: FxPanelActions = React.useMemo(() => ({
     getChain: film.fx.getChain,
     commitChain: film.fx.commitChain,
@@ -6599,6 +6622,7 @@ export function ProjectView({ projectId, onProject, onLeave }: {
                       replaceEntries={tools.replaceEntries}
                       templateSection={templateSection}
                       motionSection={motionSection}
+                      paramKeyframes={paramKeyframes}
                       clipLookOf={clipLookOf}
                       onPreviewLook={previewLook}
                       onPreviewRemap={previewRemap}

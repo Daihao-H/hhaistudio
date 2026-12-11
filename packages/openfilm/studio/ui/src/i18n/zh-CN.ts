@@ -1432,6 +1432,14 @@ export const zhCN: Words = {
     },
   },
   inspector: {
+    /* 每行参数行尾的菱形 */
+    paramKeyframe: {
+      clearTitle: "清除此参数动画？",
+      clearAsk: "此参数的所有关键帧都会删除，撤销可恢复。",
+      clearYes: "清除动画",
+      keepTwo: "音量曲线需保留首尾两个关键帧：可用「清除此参数动画」整体清除",
+      sourceEnd: "播放头位于源末尾最后一帧：请移到片段内再添加关键帧",
+    },
     workspace: {
       categories: "属性分类",
       source: "素材",

@@ -1402,6 +1402,14 @@ export const es: Words = {
     },
   },
   inspector: {
+    /* el rombo al final de la fila de un parámetro */
+    paramKeyframe: {
+      clearTitle: "¿Borrar la animación de este parámetro?",
+      clearAsk: "Se quitan todos los fotogramas clave de este parámetro; deshacer los devuelve.",
+      clearYes: "Borrar animación",
+      keepTwo: "Una curva de volumen conserva su primer y último fotograma clave: usa Borrar la animación de este parámetro para quitarlos todos",
+      sourceEnd: "El cabezal está en el último fotograma de la fuente: muévelo dentro del clip para añadir un fotograma clave",
+    },
     workspace: {
       categories: "Categorías de propiedades",
       source: "Origen",

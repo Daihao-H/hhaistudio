@@ -5,13 +5,11 @@
  * then how long the one on takes (In and Out together fit in the clip).
  */
 import * as React from 'react';
-import { Ban, Diamond, Power } from 'lucide-react';
+import { Ban } from 'lucide-react';
 import { useLanguage, useT } from '@/i18n';
 import { nameOf, useLibraryIndex, type LibraryItem } from '@/lib/library';
 import { cardBody, clipMotions, PRESET_SLOTS, type Preset, type PresetSlot } from '@/lib/clip-presets';
-import { NumField, Section, Segmented, SliderField } from './inspector-fields';
-import { channelValueAt, motionChannels, type ChannelClip, type KeyframeChannel } from '@/lib/keyframe-model';
-import { setKeyframeSelection } from '@/lib/keyframe-selection';
+import { Section, Segmented, SliderField } from './inspector-fields';
 
 export interface ClipMotionHost {
   /** the clip's picture for the cards (null: none to show) */
@@ -24,12 +22,6 @@ export interface ClipMotionHost {
   lengthSecs: number;
   /** a motion put in a slot, at its time (null: the slot's taken off) */
   put: (slot: PresetSlot, preset: Preset | null) => void;
-  /** Unified transform keyframes: the clip, its root @keyframes, the playhead's clip second and film location. */
-  clip: ChannelClip;
-  keyframes?: Record<string, string>;
-  timeSecs: number;
-  loc: string;
-  commitKeyframe: (channel: KeyframeChannel) => void;
 }
 
 /* the slot shown last, shown again for the next clip */
@@ -39,14 +31,6 @@ const POSE: Record<PresetSlot, number> = { in: 0.45, out: 0.55, loop: 0.25 };
 /* a card is a small part of the stage: its blurs a little more than in proportion, to be seen */
 const CARD_BLUR = 0.15;
 const round1 = (n: number) => Math.round(n * 10) / 10;
-
-const TRANSFORM_FIELDS = [
-  { key: 'translate.x', label: 'X', min: -10_000, max: 10_000, unit: 'px', fallback: 0 },
-  { key: 'translate.y', label: 'Y', min: -10_000, max: 10_000, unit: 'px', fallback: 0 },
-  { key: 'scale', label: 'Scale', min: 0, max: 10, unit: '', fallback: 1 },
-  { key: 'rotate', label: 'Rotate', min: -3600, max: 3600, unit: 'deg', fallback: 0 },
-  { key: 'opacity', label: 'Opacity', min: 0, max: 1, unit: '', fallback: 1 },
-] as const;
 
 export function ClipMotionSection({ host }: { host: ClipMotionHost }) {
   const t = useT();
@@ -69,21 +53,6 @@ export function ClipMotionSection({ host }: { host: ClipMotionHost }) {
     const p = i.motion![slot]!;
     return `@keyframes card-${p.name} { ${cardBody(p.body, CARD_BLUR)} }`;
   }).join('\n');
-  const transformChannels = motionChannels(host.clip, host.keyframes);
-  const transformChannel = (key: string) => transformChannels.find((channel) => channel.key === key) ?? null;
-  const writeTransform = (field: typeof TRANSFORM_FIELDS[number], value: number): void => {
-    const found = transformChannel(field.key);
-    const at = Math.max(0, host.timeSecs);
-    const points = (found?.points ?? []).filter((point) => Math.abs(point.at - at) > 0.001);
-    points.push({ at, value });
-    points.sort((a, b) => a.at - b.at);
-    const channel: KeyframeChannel = found ?? {
-      clipId: host.clip.id ?? '', kind: 'transform', key: field.key, label: field.label,
-      min: field.min, max: field.max, unit: field.unit, clock: 'clip', points: [],
-    };
-    host.commitKeyframe({ ...channel, points });
-    setKeyframeSelection({ loc: host.loc, clipId: host.clip.id ?? '', key: field.key, at });
-  };
   return (
     <Section id="motion" title={t('clipMotion.title')}>
       <Segmented
@@ -123,43 +92,6 @@ export function ClipMotionSection({ host }: { host: ClipMotionHost }) {
           onCommit={(n) => { if (n !== round1(now.secs)) host.put(slot, { ...nowItem.motion![slot]!, secs: Math.max(0.1, n) }); }}
         />
       ) : null}
-      <div className="mt-2 border-t pt-2" style={{ borderColor: 'var(--border)' }}>
-        <div className="mb-1 text-[10px] font-medium text-[var(--text-muted)]">{t('clipMotion.transformKeyframes')}</div>
-        <div className="flex flex-col gap-1">
-          {TRANSFORM_FIELDS.map((field) => {
-            const channel = transformChannel(field.key);
-            const value = channel ? channelValueAt(channel, host.timeSecs, host.clip) : field.fallback;
-            const near = Boolean(channel?.points.some((point) => Math.abs(point.at - host.timeSecs) <= 0.001));
-            return (
-              <div key={field.key} className="flex items-center gap-1" data-transform-keyframe={field.key}>
-                <div className="min-w-0 flex-1"><NumField label={field.label} value={value} min={field.min} max={field.max} step={field.key === 'opacity' ? 0.01 : 0.1} unit={field.unit}
-                  onCommit={(next) => writeTransform(field, next)} /></div>
-                {channel ? (
-                  <button type="button" data-transform-switch={channel.enabled === false ? 'off' : 'on'} aria-pressed={channel.enabled !== false}
-                    aria-label={t(channel.enabled === false ? 'timeline.keyframe.enable' : 'timeline.keyframe.disable')}
-                    title={t(channel.enabled === false ? 'timeline.keyframe.enable' : 'timeline.keyframe.disable')}
-                    onClick={() => host.commitKeyframe({ ...channel, enabled: channel.enabled === false })}
-                    className={`flex h-[18px] w-[15px] shrink-0 items-center justify-center rounded ${
-                      channel.enabled === false ? 'text-[var(--text-faint)]' : 'text-[var(--accent)]'}`}>
-                    <Power size={9} />
-                  </button>
-                ) : null}
-                <button type="button" aria-label={t(near ? 'effects.keyframe.remove' : 'effects.keyframe.add')} title={t(near ? 'effects.keyframe.remove' : 'effects.keyframe.add')}
-                  onClick={() => {
-                    if (!channel) { writeTransform(field, value); return; }
-                    const points = near ? channel.points.filter((point) => Math.abs(point.at - host.timeSecs) > 0.001) : [...channel.points, { at: host.timeSecs, value }];
-                    points.sort((a, b) => a.at - b.at);
-                    host.commitKeyframe({ ...channel, points });
-                    setKeyframeSelection({ loc: host.loc, clipId: host.clip.id ?? '', key: field.key, ...(near ? {} : { at: host.timeSecs }) });
-                  }}
-                  className={`flex h-[18px] w-[15px] shrink-0 items-center justify-center rounded ${near ? 'text-[var(--accent)]' : 'text-[var(--text-faint)]'}`}>
-                  <Diamond size={9} fill={near ? 'currentColor' : 'none'} />
-                </button>
-              </div>
-            );
-          })}
-        </div>
-      </div>
     </Section>
   );
 }

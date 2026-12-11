@@ -224,7 +224,7 @@ function useAltHeld(): boolean {
  * Typed: `1440/2`, `+20`, `-20`, `*2`, `50%` (of `ctx.percent`), `12f`, `2.5s` (a time field), `px` dropped.
  */
 export function NumField({
-  label, prefix, word, value, onCommit, onPreview, onRevert, step = 1, min, max, unit, placeholder, ctx, format, bare, disabled, trailing,
+  label, prefix, word, value, onCommit, onPreview, onRevert, onReset, step = 1, min, max, unit, placeholder, ctx, format, bare, disabled, trailing,
 }: {
   label: string;
   /** The mark at the left, the drag handle: a letter or a small glyph (the label's first letter by default). */
@@ -240,6 +240,8 @@ export function NumField({
    * here — or the picture keeps a look the film does not have. Without it, the old value is previewed again.
    */
   onRevert?: () => void;
+  /** A double-click on the number: back to what the value is when it is untouched (the caller writes it). */
+  onReset?: () => void;
   step?: number;
   min?: number;
   max?: number;
@@ -492,6 +494,14 @@ export function NumField({
             composing.current = false;
             const apply = e.currentTarget.value.trim() === '' ? null : applyOf(e.currentTarget.value);
             if (apply) preview(apply);
+          }}
+          /* a double-click puts the parameter back to its untouched value; the blur that follows writes nothing */
+          onDoubleClick={(e) => {
+            if (!onReset || disabled) return;
+            e.preventDefault();
+            cancelled.current = true;
+            setRaw('');
+            onReset();
           }}
           onFocus={(e) => { cancelled.current = false; setFocused(true); e.currentTarget.select(); }}
           onBlur={(event) => {

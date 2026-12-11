@@ -6,15 +6,20 @@ const motion = readFileSync(new URL('./ClipMotionSection.tsx', import.meta.url),
 const panel = readFileSync(new URL('./effects/EffectChainPanel.tsx', import.meta.url), 'utf8');
 const card = readFileSync(new URL('./effects/EffectCard.tsx', import.meta.url), 'utf8');
 const paramControl = readFileSync(new URL('./effects/EffectParamControl.tsx', import.meta.url), 'utf8');
+const diamond = readFileSync(new URL('./KeyframeDiamond.tsx', import.meta.url), 'utf8');
+const inspector = readFileSync(new URL('./FilmInspector.tsx', import.meta.url), 'utf8');
 const project = readFileSync(new URL('./ProjectView.tsx', import.meta.url), 'utf8');
 
 test('transform fields read the unified motion channels and write a diamond at the playhead', () => {
-  assert.match(motion, /motionChannels\(host\.clip, host\.keyframes\)/);
-  assert.match(motion, /channelValueAt\(channel, host\.timeSecs, host\.clip\)/);
-  assert.match(motion, /data-transform-keyframe=/);
-  assert.match(motion, /<Diamond/);
-  assert.match(motion, /host\.commitKeyframe/);
-  assert.match(motion, /setKeyframeSelection/);
+  /* the parameter rows own the diamonds now (the motion section's duplicate fields are gone) */
+  assert.doesNotMatch(motion, /motionChannels\(/);
+  assert.match(inspector, /motionChannels\(clip, keyframes\.keyframes\)/);
+  assert.match(inspector, /channelValueAt\(channel, at, clip\)/);
+  assert.match(inspector, /<KeyframeDiamond/);
+  assert.match(diamond, /data-param-keyframe=/);
+  assert.match(diamond, /<Diamond/);
+  assert.match(diamond, /commit\(\{ \.\.\.\(channel \?\? empty\), points \}\)/);
+  assert.match(inspector, /setKeyframeSelection/);
 });
 
 test('fixed speed and volume cards expose keyframe controls through the shared bridge', () => {
@@ -27,6 +32,9 @@ test('fixed speed and volume cards expose keyframe controls through the shared b
   assert.match(panel, /actions\.commitKeyframe\?\.\(loc, \{ \.\.\.channel, points \}\)/);
   assert.match(card, /keyframes\.framesFor\?\.\(spec\.key\)/);
   assert.match(card, /keyframes\?\.valueAt\?\.\(spec\.key, keyframes\.at\)/);
+  /* the inspector's volume row uses every one of them */
+  assert.match(inspector, /volumeChannelOf\(clip\)/);
+  assert.match(inspector, /channelSecondsOf\(clip, 'source-local', host\.filmSeconds\)/);
 });
 
 test('effect and fixed panels share the selected channel instead of keeping private selections', () => {
@@ -36,10 +44,11 @@ test('effect and fixed panels share the selected channel instead of keeping priv
   assert.match(panel, /setKeyframeSelection\(\{ loc, clipId: clip\?\.id/);
 });
 
-test('ProjectView supplies the transform host and fixed-card keyframe bridge', () => {
-  assert.match(project, /clip: \{ \.\.\.\(clip as unknown as ChannelClip\), id: clip\.id \}/);
-  assert.match(project, /timeSecs: Math\.max\(0, Math\.min/);
-  assert.match(project, /commitKeyframe: \(channel\) => \{ void keyframeCommitRef\.current/);
+test('ProjectView supplies the parameter host and fixed-card keyframe bridge', () => {
+  assert.match(project, /keyframes: film\.film\?\.keyframes/);
+  assert.match(project, /filmSeconds: timeMs \/ 1000/);
+  assert.match(project, /keyframeCommitRef\.current\(block, channel\)/);
+  assert.match(project, /paramKeyframes=\{paramKeyframes\}/);
   assert.match(project, /keyframeClip: \(loc\) =>/);
   assert.match(project, /commitKeyframe: \(loc, channel\) =>/);
   assert.match(project, /commitKeyframeChannel\(block, channel\)\.then\(\(err\) => \{ if \(err\) toast\.showError\(err\); \}\)/);
@@ -48,9 +57,10 @@ test('ProjectView supplies the transform host and fixed-card keyframe bridge', (
 });
 
 test('the animation switch is wired on the inspector, the parameter and the effect card', () => {
-  /* a motion field has a switch only once it has frames: it turns the channel off and on, points untouched */
-  assert.match(motion, /data-transform-switch=/);
-  assert.match(motion, /host\.commitKeyframe\(\{ \.\.\.channel, enabled: channel\.enabled === false \}\)/);
+  /* a parameter row has one icon: its switch is in the diamond's right-click menu, points untouched */
+  assert.doesNotMatch(motion, /data-transform-switch=/);
+  assert.match(diamond, /param-keyframe-switch/);
+  assert.match(inspector, /\{ \.\.\.channel, enabled: channel\.enabled === false \}/);
   /* a parameter's switch writes through the panel: one edit, frames kept */
   assert.match(paramControl, /data-fx-animation=/);
   assert.match(paramControl, /keyframe\.onEnabledChange/);

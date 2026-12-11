@@ -1399,6 +1399,14 @@ export const ko: Words = {
     },
   },
   inspector: {
+    /* 매개변수 행 끝의 다이아몬드 */
+    paramKeyframe: {
+      clearTitle: "이 매개변수의 애니메이션을 지울까요?",
+      clearAsk: "이 매개변수의 모든 키프레임이 사라지며, 실행 취소로 되돌릴 수 있습니다.",
+      clearYes: "애니메이션 지우기",
+      keepTwo: "볼륨 곡선은 처음과 마지막 키프레임을 유지합니다. '이 매개변수의 애니메이션 지우기'로 한 번에 지울 수 있습니다",
+      sourceEnd: "재생 헤드가 소스의 마지막 프레임에 있습니다. 클립 안으로 옮긴 뒤 키프레임을 추가하세요",
+    },
     workspace: {
       categories: "속성 분류",
       source: "원본",

@@ -28,6 +28,10 @@ import {
 } from '@/lib/film';
 import type { MediaKind } from '@/lib/effects/model.ts';
 import { useT } from '@/i18n';
+import { channelSecondsOf, channelValueAt, filmSecondsOf, motionChannels, volumeChannelOf, type KeyframeChannel } from '@/lib/keyframe-model';
+import { setKeyframeSelection } from '@/lib/keyframe-selection';
+import { firstVolumePoints, volumeTailBlocked } from '@/lib/param-keyframe';
+import { KeyframeDiamond, type ParamKeyframeHost } from './KeyframeDiamond';
 import { groupDragged, wrapDeg, type GroupDrag } from '@/lib/stage-gesture';
 import {
   compactScale, isSvgTextTag, scalePair, sourceLocBare,
@@ -232,6 +236,7 @@ export const FilmInspector = React.memo(function FilmInspector({
   pictures,
   layerProps,
   playheadMs,
+  paramKeyframes,
 }: {
   element: StageElement | null;
   /** The clips selected on the timeline. A layer picked on the picture wins: one selection at a time. */
@@ -339,6 +344,11 @@ export const FilmInspector = React.memo(function FilmInspector({
   pictures?: StagePictureActions;
   /** A layer made a property of its clip (◇ beside its words, its picture, its showing). */
   layerProps?: LayerPropsActions;
+  /**
+   * The film's keyframes for the parameter rows' diamonds: the clip behind a location, the film's `@keyframes`, the
+   * playhead and one undoable write. Absent: the rows show their numbers alone (no diamond).
+   */
+  paramKeyframes?: ParamKeyframeHost;
 }) {
   const t = useT();
   useCommitBeforeLeaving();
@@ -398,6 +408,7 @@ export const FilmInspector = React.memo(function FilmInspector({
             {...(onEditMask ? { onEditMask } : {})}
             {...(maskAsk && maskAsk.clipLoc === clip.loc ? { maskAsk } : {})}
             {...(onMaskAsked ? { onMaskAsked } : {})}
+            {...(paramKeyframes ? { paramKeyframes } : {})}
             badges={film?.badges}
             stage={stageSize}
             {...(playheadMs != null ? { playheadMs } : {})}
@@ -785,6 +796,10 @@ function ImageSourceSection({ src, fallbackSrc, pictures, onCommit, t }: {
     </Section>
   );
 }
+
+/** A layer's `anim` keys: the old per-layer editor, kept as a debug entry (its section and tests stay); the parameter
+ *  rows' diamonds are the way this is edited now. */
+const SHOW_ANIM_KEYS = false;
 
 /** `anim` keys, one channel at a time: add / delete a `[seconds, value]` pair, keep the rest exactly as it was. */
 function AnimKeysSection({ anim, onCommit, t }: {
@@ -1480,11 +1495,13 @@ function LayerPanel({
             onCommit={(path) => { void commitOverride({ src: path }); }}
             t={t}
           />
-          <AnimKeysSection
-            anim={editableOverride.anim}
-            onCommit={(next) => { void commitOverride({ anim: next }); }}
-            t={t}
-          />
+          {SHOW_ANIM_KEYS ? (
+            <AnimKeysSection
+              anim={editableOverride.anim}
+              onCommit={(next) => { void commitOverride({ anim: next }); }}
+              t={t}
+            />
+          ) : null}
           <ElementAttributesSection
             attrs={element.attrs}
             overrideAttrs={editableOverride.attrs}
@@ -1805,9 +1822,11 @@ function clipsLook(
  */
 function ClipPanel({
   block, onMain, speedFloor, geometry, stage, onEdit, onPreviewClip, onPreviewRemap, pageChangesOf, replaceEntries, templateSection, motionSection, clipLookOf, onPreviewLook, fxClipOf, fxActions, onStartCrop, onEditMask, maskAsk,
-  onMaskAsked, fades, propsHostOf, playheadMs, transitions,
+  onMaskAsked, fades, propsHostOf, playheadMs, transitions, paramKeyframes,
 }: {
   fades?: ReadonlyMap<string, FadeMs>;
+  /** The film's channels (a clip's keyframes, the playhead, one undoable write), for the parameter rows' diamonds. */
+  paramKeyframes?: ParamKeyframeHost;
   propsHostOf?: (block: TimelineBlock) => PropsHost | null;
   /** Every transition on the film (M2-3's `transitionsOf`), for the catalogue's transitions group. Read only. */
   transitions?: readonly EditPointTransition[];
@@ -1923,6 +1942,8 @@ function ClipPanel({
               value={clipTransform(block, own, stage)}
               onCommit={commit}
               {...(onPreviewClip ? { onPreview: (patch: Partial<MgTransform> | null) => onPreviewClip(loc!, patch) } : {})}
+              {...(paramKeyframes ? { keyframes: paramKeyframes } : {})}
+              lengthSecs={(block.endMs - block.startMs) / 1000}
             />
           ) : null}
           {/* the fades right under the place: used on most clips */}
@@ -1986,7 +2007,10 @@ function ClipPanel({
           {block.anchor?.move || block.anchor?.resize === 'end' ? <TimingSection t={t} block={block} onMain={onMain} {...(speedFloor != null ? { speedFloor } : {})} {...(playheadMs != null ? { playheadMs } : {})} commit={commit} {...(onPreviewRemap ? { onPreviewRemap } : {})} /> : null}
           {blockHasVolume(block) ? (
             <Section id="sound" title={t('inspector.sound')}>
-              <VolumeField value={linearVolumeOf(block)} t={t} onCommit={(apply) => commit(volumeEdits([block], apply))} />
+              <VolumeField value={linearVolumeOf(block)} t={t} onCommit={(apply) => commit(volumeEdits([block], apply))}
+                diamond={paramKeyframes && loc ? (
+                  <VolumeKeyframeDiamond block={block} loc={loc} t={t} host={paramKeyframes} lengthSecs={(block.endMs - block.startMs) / 1000} />
+                ) : null} />
               {blockHasAudioFx(block) ? <AudioFxChain block={block} commit={commit} disabled={!editable} /> : null}
             </Section>
           ) : null}
@@ -2556,8 +2580,14 @@ function SourceBar({ t, block, timecode, onSlip, onCommit, maxDurSec }: {
 }
 
 /** Volume: dB (0 = as is) on a slider, as the ear hears it; adjusted by ear, so dragging beats typing. */
-function VolumeField({ value, onCommit, t }: { value: number | Mixed; onCommit: (apply: FieldApply) => void; t: T }) {
-  return (
+function VolumeField({ value, onCommit, t, diamond }: {
+  value: number | Mixed;
+  onCommit: (apply: FieldApply) => void;
+  t: T;
+  /** The row's keyframe diamond, when the panel has the film's channels. */
+  diamond?: React.ReactNode;
+}) {
+  const slider = (
     <SliderField
       label={t('inspector.gainDb')}
       value={value === MIXED ? MIXED : volumeToDb(value)}
@@ -2568,6 +2598,55 @@ function VolumeField({ value, onCommit, t }: { value: number | Mixed; onCommit: 
       unit="dB"
       fieldWidth={72}
       onCommit={(_, apply) => onCommit(apply)}
+    />
+  );
+  if (!diamond) return slider;
+  return (
+    <div className="flex items-center gap-1">
+      <div className="min-w-0 flex-1">{slider}</div>
+      {diamond}
+    </div>
+  );
+}
+
+/**
+ * The volume row's diamond: a sound's keyframed loudness (`volumeCurve`) on its source clock. The format keeps its
+ * first point at the source's start and its last strictly before the source ends, so the first press pins the level
+ * now at the start and the last frame of the source cannot take one.
+ */
+function VolumeKeyframeDiamond({ block, loc, t, host, lengthSecs }: {
+  block: TimelineBlock;
+  loc: string;
+  t: T;
+  host: ParamKeyframeHost;
+  lengthSecs: number;
+}) {
+  const fps = useTimecodeFps();
+  const clip = host.clipOf(loc);
+  if (!clip) return null;
+  const time = clip.time ?? [];
+  const sourceLength = time.length === 2 && Number.isFinite(time[0]!) && Number.isFinite(time[1]!)
+    ? Math.max(0, time[1]! - time[0]!) : lengthSecs;
+  const end = sourceLength > 0 ? sourceLength : lengthSecs;
+  const channel = volumeChannelOf(clip);
+  const atSource = channelSecondsOf(clip, 'source-local', host.filmSeconds);
+  const at = Math.max(0, Math.min(atSource, Math.max(0, end - 0.001)));
+  const gainDb = volumeToDb(linearVolumeOf(block));
+  return (
+    <KeyframeDiamond
+      channel={channel}
+      empty={{ clipId: clip.id ?? '', kind: 'volume', key: 'gainDb', label: 'volume', min: VOLUME_DB_MIN, max: VOLUME_DB_MAX, unit: 'dB', clock: 'source-local', points: [] }}
+      value={channel ? channelValueAt(channel, at, clip) : gainDb}
+      at={at}
+      firstPoints={(pointAt, value) => firstVolumePoints(pointAt, value, end)}
+      minPoints={2}
+      {...(volumeTailBlocked(atSource, end, fps) ? { disabledReason: t('inspector.paramKeyframe.sourceEnd') } : {})}
+      commit={(next) => host.commit(loc, next)}
+      onSelect={(pointAt) => setKeyframeSelection({
+        loc, clipId: clip.id ?? '', key: 'gainDb', ...(pointAt != null ? { at: pointAt } : {}),
+      })}
+      onSeek={(sourceAt) => host.seek?.(filmSecondsOf(clip, 'source-local', sourceAt))}
+      {...(channel ? { onClear: () => host.clear?.(loc, channel) } : {})}
     />
   );
 }
@@ -2865,9 +2944,14 @@ function TransitionPanel({ t, pick }: { t: T; pick: TransitionPick }) {
  * proportions while locked (typing one sets the other, and the box is written with its width alone); unlocked, a
  * video or still gets a box of its own proportions (its CSS fits or crops the picture in it). A page always shows
  * whole, so its box keeps its proportions.
+ *
+ * Each of the five rows ends in a keyframe diamond (`KeyframeDiamond`): with a channel under it, a typed number writes
+ * the keyframe at the playhead (or makes one there) instead of the static box, and the value shown is the animated one.
+ * A double-click puts the row back to its untouched value. W and H are one `scale` channel (the box scales both ways),
+ * converted with the same numbers the static fields use — the keyframe layer keeps no coordinates of its own.
  */
 function ClipPositionSection({
-  t, loc, page, own, placed, value, geometry, onCommit, onPreview,
+  t, loc, page, own, placed, value, geometry, onCommit, onPreview, keyframes, lengthSecs,
 }: {
   t: T;
   loc: string;
@@ -2880,6 +2964,10 @@ function ClipPositionSection({
   onCommit: (edits: ClipEdit[]) => void;
   /** The picture follows a dragged number; letting go / Enter writes (the same feel as a layer's fields). */
   onPreview?: (patch: Partial<MgTransform> | null) => void;
+  /** The film's channels, when the panel has them: the five rows each get a keyframe diamond. */
+  keyframes?: ParamKeyframeHost;
+  /** The clip's length, in seconds: a keyframe lands inside it. */
+  lengthSecs?: number;
 }) {
   const [locked, setLocked] = React.useState(true);
   const lockedNow = page || locked;
@@ -2916,6 +3004,64 @@ function ClipPositionSection({
     if ((part.x ?? value.x) === value.x && (part.y ?? value.y) === value.y) return;
     patch(part);
   };
+  /* ── keyframes: the playhead on the clip's own clock, and the channels the five rows write ── */
+  const clip = keyframes?.clipOf(loc) ?? null;
+  const channels = clip && keyframes ? motionChannels(clip, keyframes.keyframes) : [];
+  const playhead = clip && keyframes ? channelSecondsOf(clip, 'clip', keyframes.filmSeconds) : 0;
+  const at = Math.max(0, Math.min(playhead, lengthSecs ?? playhead));
+  const channelOf = (key: string) => channels.find((channel) => channel.key === key) ?? null;
+  /** What the channel drives at the playhead, or `rest` when it is off or absent. */
+  const driven = (channel: KeyframeChannel | null, rest: number) =>
+    channel && channel.enabled !== false && clip ? channelValueAt(channel, at, clip) : rest;
+  /** A typed number on a keyed row: the point at the playhead (made there if it is elsewhere). */
+  const writePoint = (channel: KeyframeChannel, next: number) => {
+    if (!keyframes) return;
+    const points = [...channel.points].filter((point) => Math.abs(point.at - at) > 0.001);
+    points.push({ at, value: next });
+    points.sort((a, b) => a.at - b.at);
+    keyframes.commit(loc, { ...channel, points });
+    setKeyframeSelection({ loc, clipId: channel.clipId, key: channel.key, at });
+  };
+  const xChannel = channelOf('translate.x');
+  const yChannel = channelOf('translate.y');
+  const scaleChannel = channelOf('scale');
+  const rotateChannel = channelOf('rotate');
+  const x = geometry.x + driven(xChannel, 0);
+  const y = geometry.y + driven(yChannel, 0);
+  const scale = driven(scaleChannel, 1);
+  const writeX = (n: number) => (xChannel ? writePoint(xChannel, n - geometry.x) : patch(xPart(n)));
+  const writeY = (n: number) => (yChannel ? writePoint(yChannel, n - geometry.y) : patch(yPart(n)));
+  const writeW = (n: number) => (scaleChannel ? writePoint(scaleChannel, n / (geometry.w || 1)) : patch(sizePart('w', n)));
+  const writeH = (n: number) => (scaleChannel ? writePoint(scaleChannel, n / (geometry.h || 1)) : patch(sizePart('h', n)));
+  const writeRotate = (n: number) => (rotateChannel ? writePoint(rotateChannel, n - value.rotate) : patch({ rotate: wrapDeg(n) }));
+  /** A keyframe row: the field, then the diamond (and the lock beside W when the box has one). */
+  const diamond = (key: string, rest: number, label: string, min: number, max: number, unit: string) => {
+    if (!keyframes || !clip) return null;
+    const channel = channelOf(key);
+    return (
+      <KeyframeDiamond
+        channel={channel}
+        empty={{ clipId: clip.id ?? '', kind: 'transform', key, label, min, max, unit, clock: 'clip', points: [] }}
+        value={driven(channel, rest)}
+        at={at}
+        commit={(next) => keyframes.commit(loc, next)}
+        onSelect={(pointAt) => setKeyframeSelection({
+          loc, clipId: clip.id ?? '', key, ...(pointAt != null ? { at: pointAt } : {}),
+        })}
+        onSeek={(channelAt) => keyframes.seek?.(filmSecondsOf(clip, 'clip', channelAt))}
+        {...(channel ? {
+          onToggle: () => keyframes.commit(loc, { ...channel, enabled: channel.enabled === false }),
+          onClear: () => keyframes.commit(loc, { ...channel, points: [] }),
+        } : {})}
+      />
+    );
+  };
+  const row = (field: React.ReactNode, key: string, rest: number, label: string, min: number, max: number, unit: string) => (
+    <div className="flex items-center gap-1">
+      <div className="min-w-0 flex-1">{field}</div>
+      {diamond(key, rest, label, min, max, unit)}
+    </div>
+  );
   return (
     <Section
       id="position"
@@ -2927,19 +3073,44 @@ function ClipPositionSection({
       ) : null}
     >
       <AlignBar t={t} onAlign={alignTo} />
-      <Row>
-        <NumField label={t('inspector.x')} prefix="X" value={geometry.x} min={-COORD_LIMIT} max={COORD_LIMIT} ctx={{ percent: stageW }} {...bind(xPart)} />
-        <NumField label={t('inspector.y')} prefix="Y" value={geometry.y} min={-COORD_LIMIT} max={COORD_LIMIT} ctx={{ percent: stageH }} {...bind(yPart)} />
-      </Row>
-      <div className="grid grid-cols-[1fr_1fr_24px] items-center gap-1.5">
-        <NumField label={t('inspector.width')} prefix="W" value={geometry.w} min={1} max={COORD_LIMIT} ctx={{ percent: stageW }} {...bind((w) => sizePart('w', w))} />
-        <NumField label={t('inspector.height')} prefix="H" value={geometry.h} min={1} max={COORD_LIMIT} ctx={{ percent: stageH }} {...bind((h) => sizePart('h', h))} />
+      {row(
+        <NumField label={t('inspector.x')} prefix="X" value={x} min={-COORD_LIMIT} max={COORD_LIMIT} ctx={{ percent: stageW }}
+          {...(xChannel ? { onCommit: writeX, onReset: () => writeX(0) } : {
+            ...bind(xPart), onReset: () => writeX(0),
+          })} />,
+        'translate.x', 0, 'translate x', -10_000, 10_000, 'px',
+      )}
+      {row(
+        <NumField label={t('inspector.y')} prefix="Y" value={y} min={-COORD_LIMIT} max={COORD_LIMIT} ctx={{ percent: stageH }}
+          {...(yChannel ? { onCommit: writeY, onReset: () => writeY(0) } : {
+            ...bind(yPart), onReset: () => writeY(0),
+          })} />,
+        'translate.y', 0, 'translate y', -10_000, 10_000, 'px',
+      )}
+      <div className="flex items-center gap-1">
+        <div className="min-w-0 flex-1">
+          <NumField label={t('inspector.width')} prefix="W" value={geometry.w * scale} min={1} max={COORD_LIMIT} ctx={{ percent: stageW }}
+            {...(scaleChannel ? { onCommit: writeW, onReset: () => writePoint(scaleChannel, 1) } : {
+              ...bind((w) => sizePart('w', w)), onReset: () => writeW(own.w),
+            })} />
+        </div>
         <LockToggle t={t} locked={lockedNow} {...(page ? {} : { onChange: setLocked })} />
+        {diamond('scale', 1, 'scale', 0, 10, '')}
       </div>
-      <Row>
-        <NumField label={t('inspector.rotate')} prefix={<RotateGlyph />} value={value.rotate} unit="°" {...bind((rotate) => ({ rotate: wrapDeg(rotate) }))} />
-        <span />
-      </Row>
+      {row(
+        <NumField label={t('inspector.height')} prefix="H" value={geometry.h * scale} min={1} max={COORD_LIMIT} ctx={{ percent: stageH }}
+          {...(scaleChannel ? { onCommit: writeH, onReset: () => writePoint(scaleChannel, 1) } : {
+            ...bind((h) => sizePart('h', h)), onReset: () => writeH(own.h),
+          })} />,
+        'scale', 1, 'scale', 0, 10, '',
+      )}
+      {row(
+        <NumField label={t('inspector.rotate')} prefix={<RotateGlyph />} value={value.rotate + driven(rotateChannel, 0)} unit="°"
+          {...(rotateChannel ? { onCommit: writeRotate, onReset: () => writePoint(rotateChannel, 0) } : {
+            ...bind((rotate) => ({ rotate: wrapDeg(rotate) })), onReset: () => writeRotate(0),
+          })} />,
+        'rotate', 0, 'rotate', -3600, 3600, 'deg',
+      )}
     </Section>
   );
 }
