@@ -9,13 +9,15 @@
  *
  * The exclusions therefore are film-doc's own: an authored fade (an explicit `[0, 0]` included), a cut motion
  * (`motion-cut-in/out-*`), a clip wholly inside the one before it, an overlap under 200 ms, and a chain of overlaps
- * where the middle clip fades out into the next while it fades in from the last.
+ * where the middle clip fades out into the next while it fades in from the last. A pair that wrote a fade on both
+ * sides is the other way round: the runtime leaves it alone, and the ramps are the editor's own (`manual`) — they stay
+ * drawn, so the hands that shape them do not vanish under the pointer.
  *
  * Rows of one film track are grouped: the timeline splits overlapping clips into extra rows, but the runtime still
  * crossfades them on their track. Pure: no DOM, no React, no writes.
  */
 import { autoCrossfadeFades, effectiveFades } from '../../../../src/film-doc.mjs';
-import type { FadeMs } from './clip-fade.ts';
+import { fadeEdits, fadeFromPointer, type FadeEdge, type FadeMs } from './clip-fade.ts';
 import { CROSSFADE_MIN_MS } from './crossfade-place.ts';
 
 /** What the selector needs of one drawn clip. */
@@ -64,6 +66,20 @@ export interface TrackCrossfade {
   inMs: number;
   /** The fade-out the outgoing clip plays with, fitted to its length (ms). */
   outMs: number;
+  /** Both sides wrote a non-zero fade here: the editor's crossfade, not the runtime's bare overlap. */
+  manual: boolean;
+  /* The two clips' places and authored fades (ms): a ramp handle sits where its authored fade ends, and a drag writes
+     both sides from them. */
+  aStartMs: number;
+  aEndMs: number;
+  /** The outgoing clip's authored fades: its in one is the other edge, kept while the out one is dragged. */
+  aInMs: number;
+  aOutMs: number;
+  bStartMs: number;
+  bEndMs: number;
+  /** The incoming clip's authored fades: its out one is the other edge, kept while the in one is dragged. */
+  bInMs: number;
+  bOutMs: number;
 }
 
 interface Group {
@@ -113,15 +129,24 @@ export function trackCrossfades(
     /* the overlaps themselves (which pair, where): the same rule's automatic fades, read again for the drawing */
     const auto = autoCrossfadeFades(clips, minMs / 1000);
     for (let i = 1; i < live.length; i++) {
-      const fade = auto[i];
-      /* only the incoming side of a pair carries the fade-in; the outgoing side gets the same overlap as a fade-out */
-      if (!fade || !(fade[0] > 0)) continue;
       const after = live[i]!;
       /* the earlier clip it is faded with: the nearest one that reaches into it, film-doc's own partner rule */
       let j = -1;
       for (let k = i - 1; k >= 0; k--) if (live[k]!.endMs > after.startMs) { j = k; break; }
       if (j < 0) continue;
       const before = live[j]!;
+      /* a clip wholly inside the one before it is a layer, not a transition */
+      if (after.endMs < before.endMs) continue;
+      const fade = auto[i];
+      /* the authored fades at the overlap: a side that wrote one is left to the editor, not to film-doc's rule */
+      const aFade = fades?.get(before.clipId!) ?? [0, 0];
+      const bFade = fades?.get(after.clipId!) ?? [0, 0];
+      const [aInMs, aOutMs] = [aFade[0], aFade[1]];
+      const [bInMs, bOutMs] = [bFade[0], bFade[1]];
+      const automatic = Boolean(fade && fade[0] > 0);
+      /* both sides wrote their fade: the crossfade is the editor's own, and keeps its ramps and hands */
+      const manual = !automatic && aOutMs > 0 && bInMs > 0 && !clips[j]!.motion && !clips[i]!.motion;
+      if (!automatic && !manual) continue;
       const startMs = Math.max(before.startMs, after.startMs);
       const endMs = Math.min(before.endMs, after.endMs);
       out.push({
@@ -135,8 +160,70 @@ export function trackCrossfades(
         fadeMs: endMs - startMs,
         inMs: Math.round((effective[i] ?? [0, 0])[0] * 1000),
         outMs: Math.round((effective[j] ?? [0, 0])[1] * 1000),
+        manual: aOutMs > 0 || bInMs > 0,
+        aStartMs: before.startMs,
+        aEndMs: before.endMs,
+        aInMs,
+        aOutMs,
+        bStartMs: after.startMs,
+        bEndMs: after.endMs,
+        bInMs,
+        bOutMs,
       });
     }
   }
   return out.sort((x, y) => (x.track ?? 0) - (y.track ?? 0) || x.startMs - y.startMs);
+}
+
+/** The narrowest overlap, px, that still has room for the two ramp handles (below it the clips' own fade dots do). */
+export const RAMP_HANDLE_MIN_PX = 26;
+
+/**
+ * Where a crossfade's two ramp handles sit, px from the row's left: the outgoing one where its authored fade-out
+ * ends, the incoming one where its fade-in does (a bare overlap: its two ends). None when the overlap is too narrow
+ * to hit, or when an authored transition mark already owns the pair (two draggable targets side by side is one too
+ * many).
+ */
+export function rampHandlesOf(
+  crossfade: TrackCrossfade,
+  pxPerMs: number,
+  opts: { marked?: boolean } = {},
+): { edge: FadeEdge; x: number }[] {
+  if (opts.marked || !(pxPerMs > 0)) return [];
+  if ((crossfade.endMs - crossfade.startMs) * pxPerMs < RAMP_HANDLE_MIN_PX) return [];
+  return [
+    { edge: 'out', x: (crossfade.aEndMs - crossfade.aOutMs) * pxPerMs },
+    { edge: 'in', x: (crossfade.bStartMs + crossfade.bInMs) * pxPerMs },
+  ];
+}
+
+/** The fade both sides get when a ramp handle is dragged to `pointerMs`, on the frame grid and fitted to its clip. */
+export function rampMsAt(crossfade: TrackCrossfade, edge: FadeEdge, pointerMs: number, frameMs: number): number {
+  const dragged = edge === 'out'
+    ? { startMs: crossfade.aStartMs, endMs: crossfade.aEndMs, other: crossfade.aInMs }
+    : { startMs: crossfade.bStartMs, endMs: crossfade.bEndMs, other: crossfade.bOutMs };
+  return fadeFromPointer(edge, pointerMs, dragged, dragged.other, frameMs);
+}
+
+/**
+ * The fades a ramp handle dragged to `pointerMs` writes: the outgoing clip's fade-out and the incoming clip's
+ * fade-in, both the same length, each fitted to its clip and keeping its other edge (one edit each, in one op —
+ * `fadeOp`). Dragged back to its end (or start) the length is 0 and `fadeEdits` drops both entries (`value: null`):
+ * the overlap is the runtime's bare crossfade again, and its ramps stay drawn.
+ */
+export function rampFadeEdits(
+  crossfade: TrackCrossfade,
+  edge: FadeEdge,
+  pointerMs: number,
+  frameMs: number,
+): { clip: string; prop: 'fade'; value: [number, number] | null }[] {
+  const ms = rampMsAt(crossfade, edge, pointerMs, frameMs);
+  return [
+    ...fadeEdits('out', ms, {
+      id: crossfade.a, startMs: crossfade.aStartMs, endMs: crossfade.aEndMs, fade: [crossfade.aInMs, crossfade.aOutMs],
+    }),
+    ...fadeEdits('in', ms, {
+      id: crossfade.b, startMs: crossfade.bStartMs, endMs: crossfade.bEndMs, fade: [crossfade.bInMs, crossfade.bOutMs],
+    }),
+  ];
 }

@@ -210,7 +210,7 @@ import { KeyframeTrack } from './KeyframeTrack';
 import { ClipCurveOverlay } from './ClipCurveOverlay';
 import { CrossfadeOverlay } from './CrossfadeOverlay';
 import { CURVE_EDIT_TRACK_H, clipCurveChannel } from '@/lib/clip-curve';
-import type { TrackCrossfade } from '@/lib/crossfade-view';
+import { rampFadeEdits, rampMsAt, type TrackCrossfade } from '@/lib/crossfade-view';
 import { volumeCurveEdit } from '@/lib/volume-curve-overlay';
 import { MarkerGlyph } from './TimelineMarkers';
 import { RecordButton, type RecordButtonProps } from './RecordButton';
@@ -219,7 +219,7 @@ import { clipAtPoint, markReplaceTarget } from './replace-drop';
 import { Tooltip } from './Tooltip';
 import { Toast, useToast } from './Toast';
 import { useBlockDrag, type GestureTip } from './useBlockDrag';
-import { defaultFadeEdits, fadeEdits, fadeFromPointer, fadeHandleX, type FadeEdge, type FadeMs } from '@/lib/clip-fade';
+import { defaultFadeEdits, fadeEdits, fadeFromPointer, fadeHandleX, fadeOp, type FadeEdge, type FadeMs } from '@/lib/clip-fade';
 import { waveWindowMs } from '@/lib/wave-window';
 import { canChangeSpeed, roundSpeed } from '@/lib/clip-speed';
 import { canDetachAudio, hasSoundToDetach, hasVolume, volumeAfterDb, volumeAtLineY, volumeEdit, volumeGroupEdits, volumeLineY, volumeOf, volumeText } from '@/lib/clip-volume';
@@ -4103,6 +4103,44 @@ const headElements = React.useMemo(() => new Map<string, { pose: string; node: R
     window.addEventListener('pointercancel', up);
   }, [onEditOps, pickForTrim, tracks, withLinked, fps, dropMsAtClientX]);
 
+  /* ── crossfade ramps: the two hands on a same-track overlap's ramps (lib/crossfade-view, CrossfadeOverlay) ── */
+  /** A ramp in hand: the crossfade's key, which ramp, and the fade both sides get while the hand is on it. */
+  const [rampDrag, setRampDrag] = React.useState<{ key: string; edge: FadeEdge; ms: number } | null>(null);
+  /**
+   * A ramp handle pressed: dragged inward both clips' fades at the overlap grow (the outgoing one's out, the incoming
+   * one's in), on release written together in one step; dragged back to its end they are dropped, and the overlap is
+   * the runtime's bare crossfade again (its ramps stay drawn).
+   */
+  const startCrossfadeRamp = React.useCallback((e: React.PointerEvent, crossfade: TrackCrossfade, edge: FadeEdge) => {
+    e.stopPropagation();
+    if (e.button !== 0 || !onEditOps) return;
+    e.preventDefault();
+    const frame = frameMs(1, fps);
+    let ms = edge === 'out' ? crossfade.aOutMs : crossfade.bInMs;
+    let x = e.clientX;
+    setRampDrag({ key: crossfade.key, edge, ms });
+    let moved = false;
+    const move = (ev: PointerEvent) => {
+      if (!moved && Math.abs(ev.clientX - e.clientX) < 3) return;
+      moved = true;
+      x = ev.clientX;
+      ms = rampMsAt(crossfade, edge, dropMsAtClientX(x), frame);
+      setRampDrag({ key: crossfade.key, edge, ms });
+    };
+    const up = () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      window.removeEventListener('pointercancel', up);
+      setRampDrag(null);
+      if (!moved) return;
+      const op = fadeOp(rampFadeEdits(crossfade, edge, dropMsAtClientX(x), frame));
+      if (op) void onEditOps([op], 'history.stepFade').then((err) => { if (err) setDropError(err); });
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+    window.addEventListener('pointercancel', up);
+  }, [onEditOps, fps, dropMsAtClientX]);
+
   /* ── volume: the line across the sound of the clip under the pointer, dragged up or down (lib/clip-volume) ── */
   /**
    * The volume line in hand: whose, at what volume, and where along the clip the hand is (px), for its label; `group`
@@ -4314,6 +4352,8 @@ const headElements = React.useMemo(() => new Map<string, { pose: string; node: R
     disc,
     remapOn, remapEdit, remapDraft, remapPoint, previewRemap, commitRemap,
   ]);
+  /* the pairs an authored transition mark already owns: no ramp handles there (CrossfadeOverlay) */
+  const transitionKeys = React.useMemo(() => new Set((transitions ?? []).map((tr) => tr.key)), [transitions]);
   const rows = React.useMemo(() => {
     /* the clips in hand — the dragged one and the selection moving with it — all float */
     const liftingIds = drag.preview
@@ -5114,15 +5154,23 @@ const headElements = React.useMemo(() => new Map<string, { pose: string; node: R
           );
         })}
         {/* the crossfades the runtime applies on bare same-track overlaps: the ramps sit over the clips themselves,
-            after the transition marks and before anything the app draws on the row */}
+            after the transition marks and before anything the app draws on the row. In the select tool each ramp has
+            a hand (dragged to shape both fades), unless an authored transition mark already owns the pair. */}
         {near && !track.folded && !track.locked && !liftingHere && pxPerMs > 0 ? (
           <CrossfadeOverlay
-            crossfades={(crossfades ?? []).filter((crossfade) => track.blocks.some((b) => b.clipId === crossfade.on))}
+            crossfades={(crossfades ?? []).filter((crossfade) => track.blocks.some((b) => b.clipId === crossfade.on)).map((crossfade) => {
+              if (!rampDrag || rampDrag.key !== crossfade.key) return crossfade;
+              return rampDrag.edge === 'out'
+                ? { ...crossfade, aOutMs: rampDrag.ms, outMs: rampDrag.ms }
+                : { ...crossfade, bInMs: rampDrag.ms, inMs: rampDrag.ms };
+            })}
             pxPerMs={pxPerMs}
             width={trackPx}
             height={h}
             fromPx={thumbWindow.from}
             toPx={thumbWindow.to}
+            markedKeys={transitionKeys}
+            onRampDown={mode === 'select' ? startCrossfadeRamp : undefined}
           />
         ) : null}
         {/* the gap picked on this track (on its first row): ⌫ closes it, its menu works on it; nothing is drawn, only its
@@ -5156,6 +5204,7 @@ const headElements = React.useMemo(() => new Map<string, { pose: string; node: R
     openBlockMenu, openLaneMenu, onEditBlocks, collapseIfClick, selectOne, setSelected, clipElements, thumbWindow, view.width,
     chatClip, chatDraft, placedOf, pickForTrim, gap, withLinked, runSplit, trackOverlay,
     fadeOfBlock, fadeDrag, startFade, volumeDrag, startVolume, transitions, transitionDrag, pickedTransition, onPickTransition, onTransition, startTransitionResize, crossfades,
+    rampDrag, startCrossfadeRamp, transitionKeys,
     nearFirst, nearLast, speedOn, hoveredBlock, onEnterCompound, snap, allBlocks, onSeek, totalMs, transcribed, captionPick,
     openSources, sourceLayers, toggleSource, onAddOverlay, keyframes, keyframeClipOf, curveOwnerId, onKeyframeEdit,
   ]);

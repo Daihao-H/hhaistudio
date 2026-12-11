@@ -2,14 +2,21 @@
  * The crossfades the player actually applies, drawn over the clips of a track row: two ramps crossing over each
  * overlap (the outgoing clip's fade-out, the incoming clip's fade-in) and a faint band for the overlap itself.
  *
- * Read-only, like the curve overlay: the root takes no press at all, so move, trim, fade dots, volume, transitions
- * and the pen keep every hit they had. The ramps are sized by the effective fades (lib/crossfade-view): an authored
+ * The root takes no press at all, so move, trim, fade dots, volume, transitions and the pen keep every hit they had.
+ * The only things that do take one are the two small hot squares at the ends of the ramps (`data-crossfade-handle`),
+ * and only while `onRampDown` is given (select tool, an editable film): dragging one writes both clips' fades
+ * (lib/crossfade-view `rampFadeEdits`). The ramps are sized by the effective fades (lib/crossfade-view): an authored
  * fade stacked on the overlap shows as the longer ramp the runtime really plays, not as the bare overlap.
  */
-import type { TrackCrossfade } from '@/lib/crossfade-view';
+import { rampHandlesOf, type TrackCrossfade } from '@/lib/crossfade-view';
+import type { FadeEdge } from '@/lib/clip-fade';
+
+/** A ramp handle's hit square (px) and how far its centre sits in from the top or bottom of the row. */
+const HANDLE_PX = 12;
+const HANDLE_INSET = 5;
 
 export function CrossfadeOverlay({
-  crossfades, pxPerMs, width, height, fromPx, toPx,
+  crossfades, pxPerMs, width, height, fromPx, toPx, markedKeys, onRampDown,
 }: {
   /** The crossfades drawn on this row (already narrowed to its clips). */
   crossfades: readonly TrackCrossfade[];
@@ -21,6 +28,10 @@ export function CrossfadeOverlay({
   /** The thumbnail window, px: a crossfade wholly outside it is not drawn, as clips are not. */
   fromPx: number;
   toPx: number;
+  /** The pairs an authored transition mark already owns (its key `a|b`): no ramp handles there. */
+  markedKeys?: ReadonlySet<string>;
+  /** A ramp handle pressed; absent: the overlay is display only (no handles at all). */
+  onRampDown?: (event: React.PointerEvent, crossfade: TrackCrossfade, edge: FadeEdge) => void;
 }) {
   if (!(pxPerMs > 0) || !(height > 0) || !crossfades.length) return null;
   const shown = crossfades.filter((crossfade) => {
@@ -29,6 +40,7 @@ export function CrossfadeOverlay({
     return right >= fromPx && left <= toPx;
   });
   if (!shown.length) return null;
+  const down = onRampDown;
   return (
     <div data-crossfade-overlay="" className="pointer-events-none absolute inset-0 z-[14]">
       <svg
@@ -67,6 +79,22 @@ export function CrossfadeOverlay({
           );
         })}
       </svg>
+      {/* the two hands on the ramps: tiny squares just inside the row's top (out) and bottom (in), only on a wide
+          enough overlap and when no authored mark already sits on the pair */}
+      {down ? shown.flatMap((crossfade) => rampHandlesOf(crossfade, pxPerMs, { marked: markedKeys?.has(crossfade.key) })
+        .map(({ edge, x }) => (
+          <span key={`${crossfade.key}:${edge}`} role="presentation"
+            data-crossfade-handle={edge}
+            className="pointer-events-auto absolute z-[1] -translate-x-1/2 -translate-y-1/2 cursor-ew-resize rounded-full hover:bg-[var(--accent)]/25"
+            style={{
+              left: x,
+              top: edge === 'out' ? HANDLE_INSET : height - HANDLE_INSET,
+              width: HANDLE_PX,
+              height: HANDLE_PX,
+            }}
+            onPointerDown={(event) => down(event, crossfade, edge)}
+          />
+        ))) : null}
     </div>
   );
 }
