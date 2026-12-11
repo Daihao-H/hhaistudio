@@ -78,6 +78,7 @@ import {
 import { readTimelinePrefs, switchesOf } from '@/lib/timeline-prefs';
 import { authoredFadeMsOf, type FadeMs } from '@/lib/clip-fade';
 import { crossfadeFactsOf, type CrossfadeFacts } from '@/lib/crossfade-place';
+import { trackCrossfades } from '@/lib/crossfade-view';
 import { hasSoundToDetach, hasVolume, volumeEdit, volumeOf } from '@/lib/clip-volume';
 import { planGain } from '@/lib/voice-loudness-plan';
 import { volumeToDb } from '@/lib/loudness';
@@ -5267,6 +5268,24 @@ export function ProjectView({ projectId, onProject, onLeave }: {
   /* while an agent changes the film, a file gone is on its way: its clips wait, and the viewer says nothing of it */
   const timelineTrouble = React.useMemo(() => (agentWorking && [...mediaTrouble.values()].includes('missing')
     ? new Map([...mediaTrouble].map(([src, why]) => [src, why === 'missing' ? 'waiting' as const : why])) : mediaTrouble), [agentWorking, mediaTrouble]);
+  /* The crossfades the runtime applies now (lib/crossfade-view asks film-doc's own autoCrossfadeFades): bare same-track
+     overlaps it fades. A clip on a hidden track, turned off or whose file is gone takes no part, exactly as there. */
+  const timelineCrossfades = React.useMemo(() => trackCrossfades(
+    shownTracks.map((track) => ({
+      docIndex: track.docIndex,
+      lane: track.lane,
+      hidden: track.hidden,
+      blocks: track.blocks.map((block) => ({
+        clipId: block.clipId,
+        startMs: block.startMs,
+        endMs: block.endMs,
+        disabled: block.disabled,
+        style: block.style,
+        ...(block.src && mediaTrouble.get(block.src) === 'missing' ? { missing: true } : {}),
+      })),
+    })),
+    clipFades,
+  ), [shownTracks, clipFades, mediaTrouble]);
   /** The file of a clip under the playhead that is gone (on a track that is seen), for the viewer to say. */
   const missingHere = React.useMemo(() => {
     if (!mediaTrouble.size) return null;
@@ -6802,6 +6821,7 @@ export function ProjectView({ projectId, onProject, onLeave }: {
                     recorder={recorder}
                     onOpenMixer={workspacePage === 'audio' && mixSources.length ? () => setMixOpen(true) : undefined}
                     {...tools.timeline}
+                    crossfades={timelineCrossfades}
                     /* a file dropped on a template's clip goes in its place there, without ⇧ */
                     dropInto={(b) => templateFolderOf(b.src) != null}
                     onReplaceDrop={(b, f, atMs) => { if (structureLocked) { lockNote(); return; } if (templateFolderOf(b.src) && atMs != null) void dropOnTemplate(b, f, atMs); else tools.timeline.onReplaceDrop(b, f as never); }}

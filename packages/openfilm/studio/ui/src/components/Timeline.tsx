@@ -208,7 +208,9 @@ import { Popover } from './Popover';
 import { ClipDisc } from './clip-disc/ClipDisc';
 import { KeyframeTrack } from './KeyframeTrack';
 import { ClipCurveOverlay } from './ClipCurveOverlay';
+import { CrossfadeOverlay } from './CrossfadeOverlay';
 import { CURVE_EDIT_TRACK_H, clipCurveChannel } from '@/lib/clip-curve';
+import type { TrackCrossfade } from '@/lib/crossfade-view';
 import { volumeCurveEdit } from '@/lib/volume-curve-overlay';
 import { MarkerGlyph } from './TimelineMarkers';
 import { RecordButton, type RecordButtonProps } from './RecordButton';
@@ -1002,6 +1004,11 @@ export interface TimelineProps {
   fades?: ReadonlyMap<string, FadeMs>;
   /** The transitions the fades make (lib/transitions findTransitions): a mark over each, picked, resized, deleted. */
   transitions?: readonly FilmTransition[];
+  /**
+   * The crossfades the runtime applies on bare same-track overlaps (lib/crossfade-view): two ramps over each overlap,
+   * display only. Nothing else is drawn for them; the transition of an overlap still has its own mark.
+   */
+  crossfades?: readonly TrackCrossfade[];
   /** A transition put on a cut (the cut's menu, a clip's menu), resized or deleted. Null = done. */
   onTransition?: (ask: TransitionAsk) => Promise<string | null>;
   /** Add crossfades to every eligible adjacent cut in one edit. Null = done. */
@@ -1312,6 +1319,7 @@ export const Timeline = React.memo(function Timeline({
   dropInto,
   fades,
   transitions,
+  crossfades,
   onTransition,
   onAutomaticCrossfades,
   pickedTransition = null,
@@ -5098,6 +5106,18 @@ const headElements = React.useMemo(() => new Map<string, { pose: string; node: R
             </div>
           );
         })}
+        {/* the crossfades the runtime applies on bare same-track overlaps: the ramps sit over the clips themselves,
+            after the transition marks and before anything the app draws on the row */}
+        {near && !track.folded && !track.locked && !liftingHere && pxPerMs > 0 ? (
+          <CrossfadeOverlay
+            crossfades={(crossfades ?? []).filter((crossfade) => track.blocks.some((b) => b.clipId === crossfade.on))}
+            pxPerMs={pxPerMs}
+            width={trackPx}
+            height={h}
+            fromPx={thumbWindow.from}
+            toPx={thumbWindow.to}
+          />
+        ) : null}
         {/* the gap picked on this track (on its first row): ⌫ closes it, its menu works on it; nothing is drawn, only its
             place is kept (for automated UI checks) */}
         {near && gap && track.docIndex === gap.track && track.index === 1 ? (
@@ -5128,7 +5148,7 @@ const headElements = React.useMemo(() => new Map<string, { pose: string; node: R
     tracks, trackPx, pxPerMs, ringed, selected, drag, waveUrl, mode, msAtClientX, onSplit, clipThumbs, posters, mediaTrouble, t, libraryTitle,
     openBlockMenu, openLaneMenu, onEditBlocks, collapseIfClick, selectOne, setSelected, clipElements, thumbWindow, view.width,
     chatClip, chatDraft, placedOf, pickForTrim, gap, withLinked, runSplit, trackOverlay,
-    fadeOfBlock, fadeDrag, startFade, volumeDrag, startVolume, transitions, transitionDrag, pickedTransition, onPickTransition, onTransition, startTransitionResize,
+    fadeOfBlock, fadeDrag, startFade, volumeDrag, startVolume, transitions, transitionDrag, pickedTransition, onPickTransition, onTransition, startTransitionResize, crossfades,
     nearFirst, nearLast, speedOn, hoveredBlock, onEnterCompound, snap, allBlocks, onSeek, totalMs, transcribed, captionPick,
     openSources, sourceLayers, toggleSource, onAddOverlay, keyframes, keyframeClipOf, curveOwnerId, onKeyframeEdit,
   ]);
