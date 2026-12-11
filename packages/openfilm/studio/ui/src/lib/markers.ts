@@ -127,6 +127,40 @@ export function addMarker(list: readonly Marker[], atMs: number, clip?: ClipPlac
   return { list: [...list, added], added };
 }
 
+/**
+ * Markers for a whole list of moments of one clip's file at once (the beats a detection found): always clip markers
+ * (`{ clip, t }` of the source, so they follow the clip when it is moved or trimmed), never film seconds.
+ *
+ * A moment already marked on that clip is skipped, as is one closer to the previous kept one than `every` seconds;
+ * times that are not numbers or are negative are skipped too. The list still stops at MARKERS_MAX, and what did not
+ * fit is counted in `skipped` rather than dropped quietly.
+ */
+export function addMarkersAtSource(
+  list: readonly Marker[],
+  times: readonly number[],
+  clipId: string,
+  options: { color?: MarkerColor; every?: number } = {},
+): { list: Marker[]; added: number; skipped: number } {
+  const color = options.color ?? 'blue';
+  const asked = options.every;
+  const every = asked != null && Number.isFinite(asked) && asked > 0 ? asked : 0;
+  const out = [...list];
+  let added = 0;
+  let skipped = 0;
+  let lastKept: number | null = null;
+  for (const raw of times) {
+    const t = Math.round(Number(raw) * 1000) / 1000;
+    if (!Number.isFinite(t) || t < 0) { skipped += 1; continue; }
+    if (every > 0 && lastKept != null && t - lastKept < every) { skipped += 1; continue; }
+    if (out.some((m) => m.clip === clipId && Math.abs(m.t - t) < 0.0005)) { skipped += 1; continue; }
+    if (out.length >= MARKERS_MAX) { skipped += 1; continue; }
+    out.push({ id: markerId(out), t, clip: clipId, color });
+    added += 1;
+    lastKept = t;
+  }
+  return { list: out, added, skipped };
+}
+
 /** One marker changed: its name (empty takes it away), color, or film time. */
 export function changeMarker(list: readonly Marker[], id: string, change: { name?: string; color?: MarkerColor; t?: number }): Marker[] {
   return list.map((m) => {

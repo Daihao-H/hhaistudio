@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { addMarker, changeMarker, clipMarkerMs, markerClip, movedClipMarkerTime, nextMarker, parseMarkers, placeMarkers, removeMarker, type Marker } from './markers.ts';
+import { addMarker, addMarkersAtSource, changeMarker, clipMarkerMs, markerClip, MARKERS_MAX, movedClipMarkerTime, nextMarker, parseMarkers, placeMarkers, removeMarker, type Marker } from './markers.ts';
 import { addTimeRemapPoint, makeTimeRemap, moveTimeRemapPoint } from '../../../../src/time-remap.mjs';
 import type { TimelineBlock, TimelineTrack } from './timeline-layout';
 
@@ -123,4 +123,45 @@ test('M marks the selected clip under the playhead, else the film', () => {
   /* selected, but the playhead is elsewhere: the film */
   assert.equal(markerClip(tracks, ['b'], 1000), null);
   assert.equal(markerClip(tracks, [], 1000), null);
+});
+
+test('beats dropped on a clip are clip markers, once each, in time order', () => {
+  const { list, added, skipped } = addMarkersAtSource([], [1, 1.0001, 2, -1, Number.NaN], 'song', { color: 'orange' });
+  assert.equal(added, 2, '两处真的加上了');
+  assert.equal(skipped, 3, '重复的、负的和不是数字的都算跳过');
+  assert.deepEqual(list.map((m) => ({ clip: m.clip, t: m.t, color: m.color })), [
+    { clip: 'song', t: 1, color: 'orange' },
+    { clip: 'song', t: 2, color: 'orange' },
+  ]);
+  /* a clip marker is a moment of the file: it is drawn on the clip, never on the film */
+  assert.deepEqual(placeMarkers(list, [track(clip('song', 5000, 7000))]).map((p) => p.ms), [6000, 7000]);
+});
+
+test('a moment already marked on that clip is not marked twice', () => {
+  const was: Marker[] = [{ id: 'm1', t: 2, clip: 'song', color: 'blue' }];
+  const { list, added, skipped } = addMarkersAtSource(was, [2, 3], 'song');
+  assert.equal(added, 1);
+  assert.equal(skipped, 1);
+  assert.equal(list.length, 2);
+  /* the same moment on another clip is another marker */
+  assert.equal(addMarkersAtSource([], [2], 'other').added, 1);
+});
+
+test('the list stops at MARKERS_MAX and what did not fit is reported', () => {
+  const full: Marker[] = Array.from({ length: MARKERS_MAX }, (_, i) => ({ id: `m${i + 1}`, t: i, color: 'blue' }));
+  const none = addMarkersAtSource(full, [2000, 2001, 2002], 'song');
+  assert.equal(none.added, 0);
+  assert.equal(none.skipped, 3);
+  assert.equal(none.list.length, MARKERS_MAX);
+  const room = addMarkersAtSource(full.slice(0, MARKERS_MAX - 1), [5000, 5001], 'song');
+  assert.equal(room.added, 1);
+  assert.equal(room.skipped, 1);
+  assert.equal(room.list.length, MARKERS_MAX);
+});
+
+test('every leaves out the moments closer than it to the one before', () => {
+  const { list, added, skipped } = addMarkersAtSource([], [0, 0.2, 1, 1.2, 2], 'song', { every: 0.5 });
+  assert.equal(added, 3);
+  assert.equal(skipped, 2);
+  assert.deepEqual(list.map((m) => m.t), [0, 1, 2]);
 });

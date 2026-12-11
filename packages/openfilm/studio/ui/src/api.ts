@@ -154,6 +154,10 @@ export interface CutPreview {
   taskId: string;
   mode: 'shots' | 'breaths' | 'beats' | 'bars';
   cuts: Array<{ at: number; source: 'scene' | 'silence' | 'beat' | 'bar'; confidence?: number }>;
+  /** beats and bars: the tempo their spacing gives, 0 when there were too few beats to tell (shots and breaths: absent). */
+  bpm?: number;
+  /** The analysis stopped at the server's 600 s cap: a longer clip's later cuts are not in `cuts`. */
+  truncated?: boolean;
   elapsedMs: number;
   engine: 'ffmpeg-native';
 }
@@ -775,8 +779,11 @@ export const api = {
   /** ask the index sources again (there are none set: offline, only what is installed here) */
   aiDepsRefreshIndex: () => call<{ cachedAt: number | null; sources: string[] }>('ai/deps/refresh-index', { method: 'POST', json: {} }),
   /* ── the smart cut (方案一 组 F): where a clip can be cut by what is seen or heard in it ── */
-  /** the cut points of a clip: the server reads it with ffmpeg, nothing is written to the project */
-  aiDetectCuts: (body: { folder?: string; projectId?: string; src: string; mode: CutPreview['mode']; threshold?: number }) => call<CutPreview>(
+  /**
+   * The cut points of a clip: the server reads it with ffmpeg, nothing is written to the project.
+   * `start` and `duration` are seconds of the file itself (a clip's own trim), `every` a least gap between cuts.
+   */
+  aiDetectCuts: (body: { folder?: string; projectId?: string; src: string; mode: CutPreview['mode']; threshold?: number; start?: number; duration?: number; every?: number }) => call<CutPreview>(
     'ai/detect-cuts', { method: 'POST', json: body },
   ),
   /** cut the timeline at those points: the server's own split path, one write per cut */

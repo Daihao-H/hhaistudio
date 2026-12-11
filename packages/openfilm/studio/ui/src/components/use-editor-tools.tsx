@@ -5,7 +5,7 @@
  * here; the edits go through the page's own edit, one write and one undo step each.
  */
 import * as React from 'react';
-import { AudioLines, HardDriveUpload, Music, Replace, Scissors, Snowflake } from 'lucide-react';
+import { AudioLines, Drum, HardDriveUpload, Music, Replace, Scissors, Snowflake } from 'lucide-react';
 
 import { api, projectEvents, type Clip, type Film, type Op, type ProjectSettings } from '@/api';
 import { useT } from '@/i18n';
@@ -13,7 +13,7 @@ import { canReplace, familyOfClip, replaceClip, type ReplaceFamily, type Replace
 import { freezeSourceMs, planFreeze } from '@/lib/freeze-frame';
 import { LOUDNESS_TARGETS, measuredSpan, normalizeVolume } from '@/lib/loudness';
 import {
-  addMarker, changeMarker, markerClip, movedClipMarkerTime, nextMarker, parseMarkers, placeMarkers, removeMarker, type Marker, type PlacedMarker,
+  addMarker, addMarkersAtSource, changeMarker, markerClip, movedClipMarkerTime, nextMarker, parseMarkers, placeMarkers, removeMarker, type Marker, type PlacedMarker,
 } from '@/lib/markers';
 import type { ClipEdit } from '@/lib/film-clip-edits';
 import { historyMoved } from '@/lib/project-history';
@@ -397,6 +397,42 @@ export function useEditorTools({
     ];
   }, [media, replace, replaceFromComputer, pickFile, t]);
 
+  /* ── auto beats: the sound's tempo, dropped on the clip as markers (one write, one undo step) ── */
+  const [beatBusy, setBeatBusy] = React.useState(false);
+  const beatBusyRef = React.useRef(false);
+  const dropBeats = React.useCallback(async (block: TimelineBlock, mode: 'beats' | 'bars') => {
+    if (!block.clipId || !block.src || beatBusyRef.current) return;
+    const src = block.src.split('#')[0].trim();
+    if (!src) { toast.show(t('editorTools.autoBeatsNoSource')); return; }
+    /* the part of the file this clip plays: its own seconds, not the film's */
+    const { from, to } = measuredSpan(block);
+    const start = Math.max(0, from);
+    const duration = Math.max(0, to - start);
+    beatBusyRef.current = true;
+    setBeatBusy(true);
+    try {
+      const found = await api.aiDetectCuts({
+        projectId, src, mode,
+        ...(start > 0 ? { start } : {}),
+        ...(duration > 0 ? { duration } : {}),
+      });
+      const { list, added, skipped } = addMarkersAtSource(markersRef.current, found.cuts.map((one) => one.at), block.clipId, { color: 'orange' });
+      if (added > 0) saveMarkers(list);
+      const said = [added > 0
+        ? t('editorTools.autoBeatsAdded').replace('{n}', String(added))
+        : t('editorTools.autoBeatsNone')];
+      if (found.bpm != null && found.bpm > 0) said.push(t('editorTools.autoBeatsBpm').replace('{bpm}', String(found.bpm)));
+      if (skipped > 0) said.push(t('editorTools.autoBeatsSkipped').replace('{n}', String(skipped)));
+      if (found.truncated) said.push(t('editorTools.autoBeatsTruncated'));
+      toast.show(said.join(' · '));
+    } catch (e) {
+      toast.showError((e as Error).message);
+    } finally {
+      beatBusyRef.current = false;
+      setBeatBusy(false);
+    }
+  }, [projectId, saveMarkers, toast, t]);
+
   /** What the tools add to a clip's menu. */
   const menuExtra = React.useCallback((blocks: readonly TimelineBlock[]): ContextMenuEntry[] => {
     const out: ContextMenuEntry[] = [];
@@ -494,8 +530,21 @@ export function useEditorTools({
         ],
       });
     }
+    /* 自动踩点：听到节拍，把拍点 / 小节写成这个片段自己的标记（一次写入，一步撤销） */
+    if (one?.clipId && one.src && AUDIO_KINDS.has(one.kind)) {
+      out.push({
+        id: 'auto-beats',
+        label: t('editorTools.autoBeats'),
+        icon: <Drum size={14} />,
+        disabled: beatBusy,
+        submenu: [
+          { id: 'auto-beats:beats', label: t('editorTools.autoBeatsBeats'), onSelect: () => { void dropBeats(one, 'beats'); } },
+          { id: 'auto-beats:bars', label: t('editorTools.autoBeatsBars'), onSelect: () => { void dropBeats(one, 'bars'); } },
+        ],
+      });
+    }
     return out;
-  }, [measuring, media, normalize, freeze, replaceEntries, addMarkerHere, timeRef, t, keyHint, onMusicWorkbench, onVideoCutout, toast]);
+  }, [measuring, media, normalize, freeze, replaceEntries, addMarkerHere, timeRef, t, keyHint, onMusicWorkbench, onVideoCutout, toast, beatBusy, dropBeats]);
 
   /* ── what the timeline draws ── */
   const clipMarkersByTrack = React.useMemo(() => {
