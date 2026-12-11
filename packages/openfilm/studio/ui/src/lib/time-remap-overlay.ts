@@ -42,9 +42,9 @@ export function timeRemapBlockEligibility(
 }
 
 export function remapAtPointer(px: number, py: number, width: number, height: number, sourceLength: number, outDuration = sourceLength): { outTime: number; srcTime: number } {
-  const plotW = Math.max(1, width - REMAP_PAD_X * 2);
+  const plotW = Math.max(1, width);
   const plotH = Math.max(1, height - REMAP_PAD_Y * 2);
-  const x = Math.max(0, Math.min(plotW, px - REMAP_PAD_X));
+  const x = Math.max(0, Math.min(plotW, px));
   const y = Math.max(0, Math.min(plotH, py - REMAP_PAD_Y));
   return {
     outTime: x / plotW * finitePositive(outDuration, 1),
@@ -55,9 +55,9 @@ export function remapAtPointer(px: number, py: number, width: number, height: nu
 export function remapGeometry(remap: ClipTimeRemap, width: number, height: number, sourceLength: number, outDuration?: number): RemapGeometry {
   const source = finitePositive(sourceLength, 1);
   const duration = finitePositive(outDuration ?? timeRemapDuration(remap), source);
-  const plotW = Math.max(1, width - REMAP_PAD_X * 2);
+  const plotW = Math.max(1, width);
   const plotH = Math.max(1, height - REMAP_PAD_Y * 2);
-  const x = (outTime: number) => REMAP_PAD_X + Math.max(0, Math.min(1, outTime / duration)) * plotW;
+  const x = (outTime: number) => Math.max(0, Math.min(1, outTime / duration)) * plotW;
   const y = (srcTime: number) => REMAP_PAD_Y + (1 - Math.max(0, Math.min(1, srcTime / source))) * plotH;
   const points = remap.keyframes.map((keyframe) => ({
     id: keyframe.id,
@@ -80,7 +80,7 @@ export function remapGeometry(remap: ClipTimeRemap, width: number, height: numbe
       path += ` C ${number(c1.x)} ${number(c1.y)}, ${number(c2.x)} ${number(c2.y)}, ${number(right.x)} ${number(right.y)}`;
     }
   }
-  return { path, points, duration, plot: { left: REMAP_PAD_X, top: REMAP_PAD_Y, width: plotW, height: plotH } };
+  return { path, points, duration, plot: { left: 0, top: REMAP_PAD_Y, width: plotW, height: plotH } };
 }
 
 export function nearestRemapPoint(points: readonly RemapGeometryPoint[], x: number, y: number, radius = 10): RemapPointHit | null {

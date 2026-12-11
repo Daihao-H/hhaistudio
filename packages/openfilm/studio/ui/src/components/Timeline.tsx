@@ -3831,6 +3831,7 @@ const headElements = React.useMemo(() => new Map<string, { pose: string; node: R
   const remapEditRef = React.useRef(remapEdit);
   const remapDraftRef = React.useRef(remapDraft);
   const remapDraggingRef = React.useRef(false);
+  const [remapDragging, setRemapDragging] = React.useState(false);
   remapEditRef.current = remapEdit;
   remapDraftRef.current = remapDraft;
   const remapOn = remapEdit != null && selected.includes(remapEdit.blockId);
@@ -3838,6 +3839,7 @@ const headElements = React.useMemo(() => new Map<string, { pose: string; node: R
     const current = remapEditRef.current;
     remapEditRef.current = null;
     remapDraggingRef.current = false;
+    setRemapDragging(false);
     setRemapEdit(null);
     setRemapDraft(null);
     setRemapPoint(null);
@@ -3859,7 +3861,7 @@ const headElements = React.useMemo(() => new Map<string, { pose: string; node: R
       clipId: block.clipId,
     };
     const docIndex = tracks.find((track) => track.blocks.some((row) => row.id === block.id))?.docIndex ?? null;
-    const session = { blockId: block.id, clipId: block.clipId, loc: block.loc, docIndex, sourceLength: eligibility.sourceLength, graphDuration: Math.max(timeRemapDuration(next), eligibility.sourceLength) * 1.25, initialRemap: next };
+    const session = { blockId: block.id, clipId: block.clipId, loc: block.loc, docIndex, sourceLength: eligibility.sourceLength, graphDuration: timeRemapDuration(next), initialRemap: next };
     remapEditRef.current = session;
     remapDraftRef.current = next;
     setSpeedFor(null);
@@ -3883,7 +3885,7 @@ const headElements = React.useMemo(() => new Map<string, { pose: string; node: R
     }
     await runPlan(plan, `history.stepTimeRemap|${current.clipId}`);
     if (remapEditRef.current?.blockId === current.blockId) {
-      const graphDuration = Math.max(timeRemapDuration(next), current.sourceLength) * 1.25;
+      const graphDuration = timeRemapDuration(next);
       remapEditRef.current = { ...current, graphDuration, initialRemap: next };
       setRemapEdit({ ...current, graphDuration, initialRemap: next });
       setRemapDraft(null);
@@ -4928,7 +4930,9 @@ const headElements = React.useMemo(() => new Map<string, { pose: string; node: R
                   <div className="absolute inset-x-0 z-[7]" style={{ top: INFO_H, height: previewH }}>
                     <TimeRemapOverlay
                       remap={remapEdit.initialRemap}
-                      graphDuration={remapEdit.graphDuration}
+                      graphDuration={remapDragging
+                        ? Math.max(timeRemapDuration(remapEdit.initialRemap), timeRemapDuration(remapDraft ?? remapEdit.initialRemap)) * 1.1
+                        : remapEdit.graphDuration}
                       sourceLength={timeRemapSourceLength(block)}
                       width={width}
                       height={previewH}
@@ -4938,6 +4942,7 @@ const headElements = React.useMemo(() => new Map<string, { pose: string; node: R
                       onCommit={(next) => { void commitRemap(next); }}
                       onDraggingChange={(dragging) => {
                         remapDraggingRef.current = dragging;
+                        setRemapDragging(dragging);
                         /* The hand is on the curve now, before the next render can say so (inHandRef is rebuilt per
                            render): otherwise a busy machine still reports "no hand" when Escape arrives, and the
                            shortcut clears the selection — which leaves the remap mode and drops the drag. */

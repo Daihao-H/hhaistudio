@@ -4,7 +4,7 @@ import {
   removeTimeRemapPoints, sampleTimeRemap, type ClipTimeRemap,
 } from '../../../../src/time-remap.mjs';
 import { moveTimeRemapPoints } from '../../../../src/time-remap-enhancements.mjs';
-import { REMAP_PAD_X, REMAP_PAD_Y, remapAtPointer, remapGeometry } from '@/lib/time-remap-overlay.ts';
+import { REMAP_PAD_Y, remapAtPointer, remapGeometry } from '@/lib/time-remap-overlay.ts';
 import { readTimeRemapPointsClipboard, writeTimeRemapPointsClipboard } from '@/lib/time-remap-clipboard.ts';
 import { selectTimeRemapPoints, type TimeRemapSelectionModifiers } from '@/lib/time-remap-selection.ts';
 
@@ -86,7 +86,7 @@ export function TimeRemapOverlay({
       : moveTimeRemapPoint(current.curve, current.index, at, sourceLength);
     else {
       const handleAt = {
-        outTime: at.outTime + (current.grab.x - current.grip.x) / Math.max(1, width - REMAP_PAD_X * 2) * geometry.duration,
+        outTime: at.outTime + (current.grab.x - current.grip.x) / Math.max(1, width) * geometry.duration,
         srcTime: at.srcTime + (current.grab.y - current.grip.y) / Math.max(1, height - REMAP_PAD_Y * 2) * sourceLength,
       };
       next = moveTimeRemapHandle(current.curve, current.index, current.side, current.side === 'out'
@@ -193,7 +193,7 @@ export function TimeRemapOverlay({
       role="img"
       aria-label={label}
       tabIndex={0}
-      className="absolute inset-x-0 z-[6] touch-none outline-none"
+      className="absolute inset-x-0 z-[6] touch-none overflow-visible outline-none"
       style={{ top: 0, height, cursor: drag.current ? 'grabbing' : 'crosshair' }}
       onPointerMove={(event) => {
         if (drag.current) { update(event); return; }
