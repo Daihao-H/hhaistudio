@@ -2793,8 +2793,8 @@ export const es: Words = {
       system: 'Sistema',
       language: 'Idioma',
       languageSystem: 'Igual que el sistema',
-      themeHint: 'Claro, oscuro, estilo ADX o igual que el sistema.',
-    adxLike: 'Estilo ADX',
+      themeHint: 'Claro, oscuro, Púrpura Ciber o igual que el sistema.',
+    adxLike: 'Púrpura Ciber',
       languageHint: 'El idioma en que se muestra HHAIStudio.',
     },
     storage: {

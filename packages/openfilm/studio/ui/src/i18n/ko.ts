@@ -2789,8 +2789,8 @@ export const ko: Words = {
       system: '시스템',
       language: '언어',
       languageSystem: '시스템 설정 따르기',
-      themeHint: '라이트, 다크, ADX 스타일 또는 시스템 설정을 따릅니다.',
-    adxLike: 'ADX 스타일',
+      themeHint: '라이트, 다크, 사이버 퍼플 또는 시스템 설정을 따릅니다.',
+    adxLike: '사이버 퍼플',
       languageHint: 'HHAIStudio 화면에 표시되는 언어.',
     },
     storage: {

@@ -136,7 +136,7 @@ native.onToggleChat(() => setChatOpen(!layout.open));
 
 /* ── the theme and the language are the page's (Studio sets them on <html>) ── */
 const root = document.documentElement;
-const themeOf = (): Theme => (root.dataset.theme === 'dark' ? 'dark' : 'light');
+const themeOf = (): Theme => (root.dataset.theme === 'light' ? 'light' : 'dark');
 const theme = signal<Theme>(themeOf());
 const language = signal(root.lang || 'en');
 new MutationObserver(() => {

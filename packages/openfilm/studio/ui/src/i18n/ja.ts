@@ -2793,8 +2793,8 @@ export const ja: Words = {
       system: 'システム',
       language: '言語',
       languageSystem: 'システムに合わせる',
-      themeHint: 'ライト、ダーク、ADX風、またはシステムに合わせる。',
-    adxLike: 'ADX風',
+      themeHint: 'ライト、ダーク、サイバーパープル、またはシステムに合わせる。',
+    adxLike: 'サイバーパープル',
       languageHint: 'HHAIStudio の表示言語。',
     },
     storage: {

@@ -2900,8 +2900,8 @@ export const en = {
       system: 'System',
       language: 'Language',
       languageSystem: 'Same as the system',
-      themeHint: 'Light, dark, ADX-like, or the same as your system.',
-    adxLike: 'ADX-like',
+      themeHint: 'Light, dark, Cyber Purple, or the same as your system.',
+    adxLike: 'Cyber Purple',
       languageHint: 'The language HHAIStudio shows itself in.',
     },
     storage: {

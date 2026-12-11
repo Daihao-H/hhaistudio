@@ -11,6 +11,10 @@ const read = (name: string) => readFileSync(new URL(`./${name}`, import.meta.url
 const theme = read('theme.ts');
 const modal = read('SettingsModal.tsx');
 const css = read('../../globals.css');
+const uiHtml = read('../../../index.html');
+const bridge = readFileSync(new URL('../../../../../../../apps/desktop/shell/bridge.ts', import.meta.url), 'utf8');
+const main = readFileSync(new URL('../../../../../../../apps/desktop/src/main.mjs', import.meta.url), 'utf8');
+const shellHtml = readFileSync(new URL('../../../../../../../apps/desktop/shell/index.html', import.meta.url), 'utf8');
 
 /** The text says so (the files are big, and a failed match would print all of them). */
 const says = (text: string, what: string, message: string) => assert.ok(text.includes(what), `${message} — ${what}`);
@@ -26,6 +30,16 @@ test('the theme has a third palette, and it is one of the choices', () => {
 test('ADX-like is a dark palette: the window is told dark, and the dark utilities are on its side', () => {
   says(theme, "nativeTheme(theme === 'adx-like' ? 'dark' : theme)", 'the window is told dark');
   says(css, "@custom-variant dark (&:where([data-theme='dark'], [data-theme='dark'] *, [data-theme='adx-like'], [data-theme='adx-like'] *));", 'the dark utilities are on its side');
+});
+
+test('the window’s buttons and first frame treat ADX-like as dark, never as light', () => {
+  /* the page tells the window dark unless the page is light: a third palette is not "not dark" */
+  says(bridge, "root.dataset.theme === 'light' ? 'light' : 'dark'", 'the page tells the window light only when it is light');
+  says(main, "color: t === 'light' ? '#e9e9eb' : '#111114'", 'the window buttons are dark unless light');
+  says(main, "theme = next === 'light' ? 'light' : 'dark'", 'the window itself is dark unless light');
+  /* the theme is on the page before the first paint: ADX-like is drawn as itself, not as the light set */
+  says(uiHtml, "t === 'light' ? 'light' : t === 'adx-like' ? 'adx-like' : 'dark'", 'the first frame keeps ADX-like');
+  says(shellHtml, "t === 'light' ? 'light' : t === 'adx-like' ? 'adx-like' : 'dark'", 'the shell’s first frame keeps ADX-like');
 });
 
 test('ADX-like is a palette over the same names, and the light and dark sets are still there', () => {

@@ -2900,8 +2900,8 @@ export const zhCN: Words = {
       system: '跟随系统',
       language: '语言',
       languageSystem: '跟随系统',
-      themeHint: '浅色、深色、ADX 风格，或跟随系统。',
-    adxLike: 'ADX 风格',
+      themeHint: '浅色、深色、赛博紫，或跟随系统。',
+    adxLike: '赛博紫',
       languageHint: 'HHAIStudio 界面使用的语言。',
     },
     storage: {

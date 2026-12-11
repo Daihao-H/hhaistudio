@@ -53,7 +53,7 @@ const windows = process.platform === 'win32';
 /** How long a picture of the window waits for the compositor before the chat is told there is none (ms). */
 const CAPTURE_MS = 1500;
 /** Windows' window buttons over the top bar: the board's color, and the text's */
-const overlayColours = (t) => ({ color: t === 'dark' ? '#111114' : '#e9e9eb', symbolColor: t === 'dark' ? '#ebebed' : '#161619', height: 32 });
+const overlayColours = (t) => ({ color: t === 'light' ? '#e9e9eb' : '#111114', symbolColor: t === 'light' ? '#161619' : '#ebebed', height: 32 });
 
 /**
  * The window icon: the R1 mark (black plate, white waveform), the same file the installer puts on the desktop.
@@ -804,7 +804,7 @@ const unseal = (data) => {
 
 /** The page's theme (Studio's), for the window behind it and the system's menus and dialogs. */
 function setTheme(next) {
-  theme = next === 'dark' ? 'dark' : 'light';
+  theme = next === 'light' ? 'light' : 'dark';
   nativeTheme.themeSource = theme;
   win?.setBackgroundColor(BACKGROUND[theme]);
   for (const v of views.values()) v.setBackgroundColor(BACKGROUND[theme]);
