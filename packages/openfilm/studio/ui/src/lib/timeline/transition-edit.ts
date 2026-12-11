@@ -6,10 +6,9 @@
  * type, an easing, parameters and a length with a bound — one vocabulary for the timeline's marks, the preview and
  * the export mapping.
  *
- * Two sources of transitions are read, and both are migrated without writing the document:
- *   · one the film authored (a fade on each side, a dip, a move; lib/transitions `findTransitions`);
- *   · a bare overlap the runtime fades itself (film-doc `autoCrossfadeFades`): an older film's automatic crossfade,
- *     found from the clips' places alone. Resizing or removing one writes the fades, so it becomes authored.
+ * One source of transitions is read: the film's own fades (a fade on each side, a dip, a move; lib/transitions
+ * `findTransitions`). A bare same-track overlap is not a transition here — the runtime crossfades it itself, and the
+ * timeline draws those ramps from lib/crossfade-view (`CrossfadeOverlay`), so it has no mark of its own to duplicate.
  *
  * `durationLimits` mirrors what lib/transitions' resize plan can do with the clips at hand (the incoming clip of an
  * overlap never loses its last `REST_MIN_MS`; a dip takes half of each side), so a dragged handle and the write
@@ -17,11 +16,9 @@
  *
  * Pure: no DOM, no React, no writes.
  */
-import { autoCrossfadeFades } from '../../../../../src/film-doc.mjs';
 import { easingToCss } from '../animation/easing.ts';
 import { LINEAR_EASING } from '../animation/types.ts';
-import { CROSSFADE_MIN_MS } from '../crossfade-place.ts';
-import { REST_MIN_MS, findTransitions, type ClipFacts, type FactsOf, type FilmTransition, type FoundKind } from '../transitions.ts';
+import { REST_MIN_MS, findTransitions, type FactsOf, type FilmTransition, type FoundKind } from '../transitions.ts';
 import type { EditClip, EditModel, EditTrack } from '../timeline-edit.ts';
 import type { Transition, TransitionType } from './transition.ts';
 
@@ -41,8 +38,6 @@ export interface EditPointTransition extends Transition, FilmTransition {
   cutMs: number;
   /** The clip whose row draws the mark (the incoming clip's for an overlap, the outgoing one's for a dip). */
   on: string;
-  /** Found from a bare overlap the runtime fades: resizing or removing it writes the fades into the film. */
-  auto: boolean;
   /** Both sides are pictures (a dip to white's page is neither). */
   picture: boolean;
   /** A one-track transition's rest: the incoming shot carries on against the cut. */
@@ -88,7 +83,6 @@ function authoredOf(tr: FilmTransition, facts: FactsOf): EditPointTransition {
     enabled: true,
     cutMs: tr.cutMs,
     on: tr.on,
-    auto: false,
     picture: Boolean(facts(tr.a)?.picture),
     ...(tr.rest ? { rest: tr.rest } : {}),
     ...(tr.white ? { white: tr.white } : {}),
@@ -96,81 +90,9 @@ function authoredOf(tr: FilmTransition, facts: FactsOf): EditPointTransition {
   };
 }
 
-/** One clip's authored state as film-doc reads a bare overlap: a fade written (even 0/0), a cut move, or neither. */
-function autoFadeItem(clip: EditClip, facts: FactsOf): { at: number; end: number; fade: [number, number] | null; motion: boolean } {
-  const fact: ClipFacts | undefined = facts(clip.id);
-  const authored = fact && (fact.hardOverlap || fact.fade[0] > 0 || fact.fade[1] > 0);
-  return {
-    at: clip.startMs / 1000,
-    end: clip.endMs / 1000,
-    fade: authored ? [fact!.fade[0] / 1000, fact!.fade[1] / 1000] : null,
-    motion: Boolean(fact?.moveIn),
-  };
-}
-
-/**
- * The transitions an older film has without saying so: bare overlaps the runtime fades (an automatic crossfade). A
- * picture's takes its linked sound's along, as an authored one does; a pair with any authored fade or a cut move is
- * left to the authored reader.
- */
-export function autoTransitionsOf(model: EditModel, facts: FactsOf): EditPointTransition[] {
-  const out: EditPointTransition[] = [];
-  for (const track of model) {
-    const clips = [...track.clips].sort((x, y) => x.startMs - y.startMs);
-    const items = clips.map((clip) => autoFadeItem(clip, facts));
-    const fades = autoCrossfadeFades(items, CROSSFADE_MIN_MS / 1000);
-    for (let i = 1; i < clips.length; i++) {
-      const incoming = fades[i];
-      if (!incoming || !(incoming[0] > 0)) continue;
-      const right = clips[i]!;
-      /* the nearest clip before it that reaches into it (film-doc's own rule) */
-      let at = -1;
-      for (let k = i - 1; k >= 0; k--) if (clips[k]!.endMs > right.startMs) { at = k; break; }
-      if (at < 0) continue;
-      const left = clips[at]!;
-      const fr = facts(right.id);
-      if (!fr) continue;
-      const fl = facts(left.id);
-      if (!fl || Boolean(fl.picture) !== Boolean(fr.picture)) continue;
-      const durationMs = Math.round(incoming[0] * 1000);
-      if (durationMs <= 0) continue;
-      out.push({
-        id: `auto:${left.id}|${right.id}`,
-        key: `auto:${left.id}|${right.id}`,
-        kind: fr.picture ? 'dissolve' : 'crossfade',
-        a: left.id,
-        b: right.id,
-        leftClipId: left.id,
-        rightClipId: right.id,
-        startMs: right.startMs,
-        endMs: left.endMs,
-        durationMs,
-        type: fr.picture ? 'dissolve' : 'crossfade',
-        easing: LINEAR_EASING,
-        params: { cutMs: left.endMs, auto: true },
-        enabled: true,
-        cutMs: left.endMs,
-        on: right.id,
-        auto: true,
-        picture: Boolean(fr.picture),
-      });
-    }
-  }
-  /* a picture's transition takes the sounds linked to it along: theirs is part of it, not one of its own */
-  const linkOf = new Map<string, string | undefined>();
-  for (const track of model) for (const clip of track.clips) linkOf.set(clip.id, clip.link);
-  const pictures = out.filter((tr) => tr.picture);
-  return out.filter((tr) => tr.picture || !pictures.some((one) =>
-    linkOf.get(one.leftClipId) && linkOf.get(one.leftClipId) === linkOf.get(tr.leftClipId)
-    && linkOf.get(one.rightClipId) && linkOf.get(one.rightClipId) === linkOf.get(tr.rightClipId)));
-}
-
-/** Every transition on the timeline: the authored ones, then the automatic crossfades an older film left bare. */
+/** Every transition on the timeline: the ones the film's fades make. */
 export function transitionsOf(model: EditModel, facts: FactsOf): EditPointTransition[] {
-  return [
-    ...findTransitions(model, facts).map((tr) => authoredOf(tr, facts)),
-    ...autoTransitionsOf(model, facts),
-  ];
+  return findTransitions(model, facts).map((tr) => authoredOf(tr, facts));
 }
 
 /** How long a transition may be on this cut, as lib/transitions' resize plan can make it (ms). */

@@ -68,43 +68,25 @@ test('an authored dissolve is a transition bound to the clip on each side of its
   assert.equal(tr.cutMs, 4000);
   assert.equal(tr.on, 'a', 'a one-track transition is drawn on the outgoing clip’s row');
   assert.equal(tr.rest, 'b-2');
-  assert.equal(tr.auto, false);
   assert.equal(tr.picture, true);
   assert.deepEqual(tr.easing, { kind: 'linear' });
   assert.equal(tr.params.cutMs, 4000);
 });
 
-test('an older film’s bare overlap is migrated as an automatic crossfade, without writing the film', () => {
+test('an older film’s bare overlap is no longer a transition: the runtime fades it, without writing the film', () => {
   const { model, cues } = modelOf([[
     ['a', 0, 4],
     ['b', 3.5, 8],
   ]]);
   const before = JSON.stringify(model);
-  const all = transitionsOf(model, factsOf(cues));
-  assert.equal(all.length, 1);
-  const tr = all[0]!;
-  assert.equal(tr.auto, true);
-  assert.equal(tr.id, 'auto:a|b');
-  assert.equal(tr.type, 'dissolve');
-  assert.equal(tr.durationMs, 500);
-  assert.equal(tr.cutMs, 4000);
-  assert.equal(tr.leftClipId, 'a');
-  assert.equal(tr.rightClipId, 'b');
+  assert.deepEqual(transitionsOf(model, factsOf(cues)), [], 'a bare overlap has no mark of its own any more');
   assert.equal(JSON.stringify(model), before, 'reading a transition does not touch the clips');
-  /* resizing it writes the fades, so the automatic one becomes authored */
-  const plan = planResizeTransition(model, factsOf(cues), tr, 800, opts());
-  assert.ok(!('error' in plan));
-  assert.equal('lapMs' in plan ? plan.lapMs : null, 800);
-  const edits = plan.ops.flatMap((op) => (op.op === 'props' ? op.edits.filter((edit) => edit.prop === 'fade') : []));
-  assert.deepEqual(edits.map((edit) => [edit.clip, edit.prop, edit.value]).sort(), [['a', 'fade', [0, 0.8]], ['b', 'fade', [0.8, 0]]]);
 });
 
-test('a bare overlap of two sounds is migrated as an audio crossfade; a written fade or a move is left authored', () => {
+test('a bare overlap of two sounds is no transition either; a written fade or a move is left authored', () => {
   const sounds = modelOf([[['x', 0, 4, { sound: true }], ['y', 3.6, 8, { sound: true }]]]);
-  const tr = only(transitionsOf(sounds.model, factsOf(sounds.cues)), 'crossfade');
-  assert.equal(tr.durationMs, 400);
-  assert.equal(tr.picture, false);
-  /* an explicit 0/0 fade is a hard overlap, never an automatic crossfade */
+  assert.deepEqual(transitionsOf(sounds.model, factsOf(sounds.cues)), []);
+  /* an explicit 0/0 fade is a hard overlap, never a transition */
   const hard = modelOf([[['a', 0, 4, { fade: [0, 0] }], ['b', 3.5, 8, { fade: [0, 0] }]]]);
   assert.deepEqual(transitionsOf(hard.model, factsOf(hard.cues)), []);
   /* a move carries its own look */
@@ -112,10 +94,12 @@ test('a bare overlap of two sounds is migrated as an audio crossfade; a written 
   assert.deepEqual(transitionsOf(moved.model, factsOf(moved.cues)), []);
 });
 
-test('a linked sound’s automatic crossfade is its picture transition’s, not one of its own', () => {
+test('a linked sound’s authored crossfade is its picture transition’s, not one of its own', () => {
   const { model, cues } = modelOf([
-    [['a', 0, 4, { link: 'one' }], ['b', 3.5, 8, { link: 'two' }]],
-    [['as', 0, 4, { sound: true, link: 'one' }], ['bs', 3.5, 8, { sound: true, link: 'two' }]],
+    [['b', 3.5, 4, { fade: [0.5, 0], link: 'two' }]],
+    [['a', 0, 4, { fade: [0, 0.5], link: 'one' }], ['b-2', 4, 7.5, { link: 'two', src: 'b', inMs: 500 }]],
+    [['bs', 3.5, 4, { fade: [0.5, 0], sound: true, link: 'two' }]],
+    [['as', 0, 4, { fade: [0, 0.5], sound: true, link: 'one' }], ['bs-2', 4, 7.5, { sound: true, link: 'two', src: 'bs', inMs: 500 }]],
   ]);
   const all = transitionsOf(model, factsOf(cues));
   assert.deepEqual(all.map((tr) => [tr.type, tr.leftClipId, tr.rightClipId]), [['dissolve', 'a', 'b']]);

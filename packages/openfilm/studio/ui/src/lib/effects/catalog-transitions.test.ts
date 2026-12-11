@@ -76,14 +76,18 @@ function modelOf(tracks: Spec[][]): { model: EditModel; facts: FactsOf } {
   return { model, facts: (id: string) => cues.get(id) };
 }
 
-/** A dissolve across two pictures, a dip to black, and an automatic audio crossfade: three kinds of three shapes. */
+/** A dissolve across two pictures, a dip to black, and an authored audio crossfade: three kinds of three shapes. */
 const FILM = (() => {
   const dissolve = modelOf([
     [['b', 3.5, 4, { fade: [0.5, 0], link: 'b' }]],
     [['a', 0, 4, { fade: [0, 0.5] }], ['b-2', 4, 7.5, { link: 'b', src: 'b', inMs: 500 }]],
   ]);
   const dip = modelOf([[['c', 0, 4, { fade: [0, 0.5] }], ['d', 4, 8, { fade: [0.5, 0] }]]]);
-  const crossfade = modelOf([[['x', 0, 4, { sound: true }], ['y', 3.6, 8, { sound: true }]]]);
+  /* two sounds cut against each other by their own fades (a bare overlap is the runtime's crossfade, not a mark) */
+  const crossfade = modelOf([
+    [['y', 3.6, 8, { sound: true, fade: [0.4, 0] }]],
+    [['x', 0, 4, { sound: true, fade: [0, 0.4] }]],
+  ]);
   return [
     ...transitionsOf(dissolve.model, dissolve.facts),
     ...transitionsOf(dip.model, dip.facts),
