@@ -4,9 +4,10 @@
  * Usage: node verify-windows-signature.mjs <out-dir> <expected-thumbprint>
  */
 import { execFileSync } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 
+const { version } = JSON.parse(readFileSync(new URL('../../../packages/openfilm/package.json', import.meta.url), 'utf8'));
 const out = resolve(process.argv[2] ?? '');
 const expected = (process.argv[3] ?? '').trim().toUpperCase();
 if (!out || !expected) {
@@ -15,7 +16,7 @@ if (!out || !expected) {
 }
 
 const files = [
-  join(out, 'HHAIStudio-v1.0.13-setup.exe'),
+  join(out, `HHAIStudio-v${version}-setup.exe`),
   join(out, 'win-unpacked', 'HHAIStudio.exe'),
   join(out, 'win-unpacked', 'Uninstall HHAIStudio.exe'),
 ].filter((file) => existsSync(file));
