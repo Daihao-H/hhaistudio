@@ -10,7 +10,7 @@
  * away leaves the list only — the file stays on disk. A row dragged from here carries what the preview's drag carries.
  */
 import React from 'react';
-import { ChevronDown, CircleAlert, Download, ExternalLink, FolderPlus, Heart, Pause, Pencil, Play, Plus, RefreshCw, Square, Trash2, X } from 'lucide-react';
+import { ChevronDown, CircleAlert, Download, ExternalLink, FolderPlus, Heart, Pause, Pencil, Play, RefreshCw, Square, Trash2, X } from 'lucide-react';
 import { useT } from '@/i18n';
 import {
   addFolder, assignResult, groupResults, hideResult, removeFolder, renameFolder, resultKeyOf, toggleSection,
@@ -21,6 +21,8 @@ import { SelectionModel } from '@/lib/selection';
 import { AudioPeakWave, savedWaveUrl } from './AudioPeakWave';
 import type { AudioPreviewItem } from './AudioPreview';
 import type { Player } from '../AudioList';
+import { AddToTimelineButton } from '../../ai/AddToTimelineButton';
+import { useMediaPresence } from '../../ai/media-presence';
 
 export type AudioResultState = 'running' | 'done' | 'failed';
 
@@ -52,7 +54,7 @@ const CONFIRM_MS = 3000;
 const FIELD = 'h-6 min-w-0 flex-1 rounded-md bg-[var(--bg-field)] px-1.5 text-[11.5px] text-[var(--text)] outline-none placeholder:text-[var(--text-faint)] focus:ring-1 focus:ring-[var(--accent)]';
 const SMALL = 'rounded-md px-1.5 py-0.5 text-[11px] font-medium text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text)]';
 
-export function AudioResultList({ domain, audioPlayer, items, folders, onFoldersChange, favorites = [], onFavorite, onAdd, onDownload, onRetry, onCancel, onDetails }: {
+export function AudioResultList({ domain, audioPlayer, items, folders, onFoldersChange, favorites = [], onFavorite, onAdd, projectId, onDownload, onRetry, onCancel, onDetails }: {
   domain: AudioDomain;
   audioPlayer: Player<AudioPreviewItem>;
   items: AudioResultItem[];
@@ -64,6 +66,8 @@ export function AudioResultList({ domain, audioPlayer, items, folders, onFolders
   onFavorite?: (id: string) => void;
   /** put it on the film at the playhead */
   onAdd?: (item: AudioResultItem) => void;
+  /** the project the made files belong to: whether each one is still there is asked of it */
+  projectId?: string | null;
   /** save it out of the project */
   onDownload?: (item: AudioResultItem) => void;
   /** try it again, with the same words */
@@ -75,6 +79,8 @@ export function AudioResultList({ domain, audioPlayer, items, folders, onFolders
 }) {
   const t = useT();
   const [open, setOpen] = React.useState<string | null>(null);
+  /* whether each made file is still there: one that was deleted is not offered */
+  const present = useMediaPresence(projectId, items.filter((one) => one.state === 'done').map((one) => one.path));
   /* the row whose bin waits for the second click */
   const [confirming, setConfirming] = React.useState<string | null>(null);
   const confirmTimer = React.useRef<number | null>(null);
@@ -354,8 +360,7 @@ export function AudioResultList({ domain, audioPlayer, items, folders, onFolders
             {item.state === 'done' ? (
               <>
                 {onAdd ? (
-                  <button type="button" onClick={() => onAdd(item)} aria-label={t('audioWork.result.addToFilm')} title={t('audioWork.result.addToFilm')}
-                    className="rounded-md p-1 text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)]"><Plus size={13} /></button>
+                  <AddToTimelineButton compact path={item.path ?? ''} present={present[item.path ?? '']} onAdd={() => onAdd(item)} />
                 ) : null}
                 {onDownload ? (
                   <button type="button" onClick={() => onDownload(item)} aria-label={t('audioWork.result.download')} title={t('audioWork.result.download')}

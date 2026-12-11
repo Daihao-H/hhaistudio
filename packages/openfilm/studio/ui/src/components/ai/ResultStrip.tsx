@@ -25,8 +25,10 @@ import {
   aiDeliverSameKind,
   aiDeliverTargets,
   aiDeliverTimelineSpot,
+  type AiAddToTimeline,
   type AiCanvasNodeLike,
 } from '@/lib/ai-deliver';
+import { useMediaPresence } from './media-presence';
 
 /** What one button is doing now. */
 interface DeliveryState {
@@ -50,6 +52,8 @@ export interface ResultStripProps {
   onPreview?: (made: CanvasMade) => void;
   onCompare?: (made: CanvasMade) => void;
   onCloseCompare?: () => void;
+  /** put it on the timeline: the project's own insertion (the media pane's "+"), asked by this click alone */
+  onAddToTimeline?: AiAddToTimeline;
 }
 
 /**
@@ -92,9 +96,11 @@ async function putInLibrary(projectId: string, made: CanvasMade): Promise<void> 
   await api.save(projectId, { files: [{ path, name: aiDeliverFileName(path) }] });
 }
 
-export function ResultStrip({ projectId, results, activePath, comparePath, onPreview, onCompare, onCloseCompare }: ResultStripProps) {
+export function ResultStrip({ projectId, results, activePath, comparePath, onPreview, onCompare, onCloseCompare, onAddToTimeline }: ResultStripProps) {
   const t = useT();
   const [states, setStates] = React.useState<Record<string, DeliveryState>>({});
+  /* whether each result's file is still there: a deleted one is not offered */
+  const present = useMediaPresence(projectId, results.map((one) => one.path));
 
   const setOne = (key: string, patch: Partial<DeliveryState>) => {
     setStates((was) => ({ ...was, [key]: { ...IDLE, ...was[key], ...patch } }));
@@ -115,7 +121,14 @@ export function ResultStrip({ projectId, results, activePath, comparePath, onPre
     const key = `${made.path}|timeline`;
     setOne(key, { busy: true, error: null, done: false });
     try {
-      await putOnTimeline(projectId, made);
+      /* the page hands it to the project's own insertion (the media pane's "+"); a page without one keeps the strip's
+         own way of writing the clip */
+      if (onAddToTimeline) {
+        const landed = await onAddToTimeline({ path: made.path, make: made.make, ...(made.project ? { project: made.project } : {}) });
+        if (landed === false) throw new Error(t('ai.addTimeline.unavailable'));
+      } else {
+        await putOnTimeline(projectId, made);
+      }
       setOne(key, { busy: false, error: null, done: true });
     } catch (why) {
       setOne(key, { busy: false, error: errorText(why), done: false });
@@ -215,11 +228,12 @@ export function ResultStrip({ projectId, results, activePath, comparePath, onPre
                   <button
                     type="button"
                     onClick={() => void toTimeline(one)}
-                    disabled={timelineState.busy}
-                    title={t('ai.result.deliverTimeline')}
+                    disabled={timelineState.busy || present[one.path] === false}
+                    title={present[one.path] === false ? t('ai.addTimeline.gone') : t('ai.result.deliverTimeline')}
                     aria-label={t('ai.result.deliverTimeline')}
                     className="flex h-[20px] items-center gap-1 rounded-md border border-[var(--border)] bg-[var(--bg-panel)] px-1 text-[10.5px] text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)] disabled:opacity-40"
                     data-ai-deliver-timeline=""
+                    data-ai-add-timeline=""
                   >
                     {timelineState.busy ? <Loader2 size={11} className="animate-spin" />
                       : timelineState.done ? <Check size={11} /> : <Film size={11} />}

@@ -14,6 +14,23 @@ import type { MakeKind } from './canvas.ts';
 /** Where a made thing can be delivered: the canvas, the timeline, the library. */
 export type AiDeliverTarget = 'canvas' | 'timeline' | 'library';
 
+/**
+ * What the AI page hands the project to put a made thing on the timeline: the file, the kind of thing it is, and — when
+ * it was made in another project — the project it has to be brought in from.
+ */
+export interface AiTimelineMedia {
+  path: string;
+  make: CanvasMade['make'];
+  project?: string;
+  durationMs?: number;
+}
+
+/**
+ * The one way a made thing goes on the timeline: the project's own insertion (ProjectView's `addMedia`, the same one
+ * the media pane's "+" uses), asked by a click and never by the page itself.
+ */
+export type AiAddToTimeline = (media: AiTimelineMedia) => void | Promise<boolean>;
+
 /** The three places, in the order the buttons are drawn. */
 export const AI_DELIVER_TARGETS: readonly AiDeliverTarget[] = ['canvas', 'timeline', 'library'];
 

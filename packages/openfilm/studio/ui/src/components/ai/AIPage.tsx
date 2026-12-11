@@ -16,7 +16,7 @@ import { History, Images, Sparkles, Workflow } from 'lucide-react';
 import { useT, useLanguage } from '@/i18n';
 import { api, listen, type AIPlatformStatus, type AITask, type CanvasMade, type DepReport, type RepairJob, type RepairPlan } from '@/api';
 import { PaneDivider } from '@/components/PaneDivider';
-import { aiComparePair } from '@/lib/ai-deliver';
+import { aiComparePair, type AiAddToTimeline } from '@/lib/ai-deliver';
 import {
   AI_MIN_CATALOG,
   AI_MIN_INPUT,
@@ -61,7 +61,13 @@ type LeftView = 'catalog' | 'mine' | 'creations';
 
 const errorText = (why: unknown) => (why instanceof Error ? why.message : String(why));
 
-export function AIPage({ projectId, projectFolder = null, onClose }: { projectId: string; projectFolder?: string | null; onClose: () => void }) {
+export function AIPage({ projectId, projectFolder = null, onClose, onAddToTimeline }: {
+  projectId: string;
+  projectFolder?: string | null;
+  onClose: () => void;
+  /** put a made thing on the timeline through the project's own insertion (the media pane's "+"); a click alone asks for it */
+  onAddToTimeline?: AiAddToTimeline;
+}) {
   const t = useT();
   const language = useLanguage();
 
@@ -429,7 +435,7 @@ export function AIPage({ projectId, projectFolder = null, onClose }: { projectId
         {media === '3d' ? (
           <Model3DSection projectId={projectId} onBack={() => changeTab('image')} />
         ) : media === 'audio' ? (
-          <AudioSection projectId={projectId} projectFolder={projectFolder} />
+          <AudioSection projectId={projectId} projectFolder={projectFolder} onAddToTimeline={onAddToTimeline} />
         ) : (
         <div ref={rowRef} className="flex min-h-0 flex-1 flex-row">
         <aside
@@ -631,6 +637,7 @@ export function AIPage({ projectId, projectFolder = null, onClose }: { projectId
           onPreview={(one) => { setPreviewPath(one.path); setComparePath(null); }}
           onCompare={(one) => setComparePath((was) => (was === one.path ? null : one.path))}
           onCloseCompare={() => setComparePath(null)}
+          onAddToTimeline={onAddToTimeline}
         />
       ) : null}
       <PromptExpandModal

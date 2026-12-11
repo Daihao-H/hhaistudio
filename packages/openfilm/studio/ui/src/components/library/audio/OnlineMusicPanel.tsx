@@ -16,6 +16,7 @@ import { audioFormatOf, type AudioFileFacts } from '@/lib/audio-files';
 import { useProviders } from '@/lib/providers';
 import { refreshSaved } from '@/lib/saved';
 import { AudioDropZone } from './AudioDropZone';
+import { useMediaPresence } from '../../ai/media-presence';
 
 const FIELD = 'w-full rounded-md bg-[var(--bg-field)] px-2.5 py-1.5 text-[12.5px] text-[var(--text)] outline-none placeholder:text-[var(--text-faint)] focus:ring-1 focus:ring-[var(--accent)]';
 const LABEL = 'block text-[11.5px] font-medium text-[var(--text-faint)]';
@@ -126,6 +127,8 @@ export function OnlineMusicPanel({ folder, projectId, onAdd, onGenerated, initia
   }, [initial]);
 
   const provider = online.find((p) => p.id === providerId);
+  /* whether each take made is still on disk: one that was deleted is not offered */
+  const present = useMediaPresence(projectId, made ? made.takes.map((one) => one.path) : []);
   const busy = running || submitting.current;
   const cover = mode === 'cover';
   /* what the request asks with: the words typed in the panel, else the style's own (which the panel never shows) */
@@ -333,7 +336,10 @@ export function OnlineMusicPanel({ folder, projectId, onAdd, onGenerated, initia
                   {take.seconds !== null ? <div className="tabular-nums text-[var(--text-faint)]">{Math.round(take.seconds)} s</div> : null}
                   {onAdd ? (
                     <button type="button" onClick={() => addTake(take)}
-                      className="mt-1 rounded-md px-1.5 py-0.5 text-[11.5px] font-medium text-[var(--accent)] hover:bg-[var(--bg-hover)]">
+                      disabled={present[take.path] === false}
+                      title={present[take.path] === false ? t('ai.addTimeline.gone') : t('audioWork.sfxLib.addToTimeline')}
+                      data-ai-add-timeline=""
+                      className="mt-1 rounded-md px-1.5 py-0.5 text-[11.5px] font-medium text-[var(--accent)] hover:bg-[var(--bg-hover)] disabled:cursor-default disabled:opacity-40">
                       {t('audioWork.sfxLib.addToTimeline')}
                     </button>
                   ) : null}

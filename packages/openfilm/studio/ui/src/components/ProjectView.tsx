@@ -201,6 +201,7 @@ import type { EffectChain } from '@/lib/effects/model.ts';
 import { channelSecondsOf, withChannel, type ChannelClip, type KeyframeChannel } from '@/lib/keyframe-model';
 import { recordRecentEffect } from '@/lib/effects/catalog-prefs.ts';
 import type { PropEdit } from '@/api';
+import { aiDeliverKindOf, type AiTimelineMedia } from '@/lib/ai-deliver';
 import type { FxPanelActions } from './effects/EffectChainPanel';
 import { FontScopeContext, type FontScope } from '@/lib/use-fonts';
 import { stageMenu, stageRecoveryMenu, type StageArrangeResult, type StageMenuContext, type StagePictureActions } from './stage-menu';
@@ -2530,6 +2531,29 @@ export function ProjectView({ projectId, onProject, onLeave }: {
   const addFromCanvas = React.useCallback(async (file: WorkspaceResource) => {
     if (await addMedia(file)) toast.show(t('canvas.added'));
   }, [addMedia, t, toast]);
+  /**
+   * A thing the AI page made, put on the timeline the way the media pane's "+" puts a file: `addMedia` itself, asked by
+   * the person's click alone. One made in another project is brought into this one first; the toast says it landed and
+   * the page stays where it is (the AI page is not left behind).
+   */
+  const addAiToTimeline = React.useCallback(async (media: AiTimelineMedia): Promise<boolean> => {
+    try {
+      const path = media.project && media.project !== projectId
+        ? await api.bringMade(projectId, { path: media.path, make: media.make, at: Date.now(), project: media.project })
+        : media.path;
+      const looked = aiDeliverKindOf(path);
+      const kind = looked === 'other'
+        ? (media.make === 'image' ? 'image' : media.make === 'video' ? 'video' : 'audio')
+        : looked;
+      const name = path.split('/').pop() ?? path;
+      const landed = await addMedia({ path, name, dir: '', size: 0, kind, mtimeMs: 0, ...(media.durationMs ? { durationMs: media.durationMs } : {}) }, { atPlayhead: true });
+      if (landed) toast.show(t('ai.addTimeline.added').replace('{name}', name));
+      return landed;
+    } catch (e) {
+      toast.showError(e instanceof Error ? e.message : String(e));
+      return false;
+    }
+  }, [projectId, addMedia, toast, t]);
   /*
    * A thing of Saved put on the timeline without a drag (its "+", Enter, the source viewer's `,` and `.`): brought into
    * the project first, then as a file of the project goes (`how`), or a clip as it was saved, at the playhead on the
@@ -6897,7 +6921,7 @@ export function ProjectView({ projectId, onProject, onLeave }: {
           {aiOpen ? (
             <div data-workspace-ai className="relative z-[2] flex min-h-0 min-w-0 bg-[var(--dock-line)]" style={{ gridArea: 'main', paddingTop: DOCK_GAP }}>
               <div className="relative flex min-h-0 min-w-0 flex-1 flex-col bg-[var(--bg-panel)]">
-                <AIPage projectId={projectId} projectFolder={loaded?.project?.path ?? null} onClose={leaveAi} />
+                <AIPage projectId={projectId} projectFolder={loaded?.project?.path ?? null} onAddToTimeline={addAiToTimeline} onClose={leaveAi} />
               </div>
             </div>
           ) : null}

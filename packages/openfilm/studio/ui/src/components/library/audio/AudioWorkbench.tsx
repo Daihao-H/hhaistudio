@@ -1056,7 +1056,7 @@ export function AudioWorkbench({ domain, audioPlayer, folder, projectId, onOpenS
 
         <div className={stacked ? 'min-h-0 min-w-0 shrink-0 bg-[var(--bg-panel)] px-3 py-3' : 'min-h-0 min-w-0 overflow-y-auto bg-[var(--bg-panel)] px-3 py-3'}>
           <div className="mb-2 text-[11px] font-medium text-[var(--text-faint)]">{t('audioWork.results')}</div>
-          <AudioResultList domain={domain} audioPlayer={audioPlayer} items={shown} folders={shelf} onFoldersChange={changeShelf} favorites={favorites} onAdd={onAdd ? addToFilm : undefined}
+          <AudioResultList domain={domain} audioPlayer={audioPlayer} items={shown} folders={shelf} onFoldersChange={changeShelf} favorites={favorites} onAdd={onAdd ? addToFilm : undefined} projectId={projectId}
             onDownload={download} onFavorite={(id) => setFavorites((kept) => (kept.includes(id) ? kept.filter((one) => one !== id) : [...kept, id]))}
             onRetry={retry} onCancel={cancel} onDetails={() => {}} />
         </div>

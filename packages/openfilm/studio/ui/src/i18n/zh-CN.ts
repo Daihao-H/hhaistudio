@@ -4983,6 +4983,13 @@ export const zhCN: Words = {
       deliverFailed: '这个没放进去',
       empty: '还没有做出东西',
     },
+    addTimeline: {
+      button: '加入时间线',
+      added: '已加入时间线：{name}',
+      noPath: '这个结果还没有可加入的文件。',
+      gone: '文件已不在：它被移动或删除了。',
+      unavailable: '这个文件无法放到时间线上。',
+    },
     compare: {
       before: '之前',
       after: '之后',

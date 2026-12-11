@@ -5,6 +5,7 @@ import { api, receiptOf, type MediaFile } from '@/api';
 import { Toast, useToast } from '../../Toast';
 import { useT } from '@/i18n';
 import { useProviders } from '@/lib/providers';
+import { useMediaPresence } from '../../ai/media-presence';
 import {
   emptySeedAudioForm, insertSeedAudioOnce, receiptPaths, refAudioLabel, seedAudioArgs, seedAudioBackfillPaths, seedAudioPlacement, seedAudioReady, seedAudioRunSource,
   SEED_AUDIO_FORMATS, SEED_AUDIO_LANGUAGES, SEED_AUDIO_MODES,
@@ -34,7 +35,7 @@ export type SeedAudioMade = {
   source?: SeedAudioTimelineSource | null;
 };
 
-export function SeedAudioPanel({ folder, projectId, onAdd, onMade, onOpenSettings, stacked = false, timelineSources = [] }: {
+export function SeedAudioPanel({ folder, projectId, onAdd, onMade, onOpenSettings, stacked = false, timelineSources = [], automaticInsert = true, notify = true }: {
   folder?: string | null;
   projectId?: string | null;
   /** Put an audio file on the film at the playhead, or at its source clip when a placement is given. */
@@ -43,6 +44,10 @@ export function SeedAudioPanel({ folder, projectId, onAdd, onMade, onOpenSetting
   onOpenSettings?: (card?: string) => void;
   stacked?: boolean;
   timelineSources?: readonly SeedAudioTimelineSource[];
+  /** whether a made sound is put on the film by itself; off where the page asks for a click (the AI page) */
+  automaticInsert?: boolean;
+  /** whether the panel says it landed; off where the page says it (the AI page's one toast) */
+  notify?: boolean;
 }) {
   const t = useT();
   const toast = useToast();
@@ -76,14 +81,17 @@ export function SeedAudioPanel({ folder, projectId, onAdd, onMade, onOpenSetting
   const selectedSource = timelineSources.find((source) => source.clipId === selectedSourceIds[mode]) ?? null;
   const [autoBackfill, setAutoBackfill] = React.useState(() => {
     try {
+      if (!automaticInsert) return false;
       if (typeof localStorage === 'undefined') return true;
       return localStorage.getItem('openfilm.seedAudio.autoBackfill') !== '0';
-    } catch { return true; }
+    } catch { return automaticInsert; }
   });
   React.useEffect(() => {
+    /* the choice is only kept where the panel offers it: a page that asks for a click must not change it */
+    if (!automaticInsert) return;
     try { if (typeof localStorage !== 'undefined') localStorage.setItem('openfilm.seedAudio.autoBackfill', autoBackfill ? '1' : '0'); }
     catch { /* a private window keeps the choice for this visit only */ }
-  }, [autoBackfill]);
+  }, [autoBackfill, automaticInsert]);
   const chooseTimelineSource = (source: SeedAudioTimelineSource): void => {
     setSelectedSourceIds((prior) => ({ ...prior, [mode]: source.clipId }));
     change('video', source.path);
@@ -124,6 +132,8 @@ export function SeedAudioPanel({ folder, projectId, onAdd, onMade, onOpenSetting
   const insertInFlight = React.useRef(new Set<string>());
   const insertedPaths = React.useRef(new Set<string>());
   const [inserting, setInserting] = React.useState<Set<string>>(() => new Set());
+  /* whether each made sound is still there: one that was deleted is not offered */
+  const present = useMediaPresence(projectId, result ? result.audios.map((one) => one.path) : []);
 
   const markBackfilled = (id: string, path: string): void => {
     const mark = (item: Result): Result => item.id === id
@@ -138,10 +148,10 @@ export function SeedAudioPanel({ folder, projectId, onAdd, onMade, onOpenSetting
       const ok = await insertSeedAudioOnce(insertInFlight.current, insertedPaths.current, path, onAdd,
         dur && dur > 0 ? Math.round(dur * 1000) : undefined, seedAudioPlacement(source));
       if (!ok) {
-        if (!automatic) toast.showError(t('seedAudio.backfillFailed'));
+        if (!automatic && notify) toast.showError(t('seedAudio.backfillFailed'));
         return false;
       }
-      toast.show(t(automatic ? 'seedAudio.backfilled' : 'seedAudio.inserted'));
+      if (notify) toast.show(t(automatic ? 'seedAudio.backfilled' : 'seedAudio.inserted'));
       return true;
     } finally { setInserting((prior) => { const next = new Set(prior); next.delete(path); return next; }); }
   };
@@ -342,10 +352,12 @@ export function SeedAudioPanel({ folder, projectId, onAdd, onMade, onOpenSetting
             {t('seedAudio.watermark')}
           </label>
 
-          <label className="mt-3 flex items-start gap-2 rounded-lg border border-[var(--border)] px-2.5 py-2 text-[11.5px] text-[var(--text-muted)]">
-            <input type="checkbox" checked={autoBackfill} onChange={(e) => setAutoBackfill(e.target.checked)} className="mt-0.5 accent-[var(--accent)]" />
-            <span>{t('seedAudio.autoBackfill')}<span className="mt-0.5 block text-[11px] leading-snug text-[var(--text-faint)]">{t('seedAudio.autoBackfillHint')}</span></span>
-          </label>
+          {automaticInsert ? (
+            <label className="mt-3 flex items-start gap-2 rounded-lg border border-[var(--border)] px-2.5 py-2 text-[11.5px] text-[var(--text-muted)]">
+              <input type="checkbox" checked={autoBackfill} onChange={(e) => setAutoBackfill(e.target.checked)} className="mt-0.5 accent-[var(--accent)]" />
+              <span>{t('seedAudio.autoBackfill')}<span className="mt-0.5 block text-[11px] leading-snug text-[var(--text-faint)]">{t('seedAudio.autoBackfillHint')}</span></span>
+            </label>
+          ) : null}
 
           <div className="mt-3 flex items-center gap-2">
             <button type="button" disabled={!valid} onClick={() => void generate()}
@@ -389,10 +401,18 @@ export function SeedAudioPanel({ folder, projectId, onAdd, onMade, onOpenSetting
                   <audio controls preload="none" src={fileUrl(one.path)} className="h-8 w-full" />
                   <div className="mt-1 flex items-center justify-between gap-2">
                     <span className="min-w-0 truncate text-[10.5px] text-[var(--text-faint)]">{one.path.split('/').pop()}</span>
-                    <button type="button" disabled={result.backfilledPaths.includes(one.path) || inserting.has(one.path)} onClick={() => void manualInsert(one)}
-                      className="shrink-0 rounded-md border border-[var(--border-strong)] px-2 py-1 text-[11px] font-medium text-[var(--accent)] hover:border-[var(--accent)] disabled:cursor-default disabled:opacity-60">
-                      {result.backfilledPaths.includes(one.path) ? t('seedAudio.backfilled') : t('seedAudio.insert')}
-                    </button>
+                    {present[one.path] === false ? (
+                      <button type="button" disabled title={t('ai.addTimeline.gone')} data-ai-add-timeline=""
+                        className="shrink-0 rounded-md border border-[var(--border-strong)] px-2 py-1 text-[11px] font-medium text-[var(--accent)] disabled:cursor-default disabled:opacity-60">
+                        {t('ai.addTimeline.button')}
+                      </button>
+                    ) : (
+                      <button type="button" disabled={result.backfilledPaths.includes(one.path) || inserting.has(one.path)} onClick={() => void manualInsert(one)}
+                        title={t('ai.addTimeline.button')} data-ai-add-timeline=""
+                        className="shrink-0 rounded-md border border-[var(--border-strong)] px-2 py-1 text-[11px] font-medium text-[var(--accent)] hover:border-[var(--accent)] disabled:cursor-default disabled:opacity-60">
+                        {result.backfilledPaths.includes(one.path) ? t('seedAudio.backfilled') : t('seedAudio.insert')}
+                      </button>
+                    )}
                   </div>
                   {result.source ? <p className="mt-1 truncate text-[10px] text-[var(--text-faint)]">{t('seedAudio.sourceClip')}: {result.source.name}</p> : null}
                 </div>

@@ -4543,6 +4543,13 @@ export const ja: Words = {
       deliverFailed: 'こちらは入りませんでした',
       empty: 'まだ何も作られていません',
     },
+    addTimeline: {
+      button: 'タイムラインに追加',
+      added: 'タイムラインに追加しました：{name}',
+      noPath: 'この結果にはまだ追加できるファイルがありません。',
+      gone: 'ファイルが見つかりません。移動または削除されました。',
+      unavailable: 'このファイルはタイムラインに置けません。',
+    },
     compare: {
       before: '前',
       after: '後',

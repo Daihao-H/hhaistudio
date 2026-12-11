@@ -19,6 +19,8 @@ import { useLocalModelFolders, useLocalModels } from '@/lib/local-models';
 import { useProviders } from '@/lib/providers';
 import { refreshSaved } from '@/lib/saved';
 import { RadioPills } from '../audio/RadioPills';
+import { AddToTimelineButton } from '../../ai/AddToTimelineButton';
+import { useMediaPresence } from '../../ai/media-presence';
 import { preferredAudioModel } from './lib/audioModelDefault';
 
 type Verb = 'sfx' | 'music';
@@ -52,10 +54,14 @@ const STAGE_TEXT = { prepare: 'aiAudio.stagePrepare', load: 'aiAudio.stageLoad',
 
 const within = (n: number, min: number, max: number) => Math.min(max, Math.max(min, n));
 
-export function AiGeneratePanel({ verb, folder, onGenerated }: {
+export function AiGeneratePanel({ verb, folder, projectId, onAdd, onGenerated }: {
   verb: Verb;
   /** the project's own folder: what is made lands in it (the server refuses one that has no film.html) */
   folder?: string;
+  /** the project the made file belongs to: whether it is still there is asked of it */
+  projectId?: string | null;
+  /** put the made file on the film at the playhead */
+  onAdd?: (path: string, durationMs?: number) => void;
   /** the file made, as the project names it (`audio/sfx/…wav`) */
   onGenerated?: (path: string) => void;
 }) {
@@ -74,6 +80,8 @@ export function AiGeneratePanel({ verb, folder, onGenerated }: {
   const [stepsText, setStepsText] = React.useState('8');
   const [vocalMode, setVocalMode] = React.useState<'vocal' | 'instrumental'>('vocal');
   const [run, setRun] = React.useState<Run | null>(null);
+  /* whether the file this run made is still there: one that was deleted is not offered */
+  const present = useMediaPresence(projectId, run?.phase === 'done' && run.path ? [run.path] : []);
   const [startedAt, setStartedAt] = React.useState<number | null>(null);
   const [clock, setClock] = React.useState(() => Date.now());
   /** 正在跑的这件还剩多久、还能再等几次；到点前两分钟才把「继续等待」摆出来（§3.2-D） */
@@ -197,6 +205,8 @@ export function AiGeneratePanel({ verb, folder, onGenerated }: {
   }, [startedAt, verb, root, t]);
 
   const busy = run?.phase === 'running' || run?.phase === 'write';
+  /* the file this run made, once it is done: what 「加入时间线」 would put on the film */
+  const madePath = run?.phase === 'done' ? run.path ?? '' : '';
   const stage: keyof typeof STAGE_TEXT = run?.phase === 'write' ? 'write' : elapsed < 2 ? 'prepare' : elapsed < 8 ? 'load' : 'run';
 
   const generate = () => {
@@ -383,6 +393,10 @@ export function AiGeneratePanel({ verb, folder, onGenerated }: {
             <>
               <div className="flex items-center gap-1.5 font-medium text-[var(--ok)]"><Check size={12} />{t('aiAudio.done')}</div>
               <div className="mt-0.5 break-all font-mono text-[11px] text-[var(--text-muted)]">{run.path}</div>
+              <div className="mt-1 flex">
+                <AddToTimelineButton path={madePath} present={madePath ? present[madePath] : false}
+                  onAdd={onAdd && madePath ? () => onAdd(madePath, undefined) : undefined} />
+              </div>
             </>
           ) : run.phase === 'failed' ? (
             <>

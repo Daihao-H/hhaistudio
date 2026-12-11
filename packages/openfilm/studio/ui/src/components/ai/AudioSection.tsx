@@ -13,6 +13,7 @@ import { AudioWorkbench } from '@/components/library/audio/AudioWorkbench';
 import { OnlineMusicPanel } from '@/components/library/audio/OnlineMusicPanel';
 import { AiGeneratePanel } from '@/components/library/sfx/AiGeneratePanel';
 import { SeedAudioPanel } from '@/components/library/seed-audio/SeedAudioPanel';
+import type { AiAddToTimeline, AiTimelineMedia } from '@/lib/ai-deliver';
 
 type AudioEntry = 'voice' | 'music' | 'sfx' | 'seed';
 type AudioAction = 'generate' | 'online';
@@ -30,16 +31,25 @@ const ROWS: ReadonlyArray<{
   { id: 'seed', Icon: Waves, label: 'ai.audio.seedAudio', hint: 'ai.audio.seedHint', actions: ['generate'] },
 ];
 
-export function AudioSection({ projectId, projectFolder }: {
+export function AudioSection({ projectId, projectFolder, onAddToTimeline }: {
   projectId: string;
   /** the project's own folder: what the panels make lands in it */
   projectFolder?: string | null;
+  /** 「加入时间线」: the project's own insertion, asked by the person's click alone */
+  onAddToTimeline?: AiAddToTimeline;
 }) {
   const t = useT();
   /* the workbenches' rows and their source viewer share one preview player, as they do in the assets drawer */
   const player = usePlayer<AudioPreviewItem>(() => {});
   const [open, setOpen] = React.useState<{ entry: AudioEntry; action: AudioAction } | null>(null);
   const row = open ? ROWS.find((one) => one.id === open.entry) ?? null : null;
+  /* the five entries hand their made file to the page with the kind of thing it is; without a page to hand it to, the
+     panels are given none and their buttons are not drawn */
+  const addToTimeline = (make: AiTimelineMedia['make']) => (onAddToTimeline
+    ? (path: string, durationMs?: number) => {
+      void onAddToTimeline({ path, make, ...(durationMs ? { durationMs } : {}) });
+    }
+    : undefined);
 
   if (!open || !row) {
     return (
@@ -88,15 +98,15 @@ export function AudioSection({ projectId, projectFolder }: {
 
   const RowIcon = row.Icon;
   const panel = open.entry === 'voice' ? (
-    <AudioWorkbench domain="tts" audioPlayer={player} folder={projectFolder} projectId={projectId} />
+    <AudioWorkbench domain="tts" audioPlayer={player} folder={projectFolder} projectId={projectId} onAdd={addToTimeline('tts')} />
   ) : open.entry === 'music' && open.action === 'online' ? (
-    <OnlineMusicPanel folder={projectFolder ?? undefined} projectId={projectId} />
+    <OnlineMusicPanel folder={projectFolder ?? undefined} projectId={projectId} onAdd={addToTimeline('music')} />
   ) : open.entry === 'music' ? (
-    <AiGeneratePanel verb="music" folder={projectFolder ?? undefined} />
+    <AiGeneratePanel verb="music" folder={projectFolder ?? undefined} projectId={projectId} onAdd={addToTimeline('music')} />
   ) : open.entry === 'sfx' ? (
-    <AiGeneratePanel verb="sfx" folder={projectFolder ?? undefined} />
+    <AiGeneratePanel verb="sfx" folder={projectFolder ?? undefined} projectId={projectId} onAdd={addToTimeline('sfx')} />
   ) : (
-    <SeedAudioPanel folder={projectFolder} projectId={projectId} />
+    <SeedAudioPanel folder={projectFolder} projectId={projectId} onAdd={addToTimeline('seed-audio')} automaticInsert={false} notify={false} />
   );
 
   return (

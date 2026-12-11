@@ -4539,6 +4539,13 @@ export const ko: Words = {
       deliverFailed: '그것은 들어가지 않았습니다',
       empty: '아직 만들어진 것이 없습니다',
     },
+    addTimeline: {
+      button: '타임라인에 추가',
+      added: '타임라인에 추가했습니다: {name}',
+      noPath: '이 결과에는 아직 추가할 파일이 없습니다.',
+      gone: '파일이 사라졌습니다. 이동되었거나 삭제되었습니다.',
+      unavailable: '이 파일은 타임라인에 놓을 수 없습니다.',
+    },
     compare: {
       before: '이전',
       after: '이후',

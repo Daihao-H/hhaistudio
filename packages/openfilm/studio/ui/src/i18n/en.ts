@@ -4991,6 +4991,13 @@ export const en = {
       deliverFailed: 'That one did not go',
       empty: 'Nothing has been made yet',
     },
+    addTimeline: {
+      button: 'Add to the timeline',
+      added: 'Added to the timeline: {name}',
+      noPath: 'This result has no file to add yet.',
+      gone: 'That file is gone: it was moved or deleted.',
+      unavailable: 'Studio cannot put this file on the timeline.',
+    },
     compare: {
       before: 'Before',
       after: 'After',

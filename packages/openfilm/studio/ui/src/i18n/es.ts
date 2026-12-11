@@ -4543,6 +4543,13 @@ export const es: Words = {
       deliverFailed: 'Ese no se guardó',
       empty: 'Todavía no hay nada hecho',
     },
+    addTimeline: {
+      button: 'Añadir a la línea de tiempo',
+      added: 'Añadido a la línea de tiempo: {name}',
+      noPath: 'Este resultado aún no tiene un archivo que añadir.',
+      gone: 'Ese archivo ya no está: se movió o se borró.',
+      unavailable: 'Studio no puede poner este archivo en la línea de tiempo.',
+    },
     compare: {
       before: 'Antes',
       after: 'Después',

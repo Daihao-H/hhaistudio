@@ -54,7 +54,7 @@ test('the AI page is a stage over the panes: the panes, the timeline and the cha
   /* the library is a pane as well */
   assert.match(project, /<WorkspaceLibraryPane open=\{libraryOpen && !aiOpen\}/);
   /* the page itself is drawn in the panes' place */
-  assert.match(project, /<AIPage projectId=\{projectId\} projectFolder=\{loaded\?\.project\?\.path \?\? null\} onClose=\{leaveAi\} \/>/);
+  assert.match(project, /<AIPage projectId=\{projectId\} projectFolder=\{loaded\?\.project\?\.path \?\? null\} onAddToTimeline=\{addAiToTimeline\} onClose=\{leaveAi\} \/>/);
 });
 
 test('the AI page is the fifth workspace page: its profile, its layout and its presets are its own', () => {
@@ -185,7 +185,7 @@ test('the three tabs are the three kinds of media, and 3D is the fourth', () => 
 });
 
 test('the sound tab gathers the voice, music, sfx and Seed Audio entries over the existing panels', () => {
-  assert.match(page, /<AudioSection projectId=\{projectId\} projectFolder=\{projectFolder\} \/>/);
+  assert.match(page, /<AudioSection projectId=\{projectId\} projectFolder=\{projectFolder\} onAddToTimeline=\{onAddToTimeline\} \/>/);
   assert.match(audioSection, /<AudioWorkbench domain="tts"/);
   assert.match(audioSection, /<AiGeneratePanel verb="music"/);
   assert.match(audioSection, /<AiGeneratePanel verb="sfx"/);
