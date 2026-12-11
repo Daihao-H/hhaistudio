@@ -1389,7 +1389,7 @@
   - **独立复核（2026-12-10，全新上下文子 Agent、只读）**：报告 `apps/desktop/.release/artifacts/m5-7-review-20261210.md`（受审对象为基线 `8c03358` 的工作树；复核前后 `git status` 一致，除报告本身未改任何文件）。**总判 PASS：阻断 0 / 重要 0 / 轻微 1 / 观察 3**。逐条：① 7 项改动与预期一致，无暂存、无新分支/amend/push，`package.json` 未改；② 扩展点确为空读空写 seam（`trackChannelsOf` 恒 `[]`，`withTrackChannel`/`motionPathOf`/`withMotionPath` 恒 `null`），未混入 `channelsOf`，未写 film.html；③ 复核者独立重跑新测试 **5/5、exit 0**；④ README/MANUAL/SPEC 三处均明写未实现，tasks.md 数字与三条日志逐项吻合（UI 2658/2658/0、服务端 2155/2126/0/skipped 29、两条 tsc 0），`Q-M4` 仍 `pending`；⑤ changeset 符合仓库格式。**轻微-1（README/MANUAL 把 `fx` 效果关键帧的来源指到 `SPEC.md §1`，而 SPEC 未描述 `fx`）已按复核修正**：README 改为 motion/volume/speed 见 SPEC §1、effects 的逐参数关键帧在剪辑的 `fx` 数据里；MANUAL 去掉该 SPEC 引用。观察 1（本段复核登记）已随本段补齐；观察 2（`tsc -p studio/ui` 不覆盖测试文件）复核者已用等价严格 CLI 独立验证新测试 **exit 0**；观察 3（writer 的 `null` 有类型必然性）复核者确认测试同时用真实 `channelsOf`/`withChannel` 做键序、kind、`clipId` 与逐点值往返断言，不是同义反复。通过标准 **阻断项 = 0**，已满足。
 
 ## Task Q-M5: 最终 QA、打包与交付
-- **Status**: `pending`
+- **Status**: `completed`（2026-12-11 收口：typecheck / 根测试 / check:pack 三处 `EXIT=0`，UI E2E **连续两轮 R7、R8 均 tests 79 / pass 73 / fail 0 / cancelled 0 / skipped 6 / `EXIT=0`**，gitleaks 8.28.0 命中 0，`audit:public` private/path/deps/secret 全 0，安装包 1.1.0 与健康检查三项已记录；R1–R6 的失败轮次与三处测试侧口径修正如实保留在文末 5-A／5-F，未抹掉）
 - **Priority**: high
 - **Depends On**: M5-1, M5-2, M5-3, M5-4, M5-5, M5-6, M5-7
 - **Description**:
@@ -1398,13 +1398,35 @@
 - **Test Requirements**:
   - `rule` TR-Q-M5.1: 测试/构建/启动命令与结果可复核，安装包版本、SHA256、签名者和产物路径记录完整。
   - `rule` TR-Q-M5.2: 无阻断冲突、敏感文件或未登记范围变更；Git 提交与工作区状态如实记录，不 push。
-  - **Completion Evidence（阶段 3 部分，2026-12-10）**：见文末「阶段 3 收口核对与债务登记（2026-12-10）」。B-1 关闭后阶段 3 证据：UI E2E 单文件 tests 11 / pass 11 / fail 0 / cancelled 0 / skipped 0，全量两轮均 tests 79 / pass 73 / fail 0 / cancelled 0 / skipped 6 / `EXIT=0`（`stage3-e2e-fixed-single-20261210.log`、`stage3-e2e-fixed-r1-20261210.log`、`stage3-e2e-fixed-r2-20261210.log`）；根 `pnpm test` openfilm 4796/4767/0/0/29、shared 24/24、desktop 515/511/0/0/4、`EXIT=0`（`stage3-repo-test-fixed-20261210.log`）、`pnpm typecheck` `EXIT=0`（`stage3-repo-typecheck-fixed-20261210.log`）；独立复核 r2 阻断 0（`final-qa-1.0.13-20261210-r2.md`）。打包/签名/隔离启动/健康检查属阶段 4，未执行，`Q-M5` 保持 `pending`。
+  - **Completion Evidence（阶段 3 部分，2026-12-10）**：见文末「阶段 3 收口核对与债务登记（2026-12-10）」。B-1 关闭后阶段 3 证据：UI E2E 单文件 tests 11 / pass 11 / fail 0 / cancelled 0 / skipped 0，全量两轮均 tests 79 / pass 73 / fail 0 / cancelled 0 / skipped 6 / `EXIT=0`（`stage3-e2e-fixed-single-20261210.log`、`stage3-e2e-fixed-r1-20261210.log`、`stage3-e2e-fixed-r2-20261210.log`）；根 `pnpm test` openfilm 4796/4767/0/0/29、shared 24/24、desktop 515/511/0/0/4、`EXIT=0`（`stage3-repo-test-fixed-20261210.log`）、`pnpm typecheck` `EXIT=0`（`stage3-repo-typecheck-fixed-20261210.log`）；独立复核 r2 阻断 0（`final-qa-1.0.13-20261210-r2.md`）。阶段 4/5 证据见下一条。
+  - **Completion Evidence（阶段 4/5 部分，2026-12-11；基线 master `dd80ce493635e08b24b3aad311139ec215898c06` + 本次收口提交）**：
+    - **门禁**（`D:\HHAiStudio`，仓库自带 node v22.23.5 + pnpm 9.15.9，清空 `NODE_OPTIONS`；日志均在 `apps\desktop\.release\artifacts\`）：
+
+      | 门禁 | 命令 | 计数 | 退出码 | 日志 |
+      |---|---|---|---|---|
+      | 类型检查 | `pnpm typecheck` | packages/openfilm、packages/shared、apps/desktop 三处 `Done` | `EXIT=0` | `q-m5-typecheck-20261210.log` |
+      | 根测试 | `pnpm test` | openfilm tests 4811 / pass 4782 / fail 0 / cancelled 0 / skipped 29；shared 24 / 24 / 0 / 0 / 0；desktop 519 / 515 / 0 / 0 / 4 | `EXIT=0` | `q-m5-repo-test-20261210.log` |
+      | UI E2E | `pnpm --filter hhai-studio run test:e2e`（共九轮：修复前首轮 `q-m5-e2e-20261210.log` + R1–R8） | **连续两轮绿：R7、R8 均 tests 79 / pass 73 / fail 0 / cancelled 0 / skipped 6 / `EXIT=0`**；更早的 R1、R5 亦绿；修复前首轮第 54 例（参考线进截图，A/B 归因后修）、R2 第 36 例、R3 第 34 例（`layer-selection` 的 `boundingBox=null`）、R4 第 54 例（`color-key` 恢复段等不到 token）、R6 第 12 例（`canvas-warm` 的挂载断言早读）如实保留；四处修后各自单文件 3/3 绿 | `q-m5-e2e-20261210-r1..r8.log`、`q-m5-e2e-layer-selection-3x-20261210.log`、`q-m5-e2e-color-key-3x-20261210.log`、`q-m5-e2e-canvas-warm-3x-20261210.log`；稳定性债务小结 `e2e-stability-debt-20261210.md` |
+      | 打包内容 | `pnpm check:pack` | `hhai-studio@1.1.0: 1996 files`；`The packages hold what they should.` | `EXIT=0` | `q-m5-check-pack-20261210.log` |
+    - **secret 扫描（I-3 已解决）**：gitleaks **8.28.0**（`D:\HHAiStudio\tools\gitleaks\gitleaks.exe`，未入 git、未写系统 PATH；zip SHA256 `DA6458E8864AF553807DE1C46A7A8EAC0880BD6B99BA56288E87E86A45AF884F`，exe SHA256 `54230C22688D19939F316CD3E2E040CD067ECE40A3A8C5B684E5110C62ECBF52`）；命令 `gitleaks detect --source D:\HHAiStudio --config D:\HHAiStudio\.gitleaks.toml --redact --report-format json --report-path apps\desktop\.release\artifacts\gitleaks-20261210.json`；结果 `no leaks found` / `EXIT=0`（`410 commits scanned`、`42.33 MB` 为命令控制台输出，未另存控制台日志；报告文件内容 `[]` 是独立可证的部分）（**命中 0**）。
+    - **公开审计**：`pnpm audit:public`（secret 检查实际启用）3665 文件，**private 0 / path 0 / deps 0 / secret 0**，cjk 7598 warning（脚本头注明 cjk 只报不判失败），`EXIT=0`；日志 `q-m5-audit-public-20261210.log`。
+    - **安装包**：`apps\desktop\.release\win-x64\out\HHAIStudio-v1.1.0-setup.exe`，版本 1.1.0（文件名 / exe 版本资源 / 健康检查三处一致），910,005,176 字节，SHA256 `99BDB3B847A6C80A96B080D9EB4B4864BE35EAB96DDF57A900313FC1B05EC8B9`，`Get-AuthenticodeSignature` = `NotSigned`（未签名，如实记录）；构建日志 `1.1.0-build-20261210.log`（末行 `EXIT=0`）。
+    - **健康检查**：`GET http://127.0.0.1:4748/api/health` → `product=openfilm-studio` / `version=1.1.0` / `app=true`，三项断言全对；隔离启动**未生效**（release 版 `studioHome` 恒为 `~\.hhai-studio`，`OPENFILM_HOME` 被忽略，`run.json` 落在真实 home），如实记录、未写成成功。
+    - **E2E 测试侧口径修正（三处，产品代码未动；断言阈值/用例数量/skip 名单一律未改）**：
+      1. **参考线进截图**（`studio/timeline-color-key.test.mjs`）：`dd80ce4` 让参考线默认开启后，第 54 例「color key」稳定失败（`the exact green key reveals blue`：实际 `[18,18,255]`、期望 `[0,0,255]`），单文件复跑同值、非抖动（`q-m5-e2e-color-key-single-20261210.log`）。**A/B 归因**：同一测试加 `page.addInitScript` 把 `openfilm.preview.guides.v1` 三项置 false 后单跑 **1/1 PASS**（`q-m5-e2e-ab-guides-off-20261210.log`），证实 `[data-stage-guides]` 覆盖层进入预览元素截图。修法：截图前 `display:none`、截图后恢复，与既有隐藏 `[data-film-select]` 同一处、同一理由（排除编辑器 chrome；`StageGuides` 根节点本就带 `data-capture-hide`）。修后单文件 `1/1 PASS`（`q-m5-e2e-color-key-single-fixed-20261210.log`）；单文件 3/3 绿（`q-m5-e2e-color-key-3x-20261210.log`）。
+      2. **恢复段撞上预览重载**（同文件 `capturePreview`）：R4 报 `locator.evaluate: Timeout 30000ms`，等不到带 token 的 `iframe[data-color-key-capture=…]`——截图取得后预览重载换掉了 iframe。修法：`if (await shotElement.count())` 才恢复，否则打一行 console 说明「旧帧已不在、新帧是干净的」；断言未动。
+      3. **等可见之后立刻量几何**（`studio/layer-selection.test.mjs`）：R2/R3 报 `Cannot read properties of null (reading 'width')`。修法：`waitFor visible` 之后加 `measure()` 轮询 `boundingBox()`（100 ms × 40 = 4 s），超时才失败并打印 iframe 的 `getBoundingClientRect` / `display` / `visibility` / `isConnected`；单文件 3/3 绿（`q-m5-e2e-layer-selection-3x-20261210.log`）。
+      4. **切页后立刻断言仍挂载**（`studio/canvas-warm.test.mjs`）：R6 报 `timeline and preview stay mounted` `false !== true`。单文件连跑 3 次全绿（`q-m5-e2e-canvas-warm-3x-20261210.log`，`FIXED_RUN1..3_EXIT=0`）→ 定性为时序；修法：改有界轮询（100 ms × 40 = 4 s）同一 `window.__editTimeline/__editFrame` 身份断言，超时才失败并打印 `page/ready/loading/timeline/frame/sameTimeline/sameFrame` 诊断；断言未删、未 skip、未放宽。
+      - 前两处与第三处前两例已随 `21e1a1a test(m5): exclude editor chrome and wait for geometry in E2E captures` 提交；`canvas-warm` 的等待修正随本次收口提交。
+      - 修后连续两轮全量：R7、R8 各 `tests 79 / pass 73 / fail 0 / cancelled 0 / skipped 6 / EXIT=0`（`q-m5-e2e-20261210-r7.log`、`-r8.log`）。
+    - **未执行项**（保留，不写成通过）：人工安装、真实付费生成 QA、真实低配机 5 分评分复测、push（按 D8 停在推送前）、隔离启动（release 既有行为未生效）。
+    - **复核**：**未执行**（原计划由全新上下文只读子 Agent 复核并取「阻断 0」；因 5-A 的 E2E 门禁未达成两轮连续绿，按工单失败处置停在此处，`final-qa-1.1.0-20261210-review.md` **尚未产出**）。
 
 ---
 
 ## 阶段 3 收口核对与债务登记（2026-12-10）
 
-> 范围：只核对阶段 3（S3-1…S3-8）。`Q-M4` 保持 `pending`；`M5-0` 保持 `in_progress`；`Q-M5` 保持 `pending`（打包/签名/隔离启动/健康检查属阶段 4）。核对基线 `58d34a4`；M5-1…M5-7 各有独立复核报告且阻断 0。阶段 3 首次独立复核报告：`apps/desktop/.release/artifacts/final-qa-1.0.13-20261210.md`，**总判 FAIL（阻断 2 / 重要 5 / 轻微 3 / 观察 4）**；B-1 修复后收口复核 `apps/desktop/.release/artifacts/final-qa-1.0.13-20261210-r2.md`，**总判 PASS（阻断 0）**。
+> 范围：只核对阶段 3（S3-1…S3-8）。`Q-M4` 保持 `pending`；`M5-0` 保持 `in_progress`；`Q-M5` 保持 `pending`（打包/签名/隔离启动/健康检查属阶段 4）——**以上三句是 2026-12-10 阶段 3 时点的状态**，`Q-M5` 已于 2026-12-11 收口为 `completed`（见文末「Q-M5 收口与债务登记」5-A／5-G），`M5-0`／`Q-M4` 仍按原状态。核对基线 `58d34a4`；M5-1…M5-7 各有独立复核报告且阻断 0。阶段 3 首次独立复核报告：`apps/desktop/.release/artifacts/final-qa-1.0.13-20261210.md`，**总判 FAIL（阻断 2 / 重要 5 / 轻微 3 / 观察 4）**；B-1 修复后收口复核 `apps/desktop/.release/artifacts/final-qa-1.0.13-20261210-r2.md`，**总判 PASS（阻断 0）**。
 
 ### 3-A 阶段 3 退出条件
 
@@ -1431,8 +1453,8 @@
 | TR-M5-5.1 | **PASS** | `keymap-audit.test.ts` 10/10、定向 38/38；12 动作 × 3 方案 × 2 平台 |
 | TR-M5-6.1 | **PASS** | `families.test.ts` 12/12 + `FamilyPreview.render.test.ts` 8/8；首批 7 个效果；未交付候选有原因码 |
 | TR-M5-7.1 | **PASS** | `track-channels.test.ts` 5/5；通道键序/kind/clipId/逐点值往返；三处文档明写未实现 |
-| TR-Q-M5.1 | **部分成立 / 阶段 4 未执行** | 测试/构建命令可复核；安装包版本、SHA256、签名者、产物路径属阶段 4，未执行、未伪造 |
-| TR-Q-M5.2 | **FAIL（不可完全证明）** | 未 push、无阻断冲突、非 M5 提交已登记；但 `audit:public` 的 secret 扫描未执行（无 gitleaks），E2E/`pnpm test` 门禁未绿 |
+| TR-Q-M5.1 | **PASS（2026-12-11）** | 测试/构建/启动命令可复核；安装包 `HHAIStudio-v1.1.0-setup.exe` 版本 1.1.0、910,005,176 字节、SHA256 `99BDB3B8…C8B9`、`NotSigned`、产物路径 `apps\desktop\.release\win-x64\out\`；健康检查三项断言全对（`1.1.0-build-20261210.log`） |
+| TR-Q-M5.2 | **PASS（2026-12-11）** | 未 push、无阻断冲突、非 M5 提交已登记；`audit:public` 的 secret 检查已实际执行（gitleaks 8.28.0，命中 0），private/path/deps 均 0；**UI E2E 连续两轮（R7、R8）均 tests 79 / pass 73 / fail 0 / cancelled 0 / skipped 6 / `EXIT=0`**，此前的四次抖动已按测试侧口径修复并留档 |
 
 ### 3-B 本次权威运行记录
 
@@ -1499,21 +1521,21 @@
 
 ### 3-D 未执行项
 
-- **S3-8 独立复核**：首次已执行（`final-qa-1.0.13-20261210.md`，FAIL）；B-1 修复后收口复核 r2（`final-qa-1.0.13-20261210-r2.md`）**总判 PASS（阻断 0）**；阶段 4 仍暂缓。
-- **`audit:public` 的 secret 扫描**：本机无 `gitleaks`，只跑了 `--no-secrets`；非 secret 检查全部为 0。
-- **阶段 4 项**：标准 release 构建、签名状态核验、隔离启动、健康检查、安装包版本/SHA256/签名者/产物路径。
+- **S3-8 独立复核**：首次已执行（`final-qa-1.0.13-20261210.md`，FAIL）；B-1 修复后收口复核 r2（`final-qa-1.0.13-20261210-r2.md`）**总判 PASS（阻断 0）**；阶段 5 收口复核 `final-qa-1.1.0-20261210-review.md`（要求阻断 0，结论见该报告）。
+- **`audit:public` 的 secret 扫描**：**2026-12-11 已执行**（gitleaks 8.28.0、`detect` 模式、命中 0、`EXIT=0`，报告 `gitleaks-20261210.json`）；此前「本机无 gitleaks、只跑 `--no-secrets`」的记录就此关闭。
+- **阶段 4 项**：标准 release 构建、签名状态核验、安装包版本/SHA256/签名者/产物路径——**已执行**（`1.1.0-build-20261210.log`、`HHAIStudio-v1.1.0-setup.exe`）；健康检查已执行且三项断言全对；**隔离启动未生效**（release 版 `studioHome` 恒为 `~\.hhai-studio`，`OPENFILM_HOME` 被忽略），如实保留为未达成项，不写成通过。
 - **人工安装与真实付费生成 QA**：未执行。
 - **低配机 5 分评分**：只在 12GB / RTX 2060 上用强制低内存档走查，未在真实低配机复测。
-- **push**：按任务书不 push；`master` 比 `origin/master` 多 159 个提交（T1 两个本地提交后）。
+- **push**：按 D8 不 push；`master` 比 `origin/master` 多 167 个提交（T1 两个本地提交之后又有 T2–T5 与本次收口）。
 
 ### 3-E 过程偏差与需用户裁定
 
-1. **M5-2 提交曾 amend（违反 §0.3 红线 8）**：`git reflog` 显示 `fcba121` 由 `484d6ca` amend 而来，`c7a6cf2`/`756cd5c`/`5f72ff6`/`484d6ca` 共 4 次 amend。历史已在本地 `master`，未 push；在不改写历史（同样被禁止）的前提下无法还原。**需用户裁定**：接受该历史继续，或按任务书重做 M5-2 提交。功能验收（TR-M5-2.1、独立复核阻断 0）不受影响。
+1. **M5-2 提交曾 amend（违反 §0.3 红线 8）**：`git reflog` 显示 `fcba121` 由 `484d6ca` amend 而来，`c7a6cf2`/`756cd5c`/`5f72ff6`/`484d6ca` 共 4 次 amend。历史已在本地 `master`，未 push；在不改写历史（同样被禁止）的前提下无法还原。**需用户裁定**：接受该历史继续，或按任务书重做 M5-2 提交。功能验收（TR-M5-2.1、独立复核阻断 0）不受影响。**用户裁定（D1）**：按现状接受该本地历史，不重做、不还原、不改写；**B-2 视为已裁定关闭**。
 2. **非 M5 提交**：`42491a3`（项目导出目录）、`3590be0`（恢复被误清的 agent cursor）、`20f720a`（恢复时间线框选与 Ctrl 声音搜索）在 M5-4 与 M5-5 之间进入 `master`，各有 changeset。它们不扩大 M5 范围，已在本节点登记，避免 TR-Q-M5.2「未登记范围变更」。M5-5 的复核基线是 `20f720a`。
 3. **tasks.md 个人路径脱敏**：M2-5/M2-6 历史命令里的 `Users/Administrator` 已改为 `Users/user`，使 `audit:public` 的 private 检查归零；命令语义不变。
 4. **E2E 确定性失败（阻断 B-1，已关闭）**：原两次全量并集 7 个用例（12/18/54/60/66/73/75）；独立复核确认 **54/60/73/75 稳定失败**（color-key 的 `72000 !== 472164`、retiming 的 crossfade 断言、workspaces 的 73/75），原「逐名重跑」7 份日志均为 `1..0`，未执行任何用例，不能作为通过证据。**本次由测试侧确定性修复关闭**：提交 `3f828436c9a88e2e2f5a8601a89738a3c8c48bc0`（`test(studio): make the stage-3 UI end-to-end suite deterministic`，仅 3 个测试文件 + changeset，无产品代码改动、无删测试/放宽阈值）。单文件 tests 11 / pass 11 / fail 0 / `EXIT=0`；全量两轮 `stage3-e2e-fixed-r1-20261210.log`、`stage3-e2e-fixed-r2-20261210.log` 均 tests 79 / pass 73 / fail 0 / cancelled 0 / skipped 6 / `EXIT=0`。独立复核 r2（`final-qa-1.0.13-20261210-r2.md`）阻断 0。
-5. **M5-4 清理另一会话未提交工作（重要 I-4）**：M5-4 证据自述把 5 个已跟踪文件 `git restore --source=HEAD`、删除 3 个未跟踪文件，后以 `3590be0` 恢复；与 §0.3 红线 10 的字面要求冲突，需用户确认没有有效工作丢失。
-6. **既往证据文本脱敏（轻微 M-1）**：M2-5/M2-6 的 `Users/Administrator` → `Users/user`，目的是让 `audit:public` 的 private 检查归零；需用户确认是否接受改写既往证据文本。
+5. **M5-4 清理另一会话未提交工作（重要 I-4）**：M5-4 证据自述把 5 个已跟踪文件 `git restore --source=HEAD`、删除 3 个未跟踪文件，后以 `3590be0` 恢复；与 §0.3 红线 10 的字面要求冲突，需用户确认没有有效工作丢失。**用户裁定（D2）**：该批工作已由 `3590be0` 完整恢复，认定**无损失**，不再追查、不重做；**I-4 视为已关闭**。
+6. **既往证据文本脱敏（轻微 M-1）**：M2-5/M2-6 的 `Users/Administrator` → `Users/user`，目的是让 `audit:public` 的 private 检查归零；需用户确认是否接受改写既往证据文本。**用户裁定（D3）**：**接受**该脱敏，不改回；后续证据文本继续避免真实用户名。
 
 ### 3-F 独立复核发现摘要（前次详见 `final-qa-1.0.13-20261210.md`；收口复核见 `final-qa-1.0.13-20261210-r2.md`）
 
@@ -1526,3 +1548,106 @@
 - **重要 I-5**：3-A/3-B/3-D/3-E 原「6 个失败 / 环境性偶发 / 逐名重跑全过」描述错误；已更正为「7 个并集 / 4 个确定性 / 重跑空转」。
 - **轻微**：M-1 既往证据脱敏（见 3-E-6）；M-2 处置标签不统一（已加标签说明）；M-3 cjk 计数差 1（7439→7440，已改）。
 - **观察**：O-1 12/18/66 未复核；O-2 三笔非 M5 提交改变基线；O-3 E2E 失败与 M5 代码关联未定位；O-4 `m5-1-tsc.log` 为 0 字节。
+
+---
+
+## Q-M5 收口与债务登记（2026-12-11）
+
+> 范围：Q-M5 的阶段 4/5 证据（打包、签名状态、隔离启动、健康检查、完整门禁、secret 扫描、公开审计）与三条线的债务登记。基线 `master` = `dd80ce493635e08b24b3aad311139ec215898c06`（门禁起跑时 `## master...origin/master [ahead 167]`，**未 push**）。`M5-0` 保持 `in_progress`、`Q-M4` 保持 `pending`（D7）。代码改动只有**测试侧**口径（`timeline-color-key` / `layer-selection` / `canvas-warm` 三个 E2E 文件），**未改产品代码**。**本轮已收口**：R7、R8 连续两轮全量 `fail 0 / cancelled 0 / EXIT=0`，`Q-M5` 由 `pending` 改为 `completed`（R1–R6 的失败轮次全部保留）。
+
+### 5-A 门禁与证据
+
+| 项 | 口径 | 结果 | 日志（`apps/desktop/.release/artifacts/`） |
+|---|---|---|---|
+| 类型检查 | `pnpm typecheck`（node v22.23.5 + pnpm 9.15.9，清空 `NODE_OPTIONS`） | 三处 `Done`，`EXIT=0` | `q-m5-typecheck-20261210.log` |
+| 根测试 | `pnpm test` | openfilm tests 4811 / pass 4782 / fail 0 / cancelled 0 / skipped 29；shared 24/24/0/0/0；desktop 519/515/0/0/4；`EXIT=0` | `q-m5-repo-test-20261210.log` |
+| UI E2E | `pnpm --filter hhai-studio run test:e2e`（共九轮：修复前首轮 `q-m5-e2e-20261210.log` + R1–R8） | **连续两轮绿：R7、R8 均 79 / 73 / 0 / 0 / 6，`EXIT=0`**；R1、R5 亦绿；R2 第 36 例、R3 第 34 例（`layer-selection` 的 `boundingBox=null`），R4 第 54 例（`color-key` 恢复段等不到 token），R6 第 12 例（`canvas-warm` 的挂载断言早读）——四处失败均如实保留；四处修后各自单文件 3/3 绿（canvas-warm 修前 3/3 绿 → 定性为时序抖动） | `q-m5-e2e-20261210-r1..r8.log`、`q-m5-e2e-layer-selection-3x-20261210.log`、`q-m5-e2e-color-key-3x-20261210.log`、`q-m5-e2e-canvas-warm-3x-20261210.log`；稳定性债务小结 `e2e-stability-debt-20261210.md` |
+| 打包内容 | `pnpm check:pack` | `hhai-studio@1.1.0: 1996 files`；`The packages hold what they should.`；`EXIT=0` | `q-m5-check-pack-20261210.log` |
+| E2E 口径修正 | `studio/timeline-color-key.test.mjs` | 截图前隐藏 `[data-stage-guides]`、截图后恢复（与隐藏 `[data-film-select]` 同一处同一理由：排除编辑器 chrome）；**未改阈值、未删用例、未改产品代码** | 归因 A/B：`q-m5-e2e-ab-guides-off-20261210.log`（guides 关闭 → 1/1 PASS）；修前 `q-m5-e2e-color-key-single-20261210.log`（1/1 FAIL，`[18,18,255] != [0,0,255]`）；修后 `q-m5-e2e-color-key-single-fixed-20261210.log`（1/1 PASS） |
+
+- **E2E 从 R1 到 R8 的完整轨迹（失败轮次不抹掉）**：
+  - R1 绿（79/73/0/0/6，`EXIT=0`）→ R2 第 36 例、R3 第 34 例失败（`layer-selection.test.mjs:327` / `:243`，错误同为 `Cannot read properties of null (reading 'width')`：等到了 Layers 行之后 `film.boundingBox()` 仍为 `null`，即 iframe 已 `visible` 但未布局）→ R4 第 54 例失败（`locator.evaluate: Timeout 30000ms` 等 `iframe[data-color-key-capture=…]`）→ R5 绿 → R6 第 12 例失败（`canvas-warm.test.mjs:152` 的 `timeline and preview stay mounted` 为 `false`）→ R7 绿 → R8 绿。
+  - 定性依据：三处失败文件单跑均全绿（`layer-selection` 7/7、`color-key` 1/1、`canvas-warm` 4/4，各 3 轮），且失败互不重叠、修后不再复发 → 判为「等可见/等动作完成后立刻读 DOM」的时序抖动，不是产品回归，也**没有**登记为偶发后当已绿。
+  - 处置：四处全部按测试侧口径修（见上文三处条目）；**未删用例、未改阈值、未 skip、未把重试当绿**。
+  - 结论：R7、R8 连续两轮 `fail 0 / cancelled 0 / EXIT=0`，工单要求的「两次全量均 fail 0」已达成；日志八份原样保留，未覆盖、未删除。
+- **check:pack 的第一次尝试是环境问题**：PATH 把 `tools\node` 放在最前，而该目录自带 node 没有 `npm`，报 `Cannot find module 'D:\HHAiStudio\tools\node\node_modules\npm\bin\npm-cli.js'`、`EXIT=1`；把系统 `C:\Program Files\nodejs` 放到前面后 `EXIT=0`。日志文件被第二次（成功）运行覆盖，故在此登记第一次的失败。
+
+### 5-B secret 扫描（I-3 已解决）
+
+- 工具：gitleaks **8.28.0**，放在 `D:\HHAiStudio\tools\gitleaks\gitleaks.exe`（**未入 git**、**未写系统 PATH**，仅在命令内以绝对路径与临时 PATH 前缀使用；`.git/info/exclude` 加了 `tools/gitleaks/`）
+- 来源：`https://ghfast.top/https://github.com/gitleaks/gitleaks/releases/download/v8.28.0/gitleaks_8.28.0_windows_x64.zip`（8,421,550 字节，SHA256 `DA6458E8864AF553807DE1C46A7A8EAC0880BD6B99BA56288E87E86A45AF884F`；解压出的 exe 22,507,520 字节，SHA256 `54230C22688D19939F316CD3E2E040CD067ECE40A3A8C5B684E5110C62ECBF52`）
+- 命令：`gitleaks detect --source D:\HHAiStudio --config D:\HHAiStudio\.gitleaks.toml --redact --report-format json --report-path apps\desktop\.release\artifacts\gitleaks-20261210.json`
+- 结果：`no leaks found` / `EXIT=0`（`410 commits scanned` / `42.33 MB` / `4.13s` 是命令控制台输出，未另存控制台日志；能独立复核的是报告文件 `gitleaks-20261210.json` = `[]`）；**命中 0**。`detect` 目录模式可用，未改用 `dir`；**未改写历史、未删历史**。
+
+### 5-C 公开审计
+
+`pnpm audit:public`（secret 检查实际启用，gitleaks 在临时 PATH 前缀内）：3665 文件，**private 0 / path 0 / deps 0 / secret 0**；cjk **7598** warning（脚本头注明 cjk 只报不判失败；比阶段 3 的 7440 多，来自后续三条线新增的中文注释）；`EXIT=0`（`q-m5-audit-public-20261210.log`）。
+
+### 5-D 债务登记（每条：现象 / 影响 / 计划）
+
+**AI 功能页（6 条，非阻断；来源：总任务书 §1.4，`feat/ai-page` 已合入 master）**
+
+| # | 现象 | 影响 | 计划 |
+|---|---|---|---|
+| 1 | `aiStorageKeys().open` 旧键无读者（只有 `ai-workflows.test.ts` 钉它），`aiPrefsRead/Write` 只读写 `tab`/`workflow`/`previewSplit` | 旧版本写下的「AI 页打开态」不再被任何代码读取，属死键 | 下一次动 AI 页偏好时删键并同步测试，或接回读取 |
+| 2 | `ja`/`ko`/`es` 缺 `workspacePages` 其余键与 `layout.audioLayouts`/`deliverLayouts` | 三语用户看到英文回落 | 随下一次 i18n 批量补齐 |
+| 3 | 重开停在 AI 页的工程时，底下页回到 `edit` | 跨会话的页面记忆不完整 | 与 #1 一并处理（同一份偏好） |
+| 4 | 两处 `DEFAULT_AI_WORKSPACE` 同名不同物 | 阅读与改动静默混淆 | 合并为一处导出，改名消除歧义 |
+| 5 | 音频 tab 卡片 0 张 | AI 页的声音入口只剩生成，没有可挑的声音卡 | 属范围外（用户未批准扩面），保持原状 |
+| 6 | 导入工作流按图执行、三个云平台占位 | 与产品文案的「可用」不完全一致 | 属范围外，等云平台与工作流批次再落地 |
+
+**音频模块（8 条非阻断；第 9 条「音效时长静默截到 22 秒」已修，见本节末）**
+
+| # | 现象 | 影响 | 计划 |
+|---|---|---|---|
+| 1 | 本地推理开关只写不读 | 开关状态看起来生效、实际不影响推理路径 | 接真实开关，或在 UI 标注「预留」 |
+| 2 | 无预览播放器 | 生成前无法试听 | 随音频工作台批次补 |
+| 3 | 落盘路径偏离规格 §10 且未说明 | 文档与实现不一致 | 改文档或改落点，二选一写进 SPEC |
+| 4 | 参考音频超 30 秒的校验只对 probe 过的文件可达 | 未 probe 的超长参考能混过校验 | 在提交前统一 probe |
+| 5 | `apiStatus='ok'` 非真探测 | 服务不可用时仍显示正常 | 改成一次真实轻量探测 |
+| 6 | 规格 §5 快捷键未实现，`cachedWave` 恒 false | 规格承诺的操作缺失；缓存命中永远走下载分支 | 接入快捷键；修正 `cachedWave` 判定 |
+| 7 | 面板不锁焦点，服务恢复无轮询 | 服务恢复后需手点刷新 | 加轮询与焦点管理 |
+| 8 | `cancel()` 不改运行中任务状态，失败分类恒 `unknown` | 取消后状态与错误归因不可用 | 补状态机与失败分类 |
+
+> **已修**：音效时长被静默截到 22 秒而面板写 0.5–60（原第 1 条，重要）已在音频线内修复（`SFX_MAX_SEC` 与面板口径统一，`audio-gen-provider.test.ts` 钉住），本次复核时该条不再成立。
+
+**M5 写回（与 `Q-M4-②` 同源，`M5-0` 保持 `in_progress` 的唯一原因）**
+
+| 现象 | 影响 | 计划 |
+|---|---|---|
+| 写回路径**没有生产调用方**；`previousSection` 只出现在 `upgrade.ts` 自身与 `scene-write.test.ts` | 能力存在但用户用不到；`Q-M4-②` 不能关闭 | 接生产时同时传 `previousSection`，并关闭 `Q-M4-②` |
+| 调用方**不传 `previousSection`** 时，带段落的片段会落回旧缺陷（按出现次序配对，可能吞掉同址手工条目） | 未来接线若漏传参，会静默丢条目 | 接线前把 `previousSection` 设为必填，或在写回入口显式拒绝缺参 |
+
+**M5-6 backlog（`FAMILY_BACKLOG`，6 个未交付候选 + 两个空家族）**
+
+| 现象 | 影响 | 计划 |
+|---|---|---|
+| `distort.glass` / `distort.lens` / `stylize.sketch` 等 6 个候选只登记在 `FAMILY_BACKLOG`，原因码 `duplicate-mechanism` / `needs-radial-displacement-map` / `deferred-visual-review` | 效果目录看起来比实际交付的多 | 按原因码逐批实现，每批仍按「分类 + 预览 + 导出 + 测试」四件齐 |
+| 透视家族（`needs-transform-channel`）与时间类家族（`needs-frame-history`）`shipped` 为空、`adapter:'none'` | 这两类效果完全没有 | 需先有 `transform` 通道与帧历史，属架构级，需用户批准扩面 |
+
+**各复核报告判「登记债务」的重要项（不重复 3-C 全表，只列会影响功能判断的）**
+
+| 来源 | 现象 | 影响 | 计划 |
+|---|---|---|---|
+| M5-1 轻微-2 | 版本 2 分支 `readSceneSection` 只要求 `layers`，未校验通道版本/契约 | 老数据可能带着不合契约的段被读进来 | 接生产前补校验（该报告已标「接生产前必修」） |
+| M5-2 应修-1/2 | TL-30/31/32 用局部闭包模拟「另一文件」；DG-7 的 producer 写成 `pushStep` 冲突判定（实际丢弃在 `use-film` 的 `dropStep`） | 文档级误导，不影响行为 | 下次动 undo 审计时更正 |
+| M5-2 观察-5 | UI glob 未含 `components/scopes`、`components/audio-node` | 这两个目录的测试不进根测试 | 评估扩 glob（会立刻暴露新失败，需先体检） |
+| M5-3 轻微-1 | `es`/`ja`/`ko` 的 `effects.export.notes` 托盘汇总句缺失 | 三语回退英文 | 随 i18n 批次补 |
+| M5-4 应修-2 | `measure-preview-budget.mjs` 的 `effectsKept` 是**同参恒真**检查 | 该条证据不能证明「效果被保留」 | 换成两参数对比，或改用导出比对的证据 |
+| M5-5 观察-1 | 独立测试的 tsc 输出未留档 | 复核者要重跑 | 以后独立 tsc 输出统一落 artifacts |
+| M5-6 观察-1 | 提交行在提交前仍是计划（`8c03358` 之后已成事实） | 无 | 已失效，无需处理 |
+
+### 5-E 未执行项（保持未执行，不写成通过）
+
+- **人工安装**（把 `HHAIStudio-v1.1.0-setup.exe` 装进真实用户环境）与**真实付费生成 QA**：未执行。
+- **真实低配机 5 分评分复测**：只在 12GB / RTX 2060 上强制低内存档走查。
+- **隔离启动**：release 版 `OPENFILM_HOME` 被忽略（`studioHome` 恒为 `~\.hhai-studio`），本轮未改产品代码，如实记录「未生效」。
+- **push / PR / Release / CI 发布**：按 D8 停在推送前，`master` ahead 167，未 push。
+
+### 5-F E2E 稳定性债务
+
+见 `apps/desktop/.release/artifacts/e2e-stability-debt-20261210.md`：八轮全量（R1–R8）的失败分布、四条已修抖动（参考线进截图、恢复段撞预览重载、`layer-selection` 等可见后取到 `boundingBox=null`、`canvas-warm` 切页后早读挂载状态）与「有界等待 + 诊断输出」的修法，以及两条本轮未触发的历史抖动（`exports.test.mjs:299`、`look.test.mjs`，保留在名单内不销账）。四条修后各自单文件 3/3 绿，R7/R8 连续两轮全绿；`canvas-warm` 的等待修正是本轮唯一未提前单独提交的改动，随收口提交一起入库。
+
+### 5-G 复核
+
+**已执行（2026-12-11）**。由全新上下文只读子 Agent 复核收口报告与全部日志证据，报告 `apps/desktop/.release/artifacts/final-qa-1.1.0-20261210-review.md`：**总判 PASS，阻断 0 / 重要 2 / 轻微 3 / 观察 4**。两条重要项均已在提交前修掉：① 本文件阶段 3 段的旧「`Q-M5` 保持 `pending`」措辞补了时点说明；② `final-qa` 第 9 节原先把「阻断 0」写在复核报告还没产出之前，已改为引用复核实际结论。轻微项（全量 E2E 实为 **9 轮**：修复前首轮 `q-m5-e2e-20261210.log` 未计入、gitleaks 的 `410 commits / 42.33 MB` 只有命令行输出没有单独控制台日志、debt 小结标题仍写「六轮」）已同步更正。

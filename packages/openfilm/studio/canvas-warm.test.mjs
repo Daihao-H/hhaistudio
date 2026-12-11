@@ -149,8 +149,26 @@ test('the edit warms a fitted hidden canvas without writing it; the first switch
     await showPage(page, 'canvas');
     assert.equal(await frame.evaluate((el) => el.getBoundingClientRect().width), size, 'the hidden editor keeps its own size');
     await page.waitForTimeout(800);
-    assert.equal(await page.evaluate(() => window.__editTimeline === document.querySelector('[data-workspace-timeline]')
-      && window.__editFrame === document.querySelector('[data-viewer-picture] iframe')), true, 'timeline and preview stay mounted');
+    /* The editor is hidden by the switch, not torn down: that is the invariant. A re-render may land a tick later than
+       the canvas becoming visible, so wait for it (4 s at most) instead of reading the DOM once, and say what is there
+       when it never comes. */
+    const mounted = () => page.evaluate(() => window.__editTimeline === document.querySelector('[data-workspace-timeline]')
+      && window.__editFrame === document.querySelector('[data-viewer-picture] iframe'));
+    let staysMounted = false;
+    for (let i = 0; i < 40 && !staysMounted; i += 1) {
+      staysMounted = await mounted();
+      if (!staysMounted) await page.waitForTimeout(100);
+    }
+    const mountedState = staysMounted ? null : await page.evaluate(() => ({
+      page: document.querySelector('[data-workspace-page]')?.getAttribute('data-workspace-page'),
+      ready: document.querySelector('[data-studio-canvas]')?.getAttribute('data-canvas-ready'),
+      loading: document.querySelector('[data-canvas-loading]') ? 'shown' : 'none',
+      timeline: Boolean(document.querySelector('[data-workspace-timeline]')),
+      frame: Boolean(document.querySelector('[data-viewer-picture] iframe')),
+      sameTimeline: window.__editTimeline === document.querySelector('[data-workspace-timeline]'),
+      sameFrame: window.__editFrame === document.querySelector('[data-viewer-picture] iframe'),
+    }));
+    assert.equal(staysMounted, true, `timeline and preview stay mounted: ${JSON.stringify(mountedState)}`);
     assert.equal(await page.locator('[data-canvas-loading]').count(), 0, 'the first switch is already prepared');
     assert.equal(await page.locator('.react-flow__node').count(), 2);
     assert.equal(await viewport.getAttribute('style'), fitted, 'no first-open refit');
