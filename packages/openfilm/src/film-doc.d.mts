@@ -235,8 +235,15 @@ export declare function clipFade(clip: { overrides?: readonly unknown[] } | null
 export declare function fadeGain(local: number, length: number, fade: readonly [number, number] | null | undefined): number;
 /** Fades shortened alike to fit in `length`, or null. */
 export declare function fittedFade(fade: readonly [number, number] | null | undefined, length: number): [number, number] | null;
+/** The corners of a clip's fades after `local` seconds: `[local seconds, gain]`, then each corner after it. */
+export declare function fadeKnots(local: number, length: number, fade: readonly [number, number] | null | undefined): [number, number][];
 /** 同轨重叠素材的自动交叉淡化：每项一个 [in, out]（没有为 null），顺序不变。 */
 export declare function autoCrossfadeFades(items: readonly { at: number; end: number; fade?: readonly [number, number] | null; motion?: boolean }[], min?: number): ([number, number] | null)[];
+/** 一条轨道上每段素材的有效淡化：作者写的，叠加同轨重叠的自动交叉淡化，再按长度收短。 */
+export declare function effectiveFades(items: readonly {
+  at: number; end: number; fade?: readonly [number, number] | null; motion?: boolean;
+  hidden?: boolean; disabled?: boolean; missing?: boolean;
+}[], min?: number): ([number, number] | null)[];
 
 export declare function pictureRect(kind: FilmClipKind | null, own: { w: number; h: number } | null | undefined, stage: { w: number; h: number }, box?: FilmBox | null): { x: number; y: number; w: number; h: number; r: number };
 /** A style attribute's declarations, in order: `[property, value]`, the property in lower case. */

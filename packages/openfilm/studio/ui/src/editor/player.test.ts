@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { anchorTime, decodes, EASE_STEP, LONG_SOUND, easedLead, fadeSteps, fileTime, joinAt, JUMP, panOf, SEEK_FADE, seekPlan, sideGainsOf, soundsDue, stretchRate, volumeSteps } from './player.ts';
 import { easeFraction } from '../../../../src/volume-curve.mjs';
-import { mediaPlays } from '../../../../src/film-doc.mjs';
+import { fadeKnots, mediaPlays } from '../../../../src/film-doc.mjs';
 import { volumeKnotsOf, volumeStageOf } from '../../../../src/shared.mjs';
 import * as player from './player.ts';
 
@@ -15,6 +15,19 @@ test('a sound\'s fades as ramps: where it is now, then each corner after it', ()
   assert.deepEqual(fadeSteps(1, 4, undefined), [[1, 1]]);
   /* only a fade out: full until it starts */
   assert.deepEqual(fadeSteps(0, 2, [0, 0.5]), [[0, 1], [1.5, 1], [2, 0]]);
+});
+
+test('fades longer together than the clip are shortened alike to fit, exactly as the picture draws them', () => {
+  /* 2 s clip, 1.5 s in and 1.5 s out: fitted to 1 s each, so the middle is full and the two ramps meet */
+  assert.deepEqual(fadeSteps(0, 2, [1.5, 1.5]), [[0, 0], [1, 1], [2, 0]]);
+  /* played from inside the fitted fade out: no corner before where it starts, the gain the sampler gives */
+  assert.deepEqual(fadeSteps(1.25, 2, [1.5, 1.5]), [[1.25, 0.75], [2, 0]]);
+  /* the player's knots and film-doc's fadeKnots are the same sampler, sample for sample */
+  for (const [local, length, fade] of [
+    [0, 4, [1, 2]], [0.5, 4, [1, 2]], [3, 4, [1, 2]], [0, 2, [0, 0.5]], [0, 2, [0, 0]], [0, 2, [1.5, 1.5]],
+  ] as const) {
+    assert.deepEqual(fadeSteps(local, length, fade), fadeKnots(local, length, fade), `at ${local} of ${length}`);
+  }
 });
 
 test('a seek while playing hands the sound over: the film second heard a lead from now, the line following it', () => {

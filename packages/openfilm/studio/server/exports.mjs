@@ -88,7 +88,7 @@ import { isLoudness, LOUDNESS_RANGE } from '../../src/loudness.mjs';
 import { selectionClips } from '../../src/render-ranges.mjs';
 import { cropTimeRemap, normalizeTimeRemap, timeRemapDuration, timeRemapSourceRange } from '../../src/time-remap.mjs';
 import { filmVideos } from '../../src/seekable.mjs';
-import { FILM_FILE, clipFade, clipIdFor, filmHtml, fittedFade, kindOf, markup, pictureRect, readFilmFile, srcPath } from '../../src/film-doc.mjs';
+import { FILM_FILE, clipFade, clipIdFor, effectiveFades, filmHtml, fittedFade, kindOf, markup, pictureRect, readFilmFile, srcPath } from '../../src/film-doc.mjs';
 import { GRAPHIC_SCENE_ATTR, refusalText, sceneRefusals } from '../../src/graphic-scene.mjs';
 import { layerBlocks, rowBadges, trackKind } from './track-layout.mjs';
 import { fcpxmlDocument } from './fcpxml.mjs';
@@ -746,6 +746,32 @@ export function clipFilmValue(doc, tracks) {
     ...(doc.keyframes && Object.keys(doc.keyframes).length ? { keyframes: { ...doc.keyframes } } : {}),
     ...(doc.fxPresets ? { fxPresets: doc.fxPresets } : {}),
   };
+}
+
+/**
+ * Each clip's fade as the preview works it out, for the export to show the same thing: the authored entry from
+ * `film.html`, the place and the runtime's flags (`motion`, `missing`) the probe loaded, and the track's hidden flag
+ * (a hidden track's clips take no part in crossfades, though the export still draws the track). The rule itself is
+ * film-doc's `effectiveFades()` — the preview's own — so the two cannot drift.
+ * @param {import('../../src/film-doc.mjs').FilmDoc} doc
+ * @param {ReadonlyMap<string, { at: number, end: number, motion?: boolean, missing?: boolean }>} loaded the probe's clips, by id
+ * @returns {Map<string, [number, number] | null>}
+ */
+export function exportFades(doc, loaded) {
+  /** @type {Map<string, [number, number] | null>} */
+  const fades = new Map();
+  for (const track of doc.tracks) {
+    const ofTrack = effectiveFades(track.clips.map((row) => {
+      const c = loaded.get(row.id);
+      return {
+        at: c?.at ?? 0, end: c?.end ?? 0,
+        fade: clipFade(row), motion: c?.motion === true,
+        hidden: Boolean(track.hidden), disabled: Boolean(row.disabled), missing: c?.missing === true,
+      };
+    }));
+    track.clips.forEach((row, i) => fades.set(row.id, ofTrack[i]));
+  }
+  return fades;
 }
 
 /**
@@ -1688,8 +1714,13 @@ export function createExports({ onChange = () => {}, captions = subtitlesForExpo
           return { id: c.id, at: c.at, end: c.end, from: c.span.from, to: c.span.to, speed: c.span.speed,
             ...(Array.isArray(c.span.speedCurve) ? { speedCurve: c.span.speedCurve } : {}),
             ...(c.span.timeRemap ? { timeRemap: c.span.timeRemap, timeRemapLength: c.end - c.at } : {}),
-            /* the player's effective fade: the clip's own, with a same-track overlap's automatic crossfade over it */
+            /* the player's effective fade: the clip's own, with a same-track overlap's automatic crossfade over it.
+               exportFades works it out again from the document, so a hidden track's clips (shown here to be drawn)
+               are left out of crossfades as the preview leaves them out; the motion it reads here is the same test
+               the runtime applies (timeline.mjs crossfades) */
             fade: Array.isArray(c.fade) && c.fade.length === 2 ? c.fade : null,
+            motion: Boolean(c.el && /\bmotion-cut-(in|out)-/.test(`${c.el.getAttribute('class') ?? ''} ${c.el.getAttribute('style') ?? ''}`)),
+            missing: c.missing === true,
             hasEffect, draftStyle,
             fit: css ? css.objectFit : null, position: css ? css.objectPosition : null,
             native: Number.isFinite(c.native) ? c.native : null, w: c.nw ?? null, h: c.nh ?? null,
@@ -1700,8 +1731,9 @@ export function createExports({ onChange = () => {}, captions = subtitlesForExpo
       }
       if (signal.aborted) throw new Error('cancelled');
       const byId = new Map(loaded.map((c) => [c.id, c]));
-      /** @type {Map<string, [number, number] | null>} each clip's fade as the player works it out (see below) */
-      const fades = new Map();
+      /* each clip's fade: the preview's one rule (film-doc's effectiveFades), with a hidden track's clips out of
+         crossfades — the probe shows every track so each is drawn, which the preview's own pass does not */
+      const fades = exportFades(doc, byId);
 
       const rows = ask.format === 'fcpxml' ? doc.tracks.flatMap((track) => {
         const blocks = track.clips.flatMap((clip) => {
@@ -1734,11 +1766,8 @@ export function createExports({ onChange = () => {}, captions = subtitlesForExpo
           const path = clipPath(root, row.src);
           const volume = /** @type {{ volume?: number }} */ (row).volume ?? 1;
           const heard = !track.muted && !track.hidden && !row.disabled && volume > 0;
-          /* the player's fade: the clip's own, with a same-track overlap's automatic crossfade over it. The probe shows
-             every track (a hidden one included), but a hidden clip takes no part in crossfades — its own fade only */
-          const own = fittedFade(clipFade(row), c.end - c.at);
-          const fade = track.hidden ? own : (c.fade ?? own);
-          fades.set(row.id, fade);
+          /* the player's fade: the clip's own, with a same-track overlap's automatic crossfade over it (exportFades) */
+          const fade = fades.get(row.id) ?? null;
           if (!track.hidden) duration = Math.max(duration, c.end);
           if (kind !== 'sound') {
             /** @type {import('./nle.mjs').SourceFacts | null} */

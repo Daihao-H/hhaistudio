@@ -1,10 +1,11 @@
 /**
  * The crossfades the player actually applies, read for the timeline to draw them.
  *
- * `timeline.crossfades` (src/timeline.mjs) is the only authority: it takes each track's clips that are neither hidden,
- * disabled nor missing, hands their places and authored fades to film-doc's `autoCrossfadeFades`, and stacks that
- * overlap fade on the clip's own (`fittedFade`). This module asks the very same functions instead of repeating their
- * rules, so a ramp drawn here is a fade the play and render paths are guaranteed to apply — and the two cannot drift.
+ * `timeline.crossfades` (src/timeline.mjs) is the only authority, and its rule now lives in film-doc's
+ * `effectiveFades`: the clips that are neither hidden, disabled nor missing, an overlap's fade from
+ * `autoCrossfadeFades` stacked on each clip's own and fitted to its length. This module asks the very same function
+ * instead of repeating its rules, so a ramp drawn here is a fade the play and render paths are guaranteed to apply —
+ * and the two cannot drift.
  *
  * The exclusions therefore are film-doc's own: an authored fade (an explicit `[0, 0]` included), a cut motion
  * (`motion-cut-in/out-*`), a clip wholly inside the one before it, an overlap under 200 ms, and a chain of overlaps
@@ -13,7 +14,7 @@
  * Rows of one film track are grouped: the timeline splits overlapping clips into extra rows, but the runtime still
  * crossfades them on their track. Pure: no DOM, no React, no writes.
  */
-import { autoCrossfadeFades, fittedFade } from '../../../../src/film-doc.mjs';
+import { autoCrossfadeFades, effectiveFades } from '../../../../src/film-doc.mjs';
 import type { FadeMs } from './clip-fade.ts';
 import { CROSSFADE_MIN_MS } from './crossfade-place.ts';
 
@@ -96,27 +97,21 @@ export function trackCrossfades(
       .filter((block) => block.clipId && !block.disabled && !block.missing && block.endMs > block.startMs)
       .sort((x, y) => x.startMs - y.startMs || x.endMs - y.endMs);
     if (live.length < 2) continue;
-    const lengthMs = (block: CrossfadeClipView): number => block.endMs - block.startMs;
-    /* the fade a clip wrote itself, fitted to its length the way timeline.crossfades fits it */
-    const own = live.map((block) => {
+    /* each clip as the runtime's rule sees it: its authored fade (ms here), its cut motion, its track shown */
+    const clips = live.map((block) => {
       const fade = fades?.get(block.clipId!) ?? null;
-      return fade ? fittedFade([fade[0] / 1000, fade[1] / 1000], lengthMs(block) / 1000) : null;
+      return {
+        at: block.startMs / 1000,
+        end: block.endMs / 1000,
+        fade: fade ? [fade[0] / 1000, fade[1] / 1000] as [number, number] : null,
+        motion: /\bmotion-cut-(in|out)-/.test(block.style ?? ''),
+        hidden: group.hidden,
+      };
     });
-    const auto = autoCrossfadeFades(live.map((block, i) => ({
-      at: block.startMs / 1000,
-      end: block.endMs / 1000,
-      fade: own[i],
-      motion: /\bmotion-cut-(in|out)-/.test(block.style ?? ''),
-    })), minMs / 1000);
-    /* the fade each clip plays with: its own raised by the overlap, shortened alike to fit its length */
-    const effective = live.map((block, i) => {
-      const extra = auto[i];
-      const written = own[i];
-      const merged: [number, number] | null = extra
-        ? [Math.max(written?.[0] ?? 0, extra[0]), Math.max(written?.[1] ?? 0, extra[1])]
-        : written;
-      return fittedFade(merged, lengthMs(block) / 1000) ?? [0, 0];
-    });
+    /* the fade each clip plays with: its own raised by the overlap, shortened alike to fit — film-doc's one rule */
+    const effective = effectiveFades(clips, minMs / 1000);
+    /* the overlaps themselves (which pair, where): the same rule's automatic fades, read again for the drawing */
+    const auto = autoCrossfadeFades(clips, minMs / 1000);
     for (let i = 1; i < live.length; i++) {
       const fade = auto[i];
       /* only the incoming side of a pair carries the fade-in; the outgoing side gets the same overlap as a fade-out */
@@ -138,8 +133,8 @@ export function trackCrossfades(
         startMs,
         endMs,
         fadeMs: endMs - startMs,
-        inMs: Math.round(effective[i]![0] * 1000),
-        outMs: Math.round(effective[j]![1] * 1000),
+        inMs: Math.round((effective[i] ?? [0, 0])[0] * 1000),
+        outMs: Math.round((effective[j] ?? [0, 0])[1] * 1000),
       });
     }
   }

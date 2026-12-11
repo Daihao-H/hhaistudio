@@ -894,6 +894,31 @@ export function fittedFade(fade, length) {
 }
 
 /**
+ * The corners of a clip's fades after `local` seconds, as `[local seconds, gain]`: where it is now, then each corner of
+ * its ramps (the ramp up's end, the ramp down's start, its end), straight lines between. The player schedules these as
+ * Web Audio ramps (studio/ui/src/editor/player.ts `fadeSteps` delegates here), so the sound it plays and the picture's
+ * `fadeGain` cannot drift.
+ *
+ * Clock: `local` is seconds into the clip on the film (the trim's `skip` already taken off), `length` its seconds on
+ * the film, `fade` its `[in, out]` as authored — longer fades are shortened alike to fit (fittedFade), exactly as
+ * fadeGain samples them.
+ * @returns {[number, number][]}
+ */
+export function fadeKnots(local, length, fade) {
+  const fitted = fittedFade(fade, length);
+  const knots = [[local, fadeGain(local, length, fade)]];
+  if (!fitted) return knots;
+  for (const u of [fitted[0], length - fitted[1], length]) {
+    /* a corner at or before where the sound starts, or past its end, is no corner of this ramp */
+    if (!(u > local + 1e-6) || u > length) continue;
+    /* two corners at one moment (fades that together are the whole clip) are one: a zero-length ramp */
+    if (!(u > knots[knots.length - 1][0] + 1e-6)) continue;
+    knots.push([u, fadeGain(u, length, fade)]);
+  }
+  return knots;
+}
+
+/**
  * Automatic crossfades: on one track, clips that overlap fade through each other — the one before fades out over the
  * overlap, the one after fades in, and the overlap is the transition between them. `items` are that track's clips in
  * `at` order: `{ at, end }`, the fade it wrote itself (`fade`, null when none) and whether it carries a cut motion
@@ -930,6 +955,43 @@ export function autoCrossfadeFades(items, min = 0.2) {
     out[j] = [out[j]?.[0] ?? 0, Math.max(out[j]?.[1] ?? 0, overlap)];
   }
   return out;
+}
+
+/**
+ * The fades playback and a render work out for one track's clips: each clip's own (`fittedFade`), raised by the overlap
+ * `autoCrossfadeFades` adds and shortened alike to fit its length. A clip takes no part — its own fade alone — when its
+ * track is hidden, it is off (`disabled`), its file is gone (`missing`), or it lasts no time. One track only: clips of
+ * other tracks never meet.
+ *
+ * The preview (`timeline.mjs`), an export for an editing program (`studio/server/exports.mjs`) and the crossfades the
+ * timeline draws (`studio/ui/src/lib/crossfade-view.ts`) all ask this, so the same document fades the same way in all
+ * three. Nothing is written to the file.
+ * @param {{ at: number, end: number, fade?: [number, number] | null, motion?: boolean,
+ *   hidden?: boolean, disabled?: boolean, missing?: boolean }[]} items one track's clips
+ * @param {number} [min] overlaps shorter than this (s) are a touch, not a transition
+ * @returns {([number, number] | null)[]} one per item, in the same order
+ */
+export function effectiveFades(items, min = 0.2) {
+  const out = Array.isArray(items) ? items.map(() => null) : [];
+  if (!out.length) return out;
+  const own = items.map((item) => (isObject(item) ? fittedFade(item.fade ?? null, item.end - item.at) : null));
+  const live = [];
+  items.forEach((item, i) => {
+    if (!isObject(item) || item.hidden || item.disabled || item.missing) return;
+    if (!(item.end > item.at)) return;
+    live.push(i);
+  });
+  live.sort((a, b) => items[a].at - items[b].at || items[a].end - items[b].end);
+  const auto = autoCrossfadeFades(live.map((i) => ({
+    at: items[i].at, end: items[i].end, fade: own[i], motion: Boolean(items[i].motion),
+  })), min);
+  const added = new Map(live.map((i, k) => [i, auto[k]]));
+  return out.map((_, i) => {
+    const extra = added.get(i);
+    if (!extra) return own[i];
+    /* 自动淡化叠在作者写的淡化上（取较大者），再按素材长度收短 */
+    return fittedFade([Math.max(own[i]?.[0] ?? 0, extra[0]), Math.max(own[i]?.[1] ?? 0, extra[1])], items[i].end - items[i].at);
+  });
 }
 
 /* ── placement ───────────────────────────────────────────────────────────── */

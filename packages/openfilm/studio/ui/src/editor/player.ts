@@ -26,7 +26,7 @@
  */
 
 import { SPEED_MAX, SPEED_MIN } from '../lib/playback-speed.ts';
-import { MEDIA_RATE_MAX, MEDIA_RATE_MIN, clipSpan, filmAt, mediaPlays, sourceAt, volumeAt } from '../../../../src/film-doc.mjs';
+import { MEDIA_RATE_MAX, MEDIA_RATE_MIN, clipSpan, fadeKnots, filmAt, mediaPlays, sourceAt, volumeAt } from '../../../../src/film-doc.mjs';
 import { easeFraction } from '../../../../src/volume-curve.mjs';
 import type { ClipTimeRemap } from '../../../../src/time-remap.mjs';
 import type { FilmAudioFx } from '../../../../src/film-doc.d.mts';
@@ -126,20 +126,12 @@ export function seekPlan(t: number, duration: number, rate: number, lead: number
 /**
  * A sound's gain as its fades have it: where it is at `local` seconds into its `length`, then each corner of its ramps
  * after that (the ramp up's end, the ramp down's start, its end), each as [local seconds, gain]. Straight lines between,
- * as the film's mix and its picture have them (src/film-doc.mjs fadeGain).
+ * as the film's mix and its picture have them: `fadeKnots` (src/film-doc.mjs) is the one sampler, and it shortens fades
+ * longer together than the clip alike to fit, exactly as `fadeGain` draws the picture. `local` is seconds into the
+ * clip on the film (any `skip` already taken off), `length` its seconds on the film.
  */
 export function fadeSteps(local: number, length: number, fade: readonly [number, number] | undefined): [number, number][] {
-  const gain = (u: number) => {
-    if (!fade) return 1;
-    let g = 1;
-    if (fade[0] > 0) g = Math.min(g, u / fade[0]);
-    if (fade[1] > 0) g = Math.min(g, (length - u) / fade[1]);
-    return Math.max(0, Math.min(1, g));
-  };
-  const steps: [number, number][] = [[local, gain(local)]];
-  if (!fade) return steps;
-  for (const u of [fade[0], length - fade[1], length]) if (u > local + 1e-6 && u <= length) steps.push([u, gain(u)]);
-  return steps;
+  return fadeKnots(local, length, fade ?? null);
 }
 
 /** The mix's level now, by channel (left, right): its latest samples, as the audio meters read them. */

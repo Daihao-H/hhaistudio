@@ -390,6 +390,12 @@ export function tempoCurveGraph(source, key, curve, offset = 0) {
 /**
  * A sound's fades as a filter: its gain, sample by sample, from its time on the film (`t` is the stream's, from 0;
  * `skip` seconds of the clip were cut off before it), the ramps of fadeGain (film-doc.mjs). Empty without fades.
+ *
+ * Clock: `t` is the trimmed stream's own second (0 where the stream starts), `skip` the film seconds the trim took off
+ * the clip's head, `length` the clip's seconds on the film, `in`/`out` its fades there already fitted to `length`
+ * (`effectiveFades`/`fittedFade`). The gain at stream second `t` is `fadeGain(t + skip, length, [in, out])` — the
+ * preview's own sampler — so the two sides cannot disagree.
+ * @param {{ in: number, out: number, length: number, skip: number } | undefined} fade
  */
 export function fadeFilter(fade) {
   if (!fade) return '';

@@ -4,7 +4,7 @@
 import { channelStagesOf } from './audio-channel.mjs';
 import { SPEED_MAX, SPEED_MIN, clipSpan } from './film-doc.mjs';
 import { audioFxFilters, normalizeCompressor, normalizeEq, normalizeGate, normalizeLimiter } from './audio-fx.mjs';
-import { audioSectionGraph, tempoCurveGraph, volumeStageOf } from './shared.mjs';
+import { audioSectionGraph, fadeFilter, tempoCurveGraph, volumeStageOf } from './shared.mjs';
 import { timeRemapAudioSegments } from './time-remap.mjs';
 
 /**
@@ -136,20 +136,9 @@ function tempoChain(speed) {
 
 /**
  * 淡入淡出写成逐样本增益表达式：`t` 从裁剪后的流 0 起算，`skip` 是被切掉的开头秒数，
- * `length` 是片段在影片上的秒数（已按 speed 折算）。与 `shared.mjs` 的 `fadeFilter()` 一致。
- * @param {{ in: number, out: number, length: number, skip: number } | undefined} fade @returns {string}
+ * `length` 是片段在影片上的秒数（已按 speed 折算）。唯一实现是 `shared.mjs` 的 `fadeFilter()`，
+ * 走混音链与不走混音链导出听到的是同一条表达式。
  */
-function fadeStages(fade) {
-  if (!fade) return '';
-  const n = (/** @type {number} */ v) => String(Number(v.toFixed(6)));
-  const u = fade.skip > 0 ? `(t+${n(fade.skip)})` : 't';
-  /** @type {string[]} */
-  const parts = [];
-  if (fade.in > 0) parts.push(`min(1,${u}/${n(fade.in)})`);
-  if (fade.out > 0) parts.push(`min(1,(${n(fade.length)}-${u})/${n(fade.out)})`);
-  if (!parts.length) return '';
-  return `aeval='val(ch)*clip(${parts.join('*')},0,1)':c=same`;
-}
 
 /** @param {unknown} value @returns {value is Record<string, any>} */
 const isRecord = (value) => typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -760,7 +749,7 @@ function buildSources(chain, inputs, problems) {
       if (tempo) steps.push(tempo);
     }
     steps.push(...effects);
-    const ramp = fadeStages(fade);
+    const ramp = fadeFilter(fade);
     if (ramp) steps.push(ramp);
     /* 单声道复制到左右（ffmpeg 自身上混会低 3 dB，和 shared.mjs 的处理一致） */
     if (channels === 1) steps.push('pan=stereo|c0=c0|c1=c0');

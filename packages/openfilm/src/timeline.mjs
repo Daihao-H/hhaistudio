@@ -2,7 +2,7 @@
 // in host.mjs); the file's own elements are the clips: an <iframe> a web page, a <video>, an <img> a still, an
 // <audio> a sound for the mix. Where each plays and sits is what film-doc.mjs reads in the file, the same reading
 // Studio plays and exports by; how each looks is the file's own CSS. Track 0, the first <section>, is on top.
-import { MEDIA_RATE_MAX, MEDIA_RATE_MIN, autoCrossfadeFades, clipFade, clipSpan, clipTag, declarations, fadeGain, filmHead, fittedFade, keyframeBlocks, kindOf, mediaPlays, originOf, parseFilm, pictureRect, readFilmFile, sourceAt, sourceOf, speedAt, speedCurvePlayback, srcHref } from './film-doc.mjs';
+import { MEDIA_RATE_MAX, MEDIA_RATE_MIN, clipFade, clipSpan, clipTag, declarations, effectiveFades, fadeGain, filmHead, fittedFade, keyframeBlocks, kindOf, mediaPlays, originOf, parseFilm, pictureRect, readFilmFile, sourceAt, sourceOf, speedAt, speedCurvePlayback, srcHref } from './film-doc.mjs';
 import { paintList, restore, standsInFor } from './overrides.mjs';
 import { installEditApi, resolveAnim } from './edit-api.mjs';
 import { CAPTION_BASE_CSS, cueCss, cueLayout, cueNodes, readVtt, regionBox } from './captions.mjs';
@@ -1265,7 +1265,8 @@ const nestedFilm = (src) => /(^|\/)film\.html$/.test(src.replace(/[#?].*$/, ''))
 /**
  * 自动交叉淡化：同一条轨道上互相重叠、且都没写淡化（也不是位移转场）的素材，前一个在重叠段淡出、后一个淡入，
  * 重叠区就是交叉过渡。只改播放与导出时用的 `c.fade`，不写回 film.html；没有重叠的素材回到它自己写的淡化。
- * 在素材全部载入后、以及每次编辑改了时间之后重算。
+ * 在素材全部载入后、以及每次编辑改了时间之后重算。规则本身在 film-doc 的 `effectiveFades()`：预览、导出和
+ * 时间线上画的交叉淡化同源。
  */
 function crossfades() {
   const tracks = new Map();
@@ -1274,21 +1275,16 @@ function crossfades() {
     tracks.get(c.track).push(c);
   }
   for (const list of tracks.values()) {
-    const live = list.filter((c) => !c.hidden && !c.disabled && !c.missing && c.span?.length > 0);
-    live.sort((a, b) => a.at - b.at || a.end - b.end);
-    const auto = autoCrossfadeFades(live.map((c) => {
+    const fades = effectiveFades(list.map((c) => {
       /* 位移类转场写在素材自己的 style/animation 里（motion-cut-in/out-<name>，见 clip-presets 的 withCutMove） */
       const look = `${c.el?.getAttribute('class') ?? ''} ${c.el?.getAttribute('style') ?? ''}`;
-      return { at: c.at, end: c.end, fade: c.ownFade, motion: /\bmotion-cut-(in|out)-/.test(look) };
+      return {
+        at: c.at, end: c.end, fade: c.ownFade, motion: /\bmotion-cut-(in|out)-/.test(look),
+        hidden: c.hidden, disabled: c.disabled, missing: c.missing,
+      };
     }));
-    live.forEach((c, i) => {
-      const extra = auto[i];
-      /* 自动淡化叠在作者写的淡化上（取较大者），再按素材长度收短 */
-      const fade = extra ? [Math.max(c.ownFade?.[0] ?? 0, extra[0]), Math.max(c.ownFade?.[1] ?? 0, extra[1])] : c.ownFade;
-      c.fade = fittedFade(fade, c.span.length);
-    });
-    /* 隐藏、禁用、缺失的素材不参与，也不留下上一次算出的淡化 */
-    for (const c of list) if (!live.includes(c)) c.fade = c.ownFade;
+    /* 隐藏、禁用、缺失的素材不参与，也不留下上一次算出的淡化（effectiveFades 给回它们自己写的淡化） */
+    list.forEach((c, i) => { c.fade = fades[i]; });
   }
 }
 
