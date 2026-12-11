@@ -6837,7 +6837,7 @@ export function ProjectView({ projectId, onProject, onLeave }: {
           {aiOpen ? (
             <div data-workspace-ai className="relative z-[2] flex min-h-0 min-w-0 bg-[var(--dock-line)]" style={{ gridArea: 'main', paddingTop: DOCK_GAP }}>
               <div className="relative flex min-h-0 min-w-0 flex-1 flex-col bg-[var(--bg-panel)]">
-                <AIPage projectId={projectId} onClose={leaveAi} />
+                <AIPage projectId={projectId} projectFolder={loaded?.project?.path ?? null} onClose={leaveAi} />
               </div>
             </div>
           ) : null}

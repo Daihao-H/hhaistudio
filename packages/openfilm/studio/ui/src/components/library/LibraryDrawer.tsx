@@ -45,7 +45,7 @@ type Category = 'media' | 'skill' | 'voice' | 'captions' | 'sfx' | 'image' | 'se
 /* OpenFilm's order (the person's own in Settings › Advanced, lib/library-categories): the media, the skills, then the
    templates, the most a film is made with at once. `image`, `music`, `sfx` and `voice` are the model workbenches; the
    library's own sounds (`sound`) are hidden in this build (HIDDEN_CATEGORIES), kept for old projects only */
-export const CATEGORIES: Category[] = ['media', 'skill', 'prompt', 'template', 'captions', 'voice', 'seed-audio', 'image', 'sound', 'music', 'sfx', 'text', 'sticker', 'chart', 'filter', 'effect', 'transition'];
+export const CATEGORIES: Category[] = ['media', 'skill', 'prompt', 'template', 'captions', 'voice', 'image', 'sound', 'music', 'sfx', 'text', 'sticker', 'chart', 'filter', 'effect', 'transition'];
 
 /** The side bar's starred line: a category's things the person starred ('' is all of it, else one of its groups). */
 const FAVORITES = STARRED;

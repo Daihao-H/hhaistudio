@@ -25,6 +25,7 @@ const translate = read('TranslateReview.tsx');
 const submit = read('SubmitBar.tsx');
 const catalog = read('WorkflowCatalog.tsx');
 const tabs = read('MediaTabs.tsx');
+const audioSection = read('AudioSection.tsx');
 const platform = read('PlatformBadge.tsx');
 const mine = read('MyWorkflows.tsx');
 
@@ -53,7 +54,7 @@ test('the AI page is a stage over the panes: the panes, the timeline and the cha
   /* the library is a pane as well */
   assert.match(project, /<WorkspaceLibraryPane open=\{libraryOpen && !aiOpen\}/);
   /* the page itself is drawn in the panes' place */
-  assert.match(project, /<AIPage projectId=\{projectId\} onClose=\{leaveAi\} \/>/);
+  assert.match(project, /<AIPage projectId=\{projectId\} projectFolder=\{loaded\?\.project\?\.path \?\? null\} onClose=\{leaveAi\} \/>/);
 });
 
 test('the AI page is the fifth workspace page: its profile, its layout and its presets are its own', () => {
@@ -130,9 +131,9 @@ test('the prompt’s tools are all there: the count, the defaults, the star, the
 });
 
 test('the assistant is honest: it is asked, and when it is not there the page says so', () => {
-  assert.match(page, /api\.aiPromptOptimize\(\{ text: prompt, media \}\)/);
+  assert.match(page, /api\.aiPromptOptimize\(\{ text: prompt, media: mediaKind \}\)/);
   assert.match(page, /api\.aiPromptTranslate\(\{ text: prompt, targetLang: language \}\)/);
-  assert.match(page, /api\.aiPromptReverse\(\{ refs: \[\.\.\.refs\], media \}\)/);
+  assert.match(page, /api\.aiPromptReverse\(\{ refs: \[\.\.\.refs\], media: mediaKind \}\)/);
   /* a 404 is the assistant not being connected yet — not a failure, and not a pretended success; and the server's own
      reasons (no model, no key) are said in their own words */
   assert.match(page, /const kind = aiAssistantError\(why\);/);
@@ -170,8 +171,9 @@ test('the submit bar says what is going on, and can stop, try again and run agai
   assert.match(submit, /one\.progress !== null && one\.progress !== undefined \? ` \$\{Math\.round\(one\.progress\)\}%` : ''/);
 });
 
-test('the three tabs are the three kinds of media, and the cards come from the catalog', () => {
+test('the three tabs are the three kinds of media, and 3D is the fourth', () => {
   assert.match(tabs, /data-ai-media-tab=\{kind\}/);
+  assert.match(tabs, /\{ kind: '3d', Icon: Box \}/);
   assert.match(catalog, /data-ai-card=\{one\.id\}/);
   assert.match(catalog, /data-ai-category=\{one\}/);
   /* the platform of the chosen card is switched from the card */
@@ -180,6 +182,18 @@ test('the three tabs are the three kinds of media, and the cards come from the c
   /* and the badge knows which platforms cannot run here (the server says), and says so */
   assert.match(platform, /ai\.platforms\.unavailable/);
   assert.match(page, /api\.aiPlatforms\(\)/);
+});
+
+test('the sound tab gathers the voice, music, sfx and Seed Audio entries over the existing panels', () => {
+  assert.match(page, /<AudioSection projectId=\{projectId\} projectFolder=\{projectFolder\} \/>/);
+  assert.match(audioSection, /<AudioWorkbench domain="tts"/);
+  assert.match(audioSection, /<AiGeneratePanel verb="music"/);
+  assert.match(audioSection, /<AiGeneratePanel verb="sfx"/);
+  assert.match(audioSection, /<OnlineMusicPanel/);
+  assert.match(audioSection, /<SeedAudioPanel/);
+  /* the entry the assets drawer used to carry is opened from here now */
+  assert.match(audioSection, /data-ai-audio-entry=\{id\}/);
+  assert.match(audioSection, /data-ai-audio-open=\{`\$\{id\}:\$\{action\}`\}/);
 });
 
 test('the person’s own workflows are imported here, and the dependency check has its place', () => {

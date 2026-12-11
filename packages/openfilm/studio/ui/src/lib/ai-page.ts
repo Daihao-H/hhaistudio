@@ -11,6 +11,10 @@ import { BUILTIN_WORKFLOWS, aiStorageKeys, workflowsFor, type AIWorkflow, type M
 
 export type { AIWorkflow, MediaKind, Platform };
 
+/** The AI page's own tabs: the three kinds of media it makes, and 3D modelling (its own section). */
+export type MediaTab = MediaKind | '3d';
+export const AI_MEDIA_TABS: readonly MediaTab[] = ['image', 'video', 'audio', '3d'];
+
 /** The page's three columns: the catalog on the left, the input in the middle, the preview on the right. */
 export interface AIWorkspaceLayout {
   /** the film is not edited here: no timeline, no inspector, no chat, no library */
@@ -253,7 +257,7 @@ export function aiTabId(): string {
 
 /** What the page remembers of a project in this browser (方案二 D-S5): the tab, the card and the split. */
 export interface AIPrefs {
-  media: MediaKind;
+  media: MediaTab;
   workflowId: string | null;
   /** the input column's share of the width (0..1); the preview takes the rest */
   inputSplit: number;
@@ -274,7 +278,7 @@ export function aiPrefsRead(projectId: string, storage: Pick<Storage, 'getItem'>
   const tab = read(keys.tab);
   const split = Number(read(keys.previewSplit));
   return {
-    media: tab === 'image' || tab === 'video' || tab === 'audio' ? tab : 'image',
+    media: AI_MEDIA_TABS.includes(tab as MediaTab) ? (tab as MediaTab) : 'image',
     workflowId: read(keys.workflow) || null,
     inputSplit: Number.isFinite(split) && split > 0 && split < 1
       ? Math.min(Math.max(1 - split, 0.2), 0.7)

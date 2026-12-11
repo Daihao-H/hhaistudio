@@ -12,7 +12,7 @@
  * longer knows (its table is in memory) is said to have timed out (方案二 §2.3, §2.6).
  */
 import React from 'react';
-import { Box, History, Images, Sparkles, Workflow } from 'lucide-react';
+import { History, Images, Sparkles, Workflow } from 'lucide-react';
 import { useT, useLanguage } from '@/i18n';
 import { api, listen, type AIPlatformStatus, type AITask, type CanvasMade, type DepReport, type RepairJob, type RepairPlan } from '@/api';
 import { PaneDivider } from '@/components/PaneDivider';
@@ -39,9 +39,11 @@ import {
   EMPTY_AI_STATE,
   type AIWorkflow,
   type MediaKind,
+  type MediaTab,
   type Platform,
 } from '@/lib/ai-page';
 import { MediaTabs } from './MediaTabs';
+import { AudioSection } from './AudioSection';
 import { WorkflowCatalog } from './WorkflowCatalog';
 import { MyWorkflows } from './MyWorkflows';
 import { GenerationInput } from './GenerationInput';
@@ -59,18 +61,20 @@ type LeftView = 'catalog' | 'mine' | 'creations';
 
 const errorText = (why: unknown) => (why instanceof Error ? why.message : String(why));
 
-export function AIPage({ projectId, onClose }: { projectId: string; onClose: () => void }) {
+export function AIPage({ projectId, projectFolder = null, onClose }: { projectId: string; projectFolder?: string | null; onClose: () => void }) {
   const t = useT();
   const language = useLanguage();
 
   const prefs = React.useMemo(() => aiPrefsRead(projectId), [projectId]);
-  const [media, setMedia] = React.useState<MediaKind>(prefs.media);
+  const [media, setMedia] = React.useState<MediaTab>(prefs.media);
+  /* the three media kinds the catalog and the parameters belong to; 3D has its own section */
+  const mediaKind: MediaKind = media === '3d' ? 'image' : media;
   const [category, setCategory] = React.useState('all');
   const [leftView, setLeftView] = React.useState<LeftView>('catalog');
   const [workflowId, setWorkflowId] = React.useState<string | null>(prefs.workflowId);
   const [platform, setPlatform] = React.useState<Platform>('local-comfyui');
   const [prompt, setPrompt] = React.useState('');
-  const [params, setParams] = React.useState<Record<string, unknown>>(() => aiParamsOf(undefined, prefs.media));
+  const [params, setParams] = React.useState<Record<string, unknown>>(() => aiParamsOf(undefined, prefs.media === '3d' ? 'image' : prefs.media));
   const [refs, setRefs] = React.useState<string[]>([]);
   const [state, setState] = React.useState(EMPTY_AI_STATE);
   const [serverCatalog, setServerCatalog] = React.useState<AIWorkflow[] | null>(null);
@@ -96,8 +100,6 @@ export function AIPage({ projectId, onClose }: { projectId: string; onClose: () 
   const [depsJob, setDepsJob] = React.useState<RepairJob | null>(null);
   const [depsBusy, setDepsBusy] = React.useState(false);
   const [depsError, setDepsError] = React.useState<string | null>(null);
-  /* 3D 建模：AI 功能页里的一个新入口，点进去是两个页签 */
-  const [model3dOpen, setModel3dOpen] = React.useState(false);
 
   /* the two seams: the catalog's width and the split between the input and the preview */
   const rowRef = React.useRef<HTMLDivElement>(null);
@@ -117,6 +119,7 @@ export function AIPage({ projectId, onClose }: { projectId: string; onClose: () 
 
   /* the cards: the built-in ones, and the server's own catalog beside them when it answers */
   React.useEffect(() => {
+    if (media === '3d') { setServerCatalog(null); return; }
     let alive = true;
     void api.aiWorkflows(media, projectId).then((rows) => { if (alive) setServerCatalog(rows); }, () => {
       /* the catalog API did not answer: the built-in cards are what there is */
@@ -124,8 +127,8 @@ export function AIPage({ projectId, onClose }: { projectId: string; onClose: () 
     });
     return () => { alive = false; };
   }, [media, projectId]);
-  const catalog = React.useMemo(() => aiCatalogFrom(serverCatalog, media), [serverCatalog, media]);
-  const categories = React.useMemo(() => aiCategoriesFor(media, catalog), [media, catalog]);
+  const catalog = React.useMemo(() => aiCatalogFrom(serverCatalog, mediaKind), [serverCatalog, mediaKind]);
+  const categories = React.useMemo(() => aiCategoriesFor(mediaKind, catalog), [mediaKind, catalog]);
 
   /* which platforms can run on this computer: the server says (the engine does not pretend).
    * without it a card that can only run on a platform that is not there looks like it can. */
@@ -178,20 +181,21 @@ export function AIPage({ projectId, onClose }: { projectId: string; onClose: () 
 
   const choose = (next: AIWorkflow) => {
     setWorkflowId(next.id);
-    setParams(aiParamsOf(next, media));
+    setParams(aiParamsOf(next, mediaKind));
     const platforms = aiPlatformsOf(next);
     setPlatform((was) => (platforms.includes(was) ? was : platforms[0]!));
   };
 
-  const changeTab = (next: MediaKind) => {
+  const changeTab = (next: MediaTab) => {
+    const kind: MediaKind = next === '3d' ? 'image' : next;
     setMedia(next);
     setCategory('all');
-    setParams(aiParamsOf(card && card.media === next ? card : undefined, next));
-    if (card && card.media !== next) setWorkflowId(null);
+    setParams(aiParamsOf(card && card.media === kind ? card : undefined, kind));
+    if (card && card.media !== kind) setWorkflowId(null);
   };
 
   const restoreDefaults = () => {
-    setParams(aiParamsOf(card ?? undefined, media));
+    setParams(aiParamsOf(card ?? undefined, mediaKind));
     /* the card's own words are put back only when it has any: a card whose default prompt is empty would
        otherwise wipe what the person wrote */
     const own = card?.defaults?.prompt;
@@ -209,11 +213,11 @@ export function AIPage({ projectId, onClose }: { projectId: string; onClose: () 
         return;
       }
       if (what === 'optimize') {
-        const answer = await api.aiPromptOptimize({ text: prompt, media });
+        const answer = await api.aiPromptOptimize({ text: prompt, media: mediaKind });
         setPrompt(answer.text);
         return;
       }
-      const answer = await api.aiPromptReverse({ refs: [...refs], media });
+      const answer = await api.aiPromptReverse({ refs: [...refs], media: mediaKind });
       setPrompt(answer.text);
     } catch (why) {
       const kind = aiAssistantError(why);
@@ -232,7 +236,7 @@ export function AIPage({ projectId, onClose }: { projectId: string; onClose: () 
   const savePrompt = async () => {
     try {
       const title = prompt.trim().split('\n')[0]!.slice(0, 60);
-      await api.promptCreate({ title, content: prompt, tags: [media] });
+      await api.promptCreate({ title, content: prompt, tags: [mediaKind] });
       setSavedPrompt(true);
       window.setTimeout(() => setSavedPrompt(false), 2500);
     } catch (why) {
@@ -374,7 +378,7 @@ export function AIPage({ projectId, onClose }: { projectId: string; onClose: () 
     void api.canvasMade(projectId).then((rows) => { if (alive) setMade(rows); }, () => { if (alive) setMade([]); });
     return () => { alive = false; };
   }, [leftView, projectId]);
-  const madeHere = React.useMemo(() => made.filter((one) => aiMediaOfMake(one.make) === media), [made, media]);
+  const madeHere = React.useMemo(() => made.filter((one) => aiMediaOfMake(one.make) === mediaKind), [made, mediaKind]);
 
   /* the result shown big: the one that was picked, else the one that landed last */
   const activeMade = React.useMemo(() => {
@@ -413,19 +417,6 @@ export function AIPage({ projectId, onClose }: { projectId: string; onClose: () 
         <span className="min-w-0 flex-1 truncate text-[11.5px] text-[var(--text-muted)]">{t('ai.page.hint')}</span>
         <button
           type="button"
-          onClick={() => setModel3dOpen((open) => !open)}
-          aria-pressed={model3dOpen}
-          data-ai-model3d-entry=""
-          title={t('model3d.entryHint')}
-          className={`flex h-[24px] shrink-0 items-center gap-1 rounded-md px-2 text-[11.5px] font-medium transition ${
-            model3dOpen ? 'bg-[var(--bg-hover)] text-[var(--text)]' : 'text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text)]'
-          }`}
-        >
-          <Box size={12} />
-          {t('model3d.title')}
-        </button>
-        <button
-          type="button"
           onClick={onClose}
           data-ai-close=""
           className="flex h-[24px] shrink-0 items-center rounded-md px-2 text-[11.5px] font-medium text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)]"
@@ -433,14 +424,19 @@ export function AIPage({ projectId, onClose }: { projectId: string; onClose: () 
           {t('ai.back')}
         </button>
       </div>
-      {model3dOpen ? <Model3DSection projectId={projectId} onBack={() => setModel3dOpen(false)} /> : null}
-      <div ref={rowRef} className={`flex min-h-0 flex-1 flex-row ${model3dOpen ? 'hidden' : ''}`}>
+      <div className="flex min-h-0 flex-1 flex-row">
+        <MediaTabs media={media} onChange={changeTab} />
+        {media === '3d' ? (
+          <Model3DSection projectId={projectId} onBack={() => changeTab('image')} />
+        ) : media === 'audio' ? (
+          <AudioSection projectId={projectId} projectFolder={projectFolder} />
+        ) : (
+        <div ref={rowRef} className="flex min-h-0 flex-1 flex-row">
         <aside
           className="flex min-h-0 shrink-0 flex-col gap-2 bg-[var(--bg-panel)] p-2"
           style={{ width: catalogWidth || undefined }}
           data-ai-catalog-column=""
         >
-          <MediaTabs media={media} onChange={changeTab} />
           <div className="flex shrink-0 items-center gap-1">
             <button
               type="button"
@@ -624,7 +620,9 @@ export function AIPage({ projectId, onClose }: { projectId: string; onClose: () 
           />
         </section>
       </div>
-      {results.length ? (
+        )}
+      </div>
+      {media !== '3d' && media !== 'audio' && results.length ? (
         <ResultStrip
           projectId={projectId}
           results={results}

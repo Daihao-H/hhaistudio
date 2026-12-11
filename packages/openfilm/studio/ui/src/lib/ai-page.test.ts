@@ -183,6 +183,13 @@ test('what the page was left like is read back and written down', () => {
   assert.equal(fresh.media, 'image');
   assert.equal(fresh.workflowId, null);
   assert.equal(fresh.inputSplit, DEFAULT_AI_WORKSPACE.inputSplit);
+  /* the 3D tab is remembered too, and the values earlier versions wrote are still read */
+  aiPrefsWrite('p3', { media: '3d' }, storage);
+  assert.equal(aiPrefsRead('p3', storage).media, '3d');
+  aiPrefsWrite('p4', { media: 'audio' }, storage);
+  assert.equal(aiPrefsRead('p4', storage).media, 'audio');
+  kept.set(aiStorageKeys('p5').tab, 'not-a-tab');
+  assert.equal(aiPrefsRead('p5', storage).media, 'image');
 });
 
 test('a task says which card it was made from, and the page finds that card in its own list', () => {

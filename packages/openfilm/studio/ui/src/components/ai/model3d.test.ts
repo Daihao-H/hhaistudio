@@ -41,9 +41,11 @@ function leaves(value: unknown, prefix = ''): Map<string, string> {
 
 const placeholders = (text: string) => [...text.matchAll(/\{(\w+)\}/g)].map((one) => one[1]).sort();
 
-test('the AI page has one 3D entry that opens the section', () => {
-  assert.match(page, /data-ai-model3d-entry=""/);
+test('the AI page’s 3D tab opens the section', () => {
   assert.match(page, /<Model3DSection projectId=\{projectId\}/);
+  assert.match(page, /media === '3d'/);
+  /* the title bar's button is gone: 3D is a tab beside the three media ones */
+  assert.doesNotMatch(page, /data-ai-model3d-entry/);
 });
 
 test('the section has the two tabs, the engine banner and both panels', () => {
