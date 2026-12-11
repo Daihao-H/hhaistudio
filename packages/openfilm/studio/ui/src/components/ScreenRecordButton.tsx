@@ -160,10 +160,10 @@ export function ScreenRecordButton({ bridge, onSave, onProblem }: ScreenRecordBu
       <Tooltip side="bottom" wrap label={t(screenRecordWhyKey(why))}>
         <button type="button" data-screen-record="" data-screen-record-state="unavailable" aria-disabled="true"
           aria-label={t('screenRecord.unavailable')} onClick={() => {}}
-          className="flex h-[26px] shrink-0 cursor-not-allowed items-center gap-1.5 rounded-md px-2 text-[12px] font-medium text-[var(--text-faint)] outline-none"
+          className="flex h-[26px] w-[26px] shrink-0 cursor-not-allowed items-center justify-center rounded-md text-[12px] font-medium text-[var(--text-faint)] outline-none min-[1100px]:w-auto min-[1100px]:justify-start min-[1100px]:gap-1.5 min-[1100px]:px-2"
           style={{ color: 'var(--text-faint)' }}>
           <Video size={13} />
-          {t('screenRecord.unavailable')}
+          <span className="hidden min-[1100px]:inline">{t('screenRecord.unavailable')}</span>
         </button>
       </Tooltip>
     );
@@ -180,7 +180,7 @@ export function ScreenRecordButton({ bridge, onSave, onProblem }: ScreenRecordBu
             aria-label={t('screenRecord.stop')}
             className="flex h-[22px] shrink-0 items-center gap-1 rounded-[5px] px-1.5 text-[11px] font-semibold text-[var(--err)] outline-none hover:bg-black/5 focus-visible:ring-1 focus-visible:ring-[var(--accent)] dark:hover:bg-white/10">
             <Square size={9} fill="currentColor" />
-            {t('screenRecord.stop')}
+            <span className="hidden min-[1100px]:inline">{t('screenRecord.stop')}</span>
           </button>
         </Tooltip>
       </div>
@@ -191,11 +191,13 @@ export function ScreenRecordButton({ bridge, onSave, onProblem }: ScreenRecordBu
   const label = phase === 'stopping' ? t('screenRecord.saving') : t('screenRecord.start');
   return (
     <Tooltip side="bottom" label={label}>
+      {/* Narrow title bars keep the icon only (the tooltip and the button's own name carry the words): the words used
+          to push the export badge into the centred title. 1100px is where the bar stops having room for both. */}
       <button type="button" data-screen-record="" data-screen-record-state={phase} aria-disabled={busy || undefined}
         aria-label={label} onClick={() => void start()} onMouseDown={(e) => e.preventDefault()}
-        className={`flex h-[26px] shrink-0 items-center gap-1.5 rounded-md px-2 text-[12px] font-medium text-[var(--text-muted)] outline-none transition focus-visible:ring-1 focus-visible:ring-[var(--accent)] ${busy ? 'cursor-default' : 'hover:bg-[var(--bg-hover)] hover:text-[var(--text)]'}`}>
+        className={`flex h-[26px] w-[26px] shrink-0 items-center justify-center rounded-md text-[12px] font-medium text-[var(--text-muted)] outline-none transition focus-visible:ring-1 focus-visible:ring-[var(--accent)] min-[1100px]:w-auto min-[1100px]:justify-start min-[1100px]:gap-1.5 min-[1100px]:px-2 ${busy ? 'cursor-default' : 'hover:bg-[var(--bg-hover)] hover:text-[var(--text)]'}`}>
         {busy ? <Loader2 size={13} className="animate-spin" /> : <Video size={13} />}
-        {label}
+        <span className="hidden min-[1100px]:inline">{label}</span>
       </button>
     </Tooltip>
   );
