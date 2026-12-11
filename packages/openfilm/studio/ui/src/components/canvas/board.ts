@@ -329,6 +329,9 @@ export type SpawnKind = 'note' | MakeKind | 'cut';
 export type Side = 'source' | 'target';
 
 export interface Board {
+  /** the project this board is in, and its folder: what a node that makes its own request (Seed Audio) asks with */
+  projectId?: string;
+  folder?: string;
   /** the project's files (the Assets' listing), and one of them by its path */
   files: readonly WorkspaceResource[];
   fileOf: (path: string) => WorkspaceResource | null;

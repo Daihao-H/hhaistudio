@@ -22,6 +22,7 @@ import { ProviderMark } from '../settings/ProviderMark';
 import { useDraft } from './words';
 import { useLibraryVoices, voiceLook } from '@/lib/library-voices';
 import { VoiceId, VoicePicker, defaultVoice, serviceOf, voicesOf } from './voices';
+import { SeedAudioPanel, type SeedAudioMade } from '../library/seed-audio/SeedAudioPanel';
 import { WRITING_ATTACHMENT_ACCEPT, WRITING_ATTACHMENT_LIMIT, writingAttachmentKind } from '../../../../../src/canvas-attachments.mjs';
 
 const MOD = typeof navigator !== 'undefined' && /mac/i.test(navigator.platform) ? '⌘' : 'Ctrl+';
@@ -319,11 +320,22 @@ function ModelPicker({ choices, picked, fallback, onPick, onConnect }: {
 }
 
 /**
+ * A node that makes something: Seed Audio's own workbench, or (every other kind) the panel under it while it is the
+ * one selected.
+ */
+export function MakePanel({ id, data }: { id: string; data: MakeData }) {
+  /* Seed Audio 有它自己的工作台（文字、参考配音、视频翻配）：同一个面板，不复制一份生成表单 */
+  return data.make === 'seed-audio'
+    ? <SeedAudioMakePanel id={id} data={data} />
+    : <MakePanelBody id={id} data={data} />;
+}
+
+/**
  * A node that makes something: its panel, under it while it is the one selected. What goes into it first (brought in
  * from the computer, from the board, from the Assets), numbered in its wires' order; its words; with which model and
  * how; Make (⌘↵), or Stop while it is at it.
  */
-export function MakePanel({ id, data }: { id: string; data: MakeData }) {
+function MakePanelBody({ id, data }: { id: string; data: MakeData }) {
   const t = useT();
   const board = useBoard();
   const thumb = useThumb();
@@ -757,6 +769,32 @@ export function MakePanel({ id, data }: { id: string; data: MakeData }) {
         </div>
         {error ? <div className="mt-2 select-text text-[12px] leading-snug text-red-500">{error}</div> : null}
     </Composer>
+  );
+}
+
+/**
+ * A Seed Audio node's panel: the workbench the AI page opens, stacked, with what it made becoming the node's newest
+ * version (an audio card on the board, played by components/canvas/sound). Its own request and its own errors stay
+ * there; this only says where the result goes, and where a missing service is connected.
+ */
+function SeedAudioMakePanel({ id, data }: { id: string; data: MakeData }) {
+  const board = useBoard();
+  const shown = board.single === id && !board.readOnly;
+  const keep = (made: SeedAudioMade) => {
+    board.willChange();
+    board.setData(id, {
+      path: made.path,
+      versions: [...(data.versions ?? []).filter((path) => path !== made.path), made.path],
+    });
+  };
+  return (
+    <NodeToolbar nodeId={id} isVisible={shown} position={Position.Bottom} offset={14}>
+      <div data-canvas-composer="" className={`nodrag nopan nowheel max-h-[76vh] w-[min(660px,86vw)] overflow-y-auto ${PANEL}`}
+        onKeyDown={(event) => event.stopPropagation()}>
+        <SeedAudioPanel folder={board.folder ?? null} projectId={board.projectId ?? null} stacked
+          onMade={keep} onOpenSettings={() => board.openSettings()} />
+      </div>
+    </NodeToolbar>
   );
 }
 

@@ -1993,6 +1993,7 @@ export const zhCN: Words = {
       video: '视频节点 {n}',
       sfx: '音频节点 {n}',
       music: '音频节点 {n}',
+      'seed-audio': 'Seed Audio 节点 {n}',
       cut: '剪辑节点 {n}',
     },
     spec: {
@@ -2025,6 +2026,7 @@ export const zhCN: Words = {
       video: '描述这个镜头：什么在动，镜头怎么动',
       sfx: '描述这个声音：什么发出的、在哪、多长',
       music: '描述这段音乐：情绪、乐器、节奏',
+      'seed-audio': '要说的台词，可带时间标记，例如 [2.7s:5.7s]“这一句”',
     },
     addNote: '添加便签',
     addToFilm: '加到时间轴',
@@ -2263,6 +2265,7 @@ export const zhCN: Words = {
       loraStrengthHint: '加速 LoRA 的权重。1.0 是训练值；调低更贴原模型（细节多、动作弱），调高加速更狠但可能过冲。',
       loraStrengthMark: '训练值',
       audio: '音频',
+      'seed-audio': 'Seed Audio',
       size: '清晰度',
       sizeBig: '（大显存）',
       background: '背景',

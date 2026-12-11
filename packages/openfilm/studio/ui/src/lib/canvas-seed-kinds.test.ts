@@ -19,6 +19,8 @@ test('the kinds that take a seed are the ones the server takes', () => {
   for (const kind of ['tts', 'clon']) {
     assert.equal(kinds.includes(kind), false, `${kind} 不收种子`);
   }
+  /* Seed Audio 走自己的请求（lib/seed-audio 的 seedAudioArgs），契约里没有 --seed：名单里也不该有它 */
+  assert.equal(kinds.includes('seed-audio'), false, 'seed-audio 不收种子');
 });
 
 test('a clip with a seed asks for that seed, and one without asks for nothing', () => {

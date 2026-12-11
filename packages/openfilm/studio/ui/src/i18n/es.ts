@@ -1965,6 +1965,7 @@ export const es: Words = {
       video: 'Nodo de vídeo {n}',
       sfx: 'Nodo de audio {n}',
       music: 'Nodo de audio {n}',
+      'seed-audio': 'Nodo de Seed Audio {n}',
       cut: 'Nodo de corte {n}',
     },
     spec: {
@@ -1997,6 +1998,7 @@ export const es: Words = {
       video: 'Describe el plano: qué se mueve y cómo se mueve la cámara',
       sfx: 'Describe el sonido: qué lo produce, dónde, cuánto dura',
       music: 'Describe la música: ambiente, instrumentos, ritmo',
+      'seed-audio': 'Las frases que se dirán, con sus tiempos si los tienen: [2.7s:5.7s]«esta frase»',
     },
     addNote: 'Añadir una nota',
     addToFilm: 'Añadir a la línea de tiempo',
@@ -2235,6 +2237,7 @@ export const es: Words = {
       loraStrengthHint: 'El peso del LoRA de velocidad. 1.0 es como se entrenó; más bajo se apoya en el modelo base (más detalle, movimiento más débil), más alto acelera pero puede pasarse.',
       loraStrengthMark: 'Como entrenado',
       audio: 'Audio',
+      'seed-audio': 'Seed Audio',
       sizeBig: '(VRAM grande)',
       size: 'Resolución',
       background: 'Fondo',

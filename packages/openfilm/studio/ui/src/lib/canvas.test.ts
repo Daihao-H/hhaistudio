@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  canvasId, canvasKey, copyOf, emptyHistory, inputsChanged, inputsKey, inputsOf, isStale, makeName, makeRequest, modesFor, nextOrder, readCanvasDoc, redo, remember, reorder, undo, withVersion,
+  MAKE_MEDIA, canvasId, canvasKey, copyOf, emptyHistory, inputsChanged, inputsKey, inputsOf, isStale, makeName, makeRequest, modesFor, nextOrder, readCanvasDoc, redo, remember, reorder, undo, withVersion,
 } from './canvas.ts';
 
 test('a board as sent is read node by node: notes and files, and edges between nodes it has', () => {
@@ -222,4 +222,21 @@ test('种子留着（这一版还能再来一遍），并且只给服务端那�
   /* 写坏的值不留：超出范围的与小数都不算种子 */
   const bad = readCanvasDoc({ nodes: [{ id: 'i', x: 0, y: 0, make: 'image', opts: { seed: -1 } }] });
   assert.equal((bad.nodes[0] as typeof bad.nodes[0]).opts?.seed, undefined);
+});
+
+test('a Seed Audio node reads and writes back as it was, its sound among its versions', () => {
+  const raw = {
+    nodes: [{
+      id: 's', x: 12, y: -8, w: 320, h: 350, make: 'seed-audio', prompt: '', title: 'Intro',
+      versions: ['assets/audio/seed-audio/intro.wav'], path: 'assets/audio/seed-audio/intro.wav',
+    }],
+    edges: [],
+  };
+  const read = readCanvasDoc(raw);
+  assert.deepEqual(read.nodes[0], raw.nodes[0], 'every field of the node is kept');
+  assert.equal(MAKE_MEDIA['seed-audio'], 'audio', 'it is drawn as a sound');
+  /* read again from what it says: a board kept and opened again is the same board */
+  assert.equal(canvasKey(readCanvasDoc(JSON.parse(canvasKey(read)))), canvasKey(read));
+  /* a board from before this kind: nothing of it is read as Seed Audio */
+  assert.deepEqual(readCanvasDoc({ nodes: [{ id: 'm', x: 0, y: 0, make: 'video', prompt: 'a push' }], edges: [] }).nodes[0]?.make, 'video');
 });

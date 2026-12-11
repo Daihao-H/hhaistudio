@@ -46,8 +46,11 @@ export interface CanvasNode {
   made?: string;
 }
 
-/** What a node can make, as `get` names it. */
-export const MAKE_KINDS = ['image', 'video', 'sfx', 'music', 'tts'] as const;
+/**
+ * What a node can make, as `get` names it. `seed-audio` is Doubao's speech workbench: its own request (words, dubbing,
+ * a video dubbed into another language — lib/seed-audio), drawn by the same panel the AI page opens.
+ */
+export const MAKE_KINDS = ['image', 'video', 'sfx', 'music', 'tts', 'seed-audio'] as const;
 export type MakeKind = typeof MAKE_KINDS[number];
 /**
  * a picture's shape and quality, a clip's length or a sound's, and whether the pictures wired into a video are its first
@@ -77,7 +80,8 @@ export interface MakeOptions {
 }
 
 /** 服务端的契约里收「种子」的那几类（studio/server/get.mjs 的 VERBS 选项）：别的类传了会被参数检查挡下。
-    出图 / 音效 / 音乐 / 视频都收（视频的 --seed 已由服务端声明并透传给引擎），配音不收。 */
+    出图 / 音效 / 音乐 / 视频都收（视频的 --seed 已由服务端声明并透传给引擎），配音不收。
+    Seed Audio 有它自己的请求（lib/seed-audio 的 seedAudioArgs），契约里没有 --seed，也不在这里。 */
 export const SEED_KINDS = ['image', 'sfx', 'music', 'video'] as const;
 
 /** how many a node makes at once */
@@ -119,7 +123,9 @@ export interface ModelSpec {
 }
 
 /** What each kind makes, as the board shows it. */
-export const MAKE_MEDIA: Record<MakeKind, 'image' | 'video' | 'audio'> = { image: 'image', video: 'video', sfx: 'audio', music: 'audio', tts: 'audio' };
+export const MAKE_MEDIA: Record<MakeKind, 'image' | 'video' | 'audio'> = {
+  image: 'image', video: 'video', sfx: 'audio', music: 'audio', tts: 'audio', 'seed-audio': 'audio',
+};
 export const IMAGE_RATIOS = ['16:9', '9:16', '1:1', '4:3', '3:4', '3:2', '2:3'] as const;
 export const VIDEO_RATIOS = ['16:9', '9:16', '1:1', '4:3', '3:4', '21:9'] as const;
 /** how long what is made may be, in seconds, and how long it is unless asked */

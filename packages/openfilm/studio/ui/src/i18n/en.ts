@@ -1993,6 +1993,7 @@ export const en = {
       video: 'Video node {n}',
       sfx: 'Audio node {n}',
       music: 'Audio node {n}',
+      'seed-audio': 'Seed Audio node {n}',
       cut: 'Cut node {n}',
     },
     spec: {
@@ -2025,6 +2026,7 @@ export const en = {
       video: 'Describe the shot: what moves, and how the camera moves',
       sfx: 'Describe the sound: what makes it, where, how long',
       music: 'Describe the music: mood, instruments, tempo',
+      'seed-audio': 'The lines to say, with their times when they have any, as [2.7s:5.7s]"this line"',
     },
     addNote: 'Add a note',
     addToFilm: 'Add to the timeline',
@@ -2263,6 +2265,7 @@ export const en = {
       loraStrengthHint: 'The weight of the speed LoRA. 1.0 is how it was trained; lower leans on the base model (more detail, weaker motion), higher is stronger but can overshoot.',
       loraStrengthMark: 'As trained',
       audio: 'Audio',
+      'seed-audio': 'Seed Audio',
       sizeBig: '(big VRAM)',
       size: 'Resolution',
       background: 'Background',

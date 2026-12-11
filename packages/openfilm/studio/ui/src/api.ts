@@ -80,7 +80,7 @@ export interface CanvasBoard { id: string; name?: string; nodes: number }
 /** one of the person's characters: its pictures by what they show */
 export interface CanvasCharacter { id: string; name: string; about?: string; created: number; pictures: Array<{ role: 'face' | 'body' | 'expressions' | 'turnaround' | 'other'; url: string }> }
 /** one thing a canvas made: in this project, or (`project`) another */
-export interface CanvasMade { path: string; make: 'image' | 'video' | 'sfx' | 'music' | 'tts'; prompt?: string; via?: string; model?: string; at: number; project?: string; projectName?: string }
+export interface CanvasMade { path: string; make: 'image' | 'video' | 'sfx' | 'music' | 'tts' | 'seed-audio'; prompt?: string; via?: string; model?: string; at: number; project?: string; projectName?: string }
 
 /** The platforms an AI workflow card can run on: the one ComfyUI beside Studio, a mirror of it, or a cloud platform. */
 export type AIPlatform = 'local-comfyui' | 'comfyui-mirror' | 'runninghub-cn' | 'runninghub-global';

@@ -1965,6 +1965,7 @@ export const ja: Words = {
       video: '動画ノード {n}',
       sfx: 'オーディオノード {n}',
       music: 'オーディオノード {n}',
+      'seed-audio': 'Seed Audio ノード {n}',
       cut: 'カットノード {n}',
     },
     spec: {
@@ -1997,6 +1998,7 @@ export const ja: Words = {
       video: 'ショットを説明：何が動くか、カメラがどう動くか',
       sfx: '音を説明：何の音か、どこで、どれくらいの長さか',
       music: '音楽を説明：雰囲気、楽器、テンポ',
+      'seed-audio': '読み上げるセリフ。時間を付けるなら [2.7s:5.7s]「このセリフ」の形で',
     },
     addNote: 'メモを追加',
     addToFilm: 'タイムラインに追加',
@@ -2235,6 +2237,7 @@ export const ja: Words = {
       loraStrengthHint: '高速化 LoRA の重み。1.0 が学習時の値。下げるとベースモデル寄り（細部が増え動きは弱まる）、上げると加速が強まるが行き過ぎることがあります。',
       loraStrengthMark: '学習時の値',
       audio: 'オーディオ',
+      'seed-audio': 'Seed Audio',
       sizeBig: '（大 VRAM）',
       size: '解像度',
       background: '背景',

@@ -1,7 +1,8 @@
 /**
  * The menu of what to add, opened by the toolbar's +, a double click or `/` on the board, a node's ⊕ or a wire let go
  * on the board, drawn as the node canvases people know draw theirs: a narrow card headed by what it adds, which typed
- * into searches. Out on the board it has two parts, nodes (words, a picture, a clip, a cut, a sound, music) and what
+ * into searches. Out on the board it has two parts, nodes (words, a picture, a clip, a cut, a sound, music, Seed Audio)
+ * and what
  * there is already (a file of the computer, of the Assets); from a node's right ⊕, what to make from it; from its left
  * ⊕, what to bring into it. The toolbar's templates button opens it on the templates.
  */
@@ -86,7 +87,7 @@ export function AddMenu({ menu, files, templates, onKind, onUpload, onFile, onTe
       : menu.from?.side === 'source' ? [{ title: t('canvas.menu.fromNode'), rows: (['note', 'image', 'music', 'video', 'cut'] as const).map(kind).filter((r) => match(r.label)) }]
         : menu.from?.side === 'target' ? [{ title: t('canvas.menu.intoNode'), rows: [upload, fromAssets, kind('note'), kind('image')].filter((r) => match(r.label)) }]
           : [
-            { title: t('canvas.menu.nodes'), rows: (['note', 'image', 'music', 'video', 'cut'] as const).map(kind).filter((r) => match(r.label)) },
+            { title: t('canvas.menu.nodes'), rows: (['note', 'image', 'music', 'video', 'seed-audio', 'cut'] as const).map(kind).filter((r) => match(r.label)) },
             { title: t('canvas.menu.resources'), rows: [upload, fromAssets].filter((r) => match(r.label)) },
             /* searching: the project's files and the templates too */
             ...(needle ? [{ title: t('canvas.menu.fromAssets'), rows: fileRows.slice(0, 8) }, { title: t('canvas.menu.templates'), rows: templateRows }] : []),

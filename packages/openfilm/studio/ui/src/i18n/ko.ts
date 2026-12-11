@@ -1962,6 +1962,7 @@ export const ko: Words = {
       video: '영상 노드 {n}',
       sfx: '오디오 노드 {n}',
       music: '오디오 노드 {n}',
+      'seed-audio': 'Seed Audio 노드 {n}',
       cut: '컷 노드 {n}',
     },
     spec: {
@@ -1994,6 +1995,7 @@ export const ko: Words = {
       video: '숏을 설명하세요: 무엇이 움직이고 카메라가 어떻게 움직이는지',
       sfx: '소리를 설명하세요: 무엇이, 어디서, 얼마나 길게',
       music: '음악을 설명하세요: 분위기, 악기, 템포',
+      'seed-audio': '읽을 대사. 시간을 붙인다면 [2.7s:5.7s]“이 대사” 형식으로',
     },
     addNote: '메모 추가',
     addToFilm: '타임라인에 추가',
@@ -2232,6 +2234,7 @@ export const ko: Words = {
       loraStrengthHint: '가속 LoRA의 가중치입니다. 1.0이 학습 시 값입니다. 낮추면 원 모델에 가까워지고(디테일 증가, 움직임 약화), 높이면 가속이 강해지지만 과할 수 있습니다.',
       loraStrengthMark: '학습 값',
       audio: '오디오',
+      'seed-audio': 'Seed Audio',
       sizeBig: '(대용량 VRAM)',
       size: '해상도',
       background: '배경',

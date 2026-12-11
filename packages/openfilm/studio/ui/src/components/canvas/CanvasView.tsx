@@ -75,7 +75,7 @@ const LIT = 'var(--cv-edge-lit)';
 const MOD = typeof navigator !== 'undefined' && /mac/i.test(navigator.platform) ? '⌘' : 'Ctrl+';
 const SHIFT = MOD === '⌘' ? '⇧⌘' : 'Ctrl+Shift+';
 /** what each kind of node starts as, wide */
-const WIDE: Record<SpawnKind | 'file', number> = { note: NOTE_W, image: MAKE_W, video: MAKE_W, sfx: makeSize('sfx').w, music: makeSize('music').w, tts: makeSize('tts').w, cut: CUT_W, file: FILE_W };
+const WIDE: Record<SpawnKind | 'file', number> = { note: NOTE_W, image: MAKE_W, video: MAKE_W, sfx: makeSize('sfx').w, music: makeSize('music').w, tts: makeSize('tts').w, 'seed-audio': makeSize('seed-audio').w, cut: CUT_W, file: FILE_W };
 /** what the computer's file picker offers, by what it is for */
 const ACCEPT = { image: 'image/*', video: 'video/*', audio: 'audio/*', media: 'image/*,video/*,audio/*' } as const;
 
@@ -628,6 +628,8 @@ function BoardView({ shown = true, projectId, folder, files, sources, onAddToFil
     const doc = fromFlow(nodes, edges);
     for (const n of doc.nodes) {
       if (!n.make) continue;
+      /* Seed Audio asks for itself (its panel's own request): nothing here says what it is asked */
+      if (n.make === 'seed-audio') continue;
       const inputs = inputsOf(doc, n.id, mediaOf);
       if (inputsChanged(n, inputs)) stale.add(n.id);
       const left = makeRequest(n as MakingNode, inputs, '', choiceOf(providers, n.make, n.via, n.model)?.spec).unused;
@@ -638,7 +640,8 @@ function BoardView({ shown = true, projectId, folder, files, sources, onAddToFil
   const makeNow = (id: string): Promise<boolean> => {
     const doc = docNow();
     const node = doc.nodes.find((n) => n.id === id);
-    if (!node?.make || !folder) return Promise.resolve(false);
+    /* Seed Audio's own panel makes it (its request is not the board's `get`): nothing to make from here */
+    if (!node?.make || node.make === 'seed-audio' || !folder) return Promise.resolve(false);
     const fail = (key: string) => { runErrors.set(`${projectId}/${id}`, t(key)); runsChanged(); return Promise.resolve(false); };
     /* what is wired in is used, so nothing wired in is left out unsaid: words still to write, a node still to make */
     const wired = doc.edges.filter((e) => e.to === id).map((e) => doc.nodes.find((n) => n.id === e.from));
@@ -701,7 +704,7 @@ function BoardView({ shown = true, projectId, folder, files, sources, onAddToFil
    */
   const makeAll = async (groupId: string) => {
     const start = docNow();
-    const members = start.nodes.filter((n) => n.parent === groupId && n.make).map((n) => n.id);
+    const members = start.nodes.filter((n) => n.parent === groupId && n.make && n.make !== 'seed-audio').map((n) => n.id);
     const inGroup = new Set(members);
     const feeds = new Map(members.map((id) => [id, start.edges.filter((e) => e.to === id && inGroup.has(e.from)).map((e) => e.from)]));
     const need = new Set(members.filter((id) => {
@@ -954,6 +957,8 @@ function BoardView({ shown = true, projectId, folder, files, sources, onAddToFil
     });
   };
   const board = React.useMemo<Board>(() => ({
+    projectId,
+    folder,
     files,
     fileOf: (path) => byPath.get(path) ?? null,
     sources,
@@ -1063,7 +1068,7 @@ function BoardView({ shown = true, projectId, folder, files, sources, onAddToFil
     },
     view: (path) => setViewing(path),
     ...(onReveal ? { reveal: onReveal } : {}),
-    makesIn: (groupId) => nodes.filter((n) => n.parentId === groupId && n.type === 'make').length,
+    makesIn: (groupId) => nodes.filter((n) => n.parentId === groupId && n.type === 'make' && n.data.make !== 'seed-audio').length,
     busyIn: (groupId) => nodes.some((n) => n.parentId === groupId && runs.has(`${projectId}/${n.id}`)),
     makeAll: (groupId) => { void makeAll(groupId); },
     ungroup: (groupId) => ungroup(groupId),
@@ -1248,7 +1253,7 @@ function BoardView({ shown = true, projectId, folder, files, sources, onAddToFil
     const file = path ? board.fileOf(path) : null;
     const running = node.type === 'make' && board.run(node.id);
     setContext({ x: event.clientX, y: event.clientY, items: [
-      ...(node.type === 'make' ? [running
+      ...(node.type === 'make' && node.data.make !== 'seed-audio' ? [running
         ? { id: 'stop', label: t('canvas.make.stop'), icon: <Square size={15} />, onSelect: () => board.stop(node.id) }
         : { id: 'make', label: node.data.versions?.length ? t('canvas.make.again') : t('canvas.make.run'), icon: <Sparkles size={15} />, shortcut: `${MOD}↵`,
           disabled: !board.choices(node.data.make).length, hint: t('canvas.make.noService'), onSelect: () => { void makeNow(node.id); } }] : []),

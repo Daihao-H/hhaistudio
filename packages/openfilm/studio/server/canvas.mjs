@@ -5,12 +5,12 @@
  * `.film/`): nothing on it is in the film until it is put on the timeline.
  *
  * A node is a note (`text`), a file of the project (`path`, project-relative), a group (`group`, its name, and a
- * `color`) or a node that makes something with the person's services (`make`: image, video, sfx or music; its
- * `prompt`, `via` and `model`, its `opts`, the files it made, `versions`, the one shown `path`, and `made` what it was
- * asked when it last made one), at `x`, `y` on the board, `w` wide (and `h` high, for a note or a group). A node in a
- * group names it (`parent`), and its `x`, `y` are from the group's corner; one an agent put there names it (`by`). A
- * cut (`cut`) is the order what is wired into it goes onto the timeline in. An
- * edge goes from one node to another, `order` its place among those into that node.
+ * `color`) or a node that makes something with the person's services (`make`: image, video, sfx, music, tts or
+ * seed-audio; its `prompt`, `via` and `model`, its `opts`, the files it made, `versions`, the one shown `path`, and
+ * `made` what it was asked when it last made one), at `x`, `y` on the board, `w` wide (and `h` high, for a note or a
+ * group). A node in a group names it (`parent`), and its `x`, `y` are from the group's corner; one an agent put there
+ * names it (`by`). A cut (`cut`) is the order what is wired into it goes onto the timeline in. An edge goes from one
+ * node to another, `order` its place among those into that node.
  *
  *   GET canvas                    → { nodes, edges, name? }
  *   PUT canvas { nodes, edges }   → { nodes, edges, name? }: the whole board, as kept (the board in Studio writes it)
@@ -60,7 +60,7 @@ const GROUP_COLORS = ['gray', 'red', 'orange', 'yellow', 'green', 'blue', 'purpl
 const NAME_MAX = 80;
 
 /** what a node can make, and how much of what it made it keeps */
-const MAKE_KINDS = ['image', 'video', 'sfx', 'music', 'tts'];
+const MAKE_KINDS = ['image', 'video', 'sfx', 'music', 'tts', 'seed-audio'];
 const VERSIONS_MAX = 50;
 const SHORT_MAX = 120;
 
@@ -374,7 +374,7 @@ function boxOf(n, byId) {
   const kind = kindOf(n);
   const m = /** @type {{ make?: string, opts?: { ratio?: string } }} */ (n);
   const shaped = (/** @type {string | undefined} */ ratio) => { const [a, b] = String(ratio ?? '16:9').split(':').map(Number); return a && b ? Math.round(CARD_H * a / b) : 622; };
-  const w = n.w ?? (kind === 'make' ? (m.make === 'sfx' || m.make === 'music' || m.make === 'tts' ? 320 : shaped(m.opts?.ratio)) : kind === 'file' ? 622 : kind === 'group' ? KIND_SIZE.group.w : CARD_H);
+  const w = n.w ?? (kind === 'make' ? (m.make === 'sfx' || m.make === 'music' || m.make === 'tts' || m.make === 'seed-audio' ? 320 : shaped(m.opts?.ratio)) : kind === 'file' ? 622 : kind === 'group' ? KIND_SIZE.group.w : CARD_H);
   const h = n.h ?? (kind === 'group' ? KIND_SIZE.group.h : CARD_H);
   const parent = n.parent ? byId.get(n.parent) : undefined;
   return { x: n.x + (parent?.x ?? 0), y: n.y + (parent?.y ?? 0), w, h };
@@ -443,7 +443,7 @@ export async function applyCanvasOps(canvas, ops, { by, exists }) {
       else if (MAKE_KINDS.includes(kind)) {
         const path = op.path === undefined ? undefined : await file(op.path, 'path');
         fields = { make: kind, prompt: op.prompt, via: op.via, model: op.model, preset: op.preset, opts: op.opts, ...(path ? { versions: [path], path } : {}) };
-      } else throw new CanvasOpError(`${step}: kind is one of note, file, image, video, sfx, music, tts, cut, group`);
+      } else throw new CanvasOpError(`${step}: kind is one of note, file, image, video, sfx, music, tts, seed-audio, cut, group`);
       const inputs = Array.isArray(op.inputs) ? op.inputs.map((input) => node(input).id) : [];
       const around = kind === 'group' && Array.isArray(op.around) ? op.around.map((a) => node(a)) : [];
       const group = op.group === undefined ? undefined : node(op.group);
