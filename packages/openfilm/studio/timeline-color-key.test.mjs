@@ -160,6 +160,13 @@ test('color key edits in Studio and the real preview matches a poster export at 
       const stageOverlay = page.locator('[data-film-select]');
       const overlayVisibility = await stageOverlay.evaluate((el) => el.style.visibility);
       await stageOverlay.evaluate((el) => { el.style.visibility = 'hidden'; });
+      /* The viewer's guides (components/StageGuides) are chrome over the picture, not the film: they are marked
+         `data-capture-hide` for the desktop shell's own screenshot (apps/desktop/shell/bridge.ts), and this picture is
+         taken the same way. A frame read for its pixels carries none of the editor's lines, exactly as it carries no
+         selection box. */
+      const guides = page.locator('[data-stage-guides]');
+      const guidesDisplay = await guides.evaluateAll((els) => els.map((el) => el.style.display));
+      await guides.evaluateAll((els) => els.forEach((el) => { el.style.display = 'none'; }));
       /* Pin the shown preview's own iframe: a reload may already have its next frame in the DOM, and the transform
          to undo belongs to the frame whose body we screenshot, not to whichever iframe comes last. */
       const token = `color-key-${Date.now()}`;
@@ -173,14 +180,21 @@ test('color key edits in Studio and the real preview matches a poster export at 
       });
       await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
       const png = await shot.locator('body').screenshot();
-      await shotElement.evaluate((el, style) => {
-        el.style.removeProperty('transform');
-        el.style.removeProperty('border-radius');
-        if (style.transform) el.style.transform = style.transform;
-        if (style.borderRadius) el.style.borderRadius = style.borderRadius;
-        el.removeAttribute('data-color-key-capture');
-      }, frameStyle);
+      /* A reload during the shot may already have put a new frame in the DOM with no token of ours on it; the frame we
+         photographed is gone, and the new one is clean, so there is nothing to put back. */
+      if (await shotElement.count()) {
+        await shotElement.evaluate((el, style) => {
+          el.style.removeProperty('transform');
+          el.style.removeProperty('border-radius');
+          if (style.transform) el.style.transform = style.transform;
+          if (style.borderRadius) el.style.borderRadius = style.borderRadius;
+          el.removeAttribute('data-color-key-capture');
+        }, frameStyle);
+      } else {
+        console.log('the preview reloaded while the picture was taken: its old frame is gone, so nothing is restored');
+      }
       await stageOverlay.evaluate((el, visibility) => { el.style.visibility = visibility; }, overlayVisibility);
+      await guides.evaluateAll((els, before) => els.forEach((el, i) => { el.style.display = before[i] ?? ''; }), guidesDisplay);
       const { width, height } = pngSize(png);
       return { png, pixels: pngPixels(png), width, height };
     };

@@ -54,7 +54,23 @@ async function withCard(name, run, { chat = false, again = false, mixed = false 
     const film = page.locator('[data-viewer-picture] iframe').first();
     await film.waitFor({ state: 'visible' });
     await page.locator('[data-layers-panel] [role="treeitem"]').filter({ hasText: 'On time' }).waitFor({ state: 'visible' });
-    const box = await film.boundingBox();
+    /* The picture is laid out a moment after it is visible: a box of null means the iframe is shown but has not been
+       given its size yet. Wait for the box itself (never for a longer "everything is fine"), and when it never comes,
+       say what the iframe really is instead of failing on `null.width`. */
+    const measure = async () => {
+      for (let i = 0; i < 40; i += 1) {
+        const measured = await film.boundingBox();
+        if (measured) return measured;
+        await page.waitForTimeout(100);
+      }
+      const state = await film.evaluate((el) => {
+        const rect = el.getBoundingClientRect();
+        const style = getComputedStyle(el);
+        return { rect: { x: rect.x, y: rect.y, width: rect.width, height: rect.height }, display: style.display, visibility: style.visibility, connected: el.isConnected };
+      }).catch((error) => ({ error: String(error) }));
+      assert.fail(`the preview's picture never got a box in 4 s: ${JSON.stringify(state)}`);
+    };
+    const box = await measure();
     const scale = box.width / 1080;
     /** A point of the film (its px) on the screen. */
     const on = (x, y) => ({ x: box.x + x * scale, y: box.y + y * scale });
