@@ -1420,7 +1420,7 @@
       - 前两处与第三处前两例已随 `21e1a1a test(m5): exclude editor chrome and wait for geometry in E2E captures` 提交；`canvas-warm` 的等待修正随本次收口提交。
       - 修后连续两轮全量：R7、R8 各 `tests 79 / pass 73 / fail 0 / cancelled 0 / skipped 6 / EXIT=0`（`q-m5-e2e-20261210-r7.log`、`-r8.log`）。
     - **未执行项**（保留，不写成通过）：人工安装、真实付费生成 QA、真实低配机 5 分评分复测、push（按 D8 停在推送前）、隔离启动（release 既有行为未生效）。
-    - **复核**：**未执行**（原计划由全新上下文只读子 Agent 复核并取「阻断 0」；因 5-A 的 E2E 门禁未达成两轮连续绿，按工单失败处置停在此处，`final-qa-1.1.0-20261210-review.md` **尚未产出**）。
+    - **复核**：**已执行（2026-12-11）**，全新上下文只读子 Agent，报告 `apps/desktop/.release/artifacts/final-qa-1.1.0-20261210-review.md`，**总判 PASS / 阻断 0 / 重要 2 / 轻微 3 / 观察 4**；两条重要项在提交前已修，提交后跟进核验仍为阻断 0（详见 5-G）。
 
 ---
 
