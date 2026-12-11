@@ -32,10 +32,12 @@ test('pen mode isolates clip trim and constant-volume handles', () => {
   assert.doesNotMatch(timeline, /able\.resize && width > 6 && !floating && !remapping \?/);
 });
 
-test('pen mode mounts the curve strip and labels its single undo step', () => {
-  assert.match(timeline, /import \{ PenCurveStrip \}/);
-  assert.match(timeline, /mode === 'pen' \? \(\s*<PenCurveStrip/);
-  assert.match(timeline, /onKeyframeEdit\(keyframeBlock, channel, 'history\.stepPenCurve'\)/);
+test('pen mode draws the curve inside the clip, and still labels its single undo step', () => {
+  assert.doesNotMatch(timeline, /PenCurveStrip/);
+  assert.match(timeline, /import \{ ClipCurveOverlay \}/);
+  assert.match(timeline, /<ClipCurveOverlay[\s\S]*?editable=\{curveEditable\}/);
+  assert.match(timeline, /keyframeClipOf\(block\)/);
+  assert.match(timeline, /onKeyframeEdit\(block, channel, 'history\.stepPenCurve'\)/);
   assert.match(project, /historyKey = 'history\.stepEdit'/);
   assert.match(project, /edit\(ops, historyKey\)/);
 });
