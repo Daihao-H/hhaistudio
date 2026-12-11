@@ -179,7 +179,7 @@ import { historyMoved } from '@/lib/project-history';
 import { ProjectsPopover } from './ProjectsLibrary';
 import { FilmFullscreenBar, useFullscreenKeys } from './FilmFullscreenBar';
 import { ViewerBar } from './ViewerBar';
-import { NO_GUIDES, StageGuides, type GuideSet } from './StageGuides';
+import { StageGuides } from './StageGuides';
 import { ViewerZoom, ViewerZoomButton } from './ViewerZoom';
 import type { PlaybackClock } from './LiveTime';
 import { Toast, useToast } from './Toast';
@@ -222,6 +222,7 @@ import type { MaskShape } from '@/lib/clip-mask';
 import { nextOverrides, overrideOf, type OverrideAnim, type OverrideGeometry, type OverrideTarget } from '@/lib/film-overrides';
 import { compactScale, type MgTransform, type NodeOverride, type OverridePivot, type StageElement, type StageElementStyle, type StageGeometry } from '@/lib/stage-types';
 import { usePreviewPrefs, usePreviewResolution, writePreviewResolution } from '@/lib/preview-prefs';
+import { useGuides } from '@/lib/guide-prefs';
 import { isTextField, isTypingTarget } from './typing-target';
 
 /** How far a caption track's translation sits above it (% of the frame): about a line. */
@@ -1163,8 +1164,9 @@ export function ProjectView({ projectId, onProject, onLeave }: {
   /* the preview's own resolution (lib/preview-prefs): the whole picture, half of it or a quarter of it. The film is
      exported at its full size whatever this says — the level is read by the viewer only. */
   const previewResolution = usePreviewResolution();
-  /* the guides over the picture (components/StageGuides) */
-  const [guides, setGuides] = React.useState<GuideSet>(NO_GUIDES);
+  /* the guides over the picture (components/StageGuides): on until the person turns one off, and kept across projects
+     (lib/guide-prefs) */
+  const [guides, setGuides] = useGuides();
   /* stretches that play late, rendered in the background to play smoothly (editor/use-preview-renders); the stage
      window (W2) renders nothing: the main window is the one that plays */
   const { renders: rendersOn, stats: statsOn } = usePreviewPrefs();

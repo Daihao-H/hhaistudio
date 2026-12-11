@@ -5,7 +5,7 @@ import { useT } from '@/i18n';
 import { useKeyHint } from '@/lib/keymap-store';
 import { PLAYBACK_SPEEDS, speedStep, speedText } from '@/lib/playback-speed';
 import { PREVIEW_RESOLUTIONS, type PreviewResolution } from '@/lib/preview-prefs';
-import { type GuideSet } from './StageGuides';
+import { type GuideSet } from '@/lib/guide-prefs';
 import { Tooltip } from './Tooltip';
 
 export type PlaybackSettings = {

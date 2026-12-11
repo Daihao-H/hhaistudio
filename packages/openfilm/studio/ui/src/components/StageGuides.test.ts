@@ -71,3 +71,42 @@ test('the guides are drawn over the picture and never inside the film\'s own fra
   assert.match(project, /<StageGuides \{\.\.\.guides\} \/>/);
   assert.match(project, /<FilmStageSelect/, 'the stage select is still there');
 });
+
+test('the viewer opens with the guides on: they are the pref, not a fixed empty set', () => {
+  const project = readFileSync(new URL('./ProjectView.tsx', import.meta.url), 'utf8');
+  assert.match(project, /const \[guides, setGuides\] = useGuides\(\)/, 'the set comes from lib/guide-prefs, on by default');
+  assert.doesNotMatch(project, /NO_GUIDES/, 'no viewer opens with every guide off');
+});
+
+test('the guides\' ink is the theme\'s, in light and in dark and Cyber Purple, and reads over footage', async () => {
+  const { StageGuides } = await guides();
+  const markup = renderToStaticMarkup(React.createElement(StageGuides, { title: true, action: true, thirds: true }));
+  /* each guide takes its color from the theme, never a fixed white that a light theme's bright picture swallows */
+  assert.match(markup, /border-\[var\(--guide-title\)\]/);
+  assert.match(markup, /border-\[var\(--guide-action\)\]/);
+  assert.equal((markup.match(/bg-\[var\(--guide-thirds\)\]/g) ?? []).length, 4);
+  assert.doesNotMatch(markup, /(?:border|bg)-white\//, 'no guide is a fixed white any more');
+
+  const css = readFileSync(new URL('../globals.css', import.meta.url), 'utf8');
+  /* each palette's block, from its own title to its closing brace (the selectors are shared lines, the titles are not) */
+  const blockAfter = (title: string) => {
+    const start = css.indexOf(title);
+    assert.ok(start >= 0, `${title} is in globals.css`);
+    return css.slice(start, css.indexOf('}', start));
+  };
+  const themes: Record<string, string> = {
+    light: blockAfter('── Light (default) ──'),
+    dark: blockAfter('── Dark ──'),
+    'Cyber Purple': blockAfter('── ADX-like ──'),
+  };
+  for (const [theme, block] of Object.entries(themes)) {
+    for (const name of ['--guide-thirds', '--guide-action', '--guide-title']) {
+      const ink = new RegExp(`${name}: rgba\\(([^)]+)\\)`).exec(block);
+      assert.ok(ink, `${name} is stated in the ${theme} theme`);
+      assert.ok(Number(ink[1].split(',')[3]) >= 0.6, `${name} is at least 60% opaque in the ${theme} theme (it was 40-70% white)`);
+    }
+  }
+  assert.match(themes.light, /--guide-title: rgba\(8, 10, 16,/, 'the light theme draws dark lines on a bright picture');
+  assert.match(themes.dark, /--guide-title: rgba\(255, 255, 255,/, 'the dark theme draws bright ones');
+  assert.match(themes['Cyber Purple'], /--guide-title: rgba\(232, 236, 255,/, 'Cyber Purple has its own, periwinkle-tinted ink');
+});
