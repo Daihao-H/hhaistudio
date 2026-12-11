@@ -10,7 +10,7 @@ const prefs = readFileSync(new URL('../lib/timeline-prefs.ts', import.meta.url),
 
 test('the automatic crossfade switch is a timeline preference, on by default and shown in the toolbar', () => {
   assert.match(prefs, /autoCrossfade: boolean;/);
-  assert.match(prefs, /autoCrossfade: true, agentCursors: true, agentCursorCount: 3,\s*\};/);
+  assert.match(prefs, /autoCrossfade: true, agentCursors: true, agentCursorCount: 3, clipCurveChannels: \{\},\s*\};/);
   assert.match(prefs, /openfilm\.timeline\.autoCrossfade/);
   assert.match(prefs, /autoCrossfade: read\('autoCrossfade'\)/);
   assert.match(timeline, /React\.useCallback\(\(pref: 'snap' \| 'magnet' \| 'linkage' \| 'timeRemapSpeedLabels' \| 'autoCrossfade'\)/);
