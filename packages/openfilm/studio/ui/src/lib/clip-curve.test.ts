@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   CURVE_EDIT_TRACK_H, CURVE_FULL_TRACK_H, CURVE_MIN_TRACK_H,
-  clipCurveChannels, curveLineVisible, curvePointsVisible,
+  clipCurveChannel, curveLineVisible, curvePointsVisible,
 } from './clip-curve.ts';
 import type { ChannelClip } from './keyframe-model.ts';
 
@@ -19,31 +19,42 @@ test('a row draws no curve under 24 px, a line up to 40, and points from 40', ()
   assert.equal(curvePointsVisible(40), true);
 });
 
-test('outside the pen a clip shows only the curves it already has', () => {
-  assert.deepEqual(clipCurveChannels(clip, undefined, 4, null), []);
-  const withCurves: ChannelClip = {
+test('a property with no keyframes still gets a flat line at the value the clip plays at', () => {
+  const opacity = clipCurveChannel(clip, undefined, 'opacity', 4);
+  assert.ok(opacity);
+  assert.equal(opacity.idle, true, 'no keyframes: an idle baseline, not an edited curve');
+  assert.equal(opacity.channel.key, 'opacity');
+  assert.deepEqual(opacity.channel.points, [{ at: 0, value: 0.8 }, { at: 4, value: 0.8 }]);
+  assert.equal(opacity.channel.min, 0);
+  assert.equal(opacity.channel.max, 1);
+
+  const volume = clipCurveChannel({ ...clip, volume: 0.5 }, undefined, 'gainDb', 4);
+  assert.equal(volume?.idle, true);
+  assert.equal(volume?.channel.min, -60);
+  assert.equal(volume?.channel.max, 12);
+  assert.deepEqual(volume?.channel.points, [{ at: 0, value: -6.020599913279624 }, { at: 3.999, value: -6.020599913279624 }]);
+
+  const moved = clipCurveChannel(clip, undefined, 'translate.x', 4);
+  assert.equal(moved?.idle, true);
+  assert.deepEqual(moved?.channel.points, [{ at: 0, value: 0 }, { at: 4, value: 0 }]);
+  assert.equal(moved?.channel.unit, 'px');
+  assert.equal(clipCurveChannel(clip, undefined, 'scale', 4)?.channel.points[0]!.value, 1);
+});
+
+test('a keyframed property draws its own channel, not a baseline', () => {
+  const keyed: ChannelClip = { ...clip, volumeCurve: [{ at: 0, gainDb: 0 }, { at: 3, gainDb: -6 }] };
+  const view = clipCurveChannel(keyed, undefined, 'gainDb', 4);
+  assert.equal(view?.idle, false);
+  assert.deepEqual(view?.channel.points, [{ at: 0, value: 0 }, { at: 3, value: -6 }]);
+});
+
+test('one slot: asking for a different property returns only that property', () => {
+  const both: ChannelClip = {
     ...clip,
     volumeCurve: [{ at: 0, gainDb: 0 }, { at: 3, gainDb: -6 }],
     speedCurve: [{ at: 0, speed: 1 }, { at: 4, speed: 2 }],
   };
-  assert.deepEqual(clipCurveChannels(withCurves, undefined, 4, null).map((channel) => channel.key), ['gainDb', 'speed']);
-});
-
-test('the pen gets a flat channel to click, at the values the clip plays at', () => {
-  const opacity = clipCurveChannels(clip, undefined, 4, ['opacity']);
-  assert.equal(opacity.length, 1);
-  assert.equal(opacity[0]!.key, 'opacity');
-  assert.deepEqual(opacity[0]!.points, [{ at: 0, value: 0.8 }, { at: 4, value: 0.8 }]);
-  assert.equal(opacity[0]!.min, 0);
-  assert.equal(opacity[0]!.max, 1);
-
-  const volume = clipCurveChannels({ ...clip, volume: 0.5 }, undefined, 4, ['volume']);
-  assert.equal(volume[0]!.key, 'gainDb');
-  assert.equal(volume[0]!.min, -60);
-  assert.equal(volume[0]!.max, 12);
-});
-
-test('a clip with picture and sound gets both pen channels, and its speed curve stays a display', () => {
-  const both: ChannelClip = { ...clip, speedCurve: [{ at: 0, speed: 1 }, { at: 4, speed: 2 }] };
-  assert.deepEqual(clipCurveChannels(both, undefined, 4, ['opacity', 'volume']).map((channel) => channel.key), ['opacity', 'gainDb', 'speed']);
+  assert.equal(clipCurveChannel(both, undefined, 'gainDb', 4)?.channel.key, 'gainDb');
+  assert.equal(clipCurveChannel(both, undefined, 'opacity', 4)?.channel.key, 'opacity');
+  assert.equal(clipCurveChannel({ ...clip, id: '' }, undefined, 'opacity', 4), null, 'a clip with no id cannot be named');
 });

@@ -126,19 +126,47 @@ export function penStrokePoints(
   return normalizePenPoints(channel, samples, durationSec, clip);
 }
 
-/** Drag one point; endpoints keep their time, interior points stay between their neighbours. */
-export function movePenPoint(
+/** Drag one point; endpoints keep their time, interior points stay between their neighbours. A point dragged onto a
+ *  neighbour takes its place: the two become one (the dragged point, with the neighbour's time), which is `index`. */
+export function dragPenPoint(
   channel: KeyframeChannel, points: readonly KeyframePoint[], index: number, at: number, value: number,
   durationSec: number, clip: ChannelClip,
-): KeyframePoint[] {
-  if (index < 0 || index >= points.length) return [...points];
+): { points: KeyframePoint[]; index: number } {
+  if (index < 0 || index >= points.length) return { points: [...points], index };
   const end = penCurveEnd(channel, durationSec, clip);
-  const min = index === 0 ? 0 : points[index - 1]!.at + 0.001;
-  const max = index === points.length - 1 ? end : points[index + 1]!.at - 0.001;
-  const moved = ms(index === 0 ? 0 : index === points.length - 1 ? end : clamp(at, min, Math.max(min, max)));
-  return points.map((point, i) => i === index
-    ? { ...point, at: moved, value: clamp(value, channel.min, channel.max) }
-    : point);
+  const nextValue = clamp(value, channel.min, channel.max);
+  const last = points.length - 1;
+  if (index === 0 || index === last) {
+    return {
+      points: points.map((point, i) => i === index ? { ...point, at: index === 0 ? 0 : end, value: nextValue } : point),
+      index,
+    };
+  }
+  const prev = points[index - 1]!;
+  const next = points[index + 1]!;
+  const target = clamp(at, prev.at, next.at);
+  /* on top of a neighbour (a frame-snapped drag): the two points become one, where the neighbour was */
+  if (target - prev.at <= 0.001) {
+    const merged = points.filter((_, i) => i !== index && i !== index - 1).map((point) => ({ ...point }));
+    merged.splice(index - 1, 0, { ...points[index]!, at: prev.at, value: nextValue });
+    return { points: merged, index: index - 1 };
+  }
+  if (next.at - target <= 0.001) {
+    const merged = points.filter((_, i) => i !== index && i !== index + 1).map((point) => ({ ...point }));
+    merged.splice(index, 0, { ...points[index]!, at: next.at, value: nextValue });
+    return { points: merged, index };
+  }
+  return {
+    points: points.map((point, i) => i === index ? { ...point, at: ms(target), value: nextValue } : point),
+    index,
+  };
+}
+
+/** The whole curve moved up or down by `delta`: every point's value shifts, times and the point count stay put. */
+export function shiftPenPoints(
+  channel: KeyframeChannel, points: readonly KeyframePoint[], delta: number,
+): KeyframePoint[] {
+  return points.map((point) => ({ ...point, value: clamp(point.value + delta, channel.min, channel.max) }));
 }
 
 /** Ctrl/⌘-click adds an interior point; endpoints and the 128-point ceiling are protected. */
@@ -158,12 +186,9 @@ export function removePenPoint(points: readonly KeyframePoint[], index: number):
   return points.filter((_, i) => i !== index).map((point) => ({ ...point }));
 }
 
-/** The interpolation vocabulary exposed by the pen context menu. */
-export function penEasesOf(channel: KeyframeChannel): PenCurveEase[] {
-  return channel.kind === 'volume'
-    ? ['linear', 'ease-in', 'ease-out', 'ease-in-out', 'hold']
-    : ['linear', 'ease-in', 'ease-out', 'ease-in-out'];
-}
+/** The interpolation vocabulary the clip's keyframe menu offers: linear, smooth, or a step. Handles are edited in the
+ *  time-remap view only, never here. */
+export const PEN_CURVE_EASES: readonly PenCurveEase[] = ['linear', 'ease-in-out', 'hold'];
 
 export function setPenEase(points: readonly KeyframePoint[], index: number, ease: PenCurveEase): KeyframePoint[] {
   return points.map((point, i) => i === index ? { ...point, ease } : point);

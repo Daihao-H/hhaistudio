@@ -1,12 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { discFromStored, readTimelinePrefs, writeAgentCursorCount, writeDiscCommands, writeDragCopy, writeTimelinePref } from './timeline-prefs.ts';
+import { discFromStored, readTimelinePrefs, writeAgentCursorCount, writeClipCurveChannel, writeDiscCommands, writeDragCopy, writeTimelinePref } from './timeline-prefs.ts';
 
 test('the editing switches start on, remap speed labels start off, a dragged clip copies with ⌥, and the disc shows all six', () => {
   assert.deepEqual(readTimelinePrefs(), {
     snap: true, magnet: true, linkage: true, dragCopy: 'alt', timeRemapSpeedLabels: false,
     disc: ['speed', 'volume', 'subtitle', 'picture', 'duplicate', 'remove'], autoCrossfade: true,
-    agentCursors: true, agentCursorCount: 3,
+    agentCursors: true, agentCursorCount: 3, clipCurveChannels: {},
   });
 });
 
@@ -65,4 +65,32 @@ test('the drag-copy key is kept and read back', () => {
   assert.equal(readTimelinePrefs().dragCopy, 'ctrl');
   writeDragCopy('alt');
   assert.equal(readTimelinePrefs().dragCopy, 'alt');
+});
+
+test('a clip shows one curve at a time, and each clip remembers its own choice', () => {
+  writeClipCurveChannel('clip-a', 'opacity');
+  writeClipCurveChannel('clip-b', 'gainDb');
+  assert.deepEqual(readTimelinePrefs().clipCurveChannels, { 'clip-a': 'opacity', 'clip-b': 'gainDb' }, 'two clips keep two choices');
+
+  writeClipCurveChannel('clip-a', 'rotate');
+  assert.deepEqual(readTimelinePrefs().clipCurveChannels, { 'clip-a': 'rotate', 'clip-b': 'gainDb' }, 'a second choice replaces the first (one slot)');
+
+  writeClipCurveChannel('clip-a', null);
+  assert.deepEqual(readTimelinePrefs().clipCurveChannels, { 'clip-b': 'gainDb' }, 'choosing the checked row again clears it');
+});
+
+test('the per-clip curve choice is kept in this machine’s storage, never in the film', () => {
+  const stored = new Map<string, string>();
+  (globalThis as { localStorage?: Storage }).localStorage = {
+    getItem: (key: string) => stored.get(key) ?? null,
+    setItem: (key: string, value: string) => { stored.set(key, value); },
+    removeItem: (key: string) => { stored.delete(key); },
+    clear: () => stored.clear(),
+    key: () => null,
+    length: 0,
+  } as Storage;
+  writeClipCurveChannel('clip-remembered', 'scale');
+  const kept = JSON.parse(stored.get('openfilm.timeline.clipCurveChannels') ?? 'null') as Record<string, string>;
+  assert.equal(kept['clip-remembered'], 'scale', 'the choice is in localStorage for the next launch');
+  assert.equal(Object.hasOwn(kept, 'clip-never-chosen'), false);
 });

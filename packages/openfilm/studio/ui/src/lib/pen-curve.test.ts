@@ -1,8 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  insertPenPoint, movePenPoint, normalizePenPoints, penChannelOf, penCurveEnd, penEasesOf,
-  penFilmMsAtSecond, penSecondsAtFilmMs, penStrokePoints, removePenPoint, setPenEase,
+  dragPenPoint, insertPenPoint, normalizePenPoints, PEN_CURVE_EASES, penChannelOf, penCurveEnd,
+  penFilmMsAtSecond, penSecondsAtFilmMs, penStrokePoints, removePenPoint, setPenEase, shiftPenPoints,
 } from './pen-curve.ts';
 import { withChannel, type ChannelClip } from './keyframe-model.ts';
 import { makeTimeRemap } from '../../../../src/time-remap.mjs';
@@ -31,9 +31,36 @@ test('a stroke is normalized, bounded and extended to protected endpoints', () =
 test('point dragging protects endpoints and neighbour order', () => {
   const channel = penChannelOf(clip, undefined, 'opacity', 4)!;
   const points = [{ at: 0, value: 1 }, { at: 1, value: 0.5 }, { at: 3, value: 0 }];
-  assert.equal(movePenPoint(channel, points, 0, 2, 0.2, 4, clip)[0]!.at, 0);
-  assert.equal(movePenPoint(channel, points, 2, 1, 0.2, 4, clip)[2]!.at, 4);
-  assert.deepEqual(movePenPoint(channel, points, 1, 2.9, 0.7, 4, clip)[1], { at: 2.9, value: 0.7 });
+  assert.equal(dragPenPoint(channel, points, 0, 2, 0.2, 4, clip).points[0]!.at, 0);
+  assert.equal(dragPenPoint(channel, points, 2, 1, 0.2, 4, clip).points[2]!.at, 4);
+  assert.deepEqual(dragPenPoint(channel, points, 1, 2.9, 0.7, 4, clip).points[1], { at: 2.9, value: 0.7 });
+});
+
+test('a point dragged onto a neighbour replaces it, and the curve loses one point', () => {
+  const channel = penChannelOf(clip, undefined, 'opacity', 4)!;
+  const points = [{ at: 0, value: 1 }, { at: 1, value: 0.5 }, { at: 3, value: 0 }];
+  const ontoNext = dragPenPoint(channel, points, 1, 3, 0.25, 4, clip);
+  assert.deepEqual(ontoNext.points, [{ at: 0, value: 1 }, { at: 3, value: 0.25 }]);
+  assert.equal(ontoNext.index, 1, 'the dragged point keeps the neighbour’s time and index');
+  const ontoPrev = dragPenPoint(channel, points, 1, -1, 0.75, 4, clip);
+  assert.deepEqual(ontoPrev.points, [{ at: 0, value: 0.75 }, { at: 3, value: 0 }]);
+  assert.equal(ontoPrev.index, 0);
+});
+
+test('moving the whole curve shifts every value and never changes the point count', () => {
+  const channel = penChannelOf(clip, undefined, 'opacity', 4)!;
+  const points = [{ at: 0, value: 0.2 }, { at: 1, value: 0.6 }, { at: 4, value: 0.9 }];
+  const up = shiftPenPoints(channel, points, 0.3);
+  assert.equal(up.length, points.length, 'the same points, moved together');
+  assert.deepEqual(up.map((point) => Math.round(point.value * 100) / 100), [0.5, 0.9, 1], 'clamped to the channel’s top');
+  assert.deepEqual(up.map((point) => point.at), [0, 1, 4], 'times stay put');
+  assert.deepEqual(shiftPenPoints(channel, points, -0.5).map((point) => Math.round(point.value * 100) / 100), [0, 0.1, 0.4]);
+});
+
+test('the idle baseline moves as one flat static value', () => {
+  const channel = penChannelOf(clip, undefined, 'opacity', 4)!;
+  const moved = shiftPenPoints(channel, channel.points, 0.1);
+  assert.deepEqual(moved, [{ at: 0, value: 0.9 }, { at: 4, value: 0.9 }]);
 });
 
 test('Ctrl-click insertion and Delete share explicit endpoint rules', () => {
@@ -48,12 +75,11 @@ test('Ctrl-click insertion and Delete share explicit endpoint rules', () => {
   assert.deepEqual(removePenPoint(added, 1), points);
 });
 
-test('interpolation choices match what each existing model can write', () => {
+test('interpolation choices are linear, smooth or a step; handles live in the time-remap view', () => {
   const opacity = penChannelOf(clip, undefined, 'opacity', 4)!;
-  const volume = penChannelOf({ ...clip, volumeCurve: [{ at: 0, gainDb: 0 }, { at: 3, gainDb: 0 }] }, undefined, 'volume', 4)!;
-  assert.deepEqual(penEasesOf(opacity), ['linear', 'ease-in', 'ease-out', 'ease-in-out']);
-  assert.deepEqual(penEasesOf(volume), ['linear', 'ease-in', 'ease-out', 'ease-in-out', 'hold']);
-  assert.equal(setPenEase(opacity.points, 0, 'ease-out')[0]!.ease, 'ease-out');
+  assert.deepEqual(PEN_CURVE_EASES, ['linear', 'ease-in-out', 'hold']);
+  assert.equal(setPenEase(opacity.points, 0, 'ease-in-out')[0]!.ease, 'ease-in-out');
+  assert.equal(setPenEase(opacity.points, 1, 'hold')[1]!.ease, 'hold');
 });
 
 test('volume pen timing honours timeRemap in both directions', () => {

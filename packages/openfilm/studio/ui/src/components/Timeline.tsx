@@ -151,7 +151,7 @@ import {
   type ToolMeta,
 } from '@/lib/timeline/tools';
 import { THUMB_CELL_PX } from '@/lib/thumb-cache';
-import { switchesOf, useTimelinePrefs, writeTimelinePref } from '@/lib/timeline-prefs';
+import { switchesOf, useTimelinePrefs, writeClipCurveChannel, writeTimelinePref, type ClipCurveKey } from '@/lib/timeline-prefs';
 import { copyRemapToClipboard, useTimeRemapClipboard } from '@/lib/time-remap-clipboard';
 import { timeRemapAttributesPlan, timeRemapKeyboardBypassed, timeRemapPasteOutTime } from '@/lib/time-remap-actions';
 import { STUDIO_REF_TYPE, type StudioRef } from '@/lib/host';
@@ -208,7 +208,7 @@ import { Popover } from './Popover';
 import { ClipDisc } from './clip-disc/ClipDisc';
 import { KeyframeTrack } from './KeyframeTrack';
 import { ClipCurveOverlay } from './ClipCurveOverlay';
-import { CURVE_EDIT_TRACK_H, clipCurveChannels } from '@/lib/clip-curve';
+import { CURVE_EDIT_TRACK_H, clipCurveChannel } from '@/lib/clip-curve';
 import { volumeCurveEdit } from '@/lib/volume-curve-overlay';
 import { MarkerGlyph } from './TimelineMarkers';
 import { RecordButton, type RecordButtonProps } from './RecordButton';
@@ -4386,24 +4386,19 @@ const headElements = React.useMemo(() => new Map<string, { pose: string; node: R
             const remapCurve = shownRemap?.enable && !block.speedCurve?.length ? { ...block, timeRemap: shownRemap } : null;
             const waveRemap = remapCurve?.timeRemap?.audioFollow ? remapCurve : null;
             const curveKey = block.speedCurve?.length ? JSON.stringify(block.speedCurve) : shownRemap ? JSON.stringify(shownRemap) : '';
-            /* the keyframe curves this clip draws inside itself: its animated opacity, its volume curve and its speed
-               curve; the pen's target also gets a flat channel to click when it has no curve yet. Other clips show
-               their curves but have no hit area (the last picked clip is the only one the pen edits). */
+            /* the one keyframe curve this clip shows inside itself, as the clip menu last chose it (per clip, per
+               machine): one property at a time, so curves of different scales never share a rectangle. A property with
+               no keyframes draws a flat idle line. Only the pen's clip can be edited; other clips display only. */
             const curvePen = mode === 'pen' && block.id === curveOwnerId && !track.locked && Boolean(onKeyframeEdit && keyframeClipOf);
-            const curveVisual = block.kind === 'mg' || block.kind === 'video';
-            const curveAudible = block.kind === 'voice' || block.kind === 'sfx' || block.kind === 'music' || Boolean(block.ownAudio);
-            const curveKinds: readonly ('opacity' | 'volume')[] | null = curvePen
-              ? curveVisual
-                ? curveAudible ? ['opacity', 'volume'] : ['opacity']
-                : curveAudible ? ['volume'] : []
+            const clipCurveKey: ClipCurveKey | null = block.clipId ? prefs.clipCurveChannels[block.clipId] ?? null : null;
+            const curveClip = clipCurveKey && block.clipId && keyframeClipOf && !remapping ? keyframeClipOf(block) : null;
+            const curveView = curveClip && clipCurveKey
+              ? clipCurveChannel(curveClip, keyframes, clipCurveKey, (block.endMs - block.startMs) / 1000)
               : null;
-            const curveHasData = Boolean(block.motion?.opacity?.length || block.volumeCurve?.length || block.speedCurve?.length);
-            const curveClip = block.clipId && keyframeClipOf && (curvePen || curveHasData) ? keyframeClipOf(block) : null;
-            const curveChannels = curveClip
-              ? clipCurveChannels(curveClip, keyframes, (block.endMs - block.startMs) / 1000, curveKinds)
-              : [];
-            const curveSig = curveChannels.map((channel) => `${channel.key}:${channel.min}:${channel.max}:${channel.points.map((point) => `${point.at}/${point.value}/${point.ease ?? ''}`).join(',')}`).join('|');
-            const curveEditable = curvePen && curveChannels.length > 0;
+            const curveSig = curveView
+              ? `${curveView.channel.key}:${curveView.idle ? 'i' : 'k'}:${curveView.channel.min}:${curveView.channel.max}:${curveView.channel.points.map((point) => `${point.at}/${point.value}/${point.ease ?? ''}`).join(',')}`
+              : '';
+            const curveEditable = curvePen && Boolean(curveView);
             /* Speed on: its edges change its speed instead of trimming it */
             const speeding = !remapping && speedOn && picked && !track.locked && canChangeSpeed(block);
             /* New captions open: whether the captions are made of it, and whether it is ticked */
@@ -5038,13 +5033,14 @@ const headElements = React.useMemo(() => new Map<string, { pose: string; node: R
                     {captionPick.picked.has(block.clipId) ? <Check size={10} strokeWidth={3} /> : null}
                   </button>
                 ) : null}
-                {/* the clip's keyframe curves, in the clip itself: film time across, the property's value up. Only the
-                    pen's clip is editable, and even then only the line and its points take presses */}
-                {curveClip && curveChannels.length ? (
+                {/* the clip's one keyframe curve, in the clip itself: film time across, the property's value up. Only
+                    the pen's clip is editable, and even then only the line and its points take presses */}
+                {curveView && curveClip ? (
                   <ClipCurveOverlay
                     block={block}
                     clip={curveClip}
-                    channels={curveChannels}
+                    channel={curveView.channel}
+                    idle={curveView.idle}
                     width={width}
                     pxPerMs={pxPerMs}
                     top={INFO_H}
@@ -5482,6 +5478,32 @@ const headElements = React.useMemo(() => new Map<string, { pose: string; node: R
         onSelect: toggleSpeed,
       });
     }
+    /* Show clip keyframes: one property at a time, per clip, remembered on this machine (a view choice only — it is
+       never an undo step and never a film.html field). Time remap and speed keep their own FX entry. */
+    if (one?.clipId && keyframeClipOf) {
+      const clipId = one.clipId;
+      const visual = one.kind === 'mg' || one.kind === 'video';
+      const audible = one.kind === 'voice' || one.kind === 'sfx' || one.kind === 'music' || Boolean(one.ownAudio);
+      const shown = prefs.clipCurveChannels[clipId] ?? null;
+      const choices: { id: ClipCurveKey; label: string; shown: boolean }[] = ([
+        { id: 'opacity', label: t('timeline.curve.opacity'), shown: visual },
+        { id: 'translate.x', label: t('timeline.curve.positionX'), shown: visual },
+        { id: 'translate.y', label: t('timeline.curve.positionY'), shown: visual },
+        { id: 'scale', label: t('timeline.curve.scale'), shown: visual },
+        { id: 'rotate', label: t('timeline.curve.rotate'), shown: visual },
+        { id: 'gainDb', label: t('timeline.curve.volume'), shown: audible },
+      ] satisfies { id: ClipCurveKey; label: string; shown: boolean }[]).filter((choice) => choice.shown);
+      if (choices.length) {
+        out.push({
+          id: 'show-clip-curves', label: t('timeline.curve.show'), checked: shown != null,
+          submenu: choices.map((choice) => ({
+            id: `clip-curve-${choice.id}`, label: choice.label, checked: shown === choice.id,
+            /* the one checked row is the way back off: a clip has one slot, so choosing cancels it again */
+            onSelect: () => writeClipCurveChannel(clipId, shown === choice.id ? null : choice.id),
+          })),
+        });
+      }
+    }
     /* FX › Time remap › Speed: one decoded, unlocked video; the curve drives its output span */
     if (one && onEditOps) {
       const eligibility = timeRemapBlockEligibility(one, pickedLocked);
@@ -5712,7 +5734,7 @@ const headElements = React.useMemo(() => new Map<string, { pose: string; node: R
     onRelink, hasClipboard, runSplit, removeMany, rippleRemove, magnetRemove, onEditOps, onAddCaption, tracks, blockMenuExtra, headEntries, withLinked,
     runPlan, closeGapOn, rippleTrimToPlayhead, linkBlocks, unlinkBlocks, transitions, onTransition, onPickTransition, transitionEntries,
     speedOn, selectedKey, toggleSpeed, runDuplicate, onEditBlocks, onDuplicate, onCompound, onUncompound, withTrackOrganizer, startRemap, exitRemap, remapOn,
-    remapClipboard,
+    remapClipboard, prefs, keyframeClipOf,
   ]);
 
   inHandRef.current = Boolean(drag.preview || assetHint || marquee || rangeDraft || referDraft || scrubbing || laneOrder || fadeDrag || volumeDrag || transitionDrag || remapDraggingRef.current);

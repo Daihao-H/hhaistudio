@@ -27,6 +27,16 @@ export const DRAG_COPY_MODS: readonly DragCopyMod[] = ['alt', 'ctrl', 'meta', 'n
 /** The disc's six commands, in its own order; Settings › Keyboard shortcuts lets a person keep any of them (one at least). */
 export const DISC_COMMANDS: readonly ClipCommandId[] = ['speed', 'volume', 'subtitle', 'picture', 'duplicate', 'remove'];
 
+/**
+ * The one curve a clip shows inside itself (the clip menu's "show clip keyframes"). A clip shows at most one of these
+ * at a time, so curves of different scales never share one rectangle; the choice is remembered per clip id, on this
+ * machine only — it is never written to film.html and never an undo step. Speed/time remap stay on their FX entry
+ * (`TimeRemapOverlay`); pan has no keyframes the format can hold, so it is not offered.
+ */
+export const CLIP_CURVE_KEYS = ['opacity', 'translate.x', 'translate.y', 'scale', 'rotate', 'gainDb'] as const;
+export type ClipCurveKey = (typeof CLIP_CURVE_KEYS)[number];
+export type ClipCurveChannels = Readonly<Record<string, ClipCurveKey>>;
+
 export type TimelinePrefs = {
   snap: boolean; magnet: boolean; linkage: boolean; dragCopy: DragCopyMod; timeRemapSpeedLabels: boolean;
   /** The sectors Ctrl+click a clip draws (lib/clip-commands). */
@@ -37,12 +47,14 @@ export type TimelinePrefs = {
   agentCursors: boolean;
   /** How many of those cursors may be on screen at once (1..6, clamped by lib/agent-cursors). */
   agentCursorCount: number;
+  /** The one curve each clip shows, by clip id: `{ clipId: key }`; no entry = no curve. */
+  clipCurveChannels: ClipCurveChannels;
 };
 type Pref = 'snap' | 'magnet' | 'linkage' | 'timeRemapSpeedLabels' | 'autoCrossfade' | 'agentCursors';
 
 const DEFAULTS: TimelinePrefs = {
   snap: true, magnet: true, linkage: true, dragCopy: 'alt', timeRemapSpeedLabels: false,
-  disc: DISC_COMMANDS, autoCrossfade: true, agentCursors: true, agentCursorCount: 3,
+  disc: DISC_COMMANDS, autoCrossfade: true, agentCursors: true, agentCursorCount: 3, clipCurveChannels: {},
 };
 const KEY: Record<Exclude<keyof TimelinePrefs, 'agentCursorCount'>, string> = {
   snap: 'openfilm.timeline.snap',
@@ -55,6 +67,7 @@ const KEY: Record<Exclude<keyof TimelinePrefs, 'agentCursorCount'>, string> = {
   disc: 'openfilm.timeline.disc',
   autoCrossfade: 'openfilm.timeline.autoCrossfade',
   agentCursors: 'openfilm.timeline.agentCursors',
+  clipCurveChannels: 'openfilm.timeline.clipCurveChannels',
 };
 const AGENT_CURSOR_COUNT_KEY = 'openfilm.timeline.agentCursorCount';
 
@@ -113,11 +126,34 @@ function readAgentCursorCount(): number {
   return fallback;
 }
 
+/** One stored choice, kept only when it names a channel this build draws. */
+function clipCurveChannelsOf(parsed: unknown): ClipCurveChannels | null {
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+  const out: Record<string, ClipCurveKey> = {};
+  for (const [clipId, key] of Object.entries(parsed)) {
+    if (clipId && typeof key === 'string' && (CLIP_CURVE_KEYS as readonly string[]).includes(key)) out[clipId] = key as ClipCurveKey;
+  }
+  return out;
+}
+
+/** Each clip's shown curve, as this machine remembers it. */
+function readClipCurveChannels(): ClipCurveChannels {
+  try {
+    const raw = localStorage.getItem(KEY.clipCurveChannels);
+    if (raw != null) {
+      const kept = clipCurveChannelsOf(JSON.parse(raw));
+      if (kept) return kept;
+    }
+  } catch { /* no localStorage, or a value that is not an object: this session's choice */ }
+  return memory.clipCurveChannels ?? DEFAULTS.clipCurveChannels;
+}
+
 export function readTimelinePrefs(): TimelinePrefs {
   current ??= {
     snap: read('snap'), magnet: read('magnet'), linkage: read('linkage'), dragCopy: readDragCopy(),
     timeRemapSpeedLabels: read('timeRemapSpeedLabels'), disc: readDisc(), autoCrossfade: read('autoCrossfade'),
     agentCursors: read('agentCursors'), agentCursorCount: readAgentCursorCount(),
+    clipCurveChannels: readClipCurveChannels(),
   };
   return current;
 }
@@ -166,6 +202,23 @@ export function writeDiscCommands(ids: readonly ClipCommandId[]): void {
     localStorage.setItem(KEY.disc, JSON.stringify(kept));
   } catch { /* not stored: `memory` has it */ }
   current = { ...readTimelinePrefs(), disc: kept };
+  for (const fn of listeners) fn();
+}
+
+/**
+ * The one curve a clip shows, by clip id (null clears it). A clip has one slot, so choosing a channel replaces the
+ * previous one; the map is the only place this lives — no undo step, no film.html field.
+ */
+export function writeClipCurveChannel(clipId: string, key: ClipCurveKey | null): void {
+  if (!clipId) return;
+  const next: Record<string, ClipCurveKey> = { ...readTimelinePrefs().clipCurveChannels };
+  if (key) next[clipId] = key;
+  else delete next[clipId];
+  memory.clipCurveChannels = next;
+  try {
+    localStorage.setItem(KEY.clipCurveChannels, JSON.stringify(next));
+  } catch { /* not stored: `memory` has it */ }
+  current = { ...readTimelinePrefs(), clipCurveChannels: next };
   for (const fn of listeners) fn();
 }
 

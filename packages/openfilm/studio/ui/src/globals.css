@@ -134,6 +134,8 @@
   --tl-wave-clip: var(--err);
   /* the fade's own line drawn over a waveform (canvas reads it back from the element) */
   --tl-fade-curve: rgba(255, 255, 255, 0.9);
+  /* a clip's keyframe line when the property has no keyframes yet: present, but not lit */
+  --tl-curve-idle: rgba(22, 22, 25, 0.38);
 
   --folder-back: #c9c9c9;
   --folder-front: #dedede;
@@ -227,6 +229,7 @@
   --tl-wave: rgba(255, 255, 255, 0.4);
   --tl-wave-band: rgba(255, 255, 255, 0.32);
   --tl-wave-clip: var(--err);
+  --tl-curve-idle: rgba(240, 240, 255, 0.4);
 
   --folder-back: #3a3a3a;
   --folder-front: #4d4d4d;
@@ -308,6 +311,7 @@
   --tl-wave: rgba(255, 255, 255, 0.4);
   --tl-wave-band: rgba(255, 255, 255, 0.32);
   --tl-wave-clip: var(--err);
+  --tl-curve-idle: rgba(220, 225, 245, 0.38);
 
   --folder-back: #363c48;
   --folder-front: #48505f;

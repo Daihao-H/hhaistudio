@@ -1,17 +1,22 @@
 /**
- * What a clip draws inside itself: which keyframe curves, and what a row's height lets them show.
+ * What a clip draws inside itself: one keyframe curve at a time, and what a row's height lets it show.
  *
- * A curve now lives in its own clip (as Premiere Pro draws clip curves), so the row's height decides what a glance can
- * read: below 24 px a line says nothing, 24–40 px draws the line only, and from 40 px the keyframes (and, where the
- * format has them, their handles) are drawn and can be edited. The channels are the same `KeyframeChannel`s the rest of
- * the editor reads; nothing new is stored in film.html.
+ * A clip has a single curve slot (the clip menu's "show clip keyframes"): opacity, one axis of position, scale,
+ * rotation or volume. Showing one at a time keeps curves of different scales from sharing a rectangle. A property
+ * with no keyframes still draws a flat line at the value it plays at (`idle`), so a click can put the first keyframe
+ * there and a drag can move the whole static value; that line is the only thing `idle` changes.
+ *
+ * The row's height decides what a glance can read: below 24 px a line says nothing, 24–40 px draws the line only, and
+ * from 40 px the keyframes are drawn and can be edited. The channels are the same `KeyframeChannel`s the rest of the
+ * editor reads; nothing new is stored in film.html.
  */
 import { channelsOf, type ChannelClip, type KeyframeChannel } from './keyframe-model.ts';
-import { penChannelOf, type PenCurveKind } from './pen-curve.ts';
+import { penChannelOf } from './pen-curve.ts';
+import type { ClipCurveKey } from './timeline-prefs.ts';
 
 /** Below this track height no curve is drawn: a line in a 12 px row cannot be read. */
 export const CURVE_MIN_TRACK_H = 24;
-/** From this height the curve shows its keyframe points (and the handles the format supports). */
+/** From this height the curve shows its keyframe points. */
 export const CURVE_FULL_TRACK_H = 40;
 /** A selected clip on a shorter track is drawn this tall while its curve is edited (a view height, never written). */
 export const CURVE_EDIT_TRACK_H = 40;
@@ -24,33 +29,46 @@ export function curvePointsVisible(trackHeight: number): boolean {
   return trackHeight >= CURVE_FULL_TRACK_H;
 }
 
+/** One clip's shown curve: the channel to draw, and whether it is a flat stand-in for a property with no keyframes. */
+export interface ClipCurveView {
+  channel: KeyframeChannel;
+  idle: boolean;
+}
+
+/** The value a motion property plays at with no keyframes (the clip's own rest), and how a channel holds it. */
+const MOTION_FLAT: Partial<Record<ClipCurveKey, { label: string; min: number; max: number; unit: string; value: number }>> = {
+  'translate.x': { label: 'translate x', min: -10_000, max: 10_000, unit: 'px', value: 0 },
+  'translate.y': { label: 'translate y', min: -10_000, max: 10_000, unit: 'px', value: 0 },
+  scale: { label: 'scale', min: 0, max: 10, unit: '', value: 1 },
+  rotate: { label: 'rotate', min: -3600, max: 3600, unit: 'deg', value: 0 },
+};
+
 /**
- * The curves a clip shows inside itself: its animated opacity, its volume curve and its speed curve.
- *
- * With `penKinds` the clip is the pen's target: each of those kinds gets a channel even when the clip has no curve yet
- * (a flat line at the value it plays at), so a click can put the first keyframe there. Without it, only the curves the
- * clip already has are shown, as display.
+ * The one curve a clip shows for `key`: its channel when the property is keyframed, else a flat channel at the value
+ * the clip plays at (`idle`). Null when the clip cannot name a channel (no id, no length).
  */
-export function clipCurveChannels(
+export function clipCurveChannel(
   clip: ChannelClip,
   keyframes: Record<string, string> | undefined,
+  key: ClipCurveKey,
   durationSec: number,
-  penKinds: readonly PenCurveKind[] | null,
-): KeyframeChannel[] {
-  const out: KeyframeChannel[] = [];
-  const add = (channel: KeyframeChannel | null): void => {
-    if (!channel || out.some((each) => each.key === channel.key)) return;
-    out.push(channel);
-  };
-  const all = channelsOf(clip, keyframes);
-  const speed = all.find((channel) => channel.key === 'speed' && channel.kind === 'speed') ?? null;
-  if (penKinds) {
-    for (const kind of penKinds) add(penChannelOf(clip, keyframes, kind, durationSec));
-    add(speed);
-    return out;
+): ClipCurveView | null {
+  if (!clip.id || !(durationSec > 0)) return null;
+  const found = channelsOf(clip, keyframes).find((channel) => channel.key === key) ?? null;
+  if (found) return { channel: found, idle: false };
+  if (key === 'opacity' || key === 'gainDb') {
+    /* the pen's flat channel already reads the clip's static opacity or loudness (and the volume source length) */
+    const flat = penChannelOf(clip, keyframes, key === 'opacity' ? 'opacity' : 'volume', durationSec);
+    return flat ? { channel: flat, idle: true } : null;
   }
-  add(all.find((channel) => channel.key === 'opacity') ?? null);
-  add(all.find((channel) => channel.key === 'gainDb') ?? null);
-  add(speed);
-  return out;
+  const spec = MOTION_FLAT[key];
+  if (!spec) return null;
+  return {
+    channel: {
+      clipId: clip.id, kind: 'transform', key, label: spec.label,
+      min: spec.min, max: spec.max, unit: spec.unit, clock: 'clip',
+      points: [{ at: 0, value: spec.value }, { at: durationSec, value: spec.value }],
+    },
+    idle: true,
+  };
 }
