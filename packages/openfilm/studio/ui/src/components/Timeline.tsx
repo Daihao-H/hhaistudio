@@ -1465,7 +1465,7 @@ export const Timeline = React.memo(function Timeline({
   prefsRef.current = prefs;
   /** What turning the magnet on does to the film: the main track closes up (set once runPlan exists, below). */
   const onMagnetOn = React.useRef<() => void>(() => {});
-  const togglePref = React.useCallback((pref: 'snap' | 'magnet' | 'linkage' | 'timeRemapSpeedLabels' | 'autoCrossfade') => {
+  const togglePref = React.useCallback((pref: 'snap' | 'magnet' | 'linkage' | 'timeRemapSpeedLabels' | 'autoCrossfade' | 'crossfadeControls') => {
     const on = !prefsRef.current[pref];
     writeTimelinePref(pref, on);
     if (pref === 'magnet' && on) onMagnetOn.current();
@@ -4531,7 +4531,7 @@ const headElements = React.useMemo(() => new Map<string, { pose: string; node: R
             /* New captions open: whether the captions are made of it, and whether it is ticked */
             const captionMark = captionPick && block.clipId
               ? `${captionPick.lit.has(block.clipId) ? 'l' : ''}${captionPick.choosable.has(block.clipId) ? 'c' : ''}${captionPick.picked.has(block.clipId) ? 'p' : ''}` : '';
-            const pose = `${startMs}:${endMs}:${!!live}:${gone}:${lifting}:${floating ? drag.preview?.offsetY : ''}:${picked}:${Math.round(winFrom)}-${Math.round(winTo)}:${trouble ?? ''}:${chatLit}:${chatNumbers.join(',')}:${fade[0]}-${fade[1]}:${fadeTip}:${volume}:${volumeTip ? Math.round(volumeTip.x) : ''}:${speeding}:${remapping}:${remapPoint ?? ''}:${pointed}:${curveKey}:${prefs.timeRemapSpeedLabels}:${block.words ?? ''}:${captionMark}:${swapPreviewKey(drag.preview, block.id)}:${sourcePage ? 's' : overlayClip ? 'o' : '-'}${sourceOpened ? '1' : '0'}:${sourceSig}:${overlaySig}:${h}:${curveSig}:${curveEditable ? 'p' : ''}`;
+            const pose = `${startMs}:${endMs}:${!!live}:${gone}:${lifting}:${floating ? drag.preview?.offsetY : ''}:${picked}:${Math.round(winFrom)}-${Math.round(winTo)}:${trouble ?? ''}:${chatLit}:${chatNumbers.join(',')}:${fade[0]}-${fade[1]}:${fadeTip}:${volume}:${volumeTip ? Math.round(volumeTip.x) : ''}:${speeding}:${remapping}:${remapPoint ?? ''}:${pointed}:${curveKey}:${prefs.timeRemapSpeedLabels}:${prefs.crossfadeControls}:${block.words ?? ''}:${captionMark}:${swapPreviewKey(drag.preview, block.id)}:${sourcePage ? 's' : overlayClip ? 'o' : '-'}${sourceOpened ? '1' : '0'}:${sourceSig}:${overlaySig}:${h}:${curveSig}:${curveEditable ? 'p' : ''}`;
             const cached = clipElements.get(block.id);
             if (cached?.pose === pose) return cached.node;
             /* on whole pixels: a fractional left and width blur the edges, and a cut between two clips is the key
@@ -5125,7 +5125,7 @@ const headElements = React.useMemo(() => new Map<string, { pose: string; node: R
                 {/* fade handles on the clip under the pointer, a dot just inside each end, on the bottom of its picture or
                     the top of its waveform: dragged inward, the clip fades in or out, the dot where the fade ends
                     (lib/clip-fade) */}
-                {pointed && onEditOps && block.clipId && !block.cue && !track.locked && width > 18 && !floating && mode === 'select' && !speeding && !remapping ? (['in', 'out'] as const).map((edge) => {
+                {pointed && onEditOps && prefs.crossfadeControls && block.clipId && !block.cue && !track.locked && width > 18 && !floating && mode === 'select' && !speeding && !remapping ? (['in', 'out'] as const).map((edge) => {
                   const ms = edge === 'in' ? fade[0] : fade[1];
                   const x = fadeHandleX(edge, ms, width, pxPerMs, FADE_DOT_INSET);
                   const what = t(edge === 'in' ? 'inspector.fadeIn' : 'inspector.fadeOut');
@@ -5253,6 +5253,7 @@ const headElements = React.useMemo(() => new Map<string, { pose: string; node: R
             fromPx={thumbWindow.from}
             toPx={thumbWindow.to}
             markedKeys={transitionKeys}
+            controls={prefs.crossfadeControls}
             onRampDown={mode === 'select' ? startCrossfadeRamp : undefined}
             onCurveDown={mode === 'select' && onEditOps ? startCrossfadeCurve : undefined}
             onCurveMenu={mode === 'select' && onEditOps ? openCurveMenu : undefined}
@@ -5911,6 +5912,7 @@ const headElements = React.useMemo(() => new Map<string, { pose: string; node: R
       data-speed-mode={speedOn ? '' : undefined}
       data-time-remap-mode={remapOn ? '' : undefined}
       data-pen-mode={mode === 'pen' ? '' : undefined}
+      data-crossfade-controls={prefs.crossfadeControls ? '1' : '0'}
       data-timeline-tool={mode}
       className="relative isolate overflow-hidden flex min-h-0 min-w-0 flex-1 flex-col"
       /* any press here takes focus out of a text field: most presses preventDefault (which also stops the browser's

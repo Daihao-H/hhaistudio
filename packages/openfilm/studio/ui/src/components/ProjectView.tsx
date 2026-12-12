@@ -75,7 +75,7 @@ import {
   editModelOf, freshLink, linkedIds, magnetOn, mainTrackOf, planDetachAudio, planMove, planRippleTrim, planRoom, planSpeed, planTimeRemap, slowestSpeed, type EditMode,
   planCutRange,
 } from '@/lib/timeline-edit';
-import { readTimelinePrefs, switchesOf } from '@/lib/timeline-prefs';
+import { readTimelinePrefs, switchesOf, writeTimelinePref } from '@/lib/timeline-prefs';
 import { authoredCurveOf, authoredFadeMsOf, type FadeMs } from '@/lib/clip-fade';
 import { crossfadeFactsOf, type CrossfadeFacts } from '@/lib/crossfade-place';
 import { trackCrossfades } from '@/lib/crossfade-view';
@@ -5980,9 +5980,16 @@ export function ProjectView({ projectId, onProject, onLeave }: {
       case 'select-left': case 'select-right': take(); if (once) commands.selectSide(cmd === 'select-left' ? -1 : 1); return;
       case 'ripple-start': take(); if (once) commands.rippleTrimStart(); return;
       case 'ripple-end': take(); if (once) commands.rippleTrimEnd(); return;
-      case 'toggle-snap': case 'toggle-magnet': case 'toggle-linkage': {
+      case 'toggle-snap': case 'toggle-magnet': case 'toggle-linkage': case 'toggle-crossfade-controls': {
         take();
         if (!once) return;
+        /* ⇧F draws or hides the fade and crossfade controls; it plans no edit, so no command is needed */
+        if (cmd === 'toggle-crossfade-controls') {
+          const on = !readTimelinePrefs().crossfadeControls;
+          writeTimelinePref('crossfadeControls', on);
+          toast.show(`${t('timeline.crossfadeControls')} · ${t(`timeline.crossfadeControls${on ? 'On' : 'Off'}`)}`);
+          return;
+        }
         const pref = cmd === 'toggle-snap' ? 'snap' : cmd === 'toggle-magnet' ? 'magnet' : 'linkage';
         const on = !readTimelinePrefs()[pref];
         if (pref === 'snap') commands.toggleSnap();

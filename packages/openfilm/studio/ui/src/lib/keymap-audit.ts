@@ -7,9 +7,10 @@
  * placement action cannot be added without a decision for all three schemes.
  *
  * "New actions" here are the ten timeline tools (the six added with the shared tool state machine in M2-4, and
- * select/razor/pen/brush from the 1.0.13 motion line) plus the two source-placement actions of FR-4. Keyframe editing
- * itself has no scheme-level action: the pen tool's `keyframe` gesture is that action, and KeyframeTrack's ⌫ / ← / →
- * act on the picked frame only while that track has focus (element-scoped, not a global shortcut).
+ * select/razor/pen/brush from the 1.0.13 motion line) plus the two source-placement actions of FR-4, and the
+ * crossfade display switch. Keyframe editing itself has no scheme-level action: the pen tool's `keyframe` gesture is
+ * that action, and KeyframeTrack's ⌫ / ← / → act on the picked frame only while that track has focus (element-scoped,
+ * not a global shortcut).
  *
  * A scheme can cover an action in three ways:
  *   · `own`       — the scheme's own table names its keys (`schemeOwnKeys`);
@@ -28,7 +29,7 @@ export interface SchemeDecision {
 
 export interface KeymapAuditRow {
   id: ActionId;
-  group: 'tool' | 'placement';
+  group: 'tool' | 'placement' | 'view';
   /** Where the action came from, so a reader can trace the decision. */
   source: string;
   schemes: Record<BuiltInScheme, SchemeDecision>;
@@ -98,6 +99,15 @@ export const KEYMAP_AUDIT: readonly KeymapAuditRow[] = [
   {
     id: 'overwrite-source', group: 'placement', source: 'FR-4 overwrite button and shortcut',
     schemes: { openfilm: own(), premiere: own(), fcp: own() },
+  },
+  /* ── what the timeline draws ────────────────────────────────────────────── */
+  {
+    id: 'toggle-crossfade-controls', group: 'view', source: 'the crossfade display switch (FL-style fade controls)',
+    schemes: {
+      openfilm: own(),
+      premiere: inherited('Premiere has no key for this: its fade handles are always drawn; OpenFilm\'s ⇧F keeps the switch reachable'),
+      fcp: inherited('FCP has no key for this: its fade handles are always drawn; OpenFilm\'s ⇧F keeps the switch reachable'),
+    },
   },
 ];
 

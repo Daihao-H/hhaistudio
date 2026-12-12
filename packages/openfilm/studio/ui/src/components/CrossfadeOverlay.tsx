@@ -12,6 +12,10 @@
  * points `trackCrossfades`' curve works out (lib/crossfade-view `rampPointsOf`): an authored fade stacked on the
  * overlap shows as the longer ramp the runtime really plays, not as the bare overlap. A pair whose two tensions
  * differ is drawn dashed — the ramps no longer complement each other (⌃ unlinked them).
+ *
+ * `controls` (timeline preference `crossfadeControls`, ⇧F) takes the controls away, not the drawing: off, the ramps
+ * and the band are still painted exactly as before — they are the fade the player plays — and only the hands, the
+ * tension dots and their menus and double clicks are left out.
  */
 import { rampBandOf, rampDotOf, rampHandlesOf, rampPointsOf, type RampEdge, type TrackCrossfade } from '@/lib/crossfade-view';
 import type { FadeEdge } from '@/lib/clip-fade';
@@ -25,7 +29,7 @@ const BAND_INSET = 4;
 const DOT_PX = 9;
 
 export function CrossfadeOverlay({
-  crossfades, pxPerMs, width, height, fromPx, toPx, markedKeys, onRampDown, onCurveDown, onCurveMenu, onCurveReset, unlinkedLabel,
+  crossfades, pxPerMs, width, height, fromPx, toPx, markedKeys, controls = true, onRampDown, onCurveDown, onCurveMenu, onCurveReset, unlinkedLabel,
 }: {
   /** The crossfades drawn on this row (already narrowed to its clips). */
   crossfades: readonly TrackCrossfade[];
@@ -39,6 +43,8 @@ export function CrossfadeOverlay({
   toPx: number;
   /** The pairs an authored transition mark already owns (its key `a|b`): no ramp handles there. */
   markedKeys?: ReadonlySet<string>;
+  /** Whether the controls (hands, tension dots and their menus) are drawn; off, only the ramps and the band are. */
+  controls?: boolean;
   /** A ramp handle pressed; absent: the overlay is display only (no handles at all). */
   onRampDown?: (event: React.PointerEvent, crossfade: TrackCrossfade, edge: RampEdge) => void;
   /** A tension dot (at a ramp's middle) pressed; absent: no dots. */
@@ -67,7 +73,7 @@ export function CrossfadeOverlay({
     return pts.map(({ t, gain }, i) => `${i ? 'L' : 'M'}${left + t * (right - left)} ${(1 - gain) * height}`).join(' ');
   };
   return (
-    <div data-crossfade-overlay="" className="pointer-events-none absolute inset-0 z-[14]">
+    <div data-crossfade-overlay="" data-crossfade-controls={controls ? '1' : '0'} className="pointer-events-none absolute inset-0 z-[14]">
       <svg
         aria-hidden
         className="pointer-events-none absolute inset-0 h-full w-full"
@@ -108,7 +114,7 @@ export function CrossfadeOverlay({
       {/* the two hands on the ramps: tiny squares just inside the row's top (out) and bottom (in), only on a wide
           enough overlap and when no authored mark already sits on the pair. Too narrow for two, the overlap band
           itself is one hand (a few px in from the trim edges, which keep their press) */}
-      {down ? shown.flatMap((crossfade) => {
+      {controls && down ? shown.flatMap((crossfade) => {
         const marked = markedKeys?.has(crossfade.key);
         const handles = rampHandlesOf(crossfade, pxPerMs, { marked });
         if (handles.length) {
@@ -143,7 +149,7 @@ export function CrossfadeOverlay({
       }) : null}
       {/* the tension dots at the ramps' middles: dragged up and down they shape the ramps (one dot per side, linked
           while the two tensions agree); right-click opens the curve menu, a double click (or ⌥-click) straightens them */}
-      {dotDown ? shown.flatMap((crossfade) => (['out', 'in'] as const).flatMap((edge) => {
+      {controls && dotDown ? shown.flatMap((crossfade) => (['out', 'in'] as const).flatMap((edge) => {
         const dot = rampDotOf(crossfade, edge);
         if (!dot) return [];
         const marked = markedKeys?.has(crossfade.key);

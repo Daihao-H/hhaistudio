@@ -41,6 +41,8 @@ export const ACTIONS = [
   { id: 'toggle-magnet', tab: 'timeline', keys: ['p', 'shift+n'] },
   { id: 'toggle-snap', tab: 'timeline', keys: ['n'] },
   { id: 'toggle-linkage', tab: 'timeline', keys: ['`', 'shift+`'] },
+  /* shows and hides the fade and crossfade controls; the ramps the player plays stay drawn */
+  { id: 'toggle-crossfade-controls', tab: 'timeline', keys: ['shift+f'] },
   { id: 'zoom-in', tab: 'timeline', keys: ['mod++', 'mod+='] },
   { id: 'zoom-out', tab: 'timeline', keys: ['mod+-'] },
   { id: 'zoom-reset', tab: 'timeline', keys: ['mod+0'] },

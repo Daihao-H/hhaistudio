@@ -6,7 +6,7 @@ test('the editing switches start on, remap speed labels start off, a dragged cli
   assert.deepEqual(readTimelinePrefs(), {
     snap: true, magnet: true, linkage: true, dragCopy: 'alt', timeRemapSpeedLabels: false,
     disc: ['speed', 'volume', 'subtitle', 'picture', 'duplicate', 'remove'], autoCrossfade: true,
-    agentCursors: true, agentCursorCount: 3, clipCurveChannels: {},
+    crossfadeControls: true, agentCursors: true, agentCursorCount: 3, clipCurveChannels: {},
   });
 });
 
@@ -30,6 +30,14 @@ test('the automatic crossfade on drop starts on, can be turned off, and is kept'
   assert.equal(readTimelinePrefs().autoCrossfade, false);
   writeTimelinePref('autoCrossfade', true);
   assert.equal(readTimelinePrefs().autoCrossfade, true);
+});
+
+test('the fade controls are shown by default, can be hidden, and the choice is kept', () => {
+  assert.equal(readTimelinePrefs().crossfadeControls, true, 'the controls are drawn until they are turned off');
+  writeTimelinePref('crossfadeControls', false);
+  assert.equal(readTimelinePrefs().crossfadeControls, false);
+  writeTimelinePref('crossfadeControls', true);
+  assert.equal(readTimelinePrefs().crossfadeControls, true);
 });
 
 test('the disc keeps the sectors chosen in settings, in the disc order, and never none', () => {
@@ -93,4 +101,20 @@ test('the per-clip curve choice is kept in this machine’s storage, never in th
   const kept = JSON.parse(stored.get('openfilm.timeline.clipCurveChannels') ?? 'null') as Record<string, string>;
   assert.equal(kept['clip-remembered'], 'scale', 'the choice is in localStorage for the next launch');
   assert.equal(Object.hasOwn(kept, 'clip-never-chosen'), false);
+});
+
+test('the fade controls’ choice is kept under its own key, so a refresh still has it', () => {
+  const stored = new Map<string, string>();
+  (globalThis as { localStorage?: Storage }).localStorage = {
+    getItem: (key: string) => stored.get(key) ?? null,
+    setItem: (key: string, value: string) => { stored.set(key, value); },
+    removeItem: (key: string) => { stored.delete(key); },
+    clear: () => stored.clear(),
+    key: () => null,
+    length: 0,
+  } as Storage;
+  writeTimelinePref('crossfadeControls', false);
+  assert.equal(stored.get('openfilm.timeline.crossfadeControls'), '0', 'off is stored for the next launch');
+  writeTimelinePref('crossfadeControls', true);
+  assert.equal(stored.get('openfilm.timeline.crossfadeControls'), '1', 'and on again');
 });

@@ -45,6 +45,17 @@ test('every action is named in the five languages', () => {
   }
 });
 
+test('⇧F shows and hides the fade controls, and no scheme uses it for anything else', () => {
+  assert.equal(mac('F', { shiftKey: true }), 'toggle-crossfade-controls');
+  assert.equal(win('F', { shiftKey: true }), 'toggle-crossfade-controls');
+  for (const scheme of BUILT_IN_SCHEMES) for (const isMac of [true, false]) {
+    const map = schemeKeymap(scheme, isMac);
+    const where = `${scheme} / ${isMac ? 'mac' : 'win'}`;
+    assert.equal(conflictOf(map, 'toggle-crossfade-controls', 'shift+f', isMac), null, `${where}: ⇧F is free`);
+    assert.deepEqual(twice(map, isMac), [], `${where}: every key does one thing`);
+  }
+});
+
 test('OpenFilm\'s keys are the keys Studio had', () => {
   assert.equal(mac(' '), 'play-pause');
   assert.equal(mac(' ', { shiftKey: true }), 'play-range');

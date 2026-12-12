@@ -1,9 +1,16 @@
-import { test } from 'node:test';
+import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { createServer, type ViteDevServer } from 'vite';
 
 const source = readFileSync(new URL('./CrossfadeOverlay.tsx', import.meta.url), 'utf8');
 const timeline = readFileSync(new URL('./Timeline.tsx', import.meta.url), 'utf8');
+const project = readFileSync(new URL('./ProjectView.tsx', import.meta.url), 'utf8');
+const prefs = readFileSync(new URL('../lib/timeline-prefs.ts', import.meta.url), 'utf8');
+const uiRoot = fileURLToPath(new URL('../../', import.meta.url));
 
 test('the overlay takes no press but on its ramp handles and a narrow overlap’s band, and draws the two ramps and the band', () => {
   assert.match(source, /data-crossfade-overlay=""/);
@@ -59,4 +66,73 @@ test('the timeline mounts it on each row, after the transition marks and before 
   const trackOverlay = timeline.indexOf('trackOverlay?.(track, pxPerMs)');
   assert.ok(marks >= 0 && overlay > marks, 'the overlay comes after the transition marks');
   assert.ok(trackOverlay > overlay, 'the overlay comes before the track overlay');
+});
+
+/* The overlay rendered for real (Vite loads it as the app does), to see what a switch takes away and what it leaves. */
+let server: ViteDevServer | undefined;
+async function overlayModule(): Promise<Record<string, any>> {
+  server ??= await createServer({
+    configFile: fileURLToPath(new URL('../../vite.config.ts', import.meta.url)),
+    root: uiRoot,
+    server: { middlewareMode: true },
+    appType: 'custom',
+    logLevel: 'error',
+  });
+  return server.ssrLoadModule('/src/components/CrossfadeOverlay.tsx');
+}
+after(async () => { await server?.close(); });
+
+/** a fades out over half a second while b fades in: both sides authored, so the pair is the editor's own crossfade. */
+const crossfade = {
+  key: 'a|b', track: 0, a: 'a', b: 'b', on: 'b',
+  startMs: 1000, endMs: 1500, fadeMs: 500, inMs: 500, outMs: 500, manual: true,
+  curve: [0, 0] as const, aCurve: [0, 0] as const, bCurve: [0, 0] as const,
+  aStartMs: 0, aEndMs: 1500, aInMs: 0, aOutMs: 500,
+  bStartMs: 1000, bEndMs: 2500, bInMs: 500, bOutMs: 0,
+};
+const render = async (controls?: boolean): Promise<string> => {
+  const { CrossfadeOverlay } = await overlayModule();
+  return renderToStaticMarkup(React.createElement(CrossfadeOverlay, {
+    crossfades: [crossfade], pxPerMs: 0.1, width: 400, height: 60, fromPx: 0, toPx: 400,
+    ...(controls === undefined ? {} : { controls }),
+    onRampDown: () => {}, onCurveDown: () => {}, onCurveMenu: () => {}, onCurveReset: () => {},
+  }));
+};
+
+test('with the controls off the ramps and the band are still drawn, and no hand, dot or menu is', async () => {
+  const html = await render(false);
+  /* the ramps are the fade the player plays: they stay, exactly as on */
+  assert.match(html, /data-crossfade-ramp="out"/);
+  assert.match(html, /data-crossfade-ramp="in"/);
+  assert.match(html, /data-crossfade-band=""/);
+  assert.match(html, /data-crossfade-controls="0"/);
+  assert.doesNotMatch(html, /data-crossfade-handle/);
+  assert.doesNotMatch(html, /data-crossfade-band-handle/);
+  assert.doesNotMatch(html, /data-crossfade-dot/);
+});
+
+test('the controls are there by default, and come back when the switch is on again', async () => {
+  for (const html of [await render(), await render(true)]) {
+    assert.match(html, /data-crossfade-ramp="out"/);
+    assert.match(html, /data-crossfade-handle="out"/);
+    assert.match(html, /data-crossfade-handle="in"/);
+    assert.match(html, /data-crossfade-dot="out"/);
+    assert.match(html, /data-crossfade-dot="in"/);
+  }
+});
+
+test('⇧F is a timeline switch of its own: kept, read on the clips and their ramps, and handled by the keys', () => {
+  assert.match(prefs, /crossfadeControls: boolean;/);
+  assert.match(prefs, /crossfadeControls: true,/);
+  assert.match(prefs, /openfilm\.timeline\.crossfadeControls/);
+  assert.match(prefs, /crossfadeControls: read\('crossfadeControls'\)/);
+  /* the overlay is told, the clip's fade dots go with it, and the row redraws when the switch changes */
+  assert.match(timeline, /controls=\{prefs\.crossfadeControls\}/);
+  assert.match(timeline, /pointed && onEditOps && prefs\.crossfadeControls && block\.clipId/);
+  assert.match(timeline, /\$\{prefs\.timeRemapSpeedLabels\}:\$\{prefs\.crossfadeControls\}/);
+  assert.match(timeline, /data-crossfade-controls=\{prefs\.crossfadeControls \? '1' : '0'\}/);
+  /* ⇧F toggles the same preference and says so; no edit and no film.html field is touched */
+  assert.match(project, /case 'toggle-crossfade-controls'/);
+  assert.match(project, /writeTimelinePref\('crossfadeControls', on\)/);
+  assert.match(project, /timeline\.crossfadeControls\$\{on \? 'On' : 'Off'\}/);
 });
