@@ -5,6 +5,7 @@ export type Key = { t: number; v: MotionValue; ease?: string };
 export type Motion = Partial<Record<MotionProp, Key[]>>;
 export const EASES: Record<string, string>;
 export const MOTION_REST: { translate: [number, number]; scale: number; rotate: number; opacity: number };
+export function motionPrefix(clip: string): string;
 export function motionName(clip: string, prop: MotionProp): string;
 export function cssList(text: string): string[];
 export function animationsOf(style: string | undefined): string[];

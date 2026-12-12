@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  animationsOf, readMotion, readMotionOff, readMotionOffEntries, shiftMotion, valueAt, withAnimations, withMotionOff, withPreset, writeMotion,
+  animationsOf, motionName, motionPrefix, readMotion, readMotionOff, readMotionOffEntries, shiftMotion, valueAt, withAnimations, withMotionOff, withPreset, writeMotion,
 } from './clip-motion.mjs';
 
 const clip = { id: 'intro', style: 'object-fit: cover; animation: shake .3s linear both' };
@@ -9,6 +9,19 @@ const motion = {
   scale: [{ t: 0.5, v: 1, ease: 'ease-out' }, { t: 2, v: 1.2 }],
   translate: [{ t: 0, v: [0, 0] }, { t: 1, v: [120, -40], ease: 'hold' }, { t: 1.5, v: [0, 0] }],
 };
+
+test('a clip id a cut gives it (`clip~b`) still names valid keyframes, and reads back under the same name', () => {
+  /* `~` cannot sit in a CSS ident, and the server's keyframes op takes CSS idents only: the split half's name is encoded */
+  assert.equal(motionPrefix('open~b'), 'open_7e_b');
+  assert.equal(motionName('open~b', 'translate'), 'open_7e_b--translate');
+  assert.match(motionName('open~b', 'translate'), /^-?[A-Za-z_][\w-]*$/);
+  /* a valid id is left exactly as it was: no document is migrated */
+  assert.equal(motionName('intro_2', 'scale'), 'intro_2--scale');
+  assert.equal(motionName('3d', 'scale'), '_3d--scale');
+  const half = writeMotion({ id: 'open~b' }, { scale: [{ t: 0, v: 1 }, { t: 1, v: 2 }] });
+  assert.ok(half.keyframes['open_7e_b--scale']);
+  assert.deepEqual(readMotion({ id: 'open~b', style: half.style }, half.keyframes), { scale: [{ t: 0, v: 1 }, { t: 1, v: 2 }] });
+});
 
 test('keyframes are written one animation a property, at seconds of the clip, other animations kept', () => {
   const { style, keyframes } = writeMotion(clip, motion);

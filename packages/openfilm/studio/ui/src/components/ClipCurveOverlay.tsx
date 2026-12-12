@@ -3,26 +3,28 @@
  * across, the property's value runs up, and the name strip at the top is left alone.
  *
  * A clip shows one property at a time (`channel`); a property with no keyframes is drawn as a flat `idle` line at the
- * value it plays at. The overlay is display-only unless the pen owns this clip, so in the select tool it never takes a
- * press from the clip (move, trim, fade, volume). With the pen:
- *   · Ctrl/⌘-click on the line adds a keyframe there;
+ * value it plays at. The line spans exactly the clip's drawn width: its two ends sit on the clip's edges, whatever the
+ * name strip or the row height does above it. Top and bottom values sit a few px inside the plot (EDGE_INSET), so a line
+ * at the channel's own end — opacity 100%, a 200% speed — stays whole and can be pressed. The overlay never takes a plain
+ * press from the clip (move, trim, fade, volume), so it only draws until the curve's own keyframes are grabbed; on the
+ * clip that owns the shown curve:
+ *   · Ctrl/⌘-click on the line adds a keyframe there (the Premiere gesture, in the select tool too);
  *   · dragging a keyframe changes its value (up/down) and time (left/right, on the frame grid), and dropping it on a
  *     neighbour replaces that neighbour;
- *   · dragging the line itself (no modifier) moves the whole curve up or down, point count unchanged — on an idle line
- *     that changes the clip's static value;
- *   · ⇧-dragging draws a freehand stroke (the pen's own gesture);
+ *   · with the pen, dragging the line itself (no modifier) moves the whole curve up or down, point count unchanged — on
+ *     an idle line that changes the clip's static value — and ⇧-dragging draws a freehand stroke;
  *   · Alt-click, Delete and the keyframe menu remove a point.
- * Interpolation is linear, smooth or a step (`hold`); bezier handles belong to the time-remap view only. Every change is
- * one commit of one channel, through the same `pen-curve` model the rest of the editor writes; no new document shape.
+ * Interpolation is linear, smooth or a step (`hold`). Every change is one commit of one channel, through the same
+ * `pen-curve` model the rest of the editor writes; no new document shape.
  */
 import * as React from 'react';
 import { useT } from '@/i18n';
-import { channelValueAt, type ChannelClip, type KeyframeChannel, type KeyframePoint } from '@/lib/keyframe-model';
+import { channelValueAt, TIME_REMAP_SPEED_KEY, type ChannelClip, type KeyframeChannel, type KeyframePoint } from '@/lib/keyframe-model';
 import {
   dragPenPoint, insertPenPoint, PEN_CURVE_EASES, penFilmMsAtSecond, penSecondsAtFilmMs, penStrokePoints,
   removePenPoint, setPenEase, shiftPenPoints, type PenCurveEase,
 } from '@/lib/pen-curve';
-import { curveLineVisible, curvePointsVisible } from '@/lib/clip-curve';
+import { curveLineVisible, curvePointsVisible, curveSampleXs } from '@/lib/clip-curve';
 import { snapToFrame, useTimecodeFps } from '@/lib/timecode';
 import type { TimelineBlock } from '@/lib/timeline-layout';
 import { ContextMenu, type ContextMenuEntry } from './ContextMenu';
@@ -30,12 +32,18 @@ import { isTypingTarget } from './typing-target';
 
 /** How near the line (px) a press has to be to belong to the curve rather than to the clip. */
 const HIT = 8;
+/**
+ * How far (px) the plot keeps its top and bottom values off the clip's edges: a value at the channel's end (opacity 100%,
+ * speed 200%) sits just inside the clip instead of on the edge, where the SVG would clip half of its line and its point
+ * and a press on it would fall through to the clip. A view inset only; the channel's numbers are untouched.
+ */
+const EDGE_INSET = 4;
 /** How often the path is sampled, px. */
 const SAMPLE_PX = 3;
 const POINT_R = 3.5;
 /** How near another point (px) a dragged keyframe has to be to replace it. */
 const POINT_MERGE_PX = 6;
-const COLORS: Record<string, string> = { opacity: '#9fe8ff', gainDb: '#ffd166' };
+const COLORS: Record<string, string> = { opacity: '#9fe8ff', gainDb: '#ffd166', [TIME_REMAP_SPEED_KEY]: '#9ae6b4' };
 const colorOf = (key: string): string => COLORS[key] ?? 'var(--accent)';
 
 type Gesture =
@@ -58,7 +66,7 @@ const EASE_LABEL: Record<PenCurveEase, string> = {
 const clamp = (value: number, min: number, max: number): number => Math.min(max, Math.max(min, value));
 
 export function ClipCurveOverlay({
-  block, clip, channel, idle, width, pxPerMs, top, height, trackHeight, durationSec, editable, onCommit,
+  block, clip, channel, idle, width, pxPerMs, top, height, trackHeight, durationSec, editable, penTool, onCommit,
 }: {
   block: TimelineBlock;
   clip: ChannelClip;
@@ -76,8 +84,10 @@ export function ClipCurveOverlay({
   /** The row's height: decides whether the line, the points or nothing is drawn. */
   trackHeight: number;
   durationSec: number;
-  /** The pen owns this clip: presses on the curve add and move keyframes. */
+  /** This clip owns the shown curve and may write it: keyframes can be added, dragged and removed. */
   editable: boolean;
+  /** The pen tool is active: its own gestures (drawing the line, ⇧-strokes) join the ones above. */
+  penTool: boolean;
   onCommit: (channel: KeyframeChannel) => Promise<string | null>;
 }) {
   const t = useT();
@@ -106,13 +116,15 @@ export function ClipCurveOverlay({
     if (selected != null && selected >= points.length) setSelected(null);
   }, [points.length, selected]);
 
+  const inset = Math.min(EDGE_INSET, plotH / 4);
+  const plotSpan = Math.max(1, plotH - inset * 2);
   const yOfValue = (value: number): number => {
     const range = channel.max - channel.min || 1;
-    return clamp((1 - (value - channel.min) / range) * plotH, 0, plotH);
+    return clamp(inset + (1 - (value - channel.min) / range) * plotSpan, 0, plotH);
   };
   const valueAtY = (y: number): number => {
     const range = channel.max - channel.min;
-    return channel.min + (1 - clamp(y / plotH, 0, 1)) * range;
+    return channel.min + (1 - clamp((y - inset) / plotSpan, 0, 1)) * range;
   };
   const xOfFilmMs = (filmMs: number): number => clamp((filmMs - block.startMs) * pxPerMs, 0, plotW);
   const xOfAt = (at: number): number => xOfFilmMs(penFilmMsAtSecond(block, clip, channel, at));
@@ -138,11 +150,11 @@ export function ClipCurveOverlay({
     setDraft(null);
   };
 
-  /** The path of the shown points, sampled on the clip's own film time. */
+  /** The path of the shown points, sampled on the clip's own film time, from its left edge to its right edge. */
   const path = React.useMemo(() => {
     const shown = { ...channel, points };
     const parts: string[] = [];
-    for (let x = 0; x <= plotW; x += SAMPLE_PX) {
+    for (const x of curveSampleXs(plotW, SAMPLE_PX)) {
       const at = penSecondsAtFilmMs(block, clip, channel, block.startMs + x / pxPerMs);
       const value = channelValueAt(shown, at, clip);
       const y = Number.isFinite(value) ? yOfValue(value) : plotH;
@@ -221,6 +233,8 @@ export function ClipCurveOverlay({
       void commit(next);
       return;
     }
+    /* a plain press on the line belongs to the clip (it moves, trims or fades): only the pen takes it for the curve */
+    if (!penTool) return;
     event.preventDefault(); event.stopPropagation();
     setSelected(null);
     const at0 = at;
@@ -307,13 +321,15 @@ export function ClipCurveOverlay({
       : channel.key === 'translate.x' ? t('timeline.curve.positionX')
         : channel.key === 'translate.y' ? t('timeline.curve.positionY')
           : channel.key === 'scale' ? t('timeline.curve.scale')
-            : channel.key === 'rotate' ? t('timeline.curve.rotate') : channel.label;
+            : channel.key === 'rotate' ? t('timeline.curve.rotate')
+              : channel.key === TIME_REMAP_SPEED_KEY ? t('timeline.curve.timeRemap') : channel.label;
   const valueText = (value: number): string =>
     channel.unit === 'dB' ? `${value.toFixed(1)} dB`
       : channel.unit === 'px' ? `${Math.round(value)} px`
         : channel.unit === 'deg' ? `${Math.round(value)}°`
-          : channel.unit === '\u00d7' ? `${value.toFixed(2)}\u00d7`
-            : channel.key === 'scale' ? `${value.toFixed(2)}\u00d7` : `${Math.round(value * 100)}%`;
+          : channel.unit === '%' ? `${Math.round(value)}%`
+            : channel.unit === '\u00d7' ? `${value.toFixed(2)}\u00d7`
+              : channel.key === 'scale' ? `${value.toFixed(2)}\u00d7` : `${Math.round(value * 100)}%`;
   const timeText = (at: number): string => `${at.toFixed(2)}s`;
 
   const menuItems: ContextMenuEntry[] = menu ? [
@@ -342,7 +358,15 @@ export function ClipCurveOverlay({
   ] : [];
 
   return (
-    <div data-clip-curve-overlay="" className="pointer-events-none absolute inset-x-0 z-[4]" style={{ top, height: plotH }}>
+    <div
+      data-clip-curve-overlay=""
+      data-clip-curve-editable={editable ? '' : undefined}
+      data-clip-curve-pen={penTool ? '' : undefined}
+      /* a keyframe of this curve is picked: Delete takes it, not the clip (the timeline asks before removing clips) */
+      data-clip-curve-selected={editable && selected != null ? '' : undefined}
+      className="pointer-events-none absolute inset-x-0 z-[4]"
+      style={{ top, height: plotH }}
+    >
       <svg
         ref={svg}
         viewBox={`0 0 ${plotW} ${plotH}`}
@@ -364,7 +388,7 @@ export function ClipCurveOverlay({
           opacity="0.92"
           pointerEvents="none"
         />
-        {/* the grab band: it only exists while the pen owns the clip, so a select press falls through to the clip */}
+        {/* the grab band: Ctrl/⌘ adds a point, the pen takes a plain press too; any other press falls through to the clip */}
         {editable ? (
           <path
             data-clip-curve-hit=""

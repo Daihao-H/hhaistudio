@@ -33,7 +33,18 @@ export const EASES = {
 /** What each property is when it has no keyframes. */
 export const MOTION_REST = { translate: /** @type {[number, number]} */ ([0, 0]), scale: 1, rotate: 0, opacity: 1 };
 
-export const motionName = (/** @type {string} */ clip, /** @type {MotionProp} */ prop) => `${clip}--${prop}`;
+/**
+ * The prefix a clip's own keyframes are named with: its id as a CSS ident. A CSS ident holds letters, digits, `_` and
+ * `-` only, but a clip id can hold what a cut or a detached sound gives it (`clip~b`, `clip~sound`): every other
+ * character becomes `_<hex>_`, which is a valid ident, reads back to the same id and keeps the server's `props`/`keyframes`
+ * ops (whose names are CSS idents) able to store it. A leading digit (or a leading `-` not followed by a letter) gets a
+ * `_` in front for the same reason. The one place a name is made, so the writer, the reader and the server's split agree.
+ */
+export const motionPrefix = (/** @type {string} */ clip) => {
+  const safe = String(clip).replace(/[^A-Za-z0-9_-]/g, (ch) => `_${ch.codePointAt(0).toString(16)}_`);
+  return /^-?[A-Za-z_][\w-]*$/.test(safe) ? safe : `_${safe}`;
+};
+export const motionName = (/** @type {string} */ clip, /** @type {MotionProp} */ prop) => `${motionPrefix(clip)}--${prop}`;
 const round = (/** @type {number} */ n, d = 4) => Math.round(n * 10 ** d) / 10 ** d;
 
 /**

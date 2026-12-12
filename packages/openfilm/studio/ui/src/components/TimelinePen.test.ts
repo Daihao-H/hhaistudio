@@ -27,7 +27,7 @@ test('pen mode selects clips without moving them and leaves empty space out of m
 });
 
 test('pen mode isolates clip trim and constant-volume handles', () => {
-  assert.match(timeline, /able\.resize && width > 6 && !floating && !remapping && mode !== 'pen'/);
+  assert.match(timeline, /able\.resize && width > 6 && !floating && mode !== 'pen'/);
   assert.match(timeline, /const volumeLine = volumeLit[\s\S]*?mode === 'select'/);
   assert.doesNotMatch(timeline, /able\.resize && width > 6 && !floating && !remapping \?/);
 });

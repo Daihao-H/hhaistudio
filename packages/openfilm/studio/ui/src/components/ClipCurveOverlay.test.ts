@@ -13,7 +13,10 @@ test('the curve is drawn inside the clip on the clip’s own time and the proper
   assert.match(source, /penFilmMsAtSecond\(block, clip, channel, at\)/);
   /* opacity 0 at the bottom, 1 at the top; dB uses the channel's own min..max */
   assert.match(source, /const range = channel\.max - channel\.min \|\| 1;/);
-  assert.match(source, /\(1 - \(value - channel\.min\) \/ range\) \* plotH/);
+  /* a view inset at both ends, so a value at the channel's end is not half clipped by the clip's edge */
+  assert.match(source, /const EDGE_INSET = 4;/);
+  assert.match(source, /inset \+ \(1 - \(value - channel\.min\) \/ range\) \* plotSpan/);
+  assert.match(source, /\(y - inset\) \/ plotSpan/);
 });
 
 test('three heights: nothing under 24 px, a line to 40, points from 40', () => {
@@ -69,13 +72,16 @@ test('interpolation is linear, smooth or a step; bezier handles are not drawn he
   assert.match(source, /'timeline\.curve\.easeHold'/);
 });
 
-test('outside the pen the overlay is display only, and only the last picked clip is editable', () => {
+test('the curve only takes Ctrl/⌘-clicks and its own points, so the clip keeps every plain press', () => {
   assert.match(source, /pointerEvents: 'none'/);
   assert.match(source, /\{editable \? \(\s*<path/);
-  assert.match(timeline, /const curveOwnerId/);
-  assert.match(timeline, /const curvePen = mode === 'pen'/);
+  /* in the select tool an unmodified press on the line falls through to the clip (move, trim, fade, volume) */
+  assert.match(source, /if \(!penTool\) return;/);
+  assert.match(source, /for \(const x of curveSampleXs\(plotW, SAMPLE_PX\)\)/);
+  assert.match(timeline, /const curveActive = block\.id === curveOwnerId/);
   assert.match(timeline, /block\.id === curveOwnerId/);
   assert.match(timeline, /editable=\{curveEditable\}/);
+  assert.match(timeline, /penTool=\{mode === 'pen'\}/);
   assert.match(timeline, /selected\[selected\.length - 1\]/);
 });
 
@@ -89,10 +95,25 @@ test('the old strip is gone from the timeline and its tests', () => {
 
 test('the clip menu shows one keyframe property at a time and remembers it per clip', () => {
   assert.match(timeline, /id: 'show-clip-curves'/);
-  assert.match(timeline, /checked: shown === choice\.id/);
-  assert.match(timeline, /writeClipCurveChannel\(clipId, shown === choice\.id \? null : choice\.id\)/);
+  assert.match(timeline, /checked: shown === key/);
+  assert.match(timeline, /writeClipCurveChannel\(clipId, shown === key \? null : key\)/);
   assert.match(timeline, /prefs\.clipCurveChannels\[clipId\]/);
   assert.match(timeline, /const clipCurveKey: ClipCurveKey \| null/);
+});
+
+test('the clip menu is Premiere’s: Motion ▸, Opacity, Time Remapping, and no FX entry', () => {
+  assert.match(timeline, /id: 'clip-curve-motion'/);
+  assert.match(timeline, /row\('translate\.x'/);
+  assert.match(timeline, /row\('translate\.y'/);
+  assert.match(timeline, /row\('scale'/);
+  assert.match(timeline, /row\('rotate'/);
+  assert.match(timeline, /row\('opacity'/);
+  assert.match(timeline, /id: 'clip-curve-timeRemap'/);
+  assert.match(timeline, /t\('timeline\.curve\.timeRemap'\)/);
+  assert.match(timeline, /row\('gainDb'/);
+  /* time remapping is no longer an FX row */
+  assert.doesNotMatch(timeline, /id: 'fx'/);
+  assert.doesNotMatch(timeline, /startRemap\(one\)/);
 });
 
 test('the curves reuse the channel model and the pen commit key', () => {

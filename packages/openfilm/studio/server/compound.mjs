@@ -10,7 +10,7 @@
  * Pure (no files, no DOM): Studio works its edits out with it, the server and tests run it as it is.
  */
 import { clipIdFor, clipSpan, sourceAt } from '../../src/film-doc.mjs';
-import { animationsOf } from '../../src/clip-motion.mjs';
+import { animationsOf, motionPrefix } from '../../src/clip-motion.mjs';
 
 /** @typedef {import('./ops.mjs').FilmValue} FilmValue */
 /** @typedef {import('./ops.mjs').Clip} Clip */
@@ -164,12 +164,14 @@ export function dissolvedOf(value, id, film, folder) {
       /* a name taken here: another, and its own keyframes renamed with it */
       const name = taken.includes(clip.id) ? clipIdFor(clip.src, taken) : clip.id;
       taken.push(name);
+      const before = `${motionPrefix(inner.id)}--`;
+      const after = `${motionPrefix(name)}--`;
       for (const played of playedBy(inner)) {
         const body = film.keyframes?.[played];
         if (body == null) continue;
-        keyframes[played.startsWith(`${inner.id}--`) ? `${name}${played.slice(inner.id.length)}` : played] = body;
+        keyframes[played.startsWith(before) ? `${after}${played.slice(before.length)}` : played] = body;
       }
-      if (name !== clip.id && typeof clip.style === 'string') clip.style = clip.style.split(`${clip.id}--`).join(`${name}--`);
+      if (name !== clip.id && typeof clip.style === 'string') clip.style = clip.style.split(before).join(after);
       clip.id = name;
       delete clip.at;
       ops.push(placed ? { op: 'insert', clip, at: when, track: row } : { op: 'insert', clip, at: when, track: { insert: row } });

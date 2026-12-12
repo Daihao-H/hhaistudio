@@ -6,7 +6,7 @@
  */
 import { FILM_FILE, clipFade, clipFadeCurve, clipIdFor, clipKind, clipSpeed, kindOf, validFxPresets } from '../../src/film-doc.mjs';
 import { checkVolumeCurve, volumeCurveWindow } from '../../src/volume-curve.mjs';
-import { MOTION_PROPS, animationsOf, motionName, readMotion, readMotionOff, readMotionOffEntries, shiftMotion, withAnimations, withMotionOff, writeMotion } from '../../src/clip-motion.mjs';
+import { MOTION_PROPS, animationsOf, motionName, motionPrefix, readMotion, readMotionOff, readMotionOffEntries, shiftMotion, withAnimations, withMotionOff, writeMotion } from '../../src/clip-motion.mjs';
 import { plainTrack } from './track-layout.mjs';
 
 /** @typedef {{ src: string, id: string, [field: string]: unknown }} Clip */
@@ -388,8 +388,8 @@ function ownMotion(/** @type {FilmValue} */ value) {
     const next = entries.map((e) => {
       const [name, ...rest] = e.split(/\s+/);
       const m = own.exec(name);
-      if (!m || m[1] === clip.id || value.keyframes?.[name] == null) { used.add(name); return e; }
-      const mine = `${clip.id}--${m[2]}`;
+      if (!m || m[1] === motionPrefix(clip.id) || value.keyframes?.[name] == null) { used.add(name); return e; }
+      const mine = motionName(clip.id, /** @type {import('../../src/clip-motion.mjs').MotionProp} */ (m[2]));
       /** @type {Record<string, string>} */ (value.keyframes)[mine] ??= /** @type {Record<string, string>} */ (value.keyframes)[name];
       used.add(mine);
       changed = true;
@@ -405,8 +405,8 @@ function ownMotion(/** @type {FilmValue} */ value) {
       if (!entry) continue;
       const [name, ...rest] = entry.split(/\s+/);
       const m = own.exec(name);
-      if (!m || m[1] === clip.id || value.keyframes?.[name] == null) { used.add(name); continue; }
-      const mine = `${clip.id}--${m[2]}`;
+      if (!m || m[1] === motionPrefix(clip.id) || value.keyframes?.[name] == null) { used.add(name); continue; }
+      const mine = motionName(clip.id, /** @type {import('../../src/clip-motion.mjs').MotionProp} */ (m[2]));
       /** @type {Record<string, string>} */ (value.keyframes)[mine] ??= /** @type {Record<string, string>} */ (value.keyframes)[name];
       used.add(mine);
       nextOff[prop] = [mine, ...rest].join(' ');

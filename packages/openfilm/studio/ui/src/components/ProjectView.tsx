@@ -6845,7 +6845,6 @@ export function ProjectView({ projectId, onProject, onLeave }: {
                     crumb={loaded?.outer ? { outer: loaded.outer.name, name: loaded.outer.folder, onBack: () => onProject(loaded.outer!.id) } : null}
                     onEditBlocks={editBlocks}
                     onEditOps={guardedEditOps}
-                    onRemapPreview={previewRemap}
                     links={clipLinks}
                     fades={clipFades}
                     transitions={filmTransitions}
