@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { autoCrossfadeFades, clipFade, clipFadeCurve, clipIdFor, clipKind, clipSpan, clipSpeed, effectiveFades, fadeGain, fadeKnots, fadeRamp, filmHtml, fittedFade, kindOf, parseFilm, pictureRect, readFilm, readFilmFile, soundRole, sourceAt, srcHref } from './film-doc.mjs';
+import { CROSSFADE_MAX_MS, clampCrossfadeMs, autoCrossfadeFades, clipFade, clipFadeCurve, clipIdFor, clipKind, clipSpan, clipSpeed, effectiveFades, fadeGain, fadeKnots, fadeRamp, filmHtml, fittedFade, kindOf, parseFilm, pictureRect, readFilm, readFilmFile, soundRole, sourceAt, srcHref } from './film-doc.mjs';
 import * as filmDoc from './film-doc.mjs';
 
 const film = (clip) => ({ stage: { w: 1920, h: 1080 }, tracks: [{ clips: [clip] }] });
@@ -654,6 +654,33 @@ test('autoCrossfadeFades: overlapping clips on one track fade through each other
   /* a clip alone, or two that only meet end to end, crossfade with nothing */
   assert.deepEqual(autoCrossfadeFades([{ at: 0, end: 4 }]), [null]);
   assert.deepEqual(autoCrossfadeFades([{ at: 0, end: 4 }, { at: 4, end: 8 }]), [null, null]);
+});
+
+test('CROSSFADE_MAX_MS is one cap for both an overlap and the fade it makes: ten seconds, exported', () => {
+  assert.equal(CROSSFADE_MAX_MS, 10_000);
+  assert.equal(filmDoc.CROSSFADE_MAX_MS, 10_000, 'the cap is exported, not a literal each caller writes');
+  /* the same measure twice over: an automatic crossfade lasts the overlap it comes from */
+  assert.deepEqual(autoCrossfadeFades([{ at: 0, end: 12 }, { at: 2, end: 20 }], 0.2), [[0, 10], [10, 0]]);
+});
+
+test('clampCrossfadeMs holds an overlap (and its fade) to 0…10 s, both ends included', () => {
+  assert.equal(clampCrossfadeMs(0), 0);
+  assert.equal(clampCrossfadeMs(1), 1);
+  assert.equal(clampCrossfadeMs(9_999), 9_999);
+  assert.equal(clampCrossfadeMs(10_000), 10_000, 'the cap includes itself');
+  assert.equal(clampCrossfadeMs(10_001), 10_000);
+  assert.equal(clampCrossfadeMs(30_000), 10_000);
+  assert.equal(clampCrossfadeMs(-1), 0);
+  assert.equal(clampCrossfadeMs(-10_000), 0);
+  assert.equal(clampCrossfadeMs(0.5), 0.5, 'a length under the cap is left as asked, not rounded');
+  /* an endless ask is the cap; what is not a number asks for nothing */
+  assert.equal(clampCrossfadeMs(Infinity), 10_000);
+  assert.equal(clampCrossfadeMs(-Infinity), 0);
+  assert.equal(clampCrossfadeMs(Number.NaN), 0);
+  assert.equal(clampCrossfadeMs('500'), 0);
+  assert.equal(clampCrossfadeMs(null), 0);
+  assert.equal(clampCrossfadeMs(undefined), 0);
+  assert.equal(clampCrossfadeMs({}), 0);
 });
 
 test('a page\'s size is the px it is laid out at: read from size="WxH", written back as it was, a page\'s alone', () => {

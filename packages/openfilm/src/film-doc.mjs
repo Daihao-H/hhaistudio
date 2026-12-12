@@ -995,6 +995,26 @@ export function fadeKnots(local, length, fade, curve) {
 }
 
 /**
+ * The longest overlap two clips on one track may share (ms) — and, being the same measure, the longest automatic
+ * crossfade: a bare overlap fades for exactly the overlap it is (`autoCrossfadeFades`), so one cap says both. Studio's
+ * placing and moving hold an overlap to it (`clampCrossfadeMs`); film.html is not held to it, as a document may
+ * already overlap longer, and an authored fade is never rewritten to fit (`ops.mjs` `fitFades`).
+ */
+export const CROSSFADE_MAX_MS = 10_000;
+
+/**
+ * An overlap, or the fade an overlap makes, held to what a stack on one track may be: `ms`, 0 to `CROSSFADE_MAX_MS`
+ * with both ends included (10000 stays 10000, 10001 becomes 10000). A negative asks for nothing and gives 0; an
+ * endless ask (`Infinity`) gives the cap; what is not a number (`NaN`, a string, null, undefined) gives 0.
+ * @param {number} ms the overlap or fade length asked for, in ms
+ * @returns {number} 0…`CROSSFADE_MAX_MS`
+ */
+export function clampCrossfadeMs(ms) {
+  if (typeof ms !== 'number' || Number.isNaN(ms)) return 0;
+  return Math.min(CROSSFADE_MAX_MS, Math.max(0, ms));
+}
+
+/**
  * Automatic crossfades: on one track, clips that overlap fade through each other — the one before fades out over the
  * overlap, the one after fades in, and the overlap is the transition between them. `items` are that track's clips in
  * `at` order: `{ at, end }`, the fade it wrote itself (`fade`, null when none) and whether it carries a cut motion

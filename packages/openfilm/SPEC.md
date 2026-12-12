@@ -45,8 +45,11 @@ where, and CSS that says how each looks. A page draws a shot.
   without one, 1920 × 1080. The head is the film's own (styles, fonts, the `@keyframes` its clips move by), with no
   script.
 - The body is the tracks, each a `<section>`, in the order a timeline shows them: the first on top (a host stacks
-  them; a page's own paint order does not). A track has no kind: any clip goes on any track. A track's clips do not
-  overlap; overlapping pictures (a picture-in-picture, a title over footage) sit on different tracks. A track may be
+  them; a page's own paint order does not). A track has no kind: any clip goes on any track. A track's clips may
+  overlap: the later one sits over the tail of the one before it, on the same track, and that overlap is their stack,
+  one measure with the automatic crossfade it makes and at most ten seconds (`CROSSFADE_MAX_MS` in
+  `src/film-doc.mjs`) — an editor holds the clip it places to that. Pictures meant to be seen together (a
+  picture-in-picture, a title over footage) still sit on different tracks. A track may be
   `hidden` (no picture and no sound), `muted` (no sound) or `locked`: the person's, so an agent changes nothing on it
   and an editor keeps it from being changed. Like any element of the film it may carry `id`, `class`, `title`,
   `lang`, `dir`, `aria-*` and `data-*`, which say nothing to the film.
@@ -120,7 +123,8 @@ where, and CSS that says how each looks. A page draws a shot.
     gain ramp linearly from 0 to 1 over its first `in` seconds and from 1 to 0 over its last `out` seconds, times its
     own opacity and volume (as its animation has its opacity at that moment). An explicit `[0, 0]` is Studio's marker
     for a hard overlap: it writes no ramp and suppresses automatic crossfades; omitting `fade` leaves a bare overlap
-    eligible for them.
+    eligible for them — an overlap of 200 ms to 10 s crossfades for as long as the overlap itself. Turning an editor's
+    automatic crossfades off moves no clip: they still stack on their track, with `[0, 0]` written.
   - `alt`, `title`, `lang`, `dir`, `data-*` and `aria-*` are kept and say nothing to the film.
 - Times (`at`, the fragment's) are seconds to the millisecond: a host rounds them to three decimals as it reads them,
   and an editor writes no more (no frame shows a finer difference). Each is rounded alone, so clips on a track that
