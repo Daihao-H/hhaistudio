@@ -66,16 +66,16 @@ test('an overwrite cuts only what it covers, and later clips keep their places (
   assert.equal(atOf(after, 'v2'), 4, 'the clip after the range did not move');
 });
 
-test('a drop on a taken spot opens the track the band names, beside the target', () => {
+test('a drop on taken time lies over it on that track, and the band stays there', () => {
   const m = model();
   const plan = placeMedia(m, { file: video, target: 1, at: 3900, mode: 'place' });
   assert.ok(!('error' in plan));
   assert.equal(plan.preview.mode, 'place');
-  assert.equal(plan.preview.track, null);
-  assert.equal(plan.preview.newTrackAt, 1, 'a picture track opens above V1');
+  assert.equal(plan.preview.track, 1);
+  assert.equal(plan.preview.newTrackAt, null, 'no track is opened');
   const after = apply(filmOf(m), plan.ops);
-  assert.equal(after.tracks.length, 4);
-  assert.deepEqual(layout(after)[1], ['assets/shot.mp4@3.9']);
+  assert.equal(after.tracks.length, 3, 'no track was added');
+  assert.deepEqual(layout(after)[1], ['v1.mp4@0#0,4', 'assets/shot.mp4@3.9', 'v2.mp4@4#0,4']);
   assert.deepEqual(layout(after).slice(0, 1), [['title.mp4@0#0,2']], 'the track above it is untouched');
 });
 

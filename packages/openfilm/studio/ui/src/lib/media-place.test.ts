@@ -90,26 +90,27 @@ test('a rear clip overlapping long enough to crossfade stays on the target track
   ]);
 });
 
-test('an overlap that will not crossfade keeps the old new-track rule', () => {
+test('a drop over taken time stays on the track, and the switch only decides whether it is a hard stack', () => {
   const m = model();
-  /* 100 ms is under autoCrossfadeFades' 200 ms floor */
+  /* 100 ms is under autoCrossfadeFades' 200 ms floor: still a stack, just one the runtime will not fade */
   const short = placeMedia(m, { file: video, target: 1, at: 3900, mode: 'place' });
   assert.ok(!('error' in short));
-  assert.deepEqual(short.track, { insert: 1 });
-  /* the clip being covered ends before the one before it: no derived fade */
+  assert.equal(short.track, 1);
+  /* a clip that would be contained by the one there is a stack too */
   const contained = placeMedia(m, { file: { ...video, durationMs: 1000 }, target: 1, at: 1000, mode: 'place' });
   assert.ok(!('error' in contained));
-  assert.deepEqual(contained.track, { insert: 1 });
-  /* an authored fade or cut move on either side keeps it off this track */
-  const withFade = placeMedia(m, { file: video, target: 1, at: 3500, mode: 'place', facts: () => ({ fade: [300, 0] }) });
-  assert.ok(!('error' in withFade));
-  assert.deepEqual(withFade.track, { insert: 1 });
-  const withMove = placeMedia(m, { file: video, target: 1, at: 3500, mode: 'place', added: { motion: true } });
-  assert.ok(!('error' in withMove));
-  assert.deepEqual(withMove.track, { insert: 1 });
-  const hard = placeMedia(m, { file: video, target: 1, at: 3500, mode: 'place', added: { fade: [0, 0] } });
-  assert.ok(!('error' in hard));
-  assert.deepEqual(hard.track, { insert: 1 }, 'an explicit zero fade is a hard-overlap marker, not a bare clip');
+  assert.equal(contained.track, 1);
+  /* the automatic crossfade off: the same track, born hard-stacked (fade [0, 0]) */
+  const off = placeMedia(m, { file: video, target: 1, at: 3500, mode: 'place', autoCrossfade: false });
+  assert.ok(!('error' in off));
+  assert.equal(off.track, 1);
+  const inserted = off.ops.find((op) => op.op === 'insert');
+  assert.deepEqual((inserted as { clip: { overrides?: unknown[] } }).clip.overrides, [{ fade: [0, 0] }], 'the switch writes the marker');
+  /* on, a bare overlap is left bare so the runtime fades it */
+  const on = placeMedia(m, { file: video, target: 1, at: 3500, mode: 'place', autoCrossfade: true });
+  assert.ok(!('error' in on));
+  const plain = on.ops.find((op) => op.op === 'insert');
+  assert.equal((plain as { clip: { overrides?: unknown[] } }).clip.overrides, undefined);
 });
 
 test('ordinary non-overlapping adds and locked tracks are unchanged', () => {
@@ -118,5 +119,5 @@ test('ordinary non-overlapping adds and locked tracks are unchanged', () => {
   assert.ok(!('error' in plan));
   assert.equal(plan.track, 1);
   assert.deepEqual(run(m, plan.ops)[1], ['v1.mp4@0#0,4', 'v2.mp4@4#0,4', 'assets/shot.mp4@8']);
-  assert.deepEqual(placeMedia(m, { file: video, target: 1, at: 3500, mode: 'place', facts: () => ({ motion: true }) }).track, { insert: 1 });
+  assert.equal(placeMedia(m, { file: video, target: 1, at: 3500, mode: 'place' }).track, 1);
 });

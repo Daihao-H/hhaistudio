@@ -79,7 +79,6 @@ import type { LayerRow } from '@/lib/layers-tree';
 import type { ClipEdit } from '@/lib/film-clip-edits';
 import { laneOfBlock, pasteLane, trackByLane } from '@/lib/timeline-clipboard';
 import { filmSrcIsLibrary, filmSrcIsStill, parseFilmDocLoc } from '@/lib/film';
-import { crossfadeFactsOf } from '@/lib/crossfade-place';
 import { brushResourceOf, brushStroke } from '@/lib/brush-tool';
 import type { ChannelClip, KeyframeChannel } from '@/lib/keyframe-model';
 import {
@@ -1357,9 +1356,6 @@ export const Timeline = React.memo(function Timeline({
     });
     return changed ? grown : base;
   }, [tracksIn, audioFocus, curveOwnerId]);
-  /* The authored state an added overlap is judged by: the runtime will not derive a crossfade over a clip that has its
-     own fade or a cut move, so such a clip must keep the old "open a new track" landing. */
-  const dropFacts = React.useMemo(() => crossfadeFactsOf(fades, transitions), [fades, transitions]);
   /* "now" for event handlers is read from a ref: as a dependency it would rebuild callbacks twenty times a second
      while playing and defeat the memoized children */
   const timeMsRef = React.useRef(timeMs);
@@ -3112,7 +3108,7 @@ export const Timeline = React.memo(function Timeline({
     const editMode = dropModeAt(laneHit, altKey, file);
     const pointerMs = dropMsAtClientX(clientX);
     const snapped = dropAt(pointerMs);
-    const preview = assetDropPreview(file, tracks, laneHit, snapped.ms, onEditOps ? editMode : undefined, dropFacts);
+    const preview = assetDropPreview(file, tracks, laneHit, snapped.ms, onEditOps ? editMode : undefined);
     if (!preview) return null;
     const docIndex = preview.lane != null ? tracks[preview.laneIndex]?.docIndex : undefined;
     const ghosts = new Map<string, { startMs: number; endMs: number } | null>();
@@ -3143,7 +3139,7 @@ export const Timeline = React.memo(function Timeline({
         ? snapped.target.ms
         : null,
     };
-  }, [allBlocks, dropAt, dropFacts, dropMsAtClientX, laneHitAtY, onEditOps, placementPreviewFor, tracks]);
+  }, [allBlocks, dropAt, dropMsAtClientX, laneHitAtY, onEditOps, placementPreviewFor, tracks]);
 
   /* the clip a file let go here takes the place of something in: with ⇧ any, else one that takes a file in (dropInto) */
   const replaceTargetAt = React.useCallback((clientX: number, clientY: number, shift: boolean): string | null => {
@@ -3222,7 +3218,7 @@ export const Timeline = React.memo(function Timeline({
     if (!landing) return;
     const hit = laneHitAtY(e.clientY);
     const edit = onEditOps ? editMode : undefined;
-    const spot = assetDropSpot(file, tracks, hit, landing.startMs, edit, dropFacts);
+    const spot = assetDropSpot(file, tracks, hit, landing.startMs, edit);
     const target = assetDropTargetOf(spot, edit);
     setDropBusy(true);
     setDropError(null);
@@ -3233,7 +3229,7 @@ export const Timeline = React.memo(function Timeline({
       },
       () => { setDropBusy(false); },
     );
-  }, [acceptAssetDrag, assetLanding, dropAt, dropFacts, dropMsAtClientX, laneHitAtY, onDropAsset, onDropFiles, onEditOps, tracks, onReplaceDrop, onApplyDrop, applyTarget, replaceTargetAt]);
+  }, [acceptAssetDrag, assetLanding, dropAt, dropMsAtClientX, laneHitAtY, onDropAsset, onDropFiles, onEditOps, tracks, onReplaceDrop, onApplyDrop, applyTarget, replaceTargetAt]);
 
   /**
    * Split clips at a time (the playhead by default), in one edit: those it is not inside, or on a locked track, are

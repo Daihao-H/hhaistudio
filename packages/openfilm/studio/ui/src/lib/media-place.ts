@@ -6,8 +6,9 @@
  * Where it goes: at the playhead on the targeted track (the track last clicked on the timeline), or without one at
  * the end of the main track (V1) for a picture, of a sound track for a sound (the first with room, else a new one
  * under the others). How, without `,` / `.`: on the main track with the magnet it goes in between at the playhead (as a
- * clip dragged there does); anywhere else it is put down, never cutting what is there — a taken spot opens a track
- * beside it, except when the overlap is one the runtime will fade (an auto crossfade): that stays on the same track.
+ * clip dragged there does); anywhere else it is put down, never cutting what is there — a taken spot is a stack on that
+ * same track, which the runtime crossfades when it is a bare overlap. With the automatic crossfade switched off the
+ * stack stays and is written as a hard one (`fade [0, 0]`): the clip is not moved to another track either way.
  *
  * The placement itself is lib/timeline/placement's plan (target track, locked refusal, pushes, trims, punches, drop
  * rule); this module only picks which track the person meant, maps a new track to where the document opens it, and
@@ -16,12 +17,11 @@
  */
 import type { Op } from '../api.ts';
 import { assetClipElement, assetClipKindOf, dropDurMsOf, type StageSize } from './asset-timeline.ts';
-import { crossfadeOverlapOf, type CrossfadeFacts, type CrossfadeFactsOf } from './crossfade-place.ts';
 import type { ResourceDragItem } from './resource-drag';
 import { newTrackSide } from './timeline-drag.ts';
 import { insertPointOn, magnetOn, planRoom, soundTrackFor, type EditMode, type EditModel, type Switches, type TrackDest } from './timeline-edit.ts';
 import { snapToFrame } from './timecode.ts';
-import { planDrop, planPlacement, type PlacementClip, type PlacementRole, type PlacementTrack } from './timeline/placement.ts';
+import { planDrop, planPlacement, TOUCH_MS, type PlacementClip, type PlacementRole, type PlacementTrack } from './timeline/placement.ts';
 import { cutsCurvedClip, placementOps, placementPreview, type PlacementPreview } from './timeline/placement-ops.ts';
 
 export type PlaceFile = Pick<ResourceDragItem, 'path' | 'kind' | 'durationMs' | 'endless' | 'reflows' | 'w' | 'h'>;
@@ -44,11 +44,8 @@ export interface PlaceSpec extends Partial<Switches> {
   openAt?: number | null;
   /** The canvas: a picture of another shape gets a box in its own (asset-timeline assetFitBox). */
   stage?: StageSize | null;
-  /** The clips' authored fades and cut moves, so an overlap that will not fade keeps the old new-track rule. */
-  facts?: CrossfadeFactsOf;
-  /** The incoming clip's authored state (a clip of Saved may already have a fade or a move; a new file has none). */
-  added?: CrossfadeFacts;
-  /** The timeline's "automatic crossfade on drop" switch (lib/timeline-prefs), on unless said off. */
+  /** The timeline's "automatic crossfade on drop" switch (lib/timeline-prefs), on unless said off. Off, a stack is
+   *  written with an explicit `fade [0, 0]` — it still stays on the track, it just does not fade. */
   autoCrossfade?: boolean;
 }
 
@@ -67,6 +64,13 @@ function elementOf(file: PlaceFile, range: SourceRange | null | undefined, stage
     return { element: { ...element, time: [Math.round(range.inMs) / 1000, Math.round(range.outMs) / 1000] }, durMs: Math.round(range.outMs) - Math.round(range.inMs) };
   }
   return { element, durMs: dropDurMsOf(file) };
+}
+
+/** A clip being put down as a hard stack: the own `overrides` entry gains `fade [0, 0]`, every other key kept. */
+function hardStacked(element: Record<string, unknown>): unknown[] {
+  const list = Array.isArray(element.overrides) ? element.overrides : [];
+  const others = list.filter((entry) => !(entry && typeof entry === 'object' && (entry as { at?: unknown }).at === undefined));
+  return [{ fade: [0, 0] }, ...others];
 }
 
 /** The track a role's new one opens above / below: the main picture track, or the last sound track. */
@@ -155,17 +159,19 @@ export function placeMedia(model: EditModel, spec: PlaceSpec): PlacePlan {
   const durationMs = Math.max(1, made.durMs);
   /* a new track is the target too: it takes the clip with nothing there to push or cut */
   const targetTrack = opened ?? trackIndex;
-  /* D2: an overlap stays on the track only when the runtime will fade exactly this one (crossfade-place), and only
-     while the timeline's automatic crossfade switch is on (lib/timeline-prefs) */
-  const stay = mode === 'place' && spec.autoCrossfade !== false && trackIndex != null && crossfadeOverlapOf(
-    (model.find((track) => track.index === trackIndex)?.clips ?? []).map((clip) => ({ id: clip.id, startMs: clip.startMs, endMs: clip.endMs })),
-    atMs, atMs + durationMs, spec.facts, spec.added,
-  ) != null;
+  /* a bare drop lies over what is on the track (planDrop): the automatic crossfade switch no longer picks the track,
+     only whether the overlap is left bare (the runtime fades it) or marked as a hard stack */
   const result = mode === 'place'
-    ? planDrop({ tracks, clips, role, atMs, durationMs, targetTrack, stay, allowAutoCrossfade: stay })
+    ? planDrop({ tracks, clips, role, atMs, durationMs, targetTrack, allowAutoCrossfade: spec.autoCrossfade !== false })
     : planPlacement({ tracks, clips, role, mode, atMs, durationMs, targetTrack });
   if (!result.ok) return { error: result.reason === 'locked' ? 'locked' : 'not-clip' };
   const plan = result.plan;
+  /* the switch off: the clip keeps the track and is born hard-stacked (`fade [0, 0]`, SPEC §overrides) */
+  const stacks = typeof plan.track === 'number' && clips.some((clip) => clip.track === plan.track
+    && clip.startMs < plan.startMs + plan.durationMs - TOUCH_MS && clip.endMs > plan.startMs + TOUCH_MS);
+  const element = spec.autoCrossfade === false && stacks
+    ? { ...made.element, overrides: hardStacked(made.element) }
+    : made.element;
 
   /* a new track opens where the document opens one beside the role's own (newTrackSide), not at the plan's placeholder */
   const createdIndex = opened ?? (typeof plan.track === 'object' ? newTrackSide(roleAnchor(model, role), role) : null);
@@ -173,10 +179,10 @@ export function placeMedia(model: EditModel, spec: PlaceSpec): PlacePlan {
   /* a clip whose timing is a speed curve or a remap cannot be cut by the scalar plan: the timeline's own room keeps it */
   const ops = cutsCurvedClip(model, plan) && typeof track === 'number'
     ? [
-        { op: 'insert', clip: made.element as never, at: Math.round(plan.startMs) / 1000, track } as Op,
+        { op: 'insert', clip: element as never, at: Math.round(plan.startMs) / 1000, track } as Op,
         ...planRoom(model, [{ track, startMs: plan.startMs, endMs: plan.startMs + made.durMs }], { mode: plan.mode === 'overwrite' ? 'overwrite' : 'insert', ...switches }).ops,
       ]
-    : placementOps(plan, made.element, createdIndex);
+    : placementOps(plan, element, createdIndex);
   const preview = placementPreview(plan, createdIndex);
-  return { ops, track, startMs: plan.startMs, durMs: made.durMs, preview: { ...preview, crossfade: stay || preview.crossfade } };
+  return { ops, track, startMs: plan.startMs, durMs: made.durMs, preview };
 }

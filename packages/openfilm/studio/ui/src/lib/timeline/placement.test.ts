@@ -208,13 +208,13 @@ test('a clip longer than the room left still lands at its full length', () => {
   assert.equal(incoming.endMs - incoming.startMs, 5000);
 });
 
-test('automatic crossfade off turns an overlap into a new lane, never a transition', () => {
+test('automatic crossfade off leaves the clip on the track, with no transition', () => {
   const tracks = placementModel().tracks;
   const clips = [clip('v1', 1, 0, 4000)];
   const result = planDrop({ tracks, clips, role: 'video', atMs: 2000, durationMs: 3000, allowAutoCrossfade: false });
   assert.equal(result.ok, true);
   if (!result.ok) return;
-  assert.deepEqual(result.plan.track, { insert: 3 });
+  assert.equal(result.plan.track, 1, 'the switch no longer picks the track: the stack stays');
   assert.equal(result.plan.crossfade, undefined);
   const after = applied(result, clips);
   assert.deepEqual([after.find((item) => item.id === 'v1')!.startMs, after.find((item) => item.id === 'v1')!.endMs], [0, 4000]);
@@ -224,14 +224,36 @@ test('automatic crossfade off turns an overlap into a new lane, never a transiti
 test('a short overlap with the crossfade on stays on the track as one transition', () => {
   const tracks = placementModel().tracks;
   const clips = [clip('v1', 1, 0, 4000)];
-  const result = planDrop({ tracks, clips, role: 'video', atMs: 3500, durationMs: 3000, crossfadeMs: 500 });
+  const result = planDrop({ tracks, clips, role: 'video', atMs: 3500, durationMs: 3000 });
   assert.equal(result.ok, true);
   if (!result.ok) return;
   assert.equal(result.plan.track, 1);
   assert.equal(result.plan.crossfade?.leftClipId, 'v1');
   assert.equal(result.plan.crossfade?.rightClipId, result.plan.insert.id);
-  assert.equal(result.plan.crossfade?.durationMs, 500);
+  assert.equal(result.plan.crossfade?.durationMs, 500, 'the transition previewed is the overlap itself');
   assert.equal(result.plan.ops.length, 1);
+});
+
+test('a drop deeper than CROSSFADE_MAX_MS moves the landing right to a ten-second stack', () => {
+  const tracks = placementModel().tracks;
+  const clips = [clip('v1', 1, 0, 30_000)];
+  /* a 25 s clip dropped over a 30 s one: the least shift that brings the stack to ten seconds is 20 s */
+  const result = planDrop({ tracks, clips, role: 'video', atMs: 0, durationMs: 25_000 });
+  assert.equal(result.ok, true);
+  if (!result.ok) return;
+  assert.equal(result.plan.track, 1, 'still the same track');
+  assert.equal(result.plan.startMs, 20_000);
+  assert.equal(result.plan.durationMs, 25_000, 'the clip keeps its length');
+  assert.equal(result.plan.crossfade?.durationMs, 10_000);
+});
+
+test('a batch landing (stack: false) still opens a track on taken time', () => {
+  const tracks = placementModel().tracks;
+  const clips = [clip('v1', 1, 0, 4000)];
+  const result = planDrop({ tracks, clips, role: 'video', atMs: 2000, durationMs: 3000, stack: false });
+  assert.equal(result.ok, true);
+  if (!result.ok) return;
+  assert.deepEqual(result.plan.track, { insert: 3 });
 });
 
 test('frame snapping aligns the start and the duration', () => {

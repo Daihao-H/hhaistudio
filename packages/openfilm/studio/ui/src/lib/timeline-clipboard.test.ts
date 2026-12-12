@@ -100,12 +100,11 @@ test('a clip copied from the first track and pasted with the pointer on the thir
     [['b', 0]],
     [['c', 0], ['a-2', 1.5], ['d', 5]],
   ]);
-  /* taken at the playhead: the time stays, a new track opens beside the one pointed at (above a picture track) */
+  /* taken at the playhead: the copy stays on the track it was pasted to and lies over what is there */
   assert.deepEqual(pasted(tracks, [tracks[0]!.blocks[0]!], 500, 'doc-2', true), [
     [['a', 0]],
     [['b', 0]],
-    [['a-2', 0.5]],
-    [['c', 0], ['d', 5]],
+    [['c', 0], ['a-2', 0.5], ['d', 5]],
   ]);
 });
 
@@ -148,11 +147,14 @@ test('clips copied from one track follow the track pointed at', () => {
   ]);
 });
 
-test('a paste never cuts: a taken spot opens a track above a picture track, below a sound track', () => {
+test('a paste never cuts: a copy over taken time stays on that track and lies over it', () => {
   const pictures = [track(0, [blockOf('a', 0, 0, 0, 2000), blockOf('b', 0, 1, 2000, 6000)], { role: 'video' })];
-  assert.deepEqual(pasted(pictures, [pictures[0]!.blocks[0]!], 3000), [[['a-2', 3]], [['a', 0], ['b', 2]]]);
+  assert.deepEqual(pasted(pictures, [pictures[0]!.blocks[0]!], 3000), [[['a', 0], ['b', 2], ['a-2', 3]]]);
   const sound = [track(0, [blockOf('v', 0, 0, 0, 6000)], { role: 'video' }), track(1, [blockOf('m', 1, 0, 0, 6000)], { role: 'audio' })];
-  assert.deepEqual(pasted(sound, [sound[1]!.blocks[0]!], 2000), [[['v', 0]], [['m', 0]], [['m-2', 2]]]);
+  assert.deepEqual(pasted(sound, [sound[1]!.blocks[0]!], 2000), [[['v', 0]], [['m', 0], ['m-2', 2]]]);
+  /* the stack is held to CROSSFADE_MAX_MS: a 12 s copy inside a 20 s clip moves right to overlap by ten */
+  const long = [track(0, [blockOf('long', 0, 0, 0, 20_000), blockOf('x', 0, 1, 20_000, 32_000)], { role: 'video' })];
+  assert.deepEqual(pasted(long, [long[0]!.blocks[1]!], 2000), [[['long', 0], ['x-2', 10], ['x', 20]]]);
 });
 
 test('clips that meet end to end are not an overlap, a millisecond of rounding included', () => {
@@ -160,7 +162,7 @@ test('clips that meet end to end are not an overlap, a millisecond of rounding i
   assert.deepEqual(pasted(tracks, tracks[0]!.blocks, 5000), [[['a', 0], ['b', 1.0004], ['a-2', 5], ['b-2', 6]]]);
 });
 
-test('clips that overlap each other, put onto one track, open a track each so none overlap', () => {
+test('clips that overlap each other, put onto one track, all stay there: a paste does not split them', () => {
   /* one film.html track spread over two rows: its clips overlap */
   const tracks = [
     track(0, [blockOf('a', 0, 0, 0, 3000)], { lane: 'doc-0' }),
@@ -169,24 +171,20 @@ test('clips that overlap each other, put onto one track, open a track each so no
   ];
   assert.deepEqual(pasted(tracks, [tracks[0]!.blocks[0]!, tracks[1]!.blocks[0]!], 10000, 'doc-1'), [
     [['a', 0], ['b', 1]],
-    [['b-2', 11]],
-    [['a-2', 10]],
-    [['z', 0]],
+    [['z', 0], ['a-2', 10], ['b-2', 11]],
   ]);
 });
 
-test('copies opening tracks in several places each open beside their own track', () => {
+test('copies put down in several places stay on their own tracks, over what is there', () => {
   const tracks = [
     track(0, [blockOf('v', 0, 0, 0, 3000)], { role: 'video' }),
     track(1, [blockOf('free', 1, 0, 9000, 9500)], { role: 'video' }),
     track(2, [blockOf('s', 2, 0, 0, 3000)], { role: 'audio' }),
   ];
   assert.deepEqual(pasted(tracks, [tracks[0]!.blocks[0]!, tracks[2]!.blocks[0]!], 1000), [
-    [['v-2', 1]],
-    [['v', 0]],
+    [['v', 0], ['v-2', 1]],
     [['free', 9]],
-    [['s', 0]],
-    [['s-2', 1]],
+    [['s', 0], ['s-2', 1]],
   ]);
 });
 
@@ -211,7 +209,7 @@ test('a locked track refuses a paste', () => {
   assert.equal(pasteEdit(clipboardItemsOf([two[0]!.blocks[0]!], two), two, editModelOf(two), 3000, 'doc-1', { mode: 'place', pointed: true }), null);
 });
 
-test('⇧-drag copies: the clips stay and a copy lands where it is let go, or beside the track when that is taken', () => {
+test('⇧-drag copies: the clips stay and a copy lands where it is let go, over what is there', () => {
   const film: Film = { tracks: [{ clips: [filmClip('t1', 0, 2)] }, { clips: [filmClip('a', 0, 2), filmClip('b', 2, 2)] }] };
   const tracks = [
     track(0, [blockOf('t1', 0, 0, 0, 2000)], { role: 'mg' }),
@@ -219,12 +217,12 @@ test('⇧-drag copies: the clips stay and a copy lands where it is let go, or be
   ];
   const model = editModelOf(tracks);
   const run = (plan: { ops: unknown[] } | null) => spans(applyOps(structuredClone(film) as never, plan!.ops as never) as unknown as Film);
-  /* the title copied onto itself 1 s later: the copy goes to a new track above it */
+  /* the title copied onto itself 1 s later: the copy stays on its track and lies over it */
   const onItself = planCopies(model, { ids: ['t1'], deltaMs: 1000 })!;
-  assert.deepEqual(run(onItself), [[['t1-2', 1, null]], [['t1', 0, null]], [['a', 0, null], ['b', 2, null]]]);
-  assert.deepEqual(onItself.placed.get('t1'), { startMs: 1000, endMs: 3000, track: { insert: 0 } });
-  /* b copied onto a at 0.5 s: a and b stay whole, the copy goes above them */
-  assert.deepEqual(run(planCopies(model, { ids: ['b'], deltaMs: -1500 })), [[['t1', 0, null]], [['b-2', 0.5, null]], [['a', 0, null], ['b', 2, null]]]);
+  assert.deepEqual(run(onItself), [[['t1', 0, null], ['t1-2', 1, null]], [['a', 0, null], ['b', 2, null]]]);
+  assert.deepEqual(onItself.placed.get('t1'), { startMs: 1000, endMs: 3000, track: 0 });
+  /* b copied onto a at 0.5 s: a and b stay whole, the copy lies over them on the same track */
+  assert.deepEqual(run(planCopies(model, { ids: ['b'], deltaMs: -1500 })), [[['t1', 0, null]], [['a', 0, null], ['b-2', 0.5, null], ['b', 2, null]]]);
   /* b copied past the end: free there, on its own track */
   assert.deepEqual(run(planCopies(model, { ids: ['b'], deltaMs: 3000 }))[1], [['a', 0, null], ['b', 2, null], ['b-2', 5, null]]);
 });
@@ -240,9 +238,9 @@ test('⇧-drag copies of several clips keep their spacing, together on one track
   const tracks = [track(0, [blockOf('a', 0, 0, 0, 2000), blockOf('b', 0, 1, 2000, 4000), blockOf('c', 0, 2, 5000, 6000)], { role: 'video' })];
   const model = editModelOf(tracks);
   const run = (plan: { ops: unknown[] } | null) => spans(applyOps(structuredClone(film) as never, plan!.ops as never) as unknown as Film);
-  /* b and c copied 2 s later: b's copy would cover c, so both copies go to a new track above, the gap between them kept */
+  /* b and c copied 2 s later: b's copy covers c, which is a stack now — all of them stay on the one track */
   assert.deepEqual(run(planCopies(model, { ids: ['c', 'b'], deltaMs: 2000 })),
-    [[['b-2', 4, null], ['c-2', 7, null]], [['a', 0, null], ['b', 2, null], ['c', 5, null]]]);
+    [[['a', 0, null], ['b', 2, null], ['b-2', 4, null], ['c', 5, null], ['c-2', 7, null]]]);
 });
 
 test('with the magnet a copy of a main-track clip pastes into the main track: at the cut nearest the playhead, what follows moving on', () => {

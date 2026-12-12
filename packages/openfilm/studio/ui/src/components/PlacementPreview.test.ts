@@ -34,10 +34,12 @@ test('a release is written from media-place’s plan, not from a second room cal
 
 test('media-place plans with placement.ts and hands the plan to placement-ops', () => {
   assert.match(mediaPlace, /planPlacement\(\{ tracks, clips, role, mode, atMs, durationMs, targetTrack \}\)/);
-  assert.match(mediaPlace, /planDrop\(\{ tracks, clips, role, atMs, durationMs, targetTrack, stay, allowAutoCrossfade: stay \}\)/);
-  assert.match(mediaPlace, /placementOps\(plan, made\.element, createdIndex\)/);
+  assert.match(mediaPlace, /planDrop\(\{ tracks, clips, role, atMs, durationMs, targetTrack, allowAutoCrossfade: spec\.autoCrossfade !== false \}\)/);
+  assert.match(mediaPlace, /placementOps\(plan, element, createdIndex\)/);
   assert.match(mediaPlace, /const preview = placementPreview\(plan, createdIndex\);/);
-  assert.match(mediaPlace, /preview: \{ \.\.\.preview, crossfade: stay \|\| preview\.crossfade \}/);
+  /* the crossfade the preview names is the plan's own (the overlap), not a switch read a second time */
+  assert.doesNotMatch(mediaPlace, /crossfade: stay/);
+  assert.match(mediaPlace, /overrides: hardStacked\(made\.element\)/);
   /* a new track opens where the document opens one beside the role's own, not at the plan's placeholder */
   assert.match(mediaPlace, /newTrackSide\(roleAnchor\(model, role\), role\)/);
 });

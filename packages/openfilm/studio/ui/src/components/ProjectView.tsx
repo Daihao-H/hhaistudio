@@ -77,7 +77,6 @@ import {
 } from '@/lib/timeline-edit';
 import { readTimelinePrefs, switchesOf, writeTimelinePref } from '@/lib/timeline-prefs';
 import { authoredCurveOf, authoredFadeMsOf, type FadeMs } from '@/lib/clip-fade';
-import { crossfadeFactsOf, type CrossfadeFacts } from '@/lib/crossfade-place';
 import { trackCrossfades } from '@/lib/crossfade-view';
 import { hasSoundToDetach, hasVolume, volumeEdit, volumeOf } from '@/lib/clip-volume';
 import { planGain } from '@/lib/voice-loudness-plan';
@@ -1604,9 +1603,6 @@ export function ProjectView({ projectId, onProject, onLeave }: {
     const item = tr.move ? builtInItem(`${BUILT_IN}/motions/move-${tr.move}`) : null;
     return item ? { ...tr, label: nameOf(item.name, moveLanguage) } : tr;
   }), [timelineTracks, clipLinks, clipFacts, moveLanguage]);
-  /* The authored state a new overlap is judged against. The runtime derives an auto crossfade only over bare clips,
-     so a clip with its own fade or a cut move must keep the old "open a new track" landing rule. */
-  const dropFacts = React.useMemo(() => crossfadeFactsOf(clipFades, filmTransitions), [clipFades, filmTransitions]);
   /* the heads of transitions on one track folded away on the timeline: each shown by its mark on the main track */
   const foldedHeads = React.useMemo(() => headsOf(editModelOf(timelineTracks, clipLinks), filmTransitions), [timelineTracks, clipLinks, filmTransitions]);
   const [pickedTransition, setPickedTransition] = React.useState<string | null>(null);
@@ -2294,7 +2290,6 @@ export function ProjectView({ projectId, onProject, onLeave }: {
       mode: mode ?? 'place',
       ...switchesOf(readTimelinePrefs()),
       stage: stageRef.current,
-      facts: dropFacts,
       autoCrossfade: readTimelinePrefs().autoCrossfade,
     });
     if ('error' in plan) {
@@ -2314,7 +2309,7 @@ export function ProjectView({ projectId, onProject, onLeave }: {
       };
     }
     return plan.preview;
-  }, [editModel, dropFacts]);
+  }, [editModel]);
   const dropAsset = React.useCallback(async (file: ResourceDragItem, target: AssetDropTarget, atMs: number, hit?: AssetLaneHit | null, askedEdit?: EditMode): Promise<string | null> => {
     /* a sound of the person's own (components/library/sfx): outside the project, so copied in first — a film carries its
        own files — then put in by where it landed, as one of the project's own would be */
@@ -2351,9 +2346,9 @@ export function ProjectView({ projectId, onProject, onLeave }: {
       if ('path' in taken) {
         const { saved: _from, ...rest } = file;
         /* a Saved that is only a file reference becomes a fresh project file: it carries no authored fade of its own.
-           Re-ask with bare facts, as the preview did, so a legal crossfade stays on the row (T-10). */
+           The landing is asked again so the write agrees with the preview (T-10): the row it was drawn on. */
         const fresh = { ...rest, path: taken.path };
-        const bareTarget = assetDropRecheckTarget(fresh, timelineTracks, hit ?? null, atMs, askedEdit, dropFacts, {});
+        const bareTarget = assetDropRecheckTarget(fresh, timelineTracks, hit ?? null, atMs, askedEdit);
         return dropAssetRef.current(fresh, bareTarget, atMs, hit, askedEdit);
       }
       /* a sticker of the library: in the middle of the picture at a size it reads, not over all of it; a line of words
@@ -2381,19 +2376,8 @@ export function ProjectView({ projectId, onProject, onLeave }: {
         const at = onCut(plan.at, durMs, cutsOf(timelineTracks));
         return edit([...fitStage, { op: 'insert', clip: clip as never, at, track: cutTrack(timelineTracks, plan.track, at, durMs) }], 'history.stepDrop');
       }
-      /* The clip of Saved is known only now, including its own fade and cut moves — the same facts placeSaved reads
-         for a non-drag add. Re-ask the landing rule with them: a same-track overlap with authored state will not be
-         faded by the runtime, so it must keep the new-track answer the synchronous preview could not know about. */
-      const savedClip = taken.clip as { overrides?: readonly unknown[]; style?: string };
-      const savedFade = authoredFadeMsOf(savedClip);
-      const savedMoves = cutMovesOn(savedClip.style);
-      const added: CrossfadeFacts = {
-        ...(savedFade ? { fade: savedFade } : {}),
-        ...(savedMoves.in || savedMoves.out ? { motion: true } : {}),
-      };
-      /* re-ask in every case, `added` empty included: the preview asked with bare facts, and a bare Saved clip must
-         keep the same-track crossfade it was shown; only real authored state may change the answer to a new track. */
-      const rechecked = assetDropInsert(file, timelineTracks, assetDropRecheckTarget(file, timelineTracks, hit ?? null, atMs, askedEdit, dropFacts, added), atMs, canvas);
+      /* ask the landing again so the write is the row the preview drew: a taken spot is a stack on that row. */
+      const rechecked = assetDropInsert(file, timelineTracks, assetDropRecheckTarget(file, timelineTracks, hit ?? null, atMs, askedEdit), atMs, canvas);
       const written = !('error' in rechecked) ? rechecked : plan;
       return picked(await edit([
         ...fitStage,
@@ -2415,7 +2399,6 @@ export function ProjectView({ projectId, onProject, onLeave }: {
       mode: target.edit ?? 'place',
       ...switchesOf(readTimelinePrefs()),
       stage: canvas,
-      facts: dropFacts,
       autoCrossfade: readTimelinePrefs().autoCrossfade,
     });
     if ('error' in placed) return placed.error === 'locked' ? t('timeline.trackLocked') : t('timeline.dropNotClip');
@@ -2442,14 +2425,14 @@ export function ProjectView({ projectId, onProject, onLeave }: {
     } finally {
       if (pending) setPendingDrops((all) => all.filter((d) => d.id !== pending.id));
     }
-  }, [timelineTracks, edit, t, projectId, editModel, language, pickNewClip, insertTemplate, noPictureOnFilm, dropFacts]);
+  }, [timelineTracks, edit, t, projectId, editModel, language, pickNewClip, insertTemplate, noPictureOnFilm]);
   const dropAssetRef = React.useRef(dropAsset);
   dropAssetRef.current = dropAsset;
   /** One brush stroke: a run of full-source clips, written as one edit and one undo step. */
   const brushPlace = React.useCallback(async (file: ResourceDragItem, hit: AssetLaneHit, atMs: number, count: number): Promise<string | null> => {
     if (structureLocked) return lockNote();
     const items = Array.from({ length: Math.max(1, Math.min(256, Math.round(count))) }, () => file);
-    const plan = assetRunInsert(items, tracksRef.current, hit, atMs, undefined, stageRef.current, dropFacts);
+    const plan = assetRunInsert(items, tracksRef.current, hit, atMs, undefined, stageRef.current);
     if ('error' in plan) return plan.error === 'locked' ? t('timeline.trackLocked') : t('timeline.dropNotClip');
     const before = new Set(blocksRef.current.flatMap((b) => (b.clipId ? [b.clipId] : [])));
     const why = await edit(plan.inserts.map((i): Op => ({
@@ -2457,7 +2440,7 @@ export function ProjectView({ projectId, onProject, onLeave }: {
     })), 'history.stepDrop');
     if (!why) pickNewClip(before);
     return why;
-  }, [structureLocked, lockNote, edit, t, dropFacts, pickNewClip]);
+  }, [structureLocked, lockNote, edit, t, pickNewClip]);
   /**
    * A media file put on the timeline without a drag (lib/media-place): the media pane's "+" and Enter and the library's
    * (at the playhead, which stays where it is), the source viewer's `,` and `.` (insert or overwrite the part marked, at
@@ -2471,7 +2454,7 @@ export function ProjectView({ projectId, onProject, onLeave }: {
     const stage = stageRef.current;
     const follows = firstPictureCanvas(stage, noPictureOnFilm(),
       file.kind === 'video' || file.kind === 'image' ? file : null);
-    const plan = placeMedia(editModel(), { file, range: how.range ?? null, target, at, ...(sourceTrack != null ? { fromTrack: sourceTrack } : {}), ...(how.mode ? { mode: how.mode } : {}), ...switchesOf(readTimelinePrefs()), stage: follows ?? stage, facts: dropFacts, autoCrossfade: readTimelinePrefs().autoCrossfade });
+    const plan = placeMedia(editModel(), { file, range: how.range ?? null, target, at, ...(sourceTrack != null ? { fromTrack: sourceTrack } : {}), ...(how.mode ? { mode: how.mode } : {}), ...switchesOf(readTimelinePrefs()), stage: follows ?? stage, autoCrossfade: readTimelinePrefs().autoCrossfade });
     if ('error' in plan) { toast.show(plan.error === 'locked' ? t('timeline.trackLocked') : t('timeline.dropNotClip')); return false; }
     const fitStage: Op[] = follows ? [{ op: 'stage', w: follows.w, h: follows.h }] : [];
     const failed = await edit([...fitStage, ...plan.ops], 'history.stepDrop');
@@ -2483,7 +2466,7 @@ export function ProjectView({ projectId, onProject, onLeave }: {
       else seekWhenLonger.current = end;
     }
     return true;
-  }, [editModel, edit, pause, seek, t, toast, noPictureOnFilm, dropFacts]);
+  }, [editModel, edit, pause, seek, t, toast, noPictureOnFilm]);
   /**
    * A sound the SeedAudio panel made (components/audio-node/SeedAudioPanelHost), put on the film the way the
    * panel's 插入方式 asked (SPEC §9.3, §15.14) and born with the record of what made it, so double-clicking it
@@ -2519,13 +2502,13 @@ export function ProjectView({ projectId, onProject, onLeave }: {
       at: snapToFrame(timeRef.current),
       mode: 'place',
       ...(done.insertMode === 'newTrack' ? { openAt: newSoundTrackAt(editModel()) } : {}),
-      stage: stageRef.current, facts: dropFacts, autoCrossfade: false,
+      stage: stageRef.current, autoCrossfade: false,
     });
     if ('error' in plan) { toast.show(plan.error === 'locked' ? t('timeline.trackLocked') : t('timeline.dropNotClip')); return false; }
     const failed = await edit(withAudioMetaOps(plan.ops, meta), 'history.stepDrop');
     if (failed) { toast.show(failed); return false; }
     return true;
-  }, [editModel, edit, t, toast, dropFacts]);
+  }, [editModel, edit, t, toast]);
   /* a cut on the canvas: its files at the timeline's end, one after the other, then the edit shown */
   const sendFromCanvas = React.useCallback(async (list: WorkspaceResource[]) => {
     for (const file of list) if (!(await addMedia(file))) return;
@@ -2579,19 +2562,12 @@ export function ProjectView({ projectId, onProject, onLeave }: {
       return;
     }
     const target = how.track ?? timelineCommands.current?.target() ?? null;
-    const savedClip = taken.clip as { overrides?: readonly unknown[]; style?: string };
-    const savedFade = authoredFadeMsOf(savedClip);
-    const savedMoves = cutMovesOn(savedClip.style);
-    const added = {
-      ...(savedFade ? { fade: savedFade } : {}),
-      ...(savedMoves.in || savedMoves.out ? { motion: true } : {}),
-    };
-    const plan = placeMedia(editModel(), { file, range: null, target, at: snapToFrame(timeRef.current), ...switchesOf(readTimelinePrefs()), stage: stageRef.current, facts: dropFacts, added, autoCrossfade: readTimelinePrefs().autoCrossfade });
+    const plan = placeMedia(editModel(), { file, range: null, target, at: snapToFrame(timeRef.current), ...switchesOf(readTimelinePrefs()), stage: stageRef.current, autoCrossfade: readTimelinePrefs().autoCrossfade });
     if ('error' in plan) { toast.show(plan.error === 'locked' ? t('timeline.trackLocked') : t('timeline.dropNotClip')); return; }
     const clip = taken.clip;
     const failed = await edit([...keyframesOps(taken.keyframes), ...plan.ops.map((op) => (op.op === 'insert' ? { ...op, clip: clip as never } : op))], 'history.stepDrop');
     if (failed) toast.show(failed);
-  }, [projectId, editModel, edit, addMedia, t, toast, dropFacts]);
+  }, [projectId, editModel, edit, addMedia, t, toast]);
   /* `,` / `.` from the source monitor: the patched track when the person patched one, else the placement's own rule.
      A patch naming a locked track is refused here, before any write (plan M2-1: never another track's). */
   const placeFromSource = React.useCallback((mode: EditMode, range: SourceRange | null, asked?: SourcePatch) => {
@@ -3352,14 +3328,14 @@ export function ProjectView({ projectId, onProject, onLeave }: {
     // §4.4 写 mode:'place'，但冻结的 EditMode 只有 'insert'|'overwrite'——缺省交给时间轴开关（与其余插入路径一致）
     const plan = placeMedia(editModel(), {
       file, target: track?.docIndex ?? null, at: snapToFrame(startMs),
-      ...switchesOf(readTimelinePrefs()), stage: stageRef.current, facts: dropFacts,
+      ...switchesOf(readTimelinePrefs()), stage: stageRef.current,
       autoCrossfade: readTimelinePrefs().autoCrossfade,
     });
     if ('error' in plan) { toast.show(t('audioWork.sfxMatch.insertFailed')); return false; }
     const failed = await edit(plan.ops, 'history.stepDrop');
     if (failed) { toast.show(failed); return false; }
     return true;
-  }, [projectId, toast, t, shownTracks, editModel, edit, dropFacts]);
+  }, [projectId, toast, t, shownTracks, editModel, edit]);
 
   /* R6：插入后浮层不关、query 不动，同一检索下可连续插多条（落点仍是本次选区起点） */
   const insertPickedSfx = React.useCallback((asset: SfxAsset) => {
@@ -5505,8 +5481,8 @@ export function ProjectView({ projectId, onProject, onLeave }: {
   /* on the timeline: where they were dropped, as a drag from the media pane lands */
   const dropFiles = React.useCallback((all: File[], hit: AssetLaneHit | null, atMs: number, mode?: EditMode) => {
     const files = takeSubtitleFiles(all, atMs);
-    return files.length ? importAndPlace(files, (items, canvas) => assetRunInsert(items, tracksRef.current, hit, atMs, mode, canvas, dropFacts), mode) : Promise.resolve(null);
-  }, [importAndPlace, takeSubtitleFiles, dropFacts]);
+    return files.length ? importAndPlace(files, (items, canvas) => assetRunInsert(items, tracksRef.current, hit, atMs, mode, canvas), mode) : Promise.resolve(null);
+  }, [importAndPlace, takeSubtitleFiles]);
   /* a sound recorded with the timeline's record button: where the playhead was as recording began, on a sound track
      with room there */
   /* words spoken in a voice of the library (VoicesPane's Generate), made by Studio's `get tts` as an agent's are (its
@@ -5529,17 +5505,17 @@ export function ProjectView({ projectId, onProject, onLeave }: {
     if (!made?.src) return t('timeline.editFail');
     const durMs = Math.round((made.dur ?? 0) * 1000) || undefined;
     const items = [{ path: made.src, name: made.src.replace(/^.*\//, ''), kind: 'audio', ...(durMs ? { durationMs: durMs } : {}) } as ResourceDragItem];
-    const plan = assetRunInsert(items, tracksRef.current, soundLaneHit(tracksRef.current, atMs, assetRunMs(items)), atMs, undefined, undefined, dropFacts);
+    const plan = assetRunInsert(items, tracksRef.current, soundLaneHit(tracksRef.current, atMs, assetRunMs(items)), atMs);
     if ('error' in plan) return plan.error === 'locked' ? t('timeline.trackLocked') : t('timeline.dropNotClip');
     const why = await edit(plan.inserts.map((i): Op => ({ op: 'insert', clip: i.element as never, at: i.at, ...(i.track != null ? { track: i.track } : {}) })), 'history.stepDrop');
     if (!why) toast.show(t('voiceSpeak.made'));
     return why;
-  }, [loaded, edit, toast, t, dropFacts]);
+  }, [loaded, edit, toast, t]);
   const recorder = React.useMemo(() => ({
     now: () => snapToFrame(timeRef.current),
     onSave: (file: File, atMs: number) => importAndPlace([file], (items) => (
-      assetRunInsert(items, tracksRef.current, soundLaneHit(tracksRef.current, atMs, assetRunMs(items)), atMs, undefined, undefined, dropFacts))),
-  }), [importAndPlace, dropFacts]);
+      assetRunInsert(items, tracksRef.current, soundLaneHit(tracksRef.current, atMs, assetRunMs(items)), atMs))),
+  }), [importAndPlace]);
   /* on the picture: at the playhead, pictures on a new track on top, sounds on a sound track */
   const dropFilesOnPicture = React.useCallback((all: File[]) => {
     const atMs = snapToFrame(timeRef.current);
@@ -5549,14 +5525,14 @@ export function ProjectView({ projectId, onProject, onLeave }: {
       const sounds = items.filter((f) => f.kind === 'audio');
       const pictures = items.filter((f) => f.kind !== 'audio');
       const tracks = tracksRef.current;
-      const heard = sounds.length ? assetRunInsert(sounds, tracks, soundLaneHit(tracks, atMs, assetRunMs(sounds)), atMs, undefined, undefined, dropFacts) : { inserts: [] };
-      const seen = pictures.length ? assetRunInsert(pictures, tracks, { lane: -1, band: 'body' }, atMs, undefined, canvas, dropFacts) : { inserts: [] };
+      const heard = sounds.length ? assetRunInsert(sounds, tracks, soundLaneHit(tracks, atMs, assetRunMs(sounds)), atMs) : { inserts: [] };
+      const seen = pictures.length ? assetRunInsert(pictures, tracks, { lane: -1, band: 'body' }, atMs, undefined, canvas) : { inserts: [] };
       /* the sounds first: the pictures' new track goes in at the top and moves every track under it down one */
       const inserts = [...('inserts' in heard ? heard.inserts : []), ...('inserts' in seen ? seen.inserts : [])];
       if (inserts.length) return { inserts };
       return 'error' in seen ? seen : 'error' in heard ? heard : { error: 'not-clip' };
     });
-  }, [importAndPlace, takeSubtitleFiles, dropFacts]);
+  }, [importAndPlace, takeSubtitleFiles]);
   const [pictureDrop, setPictureDrop] = React.useState(false);
   const pictureDropProps = {
     onDragOver: (e: React.DragEvent) => {

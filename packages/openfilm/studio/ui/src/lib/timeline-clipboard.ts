@@ -10,6 +10,7 @@
  */
 import type { Op } from '../api.ts';
 import { newTrackSide } from './timeline-drag.ts';
+import { stackShiftMs } from './crossfade-place.ts';
 import {
   TOUCH_MS, freshLink, insertPointOn, mainTrackOf, magnetOn, planRoom,
   type EditModel, type EditPlan, type Placed, type Switches, type TrackDest,
@@ -135,10 +136,11 @@ const overlap = (a: { startMs: number; endMs: number }, b: { startMs: number; en
 );
 
 /**
- * Copies put down, never cutting or moving what is there. Onto their track where that time is free; where it is taken
- * (by a clip there, or by another copy) the copies headed there all go to a new track beside it instead (newTrackSide),
- * and one more for each that would still overlap another. `keepOff` (the main track with the magnet) is
- * always taken: copies headed there go to a new track right above it. Copies headed for a new track (`{ insert }`)
+ * Copies put down, never cutting or moving what is there. Onto their track where that time is free, and onto it where
+ * it is taken too: a copy lies over what is there (a stack on one track, the cap on it the drop rule's CROSSFADE_MAX_MS,
+ * which moves the copy right). `keepOff` (the main track with the magnet) is the one track that is kept off: copies
+ * headed there go to a new track right above it, one row per copy that would overlap another. Copies headed for a new
+ * track (`{ insert }`)
  * open one per track they came from, so a group keeps its rows. The inserts onto tracks that are there go first, then
  * the new tracks from the last place up, so every place written holds. `placed`: where each copy lands, by the id it
  * was copied from.
@@ -166,23 +168,32 @@ function placeCopies(
     const track = model.find((t) => t.index === index);
     const clips = track?.clips ?? [];
     /* a caption track takes its cues' copies where they land: one over another cuts it short (lib/caption-blocks) */
-    const taken = !track?.captions && (index === keepOff
-      || group.some((s, i) => clips.some((c) => overlap(s, c)) || group.slice(0, i).some((o) => overlap(s, o))));
-    if (!taken) {
+    if (track?.captions) {
       there.push(...group);
       continue;
     }
-    const side = newTrackSide(index, track?.role);
-    const rows: CopySpan[][] = [];
-    for (const s of [...group].sort((a, b) => a.startMs - b.startMs)) {
-      const row = rows.find((r) => !r.some((o) => overlap(s, o)));
-      if (row) row.push(s);
-      else rows.push([s]);
+    /* the main track with the magnet is kept off: its copies go to a new track right above it, one row per copy that
+       would overlap another there */
+    if (index === keepOff) {
+      const side = newTrackSide(index, track?.role);
+      const rows: CopySpan[][] = [];
+      for (const s of [...group].sort((a, b) => a.startMs - b.startMs)) {
+        const row = rows.find((r) => !r.some((o) => overlap(s, o)));
+        if (row) row.push(s);
+        else rows.push([s]);
+      }
+      /* the first row next to the track, the others further away: above a picture track, below a sound one */
+      rows.forEach((row, n) => {
+        for (const s of row) openAt(side, side === index ? -n : n, `beside-${index}-${n}`, s);
+      });
+      continue;
     }
-    /* the first row next to the track, the others further away: above a picture track, below a sound one */
-    rows.forEach((row, n) => {
-      for (const s of row) openAt(side, side === index ? -n : n, `beside-${index}-${n}`, s);
-    });
+    /* taken time is a stack on that same track: nothing opens a track, and the copy is held to CROSSFADE_MAX_MS by
+       moving it right — the cap the drop rule uses too (lib/crossfade-place stackShiftMs) */
+    for (const s of group) {
+      const shift = stackShiftMs(clips, s.startMs, s.endMs);
+      there.push(shift > 0 ? { ...s, startMs: s.startMs + shift, endMs: s.endMs + shift } : s);
+    }
   }
   const insertOf = (s: CopySpan, track: TrackDest): Op => ({
     op: 'insert',
@@ -207,8 +218,8 @@ function placeCopies(
  * A paste: copied from one track, the copies go onto the track given (`forceLane`) if any. From several, each goes
  * back onto its own; when that track was pointed at (`pointed`), the group's top track goes onto it instead and the
  * others keep their distance below it, past the last track on new tracks. The group's earliest clip lands at `atMs`,
- * the rest keep their spacing. Put down (`place`), they
- * never cut or move what is there: a taken spot opens a track beside it (placeCopies); but with the magnet, copies
+ * the rest keep their spacing. Put down (`place`), they never cut or move what is there: a copy over taken time lies
+ * over it, on the same track (placeCopies); but with the magnet, copies
  * headed for the main track go in there at the insert point nearest `atMs`, what follows moving on (putCopies). An
  * insert makes room there instead,
  * pushing what follows on, on the tracks they go in on (with linkage, what rides on the main track along). Null when a

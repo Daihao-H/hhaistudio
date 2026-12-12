@@ -9,15 +9,17 @@
  *   · a locked target fails the whole request; a target of the other family is passed over for the role's own track;
  *   · a video with sound places picture and audio separately (`planCoupledPlacement`); if either side fails, neither
  *     is applied;
- *   · a bare drop (`planDrop`) never cuts: an overlap stays on the track only when it is the automatic-crossfade
- *     exception (D2), otherwise the clip opens a track beside.
+ *   · a bare drop (`planDrop`) never cuts: it lands on the track it was dropped on and lies over what is there (a stack,
+ *     which the runtime crossfades when it is a bare overlap), the landing moving right only as far as the stack
+ *     having to stay within `CROSSFADE_MAX_MS` needs; a batch landing (`stack: false`) opens a track beside instead.
  *
  * Everything is plain data: the input arrays are never changed. `applyPlacement` turns a plan into the next clip
  * list, and `invertPlacementOps` turns its operations into the undo, so a caller can test the round trip without a
  * document or a UI.
  */
+import { clampCrossfadeMs } from '../../../../../src/film-doc.mjs';
+import { CROSSFADE_MIN_MS, stackShiftMs } from '../crossfade-place.ts';
 import { snapToFrame } from '../timecode.ts';
-import { clampTransitionMs } from './transition.ts';
 
 /** Clips closer than this are touching: times round to the millisecond. */
 export const TOUCH_MS = 1;
@@ -106,9 +108,8 @@ export interface PlacementRequest {
   /** The targeted track, or null/absent for the role's default. */
   targetTrack?: number | null;
   fps?: number;
-  /** D2: an automatic crossfade is on unless the caller turns it off. */
+  /** D2: an automatic crossfade is on unless the caller turns it off (it only says whether the preview names one). */
   allowAutoCrossfade?: boolean;
-  crossfadeMs?: number;
 }
 
 /** A video that carries its own sound: picture and audio placed with one mode, atomically. */
@@ -124,7 +125,6 @@ export interface CoupledPlacementRequest {
   audioTrack?: number | null;
   fps?: number;
   allowAutoCrossfade?: boolean;
-  crossfadeMs?: number;
 }
 
 export type CoupledPlacementResult =
@@ -366,21 +366,25 @@ export function planPlacement(request: PlacementRequest): PlacementResult {
 }
 
 /**
- * The default drop rule: nothing is cut. A free spot takes the clip; an overlap stays on the track only when it is
- * the automatic-crossfade exception, otherwise the clip opens a lane beside.
- *
- * `stay` is the caller's own D2 answer, already checked against the runtime's fade rule (lib/crossfade-place): the
- * overlap is one the runtime will fade, so the clip keeps the track even when more than one clip is overlapped.
+ * The default drop rule: nothing is cut. The clip lands on the track it was dropped on, over what is there when that
+ * time is taken — a stack on one track, which the runtime crossfades when it is a bare overlap. The landing moves right
+ * only as far as the stack being longer than `CROSSFADE_MAX_MS` needs: no track is opened, nothing is lost, and the drop
+ * is never refused. `stack: false` is the batch landing (a brush, a run of files, a template): it keeps the old rule,
+ * a track beside when the time is taken.
  */
 export function planDrop(
-  request: Omit<PlacementRequest, 'mode'> & { mode?: 'place'; stay?: boolean },
+  request: Omit<PlacementRequest, 'mode'> & { mode?: 'place'; stack?: boolean },
 ): PlacementResult {
   const failure = validate({ ...request, mode: 'insert' });
   if (failure) return failure;
-  const atMs = snap(request.atMs, request.fps);
+  let atMs = snap(request.atMs, request.fps);
   const durationMs = Math.max(1, snap(request.durationMs, request.fps));
   const chosen = chooseTrack({ ...request, mode: 'insert' }, atMs, durationMs, 'place');
   if ('reason' in chosen) return { ok: false, reason: chosen.reason };
+  const stacking = request.stack !== false;
+  if (stacking && typeof chosen.track === 'number') {
+    atMs += stackShiftMs(request.clips.filter((clip) => clip.track === chosen.track), atMs, atMs + durationMs);
+  }
   const plan = planOf(
     { ...request, mode: 'insert' },
     'place',
@@ -399,25 +403,24 @@ export function planDrop(
       clip.endMs > atMs + TOUCH_MS,
   );
   if (!overlapping.length) return { ok: true, plan };
-  /* the caller has already matched this overlap to the runtime's own fade rule */
-  if (request.stay) return { ok: true, plan };
-  const crossfadeOn = request.allowAutoCrossfade !== false;
-  if (crossfadeOn && overlapping.length === 1) {
-    const other = overlapping[0]!;
-    const overlapMs = Math.min(endMs, other.endMs) - Math.max(atMs, other.startMs);
-    const shorter = Math.min(other.endMs - other.startMs, durationMs);
-    const wanted = request.crossfadeMs ?? 500;
-    const duration = clampTransitionMs(Math.min(wanted, overlapMs), shorter, shorter);
-    if (duration > 0) {
-      const incomingFirst = atMs <= other.startMs;
-      plan.crossfade = {
-        leftClipId: incomingFirst ? plan.insert.id : other.id,
-        rightClipId: incomingFirst ? other.id : plan.insert.id,
-        durationMs: duration,
-        type: 'crossfade',
-      };
-      return { ok: true, plan };
+  /* the stack stays: the preview says what the runtime will fade (the overlap itself), unless the switch is off */
+  if (stacking) {
+    if (request.allowAutoCrossfade !== false) {
+      /* the transition named is the longest overlap there is (a clip over two fades into both; the band only needs one) */
+      const other = overlapping.reduce((best, clip) =>
+        Math.min(endMs, clip.endMs) - Math.max(atMs, clip.startMs) > Math.min(endMs, best.endMs) - Math.max(atMs, best.startMs) ? clip : best);
+      const overlapMs = clampCrossfadeMs(Math.min(endMs, other.endMs) - Math.max(atMs, other.startMs));
+      if (overlapMs >= CROSSFADE_MIN_MS) {
+        const incomingFirst = atMs <= other.startMs;
+        plan.crossfade = {
+          leftClipId: incomingFirst ? plan.insert.id : other.id,
+          rightClipId: incomingFirst ? other.id : plan.insert.id,
+          durationMs: overlapMs,
+          type: 'crossfade',
+        };
+      }
     }
+    return { ok: true, plan };
   }
   return {
     ok: true,
@@ -442,7 +445,6 @@ export function planCoupledPlacement(request: CoupledPlacementRequest): CoupledP
         targetTrack: request.videoTrack ?? null,
         fps: request.fps,
         allowAutoCrossfade: request.allowAutoCrossfade,
-        crossfadeMs: request.crossfadeMs,
       })
     : null;
   if (video && !video.ok) return video;
@@ -458,7 +460,6 @@ export function planCoupledPlacement(request: CoupledPlacementRequest): CoupledP
         targetTrack: request.audioTrack ?? null,
         fps: request.fps,
         allowAutoCrossfade: request.allowAutoCrossfade,
-        crossfadeMs: request.crossfadeMs,
       })
     : null;
   if (audio && !audio.ok) return audio;
