@@ -5291,7 +5291,7 @@ const headElements = React.useMemo(() => new Map<string, { pose: string; node: R
     openBlockMenu, openLaneMenu, onEditBlocks, collapseIfClick, selectOne, setSelected, clipElements, thumbWindow, view.width,
     chatClip, chatDraft, placedOf, pickForTrim, gap, withLinked, runSplit, trackOverlay,
     fadeOfBlock, fadeDrag, startFade, volumeDrag, startVolume, transitions, transitionDrag, pickedTransition, onPickTransition, onTransition, startTransitionResize, crossfades,
-    rampDrag, startCrossfadeRamp, transitionKeys,
+    rampDrag, startCrossfadeRamp, transitionKeys, curveDrag, startCrossfadeCurve, openCurveMenu, writeTensions,
     nearFirst, nearLast, speedOn, hoveredBlock, onEnterCompound, snap, allBlocks, onSeek, totalMs, transcribed, captionPick,
     openSources, sourceLayers, toggleSource, onAddOverlay, keyframes, keyframeClipOf, curveOwnerId, onKeyframeEdit,
   ]);
