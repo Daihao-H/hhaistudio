@@ -32,10 +32,11 @@ export const DISC_COMMANDS: readonly ClipCommandId[] = ['speed', 'volume', 'subt
 /**
  * The one curve a clip shows inside itself (the clip menu's "show clip keyframes"). A clip shows at most one of these
  * at a time, so curves of different scales never share one rectangle; the choice is remembered per clip id, on this
- * machine only — it is never written to film.html and never an undo step. Speed/time remap stay on their FX entry
- * (`TimeRemapOverlay`); pan has no keyframes the format can hold, so it is not offered.
+ * machine only — it is never written to film.html and never an undo step. `timeRemap` is the clip's speed band, read
+ * from and written to the same `timeRemap` model the player uses; pan has no keyframes the format can hold, so it is
+ * not offered.
  */
-export const CLIP_CURVE_KEYS = ['opacity', 'translate.x', 'translate.y', 'scale', 'rotate', 'gainDb'] as const;
+export const CLIP_CURVE_KEYS = ['opacity', 'translate.x', 'translate.y', 'scale', 'rotate', 'gainDb', 'timeRemap'] as const;
 export type ClipCurveKey = (typeof CLIP_CURVE_KEYS)[number];
 export type ClipCurveChannels = Readonly<Record<string, ClipCurveKey>>;
 

@@ -6,8 +6,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  channelSecondsOf, channelValueAt, channelsOf, filmSecondsOf, pointsOnFilm, withChannel,
-  type ChannelClip, type KeyframeChannel, type KeyframePoint,
+  channelSecondsOf, channelValueAt, channelsOf, filmSecondsOf, pointsOnFilm, timeRemapSpeedChannelOf, withChannel,
+  TIME_REMAP_SPEED_KEY, type ChannelClip, type KeyframeChannel, type KeyframePoint,
 } from './keyframe-model.ts';
 
 /* 4 s of source, from its 2nd second, at 2x, starting 10 s into the film: source 2 s = clip 0 s = film 10 s */
@@ -229,13 +229,61 @@ test('a pan is one balance: a channel of one point, written as the clip\'s own f
   assert.deepEqual(channelsOf(clip({ panner: { balance: 0 } })), []);
 });
 
-test('a clip with nothing keyed has no channels, and an unknown channel writes nothing', () => {
-  assert.deepEqual(channelsOf({ ...clip(), style: undefined }), []);
+test('a clip with nothing keyed has no channels, and an unknown channel writes nothing', () => {  assert.deepEqual(channelsOf({ ...clip(), style: undefined }), []);
   const none: KeyframeChannel = { clipId: 'open', kind: 'volume', key: 'gainDb', label: 'volume', min: -60, max: 12, unit: 'dB', clock: 'source', points: [] };
   assert.equal(withChannel(clip(), undefined, none), null);
   /* an effect channel whose instance has gone writes nothing rather than a chain without it */
   const orphan: KeyframeChannel = { clipId: 'open', kind: 'effect', key: 'effect.gone.amount', label: 'x', min: 0, max: 1, unit: '', clock: 'source', points: [{ at: 0, value: 1 }] };
   assert.equal(withChannel(clip(), undefined, orphan), null);
+});
+
+test('a time remap read as a speed band is a flat line at the speed the clip plays at', () => {
+  /* the clip is 4 s of source at 2x: 2 s of film, and it plays at 200% */
+  const flat = timeRemapSpeedChannelOf(clip());
+  assert.ok(flat);
+  assert.equal(flat.kind, 'speed');
+  assert.equal(flat.key, TIME_REMAP_SPEED_KEY);
+  assert.equal(flat.unit, '%');
+  assert.equal(flat.clock, 'clip');
+  assert.deepEqual(flat.points, [{ at: 0, value: 200 }, { at: 2, value: 200 }]);
+  /* the view is not a channel of its own: the inspector's list still has the one `timeRemap` channel */
+  const remap = {
+    clipId: 'open', enable: true, interpMode: 'nearest' as const, reverse: false, audioFollow: false,
+    keyframes: [
+      { id: 'a', outTime: 0, srcTime: 0, inHandle: { dx: 0, dy: 0 }, outHandle: { dx: 0, dy: 0 }, inType: 'linear' as const, outType: 'linear' as const },
+      { id: 'b', outTime: 2, srcTime: 6, inHandle: { dx: 0, dy: 0 }, outHandle: { dx: 0, dy: 0 }, inType: 'linear' as const, outType: 'linear' as const },
+    ],
+  };
+  assert.equal(channelsOf(clip({ timeRemap: remap })).some((each) => each.key === TIME_REMAP_SPEED_KEY), false);
+  /* 6 s of source over 2 s of film: one flat line at 300% */
+  const fast = timeRemapSpeedChannelOf({ ...clip(), time: [0, 6], timeRemap: remap });
+  assert.ok(fast);
+  assert.deepEqual(fast.points.map((point) => point.at), [0, 2]);
+  fast.points.forEach((point) => assert.ok(Math.abs(point.value - 300) < 0.1, `${point.value}`));
+});
+
+test('writing the speed band writes one time remap whose curve plays at those speeds', () => {
+  const long: ChannelClip = { id: 'open', at: 0, time: [0, 8], speed: 1 };
+  const band = timeRemapSpeedChannelOf(long);
+  assert.ok(band);
+  assert.deepEqual(band.points, [{ at: 0, value: 100 }, { at: 8, value: 100 }]);
+  const ramp: KeyframeChannel = { ...band, points: [{ at: 0, value: 80 }, { at: 4, value: 100 }, { at: 8, value: 80 }] };
+  const written = withChannel(long, undefined, ramp);
+  const timeRemap = written?.clip.timeRemap;
+  assert.ok(timeRemap);
+  assert.equal(timeRemap.keyframes.length, 3);
+  /* the source travels the trapezoid of the two speeds: 0.9 x 4 s either side */
+  assert.equal(timeRemap.keyframes[1]!.srcTime, 3.6);
+  assert.equal(timeRemap.keyframes[2]!.srcTime, 7.2);
+  assert.equal(timeRemap.keyframes[1]!.outType, 'bezier');
+  /* one patch of the clip's own field and nothing else: no second store */
+  assert.deepEqual(Object.keys(written!.clip).sort(), ['id', 'timeRemap']);
+  /* and the band reads the speeds it was given back */
+  const again = timeRemapSpeedChannelOf({ ...long, ...written!.clip });
+  assert.ok(again);
+  [80, 100, 80].forEach((speed, index) => assert.ok(Math.abs(again.points[index]!.value - speed) < 0.5, `key ${index}`));
+  /* one point is not a curve, exactly as for the other writers */
+  assert.equal(withChannel(long, undefined, { ...band, points: [{ at: 0, value: 100 }] }), null);
 });
 
 /* ── the animation switch (plan M1-4) ── */

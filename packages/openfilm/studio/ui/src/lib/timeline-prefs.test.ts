@@ -85,6 +85,12 @@ test('a clip shows one curve at a time, and each clip remembers its own choice',
 
   writeClipCurveChannel('clip-a', null);
   assert.deepEqual(readTimelinePrefs().clipCurveChannels, { 'clip-b': 'gainDb' }, 'choosing the checked row again clears it');
+
+  /* the time-remap speed band is the same slot: choosing it takes the property curve's place */
+  writeClipCurveChannel('clip-b', 'timeRemap');
+  assert.deepEqual(readTimelinePrefs().clipCurveChannels, { 'clip-b': 'timeRemap' }, 'one slot per clip, never two lines');
+  writeClipCurveChannel('clip-b', 'opacity');
+  assert.deepEqual(readTimelinePrefs().clipCurveChannels, { 'clip-b': 'opacity' }, 'and back again');
 });
 
 test('the per-clip curve choice is kept in this machine’s storage, never in the film', () => {

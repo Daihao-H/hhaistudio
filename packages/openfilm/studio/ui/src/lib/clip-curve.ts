@@ -2,15 +2,17 @@
  * What a clip draws inside itself: one keyframe curve at a time, and what a row's height lets it show.
  *
  * A clip has a single curve slot (the clip menu's "show clip keyframes"): opacity, one axis of position, scale,
- * rotation or volume. Showing one at a time keeps curves of different scales from sharing a rectangle. A property
- * with no keyframes still draws a flat line at the value it plays at (`idle`), so a click can put the first keyframe
- * there and a drag can move the whole static value; that line is the only thing `idle` changes.
+ * rotation, volume, or its time remap seen as the speed it plays at. Showing one at a time keeps curves of different
+ * scales from sharing a rectangle. A property with no keyframes still draws a flat line at the value it plays at
+ * (`idle`), so a click can put the first keyframe there and a drag can move the whole static value; that line is the
+ * only thing `idle` changes. The time remap's speed line is the same slot: a clip with no remap draws one flat line at
+ * the speed it plays at, never a diagonal across the clip.
  *
  * The row's height decides what a glance can read: below 24 px a line says nothing, 24–40 px draws the line only, and
  * from 40 px the keyframes are drawn and can be edited. The channels are the same `KeyframeChannel`s the rest of the
  * editor reads; nothing new is stored in film.html.
  */
-import { channelsOf, type ChannelClip, type KeyframeChannel } from './keyframe-model.ts';
+import { channelsOf, timeRemapSpeedChannelOf, type ChannelClip, type KeyframeChannel } from './keyframe-model.ts';
 import { penChannelOf } from './pen-curve.ts';
 import type { ClipCurveKey } from './timeline-prefs.ts';
 
@@ -27,6 +29,19 @@ export function curveLineVisible(trackHeight: number): boolean {
 
 export function curvePointsVisible(trackHeight: number): boolean {
   return trackHeight >= CURVE_FULL_TRACK_H;
+}
+
+/**
+ * The x of every sample of a curve across a clip `width` px wide: the first on its left edge and the last **on its right
+ * edge**, so the line's length is the clip's length and not up to one sample shorter. A view width, never a document
+ * value.
+ */
+export function curveSampleXs(width: number, step = 3): number[] {
+  const plotW = Math.max(1, width);
+  const xs: number[] = [];
+  for (let x = 0; x < plotW; x += step) xs.push(x);
+  xs.push(plotW);
+  return xs;
 }
 
 /** One clip's shown curve: the channel to draw, and whether it is a flat stand-in for a property with no keyframes. */
@@ -54,6 +69,12 @@ export function clipCurveChannel(
   durationSec: number,
 ): ClipCurveView | null {
   if (!clip.id || !(durationSec > 0)) return null;
+  if (key === 'timeRemap') {
+    /* the speed band reads the same `timeRemap` model the player uses: a clip with no remap is one flat line at the
+       speed it plays at, a remapped one is the speed its curve has at each output second */
+    const speed = timeRemapSpeedChannelOf(clip);
+    return speed ? { channel: speed, idle: (clip.timeRemap?.keyframes?.length ?? 0) < 2 } : null;
+  }
   const found = channelsOf(clip, keyframes).find((channel) => channel.key === key) ?? null;
   if (found) return { channel: found, idle: false };
   if (key === 'opacity' || key === 'gainDb') {

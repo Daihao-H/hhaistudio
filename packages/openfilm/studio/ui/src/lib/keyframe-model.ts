@@ -26,7 +26,7 @@
 import { MOTION_PROPS, readMotion, readMotionOff, valueAt as motionAt, writeMotion, type Key, type Motion, type MotionProp } from '../../../../src/clip-motion.mjs';
 import { SPEED_MAX, SPEED_MIN } from '../../../../src/film-doc.mjs';
 import { easeFraction, GAIN_DB_MAX, GAIN_DB_MIN } from '../../../../src/volume-curve.mjs';
-import { sampleTimeRemap, type ClipTimeRemap, type TimeRemapKeyframe } from '../../../../src/time-remap.mjs';
+import { sampleTimeRemap, timeRemapDuration, type ClipTimeRemap, type TimeRemapKeyframe } from '../../../../src/time-remap.mjs';
 import { bezierAt, clearKeyframes, EASE_CURVES, filmTimeOf, isKeyframeOff, keyframeEntries, localSourceFilmTimeOf, localSourceTimeOf, sourceTimeOf, type KeyframeClip } from './effects/keyframes.ts';
 import type { EaseCurve, EffectInstance, Keyframe } from './effects/model.ts';
 import { effectDefOf } from './effects/registry.ts';
@@ -259,6 +259,47 @@ export function timeRemapChannelOf(clip: ChannelClip): KeyframeChannel | null {
   };
 }
 
+/** The clip's curve slot key for the speed view of its time remap; its values are percentages (100 = real time). */
+export const TIME_REMAP_SPEED_KEY = 'timeRemapSpeed';
+
+/** The top of the speed band's axis, in percent: 100 sits in the middle of the plot, and a faster clip raises the top. */
+export const SPEED_BAND_MAX = 200;
+
+/**
+ * The clip's time remap as the speed it plays at, on the clip's clock (`at` is an output second, `value` a percentage of
+ * real time). A clip with no remap reads as the one speed it plays at, so its band is a line at that speed; a remapped
+ * clip reads what `sampleTimeRemap` — the authority — plays at each of its output keyframes. Null when the clip has no
+ * length to play over. This is the same `timeRemap` model `timeRemapChannelOf` reads, seen as speed instead of source
+ * seconds; both are adapters, neither is a second place the film is stored.
+ */
+export function timeRemapSpeedChannelOf(clip: ChannelClip): KeyframeChannel | null {
+  const remap = clip.timeRemap;
+  const keys = [...(remap?.keyframes ?? [])]
+    .filter((key) => Number.isFinite(key.outTime) && Number.isFinite(key.srcTime))
+    .sort((a, b) => a.outTime - b.outTime)
+    .filter((key, index, all) => index === 0 || key.outTime - all[index - 1]!.outTime >= 0.001);
+  const span = sourceLengthOfClip(clip) ?? Math.max(0.001, ...keys.map((key) => key.srcTime));
+  const still = typeof clip.speed === 'number' && Number.isFinite(clip.speed) && clip.speed > 0 ? clip.speed : 1;
+  let points: KeyframePoint[];
+  let duration: number;
+  if (remap && keys.length >= 2) {
+    duration = timeRemapDuration(remap, span);
+    points = keys.map((key) => ({
+      at: key.outTime,
+      value: Math.abs(sampleTimeRemap(remap, key.outTime, span).speedPercent),
+    }));
+  } else {
+    duration = span / still;
+    points = [{ at: 0, value: still * 100 }, { at: duration, value: still * 100 }];
+  }
+  if (points.length < 2 || !(duration > 0)) return null;
+  const top = Math.max(SPEED_BAND_MAX, ...points.map((point) => Math.ceil(point.value / 100) * 100));
+  return {
+    clipId: clip.id ?? '', kind: 'speed', key: TIME_REMAP_SPEED_KEY, label: 'speed',
+    min: 0, max: top, unit: '%', clock: 'clip', points,
+  };
+}
+
 /** The clip's keyframed loudness (`volumeCurve`), on the source's clock. */
 export function volumeChannelOf(clip: ChannelClip): KeyframeChannel | null {
   const curve = clip.volumeCurve;
@@ -332,7 +373,11 @@ export function withChannel(
   if (channel.kind === 'transform') return writeMotionChannel(clip, keyframes, channel);
   if (channel.kind === 'volume') return writeVolumeChannel(clip, channel);
   if (channel.kind === 'pan') return writePanChannel(clip, channel);
-  if (channel.kind === 'speed') return channel.key === 'timeRemap' ? writeTimeRemapChannel(clip, channel) : writeSpeedChannel(clip, channel);
+  if (channel.kind === 'speed') {
+    if (channel.key === 'timeRemap') return writeTimeRemapChannel(clip, channel);
+    if (channel.key === TIME_REMAP_SPEED_KEY) return writeTimeRemapSpeedChannel(clip, channel);
+    return writeSpeedChannel(clip, channel);
+  }
   if (channel.kind === 'effect') return writeEffectChannel(clip, channel);
   return null;
 }
@@ -465,6 +510,68 @@ function writeTimeRemapChannel(clip: ChannelClip, channel: KeyframeChannel): Cha
     },
   };
 }
+
+/**
+ * A time remap from a speed channel: each point is an output second (`at`) and the speed played there (`value`, percent
+ * of real time). Between two points the source travels the trapezoid of the two speeds — speed ramps straight from one
+ * to the next — and each key keeps that ramp's tangents as its handles, so `sampleTimeRemap` reads the same speeds back
+ * instead of an approximation. A reversed remap keeps running backwards from the source's end. Speeds clamp to the
+ * format's own range and the source's length; a ramp that asks for source past the end is cut there, which the next read
+ * shows as the slower speed it really plays.
+ */
+function writeTimeRemapSpeedChannel(clip: ChannelClip, channel: KeyframeChannel): ChannelWrite | null {
+  const points = [...channel.points]
+    .filter((point) => Number.isFinite(point.at) && Number.isFinite(point.value))
+    .sort((a, b) => a.at - b.at)
+    .filter((point, index, all) => index === 0 || point.at - all[index - 1]!.at >= 0.001)
+    .slice(0, 128)
+    .map((point) => ({
+      at: roundMs(Math.max(0, point.at)),
+      speed: clamp(point.value, 0, SPEED_MAX * 100) / 100,
+    }));
+  if (points.length < 2) return null;
+  const before = clip.timeRemap;
+  const length = sourceLengthOfClip(clip);
+  const end = length && length > 0 ? length : Math.max(0.001, ...points.map((point) => point.at));
+  const reverse = before?.reverse === true;
+  const src: number[] = [reverse ? end : 0];
+  for (let index = 1; index < points.length; index += 1) {
+    const span = points[index]!.at - points[index - 1]!.at;
+    const travelled = (points[index - 1]!.speed + points[index]!.speed) / 2 * span;
+    src.push(clamp(src[index - 1]! + (reverse ? -travelled : travelled), 0, end));
+  }
+  const keyframes: TimeRemapKeyframe[] = points.map((point, index) => {
+    const beforeSpan = index > 0 ? point.at - points[index - 1]!.at : 0;
+    const afterSpan = index < points.length - 1 ? points[index + 1]!.at - point.at : 0;
+    const inDx = beforeSpan / 3;
+    const outDx = afterSpan / 3;
+    const direction = reverse ? -1 : 1;
+    return {
+      id: `k${index + 1}`,
+      outTime: point.at,
+      srcTime: roundMs(src[index]!),
+      inHandle: { dx: roundMs(inDx), dy: roundMs(index > 0 ? direction * point.speed * inDx : 0) },
+      outHandle: { dx: roundMs(outDx), dy: roundMs(index < points.length - 1 ? direction * point.speed * outDx : 0) },
+      inType: index > 0 ? 'bezier' : 'linear',
+      outType: index < points.length - 1 ? 'bezier' : 'linear',
+    };
+  });
+  return {
+    clip: {
+      id: channel.clipId,
+      timeRemap: {
+        clipId: before?.clipId ?? channel.clipId,
+        enable: before?.enable ?? true,
+        interpMode: before?.interpMode ?? 'nearest',
+        reverse,
+        audioFollow: before?.audioFollow ?? false,
+        keyframes,
+      },
+    },
+  };
+}
+
+const roundMs = (value: number): number => Math.round(value * 1000) / 1000;
 
 /**
  * A motion channel written back into the clip's CSS: the keys of that property at the channel's seconds, its other

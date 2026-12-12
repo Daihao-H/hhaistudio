@@ -2,9 +2,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   CURVE_EDIT_TRACK_H, CURVE_FULL_TRACK_H, CURVE_MIN_TRACK_H,
-  clipCurveChannel, curveLineVisible, curvePointsVisible,
+  clipCurveChannel, curveLineVisible, curvePointsVisible, curveSampleXs,
 } from './clip-curve.ts';
-import type { ChannelClip } from './keyframe-model.ts';
+import { TIME_REMAP_SPEED_KEY, type ChannelClip } from './keyframe-model.ts';
 
 const clip: ChannelClip = { id: 'c', src: 'a.mp4', time: [0, 4], at: 0, style: 'opacity: .8' };
 
@@ -46,6 +46,47 @@ test('a keyframed property draws its own channel, not a baseline', () => {
   const view = clipCurveChannel(keyed, undefined, 'gainDb', 4);
   assert.equal(view?.idle, false);
   assert.deepEqual(view?.channel.points, [{ at: 0, value: 0 }, { at: 3, value: -6 }]);
+});
+
+test('the line spans exactly the clip width: its last sample sits on the right edge', () => {
+  /* the clip drawn 673 px wide: the path starts at 0 and ends at 673, not at the last 3-px step before it */
+  const xs = curveSampleXs(673, 3);
+  assert.equal(xs[0], 0);
+  assert.equal(xs.at(-1), 673);
+  assert.equal(xs.filter((x) => x === 673).length, 1, 'the right edge is sampled once');
+  assert.deepEqual(curveSampleXs(2), [0, 2], 'a clip narrower than the step still gets both edges');
+});
+
+test('time remapping is a speed line at the clip’s own speed, never a diagonal', () => {
+  const view = clipCurveChannel(clip, undefined, 'timeRemap', 4);
+  assert.ok(view);
+  assert.equal(view.idle, true, 'no remap yet: one flat line at the speed it plays at');
+  assert.equal(view.channel.key, TIME_REMAP_SPEED_KEY);
+  assert.equal(view.channel.unit, '%');
+  assert.equal(view.channel.min, 0);
+  assert.deepEqual(view.channel.points, [{ at: 0, value: 100 }, { at: 4, value: 100 }]);
+  /* a 2x clip is still one flat line, at 200%, from its left edge to its right edge */
+  const fast = clipCurveChannel({ ...clip, speed: 2 }, undefined, 'timeRemap', 2);
+  assert.deepEqual(fast?.channel.points, [{ at: 0, value: 200 }, { at: 2, value: 200 }]);
+  assert.equal(fast?.channel.points.at(-1)!.at, 2, 'the line ends where the clip ends');
+});
+
+test('a remapped clip’s band reads its stored curve, and the one slot still shows one channel', () => {
+  const remapped: ChannelClip = {
+    ...clip,
+    timeRemap: {
+      clipId: 'c', enable: true, interpMode: 'nearest', reverse: false, audioFollow: false,
+      keyframes: [
+        { id: 'a', outTime: 0, srcTime: 0, inHandle: { dx: 0, dy: 0 }, outHandle: { dx: 0, dy: 0 }, inType: 'linear', outType: 'linear' },
+        { id: 'b', outTime: 2, srcTime: 4, inHandle: { dx: 0, dy: 0 }, outHandle: { dx: 0, dy: 0 }, inType: 'linear', outType: 'linear' },
+      ],
+    },
+  };
+  const view = clipCurveChannel(remapped, undefined, 'timeRemap', 2);
+  assert.equal(view?.idle, false);
+  assert.deepEqual(view?.channel.points, [{ at: 0, value: 200 }, { at: 2, value: 200 }]);
+  /* asking for another property at the same time returns that property alone: the slot is mutual */
+  assert.equal(clipCurveChannel(remapped, undefined, 'opacity', 2)?.channel.key, 'opacity');
 });
 
 test('one slot: asking for a different property returns only that property', () => {
