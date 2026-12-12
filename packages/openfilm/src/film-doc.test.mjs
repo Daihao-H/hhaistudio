@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { autoCrossfadeFades, clipFade, clipIdFor, clipKind, clipSpan, clipSpeed, fadeGain, filmHtml, kindOf, parseFilm, pictureRect, readFilm, readFilmFile, soundRole, sourceAt, srcHref } from './film-doc.mjs';
+import { autoCrossfadeFades, clipFade, clipFadeCurve, clipIdFor, clipKind, clipSpan, clipSpeed, effectiveFades, fadeGain, fadeKnots, fadeRamp, filmHtml, fittedFade, kindOf, parseFilm, pictureRect, readFilm, readFilmFile, soundRole, sourceAt, srcHref } from './film-doc.mjs';
 import * as filmDoc from './film-doc.mjs';
 
 const film = (clip) => ({ stage: { w: 1920, h: 1080 }, tracks: [{ clips: [clip] }] });
@@ -499,13 +499,19 @@ test('fades are checked: seconds 0 or more, one entry of the clip\'s own, in + o
   assert.equal(v([{ fade: [0, 0] }]), '');
   assert.match(v([{ fade: [-1, 0] }]), /fade has to be \[in, out\]: seconds, 0 or more/);
   assert.match(v([{ fade: [1] }]), /fade has to be \[in, out\]/);
-  assert.match(v([{ fade: [1, 0], style: { opacity: 0.5 } }]), /holds fade only: unrecognised field: style/);
+  /* a key this version does not know is kept and written back, not refused: a film a later Studio wrote still opens */
+  assert.equal(v([{ fade: [1, 0], style: { opacity: 0.5 } }]), '');
+  assert.equal(v([{ fade: [1, 0], curve: [1, 0] }]), '');
+  assert.match(v([{ fade: [1, 0], 'no such field': 1 }]), /unrecognised field: no such field/);
+  assert.match(v([{ fade: [1, 0], curve: [0, 2] }]), /curve has to be \[in, out\] tensions from -1 to 1/);
+  assert.match(v([{ fade: [1, 0], curve: [0, 'x'] }]), /curve has to be \[in, out\] tensions/);
   assert.match(v([{ fade: [1.5, 1] }]), /fade \[1\.5, 1\] is longer than the clip \(2 s\)/);
   /* the length is on the film: at speed 2 a clip of 2 source seconds lasts 1 */
   assert.match(v([{ fade: [0.6, 0.6] }], { speed: 2 }), /longer than the clip \(1 s\)/);
   assert.match(v([{ fade: [0.1, 0] }, { fade: [0, 0.1] }]), /one entry of the clip's own/);
   assert.match(v([{ at: '#t', text: 'x' }]), /at names an element inside a web page; this clip is not one/);
-  assert.match(problems(film({ src: 'p.html', time: [0, 3], overrides: [{ at: '#t', fade: [1, 0] }] })), /unrecognised field: fade/);
+  assert.match(problems(film({ src: 'p.html', time: [0, 3], overrides: [{ at: '#t', fade: [1, 0] }] })), /fade belongs in the clip's own entry/);
+  assert.match(problems(film({ src: 'p.html', time: [0, 3], overrides: [{ at: '#t', curve: [1, 0] }] })), /curve belongs in the clip's own entry/);
   /* a length the file does not say (a video to its end) is not checked here: the host fits the fades in */
   assert.equal(problems(film({ src: 'a.mp4', overrides: [{ fade: [30, 30] }] })), '');
   assert.match(said(page([[`<video src="a.mp4#t=0,1" overrides='[{"fade":[1,1]}]'></video>`]])), /^film\.html:8: fade \[1, 1\] is longer than the clip/);
@@ -521,6 +527,110 @@ test('fadeGain: a straight ramp in and out, fitted to the clip when longer than 
   /* 3 + 3 in 2 s: each shortened to 1 s */
   assert.equal(fadeGain(0.5, 2, [3, 3]), 0.5);
   assert.equal(fadeGain(1, 2, [3, 3]), 1);
+});
+
+test('fadeRamp: 0 is the identity, the ends are pinned, and a tension bends the ramp without breaking its rise', () => {
+  for (const u of [0, 0.1, 0.5, 0.9, 1]) assert.equal(fadeRamp(u, 0), u);
+  for (const ti of [-1, -0.5, -0.25, 0.25, 0.5, 1]) {
+    assert.equal(fadeRamp(0, ti), 0);
+    assert.equal(fadeRamp(1, ti), 1);
+    let last = -1;
+    for (let i = 0; i <= 20; i++) {
+      const g = fadeRamp(i / 20, ti);
+      assert.ok(g >= last - 1e-12, `ti ${ti} at ${i / 20}`);
+      last = g;
+    }
+  }
+  /* the power family u ** (2 ** (2 ti)): ½ at ½, ¼ power at 1, 4th power at −1 */
+  assert.equal(fadeRamp(0.5, 1), 0.5 ** 4);
+  assert.equal(fadeRamp(0.5, -1), 0.5 ** 0.25);
+  /* outside its own 0…1 the ramp is held */
+  assert.equal(fadeRamp(-5, 1), 0);
+  assert.equal(fadeRamp(5, 1), 1);
+});
+
+test('fadeGain: a crossfade\'s two ramps are complements in amplitude, not in power, with one tension mirrored on both sides', () => {
+  /* the incoming clip fading in over 2 s, the outgoing one fading out over 2 s: the same u through the overlap */
+  const pair = (u, ti) => [
+    fadeGain(u * 2, 10, [2, 0], [ti, 0]),
+    fadeGain(8 + u * 2, 10, [0, 2], [0, ti]),
+  ];
+  for (const ti of [0, 0.5, 1, -0.5]) {
+    for (let i = 0; i <= 10; i++) {
+      const [up, down] = pair(i / 10, ti);
+      assert.ok(Math.abs(up + down - 1) < 1e-12, `ti ${ti}, u ${i / 10}: ${up} + ${down}`);
+    }
+  }
+  /* ti = 1 is a fourth-power ramp one way and its complement the other — not the same power applied to both sides */
+  const [up, down] = pair(0.5, 1);
+  assert.equal(up, 0.5 ** 4);
+  assert.equal(down, 1 - 0.5 ** 4);
+  assert.ok(Math.abs(fadeRamp(0.5, 1) + fadeRamp(0.5, 1) - 1) > 0.5, 'the two ramps are not the same power sample');
+});
+
+test('fadeKnots: straight fades keep their corners, a shaped one is sampled between them on its own side', () => {
+  assert.deepEqual(fadeKnots(0, 4, [1, 0.5]), [[0, 0], [1, 1], [3.5, 1], [4, 0]]);
+  assert.deepEqual(fadeKnots(0, 4, [0, 0]), [[0, 1], [4, 1]]);
+  const shaped = fadeKnots(0, 4, [1, 0.5], [1, 0]);
+  assert.ok(shaped.length > 4, 'a shaped ramp is sampled');
+  assert.deepEqual(shaped[0], [0, 0]);
+  assert.deepEqual(shaped.at(-1), [4, 0]);
+  for (let i = 1; i < shaped.length; i++) assert.ok(shaped[i][0] > shaped[i - 1][0], 'knots only move forward');
+  const mid = shaped.find(([t]) => Math.abs(t - 0.5) < 1e-9);
+  assert.ok(mid && Math.abs(mid[1] - 0.5 ** 4) < 1e-12, 'the sample is the shaped ramp');
+  /* only the out side shaped: its own half is sampled, the in side keeps its two corners */
+  const out = fadeKnots(0, 4, [1, 0.5], [0, 1]);
+  for (const u of out.map(([t]) => t)) assert.ok(u === 0 || u === 1 || u >= 3.5, 'nothing is sampled inside the straight in ramp');
+  const q = out.find(([t]) => Math.abs(t - 3.75) < 1e-9);
+  assert.ok(q && Math.abs(q[1] - (1 - 0.5 ** 4)) < 1e-12);
+});
+
+test('effectiveFades: each entry carries the curve that shapes it; an automatic overlap is always straight', () => {
+  const items = [
+    { at: 0, end: 4, fade: [0.5, 0.5], curve: [0.5, -0.5] },
+    { at: 3, end: 7, fade: [0.5, 0], curve: [0.25, 0] },
+  ];
+  assert.deepEqual(effectiveFades(items), [
+    { in: 0.5, out: 0.5, curve: [0.5, -0.5] },
+    { in: 0.5, out: 0, curve: [0.25, 0] },
+  ]);
+  /* no authored fade: the overlap is the runtime's, and its curve is straight */
+  assert.deepEqual(effectiveFades([{ at: 0, end: 4 }, { at: 3, end: 7 }]), [
+    { in: 0, out: 1, curve: [0, 0] },
+    { in: 1, out: 0, curve: [0, 0] },
+  ]);
+  assert.deepEqual(fittedFade([3, 3], 2), [1, 1]);
+});
+
+test('a fade curve rides in the clip\'s own entry, read beside its fade, checked −1…1, written back alike; an old film reads straight and is not written', () => {
+  const text = page([[
+    `<iframe id="v" src="a.html#t=0,4" overrides='[{"fade":[1,1]},{"at":"#a","text":"x"}]'></iframe>`,
+  ]]);
+  const { doc, value, problems: found } = readFilmFile(text);
+  assert.deepEqual(found, []);
+  assert.equal(clipFadeCurve(doc.tracks[0].clips[0]), null, 'no curve in the file: straight');
+  assert.equal(filmHtml(value, text), text, 'reading a film without a curve writes nothing back');
+
+  value.tracks[0].clips[0].overrides = [{ fade: [1, 1], curve: [0.5, -0.25] }, { at: '#a', text: 'x' }];
+  const written = filmHtml(value, text);
+  assert.ok(written.includes(`overrides='[{"fade":[1,1],"curve":[0.5,-0.25]},{"at":"#a","text":"x"}]'`), written);
+  const back = readFilmFile(written);
+  assert.deepEqual(back.problems, []);
+  assert.deepEqual(clipFadeCurve(back.doc.tracks[0].clips[0]), [0.5, -0.25]);
+  assert.deepEqual(clipFade(back.doc.tracks[0].clips[0]), [1, 1], 'the fade stays the required field');
+});
+
+test('an override field this version does not know is kept as read, and written back where it was', () => {
+  const text = page([[
+    `<iframe id="v" src="a.html#t=0,4" overrides='[{"fade":[1,1],"futureShape":{"a":1},"tag":"x"},{"at":"#t","text":"Hi","later":2}]'></iframe>`,
+  ]]);
+  const { doc, value, problems: found } = readFilmFile(text);
+  assert.deepEqual(found, []);
+  assert.deepEqual(doc.tracks[0].clips[0].overrides, [
+    { fade: [1, 1], futureShape: { a: 1 }, tag: 'x' },
+    { at: '#t', text: 'Hi', later: 2 },
+  ]);
+  assert.equal(filmHtml(value, text), text);
 });
 
 test('autoCrossfadeFades: overlapping clips on one track fade through each other, as long as the overlap', () => {

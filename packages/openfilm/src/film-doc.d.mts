@@ -45,6 +45,8 @@ export type FilmOverride = {
   attrs?: Record<string, string | null>;
   /** The clip's own entry only: seconds its picture and sound ramp up from 0 at its start, and down to 0 at its end. */
   fade?: [number, number];
+  /** The clip's own entry only: `[in, out]` tensions −1…1 that shape those ramps, 0 linear; written only when not 0. */
+  curve?: [number, number];
 }
 
 /** One band of a clip's export-only equalizer. */
@@ -231,19 +233,26 @@ export declare function volumeAt(clip: { volume?: number; volumeCurve?: readonly
 
 /** A clip's fades `[in, out]` in seconds, or null. */
 export declare function clipFade(clip: { overrides?: readonly unknown[] } | null | undefined): [number, number] | null;
-/** How much of a clip shows and is heard `local` seconds into its `length`, 0 to 1. */
-export declare function fadeGain(local: number, length: number, fade: readonly [number, number] | null | undefined): number;
+/** A clip's fade curve `[in, out]` (−1…1 tensions, 0 linear), or null when it shaped none. */
+export declare function clipFadeCurve(clip: { overrides?: readonly unknown[] } | null | undefined): [number, number] | null;
+/** A fade ramp's progress → gain at `u` (0…1), shaped by its tension `ti` (−1…1); 0 is the identity. */
+export declare function fadeRamp(u: number, ti?: number): number;
+/**
+ * How much of a clip shows and is heard `local` seconds into its `length`, 0 to 1. A crossfade's two ramps are
+ * complements in **amplitude** (`out + in = 1` at one moment), not in power.
+ */
+export declare function fadeGain(local: number, length: number, fade: readonly [number, number] | null | undefined, curve?: readonly [number, number] | null): number;
 /** Fades shortened alike to fit in `length`, or null. */
 export declare function fittedFade(fade: readonly [number, number] | null | undefined, length: number): [number, number] | null;
-/** The corners of a clip's fades after `local` seconds: `[local seconds, gain]`, then each corner after it. */
-export declare function fadeKnots(local: number, length: number, fade: readonly [number, number] | null | undefined): [number, number][];
-/** 同轨重叠素材的自动交叉淡化：每项一个 [in, out]（没有为 null），顺序不变。 */
+/** The corners of a clip's fades after `local` seconds: `[local seconds, gain]`, then each corner after it, a shaped ramp sampled between them. */
+export declare function fadeKnots(local: number, length: number, fade: readonly [number, number] | null | undefined, curve?: readonly [number, number] | null): [number, number][];
+/** 同轨重叠素材的自动交叉淡化：每项一个 [in, out]（没有为 null），顺序不变。自动段的曲线恒为 [0, 0]。 */
 export declare function autoCrossfadeFades(items: readonly { at: number; end: number; fade?: readonly [number, number] | null; motion?: boolean }[], min?: number): ([number, number] | null)[];
-/** 一条轨道上每段素材的有效淡化：作者写的，叠加同轨重叠的自动交叉淡化，再按长度收短。 */
+/** 一条轨道上每段素材的有效淡化：作者写的，叠加同轨重叠的自动交叉淡化，再按长度收短；出参携带 curve。 */
 export declare function effectiveFades(items: readonly {
-  at: number; end: number; fade?: readonly [number, number] | null; motion?: boolean;
+  at: number; end: number; fade?: readonly [number, number] | null; curve?: readonly [number, number] | null; motion?: boolean;
   hidden?: boolean; disabled?: boolean; missing?: boolean;
-}[], min?: number): ([number, number] | null)[];
+}[], min?: number): ({ in: number; out: number; curve: [number, number] } | null)[];
 
 export declare function pictureRect(kind: FilmClipKind | null, own: { w: number; h: number } | null | undefined, stage: { w: number; h: number }, box?: FilmBox | null): { x: number; y: number; w: number; h: number; r: number };
 /** A style attribute's declarations, in order: `[property, value]`, the property in lower case. */

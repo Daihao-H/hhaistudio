@@ -20,6 +20,8 @@ export interface OverrideEntry {
   anim?: unknown;
   attrs?: Record<string, string | null>;
   fade?: [number, number];
+  /** On the clip's own entry only: the `[in, out]` tensions that shape its fades. */
+  curve?: [number, number];
 }
 
 /** What the runtime needs of the clip it is painting: its page's window and what it has touched. */

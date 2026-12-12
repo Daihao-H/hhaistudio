@@ -162,7 +162,13 @@ const CLIP_FIELDS = {
 const KEPT_ATTRIBUTE = /^(alt|title|lang|dir|data-[a-z0-9-]+|aria-[a-z]+)$/;
 /** What a track keeps of its element that says nothing to the film: a name, a class, a description. */
 const KEPT_TRACK_ATTRIBUTE = /^(id|class|title|lang|dir|data-[a-z0-9-]+|aria-[a-z]+)$/;
-const OVERRIDE_FIELDS = ['at', 'n', 't', 's', 'r', 'style', 'lock', 'text', 'src', 'anim', 'attrs', 'fade'];
+const OVERRIDE_FIELDS = ['at', 'n', 't', 's', 'r', 'style', 'lock', 'text', 'src', 'anim', 'attrs', 'fade', 'curve'];
+/** The keys an override may carry and this version not know: kept as they are, so a film a later Studio wrote still opens here. */
+const OVERRIDE_UNKNOWN_MAX = 16;
+/** A field's name: what a JSON key a later version writes looks like. */
+const FIELD_NAME = /^[A-Za-z_][A-Za-z0-9_-]{0,40}$/;
+/** The shape of an own entry's `curve`: [in, out] tensions, each −1…1, 0 linear. */
+const validCurve = (v) => pair(v, (x) => isFinite(x) && x >= -1 && x <= 1);
 /** An element override's `src`: a path inside the project, or an https address; its existence is checked at export. */
 const OVERRIDE_SRC_MAX = 512;
 /**
@@ -187,8 +193,15 @@ const STYLE_KEY = /^(?:[a-zA-Z]{1,40}|--[A-Za-z0-9_-]{1,60})$/;
 const BOX_FIELDS = ['x', 'y', 'w', 'h', 'r'];
 /** The largest side a page is laid out at (`size`): a stage's. */
 const PAGE_SIZE_MAX = 8192;
-/** A copy of `row` with only `fields`, in that order: what is written back reads the same every time. */
-const ordered = (row, fields) => Object.fromEntries(fields.filter((k) => row[k] !== undefined).map((k) => [k, row[k]]));
+/**
+ * A copy of `row` with its `fields` first, in that order, and any key this version does not know after them, in the
+ * order the file had them: what is written back reads the same every time, and a field a later version added is not
+ * dropped on the way through.
+ */
+const ordered = (row, fields) => {
+  const extra = Object.keys(row).filter((k) => !fields.includes(k));
+  return Object.fromEntries([...fields.filter((k) => row[k] !== undefined), ...extra].map((k) => [k, row[k]]));
+};
 const TRACK_FIELDS = ['clips', 'locked', 'hidden', 'muted', 'attrs', 'captions'];
 /** A caption track's `<track>` (SPEC §1 Captions): what it may say. */
 const CAPTION_KINDS = ['captions', 'subtitles'];
@@ -197,6 +210,21 @@ const CAPTION_FIELDS = ['src', 'kind', 'srclang', 'label'];
 function unknownKeys(row, allowed, where, problems) {
   const extra = Object.keys(row).filter((k) => !allowed.includes(k));
   if (extra.length) problems.push(`${where}unrecognised field: ${extra.join(' · ')}`);
+}
+
+/**
+ * The fields of an override this version does not know: kept, not refused. A film written by a later Studio can add a
+ * key beside `fade` (its own entry) or beside `at` (an element's tweak), and an older Studio has to open it and write
+ * it back as it found it. What is still refused is a name that is no field at all, and more of them than a tweak has
+ * room for, so an unknown key cannot become a place to hide unbounded junk. The keys this version does know are
+ * checked one by one, as they always were.
+ */
+function keptFields(row, allowed, where, problems) {
+  const extra = Object.keys(row).filter((k) => !allowed.includes(k));
+  if (!extra.length) return;
+  if (extra.length > OVERRIDE_UNKNOWN_MAX || !extra.every((k) => FIELD_NAME.test(k))) {
+    problems.push(`${where}unrecognised field: ${extra.join(' · ')}`);
+  }
 }
 
 function checkTime(v, where, problems) {
@@ -375,17 +403,20 @@ function checkAnim(anim, where, problems) {
 
 function checkOverride(o, where, problems, kind, hasSource) {
   if (!isObject(o)) { problems.push(`${where}an override has to be an object: { "at": "#title", … }.`); return; }
-  /* an entry without `at` is the clip's own: its fades */
+  /* an entry without `at` is the clip's own: its fades, and the tensions that shape them */
   if (o.at === undefined) {
-    unknownKeys(o, ['fade'], `${where}the clip's own entry (no at) holds fade only: `, problems);
+    keptFields(o, ['fade', 'curve'], `${where}the clip's own entry (no at) holds fade and curve: `, problems);
     if (!pair(o.fade, (v) => isFinite(v) && v >= 0)) problems.push(`${where}fade has to be [in, out]: seconds, 0 or more.`);
+    if (o.curve !== undefined && !validCurve(o.curve)) problems.push(`${where}curve has to be [in, out] tensions from -1 to 1 (0 is a straight ramp).`);
     return;
   }
   /* an edit targets an element inside a web page: a page clip directly, or a clip whose picture is a page rendered
      into a file (data-source names that page, data-origin the seconds of it the file holds). Without one, only a
      page may carry element overrides — a video or sound with no source has no elements to name. */
   if (kind !== 'page' && !hasSource) { problems.push(`${where}at names an element inside a web page; this clip is not one (its own entry has no at: { "fade": [in, out] }).`); return; }
-  unknownKeys(o, OVERRIDE_FIELDS.filter((k) => k !== 'fade'), where, problems);
+  keptFields(o, OVERRIDE_FIELDS, where, problems);
+  if (o.fade !== undefined) problems.push(`${where}fade belongs in the clip's own entry (the one without at).`);
+  if (o.curve !== undefined) problems.push(`${where}curve belongs in the clip's own entry (the one without at).`);
   if (typeof o.at !== 'string' || !o.at || o.at.length > 512) problems.push(`${where}at has to be a CSS selector of the element.`);
   if (o.n !== undefined && !(Number.isInteger(o.n) && o.n > 0)) problems.push(`${where}n has to be a whole number from 1.`);
   if (o.t !== undefined && !pair(o.t, isFinite)) problems.push(`${where}t has to be [x, y] in px.`);
@@ -872,17 +903,48 @@ export function clipFade(clip) {
 }
 
 /**
- * How much of a clip shows and is heard `local` seconds into its `length` on the film, 0 to 1: a straight ramp up
- * over its first `fade[0]` seconds and down over its last `fade[1]` (SPEC §1). Fades longer together than the clip
- * (its length not written in the file) are shortened alike to fit.
+ * A clip's authored fade curve, `[in, out]` tensions (−1…1, 0 a straight ramp), or null when it wrote none (an older
+ * film, or one that never shaped its fades). It rides on the clip's own entry beside `fade`, which stays required.
  */
-export function fadeGain(local, length, fade) {
+export function clipFadeCurve(clip) {
+  const own = Array.isArray(clip?.overrides) ? clip.overrides.find((o) => isObject(o) && o.at === undefined) : null;
+  return validCurve(own?.curve) ? [own.curve[0], own.curve[1]] : null;
+}
+
+/** How many segments a shaped ramp is sampled at (`fadeKnots`): enough that a schedule reads as the curve it draws. */
+const FADE_RAMP_STEPS = 16;
+/** The tension of a ramp: a number −1…1, 0 when it says nothing this version reads. @param {unknown} v */
+const tensionOf = (v) => (isFinite(v) ? Math.max(-1, Math.min(1, /** @type {number} */ (v))) : 0);
+
+/**
+ * A fade ramp's progress → gain, shaped by its tension `ti` (−1…1): the power family `u ** (2 ** (2 * ti))`, so
+ * `ti = 0` is the identity, `1` starts slow and ends fast (soft in), `−1` the other way. `u` is clamped to 0…1.
+ * @param {number} u @param {number} [ti]
+ */
+export function fadeRamp(u, ti = 0) {
+  const x = u <= 0 ? 0 : u >= 1 ? 1 : u;
+  return ti ? x ** 2 ** (2 * tensionOf(ti)) : x;
+}
+
+/**
+ * How much of a clip shows and is heard `local` seconds into its `length` on the film, 0 to 1: a ramp up over its
+ * first `fade[0]` seconds and down over its last `fade[1]` (SPEC §1), each shaped by its own tension in `curve`
+ * (`[in, out]`, see fadeRamp). Fades longer together than the clip (its length not written in the file) are shortened
+ * alike to fit.
+ *
+ * A crossfade between two clips is **equal amplitude**, not equal power: where the outgoing clip's fade-out has gain
+ * `g`, the incoming clip's fade-in has `1 - g` at the same moment — the two ramps are complements, so a cut at the
+ * middle is about −3 dB on uncorrelated material (`a² + b² = 1` would be the equal-power reading, and is not this).
+ */
+export function fadeGain(local, length, fade, curve) {
   if (!fade || !(length > 0)) return 1;
   const k = fade[0] + fade[1] > length ? length / (fade[0] + fade[1]) : 1;
   const fin = fade[0] * k, fout = fade[1] * k;
+  const tiIn = tensionOf(curve?.[0]), tiOut = tensionOf(curve?.[1]);
   let g = 1;
-  if (fin > 0) g = Math.min(g, local / fin);
-  if (fout > 0) g = Math.min(g, (length - local) / fout);
+  if (fin > 0) g = Math.min(g, fadeRamp(local / fin, tiIn));
+  /* the fade-out runs backwards from the clip's end: progress 0 where it starts (gain 1), 1 at its end (gain 0) */
+  if (fout > 0) g = Math.min(g, 1 - fadeRamp((local - (length - fout)) / fout, tiOut));
   return Math.max(0, Math.min(1, g));
 }
 
@@ -895,25 +957,36 @@ export function fittedFade(fade, length) {
 
 /**
  * The corners of a clip's fades after `local` seconds, as `[local seconds, gain]`: where it is now, then each corner of
- * its ramps (the ramp up's end, the ramp down's start, its end), straight lines between. The player schedules these as
- * Web Audio ramps (studio/ui/src/editor/player.ts `fadeSteps` delegates here), so the sound it plays and the picture's
- * `fadeGain` cannot drift.
+ * its ramps (the ramp up's end, the ramp down's start, its end), straight lines between — a shaped ramp (a tension
+ * other than 0) is sampled at `FADE_RAMP_STEPS` points instead, so the schedule reads as the curve that is drawn. The
+ * player schedules these as Web Audio ramps (studio/ui/src/editor/player.ts `fadeSteps` delegates here), so the sound
+ * it plays and the picture's `fadeGain` cannot drift.
  *
  * Clock: `local` is seconds into the clip on the film (the trim's `skip` already taken off), `length` its seconds on
- * the film, `fade` its `[in, out]` as authored — longer fades are shortened alike to fit (fittedFade), exactly as
- * fadeGain samples them.
+ * the film, `fade` its `[in, out]` as authored and `curve` their tensions (`[in, out]`, see fadeGain) — longer fades
+ * are shortened alike to fit (fittedFade), exactly as fadeGain samples them.
+ * @param {number} local @param {number} length @param {readonly [number, number] | null | undefined} fade
+ * @param {readonly [number, number] | null | undefined} [curve]
  * @returns {[number, number][]}
  */
-export function fadeKnots(local, length, fade) {
+export function fadeKnots(local, length, fade, curve) {
   const fitted = fittedFade(fade, length);
-  const knots = [[local, fadeGain(local, length, fade)]];
+  const knots = [[local, fadeGain(local, length, fade, curve)]];
   if (!fitted) return knots;
-  for (const u of [fitted[0], length - fitted[1], length]) {
-    /* a corner at or before where the sound starts, or past its end, is no corner of this ramp */
-    if (!(u > local + 1e-6) || u > length) continue;
-    /* two corners at one moment (fades that together are the whole clip) are one: a zero-length ramp */
+  const shaped = (i) => tensionOf(curve?.[i]) !== 0;
+  /** every moment a corner or a sampled point of a shaped ramp says, in order */
+  const at = new Set();
+  const add = (u) => { if (u > local + 1e-6 && u <= length + 1e-6) at.add(Math.min(length, u)); };
+  if (fitted[0] > 0 && shaped(0)) for (let i = 1; i <= FADE_RAMP_STEPS; i++) add((fitted[0] * i) / FADE_RAMP_STEPS);
+  if (fitted[1] > 0 && shaped(1)) for (let i = 1; i <= FADE_RAMP_STEPS; i++) add(length - fitted[1] + (fitted[1] * i) / FADE_RAMP_STEPS);
+  /* the corners themselves, as a straight ramp needs only them (and a shaped one has them among its samples) */
+  add(fitted[0]);
+  add(length - fitted[1]);
+  add(length);
+  for (const u of [...at].sort((x, y) => x - y)) {
+    /* a corner at or before where the sound starts is no corner of this ramp; two corners at one moment are one */
     if (!(u > knots[knots.length - 1][0] + 1e-6)) continue;
-    knots.push([u, fadeGain(u, length, fade)]);
+    knots.push([u, fadeGain(u, length, fade, curve)]);
   }
   return knots;
 }
@@ -965,16 +1038,20 @@ export function autoCrossfadeFades(items, min = 0.2) {
  *
  * The preview (`timeline.mjs`), an export for an editing program (`studio/server/exports.mjs`) and the crossfades the
  * timeline draws (`studio/ui/src/lib/crossfade-view.ts`) all ask this, so the same document fades the same way in all
- * three. Nothing is written to the file.
- * @param {{ at: number, end: number, fade?: [number, number] | null, motion?: boolean,
+ * three. Each result carries the `curve` that shapes it: the clip's authored tensions, or `[0, 0]` on an overlap's
+ * automatic fade (an authored fade — a `[0, 0]` one included — takes its pair out of the automatic rule, so a curve
+ * never rides on one). Nothing is written to the file.
+ * @param {{ at: number, end: number, fade?: readonly [number, number] | null,
+ *   curve?: readonly [number, number] | null, motion?: boolean,
  *   hidden?: boolean, disabled?: boolean, missing?: boolean }[]} items one track's clips
  * @param {number} [min] overlaps shorter than this (s) are a touch, not a transition
- * @returns {([number, number] | null)[]} one per item, in the same order
+ * @returns {({ in: number, out: number, curve: [number, number] } | null)[]} one per item, in the same order
  */
 export function effectiveFades(items, min = 0.2) {
   const out = Array.isArray(items) ? items.map(() => null) : [];
   if (!out.length) return out;
   const own = items.map((item) => (isObject(item) ? fittedFade(item.fade ?? null, item.end - item.at) : null));
+  const curves = items.map((item) => (isObject(item) && validCurve(item.curve) ? [item.curve[0], item.curve[1]] : [0, 0]));
   const live = [];
   items.forEach((item, i) => {
     if (!isObject(item) || item.hidden || item.disabled || item.missing) return;
@@ -988,9 +1065,12 @@ export function effectiveFades(items, min = 0.2) {
   const added = new Map(live.map((i, k) => [i, auto[k]]));
   return out.map((_, i) => {
     const extra = added.get(i);
-    if (!extra) return own[i];
     /* 自动淡化叠在作者写的淡化上（取较大者），再按素材长度收短 */
-    return fittedFade([Math.max(own[i]?.[0] ?? 0, extra[0]), Math.max(own[i]?.[1] ?? 0, extra[1])], items[i].end - items[i].at);
+    const fade = extra
+      ? fittedFade([Math.max(own[i]?.[0] ?? 0, extra[0]), Math.max(own[i]?.[1] ?? 0, extra[1])], items[i].end - items[i].at)
+      : own[i];
+    if (!fade) return null;
+    return { in: fade[0], out: fade[1], curve: extra ? [0, 0] : curves[i] };
   });
 }
 
