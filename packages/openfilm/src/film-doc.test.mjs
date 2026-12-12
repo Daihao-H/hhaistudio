@@ -500,8 +500,9 @@ test('fades are checked: seconds 0 or more, one entry of the clip\'s own, in + o
   assert.match(v([{ fade: [-1, 0] }]), /fade has to be \[in, out\]: seconds, 0 or more/);
   assert.match(v([{ fade: [1] }]), /fade has to be \[in, out\]/);
   /* a key this version does not know is kept and written back, not refused: a film a later Studio wrote still opens */
-  assert.equal(v([{ fade: [1, 0], style: { opacity: 0.5 } }]), '');
+  assert.equal(v([{ fade: [1, 0], laterShape: { opacity: 0.5 } }]), '');
   assert.equal(v([{ fade: [1, 0], curve: [1, 0] }]), '');
+  assert.match(v([{ fade: [1, 0], style: { opacity: 0.5 } }]), /holds fade and curve, not: style/);
   assert.match(v([{ fade: [1, 0], 'no such field': 1 }]), /unrecognised field: no such field/);
   assert.match(v([{ fade: [1, 0], curve: [0, 2] }]), /curve has to be \[in, out\] tensions from -1 to 1/);
   assert.match(v([{ fade: [1, 0], curve: [0, 'x'] }]), /curve has to be \[in, out\] tensions/);

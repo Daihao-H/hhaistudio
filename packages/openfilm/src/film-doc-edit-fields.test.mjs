@@ -122,9 +122,9 @@ test('old override fields still read, write and validate as before', () => {
   assert.deepEqual(back.problems, []);
   assert.deepEqual(back.doc.tracks[0].clips[0].overrides, overrides);
   assert.equal(filmHtml(back.value, text), text);
-  /* the clip's own entry still takes fade only: a new field there stays rejected */
-  assert.match(problems(edit([{ fade: [0, 0], src: 'a.png' }])), /holds fade only: unrecognised field: src/);
-  assert.match(problems(edit([{ fade: [0, 0], anim: {} }])), /holds fade only: unrecognised field: anim/);
+  /* the clip's own entry takes fade and its curve: an element's field there is named as misplaced */
+  assert.match(problems(edit([{ fade: [0, 0], src: 'a.png' }])), /holds fade and curve, not: src/);
+  assert.match(problems(edit([{ fade: [0, 0], anim: {} }])), /holds fade and curve, not: anim/);
 });
 
 test('the new fields are written after text and before fade in an element override', () => {
@@ -176,7 +176,7 @@ test('an override attrs rejects a non-object or more than 32 entries', () => {
 test('attrs is written after anim and before fade, and the clip’s own entry still refuses it', () => {
   const doc = parseFilm(film(edit([{ attrs: {}, anim: {}, src: 'a.png', text: 'Hi', at: '#x' }, { fade: [0, 0] }])));
   assert.deepEqual(Object.keys(doc.tracks[0].clips[0].overrides[0]), ['at', 'text', 'src', 'anim', 'attrs']);
-  assert.match(problems(edit([{ fade: [0, 0], attrs: {} }])), /holds fade only: unrecognised field: attrs/);
+  assert.match(problems(edit([{ fade: [0, 0], attrs: {} }])), /holds fade and curve, not: attrs/);
 });
 
 test('old override fields still validate when attrs is present', () => {

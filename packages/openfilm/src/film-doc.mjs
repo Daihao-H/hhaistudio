@@ -405,7 +405,10 @@ function checkOverride(o, where, problems, kind, hasSource) {
   if (!isObject(o)) { problems.push(`${where}an override has to be an object: { "at": "#title", … }.`); return; }
   /* an entry without `at` is the clip's own: its fades, and the tensions that shape them */
   if (o.at === undefined) {
-    keptFields(o, ['fade', 'curve'], `${where}the clip's own entry (no at) holds fade and curve: `, problems);
+    /* the fields an element's tweak takes belong there, and are named as such rather than kept as unknown ones */
+    const misplaced = Object.keys(o).filter((k) => k !== 'fade' && k !== 'curve' && OVERRIDE_FIELDS.includes(k));
+    if (misplaced.length) problems.push(`${where}the clip's own entry (no at) holds fade and curve, not: ${misplaced.join(' · ')}`);
+    keptFields(o, OVERRIDE_FIELDS, `${where}the clip's own entry (no at) holds fade and curve: `, problems);
     if (!pair(o.fade, (v) => isFinite(v) && v >= 0)) problems.push(`${where}fade has to be [in, out]: seconds, 0 or more.`);
     if (o.curve !== undefined && !validCurve(o.curve)) problems.push(`${where}curve has to be [in, out] tensions from -1 to 1 (0 is a straight ramp).`);
     return;
