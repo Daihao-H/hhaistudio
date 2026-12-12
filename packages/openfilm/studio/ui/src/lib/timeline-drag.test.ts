@@ -28,9 +28,10 @@ test('useBlockDrag passes overlap to the plan on ⇧, and keeps the fence off wh
   assert.match(src, /rippling \|\| overlapTrim \? undefined : fence/);
   assert.match(src, /p\.dragCopy/);
   assert.match(src, /mode\.startsWith\('speed-'\) && block\.speedCurve\?\.length/);
-  assert.match(src, /crossfadeOverlapOf/);
-  assert.match(src, /crossfadeFacts/);
-  assert.match(src, /crossfade: true/);
+  /* a move onto taken time is a stack on that track (planMove), so the gesture no longer asks for a crossfade exception */
+  assert.match(src, /hard: true/);
+  assert.doesNotMatch(src, /crossfadeMove/);
+  assert.doesNotMatch(src, /crossfadeOverlapOf/);
   assert.match(src, /laneChangeLifted/);
   assert.match(src, /laneUnlocked/);
 });

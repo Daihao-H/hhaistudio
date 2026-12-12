@@ -246,11 +246,16 @@ export declare function fadeGain(local: number, length: number, fade: readonly [
 export declare function fittedFade(fade: readonly [number, number] | null | undefined, length: number): [number, number] | null;
 /** The corners of a clip's fades after `local` seconds: `[local seconds, gain]`, then each corner after it, a shaped ramp sampled between them. */
 export declare function fadeKnots(local: number, length: number, fade: readonly [number, number] | null | undefined, curve?: readonly [number, number] | null): [number, number][];
+/** 同轨叠放的上限（ms），与它带来的自动淡化是同一个量：十秒。 */
+export declare const CROSSFADE_MAX_MS: number;
+/** 把一段重叠（或它带来的淡化）夹到 0…CROSSFADE_MAX_MS，两端都算在内。 */
+export declare function clampCrossfadeMs(ms: number): number;
 /** 同轨重叠素材的自动交叉淡化：每项一个 [in, out]（没有为 null），顺序不变。自动段的曲线恒为 [0, 0]。 */
-export declare function autoCrossfadeFades(items: readonly { at: number; end: number; fade?: readonly [number, number] | null; motion?: boolean }[], min?: number): ([number, number] | null)[];
+export declare function autoCrossfadeFades(items: readonly { at: number; end: number; fade?: readonly [number, number] | null; manual?: readonly [boolean, boolean] | null; motion?: boolean }[], min?: number, max?: number): ([number, number] | null)[];
 /** 一条轨道上每段素材的有效淡化：作者写的，叠加同轨重叠的自动交叉淡化，再按长度收短；出参携带 curve。 */
 export declare function effectiveFades(items: readonly {
-  at: number; end: number; fade?: readonly [number, number] | null; curve?: readonly [number, number] | null; motion?: boolean;
+  at: number; end: number; fade?: readonly [number, number] | null; manual?: readonly [boolean, boolean] | null;
+  curve?: readonly [number, number] | null; motion?: boolean;
   hidden?: boolean; disabled?: boolean; missing?: boolean;
 }[], min?: number): ({ in: number; out: number; curve: [number, number] } | null)[];
 

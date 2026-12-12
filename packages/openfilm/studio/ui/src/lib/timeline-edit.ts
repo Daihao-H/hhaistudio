@@ -5,9 +5,9 @@
  *
  * Rules every edit here keeps:
  *   · a locked track never changes;
- *   · clips on one track do not overlap unless asked (`overlap`, ⇧): nothing put down cuts what is there — where its
- *     time is taken a clip goes to a new track beside; with `overlap` it lies over it instead, later in time on top and
- *     without a fade (the runtime fades only a bare overlap that says none);
+ *   · clips on one track do not overlap because a clip is put beside a taken spot: a clip put down over one lies over it (a stack on its
+ *     track, held to `CROSSFADE_MAX_MS`), and only `hard` (⇧, or the automatic crossfade off) writes the `[0, 0]` that
+ *     keeps the runtime from fading it;
  *   · the main track (the lowest picture track) stays closed up with the magnet on: a clip put on it goes in between,
  *     one deleted or taken off it closes up after it, a trim or a new speed there moves what follows on it;
  *   · with linkage, a clip on another track that rides on a main-track clip (ridesOn) keeps the moment of that clip's
@@ -24,6 +24,8 @@
 import type { Clip, Op, PropEdit, PropValue } from '../api.ts';
 import type { TimelineTrack } from './timeline-layout';
 import { MIN_BLOCK_MS, newTrackSide } from './timeline-drag.ts';
+/* the cap a stack on one track is held to is film-doc's CROSSFADE_MAX_MS, read through this one helper */
+import { stackShiftMs } from './crossfade-place.ts';
 import { frameMs } from './timecode.ts';
 import { curveDuration, curveSourceAtTime, curveTrimWindow, curveWindow, type SpeedCurvePoint } from './clip-speed.ts';
 import { cropTimeRemap, normalizeTimeRemap, sampleTimeRemap, timeRemapAtSource, timeRemapDuration, timeRemapSourceRange, type ClipTimeRemap } from '../../../../src/time-remap.mjs';
@@ -1098,7 +1100,7 @@ export function planRoom(
 
 /* ── moving clips ── */
 
-/** How moved clips go down: `place` never touches what is there (a taken spot opens a track); see planMove. */
+/** How moved clips go down: `place` puts them where the hand let go, over whatever is there (a stack); see planMove. */
 export type MoveMode = EditMode | 'place';
 
 export interface MoveSpec extends Partial<Switches> {
@@ -1111,44 +1113,45 @@ export interface MoveSpec extends Partial<Switches> {
   /** Clips going to another track (an index), or to a new one (`{ insert }`). The rest stay on theirs. */
   to?: ReadonlyMap<string, TrackDest>;
   mode: MoveMode;
-  /** A caller-validated bare audio tail overlap: keep it on the track for the runtime's automatic crossfade. */
-  crossfade?: boolean;
+  /** Write the hard-overlap marker (`fade [0, 0]`): ⇧, or the automatic crossfade switched off (lib/timeline-prefs). */
+  hard?: boolean;
 }
 
 /**
- * Clips moved. Place: they land where they were let go; on a track where that time is taken they go instead to a new
- * track opened beside it (newTrackSide), so nothing there is cut or moved. Overwrite: they land where they were let go
+ * Clips moved. Place: They land where they were let go, on the track they are over — where that time is taken they lie over it (a stack on
+ * one track, which the runtime crossfades when it is a bare overlap; `hard` writes `fade [0, 0]` there instead, a hard
+ * stack). An overlap is held to `CROSSFADE_MAX_MS` by moving the landing right, never by opening a track or refusing
+ * the move. Overwrite: they land where they were let go
  * and take that time off the tracks they land on. Insert (⌥): they are lifted out (the time they took closes on their
  * tracks) and go in at the insert point of the track the grabbed one lands on, pushing what comes after on.
  *
  * With the magnet, the main track stays closed up: the time clips leave on it closes, and clips the
  * grabbed one takes onto it go in end to end at the insert point there (a move along it reorders). With linkage what
- * rides on main-track clips stays on their footage (carry). A new track takes clips as they are. Null when a track it
- * would change is locked.
+ * rides on main-track clips stays on their footage (carry), and a rider carried into another clip lies over it rather
+ * than being moved to a track of its own. A new track takes clips as they are. Null when a track it would change is
+ * locked.
  */
 export function planMove(model: EditModel, spec: MoveSpec): (EditPlan & { landMs: number }) | null {
   const d = draftOf(model);
   const ids = spec.ids.filter((id) => d.before.has(id));
   const lead = ids[0];
   if (!lead) return null;
-  const crossfadeOn = Boolean(spec.crossfade);
-  /* Only one audio clip, put down on an audio track, can use the precise crossfade exception. */
-  if (crossfadeOn && (ids.length !== 1 || spec.overlap || spec.mode !== 'place')) return null;
   const hand = new Set(ids);
   const destOf = (id: string): TrackDest => spec.to?.get(id) ?? d.before.get(id)!.track;
   for (const id of ids) {
     const dest = destOf(id);
     if (trackAt(d, d.before.get(id)!.track)?.locked) return null;
     if (typeof dest === 'number' && (!trackAt(d, dest) || trackAt(d, dest)!.locked)) return null;
-    if (crossfadeOn && (typeof dest !== 'number' || trackAt(d, dest)?.role !== 'audio')) return null;
     /* a cue onto a caption track, and nothing else: never to a new track */
     const cue = Boolean(d.before.get(id)!.clip.cue);
     if (typeof dest === 'number' ? Boolean(trackAt(d, dest)!.captions) !== cue : cue) return null;
   }
   const main = mainTrackOf(model);
   const magnet = Boolean(spec.magnet) && magnetOn(model, main, true);
-  /* 硬叠（⇧）与已验证的音频交叉淡化都留在同轨；只有 ⇧ 写硬叠标记。 */
-  const overlapOn = Boolean(spec.overlap || crossfadeOn);
+  /* ⇧ is an overlap asked for as such: it lies over and nothing is pushed in; any other move onto taken time lies
+     over too, but the magnet's insert still closes up the main track */
+  const overlapAsk = Boolean(spec.overlap);
+  const hard = overlapAsk || Boolean(spec.hard);
   const rides = spec.linkage ? ridesOf(d, main, hand) : new Map<string, Ride>();
   /* take them off their tracks */
   const lifted = new Map<string, EditClip>();
@@ -1169,11 +1172,11 @@ export function planMove(model: EditModel, spec: MoveSpec): (EditPlan & { landMs
   landMs = Math.max(landMs, -minOffset);
 
   /* the time they leave closes: with ⌥ on every track they left, with the magnet on the main track */
-  const closing = overlapOn ? null : spec.mode === 'insert' ? spans
+  const closing = overlapAsk ? null : spec.mode === 'insert' ? spans
     : magnet && spans.has(main!) ? new Map([[main!, spans.get(main!)!]]) : null;
   const shifts = closing ? closeSpans(d, closing) : [];
   /* they go in between, what follows moving on: with ⌥, or onto the main track with the magnet */
-  const insertOn = !overlapOn && typeof leadDest === 'number' && (spec.mode === 'insert' || (magnet && leadDest === main)) ? leadDest : null;
+  const insertOn = !overlapAsk && typeof leadDest === 'number' && (spec.mode === 'insert' || (magnet && leadDest === main)) ? leadDest : null;
   /* onto the main track with the magnet, the clips going there go in end to end (it stays closed up) */
   const packed = insertOn != null && magnet && insertOn === main
     ? [...lifted.values()].filter((c) => destOf(c.id) === main).sort((a, b) => a.startMs - b.startMs)
@@ -1215,24 +1218,27 @@ export function planMove(model: EditModel, spec: MoveSpec): (EditPlan & { landMs
     c.endMs = startMs + lenOf(c);
     c.startMs = startMs;
   }
-  /* placing: a track where any of them would overlap a clip left there takes none of them; a new track beside it takes
-     them all (they never overlap each other there: the group keeps its shape, one track per track) */
-  const taken = new Set<number>();
-  if (spec.mode === 'place' && !overlapOn) {
+  /* placing: a stack on one track is held to CROSSFADE_MAX_MS (film-doc), the same measure as the fade an overlap makes:
+     the landing moves right as far as the longest overlap needs, the whole group together (its shape kept), never to
+     another track and never refusing the move */
+  if (spec.mode === 'place' && !inserted.size) {
+    let shift = 0;
     for (const [id, c] of lifted) {
       const dest = destOf(id);
-      if (typeof dest !== 'number' || inserted.has(id) || c.cue) continue;
-      if ((trackAt(d, dest)?.clips ?? []).some((x) => overlap(x, c))) taken.add(dest);
+      if (typeof dest !== 'number' || c.cue) continue;
+      const others = (trackAt(d, dest)?.clips ?? []).filter((x) => !hand.has(x.id) && !x.cue);
+      shift = Math.max(shift, stackShiftMs(others, c.startMs, c.endMs));
+    }
+    if (shift > 0) {
+      landMs += shift;
+      for (const c of lifted.values()) {
+        c.startMs += shift;
+        c.endMs += shift;
+      }
     }
   }
   for (const [id, c] of lifted) {
     const dest = destOf(id);
-    if (typeof dest === 'number' && taken.has(dest)) {
-      const side = newTrackSide(dest, trackAt(d, dest)?.role);
-      d.opened.set(id, side);
-      openTrack(d, side, `beside-${dest}`).clips.push(c);
-      continue;
-    }
     if (typeof dest === 'object') {
       /* a new track for each track the clips came from: a group keeps its rows */
       d.opened.set(id, dest.insert);
@@ -1240,15 +1246,16 @@ export function planMove(model: EditModel, spec: MoveSpec): (EditPlan & { landMs
       continue;
     }
     const track = trackAt(d, dest)!;
-    if (spec.mode === 'overwrite' && !inserted.has(id) && !overlapOn) {
+    if (spec.mode === 'overwrite' && !inserted.has(id)) {
       clearLinked(d, [dest], c.startMs, c.endMs, hand);
       clearRange(d, track, c.startMs, c.endMs, hand);
     }
     track.clips.push(c);
   }
-  carry(d, rides, false, !overlapOn);
+  /* a rider carried into another clip lies over it: a stack is legal, so it is not moved to a track of its own */
+  carry(d, rides, false, false);
   const plan = planOf(d);
-  const marks = spec.overlap ? hardFadeEdits(d, lifted.keys()) : [];
+  const marks = hard ? hardFadeEdits(d, lifted.keys()) : [];
   return { ...plan, ...(marks.length ? { ops: [...plan.ops, { op: 'props' as const, edits: marks }] } : {}), landMs };
 }
 

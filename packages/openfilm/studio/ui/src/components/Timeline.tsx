@@ -2163,7 +2163,6 @@ export const Timeline = React.memo(function Timeline({
     scrollEl: scrollRef,
     laneHitAtY,
     selectedIds: selected,
-    crossfadeFacts: dropFacts,
     onCommit: onEditOps,
     onDropOut: onReferBlocks,
     onCopied: pickCopies,

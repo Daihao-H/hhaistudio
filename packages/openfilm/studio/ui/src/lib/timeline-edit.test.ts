@@ -623,11 +623,11 @@ test('a clip moved away leaves its time open; nothing else moves', () => {
   assert.deepEqual(after(m, plan), [[['t1', 0, 1], ['b', 2, 4]], [['a', 0, 2], ['c', 4, 6]]]);
 });
 
-test('a clip put down on a taken spot goes to a new track right above it; nothing there is cut', () => {
+test('a clip put down on taken time stays on that track and lies over it; nothing there is cut', () => {
   const m = model([['img', 0, 1], ['x', 5, 6]], [['v', 0, 10]]);
   const plan = planMove(m, { ids: ['img'], deltaMs: 3000, pointerMs: 3500, to: new Map([['img', 1]]), mode: 'place' })!;
-  assert.deepEqual(after(m, plan), [[['x', 5, 6]], [['img', 3, 4]], [['v', 0, 10]]]);
-  assert.deepEqual(plan.placed.get('img'), { startMs: 3000, endMs: 4000, track: { insert: 1 } });
+  assert.deepEqual(after(m, plan), [[['x', 5, 6]], [['v', 0, 10], ['img', 3, 4]]]);
+  assert.deepEqual(plan.placed.get('img'), { startMs: 3000, endMs: 4000, track: 1 });
 });
 
 test('a clip put down where the time is free lands on that track', () => {
@@ -639,17 +639,17 @@ test('a clip put down where the time is free lands on that track', () => {
   assert.deepEqual(after(flush, planMove(flush, { ids: ['a'], deltaMs: 2000, pointerMs: 2500, mode: 'place' })!), [[['a', 2, 3], ['b', 3, 4]]]);
 });
 
-test('a clip put down over its neighbor on its own track goes to a new track above', () => {
+test('a clip put down over its neighbor on its own track stays there and lies over it', () => {
   const m = model([['a', 0, 2], ['b', 2, 4]]);
   const plan = planMove(m, { ids: ['a'], deltaMs: 1000, pointerMs: 2000, mode: 'place' })!;
-  assert.deepEqual(after(m, plan), [[['a', 1, 3]], [['b', 2, 4]]]);
+  assert.deepEqual(after(m, plan), [[['a', 1, 3], ['b', 2, 4]]]);
 });
 
-test('clips put down together: only those whose spot is taken open a track', () => {
-  /* a picture and its sound: the picture lands on x, the sound in free time */
+test('clips put down together each stay on the track they are over, taken or free', () => {
+  /* a picture and its sound: the picture lies over x, the sound lands in free time */
   const m = model([['v', 0, 2, { link: 'v' }], ['x', 5, 9]], [['s', 0, 2, { link: 'v' }], ['y', 10, 12]]);
   const plan = planMove(m, { ids: ['v', 's'], deltaMs: 4000, pointerMs: 5000, mode: 'place' })!;
-  assert.deepEqual(after(m, plan), [[['v', 4, 6]], [['x', 5, 9]], [['s', 4, 6], ['y', 10, 12]]]);
+  assert.deepEqual(after(m, plan), [[['v', 4, 6], ['x', 5, 9]], [['s', 4, 6], ['y', 10, 12]]]);
 });
 
 test('⇧ overlapping: a clip put down over its neighbor stays on its track, nothing cut, a hard fade written', () => {
@@ -668,24 +668,54 @@ test('⇧ audio overlap writes the hard-overlap marker so the runtime does not c
   assert.deepEqual(edits.filter((e) => e.prop === 'fade'), [{ clip: 'a', prop: 'fade', value: [0, 0] }]);
 });
 
-test('a validated audio crossfade overlap stays on its track without a hard-overlap fade', () => {
+test('a move onto the clip before it stays on the track without a hard-overlap fade', () => {
   const m = model({ role: 'audio', clips: [['a', 0, 2], ['b', 2, 4]] });
-  const ordinary = planMove(m, { ids: ['b'], deltaMs: -300, pointerMs: 1700, mode: 'place' })!;
-  assert.deepEqual(after(m, ordinary), [[['a', 0, 2]], [['b', 1.7, 3.7]]], 'without the precise marker the taken spot opens a track');
-  const plan = planMove(m, { ids: ['b'], deltaMs: -300, pointerMs: 1700, mode: 'place', crossfade: true })!;
+  const plan = planMove(m, { ids: ['b'], deltaMs: -300, pointerMs: 1700, mode: 'place' })!;
   assert.deepEqual(after(m, plan), [[['a', 0, 2], ['b', 1.7, 3.7]]]);
   assert.deepEqual(plan.placed.get('b'), { startMs: 1700, endMs: 3700, track: 0 });
   const edits = plan.ops.flatMap((o) => o.op === 'props' ? o.edits : []);
   assert.deepEqual(edits.filter((e) => e.prop === 'fade'), [], 'the runtime derives the fade from the bare overlap');
 });
 
-test('the crossfade move exception is only one audio clip put down in place mode', () => {
+test('a stack exactly ten seconds long is left where it was let go', () => {
+  const m = model([['a', 0, 30], ['b', 40, 50]]);
+  const plan = planMove(m, { ids: ['b'], deltaMs: -30_000, pointerMs: 20_000, mode: 'place' })!;
+  assert.deepEqual(after(m, plan), [[['a', 0, 30], ['b', 10, 20]]]);
+  assert.equal(plan.landMs, 10_000, 'the cap includes itself: ten seconds is not clamped');
+});
+
+test('a stack over ten seconds moves the landing right, by the least that brings it to ten', () => {
+  const m = model([['a', 0, 30], ['b', 40, 50.001]]);
+  const plan = planMove(m, { ids: ['b'], deltaMs: -29_999, pointerMs: 20_000, mode: 'place' })!;
+  assert.equal(plan.landMs, 20_000, '1000.1 ms more overlap than the cap: the landing moves 999.9 ms right');
+  assert.deepEqual(after(m, plan), [[['a', 0, 30], ['b', 20, 30.001]]]);
+});
+
+test('a clip dropped far inside a long one lands so the stack is ten seconds; its length and track stay', () => {
+  const m = model([['a', 0, 40], ['b', 50, 90]]);
+  const plan = planMove(m, { ids: ['b'], deltaMs: -50_000, pointerMs: 20_000, mode: 'place' })!;
+  assert.equal(plan.landMs, 30_000);
+  assert.deepEqual(plan.placed.get('b'), { startMs: 30_000, endMs: 70_000, track: 0 });
+  assert.deepEqual(after(m, plan), [[['a', 0, 40], ['b', 30, 70]]]);
+});
+
+test('a group held to the cap keeps its shape: the whole group moves by the least one of them needs', () => {
+  const m = model([['a', 0, 40], ['b', 50, 75], ['c', 75, 85]]);
+  const plan = planMove(m, { ids: ['b', 'c'], deltaMs: -50_000, pointerMs: 55_000, mode: 'place' })!;
+  assert.equal(plan.landMs, 30_000, 'b sits 25 s inside a: the group moves 30 s right, both keeping their places');
+  assert.deepEqual(after(m, plan), [[['a', 0, 40], ['b', 30, 55], ['c', 55, 65]]]);
+});
+
+test('a move onto taken time stacks whatever is in hand; only hard writes the marker', () => {
   const audio = model({ role: 'audio', clips: [['a', 0, 2], ['b', 2, 4], ['c', 4, 6]] });
-  assert.equal(planMove(audio, { ids: ['a', 'b'], deltaMs: -300, pointerMs: 1700, mode: 'place', crossfade: true }), null);
-  assert.equal(planMove(audio, { ids: ['b'], deltaMs: -300, pointerMs: 1700, mode: 'insert', crossfade: true }), null);
-  assert.equal(planMove(audio, { ids: ['b'], deltaMs: -300, pointerMs: 1700, mode: 'place', overlap: true, crossfade: true }), null);
-  const video = model([['a', 0, 2], ['b', 2, 4]]);
-  assert.equal(planMove(video, { ids: ['b'], deltaMs: -300, pointerMs: 1700, mode: 'place', crossfade: true }), null);
+  const plan = planMove(audio, { ids: ['b', 'c'], deltaMs: -300, pointerMs: 1700, mode: 'place' })!;
+  assert.deepEqual(after(audio, plan), [[['a', 0, 2], ['b', 1.7, 3.7], ['c', 3.7, 5.7]]]);
+  const edits = plan.ops.flatMap((o) => o.op === 'props' ? o.edits : []);
+  assert.deepEqual(edits.filter((e) => e.prop === 'fade'), [], 'a bare stack fades by the runtime, so nothing is written');
+  const marked = planMove(audio, { ids: ['b', 'c'], deltaMs: -300, pointerMs: 1700, mode: 'place', hard: true })!;
+  const marks = marked.ops.flatMap((o) => o.op === 'props' ? o.edits : []).filter((e) => e.prop === 'fade');
+  assert.deepEqual(marks, [{ clip: 'b', prop: 'fade', value: [0, 0] }], 'the clip lying over another writes the hard stack');
+  assert.ok(planMove(audio, { ids: ['b'], deltaMs: -300, pointerMs: 1700, mode: 'insert' }), 'an insert is still a push');
 });
 
 test('⇧ overlapping on the main track with the magnet: it lies over, nothing is pushed in', () => {

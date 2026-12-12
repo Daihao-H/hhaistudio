@@ -7,7 +7,7 @@
  * The decision asks film-doc's function itself instead of repeating its rules here: a "yes" from this helper
  * is a fade the play/render path is guaranteed to apply, and the two cannot drift into disagreeing.
  */
-import { autoCrossfadeFades } from '../../../../src/film-doc.mjs';
+import { autoCrossfadeFades, CROSSFADE_MAX_MS } from '../../../../src/film-doc.mjs';
 import type { FadeMs } from './clip-fade.ts';
 import type { FilmTransition } from './transitions.ts';
 
@@ -25,6 +25,31 @@ export interface CrossfadeSpan {
   id: string;
   startMs: number;
   endMs: number;
+}
+
+/**
+ * How far right a clip landing as [startMs, endMs) has to move so that no overlap it makes with `others` on that track
+ * is longer than `maxMs` (film-doc's `CROSSFADE_MAX_MS`): the overlap and the fade an overlap makes are the same
+ * measure, so the cap on one is the cap on the other. 0 when every overlap is within the cap — a clip containing
+ * another, or lying inside one, is held to it too (the landing moves, the clip keeps its length, its source and the
+ * track). Only the clips on the destination track are asked; the group's own shape is the caller's to keep.
+ */
+export function stackShiftMs(others: readonly CrossfadeSpan[], startMs: number, endMs: number, maxMs = CROSSFADE_MAX_MS): number {
+  if (!(endMs > startMs) || !(maxMs >= 0)) return 0;
+  let shift = 0;
+  /* a shift can bring the clip onto one after it: ask again, once per clip at most */
+  for (let round = 0; round <= others.length + 1; round++) {
+    let need = 0;
+    for (const other of others) {
+      const overlapMs = Math.min(endMs + shift, other.endMs) - Math.max(startMs + shift, other.startMs);
+      if (!(overlapMs > maxMs)) continue;
+      /* the least shift that leaves this pair overlapping by exactly the cap: the clip's end, or its start, passing */
+      need = Math.max(need, other.endMs - Math.min(endMs + shift, startMs + shift + maxMs));
+    }
+    if (!(need > 0)) return shift;
+    shift += need;
+  }
+  return shift;
 }
 
 /**

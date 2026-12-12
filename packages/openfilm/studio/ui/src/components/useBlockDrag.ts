@@ -59,7 +59,6 @@ import { planCopies } from '@/lib/timeline-clipboard';
 import { swapCompanions, swapGestureIntent } from '@/lib/swap-intent';
 import { switchesOf, type TimelinePrefs } from '@/lib/timeline-prefs';
 import type { TimelineBlock, TimelineTrack } from '@/lib/timeline-layout';
-import { crossfadeOverlapOf, type CrossfadeFactsOf } from '@/lib/crossfade-place';
 
 /**
  * What a press on the timeline does: move a clip, trim one of its edges, or change its speed by one of its edges (the
@@ -223,8 +222,6 @@ export function useBlockDrag(opts: {
   laneHitAtY?: (clientY: number) => { lane: number; band: DropBand };
   /** The selection: dragging one of it moves its independent clips; its selected links stay with their own clip. */
   selectedIds?: readonly string[];
-  /** Authored fades and cut moves, so a legal same-track audio overlap can stay for an automatic crossfade. */
-  crossfadeFacts?: CrossfadeFactsOf;
   /** Write the plan's operations, as one edit. Null = done; a sentence = it did not go through. */
   onCommit?: (ops: Op[], label: string) => Promise<string | null>;
   /**
@@ -634,27 +631,17 @@ export function useBlockDrag(opts: {
       /* ⇧ 落点被占：同轨硬叠（不切割、不新开旁轨） */
       const overlapMove = shiftNow && !copies && !grouped && drop.action !== 'insert'
         && rangeOverlaps({ startMs: out.startMs, endMs: out.endMs }, destLane?.occupied ?? []);
-      /* A bare audio tail overlap the runtime will fade stays on its track instead of opening a new one. The helper
-         checks the 200 ms floor, containment and both clips' authored fades / cut moves. */
-      const facts = latest.current.crossfadeFacts;
-      const crossfadeMove = Boolean(
-        !shiftNow && !copies && !grouped && isSound(block) && block.clipId && facts
-        && drop.action === 'stay' && destLane?.sound
-        && crossfadeOverlapOf(
-          (destLane.occupied ?? []).map((clip) => ({ id: clip.id ?? '', startMs: clip.startMs, endMs: clip.endMs })),
-          out.startMs,
-          out.endMs,
-          facts,
-          facts(block.clipId),
-        ) != null,
-      );
-      const flush = !grouped && snapping && drop.action !== 'insert' && !overlapMove && !crossfadeMove
+      /* A stack on one track is what a move onto taken time does now (planMove): the same range test says whether the
+         landing meets a clip there, so the snap that kept a near-flush landing off a new track is only for free time. */
+      const stacking = !grouped && drop.action !== 'insert'
+        && rangeOverlaps({ startMs: out.startMs, endMs: out.endMs }, destLane?.occupied ?? []);
+      const flush = !grouped && snapping && drop.action !== 'insert' && !stacking
         ? flushShiftMs({ startMs: out.startMs, endMs: out.endMs }, destLane?.occupied ?? [], SNAP_THRESHOLD_PX / pxPerMs)
         : null;
       const editMode: MoveMode = 'place';
       /* onto the main track with the magnet it goes in between: the insert point decides, not a snap */
       const landsOn = groupOpens != null ? null : drop.action === 'move' ? drop.trackIndex : drop.action === 'stay' ? homeLane?.docIndex : null;
-      const mainInsert = !grouped && !overlapMove && !crossfadeMove && magnetOn(m, landsOn, p.magnet);
+      const mainInsert = !grouped && !overlapMove && magnetOn(m, landsOn, p.magnet);
       const settle = editMode === 'place' && !mainInsert ? flush : null;
       const to = new Map<string, TrackDest>();
       if (drop.action === 'move') to.set(block.clipId!, drop.trackIndex);
@@ -671,7 +658,9 @@ export function useBlockDrag(opts: {
         ? planCopies(m, { ids, deltaMs: moveBy, to, pointerMs: grabMs + deltaMs, ...switchesOf(p) })
         : planMove(m, {
           ids, deltaMs: moveBy, pointerMs: grabMs + deltaMs, to, mode: editMode, ...switchesOf(p),
-          ...(overlapMove ? { overlap: true } : crossfadeMove ? { crossfade: true } : {}),
+          ...(overlapMove ? { overlap: true } : {}),
+          /* a landed stack writes fade [0, 0] only when the runtime must not fade it: ⇧, or the automatic crossfade off */
+          ...(!overlapMove && (!p.autoCrossfade || shiftNow) ? { hard: true } : {}),
         });
       lastPlan = plan;
       document.body.style.cursor = outside || copies ? 'copy' : 'grabbing';
