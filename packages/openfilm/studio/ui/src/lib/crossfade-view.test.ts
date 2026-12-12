@@ -1,7 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { bandFadeEdits, bandMsAt, rampBandOf, rampFadeEdits, rampHandlesOf, trackCrossfades, type CrossfadeClipView, type CrossfadeTrackView } from './crossfade-view.ts';
+import { readFileSync } from 'node:fs';
+import { bandFadeEdits, bandMsAt, draggedTensions, menuTensions, rampBandOf, rampCurveEdits, rampDotOf, rampFadeEdits, rampGain, rampHandlesOf, rampPointsOf, tensionAtGain, trackCrossfades, type CrossfadeClipView, type CrossfadeTrackView } from './crossfade-view.ts';
 import { fadeOp, type FadeMs } from './clip-fade.ts';
+import { fadeRamp } from '../../../../src/film-doc.mjs';
 
 const clip = (clipId: string, startMs: number, endMs: number, more: Partial<CrossfadeClipView> = {}): CrossfadeClipView =>
   ({ clipId, startMs, endMs, ...more });
@@ -14,6 +16,7 @@ test('a bare same-track overlap is one crossfade over the overlap, on the incomi
     key: 'a|b', track: 0, a: 'a', b: 'b', on: 'b',
     startMs: 3000, endMs: 4000, fadeMs: 1000, inMs: 1000, outMs: 1000,
     manual: false,
+    curve: [0, 0], aCurve: [0, 0], bCurve: [0, 0],
     aStartMs: 0, aEndMs: 4000, aInMs: 0, aOutMs: 0,
     bStartMs: 3000, bEndMs: 7000, bInMs: 0, bOutMs: 0,
   }]);
@@ -139,8 +142,7 @@ test('dragging a narrow overlap’s band sets both sides to the length the point
   assert.deepEqual(bandFadeEdits(narrow, 3800, 0).map((edit) => [edit.clip, edit.value]), [['a', [0, 0.1]], ['b', [0.1, 0]]]);
 });
 
-test('dragging a ramp writes both clips’ fades in one step, and back to 0 authors a hard fade', () => {
-  const bare = trackCrossfades([track([clip('a', 0, 4000), clip('b', 3500, 8000)])])[0]!;
+test('dragging a ramp writes both clips’ fades in one step, and back to 0 authors a hard fade', () => {  const bare = trackCrossfades([track([clip('a', 0, 4000), clip('b', 3500, 8000)])])[0]!;
   const edits = rampFadeEdits(bare, 'out', 3200, 0);
   assert.deepEqual(edits.map((edit) => [edit.clip, edit.prop, edit.value]).sort(), [['a', 'fade', [0, 0.8]], ['b', 'fade', [0.8, 0]]]);
   /* one props op: one undo step */
@@ -153,4 +155,101 @@ test('dragging a ramp writes both clips’ fades in one step, and back to 0 auth
   /* and the pair stays drawn: a hard crossfade, not the runtime’s bare overlap */
   const hard = new Map<string, FadeMs>([['a', [0, 0]], ['b', [0, 0]]]);
   assert.equal(trackCrossfades([track([clip('a', 0, 4000), clip('b', 3500, 8000)])], hard)[0]!.manual, true);
+});
+
+/* ── the tension of the ramps: the dot at a ramp's middle ── */
+
+/** An authored pair (both sides wrote a fade) with these curves, if given. */
+const pair = (curves?: Map<string, readonly [number, number]>) => {
+  const authored = new Map<string, FadeMs>([['a', [0, 800]], ['b', [800, 0]]]);
+  return trackCrossfades([track([clip('a', 0, 4000), clip('b', 3500, 8000)])], authored, curves)[0]!;
+};
+
+test('the pair reads each side of both clips’ curves: the incoming’s fade-in and the outgoing’s fade-out', () => {
+  const cf = pair(new Map<string, readonly [number, number]>([['a', [0.75, 0.5]], ['b', [-0.25, 0.9]]]));
+  assert.deepEqual(cf.curve, [-0.25, 0.5], 'the two ramps of this overlap');
+  assert.deepEqual(cf.aCurve, [0.75, 0.5], 'the outgoing clip keeps its own fade-in side');
+  assert.deepEqual(cf.bCurve, [-0.25, 0.9], 'the incoming clip keeps its own fade-out side');
+});
+
+test('the ramps are drawn from the curve: straight at 0, bent by a tension, a hard overlap keeps its plain line', () => {
+  const flat = rampPointsOf(pair(), 'out')!;
+  assert.equal(flat.length, 17);
+  assert.deepEqual(flat[0], { t: 0, gain: 0.625 }, 'the ramp starts where the overlap catches it');
+  assert.deepEqual(flat.at(-1), { t: 1, gain: 0 });
+  /* the authored fade (800 ms) is longer than the 500 ms overlap: the drawn ramp is its last ⅝, still straight */
+  assert.ok(Math.abs(flat[8]!.gain - (1 - 0.6875)) < 1e-12);
+  const bent = rampPointsOf(pair(new Map([['a', [0, 1]]])), 'out')!;
+  assert.ok(Math.abs(bent[8]!.gain - (1 - fadeRamp(0.6875, 1))) < 1e-12, 'the sample is the shaped ramp');
+  const hard = trackCrossfades([track([clip('a', 0, 4000), clip('b', 3500, 8000)])],
+    new Map<string, FadeMs>([['a', [0, 0]], ['b', [0, 0]]]))[0]!;
+  assert.equal(rampPointsOf(hard, 'out'), null, 'a hard crossfade has no ramp to sample');
+  assert.equal(rampDotOf(hard, 'out'), null);
+});
+
+test('the dot sits at the ramp’s middle, and its gain reads back as the tension it came from', () => {
+  const dot = rampDotOf(pair(new Map([['b', [0.25, 0]]])), 'in')!;
+  assert.equal(dot.t, 0.5);
+  assert.ok(dot.u > 0 && dot.u < 1, 'the dot is where the fade reaches the overlap’s middle');
+  assert.ok(Math.abs(dot.gain - fadeRamp(dot.u, 0.25)) < 1e-12);
+  for (const ti of [-1, -0.5, 0, 0.25, 0.5, 1]) assert.ok(Math.abs(tensionAtGain(fadeRamp(0.5, ti), 0.5) - ti) < 1e-9);
+  assert.equal(tensionAtGain(0.5, 0.5), 0);
+});
+
+test('a plain drag mirrors the tension on both ramps, ⌃ unlinks, ⇧ moves the crossing level with both sides equal', () => {
+  const cf = pair();
+  const dot = rampDotOf(cf, 'out')!;
+  assert.deepEqual(draggedTensions(cf, 'out', dot.gain), { in: 0, out: 0 }, 'its own gain is the straight ramp');
+  const lower = draggedTensions(cf, 'out', dot.gain - 0.2);
+  assert.equal(lower.in, lower.out, 'linked: one tension mirrored, so the pair stays complementary');
+  assert.ok(lower.out < 0, 'a dot dragged down makes the outgoing ramp fall sooner');
+  assert.ok(draggedTensions(cf, 'out', dot.gain + 0.2).out > 0, 'dragged up, the other way');
+  const unlinked = draggedTensions(cf, 'out', dot.gain - 0.2, { unlink: true });
+  assert.deepEqual(unlinked, { in: 0, out: lower.out }, '⌃ shapes that ramp alone');
+  const shifted = draggedTensions(cf, 'out', 0.3, { shift: true });
+  assert.ok(shifted.in !== shifted.out, '⇧ gives the two ramps different tensions');
+  assert.ok(Math.abs(fadeRamp(0.3125, shifted.in) - 0.3) < 1e-9, 'the incoming ramp reaches the level at the middle');
+  assert.ok(Math.abs(1 - fadeRamp(0.6875, shifted.out) - 0.3) < 1e-9, 'so does the outgoing one');
+  /* a pair whose tensions already differ stays unlinked: a plain drag moves only the dot in hand */
+  const apart = pair(new Map<string, readonly [number, number]>([['a', [0, 0.5]], ['b', [0.25, 0]]]));
+  const one = draggedTensions(apart, 'out', dot.gain + 0.2);
+  assert.equal(one.in, 0.25, 'the other ramp keeps its tension');
+  assert.notEqual(one.out, 0.5);
+});
+
+test('a tension write keeps the other side of each clip’s curve, and authors fades only on a bare overlap', () => {
+  const cf = pair(new Map<string, readonly [number, number]>([['a', [0.75, 0]], ['b', [0, 0.9]]]));
+  assert.deepEqual(rampCurveEdits(cf, { in: 0.25, out: -0.5 }), [
+    { clip: 'a', prop: 'fadeCurve', value: [0.75, -0.5] },
+    { clip: 'b', prop: 'fadeCurve', value: [0.25, 0.9] },
+  ]);
+  assert.deepEqual(rampCurveEdits(cf, { in: 0, out: 0 }), [], 'nothing changes: no op');
+  /* a side taken back to 0 is written as the absence of a curve */
+  const shaped = pair(new Map<string, readonly [number, number]>([['a', [0, 0.5]], ['b', [0.25, 0]]]));
+  assert.deepEqual(rampCurveEdits(shaped, { in: 0, out: 0 }), [
+    { clip: 'a', prop: 'fadeCurve', value: null },
+    { clip: 'b', prop: 'fadeCurve', value: null },
+  ]);
+  /* a bare overlap takes the fades it effectively plays, so the curve has a fade to shape */
+  const bare = trackCrossfades([track([clip('a', 0, 4000), clip('b', 3500, 8000)])])[0]!;
+  assert.deepEqual(rampCurveEdits(bare, { in: 0.5, out: 0.5 }), [
+    { clip: 'a', prop: 'fade', value: [0, 0.5] },
+    { clip: 'a', prop: 'fadeCurve', value: [0, 0.5] },
+    { clip: 'b', prop: 'fade', value: [0.5, 0] },
+    { clip: 'b', prop: 'fadeCurve', value: [0.5, 0] },
+  ]);
+  assert.deepEqual(rampCurveEdits(bare, { in: 0, out: 0 }), [], 'straightening a bare overlap writes nothing');
+  /* dragging the length alone writes fades only: the curves are left where they are */
+  for (const edit of rampFadeEdits(cf, 'out', 3200, 0)) assert.equal(edit.prop, 'fade');
+  /* the menu: S sets both alike, a single curve shapes one ramp only */
+  assert.deepEqual(menuTensions('out', 'smooth'), { in: 0.5, out: 0.5 });
+  assert.deepEqual(menuTensions('out', 'single'), { in: 0, out: 0.5 });
+  assert.deepEqual(menuTensions('in', 'single'), { in: 0.5, out: 0 });
+});
+
+test('the overlay reads the curve it is handed: it asks no fade rule of its own, and maps no tension', () => {
+  const src = readFileSync(new URL('../components/CrossfadeOverlay.tsx', import.meta.url), 'utf8');
+  assert.ok(!/effectiveFades|autoCrossfadeFades|fadeKnots/.test(src), 'no fade rule of its own');
+  assert.ok(!/\bfadeRamp\b/.test(src), 'the tension → gain mapping lives in the lib, not the overlay');
+  assert.ok(/rampPointsOf/.test(src) && /rampDotOf/.test(src), 'it draws what the lib works out');
 });

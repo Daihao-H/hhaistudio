@@ -310,6 +310,15 @@ export const UNDO_AUDIT: readonly UndoAuditEntry[] = [
     evidence: CASE,
   },
 
+  {
+    id: 'TR-6', category: 'transitions', kind: 'roundtrip',
+    operation: '曲线张力（拖圆点、右键平滑曲线/单曲线、双击复位）',
+    producer: 'CrossfadeOverlay 的圆点 → lib/crossfade-view rampCurveEdits → edit（一次拖动一个 op）',
+    undo: '字段差异（own 条目的 curve；fade 不动，解链后两边可不同）',
+    protection: '值域 −1…1、没有 fade 就拒绝；解链允许不互补，校验不替人修成互补',
+    evidence: CASE,
+  },
+
   /* ── 落位 ─────────────────────────────────────────────────────────────── */
   {
     id: 'PL-1', category: 'placement', kind: 'roundtrip',

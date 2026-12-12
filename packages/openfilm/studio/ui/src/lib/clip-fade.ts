@@ -9,7 +9,7 @@
  * Pure: the timeline draws a drag's fade from here while the hand is still on the handle, and writes it on release.
  */
 import type { Op } from '../api.ts';
-import { clipFade } from '../../../../src/film-doc.mjs';
+import { clipFade, clipFadeCurve } from '../../../../src/film-doc.mjs';
 
 /** In and out, in ms. */
 export type FadeMs = readonly [number, number];
@@ -19,6 +19,12 @@ export type FadeEdge = 'in' | 'out';
 export function authoredFadeMsOf(clip: { overrides?: readonly unknown[] } | null | undefined): FadeMs | null {
   const fade = clipFade(clip);
   return fade ? [Math.round(fade[0] * 1000), Math.round(fade[1] * 1000)] : null;
+}
+
+/** A clip's authored fade tensions `[in, out]` (−1…1), or null when it shaped none. */
+export function authoredCurveOf(clip: { overrides?: readonly unknown[] } | null | undefined): [number, number] | null {
+  const curve = clipFadeCurve(clip);
+  return curve ? [curve[0], curve[1]] : null;
 }
 
 /** A clip's fades in ms (`[0, 0]` without any), from its film.html row. */

@@ -210,7 +210,7 @@ import { KeyframeTrack } from './KeyframeTrack';
 import { ClipCurveOverlay } from './ClipCurveOverlay';
 import { CrossfadeOverlay } from './CrossfadeOverlay';
 import { CURVE_EDIT_TRACK_H, clipCurveChannel } from '@/lib/clip-curve';
-import { bandFadeEdits, bandMsAt, rampFadeEdits, rampMsAt, type RampEdge, type TrackCrossfade } from '@/lib/crossfade-view';
+import { bandFadeEdits, bandMsAt, draggedTensions, menuTensions, rampCurveEdits, rampFadeEdits, rampMsAt, type RampEdge, type RampTensions, type TrackCrossfade } from '@/lib/crossfade-view';
 import { volumeCurveEdit } from '@/lib/volume-curve-overlay';
 import { MarkerGlyph } from './TimelineMarkers';
 import { RecordButton, type RecordButtonProps } from './RecordButton';
@@ -4148,6 +4148,71 @@ const headElements = React.useMemo(() => new Map<string, { pose: string; node: R
     window.addEventListener('pointercancel', up);
   }, [onEditOps, fps, dropMsAtClientX]);
 
+  /* ── the tension of the ramps: the dot at each ramp's middle (lib/crossfade-view, CrossfadeOverlay) ── */
+  /** The dot in hand: which crossfade, and the tensions both ramps show while it is dragged. */
+  const [curveDrag, setCurveDrag] = React.useState<{ key: string; tensions: RampTensions } | null>(null);
+  /** A tension dot's context menu: the two curves it offers (lib/crossfade-view `menuTensions`). */
+  const [curveMenu, setCurveMenu] = React.useState<{ x: number; y: number; crossfade: TrackCrossfade; edge: FadeEdge } | null>(null);
+  /** One tension write, as one edit and one undo step. */
+  const writeTensions = React.useCallback((crossfade: TrackCrossfade, tensions: RampTensions) => {
+    if (!onEditOps) return;
+    const edits = rampCurveEdits(crossfade, tensions);
+    if (!edits.length) return;
+    void onEditOps([{ op: 'props', edits }], 'history.stepFade').then((err) => { if (err) setDropError(err); });
+  }, [onEditOps]);
+  /**
+   * A tension dot pressed: dragged up and down it shapes its ramp — the dot is where that ramp sits at the overlap's
+   * middle, so dragging it to a gain is a tension (`draggedTensions`). With the two tensions equal the sides are linked
+   * and both take the drag (the pair stays complementary); ⇧ drags the crossing's level instead, ⌃ unlinks the pair so
+   * that one ramp alone is shaped (the ramps are then dashed). ⌥-click, and a double click, straightens both.
+   */
+  const startCrossfadeCurve = React.useCallback((e: React.PointerEvent, crossfade: TrackCrossfade, edge: FadeEdge) => {
+    e.stopPropagation();
+    if (e.button !== 0 || !onEditOps) return;
+    e.preventDefault();
+    if (e.altKey) { writeTensions(crossfade, { in: 0, out: 0 }); return; }
+    const rect = (e.currentTarget as HTMLElement).closest('[data-crossfade-overlay]')?.getBoundingClientRect();
+    if (!rect || !(rect.height > 0)) return;
+    const gainAt = (y: number) => Math.max(0, Math.min(1, 1 - (y - rect.top) / rect.height));
+    const tensionsAt = (ev: PointerEvent) => draggedTensions(crossfade, edge, gainAt(ev.clientY), {
+      shift: ev.shiftKey, unlink: ev.ctrlKey || ev.metaKey,
+    });
+    let moved = false;
+    let last: PointerEvent | null = null;
+    const move = (ev: PointerEvent) => {
+      if (!moved && Math.abs(ev.clientY - e.clientY) < 2) return;
+      moved = true;
+      last = ev;
+      setCurveDrag({ key: crossfade.key, tensions: tensionsAt(ev) });
+    };
+    const up = () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      window.removeEventListener('pointercancel', up);
+      setCurveDrag(null);
+      if (!moved || !last) return;
+      writeTensions(crossfade, tensionsAt(last));
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+    window.addEventListener('pointercancel', up);
+  }, [onEditOps, writeTensions]);
+  const openCurveMenu = React.useCallback((event: React.MouseEvent, crossfade: TrackCrossfade, edge: FadeEdge) => {
+    setCurveMenu({ x: event.clientX, y: event.clientY, crossfade, edge });
+  }, []);
+  const curveMenuItems = React.useMemo((): ContextMenuEntry[] => (curveMenu ? [
+    {
+      id: 'crossfade-smooth',
+      label: t('timeline.crossfadeSmooth'),
+      onSelect: () => writeTensions(curveMenu.crossfade, menuTensions(curveMenu.edge, 'smooth')),
+    },
+    {
+      id: 'crossfade-single',
+      label: t('timeline.crossfadeSingle'),
+      onSelect: () => writeTensions(curveMenu.crossfade, menuTensions(curveMenu.edge, 'single')),
+    },
+  ] : []), [curveMenu, t, writeTensions]);
+
   /* ── volume: the line across the sound of the clip under the pointer, dragged up or down (lib/clip-volume) ── */
   /**
    * The volume line in hand: whose, at what volume, and where along the clip the hand is (px), for its label; `group`
@@ -5167,13 +5232,20 @@ const headElements = React.useMemo(() => new Map<string, { pose: string; node: R
         {near && !track.folded && !track.locked && !liftingHere && pxPerMs > 0 ? (
           <CrossfadeOverlay
             crossfades={(crossfades ?? []).filter((crossfade) => track.blocks.some((b) => b.clipId === crossfade.on)).map((crossfade) => {
-              if (!rampDrag || rampDrag.key !== crossfade.key) return crossfade;
-              if (rampDrag.edge === 'both') {
-                return { ...crossfade, aOutMs: rampDrag.ms, outMs: rampDrag.ms, bInMs: rampDrag.ms, inMs: rampDrag.ms };
+              let shown = crossfade;
+              if (rampDrag && rampDrag.key === crossfade.key) {
+                shown = rampDrag.edge === 'both'
+                  ? { ...shown, aOutMs: rampDrag.ms, outMs: rampDrag.ms, bInMs: rampDrag.ms, inMs: rampDrag.ms }
+                  : rampDrag.edge === 'out'
+                    ? { ...shown, aOutMs: rampDrag.ms, outMs: rampDrag.ms }
+                    : { ...shown, bInMs: rampDrag.ms, inMs: rampDrag.ms };
               }
-              return rampDrag.edge === 'out'
-                ? { ...crossfade, aOutMs: rampDrag.ms, outMs: rampDrag.ms }
-                : { ...crossfade, bInMs: rampDrag.ms, inMs: rampDrag.ms };
+              /* the dot in hand: what the drag would write, shown before it is written */
+              if (curveDrag && curveDrag.key === crossfade.key) {
+                const { in: tiIn, out: tiOut } = curveDrag.tensions;
+                shown = { ...shown, curve: [tiIn, tiOut], aCurve: [shown.aCurve[0], tiOut], bCurve: [tiIn, shown.bCurve[1]] };
+              }
+              return shown;
             })}
             pxPerMs={pxPerMs}
             width={trackPx}
@@ -5182,6 +5254,10 @@ const headElements = React.useMemo(() => new Map<string, { pose: string; node: R
             toPx={thumbWindow.to}
             markedKeys={transitionKeys}
             onRampDown={mode === 'select' ? startCrossfadeRamp : undefined}
+            onCurveDown={mode === 'select' && onEditOps ? startCrossfadeCurve : undefined}
+            onCurveMenu={mode === 'select' && onEditOps ? openCurveMenu : undefined}
+            onCurveReset={(crossfade) => writeTensions(crossfade, { in: 0, out: 0 })}
+            unlinkedLabel={t('timeline.crossfadeUnlinked')}
           />
         ) : null}
         {/* the gap picked on this track (on its first row): ⌫ closes it, its menu works on it; nothing is drawn, only its
@@ -6529,6 +6605,10 @@ const headElements = React.useMemo(() => new Map<string, { pose: string; node: R
         <ContextMenu x={menu.x} y={menu.y} items={menuItems} onClose={closeMenu} />
       ) : null}
       {rulerMenuAt ? <ContextMenu x={rulerMenuAt.x} y={rulerMenuAt.y} items={rulerMenuAt.items} onClose={() => setRulerMenuAt(null)} /> : null}
+      {/* a tension dot's two curves: smooth (both sides) or one side only */}
+      {curveMenu && curveMenuItems.length ? (
+        <ContextMenu x={curveMenu.x} y={curveMenu.y} items={curveMenuItems} onClose={() => setCurveMenu(null)} />
+      ) : null}
       {/* the clip disc, over the point of the clip the press was at; the view moving re-asks where that is */}
       {disc && discValues ? (
         <ClipDisc

@@ -76,7 +76,7 @@ import {
   planCutRange,
 } from '@/lib/timeline-edit';
 import { readTimelinePrefs, switchesOf } from '@/lib/timeline-prefs';
-import { authoredFadeMsOf, type FadeMs } from '@/lib/clip-fade';
+import { authoredCurveOf, authoredFadeMsOf, type FadeMs } from '@/lib/clip-fade';
 import { crossfadeFactsOf, type CrossfadeFacts } from '@/lib/crossfade-place';
 import { trackCrossfades } from '@/lib/crossfade-view';
 import { hasSoundToDetach, hasVolume, volumeEdit, volumeOf } from '@/lib/clip-volume';
@@ -1575,6 +1575,11 @@ export function ProjectView({ projectId, onProject, onLeave }: {
   const clipFades = React.useMemo(() => new Map<string, FadeMs>((film.film?.tracks ?? []).flatMap((tr) => tr.clips.flatMap((c) => {
     const fade = authoredFadeMsOf(c);
     return fade ? [[c.id, fade] as const] : [];
+  }))), [film.film]);
+  /* each clip's authored fade curve, beside its fades: the timeline draws the ramps with it (lib/crossfade-view) */
+  const clipCurves = React.useMemo(() => new Map<string, readonly [number, number]>((film.film?.tracks ?? []).flatMap((tr) => tr.clips.flatMap((c) => {
+    const curve = authoredCurveOf(c);
+    return curve ? [[c.id, curve] as const] : [];
   }))), [film.film]);
   /** What a transition's plan needs of each clip: picture or sound, its fades, whether it is the white page. */
   const clipFacts = React.useMemo(() => {
@@ -5310,7 +5315,8 @@ export function ProjectView({ projectId, onProject, onLeave }: {
       })),
     })),
     clipFades,
-  ), [shownTracks, clipFades, mediaTrouble]);
+    clipCurves,
+  ), [shownTracks, clipFades, clipCurves, mediaTrouble]);
   /** The file of a clip under the playhead that is gone (on a track that is seen), for the viewer to say. */
   const missingHere = React.useMemo(() => {
     if (!mediaTrouble.size) return null;

@@ -699,6 +699,13 @@ cases['TL-28'] = {
     roundtrip(film, [{ op: 'props', edits: [{ clip: 'p', prop: 'overrides', value: withText(base, '#title', undefined, 'New') as never }] }]);
   },
 };
+cases['TR-6'] = {
+  kind: 'roundtrip',
+  run: () => roundtrip(timelineBase, [{ op: 'props', edits: [
+    { clip: 'a', prop: 'fade', value: [0.5, 0] },
+    { clip: 'a', prop: 'fadeCurve', value: [0.5, -0.25] },
+  ] }]),
+};
 cases['TL-29'] = {
   kind: 'roundtrip',
   run: () => roundtrip(timelineBase, [{ op: 'props', edits: [{ clip: 'a', prop: 'src', value: 'shot-2.mp4' }] }]),

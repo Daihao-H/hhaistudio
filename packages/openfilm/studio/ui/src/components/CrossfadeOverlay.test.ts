@@ -29,8 +29,25 @@ test('the overlay takes no press but on its ramp handles and a narrow overlap’
   assert.match(source, /down\(event, crossfade, 'both'\)/);
 });
 
-test('the timeline mounts it on each row, after the transition marks and before the track overlay', () => {
-  assert.match(timeline, /import \{ CrossfadeOverlay \} from '\.\/CrossfadeOverlay';/);
+test('a tension dot sits at each ramp’s middle: it reads the curve, takes the drag, and marks an unlinked pair', () => {
+  /* the shape is the curve's, not the overlay's own: the ramps are the points the lib works out */
+  assert.match(source, /rampPointsOf\(crossfade, edge\)/);
+  assert.match(source, /rampDotOf\(crossfade, edge\)/);
+  assert.match(source, /data-crossfade-dot=\{edge\}/);
+  assert.match(source, /data-crossfade-dot=\{edge\}[\s\S]{0,400}pointer-events-auto/);
+  /* ⌃ unlinked: the pair's two tensions differ, and the drawing says so */
+  assert.match(source, /crossfade\.curve\[0\] !== crossfade\.curve\[1\]/);
+  assert.match(source, /data-crossfade-dot-unlinked=\{unlinked \? '1' : undefined\}/);
+  /* the drag, the menu, and a double click back to straight ramps */
+  assert.match(source, /onPointerDown=\{\(event\) => dotDown\(event, crossfade, edge\)\}/);
+  assert.match(source, /onContextMenu=/);
+  assert.match(source, /onDoubleClick=\{\(\) => onCurveReset\?\.\(crossfade, edge\)\}/);
+  /* it is mounted only in the select tool, and only when edits are possible */
+  assert.match(timeline, /onCurveDown=\{mode === 'select' && onEditOps \? startCrossfadeCurve : undefined\}/);
+  assert.match(timeline, /onCurveReset=\{\(crossfade\) => writeTensions\(crossfade, \{ in: 0, out: 0 \}\)\}/);
+});
+
+test('the timeline mounts it on each row, after the transition marks and before the track overlay', () => {  assert.match(timeline, /import \{ CrossfadeOverlay \} from '\.\/CrossfadeOverlay';/);
   assert.match(timeline, /crossfades\?: readonly TrackCrossfade\[\];/);
   assert.match(timeline, /near && !track\.folded && !track\.locked && !liftingHere && pxPerMs > 0/);
   assert.match(timeline, /crossfades=\{\(crossfades \?\? \[\]\)\.filter\(\(crossfade\) => track\.blocks\.some\(\(b\) => b\.clipId === crossfade\.on\)\)/);

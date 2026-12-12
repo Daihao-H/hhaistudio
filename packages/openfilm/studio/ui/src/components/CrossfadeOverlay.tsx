@@ -3,23 +3,29 @@
  * overlap (the outgoing clip's fade-out, the incoming clip's fade-in) and a faint band for the overlap itself.
  *
  * The root takes no press at all, so move, trim, fade dots, volume, transitions and the pen keep every hit they had.
- * The only things that do take one are the two small hot squares at the ends of the ramps (`data-crossfade-handle`),
- * and only while `onRampDown` is given (select tool, an editable film): dragging one writes both clips' fades
- * (lib/crossfade-view `rampFadeEdits`). An overlap too narrow for the two squares gets one hand over the whole band
- * instead (`data-crossfade-band-handle`), a few px in from the clips' trim edges so those keep their press; dragging
- * it sets both sides together (`bandFadeEdits`). The ramps are sized by the effective fades (lib/crossfade-view): an
- * authored fade stacked on the overlap shows as the longer ramp the runtime really plays, not as the bare overlap.
+ * The things that do take one are the two small hot squares at the ends of the ramps (`data-crossfade-handle`), the
+ * tension dot at each ramp's middle (`data-crossfade-dot`, dragged up and down to shape it), and only while the
+ * matching callback is given (select tool, an editable film): dragging a hand writes both clips' fades
+ * (lib/crossfade-view `rampFadeEdits`), dragging a dot their curves (`rampCurveEdits`). An overlap too narrow for the
+ * two squares gets one hand over the whole band instead (`data-crossfade-band-handle`), a few px in from the clips'
+ * trim edges so those keep their press; dragging it sets both sides together (`bandFadeEdits`). The ramps are the
+ * points `trackCrossfades`' curve works out (lib/crossfade-view `rampPointsOf`): an authored fade stacked on the
+ * overlap shows as the longer ramp the runtime really plays, not as the bare overlap. A pair whose two tensions
+ * differ is drawn dashed — the ramps no longer complement each other (⌃ unlinked them).
  */
-import { rampBandOf, rampHandlesOf, type RampEdge, type TrackCrossfade } from '@/lib/crossfade-view';
+import { rampBandOf, rampDotOf, rampHandlesOf, rampPointsOf, type RampEdge, type TrackCrossfade } from '@/lib/crossfade-view';
+import type { FadeEdge } from '@/lib/clip-fade';
 
 /** A ramp handle's hit square (px) and how far its centre sits in from the top or bottom of the row. */
 const HANDLE_PX = 12;
 const HANDLE_INSET = 5;
 /** A band hand's vertical inset (px): the row's top and bottom edges stay the clips' own. */
 const BAND_INSET = 4;
+/** A tension dot's diameter (px). */
+const DOT_PX = 9;
 
 export function CrossfadeOverlay({
-  crossfades, pxPerMs, width, height, fromPx, toPx, markedKeys, onRampDown,
+  crossfades, pxPerMs, width, height, fromPx, toPx, markedKeys, onRampDown, onCurveDown, onCurveMenu, onCurveReset, unlinkedLabel,
 }: {
   /** The crossfades drawn on this row (already narrowed to its clips). */
   crossfades: readonly TrackCrossfade[];
@@ -35,6 +41,14 @@ export function CrossfadeOverlay({
   markedKeys?: ReadonlySet<string>;
   /** A ramp handle pressed; absent: the overlay is display only (no handles at all). */
   onRampDown?: (event: React.PointerEvent, crossfade: TrackCrossfade, edge: RampEdge) => void;
+  /** A tension dot (at a ramp's middle) pressed; absent: no dots. */
+  onCurveDown?: (event: React.PointerEvent, crossfade: TrackCrossfade, edge: FadeEdge) => void;
+  /** A tension dot's context menu; absent: no menu. */
+  onCurveMenu?: (event: React.MouseEvent, crossfade: TrackCrossfade, edge: FadeEdge) => void;
+  /** A tension dot double-clicked (or ⌥-clicked): back to straight ramps. */
+  onCurveReset?: (crossfade: TrackCrossfade, edge: FadeEdge) => void;
+  /** What a pair whose two tensions differ says: the ramps no longer complement each other (⌃ unlinks them). */
+  unlinkedLabel?: string;
 }) {
   if (!(pxPerMs > 0) || !(height > 0) || !crossfades.length) return null;
   const shown = crossfades.filter((crossfade) => {
@@ -44,6 +58,14 @@ export function CrossfadeOverlay({
   });
   if (!shown.length) return null;
   const down = onRampDown;
+  const dotDown = onCurveDown;
+  /** A ramp's path across the overlap, read from the curve `trackCrossfades` hands over: the overlay maps it, nothing more. */
+  const pathOf = (crossfade: TrackCrossfade, edge: FadeEdge, left: number, right: number): string => {
+    const pts = rampPointsOf(crossfade, edge);
+    const top = (1 - Math.min(1, crossfade.fadeMs / Math.max(1, edge === 'out' ? crossfade.outMs : crossfade.inMs))) * height;
+    if (!pts) return edge === 'out' ? `M${left} ${top} L${right} ${height}` : `M${left} ${height} L${right} ${top}`;
+    return pts.map(({ t, gain }, i) => `${i ? 'L' : 'M'}${left + t * (right - left)} ${(1 - gain) * height}`).join(' ');
+  };
   return (
     <div data-crossfade-overlay="" className="pointer-events-none absolute inset-0 z-[14]">
       <svg
@@ -55,11 +77,10 @@ export function CrossfadeOverlay({
         {shown.map((crossfade) => {
           const left = Math.round(crossfade.startMs * pxPerMs);
           const right = Math.max(left + 1, Math.round(crossfade.endMs * pxPerMs));
-          /* where each ramp sits at the overlap's start and end, by the fade the clip really plays */
-          const outTop = (1 - Math.min(1, crossfade.fadeMs / Math.max(1, crossfade.outMs))) * height;
-          const inTop = (1 - Math.min(1, crossfade.fadeMs / Math.max(1, crossfade.inMs))) * height;
+          /* the two tensions differ: ⌃ unlinked the pair, and the ramps are no longer complements */
+          const unlinked = crossfade.curve[0] !== crossfade.curve[1];
           return (
-            <g key={crossfade.key}>
+            <g key={crossfade.key} data-crossfade-unlinked={unlinked ? '1' : undefined}>
               {/* the overlap: the part both clips play at once */}
               <rect
                 data-crossfade-band=""
@@ -68,14 +89,16 @@ export function CrossfadeOverlay({
               />
               <path
                 data-crossfade-ramp="out"
-                d={`M${left} ${outTop} L${right} ${height}`}
+                d={pathOf(crossfade, 'out', left, right)}
                 fill="none" stroke="var(--accent)" strokeOpacity="0.7" strokeWidth="1.5"
+                strokeDasharray={unlinked ? '3 3' : undefined}
                 vectorEffect="non-scaling-stroke"
               />
               <path
                 data-crossfade-ramp="in"
-                d={`M${left} ${height} L${right} ${inTop}`}
+                d={pathOf(crossfade, 'in', left, right)}
                 fill="none" stroke="var(--accent)" strokeOpacity="0.7" strokeWidth="1.5"
+                strokeDasharray={unlinked ? '3 3' : undefined}
                 vectorEffect="non-scaling-stroke"
               />
             </g>
@@ -118,6 +141,29 @@ export function CrossfadeOverlay({
           />
         )] : [];
       }) : null}
+      {/* the tension dots at the ramps' middles: dragged up and down they shape the ramps (one dot per side, linked
+          while the two tensions agree); right-click opens the curve menu, a double click (or ⌥-click) straightens them */}
+      {dotDown ? shown.flatMap((crossfade) => (['out', 'in'] as const).flatMap((edge) => {
+        const dot = rampDotOf(crossfade, edge);
+        if (!dot) return [];
+        const marked = markedKeys?.has(crossfade.key);
+        if (marked) return [];
+        const unlinked = crossfade.curve[0] !== crossfade.curve[1];
+        const x = (crossfade.startMs + (crossfade.endMs - crossfade.startMs) * dot.t) * pxPerMs;
+        return [(
+          <span key={`${crossfade.key}:dot:${edge}`} role="presentation"
+            data-crossfade-dot={edge}
+            data-crossfade-dot-unlinked={unlinked ? '1' : undefined}
+            title={unlinked ? unlinkedLabel : undefined}
+            aria-label={unlinked ? unlinkedLabel : undefined}
+            className="pointer-events-auto absolute z-[2] -translate-x-1/2 -translate-y-1/2 cursor-ns-resize rounded-full border border-[var(--accent)] bg-[var(--background)] hover:bg-[var(--accent)]/30"
+            style={{ left: x, top: (1 - dot.gain) * height, width: DOT_PX, height: DOT_PX }}
+            onPointerDown={(event) => dotDown(event, crossfade, edge)}
+            onDoubleClick={() => onCurveReset?.(crossfade, edge)}
+            onContextMenu={(event) => { event.preventDefault(); event.stopPropagation(); onCurveMenu?.(event, crossfade, edge); }}
+          />
+        )];
+      })) : null}
     </div>
   );
 }
