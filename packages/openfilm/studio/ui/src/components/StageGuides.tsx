@@ -10,8 +10,12 @@
  * the title safe area is 90% of the picture, the action safe area 93%.
  *
  * Their ink is the theme's (`--guide-thirds`, `--guide-action`, `--guide-title` in globals.css): dark lines in the light
- * theme, where a film is often brighter than the panel, and bright ones in dark and Cyber Purple. Which guides are drawn
- * is the person's choice and on by default (lib/guide-prefs).
+ * theme, where a film is often brighter than the panel, and bright ones in dark and Cyber Purple. The title safe area is
+ * the heavier line of the two — 2px against the action safe area's 1px — and both carry a 1px halo of the opposite ink
+ * (`--guide-halo`): a white line over white footage, or a dark one over a night shot, still reads as a line. The ink is
+ * marked `!` because globals.css gives every element `border-color: var(--border)` outside the utilities layer: without
+ * it the two areas were drawn in that 8%-opaque hairline, whatever their own colours said. Which guides are drawn is
+ * the person's choice and on by default (lib/guide-prefs).
  */
 import type { GuideSet } from '@/lib/guide-prefs';
 
@@ -31,10 +35,18 @@ export function StageGuides({ title = false, action = false, thirds = false }: P
       className="pointer-events-none absolute inset-0 z-[3]"
     >
       {action ? (
-        <div data-guide="action" className="absolute rounded-[2px] border border-[var(--guide-action)]" style={{ inset: ACTION_INSET }} />
+        <div
+          data-guide="action"
+          className="absolute rounded-[2px] border !border-[var(--guide-action)]"
+          style={{ inset: ACTION_INSET, boxShadow: '0 0 0 1px var(--guide-halo)' }}
+        />
       ) : null}
       {title ? (
-        <div data-guide="title" className="absolute rounded-[2px] border border-[var(--guide-title)]" style={{ inset: TITLE_INSET }} />
+        <div
+          data-guide="title"
+          className="absolute rounded-[2px] border-2 !border-[var(--guide-title)]"
+          style={{ inset: TITLE_INSET, boxShadow: '0 0 0 1px var(--guide-halo)' }}
+        />
       ) : null}
       {thirds ? (
         <>

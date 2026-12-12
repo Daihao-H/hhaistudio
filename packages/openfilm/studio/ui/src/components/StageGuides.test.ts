@@ -81,11 +81,17 @@ test('the viewer opens with the guides on: they are the pref, not a fixed empty 
 test('the guides\' ink is the theme\'s, in light and in dark and Cyber Purple, and reads over footage', async () => {
   const { StageGuides } = await guides();
   const markup = renderToStaticMarkup(React.createElement(StageGuides, { title: true, action: true, thirds: true }));
-  /* each guide takes its color from the theme, never a fixed white that a light theme's bright picture swallows */
-  assert.match(markup, /border-\[var\(--guide-title\)\]/);
-  assert.match(markup, /border-\[var\(--guide-action\)\]/);
+  /* each guide takes its color from the theme, never a fixed white that a light theme's bright picture swallows; the
+     two safe areas' ink is marked `!`, because globals.css paints every element's border `var(--border)` outside the
+     utilities layer and without the mark they were drawn in that hairline instead of their own colour */
+  assert.match(markup, /!border-\[var\(--guide-title\)\]/);
+  assert.match(markup, /!border-\[var\(--guide-action\)\]/);
   assert.equal((markup.match(/bg-\[var\(--guide-thirds\)\]/g) ?? []).length, 4);
   assert.doesNotMatch(markup, /(?:border|bg)-white\//, 'no guide is a fixed white any more');
+  /* the two safe areas carry a halo of the opposite ink, and the title area is the heavier line of the two */
+  assert.equal((markup.match(/0 0 0 1px var\(--guide-halo\)/g) ?? []).length, 2, 'both safe areas carry the halo');
+  assert.match(markup, /data-guide="title"[^>]*border-2/, 'the title safe area is the heavier line');
+  assert.match(markup, /data-guide="action" class="[^"]* border !border-\[var\(--guide-action\)\]"/, 'the action safe area is a 1px line');
 
   const css = readFileSync(new URL('../globals.css', import.meta.url), 'utf8');
   /* each palette's block, from its own title to its closing brace (the selectors are shared lines, the titles are not) */
@@ -105,6 +111,12 @@ test('the guides\' ink is the theme\'s, in light and in dark and Cyber Purple, a
       assert.ok(ink, `${name} is stated in the ${theme} theme`);
       assert.ok(Number(ink[1].split(',')[3]) >= 0.6, `${name} is at least 60% opaque in the ${theme} theme (it was 40-70% white)`);
     }
+    /* the halo the two safe areas are drawn with: it is stated per theme so the lines read on either exposure */
+    assert.match(block, /--guide-halo: rgba\(/, `--guide-halo is stated in the ${theme} theme`);
+    /* the hierarchy holds: the title safe area is the more definite of the two, never the same weight */
+    const alphaOf = (name: string) => Number(new RegExp(`${name}: rgba\\(([^)]+)\\)`).exec(block)![1].split(',')[3]);
+    assert.ok(alphaOf('--guide-title') > alphaOf('--guide-action'), `the title area reads stronger than the action area in the ${theme} theme`);
+    assert.ok(alphaOf('--guide-action') > alphaOf('--guide-thirds'), `the action area reads stronger than the thirds in the ${theme} theme`);
   }
   assert.match(themes.light, /--guide-title: rgba\(8, 10, 16,/, 'the light theme draws dark lines on a bright picture');
   assert.match(themes.dark, /--guide-title: rgba\(255, 255, 255,/, 'the dark theme draws bright ones');
