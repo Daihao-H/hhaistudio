@@ -4,7 +4,7 @@
  * (which shows the change at once, before the server has written it) apply, so the two never disagree. Pure: no file,
  * no clock, nothing but the film's value.
  */
-import { FILM_FILE, clipFade, clipIdFor, clipKind, clipSpeed, kindOf, validFxPresets } from '../../src/film-doc.mjs';
+import { FILM_FILE, clipFade, clipFadeCurve, clipIdFor, clipKind, clipSpeed, kindOf, validFxPresets } from '../../src/film-doc.mjs';
 import { checkVolumeCurve, volumeCurveWindow } from '../../src/volume-curve.mjs';
 import { MOTION_PROPS, animationsOf, motionName, readMotion, readMotionOff, readMotionOffEntries, shiftMotion, withAnimations, withMotionOff, writeMotion } from '../../src/clip-motion.mjs';
 import { plainTrack } from './track-layout.mjs';
@@ -99,7 +99,7 @@ function applyTrackLayout(value, { at, from, to }) {
 }
 
 /** Fields a person sets from Studio, by kind of clip (the rest of a clip is the agent's to write). */
-const SETTABLE = new Set(['at', 'time', 'box', 'size', 'volume', 'volumeCurve', 'speed', 'overrides', 'src', 'attrs']);
+const SETTABLE = new Set(['at', 'time', 'box', 'size', 'volume', 'volumeCurve', 'speed', 'overrides', 'src', 'attrs', 'fadeCurve']);
 
 /** @param {FilmValue} value @param {Op[]} ops */
 export function applyOps(value, ops) {
@@ -113,6 +113,8 @@ export function applyOps(value, ops) {
         const { clip } = find(value, op.clip);
         /* the volume curve is checked and rounded as the file's own reading checks it (null: back to the constant) */
         if (op.field === 'volumeCurve') { setField(clip, 'volumeCurve', /** @type {PropValue} */ (op.value ?? null)); break; }
+        /* a fade curve rides in the clip's own entry of its overrides, beside the fade it shapes */
+        if (op.field === 'fadeCurve') { setField(clip, 'fadeCurve', /** @type {PropValue} */ (op.value ?? null)); break; }
         if (op.value === undefined || op.value === null) delete clip[op.field];
         else clip[op.field] = op.value;
         break;
@@ -297,12 +299,18 @@ export function applyOps(value, ops) {
   return value;
 }
 
-/** A clip cut in two: its fade in stays with the left half, its fade out goes with the right. */
+/** A clip cut in two: its fade in stays with the left half, its fade out goes with the right, and so does the tension of
+ *  each side (the other side takes 0, written only when the remaining side says something). */
 function splitFades(/** @type {Clip} */ left, /** @type {Clip} */ right) {
   const fade = clipFade(/** @type {{ overrides?: unknown[] }} */ (left));
   if (!fade) return;
+  const curve = clipFadeCurve(/** @type {{ overrides?: unknown[] }} */ (left)) ?? [0, 0];
   setField(left, 'fade', [fade[0], 0]);
   setField(right, 'fade', [0, fade[1]]);
+  if (curve[0] || curve[1]) {
+    setField(left, 'fadeCurve', [curve[0], 0]);
+    setField(right, 'fadeCurve', [0, curve[1]]);
+  }
 }
 
 /** A source-local volume curve cut in two: each half keeps the part of the curve its trim plays. */
@@ -510,15 +518,38 @@ function setField(/** @type {Clip} */ clip, /** @type {string} */ prop, /** @typ
     return;
   }
   if (prop === 'fade') {
-    /* the clip's own entry of its overrides (the one without `at`): first; null removes it, [0, 0] marks a hard overlap */
-    const list = Array.isArray(raw.overrides) ? /** @type {Record<string, unknown>[]} */ (raw.overrides).filter((o) => o?.at !== undefined) : [];
+    /* the clip's own entry of its overrides (the one without `at`): first; null removes it, [0, 0] marks a hard overlap.
+       Writing a fade keeps everything else the entry held — the curve that shapes it, and any field a later version
+       wrote that this one does not know — rather than rebuilding it from the fade alone. */
+    const list = Array.isArray(raw.overrides) ? [.../** @type {Record<string, unknown>[]} */ (raw.overrides)] : [];
     if (v !== null && !(Array.isArray(v) && v.length === 2 && v.every((x) => typeof x === 'number' && Number.isFinite(x) && x >= 0))) {
       throw new EditError('fade has to be [in, out]: seconds, 0 or more', 'invalid');
     }
     const fade = v === null ? null : [round(/** @type {number[]} */ (v)[0]), round(/** @type {number[]} */ (v)[1])];
-    if (fade) list.unshift({ fade });
+    const at = list.findIndex((o) => o?.at === undefined);
+    if (fade) {
+      const kept = at >= 0 ? Object.fromEntries(Object.entries(list[at]).filter(([k]) => k !== 'fade')) : {};
+      const entry = { fade, ...kept };
+      if (at >= 0) list[at] = entry;
+      else list.unshift(entry);
+    } else if (at >= 0) list.splice(at, 1);
     if (list.length) raw.overrides = list;
     else delete raw.overrides;
+    return;
+  }
+  if (prop === 'fadeCurve') {
+    /* the tensions of the clip's own fade, beside it in the same entry: null (or [0, 0], a straight ramp) takes the
+       key away — a curve is written only when it says something. With no fade to shape there is nothing to write. */
+    if (v !== null && !(Array.isArray(v) && v.length === 2 && v.every((x) => typeof x === 'number' && Number.isFinite(x) && x >= -1 && x <= 1))) {
+      throw new EditError('fadeCurve has to be [in, out] tensions from -1 to 1', 'invalid');
+    }
+    const list = Array.isArray(raw.overrides) ? [.../** @type {Record<string, unknown>[]} */ (raw.overrides)] : [];
+    const at = list.findIndex((o) => o?.at === undefined);
+    if (at < 0) throw new EditError('fadeCurve shapes the clip\'s fade: give it a fade first', 'invalid');
+    const curve = v === null ? null : [round(/** @type {number[]} */ (v)[0]), round(/** @type {number[]} */ (v)[1])];
+    const kept = Object.fromEntries(Object.entries(list[at]).filter(([k]) => k !== 'curve'));
+    list[at] = curve && (curve[0] || curve[1]) ? { ...kept, curve } : kept;
+    raw.overrides = list;
     return;
   }
   if (prop === 'link' || prop === 'props') {

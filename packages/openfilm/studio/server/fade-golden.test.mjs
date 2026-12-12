@@ -60,18 +60,18 @@ for (const { clips } of rows) {
   }
 }
 
-/** The gain a filter's aeval expression gives at stream second `t` (its only grammar: min, clip, t). */
-const evalFilter = (/** @type {{ in: number, out: number, length: number, skip: number }} */ fade, /** @type {number} */ t) => {
+/** The gain a filter's aeval expression gives at stream second `t` (its grammar: min, clip, pow, t). */
+const evalFilter = (/** @type {{ in: number, out: number, length: number, skip: number, curve?: number[] }} */ fade, /** @type {number} */ t) => {
   const text = fadeFilter(fade);
   if (!text) return 1;
   const clip = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
   const body = text.slice("aeval='val(ch)*clip(".length, -",0,1)':c=same".length);
-  return /** @type {Function} */ (Function('t', 'min', 'clip', `return clip(${body},0,1)`))(t, Math.min, clip);
+  return /** @type {Function} */ (Function('t', 'min', 'clip', 'pow', `return clip(${body},0,1)`))(t, Math.min, clip, Math.pow);
 };
 
 const round9 = (/** @type {number | null} */ v) => (v == null ? v : v.map((n) => Math.round(n * 1e9) / 1e9));
-const fades9 = (/** @type {Iterable<[string, number[] | null]>} */ entries) =>
-  [...entries].map(([id, fade]) => [id, round9(fade)]);
+const fades9 = (/** @type {Iterable<[string, { in: number, out: number } | number[] | null]>} */ entries) =>
+  [...entries].map(([id, fade]) => [id, fade == null ? null : round9(Array.isArray(fade) ? fade : [fade.in, fade.out])]);
 /** Fitted fades gather float noise (0.4 × 0.75): the moments and gains match to a billionth. */
 const assertKnots = (/** @type {number[][]} */ got, /** @type {number[][]} */ want, /** @type {string} */ what) => {
   assert.equal(got.length, want.length, `${what}: ${JSON.stringify(got)}`);
@@ -98,7 +98,7 @@ test('one fade rule: the preview, the export, the player and the filter string a
   /* 3. the export still leaves a hidden track out of crossfades (the probe shows it to draw it) */
   assert.deepEqual(effectiveFades([
     { at: 0, end: 4, hidden: false }, { at: 3, end: 7, hidden: false },
-  ]), [[0, 1], [1, 0]], 'shown, the same pair would crossfade');
+  ]).map((f) => f && [f.in, f.out]), [[0, 1], [1, 0]], 'shown, the same pair would crossfade');
   assert.deepEqual(effectiveFades([
     { at: 0, end: 4, hidden: true }, { at: 3, end: 7, hidden: true },
   ]), [null, null], 'hidden, it does not');
@@ -142,4 +142,34 @@ test('one fade rule: the preview, the export, the player and the filter string a
   assert.ok(Math.abs(fadeGain(0.3, 0.6, [0.3, 0.3]) - 1) < 1e-9);
   assert.ok(Math.abs(fadeGain(0.15, 0.6, [0.3, 0.3]) - 0.5) < 1e-9);
   assert.ok(Math.abs(fadeGain(0.45, 0.6, [0.3, 0.3]) - 0.5) < 1e-9);
+
+  /* 7. one curve, the four readings again: the document's, the export's, the player's knots, the filter string */
+  const curved = { in: 1, out: 0.5, length: 4, skip: 0, curve: [0.5, -0.5] };
+  assert.deepEqual(effectiveFades([{ at: 0, end: 4, fade: [1, 0.5], curve: [0.5, -0.5] }])[0],
+    { in: 1, out: 0.5, curve: [0.5, -0.5] }, 'the preview carries the curve');
+  const curveDoc = { stage: { w: 320, h: 180 }, tracks: [{ clips: [{ id: 'cv', src: 'cv.wav', overrides: [{ fade: [1, 0.5], curve: [0.5, -0.5] }] }] }] };
+  assert.deepEqual(exportFades(curveDoc, new Map([['cv', { at: 0, end: 4 }]])).get('cv'),
+    { in: 1, out: 0.5, curve: [0.5, -0.5] }, 'the export carries it too');
+  for (let t = 0; t <= 4; t += 4 / 16) {
+    const said = evalFilter(curved, t);
+    const gain = fadeGain(t, 4, [1, 0.5], [0.5, -0.5]);
+    assert.ok(Math.abs(said - gain) < 1e-12, `curved t ${t}: filter ${said} vs fadeGain ${gain}`);
+  }
+  const curveKnots = fadeKnots(0, 4, [1, 0.5], [0.5, -0.5]);
+  assert.deepEqual(fadeSteps(0, 4, [1, 0.5], [0.5, -0.5]), curveKnots, 'the player samples what film-doc samples');
+  assert.ok(curveKnots.length > 4, 'a shaped ramp is sampled between its corners');
+  /* every knot is the curve, and a straight reading between knots stays within the sampled steps of the gain */
+  for (const [u, g] of curveKnots) assert.ok(Math.abs(g - fadeGain(u, 4, [1, 0.5], [0.5, -0.5])) < 1e-12);
+  const between = (/** @type {number} */ t) => {
+    for (let i = 1; i < curveKnots.length; i++) {
+      const [u0, g0] = curveKnots[i - 1], [u1, g1] = curveKnots[i];
+      if (t <= u1) return g0 + ((g1 - g0) * (t - u0)) / Math.max(1e-12, u1 - u0);
+    }
+    return curveKnots.at(-1)[1];
+  };
+  for (let t = 0; t <= 4; t += 4 / 64) {
+    assert.ok(Math.abs(between(t) - fadeGain(t, 4, [1, 0.5], [0.5, -0.5])) < 4e-3, `curved reading at ${t}`);
+  }
+  assert.equal(fadeFilter(curved),
+    "aeval='val(ch)*clip(pow(clip(t/1,0,1),2)*(1-pow(clip((t-3.5)/0.5,0,1),0.5)),0,1)':c=same");
 });

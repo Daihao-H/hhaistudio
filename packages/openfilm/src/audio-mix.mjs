@@ -661,7 +661,9 @@ function buildSources(chain, inputs, problems) {
     const speed = typeof item.speed === 'number' && Number.isFinite(item.speed) && item.speed > 0 ? item.speed : 1;
     const rawFade = item.fade;
     const fade = isRecord(rawFade) && ['in', 'out', 'length', 'skip'].every((k) => typeof rawFade[k] === 'number' && Number.isFinite(rawFade[k]))
-      ? { in: rawFade.in, out: rawFade.out, length: rawFade.length, skip: rawFade.skip }
+      ? { in: rawFade.in, out: rawFade.out, length: rawFade.length, skip: rawFade.skip,
+        ...(Array.isArray(rawFade.curve) && rawFade.curve.length === 2 && rawFade.curve.every((v) => typeof v === 'number' && Number.isFinite(v))
+          ? { curve: /** @type {[number, number]} */ ([rawFade.curve[0], rawFade.curve[1]]) } : {}) }
       : undefined;
     const curveOffset = item.speedCurveOffset ?? 0;
     if (!Number.isFinite(curveOffset) || curveOffset < 0) {

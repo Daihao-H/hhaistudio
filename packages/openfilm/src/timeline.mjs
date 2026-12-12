@@ -2,7 +2,7 @@
 // in host.mjs); the file's own elements are the clips: an <iframe> a web page, a <video>, an <img> a still, an
 // <audio> a sound for the mix. Where each plays and sits is what film-doc.mjs reads in the file, the same reading
 // Studio plays and exports by; how each looks is the file's own CSS. Track 0, the first <section>, is on top.
-import { MEDIA_RATE_MAX, MEDIA_RATE_MIN, clipFade, clipSpan, clipTag, declarations, effectiveFades, fadeGain, filmHead, fittedFade, keyframeBlocks, kindOf, mediaPlays, originOf, parseFilm, pictureRect, readFilmFile, sourceAt, sourceOf, speedAt, speedCurvePlayback, srcHref } from './film-doc.mjs';
+import { MEDIA_RATE_MAX, MEDIA_RATE_MIN, clipFade, clipFadeCurve, clipSpan, clipTag, declarations, effectiveFades, fadeGain, filmHead, fittedFade, keyframeBlocks, kindOf, mediaPlays, originOf, parseFilm, pictureRect, readFilmFile, sourceAt, sourceOf, speedAt, speedCurvePlayback, srcHref } from './film-doc.mjs';
 import { paintList, restore, standsInFor } from './overrides.mjs';
 import { installEditApi, resolveAnim } from './edit-api.mjs';
 import { CAPTION_BASE_CSS, cueCss, cueLayout, cueNodes, readVtt, regionBox } from './captions.mjs';
@@ -296,7 +296,7 @@ function dress(c, row) {
  */
 function fadeAt(c, t) {
   c.fadeT = t;
-  const k = c.fade ? fadeGain(t - c.at, c.span.length, c.fade) : 1;
+  const k = c.fade ? fadeGain(t - c.at, c.span.length, c.fade, c.fadeCurve) : 1;
   if (k >= 1) { unfade(c); return; }
   /* an animated opacity is read as it is at this moment (the clip's animation already held at t) */
   if (c.base == null || c.moves) { unfade(c); c.base = Number(getComputedStyle(c.el).opacity); }
@@ -1242,9 +1242,11 @@ function settle(c, row, track, ti) {
       : { from: 0, to: 0, speed: 1, length: 0 };
   }
   c.end = c.at + c.span.length;
-  /* 它自己写的淡化；同轨重叠的自动淡化由 crossfades() 叠上去 */
+  /* 它自己写的淡化与曲线；同轨重叠的自动淡化由 crossfades() 叠上去（自动段的曲线恒为 [0, 0]） */
   c.ownFade = fittedFade(clipFade(row), c.span.length);
+  c.ownCurve = clipFadeCurve(row);
   c.fade = c.ownFade;
+  c.fadeCurve = c.ownCurve;
   /* a page that sets no size of its own is laid out at its clip's size, else the stage's. A sourced video's picture
      is a page, so it takes the page's size (read when the source opened), not the file's frame's */
   if (c.kind === 'page' || c.sourceFrame) { const own = c.own ?? row.size ?? stage; c.nw = own.w; c.nh = own.h; }
@@ -1279,12 +1281,16 @@ function crossfades() {
       /* 位移类转场写在素材自己的 style/animation 里（motion-cut-in/out-<name>，见 clip-presets 的 withCutMove） */
       const look = `${c.el?.getAttribute('class') ?? ''} ${c.el?.getAttribute('style') ?? ''}`;
       return {
-        at: c.at, end: c.end, fade: c.ownFade, motion: /\bmotion-cut-(in|out)-/.test(look),
+        at: c.at, end: c.end, fade: c.ownFade, curve: c.ownCurve, motion: /\bmotion-cut-(in|out)-/.test(look),
         hidden: c.hidden, disabled: c.disabled, missing: c.missing,
       };
     }));
     /* 隐藏、禁用、缺失的素材不参与，也不留下上一次算出的淡化（effectiveFades 给回它们自己写的淡化） */
-    list.forEach((c, i) => { c.fade = fades[i]; });
+    list.forEach((c, i) => {
+      const one = fades[i];
+      c.fade = one ? [one.in, one.out] : null;
+      c.fadeCurve = one ? one.curve : null;
+    });
   }
 }
 
@@ -1330,16 +1336,23 @@ function hear() {
         for (const part of parts) {
           const partFrom = span ? sourceAt(span, part.start - s.at, { src: s.src }, s.to) : s.from + (part.start - s.at) * s.speed;
           const partTo = span ? sourceAt(span, part.stop - s.at, { src: s.src }, s.to) : s.from + (part.stop - s.at) * s.speed;
-          const fade = s.fade ? [Math.max(0, s.fade[0] - (part.start - s.at)), Math.max(0, s.fade[1] - (end - part.stop))] : [0, 0];
-          if (c.fade && part.start === lo) fade[0] = Math.max(fade[0], c.fade[0]);
-          if (c.fade && part.stop === hi) fade[1] = Math.max(fade[1], c.fade[1]);
+          const innerFade = s.fade ? [Math.max(0, s.fade[0] - (part.start - s.at)), Math.max(0, s.fade[1] - (end - part.stop))] : [0, 0];
+          /* 每一侧取较大的那段淡化；形状跟着那一侧的曲线走（内层片段自己的，或外层片段的） */
+          const innerCurve = Array.isArray(s.curve) && s.curve.length === 2 ? s.curve : [0, 0];
+          const outerIn = c.fade && part.start === lo ? c.fade[0] : 0;
+          const outerOut = c.fade && part.stop === hi ? c.fade[1] : 0;
+          const fade = [Math.max(innerFade[0], outerIn), Math.max(innerFade[1], outerOut)];
+          const curve = [
+            outerIn >= innerFade[0] ? c.fadeCurve?.[0] ?? 0 : innerCurve[0],
+            outerOut >= innerFade[1] ? c.fadeCurve?.[1] ?? 0 : innerCurve[1],
+          ];
           /* 内层片段自己的曲线取代它自己的常量音量；外层（嵌套影片）片段的常量仍要乘上去，按 dB 平移就是相乘 */
           const volumeCurve = s.volumeCurve?.length
             ? s.volumeCurve.map((point) => ({ at: point.at, gainDb: point.gainDb + (c.volume === 1 ? 0 : 20 * Math.log10(c.volume)) }))
             : null;
           sounds.push({ clip: `${c.id}/${s.clip}`, src: s.src, at: c.at + (part.start - from), from: partFrom,
             to: partTo, volume: s.volume * c.volume, speed: (partTo - partFrom) / (part.stop - part.start), ...(fade[0] || fade[1] ? { fade } : {}),
-            ...(volumeCurve ? { volumeCurve } : {}),
+            ...(fade[0] || fade[1] ? { curve } : {}), ...(volumeCurve ? { volumeCurve } : {}),
             ...(s.audioFx?.length ? { audioFx: s.audioFx } : {}), ...channelOf(s) });
         }
       }
@@ -1355,7 +1368,7 @@ function hear() {
       } : {}),
       ...(c.span.speedCurve ? { speedCurve: c.span.speedCurve } : {}),
       ...(c.row.volumeCurve?.length ? { volumeCurve: c.row.volumeCurve } : {}),
-      ...(c.fade ? { fade: c.fade } : {}), ...(c.row.audioFx?.length ? { audioFx: c.row.audioFx } : {}), ...channelOf(c.row) });
+      ...(c.fade ? { fade: c.fade } : {}), ...(c.fadeCurve && (c.fadeCurve[0] || c.fadeCurve[1]) ? { curve: c.fadeCurve } : {}), ...(c.row.audioFx?.length ? { audioFx: c.row.audioFx } : {}), ...channelOf(c.row) });
   }
 }
 

@@ -190,6 +190,49 @@ test('fade: kept as the clip\'s own entry of its overrides, beside a page\'s ele
   assert.throws(() => applyOps(film(), [{ op: 'props', edits: [{ clip: 'v', prop: 'fade', value: [-1, 0] }] }]), EditError);
 });
 
+test('fadeCurve: rides beside its fade in the clip\'s own entry; a fade write keeps it, a curve write keeps the fade, removing the fade takes it, a split keeps each side', () => {
+  const shaped = () => applyOps(film(), [{ op: 'props', edits: [
+    { clip: 'v', prop: 'fade', value: [0.5, 0.5] },
+    { clip: 'v', prop: 'fadeCurve', value: [0.5, -0.25] },
+  ] }]);
+  const f = shaped();
+  assert.deepEqual(f.tracks[1].clips[0].overrides, [{ fade: [0.5, 0.5], curve: [0.5, -0.25] }]);
+  /* a length drag writes the fade alone: the curve that shapes it stays */
+  const resized = applyOps(structuredClone(f), [{ op: 'props', edits: [{ clip: 'v', prop: 'fade', value: [0.75, 0.25] }] }]);
+  assert.deepEqual(resized.tracks[1].clips[0].overrides, [{ fade: [0.75, 0.25], curve: [0.5, -0.25] }]);
+  /* a curve write keeps the fade: it is the required field of the entry */
+  const bent = applyOps(structuredClone(f), [{ op: 'props', edits: [{ clip: 'v', prop: 'fadeCurve', value: [0, 1] }] }]);
+  assert.deepEqual(bent.tracks[1].clips[0].overrides, [{ fade: [0.5, 0.5], curve: [0, 1] }]);
+  /* [0, 0] is linear: the key is not written at all */
+  const straight = applyOps(structuredClone(f), [{ op: 'props', edits: [{ clip: 'v', prop: 'fadeCurve', value: [0, 0] }] }]);
+  assert.deepEqual(straight.tracks[1].clips[0].overrides, [{ fade: [0.5, 0.5] }]);
+  /* removing the fade leaves no curve behind */
+  const off = applyOps(structuredClone(f), [{ op: 'props', edits: [{ clip: 'v', prop: 'fade', value: null }] }]);
+  assert.equal(off.tracks[1].clips[0].overrides, undefined);
+  /* a curve with no fade to shape, and a curve out of its −1…1, are refused */
+  assert.throws(() => applyOps(film(), [{ op: 'props', edits: [{ clip: 'v', prop: 'fadeCurve', value: [0.5, 0] }] }]), EditError);
+  assert.throws(() => applyOps(film(), [{ op: 'props', edits: [
+    { clip: 'v', prop: 'fade', value: [0.5, 0] }, { clip: 'v', prop: 'fadeCurve', value: [0, 2] },
+  ] }]), EditError);
+  /* a field this version does not know survives a fade write */
+  const doc = film();
+  doc.tracks[1].clips[0].overrides = [{ fade: [0.5, 0], later: 1 }];
+  assert.deepEqual(applyOps(doc, [{ op: 'props', edits: [{ clip: 'v', prop: 'fade', value: [1, 0] }] }]).tracks[1].clips[0].overrides,
+    [{ fade: [1, 0], later: 1 }]);
+  /* a split: each half keeps the side of the curve it plays, the other side straight (absent when 0) */
+  const split = applyOps(structuredClone(f), [{ op: 'split', clip: 'v', left: { end: 5 }, right: { at: 3, start: 5 } }]);
+  assert.deepEqual(split.tracks[1].clips.map((c) => c.overrides), [
+    [{ fade: [0.5, 0], curve: [0.5, 0] }],
+    [{ fade: [0, 0.5], curve: [0, -0.25] }],
+  ]);
+  /* the `set` field path writes the curve into the own entry too, and null takes it back to linear */
+  const set = applyOps(film(), [{ op: 'props', edits: [{ clip: 'v', prop: 'fade', value: [0.5, 0] }] },
+    { op: 'set', clip: 'v', field: 'fadeCurve', value: [0.25, 0] }]);
+  assert.deepEqual(set.tracks[1].clips[0].overrides, [{ fade: [0.5, 0], curve: [0.25, 0] }]);
+  const unset = applyOps(structuredClone(set), [{ op: 'set', clip: 'v', field: 'fadeCurve', value: null }]);
+  assert.deepEqual(unset.tracks[1].clips[0].overrides, [{ fade: [0.5, 0] }]);
+});
+
 test('fade: a split leaves the fade in on the left half and the fade out on the right; a trim shorter than both fits them in', () => {
   const faded = () => applyOps(film(), [{ op: 'props', edits: [{ clip: 'v', prop: 'fade', value: [1, 2] }] }]);
   const f = applyOps(faded(), [{ op: 'split', clip: 'v', left: { end: 5 }, right: { at: 3, start: 5 } }]);

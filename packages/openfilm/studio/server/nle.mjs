@@ -50,9 +50,10 @@ import { normalizeTimeRemap, timeRemapAudioSegments } from '../../src/time-remap
  *   A sound's stem (see soundStem)
  * @typedef {{ id: string, src: string, path: string, at: number, from: number, to: number, speed: number, speedCurve?: { at: number; speed: number }[], volume: number,
  *   timeRemap?: import('../../src/time-remap.mjs').ClipTimeRemap, timeRemapOffset?: number, timeRemapLength?: number,
- *   enabled: boolean, role: SoundRole, track?: number, sourceRow?: string, picture?: string, facts: SourceFacts | null, fade?: [number, number] }} NleSound
+ *   enabled: boolean, role: SoundRole, track?: number, sourceRow?: string, picture?: string, facts: SourceFacts | null, fade?: [number, number], fadeCurve?: [number, number] }} NleSound
  *   A sound: the source seconds [from, to) at `speed` (or along `speedCurve`/`timeRemap`), placed at film second `at`;
- *   `picture`: the footage clip it is the sound of; `fade`: its fades in and out, film seconds (fitted to its length)
+ *   `picture`: the footage clip it is the sound of; `fade`: its fades in and out, film seconds (fitted to its length),
+ *   `fadeCurve`: the [in, out] tensions that shape them (−1…1, 0 linear)
  * @typedef {{ stage: { w: number, h: number }, duration: number, pictures: NlePicture[], sounds: NleSound[] }} NleFilm
  * @typedef {{ title: string, fps: number, audio: 'clips' | 'stems', media: 'copy' | 'link', mediaDir: string,
  *   stems?: SoundRole[], audioTracks?: 'roles' | 'source', alpha?: NleAlpha, editable?: boolean, footage?: 'auto' | 'source' | 'render' }} NlePlanOptions
@@ -424,7 +425,7 @@ export function planNleTimeline(film, opts) {
       if (remapParts) {
         const faded = Boolean(s.fade && (s.fade[0] > 0 || s.fade[1] > 0));
         const gain = Math.min(3.98109, s.volume);
-        const levels = faded && s.fade ? fadeKeyframes(s.fade, len, gain, rate) : undefined;
+        const levels = faded && s.fade ? fadeKeyframes(s.fade, len, gain, rate, s.fadeCurve) : undefined;
         const ideal = remapParts.map((part) => len * part.length / length);
         const counts = ideal.map((value) => Math.max(1, Math.floor(value)));
         while (counts.reduce((sum, value) => sum + value, 0) < len) {
@@ -468,7 +469,7 @@ export function planNleTimeline(film, opts) {
            Each cut rounds on the sequence clock, so the sections meet on a frame and their files match those frames. */
         const faded = Boolean(s.fade && (s.fade[0] > 0 || s.fade[1] > 0));
         const gain = Math.min(3.98109, s.volume);
-        const levels = faded && s.fade ? fadeKeyframes(s.fade, len, gain, rate) : undefined;
+        const levels = faded && s.fade ? fadeKeyframes(s.fade, len, gain, rate, s.fadeCurve) : undefined;
         for (const [i, part] of speedCurvePlayback(curveSpan).entries()) {
           const partSpan = frameSpan(s.at + part.at, s.at + part.at + part.length, rate);
           const partLen = partSpan.end - partSpan.start;
@@ -530,7 +531,7 @@ export function planNleTimeline(film, opts) {
         ...(sourceTracks && s.sourceRow ? { sourceRow: s.sourceRow } : {}),
         ...(Math.abs(s.volume - 1) > 1e-6 ? { gain: round6(Math.min(3.98109, s.volume)) } : {}),
       };
-      if (faded && s.fade) clip.levels = fadeKeyframes(s.fade, clip.end - clip.start, Math.min(3.98109, s.volume), rate);
+      if (faded && s.fade) clip.levels = fadeKeyframes(s.fade, clip.end - clip.start, Math.min(3.98109, s.volume), rate, s.fadeCurve);
       if (own && linked && !sourceTracks) {
         linked.clip.linkGroup = `link-${linked.clip.id}`;
         clip.linkGroup = linked.clip.linkGroup;
@@ -560,19 +561,38 @@ export function planNleTimeline(film, opts) {
 
 /**
  * A sound's fades as Audio Levels keyframes over its `frames`: silent at its first frame, its level `gain` once faded
- * in, again where it starts to fade out, silent at its end. @param {[number, number]} fade film seconds
- * @param {number} frames @param {number} gain @param {NleRate} rate
+ * in, again where it starts to fade out, silent at its end. A shaped ramp (`curve`, see film-doc's fadeRamp) is sampled
+ * so the level follows the curve the preview draws; a straight one keeps its two ends. @param {[number, number]} fade
+ * film seconds @param {number} frames @param {number} gain @param {NleRate} rate @param {[number, number]} [curve]
  */
-export function fadeKeyframes(fade, frames, gain, rate) {
+export function fadeKeyframes(fade, frames, gain, rate, curve) {
   const fin = Math.min(frames, toFrame(fade[0], rate)), fout = Math.min(frames - fin, toFrame(fade[1], rate));
   const g = round6(gain);
+  const power = (/** @type {number} */ i) => (Number.isFinite(curve?.[i]) ? 2 ** (2 * Math.max(-1, Math.min(1, /** @type {number} */ (curve?.[i])))) : 1);
+  /** The frames of a ramp of `length` from `start`: its ends, and a few points between when it is shaped. */
+  const ramp = (/** @type {number} */ start, /** @type {number} */ length, /** @type {number} */ k) => {
+    if (k === 1) return [start, start + length];
+    const out = [start];
+    for (let i = 1; i <= 8; i++) out.push(start + Math.round((length * i) / 8));
+    return [...new Set(out)];
+  };
   /** @type {{ when: number, value: number }[]} */
   const keys = [];
-  if (fin > 0) keys.push({ when: 0, value: 0 }, { when: fin, value: g });
-  else keys.push({ when: 0, value: g });
+  if (fin > 0) {
+    const k = power(0);
+    if (k === 1) keys.push({ when: 0, value: 0 }, { when: fin, value: g });
+    else for (const f of ramp(0, fin, k)) keys.push({ when: f, value: round6(g * (f / fin) ** k) });
+  } else keys.push({ when: 0, value: g });
   if (fout > 0) {
-    if (frames - fout > (keys.at(-1)?.when ?? 0)) keys.push({ when: frames - fout, value: g });
-    keys.push({ when: frames, value: 0 });
+    const start = frames - fout;
+    const k = power(1);
+    const at = ramp(start, fout, k);
+    if (k === 1) {
+      if (start > (keys.at(-1)?.when ?? 0)) keys.push({ when: start, value: g });
+      keys.push({ when: frames, value: 0 });
+    } else {
+      for (const f of at) keys.push({ when: f, value: round6(g * (1 - ((f - start) / fout) ** k)) });
+    }
   }
   return keys;
 }

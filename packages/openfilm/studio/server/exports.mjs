@@ -88,7 +88,7 @@ import { isLoudness, LOUDNESS_RANGE } from '../../src/loudness.mjs';
 import { selectionClips } from '../../src/render-ranges.mjs';
 import { cropTimeRemap, normalizeTimeRemap, timeRemapDuration, timeRemapSourceRange } from '../../src/time-remap.mjs';
 import { filmVideos } from '../../src/seekable.mjs';
-import { FILM_FILE, clipFade, clipIdFor, effectiveFades, filmHtml, fittedFade, kindOf, markup, pictureRect, readFilmFile, srcPath } from '../../src/film-doc.mjs';
+import { FILM_FILE, clipFade, clipFadeCurve, clipIdFor, effectiveFades, filmHtml, fittedFade, kindOf, markup, pictureRect, readFilmFile, srcPath } from '../../src/film-doc.mjs';
 import { GRAPHIC_SCENE_ATTR, refusalText, sceneRefusals } from '../../src/graphic-scene.mjs';
 import { layerBlocks, rowBadges, trackKind } from './track-layout.mjs';
 import { fcpxmlDocument } from './fcpxml.mjs';
@@ -755,17 +755,17 @@ export function clipFilmValue(doc, tracks) {
  * film-doc's `effectiveFades()` — the preview's own — so the two cannot drift.
  * @param {import('../../src/film-doc.mjs').FilmDoc} doc
  * @param {ReadonlyMap<string, { at: number, end: number, motion?: boolean, missing?: boolean }>} loaded the probe's clips, by id
- * @returns {Map<string, [number, number] | null>}
+ * @returns {Map<string, { in: number, out: number, curve: [number, number] } | null>}
  */
 export function exportFades(doc, loaded) {
-  /** @type {Map<string, [number, number] | null>} */
+  /** @type {Map<string, { in: number, out: number, curve: [number, number] } | null>} */
   const fades = new Map();
   for (const track of doc.tracks) {
     const ofTrack = effectiveFades(track.clips.map((row) => {
       const c = loaded.get(row.id);
       return {
         at: c?.at ?? 0, end: c?.end ?? 0,
-        fade: clipFade(row), motion: c?.motion === true,
+        fade: clipFade(row), curve: clipFadeCurve(row), motion: c?.motion === true,
         hidden: Boolean(track.hidden), disabled: Boolean(row.disabled), missing: c?.missing === true,
       };
     }));
@@ -825,27 +825,30 @@ export function sceneAttrsFor(clip, to) {
 
 /**
  * A clip's overrides at a fade the player shows (its own, or a same-track crossfade's), its element tweaks kept: what a
- * film of this clip alone is given, so the layer renders with that fade.
- * @param {import('../../src/film-doc.mjs').FilmDoc} doc @param {string} id @param {[number, number]} fade
+ * film of this clip alone is given, so the layer renders with that fade. The fade's `curve` rides along in the clip's
+ * own entry, or the render would fall back to straight ramps.
+ * @param {import('../../src/film-doc.mjs').FilmDoc} doc @param {string} id
+ * @param {{ in: number, out: number, curve: [number, number] }} fade
  */
 function withFade(doc, id, fade) {
   const clip = doc.tracks.flatMap((t) => t.clips).find((c) => c.id === id);
   const tweaks = clip?.overrides?.filter((o) => o.at !== undefined) ?? [];
-  return { overrides: [{ fade }, ...tweaks] };
+  return { overrides: [{ fade: [fade.in, fade.out], ...(fade.curve[0] || fade.curve[1] ? { curve: [fade.curve[0], fade.curve[1]] } : {}) }, ...tweaks] };
 }
 
 /**
  * A processed video's entire source, retaining its cut's fades inside the source handles.
  * @param {string} root @param {import('./nle.mjs').NlePicture} picture @param {number} native
  * @param {import('../../src/film-doc.mjs').FilmDoc} doc
- * @param {[number, number] | null} [shown] the fade the player shows (its own, or a same-track crossfade's) */
+ * @param {{ in: number, out: number, curve: [number, number] } | null} [shown] the fade the player shows (its own, or a same-track crossfade's) */
 async function sourceClipFilm(root, picture, native, doc, shown = null) {
   const clip = doc.tracks.flatMap((t) => t.clips).find((c) => c.id === picture.id);
   if (!clip) throw new ExportError(`no clip "${picture.id}"`);
   const from = picture.from;
   const to = Math.min(native, from + (picture.end - picture.at) * picture.speed);
   const tweaks = clip.overrides?.filter((o) => o.at !== undefined) ?? [];
-  const fade = shown ?? fittedFade(clipFade(clip), picture.end - picture.at);
+  const own = fittedFade(clipFade(clip), picture.end - picture.at);
+  const fade = shown ?? (own ? { in: own[0], out: own[1], curve: clipFadeCurve(clip) ?? [0, 0] } : null);
   const plain = { ...clip, disabled: undefined, speed: 1, overrides: tweaks.length ? tweaks : undefined, ...(clip.attrs ? { attrs: sceneAttrsFor(clip, tweaks) } : {}) };
   /* The source is drawn at 1x and the draft plays it at its native speed. Keep CSS motion on the original film's
      clock too, including the handles before and after the cut. */
@@ -853,7 +856,9 @@ async function sourceClipFilm(root, picture, native, doc, shown = null) {
     `animation-duration: ${picture.animationTiming.durations.map((v) => `${v * picture.speed}s`).join(', ')}`,
     `animation-delay: ${picture.animationTiming.delays.map((v) => `${v * picture.speed + from - at}s`).join(', ')}`,
   ].filter(Boolean).join('; ') } : {};
-  const shownList = fade ? [{ fade: fade.map((v) => v * picture.speed) }, ...tweaks] : null;
+  const shownList = fade
+    ? [{ fade: [fade.in * picture.speed, fade.out * picture.speed], ...(fade.curve[0] || fade.curve[1] ? { curve: [fade.curve[0], fade.curve[1]] } : {}) }, ...tweaks]
+    : null;
   const clips = [
     ...(from > 0 ? [{ ...plain, ...timed(0), id: `${clip.id}-head`, at: 0, time: [0, from] }] : []),
     { ...plain, ...timed(from), at: from, time: [from, to], ...(shownList ? { overrides: shownList, ...(clip.attrs ? { attrs: sceneAttrsFor(clip, shownList) } : {}) } : {}) },
@@ -1797,7 +1802,8 @@ export function createExports({ onChange = () => {}, captions = subtitlesForExpo
               sounds.push({ id: row.id, src: row.src, path, at: c.at, from: c.from, to: c.to, speed: c.speed, volume,
                 ...(c.speedCurve ? { speedCurve: c.speedCurve } : {}),
                 ...(c.timeRemap?.audioFollow ? { timeRemap: c.timeRemap, timeRemapOffset: c.timeRemapOffset ?? 0, timeRemapLength: c.timeRemapLength ?? c.end - c.at } : {}),
-                enabled: heard, role: soundStem(row.src), track: ti, sourceRow: sourceRows.get(row.id), facts: f, ...(kind === 'video' ? { picture: row.id } : {}), ...(fade ? { fade } : {}) });
+                enabled: heard, role: soundStem(row.src), track: ti, sourceRow: sourceRows.get(row.id), facts: f, ...(kind === 'video' ? { picture: row.id } : {}),
+                ...(fade ? { fade: [fade.in, fade.out], ...(fade.curve[0] || fade.curve[1] ? { fadeCurve: fade.curve } : {}) } : {}) });
             }
           }
         }

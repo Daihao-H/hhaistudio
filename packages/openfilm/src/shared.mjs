@@ -207,6 +207,7 @@ export function checkSound(c) {
   const finite = (v) => typeof v === 'number' && Number.isFinite(v);
   for (const key of ['at', 'from', 'to', 'volume', 'speed']) if (c[key] != null && !finite(c[key])) throw new Error(`sound ${c.src}: ${key} must be a number`);
   if (c.fade != null && !(Array.isArray(c.fade) && c.fade.length === 2 && c.fade.every(finite))) throw new Error(`sound ${c.src}: fade must be two numbers`);
+  if (c.curve != null && !(Array.isArray(c.curve) && c.curve.length === 2 && c.curve.every(finite))) throw new Error(`sound ${c.src}: curve must be two numbers`);
   if (c.volumeCurve != null && !(Array.isArray(c.volumeCurve) && c.volumeCurve.length >= 2
     && c.volumeCurve.every((p) => p && finite(p.at) && finite(p.gainDb)
       && (p.interp == null || VOLUME_INTERPS.includes(p.interp))))) {
@@ -235,7 +236,8 @@ export function audioClips(root, entry, clips, from = 0) {
     let at = (c.at ?? 0) - from;
     const skip = at < 0 ? -at : 0;
     const fade = Array.isArray(c.fade) && c.to != null && (c.fade[0] > 0 || c.fade[1] > 0)
-      ? { in: c.fade[0], out: c.fade[1], length: span?.length ?? (c.to - start) / speed, skip } : undefined;
+      ? { in: c.fade[0], out: c.fade[1], length: span?.length ?? (c.to - start) / speed, skip,
+        ...(Array.isArray(c.curve) && c.curve.length === 2 ? { curve: [c.curve[0], c.curve[1]] } : {}) } : undefined;
     const treatment = { ...(c.volumeCurve?.length ? { volumeCurve: c.volumeCurve } : {}), ...(c.audioFx?.length ? { audioFx: c.audioFx } : {}), ...(c.channelVolume ? { channelVolume: c.channelVolume } : {}), ...(c.panner ? { panner: c.panner } : {}) };
     if (followedRemap) {
       if (skip >= span.length) return [];
@@ -393,17 +395,27 @@ export function tempoCurveGraph(source, key, curve, offset = 0) {
  *
  * Clock: `t` is the trimmed stream's own second (0 where the stream starts), `skip` the film seconds the trim took off
  * the clip's head, `length` the clip's seconds on the film, `in`/`out` its fades there already fitted to `length`
- * (`effectiveFades`/`fittedFade`). The gain at stream second `t` is `fadeGain(t + skip, length, [in, out])` — the
- * preview's own sampler — so the two sides cannot disagree.
- * @param {{ in: number, out: number, length: number, skip: number } | undefined} fade
+ * (`effectiveFades`/`fittedFade`). The gain at stream second `t` is `fadeGain(t + skip, length, [in, out], curve)` —
+ * the preview's own sampler — so the two sides cannot disagree. A tension of 0 keeps the straight `min(1, …)` ramps a
+ * film without a curve has always been mixed with; any other is the same power ramp (`fadeRamp`), `pow(clip(u), k)`.
+ * @param {{ in: number, out: number, length: number, skip: number, curve?: readonly number[] } | undefined} fade
  */
 export function fadeFilter(fade) {
   if (!fade) return '';
   const n = (v) => String(Number(v.toFixed(6)));
   const u = fade.skip > 0 ? `(t+${n(fade.skip)})` : 't';
+  const k = (/** @type {number} */ i) => (Number.isFinite(fade.curve?.[i]) ? 2 ** (2 * Math.max(-1, Math.min(1, fade.curve[i]))) : 1);
   const parts = [];
-  if (fade.in > 0) parts.push(`min(1,${u}/${n(fade.in)})`);
-  if (fade.out > 0) parts.push(`min(1,(${n(fade.length)}-${u})/${n(fade.out)})`);
+  if (fade.in > 0) {
+    const power = k(0);
+    parts.push(power === 1 ? `min(1,${u}/${n(fade.in)})` : `pow(clip(${u}/${n(fade.in)},0,1),${n(power)})`);
+  }
+  if (fade.out > 0) {
+    const power = k(1);
+    parts.push(power === 1
+      ? `min(1,(${n(fade.length)}-${u})/${n(fade.out)})`
+      : `(1-pow(clip((${u}-${n(fade.length - fade.out)})/${n(fade.out)},0,1),${n(power)}))`);
+  }
   if (!parts.length) return '';
   return `aeval='val(ch)*clip(${parts.join('*')},0,1)':c=same`;
 }

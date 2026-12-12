@@ -66,6 +66,8 @@ export function decodes(length: number | null): boolean {
  */
 export type Sound = {
   src: string; at: number; from: number; to: number; volume: number; speed: number; speedCurve?: { at: number; speed: number }[]; clip?: string; fade?: [number, number];
+  /** The `[in, out]` tensions that shape those fades (film-doc's `curve`), or absent for straight ramps. */
+  curve?: [number, number];
   /**
    * Its own loudness over the source, in dB: `at` source seconds after `from`, `gainDb` −60…+12. When present it
    * stands in for `volume` (which stays as the base a deleted curve falls back to), read by the same `volumeAt` the
@@ -127,11 +129,12 @@ export function seekPlan(t: number, duration: number, rate: number, lead: number
  * A sound's gain as its fades have it: where it is at `local` seconds into its `length`, then each corner of its ramps
  * after that (the ramp up's end, the ramp down's start, its end), each as [local seconds, gain]. Straight lines between,
  * as the film's mix and its picture have them: `fadeKnots` (src/film-doc.mjs) is the one sampler, and it shortens fades
- * longer together than the clip alike to fit, exactly as `fadeGain` draws the picture. `local` is seconds into the
- * clip on the film (any `skip` already taken off), `length` its seconds on the film.
+ * longer together than the clip alike to fit, exactly as `fadeGain` draws the picture. A shaped ramp (`curve`, the
+ * [in, out] tensions) is sampled at `fadeKnots`'s fixed steps, so the schedule reads as the curve. `local` is seconds
+ * into the clip on the film (any `skip` already taken off), `length` its seconds on the film.
  */
-export function fadeSteps(local: number, length: number, fade: readonly [number, number] | undefined): [number, number][] {
-  return fadeKnots(local, length, fade ?? null);
+export function fadeSteps(local: number, length: number, fade: readonly [number, number] | undefined, curve?: readonly [number, number]): [number, number][] {
+  return fadeKnots(local, length, fade ?? null, curve);
 }
 
 /** The mix's level now, by channel (left, right): its latest samples, as the audio meters read them. */
@@ -788,7 +791,7 @@ export class Player {
     const base = Array.isArray(s.volumeCurve) && s.volumeCurve.length >= 2 ? 1 : s.volume;
     if (s.fade) {
       /* sample-accurate: from where it starts, each corner at its own moment */
-      const [[, first], ...rest] = fadeSteps(startFilm - s.at, lengthOf(s), s.fade);
+      const [[, first], ...rest] = fadeSteps(startFilm - s.at, lengthOf(s), s.fade, s.curve);
       gain.gain.setValueAtTime(base * first, when);
       for (const [u, g] of rest) gain.gain.linearRampToValueAtTime(base * g, Math.max(when, ctxAt(s.at + u)));
     } else gain.gain.value = base;
