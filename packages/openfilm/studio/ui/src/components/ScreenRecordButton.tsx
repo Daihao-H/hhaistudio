@@ -2,7 +2,9 @@
  * The top bar's screen record button: the app's own recorder (lib/host `screenRecording`, the Tools3000 worker bundled
  * with the desktop app) as three states.
  *
- *   · not recording — the icon and "Record screen": one click records the whole screen
+ *   · not recording — the icon and "Record screen", which opens the recorder's own panel: all the screens, an area
+ *                     drawn on a picture of one of them, a window (recorded as the area it is in), and whether the
+ *                     system's own sound is recorded. Start is in the panel.
  *   · recording     — a red dot, the time it has run, and Stop: one click ends it and keeps the file
  *   · unavailable   — muted and not clickable, its tooltip saying why (a browser, another system, this build, or the
  *                     system's refusal, with the step that allows it)
@@ -11,16 +13,24 @@
  * import (`onSave`), so it appears there like any other file. Placing it is the person's next move.
  */
 import React from 'react';
+import { createPortal } from 'react-dom';
 import { Loader2, Square, Video } from 'lucide-react';
 import { useT } from '@/i18n';
-import type { HostScreenRecordStatus, HostScreenRecording } from '@/lib/host';
-import { elapsedLabel, screenRecordProblemOf, screenRecordWhyKey, type ScreenRecordWhy } from '@/lib/screen-record';
+import type {
+  HostRecordDisplay, HostRecordRegion, HostRecordShot, HostRecordWindow, HostScreenRecordStatus, HostScreenRecording,
+} from '@/lib/host';
+import { elapsedLabel, regionFromShot, screenRecordProblemOf, screenRecordWhyKey, type ScreenRecordWhy } from '@/lib/screen-record';
 import { Tooltip } from './Tooltip';
 
 /** How long Stop waits for the recorder to write its file (500 ms a look). */
 const DONE_LOOKS = 120;
 
 type Phase = 'idle' | 'starting' | 'recording' | 'stopping' | 'unavailable';
+/** What is being recorded: everything, an area of a screen, or a window (as the area it is in). */
+type Mode = 'screen' | 'area' | 'window';
+
+/** A drag on the picture of a screen, in the picture's shown pixels. */
+interface Drag { x: number; y: number; w: number; h: number }
 
 export interface ScreenRecordButtonProps {
   /** The app's recorder; null in a browser, where there is none. */
@@ -41,6 +51,30 @@ export function ScreenRecordButton({ bridge, onSave, onProblem }: ScreenRecordBu
   /* the person used the button: the first status (it can arrive a moment later) must not undo what it did */
   const used = React.useRef(false);
 
+  /* the panel */
+  const anchor = React.useRef<HTMLDivElement | null>(null);
+  const [open, setOpen] = React.useState(false);
+  const [at, setAt] = React.useState<{ right: number; top: number } | null>(null);
+  const [mode, setMode] = React.useState<Mode>('screen');
+  /* the sound this computer plays is what the person asked to keep: on unless they turn it off */
+  const [systemAudio, setSystemAudio] = React.useState(true);
+  /* whether this recorder build records the system's sound at all (the capture plugin's own capability) */
+  const [audioAvailable, setAudioAvailable] = React.useState(true);
+  const [displays, setDisplays] = React.useState<HostRecordDisplay[] | null>(null);
+  const [displayId, setDisplayId] = React.useState('');
+  const [region, setRegion] = React.useState<HostRecordRegion | null>(null);
+  const [windows, setWindows] = React.useState<{ ok: boolean; windows: HostRecordWindow[]; reason?: string } | null>(null);
+  const [windowId, setWindowId] = React.useState('');
+  const [panelNote, setPanelNote] = React.useState('');
+  /* the picture an area is drawn on */
+  const [shot, setShot] = React.useState<HostRecordShot | null>(null);
+  const [shotSize, setShotSize] = React.useState<{ width: number; height: number } | null>(null);
+  const [drag, setDrag] = React.useState<Drag | null>(null);
+  /* where the drag began, in the picture's shown pixels: the rectangle is drawn between it and the pointer */
+  const dragFrom = React.useRef<{ x: number; y: number } | null>(null);
+  const [picking, setPicking] = React.useState(false);
+  const [pickNote, setPickNote] = React.useState('');
+
   const problemOf = React.useCallback((error: string | null) => {
     if (screenRecordProblemOf(error) === 'denied') {
       setPhase('unavailable');
@@ -58,6 +92,7 @@ export function ScreenRecordButton({ bridge, onSave, onProblem }: ScreenRecordBu
     let live = true;
     void bridge.status().then((status) => {
       if (!live || used.current) return;
+      setAudioAvailable(status.systemAudio !== false);
       if (!status.available) {
         setPhase('unavailable');
         setWhy(status.reason ?? 'missing');
@@ -97,23 +132,121 @@ export function ScreenRecordButton({ bridge, onSave, onProblem }: ScreenRecordBu
     return () => clearInterval(timer);
   }, [phase, bridge, problemOf]);
 
+  /* the screens, read when the panel first opens; the first one chosen is the main screen */
+  React.useEffect(() => {
+    if (!open || !bridge || displays) return undefined;
+    let live = true;
+    void bridge.displays().then((list) => {
+      if (!live) return;
+      setDisplays(list);
+      setDisplayId((current) => current || (list.find((one) => one.primary) ?? list[0])?.id || '');
+    }, () => { if (live) setDisplays([]); });
+    return () => { live = false; };
+  }, [open, bridge, displays]);
+
+  /* the windows, read when the window choice is first looked at */
+  React.useEffect(() => {
+    if (!open || mode !== 'window' || !bridge || windows) return undefined;
+    let live = true;
+    void bridge.windows().then((list) => { if (live) setWindows(list); },
+      () => { if (live) setWindows({ ok: false, windows: [], reason: 'windows' }); });
+    return () => { live = false; };
+  }, [open, mode, bridge, windows]);
+
+  const openPanel = () => {
+    const box = anchor.current?.getBoundingClientRect();
+    if (box) setAt({ right: Math.max(8, Math.round(window.innerWidth - box.right)), top: Math.round(box.bottom + 6) });
+    setPanelNote('');
+    setOpen(true);
+  };
+
+  const closePanel = () => {
+    setOpen(false);
+    setPicking(false);
+    setShot(null);
+    setDrag(null);
+    dragFrom.current = null;
+    setPickNote('');
+  };
+
+  const chooseDisplay = (id: string) => {
+    setDisplayId(id);
+    /* an area belongs to the screen it was drawn on */
+    setRegion(null);
+    setPanelNote('');
+  };
+
+  const pickArea = async () => {
+    if (!bridge || !displayId) return;
+    setPickNote('');
+    try {
+      const picture = await bridge.shot(displayId);
+      if (!picture.ok || !picture.url) {
+        setPanelNote(t('screenRecord.shotFailed').replace('{error}', picture.reason ?? t('screenRecord.unknown')));
+        return;
+      }
+      setShot(picture);
+      setShotSize(null);
+      setDrag(null);
+      setPicking(true);
+    } catch (error) {
+      setPanelNote(t('screenRecord.shotFailed').replace('{error}', error instanceof Error ? error.message : t('screenRecord.unknown')));
+    }
+  };
+
+  const confirmArea = () => {
+    if (!shot || !shotSize || !drag) {
+      setPickNote(t('screenRecord.areaSmall'));
+      return;
+    }
+    const picked = regionFromShot(
+      { left: shot.left ?? 0, top: shot.top ?? 0, width: shot.width ?? shotSize.width, height: shot.height ?? shotSize.height },
+      drag,
+      shotSize,
+    );
+    if (!picked) {
+      setPickNote(t('screenRecord.areaSmall'));
+      return;
+    }
+    setRegion(picked);
+    setPicking(false);
+    setShot(null);
+    setDrag(null);
+    dragFrom.current = null;
+    setPickNote('');
+  };
+
+  const windowRegion = mode === 'window' ? (windows?.windows.find((one) => one.id === windowId)?.region ?? null) : null;
+  const chosenRegion = mode === 'screen' ? null : mode === 'area' ? region : windowRegion;
+  const ready = mode === 'screen' || chosenRegion !== null;
+
   const start = async () => {
     if (!bridge || phase !== 'idle') return;
+    if (!ready) {
+      setPanelNote(t(mode === 'area' ? 'screenRecord.areaNone' : 'screenRecord.windowNone'));
+      return;
+    }
     used.current = true;
     setPhase('starting');
     try {
-      const answer = await bridge.start();
+      const answer = await bridge.start({
+        ...(chosenRegion ? { region: chosenRegion } : {}),
+        captureSystemAudio: audioAvailable && systemAudio,
+      });
       if (!answer.ok) {
         const reason = answer.reason ?? 'missing';
         setPhase('unavailable');
         setWhy(reason);
         onProblem(t(screenRecordWhyKey(reason)));
+        closePanel();
         return;
       }
+      closePanel();
       startedAt.current = Date.now();
       setSeconds(0);
       setPhase('recording');
     } catch (e) {
+      closePanel();
       problemOf(e instanceof Error ? e.message : null);
     }
   };
@@ -189,16 +322,155 @@ export function ScreenRecordButton({ bridge, onSave, onProblem }: ScreenRecordBu
 
   const busy = phase === 'starting' || phase === 'stopping';
   const label = phase === 'stopping' ? t('screenRecord.saving') : t('screenRecord.start');
+  const windowList = windows?.windows ?? [];
   return (
-    <Tooltip side="bottom" label={label}>
-      {/* Narrow title bars keep the icon only (the tooltip and the button's own name carry the words): the words used
-          to push the export badge into the centred title. 1100px is where the bar stops having room for both. */}
-      <button type="button" data-screen-record="" data-screen-record-state={phase} aria-disabled={busy || undefined}
-        aria-label={label} onClick={() => void start()} onMouseDown={(e) => e.preventDefault()}
-        className={`flex h-[26px] w-[26px] shrink-0 items-center justify-center rounded-md text-[12px] font-medium text-[var(--text-muted)] outline-none transition focus-visible:ring-1 focus-visible:ring-[var(--accent)] min-[1100px]:w-auto min-[1100px]:justify-start min-[1100px]:gap-1.5 min-[1100px]:px-2 ${busy ? 'cursor-default' : 'hover:bg-[var(--bg-hover)] hover:text-[var(--text)]'}`}>
-        {busy ? <Loader2 size={13} className="animate-spin" /> : <Video size={13} />}
-        <span className="hidden min-[1100px]:inline">{label}</span>
-      </button>
-    </Tooltip>
+    <>
+      <div ref={anchor} className="relative flex shrink-0">
+        <Tooltip side="bottom" label={label}>
+          {/* Narrow title bars keep the icon only (the tooltip and the button's own name carry the words): the words used
+              to push the export badge into the centred title. 1100px is where the bar stops having room for both. */}
+          <button type="button" data-screen-record="" data-screen-record-state={phase} aria-disabled={busy || undefined}
+            aria-haspopup="dialog" aria-expanded={open}
+            aria-label={label} onClick={() => { if (!busy) { if (open) closePanel(); else openPanel(); } }} onMouseDown={(e) => e.preventDefault()}
+            className={`flex h-[26px] w-[26px] shrink-0 items-center justify-center rounded-md text-[12px] font-medium text-[var(--text-muted)] outline-none transition focus-visible:ring-1 focus-visible:ring-[var(--accent)] min-[1100px]:w-auto min-[1100px]:justify-start min-[1100px]:gap-1.5 min-[1100px]:px-2 ${busy ? 'cursor-default' : 'hover:bg-[var(--bg-hover)] hover:text-[var(--text)]'}`}>
+            {busy ? <Loader2 size={13} className="animate-spin" /> : <Video size={13} />}
+            <span className="hidden min-[1100px]:inline">{label}</span>
+          </button>
+        </Tooltip>
+      </div>
+      {open && at && typeof document !== 'undefined' ? createPortal(
+        <>
+          <div className="fixed inset-0 z-[10190]" onMouseDown={closePanel} />
+          <div data-screen-record-panel="" role="dialog" aria-label={t('screenRecord.options')}
+            className="fixed z-[10200] w-[320px] max-w-[calc(100vw-16px)] rounded-xl border border-[var(--border-strong)] bg-[var(--bg-topbar-popover)] p-3 text-[12px] shadow-[0_18px_48px_rgba(0,0,0,0.35)]"
+            style={{ right: at.right, top: at.top }}>
+            <div className="mb-2 flex items-center justify-between">
+              <span className="font-semibold text-[var(--text)]">{t('screenRecord.options')}</span>
+            </div>
+            {/* what is recorded: everything, an area of a screen, or a window */}
+            <div className="flex gap-1 rounded-lg bg-[var(--bg-field)] p-0.5" role="group" aria-label={t('screenRecord.options')}>
+              {([['screen', 'modeScreen'], ['area', 'modeArea'], ['window', 'modeWindow']] as const).map(([id, word]) => (
+                <button key={id} type="button" data-record-mode={id} aria-pressed={mode === id}
+                  onClick={() => { setMode(id); setPanelNote(''); }}
+                  className={`flex-1 rounded-[6px] px-2 py-1 text-[11.5px] font-medium outline-none transition ${mode === id ? 'bg-[var(--bg-raised)] text-[var(--text)] shadow-sm' : 'text-[var(--text-muted)] hover:text-[var(--text)]'}`}>
+                  {t(`screenRecord.${word}`)}
+                </button>
+              ))}
+            </div>
+
+            {mode === 'area' ? (
+              <div className="mt-2.5 space-y-2">
+                <label className="block text-[11px] text-[var(--text-muted)]">
+                  {t('screenRecord.display')}
+                  <select data-record-display="" value={displayId} onChange={(e) => chooseDisplay(e.target.value)}
+                    className="mt-1 w-full rounded-md border border-[var(--border)] bg-[var(--bg-field)] px-2 py-1 text-[12px] text-[var(--text)] outline-none">
+                    {(displays ?? []).map((display) => (
+                      <option key={display.id} value={display.id}>
+                        {display.label ? `${display.label} · ${display.width} × ${display.height}` : `${t('screenRecord.display')} ${display.index} · ${display.width} × ${display.height}`}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <button type="button" data-record-pick="" onClick={() => void pickArea()} disabled={!displayId}
+                  className="w-full rounded-md border border-[var(--border)] bg-[var(--bg-field)] px-2 py-1.5 text-[12px] font-medium text-[var(--text)] outline-none transition hover:bg-[var(--bg-hover)] disabled:cursor-not-allowed disabled:text-[var(--text-faint)]">
+                  {region ? t('screenRecord.pickAgain') : t('screenRecord.pickArea')}
+                </button>
+                <p data-record-region="" className="text-[11px] text-[var(--text-muted)]">
+                  {region ? `${t('screenRecord.areaChosen')} ${region.x}, ${region.y} · ${region.w} × ${region.h}` : t('screenRecord.areaNone')}
+                </p>
+              </div>
+            ) : null}
+
+            {mode === 'window' ? (
+              <div className="mt-2.5 space-y-2">
+                {windows && windows.ok ? (windowList.length ? (
+                  <select data-record-window="" value={windowId} onChange={(e) => { setWindowId(e.target.value); setPanelNote(''); }}
+                    className="w-full rounded-md border border-[var(--border)] bg-[var(--bg-field)] px-2 py-1 text-[12px] text-[var(--text)] outline-none">
+                    <option value="">{t('screenRecord.windowNone')}</option>
+                    {windowList.map((one) => <option key={one.id} value={one.id}>{one.title}</option>)}
+                  </select>
+                ) : (
+                  <p data-record-window-problem="" className="text-[11px] text-[var(--text-muted)]">{t('screenRecord.windowEmpty')}</p>
+                )) : null}
+                {windows && !windows.ok ? (
+                  <p data-record-window-problem="" className="text-[11px] text-[var(--err)]">
+                    {t('screenRecord.windowUnavailable').replace('{error}', windows.reason ?? t('screenRecord.unknown'))}
+                  </p>
+                ) : null}
+                <p className="text-[11px] leading-snug text-[var(--text-muted)]">{t('screenRecord.windowNote')}</p>
+              </div>
+            ) : null}
+
+            <label className="mt-2.5 flex items-start gap-2">
+              <input type="checkbox" data-record-audio="" checked={audioAvailable && systemAudio} disabled={!audioAvailable}
+                onChange={(e) => setSystemAudio(e.target.checked)}
+                className="mt-[2px] h-3.5 w-3.5 shrink-0 accent-[var(--accent)] disabled:cursor-not-allowed" />
+              <span className="min-w-0">
+                <span className={`block text-[12px] ${audioAvailable ? 'text-[var(--text)]' : 'text-[var(--text-faint)]'}`}>{t('screenRecord.systemAudio')}</span>
+                <span className="block text-[11px] leading-snug text-[var(--text-muted)]">
+                  {audioAvailable ? t('screenRecord.systemAudioHint') : t('screenRecord.systemAudioUnavailable')}
+                </span>
+              </span>
+            </label>
+
+            {panelNote ? <p data-record-note="" className="mt-2 text-[11px] text-[var(--err)]">{panelNote}</p> : null}
+
+            <button type="button" data-record-start="" onClick={() => void start()} disabled={busy || !ready}
+              className="mt-3 w-full rounded-md bg-[var(--accent)] px-3 py-1.5 text-[12px] font-semibold text-white outline-none transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40">
+              {t('screenRecord.startNow')}
+            </button>
+          </div>
+        </>,
+        document.body,
+      ) : null}
+      {picking && shot && shot.url && typeof document !== 'undefined' ? createPortal(
+        <div data-record-area-picker="" role="dialog" aria-modal="true" aria-label={t('screenRecord.areaPickTitle')}
+          className="fixed inset-0 z-[10300] flex flex-col gap-2 bg-black/75 p-4">
+          <p className="text-[12px] font-medium text-white">{t('screenRecord.areaPickTitle')}</p>
+          <div className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden">
+            <img src={shot.url} alt="" draggable={false}
+              className="max-h-full max-w-full cursor-crosshair select-none"
+              onLoad={(event) => {
+                const box = event.currentTarget.getBoundingClientRect();
+                setShotSize({ width: box.width, height: box.height });
+              }}
+              onPointerDown={(event) => {
+                const box = event.currentTarget.getBoundingClientRect();
+                const x = Math.max(0, Math.min(event.clientX - box.left, box.width));
+                const y = Math.max(0, Math.min(event.clientY - box.top, box.height));
+                event.currentTarget.setPointerCapture(event.pointerId);
+                dragFrom.current = { x, y };
+                setDrag({ x, y, w: 0, h: 0 });
+              }}
+              onPointerMove={(event) => {
+                const from = dragFrom.current;
+                if (!from) return;
+                const box = event.currentTarget.getBoundingClientRect();
+                const x = Math.max(0, Math.min(event.clientX - box.left, box.width));
+                const y = Math.max(0, Math.min(event.clientY - box.top, box.height));
+                setDrag({ x: Math.min(from.x, x), y: Math.min(from.y, y), w: Math.abs(x - from.x), h: Math.abs(y - from.y) });
+              }}
+              onPointerUp={() => { dragFrom.current = null; }}
+            />
+            {drag && shotSize ? (
+              <div className="pointer-events-none absolute border-2 border-[var(--accent)] bg-[var(--accent)]/20"
+                style={{ left: `calc(50% - ${shotSize.width / 2}px + ${drag.x}px)`, top: `calc(50% - ${shotSize.height / 2}px + ${drag.y}px)`, width: drag.w, height: drag.h }} />
+            ) : null}
+          </div>
+          {pickNote ? <p data-record-note="" className="text-[11px] text-[var(--err)]">{pickNote}</p> : null}
+          <div className="flex justify-end gap-2">
+            <button type="button" onClick={() => { setPicking(false); setShot(null); setDrag(null); setPickNote(''); }}
+              className="rounded-md px-3 py-1.5 text-[12px] font-medium text-white/80 outline-none hover:text-white">
+              {t('screenRecord.cancel')}
+            </button>
+            <button type="button" data-record-area-use="" onClick={confirmArea} disabled={!drag}
+              className="rounded-md bg-[var(--accent)] px-3 py-1.5 text-[12px] font-semibold text-white outline-none transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40">
+              {t('screenRecord.areaUse')}
+            </button>
+          </div>
+        </div>,
+        document.body,
+      ) : null}
+    </>
   );
 }

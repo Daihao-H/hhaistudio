@@ -88,6 +88,31 @@ test('ready / recording / done arrive, and stop is what lets it finish', async (
   });
 });
 
+test('the job file carries the area and the sound switches the panel chose', async () => {
+  const f = fixture();
+  process.env.RECORD_TEST_JOB_COPY = f.jobCopy;
+  try {
+    const worker = new RecordWorker(f.fake);
+    const done = worker.start({
+      outputPath: f.outputPath,
+      timelineOutPath: f.timelineOutPath,
+      keysOutPath: f.keysOutPath,
+      region: { x: -1920, y: 0, w: 640, h: 480 },
+      captureSystemAudio: true,
+      captureMicrophone: false,
+    });
+    await new Promise((resolve) => worker.on((e) => { if (e.type === 'recording') resolve(undefined); }));
+    worker.stop();
+    await done;
+    const job = JSON.parse(readFileSync(f.jobCopy, 'utf8'));
+    assert.deepEqual(job.region, { x: -1920, y: 0, w: 640, h: 480 });
+    assert.equal(job.captureSystemAudio, true);
+    assert.equal(job.captureMicrophone, false);
+  } finally {
+    delete process.env.RECORD_TEST_JOB_COPY;
+  }
+});
+
 test('a worker that exits non-zero makes start throw with its stderr', async () => {
   const f = fixture();
   process.env.RECORD_TEST_MODE = 'fail';

@@ -36,6 +36,10 @@ contextBridge.exposeInMainWorld('openfilmNative', {
     start: (opts) => ipcRenderer.invoke('desktop:record:start', opts ?? null),
     stop: () => ipcRenderer.invoke('desktop:record:stop'),
     status: () => ipcRenderer.invoke('desktop:record:status'),
+    /* the recorder's own panel: the screens, a picture of one to draw an area on, and the windows that could be recorded */
+    displays: () => ipcRenderer.invoke('desktop:record:displays'),
+    shot: (displayId) => ipcRenderer.invoke('desktop:record:shot', String(displayId ?? '')),
+    windows: () => ipcRenderer.invoke('desktop:record:windows'),
   },
 
   /* the window's tabs (tabs.mjs), drawn by the page in Studio's top bar */

@@ -9,7 +9,7 @@
  * in the page (shell/bridge.ts); this process does what only the app can: the window, the agents, files on the disk,
  * ffmpeg (preload.cjs). The window opens straight into the last project. G-2/P0-3: no auto-update in this edition.
  */
-import { BaseWindow, Menu, Notification, WebContentsView, app, clipboard, dialog, ipcMain, nativeImage, nativeTheme, safeStorage, screen, session, shell } from 'electron';
+import { BaseWindow, Menu, Notification, WebContentsView, app, clipboard, desktopCapturer, dialog, ipcMain, nativeImage, nativeTheme, safeStorage, screen, session, shell } from 'electron';
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { basename, dirname, extname, isAbsolute, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -29,6 +29,8 @@ import { SATELLITE_PANELS, placeSatelliteWindow, readSatelliteState, satelliteMi
 import { appLanguage } from './i18n/language.mjs';
 import { applicationMenuTemplate } from './menu.mjs';
 import { RecordWorker, resolveWorkerExe } from './record-worker.mjs';
+import { recordOptions, hasSystemAudio, virtualScreenRect } from './record-options.mjs';
+import { listWindows } from './window-list.mjs';
 import { registerLocalAgentIpc } from './local-agents-ipc.mjs';
 import { readPreferences, registerChatIpc } from './chat-ipc.mjs';
 import { registerSkillsIpc } from './skills-ipc.mjs';
@@ -1100,8 +1102,57 @@ async function start() {
   /* Whether this app can record the screen at all: the worker is a Windows program, and it ships with the app. The page
      asks before it offers the button, so an unavailable one says why instead of failing on the first click. */
   const recordAvailability = () => (process.platform !== 'win32'
-    ? { available: false, reason: 'platform' }
-    : existsSync(recordWorkerExe()) ? { available: true, reason: null } : { available: false, reason: 'missing' });
+    ? { available: false, reason: 'platform', systemAudio: false }
+    : existsSync(recordWorkerExe())
+      ? { available: true, reason: null, systemAudio: recordSystemAudioCapability() }
+      : { available: false, reason: 'missing', systemAudio: false });
+  /* read once: the capture plugin's own manifest says whether it records the system's sound at all */
+  let recordAudioCapability = null;
+  const recordSystemAudioCapability = () => {
+    if (recordAudioCapability === null) {
+      try {
+        const manifest = JSON.parse(readFileSync(join(dirname(recordWorkerExe()), 'plugins', 'Plugin_Capture.plugin.json'), 'utf8'));
+        recordAudioCapability = hasSystemAudio(manifest);
+      } catch {
+        recordAudioCapability = false;
+      }
+    }
+    return recordAudioCapability;
+  };
+  /* the worker records in physical pixels, this app's displays are laid out in DIPs: the same point twice (Windows only) */
+  const recordPhysical = (point) => (windows && typeof screen.dipToScreenPoint === 'function' ? screen.dipToScreenPoint(point) : point);
+  const recordScreenBounds = () => virtualScreenRect(screen.getAllDisplays(), recordPhysical);
+  /* the screens the panel may pick an area on */
+  const recordDisplays = () => screen.getAllDisplays().map((display, index) => ({
+    id: String(display.id),
+    label: typeof display.label === 'string' ? display.label.trim() : '',
+    index: index + 1,
+    width: Math.max(1, Math.round(display.size.width * display.scaleFactor)),
+    height: Math.max(1, Math.round(display.size.height * display.scaleFactor)),
+    primary: display.id === screen.getPrimaryDisplay().id,
+  }));
+  /* a picture of one whole screen, for drawing the area on: its pixels line up with the worker's */
+  const recordScreenShot = async (displayId) => {
+    const displays = screen.getAllDisplays();
+    const display = displays.find((one) => String(one.id) === String(displayId)) ?? null;
+    if (!display) return { ok: false, reason: 'notFound' };
+    const width = Math.max(1, Math.round(display.size.width * display.scaleFactor));
+    const height = Math.max(1, Math.round(display.size.height * display.scaleFactor));
+    const sources = await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: { width, height }, fetchWindowIcons: false })
+      .catch(() => []);
+    const source = sources.find((one) => one.display_id === String(display.id)) ?? (sources.length === 1 ? sources[0] : null);
+    if (!source || source.thumbnail.isEmpty()) return { ok: false, reason: 'shot' };
+    const size = source.thumbnail.getSize();
+    const origin = recordPhysical({ x: display.bounds.x, y: display.bounds.y });
+    return {
+      ok: true,
+      url: `data:image/jpeg;base64,${source.thumbnail.toJPEG(84).toString('base64')}`,
+      width: size.width,
+      height: size.height,
+      left: Math.round(origin.x),
+      top: Math.round(origin.y),
+    };
+  };
   const beginRecording = (job) => {
     if (!recordWorker) recordWorker = new RecordWorker(recordWorkerExe());
     if (recordState.running) throw new Error('a recording is already running');
@@ -1129,6 +1180,10 @@ async function start() {
     if (!fromPage(event)) throw new Error('not the window\'s page');
     const here = recordAvailability();
     if (!here.available) return { ok: false, reason: here.reason };
+    /* what the worker takes: a region of the screen and the two sound switches, checked here (record-options.mjs).
+       A region it could not record refuses the job instead of quietly recording the whole screen. */
+    const checked = recordOptions(opts, { bounds: recordScreenBounds() });
+    if (!checked.ok) throw new Error('the recording area is not on this screen');
     /* the top bar names no paths: the recording lands in this computer's temp folder, and the page brings the file into
        the project's media through the media pane's own import (its own copy, under its own name) */
     const dir = join(app.getPath('temp'), 'hhai-studio-recordings', String(Date.now()));
@@ -1136,10 +1191,19 @@ async function start() {
       outputPath: join(dir, 'screen.mp4'),
       timelineOutPath: join(dir, 'timeline.json'),
       keysOutPath: join(dir, 'keys.json'),
-      ...(opts && typeof opts === 'object' ? opts : {}),
+      ...checked.options,
     });
     return { ok: true };
   });
+  /* the screens to pick an area on, a picture of one (to draw the area on), and the windows that could be recorded
+     (each as the area it is in — the worker records areas, not window handles) */
+  ipcMain.handle('desktop:record:displays', (event) => (fromPage(event) ? recordDisplays() : []));
+  ipcMain.handle('desktop:record:shot', (event, displayId) => (fromPage(event)
+    ? recordScreenShot(displayId)
+    : { ok: false, reason: 'notFound' }));
+  ipcMain.handle('desktop:record:windows', (event) => (fromPage(event)
+    ? listWindows()
+    : { ok: false, reason: 'windows' }));
   ipcMain.handle('desktop:record:stop', (event) => {
     if (!fromPage(event)) throw new Error('not the window\'s page');
     recordWorker?.stop();

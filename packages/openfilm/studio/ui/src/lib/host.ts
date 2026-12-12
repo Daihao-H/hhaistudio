@@ -31,10 +31,50 @@ export interface HostSatellitePanel { projectId: string; panel: 'mixer' | 'scope
 /** Why the app cannot record the screen here: it is not Windows, or the recorder is not in this build. */
 export type HostScreenRecordReason = 'platform' | 'missing';
 
+/** An area of the screen, in the recorder's own pixels (the worker records physical pixels, not DIPs). */
+export interface HostRecordRegion { x: number; y: number; w: number; h: number }
+
+/** One screen, as the recorder's panel lists it: how large it is in the recorder's pixels. */
+export interface HostRecordDisplay {
+  id: string;
+  /** the name Windows gives it; empty when Windows gives none */
+  label: string;
+  /** its place in the list (1 is the first) */
+  index: number;
+  width: number;
+  height: number;
+  primary: boolean;
+}
+
+/** A picture of one whole screen, to draw an area on; `width`/`height` are its own pixels, `left`/`top` the screen's. */
+export interface HostRecordShot {
+  ok: boolean;
+  url?: string;
+  width?: number;
+  height?: number;
+  left?: number;
+  top?: number;
+  /** why there is no picture (the panel says so rather than recording something else) */
+  reason?: string;
+}
+
+/** A window that can be recorded, as the area it is in (the worker records areas, not window handles). */
+export interface HostRecordWindow { id: string; title: string; region: HostRecordRegion }
+
+/** What the panel may ask the recorder for: an area of the screen, and which sound it records. */
+export interface HostRecordStartOptions {
+  region?: HostRecordRegion;
+  /** the sound this computer plays (not the microphone) */
+  captureSystemAudio?: boolean;
+  captureMicrophone?: boolean;
+}
+
 /** The screen recorder as the app has it (`screenRecording` below). */
 export interface HostScreenRecordStatus {
   available: boolean;
   reason: HostScreenRecordReason | null;
+  /** whether this recorder build records the system's own sound (the capture plugin's capability) */
+  systemAudio: boolean;
   /** a recording is running now */
   running: boolean;
   /** when it began (ms since the epoch); null when none is running */
@@ -47,9 +87,15 @@ export interface HostScreenRecordStatus {
 
 /** The app's screen recorder (see `screenRecording` below). */
 export interface HostScreenRecording {
-  start(opts?: { captureSystemAudio?: boolean; captureMicrophone?: boolean }): Promise<{ ok: boolean; reason?: HostScreenRecordReason | null }>;
+  start(opts?: HostRecordStartOptions): Promise<{ ok: boolean; reason?: HostScreenRecordReason | null }>;
   stop(): Promise<{ ok: boolean }>;
   status(): Promise<HostScreenRecordStatus>;
+  /** the screens an area may be picked on */
+  displays(): Promise<HostRecordDisplay[]>;
+  /** a picture of one whole screen (physical pixels), to draw the area on */
+  shot(displayId: string): Promise<HostRecordShot>;
+  /** the visible windows, each as the area it is in; `ok: false` says why none could be listed */
+  windows(): Promise<{ ok: boolean; windows: HostRecordWindow[]; reason?: string }>;
 }
 
 export interface StudioHost {
@@ -250,11 +296,14 @@ export interface StudioHost {
   };
 
   /**
-   * The app's screen recorder: the whole screen, recorded to an MP4 on this computer by the Tools3000 worker the app
-   * bundles (a separate process, a plugin of its own). `start` begins it, `stop` ends it and lets the file be written,
-   * and `status` says whether it can record here at all, whether one is running (and since when), and what the last one
-   * made. Studio's top bar records through it and then brings the file into the project's media by the media pane's own
-   * import; nothing is put on the timeline. Null in a page with no app behind it.
+   * The app's screen recorder: the whole screen or an area of it, recorded to an MP4 on this computer by the Tools3000
+   * worker the app bundles (a separate process, a plugin of its own). `start` begins it — with an area (`region`, in the
+   * worker's physical pixels) and whether the system's own sound is recorded —, `stop` ends it and lets the file be
+   * written, and `status` says whether it can record here at all, whether one is running (and since when), and what the
+   * last one made. `displays`/`shot` are what the panel draws an area on, and `windows` the windows it may record (each
+   * as the area it is in: the worker takes areas, not window handles). Studio's top bar records through it and then
+   * brings the file into the project's media by the media pane's own import; nothing is put on the timeline. Null in a
+   * page with no app behind it.
    */
   screenRecording?: HostScreenRecording;
 

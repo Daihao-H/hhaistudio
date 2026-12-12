@@ -12,7 +12,7 @@ import { fileURLToPath } from 'node:url';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { createServer, type ViteDevServer } from 'vite';
-import { elapsedLabel, screenRecordProblemOf, screenRecordWhyKey } from '../lib/screen-record.ts';
+import { elapsedLabel, regionFromShot, screenRecordProblemOf, screenRecordWhyKey } from '../lib/screen-record.ts';
 import { en } from '../i18n/en.ts';
 import { zhCN } from '../i18n/zh-CN.ts';
 import { ja } from '../i18n/ja.ts';
@@ -24,6 +24,7 @@ const button = read('ScreenRecordButton.tsx');
 const project = read('ProjectView.tsx');
 const main = readFileSync(new URL('../../../../../../apps/desktop/src/main.mjs', import.meta.url), 'utf8');
 const bridge = readFileSync(new URL('../../../../../../apps/desktop/shell/bridge.ts', import.meta.url), 'utf8');
+const preload = readFileSync(new URL('../../../../../../apps/desktop/src/preload.cjs', import.meta.url), 'utf8');
 
 const uiRoot = fileURLToPath(new URL('../../', import.meta.url));
 let server: ViteDevServer | undefined;
@@ -71,16 +72,88 @@ test('three states: not recording, recording (a red dot, the time, Stop), unavai
   assert.match(button, /onClick=\{\(\) => \{\}\}/);
 });
 
-test('the button calls the bridge the app already has: start, stop, status', () => {
-  assert.match(button, /await bridge\.start\(\)/);
+test('the button calls the bridge the app already has: start, stop, status — with what the panel chose', () => {
+  assert.match(button, /await bridge\.start\(\{/);
+  assert.match(button, /captureSystemAudio: audioAvailable && systemAudio/);
+  assert.match(button, /region: chosenRegion/);
   assert.match(button, /await bridge\.stop\(\)/);
   assert.match(button, /bridge\.status\(\)/);
-  /* 桥接来自 preload 的 record.*，主进程的三个通道都在 */
+  /* 桥接来自 preload 的 record.*，主进程的通道都在 */
   assert.match(bridge, /record: HostScreenRecording;/);
   assert.match(bridge, /screenRecording: native\.record,/);
   assert.match(main, /'desktop:record:start'/);
   assert.match(main, /'desktop:record:stop'/);
   assert.match(main, /'desktop:record:status'/);
+  assert.match(main, /'desktop:record:displays'/);
+  assert.match(main, /'desktop:record:shot'/);
+  assert.match(main, /'desktop:record:windows'/);
+  assert.match(preload, /displays: \(\) => ipcRenderer\.invoke\('desktop:record:displays'\)/);
+  assert.match(preload, /shot: \(displayId\) => ipcRenderer\.invoke\('desktop:record:shot'/);
+  assert.match(preload, /windows: \(\) => ipcRenderer\.invoke\('desktop:record:windows'\)/);
+});
+
+test('the panel offers the whole screen, an area of one, or a window, and starts with what it chose', () => {
+  assert.match(button, /data-screen-record-panel=""/);
+  assert.match(button, /data-record-mode=\{id\}/);
+  assert.match(button, /data-record-display=""/);
+  assert.match(button, /data-record-pick=""/);
+  assert.match(button, /data-record-window=""/);
+  assert.match(button, /data-record-audio=""/);
+  assert.match(button, /data-record-start=""/);
+  /* 整屏：不传 region（worker 的 region 缺省就是整块桌面） */
+  assert.match(button, /const chosenRegion = mode === 'screen' \? null : mode === 'area' \? region : windowRegion;/);
+  /* 窗口：worker 只认区域，取窗口现在所在的区域，并在面板里写明不跟随 */
+  assert.match(button, /one\.id === windowId\)\?\.region/);
+  assert.match(button, /t\('screenRecord\.windowNote'\)/);
+  /* 没选区域/窗口时开始按钮不可点，不会静默退回整屏 */
+  assert.match(button, /const ready = mode === 'screen' \|\| chosenRegion !== null;/);
+  assert.match(button, /disabled=\{busy \|\| !ready\}/);
+});
+
+test('an area is drawn on a picture of the chosen screen and mapped to the recorder’s pixels', () => {
+  assert.match(button, /const picture = await bridge\.shot\(displayId\);/);
+  assert.match(button, /regionFromShot\(/);
+  assert.match(button, /data-record-area-picker=""/);
+  assert.match(button, /data-record-area-use=""/);
+  assert.match(button, /t\('screenRecord\.areaSmall'\)/);
+  /* 取不到截图就说明原因，不换一个区域录 */
+  assert.match(button, /t\('screenRecord\.shotFailed'\)\.replace\('\{error\}', picture\.reason/);
+});
+
+test('system sound is a switch of its own, and off is a video with no audio track at all', () => {
+  assert.match(button, /t\('screenRecord\.systemAudio'\)/);
+  assert.match(button, /t\('screenRecord\.systemAudioHint'\)/);
+  assert.match(button, /checked=\{audioAvailable && systemAudio\}/);
+  /* 这个构建不带 recording-audio 能力时：开关禁用并写明原因，而不是静默录成无声 */
+  assert.match(button, /disabled=\{!audioAvailable\}/);
+  assert.match(button, /t\('screenRecord\.systemAudioUnavailable'\)/);
+  /* 默认开：这个入口本来就是为录制系统播放的声音而加的 */
+  assert.match(button, /const \[systemAudio, setSystemAudio\] = React\.useState\(true\);/);
+  assert.match(button, /setAudioAvailable\(status\.systemAudio !== false\)/);
+});
+
+test('the recorder option words are in all five languages, with the same placeholders', () => {
+  for (const [language, table] of [['en', en], ['zh-CN', zhCN], ['ja', ja], ['ko', ko], ['es', es]] as const) {
+    const words = table.screenRecord;
+    for (const key of ['options', 'modeScreen', 'modeArea', 'modeWindow', 'display', 'pickArea', 'pickAgain', 'areaNone',
+      'areaChosen', 'windowNone', 'windowNote', 'windowUnavailable', 'windowEmpty', 'systemAudio', 'systemAudioHint',
+      'systemAudioUnavailable', 'startNow', 'areaPickTitle', 'areaUse', 'areaSmall', 'cancel', 'shotFailed'] as const) {
+      assert.ok((words as Record<string, string>)[key]?.trim(), `${language}.screenRecord.${key} is written`);
+    }
+  }
+});
+
+test('a drag on a screen’s picture becomes the area in the recorder’s pixels', () => {
+  const shot = { left: 1920, top: 0, width: 2560, height: 1440 };
+  /* the picture is shown at half size: every shown pixel is two of the screen's */
+  assert.deepEqual(regionFromShot(shot, { x: 256, y: 144, w: 512, h: 288 }, { width: 1280, height: 720 }), { x: 2432, y: 288, w: 1024, h: 576 });
+  /* dragged upwards and to the left: the same rectangle */
+  assert.deepEqual(regionFromShot(shot, { x: 768, y: 432, w: -512, h: -288 }, { width: 1280, height: 720 }), { x: 2432, y: 288, w: 1024, h: 576 });
+  /* past the screen's right edge: cut to the screen */
+  assert.deepEqual(regionFromShot(shot, { x: 2500, y: 0, w: 200, h: 100 }, { width: 2560, height: 1440 }), { x: 4420, y: 0, w: 60, h: 100 });
+  /* too small to be a recording, or no picture measured yet */
+  assert.equal(regionFromShot(shot, { x: 0, y: 0, w: 4, h: 4 }, { width: 2560, height: 1440 }), null);
+  assert.equal(regionFromShot(shot, { x: 0, y: 0, w: 100, h: 100 }, { width: 0, height: 0 }), null);
 });
 
 test('the recorded file goes into the media by the import path, and a toast says where', () => {
@@ -115,7 +188,7 @@ test('the counter and the reasons are what the button shows', () => {
 
 test('all five languages have every screenRecord word, with the same placeholders', () => {
   const placeholders = (text: string) => [...text.matchAll(/\{[a-zA-Z]+\}/g)].map((m) => m[0]).sort();
-  const base = placeholders(Object.values(en.screenRecord).join(' '));
+  const base = [...new Set(placeholders(Object.values(en.screenRecord).join(' ')))];
   assert.deepEqual(base, ['{error}', '{path}']);
   for (const [language, table] of [['en', en], ['zh-CN', zhCN], ['ja', ja], ['ko', ko], ['es', es]] as const) {
     const words = table.screenRecord;
@@ -132,6 +205,17 @@ test('all five languages have every screenRecord word, with the same placeholder
   assert.match(zhCN.screenRecord.denied, /屏幕录制/);
 });
 
+test('narrow title bars keep the record button an icon only, so the export badge keeps its room', () => {
+  /* 未录制时那颗按钮的类名与改动前一致：<1100px 只有图标，不把导出徽标挤走 */
+  const idle = button.slice(button.indexOf('const busy = phase'), button.indexOf('{open && at'));
+  assert.ok(idle.length > 200, 'the idle button is there');
+  assert.match(idle, /h-\[26px\] w-\[26px\] shrink-0/);
+  assert.match(idle, /min-\[1100px\]:w-auto min-\[1100px\]:justify-start min-\[1100px\]:gap-1\.5 min-\[1100px\]:px-2/);
+  assert.match(idle, /hidden min-\[1100px\]:inline/);
+  /* 面板是浮层，不占顶栏的宽度 */
+  assert.match(button, /fixed z-\[10200\] w-\[320px\] max-w-\[calc\(100vw-16px\)\]/);
+});
+
 test('the unavailable button draws disabled with its reason; the idle one draws the way to start', async () => {
   const { ScreenRecordButton } = await load('/src/components/ScreenRecordButton.tsx');
   const none = renderToStaticMarkup(React.createElement(ScreenRecordButton, {
@@ -142,7 +226,7 @@ test('the unavailable button draws disabled with its reason; the idle one draws 
   const bridgeStub = {
     start: async () => ({ ok: true }),
     stop: async () => ({ ok: true }),
-    status: async () => ({ available: true, reason: null, running: false, startedAt: null, last: null, error: null }),
+    status: async () => ({ available: true, reason: null, systemAudio: true, running: false, startedAt: null, last: null, error: null }),
   };
   const idle = renderToStaticMarkup(React.createElement(ScreenRecordButton, {
     bridge: bridgeStub, onSave: async () => '', onProblem: () => {},
