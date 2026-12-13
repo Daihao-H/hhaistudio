@@ -87,7 +87,7 @@ export interface HostScreenRecordStatus {
 
 /** The app's screen recorder (see `screenRecording` below). */
 export interface HostScreenRecording {
-  start(opts?: HostRecordStartOptions): Promise<{ ok: boolean; reason?: HostScreenRecordReason | null }>;
+  start(opts?: HostRecordStartOptions): Promise<{ ok: boolean; reason?: HostScreenRecordReason | null; systemAudio?: boolean; degraded?: 'systemAudio' }>;
   stop(): Promise<{ ok: boolean }>;
   status(): Promise<HostScreenRecordStatus>;
   /** the screens an area may be picked on */

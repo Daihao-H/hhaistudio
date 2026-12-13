@@ -55,7 +55,9 @@ export function ScreenRecordButton({ bridge, onSave, onProblem }: ScreenRecordBu
   const anchor = React.useRef<HTMLDivElement | null>(null);
   const [open, setOpen] = React.useState(false);
   const [at, setAt] = React.useState<{ right: number; top: number } | null>(null);
-  const [mode, setMode] = React.useState<Mode>('screen');
+  /* a fixed area is what gets recorded (the worker takes the area once, at start): the panel opens on 'area', so the
+     limitation is chosen rather than fallen into. 'window' is the same fixed area, said plainly in its own note. */
+  const [mode, setMode] = React.useState<Mode>('area');
   /* the sound this computer plays is what the person asked to keep: on unless they turn it off */
   const [systemAudio, setSystemAudio] = React.useState(true);
   /* whether this recorder build records the system's sound at all (the capture plugin's own capability) */
@@ -241,6 +243,9 @@ export function ScreenRecordButton({ bridge, onSave, onProblem }: ScreenRecordBu
         closePanel();
         return;
       }
+      /* the app turned the system's sound off because this build cannot record it: the switch now says so, instead of
+         leaving a track that looks like sound and plays silence */
+      if (answer.systemAudio === false) setAudioAvailable(false);
       closePanel();
       startedAt.current = Date.now();
       setSeconds(0);

@@ -61,3 +61,17 @@ test('the virtual screen is the union of the displays, in physical pixels', () =
   assert.deepEqual(virtualScreenRect(spread, doubled), { x: -3414, y: 0, w: 8534, h: 2880 });
   assert.equal(virtualScreenRect([]), null);
 });
+
+test('system sound is asked for only when this build can record it, and a missing capability is said, not silently kept', () => {
+  /* the page asked for the system's sound but the capture plugin has no `recording-audio`: off, and said */
+  assert.deepEqual(recordOptions({ captureSystemAudio: true }, { systemAudio: false }),
+    { ok: true, options: { captureSystemAudio: false }, degraded: 'systemAudio' });
+  /* with the capability, the request passes through untouched */
+  assert.deepEqual(recordOptions({ captureSystemAudio: true }, { systemAudio: true }),
+    { ok: true, options: { captureSystemAudio: true } });
+  /* asking for no sound never counts as a degradation */
+  assert.deepEqual(recordOptions({ captureSystemAudio: false }, { systemAudio: false }),
+    { ok: true, options: { captureSystemAudio: false } });
+  /* the default capability is "can": a caller that knows nothing of it keeps the old behaviour */
+  assert.deepEqual(recordOptions({ captureSystemAudio: true }), { ok: true, options: { captureSystemAudio: true } });
+});

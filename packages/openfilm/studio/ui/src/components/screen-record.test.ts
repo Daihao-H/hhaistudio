@@ -110,6 +110,19 @@ test('the panel offers the whole screen, an area of one, or a window, and starts
   assert.match(button, /disabled=\{busy \|\| !ready\}/);
 });
 
+test('recording is a fixed area by default, said plainly, and system sound degrades instead of going silent', () => {
+  /* the panel opens on 'area': the worker takes the area once, so a fixed area is the chosen default */
+  assert.match(button, /const \[mode, setMode\] = React\.useState<Mode>\('area'\);/);
+  /* the window is the same fixed area, and its note already says it does not follow */
+  assert.match(button, /const chosenRegion = mode === 'screen' \? null : mode === 'area' \? region : windowRegion;/);
+  assert.match(button, /t\('screenRecord\.windowNote'\)/);
+  /* the main process asks for system sound only when the build can record it, and says so when it cannot */
+  assert.match(main, /recordOptions\(opts, \{ bounds: recordScreenBounds\(\), systemAudio: recordSystemAudioCapability\(\) \}\)/);
+  assert.match(main, /systemAudio: false, degraded: checked\.degraded/);
+  /* the page hears it: the switch stops claiming a sound this build will not write */
+  assert.match(button, /if \(answer\.systemAudio === false\) setAudioAvailable\(false\);/);
+});
+
 test('an area is drawn on a picture of the chosen screen and mapped to the recorder’s pixels', () => {
   assert.match(button, /const picture = await bridge\.shot\(displayId\);/);
   assert.match(button, /regionFromShot\(/);

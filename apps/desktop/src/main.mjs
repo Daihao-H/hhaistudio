@@ -1181,9 +1181,12 @@ async function start() {
     const here = recordAvailability();
     if (!here.available) return { ok: false, reason: here.reason };
     /* what the worker takes: a region of the screen and the two sound switches, checked here (record-options.mjs).
-       A region it could not record refuses the job instead of quietly recording the whole screen. */
-    const checked = recordOptions(opts, { bounds: recordScreenBounds() });
+       A region it could not record refuses the job instead of quietly recording the whole screen. The system's own
+       sound is only asked for when this build can record it; asking without the capability degrades to no sound and
+       says why, so no track is written that looks like sound and plays silence. */
+    const checked = recordOptions(opts, { bounds: recordScreenBounds(), systemAudio: recordSystemAudioCapability() });
     if (!checked.ok) throw new Error('the recording area is not on this screen');
+    if (checked.degraded === 'systemAudio') log('record: no system-sound capability; recording without it\n');
     /* the top bar names no paths: the recording lands in this computer's temp folder, and the page brings the file into
        the project's media through the media pane's own import (its own copy, under its own name) */
     const dir = join(app.getPath('temp'), 'hhai-studio-recordings', String(Date.now()));
@@ -1193,7 +1196,7 @@ async function start() {
       keysOutPath: join(dir, 'keys.json'),
       ...checked.options,
     });
-    return { ok: true };
+    return checked.degraded ? { ok: true, systemAudio: false, degraded: checked.degraded } : { ok: true };
   });
   /* the screens to pick an area on, a picture of one (to draw the area on), and the windows that could be recorded
      (each as the area it is in — the worker records areas, not window handles) */

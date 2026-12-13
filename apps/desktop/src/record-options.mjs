@@ -36,22 +36,33 @@ export function cleanRegion(value, bounds = null) {
  * The job options the page asked for, with only what the worker takes: `region`, `captureSystemAudio` and
  * `captureMicrophone`. Anything else the page sends is dropped, and a region that cannot be recorded refuses the
  * whole job (`reason: 'region'`) instead of being silently widened to the whole screen.
+ *
+ * The system's own sound is asked for only when this build can record it (`systemAudio`, the capture plugin's own
+ * capability). When the page asks for it and this build cannot, the option is turned off rather than handed on: a
+ * worker without the capability would otherwise write a track that looks like sound and plays silence. The answer
+ * says so (`degraded: 'systemAudio'`) so the page can say why.
  * @param {unknown} input
- * @param {{ bounds?: {x: number, y: number, w: number, h: number} | null }} [where]
- * @returns {{ok: true, options: {region?: {x: number, y: number, w: number, h: number}, captureSystemAudio?: boolean, captureMicrophone?: boolean}} | {ok: false, reason: 'region'}}
+ * @param {{ bounds?: {x: number, y: number, w: number, h: number} | null, systemAudio?: boolean }} [where]
+ * @returns {{ok: true, options: {region?: {x: number, y: number, w: number, h: number}, captureSystemAudio?: boolean, captureMicrophone?: boolean}, degraded?: 'systemAudio'} | {ok: false, reason: 'region'}}
  */
-export function recordOptions(input, { bounds = null } = {}) {
+export function recordOptions(input, { bounds = null, systemAudio = true } = {}) {
   const asked = input && typeof input === 'object' ? /** @type {Record<string, unknown>} */ (input) : {};
   /** @type {{region?: {x: number, y: number, w: number, h: number}, captureSystemAudio?: boolean, captureMicrophone?: boolean}} */
   const options = {};
+  let degraded = false;
   if (asked.region !== undefined && asked.region !== null) {
     const region = cleanRegion(asked.region, bounds);
     if (!region) return { ok: false, reason: 'region' };
     options.region = region;
   }
-  if (typeof asked.captureSystemAudio === 'boolean') options.captureSystemAudio = asked.captureSystemAudio;
+  if (typeof asked.captureSystemAudio === 'boolean') {
+    /* a build without the capability never records the system's sound, whatever was asked */
+    const wanted = asked.captureSystemAudio && systemAudio;
+    if (asked.captureSystemAudio && !systemAudio) degraded = true;
+    options.captureSystemAudio = wanted;
+  }
   if (typeof asked.captureMicrophone === 'boolean') options.captureMicrophone = asked.captureMicrophone;
-  return { ok: true, options };
+  return degraded ? { ok: true, options, degraded: 'systemAudio' } : { ok: true, options };
 }
 
 /**
