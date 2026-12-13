@@ -502,7 +502,7 @@ test('fades are checked: seconds 0 or more, one entry of the clip\'s own, in + o
   /* a key this version does not know is kept and written back, not refused: a film a later Studio wrote still opens */
   assert.equal(v([{ fade: [1, 0], laterShape: { opacity: 0.5 } }]), '');
   assert.equal(v([{ fade: [1, 0], curve: [1, 0] }]), '');
-  assert.match(v([{ fade: [1, 0], style: { opacity: 0.5 } }]), /holds fade and curve, not: style/);
+  assert.match(v([{ fade: [1, 0], style: { opacity: 0.5 } }]), /holds fade, curve and manual, not: style/);
   assert.match(v([{ fade: [1, 0], 'no such field': 1 }]), /unrecognised field: no such field/);
   assert.match(v([{ fade: [1, 0], curve: [0, 2] }]), /curve has to be \[in, out\] tensions from -1 to 1/);
   assert.match(v([{ fade: [1, 0], curve: [0, 'x'] }]), /curve has to be \[in, out\] tensions/);
@@ -643,6 +643,12 @@ test('autoCrossfadeFades: overlapping clips on one track fade through each other
   assert.deepEqual(autoCrossfadeFades([{ at: 0, end: 4 }, { at: 3, end: 7, fade: [1, 0] }]), [null, null]);
   /* a hard overlap (⇧ in Studio) writes fade [0,0]: it is authored, so it is not faded through */
   assert.deepEqual(autoCrossfadeFades([{ at: 0, end: 4 }, { at: 3, end: 7, fade: [0, 0] }]), [null, null]);
+  /* an explicit per-side `manual` opts into the new rule: B owns only its fade-in, so A's fade-out is still filled
+     over the whole overlap while B's fade-in is left as authored */
+  assert.deepEqual(
+    autoCrossfadeFades([{ at: 0, end: 4 }, { at: 3, end: 7, fade: [0.5, 0], manual: [true, false] }]),
+    [[0, 1], null],
+  );
   assert.deepEqual(autoCrossfadeFades([{ at: 0, end: 4, motion: true }, { at: 3, end: 7 }]), [null, null]);
   /* a clip wholly inside another is a layer over it, not a transition: fading out at the end would be in the wrong place */
   assert.deepEqual(autoCrossfadeFades([{ at: 0, end: 10 }, { at: 2, end: 5 }]), [null, null]);

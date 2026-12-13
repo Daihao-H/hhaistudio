@@ -162,7 +162,7 @@ const CLIP_FIELDS = {
 const KEPT_ATTRIBUTE = /^(alt|title|lang|dir|data-[a-z0-9-]+|aria-[a-z]+)$/;
 /** What a track keeps of its element that says nothing to the film: a name, a class, a description. */
 const KEPT_TRACK_ATTRIBUTE = /^(id|class|title|lang|dir|data-[a-z0-9-]+|aria-[a-z]+)$/;
-const OVERRIDE_FIELDS = ['at', 'n', 't', 's', 'r', 'style', 'lock', 'text', 'src', 'anim', 'attrs', 'fade', 'curve'];
+const OVERRIDE_FIELDS = ['at', 'n', 't', 's', 'r', 'style', 'lock', 'text', 'src', 'anim', 'attrs', 'fade', 'curve', 'manual'];
 /** The keys an override may carry and this version not know: kept as they are, so a film a later Studio wrote still opens here. */
 const OVERRIDE_UNKNOWN_MAX = 16;
 /** A field's name: what a JSON key a later version writes looks like. */
@@ -406,11 +406,14 @@ function checkOverride(o, where, problems, kind, hasSource) {
   /* an entry without `at` is the clip's own: its fades, and the tensions that shape them */
   if (o.at === undefined) {
     /* the fields an element's tweak takes belong there, and are named as such rather than kept as unknown ones */
-    const misplaced = Object.keys(o).filter((k) => k !== 'fade' && k !== 'curve' && OVERRIDE_FIELDS.includes(k));
-    if (misplaced.length) problems.push(`${where}the clip's own entry (no at) holds fade and curve, not: ${misplaced.join(' · ')}`);
-    keptFields(o, OVERRIDE_FIELDS, `${where}the clip's own entry (no at) holds fade and curve: `, problems);
+    const misplaced = Object.keys(o).filter((k) => k !== 'fade' && k !== 'curve' && k !== 'manual' && OVERRIDE_FIELDS.includes(k));
+    if (misplaced.length) problems.push(`${where}the clip's own entry (no at) holds fade, curve and manual, not: ${misplaced.join(' · ')}`);
+    keptFields(o, OVERRIDE_FIELDS, `${where}the clip's own entry (no at) holds fade, curve and manual: `, problems);
     if (!pair(o.fade, (v) => isFinite(v) && v >= 0)) problems.push(`${where}fade has to be [in, out]: seconds, 0 or more.`);
     if (o.curve !== undefined && !validCurve(o.curve)) problems.push(`${where}curve has to be [in, out] tensions from -1 to 1 (0 is a straight ramp).`);
+    if (o.manual !== undefined && !(Array.isArray(o.manual) && o.manual.length === 2 && o.manual.every((x) => typeof x === 'boolean'))) {
+      problems.push(`${where}manual has to be [in, out]: whether the author set each side (true) or the automatic rule owns it.`);
+    }
     return;
   }
   /* an edit targets an element inside a web page: a page clip directly, or a clip whose picture is a page rendered
@@ -914,6 +917,17 @@ export function clipFadeCurve(clip) {
   return validCurve(own?.curve) ? [own.curve[0], own.curve[1]] : null;
 }
 
+/**
+ * Which sides of a clip's own fade the author set, `[in, out]` booleans (`manual`, beside `fade` in the clip's own
+ * entry), or null when the film says nothing: an older film, whose authored fade is the author's on both sides. A side
+ * the author set is never crossfaded automatically; a side they did not is, even beside a manual `[0, 0]`.
+ */
+export function clipFadeManual(clip) {
+  const own = Array.isArray(clip?.overrides) ? clip.overrides.find((o) => isObject(o) && o.at === undefined) : null;
+  const manual = own?.manual;
+  return pair(manual, (v) => typeof v === 'boolean') ? [Boolean(manual[0]), Boolean(manual[1])] : null;
+}
+
 /** How many segments a shaped ramp is sampled at (`fadeKnots`): enough that a schedule reads as the curve it draws. */
 const FADE_RAMP_STEPS = 16;
 /** The tension of a ramp: a number −1…1, 0 when it says nothing this version reads. @param {unknown} v */
@@ -1018,21 +1032,32 @@ export function clampCrossfadeMs(ms) {
  * Automatic crossfades: on one track, clips that overlap fade through each other — the one before fades out over the
  * overlap, the one after fades in, and the overlap is the transition between them. `items` are that track's clips in
  * `at` order: `{ at, end }`, the fade it wrote itself (`fade`, null when none) and whether it carries a cut motion
- * (`motion`: a move transition, motion-cut-in/out). A pair either wrote a fade or moves is left as it was authored,
- * so a transition's own look is unchanged; only bare overlaps are crossfaded.
+ * (`motion`: a move transition, motion-cut-in/out), and which of its two fades the author set (`manual`, per handle).
+ * An older film wrote no `manual`: if either side of a pair authored a fade, the whole pair is left as authored — the
+ * rule every film written before `manual` was made by. A film that did write `manual` is read per side: a side the
+ * author owns keeps its fade, and the other side still crossfades. A pair that moves is left as authored too.
  *
  * Returns one `[in, out]` (or null) per item, in the same order: what the overlap adds. Nothing is written to the
  * file — this is the gain playback and a render work out.
- * @param {{ at: number, end: number, fade?: [number, number] | null, motion?: boolean }[]} items
+ * @param {{ at: number, end: number, fade?: [number, number] | null, manual?: [boolean, boolean] | null,
+ *   motion?: boolean }[]} items
  * @param {number} [min] overlaps shorter than this (s) are a touch, not a transition
+ * @param {number} [max] longer stacks are held to this (s): CROSSFADE_MAX_MS
  * @returns {([number, number] | null)[]}
  */
-export function autoCrossfadeFades(items, min = 0.2) {
+export function autoCrossfadeFades(items, min = 0.2, max = CROSSFADE_MAX_MS / 1000) {
   const out = Array.isArray(items) ? items.map(() => null) : [];
   if (out.length < 2 || !(min >= 0)) return out;
+  /* which of a clip's two sides the author owns: only an explicit `manual` says so per handle (new films). A side
+     without one is ours to fill — but an older film, whose authored fade owned both sides, has its whole pair taken
+     out of this rule below, so this reading never revives a fade it had left alone. */
+  const hasManual = (item) => pair(item?.manual, (v) => typeof v === 'boolean');
+  const manualOf = (item) => hasManual(item)
+    ? [Boolean(item.manual[0]), Boolean(item.manual[1])]
+    : [false, false];
   for (let i = 1; i < out.length; i++) {
     const after = items[i];
-    if (!isObject(after) || after.fade || after.motion) continue;
+    if (!isObject(after) || after.motion) continue;
     /* the nearest clip before it that reaches into it: A may hold B, and clips may chain end to start */
     let j = -1;
     for (let k = i - 1; k >= 0; k--) {
@@ -1041,14 +1066,22 @@ export function autoCrossfadeFades(items, min = 0.2) {
     }
     if (j < 0) continue;
     const before = items[j];
-    if (before.fade || before.motion) continue;
+    if (before.motion) continue;
     /* 只把“后一段压住前一段的尾巴”当作交叉淡化：前一段的淡出只能发生在它的结尾，若后一段整段落在前一段里，
        淡出就会落到错误的位置（那是叠在画面上的前层，不是过渡） */
     if (after.end < before.end) continue;
-    const overlap = Math.min(before.end, after.end) - Math.max(before.at, after.at);
+    /* the cap is the stack's own (CROSSFADE_MAX_MS): a longer overlap fades over its last ten seconds, no more */
+    const overlap = Math.min(Math.min(before.end, after.end) - Math.max(before.at, after.at), max);
     if (!(overlap >= min)) continue;
-    out[i] = [overlap, 0];
-    out[j] = [out[j]?.[0] ?? 0, Math.max(out[j]?.[1] ?? 0, overlap)];
+    /* an older film (neither side wrote `manual`) that authored a fade on either side owns the whole pair: leave both
+       sides as they were authored, the way it has always played (an explicit `[0, 0]` is an authored fade too) */
+    if (!hasManual(before) && !hasManual(after) && (before.fade || after.fade)) continue;
+    /* each side is the author's on its own: a manual fade-in of the incoming clip leaves the outgoing one's fade-out to
+       the automatic rule, and the other way round */
+    const afterManual = manualOf(after);
+    const beforeManual = manualOf(before);
+    if (!afterManual[0]) out[i] = [overlap, 0];
+    if (!beforeManual[1]) out[j] = [out[j]?.[0] ?? 0, Math.max(out[j]?.[1] ?? 0, overlap)];
   }
   return out;
 }
@@ -1065,12 +1098,14 @@ export function autoCrossfadeFades(items, min = 0.2) {
  * automatic fade (an authored fade — a `[0, 0]` one included — takes its pair out of the automatic rule, so a curve
  * never rides on one). Nothing is written to the file.
  * @param {{ at: number, end: number, fade?: readonly [number, number] | null,
+ *   manual?: readonly [boolean, boolean] | null,
  *   curve?: readonly [number, number] | null, motion?: boolean,
  *   hidden?: boolean, disabled?: boolean, missing?: boolean }[]} items one track's clips
  * @param {number} [min] overlaps shorter than this (s) are a touch, not a transition
+ * @param {number} [max] longer stacks are held to this (s): CROSSFADE_MAX_MS
  * @returns {({ in: number, out: number, curve: [number, number] } | null)[]} one per item, in the same order
  */
-export function effectiveFades(items, min = 0.2) {
+export function effectiveFades(items, min = 0.2, max = CROSSFADE_MAX_MS / 1000) {
   const out = Array.isArray(items) ? items.map(() => null) : [];
   if (!out.length) return out;
   const own = items.map((item) => (isObject(item) ? fittedFade(item.fade ?? null, item.end - item.at) : null));
@@ -1083,17 +1118,22 @@ export function effectiveFades(items, min = 0.2) {
   });
   live.sort((a, b) => items[a].at - items[b].at || items[a].end - items[b].end);
   const auto = autoCrossfadeFades(live.map((i) => ({
-    at: items[i].at, end: items[i].end, fade: own[i], motion: Boolean(items[i].motion),
-  })), min);
+    at: items[i].at, end: items[i].end, fade: own[i], manual: items[i].manual, motion: Boolean(items[i].motion),
+  })), min, max);
   const added = new Map(live.map((i, k) => [i, auto[k]]));
   return out.map((_, i) => {
     const extra = added.get(i);
-    /* 自动淡化叠在作者写的淡化上（取较大者），再按素材长度收短 */
+    /* 自动淡化叠在作者写的淡化上（取较大者），再按素材长度收短；曲线只在某侧确实被自动填充时才恒为直线，
+       作者写的那一侧（含老工程整对保留的淡化）保留自己的曲线 */
     const fade = extra
-      ? fittedFade([Math.max(own[i]?.[0] ?? 0, extra[0]), Math.max(own[i]?.[1] ?? 0, extra[1])], items[i].end - items[i].at)
+      ? fittedFade([Math.max(own[i]?.[0] ?? 0, extra[0] ?? 0), Math.max(own[i]?.[1] ?? 0, extra[1] ?? 0)], items[i].end - items[i].at)
       : own[i];
     if (!fade) return null;
-    return { in: fade[0], out: fade[1], curve: extra ? [0, 0] : curves[i] };
+    const curve = [
+      extra && extra[0] != null ? 0 : curves[i][0],
+      extra && extra[1] != null ? 0 : curves[i][1],
+    ];
+    return { in: fade[0], out: fade[1], curve };
   });
 }
 

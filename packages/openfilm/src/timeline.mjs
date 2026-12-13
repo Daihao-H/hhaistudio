@@ -2,7 +2,7 @@
 // in host.mjs); the file's own elements are the clips: an <iframe> a web page, a <video>, an <img> a still, an
 // <audio> a sound for the mix. Where each plays and sits is what film-doc.mjs reads in the file, the same reading
 // Studio plays and exports by; how each looks is the file's own CSS. Track 0, the first <section>, is on top.
-import { MEDIA_RATE_MAX, MEDIA_RATE_MIN, clipFade, clipFadeCurve, clipSpan, clipTag, declarations, effectiveFades, fadeGain, filmHead, fittedFade, keyframeBlocks, kindOf, mediaPlays, originOf, parseFilm, pictureRect, readFilmFile, sourceAt, sourceOf, speedAt, speedCurvePlayback, srcHref } from './film-doc.mjs';
+import { MEDIA_RATE_MAX, MEDIA_RATE_MIN, clipFade, clipFadeCurve, clipFadeManual, clipSpan, clipTag, declarations, effectiveFades, fadeGain, filmHead, fittedFade, keyframeBlocks, kindOf, mediaPlays, originOf, parseFilm, pictureRect, readFilmFile, sourceAt, sourceOf, speedAt, speedCurvePlayback, srcHref } from './film-doc.mjs';
 import { paintList, restore, standsInFor } from './overrides.mjs';
 import { installEditApi, resolveAnim } from './edit-api.mjs';
 import { CAPTION_BASE_CSS, cueCss, cueLayout, cueNodes, readVtt, regionBox } from './captions.mjs';
@@ -1245,6 +1245,8 @@ function settle(c, row, track, ti) {
   /* 它自己写的淡化与曲线；同轨重叠的自动淡化由 crossfades() 叠上去（自动段的曲线恒为 [0, 0]） */
   c.ownFade = fittedFade(clipFade(row), c.span.length);
   c.ownCurve = clipFadeCurve(row);
+  /* 哪一侧是作者自己设的（每个手柄各自判定）；老工程没写，作者写的淡化两侧都算作者的 */
+  c.ownManual = clipFadeManual(row);
   c.fade = c.ownFade;
   c.fadeCurve = c.ownCurve;
   /* a page that sets no size of its own is laid out at its clip's size, else the stage's. A sourced video's picture
@@ -1281,7 +1283,7 @@ function crossfades() {
       /* 位移类转场写在素材自己的 style/animation 里（motion-cut-in/out-<name>，见 clip-presets 的 withCutMove） */
       const look = `${c.el?.getAttribute('class') ?? ''} ${c.el?.getAttribute('style') ?? ''}`;
       return {
-        at: c.at, end: c.end, fade: c.ownFade, curve: c.ownCurve, motion: /\bmotion-cut-(in|out)-/.test(look),
+        at: c.at, end: c.end, fade: c.ownFade, curve: c.ownCurve, manual: c.ownManual, motion: /\bmotion-cut-(in|out)-/.test(look),
         hidden: c.hidden, disabled: c.disabled, missing: c.missing,
       };
     }));

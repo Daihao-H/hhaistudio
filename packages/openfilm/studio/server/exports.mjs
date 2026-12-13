@@ -88,7 +88,7 @@ import { isLoudness, LOUDNESS_RANGE } from '../../src/loudness.mjs';
 import { selectionClips } from '../../src/render-ranges.mjs';
 import { cropTimeRemap, normalizeTimeRemap, timeRemapDuration, timeRemapSourceRange } from '../../src/time-remap.mjs';
 import { filmVideos } from '../../src/seekable.mjs';
-import { FILM_FILE, clipFade, clipFadeCurve, clipIdFor, effectiveFades, filmHtml, fittedFade, kindOf, markup, pictureRect, readFilmFile, srcPath } from '../../src/film-doc.mjs';
+import { FILM_FILE, clipFade, clipFadeCurve, clipFadeManual, clipIdFor, effectiveFades, filmHtml, fittedFade, kindOf, markup, pictureRect, readFilmFile, srcPath } from '../../src/film-doc.mjs';
 import { GRAPHIC_SCENE_ATTR, refusalText, sceneRefusals } from '../../src/graphic-scene.mjs';
 import { layerBlocks, rowBadges, trackKind } from './track-layout.mjs';
 import { fcpxmlDocument } from './fcpxml.mjs';
@@ -765,7 +765,7 @@ export function exportFades(doc, loaded) {
       const c = loaded.get(row.id);
       return {
         at: c?.at ?? 0, end: c?.end ?? 0,
-        fade: clipFade(row), curve: clipFadeCurve(row), motion: c?.motion === true,
+        fade: clipFade(row), curve: clipFadeCurve(row), manual: clipFadeManual(row), motion: c?.motion === true,
         hidden: Boolean(track.hidden), disabled: Boolean(row.disabled), missing: c?.missing === true,
       };
     }));

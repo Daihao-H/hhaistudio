@@ -160,13 +160,15 @@ export function trackCrossfades(
       const [bInMs, bOutMs] = bFade ?? [0, 0];
       const automatic = Boolean(fade && fade[0] > 0);
       /* per handle (film-doc's `manual`): the author's fade-out of the outgoing clip, or their fade-in of the incoming
-         one, is the editor's own side and keeps its ramp and hand; a film without `manual` says both are the author's
-         when it wrote a fade. A cut motion still owns its look, so it is no crossfade to draw. */
-      const manualOf = (id: string, fade: FadeMs | null) =>
-        manuals?.get(id) ?? (fade ? [true, true] as const : [false, false] as const);
-      const aManual = manualOf(before.clipId!, aFade);
-      const bManual = manualOf(after.clipId!, bFade);
-      const manual = Boolean(aManual[1] || bManual[0]);
+         one, is the editor's own side and keeps its ramp and hand. An older film wrote no `manual`: a fade on either
+         side takes the whole pair out of the automatic rule, and what is drawn is a crossfade of the editor's only
+         when both sides wrote a fade — one side alone is left as authored, with no second ramp to cross it. A cut
+         motion still owns its look, so it is no crossfade to draw. */
+      const aManual = manuals?.get(before.clipId!) ?? null;
+      const bManual = manuals?.get(after.clipId!) ?? null;
+      const manual = aManual || bManual
+        ? Boolean((aManual?.[1] ?? false) || (bManual?.[0] ?? false))
+        : Boolean(aFade && bFade);
       if (!automatic && !(manual && !clips[j]!.motion && !clips[i]!.motion)) continue;
       const startMs = Math.max(before.startMs, after.startMs);
       const endMs = Math.min(before.endMs, after.endMs);
