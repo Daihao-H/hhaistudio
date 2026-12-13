@@ -79,7 +79,7 @@ import {
 import { makeLook, type Look, type LookRead, type LookSet } from '@/lib/look';
 import type { MaskSession } from '@/lib/stage-mask';
 import type { MaskShape } from '@/lib/clip-mask';
-import type { FadeMs } from '@/lib/clip-fade';
+import { manualAfter, type FadeMs } from '@/lib/clip-fade';
 import type { FoundKind } from '@/lib/transitions';
 import { PictureInput, PropertiesSection, type PropsHost } from './PropertiesSection';
 import { TextInspector } from './TextInspector';
@@ -230,6 +230,7 @@ export const FilmInspector = React.memo(function FilmInspector({
   rate,
   exportMotionBlur,
   fades,
+  manuals,
   transition,
   transitions,
   propsHostOf,
@@ -331,6 +332,8 @@ export const FilmInspector = React.memo(function FilmInspector({
   rate?: { fps: number; fromFootage: boolean; onChange: (fps: number) => void } | null;
   /** Each clip's fades, ms (clip id → [in, out]): the Fades section's values. */
   fades?: ReadonlyMap<string, FadeMs>;
+  /** Which side of each fade the author set: a value typed here keeps the other side as it was, as the handles do. */
+  manuals?: ReadonlyMap<string, readonly [boolean, boolean]>;
   /** The transition picked on the timeline (no clip selected): its kind and length, made longer or taken away here. */
   transition?: TransitionPick | null;
   /**
@@ -413,6 +416,7 @@ export const FilmInspector = React.memo(function FilmInspector({
             stage={stageSize}
             {...(playheadMs != null ? { playheadMs } : {})}
             {...(fades ? { fades } : {})}
+            {...(manuals ? { manuals } : {})}
             {...(propsHostOf ? { propsHostOf } : {})}
             {...(transitions ? { transitions } : {})}
           />
@@ -422,6 +426,7 @@ export const FilmInspector = React.memo(function FilmInspector({
             onEdit={onEditClips}
             stage={stageSize}
             {...(fades ? { fades } : {})}
+            {...(manuals ? { manuals } : {})}
             {...(clipLookOf ? { clipLookOf } : {})}
             {...(onPreviewLook ? { onPreviewLook } : {})}
             {...(templateSection ? { templateSection } : {})}
@@ -1822,9 +1827,10 @@ function clipsLook(
  */
 function ClipPanel({
   block, onMain, speedFloor, geometry, stage, onEdit, onPreviewClip, onPreviewRemap, pageChangesOf, replaceEntries, templateSection, motionSection, clipLookOf, onPreviewLook, fxClipOf, fxActions, onStartCrop, onEditMask, maskAsk,
-  onMaskAsked, fades, propsHostOf, playheadMs, transitions, paramKeyframes,
+  onMaskAsked, fades, manuals, propsHostOf, playheadMs, transitions, paramKeyframes,
 }: {
   fades?: ReadonlyMap<string, FadeMs>;
+  manuals?: ReadonlyMap<string, readonly [boolean, boolean]>;
   /** The film's channels (a clip's keyframes, the playhead, one undoable write), for the parameter rows' diamonds. */
   paramKeyframes?: ParamKeyframeHost;
   propsHostOf?: (block: TimelineBlock) => PropsHost | null;
@@ -1947,7 +1953,7 @@ function ClipPanel({
             />
           ) : null}
           {/* the fades right under the place: used on most clips */}
-          {docLoc && block.clipId ? <FadeSection t={t} blocks={[block]} fades={fades} commit={commit} /> : null}
+          {docLoc && block.clipId ? <FadeSection t={t} blocks={[block]} fades={fades} manuals={manuals} commit={commit} /> : null}
           {/* how it comes in, goes out and moves while shown */}
           {motionSection?.(block)}
           {/* FX: video/pictures get motion + standard effects, sounds get the sound tab (no duplicate sections) */}
@@ -2732,9 +2738,10 @@ function placedOf(block: TimelineBlock, stage: { w: number; h: number }): Placed
  * "Mixed" where they differ.
  */
 function MultiClipPanel({
-  blocks, onEdit, stage, clipLookOf, onPreviewLook, fades, templateSection,
+  blocks, onEdit, stage, clipLookOf, onPreviewLook, fades, manuals, templateSection,
 }: {
   fades?: ReadonlyMap<string, FadeMs>;
+  manuals?: ReadonlyMap<string, readonly [boolean, boolean]>;
   templateSection?: (blocks: readonly TimelineBlock[]) => React.ReactNode;
   blocks: readonly TimelineBlock[];
   onEdit?: (edits: ClipEdit[]) => Promise<string | null>;
@@ -2852,7 +2859,7 @@ function MultiClipPanel({
           </Row>
         </Section>
       ) : null}
-      {onEdit && blocks.every((b) => b.clipId && b.loc && parseFilmDocLoc(b.loc) != null) ? <FadeSection t={t} blocks={blocks} fades={fades} commit={commit} /> : null}
+      {onEdit && blocks.every((b) => b.clipId && b.loc && parseFilmDocLoc(b.loc) != null) ? <FadeSection t={t} blocks={blocks} fades={fades} manuals={manuals} commit={commit} /> : null}
       {look ? (
         <>
           <AppearanceSection look={look} t={t} radius />
@@ -2876,7 +2883,13 @@ function MultiClipPanel({
  * to go down to nothing at their end (film.html keeps them in each clip's `overrides`, see lib/clip-fade). Each fits in
  * its clip: the other fade gives way only as far as it must.
  */
-function FadeSection({ t, blocks, fades, commit }: { t: T; blocks: readonly TimelineBlock[]; fades: ReadonlyMap<string, FadeMs> | undefined; commit: (edits: ClipEdit[]) => void }) {
+function FadeSection({ t, blocks, fades, manuals, commit }: {
+  t: T;
+  blocks: readonly TimelineBlock[];
+  fades: ReadonlyMap<string, FadeMs> | undefined;
+  manuals: ReadonlyMap<string, readonly [boolean, boolean]> | undefined;
+  commit: (edits: ClipEdit[]) => void;
+}) {
   const fps = useTimecodeFps();
   const of = (b: TimelineBlock): FadeMs => (b.clipId ? fades?.get(b.clipId) : undefined) ?? [0, 0];
   const common = (i: 0 | 1): number | Mixed => {
@@ -2888,8 +2901,18 @@ function FadeSection({ t, blocks, fades, commit }: { t: T; blocks: readonly Time
     const len = (b.endMs - b.startMs) / 1000;
     const own = Math.max(0, Math.min(len, round3(apply(was[i] / 1000))));
     const other = Math.min(round3(was[1 - i]! / 1000), round3(len - own));
-    const next = i === 0 ? [own, other] : [other, own];
-    return next[0] === round3(was[0] / 1000) && next[1] === round3(was[1] / 1000) ? [] : [{ loc: b.loc!, prop: 'fade', value: next[0] === 0 && next[1] === 0 ? null : next }];
+    const next: [number, number] = i === 0 ? [own, other] : [other, own];
+    if (next[0] === round3(was[0] / 1000) && next[1] === round3(was[1] / 1000)) return [];
+    /* the same rule the timeline's handles use: the side typed here is the author's, the other keeps its manual (or
+       is the author's when it holds a fade from an older film). Zero is a hard fade, never a deleted entry. */
+    const manual = manualAfter({
+      id: b.clipId!, startMs: b.startMs, endMs: b.endMs, fade: was,
+      manual: b.clipId ? manuals?.get(b.clipId) ?? null : null,
+    }, i === 0 ? 'in' : 'out', [Math.round(next[0] * 1000), Math.round(next[1] * 1000)]);
+    return [
+      { loc: b.loc!, prop: 'fade', value: next },
+      { loc: b.loc!, prop: 'fadeManual', value: [manual[0], manual[1]] },
+    ];
   }));
   const longest = Math.min(...blocks.map((b) => (b.endMs - b.startMs) / 1000));
   return (

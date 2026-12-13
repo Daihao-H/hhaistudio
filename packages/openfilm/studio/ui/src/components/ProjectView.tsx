@@ -76,7 +76,7 @@ import {
   planCutRange,
 } from '@/lib/timeline-edit';
 import { readTimelinePrefs, switchesOf, writeTimelinePref } from '@/lib/timeline-prefs';
-import { authoredCurveOf, authoredFadeMsOf, type FadeMs } from '@/lib/clip-fade';
+import { authoredCurveOf, authoredFadeManualOf, authoredFadeMsOf, type FadeMs } from '@/lib/clip-fade';
 import { trackCrossfades } from '@/lib/crossfade-view';
 import { hasSoundToDetach, hasVolume, volumeEdit, volumeOf } from '@/lib/clip-volume';
 import { planGain } from '@/lib/voice-loudness-plan';
@@ -1579,6 +1579,12 @@ export function ProjectView({ projectId, onProject, onLeave }: {
   const clipCurves = React.useMemo(() => new Map<string, readonly [number, number]>((film.film?.tracks ?? []).flatMap((tr) => tr.clips.flatMap((c) => {
     const curve = authoredCurveOf(c);
     return curve ? [[c.id, curve] as const] : [];
+  }))), [film.film]);
+  /* which side of its fade each clip's author set (per handle): a side that is not theirs is the automatic rule's, and
+     the timeline draws the ramps the runtime will play (film-doc's `manual`) */
+  const clipManuals = React.useMemo(() => new Map<string, readonly [boolean, boolean]>((film.film?.tracks ?? []).flatMap((tr) => tr.clips.flatMap((c) => {
+    const manual = authoredFadeManualOf(c);
+    return manual ? [[c.id, manual] as const] : [];
   }))), [film.film]);
   /** What a transition's plan needs of each clip: picture or sound, its fades, whether it is the white page. */
   const clipFacts = React.useMemo(() => {
@@ -5292,7 +5298,9 @@ export function ProjectView({ projectId, onProject, onLeave }: {
     })),
     clipFades,
     clipCurves,
-  ), [shownTracks, clipFades, clipCurves, mediaTrouble]);
+    undefined,
+    clipManuals,
+  ), [shownTracks, clipFades, clipCurves, clipManuals, mediaTrouble]);
   /** The file of a clip under the playhead that is gone (on a track that is seen), for the viewer to say. */
   const missingHere = React.useMemo(() => {
     if (!mediaTrouble.size) return null;
@@ -6692,6 +6700,7 @@ export function ProjectView({ projectId, onProject, onLeave }: {
                         ? { value: settings.motionBlur, onChange: (motionBlur) => patchSettings({ motionBlur }) }
                         : null}
                       fades={clipFades}
+                      manuals={clipManuals}
                       transition={pickedTr && !selectedBlocks.length ? {
                         kind: pickedTr.kind,
                         durationMs: pickedTr.endMs - pickedTr.startMs,
@@ -6823,6 +6832,7 @@ export function ProjectView({ projectId, onProject, onLeave }: {
                     onEditOps={guardedEditOps}
                     links={clipLinks}
                     fades={clipFades}
+                    fadeManuals={clipManuals}
                     transitions={filmTransitions}
                     onTransition={(cut) => (structureLocked ? Promise.resolve(lockNote()) : askTransition(cut))}
                     onAutomaticCrossfades={() => (structureLocked ? Promise.resolve(lockNote()) : applyAutomaticCrossfades())}

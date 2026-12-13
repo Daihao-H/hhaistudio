@@ -82,7 +82,7 @@ export type FadeEdit =
  * set to 0, not a fade taken back — `[0, 0]` says "do not fade this cut here"), and the other side keeps what it had
  * (the film's `manual`, else a side with a fade on it).
  */
-function manualAfter(clip: FadeClip, edge: FadeEdge, next: FadeMs): [boolean, boolean] {
+export function manualAfter(clip: FadeClip, edge: FadeEdge, next: FadeMs): [boolean, boolean] {
   const prior = clip.manual ?? null;
   const other = edge === 'in' ? next[1] : next[0];
   const otherManual = prior ? prior[edge === 'in' ? 1 : 0] : other > 0;

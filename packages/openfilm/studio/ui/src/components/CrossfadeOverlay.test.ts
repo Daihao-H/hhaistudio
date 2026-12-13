@@ -136,3 +136,18 @@ test('⇧F is a timeline switch of its own: kept, read on the clips and their ra
   assert.match(project, /writeTimelinePref\('crossfadeControls', on\)/);
   assert.match(project, /timeline\.crossfadeControls\$\{on \? 'On' : 'Off'\}/);
 });
+
+test('a fade typed in the inspector is the same authored hard fade the handles write', () => {
+  /* the timeline hands the film's per-side manual to fadeEdits, so dragging keeps the other side as it was */
+  assert.match(timeline, /fadeManuals\?: ReadonlyMap<string, readonly \[boolean, boolean\]>/);
+  assert.match(timeline, /manual: \(b\.clipId \? fadeManuals\?\.get\(b\.clipId\) : undefined\) \?\? null/);
+  /* the project passes the very same map to the timeline, the overlay and the inspector */
+  assert.match(project, /fadeManuals=\{clipManuals\}/);
+  assert.match(project, /manuals=\{clipManuals\}/);
+  assert.match(project, /clipManuals,[\s\S]{0,80}mediaTrouble\]/);
+  /* the inspector uses the shared pure function and writes a fade and its manual in one edit batch */
+  const inspector = readFileSync(new URL('./FilmInspector.tsx', import.meta.url), 'utf8');
+  assert.match(inspector, /import \{ manualAfter, type FadeMs \} from '@\/lib\/clip-fade'/);
+  assert.match(inspector, /prop: 'fadeManual', value: \[manual\[0\], manual\[1\]\]/);
+  assert.doesNotMatch(inspector, /value: next\[0\] === 0 && next\[1\] === 0 \? null : next/);
+});

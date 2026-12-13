@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { authoredFadeMsOf, defaultFadeEdits, fadeEdits, fadeMsOf, secs } from './clip-fade.ts';
+import { authoredFadeMsOf, defaultFadeEdits, fadeEdits, fadeMsOf, manualAfter, secs } from './clip-fade.ts';
 import { fadeGain } from '../../../../src/film-doc.mjs';
 
 const clip = (id: string, startMs: number, endMs: number, fade = [0, 0] as [number, number]) => ({ id, startMs, endMs, fade });
@@ -68,6 +68,14 @@ test('⇧⌘D: half a second at both ends, halved on a clip too short to hold it
   ], 'c already has them: nothing to write');
   /* nothing on a locked track */
   assert.deepEqual(defaultFadeEdits([{ ...clip('d', 0, 8000), locked: true }], 500), []);
+});
+
+test('the inspector reads the same manualAfter as the handles: a fade typed to zero is authored on that side', () => {
+  const clip = { id: 'a', startMs: 0, endMs: 4000, fade: [0, 500] as [number, number] };
+  assert.deepEqual(manualAfter(clip, 'out', [0, 0]), [false, true]);
+  assert.deepEqual(manualAfter(clip, 'in', [0, 0]), [true, false]);
+  /* an existing manual on the other side is kept, not guessed from the fade again */
+  assert.deepEqual(manualAfter({ ...clip, manual: [true, false] }, 'out', [0, 0]), [true, true]);
 });
 
 test('dragging a fade to zero writes [0, 0] and the manual, not a deleted fade', () => {
