@@ -103,7 +103,7 @@ test('a handle is a handle with any modifier held: no disc ever covers a trim / 
   assert.equal(gestureOnPress(press({ hit: 'clip-volume', mods: held })), 'volume');
 });
 
-test('the curve overlay keeps its own gestures: ⌘/Ctrl-click adds a point (TimeRemapOverlay :174, unchanged)', () => {
+test('the clip menu’s remap graph keeps its own gestures: ⌘/Ctrl-click adds a point (TimeRemapField, unchanged)', () => {
   const held = mods({ mod: true, ctrl: true });
   assert.equal(gestureOnPress(press({ hit: 'curve-point', mods: held })), 'curve-drag');
   assert.equal(gestureOnPress(press({ hit: 'curve-body', mods: held })), 'curve-insert');
