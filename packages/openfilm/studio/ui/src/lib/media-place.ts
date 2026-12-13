@@ -134,8 +134,13 @@ export function placeMedia(model: EditModel, spec: PlaceSpec): PlacePlan {
   /* ── where and how ── */
   let startMs = spec.at === 'end' ? (trackIndex != null ? endOf(trackIndex) : 0) : Math.max(0, snapToFrame(spec.at));
   const switches = { magnet: Boolean(spec.magnet), linkage: Boolean(spec.linkage) };
-  /* on the main track with the magnet: in between, where the playhead is (before or after the clip under it) */
-  const mode: EditMode | 'place' = spec.mode ?? (magnetOn(model, trackIndex, switches.magnet) ? 'insert' : 'place');
+  /* on the main track with the magnet: in between, where the playhead is (before or after the clip under it).
+     §4.1：明确重叠的落位仍是 place（同轨堆叠 + 自动交叉淡化），磁吸的插入只落在空白时间上；
+     落点整段盖住/含入某段（重排）仍按磁吸插入（timeline-edit tailOverlapOn 同一判定）。 */
+  const landsFree = trackIndex == null || !(model.find((track) => track.index === trackIndex)?.clips ?? [])
+    .some((c) => c.startMs < startMs + made.durMs - TOUCH_MS && c.endMs > startMs + TOUCH_MS
+      && startMs >= c.startMs - TOUCH_MS && startMs + made.durMs > c.endMs + TOUCH_MS);
+  const mode: EditMode | 'place' = spec.mode ?? (magnetOn(model, trackIndex, switches.magnet) && landsFree ? 'insert' : 'place');
   if (!spec.mode && mode === 'insert' && trackIndex != null) startMs = insertPointOn(model, trackIndex, startMs, startMs);
 
   /* ── the plan ── */

@@ -155,7 +155,8 @@ test('CF-02 V1 主轨磁吸开启：同轨重叠仍 place+crossfade，不插入�
   ok(issues, plan.ops.length > 0, `计划有实际写入（实测 ops ${plan.ops.length} 条${plan.ops.length ? '' : '——重叠拖动被磁吸吞成 no-op'}）`);
   if (b && b[1] === 4) {
     const fades = autoFades(tracks[0]!);
-    ok(issues, JSON.stringify(fades) === '[[0,1],[1,0]]', `磁吸开启仍自动交叉淡化（实测 ${JSON.stringify(fades)}）`);
+    /* 三个片段：A 淡出 1s、B 淡入 1s，C（10–15s，不重叠）不动 → 第三项 null */
+    ok(issues, JSON.stringify(fades) === '[[0,1],[1,0],null]', `磁吸开启仍自动交叉淡化（实测 ${JSON.stringify(fades)}）`);
   }
   verdict(issues);
 });

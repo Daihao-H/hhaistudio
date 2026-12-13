@@ -3103,17 +3103,26 @@ export const Timeline = React.memo(function Timeline({
   }, [allBlocks, tracks, laneHitAtY, dropMsAtClientX, pxPerMs]);
 
   /**
-   * How a drop from the media pane goes in. Onto the main track with the magnet: in between two clips at the insert
-   * point there, what follows on that track moving on (nothing is cut). Anywhere else it is put down where it is let
-   * go, or on a new track when that spot is taken. ⌥: an overwrite.
+   * How a drop from the media pane goes in. Onto the main track with the magnet, in free time: in between two clips at
+   * the insert point there, what follows on that track moving on (nothing is cut). §4.1：落点与已有素材重叠时仍是
+   * place（同轨堆叠 + 自动交叉淡化），磁吸不把它判成插入；⌥: an overwrite.
    */
-  const dropModeAt = React.useCallback((hit: { lane: number; band: DropBand }, alt: boolean, file?: ResourceDragItem | null): EditMode | undefined => {
+  const dropModeAt = React.useCallback((hit: { lane: number; band: DropBand }, alt: boolean, file?: ResourceDragItem | null, atMs?: number): EditMode | undefined => {
     /* a sticker, text or effect of the library goes over the film, never into the main track (assetDropSpot) */
     if (file && libraryOverlay(file)) return alt && !tracks[hit.lane]?.main ? 'overwrite' : undefined;
     if (alt) return 'overwrite';
     /* onto the main track with the magnet: in between, what follows moving on */
     const doc = hit.band === 'body' ? tracks[hit.lane]?.docIndex : undefined;
-    return magnetOn(modelRef.current, doc, prefsRef.current.magnet) ? 'insert' : undefined;
+    if (!magnetOn(modelRef.current, doc, prefsRef.current.magnet)) return undefined;
+    /* the landing overlaps what is there: a bare stack on that track (place + crossfade), not an insert; a landing
+       covering a clip whole (a reorder) still goes in between (planMove tailOverlapOn, the same test) */
+    if (atMs != null && file) {
+      const startMs = Math.max(0, atMs);
+      const endMs = startMs + dropDurMsOf(file);
+      if ((modelRef.current.find((track) => track.index === doc)?.clips ?? []).some((c) => (
+        c.startMs < endMs - 1 && c.endMs > startMs + 1 && startMs >= c.startMs - 1 && endMs > c.endMs + 1))) return undefined;
+    }
+    return 'insert';
   }, [tracks]);
 
   /**
@@ -3124,8 +3133,8 @@ export const Timeline = React.memo(function Timeline({
    */
   const assetLanding = React.useCallback((file: ResourceDragItem, clientX: number, clientY: number, altKey: boolean): AssetHint | null => {
     const laneHit = laneHitAtY(clientY);
-    const editMode = dropModeAt(laneHit, altKey, file);
     const pointerMs = dropMsAtClientX(clientX);
+    const editMode = dropModeAt(laneHit, altKey, file, pointerMs);
     const snapped = dropAt(pointerMs);
     const preview = assetDropPreview(file, tracks, laneHit, snapped.ms, onEditOps ? editMode : undefined);
     if (!preview) return null;
@@ -3217,7 +3226,7 @@ export const Timeline = React.memo(function Timeline({
     const replacing = replaced ? tracks.flatMap((tr) => tr.blocks).find((b) => b.id === replaced && b.clipId) : undefined;
     const dragged = replacing ? readResourceDragData(e.dataTransfer) ?? peekResourceDrag() : null;
     if (replacing && dragged) { onReplaceDrop!(replacing, dragged, dropMsAtClientX(e.clientX)); return; }
-    const editMode = dropModeAt(laneHitAtY(e.clientY), e.altKey, applying);
+    const editMode = dropModeAt(laneHitAtY(e.clientY), e.altKey, applying, dropMsAtClientX(e.clientX));
     if (isComputerFileDrag(e.dataTransfer)) {
       const files = [...e.dataTransfer.files];
       if (!onDropFiles || !files.length) return;

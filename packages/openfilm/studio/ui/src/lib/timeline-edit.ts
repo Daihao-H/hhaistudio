@@ -109,6 +109,18 @@ export function hostOf(main: Pick<EditTrack, 'clips'>, clip: { startMs: number }
 }
 
 /**
+ * 落点 [startMs, endMs) 是否在 `track` 上与未移动的素材形成"后段压住前段尾部"的同轨裸重叠 —— FL 式交叉淡化
+ * 的落位（执行书 §4.1）：后段的头在前段体内、尾越过前段的尾。整段盖住或含入某段（主轨重排）不算，磁吸的
+ * 插入在那里照旧。与 film-doc.autoCrossfadeFades 的配对条件同构（后段 end ≥ 前段 end 才淡化）。
+ */
+export function tailOverlapOn(model: EditModel, track: number, startMs: number, endMs: number, skip?: ReadonlySet<string>): boolean {
+  return (model.find((t) => t.index === track)?.clips ?? []).some((x) =>
+    !skip?.has(x.id)
+    && x.startMs < endMs - TOUCH_MS && x.endMs > startMs + TOUCH_MS
+    && startMs >= x.startMs - TOUCH_MS && endMs > x.endMs + TOUCH_MS);
+}
+
+/**
  * Whether a clip rides on the main track with linkage: it starts over a main-track clip (hostOf) and crosses at most
  * one cut of the main track — a title, a sticker, a sound effect, B-roll over a shot or two. A clip crossing more (a
  * music bed under several shots) belongs to the film's time, not to a shot, and stays where it is.
@@ -1126,7 +1138,11 @@ export interface MoveSpec extends Partial<Switches> {
  * tracks) and go in at the insert point of the track the grabbed one lands on, pushing what comes after on.
  *
  * With the magnet, the main track stays closed up: the time clips leave on it closes, and clips the
- * grabbed one takes onto it go in end to end at the insert point there (a move along it reorders). With linkage what
+ * grabbed one takes onto it go in end to end at the insert point there (a move along it reorders). One exception,
+ * decided by the landing itself (执行书 §4.1): a plain place whose landing lies over a main-track clip's tail (the
+ * rear-over-front bare overlap, `tailOverlapOn`) is a stack — place + crossfade; the magnet's closing and insert give
+ * way to it, whatever the pointer's half says. A landing that covers or falls inside a clip still reorders, as the
+ * magnet always has. With linkage what
  * rides on main-track clips stays on their footage (carry), and a rider carried into another clip lies over it rather
  * than being moved to a track of its own. A new track takes clips as they are. Null when a track it would change is
  * locked.
@@ -1171,12 +1187,20 @@ export function planMove(model: EditModel, spec: MoveSpec): (EditPlan & { landMs
   const minOffset = Math.min(...[...lifted.values()].map(offset));
   landMs = Math.max(landMs, -minOffset);
 
+  /*
+   * §4.1 统一决策：普通 place 的落点在主轨上"压住前段尾部"（裸重叠，自动交叉淡化接管）时，本次移动按 place 落位，
+   * 磁吸的闭合与插入让位——不管指针落在前段的前半还是后半（insertPointOn 的前后半不再改写编辑语义）。
+   * 显式 ⌥ 插入（mode 'insert'）与 ⇧ 硬叠（overlapAsk）不受影响；落点整段盖住/含入某段（重排）也不让位。
+   */
+  const stackOnMain = spec.mode === 'place' && !overlapAsk && magnet && leadDest === main
+    && tailOverlapOn(model, main!, landMs, landMs + (leadWas.endMs - leadWas.startMs), hand);
   /* the time they leave closes: with ⌥ on every track they left, with the magnet on the main track */
   const closing = overlapAsk ? null : spec.mode === 'insert' ? spans
-    : magnet && spans.has(main!) ? new Map([[main!, spans.get(main!)!]]) : null;
+    : magnet && spans.has(main!) && !stackOnMain ? new Map([[main!, spans.get(main!)!]]) : null;
   const shifts = closing ? closeSpans(d, closing) : [];
-  /* they go in between, what follows moving on: with ⌥, or onto the main track with the magnet */
-  const insertOn = !overlapAsk && typeof leadDest === 'number' && (spec.mode === 'insert' || (magnet && leadDest === main)) ? leadDest : null;
+  /* they go in between, what follows moving on: with ⌥, or onto the main track with the magnet (a bare tail overlap
+     on the main track is a stack instead: place + crossfade) */
+  const insertOn = !overlapAsk && typeof leadDest === 'number' && (spec.mode === 'insert' || (magnet && leadDest === main && !stackOnMain)) ? leadDest : null;
   /* onto the main track with the magnet, the clips going there go in end to end (it stays closed up) */
   const packed = insertOn != null && magnet && insertOn === main
     ? [...lifted.values()].filter((c) => destOf(c.id) === main).sort((a, b) => a.startMs - b.startMs)
