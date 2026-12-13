@@ -93,8 +93,10 @@ test('OpenFilm\'s keys are the keys Studio had', () => {
   assert.equal(mac('`'), 'toggle-linkage');
   assert.equal(mac('~', { shiftKey: true }), 'toggle-linkage');
   assert.equal(actionOf({ ...press('`'), code: 'Backquote' }, OPENFILM_MAC, true), 'toggle-linkage');
-  assert.equal(mac('s'), null);
-  assert.equal(win('s'), null);
+  assert.equal(mac('s'), 'crossfade-tension-up');
+  assert.equal(win('s'), 'crossfade-tension-up');
+  assert.equal(mac('S', { shiftKey: true }), 'crossfade-tension-down');
+  assert.equal(win('S', { shiftKey: true }), 'crossfade-tension-down');
   assert.equal(mac('S', { shiftKey: true, ctrlKey: true }), 'detach-audio');
   assert.equal(win('S', { shiftKey: true, ctrlKey: true }), 'detach-audio');
   assert.equal(mac('q'), 'ripple-start');
@@ -192,7 +194,7 @@ test('the built-in schemes: each app\'s keys where Studio has the action, OpenFi
   assert.deepEqual(premiere.split, ['mod+k'], 'Add Edit');
   assert.deepEqual(premiere['split-all'], ['mod+shift+k']);
   assert.deepEqual(premiere['split-mode'], ['c'], 'the Razor tool');
-  assert.deepEqual(premiere['toggle-snap'], ['s']);
+  assert.deepEqual(premiere['toggle-snap'], ['n'], 'S is the crossfade tension key in every scheme');
   assert.deepEqual(premiere['toggle-magnet'], ['shift+n'], 'P is Premiere\'s Pen tool, so the magnet keeps Studio\'s second key');
   assert.deepEqual(premiere['pen-mode'], ['p'], 'the Pen tool');
   assert.deepEqual(premiere.refer, ['mod+l']);
@@ -212,6 +214,18 @@ test('the built-in schemes: each app\'s keys where Studio has the action, OpenFi
   assert.equal(actionOf({ ...press('‘', { altKey: true }), code: 'BracketRight' }, fcp, true), 'ripple-end', '⌥] types ‘ on a Mac');
   assert.equal(actionOf(press("'", { ctrlKey: true }), fcp, true), 'next-marker');
   assert.equal(actionOf(press("'", { ctrlKey: true }), schemeKeymap('fcp', false), false), 'next-marker', 'Control is Ctrl on Windows');
+});
+
+test('S shapes a crossfade and N snaps, in all three built-in schemes on both platforms', () => {
+  for (const scheme of BUILT_IN_SCHEMES) for (const isMac of [true, false]) {
+    const map = schemeKeymap(scheme, isMac);
+    const where = `${scheme} / ${isMac ? 'mac' : 'win'}`;
+    assert.equal(actionOf(press('s'), map, isMac), 'crossfade-tension-up', `${where}: S is tension`);
+    assert.equal(actionOf(press('S', { shiftKey: true }), map, isMac), 'crossfade-tension-down', `${where}: ⇧S lowers`);
+    assert.equal(actionOf(press('n'), map, isMac), 'toggle-snap', `${where}: N keeps snapping`);
+    assert.equal(conflictOf(map, 'crossfade-tension-up', 's', isMac), null, `${where}: S is free for tension`);
+    assert.deepEqual(twice(map, isMac), [], `${where}: every key does one thing`);
+  }
 });
 
 test('a key that another action has is a conflict, and replacing takes it from that action', () => {

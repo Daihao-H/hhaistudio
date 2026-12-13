@@ -2944,6 +2944,21 @@ export const Timeline = React.memo(function Timeline({
         return;
       }
       const action = keyAction(e);
+      /* S / ⇧S raise or lower the tension of the crossfade the picked clips take part in, one step at a time; the
+         other side of each ramp is left where it was (rampCurveEdits), and one keypress is one undo step */
+      if (action === 'crossfade-tension-up' || action === 'crossfade-tension-down') {
+        const ids = new Set(picked.map((b) => b.clipId).filter((id): id is string => Boolean(id)));
+        if (!onEditOps || !crossfades?.length || !ids.size) return;
+        const pair = crossfades.find((c) => ids.has(c.a) && ids.has(c.b))
+          ?? crossfades.find((c) => ids.has(c.a) || ids.has(c.b));
+        if (!pair) return;
+        e.preventDefault();
+        const by = action === 'crossfade-tension-up' ? 0.25 : -0.25;
+        const stepped = (v: number) => Math.max(-1, Math.min(1, Math.round((v + by) * 100) / 100));
+        const edits = rampCurveEdits(pair, { in: stepped(pair.curve[0]), out: stepped(pair.curve[1]) });
+        if (edits.length) void onEditOps([{ op: 'props', edits }], 'history.stepFade').then((err) => { if (err) setDropError(err); });
+        return;
+      }
       if (action === 'select-all' && activeRef.current) {
         const all = tracks.filter((tr) => !tr.locked).flatMap((tr) => tr.blocks).filter((b) => b.loc).map((b) => b.id);
         if (!all.length) return;
@@ -3003,7 +3018,7 @@ export const Timeline = React.memo(function Timeline({
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
     /* the playhead is read from a ref: as a dependency the listener would be swapped twenty times a second */
-  }, [onRemove, onRemoveMany, onEditOps, onCopy, onPaste, hasClipboard, removeMany, rippleRemove, magnetRemove, selected, tracks, setSelected, playable, zoomByStable, zoomToStable, gap, closeGap, pickedTransition, onTransition, onPickTransition, range, onRangeChange, t]);
+  }, [onRemove, onRemoveMany, onEditOps, onCopy, onPaste, hasClipboard, removeMany, rippleRemove, magnetRemove, selected, crossfades, tracks, setSelected, playable, zoomByStable, zoomToStable, gap, closeGap, pickedTransition, onTransition, onPickTransition, range, onRangeChange, t]);
 
   /* whether the last press was on the timeline (for ⌘A); capture phase, since presses here are often stopped */
   React.useEffect(() => {

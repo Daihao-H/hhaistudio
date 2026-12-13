@@ -43,6 +43,9 @@ export const ACTIONS = [
   { id: 'toggle-linkage', tab: 'timeline', keys: ['`', 'shift+`'] },
   /* shows and hides the fade and crossfade controls; the ramps the player plays stay drawn */
   { id: 'toggle-crossfade-controls', tab: 'timeline', keys: ['shift+f'] },
+  /* S shapes a crossfade's tension up a step, ⇧S down; snapping keeps N in every scheme */
+  { id: 'crossfade-tension-up', tab: 'timeline', keys: ['s'] },
+  { id: 'crossfade-tension-down', tab: 'timeline', keys: ['shift+s'] },
   { id: 'zoom-in', tab: 'timeline', keys: ['mod++', 'mod+='] },
   { id: 'zoom-out', tab: 'timeline', keys: ['mod+-'] },
   { id: 'zoom-reset', tab: 'timeline', keys: ['mod+0'] },
@@ -179,8 +182,8 @@ const PREMIERE: Partial<Record<ActionId, Binding>> = {
   /* Nudge Clip Selection Left / Right One Frame */
   'nudge-back': { mac: ['mod+ArrowLeft'], other: ['alt+ArrowLeft'] },
   'nudge-forward': { mac: ['mod+ArrowRight'], other: ['alt+ArrowRight'] },
-  /* Snap in Timeline */
-  'toggle-snap': ['s'],
+  /* Snap in Timeline: N here as in the other schemes, so S can shape a crossfade's tension */
+  'toggle-snap': ['n'],
   /* Premiere has no main-track magnet key of its own (P is the Pen tool), so Studio's second key stays alone */
   'toggle-magnet': ['shift+n'],
   'zoom-in': ['='],

@@ -6701,6 +6701,7 @@ export function ProjectView({ projectId, onProject, onLeave }: {
                         : null}
                       fades={clipFades}
                       manuals={clipManuals}
+                      curves={clipCurves}
                       transition={pickedTr && !selectedBlocks.length ? {
                         kind: pickedTr.kind,
                         durationMs: pickedTr.endMs - pickedTr.startMs,

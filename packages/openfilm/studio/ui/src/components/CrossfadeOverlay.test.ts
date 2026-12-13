@@ -185,3 +185,31 @@ test('the crossing has its own grip: a sideways drag moves the overlap, and only
   assert.match(moveBody, /setShiftDrag\(\{ key: crossfade\.key, deltaMs: delta \}\);/);
   assert.doesNotMatch(moveBody, /onEditOps/);
 });
+
+test('S shapes a crossfade and the inspector types the same tension into fadeCurve', () => {
+  const inspector = readFileSync(new URL('./FilmInspector.tsx', import.meta.url), 'utf8');
+  const keys = readFileSync(new URL('../lib/keymap.ts', import.meta.url), 'utf8');
+  /* the action exists in the table, and Premiere gives S up so every scheme snaps on N */
+  assert.match(keys, /id: 'crossfade-tension-up', tab: 'timeline', keys: \['s'\]/);
+  assert.match(keys, /id: 'crossfade-tension-down', tab: 'timeline', keys: \['shift\+s'\]/);
+  assert.match(keys, /'toggle-snap': \['n'\]/);
+  /* one keypress is one op: the existing rampCurveEdits writes both sides of the pair */
+  assert.match(timeline, /action === 'crossfade-tension-up' \|\| action === 'crossfade-tension-down'/);
+  assert.match(timeline, /rampCurveEdits\(pair, \{ in: stepped\(pair\.curve\[0\]\), out: stepped\(pair\.curve\[1\]\) \}\)/);
+  assert.match(timeline, /onEditOps\(\[\{ op: 'props', edits \}\], 'history\.stepFade'\)/);
+  /* the inspector's two tension fields share the dot's range and step, and write the same prop */
+  assert.match(inspector, /label=\{t\('inspector\.fadeInTension'\)\} word value=\{commonCurve\(0\)\} min=\{-1\} max=\{1\} step=\{0\.01\}/);
+  assert.match(inspector, /label=\{t\('inspector\.fadeOutTension'\)\} word value=\{commonCurve\(1\)\} min=\{-1\} max=\{1\} step=\{0\.01\}/);
+  assert.match(inspector, /Math\.max\(-1, Math\.min\(1, Math\.round\(apply\(was\[i\]\) \* 100\) \/ 100\)\)/);
+  assert.match(inspector, /prop: 'fadeCurve', value: next/);
+  assert.match(inspector, /if \(!b\.clipId \|\| !fades\?\.has\(b\.clipId\)\) return \[\];/);
+  /* every label the new fields and actions use is present in all five languages */
+  for (const lang of ['en', 'es', 'ja', 'ko', 'zh-CN']) {
+    const texts = readFileSync(new URL(`../i18n/${lang}.ts`, import.meta.url), 'utf8');
+    assert.match(texts, /crossfadeSmooth:/);
+    assert.match(texts, /fadeInTension:/);
+    assert.match(texts, /fadeOutTension:/);
+    assert.match(texts, /"crossfade-tension-up":/);
+    assert.match(texts, /"crossfade-tension-down":/);
+  }
+});

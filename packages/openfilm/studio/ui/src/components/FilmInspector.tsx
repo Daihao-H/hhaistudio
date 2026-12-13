@@ -232,6 +232,7 @@ export const FilmInspector = React.memo(function FilmInspector({
   exportMotionBlur,
   fades,
   manuals,
+  curves,
   transition,
   transitions,
   propsHostOf,
@@ -335,6 +336,8 @@ export const FilmInspector = React.memo(function FilmInspector({
   fades?: ReadonlyMap<string, FadeMs>;
   /** Which side of each fade the author set: a value typed here keeps the other side as it was, as the handles do. */
   manuals?: ReadonlyMap<string, readonly [boolean, boolean]>;
+  /** Each clip's authored ramp tensions `[in, out]` (−1…1): the Fades section's curve values, beside its fades. */
+  curves?: ReadonlyMap<string, readonly [number, number]>;
   /** The transition picked on the timeline (no clip selected): its kind and length, made longer or taken away here. */
   transition?: TransitionPick | null;
   /**
@@ -418,6 +421,7 @@ export const FilmInspector = React.memo(function FilmInspector({
             {...(playheadMs != null ? { playheadMs } : {})}
             {...(fades ? { fades } : {})}
             {...(manuals ? { manuals } : {})}
+            {...(curves ? { curves } : {})}
             {...(propsHostOf ? { propsHostOf } : {})}
             {...(transitions ? { transitions } : {})}
           />
@@ -428,6 +432,7 @@ export const FilmInspector = React.memo(function FilmInspector({
             stage={stageSize}
             {...(fades ? { fades } : {})}
             {...(manuals ? { manuals } : {})}
+            {...(curves ? { curves } : {})}
             {...(clipLookOf ? { clipLookOf } : {})}
             {...(onPreviewLook ? { onPreviewLook } : {})}
             {...(templateSection ? { templateSection } : {})}
@@ -1828,10 +1833,11 @@ function clipsLook(
  */
 function ClipPanel({
   block, onMain, speedFloor, geometry, stage, onEdit, onPreviewClip, onPreviewRemap, pageChangesOf, replaceEntries, templateSection, motionSection, clipLookOf, onPreviewLook, fxClipOf, fxActions, onStartCrop, onEditMask, maskAsk,
-  onMaskAsked, fades, manuals, propsHostOf, playheadMs, transitions, paramKeyframes,
+  onMaskAsked, fades, manuals, curves, propsHostOf, playheadMs, transitions, paramKeyframes,
 }: {
   fades?: ReadonlyMap<string, FadeMs>;
   manuals?: ReadonlyMap<string, readonly [boolean, boolean]>;
+  curves?: ReadonlyMap<string, readonly [number, number]>;
   /** The film's channels (a clip's keyframes, the playhead, one undoable write), for the parameter rows' diamonds. */
   paramKeyframes?: ParamKeyframeHost;
   propsHostOf?: (block: TimelineBlock) => PropsHost | null;
@@ -1954,7 +1960,7 @@ function ClipPanel({
             />
           ) : null}
           {/* the fades right under the place: used on most clips */}
-          {docLoc && block.clipId ? <FadeSection t={t} blocks={[block]} fades={fades} manuals={manuals} commit={commit} /> : null}
+          {docLoc && block.clipId ? <FadeSection t={t} blocks={[block]} fades={fades} manuals={manuals} curves={curves} commit={commit} /> : null}
           {/* how it comes in, goes out and moves while shown */}
           {motionSection?.(block)}
           {/* FX: video/pictures get motion + standard effects, sounds get the sound tab (no duplicate sections) */}
@@ -2739,10 +2745,11 @@ function placedOf(block: TimelineBlock, stage: { w: number; h: number }): Placed
  * "Mixed" where they differ.
  */
 function MultiClipPanel({
-  blocks, onEdit, stage, clipLookOf, onPreviewLook, fades, manuals, templateSection,
+  blocks, onEdit, stage, clipLookOf, onPreviewLook, fades, manuals, curves, templateSection,
 }: {
   fades?: ReadonlyMap<string, FadeMs>;
   manuals?: ReadonlyMap<string, readonly [boolean, boolean]>;
+  curves?: ReadonlyMap<string, readonly [number, number]>;
   templateSection?: (blocks: readonly TimelineBlock[]) => React.ReactNode;
   blocks: readonly TimelineBlock[];
   onEdit?: (edits: ClipEdit[]) => Promise<string | null>;
@@ -2860,7 +2867,7 @@ function MultiClipPanel({
           </Row>
         </Section>
       ) : null}
-      {onEdit && blocks.every((b) => b.clipId && b.loc && parseFilmDocLoc(b.loc) != null) ? <FadeSection t={t} blocks={blocks} fades={fades} manuals={manuals} commit={commit} /> : null}
+      {onEdit && blocks.every((b) => b.clipId && b.loc && parseFilmDocLoc(b.loc) != null) ? <FadeSection t={t} blocks={blocks} fades={fades} manuals={manuals} curves={curves} commit={commit} /> : null}
       {look ? (
         <>
           <AppearanceSection look={look} t={t} radius />
@@ -2884,11 +2891,12 @@ function MultiClipPanel({
  * to go down to nothing at their end (film.html keeps them in each clip's `overrides`, see lib/clip-fade). Each fits in
  * its clip: the other fade gives way only as far as it must.
  */
-function FadeSection({ t, blocks, fades, manuals, commit }: {
+function FadeSection({ t, blocks, fades, manuals, curves, commit }: {
   t: T;
   blocks: readonly TimelineBlock[];
   fades: ReadonlyMap<string, FadeMs> | undefined;
   manuals: ReadonlyMap<string, readonly [boolean, boolean]> | undefined;
+  curves: ReadonlyMap<string, readonly [number, number]> | undefined;
   commit: (edits: ClipEdit[]) => void;
 }) {
   const fps = useTimecodeFps();
@@ -2918,6 +2926,21 @@ function FadeSection({ t, blocks, fades, manuals, commit }: {
       { loc: b.loc!, prop: 'fadeManual', value: [manual[0], manual[1]] },
     ];
   }));
+  /* a ramp's two tensions, typed here exactly as the round dot sets them (lib/crossfade-view's rampCurveEdits): one
+     side only, the other kept, rounded to the step's hundredths. A clip with no fade cannot take a curve at all —
+     ops.mjs writes the tension beside the fade entry, so there must be one to write beside. */
+  const curveOf = (b: TimelineBlock): readonly [number, number] => (b.clipId ? curves?.get(b.clipId) : undefined) ?? [0, 0];
+  const commonCurve = (i: 0 | 1): number | Mixed => {
+    const v = curveOf(blocks[0]!)[i];
+    return blocks.every((b) => curveOf(b)[i] === v) ? v : MIXED;
+  };
+  const setCurve = (i: 0 | 1, apply: FieldApply) => commit(blocks.flatMap((b) => {
+    if (!b.clipId || !fades?.has(b.clipId)) return [];
+    const was = curveOf(b);
+    const typed = Math.max(-1, Math.min(1, Math.round(apply(was[i]) * 100) / 100));
+    const next: [number, number] = i === 0 ? [typed, was[1]] : [was[0], typed];
+    return next[0] === was[0] && next[1] === was[1] ? [] : [{ loc: b.loc!, prop: 'fadeCurve', value: next }];
+  }));
   /* an author's own fade is held to the same ten seconds as an overlap and a transition: a longer one would be a
      different edit from anything the timeline or the transition plans can make */
   const longest = Math.min(...blocks.map((b) => (b.endMs - b.startMs) / 1000), CROSSFADE_MAX_MS / 1000);
@@ -2928,6 +2951,12 @@ function FadeSection({ t, blocks, fades, manuals, commit }: {
           ctx={{ time: true, fps }} onCommit={(_, apply) => set(0, apply)} />
         <NumField label={t('inspector.fadeOut')} word value={common(1)} min={0} max={round3(longest)} step={1 / fps} unit="s"
           ctx={{ time: true, fps }} onCommit={(_, apply) => set(1, apply)} />
+      </Row>
+      <Row>
+        <NumField label={t('inspector.fadeInTension')} word value={commonCurve(0)} min={-1} max={1} step={0.01}
+          onCommit={(_, apply) => setCurve(0, apply)} />
+        <NumField label={t('inspector.fadeOutTension')} word value={commonCurve(1)} min={-1} max={1} step={0.01}
+          onCommit={(_, apply) => setCurve(1, apply)} />
       </Row>
     </Section>
   );
