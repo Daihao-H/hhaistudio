@@ -8,6 +8,15 @@
  *   POST /api/ace-music/start    the service started if it was not already, waiting for `readiness == ready` (20 min)
  *   POST /api/ace-music/stop     only an instance Studio started itself is stopped (POST /api/shutdown)
  *   PUT  /api/ace-music/folder   the folder the person chose
+ *   POST /api/ace-music/wake     the model made ready before a song is asked of it (start, wake, wait for ready)
+ *   GET  /api/ace-music/cover    whether SheetSage2 is set up (a cover of a song without its own score needs it)
+ *   PUT  /api/ace-music/cover    the SheetSage2 folder, checked by the service and remembered there
+ *   GET  /api/ace-music/song     the ACE number of a song made here, found by its file's path (null when it has none)
+ *
+ * Beyond the plain song this sidecar can build on one it made before: a **retake** keeps the first N seconds of a
+ * song and writes the rest again (`retakeSong`), and a **cover** follows a song's score with a new arrangement
+ * (`coverSong`, via its score — `songScore`). A song made with `abc: true` carries its score, so it covers with
+ * nothing else installed; any other song needs SheetSage2, which is its own refusal (`sheetsage2-missing`).
  *
  * The folder is found like IndexTTS's (indextts.mjs): what the person chose, then `HHAI_ACEMUSIC_DIR`, then the default
  * `D:\ACE-Music-V1-Flash` only while it is still whole, then a scan of the model roots. A folder is an ACE Music install
@@ -35,11 +44,11 @@
  * server must start the same with or without it.
  */
 import { spawn } from 'node:child_process';
-import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, statSync } from 'node:fs';
+import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { writeFile } from 'node:fs/promises';
 import { connect } from 'node:net';
 import { homedir } from 'node:os';
-import { dirname, isAbsolute, join, resolve } from 'node:path';
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { HttpError, json, readJson } from './http.mjs';
 import { readPrefs, writePrefs } from './prefs.mjs';
 import { studioHome } from './projects.mjs';
@@ -510,13 +519,18 @@ export async function stopAceMusic() {
 /**
  * The body of `POST /api/sessions`, from what the panel asked for: only the fields the first version uses.
  * `caption` is required; lyrics left empty means pure music; duration is clamped to the service's own 0.08–600 s.
- * @param {unknown} caption @param {{ lyrics?: unknown, duration?: unknown, maxDuration?: unknown, seed?: unknown, abc?: unknown, music?: unknown }} [opts]
- * @returns {{ caption: string, lyrics?: string, duration?: number, max_duration?: number, seed?: number, abc?: boolean, music?: boolean }}
+ * The plan-level parameters (`bpm` / `keyscale` / `timesignature`) pass through as they are given — the same names the
+ * whole chain uses — and stay out of the body entirely when they were not asked for (the engine then plans on its own).
+ * @param {unknown} caption @param {{ lyrics?: unknown, duration?: unknown, maxDuration?: unknown, seed?: unknown, abc?: unknown,
+ *   music?: unknown, bpm?: unknown, keyscale?: unknown, timesignature?: unknown }} [opts]
+ * @returns {{ caption: string, lyrics?: string, duration?: number, max_duration?: number, seed?: number, abc?: boolean,
+ *   music?: boolean, bpm?: number, keyscale?: string, timesignature?: number, score?: string }}
  */
 export function buildSessionBody(caption, opts = {}) {
   const said = typeof caption === 'string' ? caption.trim() : '';
   if (!said) throw new LocalError('bad-request', '音乐生成需要一句描述（caption）。', '写一句想要的风格、乐器与情绪，再试一次。');
-  /** @type {{ caption: string, lyrics?: string, duration?: number, max_duration?: number, seed?: number, abc?: boolean, music?: boolean }} */
+  /** @type {{ caption: string, lyrics?: string, duration?: number, max_duration?: number, seed?: number, abc?: boolean,
+   *   music?: boolean, bpm?: number, keyscale?: string, timesignature?: number, score?: string }} */
   const body = { caption: said };
   const lyrics = typeof opts.lyrics === 'string' ? opts.lyrics.trim() : '';
   if (lyrics) body.lyrics = lyrics;
@@ -528,6 +542,14 @@ export function buildSessionBody(caption, opts = {}) {
   if (Number.isFinite(ceiling) && ceiling > 0) body.max_duration = Math.min(600, Math.max(0.08, ceiling));
   const seed = Number(opts.seed);
   if (Number.isInteger(seed)) body.seed = seed;
+  /* 计划级参数（docs/PROMPTING.md）：进 plan 后整条链（乐谱、旋律、和声）都跟着走。同名透传，不填就不出现这个键
+     —— 不填 = 引擎自己定，保持「没填参数时结果跟从前一样」的可复现性。 */
+  const bpm = Number(opts.bpm);
+  if (Number.isFinite(bpm) && bpm > 0) body.bpm = bpm;
+  const keyscale = typeof opts.keyscale === 'string' ? opts.keyscale.trim() : '';
+  if (keyscale) body.keyscale = keyscale;
+  const timesignature = Number(opts.timesignature);
+  if (Number.isFinite(timesignature) && timesignature > 0) body.timesignature = timesignature;
   /* 服务端的 abc 默认是 true：生成前会先花约 58 秒做一遍 ABC 谱（实测 abc:true 一条约 114 秒，abc:false 约 26 秒）。
      面板没有要 ABC / 乐谱时一律显式发 false；真的选了才发 true。 */
   body.abc = opts.abc === true;
@@ -588,24 +610,11 @@ function cancelSession(port, id) {
 }
 
 /**
- * One song, made by the service and written to `opts.out`: a session is created, its events are polled until it is
- * complete, and its flac is downloaded. Progress (0–1) is reported from `audio.end / 48000 / metadata.duration`.
- *
- * A service that is not ready is started and waited for (`ensure`); `readiness != ready` answers 503 and is a
- * `LocalError('engine-not-ready')`, not a bad request.
- * @param {unknown} caption
- * @param {{ lyrics?: unknown, duration?: unknown, maxDuration?: unknown, seed?: unknown, abc?: unknown, music?: unknown,
- *   out?: string, ensure?: boolean, waitMs?: number, timeoutMs?: number }} [opts]
- * @param {(ratio: number, note?: string) => void} [onProgress]
- * @param {AbortSignal} [signal]
- * @returns {Promise<{ path: string, duration: number | null, id: string }>}
+ * The service answering and its model ready, without starting anything: the check `generate()` made before every
+ * session. Up but not ready is a 503 of its own kind; not answering at all is "not on".
+ * @returns {Promise<{ port: number }>}
  */
-export async function generate(caption, opts = {}, onProgress = () => {}, signal) {
-  const body = buildSessionBody(caption, opts);
-  if (opts.ensure !== false) {
-    const now = await aceMusicHealth();
-    if (!now.ready) await startAceMusic({ waitMs: opts.waitMs ?? START_BUDGET_MS, signal });
-  }
+async function readyPort() {
   const now = await aceMusicHealth();
   if (!now.up) {
     throw new LocalError('engine-missing', 'ACE Music V1 Flash 的服务没有回答。', '确认它已启动（设置 → 服务 → 本机服务 → ACE Music V1 Flash），再试一次。');
@@ -613,13 +622,27 @@ export async function generate(caption, opts = {}, onProgress = () => {}, signal
   if (!now.ready) {
     throw new LocalError('engine-not-ready', `ACE Music V1 Flash 还没就绪（${now.readiness}）。`, '等它就绪后再试；首次启动要联网自举约 2.2 GB。');
   }
-  const port = now.port;
+  return { port: now.port };
+}
 
+/** The fetch's own signal and a bounded one together, so a hung service cannot hold a song forever. @param {AbortSignal | undefined} signal @param {number} ms */
+function bounded(signal, ms) {
+  return signal ? AbortSignal.any([signal, AbortSignal.timeout(ms)]) : AbortSignal.timeout(ms);
+}
+
+/**
+ * One session of the service: `POST /api/sessions` with the body `buildSessionBody` made. The reply is the song's own
+ * object: its `id`, and the `options` the service actually took (`duration` among them).
+ * @param {Record<string, unknown>} body @param {{ signal?: AbortSignal }} [opts]
+ * @returns {Promise<{ id: string, options: Record<string, unknown> }>}
+ */
+async function createSession(body, { signal } = {}) {
+  const { port } = await readyPort();
   let created;
   try {
     created = await fetch(`${base(port)}/api/sessions`, {
       method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
-      signal: AbortSignal.timeout(30_000),
+      signal: bounded(signal, 30_000),
     });
   } catch (e) {
     throw new LocalError('engine-missing', '没有连上 ACE Music V1 Flash 服务。', '确认它已启动（设置 → 服务 → 本机服务），再试一次。', { detail: e instanceof Error ? e.message : String(e) });
@@ -628,20 +651,45 @@ export async function generate(caption, opts = {}, onProgress = () => {}, signal
     const said = await created.text().catch(() => '');
     throw readinessError(created.status, said) ?? refusal(created.status, said);
   }
-  const started = /** @type {{ id?: unknown, options?: { duration?: unknown } }} */ (await created.json().catch(() => ({})));
+  const started = /** @type {{ id?: unknown, options?: Record<string, unknown> }} */ (await created.json().catch(() => ({})));
   const id = typeof started?.id === 'string' ? started.id : '';
   if (!id) throw new LocalError('engine-failed', 'ACE Music V1 Flash 没有说这首曲子的编号。', '看它的日志（~/.hhai-studio/logs/ace-music.log），再试一次。');
-  const wanted = Number(started?.options?.duration);
-  const target = Number.isFinite(wanted) && wanted > 0 ? wanted : (body.duration ?? null);
+  return { id, options: started?.options && typeof started.options === 'object' ? started.options : {} };
+}
 
-  const timeoutMs = opts.timeoutMs ?? Math.max(120_000, (target ?? 180) * 20_000);
-  const until = Date.now() + timeoutMs;
+/** A `fork` event as the service says it (docs/API.md: fields `source` and `seed`): whose song this continues. The
+ *  real cut is named only in prose, not as a field of the event; it is measured when a real retake runs (T05).
+ *  @param {{ source?: unknown, seed?: unknown }} event */
+function forkOf(event) {
+  const seed = Number(event.seed);
+  return {
+    source: typeof event.source === 'string' ? event.source : '',
+    seed: Number.isInteger(seed) ? seed : null,
+  };
+}
+
+/**
+ * Follow one session to its end and bring its audio back: the events are polled until the song is complete, then the
+ * flac is downloaded and written to `out`, and a record of the song (`songRecordPath`) is kept beside the songs the
+ * service made, with whether it carries a score and, for a retake, the fork it came from.
+ *
+ * `paused` ends the wait instead of holding it forever: the song went no further, and the person is told so. It is not
+ * stopped from here — a paused song is one that can be resumed where it was.
+ * @param {string} id @param {{ target?: number | null, out?: string, timeoutMs?: number, hasScore?: boolean, seed?: number | null,
+ *   onProgress?: (ratio: number, note?: string) => void, signal?: AbortSignal }} [opts]
+ * @returns {Promise<{ path: string, duration: number | null, id: string, hasScore: boolean, fork?: { source: string, seed: number | null } }>}
+ */
+async function followSession(id, { target = null, out, timeoutMs, hasScore = false, seed = null, onProgress = () => {}, signal } = {}) {
+  const { port } = await readyPort();
+  const until = Date.now() + (timeoutMs ?? Math.max(120_000, (target ?? 180) * 20_000));
   let since = 0;
   let lastEnd = 0;
   /** @type {string | null} */
   let failure = null;
   /** @type {string} */
   let status = 'running';
+  /** @type {{ source: string, seed: number | null } | null} */
+  let fork = null;
   let done = false;
   while (!done) {
     if (signal?.aborted) {
@@ -658,7 +706,7 @@ export async function generate(caption, opts = {}, onProgress = () => {}, signal
     if (!page) { await sleep(POLL_MS); continue; }
     const events = Array.isArray(page.events) ? page.events : [];
     for (const one of events) {
-      const event = /** @type {{ seq?: unknown, event?: unknown, end?: unknown, message?: unknown, status?: unknown }} */ (one);
+      const event = /** @type {{ seq?: unknown, event?: unknown, end?: unknown, message?: unknown, status?: unknown, source?: unknown, cut?: unknown, seconds?: unknown, seed?: unknown }} */ (one);
       if (Number.isInteger(event.seq) && /** @type {number} */ (event.seq) > since) since = /** @type {number} */ (event.seq);
       if (event.event === 'audio') {
         const at = Number(event.end);
@@ -666,6 +714,8 @@ export async function generate(caption, opts = {}, onProgress = () => {}, signal
       }
       if (event.event === 'error' && typeof event.message === 'string') failure = event.message;
       if (event.event === 'status' && typeof event.status === 'string') status = event.status;
+      /* retake 专有：这条歌接在谁的后面、引擎真实切在哪里（不是用户填的数，向下取整到 80 ms 的那个） */
+      if (event.event === 'fork') fork = forkOf(/** @type {Record<string, unknown>} */ (/** @type {unknown} */ (event)));
     }
     if (typeof page.status === 'string' && page.status) status = page.status;
     const seconds = lastEnd / SAMPLE_RATE;
@@ -675,13 +725,16 @@ export async function generate(caption, opts = {}, onProgress = () => {}, signal
       throw new LocalError('engine-failed', `ACE Music V1 Flash 没有做出来${failure ? `：${failure}` : ''}。`, '把描述或时长改一下再试；显存不足时关掉占显存的程序。', { detail: failure ?? '' });
     } else if (status === 'stopped') {
       throw new LocalError('engine-failed', 'ACE Music V1 Flash 的这首曲子被停下了，只生成了一部分。', '重新生成一次；已经有音频的部分不会再补。', { detail: failure ?? '' });
+    } else if (status === 'paused') {
+      /* 有人（网页、CLI）把它暂停了：死等下去永远等不完，在这里停下并把话说清 */
+      throw new LocalError('paused', '这首曲子被暂停了（可能在 ACE 那边暂停的），只生成到一半。', '在 ACE Music 那边把它恢复（resume），或重新生成一次。');
     }
     if (!done) await sleep(POLL_MS);
   }
 
   let flac;
   try {
-    flac = await fetch(`${base(port)}/api/sessions/${encodeURIComponent(id)}/flac`, { signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
+    flac = await fetch(`${base(port)}/api/sessions/${encodeURIComponent(id)}/flac`, { signal: bounded(signal, FETCH_TIMEOUT_MS) });
   } catch (e) {
     throw new LocalError('engine-failed', 'ACE Music V1 Flash 做出了曲子，但音频没取回来。', '再试一次；看它的日志（~/.hhai-studio/logs/ace-music.log）。', { detail: e instanceof Error ? e.message : String(e) });
   }
@@ -693,18 +746,334 @@ export async function generate(caption, opts = {}, onProgress = () => {}, signal
   const bytes = Buffer.from(await flac.arrayBuffer());
   if (!bytes.length) throw new LocalError('engine-failed', 'ACE Music V1 Flash 没有返回音频。', '再试一次；看它的日志（~/.hhai-studio/logs/ace-music.log）。');
   const duration = lastEnd > 0 ? lastEnd / SAMPLE_RATE : null;
-  const path = typeof opts.out === 'string' && opts.out ? opts.out : join(outDir(), `${id}.flac`);
+  const path = typeof out === 'string' && out ? out : join(outDir(), `${id}.flac`);
   mkdirSync(dirname(path), { recursive: true });
   await writeFile(path, bytes);
   /* keep the song id beside the file, and hand it back with it: a later retake / cover builds on this session.
-     A record that cannot be written must not lose an otherwise finished song. */
+     `hasScore` says whether the song carries its own score (generated with `abc`, or built on one) — a cover of it
+     then needs nothing else installed. A record that cannot be written must not lose an otherwise finished song. */
   try {
     const record = songRecordPath(id);
     mkdirSync(dirname(record), { recursive: true });
-    await writeFile(record, JSON.stringify({ id, path, duration, at: new Date().toISOString(), seed: body.seed ?? null }));
+    await writeFile(record, JSON.stringify({
+      id, path, duration, at: new Date().toISOString(), seed,
+      hasScore,
+      ...(fork ? { fork } : {}),
+    }));
   } catch { /* the song is already on disk; the record is a convenience, not the result */ }
   onProgress(1, 'complete');
-  return { path, duration, id };
+  return { path, duration, id, hasScore, ...(fork ? { fork } : {}) };
+}
+
+/**
+ * One song, made by the service and written to `opts.out`: a session is created, its events are polled until it is
+ * complete, and its flac is downloaded. Progress (0–1) is reported from `audio.end / 48000 / metadata.duration`.
+ *
+ * A service that is not ready is started and waited for (`ensure`); `readiness != ready` answers 503 and is a
+ * `LocalError('engine-not-ready')`, not a bad request.
+ * @param {unknown} caption
+ * @param {{ lyrics?: unknown, duration?: unknown, maxDuration?: unknown, seed?: unknown, abc?: unknown, music?: unknown,
+ *   bpm?: unknown, keyscale?: unknown, timesignature?: unknown,
+ *   out?: string, ensure?: boolean, waitMs?: number, timeoutMs?: number }} [opts]
+ * @param {(ratio: number, note?: string) => void} [onProgress]
+ * @param {AbortSignal} [signal]
+ * @returns {Promise<{ path: string, duration: number | null, id: string }>}
+ */
+export async function generate(caption, opts = {}, onProgress = () => {}, signal) {
+  const body = buildSessionBody(caption, opts);
+  if (opts.ensure !== false) {
+    const now = await aceMusicHealth();
+    if (!now.ready) await startAceMusic({ waitMs: opts.waitMs ?? START_BUDGET_MS, signal });
+  }
+  const started = await createSession(body, { signal });
+  const wanted = Number(started.options.duration);
+  const target = Number.isFinite(wanted) && wanted > 0 ? wanted : (body.duration ?? null);
+  const timeoutMs = opts.timeoutMs ?? Math.max(120_000, (target ?? 180) * 20_000);
+  const made = await followSession(started.id, {
+    target, out: opts.out, timeoutMs, onProgress, signal,
+    hasScore: body.abc === true || typeof body.score === 'string', seed: body.seed ?? null,
+  });
+  return { path: made.path, duration: made.duration, id: made.id };
+}
+
+/**
+ * The service where a song lives, and its own status (docs/API.md: `created | queued | running | pausing | paused |
+ * stopped | complete | failed`). Null when the service does not answer or does not know the song.
+ * @param {string} id @returns {Promise<{ status: string, options: Record<string, unknown> } | null>}
+ */
+async function sessionOf(id) {
+  const { port } = await readyPort();
+  const said = await probeJson(`/api/sessions/${encodeURIComponent(id)}`, port, 15_000).catch(() => null);
+  if (!said || typeof said !== 'object') return null;
+  const one = /** @type {{ status?: unknown, options?: unknown }} */ (said);
+  return {
+    status: typeof one.status === 'string' ? one.status : '',
+    options: one.options && typeof one.options === 'object' ? /** @type {Record<string, unknown>} */ (one.options) : {},
+  };
+}
+
+/**
+ * A retake of one song (续写): the first `seconds` of its audio are kept and the rest is written again. The original
+ * stays whole. A song still going is stopped first — ACE takes a retake only of a paused or stopped song
+ * (docs/API.md) — and the new song answers with a `fork` event naming the real cut.
+ * @param {unknown} sourceId
+ * @param {{ seconds?: unknown, seed?: unknown, out?: string, onProgress?: (ratio: number, note?: string) => void, signal?: AbortSignal }} [opts]
+ * @returns {Promise<{ path: string, duration: number | null, id: string, hasScore: boolean, fork?: { source: string, seed: number | null } }>}
+ */
+export async function retakeSong(sourceId, { seconds, seed, out, onProgress = () => {}, signal } = {}) {
+  const id = typeof sourceId === 'string' ? sourceId.trim() : '';
+  if (!id) throw new LocalError('bad-request', '续写需要源歌的 ACE 编号。', '从结果里选一首 ACE Music 生成的歌（它带着编号），再续写。');
+  const cut = Number(seconds);
+  if (!Number.isFinite(cut) || cut <= 0 || cut > 600) {
+    throw new LocalError('bad-request', `保留的秒数要是 1 到 600 之间的数字（收到的是 ${String(seconds)}）。`, '填一个 1 到 600 的秒数，再试一次。');
+  }
+  const { port } = await readyPort();
+  const source = await probeJson(`/api/sessions/${encodeURIComponent(id)}`, port, 15_000).catch(() => null);
+  const state = typeof source?.status === 'string' ? source.status : '';
+  /* a song that is still going is stopped first (docs/API.md: "Pause or stop a running song first"); one already
+     finished, failed or stopped is left as it is */
+  if (state === 'created' || state === 'queued' || state === 'running' || state === 'pausing') {
+    await fetch(`${base(port)}/api/sessions/${encodeURIComponent(id)}/stop`, {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}', signal: bounded(signal, 10_000),
+    }).catch(() => { /* best effort: the retake says for itself when the song may not be touched */ });
+  }
+  let retaken;
+  try {
+    retaken = await fetch(`${base(port)}/api/sessions/${encodeURIComponent(id)}/retake`, {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ seconds: cut, ...(Number.isInteger(Number(seed)) && String(seed ?? '') !== '' ? { seed: Number(seed) } : {}) }),
+      signal: bounded(signal, 30_000),
+    });
+  } catch (e) {
+    throw new LocalError('engine-missing', '没有连上 ACE Music V1 Flash 服务。', '确认它已启动（设置 → 服务 → 本机服务），再试一次。', { detail: e instanceof Error ? e.message : String(e) });
+  }
+  if (!retaken.ok) {
+    const said = await retaken.text().catch(() => '');
+    throw readinessError(retaken.status, said) ?? refusal(retaken.status, said);
+  }
+  const made = /** @type {{ id?: unknown, options?: Record<string, unknown> }} */ (await retaken.json().catch(() => ({})));
+  const nextId = typeof made?.id === 'string' ? made.id : '';
+  if (!nextId) throw new LocalError('engine-failed', 'ACE Music V1 Flash 没有说续写这首曲子的编号。', '看它的日志（~/.hhai-studio/logs/ace-music.log），再试一次。');
+  const wanted = Number(made?.options?.duration);
+  const target = Number.isFinite(wanted) && wanted > 0 ? wanted : cut;
+  return followSession(nextId, {
+    target, out, timeoutMs: Math.max(120_000, (target ?? 180) * 20_000), onProgress, signal,
+    hasScore: false, seed: Number.isInteger(Number(seed)) && String(seed ?? '') !== '' ? Number(seed) : null,
+  });
+}
+
+/**
+ * The score of one song (its ABC notation), taken from the service. A song generated with a score carries it
+ * (`source: 'song'`); any other song needs SheetSage2 to transcribe its audio first — the service answers 409 for
+ * that, and here it becomes its own kind of refusal, with what to install and what it costs.
+ * @param {unknown} songId @param {{ signal?: AbortSignal }} [opts]
+ * @returns {Promise<{ abc: string, source: string, seconds: number | null }>}
+ */
+export async function songScore(songId, { signal } = {}) {
+  const id = typeof songId === 'string' ? songId.trim() : '';
+  if (!id) throw new LocalError('bad-request', '取乐谱需要这首歌的 ACE 编号。', '从结果里选一首 ACE Music 生成的歌，再复刻。');
+  const { port } = await readyPort();
+  let scored;
+  try {
+    scored = await fetch(`${base(port)}/api/sessions/${encodeURIComponent(id)}/score`, {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}',
+      /* a song without its own score is transcribed first: SheetSage2 takes minutes, not seconds */
+      signal: bounded(signal, 600_000),
+    });
+  } catch (e) {
+    throw new LocalError('engine-missing', '没有连上 ACE Music V1 Flash 服务。', '确认它已启动（设置 → 服务 → 本机服务），再试一次。', { detail: e instanceof Error ? e.message : String(e) });
+  }
+  if (scored.status === 409) {
+    const said = await scored.text().catch(() => '');
+    throw new LocalError('sheetsage2-missing', '这首歌没有现成的乐谱，转谱要 SheetSage2，而这台电脑还没装它。',
+      '装上 SheetSage2（约 2.7 GB，权重是 CC BY-NC 4.0，仅限非商用）并在 设置 → 服务 → 本机服务 里指定它的目录；'
+      + '或者复刻一首用「留乐谱」生成的歌——那样的歌自带乐谱，什么都不用装。', { detail: said.slice(0, 240) });
+  }
+  if (!scored.ok) {
+    const said = await scored.text().catch(() => '');
+    throw readinessError(scored.status, said) ?? refusal(scored.status, said);
+  }
+  const made = /** @type {{ abc?: unknown, source?: unknown, seconds?: unknown }} */ (await scored.json().catch(() => ({})));
+  const abc = typeof made?.abc === 'string' ? made.abc : '';
+  if (!abc) throw new LocalError('engine-failed', 'ACE Music 没有给出这首曲子的乐谱。', '再试一次；看它的日志（~/.hhai-studio/logs/ace-music.log）。');
+  const seconds = Number(made?.seconds);
+  return { abc, source: typeof made?.source === 'string' ? made.source : '', seconds: Number.isFinite(seconds) && seconds > 0 ? seconds : null };
+}
+
+/**
+ * A cover of one song (复刻): a new song that follows its score — melody and harmony kept, arrangement said anew.
+ * The original's length and (unless lyrics were given) its lyrics are carried over; the score comes from the source
+ * song, so a song made with 「留乐谱」 covers with nothing else installed.
+ * @param {{ sourceId?: unknown, caption?: unknown, lyrics?: unknown, duration?: unknown, seed?: unknown, out?: string,
+ *   onProgress?: (ratio: number, note?: string) => void, signal?: AbortSignal }} [opts]
+ * @returns {Promise<{ path: string, duration: number | null, id: string, hasScore: boolean, fork?: { source: string, seed: number | null } }>}
+ */
+export async function coverSong({ sourceId, caption, lyrics, duration, seed, out, onProgress = () => {}, signal } = {}) {
+  const id = typeof sourceId === 'string' ? sourceId.trim() : '';
+  if (!id) throw new LocalError('bad-request', '复刻需要源歌的 ACE 编号。', '从结果里选一首 ACE Music 生成的歌（它带着编号），再复刻。');
+  const body = buildSessionBody(caption, { lyrics: typeof lyrics === 'string' ? lyrics : undefined, duration, seed });
+  const { port } = await readyPort();
+  /* the original's own words and length, carried over unless they were said otherwise (docs/CLI.md: "The cover has
+     the length of the original and, unless you give lyrics, its lyrics"). The song must be finished for its score to
+     be taken (docs/API.md: "The song must be finished") — a song still going is said here, not at the score endpoint. */
+  const source = await probeJson(`/api/sessions/${encodeURIComponent(id)}`, port, 15_000).catch(() => null);
+  const state = typeof source?.status === 'string' ? source.status : '';
+  if (state !== 'complete') {
+    throw new LocalError('bad-request', `这首曲子还没有做完（${state || '状态未知'}），做完了才能复刻它。`, '等它做完再复刻；或者换一首已经做完了的歌。');
+  }
+  const saidLyrics = typeof source?.options?.lyrics === 'string' ? source.options.lyrics : '';
+  const saidSeconds = Number(source?.options?.duration);
+  if (!body.lyrics && saidLyrics) body.lyrics = saidLyrics;
+  if (body.duration === undefined && Number.isFinite(saidSeconds) && saidSeconds > 0) {
+    body.duration = Math.min(600, Math.max(0.08, saidSeconds));
+  }
+  /* the score is the whole point of a cover: without it there is nothing to follow */
+  const score = await songScore(id, { signal });
+  body.score = score.abc;
+  const started = await createSession(body, { signal });
+  const wanted = Number(started.options.duration);
+  const target = Number.isFinite(wanted) && wanted > 0 ? wanted : (body.duration ?? null);
+  return followSession(started.id, {
+    target, out, timeoutMs: Math.max(120_000, (target ?? 180) * 20_000), onProgress, signal,
+    hasScore: true, seed: body.seed ?? null,
+  });
+}
+
+/**
+ * The model made ready before a song is asked of it: the service started if it was not answering, a cold model woken
+ * (`POST /api/model/wake`), and then waited for (`readiness == ready`). A first start bootstraps Python and torch, so
+ * the budget is the service's own twenty minutes.
+ * @param {{ waitMs?: number, signal?: AbortSignal }} [opts]
+ * @returns {Promise<{ ok: boolean, readiness: string, ms: number }>}
+ */
+export async function wakeModel({ waitMs = START_BUDGET_MS, signal } = {}) {
+  const began = Date.now();
+  const before = await aceMusicHealth();
+  if (!before.up) {
+    await startAceMusic({ waitMs, signal });
+    const now = await aceMusicHealth();
+    return { ok: now.ready, readiness: now.readiness, ms: Date.now() - began };
+  }
+  if (before.readiness === 'cold') {
+    await fetch(`${base(before.port)}/api/model/wake`, {
+      method: 'POST', signal: bounded(signal, 10_000), headers: { 'content-type': 'application/json' }, body: '{}',
+    }).catch(() => { /* the wait below says for itself whether it worked */ });
+  }
+  let now = before;
+  const until = Date.now() + waitMs;
+  while (!now.ready && Date.now() < until) {
+    if (signal?.aborted) throw new LocalError('cancelled', '这次准备被停掉了。', '（不用做什么；模型下次生成时会自己加载。）');
+    await sleep(1000);
+    now = await aceMusicHealth();
+  }
+  return { ok: now.ready, readiness: now.readiness, ms: Date.now() - began };
+}
+
+/**
+ * Whether SheetSage2 (the transcriber a cover of a song without its own score needs) is set up on the service.
+ * @returns {Promise<{ ready: boolean, folder: string, device: string, error?: string }>}
+ */
+export async function coverStatus() {
+  const now = await aceMusicHealth();
+  if (!now.up) return { ready: false, folder: '', device: '', error: 'ACE Music V1 Flash 没有运行；启动它再看 SheetSage2 的状态。' };
+  try {
+    const said = await probeJson('/api/cover', now.port);
+    return {
+      ready: said?.ready === true,
+      folder: typeof said?.folder === 'string' ? said.folder : '',
+      device: typeof said?.device === 'string' ? said.device : '',
+      ...(typeof said?.error === 'string' && said.error ? { error: said.error } : {}),
+    };
+  } catch (e) {
+    return { ready: false, folder: '', device: '', error: `读不到 SheetSage2 的状态（${e instanceof Error ? e.message : String(e)}）。` };
+  }
+}
+
+/**
+ * The folder SheetSage2 is in, checked by the service itself and remembered there: it must hold `SheetSage2/`,
+ * `MERT-v2-FullSong/` and `.venv/` (docs/API.md, `POST /api/cover/setup`).
+ * @param {unknown} folder
+ * @returns {Promise<{ ready: boolean, folder: string, device: string, error?: string }>}
+ */
+export async function coverSetup(folder) {
+  const at = typeof folder === 'string' ? folder.trim() : '';
+  if (!at) throw new LocalError('bad-request', 'SheetSage2 的目录不能是空的。', '填 SheetSage2 所在的目录（里面要有 SheetSage2/、MERT-v2-FullSong/ 与 .venv/）。');
+  const { port } = await readyPort();
+  let said;
+  try {
+    said = await fetch(`${base(port)}/api/cover/setup`, {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ folder: at }),
+      signal: bounded(undefined, 30_000),
+    });
+  } catch (e) {
+    throw new LocalError('engine-missing', '没有连上 ACE Music V1 Flash 服务。', '确认它已启动（设置 → 服务 → 本机服务），再试一次。', { detail: e instanceof Error ? e.message : String(e) });
+  }
+  if (!said.ok) {
+    const text = await said.text().catch(() => '');
+    throw new LocalError('bad-request', `SheetSage2 的目录没有被接受${text ? `：${text.trim().slice(0, 240)}` : ''}。`,
+      '目录里要有 SheetSage2/、MERT-v2-FullSong/ 与 .venv/ 三个东西。', { detail: text.slice(0, 240) });
+  }
+  return await said.json().catch(() => ({}));
+}
+
+/**
+ * Where the song really landed, written back into its record: the sidecar only ever sees the temporary flac it
+ * downloaded, but the song the person plays is the wav the provider lands in the project — and that is the name a
+ * retake or cover has to find later. Best effort: a record that cannot be read or written loses only the lookup, not
+ * the song.
+ * @param {unknown} songId @param {unknown} landed the landed file's path (the wav in the project)
+ * @returns {boolean} whether the record now names it
+ */
+export function landSong(songId, landed) {
+  const id = typeof songId === 'string' ? songId.trim() : '';
+  const at = typeof landed === 'string' && landed.trim() ? landed.trim() : '';
+  if (!id || !at) return false;
+  try {
+    const record = songRecordPath(id);
+    const said = /** @type {Record<string, unknown>} */ (JSON.parse(readFileSync(record, 'utf8')));
+    said.landed = at;
+    mkdirSync(dirname(record), { recursive: true });
+    writeFileSync(record, JSON.stringify(said));
+    return true;
+  } catch { return false; }
+}
+
+/**
+ * The ACE number of a song made here, found by the name of the file it landed as: the record kept beside the service's
+ * songs (`songRecordPath`) carries the id a retake or a cover builds on, whether the song carries its own score, and
+ * how long it is. The name that counts is the one the person plays — the record's `landed` wav, written back when the
+ * song landed; the sidecar's own flac is only a fallback. Null when no record names it — an uploaded file, or a song
+ * whose record never got written.
+ * @param {unknown} path
+ * @returns {{ id: string, hasScore: boolean, duration: number | null, at: string, seed: number | null } | null}
+ */
+export function songIdForPath(path) {
+  const name = typeof path === 'string' ? basename(path).replace(/\.[a-z0-9]+$/i, '').toLowerCase() : '';
+  if (!name) return null;
+  const dir = join(outDir(), 'songs');
+  /** @type {string[]} */
+  let records = [];
+  try { records = readdirSync(dir).filter((one) => one.endsWith('.json')); } catch { return null; }
+  for (const one of records) {
+    try {
+      const said = /** @type {{ id?: unknown, path?: unknown, landed?: unknown, duration?: unknown, at?: unknown, seed?: unknown, hasScore?: unknown }} */ (JSON.parse(readFileSync(join(dir, one), 'utf8')));
+      /* the name the person plays first; the sidecar's temporary flac is the fallback (and every run of a batch
+         shares one, so it is matched only when nothing landed was written) */
+      const landed = typeof said.landed === 'string' ? basename(said.landed).replace(/\.[a-z0-9]+$/i, '').toLowerCase() : '';
+      const flac = typeof said.path === 'string' ? basename(said.path).replace(/\.[a-z0-9]+$/i, '').toLowerCase() : '';
+      if (!name || (name !== landed && name !== flac)) continue;
+      const duration = Number(said.duration);
+      const seed = Number(said.seed);
+      return {
+        id: typeof said.id === 'string' ? said.id : '',
+        hasScore: said.hasScore === true,
+        duration: Number.isFinite(duration) && duration > 0 ? duration : null,
+        at: typeof said.at === 'string' ? said.at : '',
+        seed: Number.isInteger(seed) ? seed : null,
+      };
+    } catch { /* not a record of a song */ }
+  }
+  return null;
 }
 
 /**
@@ -741,6 +1110,10 @@ export function dispose() {
 const STATUS = /** @type {Record<string, number>} */ ({
   'ace-music-missing': 424, 'engine-missing': 424, 'engine-not-ready': 503, 'engine-failed': 500,
   'timeout': 504, 'cancelled': 408, 'bad-request': 400,
+  /* a song someone paused outside this request is not a crash: it may be resumed where it was */
+  'paused': 409,
+  /* 转谱要 SheetSage2 而这台电脑没装：是「要装东西」，不是「这次坏了」——409 让界面给出安装的下一步 */
+  'sheetsage2-missing': 409,
 });
 
 /** @param {unknown} e */
@@ -749,6 +1122,8 @@ function answer(e) {
   const err = explain(e);
   return new HttpError(STATUS[err.code] ?? 500, err.message, { code: err.code, ...(err.action ? { action: err.action } : {}) });
 }
+
+/** A song found by its path, as `GET /api/ace-music/song` answers it. @typedef {{ id: string, hasScore: boolean, duration: number | null, at: string, seed: number | null }} SongHit */
 
 /**
  * The API above.
@@ -763,6 +1138,19 @@ export async function aceMusicRoute(req, res, parts) {
       const body = await readJson(req);
       setAceMusicFolder(body?.path);
       return json(res, 200, await aceMusicStatus());
+    }
+    /* 准备模型：服务没起就起，冷着的就唤醒，等到 ready（首次约 7 分钟，暖启约 2 分钟） */
+    if (parts.length === 1 && parts[0] === 'wake' && req.method === 'POST') return json(res, 200, await wakeModel());
+    /* SheetSage2：复刻一首没带谱的歌（或外部音频）前，看它装了没有、装在哪 */
+    if (parts.length === 1 && parts[0] === 'cover' && req.method === 'GET') return json(res, 200, await coverStatus());
+    if (parts.length === 1 && parts[0] === 'cover' && req.method === 'PUT') {
+      const body = await readJson(req);
+      return json(res, 200, await coverSetup(body?.folder));
+    }
+    /* 按路径反查歌的 ACE 编号（复刻/续写的源歌选择器用）：没有编号的歌答 null，不是 404 */
+    if (parts.length === 1 && parts[0] === 'song' && req.method === 'GET') {
+      const at = new URL(req.url ?? '', 'http://studio').searchParams.get('path') ?? '';
+      return json(res, 200, songIdForPath(at));
     }
     throw new HttpError(404, 'no such thing');
   } catch (e) {
