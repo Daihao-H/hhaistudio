@@ -283,6 +283,53 @@ export function rampFadeEdits(
   return rampEditsAt(crossfade, rampMsAt(crossfade, edge, pointerMs, frameMs));
 }
 
+/** A neighbouring clip's edge a shifted crossfade must not pass (the row's other blocks, from the timeline). */
+export interface ShiftBounds {
+  /** Earliest the incoming clip's start may go: the end of the clip before it on its film track. */
+  minStartMs?: number;
+}
+
+/** One clip's timing edit from moving a crossfade along the time axis, in film seconds. */
+export type ShiftEdit = { clip: string; prop: 'start' | 'end'; value: number };
+
+/**
+ * Move a crossfade along the time axis: the outgoing clip's end and the incoming clip's start shift by the same
+ * amount, so the overlap keeps its length and only its place changes. The authored fades ride with their edges (their
+ * lengths do not change), and the pair is drawn afresh from the same rule. The hand is snapped to the frame grid; the
+ * move is held to the room the two clips have — the outgoing one must still hold both its fades, the incoming one must
+ * still hold both of its, and neither may pass a neighbouring clip. Where there is no room, or the grid rounds back to
+ * where it started, nothing is written: a failed drag never guesses a position. One edit per clip, for one op.
+ */
+export function shiftCrossfadeEdits(
+  crossfade: TrackCrossfade,
+  deltaMs: number,
+  frameMs: number,
+  bounds: ShiftBounds = {},
+): ShiftEdit[] {
+  if (!Number.isFinite(deltaMs) || !(crossfade.endMs > crossfade.startMs)) return [];
+  const snap = frameMs > 0 ? Math.round(deltaMs / frameMs) * frameMs : deltaMs;
+  if (!Number.isFinite(snap) || Math.round(snap) === 0) return [];
+  const { a, aStartMs, aEndMs, b, bStartMs, bEndMs } = crossfade;
+  /* a trim may not leave either clip shorter than its own two fades; B may not start before A, nor may A's new end
+     pass B's end (that would turn the overlap into a layer, not a transition) */
+  const aLeast = aStartMs + crossfade.aInMs + crossfade.aOutMs;
+  const bMost = bEndMs - crossfade.bInMs - crossfade.bOutMs;
+  const roomLeft = Math.min(
+    Math.max(0, aEndMs - aLeast),
+    Math.max(0, bStartMs - Math.max(aStartMs, bounds.minStartMs ?? -Infinity)),
+  );
+  const roomRight = Math.min(
+    Math.max(0, bMost - bStartMs),
+    Math.max(0, bEndMs - aEndMs),
+  );
+  const shifted = Math.max(-roomLeft, Math.min(roomRight, snap));
+  if (Math.round(shifted) === 0) return [];
+  return [
+    { clip: a, prop: 'end', value: secs(aEndMs + shifted) },
+    { clip: b, prop: 'start', value: secs(bStartMs + shifted) },
+  ];
+}
+
 /** The same edits for a narrow overlap's band dragged to `pointerMs`: both sides get the length the pointer marks. */
 export function bandFadeEdits(
   crossfade: TrackCrossfade,

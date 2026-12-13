@@ -27,9 +27,12 @@ const HANDLE_INSET = 5;
 const BAND_INSET = 4;
 /** A tension dot's diameter (px). */
 const DOT_PX = 9;
+/** The crossing grip sits just inside a row's top edge, at the overlap's middle; too narrow a band gets none. */
+const SHIFT_PX = 8;
+const SHIFT_MIN_PX = 40;
 
 export function CrossfadeOverlay({
-  crossfades, pxPerMs, width, height, fromPx, toPx, markedKeys, controls = true, onRampDown, onCurveDown, onCurveMenu, onCurveReset, unlinkedLabel,
+  crossfades, pxPerMs, width, height, fromPx, toPx, markedKeys, controls = true, onRampDown, onCurveDown, onCurveMenu, onCurveReset, onShiftDown, unlinkedLabel,
 }: {
   /** The crossfades drawn on this row (already narrowed to its clips). */
   crossfades: readonly TrackCrossfade[];
@@ -53,6 +56,8 @@ export function CrossfadeOverlay({
   onCurveMenu?: (event: React.MouseEvent, crossfade: TrackCrossfade, edge: FadeEdge) => void;
   /** A tension dot double-clicked (or ⌥-clicked): back to straight ramps. */
   onCurveReset?: (crossfade: TrackCrossfade, edge: FadeEdge) => void;
+  /** The grip at an overlap's middle pressed: dragged horizontally it moves the crossing along the time axis. */
+  onShiftDown?: (event: React.PointerEvent, crossfade: TrackCrossfade) => void;
   /** What a pair whose two tensions differ says: the ramps no longer complement each other (⌃ unlinks them). */
   unlinkedLabel?: string;
 }) {
@@ -65,6 +70,7 @@ export function CrossfadeOverlay({
   if (!shown.length) return null;
   const down = onRampDown;
   const dotDown = onCurveDown;
+  const shiftDown = onShiftDown;
   /** A ramp's path across the overlap, read from the curve `trackCrossfades` hands over: the overlay maps it, nothing more. */
   const pathOf = (crossfade: TrackCrossfade, edge: FadeEdge, left: number, right: number): string => {
     const pts = rampPointsOf(crossfade, edge);
@@ -146,6 +152,24 @@ export function CrossfadeOverlay({
             onPointerDown={(event) => down(event, crossfade, 'both')}
           />
         )] : [];
+      }) : null}
+      {/* the crossing's own grip at the overlap's middle, just inside the row's top edge: dragged sideways it moves
+          both ends of the overlap together (the ramp handles at the ends change only the fade lengths, the dots only
+          the tensions). A narrow band gets no grip — there is no room for a third hand there. */}
+      {controls && shiftDown ? shown.flatMap((crossfade) => {
+        if (markedKeys?.has(crossfade.key)) return [];
+        const left = crossfade.startMs * pxPerMs;
+        const right = crossfade.endMs * pxPerMs;
+        if (right - left < SHIFT_MIN_PX) return [];
+        return [(
+          <span key={`${crossfade.key}:shift`} role="presentation"
+            data-crossfade-shift=""
+            title="Drag to move the crossfade along the timeline"
+            className="pointer-events-auto absolute z-[3] -translate-x-1/2 cursor-ew-resize rounded-[2px] border border-[var(--accent)] bg-[var(--background)] hover:bg-[var(--accent)]/30"
+            style={{ left: (left + right) / 2, top: 2, width: SHIFT_PX, height: 6 }}
+            onPointerDown={(event) => shiftDown(event, crossfade)}
+          />
+        )];
       }) : null}
       {/* the tension dots at the ramps' middles: dragged up and down they shape the ramps (one dot per side, linked
           while the two tensions agree); right-click opens the curve menu, a double click (or ⌥-click) straightens them */}

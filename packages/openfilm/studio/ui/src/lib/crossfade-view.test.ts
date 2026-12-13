@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { bandFadeEdits, bandMsAt, draggedTensions, menuTensions, rampBandOf, rampCurveEdits, rampDotOf, rampFadeEdits, rampGain, rampHandlesOf, rampPointsOf, tensionAtGain, trackCrossfades, type CrossfadeClipView, type CrossfadeTrackView } from './crossfade-view.ts';
+import { bandFadeEdits, bandMsAt, draggedTensions, menuTensions, rampBandOf, rampCurveEdits, rampDotOf, rampFadeEdits, rampGain, rampHandlesOf, rampPointsOf, shiftCrossfadeEdits, tensionAtGain, trackCrossfades, type CrossfadeClipView, type CrossfadeTrackView } from './crossfade-view.ts';
 import { fadeOp, type FadeMs } from './clip-fade.ts';
 import { fadeRamp } from '../../../../src/film-doc.mjs';
 
@@ -164,6 +164,60 @@ test('dragging a ramp writes both clips’ fades in one step, and back to 0 auth
   /* and the pair stays drawn: a hard crossfade, not the runtime’s bare overlap */
   const hard = new Map<string, FadeMs>([['a', [0, 0]], ['b', [0, 0]]]);
   assert.equal(trackCrossfades([track([clip('a', 0, 4000), clip('b', 3500, 8000)])], hard)[0]!.manual, true);
+});
+
+/* ── moving the crossing along the time axis: two trims, one op, no guessed position ── */
+
+test('a crossing dragged along the time axis moves both ends of the overlap and nothing else', () => {
+  const bare = trackCrossfades([track([clip('a', 0, 4000), clip('b', 3000, 7000)])])[0]!;
+  assert.deepEqual(shiftCrossfadeEdits(bare, 500, 0), [
+    { clip: 'a', prop: 'end', value: 4.5 },
+    { clip: 'b', prop: 'start', value: 3.5 },
+  ]);
+  /* the fades ride with their edges: their lengths are unchanged, so no fade edit rides along */
+  const authored = trackCrossfades([track([clip('a', 0, 4000), clip('b', 3000, 7000)])],
+    new Map<string, FadeMs>([['a', [0, 800]], ['b', [800, 0]]]))[0]!;
+  assert.deepEqual(shiftCrossfadeEdits(authored, 500, 0), [
+    { clip: 'a', prop: 'end', value: 4.5 },
+    { clip: 'b', prop: 'start', value: 3.5 },
+  ]);
+  /* the hand is on the frame grid, not between frames */
+  assert.deepEqual(shiftCrossfadeEdits(bare, 510, 1000 / 30), [
+    { clip: 'a', prop: 'end', value: 4.5 },
+    { clip: 'b', prop: 'start', value: 3.5 },
+  ]);
+});
+
+test('a crossing dragged past the room stops at the last honest place, or does not move at all', () => {
+  const bare = trackCrossfades([track([clip('a', 0, 4000), clip('b', 3000, 7000)])])[0]!;
+  assert.deepEqual(shiftCrossfadeEdits(bare, -10_000, 0), [
+    { clip: 'a', prop: 'end', value: 1 },
+    { clip: 'b', prop: 'start', value: 0 },
+  ], 'left: B stops at the head of A, never a negative start');
+  assert.deepEqual(shiftCrossfadeEdits(bare, +10_000, 0), [
+    { clip: 'a', prop: 'end', value: 7 },
+    { clip: 'b', prop: 'start', value: 6 },
+  ], 'right: A stops at the end of B, never past it');
+  /* a half-frame drag rounds back to where it started: nothing written, no position guessed */
+  assert.deepEqual(shiftCrossfadeEdits(bare, 1, 100), []);
+  assert.deepEqual(shiftCrossfadeEdits(bare, Number.NaN, 0), []);
+  /* clips no longer than their two fades: no room in either direction */
+  const pinned = trackCrossfades([track([clip('a', 0, 1000), clip('b', 500, 1500)])],
+    new Map<string, FadeMs>([['a', [500, 500]], ['b', [500, 500]]]))[0]!;
+  assert.deepEqual(shiftCrossfadeEdits(pinned, 1000, 0), []);
+  assert.deepEqual(shiftCrossfadeEdits(pinned, -1000, 0), []);
+});
+
+test('a neighbouring clip bounds a shifted crossing, and the shift is one undoable op', () => {
+  const ahead = trackCrossfades([track([clip('a', 0, 4000), clip('b', 3000, 7000)])])[0]!;
+  assert.deepEqual(shiftCrossfadeEdits(ahead, -4000, 0, { minStartMs: 1500 }), [
+    { clip: 'a', prop: 'end', value: 2.5 },
+    { clip: 'b', prop: 'start', value: 1.5 },
+  ], 'B stops at the neighbour before it, not at A\'s head');
+  /* one props op for the two trims: ⌘Z undoes the whole move */
+  const edits = shiftCrossfadeEdits(ahead, 500, 0);
+  assert.deepEqual(edits.map((edit) => [edit.clip, edit.prop]), [['a', 'end'], ['b', 'start']]);
+  assert.equal(edits.length, 2);
 });
 
 /* ── the tension of the ramps: the dot at a ramp's middle ── */

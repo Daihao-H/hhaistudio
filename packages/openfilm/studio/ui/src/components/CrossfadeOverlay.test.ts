@@ -168,3 +168,20 @@ test('⇧F hides the inspector numbers without hiding the ramps, and has a toolb
     assert.match(texts, /crossfadeControlsOff:/);
   }
 });
+
+test('the crossing has its own grip: a sideways drag moves the overlap, and only the release writes one op', () => {
+  const view = readFileSync(new URL('../lib/crossfade-view.ts', import.meta.url), 'utf8');
+  assert.match(view, /export function shiftCrossfadeEdits\(/);
+  /* the grip is a third, separate hand — not the band (length) nor a dot (tension) */
+  assert.match(source, /data-crossfade-shift=""/);
+  assert.match(source, /onPointerDown=\{\(event\) => shiftDown\(event, crossfade\)\}/);
+  assert.match(source, /const shiftDown = onShiftDown;/);
+  assert.match(timeline, /onShiftDown=\{mode === 'select' && onEditOps \? startCrossfadeShift : undefined\}/);
+  assert.match(timeline, /shiftCrossfadeEdits\(crossfade, delta, frame, floor == null \? \{\} : \{ minStartMs: floor \}\)/);
+  assert.match(timeline, /onEditOps\(\[\{ op: 'props', edits \}\], 'history\.stepCrossfadeShift'\)/);
+  /* nothing is written on pointermove: it only sets the preview state; the release handler is the sole writer */
+  const gesture = timeline.slice(timeline.indexOf('const startCrossfadeShift'), timeline.indexOf('/* ── the tension of the ramps'));
+  const moveBody = gesture.slice(gesture.indexOf('const move ='), gesture.indexOf('const up ='));
+  assert.match(moveBody, /setShiftDrag\(\{ key: crossfade\.key, deltaMs: delta \}\);/);
+  assert.doesNotMatch(moveBody, /onEditOps/);
+});

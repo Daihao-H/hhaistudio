@@ -207,7 +207,7 @@ import { KeyframeTrack } from './KeyframeTrack';
 import { ClipCurveOverlay } from './ClipCurveOverlay';
 import { CrossfadeOverlay } from './CrossfadeOverlay';
 import { CURVE_EDIT_TRACK_H, clipCurveChannel } from '@/lib/clip-curve';
-import { bandFadeEdits, bandMsAt, draggedTensions, menuTensions, rampCurveEdits, rampFadeEdits, rampMsAt, type RampEdge, type RampTensions, type TrackCrossfade } from '@/lib/crossfade-view';
+import { bandFadeEdits, bandMsAt, draggedTensions, menuTensions, rampCurveEdits, rampFadeEdits, rampMsAt, shiftCrossfadeEdits, type RampEdge, type RampTensions, type TrackCrossfade } from '@/lib/crossfade-view';
 import { volumeCurveEdit } from '@/lib/volume-curve-overlay';
 import { MarkerGlyph } from './TimelineMarkers';
 import { RecordButton, type RecordButtonProps } from './RecordButton';
@@ -4045,6 +4045,56 @@ const headElements = React.useMemo(() => new Map<string, { pose: string; node: R
     window.addEventListener('pointercancel', up);
   }, [onEditOps, fps, dropMsAtClientX]);
 
+  /* ── the crossing along the time axis: the grip at an overlap's middle moves both of its ends (shift, no modifier) ── */
+  /** The crossing in hand: its key and how far the hand has moved, drawn but not written until it is let go. */
+  const [shiftDrag, setShiftDrag] = React.useState<{ key: string; deltaMs: number } | null>(null);
+  /** The neighbour before B on its film track: a shift left may not eat into it. */
+  const shiftFloorOf = React.useCallback((crossfade: TrackCrossfade): number | undefined => {
+    if (crossfade.track == null) return undefined;
+    const before = tracks
+      .filter((tr) => tr.docIndex === crossfade.track)
+      .flatMap((tr) => tr.blocks)
+      .filter((b) => b.clipId && b.clipId !== crossfade.a && b.clipId !== crossfade.b && b.endMs <= crossfade.bStartMs + 1)
+      .reduce((most, b) => Math.max(most, b.endMs), Number.NEGATIVE_INFINITY);
+    return Number.isFinite(before) ? before : undefined;
+  }, [tracks]);
+  /**
+   * A crossing grip pressed: dragged sideways both ends of the overlap move by the same amount, the fades riding with
+   * them. `pointermove` only redraws; one `props` op is written on release (one undo step), and a drag with no room
+   * writes nothing at all.
+   */
+  const startCrossfadeShift = React.useCallback((e: React.PointerEvent, crossfade: TrackCrossfade) => {
+    e.stopPropagation();
+    if (e.button !== 0 || !onEditOps) return;
+    e.preventDefault();
+    const frame = frameMs(1, fps);
+    const at = dropMsAtClientX(e.clientX);
+    const floor = shiftFloorOf(crossfade);
+    let delta = 0;
+    let x = e.clientX;
+    setShiftDrag({ key: crossfade.key, deltaMs: 0 });
+    let moved = false;
+    const move = (ev: PointerEvent) => {
+      if (!moved && Math.abs(ev.clientX - e.clientX) < 3) return;
+      moved = true;
+      x = ev.clientX;
+      delta = dropMsAtClientX(x) - at;
+      setShiftDrag({ key: crossfade.key, deltaMs: delta });
+    };
+    const up = () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      window.removeEventListener('pointercancel', up);
+      setShiftDrag(null);
+      if (!moved) return;
+      const edits = shiftCrossfadeEdits(crossfade, delta, frame, floor == null ? {} : { minStartMs: floor });
+      if (edits.length) void onEditOps([{ op: 'props', edits }], 'history.stepCrossfadeShift').then((err) => { if (err) setDropError(err); });
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+    window.addEventListener('pointercancel', up);
+  }, [onEditOps, fps, dropMsAtClientX, shiftFloorOf]);
+
   /* ── the tension of the ramps: the dot at each ramp's middle (lib/crossfade-view, CrossfadeOverlay) ── */
   /** The dot in hand: which crossfade, and the tensions both ramps show while it is dragged. */
   const [curveDrag, setCurveDrag] = React.useState<{ key: string; tensions: RampTensions } | null>(null);
@@ -5109,6 +5159,16 @@ const headElements = React.useMemo(() => new Map<string, { pose: string; node: R
                     ? { ...shown, aOutMs: rampDrag.ms, outMs: rampDrag.ms }
                     : { ...shown, bInMs: rampDrag.ms, inMs: rampDrag.ms };
               }
+              /* the crossing in hand: the two ends move together on screen; the file is untouched until release */
+              if (shiftDrag && shiftDrag.key === crossfade.key && shiftDrag.deltaMs) {
+                shown = {
+                  ...shown,
+                  startMs: shown.startMs + shiftDrag.deltaMs,
+                  endMs: shown.endMs + shiftDrag.deltaMs,
+                  aEndMs: shown.aEndMs + shiftDrag.deltaMs,
+                  bStartMs: shown.bStartMs + shiftDrag.deltaMs,
+                };
+              }
               /* the dot in hand: what the drag would write, shown before it is written */
               if (curveDrag && curveDrag.key === crossfade.key) {
                 const { in: tiIn, out: tiOut } = curveDrag.tensions;
@@ -5127,6 +5187,7 @@ const headElements = React.useMemo(() => new Map<string, { pose: string; node: R
             onCurveDown={mode === 'select' && onEditOps ? startCrossfadeCurve : undefined}
             onCurveMenu={mode === 'select' && onEditOps ? openCurveMenu : undefined}
             onCurveReset={(crossfade) => writeTensions(crossfade, { in: 0, out: 0 })}
+            onShiftDown={mode === 'select' && onEditOps ? startCrossfadeShift : undefined}
             unlinkedLabel={t('timeline.crossfadeUnlinked')}
           />
         ) : null}
@@ -5161,7 +5222,7 @@ const headElements = React.useMemo(() => new Map<string, { pose: string; node: R
     openBlockMenu, openLaneMenu, onEditBlocks, collapseIfClick, selectOne, setSelected, clipElements, thumbWindow, view.width,
     chatClip, chatDraft, placedOf, pickForTrim, gap, withLinked, runSplit, trackOverlay,
     fadeOfBlock, fadeDrag, startFade, volumeDrag, startVolume, transitions, transitionDrag, pickedTransition, onPickTransition, onTransition, startTransitionResize, crossfades,
-    rampDrag, startCrossfadeRamp, transitionKeys, curveDrag, startCrossfadeCurve, openCurveMenu, writeTensions,
+    rampDrag, startCrossfadeRamp, shiftDrag, startCrossfadeShift, transitionKeys, curveDrag, startCrossfadeCurve, openCurveMenu, writeTensions,
     nearFirst, nearLast, speedOn, hoveredBlock, onEnterCompound, snap, allBlocks, onSeek, totalMs, transcribed, captionPick,
     openSources, sourceLayers, toggleSource, onAddOverlay, keyframes, keyframeClipOf, curveOwnerId, onKeyframeEdit, prefs,
   ]);
