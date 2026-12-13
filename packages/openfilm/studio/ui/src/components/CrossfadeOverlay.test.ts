@@ -151,3 +151,20 @@ test('a fade typed in the inspector is the same authored hard fade the handles w
   assert.match(inspector, /prop: 'fadeManual', value: \[manual\[0\], manual\[1\]\]/);
   assert.doesNotMatch(inspector, /value: next\[0\] === 0 && next\[1\] === 0 \? null : next/);
 });
+
+test('⇧F hides the inspector numbers without hiding the ramps, and has a toolbar switch of its own', () => {
+  const inspector = readFileSync(new URL('./FilmInspector.tsx', import.meta.url), 'utf8');
+  /* the same preference the overlay and the clip dots read hides the FadeSection, leaving the ramps alone */
+  assert.match(inspector, /const prefs = useTimelinePrefs\(\);[\s\S]{0,180}if \(!prefs\.crossfadeControls\) return null;/);
+  /* the toolbar carries the switch beside automatic crossfades, with the On/Off hint from the five languages */
+  assert.match(timeline, /data-timeline-crossfade-controls=\{prefs\.crossfadeControls \? '1' : '0'\}/);
+  assert.match(timeline, /onClick=\{\(\) => togglePref\('crossfadeControls'\)\}/);
+  assert.match(timeline, /label=\{t\('timeline\.crossfadeControls'\)\}/);
+  assert.match(timeline, /hint=\{prefs\.crossfadeControls \? t\('timeline\.crossfadeControlsOn'\) : t\('timeline\.crossfadeControlsOff'\)\}/);
+  /* the i18n keys say the ramps stay either way — no new third state */
+  for (const lang of ['en', 'es', 'ja', 'ko', 'zh-CN']) {
+    const texts = readFileSync(new URL(`../i18n/${lang}.ts`, import.meta.url), 'utf8');
+    assert.match(texts, /crossfadeControlsOn:/);
+    assert.match(texts, /crossfadeControlsOff:/);
+  }
+});

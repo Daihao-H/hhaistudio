@@ -5966,6 +5966,13 @@ const headElements = React.useMemo(() => new Map<string, { pose: string; node: R
               <Blend size={15} />
             </ToolButton>
           </span>
+          <span data-timeline-crossfade-controls={prefs.crossfadeControls ? '1' : '0'}>
+            <ToolButton onClick={() => togglePref('crossfadeControls')} active={prefs.crossfadeControls}
+              label={t('timeline.crossfadeControls')}
+              hint={prefs.crossfadeControls ? t('timeline.crossfadeControlsOn') : t('timeline.crossfadeControlsOff')}>
+              <SlidersHorizontal size={15} />
+            </ToolButton>
+          </span>
         </> : null}
 
         <span className="mx-0.5 h-4 w-px" style={{ background: TL.line }} />

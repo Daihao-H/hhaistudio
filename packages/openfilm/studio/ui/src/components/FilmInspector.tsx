@@ -2892,6 +2892,9 @@ function FadeSection({ t, blocks, fades, manuals, commit }: {
   commit: (edits: ClipEdit[]) => void;
 }) {
   const fps = useTimecodeFps();
+  const prefs = useTimelinePrefs();
+  /* ⇧F hides the number fields, not the ramps: the crossfades the player applies stay drawn on the timeline */
+  if (!prefs.crossfadeControls) return null;
   const of = (b: TimelineBlock): FadeMs => (b.clipId ? fades?.get(b.clipId) : undefined) ?? [0, 0];
   const common = (i: 0 | 1): number | Mixed => {
     const v = round3(of(blocks[0]!)[i] / 1000);
