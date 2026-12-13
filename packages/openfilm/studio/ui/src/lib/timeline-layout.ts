@@ -5,8 +5,8 @@
  * clip turns a division into Infinity, a wrong ruler step only looks "a bit dense", a wrong track index shows the
  * wrong name on a row.
  */
-import { layerBlocks } from '../../../server/track-layout.mjs';
-import { clipSpan } from '../../../../src/film-doc.mjs';
+import { clipFade, clipFadeManual, clipSpan } from '../../../../src/film-doc.mjs';
+import { trackCrossfades } from './crossfade-view.ts';
 import { readMotion, type Motion } from '../../../../src/clip-motion.mjs';
 import { curveDuration, curveWindow } from './clip-speed.ts';
 import { fileStem, filmSrcIsLibrary, filmTrackBadges, filmTrackKind, filmTrackPrefix, type FilmBox } from './film.ts';
@@ -393,7 +393,8 @@ export interface TimelineBlock {
   room?: { headMs: number; tailMs?: number };
   /**
    * Where the next clip on its film.html track starts (ms of film): a clip made longer stops there, from the timeline
-   * (see timeline-drag trimFence) or the inspector — clips on one track do not overlap. Absent = nothing after it.
+   * (see timeline-drag trimFence) or the inspector. Absent = nothing after it. 同轨裸重叠（交叉淡化对子）画在同一行，
+   * 后段的 `nextMs` 取自它压住的前段：修剪仍以前段的尾为界，重叠区本身是淡化，不是空隙。
    */
   nextMs?: number;
   /** The source's own length (ms of the source): a trim is written inside `[0, sourceDurMs]`. */
@@ -612,7 +613,7 @@ export interface TimelineFilm {
   doc?: unknown;
 }
 
-/** A clip on its way to a row (see layered). */
+/** A clip on its way to a row (see layeredRows). */
 interface Block {
   id: string;
   title: string;
@@ -675,8 +676,52 @@ export function blockTitleOf(block: { title: string; atRef?: string | undefined;
   return notes.length ? `${block.title} · ${notes.join(' · ')}` : block.title;
 }
 
-/** The same row allocation is used when exporting Studio's row names. */
-const layered = layerBlocks;
+/**
+ * 同轨分行（执行书 §5.3）：真实交叉淡化的一对片段画在**同一显示行**——重叠区就是淡化曲线所在，拆行就成了
+ * `doc-0#2` 假轨道；其余重叠（包含、硬叠、覆盖）仍按 layerBlocks 的贪心分行避让，不为通过本任务压平一切。
+ *
+ * `pairs` 是运行时会画/播的交叉淡化（crossfade-view.trackCrossfades 的同源判定，传入它需要的 authored fade 与
+ * manual 信息）；并查集把对子并成"必须同行"的组，再贪心分配行——组员之间允许同行重叠（后段起点序在后，
+ * DOM 后画者在上，重叠区的后段可操作），与组外片段的重叠照旧分行。
+ */
+export function layeredRows<T extends { id: string; startMs: number; endMs: number; clipId?: string }>(
+  blocks: readonly T[],
+  pairs: readonly (readonly [string, string])[],
+): T[][] {
+  const parent = new Map<string, string>();
+  const find = (x: string): string => {
+    let root = x;
+    while (parent.get(root) !== root) root = parent.get(root)!;
+    /* 路径压缩：后续每块一次 find */
+    for (let cur = x; parent.get(cur) !== cur;) {
+      const next = parent.get(cur)!;
+      parent.set(cur, root);
+      cur = next;
+    }
+    return root;
+  };
+  const byId = new Map(blocks.map((b) => [b.id, b]));
+  /* 对子按 film.html 的 clipId 命名（trackCrossfades 的产出）：换算回本行的块 */
+  const byClipId = new Map(blocks.flatMap((b) => (b.clipId ? [[b.clipId, b] as const] : [])));
+  for (const b of blocks) parent.set(b.id, b.id);
+  for (const [a, b] of pairs) {
+    const ba = byClipId.get(a) ?? byId.get(a);
+    const bb = byClipId.get(b) ?? byId.get(b);
+    if (!ba || !bb) continue;
+    const ra = find(ba.id);
+    const rb = find(bb.id);
+    if (ra !== rb) parent.set(ra, rb);
+  }
+  /* 1ms 内算首尾相接的圆整（layerBlocks 的容差），不算重叠 */
+  const touches = (a: T, b: T): boolean => a.endMs > b.startMs + 1 && b.endMs > a.startMs + 1;
+  const rows: T[][] = [];
+  for (const block of [...blocks].sort((x, y) => x.startMs - y.startMs || x.endMs - y.endMs)) {
+    const row = rows.find((r) => r.every((placed) => find(placed.id) === find(block.id) || !touches(placed, block)));
+    if (row) row.push(block);
+    else rows.push([block]);
+  }
+  return rows;
+}
 
 /**
  * Each clip where film.html puts it now.
@@ -770,8 +815,10 @@ function docTrackKind(track: Record<string, unknown>): string {
  * Row badges: V1, V2… for picture tracks (footage, stills, pages, captions), A1… for sound tracks, counted
  * from position and kind, never read from the film (filmTrackBadges).
  *
- * Counted per drawn row, not per film.html track: a track spread into four rows by overlap is A2, A3, A4, A5 and the
- * music under it is A6. Four rows all called A2 could not be pointed at.
+ * Counted per drawn row, not per film.html track: only rows a track genuinely split into (containment, hard stacks,
+ * overlays — 真实交叉淡化的一对不再拆行，见 layeredRows) get their own number, so a track spread into four rows by
+ * such overlaps is A2, A3, A4, A5 and the music under it is A6. Crossfade pairs stay on their track's one row and keep
+ * its original badge.
  */
 function badgeRows<T extends { role: string; captions?: unknown }>(rows: readonly T[]): (T & { badge: string })[] {
   /* a caption track is picture: drawn over the rows under it, counted with them */
@@ -783,9 +830,7 @@ function badgeRows<T extends { role: string; captions?: unknown }>(rows: readonl
 function captionsOf(track: Record<string, unknown>): { src: string; label?: string } | null {
   const c = track.captions as { src?: unknown; label?: unknown } | undefined;
   return c && typeof c.src === 'string' ? { src: c.src, ...(typeof c.label === 'string' && c.label ? { label: c.label } : {}) } : null;
-}
-
-/**
+}/**
  * A badge for rows not on film.html yet — the see-through row of a drop in flight (see withPendingBlocks), which
  * layoutTracks cannot count. Rows with a badge keep it; a new row takes the lowest free number of its prefix. It is
  * a placeholder: when the drop is written, the whole column is renumbered.
@@ -962,7 +1007,8 @@ function videoBlockOf(
 
 /**
  * The rows a film shows on the timeline: one per film.html track, in film.html order, a track spread into extra rows
- * where its clips overlap (see layered) — no overlap within a row is what makes a timeline readable.
+ * where its clips overlap (see layeredRows: 真实交叉淡化的一对同行，其余重叠分行避让) — no overlap within a row,
+ * a crossfade pair's shared row excepted, is what makes a timeline readable.
  *
  * A video clip is reported twice, as a window (scene) and as footage (video), with the same loc: the timeline draws
  * the video one (it has the in point and the waveform) and skips the window.
@@ -1025,6 +1071,18 @@ export function layoutTracks(evaluated: TimelineFilm): TimelineTrack[] {
 
   const docClips = new Map(docTracksOf(film.doc).flatMap((t) => (Array.isArray(t.clips) ? t.clips as Record<string, unknown>[] : []))
     .filter((c) => typeof c?.id === 'string').map((c) => [c.id as string, c]));
+
+  /* Authored fades and per-handle manual flags, straight from film.html — the same source the runtime and the
+     crossfade overlay read. The row grouping asks them, so a pair drawn together is a pair played together (执行书
+     §5.3)：交叉淡化对子不再被拆成两行假轨道。 */
+  const fadeMsOf = new Map<string, [number, number]>();
+  const manualFlagsOf = new Map<string, [boolean, boolean]>();
+  for (const [id, clip] of docClips) {
+    const fade = clipFade(clip);
+    if (fade) fadeMsOf.set(id, [Math.round(fade[0] * 1000), Math.round(fade[1] * 1000)]);
+    const manual = clipFadeManual(clip);
+    if (manual) manualFlagsOf.set(id, manual);
+  }
 
   /*
    * A clip's keyframes. They are not in the evaluated lists (the preview reports spans, not styles), so they are read
@@ -1195,7 +1253,13 @@ export function layoutTracks(evaluated: TimelineFilm): TimelineTrack[] {
         ...(b.clipId && disabled.has(b.clipId) ? { disabled: true, off: true } : {}),
       };
     });
-    const layers = layered(painted);
+    /* 真实交叉淡化对子（crossfade-view.trackCrossfades 的同源判定）：这些片段必须画在同一显示行。
+       其余重叠（包含、硬叠、覆盖）仍按 layerBlocks 的贪心分行（见 layeredRows）。 */
+    const pairs = docIndex == null ? [] : trackCrossfades(
+      [{ docIndex, lane, ...(hidden ? { hidden: true } : {}), blocks: painted }],
+      fadeMsOf, null, undefined, manualFlagsOf,
+    ).map((fade) => [fade.a, fade.b] as const);
+    const layers = layeredRows(painted, pairs);
     /* an empty track still takes a row: rows split on overlap, no clips is not no track */
     if (!layers.length) layers.push([]);
     for (const [i, row] of layers.entries()) {
