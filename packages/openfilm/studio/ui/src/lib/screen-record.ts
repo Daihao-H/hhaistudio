@@ -5,8 +5,11 @@
  */
 import type { HostRecordRegion, HostScreenRecordReason } from './host';
 
-/** Why the button cannot be used: no app behind the page, the system refusing it, or the app saying so. */
-export type ScreenRecordWhy = HostScreenRecordReason | 'no-host' | 'denied';
+/**
+ * Why the button cannot be used: no app behind the page, the system refusing it, the app not answering at all (a page
+ * the app did not make, or a recorder that did not come up), or the app saying so itself.
+ */
+export type ScreenRecordWhy = HostScreenRecordReason | 'no-host' | 'denied' | 'no-answer';
 
 /** The smallest side an area may have, in the recorder's pixels (below this a recording is a smear of colour). */
 export const RECORD_REGION_MIN = 16;
@@ -136,15 +139,58 @@ export function elapsedLabel(seconds: number): string {
   return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')}`;
 }
 
+/** Where the recorder's panel goes, and how tall it may be before it scrolls, in the page's own pixels. */
+export interface PanelPlacement { left: number; top: number; width: number; maxHeight: number }
+
+/** The size the panel is drawn at, before it is narrowed to fit a small window. */
+export const PANEL_WIDTH = 320;
+/** The gap between the button and the panel, and the smallest margin at any window edge. */
+const PANEL_GAP = 6;
+const PANEL_MARGIN = 8;
+
+/**
+ * Where the recorder's panel goes: under its button, or above it when there is no room below (the title bar is at the
+ * top, but a short window, a zoomed page or a top bar pushed down all move the button), and always whole inside the
+ * window — a panel that lands below the bottom edge draws nothing the person can click, which reads as a button that
+ * does nothing. `panel` is what the panel measured; `height` may be larger than the window, in which case the panel
+ * is capped so that its own scrolling starts at the top of it (its first row is the one that must be reachable).
+ */
+export function panelPlacement(
+  anchor: { left: number; top: number; right: number; bottom: number },
+  viewport: { width: number; height: number },
+  panel: { width: number; height: number },
+): PanelPlacement {
+  const width = Math.max(160, Math.min(panel.width, viewport.width - PANEL_MARGIN * 2));
+  const room = Math.max(80, viewport.height - PANEL_MARGIN * 2);
+  const height = Math.min(panel.height, room);
+  const below = anchor.bottom + PANEL_GAP;
+  const above = anchor.top - PANEL_GAP - height;
+  /* below when it fits; above when it does not and the room above is a real one; otherwise as high as it may go */
+  const top = below + height <= viewport.height - PANEL_MARGIN
+    ? below
+    : above >= PANEL_MARGIN
+      ? above
+      : Math.max(PANEL_MARGIN, viewport.height - PANEL_MARGIN - height);
+  /* its right edge under the button's, as a menu does, kept inside the window */
+  const left = Math.max(PANEL_MARGIN, Math.min(anchor.right - width, viewport.width - PANEL_MARGIN - width));
+  /* how tall it may grow **from where it was put**: the room under the button and the window's own height are two
+     different limits, and using only the second lets a panel that starts low grow past the bottom edge */
+  const maxHeight = Math.max(80, Math.min(room, viewport.height - top - PANEL_MARGIN));
+  return { left, top, width, maxHeight };
+}
+
+
 /**
  * The sentence saying why the button is unavailable. `no-host`: a browser, where the app's recorder is not there;
  * `platform`: the recorder is a Windows program; `missing`: this build has no recorder; `denied`: the system refused
- * the screen, and the person is told where to allow it.
+ * the screen, and the person is told where to allow it; `no-answer`: the app has the recorder but did not answer the
+ * question — the page is not one of its windows, or the recorder did not come up.
  */
 export function screenRecordWhyKey(why: ScreenRecordWhy): string {
   if (why === 'no-host') return 'screenRecord.whyNoHost';
   if (why === 'platform') return 'screenRecord.whyPlatform';
   if (why === 'denied') return 'screenRecord.denied';
+  if (why === 'no-answer') return 'screenRecord.whyNoAnswer';
   return 'screenRecord.whyMissing';
 }
 

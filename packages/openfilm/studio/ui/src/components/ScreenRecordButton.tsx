@@ -6,8 +6,8 @@
  *                     drawn on a picture of one of them, a window (recorded as the area it is in), and whether the
  *                     system's own sound is recorded. Start is in the panel.
  *   · recording     — a red dot, the time it has run, and Stop: one click ends it and keeps the file
- *   · unavailable   — muted and not clickable, its tooltip saying why (a browser, another system, this build, or the
- *                     system's refusal, with the step that allows it)
+ *   · unavailable   — muted, and clicking it says why (a browser, another system, this build, or the system's refusal,
+ *                     with the step that allows it): never a button that does nothing
  *
  * What it records is not put on the film: the file is brought into the project's media through the media pane's own
  * import (`onSave`), so it appears there like any other file. Placing it is the person's next move.
@@ -19,7 +19,7 @@ import { useT } from '@/i18n';
 import type {
   HostRecordDisplay, HostRecordRegion, HostRecordShot, HostRecordWindow, HostScreenRecordStatus, HostScreenRecording,
 } from '@/lib/host';
-import { elapsedLabel, centredRegion, halfScreenRegion, parseRegionInput, RECORD_SIZE_PRESETS, regionFromShot, screenRecordProblemOf, screenRecordWhyKey, type ScreenRecordWhy, type ShotGeometry } from '@/lib/screen-record';
+import { elapsedLabel, centredRegion, halfScreenRegion, panelPlacement, parseRegionInput, PANEL_WIDTH, RECORD_SIZE_PRESETS, regionFromShot, screenRecordProblemOf, screenRecordWhyKey, type PanelPlacement, type ScreenRecordWhy, type ShotGeometry } from '@/lib/screen-record';
 import { Tooltip } from './Tooltip';
 
 /** How long Stop waits for the recorder to write its file (500 ms a look). */
@@ -53,8 +53,13 @@ export function ScreenRecordButton({ bridge, onSave, onProblem }: ScreenRecordBu
 
   /* the panel */
   const anchor = React.useRef<HTMLDivElement | null>(null);
+  const panelRef = React.useRef<HTMLDivElement | null>(null);
+  /* what the panel measured last time, so the first placement of the next opening is already the right size */
+  const panelSize = React.useRef({ width: PANEL_WIDTH, height: 420 });
   const [open, setOpen] = React.useState(false);
-  const [at, setAt] = React.useState<{ right: number; top: number } | null>(null);
+  const [at, setAt] = React.useState<PanelPlacement | null>(null);
+  /* the unavailable button was clicked: what it says, and what to do about it (never a button that does nothing) */
+  const [whyOpen, setWhyOpen] = React.useState(false);
   /* a fixed area is what gets recorded (the worker takes the area once, at start): the panel opens on 'area', so the
      limitation is chosen rather than fallen into. 'window' is the same fixed area, said plainly in its own note. */
   const [mode, setMode] = React.useState<Mode>('area');
@@ -77,8 +82,9 @@ export function ScreenRecordButton({ bridge, onSave, onProblem }: ScreenRecordBu
   const [picking, setPicking] = React.useState(false);
   const [pickNote, setPickNote] = React.useState('');
   /* the area typed in by hand, in physical pixels: the way that needs no picture of the screen, so "record 1920 × 1080"
-     stays sayable when a drag cannot be (see dragNote) */
-  const [boxes, setBoxes] = React.useState({ x: '0', y: '0', w: '', h: '' });
+     stays sayable when a drag cannot be (see dragNote). 1920 × 1080 is the visible fallback until the chosen screen's
+     own size is known: four empty boxes read as "there is no such option". */
+  const [boxes, setBoxes] = React.useState({ x: '0', y: '0', w: '1920', h: '1080' });
   const [sizeNote, setSizeNote] = React.useState('');
   /* why the drag path cannot be used here (a picture could not be taken, no screen listed): said plainly, once, while
      the typed size beside it still works */
@@ -98,7 +104,7 @@ export function ScreenRecordButton({ bridge, onSave, onProblem }: ScreenRecordBu
     }
     setBoxes({
       x: String(screenRect?.left ?? 0), y: String(screenRect?.top ?? 0),
-      w: screenRect ? String(screenRect.width) : '', h: screenRect ? String(screenRect.height) : '',
+      w: screenRect ? String(screenRect.width) : '1920', h: screenRect ? String(screenRect.height) : '1080',
     });
   }, [region, screenRect]);
 
@@ -131,8 +137,10 @@ export function ScreenRecordButton({ bridge, onSave, onProblem }: ScreenRecordBu
       }
     }, () => {
       if (!live || used.current) return;
+      /* the app has a recorder but did not answer: its window did not make this page, or the recorder did not come
+         up. Said as that, not as "this build has none" — which would send the person to reinstall for nothing. */
       setPhase('unavailable');
-      setWhy('missing');
+      setWhy('no-answer');
     });
     return () => { live = false; };
   }, [bridge]);
@@ -186,10 +194,44 @@ export function ScreenRecordButton({ bridge, onSave, onProblem }: ScreenRecordBu
     return () => { live = false; };
   }, [open, mode, bridge, windows]);
 
-  const openPanel = () => {
+  /** Put the panel beside its button, whole inside the window: under it, else above it, else as high as it may go. */
+  const placePanel = React.useCallback(() => {
     const box = anchor.current?.getBoundingClientRect();
-    if (box) setAt({ right: Math.max(8, Math.round(window.innerWidth - box.right)), top: Math.round(box.bottom + 6) });
+    if (!box) return;
+    const next = panelPlacement(
+      { left: box.left, top: box.top, right: box.right, bottom: box.bottom },
+      { width: window.innerWidth, height: window.innerHeight },
+      panelSize.current,
+    );
+    /* the same place twice is the same object: measuring on every render must not loop */
+    setAt((was) => (was && was.left === next.left && was.top === next.top
+      && was.width === next.width && was.maxHeight === next.maxHeight ? was : next));
+  }, []);
+
+  /* measure and place after every render while it is open: the panel's height changes with the mode, a note, or the
+     window's own size, and a panel that lands off the bottom edge is a button that looks like it does nothing */
+  React.useLayoutEffect(() => {
+    if (!open) return undefined;
+    const settle = () => {
+      const one = panelRef.current;
+      if (one) {
+        /* its content's height, not the capped box's: a panel that scrolls must not flip back and forth */
+        panelSize.current = {
+          width: one.offsetWidth || PANEL_WIDTH,
+          height: Math.max(one.scrollHeight, one.offsetHeight) || panelSize.current.height,
+        };
+      }
+      placePanel();
+    };
+    settle();
+    window.addEventListener('resize', settle);
+    return () => window.removeEventListener('resize', settle);
+  });
+
+  const openPanel = () => {
     setPanelNote('');
+    setWhyOpen(false);
+    placePanel();
     setOpen(true);
   };
 
@@ -362,16 +404,41 @@ export function ScreenRecordButton({ bridge, onSave, onProblem }: ScreenRecordBu
   };
 
   if (phase === 'unavailable') {
+    /* 点得开：为什么不可用，以及怎么办。原来是一颗 onClick 为空的死按钮——点了什么都不发生，
+       人只会以为「录屏只有一个按钮、点了没反应」。
+       也不写 aria-disabled：它不是「禁用」，它是「点一下我告诉你为什么」——写上之后读屏会说它不可用，
+       自动化也拒绝点它（Playwright 实测：超时 30s），等于把唯一的解释入口封掉。灰色、问号指针、提示气泡足够了。 */
     return (
-      <Tooltip side="bottom" wrap label={t(screenRecordWhyKey(why))}>
-        <button type="button" data-screen-record="" data-screen-record-state="unavailable" aria-disabled="true"
-          aria-label={t('screenRecord.unavailable')} onClick={() => {}}
-          className="flex h-[26px] w-[26px] shrink-0 cursor-not-allowed items-center justify-center rounded-md text-[12px] font-medium text-[var(--text-faint)] outline-none min-[1100px]:w-auto min-[1100px]:justify-start min-[1100px]:gap-1.5 min-[1100px]:px-2"
-          style={{ color: 'var(--text-faint)' }}>
-          <Video size={13} />
-          <span className="hidden min-[1100px]:inline">{t('screenRecord.unavailable')}</span>
-        </button>
-      </Tooltip>
+      <>
+        <div className="relative flex shrink-0">
+          <Tooltip side="bottom" wrap label={t(screenRecordWhyKey(why))}>
+            <button type="button" data-screen-record="" data-screen-record-state="unavailable"
+              aria-label={t('screenRecord.unavailable')} aria-haspopup="dialog" aria-expanded={whyOpen}
+              onClick={() => setWhyOpen((was) => !was)}
+              className="flex h-[26px] w-[26px] shrink-0 cursor-help items-center justify-center rounded-md text-[12px] font-medium text-[var(--text-faint)] outline-none min-[1100px]:w-auto min-[1100px]:justify-start min-[1100px]:gap-1.5 min-[1100px]:px-2"
+              style={{ color: 'var(--text-faint)' }}>
+              <Video size={13} />
+              <span className="hidden min-[1100px]:inline">{t('screenRecord.unavailable')}</span>
+            </button>
+          </Tooltip>
+        </div>
+        {whyOpen && typeof document !== 'undefined' ? createPortal(
+          <>
+            <div className="fixed inset-0 z-[10190]" onMouseDown={() => setWhyOpen(false)} />
+            <div data-screen-record-why="" role="dialog" aria-label={t('screenRecord.unavailable')}
+              className="fixed left-1/2 top-1/2 z-[10200] w-[340px] max-w-[calc(100vw-16px)] -translate-x-1/2 -translate-y-1/2 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-topbar-popover)] p-3 text-[12px] shadow-[0_18px_48px_rgba(0,0,0,0.35)]">
+              <p className="font-semibold text-[var(--text)]">{t('screenRecord.unavailable')}</p>
+              <p data-screen-record-why-text="" className="mt-1.5 leading-relaxed text-[var(--text-muted)]">{t(screenRecordWhyKey(why))}</p>
+              <p className="mt-1.5 leading-relaxed text-[var(--text-faint)]">{t('screenRecord.whyWhatToDo')}</p>
+              <button type="button" data-screen-record-why-close="" onClick={() => setWhyOpen(false)}
+                className="mt-2.5 w-full rounded-md border border-[var(--border)] bg-[var(--bg-field)] px-2 py-1 text-[12px] font-medium text-[var(--text)] outline-none transition hover:bg-[var(--bg-hover)]">
+                {t('screenRecord.close')}
+              </button>
+            </div>
+          </>,
+          document.body,
+        ) : null}
+      </>
     );
   }
 
@@ -396,6 +463,16 @@ export function ScreenRecordButton({ bridge, onSave, onProblem }: ScreenRecordBu
   const busy = phase === 'starting' || phase === 'stopping';
   const label = phase === 'stopping' ? t('screenRecord.saving') : t('screenRecord.start');
   const windowList = windows?.windows ?? [];
+  /* never nothing: before the first measurement (or with no button to measure against) the panel is placed as if its
+     button were at the top right, which is where the top bar puts it. A page rendered without a window (a server-side
+     render) has no sizes at all, and gets a plain place it never draws in. */
+  const shown: PanelPlacement = at ?? (typeof window === 'undefined'
+    ? { left: 8, top: 40, width: PANEL_WIDTH, maxHeight: 600 }
+    : panelPlacement(
+      { left: window.innerWidth - PANEL_WIDTH, top: 0, right: window.innerWidth, bottom: 32 },
+      { width: window.innerWidth, height: window.innerHeight },
+      panelSize.current,
+    ));
   return (
     <>
       <div ref={anchor} className="relative flex shrink-0">
@@ -411,12 +488,12 @@ export function ScreenRecordButton({ bridge, onSave, onProblem }: ScreenRecordBu
           </button>
         </Tooltip>
       </div>
-      {open && at && typeof document !== 'undefined' ? createPortal(
+      {open && typeof document !== 'undefined' ? createPortal(
         <>
           <div className="fixed inset-0 z-[10190]" onMouseDown={closePanel} />
-          <div data-screen-record-panel="" role="dialog" aria-label={t('screenRecord.options')}
-            className="fixed z-[10200] w-[320px] max-w-[calc(100vw-16px)] overflow-y-auto rounded-xl border border-[var(--border-strong)] bg-[var(--bg-topbar-popover)] p-3 text-[12px] shadow-[0_18px_48px_rgba(0,0,0,0.35)] max-h-[calc(100vh-24px)]"
-            style={{ right: at.right, top: at.top }}>
+          <div ref={panelRef} data-screen-record-panel="" role="dialog" aria-label={t('screenRecord.options')}
+            className="fixed z-[10200] w-[320px] max-w-[calc(100vw-16px)] overflow-y-auto rounded-xl border border-[var(--border-strong)] bg-[var(--bg-topbar-popover)] p-3 text-[12px] shadow-[0_18px_48px_rgba(0,0,0,0.35)]"
+            style={{ left: shown.left, top: shown.top, maxHeight: shown.maxHeight }}>
             <div className="mb-2 flex items-center justify-between">
               <span className="font-semibold text-[var(--text)]">{t('screenRecord.options')}</span>
             </div>

@@ -12,7 +12,7 @@ import { fileURLToPath } from 'node:url';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { createServer, type ViteDevServer } from 'vite';
-import { centredRegion, elapsedLabel, halfScreenRegion, parseRegionInput, regionFromShot, screenRecordProblemOf, screenRecordWhyKey } from '../lib/screen-record.ts';
+import { centredRegion, elapsedLabel, halfScreenRegion, panelPlacement, parseRegionInput, regionFromShot, screenRecordProblemOf, screenRecordWhyKey } from '../lib/screen-record.ts';
 import { en } from '../i18n/en.ts';
 import { zhCN } from '../i18n/zh-CN.ts';
 import { ja } from '../i18n/ja.ts';
@@ -65,11 +65,17 @@ test('three states: not recording, recording (a red dot, the time, Stop), unavai
   assert.match(button, /elapsedLabel\(seconds\)/);
   assert.match(button, /data-screen-record-stop=""/);
   assert.match(button, /\{t\('screenRecord\.stop'\)\}/);
-  /* 不可用：禁用 + 原因，点击什么也不做 */
+  /* 不可用：写明原因，而且点得开——点一下弹出「为什么 + 怎么办」，不再是一颗没有任何反应的死按钮。
+     但也不许写成 aria-disabled：那会让读屏（和自动化）认定「不可用、点不了」，正好封掉唯一的解释入口。 */
   assert.match(button, /data-screen-record-state="unavailable"/);
-  assert.match(button, /aria-disabled="true"/);
+  assert.doesNotMatch(button, /data-screen-record-state="unavailable" aria-disabled/);
   assert.match(button, /label=\{t\(screenRecordWhyKey\(why\)\)\}/);
-  assert.match(button, /onClick=\{\(\) => \{\}\}/);
+  assert.match(button, /onClick=\{\(\) => setWhyOpen\(\(was\) => !was\)\}/);
+  assert.match(button, /data-screen-record-why=""/);
+  assert.match(button, /data-screen-record-why-text=""/);
+  assert.match(button, /t\('screenRecord\.whyWhatToDo'\)/);
+  /* 页面读不到录屏状态时，说的是「应用没回答」，不是「这个构建没有录屏组件」（后者会白让人重装一遍） */
+  assert.match(button, /setWhy\('no-answer'\)/);
 });
 
 test('the button calls the bridge the app already has: start, stop, status — with what the panel chose', () => {
@@ -220,7 +226,7 @@ test('all five languages have every screenRecord word, with the same placeholder
 
 test('narrow title bars keep the record button an icon only, so the export badge keeps its room', () => {
   /* 未录制时那颗按钮的类名与改动前一致：<1100px 只有图标，不把导出徽标挤走 */
-  const idle = button.slice(button.indexOf('const busy = phase'), button.indexOf('{open && at'));
+  const idle = button.slice(button.indexOf('const busy = phase'), button.indexOf('{open && typeof document'));
   assert.ok(idle.length > 200, 'the idle button is there');
   assert.match(idle, /h-\[26px\] w-\[26px\] shrink-0/);
   assert.match(idle, /min-\[1100px\]:w-auto min-\[1100px\]:justify-start min-\[1100px\]:gap-1\.5 min-\[1100px\]:px-2/);
@@ -229,13 +235,15 @@ test('narrow title bars keep the record button an icon only, so the export badge
   assert.match(button, /fixed z-\[10200\] w-\[320px\] max-w-\[calc\(100vw-16px\)\]/);
 });
 
-test('the unavailable button draws disabled with its reason; the idle one draws the way to start', async () => {
+test('the unavailable button draws muted with its reason but stays clickable; the idle one draws the way to start', async () => {
   const { ScreenRecordButton } = await load('/src/components/ScreenRecordButton.tsx');
   const none = renderToStaticMarkup(React.createElement(ScreenRecordButton, {
     bridge: null, onSave: async () => '', onProblem: () => {},
   }));
   assert.match(none, /data-screen-record-state="unavailable"/);
-  assert.match(none, /aria-disabled="true"/);
+  /* 点得开才写得出解释：这里断言「可点」，而不是「禁用」 */
+  assert.match(none, /aria-expanded="false"/);
+  assert.doesNotMatch(none, /aria-disabled/);
   const bridgeStub = {
     start: async () => ({ ok: true }),
     stop: async () => ({ ok: true }),
@@ -311,4 +319,73 @@ test('the panel says how large to record beside the drag, and keeps saying it wh
   /* 显示器要报出自己在桌面上的起点，手填的区域才放得对（主进程：recordDisplays 里的 recordPhysical） */
   assert.match(main, /x: Math\.round\(origin\.x\),/);
   assert.match(main, /y: Math\.round\(origin\.y\),/);
+});
+
+/* ── 面板必须真的出现在窗口里：按钮在顶栏右上角，但短窗口/页面缩放/顶栏被推下去都会让 box.bottom 变低，
+   一旦按「按钮下面 6px」硬放，面板就整个落到可视区外——用户只看到一颗按钮，点了像没反应。 ── */
+
+test('the panel is placed whole inside the window: under the button, or above it, never off the bottom edge', () => {
+  const viewport = { width: 1600, height: 900 };
+  const panel = { width: 320, height: 520 };
+  /* 顶栏右上角（正常情况）：贴着按钮下面，右边缘对齐 */
+  const top = panelPlacement({ left: 1500, top: 3, right: 1536, bottom: 29 }, viewport, panel);
+  assert.deepEqual([top.left, top.top], [1536 - 320, 35]);
+  assert.ok(top.top + panel.height <= viewport.height, '整块在窗口里');
+  /* 按钮在下半屏（顶栏被推下去，或窗口很矮）：翻到按钮上面，而不是掉到窗口外 */
+  const low = panelPlacement({ left: 1500, top: 640, right: 1536, bottom: 666 }, viewport, panel);
+  assert.equal(low.top, 640 - 6 - panel.height);
+  assert.ok(low.top >= 8 && low.top + panel.height <= viewport.height);
+  /* 上下都放不下（300 高的窗口 + 500 高的面板）：贴着上边，高度被夹到窗口里，自己滚动 */
+  const short = panelPlacement({ left: 380, top: 250, right: 416, bottom: 276 }, { width: 400, height: 300 }, { width: 320, height: 500 });
+  assert.equal(short.top, 8);
+  assert.ok(short.maxHeight <= 300 - 16, '高度不超过窗口');
+  assert.ok(short.top + short.maxHeight <= 300, '连滚动区也在窗口里');
+  /* 窗口只有 300 宽：面板被收到窗口里（320 放不下），左右都不出界 */
+  const narrow = panelPlacement({ left: 280, top: 3, right: 300, bottom: 29 }, { width: 300, height: 400 }, { width: 320, height: 200 });
+  assert.equal(narrow.width, 300 - 16);
+  assert.ok(narrow.left >= 8 && narrow.left + narrow.width <= 300 - 8);
+  /* 400 宽时 320 的面板放得下：宽度就是面板自己的 */
+  assert.equal(short.width, 320);
+  /* 按钮贴着窗口右边缘也一样 */
+  const edge = panelPlacement({ left: 398, top: 3, right: 400, bottom: 29 }, { width: 400, height: 300 }, { width: 320, height: 200 });
+  assert.ok(edge.left >= 8 && edge.left + edge.width <= 400 - 8);
+});
+
+test('wherever the button is, the panel it gets grows only into the room under it', () => {
+  /* maxHeight 用的是「窗口高度减两倍边距」，那是一个固定的数；面板一旦被放在按钮下面（top 已经是 35、100……），
+     这个数就会让它长到窗口外面去——实测 420×380 的窗口里面板 bottom 落到 391，超出 11px，最后几行点不到。
+     所以这里扫一遍按钮位置 × 窗口尺寸，断言「top + maxHeight」永远不出下边缘。 */
+  const viewports = [{ width: 1600, height: 900 }, { width: 900, height: 620 }, { width: 420, height: 380 }, { width: 400, height: 300 }];
+  const panels = [{ width: 320, height: 520 }, { width: 320, height: 420 }, { width: 320, height: 200 }, { width: 320, height: 700 }];
+  for (const viewport of viewports) {
+    for (const panel of panels) {
+      for (let top = 0; top <= viewport.height - 26; top += 7) {
+        const anchor = { left: viewport.width - 36, top, right: viewport.width - 4, bottom: top + 26 };
+        const at = panelPlacement(anchor, viewport, panel);
+        const where = `window ${viewport.width}x${viewport.height}, panel ${panel.height}, button top ${top}`;
+        assert.ok(at.top >= 8, `面板不贴上边：${where}`);
+        assert.ok(at.top + at.maxHeight <= viewport.height - 8 + 0.001, `面板连滚动区都不出下边：${where}（${at.top}+${at.maxHeight}）`);
+        assert.ok(at.left >= 8 && at.left + at.width <= viewport.width - 8, `左右不出界：${where}`);
+        assert.ok(at.width >= 160, `再窄的窗口里也留得下能读的宽度：${where}`);
+      }
+    }
+  }
+  /* 小窗口里按钮在顶栏（最常见的那种）：面板正好铺到窗口底边，不多不少 */
+  const small = panelPlacement({ left: 384, top: 3, right: 416, bottom: 29 }, { width: 420, height: 380 }, { width: 320, height: 320 });
+  assert.equal(small.top, 35);
+  assert.equal(small.maxHeight, 380 - 8 - 35);
+  assert.equal(small.top + small.maxHeight, 380 - 8);
+});
+
+test('the panel is drawn from the measured box, and is never skipped for want of a position', () => {
+  /* 面板有自己的 ref：量出真实高度再定位（模式、提示行都会改变它），窗口尺寸变了跟着重算 */
+  assert.match(button, /ref=\{panelRef\}/);
+  assert.match(button, /React\.useLayoutEffect\(\(\) => \{/);
+  assert.match(button, /panelSize\.current = \{/);
+  assert.match(button, /window\.addEventListener\('resize', settle\)/);
+  assert.match(button, /const next = panelPlacement\(/);
+  assert.match(button, /style=\{\{ left: shown\.left, top: shown\.top, maxHeight: shown\.maxHeight \}\}/);
+  /* 没有量到之前也要画出来（算一个「按钮在右上角」的位置），不能因为 at 还是 null 就什么都不画 */
+  assert.match(button, /\{open && typeof document !== 'undefined' \? createPortal\(/);
+  assert.match(button, /const shown: PanelPlacement = at \?\? \(typeof window === 'undefined'/);
 });
