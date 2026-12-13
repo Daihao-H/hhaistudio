@@ -3920,6 +3920,9 @@ export const ja: Words = {
       notInstalled: 'まだダウンロードしていません',
       turnedOff: '有効になっていません',
       switchFailed: 'モデルを切り替えられませんでした。もう一度お試しください',
+      aceFolder: 'ACE のフォルダーを選ぶ…',
+      aceFolderTitle: 'ACE Music V1 Flash のフォルダーを選ぶ',
+      aceNeedFolder: 'フォルダーを指定してください：このコンピューター上のサービスで、ダウンロードするモデルではありません。',
       reason: {
         none: 'まだインストールされていません',
         notListed: 'サーバーはこの種類のモデルを挙げていません',
@@ -3929,6 +3932,7 @@ export const ja: Words = {
         notRead: 'モデル一覧はまだ読んでいません',
         engineMissing: '動かせるエンジンがこのコンピューターにありません',
         runtimeMissing: 'エンジンの実行環境がありません',
+        engineFolder: 'フォルダーの指定が必要です',
       },
     },
     /* モデルの系統：何を作るものか（yue2 をインスト曲に使わないために） */

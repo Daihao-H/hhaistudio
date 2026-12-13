@@ -3916,6 +3916,9 @@ export const ko: Words = {
       notInstalled: '아직 다운로드하지 않았습니다',
       turnedOff: '켜져 있지 않습니다',
       switchFailed: '모델을 전환하지 못했습니다. 다시 시도해 주세요',
+      aceFolder: 'ACE 폴더 선택…',
+      aceFolderTitle: 'ACE Music V1 Flash 폴더 선택',
+      aceNeedFolder: '폴더를 지정해야 합니다: 이 컴퓨터의 서비스이며 내려받는 모델이 아닙니다.',
       reason: {
         none: '아직 설치되지 않았습니다',
         notListed: '서버가 이 종류의 모델을 알려주지 않습니다',
@@ -3925,6 +3928,7 @@ export const ko: Words = {
         notRead: '모델 목록을 아직 읽지 않았습니다',
         engineMissing: '이 컴퓨터에 구동할 엔진이 없습니다',
         runtimeMissing: '엔진의 실행 환경이 없습니다',
+        engineFolder: '폴더를 지정해야 합니다',
       },
     },
     /* 모델 계열: 무엇을 만드는지 (yue2를 연주곡에 쓰지 않도록) */

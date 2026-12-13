@@ -413,3 +413,47 @@ test('ACE Music 的目录在时：清单里它是 music 一档可用的模型，
     writeFileSync(prefsAt(), JSON.stringify(before));
   }
 });
+
+/* 新机器上（从没指定过目录）：ACE Music 要能和 ACE-Step 一样「检索一下就加上」——它的目录从环境变量来，
+   指错了要明确拒绝，不许把「需要指定目录」说成「未安装 / 要下载」。 */
+test('新机器：ACE Music 的目录靠 HHAI_ACEMUSIC_DIR 找到，指错了给的是「需要指定目录」', async () => {
+  const before = readPrefsFile();
+  /* 「从没指定过」：prefs 里没有 aceMusicDir 这一项（指定过的话，prefs 是唯一答案，见 aceMusicFolder） */
+  const fresh = { ...before };
+  delete fresh.aceMusicDir;
+  writeFileSync(prefsAt(), JSON.stringify(fresh));
+  const real = mkdtempSync(join(tmpdir(), 'ace-music-env-'));
+  mkdirSync(join(real, 'acemusic-windows-amd64'), { recursive: true });
+  writeFileSync(join(real, 'acemusic-windows-amd64', 'acemusic.exe'), 'not run here');
+  mkdirSync(join(real, 'models'), { recursive: true });
+  const hadEnv = process.env.HHAI_ACEMUSIC_DIR;
+  try {
+    /* 目录在环境变量指的地方：清单里它就是可用的 music 模型（选了就能生成，服务在生成时自己起来） */
+    process.env.HHAI_ACEMUSIC_DIR = real;
+    const found = (await call('')).models?.find((m) => m.id === 'ace-music-v1-flash');
+    assert.ok(found, '新机器上它也要在音乐一档里，下拉才检索得到');
+    assert.deepEqual([found.installed, found.on, found.external], [true, true, true]);
+
+    /* 指到一个不是 ACE 的文件夹（prefs 里给的就是答案，哪怕给错了）：说「需要指定目录」，不是「没装、要下载」 */
+    writeFileSync(prefsAt(), JSON.stringify({ ...fresh, aceMusicDir: mkdtempSync(join(tmpdir(), 'ace-music-wrong-')) }));
+    const { models } = await call('');
+    const ace = models?.find((m) => m.id === 'ace-music-v1-flash');
+    assert.ok(ace, '指错了也照样在清单里');
+    assert.deepEqual([ace.installed, ace.on], [false, false]);
+    assert.equal(ace.code, 'engine-missing');
+    assert.match(ace.reason, /指定/, '说的是「去指定目录」');
+    assert.doesNotMatch(ace.reason, /安装|下载|未安装/, '不是「没装 / 要下载」——它是本机的一个文件夹');
+
+    /* 选错文件夹被明确拒绝，并说清该选哪一层；选对了写进 prefs，之后不靠环境变量也认得 */
+    const { setAceMusicFolder } = await import('./ace-music.mjs');
+    assert.throws(() => setAceMusicFolder(fresh.aceMusicDir ?? ''), /无效/);
+    assert.throws(() => setAceMusicFolder('/definitely/not/ace'), /不是 ACE Music V1 Flash/);
+    delete process.env.HHAI_ACEMUSIC_DIR;
+    assert.equal(setAceMusicFolder(real), real);
+    const kept = (await call('')).models?.find((m) => m.id === 'ace-music-v1-flash');
+    assert.deepEqual([kept?.installed, kept?.on], [true, true], '指定一次之后就记住了');
+  } finally {
+    if (hadEnv === undefined) delete process.env.HHAI_ACEMUSIC_DIR; else process.env.HHAI_ACEMUSIC_DIR = hadEnv;
+    writeFileSync(prefsAt(), JSON.stringify(before));
+  }
+});

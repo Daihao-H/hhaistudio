@@ -31,6 +31,10 @@ export interface LocalModel {
   installing?: { bytes: number };
   /** its last download failed (offline, or a file that did not check): Install tries again */
   failed?: boolean;
+  /** why it cannot be used, as a code (`engine-missing`: a service of its own whose folder is not here) */
+  code?: string;
+  /** the same, in a sentence: the server's own words, saying what is missing and where to point it */
+  reason?: string;
 }
 
 async function call(path: string, method = 'GET', body?: unknown): Promise<LocalModel[]> {
@@ -89,6 +93,9 @@ export function useLocalModels() {
   return {
     models,
     problem,
+    /* ask the server again: a folder pointed at (ACE Music's, or a model's own), a service started, and the list the
+       workbench shows is a different one than a moment ago */
+    refresh: () => readModels(),
     install: (id: string) => run(call(`/${encodeURIComponent(id)}/install`, 'POST')),
     turn: (id: string, on: boolean) => run(call(`/${encodeURIComponent(id)}`, 'PUT', { on })),
     remove: (id: string) => run(call(`/${encodeURIComponent(id)}`, 'DELETE')),
@@ -275,7 +282,7 @@ export type LocalStatus = 'ready' | 'installing' | 'missing' | 'unavailable' | '
  * Why a model is not to be used: a kind of reason, so it can be said in the person's language. The last two are a voice
  * engine's own (it is not a weight file that can be downloaded but an engine that has to be on this computer).
  */
-export type LocalReason = 'none' | 'notListed' | 'noWeights' | 'failed' | 'off' | 'notRead' | 'engineMissing' | 'runtimeMissing';
+export type LocalReason = 'none' | 'notListed' | 'noWeights' | 'failed' | 'off' | 'notRead' | 'engineMissing' | 'runtimeMissing' | 'engineFolder';
 
 export interface LocalStatusView {
   status: LocalStatus;
@@ -309,6 +316,9 @@ export function localStatusOf(models: LocalModel[] | null, kind: LocalKind, chos
   const at = { id: model.id, name: model.name };
   if (model.installing) return { ...at, status: 'installing', progress: Math.min(1, model.installing.bytes / model.bytes) };
   if (!model.installed) {
+    /* a service of its own (ACE Music V1 Flash): there is nothing to download — its folder has to be pointed at, and
+       the panel offers that here. Said as "point at its folder", not as "not installed". */
+    if (model.code === 'engine-missing') return { ...at, status: 'unavailable', reason: 'engineFolder' };
     return model.external
       ? { ...at, status: 'unavailable', reason: 'noWeights' }
       : { ...at, status: 'missing', reason: model.failed ? 'failed' : 'none' };

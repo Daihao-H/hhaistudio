@@ -48,7 +48,8 @@ const familyOf = (...parts: Array<string | null | undefined>) => {
 
 export function AudioModelBar({ kind, onOpenSettings }: { kind: LocalKind; onOpenSettings?: () => void }) {
   const t = useT();
-  const { models } = useLocalModels();
+  const local = useLocalModels();
+  const models = local.models;
   const engines = useVoiceEngines();
   const folderStore = useLocalModelFolders();
   const folders = folderStore.data;
@@ -87,7 +88,34 @@ export function AudioModelBar({ kind, onOpenSettings }: { kind: LocalKind; onOpe
   const [query, setQuery] = React.useState('');
   const [saving, setSaving] = React.useState<string | null>(null);
   const [notice, setNotice] = React.useState<string | null>(null);
+  /* asking for ACE Music's folder: while the app's own folder dialog is up, and while the answer is being checked */
+  const [folderBusy, setFolderBusy] = React.useState(false);
   const box = React.useRef<HTMLDivElement | null>(null);
+
+  /* ACE Music V1 Flash is a service on this computer, not a download: on a machine where its folder is not where
+     Studio looks, it is pointed at from here — the same dialog Settings uses, the same route (PUT /api/ace-music/folder),
+     the same server check — and then the list is read again so the entry turns usable in place. */
+  const aceMusic = kind === 'music' ? (models ?? []).find((one) => one.id === 'ace-music-v1-flash') : undefined;
+  const chooseAceFolder = async () => {
+    if (folderBusy) return;
+    setFolderBusy(true);
+    setNotice(null);
+    try {
+      /* the folder it says it has now, as the dialog's starting place; none when it has never been told */
+      const from = await api.aceMusicStatus().then((status) => status.folder || undefined, () => undefined);
+      const path = await api.pickFolder(t('audioWork.model.aceFolderTitle'), from);
+      if (!path) return;
+      /* the server says why when it is not an ACE Music folder (its program and its models folder), and that sentence
+         is what the person reads here */
+      await api.aceMusicSetFolder(path);
+      await local.refresh();
+      void providers.reload().catch(() => { /* the list has it already; the provider list is read again on its own */ });
+    } catch (e) {
+      setNotice(e instanceof Error && e.message ? e.message : t('audioWork.model.switchFailed'));
+    } finally {
+      setFolderBusy(false);
+    }
+  };
 
   /* Everything this kind can be made with, as it is now: its downloaded models that are on, then what its folders' scan
      found, and, for the voice kinds, the engines that can run here, plus any tts model the library has. A model that is
@@ -227,12 +255,24 @@ export function AudioModelBar({ kind, onOpenSettings }: { kind: LocalKind; onOpe
                 {saving === one.id ? <span className="shrink-0 text-[11px] text-[var(--accent)]">…</span>
                   : view.id === one.id ? <Check size={12} className="shrink-0 text-[var(--ok)]" /> : null}
               </button>
-            )) : (
+            )            ) : (
               <p className="px-2 py-2 text-[11.5px] leading-relaxed text-[var(--text-faint)]">
                 {candidates.length ? t('audioWork.model.empty') : t('audioWork.model.none')}
               </p>
             )}
           </div>
+          {/* ACE Music V1 Flash 有点目录才能用：它不在这份可下载清单里，但入口还在这个下拉里，不用先摸到设置页 */}
+          {aceMusic && !aceMusic.installed ? (
+            <div data-ace-folder-block="" className="border-t border-[var(--border)] p-1.5">
+              <p className="min-w-0 truncate text-[12px] font-medium text-[var(--text)]">{aceMusic.name}</p>
+              <p className="mt-0.5 text-[11px] leading-snug text-[var(--text-faint)]">{t('audioWork.model.aceNeedFolder')}</p>
+              {aceMusic.reason ? <p data-ace-folder-reason="" className="mt-0.5 text-[11px] leading-snug text-[var(--text-faint)]">{aceMusic.reason}</p> : null}
+              <button type="button" data-ace-folder="" disabled={folderBusy} onClick={() => void chooseAceFolder()}
+                className="mt-1.5 flex w-full items-center justify-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--bg-field)] px-2 py-1.5 text-[11.5px] font-medium text-[var(--text)] outline-none transition hover:bg-[var(--bg-hover)] disabled:cursor-default disabled:text-[var(--text-faint)]">
+                {folderBusy ? '…' : t('audioWork.model.aceFolder')}
+              </button>
+            </div>
+          ) : null}
         </div>
       ) : null}
     </div>

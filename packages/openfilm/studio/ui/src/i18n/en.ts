@@ -3882,6 +3882,9 @@ export const en = {
       notInstalled: 'Not downloaded yet',
       turnedOff: 'Not turned on',
       switchFailed: 'The model was not switched; please try again',
+      aceFolder: 'Choose the ACE folder…',
+      aceFolderTitle: 'Choose the ACE Music V1 Flash folder',
+      aceNeedFolder: 'Point at its folder to use it: it is a service on this computer, not a download.',
       reason: {
         none: 'Not installed yet',
         notListed: 'The server lists no model of this kind',
@@ -3891,6 +3894,7 @@ export const en = {
         notRead: 'The model list has not been read yet',
         engineMissing: 'No engine on this computer can run it',
         runtimeMissing: 'No engine runtime on this computer',
+        engineFolder: 'It needs its folder pointed at',
       },
     },
     /* what a model's family makes, so yue2 is not used as if it were instrumental */

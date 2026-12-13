@@ -3883,6 +3883,9 @@ export const zhCN: Words = {
       notInstalled: '还没下载',
       turnedOff: '没启用',
       switchFailed: '没有切换成功，请再试一次',
+      aceFolder: '选择 ACE 目录…',
+      aceFolderTitle: '选择 ACE Music V1 Flash 的目录',
+      aceNeedFolder: '需要指定目录：它是这台电脑上的服务，不是下载来的模型。',
       reason: {
         none: '还没装上',
         notListed: '服务端没有这一类模型',
@@ -3892,6 +3895,7 @@ export const zhCN: Words = {
         notRead: '还没读到模型清单',
         engineMissing: '本机没有能跑的引擎',
         runtimeMissing: '本机没有引擎的运行库',
+        engineFolder: '需要指定它的目录',
       },
     },
     /* 模型的家族：它做的是什么 */

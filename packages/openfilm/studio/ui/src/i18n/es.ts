@@ -3920,6 +3920,9 @@ export const es: Words = {
       notInstalled: 'Aún no se ha descargado',
       turnedOff: 'No está activado',
       switchFailed: 'No se cambió el modelo; inténtalo de nuevo',
+      aceFolder: 'Elegir la carpeta de ACE…',
+      aceFolderTitle: 'Elegir la carpeta de ACE Music V1 Flash',
+      aceNeedFolder: 'Hay que indicar su carpeta: es un servicio de este ordenador, no un modelo descargado.',
       reason: {
         none: 'Todavía sin instalar',
         notListed: 'El servidor no lista ningún modelo de este tipo',
@@ -3929,6 +3932,7 @@ export const es: Words = {
         notRead: 'Todavía no se ha leído la lista de modelos',
         engineMissing: 'No hay ningún motor en este ordenador que pueda ejecutarlo',
         runtimeMissing: 'No hay el entorno de ejecución del motor',
+        engineFolder: 'Hay que indicar su carpeta',
       },
     },
     /* lo que hace la familia de un modelo, para no usar yue2 como si fuera instrumental */
