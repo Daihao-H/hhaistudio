@@ -340,6 +340,8 @@ function splitVolumeCurve(/** @type {Clip} */ left, /** @type {Clip} */ right, /
 /**
  * Fades longer together than their clip (it was trimmed shorter) shortened alike to fit, so the film stays one the
  * format reads (in + out within the clip's length). Only a length the file says can be checked: `#t=start,end`.
+ * The ten-second cap on overlaps and transitions is not a writing invariant here: a fade a film already carries is
+ * only fitted to that clip's own length, never rewritten to ten seconds — long authored fades stay long.
  */
 function fitFades(/** @type {FilmValue} */ value) {
   for (const track of value.tracks) {

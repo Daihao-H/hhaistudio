@@ -2514,7 +2514,7 @@ export const zhCN: Words = {
     linkageOn: '开：字幕、画中画、声音跟着下面的主轨片段一起移动、删除',
     linkageOff: '关：编辑主轨时只动主轨',
     automaticCrossfades: '自动交叉淡化',
-    automaticCrossfadesHint: '为可用的相邻切点添加 0.5 秒交叉淡化',
+    automaticCrossfadesHint: '为可用的相邻切点添加交叉淡化（最长 10 秒）',
     crossfadeSmooth: '平滑曲线(S)',
     crossfadeSingle: '单曲线',
     crossfadeUnlinked: '曲线已解链：两侧不再互补',

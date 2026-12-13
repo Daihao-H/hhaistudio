@@ -123,8 +123,12 @@ where, and CSS that says how each looks. A page draws a shot.
     gain ramp linearly from 0 to 1 over its first `in` seconds and from 1 to 0 over its last `out` seconds, times its
     own opacity and volume (as its animation has its opacity at that moment). An explicit `[0, 0]` is Studio's marker
     for a hard overlap: it writes no ramp and suppresses automatic crossfades; omitting `fade` leaves a bare overlap
-    eligible for them — an overlap of 200 ms to 10 s crossfades for as long as the overlap itself. Turning an editor's
-    automatic crossfades off moves no clip: they still stack on their track, with `[0, 0]` written.
+    eligible for them — an overlap of 200 ms to 10 s crossfades for as long as the overlap itself. A same-track overlap
+    is capped at ten seconds (`CROSSFADE_MAX_MS` in `src/film-doc.mjs`), the same measure a transition uses. A transition
+    Studio adds is ten seconds long by default and is clamped to ten seconds (a dip takes at most five on each side),
+    so its own length and the overlap's cap never disagree. Turning an editor's automatic crossfades off moves no clip:
+    they still stack on their track, with `[0, 0]` written. The same own entry may also carry `manual: [in, out]`, two
+    booleans saying which sides the author set; a side they did not set is left to the automatic rule.
   - `alt`, `title`, `lang`, `dir`, `data-*` and `aria-*` are kept and say nothing to the film.
 - Times (`at`, the fragment's) are seconds to the millisecond: a host rounds them to three decimals as it reads them,
   and an editor writes no more (no frame shows a finer difference). Each is rounded alone, so clips on a track that

@@ -2451,7 +2451,7 @@ export const ko: Words = {
     linkageOn: '켬: 자막, 오버레이, 소리가 아래 메인 트랙 클립과 함께 움직이고 함께 삭제됩니다',
     linkageOff: '끔: 메인 트랙을 편집하면 메인 트랙만 움직입니다',
     automaticCrossfades: '자동 크로스페이드',
-    automaticCrossfadesHint: '가능한 인접 컷에 0.5초 크로스페이드 추가',
+    automaticCrossfadesHint: '가능한 인접 컷에 최대 10초 크로스페이드 추가',
     crossfadeSmooth: '부드러운 곡선(S)',
     crossfadeSingle: '한쪽 곡선',
     crossfadeUnlinked: '곡선 연결 해제: 양쪽이 더 이상 상보적이지 않습니다',

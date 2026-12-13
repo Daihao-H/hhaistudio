@@ -2454,7 +2454,7 @@ export const ja: Words = {
     linkageOn: 'オン：テキスト、オーバーレイ、音声が下のメイントラックのクリップと一緒に動き、一緒に削除されます',
     linkageOff: 'オフ：メイントラックの編集はメイントラックだけを動かします',
     automaticCrossfades: '自動クロスフェード',
-    automaticCrossfadesHint: '適用可能な隣接カットに 0.5 秒のクロスフェードを追加',
+    automaticCrossfadesHint: '適用可能な隣接カットに最大 10 秒のクロスフェードを追加',
     crossfadeSmooth: 'スムーズカーブ(S)',
     crossfadeSingle: '片側カーブ',
     crossfadeUnlinked: 'カーブのリンク解除：両側はもう補完しません',

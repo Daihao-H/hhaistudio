@@ -35,6 +35,7 @@
  */
 import type { Op, PropValue } from '../api.ts';
 import { filmTrackBadges } from './film.ts';
+import { CROSSFADE_MAX_MS } from '../../../../src/film-doc.mjs';
 import {
   TOUCH_MS, draftOf, findInDraft, follow, linkedIds, planOf, rippleAt, trackAt,
   type Draft, type EditClip, type EditModel, type EditTrack, type TrackDest,
@@ -49,8 +50,9 @@ export type FoundKind = 'dissolve' | 'crossfade' | 'dip-black' | 'dip-white' | '
 const isTransformKind = (kind: TransitionKind | FoundKind): kind is TransformKind =>
   (TRANSFORM_KINDS as readonly string[]).includes(kind);
 
-/** The default length of a transition (ms). */
-export const TRANSITION_MS = 500;
+/** The default length of a transition (ms): ten seconds (film-doc CROSSFADE_MAX_MS), the same cap a same-track stack
+ *  is held to — a transition is one overlap, so one measure covers both. A shorter cut clamps it (clampTransitionMs). */
+export const TRANSITION_MS = CROSSFADE_MAX_MS;
 
 /** What a plan needs to know of each clip that the edit model does not say. */
 export interface ClipFacts {
@@ -420,8 +422,9 @@ export function planTransition(model: EditModel, facts: FactsOf, kind: Transitio
   if (!b) return said(fadeEdge(a, 'out', ms));
 
   if (kind === 'dip-black' || kind === 'dip-white') {
-    /* half each side of the cut, as far as each clip has room */
-    const half = Math.min(ms / 2, lengthOf(a.clip), lengthOf(b.clip));
+    /* half each side of the cut, as far as each clip has room — and no more than five seconds a side, so the dip as a
+       whole stays within CROSSFADE_MAX_MS like any other transition */
+    const half = Math.min(ms / 2, lengthOf(a.clip), lengthOf(b.clip), CROSSFADE_MAX_MS / 2);
     const touched = [...atEdge(d, model, a.clip.id, 'out', opts), ...atEdge(d, model, b.clip.id, 'in', opts)];
     if (lockedIn(d, touched.map((c) => c.id))) return { error: 'locked' };
     for (const c of atEdge(d, model, a.clip.id, 'out', opts)) setFade(fades, facts, c, 'out', half);
@@ -437,7 +440,7 @@ export function planTransition(model: EditModel, facts: FactsOf, kind: Transitio
   const outgoing = atEdge(d, model, a.clip.id, 'out', opts);
   if (lockedIn(d, [...incoming, ...outgoing].map((c) => c.id))) return { error: 'locked' };
   const cutMs = b.clip.startMs;
-  const overlap = Math.min(ms, lengthOf(a.clip), ...incoming.map((c) => lengthOf(c) - REST_MIN_MS));
+  const overlap = Math.min(ms, lengthOf(a.clip), ...incoming.map((c) => lengthOf(c) - REST_MIN_MS), CROSSFADE_MAX_MS);
   if (overlap < 1) return { error: 'short' };
   const ids = new Set(incoming.map((c) => c.id));
   if (opts.ripple) {
@@ -639,7 +642,7 @@ function resizeOneTrack(model: EditModel, facts: FactsOf, tr: FilmTransition, du
   if (lockedIn(d, [...pairs.flatMap(({ h, r }) => [h.id, r.id]), ...outgoing.map((c) => c.id)])) return { error: 'locked' };
   const fa = facts(tr.a)?.fade ?? [0, 0];
   const lap = tr.endMs - tr.startMs;
-  const most = Math.min(lengthOf(a.clip) - (kind === 'move' || isTransformKind(kind) ? 0 : fa[0]), ...pairs.map(({ r }) => lap + lengthOf(r) - REST_MIN_MS));
+  const most = Math.min(lengthOf(a.clip) - (kind === 'move' || isTransformKind(kind) ? 0 : fa[0]), ...pairs.map(({ r }) => lap + lengthOf(r) - REST_MIN_MS), CROSSFADE_MAX_MS);
   const want = Math.max(1, Math.min(Math.round(durationMs), most));
   const delta = Math.abs(want - lap) < 0.5 ? 0 : want - lap;
   const rests = new Set(pairs.map(({ r }) => r.id));
@@ -675,7 +678,7 @@ export function planResizeTransition(model: EditModel, facts: FactsOf, tr: FilmT
   const outgoing = atEdge(d, model, tr.a, 'out', opts);
   const incoming = atEdge(d, model, tr.b, 'in', opts);
   if (tr.kind === 'dip-black' || tr.kind === 'dip-white') {
-    const half = Math.max(1, Math.min(Math.round(durationMs) / 2, lengthOf(a.clip) - fa[0], lengthOf(b.clip) - fb[1]));
+    const half = Math.max(1, Math.min(Math.round(durationMs) / 2, lengthOf(a.clip) - fa[0], lengthOf(b.clip) - fb[1], CROSSFADE_MAX_MS / 2));
     if (lockedIn(d, [...outgoing, ...incoming].map((c) => c.id)) || (tr.white && lockedIn(d, [tr.white]))) return { error: 'locked' };
     for (const c of outgoing) setFade(fades, facts, c, 'out', half);
     for (const c of incoming) setFade(fades, facts, c, 'in', half);
@@ -691,8 +694,9 @@ export function planResizeTransition(model: EditModel, facts: FactsOf, tr: FilmT
   if (lockedIn(d, [...moving.map((m) => m.clip.id), ...outgoing.map((c) => c.id)])) return { error: 'locked' };
   const skip = new Set(moving.map((m) => m.clip.id));
   const now = a.clip.endMs - b.clip.startMs;
-  /* how far the incoming clips can go earlier: up to what is before each on its track, and both clips' lengths */
-  let most = Math.min(lengthOf(a.clip) - fa[0], lengthOf(b.clip) - fb[1]);
+  /* how far the incoming clips can go earlier: up to what is before each on its track, both clips' lengths, and the
+     ten seconds a transition may take (CROSSFADE_MAX_MS) */
+  let most = Math.min(lengthOf(a.clip) - fa[0], lengthOf(b.clip) - fb[1], CROSSFADE_MAX_MS);
   for (const m of moving) {
     const before = m.track.clips.filter((c) => !skip.has(c.id) && c.endMs <= m.clip.startMs + EPS).reduce((end, c) => Math.max(end, c.endMs), 0);
     most = Math.min(most, now + (m.clip.startMs - before));

@@ -2454,7 +2454,7 @@ export const es: Words = {
     linkageOn: 'Activada: títulos, superposiciones y sonido se mueven con el clip de la pista principal que tienen debajo, y se van con él',
     linkageOff: 'Desactivada: editar la pista principal solo mueve la pista principal',
     automaticCrossfades: 'Crossfades automáticos',
-    automaticCrossfadesHint: 'Añade crossfades de 0,5 s a los cortes adyacentes compatibles',
+    automaticCrossfadesHint: 'Añade crossfades de hasta 10 s a los cortes adyacentes compatibles',
     crossfadeSmooth: 'Curva suave (S)',
     crossfadeSingle: 'Curva única',
     crossfadeUnlinked: 'Curvas desvinculadas: los dos lados ya no son complementarios',

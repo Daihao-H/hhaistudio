@@ -2514,7 +2514,7 @@ export const en = {
     linkageOn: 'On: titles, overlays and sound move with the main-track clip under them, and go with it',
     linkageOff: 'Off: editing the main track moves only the main track',
     automaticCrossfades: 'Automatic crossfades',
-    automaticCrossfadesHint: 'Add 0.5 s crossfades to eligible adjacent cuts',
+    automaticCrossfadesHint: 'Add crossfades to eligible adjacent cuts, up to 10 s',
     crossfadeSmooth: 'Smooth curve (S)',
     crossfadeSingle: 'Single curve',
     crossfadeUnlinked: 'Curves unlinked: the two sides are no longer complementary',

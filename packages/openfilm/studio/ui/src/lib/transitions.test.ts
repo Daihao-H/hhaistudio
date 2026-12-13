@@ -3,10 +3,11 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { applyOps } from '../../../server/ops.mjs';
 import { clipFade, parseFilm } from '../../../../src/film-doc.mjs';
+import { DEFAULT_TRANSITION_MS, clampTransitionMs } from './timeline/transition.ts';
 import type { Op } from '../api.ts';
 import { magnetOn, type EditClip, type EditModel, type EditTrack } from './timeline-edit.ts';
 import {
-  cutForClick, cutNear, findTransitions, foldHeads, headsOf, planRemoveTransition, planResizeTransition, planTransition, transitionSpan,
+  TRANSITION_MS, cutForClick, cutNear, findTransitions, foldHeads, headsOf, planRemoveTransition, planResizeTransition, planTransition, transitionSpan,
   type ClipFacts, type FactsOf, type TransitionOpts,
 } from './transitions.ts';
 import { fadeEdits, fadeFromPointer, fadeHandleX } from './clip-fade.ts';
@@ -468,6 +469,32 @@ test('fade handles: dragged inward on the frame grid, never past the other fade;
     { clip: 's', prop: 'fade', value: [0, 0.8] },
     { clip: 's', prop: 'fadeManual', value: [false, true] },
   ]);
+});
+
+test('ten seconds is a transition\'s default and its cap, even when twenty are typed', () => {
+  assert.equal(TRANSITION_MS, 10_000);
+  assert.equal(DEFAULT_TRANSITION_MS, 10_000);
+  assert.equal(clampTransitionMs(20_000, 60_000, 60_000), 10_000, 'a long pair is still held to ten seconds');
+  assert.equal(clampTransitionMs(20_000, 4_000, 60_000), 2_000, 'a short neighbour still wins over the cap');
+  /* the plan takes the same cap: a transition over a long cut is ten seconds of overlap, not twenty */
+  const value = film([['a', 0, 30], ['b', 30, 60]]);
+  const { model, facts } = read(value);
+  const made = apply(value, planTransition(model, facts, 'dissolve', { a: 'a', b: 'b' }, 20_000, opts()));
+  const found = read(made);
+  const [tr] = findTransitions(found.model, found.facts);
+  assert.deepEqual([tr?.startMs, tr?.endMs], [20_000, 30_000], 'the overlap is ten seconds, not twenty');
+});
+
+test('a dip takes at most five seconds on each side, however long the transition asked for', () => {
+  const value = film([['a', 0, 30], ['b', 30, 60]]);
+  const { model, facts } = read(value);
+  const dipped = apply(value, planTransition(model, facts, 'dip-black', { a: 'a', b: 'b' }, 20_000, opts()));
+  assert.deepEqual(fades(dipped), { a: [0, 5], b: [5, 0] });
+  /* resizing an existing dip obeys the same five-second side */
+  const first = read(apply(value, planTransition(model, facts, 'dip-black', { a: 'a', b: 'b' }, 1_000, opts())));
+  const [tr] = findTransitions(first.model, first.facts);
+  const widened = apply(value, planResizeTransition(first.model, first.facts, tr!, 20_000, opts()));
+  assert.deepEqual(fades(widened), { a: [0, 5], b: [5, 0] });
 });
 
 test('a tile clicked: the cut between two selected clips, else the nearest edge of the selection, else the nearest cut', () => {

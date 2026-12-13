@@ -68,6 +68,7 @@ import { SPEED_STOPS, curveSourceAtTime, curveWindow, exactSpeed, lengthAtSpeed,
 import { SpeedCurveField } from './SpeedCurveField';
 import { TimeRemapField } from './TimeRemapField';
 import { cropTimeRemap, type ClipTimeRemap } from '../../../../src/time-remap.mjs';
+import { CROSSFADE_MAX_MS } from '../../../../src/film-doc.mjs';
 import { timeRemapClipEdits, timeRemapForBlock } from '@/lib/time-remap-edits';
 import { timeRemapPasteOutTime } from '@/lib/time-remap-actions';
 import { speedText } from '@/lib/playback-speed';
@@ -2914,7 +2915,9 @@ function FadeSection({ t, blocks, fades, manuals, commit }: {
       { loc: b.loc!, prop: 'fadeManual', value: [manual[0], manual[1]] },
     ];
   }));
-  const longest = Math.min(...blocks.map((b) => (b.endMs - b.startMs) / 1000));
+  /* an author's own fade is held to the same ten seconds as an overlap and a transition: a longer one would be a
+     different edit from anything the timeline or the transition plans can make */
+  const longest = Math.min(...blocks.map((b) => (b.endMs - b.startMs) / 1000), CROSSFADE_MAX_MS / 1000);
   return (
     <Section id="fades" title={t('inspector.fades')}>
       <Row>
