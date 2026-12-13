@@ -10,6 +10,86 @@ export type ScreenRecordWhy = HostScreenRecordReason | 'no-host' | 'denied';
 
 /** The smallest side an area may have, in the recorder's pixels (below this a recording is a smear of colour). */
 export const RECORD_REGION_MIN = 16;
+/** The largest side: 8K, beyond any screen this app runs on (apps/desktop/src/record-options.mjs refuses more). */
+export const RECORD_REGION_MAX = 8192;
+
+/** The sizes people ask for by name: 1080p, 1440p, 720p. */
+export const RECORD_SIZE_PRESETS: ReadonlyArray<{ w: number; h: number }> = [
+  { w: 1920, h: 1080 },
+  { w: 2560, h: 1440 },
+  { w: 1280, h: 720 },
+];
+
+/** Why a region typed in by hand cannot be used: not a number, too small, too large, or off the screen. */
+export type RegionProblem = 'number' | 'small' | 'large' | 'outside';
+
+/** A region typed in by hand, or why it cannot be one. */
+export type RegionParsed = { ok: true; region: HostRecordRegion } | { ok: false; code: RegionProblem };
+
+/**
+ * A region typed in by hand (the panel's four boxes), in the recorder's pixels.
+ *
+ * This is the way that needs no picture of the screen: a drag on a screenshot is the quick way to choose an area,
+ * but `desktopCapturer` can come back empty (a second screen it cannot picture, a picture it could not take), and
+ * then "record 1920 × 1080 at 0, 0" has to be sayable some other way. Sides are held to the same limits the app's
+ * edge enforces, and a screen that is known (`screen`, in the recorder's pixels) must hold the whole area.
+ *
+ * Blank is not zero: an empty box is `'number'` — the panel asks for it to be filled rather than recording at 0.
+ */
+export function parseRegionInput(
+  input: { x: string; y: string; w: string; h: string },
+  screen: ShotGeometry | null = null,
+): RegionParsed {
+  /** @param {string} text */
+  const whole = (text: string) => {
+    const said = String(text ?? '').trim();
+    if (!said) return null;
+    const value = Number(said);
+    return Number.isFinite(value) ? Math.round(value) : null;
+  };
+  const x = whole(input.x);
+  const y = whole(input.y);
+  const w = whole(input.w);
+  const h = whole(input.h);
+  if (x === null || y === null || w === null || h === null) return { ok: false, code: 'number' };
+  if (w < RECORD_REGION_MIN || h < RECORD_REGION_MIN) return { ok: false, code: 'small' };
+  if (w > RECORD_REGION_MAX || h > RECORD_REGION_MAX) return { ok: false, code: 'large' };
+  if (screen) {
+    const inside = x >= screen.left && y >= screen.top
+      && x + w <= screen.left + screen.width && y + h <= screen.top + screen.height;
+    if (!inside) return { ok: false, code: 'outside' };
+  }
+  return { ok: true, region: { x, y, w, h } };
+}
+
+/**
+ * A size (1920 × 1080, or the screen's own half) placed in the middle of the screen, kept inside it: a preset larger
+ * than the screen records the whole screen rather than an area that starts off it. Without a known screen the size is
+ * taken as it is from the desktop's top-left corner — the app's edge checks it against the real desktop anyway.
+ */
+export function centredRegion(size: { w: number; h: number }, screen: ShotGeometry | null): HostRecordRegion | null {
+  const wanted = { w: Math.round(size.w), h: Math.round(size.h) };
+  if (!(wanted.w >= RECORD_REGION_MIN) || !(wanted.h >= RECORD_REGION_MIN)) return null;
+  if (!screen) {
+    if (wanted.w > RECORD_REGION_MAX || wanted.h > RECORD_REGION_MAX) return null;
+    return { x: 0, y: 0, w: wanted.w, h: wanted.h };
+  }
+  const w = Math.min(wanted.w, screen.width, RECORD_REGION_MAX);
+  const h = Math.min(wanted.h, screen.height, RECORD_REGION_MAX);
+  if (w < RECORD_REGION_MIN || h < RECORD_REGION_MIN) return null;
+  return {
+    x: Math.round(screen.left + (screen.width - w) / 2),
+    y: Math.round(screen.top + (screen.height - h) / 2),
+    w,
+    h,
+  };
+}
+
+/** Half the screen's width and height, in the middle of it: the "just the middle of my screen" size. */
+export function halfScreenRegion(screen: ShotGeometry | null): HostRecordRegion | null {
+  if (!screen) return null;
+  return centredRegion({ w: Math.floor(screen.width / 2), h: Math.floor(screen.height / 2) }, screen);
+}
 
 /** One whole screen's picture: where the screen starts in the recorder's pixels, and the picture's own size. */
 export interface ShotGeometry { left: number; top: number; width: number; height: number }

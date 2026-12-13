@@ -19,7 +19,7 @@ import { useT } from '@/i18n';
 import type {
   HostRecordDisplay, HostRecordRegion, HostRecordShot, HostRecordWindow, HostScreenRecordStatus, HostScreenRecording,
 } from '@/lib/host';
-import { elapsedLabel, regionFromShot, screenRecordProblemOf, screenRecordWhyKey, type ScreenRecordWhy } from '@/lib/screen-record';
+import { elapsedLabel, centredRegion, halfScreenRegion, parseRegionInput, RECORD_SIZE_PRESETS, regionFromShot, screenRecordProblemOf, screenRecordWhyKey, type ScreenRecordWhy, type ShotGeometry } from '@/lib/screen-record';
 import { Tooltip } from './Tooltip';
 
 /** How long Stop waits for the recorder to write its file (500 ms a look). */
@@ -76,6 +76,31 @@ export function ScreenRecordButton({ bridge, onSave, onProblem }: ScreenRecordBu
   const dragFrom = React.useRef<{ x: number; y: number } | null>(null);
   const [picking, setPicking] = React.useState(false);
   const [pickNote, setPickNote] = React.useState('');
+  /* the area typed in by hand, in physical pixels: the way that needs no picture of the screen, so "record 1920 × 1080"
+     stays sayable when a drag cannot be (see dragNote) */
+  const [boxes, setBoxes] = React.useState({ x: '0', y: '0', w: '', h: '' });
+  const [sizeNote, setSizeNote] = React.useState('');
+  /* why the drag path cannot be used here (a picture could not be taken, no screen listed): said plainly, once, while
+     the typed size beside it still works */
+  const [dragNote, setDragNote] = React.useState('');
+
+  /* the screen the area belongs to, in the recorder's pixels: where it starts and how large it is */
+  const screenRect: ShotGeometry | null = React.useMemo(() => {
+    const one = (displays ?? []).find((display) => display.id === displayId);
+    return one ? { left: one.x, top: one.y, width: one.width, height: one.height } : null;
+  }, [displays, displayId]);
+
+  /* the four boxes follow what is chosen: the area picked or typed, else the whole screen it is on */
+  React.useEffect(() => {
+    if (region) {
+      setBoxes({ x: String(region.x), y: String(region.y), w: String(region.w), h: String(region.h) });
+      return;
+    }
+    setBoxes({
+      x: String(screenRect?.left ?? 0), y: String(screenRect?.top ?? 0),
+      w: screenRect ? String(screenRect.width) : '', h: screenRect ? String(screenRect.height) : '',
+    });
+  }, [region, screenRect]);
 
   const problemOf = React.useCallback((error: string | null) => {
     if (screenRecordProblemOf(error) === 'denied') {
@@ -142,9 +167,15 @@ export function ScreenRecordButton({ bridge, onSave, onProblem }: ScreenRecordBu
       if (!live) return;
       setDisplays(list);
       setDisplayId((current) => current || (list.find((one) => one.primary) ?? list[0])?.id || '');
-    }, () => { if (live) setDisplays([]); });
+      /* no screen to draw on: the typed size is the way left, and it says so instead of leaving an empty menu */
+      if (!list.length) setDragNote(t('screenRecord.displayUnread'));
+    }, () => {
+      if (!live) return;
+      setDisplays([]);
+      setDragNote(t('screenRecord.displayUnread'));
+    });
     return () => { live = false; };
-  }, [open, bridge, displays]);
+  }, [open, bridge, displays, t]);
 
   /* the windows, read when the window choice is first looked at */
   React.useEffect(() => {
@@ -169,6 +200,8 @@ export function ScreenRecordButton({ bridge, onSave, onProblem }: ScreenRecordBu
     setDrag(null);
     dragFrom.current = null;
     setPickNote('');
+    setSizeNote('');
+    setDragNote('');
   };
 
   const chooseDisplay = (id: string) => {
@@ -176,6 +209,35 @@ export function ScreenRecordButton({ bridge, onSave, onProblem }: ScreenRecordBu
     /* an area belongs to the screen it was drawn on */
     setRegion(null);
     setPanelNote('');
+    setSizeNote('');
+    setDragNote('');
+  };
+
+  /** The area as typed in the four boxes: the way to say "record 1920 × 1080" without a picture of the screen. */
+  const applySize = () => {
+    const parsed = parseRegionInput(boxes, screenRect);
+    if (!parsed.ok) {
+      const key = parsed.code === 'number' ? 'sizeNumber'
+        : parsed.code === 'small' ? 'sizeSmall'
+          : parsed.code === 'large' ? 'sizeLarge' : 'sizeOutside';
+      setSizeNote(t(`screenRecord.${key}`));
+      return;
+    }
+    setSizeNote('');
+    setPanelNote('');
+    setRegion(parsed.region);
+  };
+
+  /** A size people ask for by name, in the middle of the chosen screen (or half of it). */
+  const applyPreset = (size: { w: number; h: number } | 'half') => {
+    const picked = size === 'half' ? halfScreenRegion(screenRect) : centredRegion(size, screenRect);
+    if (!picked) {
+      setSizeNote(t('screenRecord.sizeNoScreen'));
+      return;
+    }
+    setSizeNote('');
+    setPanelNote('');
+    setRegion(picked);
   };
 
   const pickArea = async () => {
@@ -185,14 +247,19 @@ export function ScreenRecordButton({ bridge, onSave, onProblem }: ScreenRecordBu
       const picture = await bridge.shot(displayId);
       if (!picture.ok || !picture.url) {
         setPanelNote(t('screenRecord.shotFailed').replace('{error}', picture.reason ?? t('screenRecord.unknown')));
+        /* no picture: the drag cannot be used, and the panel says why while the typed size keeps working */
+        setDragNote(t('screenRecord.dragUnavailable').replace('{error}', picture.reason ?? t('screenRecord.unknown')));
         return;
       }
+      setDragNote('');
       setShot(picture);
       setShotSize(null);
       setDrag(null);
       setPicking(true);
     } catch (error) {
-      setPanelNote(t('screenRecord.shotFailed').replace('{error}', error instanceof Error ? error.message : t('screenRecord.unknown')));
+      const said = error instanceof Error ? error.message : t('screenRecord.unknown');
+      setPanelNote(t('screenRecord.shotFailed').replace('{error}', said));
+      setDragNote(t('screenRecord.dragUnavailable').replace('{error}', said));
     }
   };
 
@@ -216,6 +283,7 @@ export function ScreenRecordButton({ bridge, onSave, onProblem }: ScreenRecordBu
     setDrag(null);
     dragFrom.current = null;
     setPickNote('');
+    setDragNote('');
   };
 
   const windowRegion = mode === 'window' ? (windows?.windows.find((one) => one.id === windowId)?.region ?? null) : null;
@@ -347,7 +415,7 @@ export function ScreenRecordButton({ bridge, onSave, onProblem }: ScreenRecordBu
         <>
           <div className="fixed inset-0 z-[10190]" onMouseDown={closePanel} />
           <div data-screen-record-panel="" role="dialog" aria-label={t('screenRecord.options')}
-            className="fixed z-[10200] w-[320px] max-w-[calc(100vw-16px)] rounded-xl border border-[var(--border-strong)] bg-[var(--bg-topbar-popover)] p-3 text-[12px] shadow-[0_18px_48px_rgba(0,0,0,0.35)]"
+            className="fixed z-[10200] w-[320px] max-w-[calc(100vw-16px)] overflow-y-auto rounded-xl border border-[var(--border-strong)] bg-[var(--bg-topbar-popover)] p-3 text-[12px] shadow-[0_18px_48px_rgba(0,0,0,0.35)] max-h-[calc(100vh-24px)]"
             style={{ right: at.right, top: at.top }}>
             <div className="mb-2 flex items-center justify-between">
               <span className="font-semibold text-[var(--text)]">{t('screenRecord.options')}</span>
@@ -380,6 +448,40 @@ export function ScreenRecordButton({ bridge, onSave, onProblem }: ScreenRecordBu
                   className="w-full rounded-md border border-[var(--border)] bg-[var(--bg-field)] px-2 py-1.5 text-[12px] font-medium text-[var(--text)] outline-none transition hover:bg-[var(--bg-hover)] disabled:cursor-not-allowed disabled:text-[var(--text-faint)]">
                   {region ? t('screenRecord.pickAgain') : t('screenRecord.pickArea')}
                 </button>
+                {/* why the drag is not the way here (no picture of the screen, no screen listed): said once, and the
+                    typed size below still records exactly the area asked for */}
+                {dragNote ? <p data-record-drag-note="" className="text-[11px] leading-snug text-[var(--text-muted)]">{dragNote}</p> : null}
+                {/* the same area, typed in: physical pixels, no picture needed — a drag cannot say "1920 × 1080" */}
+                <div className="rounded-md border border-[var(--border)] bg-[var(--bg-field)] p-1.5">
+                  <p className="mb-1 text-[11px] text-[var(--text-muted)]">{t('screenRecord.sizeTitle')}</p>
+                  <div className="grid grid-cols-4 gap-1">
+                    {([['x', 'regionX'], ['y', 'regionY'], ['w', 'regionW'], ['h', 'regionH']] as const).map(([field, word]) => (
+                      <label key={field} className="block min-w-0 text-[10.5px] text-[var(--text-faint)]">
+                        {t(`screenRecord.${word}`)}
+                        <input data-record-size={field} inputMode="numeric" aria-label={t(`screenRecord.${word}`)} value={boxes[field]}
+                          onChange={(e) => setBoxes((was) => ({ ...was, [field]: e.target.value }))}
+                          className="mt-0.5 w-full min-w-0 rounded-[5px] border border-[var(--border)] bg-[var(--bg-panel)] px-1 py-0.5 text-[11.5px] tabular-nums text-[var(--text)] outline-none focus-visible:border-[var(--accent)]" />
+                      </label>
+                    ))}
+                  </div>
+                  <div className="mt-1.5 flex flex-wrap gap-1">
+                    {RECORD_SIZE_PRESETS.map((size) => (
+                      <button key={`${size.w}x${size.h}`} type="button" data-record-preset={`${size.w}x${size.h}`} onClick={() => applyPreset(size)}
+                        className="rounded-[5px] border border-[var(--border)] bg-[var(--bg-panel)] px-1.5 py-0.5 text-[11px] tabular-nums text-[var(--text-muted)] outline-none transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)]">
+                        {size.w} × {size.h}
+                      </button>
+                    ))}
+                    <button type="button" data-record-preset="half" onClick={() => applyPreset('half')}
+                      className="rounded-[5px] border border-[var(--border)] bg-[var(--bg-panel)] px-1.5 py-0.5 text-[11px] text-[var(--text-muted)] outline-none transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)]">
+                      {t('screenRecord.presetHalf')}
+                    </button>
+                  </div>
+                  <button type="button" data-record-size-apply="" onClick={applySize}
+                    className="mt-1.5 w-full rounded-[5px] border border-[var(--border)] bg-[var(--bg-panel)] px-2 py-1 text-[11.5px] font-medium text-[var(--text)] outline-none transition hover:bg-[var(--bg-hover)]">
+                    {t('screenRecord.sizeApply')}
+                  </button>
+                  {sizeNote ? <p data-record-size-note="" className="mt-1 text-[11px] leading-snug text-[var(--err)]">{sizeNote}</p> : null}
+                </div>
                 <p data-record-region="" className="text-[11px] text-[var(--text-muted)]">
                   {region ? `${t('screenRecord.areaChosen')} ${region.x}, ${region.y} · ${region.w} × ${region.h}` : t('screenRecord.areaNone')}
                 </p>

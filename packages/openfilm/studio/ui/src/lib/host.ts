@@ -34,7 +34,7 @@ export type HostScreenRecordReason = 'platform' | 'missing';
 /** An area of the screen, in the recorder's own pixels (the worker records physical pixels, not DIPs). */
 export interface HostRecordRegion { x: number; y: number; w: number; h: number }
 
-/** One screen, as the recorder's panel lists it: how large it is in the recorder's pixels. */
+/** One screen, as the recorder's panel lists it: how large it is in the recorder's pixels, and where it starts. */
 export interface HostRecordDisplay {
   id: string;
   /** the name Windows gives it; empty when Windows gives none */
@@ -43,6 +43,9 @@ export interface HostRecordDisplay {
   index: number;
   width: number;
   height: number;
+  /** where the screen begins in the recorder's pixels: negative for a screen placed left of the first one */
+  x: number;
+  y: number;
   primary: boolean;
 }
 

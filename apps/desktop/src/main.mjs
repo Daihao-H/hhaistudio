@@ -1122,15 +1122,21 @@ async function start() {
   /* the worker records in physical pixels, this app's displays are laid out in DIPs: the same point twice (Windows only) */
   const recordPhysical = (point) => (windows && typeof screen.dipToScreenPoint === 'function' ? screen.dipToScreenPoint(point) : point);
   const recordScreenBounds = () => virtualScreenRect(screen.getAllDisplays(), recordPhysical);
-  /* the screens the panel may pick an area on */
-  const recordDisplays = () => screen.getAllDisplays().map((display, index) => ({
-    id: String(display.id),
-    label: typeof display.label === 'string' ? display.label.trim() : '',
-    index: index + 1,
-    width: Math.max(1, Math.round(display.size.width * display.scaleFactor)),
-    height: Math.max(1, Math.round(display.size.height * display.scaleFactor)),
-    primary: display.id === screen.getPrimaryDisplay().id,
-  }));
+  /* the screens the panel may pick an area on: each also says where it starts in the recorder's pixels, so the panel
+     can place a region typed in by hand (no screen picture needed) on the screen it belongs to */
+  const recordDisplays = () => screen.getAllDisplays().map((display, index) => {
+    const origin = recordPhysical({ x: display.bounds.x, y: display.bounds.y });
+    return {
+      id: String(display.id),
+      label: typeof display.label === 'string' ? display.label.trim() : '',
+      index: index + 1,
+      width: Math.max(1, Math.round(display.size.width * display.scaleFactor)),
+      height: Math.max(1, Math.round(display.size.height * display.scaleFactor)),
+      x: Math.round(origin.x),
+      y: Math.round(origin.y),
+      primary: display.id === screen.getPrimaryDisplay().id,
+    };
+  });
   /* a picture of one whole screen, for drawing the area on: its pixels line up with the worker's */
   const recordScreenShot = async (displayId) => {
     const displays = screen.getAllDisplays();

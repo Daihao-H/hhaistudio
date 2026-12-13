@@ -12,7 +12,7 @@ import { fileURLToPath } from 'node:url';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { createServer, type ViteDevServer } from 'vite';
-import { elapsedLabel, regionFromShot, screenRecordProblemOf, screenRecordWhyKey } from '../lib/screen-record.ts';
+import { centredRegion, elapsedLabel, halfScreenRegion, parseRegionInput, regionFromShot, screenRecordProblemOf, screenRecordWhyKey } from '../lib/screen-record.ts';
 import { en } from '../i18n/en.ts';
 import { zhCN } from '../i18n/zh-CN.ts';
 import { ja } from '../i18n/ja.ts';
@@ -247,4 +247,68 @@ test('the unavailable button draws disabled with its reason; the idle one draws 
   assert.match(idle, /data-screen-record-state="idle"/);
   assert.doesNotMatch(idle, /data-screen-record-state="unavailable"/);
   assert.doesNotMatch(idle, /aria-disabled="true"/);
+});
+
+/* ── 录制多大、录哪一块：拖框要有一张屏幕画面才用得了，所以另有一条不依赖截图的路 —— 直接填 x / y / 宽 / 高
+   （物理像素），以及几个常用大小。截图失败时这条路仍然能指定录制多大的区域，面板同时说明为什么降级。 ── */
+
+test('an area typed in by hand is checked before it is sent: numbers, the smallest side, the largest, and the screen', () => {
+  const screen = { left: 0, top: 0, width: 3840, height: 2160 };
+  /* 正是用户要说的那句话：在 (100, 50) 录 1920 × 1080 */
+  assert.deepEqual(parseRegionInput({ x: '100', y: '50', w: '1920', h: '1080' }, screen),
+    { ok: true, region: { x: 100, y: 50, w: 1920, h: 1080 } });
+  /* 空着不算 0：让人填，而不是在 (0, 0) 录一块看不见的东西 */
+  for (const boxes of [{ x: '0', y: '0', w: '', h: '1080' }, { x: '0', y: '0', w: '1920', h: '' }, { x: 'a', y: '0', w: '1920', h: '1080' }]) {
+    assert.deepEqual(parseRegionInput(boxes, screen), { ok: false, code: 'number' });
+  }
+  /* 太小的区域在 worker 那里只是一片糊：至少 16 像素一边 */
+  assert.deepEqual(parseRegionInput({ x: '0', y: '0', w: '15', h: '1080' }, screen), { ok: false, code: 'small' });
+  assert.deepEqual(parseRegionInput({ x: '0', y: '0', w: '1920', h: '8' }, screen), { ok: false, code: 'small' });
+  /* 比 8K 还大：主进程也会拒（apps/desktop/src/record-options.mjs 的 REGION_MAX） */
+  assert.deepEqual(parseRegionInput({ x: '0', y: '0', w: '9000', h: '1080' }, screen), { ok: false, code: 'large' });
+  /* 出屏：右下角超出去，或起点就在屏幕外 */
+  assert.deepEqual(parseRegionInput({ x: '2000', y: '0', w: '1920', h: '1080' }, screen), { ok: false, code: 'outside' });
+  assert.deepEqual(parseRegionInput({ x: '3840', y: '0', w: '1920', h: '1080' }, screen), { ok: false, code: 'outside' });
+  /* 读不到屏幕尺寸时只验大小；负坐标是合法的（摆在左边的第二块屏） */
+  assert.deepEqual(parseRegionInput({ x: '-1920', y: '0', w: '1920', h: '1080' }, null),
+    { ok: true, region: { x: -1920, y: 0, w: 1920, h: 1080 } });
+  assert.deepEqual(parseRegionInput({ x: '0', y: '0', w: '4', h: '1080' }, null), { ok: false, code: 'small' });
+});
+
+test('the sizes people ask for by name go in the middle of the chosen screen, kept inside it', () => {
+  const main = { left: 0, top: 0, width: 3840, height: 2160 };
+  assert.deepEqual(centredRegion({ w: 1920, h: 1080 }, main), { x: 960, y: 540, w: 1920, h: 1080 });
+  /* a second screen beside the first one: the area belongs on it, not at 0, 0 */
+  const side = { left: 1920, top: 0, width: 2560, height: 1440 };
+  assert.deepEqual(centredRegion({ w: 1920, h: 1080 }, side), { x: 2240, y: 180, w: 1920, h: 1080 });
+  /* larger than the screen: the whole screen, never an area that starts off it */
+  assert.deepEqual(centredRegion({ w: 2560, h: 1440 }, { left: 0, top: 0, width: 1920, height: 1080 }),
+    { x: 0, y: 0, w: 1920, h: 1080 });
+  /* half of the screen: half its width and half its height, in the middle */
+  assert.deepEqual(halfScreenRegion({ left: 0, top: 0, width: 2560, height: 1440 }), { x: 640, y: 360, w: 1280, h: 720 });
+  /* nothing known about the screen: half of it cannot be worked out, and a size too small is never a preset */
+  assert.equal(halfScreenRegion(null), null);
+  assert.equal(centredRegion({ w: 8, h: 8 }, null), null);
+});
+
+test('the panel says how large to record beside the drag, and keeps saying it when a picture cannot be taken', () => {
+  /* 四个输入框 + 应用 + 预设：这条路的每一步都在面板里 */
+  assert.match(button, /data-record-size=\{field\}/);
+  assert.match(button, /data-record-size-apply=""/);
+  assert.match(button, /data-record-preset=\{`\$\{size\.w\}x\$\{size\.h\}`\}/);
+  assert.match(button, /data-record-preset="half"/);
+  assert.match(button, /const parsed = parseRegionInput\(boxes, screenRect\);/);
+  assert.match(button, /const picked = size === 'half' \? halfScreenRegion\(screenRect\) : centredRegion\(size, screenRect\);/);
+  assert.match(button, /t\('screenRecord\.sizeTitle'\)/);
+  /* 截图失败：说清为什么框选用不了，并且明说下面这条路仍然能录指定的区域 */
+  assert.match(button, /setDragNote\(t\('screenRecord\.dragUnavailable'\)\.replace\('\{error\}', picture\.reason/);
+  assert.match(button, /data-record-drag-note=""/);
+  /* 读不到显示器列表也一样：不是空下拉就完事 */
+  assert.match(button, /if \(!list\.length\) setDragNote\(t\('screenRecord\.displayUnread'\)\);/);
+  /* 填好的区域仍然走同一个 ready / region 入口（不为这条路另开一条录制通道） */
+  assert.match(button, /const chosenRegion = mode === 'screen' \? null : mode === 'area' \? region : windowRegion;/);
+  assert.match(button, /const ready = mode === 'screen' \|\| chosenRegion !== null;/);
+  /* 显示器要报出自己在桌面上的起点，手填的区域才放得对（主进程：recordDisplays 里的 recordPhysical） */
+  assert.match(main, /x: Math\.round\(origin\.x\),/);
+  assert.match(main, /y: Math\.round\(origin\.y\),/);
 });
