@@ -387,6 +387,13 @@ export class ApiError extends Error {
   constructor(message: string, readonly status: number, readonly body: Record<string, unknown>) {
     super(message);
   }
+  /* The server often says what to do next, in its own words, in the same reply (`body.action`): "选 ACE-Music-V1-Flash
+     这一层文件夹。" The message alone carries only the first half, so a refusal that has a next step must be able to
+     say both. Undefined when the server did not send one. */
+  get action(): string | undefined {
+    const said = this.body?.action;
+    return typeof said === 'string' && said.trim() ? said : undefined;
+  }
 }
 
 /** Writes on their way (edits, renames…): a reload for a new Studio waits for them (studioVersion). */

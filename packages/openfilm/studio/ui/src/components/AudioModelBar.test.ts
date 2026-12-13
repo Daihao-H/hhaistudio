@@ -37,10 +37,21 @@ test('选目录走的是和设置页同一条路：文件夹对话框 → PUT /a
   /* 选完立刻重读：条目要在原地变可用，不用关掉再开 */
   assert.match(bar, /await local\.refresh\(\);/);
   /* 服务端拒绝（不是 ACE 的文件夹）时，那句中文原样给用户看 */
-  assert.match(bar, /setNotice\(e instanceof Error && e\.message \? e\.message : t\('audioWork\.model\.switchFailed'\)\)/);
+  assert.match(bar, /setNotice\(e instanceof Error && e\.message \? \(action \? `\$\{e\.message\}\\n\$\{action\}` : e\.message\) : t\('audioWork\.model\.switchFailed'\)\)/);
   /* 这条路由与设置页用的是同一个（api.ts 一处定义，两处调用） */
   assert.match(api, /aceMusicSetFolder: \(path: string\) => call<AceMusicStatus>\('ace-music\/folder', \{ method: 'PUT', json: \{ path \} \}\)/);
   assert.match(settings, /api\.aceMusicSetFolder\(path\)/);
+});
+
+test('服务端说「该选哪一层」的那半句（body.action）不能丢：拒绝的提示两行都在', () => {
+  /* api 层：ApiError 把 body.action 暴露成 action 访问器（构造签名不动，body 早就收下了） */
+  assert.match(api, /get action\(\): string \| undefined \{/);
+  assert.match(api, /const said = this\.body\?\.action;/);
+  assert.match(api, /return typeof said === 'string' && said\.trim\(\) \? said : undefined;/);
+  /* 下拉里：catch 取 action，有就拼在 message 后面，用换行分成两行 */
+  assert.match(bar, /const action = e instanceof ApiError \? e\.action : undefined;/);
+  /* 渲染处按行显示：没有 whitespace-pre-line 的话，\n 会被 HTML 折叠成一个空格，「两行」就没了 */
+  assert.match(bar, /\{notice \? <span className="basis-full whitespace-pre-line text-\[11px\] leading-snug text-\[var\(--err\)\]">\{notice\}<\/span> : null\}/);
 });
 
 test('说「需要指定目录」，不说「未安装」：它是本机文件夹，不是要下载的模型', () => {

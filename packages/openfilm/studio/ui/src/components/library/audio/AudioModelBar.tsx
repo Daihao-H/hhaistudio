@@ -18,7 +18,7 @@
  */
 import React from 'react';
 import { Check, ChevronDown, CircleAlert, Download, Search, Settings2 } from 'lucide-react';
-import { api } from '@/api';
+import { api, ApiError } from '@/api';
 import { useT } from '@/i18n';
 import { localStatusOf, useLocalModelFolders, useLocalModels, useVoiceEngines, voiceStatusOf, type FolderKind, type LocalKind, type LocalStatusView } from '@/lib/local-models';
 import { useProviders, modelChoiceHint, type ProviderVerb } from '@/lib/providers';
@@ -111,7 +111,10 @@ export function AudioModelBar({ kind, onOpenSettings }: { kind: LocalKind; onOpe
       await local.refresh();
       void providers.reload().catch(() => { /* the list has it already; the provider list is read again on its own */ });
     } catch (e) {
-      setNotice(e instanceof Error && e.message ? e.message : t('audioWork.model.switchFailed'));
+      /* a refusal often carries what to do next in its own words (ApiError.action): the notice shows both halves,
+         the server's why and its next step, each on its own line — the step is the half that gets the person unstuck */
+      const action = e instanceof ApiError ? e.action : undefined;
+      setNotice(e instanceof Error && e.message ? (action ? `${e.message}\n${action}` : e.message) : t('audioWork.model.switchFailed'));
     } finally {
       setFolderBusy(false);
     }
@@ -224,7 +227,7 @@ export function AudioModelBar({ kind, onOpenSettings }: { kind: LocalKind; onOpe
           <Settings2 size={12} />{t('audioWork.model.goSettings')}
         </button>
       )}
-      {notice ? <span className="basis-full text-[11px] leading-snug text-[var(--err)]">{notice}</span> : null}
+      {notice ? <span className="basis-full whitespace-pre-line text-[11px] leading-snug text-[var(--err)]">{notice}</span> : null}
       {/* what the model makes, under its status: a yue2 song always carries vocals, so it is not mistaken for a bed */}
       {family === 'yue2' ? <span className="basis-full text-[11px] leading-snug text-[var(--text-faint)]">{t('audioWork.style.note')}</span> : null}
 
