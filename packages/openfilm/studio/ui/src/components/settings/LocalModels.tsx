@@ -686,7 +686,9 @@ export function LocalModelsDialog({ hook, onClose }: { hook: LocalModelsHook; on
             {/* MOSS-Image is a ComfyUI beside Studio, not a library download: its own row, above the others of its kind */}
             {kind === 'image' ? <div className="border-y border-[var(--border)]"><MossRow /></div> : null}
             <div className="flex flex-col divide-y divide-[var(--border)] border-y border-[var(--border)]">
-              {models.filter((m) => m.kind === kind && m.id !== 'moss_image_int8' && !(kind === 'tts' && m.id === 'breeze_tts_2')).map((m) => (
+              {/* ACE Music V1 Flash 不在资料库的可下载清单里（它是本机服务，见下面的 AceMusicRow）：服务端把它放进
+                  /api/local-models 是为了让音乐工作台的下拉能选到它，这里不再重复成一条可下载的模型行。 */}
+              {models.filter((m) => m.kind === kind && m.id !== 'moss_image_int8' && m.id !== 'ace-music-v1-flash' && !(kind === 'tts' && m.id === 'breeze_tts_2')).map((m) => (
                 <div key={m.id} role="button" tabIndex={0} onClick={() => setOpened(m.id)} onKeyDown={(e) => { if (e.key === 'Enter') setOpened(m.id); }}
                   className="-mx-2 flex cursor-pointer items-center gap-3 rounded-[8px] px-2 py-3 outline-none transition hover:bg-[var(--bg-hover)] focus-visible:bg-[var(--bg-hover)]">
                   <div className="min-w-0 flex-1">

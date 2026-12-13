@@ -5,7 +5,9 @@
  *
  * The voice kinds (tts, clon) are not in that list: they are the engines on this computer, asked on their own
  * (`GET /api/local-models/voices`), because there is nothing to download for them — either the engine can run here or
- * it cannot, and the row says which.
+ * it cannot, and the row says which. The music service ACE Music V1 Flash is in that list, though it is no weights
+ * file either (the server offers it beside the library's models, studio/server/local-models.mjs): it is picked here
+ * the same way ACE-Step is, and the panel says where its folder is when it cannot be found.
  *
  * The name opens a light picker in the workbench itself (no trip to Settings): this kind's downloaded models and the
  * ones its folders' scan found, or the voice engines. It writes through the same path Settings uses — the kind's
@@ -63,7 +65,7 @@ export function AudioModelBar({ kind, onOpenSettings }: { kind: LocalKind; onOpe
   const reading = !providers.state && !modelChoiceHint(kind);
   const scanned = chosen ? (perKind?.models ?? []).find((m) => m.id === chosen) : undefined;
   const library = chosen && !scanned ? (models ?? []).find((m) => m.id === chosen) : undefined;
-  const base = isVoice(kind) ? voiceStatusOf(engines, kind) : localStatusOf(models, kind);
+  const base = isVoice(kind) ? voiceStatusOf(engines, kind) : localStatusOf(models, kind, chosen ?? null);
   /* the engine chosen for a voice kind is named here too: switching one must show in the bar at once, not only in
      the picker (voiceStatusOf alone names the first engine that can run) */
   const engine = isVoice(kind) && chosen ? (engines ?? []).find((one) => one.id === chosen) : undefined;

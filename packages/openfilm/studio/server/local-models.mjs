@@ -51,7 +51,7 @@ import { voiceModels } from '../../src/local-engines.mjs';
 import { selfCheck } from './selfcheck.mjs';
 import { BREEZE_ID, LICENSE as BREEZE_LICENSE, breezeEngine, breezeFound, breezeSpeech, ensureBreeze } from './breeze.mjs';
 import { INDEXXTS_ID, indexttsEngine, ensureIndextts } from './indextts.mjs';
-import { ACE_MUSIC_ID, aceMusicEngine } from './ace-music.mjs';
+import { ACE_MUSIC_ID, aceMusicEngine, aceMusicFound } from './ace-music.mjs';
 import { EXTEND_MAX, EXTEND_SECONDS, isLoaded, limitFor, limitForModel, loadedKey } from '../../src/local-limits.mjs';
 import { checkSample, saveVoice, voiceSamplePath, wavSeconds } from '../../src/local-voices.mjs';
 import { prepareSample, SAMPLE_RULES } from '../../src/audio-sample.mjs';
@@ -143,9 +143,36 @@ function voiceEntries(voices) {
   return out;
 }
 
-/** Every model, as Settings shows it. */
+/**
+ * ACE Music V1 Flash, as this list shows it: a service beside Studio (ace-music.mjs), not a weights file of the
+ * library, so `modelEntries()` never knows it — the same reason Breeze is appended by hand in `voiceEntries`.
+ *
+ * Found, it is a model the music workbench can pick (and providers/local.mjs `usable()` offers it for the run);
+ * not found, it is still said, with what to do about it, so the panel can point at Settings instead of listing
+ * nothing. `external`: there is nothing to download and nothing to remove — its folder is chosen in Settings.
+ */
+function aceMusicEntry() {
+  const found = aceMusicFound();
+  const about = ABOUT[ACE_MUSIC_ID];
+  return {
+    id: ACE_MUSIC_ID,
+    ...about,
+    bytes: 0,
+    installed: found,
+    on: found,
+    builtIn: false,
+    external: true,
+    engine: 'ace-music',
+    ...(found ? {} : {
+      code: 'engine-missing',
+      reason: '没有找到 ACE Music V1 Flash 的目录（里面有 acemusic-windows-amd64\\acemusic.exe 与 models）；在 设置 → 服务 → 本机服务 里指定它的位置。',
+    }),
+  };
+}
+
+/** Every model, as Settings shows it: the library's, then the services of their own (ACE Music V1 Flash). */
 export function localModels() {
-  return modelEntries().filter((m) => ABOUT[m.id]).map((m) => {
+  const library = modelEntries().filter((m) => ABOUT[m.id]).map((m) => {
     const ready = modelReady(m);
     const coming = !ready && modelFetching(m);
     return {
@@ -160,6 +187,7 @@ export function localModels() {
       ...(!ready && !coming && modelFailed(m) ? { failed: true } : {}),
     };
   });
+  return [...library, aceMusicEntry()];
 }
 
 /** 每个本地模型的许可事实（D-16「模型与许可」页）：名称、作者、来源与协议，不取决于是否已安装。 */

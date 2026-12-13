@@ -291,8 +291,11 @@ export interface LocalStatusView {
  * Where the model of a kind stands, as the server says of it: on (ready), coming (how far), not installed, or not to
  * be used (its weights are not on this computer, its last download failed, it is turned off, or the server has not
  * said of one). The list not read yet is its own case: nothing is claimed before the server has answered.
+ *
+ * `chosen` is the model this kind is set to (Settings → Services): a kind can have several on — ACE-Step and ACE
+ * Music are both music — and the one chosen is the one to ask about, not the first the server happens to list.
  */
-export function localStatusOf(models: LocalModel[] | null, kind: LocalKind): LocalStatusView {
+export function localStatusOf(models: LocalModel[] | null, kind: LocalKind, chosen?: string | null): LocalStatusView {
   const alone = ALONE_MODEL[kind];
   if (!models) return { status: 'unknown', id: alone?.id ?? '', name: alone?.name ?? '', reason: 'notRead' };
   const found = models.filter((m) => m.kind === kind);
@@ -302,7 +305,7 @@ export function localStatusOf(models: LocalModel[] | null, kind: LocalKind): Loc
       ? { status: 'missing', id: alone.id, name: alone.name, reason: 'none' }
       : { status: 'unavailable', id: '', name: '', reason: 'notListed' };
   }
-  const model = found[0];
+  const model = (chosen ? found.find((m) => m.id === chosen) : undefined) ?? found[0]!;
   const at = { id: model.id, name: model.name };
   if (model.installing) return { ...at, status: 'installing', progress: Math.min(1, model.installing.bytes / model.bytes) };
   if (!model.installed) {

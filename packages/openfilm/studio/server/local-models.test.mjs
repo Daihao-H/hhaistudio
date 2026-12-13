@@ -91,8 +91,13 @@ const project = mkdtempSync(join(tmpdir(), 'local-models-project-'));
 writeFileSync(join(project, 'film.html'), '<html></html>');
 
 test('a local model is installed, turned off and on, and uninstalled', async () => {
+  /* the library's own models, each with where it stands; the services of their own (ACE Music V1 Flash) are listed
+     beside them and have their own tests below */
+  const ownModels = (/** @type {any[] | undefined} */ list) => list
+    ?.filter((m) => m.id !== 'ace-music-v1-flash')
+    .map((m) => [m.id, m.kind, m.by, m.installed, m.on, m.builtIn]);
   let { models } = await call('');
-  assert.deepEqual(models?.map((m) => [m.id, m.kind, m.by, m.installed, m.on, m.builtIn]), [
+  assert.deepEqual(ownModels(models), [
     ['whisper-small', 'asr', 'OpenAI', false, false, false], ['whisper-large-v3-turbo', 'asr', 'OpenAI', false, false, false]]);
   const turbo = () => models?.find((m) => m.id === 'whisper-large-v3-turbo');
   assert.equal(turbo().bytes, 21, 'its files\' size');
@@ -363,3 +368,48 @@ test('a transcription reports how far it has got, and says nothing of one that i
   } finally { endTask('t-progress'); }
 });
 
+
+/* ── ACE Music V1 Flash：不是资料库里的权重，是本机的音乐服务（studio/server/ace-music.mjs）。它必须在
+   `/api/local-models` 里出现 —— 音乐工作台的下拉读的就是这份清单；列表里没有它，用户就「在下拉里找不到
+   ACE Music」。目录在不在，两种情形各说各的。 ── */
+
+/** 这台测试机上的 prefs.json（OPENFILM_HOME 由 before() 建好）。 */
+const prefsAt = () => join(/** @type {string} */ (process.env.OPENFILM_HOME), 'prefs.json');
+const readPrefsFile = () => JSON.parse(readFileSync(prefsAt(), 'utf8'));
+
+test('ACE Music 的目录不在这里时：它照样在清单里，并说清去哪里指定位置', async () => {
+  const { models } = await call('');
+  const ace = models?.find((m) => m.id === 'ace-music-v1-flash');
+  assert.ok(ace, '音乐一档里要有它，工作台的下拉才选得到');
+  assert.equal(ace.kind, 'music');
+  assert.equal(ace.name, 'ACE Music V1 Flash');
+  assert.equal(ace.by, 'ACE Music (TimeDomain)');
+  assert.match(ace.license, /ACE Music/, '名字与协议来自 ABOUT');
+  assert.deepEqual([ace.installed, ace.on], [false, false], '目录不在：没有可用的模型');
+  assert.equal(ace.external, true, '没有要下载的，也没有要删的：它是本机的一个文件夹');
+  assert.equal(ace.code, 'engine-missing');
+  assert.match(ace.reason, /设置 → 服务 → 本机服务/, '说清去哪里指定它的位置');
+});
+
+test('ACE Music 的目录在时：清单里它是 music 一档可用的模型，没有 code', async () => {
+  const folder = mkdtempSync(join(tmpdir(), 'ace-music-found-'));
+  mkdirSync(join(folder, 'acemusic-windows-amd64'), { recursive: true });
+  writeFileSync(join(folder, 'acemusic-windows-amd64', 'acemusic.exe'), 'not run here');
+  mkdirSync(join(folder, 'models'), { recursive: true });
+  const before = readPrefsFile();
+  writeFileSync(prefsAt(), JSON.stringify({ ...before, aceMusicDir: folder }));
+  try {
+    const { models } = await call('');
+    const ace = models?.find((m) => m.id === 'ace-music-v1-flash');
+    assert.ok(ace, '目录在：它就在清单里');
+    assert.equal(ace.kind, 'music');
+    assert.deepEqual([ace.installed, ace.on], [true, true], '找到就能选、能生成（服务在生成时自己起来）');
+    assert.equal(ace.code, undefined, '没有失败的原因可说');
+    assert.equal(ace.reason, undefined);
+    /* 它和资料库的 music 模型并列在同一档：下拉里按这条清单列，选哪条由 providers.state 决定
+       （这份测试的资料库只有两个 whisper，所以 music 一档这里只有它） */
+    assert.equal(ace.kind, 'music');
+  } finally {
+    writeFileSync(prefsAt(), JSON.stringify(before));
+  }
+});

@@ -324,12 +324,13 @@ export function AudioWorkbench({ domain, audioPlayer, folder, projectId, onOpenS
       }
     } catch { /* 加不上就按原时限结束 */ }
   };
-  /* the model it is made with: a mode whose model cannot run here is not offered as a button that fails (§4.2) */
-  const ready = (mode.kind === 'tts' || mode.kind === 'clon' ? voiceStatusOf(engines, mode.kind) : localStatusOf(models, mode.kind)).status === 'ready';
-  /* the family of the music model chosen (providers first, else this kind's own selection, as AudioModelBar reads it):
-     yue2 makes songs with vocals and its engine demands a style in every mode (src/local-audio.mjs), not only in the
-     style-remix one; ace_step keeps working exactly as before. */
+  /* the model it is made with: a mode whose model cannot run here is not offered as a button that fails (§4.2).
+     A kind can have more than one on (ACE-Step and ACE Music are both music), so the one chosen is the one asked
+     about — providers first, else this kind's own selection, as AudioModelBar reads it. */
   const chosenModel = providers.state?.model[mode.kind] ?? modelChoiceHint(mode.kind) ?? folders?.[mode.kind]?.selected;
+  const ready = (mode.kind === 'tts' || mode.kind === 'clon' ? voiceStatusOf(engines, mode.kind) : localStatusOf(models, mode.kind, chosenModel ?? null)).status === 'ready';
+  /* the family of that model: yue2 makes songs with vocals and its engine demands a style in every mode
+     (src/local-audio.mjs), not only in the style-remix one; ace_step keeps working exactly as before. */
   const chosenScan = chosenModel ? (folders?.[mode.kind]?.models ?? []).find((one) => one.id === chosenModel) : undefined;
   const chosenLibrary = chosenModel && !chosenScan ? (models ?? []).find((one) => one.id === chosenModel) : undefined;
   const modelFamily = [chosenModel, chosenLibrary?.name, chosenScan?.name].filter(Boolean).join(' ').toLowerCase().replace(/[-_]+/g, '_');
