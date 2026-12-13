@@ -4,7 +4,7 @@
  * (which shows the change at once, before the server has written it) apply, so the two never disagree. Pure: no file,
  * no clock, nothing but the film's value.
  */
-import { FILM_FILE, clipFade, clipFadeCurve, clipIdFor, clipKind, clipSpeed, kindOf, validFxPresets } from '../../src/film-doc.mjs';
+import { FILM_FILE, clipFade, clipFadeCurve, clipFadeManual, clipIdFor, clipKind, clipSpeed, kindOf, validFxPresets } from '../../src/film-doc.mjs';
 import { checkVolumeCurve, volumeCurveWindow } from '../../src/volume-curve.mjs';
 import { MOTION_PROPS, animationsOf, motionName, motionPrefix, readMotion, readMotionOff, readMotionOffEntries, shiftMotion, withAnimations, withMotionOff, writeMotion } from '../../src/clip-motion.mjs';
 import { plainTrack } from './track-layout.mjs';
@@ -34,14 +34,15 @@ import { plainTrack } from './track-layout.mjs';
  * )} Op
  */
 /** @typedef {import('../../src/time-remap.mjs').ClipTimeRemap} ClipTimeRemap */
-/** @typedef {number | string | boolean | readonly number[] | readonly { at: number, speed: number }[] | readonly { at: number, gainDb: number, interp?: 'hold' | 'linear' | 'easeIn' | 'easeOut' | 'easeInOut' }[] | ClipTimeRemap | Record<string, unknown> | null} PropValue */
+/** @typedef {number | string | boolean | readonly number[] | readonly boolean[] | readonly { at: number, speed: number }[] | readonly { at: number, gainDb: number, interp?: 'hold' | 'linear' | 'easeIn' | 'easeOut' | 'easeInOut' }[] | ClipTimeRemap | Record<string, unknown> | null} PropValue */
 /**
  * One property of one clip, as the timeline, the inspector and the picture write it: a field of the clip (`at`,
  * `start` / `end` = its trim in source seconds, `volume`, `speed`, `box`, `overrides`, `link` = its `data-link`, `fade` = its
  * fades `[in, out]` in seconds, kept in its `overrides`, `motion` = its keyframes by property (src/clip-motion.mjs), …), a flag of
  * its track (`locked` / `hidden` / `muted`), the track it goes to (`track`: an index, or `{ insert: index }` for a
- * new track there), or the order of the tracks (`trackOrder`: `{ from, to }`). `null` removes the field.
- * @typedef {{ clip: string, prop: string, value: PropValue }} PropEdit
+ * new track there), or the order of the tracks (`trackOrder`: `{ from, to }`). `null` removes the field. A fade's
+ * per-side `manual` is a boolean pair, alongside the other props' values.
+ * @typedef {{ clip: string, prop: string, value: PropValue | [boolean, boolean] }} PropEdit
  */
 
 export class EditError extends Error {
@@ -99,7 +100,7 @@ function applyTrackLayout(value, { at, from, to }) {
 }
 
 /** Fields a person sets from Studio, by kind of clip (the rest of a clip is the agent's to write). */
-const SETTABLE = new Set(['at', 'time', 'box', 'size', 'volume', 'volumeCurve', 'speed', 'overrides', 'src', 'attrs', 'fadeCurve']);
+const SETTABLE = new Set(['at', 'time', 'box', 'size', 'volume', 'volumeCurve', 'speed', 'overrides', 'src', 'attrs', 'fadeCurve', 'fadeManual']);
 
 /** @param {FilmValue} value @param {Op[]} ops */
 export function applyOps(value, ops) {
@@ -115,6 +116,8 @@ export function applyOps(value, ops) {
         if (op.field === 'volumeCurve') { setField(clip, 'volumeCurve', /** @type {PropValue} */ (op.value ?? null)); break; }
         /* a fade curve rides in the clip's own entry of its overrides, beside the fade it shapes */
         if (op.field === 'fadeCurve') { setField(clip, 'fadeCurve', /** @type {PropValue} */ (op.value ?? null)); break; }
+        /* which side the author set, per handle: the same entry, beside the fade */
+        if (op.field === 'fadeManual') { setField(clip, 'fadeManual', /** @type {PropValue} */ (op.value ?? null)); break; }
         if (op.value === undefined || op.value === null) delete clip[op.field];
         else clip[op.field] = op.value;
         break;
@@ -300,16 +303,22 @@ export function applyOps(value, ops) {
 }
 
 /** A clip cut in two: its fade in stays with the left half, its fade out goes with the right, and so does the tension of
- *  each side (the other side takes 0, written only when the remaining side says something). */
+ *  each side (the other side takes 0, written only when the remaining side says something) — and which side the author
+ *  set, per handle. */
 function splitFades(/** @type {Clip} */ left, /** @type {Clip} */ right) {
   const fade = clipFade(/** @type {{ overrides?: unknown[] }} */ (left));
   if (!fade) return;
   const curve = clipFadeCurve(/** @type {{ overrides?: unknown[] }} */ (left)) ?? [0, 0];
+  const manual = clipFadeManual(/** @type {{ overrides?: unknown[] }} */ (left));
   setField(left, 'fade', [fade[0], 0]);
   setField(right, 'fade', [0, fade[1]]);
   if (curve[0] || curve[1]) {
     setField(left, 'fadeCurve', [curve[0], 0]);
     setField(right, 'fadeCurve', [0, curve[1]]);
+  }
+  if (manual && (manual[0] || manual[1])) {
+    setField(left, 'fadeManual', [manual[0], false]);
+    setField(right, 'fadeManual', [false, manual[1]]);
   }
 }
 
@@ -549,6 +558,21 @@ function setField(/** @type {Clip} */ clip, /** @type {string} */ prop, /** @typ
     const curve = v === null ? null : [round(/** @type {number[]} */ (v)[0]), round(/** @type {number[]} */ (v)[1])];
     const kept = Object.fromEntries(Object.entries(list[at]).filter(([k]) => k !== 'curve'));
     list[at] = curve && (curve[0] || curve[1]) ? { ...kept, curve } : kept;
+    raw.overrides = list;
+    return;
+  }
+  if (prop === 'fadeManual') {
+    /* which side of the clip's own fade the author set (per handle), beside the fade in the same entry: null, or a pair
+       with neither side set, takes the key away — a side the author did not set is the automatic rule's */
+    if (v !== null && !(Array.isArray(v) && v.length === 2 && v.every((x) => typeof x === 'boolean'))) {
+      throw new EditError('fadeManual has to be [in, out] booleans', 'invalid');
+    }
+    const list = Array.isArray(raw.overrides) ? [.../** @type {Record<string, unknown>[]} */ (raw.overrides)] : [];
+    const at = list.findIndex((o) => o?.at === undefined);
+    if (at < 0) throw new EditError('fadeManual marks the clip\'s fade: give it a fade first', 'invalid');
+    const kept = Object.fromEntries(Object.entries(list[at]).filter(([k]) => k !== 'manual'));
+    const manual = v === null ? null : /** @type {boolean[]} */ (v);
+    list[at] = manual && (manual[0] || manual[1]) ? { ...kept, manual } : kept;
     raw.overrides = list;
     return;
   }

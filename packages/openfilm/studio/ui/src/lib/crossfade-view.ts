@@ -17,7 +17,7 @@
  * crossfades them on their track. Pure: no DOM, no React, no writes.
  */
 import { autoCrossfadeFades, effectiveFades, fadeRamp } from '../../../../src/film-doc.mjs';
-import { fadeEdits, fadeFromPointer, secs, type FadeEdge, type FadeMs } from './clip-fade.ts';
+import { fadeEdits, fadeFromPointer, secs, type FadeEdit, type FadeEdge, type FadeMs } from './clip-fade.ts';
 import { CROSSFADE_MIN_MS } from './crossfade-place.ts';
 
 /** What the selector needs of one drawn clip. */
@@ -96,15 +96,17 @@ interface Group {
 
 /**
  * Every automatic crossfade on these rows, in track then time order. `fades` is the editor's authored-fade aggregate
- * (ms, clip id → [in, out]); a clip with an entry is never crossfaded automatically, exactly as in the runtime.
- * `curves` is the same aggregate for the tensions that shape them (film-doc's `curve`, −1…1, 0 linear): the pair's two
- * ramps read their own side of each clip's authored curve.
+ * (ms, clip id → [in, out]); `manuals` says which side of it the author set (film-doc's `manual`, per handle — absent:
+ * a clip with a fade is the author's on both sides, an older film). A side the author set is never crossfaded
+ * automatically, exactly as in the runtime; the other side still is. `curves` is the same aggregate for the tensions
+ * that shape them (film-doc's `curve`, −1…1, 0 linear): the pair's two ramps read their own side of each clip's curve.
  */
 export function trackCrossfades(
   tracks: readonly CrossfadeTrackView[],
   fades?: ReadonlyMap<string, FadeMs> | null,
   curves?: ReadonlyMap<string, readonly [number, number]> | null,
   minMs = CROSSFADE_MIN_MS,
+  manuals?: ReadonlyMap<string, readonly [boolean, boolean]> | null,
 ): TrackCrossfade[] {
   const groups = new Map<string, Group>();
   for (const row of tracks) {
@@ -129,6 +131,7 @@ export function trackCrossfades(
         at: block.startMs / 1000,
         end: block.endMs / 1000,
         fade: fade ? [fade[0] / 1000, fade[1] / 1000] as [number, number] : null,
+        manual: manuals?.get(block.clipId!) ?? null,
         curve: curves?.get(block.clipId!) ?? null,
         motion: /\bmotion-cut-(in|out)-/.test(block.style ?? ''),
         hidden: group.hidden,
@@ -156,9 +159,14 @@ export function trackCrossfades(
       const [aInMs, aOutMs] = aFade ?? [0, 0];
       const [bInMs, bOutMs] = bFade ?? [0, 0];
       const automatic = Boolean(fade && fade[0] > 0);
-      /* both sides wrote their own entry, a zero-length one (`[0, 0]`) included: the crossfade is the editor's own,
-         and keeps its ramps and hands. A cut motion still owns its look, so it is no crossfade to draw. */
-      const manual = aFade != null && bFade != null;
+      /* per handle (film-doc's `manual`): the author's fade-out of the outgoing clip, or their fade-in of the incoming
+         one, is the editor's own side and keeps its ramp and hand; a film without `manual` says both are the author's
+         when it wrote a fade. A cut motion still owns its look, so it is no crossfade to draw. */
+      const manualOf = (id: string, fade: FadeMs | null) =>
+        manuals?.get(id) ?? (fade ? [true, true] as const : [false, false] as const);
+      const aManual = manualOf(before.clipId!, aFade);
+      const bManual = manualOf(after.clipId!, bFade);
+      const manual = Boolean(aManual[1] || bManual[0]);
       if (!automatic && !(manual && !clips[j]!.motion && !clips[i]!.motion)) continue;
       const startMs = Math.max(before.startMs, after.startMs);
       const endMs = Math.min(before.endMs, after.endMs);
@@ -262,14 +270,14 @@ export function bandMsAt(crossfade: TrackCrossfade, pointerMs: number, frameMs: 
  * fade-in, both the same length, each fitted to its clip and keeping its other edge (one edit each, in one op —
  * `fadeOp`). Dragged back to its end (or start) the length is 0, and both entries are written as `[0, 0]` rather than
  * dropped: the person has authored a hard crossfade there, and deleting the entries would let the runtime's automatic
- * fade come back next frame. (The clip's own fade dot still deletes its entry — see `fadeEdits`.)
+ * fade come back next frame. The clip's own fade dot writes the same hard fade the same way — see `fadeEdits`.
  */
 export function rampFadeEdits(
   crossfade: TrackCrossfade,
   edge: FadeEdge,
   pointerMs: number,
   frameMs: number,
-): { clip: string; prop: 'fade'; value: [number, number] }[] {
+): FadeEdit[] {
   return rampEditsAt(crossfade, rampMsAt(crossfade, edge, pointerMs, frameMs));
 }
 
@@ -278,14 +286,14 @@ export function bandFadeEdits(
   crossfade: TrackCrossfade,
   pointerMs: number,
   frameMs: number,
-): { clip: string; prop: 'fade'; value: [number, number] }[] {
+): FadeEdit[] {
   return rampEditsAt(crossfade, bandMsAt(crossfade, pointerMs, frameMs));
 }
 
 function rampEditsAt(
   crossfade: TrackCrossfade,
   ms: number,
-): { clip: string; prop: 'fade'; value: [number, number] }[] {
+): FadeEdit[] {
   return [
     ...fadeEdits('out', ms, {
       id: crossfade.a, startMs: crossfade.aStartMs, endMs: crossfade.aEndMs, fade: [crossfade.aInMs, crossfade.aOutMs],
@@ -293,7 +301,9 @@ function rampEditsAt(
     ...fadeEdits('in', ms, {
       id: crossfade.b, startMs: crossfade.bStartMs, endMs: crossfade.bEndMs, fade: [crossfade.bInMs, crossfade.bOutMs],
     }),
-  ].map((edit) => ({ ...edit, value: edit.value ?? ([0, 0] as [number, number]) }));
+  ].map((edit): FadeEdit => edit.prop === 'fade' && edit.value === null
+    ? { clip: edit.clip, prop: 'fade', value: [0, 0] }
+    : edit);
 }
 
 /* ── the tension of the ramps: the dot at a ramp's middle, and what dragging it writes ── */

@@ -71,9 +71,10 @@ export type Op =
   | { op: 'fxPresets'; presets: EffectPresets };
 
 /** A value a clip's property takes (null removes it). */
-export type PropValue = number | string | boolean | readonly number[] | readonly { at: number; speed: number }[] | readonly { at: number; gainDb: number; interp?: 'hold' | 'linear' | 'easeIn' | 'easeOut' | 'easeInOut' }[] | ClipTimeRemap | Record<string, unknown> | null;
-/** One property of one clip, by the clip's id (see studio/server/ops.mjs). */
-export type PropEdit = { clip: string; prop: string; value: PropValue };
+export type PropValue = number | string | boolean | readonly number[] | readonly boolean[] | readonly { at: number; speed: number }[] | readonly { at: number; gainDb: number; interp?: 'hold' | 'linear' | 'easeIn' | 'easeOut' | 'easeInOut' }[] | ClipTimeRemap | Record<string, unknown> | null;
+/** One property of one clip, by the clip's id (see studio/server/ops.mjs). The fade's per-side `manual` is a boolean
+ * pair, alongside the other props' values; it rides in the same `props` op as the fade it belongs to. */
+export type PropEdit = { clip: string; prop: string; value: PropValue | [boolean, boolean] };
 
 /** one of a project's canvases: the first is `main`; `nodes`, how many it has */
 export interface CanvasBoard { id: string; name?: string; nodes: number }

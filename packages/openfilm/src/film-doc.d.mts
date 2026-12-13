@@ -235,6 +235,8 @@ export declare function volumeAt(clip: { volume?: number; volumeCurve?: readonly
 export declare function clipFade(clip: { overrides?: readonly unknown[] } | null | undefined): [number, number] | null;
 /** A clip's fade curve `[in, out]` (−1…1 tensions, 0 linear), or null when it shaped none. */
 export declare function clipFadeCurve(clip: { overrides?: readonly unknown[] } | null | undefined): [number, number] | null;
+/** A clip's fade sides the author set `[in, out]` booleans (`manual`), or null when the film says nothing (an older film). */
+export declare function clipFadeManual(clip: { overrides?: readonly unknown[] } | null | undefined): [boolean, boolean] | null;
 /** A fade ramp's progress → gain at `u` (0…1), shaped by its tension `ti` (−1…1); 0 is the identity. */
 export declare function fadeRamp(u: number, ti?: number): number;
 /**

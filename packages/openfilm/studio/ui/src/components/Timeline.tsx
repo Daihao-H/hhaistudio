@@ -997,6 +997,9 @@ export interface TimelineProps {
    * onEditOps). Nothing else is drawn for them: where the handle sits says how long they are.
    */
   fades?: ReadonlyMap<string, FadeMs>;
+  /** Which side of its fade each clip's author set (film-doc's `manual`, per handle): a drag keeps the other side as it
+   *  was, and the side it dragged becomes the author's (a drag to 0 writes `[0, 0]`, not a fade taken back). */
+  fadeManuals?: ReadonlyMap<string, readonly [boolean, boolean]>;
   /** The transitions the fades make (lib/transitions findTransitions): a mark over each, picked, resized, deleted. */
   transitions?: readonly FilmTransition[];
   /**
@@ -1312,6 +1315,7 @@ export const Timeline = React.memo(function Timeline({
   onReplaceDrop,
   dropInto,
   fades,
+  fadeManuals,
   transitions,
   crossfades,
   onTransition,
@@ -3980,7 +3984,13 @@ const headElements = React.useMemo(() => new Map<string, { pose: string; node: R
       window.removeEventListener('pointerup', up);
       window.removeEventListener('pointercancel', up);
       setFadeDrag(null);
-      const asClip = (b: TimelineBlock) => ({ id: b.clipId!, startMs: b.startMs, endMs: b.endMs, fade: fadeOf(b) });
+      const asClip = (b: TimelineBlock) => ({
+        id: b.clipId!,
+        startMs: b.startMs,
+        endMs: b.endMs,
+        fade: fadeOf(b),
+        manual: (b.clipId ? fadeManuals?.get(b.clipId) : undefined) ?? null,
+      });
       /* a selection's clips are rarely aligned: no edge tolerance, each fits the fade to its own length */
       const edits = fadeEdits(edge, ms, asClip(block), going.filter((b) => b.id !== block.id).map(asClip), Number.POSITIVE_INFINITY);
       if (edits.length) void onEditOps([{ op: 'props', edits }], 'history.stepFade').then((err) => { if (err) setDropError(err); });
