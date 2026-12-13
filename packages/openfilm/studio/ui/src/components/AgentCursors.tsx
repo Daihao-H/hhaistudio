@@ -32,7 +32,7 @@ interface Painted extends CursorFrame {
 /** The stable landing spot for one step, as percentages inside the timeline area. */
 function landing(seed: string): { x: number; y: number } {
   const h = hash(seed);
-  return { x: 12 + (h % 72), y: 18 + ((h >>> 8) % 66) };
+  return { x: 12 + (h % 72), y: 18 + ((h >>> 8) % 78) };
 }
 
 export function AgentCursors() {
