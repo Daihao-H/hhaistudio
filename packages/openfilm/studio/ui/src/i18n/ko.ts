@@ -3329,7 +3329,7 @@ export const ko: Words = {
       count: '{n}개 설치됨',
       facts: { kind: '용도', size: '크기', memory: '실행 중 메모리', memoryValue: '약 {n} MB', license: '라이선스', where: '쓰이는 곳' },
       where: { asr: '전사와 자막(설정 → 서비스 → 음성 전사, 에이전트는 openfilm get asr): 아무것도 업로드하지 않습니다. 최신 컴퓨터에서 Small은 실시간의 약 2.5배 속도입니다.', cutout: '이미지의 배경을 없앱니다(에이전트는 openfilm get cutout): 주체는 남기고 나머지는 투명하게 만듭니다.', music: '영상을 위한 음악 만들기(에셋의 음악, 에이전트는 openfilm get music): 음악 1초에 약 4초가 걸립니다.', sfx: '영상을 위한 효과음 만들기(에셋의 효과음(로컬), 에이전트는 openfilm get sfx): 하나에 몇 초입니다.', tts: '텍스트를 소리 내어 읽기(에셋의 보이스, 에이전트는 openfilm get tts): 아무것도 업로드하지 않습니다.', clon: '사람 목소리 샘플로 내 목소리 만들기(에셋의 보이스 → 보이스 복제): 3–30초의 목소리를 이 컴퓨터에 보관합니다.' },
-      about: { 'whisper-small': 'OpenAI의 음성 인식 모델(작은 크기): 약 100개 언어에서 정확도가 좋고, 단어마다 시간이 있어 바로 자막에 씁니다.', 'whisper-large-v3-turbo': '가장 정확한 Whisper: 이름과 여러 언어가 섞인 말에 덜 틀리고 중국어도 안정적이지만, 크고 속도는 실시간과 비슷합니다.', 'birefnet-lite': '이미지의 주체(사람, 물건, 동물)를 찾아 머리카락까지 깔끔한 경계로 오려 냅니다.', 'ace-step-1.5-turbo': 'ACE-Step의 음악 모델: 설명 하나로 한 곡이나 배경 음악을 통째로 만듭니다. 가사와 스타일을 주면 더 가까워집니다.', 'stable-audio-3-small-sfx': 'Stability AI의 효과음 모델: 몇 마디로 짧은 소리(문, 비, 휙 하는 소리)를 만듭니다.', 'moss_tts_nano': 'MOSS의 작은 음성 모델: 몇 초의 목소리 샘플로 목소리를 복제해 글을 읽어 줍니다.', 'index_tts2': 'bilibili의 IndexTTS2: 중국어와 영어가 자연스럽고, 참조 텍스트 없이 목소리를 복제하며, 감정 제어가 가장 세밀합니다.', 'qwen3_tts': 'Alibaba의 Qwen3-TTS: 중국어 글을 자연스럽게 읽어 줍니다.', 'voxtral_tts': 'Mistral의 Voxtral TTS: 여러 언어의 음성 합성.', 'kugelaudio': 'KugelAudio의 공개 음성 모델: 글을 소리 내어 읽습니다.', 'inflect_v2': 'Inflect의 작은 음성 모델: 가볍고 빠릅니다.', 'cosyvoice3': 'FunAudioLLM의 CosyVoice3: 참조 텍스트 없이 목소리를 복제하고 중국어에 강합니다.', 'fish_audio': 'Fish Audio의 음성 모델: 참조 텍스트 없이 목소리를 복제하며 원래 목소리와 비슷합니다.' },
+      about: { 'whisper-small': 'OpenAI의 음성 인식 모델(작은 크기): 약 100개 언어에서 정확도가 좋고, 단어마다 시간이 있어 바로 자막에 씁니다.', 'whisper-large-v3-turbo': '가장 정확한 Whisper: 이름과 여러 언어가 섞인 말에 덜 틀리고 중국어도 안정적이지만, 크고 속도는 실시간과 비슷합니다.', 'birefnet-lite': '이미지의 주체(사람, 물건, 동물)를 찾아 머리카락까지 깔끔한 경계로 오려 냅니다.', 'ace-step-1.5-turbo': 'ACE-Step의 음악 모델: 설명 하나로 한 곡이나 배경 음악을 통째로 만듭니다. 가사와 스타일을 주면 더 가까워집니다.', 'ace-music-v1-flash': 'ACE Music(TimeDomain)의 음악 모델: 설명 하나로 한 곡을 만들고 가사와 길이를 지정할 수 있습니다. 이 컴퓨터에서 실행되며, 가중치는 ACE Music 커뮤니티 라이선스입니다(서비스로 호스팅하려면 별도 허가 필요).', 'stable-audio-3-small-sfx': 'Stability AI의 효과음 모델: 몇 마디로 짧은 소리(문, 비, 휙 하는 소리)를 만듭니다.', 'moss_tts_nano': 'MOSS의 작은 음성 모델: 몇 초의 목소리 샘플로 목소리를 복제해 글을 읽어 줍니다.', 'index_tts2': 'bilibili의 IndexTTS2: 중국어와 영어가 자연스럽고, 참조 텍스트 없이 목소리를 복제하며, 감정 제어가 가장 세밀합니다.', 'qwen3_tts': 'Alibaba의 Qwen3-TTS: 중국어 글을 자연스럽게 읽어 줍니다.', 'voxtral_tts': 'Mistral의 Voxtral TTS: 여러 언어의 음성 합성.', 'kugelaudio': 'KugelAudio의 공개 음성 모델: 글을 소리 내어 읽습니다.', 'inflect_v2': 'Inflect의 작은 음성 모델: 가볍고 빠릅니다.', 'cosyvoice3': 'FunAudioLLM의 CosyVoice3: 참조 텍스트 없이 목소리를 복제하고 중국어에 강합니다.', 'fish_audio': 'Fish Audio의 음성 모델: 참조 텍스트 없이 목소리를 복제하며 원래 목소리와 비슷합니다.' },
       /* 모델 루트 폴더 블록(ModelFolderSection, v04 배치) */
       rootDir: {
         title: '모델 루트 폴더',
@@ -3376,6 +3376,19 @@ export const ko: Words = {
         noFolder: 'IndexTTS 2 폴더를 찾을 수 없습니다',
         port: '포트 {port}',
         license: '라이선스: bilibili 모델 사용 라이선스(IndexTTS 2). 자세한 내용은 폴더의 LICENSE를 참고하세요.',
+      },
+      /* ACE Music V1 Flash(이 컴퓨터의 음악 서비스): 폴더는 여기서 지정하고 포트는 표시만 합니다 */
+      aceMusic: {
+        name: 'ACE Music V1 Flash(로컬 서비스)',
+        state: { missing: '찾을 수 없음', stopped: '시작 안 됨', loading: '불러오는 중', ready: '준비됨', failed: '실패' },
+        start: '시작',
+        stop: '중지',
+        redetect: '다시 확인',
+        pick: '폴더 지정',
+        noFolder: 'ACE Music 폴더를 찾을 수 없습니다',
+        port: '포트 {port}',
+        bootstrap: '처음 시작할 때 Python과 torch를 네트워크에서 받아오므로(약 2.2 GB) 몇 분 걸립니다.',
+        license: '가중치: ACE Music v1 Flash 커뮤니티 라이선스(연 매출 50만 달러 초과 시 서면 통지 필요). 코드: Apache-2.0. 음악 생성을 서비스로 호스팅하려면 별도 허가가 필요합니다.',
       },
     },
     providers: {

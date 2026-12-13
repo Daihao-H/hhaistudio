@@ -28,6 +28,7 @@ import { beginCutout, endCutout, reportCutout } from '../../../src/cutout-progre
 import { beginTask, endTask, reportTask } from '../../../src/task-progress.mjs';
 import { breezeEngine } from '../breeze.mjs';
 import { INDEXXTS_ID, indexttsEngine } from '../indextts.mjs';
+import { ACE_MUSIC_ID, aceMusicEngine, aceMusicFound, generate as generateAceMusic } from '../ace-music.mjs';
 import { generateImage, mossReadyNow, generateVideo, videoReadyNow, videoBaseReady, videoAccelReady } from '../moss.mjs';
 import { snapFrames, sizeOk, longSideSize, sizeForFrames, FRAME_PIXEL_BUDGET, SAFE_MAX_FRAMES, MAX_FRAMES, MAX_VIDEO_STEPS, VIDEO_ACCELS, VIDEO_LONG_SIDES, frameCapFor, videoRecipe, CONTEXT_WINDOW_FRAMES, CONTEXT_WINDOW_OVERLAP } from '../../../src/local-video-engines.mjs';
 import { currentProfile } from '../performance.mjs';
@@ -42,7 +43,7 @@ const NAME = 'Local services';
 const ALL = /** @type {Partial<Record<Verb, LocalModel[]>>} */ ({
   asr: [{ id: 'whisper-small', name: 'Whisper Small' }, { id: 'whisper-large-v3-turbo', name: 'Whisper Large v3 Turbo' }],
   cutout: [{ id: 'birefnet-lite', name: 'BiRefNet Lite' }],
-  music: [{ id: 'ace-step-1.5-turbo', name: 'ACE-Step 1.5 Turbo' }],
+  music: [{ id: 'ace-step-1.5-turbo', name: 'ACE-Step 1.5 Turbo' }, { id: ACE_MUSIC_ID, name: 'ACE Music V1 Flash' }],
   sfx: [{ id: 'stable-audio-3-small-sfx', name: 'Stable Audio 3 Small' }],
   /* pictures by MOSS-Image, which is not a weights folder of the library but a ComfyUI beside Studio (moss.mjs).
      Its shapes and qualities are what a picture node's own settings show once it is picked; `refs: 1`: one picture
@@ -150,6 +151,9 @@ function usable() {
     if (verb === 'image') return mossReadyNow();
     /* the H3 video models share that ComfyUI; each base needs its own DiT on disk (filtered by videoList below) */
     if (verb === 'video') return true;
+    /* ACE Music V1 Flash is a service beside Studio (ace-music.mjs): offered while its folder is here; readiness is
+       waited for at run time (it starts itself), so a cold service is still a model the person can pick */
+    if (m.id === ACE_MUSIC_ID) return aceMusicFound();
     const entry = modelEntry(m.id);
     return entry && modelReady(entry) && modelOn(entry);
   })]));
@@ -447,6 +451,42 @@ export default {
           } }],
           receipt: { provider: 'local', model: model.id, src: path, dur: realSec, hasAudio: true, seed: made.seed,
             size: made.size, frames: made.length, promptId: made.promptId, quality: tier, steps },
+        };
+      }
+      if (verb === 'music' && model.id === ACE_MUSIC_ID) {
+        /* ACE Music V1 Flash is a service of its own (ace-music.mjs): the sidecar starts it, waits for readiness, polls
+           its session events, and hands back one flac. The flac is turned into the wav the rest of Studio plays, and
+           lands in the project exactly as the audio.cpp music does (`landing` + `wavSeconds`). */
+        const prompt = needed(args, 'prompt');
+        const sec = number(args.sec);
+        const path = landing('audio/music', args.out, 'wav');
+        const flac = join(tmp, 'ace-music.flac');
+        const wav = join(tmp, 'ace-music.wav');
+        const taskId = typeof args.taskId === 'string' ? args.taskId : '';
+        ctx.say(`Generating music on this computer with ${model.name}…`);
+        beginTask(taskId, 'analyse');
+        let made;
+        try {
+          made = await generateAceMusic(prompt, {
+            lyrics: args.lyrics,
+            duration: sec === null ? undefined : sec,
+            seed: number(args.seed) ?? undefined,
+            out: flac,
+          }, (ratio, note) => {
+            reportTask(taskId, 'analyse', ratio * 100);
+            if (note) ctx.say(`${model.name}: ${note}`);
+          }, ctx.signal);
+        } finally {
+          endTask(taskId);
+        }
+        await ffmpeg(['-i', made.path, '-vn', '-acodec', 'pcm_s16le', wav], { what: 'writing the music' }).done;
+        const bytes = new Uint8Array(await readFile(wav));
+        /* what it plays is what the file says; a wav that cannot be measured falls back to the service's own length */
+        const dur = wavSeconds(bytes) ?? made.duration ?? (sec === null ? null : round(sec));
+        return {
+          files: [{ path, bytes }],
+          index: [{ src: path, kind: 'audio', ...(dur === null ? {} : { dur }), from: { mode: 'generate', prompt, provider: 'local', model: model.id } }],
+          receipt: { provider: 'local', model: model.id, src: path, dur, prompt, bytes: bytes.length },
         };
       }
       if (verb === 'sfx' || verb === 'music') {

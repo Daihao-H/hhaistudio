@@ -3448,7 +3448,7 @@ export const en = {
       count: '{n} installed',
       facts: { kind: 'For', size: 'Size', memory: 'Memory while running', memoryValue: 'About {n} MB', license: 'License', where: 'Where it is used' },
       where: { asr: 'Transcripts and subtitles (Settings → Services → Transcription, and openfilm get asr for your agent): nothing is uploaded. About 2.5× faster than real time for Small on a recent computer.', cutout: 'Taking the background out of a picture (openfilm get cutout for your agent): what the picture is of is kept, the rest made transparent.', music: 'Making music for a film (the assets drawer\'s Music, and openfilm get music for your agent): about four seconds of work for every second of music.', sfx: 'Making a sound effect for a film (the assets drawer\'s Sound effects, and openfilm get sfx for your agent): a few seconds each.', tts: 'Reading a text aloud (the assets drawer’s Voice, and openfilm get tts for your agent): nothing is uploaded.', clon: 'Copying a voice from a sample of one (the assets drawer’s Voice → Voice clone): 3–30 seconds of speech, kept on this computer.' },
-      about: { 'whisper-small': 'OpenAI\'s speech recognition model, small size: good accuracy in about 100 languages, each word timed for subtitles.', 'whisper-large-v3-turbo': 'The most accurate Whisper: fewer mistakes in names and mixed languages, and steadier in Chinese, but larger and about as slow as real time.', 'birefnet-lite': 'Finds what a picture is of — people, objects, animals — and cuts it out with clean edges, hair included.', 'ace-step-1.5-turbo': 'ACE-Step\'s music model: a whole song, or a bed of background music, from a description — with words and a style if you give them.', 'stable-audio-3-small-sfx': 'Stability AI\'s sound-effect model: short sounds — a door, rain, a whoosh — from a few words.', 'moss_tts_nano': 'MOSS’s small speech model: it copies a voice from a few seconds of it, and then reads a text out.', 'index_tts2': 'bilibili’s IndexTTS2: natural Chinese and English, a voice copied with no reference text, and the finest control of emotion.', 'qwen3_tts': 'Alibaba’s Qwen3-TTS: reads a Chinese text out naturally.', 'voxtral_tts': 'Mistral’s Voxtral TTS: speech in several languages.', 'kugelaudio': 'KugelAudio’s open speech model: a text read out.', 'inflect_v2': 'Inflect’s small speech model: little to load, quick to answer.', 'cosyvoice3': 'FunAudioLLM’s CosyVoice3: a voice copied with no reference text, and good Chinese.', 'fish_audio': 'Fish Audio’s speech model: a voice copied with no reference text, close to the person it came from.' },
+      about: { 'whisper-small': 'OpenAI\'s speech recognition model, small size: good accuracy in about 100 languages, each word timed for subtitles.', 'whisper-large-v3-turbo': 'The most accurate Whisper: fewer mistakes in names and mixed languages, and steadier in Chinese, but larger and about as slow as real time.', 'birefnet-lite': 'Finds what a picture is of — people, objects, animals — and cuts it out with clean edges, hair included.', 'ace-step-1.5-turbo': 'ACE-Step\'s music model: a whole song, or a bed of background music, from a description — with words and a style if you give them.', 'ace-music-v1-flash': 'ACE Music (TimeDomain)\'s music model: a whole song from a description, with optional lyrics and a length. It runs on this computer; its weights are under the ACE Music Community License (hosting it as a service needs separate permission).', 'stable-audio-3-small-sfx': 'Stability AI\'s sound-effect model: short sounds — a door, rain, a whoosh — from a few words.', 'moss_tts_nano': 'MOSS’s small speech model: it copies a voice from a few seconds of it, and then reads a text out.', 'index_tts2': 'bilibili’s IndexTTS2: natural Chinese and English, a voice copied with no reference text, and the finest control of emotion.', 'qwen3_tts': 'Alibaba’s Qwen3-TTS: reads a Chinese text out naturally.', 'voxtral_tts': 'Mistral’s Voxtral TTS: speech in several languages.', 'kugelaudio': 'KugelAudio’s open speech model: a text read out.', 'inflect_v2': 'Inflect’s small speech model: little to load, quick to answer.', 'cosyvoice3': 'FunAudioLLM’s CosyVoice3: a voice copied with no reference text, and good Chinese.', 'fish_audio': 'Fish Audio’s speech model: a voice copied with no reference text, close to the person it came from.' },
       /* The model-folder block (ModelFolderSection, v04 batch) */
       rootDir: {
         title: 'Model folder',
@@ -3495,6 +3495,19 @@ export const en = {
         noFolder: 'No IndexTTS 2 folder found',
         port: 'Port {port}',
         license: 'Licence: bilibili Model Use License (IndexTTS 2); see LICENSE in its folder.',
+      },
+      /* ACE Music V1 Flash (a music service on this computer): its folder can be chosen here, the port is shown */
+      aceMusic: {
+        name: 'ACE Music V1 Flash (local service)',
+        state: { missing: 'Not found', stopped: 'Not started', loading: 'Loading', ready: 'Ready', failed: 'Failed' },
+        start: 'Start',
+        stop: 'Stop',
+        redetect: 'Check again',
+        pick: 'Choose folder',
+        noFolder: 'No ACE Music folder found',
+        port: 'Port {port}',
+        bootstrap: 'The first start fetches Python and torch over the network (about 2.2 GB) and takes several minutes.',
+        license: 'Weights: ACE Music v1 Flash Community License (a business over $500k a year must tell them in writing); code: Apache-2.0; hosting music generation as a service needs separate permission.',
       },
     },
     providers: {

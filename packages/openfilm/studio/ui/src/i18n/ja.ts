@@ -3333,7 +3333,7 @@ export const ja: Words = {
       count: '{n} 個インストール済み',
       facts: { kind: '用途', size: 'サイズ', memory: '実行時のメモリ', memoryValue: '約 {n} MB', license: 'ライセンス', where: '使われる場所' },
       where: { asr: '文字起こしと字幕（設定 → サービス → 文字起こし、エージェントは openfilm get asr）：何もアップロードしません。最近のコンピューターで Small は実時間の約 2.5 倍速です。', cutout: '画像の背景を取り除きます（エージェントは openfilm get cutout）：被写体を残し、残りを透明にします。', music: '映像のための音楽づくり（アセットの「音楽」、エージェントは openfilm get music）：音楽 1 秒につき約 4 秒かかります。', sfx: '映像のための効果音づくり（アセットの「効果音（ローカル）」、エージェントは openfilm get sfx）：1 つ数秒です。', tts: 'テキストを声で読む（アセットの「ボイス」、エージェントは openfilm get tts）：何もアップロードしません。', clon: '人の声のサンプルから自分のボイスを作る（アセットの「ボイス → ボイスクローン」）：3–30 秒の声を、このコンピューターに保管します。' },
-      about: { 'whisper-small': 'OpenAI の音声認識モデル（小サイズ）：約 100 言語で十分な精度、各単語に時刻が付くので字幕にそのまま使えます。', 'whisper-large-v3-turbo': '最も正確な Whisper：人名や言語の混在に強く、中国語も安定しますが、サイズが大きく速度はほぼ実時間です。', 'birefnet-lite': '画像の被写体（人・物・動物）を見つけ、髪の毛まできれいな輪郭で切り抜きます。', 'ace-step-1.5-turbo': 'ACE-Step の音楽モデル：ひとつの説明から 1 曲、または BGM をまるごと作ります。歌詞とスタイルを添えればさらに近づきます。', 'stable-audio-3-small-sfx': 'Stability AI の効果音モデル：いくつかの言葉から短い音（ドア、雨、風切り音）を作ります。', 'moss_tts_nano': 'MOSS の小型音声モデル：数秒の声のサンプルから声をコピーし、テキストを読み上げます。', 'index_tts2': 'bilibili の IndexTTS2：中国語と英語が自然で、参照テキストなしで声をコピーでき、感情の制御が最も細かいです。', 'qwen3_tts': 'Alibaba の Qwen3-TTS：中国語のテキストを自然に読み上げます。', 'voxtral_tts': 'Mistral の Voxtral TTS：複数言語の音声合成。', 'kugelaudio': 'KugelAudio のオープンな音声モデル：テキストを読み上げます。', 'inflect_v2': 'Inflect の小型音声モデル：読み込みが軽く、すぐ答えます。', 'cosyvoice3': 'FunAudioLLM の CosyVoice3：参照テキストなしで声をコピーし、中国語が得意です。', 'fish_audio': 'Fish Audio の音声モデル：参照テキストなしで声をコピーし、本人によく似ます。' },
+      about: { 'whisper-small': 'OpenAI の音声認識モデル（小サイズ）：約 100 言語で十分な精度、各単語に時刻が付くので字幕にそのまま使えます。', 'whisper-large-v3-turbo': '最も正確な Whisper：人名や言語の混在に強く、中国語も安定しますが、サイズが大きく速度はほぼ実時間です。', 'birefnet-lite': '画像の被写体（人・物・動物）を見つけ、髪の毛まできれいな輪郭で切り抜きます。', 'ace-step-1.5-turbo': 'ACE-Step の音楽モデル：ひとつの説明から 1 曲、または BGM をまるごと作ります。歌詞とスタイルを添えればさらに近づきます。', 'ace-music-v1-flash': 'ACE Music（TimeDomain）の音楽モデル：ひとつの説明から 1 曲を作り、歌詞と長さも指定できます。このマシン上で動きます。重みは ACE Music コミュニティライセンス（サービスとして公開するには別途許可が必要）。', 'stable-audio-3-small-sfx': 'Stability AI の効果音モデル：いくつかの言葉から短い音（ドア、雨、風切り音）を作ります。', 'moss_tts_nano': 'MOSS の小型音声モデル：数秒の声のサンプルから声をコピーし、テキストを読み上げます。', 'index_tts2': 'bilibili の IndexTTS2：中国語と英語が自然で、参照テキストなしで声をコピーでき、感情の制御が最も細かいです。', 'qwen3_tts': 'Alibaba の Qwen3-TTS：中国語のテキストを自然に読み上げます。', 'voxtral_tts': 'Mistral の Voxtral TTS：複数言語の音声合成。', 'kugelaudio': 'KugelAudio のオープンな音声モデル：テキストを読み上げます。', 'inflect_v2': 'Inflect の小型音声モデル：読み込みが軽く、すぐ答えます。', 'cosyvoice3': 'FunAudioLLM の CosyVoice3：参照テキストなしで声をコピーし、中国語が得意です。', 'fish_audio': 'Fish Audio の音声モデル：参照テキストなしで声をコピーし、本人によく似ます。' },
       /* モデルルートフォルダのブロック（ModelFolderSection、v04 バッチ） */
       rootDir: {
         title: 'モデルのルートフォルダ',
@@ -3380,6 +3380,19 @@ export const ja: Words = {
         noFolder: 'IndexTTS 2 のフォルダーが見つかりません',
         port: 'ポート {port}',
         license: 'ライセンス：bilibili モデル利用許諾（IndexTTS 2）。詳細はフォルダー内の LICENSE を参照。',
+      },
+      /* ACE Music V1 Flash（このマシン上の音楽サービス）：フォルダーはここで指定でき、ポートは表示のみ */
+      aceMusic: {
+        name: 'ACE Music V1 Flash（ローカルサービス）',
+        state: { missing: '見つかりません', stopped: '未起動', loading: '読み込み中', ready: '準備完了', failed: '失敗' },
+        start: '起動',
+        stop: '停止',
+        redetect: '再検出',
+        pick: 'フォルダーを指定',
+        noFolder: 'ACE Music のフォルダーが見つかりません',
+        port: 'ポート {port}',
+        bootstrap: '初回の起動では Python と torch をネットワークから取得するため（約 2.2 GB）、数分かかります。',
+        license: '重み：ACE Music v1 Flash コミュニティライセンス（年商 50 万ドル超は書面での通知が必要）。コード：Apache-2.0。音楽生成をサービスとして公開するには別途許可が必要です。',
       },
     },
     providers: {

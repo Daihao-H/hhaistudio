@@ -3448,7 +3448,7 @@ export const zhCN: Words = {
       count: '已安装 {n} 个',
       facts: { kind: '用途', size: '大小', memory: '运行时内存', memoryValue: '约 {n} MB', license: '许可证', where: '在哪里用' },
       where: { asr: '转写和字幕（设置 → 服务 → 语音转写，Agent 用 openfilm get asr）：不上传任何内容。Small 在较新的电脑上约为实时的 2.5 倍速。', cutout: '把图片的背景去掉（Agent 用 openfilm get cutout）：保留图片的主体，其余变透明。', music: '给影片做音乐（素材抽屉的「音乐」，Agent 用 openfilm get music）：每 1 秒音乐约要 4 秒时间。', sfx: '给影片做音效（素材抽屉的「音效」，Agent 用 openfilm get sfx）：每个只要几秒。', tts: '把文字读成语音（素材抽屉的「配音」，Agent 用 openfilm get tts）：内容不离开电脑。', clon: '用一段人声样本复刻出自己的音色（素材抽屉的「配音 → 音色复刻」）：样本 3–30 秒，音色存在本机。' },
-      about: { 'whisper-small': 'OpenAI 的语音识别模型（小号）：约 100 种语言准确率都不错，每个词都有时间，可直接做字幕。', 'whisper-large-v3-turbo': '最准的 Whisper：人名、中英混说更少出错，中文也更稳定；但体积更大，速度约等于实时。', 'birefnet-lite': '找出图片的主体（人、物、动物），干净地抠出来，头发边缘也能保留。', 'ace-step-1.5-turbo': 'ACE-Step 的音乐模型：一句描述就做出一整首歌或一段配乐，给了歌词和风格就更贴合。', 'stable-audio-3-small-sfx': 'Stability AI 的音效模型：几句话就做出一小段声音——关门、雨声、呼呼的风。', 'moss_tts_nano': 'MOSS 的小号语音模型：一段几秒的人声样本就能复刻音色，再把文字读出来。', 'index_tts2': 'bilibili 的 IndexTTS2：中英文合成自然，零样本复刻音色，情感控制最细。', 'qwen3_tts': '阿里 Qwen3-TTS：中文读得自然，把文字读成语音。', 'voxtral_tts': 'Mistral 的 Voxtral TTS：多语言的文字转语音。', 'kugelaudio': 'KugelAudio 的开放语音模型：把文字读成语音。', 'inflect_v2': 'Inflect 的小号语音模型：体量小、出得快。', 'cosyvoice3': 'FunAudioLLM 的 CosyVoice3：零样本复刻音色，中文表现好。', 'fish_audio': 'Fish Audio 的语音模型：零样本复刻音色，像本人的程度高。' },
+      about: { 'whisper-small': 'OpenAI 的语音识别模型（小号）：约 100 种语言准确率都不错，每个词都有时间，可直接做字幕。', 'whisper-large-v3-turbo': '最准的 Whisper：人名、中英混说更少出错，中文也更稳定；但体积更大，速度约等于实时。', 'birefnet-lite': '找出图片的主体（人、物、动物），干净地抠出来，头发边缘也能保留。', 'ace-step-1.5-turbo': 'ACE-Step 的音乐模型：一句描述就做出一整首歌或一段配乐，给了歌词和风格就更贴合。', 'ace-music-v1-flash': 'ACE Music（TimeDomain）的音乐模型：一句描述做出一整首歌，可带歌词与时长。在本机运行；权重是 ACE Music 社区许可（对外托管音乐生成服务须另行许可）。', 'stable-audio-3-small-sfx': 'Stability AI 的音效模型：几句话就做出一小段声音——关门、雨声、呼呼的风。', 'moss_tts_nano': 'MOSS 的小号语音模型：一段几秒的人声样本就能复刻音色，再把文字读出来。', 'index_tts2': 'bilibili 的 IndexTTS2：中英文合成自然，零样本复刻音色，情感控制最细。', 'qwen3_tts': '阿里 Qwen3-TTS：中文读得自然，把文字读成语音。', 'voxtral_tts': 'Mistral 的 Voxtral TTS：多语言的文字转语音。', 'kugelaudio': 'KugelAudio 的开放语音模型：把文字读成语音。', 'inflect_v2': 'Inflect 的小号语音模型：体量小、出得快。', 'cosyvoice3': 'FunAudioLLM 的 CosyVoice3：零样本复刻音色，中文表现好。', 'fish_audio': 'Fish Audio 的语音模型：零样本复刻音色，像本人的程度高。' },
       /* 模型根目录区块（ModelFolderSection，v04 批次） */
       rootDir: {
         title: '模型根目录',
@@ -3495,6 +3495,19 @@ export const zhCN: Words = {
         noFolder: '没有找到 IndexTTS 2 目录',
         port: '端口 {port}',
         license: '许可：bilibili 模型使用许可（IndexTTS 2）；见其目录内的 LICENSE。',
+      },
+      /* ACE Music V1 Flash（本机的音乐服务）：目录可以在这里指定，端口只展示 */
+      aceMusic: {
+        name: 'ACE Music V1 Flash（本机服务）',
+        state: { missing: '未找到', stopped: '未启动', loading: '加载中', ready: '就绪', failed: '失败' },
+        start: '启动',
+        stop: '停止',
+        redetect: '重新检测',
+        pick: '指定目录',
+        noFolder: '没有找到 ACE Music 目录',
+        port: '端口 {port}',
+        bootstrap: '首次启动要联网自举 Python 与 torch（约 2.2 GB），需要几分钟。',
+        license: '权重：ACE Music v1 Flash 社区许可（年收入超 50 万美元须书面告知）；代码 Apache-2.0；对外托管音乐生成服务须另行许可。',
       },
     },
     providers: {

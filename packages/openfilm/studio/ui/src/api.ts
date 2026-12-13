@@ -208,6 +208,21 @@ export interface IndexTtsStatus {
   error?: string;
   license: string;
 }
+/** ACE Music V1 Flash 的状态（studio/server/ace-music.mjs 的 GET /api/ace-music/status）：目录、运行/就绪、就绪阶段、端口与原因。 */
+export interface AceMusicStatus {
+  folder: string;
+  configured: boolean;
+  running: boolean;
+  ready: boolean;
+  loading: boolean;
+  progress: number | null;
+  message: string;
+  port: number;
+  /** ready | warming | failed | cold | unknown */
+  readiness: string;
+  error?: string;
+  license: string;
+}
 /** MOSS-Image 的 ComfyUI 服务（studio/server/moss.mjs）：在哪、有没有起来、三个权重在不在。 */
 export interface MossStatus {
   folder: string;
@@ -582,6 +597,14 @@ export const api = {
   indexttsStop: () => call<{ ok: true; stopped: boolean; status: IndexTtsStatus }>('local-indextts/stop', { method: 'POST', json: {} }),
   /** 指定它的目录（校验 server.py 与 start_server.bat） */
   indexttsSetFolder: (path: string) => call<IndexTtsStatus>('local-indextts/folder', { method: 'PUT', json: { path } }),
+  /** ACE Music V1 Flash（本机服务，server/ace-music.mjs）：它在哪、是否运行/就绪、端口 */
+  aceMusicStatus: () => call<AceMusicStatus>('ace-music/status'),
+  /** 启动它（服务没起就起，等 readiness=ready，最长 20 分钟：首次要联网自举约 2.2 GB） */
+  aceMusicStart: () => call<AceMusicStatus & { ok: true }>('ace-music/start', { method: 'POST', json: {} }),
+  /** 停掉 Studio 自己启动的那一个（走它的 /api/shutdown；别人启动的不动） */
+  aceMusicStop: () => call<{ ok: true; stopped: boolean; status: AceMusicStatus }>('ace-music/stop', { method: 'POST', json: {} }),
+  /** 指定它的目录（校验 acemusic-windows-amd64\acemusic.exe 与 models） */
+  aceMusicSetFolder: (path: string) => call<AceMusicStatus>('ace-music/folder', { method: 'PUT', json: { path } }),
   /** MOSS-Image 的 ComfyUI（studio/server/moss.mjs）：状态、启动、停止、指定 ComfyUI 与权重文件夹 */
   mossStatus: () => call<MossStatus>('local-image/status'),
   mossStart: () => call<MossStatus & { ok: true }>('local-image/start', { method: 'POST', json: {} }),
