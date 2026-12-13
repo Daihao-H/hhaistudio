@@ -10,7 +10,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import {
-  ACE_MUSIC_ID, DEFAULT_PORT, FALLBACK_PORT, buildSessionBody, durationFromEvents,
+  ACE_MUSIC_ID, DEFAULT_PORT, FALLBACK_PORT, SERVICE_BACKEND_ARGS, SERVICE_ENV, buildSessionBody, durationFromEvents,
   portOfServiceJson, portsToTry, readinessError, runArgs, serviceStartArgs,
 } from './ace-music.mjs';
 import { LocalError } from '../../src/local-errors.mjs';
@@ -22,11 +22,12 @@ test('the model id and the service’s two ports are the ones the provider and t
 });
 
 test('the session body carries the caption and only the options the first version uses', () => {
-  assert.deepEqual(buildSessionBody('calm solo piano', {}), { caption: 'calm solo piano' });
+  /* abc is always said, false unless asked for: the service's default costs about a minute a song */
+  assert.deepEqual(buildSessionBody('calm solo piano', {}), { caption: 'calm solo piano', abc: false });
   assert.deepEqual(buildSessionBody('  jazz duet  ', { lyrics: '[Verse]\nhello', duration: 30, seed: 7 }),
-    { caption: 'jazz duet', lyrics: '[Verse]\nhello', duration: 30, seed: 7 });
+    { caption: 'jazz duet', lyrics: '[Verse]\nhello', duration: 30, seed: 7, abc: false });
   /* an empty lyrics box is pure music: the field is left out, not sent as "" */
-  assert.deepEqual(buildSessionBody('lofi', { lyrics: '   ' }), { caption: 'lofi' });
+  assert.deepEqual(buildSessionBody('lofi', { lyrics: '   ' }), { caption: 'lofi', abc: false });
   /* duration is clamped to the service’s own 0.08–600 s */
   assert.equal(buildSessionBody('x', { duration: 1000 }).duration, 600);
   assert.equal(buildSessionBody('x', { duration: 0.01 }).duration, 0.08);
@@ -37,6 +38,9 @@ test('the session body carries the caption and only the options the first versio
   assert.equal(buildSessionBody('x', { seed: -1 }).seed, -1);
   assert.equal(buildSessionBody('x', { abc: true, music: false }).abc, true);
   assert.equal(buildSessionBody('x', { abc: true, music: false }).music, false);
+  /* anything that is not a real "yes" is the cheap path: false, not left for the service's own default */
+  assert.equal(buildSessionBody('x', { abc: 'yes' }).abc, false);
+  assert.equal(buildSessionBody('x', {}).abc, false);
   /* no caption is a bad request, said with what to do */
   assert.throws(() => buildSessionBody('   ', {}), (e) => e instanceof LocalError && e.code === 'bad-request');
 });
@@ -85,6 +89,16 @@ test('the two fallback commands are assembled from the CLI’s own words', () =>
   assert.equal(start[start.indexOf('--models') + 1], join('D:\\ACE-Music-V1-Flash', 'models'));
   assert.equal(start[start.indexOf('--out') + 1], 'C:\\data\\acemusic');
   assert.ok(start.includes('--json'));
+  /* 实测的后端：pytorch + transformers，两半都在显卡上（vLLM/int8 那一版要另下 232 MB wheel，本轮不做） */
+  for (const [flag, value] of [['--backend', 'pytorch'], ['--lm-backend', 'transformers'], ['--lm-device', 'cuda'], ['--audio-device', 'cuda']]) {
+    assert.equal(start[start.indexOf(flag) + 1], value, flag);
+  }
+  assert.deepEqual(SERVICE_BACKEND_ARGS, ['--backend', 'pytorch', '--lm-backend', 'transformers', '--lm-device', 'cuda', '--audio-device', 'cuda']);
+  /* 这台机器上 --staged 会让 worker 秒崩（退出码 5），所以永远不传；输出走 Studio 自己的日志，不再 --quiet */
+  assert.equal(start.includes('--staged'), false, 'never staged');
+  assert.equal(start.includes('--quiet'), false, 'its words are worth keeping in the log');
+  /* 手搭的运行时不被改写；12 GB 显卡走低显存档 */
+  assert.deepEqual(SERVICE_ENV, { ACEMUSIC_AUTO_CONFIG: '0', ACEMUSIC_LOW_VRAM: '1' });
 
   const run = runArgs('calm solo piano', { duration: 30, seed: 7, lyrics: '[Verse]\nhi' }, 'C:\\out\\song.flac');
   assert.deepEqual(run.slice(0, 2), ['run', 'calm solo piano']);

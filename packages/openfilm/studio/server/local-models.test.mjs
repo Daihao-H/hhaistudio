@@ -38,8 +38,14 @@ before(async () => {
      folder, so that this test says the same thing on a computer that has none and on one that has them */
   process.env.HHAI_SFX_WEIGHTS = mkdtempSync(join(tmpdir(), 'local-models-weights-'));
   /* v04 权重链把 prefs 的模型根目录追加在链尾（src/local-weights.mjs）：也指到同一个空目录，
-     让模型清单在任何机器上都一样（不读到本机真实的模型根目录与其内容） */
-  writeFileSync(join(process.env.OPENFILM_HOME, 'prefs.json'), JSON.stringify({ modelRoot: process.env.HHAI_SFX_WEIGHTS, modelFolders: [] }));
+     让模型清单在任何机器上都一样（不读到本机真实的模型根目录与其内容）。
+     ACE Music V1 Flash 是一个「文件夹即服务」的引擎（studio/server/ace-music.mjs）：本机真装了它时，
+     music 一栏会只剩它一个候选，测试里的音乐生成就会去起那个服务。指到一个空文件夹 —— prefs 里明确给过的
+     文件夹不会回退到别处 —— 于是这台机器有没有装 ACE Music，这个文件说的都是同一件事。 */
+  writeFileSync(join(process.env.OPENFILM_HOME, 'prefs.json'), JSON.stringify({
+    modelRoot: process.env.HHAI_SFX_WEIGHTS, modelFolders: [],
+    aceMusicDir: mkdtempSync(join(tmpdir(), 'local-models-no-ace-music-')),
+  }));
   const { localModelsRoute } = await import('./local-models.mjs');
   const { json } = await import('./http.mjs');
   api = createServer((req, res) => {

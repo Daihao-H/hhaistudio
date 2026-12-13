@@ -18,9 +18,18 @@
  *
  * Two things bite a first run here, and both are said plainly rather than retried in the dark:
  *   · A first `service start` bootstraps Python and torch (about 2.2 GB, one of them from GitHub Releases); with no such
- *     network it never reaches `ready`, so the timeout says what it was waiting for.
+ *     network it never reaches `ready`, so the timeout says what it was waiting for. Measured on this build: a cold start
+ *     (model loaded from cold) reaches ready in 432 s, a warm one in 119 s — the 1200 s budget covers both.
  *   · `readiness != ready` answers `POST /api/sessions` with **503**: that is "not ready yet", never "your request is
  *     wrong", so it is a LocalError of its own kind.
+ *
+ * And two things the measurement settled, so that nothing here has to learn them again:
+ *   · `--staged` is never passed to `service start`: it unloads the LM and reloads a worker that dies at once (exit 5).
+ *   · `POST /api/sessions` always says `abc: false` unless ABC was asked for: the service's own default costs ~58 s a song.
+ *
+ * The runtime under `%LOCALAPPDATA%\acemusic\runtime` may have been built by hand on this machine (a borrowed system
+ * torch with a ready mark): nothing here deletes or rebuilds it, and `ACEMUSIC_AUTO_CONFIG=0` keeps the service itself
+ * from rewriting it.
  *
  * Nothing is spawned inside this module's load: the computer it runs on may have no ACE Music at all, and Studio's own
  * server must start the same with or without it.
@@ -314,13 +323,27 @@ function mustFolder() {
   return { folder, exe: aceMusicExe(folder) };
 }
 
+/** The backend flags of `serviceStartArgs`, kept apart so a test can say what they are. @type {string[]} */
+export const SERVICE_BACKEND_ARGS = ['--backend', 'pytorch', '--lm-backend', 'transformers', '--lm-device', 'cuda', '--audio-device', 'cuda'];
+
 /**
- * The command that starts the service, as the CLI's own words (docs/API.md, `acemusic service start --help`).
+ * The environment the service is started with: no auto-config (it would rewrite a runtime that may have been built by
+ * hand), and the low-VRAM profile the 12 GB card of this build needs.
+ */
+export const SERVICE_ENV = { ACEMUSIC_AUTO_CONFIG: '0', ACEMUSIC_LOW_VRAM: '1' };
+
+/**
+ * The command that starts the service, as the CLI's own words (docs/API.md, `acemusic service start --help`), with the
+ * backend this build was measured on: `--backend pytorch --lm-backend transformers` (the vLLM / int8 one needs another
+ * 232 MB wheel and is not this round), both halves on the GPU.
+ *
+ * `--staged` is never passed: on this machine it unloads the LM to reload a worker and that worker dies at once (exit
+ * code 5), so the song simply fails. The default streaming path is the one that works.
  * @param {string} folder @param {string} outDir
  * @returns {string[]}
  */
 export function serviceStartArgs(folder, outDir) {
-  return ['service', 'start', '--models', join(folder, 'models'), '--out', outDir, '--json', '--quiet'];
+  return ['service', 'start', '--models', join(folder, 'models'), '--out', outDir, ...SERVICE_BACKEND_ARGS, '--json'];
 }
 
 /**
@@ -358,6 +381,8 @@ function spawnSidecar(folder, exe) {
   try {
     child = spawn(exe, serviceStartArgs(folder, out), {
       cwd: folder,
+      /* a runtime built by hand is not rewritten, and the 12 GB card runs in its low-VRAM profile (SERVICE_ENV) */
+      env: { ...process.env, ...SERVICE_ENV },
       windowsHide: true,
       detached: true,
       stdio: fd >= 0 ? ['ignore', fd, fd] : 'ignore',
@@ -490,7 +515,9 @@ export function buildSessionBody(caption, opts = {}) {
   if (Number.isFinite(duration) && duration > 0) body.duration = Math.min(600, Math.max(0.08, duration));
   const seed = Number(opts.seed);
   if (Number.isInteger(seed)) body.seed = seed;
-  if (typeof opts.abc === 'boolean') body.abc = opts.abc;
+  /* 服务端的 abc 默认是 true：生成前会先花约 58 秒做一遍 ABC 谱（实测 abc:true 一条约 114 秒，abc:false 约 26 秒）。
+     面板没有要 ABC / 乐谱时一律显式发 false；真的选了才发 true。 */
+  body.abc = opts.abc === true;
   if (typeof opts.music === 'boolean') body.music = opts.music;
   return body;
 }
