@@ -28,7 +28,7 @@ import { beginCutout, endCutout, reportCutout } from '../../../src/cutout-progre
 import { beginTask, endTask, reportTask } from '../../../src/task-progress.mjs';
 import { breezeEngine } from '../breeze.mjs';
 import { INDEXXTS_ID, indexttsEngine } from '../indextts.mjs';
-import { ACE_MUSIC_ID, aceMusicEngine, aceMusicFound, generate as generateAceMusic } from '../ace-music.mjs';
+import { ACE_MUSIC_ID, aceMusicEngine, aceMusicFound, coverSong, generate as generateAceMusic, landSong, retakeSong } from '../ace-music.mjs';
 import { generateImage, mossReadyNow, generateVideo, videoReadyNow, videoBaseReady, videoAccelReady } from '../moss.mjs';
 import { snapFrames, sizeOk, longSideSize, sizeForFrames, FRAME_PIXEL_BUDGET, SAFE_MAX_FRAMES, MAX_FRAMES, MAX_VIDEO_STEPS, VIDEO_ACCELS, VIDEO_LONG_SIDES, frameCapFor, videoRecipe, CONTEXT_WINDOW_FRAMES, CONTEXT_WINDOW_OVERLAP } from '../../../src/local-video-engines.mjs';
 import { currentProfile } from '../performance.mjs';
@@ -456,28 +456,55 @@ export default {
       if (verb === 'music' && model.id === ACE_MUSIC_ID) {
         /* ACE Music V1 Flash is a service of its own (ace-music.mjs): the sidecar starts it, waits for readiness, polls
            its session events, and hands back one flac. The flac is turned into the wav the rest of Studio plays, and
-           lands in the project exactly as the audio.cpp music does (`landing` + `wavSeconds`). */
-        const prompt = needed(args, 'prompt');
+           lands in the project exactly as the audio.cpp music does (`landing` + `wavSeconds`). Three routes share this
+           branch (§3.4): a song id with keep-seconds continues that song (`retakeSong`), a song id without covers it
+           in a new style (`coverSong` — the song structure follows the source's score, so bpm and friends are not
+           given again), and neither makes a new song (`generate`) — all of them land the same wav, and all of them
+           write the landed name back into the sidecar's record, or the song could never be found again by the name
+           the person plays. */
+        const sourceSong = String(args['source-song'] ?? '').trim();
+        const keepSeconds = number(args['keep-seconds']);
+        const retake = Boolean(sourceSong) && keepSeconds !== null;
+        const prompt = retake ? String(args.prompt ?? '') : needed(args, 'prompt');
         const sec = number(args.sec);
         const path = landing('audio/music', args.out, 'wav');
         const flac = join(tmp, 'ace-music.flac');
         const wav = join(tmp, 'ace-music.wav');
         const taskId = typeof args.taskId === 'string' ? args.taskId : '';
+        const seed = number(args.seed) ?? undefined;
+        /* 计划级参数与「留乐谱」：只有 generate 这条路带（retake 接原文续写，cover 跟着源歌的乐谱走）；
+           args 都是 checkArgs 校验过的字符串，这里翻回侧车要的类型 */
+        const plan = {
+          bpm: number(args.bpm) ?? undefined,
+          keyscale: typeof args.keyscale === 'string' && args.keyscale.trim() ? args.keyscale.trim() : undefined,
+          timesignature: number(args.timesignature) ?? undefined,
+          abc: args['leave-score'] === true || args['leave-score'] === 'true',
+        };
         ctx.say(`Generating music on this computer with ${model.name}…`);
         beginTask(taskId, 'analyse');
         let made;
         try {
-          made = await generateAceMusic(prompt, {
-            lyrics: args.lyrics,
-            duration: sec === null ? undefined : sec,
-            /* 硬上限与目标是两件事：ACE 收 max_duration，audio.cpp 那条路没有这个 flag（上面 asked 也不会给它） */
-            maxDuration: number(args['max-duration']) ?? undefined,
-            seed: number(args.seed) ?? undefined,
-            out: flac,
-          }, (ratio, note) => {
+          const onProgress = (/** @type {number} */ ratio, /** @type {string | undefined} */ note) => {
             reportTask(taskId, 'analyse', ratio * 100);
             if (note) ctx.say(`${model.name}: ${note}`);
-          }, ctx.signal);
+          };
+          made = retake
+            ? await retakeSong(sourceSong, { seconds: keepSeconds, seed, out: flac, onProgress, signal: ctx.signal })
+            : sourceSong
+              ? await coverSong({
+                  sourceId: sourceSong, caption: prompt,
+                  lyrics: args.lyrics, duration: sec === null ? undefined : sec, seed,
+                  out: flac, onProgress, signal: ctx.signal,
+                })
+              : await generateAceMusic(prompt, {
+                  lyrics: args.lyrics,
+                  duration: sec === null ? undefined : sec,
+                  /* 硬上限与目标是两件事：ACE 收 max_duration，audio.cpp 那条路没有这个 flag（上面 asked 也不会给它） */
+                  maxDuration: number(args['max-duration']) ?? undefined,
+                  seed,
+                  ...plan,
+                  out: flac,
+                }, onProgress, ctx.signal);
         } finally {
           endTask(taskId);
         }
@@ -485,9 +512,12 @@ export default {
         const bytes = new Uint8Array(await readFile(wav));
         /* what it plays is what the file says; a wav that cannot be measured falls back to the service's own length */
         const dur = wavSeconds(bytes) ?? made.duration ?? (sec === null ? null : round(sec));
+        /* 反查靠落地文件名（ace-music.mjs `songIdForPath` 的 landed 优先）：不回写，这首歌按名字就永远查不到编号。
+           三条路一样回写（generate / retake / cover 各有自己的编号）；回写失败不碍事，歌还在项目里。 */
+        if (made.id) landSong(made.id, path);
         return {
           files: [{ path, bytes }],
-          index: [{ src: path, kind: 'audio', ...(dur === null ? {} : { dur }), from: { mode: 'generate', prompt, provider: 'local', model: model.id } }],
+          index: [{ src: path, kind: 'audio', ...(dur === null ? {} : { dur }), from: { mode: 'generate', prompt, provider: 'local', model: model.id, ...(made.id ? { aceSongId: made.id } : {}) } }],
           /* 留住 ACE 的 song id：下一步的 retake / cover（风格延长、复刻）要拿它建 session。侧车也落了一份可查记录。 */
           receipt: { provider: 'local', model: model.id, src: path, dur, prompt, bytes: bytes.length,
             ...(made.id ? { aceSongId: made.id } : {}) },

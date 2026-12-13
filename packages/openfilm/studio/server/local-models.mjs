@@ -27,6 +27,7 @@
  * about it; the engine's own words stay in the log (~/.hhai-studio/logs/local-models.log).
  */
 import { execFile } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, dirname, extname, isAbsolute, join, resolve } from 'node:path';
@@ -51,7 +52,7 @@ import { voiceModels } from '../../src/local-engines.mjs';
 import { selfCheck } from './selfcheck.mjs';
 import { BREEZE_ID, LICENSE as BREEZE_LICENSE, breezeEngine, breezeFound, breezeSpeech, ensureBreeze } from './breeze.mjs';
 import { INDEXXTS_ID, indexttsEngine, ensureIndextts } from './indextts.mjs';
-import { ACE_MUSIC_ID, aceMusicEngine, aceMusicFound } from './ace-music.mjs';
+import { ACE_MUSIC_ID, aceMusicEngine, aceMusicFound, songRecordPath } from './ace-music.mjs';
 import { EXTEND_MAX, EXTEND_SECONDS, isLoaded, limitFor, limitForModel, loadedKey } from '../../src/local-limits.mjs';
 import { checkSample, saveVoice, voiceSamplePath, wavSeconds } from '../../src/local-voices.mjs';
 import { prepareSample, SAMPLE_RULES } from '../../src/audio-sample.mjs';
@@ -219,6 +220,64 @@ export function askedMaxDuration(body) {
   const n = Number(raw);
   if (!Number.isFinite(n) || n < 3 || n > 600) throw new HttpError(400, 'maxSeconds: a number of seconds from 3 to 600');
   return Math.round(n);
+}
+
+/**
+ * The ACE Music extras a music request asked for（§3.2）：计划级参数（bpm / keyscale / timesignature）、「留乐谱」、
+ * 续写或复刻要跟的源歌编号，和续写保留的秒数。数错了在这里就说清，不留给侧车十分钟之后才拒。
+ * 没给的字段是 null / 空串 —— 不给就不透传，而不是替用户挑一个默认值。
+ * @param {Record<string, unknown>} body
+ * @returns {{ bpm: number | null, keyscale: string, timesignature: number | null, leaveScore: boolean, sourceSong: string, keepSeconds: number | null }}
+ */
+export function askedAceMusic(body) {
+  const whole = (/** @type {unknown} */ raw, /** @type {string} */ name, /** @type {number} */ lo, /** @type {number} */ hi) => {
+    if (raw === undefined || raw === null || raw === '') return null;
+    const n = Number(raw);
+    if (!Number.isFinite(n) || n < lo || n > hi) throw new HttpError(400, `${name}: a whole number from ${lo} to ${hi}`);
+    return Math.round(n);
+  };
+  const bpm = whole(body?.bpm, 'bpm', 20, 300);
+  const timesignature = whole(body?.timesignature, 'timesignature', 1, 12);
+  const keepSeconds = whole(body?.keepSeconds, 'keepSeconds', 1, 600);
+  const keyscale = typeof body?.keyscale === 'string' ? body.keyscale.trim() : '';
+  const sourceSong = typeof body?.sourceSong === 'string' ? body.sourceSong.trim() : '';
+  /* 源歌是 ACE Music 给的会话编号（32 位小写 hex）：不是这样的串根本到不了侧车，在这里就说清缺的是什么 */
+  if (sourceSong && !/^[A-Za-z0-9_-]{4,64}$/.test(sourceSong)) {
+    throw new HttpError(400, 'sourceSong: the song id ACE Music gave (letters, digits, - or _).');
+  }
+  return { bpm, keyscale, timesignature, leaveScore: body?.leaveScore === true, sourceSong, keepSeconds };
+}
+
+/**
+ * The receipt a provider run printed as the last JSON line of its own output (`get` says exactly one at the very
+ * end): its top-level `{` is the only `{` that starts a line without indentation in `text`, so it is found from the
+ * back. It carries `aceSongId` when ACE Music made the music. Nothing there, or JSON that does not parse, is null —
+ * a receipt we cannot read never turns a song that already landed into a failure（X8）.
+ * @param {string} text
+ * @returns {Record<string, unknown> | null}
+ */
+export function tailReceiptOf(text) {
+  const said = typeof text === 'string' ? text : '';
+  const at = said.lastIndexOf('\n{');
+  if (at < 0) return null;
+  try {
+    const out = /** @type {unknown} */ (JSON.parse(said.slice(at + 1)));
+    return out && typeof out === 'object' && !Array.isArray(out) ? /** @type {Record<string, unknown>} */ (out) : null;
+  } catch { return null; }
+}
+
+/**
+ * Whether the sidecar's record for this ACE song says the song carries its own score (abc): `true` / `false` from
+ * the record, or null when there is no record or it says nothing — a record we cannot read never turns a song that
+ * already landed into a failure.
+ * @param {string} songId
+ * @returns {boolean | null}
+ */
+export function songHasScoreOf(songId) {
+  try {
+    const said = /** @type {{ hasScore?: unknown }} */ (JSON.parse(readFileSync(songRecordPath(songId), 'utf8')));
+    return typeof said?.hasScore === 'boolean' ? said.hasScore : null;
+  } catch { return null; }
 }
 
 /** A name of its own for a run: `task-20261117-142530-a1b2`. */
@@ -452,6 +511,8 @@ async function generateRoute(req, res) {
   const takes = (/** @type {string} */ flag) => flag in VERBS[verb].options;
   /* 时长上限：只有声明了这个 flag 的 verb（现在只有 music）才透传；非音乐 verb 传了也当没看见 */
   const maxSeconds = verb === 'music' ? askedMaxDuration(body) : null;
+  /* ACE Music 计划级参数与续写/复刻的源歌（§3.2）：校验在 askedAceMusic 里做完；只有 music 才读 */
+  const ace = verb === 'music' ? askedAceMusic(body) : null;
   /* instrumental (music only): lyrics stay out of asked — yue2 needs an empty lyrics option for instrumental
      (see src/local-audio.mjs) */
   const instrumental = verb === 'music' && body?.instrumental === true && takes('instrumental');
@@ -472,6 +533,14 @@ async function generateRoute(req, res) {
       ? { steps: String(Math.min(64, Math.round(stepsNum))) } : {}),
     ...(instrumental ? { instrumental: true } : {}),
     ...(mode !== 'generate' ? { mode } : {}),
+    /* ACE Music 的计划级参数与源歌：校验过的值透传给 checkArgs（数字 → 字符串，先例同上）；
+       声明了 flag 的 verb 才带 —— checkArgs 会把未声明的 flag 拒掉，这里守一遍免得白跑 */
+    ...(ace && ace.bpm !== null && takes('bpm') ? { bpm: String(ace.bpm) } : {}),
+    ...(ace?.keyscale && takes('keyscale') ? { keyscale: ace.keyscale } : {}),
+    ...(ace && ace.timesignature !== null && takes('timesignature') ? { timesignature: String(ace.timesignature) } : {}),
+    ...(ace?.leaveScore && takes('leave-score') ? { 'leave-score': 'true' } : {}),
+    ...(ace?.sourceSong && takes('source-song') ? { 'source-song': ace.sourceSong } : {}),
+    ...(ace && ace.keepSeconds !== null && takes('keep-seconds') ? { 'keep-seconds': String(ace.keepSeconds) } : {}),
   };
   /* 文件夹模型（scan: 前缀，v04 §4.4.3）：开跑前先验权重还在、家族在白名单 —— 不在了就在这里说清（424），
      而不是让引擎开跑之后才失败；family/weights 由 providers/local.mjs 注入 extra 透传给 local-run。 */
@@ -527,7 +596,19 @@ async function generateRoute(req, res) {
       let saved = null;
       try { saved = await saveFile(root, path, { into: 'saved/generated' }); } catch { /* Saved is not the film: it stays in the project */ }
       logRun({ task, verb, ok: true, ms: Date.now() - started, path, params: { prompt: prompt.slice(0, 80), seconds, mode } });
-      finish(task, { state: 'done', result: { ok: true, taskId: task, path, ...(saved ? { saved } : {}), text, durationMs: Date.now() - started, route, ...(warnings.length ? { warnings } : {}) } });
+      /* ACE Music 的歌编号在 provider 自己说的话（text）尾部的 receipt JSON 里（providers/local.mjs 印的最后一行）。
+         读不出来 —— receipt 缺失或 JSON 坏了 —— 就不带编号，但歌已经落地，绝不让一次成功的生成变成失败（X8）。
+         songHasScore 从侧车的歌记录里读，读不到同样不带。 */
+      const receipt = tailReceiptOf(text);
+      const aceSongId = typeof receipt?.aceSongId === 'string' ? receipt.aceSongId : '';
+      /** @type {Record<string, unknown>} */
+      const result = { ok: true, taskId: task, path, ...(saved ? { saved } : {}), text, durationMs: Date.now() - started, route, ...(warnings.length ? { warnings } : {}) };
+      if (aceSongId) {
+        result.aceSongId = aceSongId;
+        const hasScore = songHasScoreOf(aceSongId);
+        if (hasScore !== null) result.songHasScore = hasScore;
+      }
+      finish(task, { state: 'done', result });
     } catch (e) {
       if (timedOut) {
         const err = new LocalError('timeout', `这次超过 ${Math.round(limit / 60)} 分钟还没跑完，已经停下。`, '第一次加载模型最慢：还愿意等的话，运行中点「继续等待」（每次 +10 分钟，最多两次）。');

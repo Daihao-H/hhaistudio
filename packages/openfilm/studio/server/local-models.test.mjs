@@ -477,3 +477,65 @@ test('maxSeconds 是 3–600 的上限，坏数字当场 400；stamp 同一分�
   assert.match(source, /'max-duration': String\(maxSeconds\)/);
   assert.match(source, /maxSeconds !== null && takes\('max-duration'\)/);
 });
+
+/* ── ACE Music 计划级参数与源歌通道（§3.2）：校验在进 asked 之前做完；receipt 尾部 JSON 读不出编号不碍事（X8） ── */
+
+test('askedAceMusic 六项进 asked 前校验，坏数字当场 400；tailReceiptOf 只认尾部顶格的 receipt JSON', async () => {
+  const { askedAceMusic, tailReceiptOf } = await import('./local-models.mjs');
+  /* 什么都不给：六项全是「没有」——不给就不透传，不替用户挑默认值 */
+  assert.deepEqual(askedAceMusic({}),
+    { bpm: null, keyscale: '', timesignature: null, leaveScore: false, sourceSong: '', keepSeconds: null });
+  /* 网络层给的是字符串/布尔：数字收字符串，keyscale 收字符串并去空白 */
+  assert.deepEqual(
+    askedAceMusic({ bpm: '96', keyscale: ' C major ', timesignature: '6', leaveScore: true,
+      sourceSong: 'a'.repeat(32), keepSeconds: '45' }),
+    { bpm: 96, keyscale: 'C major', timesignature: 6, leaveScore: true, sourceSong: 'a'.repeat(32), keepSeconds: 45 });
+  /* 边界外的当场 400，说清是谁错了 */
+  assert.throws(() => askedAceMusic({ bpm: 19 }), /from 20 to 300/);
+  assert.throws(() => askedAceMusic({ bpm: 301 }), /from 20 to 300/);
+  assert.throws(() => askedAceMusic({ timesignature: 13 }), /from 1 to 12/);
+  assert.throws(() => askedAceMusic({ keepSeconds: 0 }), /from 1 to 600/);
+  assert.throws(() => askedAceMusic({ keepSeconds: 601 }), /from 1 to 600/);
+  assert.throws(() => askedAceMusic({ sourceSong: '../etc/passwd' }), /sourceSong/, '源歌是 ACE 给的编号，不是路径');
+  /* receipt 是 provider 印的最后一行：顶层 { 顶格（行首无缩进），从后往前找，坏了返回 null 绝不抛 */
+  const line = '\n[get] writing the music…\n{"provider":"local","model":"ace-music-v1-flash","aceSongId":"abc123"}';
+  assert.deepEqual(tailReceiptOf(line), { provider: 'local', model: 'ace-music-v1-flash', aceSongId: 'abc123' });
+  assert.equal(tailReceiptOf('no json at all'), null);
+  assert.equal(tailReceiptOf('\nnot json {oops'), null);
+  assert.equal(tailReceiptOf('\n[1,2,3]'), null, '尾部不是对象也不算 receipt');
+  assert.equal(tailReceiptOf(''), null);
+  assert.equal(tailReceiptOf(/** @type {string} */ (/** @type {unknown} */ (null))), null, 'text 不是字符串也一样安静');
+});
+
+test('songHasScoreOf 从侧车歌记录里读 hasScore；没记录、坏了、没这字段都不抛，答 null', async () => {
+  const { songHasScoreOf } = await import('./local-models.mjs');
+  const { songRecordPath } = await import('./ace-music.mjs');
+  const { mkdirSync, writeFileSync, rmSync } = await import('node:fs');
+  const id = `songhasscore-${Date.now().toString(16)}`;
+  const record = songRecordPath(id);
+  assert.equal(songHasScoreOf(id), null, '记录还没有：null，不抛');
+  try {
+    mkdirSync(record.slice(0, record.lastIndexOf(sep)), { recursive: true });
+    writeFileSync(record, JSON.stringify({ id, hasScore: true }));
+    assert.equal(songHasScoreOf(id), true);
+    writeFileSync(record, JSON.stringify({ id }));
+    assert.equal(songHasScoreOf(id), null, '记录里没说 hasScore：null');
+    writeFileSync(record, 'not json at all');
+    assert.equal(songHasScoreOf(id), null, '记录坏了：null，绝不把成功的生成变成失败');
+  } finally {
+    rmSync(record, { force: true });
+  }
+});
+
+/* 六项都要真的进 asked，且只有声明了 flag 的 verb 才透传（checkArgs 会拒未声明的 flag，这里守在前面） */
+test('ACE 六项进 asked 的通道在源码里，flag 声明与透传一一对应', async () => {
+  const source = readFileSync(new URL('./local-models.mjs', import.meta.url), 'utf8');
+  for (const [flag, asked] of [
+    ["bpm", "bpm: String(ace.bpm)"], ["keyscale", "keyscale: ace.keyscale"],
+    ["timesignature", "timesignature: String(ace.timesignature)"], ["leave-score", "'leave-score': 'true'"],
+    ["source-song", "'source-song': ace.sourceSong"], ["keep-seconds", "'keep-seconds': String(ace.keepSeconds)"],
+  ]) {
+    assert.match(source, new RegExp(`${asked.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`), `--${flag} 要进 asked`);
+    assert.match(source, new RegExp(`takes\\('${flag}'\\)`), `--${flag} 要被 takes() 守着`);
+  }
+});

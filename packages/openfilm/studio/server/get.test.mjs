@@ -122,6 +122,27 @@ test('music takes --max-duration as a ceiling, kept apart from the --sec target'
   await assert.rejects(checkArgs(root, 'sfx', { out: 'hit', prompt: 'tap', 'max-duration': '90' }), /sfx has no --max-duration/);
 });
 
+test('music takes the ACE plan flags and the source-song pair; sfx still refuses them', async () => {
+  const root = project();
+  /* 计划级参数 + 留乐谱 + 源歌对：数字进 checkArgs 前是字符串，出来是数字；布尔 flag 出来是 true */
+  const song = 'a'.repeat(32);
+  const plan = await checkArgs(root, 'music', {
+    out: 'song', prompt: 'jazz', bpm: '96', keyscale: 'C major', timesignature: '4',
+    'leave-score': 'true', 'source-song': song, 'keep-seconds': '45',
+  });
+  assert.deepEqual([plan.bpm, plan.keyscale, plan.timesignature, plan['leave-score'], plan['source-song'], plan['keep-seconds']],
+    [96, 'C major', 4, true, song, 45]);
+  /* 边界外的当场被拒，说清范围 */
+  await assert.rejects(checkArgs(root, 'music', { out: 'song', prompt: 'jazz', bpm: '19' }), /from 20 to 300/);
+  await assert.rejects(checkArgs(root, 'music', { out: 'song', prompt: 'jazz', timesignature: '13' }), /from 1 to 12/);
+  await assert.rejects(checkArgs(root, 'music', { out: 'song', prompt: 'jazz', 'keep-seconds': '601' }), /from 1 to 600/);
+  /* 源歌是 ACE 的会话编号，不是项目路径：`id` 类型不做路径校验，否则合法的编号也会被拒 */
+  await assert.ok(checkArgs(root, 'music', { out: 'song', prompt: 'jazz', 'source-song': song }));
+  /* 只有 ACE 的分支读这些 flag：audio.cpp 那条路（sfx 等）不认识，未声明的 flag 在这里就被拒 */
+  await assert.rejects(checkArgs(root, 'sfx', { out: 'hit', prompt: 'tap', bpm: '96' }), /sfx has no --bpm/);
+  await assert.rejects(checkArgs(root, 'sfx', { out: 'hit', prompt: 'tap', 'source-song': song }), /sfx has no --source-song/);
+});
+
 test('a run with nothing connected says which services make it, and where to connect one', async () => {
   await changeSettings((s) => { delete s.keys.openai; });
   const root = project();

@@ -91,6 +91,17 @@ export const VERBS = /** @type {Record<string, VerbSpec>} */ ({
       /* a hard upper bound, not a target: ACE's `max_duration` (the engine decides the length within it). The
          audio.cpp route does not take it and simply ignores the flag. */
       'max-duration': { value: 'seconds', min: 3, max: 600 },
+      /* ACE Music 的计划级参数（docs/PROMPTING.md）：进 plan 后整条链（乐谱、旋律、和声）跟着走。
+         只有 ACE 的分支读它们；audio.cpp 那条路（ace_step）不认识，也收不到 —— 未声明的 flag 在上面就被拒。 */
+      bpm: { value: 'n', min: 20, max: 300 },
+      keyscale: { value: 'text' },
+      timesignature: { value: 'n', min: 1, max: 12 },
+      'leave-score': {},
+      /* 复刻/续写的源歌：ACE 的 session id，不是项目路径 —— `path` 类型会被 checkArgs 当项目内路径校验，
+         session id（32 位小写 hex）不是路径，会被拒，所以 value 是 `id`。带 --keep-seconds 是续写，
+         只带 --source-song 是复刻，都不带是普通生成。 */
+      'source-song': { value: 'id' },
+      'keep-seconds': { value: 'seconds', min: 1, max: 600 },
       lyrics: { value: 'text' }, style: { value: 'tag' },
       title: { value: 'text' }, instrumental: {}, seed: { value: 'n', integer: true }, steps: { value: 'n', min: 1, max: 64, integer: true, default: 8 },
       mode: { value: 'mode', choices: ['generate', 'clone', 'continue', 'style'] }, source: { value: 'path', path: 'speech' } },
