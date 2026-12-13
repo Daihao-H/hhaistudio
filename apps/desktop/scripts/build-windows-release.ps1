@@ -9,7 +9,11 @@
 #      上一次的指纹就会连同安装包一起消失（capture-build-env.mjs 已知坑 3）；
 #   3. 试构建（-Trial）走独立的 --work-dir，绝不碰正式包所在的 .release\win-x64；
 #   4. **构建后**采集指纹三件套：不可变副本（按 sha256 前 8 位命名）+ 指纹旁注 + 构建环境快照，
-#      最后打印摘要。产物不签名（release.mjs 里没有签名分支）。
+#      最后打印摘要。**签不签名取决于有没有给证书**：本脚本不传证书 → 产物按默认不签名（SmartScreen 会提示
+#      一次，"更多信息"→"仍要运行"）；给了 `--sign=<file.pfx>`（或 WIN_CSC_LINK / CSC_LINK + 对应口令）→
+#      release.mjs 的签名分支会签 app exe、安装包与包内卸载器，并把"安装包与 app exe 都带这张证书的指纹"当
+#      硬门禁（NotSigned / HashMismatch 直接让构建失败）。判据是**指纹相等**、不要求信任链，所以自签名测试
+#      证书也能过这道闸 —— 但它不是 CA 签发的，**不可用于对外发布的正式包**。
 #
 # 参数：
 #   -Trial          试构建：产物进 .release\trial-win-x64，正式包一点不碰
@@ -192,7 +196,7 @@ HHAIStudio 正式包指纹（采集于 $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')
 # --- 签名核对 ---
 Write-Host ''
 Write-Host '签名核对'
-Write-Host '  跳过：产物按设计不签名（release.mjs 无签名分支）。'
+Write-Host '  跳过：本脚本未传证书，产物按默认不签名（release.mjs 的签名分支需要 --sign=<pfx> 或 WIN_CSC_LINK；给了就会签，并硬校验安装包与 app exe 的证书指纹）。'
 
 Write-Host ''
 Write-Host '完成。'
