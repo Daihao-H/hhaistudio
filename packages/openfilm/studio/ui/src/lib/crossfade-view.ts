@@ -303,9 +303,7 @@ function rampEditsAt(
     ...fadeEdits('in', ms, {
       id: crossfade.b, startMs: crossfade.bStartMs, endMs: crossfade.bEndMs, fade: [crossfade.bInMs, crossfade.bOutMs],
     }),
-  ].map((edit): FadeEdit => edit.prop === 'fade' && edit.value === null
-    ? { clip: edit.clip, prop: 'fade', value: [0, 0] }
-    : edit);
+  ];
 }
 
 /* ── the tension of the ramps: the dot at a ramp's middle, and what dragging it writes ── */

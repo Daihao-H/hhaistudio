@@ -42,12 +42,18 @@ test('a selection fades together without sharing an edge: each clip fits the fad
   const edits = fadeEdits('in', 1000, clip('a', 0, 8000), [clip('b', 20000, 21000), clip('c', 5000, 20000)], Number.POSITIVE_INFINITY);
   assert.deepEqual(edits, [
     { clip: 'a', prop: 'fade', value: [1, 0] },
+    { clip: 'a', prop: 'fadeManual', value: [true, false] },
     { clip: 'b', prop: 'fade', value: [1, 0] },
+    { clip: 'b', prop: 'fadeManual', value: [true, false] },
     { clip: 'c', prop: 'fade', value: [1, 0] },
+    { clip: 'c', prop: 'fadeManual', value: [true, false] },
   ]);
-  /* the short clip keeps the other fade's room: 1 s asked, 350 ms left */
+  /* the short clip keeps the other fade's room: 1 s asked, 350 ms left; her other fade makes that side hers too */
   const short = fadeEdits('in', 1000, clip('s', 0, 600, [0, 250]));
-  assert.deepEqual(short, [{ clip: 's', prop: 'fade', value: [secs(350), 0.25] }]);
+  assert.deepEqual(short, [
+    { clip: 's', prop: 'fade', value: [secs(350), 0.25] },
+    { clip: 's', prop: 'fadeManual', value: [true, true] },
+  ]);
   /* locked clips take none */
   assert.deepEqual(fadeEdits('out', 500, { ...clip('l', 0, 4000), locked: true }), []);
 });
@@ -56,13 +62,21 @@ test('⇧⌘D: half a second at both ends, halved on a clip too short to hold it
   const edits = defaultFadeEdits([clip('a', 0, 8000), clip('b', 0, 600), clip('c', 0, 5000, [500, 500])], 500);
   assert.deepEqual(edits, [
     { clip: 'a', prop: 'fade', value: [0.5, 0.5] },
+    { clip: 'a', prop: 'fadeManual', value: [true, true] },
     { clip: 'b', prop: 'fade', value: [0.3, 0.3] },
+    { clip: 'b', prop: 'fadeManual', value: [true, true] },
   ], 'c already has them: nothing to write');
   /* nothing on a locked track */
   assert.deepEqual(defaultFadeEdits([{ ...clip('d', 0, 8000), locked: true }], 500), []);
 });
 
-test('dragging a fade to zero clears it with null, not the hard-overlap marker', () => {
-  assert.deepEqual(fadeEdits('out', 0, clip('a', 0, 4000, [0, 500])), [{ clip: 'a', prop: 'fade', value: null }]);
-  assert.deepEqual(defaultFadeEdits([clip('a', 0, 4000, [500, 500])], 0), [{ clip: 'a', prop: 'fade', value: null }]);
+test('dragging a fade to zero writes [0, 0] and the manual, not a deleted fade', () => {
+  assert.deepEqual(fadeEdits('out', 0, clip('a', 0, 4000, [0, 500])), [
+    { clip: 'a', prop: 'fade', value: [0, 0] },
+    { clip: 'a', prop: 'fadeManual', value: [false, true] },
+  ]);
+  assert.deepEqual(defaultFadeEdits([clip('a', 0, 4000, [500, 500])], 0), [
+    { clip: 'a', prop: 'fade', value: [0, 0] },
+    { clip: 'a', prop: 'fadeManual', value: [true, true] },
+  ]);
 });

@@ -6,6 +6,10 @@
  * SPEC §1): the timeline writes it with the `fade` prop (studio/server/ops.mjs), one edit for the clip and the clips
  * linked to it, so a picture and the sound taken off it fade together.
  *
+ * A fade dragged to zero is written as `[0, 0]` with its `manual` side set: the author asked for a hard cut there,
+ * not for the fade to be taken back (a `null` would let the runtime's automatic crossfade come back next frame).
+ * Only an explicit deletion writes `null`.
+ *
  * Pure: the timeline draws a drag's fade from here while the hand is still on the handle, and writes it on release.
  */
 import type { Op } from '../api.ts';
@@ -114,8 +118,9 @@ export function fadeOp(edits: FadeEdit[]): Op | null {
 
 /**
  * A default fade at both ends of each clip (⇧⌘D, as Premiere's audio transition): `ms` where the clip is long enough,
- * halved so neither crosses the other on a short one. One edit each; the caller writes them together. Both ends were
- * asked for, so both are the author's from here on.
+ * halved so neither crosses the other on a short one; at `ms = 0` both ends are written as a hard `[0, 0]` rather than
+ * dropped. A fade and a `manual` edit per clip; the caller writes them together. Both ends were asked for, so both
+ * are the author's from here on.
  */
 export function defaultFadeEdits(clips: readonly FadeClip[], ms: number): FadeEdit[] {
   return clips.filter((c) => !c.locked).flatMap((c): FadeEdit[] => {

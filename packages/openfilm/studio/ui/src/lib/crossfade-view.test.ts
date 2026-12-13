@@ -139,19 +139,28 @@ test('dragging a narrow overlap’s band sets both sides to the length the point
   assert.equal(bandMsAt(narrow, 3800, 0), 100);
   assert.equal(bandMsAt(narrow, 1000, 0), 0, 'never before the overlap');
   assert.equal(bandMsAt(narrow, 9000, 0), 300, 'never past the overlap');
-  assert.deepEqual(bandFadeEdits(narrow, 3800, 0).map((edit) => [edit.clip, edit.value]), [['a', [0, 0.1]], ['b', [0.1, 0]]]);
+  assert.deepEqual(bandFadeEdits(narrow, 3800, 0).map((edit) => [edit.clip, edit.prop, edit.value]), [
+    ['a', 'fade', [0, 0.1]], ['a', 'fadeManual', [false, true]],
+    ['b', 'fade', [0.1, 0]], ['b', 'fadeManual', [true, false]],
+  ]);
 });
 
 test('dragging a ramp writes both clips’ fades in one step, and back to 0 authors a hard fade', () => {  const bare = trackCrossfades([track([clip('a', 0, 4000), clip('b', 3500, 8000)])])[0]!;
   const edits = rampFadeEdits(bare, 'out', 3200, 0);
-  assert.deepEqual(edits.map((edit) => [edit.clip, edit.prop, edit.value]).sort(), [['a', 'fade', [0, 0.8]], ['b', 'fade', [0.8, 0]]]);
+  assert.deepEqual(edits.map((edit) => [edit.clip, edit.prop, edit.value]).sort(), [
+    ['a', 'fade', [0, 0.8]], ['a', 'fadeManual', [false, true]],
+    ['b', 'fade', [0.8, 0]], ['b', 'fadeManual', [true, false]],
+  ]);
   /* one props op: one undo step */
   assert.deepEqual(fadeOp(edits), { op: 'props', edits });
 
   const authored = new Map<string, FadeMs>([['a', [0, 800]], ['b', [800, 0]]]);
   const manual = trackCrossfades([track([clip('a', 0, 4000), clip('b', 3500, 8000)])], authored)[0]!;
   const cleared = rampFadeEdits(manual, 'out', 4000, 0);
-  assert.deepEqual(cleared.map((edit) => [edit.clip, edit.value]), [['a', [0, 0]], ['b', [0, 0]]], 'dragged to 0: both entries are written as [0, 0], not dropped');
+  assert.deepEqual(cleared.map((edit) => [edit.clip, edit.prop, edit.value]), [
+    ['a', 'fade', [0, 0]], ['a', 'fadeManual', [false, true]],
+    ['b', 'fade', [0, 0]], ['b', 'fadeManual', [true, false]],
+  ], 'dragged to 0: both entries are written as [0, 0] with their manual, not dropped');
   /* and the pair stays drawn: a hard crossfade, not the runtime’s bare overlap */
   const hard = new Map<string, FadeMs>([['a', [0, 0]], ['b', [0, 0]]]);
   assert.equal(trackCrossfades([track([clip('a', 0, 4000), clip('b', 3500, 8000)])], hard)[0]!.manual, true);

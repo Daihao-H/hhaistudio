@@ -462,7 +462,12 @@ test('fade handles: dragged inward on the frame grid, never past the other fade;
     { id: 'other', startMs: 0, endMs: 3000, fade: [0, 0] },
     { id: 'locked', startMs: 0, endMs: 4000, fade: [0, 0], locked: true },
   ]);
-  assert.deepEqual(edits, [{ clip: 'v', prop: 'fade', value: [0.2, 0.8] }, { clip: 's', prop: 'fade', value: [0, 0.8] }]);
+  assert.deepEqual(edits, [
+    { clip: 'v', prop: 'fade', value: [0.2, 0.8] },
+    { clip: 'v', prop: 'fadeManual', value: [true, true] },
+    { clip: 's', prop: 'fade', value: [0, 0.8] },
+    { clip: 's', prop: 'fadeManual', value: [false, true] },
+  ]);
 });
 
 test('a tile clicked: the cut between two selected clips, else the nearest edge of the selection, else the nearest cut', () => {

@@ -902,3 +902,15 @@ for (const entry of UNDO_AUDIT) {
     cases[entry.id]!.run();
   });
 }
+
+test('a fade drag is one props op with a fade and a manual edit for every clip it moves', () => {
+  const edits = fadeEdits('out', 500, { id: 'a', startMs: 0, endMs: 4000, fade: [0, 0] }, [
+    { id: 'b', startMs: 0, endMs: 4000, fade: [0, 0] },
+  ]);
+  const op = fadeOp(edits);
+  assert.ok(op);
+  assert.equal(op.op, 'props');
+  assert.equal(edits.length, 4, 'two clips: a fade and a manual each');
+  assert.deepEqual(edits.map((edit) => edit.prop), ['fade', 'fadeManual', 'fade', 'fadeManual']);
+  roundtrip(timelineBase, [op]);
+});
