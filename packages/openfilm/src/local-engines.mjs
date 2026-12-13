@@ -53,10 +53,13 @@ const sayFiles = (files) => `${files.slice(0, 2).join('、')}${files.length > 2 
  * `vevo2`'s are not cleared, so none of them is offered; the scanner still recognises their files (see NEEDLES in
  * studio/server/sfx-weights.mjs) so that a person who has them is told what they are rather than "unknown".
  *
- * @typedef {{ id: string, name: string, engine: 'indextts2' | 'audiocpp', kinds: ('tts' | 'clon')[], weights: boolean, referenceText?: 'required' | 'optional' | 'none' }} VoiceModel
+ * @typedef {{ id: string, name: string, engine: 'indextts2' | 'audiocpp' | 'ace-music', kinds: ('tts' | 'clon' | 'music')[], weights: boolean, referenceText?: 'required' | 'optional' | 'none' }} VoiceModel
  */
 export const MODELS = /** @type {VoiceModel[]} */ ([
   { id: 'indextts2', name: 'IndexTTS 2', engine: 'indextts2', kinds: ['tts', 'clon'], weights: false },
+  /* ACE Music V1 Flash is a service of its own too (studio/server/ace-music.mjs): its "weights" are the models folder
+     the service is given, not a file the scanner knows. Only music, and only when the server has wired its probe. */
+  { id: 'ace-music-v1-flash', name: 'ACE Music V1 Flash', engine: 'ace-music', kinds: ['music'], weights: false },
   { id: 'index_tts2', name: 'IndexTTS 2 (audio.cpp)', engine: 'audiocpp', kinds: ['tts', 'clon'], weights: true, referenceText: 'none' },
   { id: 'moss_tts_nano', name: 'MOSS-TTS-Nano', engine: 'audiocpp', kinds: ['tts', 'clon'], weights: true, referenceText: 'optional' },
   { id: 'voxcpm2', name: 'VoxCPM2', engine: 'audiocpp', kinds: ['tts', 'clon'], weights: true, referenceText: 'optional' },
@@ -118,11 +121,46 @@ export function forgetHealth() {
 }
 
 /**
+ * How ACE Music V1 Flash's own service is asked whether it is ready. The server that owns that sidecar
+ * (studio/server/ace-music.mjs) wires it in at start; this module stays free of the server's imports.
+ * @type {null | (() => Promise<{ up: boolean, ready: boolean, readiness: string, port: number }>)}
+ */
+let aceMusicProbe = null;
+
+/**
+ * Wire (or clear) the ACE Music readiness probe.
+ * @param {null | (() => Promise<{ up: boolean, ready: boolean, readiness: string, port: number }>)} fn
+ */
+export function setAceMusicProbe(fn) {
+  aceMusicProbe = fn;
+  forgetHealth();
+}
+
+/**
  * Whether a model can run here now, and the sentence that says why it cannot, with what to do about it.
- * @param {VoiceModel} model @param {'tts' | 'clon'} kind
+ * @param {VoiceModel} model @param {'tts' | 'clon' | 'music'} kind
  * @returns {Promise<{ available: boolean, code?: string, reason?: string, action?: string }>}
  */
 async function availability(model, kind) {
+  if (model.engine === 'ace-music') {
+    if (!aceMusicProbe) return {
+      available: false, code: 'engine-missing',
+      reason: 'ACE Music V1 Flash 的服务没有接入（Studio 的本机服务没有注册它）。',
+      action: '重启 Studio 后再试。',
+    };
+    const now = await aceMusicProbe().catch(() => ({ up: false, ready: false, readiness: 'cold', port: 0 }));
+    if (!now.up) return {
+      available: false, code: 'runtime-missing',
+      reason: 'ACE Music V1 Flash 的服务没有回答。',
+      action: '在 设置 → 服务 → 本机服务 里启动它，或直接生成音乐（会自动启动）。',
+    };
+    if (!now.ready) return {
+      available: false, code: 'model-missing',
+      reason: `ACE Music V1 Flash 的模型还没就绪（${now.readiness}）。`,
+      action: '等它就绪后再试；首次启动要联网自举约 2.2 GB。',
+    };
+    return { available: true };
+  }
   if (model.engine === 'indextts2') {
     const now = await health();
     if (!now.up) return {
@@ -141,8 +179,8 @@ async function availability(model, kind) {
     reason: '本机没有装音频引擎（audio.cpp）。',
     action: '安装它，或用环境变量 HHAI_AUDIOCPP_DIR 指向它所在的目录。',
   };
-  /* 引擎自己的清单说了算：这个加载器在不在、能不能做这件事 */
-  const able = await loaderCan(model.id, kind);
+  /* 引擎自己的清单说了算：这个加载器在不在、能不能做这件事（只有 tts/clon 走到这里：ace-music 与 indextts 已在上面返回） */
+  const able = await loaderCan(model.id, /** @type {'tts' | 'clon'} */ (kind));
   if (able === false) return {
     available: false, code: 'model-missing',
     reason: `引擎里没有 ${model.id} 这个模型（或者它做不了${kind === 'tts' ? '朗读' : '音色复刻'}）。`,

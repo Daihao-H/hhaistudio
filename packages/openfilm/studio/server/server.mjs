@@ -66,6 +66,8 @@ import { freshProviders, providersRoute } from './providers/index.mjs';
 import { localModelsRoute } from './local-models.mjs';
 import { breezeRoute, dispose as disposeBreeze } from './breeze.mjs';
 import { indexttsRoute, dispose as disposeIndextts } from './indextts.mjs';
+import { aceMusicRoute, aceMusicHealth, dispose as disposeAceMusic } from './ace-music.mjs';
+import { setAceMusicProbe } from '../../src/local-engines.mjs';
 import { mossRoute, videoRoute, dispose as disposeMoss, generateImage, generateVideo, mossFound, mossReadyNow, videoReadyNow, mossRun } from './moss.mjs';
 import { model3dRoute } from './model3d.mjs';
 import { effectiveProxyHeight, performanceReport, performanceRoute } from './performance.mjs';
@@ -100,6 +102,10 @@ import { recentProblems } from '../../src/problems.mjs';
 import { exportDiagnostics } from './diagnostics.mjs';
 
 /** @typedef {import('./http.mjs').Req} Req @typedef {import('./http.mjs').Res} Res */
+
+/* ACE Music V1 Flash's readiness is asked by the sidecar that owns it (ace-music.mjs); src/local-engines.mjs stays
+   free of the server's imports and only holds the probe. No service is started here: it is a question, asked later. */
+setAceMusicProbe(aceMusicHealth);
 
 /* the session cookie's name carries the port: cookies are per host, not per port, so two Studios on 127.0.0.1 (an
    installed one and a checkout, say) would otherwise sign each other's pages out */
@@ -437,6 +443,8 @@ export async function startStudio({ port = 4748, key, openBrowser = systemBrowse
     if (parts[0] === 'breeze') return breezeRoute(req, res, parts.slice(1));
     /* IndexTTS 2's own service beside Studio (indextts.mjs): its state, started and stopped, its folder */
     if (parts[0] === 'local-indextts') return indexttsRoute(req, res, parts.slice(1));
+    /* ACE Music V1 Flash's service beside Studio (ace-music.mjs): its state, started and stopped, its folder */
+    if (parts[0] === 'ace-music') return aceMusicRoute(req, res, parts.slice(1));
     /* MOSS-Image's ComfyUI beside Studio (moss.mjs): its state, started and stopped, a picture made */
     if (parts[0] === 'local-image') return mossRoute(req, res, parts.slice(1));
     /* Sulphur-3 H3 视频：复用 MOSS 的同一个 ComfyUI 实例（studio/server/moss.mjs 的 videoRoute） */
@@ -1505,6 +1513,8 @@ export async function startStudio({ port = 4748, key, openBrowser = systemBrowse
     disposeBreeze();
     /* IndexTTS 2, if this Studio started it: its model holds VRAM too, so it goes with Studio */
     disposeIndextts();
+    /* ACE Music V1 Flash, if this Studio started it: its service holds VRAM too, so it goes with Studio */
+    disposeAceMusic();
     /* ComfyUI (MOSS-Image), if this Studio started it: an instance the person started is left alone */
     disposeMoss();
     await closePageFrames();

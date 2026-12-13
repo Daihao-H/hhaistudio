@@ -51,6 +51,7 @@ import { voiceModels } from '../../src/local-engines.mjs';
 import { selfCheck } from './selfcheck.mjs';
 import { BREEZE_ID, LICENSE as BREEZE_LICENSE, breezeEngine, breezeFound, breezeSpeech, ensureBreeze } from './breeze.mjs';
 import { INDEXXTS_ID, indexttsEngine, ensureIndextts } from './indextts.mjs';
+import { ACE_MUSIC_ID, aceMusicEngine } from './ace-music.mjs';
 import { EXTEND_MAX, EXTEND_SECONDS, isLoaded, limitFor, limitForModel, loadedKey } from '../../src/local-limits.mjs';
 import { checkSample, saveVoice, voiceSamplePath, wavSeconds } from '../../src/local-voices.mjs';
 import { prepareSample, SAMPLE_RULES } from '../../src/audio-sample.mjs';
@@ -79,6 +80,10 @@ const ABOUT = {
      不随安装包分发。DiT 是 Apache-2.0，编码器与 VAE 的许可还在核对（方案 §5 的硬前置）。 */
   'moss_image_int8': { kind: 'image', name: 'MOSS-Image INT8', by: 'OpenMOSS', site: 'hf-mirror.com/Comfy-Org/MOSS-Image', license: 'Apache-2.0（DiT）· 编码器/VAE 待核对', memoryMb: 12000 },
   'ace-step-1.5-turbo': { kind: 'music', name: 'ACE-Step 1.5 Turbo', by: 'ACE-Step', site: 'github.com/ace-step', license: 'Apache-2.0', memoryMb: 2600 },
+  /* ACE Music V1 Flash：不是一个权重文件，是这台机器上的 ACE Music 服务（studio/server/ace-music.mjs）。代码
+     Apache-2.0，权重是 ACE Music v1 Flash Community License（商用红线：年收入 > 50 万美元须书面告知；对外托管
+     音乐生成网站须另行许可）。约 6 GB 常驻（12 GB 档按 int8 + low-VRAM 估算）。 */
+  'ace-music-v1-flash': { kind: 'music', name: 'ACE Music V1 Flash', by: 'ACE Music (TimeDomain)', site: 'github.com/ACE-Music/ACE-Music-V1-Flash', license: 'ACE Music v1 Flash Community License', memoryMb: 6000 },
   'stable-audio-3-small-sfx': { kind: 'sfx', name: 'Stable Audio 3 Small', by: 'Stability AI', site: 'stability.ai', license: 'Stability AI Community License', memoryMb: 1600 },
   /* 语音与克隆的模型：不是资料库里的模型，是这台机器上的引擎（src/local-engines.mjs）。权重都在 audio.cpp 的
      GGUF 仓库里；许可还没有逐个查过（这是上线的硬前置），所以这里写「待确认」而不是一个结论。
@@ -1085,8 +1090,9 @@ export async function localModelsRoute(req, res, parts) {
      is the service here (indextts.mjs), offered with the folder it was found in — the entry voiceModels() gives it is
      asked over HTTP, so it is dropped to keep one entry per engine. */
   if (parts.length === 1 && parts[0] === 'voices' && req.method === 'GET') {
-    const engines = (await voiceModels()).filter((one) => one.id !== INDEXXTS_ID);
-    return json(res, 200, { models: [...engines, breezeEngine(), indexttsEngine()] });
+    /* ace-music is the same kind of thing: a service with a folder of its own, appended below with where it was found */
+    const engines = (await voiceModels()).filter((one) => one.id !== INDEXXTS_ID && one.id !== ACE_MUSIC_ID);
+    return json(res, 200, { models: [...engines, breezeEngine(), indexttsEngine(), aceMusicEngine()] });
   }
   /* the licenses page (D-16): every local model's author, source and license, installed or not */
   if (parts.length === 1 && parts[0] === 'licenses' && req.method === 'GET') {
