@@ -366,6 +366,15 @@ function outDir() {
 }
 
 /**
+ * Where the id of a song we made is kept. `generate()` already returns the id, but a provider that only keeps
+ * the path loses it — and retake / cover (the next step) need the session id to build on this song.
+ * @param {string} id
+ */
+export function songRecordPath(id) {
+  return join(outDir(), 'songs', `${String(id).replace(/[^a-zA-Z0-9_-]/g, '_')}.json`);
+}
+
+/**
  * Spawn `acemusic service start` in a process of its own; its words go to Studio's log, and it is waited on by
  * `/api/info` (the command itself returns once the service is ready, and the service keeps running afterwards).
  * @param {string} folder @param {string} exe
@@ -501,18 +510,22 @@ export async function stopAceMusic() {
 /**
  * The body of `POST /api/sessions`, from what the panel asked for: only the fields the first version uses.
  * `caption` is required; lyrics left empty means pure music; duration is clamped to the service's own 0.08–600 s.
- * @param {unknown} caption @param {{ lyrics?: unknown, duration?: unknown, seed?: unknown, abc?: unknown, music?: unknown }} [opts]
- * @returns {{ caption: string, lyrics?: string, duration?: number, seed?: number, abc?: boolean, music?: boolean }}
+ * @param {unknown} caption @param {{ lyrics?: unknown, duration?: unknown, maxDuration?: unknown, seed?: unknown, abc?: unknown, music?: unknown }} [opts]
+ * @returns {{ caption: string, lyrics?: string, duration?: number, max_duration?: number, seed?: number, abc?: boolean, music?: boolean }}
  */
 export function buildSessionBody(caption, opts = {}) {
   const said = typeof caption === 'string' ? caption.trim() : '';
   if (!said) throw new LocalError('bad-request', '音乐生成需要一句描述（caption）。', '写一句想要的风格、乐器与情绪，再试一次。');
-  /** @type {{ caption: string, lyrics?: string, duration?: number, seed?: number, abc?: boolean, music?: boolean }} */
+  /** @type {{ caption: string, lyrics?: string, duration?: number, max_duration?: number, seed?: number, abc?: boolean, music?: boolean }} */
   const body = { caption: said };
   const lyrics = typeof opts.lyrics === 'string' ? opts.lyrics.trim() : '';
   if (lyrics) body.lyrics = lyrics;
   const duration = Number(opts.duration);
   if (Number.isFinite(duration) && duration > 0) body.duration = Math.min(600, Math.max(0.08, duration));
+  /* 上限和目标不是一回事：用户说「最长不超过 N 秒」时只发 max_duration，绝不发 duration，
+     否则引擎会按 N 秒规划一整首歌（12GB 卡上很慢），得到的也不是"不超过"。不传时这个键根本不出现。 */
+  const ceiling = Number(opts.maxDuration);
+  if (Number.isFinite(ceiling) && ceiling > 0) body.max_duration = Math.min(600, Math.max(0.08, ceiling));
   const seed = Number(opts.seed);
   if (Number.isInteger(seed)) body.seed = seed;
   /* 服务端的 abc 默认是 true：生成前会先花约 58 秒做一遍 ABC 谱（实测 abc:true 一条约 114 秒，abc:false 约 26 秒）。
@@ -581,7 +594,7 @@ function cancelSession(port, id) {
  * A service that is not ready is started and waited for (`ensure`); `readiness != ready` answers 503 and is a
  * `LocalError('engine-not-ready')`, not a bad request.
  * @param {unknown} caption
- * @param {{ lyrics?: unknown, duration?: unknown, seed?: unknown, abc?: unknown, music?: unknown,
+ * @param {{ lyrics?: unknown, duration?: unknown, maxDuration?: unknown, seed?: unknown, abc?: unknown, music?: unknown,
  *   out?: string, ensure?: boolean, waitMs?: number, timeoutMs?: number }} [opts]
  * @param {(ratio: number, note?: string) => void} [onProgress]
  * @param {AbortSignal} [signal]
@@ -683,6 +696,13 @@ export async function generate(caption, opts = {}, onProgress = () => {}, signal
   const path = typeof opts.out === 'string' && opts.out ? opts.out : join(outDir(), `${id}.flac`);
   mkdirSync(dirname(path), { recursive: true });
   await writeFile(path, bytes);
+  /* keep the song id beside the file, and hand it back with it: a later retake / cover builds on this session.
+     A record that cannot be written must not lose an otherwise finished song. */
+  try {
+    const record = songRecordPath(id);
+    mkdirSync(dirname(record), { recursive: true });
+    await writeFile(record, JSON.stringify({ id, path, duration, at: new Date().toISOString(), seed: body.seed ?? null }));
+  } catch { /* the song is already on disk; the record is a convenience, not the result */ }
   onProgress(1, 'complete');
   return { path, duration, id };
 }

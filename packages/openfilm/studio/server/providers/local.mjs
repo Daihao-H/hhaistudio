@@ -470,6 +470,8 @@ export default {
           made = await generateAceMusic(prompt, {
             lyrics: args.lyrics,
             duration: sec === null ? undefined : sec,
+            /* 硬上限与目标是两件事：ACE 收 max_duration，audio.cpp 那条路没有这个 flag（上面 asked 也不会给它） */
+            maxDuration: number(args['max-duration']) ?? undefined,
             seed: number(args.seed) ?? undefined,
             out: flac,
           }, (ratio, note) => {
@@ -486,7 +488,9 @@ export default {
         return {
           files: [{ path, bytes }],
           index: [{ src: path, kind: 'audio', ...(dur === null ? {} : { dur }), from: { mode: 'generate', prompt, provider: 'local', model: model.id } }],
-          receipt: { provider: 'local', model: model.id, src: path, dur, prompt, bytes: bytes.length },
+          /* 留住 ACE 的 song id：下一步的 retake / cover（风格延长、复刻）要拿它建 session。侧车也落了一份可查记录。 */
+          receipt: { provider: 'local', model: model.id, src: path, dur, prompt, bytes: bytes.length,
+            ...(made.id ? { aceSongId: made.id } : {}) },
         };
       }
       if (verb === 'sfx' || verb === 'music') {

@@ -197,11 +197,28 @@ export function localLicenses() {
   }));
 }
 
-/** A name of its own for what is made now: `sfx-20261116-1530`. */
-function stamp() {
+/** A name of its own for what is made now: `sfx-20261116-153045-a3f1`. Seconds and a random tail: two runs in the
+ *  same minute used to get the same name and the later one overwrote the earlier one without a word. */
+export function stamp() {
   const now = new Date();
   const two = (/** @type {number} */ n) => String(n).padStart(2, '0');
-  return `${now.getFullYear()}${two(now.getMonth() + 1)}${two(now.getDate())}-${two(now.getHours())}${two(now.getMinutes())}`;
+  const rand = Math.floor(Math.random() * 0x10000).toString(16).padStart(4, '0');
+  return `${now.getFullYear()}${two(now.getMonth() + 1)}${two(now.getDate())}-${two(now.getHours())}${two(now.getMinutes())}${two(now.getSeconds())}-${rand}`;
+}
+
+/**
+ * The music length **ceiling** a request asked for, or null when it did not. `seconds` is a target and keeps its
+ * own route; this is the one that becomes `asked['max-duration']` and then ACE's `max_duration`. Bad numbers are
+ * said here, not left for the engine to refuse ten minutes later.
+ * @param {Record<string, unknown>} body
+ * @returns {number | null}
+ */
+export function askedMaxDuration(body) {
+  const raw = body?.maxSeconds;
+  if (raw === undefined || raw === null || raw === '') return null;
+  const n = Number(raw);
+  if (!Number.isFinite(n) || n < 3 || n > 600) throw new HttpError(400, 'maxSeconds: a number of seconds from 3 to 600');
+  return Math.round(n);
 }
 
 /** A name of its own for a run: `task-20261117-142530-a1b2`. */
@@ -433,6 +450,8 @@ async function generateRoute(req, res) {
   if (seconds !== null && !Number.isFinite(seconds)) throw new HttpError(400, 'seconds: a number');
   /* what get.mjs has a flag for: what it does not know of would be refused before a provider runs */
   const takes = (/** @type {string} */ flag) => flag in VERBS[verb].options;
+  /* 时长上限：只有声明了这个 flag 的 verb（现在只有 music）才透传；非音乐 verb 传了也当没看见 */
+  const maxSeconds = verb === 'music' ? askedMaxDuration(body) : null;
   /* instrumental (music only): lyrics stay out of asked — yue2 needs an empty lyrics option for instrumental
      (see src/local-audio.mjs) */
   const instrumental = verb === 'music' && body?.instrumental === true && takes('instrumental');
@@ -445,6 +464,7 @@ async function generateRoute(req, res) {
     prompt: prompt || style || mode,
     out,
     ...(seconds === null ? {} : { sec: String(seconds) }),        // 现状：数字→字符串的先例就在上一行
+    ...(maxSeconds !== null && takes('max-duration') ? { 'max-duration': String(maxSeconds) } : {}),
     ...(Number.isFinite(seedNum) && takes('seed') ? { seed: String(Math.trunc(seedNum)) } : {}),
     ...(!instrumental && body?.lyrics && takes('lyrics') ? { lyrics: body.lyrics } : {}),
     ...(body?.style && takes('style') ? { style: body.style } : {}),

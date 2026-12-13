@@ -3,6 +3,7 @@
  * being made laid out on a board, in groups or not, and edges between them; what an undo goes back to, what a copy
  * makes, and what a node that makes something asks `get` for. The board itself is components/canvas.
  */
+import { MUSIC_DURATION_DEFAULT, MUSIC_DURATION_MAX, MUSIC_DURATION_MIN } from './audio-node/music-duration.ts';
 import { presetOf } from './canvas-presets.ts';
 
 export interface CanvasNode {
@@ -130,7 +131,9 @@ export const IMAGE_RATIOS = ['16:9', '9:16', '1:1', '4:3', '3:4', '3:2', '2:3'] 
 export const VIDEO_RATIOS = ['16:9', '9:16', '1:1', '4:3', '3:4', '21:9'] as const;
 /** how long what is made may be, in seconds, and how long it is unless asked */
 export const MAKE_SECONDS: Partial<Record<MakeKind, { min: number; max: number; default: number }>> = {
-  video: { min: 4, max: 30, default: 5 }, sfx: { min: 0.5, max: 22, default: 3 }, music: { min: 3, max: 300, default: 30 },
+  /* music shares the one range used by the panel, the SeedAudio request and get.mjs */
+  video: { min: 4, max: 30, default: 5 }, sfx: { min: 0.5, max: 22, default: 3 },
+  music: { min: MUSIC_DURATION_MIN, max: MUSIC_DURATION_MAX, default: MUSIC_DURATION_DEFAULT },
 };
 
 export const GROUP_COLORS = ['gray', 'red', 'orange', 'yellow', 'green', 'blue', 'purple'] as const;

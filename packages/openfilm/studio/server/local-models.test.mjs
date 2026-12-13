@@ -457,3 +457,23 @@ test('新机器：ACE Music 的目录靠 HHAI_ACEMUSIC_DIR 找到，指错了给
     writeFileSync(prefsAt(), JSON.stringify(before));
   }
 });
+
+/* ── 时长上限通道与输出名：上限和目标是两个字段；同一分钟内也不能撞名（原来只到分钟，并发必覆盖） ── */
+
+test('maxSeconds 是 3–600 的上限，坏数字当场 400；stamp 同一分钟内也不重名', async () => {
+  const { askedMaxDuration, stamp } = await import('./local-models.mjs');
+  assert.equal(askedMaxDuration({ maxSeconds: 90 }), 90);
+  assert.equal(askedMaxDuration({ maxSeconds: '90' }), 90, '网络层给的是字符串');
+  assert.equal(askedMaxDuration({}), null);
+  assert.equal(askedMaxDuration({ maxSeconds: '' }), null);
+  assert.throws(() => askedMaxDuration({ maxSeconds: 'abc' }), /maxSeconds/);
+  assert.throws(() => askedMaxDuration({ maxSeconds: 2 }), /3 to 600/);
+  assert.throws(() => askedMaxDuration({ maxSeconds: 601 }), /3 to 600/);
+  const names = new Set(Array.from({ length: 100 }, () => stamp()));
+  assert.equal(names.size, 100, '100 次调用必须 100 个名字');
+  assert.match([...names][0], /^\d{8}-\d{6}-[0-9a-f]{4}$/);
+  /* 请求体的 maxSeconds 要变成 get.mjs 认得的 --max-duration，且只有声明了这个 flag 的 verb 才透传 */
+  const source = readFileSync(new URL('./local-models.mjs', import.meta.url), 'utf8');
+  assert.match(source, /'max-duration': String\(maxSeconds\)/);
+  assert.match(source, /maxSeconds !== null && takes\('max-duration'\)/);
+});

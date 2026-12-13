@@ -87,7 +87,11 @@ export const VERBS = /** @type {Record<string, VerbSpec>} */ ({
   music: {
     help: 'Music. Returns src and its measured dur. --sec is a request and the track is often longer: play the part you need with a media fragment on the clip\'s src (#t=in,out). --instrumental asks for music without vocals.',
     dir: 'assets/audio/music', timeoutSec: 600,
-    options: { out, prompt, sec: { value: 'seconds', min: 3, max: 300 }, lyrics: { value: 'text' }, style: { value: 'tag' },
+    options: { out, prompt, sec: { value: 'seconds', min: 3, max: 300 },
+      /* a hard upper bound, not a target: ACE's `max_duration` (the engine decides the length within it). The
+         audio.cpp route does not take it and simply ignores the flag. */
+      'max-duration': { value: 'seconds', min: 3, max: 600 },
+      lyrics: { value: 'text' }, style: { value: 'tag' },
       title: { value: 'text' }, instrumental: {}, seed: { value: 'n', integer: true }, steps: { value: 'n', min: 1, max: 64, integer: true, default: 8 },
       mode: { value: 'mode', choices: ['generate', 'clone', 'continue', 'style'] }, source: { value: 'path', path: 'speech' } },
   },

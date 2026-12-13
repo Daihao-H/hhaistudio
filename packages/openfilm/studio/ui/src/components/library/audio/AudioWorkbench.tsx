@@ -22,6 +22,9 @@ import type { AudioFileFacts, AudioPurpose } from '@/lib/audio-files';
 import {
   GENERATED_PREFIX, readResultFolders, writeResultFolders, type AudioDomain, type ResultFolders,
 } from '@/lib/audio-result-folders';
+import {
+  isAceMusic, MUSIC_DURATION_DEFAULT, MUSIC_DURATION_MAX, MUSIC_DURATION_MIN,
+} from '@/lib/audio-node/music-duration';
 import { studioHost } from '@/lib/host';
 import { localStatusOf, useLocalModelFolders, useLocalModels, useVoiceEngines, voiceStatusOf, type LocalKind } from '@/lib/local-models';
 import { useProviders, modelChoiceHint } from '@/lib/providers';
@@ -110,7 +113,8 @@ const workbenchRunKey = (domain: AudioDomain, root: string) => `openfilm.audio.$
 
 /* what a run may take, in seconds: the numbers `openfilm get` itself holds each verb to */
 const SECONDS: Record<'music' | 'sfx', { min: number; max: number; start: number }> = {
-  music: { min: 3, max: 300, start: 30 },
+  /* the music bounds are the shared ones (music-duration.ts, also used by get.mjs); sfx keeps its own verb bounds */
+  music: { min: MUSIC_DURATION_MIN, max: MUSIC_DURATION_MAX, start: MUSIC_DURATION_DEFAULT },
   sfx: { min: 0.5, max: 22, start: 3 },
 };
 
@@ -328,6 +332,10 @@ export function AudioWorkbench({ domain, audioPlayer, folder, projectId, onOpenS
      A kind can have more than one on (ACE-Step and ACE Music are both music), so the one chosen is the one asked
      about — providers first, else this kind's own selection, as AudioModelBar reads it. */
   const chosenModel = providers.state?.model[mode.kind] ?? modelChoiceHint(mode.kind) ?? folders?.[mode.kind]?.selected;
+  /* ACE Music ignores `args.mode` today: a remix / continue / restyle would validate the reference and then write a
+     brand new song. Grey those three out and say why, instead of quietly making something else (R6). */
+  const aceIgnoresMode = domain === 'music' && typeof chosenModel === 'string' && isAceMusic(chosenModel);
+  const aceModeOff = (id: string) => aceIgnoresMode && id !== 'generate';
   const ready = (mode.kind === 'tts' || mode.kind === 'clon' ? voiceStatusOf(engines, mode.kind) : localStatusOf(models, mode.kind, chosenModel ?? null)).status === 'ready';
   /* the family of that model: yue2 makes songs with vocals and its engine demands a style in every mode
      (src/local-audio.mjs), not only in the style-remix one; ace_step keeps working exactly as before. */
@@ -826,15 +834,25 @@ export function AudioWorkbench({ domain, audioPlayer, folder, projectId, onOpenS
             {modes.length > 1 ? (
               <div className="flex flex-wrap items-center gap-1.5">
                 <div className="flex max-w-full flex-wrap items-center gap-0.5 rounded-lg bg-[var(--bg-field)] p-0.5" role="tablist">
-                  {modes.map((one) => (
-                    <button key={one.id} type="button" role="tab" aria-selected={one.id === mode.id}
-                      onClick={() => { setModeId(one.id); setProblem(null); setFiles([]); }}
-                      className={`h-6 rounded-md px-2.5 text-[12px] font-medium transition ${one.id === mode.id ? 'bg-[var(--bg-panel)] text-[var(--text)] shadow-sm' : 'text-[var(--text-muted)] hover:text-[var(--text)]'}`}>
-                      {t(`audioWork.mode.${one.word}`)}
-                    </button>
-                  ))}
+                  {modes.map((one) => {
+                    const off = aceModeOff(one.id);
+                    return (
+                      <button key={one.id} type="button" role="tab" data-audio-mode={one.id}
+                        aria-selected={one.id === mode.id} aria-disabled={off || undefined}
+                        disabled={off} title={off ? t('aiAudio.acemusicModesOff') : undefined}
+                        onClick={() => { if (off) return; setModeId(one.id); setProblem(null); setFiles([]); }}
+                        className={`h-6 rounded-md px-2.5 text-[12px] font-medium transition ${off ? 'cursor-not-allowed text-[var(--text-faint)]' : one.id === mode.id ? 'bg-[var(--bg-panel)] text-[var(--text)] shadow-sm' : 'text-[var(--text-muted)] hover:text-[var(--text)]'}`}>
+                        {t(`audioWork.mode.${one.word}`)}
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
+            ) : null}
+            {aceIgnoresMode ? (
+              <p data-ace-modes-off="" className="mt-1.5 text-[11px] leading-snug text-[var(--text-faint)]">
+                {t('aiAudio.acemusicModesOff')}
+              </p>
             ) : null}
             <div className="mt-1.5">
               <AudioModelBar kind={mode.kind} onOpenSettings={onOpenSettings} />
@@ -1036,7 +1054,7 @@ export function AudioWorkbench({ domain, audioPlayer, folder, projectId, onOpenS
                     <Square size={11} fill="currentColor" />{t('audioWork.result.cancel')}
                   </button>
                 ) : (
-                  <button type="button" onClick={() => void generate()} disabled={!mode.live || !ready || !filled || !root}
+                  <button type="button" onClick={() => void generate()} disabled={!mode.live || !ready || !filled || !root || aceModeOff(mode.id)}
                     className="inline-flex h-8 items-center gap-1.5 rounded-md border border-[var(--generate-border)] bg-[var(--generate-bg)] px-3 text-[12px] font-medium text-[var(--generate-fg)] transition hover:opacity-90 disabled:cursor-default disabled:opacity-40">
                     <Sparkles size={13} />{mode.verb === 'tts' ? t('audioWork.speak') : t('audioWork.generate')}
                   </button>

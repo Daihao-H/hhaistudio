@@ -17,6 +17,7 @@
  */
 
 import type { AudioGenMode } from './audio-node-meta.ts';
+import { MUSIC_DURATION_MAX, MUSIC_DURATION_MIN } from './music-duration.ts';
 
 /** What a mode made (SPEC §11). */
 export interface SeedAudioResult {
@@ -75,8 +76,10 @@ export interface MusicRequest {
   /** 40–200. */
   bpm?: number;
   key?: string;
-  /** Seconds, 5–180. */
+  /** Seconds, bounded by the shared music range (MUSIC_DURATION_MIN..MAX). */
   duration: number;
+  /** Sampling seed; carried through by the app's music verb (a missing one makes every take the same). */
+  seed?: number;
   withDrums?: boolean;
   withVocals?: boolean;
   /** intro / verse / chorus counts, as the service names them. */
@@ -144,7 +147,8 @@ export const DURATION_RANGE: Record<AudioGenMode, [number, number]> = {
   generate: [0.5, 22],
   tts: [0.5, 600],
   dub: [0.5, 3600],
-  music: [5, 180],
+  /* one range for music everywhere now (the old 5–180 was the odd one out) */
+  music: [MUSIC_DURATION_MIN, MUSIC_DURATION_MAX],
 };
 
 export const BPM_RANGE: [number, number] = [40, 200];
@@ -182,7 +186,7 @@ export function seedAudioProblem(mode: AudioGenMode, request: unknown): string |
     return null;
   }
   if (typeof r.genre !== 'string' || !r.genre.trim()) return '选一个曲风。';
-  if (!inRange(r.duration as number, DURATION_RANGE.music)) return '时长要在 5 到 180 秒之间。';
+  if (!inRange(r.duration as number, DURATION_RANGE.music)) return `时长要在 ${MUSIC_DURATION_MIN} 到 ${MUSIC_DURATION_MAX} 秒之间。`;
   if (r.bpm !== undefined && !inRange(r.bpm as number, BPM_RANGE)) return 'BPM 要在 40 到 200 之间。';
   return null;
 }

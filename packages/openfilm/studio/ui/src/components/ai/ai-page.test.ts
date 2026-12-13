@@ -128,6 +128,13 @@ test('the prompt’s tools are all there: the count, the defaults, the star, the
   assert.match(sparkle, /data-ai-sparkle-main=""/);
   assert.match(sparkle, /data-ai-sparkle-menu=""/);
   assert.equal((sparkle.match(/role="menuitem"/g) ?? []).length, 2);
+  /* 风格框只要主按钮：single 是可选开关，默认（PromptTools 那条路）仍然两项都在 */
+  assert.match(sparkle, /single = false/);
+  assert.match(sparkle, /single \? null : \(/);
+  assert.match(sparkle, /open && !single/);
+  const musicPanel = read('../library/sfx/AiGeneratePanel.tsx');
+  assert.match(musicPanel, /<SparkleMenu single busy=\{optimizing\}/);
+  assert.match(musicPanel, /data-ai-style-sparkle=""/);
 });
 
 test('the assistant is honest: it is asked, and when it is not there the page says so', () => {

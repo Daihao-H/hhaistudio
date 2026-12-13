@@ -87,6 +87,13 @@ test('provider: music with vocals asks for none of the instrumental switch', () 
   assert.ok(MUSIC_MAX_SEC >= 180, 'the panel\'s longest music is inside what the verb takes');
 });
 
+test('provider: SeedAudio music passes its seed through, as text like every other value', () => {
+  const call = audioGenCall('music', { genre: 'pop', duration: 30, seed: 7 }, 'o');
+  assert.equal(call.args.seed, '7');
+  const none = audioGenCall('music', { genre: 'pop', duration: 30 }, 'o');
+  assert.equal(none.args.seed, undefined);
+});
+
 test('provider: a receipt is read whichever way its provider says it', () => {
   assert.deepEqual(audioGenMade({ provider: 'openai', src: 'assets/audio/vo/a.wav', dur: 2.5 }), { path: 'assets/audio/vo/a.wav', dur: 2.5 });
   assert.deepEqual(audioGenMade({ audios: [{ src: 'assets/audio/seed-audio/b.wav', dur: 4 }] }), { path: 'assets/audio/seed-audio/b.wav', dur: 4 });

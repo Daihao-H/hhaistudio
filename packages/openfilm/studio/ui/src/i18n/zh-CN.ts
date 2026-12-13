@@ -3636,7 +3636,7 @@ export const zhCN: Words = {
     stylePlaceholder: '例如：温暖钢琴',
     styleNeeds: 'Yue2 需要风格标签；ACE-Step 可以留空。',
     seed: '种子（可选）',
-    seedHint: '随机',
+    seedHint: '留空则随机（多首会用相邻种子，保证不同）。',
     steps: '步数',
     model: '模型',
     generate: '生成',
@@ -3664,6 +3664,11 @@ export const zhCN: Words = {
     taskGone: '这次运行已经结束，结果没有留下来；可以重新生成一次。',
     noFolder: '这需要一个项目文件夹：打开一个项目才能在这里生成。',
     /* 人声/纯音乐单选（AiGeneratePanel 音乐分支的 vocalMode） */
+    duration: { label: '时长', auto: '自动（由引擎决定）', autoHint: '由引擎根据歌词决定长度（通常 30 秒起）。', limit: '最长不超过', limitHint: '生成的音乐不会超过这个时长。', limitHintStep: '这个引擎只接受目标时长，实际可能略长。', unit: '秒' },
+    count: { label: '数量', hint: '每首单独生成，第一首不用等其余的。', running: '队列里有 {n} 首' },
+    optimize: { busy: '正在改写…', undo: '撤销优化', restore: '还原原文', done: '风格已改写。' },
+    result: { name: '第 {n} 首', seconds: '约 {n} 秒', retry: '再做一次', cancel: '取消这首' },
+    acemusicModesOff: 'ACE Music V1 Flash 还不支持复刻、续写、转风格：参考音频会被忽略。请换一个支持这些模式的模型，或直接写一段新音乐。',
     vocal: { label: '人声', withVocals: '带人声', instrumental: '纯音乐' },
   },
   /* 音频预览弹窗（components/library/audio/AudioClipDialog）：波形上选片段，拖到时间轴 */

@@ -15,12 +15,16 @@ export function SparkleMenu({
   onOptimize,
   onReverse,
   disabled = false,
+  single = false,
 }: {
   /** the assistant is at work */
   busy?: boolean;
   onOptimize: () => void;
   onReverse: () => void;
   disabled?: boolean;
+  /** Only the main "optimize" button: a style box has no reference file to write a prompt from. The menu and the
+   *  default two-item behaviour of PromptTools are untouched when this is left false. */
+  single?: boolean;
 }) {
   const t = useT();
   const [open, setOpen] = React.useState(false);
@@ -36,7 +40,7 @@ export function SparkleMenu({
     return () => { document.removeEventListener('mousedown', away); window.removeEventListener('keydown', key); };
   }, [open]);
   return (
-    <div ref={root} className="relative" data-ai-sparkle="">
+    <div ref={root} className="relative" data-ai-sparkle="" data-ai-sparkle-single={single || undefined}>
       <div className="flex items-center">
         <button
           type="button"
@@ -46,25 +50,27 @@ export function SparkleMenu({
           title={busy ? t('ai.sparkle.busy') : t('ai.tools.optimize')}
           aria-label={t('ai.tools.optimize')}
           aria-busy={busy || undefined}
-          className="flex h-[22px] items-center gap-1 rounded-l-md px-1.5 text-[11.5px] font-medium text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)] disabled:pointer-events-none disabled:opacity-50"
+          className={`flex h-[22px] items-center gap-1 ${single ? 'rounded-md' : 'rounded-l-md'} px-1.5 text-[11.5px] font-medium text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)] disabled:pointer-events-none disabled:opacity-50`}
         >
           <Sparkles size={12} className={busy ? 'animate-pulse' : undefined} />
           {busy ? t('ai.sparkle.busy') : t('ai.tools.optimize')}
         </button>
-        <button
-          type="button"
-          disabled={disabled || busy}
-          aria-haspopup="menu"
-          aria-expanded={open}
-          data-ai-sparkle-menu=""
-          onClick={() => setOpen((was) => !was)}
-          aria-label={t('ai.sparkle.label')}
-          className="flex h-[22px] items-center rounded-r-md border-l border-[var(--border)] px-0.5 text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)] disabled:pointer-events-none disabled:opacity-50"
-        >
-          <ChevronDown size={11} />
-        </button>
+        {single ? null : (
+          <button
+            type="button"
+            disabled={disabled || busy}
+            aria-haspopup="menu"
+            aria-expanded={open}
+            data-ai-sparkle-menu=""
+            onClick={() => setOpen((was) => !was)}
+            aria-label={t('ai.sparkle.label')}
+            className="flex h-[22px] items-center rounded-r-md border-l border-[var(--border)] px-0.5 text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)] disabled:pointer-events-none disabled:opacity-50"
+          >
+            <ChevronDown size={11} />
+          </button>
+        )}
       </div>
-      {open ? (
+      {open && !single ? (
         <div
           role="menu"
           className="absolute left-0 top-[26px] z-30 min-w-[180px] overflow-hidden rounded-lg border border-[var(--border-strong)] bg-[var(--bg-raised)] py-1 shadow-[var(--shadow-lg)]"

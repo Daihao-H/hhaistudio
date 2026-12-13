@@ -11,7 +11,7 @@ import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import {
   ACE_MUSIC_ID, DEFAULT_PORT, FALLBACK_PORT, SERVICE_BACKEND_ARGS, SERVICE_ENV, buildSessionBody, durationFromEvents,
-  portOfServiceJson, portsToTry, readinessError, runArgs, serviceStartArgs,
+  portOfServiceJson, portsToTry, readinessError, runArgs, serviceStartArgs, songRecordPath,
 } from './ace-music.mjs';
 import { LocalError } from '../../src/local-errors.mjs';
 
@@ -43,6 +43,20 @@ test('the session body carries the caption and only the options the first versio
   assert.equal(buildSessionBody('x', {}).abc, false);
   /* no caption is a bad request, said with what to do */
   assert.throws(() => buildSessionBody('   ', {}), (e) => e instanceof LocalError && e.code === 'bad-request');
+});
+
+test('max_duration is a ceiling of its own: absent unless asked, clamped like duration', () => {
+  assert.equal('max_duration' in buildSessionBody('x', {}), false, '不传就别在请求里出现这个键');
+  assert.equal(buildSessionBody('x', { maxDuration: 90 }).max_duration, 90);
+  assert.equal(buildSessionBody('x', { maxDuration: 90 }).duration, undefined, '上限不是目标：不能顺手发 duration');
+  assert.equal(buildSessionBody('x', { maxDuration: 9999 }).max_duration, 600);
+  assert.equal(buildSessionBody('x', { maxDuration: 0.01 }).max_duration, 0.08);
+  assert.equal(buildSessionBody('x', { maxDuration: 0 }).max_duration, undefined);
+  assert.equal(buildSessionBody('x', { maxDuration: 'nope' }).max_duration, undefined);
+  assert.deepEqual(buildSessionBody('x', { maxDuration: 90, duration: 90 }),
+    { caption: 'x', duration: 90, max_duration: 90, abc: false }, '两个都给了就各自如实发（正常只会给一个）');
+  /* 下一步 retake / cover 要拿 song id：留一个按 id 可查的记录 */
+  assert.match(songRecordPath('song/abc?123'), /[\\/]acemusic[\\/]songs[\\/]song_abc_123\.json$/);
 });
 
 test('the song’s length is the last audio.end over 48 000', () => {

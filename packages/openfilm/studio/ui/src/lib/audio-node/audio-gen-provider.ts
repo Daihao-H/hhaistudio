@@ -22,6 +22,7 @@
  * Kept free of `api` so the argument shapes can be checked without a server or a browser; the host makes the call.
  */
 import type { AudioGenMode } from './audio-node-meta.ts';
+import { MUSIC_DURATION_MAX, MUSIC_DURATION_MIN } from './music-duration.ts';
 import type { DubRequest, GenerateRequest, MusicRequest, TtsRequest } from './seed-audio-api.ts';
 
 /** The verbs the four modes run on; each is one `openfilm get` verb. */
@@ -56,9 +57,9 @@ export const AUDIO_GEN_LIMIT: Readonly<Record<AudioGenMode, string>> = {
 
 /** The longest sound `sfx` will ask for; the panel's own dial stops at the same 22 s (SPEC §7.1). */
 export const SFX_MAX_SEC = 22;
-/** The shortest and longest `music` will ask for; the panel's own dial is 5–180 s (SPEC §7.4), inside both. */
-export const MUSIC_MIN_SEC = 3;
-export const MUSIC_MAX_SEC = 300;
+/** The shortest and longest `music` may ask for; the single source is music-duration.ts (server `sec` uses it too). */
+export const MUSIC_MIN_SEC = MUSIC_DURATION_MIN;
+export const MUSIC_MAX_SEC = MUSIC_DURATION_MAX;
 
 const clamp = (value: number, low: number, high: number) => Math.min(high, Math.max(low, value));
 const finite = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
@@ -113,6 +114,9 @@ export function audioGenCall(mode: AudioGenMode, request: unknown, out: string):
   const args: Record<string, unknown> = { out, prompt: words, sec: String(clamp(r.duration, MUSIC_MIN_SEC, MUSIC_MAX_SEC)) };
   if (r.genre.trim()) args.style = r.genre.trim();
   if (r.withVocals === false) args.instrumental = true;
+  /* Seed Audio's own music verb takes a seed too; without it two calls with the same prompt get the same song.
+     Written as text, like every other value here (checkArgs refuses a number). */
+  if (finite(r.seed)) args.seed = String(r.seed);
   return { verb: 'music', args };
 }
 

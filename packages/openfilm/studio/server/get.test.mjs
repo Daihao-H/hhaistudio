@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { VERBS, WHERE_TO_CONNECT, catalog, runGet, services } from './get.mjs';
+import { VERBS, WHERE_TO_CONNECT, catalog, checkArgs, runGet, services } from './get.mjs';
 import { wav } from './providers/common.mjs';
 import { changeSettings, providersFile } from './keys.mjs';
 import { listProviders } from './providers/index.mjs';
@@ -109,6 +109,17 @@ test('asr: the words it times land as a transcript beside the recording', async 
   const vtt = readFileSync(join(root, 'assets/talk.vtt'), 'utf8');
   assert.match(vtt, /^WEBVTT/);
   assert.match(vtt, /One <00:00:00\.\d{3}>two\./);
+});
+
+test('music takes --max-duration as a ceiling, kept apart from the --sec target', async () => {
+  const root = project();
+  const only = await checkArgs(root, 'music', { out: 'song', prompt: 'jazz', 'max-duration': '90' });
+  assert.equal(only['max-duration'], 90);
+  assert.equal(only.sec, undefined, '上限不是目标：自动档两样都不发，手动档对 ACE 只发上限');
+  const both = await checkArgs(root, 'music', { out: 'song', prompt: 'jazz', sec: '60', 'max-duration': '90' });
+  assert.deepEqual([both.sec, both['max-duration']], [60, 90]);
+  await assert.rejects(checkArgs(root, 'music', { out: 'song', prompt: 'jazz', 'max-duration': '900' }), /from 3 to 600/);
+  await assert.rejects(checkArgs(root, 'sfx', { out: 'hit', prompt: 'tap', 'max-duration': '90' }), /sfx has no --max-duration/);
 });
 
 test('a run with nothing connected says which services make it, and where to connect one', async () => {

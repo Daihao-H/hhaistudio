@@ -84,7 +84,7 @@ test('seed audio: a request that cannot be made is refused before anything is se
   assert.match(String(seedAudioProblem('dub', { segments: [], voiceId: 'v' })), /片段/);
   assert.match(String(seedAudioProblem('dub', { segments: [{ text: 'hi', start: 1, end: 0 }], voiceId: 'v' })), /起止时间/);
   assert.match(String(seedAudioProblem('music', { genre: '', duration: 30 })), /曲风/);
-  assert.match(String(seedAudioProblem('music', { genre: 'x', duration: 4 })), /时长/);
+  assert.match(String(seedAudioProblem('music', { genre: 'x', duration: 2 })), /时长/);
   assert.match(String(seedAudioProblem('music', { genre: 'x', duration: 30, bpm: 300 })), /BPM/);
   assert.equal(seedAudioProblem('generate', { prompt: 'x', duration: 0.5 }), null);
   assert.equal(seedAudioProblem('music', { genre: 'x', duration: 180, bpm: 40 }), null);

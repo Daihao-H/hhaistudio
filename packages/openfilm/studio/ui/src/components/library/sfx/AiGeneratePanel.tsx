@@ -14,23 +14,49 @@
  */
 import React from 'react';
 import { AudioWaveform, Check, Music, Sparkles, Square } from 'lucide-react';
+import { api } from '@/api';
 import { useT } from '@/i18n';
+import { aiAssistantError } from '@/lib/ai-page';
 import { useLocalModelFolders, useLocalModels } from '@/lib/local-models';
 import { useProviders } from '@/lib/providers';
 import { refreshSaved } from '@/lib/saved';
+import { audioTaskQueue, type AudioTaskState } from '@/lib/audio-node/audio-task-queue';
+import {
+  clampMusicSeconds, deriveMusicSeeds, isAceMusic, MUSIC_COUNT_CHOICES, MUSIC_COUNT_DEFAULT,
+  MUSIC_DURATION_DEFAULT, MUSIC_DURATION_MAX, MUSIC_DURATION_MIN, musicOutName,
+  resolveMusicDuration, type MusicDurationMode,
+} from '@/lib/audio-node/music-duration';
+import { resumeMusicUnit, runMusicUnit } from '@/lib/audio-node/music-run';
 import { RadioPills } from '../audio/RadioPills';
 import { AddToTimelineButton } from '../../ai/AddToTimelineButton';
 import { useMediaPresence } from '../../ai/media-presence';
+import { SparkleMenu } from '../../ai/SparkleMenu';
 import { preferredAudioModel } from './lib/audioModelDefault';
 
 type Verb = 'sfx' | 'music';
 
-/* what each kind takes: the seconds it may run for, and the length it starts at */
+/* what each kind takes: sfx keeps its own dial; music's bounds now come from the single source below */
 const LIMITS: Record<Verb, { min: number; max: number; start: number }> = {
   /* what `openfilm get` itself takes for each verb (studio/server/get.mjs VERBS), so nothing asked here is refused */
   sfx: { min: 0.5, max: 22, start: 3 },
-  music: { min: 3, max: 300, start: 30 },
+  music: { min: MUSIC_DURATION_MIN, max: MUSIC_DURATION_MAX, start: MUSIC_DURATION_DEFAULT },
 };
+
+/** One song in the current batch, as a line in the result area. */
+interface Song {
+  /** the queue job's id, for cancel / retry */
+  id: string;
+  /** the server task id, for resuming after the panel was closed */
+  taskId: string;
+  out: string;
+  seed: number;
+  state: AudioTaskState;
+  progress: number;
+  path?: string;
+  durationMs?: number;
+  error?: string;
+  startedAt: number;
+}
 
 /* the one model each kind has, while the list from the server has not been read yet (or has none). */
 const ALONE: Record<Verb, { id: string; name: string; memoryMb: number }> = {
@@ -70,6 +96,9 @@ export function AiGeneratePanel({ verb, folder, projectId, onAdd, onGenerated }:
   const { data: folders } = useLocalModelFolders();
   const providers = useProviders();
   const limits = LIMITS[verb];
+  /* Boolean() on purpose: a plain `const music = verb === 'music'` makes TypeScript narrow `verb` to 'sfx' in every
+     branch afterwards, and the sfx path's own checks then look like impossible comparisons. */
+  const music = Boolean(verb === 'music');
   const root = (folder ?? '').trim();
 
   const [prompt, setPrompt] = React.useState('');
@@ -80,8 +109,21 @@ export function AiGeneratePanel({ verb, folder, projectId, onAdd, onGenerated }:
   const [stepsText, setStepsText] = React.useState('8');
   const [vocalMode, setVocalMode] = React.useState<'vocal' | 'instrumental'>('vocal');
   const [run, setRun] = React.useState<Run | null>(null);
-  /* whether the file this run made is still there: one that was deleted is not offered */
-  const present = useMediaPresence(projectId, run?.phase === 'done' && run.path ? [run.path] : []);
+  /* music makes N songs per click; each is its own queue job and its own line in the result area */
+  const [songs, setSongs] = React.useState<Song[]>([]);
+  const [durationMode, setDurationMode] = React.useState<MusicDurationMode>('auto');
+  const [limitText, setLimitText] = React.useState(String(MUSIC_DURATION_DEFAULT));
+  const [count, setCount] = React.useState<number>(MUSIC_COUNT_DEFAULT);
+  /* 风格框的提示词助手：两级撤销 —— 撤销优化回到上一次优化结果，还原原文回到第一次优化之前 */
+  const [optimizing, setOptimizing] = React.useState(false);
+  const [styleOriginal, setStyleOriginal] = React.useState<string | null>(null);
+  const [styleHistory, setStyleHistory] = React.useState<string[]>([]);
+  const [notice, setNotice] = React.useState<string | null>(null);
+  /* whether the files these runs made are still there: one that was deleted is not offered */
+  const present = useMediaPresence(projectId, [
+    ...(run?.phase === 'done' && run.path ? [run.path] : []),
+    ...songs.filter((one) => one.path).map((one) => one.path as string),
+  ]);
   const [startedAt, setStartedAt] = React.useState<number | null>(null);
   const [clock, setClock] = React.useState(() => Date.now());
   /** 正在跑的这件还剩多久、还能再等几次；到点前两分钟才把「继续等待」摆出来（§3.2-D） */
@@ -106,6 +148,7 @@ export function AiGeneratePanel({ verb, folder, projectId, onAdd, onGenerated }:
 
   /* 回来时接着看同一次运行：面板重挂载（切界面、关抽屉、换项目回来）也还在 */
   React.useEffect(() => {
+    if (music) return undefined; /* music keeps N records; its own effect below reads them */
     let held: { taskId?: string; at?: number } | null = null;
     try { held = JSON.parse(sessionStorage.getItem(runKey(verb, root)) ?? 'null') as { taskId?: string; at?: number } | null; } catch { held = null; }
     if (held?.taskId) {
@@ -115,6 +158,79 @@ export function AiGeneratePanel({ verb, folder, projectId, onAdd, onGenerated }:
       setRun((cur) => cur ?? { phase: 'running' });
     }
   }, [verb, root]);
+
+  /* 音乐队列是模块级单例：切走界面回来，行和进度都还在；这里把它投影成面板的行 */
+  React.useEffect(() => {
+    if (!music) return undefined;
+    return audioTaskQueue.subscribe(() => {
+      const list = audioTaskQueue.list().filter((task) => {
+        const params = task.params as { verb?: string; folder?: string } | null;
+        return params?.verb === 'music' && params.folder === root;
+      });
+      setSongs((previous) => {
+        const known = new Map(previous.map((one) => [one.taskId, one]));
+        const rows = list.map((task) => {
+          const params = task.params as { taskId?: string; out?: string; seed?: number };
+          const taskIdOfRun = typeof params.taskId === 'string' ? params.taskId : task.id;
+          const before = known.get(taskIdOfRun);
+          const result = task.result;
+          return {
+            id: task.id,
+            taskId: taskIdOfRun,
+            out: typeof params.out === 'string' ? params.out : '',
+            seed: typeof params.seed === 'number' ? params.seed : 0,
+            state: task.state,
+            progress: task.progress,
+            path: before?.path ?? (task.state === 'done' && result?.localPath ? result.localPath : undefined),
+            durationMs: before?.durationMs ?? (typeof result?.duration === 'number' ? Math.round(result.duration * 1000) : undefined),
+            error: task.error?.message,
+            startedAt: before?.startedAt ?? task.createdAt,
+          } satisfies Song;
+        });
+        return rows;
+      });
+    });
+  }, [music, root]);
+
+  /* 重挂载续看：按 sessionStorage 里的 N 条任务号接着轮询，绝不重新生成一遍 */
+  React.useEffect(() => {
+    if (!music || !root) return;
+    type HeldMusic = { songs?: { taskId: string; seed: number; out?: string; at?: number }[] };
+    let held: HeldMusic | null = null;
+    try { held = JSON.parse(sessionStorage.getItem(runKey(verb, root)) ?? 'null') as HeldMusic | null; } catch { held = null; }
+    const saved = held?.songs ?? [];
+    if (!saved.length) return;
+    const already = new Set(audioTaskQueue.list().map((task) => {
+      const params = task.params as { taskId?: string } | null;
+      return params?.taskId ?? '';
+    }));
+    setSongs((previous) => previous.length ? previous : saved.map((one) => ({
+      id: '', taskId: one.taskId, out: one.out ?? '', seed: one.seed, state: 'running' as AudioTaskState,
+      progress: 0, startedAt: one.at ?? Date.now(),
+      path: undefined, durationMs: undefined, error: undefined,
+    })));
+    for (const one of saved) {
+      if (already.has(one.taskId)) continue;
+      const job = audioTaskQueue.submit({
+        kind: 'generate', label: t('aiAudio.generate'),
+        params: { verb: 'music', folder: root, taskId: one.taskId, out: one.out ?? '', seed: one.seed, resume: true },
+        run: async (signal, progress) => {
+          const outcome = await resumeMusicUnit(one, signal, progress);
+          setSongs((rows) => rows.map((row) => row.taskId === one.taskId
+            ? { ...row, path: outcome.localPath, durationMs: outcome.durationMs } : row));
+          return { localPath: outcome.localPath, duration: outcome.durationMs ? outcome.durationMs / 1000 : undefined };
+        },
+      });
+      setSongs((rows) => rows.map((row) => row.taskId === one.taskId ? { ...row, id: job.id } : row));
+    }
+  }, [music, root, verb, t]);
+
+  /* 全部结束：续看记录就没用了；保留结果行让人还能点「加入时间线」 */
+  React.useEffect(() => {
+    if (!music || !songs.length) return;
+    if (songs.some((one) => one.state === 'pending' || one.state === 'running')) return;
+    try { sessionStorage.removeItem(runKey(verb, root)); } catch { /* 记不住也没关系 */ }
+  }, [music, songs, verb, root]);
 
   /* 继续等待：+10 分钟，最多两次；服务端到上限后不再加 */
   const waitMore = async () => {
@@ -147,9 +263,15 @@ export function AiGeneratePanel({ verb, folder, projectId, onAdd, onGenerated }:
   /* 没选过时：音乐先落在 ace_step（它尊重请求秒数，yue2 自己定整首长度）；本机一个可用模型都没有才用 ALONE 兜底 */
   const chosen = source && ids.includes(source) ? source : preferredAudioModel(verb, installed.length ? installed : [ALONE[verb].id]);
   /* yue2 的时长由引擎自己定，改不了；界面上的秒数因此对它隐藏，请求里也不带 seconds */
-  const songs = verb === 'music' && /yue2/i.test(chosen);
+  const yue2 = verb === 'music' && /yue2/i.test(chosen);
+  const ace = music && isAceMusic(chosen);
+  /* 时长两档：自动档一个字段都不发；上限档按引擎能力落到 maxSeconds（ACE）或 seconds（ace_step） */
+  const askedDuration = music && !yue2
+    ? resolveMusicDuration({ mode: durationMode,
+      maxSeconds: durationMode === 'limit' && limitText.trim() ? Number(limitText) : null }, chosen)
+    : {};
   /* Yue2 weights demand a style tag; the server throws without one, so gate the button here. */
-  const needsStyle = songs && !style.trim();
+  const needsStyle = yue2 && !style.trim();
   /* the server answered, and has no model of this kind: say where it is set up instead of hiding the panel */
   const absent = models !== null && found.length === 0;
 
@@ -204,12 +326,110 @@ export function AiGeneratePanel({ verb, folder, projectId, onAdd, onGenerated }:
     return () => { stopped = true; window.clearInterval(timer); };
   }, [startedAt, verb, root, t]);
 
-  const busy = run?.phase === 'running' || run?.phase === 'write';
+  /* 提示词助手只挂在风格框：改写它，给出两级撤销；歌词框一个字都不碰 */
+  const optimizeStyle = async () => {
+    if (!style.trim() || optimizing) return;
+    setOptimizing(true);
+    setNotice(null);
+    try {
+      const answer = await api.aiPromptOptimize({ text: style, media: 'audio' });
+      if (typeof answer?.text !== 'string' || !answer.text.trim()) throw new Error('empty');
+      setStyleOriginal((original) => original ?? style);
+      setStyleHistory((history) => [...history, answer.text]);
+      setStyle(answer.text);
+      setNotice(t('aiAudio.optimize.done'));
+    } catch (e) {
+      setNotice(t(`ai.sparkle.${aiAssistantError(e)}`));
+    } finally {
+      setOptimizing(false);
+    }
+  };
+  /* 撤销一次：回到上一次优化结果；没有上一层时回到第一次优化前的原文 */
+  const undoStyle = () => {
+    setStyleHistory((history) => {
+      if (history.length > 1) { setStyle(history[history.length - 2]); return history.slice(0, -1); }
+      setStyle(styleOriginal ?? '');
+      setStyleOriginal(null);
+      return [];
+    });
+  };
+  const restoreStyle = () => {
+    setStyle(styleOriginal ?? '');
+    setStyleOriginal(null);
+    setStyleHistory([]);
+    setNotice(null);
+  };
+
+  const busy = music
+    ? songs.some((one) => one.state === 'pending' || one.state === 'running')
+    : run?.phase === 'running' || run?.phase === 'write';
   /* the file this run made, once it is done: what 「加入时间线」 would put on the film */
   const madePath = run?.phase === 'done' ? run.path ?? '' : '';
   const stage: keyof typeof STAGE_TEXT = run?.phase === 'write' ? 'write' : elapsed < 2 ? 'prepare' : elapsed < 8 ? 'load' : 'run';
 
+  /** 一次点击 → N 个执行单元：每条一个队列 job、一个服务端 task、一行结果；一条失败不拖累其余。 */
+  const generateMusic = () => {
+    if (!music || busy || submitting.current || !root || !style.trim()) return;
+    const instrumental = vocalMode === 'instrumental';
+    const asked = instrumental ? style.trim() : (lyrics.trim() || style.trim());
+    if (!asked) return;
+    submitting.current = true;
+    try {
+      /* 种子：用户填了就用它当 base，没填随机一个并回填；每条 base + i（对齐 ACE 原生 batch） */
+      const entered = seed.trim();
+      const parsed = Number(entered);
+      const base = entered && Number.isInteger(parsed) && parsed >= 0 ? parsed : null;
+      const seeds = deriveMusicSeeds(base, count);
+      if (base === null) setSeed(String(seeds[0]));
+      const at = Date.now();
+      const rows: Song[] = seeds.map((value, i) => ({
+        id: '',
+        taskId: `r${at.toString(36)}-${i}-${Math.random().toString(36).slice(2, 6)}`,
+        out: musicOutName('music', i, at),
+        seed: value, state: 'pending', progress: 0, startedAt: at,
+      }));
+      /* 续看记 N 条，不是 1 条 */
+      try {
+        sessionStorage.setItem(runKey(verb, root), JSON.stringify({ songs: rows.map((row) => ({
+          taskId: row.taskId, seed: row.seed, out: row.out, at,
+        })) }));
+      } catch { /* 记不住也只是回来时看不到进度 */ }
+      setSongs((previous) => [...previous.filter((one) => one.state === 'pending' || one.state === 'running'), ...rows]);
+      setClock(at);
+      rows.forEach((row, i) => {
+        const request = {
+          folder: root, verb: 'music' as const, model: chosen, prompt: asked,
+          taskId: row.taskId, out: row.out, seed: row.seed,
+          ...askedDuration,
+          ...(instrumental ? { instrumental: true } : {}),
+          ...(!instrumental && lyrics.trim() ? { lyrics: lyrics.trim() } : {}),
+          ...(style.trim() ? { style: style.trim() } : {}),
+          steps,
+        };
+        /* params 一定要带 seed 与 out：队列的 isQueued 按 JSON.stringify(params) 去重，缺了就会静默丢掉第二条 */
+        const job = audioTaskQueue.submit({
+          kind: 'generate', label: `${i + 1}/${rows.length}`,
+          params: { verb: 'music', folder: root, taskId: row.taskId, out: row.out, seed: row.seed, duration: askedDuration },
+          run: async (signal, progress) => {
+            const outcome = await runMusicUnit(request, signal, progress);
+            setSongs((current) => current.map((one) => one.taskId === row.taskId
+              ? { ...one, path: outcome.localPath, durationMs: outcome.durationMs } : one));
+            refreshSaved();
+            onGeneratedRef.current?.(outcome.localPath);
+            return { localPath: outcome.localPath,
+              duration: outcome.durationMs ? outcome.durationMs / 1000 : undefined,
+              data: { seed: row.seed, out: row.out } };
+          },
+        });
+        setSongs((current) => current.map((one) => one.taskId === row.taskId ? { ...one, id: job.id } : one));
+      });
+    } finally {
+      submitting.current = false;
+    }
+  };
+
   const generate = () => {
+    if (music) { generateMusic(); return; }
     /* 音乐没有「要做什么」：歌词与风格就是它要的全部；词可空，风格必有。服务端的 prompt 只是兜底必填。
        Instrumental only needs the style: the lyrics stay in state but never enter the request; body.instrumental
        tells the engine to run without vocals. */
@@ -227,7 +447,7 @@ export function AiGeneratePanel({ verb, folder, projectId, onAdd, onGenerated }:
     const body: Record<string, unknown> = {
       folder: root, verb, prompt: asked, model: chosen, steps, taskId: task,
       /* yue2 的时长由引擎定：不问、不发 */
-      ...(songs ? {} : { seconds }),
+      ...(yue2 ? {} : { seconds }),
       ...(seed.trim() && Number.isFinite(seedNumber) ? { seed: seedNumber } : {}),
       ...(verb === 'music' && !instrumental && lyrics.trim() ? { lyrics: lyrics.trim() } : {}),
       ...(verb === 'music' && instrumental ? { instrumental: true } : {}),
@@ -261,6 +481,11 @@ export function AiGeneratePanel({ verb, folder, projectId, onAdd, onGenerated }:
 
   /* 请服务端停下这次运行：状态轮询会看到 failed/cancelled 并收起进度 */
   const cancel = () => {
+    if (music) {
+      /* 每行一个队列 job：取消全部正在排队/生成中的歌；已完成的保留 */
+      for (const one of songs) if (one.id) audioTaskQueue.cancel(one.id);
+      return;
+    }
     const id = taskId.current;
     if (!id) return;
     void fetch('/api/local-models/cancel', {
@@ -288,8 +513,38 @@ export function AiGeneratePanel({ verb, folder, projectId, onAdd, onGenerated }:
         </>
       ) : null}
 
-      {songs ? (
+      {yue2 ? (
         <p className="mt-3 text-[11.5px] leading-relaxed text-[var(--text-faint)]">{t('aiAudio.yue2Fixed')}</p>
+      ) : music ? (
+        <>
+          <div className="mt-3" data-duration-block="">
+            <span className={LABEL}>{t('aiAudio.duration.label')}</span>
+            <RadioPills ariaLabel={t('aiAudio.duration.label')}
+              options={[{ id: 'auto', label: t('aiAudio.duration.auto') }, { id: 'limit', label: t('aiAudio.duration.limit') }]}
+              value={durationMode} onChange={(value) => setDurationMode(value as MusicDurationMode)} />
+            {durationMode === 'limit' ? (
+              <div className="mt-1.5 flex items-center gap-2">
+                <input data-duration-seconds="" id="ai-audio-limit" type="number" inputMode="numeric"
+                  min={MUSIC_DURATION_MIN} max={MUSIC_DURATION_MAX} value={limitText}
+                  onChange={(e) => setLimitText(e.target.value)}
+                  onBlur={() => setLimitText(String(clampMusicSeconds(Number(limitText))))}
+                  className={`${FIELD} w-[88px] tabular-nums`} />
+                <span className="text-[11px] text-[var(--text-faint)]">{t('aiAudio.duration.unit')}</span>
+              </div>
+            ) : null}
+            <p className="mt-1 text-[11px] leading-snug text-[var(--text-faint)]">
+              {t(durationMode === 'auto' ? 'aiAudio.duration.autoHint'
+                : ace ? 'aiAudio.duration.limitHint' : 'aiAudio.duration.limitHintStep')}
+            </p>
+          </div>
+          <div className="mt-3" data-count-block="">
+            <span className={LABEL}>{t('aiAudio.count.label')}</span>
+            <RadioPills ariaLabel={t('aiAudio.count.label')}
+              options={MUSIC_COUNT_CHOICES.map((n) => ({ id: String(n), label: String(n) }))}
+              value={String(count)} onChange={(value) => setCount(Number(value))} />
+            <p className="mt-1 text-[11px] leading-snug text-[var(--text-faint)]">{t('aiAudio.count.hint')}</p>
+          </div>
+        </>
       ) : (
         <div className="mt-3 flex flex-wrap items-end gap-3">
           <div className="shrink-0">
@@ -322,10 +577,28 @@ export function AiGeneratePanel({ verb, folder, projectId, onAdd, onGenerated }:
             </>
           ) : null}
 
-          <label className={`${LABEL} mt-3`} htmlFor="ai-audio-style">{t('aiAudio.style')}</label>
+          <div className="mt-3 flex items-center justify-between gap-2">
+            <label className={LABEL} htmlFor="ai-audio-style">{t('aiAudio.style')}</label>
+            {/* 只挂风格框，歌词框绝不挂：参考文件在音乐场景里也没有可取的地方 */}
+            <span data-ai-style-sparkle="">
+              <SparkleMenu single busy={optimizing} disabled={!style.trim()}
+                onOptimize={() => void optimizeStyle()} onReverse={undoStyle} />
+            </span>
+          </div>
           <input id="ai-audio-style" value={style} onChange={(e) => setStyle(e.target.value)}
             placeholder={t('aiAudio.styleHint')} className={`${FIELD} mt-1`} />
           <p className={`mt-1 text-[11px] leading-snug ${needsStyle ? 'text-[var(--err)]' : 'text-[var(--text-faint)]'}`}>{t('aiAudio.styleNeeds')}</p>
+          {notice ? <p data-ai-style-notice="" className="mt-1 text-[11px] text-[var(--text-muted)]">{notice}</p> : null}
+          {styleHistory.length || styleOriginal !== null ? (
+            <div className="mt-1 flex items-center gap-2">
+              {styleHistory.length ? (
+                <button type="button" data-ai-style-undo="" onClick={undoStyle}
+                  className="text-[11px] text-[var(--accent)] hover:underline">{t('aiAudio.optimize.undo')}</button>
+              ) : null}
+              <button type="button" data-ai-style-restore="" onClick={restoreStyle}
+                className="text-[11px] text-[var(--text-muted)] hover:underline">{t('aiAudio.optimize.restore')}</button>
+            </div>
+          ) : null}
         </>
       ) : null}
 
@@ -367,7 +640,60 @@ export function AiGeneratePanel({ verb, folder, projectId, onAdd, onGenerated }:
         {busy ? <span className="text-[11px] tabular-nums text-[var(--text-faint)]">{Math.floor(elapsed)} s</span> : null}
       </div>
 
-      {run ? (
+      {music && songs.length ? (
+        <div className="mt-2.5 space-y-2" data-music-results="">
+          {songs.map((one, i) => {
+            const path = one.path;
+            const done = one.state === 'done';
+            return (
+              <div key={`${one.taskId}-${i}`} data-music-result="" data-music-state={one.state}
+                className="rounded-lg bg-[var(--bg-field)] px-2.5 py-2 text-[11.5px] leading-relaxed">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-medium text-[var(--text)]">
+                    {t('aiAudio.result.name').replace('{n}', String(i + 1))} · seed {one.seed}
+                  </span>
+                  <span className="text-[10.5px] text-[var(--text-faint)]">
+                    {one.state === 'pending' ? t('aiAudio.stagePrepare')
+                      : one.state === 'running' ? `${Math.round(one.progress * 100)}%`
+                        : one.state === 'done' ? t('aiAudio.done')
+                          : one.state === 'error' ? t('aiAudio.error') : t('aiAudio.cancelled')}
+                  </span>
+                </div>
+                {one.state === 'running' ? (
+                  <div className="mt-1 text-[var(--text-muted)]">{t('aiAudio.stageRun')}</div>
+                ) : null}
+                {one.error ? <div className="mt-0.5 whitespace-pre-wrap text-[var(--err)]">{one.error}</div> : null}
+                {done && path ? (
+                  <>
+                    <div className="mt-0.5 break-all font-mono text-[11px] text-[var(--text-muted)]">{path}</div>
+                    {one.durationMs !== undefined ? (
+                      <div data-music-result-duration="" className="mt-0.5 text-[var(--text-muted)]">
+                        {t('aiAudio.result.seconds').replace('{n}', String(Math.round(one.durationMs / 1000)))}
+                      </div>
+                    ) : null}
+                    <div className="mt-1 flex items-center gap-2">
+                      <AddToTimelineButton path={path} present={present[path] === true}
+                        onAdd={onAdd && present[path] ? () => onAdd(path, one.durationMs) : undefined} />
+                      <button type="button" data-music-retry="" onClick={() => { if (one.id) audioTaskQueue.retry(one.id); }}
+                        className="text-[11px] text-[var(--accent)] hover:underline">{t('aiAudio.result.retry')}</button>
+                    </div>
+                  </>
+                ) : null}
+                {(one.state === 'pending' || one.state === 'running') ? (
+                  <button type="button" data-music-cancel="" onClick={() => { if (one.id) audioTaskQueue.cancel(one.id); }}
+                    className="mt-1 text-[11px] text-[var(--text-muted)] hover:underline">{t('aiAudio.result.cancel')}</button>
+                ) : null}
+                {(one.state === 'error' || one.state === 'canceled') ? (
+                  <button type="button" data-music-retry="" onClick={() => { if (one.id) audioTaskQueue.retry(one.id); }}
+                    className="mt-1 text-[11px] text-[var(--accent)] hover:underline">{t('aiAudio.result.retry')}</button>
+                ) : null}
+              </div>
+            );
+          })}
+        </div>
+      ) : null}
+
+      {!music && run ? (
         <div className="mt-2.5 rounded-lg bg-[var(--bg-field)] px-2.5 py-2 text-[11.5px] leading-relaxed">
           {busy ? (
             <>
