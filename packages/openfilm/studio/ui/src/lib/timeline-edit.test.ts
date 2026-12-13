@@ -103,7 +103,8 @@ const curveOf = (m: EditModel, plan: { ops: Op[] }, id: string) => {
   return film.tracks.flatMap((t) => t.clips).find((c) => c.id === id)?.volumeCurve;
 };
 
-/** No two clips on a track overlap. */
+/* 这些路径（插入、闭合、波纹）不得留下同轨重叠。同轨裸重叠 + 交叉淡化是另一条受支持的路径
+   （时间线交互整改 SPEC §5.4），由 timeline-crossfade-baseline.test.ts 锁定。 */
 function apart(tracks: [string, number, number][][]): void {
   for (const t of tracks) {
     for (let i = 1; i < t.length; i++) assert.ok(t[i]![1] >= t[i - 1]![2] - 0.001, `${t[i - 1]![0]} and ${t[i]![0]} overlap`);
