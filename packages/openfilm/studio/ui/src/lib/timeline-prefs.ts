@@ -12,6 +12,9 @@
  *     crossfade (the runtime's own fade), instead of the incoming clip opening a track beside it;
  *   · `crossfadeControls` (淡化控件): the crossfade ramps' hands and tension dots, the clips' fade dots, and the menus
  *     and double clicks on them are drawn. Off, only the ramps stay — they are what the player plays, not a control.
+ *   · `detachAudio` (默认音视频分离): a video with sound put on the timeline splits into a silent picture clip and a
+ *     linked (`data-link`) sound clip, PR 式默认分离（执行书 §7）。Off, it stays one compound clip; clips already
+ *     split keep their links either way.
  *
  * Clips sharing a `data-link` (a video and its detached sound) are always selected and edited together; ⌥-click picks
  * one alone. The inspector reads the switches too (a slower speed pushes the next clip only with the magnet on), so a
@@ -48,6 +51,8 @@ export type TimelinePrefs = {
   autoCrossfade: boolean;
   /** The fade and crossfade controls are drawn (on by default): hands, tension dots and the clips' fade dots. */
   crossfadeControls: boolean;
+  /** A video with sound put on the timeline splits into silent picture + linked sound (on by default, §7.4). */
+  detachAudio: boolean;
   /** Personified cursors drawn while an agent writes film.html (lib/agent-cursors). */
   agentCursors: boolean;
   /** How many of those cursors may be on screen at once (1..6, clamped by lib/agent-cursors). */
@@ -55,11 +60,12 @@ export type TimelinePrefs = {
   /** The one curve each clip shows, by clip id: `{ clipId: key }`; no entry = no curve. */
   clipCurveChannels: ClipCurveChannels;
 };
-type Pref = 'snap' | 'magnet' | 'linkage' | 'timeRemapSpeedLabels' | 'autoCrossfade' | 'crossfadeControls' | 'agentCursors';
+type Pref = 'snap' | 'magnet' | 'linkage' | 'timeRemapSpeedLabels' | 'autoCrossfade' | 'crossfadeControls' | 'agentCursors' | 'detachAudio';
 
 const DEFAULTS: TimelinePrefs = {
   snap: true, magnet: true, linkage: true, dragCopy: 'alt', timeRemapSpeedLabels: false,
   disc: DISC_COMMANDS, autoCrossfade: true, crossfadeControls: true, agentCursors: true, agentCursorCount: 3,
+  detachAudio: true,
   clipCurveChannels: {},
 };
 const KEY: Record<Exclude<keyof TimelinePrefs, 'agentCursorCount'>, string> = {
@@ -73,6 +79,7 @@ const KEY: Record<Exclude<keyof TimelinePrefs, 'agentCursorCount'>, string> = {
   disc: 'openfilm.timeline.disc',
   autoCrossfade: 'openfilm.timeline.autoCrossfade',
   crossfadeControls: 'openfilm.timeline.crossfadeControls',
+  detachAudio: 'openfilm.timeline.detachAudio',
   agentCursors: 'openfilm.timeline.agentCursors',
   clipCurveChannels: 'openfilm.timeline.clipCurveChannels',
 };
@@ -160,6 +167,7 @@ export function readTimelinePrefs(): TimelinePrefs {
     snap: read('snap'), magnet: read('magnet'), linkage: read('linkage'), dragCopy: readDragCopy(),
     timeRemapSpeedLabels: read('timeRemapSpeedLabels'), disc: readDisc(), autoCrossfade: read('autoCrossfade'),
     crossfadeControls: read('crossfadeControls'), agentCursors: read('agentCursors'), agentCursorCount: readAgentCursorCount(),
+    detachAudio: read('detachAudio'),
     clipCurveChannels: readClipCurveChannels(),
   };
   return current;

@@ -19,7 +19,7 @@ import type { Op } from '../api.ts';
 import { assetClipElement, assetClipKindOf, dropDurMsOf, type StageSize } from './asset-timeline.ts';
 import type { ResourceDragItem } from './resource-drag';
 import { newTrackSide } from './timeline-drag.ts';
-import { insertPointOn, magnetOn, planRoom, soundTrackFor, type EditMode, type EditModel, type Switches, type TrackDest } from './timeline-edit.ts';
+import { freshLink, insertPointOn, magnetOn, planRoom, soundTrackFor, type EditMode, type EditModel, type Switches, type TrackDest } from './timeline-edit.ts';
 import { snapToFrame } from './timecode.ts';
 import { planDrop, planPlacement, TOUCH_MS, type PlacementClip, type PlacementRole, type PlacementTrack } from './timeline/placement.ts';
 import { cutsCurvedClip, placementOps, placementPreview, type PlacementPreview } from './timeline/placement-ops.ts';
@@ -47,6 +47,10 @@ export interface PlaceSpec extends Partial<Switches> {
   /** The timeline's "automatic crossfade on drop" switch (lib/timeline-prefs), on unless said off. Off, a stack is
    *  written with an explicit `fade [0, 0]` — it still stays on the track, it just does not fade. */
   autoCrossfade?: boolean;
+  /** §7 默认音视频分离（lib/timeline-prefs `detachAudio`）：含音轨的视频放入时间线时拆成静音视频 + 链接音频。 */
+  detachAudio?: boolean;
+  /** 该视频探测到有音频流；缺省（未探测）不分离——无音轨的视频不得生成空音频（§7.3.5）。 */
+  hasAudio?: boolean;
 }
 
 export type PlacePlan =
@@ -54,6 +58,12 @@ export type PlacePlan =
   | { error: 'not-clip' | 'locked' };
 
 const isSoundTrack = (role: string | undefined) => role === 'audio';
+
+/** The file's name without its extension: the `data-link` stem a detached sound shares with its video. */
+function stemOf(src: string): string {
+  const name = src.replace(/\\/g, '/').split('/').pop() ?? src;
+  return name.replace(/\.[^.]*$/, '') || 'video';
+}
 
 /** The clip as film.html takes it: the file, trimmed to the part marked (a still keeps its length). */
 function elementOf(file: PlaceFile, range: SourceRange | null | undefined, stage: StageSize | null | undefined): { element: Record<string, unknown>; durMs: number } | null {
@@ -174,20 +184,49 @@ export function placeMedia(model: EditModel, spec: PlaceSpec): PlacePlan {
   /* the switch off: the clip keeps the track and is born hard-stacked (`fade [0, 0]`, SPEC §overrides) */
   const stacks = typeof plan.track === 'number' && clips.some((clip) => clip.track === plan.track
     && clip.startMs < plan.startMs + plan.durationMs - TOUCH_MS && clip.endMs > plan.startMs + TOUCH_MS);
-  const element = spec.autoCrossfade === false && stacks
+  let element = spec.autoCrossfade === false && stacks
     ? { ...made.element, overrides: hardStacked(made.element) }
     : made.element;
 
   /* a new track opens where the document opens one beside the role's own (newTrackSide), not at the plan's placeholder */
   const createdIndex = opened ?? (typeof plan.track === 'object' ? newTrackSide(roleAnchor(model, role), role) : null);
   const track: TrackDest = opened != null ? { insert: opened } : typeof plan.track === 'number' ? plan.track : { insert: createdIndex! };
+
+  /* ── §7 默认音视频分离 ──
+     含音轨的视频（hasAudio 是探测结论，未探测不拆，§7.3.5）拆成静音视频 + 链接音频：同一 `data-link`、
+     同一 at / time / speed，随本条 placeMedia 的 op 批次一次写入（一个撤销步）。声音轨由 soundTrackFor
+     挑——A1 或最近的兼容音轨，允许同轨裸重叠（自动交叉淡化接管，§7.6），无兼容轨才开新轨。 */
+  const detach = spec.detachAudio === true && spec.hasAudio === true && role === 'video';
+  let soundOp: Op | null = null;
+  if (detach) {
+    const link = freshLink(model, stemOf(String(element.src ?? spec.file.path)));
+    element = {
+      ...element,
+      volume: 0,
+      attrs: { ...((element.attrs as Record<string, unknown> | undefined) ?? {}), 'data-link': link },
+    };
+    soundOp = {
+      op: 'insert',
+      clip: {
+        src: String(element.src ?? spec.file.path),
+        sound: true,
+        at: Math.round(plan.startMs) / 1000,
+        ...(Array.isArray(element.time) ? { time: element.time as [number, number] } : {}),
+        ...(typeof element.speed === 'number' ? { speed: element.speed } : {}),
+        attrs: { 'data-link': link },
+      },
+      track: soundTrackFor(model, { startMs: plan.startMs, endMs: plan.startMs + made.durMs }, typeof track === 'number' ? track : 0),
+    };
+  }
+
   /* a clip whose timing is a speed curve or a remap cannot be cut by the scalar plan: the timeline's own room keeps it */
-  const ops = cutsCurvedClip(model, plan) && typeof track === 'number'
+  const base: Op[] = cutsCurvedClip(model, plan) && typeof track === 'number'
     ? [
         { op: 'insert', clip: element as never, at: Math.round(plan.startMs) / 1000, track } as Op,
         ...planRoom(model, [{ track, startMs: plan.startMs, endMs: plan.startMs + made.durMs }], { mode: plan.mode === 'overwrite' ? 'overwrite' : 'insert', ...switches }).ops,
       ]
     : placementOps(plan, element, createdIndex);
+  const ops = soundOp ? [...base, soundOp] : base;
   const preview = placementPreview(plan, createdIndex);
   return { ops, track, startMs: plan.startMs, durMs: made.durMs, preview };
 }

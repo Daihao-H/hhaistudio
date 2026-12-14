@@ -6,7 +6,7 @@ test('the editing switches start on, remap speed labels start off, a dragged cli
   assert.deepEqual(readTimelinePrefs(), {
     snap: true, magnet: true, linkage: true, dragCopy: 'alt', timeRemapSpeedLabels: false,
     disc: ['speed', 'volume', 'subtitle', 'picture', 'duplicate', 'remove'], autoCrossfade: true,
-    crossfadeControls: true, agentCursors: true, agentCursorCount: 3, clipCurveChannels: {},
+    crossfadeControls: true, agentCursors: true, agentCursorCount: 3, detachAudio: true, clipCurveChannels: {},
   });
 });
 

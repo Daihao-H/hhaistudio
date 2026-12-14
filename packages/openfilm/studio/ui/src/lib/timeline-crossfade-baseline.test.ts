@@ -161,6 +161,26 @@ test('CF-02 V1 主轨磁吸开启：同轨重叠仍 place+crossfade，不插入�
   verdict(issues);
 });
 
+/* ══ CF-02b（QA 追加）：指针在前段 A 的前半段时，磁吸插入判定不得把 A 向右推 ══ */
+
+test('CF-02b 指针在 A 前半段：尾部重叠落位仍由真实落点决定，A 不被推向右、B 不被插到 A 头部', () => {
+  /* B 左移 1s 压住 A 尾部（落点 4–9s），但手停在 A 的前半段（1.5s）——旧磁吸插入语义会把 B 插到 A 头部（0s）并把 A 整段右推 */
+  const m = model([['a', 0, 5], ['b', 5, 10], ['c', 10, 15]]);
+  const plan = planMove(m, { ids: ['b'], deltaMs: -1000, pointerMs: 1500, mode: 'place', magnet: true, linkage: false });
+  assert.ok(plan, 'planMove 给出计划');
+  const tracks = after(m, plan);
+  const issues: string[] = [];
+  ok(issues, JSON.stringify(tracks[0]) === '[["a",0,5],["b",4,9],["c",10,15]]',
+    `落位按真实落点（期望 [["a",0,5],["b",4,9],["c",10,15]]，实测 ${JSON.stringify(tracks[0])}）`);
+  ok(issues, plan.shortMs === 0, `不执行 closing/ripple（shortMs 期望 0，实测 ${plan.shortMs}）`);
+  ok(issues, !opensTrack(plan), `不插入、不换轨、不开新轨（实测：${opensTrack(plan) || '无'}）`);
+  if (tracks[0]?.[1]?.[1] === 4) {
+    const fades = autoFades(tracks[0]!);
+    ok(issues, JSON.stringify(fades) === '[[0,1],[1,0],null]', `仍是同轨自动交叉淡化（实测 ${JSON.stringify(fades)}）`);
+  }
+  verdict(issues);
+});
+
 /* ══ CF-04：布局与真实轨道一致（§10.1：不得只看截图，必须同时检查文档模型）══ */
 
 const trackRef = (index: number, kind: string) => ({ index, name: kind, kind });

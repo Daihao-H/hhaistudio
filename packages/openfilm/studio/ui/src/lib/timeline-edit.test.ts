@@ -981,22 +981,23 @@ test('link and unlink write data-link, and nothing else', () => {
 
 /* ── where a detached sound goes ── */
 
-test('a detached sound goes on a sound track with room, else on a new one under the sound tracks', () => {
+test('a detached sound goes on the nearest audio track (a bare overlap on it is legal), else on a new one under the sound tracks', () => {
   const m = model(
     { role: 'video', clips: [['v', 0, 4]] },
     { role: 'audio', clips: [['vo', 1, 2]] },
     { role: 'audio', clips: [['bed', 5, 9]] },
   );
-  assert.equal(soundTrackFor(m, { startMs: 0, endMs: 4000 }, 0), 2);
+  /* §7.6：重叠不再另开轨——进 vo 的轨（A1），运行时按自动交叉淡化接管 */
+  assert.equal(soundTrackFor(m, { startMs: 0, endMs: 4000 }, 0), 1);
   const full = model({ role: 'video', clips: [['v', 0, 4]] }, { role: 'audio', clips: [['vo', 1, 2]] });
-  assert.deepEqual(soundTrackFor(full, { startMs: 0, endMs: 4000 }, 0), { insert: 2 });
+  assert.deepEqual(soundTrackFor(full, { startMs: 0, endMs: 4000 }, 0), 1);
   const none = model({ role: 'video', clips: [['v', 0, 4]] }, { role: 'mg', clips: [['t', 0, 4]] });
   assert.deepEqual(soundTrackFor(none, { startMs: 0, endMs: 4000 }, 0), { insert: 2 });
   const locked = model({ role: 'video', clips: [['v', 0, 4]] }, { role: 'audio', locked: true, clips: [] });
   assert.deepEqual(soundTrackFor(locked, { startMs: 0, endMs: 4000 }, 0), { insert: 2 });
 });
 
-test('sounds detached together: each on a track with room, a track opened for one there for the next, each linked to its video', () => {
+test('sounds detached together: each joins the nearest audio track (overlaps are legal), each linked to its video', () => {
   /* two videos playing together and one after them; one sound track, busy over the first two */
   const m = model(
     { role: 'video', clips: [['a', 0, 4], ['c', 5, 8]] },
@@ -1007,8 +1008,8 @@ test('sounds detached together: each on a track with room, a track opened for on
   const ops = planDetachAudio(m, film.tracks.slice(0, 2).flatMap((t) => t.clips) as never);
   const out = applyOps(structuredClone(film) as never, ops as never) as unknown as FilmValue;
   const sounds = out.tracks.map((t) => t.clips.filter((c) => (c as { sound?: true }).sound));
-  /* a's sound opens a track under vo's; b's overlaps it and opens another; c's has room beside vo, below c's own track */
-  assert.deepEqual(sounds.map((t) => t.map((c) => [c.src, c.at ?? 0])), [[], [], [['c.mp4', 5]], [['a.mp4', 0]], [['b.mp4', 1]]]);
+  /* §7.6：不再为重叠新建 A2——三条分离音频都进 vo 的轨（b 与 a 同刻重叠，运行时自动交叉淡化） */
+  assert.deepEqual(sounds.map((t) => t.map((c) => [c.src, c.at ?? 0])), [[], [], [['a.mp4', 0], ['b.mp4', 1], ['c.mp4', 5]]]);
   const clips = out.tracks.flatMap((t) => t.clips);
   for (const id of ['a', 'b', 'c']) {
     const video = clips.find((c) => c.id === id)!;
@@ -1017,11 +1018,6 @@ test('sounds detached together: each on a track with room, a track opened for on
     assert.equal(video.attrs?.['data-link'], id, `${id} has its own link`);
     assert.equal(sound.attrs?.['data-link'], id, `${id}'s sound is linked to it`);
     assert.deepEqual(sound.time, video.time, `${id}'s sound plays the same seconds`);
-  }
-  /* no two sounds on one track at once */
-  for (const t of out.tracks) {
-    const spans = t.clips.map((c) => [c.at ?? 0, (c.at ?? 0) + c.time![1]! - c.time![0]!]).sort((x, y) => x[0]! - y[0]!);
-    for (let i = 1; i < spans.length; i++) assert.ok(spans[i]![0]! >= spans[i - 1]![1]!, 'nothing overlaps on a track');
   }
   /* a video linked already keeps its link; a video not on the timeline is left alone */
   const linked = model({ role: 'video', clips: [['v', 0, 2, { link: 'k' }]] }, { role: 'audio', clips: [['s', 0, 2, { link: 'k' }]] });

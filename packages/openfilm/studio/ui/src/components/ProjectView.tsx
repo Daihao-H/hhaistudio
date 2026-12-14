@@ -356,6 +356,8 @@ export function ProjectView({ projectId, onProject, onLeave }: {
   previewErrorRef.current = previewError;
   const [rawListing, setRawListing] = React.useState<Listing | null>(null);
   const [facts, setFacts] = React.useState<Map<string, ReturnType<typeof factsOfProbe> & { audio?: boolean }>>(new Map());
+  const factsRef = React.useRef(facts);
+  factsRef.current = facts;
   const [multicamOpen, setMulticamOpen] = React.useState(false);
   const [scopesOpen, setScopesOpen] = React.useState(false);
   /* M3-8: which side of the before/after comparison the picture and the scopes show. A view only — no parameter, no
@@ -2316,6 +2318,12 @@ export function ProjectView({ projectId, onProject, onLeave }: {
     }
     return plan.preview;
   }, [editModel]);
+  /* §7 默认音视频分离：探测到有音频流的视频，且设置未关（timeline-prefs `detachAudio`），放入时间线时拆成
+     静音视频 + 链接音频（media-place 的 detachAudio / hasAudio）；未探测到音频的文件不拆（§7.3.5）。 */
+  const detachSpecOf = (path: string): { detachAudio?: boolean; hasAudio?: boolean } => {
+    if (!readTimelinePrefs().detachAudio) return {};
+    return factsRef.current.get(path)?.audio ? { detachAudio: true, hasAudio: true } : {};
+  };
   const dropAsset = React.useCallback(async (file: ResourceDragItem, target: AssetDropTarget, atMs: number, hit?: AssetLaneHit | null, askedEdit?: EditMode): Promise<string | null> => {
     /* a sound of the person's own (components/library/sfx): outside the project, so copied in first — a film carries its
        own files — then put in by where it landed, as one of the project's own would be */
@@ -2403,6 +2411,7 @@ export function ProjectView({ projectId, onProject, onLeave }: {
       at: atMs,
       ...(target.insertTrackAt != null ? { openAt: target.insertTrackAt } : {}),
       mode: target.edit ?? 'place',
+      ...detachSpecOf(file.path),
       ...switchesOf(readTimelinePrefs()),
       stage: canvas,
       autoCrossfade: readTimelinePrefs().autoCrossfade,
@@ -2460,7 +2469,7 @@ export function ProjectView({ projectId, onProject, onLeave }: {
     const stage = stageRef.current;
     const follows = firstPictureCanvas(stage, noPictureOnFilm(),
       file.kind === 'video' || file.kind === 'image' ? file : null);
-    const plan = placeMedia(editModel(), { file, range: how.range ?? null, target, at, ...(sourceTrack != null ? { fromTrack: sourceTrack } : {}), ...(how.mode ? { mode: how.mode } : {}), ...switchesOf(readTimelinePrefs()), stage: follows ?? stage, autoCrossfade: readTimelinePrefs().autoCrossfade });
+    const plan = placeMedia(editModel(), { file, range: how.range ?? null, target, at, ...(sourceTrack != null ? { fromTrack: sourceTrack } : {}), ...detachSpecOf(file.path), ...(how.mode ? { mode: how.mode } : {}), ...switchesOf(readTimelinePrefs()), stage: follows ?? stage, autoCrossfade: readTimelinePrefs().autoCrossfade });
     if ('error' in plan) { toast.show(plan.error === 'locked' ? t('timeline.trackLocked') : t('timeline.dropNotClip')); return false; }
     const fitStage: Op[] = follows ? [{ op: 'stage', w: follows.w, h: follows.h }] : [];
     const failed = await edit([...fitStage, ...plan.ops], 'history.stepDrop');

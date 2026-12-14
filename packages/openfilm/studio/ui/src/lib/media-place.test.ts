@@ -44,8 +44,8 @@ test('a sound aimed at a picture track goes to a sound track with room; a locked
   const m = model();
   const plan = placeMedia(m, { file: sound, target: 1, at: 1000, mode: 'insert' });
   assert.ok(!('error' in plan));
-  /* the voice-over's track is taken at 1 s: a new sound track under it, nothing pushed */
-  assert.deepEqual(plan.track, { insert: 3 });
+  /* §7.6：声音轨允许与已有音频同轨裸重叠（自动交叉淡化接管）——复用 vo 所在的音轨 2，不再为重叠新建一条 */
+  assert.equal(plan.track, 2);
   const locked = model();
   locked[1]!.locked = true;
   assert.deepEqual(placeMedia(locked, { file: video, target: 1, at: 0, mode: 'insert' }), { error: 'locked' });
@@ -120,4 +120,30 @@ test('ordinary non-overlapping adds and locked tracks are unchanged', () => {
   assert.equal(plan.track, 1);
   assert.deepEqual(run(m, plan.ops)[1], ['v1.mp4@0#0,4', 'v2.mp4@4#0,4', 'assets/shot.mp4@8']);
   assert.equal(placeMedia(m, { file: video, target: 1, at: 3500, mode: 'place' }).track, 1);
+});
+
+test('§7 默认音视频分离：含音轨的视频拆成静音视频 + 链接音频（同 data-link、同 at），未探测到音频不拆', () => {
+  const m = model();
+  const plan = placeMedia(m, { file: video, target: 1, at: 8000, mode: 'place', detachAudio: true, hasAudio: true });
+  assert.ok(!('error' in plan));
+  assert.equal(plan.track, 1);
+  const inserts = plan.ops.filter((op) => op.op === 'insert') as { clip: Record<string, unknown>; track?: unknown; at?: number }[];
+  assert.equal(inserts.length, 2, '一次 op 批次：视频 + 链接音频两条 insert');
+  const [picture, soundClip] = inserts;
+  assert.equal(picture!.clip.volume, 0, '视频原声静音');
+  const link = (picture!.clip.attrs as Record<string, string>)?.['data-link'];
+  assert.ok(link, '视频带 data-link');
+  assert.equal(soundClip!.track, 2, '链接音频进目标音轨（A2）');
+  assert.equal(soundClip!.clip.sound, true, '音频片段带 sound:true');
+  assert.equal(soundClip!.clip.src, picture!.clip.src, '同一源文件');
+  /* planDetachAudio 同款约定：声音片段的 at 写在 clip 上（视频 insert 的 at 在 op 上） */
+  assert.equal(soundClip!.clip.at, picture!.at, '同一时刻落点');
+  assert.equal((soundClip!.clip.attrs as Record<string, string>)?.['data-link'], link, '同一 data-link');
+  const rows = run(m, plan.ops);
+  assert.deepEqual(rows[1], ['v1.mp4@0#0,4', 'v2.mp4@4#0,4', 'assets/shot.mp4@8']);
+  assert.deepEqual(rows[2], ['vo.mp3@0#0,3', 'assets/shot.mp4@8']);
+  /* hasAudio 缺省（未探测）不拆：视频原样带声，不生成空音频（§7.3.5） */
+  const plain = placeMedia(m, { file: video, target: 1, at: 8000, mode: 'place', detachAudio: true });
+  assert.ok(!('error' in plain));
+  assert.equal(plain.ops.filter((op) => op.op === 'insert').length, 1);
 });

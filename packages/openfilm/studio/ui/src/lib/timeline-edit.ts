@@ -1704,24 +1704,25 @@ export function slowestSpeed(model: EditModel, ids: readonly string[]): number {
 /* ── where a sound taken off a video goes ── */
 
 /**
- * The track for a video's sound taken apart from it: the first sound track with room for it over `range` (below the
- * video first), else a new one opened under the last sound track (or at the bottom).
+ * The track for a video's sound taken apart from it (执行书 §7.6): the first unlocked audio track below the video's
+ * own (film.html order), else the main audio track — 同轨裸重叠是合法落位（运行时按自动交叉淡化接管，§7.6.2/3），
+ * 不为躲开重叠另开 A2。只有没有任何未锁定的音轨（无轨或全锁定）时才开新轨（开在最后一条音轨之下）。
  */
-export function soundTrackFor(model: EditModel, range: { startMs: number; endMs: number }, fromTrack: number): TrackDest {
-  const free = (t: EditTrack) => t.role === 'audio' && !t.locked
-    && !t.clips.some((c) => c.startMs < range.endMs - TOUCH_MS && c.endMs > range.startMs + TOUCH_MS);
-  const below = model.filter((t) => t.index > fromTrack).find(free) ?? model.find(free);
-  if (below) return below.index;
-  const sounds = model.filter((t) => t.role === 'audio');
+export function soundTrackFor(model: EditModel, _range: { startMs: number; endMs: number }, fromTrack: number): TrackDest {
+  void _range;
+  const sounds = model.filter((t) => t.role === 'audio' && !t.locked);
+  const pick = sounds.find((t) => t.index > fromTrack) ?? sounds[0];
+  if (pick) return pick.index;
+  const all = model.filter((t) => t.role === 'audio');
   const last = Math.max(-1, ...model.map((t) => t.index));
-  return { insert: sounds.length ? Math.max(...sounds.map((t) => t.index)) + 1 : last + 1 };
+  return { insert: all.length ? Math.max(...all.map((t) => t.index)) + 1 : last + 1 };
 }
 
 /**
  * Videos' sounds taken apart from their pictures in one edit: each video silent and linked (`data-link`) to its own
- * sound, the same file's sound alone at the same seconds and speed, on a sound track with room for it. The sounds
- * placed earlier in the edit count, so two that overlap don't land on one track, and a track opened for one is there
- * for the next. Videos not in `model` are left as they are.
+ * sound, the same file's sound alone at the same seconds and speed. The sound lands on soundTrackFor's track —
+ * A1 或最近的兼容音轨，允许与已有音频同轨裸重叠（自动交叉淡化接管，§7.6），不再为重叠新建 A2；一条音轨为
+ * 前一段开过，后一段就进同一条。Videos not in `model` are left as they are.
  */
 export function planDetachAudio(model: EditModel, videos: readonly Clip[]): Op[] {
   let tracks: EditTrack[] = model.map((t) => ({ ...t, clips: [...t.clips] }));
