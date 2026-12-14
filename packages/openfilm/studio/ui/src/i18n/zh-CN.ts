@@ -3526,6 +3526,13 @@ export const zhCN: Words = {
         bootstrap: '首次启动要联网自举 Python 与 torch（约 2.2 GB），需要几分钟。',
         license: '权重：ACE Music v1 Flash 社区许可（年收入超 50 万美元须书面告知）；代码 Apache-2.0；对外托管音乐生成服务须另行许可。',
       },
+      sheetsage2: {
+        name: 'SheetSage2（复刻转谱）',
+        state: { unknown: '…', missing: '未安装', invalid: '目录已填，但不可用', ready: '已就绪' },
+        folder: '目录',
+        folderPlaceholder: '目录里要有 SheetSage2/、MERT-v2-FullSong/ 和 .venv/',
+        save: '检查并记住',
+      },
     },
     providers: {
       included: '支持',
@@ -3668,7 +3675,11 @@ export const zhCN: Words = {
     count: { label: '数量', hint: '每首单独生成，第一首不用等其余的。', running: '队列里有 {n} 首' },
     optimize: { busy: '正在改写…', undo: '撤销优化', restore: '还原原文', done: '风格已改写。' },
     result: { name: '第 {n} 首', seconds: '约 {n} 秒', retry: '再做一次', cancel: '取消这首' },
-    acemusicModesOff: 'ACE Music V1 Flash 还不支持复刻、续写、转风格：参考音频会被忽略。请换一个支持这些模式的模型，或直接写一段新音乐。',
+    acemusicModesOff: '这个模型还没有单独的做法；「复刻」和「续写」可以用。',
+    extend: { label: '续写', sourceLabel: '要续写的歌', keepSeconds: '保留前 {n} 秒', keepHint: '切点会向下取整到 0.08 秒。', done: '接在第 {n} 秒后' },
+    cover: { sourceLabel: '要复刻的歌', captionLabel: '新的编曲风格', keepLyrics: '沿用原歌词', keepLength: '沿用原长度', hasScore: '带谱 · 可直接复刻', noScore: '无谱 · 需先转谱', external: '外部音频 · 需先转谱', sheetsage2Title: '复刻没带谱的歌需要 SheetSage2', sheetsage2Body: '它要下载约 2.7GB 模型，需要 Python 3.10/3.11 与 FFmpeg，转谱时约占用 6GB 显存。它的权重是 CC BY-NC 4.0，仅限非商用。', sheetsage2Setup: '设置 SheetSage2 目录', sheetsage2Ready: 'SheetSage2 已就绪', noSource: '先选一首你自己的歌', sourceMissing: '这首没有 ACE 编号：用 ACE Music 重新生成一首才能复刻。' },
+    plan: { label: '更多参数', empty: '不填 —— 引擎自己定', bpm: '速度（BPM）', keyscale: '调性', keyscaleHint: '例如 B♭ major、A minor', timesignature: '每小节拍数', leaveScore: '留乐谱（以后可复刻）', leaveScoreHint: '多花约 1 分钟，之后这首不用装任何东西就能复刻。' },
+    wake: { label: '准备模型', busy: '正在准备…首次约 {n} 分钟', ready: '模型已就绪', cold: '还没启动' },
     vocal: { label: '人声', withVocals: '带人声', instrumental: '纯音乐' },
   },
   /* 音频预览弹窗（components/library/audio/AudioClipDialog）：波形上选片段，拖到时间轴 */

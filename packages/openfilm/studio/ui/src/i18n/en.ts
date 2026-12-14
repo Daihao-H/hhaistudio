@@ -3526,6 +3526,13 @@ export const en = {
         bootstrap: 'The first start fetches Python and torch over the network (about 2.2 GB) and takes several minutes.',
         license: 'Weights: ACE Music v1 Flash Community License (a business over $500k a year must tell them in writing); code: Apache-2.0; hosting music generation as a service needs separate permission.',
       },
+      sheetsage2: {
+        name: 'SheetSage2 (the cover transcriber)',
+        state: { unknown: '…', missing: 'Not installed', invalid: 'Folder set, but not usable', ready: 'Set up' },
+        folder: 'Folder',
+        folderPlaceholder: 'The folder with SheetSage2/, MERT-v2-FullSong/ and .venv/ in it',
+        save: 'Check and remember',
+      },
     },
     providers: {
       included: 'Available',
@@ -3667,7 +3674,11 @@ export const en = {
     count: { label: 'How many', hint: 'Each one is made on its own; the first result does not wait for the rest.', running: '{n} songs in the queue' },
     optimize: { busy: 'Rewriting…', undo: 'Undo last', restore: 'Restore original', done: 'The style was rewritten.' },
     result: { name: 'Song {n}', seconds: 'about {n} s', retry: 'Make again', cancel: 'Cancel this one' },
-    acemusicModesOff: 'ACE Music V1 Flash cannot remix, continue or restyle a reference yet: the reference would be ignored. Choose a model that supports those modes, or make a new song.',
+    acemusicModesOff: 'That model has no separate way to do this; Cover and Continue work with its own score and continuation.',
+    extend: { label: 'Continue', sourceLabel: 'The song to continue', keepSeconds: 'Keep the first {n} seconds', keepHint: 'The cut is rounded down to 0.08 s.', done: 'Continued from {n} s' },
+    cover: { sourceLabel: 'The song to cover', captionLabel: 'The new arrangement', keepLyrics: 'Keep the original lyrics', keepLength: 'Keep the original length', hasScore: 'has a score · can be covered directly', noScore: 'no score · needs a transcription first', external: 'external audio · needs a transcription first', sheetsage2Title: 'Covering a song without its score needs SheetSage2', sheetsage2Body: 'It downloads about 2.7 GB of models, needs Python 3.10/3.11 and FFmpeg, and takes about 6 GB of video memory to transcribe. Its weights are CC BY-NC 4.0 — non-commercial use only.', sheetsage2Setup: 'Set the SheetSage2 folder', sheetsage2Ready: 'SheetSage2 is set up', noSource: 'Choose a song of your own to cover', sourceMissing: 'That song has no ACE number: make a new one with ACE Music to cover it.' },
+    plan: { label: 'More options', empty: 'Not set — the engine decides', bpm: 'Tempo (BPM)', keyscale: 'Key', keyscaleHint: 'e.g. B♭ major, A minor', timesignature: 'Beats per bar', leaveScore: 'Keep the score (so it can be covered later)', leaveScoreHint: 'About a minute more, and this song can be covered without anything else.' },
+    wake: { label: 'Prepare the model', busy: 'Preparing… about {n} min on the first run', ready: 'The model is ready', cold: 'Not started yet' },
     vocal: { label: 'Vocals', withVocals: 'With vocals', instrumental: 'Instrumental' },
   },
   /* The sound preview (components/library/audio/AudioClipDialog): pick a part on the waveform, drag it to the timeline */

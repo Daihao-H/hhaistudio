@@ -63,12 +63,13 @@ test('风格框挂单键提示词助手，歌词框没有；两级撤销都在',
   assert.match(sparkle, /open && !single/);
 });
 
-test('ACE Music 不支持复刻/续写/转风格：三个入口置灰并说明，歌词没被碰', () => {
-  assert.match(workbench, /aceIgnoresMode = domain === 'music' && typeof chosenModel === 'string' && isAceMusic\(chosenModel\)/);
-  assert.match(workbench, /const aceModeOff = \(id: string\) => aceIgnoresMode && id !== 'generate'/);
+test('ACE Music：复刻/续写放行（源歌表单，不用参考音频），「转风格」仍置灰并说明，歌词没被碰', () => {
+  assert.match(workbench, /aceChosen = domain === 'music' && typeof chosenModel === 'string' && isAceMusic\(chosenModel\)/);
+  assert.match(workbench, /const aceModeOff = \(id: string\) => aceChosen && id === 'style'/);
   assert.match(workbench, /data-ace-modes-off=""/);
   assert.match(workbench, /disabled=\{off\} title=\{off \? t\('aiAudio\.acemusicModesOff'\)/);
   assert.match(workbench, /\|\| aceModeOff\(mode\.id\)/);
+  assert.match(workbench, /data-ace-source-block=""/, '复刻/续写换成源歌表单');
   assert.match(en, /acemusicModesOff: '/);
   assert.match(zh, /acemusicModesOff: '/);
   assert.doesNotMatch(panel.slice(lyricsAt, lyricsAt + 500), /SparkleMenu/, '歌词框永远不挂提示词助手');
