@@ -223,6 +223,17 @@ export interface AceMusicStatus {
   error?: string;
   license: string;
 }
+/** 一首歌的反查结果（studio/server/ace-music.mjs 的 GET /api/ace-music/song，按落地文件名匹配）：编号、是否自带
+ * 乐谱、时长与生成时间。`caption` 是原歌自己的描述，服务的会话还答得上来时顺手带回（record 不存它）——复刻的
+ * 「新编曲风格」要预填它。 */
+export interface AceSongInfo {
+  id: string;
+  hasScore: boolean;
+  duration: number | null;
+  at: string;
+  seed: number | null;
+  caption?: string;
+}
 /** MOSS-Image 的 ComfyUI 服务（studio/server/moss.mjs）：在哪、有没有起来、三个权重在不在。 */
 export interface MossStatus {
   folder: string;
@@ -612,6 +623,14 @@ export const api = {
   aceMusicStop: () => call<{ ok: true; stopped: boolean; status: AceMusicStatus }>('ace-music/stop', { method: 'POST', json: {} }),
   /** 指定它的目录（校验 acemusic-windows-amd64\acemusic.exe 与 models） */
   aceMusicSetFolder: (path: string) => call<AceMusicStatus>('ace-music/folder', { method: 'PUT', json: { path } }),
+  /** 预热模型：服务没起就起，冷着的就唤醒，等到 ready 才回答（首次约 7 分钟，暖启约 2 分钟；不等它也能生成） */
+  aceMusicWake: () => call<{ ok: boolean; readiness: string; ms: number }>('ace-music/wake', { method: 'POST', json: {} }),
+  /** SheetSage2（复刻无谱歌的转谱器）：装了没有、装在哪、用哪块卡 */
+  aceMusicCoverStatus: () => call<{ ready: boolean; folder: string; device: string; error?: string }>('ace-music/cover'),
+  /** 指定 SheetSage2 的目录（服务端校验 SheetSage2/、MERT-v2-FullSong/、.venv/）并记住；权重不内置分发（CC BY-NC 4.0 非商用，用户自备） */
+  aceMusicCoverSetup: (folder: string) => call<{ ready: boolean; folder: string; device: string; error?: string }>('ace-music/cover', { method: 'PUT', json: { folder } }),
+  /** 按落地路径反查一首歌的 ACE 编号（复刻/续写的源歌选择器用）：null 是「这首歌没有编号」，不是错误 */
+  aceMusicSong: (path: string) => call<AceSongInfo | null>(`ace-music/song?path=${encodeURIComponent(path)}`),
   /** MOSS-Image 的 ComfyUI（studio/server/moss.mjs）：状态、启动、停止、指定 ComfyUI 与权重文件夹 */
   mossStatus: () => call<MossStatus>('local-image/status'),
   mossStart: () => call<MossStatus & { ok: true }>('local-image/start', { method: 'POST', json: {} }),

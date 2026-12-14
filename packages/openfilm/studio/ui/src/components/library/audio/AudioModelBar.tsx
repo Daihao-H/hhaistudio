@@ -66,6 +66,10 @@ export function AudioModelBar({ kind, onOpenSettings }: { kind: LocalKind; onOpe
   const reading = !providers.state && !modelChoiceHint(kind);
   const scanned = chosen ? (perKind?.models ?? []).find((m) => m.id === chosen) : undefined;
   const library = chosen && !scanned ? (models ?? []).find((m) => m.id === chosen) : undefined;
+  /* 服务端对「为什么用不了」有它自己的一句中文（LocalModel.reason）：它比这里的通用词条准 —— 比如 ACE Music
+     还没指目录时，服务端说的是「该选哪一层文件夹」这样确切的话，不是「本机没找到权重」。优先显示它，词条兜底。 */
+  const serverReason = library?.reason
+    ?? (chosen ? (models ?? []).find((m) => m.id === chosen)?.reason ?? null : null);
   const base = isVoice(kind) ? voiceStatusOf(engines, kind) : localStatusOf(models, kind, chosen ?? null);
   /* the engine chosen for a voice kind is named here too: switching one must show in the bar at once, not only in
      the picker (voiceStatusOf alone names the first engine that can run) */
@@ -219,7 +223,7 @@ export function AudioModelBar({ kind, onOpenSettings }: { kind: LocalKind; onOpe
         </span>
       )}
       {!reading && view.reason && view.reason !== 'none' && view.reason !== 'notRead' ? (
-        <span className="text-[var(--text-faint)]">{t(`audioWork.model.reason.${view.reason}`)}</span>
+        <span data-model-reason="" className="text-[var(--text-faint)]">{serverReason ?? t(`audioWork.model.reason.${view.reason}`)}</span>
       ) : null}
       {reading || ready || !onOpenSettings ? null : (
         <button type="button" onClick={onOpenSettings}

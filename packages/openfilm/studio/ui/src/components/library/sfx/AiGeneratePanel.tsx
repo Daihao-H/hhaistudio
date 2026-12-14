@@ -13,8 +13,8 @@
  * results list (`audioWork.results`) is where it is then seen.
  */
 import React from 'react';
-import { AudioWaveform, Check, Music, Sparkles, Square } from 'lucide-react';
-import { api } from '@/api';
+import { AudioWaveform, Check, ChevronDown, Music, Sparkles, Square } from 'lucide-react';
+import { api, type AceMusicStatus } from '@/api';
 import { useT } from '@/i18n';
 import { aiAssistantError } from '@/lib/ai-page';
 import { useLocalModelFolders, useLocalModels } from '@/lib/local-models';
@@ -65,6 +65,10 @@ const ALONE: Record<Verb, { id: string; name: string; memoryMb: number }> = {
 };
 
 const STEPS_MAX = 8;
+
+/* 计划级参数（docs/PROMPTING.md）：进 plan 后整条链都跟着走。常用调性给一排顺手的选项，自由填照旧可以 */
+const KEYSCALE_CHOICES = ['C major', 'A minor', 'G major', 'E minor', 'D minor', 'F major', 'B♭ major', 'E♭ major'];
+const TIMESIG_CHOICES = ['3', '4', '6'];
 
 /* 正在跑（或刚跑完还没取走）的那件事，按「类别 + 项目」记着：切走界面再回来接着看；退出应用即失效 */
 const runKey = (verb: Verb, folder: string) => `openfilm.ai.${verb}.${folder}`;
@@ -119,6 +123,16 @@ export function AiGeneratePanel({ verb, folder, projectId, onAdd, onGenerated }:
   const [styleOriginal, setStyleOriginal] = React.useState<string | null>(null);
   const [styleHistory, setStyleHistory] = React.useState<string[]>([]);
   const [notice, setNotice] = React.useState<string | null>(null);
+  /* ACE Music 的计划级参数与「留乐谱」：三项都空时请求里一个字段都不发（不填 = 引擎自己定，Q7 不进提示词优化） */
+  const [planOpen, setPlanOpen] = React.useState(false);
+  const [bpmText, setBpmText] = React.useState('');
+  const [keyscale, setKeyscale] = React.useState('');
+  const [timesig, setTimesig] = React.useState('');
+  const [leaveScore, setLeaveScore] = React.useState(false);
+  /* 准备模型（Q6 不自动弹）：ACE 的就绪状态每 3 秒问一次；点「现在准备」才去预热，预热中按钮禁用 */
+  const [aceStatus, setAceStatus] = React.useState<AceMusicStatus | null>(null);
+  const [waking, setWaking] = React.useState<number | null>(null);
+  const [wakeClock, setWakeClock] = React.useState(() => Date.now());
   /* whether the files these runs made are still there: one that was deleted is not offered */
   const present = useMediaPresence(projectId, [
     ...(run?.phase === 'done' && run.path ? [run.path] : []),
@@ -363,6 +377,43 @@ export function AiGeneratePanel({ verb, folder, projectId, onAdd, onGenerated }:
   const busy = music
     ? songs.some((one) => one.state === 'pending' || one.state === 'running')
     : run?.phase === 'running' || run?.phase === 'write';
+
+  /* ACE 的就绪状态：只在选中它时问（每 3 秒一次，很便宜）；就绪后这条提示自己收起 */
+  React.useEffect(() => {
+    if (!ace) { setAceStatus(null); return undefined; }
+    let stopped = false;
+    const tick = async () => {
+      try { const said = await api.aceMusicStatus(); if (!stopped) setAceStatus(said); }
+      catch { /* 下次再问 */ }
+    };
+    void tick();
+    const timer = window.setInterval(() => void tick(), 3000);
+    return () => { stopped = true; window.clearInterval(timer); };
+  }, [ace]);
+  /* 预热中每半秒走一下表：显示「已等 N 秒」这种真实信息，不编进度条（X11） */
+  React.useEffect(() => {
+    if (waking === null) return undefined;
+    const timer = window.setInterval(() => setWakeClock(Date.now()), 500);
+    return () => window.clearInterval(timer);
+  }, [waking]);
+  /** 现在准备：预热完成才回答（首次约 7 分钟）；失败的原因由状态轮询如实显示，按钮随即可用。 */
+  const wakeNow = async () => {
+    if (waking !== null) return;
+    setWaking(Date.now());
+    setWakeClock(Date.now());
+    try { await api.aceMusicWake(); } catch { /* 状态轮询会显示真实原因 */ }
+    finally { setWaking(null); }
+  };
+
+  /* 计划级参数与「留乐谱」：填了才发（X6 —— 不填 = 引擎自己定，保持「同 seed 同参数 = 同一首歌」的可复现性）；
+     只有 ACE 认它们（X7），所以整块只在 ace 下存在。 */
+  const bpmNumber = Number(bpmText.trim());
+  const plan = ace ? {
+    ...(bpmText.trim() && Number.isFinite(bpmNumber) && bpmNumber >= 20 && bpmNumber <= 300 ? { bpm: Math.round(bpmNumber) } : {}),
+    ...(keyscale.trim() ? { keyscale: keyscale.trim() } : {}),
+    ...(timesig ? { timesignature: Number(timesig) } : {}),
+    ...(leaveScore ? { leaveScore: true } : {}),
+  } : {};
   /* the file this run made, once it is done: what 「加入时间线」 would put on the film */
   const madePath = run?.phase === 'done' ? run.path ?? '' : '';
   const stage: keyof typeof STAGE_TEXT = run?.phase === 'write' ? 'write' : elapsed < 2 ? 'prepare' : elapsed < 8 ? 'load' : 'run';
@@ -401,6 +452,7 @@ export function AiGeneratePanel({ verb, folder, projectId, onAdd, onGenerated }:
           folder: root, verb: 'music' as const, model: chosen, prompt: asked,
           taskId: row.taskId, out: row.out, seed: row.seed,
           ...askedDuration,
+          ...plan,
           ...(instrumental ? { instrumental: true } : {}),
           ...(!instrumental && lyrics.trim() ? { lyrics: lyrics.trim() } : {}),
           ...(style.trim() ? { style: style.trim() } : {}),
@@ -504,6 +556,22 @@ export function AiGeneratePanel({ verb, folder, projectId, onAdd, onGenerated }:
           <div className="truncate text-[11px] text-[var(--text-faint)]">{t(`settings.local.kinds.${verb}`)} · {t('settings.local.tagline')}</div>
         </div>
       </div>
+
+      {/* 准备模型（Q6 不自动弹）：只在 ACE 未就绪时摆一条静态提示 + 按钮；预热中按钮禁用、只说真实等待时间（X11） */}
+      {ace && aceStatus && !aceStatus.ready ? (
+        <div data-wake-block="" className="mt-2 flex flex-wrap items-center gap-2 rounded-lg bg-[var(--bg-field)] px-2.5 py-2 text-[11.5px] leading-relaxed text-[var(--text-muted)]">
+          <span data-wake-state={waking !== null ? 'waking' : 'cold'} className="min-w-0 flex-1">
+            {waking !== null ? `${t('aiAudio.wake.busy').replace('{n}', '7')} · ${Math.floor(Math.max(0, (wakeClock - waking) / 1000))} s` : t('aiAudio.wake.cold')}
+          </span>
+          <button type="button" data-wake-prepare="" onClick={() => void wakeNow()} disabled={waking !== null}
+            className="shrink-0 rounded-md border border-[var(--border)] px-2 py-1 text-[11px] font-medium text-[var(--text)] hover:bg-[var(--bg-hover)] disabled:cursor-default disabled:opacity-50">
+            {t('aiAudio.wake.label')}
+          </button>
+        </div>
+      ) : null}
+      {ace && aceStatus?.ready ? (
+        <p data-wake-state="ready" className="mt-2 text-[11px] leading-snug text-[var(--text-faint)]">{t('aiAudio.wake.ready')}</p>
+      ) : null}
 
       {verb === 'sfx' ? (
         <>
@@ -615,6 +683,51 @@ export function AiGeneratePanel({ verb, folder, projectId, onAdd, onGenerated }:
             className={`${FIELD} mt-1 tabular-nums`} />
         </div>
       </div>
+
+      {/* 计划级参数（BPM / 调性 / 拍号）与「留乐谱」：只在 ACE 选中时显示（X7）——audio.cpp 与 yue2 都不认 */}
+      {ace ? (
+        <div className="mt-3 rounded-lg border border-[var(--border)] px-2.5 py-2" data-plan-block="">
+          <button type="button" data-plan-toggle="" onClick={() => setPlanOpen((was) => !was)}
+            aria-expanded={planOpen}
+            className="flex w-full items-center justify-between text-[11.5px] font-medium text-[var(--text-muted)] transition hover:text-[var(--text)]">
+            {t('aiAudio.plan.label')}
+            <ChevronDown size={12} className={`shrink-0 transition ${planOpen ? 'rotate-180' : ''}`} />
+          </button>
+          {planOpen ? (
+            <div className="mt-2 grid grid-cols-1 gap-2 @[300px]:grid-cols-3">
+              <div className="min-w-0">
+                <label className={LABEL} htmlFor="ai-audio-bpm">{t('aiAudio.plan.bpm')}</label>
+                <input id="ai-audio-bpm" data-plan-bpm="" type="number" inputMode="numeric" min={20} max={300}
+                  value={bpmText} onChange={(e) => setBpmText(e.target.value)} placeholder={t('aiAudio.plan.empty')}
+                  className={`${FIELD} mt-1 tabular-nums`} />
+              </div>
+              <div className="min-w-0">
+                <label className={LABEL} htmlFor="ai-audio-keyscale">{t('aiAudio.plan.keyscale')}</label>
+                <input id="ai-audio-keyscale" data-plan-keyscale="" list="ai-audio-keyscale-choices" value={keyscale}
+                  onChange={(e) => setKeyscale(e.target.value)} placeholder={t('aiAudio.plan.keyscaleHint')}
+                  className={`${FIELD} mt-1`} />
+                <datalist id="ai-audio-keyscale-choices">
+                  {KEYSCALE_CHOICES.map((one) => <option key={one} value={one} />)}
+                </datalist>
+              </div>
+              <div className="min-w-0">
+                <label className={LABEL} htmlFor="ai-audio-timesig">{t('aiAudio.plan.timesignature')}</label>
+                <select id="ai-audio-timesig" data-plan-timesignature="" value={timesig}
+                  onChange={(e) => setTimesig(e.target.value)} className={`${FIELD} mt-1`}>
+                  <option value="">{t('aiAudio.plan.empty')}</option>
+                  {TIMESIG_CHOICES.map((one) => <option key={one} value={one}>{one}</option>)}
+                </select>
+              </div>
+            </div>
+          ) : null}
+          <label className="mt-2 flex cursor-pointer items-center gap-2 text-[11.5px] text-[var(--text-muted)]" data-leave-score="">
+            <input type="checkbox" checked={leaveScore} onChange={(e) => setLeaveScore(e.target.checked)}
+              className="size-3.5 accent-[var(--accent)]" />
+            {t('aiAudio.plan.leaveScore')}
+          </label>
+          <p className="mt-1 text-[11px] leading-snug text-[var(--text-faint)]">{t('aiAudio.plan.leaveScoreHint')}</p>
+        </div>
+      ) : null}
 
       {absent ? (
         <div className="mt-2 rounded-lg bg-[var(--bg-field)] px-2.5 py-2 text-[11.5px] leading-relaxed text-[var(--text-muted)]">

@@ -266,6 +266,14 @@ function AceMusicRow() {
     catch (e) { setProblem(e instanceof Error && e.message ? e.message : String(e)); }
     finally { setBusy(null); }
   };
+  /* 准备模型（wake）：没起就起、冷着的就唤醒，等到 ready 才回答 —— 按钮在这段时间禁用；进度由上面的轮询如实显示 */
+  const [waking, setWaking] = React.useState(false);
+  const wake = async () => {
+    setWaking(true); setProblem(null);
+    try { await api.aceMusicWake(); await read(); }
+    catch (e) { setProblem(e instanceof Error && e.message ? e.message : String(e)); }
+    finally { setWaking(false); }
+  };
 
   const state = !status ? 'unknown'
     : problem || status.error || status.readiness === 'failed' ? 'failed'
@@ -303,11 +311,74 @@ function AceMusicRow() {
       </div>
       <div className="flex shrink-0 flex-wrap items-center justify-end gap-2 pt-1">
         <SettingsButton onClick={() => void choose()} disabled={busy !== null}>{t('settings.local.aceMusic.pick')}</SettingsButton>
+        <SettingsButton onClick={() => void wake()} disabled={busy !== null || waking || Boolean(status?.ready)}>
+          {waking ? '…' : t('aiAudio.wake.label')}
+        </SettingsButton>
         <SettingsButton onClick={() => void start()} disabled={busy !== null || !status?.configured || Boolean(status?.ready) || Boolean(status?.loading)}>
           {busy === 'start' ? t('settings.local.aceMusic.state.loading') : t('settings.local.aceMusic.start')}
         </SettingsButton>
         <SettingsButton onClick={() => void stop()} disabled={busy !== null || !status?.running}>{t('settings.local.aceMusic.stop')}</SettingsButton>
         <SettingsButton variant="quiet" onClick={() => void read()} disabled={busy !== null}>{t('settings.local.aceMusic.redetect')}</SettingsButton>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * SheetSage2 是复刻一首没带谱的歌要用的转谱器（studio/server/ace-music.mjs 的 coverStatus/coverSetup）：
+ * 状态、目录与许可说明都在这一块。权重是 CC BY-NC 4.0（仅限非商用），目录由用户自己填、不内置分发（Q5）。
+ */
+function SheetSage2Row() {
+  const t = useT();
+  const [status, setStatus] = React.useState<{ ready: boolean; folder: string; device: string; error?: string } | null>(null);
+  const [draft, setDraft] = React.useState('');
+  const [problem, setProblem] = React.useState<string | null>(null);
+  const [busy, setBusy] = React.useState(false);
+  const read = React.useCallback(async () => {
+    try {
+      const said = await api.aceMusicCoverStatus();
+      setStatus(said);
+      setDraft((kept) => kept || said.folder || '');
+      setProblem(said.error ?? null);
+    } catch (e) { setProblem(e instanceof Error && e.message ? e.message : String(e)); }
+  }, []);
+  React.useEffect(() => { void read(); }, [read]);
+  const save = async () => {
+    if (!draft.trim() || busy) return;
+    setBusy(true); setProblem(null);
+    try { setStatus(await api.aceMusicCoverSetup(draft.trim())); }
+    catch (e) { setProblem(e instanceof Error && e.message ? e.message : String(e)); }
+    finally { setBusy(false); }
+  };
+  const state = !status ? 'unknown' : status.ready ? 'ready' : status.folder ? 'invalid' : 'missing';
+  const text = state === 'unknown' ? '…'
+    : state === 'ready' ? t('settings.local.sheetsage2.state.ready')
+      : state === 'invalid' ? t('settings.local.sheetsage2.state.invalid')
+        : t('settings.local.sheetsage2.state.missing');
+  const tone = state === 'ready' ? 'bg-[var(--ok)]' : state === 'invalid' || state === 'missing' ? 'bg-[var(--err)]' : 'bg-[var(--bg-pressed)]';
+  const said = problem ?? status?.error;
+  return (
+    <div className="-mx-2 flex items-start gap-3 rounded-[8px] px-2 py-3">
+      <div className="min-w-0 flex-1">
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+          <span className="text-[14.5px] font-medium text-[var(--text)]">{t('settings.local.sheetsage2.name')}</span>
+          <span className="inline-flex items-center gap-1.5 text-[12.5px] text-[var(--text-muted)]">
+            <span className={`h-2 w-2 rounded-full ${tone}`} />{text}
+          </span>
+        </div>
+        {status?.folder ? <div className="mt-0.5 min-w-0 truncate text-[12.5px] text-[var(--text-faint)]">{status.folder}</div> : null}
+        <label className="mt-1.5 block text-[12px] font-medium text-[var(--text-faint)]" htmlFor="settings-sheetsage2-folder">{t('settings.local.sheetsage2.folder')}</label>
+        <div className="mt-1 flex flex-wrap items-center gap-2">
+          <input id="settings-sheetsage2-folder" data-sheetsage2-folder="" value={draft}
+            onChange={(e) => setDraft(e.target.value)} placeholder={t('settings.local.sheetsage2.folderPlaceholder')}
+            className="min-w-0 flex-1 rounded-md bg-[var(--bg-field)] px-2.5 py-1.5 text-[12.5px] text-[var(--text)] outline-none placeholder:text-[var(--text-faint)] focus:ring-1 focus:ring-[var(--accent)]" />
+          <SettingsButton onClick={() => void save()} disabled={busy || !draft.trim()}>
+            {busy ? '…' : t('settings.local.sheetsage2.save')}
+          </SettingsButton>
+        </div>
+        {/* 许可与代价必须写在这里（X2：与生成面板的说明块各写一遍，不许「点了再说」） */}
+        <div className="mt-1.5 text-[12.5px] leading-relaxed text-[var(--text-faint)]">{t('aiAudio.cover.sheetsage2Body')}</div>
+        {said ? <p className="mt-1 text-[12.5px] leading-relaxed text-[var(--err)]">{said}</p> : null}
       </div>
     </div>
   );
@@ -710,6 +781,8 @@ export function LocalModelsDialog({ hook, onClose }: { hook: LocalModelsHook; on
               {kind === 'tts' ? <IndexTtsRow /> : null}
               {/* ACE Music V1 Flash 是本机的音乐服务：一行状态、目录、端口与启停（首次启动联网自举，见那一行） */}
               {kind === 'music' ? <AceMusicRow /> : null}
+              {/* SheetSage2：复刻无谱歌的转谱器，目录用户自备（CC BY-NC 4.0 非商用，不内置分发） */}
+              {kind === 'music' ? <SheetSage2Row /> : null}
             </div>
           </section>
         );
