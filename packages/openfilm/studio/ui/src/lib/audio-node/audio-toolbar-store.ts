@@ -5,8 +5,10 @@
  * written again by `useAudioNodeAnchor` every time it measures the clip in the document, so zooming the timeline or
  * moving the window cannot leave the toolbar where it no longer belongs.
  *
- * A popover (变速 / 分轨 / 导出) and a drawer (内容解析 / AI 分镜) are two layers above the toolbar itself; Escape
- * takes them one at a time, innermost first.
+ * The bar itself is not raised any more: the clip disc (⇧-click) carries the actions as sectors, and what is left of
+ * the toolbar are the layers a sector raises — a popover (变速 / 分轨 / 导出) and a drawer (内容解析 / AI 分镜).
+ * `visible` stays false in the app, and `selectedIds` keeps following the picked audio clips, because the layers
+ * hang off the measured clip. Escape takes the layers one at a time, innermost first.
  */
 import { create } from 'zustand';
 
@@ -72,13 +74,21 @@ export const useAudioNodeToolbar = create<AudioNodeToolbarState>((set, get) => (
     const next = [...new Set(ids)];
     const same = next.length === get().selectedIds.length && next.every((id, i) => id === get().selectedIds[i]);
     if (same) return;
-    /* a new selection starts from a clean slate: no popover of the clip before it */
-    set({ selectedIds: next, activePopover: null, activeDrawer: null, visible: next.length > 0 });
+    /* a new selection starts from a clean slate: no popover of the clip before it. The bar itself is not raised —
+       the disc carries the actions — so `visible` is left as it is (false, in the app) */
+    set({ selectedIds: next, activePopover: null, activeDrawer: null });
   },
 
   setVisible: (visible) => {
-    if (get().visible === visible) return;
-    set(visible ? { visible } : { visible, activePopover: null, activeDrawer: null });
+    if (visible) {
+      if (get().visible) return;
+      set({ visible });
+      return;
+    }
+    /* hiding takes the layers with it, whether or not the bar itself was out: since the disc's sectors raise them,
+       a hidden bar can have a popover or a drawer open under it, and e.g. the SeedAudio panel must close those */
+    if (!get().visible && !get().activePopover && !get().activeDrawer) return;
+    set({ visible: false, activePopover: null, activeDrawer: null });
   },
 
   setAnchor: (rect, placement) => {
@@ -120,3 +130,14 @@ export const useAudioNodeToolbar = create<AudioNodeToolbarState>((set, get) => (
 
 /** The toolbar's state read without React (the panel opens and closes it; tests read it). */
 export const audioNodeToolbar = useAudioNodeToolbar;
+
+/**
+ * What an action does, wherever it is started from — the bar's own buttons (the host) and the disc's sectors
+ * (Timeline's `audioNodeAction` dep) call this one function. 变速 / 音频分轨 / 导出 open a popover, 内容解析 /
+ * AI 分镜 open a drawer; 截取 / 加入素材库 open nothing (they are refused before they can run).
+ */
+export function runToolbarAction(action: ToolbarAction): void {
+  const state = useAudioNodeToolbar.getState();
+  if (action === 'speed' || action === 'stem' || action === 'export') { state.openPopover(action); return; }
+  if (action === 'analyze' || action === 'storyboard') { state.openDrawer(action); return; }
+}

@@ -211,7 +211,7 @@ export function AudioArtwork({ target, item, voice, name, playing, progress = 0,
   const palette = React.useMemo(() => voice ? voicePalette(voice) : null, [voice]);
   const lighting = palette ? { '--voice-glow': palette.spots[1].color } as React.CSSProperties : undefined;
   return createPortal(
-    <div className={artwork.surface} style={lighting} data-library-audio-cover={kind} data-playing={playing}>
+    <div className={artwork.surface} style={lighting} data-asset-preview-control="" data-library-audio-cover={kind} data-playing={playing}>
       <div className={artwork.content}>
         <div className={`${artwork.art} ${kind === 'voice' ? artwork.orb : kind === 'sound' ? artwork.sound : ''}`} style={look} aria-hidden="true">
           {palette ? <VoiceOrbCanvas palette={palette} playing={playing} readLevel={readLevel}><span data-voice-avatar-base="" className={artwork.fallback} style={voicePaletteLook(palette)} /></VoiceOrbCanvas> : cover ? <img src={cover} alt="" draggable={false} className="absolute inset-0 h-full w-full object-cover" />
@@ -339,7 +339,7 @@ export function MiniPlayer<T extends Playable>({ target, player, name }: {
   const active = player.playing || player.loading;
   const label = t(player.downloading ? 'assetDrawer.previewCancel' : player.error ? 'assetDrawer.previewRetry' : active ? 'assetDrawer.pause' : 'assetDrawer.play');
   const bar = (
-    <div className={`${PANE_BAR} gap-2 px-2 text-[11px] tabular-nums text-[var(--text)] ${target ? '' : 'mb-[var(--drawer-under,0px)] border-t border-[var(--border)]'}`} data-audio-player={player.status}>
+    <div className={`${PANE_BAR} gap-2 px-2 text-[11px] tabular-nums text-[var(--text)] ${target ? '' : 'mb-[var(--drawer-under,0px)] border-t border-[var(--border)]'}`} data-asset-preview-control="" data-audio-player={player.status}>
       <button type="button" className={PANE_BTN} onMouseDown={(e) => e.preventDefault()} onClick={toggle} title={label} aria-label={label}>
         {player.error ? <RotateCw size={PANE_ICON} /> : player.downloading ? <Square size={PANE_ICON - 3} fill="currentColor" />
           : active ? <Pause size={PANE_ICON} fill="currentColor" /> : <Play size={PANE_ICON} fill="currentColor" />}

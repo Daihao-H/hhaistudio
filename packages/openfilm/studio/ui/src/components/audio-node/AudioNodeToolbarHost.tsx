@@ -14,7 +14,7 @@ import React from 'react';
 import { useT } from '@/i18n';
 import { AudioNodeToolbar } from './AudioNodeToolbar.tsx';
 import { NotWiredDrawer } from './NotWiredDrawer.tsx';
-import { useAudioNodeToolbar, type ToolbarAction } from '../../lib/audio-node/audio-toolbar-store.ts';
+import { useAudioNodeToolbar, runToolbarAction, type ToolbarAction } from '../../lib/audio-node/audio-toolbar-store.ts';
 import type { ToolbarContext } from '../../lib/audio-node/audio-node-actions.ts';
 import type { AnchorLookup } from './useAudioNodeAnchor.ts';
 import { SpeedPopover, type SpeedMode } from './popovers/SpeedPopover.tsx';
@@ -88,14 +88,12 @@ export function AudioNodeToolbarHost({ lookup, anchorKey, context, clip, neighbo
   }, [clipId, clip]);
 
   /**
-   * What each of the seven buttons does. The three popovers and the two drawers are opened here; the two whose
-   * work is not built (截取 / 加入素材库) are refused on the bar with the reason, rather than left enabled and
-   * doing nothing.
+   * What each of the seven buttons does: one shared function with the disc's sectors (lib/audio-toolbar-store),
+   * so the bar and the disc cannot open different layers for the same word. The two whose work is not built
+   * (截取 / 加入素材库) are refused on the bar with the reason, rather than left enabled and doing nothing.
    */
   const runAction = React.useCallback((action: ToolbarAction) => {
-    const state = useAudioNodeToolbar.getState();
-    if (action === 'speed' || action === 'stem' || action === 'export') { state.openPopover(action); return; }
-    if (action === 'analyze' || action === 'storyboard') { state.openDrawer(action); return; }
+    runToolbarAction(action);
   }, []);
 
   const popover = React.useMemo(() => {

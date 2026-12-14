@@ -23,26 +23,28 @@ const press = (over: Partial<GestureInput> = {}): GestureInput => ({
 
 /* ── the disc: Timeline :3759, and its three hard constraints ──────────────────────────────────────────────── */
 
-test('⌘/Ctrl-click on a clip body is the disc — and only when released without dragging', () => {
-  const intent = gestureOnPress(press({ mods: mods({ mod: true, ctrl: true }) }));
+test('⇧-click on a clip body is the disc — and only when released without dragging', () => {
+  const intent = gestureOnPress(press({ mods: mods({ shift: true }) }));
   assert.equal(intent, 'disc');
   assert.equal(discOpens(intent, false), true, 'a click opens it');
   assert.equal(discOpens(intent, true), false, 'a drag does not');
-  assert.equal(gestureOnMove(intent, true, mods({ mod: true })), 'drag-move', 'the move drag takes it over');
+  assert.equal(gestureOnMove(intent, true, mods({ shift: true })), 'drag-move', 'the move drag takes it over');
 });
 
 test('constraint 1: the press returns before drag.start — a disc never becomes a zero-pixel drag', () => {
   /* the caller must not fall through to drag.start for either press-time intent */
-  const disc = gestureOnPress(press({ mods: mods({ mod: true }) }));
-  const toggle = gestureOnPress(press({ mods: mods({ mod: true, shift: true }) }));
+  const disc = gestureOnPress(press({ mods: mods({ shift: true }) }));
+  const toggle = gestureOnPress(press({ mods: mods({ mod: true }) }));
   assert.ok(disc === 'disc' && toggle === 'select-toggle');
-  assert.notEqual(gestureOnMove(toggle, false, mods({ mod: true, shift: true })), 'drag-move');
+  assert.notEqual(gestureOnMove(toggle, false, mods({ mod: true })), 'drag-move');
 });
 
-test('constraint 2: ⇧ is read before the disc, so the add branch and ⇧-copy drag stay reachable', () => {
-  assert.equal(gestureOnPress(press({ mods: mods({ shift: true }) })), 'select-add');
-  /* ⌘/Ctrl+⇧ is the old toggle — the escape hatch now that plain ⌘/Ctrl-click is the disc */
-  assert.equal(gestureOnPress(press({ mods: mods({ mod: true, ctrl: true, shift: true }) })), 'select-toggle');
+test('constraint 2: ⇧ is decided before ⌘/Ctrl, so Ctrl+⇧ is the disc and ⌘/Ctrl alone is the old toggle', () => {
+  assert.equal(gestureOnPress(press({ mods: mods({ shift: true }) })), 'disc');
+  /* ⌘/Ctrl+⇧ is the disc too: ⇧ is decided first, whatever else is held */
+  assert.equal(gestureOnPress(press({ mods: mods({ mod: true, ctrl: true, shift: true }) })), 'disc');
+  /* plain ⌘/Ctrl keeps the old add-or-take-away — the escape hatch now that the disc took ⇧-click */
+  assert.equal(gestureOnPress(press({ mods: mods({ mod: true, ctrl: true }) })), 'select-toggle');
 });
 
 test('constraint 3: split mode keeps its own press (⇧ cuts every track; ⌘/Ctrl opens nothing)', () => {
@@ -51,8 +53,9 @@ test('constraint 3: split mode keeps its own press (⇧ cuts every track; ⌘/Ct
   assert.equal(discOpens('none', false), false);
 });
 
-test('locked track / read-only project: no disc, the old add-or-take-away instead', () => {
+test('locked track / read-only project: no disc, the old add-or-take-away instead (⇧ and ⌘/Ctrl alike)', () => {
   assert.equal(gestureOnPress(press({ mods: mods({ mod: true }), clipEditable: false })), 'select-toggle');
+  assert.equal(gestureOnPress(press({ mods: mods({ shift: true }), clipEditable: false })), 'select-toggle');
 });
 
 /* ── the frozen paths: empty space, ruler, wheel's neighbours ───────────────────────────────────────────────── */
@@ -78,7 +81,9 @@ test('on a Mac, Ctrl (not ⌘) is still the SFX key: the marquee reads the key i
   const macCmd = gestureModsOf({ metaKey: true, ctrlKey: false, shiftKey: false, altKey: false }, true);
   assert.equal(macCmd.mod, true);
   assert.equal(gestureOnPress(press({ hit: 'lane-empty', mods: macCmd })), 'add-marquee', '⌘ on empty space adds');
-  assert.equal(gestureOnPress(press({ mods: macCmd })), 'disc', 'and on a clip opens the disc');
+  assert.equal(gestureOnPress(press({ mods: macCmd })), 'select-toggle', 'and on a clip keeps the old toggle');
+  const macCmdShift = gestureModsOf({ metaKey: true, ctrlKey: false, shiftKey: true, altKey: false }, true);
+  assert.equal(gestureOnPress(press({ mods: macCmdShift })), 'disc', '⌘+⇧ on a clip opens the disc');
   const macShiftL = gestureModsOf({ metaKey: false, ctrlKey: false, shiftKey: true, altKey: false }, true);
   assert.equal(gestureOnPress(press({ hit: 'lane-empty', mods: macShiftL, sfxKey: true })), 'sfx-marquee');
 });

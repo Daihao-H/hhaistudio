@@ -1,25 +1,27 @@
 /**
  * Which gesture a press on the timeline is — the one place the rules are written, before anything acts on them.
  *
- * Ctrl (⌘ on a Mac) already means four things here, and the clip disc makes it five. What separates them is not the
- * modifier but **what the press landed on** and **whether it turned into a drag**:
+ * Shift opens the clip disc now, and ⌘/Ctrl keeps the old add-or-take-away as the escape hatch. What separates the
+ * gestures is not the modifier but **what the press landed on** and **whether it turned into a drag**:
  *
- *   · a clip's body, ⌘/Ctrl, released without moving  → the clip disc (T-04)
- *   · a clip's body, ⌘/Ctrl, moved                      → the ordinary move drag (copy / swap modifiers and all)
- *   · empty track space, Ctrl                            → an SFX/range marquee, and Ctrl+click its free search
- *   · empty track space, Shift+L                         → the same SFX/range marquee (an alternate chord)
- *   · empty track space, ⇧ or ⌘                          → add to the selection with a marquee (unchanged)
- *   · empty track space, no modifier                     → drag boxes a selection; a click seeks
- *   · a handle (trim / speed / fade / volume)           → that handle, with or without modifiers (unchanged)
- *   · a curve control point or the curve overlay        → the curve (unchanged: the overlay stops these presses itself)
+ *   · a clip's body, ⇧, released without moving  → the clip disc (T-04)
+ *   · a clip's body, ⇧, moved                    → the ordinary move drag (copy / swap modifiers and all)
+ *   · a clip's body, ⌘/Ctrl (with or without ⇧)  → add or take away from the selection (the old ⇧-click)
+ *   · empty track space, Ctrl                     → an SFX/range marquee, and Ctrl+click its free search
+ *   · empty track space, Shift+L                  → the same SFX/range marquee (an alternate chord)
+ *   · empty track space, ⇧ or ⌘                   → add to the selection with a marquee (unchanged)
+ *   · empty track space, no modifier              → drag boxes a selection; a click seeks
+ *   · a handle (trim / speed / fade / volume)     → that handle, with or without modifiers (unchanged)
+ *   · a curve control point or the curve overlay  → the curve (unchanged: the overlay stops these presses itself)
  *
- * Pure on purpose: the timeline draws no test, so the rules that decide between five gestures must be readable and
+ * Pure on purpose: the timeline draws no test, so the rules that decide between the gestures must be readable and
  * testable without a browser. The DOM adapter is `clipHitOf` below — it takes what `closest()` found, never an event.
  *
  * Two invariants the caller must keep (T-01 audit, `:3759`):
  *   1. an intent that acts on the press itself (`disc`, `select-toggle`) must `return` before `drag.start`, or a
  *      zero-pixel drag collapses the selection (Timeline `:3783` collapseIfClick);
- *   2. ⇧ must be looked at before it, or the ⇧-add branch and ⇧-copy drag are unreachable (Timeline `:3764`).
+ *   2. ⇧ is decided before ⌘/Ctrl, so Ctrl+⇧ on a clip is the disc — and on a locked row it falls to the old
+ *      toggle, which is what still lets a person select there.
  */
 
 import type { TimelineTool } from './timeline/tools.ts';
@@ -188,10 +190,10 @@ function clipBodyIntent(input: GestureInput, mode: GestureMode, mods: GestureMod
   if (mode !== 'select') return 'none';
   /* locked track or nothing to write with: the old add/take-away, so selecting still works on a locked row */
   if (!input.clipEditable) return 'select-toggle';
-  /* ⇧ with ⌘/Ctrl keeps the old toggle: the escape hatch for a selection now that the disc took plain ⌘/Ctrl-click */
-  if (mods.mod && mods.shift) return 'select-toggle';
-  if (mods.mod) return 'disc';
-  if (mods.shift) return 'select-add';
+  /* ⇧ is the disc now, and it is decided before ⌘/Ctrl, so Ctrl+⇧ is the disc too; ⌘/Ctrl alone keeps the old
+     add/take-away — the escape hatch for a selection now that the disc took ⇧-click */
+  if (mods.shift) return 'disc';
+  if (mods.mod) return 'select-toggle';
   return 'drag-move';
 }
 

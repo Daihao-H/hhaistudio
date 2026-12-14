@@ -27,11 +27,14 @@ const uiRoot = fileURLToPath(new URL('../../../', import.meta.url));
 const SAFE = 12;
 
 /*
- * The fixture draws the bar the way the timeline does: a clip somewhere on the page, and the toolbar picking it up.
- * The clip sits in the middle of the window so that the bar has room above it (it goes above the clip unless there is
- * not enough room there) and so that the bar can be centred on it without being pushed against the left edge.
+ * Two fixtures draw the toolbar the way its two lives go now:
+ *
+ *  - `bar`: the bar body itself, asked for explicitly (`setVisible(true)` — the timeline never raises it any more,
+ *    the clip disc carries the actions, but the bar's own drawing is kept and this is what tests its geometry).
+ *  - `hidden`: a bar that stays hidden while a disc sector's popover is open — the popover must still render, and
+ *    still be placed over the clip, with the bar's stated full width standing in for the width nobody measured.
  */
-const fixtureModule = `
+const barFixtureModule = `
 import React from 'react';
 import { createRoot } from 'react-dom/client';
 import { AudioNodeToolbar, TOOLBAR_FULL_WIDTH } from '/src/components/audio-node/AudioNodeToolbar.tsx';
@@ -47,8 +50,10 @@ const lookup = {
 
 function App() {
   React.useEffect(() => {
-    /* the timeline's own way of showing the bar: the clip is picked */
+    /* the timeline's own way of keeping the toolbar: the clip is picked (it never shows the bar itself) */
     useAudioNodeToolbar.getState().select(['clip-1']);
+    /* the fixture asks for the bar directly, to test the bar's own geometry */
+    useAudioNodeToolbar.getState().setVisible(true);
   }, []);
   return React.createElement(AudioNodeToolbar, {
     lookup,
@@ -64,11 +69,43 @@ window.fixtureReady = true;
 window.fixtureFullWidth = TOOLBAR_FULL_WIDTH;
 `;
 
-const fixture = `<!doctype html>
+const hiddenFixtureModule = `
+import React from 'react';
+import { createRoot } from 'react-dom/client';
+import { AudioNodeToolbar } from '/src/components/audio-node/AudioNodeToolbar.tsx';
+import { useAudioNodeToolbar } from '/src/lib/audio-node/audio-toolbar-store.ts';
+import '/src/globals.css';
+
+const clip = document.getElementById('clip');
+
+const lookup = {
+  clip: () => clip,
+  scroller: () => null,
+};
+
+function App() {
+  React.useEffect(() => {
+    /* the app's own way now: the clip is picked and the bar stays hidden; a disc sector raised the popover */
+    useAudioNodeToolbar.getState().select(['clip-1']);
+    useAudioNodeToolbar.getState().openPopover('stem');
+  }, []);
+  return React.createElement(AudioNodeToolbar, {
+    lookup,
+    anchorKey: 'fixture',
+    context: { count: 1, locked: false, missing: false, cachedWave: true },
+    onAction: () => {},
+    popover: React.createElement('div', { style: { width: 260, height: 120 } }, 'stem form'),
+  });
+}
+
+createRoot(document.getElementById('root')).render(React.createElement(App));
+window.fixtureReady = true;
+`;
+
+const fixture = (script: string) => `<!doctype html>
 <html><head><meta charset="utf-8"><style>html,body{margin:0;height:100%}
 #clip{position:absolute;left:300px;top:420px;width:160px;height:60px;background:#333;border-radius:4px}
-</style></head>
-<body><div id="clip"></div><div id="root"></div><script type="module" src="/__audio-toolbar-fixture.tsx"></script></body></html>`;
+</style></head><body><div id="clip"></div><div id="root"></div><script type="module" src="${script}"></script></body></html>`;
 
 let server: ViteDevServer | undefined;
 let browser: Browser | undefined;
@@ -76,13 +113,14 @@ let browser: Browser | undefined;
 /** The console messages that are about a resource, not about the bar: the worktree's shared font files are refused by Vite. */
 const isFontNoise = (text: string) => /403|fontsource|\.woff2?/i.test(text);
 
-async function openFixture(viewport: { width: number; height: number }) {
+async function openFixture(viewport: { width: number; height: number }, variant: 'bar' | 'hidden' = 'bar') {
   const context = await browser!.newContext({ viewport, reducedMotion: 'reduce' });
   const page = await context.newPage();
   const errors: string[] = [];
   page.on('pageerror', (error) => errors.push(error.message));
   page.on('console', (message) => { if (message.type() === 'error' && !isFontNoise(message.text())) errors.push(message.text()); });
-  await page.goto(`${server!.resolvedUrls!.local[0]}__audio-toolbar-test__`);
+  const path = variant === 'hidden' ? '__audio-toolbar-test-hidden__' : '__audio-toolbar-test__';
+  await page.goto(`${server!.resolvedUrls!.local[0]}${path}`);
   await page.waitForFunction(() => (window as unknown as { fixtureReady?: boolean }).fixtureReady === true, undefined, { timeout: 30_000 })
     .catch((cause) => {
       throw new Error(`the fixture did not come up: ${cause instanceof Error ? cause.message : String(cause)}\nerrors: ${errors.join(' | ')}`);
@@ -159,14 +197,20 @@ before(async () => {
       name: 'audio-toolbar-test-fixture',
       resolveId(id: string) {
         if (id === '/__audio-toolbar-fixture.tsx') return '\0audio-toolbar-fixture';
+        if (id === '/__audio-toolbar-hidden-fixture.tsx') return '\0audio-toolbar-hidden-fixture';
       },
       load(id: string) {
-        if (id === '\0audio-toolbar-fixture') return fixtureModule;
+        if (id === '\0audio-toolbar-fixture') return barFixtureModule;
+        if (id === '\0audio-toolbar-hidden-fixture') return hiddenFixtureModule;
       },
       configureServer(vite) {
         vite.middlewares.use('/__audio-toolbar-test__', (_req, res) => {
           res.setHeader('Content-Type', 'text/html; charset=utf-8');
-          res.end(fixture);
+          res.end(fixture('/__audio-toolbar-fixture.tsx'));
+        });
+        vite.middlewares.use('/__audio-toolbar-test-hidden__', (_req, res) => {
+          res.setHeader('Content-Type', 'text/html; charset=utf-8');
+          res.end(fixture('/__audio-toolbar-hidden-fixture.tsx'));
         });
       },
     }],
@@ -278,5 +322,35 @@ test('audio toolbar: it folds the first time it opens in a window too narrow for
     } finally {
       await narrow.close();
     }
+  }
+});
+
+test('audio toolbar: with the bar hidden a disc sector’s popover still renders, over the clip, roughly centred', { timeout: 60_000 }, async () => {
+  const { page, errors, close } = await openFixture({ width: 1440, height: 900 }, 'hidden');
+  try {
+    /* the bar itself is never drawn: the clip disc carries the actions now */
+    await page.waitForFunction(() => !document.querySelector('[data-audio-node-toolbar]'), undefined, { timeout: 15_000 });
+    /* the popover is measured offscreen first, then placed over the clip on the next layout pass */
+    await page.waitForFunction(() => {
+      const popover = document.querySelector('[data-audio-node-popover]');
+      return Boolean(popover) && popover!.getBoundingClientRect().left > -100;
+    }, undefined, { timeout: 15_000 });
+    const facts = await page.evaluate(() => {
+      const popover = document.querySelector('[data-audio-node-popover]')!;
+      const clip = document.getElementById('clip')!;
+      const p = popover.getBoundingClientRect();
+      const c = clip.getBoundingClientRect();
+      return { left: p.left, width: p.width, bottom: p.bottom, clipCentre: c.left + c.width / 2, clipTop: c.top };
+    });
+    /* the placement is drawn from the bar's stated full width (470), since nothing measures a bar that is never
+       out: the popover's left edge is where a bar centred on the clip would start — clipCentre − 470/2 */
+    assert.ok(
+      Math.abs(facts.left - (facts.clipCentre - 235)) < 2,
+      `the popover hangs from a bar centred on the clip (left ${facts.left}, expected ${facts.clipCentre - 235})`,
+    );
+    assert.ok(facts.bottom <= facts.clipTop, `the popover sits above the clip (bottom ${facts.bottom}, clip top ${facts.clipTop})`);
+    assert.deepEqual(errors, [], 'the fixture has no browser errors');
+  } finally {
+    await close();
   }
 });

@@ -2,6 +2,11 @@
  * The floating toolbar over a picked audio clip: 内容解析 ｜ 截取 ｜ 变速 ｜ 音频分轨 ｜ AI 分镜 · 加入素材库 · 导出
  * (SPEC §2–§5).
  *
+ * The bar itself is not raised any more: the clip disc (⇧-click) carries the seven actions as sectors, and what is
+ * left living here are the layers a sector raises — a popover and a drawer — which must draw whether or not the bar
+ * is out (`visible` stays false in the app). The bar's own drawing and its keyboard walk are kept: the store can
+ * still show it, and the fixture test does.
+ *
  * It is drawn outside the timeline — through a portal onto the document — because the timeline's own box clips
  * what overflows it and its stacking context would keep the toolbar under the panes around it. It sits above the
  * clip disc (10055) and under the context menu (10060), so a right-click menu still opens over it.
@@ -84,6 +89,7 @@ export function AudioNodeToolbar({ lookup, anchorKey, context, notWired, onActio
   const popoverRef = React.useRef<HTMLDivElement | null>(null);
   const toolbar = useAudioNodeToolbar;
   const visible = toolbar((s) => s.visible);
+  const anchored = toolbar((s) => s.selectedIds.length > 0);
   const anchorRect = toolbar((s) => s.anchorRect);
   const activePopover = toolbar((s) => s.activePopover);
   const activeDrawer = toolbar((s) => s.activeDrawer);
@@ -97,9 +103,11 @@ export function AudioNodeToolbar({ lookup, anchorKey, context, notWired, onActio
   /** the one button a Tab lands on; the arrows move it (the toolbar pattern's roving tab stop) */
   const [current, setCurrent] = React.useState<string>(TOOLBAR_PRIMARY[0]);
 
-  /* Escape, in the capture phase, before the timeline's own handler can clear the selection */
+  /* Escape, in the capture phase, before the timeline's own handler can clear the selection. The gate is the
+     picked clip, not the bar: the bar is never out any more, but the popover and the drawer a disc sector raised
+     still are, and they close the same way. */
   React.useEffect(() => {
-    if (!visible) return;
+    if (!anchored) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
       if (moreOpen) { e.stopImmediatePropagation(); setMoreOpen(false); return; }
@@ -110,7 +118,7 @@ export function AudioNodeToolbar({ lookup, anchorKey, context, notWired, onActio
     };
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
-  }, [visible, escape, moreOpen]);
+  }, [anchored, escape, moreOpen]);
 
   /* the appear motion runs once per showing */
   React.useEffect(() => {
@@ -134,10 +142,13 @@ export function AudioNodeToolbar({ lookup, anchorKey, context, notWired, onActio
 
   const placed = React.useMemo(() => {
     if (!anchorRect) return null;
+    /* the bar is not out any more, so nothing measures it and its width stays 0 — a placement drawn from 0 sits the
+       popover beside the clip instead of over it, so the stated full width stands in for the measurement */
+    const box = visible ? size : { width: TOOLBAR_FULL_WIDTH, height: size.height };
     return toolbarPlacement(
-      boxOf(anchorRect), { width: window.innerWidth, height: window.innerHeight }, size,
+      boxOf(anchorRect), { width: window.innerWidth, height: window.innerHeight }, box,
     );
-  }, [anchorRect, size]);
+  }, [anchorRect, size, visible]);
 
   /**
    * The bar is drawn only once it has an anchor to sit on, so the first time it shows this effect would run before
@@ -179,17 +190,21 @@ export function AudioNodeToolbar({ lookup, anchorKey, context, notWired, onActio
     const observer = new ResizeObserver(measure);
     observer.observe(el);
     return () => observer.disconnect();
-  }, [popover]);
+    /* `placed` is in the deps because the popover is drawn only once there is a place for it: before that the
+       element is not in the document, there is nothing to measure, and a popover-only effect on `popover` alone
+       would never run again — the prop does not change when the anchor arrives */
+  }, [popover, placed]);
 
   const popoverPlaced = React.useMemo(() => {
     if (!placed || !popover || !popoverSize.width) return null;
+    const box = visible ? size : { width: TOOLBAR_FULL_WIDTH, height: size.height };
     return popoverPlacement(
-      { left: placed.left, top: placed.top, width: size.width, height: size.height },
+      { left: placed.left, top: placed.top, width: box.width, height: box.height },
       placed.placement,
       popoverSize,
       { width: window.innerWidth, height: window.innerHeight },
     );
-  }, [placed, popover, popoverSize, size]);
+  }, [placed, popover, popoverSize, size, visible]);
 
   /* opening a popover moves the keyboard into it, so the next key press lands where the person is looking */
   React.useEffect(() => {
@@ -215,7 +230,10 @@ export function AudioNodeToolbar({ lookup, anchorKey, context, notWired, onActio
     items[next].focus();
   };
 
-  if (!visible || !placed || typeof document === 'undefined') return null;
+  /* what is drawn waits for a place to sit; the bar body itself only while `visible` — which the timeline never
+     sets any more (the disc's sectors carry the actions) — while the popover and the drawer are drawn whenever
+     they are open, bar or no bar */
+  if (!placed || typeof document === 'undefined') return null;
 
   const one = (action: ToolbarAction) => {
     const { icon: Icon } = ACTIONS[action];
@@ -261,8 +279,7 @@ export function AudioNodeToolbar({ lookup, anchorKey, context, notWired, onActio
 
   const moreWords = t('audioNode.more');
 
-  return createPortal(
-    <>
+  const bar = visible ? (
       <div
         ref={barRef}
         role="toolbar"
@@ -315,18 +332,20 @@ export function AudioNodeToolbar({ lookup, anchorKey, context, notWired, onActio
           TOOLBAR_SECONDARY.map(one)
         )}
       </div>
-      {popover && popoverPlaced ? (
+  ) : null;
+
+  return createPortal(
+    <>
+      {bar}
+      {popover ? (
         <div
           ref={popoverRef}
           data-audio-node-popover=""
-          style={{ left: popoverPlaced.left, top: popoverPlaced.top, zIndex: POPOVER_Z }}
-          className="fixed"
+          style={popoverPlaced
+            ? { left: popoverPlaced.left, top: popoverPlaced.top, zIndex: POPOVER_Z }
+            : undefined}
+          className={popoverPlaced ? 'fixed' : 'fixed -left-[9999px] top-0 invisible'}
         >
-          {popover}
-        </div>
-      ) : popover ? (
-        /* measured on the next layout pass; drawn nowhere rather than in the wrong place */
-        <div ref={popoverRef} data-audio-node-popover="" className="fixed -left-[9999px] top-0 invisible">
           {popover}
         </div>
       ) : null}

@@ -37,8 +37,10 @@ export function useAudioNodeAnchor(
   anchorKey: string,
 ) {
   const toolbar = useAudioNodeToolbar;
-  const visible = toolbar((s) => s.visible);
+  /* the bar itself is not drawn any more (the disc's sectors carry its actions), but the popover and the drawer a
+     sector raises still hang off the clip's measured box: keep measuring while a clip is picked */
   const selectedIds = toolbar((s) => s.selectedIds);
+  const anchored = selectedIds.length > 0;
   const setAnchor = toolbar((s) => s.setAnchor);
   const [inView, setInView] = React.useState(true);
   /* the lookup changes every render (it closes over the timeline's state): keep the latest in a ref */
@@ -76,12 +78,12 @@ export function useAudioNodeAnchor(
   }, [measure]);
 
   React.useLayoutEffect(() => {
-    if (!visible) return;
+    if (!anchored) return;
     measure();
-  }, [visible, selectedIds, anchorKey, measure]);
+  }, [anchored, selectedIds, anchorKey, measure]);
 
   React.useEffect(() => {
-    if (!visible) return;
+    if (!anchored) return;
     /* scroll does not bubble, so it is taken in the capture phase: that is how a scroll of any inner element
        reaches the toolbar, not only one of the timeline itself */
     window.addEventListener('scroll', schedule, true);
@@ -98,7 +100,7 @@ export function useAudioNodeAnchor(
       observer?.disconnect();
       if (frame.current !== null) { window.cancelAnimationFrame(frame.current); frame.current = null; }
     };
-  }, [visible, schedule, toolbarRef]);
+  }, [anchored, schedule, toolbarRef]);
 
   return { inView, fadeMs: FADE_MS, remeasure: measure };
 }

@@ -35,11 +35,29 @@ const ctx = (over: Partial<ClipCommandContext> = {}): ClipCommandContext => ({
 
 const ids = (cmds: ReturnType<typeof clipCommands>, c: ClipCommandContext) => discSectors(cmds, c).map((cmd) => cmd.id);
 
-test('the disc has six sectors in the fixed order, delete last and red', () => {
+/** An audio clip as the disc sees it: the fixture the audio-node sectors show themselves on. */
+const sound = () => clip({ kind: 'voice', src: 'v.wav', anchor: { trimFrom: 0, parentStartMs: 0 }, ownAudio: true });
+
+test('a video clip still has the six sectors in the fixed order, delete last and red; the audio-node sectors stay hidden', () => {
   assert.deepEqual(ids(clipCommands(deps([])), ctx()), ['speed', 'volume', 'subtitle', 'picture', 'duplicate', 'remove']);
-  const remove = clipCommands(deps([])).find((cmd) => cmd.id === 'remove')!;
+  const cmds = clipCommands(deps([]));
+  for (const id of ['analyze', 'trim', 'stem', 'storyboard', 'library', 'export'] as const) {
+    assert.deepEqual(cmds.find((cmd) => cmd.id === id)!.state(ctx()), { shown: false, enabled: false, reason: null }, `${id} is not a video sector`);
+  }
+  const remove = cmds.find((cmd) => cmd.id === 'remove')!;
   assert.equal(remove.danger, true);
-  assert.equal(clipCommands(deps([])).find((cmd) => cmd.id === 'speed')!.labelKey, 'clipDisc.speed', 'the sector says 变速, not the menu row’s edge-drag words');
+  assert.equal(cmds.find((cmd) => cmd.id === 'speed')!.labelKey, 'clipDisc.speed', 'the sector says 变速, not the menu row’s edge-drag words');
+});
+
+test('an audio clip draws eleven sectors: the audio-node toolbar’s actions ride on the disc, in order, delete still last', () => {
+  const cmds = clipCommands(deps([]));
+  const c = ctx({ blocks: [sound()], clicked: sound() });
+  assert.deepEqual(ids(cmds, c), [
+    'speed', 'volume', 'subtitle', 'analyze', 'trim', 'stem', 'storyboard', 'library', 'export', 'duplicate', 'remove',
+  ]);
+  /* the unwired two show, disabled, with their own reason — as the bar refused them */
+  assert.deepEqual(cmds.find((cmd) => cmd.id === 'trim')!.state(c), { shown: true, enabled: false, reason: 'notWired' });
+  assert.deepEqual(cmds.find((cmd) => cmd.id === 'library')!.state(c), { shown: true, enabled: false, reason: 'notWired' });
 });
 
 test('settings keeps some sectors away: the rest stay in order, delete still last, none means no disc', () => {
@@ -55,8 +73,10 @@ test('settings keeps some sectors away: the rest stay in order, delete still las
 
 test('an audio clip has no picture sector; a still has no speed — and the rest re-spread', () => {
   const cmds = clipCommands(deps([]));
-  const sound = clip({ kind: 'voice', src: 'v.wav', anchor: { trimFrom: 0, parentStartMs: 0 }, ownAudio: true });
-  assert.deepEqual(ids(cmds, ctx({ blocks: [sound], clicked: sound })), ['speed', 'volume', 'subtitle', 'duplicate', 'remove']);
+  const c = ctx({ blocks: [sound()], clicked: sound() });
+  assert.deepEqual(ids(cmds, c), [
+    'speed', 'volume', 'subtitle', 'analyze', 'trim', 'stem', 'storyboard', 'library', 'export', 'duplicate', 'remove',
+  ]);
   const still = clip({ ownAudio: false, anchor: { trimFrom: 0, parentStartMs: 0, still: true } });
   assert.deepEqual(ids(cmds, ctx({ blocks: [still], clicked: still })), ['subtitle', 'picture', 'duplicate', 'remove'], 'a picture clip keeps the subtitle sector, greyed: it has no sound');
   /* an MG page shows a picture but plays nothing through: volume, speed and subtitles are not there */
@@ -81,6 +101,29 @@ test('a locked track keeps the sectors visible but disabled, with a reason to sa
     assert.equal(cmd.state(locked).shown, true, `${id} still drawn`);
     assert.deepEqual(cmd.state(locked), { shown: true, enabled: false, reason: 'locked' });
   }
+  /* the audio-node sectors keep the toolbar's own rules on a locked track: nothing changes but the export */
+  const lockedSound = ctx({ locked: true, blocks: [sound()], clicked: sound() });
+  for (const id of ['analyze', 'trim', 'stem', 'storyboard', 'library'] as const) {
+    const state = cmds.find((cmd) => cmd.id === id)!.state(lockedSound);
+    assert.deepEqual(state, { shown: true, enabled: false, reason: id === 'trim' || id === 'library' ? 'notWired' : 'locked' }, `${id} says why it cannot run`);
+  }
+  assert.deepEqual(cmds.find((cmd) => cmd.id === 'export')!.state(lockedSound), { shown: true, enabled: true, reason: null }, 'taking a sound out is allowed on a locked track');
+});
+
+test('the audio-node sectors keep the toolbar’s own rules — multi-selection, lost file, unwired — and run through the one dep', () => {
+  const log: string[] = [];
+  const cmds = clipCommands(deps(log, { audioNodeAction: (action) => { log.push(`audioNode:${action}`); } }));
+  /* a multi-selection: the one-clip work says so, the batched ones stay on, as the bar's buttons did */
+  const two = ctx({ blocks: [sound(), clip({ id: 'b2', kind: 'music', clipId: 'c2', src: 'm.mp3', ownAudio: true })], clicked: sound() });
+  assert.deepEqual(cmds.find((cmd) => cmd.id === 'storyboard')!.state(two), { shown: true, enabled: false, reason: 'multi' });
+  assert.deepEqual(cmds.find((cmd) => cmd.id === 'analyze')!.state(two), { shown: true, enabled: true, reason: null });
+  /* a lost source file: only the export path still runs */
+  const lost = ctx({ blocks: [sound()], clicked: clip({ kind: 'voice', src: undefined, anchor: { trimFrom: 0, parentStartMs: 0 }, ownAudio: true }) });
+  assert.deepEqual(cmds.find((cmd) => cmd.id === 'analyze')!.state(lost), { shown: true, enabled: false, reason: 'missing' });
+  assert.deepEqual(cmds.find((cmd) => cmd.id === 'export')!.state(lost), { shown: true, enabled: true, reason: null });
+  /* pressing a sector raises the same layer the bar's button did */
+  cmds.find((cmd) => cmd.id === 'analyze')!.run(ctx({ blocks: [sound()], clicked: sound() }));
+  assert.deepEqual(log, ['audioNode:analyze']);
 });
 
 test('a time-remapped clip greys speed with its own reason (SPEC: the two curves are exclusive)', () => {

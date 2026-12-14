@@ -1,5 +1,5 @@
 /**
- * The clip's commands, once — the disc's six sectors and the clip menu's rows are two views of the same six things.
+ * The clip's commands, once — the disc's sectors and the clip menu's rows are two views of the same table.
  *
  * The rule the task book sets (A1) is that the disc must never do what the menu does differently. Where a command is a
  * single action (Duplicate, Delete, Speed on) the menu's `onSelect` and the disc's sector call the *same function*,
@@ -8,16 +8,38 @@
  * disc instead and write through the same helpers the timeline's own handles use (lib/clip-volume). Fades stay in the
  * inspector: the disc makes subtitles where it used to fade.
  *
- * This file is pure: no React, no DOM, no words. The disc draws it, the menu may read it, and node can test it.
+ * An audio clip also carries the audio-node toolbar's actions as sectors (SPEC §2–§5; the floating bar itself is not
+ * drawn any more — the disc is where those actions live). Their one dep is `audioNodeAction`, which opens the same
+ * popover or drawer the bar's button did; the rules for when one can run (multi-selection, a locked track, a lost
+ * file, what is not built) come from lib/audio-node's own table, so the disc and the toolbar cannot drift. The
+ * right-click menu keeps its own rows and none of these.
+ *
+ * This file has no React and no DOM. The disc draws it, the menu may read it, and node can test it.
  */
 import { canChangeSpeed } from './clip-speed.ts';
 import { hasVolume } from './clip-volume.ts';
+import { toolbarAvailability } from './audio-node/audio-node-actions.ts';
+import type { ToolbarAction } from './audio-node/audio-toolbar-store.ts';
 import type { TimelineBlock, TimelineBlockKind } from './timeline-layout.ts';
 
-export type ClipCommandId = 'speed' | 'volume' | 'subtitle' | 'picture' | 'duplicate' | 'remove';
+export type ClipCommandId =
+  | 'speed' | 'volume' | 'subtitle' | 'picture'
+  | 'analyze' | 'trim' | 'stem' | 'storyboard' | 'library' | 'export'
+  | 'duplicate' | 'remove';
+
+/** The audio-node toolbar's actions the disc raises as sectors; 变速 is not one — the disc has its own speed sector. */
+export type DiscAudioNodeAction = Exclude<ToolbarAction, 'speed'>;
+
+/** The audio-node actions the disc draws, in the order they sit between 画面设置 and 创建副本. */
+const AUDIO_NODE_SECTORS: readonly DiscAudioNodeAction[] = ['analyze', 'trim', 'stem', 'storyboard', 'library', 'export'];
+
+/** The two whose work is not built: the sector shows, disabled, with the reason (as the bar refused them). */
+const NOT_WIRED_AUDIO_NODE_ACTIONS: readonly ToolbarAction[] = ['trim', 'library'];
 
 /** Why a command cannot run. The caller turns it into words (the menu's `hint`, the disc's title). */
-export type ClipBlockReason = 'locked' | 'no-clip' | 'nothing-on-film' | 'time-remap' | 'speed-curve' | 'no-volume' | 'no-audio' | 'transcribing';
+export type ClipBlockReason =
+  | 'locked' | 'no-clip' | 'nothing-on-film' | 'time-remap' | 'speed-curve' | 'no-volume' | 'no-audio' | 'transcribing'
+  | 'multi' | 'missing' | 'notWired';
 
 /** A command as a clip's state shows it: whether the sector exists at all, and whether it can be used. */
 export interface ClipCommandState {
@@ -77,6 +99,11 @@ export interface ClipCommandDeps {
   transcribeSubtitles?: (block: TimelineBlock) => void;
   /** Call off the transcription running now. */
   cancelTranscription?: () => void;
+  /**
+   * Raise one of the audio-node toolbar's layers over the clip, exactly as the bar's own button did (变速 opens
+   * no layer here — the disc's speed sector is that panel). The host maps it onto the toolbar's store.
+   */
+  audioNodeAction?: (action: DiscAudioNodeAction) => void;
 }
 
 export interface ClipCommand {
@@ -100,6 +127,9 @@ export interface ClipCommand {
 
 /** A picture a clip shows: a video or an MG page. Sounds and caption cues have none. */
 const hasPicture = (kind: TimelineBlockKind): boolean => kind === 'video' || kind === 'mg';
+
+/** An audio clip: the three kinds the audio-node toolbar's actions act on (Timeline's `isAudioKind`). */
+const isAudio = (kind: TimelineBlockKind): boolean => kind === 'music' || kind === 'voice' || kind === 'sfx';
 
 /** A clip anyone can see on the film: written there, not a caption cue. */
 const onFilm = (block: Pick<TimelineBlock, 'loc' | 'cue'> | undefined): boolean => Boolean(block?.loc) && !block?.cue;
@@ -136,13 +166,32 @@ function subtitleState(block: TimelineBlock | undefined, locked: boolean, ctx: C
 }
 
 /**
- * The six commands, in the disc's fixed order: speed, volume, subtitle, picture, duplicate, delete.
+ * The commands, in the disc's fixed order: speed, volume, subtitle, picture, then the audio-node's own six (an audio
+ * clip only; a video still draws the original six), then duplicate, delete.
  *
  * A command's `state` reads the clip pressed (the menu's `clicked`), falling back to the first of the selection: a
  * command the disc shows is always about a clip someone can see.
  */
 export function clipCommands(deps: ClipCommandDeps): readonly ClipCommand[] {
   const subject = (ctx: ClipCommandContext): TimelineBlock | undefined => ctx.clicked ?? ctx.blocks[0];
+  /** One audio-node action as a sector: shown on an audio clip alone, gated by the toolbar's own availability rules. */
+  const audioNodeCommand = (action: DiscAudioNodeAction): ClipCommand => ({
+    id: action,
+    labelKey: `audioNode.action.${action}`,
+    kind: 'action',
+    state: (ctx) => {
+      const clicked = subject(ctx);
+      if (!clicked || !isAudio(clicked.kind)) return HIDDEN;
+      /* the toolbar's own table is the one truth: what a multi-selection forbids, a locked track, a lost file,
+         and the two actions whose work is not built (截取 / 加入素材库) */
+      const availability = toolbarAvailability(
+        { count: ctx.blocks.length, locked: ctx.locked, missing: !clicked.src, cachedWave: false },
+        NOT_WIRED_AUDIO_NODE_ACTIONS,
+      )[action];
+      return { shown: true, enabled: availability.enabled, reason: availability.reason ?? null };
+    },
+    run: () => deps.audioNodeAction?.(action),
+  });
   return [
     {
       id: 'speed',
@@ -185,6 +234,7 @@ export function clipCommands(deps: ClipCommandDeps): readonly ClipCommand[] {
       },
       run: (ctx) => { const block = subject(ctx); if (block) deps.openPicture?.(block); },
     },
+    ...AUDIO_NODE_SECTORS.map(audioNodeCommand),
     {
       id: 'duplicate',
       labelKey: 'stageMenu.duplicate',
@@ -214,8 +264,8 @@ export function clipCommands(deps: ClipCommandDeps): readonly ClipCommand[] {
 }
 
 /**
- * The sectors the disc draws, in order: the ones kept in Settings › Keyboard shortcuts (`enabled`; undefined = all six),
- * shown ones only, Delete always last (the six are already in that order).
+ * The sectors the disc draws, in order: the ones kept in Settings › Keyboard shortcuts (`enabled`; undefined = all of
+ * them), shown ones only, Delete always last (the table is already in that order).
  */
 export function discSectors(
   cmds: readonly ClipCommand[],

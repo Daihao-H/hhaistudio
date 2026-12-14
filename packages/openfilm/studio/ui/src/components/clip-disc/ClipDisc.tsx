@@ -1,10 +1,11 @@
 /**
- * The clip disc: ⌘/Ctrl-click a clip and its six commands come up around the pointer, so the two people reach for most
- * (speed, volume) are one flick away instead of two menu levels down.
+ * The clip disc: ⇧-click a clip and its commands come up around the pointer, so the two people reach for most
+ * (speed, volume) are one flick away instead of two menu levels down. ⌘/Ctrl-click keeps the old add-or-take-away.
  *
  * It is a *view of lib/clip-commands* and nothing more: the ids, the order, what is shown for an audio clip or a still,
  * and what each one calls all come from there, which is what keeps the disc and the right-click menu from drifting.
- * Delete stays red and last; the numbers 1–6 follow what is drawn, so an audio clip's five sectors are 1–5.
+ * An audio clip carries the audio-node toolbar's actions as sectors too (SPEC §2–§5), so it draws eleven; Delete stays
+ * red and last, and the numbers 1–9 follow what is drawn.
  *
  * Three behaviours that are not obvious:
  *   · **A press outside closes it, and a press inside is not "outside"** — the panel is portalled with the disc, and a
@@ -16,7 +17,9 @@
  */
 import * as React from 'react';
 import { createPortal } from 'react-dom';
-import { Captions, CopyPlus, Frame, Gauge, Trash2, Volume2 } from 'lucide-react';
+import {
+  Captions, CopyPlus, Download, FolderPlus, Frame, Gauge, Layers, ScanText, Scissors, Sparkles, Trash2, Volume2,
+} from 'lucide-react';
 
 import { useT } from '@/i18n';
 import {
@@ -33,6 +36,11 @@ const R_IN = 40;
 const LABEL_R = 70;
 const SIZE = R_OUT * 2 + 16;
 const GAP_DEG = 1.6;
+/** An audio clip's eleven sectors pack twice as tight as six: the disc grows a ring and the labels one step
+    smaller, or the labels run into each other (a video keeps the original size). */
+const R_OUT_AUDIO = 124;
+const LABEL_R_AUDIO = 96;
+const SIZE_AUDIO = R_OUT_AUDIO * 2 + 16;
 /** The gap between the disc and its panel, px: bridged so crossing it is not leaving. */
 const PANEL_GAP = 14;
 /** How long after the pointer leaves the disc (and its bridge) the panel closes: time to cross the gap. */
@@ -43,6 +51,12 @@ const ICONS: Record<ClipCommandId, React.ReactNode> = {
   volume: <Volume2 size={16} />,
   subtitle: <Captions size={16} />,
   picture: <Frame size={16} />,
+  analyze: <ScanText size={16} />,
+  trim: <Scissors size={16} />,
+  stem: <Layers size={16} />,
+  storyboard: <Sparkles size={16} />,
+  library: <FolderPlus size={16} />,
+  export: <Download size={16} />,
   duplicate: <CopyPlus size={16} />,
   remove: <Trash2 size={16} />,
 };
@@ -72,22 +86,21 @@ export interface ClipDiscProps {
   onClose: () => void;
 }
 
-/** An annular sector, clockwise, in radians. */
-function sectorPath(a0: number, a1: number): string {
-  const c = SIZE / 2;
+/** An annular sector, clockwise, in radians, centred in the disc's own box. */
+function sectorPath(a0: number, a1: number, rOut: number, c: number): string {
   const x = (r: number, a: number) => c + r * Math.cos(a);
   const y = (r: number, a: number) => c + r * Math.sin(a);
   const large = a1 - a0 > Math.PI ? 1 : 0;
   return [
-    `M ${x(R_OUT, a0)} ${y(R_OUT, a0)}`,
-    `A ${R_OUT} ${R_OUT} 0 ${large} 1 ${x(R_OUT, a1)} ${y(R_OUT, a1)}`,
+    `M ${x(rOut, a0)} ${y(rOut, a0)}`,
+    `A ${rOut} ${rOut} 0 ${large} 1 ${x(rOut, a1)} ${y(rOut, a1)}`,
     `L ${x(R_IN, a1)} ${y(R_IN, a1)}`,
     `A ${R_IN} ${R_IN} 0 ${large} 0 ${x(R_IN, a0)} ${y(R_IN, a0)}`,
     'Z',
   ].join(' ');
 }
 
-/** The words for why a sector cannot run (a locked track, a time-remapped clip). */
+/** The words for why a sector cannot run (a locked track, a time-remapped clip, an action the toolbar refuses). */
 function blockedText(t: (path: string) => string, reason: ClipCommandState['reason']): string {
   switch (reason) {
     case 'locked': return t('timeline.trackLocked');
@@ -95,6 +108,9 @@ function blockedText(t: (path: string) => string, reason: ClipCommandState['reas
     case 'speed-curve': return t('inspector.speedCurveHint');
     case 'no-audio': return t('clipDisc.noAudio');
     case 'transcribing': return t('clipDisc.transcribing');
+    case 'multi': return t('audioNode.reason.multi');
+    case 'missing': return t('audioNode.reason.missing');
+    case 'notWired': return t('audioNode.reason.notWired');
     default: return t('timeline.menuCopyNone');
   }
 }
@@ -110,7 +126,7 @@ export function ClipDisc({ at, resolve, anchorKey, blocks, clicked, locked, tran
     () => ({ blocks, clicked, locked, transcribing, subtitleBusy, values }),
     [blocks, clicked, locked, transcribing, subtitleBusy, values],
   );
-  /* the sectors kept in Settings › Keyboard shortcuts; with none left Ctrl+click is a plain click (Timeline) */
+  /* the sectors kept in Settings › Keyboard shortcuts; with none left ⇧-click is a plain click (Timeline) */
   const sectors = React.useMemo(() => discSectors(cmds, ctx, prefs.disc), [cmds, ctx, prefs.disc]);
   const [pos, setPos] = React.useState(at);
   const [hovered, setHovered] = React.useState<ClipCommandId | null>(null);
@@ -214,12 +230,18 @@ export function ClipDisc({ at, resolve, anchorKey, blocks, clicked, locked, tran
     return () => window.removeEventListener('pointerdown', down, true);
   }, []);
 
+  /* an audio clip draws twice the sectors of a video: the disc grows a ring and the labels one step smaller,
+     so eleven labels keep their air where six had plenty */
+  const crowded = sectors.length > 6;
+  const rOut = crowded ? R_OUT_AUDIO : R_OUT;
+  const labelR = crowded ? LABEL_R_AUDIO : LABEL_R;
+  const size = crowded ? SIZE_AUDIO : SIZE;
   const step = (Math.PI * 2) / Math.max(1, sectors.length);
   const gap = (GAP_DEG * Math.PI) / 180;
   const start = -Math.PI / 2;
   const title = clicked.title.length > 8 ? `${clicked.title.slice(0, 8)}…` : clicked.title;
   /* the panel hangs on the side with room for it */
-  const panelRight = pos.x + R_OUT + PANEL_GAP + 236 < window.innerWidth;
+  const panelRight = pos.x + rOut + PANEL_GAP + 236 < window.innerWidth;
   const active = panel ? sectors.find((c) => c.id === panel) : null;
   const lengthMs = Math.max(0, clicked.endMs - clicked.startMs);
 
@@ -243,9 +265,9 @@ export function ClipDisc({ at, resolve, anchorKey, blocks, clicked, locked, tran
       {/* 这层盒子只负责把圆盘摆到指针上：它自己不吃点击，扇区用 pointer-events:auto 单独接管 */}
       <div className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2">
         <svg
-          width={SIZE}
-          height={SIZE}
-          viewBox={`0 0 ${SIZE} ${SIZE}`}
+          width={size}
+          height={size}
+          viewBox={`0 0 ${size} ${size}`}
           className="block drop-shadow-[0_12px_28px_rgba(0,0,0,0.32)]"
           /* 透明的圆外区域 / 中心圆不吃点击：否则它们会挡住下面的时间线（点第二个片段时被圆盘截走） */
           style={{ animation: 'openfilm-rise 0.12s ease-out both', pointerEvents: 'none' }}
@@ -268,7 +290,7 @@ export function ClipDisc({ at, resolve, anchorKey, blocks, clicked, locked, tran
                   data-disc-sector={cmd.id}
                   aria-label={t(cmd.labelKey)}
                   aria-disabled={!state.enabled}
-                  d={sectorPath(a0, a1)}
+                  d={sectorPath(a0, a1, rOut, size / 2)}
                   fill="var(--bg-raised)"
                   fillOpacity={hot ? 0.98 : 0.88}
                   stroke={stroke}
@@ -288,15 +310,15 @@ export function ClipDisc({ at, resolve, anchorKey, blocks, clicked, locked, tran
             );
           })}
           {/* the middle: what is picked, and the numbers that pick it */}
-          <circle cx={SIZE / 2} cy={SIZE / 2} r={R_IN - 3} fill="var(--bg-raised)" fillOpacity={0.96} stroke="var(--border)" />
+          <circle cx={size / 2} cy={size / 2} r={R_IN - 3} fill="var(--bg-raised)" fillOpacity={0.96} stroke="var(--border)" />
         </svg>
 
         {/* the icons and labels, placed by angle so they always sit on their own sector */}
         {sectors.map((cmd, i) => {
           const state = cmd.state(ctx);
           const mid = start + (i + 0.5) * step;
-          const x = SIZE / 2 + LABEL_R * Math.cos(mid);
-          const y = SIZE / 2 + LABEL_R * Math.sin(mid);
+          const x = size / 2 + labelR * Math.cos(mid);
+          const y = size / 2 + labelR * Math.sin(mid);
           const hot = hovered === cmd.id && state.enabled;
           const color = !state.enabled ? 'var(--text-faint)' : cmd.danger ? 'var(--err)' : hot ? 'var(--accent)' : 'var(--text)';
           /* the subtitle it is making now, and how far it has come: heard in windows, it can say that */
@@ -308,14 +330,14 @@ export function ClipDisc({ at, resolve, anchorKey, blocks, clicked, locked, tran
               style={{ left: x, top: y, transform: 'translate(-50%, -50%)', color }}
             >
               {ICONS[cmd.id]}
-              <span className="text-[10.5px] font-medium leading-none">{heard ?? t(cmd.labelKey)}</span>
+              <span className={`font-medium leading-none ${crowded ? 'text-[10px]' : 'text-[10.5px]'}`}>{heard ?? t(cmd.labelKey)}</span>
             </div>
           );
         })}
 
         <div
           className="pointer-events-none absolute flex w-[76px] flex-col items-center justify-center gap-0.5 text-center"
-          style={{ left: SIZE / 2, top: SIZE / 2, transform: 'translate(-50%, -50%)' }}
+          style={{ left: size / 2, top: size / 2, transform: 'translate(-50%, -50%)' }}
         >
           <span className="max-w-[70px] truncate text-[10.5px] leading-tight text-[var(--text)]">{title}</span>
           <span className="text-[9.5px] leading-none text-[var(--text-faint)]">1–{sectors.length}</span>
@@ -329,7 +351,7 @@ export function ClipDisc({ at, resolve, anchorKey, blocks, clicked, locked, tran
           data-disc-bridge=""
           className="absolute"
           style={{
-            left: panelRight ? R_OUT : -(R_OUT + PANEL_GAP),
+            left: panelRight ? rOut : -(rOut + PANEL_GAP),
             top: 0,
             width: PANEL_GAP,
             height: 160,
@@ -343,7 +365,7 @@ export function ClipDisc({ at, resolve, anchorKey, blocks, clicked, locked, tran
         <div
           className="absolute"
           style={{
-            left: panelRight ? R_OUT + PANEL_GAP : -(R_OUT + PANEL_GAP + 236),
+            left: panelRight ? rOut + PANEL_GAP : -(rOut + PANEL_GAP + 236),
             top: 0,
             transform: 'translateY(-50%)',
           }}

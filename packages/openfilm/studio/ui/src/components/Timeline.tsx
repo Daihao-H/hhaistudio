@@ -227,7 +227,7 @@ import { CategoryIcon } from './library/icons';
 import { cutNear, TRANSFORM_KINDS, transitionSpan, type CutRef, type FilmTransition, type TransitionAsk, type TransitionKind } from '@/lib/transitions';
 import { discOpens, emptySpaceIntent, gestureModsOf, gestureOnPress } from '@/lib/gesture-intent';
 import type { ClipCommandDeps } from '@/lib/clip-commands';
-import { useAudioNodeToolbar } from '@/lib/audio-node/audio-toolbar-store.ts';
+import { useAudioNodeToolbar, runToolbarAction } from '@/lib/audio-node/audio-toolbar-store.ts';
 import { useSeedAudioPanel } from '@/lib/audio-node/seed-audio-panel-store.ts';
 import { parseAudioMeta } from '@/lib/audio-node/audio-node-meta.ts';
 import type { ToolbarContext } from '@/lib/audio-node/audio-node-actions.ts';
@@ -256,15 +256,8 @@ const PLAYHEAD_GRAB_PX = 4;
 const PAN_THRESHOLD_PX = 4;
 /** Two clicks on the same audio clip within this are one double-click (SPEC §1). */
 const AUDIO_DOUBLE_CLICK_MS = 250;
-/**
- * How long the toolbar's showing is held back after a single click. SPEC §15.1 gives it 300 ms to appear and
- * §15.4 asks for no flash on a double-click; showing it at once would flash it for the whole window between
- * the two clicks, so it waits longer than that window — a second click inside it can then take it away before
- * it is ever drawn. It must stay longer than AUDIO_DOUBLE_CLICK_MS for that to hold.
- */
-const AUDIO_TOOLBAR_DELAY_MS = 280;
-/** How near the window's edge the clip disc's centre may sit: its radius plus a little air. */
-const DISC_EDGE = 112;
+/** How near the window's edge the clip disc's centre may sit: its radius plus a little air (an audio clip's disc is the wide one). */
+const DISC_EDGE = 136;
 /* the key the ruler refers time with, the one a box is drawn with on the picture (FilmStageSelect): ⌘ on a Mac (its
    Ctrl-click is a right click), Ctrl elsewhere */
 const MAC = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform);
@@ -1610,32 +1603,16 @@ export const Timeline = React.memo(function Timeline({
     return () => clearTimeout(timer);
   }, [onViewChange, view.left, view.width, pxPerMs]);
 
-  /* ── the audio node's floating toolbar (SPEC §1) ──
-     A single click on an audio clip picks it and floats the toolbar over it at once; a second click inside
-     the double-click window opens the SeedAudio panel instead, and the toolbar goes with it. The window and
-     the decision live here, in one place, and they are read from the pointer's own down and up: a drag of
-     more than the threshold is neither a click nor a double-click. */
+  /* ── the audio clip's click (SPEC §1) ──
+     A single click on an audio clip picks it; the floating toolbar it used to raise is gone — the clip disc
+     (⇧-click) carries those actions as sectors now. A second click inside the double-click window opens the
+     SeedAudio panel instead. The window and the decision live here, in one place, and they are read from the
+     pointer's own down and up: a drag of more than the threshold is neither a click nor a double-click. */
   /** The click before this one, for the double-click window (SPEC §1). */
   const audioClick = React.useRef<{ id: string; at: number } | null>(null);
-  /** The toolbar's showing, held back so a double-click can take it away before it is ever drawn. */
-  const audioShow = React.useRef<ReturnType<typeof setTimeout> | null>(null);
-  const cancelAudioShow = React.useCallback(() => {
-    if (audioShow.current === null) return;
-    clearTimeout(audioShow.current);
-    audioShow.current = null;
-  }, []);
-  /** Show the toolbar after the short wait, unless the panel has opened in the meantime. */
-  const scheduleAudioShow = React.useCallback(() => {
-    cancelAudioShow();
-    if (useSeedAudioPanel.getState().open) return;
-    audioShow.current = setTimeout(() => {
-      audioShow.current = null;
-      if (!useSeedAudioPanel.getState().open) useAudioNodeToolbar.getState().setVisible(true);
-    }, AUDIO_TOOLBAR_DELAY_MS);
-  }, [cancelAudioShow]);
   /**
-   * A press on an audio clip: the click it may become decides between the toolbar and the panel. The pointer's
-   * own movement is watched here, so a drag is neither.
+   * A press on an audio clip: the click it may become decides whether the SeedAudio panel opens. The pointer's
+   * own movement is watched here, so a drag is neither a click nor a double-click.
    */
   const watchAudioClick = React.useCallback((e: React.PointerEvent, block: TimelineBlock) => {
     const fromX = e.clientX;
@@ -1653,29 +1630,24 @@ export const Timeline = React.memo(function Timeline({
       const now = Date.now();
       const last = audioClick.current;
       if (last && last.id === block.id && now - last.at <= AUDIO_DOUBLE_CLICK_MS) {
-        /* the second click of a double-click: the panel opens instead, filled in with the clip's own record */
+        /* the second click of a double-click: the panel opens, filled in with the clip's own record */
         audioClick.current = null;
-        cancelAudioShow();
         const meta = parseAudioMeta(block.attrs);
         useSeedAudioPanel.getState().openPanel(meta?.origin ?? null, block.clipId ?? block.id);
-        /* the panel and the toolbar are never both up (SPEC §0) */
+        /* the panel and the toolbar's layers are never both up (SPEC §0) */
         useAudioNodeToolbar.getState().setVisible(false);
         return;
       }
       audioClick.current = { id: block.id, at: now };
-      /* a single click: the toolbar floats over the clip that is now picked */
-      scheduleAudioShow();
     };
     window.addEventListener('pointermove', move, { passive: true });
     window.addEventListener('pointerup', up);
-  }, [cancelAudioShow, scheduleAudioShow]);
-  /** The audio node's two levels go away together: the toolbar and the panel (SPEC §1). */
+  }, []);
+  /** The audio node's layers go away with the panel: whatever a disc sector raised, and the panel itself (SPEC §1). */
   const closeAudioNode = React.useCallback(() => {
-    cancelAudioShow();
-    /* the panel may put the toolbar back as it closes, so it is taken down after it */
     useSeedAudioPanel.getState().closePanel();
     useAudioNodeToolbar.getState().setVisible(false);
-  }, [cancelAudioShow]);
+  }, []);
   /** The audio clips that are picked: the toolbar belongs to these alone. */
   const audioPicked = React.useMemo(() => {
     const wanted = new Set(selected);
@@ -1688,16 +1660,14 @@ export const Timeline = React.memo(function Timeline({
     return out;
   }, [tracks, selected]);
   const audioIds = React.useMemo(() => audioPicked.map((one) => one.block.id), [audioPicked]);
-  /* the toolbar follows the picked audio clips: a picture clip, or an empty selection, takes it away */
+  /* the picked audio clips are who the disc's audio sectors and the toolbar's layers act on: a picture clip, or
+     an empty selection, takes the layers away. The bar itself is never raised any more — the selection only
+     keeps the clip measured and the popover's context */
   React.useLayoutEffect(() => {
     const toolbar = useAudioNodeToolbar.getState();
     toolbar.select(audioIds);
-    /* select() shows the bar at once; it is taken down again here and shown after the short wait instead, so
-       the second click of a double-click finds nothing to flash (SPEC §15.4) */
     toolbar.setVisible(false);
-    if (audioIds.length) scheduleAudioShow();
-    return cancelAudioShow;
-  }, [audioIds, scheduleAudioShow, cancelAudioShow]);
+  }, [audioIds]);
   /** The clip the toolbar floats over: the first picked audio clip. */
   const audioAnchor = audioPicked[0] ?? null;
   /** Where the toolbar finds the clip in the document (the way the clip disc finds it). */
@@ -4239,9 +4209,10 @@ const headElements = React.useMemo(() => new Map<string, { pose: string; node: R
     window.addEventListener('pointercancel', up);
   }, [onEditBlocks, pickForTrim, tracks, selected]);
 
-  /* ── the clip disc: ⌘/Ctrl-click a clip. lib/gesture-intent decides that this press is the disc (and when it is
-     not: a drag, ⇧, a locked track, a project being written); lib/clip-commands is what it shows and calls. It opens on
-     release, never on a press that turned into a drag — the move drag is started beside it, untouched. ── */
+  /* ── the clip disc: ⇧-click a clip (⌘/Ctrl keeps the old add-or-take-away). lib/gesture-intent decides that this
+     press is the disc (and when it is not: a drag, a locked track, a project being written); lib/clip-commands is what
+     it shows and calls. It opens on release, never on a press that turned into a drag — the move drag is started
+     beside it, untouched. ── */
   const [disc, setDisc] = React.useState<{
     clicked: TimelineBlock;
     /** The clips the sectors act on: the selection the press left. */
@@ -4306,11 +4277,13 @@ const headElements = React.useMemo(() => new Map<string, { pose: string; node: R
     },
     transcribeSubtitles: (block) => onTranscribeClip?.(block),
     cancelTranscription: onCancelTranscribeClip,
+    /* an audio-node sector opens the same layer the floating bar's button did (变速 is the disc's own panel) */
+    audioNodeAction: (action) => runToolbarAction(action),
   }), [runDuplicate, magnetRemove, toggleSpeed, onOpenClipSettings, onEditBlocks, runVolume, onEditOps, onTranscribeClip, onCancelTranscribeClip]);
   /**
-   * A ⌘/Ctrl press on a clip, watched until it is let go: a press that dragged is a move (already started by the
-   * caller), one that did not is the disc. Nothing here touches the drag, so copying, swapping and linked moves are
-   * exactly as they were.
+   * A ⇧ (or ⌘/Ctrl) press on a clip, watched until it is let go: a press that dragged is a move (already started by
+   * the caller), one that did not is the disc — unless ⌘/Ctrl kept the old add-or-take-away. Nothing here touches
+   * the drag, so copying, swapping and linked moves are exactly as they were.
    */
   const beginDisc = React.useCallback((block: TimelineBlock, e: React.PointerEvent, ids: readonly string[]) => {
     const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
@@ -4668,10 +4641,10 @@ const headElements = React.useMemo(() => new Map<string, { pose: string; node: R
                      press: no tool may fall through to the move drag, and select may not split or slip. */
                   const gesture = toolGesture(mode, 'clip-body');
                   if (gesture === null || gesture === 'pan' || gesture === 'text' || gesture === 'shape') return;
-                  /* ⌘/Ctrl click: the disc (lib/gesture-intent). ⇧ with it keeps the old add/take-away, and so does a
+                  /* ⇧ click: the disc (lib/gesture-intent); ⌘/Ctrl keeps the old add/take-away, and so does a
                      locked track or a project being written — selecting still works there. Either way this returns:
                      falling through would start a drag of 0 px, which collapses the selection (collapseIfClick). */
-                  if ((e.metaKey || e.ctrlKey) && gesture === 'move') {
+                  if ((e.metaKey || e.ctrlKey || e.shiftKey) && gesture === 'move') {
                     e.preventDefault();
                     const intent = gestureOnPress({
                       domain: 'timeline', hit: 'clip-body', button: 0, mode,
@@ -4689,12 +4662,6 @@ const headElements = React.useMemo(() => new Map<string, { pose: string; node: R
                       beginDisc(block, e, inGroup ? current : own);
                       return;
                     }
-                  }
-                  if (e.shiftKey && !inGroup && gesture === 'move') {
-                    const next = [...new Set([...current, ...own])];
-                    setSelected(next);
-                    if (able.move) drag.start(e, block, 'move', next);
-                    return;
                   }
                   /* razor: cut where clicked (the clips linked to it too), no need to move the playhead first */
                   if (gesture === 'split') {

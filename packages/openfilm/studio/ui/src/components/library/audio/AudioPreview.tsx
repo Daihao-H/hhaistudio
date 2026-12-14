@@ -89,7 +89,7 @@ export function AudioPreview({ target, barTarget, player }: {
   const transport = { ...player, toggle };
 
   const artwork = (
-    <div className="flex h-full min-h-0 w-full flex-col justify-center gap-3 overflow-y-auto p-4" data-workbench-audio-preview={item.id}>
+    <div className="flex h-full min-h-0 w-full flex-col justify-center gap-3 overflow-y-auto p-4" data-asset-preview-control="" data-workbench-audio-preview={item.id}>
       <div className="min-w-0 text-center">
         <div className="truncate text-[15px] font-semibold leading-tight text-[var(--text)]" title={item.name}>{item.name}</div>
         <div className="mt-1 text-[11px] text-[var(--text-muted)]">{item.sourceLabel}</div>

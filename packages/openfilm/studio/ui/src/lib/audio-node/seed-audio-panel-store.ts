@@ -233,9 +233,8 @@ export const useSeedAudioPanel = create<SeedAudioPanelState>((set, get) => ({
   closePanel: () => {
     if (!get().open) return;
     set({ open: false });
-    /* the clip that was selected is still selected: its toolbar comes back */
-    const toolbar = useAudioNodeToolbar.getState();
-    if (toolbar.selectedIds.length) toolbar.setVisible(true);
+    /* the floating bar is not raised any more (the clip disc carries its actions), so closing the panel brings
+       nothing back — the selection stays, and the disc's sectors act on it */
   },
 
   setMode: (mode) => {

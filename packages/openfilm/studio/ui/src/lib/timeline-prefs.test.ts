@@ -2,10 +2,11 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { discFromStored, readTimelinePrefs, writeAgentCursorCount, writeClipCurveChannel, writeDiscCommands, writeDragCopy, writeTimelinePref } from './timeline-prefs.ts';
 
-test('the editing switches start on, remap speed labels start off, a dragged clip copies with ⌥, and the disc shows all six', () => {
+test('the editing switches start on, remap speed labels start off, a dragged clip copies with ⌥, and the disc shows every sector', () => {
   assert.deepEqual(readTimelinePrefs(), {
     snap: true, magnet: true, linkage: true, dragCopy: 'alt', timeRemapSpeedLabels: false,
-    disc: ['speed', 'volume', 'subtitle', 'picture', 'duplicate', 'remove'], autoCrossfade: true,
+    disc: ['speed', 'volume', 'subtitle', 'picture', 'analyze', 'trim', 'stem', 'storyboard', 'library', 'export', 'duplicate', 'remove'],
+    autoCrossfade: true,
     crossfadeControls: true, agentCursors: true, agentCursorCount: 3, detachAudio: true, clipCurveChannels: {},
   });
 });

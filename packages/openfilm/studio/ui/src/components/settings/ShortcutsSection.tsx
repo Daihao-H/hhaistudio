@@ -27,10 +27,13 @@ import { SettingsButton, SettingsPage, SettingsSegmented, SettingsSwitch, settin
 /** The built-in schemes are named for the app whose keys they give. */
 const SCHEME_NAMES: Record<(typeof BUILT_IN_SCHEMES)[number], string> = { openfilm: 'HHAIStudio', premiere: 'Premiere Pro', fcp: 'Final Cut Pro X' };
 
-/** The disc's six sectors, by the names the disc itself uses (lib/clip-commands). */
+/** The disc's sectors, by the names the disc itself uses (lib/clip-commands); an audio clip draws the audio-node's six too. */
 const DISC_LABELS: Record<ClipCommandId, string> = {
   speed: 'clipDisc.speed', volume: 'clipDisc.volume', subtitle: 'clipDisc.subtitle',
-  picture: 'clipDisc.picture', duplicate: 'stageMenu.duplicate', remove: 'timeline.removeBlock',
+  picture: 'clipDisc.picture',
+  analyze: 'audioNode.action.analyze', trim: 'audioNode.action.trim', stem: 'audioNode.action.stem',
+  storyboard: 'audioNode.action.storyboard', library: 'audioNode.action.library', export: 'audioNode.action.export',
+  duplicate: 'stageMenu.duplicate', remove: 'timeline.removeBlock',
 };
 
 /** A row: its words and keys; `held`: combinations pressed while another is held (K, then J). */
@@ -284,7 +287,7 @@ export function ShortcutsSection() {
               width={110}
             />
           </div>
-          {/* which sectors Ctrl+click a clip draws; the last one cannot be taken away */}
+          {/* which sectors ⇧-click a clip draws; the last one cannot be taken away */}
           <div className="mb-4 border-b border-[var(--border)] pb-3">
             <div className="flex min-h-[36px] items-start justify-between gap-4">
               <span className="min-w-0 text-[14px] leading-snug text-[var(--text)]">{t('settings.shortcuts.disc')}</span>

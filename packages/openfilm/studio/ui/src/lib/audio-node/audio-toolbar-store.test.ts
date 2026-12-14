@@ -23,11 +23,11 @@ test('toolbar: the seven things are grouped four, a divider, three', () => {
   assert.deepEqual([...TOOLBAR_SECONDARY], ['storyboard', 'library', 'export']);
 });
 
-test('toolbar: picking a clip shows the toolbar; picking another starts from a clean slate', () => {
+test('toolbar: picking a clip no longer floats the bar; picking another starts from a clean slate', () => {
   const t = freshToolbar();
   t.getState().select(['a']);
   assert.deepEqual(t.getState().selectedIds, ['a']);
-  assert.equal(t.getState().visible, true);
+  assert.equal(t.getState().visible, false, 'the bar is not raised any more — the disc carries the actions');
   t.getState().openPopover('speed');
   assert.equal(t.getState().activePopover, 'speed');
   t.getState().select(['b']);
@@ -68,7 +68,7 @@ test('toolbar: hiding the toolbar closes its popover and drawer too', () => {
   assert.equal(t.getState().activePopover, null);
 });
 
-test('toolbar: Escape takes one layer at a time — popover, then drawer, then the toolbar', () => {
+test('toolbar: Escape takes one layer at a time — a popover, then a drawer (the bar itself is never out)', () => {
   const t = freshToolbar();
   t.getState().select(['a']);
   t.getState().openDrawer('storyboard');
@@ -78,16 +78,13 @@ test('toolbar: Escape takes one layer at a time — popover, then drawer, then t
 
   assert.equal(t.getState().escape(), 'popover');
   assert.equal(t.getState().activePopover, null);
-  assert.equal(t.getState().visible, true, 'the toolbar is still there under the popover');
+  assert.equal(t.getState().visible, false, 'the bar is not out under the popover — it is not out at all');
 
   t.getState().openDrawer('analyze');
   assert.equal(t.getState().escape(), 'drawer');
   assert.equal(t.getState().activeDrawer, null);
-  assert.equal(t.getState().visible, true);
 
-  assert.equal(t.getState().escape(), 'toolbar');
-  assert.equal(t.getState().visible, false);
-  assert.equal(t.getState().escape(), null, 'nothing left to close');
+  assert.equal(t.getState().escape(), null, 'nothing left to close: the bar itself is never out');
 });
 
 test('toolbar: where the clip is gets written again on every measure, and an unchanged one is not a new state', () => {
@@ -153,11 +150,11 @@ test('panel: a change to one mode form does not touch the others', () => {
   assert.deepEqual(p.getState().forms.generate, emptyForms().generate);
 });
 
-test('panel: opening the panel hides the toolbar, closing it brings the toolbar back for the selected clip', () => {
+test('panel: opening the panel closes the toolbar’s layers; closing it brings nothing back', () => {
   const t = freshToolbar();
   const p = freshPanel();
   t.getState().select(['a']);
-  assert.equal(t.getState().visible, true);
+  assert.equal(t.getState().visible, false, 'the bar is not raised any more');
 
   p.getState().openPanel();
   assert.equal(p.getState().open, true);
@@ -165,7 +162,7 @@ test('panel: opening the panel hides the toolbar, closing it brings the toolbar 
 
   p.getState().closePanel();
   assert.equal(p.getState().open, false);
-  assert.equal(t.getState().visible, true, 'the clip is still selected, so its toolbar is back');
+  assert.equal(t.getState().visible, false, 'the floating bar does not come back — the disc carries its actions');
 });
 
 test('panel: closing the panel with nothing selected leaves the toolbar hidden', () => {

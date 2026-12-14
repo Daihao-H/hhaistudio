@@ -7,7 +7,8 @@
  *   · `linkage` (联动): titles, overlays and sounds riding on a main-track clip move with it, and the titles and
  *     overlays go with it (a sound stays);
  *   · `dragCopy` (拖拽复制): the modifier held while dragging a clip to copy it, in Settings › Keyboard shortcuts;
- *   · `disc` (Ctrl+单击片段的圆盘): which of the disc's six sectors Ctrl+click a clip draws;
+ *   · `disc` (Shift+单击片段的圆盘): which of the disc's sectors ⇧-click a clip draws (a video clip's six; an
+ *     audio clip's eleven — the audio-node toolbar's actions ride on it too);
  *   · `autoCrossfade` (落位自动淡化): a clip dropped over the tail of the one before it stays on that track and the two
  *     crossfade (the runtime's own fade), instead of the incoming clip opening a track beside it;
  *   · `crossfadeControls` (淡化控件): the crossfade ramps' hands and tension dots, the clips' fade dots, and the menus
@@ -29,8 +30,13 @@ import type { Switches } from './timeline-edit.ts';
 export type DragCopyMod = 'alt' | 'ctrl' | 'meta' | 'none';
 export const DRAG_COPY_MODS: readonly DragCopyMod[] = ['alt', 'ctrl', 'meta', 'none'];
 
-/** The disc's six commands, in its own order; Settings › Keyboard shortcuts lets a person keep any of them (one at least). */
-export const DISC_COMMANDS: readonly ClipCommandId[] = ['speed', 'volume', 'subtitle', 'picture', 'duplicate', 'remove'];
+/** The disc's commands, in its own order (lib/clip-commands: the audio-node's six sit between picture and duplicate);
+    Settings › Keyboard shortcuts lets a person keep any of them (one at least). */
+export const DISC_COMMANDS: readonly ClipCommandId[] = [
+  'speed', 'volume', 'subtitle', 'picture',
+  'analyze', 'trim', 'stem', 'storyboard', 'library', 'export',
+  'duplicate', 'remove',
+];
 
 /**
  * The one curve a clip shows inside itself (the clip menu's "show clip keyframes"). A clip shows at most one of these
@@ -45,7 +51,7 @@ export type ClipCurveChannels = Readonly<Record<string, ClipCurveKey>>;
 
 export type TimelinePrefs = {
   snap: boolean; magnet: boolean; linkage: boolean; dragCopy: DragCopyMod; timeRemapSpeedLabels: boolean;
-  /** The sectors Ctrl+click a clip draws (lib/clip-commands). */
+  /** The sectors ⇧-click a clip draws (lib/clip-commands). */
   disc: readonly ClipCommandId[];
   /** A clip dropped over the one before it crossfades on that track (on by default). */
   autoCrossfade: boolean;
@@ -106,7 +112,7 @@ function readDragCopy(): DragCopyMod {
   return memory.dragCopy ?? DEFAULTS.dragCopy;
 }
 
-/** The disc's sectors a stored list names: the six, in the disc's order; a list kept before 1.0.7 says `fade` where the disc now makes subtitles. */
+/** The disc's sectors a stored list names, in the disc's order; a list kept before 1.0.7 says `fade` where the disc now makes subtitles. */
 export function discFromStored(parsed: unknown): readonly ClipCommandId[] | null {
   if (!Array.isArray(parsed)) return null;
   const migrated = parsed.includes('subtitle') ? parsed : parsed.map((id) => (id === 'fade' ? 'subtitle' : id));
@@ -114,7 +120,7 @@ export function discFromStored(parsed: unknown): readonly ClipCommandId[] | null
   return kept.length ? kept : null;
 }
 
-/** The disc's commands kept: the six, in the disc's order, and at least one (settings never lets the last go). */
+/** The disc's commands kept, in the disc's order, and at least one (settings never lets the last go). */
 function readDisc(): readonly ClipCommandId[] {
   try {
     const raw = localStorage.getItem(KEY.disc);
