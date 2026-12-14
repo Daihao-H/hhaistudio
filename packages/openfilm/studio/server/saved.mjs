@@ -288,6 +288,18 @@ export function fittedKeyframes(/** @type {Record<string, string>} */ keyframes,
 }
 
 /**
+ * 阶段 D（执行书 §7）后，默认分离的视频片段带着 `volume: 0` + `attrs['data-link']` 落盘。存进素材库时链接的
+ * 另一半（声音片段）不会跟着去 —— 只删链接的话，重放这一条就是一个静音、无音频条、链接悬空的哑视频。
+ * 这里认这个签名（视频文件、非 sound 片段、音量为 0、带 data-link），恢复原声（删掉 volume，回到默认 1）：
+ * 从素材库再拿出来的就是普通的含声视频。用户手动静音的片段（音量 0 但无 data-link）保持原样。
+ * @param {{ src: string, sound?: boolean, volume?: number, attrs?: Record<string, string> }} clip
+ */
+function isDetachedVideo(clip) {
+  return clipKind(clip.src) === 'video' && clip.sound !== true
+    && clip.volume === 0 && Boolean(clip.attrs?.['data-link']);
+}
+
+/**
  * Saves the clip `clipId` of the project at `root` into the library (`o.into`, a `saved/` path; its top by default): the
  * clip as the film has it, without its place in time or its id (it gets a new one where it is put), and every file it
  * needs. A link to clips left behind is not kept. Returns its path.
@@ -300,6 +312,8 @@ export async function saveClip(root, clipId, o = {}) {
   const clip = /** @type {Record<string, unknown> & { src: string, attrs?: Record<string, string> }} */ (structuredClone(found));
   delete clip.at;
   delete clip.id;
+  /* a video its sound was taken from: the sound stays behind in the film, so the saved one keeps its voice */
+  if (isDetachedVideo(clip)) delete clip.volume;
   if (clip.attrs) {
     delete clip.attrs['data-link'];
     if (!Object.keys(clip.attrs).length) delete clip.attrs;
@@ -331,7 +345,11 @@ export async function saveGroup(root, clipIds, o = {}) {
       const at = Math.round(((clip.at ?? 0) - first) * 1000) / 1000;
       delete clip.at;
       delete clip.id;
-      if (clip.attrs?.['data-link'] && (links.get(clip.attrs['data-link']) ?? 0) < 2) delete clip.attrs['data-link'];
+      const linked = clip.attrs?.['data-link'];
+      const lone = Boolean(linked) && (links.get(linked) ?? 0) < 2;
+      /* a detached video whose sound's half stayed behind: restore its voice, or the group replays a mute */
+      if (lone && isDetachedVideo(clip)) delete clip.volume;
+      if (linked && lone && clip.attrs) delete clip.attrs['data-link'];
       if (clip.attrs && !Object.keys(clip.attrs).length) delete clip.attrs;
       return { track: tracks.indexOf(track), at, clip };
     })

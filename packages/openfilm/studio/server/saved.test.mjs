@@ -164,6 +164,43 @@ test('clips saved together keep their tracks and times from the first, and the l
   await assert.rejects(saveGroup(root, ['title', 'gone']), /not all in the film/);
 });
 
+test('a video its sound was taken from keeps its voice in the library: the split mute and link go alone; a group with its sound keeps both', async () => {
+  /* 阶段 D（执行书 §7）分离后的视频片段：muted（volume 0）+ data-link。QA 返工·修复 1：只存视频一条时，
+     声音的另一半留在了原片里 —— 存库要恢复原声、去掉链接，否则重放是静音、无音频条的哑视频。 */
+  const root = mkdtempSync(join(tmpdir(), 'of-saved-detach-'));
+  mkdirSync(join(root, 'assets'), { recursive: true });
+  writeFileSync(join(root, 'assets', 'v.mp4'), 'mp4');
+  writeFileSync(join(root, 'film.html'), `<meta name="viewport" content="width=1920, height=1080">
+<section>
+  <video id="d" src="assets/v.mp4#t=0,4" at="0" muted data-link="D"></video>
+</section>
+<section>
+  <audio id="ds" src="assets/v.mp4#t=0,4" at="0" data-link="D"></audio>
+</section>
+`);
+  /* 单存视频：恢复原声、去掉链接 —— 从素材库再拿出来的就是普通的含声视频 */
+  const path = await saveClip(root, 'd', { name: 'Voice' });
+  const clip = JSON.parse(readFileSync(join(saved, 'Voice', 'saved.json'), 'utf8')).clip;
+  assert.equal(clip.volume, undefined, 'the saved clip plays its own sound again');
+  assert.equal(clip.attrs?.['data-link'], undefined, 'the split link goes (its sound stayed behind in the film)');
+  assert.deepEqual(clip.attrs, undefined, 'no empty attrs left behind');
+  /* 用户手动静音的片段（音量 0 但无 data-link）不在本签名内：保持静音原样 */
+  const taken = await takeSaved(root, path);
+  assert.ok('clip' in taken);
+  assert.equal(taken.clip.volume, undefined);
+
+  /* 成组存（视频和它的声音都在组里）：静音与链接原样保留，成对重放 */
+  await saveGroup(root, ['d', 'ds'], { name: 'Pair' });
+  const group = JSON.parse(readFileSync(join(saved, 'Pair', 'saved.json'), 'utf8'));
+  const clips = group.clips.map(({ clip }) => clip);
+  const video = clips.find((c) => c.sound !== true);
+  const sound = clips.find((c) => c.sound === true);
+  assert.ok(video && sound, 'the group holds the picture and its sound');
+  assert.equal(video.volume, 0, 'paired: the picture stays silent (its own sound clip plays)');
+  assert.equal(video.attrs?.['data-link'], 'D', 'paired: the link is kept');
+  assert.equal(sound.attrs?.['data-link'], 'D', 'paired: the sound keeps the link too');
+});
+
 test('a place in the library is named from saved/', () => {
   assert.equal(libraryRel('saved'), '');
   assert.equal(libraryRel('saved/a/b.png'), 'a/b.png');
