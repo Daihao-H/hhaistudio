@@ -201,6 +201,30 @@ test('a video its sound was taken from keeps its voice in the library: the split
   assert.equal(sound.attrs?.['data-link'], 'D', 'paired: the sound keeps the link too');
 });
 
+test('a clip the person muted by hand stays silent in the library: it is no detached video', async () => {
+  /* 手动静音（volume 0 但无 data-link）不在 isDetachedVideo 的签名内：存库不改它的音量，
+     否则一个故意静音的片段从库里拿出来就自己出了声。 */
+  const root = mkdtempSync(join(tmpdir(), 'of-saved-muted-'));
+  mkdirSync(join(root, 'assets'), { recursive: true });
+  writeFileSync(join(root, 'assets', 'v.mp4'), 'mp4');
+  writeFileSync(join(root, 'film.html'), `<meta name="viewport" content="width=1920, height=1080">
+<section>
+  <video id="m" src="assets/v.mp4#t=0,4" at="0" muted></video>
+</section>
+`);
+  /* 单存：音量原样保留，仍是 0 */
+  await saveClip(root, 'm', { name: 'Silent' });
+  const clip = JSON.parse(readFileSync(join(saved, 'Silent', 'saved.json'), 'utf8')).clip;
+  assert.equal(clip.volume, 0, 'muted by hand: it plays silent from the library too');
+  assert.deepEqual(clip.attrs, undefined, 'no link was there, none is kept');
+
+  /* 成组存，组里只有它自己（无 data-link）：同样不恢复原声 */
+  await saveGroup(root, ['m'], { name: 'Lone' });
+  const clips = JSON.parse(readFileSync(join(saved, 'Lone', 'saved.json'), 'utf8')).clips.map(({ clip }) => clip);
+  assert.equal(clips.length, 1);
+  assert.equal(clips[0].volume, 0, 'alone in a group: its silence is kept too');
+});
+
 test('a place in the library is named from saved/', () => {
   assert.equal(libraryRel('saved'), '');
   assert.equal(libraryRel('saved/a/b.png'), 'a/b.png');
