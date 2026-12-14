@@ -3115,12 +3115,13 @@ export const Timeline = React.memo(function Timeline({
     const doc = hit.band === 'body' ? tracks[hit.lane]?.docIndex : undefined;
     if (!magnetOn(modelRef.current, doc, prefsRef.current.magnet)) return undefined;
     /* the landing overlaps what is there: a bare stack on that track (place + crossfade), not an insert; a landing
-       covering a clip whole (a reorder) still goes in between (planMove tailOverlapOn, the same test) */
+       covering a clip whole (a reorder), or one aligned with a clip's start and longer (no head-into-tail geometry),
+       still goes in between (planMove tailOverlapOn, the same test) */
     if (atMs != null && file) {
       const startMs = Math.max(0, atMs);
       const endMs = startMs + dropDurMsOf(file);
       if ((modelRef.current.find((track) => track.index === doc)?.clips ?? []).some((c) => (
-        c.startMs < endMs - 1 && c.endMs > startMs + 1 && startMs >= c.startMs - 1 && endMs > c.endMs + 1))) return undefined;
+        c.startMs < endMs - 1 && c.endMs > startMs + 1 && startMs > c.startMs + 1 && endMs > c.endMs + 1))) return undefined;
     }
     return 'insert';
   }, [tracks]);

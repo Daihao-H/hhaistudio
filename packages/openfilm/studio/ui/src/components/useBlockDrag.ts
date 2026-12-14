@@ -641,11 +641,12 @@ export function useBlockDrag(opts: {
       const editMode: MoveMode = 'place';
       /* onto the main track with the magnet it goes in between: the insert point decides, not a snap */
       const landsOn = groupOpens != null ? null : drop.action === 'move' ? drop.trackIndex : drop.action === 'stay' ? homeLane?.docIndex : null;
-      /* §4.1 同一判定（planMove tailOverlapOn）：落点在主轨上"压住前段尾部"是裸重叠 → place + 自动交叉淡化，
-         磁吸的插入预览（插入线）让位；整段盖住/含入（重排）仍按磁吸插入。预览与松手提交必须一致。 */
+      /* §4.1 同一判定（planMove tailOverlapOn）：落点在主轨上"压住前段尾部"（严格越过前段起点——起点对齐不算）
+         是裸重叠 → place + 自动交叉淡化，磁吸的插入预览（插入线）让位；整段盖住/含入（重排）、起点对齐且更长
+         仍按磁吸插入。预览与松手提交必须一致。 */
       const tailStacking = !grouped && drop.action !== 'insert' && landsOn != null
         && (destLane?.occupied ?? []).some((r) => r.startMs < out.endMs - 1 && r.endMs > out.startMs + 1
-          && out.startMs >= r.startMs - 1 && out.endMs > r.endMs + 1);
+          && out.startMs > r.startMs + 1 && out.endMs > r.endMs + 1);
       const mainInsert = !grouped && !overlapMove && !tailStacking && magnetOn(m, landsOn, p.magnet);
       const settle = editMode === 'place' && !mainInsert ? flush : null;
       const to = new Map<string, TrackDest>();

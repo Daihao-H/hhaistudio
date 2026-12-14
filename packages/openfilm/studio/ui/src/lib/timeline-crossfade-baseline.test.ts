@@ -181,6 +181,32 @@ test('CF-02b 指针在 A 前半段：尾部重叠落位仍由真实落点决定�
   verdict(issues);
 });
 
+/* ══ CF-02c（返工·修复 2）：起点对齐且更长不是尾压裸重叠 —— 磁吸按插入/重排走 ══ */
+
+test('CF-02c 起点对齐且更长不是尾压裸重叠：B 从 A 起点插入、A 被右推、无淡化；头压进 A 尾仍是交叉淡化', () => {
+  /* B（8–15s，7s 长）落到 A（0–5s）的起点 0s：不存在「头压尾」的几何 —— 用户意图是从这一点起替换，
+     按磁吸插入重排，A 整段右推（拍板：起点对齐且更长 = 重排/插入） */
+  const m = model([['a', 0, 5], ['b', 8, 15]]);
+  const plan = planMove(m, { ids: ['b'], deltaMs: -8000, pointerMs: 1000, mode: 'place', magnet: true, linkage: false });
+  assert.ok(plan, 'planMove 给出计划');
+  const tracks = after(m, plan);
+  const issues: string[] = [];
+  const a = tracks[0]?.find(([id]) => id === 'a');
+  const b = tracks[0]?.find(([id]) => id === 'b');
+  ok(issues, tracks.length === 1, `不开新轨（实测 ${tracks.length} 轨）`);
+  ok(issues, !!b && b[1] === 0 && b[2] === 7, `B 插到 A 的起点 0s（期望 [0,7]，实测 ${JSON.stringify(b)}）`);
+  ok(issues, !!a && a[1] === 7 && a[2] === 12, `A 被整段右推到 7–12s（实测 ${JSON.stringify(a)}）`);
+  const fades = autoFades(tracks[0]!);
+  ok(issues, fades.every((f) => f === null), `起点对齐无重叠 → 无自动淡化（实测 ${JSON.stringify(fades)}）`);
+  verdict(issues);
+  /* 对照：B 的头压进 A 的尾（4 > 0+1）仍是尾压裸重叠 → place + 交叉淡化，A 不动（CF-01/02 的几何） */
+  const tail = planMove(model([['a', 0, 5], ['b', 5, 10]]), { ids: ['b'], deltaMs: -1000, pointerMs: 4500, mode: 'place', magnet: true, linkage: false });
+  assert.ok(tail, 'planMove 给出计划');
+  const tailTracks = after(model([['a', 0, 5], ['b', 5, 10]]), tail);
+  assert.deepEqual(tailTracks[0], [['a', 0, 5], ['b', 4, 9]], `对照几何仍按尾压落位（实测 ${JSON.stringify(tailTracks[0])}）`);
+  assert.deepEqual(autoFades(tailTracks[0]!), [[0, 1], [1, 0]], '对照几何仍自动交叉淡化');
+});
+
 /* ══ CF-04：布局与真实轨道一致（§10.1：不得只看截图，必须同时检查文档模型）══ */
 
 const trackRef = (index: number, kind: string) => ({ index, name: kind, kind });

@@ -110,14 +110,15 @@ export function hostOf(main: Pick<EditTrack, 'clips'>, clip: { startMs: number }
 
 /**
  * 落点 [startMs, endMs) 是否在 `track` 上与未移动的素材形成"后段压住前段尾部"的同轨裸重叠 —— FL 式交叉淡化
- * 的落位（执行书 §4.1）：后段的头在前段体内、尾越过前段的尾。整段盖住或含入某段（主轨重排）不算，磁吸的
- * 插入在那里照旧。与 film-doc.autoCrossfadeFades 的配对条件同构（后段 end ≥ 前段 end 才淡化）。
+ * 的落位（执行书 §4.1）：后段的头在前段体内、且严格越过后段的起点（起点对齐不算——B 的头没有压进 A 的尾，
+ * 那是从这一点起替换的意图，按磁吸插入/重排走），尾越过前段的尾。整段盖住或含入某段（主轨重排）不算，
+ * 磁吸的插入在那里照旧。与 film-doc.autoCrossfadeFades 的配对条件同构（后段 end ≥ 前段 end 才淡化）。
  */
 export function tailOverlapOn(model: EditModel, track: number, startMs: number, endMs: number, skip?: ReadonlySet<string>): boolean {
   return (model.find((t) => t.index === track)?.clips ?? []).some((x) =>
     !skip?.has(x.id)
     && x.startMs < endMs - TOUCH_MS && x.endMs > startMs + TOUCH_MS
-    && startMs >= x.startMs - TOUCH_MS && endMs > x.endMs + TOUCH_MS);
+    && startMs > x.startMs + TOUCH_MS && endMs > x.endMs + TOUCH_MS);
 }
 
 /**
@@ -1190,7 +1191,8 @@ export function planMove(model: EditModel, spec: MoveSpec): (EditPlan & { landMs
   /*
    * §4.1 统一决策：普通 place 的落点在主轨上"压住前段尾部"（裸重叠，自动交叉淡化接管）时，本次移动按 place 落位，
    * 磁吸的闭合与插入让位——不管指针落在前段的前半还是后半（insertPointOn 的前后半不再改写编辑语义）。
-   * 显式 ⌥ 插入（mode 'insert'）与 ⇧ 硬叠（overlapAsk）不受影响；落点整段盖住/含入某段（重排）也不让位。
+   * 显式 ⌥ 插入（mode 'insert'）与 ⇧ 硬叠（overlapAsk）不受影响；落点整段盖住/含入某段（重排）、以及起点
+   * 对齐且更长（不存在头压尾的几何）也不让位，按磁吸插入/重排走。
    */
   const stackOnMain = spec.mode === 'place' && !overlapAsk && magnet && leadDest === main
     && tailOverlapOn(model, main!, landMs, landMs + (leadWas.endMs - leadWas.startMs), hand);
