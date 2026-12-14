@@ -269,6 +269,11 @@ test('coverSong：读原歌词与原时长，POST 取谱，按 {caption, score, 
   assert.equal(made.id, 'new-1');
   const record = JSON.parse(readFileSync(songRecordPath('new-1'), 'utf8'));
   assert.equal(record.hasScore, true, '带着谱建的单，记录里就是带谱');
+  /* 歌词的三种语义（API.md）：显式空串是「纯音乐」（instrumental），没给才沿用原歌词 */
+  await coverSong({ sourceId: 'src-2', caption: 'pure music', seed: 10, lyrics: '', out });
+  assert.equal(state.sessions[1].lyrics, '', '显式空歌词 ＝ 纯音乐，不沿用原歌词');
+  await coverSong({ sourceId: 'src-2', caption: 'again', seed: 11, out });
+  assert.equal(state.sessions[2].lyrics, '[Verse]\nla', '没给歌词才沿用原歌词');
 });
 
 test('songScore：409 是「要装 SheetSage2」，一个自己的错误码与下一步，不是普通失败', async () => {
@@ -361,4 +366,15 @@ test('四条新路由都在：wake、cover 的看与设、song 的反查（没�
   const song = await fetch(`${base}/api/ace-music/song?path=${encodeURIComponent('audio/music/x.wav')}`);
   assert.equal(song.status, 200);
   assert.equal(await song.json(), null);
+  /* 找到时顺手带回原歌的 caption（它只在服务的会话里）：复刻的「新编曲风格」要预填它（Q3） */
+  state.infoOf['song-a'] = { status: 'complete', options: { caption: 'warm piano' } };
+  const hit = await fetch(`${base}/api/ace-music/song?path=${encodeURIComponent('audio/music/music-20261213-153045-1-a3f.wav')}`);
+  assert.equal(hit.status, 200);
+  const said = await hit.json();
+  assert.equal(said.id, 'song-a');
+  assert.equal(said.caption, 'warm piano', 'caption 是服务的会话里顺手带回来的');
+  /* 服务答不上来（会话没了）：反查照样成立，只是没有 caption */
+  state.infoOf['song-a'] = undefined;
+  const bare = await fetch(`${base}/api/ace-music/song?path=${encodeURIComponent('audio/music/music-20261213-153045-1-a3f.wav')}`);
+  assert.equal((await bare.json()).caption, undefined);
 });

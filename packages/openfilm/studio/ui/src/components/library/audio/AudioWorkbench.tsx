@@ -16,7 +16,7 @@
  */
 import React from 'react';
 import { ChevronDown, Search, Sparkles, Square } from 'lucide-react';
-import { api, type BreezeStatus, type BreezeVoice } from '@/api';
+import { api, type AceSongInfo, type BreezeStatus, type BreezeVoice } from '@/api';
 import { useT } from '@/i18n';
 import type { AudioFileFacts, AudioPurpose } from '@/lib/audio-files';
 import {
@@ -270,6 +270,17 @@ export function AudioWorkbench({ domain, audioPlayer, folder, projectId, onOpenS
   const [breezeVoiceId, setBreezeVoiceId] = React.useState('');
   const [instruction, setInstruction] = React.useState('');
   const [breezeStarting, setBreezeStarting] = React.useState(false);
+  /* ACE Music 的复刻/续写：源歌来自本机生成过的歌（results），编号与是否带谱由侧车按落地文件名反查。
+     `songInfo` 的 undefined 是「还没问过」，null 是「问过、没有编号」（X16 要明说，不许静默）。 */
+  const [songPath, setSongPath] = React.useState('');
+  const [songInfo, setSongInfo] = React.useState<Record<string, AceSongInfo | null | undefined>>({});
+  /* 复刻：新的编曲风格（原歌的 caption 预填，允许清空）、沿用原歌词（默认开，关掉就是纯音乐） */
+  const [coverCaption, setCoverCaption] = React.useState('');
+  const [keepLyrics, setKeepLyrics] = React.useState(true);
+  /* 续写：保留前多少秒（默认 30，范围 5–600；切点服务端向下取整到 0.08 秒） */
+  const [keepSecondsText, setKeepSecondsText] = React.useState('30');
+  /* SheetSage2 装了没有（复刻无谱歌才需要）：状态块用 */
+  const [sheetsage2, setSheetsage2] = React.useState<{ ready: boolean; folder: string; error?: string } | null>(null);
   /* the box the one-click tone / pause / filler snippets go into */
   const wordsRef = React.useRef<HTMLTextAreaElement | null>(null);
   /* the request in flight (cloud voices only: the local runs are tasks), and how each run was asked (so that a failed
@@ -292,6 +303,8 @@ export function AudioWorkbench({ domain, audioPlayer, folder, projectId, onOpenS
   };
   const limits = mode.verb === 'sfx' ? SECONDS.sfx : SECONDS.music;
   const seconds = within(Number(secondsText) || limits.start, limits.min, limits.max);
+  /* 续写的切点：默认 30 秒，范围 5–600（与 get.mjs 的 --keep-seconds 一致） */
+  const keepSeconds = within(Math.round(Number(keepSecondsText) || 30), 5, 600);
   const busy = runs.some((one) => one.state === 'running');
   /** 正在跑的这件还剩多久、还能再等几次（§3.2-D）：到点前两分钟才问人，而不是到点后静默切断 */
   const [wait, setWait] = React.useState<{ deadlineAt: number; extended: number; extendMax: number } | null>(null);
@@ -332,10 +345,13 @@ export function AudioWorkbench({ domain, audioPlayer, folder, projectId, onOpenS
      A kind can have more than one on (ACE-Step and ACE Music are both music), so the one chosen is the one asked
      about — providers first, else this kind's own selection, as AudioModelBar reads it. */
   const chosenModel = providers.state?.model[mode.kind] ?? modelChoiceHint(mode.kind) ?? folders?.[mode.kind]?.selected;
-  /* ACE Music ignores `args.mode` today: a remix / continue / restyle would validate the reference and then write a
-     brand new song. Grey those three out and say why, instead of quietly making something else (R6). */
-  const aceIgnoresMode = domain === 'music' && typeof chosenModel === 'string' && isAceMusic(chosenModel);
-  const aceModeOff = (id: string) => aceIgnoresMode && id !== 'generate';
+  /* ACE Music V1 Flash 现在有自己的复刻（跟着原歌的乐谱重新编曲）与续写（保留原曲前 N 秒接着写），都不用参考
+     音频 —— 源歌从下面的选择器里挑，编号由侧车按落地文件名反查；「转风格」还没有单独的做法，仍置灰，文案说
+     「复刻」和「续写」可以用。ace_step 三个照旧，参考音频路线不变。 */
+  const aceChosen = domain === 'music' && typeof chosenModel === 'string' && isAceMusic(chosenModel);
+  const aceModeOff = (id: string) => aceChosen && id === 'style';
+  /* 复刻 / 续写这两个 tab 在 ACE 下换成源歌表单（不走参考音频） */
+  const aceSource = aceChosen && Boolean(mode.mode);
   const ready = (mode.kind === 'tts' || mode.kind === 'clon' ? voiceStatusOf(engines, mode.kind) : localStatusOf(models, mode.kind, chosenModel ?? null)).status === 'ready';
   /* the family of that model: yue2 makes songs with vocals and its engine demands a style in every mode
      (src/local-audio.mjs), not only in the style-remix one; ace_step keeps working exactly as before. */
@@ -402,6 +418,46 @@ export function AudioWorkbench({ domain, audioPlayer, folder, projectId, onOpenS
       }
     })();
   }, [made, domain]);
+
+  /* 反查一首歌的 ACE 编号（本机文件、都很便宜）：下拉要标「带谱/无谱」，选中要有编号才能发。查过的不重复问。 */
+  const askSong = (path: string) => {
+    if (!path || songInfo[path] !== undefined) return;
+    setSongInfo((kept) => ({ ...kept, [path]: undefined }));
+    void api.aceMusicSong(path).then((said) => {
+      setSongInfo((kept) => ({ ...kept, [path]: said }));
+    }, () => {
+      setSongInfo((kept) => ({ ...kept, [path]: null }));
+    });
+  };
+  /* 下拉一打开就把没问过的都问一遍（songInfo 不进依赖：问了它就会变，不能再触发一轮） */
+  React.useEffect(() => {
+    if (!aceSource) return;
+    for (const one of results) askSong(one.play ?? '');
+    /* eslint-disable-next-line react-hooks/exhaustive-deps */
+  }, [aceSource, results]);
+  /* 默认选中：只默认选带谱的歌（Q1）；无谱的标出来但不自动选 */
+  React.useEffect(() => {
+    if (!aceSource || songPath) return;
+    const first = results.map((one) => one.play ?? '').find((path) => songInfo[path]?.hasScore === true);
+    if (first) setSongPath(first);
+  }, [aceSource, results, songInfo, songPath]);
+  /* 复刻的「新编曲风格」预填原歌的 caption（Q3）：每首歌只预填一次，之后允许清空改写 */
+  const prefilledFor = React.useRef('');
+  React.useEffect(() => {
+    if (!aceSource || mode.mode !== 'clone' || !songPath) return;
+    const said = songInfo[songPath];
+    if (said?.caption && prefilledFor.current !== songPath) {
+      prefilledFor.current = songPath;
+      setCoverCaption(said.caption);
+    }
+  }, [aceSource, mode.mode, songPath, songInfo]);
+  /* SheetSage2 的状态（复刻无谱歌才用）：选了新歌或换了 tab 就问一遍 */
+  React.useEffect(() => {
+    if (!aceSource || mode.mode !== 'clone') { setSheetsage2(null); return undefined; }
+    let stopped = false;
+    void api.aceMusicCoverStatus().then((said) => { if (!stopped) setSheetsage2(said); }, () => { if (!stopped) setSheetsage2(null); });
+    return () => { stopped = true; };
+  }, [aceSource, mode.mode, songPath]);
 
   /* the voices of this computer: the server's list, read here so that the list and the voice picker agree. A read
      that fails is tried twice more before the list is said to be empty — a slow start must not look like "no voice" */
@@ -557,6 +613,26 @@ export function AudioWorkbench({ domain, audioPlayer, folder, projectId, onOpenS
       return {
         folder: root, verb: 'tts', text: words.trim(), voice: voiceId, voiceId,
         ...(chosen ? { model: chosen } : {}),
+      };
+    }
+    /* ACE Music 的复刻/续写：源歌是侧车反查来的 ACE 编号，不走参考音频。服务端按 sourceSong 有无分发三条路，
+       所以 `mode` 不发（发了会触发参考音频校验）；复刻不带 keepSeconds，续写两个都带。 */
+    if (aceChosen && one.mode) {
+      const said = songPath ? songInfo[songPath] : undefined;
+      /* X16 不许静默：查不到编号就不发字段 —— 按钮点不了，界面已明说这首没有 ACE 编号 */
+      if (!said?.id) return null;
+      const caption = coverCaption.trim();
+      if (one.mode === 'clone' && !caption) return null;
+      return {
+        folder: root,
+        verb: one.verb,
+        /* 复刻的新编曲风格就是新的 caption；续写不需要文字，服务端只要一个非空 prompt 兜底 */
+        prompt: one.mode === 'clone' ? caption : (typed || t('audioWork.mode.continue')),
+        sourceSong: said.id,
+        /* 续写：保留前 N 秒（切点服务端向下取整到 0.08 秒）；复刻的长度沿用原歌，不发秒数 */
+        ...(one.mode === 'continue' ? { keepSeconds } : {}),
+        /* 关掉「沿用原歌词」＝ 纯音乐（显式空歌词，API.md: "empty for an instrumental"）；开着就不发，沿用原歌词 */
+        ...(one.mode === 'clone' && !keepLyrics ? { lyrics: '' } : {}),
       };
     }
     const reference = one.mode ? (files[0] ? await referenceOf(files[0]) : given?.path ?? '') : '';
@@ -718,6 +794,10 @@ export function AudioWorkbench({ domain, audioPlayer, folder, projectId, onOpenS
     }
     const url = mode.voice ? '/api/voices' : '/api/local-models/generate';
     const answer = await send(id, (signal) => fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), signal }));
+    /* 续写的真实切点（X4）：fork 事件只有 {source, seed}，这里从请求值说 —— 「接在原歌第 N 秒后」 */
+    if (answer?.path && aceSource && mode.mode === 'continue') {
+      settle(id, { summary: `${t('audioWork.mode.continue')} · ${t('aiAudio.extend.done').replace('{n}', String(keepSeconds))}` });
+    }
     if (answer?.path && mode.mode && onMade) {
       const durationMs = await lengthOf(answer.path);
       onMade({ path: answer.path, seconds, mode: mode.mode, ...(durationMs ? { durationMs } : {}) });
@@ -791,8 +871,13 @@ export function AudioWorkbench({ domain, audioPlayer, folder, projectId, onOpenS
 
   /* what is listed: the runs of this session first, then what was made before, each file once */
   const shown = [...runs, ...results].filter((item, i, all) => all.findIndex((one) => keyOf(one) === keyOf(item)) === i);
-  /* 复刻/续写/转风格只要有参考音频就能生成：文字框已去掉，不再拿空 prompt 挡住按钮 */
+  /* 选中的源歌与它的反查结果：有编号才能发（X16），带不带谱决定要不要 SheetSage2 的说明块 */
+  const pickedInfo = songPath ? songInfo[songPath] : undefined;
+  const pickedId = pickedInfo?.id ?? '';
+  /* 复刻/续写只要有源歌就能生成（复刻还要一句新编曲风格）：不再拿参考音频挡按钮 */
   const filled = mode.voice ? Boolean(files[0])
+    : aceSource
+      ? Boolean(pickedId) && (mode.mode === 'continue' || Boolean(coverCaption.trim()))
     : (mode.verb === 'tts'
       ? Boolean(words.trim()) && Boolean(isBreeze ? breezeVoiceId : voiceId)
       : !mode.mode || Boolean(files[0] || given))
@@ -849,7 +934,7 @@ export function AudioWorkbench({ domain, audioPlayer, folder, projectId, onOpenS
                 </div>
               </div>
             ) : null}
-            {aceIgnoresMode ? (
+            {aceChosen ? (
               <p data-ace-modes-off="" className="mt-1.5 text-[11px] leading-snug text-[var(--text-faint)]">
                 {t('aiAudio.acemusicModesOff')}
               </p>
@@ -907,8 +992,83 @@ export function AudioWorkbench({ domain, audioPlayer, folder, projectId, onOpenS
               ) : null}
               <p className="mt-1 text-[11px] leading-relaxed text-[var(--text-faint)]">{t(`audioWork.about.${about}`)}</p>
 
+              {/* ACE Music 的复刻/续写：源歌从本机生成过的歌里挑（带谱的默认选，无谱的标出来但不自动选，Q1）。
+                  X16：查不到编号要明说「这首没有 ACE 编号」，指向重新生成，不许静默。 */}
+              {aceSource ? (
+                <div className="mt-3" data-ace-source-block="">
+                  <label className={LABEL} htmlFor="audio-work-ace-song">
+                    {t(mode.mode === 'clone' ? 'aiAudio.cover.sourceLabel' : 'aiAudio.extend.sourceLabel')}
+                  </label>
+                  {results.length ? (
+                    <select id="audio-work-ace-song" data-ace-source="" value={songPath}
+                      onChange={(e) => { setSongPath(e.target.value); setProblem(null); }} className={`${FIELD} mt-1`}>
+                      <option value="">{t('aiAudio.cover.noSource')}</option>
+                      {[...results].sort((a, b) =>
+                        (songInfo[b.play ?? '']?.hasScore === true ? 1 : 0) - (songInfo[a.play ?? '']?.hasScore === true ? 1 : 0)).map((one) => {
+                        const said = songInfo[one.play ?? ''];
+                        const saidLabel = [one.name,
+                          ...(said?.duration ? [`${Math.round(said.duration)} s`] : []),
+                          ...(said === undefined ? [] : [said === null
+                            ? t('aiAudio.cover.external')
+                            : said.hasScore ? t('aiAudio.cover.hasScore') : t('aiAudio.cover.noScore')]),
+                        ].join(' · ');
+                        return <option key={one.id} value={one.play ?? ''}>{saidLabel}</option>;
+                      })}
+                    </select>
+                  ) : (
+                    <p className="mt-1 text-[11.5px] leading-relaxed text-[var(--text-faint)]">{t('aiAudio.cover.noSource')}</p>
+                  )}
+                  {songPath && pickedInfo === null ? (
+                    <p data-ace-source-missing="" className="mt-1 text-[11px] leading-relaxed text-[var(--err)]">{t('aiAudio.cover.sourceMissing')}</p>
+                  ) : null}
+                  {/* 源是无谱的歌：复刻它要先转谱（SheetSage2）。许可与代价必须说清，不许「点了再说」（X2） */}
+                  {songPath && pickedInfo?.hasScore === false && mode.mode === 'clone' ? (
+                    <div data-sheetsage2-block="" className="mt-2 rounded-lg bg-[var(--bg-field)] px-2.5 py-2 text-[11px] leading-relaxed text-[var(--text-muted)]">
+                      <div className="font-medium text-[var(--text)]">{t('aiAudio.cover.sheetsage2Title')}</div>
+                      <p className="mt-1">{t('aiAudio.cover.sheetsage2Body')}</p>
+                      {sheetsage2?.ready ? <p className="mt-1 text-[var(--ok)]">{t('aiAudio.cover.sheetsage2Ready')}</p> : null}
+                      {onOpenSettings ? (
+                        <button type="button" data-sheetsage2-setup="" onClick={onOpenSettings}
+                          className="mt-1.5 rounded-md border border-[var(--border)] px-2 py-1 text-[11px] font-medium text-[var(--text)] hover:bg-[var(--bg-hover)]">
+                          {t('aiAudio.cover.sheetsage2Setup')}
+                        </button>
+                      ) : null}
+                    </div>
+                  ) : null}
+                </div>
+              ) : null}
+
+              {/* 复刻：新的编曲风格（必填，原歌 caption 已预填，允许清空）＋「沿用原歌词」（默认开）＋沿用原长度（只读） */}
+              {aceSource && mode.mode === 'clone' ? (
+                <div className="mt-3" data-ace-cover-form="">
+                  <label className={LABEL} htmlFor="audio-work-ace-caption">{t('aiAudio.cover.captionLabel')}</label>
+                  <input id="audio-work-ace-caption" data-ace-caption="" value={coverCaption}
+                    onChange={(e) => setCoverCaption(e.target.value)} className={`${FIELD} mt-1`} />
+                  <label className="mt-2 flex cursor-pointer items-center gap-2 text-[11.5px] text-[var(--text-muted)]" data-ace-keep-lyrics="">
+                    <input type="checkbox" checked={keepLyrics} onChange={(e) => setKeepLyrics(e.target.checked)}
+                      className="size-3.5 accent-[var(--accent)]" />
+                    {t('aiAudio.cover.keepLyrics')}
+                  </label>
+                  <p className="mt-1 text-[11px] leading-relaxed text-[var(--text-faint)]">
+                    {t('aiAudio.cover.keepLength')}
+                    {pickedInfo?.duration ? ` · ${t('aiAudio.result.seconds').replace('{n}', String(Math.round(pickedInfo.duration)))}` : ''}
+                  </p>
+                </div>
+              ) : null}
+
+              {/* 续写：保留前 N 秒（默认 30，5–600）＋ 切点取整提示（X4：说在前面，不让人对不上秒数） */}
+              {aceSource && mode.mode === 'continue' ? (
+                <div className="mt-3" data-ace-continue-form="">
+                  <label className={LABEL} htmlFor="audio-work-ace-keep">{t('aiAudio.extend.keepSeconds').replace('{n}', String(keepSeconds))}</label>
+                  <input id="audio-work-ace-keep" data-ace-keep-seconds="" type="number" inputMode="numeric" min={5} max={600}
+                    value={keepSecondsText} onChange={(e) => setKeepSecondsText(e.target.value)}
+                    onBlur={() => setKeepSecondsText(String(keepSeconds))} className={`${FIELD} mt-1 w-[88px] tabular-nums`} />
+                  <p className="mt-1 text-[11px] leading-relaxed text-[var(--text-faint)]">{t('aiAudio.extend.keepHint')}</p>
+                </div>
+              ) : null}
+
               {/* the reference a clip's menu brought in: visible, and clearable without touching the prompt */}
-              {given && !files.length ? (
+              {given && !files.length && !aceSource ? (
                 <div className="mt-3 flex items-center gap-2 rounded-lg bg-[var(--bg-field)] px-2.5 py-2">
                   <div className="min-w-0 flex-1">
                     <div className="truncate text-[12px] text-[var(--text)]">{given.name}</div>
@@ -921,13 +1081,13 @@ export function AudioWorkbench({ domain, audioPlayer, folder, projectId, onOpenS
                 </div>
               ) : null}
 
-              {/* what it takes: a sample of a voice, or a piece of audio to follow */}
-              {mode.purpose ? (
+              {/* what it takes: a sample of a voice, or a piece of audio to follow (ACE 的复刻/续写不要参考音频) */}
+              {mode.purpose && !aceSource ? (
                 <div className="mt-3">
                   <AudioDropZone purpose={purpose} purposes={[mode.purpose]} value={files} onChange={setFiles} />
                 </div>
               ) : null}
-              {mode.mode && !files.length && !given ? (
+              {mode.mode && !aceSource && !files.length && !given ? (
                 <p className="mt-1 text-[11px] leading-relaxed text-[var(--err)]">{t('audioWork.reference.missing')}</p>
               ) : null}
               {/* Breeze clones from the sample itself (zero-shot): say what its reference wants before a drop is made */}
@@ -991,10 +1151,11 @@ export function AudioWorkbench({ domain, audioPlayer, folder, projectId, onOpenS
               ) : null}
 
               {/* how long: a piece of music, a sound effect, or the part added behind a continued one.
-                  yue2 fixes a song's length in its engine, so the field goes away for it. */}
+                  yue2 fixes a song's length in its engine, so the field goes away for it; ACE 的复刻/续写
+                  长度由源歌与切点决定，秒数框也不出现。 */}
               {mode.verb === 'music' && songs ? (
                 <p className="mt-3 text-[11.5px] leading-relaxed text-[var(--text-faint)]">{t('aiAudio.yue2Fixed')}</p>
-              ) : mode.verb === 'music' || mode.verb === 'sfx' ? (
+              ) : (mode.verb === 'music' || mode.verb === 'sfx') && !aceSource ? (
                 <div className="mt-3 flex items-end gap-2">
                   <div className="shrink-0">
                     <label className={LABEL} htmlFor="audio-work-seconds">{t('aiAudio.seconds')}</label>

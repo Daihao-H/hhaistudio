@@ -911,7 +911,10 @@ export async function songScore(songId, { signal } = {}) {
 export async function coverSong({ sourceId, caption, lyrics, duration, seed, out, onProgress = () => {}, signal } = {}) {
   const id = typeof sourceId === 'string' ? sourceId.trim() : '';
   if (!id) throw new LocalError('bad-request', '复刻需要源歌的 ACE 编号。', '从结果里选一首 ACE Music 生成的歌（它带着编号），再复刻。');
-  const body = buildSessionBody(caption, { lyrics: typeof lyrics === 'string' ? lyrics : undefined, duration, seed });
+  /* 歌词的三种语义（docs/API.md:332 与 :197）：给了非空就照用；**显式给空串是「纯音乐」**（instrumental）；
+     完全没给才沿用原歌词（docs/CLI.md:205 "unless you give lyrics, its lyrics"）。 */
+  const givenLyrics = typeof lyrics === 'string' ? lyrics.trim() : undefined;
+  const body = buildSessionBody(caption, { lyrics: givenLyrics || undefined, duration, seed });
   const { port } = await readyPort();
   /* the original's own words and length, carried over unless they were said otherwise (docs/CLI.md: "The cover has
      the length of the original and, unless you give lyrics, its lyrics"). The song must be finished for its score to
@@ -923,7 +926,8 @@ export async function coverSong({ sourceId, caption, lyrics, duration, seed, out
   }
   const saidLyrics = typeof source?.options?.lyrics === 'string' ? source.options.lyrics : '';
   const saidSeconds = Number(source?.options?.duration);
-  if (!body.lyrics && saidLyrics) body.lyrics = saidLyrics;
+  if (givenLyrics === '') body.lyrics = '';
+  else if (givenLyrics === undefined && saidLyrics) body.lyrics = saidLyrics;
   if (body.duration === undefined && Number.isFinite(saidSeconds) && saidSeconds > 0) {
     body.duration = Math.min(600, Math.max(0.08, saidSeconds));
   }
@@ -1045,7 +1049,7 @@ export function landSong(songId, landed) {
  * song landed; the sidecar's own flac is only a fallback. Null when no record names it — an uploaded file, or a song
  * whose record never got written.
  * @param {unknown} path
- * @returns {{ id: string, hasScore: boolean, duration: number | null, at: string, seed: number | null } | null}
+ * @returns {{ id: string, hasScore: boolean, duration: number | null, at: string, seed: number | null, caption?: string } | null}
  */
 export function songIdForPath(path) {
   const name = typeof path === 'string' ? basename(path).replace(/\.[a-z0-9]+$/i, '').toLowerCase() : '';
@@ -1123,7 +1127,8 @@ function answer(e) {
   return new HttpError(STATUS[err.code] ?? 500, err.message, { code: err.code, ...(err.action ? { action: err.action } : {}) });
 }
 
-/** A song found by its path, as `GET /api/ace-music/song` answers it. @typedef {{ id: string, hasScore: boolean, duration: number | null, at: string, seed: number | null }} SongHit */
+/** A song found by its path, as `GET /api/ace-music/song` answers it. `caption` is the original's own description,
+ * fetched from the service's session when it still answers (the record does not keep it). @typedef {{ id: string, hasScore: boolean, duration: number | null, at: string, seed: number | null, caption?: string }} SongHit */
 
 /**
  * The API above.
@@ -1147,10 +1152,21 @@ export async function aceMusicRoute(req, res, parts) {
       const body = await readJson(req);
       return json(res, 200, await coverSetup(body?.folder));
     }
-    /* 按路径反查歌的 ACE 编号（复刻/续写的源歌选择器用）：没有编号的歌答 null，不是 404 */
+    /* 按路径反查歌的 ACE 编号（复刻/续写的源歌选择器用）：没有编号的歌答 null，不是 404。
+       找到时顺手把原歌的 caption 带回来（它只在服务的会话里，record 不存它）：复刻的「新编曲风格」
+       能预填它（Q3）；服务不在或会话没了就不带 —— 反查本身不依赖它。 */
     if (parts.length === 1 && parts[0] === 'song' && req.method === 'GET') {
       const at = new URL(req.url ?? '', 'http://studio').searchParams.get('path') ?? '';
-      return json(res, 200, songIdForPath(at));
+      const found = songIdForPath(at);
+      if (found?.id) {
+        try {
+          const { port } = await readyPort();
+          const said = await probeJson(`/api/sessions/${encodeURIComponent(found.id)}`, port, 5_000);
+          const saidCaption = said?.options?.caption;
+          if (typeof saidCaption === 'string' && saidCaption.trim()) found.caption = saidCaption.trim();
+        } catch { /* 服务不在或会话没了：没有 caption 也照样能选 */ }
+      }
+      return json(res, 200, found);
     }
     throw new HttpError(404, 'no such thing');
   } catch (e) {
