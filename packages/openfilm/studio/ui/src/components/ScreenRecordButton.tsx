@@ -314,6 +314,13 @@ export function ScreenRecordButton({ bridge, onSave, onPlace, onProblem }: Scree
       setPanelNote('');
       setDragNote('');
       setRegion(answer.region);
+      /* 覆盖层上点的是「开始录制」：矩形选好就开录，不用再回面板按一次录制 */
+      if (answer.record) {
+        setPicking(false);
+        setShot(null);
+        setDrag(null);
+        await start(answer.region);
+      }
     } catch (error) {
       const said = error instanceof Error ? error.message : t('screenRecord.unknown');
       setPanelNote(t('screenRecord.shotFailed').replace('{error}', said));
@@ -372,9 +379,10 @@ export function ScreenRecordButton({ bridge, onSave, onPlace, onProblem }: Scree
   const scope = React.useMemo(() => scopeOf(displays), [displays]);
   const ready = mode === 'screen' ? !scope?.over : chosenRegion !== null;
 
-  const start = async () => {
+  const start = async (quickRegion?: HostRecordRegion | null) => {
     if (!bridge || phase !== 'idle') return;
-    if (!ready) {
+    const recordRegion = quickRegion ?? chosenRegion;
+    if (!recordRegion && (quickRegion ? false : !ready)) {
       setPanelNote(t(mode === 'area' ? 'screenRecord.areaNone' : 'screenRecord.windowNone'));
       return;
     }
@@ -382,7 +390,7 @@ export function ScreenRecordButton({ bridge, onSave, onPlace, onProblem }: Scree
     setPhase('starting');
     try {
       const answer = await bridge.start({
-        ...(chosenRegion ? { region: chosenRegion } : {}),
+        ...(recordRegion ? { region: recordRegion } : {}),
         captureSystemAudio: audioAvailable && systemAudio,
         captureMicrophone: settings.microphone,
         fps: settings.fps,

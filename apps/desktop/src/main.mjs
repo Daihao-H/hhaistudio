@@ -49,7 +49,7 @@ import { readPreferences, registerChatIpc } from './chat-ipc.mjs';
 import { registerSkillsIpc } from './skills-ipc.mjs';
 import { createRoster } from './agent-roster.mjs';
 import { createOpenFilmAgent } from './openfilm-agent.mjs';
-import { spotlightPageHtml } from 'hhai-studio/spotlight-page';
+import { screenOverlayHtml } from 'hhai-studio/screencast-overlay';
 import { AGENTS, checkAgentProgram, closeEverySession, diagnoseAgent, forgetAgentStatus, listAgents, localAgent, openAgentInstaller, openAgentSignIn, setChosenPaths, signOutAgent } from './agents.mjs';
 import { agentUsage, forgetAgentUsage } from './agent-usage.mjs';
 import { installOpenfilmCommand } from './openfilm-command.mjs';
@@ -1640,17 +1640,18 @@ async function start() {
           ...spans.map((one) => ({ startMs: one.fromMs, endMs: one.toMs })),
         ];
       }
-      /* 聚光灯与点击波纹画不成关键帧（关键帧只有 transform 与 opacity），所以生成一页覆盖用的 HTML，
-         跟 screen.mp4 放在一起；页面把它当素材 bring 进工程，再压在录屏片段上方 */
+      /* 画框、光标、聚光灯与点击波纹画不成关键帧（关键帧只有 transform 与 opacity），所以生成一页覆盖用的
+         HTML，跟 screen.mp4 放在一起；页面把它当素材 bring 进工程，再压在录屏片段上方。这一页按录制像素画：
+         内框之外遮住（镜头推近时画面不会长到框外）、光标按同一份缩放段摆位，所以看起来像镜头跟着鼠标走 */
       let overlayPath = null;
       try {
-        const page = spotlightPageHtml(body);
+        const page = screenOverlayHtml(body);
         if (page) {
-          overlayPath = join(dirname(path), 'spotlight.html');
+          overlayPath = join(dirname(path), 'screencast.html');
           writeFileSync(overlayPath, page, 'utf8');
         }
       } catch (error) {
-        log(`record: spotlight page not written: ${error?.message ?? error}\n`);
+        log(`record: screencast overlay not written: ${error?.message ?? error}\n`);
       }
       return { path, json, overlayPath };
     } catch {

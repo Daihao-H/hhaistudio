@@ -10,6 +10,8 @@ contextBridge.exposeInMainWorld('regionPicker', {
   up: (x, y, keys) => ipcRenderer.send('region-picker:up', { x, y, ...keys }),
   nudge: (dx, dy, big) => ipcRenderer.send('region-picker:nudge', { dx, dy, big }),
   confirm: () => ipcRenderer.send('region-picker:confirm'),
+  /* 覆盖层上的「开始录制」：选好即开录，不用回面板 */
+  record: () => ipcRenderer.send('region-picker:record'),
   cancel: () => ipcRenderer.send('region-picker:cancel'),
   onState: (listener) => {
     const handler = (_event, state) => listener(state);

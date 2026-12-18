@@ -17,6 +17,11 @@
 /** @typedef {{ ms: number, x: number, y: number, style: number }} ClickPoint */
 /** 一段聚光灯（Worker 的热键段；自动录制时通常为空）。 */
 /** @typedef {{ fromMs: number, toMs: number, x: number, y: number }} SpotlightSegment */
+/** 一个光标采样（框内像素）。 */
+/** @typedef {{ ms: number, x: number, y: number }} CursorPoint */
+
+/** 画框的默认值：与 Worker 自己的默认一致（autoFrame、0.092 内边距、18px 圆角、0.72 阴影、1.35 倍光标）。 */
+export const FRAME_DEFAULTS = Object.freeze({ padding: 0.092, corner: 18, shadow: 0.72, cursor: 1.35, halo: true, ripple: true });
 
 /**
  * @typedef {object} ScreencastPlan
@@ -27,6 +32,9 @@
  * @property {ZoomSegment[]} zoom
  * @property {ClickPoint[]} clicks
  * @property {SpotlightSegment[]} spotlight
+ * @property {CursorPoint[]} cursor 光标轨迹（框内像素），画"自绘光标"用
+ * @property {{ padding: number, corner: number, shadow: number, cursor: number, halo: boolean, ripple: boolean }} frame
+ *   Worker 的画框参数：内边距占短边的比例、圆角占短边的比例、阴影浓度、光标缩放、有没有光晕、有没有点击波纹
  */
 
 const finite = (/** @type {unknown} */ v) => typeof v === 'number' && Number.isFinite(v);
@@ -106,6 +114,18 @@ export function readScreencast(json) {
     if (zoom[i].fromMs < zoom[i - 1].toMs) zoom[i].fromMs = zoom[i - 1].toMs;
     if (!(zoom[i].toMs > zoom[i].fromMs)) zoom.splice(i, 1), i -= 1;
   }
+  const short = Math.min(width, height);
+  const frame = {
+    padding: clamp(finite(body.paddingRatio) ? body.paddingRatio : FRAME_DEFAULTS.padding, 0, 0.3),
+    /* 圆角在元数据里是像素：换成短边比例，放到任何尺寸的画框上都一样圆 */
+    corner: clamp(finite(body.cornerRadius) ? body.cornerRadius / short : FRAME_DEFAULTS.corner / short, 0, 0.2),
+    shadow: clamp(finite(body.shadowIntensity) ? body.shadowIntensity : FRAME_DEFAULTS.shadow, 0, 1),
+    cursor: clamp(finite(body.cursorScale) ? body.cursorScale : FRAME_DEFAULTS.cursor, 0.5, 4),
+    halo: body.cursorHighlightHalo !== true ? false : true,
+    ripple: body.showClickRipple !== false,
+  };
+  /* autoFrame 关掉时 Worker 不画框：这里也就不缩进（自绘光标仍可按需用上） */
+  if (body.autoFrame === false) frame.padding = 0;
   return {
     source: { width, height },
     region: { x: finite(body.regionX) ? body.regionX : 0, y: finite(body.regionY) ? body.regionY : 0 },
@@ -114,7 +134,60 @@ export function readScreencast(json) {
     zoom,
     clicks,
     spotlight,
+    cursor: cursor.map((row) => ({ ms: Math.max(0, Math.round(row[0])), x: row[1], y: row[2] })).sort((a, b) => a.ms - b.ms),
+    frame,
+    /* 运动模糊：录制侧默认开着；`motionBlurEnabled: false` 才关 */
+    motionBlur: body.motionBlurEnabled !== false,
   };
+}
+
+/**
+ * 缓动：CSS 的 `ease-in-out` 就是 cubic-bezier(0.42, 0, 0.58, 1)。关键帧里交给浏览器，覆盖页里得自己算，
+ * 两边用同一个形状才对得上。**自足**：不引用模块里的任何东西，因为它会被 `toString()` 原样写进页面。
+ * @param {number} u @returns {number}
+ */
+export function easeInOut(u) {
+  const t = Math.min(1, Math.max(0, u));
+  /* 解 x(s) = t，再用它取 y(s)：牛顿迭代几步就够（曲线单调、端点已知） */
+  let s = t;
+  for (let i = 0; i < 6; i += 1) {
+    const x = 3 * (1 - s) * (1 - s) * s * 0.42 + 3 * (1 - s) * s * s * 0.58 + s * s * s;
+    const dx = 3 * (1 - s) * (1 - s) * 0.42 + 6 * (1 - s) * s * (0.58 - 0.42) + 3 * s * s * (1 - 0.58);
+    if (Math.abs(dx) < 1e-6) break;
+    s = Math.min(1, Math.max(0, s - (x - t) / dx));
+  }
+  return 3 * (1 - s) * s * s + s * s * s;
+}
+
+/**
+ * 某一刻镜头在哪：`{scale, tx, ty, zoom}`。与 `zoomKeys` 写出的关键帧是同一个算式（同一段坡度、同一条缓动），
+ * 所以覆盖页里自绘的光标和缩放后的画面严丝合缝。**自足**（会被写进页面）。
+ *
+ * `base` 是「不着色时的倍率」：录屏要留画框，画面按 1-2·padding 缩进，镜头在它上面再乘。
+ * @param {ZoomSegment[]} segments @param {number} ms @param {{ width: number, height: number }} size @param {number} [base]
+ * @returns {{ scale: number, tx: number, ty: number, zoom: number }}
+ */
+export function zoomStateAt(segments, ms, size, base = 1) {
+  const rest = { scale: base, tx: 0, ty: 0, zoom: 1 };
+  const list = Array.isArray(segments) ? segments : [];
+  let live = null;
+  for (let i = 0; i < list.length; i += 1) {
+    const seg = list[i];
+    if (seg && ms >= seg.fromMs && ms < seg.toMs) live = seg;
+  }
+  if (!live) return rest;
+  const span = Math.max(1, live.toMs - live.fromMs);
+  const ramp = Math.min(450, span / 2);
+  const kIn = ramp > 0 ? Math.min(1, (ms - live.fromMs) / ramp) : 1;
+  const kOut = ramp > 0 ? Math.min(1, (live.toMs - ms) / ramp) : 1;
+  const k = easeInOut(Math.min(kIn, kOut));
+  const z = Math.min(3, Math.max(1, live.zoom));
+  const zEff = 1 + (z - 1) * k;
+  const w = size && size.width > 0 ? size.width : 1;
+  const h = size && size.height > 0 ? size.height : 1;
+  const u = Math.min(1, Math.max(0, live.x / w));
+  const v = Math.min(1, Math.max(0, live.y / h));
+  return { scale: base * zEff, tx: -base * zEff * (u - 0.5) * w, ty: -base * zEff * (v - 0.5) * h, zoom: zEff };
 }
 
 /**
@@ -135,8 +208,9 @@ function rampsOf(fromMs, toMs) {
  *
  * @param {ScreencastPlan} plan
  * @param {{ width: number, height: number }} frame 片段在画面上的尺寸（不是源文件尺寸）
- * @param {{ offsetS?: number, lengthS?: number, speed?: number }} [where] 片段从录制的第几秒（源秒）开始、在片子上有多长、
- * 	以几倍速在放（`speed` 是源毫秒对片子毫秒的比，与 film.html 的 `speed` 同一个意思；缺省 1）
+ * @param {{ offsetS?: number, lengthS?: number, speed?: number, base?: number }} [where] 片段从录制的第几秒（源秒）开始、在片子上有多长、
+ * 	以几倍速在放（`speed` 是源毫秒对片子毫秒的比，与 film.html 的 `speed` 同一个意思；缺省 1）；
+ * 	`base` 是画面自己的常态倍率（留画框时小于 1，镜头在它上面再乘；缺省 1）
  * @returns {{ translate: { t: number, v: [number, number], ease?: string }[], scale: { t: number, v: number, ease?: string }[] }}
  */
 export function zoomKeys(plan, frame, where = {}) {
@@ -144,6 +218,7 @@ export function zoomKeys(plan, frame, where = {}) {
   const translate = [];
   /** @type {{ t: number, v: number, ease?: string }[]} */
   const scale = [];
+  const base = Number.isFinite(where.base) && Number(where.base) > 0 ? Number(where.base) : 1;
   const offsetS = Math.max(0, where.offsetS ?? 0);
   const lengthS = where.lengthS;
   /* 变速的片段：段的时间是**源**时间，键要落在片段自己的钟上，所以先减起点再除以速度。
@@ -159,8 +234,8 @@ export function zoomKeys(plan, frame, where = {}) {
     const u = clamp(seg.x / plan.source.width, 0, 1);
     const v = clamp(seg.y / plan.source.height, 0, 1);
     const z = clamp(seg.zoom, ZOOM_MIN, ZOOM_MAX);
-    const tx = round(-z * (u - 0.5) * frame.width, 2);
-    const ty = round(-z * (v - 0.5) * frame.height, 2);
+    const tx = round(-base * z * (u - 0.5) * frame.width, 2);
+    const ty = round(-base * z * (v - 0.5) * frame.height, 2);
     const { inMs, outMs } = rampsOf(seg.fromMs, seg.toMs);
     const start = fit(localOf(seg.fromMs));
     const into = fit(localOf(inMs));
@@ -169,16 +244,56 @@ export function zoomKeys(plan, frame, where = {}) {
     /* 段整段落在片段之外：跳过（不然会在 0 秒堆出一串同样的键） */
     if (end <= start && lengthS !== undefined && end <= 0) continue;
     if (lengthS !== undefined && start >= lengthS) continue;
-    scale.push({ t: start, v: 1, ease: 'ease-in-out' });
-    scale.push({ t: into, v: z });
-    scale.push({ t: outOf, v: z, ease: 'ease-in-out' });
-    scale.push({ t: end, v: 1 });
+    scale.push({ t: start, v: base, ease: 'ease-in-out' });
+    scale.push({ t: into, v: round(base * z, 4) });
+    scale.push({ t: outOf, v: round(base * z, 4), ease: 'ease-in-out' });
+    scale.push({ t: end, v: base });
     translate.push({ t: start, v: [0, 0], ease: 'ease-in-out' });
     translate.push({ t: into, v: [tx, ty] });
     translate.push({ t: outOf, v: [tx, ty], ease: 'ease-in-out' });
     translate.push({ t: end, v: [0, 0] });
   }
   return { translate: dedupe(translate), scale: dedupe(scale) };
+}
+
+/**
+ * 运动模糊：镜头推拉的瞬间画面带一点糊，停住就清楚——录屏软件本体也是这么做的。坡度与缩放段同一条，
+ * 所以"最糊"正好是"推到最大"的那一刻。返回片段自己钟上的键（值是以舞台像素为单位的模糊半径）。
+ *
+ * 说明：CSS 的 `blur()` 是各向同性的，做不出电影那种有方向的速度拖影；这里取的是"动起来就糊、停下就清"，
+ * 与 Screen Studio 一类软件的观感一致，也够用（真要方向性拖影只能走导出器的逐帧重采样）。
+ * @param {ScreencastPlan} plan
+ * @param {{ offsetS?: number, lengthS?: number, speed?: number }} [where]
+ * @returns {{ t: number, v: number, ease?: string }[]}
+ */
+export function blurKeys(plan, where = {}) {
+  /** @type {{ t: number, v: number, ease?: string }[]} */
+  const keys = [];
+  const offsetS = Math.max(0, where.offsetS ?? 0);
+  const lengthS = where.lengthS;
+  const speed = Number.isFinite(where.speed) && Number(where.speed) > 0 ? Number(where.speed) : 1;
+  const fit = (/** @type {number} */ t) => {
+    const at = round(Math.max(0, t), 3);
+    return lengthS === undefined ? at : round(Math.min(at, Math.max(0, lengthS)), 3);
+  };
+  const localOf = (/** @type {number} */ ms) => (ms / 1000 - offsetS) / speed;
+  for (const seg of plan.zoom) {
+    const z = clamp(seg.zoom, ZOOM_MIN, ZOOM_MAX);
+    /* 倍率越大、推得越狠，糊得越明显；上限 6px，再多就成失焦了 */
+    const peak = round(clamp((z - 1) * 2.6, 0, 6), 2);
+    if (!(peak > 0)) continue;
+    const { inMs, outMs } = rampsOf(seg.fromMs, seg.toMs);
+    const start = fit(localOf(seg.fromMs));
+    const into = fit(localOf(inMs));
+    const outOf = fit(localOf(outMs));
+    const end = fit(localOf(seg.toMs));
+    if (end <= start) continue;
+    keys.push({ t: start, v: 0, ease: 'ease-out' });
+    keys.push({ t: into, v: peak });
+    keys.push({ t: outOf, v: peak, ease: 'ease-in' });
+    keys.push({ t: end, v: 0 });
+  }
+  return dedupe(keys);
 }
 
 /** 同一秒上重复的键只留最后一个（相邻两段缩放首尾相接时会出现）。 */

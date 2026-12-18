@@ -198,8 +198,9 @@ export interface RecordSettings {
 
 /** 设置存在这里：换工程也在，重启也在。 */
 export const RECORD_SETTINGS_KEY = 'hhai.record.settings';
-/** 第一次打开时的默认值：30 fps、3 秒倒计时、不录麦克风、录光标、录系统声、不降噪、不烧水印、不叠人像。 */
-export const RECORD_SETTINGS_DEFAULT: RecordSettings = { fps: 30, countdown: 3, microphone: false, cursor: true, systemAudio: true, denoise: false, watermark: false, camera: '' };
+/** 第一次打开时的默认值：30 fps、3 秒倒计时、不录麦克风、**不把光标烧进画面**（改成放到时间轴后自绘，
+ * 这样光标才能跟着镜头缩放、平滑移动；视频里再烧一个就会有两个）、录系统声、不降噪、不烧水印、不叠人像。 */
+export const RECORD_SETTINGS_DEFAULT: RecordSettings = { fps: 30, countdown: 3, microphone: false, cursor: false, systemAudio: true, denoise: false, watermark: false, camera: '' };
 /** 倒计时能选的三档（0 就是立刻开始）。 */
 export const RECORD_COUNTDOWNS: ReadonlyArray<number> = [0, 3, 5];
 /** 帧率能选的档。 */

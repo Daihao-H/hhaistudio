@@ -6333,7 +6333,9 @@ const headElements = React.useMemo(() => new Map<string, { pose: string; node: R
           const frame = frameOf();
           const offsetS = (block.anchor?.trimFrom ?? 0) / 1000;
           const lengthS = Math.max(0.001, (block.endMs - block.startMs) / 1000);
-          const keys = zoomKeys(plan, frame, { offsetS, lengthS, speed });
+          /* 画框的内边距：画面常态就缩进这么多，镜头倍率乘在它上面（覆盖页按同一份数字摆光标、遮框外） */
+          const base = Math.max(0.2, 1 - 2 * (plan.frame?.padding ?? 0));
+          const keys = zoomKeys(plan, frame, { offsetS, lengthS, speed, base });
           if (!keys.scale.length) return;
           const written = writeMotion({ id: clipId, style: (clip as { style?: string } | null)?.style }, keys);
           const ops: Op[] = [
@@ -6347,8 +6349,11 @@ const headElements = React.useMemo(() => new Map<string, { pose: string; node: R
     /* 聚光灯与点击波纹：那段录屏旁边有一页现成的覆盖 HTML（主进程按元数据生成、随录屏一起 bring 进工程）时，
        一键把它作为片段压在这段录屏上方。关键帧画不出「压暗留洞」和「点击扩散」，所以走覆盖页；框与录屏一致。 */
     const covering = block.src ? overlayOf(block.src) : null;
-    const hasMarks = Boolean(plan && (plan.spotlight.length || plan.clicks.length));
-    if (covering && hasMarks && onEditOps) {
+    /* 这一页现在也画框与光标：有画框（内边距）或光标轨迹时同样值得压上去 */
+    const hasMarks = Boolean(plan && (plan.spotlight.length || plan.clicks.length || plan.cursor.length || plan.frame.padding > 0));
+    /* 录完直接「放到时间轴」时这一页已经在条上了：不要叠第二层 */
+    const alreadyUp = Boolean(covering && tracks.some((tr) => tr.blocks.some((one) => String(one.src ?? '') === covering)));
+    if (covering && hasMarks && onEditOps && !alreadyUp) {
       const clip = keyframeClipOf?.(block) as { box?: unknown; size?: unknown } | null;
       /* 覆盖页只能原速播（一页 HTML 没有 speed）：片段改过速时时间对不上，宁可不给这一项 */
       const retimed = Boolean(block.speedCurve?.length)

@@ -34,9 +34,10 @@ export type HostScreenRecordReason = 'platform' | 'missing';
 /** An area of the screen, in the recorder's own pixels (the worker records physical pixels, not DIPs). */
 export interface HostRecordRegion { x: number; y: number; w: number; h: number }
 
-/** 桌面框选的结果：选中的物理像素矩形，或为什么没选成（`cancel` 是换了主意，不是出错）。 */
+/** 桌面框选的结果：选中的物理像素矩形，或为什么没选成（`cancel` 是换了主意，不是出错）。
+ *  `record` 是覆盖层上「开始录制」按下的那一下：矩形选好了，接着就开录，不用再回面板点录制。 */
 export type HostRecordPick =
-  | { ok: true; region: HostRecordRegion }
+  | { ok: true; region: HostRecordRegion; record?: boolean }
   | { ok: false; reason: 'cancel' | 'small' | 'outside' | 'busy' };
 
 /** One screen, as the recorder's panel lists it: how large it is in the recorder's pixels, and where it starts. */

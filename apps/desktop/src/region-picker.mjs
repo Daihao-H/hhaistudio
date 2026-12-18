@@ -128,6 +128,14 @@ function ensureHandlers() {
     settle({ kind: 'rect', rect });
   });
 
+  /* 覆盖层上的「开始录制」：选好之后一下就把录制开起来，不再回面板点第二次（录屏软件的操作方式） */
+  ipcMain.on('region-picker:record', (event) => {
+    if (!windowOf(event) || !session) return;
+    const rect = currentRect();
+    if (!rect) return;
+    settle({ kind: 'record', rect });
+  });
+
   ipcMain.on('region-picker:cancel', (event) => {
     if (!windowOf(event) || !session) return;
     settle({ kind: 'cancel' });
@@ -135,9 +143,10 @@ function ensureHandlers() {
 }
 
 /**
- * 打开框选覆盖层，等到人确认或取消。
+ * 打开框选覆盖层，等到人确认、点「开始录制」或取消。
+ * `record: true` 是覆盖层上的「开始录制」按下的那一下：矩形已经选好，调用方直接开录，不再回面板点第二次。
  * @param {{ toPhysical?: ((point: {x: number, y: number}) => {x: number, y: number}) | null, bounds?: {x: number, y: number, w: number, h: number} | null }} [where]
- * @returns {Promise<{ok: true, region: {x: number, y: number, w: number, h: number}, rectDip: {x: number, y: number, w: number, h: number}} | {ok: false, reason: 'cancel' | 'small' | 'outside' | 'busy'}>}
+ * @returns {Promise<{ok: true, region: {x: number, y: number, w: number, h: number}, rectDip: {x: number, y: number, w: number, h: number}, record?: true} | {ok: false, reason: 'cancel' | 'small' | 'outside' | 'busy'}>}
  */
 export function pickScreenRegion({ toPhysical = null, bounds = null } = {}) {
   ensureHandlers();
@@ -158,7 +167,7 @@ export function pickScreenRegion({ toPhysical = null, bounds = null } = {}) {
         if (value.kind === 'cancel') { resolve({ ok: false, reason: 'cancel' }); return; }
         const verdict = pickerRegion(value.rect, { toPhysical, bounds });
         resolve(verdict.ok
-          ? { ok: true, region: verdict.region, rectDip: value.rect }
+          ? { ok: true, region: verdict.region, rectDip: value.rect, ...(value.kind === 'record' ? { record: true } : {}) }
           : { ok: false, reason: verdict.reason });
       },
       timer: setTimeout(() => settle({ kind: 'cancel' }), PICK_TIMEOUT_MS),

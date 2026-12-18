@@ -51,6 +51,20 @@
   #cross i.v { top: 0; bottom: 0; width: 1px; }
   #cross i.h { left: 0; right: 0; height: 1px; }
 
+  /* 「开始录制」贴在选中框的右下角里面：框好就能直接开录，不用先回车再回面板点录制 */
+  #go {
+    position: fixed; display: none; align-items: center; gap: 7px;
+    padding: 7px 13px 7px 11px; border: 0; border-radius: 999px;
+    background: #ef4444; color: #fff; font: 600 13px/1 "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
+    box-shadow: 0 8px 22px rgba(239, 68, 68, .45), 0 0 0 1px rgba(255,255,255,.35) inset;
+    cursor: pointer; z-index: 5; white-space: nowrap;
+  }
+  #go:hover { background: #dc2626; }
+  #go:active { transform: translateY(1px); }
+  #go .dot { width: 9px; height: 9px; border-radius: 50%; background: #fff; box-shadow: 0 0 0 3px rgba(255,255,255,.28); }
+  #go .key { padding: 1px 5px; border-radius: 4px; background: rgba(0,0,0,.22); font-weight: 600; font-size: 11px; }
+  body[data-phase="selected"] #go { display: flex; }
+
   body[data-phase="selected"] { cursor: default; }
   body[data-phase="selected"] #cross { display: none; }
 </style>
@@ -60,13 +74,14 @@
   <div id="cross"><i class="v"></i><i class="h"></i></div>
   <div id="hole"><div class="thirds"></div></div>
   <div id="size"></div>
+  <button type="button" id="go" title="以这个框开始录制"><span class="dot"></span>开始录制<span class="key">Enter</span></button>
   <div id="hint">
     <span>拖动框出要录的区域</span>
     <span class="sep"></span>
     <span><b>Shift</b> 正方形</span>
     <span><b>Alt</b> 从中心</span>
     <span class="sep"></span>
-    <span class="go">松开后 <b>Enter</b> 开始 · <b>Esc</b> 取消</span>
+    <span class="go">框好后点 <b>开始录制</b> · <b>Esc</b> 取消</span>
   </div>
 
 <script>
@@ -83,6 +98,7 @@
   const crossV = cross.querySelector('i.v');
   const crossH = cross.querySelector('i.h');
   const thirds = hole.querySelector('.thirds');
+  const go = document.getElementById('go');
   for (const at of [33.333, 66.666]) {
     const v = document.createElement('i'); v.className = 'v'; v.style.left = at + '%'; thirds.appendChild(v);
     const h = document.createElement('i'); h.className = 'h'; h.style.top = at + '%'; thirds.appendChild(h);
@@ -124,6 +140,23 @@
     const x = Math.min(Math.max(4, at.x), window.innerWidth - 150);
     size.style.left = x + 'px';
     size.style.top = y + 'px';
+
+    /* 「开始录制」在框的右下角里面：框太小时落到框下方，绝不跑出窗口 */
+    if (phase === 'selected') {
+      go.style.display = 'flex';
+      const bw = go.offsetWidth || 132;
+      const bh = go.offsetHeight || 32;
+      const inset = 8;
+      let bx = at.x + at.w - bw - inset;
+      let by = at.y + at.h - bh - inset;
+      if (at.h < bh + inset * 2) by = at.y + at.h + inset;
+      bx = Math.min(Math.max(2, bx), Math.max(2, window.innerWidth - bw - 2));
+      by = Math.min(Math.max(2, by), Math.max(2, window.innerHeight - bh - 2));
+      go.style.left = bx + 'px';
+      go.style.top = by + 'px';
+    } else {
+      go.style.display = 'none';
+    }
   }
 
   api.onState((state) => {
@@ -135,6 +168,10 @@
 
   let down = false;
   const keys = (e) => ({ shift: e.shiftKey, alt: e.altKey });
+
+  /* 按钮自己吃掉指针事件：不然按下它会被当成"重新框一块" */
+  go.addEventListener('mousedown', (e) => { e.preventDefault(); e.stopPropagation(); });
+  go.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); api.record(); });
 
   window.addEventListener('mousedown', (e) => {
     if (e.button !== 0) { api.cancel(); return; }

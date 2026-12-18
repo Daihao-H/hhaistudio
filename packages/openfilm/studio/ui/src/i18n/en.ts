@@ -2582,7 +2582,7 @@ export const en = {
       open: 'Clip menu (automation, fades)',
       automation: 'Automation',
       screencast: 'Follow the pointer ({n} moves)',
-      spotlight: 'Add the spotlight and clicks',
+      spotlight: 'Add the frame, pointer and clicks',
       /* a retimed clip cannot take the recording's own clock: the moves are source times, the page only plays at 1× */
       speedOnly: 'Set it back to 1× first (this clip is retimed)',
       fade: 'Fade',

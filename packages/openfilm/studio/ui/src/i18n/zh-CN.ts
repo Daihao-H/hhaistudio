@@ -2582,7 +2582,7 @@ export const zhCN: Words = {
       open: '素材菜单（自动化、淡入淡出）',
       automation: '自动化',
       screencast: '套用镜头跟随（{n} 段）',
-      spotlight: '加聚光灯与点击波纹',
+      spotlight: '加画框、光标与点击波纹',
       /* 变速（含曲线）的片段套不了录制里的时间：镜头跟随按源时间换算，覆盖页只能原速播 */
       speedOnly: '要先设为 1×（这段改过速）',
       fade: '淡入淡出',

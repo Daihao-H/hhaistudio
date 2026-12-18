@@ -41,6 +41,34 @@ test('a recording lands as one clip, with its camera move and its marks in the s
   assert.deepEqual(marks.clip.size, { w: 1280, h: 720 });
 });
 
+test('the camera move also carries motion blur, as its own animation on the clip', () => {
+  const ops = recordedPlaceOps({ src: 'assets/screen.mp4', json, overlay: null, stage: null, atS: 0 });
+  const keys = ops.find((one) => one.op === 'keyframes');
+  const style = ops.find((one) => one.op === 'props');
+  if (keys?.op !== 'keyframes' || style?.op !== 'props') throw new Error('no motion');
+  const set = keys.set as Record<string, string | null>;
+  const body = set['screen-screen--blur'];
+  assert.ok(body, 'blur keyframes written');
+  /* 首尾都是 0：不然隐式 0% 会拿第一段的值，一开场就是糊的 */
+  assert.match(body ?? '', /^0% \{ filter: blur\(0px\)/);
+  assert.match(body ?? '', /100% \{ filter: blur\(0px\)/);
+  /* 倍率 1.5 → 峰值 1.3px */
+  assert.match(body ?? '', /filter: blur\(1\.3px\)/);
+  /* style 里挂了这条动画，和镜头那两条并列 */
+  const written = String((style.edits[0] as { value: string }).value);
+  assert.match(written, /animation: [^;]*screen-screen--blur [\d.]+s linear both/);
+  assert.match(written, /screen-screen--scale/);
+  /* 录制侧关掉运动模糊：就只写镜头，不写糊 */
+  const plain = recordedPlaceOps({
+    src: 'assets/screen.mp4',
+    json: { timeline: { ...json.timeline, motionBlurEnabled: false } },
+    overlay: null, stage: null, atS: 0,
+  });
+  const plainKeys = plain.find((one) => one.op === 'keyframes');
+  if (plainKeys?.op !== 'keyframes') throw new Error('no motion');
+  assert.ok(!('screen-screen--blur' in (plainKeys.set as Record<string, unknown>)));
+});
+
 test('without metadata it still places the file, and a taken id gets a number', () => {
   const ops = recordedPlaceOps({ src: 'assets/take 1.mp4', json: null, stage: { w: 1920, h: 1080 }, atS: 0, taken: ['screen-take-1'] });
   assert.equal(ops.length, 1);
