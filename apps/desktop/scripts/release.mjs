@@ -683,7 +683,18 @@ function authenticodeInfo(file) {
   const path = file.replace(/'/g, "''");
   const script = `$s = Get-AuthenticodeSignature -LiteralPath '${path}' -ErrorAction Stop; ` +
     `[pscustomobject]@{ Status = "$($s.Status)"; Thumbprint = "$($s.SignerCertificate.Thumbprint)" } | ConvertTo-Json -Compress`;
-  return JSON.parse(String(execFileSync('pwsh.exe', ['-NoProfile', '-NonInteractive', '-Command', script], { encoding: 'utf8' })));
+  /* 这台机器只装了 Windows PowerShell（没有 pwsh），所以两个都试；HHAI_PS_SHELL 可以指定。 */
+  const shells = [process.env.HHAI_PS_SHELL, 'pwsh.exe', 'powershell.exe'].filter(Boolean);
+  let last = null;
+  for (const shell of shells) {
+    try {
+      return JSON.parse(String(execFileSync(shell, ['-NoProfile', '-NonInteractive', '-Command', script], { encoding: 'utf8' })));
+    } catch (error) {
+      last = error;
+      if (String(error?.code ?? '') !== 'ENOENT') throw error;
+    }
+  }
+  throw last ?? new Error('No PowerShell to check Authenticode signatures with');
 }
 
 function certificateThumbprint(certificate) {
@@ -704,7 +715,14 @@ function verifyWindowsSignatures(outDir, certificate) {
   if (!files.length) throw new Error('The build made no installer: there is nothing to check the signature of.');
   const expected = certificateThumbprint(certificate);
   for (const file of files) {
-    const info = authenticodeInfo(file);
+    let info = authenticodeInfo(file);
+    /* electron-builder 在 NSIS 收尾时还会往安装包里写东西，它自己签的那一下因此常常对不上（HashMismatch，
+       1.1.11 实测）。装包已经定型，就地重签一次再验，比从头再构建十分钟划算。 */
+    if (info.Status === 'HashMismatch') {
+      console.log(`重新签名（electron-builder 签完又改过文件）：${file}`);
+      signWindowsFile(file, certificate);
+      info = authenticodeInfo(file);
+    }
     if (info.Status === 'NotSigned') throw new Error(`The build is not signed: ${file} (NotSigned)`);
     if (info.Status === 'HashMismatch') throw new Error(`The signature does not match the file any more: ${file} (HashMismatch)`);
     if (!expected) throw new Error(`The certificate's thumbprint could not be read: ${certificate.file}`);
@@ -734,7 +752,26 @@ async function windowsResources(context) {
   });
   info.outputToResourceEntries(res.entries);
   res.outputResource(exe);
-  writeFileSync(file, Buffer.from(exe.generate()));
+  writeFileWithRetry(file, Buffer.from(exe.generate()));
+}
+
+/**
+ * 写 exe 时的重试：Windows 上杀软会扫刚解出来的新 exe，那一两秒里文件被占着，writeFileSync 报 UNKNOWN/EBUSY/EPERM，
+ * 构建就死在这一步（1.1.11 连挂三次）。这不是我们的错，等它扫完再写就行。
+ * @param {string} file @param {Buffer} bytes @param {number} [tries]
+ */
+function writeFileWithRetry(file, bytes, tries = 20) {
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      writeFileSync(file, bytes);
+      return;
+    } catch (error) {
+      const code = String(error?.code ?? '');
+      if (!['UNKNOWN', 'EBUSY', 'EPERM', 'EACCES'].includes(code) || attempt >= tries - 1) throw error;
+      console.warn(`写 ${basename(file)} 被占用（${code}），等一下重试 ${attempt + 1}/${tries}`);
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 500);
+    }
+  }
 }
 
 /**

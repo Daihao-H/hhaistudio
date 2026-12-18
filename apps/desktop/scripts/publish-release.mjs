@@ -92,9 +92,10 @@ function client(token, repo) {
       }
     }
     console.log(`上传 ${name}…`);
+    /* GitHub 要求带 content-length（流式 body 默认没有，会回 400 Bad Content-Length） */
     const answer = await fetch(`https://uploads.github.com/repos/${repo}/releases/${releaseId}/assets?name=${encodeURIComponent(name)}`, {
       method: 'POST',
-      headers: { ...headers, 'content-type': 'application/octet-stream' },
+      headers: { ...headers, 'content-type': 'application/octet-stream', 'content-length': String(statSync(file).size) },
       body: createReadStream(file),
       duplex: 'half',
     });

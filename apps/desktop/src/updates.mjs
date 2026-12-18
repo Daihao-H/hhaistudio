@@ -35,12 +35,12 @@ export const CHECK_TIMEOUT_MS = 8000;
 
 /**
  * 项目自己的发布源：GitHub Releases 的 `latest/download/` 永远指向最新一版，`latest.yml` 和安装包都挂在那里。
- * 国内直连 github.com 常常很慢甚至不通，所以后面跟两个加速镜像——同一份文件换条路走，完整性仍然由 sha512 兜底。
+ * 国内直连 github.com 常常很慢甚至超时，所以后面跟一个可用的加速镜像——同一份文件换条路走，完整性仍由 sha512 兜底。
+ * （2026-12-18 实测：gh-proxy.com 可用；ghfast.top、ghp.ci 域名解析不到，ghproxy.net、moeyy 超时，所以没列进来。）
  */
 export const GITHUB_RELEASE_FEED = 'https://github.com/Daihao-H/hhaistudio/releases/latest/download/';
 export const DEFAULT_UPDATE_FEEDS = [
   GITHUB_RELEASE_FEED,
-  `https://ghfast.top/${GITHUB_RELEASE_FEED}`,
   `https://gh-proxy.com/${GITHUB_RELEASE_FEED}`,
 ];
 
