@@ -42,11 +42,13 @@ import { BUILTIN_WORKFLOWS, workflowById } from './workflows.mjs';
 /**
  * 本机 ComfyUI 的那几份真函数（studio/server/moss.mjs）。这里只写用得到的那几份，测试里换成假的。
  * @typedef {{
- *   generateImage?: (asked: { prompt: string, width?: number, height?: number, steps?: number, cfg?: number, seed?: number, refs?: string[], signal?: AbortSignal, taskId?: string }) => Promise<{ bytes: Uint8Array, seed?: number, model?: string }>,
+ *   generateImage?: (asked: { prompt: string, width?: number, height?: number, steps?: number, cfg?: number, seed?: number, refs?: string[], model?: string, magic?: boolean, snapback?: boolean, signal?: AbortSignal, taskId?: string }) => Promise<{ bytes: Uint8Array, seed?: number, model?: string }>,
  *   generateVideo?: (asked: { prompt: string, width?: number, height?: number, frames?: number, steps?: number, seed?: number, base?: string, accel?: string, signal?: AbortSignal, taskId?: string }) => Promise<{ bytes: Uint8Array, seed?: number, model?: string, filename?: string }>,
  *   mossFound?: () => boolean,
  *   mossReadyNow?: () => boolean,
  *   videoReadyNow?: () => boolean,
+ *   upscaleImage?: (asked: { src: string, model?: string, scale?: number, detail?: number, kernels?: string, creativity?: number, seed?: number, signal?: AbortSignal, taskId?: string }) => Promise<{ bytes: Uint8Array, model?: string, scale?: number }>,
+ *   upscaleVideo?: (asked: { src: string, model?: string, scale?: number, detail?: number, kernels?: string, stitch?: string, seed?: number, fps?: number, signal?: AbortSignal, taskId?: string }) => Promise<{ bytes: Uint8Array, model?: string, scale?: number, filename?: string }>,
  *   mossRun?: (taskId: string) => { state?: string, stage?: string, percent?: number, pct?: number, message?: string } | null,
  * }} MossEngine
  */
@@ -216,6 +218,13 @@ export function createEngine({ ai = {}, project, moss = {}, local = {} } = {}) {
     if (platform === 'studio-api' && media !== 'audio') {
       throw new HttpError(400, '这个通道跑不了画面和视频', { code: 'engine-unavailable' });
     }
+    /* 超分两张卡：不吃提示词，吃带进来的源文件；引擎（RelayVSR / Kandinsky SR 2.0）与倍数在 inputs 里 */
+    if (card?.category === 'image-upscale' || task.workflowId === 'image-upscale') {
+      return await runUpscale({ task, inputs, refs, seed });
+    }
+    if (card?.category === 'video-upscale' || task.workflowId === 'video-upscale') {
+      return await runVideoUpscale({ task, inputs, refs, seed });
+    }
     if (media === 'audio') return await runAudio({ task, inputs, seed, index, make: make || 'sfx' });
     if (media === 'video') return await runVideo({ task, inputs, refs, seed, index });
     if (media === 'image') return await runImage({ task, inputs, refs, seed, index });
@@ -245,6 +254,10 @@ export function createEngine({ ai = {}, project, moss = {}, local = {} } = {}) {
         prompt, width, height, steps: number(inputs?.steps) ?? 50, cfg: number(inputs?.cfg) ?? 3,
         seed: seed >= 0 ? seed : -1,
         refs: refs.map((one) => (isAbsolute(one) ? one : join(root, one))),
+        /* 卡片上选的模型（Ideogram 4.6 等）与它的两个开关：以前这里没传，选了 Ideogram 也还是走默认模型 */
+        model: text(inputs?.model),
+        magic: inputs?.magic === true || inputs?.magic === 'true',
+        snapback: inputs?.snapback === true || inputs?.snapback === 'true',
         signal: controller.signal, taskId: task.taskId,
       });
       const dir = await mkdtemp(join(tmpdir(), 'hhai-ai-'));
@@ -330,6 +343,86 @@ export function createEngine({ ai = {}, project, moss = {}, local = {} } = {}) {
       await ai.report?.(task.taskId, { state: 'running', stage: 'saving' });
       await ai.settle?.(task.taskId, { files: [{ path: made.path, make: verb }], prompt, model: made.model ?? 'local' });
     } finally {
+      running.delete(task.taskId);
+    }
+  };
+
+  /**
+   * 本机 ComfyUI 的图片超分：源图是这次运行带进来的第一张参考图（`refs[0]`），引擎与倍数来自卡片的输入。
+   * @param {{ task: AITask, inputs: Record<string, unknown>, refs: string[], seed: number }} run
+   */
+  const runUpscale = async ({ task, inputs, refs, seed }) => {
+    const upscale = moss.upscaleImage;
+    if (!upscale) throw new HttpError(400, '本机没有接上超分引擎', { code: 'engine-unavailable' });
+    if (!(moss.mossFound?.() ?? false)) {
+      throw new HttpError(400, '本机没有 ComfyUI：先在 设置 → 服务 → 本机服务 里装好并启动', { code: 'engine-unavailable' });
+    }
+    const src = refs[0];
+    if (!src) throw new HttpError(400, '先选一张要放大的图片（参考图里的第一张）', { code: 'bad-request' });
+    const root = await rootOf(task.projectId);
+    const controller = new AbortController();
+    running.set(task.taskId, controller);
+    const watch = watchRun(task.taskId, controller.signal);
+    const model = text(inputs?.model);
+    try {
+      await ai.report?.(task.taskId, { state: 'preparing', stage: 'starting' });
+      const made = await upscale({
+        src: isAbsolute(src) ? src : join(root, src), model,
+        scale: number(inputs?.scale) ?? 2, detail: number(inputs?.detail) ?? 1,
+        kernels: text(inputs?.kernels), creativity: number(inputs?.creativity) ?? 4,
+        seed: seed >= 0 ? seed : -1, signal: controller.signal, taskId: task.taskId,
+      });
+      const dir = await mkdtemp(join(tmpdir(), 'hhai-ai-'));
+      try {
+        const path = join(dir, 'upscaled.png');
+        await writeFile(path, made.bytes);
+        await ai.report?.(task.taskId, { state: 'running', stage: 'saving' });
+        await ai.settle?.(task.taskId, { files: [{ path, make: 'image' }], prompt: `放大 ${made.scale}×`, model: made.model ?? 'relayvsr_int8' });
+      } finally {
+        await rm(dir, { recursive: true, force: true });
+      }
+    } finally {
+      watch();
+      running.delete(task.taskId);
+    }
+  };
+
+  /**
+   * 本机 ComfyUI 的视频超分：源片是这次运行带进来的视频（`refs` 里的第一个视频文件）。
+   * @param {{ task: AITask, inputs: Record<string, unknown>, refs: string[], seed: number }} run
+   */
+  const runVideoUpscale = async ({ task, inputs, refs, seed }) => {
+    const upscale = moss.upscaleVideo;
+    if (!upscale) throw new HttpError(400, '本机没有接上视频超分引擎', { code: 'engine-unavailable' });
+    if (!(moss.mossFound?.() ?? false)) {
+      throw new HttpError(400, '本机没有 ComfyUI：先在 设置 → 服务 → 本机服务 里装好并启动', { code: 'engine-unavailable' });
+    }
+    const src = refs.find((one) => /\.(mp4|webm|mov|mkv|m4v)$/i.test(one)) ?? '';
+    if (!src) throw new HttpError(400, '先选一段要放大的视频', { code: 'bad-request' });
+    const root = await rootOf(task.projectId);
+    const controller = new AbortController();
+    running.set(task.taskId, controller);
+    const watch = watchRun(task.taskId, controller.signal);
+    try {
+      await ai.report?.(task.taskId, { state: 'preparing', stage: 'starting' });
+      const made = await upscale({
+        src: isAbsolute(src) ? src : join(root, src), model: text(inputs?.model),
+        scale: number(inputs?.scale) ?? 2, detail: number(inputs?.detail) ?? 1,
+        kernels: text(inputs?.kernels), stitch: text(inputs?.stitch) || 'pixels',
+        seed: seed >= 0 ? seed : 42, fps: number(inputs?.fps) ?? 0,
+        signal: controller.signal, taskId: task.taskId,
+      });
+      const dir = await mkdtemp(join(tmpdir(), 'hhai-ai-'));
+      try {
+        const path = join(dir, videoName(made.filename));
+        await writeFile(path, made.bytes);
+        await ai.report?.(task.taskId, { state: 'running', stage: 'saving' });
+        await ai.settle?.(task.taskId, { files: [{ path, make: 'video' }], prompt: `放大 ${made.scale}×`, model: made.model ?? 'relayvsr_int8' });
+      } finally {
+        await rm(dir, { recursive: true, force: true });
+      }
+    } finally {
+      watch();
       running.delete(task.taskId);
     }
   };

@@ -12,7 +12,7 @@
  * longer knows (its table is in memory) is said to have timed out (方案二 §2.3, §2.6).
  */
 import React from 'react';
-import { History, Images, Sparkles, Workflow } from 'lucide-react';
+import { ArrowLeft, History, Images, Sparkles, Workflow } from 'lucide-react';
 import { useT, useLanguage } from '@/i18n';
 import { api, listen, type AIPlatformStatus, type AITask, type CanvasMade, type DepReport, type RepairJob, type RepairPlan } from '@/api';
 import { PaneDivider } from '@/components/PaneDivider';
@@ -27,6 +27,7 @@ import {
   aiCardOfTask,
   aiEventReduce,
   aiInputsFor,
+  aiIsUpscale,
   aiMediaOfMake,
   aiParamsFor,
   aiParamsOf,
@@ -253,7 +254,10 @@ export function AIPage({ projectId, projectFolder = null, onClose, onAddToTimeli
   /* ── the run: prepare, then confirm ── */
   const run = async () => {
     if (!card) { setError(t('ai.submit.noCard')); return; }
-    if (!prompt.trim()) { setError(t('ai.submit.noPrompt')); return; }
+    /* 超分不吃提示词：它要的是一张图 / 一段片 */
+    const upscale = aiIsUpscale(card);
+    if (upscale && !refs.length) { setError(t('ai.submit.noSource')); return; }
+    if (!upscale && !prompt.trim()) { setError(t('ai.submit.noPrompt')); return; }
     setBusy(true);
     setError(null);
     const tabId = aiTabId();
@@ -401,6 +405,13 @@ export function AIPage({ projectId, projectFolder = null, onClose, onAddToTimeli
     return aiComparePair(activeMade, other);
   }, [activeMade, comparePath, results, made]);
 
+  /* 超分的结果默认就和源文件比：左源右结果，拖着看 */
+  const upscalePair = React.useMemo(() => {
+    if (!card || !aiIsUpscale(card) || !activeMade || !refs[0]) return null;
+    const before = { path: refs[0], make: card.media, at: 0 } as CanvasMade;
+    return { before, after: activeMade };
+  }, [card, activeMade, refs]);
+
   /* the run that made what is shown: the tasks do not name the file, so the one that ended when the file landed
      is taken for it (and only when it ended close by) */
   const activeTask = React.useMemo(() => {
@@ -421,13 +432,17 @@ export function AIPage({ projectId, projectFolder = null, onClose, onAddToTimeli
         <Sparkles size={14} className="text-[var(--accent)]" />
         <span className="text-[12.5px] font-semibold text-[var(--text)]">{t('ai.page.title')}</span>
         <span className="min-w-0 flex-1 truncate text-[11.5px] text-[var(--text-muted)]">{t('ai.page.hint')}</span>
+        {/* the same way back the canvas carries (workspacePages.backToMain): one button for both pages, not a second
+            wording for the same journey */}
         <button
           type="button"
           onClick={onClose}
           data-ai-close=""
-          className="flex h-[24px] shrink-0 items-center rounded-md px-2 text-[11.5px] font-medium text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)]"
+          title={t('workspacePages.backToMain')}
+          aria-label={t('workspacePages.backToMain')}
+          className="flex h-[26px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-[var(--border)] bg-[var(--bg-field)] px-2.5 text-[11.5px] font-semibold text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)]"
         >
-          {t('ai.back')}
+          <ArrowLeft size={13} />{t('workspacePages.backToMain')}
         </button>
       </div>
       <div className="flex min-h-0 flex-1 flex-row">
@@ -568,7 +583,7 @@ export function AIPage({ projectId, projectFolder = null, onClose, onAddToTimeli
             media={media}
             prompt={prompt}
             onPrompt={setPrompt}
-            fields={aiParamsFor(media)}
+            fields={aiParamsFor(media, card ?? undefined)}
             params={params}
             onParam={(key, value) => setParams((was) => ({ ...was, [key]: value }))}
             refs={refs}
@@ -621,7 +636,7 @@ export function AIPage({ projectId, projectFolder = null, onClose, onAddToTimeli
             task={activeTask}
             platform={activeMade?.via ?? platform}
             workflow={card?.id ?? null}
-            compare={comparePair}
+            compare={comparePair ?? upscalePair}
             onCloseCompare={() => setComparePath(null)}
           />
         </section>

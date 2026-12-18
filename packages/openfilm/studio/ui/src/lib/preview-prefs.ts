@@ -46,6 +46,12 @@ let current: PreviewPrefs | null = null;
 let resolution: PreviewResolution | null = null;
 /** What the server last said of the preview's budget: tight enough to draw at half. */
 let serverDegraded = false;
+let pressureLevel=0;
+export function setPlaybackPressure(level:number) {
+  if (pressureLevel===level) return;
+  pressureLevel=level;
+  if (!chosenByPerson()) for (const fn of listeners) fn();
+}
 /** Whether the person picked a level in this session (kept in a private window too, where localStorage refuses). */
 let userChosen = false;
 
@@ -114,7 +120,9 @@ export function setPreviewDegraded(degraded: boolean): void {
  * else the person's own level (the whole picture until it is changed).
  */
 export function readPreviewResolution(): PreviewResolution {
-  return serverDegraded && !chosenByPerson() ? DEGRADED_RESOLUTION : storedResolution();
+  if (chosenByPerson()) return storedResolution();
+  const base=serverDegraded ? DEGRADED_RESOLUTION : storedResolution();
+  return previewResolutionOf(base/(2**pressureLevel));
 }
 
 /** Draw the preview at this level; the level it settles on is the one that was stored, and it is the person's own from now on. */

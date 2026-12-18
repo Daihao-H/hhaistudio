@@ -154,7 +154,10 @@ export function findTransitions(model: EditModel, facts: FactsOf): FilmTransitio
       const moved = Boolean(fa.picture && fb.moveIn && lap > EPS && tb.index < ta.index && Math.abs(fb.moveIn.ms - lap) <= EPS);
       const overlap = moved || (lap > EPS && tb.index !== ta.index && Math.abs(fb.fade[0] - lap) <= EPS
         && (Math.abs(fa.fade[1] - lap) <= EPS || (fa.picture && fa.fade[1] <= EPS && tb.index < ta.index)));
-      const touch = fa.fade[1] > 0 && Math.abs(b.startMs - a.endMs) <= EPS && tb.index === ta.index;
+      /* a dip on one track: two clips that touch, each faded by the same half around the cut. Uneven fades are each
+         clip's own fade (a picture fading out into the next one is no dip through black unless the pair was made one) */
+      const touch = fa.fade[1] > 0 && Math.abs(b.startMs - a.endMs) <= EPS && tb.index === ta.index
+        && Math.abs(fa.fade[1] - fb.fade[0]) <= EPS;
       if (!overlap && !touch) continue;
       /* Simultaneous heads belong to the outgoing clip beside their own rest. */
       const restClip = overlap ? restOf(model, facts, b)?.clip : undefined;

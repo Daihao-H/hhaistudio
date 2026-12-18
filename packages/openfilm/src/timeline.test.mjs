@@ -1849,3 +1849,30 @@ test('a module without a network buffer is retried with the page; a permanent fa
     removeTemp(dir);
   }
 });
+
+test('parked clips wake on jumps, exact cuts and edits without leaving old frames visible', {timeout:45000}, async () => {
+  const dir = mkdtempSync(join(tmpdir(),'of-parked-'));
+  let session;
+  try {
+    writeFileSync(join(dir,'card.png'),Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=','base64'));
+    const clips=Array.from({length:256},(_,i)=>({id:'still'+i,src:'card.png',time:[0,1],at:i}));
+    const value={stage:{w:320,h:180},tracks:[{clips}]};
+    writeFileSync(join(dir,'film.html'),filmHtml(value));
+    session=await open(dir);
+    const active = (t,mode)=>session.film.page.evaluate(async ({t,mode})=>{
+      if(mode==='exact') await window.film.frame(t);
+      else await window.__filmEditor.watch(t,mode==='play'?{now:t,rate:1}:null);
+      return [...document.querySelectorAll('img[id^="still"]')].filter(el=>el.style.visibility==='visible').map(el=>el.id);
+    },{t,mode});
+    for (const t of [0,0.5,1,1.5,255.1,4.5,0,128.9,129,255.9]) {
+      for (const mode of ['play','scrub','exact']) assert.deepEqual(await active(t,mode),['still'+Math.floor(t)]);
+    }
+    clips[8].at=260;
+    assert.equal(await session.film.page.evaluate(v=>window.__filmEditor.update(v),value),true);
+    assert.deepEqual(await active(8.5,'scrub'),[]);
+    assert.deepEqual(await active(260.5,'play'),['still8']);
+  } finally {
+    if(session) await session.close();
+    removeTemp(dir);
+  }
+});

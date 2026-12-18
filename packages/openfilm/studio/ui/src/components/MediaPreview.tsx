@@ -120,8 +120,6 @@ export function MediaPreview({
  * peak (normalizeWavePeaks): drawn as recorded, a quiet bed is a line along the bottom of a dark tile. Without a waveform (it could not be read), the sound's icon.
  */
 function AudioPreview({ file, sources }: { file: WorkspaceResource; sources: MediaSources }) {
-  const wrapRef = React.useRef<HTMLSpanElement>(null);
-  const canvasRef = React.useRef<HTMLCanvasElement>(null);
   const [nearRef, near] = useNearViewport<HTMLSpanElement>();
   const url = sources.wave(file);
   /* the warm-up (warmProjectMedia) may already have the peaks: draw them at once */
@@ -129,11 +127,6 @@ function AudioPreview({ file, sources }: { file: WorkspaceResource; sources: Med
   const peaks = React.useMemo(() => (raw?.length ? normalizeWavePeaks(raw) : null), [raw]);
   /* asked, and there is none (a network failure is not "none": see loadWavePeaks) */
   const [none, setNone] = React.useState(false);
-
-  const setRefs = React.useCallback((el: HTMLSpanElement | null) => {
-    wrapRef.current = el;
-    nearRef(el);
-  }, [nearRef]);
 
   React.useEffect(() => {
     setPeaks(warmedWavePeaks(url) ?? null);
@@ -149,6 +142,33 @@ function AudioPreview({ file, sources }: { file: WorkspaceResource; sources: Med
       alive = false;
     };
   }, [near, url]);
+
+  return (
+    <DenseWaveform peaks={peaks} none={none} nearRef={nearRef} />
+  );
+}
+
+/**
+ * The viewer's dense sound picture: one 1px column per device-independent pixel, each as tall as the loudest peak
+ * under it, on the dark-blue ground the media tiles use. The source viewer and the library clip preview (where the
+ * right button boxes a part) draw the same component; neither's pointer grammar lives here.
+ */
+export function DenseWaveform({ peaks, none = false, nearRef, className = '' }: {
+  peaks: readonly number[] | null;
+  /** no peaks could be read: the file's icon stands in */
+  none?: boolean;
+  /** a tile asks for its peaks only once near the screen (useNearViewport); the viewer passes nothing */
+  nearRef?: React.Ref<HTMLSpanElement>;
+  className?: string;
+}) {
+  const wrapRef = React.useRef<HTMLSpanElement>(null);
+  const canvasRef = React.useRef<HTMLCanvasElement>(null);
+
+  const setRefs = React.useCallback((el: HTMLSpanElement | null) => {
+    wrapRef.current = el;
+    if (typeof nearRef === 'function') nearRef(el);
+    else if (nearRef) nearRef.current = el;
+  }, [nearRef]);
 
   React.useEffect(() => {
     const wrap = wrapRef.current;
@@ -185,10 +205,11 @@ function AudioPreview({ file, sources }: { file: WorkspaceResource; sources: Med
   }, [peaks]);
 
   return (
-    <span ref={setRefs} className="absolute inset-0 overflow-hidden contain-size bg-[#1a2744]">
+    <span ref={setRefs} className={`absolute inset-0 overflow-hidden contain-size bg-[#1a2744] ${className}`}>
       {none ? <FileAudio size={26} className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 text-white/50" /> : null}
       <canvas
         ref={canvasRef}
+        data-dense-waveform=""
         className="pointer-events-none absolute inset-0 block size-full"
         style={{ width: '100%', height: '100%' }}
       />

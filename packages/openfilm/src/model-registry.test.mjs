@@ -11,7 +11,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { after, before, test } from 'node:test';
 import {
-  MAX_SCAN_FILES, forgetIndex, modelPathOf, modelProblem, relPathSafe, scanId, scanModelRoot, scanModels, scanRef,
+  discoverLibrary, MAX_SCAN_FILES, forgetIndex, modelPathOf, modelProblem, relPathSafe, scanId, scanModelRoot, scanModels, scanRef,
 } from './model-registry.mjs';
 
 const home = mkdtempSync(join(tmpdir(), 'model-index-'));
@@ -165,4 +165,31 @@ test('a version 2 index is dropped, and a service install is never a root of wei
     assert.ok(!(gone.toLowerCase() in written.roots), 'a root that is gone is forgotten');
     assert.ok(!(service.toLowerCase() in written.roots), 'a service folder is never a root');
   } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test('library import separates services, skips embedded voices, respects cancellation and limits', async () => {
+  const root = tree({[MUSIC]:'m',[SFX]:'s',[TTS]:'t','voice/server.py':'','voice/start_server.bat':'',
+    'voice/secret.gguf':'x','ace/acemusic.exe':'','ace/models/gpt.pth':'x','other.onnx':'z'});
+  try {
+    const result = await discoverLibrary(root);
+    assert.equal(result.partial,false);
+    assert.deepEqual(result.services.map(s=>s.kind).sort(),['ace','indextts2']);
+    assert.equal(result.entries.length,4);
+    assert.deepEqual(result.entries.map(e=>e.kind).filter(Boolean).sort(),['music','sfx','tts']);
+    assert.equal((await discoverLibrary(root,{limit:1})).partial,true);
+    assert.equal(scanModelRoot(root).entries.length,4);
+    await assert.rejects(discoverLibrary(root,{signal:AbortSignal.abort()}),{name:'AbortError'});
+  } finally { rmSync(root,{recursive:true,force:true}); }
+});
+test('inventory reads config without enabling unknown weights, reuses samples and invalidates changed copies',async()=>{
+  const root=tree({'a/config.json':'{"model_type":"qwen2"}','a/model.gguf':'same','b/model.gguf':'same','c/model.gguf':'diff'});
+  try {
+    const first=await discoverLibrary(root);
+    assert.deepEqual(first.architectures,[{name:'qwen2',dir:'a'}]);
+    assert.deepEqual(first.duplicates.map(g=>g.sort()),[['a/model.gguf','b/model.gguf']]);
+    assert.ok(first.entries.every(e=>!e.kind));
+    assert.equal((await discoverLibrary(root)).reused,3);
+    writeFileSync(join(root,'b','model.gguf'),'changed');
+    assert.deepEqual((await discoverLibrary(root)).duplicates,[]);
+  } finally { rmSync(root,{recursive:true,force:true}); }
 });

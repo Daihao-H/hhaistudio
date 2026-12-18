@@ -3,10 +3,10 @@
 import type { DockNode, DockPanel } from './workspace-dock.ts';
 import type { WorkspaceLayout } from './workspaces.ts';
 
-export type WorkspacePage = 'canvas' | 'edit' | 'audio' | 'deliver' | 'ai';
+export type WorkspacePage = 'media' | 'composite' | 'color' | 'canvas' | 'edit' | 'audio' | 'deliver' | 'ai';
 export type WorkspaceBaseMode = 'edit' | 'canvas';
 
-export const WORKSPACE_PAGES: readonly WorkspacePage[] = ['canvas', 'edit', 'audio', 'deliver', 'ai'];
+export const WORKSPACE_PAGES: readonly WorkspacePage[] = ['media', 'edit', 'composite', 'color', 'audio', 'deliver', 'canvas', 'ai'];
 
 /**
  * The three editing structures the layout menu switches between. They share the edit geometry and differ in the
@@ -48,7 +48,7 @@ export function defaultDockTree(layout: WorkspaceLayout, timelineHeight = 200): 
   if (layout.page === 'deliver') return split('x', base, leaf('exportQueue'), layout.exportQueueWidth ?? 340, 'second');
   /* M3-8: the scopes are an Edit panel as well (the Color workspace shows them beside the picture). Edit's own default
      layout keeps the leaf hidden — `layout.scopes` is false — so no panel of an existing layout moves. */
-  if (layout.page === 'edit') return split('x', base, leaf('scopes'), layout.scopesWidth ?? 320, 'second');
+  if (layout.page === 'edit' || layout.page === 'media' || layout.page === 'color' || layout.page === 'composite') return split('x', base, leaf('scopes'), layout.scopesWidth ?? 320, 'second');
   return base;
 }
 
@@ -57,7 +57,7 @@ function editDockTree(layout: WorkspaceLayout, timelineHeight = 200): DockNode {
   if (layout.mode === 'edit') {
     if (layout.inspectorSide === 'left') node = split('x', leaf('inspector'), node, layout.inspectorWidth, 'first');
     /* only Edit has layers: the audio page reads sounds, Deliver reads finished files */
-    if (layout.page === 'edit') {
+    if (layout.page === 'edit' || layout.page === 'media' || layout.page === 'color' || layout.page === 'composite') {
       if (layout.layersSide === 'left') node = split('x', leaf('layers'), node, layout.layersWidth, 'first');
       if (layout.layersSide === 'right') node = split('x', node, leaf('layers'), layout.layersWidth, 'second');
     }
@@ -74,7 +74,17 @@ const EDIT_PANELS: DockPanel[] = ['viewer', 'chat', 'library', 'layers', 'inspec
 const AUDIO_PANELS: DockPanel[] = ['viewer', 'chat', 'library', 'inspector', 'timeline', 'mixer', 'scopes'];
 const DELIVER_PANELS: DockPanel[] = ['viewer', 'chat', 'library', 'inspector', 'timeline', 'exportQueue'];
 
+function editProfile(id:'media'|'color'|'composite'):PageProfile {
+  return {
+    id,mode:'edit',allowedPanels:EDIT_PANELS,
+    defaultVisibility:{canvas:false,viewer:true,chat:false,library:id==='media',layers:id==='composite',
+      inspector:id!=='media',timeline:id!=='media',scopes:id==='color'},
+    defaultTree:defaultDockTree,accent:'var(--accent)',agentRole:'editor',enabled:true,
+  };
+}
+
 export const PAGE_PROFILES: Record<WorkspacePage, PageProfile> = {
+  media:editProfile('media'), composite:editProfile('composite'), color:editProfile('color'),
   canvas: {
     id: 'canvas', mode: 'canvas', allowedPanels: ['canvas', 'chat', 'library'],
     defaultVisibility: { canvas: true, viewer: false, chat: true, library: false, layers: false, inspector: false, timeline: false },

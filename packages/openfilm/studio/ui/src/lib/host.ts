@@ -34,6 +34,11 @@ export type HostScreenRecordReason = 'platform' | 'missing';
 /** An area of the screen, in the recorder's own pixels (the worker records physical pixels, not DIPs). */
 export interface HostRecordRegion { x: number; y: number; w: number; h: number }
 
+/** 桌面框选的结果：选中的物理像素矩形，或为什么没选成（`cancel` 是换了主意，不是出错）。 */
+export type HostRecordPick =
+  | { ok: true; region: HostRecordRegion }
+  | { ok: false; reason: 'cancel' | 'small' | 'outside' | 'busy' };
+
 /** One screen, as the recorder's panel lists it: how large it is in the recorder's pixels, and where it starts. */
 export interface HostRecordDisplay {
   id: string;
@@ -70,6 +75,18 @@ export interface HostRecordStartOptions {
   /** the sound this computer plays (not the microphone) */
   captureSystemAudio?: boolean;
   captureMicrophone?: boolean;
+  /** 录出来的帧率：15 / 24 / 30 / 60（Worker 认，写进文件头） */
+  fps?: 15 | 24 | 30 | 60;
+  /** 开录前的倒计时，秒（0…10） */
+  countdown?: number;
+  /** 画不画鼠标指针 */
+  includeCursor?: boolean;
+  /** 录完之后把麦克风那一路降噪（ffmpeg：高通 + FFT 降噪 + 限幅）；没有声音的录制自动跳过 */
+  denoise?: boolean;
+  /** 录完之后把软件名烧进右下角（成片自带，谁也抠不掉） */
+  watermark?: boolean;
+  /** 摄像头画中画：给设备名就叠到右下角（`cameras()` 里有），不给就不录 */
+  camera?: string;
 }
 
 /** The screen recorder as the app has it (`screenRecording` below). */
@@ -82,8 +99,8 @@ export interface HostScreenRecordStatus {
   running: boolean;
   /** when it began (ms since the epoch); null when none is running */
   startedAt: number | null;
-  /** the recording that just ended: the file on this computer, and how long it ran */
-  last: { rawPath: string; durationMs: number } | null;
+  /** the recording that just ended: the file on this computer, how long it ran, and the recorder's own metadata beside it */
+  last: { rawPath: string; durationMs: number; timelinePath?: string | null } | null;
   /** why the last one failed, as the recorder said it; null when it did not */
   error: string | null;
 }
@@ -99,6 +116,64 @@ export interface HostScreenRecording {
   shot(displayId: string): Promise<HostRecordShot>;
   /** the visible windows, each as the area it is in; `ok: false` says why none could be listed */
   windows(): Promise<{ ok: boolean; windows: HostRecordWindow[]; reason?: string }>;
+  /** 摄像头列表（画中画）：ffmpeg 枚举 dshow；没有摄像头时是空表，面板据此如实说"没有检测到" */
+  cameras?(): Promise<{ ok: boolean; cameras: string[]; reason?: string }>;
+  /** 直接在桌面上拖框选（跨屏一次完成）：录制程序要的物理像素矩形，或为什么没选成 */
+  pickRegion?(): Promise<HostRecordPick>;
+  /** 最近一次录制的元数据（`timeline.json`）：光标、缩放段、点击；没录过或缺文件时是 null */
+  /** 录制的元数据：`json` 是 timeline.json（聚光灯段已并进去），`overlayPath` 是主进程按它生成的那页覆盖 HTML（没有就是 null） */
+  screencast?(): Promise<{ path: string; json: unknown; overlayPath?: string | null } | null>;
+  /** 主进程的录制起停（F9 全局快捷键、悬浮条）：列出即收一次当前状态；返回退订 */
+  onState?(listener: (state: HostRecordState) => void): () => void;
+}
+
+/** 主进程推给页面的那一份：录起来了没有、什么时候开始的（F9 从桌面开录时页面没有点过按钮） */
+export interface HostRecordState { running: boolean; startedAt: number | null }
+
+/** 本机搜索里的一条：这台电脑上的一个文件（只有图片、音频、视频会出现在结果里）。 */
+export interface HostSearchHit {
+  /** 完整路径（Windows 的写法，页面只拿它去导入、显示） */
+  path: string;
+  name: string;
+  /** 所在文件夹，给人看的那一段 */
+  folder: string;
+  kind: 'image' | 'audio' | 'video';
+  /** 字节数；盘不在、没权限时是 null（照样列出来） */
+  size: number | null;
+  /** 修改时间（epoch ms），拿不到是 null */
+  mtimeMs: number | null;
+}
+
+/** 本机搜索为什么没结果（`''` 是有结果）。 */
+export type HostSearchReason = 'no-es' | 'not-running' | 'unsupported' | 'denied' | 'timeout' | 'failed' | 'empty' | '';
+
+/** 一次本机搜索的回答。 */
+export interface HostSearchAnswer {
+  ok: boolean;
+  items: HostSearchHit[];
+  /** 每种各多少条（面板上的 chip 用） */
+  counts: { image: number; audio: number; video: number };
+  /** 没有结果时说明为什么；有结果时是 `''` */
+  reason: HostSearchReason;
+  /** 这一问花了多少毫秒（页面上不显示，出问题时进日志） */
+  ms?: number;
+}
+
+/**
+ * 本机搜索（放大镜改成搜这台电脑）：主进程用随包的 `es.exe`（Everything 的命令行接口）问 Everything 的索引，
+ * 只回图片、音频、视频——别的类型不列。没有 es.exe 或 Everything 没在运行时，`reason` 说清是哪一种，
+ * 页面如实写出来，不假装「没有结果」。非 Windows 上 `ok: false`、`reason: 'unsupported'`。
+ */
+export interface HostComputerSearch {
+  computer(text: string, limit?: number): Promise<HostSearchAnswer>;
+  /** 这台机器上能不能用：`es` 是找到的 es.exe 路径（null 是没找到），`everything` 是 Everything 本体在不在 */
+  state(): Promise<{ ok: boolean; es: string | null; everything?: string | null; limit?: number }>;
+  /**
+   * 问不动时的那一下：`launch` = 把 Everything 拉起来，`install` = 一键下载官方安装包并启动（下不下来就开下载页），
+   * `download` = 直接开下载页。本机搜索不随包 Everything 本体：装不装、装哪一版（标准版有 IPC，Lite 版没有）是用户自己的决定。
+   * 老程序没有这个方法。
+   */
+  setup?: (action: 'launch' | 'install' | 'download') => Promise<{ ok: boolean; action?: string; file?: string }>;
 }
 
 export interface StudioHost {
@@ -311,6 +386,13 @@ export interface StudioHost {
   screenRecording?: HostScreenRecording;
 
   /**
+   * 本机搜索（放大镜改成搜这台电脑）：主进程用随包的 `es.exe`（Everything 的命令行）问 Everything 的索引，只回
+   * 图片、音频、视频。素材面板的放大镜用它在这台电脑上找文件，找到的按素材面板自己的导入搬进工程（复制一份），
+   * 不另开一个「搜索窗口」、不建第二套导入路径。页面背后没有这个程序时是 undefined。
+   */
+  computerSearch?: HostComputerSearch;
+
+  /**
    * The picture in a window of its own, on a second screen (W2): the main window asks for it (`open`), takes it back
    * (`close`) and hears whether it is open (`status`, `onChange`). While it is, the main window sends where its player is
    * (`playhead`, about ten times a second) and the stage window follows that line, seeking when it drifts more than 80 ms.
@@ -339,10 +421,18 @@ export interface StudioHost {
    * `?scope=satellite&panel=…`, so the panel reads and writes through the same service as the main window.
    */
   satelliteWindow?: {
+    audio?: (value: unknown) => void;
+    onAudio?: (listener: (value: unknown) => void) => () => void;
     open: (projectId: string, panel: 'mixer' | 'scopes' | 'library') => Promise<{ ok: boolean; panels: HostSatellitePanel[] }>;
     close: (projectId: string, panel: 'mixer' | 'scopes' | 'library') => Promise<{ ok: boolean }>;
     status: () => Promise<{ panels: HostSatellitePanel[] }>;
     onChange: (listener: (state: { panels: HostSatellitePanel[] }) => void) => () => void;
+    /**
+     * A material dragged in the window of its own, dropped on the main window's timeline (V3.5 C2): the browser's
+     * own drag does not cross windows, so the payload travels through the app.
+     */
+    drag?: (value: { type: 'move' | 'end'; item: unknown; clientX?: number; clientY?: number }) => void;
+    onDrag?: (listener: (value: { projectId: string; panel: string; type: 'move' | 'end'; item: unknown; clientX?: number; clientY?: number }) => void) => () => void;
   };
 
   /**

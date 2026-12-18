@@ -27,6 +27,12 @@
  *   lastBackend   最近一次真正跑成的后端（`{ backend, model, at }`）：引擎自愈的证据，也给设置页看实际用的哪一个
  *   mossKeepWarm  MOSS-Image 的 ComfyUI 在两次生成之间是否保持模型热加载（true：保留，空闲到点再释放）
  *   mossIdleReleaseMs  空闲多久后卸载模型、把显存还回去（毫秒；0 表示从不自动释放，默认 15 分钟）
+ *   releaseAfterJob  一次生成做完后怎么还显存（server/gpu-lease.mjs）：'always' 立刻卸载（默认，12 GB 卡上
+ *                 出图与出歌互不挤占）/ 'idle' 空闲到 mossIdleReleaseMs 再卸 / 'never' 一直留着。
+ *                 另一个引擎要用卡时，无论这一项怎么设都先把对方卸掉
+ *   weightCacheGB  热权重缓存的预算（GB，server/weight-cache.mjs）：把总仓里出图常用的几个文件在系统盘
+ *                 留一份，ComfyUI 先读它；默认 14（一套 MOSS 图权重 12.7 GB），0 表示关掉缓存层
+ *   weightCacheDir  缓存放哪个目录（null：`~/.hhai-studio/weight-cache`，即系统盘；写的是绝对路径）
  *   perfMode      性能档位：auto（按硬件自适应）/speed/balanced/quality/custom（src/perf-profile.mjs）
  *   perfManual    自定义档位下的手动参数（宽高、步数、cfg、CPU 线程数、显存模式等），只存白名单里的值
  *   previewAutoDegrade  性能预算偏紧时是否允许预览自动降级（代理 540p + 1/2 分辨率，src/preview-budget.mjs）；
@@ -41,7 +47,8 @@ import { isAbsolute, join, resolve } from 'node:path';
 import { studioHome } from './projects.mjs';
 import { chooseFolder, chosenFolder } from '../../src/locations.mjs';
 
-/** @typedef {{ scheme: string, custom: Record<string, { base: string, keys: Record<string, string[]> }> }} Keys */
+/** @typedef {{ key: string, action: string, name?: string, keys: string[] }} KeyExtra */
+/** @typedef {{ scheme: string, custom: Record<string, { base: string, keys: Record<string, string[]>, extra?: KeyExtra[] }> }} Keys */
 /** @typedef {{ order: string[], off: string[] }} LibraryCategories */
 /** @typedef {{ root: string | null, folders: string[], selected: string | null, runtime: string | null }} KindFolders */
 /** @typedef {{ open: boolean, lastPage?: string }} AiWorkspace */
@@ -50,10 +57,10 @@ import { chooseFolder, chosenFolder } from '../../src/locations.mjs';
 /** @typedef {{ image?: string, music?: string, video?: string }} OptimizeSkill */
 /* The AI page's four are optional on purpose: what is not set is not in the answer at all (prefsOf), so a prefs.json
    without them reads, and answers, exactly as it did before the AI page. */
-/** @typedef {{ proxies: { on: boolean, height: 540 | 720 | 1080 }, seenVersion: string | null, projectsFolder: string | null, keys: Keys | null, autoVersions: boolean, showAutoVersions: boolean, libraryCategories: LibraryCategories | null, modelRoot: string | null, modelFolders: string[], modelChoice: string | null, modelFoldersByKind: Record<string, KindFolders>, breezeFolder: string | null, breezePort: number, indexttsFolder: string | null, aceMusicDir: string | null, mossFolder: string | null, mossPort: number | null, imageWeightRoots: string[], loadedModels: Record<string, number>, lastBackend: { backend: string, model: string, at: number } | null, mossKeepWarm: boolean, mossIdleReleaseMs: number, perfMode: string, perfManual: Record<string, number | boolean | string> | null, previewAutoDegrade: boolean, aiWorkspace?: AiWorkspace | null, ai?: AiPrefs | null, promptAssistant?: PromptAssistant | null, optimizeSkill?: OptimizeSkill | null }} Prefs */
+/** @typedef {{ proxies: { on: boolean, height: 540 | 720 | 1080 }, seenVersion: string | null, projectsFolder: string | null, keys: Keys | null, autoVersions: boolean, showAutoVersions: boolean, libraryCategories: LibraryCategories | null, modelRoot: string | null, modelFolders: string[], modelChoice: string | null, modelFoldersByKind: Record<string, KindFolders>, breezeFolder: string | null, breezePort: number, indexttsFolder: string | null, aceMusicDir: string | null, mossFolder: string | null, mossPort: number | null, imageWeightRoots: string[], loadedModels: Record<string, number>, lastBackend: { backend: string, model: string, at: number } | null, mossKeepWarm: boolean, mossIdleReleaseMs: number, releaseAfterJob: 'always' | 'idle' | 'never', weightCacheGB: number, weightCacheDir: string | null, perfMode: string, perfManual: Record<string, number | boolean | string> | null, previewAutoDegrade: boolean, aiWorkspace?: AiWorkspace | null, ai?: AiPrefs | null, promptAssistant?: PromptAssistant | null, optimizeSkill?: OptimizeSkill | null }} Prefs */
 
 /** Proxies on by default, at 720p; versions saved by the person only, and only theirs listed; the preview may degrade itself once. */
-export const DEFAULT_PREFS = /** @type {Prefs} */ ({ proxies: { on: true, height: 720 }, seenVersion: null, projectsFolder: null, keys: null, autoVersions: false, showAutoVersions: false, libraryCategories: null, modelRoot: null, modelFolders: [], modelChoice: null, modelFoldersByKind: {}, breezeFolder: null, breezePort: 7870, indexttsFolder: null, aceMusicDir: null, mossFolder: null, mossPort: null, imageWeightRoots: [], loadedModels: {}, lastBackend: null, mossKeepWarm: true, mossIdleReleaseMs: 15 * 60 * 1000, perfMode: 'auto', perfManual: null, previewAutoDegrade: true });
+export const DEFAULT_PREFS = /** @type {Prefs} */ ({ proxies: { on: true, height: 720 }, seenVersion: null, projectsFolder: null, keys: null, autoVersions: false, showAutoVersions: false, libraryCategories: null, modelRoot: null, modelFolders: [], modelChoice: null, modelFoldersByKind: {}, breezeFolder: null, breezePort: 7870, indexttsFolder: null, aceMusicDir: null, mossFolder: null, mossPort: null, imageWeightRoots: [], loadedModels: {}, lastBackend: null, mossKeepWarm: true, mossIdleReleaseMs: 15 * 60 * 1000, releaseAfterJob: 'idle', weightCacheGB: 14, weightCacheDir: null, perfMode: 'auto', perfManual: null, previewAutoDegrade: true });
 const VERSION = /^\d+\.\d+\.\d+(?:-[\w.]+)?$/;
 const HEIGHTS = [540, 720, 1080];
 
@@ -63,8 +70,10 @@ const SLOTS = ['custom1', 'custom2', 'custom3'];
 const MODEL_KIND = /^(tts|music|sfx|asr|cutout|clon)$/;
 
 /**
- * The keyboard shortcuts in shape: a scheme's name, and up to three custom schemes, each the scheme it came from and
- * its keys (an action's name, then up to 8 combinations of at most 40 characters). Null when there is no scheme.
+ * The keyboard shortcuts in shape: a scheme's name, and up to three custom schemes, each the scheme it came from, its
+ * keys (an action's name, then up to 8 combinations of at most 40 characters), and the commands the person added
+ * (`extra`, each with an id, the action it runs, an optional name of its own and keys of its own). Null when there is
+ * no scheme.
  * @param {unknown} raw @returns {Keys | null}
  */
 export function keysOf(raw) {
@@ -74,7 +83,7 @@ export function keysOf(raw) {
   const custom = {};
   const given = /** @type {Record<string, unknown>} */ (k.custom && typeof k.custom === 'object' ? k.custom : {});
   for (const slot of SLOTS) {
-    const one = /** @type {{ base?: unknown, keys?: unknown } | undefined} */ (given[slot]);
+    const one = /** @type {{ base?: unknown, keys?: unknown, extra?: unknown } | undefined} */ (given[slot]);
     if (!one || typeof one !== 'object' || typeof one.base !== 'string' || !NAME.test(one.base)) continue;
     /** @type {Record<string, string[]>} */
     const keys = {};
@@ -83,7 +92,21 @@ export function keysOf(raw) {
       if (!NAME.test(action) || !Array.isArray(combos)) continue;
       keys[action] = combos.filter((c) => typeof c === 'string' && c.length > 0 && c.length <= 40).slice(0, 8);
     }
-    custom[slot] = { base: one.base, keys };
+    /* the commands the person added, in shape too: an id and action of its own (an id twice is kept once), an optional
+       name, and keys like the actions'. Nothing here on an old prefs.json reads exactly as it did. */
+    /** @type {KeyExtra[]} */
+    const extra = [];
+    const givenExtra = Array.isArray(one.extra) ? one.extra : [];
+    for (const raw of givenExtra.slice(0, 20)) {
+      const it = /** @type {Record<string, unknown> | null} */ (raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : null);
+      if (!it || typeof it.key !== 'string' || !it.key || it.key.length > 40) continue;
+      if (typeof it.action !== 'string' || !NAME.test(it.action)) continue;
+      if (extra.some((kept) => kept.key === it.key)) continue;
+      const name = typeof it.name === 'string' && it.name.trim() ? it.name.trim().slice(0, 40) : undefined;
+      const combos = Array.isArray(it.keys) ? it.keys.filter((c) => typeof c === 'string' && c.length > 0 && c.length <= 40).slice(0, 8) : [];
+      extra.push({ key: it.key, action: it.action, ...(name ? { name } : {}), keys: combos });
+    }
+    custom[slot] = { base: one.base, keys, ...(extra.length ? { extra } : {}) };
   }
   return { scheme: k.scheme, custom };
 }
@@ -102,7 +125,7 @@ export function libraryCategoriesOf(raw) {
 
 /** What is kept, each field checked; anything missing or wrong is its default. @param {unknown} raw @returns {Prefs} */
 export function prefsOf(raw) {
-  const p = /** @type {{ proxies?: { on?: unknown, height?: unknown }, seenVersion?: unknown, projectsFolder?: unknown, keys?: unknown, autoVersions?: unknown, showAutoVersions?: unknown, libraryCategories?: unknown, modelRoot?: unknown, modelFolders?: unknown, modelChoice?: unknown, modelFoldersByKind?: unknown, breezeFolder?: unknown, breezePort?: unknown, indexttsFolder?: unknown, aceMusicDir?: unknown, mossFolder?: unknown, mossPort?: unknown, imageWeightRoots?: unknown, loadedModels?: unknown, lastBackend?: unknown, mossKeepWarm?: unknown, mossIdleReleaseMs?: unknown, perfMode?: unknown, perfManual?: unknown, previewAutoDegrade?: unknown, aiWorkspace?: unknown, ai?: unknown, promptAssistant?: unknown, optimizeSkill?: unknown } | null} */ (raw && typeof raw === 'object' ? raw : null);
+  const p = /** @type {{ proxies?: { on?: unknown, height?: unknown }, seenVersion?: unknown, projectsFolder?: unknown, keys?: unknown, autoVersions?: unknown, showAutoVersions?: unknown, libraryCategories?: unknown, modelRoot?: unknown, modelFolders?: unknown, modelChoice?: unknown, modelFoldersByKind?: unknown, breezeFolder?: unknown, breezePort?: unknown, indexttsFolder?: unknown, aceMusicDir?: unknown, mossFolder?: unknown, mossPort?: unknown, imageWeightRoots?: unknown, loadedModels?: unknown, lastBackend?: unknown, mossKeepWarm?: unknown, mossIdleReleaseMs?: unknown, releaseAfterJob?: unknown, weightCacheGB?: unknown, weightCacheDir?: unknown, perfMode?: unknown, perfManual?: unknown, previewAutoDegrade?: unknown, aiWorkspace?: unknown, ai?: unknown, promptAssistant?: unknown, optimizeSkill?: unknown } | null} */ (raw && typeof raw === 'object' ? raw : null);
   const folder = (/** @type {unknown} */ v) => (typeof v === 'string' && isAbsolute(v) ? resolve(v) : null);
   const height = Number(p?.proxies?.height);
   /* VoiceLab 的端口：只认 1–65535 的整数，其余回落 7870（breeze.mjs 不再自己判） */
@@ -169,6 +192,13 @@ export function prefsOf(raw) {
   const mossIdleReleaseMs = idleRaw === 0 ? 0
     : Number.isFinite(idleRaw) && idleRaw > 0 ? Math.min(24 * 60 * 60 * 1000, Math.max(60_000, Math.round(idleRaw)))
       : DEFAULT_PREFS.mossIdleReleaseMs;
+  /* 生成做完后怎么还显存（gpu-lease.mjs）：只认这三档，其余（含旧配置里没有这一项）按 idle——
+     旧默认 always「跑完就卸」让 12 GB 卡上每次出图都要重付 5.4 GB DiT + 7 GB 编码器的加载（实测冷 146 s / 热 65 s）；
+     换成 idle 后同类型连续生成保持常驻，另一侧引擎 claim 时会先把它卸掉（claimEngine），并不会两边同时占显存 */
+  const releaseAfterJob = p?.releaseAfterJob === 'always' || p?.releaseAfterJob === 'never' ? p.releaseAfterJob : 'idle';
+  /* 热权重缓存（weight-cache.mjs）：预算 0–200 GB 的整数，0 = 关掉；目录只认绝对路径，null = 系统盘默认位置 */
+  const cacheGB = Number(p?.weightCacheGB);
+  const weightCacheGB = Number.isFinite(cacheGB) && cacheGB >= 0 ? Math.min(200, Math.round(cacheGB)) : DEFAULT_PREFS.weightCacheGB;
   /* 性能档位：只认 perf-profile.mjs 的五个档位；手动参数只留白名单里的数字/布尔与显存模式 */
   const PERF_MODES = ['auto', 'speed', 'balanced', 'quality', 'custom'];
   const perfMode = typeof p?.perfMode === 'string' && PERF_MODES.includes(p.perfMode) ? p.perfMode : DEFAULT_PREFS.perfMode;
@@ -238,6 +268,9 @@ export function prefsOf(raw) {
     lastBackend,
     mossKeepWarm: typeof p?.mossKeepWarm === 'boolean' ? p.mossKeepWarm : DEFAULT_PREFS.mossKeepWarm,
     mossIdleReleaseMs,
+    releaseAfterJob,
+    weightCacheGB,
+    weightCacheDir: folder(p?.weightCacheDir),
     perfMode,
     perfManual,
     previewAutoDegrade,
@@ -325,7 +358,7 @@ export function readPrefs() {
  */
 export function writePrefs(patch) {
   const now = readPrefs();
-  const asked = /** @type {{ proxies?: object, seenVersion?: unknown, projectsFolder?: unknown, keys?: unknown, autoVersions?: unknown, showAutoVersions?: unknown, libraryCategories?: unknown, modelRoot?: unknown, modelFolders?: unknown, modelChoice?: unknown, modelFoldersByKind?: unknown, breezeFolder?: unknown, breezePort?: unknown, indexttsFolder?: unknown, loadedModels?: unknown, lastBackend?: unknown, mossKeepWarm?: unknown, mossIdleReleaseMs?: unknown, perfMode?: unknown, perfManual?: unknown, previewAutoDegrade?: unknown, aiWorkspace?: unknown, ai?: unknown, promptAssistant?: unknown, optimizeSkill?: unknown }} */ (patch && typeof patch === 'object' ? patch : {});
+  const asked = /** @type {{ proxies?: object, seenVersion?: unknown, projectsFolder?: unknown, keys?: unknown, autoVersions?: unknown, showAutoVersions?: unknown, libraryCategories?: unknown, modelRoot?: unknown, modelFolders?: unknown, modelChoice?: unknown, modelFoldersByKind?: unknown, breezeFolder?: unknown, breezePort?: unknown, indexttsFolder?: unknown, loadedModels?: unknown, lastBackend?: unknown, mossKeepWarm?: unknown, mossIdleReleaseMs?: unknown, releaseAfterJob?: unknown, perfMode?: unknown, perfManual?: unknown, previewAutoDegrade?: unknown, aiWorkspace?: unknown, ai?: unknown, promptAssistant?: unknown, optimizeSkill?: unknown }} */ (patch && typeof patch === 'object' ? patch : {});
   /* the AI page's own fields are changed one key at a time too: a patch of { optimize: … } keeps `translate`; null clears the whole field */
   const nest = (/** @type {unknown} */ was, /** @type {unknown} */ ask) => (ask === undefined ? was
     : ask === null || typeof ask !== 'object' || Array.isArray(ask) ? ask

@@ -13,6 +13,7 @@
  */
 import { json, HttpError } from './http.mjs';
 import { readPrefs } from './prefs.mjs';
+import { inferenceGate } from '../../src/inference-gate.mjs';
 import { probeHardware } from '../../src/hardware-probe.mjs';
 import { MODES, modePreset, recommendProfile, tierFor } from '../../src/perf-profile.mjs';
 import { previewBudgetOf, proxyHeightFor } from '../../src/preview-budget.mjs';
@@ -28,12 +29,17 @@ export function effectiveProxyHeight(/** @type {{ height?: unknown } | null | un
   return proxyHeightFor(proxies, previewNow);
 }
 
+/** @type {Promise<{hardware:any,at:number}>|null} */
+let pendingProbe=null;
+
 /** @param {boolean} force */
 async function hardwareOf(force) {
   if (!force && cache && Date.now() - cache.at < CACHE_MS) return cache;
-  const hardware = await probeHardware();
-  cache = { hardware, at: Date.now() };
-  return cache;
+  if (!pendingProbe) pendingProbe=probeHardware().then(hardware=>{
+    cache={hardware,at:Date.now()};
+    return cache;
+  }).finally(()=>{pendingProbe=null;});
+  return pendingProbe;
 }
 
 /** 设置页与引擎共用的一份报告：硬件、自动档位、每档模板。 */
@@ -43,12 +49,14 @@ export async function performanceReport({ force = false } = {}) {
   const profile = recommendProfile(hardware, { mode: prefs.perfMode, manual: prefs.perfManual ?? {} });
   const preview = previewBudgetOf(hardware, profile, prefs);
   previewNow = preview;
+  const {active,queued}=inferenceGate.snapshot();
   return {
     hardware,
     profile,
     tier: tierFor(hardware?.gpu?.totalVramGb ?? null),
     modes: MODES.map((id) => ({ id, preset: modePreset(id) })),
     preview,
+    tasks: { active: active.map(task=>task.kind), queued: queued.map(task=>task.kind) },
     probeAt: at,
     cached: !force,
   };

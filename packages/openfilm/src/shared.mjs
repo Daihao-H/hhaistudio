@@ -10,6 +10,7 @@ import { channelStagesOf } from './audio-channel.mjs';
 import { audioFxFilters, normalizeAudioFx } from './audio-fx.mjs';
 import { timeRemapAudioSegments } from './time-remap.mjs';
 import { VOLUME_INTERPS, volumeCurveFilter } from './volume-curve.mjs';
+import { PAN_INTERPS, panCurveFilter } from './pan-curve.mjs';
 
 /**
  * A film argument (a project folder with film.html, a folder inside one, a folder with index.html, or an .html file)
@@ -213,6 +214,11 @@ export function checkSound(c) {
       && (p.interp == null || VOLUME_INTERPS.includes(p.interp))))) {
     throw new Error(`sound ${c.src}: volumeCurve must be at least two { at, gainDb } points, each with an optional interp from ${VOLUME_INTERPS.join(', ')}`);
   }
+  if (c.panCurve != null && !(Array.isArray(c.panCurve) && c.panCurve.length >= 2
+    && c.panCurve.every((p) => p && finite(p.at) && finite(p.value) && p.value >= -1 && p.value <= 1
+      && (p.interp == null || PAN_INTERPS.includes(p.interp))))) {
+    throw new Error(`sound ${c.src}: panCurve must be at least two { at, value } points, value from -1 (left) to 1 (right), each with an optional interp from ${PAN_INTERPS.join(', ')}`);
+  }
   const fxProblems = [];
   normalizeAudioFx(c.audioFx, fxProblems);
   if (fxProblems.length) throw new Error(`sound ${c.src}: ${fxProblems.map((problem) => `${problem.path}: ${problem.text}`).join('; ')}`);
@@ -238,7 +244,7 @@ export function audioClips(root, entry, clips, from = 0) {
     const fade = Array.isArray(c.fade) && c.to != null && (c.fade[0] > 0 || c.fade[1] > 0)
       ? { in: c.fade[0], out: c.fade[1], length: span?.length ?? (c.to - start) / speed, skip,
         ...(Array.isArray(c.curve) && c.curve.length === 2 ? { curve: [c.curve[0], c.curve[1]] } : {}) } : undefined;
-    const treatment = { ...(c.volumeCurve?.length ? { volumeCurve: c.volumeCurve } : {}), ...(c.audioFx?.length ? { audioFx: c.audioFx } : {}), ...(c.channelVolume ? { channelVolume: c.channelVolume } : {}), ...(c.panner ? { panner: c.panner } : {}) };
+    const treatment = { ...(c.volumeCurve?.length ? { volumeCurve: c.volumeCurve } : {}), ...(c.audioFx?.length ? { audioFx: c.audioFx } : {}), ...(c.channelVolume ? { channelVolume: c.channelVolume } : {}), ...(c.panner ? { panner: c.panner } : {}), ...(c.panCurve?.length ? { panCurve: c.panCurve } : {}) };
     if (followedRemap) {
       if (skip >= span.length) return [];
       return [{
@@ -490,6 +496,46 @@ export function volumeStageOf(/** @type {Parameters<typeof volumeKnotsOf>[0] & {
 }
 
 /**
+ * A sound's panCurve on the clock its mix stream runs on — `volumeKnotsOf`'s mapping, point for point, with the pan
+ * reading (`value`) where that one carries a gain: one curve, one source clock, one conversion.
+ * @param {Parameters<typeof volumeKnotsOf>[0] & { panCurve?: { at: number, value: number, interp?: 'hold' | 'easeIn' | 'easeOut' | 'easeInOut' | 'linear' }[] }} sound
+ * @returns {{ at: number, value: number, interp?: 'hold' | 'easeIn' | 'easeOut' | 'easeInOut' }[]}
+ */
+export function panKnotsOf(sound) {
+  const curve = sound.panCurve;
+  if (!Array.isArray(curve) || !curve.length) return [];
+  const from = sound.from ?? 0;
+  const speed = sound.speed ?? 1;
+  const followedRemap = sound.timeRemap?.audioFollow === true;
+  const cut = followedRemap ? Math.max(0, sound.timeRemapOffset ?? 0) : (sound.speedCurveOffset ?? 0);
+  let span = null;
+  if (sound.to != null && (followedRemap || sound.speedCurve?.length)) {
+    span = clipSpan({
+      src: sound.src ?? '',
+      time: [from, sound.to],
+      speed,
+      ...(sound.speedCurve?.length ? { speedCurve: sound.speedCurve } : {}),
+      ...(followedRemap ? { timeRemap: sound.timeRemap } : {}),
+    }, sound.to);
+  }
+  return curve.map((point) => ({
+    at: span ? filmAt(span, from + point.at) - cut : point.at / speed,
+    value: point.value,
+    ...(point.interp != null && point.interp !== 'linear'
+      ? { interp: /** @type {'hold' | 'easeIn' | 'easeOut' | 'easeInOut'} */ (point.interp) } : {}),
+  }));
+}
+
+/**
+ * A sound's pan stage in a mix: its `panCurve` as a per-sample equal-power pan over the stream's clock, else nothing.
+ * The curve stands in for the constant panner where it is — one pan, not two applied.
+ */
+export function panStageOf(/** @type {Parameters<typeof panKnotsOf>[0]} */ sound) {
+  const knots = panKnotsOf(sound);
+  return knots.length ? panCurveFilter(knots) : '';
+}
+
+/**
  * The inputs and the filter graph of a mix. A file used by one sound is an input that seeks to its part (-ss/-t: a
  * clip deep inside a long recording is not decoded from the start); one used by several is read once and split, each
  * part cut from it, so a film that uses one sound a hundred times has one input, not a hundred.
@@ -541,9 +587,11 @@ export function mixGraph(clips, duration) {
     const delay = Math.round(c.at * 1000);
     /* a mono sound on both sides at its own level, as a browser plays it (ffmpeg's own upmix puts it 3 dB lower) */
     const mono = c.channels === 1 ? ',pan=stereo|c0=c0|c1=c0' : '';
-    /* its channel treatment (E-09) after the stereo layout is settled, so a mono file is already on both sides */
-    const channel = channelStagesOf(c);
-    return `${input}${trim},${volumeStageOf(c)},adelay=${delay}:all=1${mono},aresample=48000,aformat=channel_layouts=stereo${channel.length ? `,${channel.join(',')}` : ''}[a${i}]`;
+    /* its channel treatment (E-09) after the stereo layout is settled, so a mono file is already on both sides. A pan
+       curve takes the panner's place (as a volume curve takes the constant `volume`'s): the sides' own gains stay. */
+    const pan = panStageOf(c);
+    const channel = channelStagesOf(pan ? { channelVolume: c.channelVolume } : c);
+    return `${input}${trim},${volumeStageOf(c)},adelay=${delay}:all=1${mono},aresample=48000,aformat=channel_layouts=stereo${pan ? `,${pan}` : ''}${channel.length ? `,${channel.join(',')}` : ''}[a${i}]`;
   });
   /* padded to the film's length and no further, and cut there: the mix always ends. The mix is given its timestamps
      first, from its samples (it starts at 0 and has no gaps): at times amix's frames come without any (ffmpeg 8 on

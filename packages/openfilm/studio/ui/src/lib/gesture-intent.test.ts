@@ -128,8 +128,14 @@ test('what closest() found maps to a hit in the audit\'s priority order', () => 
 
 /* ── the rest of the press surface ─────────────────────────────────────────────────────────────────────────── */
 
-test('a right press pans (its menu opens on release, past the threshold — Timeline :2324)', () => {
-  assert.equal(gestureOnPress(press({ button: 2 })), 'pan');
+test('the middle button pans (its press never moves a clip — Timeline startPan)', () => {
+  assert.equal(gestureOnPress(press({ button: 1 })), 'pan');
+  assert.equal(gestureOnPress(press({ button: 1, hit: 'clip-body' })), 'pan');
+});
+
+test('the right button decides nothing here: the menus and the long-press brushes own it', () => {
+  assert.equal(gestureOnPress(press({ button: 2 })), 'none');
+  assert.equal(gestureOnPress(press({ button: 2, hit: 'clip-body' })), 'none');
 });
 
 test('the track head and anything outside the timeline mean nothing to this function', () => {

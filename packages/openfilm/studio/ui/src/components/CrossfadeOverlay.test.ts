@@ -128,7 +128,7 @@ test('⇧F is a timeline switch of its own: kept, read on the clips and their ra
   assert.match(prefs, /crossfadeControls: read\('crossfadeControls'\)/);
   /* the overlay is told, the clip's fade dots go with it, and the row redraws when the switch changes */
   assert.match(timeline, /controls=\{prefs\.crossfadeControls\}/);
-  assert.match(timeline, /pointed && onEditOps && prefs\.crossfadeControls && block\.clipId/);
+  assert.match(timeline, /\(pointed \|\| picked\) && onEditOps && prefs\.crossfadeControls && block\.clipId/);
   assert.match(timeline, /\$\{prefs\.timeRemapSpeedLabels\}:\$\{prefs\.crossfadeControls\}/);
   assert.match(timeline, /data-crossfade-controls=\{prefs\.crossfadeControls \? '1' : '0'\}/);
   /* ⇧F toggles the same preference and says so; no edit and no film.html field is touched */
@@ -147,7 +147,7 @@ test('a fade typed in the inspector is the same authored hard fade the handles w
   assert.match(project, /clipManuals,[\s\S]{0,80}mediaTrouble\]/);
   /* the inspector uses the shared pure function and writes a fade and its manual in one edit batch */
   const inspector = readFileSync(new URL('./FilmInspector.tsx', import.meta.url), 'utf8');
-  assert.match(inspector, /import \{ manualAfter, type FadeMs \} from '@\/lib\/clip-fade'/);
+  assert.match(inspector, /import \{ MAX_CLIP_FADE_MS, manualAfter, type FadeMs \} from '@\/lib\/clip-fade'/);
   assert.match(inspector, /prop: 'fadeManual', value: \[manual\[0\], manual\[1\]\]/);
   assert.doesNotMatch(inspector, /value: next\[0\] === 0 && next\[1\] === 0 \? null : next/);
 });

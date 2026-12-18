@@ -22,7 +22,7 @@ export type MediaKind = 'image' | 'video' | 'audio';
 export type Platform = 'local-comfyui' | 'comfyui-mirror' | 'runninghub-cn' | 'runninghub-global';
 
 /** The categories the catalog's tabs are grouped by (the left column of the AI page). */
-export const AI_CATEGORIES = ['krea2', 'moss', 'qwen2.1', 'image-upscale', 'video-upscale', 'apps', 'api-key'] as const;
+export const AI_CATEGORIES = ['krea2', 'moss', 'ideogram', 'qwen2.1', 'image-upscale', 'video-upscale', 'apps', 'api-key'] as const;
 export type AICategory = (typeof AI_CATEGORIES)[number];
 
 export interface AIWorkflow {
@@ -80,6 +80,18 @@ export const BUILTIN_WORKFLOWS: readonly AIWorkflow[] = [
     platforms: ['local-comfyui', 'comfyui-mirror'],
   },
   {
+    id: 'ideogram46_int8',
+    name: 'Ideogram 4.6 INT8（本机 ComfyUI）',
+    media: 'image',
+    category: 'ideogram',
+    summary: '本机 ComfyUI 上的 Ideogram 4.6：一句提示词直出，接一张是精确改图，接多张做多参考合成，Magic Prompt 帮你把话说全。',
+    format: 'api',
+    requires: { comfyui: '0.46+' },
+    /* what Ideogram 4.6 takes (providers/local.mjs): its ratios, three qualities, and the two switches it has of its own */
+    defaults: { prompt: '', ratio: '1:1', quality: 'medium', seed: -1, batch: 1, model: 'ideogram46_int8', magic: false, snapback: false },
+    platforms: ['local-comfyui'],
+  },
+  {
     id: 'qwen2_1_image',
     name: 'Qwen2.1 图像 · ComfyUI 画布版',
     media: 'image',
@@ -132,9 +144,10 @@ export const BUILTIN_WORKFLOWS: readonly AIWorkflow[] = [
     name: '图片超分',
     media: 'image',
     category: 'image-upscale',
-    summary: '把一张图放大到原来的两倍或四倍，前后可以拖动对比。',
+    summary: '把一张图放大到两倍或四倍：RelayVSR 或 Kandinsky ImageSR 2.0 在本机 ComfyUI 上跑，源图和结果可以拖动对比。',
     format: 'api',
-    defaults: { scale: 2 },
+    requires: { comfyui: '0.46+' },
+    defaults: { scale: 2, model: 'kandinsky_sr2_int8' },
     platforms: COMFYUI_PLATFORMS,
   },
   {
@@ -142,9 +155,10 @@ export const BUILTIN_WORKFLOWS: readonly AIWorkflow[] = [
     name: '视频超分',
     media: 'video',
     category: 'video-upscale',
-    summary: '把一段视频放大到原来的两倍或四倍，前后可以同步播放对比。',
+    summary: '把一段视频放大到两倍或四倍：RelayVSR 或 Kandinsky VSR 2.0 在本机 ComfyUI 上分段放大，前后可以同步播放对比。',
     format: 'api',
-    defaults: { scale: 2 },
+    requires: { comfyui: '0.46+' },
+    defaults: { scale: 2, model: 'kandinsky_sr2_int8' },
     platforms: COMFYUI_PLATFORMS,
   },
   {

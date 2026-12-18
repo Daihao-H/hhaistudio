@@ -13,7 +13,9 @@
  * (settleProjectFilm), so the person's edits stay.
  */
 import { createHash } from 'node:crypto';
-import { readFile } from 'node:fs/promises';
+import { readFile,mkdir,writeFile,rename,rm,stat } from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
+import { studioHome } from './studio-home.mjs';
 import { join } from 'node:path';
 import { FILM_FILE, filmHtml, readFilm, readFilmFile } from '../../src/film-doc.mjs';
 import { graphicSceneList, readGraphicSceneAttr } from '../../src/graphic-scene.mjs';
@@ -21,6 +23,41 @@ import { EditError, applyOps } from './ops.mjs';
 import { filmMerged, filmToMerge, filmWritten, keepAside, mergeFilmWrite, replaceIfStill } from './person-edits.mjs';
 
 export { EditError };
+
+/** @param {string} root */
+const recoveryDir=root=>join(studioHome(),'film-recovery',createHash('sha256').update(root).digest('hex'));
+/** Keep only the last committed timeline in local app data, outside project archives.
+ * @param {string} root @param {string} text */
+async function checkpoint(root,text){
+  const dir=recoveryDir(root);
+  const tmp=join(dir,randomUUID()+'.tmp');
+  await mkdir(dir,{recursive:true});
+  try{
+    await writeFile(tmp,text,{mode:0o600});
+    await rename(tmp,join(dir,'last.html'));
+  }finally{await rm(tmp,{force:true});}
+}
+
+/** A broken or missing film can be restored only after the user has seen both revisions.
+ * @param {string} root @param {{rev:string,saved:string}} [approve] */
+export function recoverTimeline(root,approve){
+  return serial(root,async()=>{
+    const current=await readProjectFilm(root);
+    if(current.doc)return null;
+    const file=join(recoveryDir(root),'last.html');
+    const info=await stat(file).catch(()=>null);
+    if(!info)return null;
+    const text=await readFile(file,'utf8');
+    if(!readFilmFile(text).doc)return null;
+    const saved=revOf(text);
+    const state={saved,rev:current.rev,at:info.mtimeMs};
+    if(approve===undefined)return state;
+    if(approve?.rev!==current.rev||approve?.saved!==saved)return null;
+    if(current.text)await writeFile(join(recoveryDir(root),randomUUID()+'.damaged'),current.text,{flag:'wx',mode:0o600});
+    if(!await replaceIfStill(join(root,FILM_FILE),current.text,text))return null;
+    return state;
+  });
+}
 
 /** @typedef {import('./ops.mjs').FilmValue} FilmValue @typedef {import('./ops.mjs').Op} Op */
 
@@ -153,6 +190,7 @@ export function changeProjectFilm(root, change, edit = {}) {
       if (await replaceIfStill(join(root, FILM_FILE), current.text, text)) {
         const rev = revOf(text);
         filmWritten(root, current.value, made.value, rev, edit);
+        await checkpoint(root,text).catch(e=>console.warn('Timeline checkpoint unavailable',e));
         return { ...made, text, rev, current };
       }
       if (tries >= 10) throw new EditError(`${FILM_FILE} keeps changing: try again`, 'conflict');
@@ -165,12 +203,17 @@ export function changeProjectFilm(root, change, edit = {}) {
  * operations by clip id. Returns the new text, revision, the value written and the checked edit. Throws EditError:
  * `conflict` when an operation names a clip that is gone, `invalid` when the result is not a film. `undo`: the edit
  * puts back an earlier one of the person's.
- * @param {string} root @param {string | null} base @param {Op[]} ops @param {{ undo?: boolean }} [o]
+ * @param {string} root @param {string | null} base @param {Op[]} ops @param {{ undo?: boolean, strictBase?: boolean }} [o]
  */
-export async function editProjectFilm(root, base, ops, { undo = false } = {}) {
+export async function editProjectFilm(root, base, ops, { undo = false, strictBase = false } = {}) {
   const done = await changeProjectFilm(root, (start, current) => {
     /* a film.html that does not read is the agent's to fix: Studio never writes over it */
     if (!current.value && current.text.trim()) throw new EditError(current.problems.join('\n'), 'invalid');
+    /* a command that names the revision it was planned against (AI-00): an older or newer file is refused,
+       never replayed onto the newer film */
+    if (strictBase && base != null && base !== current.rev) {
+      throw new EditError('the film changed since this command was planned: reload and try again', 'conflict');
+    }
     if (base != null && base !== current.rev && Array.isArray(ops) && ops.some((op) => op.op === 'track-layout')) {
       throw new EditError('the film changed while editing its tracks: try again', 'conflict');
     }

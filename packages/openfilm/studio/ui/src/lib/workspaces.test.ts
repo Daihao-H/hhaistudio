@@ -58,9 +58,9 @@ test('the workspace bank holds 24 layouts, and permits renaming or updating at c
 test('every page profile restores independently, recovering a broken page without losing the others', () => {
   const edit = { ...DEFAULT_WORKSPACE, libraryDock: 'right' as const, assetsWidth: 487 };
   const canvas = { ...DEFAULT_CANVAS_WORKSPACE, libraryDock: 'bottom' as const, libraryHeight: 333, chat: false };
-  assert.deepEqual(readWorkspaceProfiles(storage({ [CURRENT_WORKSPACE_KEY]: JSON.stringify({ version: 2, edit, canvas }) })), { edit, canvas, audio: DEFAULT_AUDIO_WORKSPACE, deliver: DEFAULT_DELIVER_WORKSPACE, ai: DEFAULT_AI_WORKSPACE });
-  assert.deepEqual(readWorkspaceProfiles(storage({ [CURRENT_WORKSPACE_KEY]: JSON.stringify({ version: 2, edit: {}, canvas }) })), { edit: DEFAULT_WORKSPACE, canvas, audio: DEFAULT_AUDIO_WORKSPACE, deliver: DEFAULT_DELIVER_WORKSPACE, ai: DEFAULT_AI_WORKSPACE });
-  assert.deepEqual(readWorkspaceProfiles({ getItem: () => { throw new Error('Storage unavailable'); } }), { edit: DEFAULT_WORKSPACE, canvas: DEFAULT_CANVAS_WORKSPACE, audio: DEFAULT_AUDIO_WORKSPACE, deliver: DEFAULT_DELIVER_WORKSPACE, ai: DEFAULT_AI_WORKSPACE });
+  assert.deepEqual(readWorkspaceProfiles(storage({ [CURRENT_WORKSPACE_KEY]: JSON.stringify({ version: 2, edit, canvas }) })), { edit, canvas, audio: DEFAULT_AUDIO_WORKSPACE, deliver: DEFAULT_DELIVER_WORKSPACE, ai: DEFAULT_AI_WORKSPACE, media: defaultWorkspace('media'), color: defaultWorkspace('color'), composite: defaultWorkspace('composite') });
+  assert.deepEqual(readWorkspaceProfiles(storage({ [CURRENT_WORKSPACE_KEY]: JSON.stringify({ version: 2, edit: {}, canvas }) })), { edit: DEFAULT_WORKSPACE, canvas, audio: DEFAULT_AUDIO_WORKSPACE, deliver: DEFAULT_DELIVER_WORKSPACE, ai: DEFAULT_AI_WORKSPACE, media: defaultWorkspace('media'), color: defaultWorkspace('color'), composite: defaultWorkspace('composite') });
+  assert.deepEqual(readWorkspaceProfiles({ getItem: () => { throw new Error('Storage unavailable'); } }), { edit: DEFAULT_WORKSPACE, canvas: DEFAULT_CANVAS_WORKSPACE, audio: DEFAULT_AUDIO_WORKSPACE, deliver: DEFAULT_DELIVER_WORKSPACE, ai: DEFAULT_AI_WORKSPACE, media: defaultWorkspace('media'), color: defaultWorkspace('color'), composite: defaultWorkspace('composite') });
 });
 
 test('legacy panel preferences migrate once into edit, leaving canvas defaults independent', () => {
@@ -124,8 +124,8 @@ test('browser layouts ignore unavailable chat, canvas ignores edit-only controls
 
 test('a page validates; a missing one is read from its mode and an unknown one falls back instead of losing the layout', () => {
   assert.equal(isWorkspacePage('audio'), true);
-  assert.equal(isWorkspacePage('color'), false);
-  assert.equal(readWorkspaceLayout({ ...DEFAULT_WORKSPACE, page: 'color' })?.page, 'edit');
+  assert.equal(isWorkspacePage('unknown-future-page'), false);
+  assert.equal(readWorkspaceLayout({ ...DEFAULT_WORKSPACE, page: 'unknown-future-page' })?.page, 'edit');
   assert.equal(readWorkspaceLayout({ ...DEFAULT_CANVAS_WORKSPACE, page: undefined, mode: 'canvas' })?.page, 'canvas');
   assert.equal(readWorkspaceLayout({ ...DEFAULT_WORKSPACE, page: 'audio' })?.page, 'audio');
   assert.equal(readWorkspaceLayout({ ...DEFAULT_WORKSPACE, page: 'audio' })?.mode, 'edit');
@@ -221,7 +221,7 @@ test('a project remembers its last page, reading the old canvas flag and ignorin
   writeWorkspacePage('p1', 'canvas', store);
   assert.equal(store.data[workspacePageKey('p1')], 'canvas');
   assert.equal(readWorkspacePage('p1', store), 'canvas');
-  store.data[workspacePageKey('p2')] = 'color';
+  store.data[workspacePageKey('p2')] = 'unknown-future-page';
   store.data['openfilm.canvas.open:p2'] = '1';
   assert.equal(readWorkspacePage('p2', store), 'canvas');
   store.data['openfilm.canvas.open:p2'] = '0';

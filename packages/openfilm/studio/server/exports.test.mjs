@@ -5,7 +5,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSyn
 import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createExports, diskFull, exportCapabilities, exportsRoot, projectExportsFolder, ExportError, filterGraphCommand, frameBox, dimsForShortEdge, keepChanges, projectFiles, projectSizes, shareOf, writableFolder } from './exports.mjs';
+import { renderIdentity, createExports, diskFull, exportCapabilities, exportsRoot, projectExportsFolder, ExportError, filterGraphCommand, frameBox, dimsForShortEdge, keepChanges, projectFiles, projectSizes, shareOf, writableFolder } from './exports.mjs';
 import { encoders, hardwareEncoder } from '../../src/encoders.mjs';
 import { allocateLanes, containMotion, fadeKeyframes, frameSpan, nleRate, ownLook, planNleTimeline, probeSource, xmemlDocument } from './nle.mjs';
 import { fcpxmlDocument } from './fcpxml.mjs';
@@ -776,6 +776,39 @@ test('picked frames export as separate images or an explicit zip, including a on
   assert.deepEqual(zipNames(zip.out).names, ['01 title.jpg']);
 });
 
+test('batch reuse distinguishes nested clip effects and ranges',()=>{
+  const a={kind:'video',label:'a',fxCss:[{id:'c',css:{filter:'blur(2px)'}}],range:[0,1]};
+  assert.equal(renderIdentity(a),renderIdentity({...a,label:'b'}));
+  assert.notEqual(renderIdentity(a),renderIdentity({...a,fxCss:[{id:'c',css:{filter:'blur(8px)'}}]}));
+  assert.notEqual(renderIdentity(a),renderIdentity({...a,range:[1,2]}));
+});
+
+test('interrupted exports survive restart, require explicit retry and preserve settings', ffmpeg, async () => {
+  const journal=join(scratch,'pending');
+  const snapshot=join(scratch,'restart');
+  const folder=join(scratch,'retry-output');
+  const p=project('Recovery');
+  const original=createExports({journal});
+  const job=original.start(p,{kind:'audio',format:'wav',label:'mix'},{folder});
+  mkdirSync(snapshot);
+  const file=job.id+'.json';
+  writeFileSync(join(snapshot,file),readFileSync(join(journal,file)));
+  await ended(original,job);
+  assert.deepEqual(readdirSync(journal),[]);
+  const recovered=createExports({journal:snapshot});
+  assert.equal(recovered.busy(),false);
+  assert.equal(recovered.list(p.id)[0].error,'EXPORT_INTERRUPTED');
+  assert.throws(()=>recovered.retry({...p,id:'another'},job.id),ExportError);
+  assert.throws(()=>recovered.retry({...p,path:scratch},job.id),ExportError);
+  const retry=recovered.retry(p,job.id);
+  assert.throws(()=>recovered.retry(p,job.id),ExportError);
+  const done=await ended(recovered,retry);
+  assert.equal(done.status,'done',done.error);
+  assert.equal(done.label,'mix');
+  assert.ok(done.outputs[0].startsWith(folder) && done.outputs[0].endsWith('.wav'));
+  assert.deepEqual(readdirSync(snapshot),[]);
+});
+
 test('several exports at once, into a folder of the person\'s; one wrong ask queues none', ffmpeg, async () => {
   const exports = createExports();
   const folder = join(scratch, 'Mine', 'Deliveries');
@@ -1083,8 +1116,9 @@ test('Final Cut Pro keeps original audio paired when its picture is rendered', a
   }
 });
 
-test('Final Cut Pro exports Studio row names for empty tracks, overlaps and footage sound', ffmpeg, async () => {
-  const folder = join(scratch, 'Source rows');
+for (const crossfade of [false,true]) test('Final Cut Pro exports Studio row names for empty tracks, overlaps and footage sound' + (crossfade ? ' with automatic crossfade' : ''), ffmpeg, async () => {
+  const name = crossfade ? 'Crossfade rows' : 'Source rows';
+  const folder = join(scratch, name);
   mkdirSync(folder);
   execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'color=size=160x90:rate=25:duration=1',
     '-f', 'lavfi', '-i', 'sine=frequency=440:duration=1', '-c:v', 'libx264', '-pix_fmt', 'yuv420p',
@@ -1094,7 +1128,8 @@ test('Final Cut Pro exports Studio row names for empty tracks, overlaps and foot
     { clips: [{ id: 'picture', src: 'picture.mp4', at: 0, time: [0, 1] }] },
     { clips: [] },
     { clips: [{ id: 'voice', src: 'voice.wav', at: 0, time: [0, 1] },
-      { id: 'overlap', src: 'voice.wav', at: 0.5, time: [0, 0.5] }] },
+      /* A short hard overlap needs a separate row. A 500 ms automatic crossfade stays on one row. */
+      { id: 'overlap', src: 'voice.wav', at: crossfade ? 0.5 : 0.9, time: [0, crossfade ? 0.5 : 0.1] }] },
     { clips: [{ id: 'music', src: 'music.wav', at: 0, time: [0, 1] }] },
   ];
   const doc = { stage: { w: 160, h: 90 }, tracks: definitions };
@@ -1108,9 +1143,9 @@ test('Final Cut Pro exports Studio row names for empty tracks, overlaps and foot
     videos: evaluated.filter((clip) => clip.track.kind === 'video'),
     sounds: evaluated.filter((clip) => clip.track.kind === 'audio').map((clip) => ({ ...clip, kind: 'voice' })),
   });
-  assert.deepEqual(studio.map((row) => row.badge), ['V2', 'V1', 'A1', 'A2', 'A3']);
+  assert.deepEqual(studio.map((row) => row.badge), crossfade ? ['V2','V1','A1','A2'] : ['V2','V1','A1','A2','A3']);
   const expected = Object.fromEntries(studio.flatMap((row) => row.blocks.map((clip) => [clip.clipId, `HHAIStudio ${row.badge}`])));
-  const done = await exported({ kind: 'nle', format: 'fcpxml', fps: 25, audio: 'clips', subtitles: false }, 'Source rows', folder);
+  const done = await exported({ kind: 'nle', format: 'fcpxml', fps: 25, audio: 'clips', subtitles: false }, name, folder);
   const [{ error, found }] = await parseXml([readFileSync(done.out, 'utf8')], (doc) =>
     Object.fromEntries([...doc.querySelectorAll('audio')].map((audio) => [audio.getAttribute('name'), audio.getAttribute('role')])));
   assert.equal(error, null);

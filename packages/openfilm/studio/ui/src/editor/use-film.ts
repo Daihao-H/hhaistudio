@@ -256,16 +256,17 @@ export function useFilm(projectId: string, initial: FilmState | null, onChange: 
    */
   /* `quiet`: the caller says why it was refused itself (the inspector, beside its field), so `error` is not set.
      `one`: the step an undo or redo takes, moved to the other list once applied here */
-  const run = useCallback((ops: Op[], record: 'do' | 'undo' | 'redo' = 'do', label = 'history.stepEdit', quiet = false, one?: Step, outside?: OutsideStep): Promise<string | null> => {
+  const run = useCallback((ops: Op[], record: 'do' | 'undo' | 'redo' = 'do', label = 'history.stepEdit', quiet = false, one?: Step, outside?: OutsideStep, exact?: { base: string; onDone?: (result: { rev: string | null; error: string | null }) => void }): Promise<string | null> => {
     const current = ref.current;
-    if (!current || !ops.length) return Promise.resolve(null);
+    if (!current || !ops.length) { exact?.onDone?.({ rev: null, error: 'nothing to edit' }); return Promise.resolve(null); }
     /* film.html cannot be read: the edit could not be written, and shown it would draw the picture again from the
        broken file. Nothing changes; the note on the film already says why (`broken`) */
-    if (brokenRev.current) return Promise.resolve(null);
+    if (brokenRev.current) { exact?.onDone?.({ rev: null, error: 'film.html cannot be read' }); return Promise.resolve(null); }
     let after: Film;
     try { after = applyOps(structuredClone(current.value), ops) as Film; }
     catch (e) {
       const why = e instanceof EditError ? e.message : String(e);
+      exact?.onDone?.({ rev: null, error: why });
       if (!quiet) setError(why);
       return Promise.resolve(why);
     }
@@ -281,11 +282,12 @@ export function useFilm(projectId: string, initial: FilmState | null, onChange: 
     const written = queue.current.then(async (): Promise<string | null> => {
       let done;
       try {
-        done = await api.edit(projectId, ref.current?.rev ?? null, ops, record === 'undo');
+        done = await api.edit(projectId, exact ? exact.base : ref.current?.rev ?? null, ops, record === 'undo', Boolean(exact));
         if (typeof done?.rev !== 'string' || !done.value) throw new Error('Studio did not return the saved film.');
       } catch (e) {
         pending.current -= 1;
         const why = e instanceof ApiError ? e.message : String(e);
+        exact?.onDone?.({ rev: null, error: why });
         /* what was not written is not a step to undo */
         if (record === 'do') setSteps((s) => ({ ...s, done: s.done.filter((x) => x !== step) }));
         const recovered = pending.current ? 'stale' : await fromServer({
@@ -304,8 +306,9 @@ export function useFilm(projectId: string, initial: FilmState | null, onChange: 
       }
       pending.current -= 1;
       const here = ref.current;
-      if (!here) return null;
+      if (!here) { exact?.onDone?.({ rev: null, error: 'the film is gone' }); return null; }
       diskText.current = done.text;
+      exact?.onDone?.({ rev: done.rev, error: null });
       /* Every edit here written: the folder's film is the truth (another write came in under this one). */
       const theirs = pending.current === 0 ? done.value : null;
       if (theirs && (done.rebased || JSON.stringify(theirs) !== JSON.stringify(here.value))) {
@@ -375,6 +378,9 @@ export function useFilm(projectId: string, initial: FilmState | null, onChange: 
   }, [step]);
   /** `outside`: another file this edit changed too, made already; one undo takes both back (see Step). */
   const edit = useCallback((ops: Op[], label?: string, quiet?: boolean, outside?: OutsideStep) => run(ops, 'do', label, quiet, undefined, outside), [run]);
+  /** AI-00: one command written against the exact baseline revision it was planned on; the server refuses if film.html moved on. */
+  const editExact = useCallback((base: string, ops: Op[], label?: string, quiet?: boolean, onDone?: (result: { rev: string | null; error: string | null }) => void) =>
+    run(ops, 'do', label, quiet, undefined, undefined, { base, onDone }), [run]);
 
   /* ── FX actions (E-04) ─────────────────────────────────────────────────────────────────────────────────── */
   /** Resolve a film.html location to the clip it names. No clip (a cue, a compound) means no FX write. */
@@ -521,7 +527,7 @@ export function useFilm(projectId: string, initial: FilmState | null, onChange: 
   const forget = useCallback(() => setSteps(() => ({ done: [], undone: [] })), [setSteps]);
 
   return {
-    film: state?.value ?? null, rev: state?.rev ?? null, preview, error, broken, edit, record, undo, redo, rollbackTo, forget, steps,
+    film: state?.value ?? null, rev: state?.rev ?? null, preview, error, broken, edit, editExact, record, undo, redo, rollbackTo, forget, steps,
     canUndo: steps.done.length > 0, canRedo: steps.undone.length > 0, settled: () => queue.current,
     /* FX state bridge: every write above goes through edit(); previewFx deliberately does not. */
     fx: {

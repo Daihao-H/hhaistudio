@@ -76,7 +76,8 @@ async function withProject(language, run, { rendered = false } = {}) {
     if (rendered) tracks.push({ clips: [
       /* the core case: a page rendered into a video file, named by data-source (film-doc T0) */
       { id: 'rendered', src: 'renders/a.mp4', attrs: { 'data-source': 'pages/x.html' }, time: [0, 3] },
-      /* the regression: the same picture with no source says nothing */
+    ] }, { clips: [
+      /* Both clips start at zero. Give each an unobstructed arrow on a separate track. */
       { id: 'plainvideo', src: 'renders/b.mp4', time: [0, 3] },
     ] });
     const before = filmHtml({ stage: { w: 320, h: 180 }, tracks });

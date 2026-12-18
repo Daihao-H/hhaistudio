@@ -1,4 +1,16 @@
 import { test } from 'node:test';
+import { canResizeOnDecode } from './proxies.mjs';
+
+test('decoder resize is restricted to downscaling supported HD sources', () => {
+  const source={width:3840,height:2160,codec:'h264',pixfmt:'yuv420p',rotation:0,progressive:true,squarePixels:true};
+  const size={w:1280,h:720};
+  assert.equal(canResizeOnDecode(source,size),true);
+  for (const patch of [{rotation:90},{rotation:180},{progressive:false},{squarePixels:false},{codec:'hevc'},
+    {pixfmt:'yuv420p10le'},{width:1920,height:1080},{width:7680},{rotation:undefined}]) {
+    assert.equal(canResizeOnDecode({...source,...patch},size),false);
+  }
+  assert.equal(canResizeOnDecode(source,{w:3840,h:2160}),false);
+});
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync } from 'node:fs';

@@ -4,16 +4,13 @@
  * `AudioNodeToolbar` draws the bar itself; this file is the glue around it: which layer is open, the form
  * each popover keeps while it is open, and what the seven buttons do.
  *
- * 变速 / 音频分轨 / 导出 open a popover that needs nothing but the clip's own facts. 内容解析 / AI 分镜 open
- * a drawer. The work behind all five is not wired yet, so the popovers say so and the drawer says so too:
- * a button that stays pressed with nothing beside it reads as a bug, and a popover that closes on 确定
- * throws the choices away. 截取 / 加入素材库 are refused on the bar itself, with the reason, rather than left
- * enabled and doing nothing.
+ * The analysis drawer loads only when requested. Popovers keep their own form state.
  */
 import React from 'react';
 import { useT } from '@/i18n';
 import { AudioNodeToolbar } from './AudioNodeToolbar.tsx';
-import { NotWiredDrawer } from './NotWiredDrawer.tsx';
+import type { AnalysisSource } from './ClipAnalysis';
+const ClipAnalysis = React.lazy(() => import('./ClipAnalysis'));
 import { useAudioNodeToolbar, runToolbarAction, type ToolbarAction } from '../../lib/audio-node/audio-toolbar-store.ts';
 import type { ToolbarContext } from '../../lib/audio-node/audio-node-actions.ts';
 import type { AnchorLookup } from './useAudioNodeAnchor.ts';
@@ -29,7 +26,7 @@ const NOT_WIRED_ACTIONS: readonly ToolbarAction[] = ['trim', 'library'];
 
 /** What the popovers need to know about the clip the toolbar floats over. */
 export interface AudioClipFacts {
-  /** The clip's own id on the timeline (its block id). */
+  /** Stable film clip ID, falling back to the timeline block ID. */
   id: string;
   /** Its length in seconds, as it is now. */
   seconds: number;
@@ -41,6 +38,7 @@ export interface AudioClipFacts {
 }
 
 export interface AudioNodeToolbarHostProps {
+  analysis?: AnalysisSource;
   /** How to find the clip in the document and what it scrolls inside. */
   lookup: AnchorLookup | null;
   /** Changes whenever the timeline's view changes, so the toolbar follows the clip. */
@@ -53,7 +51,7 @@ export interface AudioNodeToolbarHostProps {
   neighbours: readonly { startSec: number; endSec: number }[];
 }
 
-export function AudioNodeToolbarHost({ lookup, anchorKey, context, clip, neighbours }: AudioNodeToolbarHostProps) {
+export function AudioNodeToolbarHost({ lookup, anchorKey, context, clip, neighbours, analysis }: AudioNodeToolbarHostProps) {
   const t = useT();
   const toolbar = useAudioNodeToolbar;
   const activePopover = toolbar((s) => s.activePopover);
@@ -166,7 +164,9 @@ export function AudioNodeToolbarHost({ lookup, anchorKey, context, clip, neighbo
       notWired={NOT_WIRED_ACTIONS}
       onAction={runAction}
       popover={popover}
-      drawer={activeDrawer ? <NotWiredDrawer drawer={activeDrawer} onClose={closeDrawer} /> : null}
+      drawer={activeDrawer ? <React.Suspense fallback={null}>
+        <ClipAnalysis key={activeDrawer + clipId} source={analysis} drawer={activeDrawer} onClose={closeDrawer} />
+      </React.Suspense> : null}
     />
   );
 }

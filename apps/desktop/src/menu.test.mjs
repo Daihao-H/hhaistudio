@@ -84,16 +84,31 @@ test('every language names every item, Electron\'s role items too, on macOS and 
       }
     }
   }
-  /* update/menu words are kept in the pack (P0-3 keeps i18n bundles), but no longer render any entry */
-  const unused = ['checkForUpdates', 'betaUpdates', 'help'];
-  assert.deepEqual([...used, ...unused].sort(), keys, 'every non-update word is used');
+  /* 只有 Beta 版更新没有入口（本版没有 beta 通道）；检查更新与「帮助」现在真的在菜单里 */
+  const unused = ['betaUpdates'];
+  assert.deepEqual([...used, ...unused].sort(), keys, 'every word but the beta one is used');
 });
 
-test('no update entry reaches the menu bar on any platform', () => {
-  const labels = (template) => shown(template).map((item) => item.label);
-  for (const platform of ['darwin', 'win32']) {
-    const all = labels(build('zh-CN', platform, { packaged: true }));
-    assert.ok(!all.some((label) => /检查更新|Beta 版更新|更新/.test(label)), platform);
+test('「检查更新…」只作为「帮助」下的一项出现，点它就是去查版本', () => {
+  let checked = 0;
+  const template = applicationMenuTemplate({
+    productName: 'OpenFilm', packaged: true, language: 'zh-CN', toggleChat: noop, openProject: noop, reload: noop,
+    devTools: noop, openSettings: noop, checkUpdates: () => { checked++; },
+    tabs: { open: noop, close: noop, reopen: noop, step: noop, pick: noop },
+  }, 'win32');
+  const helps = template.filter((item) => item.label === '帮助');
+  assert.equal(helps.length, 1, 'one Help menu');
+  const items = shown(helps[0].submenu);
+  assert.deepEqual(items.map((item) => item.label), ['检查更新…']);
+  items[0].click();
+  assert.equal(checked, 1);
+  /* Windows 的「文件」里不放：一个「检查更新」就够，不重复造入口 */
+  const file = template.find((item) => item.label === '文件');
+  assert.ok(!shown(file.submenu).some((item) => item.label === '检查更新…'));
+  /* 每种语言里它都叫得上名 */
+  for (const language of LANGUAGES) {
+    const said = shown(build(language, 'win32').find((item) => item.label === MENU_WORDS[language].help).submenu).map((item) => item.label);
+    assert.deepEqual(said, [MENU_WORDS[language].checkForUpdates], language);
   }
-  assert.ok(!labels(build('es', 'darwin', { packaged: true })).includes('Herramientas para desarrolladores'));
+  assert.ok(!shown(build('es', 'darwin', { packaged: true })).some((item) => /herramientas/i.test(item.label)), '打包版没有开发者工具');
 });

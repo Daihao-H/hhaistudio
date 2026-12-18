@@ -18,6 +18,9 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { stat } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
+import { readTranscript } from '../transcripts.mjs';
+import { spectral } from './spectral.mjs';
+import { rankDialogue } from './dialogue-search.mjs';
 import { detectCuts } from '../../../src/detect-cuts.mjs';
 import { clipKind } from '../../../src/film-doc.mjs';
 import { editProjectFilm, readProjectFilm } from '../film.mjs';
@@ -154,11 +157,26 @@ export async function cutsRoute(req, res, rest, deps = {}) {
   const method = req.method ?? 'GET';
   const tail = rest[0] === 'detect-cuts' ? rest.slice(1) : rest;
 
-  if (tail.length === 0 && method === 'POST') {
+  if (tail.length===1 && tail[0]==='dialogue' && method==='POST') {
+    const {query,lines} = /** @type {{query?:unknown,lines?:unknown}} */ (await readJson(req) ?? {});
+    if (typeof query!=='string' || !query.trim() || query.length>256 || !Array.isArray(lines)
+      || lines.length>128 || lines.some(line=>typeof line!=='string' || line.length>512)) {
+      throw new HttpError(400,'Invalid dialogue search',{code:'bad-request'});
+    }
+    const ctrl=new AbortController();
+    res.once('close',()=>{if(!res.writableEnded)ctrl.abort();});
+    const ranked=await rankDialogue(query,lines,ctrl.signal);
+    if (!ctrl.signal.aborted) return json(res,200,{ranked});
+    return;
+  }
+
+  const spectrum=tail.length===1 && tail[0]==='spectrum';
+  if ((tail.length === 0 || spectrum) && method === 'POST') {
     const body = /** @type {Record<string, any>} */ ((await readJson(req)) ?? {});
     /* the project's folder: given as a path (the contract) or asked for by the project's id (what the page has) */
     const projectId = asText(body.projectId);
     const project = projectId && deps.project ? await deps.project(projectId).catch(() => null) : null;
+    if(spectrum && !project?.path) throw new HttpError(404,'Missing project');
     const root = project?.path ? resolve(project.path) : resolve(asText(body.folder));
     const src = asText(body.src).split('#')[0].trim();
     if (!src) throw new HttpError(400, 'src: 选一个视频或声音片段。', { code: 'bad-request' });
@@ -168,6 +186,17 @@ export async function cutsRoute(req, res, rest, deps = {}) {
     const abs = readable(root, src);
     if (!(await stat(abs).catch(() => null))?.isFile()) {
       throw new HttpError(400, '这个片段不在项目里了。', { code: 'bad-request' });
+    }
+    if(spectrum){
+      const ctrl=new AbortController();
+      res.once('close',()=>{if(!res.writableEnded)ctrl.abort();});
+      try{
+        const buffer=await spectral(abs,body.start,body.duration,body.band,ctrl.signal);
+        if(!ctrl.signal.aborted) return json(res,200,{data:buffer.toString('base64')});
+      }catch(e){
+        if(!ctrl.signal.aborted) throw new HttpError(e instanceof RangeError?400:422,'Cannot process audio selection');
+      }
+      return;
     }
     const mode = asText(body.mode) || 'shots';
     /* the part of the file to listen to: from `start` on, at most MAX_SECONDS of it */
@@ -192,7 +221,13 @@ export async function cutsRoute(req, res, rest, deps = {}) {
     /* the window was filled to the cap: a long file has more beats later, and that is said, not hidden */
     const lastAt = found.cuts.reduce((far, one) => Math.max(far, one.at), 0);
     const truncated = timed && ((askedFor != null && askedFor > MAX_SECONDS) || (askedFor == null && lastAt >= span - CAP_MARGIN));
+    const transcript = body.includeTranscript === true
+      ? await readTranscript(root, src).catch(() => null) : null;
+    const stop = start + (timed ? span : askedFor ?? MAX_SECONDS);
+    const speech = transcript?.lines.filter(line => line.endMs > start*1000 && line.startMs < stop*1000)
+      .map(({startMs,endMs,text}) => ({startMs,endMs,text}));
     return json(res, 200, {
+      ...(speech ? {speech} : {}),
       taskId: createHash('sha1').update(`${abs}:${mode}:${started}`).digest('hex').slice(0, 12) || randomUUID().slice(0, 12),
       mode,
       cuts: kept,

@@ -64,6 +64,13 @@ A folder:
     (leave `volume` as it is — it is what a deleted curve falls back to),
     and the clip's fade still multiplies on top. It coexists with `speed` and `speedcurve`: its times follow the source,
     so trimming the clip keeps them right. Example: `volumecurve='[{"at":0,"gainDb":-12},{"at":1.5,"gainDb":0},{"at":4,"gainDb":0},{"at":5,"gainDb":-18}]'`.
+  - `pancurve` (video and sound): JSON points `[{at,value},…]` for a pan that travels inside one clip — a sound moving
+    from one side to the other, a voice panned away from a music bed. `at` is the same clock as `volumecurve`'s (source
+    seconds after the in point, at least two strictly increasing points from 0, at most 128, last before the out point),
+    and `value` is −1 (hard left) … 1 (hard right), 0 the centre. Between points it is a straight line, ends held; a point
+    may say `interp` with the same vocabulary as `volumecurve`. It is an equal-power pan (each side `cos`/`sin` of
+    `(pan + 1)·π/4`, the `panner`'s `pan` mode), and where present it replaces `panner`. Example:
+    `pancurve='[{"at":0,"value":-1},{"at":2,"value":0},{"at":4,"value":1}]'`.
   - `id`: a name, unique in the film; without it, the file's name.
   - `overrides`: the person's changes made in Studio. Keep them as they are.
   - `size` (page): the px a page without its own `width` and `height` is laid out at; without it, the stage's. Studio sets it when the frame changes shape. Keep it as it is; remove it only when you lay the page out again for the new frame.

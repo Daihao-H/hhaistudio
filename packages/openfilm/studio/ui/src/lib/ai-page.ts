@@ -152,10 +152,54 @@ export interface AIParamField {
 }
 
 /**
- * The parameters each kind of media asks for (C12): a picture wants a size and a count, a video wants a length
- * and a shape as well, a sound only a length.
+ * 超分的两张卡（图片超分 / 视频超分）：不吃提示词，吃带进来的源文件，参数是引擎、倍数、内核。
+ * @param {AIWorkflow | undefined} workflow
  */
-export function aiParamsFor(media: MediaKind): AIParamField[] {
+export function aiIsUpscale(workflow: AIWorkflow | undefined): boolean {
+  return Boolean(workflow && (workflow.category === 'image-upscale' || workflow.category === 'video-upscale'));
+}
+
+/** 下拉里写的名字 → 后端认的模型 id（写成好看的短名，别让人对着 relayvsr_int8 发愣） */
+export const AI_UPSCALE_MODEL_NAMES = ['Kandinsky SR 2.0', 'RelayVSR'] as const;
+export const AI_UPSCALE_SCALES = ['2×', '4×'] as const;
+
+/** 超分参数：引擎、倍数、内核（内核只有 Kandinsky 认，RelayVSR 会忽略） */
+const UPSCALE_FIELDS: AIParamField[] = [
+  { key: 'model', kind: 'select', labelKey: 'ai.input.upscaleModel', options: [...AI_UPSCALE_MODEL_NAMES] },
+  { key: 'scale', kind: 'select', labelKey: 'ai.input.upscaleScale', options: [...AI_UPSCALE_SCALES] },
+  { key: 'kernels', kind: 'select', labelKey: 'ai.input.upscaleKernels', options: ['exact', 'fast'] },
+];
+
+/**
+ * Ideogram 4.6 那张卡（category 'ideogram'）：比例、画质档、以及官方那两个开关。
+ * 它不吃「尺寸」——官方的尺寸就是比例 × 画质档（providers/local.mjs 的 spec 里写着）。
+ * @param {AIWorkflow | undefined} workflow
+ */
+export function aiIsIdeogram(workflow: AIWorkflow | undefined): boolean {
+  return workflow?.category === 'ideogram';
+}
+
+/** Ideogram 4.6 的参数：官方的五种比例、三档画质、Magic Prompt 与 Snapback（改图时才有意义） */
+const IDEOGRAM_FIELDS: AIParamField[] = [
+  { key: 'ratio', kind: 'select', labelKey: 'ai.input.ratio', options: ['1:1', '4:3', '3:4', '16:9', '9:16'] },
+  { key: 'quality', kind: 'select', labelKey: 'ai.input.quality', options: ['medium', 'low', 'high'] },
+  { key: 'magic', kind: 'select', labelKey: 'ai.input.magic', options: ['off', 'on'] },
+  { key: 'snapback', kind: 'select', labelKey: 'ai.input.snapback', options: ['off', 'on'] },
+  { key: 'seed', kind: 'number', labelKey: 'ai.input.seed' },
+];
+
+/** 开关的写法：下拉给的是 off/on，后端认布尔 */
+function aiOn(value: unknown): boolean {
+  return value === true || value === 'on' || value === 'true' || value === 1;
+}
+
+/**
+ * The parameters each kind of media asks for (C12): a picture wants a size and a count, a video wants a length
+ * and a shape as well, a sound only a length. An upscale card wants neither: its engine and its factor.
+ */
+export function aiParamsFor(media: MediaKind, workflow?: AIWorkflow): AIParamField[] {
+  if (aiIsUpscale(workflow)) return UPSCALE_FIELDS;
+  if (aiIsIdeogram(workflow)) return IDEOGRAM_FIELDS;
   if (media === 'video') return [
     { key: 'size', kind: 'select', labelKey: 'ai.input.size', options: ['480p', '720p', '1080p'] },
     { key: 'ratio', kind: 'select', labelKey: 'ai.input.ratio', options: ['16:9', '9:16', '1:1'] },
@@ -185,8 +229,22 @@ export function aiParamDefault(field: AIParamField): string | number {
 /** The parameters a card starts from: its own defaults first, then the tab's fields. */
 export function aiParamsOf(workflow: AIWorkflow | undefined, media: MediaKind): Record<string, unknown> {
   const out: Record<string, unknown> = {};
-  for (const field of aiParamsFor(media)) {
+  for (const field of aiParamsFor(media, workflow)) {
     const own = workflow?.defaults?.[field.key];
+    /* 超分卡片的默认值是后端口径（模型 id、数字倍数），下拉里显示的是短名 */
+    if (field.key === 'model' && typeof own === 'string') {
+      out[field.key] = own.startsWith('kandinsky') ? AI_UPSCALE_MODEL_NAMES[1] : AI_UPSCALE_MODEL_NAMES[0];
+      continue;
+    }
+    if (field.key === 'scale' && own !== undefined) {
+      out[field.key] = Number(own) === 4 ? AI_UPSCALE_SCALES[1] : AI_UPSCALE_SCALES[0];
+      continue;
+    }
+    /* 卡片默认值里 magic/snapback 是布尔，下拉的写法是 off/on */
+    if ((field.key === 'magic' || field.key === 'snapback') && typeof own === 'boolean') {
+      out[field.key] = own ? 'on' : 'off';
+      continue;
+    }
     out[field.key] = own === undefined ? aiParamDefault(field) : own;
   }
   return out;
@@ -194,12 +252,23 @@ export function aiParamsOf(workflow: AIWorkflow | undefined, media: MediaKind): 
 
 /**
  * What a run is made from (方案一 §2.3): the prompt, the parameters, and whatever the card's own defaults say
- * that the page did not set.
+ * that the page did not set. 超分的三样参数换回后端口径：模型 id、数字倍数。
  */
 export function aiInputsFor(workflow: AIWorkflow, params: Record<string, unknown>, prompt: string): Record<string, unknown> {
   const inputs: Record<string, unknown> = { prompt, ...params };
   for (const [key, value] of Object.entries(workflow.defaults ?? {})) {
     if (inputs[key] === undefined) inputs[key] = value;
+  }
+  if (aiIsUpscale(workflow)) {
+    const shown = String(inputs.model ?? '');
+    inputs.model = shown.startsWith('Kandinsky') ? 'kandinsky_sr2_int8' : 'relayvsr_int8';
+    inputs.scale = Math.round(Number(String(inputs.scale ?? '').replace(/[^0-9]/g, '')) || 2) === 4 ? 4 : 2;
+  }
+  /* Ideogram 4.6：下拉的 off/on 换回布尔，模型 id 固定写死（这张卡只会是它） */
+  if (aiIsIdeogram(workflow)) {
+    inputs.model = workflow.id;
+    inputs.magic = aiOn(inputs.magic);
+    inputs.snapback = aiOn(inputs.snapback);
   }
   return inputs;
 }

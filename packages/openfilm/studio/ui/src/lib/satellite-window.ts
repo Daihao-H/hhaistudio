@@ -1,5 +1,5 @@
 /**
- * Satellite windows (P3): the mixer, the scopes, the library and the timeline's keyframe editor can each live in a
+ * Satellite windows (P3): the mixer, the scopes and the timeline's keyframe editor can each live in a
  * window of its own. The window opens the same project page with `?scope=satellite&panel=…`; this reads that parameter
  * and asks the app (when it has windows of its own) to open or close one. In a browser there is no second window, and
  * nothing happens.

@@ -58,6 +58,17 @@ const KINDS: readonly ResourceKind[] = ['video', 'image', 'audio', 'mg', 'other'
 
 let liveResourceDrag: ResourceDragItem | null = null;
 
+/**
+ * What another window is told when a drag begins here (V3.5 C2). The app sets it: the panel in the window of its
+ * own sends what it carries to the window that owns the film.
+ */
+let carriedDrop: ((item: ResourceDragItem) => void) | null = null;
+
+/** Lets the app take what a drag of a card carries, to send it to another window. */
+export function onCarriedDrag(listener: ((item: ResourceDragItem) => void) | null): void {
+  carriedDrop = listener;
+}
+
 export function peekResourceDrag(): ResourceDragItem | null {
   return liveResourceDrag;
 }
@@ -89,6 +100,10 @@ export function setResourceDragData(
   if (!item) return;
   data.setData(RESOURCE_DRAG_TYPE, JSON.stringify(item));
   data.setData('text/plain', item.path);
+  /* V3.5 C2: the browser's own drag does not cross windows, so the panel in the window of its own hands what it
+     carries to the window that owns the film. The main window takes it and lets the timeline land it as any
+     other drop: the same row, the same time, one undo. */
+  carriedDrop?.(item);
 }
 
 /* ── the picture that follows the pointer ──
@@ -174,7 +189,11 @@ export function readResourceDragData(
   }
 }
 
-function normalizeResourceDragItem(value: unknown): ResourceDragItem | null {
+/**
+ * The payload read back from somewhere else (V3.5 C2: the panel in the window of its own sends what it carries to
+ * the window that owns the film). Anything of the wrong shape is refused, as a drag from outside is.
+ */
+export function normalizeResourceDragItem(value: unknown): ResourceDragItem | null {
   const item = value as Partial<ResourceDragItem> | null;
   if (!item || typeof item !== 'object' || typeof item.path !== 'string' || !item.path) return null;
   const num = (v: unknown): number | undefined => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : undefined);

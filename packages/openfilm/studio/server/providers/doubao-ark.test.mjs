@@ -311,3 +311,53 @@ test('the verb contract: choices, the video-url flag and project paths are enfor
   assert.equal(windowed['video-speed'], 1.25);
   await assert.rejects(checkArgs(root, 'seed-audio', { out: 'x', mode: 'translate', 'target-language': 'fr', video: 'assets/video/nope.mp4' }), /--video assets\/video\/nope.mp4 is not in the project/);
 });
+
+test('video-sfx: the prompt and the video go as text and reference_video, on Ark\'s own model and endpoint', async () => {
+  reset();
+  reply = () => [200, withAudio()];
+  const result = await ark.run('seed-audio', { out: 'sfx', mode: 'video-sfx', text: '照着画面出声', video: 'assets/video/clip.mp4', 'video-seconds': 5 }, ctx());
+  assert.equal(seen.filter((c) => c.url.pathname === GENERATION).length, 1, 'one synchronous call');
+  assert.equal(generation().url.pathname, '/api/v3/contents/generations', 'Ark\'s generation endpoint');
+  assert.equal(generation().headers.authorization, `Bearer ${KEY}`);
+  const body = payload();
+  assert.equal(body.model, 'doubao-seed-audio-1-5-261128', 'Seed Audio 1.5');
+  assert.deepEqual(body.content, [
+    { type: 'text', text: '照着画面出声' },
+    { type: 'video_url', video_url: { url: `${base}/artifact/uploaded-video` }, role: 'reference_video' },
+  ], 'the prompt first, the picture as the reference video');
+  assert.equal(body.audio_config, undefined, 'the speech dials are not sent for effects');
+  assert.equal(body.dubbing_config, undefined, 'not a dubbing run');
+  assert.equal(body.include, undefined, 'only the sound is wanted');
+  assert.deepEqual(result.files.map((f) => f.path), ['assets/audio/seed-audio/sfx.wav']);
+  assert.deepEqual(result.receipt.audios, [{ src: 'assets/audio/seed-audio/sfx.wav', dur: 2 }]);
+  assert.equal(result.receipt.mode, 'video-sfx');
+  assert.equal(result.index[0].mode, 'video-sfx');
+  assert.doesNotMatch(JSON.stringify(result.receipt), /ark-test-0123456789/, 'no key in the receipt');
+});
+
+test('video-sfx: a missing video, a missing prompt and a clip that is too long are refused before anything is submitted', async () => {
+  reset();
+  await assert.rejects(ark.run('seed-audio', { out: 'x', mode: 'video-sfx', text: 'hi' }, ctx()), /--video is required in video-sfx mode/);
+  await assert.rejects(ark.run('seed-audio', { out: 'x', mode: 'video-sfx', video: 'assets/video/clip.mp4', 'video-seconds': 5 }, ctx()), /--text is required in video-sfx mode/);
+  await assert.rejects(ark.run('seed-audio', { out: 'x', mode: 'video-sfx', text: 'hi', video: 'assets/video/clip.mp4', 'video-seconds': 400 }, ctx()), /from 4 to 360 seconds; this one is 400 s/);
+  await assert.rejects(ark.run('seed-audio', { out: 'x', mode: 'video-sfx', text: 'hi', video: 'assets/video/clip.mp4', 'video-seconds': 2 }, ctx()), /from 4 to 360 seconds; this one is 2 s/);
+  await assert.rejects(ark.run('seed-audio', { out: 'x', mode: 'video-sfx', text: '汉'.repeat(10001), video: 'assets/video/clip.mp4', 'video-seconds': 5 }, ctx()), /at most 10000/);
+  assert.equal(seen.length, 0, 'nothing was uploaded or submitted');
+});
+
+test('video-sfx: a public address is taken as given, and the other modes keep their own roles', () => {
+  const body = buildRequestBody({ mode: 'video-sfx', text: '出声' }, { videoUrl: 'https://public.example/clip.mp4' });
+  assert.deepEqual(body.content, [
+    { type: 'text', text: '出声' },
+    { type: 'video_url', video_url: { url: 'https://public.example/clip.mp4' }, role: 'reference_video' },
+  ]);
+  assert.throws(() => buildRequestBody({ mode: 'video-sfx', text: '出声' }), /--video is required in video-sfx mode/);
+  /* 配音与翻配还是它们自己的样子：dubbing_video 不许混进音效这条路 */
+  assert.deepEqual(buildRequestBody({ mode: 'translate', 'target-language': 'fr' }, { videoUrl: 'https://x/v' }).content, [
+    { type: 'video_url', video_url: { url: 'https://x/v' }, role: 'dubbing_video' },
+  ]);
+  assert.deepEqual(buildRequestBody({ mode: 'dub', text: 'hi' }, { videoUrl: 'https://x/v' }).content, [
+    { type: 'text', text: 'hi' },
+    { type: 'video_url', video_url: { url: 'https://x/v' }, role: 'reference_video' },
+  ]);
+});

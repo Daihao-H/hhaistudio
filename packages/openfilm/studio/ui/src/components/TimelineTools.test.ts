@@ -57,7 +57,8 @@ test('every clip-body press is dispatched by the authorization matrix, with no s
   assert.match(timeline, /toolGesture\(mode, 'clip-body'\)/);
   assert.match(timeline, /if \(gesture === null \|\| gesture === 'pan' \|\| gesture === 'text' \|\| gesture === 'shape'\) return;/);
   assert.match(timeline, /if \(gesture !== 'move'\) return;/);
-  assert.match(timeline, /if \(\(e\.metaKey \|\| e\.ctrlKey\) && gesture === 'move'\)/);
+  /* ⌘/Ctrl and ⇧ alike ask gestureOnPress: ⇧ is the disc, ⌘/Ctrl the old add-or-take-away */
+  assert.match(timeline, /if \(\(e\.metaKey \|\| e\.ctrlKey \|\| e\.shiftKey\) && gesture === 'move'\)/);
   const clipPress = between(timeline, "const gesture = toolGesture(mode, 'clip-body')", 'onContextMenu={(e) => {');
   const track = between(clipPress, "if (gesture === 'track-select')", "if (gesture === 'ripple-trim')");
   assert.match(track, /trackRangeAt\(/);
@@ -83,7 +84,7 @@ test('the slip gesture is wired from the press to a planEdges slip and one undo 
 });
 
 test('the hand tool pans the scroller with a left press and captures the pointer', () => {
-  const pan = between(timeline, 'const startHandPan = React.useCallback', '/**\n   * A right press dragged');
+  const pan = between(timeline, 'const startHandPan = React.useCallback', '/**\n   * A middle press dragged');
   assert.match(pan, /e\.button !== 0 \|\| mode !== 'hand'/);
   assert.match(pan, /el\.setPointerCapture\(pointerId\)/);
   assert.match(pan, /el\.scrollLeft = Math\.max\(0, Math\.min\(/);

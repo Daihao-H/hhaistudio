@@ -1,0 +1,195 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<title>框选录制区域</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: transparent; }
+  body { font: 13px/1.4 "Segoe UI", "Microsoft YaHei", system-ui, sans-serif; color: #f4f5f7; cursor: crosshair; user-select: none; }
+
+  /* 整块压暗，选中区用巨大的外发光“挖”出来：比四个 div 拼接稳，缩放/跨屏都不会有缝 */
+  #shade { position: fixed; inset: 0; background: rgba(8, 10, 14, 0.46); }
+  body[data-phase="selected"] #shade { background: rgba(8, 10, 14, 0.42); }
+  /* 选中框用自己的阴影压暗外面：这时整块压暗要去掉，否则框外会暗两遍 */
+  body[data-holed="yes"] #shade { display: none; }
+
+  #hole {
+    position: fixed; display: none; pointer-events: none;
+    border: 1px solid rgba(255, 255, 255, 0.95);
+    box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.55), 0 0 0 9999px rgba(8, 10, 14, 0.46);
+    background: transparent;
+  }
+  #hole::after {
+    content: ''; position: absolute; inset: -1px; box-shadow: 0 0 18px rgba(96, 165, 250, 0.55) inset;
+  }
+  /* 三分线：让对齐有依据，不遮内容 */
+  #hole .thirds { position: absolute; inset: 0; opacity: 0.35; pointer-events: none; }
+  #hole .thirds i { position: absolute; background: rgba(255,255,255,.55); }
+  #hole .thirds i.v { top: 0; bottom: 0; width: 1px; }
+  #hole .thirds i.h { left: 0; right: 0; height: 1px; }
+
+  #size {
+    position: fixed; display: none; padding: 3px 7px; border-radius: 4px;
+    background: rgba(17, 20, 26, 0.92); border: 1px solid rgba(255,255,255,.18);
+    font-variant-numeric: tabular-nums; white-space: nowrap; pointer-events: none;
+  }
+
+  #hint {
+    position: fixed; left: 50%; bottom: 28px; transform: translateX(-50%);
+    display: flex; gap: 10px; align-items: center; padding: 8px 14px; border-radius: 999px;
+    background: rgba(17, 20, 26, 0.92); border: 1px solid rgba(255,255,255,.16);
+    box-shadow: 0 8px 26px rgba(0,0,0,.35); pointer-events: none; white-space: nowrap;
+  }
+  #hint b { color: #93c5fd; font-weight: 600; }
+  #hint .sep { width: 1px; height: 14px; background: rgba(255,255,255,.16); }
+  #hint .go { color: #86efac; }
+
+  #cross { position: fixed; inset: 0; display: none; pointer-events: none; }
+  #cross i { position: absolute; background: rgba(255,255,255,.28); }
+  #cross i.v { top: 0; bottom: 0; width: 1px; }
+  #cross i.h { left: 0; right: 0; height: 1px; }
+
+  body[data-phase="selected"] { cursor: default; }
+  body[data-phase="selected"] #cross { display: none; }
+</style>
+</head>
+<body data-phase="idle">
+  <div id="shade"></div>
+  <div id="cross"><i class="v"></i><i class="h"></i></div>
+  <div id="hole"><div class="thirds"></div></div>
+  <div id="size"></div>
+  <div id="hint">
+    <span>拖动框出要录的区域</span>
+    <span class="sep"></span>
+    <span><b>Shift</b> 正方形</span>
+    <span><b>Alt</b> 从中心</span>
+    <span class="sep"></span>
+    <span class="go">松开后 <b>Enter</b> 开始 · <b>Esc</b> 取消</span>
+  </div>
+
+<script>
+(() => {
+  const api = window.regionPicker;
+  const q = new URLSearchParams(location.search);
+  const origin = { x: Number(q.get('x') || 0), y: Number(q.get('y') || 0) };
+  const many = Number(q.get('many') || 1);
+
+  const body = document.body;
+  const hole = document.getElementById('hole');
+  const size = document.getElementById('size');
+  const cross = document.getElementById('cross');
+  const crossV = cross.querySelector('i.v');
+  const crossH = cross.querySelector('i.h');
+  const thirds = hole.querySelector('.thirds');
+  for (const at of [33.333, 66.666]) {
+    const v = document.createElement('i'); v.className = 'v'; v.style.left = at + '%'; thirds.appendChild(v);
+    const h = document.createElement('i'); h.className = 'h'; h.style.top = at + '%'; thirds.appendChild(h);
+  }
+
+  let phase = 'idle';
+  let rect = null;   // 全局 DIP
+  let spans = 1;
+
+  /** 全局 DIP → 本窗口坐标，裁到自己这块屏里画 */
+  const local = (r) => ({
+    x: r.x - origin.x,
+    y: r.y - origin.y,
+    w: r.w,
+    h: r.h,
+  });
+
+  function paint() {
+    body.dataset.phase = phase;
+    body.dataset.holed = rect && rect.w >= 1 && rect.h >= 1 ? 'yes' : 'no';
+    if (!rect || rect.w < 1 || rect.h < 1) {
+      hole.style.display = 'none';
+      size.style.display = 'none';
+      return;
+    }
+    const at = local(rect);
+    hole.style.display = phase === 'dragging' || phase === 'selected' ? 'block' : 'none';
+    hole.style.left = at.x + 'px';
+    hole.style.top = at.y + 'px';
+    hole.style.width = at.w + 'px';
+    hole.style.height = at.h + 'px';
+
+    /* 尺寸贴着框的右下角；框太靠边就翻到里面 */
+    const label = Math.round(rect.w) + ' × ' + Math.round(rect.h) + (spans > 1 ? ' · 跨 ' + spans + ' 块屏' : '');
+    size.textContent = label;
+    size.style.display = 'block';
+    const below = at.y + at.h + 8;
+    const y = below + 22 < window.innerHeight ? below : Math.max(4, at.y - 26);
+    const x = Math.min(Math.max(4, at.x), window.innerWidth - 150);
+    size.style.left = x + 'px';
+    size.style.top = y + 'px';
+  }
+
+  api.onState((state) => {
+    phase = state.phase || 'idle';
+    rect = state.rect || null;
+    spans = Number(state.spans || 1);
+    paint();
+  });
+
+  let down = false;
+  const keys = (e) => ({ shift: e.shiftKey, alt: e.altKey });
+
+  window.addEventListener('mousedown', (e) => {
+    if (e.button !== 0) { api.cancel(); return; }
+    if (phase === 'selected') {
+      /* 已选好时再按一下：从这里重新框 */
+      phase = 'dragging';
+    }
+    down = true;
+    api.down(e.clientX, e.clientY, keys(e));
+  });
+
+  window.addEventListener('mousemove', (e) => {
+    /* 十字线：没在拖的时候也显示，方便找像素 */
+    const inside = e.clientY > 0 && e.clientY < window.innerHeight && e.clientX > 0 && e.clientX < window.innerWidth;
+    cross.style.display = inside && !down ? 'block' : 'none';
+    crossV.style.left = e.clientX + 'px';
+    crossH.style.top = e.clientY + 'px';
+    if (!down) return;
+    api.move(e.clientX, e.clientY, { ...keys(e), force: false });
+  });
+
+  window.addEventListener('mouseup', (e) => {
+    if (!down) return;
+    down = false;
+    api.up(e.clientX, e.clientY, keys(e));
+  });
+
+  window.addEventListener('contextmenu', (e) => { e.preventDefault(); api.cancel(); });
+
+  window.addEventListener('dblclick', () => {
+    if (phase === 'selected') api.confirm();
+  });
+
+  window.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') { e.preventDefault(); api.cancel(); return; }
+    if (e.key === 'Enter') { e.preventDefault(); api.confirm(); return; }
+    if (phase !== 'selected') return;
+    const big = e.shiftKey;
+    if (e.key === 'ArrowLeft') { e.preventDefault(); api.nudge('left', null, big); }
+    else if (e.key === 'ArrowRight') { e.preventDefault(); api.nudge('right', null, big); }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); api.nudge(null, 'up', big); }
+    else if (e.key === 'ArrowDown') { e.preventDefault(); api.nudge(null, 'down', big); }
+  });
+
+  /* 多屏时提示一句，让人知道可以拖过去 */
+  if (many > 1) {
+    const hint = document.getElementById('hint');
+    const tip = document.createElement('span');
+    tip.className = 'sep';
+    hint.appendChild(tip);
+    const words = document.createElement('span');
+    words.textContent = '可跨屏拖动';
+    hint.appendChild(words);
+  }
+})();
+</script>
+</body>
+</html>

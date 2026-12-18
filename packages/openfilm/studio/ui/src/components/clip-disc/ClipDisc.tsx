@@ -4,8 +4,8 @@
  *
  * It is a *view of lib/clip-commands* and nothing more: the ids, the order, what is shown for an audio clip or a still,
  * and what each one calls all come from there, which is what keeps the disc and the right-click menu from drifting.
- * An audio clip carries the audio-node toolbar's actions as sectors too (SPEC §2–§5), so it draws eleven; Delete stays
- * red and last, and the numbers 1–9 follow what is drawn.
+ * An audio clip — and a video clip too — carries the audio-node toolbar's actions as sectors (SPEC §2–§5), so it
+ * draws eleven or twelve; Delete stays red and last, and the numbers 1–9 follow what is drawn.
  *
  * Three behaviours that are not obvious:
  *   · **A press outside closes it, and a press inside is not "outside"** — the panel is portalled with the disc, and a
@@ -36,8 +36,8 @@ const R_IN = 40;
 const LABEL_R = 70;
 const SIZE = R_OUT * 2 + 16;
 const GAP_DEG = 1.6;
-/** An audio clip's eleven sectors pack twice as tight as six: the disc grows a ring and the labels one step
-    smaller, or the labels run into each other (a video keeps the original size). */
+/** More than six sectors pack twice as tight: the disc grows a ring and the labels one step smaller, or the
+    labels run into each other (a short disc keeps the original size). */
 const R_OUT_AUDIO = 124;
 const LABEL_R_AUDIO = 96;
 const SIZE_AUDIO = R_OUT_AUDIO * 2 + 16;
@@ -230,8 +230,8 @@ export function ClipDisc({ at, resolve, anchorKey, blocks, clicked, locked, tran
     return () => window.removeEventListener('pointerdown', down, true);
   }, []);
 
-  /* an audio clip draws twice the sectors of a video: the disc grows a ring and the labels one step smaller,
-     so eleven labels keep their air where six had plenty */
+  /* a crowded disc (twelve sectors) grows a ring and the labels one step smaller, so every label keeps its air
+     where six had plenty */
   const crowded = sectors.length > 6;
   const rOut = crowded ? R_OUT_AUDIO : R_OUT;
   const labelR = crowded ? LABEL_R_AUDIO : LABEL_R;

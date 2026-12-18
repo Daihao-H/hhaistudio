@@ -26,7 +26,7 @@ export type TemplatePreviewState = 'failed' | null;
 export function LibraryTrial({ item, frame = null, target, onLetGo, onTemplateState, onDownloadFailed }: {
   item: LibraryItem;
   frame?: string | null;
-  target: HTMLDivElement | null;
+  target: HTMLDivElement;
   onLetGo: () => void;
   onTemplateState: (id: string, state: TemplatePreviewState) => void;
   onDownloadFailed: () => void;
@@ -35,12 +35,10 @@ export function LibraryTrial({ item, frame = null, target, onLetGo, onTemplateSt
   if (item.kind === 'group') return <TemplateTrial item={item} target={target} onLetGo={onLetGo} onState={onTemplateState} onFailed={onDownloadFailed} />;
   const name = nameOf(item.name, lang);
   return <>
-    <PictureTrial item={item} frame={frame} onLetGo={onLetGo} />
-    {target ? createPortal(
-      <div className={`${PANE_BAR} px-3`} data-library-picture-bar="">
+    {createPortal(<PictureTrial item={item} frame={frame} onLetGo={onLetGo} />, target)}
+      <div data-asset-preview-control="" className={`${PANE_BAR} px-3`} data-library-picture-bar="">
         <span className="truncate text-[12px] text-[var(--text)]" title={name}>{name}</span>
-      </div>, target,
-    ) : null}
+      </div>
   </>;
 }
 
@@ -104,7 +102,7 @@ const clock = (s: number) => { const n = Math.max(0, Math.floor(s)); return `${S
 
 /** A template plays over the film while its transport replaces the one beneath the viewer. */
 function TemplateTrial({ item, target, onLetGo, onState, onFailed }: {
-  item: LibraryItem; target: HTMLDivElement | null;
+  item: LibraryItem; target: HTMLDivElement;
   onLetGo: () => void;
   onState: (id: string, state: TemplatePreviewState) => void;
   onFailed: () => void;
@@ -142,7 +140,7 @@ function TemplateTrial({ item, target, onLetGo, onState, onFailed }: {
     if (failed) v.load();
     void v.play().catch((error) => { if (wanted.current && error?.name !== 'AbortError') { setLoading(false); setFailed(true); } });
   };
-  useAssetPlaybackKey(Boolean(target), toggle);
+  useAssetPlaybackKey(true, toggle);
   React.useEffect(() => {
     onState(item.id, failed ? 'failed' : null);
   }, [item.id, failed, onState]);
@@ -153,7 +151,7 @@ function TemplateTrial({ item, target, onLetGo, onState, onFailed }: {
   const name = nameOf(item.name, lang);
   const label = t(failed ? 'assetDrawer.previewRetry' : playing || loading ? 'assetDrawer.pause' : 'assetDrawer.play');
   return (<>
-    <div data-library-trial="" data-template-trial={item.id} className="absolute inset-0 z-[6] grid cursor-default grid-cols-1 grid-rows-1 place-items-center overflow-hidden bg-black"
+    {createPortal(<div data-library-trial="" data-template-trial={item.id} className="absolute inset-0 z-[6] grid cursor-default grid-cols-1 grid-rows-1 place-items-center overflow-hidden bg-black"
       onPointerDown={(e) => { e.stopPropagation(); onLetGo(); }}>
       <video
         ref={video}
@@ -180,9 +178,8 @@ function TemplateTrial({ item, target, onLetGo, onState, onFailed }: {
         }}
         className="block max-h-full max-w-full object-contain"
       />
-    </div>
-    {target ? createPortal(
-      <div data-template-trial-bar="" className={`${PANE_BAR} gap-2 px-2 text-[11px] tabular-nums text-[var(--text)]`}>
+    </div>, target)}
+      <div data-asset-preview-control="" data-template-trial-bar="" className={`${PANE_BAR} gap-2 px-2 text-[11px] tabular-nums text-[var(--text)]`}>
         <button type="button" data-template-trial-play={playing ? 'playing' : 'paused'} title={label} aria-label={label}
           onMouseDown={(e) => e.preventDefault()} onClick={toggle} className={PANE_BTN}>
           {failed ? <RotateCw size={PANE_ICON} />
@@ -202,7 +199,6 @@ function TemplateTrial({ item, target, onLetGo, onState, onFailed }: {
           className="h-1 min-w-0 flex-1 cursor-pointer accent-[var(--accent)] disabled:opacity-40"
         />
         <span className="shrink-0 text-[var(--text-faint)]">{clock(length)}</span>
-      </div>, target,
-    ) : null}
+      </div>
   </>);
 }

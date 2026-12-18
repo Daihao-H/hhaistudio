@@ -1,6 +1,6 @@
 /**
  * 导出队列面板（Deliver 页）：本项目在这台机器上的导出，进行中、已完成与失败的都在这里；
- * 查看进度、取消、打开/定位产物。失败的一项可以从这里重新发起（打开导出中心）。
+ * 查看进度、取消、打开/定位产物。失败的一项可以从这里按原设置重新发起。
  * 数据来源与顶栏 ExportTray 相同（studio/server/exports.mjs 的 /exports 与项目事件流），不改导出契约。
  */
 import * as React from 'react';
@@ -9,7 +9,7 @@ import { Ban, Check, CircleAlert, FolderOpen, Play, Plus } from 'lucide-react';
 import { projectEvents } from '@/api';
 import { useT } from '@/i18n';
 import {
-  basenameOf, cancelExport, formatBytes, jobIsActive, listExports, openExport, revealExport, type ExportJob,
+  basenameOf, retryExport, cancelExport, formatBytes, jobIsActive, listExports, openExport, revealExport, type ExportJob,
 } from '@/lib/export-jobs';
 
 const ROW = 'border-b border-[var(--border)] px-3 py-2.5 last:border-b-0';
@@ -49,6 +49,14 @@ export function ExportQueuePanel({ projectId, onExport }: { projectId: string; o
   };
   const fileAction = (run: Promise<void>) => { void run.catch(() => {}); };
 
+  const [retryError, setRetryError] = React.useState('');
+  const retry = async (id:string) => {
+    setAsked(s=>new Set(s).add(id));
+    setRetryError('');
+    try { merge([await retryExport(projectId,id)]); }
+    catch(e) { setRetryError(e instanceof Error ? e.message : t('exportQueue.failed')); }
+    finally { setAsked(s=>{const next=new Set(s);next.delete(id);return next;}); }
+  };
   const active = jobs.filter(jobIsActive);
   return (
     <div className="flex h-full min-h-0 flex-col" data-export-queue-panel="">
@@ -64,6 +72,7 @@ export function ExportQueuePanel({ projectId, onExport }: { projectId: string; o
           </button>
         ) : null}
       </div>
+      {retryError && <p role="alert" className="px-3 text-xs text-[var(--err)]">{retryError}</p>}
       {jobs.length ? (
         <ul className="min-h-0 flex-1 overflow-y-auto">
           {jobs.map((job) => {
@@ -83,8 +92,8 @@ export function ExportQueuePanel({ projectId, onExport }: { projectId: string; o
                       <button type="button" title={t('exportQueue.open')} aria-label={t('exportQueue.open')} className={ACTION} onClick={() => fileAction(openExport(projectId, job.id))}><Play size={12.5} /></button>
                       <button type="button" title={t('exportQueue.reveal')} aria-label={t('exportQueue.reveal')} className={ACTION} onClick={() => fileAction(revealExport(projectId, job.id))}><FolderOpen size={12.5} /></button>
                     </span>
-                  ) : job.status === 'failed' && onExport ? (
-                    <button type="button" onClick={onExport} className="shrink-0 rounded-md px-1.5 py-0.5 text-[11px] text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)]">
+                  ) : job.status === 'failed' ? (
+                    <button type="button" disabled={asked.has(job.id)} onClick={()=>void retry(job.id)} className="shrink-0 rounded-md px-1.5 py-0.5 text-[11px] text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)]">
                       {t('exportQueue.retry')}
                     </button>
                   ) : null}
@@ -105,7 +114,7 @@ export function ExportQueuePanel({ projectId, onExport }: { projectId: string; o
                       job.bytes ? formatBytes(job.bytes) : ''].filter(Boolean).join(' · ')}
                   </p>
                 ) : job.status === 'failed' ? (
-                  <p className="mt-0.5 line-clamp-3 break-words text-[10.5px] leading-snug text-[var(--err)]">{job.error || t('exportQueue.failed')}</p>
+                  <p className="mt-0.5 line-clamp-3 break-words text-[10.5px] leading-snug text-[var(--err)]">{job.error==='EXPORT_INTERRUPTED' ? t('exportQueue.interrupted') : job.error || t('exportQueue.failed')}</p>
                 ) : (
                   <p className="mt-0.5 flex items-center gap-1 text-[10.5px] text-[var(--text-faint)]">
                     {job.status === 'cancelled' ? <Ban size={11} /> : <Check size={11} className="text-[var(--ok)]" />}

@@ -1440,7 +1440,7 @@ function FilmStageSelectImpl({
         || el?.closest('[role="listbox"]')
         || el?.closest('[data-popover-panel]')
         /* the timeline's keyframe graph floats in a panel of its own (a portal on the body): it is the timeline's */
-        || el?.closest('[data-keyframe-graph-panel]')
+        || el?.closest('[data-keyframe-graph-panel], [data-audio-node-drawer], [data-audio-node-popover]')
       ) return;
       if (el?.closest('[data-timeline]') && !multiRef.current && (!pickedRef.current?.element || pickedRef.current.element.kind === 'clip')) return;
       /* Layers owns its click selection, including the combination of clips and their layers. */

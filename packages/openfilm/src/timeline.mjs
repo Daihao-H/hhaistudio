@@ -993,19 +993,27 @@ function nearOf(kind, max, t, only, exact) {
   const off = (c) => (t < c.at ? c.at - t : t >= c.end ? t - c.end : 0);
   /* a sourced video is woken and rested as a page, and shares the pages' budget: a browser keeps only sixteen WebGL
      contexts, and a source page uses one as any other page does */
-  const all = clips.filter((c) => kind === 'page' ? (c.kind === 'page' || Boolean(c.sourceFrame)) : (c.kind === 'video' && !c.sourceFrame));
-  const wanted = all
-    .filter((c) => !c.hidden && !c.disabled && !c.missing && (only ? off(c) === 0 : t < c.at ? c.at - t <= WAKE_AHEAD : t - c.end <= WAKE_BEHIND))
-    .sort((a, b) => off(a) - off(b));
-  const on = wanted.filter((c) => off(c) === 0).length;
+  const wanted = [], awake = [];
+  let on = 0;
+  for (const c of clips) {
+    if (kind === 'page' ? c.kind !== 'page' && !c.sourceFrame : c.kind !== 'video' || c.sourceFrame) continue;
+    if (c.awake) awake.push(c);
+    if (c.hidden || c.disabled || c.missing) continue;
+    const distance = off(c);
+    if (distance === 0) on++;
+    else if (only || distance > (t < c.at ? WAKE_AHEAD : WAKE_BEHIND)) continue;
+    wanted.push(c);
+  }
+  wanted.sort((a,b) => off(a) - off(b));
   const keep = new Set(wanted.slice(0, Math.max(on, max)));
   for (const c of keep) wake(c, exact && kind === 'video' ? sourceAt(c.span, Math.min(Math.max(0, t - c.at), c.span.length), c.row) : null);
   /* the rest: videos far off rest, and the farthest while too many are awake (pages: only then, and never more than
      max, a scrub's included) */
   const most = only && kind === 'video' ? 2 * max : max;
-  const awake = all.filter((c) => c.awake && !keep.has(c)).sort((a, b) => off(b) - off(a));
-  let over = keep.size + awake.length - most;
-  for (const c of awake) {
+  const idle = awake.filter(c => !keep.has(c));
+  let over = keep.size + idle.length - most;
+  if (over > 0) idle.sort((a,b) => off(b) - off(a));
+  for (const c of idle) {
     /* one an edit is putting on screen (see cue) stays awake, wherever it is now */
     if (cueing.has(c)) continue;
     if ((kind === 'video' && !only && (c.hidden || c.disabled || off(c) > KEEP)) || over > 0) { rest(c); over--; }
@@ -1220,6 +1228,7 @@ function paintClip(c, preview = false) {
 function settle(c, row, track, ti) {
   const where = `clip "${row.id}" (${row.src})`;
   c.row = row;
+  c.parked = false;
   /* the clip's own attributes (its `data-*`, `aria-*` …): its scene (M5) is one of them, and the runtime paints the
      clip by it (see paintClip) */
   c.attrs = row.attrs;
@@ -1355,6 +1364,7 @@ function hear() {
           sounds.push({ clip: `${c.id}/${s.clip}`, src: s.src, at: c.at + (part.start - from), from: partFrom,
             to: partTo, volume: s.volume * c.volume, speed: (partTo - partFrom) / (part.stop - part.start), ...(fade[0] || fade[1] ? { fade } : {}),
             ...(fade[0] || fade[1] ? { curve } : {}), ...(volumeCurve ? { volumeCurve } : {}),
+            ...(s.panCurve?.length ? { panCurve: s.panCurve } : {}),
             ...(s.audioFx?.length ? { audioFx: s.audioFx } : {}), ...channelOf(s) });
         }
       }
@@ -1370,6 +1380,7 @@ function hear() {
       } : {}),
       ...(c.span.speedCurve ? { speedCurve: c.span.speedCurve } : {}),
       ...(c.row.volumeCurve?.length ? { volumeCurve: c.row.volumeCurve } : {}),
+      ...(c.row.panCurve?.length ? { panCurve: c.row.panCurve } : {}),
       ...(c.fade ? { fade: c.fade } : {}), ...(c.fadeCurve && (c.fadeCurve[0] || c.fadeCurve[1]) ? { curve: c.fadeCurve } : {}), ...(c.row.audioFx?.length ? { audioFx: c.row.audioFx } : {}), ...channelOf(c.row) });
   }
 }
@@ -1613,7 +1624,16 @@ async function draw(t, live, play = null) {
   footagePlay = playing ? { rate: play.rate, now: play.now, t } : null;
   try {
     drawCaptions(t);
-    await Promise.all(clips.map((c) => drawClip(c, t, live, playing ? play : null, turn, coming, going)));
+    // A settled offscreen clip needs no async task until its next cut or edit.
+    // Animated clips still follow the clock, and warm videos still need preroll.
+    const pending = [];
+    for (const c of clips) {
+      if (c.kind === 'sound') continue;
+      if (c.parked && !c.shown && !c.moves && !c.coming && !(c.kind === 'video' && c.awake)
+          && (t < c.at || t >= c.end || c.hidden || c.disabled || c.missing)) continue;
+      pending.push(drawClip(c,t,live,playing ? play : null,turn,coming,going));
+    }
+    await Promise.all(pending);
     if (playing) idleFootage(t);
   } finally {
     /* the film drawn: a render not playing now goes */
@@ -1635,6 +1655,8 @@ async function drawClip(c, t, live, play, turn, coming, going) {
   if (c.kind === 'video' && !c.sourceFrame) remapSource(c, false);
   const on = !c.hidden && !c.disabled && !c.missing && t >= c.at && t < c.end;
   c.shown = on;
+  // A deferred hide can be superseded by another draw. Keep checking it until hidden.
+  c.parked = !on && (!live || c.el.style.visibility !== 'visible');
   const appears = on && c.el.style.visibility !== 'visible';
   /* a sourced clip shows when its source page's frame is drawn, as a page does, not at its first state */
   if (live && appears && (c.kind === 'page' || c.sourceFrame)) { c.coming = turn; coming.push(c); }

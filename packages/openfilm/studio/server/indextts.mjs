@@ -19,7 +19,6 @@
  */
 import { execFile, spawn } from 'node:child_process';
 import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync } from 'node:fs';
-import { connect } from 'node:net';
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { HttpError, json, readJson } from './http.mjs';
@@ -181,20 +180,7 @@ async function live(timeoutMs = STATUS_TIMEOUT_MS) {
   }
 }
 
-/**
- * Whether something listens on a port: a service that is not IndexTTS would make the start fail otherwise.
- * @param {number} port @returns {Promise<boolean>}
- */
-function portOpen(port) {
-  return new Promise((done) => {
-    let settled = false;
-    const finish = (/** @type {boolean} */ open) => { if (settled) return; settled = true; socket.destroy(); done(open); };
-    const socket = connect({ host: '127.0.0.1', port });
-    socket.setTimeout(400, () => finish(false));
-    socket.once('connect', () => finish(true));
-    socket.once('error', () => finish(false));
-  });
-}
+import { portOpen } from './local-service-port.mjs';
 
 /**
  * The state of the service, as the page shows it.

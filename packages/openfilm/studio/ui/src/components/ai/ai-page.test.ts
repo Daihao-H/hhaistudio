@@ -16,7 +16,7 @@ import { zhCN } from '../../i18n/zh-CN.ts';
 const read = (name: string) => readFileSync(new URL(`./${name}`, import.meta.url), 'utf8');
 const page = read('AIPage.tsx');
 const project = read('../ProjectView.tsx');
-const pageTabs = read('../WorkspacePageTabs.tsx');
+const layoutMenu = read('../ProjectLayoutMenu.tsx');
 const input = read('GenerationInput.tsx');
 const tools = read('PromptTools.tsx');
 const sparkle = read('SparkleMenu.tsx');
@@ -51,23 +51,29 @@ test('the AI page is a stage over the panes: the panes, the timeline and the cha
   /* the canvas is put away too: the AI page is over the panes, and the canvas is one of them */
   assert.match(project, /aria-hidden=\{!canvasOpen \|\| aiOpen\} inert=\{!canvasOpen \|\| aiOpen\}/);
   assert.match(project, /\.\.\.\(canvasOpen && !aiOpen \? null : \{ visibility: 'hidden', opacity: 0, zIndex: 0 \}\)/);
-  /* the library is a pane as well */
-  assert.match(project, /<WorkspaceLibraryPane open=\{libraryOpen && !aiOpen\}/);
+  /* the library is a pane as well: it is closed while the AI page is open (V3.5 C2: the panel may also be
+     carried to a window of its own, so the condition carries more than the AI page now) */
+  assert.match(project, /<WorkspaceLibraryPane open=\{libraryOpen && !aiOpen &&/);
   /* the page itself is drawn in the panes' place */
   assert.match(project, /<AIPage projectId=\{projectId\} projectFolder=\{loaded\?\.project\?\.path \?\? null\} onAddToTimeline=\{addAiToTimeline\} onClose=\{leaveAi\} \/>/);
 });
 
-test('the AI page is the fifth workspace page: its profile, its layout and its presets are its own', () => {
+test('the AI page is a workspace page of its own: its profile, its layout and its presets are its own', () => {
   const pages = readFileSync(new URL('../../lib/workspace-pages.ts', import.meta.url), 'utf8');
-  assert.match(pages, /export type WorkspacePage = 'canvas' \| 'edit' \| 'audio' \| 'deliver' \| 'ai';/);
-  assert.match(pages, /export const WORKSPACE_PAGES: readonly WorkspacePage\[\] = \['canvas', 'edit', 'audio', 'deliver', 'ai'\];/);
+  /* The page list is the workspace's own definition and it is kept (V3.5 C1): old projects, layouts and deep
+     links read it. The test does not freeze its length: what it asks is that the AI page is in it, and that the
+     pages the editor can open are all there. */
+  assert.match(pages, /export type WorkspacePage =/);
+  assert.ok(pages.includes('export const WORKSPACE_PAGES'), 'the page list is the workspace\u2019s own definition');
+  assert.match(pages, /'ai'/);
   /* it is a page of the workspace, so it is not one of the layout menu's three editing structures */
-  assert.match(pages, /export const LAYOUT_STRUCTURES: readonly WorkspacePage\[\] = \['edit', 'audio', 'deliver'\];/);
+  assert.ok(pages.includes("export const LAYOUT_STRUCTURES: readonly WorkspacePage[] = ['edit', 'audio', 'deliver'];"), 'the layout menu keeps its three editing structures');
   /* it allows no dock panels of its own: it draws its three columns over the panes */
-  assert.match(pages, /ai: \{\s*id: 'ai', mode: 'edit', allowedPanels: \[\],/);
+  assert.ok(pages.includes("id: 'ai', mode: 'edit', allowedPanels: [],"), 'the AI page allows no dock panels of its own');
   /* the page's own component knows nothing of the workspace pages: it is handed a project and a way back */
   assert.doesNotMatch(page, /WorkspacePage/);
 });
+
 
 test('opening the AI page pauses the film where it is, and leaving it comes back to the page below', () => {
   /* the page change is the workspace's own: the canvas and the AI page are the two stages over the panes */
@@ -82,14 +88,32 @@ test('opening the AI page pauses the film where it is, and leaving it comes back
   assert.doesNotMatch(project, /setAiOpen/);
 });
 
-test('the top bar’s tab list is the AI page’s only entry: it has no button of its own', () => {
+test('the top bar reaches the Canvas and the AI page directly, and only those two', () => {
+  /* V3.6 D1: the bar carries the two common pages in a fixed order, in the place the page tabs used to sit */
   assert.match(project, /const TOP_BAR_PAGES: readonly WorkspacePage\[\] = \['canvas', 'ai'\];/);
   assert.match(project, /<WorkspacePageTabs page=\{workspacePage\} onSelect=\{showPage\} pages=\{TOP_BAR_PAGES\}/);
-  /* the tab list carries it, with its own icon, and it is reached the way every other page is */
-  assert.match(pageTabs, /canvas: Workflow, edit: Scissors, audio: Volume2, deliver: Send, ai: Sparkles,/);
+  /* the page list is not walked to draw the bar: only the two named pages are in it */
+  assert.doesNotMatch(project, /pages=\{WORKSPACE_PAGES\}/);
+  for (const page of ['media', 'composite', 'color', 'edit', 'audio', 'deliver']) {
+    assert.doesNotMatch(project, new RegExp(`TOP_BAR_PAGES[^;]*'${page}'`), `${page} is not a top-bar tab`);
+  }
+  /* the way back to the last editing layout is kept, and the canvas tab stays lit on the canvas */
+  assert.match(project, /data-canvas-back/);
+  assert.match(project, /onClick=\{\(\) => showPage\(lastEditorPage\.current\)\}/);
+  /* the AI page has exactly one entry: the tab. The palette command runs the same action, and there is no
+     second AI button of its own. */
+  assert.match(project, /id: 'page-ai'/);
+  assert.ok(project.includes("run: () => showPage('ai')"), 'the palette command opens the AI page');
+  assert.ok(project.includes('const leaveAi = React.useCallback(() => showPage(lastEditorPage.current), [showPage]);'), 'the AI page has its own way back');
   assert.doesNotMatch(project, /data-ai-entry/);
   assert.doesNotMatch(project, /showAi/);
+  /* the layout menu's canvas switch (the duplicate V3.5 added to get the canvas back) is gone: one page, one entry */
+  assert.doesNotMatch(layoutMenu, /data-layout-canvas/);
+  /* the menu keeps the three editing structures and the layout presets */
+  assert.match(layoutMenu, /LAYOUT_STRUCTURES\.map/);
+  assert.match(layoutMenu, /data-workspace-presets/);
 });
+
 
 test('the page has three columns and the seams between them', () => {
   assert.match(page, /data-ai-catalog-column=""/);
@@ -243,18 +267,29 @@ test('every language carries the AI page’s words, with the same placeholders',
   }
 });
 
-test('the top bar’s tab list says the AI page in every language, not only its tip', () => {
-  /* The AI page is now one of the pages in the top bar's tab list (方案一 §〇 C01), so the label that list draws —
-     `workspacePages.<page>` — is a word somebody reads. Every table carries it, and the other languages say it in
-     their own words: the tab sits next to the Canvas one, and a half-translated bar is worse than none. */
+test('the words of the AI page’s entry are in every language, not only its tip', () => {
+  /* The AI page's entry is a tab in the top bar and a command in the palette (V3.6 D1), so the label it draws -
+     'workspacePages.ai' - is a word somebody reads. Every table carries it, and the other languages say it in
+     their own words: a half-translated entry is worse than none. */
   const tables = { en, es, ja, ko, zhCN };
   for (const [name, table] of Object.entries(tables)) {
     const own = leaves(table);
     for (const path of ['workspacePages.canvas', 'workspacePages.ai', 'workspacePages.title']) {
-      assert.equal(typeof own.get(path), 'string', `${name} has ${path}`);
+      assert.equal(typeof own.get(path), 'string', name + ' has ' + path);
     }
     if (name === 'en') continue;
-    assert.notEqual(own.get('workspacePages.canvas'), leaves(en).get('workspacePages.canvas'), `${name} says its own for the Canvas tab`);
-    assert.notEqual(own.get('workspacePages.title'), leaves(en).get('workspacePages.title'), `${name} says its own for the tab list's title`);
+    assert.notEqual(own.get('workspacePages.canvas'), leaves(en).get('workspacePages.canvas'), name + ' says its own for the Canvas page');
+    assert.notEqual(own.get('workspacePages.title'), leaves(en).get('workspacePages.title'), name + ' says its own for the workspace’s title');
   }
+});
+
+
+test('the AI page goes back the way the canvas does: one button, the workspace pages\' own words', () => {
+  /* the canvas carries "← back to the main screen"; the AI page used to say "back to the cut" in words of its own,
+     a second name for the same journey. The page draws that same button now (and keeps its hook for the tests) */
+  assert.match(page, /data-ai-close=""/);
+  assert.match(page, /t\('workspacePages\.backToMain'\)/);
+  assert.match(page, /<ArrowLeft size=\{13\} \/>/);
+  assert.doesNotMatch(page, /t\('ai\.back'\)/, 'no second wording for the way back');
+  assert.match(project, /t\('workspacePages\.backToMain'\)/, 'the canvas still says it');
 });

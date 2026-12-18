@@ -23,6 +23,42 @@ export const RECORD_SIZE_PRESETS: ReadonlyArray<{ w: number; h: number }> = [
   { w: 1280, h: 720 },
 ];
 
+/** 屏幕模式到底会录下什么：所有屏的并集（Worker 不给 region 时录的就是整块虚拟桌面，实测 5120×1440）。 */
+export interface RecordScope {
+  /** how many screens are laid out */
+  count: number;
+  /** the whole desktop they make up, in the recorder's pixels */
+  w: number;
+  h: number;
+  /** wider or taller than the recorder takes (8K): said before the person presses start */
+  over: boolean;
+}
+
+/**
+ * The picture "屏幕" mode records: the union of every screen, which is what the worker captures when no area is named
+ * (measured on this machine: two 2560×1440 screens give one 5120×1440 file). `displays` are as the panel lists them —
+ * already in the recorder's pixels, each with where it starts.
+ */
+export function scopeOf(displays: ReadonlyArray<{ x: number; y: number; width: number; height: number }> | null): RecordScope | null {
+  if (!displays || !displays.length) return null;
+  let left = Infinity;
+  let top = Infinity;
+  let right = -Infinity;
+  let bottom = -Infinity;
+  for (const one of displays) {
+    if (!one) continue;
+    left = Math.min(left, one.x);
+    top = Math.min(top, one.y);
+    right = Math.max(right, one.x + one.width);
+    bottom = Math.max(bottom, one.y + one.height);
+  }
+  if (!Number.isFinite(left) || !Number.isFinite(right)) return null;
+  const w = Math.round(right - left);
+  const h = Math.round(bottom - top);
+  if (w <= 0 || h <= 0) return null;
+  return { count: displays.length, w, h, over: w > RECORD_REGION_MAX || h > RECORD_REGION_MAX };
+}
+
 /** Why a region typed in by hand cannot be used: not a number, too small, too large, or off the screen. */
 export type RegionProblem = 'number' | 'small' | 'large' | 'outside';
 
@@ -137,6 +173,63 @@ export function regionFromShot(
 export function elapsedLabel(seconds: number): string {
   const total = Math.max(0, Math.floor(seconds));
   return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')}`;
+}
+
+/**
+ * 录前设置：只有实测能被录制程序认下的那几项。
+ *
+ * 帧率（15/24/30/60）会写进文件头；倒计时与光标开关也认。**码率与分辨率不认**——Worker 在录制阶段按原始画质
+ * 落盘，`exportOpts` 里的 baseBitrateMbps / resolution 不改变它（实测 3 Mbps 的请求录出来仍是 8 Mbps、全分辨率），
+ * 所以这里不摆一个改了也没用的滑块，码率留给导出时决定。
+ */
+export interface RecordSettings {
+  fps: 15 | 24 | 30 | 60;
+  countdown: number;
+  microphone: boolean;
+  cursor: boolean;
+  systemAudio: boolean;
+  /** 录完把麦克风降噪（app 的 ffmpeg 做，不是 Worker） */
+  denoise: boolean;
+  /** 录完在右下角烧上软件名（同上） */
+  watermark: boolean;
+  /** 摄像头画中画：设备名（`cameras()` 里的一个）；空串就是不录 */
+  camera: string;
+}
+
+/** 设置存在这里：换工程也在，重启也在。 */
+export const RECORD_SETTINGS_KEY = 'hhai.record.settings';
+/** 第一次打开时的默认值：30 fps、3 秒倒计时、不录麦克风、录光标、录系统声、不降噪、不烧水印、不叠人像。 */
+export const RECORD_SETTINGS_DEFAULT: RecordSettings = { fps: 30, countdown: 3, microphone: false, cursor: true, systemAudio: true, denoise: false, watermark: false, camera: '' };
+/** 倒计时能选的三档（0 就是立刻开始）。 */
+export const RECORD_COUNTDOWNS: ReadonlyArray<number> = [0, 3, 5];
+/** 帧率能选的档。 */
+export const RECORD_FPS_CHOICES: ReadonlyArray<RecordSettings['fps']> = [15, 24, 30, 60];
+
+/** 存下来的东西可能是上一版、也可能被手改过：能认的认，认不出的回默认，绝不让一个坏值把录制起不来。 */
+export function parseRecordSettings(raw: unknown): RecordSettings {
+  const asked = raw && typeof raw === 'object' ? raw as Record<string, unknown> : {};
+  const fps = RECORD_FPS_CHOICES.find((one) => one === asked.fps) ?? RECORD_SETTINGS_DEFAULT.fps;
+  const countdown = RECORD_COUNTDOWNS.find((one) => one === asked.countdown) ?? RECORD_SETTINGS_DEFAULT.countdown;
+  const flag = (name: keyof RecordSettings) => (typeof asked[name] === 'boolean' ? asked[name] as boolean : RECORD_SETTINGS_DEFAULT[name] as boolean);
+  const camera = typeof asked.camera === 'string' ? asked.camera.trim() : RECORD_SETTINGS_DEFAULT.camera;
+  return { fps, countdown, microphone: flag('microphone'), cursor: flag('cursor'), systemAudio: flag('systemAudio'), denoise: flag('denoise'), watermark: flag('watermark'), camera };
+}
+
+/** 读回上一次的设置（没有、坏了、浏览器环境读不了，都给默认值）。 */
+export function readRecordSettings(storage: Pick<Storage, 'getItem'> | null = typeof localStorage === 'undefined' ? null : localStorage): RecordSettings {
+  if (!storage) return { ...RECORD_SETTINGS_DEFAULT };
+  try {
+    const raw = storage.getItem(RECORD_SETTINGS_KEY);
+    return parseRecordSettings(raw ? JSON.parse(raw) : null);
+  } catch {
+    return { ...RECORD_SETTINGS_DEFAULT };
+  }
+}
+
+/** 记住这次的设置：写失败（隐私模式、配额满）不算错，录制照常。 */
+export function writeRecordSettings(settings: RecordSettings, storage: Pick<Storage, 'setItem'> | null = typeof localStorage === 'undefined' ? null : localStorage): void {
+  if (!storage) return;
+  try { storage.setItem(RECORD_SETTINGS_KEY, JSON.stringify(parseRecordSettings(settings))); } catch { /* 记不住就记不住 */ }
 }
 
 /** Where the recorder's panel goes, and how tall it may be before it scrolls, in the page's own pixels. */

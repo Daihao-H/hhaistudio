@@ -114,7 +114,7 @@ async function loadWave(url: string): Promise<Wave | null> {
 }
 
 export function BlockWaveform({
-  url, width, height, color, clipColor = color, volume = 1, inMs = 0, durMs, visiblePx, sourceAt, sourceKey = '', live = false, fadeInMs = 0, fadeOutMs = 0, fadeColor,
+  url, width, height, color, clipColor = color, volume = 1, inMs = 0, durMs, visiblePx, sourceAt, sourceKey = '', live = false, fadeInMs = 0, fadeOutMs = 0,
 }: {
   url: string;
   width: number;
@@ -152,8 +152,6 @@ export function BlockWaveform({
   /** Its fades (ms from either end of the block, in the columns' time base): the waveform fades there. */
   fadeInMs?: number;
   fadeOutMs?: number;
-  /** The fade curve's color; may be a CSS variable, as `color`. */
-  fadeColor?: string;
 }): React.ReactElement | null {
   const ref = React.useRef<HTMLCanvasElement | null>(null);
   const [loaded, setLoaded] = React.useState(() => ({ url, wave: CACHE.get(url) ?? null }));
@@ -228,8 +226,7 @@ export function BlockWaveform({
         ctx.fillStyle = colorOf(el, clipColor, theme);
         ctx.fill(clipped);
       }
-      /* its fades: the sound thins to silence at each end, and the gain itself is drawn over it — the same two
-         straight ramps the player schedules, so what is seen is what is heard */
+      /* Fade the waveform itself. The clip curve owns the line. */
       if (width > 0 && durMs > 0 && (fadeInMs > 0 || fadeOutMs > 0)) {
         const perMs = width / durMs;
         const inPx = Math.max(0, Math.min(width, fadeInMs * perMs));
@@ -245,22 +242,13 @@ export function BlockWaveform({
         ctx.fillStyle = gradient;
         ctx.fillRect(0, 0, drawW, height);
         ctx.globalCompositeOperation = 'source-over';
-        ctx.beginPath();
-        ctx.moveTo(-from, height);
-        ctx.lineTo(-from + inPx, 0.5);
-        ctx.lineTo(width - from - outPx, 0.5);
-        ctx.lineTo(width - from, height);
-        ctx.strokeStyle = colorOf(el, fadeColor ?? color, theme);
-        ctx.lineWidth = 1;
-        ctx.globalAlpha = 0.9;
-        ctx.stroke();
-        ctx.globalAlpha = 1;
+
       }
     };
     /* live (a trim in hand): drawn at once, so the waveform keeps up with the pointer; else a burst waits for its end */
     const timer = window.setTimeout(() => drawSoon(el, draw), live || repaint ? 0 : (performance.now() - drawnAt.current < BURST_MS ? BURST_MS : 0));
     return () => { window.clearTimeout(timer); waiting.delete(el); };
-  }, [wave, width, height, color, clipColor, volume, inMs, durMs, from, sliceW, shape, theme, sourceAt, sourceKey, live, fadeInMs, fadeOutMs, fadeColor]);
+  }, [wave, width, height, color, clipColor, volume, inMs, durMs, from, sliceW, shape, theme, sourceAt, sourceKey, live, fadeInMs, fadeOutMs]);
 
   if (!wave?.peaks.length || sliceW <= 0) return null;
   return (

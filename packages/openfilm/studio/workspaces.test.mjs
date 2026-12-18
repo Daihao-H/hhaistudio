@@ -154,7 +154,7 @@ test('dragging the chat edge with its library open keeps the library and active 
   });
 });
 
-async function beginEdit(page) { await openLayout(page); await menu(page).getByRole('button',{name:'Edit layout',exact:true}).click(); await editor(page).waitFor(); }
+async function beginEdit(page) { await openLayout(page); await menu(page).locator('[data-layout-edit]').click(); await editor(page).waitFor(); }
 async function dragPanel(page, source, target, edge) {
   const grip=editor(page).locator(`[data-layout-panel=${source}]`);
   const from=await rect(grip),to=await rect(editor(page).locator(`[data-layout-panel=${target}]`));
@@ -170,8 +170,9 @@ test('normal panels have no new library header and every preset stays in the cur
   await withWorkspace(async page=>{
     assert.equal(await editor(page).count(),0);
     const layout=await openLayout(page);
-    await layout.getByText('Edit layouts',{exact:true}).waitFor();
-    assert.equal(await layout.getByRole('button',{name:'Canvas',exact:true}).count(),0);
+    await layout.locator('[data-layout-page="edit"]').waitFor();
+    await layout.locator('[data-workspace-preset]').first().waitFor();
+    assert.equal(await layout.locator('[data-layout-page="canvas"]').count(),0,'canvas is not one of the layout structures in the menu');
     assert.equal(await layout.getByRole('switch').count(),0);
     for(const preset of ['library','focus','standard']) {
       await layout.locator(`[data-layout-preset="${preset}"]`).click();
@@ -179,17 +180,17 @@ test('normal panels have no new library header and every preset stays in the cur
       assert.equal(await editor(page).count(),0);
       if(preset==='library') {
         assert.equal(await library(page).isVisible(),true);
-        assert.equal(await library(page).getByRole('button',{name:'Dock left',exact:true}).count(),0);
+        assert.equal(await library(page).getByRole('button',{name:/Dock left|停靠左侧/}).count(),0);
         const nav=await rect(library(page).locator('[data-studio-library] nav').first());
         assert.ok(nav.y-(await rect(library(page))).y<3,'original category navigation starts at the top');
       }
     }
     await closeLayout(page);await showPage(page,'canvas');
     await page.waitForFunction(()=>document.querySelector('[data-studio-canvas]')?.dataset.canvasReady==='1');
-    await openLayout(page);await layout.getByText('Canvas layouts',{exact:true}).waitFor();
+    await openLayout(page);await page.locator('[data-workspace-page="canvas"]').waitFor();
     assert.deepEqual(
-      await layout.locator('[data-layout-preset]').evaluateAll((els) => els.map((el) => el.textContent?.trim())),
-      ['Default','Library','Focus'],
+      await layout.locator('[data-layout-preset]').evaluateAll((els) => els.map((el) => el.getAttribute('data-layout-preset'))),
+      ['standard','library','focus'],
       'the canvas layout group offers only the canvas presets; the seven workspace presets stay in their own group',
     );
     for(const preset of ['library','focus','standard']){
@@ -215,7 +216,7 @@ test('export progress stays in the title bar as the workspace changes', { timeou
 
     await beginEdit(page);
     await dragPanel(page, 'chat', 'viewer', 'right');
-    await editor(page).getByRole('button', { name: 'Done', exact: true }).click();
+    await editor(page).locator('[data-layout-done]').click();
     for (const mode of ['edit', 'canvas']) {
       await currentPage(page, mode).waitFor();
       await badge.click();
@@ -223,7 +224,7 @@ test('export progress stays in the title bar as the workspace changes', { timeou
       const card = await rect(queue), anchor = await rect(badge);
       assert.ok(card.y >= anchor.y + anchor.height && card.y < 60);
       assert.ok(card.x >= 12 && card.x + card.width <= page.viewportSize().width - 12);
-      assert.equal(await queue.getByRole('button', { name: 'Cancel' }).evaluate(el => {
+      assert.equal(await queue.locator('[data-export-cancel]').evaluate(el => {
         const r = el.getBoundingClientRect();
         return el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
       }), true, 'the chat pane cannot cover the export actions');
@@ -247,22 +248,22 @@ test('edit mode moves real panels into nested splits, supports undo and cancel, 
     await dragPanel(page,'timeline','viewer','left');
     const timeline=await rect(page.locator('[data-workspace-timeline]')),view=await rect(page.locator('[data-viewer-pane]'));
     assert.ok(timeline.x<view.x);assert.equal(timeline.y,view.y);assert.equal(timeline.height,view.height);
-    await editor(page).getByRole('switch',{name:'Library inside chat'}).click();
+    await editor(page).locator('[data-layout-integration]').getByRole('switch').click();
     await editor(page).locator('[data-layout-palette=library]').click();
     await dragPanel(page,'library','viewer','bottom');
     assert.equal(await library(page).isVisible(),true);
     assert.equal(await editor(page).locator('[data-layout-palette=library]').getAttribute('aria-pressed'),'true');
-    await editor(page).getByRole('button',{name:'Hide Inspector',exact:true}).click();
+    await editor(page).locator('[data-layout-panel="inspector"] [data-layout-control]').click();
     assert.equal(await page.locator('[data-workspace-inspector]').count(),0);
-    await editor(page).getByRole('button',{name:'Undo layout change'}).click();
+    await editor(page).locator('[data-layout-undo]').click();
     assert.equal(await page.locator('[data-workspace-inspector]').count(),1);
     await page.keyboard.press('Meta+z');
     assert.equal(await library(page).isVisible(),true,'undoing movement keeps visibility');
     await page.keyboard.press('Meta+z');
     assert.equal(await library(page).isVisible(),false);
-    await editor(page).getByRole('button',{name:'Redo layout change'}).click();
+    await editor(page).locator('[data-layout-redo]').click();
     assert.equal(await library(page).isVisible(),true);
-    await editor(page).getByRole('button',{name:'Redo layout change'}).click();
+    await editor(page).locator('[data-layout-redo]').click();
     /* the edit tree now ends in a hidden scopes split, so the seam that resizes chat is the vertical one at its edge,
        not necessarily the root path */
     const chat=page.locator('#test-chat'), beforeChat=await rect(chat);
@@ -283,7 +284,7 @@ test('edit mode moves real panels into nested splits, supports undo and cancel, 
     await page.mouse.up();
     assert.deepEqual(await profile(page),before,'draft changes never reach persisted profiles');
     await shot(page,'workspace-editor-redesign.png');
-    await editor(page).getByRole('button',{name:'Cancel',exact:true}).click();
+    await editor(page).locator('[data-layout-cancel]').click();
     assert.equal(await editor(page).count(),0);assert.equal(await library(page).isVisible(),false);
     assert.deepEqual(await rect(page.locator('[data-viewer-pane]')),viewer);
     assert.deepEqual(await profile(page),before);
@@ -300,12 +301,12 @@ test('edit mode moves real panels into nested splits, supports undo and cancel, 
 test('finished layouts move chat and all panel boundaries, persist and restore independently for edit and canvas', { timeout:60_000 },async()=>{
   await withWorkspace(async page=>{
     await beginEdit(page);
-    await editor(page).getByRole('button',{name:'Move Chat',exact:true}).press('ArrowDown');
-    await editor(page).getByRole('switch',{name:'Library inside chat'}).click();
+    await editor(page).locator('[data-layout-move="chat"]').press('ArrowDown');
+    await editor(page).locator('[data-layout-integration]').getByRole('switch').click();
     await editor(page).locator('[data-layout-palette=library]').click();
     await editor(page).locator('[data-layout-palette=layers]').click();
     await dragPanel(page,'layers','inspector','top');
-    await editor(page).getByRole('button',{name:'Done',exact:true}).click();
+    await editor(page).locator('[data-layout-done]').click();
     assert.equal(await editor(page).count(),0);
     const chat=await rect(page.locator('#test-chat'));
     assert.equal(chat.x,0);assert.equal(chat.width,1800);assert.equal(chat.y+chat.height,1100);
@@ -322,10 +323,10 @@ test('finished layouts move chat and all panel boundaries, persist and restore i
     assert.equal((await profile(page,'canvas')).tree,null);
     await beginEdit(page);
     assert.equal(await editor(page).locator('[data-layout-palette]').count(),2);
-    await editor(page).getByRole('switch',{name:'Library inside chat'}).click();
+    await editor(page).locator('[data-layout-integration]').getByRole('switch').click();
     await editor(page).locator('[data-layout-palette=library]').click();
-    await editor(page).getByRole('button',{name:'Move Library',exact:true}).press('ArrowUp');
-    await editor(page).getByRole('button',{name:'Done',exact:true}).click();
+    await editor(page).locator('[data-layout-move="library"]').press('ArrowUp');
+    await editor(page).locator('[data-layout-done]').click();
     const canvas=await profile(page,'canvas',{hasTree:true});assert.ok(canvas.tree);
     assert.equal((await rect(library(page))).y,32);
     assert.equal((await rect(library(page))).width,1800);
@@ -351,17 +352,17 @@ test('finished layouts move chat and all panel boundaries, persist and restore i
 test('named layouts keep full split trees through updates, rename, undo deletion, import and export', { timeout:60_000 },async()=>{
   await withWorkspace(async page=>{
     await beginEdit(page);await dragPanel(page,'timeline','viewer','left');
-    await editor(page).getByRole('button',{name:'Done',exact:true}).click();
+    await editor(page).locator('[data-layout-done]').click();
     const layout=await openLayout(page);
-    await layout.getByRole('button',{name:'Save current layout',exact:true}).click();
-    await layout.getByRole('textbox',{name:'Layout name'}).fill('My edit');await layout.getByRole('button',{name:'Save',exact:true}).click();
+    await layout.locator('[data-layout-save-current]').click();
+    await layout.locator('[data-layout-name-input]').fill('My edit');await layout.locator('[data-layout-name-save]').click();
     assert.equal(await layout.getByRole('button',{name:'My edit',exact:true}).getAttribute('aria-pressed'),'true');
-    await layout.getByRole('button',{name:'Options for My edit'}).click();await layout.getByRole('button',{name:'Rename',exact:true}).click();
-    await layout.getByRole('textbox',{name:'Layout name'}).fill('Cutting');await layout.getByRole('button',{name:'Save',exact:true}).click();
-    const download=page.waitForEvent('download');await layout.getByRole('button',{name:'Export',exact:true}).click();const exported=await download;
-    await layout.getByRole('button',{name:'Options for Cutting'}).click();await layout.getByRole('button',{name:'Delete',exact:true}).click();
-    await layout.getByRole('button',{name:'Undo delete',exact:true}).click();
-    await layout.getByRole('button',{name:'Focus',exact:true}).click();await layout.getByRole('button',{name:'Cutting',exact:true}).click();
+    await layout.locator('[data-layout-saved-more]').click();await layout.locator('[data-layout-saved-rename]').click();
+    await layout.locator('[data-layout-name-input]').fill('Cutting');await layout.locator('[data-layout-name-save]').click();
+    const download=page.waitForEvent('download');await layout.locator('[data-layout-export]').click();const exported=await download;
+    await layout.locator('[data-layout-saved-more]').click();await layout.locator('[data-layout-saved-remove]').click();
+    await layout.locator('[data-layout-undo-delete]').click();
+    await layout.locator('[data-layout-preset="focus"]').click();await layout.getByRole('button',{name:'Cutting',exact:true}).click();
     assert.equal(await layout.getByRole('button',{name:'Cutting',exact:true}).getAttribute('aria-pressed'),'true');
     await layout.locator('input[type=file]').setInputFiles(await exported.path());
     assert.equal(await layout.getByRole('button',{name:'Cutting',exact:true}).count(),1);
@@ -376,10 +377,10 @@ test('library placement is a reversible separate switch and visibility never cha
     for(const mode of ['edit','canvas']){
       if(mode==='canvas'){await showPage(page,'canvas');await page.waitForFunction(()=>document.querySelector('[data-studio-canvas]')?.dataset.canvasReady==='1');}
       await beginEdit(page);
-      const visibility=editor(page).locator('[data-layout-palette=library]'),inside=editor(page).getByRole('switch',{name:'Library inside chat'});
+      const visibility=editor(page).locator('[data-layout-palette=library]'),inside=editor(page).locator('[data-layout-integration]').getByRole('switch');
       assert.equal(await inside.getAttribute('aria-checked'),'true');
       assert.equal(await editor(page).locator('[data-layout-palette] .lucide-grip-vertical').count(),0,'visibility controls are not drag handles');
-      const row=await rect(editor(page).locator('[data-layout-integration]')),chips=await rect(editor(page).locator('[aria-label="Visible panels"]'));
+      const row=await rect(editor(page).locator('[data-layout-integration]')),chips=await rect(editor(page).locator('[data-layout-palette-list]'));
       assert.ok(row.y>=chips.y+chips.height,'placement occupies its own row');
       await visibility.click();assert.equal(await library(page).isVisible(),true);assert.equal(await visibility.getAttribute('aria-pressed'),'true');
       assert.equal(await inside.getAttribute('aria-checked'),'true');
@@ -396,10 +397,10 @@ test('library placement is a reversible separate switch and visibility never cha
         await inside.click();assert.equal(await inside.getAttribute('aria-checked'),'false');
         assert.deepEqual(await rect(library(page)),outside,'turning placement off restores the independent slot');
       }
-      await editor(page).getByRole('button',{name:'Done',exact:true}).click();
+      await editor(page).locator('[data-layout-done]').click();
       assert.equal((await profile(page,mode,{libraryDock:'left'})).libraryDock,'left');
-      await beginEdit(page);assert.equal(await editor(page).getByRole('switch',{name:'Library inside chat'}).getAttribute('aria-checked'),'false');
-      await editor(page).getByRole('button',{name:'Done',exact:true}).click();
+      await beginEdit(page);assert.equal(await editor(page).locator('[data-layout-integration]').getByRole('switch').getAttribute('aria-checked'),'false');
+      await editor(page).locator('[data-layout-done]').click();
     }
   });
 });
@@ -429,4 +430,27 @@ test('preset thumbnail panel bounds match actual panels at the current window si
       }
     }
   },{hasChat});
+});
+
+test('layout controls expose stable Chinese accessible names', {timeout:45_000}, async()=>{
+  await withWorkspace(async page=>{
+    await page.evaluate(()=>localStorage.setItem('openfilm.language','zh-CN'));
+    await page.reload();
+    await currentPage(page,'edit').waitFor();
+    const trigger=page.locator('[data-layout-trigger]');
+    assert.equal(await trigger.getAttribute('aria-label'),'布局');
+    await trigger.click();
+    const layout=menu(page);
+    await layout.waitFor();
+    assert.equal(await layout.getAttribute('aria-label'),'布局');
+    assert.equal((await layout.locator('[data-layout-edit]').innerText()).trim(),'编辑布局');
+    assert.equal(await layout.locator('[data-layout-preset="standard"]').getAttribute('aria-label'),'默认');
+    assert.equal(await layout.locator('[data-layout-preset="library"]').getAttribute('aria-label'),'素材浏览');
+    assert.equal(await layout.locator('[data-layout-preset="focus"]').getAttribute('aria-label'),'专注模式');
+    assert.deepEqual(
+      await layout.locator('[data-layout-page]').evaluateAll(els=>els.map(el=>el.textContent?.trim())),
+      ['剪辑','音频','交付'],
+    );
+    assert.equal(await page.evaluate(()=>document.documentElement.lang),'zh-CN');
+  });
 });

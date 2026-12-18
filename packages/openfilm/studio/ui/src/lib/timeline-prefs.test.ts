@@ -92,6 +92,10 @@ test('a clip shows one curve at a time, and each clip remembers its own choice',
   assert.deepEqual(readTimelinePrefs().clipCurveChannels, { 'clip-b': 'timeRemap' }, 'one slot per clip, never two lines');
   writeClipCurveChannel('clip-b', 'opacity');
   assert.deepEqual(readTimelinePrefs().clipCurveChannels, { 'clip-b': 'opacity' }, 'and back again');
+
+  /* a pan is a slot too, drawn as a flat line the hand moves (film.html holds one balance, no keyframes) */
+  writeClipCurveChannel('clip-b', 'balance');
+  assert.deepEqual(readTimelinePrefs().clipCurveChannels, { 'clip-b': 'balance' }, 'the pan takes the slot');
 });
 
 test('the per-clip curve choice is kept in this machine’s storage, never in the film', () => {

@@ -13,12 +13,13 @@
 import React from 'react';
 import { ArrowLeft, AudioWaveform, Captions, ChevronRight, Cpu, ExternalLink, Image as ImageIcon, Mic, Music, RefreshCw, Scissors, Users } from 'lucide-react';
 import { useT } from '@/i18n';
-import { api, type AceMusicStatus, type BreezeStatus, type IndexTtsStatus, type MossDownloadJob, type MossRuntimeState, type MossStatus } from '@/api';
+import { api, type AceMusicStatus, type BreezeStatus, type IndexTtsStatus, type MossDep, type MossDepsJob, type MossDepsState, type MossDownloadJob, type MossRuntimeState, type MossStatus } from '@/api';
 import { FOLDER_KINDS, LOCAL_KINDS, sizeText, useLocalModelFolders, type FolderActionResult, type FolderKind, type LocalKind, type LocalModel, type LocalModelsHook } from '@/lib/local-models';
 import { useProviders } from '@/lib/providers';
 import { safeExternalUrl } from '@/lib/upstream-links';
 import { Card } from './ProvidersSection';
 import { SettingsButton, SettingsSwitch, settingsError } from './ui';
+import { LibraryImport } from './LibraryImport';
 import { ModelFolderSection } from './ModelFolderSection';
 
 const KIND_ICON: Record<LocalKind, React.ComponentType<{ size?: number; strokeWidth?: number; className?: string }>> = {
@@ -391,16 +392,17 @@ function MossRow() {
   const [status, setStatus] = React.useState<MossStatus | null>(null);
   const [problem, setProblem] = React.useState<string | null>(null);
   const [busy, setBusy] = React.useState<'start' | 'stop' | 'folder' | 'weights' | 'port' | null>(null);
-  /* 热加载与空闲释放（studio/server/prefs.mjs，moss.mjs 的 scheduleIdleRelease）：开关是全局偏好，不是这一台 ide 的 */
+  /* 热加载与空闲释放（studio/server/prefs.mjs，gpu-lease.mjs）：开关是全局偏好，不是这一台 ide 的。
+     勾上＝留着模型（releaseAfterJob 'idle'，空闲到下面那个时间再卸）；不勾＝每轮生成完立刻卸（'always'，默认）。 */
   const [warm, setWarm] = React.useState<{ keep: boolean; idleMs: number } | null>(null);
   React.useEffect(() => {
     void api.prefs().then((p) => setWarm({
-      keep: p.mossKeepWarm !== false,
+      keep: p.releaseAfterJob ? p.releaseAfterJob !== 'always' : p.mossKeepWarm !== false,
       idleMs: typeof p.mossIdleReleaseMs === 'number' ? p.mossIdleReleaseMs : 15 * 60 * 1000,
     })).catch(() => { /* 读不到就按默认显示，不挡这一行 */ });
   }, []);
-  const saveWarm = async (patch: { mossKeepWarm?: boolean; mossIdleReleaseMs?: number }) => {
-    setWarm((w) => (w ? { keep: patch.mossKeepWarm ?? w.keep, idleMs: patch.mossIdleReleaseMs ?? w.idleMs } : w));
+  const saveWarm = async (patch: { releaseAfterJob?: 'always' | 'idle' | 'never'; mossIdleReleaseMs?: number }) => {
+    setWarm((w) => (w ? { keep: (patch.releaseAfterJob ?? (w.keep ? 'idle' : 'always')) !== 'always', idleMs: patch.mossIdleReleaseMs ?? w.idleMs } : w));
     try { await api.setPrefs(patch); }
     catch (e) { setProblem(e instanceof Error && e.message ? e.message : String(e)); }
   };
@@ -467,6 +469,30 @@ function MossRow() {
   };
   const stopInstall = async () => {
     try { setRuntime(await api.mossRuntimeCancel()); }
+    catch (e) { setProblem(e instanceof Error && e.message ? e.message : String(e)); }
+  };
+
+  /* 运行时的 Python 依赖（onnxruntime-gpu 等）：缺就点一下装；国内镜像优先，随包 wheel 兜底
+     （src/local-python-deps.mjs）。装的时候每秒读一次，pip 的最后一行也显示出来 */
+  const [deps, setDeps] = React.useState<MossDepsState | null>(null);
+  const readDeps = React.useCallback(async () => {
+    try { setDeps(await api.mossDeps()); }
+    catch (e) { setProblem(e instanceof Error && e.message ? e.message : String(e)); }
+  }, []);
+  const depsJob: MossDepsJob | null = deps?.job ?? null;
+  React.useEffect(() => { if (status?.configured) void readDeps(); }, [status?.configured, readDeps]);
+  React.useEffect(() => {
+    if (depsJob?.state !== 'running') return;
+    const timer = window.setTimeout(() => void readDeps(), 1000);
+    return () => window.clearTimeout(timer);
+  }, [depsJob, readDeps]);
+  const installDependency = async (id: string) => {
+    setProblem(null);
+    try { setDeps(await api.mossDepsInstall(id)); }
+    catch (e) { setProblem(e instanceof Error && e.message ? e.message : String(e)); }
+  };
+  const stopDepInstall = async () => {
+    try { setDeps(await api.mossDepsCancel()); }
     catch (e) { setProblem(e instanceof Error && e.message ? e.message : String(e)); }
   };
   const start = async () => {
@@ -552,6 +578,9 @@ function MossRow() {
                 <div className="text-[12px] text-[var(--text)]">{t('settings.local.moss.runtime.need')}</div>
                 <div>{t('settings.local.moss.runtime.size').replace('{version}', status.runtime.version).replace('{download}', sizeText(status.runtime.bytes))}</div>
                 <div className="min-w-0 truncate">{t('settings.local.moss.runtime.target').replace('{path}', status.runtime.target)}</div>
+                {runtime?.sources?.length ? (
+                  <div className="min-w-0 truncate">{t('settings.local.moss.runtime.lines').replace('{list}', runtime.sources.map((one) => one.label).join(' → '))}</div>
+                ) : null}
                 {runtimeBusy && runtimeJob ? (
                   <div className="flex flex-wrap items-center gap-2">
                     {runtimeJob.phase === 'downloading' ? (
@@ -599,17 +628,55 @@ function MossRow() {
                 </div>
               );
             })}
+            {/* 运行依赖：装完运行时就该看到这一行；缺才给按钮，装的过程显示试到第几条线路 */}
+            {deps ? (
+              <div className="mt-1 flex flex-col gap-1 rounded-md bg-[var(--bg-field)] px-2.5 py-2">
+                <div className="text-[12px] text-[var(--text)]">{t('settings.local.moss.deps.title')}</div>
+                {deps.deps.map((one: MossDep) => {
+                  const runningDep = depsJob?.state === 'running' && depsJob.dep === one.id;
+                  const cuda = one.providers.includes('CUDAExecutionProvider');
+                  const dot = one.installed
+                    ? (cuda ? 'h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--ok)]' : 'h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--accent)]')
+                    : 'h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--err)]';
+                  return (
+                    <div key={one.id} className="flex min-w-0 items-center gap-2">
+                      <span className={dot} />
+                      <span className="shrink-0">{one.label}</span>
+                      {runningDep ? (
+                        <>
+                          <span className="min-w-0 truncate">{t('settings.local.moss.deps.running')
+                            .replace('{n}', String(depsJob?.attempt ?? 0))
+                            .replace('{total}', String(depsJob?.attempts ?? 0))
+                            .replace('{mirror}', depsJob?.mirror ?? '')}</span>
+                          <button type="button" onClick={() => void stopDepInstall()} className="shrink-0 text-[var(--text-muted)] transition hover:text-[var(--text)]">{t('settings.local.moss.cancel')}</button>
+                        </>
+                      ) : one.installed ? (
+                        <span className="min-w-0 truncate">{cuda
+                          ? t('settings.local.moss.deps.installed').replace('{version}', one.version ?? '?')
+                          : t('settings.local.moss.deps.installedNoCuda').replace('{version}', one.version ?? '?')}</span>
+                      ) : (
+                        <SettingsButton onClick={() => void installDependency(one.id)} disabled={busy !== null}>{t('settings.local.moss.deps.install')}</SettingsButton>
+                      )}
+                    </div>
+                  );
+                })}
+                <div className="text-[11.5px] text-[var(--text-faint)]">{t('settings.local.moss.deps.lines').replace('{list}', deps.mirrors.map((m) => m.label).join(' → '))}</div>
+                {deps.wheels.count ? <div className="text-[11.5px] text-[var(--text-faint)]">{t('settings.local.moss.deps.wheels').replace('{n}', String(deps.wheels.count))}</div> : null}
+                {depsJob?.state === 'failed' || depsJob?.state === 'cancelled' ? <div className="min-w-0 truncate text-[var(--err)]">{depsJob?.message}</div> : null}
+              </div>
+            ) : null}
           </div>
         ) : null}
         {warm ? (
           <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-[12px] text-[var(--text-faint)]">
             <label className="flex items-center gap-1.5" title={t('settings.local.moss.keepWarmHint')}>
-              <input type="checkbox" checked={warm.keep} onChange={(e) => void saveWarm({ mossKeepWarm: e.target.checked })} />
+              <input type="checkbox" checked={warm.keep} onChange={(e) => void saveWarm({ releaseAfterJob: e.target.checked ? 'idle' : 'always' })} />
               <span>{t('settings.local.moss.keepWarm')}</span>
             </label>
             <label className="flex items-center gap-1.5">
               <span>{t('settings.local.moss.idleRelease')}</span>
               <select value={String(warm.idleMs)} onChange={(e) => void saveWarm({ mossIdleReleaseMs: Number(e.target.value) })}
+                disabled={!warm.keep}
                 className="rounded bg-[var(--bg-field)] px-1.5 py-0.5 text-[12px] text-[var(--text)]">
                 {[0, 5, 10, 15, 30, 60].map((m) => (
                   <option key={m} value={String(m * 60 * 1000)}>
@@ -708,6 +775,7 @@ export function LocalModelsDialog({ hook, onClose }: { hook: LocalModelsHook; on
       </div>
       <p className="mt-5 text-[14.5px] leading-relaxed text-[var(--text-muted)]">{t('settings.local.intro')}</p>
 
+      <LibraryImport onRefresh={async () => { await Promise.all([folders.refreshAll(), hook.refresh(), providers.reload()]); }} />
       {FOLDER_KINDS.map((kind) => {
         const one = folders.data?.[kind];
         /* same 真源一元化 rule as the workbenches (AiGeneratePanel): the shared providers model wins when it is

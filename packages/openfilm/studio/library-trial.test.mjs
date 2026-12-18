@@ -1,18 +1,20 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { chromium } from 'playwright-core';
-import { filmHtml } from '../src/film-doc.mjs';
+import { filmHtml, readFilmFile } from '../src/film-doc.mjs';
 import { openProject } from './server/projects.mjs';
 import { startStudio } from './server/server.mjs';
 
+// Optional real local ASR fixture: a three-second recording containing the word studio.
+const speechFixture = process.env.HHAI_TEST_SPEECH;
 const PAGE = '<!doctype html><body style="margin:0;background:#224"><script>window.film={duration:4,frame(){}}</script></body>';
 
 /** Studio on a project of one page clip, in English, the library's given category open. */
-async function withLibrary(category, run, prepare = async (_page) => {}) {
+async function withLibrary(category, run, prepare = async (_page) => {}, sound = false, video = false, seed = async () => {}) {
   const scratch = await mkdtemp(join(tmpdir(), 'of-library-trial-'));
   const names = ['HOME', 'SHARED_HOME', 'LIBRARY', 'SAVED', 'EXPORTS'];
   const saved = new Map(names.map((n) => [`OPENFILM_${n}`, process.env[`OPENFILM_${n}`]]));
@@ -22,18 +24,31 @@ async function withLibrary(category, run, prepare = async (_page) => {}) {
     const root = join(process.env.OPENFILM_LIBRARY, 'Trial');
     await mkdir(root, { recursive: true });
     await writeFile(join(root, 'page.html'), PAGE);
-    await writeFile(join(root, 'film.html'), filmHtml({ stage: { w: 1280, h: 720 }, tracks: [{ clips: [{ id: 'page', src: 'page.html', time: [0, 4] }] }] }));
+    const tracks = [{ clips: [{ id: 'page', src: 'page.html', time: [0, 4] }] }];
+    if (video) {
+      execFileSync('ffmpeg', ['-v','error','-f','lavfi','-i','color=c=black:s=320x180:r=30:d=1.5[a];color=c=white:s=320x180:r=30:d=1.5[b];[a][b]concat=n=2:v=1:a=0',...(speechFixture ? ['-i',speechFixture] : ['-f','lavfi','-i','sine=duration=3']),'-c:v','libx264','-pix_fmt','yuv420p','-c:a','aac',join(root,'sample.mp4')]);
+      if (!speechFixture) await writeFile(join(root,'sample.vtt'),'WEBVTT\n\n00:00:00.100 --> 00:00:01.200\n开场\n\n00:00:01.700 --> 00:00:02.900\n第二幕, "亮灯"\n');
+      tracks.push({clips:[{id:'sample',src:'sample.mp4',time:[0,3]}]});
+    }
+    if (sound) {
+      execFileSync('ffmpeg',['-v','error','-f','lavfi','-i','sine=frequency=330:duration=10',join(root,'tone.wav')]);
+      tracks.unshift({clips:[{id:'tone',src:'tone.wav',time:[0,10]}]});
+    }
+    await writeFile(join(root, 'film.html'), filmHtml({ stage: { w: 1280, h: 720 }, tracks }));
+    await seed(root);
     const project = await openProject(root);
     studio = await startStudio({ port: 0, openBrowser: () => {} });
     browser = await chromium.launch({ headless: true, args: ['--use-angle=swiftshader', '--autoplay-policy=no-user-gesture-required'] });
-    const page = await browser.newPage({ viewport: { width: 1500, height: 950 }, locale: 'en-US' });
+    const context = await browser.newContext({ viewport: { width: 1500, height: 950 }, locale: 'en-US' });
+    const page = await context.newPage();
     await prepare(page);
     /* the library's drawer is the app's: over its panel */
     await page.addInitScript(() => {
       window.openfilmHost = {
         version: 1,
         refer: () => {},
-        panel: { label: 'Chat', open: true, width: 480, assets: { open: true, bottom: 0 }, setOpen: () => {}, setAssetsOpen: () => {}, onChange: () => {} },
+        onCommand: fn => { window.testCommand = fn; return () => { delete window.testCommand; }; },
+        panel: { label: 'Chat', open: true, width: 480, assets: { open: true, bottom: 0 }, setOpen: () => {}, setAssetsOpen: () => {}, onChange: fn => {window.reportPanel=fn;return ()=>{delete window.reportPanel;};} },
       };
     });
     await page.goto(`${studio.origin}/projects/${project.id}?key=${studio.key}`);
@@ -56,7 +71,7 @@ async function withLibrary(category, run, prepare = async (_page) => {}) {
       };
       tick();
     }), ms);
-    await run({ page, trial, watch });
+    await run({ page, trial, watch, root });
   } finally {
     await browser?.close();
     await studio?.close();
@@ -99,7 +114,7 @@ test('an effect tried in the library stays on the picture until it is let go', {
     const after = await watch(3000);
     assert.equal(after.showing, true);
     assert.equal(after.clickable, true);
-    await page.locator('[data-library-preview-bar] [data-library-picture-bar]').waitFor();
+    await page.locator('[data-library-picture-bar]').waitFor();
     assert.equal(await projectBar(page).isVisible(), false);
     await page.locator('[data-titlebar]').click({ position: { x: 320, y: 16 } });
     await trial.waitFor({ state: 'detached' });
@@ -299,7 +314,7 @@ test('an uncached voice downloads and plays only on click', { skip: '0.6.0: 云�
         await page.evaluate(() => { window.__voiceAudio.currentTime = 16; });
         await page.waitForFunction(() => window.__voiceAudio.currentTime > 16
           && document.querySelector('[data-voice-orb]')?.getAttribute('data-energy') === '0');
-        await page.locator('[data-library-preview-bar]').getByRole('button', { name: 'Pause', exact: true }).click();
+        await page.locator('[data-audio-player]').getByRole('button', { name: 'Pause', exact: true }).click();
         assert.equal(await cover.getAttribute('data-playing'), 'false');
         await page.locator('[data-titlebar]').click({ position: { x: 320, y: 16 } });
         await cover.waitFor({ state: 'detached' });
@@ -552,7 +567,7 @@ test('template downloads continue off hover and the viewer reuses the same cache
         await first.click();
         await hover.waitFor({ state: 'detached' });
         const preview = page.locator(`[data-template-trial="${ids[0]}"]`);
-        const bar = page.locator('[data-library-preview-bar] [data-template-trial-bar]');
+        const bar = page.locator('[data-template-trial-bar]');
         await bar.locator('[data-template-trial-play="playing"]').waitFor({ timeout: 8000 });
         assert.equal(await preview.locator('video').getAttribute('src'), source, 'the viewer uses the same file as hover');
         assert.equal(await preview.locator('video').evaluate((v) => v.muted), false);
@@ -596,4 +611,523 @@ test('template downloads continue off hover and the viewer reuses the same cache
       });
     });
   } finally { release(); }
+});
+
+test('music uses source transport, right drag selects and left scrub preserves the range', {timeout:60000}, async () => {
+  const audio = execFileSync('ffmpeg', ['-v','error','-f','lavfi','-i','sine=frequency=440:duration=6','-f','wav','pipe:1']);
+  await withLibrary(/^(Music|音乐)$/, async ({page}) => {
+    page.setDefaultTimeout(7000);
+    await page.locator('[data-result-row] button').first().click();
+    const track = page.locator('[data-audio-clip-track]');
+    await track.waitFor();
+    await page.locator('[data-audio-player="playing"]').waitFor();
+    assert.equal(await page.locator('[data-project-player]').isVisible(),false);
+    const box = await track.boundingBox();
+    assert.ok(box);
+    const move = x => page.mouse.move(box.x+box.width*x,box.y+box.height/2,{steps:5});
+    await move(.2);
+    await page.mouse.down({button:'right'});
+    await move(.75);
+    await page.locator('[data-audio-clip-boxing]').waitFor();
+    await page.mouse.up({button:'right'});
+    const marks = () => page.locator('[data-audio-clip-handle]').evaluateAll(nodes=>nodes.map(n=>n.style.left));
+    const selected = await marks();
+    assert.ok(Math.abs(parseFloat(selected[0])-20)<2);
+    assert.match(selected[1],/7[3456]/);
+    await move(.3);
+    await page.mouse.down();
+    await move(.5);
+    await page.mouse.up();
+    assert.deepEqual(await marks(),selected);
+    await page.mouse.click(box.x+box.width*.4,box.y+box.height/2);
+    await page.locator('[data-audio-player="playing"]').waitFor();
+    assert.deepEqual(await marks(),selected);
+    await page.keyboard.press('Escape');
+    await track.waitFor({state:'detached'});
+    assert.ok(await page.locator('[data-project-player]').isVisible());
+  }, async page => {
+    await page.route('**/api/saved/files',route=>route.fulfill({json:{files:[{path:'saved/generated/music-proof.wav'}]}}));
+    await page.route('**/api/saved/file?*',route=>route.fulfill({contentType:'audio/wav',body:audio}));
+  });
+});
+
+test('audio desk drives owner playback and persists relative gain automation across reloads', { timeout: 60000 }, async () => {
+  await withLibrary(/^(Music|音乐)$/, async ({page}) => {
+    const desk = await page.context().newPage();
+    desk.setDefaultTimeout(8000);
+    const url = new URL(page.url());
+    url.searchParams.set('scope','satellite');
+    url.searchParams.set('panel','mixer');
+    await desk.goto(url.href);
+    const mixer = desk.locator('[data-mix-embedded]');
+    const gain = mixer.locator('input[type=range][aria-label$=" master"]').first();
+    await gain.waitFor();
+    await desk.keyboard.press('Space');
+    await desk.waitForFunction(() => document.querySelector('header .tabular-nums')?.textContent > '0:00.100');
+    const mute = mixer.getByRole('button',{name:'M',exact:true}).first();
+    await page.waitForFunction(() => window.playbackPeak?.() > 0.01, null, {timeout:4000});
+    await mute.click();
+    await page.waitForFunction(() => window.playbackPeak() < 0.0001, null, {timeout:2000});
+    await mute.click();
+    await page.waitForFunction(() => window.playbackPeak() > 0.01, null, {timeout:2000});
+    await desk.keyboard.press('Space');
+    await gain.press('ArrowLeft');
+    await mixer.getByText('●',{exact:true}).last().click();
+    const saved = desk.waitForResponse(r => r.url().endsWith('/mix') && r.request().method() === 'PUT');
+    await gain.press('ArrowLeft');
+    const {chain} = await (await saved).json();
+    assert.equal(chain.master.gainDb,-0.5);
+    assert.equal(chain.master.gainAutomation[0].value,-0.5);
+    await desk.setViewportSize({width:480,height:420});
+    await desk.reload();
+    await gain.waitFor();
+    assert.equal(await gain.inputValue(),'-0.5');
+    await mixer.getByText('●',{exact:true}).last().click();
+    assert.equal(await gain.inputValue(),'-1');
+    const box = await mixer.getByText('●',{exact:true}).last().boundingBox();
+    assert.ok(box && box.y >= 0 && box.y + box.height <= 420);
+    const graph=mixer.locator('[data-automation-curve]').last();
+    await graph.locator('..').locator('summary').click();
+    const points=graph.locator('circle');
+    const original=await points.count();
+    await graph.click({position:{x:120,y:40}});
+    assert.equal(await points.count(),original+1);
+    await points.last().click({button:'right'});
+    assert.equal(await points.count(),original);
+  }, async page => {
+    // Browser fixture substitutes only the Electron transport.
+    await page.context().addInitScript(() => {
+      const connect = AudioNode.prototype.connect;
+      AudioNode.prototype.connect = function(destination,...args) {
+        if (destination === this.context.destination) {
+          const meter = this.context.createAnalyser();
+          connect.call(this,meter);
+          const samples = new Float32Array(meter.fftSize);
+          window.playbackPeak = () => {
+            meter.getFloatTimeDomainData(samples);
+            return Math.max(...samples);
+          };
+        }
+        return connect.call(this,destination,...args);
+      };
+      const bus = new BroadcastChannel('desktop-audio-test');
+      const projectId = location.pathname.split('/')[2];
+      window.openfilmNative = {satellite:{
+        status: async () => ({panels:[{projectId,panel:'mixer'}]}),
+        onChange: () => () => {},
+        audio: value => bus.postMessage({...value,projectId}),
+        onAudio: fn => {
+          const receive = e => fn(e.data);
+          bus.addEventListener('message',receive);
+          return () => bus.removeEventListener('message',receive);
+        },
+      }};
+    });
+  },true);
+});
+
+test('shortcut editor records, resolves conflicts, removes extra commands and reloads', {timeout:60000}, async () => {
+  await withLibrary(/^(Music|音乐)$/, async ({page}) => {
+    page.setDefaultTimeout(4500);
+    const open = async () => {
+      await page.waitForFunction(() => !!window.testCommand);
+      await page.evaluate(() => window.testCommand({type:'settings',section:'shortcuts'}));
+      await page.locator('button[aria-label^="快捷键方案:"]').waitFor();
+    };
+    await open();
+    await page.locator('button[aria-label^="快捷键方案:"]').click();
+    await page.getByRole('option',{name:'自定义 1',exact:true}).click();
+    const button = name => page.getByRole('button',{name,exact:true});
+    const row = name => button(name + ': 点击修改');
+    const bind = async (name,key) => {
+      await row(name).click();
+      await page.keyboard.press(key);
+    };
+    for (const name of ['生成字幕','画面设置','内容解析','截取','音频分轨','AI 分镜','加入素材库','导出']) {
+      assert.equal((await row(name).innerText()).trim(),'无',name);
+    }
+    await bind('AI 分镜','Shift+7');
+    await bind('AI 分镜','Shift+8');
+    const remove = row('AI 分镜').locator('..').locator('[aria-label^="移除按键:"]');
+    assert.equal(await remove.count(),2);
+    await remove.last().click();
+    await bind('内容解析','Shift+7');
+    await button('替换').click();
+    assert.equal(await remove.count(),0);
+    const extra = async () => {
+      await button('+ 添加命令').click();
+      await page.getByRole('option').first().click();
+      await page.getByLabel('自定义名称（可选）').fill('测试追加');
+      await button('+ 添加命令').last().click();
+    };
+    await extra();
+    await bind('测试追加','Shift+9');
+    await button('删除命令: 测试追加').click();
+    await extra();
+    await button('恢复默认值').click();
+    assert.equal(await row('测试追加').count(),0);
+    await bind('AI 分镜','Shift+7');
+    const saved = page.waitForResponse(r => r.url().endsWith('/prefs') && r.request().method() === 'PATCH');
+    await button('保存').click();
+    assert.ok((await saved).ok());
+    await page.reload();
+    await page.locator('[data-viewer-picture] iframe').first().waitFor();
+    await open();
+    await row('AI 分镜').waitFor();
+    assert.equal(await remove.count(),1);
+    await page.keyboard.press('Escape');
+    await row('AI 分镜').waitFor({state:'hidden'});
+    const drawer = page.locator('[data-audio-node-drawer-panel]');
+    await page.keyboard.press('Shift+7');
+    assert.equal(await drawer.count(),0);
+    const video = page.locator('[data-block-kind="video"][data-block-id]');
+    await video.click({position:{x:30,y:10}});
+    await page.keyboard.press('Shift+7');
+    await drawer.waitFor();
+    assert.match(await drawer.innerText(), /AI 分镜/);
+    await drawer.locator('[data-analysis-segment]').first().waitFor({timeout:15000});
+    await page.waitForFunction(()=>document.querySelector('[data-analysis-segment] video')?.readyState>=2);
+    if (speechFixture) {
+      const reply = page.waitForResponse(r=>r.url().includes('subtitles/transcribe'),{timeout:45000});
+      await drawer.locator('[data-local-transcription]').click();
+      const response=await reply;
+      assert.equal(response.request().postDataJSON().localOnly,true);
+      assert.deepEqual((await response.json()).transcribed,['sample.mp4']);
+      // Adding the caption row changes block IDs. The same film clip must keep its drawer.
+      await page.locator('[data-block-kind="caption"]').first().waitFor({timeout:10000});
+      await drawer.getByRole('searchbox').waitFor({timeout:10000});
+      await drawer.getByRole('searchbox').fill('studio');
+      assert.match(await drawer.innerText(),/studio/i);
+      await drawer.getByRole('searchbox').fill('');
+    }
+    const download = page.waitForEvent('download');
+    await drawer.getByText('导出 CSV').click();
+    const csv=await (await download).path();
+    const lines=(await readFile(csv,'utf8')).trim().split(/\r?\n/);
+    assert.equal(lines.length,3,lines.join(' '));
+    if (speechFixture) assert.match(lines.join(' '),/studio/i);
+    else {
+      assert.ok(lines[1].includes('开场') && !lines[1].includes('第二幕'));
+      assert.ok(lines[2].includes('第二幕, ""亮灯""'),lines[2]);
+      const search=drawer.getByRole('searchbox');
+      await search.fill('亮灯');
+      assert.equal(await drawer.locator('[data-analysis-segment]').count(),1);
+      if (process.env.HHAI_TEST_E5) {
+        await search.fill('照明');
+        assert.equal(await drawer.locator('[data-analysis-segment]').count(),0);
+        await drawer.locator('[data-dialogue-search]').click();
+        await drawer.getByText('返回关键词匹配').waitFor({timeout:20000});
+        assert.match(await drawer.locator('[data-analysis-segment]').first().innerText(),/亮灯/);
+      }
+      await search.fill('');
+      assert.match(await drawer.locator('[data-analysis-segment]').first().innerText(),/开场/);
+    }
+    const spectrum=drawer.locator('[data-spectral-editor]');
+    await spectrum.getByText('频谱编辑').click();
+    const graph=spectrum.locator('img');
+    await graph.waitFor({timeout:5000});
+    const rect=await graph.boundingBox();
+    await page.mouse.move(rect.x+20,rect.y+30);
+    await page.mouse.down();
+    await page.mouse.move(rect.x+100,rect.y+90);
+    await page.mouse.up();
+    await spectrum.getByText('处理当前窗口并试听').click();
+    await spectrum.locator('audio').waitFor({timeout:5000});
+    await page.waitForFunction(()=>document.querySelector('[data-spectral-editor] audio')?.readyState>=1);
+    assert.ok(Math.abs(await spectrum.locator('audio').evaluate(a=>a.duration)-3)<0.02);
+    const second=lines[2].split(',');
+    assert.ok(Math.abs(Number(second[1])-1.5)<0.12);
+    assert.equal(second[2],'3.000');
+    await drawer.locator('[data-analysis-segment]').nth(1).click();
+    assert.equal(await drawer.locator('[data-analysis-segment]').nth(1).getAttribute('data-analysis-segment'),second[3]);
+    await page.waitForFunction(ms=>Array.from(document.querySelectorAll('[data-timeline] [role=slider]')).some(el=>Math.abs(Number(el.getAttribute('aria-valuenow'))-ms)<35),Number(second[3]));
+  }, page => page.addInitScript(() => localStorage.setItem('openfilm.language', 'zh-CN')), false, true);
+});
+
+test('workspace tabs preserve project and expose scopes and queue without resetting edit',{timeout:45000},async()=>{
+  await withLibrary(/^(Music|音乐)$/,async({page})=>{
+    page.setDefaultTimeout(5000);
+    await page.evaluate(()=>{
+      const host=window.openfilmHost.panel;
+      host.setOpen=open=>{
+        host.open=open;
+        host.width=open?480:0;
+        window.reportPanel?.(host);
+      };
+    });
+    const url=page.url();
+    for(const name of ['media','composite','color','audio','deliver','edit']){
+      const tab=page.locator('[data-workspace-page-tab="'+name+'"]');
+      await tab.click();
+      await page.waitForFunction(id=>document.querySelector('[data-workspace-page-tab="'+id+'"]')?.getAttribute('aria-selected')==='true',name);
+      assert.equal(page.url(),url);
+      if(process.env.HHAI_WORKSPACE_CAPTURE && (name==='color'||name==='edit')){
+        await page.waitForTimeout(450);
+        await page.screenshot({path:join(process.env.HHAI_WORKSPACE_CAPTURE,name+'.png')});
+      }
+      if(name==='deliver')await page.locator('[data-export-queue-panel]').waitFor();
+      if(name==='color'){
+        await page.locator('[data-scopes-embedded]').waitFor();
+        assert.equal(await page.locator('[data-library-trial]').isVisible(),false);
+        await page.waitForFunction(()=>document.querySelector('[data-viewer-picture]').getBoundingClientRect().width>600);
+      }
+    }
+    await page.locator('[data-block-id]').first().waitFor();
+    await page.setViewportSize({width:1280,height:720});
+    const tab=page.locator('[data-workspace-page-tab="color"]');
+    await tab.click();
+    await page.reload();
+    await page.locator('[data-workspace-page-tab="color"][aria-selected=true]').waitFor();
+    await page.locator('[data-scopes-embedded]').waitFor();
+    await page.locator('[data-workspace-page-tab="edit"]').click();
+    await page.locator('[data-block-id]').first().waitFor();
+  });
+});
+
+test('video opacity edits stay static until Ctrl and Alt removes only the interior point',{timeout:45000},async()=>{
+  await withLibrary(/^(Music|音乐)$/,async({page,root})=>{
+    page.setDefaultTimeout(6000);
+    const block=page.locator('[data-block-kind="video"][data-block-id]').first();
+    await block.click({position:{x:30,y:10}});
+    const curve=block.locator('[data-clip-curve="opacity"]');
+    await curve.waitFor({state:'attached'});
+    const getLine=()=>curve.evaluate(e=>e.getBoundingClientRect().toJSON());
+    await page.waitForTimeout(400);
+    const first=await getLine();
+    const x=first.x+first.width*0.45;
+    await page.mouse.move(x,first.y);
+    await page.mouse.down();
+    await page.mouse.move(x,first.y+12,{steps:5});
+    await page.mouse.up();
+    await page.waitForTimeout(350);
+    assert.ok((await getLine()).y>first.y+2);
+    let saved;
+    for(let n=0;n<50;n++){
+      saved=readFilmFile(await readFile(join(root,'film.html'),'utf8')).value.tracks.flatMap(t=>t.clips).find(c=>c.id==='sample');
+      if(saved?.style)break;
+      await page.waitForTimeout(60);
+    }
+    assert.ok(saved?.style,JSON.stringify(saved));
+    assert.match(saved.style,/opacity:\s*0\./);
+    const points=block.locator('[data-clip-curve-point]');
+    assert.equal(await points.count(),0);
+    await page.keyboard.down('Control');
+    await page.mouse.click(x,(await getLine()).y);
+    await page.keyboard.up('Control');
+    await points.nth(2).waitFor();
+    const middle=await points.nth(1).boundingBox();
+    await page.keyboard.down('Alt');
+    await page.mouse.click(middle.x+middle.width/2,middle.y+middle.height/2);
+    await page.keyboard.up('Alt');
+    await points.nth(2).waitFor({state:'detached'});
+    assert.equal(await points.count(),2);
+  },undefined,false,true);
+});
+
+test('one clip line changes static gain, inserts a keyframe and undoes without resizing',{timeout:45000},async()=>{
+  await withLibrary(/^(Music|音乐)$/,async({page,root})=>{
+    page.setDefaultTimeout(5000);
+    const block=page.locator('[data-block-id]:is([data-block-kind="music"],[data-block-kind="sfx"],[data-block-kind="voice"])').first();
+    const height=(await block.boundingBox()).height;
+    await block.click({position:{x:30,y:10}});
+    const path=block.locator('[data-clip-curve="gainDb"]');
+    await path.waitFor({state:'attached'});
+    assert.equal(await block.locator('[data-clip-curve]').count(),1);
+    assert.equal((await block.boundingBox()).height,height);
+    const line=await path.evaluate(e=>e.getBoundingClientRect().toJSON());
+    await page.mouse.move(line.x+line.width*.4,line.y);
+    await page.mouse.down();
+    await page.mouse.move(line.x+line.width*.4,line.y+6,{steps:4});
+    await page.mouse.up();
+    const read=async()=>readFilmFile(await readFile(join(root,'film.html'),'utf8')).value.tracks[0].clips[0];
+    for(let i=0;i<40 && !((await read()).volume<1);i++)await page.waitForTimeout(75);
+    const clip=await read();
+    assert.ok(clip.volume<1 && !clip.volumeCurve,JSON.stringify(clip));
+    await page.waitForFunction(y=>document.querySelector('[data-clip-curve="gainDb"]').getBoundingClientRect().y>y+1,line.y);
+    const shifted=await path.evaluate(e=>e.getBoundingClientRect().toJSON());
+    await page.keyboard.down('Control');
+    await page.mouse.click(shifted.x+shifted.width*.4,shifted.y);
+    await page.keyboard.up('Control');
+    const dots=block.locator('[data-clip-curve-point]');
+    await dots.nth(2).waitFor();
+    assert.equal(await dots.count(),3);
+    if(process.env.HHAI_WORKSPACE_CAPTURE){
+      await page.waitForTimeout(250);
+      await block.screenshot({path:join(process.env.HHAI_WORKSPACE_CAPTURE,'single-curve.png')});
+    }
+    await page.keyboard.press('Control+z');
+    await dots.first().waitFor({state:'detached'});
+    assert.equal((await read()).volume,clip.volume);
+  },undefined,true);
+});
+
+test('clip fade dots cap at seven seconds without a gain rail or duplicate keyframe lane',{timeout:45000},async()=>{
+  await withLibrary(/^(Music|音乐)$/,async({page,root})=>{
+    page.setDefaultTimeout(5000);
+    const block=page.locator('[data-block-id]:is([data-block-kind="music"],[data-block-kind="sfx"],[data-block-kind="voice"])').first();
+    await block.click({position:{x:30,y:10}});
+    await block.hover();
+    const dot=block.locator('[data-fade-handle="in"]');
+    await dot.waitFor();
+    assert.equal(await block.locator('[data-fade-handle]').count(),2);
+    assert.equal(await page.locator('[data-volume-line],[data-keyframe-track]').count(),0);
+    const bounds=await block.boundingBox(), handle=await dot.boundingBox();
+    await page.mouse.move(handle.x+handle.width/2,handle.y+handle.height/2);
+    await page.mouse.down();
+    await page.mouse.move(bounds.x+bounds.width*0.92,handle.y+handle.height/2,{steps:12});
+    await page.mouse.up();
+    for(let n=0;n<40;n++){
+      const saved=await readFile(join(root,'film.html'),'utf8');
+      const clip=readFilmFile(saved).value.tracks[0].clips[0];
+      if(clip.overrides?.some(o=>o.fade?.[0]===7))return;
+      await page.waitForTimeout(100);
+    }
+    assert.fail(await readFile(join(root,'film.html'),'utf8'));
+  },undefined,true);
+});
+
+test('keyboard frame trim writes the selected out point and undo restores it', {timeout:60000}, async () => {
+  await withLibrary(/^(Music|音乐)$/, async ({page,root}) => {
+    page.setDefaultTimeout(6000);
+    const duration = async () => readFilmFile(await readFile(join(root, 'film.html'), 'utf8')).doc.tracks[0].clips[0].time[1];
+    const waitForEnd = async expected => {
+      for (let i = 0; i < 50; i++) {
+        if (Math.abs(await duration() - expected) < 0.001) return;
+        await page.waitForTimeout(100);
+      }
+      assert.fail('Expected ' + expected + ' s, found ' + await duration());
+    };
+    await page.locator('[data-block-id]').first().click({position:{x:30,y:10}});
+    await page.keyboard.press('ControlOrMeta+Alt+BracketRight');
+    await waitForEnd(3.967);
+    await page.keyboard.press('ControlOrMeta+z');
+    await waitForEnd(4);
+    const file=join(root,'film.html');
+    const valid=await readFile(file,'utf8');
+    await writeFile(file,'<broken');
+    await page.reload();
+    page.once('dialog',dialog=>dialog.accept());
+    await page.locator('[data-timeline-rescue]').click();
+    await page.locator('[data-block-id]').first().waitFor();
+    assert.equal(await readFile(file,'utf8'),valid);
+  });
+});
+test('drag a real saved music range to the timeline and verify the copied source and exact trim', {timeout:60000}, async () => {
+  await withLibrary(/^(Music|音乐)$/, async ({page, root}) => {
+    page.setDefaultTimeout(7000);
+    await page.locator('[data-result-row] button').first().click();
+    await page.locator('[data-audio-player="playing"]').waitFor();
+    const track = page.locator('[data-audio-clip-track]');
+    const box = await track.boundingBox();
+    assert.ok(box);
+    const move = x => page.mouse.move(box.x + box.width*x, box.y + box.height/2, {steps:6});
+    await move(0.25);
+    await page.mouse.down({button:'right'});
+    await move(0.75);
+    await page.mouse.up({button:'right'});
+    const marks = [1.5, 4.5];
+    const lane = page.locator('.tl-scroll [data-lane-index]').last();
+    await page.locator('[data-audio-clip-drag]').dragTo(lane,{targetPosition:{x:100,y:15}});
+    await page.locator('[data-block-id][data-block-kind="music"]').waitFor();
+    const clips = readFilmFile(await readFile(join(root,'film.html'),'utf8')).doc.tracks.flatMap(t=>t.clips);
+    const placed = clips.find(c => c.src?.endsWith('.wav'));
+    assert.ok(placed, JSON.stringify(clips));
+    assert.ok(Math.abs(placed.time[0]-marks[0])<0.03 && Math.abs(placed.time[1]-marks[1])<0.03, JSON.stringify({placed,marks}));
+    assert.deepEqual(await readFile(join(root,placed.src)),await readFile(join(process.env.OPENFILM_SAVED,'generated','music-proof.wav')));
+  }, async () => {
+    const folder = join(process.env.OPENFILM_SAVED,'generated');
+    await mkdir(folder,{recursive:true});
+    execFileSync('ffmpeg',['-v','error','-f','lavfi','-i','sine=frequency=440:duration=6',join(folder,'music-proof.wav')]);
+  });
+});
+test('source audition recovers from download failure, switches exclusively and releases on timeline click', {timeout:60000}, async () => {
+  let failed = true;
+  const audio = execFileSync('ffmpeg',['-v','error','-f','lavfi','-i','sine=frequency=440:duration=12','-f','wav','pipe:1'],{maxBuffer:2000000});
+  await withLibrary(/^(Music|音乐)$/, async ({page}) => {
+    page.setDefaultTimeout(7000);
+    const rows = page.locator('[data-result-row]');
+    const playing = page.locator('[data-audio-player="playing"]');
+    const sounding = () => page.evaluate(() => window.auditions.filter(el=>!el.paused && !el.ended).length);
+    await rows.first().locator('button').first().click();
+    await page.locator('[data-audio-player="error"]').waitFor();
+    failed = false;
+    await page.locator('[data-audio-player] button[role="status"]').click();
+    await playing.waitFor();
+    const before = await page.locator('[data-source-waveform]').getAttribute('data-source-waveform');
+    await rows.nth(1).locator('button').first().click();
+    await playing.waitFor();
+    assert.notEqual(await page.locator('[data-source-waveform]').getAttribute('data-source-waveform'), before);
+    assert.equal(await sounding(),1);
+    await page.keyboard.press('Space');
+    await page.locator('[data-audio-player="paused"]').waitFor();
+    assert.equal(await sounding(),0);
+    await page.keyboard.press('Space');
+    await playing.waitFor();
+    await clickTimeline(page);
+    await playing.waitFor({state:'detached'});
+    assert.equal(await sounding(),0);
+    assert.ok(await page.locator('[data-project-player]').isVisible());
+  },async page=>{
+    await page.addInitScript(()=>{
+      window.auditions=[];
+      const AudioElement = window.Audio;
+      window.Audio = class extends AudioElement {
+        constructor(...args){super(...args);window.auditions.push(this);}
+      };
+    });
+    await page.route('**/api/saved/files',route=>route.fulfill({json:{files:['one','two'].map(n=>({path:'saved/generated/music-'+n+'.wav'}))}}));
+    await page.route('**/api/saved/file?*',route=>failed ? route.fulfill({status:503,body:''}) : route.fulfill({contentType:'audio/wav',body:audio}));
+  });
+});
+test('local sound effects use the same source waveform and close on Escape', {timeout:60000}, async () => {
+  const audio = execFileSync('ffmpeg',['-v','error','-f','lavfi','-i','sine=frequency=880:duration=5','-f','wav','pipe:1']);
+  await withLibrary(/^(Sound effects|音效)$/, async ({page}) => {
+    page.setDefaultTimeout(7000);
+    await page.getByRole('tab',{name:/^(On this computer|本机素材)$/}).click();
+    await page.locator('[data-sfx-row="bell"],[data-sfx-card="bell"]').locator('button[aria-pressed]').first().click();
+    await page.locator('[data-audio-player="playing"] [data-source-waveform="local:sfx:bell"]').waitFor();
+    assert.equal(await page.locator('[data-audio-clip-track]').count(),1);
+    assert.equal(await page.locator('[data-project-player]').isVisible(),false);
+    await page.keyboard.press('Escape');
+    await page.locator('[data-audio-player]').waitFor({state:'detached'});
+    assert.ok(await page.locator('[data-project-player]').isVisible());
+  }, async page => {
+    const id = '/fixture';
+    const roots = [{id,path:id,recursive:true,lastScanAt:new Date().toISOString()}];
+    const items = [{id:'bell',name:'bell.wav',path:id+'/bell.wav',folder:'',kind:'audio',duration:5,size:audio.length,tags:[],ext:'wav'}];
+    await page.route('**/api/sfx-library**', route=>{
+      const path = new URL(route.request().url()).pathname;
+      if(path.endsWith('/file'))return route.fulfill({contentType:'audio/wav',body:audio});
+      if(path.endsWith('/peaks'))return route.fulfill({status:404,body:''});
+      return route.fulfill({json:{version:1,roots,items,total:1,folders:[],started:false}});
+    });
+  });
+});
+test('imported video, picture and audio replace one another inside the source viewer', {timeout:60000},async()=>{
+  await withLibrary(/^(Media|素材|媒体)$/, async ({page})=>{
+    page.setDefaultTimeout(6000);
+    const pane=page.locator('[data-viewer-pane]');
+    const pick=async name=>page.locator('[data-media-path="assets/'+name+'"]').click();
+    await pick('clip.webm');
+    const video=pane.locator('video[data-asset-preview-control]');
+    await video.waitFor();
+    await page.waitForFunction(()=>document.querySelector('[data-viewer-pane] video[data-asset-preview-control]')?.currentTime>0);
+    await pick('image.png');
+    await video.waitFor({state:'detached'});
+    await page.waitForFunction(()=>document.querySelector('[data-viewer-pane] img[data-asset-preview-control]')?.naturalWidth===320);
+    await pick('tone.wav');
+    await pane.locator('img[data-asset-preview-control]').waitFor({state:'detached'});
+    await page.waitForFunction(()=>document.querySelector('[data-viewer-pane] [data-asset-preview-control] audio')?.currentTime>0);
+    assert.equal(await page.locator('[data-project-player]').isVisible(),false);
+    await clickTimeline(page);
+    await pane.locator('[data-asset-preview-control] audio').waitFor({state:'detached'});
+    assert.ok(await page.locator('[data-project-player]').isVisible());
+  },undefined,false,false,async projectDir=>{
+    const root = join(projectDir, "assets");
+    await mkdir(root,{recursive:true});
+    const make=(input,...rest)=>execFileSync('ffmpeg',['-v','error','-f','lavfi','-i',input,...rest]);
+    make('testsrc2=s=320x180:r=24:d=3','-c:v','libvpx','-deadline','realtime',join(root,'clip.webm'));
+    make('color=c=blue:s=320x180','-frames:v','1',join(root,'image.png'));
+    await writeFile(join(root,'tone.wav'),sampleWav());
+  });
 });

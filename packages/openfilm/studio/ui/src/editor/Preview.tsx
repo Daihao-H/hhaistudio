@@ -17,7 +17,8 @@ import { useT } from '@/i18n';
 import type { ClipSpan } from '@/lib/film-shape';
 import type { Anchor, Sound } from './player';
 import { heldNext, left, reloaded, shownAfter, shownOf, updateKeys, zoomedPageScale, pageScaleFor, type Frame } from './preview-frames';
-import { setPreviewDegraded, usePreviewPrefs, usePreviewResolution } from '@/lib/preview-prefs';
+import { playbackPressure } from '@/lib/playback-pressure';
+import { setPlaybackPressure, setPreviewDegraded, usePreviewPrefs, usePreviewResolution } from '@/lib/preview-prefs';
 import { chromiumBased } from '@/lib/browser';
 import { PictureZoom } from '@/lib/viewer-zoom';
 
@@ -146,6 +147,9 @@ export const Preview = forwardRef<PreviewHandle, Props>(function Preview({ folde
   /* the preview's own resolution (lib/preview-prefs): the whole picture, half of it or a quarter of it. It is read
      here and nowhere else — the film is drawn at less, the export always at its full size. */
   const resolution = usePreviewResolution();
+  const [pressure]=useState(playbackPressure);
+  const adaptive=useRef(false);
+  const clearPressure=()=>{ pressure.reset(); setPlaybackPressure(0); };
   /* for the zoom the picture settled at: one on the move only scales it (components/ViewerZoom) */
   const zoom = useContext(PictureZoom);
   const dpr = window.devicePixelRatio || 1;
@@ -187,14 +191,20 @@ export const Preview = forwardRef<PreviewHandle, Props>(function Preview({ folde
    */
   useEffect(() => {
     let alive = true;
+    let seq=0;
     const ask = () => {
+      const request=++seq;
       void api.performance()
-        .then((report) => { if (alive) setPreviewDegraded(Boolean(report.preview?.degraded)); })
+        .then((report) => { if (alive && request===seq) {
+          adaptive.current=report.preview?.auto===true;
+          if (!adaptive.current) clearPressure();
+          setPreviewDegraded(Boolean(report.preview?.degraded));
+        } })
         .catch(() => { /* the server is not there: keep what we have */ });
     };
     ask();
     window.addEventListener(PREFS_EVENT, ask);
-    return () => { alive = false; window.removeEventListener(PREFS_EVENT, ask); };
+    return () => { alive = false; clearPressure(); window.removeEventListener(PREFS_EVENT, ask); };
   }, []);
 
   const post = (key: number | undefined, message: object) => {
@@ -254,6 +264,7 @@ export const Preview = forwardRef<PreviewHandle, Props>(function Preview({ folde
 
   useImperativeHandle(ref, () => ({
     seek(t) {
+      if (line.current) clearPressure();
       line.current = null;
       lastSeek.current = t;
       post(shownRef.current?.key, { type: 'seek', t, seq: ++seq.current });
@@ -426,6 +437,9 @@ export const Preview = forwardRef<PreviewHandle, Props>(function Preview({ folde
         post(key, { type: 'seek', t: time(), seq: ++seq.current, ...(behind ? { behind: true } : {}) });
       } else if (m.type === 'played') {
         if (key === shownRef.current?.key) {
+          if (adaptive.current && line.current) {
+            setPlaybackPressure(pressure.sample(Number(m.frames),Number(m.late),Number(m.ms),document.hidden || Boolean(m.rendered)));
+          }
           onPlayedRef.current?.({ frames: Number(m.frames), drawn: Number(m.drawn) || 0, late: Number(m.late), rendered: Boolean(m.rendered), ms: Number(m.ms), spans: Array.isArray(m.spans) ? m.spans : [] });
         }
       } else if (m.type === 'clock') {

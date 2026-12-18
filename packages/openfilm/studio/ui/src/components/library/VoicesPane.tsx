@@ -11,7 +11,7 @@ import { AudioLines, Pause, Play, Plus, Square, Star } from 'lucide-react';
 import { useLanguage, useT, type Language } from '@/i18n';
 import { studioHost } from '@/lib/host';
 import { toggleFavorite, askHere, useLibraryHere, type HereState } from '@/lib/library';
-import { ADD_COLOR, ADD_HOVER, DownloadBadge, FOOT_ROOM, MiniPlayer, PANEL_ROUND, ROUND, type Player } from './AudioList';
+import { ADD_COLOR, ADD_HOVER, DownloadBadge, FOOT_ROOM, PANEL_ROUND, ROUND, type Player } from './AudioList';
 import { Empty } from './icons';
 import { SpeakDialog } from './SpeakDialog';
 import {
@@ -31,7 +31,7 @@ const FIRST = ['en', 'zh', 'ja', 'ko', 'es'];
 
 export type VoiceSample = { id: string; voice: LibraryVoice };
 
-export function VoicesPane({ group, query, favorites, onServices, onAll, speak, player, previewBar, picked, onPick, onClosePreview }: {
+export function VoicesPane({ group, query, favorites, onServices, onAll, speak, player, picked, onPick, onClosePreview }: {
   /** '' all, STARRED, FEATURED, or a service's id */
   group: string;
   query: string;
@@ -42,7 +42,6 @@ export function VoicesPane({ group, query, favorites, onServices, onAll, speak, 
   /** Words spoken in a voice, put on the film at the playhead: null, or why not. */
   speak?: (voice: LibraryVoice, access: VoiceAccess, text: string) => Promise<string | null>;
   player: Player<VoiceSample>;
-  previewBar: HTMLDivElement | null;
   picked: string | null;
   onPick: (id: string) => void;
   onClosePreview: () => void;
@@ -123,7 +122,7 @@ export function VoicesPane({ group, query, favorites, onServices, onAll, speak, 
       </div>
       {/* a click on nothing lets the picked voice go */}
       <div
-        className={`min-h-0 flex-1 overflow-y-auto px-3 ${!previewBar && player.item ? 'pb-3' : FOOT_ROOM}`}
+        className={`min-h-0 flex-1 overflow-y-auto px-3 ${FOOT_ROOM}`}
         onClick={(e) => { if (e.target === e.currentTarget) onClosePreview(); }}
         onScroll={(e) => { const el = e.currentTarget; if (el.scrollTop + el.clientHeight > el.scrollHeight - 600 && drawn < voices.length) setDrawn(drawn + PAGE); }}
       >
@@ -146,7 +145,6 @@ export function VoicesPane({ group, query, favorites, onServices, onAll, speak, 
           );
         })}
       </div>
-      <MiniPlayer target={previewBar} player={player} name={player.item?.voice.name ?? ''} />
       {speaking && speak && access[speaking.provider] ? (
         <SpeakDialog voice={speaking} service={byId.get(speaking.provider)?.name ?? speaking.provider} onClose={() => setSpeaking(null)}
           onSpeak={(text) => speak(speaking, access[speaking.provider]!, text)} />

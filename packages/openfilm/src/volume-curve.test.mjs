@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { clipTag, fadeGain, filmHtml, parseFilm, readFilm, readFilmFile, volumeAt, volumeDbAt } from './film-doc.mjs';
-import { GAIN_DB_MAX, GAIN_DB_MIN, VOLUME_INTERPS, checkVolumeCurve, easeFraction, volumeCurveFilter, volumeCurveWindow } from './volume-curve.mjs';
+import { GAIN_DB_MAX, GAIN_DB_MIN, VOLUME_INTERPS, checkVolumeCurve, easeFraction, volumeCurveExpression, volumeCurveFilter, volumeCurveWindow } from './volume-curve.mjs';
 import { audioClips, mixGraph, volumeKnotsOf } from './shared.mjs';
 
 const film = (clip) => ({ stage: { w: 1920, h: 1080 }, tracks: [{ clips: [clip] }] });
@@ -147,17 +147,18 @@ test('consecutive holds: each segment keeps the gain of the point that starts it
   assert.equal(volumeDbAt(mixed, 8), 0);
 });
 
-test('the ffmpeg expression switches on the very frame volumeDbAt steps', () => {
+test('the ffmpeg expression switches on the very sample volumeDbAt steps', () => {
   const expr = volumeCurveFilter([{ at: 0, gainDb: 0, interp: 'hold' }, { at: 4, gainDb: -12 }]);
+  /* the gain is read for every sample (aeval), not for every frame: a frame's gain is a step behind a steep curve */
+  /* the frames are cut to a single sample first, so the gain is read for every sample, not for every frame */
+  assert.equal(expr, "asetnsamples=n=1:p=0,volume=eval=frame:volume='pow(10,(if(lt(t,0),0,if(lt(t,4),0,-12)))/20)'");
   /* a constant before the next point, and the strict lt hands t=4 to the last gain — no ramp between */
-  assert.equal(expr, "volume=eval=frame:volume='pow(10,(if(lt(t,0),0,if(lt(t,4),0,-12)))/20)'");
   const mixed = volumeCurveFilter([{ at: 0, gainDb: 0 }, { at: 4, gainDb: -12, interp: 'hold' }, { at: 8, gainDb: 0 }]);
   assert.ok(mixed.includes('if(lt(t,4),0+(-12)*((t-0)/4),'), 'a linear first segment');
   assert.ok(mixed.includes('if(lt(t,8),-12,0)'), 'and a constant hold segment');
   /* the two readings agree frame by frame, not just at the points: evaluate ffmpeg's own expression in JS */
   const curve = [{ at: 0, gainDb: 0, interp: 'hold' }, { at: 4, gainDb: -12 }, { at: 8, gainDb: 3, interp: 'hold' }];
-  const text = volumeCurveFilter(curve);
-  const body = text.match(/^volume=eval=frame:volume='pow\(10,\((.*)\)\/20\)'$/)[1];
+  const body = volumeCurveExpression(curve);
   const IF = (c, a, b) => (c ? a : b);
   const LT = (a, b) => a < b;
   /* body is the dB expression itself — the filter wraps it in pow(10, …/20) to become a gain */
@@ -278,16 +279,17 @@ test('volumeKnotsOf: the curve\'s source seconds on the mix stream\'s clock (a s
   assert.deepEqual(volumeKnotsOf({ from: 0, to: 10 }), [], 'no curve, no knots');
 });
 
-test('the mix writes the curve as a per-frame gain in dB, not as a constant volume', () => {
+test('the mix writes the curve as a per-sample gain in dB, not as a constant volume', () => {
   const curve = [{ at: 0, gainDb: 0 }, { at: 5, gainDb: -12 }];
   const sound = { file: 'assets/vo.wav', at: 0, from: 0, to: 10, volume: 1, speed: 1, channels: 2, volumeCurve: curve };
   const graph = mixGraph([sound], 10).filter;
-  assert.match(graph, /volume=eval=frame:volume='pow\(10,\(/);
+  /* the frames are cut to one sample, so the gain is read for every sample: a per-frame gain is a step behind */
+  assert.match(graph, /asetnsamples=n=1:p=0,volume=eval=frame:volume='pow\(10,\(/);
   assert.doesNotMatch(graph, /,volume=1,adelay/, 'the constant is replaced, not multiplied');
   /* the expression holds the first gain before t=0 and the last after its point's second */
   assert.match(graph, /if\(lt\(t,0\),0,/);
   assert.equal(volumeCurveFilter([{ at: 0, gainDb: -6 }, { at: 2, gainDb: 6 }]),
-    "volume=eval=frame:volume='pow(10,(if(lt(t,0),-6,if(lt(t,2),-6+(12)*((t-0)/2),6)))/20)'");
+    "asetnsamples=n=1:p=0,volume=eval=frame:volume='pow(10,(if(lt(t,0),-6,if(lt(t,2),-6+(12)*((t-0)/2),6)))/20)'");
   assert.equal(volumeCurveFilter([]), '', 'no points, no stage');
 });
 
@@ -298,7 +300,7 @@ test('audioClips carries the curve through, so an export and the timeline read t
   /* the file need not exist here: audioClips drops sounds it cannot see, so check the shape it would carry */
   assert.ok(Array.isArray(read));
   const carried = { file: 'assets/vo.wav', at: 0, from: 0, to: 10, volume: 1, speed: 1, channels: 2, volumeCurve: sound.volumeCurve };
-  assert.match(mixGraph([carried], 10).filter, /eval=frame/);
+  assert.match(mixGraph([carried], 10).filter, /asetnsamples=n=1:p=0,volume=eval=frame/);
 });
 
 /* ── ease: a quadratic approach that still lands on the next point ──────── */
@@ -358,8 +360,7 @@ test('every ease shape agrees with ffmpeg frame by frame, not just at the points
     { at: 6, gainDb: -6, interp: 'hold' },
     { at: 8, gainDb: 0 },
   ];
-  const text = volumeCurveFilter(curve);
-  const body = text.match(/^volume=eval=frame:volume='pow\(10,\((.*)\)\/20\)'$/)[1];
+  const body = volumeCurveExpression(curve);
   const db = Function('t', 'IF', 'LT', `return ${body.replace(/if\(/g, 'IF(').replace(/lt\(/g, 'LT(')}`);
   for (let i = 0; i <= 160; i += 1) {
     const t = i / 20;

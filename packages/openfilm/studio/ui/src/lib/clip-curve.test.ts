@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  CURVE_EDIT_TRACK_H, CURVE_FULL_TRACK_H, CURVE_MIN_TRACK_H,
+  CURVE_FULL_TRACK_H, CURVE_MIN_TRACK_H,
   clipCurveChannel, curveLineVisible, curvePointsVisible, curveSampleXs,
 } from './clip-curve.ts';
 import { TIME_REMAP_SPEED_KEY, type ChannelClip } from './keyframe-model.ts';
@@ -11,7 +11,6 @@ const clip: ChannelClip = { id: 'c', src: 'a.mp4', time: [0, 4], at: 0, style: '
 test('a row draws no curve under 24 px, a line up to 40, and points from 40', () => {
   assert.equal(CURVE_MIN_TRACK_H, 24);
   assert.equal(CURVE_FULL_TRACK_H, 40);
-  assert.equal(CURVE_EDIT_TRACK_H, 40);
   assert.equal(curveLineVisible(23), false);
   assert.equal(curveLineVisible(24), true);
   assert.equal(curvePointsVisible(24), false);
@@ -87,6 +86,27 @@ test('a remapped clip’s band reads its stored curve, and the one slot still sh
   assert.deepEqual(view?.channel.points, [{ at: 0, value: 200 }, { at: 2, value: 200 }]);
   /* asking for another property at the same time returns that property alone: the slot is mutual */
   assert.equal(clipCurveChannel(remapped, undefined, 'opacity', 2)?.channel.key, 'opacity');
+});
+
+test('the pan slot: a flat line at the clip’s balance (the centre when it has none), or its panCurve', () => {
+  const flat = clipCurveChannel(clip, undefined, 'balance', 4);
+  assert.ok(flat);
+  assert.equal(flat.idle, true);
+  assert.equal(flat.channel.kind, 'pan');
+  assert.equal(flat.channel.min, -1);
+  assert.equal(flat.channel.max, 1);
+  assert.equal(flat.channel.clock, 'source-local', 'a written pan curve runs on the source clock');
+  /* the flat line runs to one millisecond before the source ends, as a written curve's points do */
+  assert.deepEqual(flat.channel.points, [{ at: 0, value: 0 }, { at: 3.999, value: 0 }]);
+  /* a clip panned left draws its own channel, still without keyframes */
+  const panned = clipCurveChannel({ ...clip, panner: { balance: -0.4 } }, undefined, 'balance', 4);
+  assert.equal(panned?.idle, false);
+  assert.deepEqual(panned?.channel.points, [{ at: 0, value: -0.4 }]);
+  /* a pan curve draws as a curve, with its own points and the interp of each segment */
+  const curved = clipCurveChannel({ ...clip, panCurve: [{ at: 0, value: -1 }, { at: 2, value: 1, interp: 'hold' }] }, undefined, 'balance', 4);
+  assert.equal(curved?.idle, false);
+  assert.equal(curved?.channel.clock, 'source-local');
+  assert.deepEqual(curved?.channel.points, [{ at: 0, value: -1 }, { at: 2, value: 1, ease: 'hold' }]);
 });
 
 test('one slot: asking for a different property returns only that property', () => {

@@ -85,6 +85,12 @@ export type FilmClip = {
    * points the gain is a straight line in dB, outside them it holds the end points. A fade multiplies on top.
    */
   volumeCurve?: { at: number; gainDb: number }[];
+  /**
+   * videos and sounds: keyframes of the clip's own pan over its source, in −1…1 (−1 hard left, 0 centre, 1 hard right),
+   * replaced by `panner` where absent. The same clock and the same point vocabulary as `volumeCurve`; equal power, as
+   * the panner's `pan` mode (each side gains cos/sin of (pan + 1)·π/4).
+   */
+  panCurve?: { at: number; value: number; interp?: 'hold' | 'easeIn' | 'easeOut' | 'easeInOut' }[];
   /** videos and sounds */
   speed?: number;
   /** pictures: class names, for the film's styles */
@@ -230,6 +236,13 @@ export declare function volumeDbAt(curve: readonly { at: number; gainDb: number 
  * `volume` (1 if neither). A fade is a gain of its own, applied on top — so the two multiply.
  */
 export declare function volumeAt(clip: { volume?: number; volumeCurve?: readonly { at: number; gainDb: number }[] } | null | undefined, sourceTime: number): number;
+
+/** The pan range a panCurve point may ask for (−1 hard left … 1 hard right); the most points a curve may hold. */
+export declare const PAN_MIN: -1;
+export declare const PAN_MAX: 1;
+export declare const PAN_CURVE_POINTS: 128;
+/** The pan a pan curve asks for at a second of its source (−1…1, straight lines between points, ends held). */
+export declare function panAt(curve: readonly { at: number; value: number }[], sourceTime: number): number;
 
 /** A clip's fades `[in, out]` in seconds, or null. */
 export declare function clipFade(clip: { overrides?: readonly unknown[] } | null | undefined): [number, number] | null;

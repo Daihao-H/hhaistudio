@@ -41,6 +41,22 @@ export function PerformanceSection() {
   }, []);
   React.useEffect(() => { void load(false); }, [load]);
 
+  // Refresh just queue counts. Re-loading settings here would discard edits.
+  React.useEffect(()=>{
+    let active=true;
+    let pending=false;
+    const id=window.setInterval(async()=>{
+      if (pending || document.hidden) return;
+      pending=true;
+      try {
+        const {tasks}=await api.performance();
+        if (active) setReport(previous=>previous ? {...previous,tasks} : previous);
+      } catch { /* retain the last snapshot */ }
+      finally {pending=false;}
+    },3000);
+    return ()=>{active=false;window.clearInterval(id);};
+  },[]);
+
   const saveMode = async (next: Mode) => {
     setMode(next);
     try { await api.setPrefs({ perfMode: next }); await load(false); }
@@ -72,6 +88,10 @@ export function PerformanceSection() {
   return (
     <SettingsPage>
       <SettingsGroup title={t('settings.performance.hardware')}>
+        {report?.tasks && <SettingsItem title={t('settings.performance.workQueue')}
+          control={<span className="text-[13px] tabular-nums text-[var(--text-muted)]">
+            {t('settings.performance.workCounts').replace('{running}',String(report.tasks.active.length)).replace('{waiting}',String(report.tasks.queued.length))}
+          </span>} />}
         <SettingsItem
           mark={<CpuIcon size={17} strokeWidth={1.75} />}
           title={t('settings.performance.gpu')}

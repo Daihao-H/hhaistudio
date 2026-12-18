@@ -82,6 +82,13 @@ where, and CSS that says how each looks. A page draws a shot.
     the fade's ramps are a gain of their own. Preview, playback and export read the same points (film-doc's `volumeAt`),
     and it coexists with `speed`/`speedcurve`/`timeremap`: its `at` is source time, so it follows the source, not the
     film's clock.
+  - `pancurve` on videos and sounds, as JSON, is a list of `{at, value}` points for the clip's own pan over its source:
+    the same shape, the same clock and the same `interp` vocabulary as `volumecurve` (at least two points, at most 128,
+    `at` strictly increasing from 0, the last point before the source out point). Each `value` is −1 (hard left) … 1
+    (hard right), 0 the centre; between points the pan is a straight line in that unit, outside them the first or last
+    point's pan holds. It is an equal-power pan — each side's gain is `cos` / `sin` of `(pan + 1) · π/4`, the panner's
+    `pan` mode — and where it is present it stands in for `panner`: one pan, not two applied; `panner` stays as the
+    value a deleted curve falls back to. Preview, playback and export read the same points (film-doc's `panAt`).
   - `disabled` on any clip: neither drawn nor heard. Its timing, source trim and volume stay in place, and its
     length still counts toward the film's end. Removing the attribute enables that clip again. Studio toggles the
     selected clips with Shift+E or their context menu; it does not change the track's flags.

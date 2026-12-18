@@ -11,10 +11,11 @@ import { MENU_WORDS } from './i18n/menu.mjs';
  * the nth (9: the last).
  * @param {{ productName: string, packaged: boolean, language?: string, toggleChat: () => void, openProject: () => void,
  *           reload: () => void, devTools: () => void, openSettings: () => void, recordTest?: () => void,
+ *           checkUpdates?: () => void,
  *           tabs: { open: () => void, close: () => void, reopen: () => void, step: (by: number) => void, pick: (n: number) => void } }} actions
  * @returns {Electron.MenuItemConstructorOptions[]}
  */
-export function applicationMenuTemplate({ productName, packaged, language = 'en', toggleChat, openProject, reload, devTools, openSettings, recordTest, tabs }, platform = process.platform) {
+export function applicationMenuTemplate({ productName, packaged, language = 'en', toggleChat, openProject, reload, devTools, openSettings, recordTest, checkUpdates, tabs }, platform = process.platform) {
   const mac = platform === 'darwin';
   const words = MENU_WORDS[language] ?? MENU_WORDS.en;
   /** @param {keyof typeof MENU_WORDS.en} key */
@@ -119,6 +120,13 @@ export function applicationMenuTemplate({ productName, packaged, language = 'en'
         /* ⌘1–⌘9, as in a browser: each a tab, 9 the last (hidden, so never read) */
         ...Array.from({ length: 9 }, (_, i) => ({ label: `Tab ${i + 1}`, accelerator: `CmdOrCtrl+${i + 1}`, visible: false, acceleratorWorksWhenHidden: true, click: () => tabs.pick(i + 1) })),
         ...(mac ? [{ type: 'separator' }, { role: 'front', label: say('bringAllToFront') }] : []),
+      ],
+    },
+    {
+      label: say('help'),
+      submenu: [
+        /* 检查更新（src/updates.mjs）：一个入口就够，具体的状态与「重启并安装」在设置 → 关于 里 */
+        { label: say('checkForUpdates'), click: () => checkUpdates?.() },
       ],
     },
   ];

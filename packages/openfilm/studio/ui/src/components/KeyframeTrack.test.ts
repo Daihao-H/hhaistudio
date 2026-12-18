@@ -29,13 +29,13 @@ test('the context menu copies, pastes, deletes and changes easing; double-click 
   assert.match(source, /<CurveEditor/);
 });
 
-test('Delete removes the picked points only outside typing fields and Timeline mounts the lane', () => {
+test('Delete removes the picked points only outside typing fields and Timeline edits directly on the clip', () => {
   assert.match(source, /isTypingTarget\(event\.target\)/);
   assert.match(source, /event\.key !== 'Delete' && event\.key !== 'Backspace'/);
   assert.match(source, /void remove\(shown, indexes\)/);
-  assert.match(timeline, /const keyframeBlock = selectedBlocks\.find/);
-  assert.match(timeline, /<KeyframeTrack/);
-  assert.match(timeline, /onKeyframeEdit\(keyframeBlock, channel\)/);
+  assert.doesNotMatch(timeline, /<KeyframeTrack|data-volume-line/);
+  assert.match(timeline, /<ClipCurveOverlay/);
+  assert.match(timeline, /onKeyframeEdit\(block, channel/);
 });
 
 test('paste keeps the clipboard’s spacing, clamped to the channel and capped', () => {

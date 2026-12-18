@@ -19,6 +19,8 @@ import { Tooltip } from '../Tooltip';
 import { modelTime, timeLabel, useBoard, type Choice, type MakeData } from './board';
 import { splitGrid } from './pixels';
 import { ProviderMark } from '../settings/ProviderMark';
+import { CompareSlider } from '../ai/CompareSlider';
+import { api } from '@/api';
 import { useDraft } from './words';
 import { useLibraryVoices, voiceLook } from '@/lib/library-voices';
 import { VoiceId, VoicePicker, defaultVoice, serviceOf, voicesOf } from './voices';
@@ -340,6 +342,8 @@ function MakePanelBody({ id, data }: { id: string; data: MakeData }) {
   const board = useBoard();
   const thumb = useThumb();
   const [open, setOpen] = React.useState<string | null>(null);
+  /* 改图前后对照：展开时才画那张滑块 */
+  const [comparing, setComparing] = React.useState(false);
   /* the words written in a taller box (the panel's ↗) */
   const [expanded, setExpanded] = React.useState(false);
   const shown = board.single === id && !board.readOnly;
@@ -372,6 +376,13 @@ function MakePanelBody({ id, data }: { id: string; data: MakeData }) {
   const sec = lengthOf(data.make, data.opts?.sec, model);
   /* how a clip is made from what is wired in (its mode), of the ways its model makes them */
   const pictureCount = inputs.filter((i) => i.media === 'image').length;
+  /* 一张图在画布上的 URL：文件列表里有的走缩略图，刚生成还没进列表的走 canvas-made 的文件接口 */
+  const urlOfPicture = (path?: string) => {
+    if (!path) return undefined;
+    const listed = board.fileOf(path);
+    const small = listed ? thumb(listed) : undefined;
+    return small ?? (board.projectId ? api.canvasMadeFile(board.projectId, { path, make: 'image', at: 0 }) : undefined);
+  };
   const modes = data.make === 'video' ? modesFor(model) : [];
   const mode = data.make === 'video' ? modeOf(data.opts, model, pictureCount) : null;
   /* a clip made from frames: its first (and last) frame as slots, the pictures wired in filling them in order */
@@ -606,6 +617,26 @@ function MakePanelBody({ id, data }: { id: string; data: MakeData }) {
                   {qualities ? (
                     <Choices title={t('canvas.make.quality')} columns={3} items={qualities.map((q) => ({ key: q, label: t(`canvas.make.qualities.${q}`), on: q === quality, pick: () => setOpts({ quality: q }) }))} />
                   ) : null}
+                  {data.make === 'image' && model?.magic ? (
+                    /* Ideogram 的 Magic Prompt：一句话先被改写成官方口径的长提示词，再出图（慢一些，细节多很多） */
+                    <div>
+                      <Choices title={t('canvas.make.magic')} columns={2} items={[
+                        { key: 'on', label: t('canvas.make.on'), on: data.opts?.magic === true, pick: () => setOpts({ magic: true }) },
+                        { key: 'off', label: t('canvas.make.off'), on: data.opts?.magic !== true, pick: () => setOpts({ magic: false }) },
+                      ]} />
+                      <p className="mt-1 text-[11px] leading-snug text-[var(--cv-ink-3)]">{t('canvas.make.magicHint')}</p>
+                    </div>
+                  ) : null}
+                  {data.make === 'image' && model?.snapback && pictureCount === 1 ? (
+                    /* Snapback：改图后只把改动贴回原图，其余像素逐位不变（要正好一张参考图） */
+                    <div>
+                      <Choices title={t('canvas.make.snapback')} columns={2} items={[
+                        { key: 'on', label: t('canvas.make.on'), on: data.opts?.snapback === true, pick: () => setOpts({ snapback: true }) },
+                        { key: 'off', label: t('canvas.make.off'), on: data.opts?.snapback !== true, pick: () => setOpts({ snapback: false }) },
+                      ]} />
+                      <p className="mt-1 text-[11px] leading-snug text-[var(--cv-ink-3)]">{t('canvas.make.snapbackHint')}</p>
+                    </div>
+                  ) : null}
                   {accels && accels.length > 1 ? (
                     /* 独立 LoRA 开关：档位就是后端给出的「基座 × 加速器」兼容清单，拨不到清单外的值 */
                     <Choices title={t('canvas.make.accelerator')} columns={accels.length}
@@ -627,6 +658,21 @@ function MakePanelBody({ id, data }: { id: string; data: MakeData }) {
                       /* 1.0 是训练值：标出来，让人知道该往下调（更像提示词）而不是一味往上 */
                       mark={{ at: 10, label: t('canvas.make.refStrengthMark') }}
                       onChange={(n) => setOpts({ refStrength: n / 10 })} />
+                  ) : null}
+                  {data.make === 'image' && pictureInputs[0]?.path && data.path ? (
+                    /* 改图前后对照：接进来的那张参考图 vs 这次的结果，一条竖线拖开看 */
+                    <div>
+                      <button type="button" onClick={() => setComparing((v) => !v)}
+                        className={`${CHIP} w-full justify-center gap-1.5`}>
+                        {comparing ? t('canvas.make.compareHide') : t('canvas.make.compareShow')}
+                      </button>
+                      {comparing ? (
+                        <div className="relative mt-1.5 h-[240px] overflow-hidden rounded-[10px] bg-[var(--cv-chip)] ring-1 ring-[var(--cv-float-line)]">
+                          <CompareSlider before={urlOfPicture(pictureInputs[0].path)!} after={urlOfPicture(data.path)!}
+                            beforeLabel={t('canvas.make.compareBefore')} afterLabel={t('canvas.make.compareAfter')} />
+                        </div>
+                      ) : null}
+                    </div>
                   ) : null}
                   {data.make === 'image' && pictureInputs.length && !data.opts?.mask ? (
                     /* 图生图：接了一张图就按它改。幅度低贴近原图（换背景、调细节），高则整个画面重画。

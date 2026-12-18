@@ -16,7 +16,7 @@ export const SATELLITE_MEMORY_CAP_MB = 320;
 
 /** Each panel's least size and the size it opens at the first time (px). */
 const SIZES = {
-  mixer: { min: { width: 480, height: 220 }, first: { width: 960, height: 360 } },
+  mixer: { min: { width: 480, height: 420 }, first: { width: 960, height: 720 } },
   scopes: { min: { width: 320, height: 240 }, first: { width: 560, height: 420 } },
   library: { min: { width: 360, height: 320 }, first: { width: 720, height: 640 } },
 };
@@ -29,23 +29,7 @@ export function satelliteMinimum(panel) {
   return sizesOf(panel).min;
 }
 
-/** The display a box is on: the one holding its middle (stage-window.mjs's rule, kept here for the first placement). */
-function displayOf(displays, box) {
-  const cx = box.x + box.width / 2;
-  const cy = box.y + box.height / 2;
-  let best = null;
-  let away = Infinity;
-  for (const display of displays) {
-    const area = display.workArea ?? display.bounds;
-    if (!area) continue;
-    const inside = cx >= area.x && cx < area.x + area.width && cy >= area.y && cy < area.y + area.height;
-    const dx = cx - (area.x + area.width / 2);
-    const dy = cy - (area.y + area.height / 2);
-    const distance = inside ? -1 : dx * dx + dy * dy;
-    if (distance < away) { away = distance; best = display; }
-  }
-  return best;
-}
+import { displayOf } from './display-geometry.mjs';
 
 /**
  * Where a satellite window opens: the stage window's placement (a remembered spot when its display is still here,

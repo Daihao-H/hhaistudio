@@ -20,7 +20,6 @@
 import { execFile, spawn } from 'node:child_process';
 import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { readFile, writeFile } from 'node:fs/promises';
-import { connect } from 'node:net';
 import { homedir } from 'node:os';
 import { basename, delimiter, dirname, isAbsolute, join, resolve } from 'node:path';
 import { HttpError, json, readJson } from './http.mjs';
@@ -236,20 +235,7 @@ async function liveProgress(port, ready) {
   } catch { return null; }
 }
 
-/**
- * Whether something listens on a port: a service that is not VoiceLab would refuse the spawn otherwise.
- * @param {number} port @returns {Promise<boolean>}
- */
-function portOpen(port) {
-  return new Promise((done) => {
-    let settled = false;
-    const finish = (/** @type {boolean} */ open) => { if (settled) return; settled = true; socket.destroy(); done(open); };
-    const socket = connect({ host: '127.0.0.1', port });
-    socket.setTimeout(400, () => finish(false));
-    socket.once('connect', () => finish(true));
-    socket.once('error', () => finish(false));
-  });
-}
+import { portOpen } from './local-service-port.mjs';
 
 /**
  * What VoiceLab's own error means for the person, in one line with what to do: never its traceback.

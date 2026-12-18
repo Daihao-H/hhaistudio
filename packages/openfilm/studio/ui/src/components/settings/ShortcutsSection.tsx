@@ -5,16 +5,18 @@
  *
  * A built-in scheme is read-only: clicking a key there copies the scheme into a free custom slot first, and says so.
  * In a custom scheme a click records the next keys pressed (Esc cancels); keys another action has are offered to it
- * only after "Replace". Restore defaults sets the custom scheme back to the scheme it was copied from. Nothing is kept
- * until Save; Cancel lets the changes go.
+ * only after "Replace" — a key a command was given is added to it, not swapped. Each combination carries its own ×,
+ * and "+ Add command" makes a row of the person's own for any action, named as they like. Restore defaults sets the
+ * custom scheme back to the scheme it was copied from. Nothing is kept until Save; Cancel lets the changes go.
  */
 import React from 'react';
-import { X } from 'lucide-react';
+import { Trash2, X } from 'lucide-react';
 import { useT } from '@/i18n';
 import { studioHost } from '@/lib/host';
 import {
-  ACTIONS, BUILT_IN_SCHEMES, comboCaps, comboOf, conflictOf, copyOf, CUSTOM_SLOTS, editable, FIXED_KEYS, isBuiltIn, KEY_TABS,
-  keymapFor, restoreDefaults, withKey, withoutKeys, type ActionId, type CustomSlot, type KeyPrefs, type KeyTab, type SchemeId,
+  ACTIONS, addExtra, BUILT_IN_SCHEMES, comboCaps, comboOf, conflictOf, copyOf, CUSTOM_SLOTS, customKeymap, editable, FIXED_KEYS, isBuiltIn, KEY_TABS,
+  keymapFor, removeExtra, restoreDefaults, withExtraKey, withKey, withoutExtraKey, withoutKeys,
+  type ActionId, type CustomSlot, type KeyPrefs, type KeyTab, type SchemeId,
 } from '@/lib/keymap';
 import { MAC, saveKeyPrefs, useKeyPrefs } from '@/lib/keymap-store';
 import {
@@ -22,7 +24,7 @@ import {
 } from '@/lib/timeline-prefs';
 import type { ClipCommandId } from '@/lib/clip-commands';
 import { SettingsSelect } from './SettingsSelect';
-import { SettingsButton, SettingsPage, SettingsSegmented, SettingsSwitch, settingsError } from './ui';
+import { SettingsButton, SettingsField, SettingsPage, SettingsSegmented, SettingsSwitch, settingsError } from './ui';
 
 /** The built-in schemes are named for the app whose keys they give. */
 const SCHEME_NAMES: Record<(typeof BUILT_IN_SCHEMES)[number], string> = { openfilm: 'HHAIStudio', premiere: 'Premiere Pro', fcp: 'Final Cut Pro X' };
@@ -36,8 +38,11 @@ const DISC_LABELS: Record<ClipCommandId, string> = {
   duplicate: 'stageMenu.duplicate', remove: 'timeline.removeBlock',
 };
 
+/** What a row edits: a built-in action, or one of the commands the person added (a `key` of its own names it). */
+type Target = { kind: 'action'; id: ActionId } | { kind: 'extra'; id: string };
+
 /** A row: its words and keys; `held`: combinations pressed while another is held (K, then J). */
-type Row = { id: string; label: string; keys: readonly string[]; action?: ActionId; held?: readonly (readonly string[])[] };
+type Row = { id: string; label: string; keys: readonly string[]; target?: Target; held?: readonly (readonly string[])[] };
 
 /** A combination as key caps: its modifiers, then its key. */
 function Caps({ combo }: { combo: string }) {
@@ -73,8 +78,12 @@ export function ShortcutsSection() {
   const prefs = useTimelinePrefs();
   const [draft, setDraft] = React.useState<KeyPrefs>(saved);
   const [tab, setTab] = React.useState<KeyTab>('timeline');
-  const [recording, setRecording] = React.useState<ActionId | null>(null);
-  const [pending, setPending] = React.useState<{ id: ActionId; combo: string; other: ActionId } | null>(null);
+  const [recording, setRecording] = React.useState<Target | null>(null);
+  const [pending, setPending] = React.useState<{ target: Target; combo: string; other: ActionId } | null>(null);
+  /* adding a command of one's own: the picker's choice, and the name it is given */
+  const [adding, setAdding] = React.useState(false);
+  const [chosen, setChosen] = React.useState<ActionId | null>(null);
+  const [extraName, setExtraName] = React.useState('');
   const [notice, setNotice] = React.useState<string | null>(null);
   const [error, setError] = React.useState<string | null>(null);
   const [saving, setSaving] = React.useState(false);
@@ -86,17 +95,26 @@ export function ShortcutsSection() {
 
   const schemeName = React.useCallback((id: SchemeId) => (isBuiltIn(id) ? SCHEME_NAMES[id] : t('settings.shortcuts.customName').replace('{n}', id.slice(-1))), [t]);
   const actionName = React.useCallback((id: ActionId) => t(`settings.shortcuts.actions.${id}`), [t]);
+  /* the keymap the presses and the conflicts read: the added commands' keys are merged into their actions' */
   const keymap = React.useMemo(() => keymapFor(draft, draft.scheme, MAC), [draft]);
   const custom = isBuiltIn(draft.scheme) ? null : draft.scheme as CustomSlot;
+  /* a row shows the binding's own keys: an added command's stay on its row */
+  const plain = React.useMemo(() => (custom && draft.custom[custom] ? customKeymap(draft.custom[custom], MAC) : keymap), [custom, draft, keymap]);
+  const extras = React.useMemo(() => (custom ? draft.custom[custom]?.extra ?? [] : []), [custom, draft]);
 
-  /* a key pressed while recording is the action's new key; Esc stops recording, a click anywhere else too */
+  /* a key pressed while recording is the target's new key; Esc stops recording, a click anywhere else too */
   const recordRef = React.useRef<(combo: string) => void>(() => {});
   recordRef.current = (combo) => {
     if (!recording || !custom) return;
     setRecording(null);
-    const other = conflictOf(keymap, recording, combo, MAC);
-    if (other) setPending({ id: recording, combo, other });
-    else setDraft((d) => withKey(d, custom, recording, combo, MAC));
+    const at = recording.kind === 'action' ? recording.id
+      : draft.custom[custom]?.extra?.find((one) => one.key === recording.id)?.action ?? null;
+    if (!at) return;
+    const other = conflictOf(keymap, at, combo, MAC);
+    if (other) setPending({ target: recording, combo, other });
+    else setDraft((d) => (recording.kind === 'action'
+      ? withKey(d, custom, recording.id, combo, MAC)
+      : withExtraKey(d, custom, recording.id, combo, MAC)));
   };
   React.useEffect(() => {
     if (!recording) return;
@@ -130,21 +148,51 @@ export function ShortcutsSection() {
     setNotice(null);
   };
 
-  const startRecording = (id: ActionId) => {
+  const startRecording = (target: Target) => {
     setPending(null);
     setError(null);
-    if (custom) { setNotice(null); setRecording(id); return; }
+    if (custom) { setNotice(null); setRecording(target); return; }
     const ready = editable(draft, MAC);
     if (!ready) { setNotice(t('settings.shortcuts.full')); return; }
     setDraft(ready.prefs);
     setNotice(t('settings.shortcuts.copied').replace('{from}', schemeName(draft.scheme)).replace('{to}', schemeName(ready.slot)));
-    setRecording(id);
+    setRecording(target);
   };
 
   const replace = () => {
     if (!pending || !custom) return;
-    setDraft((d) => withKey(d, custom, pending.id, pending.combo, MAC));
+    const at = pending.target;
+    setDraft((d) => (at.kind === 'action'
+      ? withKey(d, custom, at.id, pending.combo, MAC)
+      : withExtraKey(d, custom, at.id, pending.combo, MAC)));
     setPending(null);
+  };
+
+  /* one combination taken from a row's binding (the added commands keep their rows: a command goes as a whole) */
+  const removeCombo = (target: Target, combo: string) => {
+    if (!custom) return;
+    setPending(null);
+    setDraft((d) => (target.kind === 'action'
+      ? withoutKeys(d, custom, target.id, combo, MAC)
+      : withoutExtraKey(d, custom, target.id, combo, MAC)));
+  };
+
+  const addCommand = () => {
+    if (!chosen) return;
+    const name = extraName.trim();
+    if (custom) {
+      setDraft((d) => addExtra(d, custom, chosen, name || undefined, MAC));
+    } else {
+      /* a built-in scheme is read-only: the command goes into a copy, as a changed key does */
+      const ready = editable(draft, MAC);
+      if (!ready) { setNotice(t('settings.shortcuts.full')); return; }
+      setDraft(ready.prefs);
+      setNotice(t('settings.shortcuts.copied').replace('{from}', schemeName(draft.scheme)).replace('{to}', schemeName(ready.slot)));
+      setDraft((d) => addExtra(d, ready.slot, chosen, name || undefined, MAC));
+    }
+    setAdding(false);
+    setChosen(null);
+    setExtraName('');
   };
 
   const restore = () => {
@@ -159,6 +207,9 @@ export function ShortcutsSection() {
     setDraft(saved);
     setRecording(null);
     setPending(null);
+    setAdding(false);
+    setChosen(null);
+    setExtraName('');
     setNotice(null);
     setError(null);
   };
@@ -178,9 +229,15 @@ export function ShortcutsSection() {
     }
   };
 
-  const actionRows: Row[] = ACTIONS
-    .filter((a) => a.tab === tab && (a.id !== 'refer' || studioHost?.refer))
-    .map((a) => ({ id: a.id, label: actionName(a.id), keys: keymap[a.id], action: a.id }));
+  const actionRows: Row[] = [
+    ...ACTIONS
+      .filter((a) => a.tab === tab && (a.id !== 'refer' || studioHost?.refer))
+      .map((a) => ({ id: a.id, label: actionName(a.id), keys: plain[a.id], target: { kind: 'action', id: a.id } as Target })),
+    /* the commands the person added, in the tab of the action each runs */
+    ...extras
+      .filter((one) => ACTIONS.find((a) => a.id === one.action)?.tab === tab)
+      .map((one) => ({ id: one.key, label: one.name?.trim() || actionName(one.action), keys: one.keys, target: { kind: 'extra', id: one.key } as Target })),
+  ];
   /* Other: the keys that are always the same, after the actions */
   const fixedRows: Row[] = tab !== 'other' ? [] : [
     ...(studioHost?.settings ? [{ id: 'settings', label: t('settings.title'), keys: ['mod+,'] }] : []),
@@ -194,8 +251,8 @@ export function ShortcutsSection() {
   ];
 
   const renderRow = (row: Row) => {
-    const id = row.action;
-    const on = id && recording === id;
+    const target = row.target ?? null;
+    const on = target !== null && recording?.kind === target.kind && recording?.id === target.id;
     const caps = row.held
       ? (
         <span className="flex flex-wrap items-center justify-end gap-x-1.5 gap-y-1">
@@ -213,26 +270,39 @@ export function ShortcutsSection() {
         </span>
       )
       : <KeyList keys={row.keys} none={t('settings.shortcuts.none')} />;
-    const conflict = pending && pending.id === id ? pending : null;
+    const conflict = pending && pending.target.id === target?.id && pending.target.kind === target?.kind ? pending : null;
+    /* one × per combination, in the keys' order (each names the one it takes away); a command's row can go as a whole */
+    const clearLabel = (combo: string) => `${t('settings.shortcuts.clear')}: ${comboCaps(combo, MAC).join(MAC ? '' : '+')}`;
     return (
       <div key={row.id} className="py-1">
         <div className="group flex min-h-[36px] items-center justify-between gap-4">
           <span className="min-w-0 text-[14px] leading-snug text-[var(--text)]">{row.label}</span>
-          {id ? (
+          {target ? (
             <span className="flex shrink-0 items-center gap-1">
-              {custom && row.keys.length && !on ? (
-                <button type="button" aria-label={`${t('settings.shortcuts.clear')}: ${row.label}`} title={t('settings.shortcuts.clear')}
-                  onClick={() => { setPending(null); setDraft((d) => withoutKeys(d, custom, id, MAC)); }}
-                  className="flex h-6 w-6 items-center justify-center rounded-[5px] text-[var(--text-faint)] opacity-0 transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)] focus-visible:opacity-100 group-hover:opacity-100">
-                  <X size={13} />
+              {target.kind === 'extra' ? (
+                <button type="button" aria-label={`${t('settings.shortcuts.removeCommand')}: ${row.label}`} title={t('settings.shortcuts.removeCommand')}
+                  onClick={() => { if (!custom) return; setPending(null); setDraft((d) => removeExtra(d, custom, target.id, MAC)); }}
+                  className="flex h-6 w-6 items-center justify-center rounded-[5px] text-[var(--text-faint)] opacity-0 transition hover:bg-[var(--bg-hover)] hover:text-[var(--err)] focus-visible:opacity-100 group-hover:opacity-100">
+                  <Trash2 size={13} />
                 </button>
+              ) : null}
+              {custom && row.keys.length && !on ? (
+                <span className="flex items-center opacity-0 transition focus-within:opacity-100 group-hover:opacity-100">
+                  {row.keys.map((combo) => (
+                    <button key={combo} type="button" aria-label={clearLabel(combo)} title={clearLabel(combo)}
+                      onClick={() => removeCombo(target, combo)}
+                      className="flex h-6 w-6 items-center justify-center rounded-[5px] text-[var(--text-faint)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)]">
+                      <X size={13} />
+                    </button>
+                  ))}
+                </span>
               ) : null}
               <button type="button" data-recording={on ? '' : undefined}
                 aria-label={`${row.label}: ${custom ? t('settings.shortcuts.change') : t('settings.shortcuts.editCopy')}`}
                 title={custom ? t('settings.shortcuts.change') : t('settings.shortcuts.editCopy')}
-                onClick={() => (on ? setRecording(null) : startRecording(id))}
+                onClick={() => (on ? setRecording(null) : startRecording(target))}
                 className={`flex min-h-8 max-w-[220px] items-center justify-end rounded-[7px] px-2 py-1 transition ${
-                  on ? 'bg-[var(--bg-pressed)] ring-1 ring-[var(--accent)]' : pending?.id === id ? 'ring-1 ring-[var(--err)]' : 'hover:bg-[var(--bg-hover)]'
+                  on ? 'bg-[var(--bg-pressed)] ring-1 ring-[var(--accent)]' : conflict ? 'ring-1 ring-[var(--err)]' : 'hover:bg-[var(--bg-hover)]'
                 }`}>
                 {on ? <span className="text-[13px] text-[var(--text-muted)]">{t('settings.shortcuts.recording')}</span> : conflict ? <Caps combo={conflict.combo} /> : caps}
               </button>
@@ -272,8 +342,43 @@ export function ShortcutsSection() {
           onChange={(next) => { setTab(next); setRecording(null); }}
           options={KEY_TABS.map((id) => ({ value: id, label: t(`settings.shortcuts.tabs.${id}`) }))}
         />
-        <SettingsSelect<SchemeId> label={t('settings.shortcuts.scheme')} value={draft.scheme} options={schemeOptions} onChange={chooseScheme} width={200} />
+        <div className="flex items-center gap-2">
+          <SettingsButton onClick={() => setAdding((open) => !open)} aria-expanded={adding}>{t('settings.shortcuts.addCommand')}</SettingsButton>
+          <SettingsSelect<SchemeId> label={t('settings.shortcuts.scheme')} value={draft.scheme} options={schemeOptions} onChange={chooseScheme} width={200} />
+        </div>
       </div>
+      {/* a command of one's own: pick one (its tab is the group), name it, and it becomes a row of its own */}
+      {adding ? (
+        <div className="mb-4 flex flex-col gap-3 rounded-[10px] border border-[var(--border)] p-4">
+          <span className="text-[14px] leading-snug text-[var(--text)]">{t('settings.shortcuts.chooseCommand')}</span>
+          <div role="listbox" aria-label={t('settings.shortcuts.chooseCommand')} className="max-h-[240px] overflow-y-auto rounded-[8px] border border-[var(--border)] p-1">
+            {KEY_TABS.map((group) => {
+              const rows = ACTIONS.filter((a) => a.tab === group && (a.id !== 'refer' || studioHost?.refer));
+              if (!rows.length) return null;
+              return (
+                <div key={group}>
+                  <p className="px-2 pb-1 pt-2 text-[12px] uppercase tracking-wide text-[var(--text-faint)]">{t(`settings.shortcuts.tabs.${group}`)}</p>
+                  {rows.map((a) => {
+                    const on = chosen === a.id;
+                    return (
+                      <button key={a.id} type="button" role="option" aria-selected={on} onClick={() => setChosen(a.id)}
+                        className={`flex h-8 w-full items-center rounded-[6px] px-2 text-left text-[13.5px] outline-none transition hover:bg-[var(--bg-hover)] focus-visible:bg-[var(--bg-hover)] ${on ? 'bg-[var(--bg-hover)] text-[var(--text)]' : 'text-[var(--text-muted)]'}`}>
+                        <span className="min-w-0 flex-1 truncate">{actionName(a.id)}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              );
+            })}
+          </div>
+          <SettingsField value={extraName} onChange={(e) => setExtraName(e.target.value)}
+            placeholder={t('settings.shortcuts.commandName')} aria-label={t('settings.shortcuts.commandName')} />
+          <div className="flex justify-end gap-2">
+            <SettingsButton onClick={() => { setAdding(false); setChosen(null); setExtraName(''); }}>{t('settings.shortcuts.cancel')}</SettingsButton>
+            <SettingsButton variant="primary" disabled={!chosen} onClick={addCommand}>{t('settings.shortcuts.addCommand')}</SettingsButton>
+          </div>
+        </div>
+      ) : null}
       {tab === 'timeline' ? (
         <>
           {/* the modifier a dragged clip is copied with: a drag's key, so it is read from the drag, not a scheme */}

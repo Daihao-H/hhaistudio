@@ -6,6 +6,7 @@
  */
 import { FILM_FILE, clipFade, clipFadeCurve, clipFadeManual, clipIdFor, clipKind, clipSpeed, kindOf, validFxPresets } from '../../src/film-doc.mjs';
 import { checkVolumeCurve, volumeCurveWindow } from '../../src/volume-curve.mjs';
+import { checkPanCurve, panCurveWindow } from '../../src/pan-curve.mjs';
 import { MOTION_PROPS, animationsOf, motionName, motionPrefix, readMotion, readMotionOff, readMotionOffEntries, shiftMotion, withAnimations, withMotionOff, writeMotion } from '../../src/clip-motion.mjs';
 import { plainTrack } from './track-layout.mjs';
 
@@ -100,7 +101,7 @@ function applyTrackLayout(value, { at, from, to }) {
 }
 
 /** Fields a person sets from Studio, by kind of clip (the rest of a clip is the agent's to write). */
-const SETTABLE = new Set(['at', 'time', 'box', 'size', 'volume', 'volumeCurve', 'speed', 'overrides', 'src', 'attrs', 'fadeCurve', 'fadeManual']);
+const SETTABLE = new Set(['at', 'time', 'box', 'size', 'volume', 'volumeCurve', 'panCurve', 'speed', 'overrides', 'src', 'attrs', 'fadeCurve', 'fadeManual']);
 
 /** @param {FilmValue} value @param {Op[]} ops */
 export function applyOps(value, ops) {
@@ -114,6 +115,8 @@ export function applyOps(value, ops) {
         const { clip } = find(value, op.clip);
         /* the volume curve is checked and rounded as the file's own reading checks it (null: back to the constant) */
         if (op.field === 'volumeCurve') { setField(clip, 'volumeCurve', /** @type {PropValue} */ (op.value ?? null)); break; }
+        /* a pan curve likewise: its own checker, its own rounding, null back to the constant panner */
+        if (op.field === 'panCurve') { setField(clip, 'panCurve', /** @type {PropValue} */ (op.value ?? null)); break; }
         /* a fade curve rides in the clip's own entry of its overrides, beside the fade it shapes */
         if (op.field === 'fadeCurve') { setField(clip, 'fadeCurve', /** @type {PropValue} */ (op.value ?? null)); break; }
         /* which side the author set, per handle: the same entry, beside the fade */
@@ -196,6 +199,7 @@ export function applyOps(value, ops) {
           for (const [prop, v] of Object.entries(op.right ?? {})) setField(right, prop, snapTime(prop, v));
           splitMotion(value, clip, right);
           splitVolumeCurve(left, right, clip.volumeCurve, Array.isArray(clip.time) && Number.isFinite(clip.time[0]) ? clip.time[0] : 0);
+          splitPanCurve(left, right, clip.panCurve, Array.isArray(clip.time) && Number.isFinite(clip.time[0]) ? clip.time[0] : 0);
           value.tracks[t].clips.splice(c, 1, left, right);
           break;
         }
@@ -205,11 +209,13 @@ export function applyOps(value, ops) {
         if (!(typeof op.at === 'number' && op.at > 0) || !(restTo > restFrom)) throw new EditError('a split needs at and both halves\' time', 'invalid');
         const rest = { ...structuredClone(clip), id: op.restId && !usedIds(value).includes(op.restId) ? op.restId : clipIdFor(clip.src, usedIds(value)), at: round(op.at), time: op.restTime };
         const beforeCurve = clip.volumeCurve;
+        const beforePan = clip.panCurve;
         const beforeFrom = Array.isArray(clip.time) && Number.isFinite(clip.time[0]) ? clip.time[0] : 0;
         splitMotion(value, clip, rest);
         clip.time = op.time;
         splitFades(clip, rest);
         splitVolumeCurve(clip, rest, beforeCurve, beforeFrom);
+        splitPanCurve(clip, rest, beforePan, beforeFrom);
         value.tracks[t].clips.splice(c + 1, 0, rest);
         break;
       }
@@ -334,6 +340,21 @@ function splitVolumeCurve(/** @type {Clip} */ left, /** @type {Clip} */ right, /
     const rightCurve = volumeCurveWindow(curve, rightFrom - from, rightTo - from);
     if (leftCurve) setField(left, 'volumeCurve', leftCurve); else delete left.volumeCurve;
     if (rightCurve) setField(right, 'volumeCurve', rightCurve); else delete right.volumeCurve;
+  }
+}
+
+/** A source-local pan curve cut in two, the same way a gain curve is: each half keeps the part its trim plays. */
+function splitPanCurve(/** @type {Clip} */ left, /** @type {Clip} */ right, /** @type {unknown} */ curve, /** @type {number} */ from) {
+  if (!Array.isArray(curve) || !curve.length) return;
+  const leftFrom = Array.isArray(left.time) && Number.isFinite(left.time[0]) ? left.time[0] : from;
+  const leftTo = Array.isArray(left.time) && Number.isFinite(left.time[1]) ? left.time[1] : undefined;
+  const rightFrom = Array.isArray(right.time) && Number.isFinite(right.time[0]) ? right.time[0] : from;
+  const rightTo = Array.isArray(right.time) && Number.isFinite(right.time[1]) ? right.time[1] : undefined;
+  if (leftTo != null && rightTo != null) {
+    const leftCurve = panCurveWindow(curve, leftFrom - from, leftTo - from);
+    const rightCurve = panCurveWindow(curve, rightFrom - from, rightTo - from);
+    if (leftCurve) setField(left, 'panCurve', /** @type {PropValue} */ (/** @type {unknown} */ (leftCurve))); else delete left.panCurve;
+    if (rightCurve) setField(right, 'panCurve', /** @type {PropValue} */ (/** @type {unknown} */ (rightCurve))); else delete right.panCurve;
   }
 }
 
@@ -481,6 +502,7 @@ function setField(/** @type {Clip} */ clip, /** @type {string} */ prop, /** @typ
     const beforeStart = time[0] ?? 0;
     const beforeEnd = time.length === 2 ? time[1] : undefined;
     const beforeCurve = raw.volumeCurve;
+    const beforePan = raw.panCurve;
     let start = beforeStart;
     /** @type {number | undefined} */
     let end = beforeEnd;
@@ -493,6 +515,12 @@ function setField(/** @type {Clip} */ clip, /** @type {string} */ prop, /** @typ
       const next = volumeCurveWindow(beforeCurve, from, from + (end - start));
       if (next) raw.volumeCurve = next;
       else delete raw.volumeCurve;
+    }
+    if (Array.isArray(beforePan) && beforePan.length && beforeEnd != null && end != null) {
+      const from = start - beforeStart;
+      const next = panCurveWindow(beforePan, from, from + (end - start));
+      if (next) raw.panCurve = next;
+      else delete raw.panCurve;
     }
     return;
   }
@@ -512,6 +540,19 @@ function setField(/** @type {Clip} */ clip, /** @type {string} */ prop, /** @typ
     const points = checkVolumeCurve(v, '', problems, sourceLength);
     if (!points) throw new EditError(`volumeCurve: ${problems.join('; ')}`, 'invalid');
     raw.volumeCurve = points;
+    return;
+  }
+  if (prop === 'panCurve') {
+    /* the whole pan curve in one go; null takes it away and the clip's constant `panner` is back */
+    if (v === null) { delete raw.panCurve; return; }
+    /** @type {string[]} */
+    const problems = [];
+    const sourceLength = Array.isArray(raw.time) && raw.time.length === 2 && raw.time.every((x) => Number.isFinite(x))
+      ? raw.time[1] - raw.time[0]
+      : undefined;
+    const points = checkPanCurve(v, '', problems, sourceLength);
+    if (!points) throw new EditError(`panCurve: ${problems.join('; ')}`, 'invalid');
+    raw.panCurve = points;
     return;
   }
   if (prop === 'gainDb') {

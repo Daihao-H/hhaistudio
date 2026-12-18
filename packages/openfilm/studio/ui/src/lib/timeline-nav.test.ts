@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { applyOps } from '../../../server/ops.mjs';
 import type { Film, Op } from '../api.ts';
 import { inverse } from '../editor/undo.ts';
-import { cutPoints, nextCut, planNudge, planOverwriteDown, sideTargets, splitAllTargets, splitTargets } from './timeline-nav.ts';
+import { cutPoints, nextCut, planFrameTrim, planNudge, planOverwriteDown, sideTargets, splitAllTargets, splitTargets } from './timeline-nav.ts';
 import type { EditTrack } from './timeline-edit.ts';
 import type { TimelineBlock, TimelineTrack } from './timeline-layout';
 
@@ -112,4 +112,16 @@ test('⌥ → moves the selection a frame, on the frame grid, stopping against a
   /* a locked track does not move */
   const locked: EditTrack[] = [{ index: 0, locked: true, clips: [clip('a', 1, 2)] }];
   assert.equal(planNudge(locked, ['a'], 1), null);
+});
+test('frame trim moves linked heads together, respects locks, source and neighbours', () => {
+  const m: EditTrack[] = [
+    { index: 0, clips: [{ ...clip('a', 1, 3), link: 'av' }, clip('next', 3.01, 4)] },
+    { index: 1, clips: [{ ...clip('b', 1, 3), link: 'av' }] },
+  ];
+  assert.deepEqual(starts(m, planFrameTrim(m, ['a'], 'start', 1)!.ops), [[['a', 1033], ['next', 3010]], [['b', 1033]]]);
+  assert.equal(planFrameTrim(m, ['a'], 'start', -1), null);
+  assert.equal(planFrameTrim(m, ['a'], 'end', 1), null);
+  assert.ok(planFrameTrim(m, ['a'], 'end', -1));
+  m[1]!.locked = true;
+  assert.equal(planFrameTrim(m, ['a'], 'start', 1), null);
 });

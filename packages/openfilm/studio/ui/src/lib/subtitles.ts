@@ -57,11 +57,11 @@ export type SubtitleTranscribeResult = { ok: boolean; error?: string; needsTrans
  * Transcribe the speech heard in the film that has no transcript yet (each gets a WebVTT beside it); `srcs`: those files
  * alone. `taskId`: where a local transcription says how far it has got (fetchTranscribeProgress polls it).
  */
-export async function requestSubtitleTranscription(projectId: string, srcs?: readonly string[], signal?: AbortSignal, taskId?: string): Promise<SubtitleTranscribeResult> {
+export async function requestSubtitleTranscription(projectId: string, srcs?: readonly string[], signal?: AbortSignal, taskId?: string, localOnly = false): Promise<SubtitleTranscribeResult> {
   try {
-    const body = { ...(srcs ? { srcs } : {}), ...(taskId ? { taskId } : {}) };
+    const body = { ...(localOnly ? {localOnly:true} : {}), ...(srcs ? { srcs } : {}), ...(taskId ? { taskId } : {}) };
     const res = await fetch(subtitlesApi(projectId, 'subtitles/transcribe'), {
-      method: 'POST', ...(srcs || taskId ? { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) } : {}), signal,
+      method: 'POST', ...(srcs || taskId || localOnly ? { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) } : {}), signal,
     });
     const answer = await res.json().catch(() => null) as { failed?: { error: string }[]; error?: string; code?: string } | null;
     if (!res.ok) return { ok: false, error: answer?.failed?.[0]?.error ?? answer?.error ?? `HTTP ${res.status}`, ...(answer?.code === 'no-transcriber' ? { needsTranscriber: true } : {}) };

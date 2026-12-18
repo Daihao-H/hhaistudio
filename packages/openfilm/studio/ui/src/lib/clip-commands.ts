@@ -8,11 +8,11 @@
  * disc instead and write through the same helpers the timeline's own handles use (lib/clip-volume). Fades stay in the
  * inspector: the disc makes subtitles where it used to fade.
  *
- * An audio clip also carries the audio-node toolbar's actions as sectors (SPEC §2–§5; the floating bar itself is not
- * drawn any more — the disc is where those actions live). Their one dep is `audioNodeAction`, which opens the same
- * popover or drawer the bar's button did; the rules for when one can run (multi-selection, a locked track, a lost
- * file, what is not built) come from lib/audio-node's own table, so the disc and the toolbar cannot drift. The
- * right-click menu keeps its own rows and none of these.
+ * An audio clip — and a video clip too — carries the audio-node toolbar's actions as sectors (SPEC §2–§5; the
+ * floating bar itself is not drawn any more — the disc is where those actions live). Their one dep is
+ * `audioNodeAction`, which opens the same popover or drawer the bar's button did; the rules for when one can run
+ * (multi-selection, a locked track, a lost file, what is not built) come from lib/audio-node's own table, so the
+ * disc and the toolbar cannot drift. The right-click menu keeps its own rows and none of these.
  *
  * This file has no React and no DOM. The disc draws it, the menu may read it, and node can test it.
  */
@@ -131,6 +131,10 @@ const hasPicture = (kind: TimelineBlockKind): boolean => kind === 'video' || kin
 /** An audio clip: the three kinds the audio-node toolbar's actions act on (Timeline's `isAudioKind`). */
 const isAudio = (kind: TimelineBlockKind): boolean => kind === 'music' || kind === 'voice' || kind === 'sfx';
 
+/** A clip whose disc carries the audio-node toolbar's actions: the three sounds, and a video too (its disc opens
+    the same layers over the clip, so the two kinds draw the same twelve sectors). */
+const hasAudioNodeSectors = (kind: TimelineBlockKind): boolean => isAudio(kind) || kind === 'video';
+
 /** A clip anyone can see on the film: written there, not a caption cue. */
 const onFilm = (block: Pick<TimelineBlock, 'loc' | 'cue'> | undefined): boolean => Boolean(block?.loc) && !block?.cue;
 
@@ -167,21 +171,21 @@ function subtitleState(block: TimelineBlock | undefined, locked: boolean, ctx: C
 
 /**
  * The commands, in the disc's fixed order: speed, volume, subtitle, picture, then the audio-node's own six (an audio
- * clip only; a video still draws the original six), then duplicate, delete.
+ * clip or a video clip; the other kinds draw the original four plus duplicate, delete), then duplicate, delete.
  *
  * A command's `state` reads the clip pressed (the menu's `clicked`), falling back to the first of the selection: a
  * command the disc shows is always about a clip someone can see.
  */
 export function clipCommands(deps: ClipCommandDeps): readonly ClipCommand[] {
   const subject = (ctx: ClipCommandContext): TimelineBlock | undefined => ctx.clicked ?? ctx.blocks[0];
-  /** One audio-node action as a sector: shown on an audio clip alone, gated by the toolbar's own availability rules. */
+  /** One audio-node action as a sector: shown on an audio clip or a video clip, gated by the toolbar's own availability rules. */
   const audioNodeCommand = (action: DiscAudioNodeAction): ClipCommand => ({
     id: action,
     labelKey: `audioNode.action.${action}`,
     kind: 'action',
     state: (ctx) => {
       const clicked = subject(ctx);
-      if (!clicked || !isAudio(clicked.kind)) return HIDDEN;
+      if (!clicked || !hasAudioNodeSectors(clicked.kind)) return HIDDEN;
       /* the toolbar's own table is the one truth: what a multi-selection forbids, a locked track, a lost file,
          and the two actions whose work is not built (截取 / 加入素材库) */
       const availability = toolbarAvailability(

@@ -1,12 +1,11 @@
-/** The workspace pages as a top-bar tab list, in the order the caller wants. The Edit / Audio / Deliver entries were
- * moved into the layout menu (their three editing structures); the top bar now keeps the Canvas and AI switches. */
+/** Switch workspaces without changing the project or its playhead. */
 import React from 'react';
-import { Scissors, Send, Sparkles, Volume2, Workflow } from 'lucide-react';
+import { FolderOpen, Layers, Palette, Scissors, Send, Sparkles, Volume2, Workflow } from 'lucide-react';
 import { useT } from '@/i18n';
 import { WORKSPACE_PAGES, pageProfile, type WorkspacePage } from '@/lib/workspace-pages';
 
 const ICONS: Record<WorkspacePage, React.ComponentType<{ size?: number; className?: string }>> = {
-  canvas: Workflow, edit: Scissors, audio: Volume2, deliver: Send, ai: Sparkles,
+  media: FolderOpen, composite: Layers, color: Palette, canvas: Workflow, edit: Scissors, audio: Volume2, deliver: Send, ai: Sparkles,
 };
 
 export function WorkspacePageTabs({ page, onSelect, disabled = false, className = '', pages = WORKSPACE_PAGES }: {
@@ -39,12 +38,12 @@ export function WorkspacePageTabs({ page, onSelect, disabled = false, className 
         aria-selected={active} aria-disabled={!profile.enabled || undefined} disabled={disabled} tabIndex={active ? 0 : -1}
         title={t(`workspacePages.${id}Tip`)} aria-label={t(`workspacePages.${id}`)}
         onClick={() => choose(id)} onKeyDown={(event) => key(event, id)}
-        className={`flex h-[24px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md px-2.5 text-[12px] font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]
+        className={`flex h-[24px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md px-1.5 text-[12px] font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]
           ${active ? 'bg-[var(--bg-panel)] text-[var(--text)] shadow-sm' : 'text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text)]'}
           ${unavailable ? 'cursor-not-allowed opacity-50 hover:bg-transparent hover:text-[var(--text-muted)]' : ''}`}
-        style={active ? { boxShadow: `inset 0 -2px 0 ${profile.accent}` } : undefined}>
-        <span className="grid shrink-0 place-items-center" style={active ? { color: profile.accent } : undefined}><Icon size={15} /></span>
-        <span>{t(`workspacePages.${id}`)}</span>
+        style={active ? { boxShadow: 'inset 0 -2px 0 var(--accent)' } : undefined}>
+        <span className="grid shrink-0 place-items-center" style={active ? { color: "var(--accent)" } : undefined}><Icon size={15} /></span>
+        <span className="hidden min-[1380px]:inline">{t(`workspacePages.${id}`)}</span>
       </button>;
     })}
   </div>;

@@ -141,7 +141,7 @@ lines.push('## 其它开关');
 lines.push('');
 lines.push('| 开关 | 作用 |');
 lines.push('| --- | --- |');
-lines.push('| `--work-dir=<路径>` | 把构建放到别的目录：**正式包不要用默认值**，构建会先清空 `.release\\win-x64` |');
+lines.push('| `--work-dir=<绝对路径>` | 必须是尚未存在的绝对路径；不传时在 `.release\\builds\\build-XXXXXX` 原子创建唯一新目录。不会清空或复用任何已有/历史目录 |');
 lines.push('| `--locales=en-US,zh-CN,ja,ko,es` | 只留这几个 Electron 自带语言包（55 个共 48.3 MiB，留 5 个省 45.0 MiB；应用自身的词包不受影响）。**不加就是全留** |');
 lines.push('');
 

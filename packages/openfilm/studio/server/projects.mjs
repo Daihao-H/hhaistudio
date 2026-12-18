@@ -96,7 +96,8 @@ function diskError(err, path) {
 }
 
 /** Where Studio keeps its own state (not projects): ~/.hhai-studio, or OPENFILM_HOME. */
-export const studioHome = () => process.env.OPENFILM_HOME || join(homedir(), '.hhai-studio');
+import { studioHome } from './studio-home.mjs';
+export { studioHome };
 
 /** What went wrong in the projects library, for the person to copy with a report: `.hhai-studio/logs/projects.log`. Never throws. */
 export async function logProjectFailure(/** @type {string} */ what, /** @type {string} */ detail) {

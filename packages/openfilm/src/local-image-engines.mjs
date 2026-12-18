@@ -174,6 +174,149 @@ export function buildWorkflow(
   return { seed: chosen, prompt: nodes, size: { width: w, height: h } };
 }
 
+/* ───────────────────────── Ideogram 4.6（INT8 ConvRot 整合包） ─────────────────────────
+ * 第三方 ComfyUI 原生移植（AI-Joe-git/Ideogram-4.6-dev-ComfyUI-INT8）：官方 4.6 架构 + ComfyUI 原生节点，
+ * 需要给 ComfyUI 打 patches/comfyui-ideogram46-native.patch（节点 Ideogram4Scheduler46 / Ideogram4MagicPrompt /
+ * Ideogram4Snapback）。四个文件按 ComfyUI 目录规范放在同一根下，由 extra_model_paths 暴露给 ComfyUI。
+ * 图的形状照抄仓库 workflows/*.api.json：BasicGuider + SamplerCustomAdvanced，不再套 KSampler。 */
+
+/** The id the model list uses for it. */
+export const IDEOGRAM_ID = 'ideogram46_int8';
+/** Its name wherever it is offered. */
+export const IDEOGRAM_NAME = 'Ideogram 4.6 INT8';
+/** Said wherever it is named: 官方权重是「非商用」许可，整合包只做量化转换。 */
+export const IDEOGRAM_LICENSE = 'Ideogram 4.6 非商用许可（ideogram-ai/Ideogram-4.6-dev-NON-COMMERCIAL）· INT8 量化由 AI-Joe-git 整合';
+/** Where it comes from, for the licence page. */
+export const IDEOGRAM_SOURCE = 'https://hf-mirror.com/AI-Joe-git/Ideogram-4.6-dev-ComfyUI-INT8';
+/** The repository these files are in (a download's path under it). */
+export const IDEOGRAM_REPO = 'AI-Joe-git/Ideogram-4.6-dev-ComfyUI-INT8';
+
+/** 四个文件的落盘名（HHAI 这边下下来时改了名，更短好认；字节数与上游一致）。 */
+export const IDEOGRAM_FILES = /** @type {{ dit: string, clip: string, vae: string, magic: string }} */ ({
+  dit: 'ideogram_4.6_int8_convrot.safetensors',
+  clip: 'qwen3vl_8b_int8_convrot.safetensors',
+  vae: 'flux2-vae.safetensors',
+  magic: 'qwen3vl_8b_ideogram_4.6_magic_prompt_lora_bf16.safetensors',
+});
+
+/** 权重所在的那一层目录名：modelRoot / modelFolders 下面找这个文件夹。 */
+export const IDEOGRAM_DIR = 'Ideogram-4.6';
+
+/** 一张图的上下限：作者在 128 GB 统一内存上 1024² 峰值 18.8 GB；12 GB 卡靠卸载跑到 1024 这一档，再大不划算。 */
+export const IDEOGRAM_MAX_SIDE = 1344;
+export const IDEOGRAM_MAX_PIXELS = 1050000;
+
+/** @param {number} width @param {number} height */
+export const ideogramSizeOk = (width, height) => width > 0 && height > 0
+  && width <= IDEOGRAM_MAX_SIDE && height <= IDEOGRAM_MAX_SIDE && width * height <= IDEOGRAM_MAX_PIXELS;
+
+/**
+ * Ideogram 4.6 的整张图（API 格式）。三种接法合并在这一个函数里：
+ * - 纯文生：CLIPTextEncode → BasicGuider。
+ * - 改图（一张或多张参考）：每张 LoadImage → VAEEncode → ReferenceLatent 串成一条条件链（官方 03 的画法）。
+ * - Magic Prompt：LoraLoader 只开 CLIP 侧（strength_model 0、strength_clip 1）→ Ideogram4MagicPrompt 改写成
+ *   成稿级别的长提示词，再交给 CLIPTextEncode。
+ * - Snapback：结果与参考图逐像素比对，只保留改动过的区域，其余贴回原图（官方 05 的收尾）。
+ * 节点的 id 固定：采样 10、解码 11、保存 12（有 Snapback 时 13、保存 14），进度按它们报。
+ * @param {{ prompt: string, width?: number, height?: number, steps?: number, seed?: number, ref?: string,
+ *   refs?: string[], magic?: boolean, snapback?: boolean }} asked
+ * @param {{ dit?: string, clip?: string, vae?: string, magic?: string }} [names]
+ */
+export function buildIdeogramWorkflow(
+  { prompt, width = 1024, height = 1024, steps = 12, seed = -1, ref = '', refs = undefined,
+    magic = false, snapback = false },
+  names = {},
+) {
+  const w = Math.max(64, Math.min(IDEOGRAM_MAX_SIDE, Math.round(width / 64) * 64));
+  const h = Math.max(64, Math.min(IDEOGRAM_MAX_SIDE, Math.round(height / 64) * 64));
+  const count = Math.max(1, Math.min(50, Math.round(steps)));
+  const chosen = seed === undefined || seed === null || Number(seed) < 0 ? Math.floor(Math.random() * 2 ** 31) : Math.trunc(Number(seed));
+  const dit = names.dit ?? IDEOGRAM_FILES.dit;
+  const clip = names.clip ?? IDEOGRAM_FILES.clip;
+  const vae = names.vae ?? IDEOGRAM_FILES.vae;
+  const magicLora = names.magic ?? IDEOGRAM_FILES.magic;
+  const list = (Array.isArray(refs) ? refs : []).filter(Boolean);
+  const one = list.length ? list : (ref ? [ref] : []);
+
+  /** @type {Record<string, { class_type: string, inputs: Record<string, unknown> }>} */
+  const nodes = {
+    '1': { class_type: 'UNETLoader', inputs: { unet_name: dit, weight_dtype: 'default' } },
+    '2': { class_type: 'CLIPLoader', inputs: { clip_name: clip, type: 'ideogram4', device: 'default' } },
+    '3': { class_type: 'VAELoader', inputs: { vae_name: vae } },
+  };
+  /* Magic Prompt 的 LoRA：官方 05 的接法，只改 CLIP，不动采样权重 */
+  const clipFrom = magic ? ['6', 1] : ['2', 0];
+  const modelFrom = ['1', 0];
+  if (magic) {
+    nodes['6'] = { class_type: 'LoraLoader', inputs: { model: ['1', 0], clip: ['2', 0], lora_name: magicLora,
+      strength_model: 0, strength_clip: 1 } };
+  }
+  /* 参考图：每张 LoadImage → VAEEncode；ReferenceLatent 把它们一张张挂到条件上（链式，官方 03 的写法） */
+  one.forEach((file, i) => {
+    nodes[String(20 + i)] = { class_type: 'LoadImage', inputs: { image: file } };
+    nodes[String(30 + i)] = { class_type: 'VAEEncode', inputs: { pixels: [String(20 + i), 0], vae: ['3', 0] } };
+  });
+  /* 提示词：Magic Prompt 先改写成官方口径的长提示词，再编码 */
+  if (magic) {
+    /** @type {Record<string, unknown>} */
+    const magicInputs = { clip: clipFrom, prompt, mode: one.length ? 'image_to_image' : 'text_to_image',
+      width: w, height: h, aspect_ratio: '', max_length: 4096, temperature: 0.7, top_k: 20, top_p: 0.8,
+      repetition_penalty: 1, seed: chosen };
+    if (one.length === 1) magicInputs.image = ['20', 0];
+    nodes['7'] = { class_type: 'Ideogram4MagicPrompt', inputs: magicInputs };
+    nodes['4'] = { class_type: 'CLIPTextEncode', inputs: { clip: clipFrom, text: ['7', 0] } };
+  } else {
+    nodes['4'] = { class_type: 'CLIPTextEncode', inputs: { clip: clipFrom, text: prompt } };
+  }
+  let positive = /** @type {[string, number]} */ (['4', 0]);
+  one.forEach((_, i) => {
+    nodes[String(40 + i)] = { class_type: 'ReferenceLatent', inputs: { conditioning: positive, latent: [String(30 + i), 0] } };
+    positive = [String(40 + i), 0];
+  });
+  nodes['5'] = { class_type: 'EmptyFlux2LatentImage', inputs: { width: w, height: h, batch_size: 1 } };
+  nodes['8'] = { class_type: 'RandomNoise', inputs: { noise_seed: chosen } };
+  nodes['9'] = { class_type: 'KSamplerSelect', inputs: { sampler_name: 'euler' } };
+  /* mu / std / alpha 是 4.6 参考通路自己的 sigma 分布，官方三个工作流一致，不作为旋钮 */
+  nodes['15'] = { class_type: 'Ideogram4Scheduler46', inputs: { steps: count, width: w, height: h, mu: 1.25, std: 2.25, alpha: 0.25 } };
+  nodes['16'] = { class_type: 'BasicGuider', inputs: { model: modelFrom, conditioning: positive } };
+  nodes['10'] = { class_type: 'SamplerCustomAdvanced', inputs: { noise: ['8', 0], guider: ['16', 0], sampler: ['9', 0],
+    sigmas: ['15', 0], latent_image: ['5', 0] } };
+  nodes['11'] = { class_type: 'VAEDecode', inputs: { samples: ['10', 0], vae: ['3', 0] } };
+  /* Snapback 需要一张参考图做像素级对齐；没有参考图时它无从谈起，自动降级成普通出图 */
+  if (snapback && one.length === 1) {
+    nodes['13'] = { class_type: 'Ideogram4Snapback', inputs: { image: ['11', 0], reference: ['20', 0],
+      change_threshold: 15, blur: 8, feather: 60, shade_match: true, filename_prefix: 'ideogram46/snapback' } };
+    nodes['14'] = { class_type: 'SaveImage', inputs: { images: ['13', 0], filename_prefix: 'ideogram46/edit' } };
+  } else {
+    nodes['12'] = { class_type: 'SaveImage', inputs: { images: ['11', 0], filename_prefix: 'ideogram46/image' } };
+  }
+  return { seed: chosen, prompt: nodes, size: { width: w, height: h },
+    samplerNode: '10', decodeNode: '11', saveNode: snapback && one.length === 1 ? '14' : '12',
+    magic: Boolean(magic), snapback: Boolean(snapback && one.length === 1), refs: one.length };
+}
+
+/** Ideogram 的四个文件在某个根下在不在（LOra 可选：没有就关掉 Magic Prompt）。 */
+export function ideogramWeightsAt(/** @type {string} */ root, /** @type {((at: string) => { size: number } | null) | undefined} */ inspect) {
+  const want = [
+    { key: 'dit', folder: 'diffusion_models', file: IDEOGRAM_FILES.dit },
+    { key: 'clip', folder: 'text_encoders', file: IDEOGRAM_FILES.clip },
+    { key: 'vae', folder: 'vae', file: IDEOGRAM_FILES.vae },
+  ];
+  /** @type {Record<string, string>} */
+  const found = {};
+  const missing = [];
+  for (const weight of want) {
+    const at = `${root}\\${weight.folder}\\${weight.file}`;
+    const seen = inspect ? inspect(at) : null;
+    if (seen && seen.size > 1024 * 1024) found[weight.key] = at;
+    else missing.push({ ...weight, at, wrongSize: seen?.size ?? null });
+  }
+  const magicAt = `${root}\\loras\\${IDEOGRAM_FILES.magic}`;
+  const magicSeen = inspect ? inspect(magicAt) : null;
+  const magic = magicSeen && magicSeen.size > 1024 * 1024 ? magicAt : '';
+  return { root, found, missing, magic };
+}
+
 /**
  * The weights under a root, and which of them are not there. A file of the right name but another size is reported
  * missing with `wrongSize`, so the person is told to download it again rather than get a load error later.

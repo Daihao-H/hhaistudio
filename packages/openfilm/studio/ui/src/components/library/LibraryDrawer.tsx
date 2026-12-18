@@ -21,11 +21,11 @@ import {
 import { PromptPane } from './PromptPane';
 import { clearResourceDrag, dragPicture, setResourceDragData } from '@/lib/resource-drag';
 import { useLibraryVoices, type LibraryVoice, type VoiceAccess } from '@/lib/library-voices';
-import { ADD_COLOR, AudioArtwork, FOOT_ROOM, HereButton, MiniPlayer, ROUND, SoundRow, usePlayer, type LibraryHover } from './AudioList';
+import { ADD_COLOR, FOOT_ROOM, HereButton, ROUND, SoundRow, usePlayer, type LibraryHover } from './AudioList';
 import { AudioClipDialog, type AudioClipSource } from './audio/AudioClipDialog';
 import { CaptionsPane, type CaptionsActions } from './CaptionsPane';
 import { CategoryIcon, Empty } from './icons';
-import { FEATURED, STARRED, type VoiceSample } from './VoicesPane';
+import { FEATURED, STARRED } from './VoicesPane';
 import { ImportButton, SkillsPane, type SkillsLine } from './SkillsPane';
 import { SourceBadge, SourceChips, sourcesIn, type Source } from './SourceChips';
 import { TextStyleSample } from './TextStyleSample';
@@ -36,7 +36,8 @@ import { isClipMotion } from '@/lib/clip-presets';
 import { useLibraryArrangement } from './arrangement';
 import { AudioWorkbench, type AudioMade, type AudioWorkbenchInitial } from './audio/AudioWorkbench';
 import { ChartTemplateList } from './chart/ChartTemplateList';
-import { AudioPreview, type AudioPreviewItem } from './audio/AudioPreview';
+import type { AuditionSource } from '@/lib/audition-source';
+import type { AudioPreviewItem } from './audio/AudioPreview';
 import { MossImagePanel } from '../image/MossImagePanel';
 import { SeedAudioPanel, type SeedAudioMade } from './seed-audio/SeedAudioPanel';
 import type { SeedAudioPlacement, SeedAudioTimelineSource } from '@/lib/seed-audio';
@@ -107,7 +108,7 @@ export type SkillsRequest = { name?: string; n: number };
 /** A clip's menu asking for the music workbench: its mode and reference, and `n` to tell one request from the next. */
 export type MusicWorkbenchRequest = AudioWorkbenchInitial & { n: number };
 
-export function LibraryDrawer({ media, mediaScope, onMediaScope, mediaRequest, actions, tried, templateStatus, previewBar, previewPicture, dismissRef, onPreviewStart, onDownloadFailed, captions, onServices, projectId = null, projectFolder = null, showSkills, initial, onMusicMade, onSeedAudioMade, seedAudioSources = [], under = 0, stacked = false, shown: isShown = true, initialCategory }: {
+export function LibraryDrawer({ media, mediaScope, onMediaScope, mediaRequest, actions, tried, templateStatus, canPreviewVisual, audition, onAudition, dismissRef, onPreviewStart, onDownloadFailed, captions, onServices, projectId = null, projectFolder = null, showSkills, initial, onMusicMade, onSeedAudioMade, seedAudioSources = [], under = 0, stacked = false, shown: isShown = true, initialCategory }: {
   media: React.ReactNode;
   /** the project's own media, or Saved */
   mediaScope: 'project' | 'saved';
@@ -116,8 +117,9 @@ export function LibraryDrawer({ media, mediaScope, onMediaScope, mediaRequest, a
   actions: LibraryActions;
   tried?: string | null;
   templateStatus: Partial<Record<string, 'failed'>>;
-  previewBar: HTMLDivElement | null;
-  previewPicture: HTMLDivElement | null;
+  canPreviewVisual: boolean;
+  audition: AuditionSource;
+  onAudition: (id:string|null) => void;
   dismissRef: React.RefObject<() => boolean>;
   onPreviewStart: () => void;
   onDownloadFailed: () => void;
@@ -180,15 +182,16 @@ export function LibraryDrawer({ media, mediaScope, onMediaScope, mediaRequest, a
   const intent = React.useRef(0);
   const tryOut = React.useRef(actions.tryOut);
   tryOut.current = actions.tryOut;
-  const player = usePlayer<LibraryItem>(onDownloadFailed);
-  const voicePlayer = usePlayer<VoiceSample>(onDownloadFailed, (sample) => sample.voice.sample ?? sample.id, true);
   const workbenchPlayer = usePlayer<AudioPreviewItem>(() => {});
   const workbenchToggle = React.useCallback((next: AudioPreviewItem, src?: string) => {
-    player.close();
-    voicePlayer.close();
+    onPreviewStart();
     workbenchPlayer.toggle(next, src ?? next.playUrl);
-  }, [player.close, voicePlayer.close, workbenchPlayer.toggle]);
+  }, [workbenchPlayer.toggle, onPreviewStart]);
   const workbenchControls = { ...workbenchPlayer, toggle: workbenchToggle };
+  const currentId = isShown ? workbenchPlayer.item?.id ?? null : null;
+  React.useLayoutEffect(() => { audition.publish(currentId ? workbenchControls : null); });
+  React.useLayoutEffect(() => { onAudition(currentId); }, [currentId,onAudition]);
+  React.useLayoutEffect(() => () => { audition.publish(null); onAudition(null); }, [audition,onAudition]);
   const [hoverVisual, setHoverVisual] = React.useState<string | null>(null);
   const hovering = React.useRef<{ id: string; timer: number } | null>(null);
   const stopHover = React.useCallback(() => {
@@ -223,21 +226,19 @@ export function LibraryDrawer({ media, mediaScope, onMediaScope, mediaRequest, a
   const closePreview = React.useCallback(() => {
     intent.current += 1;
     stopHover();
-    player.close();
-    voicePlayer.close();
     workbenchPlayer.close();
     setPicked(null);
     tryOut.current(null);
-  }, [player.close, voicePlayer.close, workbenchPlayer.close, stopHover]);
+  }, [workbenchPlayer.close, stopHover]);
   React.useLayoutEffect(() => {
     dismissRef.current = () => {
       stopHover();
-      if (!picked && !tried && !player.item && !voicePlayer.item && !workbenchPlayer.item) return false;
+      if (!picked && !tried && !workbenchPlayer.item) return false;
       closePreview();
       return true;
     };
     return () => { dismissRef.current = () => false; };
-  }, [dismissRef, closePreview, stopHover, picked, tried, player.item, voicePlayer.item, workbenchPlayer.item]);
+  }, [dismissRef, closePreview, stopHover, picked, tried, workbenchPlayer.item]);
   const show = (next: Category) => { SHOWN.cat = next; setCat(next); setGroup(firstLine(next)); setQuery(''); setSource(''); setSkillOpen(null); closePreview(); };
   const pickGroup = (next: string) => { SHOWN.group[cat] = next; setGroup(next); setQuery(''); setSkillOpen(null); closePreview(); };
   /* a section of the text category opened or closed; opened, it shows its first line unless one of its lines is shown */
@@ -353,7 +354,7 @@ export function LibraryDrawer({ media, mediaScope, onMediaScope, mediaRequest, a
       onPreviewStart();
       return;
     }
-    if (!previewBar) { setPicked(item.id); return; }
+    if (!canPreviewVisual) { setPicked(item.id); return; }
     const state = cardHere(item);
     if (picked === item.id && state === 'fetching') return;
     if (tried === item.id && item.cat !== 'transition' && state !== 'failed') { closePreview(); return; }
@@ -376,6 +377,16 @@ export function LibraryDrawer({ media, mediaScope, onMediaScope, mediaRequest, a
   };
 
   const onKey = (e: React.KeyboardEvent) => {
+    if (e.defaultPrevented) return;
+    if (e.key === 'Escape' && workbenchPlayer.item) {
+      const el = e.target as HTMLElement;
+      if (el.closest('input, textarea, [contenteditable=true], [role="dialog"]')
+        || document.querySelector('[role="menu"], [role="listbox"], [data-popover-panel]')) return;
+      e.preventDefault();
+      e.stopPropagation();
+      closePreview();
+      return;
+    }
     if ((e.target as HTMLElement).closest('input, button, [role="slider"]') || !pickedItem) return;
     if (e.key === 'Escape') { e.preventDefault(); closePreview(); }
     if (e.key === 'Enter') { e.preventDefault(); addWhenHere(pickedItem); }
@@ -485,15 +496,6 @@ export function LibraryDrawer({ media, mediaScope, onMediaScope, mediaRequest, a
     /* a drag let go back in the drawer ends at once (lib/resource-drag) */
     <div className="flex h-full min-h-0 min-w-0 flex-col outline-none" tabIndex={-1} onKeyDown={onKey} onPointerDownCapture={stopHover} onDragStartCapture={stopHover} data-drag-home="" data-studio-library=""
       style={{ '--drawer-under': `${under}px` } as React.CSSProperties}>
-      {isShown && (cat === 'music' || cat === 'sfx' || cat === 'voice') ? (
-        <AudioPreview target={previewPicture} barTarget={previewBar} player={workbenchControls} />
-      ) : null}
-      {isShown && previewPicture && !workbenchPlayer.item && voicePlayer.item ? (
-        <AudioArtwork target={previewPicture} voice={voicePlayer.item.voice} name={voicePlayer.item.voice.name} playing={voicePlayer.playing} readLevel={voicePlayer.readLevel} />
-      ) : isShown && previewPicture && !workbenchPlayer.item && player.item ? (
-        <AudioArtwork target={previewPicture} item={player.item} name={nameOf(player.item.name, lang)} playing={player.playing}
-          progress={player.duration > 0 ? Math.min(1, player.time / player.duration) : 0} />
-      ) : null}
       {/* the categories, as high as the inspector's tabs beside it (40 px) so their lines meet; they keep their own
           spacing however wide the panel is, and more than fit scroll sideways (a wheel too), fading at the edge while
           the line under them runs whole; a button at the end takes them to their last (») and back to their first («),
@@ -644,7 +646,7 @@ export function LibraryDrawer({ media, mediaScope, onMediaScope, mediaRequest, a
               {/* a click on nothing lets the picked thing go */}
               <div
                 ref={list}
-                className={`min-h-0 flex-1 overflow-y-auto px-3 pt-0.5 ${!previewBar && player.item ? 'pb-3' : FOOT_ROOM}`}
+                className={`min-h-0 flex-1 overflow-y-auto px-3 pt-0.5 ${FOOT_ROOM}`}
                 onClick={(e) => { if (e.target === e.currentTarget) closePreview(); }}
               >
                 {cat === 'text' && group === PRESETS && !q ? (
@@ -663,8 +665,9 @@ export function LibraryDrawer({ media, mediaScope, onMediaScope, mediaRequest, a
                   /* the library's own sounds: a row each, its waveform under it; a click opens the part picker */
                   <div className="flex flex-col gap-0.5">
                     {items.slice(0, drawn).map((it) => (
-                      <SoundRow key={it.id} item={it} name={nameOf(it.name, lang)} group={groupName(it.group)} picked={picked === it.id} player={player}
-                        kept={favorites.includes(it.id)} addTip={addTip(it, t)} onPick={() => pick(it)} onPreview={() => openClip(it)}
+                      <SoundRow key={it.id} item={it} name={nameOf(it.name, lang)} group={groupName(it.group)} picked={picked === it.id}
+                        kept={favorites.includes(it.id)} addTip={addTip(it, t)} onPreview={() => openClip(it)}
+                        onRetry={() => void prepareLibraryItem(it.id).then((ready) => { if (ready) openClip(it); else onDownloadFailed(); })}
                         onAdd={() => addWhenHere(it)} drag={dragProps(it)} here={hereOf(it.id)} />
                     ))}
                   </div>
@@ -697,7 +700,6 @@ export function LibraryDrawer({ media, mediaScope, onMediaScope, mediaRequest, a
                 )}
                 {drawn < items.length ? <div ref={nextPage} className="h-px" aria-hidden /> : null}
               </div>
-              <MiniPlayer target={previewBar} player={player} name={player.item ? nameOf(player.item.name, lang) : ''} />
               </>
               )}
             </>

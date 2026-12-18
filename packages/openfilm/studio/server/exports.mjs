@@ -72,12 +72,23 @@
 import { execFile, fork, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
 import { randomBytes } from 'node:crypto';
+/** Keep nested FX and animation fields. A JSON property whitelist would drop them at every level.
+ * @param {ExportAsk} ask */
+export function renderIdentity(ask) {
+  if (ask.kind!=='video' && ask.kind!=='gif') return null;
+  return JSON.stringify(Object.fromEntries(Object.entries(ask)
+    .filter(([key])=>key!=='preset' && key!=='label')
+    .sort(([a],[b])=>a.localeCompare(b))));
+}
+
+import { mkdirSync, writeFileSync, renameSync, readdirSync, rmSync } from "node:fs";
 import { constants as fsConstants, existsSync, readFileSync, statSync } from 'node:fs';
 import { copyFile, mkdir, mkdtemp, readdir, readFile, rename, rm, rmdir, stat, writeFile } from 'node:fs/promises';
 import { homedir, setPriority, tmpdir } from 'node:os';
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { FilmPage, launch } from '../../src/host.mjs';
+import { allocation, inferenceGate } from '../../src/inference-gate.mjs';
 import { alphaCompositeFilter, broken, encoders, FRAMES_709, hardwareEncoder, hardwareOptions, onTheChip, prores709, proresOptions } from '../../src/encoders.mjs';
 import { audioClips, audioSectionGraph, COMMAND_ROOM, filmSound, filterScriptOption, kill as killProcess, mix, open } from '../../src/shared.mjs';
 import { buildMixGraph, createMixChain, normalizeChain, stemPlan } from '../../src/audio-mix.mjs';
@@ -88,7 +99,7 @@ import { isLoudness, LOUDNESS_RANGE } from '../../src/loudness.mjs';
 import { selectionClips } from '../../src/render-ranges.mjs';
 import { cropTimeRemap, normalizeTimeRemap, timeRemapDuration, timeRemapSourceRange } from '../../src/time-remap.mjs';
 import { filmVideos } from '../../src/seekable.mjs';
-import { FILM_FILE, clipFade, clipFadeCurve, clipFadeManual, clipIdFor, effectiveFades, filmHtml, fittedFade, kindOf, markup, pictureRect, readFilmFile, srcPath } from '../../src/film-doc.mjs';
+import { FILM_FILE, autoCrossfadeFades, clipFade, clipFadeCurve, clipFadeManual, clipIdFor, effectiveFades, filmHtml, fittedFade, kindOf, markup, pictureRect, readFilmFile, srcPath } from '../../src/film-doc.mjs';
 import { GRAPHIC_SCENE_ATTR, refusalText, sceneRefusals } from '../../src/graphic-scene.mjs';
 import { layerBlocks, rowBadges, trackKind } from './track-layout.mjs';
 import { fcpxmlDocument } from './fcpxml.mjs';
@@ -1098,12 +1109,37 @@ const STOP_WAIT_MS = 8000;
  * `captions(root)`: a film's subtitle cues and the person's style for them, `tracks` when they are its caption tracks
  * (captions.mjs by default).
  * `drafts(app)`: 剪映's or CapCut's drafts folder, where its draft goes (null: the exports folder); this computer's by default.
- * @param {{ onChange?: (job: ExportJob) => void, captions?: (root: string, options?: { timelineOnly?: boolean }) => Promise<{ cues: Cue[], style: SubtitleStyle, tracks?: boolean }>,
+ * @param {{ journal?: string, onChange?: (job: ExportJob) => void, captions?: (root: string, options?: { timelineOnly?: boolean }) => Promise<{ cues: Cue[], style: SubtitleStyle, tracks?: boolean }>,
  *   drafts?: (app: 'jianying' | 'capcut') => string | null }} [options]
  */
-export function createExports({ onChange = () => {}, captions = subtitlesForExport, drafts = defaultDrafts } = {}) {
+export function createExports({ journal, onChange = () => {}, captions = subtitlesForExport, drafts = defaultDrafts } = {}) {
   /** @type {ExportJob[]} */
   const jobs = [];
+  /** @type {Map<string,{root:string,folder:string}>} */
+  const destinations = new Map();
+  // Only unfinished requests go to disk. Never trust persisted output paths or restart silently.
+  function forget(/** @type {string} */ id) {
+    if (!journal) return;
+    try { rmSync(join(journal,id+'.json'),{force:true}); }
+    catch (e) { console.warn('Export journal cleanup failed', e); }
+  }
+  if (journal && existsSync(journal)) {
+    /** @type {string[]} */
+    let files=[];
+    try { files=readdirSync(journal); } catch(e) { console.warn('Export journal unreadable',e); }
+    for (const file of files) {
+      if (!/^[a-f0-9]{12}\.json$/.test(file)) continue;
+      try {
+        const {project,ask,folder,at}=JSON.parse(readFileSync(join(journal,file),'utf8'));
+        if (typeof project?.id!=='string'||typeof project.name!=='string'||!isAbsolute(project.path)||!isAbsolute(folder)||!Number.isFinite(at)) continue;
+        const job=queue(project,checked(ask),folder,undefined,{id:file.slice(0,12),at});
+        job.status='failed';
+        job.error='EXPORT_INTERRUPTED';
+        job.finishedAt=Date.now();
+      } catch(e) { console.warn('Invalid export journal entry',file,e); }
+    }
+    jobs.sort((a,b)=>b.at-a.at);
+  }
   /** @type {Map<string, { root: string, folder: string, abort: AbortController, twin?: string }>} */
   const work = new Map();
   let running = false;
@@ -1112,7 +1148,12 @@ export function createExports({ onChange = () => {}, captions = subtitlesForExpo
   /** settles when no export is running */
   let idle = Promise.resolve();
 
-  const update = (/** @type {ExportJob} */ job, /** @type {Partial<ExportJob>} */ change) => { Object.assign(job, change); onChange({ ...job, outputs: [...job.outputs] }); };
+  const update = (/** @type {ExportJob} */ job, /** @type {Partial<ExportJob>} */ change) => { Object.assign(job, change);
+    if (change.status && ['failed','cancelled','done'].includes(change.status)) {
+      if (!closing || change.status !== 'cancelled' || job.cancelling) forget(job.id);
+      if(change.status!=='failed') destinations.delete(job.id);
+    }
+    onChange({ ...job, outputs: [...job.outputs] }); };
   /**
    * E-10d: the FX notes an export carries, on its job and at the head of its log — the paths that take still frames or
    * write a timeline say what they left out, as a video does.
@@ -1353,6 +1394,8 @@ export function createExports({ onChange = () => {}, captions = subtitlesForExpo
       volume: c.volume,
       /* 片段自己的音量关键帧（film-doc 的 volumeCurve）：走混音链时与不走链听到的是同一条曲线 */
       volumeCurve: c.volumeCurve,
+      /* 片段自己的声像关键帧（film-doc 的 panCurve）：同样一条曲线，走不走混音链都听得到 */
+      panCurve: c.panCurve,
       channels: c.channels,
       /* 片段自己的变速与淡入淡出（shared.mjs 的 audioClips 已算好），走混音链时不能丢 */
       speed: c.speed,
@@ -1743,9 +1786,24 @@ export function createExports({ onChange = () => {}, captions = subtitlesForExpo
       const rows = ask.format === 'fcpxml' ? doc.tracks.flatMap((track) => {
         const blocks = track.clips.flatMap((clip) => {
           const c = byId.get(clip.id);
-          return c ? [{ id: clip.id, startMs: Math.round(c.at * 1000), endMs: Math.round(c.end * 1000) }] : [];
-        });
-        const layers = layerBlocks(blocks);
+          return c ? [{ id: clip.id, startMs: Math.round(c.at * 1000), endMs: Math.round(c.end * 1000),
+            fade: clipFade(clip), manual: clipFadeManual(clip), motion: 'motion' in c && c.motion === true,
+            excluded: Boolean(track.hidden || clip.disabled || ('missing' in c && c.missing)) }] : [];
+        }).sort((a,b) => a.startMs-b.startMs || a.endMs-b.endMs);
+        // Keep real crossfades together as Studio does. Hard overlaps still create extra rows.
+        const live = blocks.filter(b => !b.excluded && b.endMs > b.startMs);
+        const auto = autoCrossfadeFades(live.map(b => ({ ...b, at:b.startMs/1000, end:b.endMs/1000 })));
+        const group = new Map(blocks.map(b => [b.id,b.id]));
+        for (let i=1; i<live.length; i++) {
+          const b = live[i];
+          let j=i-1;
+          while (j>=0 && live[j].endMs <= b.startMs) j--;
+          const a = live[j];
+          if (!a || b.endMs < a.endMs || a.motion || b.motion) continue;
+          const manual = a.manual || b.manual ? a.manual?.[1] || b.manual?.[0] : a.fade && b.fade;
+          if (manual || (auto[i]?.[0] ?? 0)>0) group.set(b.id,group.get(a.id) ?? a.id);
+        }
+        const layers = layerBlocks(blocks, (a,b) => group.get(a.id) === group.get(b.id));
         return (layers.length ? layers : [[]]).map((clips) => ({ kind: trackKind(track), clips }));
       }) : [];
       const badges = rowBadges(rows.map((row) => row.kind));
@@ -2122,6 +2180,8 @@ export function createExports({ onChange = () => {}, captions = subtitlesForExpo
     /** @type {() => void} */
     let finished = () => {};
     idle = new Promise((r) => { finished = () => r(undefined); });
+    /** @type {(() => void) | undefined} */
+    let release;
     const { root, folder, abort, twin } = /** @type {{ root: string, folder: string, abort: AbortController, twin?: string }} */ (work.get(job.id));
     try {
       await mkdir(folder, { recursive: true });
@@ -2132,6 +2192,11 @@ export function createExports({ onChange = () => {}, captions = subtitlesForExpo
       const kind = job.ask.kind;
       /* the same export as one made just before it (asked together), but for its name: that one's files, cloned */
       const made = twin ? jobs.find((j) => j.id === twin && j.status === 'done' && j.outputs.length) : undefined;
+      // Audio-only, subtitle and file copy jobs leave the GPU queue alone.
+      if (!made && ['video','gif','stills','slides','nle'].includes(kind)) {
+        release=await inferenceGate.enter('export',allocation('export'),abort.signal);
+        abort.signal.throwIfAborted();
+      }
       if (made) await cloneOf(job, made, folder);
       else if (kind === 'video') await exportVideo(job, root, folder, abort.signal);
       else if (kind === 'gif') await exportGif(job, root, folder, abort.signal);
@@ -2155,6 +2220,7 @@ export function createExports({ onChange = () => {}, captions = subtitlesForExpo
       update(job, abort.signal.aborted ? { ...ended, status: 'cancelled' } : { ...ended, status: 'failed', error, ...(full ? { diskFull: true } : {}) });
       if (!abort.signal.aborted) recordProblem({ area: 'export', step: job.ask.kind, what: said, project: root });
     } finally {
+      release?.();
       work.delete(job.id);
       running = false;
       finished();
@@ -2163,14 +2229,28 @@ export function createExports({ onChange = () => {}, captions = subtitlesForExpo
   }
 
   /** @param {{ id: string, name: string, path: string }} project @param {ExportAsk} ask @param {string} folder */
-  /** @param {{ id: string, name: string, path: string }} project @param {ExportAsk} ask @param {string} folder @param {string} [twin] */
-  function queue(project, ask, folder, twin) {
+  /** @param {{ id: string, name: string, path: string }} project @param {ExportAsk} ask @param {string} folder @param {string} [twin] @param {{id:string,at:number}} [restored] */
+  function queue(project, ask, folder, twin, restored) {
     /** @type {ExportJob} */
     const job = {
       id: randomBytes(6).toString('hex'), project: project.id, name: project.name, label: ask.label ?? '', kind: ask.kind, ask,
       status: 'waiting', progress: 0, phase: null, framesDone: 0, framesTotal: 0, rate: 0, etaMs: null, encoder: null,
       outputs: [], bytes: null, alpha: null, at: Date.now(), startedAt: null, finishedAt: null,
     };
+    destinations.set(restored?.id ?? job.id,{root:project.path,folder});
+    if (restored) {
+      Object.assign(job,restored);
+      jobs.unshift(job);
+      return job;
+    }
+    if (journal) {
+      try {
+        mkdirSync(journal,{recursive:true});
+        const tmp=join(journal,job.id+'.tmp');
+        writeFileSync(tmp,JSON.stringify({project:{id:project.id,name:project.name,path:project.path},ask,folder,at:job.at}),{mode:0o600});
+        renameSync(tmp,join(journal,job.id+'.json'));
+      } catch(e) { console.warn('Export journal unavailable',e); }
+    }
     jobs.unshift(job);
     work.set(job.id, { root: project.path, folder, abort: new AbortController(), ...(twin ? { twin } : {}) });
     onChange({ ...job, outputs: [] });
@@ -2178,6 +2258,19 @@ export function createExports({ onChange = () => {}, captions = subtitlesForExpo
   }
 
   return {
+    /** @param {{id:string,name:string,path:string}} project @param {string} id */
+    retry(project,id) {
+      const old=jobs.find(j=>j.id===id && j.project===project.id && j.status==='failed');
+      const dest=destinations.get(id);
+      if (!old || !dest || dest.root!==project.path) throw new ExportError('No matching failed export',404);
+      refuseScene(project.path);
+      const job=queue(project,checked(old.ask),folderOf(dest.folder,project.path));
+      forget(id);
+      destinations.delete(id);
+      update(old,{status:'cancelled'});
+      next();
+      return {...job};
+    },
     /** Queue an export of the project at `root`. @param {{ id: string, name: string, path: string }} project @param {ExportAsk} ask @param {{ folder?: string }} [where] */
     start(project, ask, where = {}) {
       /* the film's graphic scene is checked before anything is queued: a scene that does not fit refuses the export */
@@ -2202,8 +2295,7 @@ export function createExports({ onChange = () => {}, captions = subtitlesForExpo
       /** @type {Map<string, string>} */
       const first = new Map();
       const queued = asks.map((ask) => {
-        const { preset, label, ...rest } = /** @type {ExportAsk & { preset?: string }} */ (ask);
-        const same = ask.kind === 'video' || ask.kind === 'gif' ? JSON.stringify(rest, Object.keys(rest).sort()) : null;
+        const same = renderIdentity(ask);
         const job = queue(project, ask, folder, same ? first.get(same) : undefined);
         if (same && !first.has(same)) first.set(same, job.id);
         return job;

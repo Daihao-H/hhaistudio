@@ -111,14 +111,25 @@ export const KEYMAP_AUDIT: readonly KeymapAuditRow[] = [
   },
 ];
 
+/** The clip-disc commands (lib/clip-commands) as actions: they ship keyless, bound in Settings, so no scheme key is taken. */
+const CLIP_COMMAND_IDS: readonly ActionId[] = [
+  'clip-subtitle', 'clip-picture', 'clip-analyze', 'clip-trim', 'clip-stem', 'clip-storyboard', 'clip-library', 'clip-export',
+];
+const clipReasons = (): Partial<Record<ActionId, string>> => Object.fromEntries(
+  CLIP_COMMAND_IDS.map((id) => [id, 'the clip disc\'s own command: no key by default, bound in Settings › Keyboard shortcuts']),
+);
+
 /**
- * Actions outside the audit's new ones that a scheme leaves without a key on purpose — the only such case today.
- * `keymap-audit.test.ts` requires a reason for every empty action and no stale reason.
+ * Actions outside the audit's new ones that a scheme leaves without a key on purpose. `keymap-audit.test.ts` requires
+ * a reason for every empty action and no stale reason.
  */
 export const UNMAPPED_REASONS: Partial<Record<BuiltInScheme, Partial<Record<ActionId, string>>>> = {
   fcp: {
     refer: 'FCP uses ⌘L for Loop; referencing is a host-app action and Studio without a host does not show it, so no second key is given',
+    ...clipReasons(),
   },
+  openfilm: clipReasons(),
+  premiere: clipReasons(),
 };
 
 /** Every action the audit names, once. */

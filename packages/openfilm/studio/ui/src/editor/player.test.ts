@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { anchorTime, decodes, EASE_STEP, LONG_SOUND, easedLead, fadeSteps, fileTime, joinAt, JUMP, panOf, SEEK_FADE, seekPlan, sideGainsOf, soundsDue, stretchRate, volumeSteps } from './player.ts';
+import { anchorTime, decodes, EASE_STEP, LONG_SOUND, easedLead, fadeSteps, fileTime, joinAt, JUMP, panOf, panSteps, SEEK_FADE, seekPlan, sideGainsOf, soundsDue, stretchRate, volumeSteps } from './player.ts';
 import { easeFraction } from '../../../../src/volume-curve.mjs';
 import { fadeKnots, mediaPlays } from '../../../../src/film-doc.mjs';
 import { volumeKnotsOf, volumeStageOf } from '../../../../src/shared.mjs';
@@ -230,6 +230,26 @@ test('a balance panner fades the far side; a pan panner moves the image instead'
   assert.equal(panOf({ ...sound, panner: { balance: -4, mode: 'pan' } }), -1);
 });
 
+test('a panCurve drives the panner: the mix\'s own clock, and the constant panner stands aside', () => {
+  const sound = { src: 'a.wav', at: 0, from: 0, to: 10, volume: 1, speed: 1 };
+  const curve = [{ at: 0, value: -1 }, { at: 4, value: 1 }];
+  const steps = panSteps({ ...sound, panCurve: curve }, 0);
+  assert.deepEqual(steps.map(([at]) => at), [0, 4], 'the points, where the film reaches their source seconds');
+  assert.equal(steps[0][1], -1, 'hard left at the first point');
+  assert.equal(steps[1][1], 1, 'hard right at the second');
+  const inside = panSteps({ ...sound, panCurve: curve }, 2);
+  assert.deepEqual(inside.map(([at]) => at), [2, 4], 'the point behind where it starts is not scheduled');
+  assert.equal(inside[0][1], 0, 'read where it starts: the centre at 2 s');
+  const fast = panSteps({ ...sound, speed: 2, panCurve: curve }, 0);
+  assert.deepEqual(fast.map(([at]) => at), [0, 2], 'at 2× the film reaches source 4 s at 2 s');
+  assert.equal((fast[1] as [number, number, string])[2], undefined, 'a linear segment carries no marker');
+  const hold = panSteps({ ...sound, panCurve: [{ at: 0, value: -1, interp: 'hold' as const }, { at: 4, value: 1 }] }, 0);
+  assert.equal((hold[1] as [number, number, string])[2], 'hold', 'a step keeps its marker');
+  assert.deepEqual(panSteps(sound, 0), [], 'no curve: nothing to schedule (the constant panner is all there is)');
+  /* the curve stands in for the panner: a static balance beside it is not also applied */
+  assert.deepEqual(sideGainsOf({ ...sound, panner: { balance: 0.5, mode: 'balance' }, panCurve: curve }), [1, 1]);
+});
+
 test('a sound\'s volumeCurve is gain ramps on the film\'s clock, by the same reading the mix uses', () => {
   const sound = { src: 'a.wav', at: 0, from: 0, to: 10, volume: 1, speed: 1 };
   const curve = [{ at: 0, gainDb: 0 }, { at: 4, gainDb: -6 }];
@@ -394,4 +414,10 @@ test('an eased segment is sampled into chords that follow the same curve as the 
   assert.ok(Math.abs(steps[0][1] - 1) < 1e-9);
   assert.ok(Math.abs(steps[1][1] - 10 ** (-18 / 20)) < 1e-9);
   assert.ok(Math.abs(steps[2][1] - 10 ** (6 / 20)) < 1e-9);
+});
+
+test('PCM admission scales with available device memory and caps the estimate', () => {
+  assert.equal(player.decodeBudget(1),256*1024**2);
+  assert.equal(player.decodeBudget(),512*1024**2);
+  assert.equal(player.decodeBudget(64),1024**3);
 });

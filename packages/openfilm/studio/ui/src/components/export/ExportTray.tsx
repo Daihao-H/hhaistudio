@@ -178,6 +178,7 @@ export const ExportTray = React.forwardRef<ExportTrayHandle, { projectId: string
                 {jobIsActive(job) ? (
                   <button
                     type="button"
+                    data-export-cancel=""
                     disabled={cancelling(job)}
                     onClick={() => cancel(job)}
                     className="shrink-0 rounded-md px-1.5 py-0.5 text-[11.5px] text-[var(--text-muted)] transition enabled:hover:bg-[var(--bg-hover)] enabled:hover:text-[var(--err)] disabled:cursor-default disabled:opacity-50"

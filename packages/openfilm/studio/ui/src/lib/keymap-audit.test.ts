@@ -136,10 +136,10 @@ test('a key another action has is reported before it replaces it, and replacing 
   assert.equal(conflictOf(premiere, 'split', 'p', WIN), 'pen-mode');
   assert.equal(conflictOf(premiere, 'pen-mode', 'p', WIN), null, 'its own key');
   assert.equal(conflictOf(openfilm, 'pen-mode', 'p', WIN), 'toggle-magnet');
-  /* assigning P to the razor takes it from the pen; both keep a key, neither uses P twice */
+  /* assigning P to the razor adds it there and takes it from the pen; both keep a key, neither uses P twice */
   const next = withKey(editable({ scheme: 'premiere', custom: {} }, WIN)!.prefs, 'custom1', 'split', 'p', WIN);
   const map = keymapOf(next, WIN);
-  assert.deepEqual(map.split, ['p']);
+  assert.deepEqual(map.split, ['mod+k', 'p']);
   assert.deepEqual(map['pen-mode'], []);
   assert.deepEqual(twice(map, WIN), []);
 });
@@ -152,24 +152,26 @@ test('a custom scheme saves through JSON and resets to the scheme it came from',
   assert.deepEqual(customKeymap(ready.prefs.custom.custom1!, WIN), premiere, 'the copy starts as the scheme');
 
   const changed = withKey(ready.prefs, 'custom1', 'pen-mode', 'mod+1', WIN);
-  assert.deepEqual(keymapOf(changed, WIN)['pen-mode'], ['mod+1']);
+  assert.deepEqual(keymapOf(changed, WIN)['pen-mode'], ['p', 'mod+1'], 'a key is added to the action\'s own');
   assert.deepEqual(schemeKeymap('premiere', WIN)['pen-mode'], ['p'], 'the built-in scheme is untouched');
 
   /* kept: a round trip through JSON reads back the same scheme and keys */
   const back = keyPrefsOf(JSON.parse(JSON.stringify(changed)));
   assert.deepEqual(back, changed);
-  assert.deepEqual(keymapOf(back, WIN)['pen-mode'], ['mod+1']);
+  assert.deepEqual(keymapOf(back, WIN)['pen-mode'], ['p', 'mod+1']);
 
   /* reset: the custom scheme's keys are the scheme it was copied from once more */
   const reset = restoreDefaults(changed, 'custom1', WIN);
   assert.deepEqual(keymapOf(reset, WIN), premiere);
   assert.deepEqual(keymapOf(reset, WIN)['pen-mode'], ['p']);
 
-  /* Clear takes the key away without touching the rest */
-  const cleared = withoutKeys(changed, 'custom1', 'pen-mode', WIN);
-  assert.deepEqual(keymapOf(cleared, WIN)['pen-mode'], []);
+  /* one combination at a time is taken away without touching the rest */
+  const cleared = withoutKeys(changed, 'custom1', 'pen-mode', 'p', WIN);
+  assert.deepEqual(keymapOf(cleared, WIN)['pen-mode'], ['mod+1']);
   assert.equal(actionOf(press('p'), keymapOf(cleared, WIN), WIN), null);
-  assert.deepEqual(keymapOf(cleared, WIN).split, premiere.split, 'the other actions stay');
+  const bare = withoutKeys(cleared, 'custom1', 'pen-mode', 'mod+1', WIN);
+  assert.deepEqual(keymapOf(bare, WIN)['pen-mode'], []);
+  assert.deepEqual(keymapOf(bare, WIN).split, premiere.split, 'the other actions stay');
 
   /* an empty custom slot is OpenFilm's, and an unknown scheme reads as OpenFilm's */
   assert.deepEqual(keymapOf({ ...DEFAULT_KEY_PREFS, scheme: 'custom3' }, WIN), schemeKeymap('openfilm', WIN));

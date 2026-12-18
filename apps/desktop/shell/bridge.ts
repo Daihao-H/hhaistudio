@@ -12,7 +12,7 @@
  */
 import { flushSync } from 'react-dom';
 import { workspaceChatWidth } from 'hhai-studio/studio-ui/lib/workspaces.ts';
-import type { CommunityItem, HostAgent, HostAsk, HostPlayhead, HostProject as Project, HostScreenRecording, HostStageState, StudioCommand, StudioHost, StudioRef, StudioSelection } from 'hhai-studio/studio-ui/lib/host.ts';
+import type { CommunityItem, HostAgent, HostAsk, HostComputerSearch, HostProject as Project, HostScreenRecording, HostUpdate, HostUpdateState, StudioCommand, StudioHost, StudioRef, StudioSelection } from 'hhai-studio/studio-ui/lib/host.ts';
 import { AgentShadowTap, type AgentShadowEvent, type RawAgentEvent } from 'hhai-studio/studio-ui/lib/agent-shadow.ts';
 import type { RuntimeBridge } from './runtime-state.ts';
 
@@ -36,6 +36,15 @@ interface Native {
   satellite: NonNullable<StudioHost['satelliteWindow']>;
   /* the screen recorder (src/main.mjs, src/record-worker.mjs): the top bar's record button */
   record: HostScreenRecording;
+  /* 本机搜索（src/computer-search.mjs）：放大镜问 es.exe（Everything 的命令行），只回图片 / 音频 / 视频 */
+  search: HostComputerSearch;
+  /* 更新（src/updates.mjs）：设置 → 关于 的检查与顶栏的重启；主进程推状态，页面只读 */
+  update: {
+    state(): Promise<HostUpdateState>;
+    check(): Promise<HostUpdateState>;
+    restart(): Promise<{ ok: boolean; error?: string }>;
+    onState(listener: Listener<HostUpdateState>): Stop;
+  };
   /* CUDA on demand and updates (src/runtime/): the status card's calls */
   runtime: RuntimeBridge;
   localAgents: Record<string, unknown>;
@@ -87,7 +96,7 @@ const panelListeners = new Set<Listener<ReturnType<typeof panelState>>>();
 /** The page shows a project (not a new tab's launcher): only then is there a chat to show. */
 const onProject = () => /^\/projects\/[\w-]+/.test(location.pathname);
 /** The stage window's page (W2) and a satellite window's (P3): one thing alone, with no chat and no panel. */
-const stageScope = /(?:^|[?&])scope=(?:stage|satellite)(?:&|$)/.test(location.search);
+export const stageScope = /(?:^|[?&])scope=(?:stage|satellite)(?:&|$)/.test(location.search);
 function place() {
   column.hidden = stageScope || !layout.open || !onProject();
   column.style.width = `${shownWidth()}px`;
@@ -372,6 +381,20 @@ export const host: StudioHost = {
   satelliteWindow: native.satellite,
   /* the screen recorder (src/preload.cjs → src/main.mjs): the top bar records with it */
   screenRecording: native.record,
+  /* 本机搜索（放大镜改成搜这台电脑）：主进程问 es.exe（Everything 的命令行），只回图片 / 音频 / 视频 */
+  computerSearch: native.search,
+  /* 更新（src/updates.mjs）：状态只有一份，来自主进程；顶栏只要「下好了 / 正在装」两种 */
+  update: {
+    onState: (listener) => native.update.onState(listener),
+    check: () => native.update.check(),
+    restart: () => native.update.restart(),
+    onChange: (listener: Listener<HostUpdate | null>) => native.update.onState((next) => {
+      const version = next.availableVersion ?? next.version;
+      listener(next.status === 'ready' ? { status: 'ready', version, waiting: null }
+        : next.status === 'installing' ? { status: 'installing', version, waiting: null }
+          : null);
+    }),
+  },
   useSkill: (skill) => skillPicked.set(skill),
   skills: { add: () => skillAdd.set(undefined) },
   ask: (request) => { if (!layout.open) setChatOpen(true); asked.set(request); },

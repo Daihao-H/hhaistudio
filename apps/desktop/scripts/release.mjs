@@ -3,7 +3,9 @@
  * Mac's; `--unsigned` for a local try; `--platform=win --arch=x64|arm64` for the Windows installer, built here too;
  * `--official` is refused (the upstream build); `--preview` for "HHAIStudio Preview", an app of its own to try a build in).
  *
- * G-2 / P0-3: 本版不含自动更新。没有更新通道、没有 feed、没有 publish；`--feed` 已移除（传入即报错）。
+ * 更新：主程序自带的更新器（src/updates.mjs）不读打包期写死的地址——源是安装后配置的
+ * （`%APPDATA%\HHAIStudio\update.json` 的 `feed`，或环境变量 `HHAI_UPDATE_FEED`）。因此打包仍然**不写** feed、
+ * 不做 publish、`--feed` 仍然拒绝：产物里一个更新地址都不许有，谁要给谁在机器上配。
  * The product file (product.json) is still staged for its product metadata (links, name); it carries no update feed.
  *
  * This build is a Chinese-only one (R-LOCALE-01): the packaged UI carries the 简体中文 word table alone. The other
@@ -36,16 +38,19 @@
  * (and --sign-pass, or WIN_CSC_LINK / CSC_KEY_PASSWORD) the app exe, installer and uninstaller are signed, and the
  * build refuses to finish unless the expected certificate is present on both the installer and the app exe.
  *
- * Output: .release/<arch>/out (git-ignored). Nothing is uploaded: official builds are published by the project's
- * release pipeline.
+ * Output: a fresh directory per build — --work-dir=<absolute new path> (outside the repo, or .release/builds/<name>)
+ * or an atomically created unique .release/builds/build-XXXXXX when omitted; never an existing historical folder.
+ * Nothing is uploaded: official builds are published by the project's release pipeline.
  */
 import { execFileSync } from 'node:child_process';
 import { cpSync, copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { createHash } from 'node:crypto';
 import { basename, dirname, join, resolve } from 'node:path';
+import { homedir } from 'node:os';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { lockedOverrides, versionsOffLock } from './locked-versions.mjs';
+import { prepareWorkDir } from './work-dir-guard.mjs';
 import { assertPackClean, fingerprintOf } from './pack-audit.mjs';
 import { auditDevPaths } from './check-dev-paths.mjs';
 import { pruneForeignNative, assertNoForeignNative } from './prune-foreign-native.mjs';
@@ -59,11 +64,17 @@ const protocol = dirname(require.resolve('hhai-studio/package.json'));
 const asked = process.argv.find((a) => a.startsWith('--arch='))?.slice('--arch='.length);
 const arch = asked === 'x64' || asked === 'arm64' ? asked : process.arch === 'arm64' ? 'arm64' : 'x64';
 const win = process.argv.includes('--platform=win');
-/* --work-dir=<path>: the build's own folder (the stage, the runtime and the output). It is .release\win-<arch> by
-   default; a build that must not touch the released package (a try, a comparison) names another folder here, because
-   the build wipes its own folder before it starts — the released package under out\ would go with it. */
-const workArg = (process.argv.find((a) => a.startsWith('--work-dir='))?.slice('--work-dir='.length) ?? '').trim();
-const work = workArg ? resolve(workArg) : join(desktop, '.release', win ? `win-${arch}` : arch);
+/* --work-dir=<absolute path>: a brand-new directory for this build's stage, runtime and output. The guard refuses
+   missing/empty/split/duplicate/non-absolute/traversal/existing/historical/redirected paths before any write; without
+   --work-dir a unique new folder is created atomically under .release/builds. Existing historical folders are never
+   cleared or reused. --check-work-dir validates and creates the directory, prints it as JSON and exits before any
+   build step (used by tests and callers). */
+const workPlan = prepareWorkDir(process.argv, { desktop, repoRoot: resolve(desktop, '..', '..'), home: homedir() });
+if (process.argv.includes('--check-work-dir')) {
+  console.log(JSON.stringify({ work: workPlan.work, explicit: workPlan.explicit }));
+  process.exit(0);
+}
+const work = workPlan.work;
 const stage = join(work, 'app');
 const out = join(work, 'out');
 /* the Developer ID ("Name (TEAMID)") and its team, from the environment (the release pipeline's secrets) */
@@ -74,9 +85,9 @@ if (unsigned && !win && !process.argv.includes('--unsigned')) {
   console.warn('OPENFILM_SIGN_IDENTITY and APPLE_TEAM_ID are not set: building an unsigned app (not notarized). Official builds are signed by the release pipeline.');
 }
 
-/* G-2/P0-3: --feed was removed — this edition has no auto-update. Refuse the switch loudly; never accept it silently. */
+/* --feed is still refused：更新源是**安装后**配置的（update.json / HHAI_UPDATE_FEED），不写进产物。拒绝得响亮点。 */
 if (process.argv.some((a) => a === '--feed' || a.startsWith('--feed='))) {
-  throw new Error('--feed 已移除：本版不含自动更新，不接受 --feed 开关。');
+  throw new Error('--feed 已移除：更新源在安装后配置（%APPDATA%\\HHAIStudio\\update.json 的 feed 或 HHAI_UPDATE_FEED），不写进安装包。');
 }
 /* this build's product: product.json is staged for metadata only — it carries no update feed */
 const official = process.argv.includes('--official');
@@ -202,8 +213,7 @@ run(process.execPath, [vite, 'build', '--config', 'studio/ui/vite.config.ts', '-
 assertOneAssetGeneration(join(protocol, 'studio/ui/dist'), 'studio/ui/dist');
 assertOneAssetGeneration(join(desktop, 'shell/dist'), 'shell/dist');
 
-/* 2. the stage */
-rmSync(work, { recursive: true, force: true });
+/* 2. the stage — the guard created work as a brand-new directory; never wipe a pre-existing path here */
 mkdirSync(stage, { recursive: true });
 cpSync(join(desktop, 'src'), join(stage, 'src'), { recursive: true, filter: (from) => !from.endsWith('.test.mjs') });
 cpSync(join(desktop, 'shell/dist'), join(stage, 'shell/dist'), { recursive: true });
@@ -370,6 +380,14 @@ const platform = win ? 'win32' : 'darwin';
 if (ffmpegFromArg) copyFfmpegFrom(ffmpegFromArg, join(runtime, 'ffmpeg'));
 else if (ffmpegDownloadable(platform, arch)) await fetchFfmpeg(join(runtime, 'ffmpeg'), { platform, arch, license: true });
 else console.warn(`No ffmpeg build for ${platform}-${arch}: this app downloads none either; people install their own.`);
+/* 2b1. 本机搜索的 es.exe（Everything 的命令行接口，MIT，见同目录 License.txt）：只 Windows 有。
+   素材面板的放大镜问它搜这台电脑上的图片 / 音频 / 视频；没带上就在界面里如实说「需要 Everything」，
+   不是假装没有结果（src/computer-search.mjs、src/main.mjs 的 searchComputer）。 */
+if (win) {
+  const esFrom = join(desktop, 'runtime', 'es');
+  if (existsSync(join(esFrom, 'es.exe'))) cpSync(esFrom, join(runtime, 'es'), { recursive: true });
+  else console.warn('runtime/es/es.exe is missing: the media pane cannot search this computer.');
+}
 run(process.execPath, [join(stage, 'node_modules/playwright-core/cli.js'), 'install', 'chromium-headless-shell'], {
   env: { ...process.env, PLAYWRIGHT_BROWSERS_PATH: join(runtime, 'ms-playwright'), PLAYWRIGHT_HOST_PLATFORM_OVERRIDE: win ? 'win64' : arch === 'arm64' ? 'mac15-arm64' : 'mac15' },
 });
@@ -459,7 +477,11 @@ await builder.build({
          windowsResources (afterPack) writes the icon and version with resedit. */
       signExecutable: Boolean(certificate),
       signAndEditExecutable: false,
-      artifactName: `${NAME.replace(' ', '-')}-v\${version}-setup.\${ext}`,
+      /* 2026-12-18：安装包文件名刻意写成 HHAI-Studio-…（不是 HHAIStudio-…）。NSIS 自带的
+         "应用是否在运行" 检测按镜像名做包含式匹配，安装包自己叫 HHAIStudio-…-setup.exe 时
+         会命中自己，于是弹「HHAIStudio 无法关闭」并死循环。带连字符的写法实测可正常进向导，
+         也让老版本（1.1.1～1.1.7）的卸载器不再把新安装包误认成正在运行的应用。 */
+      artifactName: `HHAI-Studio-v\${version}-setup.\${ext}`,
       ...(certificate
         ? {
           signtoolOptions: {
@@ -486,7 +508,11 @@ await builder.build({
          本产品只保留自己的卸载项标识与 electron-builder 既有安装行为（脚本接线保持不变）。 */
       include: join(desktop, 'scripts', 'installer.nsh'),
       deleteAppDataOnUninstall: false,
-      artifactName: `${NAME.replace(' ', '-')}-v\${version}-setup.\${ext}`,
+      /* 2026-12-18：安装包文件名刻意写成 HHAI-Studio-…（不是 HHAIStudio-…）。NSIS 自带的
+         "应用是否在运行" 检测按镜像名做包含式匹配，安装包自己叫 HHAIStudio-…-setup.exe 时
+         会命中自己，于是弹「HHAIStudio 无法关闭」并死循环。带连字符的写法实测可正常进向导，
+         也让老版本（1.1.1～1.1.7）的卸载器不再把新安装包误认成正在运行的应用。 */
+      artifactName: `HHAI-Studio-v\${version}-setup.\${ext}`,
     },
     /* the installer's identity: the app's own bundle id (src/flavor.mjs), so the installer's registry key, the
        Windows notification identity (src/main.mjs) and the macOS bundle identifier are one and the same, and never
@@ -551,8 +577,8 @@ await builder.build({
 
 /* what the build actually produced: the upstream's update channel must not be in it, however it got there */
 if (isOurs) assertNoUpstreamFeed(stage, out);
-/* G-2/P0-3: and this edition has no update channel at all — not the upstream's, not ours (updates are handed out
-   by hand). Nothing the build produced may point at an update address, and the updater itself must not be in it. */
+/* 本版有更新器（src/updates.mjs），但产物里**不能有**任何写死的地址：没有 feed 元数据、没有 provider/url、
+   没有 electron-updater 依赖；源只来自安装后的 update.json / HHAI_UPDATE_FEED（assertNoUpdateChannel 的读法不变） */
 if (isOurs) assertNoUpdateChannel(stage, out);
 /* BUG-001: the packaged app must not carry a relative import to a file it does not ship (server imported ui/src, which
    is not packaged). Runs after electron-builder wrote the asar: read the asar and its .unpacked, and fail the build on
@@ -582,7 +608,7 @@ writeFileSync(join(work, 'signing-plan.json'), `${JSON.stringify({
   installer: certificate ? 'signed by electron-builder; uninstaller inside it is signed too' : 'not signed',
 }, null, 2)}\n`);
 console.log(`\n${readdirSync(out).filter((f) => /\.(dmg|zip|exe|yml)$/.test(f)).map((f) => join(out, f)).join('\n')}`);
-console.log('更新：无（主程序不含任何更新通道，新版本与 CUDA 运行时都由独立安装包人工分发）');
+console.log('更新：安装包不含任何更新地址；装了之后在 %APPDATA%\\HHAIStudio\\update.json 填 feed（或设 HHAI_UPDATE_FEED）就自动检查');
 
 /** An unsigned Mac app signed ad hoc (no identity), all of it, so it starts. @param {{ appOutDir: string }} context */
 function adHocSign(context) {
@@ -735,8 +761,8 @@ function assertNoUpstreamFeed(stageDir, outDir) {
 }
 
 /**
- * G-2/P0-3 的自检：本版没有更新通道，产物与暂存配置里就不该有任何"指向更新地址"的配置——
- * 不只是上游的地址，是我们自己的也不行（业务方拍板：不建自有更新服务，更新改为人工分发）。
+ * G-2/P0-3 的自检：产物与暂存配置里不许有"写死的更新地址"——上游的不行，我们自己写死的也不行
+ * （更新器 src/updates.mjs 的源来自安装后的 update.json / HHAI_UPDATE_FEED，不来自安装包）。
  * 判定四类：
  *   1. feed 元数据文件名（app-update.yml / latest*.yml / *.blockmap）：electron-builder/electron-updater 的更新通道产物；
  *   2. yml 里的 `provider:` + `url:` 组合：electron-updater 的 generic provider 配置（更新地址）；

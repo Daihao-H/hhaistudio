@@ -37,13 +37,17 @@ export function rowBadges(kinds) {
 
 /** Greedy rows in milliseconds; one millisecond of overlap is rounding at a shared edge.
  * @template {{ startMs: number, endMs: number }} T
- * @param {readonly T[]} blocks @returns {T[][]}
+ * @param {readonly T[]} blocks
+ * @param {(a:T,b:T)=>boolean} [together]
+ * @returns {T[][]}
  */
-export function layerBlocks(blocks) {
+export function layerBlocks(blocks, together) {
   /** @type {T[][]} */
   const rows = [];
   for (const block of [...blocks].sort((a, b) => a.startMs - b.startMs || a.endMs - b.endMs)) {
-    const row = rows.find((r) => (r.at(-1)?.endMs ?? 0) <= block.startMs + 1);
+    const row = rows.find((r) => together
+      ? r.every(b => b.endMs <= block.startMs + 1 || block.endMs <= b.startMs + 1 || together(b,block))
+      : (r.at(-1)?.endMs ?? 0) <= block.startMs + 1);
     if (row) row.push(block); else rows.push([block]);
   }
   return rows;

@@ -1,8 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  dragPenPoint, insertPenPoint, normalizePenPoints, PEN_CURVE_EASES, penChannelOf, penCurveEnd,
-  penFilmMsAtSecond, penSecondsAtFilmMs, penStrokePoints, removePenPoint, setPenEase, shiftPenPoints,
+  BEND_MAX, bendOfEase, bendPenSegment, bezierOfBend, dragPenPoint, insertPenPoint, normalizePenPoints,
+  PEN_CURVE_EASES, penChannelOf, penCurveEnd, penFilmMsAtSecond, penSecondsAtFilmMs, penStrokePoints, removePenPoint,
+  setPenEase, shiftPenPoints,
 } from './pen-curve.ts';
 import { withChannel, type ChannelClip } from './keyframe-model.ts';
 import { makeTimeRemap } from '../../../../src/time-remap.mjs';
@@ -105,4 +106,40 @@ test('pen commits reuse volumeCurve and motion.opacity without a second document
   assert.match(opacityWrite?.clip.style ?? '', /animation: c--opacity 4s linear both/);
   assert.match(opacityWrite?.keyframes?.['c--opacity'] ?? '', /opacity: 0/);
   assert.match(opacityWrite?.keyframes?.['c--opacity'] ?? '', /opacity: 1/);
+});
+
+/* FL's segment knob: the curve between two points is bent as one S, and where the model only names its curves the bend
+   becomes the nearest name (the mix reads those names in ffmpeg too). */
+test('a bend is one curve through the middle of its segment, and it round-trips', () => {
+  const points = [{ at: 0, value: 0 }, { at: 2, value: 1 }];
+  assert.equal(bezierOfBend(0.5), 'cubic-bezier(0.25, 0.5, 0.75, 0.5)');
+  /* up: the curve gets there early — the middle of the bezier is 3/4 of its handle height, plus 1/8 */
+  const up = bendPenSegment(points, 0, 0.8, 'bezier');
+  assert.equal(up[0]!.ease, 'cubic-bezier(0.25, 0.9, 0.75, 0.9)');
+  assert.equal(bendOfEase(up[0]!.ease), 0.8);
+  /* the points themselves are untouched: one curve, two keyframes */
+  assert.deepEqual(up.map((point) => [point.at, point.value]), [[0, 0], [2, 1]]);
+  /* down: it waits, then catches up */
+  assert.equal(bendPenSegment(points, 0, 0.2, 'bezier')[0]!.ease, 'cubic-bezier(0.25, 0.1, 0.75, 0.1)');
+  /* back at the middle the rule is gone, not written as a straight one */
+  assert.deepEqual(bendPenSegment(points, 0, 0.5, 'bezier'), [{ at: 0, value: 0 }, { at: 2, value: 1 }]);
+  /* the bend cannot fold the curve back on itself */
+  assert.equal(bendOfEase(bendPenSegment(points, 0, 9, 'bezier')[0]!.ease), BEND_MAX);
+  /* a picture's opacity carries the same curve into film.html, where the preview and an export read it */
+  const opacity = penChannelOf({ ...clip, style: 'opacity: 1' }, undefined, 'opacity', 4)!;
+  const bent = bendPenSegment([{ at: 0, value: 0 }, { at: 4, value: 1 }], 0, 0.8, 'bezier');
+  const write = withChannel({ ...clip, style: 'opacity: 1' }, undefined, { ...opacity, points: bent });
+  assert.match(write?.keyframes?.['c--opacity'] ?? '', /animation-timing-function: cubic-bezier\(0\.25, 0\.9, 0\.75, 0\.9\)/);
+});
+
+test('a bend on a volume or pan curve is the nearest rule it can store', () => {
+  const points = [{ at: 0, value: -20 }, { at: 4, value: 0 }];
+  assert.equal(bendPenSegment(points, 0, 0.85, 'named')[0]!.ease, 'ease-out');
+  assert.equal(bendPenSegment(points, 0, 0.15, 'named')[0]!.ease, 'ease-in');
+  assert.equal(bendPenSegment(points, 0, 0.52, 'named')[0]!.ease, undefined);
+  /* and that name is what the file and the ffmpeg mix read */
+  const volume = penChannelOf({ ...clip, volume: 1 }, undefined, 'volume', 4)!;
+  const bent = bendPenSegment([{ at: 0, value: -6 }, { at: 3.999, value: 0 }], 0, 0.85, 'named');
+  const write = withChannel({ ...clip, volume: 1 }, undefined, { ...volume, points: bent });
+  assert.deepEqual(write?.clip.volumeCurve, [{ at: 0, gainDb: -6, interp: 'easeOut' }, { at: 3.999, gainDb: 0 }]);
 });

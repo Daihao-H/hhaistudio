@@ -4,7 +4,7 @@
  * the editor (components/ProjectView).
  */
 import { MIN_BLOCK_MS } from './timeline-drag.ts';
-import { NO_SWITCHES, TOUCH_MS, mainTrackOf, planMove, type EditModel, type EditPlan, type Switches } from './timeline-edit.ts';
+import { NO_SWITCHES, TOUCH_MS, mainTrackOf, linkedIds, planEdges, planMove, type EditModel, type EditPlan, type Switches } from './timeline-edit.ts';
 import { stepFrames } from './timecode.ts';
 import type { TimelineBlock, TimelineTrack } from './timeline-layout';
 
@@ -83,6 +83,19 @@ export function sideTargets(tracks: readonly TimelineTrack[], atMs: number, dir:
 /** What ⇧⌘B splits: every clip the playhead is inside, on every track not locked. */
 export function splitAllTargets(tracks: readonly TimelineTrack[], atMs: number): TimelineBlock[] {
   return tracks.filter((tr) => !tr.locked).flatMap((tr) => tr.blocks).filter((b) => Boolean(b.loc && b.clipId) && splitsAt(b, atMs));
+}
+
+/** Trim a linked selection atomically. A locked partner or a partial frame at a fence cancels the edit. */
+export function planFrameTrim(model: EditModel, ids: readonly string[], edge: 'start' | 'end', frames: -1 | 1, sw: Switches = NO_SWITCHES): EditPlan | null {
+  if (!ids.length) return null;
+  const group = new Set(linkedIds(model, ids));
+  if (model.some((track) => track.locked && track.clips.some((clip) => group.has(clip.id)))) return null;
+  const lead = model.flatMap((track) => track.clips).find((clip) => clip.id === ids[0]);
+  if (!lead) return null;
+  const at = edge === 'start' ? lead.startMs : lead.endMs;
+  const delta = stepFrames(at, frames) - at;
+  const plan = planEdges(model, [...group].map((id) => ({ id, kind: edge })), delta, sw);
+  return plan.deltaMs === delta && plan.ops.length ? plan : null;
 }
 
 /**

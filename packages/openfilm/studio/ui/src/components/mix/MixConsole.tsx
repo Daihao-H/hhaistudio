@@ -12,28 +12,7 @@ import { api, type MixProblem } from '@/api';
 import { useT } from '@/i18n';
 import { startExports } from '@/lib/export-jobs';
 
-type EqType = 'highpass' | 'lowpass' | 'peaking' | 'lowshelf' | 'highshelf';
-type EqBand = { type: EqType; freq: number; q: number; gainDb: number };
-type Compressor = { thresholdDb: number; ratio: number; attackMs: number; releaseMs: number; kneeDb?: number; makeupDb?: number };
-type Gate = { thresholdDb: number; attackMs: number; releaseMs: number; ratio?: number };
-type Limiter = { ceilingDb: number; releaseMs: number };
-type Send = { busId: string; levelDb: number; preFader: boolean };
-type Point = { atMs: number; value: number };
-type Channel = {
-  id: string;
-  name?: string;
-  gainDb: number;
-  pan: number;
-  mute: boolean;
-  solo: boolean;
-  eq: EqBand[];
-  compressor: Compressor | null;
-  gate: Gate | null;
-  limiter: Limiter | null;
-  sends: Send[];
-  gainAutomation: Point[];
-  panAutomation: Point[];
-};
+import { automationAt, sendTargets, busName, removeBus, type Channel, type EqType, type MonitorChain } from '../../editor/monitor';
 type Chain = { tracks: Channel[]; buses: Channel[]; master: Channel; duration?: number };
 export type MixSource = { id: string; label: string };
 
@@ -49,7 +28,7 @@ function blank(id: string, name?: string): Channel {
 
 const db = (v: number) => `${v > 0 ? '+' : ''}${Math.round(v * 10) / 10}`;
 
-export function MixConsole({ open, projectId, sources, currentMs, onClose, embedded = false, onPopout }: {
+export function MixConsole({ open, projectId, sources, currentMs, onClose, embedded = false, onMonitor, onPopout, flushRef }: {
   open: boolean;
   projectId: string;
   sources: MixSource[];
@@ -58,14 +37,32 @@ export function MixConsole({ open, projectId, sources, currentMs, onClose, embed
   /** drawn inside a workspace panel instead of its own fixed dialog: no portal, no modal shell, no close button */
   embedded?: boolean;
   /** a window of its own, when the build has windows (P3) */
+  onMonitor?: (value:MonitorChain) => void;
   onPopout?: () => void;
+  flushRef?: React.MutableRefObject<null | (()=>Promise<boolean>)>;
 }) {
   const t = useT();
   const [chain, setChain] = React.useState<Chain | null>(null);
+  React.useEffect(() => { if (chain) onMonitor?.(chain); },[chain,onMonitor]);
   const [problems, setProblems] = React.useState<MixProblem[]>([]);
   const [error, setError] = React.useState<string | null>(null);
   const [dirty, setDirty] = React.useState(false);
   const [saving, setSaving] = React.useState<'idle' | 'saving' | 'saved' | 'failed'>('idle');
+  const [newBus,setNewBus]=React.useState<string|null>(null);
+  const [removing,setRemoving]=React.useState<string|null>(null);
+  const [retry,setRetry]=React.useState(0);
+  const scrollToBus=React.useRef<string|null>(null);
+  const scroller=React.useRef<HTMLDivElement>(null);
+  React.useLayoutEffect(()=>{
+    if (!scrollToBus.current) return;
+    const target=Array.from(scroller.current?.querySelectorAll<HTMLElement>('[data-bus]') ?? [])
+      .find(el=>el.dataset.bus===scrollToBus.current);
+    if (target) {
+      target.scrollIntoView({block:'nearest',inline:'nearest'});
+      target.querySelector('input')?.focus({preventScroll:true});
+      scrollToBus.current=null;
+    }
+  },[chain]);
   const [stems, setStems] = React.useState<string | null>(null);
   const seq = React.useRef(0);
   /* the standalone dialog can be picked up by its title bar and moved; the embedded panel stays in its workspace dock */
@@ -90,19 +87,72 @@ export function MixConsole({ open, projectId, sources, currentMs, onClose, embed
     return () => { seq.current += 1; };
   }, [open, projectId]);
 
+  React.useEffect(() => {
+    setChain(current => {
+      if (!current) return current;
+      const existing = new Set(current.tracks.map(c => c.id));
+      const added = sources.filter(source => !existing.has(source.id)).map(source => blank(source.id,source.label));
+      return added.length ? {...current, tracks:[...current.tracks,...added]} : current;
+    });
+  },[sources]);
+
+  const revision = React.useRef(0);
+  const writes = React.useRef(Promise.resolve());
   /* 防抖保存：只有动过才写；失败保留在本地并允许下一次改动重试 */
   React.useEffect(() => {
     if (!chain || !dirty) return undefined;
+    setSaving('saving');
+    const version = ++revision.current;
     const timer = setTimeout(() => {
-      setSaving('saving');
-      api.putMix(projectId, chain).then((reply) => {
+      writes.current = writes.current.then(async () => {
+        if (version !== revision.current) return;
+        const reply = await api.putMix(projectId,chain);
+        if (version !== revision.current) return;
         setProblems(reply.problems);
         setSaving('saved');
         setDirty(false);
-      }, () => setSaving('failed'));
+      }).catch(() => { if (version === revision.current) setSaving('failed'); });
     }, 400);
-    return () => clearTimeout(timer);
-  }, [chain, dirty, projectId]);
+    return () => { clearTimeout(timer); revision.current++; };
+  }, [chain, dirty, projectId, retry]);
+
+  // A handoff or window close must not discard the pending debounce.
+  const pending = React.useRef<Chain | null>(null);
+  pending.current = dirty ? chain : null;
+  React.useLayoutEffect(()=>{
+    if (!flushRef) return;
+    flushRef.current=async ()=>{
+      try {
+        while (pending.current) {
+          const value=pending.current;
+          ++revision.current;
+          const save=writes.current.then(async()=>{ await api.putMix(projectId,value); });
+          writes.current=save.catch(()=>{});
+          await save;
+          if (pending.current===value) {
+            pending.current=null;
+            setDirty(false);
+            setSaving('saved');
+          }
+        }
+        return true;
+      } catch {
+        setSaving('failed');
+        return false;
+      }
+    };
+    return ()=>{flushRef.current=null;};
+  },[flushRef,projectId]);
+  React.useEffect(() => {
+    const flush = () => {
+      const value = pending.current;
+      if (!value) return;
+      pending.current = null;
+      void api.putMix(projectId, value, true).catch(() => {});
+    };
+    window.addEventListener('pagehide',flush);
+    return () => { window.removeEventListener('pagehide',flush); flush(); };
+  },[projectId]);
 
   const titlePointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
     if (embedded || (event.target instanceof Element && event.target.closest('button'))) return;
@@ -148,6 +198,13 @@ export function MixConsole({ open, projectId, sources, currentMs, onClose, embed
       if (channel) fn(channel);
     });
 
+  const candidate = chain && newBus !== null ? busName(chain,newBus) : null;
+  const addBus = () => {
+    if (!candidate) return;
+    scrollToBus.current=candidate;
+    edit(next=>next.buses.push(blank(candidate)));
+    setNewBus(null);
+  };
   const exportStems = (by: 'track' | 'bus') => {
     setStems(t('mix.starting'));
     startExports(projectId, [{ kind: 'audio', format: 'wav', mix: false, stems: by }])
@@ -157,7 +214,8 @@ export function MixConsole({ open, projectId, sources, currentMs, onClose, embed
 
   const strip = (channel: Channel, which: 'tracks' | 'buses' | 'master', title: string) => (
     <Strip key={`${which}:${channel.id}`} channel={channel} which={which} title={title} buses={chain!.buses}
-      currentMs={currentMs} t={t}
+      onRemove={which==='buses' ? ()=>setRemoving(channel.id) : undefined}
+      currentMs={currentMs} durationMs={Math.round((chain?.duration ?? 0)*1000)} t={t}
       onPatch={(fn) => patch(which, channel.id, fn)} />
   );
 
@@ -182,6 +240,7 @@ export function MixConsole({ open, projectId, sources, currentMs, onClose, embed
         onPointerCancel={embedded ? undefined : titlePointerUp}>
         <AudioLines size={14} className="text-[var(--text-muted)]" aria-hidden />
         <span className="text-[12.5px] font-medium">{t('mix.title')}</span>
+        <span className="min-w-0 truncate text-[10px] text-[var(--text-faint)]" title={t('mix.monitor')}>{t('mix.monitor')}</span>
         <span className="text-[11px] text-[var(--text-faint)]">
           {saving === 'saving' ? t('mix.saving') : saving === 'saved' ? t('mix.saved') : saving === 'failed' ? t('mix.failed') : null}
         </span>
@@ -203,8 +262,8 @@ export function MixConsole({ open, projectId, sources, currentMs, onClose, embed
           <Loader2 size={16} className="animate-spin" />{t('mix.loading')}
         </div>
       ) : (
-        <div className="min-h-0 flex-1 overflow-x-auto overflow-y-hidden px-2 py-2">
-          <div className="flex h-full items-stretch gap-2">
+        <div ref={scroller} className="min-h-0 flex-1 overflow-auto px-2 py-2">
+          <div className="flex min-h-full items-stretch gap-2">
             {chain.tracks.map((track) => strip(track, 'tracks', t('mix.tracks')))}
             <div className="w-px shrink-0 self-stretch" style={{ background: 'var(--border)' }} />
             {chain.buses.map((bus) => strip(bus, 'buses', t('mix.buses')))}
@@ -215,12 +274,33 @@ export function MixConsole({ open, projectId, sources, currentMs, onClose, embed
       )}
 
       <div className="flex shrink-0 flex-wrap items-center gap-2 border-t px-2.5 py-1.5 text-[11px]" style={{ borderColor: 'var(--border)' }}>
+        {chain && (removing !== null ? (
+          <div className="flex w-full items-center gap-2" role="alert">
+            <span className="flex-1 break-all">{t('mix.confirmBus').replace('{id}',removing)}</span>
+            <button type="button" className="text-[var(--danger)]" onClick={()=>{
+              edit(next=>removeBus(next,removing));
+              setRemoving(null);
+            }}>{t('mix.removeBus')}</button>
+            <button type="button" onClick={()=>setRemoving(null)}>{t('mix.cancelBus')}</button>
+          </div>
+        ) : newBus !== null ? (
+          <form className="flex w-full flex-wrap items-center gap-2" onSubmit={e=>{e.preventDefault();addBus();}}>
+            <input autoFocus className={INPUT+' w-32'} aria-label={t('mix.busName')} placeholder={t('mix.busName')}
+              value={newBus} maxLength={48} onChange={e=>setNewBus(e.target.value)}
+              onKeyDown={e=>{if(e.key==='Escape'){e.stopPropagation();setNewBus(null);}}}/>
+            <button type="submit" disabled={!candidate} className="disabled:opacity-40">{t('mix.addBus')}</button>
+            <button type="button" onClick={()=>setNewBus(null)}>{t('mix.cancelBus')}</button>
+            {newBus && !candidate && <span role="alert" className="text-[var(--warn)]">{t('mix.busInvalid')}</span>}
+          </form>
+        ) : <button type="button" className="inline-flex items-center gap-1 rounded px-1 hover:bg-[var(--bg-hover)]"
+          onClick={()=>setNewBus('')}><Plus size={12}/>{t('mix.addBus')}</button>)}
+        {dirty && saving==='failed' && <button type="button" onClick={()=>setRetry(r=>r+1)}>{t('mix.retrySave')}</button>}
         <span className="text-[var(--text-faint)]">{t('mix.exportStems')}</span>
-        <button type="button" onClick={() => exportStems('track')}
-          className="rounded border px-2 py-0.5 outline-none transition hover:bg-[var(--bg-hover)] focus-visible:ring-1 focus-visible:ring-[var(--accent)]"
+        <button type="button" disabled={dirty || !chain?.tracks.length} onClick={() => exportStems('track')}
+          className="rounded border px-2 py-0.5 outline-none transition disabled:opacity-40 hover:bg-[var(--bg-hover)] focus-visible:ring-1 focus-visible:ring-[var(--accent)]"
           style={{ borderColor: 'var(--border)' }}>{t('mix.byTrack')}</button>
-        <button type="button" onClick={() => exportStems('bus')}
-          className="rounded border px-2 py-0.5 outline-none transition hover:bg-[var(--bg-hover)] focus-visible:ring-1 focus-visible:ring-[var(--accent)]"
+        <button type="button" disabled={dirty || !chain?.buses.length} onClick={() => exportStems('bus')}
+          className="rounded border px-2 py-0.5 outline-none transition disabled:opacity-40 hover:bg-[var(--bg-hover)] focus-visible:ring-1 focus-visible:ring-[var(--accent)]"
           style={{ borderColor: 'var(--border)' }}>{t('mix.byBus')}</button>
         <span className="min-w-0 flex-1 truncate text-[var(--text-faint)]">{stems}</span>
         {problems.length ? <span className="text-[var(--warn)]" title={problems.map((p) => `${p.path}: ${p.text}`).join('\n')}>{t('mix.problems').replace('{n}', String(problems.length))}</span> : null}
@@ -230,7 +310,9 @@ export function MixConsole({ open, projectId, sources, currentMs, onClose, embed
   return embedded ? shell : createPortal(shell, document.body);
 }
 
-function Strip({ channel, which, title, buses, currentMs, t, onPatch }: {
+function Strip({ channel, which, title, buses, currentMs, durationMs, t, onPatch, onRemove }: {
+  durationMs:number;
+  onRemove?:()=>void;
   channel: Channel;
   which: 'tracks' | 'buses' | 'master';
   title: string;
@@ -239,31 +321,52 @@ function Strip({ channel, which, title, buses, currentMs, t, onPatch }: {
   t: (key: string) => string;
   onPatch: (fn: (c: Channel) => void) => void;
 }) {
+  const from = which === 'buses' ? channel.id : null;
+  const available = sendTargets(buses,from,channel.sends);
+  const [lane,setLane] = React.useState<'gainAutomation'|'panAutomation'>('gainAutomation');
+  const [record,setRecord] = React.useState(false);
+  const writeGain = record && lane === 'gainAutomation';
+  const writePan = record && lane === 'panAutomation';
+  const gain = channel.gainDb + (writeGain ? automationAt(channel.gainAutomation,currentMs,0) : 0);
+  const pan = writePan ? automationAt(channel.panAutomation,currentMs,channel.pan) : channel.pan;
+  const point = (c:Channel, key:typeof lane, input?:number) => {
+    const atMs = Math.max(0,Math.round(currentMs));
+    // The export mixer adds gain offsets but treats pan as absolute.
+    const value = input === undefined
+      ? automationAt(c[key], atMs, key === 'gainAutomation' ? 0 : c.pan)
+      : key === 'gainAutomation' ? Math.max(-96,Math.min(24,input - c.gainDb)) : input;
+    const points = c[key];
+    const old = points.find(p => p.atMs === atMs);
+    if (old) old.value = value;
+    else { points.push({atMs,value}); points.sort((a,b) => a.atMs - b.atMs); }
+  };
   const toggle = (key: 'mute' | 'solo') => onPatch((c) => { c[key] = !c[key]; });
   const num = (value: string, fallback: number) => {
     const n = Number(value);
     return Number.isFinite(n) ? n : fallback;
   };
   return (
-    <div className="flex w-[188px] shrink-0 flex-col gap-1.5 rounded border p-1.5" style={{ borderColor: 'var(--border)' }}>
+    <div data-bus={which==='buses' ? channel.id : undefined} className="flex w-[188px] shrink-0 flex-col gap-1.5 rounded border p-1.5" style={{ borderColor: 'var(--border)' }}>
       <div className="flex items-center gap-1">
         <span className="min-w-0 flex-1 truncate text-[11px] font-medium" title={channel.name ?? channel.id}>
           {channel.name ?? channel.id.split('/').pop() ?? channel.id}
         </span>
+        {onRemove && <button type="button" aria-label={t('mix.removeBus')+' '+channel.id}
+          className="rounded p-1 hover:bg-[var(--bg-hover)]" onClick={onRemove}><Trash2 size={12}/></button>}
         <span className="text-[9px] uppercase text-[var(--text-faint)]">{title}</span>
       </div>
 
       <label className="flex items-center gap-1 text-[10px] text-[var(--text-faint)]">{t('mix.gain')}
-        <span className="ml-auto tabular-nums text-[var(--text-muted)]">{db(channel.gainDb)} dB</span>
+        <span className="ml-auto tabular-nums text-[var(--text-muted)]">{db(gain)} dB</span>
       </label>
-      <input type="range" min={-60} max={12} step={0.5} value={channel.gainDb} aria-label={`${t('mix.gain')} ${channel.id}`}
-        onChange={(e) => { const v = Number(e.target.value); onPatch((c) => { c.gainDb = v; }); }}
+      <input type="range" min={-60} max={12} step={0.5} value={gain} aria-label={`${t('mix.gain')} ${channel.id}`}
+        onChange={(e) => { const v = Number(e.target.value); onPatch((c) => { if (writeGain) point(c,'gainAutomation',v); else c.gainDb = v; }); }}
         className="w-full accent-[var(--accent)]" />
       <label className="flex items-center gap-1 text-[10px] text-[var(--text-faint)]">{t('mix.pan')}
-        <span className="ml-auto tabular-nums text-[var(--text-muted)]">{channel.pan.toFixed(2)}</span>
+        <span className="ml-auto tabular-nums text-[var(--text-muted)]">{pan.toFixed(2)}</span>
       </label>
-      <input type="range" min={-1} max={1} step={0.05} value={channel.pan} aria-label={`${t('mix.pan')} ${channel.id}`}
-        onChange={(e) => { const v = Number(e.target.value); onPatch((c) => { c.pan = v; }); }}
+      <input type="range" min={-1} max={1} step={0.05} value={pan} aria-label={`${t('mix.pan')} ${channel.id}`}
+        onChange={(e) => { const v = Number(e.target.value); onPatch((c) => { if (writePan) point(c,'panAutomation',v); else c.pan = v; }); }}
         className="w-full accent-[var(--accent)]" />
 
       <div className="flex gap-1">
@@ -340,8 +443,8 @@ function Strip({ channel, which, title, buses, currentMs, t, onPatch }: {
         <div className="rounded border p-1 text-[10px]" style={{ borderColor: 'var(--border)' }}>
           <div className="flex items-center gap-1 text-[var(--text-faint)]">
             <span className="flex-1">{t('mix.sends')}</span>
-            <button type="button" aria-label={t('mix.addSend')} disabled={!buses.length}
-              onClick={() => onPatch((c) => { const bus = buses.find((b) => !c.sends.some((s) => s.busId === b.id)); if (bus) c.sends.push({ busId: bus.id, levelDb: -12, preFader: false }); })}
+            <button type="button" aria-label={t('mix.addSend')} disabled={!available.length}
+              onClick={() => onPatch((c) => { const bus = available[0]; if (bus) c.sends.push({ busId: bus.id, levelDb: -12, preFader: false }); })}
               className="grid h-4 w-4 place-items-center rounded outline-none hover:bg-[var(--bg-hover)] disabled:opacity-40 focus-visible:ring-1 focus-visible:ring-[var(--accent)]">
               <Plus size={11} />
             </button>
@@ -350,7 +453,7 @@ function Strip({ channel, which, title, buses, currentMs, t, onPatch }: {
             <div key={i} className="mt-0.5 flex items-center gap-0.5">
               <select className={INPUT} value={send.busId} aria-label={t('mix.sends')}
                 onChange={(e) => { const v = e.target.value; onPatch((c) => { c.sends[i].busId = v; }); }}>
-                {buses.map((bus) => <option key={bus.id} value={bus.id}>{bus.name ?? bus.id}</option>)}
+                {sendTargets(buses,from,channel.sends,i).map((bus) => <option key={bus.id} value={bus.id}>{bus.name ?? bus.id}</option>)}
               </select>
               <input className={INPUT} type="number" step={0.5} value={send.levelDb} aria-label="send dB"
                 onChange={(e) => { const v = num(e.target.value, -12); onPatch((c) => { c.sends[i].levelDb = v; }); }} />
@@ -366,19 +469,70 @@ function Strip({ channel, which, title, buses, currentMs, t, onPatch }: {
         </div>
       )}
 
+      <details className="text-[10px] text-[var(--text-muted)]">
+        <summary className="cursor-pointer">{t('mix.automation')} · {t(lane==='gainAutomation'?'mix.gain':'mix.pan')}</summary>
+        <AutomationCurve key={lane} points={channel[lane]} gain={lane==='gainAutomation'} currentMs={currentMs} durationMs={durationMs}
+          onChange={points=>onPatch(c=>{c[lane]=points;})}/>
+      </details>
       <div className="mt-auto flex items-center gap-1 text-[10px] text-[var(--text-faint)]">
-        <span className="flex-1 truncate">{t('mix.automation')} · {channel.gainAutomation.length}</span>
-        <button type="button" onClick={() => onPatch((c) => {
-          c.gainAutomation.push({ atMs: Math.max(0, Math.round(currentMs)), value: c.gainDb });
-          c.gainAutomation.sort((a, b) => a.atMs - b.atMs);
-        })} className="rounded border px-1 outline-none hover:bg-[var(--bg-hover)] focus-visible:ring-1 focus-visible:ring-[var(--accent)]" style={{ borderColor: 'var(--border)' }}>
+        <button type="button" title={t('mix.automation')} aria-pressed={record} onClick={() => setRecord(!record)}
+          className="rounded px-1 font-semibold aria-pressed:bg-red-600 aria-pressed:text-white">●</button>
+        <select aria-label={t('mix.automation')} className="min-w-0 flex-1 bg-[var(--bg-field)]" value={lane}
+          onChange={e => setLane(e.target.value === 'panAutomation' ? 'panAutomation' : 'gainAutomation')}>
+          <option value="gainAutomation">{t('mix.gain')} · {channel.gainAutomation.length}</option>
+          <option value="panAutomation">{t('mix.pan')} · {channel.panAutomation.length}</option>
+        </select>
+        <button type="button" onClick={() => onPatch(c => point(c,lane))} className="rounded border px-1 outline-none hover:bg-[var(--bg-hover)] focus-visible:ring-1 focus-visible:ring-[var(--accent)]" style={{ borderColor: 'var(--border)' }}>
           {t('mix.addPoint')}
         </button>
-        <button type="button" aria-label={t('mix.clear')} onClick={() => onPatch((c) => { c.gainAutomation = []; })}
+        <button type="button" aria-label={t('mix.clear')} onClick={() => onPatch((c) => { c[lane] = []; })}
           className="grid h-5 w-5 place-items-center rounded outline-none hover:bg-[var(--bg-hover)] focus-visible:ring-1 focus-visible:ring-[var(--accent)]">
           <Trash2 size={10} />
         </button>
       </div>
     </div>
   );
+}
+
+type CurvePoint={atMs:number;value:number};
+function AutomationCurve({points,gain,currentMs,durationMs,onChange}:{
+  points:CurvePoint[];gain:boolean;currentMs:number;durationMs:number;onChange:(points:CurvePoint[])=>void;
+}){
+  const [moving,setMoving]=React.useState<{index:number;point:CurvePoint;end:number}|null>(null);
+  const min=gain?-96:-1,max=gain?24:1;
+  const end=moving?.end??Math.max(durationMs||10000,currentMs,points.at(-1)?.atMs??0);
+  const x=(ms:number)=>4+ms/end*160;
+  const y=(v:number)=>4+(max-v)/(max-min)*72;
+  const read=(e:React.PointerEvent<SVGSVGElement>)=>{
+    const rect=e.currentTarget.getBoundingClientRect();
+    const unit=(v:number)=>Math.min(1,Math.max(0,v));
+    return {atMs:Math.round(unit(((e.clientX-rect.left)*168/rect.width-4)/160)*end),
+      value:Math.round((max-unit(((e.clientY-rect.top)*80/rect.height-4)/72)*(max-min))*100)/100};
+  };
+  const next=(i:number,p:CurvePoint)=>[...points.filter((q,j)=>i!==j&&q.atMs!==p.atMs),p].sort((a,b)=>a.atMs-b.atMs);
+  const shown=moving?next(moving.index,moving.point):points;
+  return <>
+    <svg viewBox="0 0 168 80" data-automation-curve="" className="w-full touch-none rounded bg-[var(--bg-field)]"
+      onPointerDown={e=>{
+        if(e.button!==0)return;
+        const i=Number((e.target as Element).getAttribute('data-point')??-1);
+        e.currentTarget.setPointerCapture(e.pointerId);
+        setMoving({index:i,point:points[i]??read(e),end});
+      }}
+      onPointerMove={e=>{if(moving)setMoving({...moving,point:read(e)});}}
+      onPointerUp={()=>{if(moving)onChange(shown);setMoving(null);}}
+      onPointerCancel={()=>setMoving(null)}
+      onContextMenu={e=>{
+        e.preventDefault();
+        const i=Number((e.target as Element).getAttribute('data-point')??-1);
+        if(i>=0)onChange(points.filter((_,j)=>i!==j));
+      }}>
+      <path stroke="currentColor" opacity=".4" d={'M4 '+y(0)+'h160'}/>
+      <path stroke="currentColor" d={'M'+x(currentMs)+' 0v80'}/>
+      {shown.length>0&&<polyline fill="none" stroke="var(--accent)" points={[[4,y(shown[0].value)],...shown.map(p=>[x(p.atMs),y(p.value)]),[164,y(shown[shown.length-1].value)]].join(' ')}/>}
+      {shown.map((p,i)=><circle key={p.atMs} data-point={i} cx={x(p.atMs)} cy={y(p.value)} r={3.5} fill="var(--accent)" className="cursor-move">
+        <title>{p.atMs} ms · {p.value}{gain?' dB':''}</title></circle>)}
+    </svg>
+    <span className="tabular-nums">{moving?moving.point.atMs+' ms · '+moving.point.value:'0 – '+(end/1000).toFixed(2)+' s · '+min+' … '+max}{gain?' dB':''}</span>
+  </>;
 }

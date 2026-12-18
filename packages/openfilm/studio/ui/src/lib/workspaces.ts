@@ -56,6 +56,9 @@ export const DEFAULT_AI_WORKSPACE: WorkspaceLayout = {
   assets: false, timeline: false, inspector: false, chat: false, stage: false,
 };
 const PAGE_DEFAULTS: Record<WorkspacePage, WorkspaceLayout> = {
+  media:{...DEFAULT_WORKSPACE,page:'media',chat:false,assets:true,assetsWidth:384,libraryDock:'left',timeline:false,inspector:false},
+  composite:{...DEFAULT_WORKSPACE,page:'composite',libraryDock:'left',assets:false,chat:false,layers:true,layersSide:'left',inspector:true,inspectorSide:'right'},
+  color:{...DEFAULT_WORKSPACE,page:'color',libraryDock:'left',assets:false,chat:false,scopes:true,scopesWidth:300,inspector:true,inspectorWidth:300,timelineHeight:160},
   canvas: DEFAULT_CANVAS_WORKSPACE, edit: DEFAULT_WORKSPACE, audio: DEFAULT_AUDIO_WORKSPACE, deliver: DEFAULT_DELIVER_WORKSPACE, ai: DEFAULT_AI_WORKSPACE,
 };
 export const defaultWorkspace = (page: WorkspacePage): WorkspaceLayout => ({ ...(PAGE_DEFAULTS[page] ?? DEFAULT_WORKSPACE) });

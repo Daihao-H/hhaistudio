@@ -11,6 +11,10 @@
 export const REGION_MIN = 16;
 /** The largest side: 8K, beyond any screen this app is run on. */
 export const REGION_MAX = 8192;
+/** 帧率的选择：Worker 认这四档（录出来的文件头就是它），别的值一律不收。 */
+export const RECORD_FPS = [15, 24, 30, 60];
+/** 倒计时最长 10 秒：再长就不是倒计时，是忘了开始。 */
+export const COUNTDOWN_MAX = 10;
 
 const isInteger = (value) => Number.isInteger(value);
 
@@ -33,9 +37,14 @@ export function cleanRegion(value, bounds = null) {
 }
 
 /**
- * The job options the page asked for, with only what the worker takes: `region`, `captureSystemAudio` and
- * `captureMicrophone`. Anything else the page sends is dropped, and a region that cannot be recorded refuses the
- * whole job (`reason: 'region'`) instead of being silently widened to the whole screen.
+ * The job options the page asked for, with only what the worker takes: `region`, `captureSystemAudio`,
+ * `captureMicrophone`, `fps`, `countdown` and `includeCursor`. Anything else the page sends is dropped, and a region
+ * that cannot be recorded refuses the whole job (`reason: 'region'`) instead of being silently widened to the whole
+ * screen.
+ *
+ * 帧率、倒计时、光标这几项是实测能被 Worker 认下的（帧率 15/24/30/60：录出来的文件头就是那个帧率）；码率与分辨率
+ * 不被认——Worker 在录制阶段按原始画质写文件，`exportOpts` 里的 baseBitrateMbps/resolution 不改变它。所以这里
+ * 根本不收码率：收了就是骗人，导出时再由 HHAIStudio 自己的 ffmpeg 决定。
  *
  * The system's own sound is asked for only when this build can record it (`systemAudio`, the capture plugin's own
  * capability). When the page asks for it and this build cannot, the option is turned off rather than handed on: a
@@ -43,12 +52,14 @@ export function cleanRegion(value, bounds = null) {
  * says so (`degraded: 'systemAudio'`) so the page can say why.
  * @param {unknown} input
  * @param {{ bounds?: {x: number, y: number, w: number, h: number} | null, systemAudio?: boolean }} [where]
- * @returns {{ok: true, options: {region?: {x: number, y: number, w: number, h: number}, captureSystemAudio?: boolean, captureMicrophone?: boolean}, degraded?: 'systemAudio'} | {ok: false, reason: 'region'}}
+ * @returns {{ok: true, options: {region?: {x: number, y: number, w: number, h: number}, captureSystemAudio?: boolean, captureMicrophone?: boolean}, post: {denoise: boolean, watermark: boolean}, degraded?: 'systemAudio'} | {ok: false, reason: 'region'}}
  */
 export function recordOptions(input, { bounds = null, systemAudio = true } = {}) {
   const asked = input && typeof input === 'object' ? /** @type {Record<string, unknown>} */ (input) : {};
   /** @type {{region?: {x: number, y: number, w: number, h: number}, captureSystemAudio?: boolean, captureMicrophone?: boolean}} */
   const options = {};
+  /** 录完由我们自己的 ffmpeg 做的两件事（Worker 不认这两个开关，所以不写进 job）：降噪、水印 */
+  const post = { denoise: asked.denoise === true, watermark: asked.watermark === true };
   let degraded = false;
   if (asked.region !== undefined && asked.region !== null) {
     const region = cleanRegion(asked.region, bounds);
@@ -62,7 +73,11 @@ export function recordOptions(input, { bounds = null, systemAudio = true } = {})
     options.captureSystemAudio = wanted;
   }
   if (typeof asked.captureMicrophone === 'boolean') options.captureMicrophone = asked.captureMicrophone;
-  return degraded ? { ok: true, options, degraded: 'systemAudio' } : { ok: true, options };
+  /* 实测能被认下的那几项（见上面的说明）：帧率只收四种，倒计时 0…10 秒，光标是开关 */
+  if (isInteger(asked.fps) && RECORD_FPS.includes(asked.fps)) options.fps = asked.fps;
+  if (isInteger(asked.countdown) && asked.countdown >= 0 && asked.countdown <= COUNTDOWN_MAX) options.countdown = asked.countdown;
+  if (typeof asked.includeCursor === 'boolean') options.includeCursor = asked.includeCursor;
+  return degraded ? { ok: true, options, post, degraded: 'systemAudio' } : { ok: true, options, post };
 }
 
 /**

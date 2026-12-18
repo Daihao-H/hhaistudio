@@ -229,7 +229,7 @@ function VttLines({ url }: { url: string }) {
 }
 
 /** Seconds as a line's time: 0:04, 1:12. */
-const clockOf = (sec: number) => `${Math.floor(sec / 60)}:${String(Math.floor(sec % 60)).padStart(2, '0')}`;
+import { durationClock as clockOf } from '@/lib/duration-clock';
 
 /** A picture or a video laid out at its own shape (`fitted`), as large as the room around it allows (its cq units). */
 const FIT = 'block shrink-0 object-contain';
@@ -237,7 +237,36 @@ const fitted = (shape: number | null): React.CSSProperties => (shape
   ? { ...CLEAR, aspectRatio: String(shape), width: `min(100cqw, calc(100cqh * ${shape}))`, height: 'auto' }
   : { width: '100%', height: '100%' });
 
-export function SourcePreview(props: SourcePreviewProps) {
+import { AudioPreview } from './library/audio/AudioPreview';
+import type { AuditionSource } from '@/lib/audition-source';
+
+function AuditionPane({source}:{source:AuditionSource}) {
+  const t = useT();
+  const root = React.useRef<HTMLDivElement>(null);
+  const player = React.useSyncExternalStore(source.subscribe,source.get,source.get);
+  if (!player?.item) return null;
+  const item = player.item;
+  const message = player.error ? (player.error === 'timeout' ? 'previewTimeout' : 'previewFailed')
+    : player.downloading ? (player.slow ? 'previewDownloadSlow' : 'previewDownloading')
+      : player.loading ? (player.slow ? 'previewSlow' : 'previewLoading') : null;
+  return <div ref={root} data-asset-preview-control="" data-audio-player={player.status}
+    className="flex h-full min-h-0 flex-col bg-[var(--bg-viewer)] text-[var(--text)]">
+    <div className="flex min-h-7 items-center gap-2 px-3 text-xs">
+      {message && <button role="status" className="text-[var(--accent)]" onClick={() => player.toggle(item,item.playUrl)}>
+        {t('assetDrawer.'+message)} · {t(player.error ? 'assetDrawer.previewRetry' : 'assetDrawer.previewCancel')}
+      </button>}
+      <button className="ml-auto px-2 text-base" onClick={player.close} aria-label={t('assetDrawer.closePreview')}>×</button>
+    </div>
+    <AudioPreview player={player} renderTransport={(toggle,from,to) =>
+      <SourceBar time={player.time} duration={player.duration || (item.durationMs ?? 0)/1000}
+        playing={player.playing} onToggle={toggle} onSeek={player.seek} disabled={player.loading || Boolean(player.error)}
+        marks={from || to < (player.duration*1000)-1 ? {inMs:from,outMs:to} : undefined}
+        onFullscreen={() => toggleFullscreen(root.current)} />} />
+  </div>;
+}
+
+export function SourcePreview(props: SourcePreviewProps | {audition:AuditionSource}) {
+  if ('audition' in props) return <AuditionPane source={props.audition} />;
   /* a web page is previewed on its own: its own timeline from 0, driven here through Studio's bridge. Each file is a
      preview of its own (keyed by its path): another one picked starts at 0, paused, with nothing of the last one's
      clock (a frame of its playback could land after a reset and carry its time over) */

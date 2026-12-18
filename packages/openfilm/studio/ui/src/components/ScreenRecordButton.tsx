@@ -19,7 +19,7 @@ import { useT } from '@/i18n';
 import type {
   HostRecordDisplay, HostRecordRegion, HostRecordShot, HostRecordWindow, HostScreenRecordStatus, HostScreenRecording,
 } from '@/lib/host';
-import { elapsedLabel, centredRegion, halfScreenRegion, panelPlacement, parseRegionInput, PANEL_WIDTH, RECORD_SIZE_PRESETS, regionFromShot, screenRecordProblemOf, screenRecordWhyKey, type PanelPlacement, type ScreenRecordWhy, type ShotGeometry } from '@/lib/screen-record';
+import { elapsedLabel, centredRegion, halfScreenRegion, panelPlacement, parseRegionInput, PANEL_WIDTH, RECORD_COUNTDOWNS, RECORD_FPS_CHOICES, RECORD_SIZE_PRESETS, readRecordSettings, regionFromShot, scopeOf, screenRecordProblemOf, screenRecordWhyKey, writeRecordSettings, type PanelPlacement, type RecordSettings, type ScreenRecordWhy, type ShotGeometry } from '@/lib/screen-record';
 import { Tooltip } from './Tooltip';
 
 /** How long Stop waits for the recorder to write its file (500 ms a look). */
@@ -35,13 +35,16 @@ interface Drag { x: number; y: number; w: number; h: number }
 export interface ScreenRecordButtonProps {
   /** The app's recorder; null in a browser, where there is none. */
   bridge: HostScreenRecording | null;
-  /** Bring the file the recorder wrote into the project's media (the media pane's own import): where it landed. */
-  onSave: (rawPath: string) => Promise<string>;
+  /** Bring the file the recorder wrote into the project's media (the media pane's own import): where it landed. `overlay`
+   * is the page the app made from the recording's spotlight and clicks, brought in beside it (null when there is none). */
+  onSave: (rawPath: string, screencast?: unknown, overlayPath?: string | null) => Promise<string>;
+  /** 录完的那一下：把这支录屏放到时间轴上（镜头跟随与聚光灯一起写进去）。回来的是一句话，成功为 null。 */
+  onPlace?: (landed: string, json: unknown, overlay: string | null) => Promise<string | null>;
   /** One sentence for the person when something refused or failed. */
   onProblem: (text: string) => void;
 }
 
-export function ScreenRecordButton({ bridge, onSave, onProblem }: ScreenRecordButtonProps) {
+export function ScreenRecordButton({ bridge, onSave, onPlace, onProblem }: ScreenRecordButtonProps) {
   const t = useT();
   const [phase, setPhase] = React.useState<Phase>(bridge ? 'idle' : 'unavailable');
   const [why, setWhy] = React.useState<ScreenRecordWhy>(bridge ? 'missing' : 'no-host');
@@ -50,6 +53,10 @@ export function ScreenRecordButton({ bridge, onSave, onProblem }: ScreenRecordBu
   const startedAt = React.useRef(0);
   /* the person used the button: the first status (it can arrive a moment later) must not undo what it did */
   const used = React.useRef(false);
+  /* 现在在哪一相，给"主进程说录制停了"那条广播用（它拿不到渲染里的 phase） */
+  const phaseNow = React.useRef<Phase>(bridge ? 'idle' : 'unavailable');
+  /* 一次录制只收尾一次：自己点停止与广播的"停了"可能同时到达，两边都去等文件就会把同一条素材进两次 */
+  const finishing = React.useRef(false);
 
   /* the panel */
   const anchor = React.useRef<HTMLDivElement | null>(null);
@@ -63,14 +70,21 @@ export function ScreenRecordButton({ bridge, onSave, onProblem }: ScreenRecordBu
   /* a fixed area is what gets recorded (the worker takes the area once, at start): the panel opens on 'area', so the
      limitation is chosen rather than fallen into. 'window' is the same fixed area, said plainly in its own note. */
   const [mode, setMode] = React.useState<Mode>('area');
-  /* the sound this computer plays is what the person asked to keep: on unless they turn it off */
-  const [systemAudio, setSystemAudio] = React.useState(true);
+  /* the sound this computer plays is what the person asked to keep: on unless they turn it off.
+     录前设置（帧率/倒计时/麦克风/光标/系统声）只包含实测能被录制程序认下的项，见 lib/screen-record.ts 的记说明。 */
+  const [settings, setSettings] = React.useState<RecordSettings>(() => readRecordSettings());
+  const systemAudio = settings.systemAudio;
+  const setSystemAudio = (next: boolean) => setSettings((was) => ({ ...was, systemAudio: next }));
+  /* 每次改动都记住：下一打开面板还是这次的选法 */
+  React.useEffect(() => { writeRecordSettings(settings); }, [settings]);
   /* whether this recorder build records the system's sound at all (the capture plugin's own capability) */
   const [audioAvailable, setAudioAvailable] = React.useState(true);
   const [displays, setDisplays] = React.useState<HostRecordDisplay[] | null>(null);
   const [displayId, setDisplayId] = React.useState('');
   const [region, setRegion] = React.useState<HostRecordRegion | null>(null);
   const [windows, setWindows] = React.useState<{ ok: boolean; windows: HostRecordWindow[]; reason?: string } | null>(null);
+  /* 摄像头列表：null 是"还没问过"，[] 是"问过了，这台机器没有" */
+  const [cameras, setCameras] = React.useState<string[] | null>(null);
   const [windowId, setWindowId] = React.useState('');
   const [panelNote, setPanelNote] = React.useState('');
   /* the picture an area is drawn on */
@@ -89,6 +103,10 @@ export function ScreenRecordButton({ bridge, onSave, onProblem }: ScreenRecordBu
   /* why the drag path cannot be used here (a picture could not be taken, no screen listed): said plainly, once, while
      the typed size beside it still works */
   const [dragNote, setDragNote] = React.useState('');
+
+  /* 刚录完、已进素材夹的那一支：面板里给一个「放到时间轴」，不用再去素材夹里找 */
+  const [pending, setPending] = React.useState<{ path: string; json: unknown; overlay: string | null } | null>(null);
+  const [placing, setPlacing] = React.useState(false);
 
   /* the screen the area belongs to, in the recorder's pixels: where it starts and how large it is */
   const screenRect: ShotGeometry | null = React.useMemo(() => {
@@ -154,18 +172,8 @@ export function ScreenRecordButton({ bridge, onSave, onProblem }: ScreenRecordBu
     return () => clearInterval(timer);
   }, [phase]);
 
-  /* a recording that ends without Stop (the recorder failed, or another page stopped it) */
-  React.useEffect(() => {
-    if (phase !== 'recording' || !bridge) return undefined;
-    const timer = setInterval(() => {
-      void bridge.status().then((status) => {
-        if (status.running) return;
-        if (status.error) problemOf(status.error);
-        else setPhase('idle');
-      }, () => {});
-    }, 1500);
-    return () => clearInterval(timer);
-  }, [phase, bridge, problemOf]);
+  /* 没有点停止就结束的那一种（录制程序自己失败、或者从桌面按 F9 停的）：不再靠这里轮询——主进程在录制的开头与
+     结尾都会广播 `desktop:record:state`，下面那个 settle 把它接成与自己点停止同一条保存路径。 */
 
   /* the screens, read when the panel first opens; the first one chosen is the main screen */
   React.useEffect(() => {
@@ -193,6 +201,15 @@ export function ScreenRecordButton({ bridge, onSave, onProblem }: ScreenRecordBu
       () => { if (live) setWindows({ ok: false, windows: [], reason: 'windows' }); });
     return () => { live = false; };
   }, [open, mode, bridge, windows]);
+
+  /* 摄像头（画中画）：面板第一次打开时问一次；没有设备就是空表，选项里如实写"没有检测到摄像头" */
+  React.useEffect(() => {
+    if (!open || !bridge?.cameras || cameras) return undefined;
+    let live = true;
+    void bridge.cameras().then((list) => { if (live) setCameras(list.cameras ?? []); },
+      () => { if (live) setCameras([]); });
+    return () => { live = false; };
+  }, [open, bridge, cameras]);
 
   /** Put the panel beside its button, whole inside the window: under it, else above it, else as high as it may go. */
   const placePanel = React.useCallback(() => {
@@ -282,6 +299,27 @@ export function ScreenRecordButton({ bridge, onSave, onProblem }: ScreenRecordBu
     setRegion(picked);
   };
 
+  /** 在真实桌面上拖框（每块屏都变暗，双屏可一次拖完）：拿回来的就是录制程序要的物理像素矩形。 */
+  const pickOnDesktop = async () => {
+    if (!bridge?.pickRegion) return;
+    setPickNote('');
+    try {
+      const answer = await bridge.pickRegion();
+      if (!answer.ok) {
+        if (answer.reason === 'small') setPickNote(t('screenRecord.areaSmall'));
+        else if (answer.reason === 'outside') setPickNote(t('screenRecord.sizeOutside'));
+        else if (answer.reason === 'busy') setPanelNote(t('screenRecord.pickBusy'));
+        return;
+      }
+      setPanelNote('');
+      setDragNote('');
+      setRegion(answer.region);
+    } catch (error) {
+      const said = error instanceof Error ? error.message : t('screenRecord.unknown');
+      setPanelNote(t('screenRecord.shotFailed').replace('{error}', said));
+    }
+  };
+
   const pickArea = async () => {
     if (!bridge || !displayId) return;
     setPickNote('');
@@ -330,7 +368,9 @@ export function ScreenRecordButton({ bridge, onSave, onProblem }: ScreenRecordBu
 
   const windowRegion = mode === 'window' ? (windows?.windows.find((one) => one.id === windowId)?.region ?? null) : null;
   const chosenRegion = mode === 'screen' ? null : mode === 'area' ? region : windowRegion;
-  const ready = mode === 'screen' || chosenRegion !== null;
+  /* 屏幕模式录的是所有屏的并集：超过录制上限就不让开录，而不是录出一个坏文件 */
+  const scope = React.useMemo(() => scopeOf(displays), [displays]);
+  const ready = mode === 'screen' ? !scope?.over : chosenRegion !== null;
 
   const start = async () => {
     if (!bridge || phase !== 'idle') return;
@@ -344,6 +384,13 @@ export function ScreenRecordButton({ bridge, onSave, onProblem }: ScreenRecordBu
       const answer = await bridge.start({
         ...(chosenRegion ? { region: chosenRegion } : {}),
         captureSystemAudio: audioAvailable && systemAudio,
+        captureMicrophone: settings.microphone,
+        fps: settings.fps,
+        countdown: settings.countdown,
+        includeCursor: settings.cursor,
+        denoise: settings.denoise,
+        watermark: settings.watermark,
+        ...(settings.camera ? { camera: settings.camera } : {}),
       });
       if (!answer.ok) {
         const reason = answer.reason ?? 'missing';
@@ -373,6 +420,20 @@ export function ScreenRecordButton({ bridge, onSave, onProblem }: ScreenRecordBu
     setPhase('stopping');
     try {
       await bridge.stop();
+      await finish();
+    } catch (e) {
+      problemOf(e instanceof Error ? e.message : null);
+    }
+  };
+
+  /**
+   * 收尾那一半（不管是面板点的停止、悬浮条点的，还是桌面按 F9 停的）：等文件落盘、读元数据、进素材夹、
+   * 给出「放到时间轴」。一次录制只跑一次。
+   */
+  const finish = React.useCallback(async () => {
+    if (!bridge || finishing.current) return;
+    finishing.current = true;
+    try {
       let done: HostScreenRecordStatus | null = null;
       for (let look = 0; look < DONE_LOOKS; look++) {
         // eslint-disable-next-line no-await-in-loop
@@ -396,10 +457,68 @@ export function ScreenRecordButton({ bridge, onSave, onProblem }: ScreenRecordBu
         onProblem(t('screenRecord.noFile'));
         return;
       }
-      await onSave(done.last.rawPath);
+      /* 元数据（光标、缩放段、点击）随文件一起交过去：下一步「套用镜头跟随」要它 */
+      const meta = (await bridge.screencast?.().catch(() => null)) ?? null;
+      const landed = await onSave(done.last.rawPath, meta?.json ?? null, meta?.overlayPath ?? null);
       setPhase('idle');
+      /* 录完的那一步在这里：素材已进夹，面板里直接给「放到时间轴」（有元数据就连镜头跟随与聚光灯一起写） */
+      if (onPlace) {
+        setPending({ path: landed, json: meta?.json ?? null, overlay: meta?.overlayPath ?? null });
+        setPanelNote('');
+        placePanel();
+        setOpen(true);
+      }
     } catch (e) {
       problemOf(e instanceof Error ? e.message : null);
+    } finally {
+      finishing.current = false;
+    }
+  }, [bridge, onPlace, onProblem, onSave, placePanel, problemOf, t]);
+
+  /* F9 与悬浮条在主进程里起停：页面没点过按钮也要跟上——开录就显示录制中，停下就照面板自己的停止走同一条保存
+     路径（不然从桌面录完的那一段会躺在临时文件夹里，页面还是一副空闲样子）。 */
+  React.useEffect(() => {
+    phaseNow.current = phase;
+  }, [phase]);
+  React.useEffect(() => {
+    if (!bridge) return undefined;
+    let live = true;
+    const settle = (next: { running: boolean; startedAt: number | null }) => {
+      if (!live) return;
+      if (next.running) {
+        /* 已经在录（自己在面板里点的）：只把开始时刻校成主进程的，别的都不动 */
+        if (phaseNow.current === 'recording' || phaseNow.current === 'stopping') return;
+        startedAt.current = next.startedAt ?? Date.now();
+        used.current = true;
+        setSeconds(0);
+        setPhase('recording');
+        return;
+      }
+      const now = phaseNow.current;
+      if (now === 'recording' || now === 'stopping') void finish();
+    };
+    const off = bridge.onState?.(settle);
+    /* 打开页面时已经在录（快捷键先按了、页面后加载）：一次的现状够用，之后靠广播 */
+    void bridge.status().then((one) => settle({ running: one.running, startedAt: one.startedAt }), () => {});
+    return () => { live = false; off?.(); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [bridge, finish]);
+
+  /** 把刚录的那一支放到时间轴：与时间轴菜单里「套用镜头跟随」「加聚光灯与点击波纹」同一个实现。 */
+  const place = async () => {
+    if (!pending || !onPlace || placing) return;
+    setPlacing(true);
+    try {
+      const said = await onPlace(pending.path, pending.json, pending.overlay);
+      if (said) setPanelNote(said);
+      else {
+        setPending(null);
+        setPanelNote(t('screenRecord.placed'));
+      }
+    } catch (error) {
+      setPanelNote(error instanceof Error ? error.message : t('screenRecord.unknown'));
+    } finally {
+      setPlacing(false);
     }
   };
 
@@ -497,7 +616,26 @@ export function ScreenRecordButton({ bridge, onSave, onProblem }: ScreenRecordBu
             <div className="mb-2 flex items-center justify-between">
               <span className="font-semibold text-[var(--text)]">{t('screenRecord.options')}</span>
             </div>
-            {/* what is recorded: everything, an area of a screen, or a window */}
+            {/* 录完的下一步：已进素材夹，这一支可以直接落条，镜头跟随与聚光灯一起写进去（一次撤销就全退） */}
+            {pending ? (
+              <div data-record-pending="" className="mb-2 rounded-lg border border-[var(--border)] bg-[var(--bg-field)] p-2">
+                <p className="truncate text-[11.5px] font-medium text-[var(--text)]" title={pending.path}>
+                  {t('screenRecord.afterSaved')} · {pending.path.split(/[\\/]/).pop()}
+                </p>
+                {onPlace ? (
+                  <div className="mt-1.5 flex gap-1">
+                    <button type="button" data-record-place="" onClick={() => void place()} disabled={placing}
+                      className="flex-1 rounded-md bg-[var(--accent)] px-2 py-1 text-[11.5px] font-semibold text-white outline-none transition hover:opacity-90 disabled:opacity-60">
+                      {placing ? t('screenRecord.placing') : t('screenRecord.place')}
+                    </button>
+                    <button type="button" data-record-pending-close="" onClick={() => setPending(null)}
+                      className="rounded-md border border-[var(--border)] bg-[var(--bg-panel)] px-2 py-1 text-[11.5px] text-[var(--text-muted)] outline-none transition hover:bg-[var(--bg-hover)]">
+                      {t('screenRecord.close')}
+                    </button>
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
             <div className="flex gap-1 rounded-lg bg-[var(--bg-field)] p-0.5" role="group" aria-label={t('screenRecord.options')}>
               {([['screen', 'modeScreen'], ['area', 'modeArea'], ['window', 'modeWindow']] as const).map(([id, word]) => (
                 <button key={id} type="button" data-record-mode={id} aria-pressed={mode === id}
@@ -508,8 +646,38 @@ export function ScreenRecordButton({ bridge, onSave, onProblem }: ScreenRecordBu
               ))}
             </div>
 
+            {mode === 'screen' ? (
+              <div data-record-scope-box="" className="mt-2.5 space-y-1.5 rounded-md border border-[var(--border)] bg-[var(--bg-field)] p-1.5">
+                {/* 屏幕模式录的是"所有屏的并集"（不给 region，Worker 录整块虚拟桌面——实测两块 2560×1440 出 5120×1440）。
+                    这块说明就是它的全部 UI：录多大、几块屏，超上限就直说。 */}
+                <p className="text-[11px] text-[var(--text-muted)]">{t('screenRecord.scopeTitle')}</p>
+                <p data-record-scope="" className="text-[12px] font-medium tabular-nums text-[var(--text)]">
+                  {scope
+                    ? (scope.count > 1
+                      ? t('screenRecord.captureScopeAll').replace('{count}', String(scope.count)).replace('{size}', `${scope.w} × ${scope.h}`)
+                      : t('screenRecord.captureScopeOne').replace('{size}', `${scope.w} × ${scope.h}`))
+                    : t('screenRecord.scopeUnknown')}
+                </p>
+                {scope?.over ? (
+                  <p data-record-scope-over="" className="text-[11px] leading-snug text-[var(--err)]">{t('screenRecord.scopeOver')}</p>
+                ) : (
+                  <p className="text-[10.5px] leading-snug text-[var(--text-faint)]">{t('screenRecord.scopeHint')}</p>
+                )}
+              </div>
+            ) : null}
+
             {mode === 'area' ? (
               <div className="mt-2.5 space-y-2">
+                {/* 录屏软件的做法：直接在桌面上拖，不在弹框里画。能跨屏一次拖完，回车即开录。 */}
+                {bridge?.pickRegion ? (
+                  <div className="space-y-1">
+                    <button type="button" data-record-pick-desktop="" onClick={() => void pickOnDesktop()}
+                      className="w-full rounded-md bg-[var(--accent)] px-2 py-1.5 text-[12px] font-semibold text-white outline-none transition hover:opacity-90">
+                      {region ? t('screenRecord.pickDesktopAgain') : t('screenRecord.pickDesktop')}
+                    </button>
+                    <p className="text-[10.5px] leading-snug text-[var(--text-faint)]">{t('screenRecord.pickDesktopHint')}</p>
+                  </div>
+                ) : null}
                 <label className="block text-[11px] text-[var(--text-muted)]">
                   {t('screenRecord.display')}
                   <select data-record-display="" value={displayId} onChange={(e) => chooseDisplay(e.target.value)}
@@ -585,6 +753,65 @@ export function ScreenRecordButton({ bridge, onSave, onProblem }: ScreenRecordBu
               </div>
             ) : null}
 
+            {/* 录前设置：只摆真能生效的项。码率不在这里，因为录制阶段拿的是原始画质（见 lib/screen-record.ts） */}
+            <div data-record-settings="" className="mt-2.5 space-y-1.5 rounded-md border border-[var(--border)] bg-[var(--bg-field)] p-1.5">
+              <p className="text-[11px] font-medium text-[var(--text-muted)]">{t('screenRecord.settings')}</p>
+              <div className="grid grid-cols-2 gap-1.5">
+                <label className="block text-[10.5px] text-[var(--text-faint)]">
+                  {t('screenRecord.fps')}
+                  <select data-record-fps="" value={String(settings.fps)}
+                    onChange={(e) => setSettings((was) => ({ ...was, fps: Number(e.target.value) as RecordSettings['fps'] }))}
+                    className="mt-0.5 w-full rounded-md border border-[var(--border)] bg-[var(--bg)] px-1.5 py-1 text-[11.5px] text-[var(--text)] outline-none">
+                    {RECORD_FPS_CHOICES.map((one) => <option key={one} value={String(one)}>{one} fps</option>)}
+                  </select>
+                </label>
+                <label className="block text-[10.5px] text-[var(--text-faint)]">
+                  {t('screenRecord.countdown')}
+                  <select data-record-countdown="" value={String(settings.countdown)}
+                    onChange={(e) => setSettings((was) => ({ ...was, countdown: Number(e.target.value) }))}
+                    className="mt-0.5 w-full rounded-md border border-[var(--border)] bg-[var(--bg)] px-1.5 py-1 text-[11.5px] text-[var(--text)] outline-none">
+                    {RECORD_COUNTDOWNS.map((one) => <option key={one} value={String(one)}>{one === 0 ? t('screenRecord.countdownNone') : `${one}s`}</option>)}
+                  </select>
+                </label>
+              </div>
+              <label className="flex items-center gap-1.5 text-[11.5px] text-[var(--text)]">
+                <input type="checkbox" data-record-microphone="" checked={settings.microphone}
+                  onChange={(e) => setSettings((was) => ({ ...was, microphone: e.target.checked }))}
+                  className="h-3.5 w-3.5 shrink-0 accent-[var(--accent)]" />
+                {t('screenRecord.microphone')}
+              </label>
+              <label className="flex items-center gap-1.5 text-[11.5px] text-[var(--text)]">
+                <input type="checkbox" data-record-cursor="" checked={settings.cursor}
+                  onChange={(e) => setSettings((was) => ({ ...was, cursor: e.target.checked }))}
+                  className="h-3.5 w-3.5 shrink-0 accent-[var(--accent)]" />
+                {t('screenRecord.cursor')}
+              </label>
+              {/* 降噪与水印不归 Worker 管，是录完之后由 app 的 ffmpeg 跑一遍（见 lib/screen-record.ts 的 denoise/watermark） */}
+              <label className="flex items-center gap-1.5 text-[11.5px] text-[var(--text)]">
+                <input type="checkbox" data-record-denoise="" checked={settings.denoise}
+                  onChange={(e) => setSettings((was) => ({ ...was, denoise: e.target.checked }))}
+                  className="h-3.5 w-3.5 shrink-0 accent-[var(--accent)]" />
+                {t('screenRecord.denoise')}
+              </label>
+              <label className="flex items-center gap-1.5 text-[11.5px] text-[var(--text)]">
+                <input type="checkbox" data-record-watermark="" checked={settings.watermark}
+                  onChange={(e) => setSettings((was) => ({ ...was, watermark: e.target.checked }))}
+                  className="h-3.5 w-3.5 shrink-0 accent-[var(--accent)]" />
+                {t('screenRecord.watermark')}
+              </label>
+              {/* 摄像头画中画：录的时候另录一条人像，录完叠到右下角（app 的 ffmpeg 做，Worker 不认摄像头） */}
+              <label className="block text-[10.5px] text-[var(--text-faint)]">
+                {t('screenRecord.camera')}
+                <select data-record-camera="" value={settings.camera} disabled={!cameras?.length}
+                  onChange={(e) => setSettings((was) => ({ ...was, camera: e.target.value }))}
+                  className="mt-0.5 w-full rounded-md border border-[var(--border)] bg-[var(--bg)] px-1.5 py-1 text-[11.5px] text-[var(--text)] outline-none disabled:cursor-not-allowed disabled:opacity-50">
+                  <option value="">{cameras?.length ? t('screenRecord.cameraOff') : t('screenRecord.cameraNone')}</option>
+                  {(cameras ?? []).map((one) => <option key={one} value={one}>{one}</option>)}
+                </select>
+              </label>
+              <p className="text-[10.5px] leading-snug text-[var(--text-faint)]">{t('screenRecord.qualityNote')}</p>
+            </div>
+
             <label className="mt-2.5 flex items-start gap-2">
               <input type="checkbox" data-record-audio="" checked={audioAvailable && systemAudio} disabled={!audioAvailable}
                 onChange={(e) => setSystemAudio(e.target.checked)}
@@ -603,6 +830,7 @@ export function ScreenRecordButton({ bridge, onSave, onProblem }: ScreenRecordBu
               className="mt-3 w-full rounded-md bg-[var(--accent)] px-3 py-1.5 text-[12px] font-semibold text-white outline-none transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40">
               {t('screenRecord.startNow')}
             </button>
+            <p data-record-hotkey="" className="mt-1.5 text-center text-[11px] text-[var(--fg-muted)]">{t('screenRecord.hotkeyHint')}</p>
           </div>
         </>,
         document.body,

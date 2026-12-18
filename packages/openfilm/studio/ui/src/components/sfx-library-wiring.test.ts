@@ -23,6 +23,8 @@ async function load(path: string): Promise<Record<string, any>> {
     configFile: fileURLToPath(new URL('../../vite.config.ts', import.meta.url)),
     root: uiRoot,
     server: { middlewareMode: true },
+    // This suite only loads SSR modules. Do not crawl the browser entry while the fixture shuts down.
+    optimizeDeps: { noDiscovery: true, include: [] },
     appType: 'custom',
     logLevel: 'error',
   });

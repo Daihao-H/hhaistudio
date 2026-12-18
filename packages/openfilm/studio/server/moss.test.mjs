@@ -219,3 +219,20 @@ test('the record that goes out does not carry ComfyUI\'s raw history', () => {
   assert.equal('history' in run, false);
   assert.equal('samplerNode' in run, false);
 });
+
+test('ComfyUI memory margins are bounded and only apply to GPU launches', () => {
+  const keys = ['HHAI_COMFYUI_RESERVE_GB', 'HHAI_COMFYUI_HEADROOM_GB'];
+  const saved = keys.map(key => process.env[key]);
+  try {
+    process.env[keys[0]] = '1.25';
+    process.env[keys[1]] = '0.5';
+    const args = comfyArguments('test', 8188, 'weights.yaml');
+    assert.equal(args[args.indexOf('--reserve-vram') + 1], '1.25');
+    assert.equal(args[args.indexOf('--vram-headroom') + 1], '0.5');
+    assert.ok(!comfyArguments('test', 8188, 'weights.yaml', 'cpu').includes('--reserve-vram'));
+    process.env[keys[0]] = '-1';
+    assert.ok(!comfyArguments('test', 8188, 'weights.yaml').includes('--reserve-vram'));
+  } finally {
+    keys.forEach((key, i) => { if (saved[i] == null) delete process.env[key]; else process.env[key] = saved[i]; });
+  }
+});

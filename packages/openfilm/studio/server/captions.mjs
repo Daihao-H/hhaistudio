@@ -19,7 +19,7 @@
  * Translations: `name.<language>.vtt` beside the transcript, the same lines at the same times; each line carries them
  * (`alt`), cut to follow the original's pieces, and the person's style picks one.
  */
-import { mkdir, readFile } from 'node:fs/promises';
+import { mkdir, readFile, lstat } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { clipKind, clipSpan, declarations, filmAt, kindOf, soundRole } from '../../src/film-doc.mjs';
 import { probe } from './derived.mjs';
@@ -30,7 +30,7 @@ import { filmSubtitleLanguageOf, filmSubtitleLanguagesIn, isFilmSubtitleLanguage
 import { writeAtomic } from './atomic.mjs';
 import { inProject } from './files.mjs';
 import { alignTranslation, segmentLine, subtitleEnd, umIsWord } from './subtitle-segments.mjs';
-import { readTranscript, setLine, transcriptIsCurrent, translationsOf, writeTranscript } from './transcripts.mjs';
+import { transcriptPath, readTranscript, setLine, transcriptIsCurrent, translationsOf, writeTranscript } from './transcripts.mjs';
 import { cssRules, cuePlain, cueSettings, readVtt } from '../../src/captions.mjs';
 
 export { spokenLines, stripAudioTags } from './transcripts.mjs';
@@ -395,7 +395,7 @@ export async function translateFilmSubtitles(root, language, options) {
 /**
  * Transcribes one source of the project (writing its transcript), or throws an Error saying why it could not (no
  * service for it: `code: 'not-connected'`). `taskId`: where a service that says how far it has got reports it.
- * @typedef {(root: string, src: string, signal: AbortSignal, taskId?: string) => Promise<void>} Transcribe
+ * @typedef {(root: string, src: string, signal: AbortSignal, taskId?: string, localOnly?: boolean) => Promise<void>} Transcribe
  */
 
 export const CONNECT_TRANSCRIBER = 'Connect a service that transcribes in Studio: Settings (the HHAIStudio logo at the top left) → Services.';
@@ -445,7 +445,7 @@ export async function captionRoutes(req, res, root, rest, { translate = async ()
     const controller = new AbortController();
     res.once('close', () => { if (!res.writableEnded) controller.abort(); });
     const { untranscribed } = await filmCaptions(root);
-    const { srcs, taskId } = /** @type {{ srcs?: unknown, taskId?: unknown }} */ (await readJson(req).catch(() => ({})));
+    const { srcs, taskId, localOnly } = /** @type {{ srcs?: unknown, taskId?: unknown, localOnly?: boolean }} */ (await readJson(req).catch(() => ({})));
     const only = Array.isArray(srcs) ? new Set(srcs.map(String)) : null;
     /** where a local transcription says how far it has got (providers/local.mjs): polled at transcribe-progress */
     const at = typeof taskId === 'string' ? taskId : undefined;
@@ -456,7 +456,16 @@ export async function captionRoutes(req, res, root, rest, { translate = async ()
       if (await transcriptIsCurrent(root, src) && !(await outlastsItsFile(root, src))) continue;
       if (!transcribe) throw new HttpError(409, CONNECT_TRANSCRIBER, { code: 'no-transcriber' });
       try {
-        await transcribe(root, src, controller.signal, at);
+        if (localOnly === true) {
+          const file = inProject(root, transcriptPath(src));
+          if (!file) throw new Error('Invalid transcript path');
+          const exists = await lstat(file).catch(error => {
+            if (error.code !== 'ENOENT') throw error;
+            return null;
+          });
+          if (exists) throw new Error('已有同名字幕，保留原文件。');
+          await transcribe(root, src, controller.signal, at, true);
+        } else await transcribe(root, src, controller.signal, at);
         out.transcribed.push(src);
       } catch (e) {
         if (/** @type {{ code?: unknown }} */ (e)?.code === 'not-connected') throw new HttpError(409, CONNECT_TRANSCRIBER, { code: 'no-transcriber' });

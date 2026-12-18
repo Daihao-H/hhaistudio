@@ -13,9 +13,10 @@
  * Pure: the timeline draws a drag's fade from here while the hand is still on the handle, and writes it on release.
  */
 import type { Op } from '../api.ts';
-import { clipFade, clipFadeCurve, clipFadeManual } from '../../../../src/film-doc.mjs';
+import { clipFade, clipFadeCurve, clipFadeManual, CROSSFADE_MAX_MS } from '../../../../src/film-doc.mjs';
 
-/** In and out, in ms. */
+/** In and out, in ms. Ten seconds, the same cap a crossfade has: one measure for a fade and for a transition. */
+export const MAX_CLIP_FADE_MS = CROSSFADE_MAX_MS;
 export type FadeMs = readonly [number, number];
 export type FadeEdge = 'in' | 'out';
 
@@ -50,11 +51,11 @@ export function fadeMsOf(clip: { overrides?: readonly unknown[] } | null | undef
  * its end (out), on the frame grid (`frameMs` a frame), never past where the other fade begins, never below 0.
  */
 export function fadeFromPointer(edge: FadeEdge, pointerMs: number, clip: { startMs: number; endMs: number }, other: number, frameMs: number): number {
-  const room = Math.max(0, clip.endMs - clip.startMs - other);
+  const room = Math.max(0, Math.min(MAX_CLIP_FADE_MS, clip.endMs - clip.startMs - other));
   const raw = edge === 'in' ? pointerMs - clip.startMs : clip.endMs - pointerMs;
   const snapped = frameMs > 0 ? Math.round(raw / frameMs) * frameMs : raw;
   /* a whole frame less when the frame nearest does not fit, so it stays on the grid */
-  const fit = snapped > room && frameMs > 0 ? Math.floor(room / frameMs) * frameMs : snapped;
+  const fit = snapped > room && frameMs > 0 ? Math.floor(room / frameMs + 1e-9) * frameMs : snapped;
   /* to the microsecond: frames of 33.33… ms gather float noise */
   return Math.round(Math.max(0, Math.min(room, fit)) * 1000) / 1000;
 }
@@ -63,6 +64,15 @@ export function fadeFromPointer(edge: FadeEdge, pointerMs: number, clip: { start
  * Where a fade's handle sits in a clip `widthPx` wide: px from its left edge, where the fade ends, but never nearer
  * either end than `insetPx`, so the handle stays inside the clip (a short fade ends under it).
  */
+export function fadeDotX(edge: FadeEdge, fade: FadeMs, width: number, scale: number, inset: number): number {
+  const left = fadeHandleX('in', fade[0], width, scale, inset);
+  const right = fadeHandleX('out', fade[1], width, scale, inset);
+  const gap = Math.min(14, Math.max(0, width - 2 * inset));
+  if (right - left >= gap) return edge === 'in' ? left : right;
+  const first = Math.max(inset, Math.min(width - inset - gap, (left + right - gap) / 2));
+  return edge === 'in' ? first : first + gap;
+}
+
 export function fadeHandleX(edge: FadeEdge, fadeMs: number, widthPx: number, pxPerMs: number, insetPx = 0): number {
   const inset = Math.min(insetPx, widthPx / 2);
   const px = Math.max(inset, Math.min(widthPx - inset, fadeMs * pxPerMs));
@@ -101,7 +111,7 @@ export function fadeEdits(edge: FadeEdge, ms: number, clip: FadeClip, others: re
   return all.filter((c) => !c.locked).flatMap((c): FadeEdit[] => {
     const len = c.endMs - c.startMs;
     const other = edge === 'in' ? c.fade[1] : c.fade[0];
-    const own = Math.max(0, Math.min(ms, len - other));
+    const own = Math.max(0, Math.min(MAX_CLIP_FADE_MS, ms, len - other));
     const next: FadeMs = edge === 'in' ? [own, c.fade[1]] : [c.fade[0], own];
     if (Math.round(next[0]) === Math.round(c.fade[0]) && Math.round(next[1]) === Math.round(c.fade[1])) return [];
     return [
@@ -125,8 +135,8 @@ export function fadeOp(edits: FadeEdit[]): Op | null {
 export function defaultFadeEdits(clips: readonly FadeClip[], ms: number): FadeEdit[] {
   return clips.filter((c) => !c.locked).flatMap((c): FadeEdit[] => {
     const len = Math.max(0, c.endMs - c.startMs);
-    const inMs = Math.min(ms, len / 2);
-    const outMs = Math.min(ms, len - inMs);
+    const inMs = Math.min(MAX_CLIP_FADE_MS, ms, len / 2);
+    const outMs = Math.min(MAX_CLIP_FADE_MS, ms, len - inMs);
     if (Math.round(inMs) === Math.round(c.fade[0]) && Math.round(outMs) === Math.round(c.fade[1])) return [];
     return [
       { clip: c.id, prop: 'fade', value: [secs(inMs), secs(outMs)] },

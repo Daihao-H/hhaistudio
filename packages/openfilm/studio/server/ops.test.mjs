@@ -341,3 +341,36 @@ test('volumeCurve: set writes the whole curve, null takes it away (the constant 
   assert.throws(() => applyOps(film(), [{ op: 'set', clip: 's', field: 'volumeCurve', value: [{ at: 0, gainDb: 0 }, { at: 1, gainDb: 40 }] }]),
     (e) => e instanceof EditError && /volumeCurve\[1\] gainDb/.test(e.message));
 });
+
+test('panCurve: a split rebases both halves, the trim rebases the curve, set writes it and null takes it away', () => {
+  const curve = [{ at: 0, value: -1, interp: 'hold' }, { at: 2, value: 0, interp: 'easeOut' }, { at: 4, value: 1 }];
+  const f = applyOps({ stage: { w: 1920, h: 1080 }, tracks: [{ clips: [{ src: 'a.wav', id: 'a', time: [0, 4], panCurve: curve }] }] },
+    [{ op: 'split', clip: 'a', at: 2, time: [0, 2], restTime: [2, 4] }]);
+  const [left, right] = f.tracks[0].clips;
+  assert.equal(left.panCurve[0].at, 0);
+  assert.equal(left.panCurve[0].value, -1);
+  assert.ok(left.panCurve.at(-1).at < 2);
+  assert.equal(right.panCurve[0].at, 0);
+  assert.equal(right.panCurve[0].value, 0);
+  assert.equal(right.panCurve[0].interp, 'easeOut');
+  assert.ok(right.panCurve.at(-1).at < 2);
+
+  /* a linear curve: a trim's new head takes the value the line has there, the rule of that segment kept */
+  const linear = [{ at: 0, value: -1 }, { at: 2, value: 0, interp: 'hold' }, { at: 4, value: 1 }];
+  const base = { stage: { w: 1920, h: 1080 }, tracks: [{ clips: [{ src: 'a.wav', id: 'a', time: [0, 4], panCurve: linear }] }] };
+  const head = applyOps(structuredClone(base), [{ op: 'props', edits: [{ clip: 'a', prop: 'start', value: 1 }] }]);
+  assert.equal(head.tracks[0].clips[0].panCurve[0].at, 0);
+  assert.equal(head.tracks[0].clips[0].panCurve[0].value, -0.5, 'one second in, the line is halfway from -1 to 0');
+  assert.equal(head.tracks[0].clips[0].panCurve[0].interp, undefined, 'the trimmed-in head sits on the linear segment');
+  const tail = applyOps(structuredClone(base), [{ op: 'props', edits: [{ clip: 'a', prop: 'end', value: 3 }] }]);
+  assert.ok(tail.tracks[0].clips[0].panCurve.at(-1).at < 3);
+
+  const set = applyOps(film(), [{ op: 'set', clip: 's', field: 'panCurve', value: [{ at: 0, value: -1 }, { at: 1, value: 1 }] }]);
+  assert.deepEqual(set.tracks[2].clips[0].panCurve, [{ at: 0, value: -1 }, { at: 1, value: 1 }]);
+  const off = applyOps(set, [{ op: 'set', clip: 's', field: 'panCurve', value: null }]);
+  assert.equal(off.tracks[2].clips[0].panCurve, undefined, 'deleting it falls back to the constant panner');
+  assert.throws(() => applyOps(film(), [{ op: 'set', clip: 's', field: 'panCurve', value: [{ at: 1, value: 0 }, { at: 2, value: 0 }] }]),
+    (e) => e instanceof EditError && e.kind === 'invalid' && /panCurve first point has to be at 0/.test(e.message));
+  assert.throws(() => applyOps(film(), [{ op: 'set', clip: 's', field: 'panCurve', value: [{ at: 0, value: 0 }, { at: 1, value: 2 }] }]),
+    (e) => e instanceof EditError && /panCurve\[1\] value/.test(e.message));
+});

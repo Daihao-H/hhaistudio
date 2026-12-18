@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { EditError, editProjectFilm, readProjectFilm, revOf } from './film.mjs';
+import { recoverTimeline, EditError, editProjectFilm, readProjectFilm, revOf } from './film.mjs';
 import { filmHtml, readFilmFile } from '../../src/film-doc.mjs';
 
 const folder = (film) => {
@@ -13,6 +13,30 @@ const folder = (film) => {
 };
 const film = (...tracks) => ({ stage: { w: 1920, h: 1080 }, tracks: tracks.map((clips) => ({ clips })) });
 const onDisk = (root) => readFilmFile(readFileSync(join(root, 'film.html'), 'utf8')).value;
+
+test('timeline rescue refuses stale approvals and preserves a recoverable checkpoint',async()=>{
+  const root=folder();
+  const before=process.env.OPENFILM_HOME;
+  process.env.OPENFILM_HOME=join(root,'private');
+  try{
+    await editProjectFilm(root,null,[{op:'insert',clip:{src:'scenes/title.html'}}]);
+    assert.equal(await recoverTimeline(root),null);
+    const file=join(root,'film.html');
+    const valid=readFileSync(file,'utf8');
+    writeFileSync(file,'<broken');
+    const snapshot=await recoverTimeline(root);
+    assert.ok(snapshot);
+    writeFileSync(file,'<other');
+    assert.equal(await recoverTimeline(root,snapshot),null);
+    assert.equal(readFileSync(file,'utf8'),'<other');
+    const fresh=await recoverTimeline(root);
+    assert.ok(await recoverTimeline(root,fresh));
+    assert.equal(readFileSync(file,'utf8'),valid);
+    assert.equal(await recoverTimeline(root,fresh),null);
+  }finally{
+    if(before===undefined)delete process.env.OPENFILM_HOME;else process.env.OPENFILM_HOME=before;
+  }
+});
 
 test('a folder without film.html reads as empty, and the first insert makes the film', async () => {
   const root = folder();

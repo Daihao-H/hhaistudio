@@ -11,7 +11,7 @@ import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import {
   ACE_MUSIC_ID, DEFAULT_PORT, FALLBACK_PORT, SERVICE_BACKEND_ARGS, SERVICE_ENV, buildSessionBody, durationFromEvents,
-  portOfServiceJson, portsToTry, readinessError, runArgs, serviceStartArgs, songRecordPath,
+  portOfServiceJson, portsToTry, sessionBudgetMs, readinessError, runArgs, serviceStartArgs, songRecordPath, aceModelsFolder,
 } from './ace-music.mjs';
 import { LocalError } from '../../src/local-errors.mjs';
 
@@ -98,24 +98,27 @@ test('the service’s own service.json says the port it really took, in whicheve
 });
 
 test('the two fallback commands are assembled from the CLI’s own words', () => {
-  const start = serviceStartArgs('D:\\ACE-Music-V1-Flash', 'C:\\data\\acemusic');
+  /* 权重目录显式给：默认值会读这台机器的偏好（modelRoot 里可能就有一套 HAIM 权重），测试不该依赖它 */
+  const models = join('D:\\ACE-Music-V1-Flash', 'models');
+  const start = serviceStartArgs('D:\\ACE-Music-V1-Flash', 'C:\\data\\acemusic', models);
   assert.deepEqual(start.slice(0, 2), ['service', 'start']);
-  assert.equal(start[start.indexOf('--models') + 1], join('D:\\ACE-Music-V1-Flash', 'models'));
+  assert.equal(start[start.indexOf('--models') + 1], models);
   assert.equal(start[start.indexOf('--out') + 1], 'C:\\data\\acemusic');
   assert.ok(start.includes('--json'));
-  /* 实测的后端：pytorch + transformers，两半都在显卡上（vLLM/int8 那一版要另下 232 MB wheel，本轮不做） */
+  /* 实测的后端：pytorch + transformers，两半都在显卡上（vLLM/int8 那一版要 CPython 3.13；transformers 后端会忽略
+     --precision，所以这里也不许出现这个旗标） */
   for (const [flag, value] of [['--backend', 'pytorch'], ['--lm-backend', 'transformers'], ['--lm-device', 'cuda'], ['--audio-device', 'cuda']]) {
     assert.equal(start[start.indexOf(flag) + 1], value, flag);
   }
   assert.deepEqual(SERVICE_BACKEND_ARGS, ['--backend', 'pytorch', '--lm-backend', 'transformers', '--lm-device', 'cuda', '--audio-device', 'cuda']);
+  assert.equal(start.includes('--precision'), false, 'transformers ignores it, so it must not look like INT8');
   /* 这台机器上 --staged 会让 worker 秒崩（退出码 5），所以永远不传；输出走 Studio 自己的日志，不再 --quiet */
   assert.equal(start.includes('--staged'), false, 'never staged');
   assert.equal(start.includes('--quiet'), false, 'its words are worth keeping in the log');
-  /* 手搭的运行时不被改写；12 GB 显卡走低显存档 */
+  /* 手搭的运行时不被改写；12 GB 显卡走低显存档（DECODER_HALF 会被 Triton 路径带崩，见源码注释） */
   assert.deepEqual(SERVICE_ENV, { ACEMUSIC_AUTO_CONFIG: '0', ACEMUSIC_LOW_VRAM: '1' });
 
-  const run = runArgs('calm solo piano', { duration: 30, seed: 7, lyrics: '[Verse]\nhi' }, 'C:\\out\\song.flac');
-  assert.deepEqual(run.slice(0, 2), ['run', 'calm solo piano']);
+  const run = runArgs('calm solo piano', { duration: 30, seed: 7, lyrics: '[Verse]\nhi' }, 'C:\\out\\song.flac');  assert.deepEqual(run.slice(0, 2), ['run', 'calm solo piano']);
   assert.equal(run[run.indexOf('-o') + 1], 'C:\\out\\song.flac');
   assert.equal(run[run.indexOf('--duration') + 1], '30');
   assert.equal(run[run.indexOf('--seed') + 1], '7');
@@ -133,7 +136,7 @@ import { createServer } from 'node:http';
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import {
-  aceMusicRoute, coverSetup, coverSong, generate, landSong, retakeSong, songIdForPath, songScore, wakeModel,
+  aceMusicHealth, aceMusicRoute, coverSetup, coverSong, generate, healthPorts, landSong, retakeSong, songIdForPath, songScore, wakeModel,
 } from './ace-music.mjs';
 
 const home = mkdtempSync(join(tmpdir(), 'ace-music-t01-home-'));
@@ -159,6 +162,8 @@ const state = {
   wake: 0,
   /** score 的行为：null = 200 带谱；'409' = 没装 SheetSage2 */
   score: null,
+  /** `/api/startup` 的模型加载结果：一条 failed 的记录就是「模型没加载起来」 */
+  models: [],
 };
 
 const FLAC = Buffer.alloc(32, 7);
@@ -179,13 +184,13 @@ const ace = createServer((req, res) => {
     if (parts[0] === 'api' && parts[1] === 'info') return say(200, { readiness: state.readiness });
     if (parts[0] === 'api' && parts[1] === 'sessions' && parts.length === 2 && req.method === 'POST') {
       state.sessions.push(body);
-      return say(200, { id: `new-${state.sessions.length}`, options: { duration: body.duration ?? 30 } });
+      return say(200, { id: `new-${state.sessions.length}`, options: { duration: body.duration } });
     }
     if (parts[0] === 'api' && parts[1] === 'sessions' && parts.length === 3) {
       return say(200, state.infoOf[parts[2]] ?? { status: 'complete', options: {} });
     }
     if (parts.at(-1) === 'events') return say(200, { events: state.events, status: state.events.at(-1)?.status ?? 'complete' });
-    if (parts.at(-1) === 'flac') { res.writeHead(200, { 'content-type': 'audio/flac' }); return res.end(FLAC); }
+    if (parts.at(-1) === 'flac') { res.writeHead(200, { 'content-type': 'audio/flac' }); return res.end(state.emptyFlac ? undefined : FLAC); }
     if (parts.at(-1) === 'stop') { state.stops.push(parts[2]); return say(200, { stopped: true }); }
     if (parts.at(-1) === 'retake') { state.retakes.push({ id: parts[2], body }); return say(200, { id: 'retaken-1', options: { duration: 30 } }); }
     if (parts.at(-1) === 'score') {
@@ -194,6 +199,7 @@ const ace = createServer((req, res) => {
     }
     if (parts.at(-1) === 'wake') { state.wake += 1; return say(200, { accepted: true }); }
     if (parts.at(-1) === 'setup') return say(200, { ready: true, folder: body.folder ?? '', device: 'cuda' });
+    if (parts.at(-1) === 'startup') return say(200, { readiness: state.readiness, models: state.models });
     say(404, { error: 'no such thing' });
   });
 });
@@ -218,6 +224,10 @@ before(async () => {
   apiPort = /** @type {import('node:net').AddressInfo} */ (api.address()).port;
 });
 after(() => {
+  /* keep-alive sockets would keep this file's process alive after its last test: the runner would wait for a file
+     that has nothing left to say */
+  ace.closeAllConnections();
+  api.closeAllConnections();
   ace.close();
   api.close();
   delete process.env.HHAI_ACEMUSIC_URL;
@@ -312,19 +322,44 @@ test('generate 的对外契约不变：成功时就是 { path, duration, id } �
   assert.equal(record.hasScore, false);
 });
 
+test('auto duration follows LM metadata, records real samples and reserves 100% for saved audio', async () => {
+  const out = join(mkdtempSync(join(tmpdir(),'ace-auto-')), 'song.flac');
+  state.events = [
+    {seq:1,event:'metadata',metadata:{duration:165}},
+    {seq:2,event:'audio',end:48000*164.8},
+    {seq:3,event:'status',status:'complete'},
+  ];
+  const progress = [];
+  const made = await generate('quiet guitar',{ensure:false,out}, (ratio,note)=>progress.push([ratio,note]));
+  assert.deepEqual(progress,[[0.99,'164.8 / 165 s'],[1,'complete']]);
+  assert.equal(made.duration,164.8);
+  assert.deepEqual(readFileSync(out),FLAC);
+  state.emptyFlac = true;
+  try {
+    await assert.rejects(generate('quiet guitar',{ensure:false,out}), e=>e.code==='engine-failed');
+    assert.deepEqual(readFileSync(out),FLAC);
+  } finally { state.emptyFlac = false; }
+});
+
 test('wakeModel：服务在但冷着，发 /api/model/wake 并如实回报；服务没起就先走启动那条路', async () => {
-  state.readiness = 'cold';
-  const said = await wakeModel({ waitMs: 1600 });
-  assert.equal(state.wake, 1, '冷着的模型被唤醒');
-  assert.equal(said.ok, false);
-  assert.equal(said.readiness, 'cold');
-  state.readiness = 'ready';
-  const ok = await wakeModel({ waitMs: 1500 });
-  assert.equal(ok.ok, true);
-  /* 服务没在回答：先 start（目录没指对时，把启动的错说出来——测试里不真起服务） */
-  state.identity = 'not-acemusic';
-  await assert.rejects(() => wakeModel({ waitMs: 1000 }), (e) => e instanceof LocalError && e.code === 'ace-music-missing');
-  state.identity = 'acemusic';
+  const was = { identity: state.identity, readiness: state.readiness };
+  try {
+    state.readiness = 'cold';
+    const said = await wakeModel({ waitMs: 1600 });
+    assert.equal(state.wake, 1, '冷着的模型被唤醒');
+    assert.equal(said.ok, false);
+    assert.equal(said.readiness, 'cold');
+    state.readiness = 'ready';
+    const ok = await wakeModel({ waitMs: 1500 });
+    assert.equal(ok.ok, true);
+    /* 服务没在回答：先 start（目录没指对时，把启动的错说出来——测试里不真起服务） */
+    state.identity = 'not-acemusic';
+    await assert.rejects(() => wakeModel({ waitMs: 1000 }), (e) => e instanceof LocalError && e.code === 'ace-music-missing');
+  } finally {
+    /* 下一条用例靠这份状态：一条断言失败不能把它留在「不是 acemusic」上 */
+    state.identity = was.identity;
+    state.readiness = was.readiness;
+  }
 });
 
 test('landSong 把落地路径回写进记录；songIdForPath 按「落地的那份」找到歌，找不到答 null', () => {
@@ -377,4 +412,60 @@ test('四条新路由都在：wake、cover 的看与设、song 的反查（没�
   state.infoOf['song-a'] = undefined;
   const bare = await fetch(`${base}/api/ace-music/song?path=${encodeURIComponent('audio/music/music-20261213-153045-1-a3f.wav')}`);
   assert.equal((await bare.json()).caption, undefined);
+});
+test('long LM plans extend the default budget but respect an explicit timeout', () => {
+  assert.equal(sessionBudgetMs(null), 3600000);
+  assert.equal(sessionBudgetMs(30), 600000);
+  assert.equal(sessionBudgetMs(0.08), 120000);
+  assert.equal(sessionBudgetMs(600), 12000000);
+  assert.equal(sessionBudgetMs(600, 5000), 5000);
+});
+
+test('HHAI_ACEMUSIC_URL 点名的地址是唯一会被问的端口：别的实例不替它回答', async () => {
+  const was = state.identity;
+  try {
+    assert.deepEqual(healthPorts(), [acePort], '环境变量点名一个服务，就只问它');
+    state.identity = 'not-acemusic';
+    const now = await aceMusicHealth();
+    assert.equal(now.up, false, '替身说自己不是 acemusic：没有别的实例被当成它（本机 23765 上真有一个，也不该被问到）');
+    assert.equal(now.port, acePort);
+  } finally { state.identity = was; }
+});
+
+test('readiness: failed 当场说清（带着加载器的原话），不再等预算', async () => {
+  const was = { readiness: state.readiness, models: state.models, wake: state.wake };
+  try {
+    state.readiness = 'failed';
+    state.models = [{ name: 'Language model', status: 'failed', error: 'No module named compressed_tensors' }];
+    const began = Date.now();
+    await assert.rejects(() => wakeModel({ waitMs: 60_000 }),
+      (e) => e instanceof LocalError && e.code === 'engine-failed' && e.message.includes('compressed_tensors') && e.action.includes('service.log'));
+    assert.ok(Date.now() - began < 10_000, '不等 60 秒预算：失败是当场说的');
+    assert.equal(state.wake, was.wake, 'failed 不是 cold：不发 /api/model/wake');
+  } finally { state.readiness = was.readiness; state.models = was.models; }
+});
+
+test('wakeModel 跟着 signal 停：客户端走了，等待不留在后台', async () => {
+  const was = state.readiness;
+  try {
+    state.readiness = 'cold';
+    await assert.rejects(() => wakeModel({ waitMs: 60_000, signal: AbortSignal.timeout(300) }),
+      (e) => e instanceof LocalError && e.code === 'cancelled');
+  } finally { state.readiness = was; }
+});
+
+test('权重目录：HHAI_ACEMUSIC_MODELS 点名的那一套压过安装目录里的 models（新机器只挂权重仓就够）', () => {
+  const saved = process.env.HHAI_ACEMUSIC_MODELS;
+  const separate = mkdtempSync(join(tmpdir(), 'ace-models-'));
+  try {
+    process.env.HHAI_ACEMUSIC_MODELS = separate;
+    assert.equal(aceModelsFolder('D:\\ACE-Music-V1-Flash'), separate, '点名的目录直接用');
+    /* 点名一个不存在的目录不算数：退回这台机器的规则，不会把 --models 指到空目录上 */
+    process.env.HHAI_ACEMUSIC_MODELS = join(separate, 'not-there');
+    const fallback = aceModelsFolder('D:\\ACE-Music-V1-Flash');
+    assert.ok(fallback.endsWith(join('ACE-Music-V1-Flash', 'models')) || fallback.endsWith(join('ACE-Music-V1-Flash', 'models')));
+    assert.equal(fallback.includes('not-there'), false, '不存在的点名不用');
+  } finally {
+    if (saved === undefined) delete process.env.HHAI_ACEMUSIC_MODELS; else process.env.HHAI_ACEMUSIC_MODELS = saved;
+  }
 });

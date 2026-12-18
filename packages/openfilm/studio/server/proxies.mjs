@@ -21,6 +21,8 @@ import { join } from 'node:path';
 import { clipKind } from '../../src/film-doc.mjs';
 import { colorTagsOf, encoders, h264ColorTags, hardwareEncoder, hardwareOptions, onTheChip } from '../../src/encoders.mjs';
 import { decodedAnywhere } from '../../src/seekable.mjs';
+import { allocation, inferenceGate } from '../../src/inference-gate.mjs';
+import { performanceReport } from './performance.mjs';
 import { probe } from './derived.mjs';
 import { readable } from './files.mjs';
 import { TOOL_DIR } from './projects.mjs';
@@ -127,7 +129,13 @@ async function drain() {
       job.ratio = 0;
       const stop = new AbortController();
       job.stop = stop;
-      try { await job.make?.(stop.signal); job.state = 'ready'; } catch (e) {
+      try {
+        const report=await performanceReport().catch(()=>null);
+        const kind=job.needed ? 'preview' : 'proxy';
+        const cost=allocation(kind,{freeGpu:report?.hardware?.gpu?.freeVramGb,low:report?.profile.lowMemory});
+        await inferenceGate.run(kind,cost,stop.signal,async()=>job.make?.(stop.signal));
+        job.state='ready';
+      } catch (e) {
         if (stop.signal.aborted) { job.state = 'waiting'; delete job.ratio; delete job.stop; continue; }
         job.state = 'failed';
         job.reason = reasonOf(e);
@@ -203,7 +211,8 @@ export async function ensureProxies(root, rels, height, { on = true, undecoded: 
       const seconds = Number(facts.duration) > 0 ? Number(facts.duration) : 0;
       /** @type {ProxyState & { make?: (signal: AbortSignal) => Promise<void> }} */
       const fresh = { state: 'waiting' };
-      fresh.make = (signal) => proxy(abs, out, size, fps, seconds, (ratio) => { fresh.ratio = ratio; }, signal);
+      const direct = canResizeOnDecode(facts, size);
+      fresh.make = (signal) => proxy(abs, out, size, fps, seconds, (ratio) => { fresh.ratio = ratio; }, signal, direct);
       jobs.set(out, fresh);
       job = fresh;
     }
@@ -215,14 +224,41 @@ export async function ensureProxies(root, rels, height, { on = true, undecoded: 
   return states;
 }
 
+/** CUVID resizes before rotation and colour conversion. Keep those operations
+ * on the existing path for anything except ordinary progressive square-pixel 4:2:0.
+ * @param {{codec?:string,pixfmt?:string,width?:number,height?:number,progressive?:boolean,rotation?:number,squarePixels?:boolean}} facts
+ * @param {{w:number,h:number}} size
+ */
+export function canResizeOnDecode(facts,size) {
+  const {width=0,height=0}=facts;
+  return facts.codec==='h264' && facts.pixfmt==='yuv420p' && facts.rotation===0 &&
+    facts.progressive===true && facts.squarePixels===true && Math.max(width,height)>=2560 &&
+    width<=4096 && height<=4096 && size.w<width && size.h<height;
+}
+
+let missingCuvid = false;
+
 /**
  * Make one proxy, decoded and written on the graphics chip when it can, else (or when it fails) by x264. Stopped by
  * `signal`.
  * @param {string} abs @param {string} out @param {{ w: number, h: number }} size @param {number} fps @param {number} seconds
  * @param {(ratio: number) => void} progress @param {AbortSignal} signal
  */
-async function proxy(abs, out, size, fps, seconds, progress, signal) {
+async function proxy(abs, out, size, fps, seconds, progress, signal, direct = false) {
   const chip = await hardwareEncoder('h264', await encoders());
+  signal.throwIfAborted();
+  if (direct && chip === 'h264_nvenc' && !missingCuvid) {
+    try {
+      const options=['-hwaccel','cuda','-hwaccel_output_format','cuda','-c:v','h264_cuvid','-resize',size.w+'x'+size.h];
+      await make(abs,out,size,fps,seconds,progress,chip,options,signal,true);
+      return;
+    } catch (error) {
+      signal.throwIfAborted();
+      // A file-specific failure must not blacklist NVENC or other decoders.
+      if (/Unknown decoder.*h264_cuvid|Unrecognized option.*resize|Cannot load libnvcuvid/i.test(String(error))) missingCuvid=true;
+      progress(0);
+    }
+  }
   await onTheChip(chip, (encoder, decoding) => make(abs, out, size, fps, seconds, progress, encoder, decoding, signal), signal);
 }
 
@@ -234,19 +270,19 @@ async function proxy(abs, out, size, fps, seconds, progress, signal) {
  * @param {(ratio: number) => void} progress @param {string | null} encoder @param {string[]} decoding
  * @param {AbortSignal} signal
  */
-async function make(abs, out, size, fps, seconds, progress, encoder, decoding, signal) {
+async function make(abs, out, size, fps, seconds, progress, encoder, decoding, signal, direct = false) {
   mkdirSync(join(out, '..'), { recursive: true });
   const part = `${out}.part.mp4`;
   const gop = Math.max(1, Math.round(fps * GOP_S));
   const codec = encoder
-    ? ['-pix_fmt', 'nv12', ...hardwareOptions(encoder, Math.max(2e6, size.w * size.h * fps * 0.1), { gop }), ...h264ColorTags(await colorTagsOf(abs))]
+    ? [...(direct ? [] : ['-pix_fmt', 'nv12']), ...hardwareOptions(encoder, Math.max(2e6, size.w * size.h * fps * 0.1), { gop }), ...h264ColorTags(await colorTagsOf(abs))]
     : ['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '23', '-g', String(gop), '-keyint_min', String(gop), '-pix_fmt', 'yuv420p'];
   return new Promise((done, fail) => {
     const proc = spawn('ffmpeg', ['-hide_banner', '-nostdin', '-loglevel', 'error', '-y', ...decoding, '-i', abs,
-      '-map', '0:v:0', '-an', '-sn', '-dn', '-fps_mode', 'passthrough', '-vf', `scale=${size.w}:${size.h}`, ...codec,
+      '-map', '0:v:0', '-an', '-sn', '-dn', '-fps_mode', 'passthrough', ...(direct ? [] : ['-vf', `scale=${size.w}:${size.h}`]), ...codec,
       '-movflags', '+faststart', '-progress', 'pipe:1', '-nostats', part], { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, signal });
     let err = '';
-    proc.stderr.on('data', (d) => { err += d; });
+    proc.stderr.on('data', (d) => { err = (err + d).slice(-8192); });
     proc.stdout.on('data', (d) => {
       const at = /out_time_us=(\d+)/.exec(String(d).split('\n').reverse().join('\n'));
       if (at && seconds > 0) progress(Math.min(0.99, Number(at[1]) / 1e6 / seconds));
@@ -260,7 +296,11 @@ async function make(abs, out, size, fps, seconds, progress, encoder, decoding, s
       stopped = e;
     });
     proc.on('close', (code) => {
-      if (!stopped && code === 0 && existsSync(part)) { renameSync(part, out); done(undefined); return; }
+      if (!stopped && !signal.aborted && code === 0 && existsSync(part)) {
+        try { renameSync(part, out); done(undefined); }
+        catch (error) { drop(); fail(error); }
+        return;
+      }
       drop();
       fail(stopped ?? new Error(err.trim() || `ffmpeg exit ${code}`));
     });

@@ -5,24 +5,27 @@
  * A clip shows one property at a time (`channel`); a property with no keyframes is drawn as a flat `idle` line at the
  * value it plays at. The line spans exactly the clip's drawn width: its two ends sit on the clip's edges, whatever the
  * name strip or the row height does above it. Top and bottom values sit a few px inside the plot (EDGE_INSET), so a line
- * at the channel's own end — opacity 100%, a 200% speed — stays whole and can be pressed. The overlay never takes a plain
- * press from the clip (move, trim, fade, volume), so it only draws until the curve's own keyframes are grabbed; on the
- * clip that owns the shown curve:
+ * at the channel's own end — opacity 100%, a 200% speed — stays whole and can be pressed. The selected clip exposes a narrow draggable line. Elsewhere, ordinary presses still move the clip.
  *   · Ctrl/⌘-click on the line adds a keyframe there (the Premiere gesture, in the select tool too);
+ *   · a right press on the line adds one where it is pressed (FL Studio's gesture; on a point its own menu opens);
  *   · dragging a keyframe changes its value (up/down) and time (left/right, on the frame grid), and dropping it on a
  *     neighbour replaces that neighbour;
- *   · with the pen, dragging the line itself (no modifier) moves the whole curve up or down, point count unchanged — on
- *     an idle line that changes the clip's static value — and ⇧-dragging draws a freehand stroke;
+ *   · dragging the line itself (no modifier) moves the whole curve up or down, point count unchanged — on
+ *     an idle line that changes the clip's static value — and ⇧-dragging with the pen draws a freehand stroke;
  *   · Alt-click, Delete and the keyframe menu remove a point.
- * Interpolation is linear, smooth or a step (`hold`). Every change is one commit of one channel, through the same
- * `pen-curve` model the rest of the editor writes; no new document shape.
+ *   · between two points sits a small knob (a `ns-resize` circle) on the segment's middle: dragging it up or down bends
+ *     that whole segment into one curve — the points keep their times and values. The bend is written as one rule on the
+ *     left point: a `cubic-bezier` where the model carries a rule of its own (opacity, motion, an effect parameter) and
+ *     the nearest named rule where it only names one (volume, pan, whose mix reads `interp` in ffmpeg too).
+ * Interpolation is linear, smooth, a step (`hold`), or the shape a bend gives it. Every change is one commit of one
+ * channel, through the same `pen-curve` model the rest of the editor writes; no new document shape.
  */
 import * as React from 'react';
 import { useT } from '@/i18n';
 import { channelValueAt, TIME_REMAP_SPEED_KEY, type ChannelClip, type KeyframeChannel, type KeyframePoint } from '@/lib/keyframe-model';
 import {
-  dragPenPoint, insertPenPoint, PEN_CURVE_EASES, penFilmMsAtSecond, penSecondsAtFilmMs, penStrokePoints,
-  removePenPoint, setPenEase, shiftPenPoints, type PenCurveEase,
+  BEND_MAX, BEND_MIN, bendPenSegment, dragPenPoint, insertPenPoint, PEN_CURVE_EASES, penFilmMsAtSecond,
+  penSecondsAtFilmMs, penStrokePoints, removePenPoint, setPenEase, shiftPenPoints, type PenCurveEase,
 } from '@/lib/pen-curve';
 import { curveLineVisible, curvePointsVisible, curveSampleXs } from '@/lib/clip-curve';
 import { snapToFrame, useTimecodeFps } from '@/lib/timecode';
@@ -43,7 +46,7 @@ const SAMPLE_PX = 3;
 const POINT_R = 3.5;
 /** How near another point (px) a dragged keyframe has to be to replace it. */
 const POINT_MERGE_PX = 6;
-const COLORS: Record<string, string> = { opacity: '#9fe8ff', gainDb: '#ffd166', [TIME_REMAP_SPEED_KEY]: '#9ae6b4' };
+const COLORS: Record<string, string> = { opacity: '#9fe8ff', gainDb: '#ffd166', balance: '#e0a6ff', [TIME_REMAP_SPEED_KEY]: '#9ae6b4' };
 const colorOf = (key: string): string => COLORS[key] ?? 'var(--accent)';
 
 type Gesture =
@@ -52,6 +55,11 @@ type Gesture =
   | {
     kind: 'shift'; pointerId: number; before: KeyframePoint[]; baseline: number; latest: KeyframePoint[] | null;
     moved: boolean;
+  }
+  /* the knob between two points: it bends that whole segment into one curve, the points themselves stay put */
+  | {
+    kind: 'bend'; pointerId: number; index: number; before: KeyframePoint[]; fraction: number; from: number;
+    latest: KeyframePoint[] | null; moved: boolean;
   };
 
 /** The menu word for each interpolation a keyframe offers. */
@@ -66,7 +74,7 @@ const EASE_LABEL: Record<PenCurveEase, string> = {
 const clamp = (value: number, min: number, max: number): number => Math.min(max, Math.max(min, value));
 
 export function ClipCurveOverlay({
-  block, clip, channel, idle, width, pxPerMs, top, height, trackHeight, durationSec, editable, penTool, onCommit,
+  block, clip, channel, idle, width, pxPerMs, top, height, trackHeight, durationSec, editable, penTool, onCommit, onStatic, onPreview,
 }: {
   block: TimelineBlock;
   clip: ChannelClip;
@@ -88,6 +96,10 @@ export function ClipCurveOverlay({
   editable: boolean;
   /** The pen tool is active: its own gestures (drawing the line, ⇧-strokes) join the ones above. */
   penTool: boolean;
+  onStatic?: (value:number)=>Promise<string|null>;
+  /** The static value of an idle opacity/volume line while it is in hand (null when the hand lets go): the clip is
+   *  drawn as the line in hand says, before anything is written. */
+  onPreview?: (value: number | null) => void;
   onCommit: (channel: KeyframeChannel) => Promise<string | null>;
 }) {
   const t = useT();
@@ -95,6 +107,7 @@ export function ClipCurveOverlay({
   const [draft, setDraft] = React.useState<KeyframePoint[] | null>(null);
   const [selected, setSelected] = React.useState<number | null>(null);
   const [menu, setMenu] = React.useState<{ x: number; y: number; index: number } | null>(null);
+  const [readout,setReadout]=React.useState<{x:number;value:number}|null>(null);
   const [error, setError] = React.useState<string | null>(null);
   const gesture = React.useRef<Gesture | null>(null);
   const cleanup = React.useRef<(() => void) | null>(null);
@@ -102,15 +115,19 @@ export function ClipCurveOverlay({
   const plotW = Math.max(1, width);
   const plotH = Math.max(1, height);
   const points = draft ?? channel.points;
+  /** A pan is a curve like the volume's (film.html keeps panCurve on the same clock): the hand moves it, points and all. */
 
   const stop = React.useCallback(() => {
     cleanup.current?.();
     cleanup.current = null;
   }, []);
-  React.useEffect(() => () => stop(), [stop]);
+  const onPreviewRef = React.useRef(onPreview);
+  onPreviewRef.current = onPreview;
+  const preview = React.useCallback((value: number | null): void => { onPreviewRef.current?.(value); }, []);
+  React.useEffect(() => () => { stop(); preview(null); }, [stop, preview]);
   React.useEffect(() => {
-    setDraft(null); setSelected(null); setMenu(null); setError(null);
-    gesture.current = null; stop();
+    setReadout(null); setDraft(null); setSelected(null); setMenu(null); setError(null);
+    gesture.current = null; stop(); preview(null);
   }, [block.id, channel.clipId, channel.key, stop]);
   React.useEffect(() => {
     if (selected != null && selected >= points.length) setSelected(null);
@@ -146,12 +163,17 @@ export function ClipCurveOverlay({
 
   const cancel = (): void => {
     gesture.current = null;
+    setReadout(null);
     stop();
     setDraft(null);
+    preview(null);
   };
 
   /** The path of the shown points, sampled on the clip's own film time, from its left edge to its right edge. */
   const path = React.useMemo(() => {
+    if (idle && !draft && (channel.key==='gainDb'||channel.key==='opacity') && points.length) {
+      return 'M0,' + yOfValue(points[0].value).toFixed(1) + ' H' + plotW;
+    }
     const shown = { ...channel, points };
     const parts: string[] = [];
     for (const x of curveSampleXs(plotW, SAMPLE_PX)) {
@@ -161,7 +183,7 @@ export function ClipCurveOverlay({
       parts.push(`${parts.length ? 'L' : 'M'}${x.toFixed(1)},${y.toFixed(1)}`);
     }
     return parts.join(' ');
-  }, [channel, points, plotW, plotH, block, clip, pxPerMs]);
+  }, [channel, points, plotW, plotH, block, clip, pxPerMs, idle, draft]);
 
   const startGesture = (
     held: Gesture,
@@ -172,8 +194,9 @@ export function ClipCurveOverlay({
     gesture.current = held;
     const onMove = (event: PointerEvent): void => move(event);
     const onUp = (event: PointerEvent): void => {
+      setReadout(null);
       stop();
-      if (event.type === 'pointercancel') { gesture.current = null; setDraft(null); return; }
+      if (event.type === 'pointercancel') { gesture.current = null; setDraft(null); preview(null); return; }
       up(event);
     };
     window.addEventListener('pointermove', onMove);
@@ -191,6 +214,7 @@ export function ClipCurveOverlay({
     if (!held || held.kind === 'draw') return;
     const point = localPoint(event);
     if (held.kind === 'drag') {
+      setReadout({x:point.x,value:valueAtY(point.y)});
       /* a keyframe let go on another point replaces it, at whichever time the pointer is nearest */
       const near = held.before.findIndex((each, i) => i !== held.index && Math.abs(xOfAt(each.at) - point.x) <= POINT_MERGE_PX);
       const at = near >= 0 ? held.before[near]!.at : channelAtSnappedX(point.x);
@@ -202,19 +226,41 @@ export function ClipCurveOverlay({
       setDraft(moved.points);
       return;
     }
+    if (held.kind === 'bend') {
+      /* the knob bends the segment: pull up and the curve gets there early, pull down and it waits. One rule on the
+         left point — the points keep their times and values, so it is still one curve between two keyframes. */
+      const bend = channel.kind === 'volume' || channel.kind === 'pan' ? 'named' : 'bezier';
+      const fraction = clamp(held.fraction - (point.y - held.from) / plotSpan, BEND_MIN + 0.001, BEND_MAX - 0.001);
+      const next = bendPenSegment(held.before, held.index, fraction, bend);
+      const a = held.before[held.index]!;
+      const b = held.before[held.index + 1]!;
+      setReadout({ x: point.x, value: a.value + (b.value - a.value) * fraction });
+      held.latest = next;
+      if (!held.moved && JSON.stringify(next) !== JSON.stringify(held.before)) held.moved = true;
+      setDraft(next);
+      return;
+    }
     /* no modifier on the line: the whole curve moves up or down; the idle line is the clip's static value */
-    const next = shiftPenPoints(channel, held.before, valueAtY(point.y) - held.baseline);
+    const next = shiftPenPoints(channel, held.before, (valueAtY(point.y) - held.baseline) * (event.shiftKey ? 0.1 : 1));
+    setReadout({x:point.x,value:channelValueAt({...channel,points:next},channelAtX(point.x),clip)});
     held.latest = next;
     if (!held.moved && JSON.stringify(next) !== JSON.stringify(held.before)) held.moved = true;
     setDraft(next);
+    /* an idle static line in hand previews its value: the clip is drawn as loud as the line is, before it is let go */
+    if (idle && onStatic && (channel.key === 'opacity' || channel.key === 'gainDb')) preview(next[0]?.value ?? null);
   };
 
   const finishDrag = (): void => {
     const held = gesture.current;
     gesture.current = null;
     setDraft(null);
+    preview(null);
     if (!held || held.kind === 'draw') return;
     if (!held.latest || JSON.stringify(held.latest) === JSON.stringify(channel.points)) return;
+    if (held.kind==='shift' && idle && onStatic && (channel.key==='opacity'||channel.key==='gainDb') && held.latest.length) {
+      void onStatic(held.latest[0].value).then(why=>{if(why)setError(why);});
+      return;
+    }
     void commit(held.latest);
   };
 
@@ -233,13 +279,12 @@ export function ClipCurveOverlay({
       void commit(next);
       return;
     }
-    /* a plain press on the line belongs to the clip (it moves, trims or fades): only the pen takes it for the curve */
-    if (!penTool) return;
+    // The thin hit target is shared by the selector and pen.
     event.preventDefault(); event.stopPropagation();
     setSelected(null);
     const at0 = at;
     const value = valueAtY(point.y);
-    if (event.shiftKey) {
+    if (penTool && event.shiftKey) {
       /* ⇧-drag is the pen's freehand stroke: the only way to draw more than one point at once */
       const samples: KeyframePoint[] = [{ at: at0, value }];
       startGesture(
@@ -294,6 +339,21 @@ export function ClipCurveOverlay({
     );
   };
 
+  const startBend = (event: React.PointerEvent<SVGElement>, index: number, fraction: number): void => {
+    if (!editable || event.button !== 0) return;
+    event.preventDefault(); event.stopPropagation();
+    setSelected(null);
+    const point = localPoint(event);
+    startGesture(
+      {
+        kind: 'bend', pointerId: event.pointerId, index, before: channel.points.map((each) => ({ ...each })),
+        fraction, from: point.y, latest: null, moved: false,
+      },
+      movePoint,
+      finishDrag,
+    );
+  };
+
   React.useEffect(() => {
     if (!editable) return undefined;
     const onKey = (event: KeyboardEvent): void => {
@@ -315,16 +375,35 @@ export function ClipCurveOverlay({
   }, [editable, selected, points, commit]);
 
   if (!(pxPerMs > 0) || !(width > 0) || !(height > 0) || !curveLineVisible(trackHeight)) return null;
-  const showPoints = curvePointsVisible(trackHeight) && !idle;
+  const showPoints = (curvePointsVisible(trackHeight) || editable) && !idle;
+  /* the knob of every segment: where the line crosses that segment's middle. Dragged up or down it bends the whole
+     segment into one curve (its two keyframes keep their times and values). A flat segment has nothing to bend. */
+  const bends: { index: number; x: number; y: number; fraction: number }[] = [];
+  if (editable) {
+    for (let i = 0; i < points.length - 1; i += 1) {
+      const a = points[i]!;
+      const b = points[i + 1]!;
+      const span = b.value - a.value;
+      if (!(b.at - a.at > 0.001) || Math.abs(span) < 1e-6) continue;
+      const midAt = (a.at + b.at) / 2;
+      const value = channelValueAt({ ...channel, points }, midAt, clip);
+      if (!Number.isFinite(value)) continue;
+      const x = xOfAt(midAt);
+      if (x < 3 || x > plotW - 3) continue;
+      bends.push({ index: i, x, y: yOfValue(value), fraction: (value - a.value) / span });
+    }
+  }
   const labelOf = (): string => channel.key === 'opacity' ? t('timeline.curve.opacity')
     : channel.key === 'gainDb' ? t('timeline.curve.volume')
+      : channel.key === 'balance' ? t('timeline.curve.pan')
       : channel.key === 'translate.x' ? t('timeline.curve.positionX')
         : channel.key === 'translate.y' ? t('timeline.curve.positionY')
           : channel.key === 'scale' ? t('timeline.curve.scale')
             : channel.key === 'rotate' ? t('timeline.curve.rotate')
               : channel.key === TIME_REMAP_SPEED_KEY ? t('timeline.curve.timeRemap') : channel.label;
   const valueText = (value: number): string =>
-    channel.unit === 'dB' ? `${value.toFixed(1)} dB`
+    channel.kind === 'pan' ? (Math.abs(value) < 0.005 ? 'C' : `${value < 0 ? 'L' : 'R'} ${Math.round(Math.abs(value) * 100)}`)
+      : channel.unit === 'dB' ? `${value.toFixed(1)} dB`
       : channel.unit === 'px' ? `${Math.round(value)} px`
         : channel.unit === 'deg' ? `${Math.round(value)}°`
           : channel.unit === '%' ? `${Math.round(value)}%`
@@ -388,17 +467,29 @@ export function ClipCurveOverlay({
           opacity="0.92"
           pointerEvents="none"
         />
-        {/* the grab band: Ctrl/⌘ adds a point, the pen takes a plain press too; any other press falls through to the clip */}
+        {/* The narrow grab band keeps the rest of the clip available for moves. */}
         {editable ? (
           <path
             data-clip-curve-hit=""
             d={path}
             fill="none"
             stroke="transparent"
-            strokeWidth={HIT * 2}
+            strokeWidth={penTool ? HIT * 2 : 7}
             pointerEvents="stroke"
-            style={{ cursor: 'crosshair' }}
+            style={{ cursor: penTool ? 'crosshair' : 'ns-resize' }}
             onPointerDown={drawOn}
+            /* FL's way to a keyframe: a right press on the line puts one where it is pressed. On a point the point's
+               own menu still opens (its disc is drawn over the band); off the line the clip keeps its own menu. */
+            onContextMenu={(event) => {
+              if (!editable) return;
+              event.preventDefault(); event.stopPropagation();
+              const point = localPoint(event);
+              const at = channelAtSnappedX(point.x);
+              const next = insertPenPoint(channel, points, at, valueAtY(point.y), durationSec, clip);
+              if (!next) return;
+              setSelected(next.findIndex((each) => Math.abs(each.at - at) < 0.01));
+              void commit(next);
+            }}
           />
         ) : null}
         {showPoints ? points.map((point, index) => {
@@ -421,9 +512,9 @@ export function ClipCurveOverlay({
                   }}
                 />
               ) : null}
-              <circle
+              <rect
                 data-clip-curve-point={index}
-                cx={x} cy={y} r={on ? POINT_R + 0.5 : POINT_R}
+                x={x-POINT_R} y={y-POINT_R} width={POINT_R*2} height={POINT_R*2} transform={'rotate(45 '+x+' '+y+')'}
                 fill="var(--bg-panel)"
                 stroke={on ? 'var(--text)' : colorOf(channel.key)}
                 strokeWidth="1.5"
@@ -431,11 +522,30 @@ export function ClipCurveOverlay({
                 pointerEvents="none"
               >
                 <title>{`${timeText(point.at)} \u00b7 ${labelOf()} \u00b7 ${valueText(point.value)}`}</title>
-              </circle>
+              </rect>
             </g>
           );
         }) : null}
+        {showPoints && bends.length ? bends.map((bend) => (
+          <circle
+            key={`bend-${bend.index}`}
+            data-clip-curve-bend={bend.index}
+            cx={bend.x} cy={bend.y} r={4}
+            fill="var(--bg-panel)"
+            stroke={colorOf(channel.key)}
+            strokeWidth="1.25"
+            vectorEffect="non-scaling-stroke"
+            pointerEvents="all"
+            style={{ cursor: 'ns-resize' }}
+            onPointerDown={(event) => startBend(event, bend.index, bend.fraction)}
+          >
+            <title>{t('timeline.curve.bend')}</title>
+          </circle>
+        )) : null}
       </svg>
+      {readout && draft && <span role="status" className="pointer-events-none absolute top-0 whitespace-nowrap rounded bg-[var(--bg-raised)] px-1.5 py-0.5 text-[10px] tabular-nums text-[var(--text)] shadow" style={{left:Math.max(0,Math.min(width-106,readout.x+10))}}>
+        {labelOf()} · {valueText(readout.value)}
+      </span>}
       {error ? (
         <span className="pointer-events-none absolute right-1 top-0 max-w-[70%] truncate text-[9px] text-[var(--err)]" title={error}>
           {error}

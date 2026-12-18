@@ -216,9 +216,7 @@ function MenuPanel({
       : 'min-w-[168px] rounded-xl py-1';
   const row = tight
     ? 'gap-2 px-2.5 py-[5px] text-[12px]'
-    : isRoot
-      ? 'gap-2.5 px-3 py-[7px] text-[13px]'
-      : 'gap-2.5 px-3 py-[7px] text-[13px]';
+    : 'gap-2.5 px-3 py-[7px] text-[13px]';
 
   return (
     <>

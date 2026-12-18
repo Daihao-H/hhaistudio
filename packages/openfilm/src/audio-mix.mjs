@@ -4,7 +4,7 @@
 import { channelStagesOf } from './audio-channel.mjs';
 import { SPEED_MAX, SPEED_MIN, clipSpan } from './film-doc.mjs';
 import { audioFxFilters, normalizeCompressor, normalizeEq, normalizeGate, normalizeLimiter } from './audio-fx.mjs';
-import { audioSectionGraph, fadeFilter, tempoCurveGraph, volumeStageOf } from './shared.mjs';
+import { audioSectionGraph, fadeFilter, panStageOf, tempoCurveGraph, volumeStageOf } from './shared.mjs';
 import { timeRemapAudioSegments } from './time-remap.mjs';
 
 /**
@@ -65,6 +65,7 @@ export const MASTER_LOUDNESS_NOTE =
  * @typedef {{
  *   trackId: string, file: string, at?: number, from?: number, to?: number, volume?: number, channels?: number,
  *   volumeCurve?: { at: number, gainDb: number }[],
+ *   panCurve?: { at: number, value: number, interp?: 'hold' | 'linear' | 'easeIn' | 'easeOut' | 'easeInOut' }[],
  *   speed?: number, speedCurve?: { at: number, speed: number }[], speedCurveOffset?: number,
  *   timeRemap?: import('./time-remap.mjs').ClipTimeRemap, timeRemapOffset?: number, timeRemapLength?: number,
  *   fade?: { in: number, out: number, length: number, skip: number },
@@ -478,9 +479,14 @@ function piecewiseExpr(points, offset = 0) {
   return `if(lt(t,${fmt(ps[0].t)}),${fmt(ps[0].value)},${expr})`;
 }
 
-/** 推子自动化 → volume（每帧求值，表达式是线性增益）。 @param {AutomationPoint[]} points @param {number} offsetDb */
+/**
+ * 推子自动化 → 增益（逐样本求值：每个样本按自己那一秒的推子值缩放，表达式是 dB）。
+ * `volume` 滤镜每个帧只求值一次，ffmpeg 没有逐样本模式；先把帧切成单样本（`asetnsamples=n=1`），
+ * 一个样本的帧就只读一次，表达式本身不变。
+ * @param {AutomationPoint[]} points @param {number} offsetDb
+ */
 function volumeAutomationFilter(points, offsetDb) {
-  return `volume=eval=frame:volume='pow(10,(${piecewiseExpr(points, offsetDb)})/20)'`;
+  return `asetnsamples=n=1:p=0,volume=eval=frame:volume='pow(10,(${piecewiseExpr(points, offsetDb)})/20)'`;
 }
 
 /**
@@ -536,8 +542,8 @@ function faderStage(key, src, channel) {
   }
   const panExpr = piecewiseExpr(channel.panAutomation);
   lines.push(`${panIn}channelsplit=channel_layout=stereo[${key}L][${key}R]`);
-  lines.push(`[${key}L]volume=eval=frame:volume='cos((${panExpr}+1)*PI/4)'[${key}L2]`);
-  lines.push(`[${key}R]volume=eval=frame:volume='sin((${panExpr}+1)*PI/4)'[${key}R2]`);
+  lines.push(`[${key}L]asetnsamples=n=1:p=0,volume=eval=frame:volume='cos((${panExpr}+1)*PI/4)'[${key}L2]`);
+  lines.push(`[${key}R]asetnsamples=n=1:p=0,volume=eval=frame:volume='sin((${panExpr}+1)*PI/4)'[${key}R2]`);
   lines.push(`[${key}L2][${key}R2]join=inputs=2:channel_layout=stereo[${key}main]`);
   return { lines, out: `[${key}main]` };
 }
@@ -765,7 +771,16 @@ function buildSources(chain, inputs, problems) {
         ...(item.timeRemap?.audioFollow === true ? { timeRemap: item.timeRemap, timeRemapOffset: item.timeRemapOffset ?? 0 } : {}),
       }));
     } else if (volume !== 1) steps.push(`volume=${fmt(volume)}`);
-    steps.push(...channelStagesOf(item));
+    /* 声像关键帧（film-doc 的 panCurve）：与 shared.mjs 的 mixGraph() 同一换算（见 panStageOf）；有曲线时静态 panner 让位 */
+    const panCurve = Array.isArray(item.panCurve) && item.panCurve.length >= 2 ? item.panCurve : undefined;
+    const pan = panCurve ? panStageOf({
+      src: item.file, from, to: to ?? undefined, speed, panCurve,
+      ...(item.speedCurve?.length ? { speedCurve: item.speedCurve } : {}),
+      ...(curveOffset ? { speedCurveOffset: curveOffset } : {}),
+      ...(item.timeRemap?.audioFollow === true ? { timeRemap: item.timeRemap, timeRemapOffset: item.timeRemapOffset ?? 0 } : {}),
+    }) : '';
+    if (pan) steps.push(pan);
+    steps.push(...channelStagesOf(pan ? { channelVolume: item.channelVolume } : item));
     if (at > 0) steps.push(`adelay=${Math.round(at * 1000)}:all=1`);
 
     const label = `[in${index}]`;

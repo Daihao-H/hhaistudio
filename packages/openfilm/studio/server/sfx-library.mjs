@@ -84,7 +84,6 @@ import { LocalError } from '../../src/local-errors.mjs'
 import { readSavedFilters, removeSavedFilter, saveSavedFilter, savedFiltersFile } from '../../src/library-saved-filters.mjs'
 
 /** 分析详情分片数（每片约 254 条素材） */
-const DETAIL_SHARDS = 256
 /** 常驻内存的分片上限：时间线可见片段通常只跨几片 */
 const DETAIL_CACHE_LIMIT = 24
 
@@ -162,13 +161,6 @@ function nowIso() {
   return new Date().toISOString()
 }
 
-function parseJsonOrNull(raw) {
-  try {
-    return JSON.parse(raw)
-  } catch {
-    return null
-  }
-}
 
 /** RFC 7396 merge-patch（等价 SQLite json_patch(target, patch)） */
 function mergePatch(target, patch) {
@@ -358,9 +350,6 @@ function writeDetailMany(items) {
 }
 
 /** 写入一条分析详情 */
-function writeDetail(assetId, detail) {
-  writeDetailMany([{ assetId, ...detail }])
-}
 
 function deleteDetail(assetId) {
   const store = detailStore(shardKeyOf(assetId))

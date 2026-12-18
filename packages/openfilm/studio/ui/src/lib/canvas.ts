@@ -74,6 +74,8 @@ export interface MakeOptions {
   accel?: string;
   /** 加速 LoRA 的强度（0.5–1.3，1 为训练值）；只有带 LoRA 的加速器才用得上 */
   loraStrength?: number;
+  /** Ideogram 的两个开关（spec.magic / spec.snapback）：Magic Prompt 改写提示词，Snapback 只贴回改动的像素 */
+  magic?: boolean; snapback?: boolean;
   /** 种子（0–2147483647 的整数）：同一个种子 + 同一条提示词，本机引擎给同一份（命中缓存，几十毫秒）；
       缓存没命中时**不承诺字节一致**。留空就是每次随机。
       只有服务端那几类收它（SEED_KINDS）；配音的契约里没有这一项。 */
@@ -121,6 +123,8 @@ export interface ModelSpec {
   accelNames?: Record<string, string>;
   /** 加速 LoRA 的强度范围（0.5–1.3）：只有带 LoRA 的加速器档位才有意义 */
   loraStrength?: [number, number];
+  /** Ideogram 的 Magic Prompt（先改写提示词）与 Snapback（只把改动的像素贴回原图） */
+  magic?: boolean; snapback?: boolean;
 }
 
 /** What each kind makes, as the board shows it. */
@@ -459,6 +463,9 @@ export function makeRequest(node: CanvasNode & { make: MakeKind }, inputs: reado
     /* the first picture wired in redrawn where the mask leaves it clear, or where the changes are drawn on it */
     if (refs.length && opts.mask && spec?.mask && args.format !== 'gif' && args.format !== 'svg') args.mask = opts.mask;
     else if (refs.length && opts.markup && spec?.markup && args.format !== 'svg') args.markup = opts.markup;
+    /* Ideogram 的两个开关：模型声明过才传；Snapback 只在「一张参考图」时成立 */
+    if (spec?.magic && opts.magic) args.magic = 'true';
+    if (spec?.snapback && opts.snapback && refs.length === 1) args.snapback = 'true';
   }
   if (node.make === 'video') {
     const fromClip = spec?.needs === 'clip';

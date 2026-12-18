@@ -144,7 +144,9 @@ export function emptySpaceIntent(mods: GestureMods, sfxMarquee: boolean, sfxKey 
  */
 export function gestureOnPress(input: GestureInput): GestureIntent {
   const { hit, mods, mode, domain } = input;
-  if (input.button === 2) return 'pan';
+  /* the middle button pans (a hand over a map); the right button is left to the menus and the long-press brushes */
+  if (input.button === 1) return 'pan';
+  if (input.button === 2) return 'none';
   if (hit === 'outside') return 'none';
   if (domain === 'stage') return stageIntent(hit, mods);
 

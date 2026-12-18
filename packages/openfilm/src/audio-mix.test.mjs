@@ -125,7 +125,7 @@ test('自动化线性插值，端点外保持首末值', () => {
     tracks: [{ id: 'a', automation: [{ atMs: 0, value: 0 }, { atMs: 2000, value: -6 }] }],
   });
   const graph = buildMixGraph(chain, [input('a')]);
-  assert.ok(graph.filter.includes("volume=eval=frame:volume='pow(10,"), graph.filter);
+  assert.ok(graph.filter.includes("asetnsamples=n=1:p=0,volume=eval=frame:volume='pow(10,"), graph.filter);
   assert.ok(graph.filter.includes('if(lt(t,2),'), graph.filter);
 });
 

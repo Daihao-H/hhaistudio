@@ -2,7 +2,7 @@ import type { Words } from './words';
 
 /* the system's trash, by its name there */
 const TRASH = typeof navigator !== 'undefined' && /^win/i.test(navigator.platform) ? 'ごみ箱'
-  : typeof navigator !== 'undefined' && /^mac/i.test(navigator.platform) ? 'ゴミ箱' : 'ゴミ箱';
+  : 'ゴミ箱';
 
 export const ja: Words = {
   /* a turn of the app's own agent stopped: the service its model runs on has no balance left (BalanceNotice) */

@@ -232,15 +232,15 @@ const easeExpr = (interp, u) => {
 };
 
 /**
- * A curve as an ffmpeg gain expression over the stream's own seconds (`t`), straight lines in dB between the points
- * and the end values held outside them — the same envelope `volumeDbAt` gives, evaluated by ffmpeg frame by frame.
- * A point with `interp: 'hold'` gives a constant segment; the strict `lt` at its end makes the next frame jump to the
- * next point's gain, the very frame `volumeDbAt` switches on.
+ * A curve as an ffmpeg expression over the stream's own seconds (`t`), straight lines in dB between the points
+ * and the end values held outside them — the same envelope `volumeDbAt` gives.
+ * A point with `interp: 'hold'` gives a constant segment; the strict `lt` at its end makes the next sample jump to
+ * the next point's gain, the very moment `volumeDbAt` switches on.
  * The points must already be on that clock (see volumeKnotsOf in shared.mjs for a clip's source seconds → the mix's).
  * @param {{ at: number, gainDb: number, interp?: 'hold' | 'linear' }[]} points
- * @returns {string} a `volume` filter, or '' for an empty curve
+ * @returns {string} the gain in dB as ffmpeg reads it, '' for an empty curve
  */
-export function volumeCurveFilter(points) {
+export function volumeCurveExpression(points) {
   if (!Array.isArray(points) || !points.length) return '';
   const ps = points.map((point) => ({
     at: Number(point.at.toFixed(6)) || 0,
@@ -263,5 +263,24 @@ export function volumeCurveFilter(points) {
     }
     expr = `if(lt(t,${num(ps[0].at)}),${num(ps[0].gainDb)},${expr})`;
   }
-  return `volume=eval=frame:volume='pow(10,(${expr})/20)'`;
+  return expr;
+}
+
+/**
+ * A curve as a gain filter over the stream's own seconds, read for every sample: the gain a sample gets is the one
+ * the curve has at that sample's own second — not the one its frame had at the frame's first second. On a steep
+ * curve (18 dB inside a second) a per-frame gain leaves the export a step behind the curve the preview draws.
+ *
+ * The `volume` filter reads its expression once per frame, and ffmpeg has no per-sample mode for it. So the frames
+ * are cut to a single sample first (`asetnsamples=n=1`): a frame of one sample is read once per sample, and the
+ * gain each sample gets is its own. The expression itself is unchanged, so what it says stays what it said.
+ *
+ * The points must already be on that clock (see volumeKnotsOf in shared.mjs for a clip's source seconds → the mix's).
+ * @param {{ at: number, gainDb: number, interp?: 'hold' | 'linear' }[]} points
+ * @returns {string} a gain filter, or '' for an empty curve
+ */
+export function volumeCurveFilter(points) {
+  const expr = volumeCurveExpression(points);
+  if (!expr) return '';
+  return `asetnsamples=n=1:p=0,volume=eval=frame:volume='pow(10,(${expr})/20)'`;
 }

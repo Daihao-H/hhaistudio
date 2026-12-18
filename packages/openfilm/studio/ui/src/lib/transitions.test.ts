@@ -400,6 +400,18 @@ test('automatic crossfades preserve an explicit hard-overlap marker', () => {
   assert.deepEqual(planAutomaticCrossfades(value as never, model, facts, 500, opts()), { ops: [], count: 0 });
 });
 
+test('a cut is a dip only when the two fades are one pair: uneven fades stay each clip\'s own', () => {
+  /* the same half on both sides: made a dip (the menu writes both halves, planTransition) */
+  const pair = read(film([['a', 0, 4, { fade: [0, 0.5] }], ['b', 4, 8, { fade: [0.5, 0] }]]));
+  assert.deepEqual(findTransitions(pair.model, pair.facts).map((x) => x.kind), ['dip-black']);
+  /* a long fade-out into a short fade-in: two fades and a cut, no dip to read into it */
+  const uneven = read(film([['a', 0, 4, { fade: [0, 2] }], ['b', 4, 8, { fade: [0.5, 0] }]]));
+  assert.deepEqual(findTransitions(uneven.model, uneven.facts), []);
+  /* a fade-out alone is that clip's fade, not a dip with the clip that happens to start where it ends */
+  const lone = read(film([['a', 0, 4, { fade: [0, 1] }], ['b', 4, 8]]));
+  assert.deepEqual(findTransitions(lone.model, lone.facts), []);
+});
+
 test('dips: half the length each side of the cut, nothing moves; to white over a white page cut in below', () => {
   const value = film([['a', 0, 4], ['b', 4, 8]], [['bg', 0, 2]]);
   const { model, facts } = read(value);

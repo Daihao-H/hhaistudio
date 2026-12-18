@@ -29,6 +29,7 @@
 import { execFile } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { projectPath, writeExclusive } from './land-exclusive.mjs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, extname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -37,7 +38,7 @@ import { HttpError, json, readJson } from './http.mjs';
 import { GetError, VERBS, runGet } from './get.mjs';
 import { modelBuiltIn, modelBytesHere, modelEntries, modelEntry, modelFailed, modelFetching, modelOn, modelReady, removeModel, setModelOn } from '../../src/local-models.mjs';
 import { defaultModelRoot, externalModels } from '../../src/local-weights.mjs';
-import { familyKind, modelPathOf, modelProblem, scanId, scanModels as scanRegistry } from '../../src/model-registry.mjs';
+import { discoverLibrary, familyKind, modelPathOf, modelProblem, scanId, scanModels as scanRegistry } from '../../src/model-registry.mjs';
 import { familyOf } from './sfx-weights.mjs';
 import { readPrefs, writePrefs } from './prefs.mjs';
 import { localModelsChanged } from './providers/index.mjs';
@@ -200,11 +201,19 @@ export function localLicenses() {
 
 /** A name of its own for what is made now: `sfx-20261116-153045-a3f1`. Seconds and a random tail: two runs in the
  *  same minute used to get the same name and the later one overwrote the earlier one without a word. */
+/** A per-process salt and a counter that only goes up: two names made in the same second never match. */
+let stampSalt = Math.floor(Math.random() * 0x10000).toString(16).padStart(4, '0');
+let stampCount = 0;
 export function stamp() {
   const now = new Date();
   const two = (/** @type {number} */ n) => String(n).padStart(2, '0');
-  const rand = Math.floor(Math.random() * 0x10000).toString(16).padStart(4, '0');
-  return `${now.getFullYear()}${two(now.getMonth() + 1)}${two(now.getDate())}-${two(now.getHours())}${two(now.getMinutes())}${two(now.getSeconds())}-${rand}`;
+  /* the seconds alone are not enough: two names made in the same second used to match about one time in fourteen,
+     and the later one wrote over the earlier one without a word (V3.6 勘误). The salt and the counter make every
+     name of this process its own. */
+  stampCount += 1;
+  if (stampCount > 0xffff) { stampCount = 1; stampSalt = Math.floor(Math.random() * 0x10000).toString(16).padStart(4, '0'); }
+  const counter = stampCount.toString(16).padStart(4, '0');
+  return `${now.getFullYear()}${two(now.getMonth() + 1)}${two(now.getDate())}-${two(now.getHours())}${two(now.getMinutes())}${two(now.getSeconds())}-${stampSalt}${counter}`;
 }
 
 /**
@@ -840,9 +849,11 @@ async function speakRun(body, root, model, tmp, signal, params, scanPath) {
   };
   const made = /** @type {{ path: string, bytes: number, engine: string, model: string, seconds: number | null, backend?: string }} */ (await runLocal(['tts', model, text, out, JSON.stringify(options)], signal));
   const bytes = await readFile(out);
-  const path = landing('audio/vo', typeof body.out === 'string' && body.out.trim() ? body.out.trim() : `vo-${stamp()}`, 'wav');
-  await mkdir(dirname(join(root, path)), { recursive: true });
-  await writeFile(join(root, path), bytes);
+  const wanted = landing('audio/vo', typeof body.out === 'string' && body.out.trim() ? body.out.trim() : `vo-${stamp()}`, 'wav');
+  await mkdir(dirname(join(root, wanted)), { recursive: true });
+  /* the name is taken exclusively: a file that is already there is never written over (V3.6 勘误) */
+  const written = await writeExclusive(join(root, wanted), bytes);
+  const path = projectPath(root, written);
   return { path, bytes: bytes.length, engine: made.engine, model: made.model, text, seconds: made.seconds ?? wavSeconds(bytes), ...(made.backend ? { backend: made.backend } : {}) };
 }
 
@@ -902,9 +913,11 @@ async function breezeRun(body, root, tmp, signal, params, budgetMs) {
   const speech = join(tmp, 'speech.wav');
   await ffmpeg(['-i', raw, '-vn', '-ac', '1', '-ar', '24000', speech], { what: 'writing the speech', timeoutMs: 120_000 }).done;
   const bytes = await readFile(speech);
-  const path = landing('audio/vo', typeof body.out === 'string' && body.out.trim() ? body.out.trim() : `vo-${stamp()}`, 'wav');
-  await mkdir(dirname(join(root, path)), { recursive: true });
-  await writeFile(join(root, path), bytes);
+  const wanted = landing('audio/vo', typeof body.out === 'string' && body.out.trim() ? body.out.trim() : `vo-${stamp()}`, 'wav');
+  await mkdir(dirname(join(root, wanted)), { recursive: true });
+  /* the name is taken exclusively: a file that is already there is never written over (V3.6 勘误) */
+  const written = await writeExclusive(join(root, wanted), bytes);
+  const path = projectPath(root, written);
   return { path, bytes: bytes.length, engine: 'breeze', model: BREEZE_ID, text, seconds: said.duration ?? wavSeconds(bytes) };
 }
 
@@ -938,9 +951,11 @@ async function cloneRun(body, root, model, tmp, signal, params, scanPath) {
   /* what the engine made of the sample, when it makes one (a service that keeps none has none) */
   const profile = made.path === sample ? null : { name: 'profile.bin', bytes: await readFile(made.path) };
   const voice = await saveVoice({ name: name || `voice-${stamp()}`, sample: wav, seconds, engine: made.engine, model: made.model, profile });
-  const path = landing('audio/voices', typeof body.out === 'string' && body.out.trim() ? body.out.trim() : `voice-${stamp()}`, 'wav');
-  await mkdir(dirname(join(root, path)), { recursive: true });
-  await writeFile(join(root, path), wav);
+  const wanted = landing('audio/voices', typeof body.out === 'string' && body.out.trim() ? body.out.trim() : `voice-${stamp()}`, 'wav');
+  await mkdir(dirname(join(root, wanted)), { recursive: true });
+  /* the name is taken exclusively: a file that is already there is never written over (V3.6 勘误) */
+  const written = await writeExclusive(join(root, wanted), wav);
+  const path = projectPath(root, written);
   return { path, bytes: wav.length, engine: made.engine, model: made.model, seconds, voice, ...(made.backend ? { backend: made.backend } : {}) };
 }
 
@@ -1135,6 +1150,37 @@ function writeKindPrefs(kind, patch, prefs) {
  */
 async function foldersRoute(req, res, parts, kind) {
   if (!parts.length && req.method === 'GET') return json(res, 200, await foldersState(kind));
+
+  if (parts.length === 1 && parts[0] === 'discover' && req.method === 'POST') {
+    const { path } = /** @type {{path?:unknown}} */ (await readJson(req) ?? {});
+    if (typeof path !== 'string' || path.length > 4096 || !isAbsolute(path) || /^[\\/]{2}/.test(path)
+        || !(await stat(path).catch(() => null))?.isDirectory()) throw badPath();
+    const root = resolve(path);
+    const abort = new AbortController();
+    const cancel = () => abort.abort();
+    res.once('close', cancel);
+    const result = await discoverLibrary(root, {signal:abort.signal}).finally(() => res.off('close', cancel));
+    /** @type {Record<string,number>} */
+    const counts = {};
+    for (const entry of result.entries) {
+      const key = entry.kind ?? 'unknown';
+      counts[key] = (counts[key] ?? 0) + 1;
+    }
+    const prefs = readPrefs();
+    const byKind = { ...prefs.modelFoldersByKind };
+    const added = [];
+    for (const key of Object.keys(counts)) {
+      if (!MODEL_KIND.test(key) || result.partial) continue;
+      const one = byKind[key] ?? {root:null,folders:[],runtime:null,selected:null};
+      if ([one.root ?? defaultModelRoot(), ...one.folders].some(p => resolve(p).toLowerCase() === root.toLowerCase())) continue;
+      if (one.folders.length >= 20) throw new HttpError(400, 'Folder limit reached', {code:'bad-request'});
+      byKind[key] = {...one,folders:[...one.folders,root]};
+      added.push(key);
+    }
+    if (added.length) writePrefs({modelFoldersByKind:byKind});
+    return json(res,200,{counts,added,services:result.services,partial:result.partial,
+      architectures:result.architectures,duplicates:result.duplicates,reused:result.reused,unreadable:result.unreadable});
+  }
 
   /* API-041 改根目录：null 恢复出厂默认；不校验存在性 —— 不存在的根目录合法，只是扫出 0 条 */
   if (parts.length === 1 && parts[0] === 'root' && req.method === 'PUT') {

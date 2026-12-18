@@ -13,7 +13,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { LocalError } from './local-errors.mjs';
 import { downloadToFile } from './local-image-download.mjs';
-import { COMFY_RUNTIME, NEEDED_BYTES, RUNTIME_URLS, cancelRuntime, comfyRootIn, installRuntime, runtimeState } from './local-image-runtime.mjs';
+import { COMFY_RUNTIME, NEEDED_BYTES, RUNTIME_URLS, cancelRuntime, comfyRootIn, installRuntime, runtimeSources, runtimeState } from './local-image-runtime.mjs';
 
 const scratch = () => mkdtempSync(join(tmpdir(), 'hhai-runtime-'));
 
@@ -26,11 +26,16 @@ function makeComfy(dir) {
   return dir;
 }
 
-test('the release is pinned, and the proxy is asked before GitHub', () => {
+test('the release is pinned, and the domestic mirror is asked before GitHub', () => {
   assert.equal(COMFY_RUNTIME.version, 'v0.46.0');
   assert.equal(COMFY_RUNTIME.bytes, 2_085_169_944);
   assert.equal(COMFY_RUNTIME.sha256.length, 64);
-  assert.deepEqual(RUNTIME_URLS, [`https://gh-proxy.com/${COMFY_RUNTIME.url}`, COMFY_RUNTIME.url]);
+  /* 国内优先：SourceForge 镜像第一（本机实测 14–17 MB/s，2 GB 约 3 分钟，sha256 与官方一致），
+     GitHub 加速次之，GitHub 直连垫底；设置页只显示 id 与名字，不显示内部字段 */
+  assert.equal(RUNTIME_URLS[0], 'https://downloads.sourceforge.net/project/comfyui.mirror/v0.46.0/ComfyUI_windows_portable_nvidia.7z');
+  assert.equal(RUNTIME_URLS[RUNTIME_URLS.length - 1], COMFY_RUNTIME.url);
+  assert.equal(runtimeSources()[0].id, 'sf');
+  assert.equal(runtimeSources().length, RUNTIME_URLS.length);
 });
 
 test('the ComfyUI root is the folder itself, its one such child, or nowhere', () => {

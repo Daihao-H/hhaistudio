@@ -14,7 +14,7 @@ test('a satellite opens on a second display at its panel\'s first size', () => {
   const mixer = placeSatelliteWindow(displays, null, { x: 0, y: 0, width: 1400, height: 900 }, 'mixer');
   assert.equal(mixer.displayId, 2);
   assert.equal(mixer.bounds.width, 960);
-  assert.equal(mixer.bounds.height, 360);
+  assert.equal(mixer.bounds.height, 720);
   const scopes = placeSatelliteWindow(displays, null, { x: 0, y: 0, width: 1400, height: 900 }, 'scopes');
   assert.equal(scopes.bounds.width, 560);
   const library = placeSatelliteWindow([display(1, 0, 1512)], null, { x: 0, y: 0, width: 1400, height: 900 }, 'library');
@@ -44,7 +44,7 @@ test('each panel\'s state is its own file; a broken file is a first launch', () 
 
 test('the panels and their least sizes are fixed', () => {
   assert.deepEqual([...SATELLITE_PANELS], ['mixer', 'scopes', 'library']);
-  assert.equal(satelliteMinimum('mixer').height, 220);
+  assert.equal(satelliteMinimum('mixer').height, 420);
   assert.equal(satelliteMinimum('scopes').width, 320);
   assert.ok(SATELLITE_MEMORY_CAP_MB > 0);
 });

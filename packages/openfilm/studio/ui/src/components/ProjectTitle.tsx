@@ -54,7 +54,7 @@ export function ProjectTitle({ name, editing, draft, onDraft, onRename, onCommit
   return <div data-project-title className="relative inline-flex min-w-0 max-w-[28ch]">
     <ProjectCard name={name} facts={facts} actions={actions} onAll={onAll} disabled={editing}
       trigger={(popup, activity) => <div aria-hidden={editing || undefined} className={`flex h-[26px] min-w-0 max-w-[28ch] items-center rounded-md transition-colors hover:bg-[var(--bg-hover)] ${editing ? 'invisible' : ''}`}>
-        <button data-project-title-name type="button" aria-label={t('switcher.label')} aria-haspopup="dialog" aria-expanded={popup.open && !editing} tabIndex={editing ? -1 : undefined}
+        <button data-project-title-name type="button" aria-label={t('switcher.label')} title={label} aria-haspopup="dialog" aria-expanded={popup.open && !editing} tabIndex={editing ? -1 : undefined}
           onClick={event => { event.stopPropagation(); popup.toggle(); }}
           onDoubleClick={event => { event.preventDefault(); event.stopPropagation(); popup.dismiss(); onRename(); }}
           onKeyDown={event => { if (event.key === 'F2') { event.preventDefault(); popup.dismiss(); onRename(); } }}

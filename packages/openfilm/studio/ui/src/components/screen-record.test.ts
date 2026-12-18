@@ -12,7 +12,7 @@ import { fileURLToPath } from 'node:url';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { createServer, type ViteDevServer } from 'vite';
-import { centredRegion, elapsedLabel, halfScreenRegion, panelPlacement, parseRegionInput, regionFromShot, screenRecordProblemOf, screenRecordWhyKey } from '../lib/screen-record.ts';
+import { centredRegion, elapsedLabel, halfScreenRegion, panelPlacement, parseRecordSettings, parseRegionInput, regionFromShot, scopeOf, screenRecordProblemOf, screenRecordWhyKey, RECORD_SETTINGS_DEFAULT } from '../lib/screen-record.ts';
 import { en } from '../i18n/en.ts';
 import { zhCN } from '../i18n/zh-CN.ts';
 import { ja } from '../i18n/ja.ts';
@@ -45,14 +45,16 @@ const KEYS = Object.keys(en.screenRecord).sort();
 
 test('the top bar carries the screen record button, beside the page tabs', () => {
   assert.match(project, /import \{ ScreenRecordButton \} from '\.\/ScreenRecordButton';/);
-  assert.match(project, /<ScreenRecordButton bridge=\{studioHost\?\.screenRecording \?\? null\} onSave=\{saveScreenRecording\} onProblem=\{toast\.showError\} \/>/);
+  assert.match(project, /<ScreenRecordButton bridge=\{studioHost\?\.screenRecording \?\? null\} onSave=\{saveScreenRecording\} onPlace=\{placeScreenRecording\} onProblem=\{toast\.showError\} \/>/);
   /* 在顶栏里：`data-titlebar` 与它右端的留白之间，且在工作区页签之后 */
   const bar = project.indexOf('data-titlebar');
   const end = project.indexOf('--titlebar-right-x');
   const it = project.indexOf('<ScreenRecordButton');
-  const tabs = project.indexOf('<WorkspacePageTabs');
+  /* V3.6 D1: the bar carries the two page tabs (Canvas, AI) again, so the button is measured against them */
   assert.ok(bar > 0 && end > bar, 'the top bar is there');
-  assert.ok(it > tabs && it > bar && it < end, 'the button sits after the page tabs, inside the top bar');
+  assert.ok(it > bar && it < end, 'the button sits inside the top bar');
+  const tabs = project.indexOf('<WorkspacePageTabs');
+  assert.ok(tabs > bar && tabs < it, 'the two page tabs sit in the bar, before the screen record button');
 });
 
 test('three states: not recording, recording (a red dot, the time, Stop), unavailable with a reason', () => {
@@ -112,7 +114,7 @@ test('the panel offers the whole screen, an area of one, or a window, and starts
   assert.match(button, /one\.id === windowId\)\?\.region/);
   assert.match(button, /t\('screenRecord\.windowNote'\)/);
   /* 没选区域/窗口时开始按钮不可点，不会静默退回整屏 */
-  assert.match(button, /const ready = mode === 'screen' \|\| chosenRegion !== null;/);
+  assert.match(button, /const ready = mode === 'screen' \? !scope\?\.over : chosenRegion !== null;/);
   assert.match(button, /disabled=\{busy \|\| !ready\}/);
 });
 
@@ -146,9 +148,27 @@ test('system sound is a switch of its own, and off is a video with no audio trac
   /* 这个构建不带 recording-audio 能力时：开关禁用并写明原因，而不是静默录成无声 */
   assert.match(button, /disabled=\{!audioAvailable\}/);
   assert.match(button, /t\('screenRecord\.systemAudioUnavailable'\)/);
-  /* 默认开：这个入口本来就是为录制系统播放的声音而加的 */
-  assert.match(button, /const \[systemAudio, setSystemAudio\] = React\.useState\(true\);/);
+  /* 默认开：这个入口本来就是为录制系统播放的声音而加的（默认值在 lib/screen-record 的 RECORD_SETTINGS_DEFAULT） */
+  assert.match(button, /const \[settings, setSettings\] = React\.useState<RecordSettings>\(\(\) => readRecordSettings\(\)\);/);
+  assert.match(button, /const systemAudio = settings\.systemAudio;/);
   assert.match(button, /setAudioAvailable\(status\.systemAudio !== false\)/);
+  /* 录前设置真交给录制程序：帧率、倒计时、麦克风、光标 */
+  assert.match(button, /fps: settings\.fps/);
+  assert.match(button, /countdown: settings\.countdown/);
+  assert.match(button, /captureMicrophone: settings\.microphone/);
+  assert.match(button, /includeCursor: settings\.cursor/);
+  /* 降噪与水印：Worker 不认这两个，交给主进程录完之后用包里的 ffmpeg 跑一遍 */
+  assert.match(button, /denoise: settings\.denoise/);
+  assert.match(button, /watermark: settings\.watermark/);
+  assert.match(button, /data-record-denoise=""/);
+  assert.match(button, /data-record-watermark=""/);
+  /* 默认关：录屏是"录到什么就是什么"，这两样要人自己点头；只有布尔 true 才算开 */
+  assert.equal(RECORD_SETTINGS_DEFAULT.denoise, false);
+  assert.equal(RECORD_SETTINGS_DEFAULT.watermark, false);
+  assert.deepEqual(parseRecordSettings({ denoise: true }), { ...RECORD_SETTINGS_DEFAULT, denoise: true });
+  assert.deepEqual(parseRecordSettings({ watermark: 'yes' }).watermark, false);
+  /* 设置项存在 localStorage 里，再读回来还是同一个开关 */
+  assert.deepEqual(parseRecordSettings({ ...RECORD_SETTINGS_DEFAULT, watermark: true }), { ...RECORD_SETTINGS_DEFAULT, watermark: true });
 });
 
 test('the recorder option words are in all five languages, with the same placeholders', () => {
@@ -156,10 +176,35 @@ test('the recorder option words are in all five languages, with the same placeho
     const words = table.screenRecord;
     for (const key of ['options', 'modeScreen', 'modeArea', 'modeWindow', 'display', 'pickArea', 'pickAgain', 'areaNone',
       'areaChosen', 'windowNone', 'windowNote', 'windowUnavailable', 'windowEmpty', 'systemAudio', 'systemAudioHint',
-      'systemAudioUnavailable', 'startNow', 'areaPickTitle', 'areaUse', 'areaSmall', 'cancel', 'shotFailed'] as const) {
+      'systemAudioUnavailable', 'startNow', 'areaPickTitle', 'areaUse', 'areaSmall', 'cancel', 'shotFailed',
+      'pickArea', 'pickAgain', 'pickDesktop', 'pickDesktopAgain', 'pickDesktopHint', 'pickBusy',
+      'settings', 'fps', 'countdown', 'countdownNone', 'microphone', 'cursor', 'qualityNote',
+      'scopeTitle', 'captureScopeAll', 'captureScopeOne', 'scopeUnknown', 'scopeOver', 'scopeHint'] as const) {
       assert.ok((words as Record<string, string>)[key]?.trim(), `${language}.screenRecord.${key} is written`);
     }
   }
+});
+
+test('“屏幕”模式录的是所有屏的并集，面板先说清多大、几块，超上限不许开录', () => {
+  /* 本机实测：两块 2560×1440 并排，Worker 不给 region 时出的就是 5120×1440 */
+  assert.deepEqual(scopeOf([{ x: 0, y: 0, width: 2560, height: 1440 }, { x: 2560, y: 0, width: 2560, height: 1440 }]),
+    { count: 2, w: 5120, h: 1440, over: false });
+  /* 高度不同、副屏在上方：并集按最外沿算，黑边由播放器那一侧显出来 */
+  assert.deepEqual(scopeOf([{ x: 0, y: 0, width: 1920, height: 1080 }, { x: 1920, y: -200, width: 2560, height: 1440 }]),
+    { count: 2, w: 4480, h: 1440, over: false });
+  /* 三块 4K 并排超过录制上限：说出来，不让开录 */
+  assert.equal(scopeOf([
+    { x: 0, y: 0, width: 3840, height: 2160 },
+    { x: 3840, y: 0, width: 3840, height: 2160 },
+    { x: 7680, y: 0, width: 3840, height: 2160 },
+  ])?.over, true);
+  assert.equal(scopeOf([]), null);
+  assert.equal(scopeOf(null), null);
+  /* 面板里这块说明是它唯一的 UI，preload 拿不到屏幕时退化成"整块桌面"的说法 */
+  assert.match(button, /data-record-scope=""/);
+  assert.match(button, /t\('screenRecord\.captureScopeAll'\)/);
+  assert.match(button, /t\('screenRecord\.scopeOver'\)/);
+  assert.match(button, /const ready = mode === 'screen' \? !scope\?\.over : chosenRegion !== null;/);
 });
 
 test('a drag on a screen’s picture becomes the area in the recorder’s pixels', () => {
@@ -175,14 +220,22 @@ test('a drag on a screen’s picture becomes the area in the recorder’s pixels
   assert.equal(regionFromShot(shot, { x: 0, y: 0, w: 100, h: 100 }, { width: 0, height: 0 }), null);
 });
 
-test('the recorded file goes into the media by the import path, and a toast says where', () => {
-  assert.match(project, /const saveScreenRecording = React\.useCallback\(async \(rawPath: string\): Promise<string> => \{/);
-  assert.match(project, /await onBring\(\[rawPath\], 'assets', 'copy'\)/);
+test('the recorded file, and the page made from its spotlight, go into the media by the import path', () => {
+  assert.match(project, /const saveScreenRecording = React\.useCallback\(async \(rawPath: string, screencast\?: unknown, overlayPath\?: string \| null\): Promise<string> => \{/);
+  /* 有覆盖页时两个文件一起 bring，没有就只 bring 录屏本身 */
+  assert.match(project, /const wanted = overlayPath \? \[rawPath, overlayPath\] : \[rawPath\];/);
+  assert.match(project, /await onBring\(wanted, 'assets', 'copy'\)/);
+  assert.match(project, /rememberOverlay\(file, overlay\)/);
   assert.match(project, /await api\.files\(projectId\)\.then\(setRawListing, \(\) => \{\}\);/);
-  assert.match(project, /toast\.show\(t\('screenRecord\.saved'\)\.replace\('\{path\}', landed\)\);/);
-  /* 不放到时间线：这一段里没有 insert/edit */
-  const body = project.slice(project.indexOf('const saveScreenRecording'), project.indexOf('const onRelink'));
+  assert.match(project, /toast\.show\(t\('screenRecord\.saved'\)\.replace\('\{path\}', file\)\);/);
+  /* 不放到时间线：保存这一段里没有 insert/edit（落条是下一步，另一段代码的事） */
+  const body = project.slice(project.indexOf('const saveScreenRecording'), project.indexOf('const placeScreenRecording'));
+  assert.ok(body.length > 200, 'the saving step is there');
   assert.doesNotMatch(body, /\binsert\b|\bedit\(/);
+  /* 录完的那一步：同一批操作里落条 + 镜头跟随 + 覆盖页（一次撤销全退），实现与时间轴菜单共用 */
+  const placing = project.slice(project.indexOf('const placeScreenRecording'), project.indexOf('const onRelink'));
+  assert.match(placing, /recordedPlaceOps\(\{/);
+  assert.match(placing, /return edit\(ops as never, 'history\.stepDrop'\);/);
 });
 
 test('a refused screen is a step to take, not just an error', () => {
@@ -208,7 +261,8 @@ test('the counter and the reasons are what the button shows', () => {
 test('all five languages have every screenRecord word, with the same placeholders', () => {
   const placeholders = (text: string) => [...text.matchAll(/\{[a-zA-Z]+\}/g)].map((m) => m[0]).sort();
   const base = [...new Set(placeholders(Object.values(en.screenRecord).join(' ')))];
-  assert.deepEqual(base, ['{error}', '{path}']);
+  /* {path}/{error} 是原来就有的；{count}/{size} 是"这次录几块屏、多大"那句 */
+  assert.deepEqual(base, ['{count}', '{error}', '{path}', '{size}']);
   for (const [language, table] of [['en', en], ['zh-CN', zhCN], ['ja', ja], ['ko', ko], ['es', es]] as const) {
     const words = table.screenRecord;
     assert.ok(words, `${language} has the group`);
@@ -315,7 +369,7 @@ test('the panel says how large to record beside the drag, and keeps saying it wh
   assert.match(button, /if \(!list\.length\) setDragNote\(t\('screenRecord\.displayUnread'\)\);/);
   /* 填好的区域仍然走同一个 ready / region 入口（不为这条路另开一条录制通道） */
   assert.match(button, /const chosenRegion = mode === 'screen' \? null : mode === 'area' \? region : windowRegion;/);
-  assert.match(button, /const ready = mode === 'screen' \|\| chosenRegion !== null;/);
+  assert.match(button, /const ready = mode === 'screen' \? !scope\?\.over : chosenRegion !== null;/);
   /* 显示器要报出自己在桌面上的起点，手填的区域才放得对（主进程：recordDisplays 里的 recordPhysical） */
   assert.match(main, /x: Math\.round\(origin\.x\),/);
   assert.match(main, /y: Math\.round\(origin\.y\),/);
@@ -388,4 +442,37 @@ test('the panel is drawn from the measured box, and is never skipped for want of
   /* 没有量到之前也要画出来（算一个「按钮在右上角」的位置），不能因为 at 还是 null 就什么都不画 */
   assert.match(button, /\{open && typeof document !== 'undefined' \? createPortal\(/);
   assert.match(button, /const shown: PanelPlacement = at \?\? \(typeof window === 'undefined'/);
+});
+
+test('桌面按 F9 起停的那一段：面板订阅主进程的状态，停下时走同一条保存路径', () => {
+  /* 主进程开录/结束都广播，页面订阅它；不然 F9 录完的文件躺在临时夹里，面板还是一副空闲样子 */
+  assert.match(button, /bridge\.onState\?\.\(settle\)/);
+  assert.match(button, /void bridge\.status\(\)\.then\(\(one\) => settle\(/);
+  /* 自己点停止与广播的"停了"可能同时到：一次录制只收尾一次，素材不会进两遍 */
+  assert.match(button, /finishing\.current = true;/);
+  assert.match(button, /if \(!bridge \|\| finishing\.current\) return;/);
+  /* 收尾只有一份：stop 调 finish，settle 也调 finish，不再各自复制那套「等文件→进夹」 */
+  assert.match(button, /await bridge\.stop\(\);\s*\n\s*await finish\(\);/);
+  assert.equal((button.match(/for \(let look = 0; look < DONE_LOOKS/g) ?? []).length, 1);
+  /* 面板上写着这颗键，五种语言都有 */
+  assert.match(button, /data-record-hotkey/);
+  for (const words of [zhCN, en, ja, ko, es]) {
+    assert.ok((words as Record<string, any>).screenRecord.hotkeyHint);
+  }
+});
+
+test('摄像头画中画：面板里选设备，没有设备时如实写，开录时把设备名交出去', () => {
+  assert.match(button, /data-record-camera=""/);
+  assert.match(button, /bridge\?\.cameras/);
+  assert.match(button, /\.\.\.\(settings\.camera \? \{ camera: settings\.camera \} : \{\}\)/);
+  /* 没有设备时那一项写着"没有检测到摄像头"，且选不动 */
+  assert.match(button, /disabled=\{!cameras\?\.length\}/);
+  for (const words of [zhCN, en, ja, ko, es]) {
+    const record = (words as Record<string, any>).screenRecord;
+    assert.ok(record.camera && record.cameraOff && record.cameraNone);
+  }
+  /* 设置里记住这一台；坏值回空串（空串 = 不录摄像头，正是默认） */
+  assert.equal(parseRecordSettings({ camera: 'HD WebCam (1)' }).camera, 'HD WebCam (1)');
+  assert.equal(parseRecordSettings({ camera: 42 }).camera, '');
+  assert.equal(RECORD_SETTINGS_DEFAULT.camera, '');
 });

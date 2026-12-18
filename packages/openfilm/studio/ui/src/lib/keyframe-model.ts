@@ -39,6 +39,8 @@ export type KeyframeKind = 'transform' | 'speed' | 'volume' | 'pan' | 'effect';
 
 /** One stored loudness point, as `volumeCurve` writes it (src/volume-curve.mjs). */
 export type VolumePoint = { at: number; gainDb: number; interp?: 'hold' | 'linear' | 'easeIn' | 'easeOut' | 'easeInOut' };
+/** One stored pan point, as `panCurve` writes it (src/pan-curve.mjs): the same clock and vocabulary, −1…1. */
+export type PanPoint = { at: number; value: number; interp?: 'hold' | 'linear' | 'easeIn' | 'easeOut' | 'easeInOut' };
 
 /** One keyframe, on its channel's clock. */
 export interface KeyframePoint {
@@ -88,6 +90,8 @@ export interface ChannelClip extends KeyframeClip {
   id?: string;
   style?: string;
   volumeCurve?: readonly VolumePoint[];
+  /** Its pan through the source (film.html's `panCurve`): same clock, same vocabulary, −1…1. */
+  panCurve?: readonly PanPoint[];
   /** Constant loudness fallback used when a pen volume curve is created. */
   gainDb?: number;
   volume?: number;
@@ -135,6 +139,19 @@ export function channelSecondsOf(clip: KeyframeClip, clock: KeyframeClock, filmS
 /** A channel's points on the film's clock, for drawing them against the timeline's own axis. */
 export function pointsOnFilm(clip: KeyframeClip, channel: KeyframeChannel): KeyframePoint[] {
   return channel.points.map((point) => ({ ...point, at: filmSecondsOf(clip, channel.clock, point.at) }));
+}
+
+/** Visible keyframes on the film clock, including only enabled channels inside the trimmed clip. */
+export function keyframeTimes(clip: ChannelClip, startMs: number, endMs: number, keyframes?: Record<string, string>): number[] {
+  const times = new Set<number>();
+  for (const channel of channelsOf(clip, keyframes)) {
+    if (channel.enabled === false) continue;
+    for (const point of pointsOnFilm(clip, channel)) {
+      const ms = Math.round(point.at * 1000);
+      if (ms >= Math.round(startMs) && ms <= Math.round(endMs)) times.add(ms);
+    }
+  }
+  return [...times].sort((a, b) => a - b);
 }
 
 /** The named or hand-shaped easing of a channel point, in the effect model's cubic-bezier vocabulary. */
@@ -313,10 +330,24 @@ export function volumeChannelOf(clip: ChannelClip): KeyframeChannel | null {
 }
 
 /**
- * The clip's pan (`panner.balance`), on the clip's clock. film.html keeps one balance for the whole clip and no
- * keyframes, so this is a channel of one point: a curve editor draws it flat and a second point would not be written.
+ * The clip's pan, on its source's clock: its `panCurve` keyframes (film.html's own pan keyframes, the same shape and
+ * clock as `volumeCurve`), else the one `panner.balance` it keeps — a channel of one point, at the head: a curve editor
+ * draws it flat and the first point a hand adds turns it into a curve. A clip at the centre and with no curve says
+ * nothing: the slot draws its own flat line there.
  */
 export function panChannelOf(clip: ChannelClip): KeyframeChannel | null {
+  const curve = clip.panCurve;
+  if (Array.isArray(curve) && curve.length >= 2) {
+    const points = curve.map((point) => ({
+      at: point.at,
+      value: point.value,
+      ...(point.interp ? { ease: VOLUME_EASE_OF_INTERP[point.interp] } : {}),
+    }));
+    return {
+      clipId: clip.id ?? '', kind: 'pan', key: 'balance', label: 'pan',
+      min: -1, max: 1, unit: '', clock: 'source-local', points,
+    };
+  }
   const balance = clip.panner?.balance;
   if (typeof balance !== 'number' || !Number.isFinite(balance) || balance === 0) return null;
   return {
@@ -463,11 +494,33 @@ function writeSpeedChannel(clip: ChannelClip, channel: KeyframeChannel): Channel
   return { clip: { id: channel.clipId, speedCurve: points.map((point) => ({ at: point.at, speed: point.value })) } };
 }
 
-/** A pan: the one balance film.html writes, from the channel's first point (it holds for the whole clip). */
+/**
+ * A pan: its whole curve when the points name one (film.html's `panCurve`, equal power as the curve is read), else the
+ * one balance the format also holds — a static pan, written as `pan` mode so it sounds as the curve's flat line does.
+ */
 function writePanChannel(clip: ChannelClip, channel: KeyframeChannel): ChannelWrite | null {
-  const first = channel.points[0];
-  if (!first || !Number.isFinite(first.value)) return null;
-  return { clip: { id: channel.clipId, panner: { balance: clamp(first.value, channel.min, channel.max), mode: clip.panner?.mode ?? 'balance' } } };
+  if (channel.points.some((point) => point.ease?.startsWith('cubic-bezier('))) return null;
+  const points = curvePointsOf(channel.points, channel.min, channel.max, sourceLengthOfClip(clip));
+  if (!points) return null;
+  /* more than two points (or two at different values) is a curve; two equal values are one static pan */
+  const flat = points.length === 2 && Math.abs(points[0]!.value - points[1]!.value) < 1e-9;
+  if (!flat) {
+    const panCurve: PanPoint[] = points.map((point) => ({
+      at: point.at,
+      value: Math.round(clamp(point.value, channel.min, channel.max) * 1000) / 1000,
+      ...(point.ease && INTERP_OF_VOLUME_EASE[point.ease] ? { interp: INTERP_OF_VOLUME_EASE[point.ease] } : {}),
+    }));
+    return { clip: { id: channel.clipId, panCurve } };
+  }
+  const balance = clamp(points[0]!.value, channel.min, channel.max);
+  return {
+    clip: {
+      id: channel.clipId,
+      /* null takes the curve away: a flat pan is the constant panner's, not a curve of two equal points */
+      panCurve: null as unknown as undefined,
+      panner: { balance, mode: clip.panner?.mode ?? 'pan' },
+    },
+  };
 }
 
 /**

@@ -26,9 +26,11 @@ test('pen mode selects clips without moving them and leaves empty space out of m
   assert.match(timeline, /mode === 'brush' \|\| mode === 'pen' \? \{ cursor: 'crosshair' \}/);
 });
 
-test('pen mode isolates clip trim and constant-volume handles', () => {
+test('pen mode isolates clip trim and shares the single parameter line', () => {
   assert.match(timeline, /able\.resize && width > 6 && !floating && mode !== 'pen'/);
-  assert.match(timeline, /const volumeLine = volumeLit[\s\S]*?mode === 'select'/);
+  assert.doesNotMatch(timeline, /data-volume-line|startVolume/);
+  assert.match(timeline, /mode === 'select' \|\| mode === 'pen'/);
+  assert.match(timeline, /<ClipCurveOverlay/);
   assert.doesNotMatch(timeline, /able\.resize && width > 6 && !floating && !remapping \?/);
 });
 

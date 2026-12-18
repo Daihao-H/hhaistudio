@@ -50,8 +50,8 @@ test('the fields reach the ears: the film’s sound list carries them, the playe
   assert.match(film, /function channelOf\(row\)/, 'the film reads the treatment off the clip row');
   assert.match(film, /\.\.\.channelOf\(c\.row\)/, 'and puts it on the sound entry the player is given');
   const player = source('../../editor/player.ts');
-  assert.equal((player.match(/this\.channelStage\(s, gain, made\)/g) ?? []).length, 2,
-    'both ways a sound is played — decoded buffer and media element — go through it');
+  assert.equal((player.match(/this\.channelStage\(s, gain, made, \{/g) ?? []).length, 2,
+    'both ways a sound is played — decoded buffer and media element — go through it, each with the clock a pan curve needs');
   assert.match(player, /ctx\.createStereoPanner\(\)/, 'a pan moves the image');
   assert.match(player, /channelInterpretation = 'speakers'/, 'and a mono file is upmixed before its sides are split');
 });

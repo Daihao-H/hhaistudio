@@ -68,7 +68,6 @@ import { SPEED_STOPS, curveSourceAtTime, curveWindow, exactSpeed, lengthAtSpeed,
 import { SpeedCurveField } from './SpeedCurveField';
 import { TimeRemapField } from './TimeRemapField';
 import { cropTimeRemap, type ClipTimeRemap } from '../../../../src/time-remap.mjs';
-import { CROSSFADE_MAX_MS } from '../../../../src/film-doc.mjs';
 import { timeRemapClipEdits, timeRemapForBlock } from '@/lib/time-remap-edits';
 import { timeRemapPasteOutTime } from '@/lib/time-remap-actions';
 import { speedText } from '@/lib/playback-speed';
@@ -80,7 +79,7 @@ import {
 import { makeLook, type Look, type LookRead, type LookSet } from '@/lib/look';
 import type { MaskSession } from '@/lib/stage-mask';
 import type { MaskShape } from '@/lib/clip-mask';
-import { manualAfter, type FadeMs } from '@/lib/clip-fade';
+import { MAX_CLIP_FADE_MS, manualAfter, type FadeMs } from '@/lib/clip-fade';
 import type { FoundKind } from '@/lib/transitions';
 import { PictureInput, PropertiesSection, type PropsHost } from './PropertiesSection';
 import { TextInspector } from './TextInspector';
@@ -1906,6 +1905,10 @@ function ClipPanel({
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [propsHostOf, block.clipId, block.kind, docLoc],
   );
+  /* An audio clip's one sound section is the effect chain's (fixed volume, channel volume and panner cards plus
+     the audio-FX chain). Keeping the separate Sound section for it duplicated 音量 with the same field and unit. */
+  const fxClipHere = fxActions && fxClipOf && loc && docLoc ? fxClipOf(loc) : null;
+  const audioFxPanel = Boolean(fxClipHere) && filmClipKind(block.src ?? '') === 'audio';
 
   return (
     /* a line of words of the library's text component remembers its own category, Text the first time */
@@ -1969,7 +1972,8 @@ function ClipPanel({
             if (!clip) return null;
             const kind: MediaKind = filmClipKind(block.src ?? '') === 'audio' ? 'audio' : block.kind === 'mg' ? 'mg' : block.kind === 'video' ? 'video' : 'image';
             return kind === 'audio' ? (
-              <EffectChainPanel variant="sound" loc={loc} clip={clip} kind={kind} actions={fxActions} disabled={!editable} />
+              <EffectChainPanel variant="sound" loc={loc} clip={clip} kind={kind} actions={fxActions} disabled={!editable}
+                extra={blockHasAudioFx(block) ? <AudioFxChain block={block} commit={commit} disabled={!editable} /> : null} />
             ) : (
               <>
                 <EffectChainPanel variant="motion" loc={loc} clip={clip} kind={kind} actions={fxActions} disabled={!editable} transitions={transitions} />
@@ -2018,7 +2022,7 @@ function ClipPanel({
             </>
           ) : null}
           {block.anchor?.move || block.anchor?.resize === 'end' ? <TimingSection t={t} block={block} onMain={onMain} {...(speedFloor != null ? { speedFloor } : {})} {...(playheadMs != null ? { playheadMs } : {})} commit={commit} {...(onPreviewRemap ? { onPreviewRemap } : {})} /> : null}
-          {blockHasVolume(block) ? (
+          {blockHasVolume(block) && !audioFxPanel ? (
             <Section id="sound" title={t('inspector.sound')}>
               <VolumeField value={linearVolumeOf(block)} t={t} onCommit={(apply) => commit(volumeEdits([block], apply))}
                 diamond={paramKeyframes && loc ? (
@@ -2911,7 +2915,7 @@ function FadeSection({ t, blocks, fades, manuals, curves, commit }: {
   const set = (i: 0 | 1, apply: FieldApply) => commit(blocks.flatMap((b) => {
     const was = of(b);
     const len = (b.endMs - b.startMs) / 1000;
-    const own = Math.max(0, Math.min(len, round3(apply(was[i] / 1000))));
+    const own = Math.max(0, Math.min(MAX_CLIP_FADE_MS / 1000, len, round3(apply(was[i] / 1000))));
     const other = Math.min(round3(was[1 - i]! / 1000), round3(len - own));
     const next: [number, number] = i === 0 ? [own, other] : [other, own];
     if (next[0] === round3(was[0] / 1000) && next[1] === round3(was[1] / 1000)) return [];
@@ -2943,7 +2947,7 @@ function FadeSection({ t, blocks, fades, manuals, curves, commit }: {
   }));
   /* an author's own fade is held to the same ten seconds as an overlap and a transition: a longer one would be a
      different edit from anything the timeline or the transition plans can make */
-  const longest = Math.min(...blocks.map((b) => (b.endMs - b.startMs) / 1000), CROSSFADE_MAX_MS / 1000);
+  const longest = Math.min(...blocks.map((b) => (b.endMs - b.startMs) / 1000), MAX_CLIP_FADE_MS / 1000);
   return (
     <Section id="fades" title={t('inspector.fades')}>
       <Row>

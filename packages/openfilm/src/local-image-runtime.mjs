@@ -31,10 +31,25 @@ export const COMFY_RUNTIME = {
 };
 
 /**
- * The addresses tried in order: the GitHub proxy the project already uses (direct GitHub times out on many networks
- * here), then GitHub itself.
+ * 下载线路，按顺序逐条试（都试到底：连不上、传一半断、下完校验不符，就换下一条）。
+ *
+ * 国内优先：SourceForge 上的 ComfyUI 镜像仓库实测能直连（本机约 14–17 MB/s，2 GB 约 2–3 分钟），
+ * 之后才是 GitHub 加速代理（gh-proxy 对这么大的 release 资产经常只回一张网页），GitHub 直连垫底
+ * （国内多数网络直接超时）。整份文件的 sha256 照旧校验，镜像给错文件就换下一条重下。
  */
-export const RUNTIME_URLS = [`https://gh-proxy.com/${COMFY_RUNTIME.url}`, COMFY_RUNTIME.url];
+export const RUNTIME_MIRRORS = [
+  { id: 'sf', label: 'SourceForge 镜像（国内可直连）', url: 'https://downloads.sourceforge.net/project/comfyui.mirror/v0.46.0/ComfyUI_windows_portable_nvidia.7z' },
+  { id: 'sf-page', label: 'SourceForge 镜像（备用入口）', url: 'https://sourceforge.net/projects/comfyui.mirror/files/v0.46.0/ComfyUI_windows_portable_nvidia.7z/download' },
+  { id: 'gh-proxy', label: 'GitHub 加速 gh-proxy', url: `https://gh-proxy.com/${COMFY_RUNTIME.url}` },
+  { id: 'hk', label: 'GitHub 加速 hk.gh-proxy', url: `https://hk.gh-proxy.com/${COMFY_RUNTIME.url}` },
+  { id: 'direct', label: 'GitHub 直连（国内多数网络不通）', url: COMFY_RUNTIME.url },
+];
+
+/** 只给下载用的地址表。 */
+export const RUNTIME_URLS = RUNTIME_MIRRORS.map((one) => one.url);
+
+/** 设置页要显示的线路清单（id 与给人看的名字；不暴露内部字段）。 */
+export const runtimeSources = () => RUNTIME_MIRRORS.map(({ id, label }) => ({ id, label }));
 
 /** Free space the install needs: the 2 GB archive plus what it unpacks to (about 6 GB), with room to spare. */
 export const NEEDED_BYTES = 8 * 1024 ** 3;

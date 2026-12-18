@@ -25,8 +25,10 @@
  * only: the film and its exports are as they are.
  */
 
+import { MonitorGraph } from './monitor-graph.ts';
+import { monitorId, monitorPlan, type MonitorChain } from './monitor.ts';
 import { SPEED_MAX, SPEED_MIN } from '../lib/playback-speed.ts';
-import { MEDIA_RATE_MAX, MEDIA_RATE_MIN, clipSpan, fadeKnots, filmAt, mediaPlays, sourceAt, volumeAt } from '../../../../src/film-doc.mjs';
+import { MEDIA_RATE_MAX, MEDIA_RATE_MIN, clipSpan, fadeKnots, filmAt, mediaPlays, panAt, sourceAt, volumeAt } from '../../../../src/film-doc.mjs';
 import { easeFraction } from '../../../../src/volume-curve.mjs';
 import type { ClipTimeRemap } from '../../../../src/time-remap.mjs';
 import type { FilmAudioFx } from '../../../../src/film-doc.d.mts';
@@ -74,6 +76,12 @@ export type Sound = {
    * mix uses; its gain and the fade's multiply, as one gain node each.
    */
   volumeCurve?: { at: number; gainDb: number; interp?: 'hold' | 'linear' | 'easeIn' | 'easeOut' | 'easeInOut' }[];
+  /**
+   * Its own pan over the source, −1…1, on the volume curve's clock (`at` source seconds after `from`). When present it
+   * stands in for the constant `panner` (which stays as the base a deleted curve falls back to), equal power, read by the
+   * same `panAt` the mix's filter uses; the panner node follows it as straight ramps.
+   */
+  panCurve?: { at: number; value: number; interp?: 'hold' | 'linear' | 'easeIn' | 'easeOut' | 'easeInOut' }[];
   /* a time remap whose audio follows it (film-doc's timeRemap): the sound is heard along that curve, not the speed's
      straight line. `timeRemapOffset` / `timeRemapLength` crop the curve's output clock (a nested film's part of it). */
   timeRemap?: ClipTimeRemap;
@@ -199,6 +207,27 @@ export function volumeSteps(s: Sound, local: number): VolumeStep[] {
   return steps;
 }
 
+/** One pan step on the film's clock: the local second, the pan there, and the rule of the segment leaving it. */
+export type PanStep = [number, number] | [number, number, CurveInterp];
+
+/**
+ * A sound's pan as its panCurve has it, on the film's clock: where it is at `local` seconds into the sound, then each
+ * point after it, each as [local seconds, pan, interp?] — `volumeSteps`' reading of the same clock, with the pan
+ * position instead of the gain. Empty without a curve, so the constant panner alone.
+ */
+export function panSteps(s: Sound, local: number): PanStep[] {
+  const curve = s.panCurve;
+  if (!Array.isArray(curve) || curve.length < 2) return [];
+  const span = soundSpan(s);
+  const shift = remapOf(s) ? remapOffset(s) : 0;
+  const steps: PanStep[] = [[local, panAt(curve, sourceAt(span, local + shift, { src: s.src }, s.to))]];
+  for (const [index, point] of curve.entries()) {
+    const u = filmAt(span, s.from + point.at) - shift;
+    if (u > local + 1e-6) steps.push([u, panAt(curve, s.from + point.at), curve[index - 1]?.interp]);
+  }
+  return steps;
+}
+
 export type CurveAudioInput = {
   sampleRate: number; duration: number; numberOfChannels: number;
   getChannelData: (channel: number) => Float32Array;
@@ -242,9 +271,11 @@ export function curveAudio(s: Sound, input: CurveAudioInput): { sampleRate: numb
   return { sampleRate, length, channels };
 }
 
-/** The balance a sound's panner sets, −1…1; a `pan` mode is applied by the stereo panner instead (see panOf). */
+/** The balance a sound's panner sets, −1…1; a `pan` mode is applied by the stereo panner instead (see panOf), and a pan
+ *  curve stands in for the whole panner (see panSteps). */
 function balanceOf(s: Sound): number {
   if (s.panner?.mode === 'pan') return 0;
+  if (Array.isArray(s.panCurve) && s.panCurve.length >= 2) return 0;
   const b = s.panner?.balance;
   return typeof b === 'number' && Number.isFinite(b) ? Math.max(-1, Math.min(1, b)) : 0;
 }
@@ -319,23 +350,31 @@ export function soundsDue(sounds: readonly Sound[], from: number, until: number,
  * A file's sound from the film's origin: its bytes to decode, 'stream' when it is too long to decode (LONG_SOUND: its
  * bytes are left unread, a media element streams it), null when there is no sound in it (204).
  */
-async function soundOf(url: string, decodeLong = false): Promise<ArrayBuffer | 'stream' | null> {
+async function soundOf(url: string, decodeLong: boolean, reserve: (seconds:number) => boolean): Promise<ArrayBuffer | 'stream' | null> {
   const r = await fetch(url);
   if (r.status === 204) return null;
   if (!r.ok) throw new Error(String(r.status));
   const told = r.headers.get(SOUND_LENGTH);
-  if (decodeLong || decodes(told == null ? null : Number(told))) return r.arrayBuffer();
+  const seconds = Number(told);
+  if (decodeLong || (decodes(seconds) && reserve(seconds))) return r.arrayBuffer();
   void r.body?.cancel().catch(() => {});
   return 'stream';
 }
 
+// Estimated stereo PCM bytes. Unknown durations are accounted after decode.
+export function decodeBudget(deviceGb?:number) {
+  return Math.min(1024,Math.max(256,(deviceGb || 4)*128))*1024*1024;
+}
+
 export class Player {
+  private readonly decodeLimit = decodeBudget((globalThis.navigator as {deviceMemory?:number}|undefined)?.deviceMemory);
+  private decodedBytes = 0;
   private ctx: AudioContext | null = null;
   /**
    * each file's decoded sound, and the version of the file it was decoded from (undefined: not known then); 'stream'
    * for one too long to decode (LONG_SOUND), played by a media element
    */
-  private buffers = new Map<string, { version: number | undefined; buffer: Promise<AudioBuffer | 'stream' | null> }>();
+  private buffers = new Map<string, { version: number | undefined; buffer: Promise<AudioBuffer | 'stream' | null>; bytes:number; required:boolean }>();
   private curves = new WeakMap<AudioBuffer, Map<string, AudioBuffer>>();
   private origin = '';
   private versionOf: (src: string) => number | undefined = () => undefined;
@@ -376,7 +415,17 @@ export class Player {
   onAnchor: ((a: Anchor) => void) | null = null;
 
   /** The film's sounds, fetched from `origin` (the film's origin) and decoded once each (once per version). */
-  load(origin: string, sounds: Sound[], duration: number) {
+  private soundFolder = '/';
+  load(origin: string, sounds: Sound[], duration: number, folder = '/') {
+    this.soundFolder = folder;
+    if (this.origin !== origin) { this.buffers.clear(); this.decodedBytes = 0; }
+    const active = new Set(sounds.map(s => s.src));
+    for (const [src,entry] of this.buffers) if (!active.has(src)) {
+      this.decodedBytes -= entry.bytes;
+      this.buffers.delete(src);
+    }
+    const channels = new Set(sounds.map(s => monitorId(s.src,this.soundFolder)));
+    this.monitorGraph?.retain(channels);
     this.origin = origin;
     this.sounds = sounds;
     this.duration = duration;
@@ -402,21 +451,46 @@ export class Player {
     const ctx = this.context();
     let fetched = false;
     const t = this.time();
+    // A time-remapped clip must have decoded samples even when another clip uses the same file.
+    const required = new Set(this.sounds.filter(s => s.speedCurve?.length || remapOf(s)).map(s => s.src));
     for (const s of [...this.sounds].filter((x) => x.speed === 1 || x.speedCurve != null || remapOf(x)).sort((a, b) => awayFrom(a, t) - awayFrom(b, t))) {
       const version = this.versionOf(s.src);
       const had = this.buffers.get(s.src);
       /* a version not known on one side is taken as the same: the file was not seen to change */
-      if (had && (had.version === version || had.version === undefined || version === undefined)) {
+      const force = required.has(s.src);
+      if (had && (!force || had.required) && (had.version === version || had.version === undefined || version === undefined)) {
         had.version ??= version;
         continue;
       }
       const url = this.soundUrl(s.src);
-      const buffer = (async (): Promise<AudioBuffer | 'stream' | null> => {
+      if (had) this.decodedBytes -= had.bytes;
+      let buffer!: Promise<AudioBuffer | 'stream' | null>;
+      buffer = (async (): Promise<AudioBuffer | 'stream' | null> => {
         const done = await this.slot(s.src);
-        const got = await soundOf(url, s.speedCurve != null || remapOf(s) != null).finally(done);
-        return got instanceof ArrayBuffer ? ctx.decodeAudioData(got) : got;
+        try {
+          if (this.buffers.get(s.src)?.buffer !== buffer) return null;
+          const got = await soundOf(url, force, seconds => {
+            const entry = this.buffers.get(s.src);
+            if (entry?.buffer !== buffer) return false;
+            if (!(seconds > 0 && Number.isFinite(seconds))) return true;
+            const estimate = Math.ceil(seconds*ctx.sampleRate)*8;
+            if (this.decodedBytes + estimate > this.decodeLimit) return false;
+            this.decodedBytes += estimate;
+            entry.bytes = estimate;
+            return true;
+          });
+          if (this.buffers.get(s.src)?.buffer !== buffer) return null;
+          return got instanceof ArrayBuffer ? await ctx.decodeAudioData(got) : got;
+        } finally { done(); }
       })().catch(() => null);
-      this.buffers.set(s.src, { version, buffer });
+      this.buffers.set(s.src, { version, buffer, bytes:0, required:force });
+      void buffer.then(result => {
+        const entry = this.buffers.get(s.src);
+        if (entry?.buffer !== buffer) return;
+        const bytes = result && result !== 'stream' ? result.length*result.numberOfChannels*4 : 0;
+        this.decodedBytes += bytes - entry.bytes;
+        entry.bytes = bytes;
+      });
       fetched = true;
     }
     return fetched;
@@ -447,7 +521,9 @@ export class Player {
   private next() {
     if (!this.queued.length || this.fetching >= FETCHES) return;
     const t = this.time();
-    const away = (src: string) => Math.min(...this.sounds.filter((s) => s.src === src).map((s) => awayFrom(s, t)));
+    const distances = new Map<string,number>();
+    for (const s of this.sounds) distances.set(s.src,Math.min(distances.get(s.src) ?? Infinity,awayFrom(s,t)));
+    const away = (src: string) => distances.get(src) ?? Infinity;
     let best = 0;
     for (let i = 1; i < this.queued.length; i++) if (away(this.queued[i].src) < away(this.queued[best].src)) best = i;
     const [pick] = this.queued.splice(best, 1);
@@ -515,6 +591,18 @@ export class Player {
   /** Try to start the sound again (a click or key on the page lets a browser that refused it before). */
   wake() {
     if (this.ctx && this.ctx.state !== 'running') void this.ctx.resume().catch(() => {});
+  }
+
+  private monitor = monitorPlan(null);
+  private monitorGraph?: MonitorGraph;
+
+  setMonitor(chain: MonitorChain | null) {
+    this.monitor = monitorPlan(chain);
+    this.monitorGraph?.sync(this.monitor,this.time()*1000);
+  }
+
+  updateMonitor(ms:number) {
+    this.monitorGraph?.tick(ms);
   }
 
   setVolume(v: number) {
@@ -682,7 +770,7 @@ export class Player {
       const made: AudioNode[] = [];
       const gain = this.fades(s, localStart, localWhen, ctxAt, made);
       this.audioStage(s, source, made).connect(gain);
-      this.channelStage(s, gain, made);
+      this.channelStage(s, gain, made, { startFilm: localStart, when: localWhen, ctxAt });
       source.start(localWhen, offset, rendered ? part.endFilm - localStart : (part.endFilm - localStart) * part.speed);
       source.onended = () => {
         const i = this.playingNodes.indexOf(source);
@@ -740,9 +828,11 @@ export class Player {
    * straight to the mix, exactly as before. Nodes made here are handed back in `made`, so the caller can let go of them
    * with the voice.
    */
-  private channelStage(s: Sound, input: AudioNode, made: AudioNode[]): void {
+  private channelStage(s: Sound, input: AudioNode, made: AudioNode[], timing?: { startFilm: number; when: number; ctxAt: (filmT: number) => number }): void {
     const ctx = this.context();
-    const mix = this.mix ?? ctx.destination;
+    const ms = this.time()*1000;
+    this.monitorGraph ??= new MonitorGraph(ctx,this.mix!,this.monitor,ms);
+    const mix = this.monitorGraph.input(monitorId(s.src,this.soundFolder),ms);
     const [left, right] = sideGainsOf(s);
     let tail: AudioNode = input;
     if (left !== 1 || right !== 1) {
@@ -770,13 +860,39 @@ export class Player {
       tail = merge;
       made.push(up, split, leftGain, rightGain, merge);
     }
-    const pan = panOf(s);
-    if (pan !== 0) {
+    const steps = timing ? panSteps(s, timing.startFilm - s.at) : [];
+    if (steps.length && timing) {
+      /* a pan curve drives the panner itself: the same node the constant panner uses, its position now a curve of
+         straight ramps (a pan is linear in the node's unit — no exponential chords needed, an ease is drawn as chords) */
       const panner = ctx.createStereoPanner();
-      panner.pan.value = pan;
+      const limit = (v: number): number => Math.max(-1, Math.min(1, v));
+      const at0 = Math.max(timing.when, ctx.currentTime);
+      panner.pan.setValueAtTime(limit(steps[0][1]), at0);
+      for (const [index, step] of steps.slice(1).entries()) {
+        const [u, value, interp] = step;
+        const at = Math.max(at0, timing.ctxAt(s.at + u));
+        const before = steps[index]!;
+        if (interp === 'hold') panner.pan.setValueAtTime(limit(value), at);
+        else if (interp === 'easeIn' || interp === 'easeOut' || interp === 'easeInOut') {
+          const fromAt = Math.max(at0, timing.ctxAt(s.at + before[0]));
+          for (let k = 1; k <= EASE_CHORDS; k += 1) {
+            const frac = easeFraction(interp, k / EASE_CHORDS);
+            panner.pan.linearRampToValueAtTime(limit(before[1] + (value - before[1]) * frac), fromAt + (at - fromAt) * (k / EASE_CHORDS));
+          }
+        } else panner.pan.linearRampToValueAtTime(limit(value), at);
+      }
       tail.connect(panner);
       tail = panner;
       made.push(panner);
+    } else {
+      const pan = panOf(s);
+      if (pan !== 0) {
+        const panner = ctx.createStereoPanner();
+        panner.pan.value = pan;
+        tail.connect(panner);
+        tail = panner;
+        made.push(panner);
+      }
     }
     tail.connect(mix);
   }
@@ -858,7 +974,7 @@ export class Player {
     const made: AudioNode[] = [];
     const gain = this.fades(s, startFilm, when, ctxAt, made);
     this.audioStage(s, source, made).connect(gain);
-    this.channelStage(s, gain, made);
+    this.channelStage(s, gain, made, { startFilm, when, ctxAt });
     const voice: Voice = { el, source, gain, extra: made, sound: s, settled: 0, timer: 0 };
     /* started once its file is ready, where the film is then (a file not ready in time joins late, in step). Ready
        now, or on whichever of its events comes first; never twice; let go of with the voice (dropVoice) */
@@ -978,6 +1094,10 @@ export class Player {
   close() {
     this.pause();
     void this.ctx?.close();
+    this.monitorGraph?.close();
+    this.monitorGraph=undefined;
+    this.buffers.clear();
+    this.decodedBytes = 0;
     this.ctx = null;
     this.master = null;
     this.mix = null;

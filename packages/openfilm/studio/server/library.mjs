@@ -77,6 +77,20 @@ const modelFallbackHosts = () => (process.env.OPENFILM_LIBRARY_FALLBACK_URL || '
 const NO_WEIGHT_SOURCE = 'no weight source is configured: set OPENFILM_LIBRARY_URL (the library host) or '
   + 'OPENFILM_LIBRARY_FALLBACK_URL (the fallback for the weights under models/)';
 
+/**
+ * 权重的内置取源（2026-12-18）：`models/whisper-…` 是 transformers.js 的 ONNX 版 Whisper，文件与
+ * onnx-community 的仓库一一对应（config.json、onnx/encoder_model_quantized.onnx…），所以按仓库名从国内镜像
+ * hf-mirror.com 取。为什么不直连 huggingface.co：这台机器上直连超时（见 local-image-download.mjs 的同一结论），
+ * 而 hf-mirror 实测可达、布局一致、sha256 与清单一致（下完仍按清单校验，不一致就不用）。
+ * 只映射这几个 ONNX 模型：运行时文件（onnxruntime-web、transformers.js）随包分发，库里没有的不猜地址。
+ */
+const HF_MIRROR = 'https://hf-mirror.com';
+/** @param {string} rel @returns {string | null} */
+export const mirroredWeight = (rel) => {
+  const m = /^models\/(whisper-[a-z0-9.-]+)\/(.+)$/.exec(rel);
+  return m ? `${HF_MIRROR}/onnx-community/${m[1]}/resolve/main/${m[2]}` : null;
+};
+
 /** Where the fetched ones are kept. */
 export const libraryCache = () => process.env.OPENFILM_LIBRARY_CACHE || join(sharedHome(), 'library');
 
@@ -559,7 +573,12 @@ async function downloadFile(/** @type {string} */ rel, /** @type {{ bytes?: numb
   const path = rel.split('/').map(encodeURIComponent).join('/');
   const urls = libraryHosts().map((host) => `${host}/${path}`);
   const weights = rel.startsWith('models/');
-  if (weights) urls.push(...modelFallbackHosts().map((host) => `${host}/${path}`));
+  if (weights) {
+    urls.push(...modelFallbackHosts().map((host) => `${host}/${path}`));
+    /* 然后才是内置的镜像源：自有源都在前面，镜像兜底，最后仍按清单的 bytes/sha256 验 */
+    const mirrored = mirroredWeight(rel);
+    if (mirrored) urls.push(mirrored);
+  }
   /* 没地方可问：说清该配什么，而不是去试一个地址、再把它回的 404 当成结果 */
   if (!urls.length) throw new Error(weights ? NO_WEIGHT_SOURCE : `no source to download ${rel} from: set OPENFILM_LIBRARY_URL`);
   await downloadTo(at, urls, check, options);

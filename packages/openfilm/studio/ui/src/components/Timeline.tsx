@@ -11,6 +11,7 @@
  * a clip put down covers what is there, unless the edit is a ripple or an insert, which moves what follows on every
  * unlocked track.
  */
+import { indexLane } from '@/lib/lane-index';
 import React from 'react';
 import { flushSync } from 'react-dom';
 import { compoundFolder } from '../../../server/compound.mjs';
@@ -53,6 +54,7 @@ import {
   Waves,
   Layers,
   ChevronLeft,
+  ChevronRight,
   Link2,
   Link2Off,
   SeparatorVertical,
@@ -63,8 +65,15 @@ import {
   Blend,
   Plus,
   SlidersHorizontal,
+  MoreHorizontal,
+  AudioWaveform,
+  AudioLines,
+  ScanEye,
 } from 'lucide-react';
 import { useLanguage, useT } from '@/i18n';
+import { overlayOf, screencastOf } from '@/lib/screencast-store';
+import { zoomKeys } from '../../../../src/screencast.mjs';
+import { writeMotion } from '../../../../src/clip-motion.mjs';
 import {
   acceptsEffectDrag, acceptsTransitionDrag, canAddEffectTo, clearEffectDrag, clearTransitionDrag, peekEffectDrag,
   readEffectDrag, readTransitionDrag,
@@ -80,7 +89,8 @@ import type { ClipEdit } from '@/lib/film-clip-edits';
 import { laneOfBlock, pasteLane, trackByLane } from '@/lib/timeline-clipboard';
 import { filmSrcIsLibrary, filmSrcIsStill, parseFilmDocLoc } from '@/lib/film';
 import { brushResourceOf, brushStroke } from '@/lib/brush-tool';
-import type { ChannelClip, KeyframeChannel } from '@/lib/keyframe-model';
+import { channelValueAt, type ChannelClip, type KeyframeChannel } from '@/lib/keyframe-model';
+import { insertPenPoint, penSecondsAtFilmMs } from '@/lib/pen-curve';
 import {
   assetDropPreview,
   assetDropSpot,
@@ -100,6 +110,7 @@ import {
   RESOURCE_DRAG_TYPE,
   type ResourceDragItem,
 } from '@/lib/resource-drag';
+import { onCarriedDrop } from '@/lib/carried-drop';
 import {
   DRAG_THRESHOLD_PX,
   marqueeHits,
@@ -156,7 +167,7 @@ import { STUDIO_REF_TYPE, type StudioRef } from '@/lib/host';
 import { orderedRange, rangeLabel, type FilmRange } from '@/lib/studio-refs';
 import { draftNumbersOf, sameClip, type ChatPoint, type DraftMarks } from '@/lib/chat-marks';
 import { formatRulerLabel, formatTimecode, frameAt, frameMs, secondFrames, snapToFrame, stepFrames, useTimecodeFps } from '@/lib/timecode';
-import { planNudge, planOverwriteDown, sideTargets, splitAllTargets, splitTargets } from '@/lib/timeline-nav';
+import { planFrameTrim, planNudge, planOverwriteDown, sideTargets, splitAllTargets, splitTargets } from '@/lib/timeline-nav';
 import {
   VIEW_SPAN_EMPTY_MS,
   VIEW_SPAN_MIN_MS,
@@ -203,10 +214,10 @@ import type { PlaybackClock } from './LiveTime';
 import { inHostPanel, isTypingTarget } from './typing-target';
 import { Popover } from './Popover';
 import { ClipDisc } from './clip-disc/ClipDisc';
-import { KeyframeTrack } from './KeyframeTrack';
 import { ClipCurveOverlay } from './ClipCurveOverlay';
 import { CrossfadeOverlay } from './CrossfadeOverlay';
-import { CURVE_EDIT_TRACK_H, clipCurveChannel } from '@/lib/clip-curve';
+import { withDeclarations } from '@/lib/clip-look';
+import { clipCurveChannel } from '@/lib/clip-curve';
 import { bandFadeEdits, bandMsAt, draggedTensions, menuTensions, rampCurveEdits, rampFadeEdits, rampMsAt, shiftCrossfadeEdits, type RampEdge, type RampTensions, type TrackCrossfade } from '@/lib/crossfade-view';
 import { volumeCurveEdit } from '@/lib/volume-curve-overlay';
 import { MarkerGlyph } from './TimelineMarkers';
@@ -216,18 +227,23 @@ import { clipAtPoint, markReplaceTarget } from './replace-drop';
 import { Tooltip } from './Tooltip';
 import { Toast, useToast } from './Toast';
 import { useBlockDrag, type GestureTip } from './useBlockDrag';
-import { defaultFadeEdits, fadeEdits, fadeFromPointer, fadeHandleX, fadeOp, type FadeEdge, type FadeMs } from '@/lib/clip-fade';
+import { defaultFadeEdits, fadeEdits, fadeFromPointer, fadeDotX, fadeOp, type FadeEdge, type FadeMs } from '@/lib/clip-fade';
 import { waveWindowMs } from '@/lib/wave-window';
 import { canChangeSpeed, roundSpeed } from '@/lib/clip-speed';
-import { canDetachAudio, hasSoundToDetach, hasVolume, volumeAfterDb, volumeAtLineY, volumeEdit, volumeGroupEdits, volumeLineY, volumeOf, volumeText } from '@/lib/clip-volume';
-import { volumeToDb } from '@/lib/loudness';
+import { canDetachAudio, hasSoundToDetach, hasVolume, volumeAfterDb, volumeEdit, volumeGroupEdits, volumeOf, volumeText } from '@/lib/clip-volume';
+import { dbToVolume, volumeToDb } from '@/lib/loudness';
+import { LONG_PRESS_MS, muteBrushOf, strokeOf, type RightStroke } from '@/lib/right-stroke';
+import type { GainCurvePoint } from '@/lib/clip-gain-command';
+import { shiftCurve } from '@/lib/clip-gain-command';
 import { speedText } from '@/lib/playback-speed';
 import { isFilterLayer, isLibraryEffect, isLibrarySticker, libraryItemOfClip, nameOf, useLibraryIndex } from '@/lib/library';
 import { CategoryIcon } from './library/icons';
 import { cutNear, TRANSFORM_KINDS, transitionSpan, type CutRef, type FilmTransition, type TransitionAsk, type TransitionKind } from '@/lib/transitions';
 import { discOpens, emptySpaceIntent, gestureModsOf, gestureOnPress } from '@/lib/gesture-intent';
-import type { ClipCommandDeps } from '@/lib/clip-commands';
+import { clipCommands, type ClipCommandContext, type ClipCommandDeps } from '@/lib/clip-commands';
 import { useAudioNodeToolbar, runToolbarAction } from '@/lib/audio-node/audio-toolbar-store.ts';
+import { resolveVideoSfxRange, type VideoSfxFacts } from '@/lib/audio-node/video-sfx-range.ts';
+import type { VideoSfxAnchor } from '@/lib/audio-node/video-sfx-panel-store.ts';
 import { useSeedAudioPanel } from '@/lib/audio-node/seed-audio-panel-store.ts';
 import { parseAudioMeta } from '@/lib/audio-node/audio-node-meta.ts';
 import type { ToolbarContext } from '@/lib/audio-node/audio-node-actions.ts';
@@ -252,7 +268,7 @@ const PLAYHEAD_BLEED = 8;
 const RIPPLE_WAIT_MS = 1000;
 /** Within this many pixels either side of the playhead line, a press in the track area grabs the playhead. */
 const PLAYHEAD_GRAB_PX = 4;
-/** A right press dragged this far (either way) pans the track area instead of opening a menu. */
+/** A middle press dragged this far (either way) pans the track area; a right press this far is a drag, not a hold. */
 const PAN_THRESHOLD_PX = 4;
 /** Two clicks on the same audio clip within this are one double-click (SPEC §1). */
 const AUDIO_DOUBLE_CLICK_MS = 250;
@@ -803,6 +819,8 @@ export interface TimelineProps {
   onDuplicate?: (blocks: readonly TimelineBlock[]) => Promise<string | null>;
   /** The project cannot be written right now (an agent is writing it): ⌘/Ctrl-click selects, no disc opens. */
   editsLocked?: boolean;
+  /** 录屏的镜头跟随（缩放段）按这个尺寸换算平移：片段的绘制尺寸，默认就是片子的舞台。 */
+  stage?: { w: number; h: number } | null;
   /** The disc's Picture sector: the clip selected and its picture/transform section open in the inspector. */
   onOpenClipSettings?: (block: TimelineBlock) => void;
   /** The disc's Subtitle sector: transcribe the clip's own sound (the app asks the server and owns the cancel). */
@@ -836,6 +854,8 @@ export interface TimelineProps {
   onRemoveMany?: (blocks: readonly TimelineBlock[]) => Promise<string | null>;
   /** Write a track toggle or reorder back to film.html. Null = done; a sentence = shown to the user. */
   onEditBlocks?: (edits: ClipEdit[]) => Promise<string | null>;
+  /** AI-00: lower the picked clips' material gain by 3 dB through the one shared command (lib/clip-gain-command). */
+  onLowerGain3?: (blocks: readonly TimelineBlock[]) => void;
   /**
    * Write an edit planned here (lib/timeline-edit: a drag, a trim, a ripple, a link) as film.html's operations by
    * clip id, in one write and one undo step; `label` names it in the edit history. Without it clips can be selected
@@ -921,6 +941,12 @@ export interface TimelineProps {
    */
   onDropAsset?: (file: ResourceDragItem, target: AssetDropTarget, atMs: number, hit?: AssetLaneHit | null, edit?: EditMode) => Promise<string | null>;
   /**
+   * A drop that came from another window (V3.5 C2: the library in the window of its own hands what it carries to
+   * the window that owns the film). The browser's own drag does not cross windows, so the payload comes through
+   * the app and lands by the same rule as any other drop.
+   */
+  onDropCarried?: (file: ResourceDragItem, clientX: number, clientY: number) => boolean;
+  /**
    * What the placement plan says a drop will do, for the band shown while dragging (M2-2): the track it lands on or
    * the new one it opens, insert / overwrite / place, and how many clips it pushes or replaces. The drop itself asks
    * for the same plan. Null: no band.
@@ -967,11 +993,22 @@ export interface TimelineProps {
    * The toolbar's smart cut (方案一 C28): where a clip can be cut by what is seen or heard in it.
    * The button opens the panel; the panel does the work (components/ai/SmartCutPanel).
    */
+  analysisSource?: { projectId: string; folder: string };
   smartCut?: { onOpen: () => void; disabled?: boolean };
   /** The toolbar's record button (components/RecordButton): sound from the microphone, put on at the playhead. */
   recorder?: Pick<RecordButtonProps, 'now' | 'onSave'>;
   /** A button beside the record button: the mixer console, floating over the film (the audio page's). */
   onOpenMixer?: () => void;
+  /**
+   * 「AI 音效」：工具条上的入口（V3.6 D2）。范围在这里算（入出点 → 选中的画面 → 播放头所在看得见的
+   * 画面，时间轴才知道这三样），面板只照着画。按钮自己在文档上的位置也一起给过去，面板画在它旁边。
+   */
+  onVideoSfx?: (facts: VideoSfxFacts & { anchor: VideoSfxAnchor }) => void;
+  /**
+   * 「AI 音频生成」：工具条上的入口（2026-12-17）。SeedAudio 的面板只有一个（ProjectView 那一处），这里
+   * 只是把它叫出来；在此之前时间轴上只有「双击音频片段」这个不写在界面上的手势，等于没有入口。
+   */
+  onSeedAudio?: () => void;
   /** The ruler's own right-click menu, at a moment (film ms): adding a marker there. */
   rulerMenu?: (atMs: number) => ContextMenuEntry[];
   /** Drawn on each row, over its clips (the clips' markers). */
@@ -993,6 +1030,9 @@ export interface TimelineProps {
   /** Which side of its fade each clip's author set (film-doc's `manual`, per handle): a drag keeps the other side as it
    *  was, and the side it dragged becomes the author's (a drag to 0 writes `[0, 0]`, not a fade taken back). */
   fadeManuals?: ReadonlyMap<string, readonly [boolean, boolean]>;
+  /** Each clip's authored fade tension `[in, out]` (−1…1; lib/clip-fade authoredCurveOf): the strip menu's fade-curve
+   *  rows keep the side they do not set. */
+  fadeCurves?: ReadonlyMap<string, readonly [number, number]>;
   /** The transitions the fades make (lib/transitions findTransitions): a mark over each, picked, resized, deleted. */
   transitions?: readonly FilmTransition[];
   /**
@@ -1036,6 +1076,7 @@ export interface TimelineCommands {
   /** ⌘X: copy the selected clips, then delete them (as ⌫ does: with the magnet the main track closes up). */
   cut: () => void;
   /** ⌥← / ⌥→: move the selected clips `frames` frames, stopping against a clip in the way. */
+  trimFrame: (edge: 'start' | 'end', frames: -1 | 1) => void;
   nudge: (frames: number) => void;
   overwriteTrackDown: () => void;
   /** ⇧Z: the whole film in view. */
@@ -1260,7 +1301,9 @@ export const Timeline = React.memo(function Timeline({
   onRemove,
   onRemoveMany,
   onEditBlocks,
+  onLowerGain3,
   onEditOps,
+  stage,
   onAddCaption,
   links,
   commandsRef,
@@ -1276,6 +1319,7 @@ export const Timeline = React.memo(function Timeline({
   onPaste,
   onExportBlock,
   onDropAsset,
+  onDropCarried,
   placementPreviewFor,
   onApplyDrop,
   onDropFiles,
@@ -1298,9 +1342,12 @@ export const Timeline = React.memo(function Timeline({
   solo,
   markerLane,
   onAddMarker,
+  analysisSource,
   smartCut,
   recorder,
   onOpenMixer,
+  onVideoSfx,
+  onSeedAudio,
   rulerMenu,
   trackOverlay,
   snapPointsMs,
@@ -1309,6 +1356,7 @@ export const Timeline = React.memo(function Timeline({
   dropInto,
   fades,
   fadeManuals,
+  fadeCurves,
   transitions,
   crossfades,
   onTransition,
@@ -1333,6 +1381,10 @@ export const Timeline = React.memo(function Timeline({
   const curveOwnerId = curveOwnerRef.current && selected.includes(curveOwnerRef.current)
     ? curveOwnerRef.current
     : selected[selected.length - 1] ?? null;
+  /* A clip's static value while its line is in hand, before it is let go: the clip is drawn as the line in hand says
+     (the waveform as loud as the volume it is being dragged to), as it was when the timeline had its own volume line.
+     The overlay clears it when the drag ends, is cancelled, or the curve changes. */
+  const [curvePreview, setCurvePreview] = React.useState<{ blockId: string; key: string; value: number } | null>(null);
   /* Audio page: rows are read for sound — sound tracks rise, pictures and captions give way. Display-only heights
      (the film's own track heights are untouched): every row, drag and drop reads the same list. */
   const tracks = React.useMemo(() => {
@@ -1341,18 +1393,8 @@ export const Timeline = React.memo(function Timeline({
       const own = track.height ?? ownTrackHeight(track);
       return { ...track, height: track.kind === 'audio' ? Math.max(own, 84) : Math.min(own, 34) };
     }) : tracksIn;
-    /* A selected clip on a short row is drawn at the height that shows its keyframes, for the view only: the track's
-       own height in the film (lib/track-heights) is never written. */
-    if (!curveOwnerId) return base;
-    let changed = false;
-    const grown = base.map((track) => {
-      if (!track.blocks.some((block) => block.id === curveOwnerId && block.clipId && block.loc)) return track;
-      if (rowH(track) >= CURVE_EDIT_TRACK_H) return track;
-      changed = true;
-      return { ...track, height: CURVE_EDIT_TRACK_H };
-    });
-    return changed ? grown : base;
-  }, [tracksIn, audioFocus, curveOwnerId]);
+    return base;
+  }, [tracksIn, audioFocus]);
   /* "now" for event handlers is read from a ref: as a dependency it would rebuild callbacks twenty times a second
      while playing and defeat the memoized children */
   const timeMsRef = React.useRef(timeMs);
@@ -1414,6 +1456,10 @@ export const Timeline = React.memo(function Timeline({
   const scrollRef = React.useRef<HTMLDivElement | null>(null);
   const rootRef = React.useRef<HTMLDivElement | null>(null);
   const toolbarRef = React.useRef<HTMLDivElement | null>(null);
+  /** 「更多」按钮的位置：窄窗口里「AI 音效」从那儿开，面板就画在它旁边。 */
+  const moreAnchorRef = React.useRef<HTMLSpanElement | null>(null);
+  /** 「AI 音效」按钮的位置：面板画在它旁边。 */
+  const videoSfxAnchorRef = React.useRef<HTMLSpanElement | null>(null);
   /* the head column and the ruler do not scroll themselves; the track area drives them (ruler horizontally, heads
      vertically), so clips and ticks never drift apart by a few pixels */
   const headShiftRef = React.useRef<HTMLDivElement | null>(null);
@@ -1438,6 +1484,7 @@ export const Timeline = React.memo(function Timeline({
   };
 
   const [zoom, setZoom] = React.useState(ZOOM_DEFAULT);
+  const [toolbarMoreOpen, setToolbarMoreOpen] = React.useState(false);
   /* the switches (the main-track magnet, snapping and linkage); kept on this machine */
   const prefs = useTimelinePrefs();
   const remapClipboard = useTimeRemapClipboard();
@@ -1648,27 +1695,32 @@ export const Timeline = React.memo(function Timeline({
     useSeedAudioPanel.getState().closePanel();
     useAudioNodeToolbar.getState().setVisible(false);
   }, []);
-  /** The audio clips that are picked: the toolbar belongs to these alone. */
+  /** The picked clips whose disc carries the audio-node's layers: audio clips, and video clips too (a video's disc
+      draws the same six sectors, so its layers hang off the same anchor and facts). */
   const audioPicked = React.useMemo(() => {
     const wanted = new Set(selected);
     const out: { block: TimelineBlock; track: TimelineTrack }[] = [];
     for (const track of tracks) {
       for (const block of track.blocks) {
-        if (wanted.has(block.id) && isAudioKind(block.kind)) out.push({ block, track });
+        /* audio kinds are the toolbar's own clips; a video rides along because its disc carries the same sectors */
+        if (wanted.has(block.id) && (isAudioKind(block.kind) || block.kind === 'video')) out.push({ block, track });
       }
     }
     return out;
   }, [tracks, selected]);
-  const audioIds = React.useMemo(() => audioPicked.map((one) => one.block.id), [audioPicked]);
-  /* the picked audio clips are who the disc's audio sectors and the toolbar's layers act on: a picture clip, or
-     an empty selection, takes the layers away. The bar itself is never raised any more — the selection only
-     keeps the clip measured and the popover's context */
+  // Inserting a caption track changes row-based block IDs, not the selected film clip.
+  const audioIds = React.useMemo(() => audioPicked.map(({block}) =>
+    JSON.stringify([analysisSource?.projectId, block.clipId ?? block.id])), [audioPicked, analysisSource?.projectId]);
+  /* the picked audio and video clips are who the disc's audio sectors and the toolbar's layers act on: a picture
+     page (MG), a caption cue, or an empty selection takes the layers away. The bar itself is never raised any
+     more — the selection only keeps the clip measured and the popover's context */
   React.useLayoutEffect(() => {
     const toolbar = useAudioNodeToolbar.getState();
+    // select resets layers only when the clip IDs actually change.
     toolbar.select(audioIds);
-    toolbar.setVisible(false);
+    if (toolbar.visible) toolbar.setVisible(false);
   }, [audioIds]);
-  /** The clip the toolbar floats over: the first picked audio clip. */
+  /** The clip the toolbar's layers float over: the first picked audio or video clip. */
   const audioAnchor = audioPicked[0] ?? null;
   /** Where the toolbar finds the clip in the document (the way the clip disc finds it). */
   const audioLookup = React.useMemo<AnchorLookup | null>(() => {
@@ -1710,7 +1762,7 @@ export const Timeline = React.memo(function Timeline({
     const block = audioAnchor?.block;
     if (!block) return null;
     return {
-      id: block.id,
+      id: block.clipId ?? block.id,
       seconds: Math.max(0, (block.endMs - block.startMs) / 1000),
       speed: block.speed ?? 1,
       startSec: block.startMs / 1000,
@@ -2659,8 +2711,8 @@ export const Timeline = React.memo(function Timeline({
   }, [playable, hasLanes, playheadGapPx, startScrub]);
 
   /**
-   * The hand tool pans the scroller with a left press: the same map gesture as a right drag, but it owns the press, so
-   * it neither seeks nor selects nor writes anything. The pointer is captured on `.tl-scroll`, not on a clip.
+   * The hand tool pans the scroller with a left press: the same map gesture as the middle button's, but it owns the
+   * press, so it neither seeks nor selects nor writes anything. The pointer is captured on `.tl-scroll`, not on a clip.
    */
   const startHandPan = React.useCallback((e: React.PointerEvent) => {
     if (e.button !== 0 || mode !== 'hand') return;
@@ -2701,13 +2753,14 @@ export const Timeline = React.memo(function Timeline({
   }, [mode]);
 
   /**
-   * A right press dragged in the track area pans it (a hand over a map): sideways the timeline's scrollLeft, up and
-   * down the rows' scrollTop. Under the 4 px threshold nothing pans, so a right click still opens its menu (clips,
-   * empty space, a track head); past it the menus stay shut until the button is let go (see pannedJustNow). It changes
-   * no selection and moves no clip: the press itself is ignored by them.
+   * A middle press dragged in the track area pans it (a hand over a map): sideways the timeline's scrollLeft, up and
+   * down the rows' scrollTop. The right button no longer pans — it belongs to the menus, and on empty space to the
+   * long-press brushes (see startRightStroke). The press calls preventDefault so the browser's own middle-button
+   * autoscroll never starts. Under the 4 px threshold nothing pans, so the press stays a press.
    */
   const startPan = React.useCallback((e: React.PointerEvent) => {
-    if (e.button !== 2) return;
+    if (e.button !== 1) return;
+    e.preventDefault();
     const el = scrollRef.current;
     if (!el) return;
     /* a press of its own: a pan before it cannot keep its menu shut */
@@ -3179,6 +3232,36 @@ export const Timeline = React.memo(function Timeline({
     markReplaceTarget(null);
   }, []);
 
+  /**
+   * A drop that came from another window (V3.5 C2: the library in the window of its own hands what it carries to
+   * the window that owns the film). The browser's own drag does not cross windows, so the same work is done here
+   * with the payload that came: the same landing, the same row, the same one undo.
+   */
+  const dropCarried = React.useCallback((item: ResourceDragItem, clientX: number, clientY: number) => {
+    const file = readResourceDragData({ getData: () => JSON.stringify(item) }) ?? item;
+    const landing = assetLanding(file, clientX, clientY, false);
+    if (!landing) return false;
+    const hit = laneHitAtY(clientY);
+    const edit = onEditOps ? dropModeAt(hit, false, file, dropMsAtClientX(clientX)) : undefined;
+    const spot = assetDropSpot(file, tracks, hit, landing.startMs, edit);
+    const target = assetDropTargetOf(spot, edit);
+    setDropBusy(true);
+    setDropError(null);
+    void onDropAsset?.(file, target, landing.startMs, hit, edit).then(
+      (err) => { setDropBusy(false); if (err) setDropError(err); },
+      () => { setDropBusy(false); },
+    );
+    return true;
+  }, [assetLanding, laneHitAtY, onDropAsset, tracks, onEditOps, dropModeAt, dropMsAtClientX]);
+
+  /** The payload from another window (V3.5 C2): the same landing as any other drop. */
+  const carriedDrop = React.useCallback((item: ResourceDragItem, clientX: number, clientY: number): boolean => {
+    if (onDropCarried) return onDropCarried(item, clientX, clientY);
+    return dropCarried(item, clientX, clientY);
+  }, [onDropCarried, dropCarried]);
+
+  React.useEffect(() => onCarriedDrop((drop) => { carriedDrop(drop.item, drop.clientX, drop.clientY); }), [carriedDrop]);
+
   const onAssetDrop = React.useCallback((e: React.DragEvent) => {
     if (!acceptAssetDrag(e)) return;
     e.preventDefault();
@@ -3304,9 +3387,23 @@ export const Timeline = React.memo(function Timeline({
   }
   | null>(null);
   const closeMenu = React.useCallback(() => setMenu(null), []);
+  /**
+   * The clip's top-left menu (FL Studio's audio clip menu): opened by a left press of the icon in the name strip, at the
+   * icon's lower corner. A left press anywhere else on the clip still selects and moves it; the full clip menu is a
+   * right press on that icon too, and the automation slot is chosen there rather than on the clip's body.
+   */
+  const [stripMenu, setStripMenu] = React.useState<{ x: number; y: number; block: TimelineBlock } | null>(null);
+  /* The right press's long-press brushes (lib/right-stroke decides which one and when): the chip says what the hand is
+     about to do, and the lit set is what it has already crossed, so a release can write one edit. */
+  const [rightStroke, setRightStroke] = React.useState<{ kind: RightStroke; x: number; y: number } | null>(null);
+  const [strokeLit, setStrokeLit] = React.useState<readonly string[]>([]);
+  /** When the last short right press on empty space let go — the double window's anchor. */
+  const rightShortAt = React.useRef(0);
+  /** What a mute took away, so the same brush can give it back (a clip keeps its own level, not just "0 dB"). */
+  const muteMemory = React.useRef(new Map<string, { volume: number | null; curve: GainCurvePoint[] | null }>());
 
-  /* A right press dragged side to side or up and down pans the track area (see startPan). The browser sends its
-     contextmenu on release there, so the menus ask first whether the gesture was a pan and stay shut if it was. */
+  /* A right press dragged in the track area used to pan it. Since the middle button pans, the right button is free:
+     a short press opens the place's menu, a long press on empty space turns into a brush (see startRightStroke). */
   const panEndedAt = React.useRef(0);
   const pannedJustNow = React.useCallback((): boolean => {
     const at = panEndedAt.current;
@@ -3327,6 +3424,52 @@ export const Timeline = React.memo(function Timeline({
     curveOwnerRef.current = block.id;
     setMenu({ x: e.clientX, y: e.clientY, blocks: picked, lane: null, atMs: msAtClientX(e.clientX), clicked: block });
   }, [pannedJustNow, selected, tracks, setSelected, withLinked, msAtClientX]);
+
+  /** The strip icon pressed: this clip is picked (so its curve is the editable one) and the menu opens under the icon. */
+  const openStripMenu = React.useCallback((e: React.MouseEvent, block: TimelineBlock) => {
+    if (!block.clipId) return;
+    e.preventDefault();
+    e.stopPropagation();
+    setMenu(null);
+    setSelected([block.id]);
+    curveOwnerRef.current = block.id;
+    const box = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    setStripMenu({ x: box.left, y: box.bottom + 2, block });
+  }, [setSelected]);
+
+  /**
+   * A right press on a clip whose curve is not shown does nothing: what the clip is automated by is chosen in the strip
+   * menu (the ▶ at its top-left), so a stray right press on the body cannot open a second chooser there.
+   */
+  /**
+   * Right press on an active clip curve: put a keyframe on the shown channel at the pressed film time, at the value the
+   * channel plays there. Uses the same `insertPenPoint`/`onKeyframeEdit` path as the overlay's own gestures, so it is one
+   * undo step and needs no second document model. Returns false when there is no editable curve to write to.
+   */
+  const addKeyframeOnClip = React.useCallback((e: React.MouseEvent, block: TimelineBlock): boolean => {
+    if (mode === 'brush' || !onKeyframeEdit || !keyframeClipOf) return false;
+    const clipId = block.clipId;
+    const key = clipId ? prefs.clipCurveChannels[clipId] : null;
+    if (!clipId || !key) return false;
+    const row = tracks.find((tr) => tr.blocks.some((b) => b.id === block.id));
+    if (!row?.locked && !selected.includes(block.id)) setSelected([block.id]);
+    curveOwnerRef.current = block.id;
+    const clip = keyframeClipOf(block);
+    if (!clip) return false;
+    const durationSec = Math.max(0.001, (block.endMs - block.startMs) / 1000);
+    const view = clipCurveChannel(clip, keyframes, key, durationSec);
+    if (!view) return false;
+    const filmMs = msAtClientX(e.clientX);
+    const at = penSecondsAtFilmMs(block, clip, view.channel, filmMs);
+    const value = channelValueAt(view.channel, at, clip);
+    if (!Number.isFinite(value)) return false;
+    const next = insertPenPoint(view.channel, view.channel.points, at, value, durationSec, clip);
+    if (!next) return false;
+    e.preventDefault();
+    e.stopPropagation();
+    void onKeyframeEdit(block, { ...view.channel, points: next }, 'history.stepPenCurve');
+    return true;
+  }, [mode, onKeyframeEdit, keyframeClipOf, prefs, tracks, selected, setSelected, keyframes, msAtClientX, clipCurveChannel]);
 
   const openLaneMenu = React.useCallback((e: React.MouseEvent, lane: string | null) => {
     e.preventDefault();
@@ -3499,6 +3642,145 @@ export const Timeline = React.memo(function Timeline({
     if (!loc) return;
     void onEditBlocks([{ loc, prop, value: track[prop] ? null : true }]);
   }, [onEditOps, onEditBlocks]);
+
+  /**
+   * A right press held still on empty track space turns into a brush (lib/right-stroke decides which): the first press
+   * deletes the clips it is dragged over, the second press of a double mutes sounds and hides pictures' tracks. A short
+   * press changes nothing (its menu opens as before); a brush that ran keeps the menus shut on release.
+   */
+  const startRightStroke = React.useCallback((e: React.PointerEvent) => {
+    if (e.button !== 2 || mode !== 'select' || !playable) return;
+    if (!(e.target instanceof Element)) return;
+    /* clips and track heads keep their own menus: a brush starts on empty lane space only */
+    if (!e.target.closest('[data-lane-index], .tl-scroll') || e.target.closest('[data-block-id]')) return;
+    const kind = strokeOf(rightShortAt.current || null, performance.now());
+    const pointerId = e.pointerId;
+    const startX = e.clientX;
+    const startY = e.clientY;
+    const hit = new Set<string>();
+    let armed = false;
+    let timer = 0;
+    const swallow = (ev: Event): void => {
+      if (!armed) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+    };
+    const arm = (): void => {
+      if (armed) return;
+      armed = true;
+      document.body.style.cursor = kind === 'delete' ? 'cell' : 'alias';
+      document.body.style.userSelect = 'none';
+      setRightStroke({ kind, x: startX, y: startY });
+    };
+    timer = window.setTimeout(arm, LONG_PRESS_MS);
+    const move = (ev: PointerEvent): void => {
+      if (ev.pointerId !== pointerId) return;
+      if (!armed) {
+        /* a press that travels is not a hold: it is the browser's contextmenu turn (the menus stay as they were) */
+        if (Math.abs(ev.clientX - startX) > PAN_THRESHOLD_PX || Math.abs(ev.clientY - startY) > PAN_THRESHOLD_PX) {
+          window.clearTimeout(timer);
+        }
+        return;
+      }
+      setRightStroke({ kind, x: ev.clientX, y: ev.clientY });
+      const under = document.elementFromPoint(ev.clientX, ev.clientY);
+      const el = under instanceof Element ? under.closest<HTMLElement>('[data-block-id]') : null;
+      const id = el?.dataset.blockId;
+      if (!id || hit.has(id)) return;
+      hit.add(id);
+      setStrokeLit([...hit]);
+    };
+    const done = (): void => {
+      window.clearTimeout(timer);
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', done);
+      window.removeEventListener('pointercancel', done);
+      window.removeEventListener('blur', done);
+      document.body.style.cursor = '';
+      document.body.style.userSelect = '';
+      setRightStroke(null);
+      setStrokeLit([]);
+      if (!armed) {
+        rightShortAt.current = performance.now();
+        window.removeEventListener('contextmenu', swallow, true);
+        return;
+      }
+      /* the brush ran: the release's contextmenu must not open a menu on top of what it just did */
+      panEndedAt.current = performance.now();
+      window.setTimeout(() => window.removeEventListener('contextmenu', swallow, true), 600);
+      const blocks = allBlocks.filter((b) => hit.has(b.id));
+      const locked = blocks.filter((b) => tracks.find((tr) => tr.blocks.some((one) => one.id === b.id))?.locked);
+      if (locked.length) setNotice(t('timeline.trackLocked'));
+      if (kind === 'delete') {
+        const gone = blocks.filter((b) => !locked.includes(b));
+        if (!gone.length) return;
+        const run = onRemoveMany ? onRemoveMany(gone) : (async () => {
+          for (const one of gone) await onRemove?.(one);
+          return null;
+        })();
+        void run.then((err) => { if (err) setNotice(err); });
+        return;
+      }
+      /* the mute brush: a sound toggles its own level, a picture's track hides (or comes back) */
+      const edits: { clip: string; prop: 'volume' | 'volumeCurve'; value: unknown }[] = [];
+      const trackOps: Op[] = [];
+      const seenTrack = new Set<number>();
+      for (const b of blocks) {
+        if (locked.includes(b)) continue;
+        const row = tracks.find((tr) => tr.blocks.some((one) => one.id === b.id));
+        if (b.kind === 'video' || b.kind === 'mg') {
+          if (row?.docIndex == null || seenTrack.has(row.docIndex)) continue;
+          seenTrack.add(row.docIndex);
+          trackOps.push({ op: 'track', track: row.docIndex, field: 'hidden', value: !row.hidden });
+          continue;
+        }
+        if (!hasVolume(b) || !b.clipId) continue;
+        const curve = keyframeClipOf?.(b)?.volumeCurve ?? null;
+        const atFloor = Array.isArray(curve) && curve.length > 0 && curve.every((p) => p.gainDb <= -59.9);
+        const muted = volumeOf(b) <= 0.0005 || atFloor;
+        if (muteBrushOf(b.kind, muted) === 'mute') {
+          muteMemory.current.set(b.clipId, {
+            volume: typeof b.volume === 'number' ? b.volume : null,
+            curve: Array.isArray(curve) ? curve.map((p) => ({ ...p })) : null,
+          });
+          edits.push({ clip: b.clipId, prop: 'volume', value: 0 });
+          if (Array.isArray(curve) && curve.length) {
+            edits.push(volumeCurveEdit(b.clipId, curve.map((p) => ({ ...p, gainDb: -60 })) as never));
+          }
+        } else {
+          const back = muteMemory.current.get(b.clipId);
+          muteMemory.current.delete(b.clipId);
+          edits.push({ clip: b.clipId, prop: 'volume', value: back?.volume ?? null });
+          if (Array.isArray(curve) && curve.length) {
+            edits.push(volumeCurveEdit(b.clipId, (back?.curve ?? null) as never));
+          }
+        }
+      }
+      if (!edits.length && !trackOps.length) return;
+      if (onEditOps) {
+        const ops = [...trackOps, ...(edits.length ? [{ op: 'props' as const, edits } as never] : [])];
+        void onEditOps(ops, 'history.stepTrackFlag').then((err) => { if (err) setNotice(err); });
+        return;
+      }
+      if (edits.length && onEditBlocks) {
+        const byId = new Map(blocks.map((b) => [b.clipId, b]));
+        const locations = edits.flatMap((one) => {
+          const b = byId.get(one.clip);
+          return b?.loc && one.prop === 'volume' ? [{ loc: b.loc, prop: 'volume' as const, value: one.value as number | null }] : [];
+        });
+        if (locations.length) void onEditBlocks(locations).then((err) => { if (err) setNotice(err); });
+      }
+      for (const index of seenTrack) {
+        const row = tracks.find((tr) => tr.docIndex === index);
+        if (row) toggleTrack(row, 'hidden');
+      }
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', done);
+    window.addEventListener('pointercancel', done);
+    window.addEventListener('blur', done);
+    window.addEventListener('contextmenu', swallow, true);
+  }, [mode, playable, allBlocks, tracks, onRemove, onRemoveMany, onEditOps, onEditBlocks, toggleTrack, keyframeClipOf, setNotice, t]);
 
   /** The row under any brush target, including track heads outside the scroller. */
   const brushLaneAt = React.useCallback((target: EventTarget | null, clientY: number): number => {
@@ -3855,7 +4137,7 @@ const headElements = React.useMemo(() => new Map<string, { pose: string; node: R
     };
   }, [speedOn, cancelDrag]);
 
-  /* ── the clip under the pointer: its fade handles and volume line show on it alone, selected or not ── */
+  /* ── the clip under the pointer: its fade handles show on it alone, selected or not ── */
   const [pointedBlock, setPointedBlock] = React.useState<string | null>(null);
 
   /* ── an effect dragged out of the catalogue (E-08), held over a clip ──
@@ -3974,11 +4256,12 @@ const headElements = React.useMemo(() => new Map<string, { pose: string; node: R
       ms = fadeFromPointer(edge, dropMsAtClientX(ev.clientX), block, other, frame);
       setFadeDrag({ ids, block: block.id, edge, ms });
     };
-    const up = () => {
+    const up = (event: PointerEvent) => {
       window.removeEventListener('pointermove', move);
       window.removeEventListener('pointerup', up);
       window.removeEventListener('pointercancel', up);
       setFadeDrag(null);
+      if (!moved || event.type === 'pointercancel') return;
       const asClip = (b: TimelineBlock) => ({
         id: b.clipId!,
         startMs: b.startMs,
@@ -4155,60 +4438,6 @@ const headElements = React.useMemo(() => new Map<string, { pose: string; node: R
     },
   ] : []), [curveMenu, t, writeTensions]);
 
-  /* ── volume: the line across the sound of the clip under the pointer, dragged up or down (lib/clip-volume) ── */
-  /**
-   * The volume line in hand: whose, at what volume, and where along the clip the hand is (px), for its label; `group`
-   * is every clip of the selection the drag moves, at the volume it has while the hand is on it.
-   */
-  const [volumeDrag, setVolumeDrag] = React.useState<{ block: string; volume: number; x: number; group: ReadonlyMap<string, number> | null } | null>(null);
-  /**
-   * The volume line pressed (`areaPx` the height of the sound it is across): it follows the hand up and down, and on
-   * release the clip's volume is written as the inspector's would be, in one step. Pressed inside the selection, the
-   * whole selection moves by the same dB (⌥: this clip alone) — the levels between them stay as they were.
-   */
-  const startVolume = React.useCallback((e: React.PointerEvent, block: TimelineBlock, areaPx: number) => {
-    e.stopPropagation();
-    if (e.button !== 0 || !onEditBlocks || !block.loc) return;
-    e.preventDefault();
-    pickForTrim(e, block);
-    const left = (e.currentTarget.closest('[data-block-id]') ?? e.currentTarget).getBoundingClientRect().left;
-    const from = volumeOf(block);
-    const fromY = volumeLineY(from, areaPx);
-    const startY = e.clientY;
-    const locked = new Set(tracks.filter((tr) => tr.locked).flatMap((tr) => tr.blocks.map((b) => b.id)));
-    const group = !e.altKey && selected.includes(block.id)
-      ? tracks.flatMap((tr) => tr.blocks).filter((b) => b.id === block.id
-        || (selected.includes(b.id) && hasVolume(b) && Boolean(b.loc) && !locked.has(b.id)))
-      : [block];
-    /* the drag's dB, from where the line started: every clip of the group follows it */
-    const fromDb = volumeToDb(from);
-    const preview = (volume: number): ReadonlyMap<string, number> | null => {
-      if (group.length < 2) return null;
-      const delta = volumeToDb(volume) - fromDb;
-      return new Map(group.map((b) => [b.id, volumeAfterDb(volumeOf(b), delta)]));
-    };
-    let volume = from;
-    setVolumeDrag({ block: block.id, volume, x: e.clientX - left, group: preview(volume) });
-    const move = (ev: PointerEvent) => {
-      volume = volumeAtLineY(fromY + ev.clientY - startY, areaPx);
-      setVolumeDrag({ block: block.id, volume, x: ev.clientX - left, group: preview(volume) });
-    };
-    const up = () => {
-      window.removeEventListener('pointermove', move);
-      window.removeEventListener('pointerup', up);
-      window.removeEventListener('pointercancel', up);
-      setVolumeDrag(null);
-      const delta = volumeToDb(volume) - fromDb;
-      const edits = group.length > 1
-        ? volumeGroupEdits(group, delta)
-        : [volumeEdit(block, volume)].filter((one): one is ClipEdit => Boolean(one));
-      if (edits.length) void onEditBlocks(edits).then((err) => { if (err) setDropError(err); });
-    };
-    window.addEventListener('pointermove', move);
-    window.addEventListener('pointerup', up);
-    window.addEventListener('pointercancel', up);
-  }, [onEditBlocks, pickForTrim, tracks, selected]);
-
   /* ── the clip disc: ⇧-click a clip (⌘/Ctrl keeps the old add-or-take-away). lib/gesture-intent decides that this
      press is the disc (and when it is not: a drag, a locked track, a project being written); lib/clip-commands is what
      it shows and calls. It opens on release, never on a press that turned into a drag — the move drag is started
@@ -4223,11 +4452,21 @@ const headElements = React.useMemo(() => new Map<string, { pose: string; node: R
     dx: number; dy: number;
   } | null>(null);
   const closeDisc = React.useCallback(() => setDisc(null), []);
-  /** What the disc's panels start at: the clip pressed, as the timeline draws it now. */
-  const discValues = React.useMemo(() => (disc ? {
-    speed: disc.clicked.speed ?? 1,
-    volume: volumeOf(disc.clicked),
-  } : null), [disc]);
+  /**
+   * What lib/clip-commands reads about a selection: the disc's context and the clip keys' (Settings › Keyboard
+   * shortcuts, the `clip-*` actions) are the same one, so the two cannot drift. `clicked` is the clip the disc was
+   * pressed on, or the first picked (a key has no press).
+   */
+  const clipCtxOf = React.useCallback((blocks: readonly TimelineBlock[], clicked: TimelineBlock | undefined, locked: boolean): ClipCommandContext & { values: { speed: number; volume: number } } => ({
+    blocks,
+    clicked,
+    locked,
+    transcribing: Boolean(transcribingSrc && clicked?.src === transcribingSrc),
+    subtitleBusy: Boolean(transcribingSrc),
+    values: { speed: clicked?.speed ?? 1, volume: clicked ? volumeOf(clicked) : 1 },
+  }), [transcribingSrc]);
+  /** The disc's context, for as long as it is up (its panels start at these values). */
+  const discCtx = React.useMemo(() => (disc ? clipCtxOf(disc.blocks, disc.clicked, disc.locked) : null), [disc, clipCtxOf]);
   /** The disc's centre, kept inside the window: its radius plus air from every edge. */
   const discPoint = React.useCallback((x: number, y: number) => ({
     x: Math.min(Math.max(x, DISC_EDGE), Math.max(DISC_EDGE, window.innerWidth - DISC_EDGE)),
@@ -4250,7 +4489,7 @@ const headElements = React.useMemo(() => new Map<string, { pose: string; node: R
   const runDuplicate = React.useCallback((blocks: readonly TimelineBlock[]) => {
     void onDuplicate?.(blocks.filter((b) => b.clipId));
   }, [onDuplicate]);
-  /** A volume on one clip, or the selection moved by the same dB (what startVolume writes on release). */
+  /** A volume on one clip, or the selection moved by the same dB. */
   const runVolume = React.useCallback((blocks: readonly TimelineBlock[], volume: number, reference?: TimelineBlock) => {
     if (!onEditBlocks) return;
     const ref = reference ?? blocks.find(hasVolume);
@@ -4263,6 +4502,53 @@ const headElements = React.useMemo(() => new Map<string, { pose: string; node: R
       : [volumeEdit(ref, volume)].filter((one): one is ClipEdit => Boolean(one));
     if (edits.length) void onEditBlocks(edits);
   }, [onEditBlocks]);
+  /**
+   * The gain dot under a sound clip (FL Studio's clip gain handle): a vertical drag moves the whole clip by dB — the
+   * constant `volume`, or every point of its `volumeCurve` by the same amount, so the shape is kept. One edit on
+   * release, one undo step; the tip follows the hand.
+   */
+  const [gainTip, setGainTip] = React.useState<{ id: string; text: string } | null>(null);
+  const startGainDot = React.useCallback((e: React.PointerEvent, block: TimelineBlock) => {
+    if (e.button !== 0 || !block.clipId) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const row = tracks.find((tr) => tr.blocks.some((one) => one.id === block.id));
+    if (row?.locked || !(onEditBlocks || onEditOps)) {
+      if (row?.locked) setNotice(t('timeline.trackLocked'));
+      return;
+    }
+    const startY = e.clientY;
+    const base = volumeOf(block);
+    const baseDb = volumeToDb(base);
+    const curve = keyframeClipOf?.(block)?.volumeCurve ?? null;
+    let delta = 0;
+    const move = (ev: PointerEvent): void => {
+      if (ev.pointerId !== e.pointerId) return;
+      /* 1.5 dB per 10 px, on the curve editor's 0.1 dB steps, capped to the project's −60…+12 dB */
+      const db = Math.min(12, Math.max(-60, Math.round((baseDb + (startY - ev.clientY) * 0.15) * 10) / 10));
+      delta = Math.round((db - baseDb) * 10) / 10;
+      setGainTip({ id: block.id, text: volumeText(dbToVolume(db)) });
+    };
+    const up = (ev: PointerEvent): void => {
+      if (ev.pointerId !== e.pointerId) return;
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      window.removeEventListener('pointercancel', up);
+      setGainTip(null);
+      if (!delta) return;
+      if (Array.isArray(curve) && curve.length && onEditOps) {
+        void onEditOps([{ op: 'props', edits: [volumeCurveEdit(block.clipId!, shiftCurve(curve, delta))] } as never], 'history.stepVolumeCurve')
+          .then((err) => { if (err) setNotice(err); });
+        return;
+      }
+      const edit = volumeEdit(block, volumeAfterDb(base, delta));
+      if (edit && onEditBlocks) void onEditBlocks([edit]).then((err) => { if (err) setNotice(err); });
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+    window.addEventListener('pointercancel', up);
+  }, [tracks, onEditBlocks, onEditOps, keyframeClipOf, setNotice, t]);
+
   const discDeps = React.useMemo<ClipCommandDeps>(() => ({
     duplicate: async (blocks) => { runDuplicate(blocks); return null; },
     remove: (blocks) => { void magnetRemove(blocks); },
@@ -4280,6 +4566,36 @@ const headElements = React.useMemo(() => new Map<string, { pose: string; node: R
     /* an audio-node sector opens the same layer the floating bar's button did (变速 is the disc's own panel) */
     audioNodeAction: (action) => runToolbarAction(action),
   }), [runDuplicate, magnetRemove, toggleSpeed, onOpenClipSettings, onEditBlocks, runVolume, onEditOps, onTranscribeClip, onCancelTranscribeClip]);
+  /** The disc's commands: the clip keys (the `clip-*` actions, Settings › Keyboard shortcuts) run the same table. */
+  const clipCmds = React.useMemo(() => clipCommands(discDeps), [discDeps]);
+  /**
+   * The clip keys: a bound key runs the disc's own command on what is picked now (lib/clip-commands, the context the
+   * disc shares). A command that cannot run right now, or nothing picked, is a no-op — the key says nothing; the disc's
+   * sectors are where the reasons are shown. Speed and volume stay panels (a bare key carries no value), so they are
+   * not among the `clip-*` actions.
+   */
+  React.useEffect(() => {
+    const onKey = (e: KeyboardEvent): void => {
+      if (e.repeat || e.defaultPrevented) return;
+      if (scrollRef.current?.closest('[inert]')) return;
+      if (isTypingTarget(e.target)) return;
+      if ((e.target as Element | null)?.closest?.('[role="dialog"]')) return;
+      const action = keyAction(e);
+      if (!action || !action.startsWith('clip-')) return;
+      const cmd = clipCmds.find((one) => one.id === action.slice('clip-'.length));
+      if (!cmd || cmd.kind === 'panel') return;
+      const picked = tracks.flatMap((tr) => tr.blocks).filter((b) => selected.includes(b.id) && b.loc);
+      if (!picked.length) return;
+      const ids = new Set(picked.map((b) => b.id));
+      const locked = tracks.some((tr) => tr.locked && tr.blocks.some((b) => ids.has(b.id)));
+      const ctx = clipCtxOf(picked, picked[0], locked);
+      if (!cmd.state(ctx).enabled) return;
+      e.preventDefault();
+      cmd.run(ctx);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [clipCmds, tracks, selected, clipCtxOf]);
   /**
    * A ⇧ (or ⌘/Ctrl) press on a clip, watched until it is let go: a press that dragged is a move (already started by
    * the caller), one that did not is the disc — unless ⌘/Ctrl kept the old add-or-take-away. Nothing here touches
@@ -4320,9 +4636,9 @@ const headElements = React.useMemo(() => new Map<string, { pose: string; node: R
     window.addEventListener('pointercancel', stop);
   }, [discPoint]);
 
-  /* the clip whose fade handles and volume line show: none while a box is drawn, clips are moved or trimmed, or a
+  /* the clip whose fade handles show: none while a box is drawn, clips are moved or trimmed, or a
      handle or line is in hand (its clip keeps its own until let go) */
-  const hoveredBlock = marquee || drag.preview || fadeDrag || volumeDrag ? null : pointedBlock;
+  const hoveredBlock = marquee || drag.preview || fadeDrag ? null : pointedBlock;
 
   /* ── transitions: a mark over each, picked, resized by its edges, deleted (lib/transitions) ── */
   /** A transition's edge in hand: how long it is now. */
@@ -4364,17 +4680,26 @@ const headElements = React.useMemo(() => new Map<string, { pose: string; node: R
   const clipElements = React.useMemo(() => new Map<string, { pose: string; node: React.ReactElement }>(), [
     tracks, pxPerMs, waveUrl, mode, msAtClientX, onSplit,
     clipThumbs, posters, mediaTrouble, t, openBlockMenu, onEditBlocks, collapseIfClick, selectOne, setSelected,
-    drag.start, drag.can, withLinked, runSplit, pickForTrim, startFade, startVolume, onEditOps,
+    drag.start, drag.can, withLinked, runSplit, pickForTrim, startFade, onEditOps,
     beginDisc, editsLocked, onSfxMarquee,
     disc, prefs,
   ]);
   /* the pairs an authored transition mark already owns: no ramp handles there (CrossfadeOverlay) */
   const transitionKeys = React.useMemo(() => new Set((transitions ?? []).map((tr) => tr.key)), [transitions]);
+  const laneIndexData = React.useMemo(()=>tracks.map(track=>({
+    range:indexLane(track.blocks),
+    touching:new Set(cutsOf(track.blocks).flatMap(([a,b])=>[a.id+':end',b.id+':start'])),
+  })),[tracks]);
   const rows = React.useMemo(() => {
     /* the clips in hand — the dragged one and the selection moving with it — all float */
     const liftingIds = drag.preview
       ? new Set([drag.preview.id, ...drag.preview.moves.map((m) => m.id)])
       : null;
+    const selectedSet=new Set(ringed);
+    const pinned=new Set(selectedSet);
+    liftingIds?.forEach(id=>pinned.add(id));
+    drag.preview?.ghosts.forEach((_,id)=>pinned.add(id));
+    assetHint?.ghosts.forEach((_,id)=>pinned.add(id));
     return tracks.map((track, laneIndex) => {
     const h = rowH(track);
     if (track.folded) return <div key={track.lane} aria-hidden style={{ marginTop: GAP, height: 0 }} />;
@@ -4382,7 +4707,10 @@ const headElements = React.useMemo(() => new Map<string, { pose: string; node: R
     /* a row far from the view keeps its place and its clips in hand, moving or selected (see rowsNear) */
     const near = laneIndex >= nearFirst && laneIndex <= nearLast;
     /* the edges another clip touches (`<id>:start` / `<id>:end`): their handles stay inside the clip */
-    const touching = new Set(cutsOf(track.blocks).flatMap(([a, b]) => [`${a.id}:end`, `${b.id}:start`]));
+    const {range,touching}=laneIndexData[laneIndex];
+    const crop=view.width>0 && pxPerMs>0;
+    const blocksInView=near ? range(crop ? thumbWindow.from/pxPerMs-1 : -Infinity,
+      crop ? thumbWindow.to/pxPerMs+1 : Infinity,pinned) : range(Infinity,-Infinity,pinned);
     return (
       <div
         key={track.lane}
@@ -4400,7 +4728,7 @@ const headElements = React.useMemo(() => new Map<string, { pose: string; node: R
         /* right-click on empty space: the track menu at this time (clips stop their own right-clicks) */
         onContextMenu={(e) => openLaneMenu(e, track.lane)}
       >
-          {track.blocks.map((block) => {
+          {blocksInView.map((block) => {
             /* while dragging, drawn where the preview says (film.html only updates after the write); a clip the edit
                takes out is drawn faint where it is */
             const placed = placedOf(block.id);
@@ -4410,7 +4738,7 @@ const headElements = React.useMemo(() => new Map<string, { pose: string; node: R
             const endMs = live?.endMs ?? block.endMs;
             const lifting = Boolean(liftingIds?.has(block.id));
             const floating = lifting && drag.preview?.mode === 'move';
-            const picked = ringed.includes(block.id);
+            const picked = selectedSet.has(block.id);
             /* the thumbnail window, cut to this clip: clips outside it get the same numbers and do not rebuild */
             const blockLeft = startMs * pxPerMs;
             const blockW = (endMs - startMs) * pxPerMs;
@@ -4445,13 +4773,11 @@ const headElements = React.useMemo(() => new Map<string, { pose: string; node: R
             /* its fades: as written, or as the handle in hand has them */
             const fade = fadeOfBlock(block);
             const fadeTip = fadeDrag?.block === block.id ? fadeDrag.edge : '';
-            /* its volume: as written, or as the line in hand has it */
-            const volumeTip = volumeDrag?.block === block.id ? volumeDrag : null;
-            /* a clip of the selection being dragged follows the same dB; the one in hand shows its label */
-            const volume = volumeDrag?.group?.get(block.id) ?? (volumeTip ? volumeTip.volume : volumeOf(block));
-            /* its fade handles and volume line: on the clip under the pointer, and on the one whose handle or line is
-               in hand until it is let go */
-            const pointed = hoveredBlock === block.id || Boolean(fadeTip) || Boolean(volumeTip);
+            /* as loud as it plays: the saved clip gain, or the one its volume line in hand is at */
+            const volume = curvePreview?.blockId === block.id && curvePreview.key === 'gainDb'
+              ? dbToVolume(curvePreview.value)
+              : volumeOf(block);
+            const pointed = hoveredBlock === block.id || Boolean(fadeTip);
             const shownRemap = block.timeRemap;
             const remapCurve = shownRemap?.enable && !block.speedCurve?.length ? { ...block, timeRemap: shownRemap } : null;
             const waveRemap = remapCurve?.timeRemap?.audioFollow ? remapCurve : null;
@@ -4460,8 +4786,16 @@ const headElements = React.useMemo(() => new Map<string, { pose: string; node: R
                machine): one property at a time, so curves of different scales never share a rectangle. A property with
                no keyframes draws a flat idle line. The clip that owns the shown curve can be edited in either tool: the
                line only takes Ctrl/⌘-clicks, its keyframe points take a press. */
-            const curveActive = block.id === curveOwnerId && !track.locked && Boolean(onKeyframeEdit && keyframeClipOf);
-            const clipCurveKey: ClipCurveKey | null = block.clipId ? prefs.clipCurveChannels[block.clipId] ?? null : null;
+            const curveActive = block.id === curveOwnerId && !track.locked && !floating
+              && (mode === 'select' || mode === 'pen') && Boolean(onKeyframeEdit && keyframeClipOf);
+            const preferred=block.clipId ? prefs.clipCurveChannels[block.clipId] : null;
+            /* no line until the clip menu asks for one: a clip used to open with opacity (a picture) or volume (a sound)
+               already drawn, which put a curve nobody had asked for over every clip in the timeline. The pen tool is the
+               one exception: it draws on a line, so while it is the tool in hand a clip still offers its own property. */
+            const penDefault: ClipCurveKey | null = mode === 'pen'
+              ? (block.kind === 'video' || block.kind === 'mg' ? 'opacity' : hasVolume(block) ? 'gainDb' : null)
+              : null;
+            const clipCurveKey: ClipCurveKey | null = !floating ? preferred ?? ((pointed || picked) ? penDefault : null) : null;
             const curveClip = clipCurveKey && block.clipId && keyframeClipOf ? keyframeClipOf(block) : null;
             const curveView = curveClip && clipCurveKey
               ? clipCurveChannel(curveClip, keyframes, clipCurveKey, (block.endMs - block.startMs) / 1000)
@@ -4475,7 +4809,7 @@ const headElements = React.useMemo(() => new Map<string, { pose: string; node: R
             /* New captions open: whether the captions are made of it, and whether it is ticked */
             const captionMark = captionPick && block.clipId
               ? `${captionPick.lit.has(block.clipId) ? 'l' : ''}${captionPick.choosable.has(block.clipId) ? 'c' : ''}${captionPick.picked.has(block.clipId) ? 'p' : ''}` : '';
-            const pose = `${startMs}:${endMs}:${!!live}:${gone}:${lifting}:${floating ? drag.preview?.offsetY : ''}:${picked}:${Math.round(winFrom)}-${Math.round(winTo)}:${trouble ?? ''}:${chatLit}:${chatNumbers.join(',')}:${fade[0]}-${fade[1]}:${fadeTip}:${volume}:${volumeTip ? Math.round(volumeTip.x) : ''}:${speeding}:${pointed}:${curveKey}:${prefs.timeRemapSpeedLabels}:${prefs.crossfadeControls}:${block.words ?? ''}:${captionMark}:${swapPreviewKey(drag.preview, block.id)}:${sourcePage ? 's' : overlayClip ? 'o' : '-'}${sourceOpened ? '1' : '0'}:${sourceSig}:${overlaySig}:${h}:${curveSig}:${curveEditable ? (mode === 'pen' ? 'p' : 's') : ''}`;
+            const pose = `${startMs}:${endMs}:${!!live}:${gone}:${lifting}:${floating ? drag.preview?.offsetY : ''}:${picked}:${Math.round(winFrom)}-${Math.round(winTo)}:${trouble ?? ''}:${chatLit}:${chatNumbers.join(',')}:${fade[0]}-${fade[1]}:${fadeTip}:${volume}:${speeding}:${pointed}:${curveKey}:${prefs.timeRemapSpeedLabels}:${prefs.crossfadeControls}:${block.words ?? ''}:${captionMark}:${swapPreviewKey(drag.preview, block.id)}:${sourcePage ? 's' : overlayClip ? 'o' : '-'}${sourceOpened ? '1' : '0'}:${sourceSig}:${overlaySig}:${h}:${curveSig}:${curveEditable ? (mode === 'pen' ? 'p' : 's') : ''}`;
             const cached = clipElements.get(block.id);
             if (cached?.pose === pose) return cached.node;
             /* on whole pixels: a fractional left and width blur the edges, and a cut between two clips is the key
@@ -4535,24 +4869,14 @@ const headElements = React.useMemo(() => new Map<string, { pose: string; node: R
             } : undefined;
             const compound = Boolean(compoundFolder(block.src));
             const visual = block.kind === 'mg' || block.kind === 'video';
+            /* a sound of its own (not a picture's own audio): the only clips with a gain dot */
+            const pureSound = block.kind === 'voice' || block.kind === 'sfx' || block.kind === 'music';
             const soundBand = compound ? Boolean(block.ownAudio) : block.kind === 'video' && !(block.src && filmSrcIsStill(block.src));
             const previewH = Math.max(6, h - INFO_H - (soundBand ? AUDIO_BAND_H : 0));
             const bandAudio = visual && !!block.ownAudio && !block.silent;
-            /* where its sound starts: the top of a video's audio band, or of a sound's waveform (a page's or a still's
-               picture, which has none). The volume line is across it */
-            const soundTop = soundBand ? h - AUDIO_BAND_H : INFO_H;
             /* the fade handles: on the bottom of the picture (a video's, where its audio band starts; a page's or a
                still's, just inside the clip's bottom), or on the top of a sound's waveform */
             const fadeY = soundBand ? h - AUDIO_BAND_H : visual ? h - FADE_DOT_INSET : INFO_H;
-            /* the volume line: on the clip under the pointer, and on every clip of the selection a drag moves, when it is
-               heard, with nothing else on its edges. A clip with a volume curve has none: the curve is its volume. */
-            const volumeLit = pointed || Boolean(volumeDrag?.group?.has(block.id));
-            const volumeLine = volumeLit && !floating && !speeding && mode === 'select' && !track.locked && width > 18
-              && Boolean(onEditBlocks && block.loc) && hasVolume(block) && (!visual || bandAudio) && !block.volumeCurve?.length;
-            /* drawn across its sound (T-06), and open while the disc is on this clip (T-08) */
-            const lineY = soundTop + volumeLineY(volume, h - soundTop);
-            /* the labels of a drag go over the picture on a video, and down over the waveform on a sound */
-            const tipUp = soundTop > h / 2;
             const fadeTipUp = fadeY > h / 2;
             const node = (
               <div
@@ -4577,10 +4901,12 @@ const headElements = React.useMemo(() => new Map<string, { pose: string; node: R
                   ? effectOver.ok ? ' z-[13] ring-2 ring-[var(--accent)]' : ' z-[13] ring-2 ring-[var(--err)]'
                   : ''}`}
                 data-fx-drop={effectOver?.blockId === block.id ? (effectOver.ok ? 'ok' : 'invalid') : undefined}
+                /* what a running right-press brush has already crossed: dimmed, so a release says what it will take */
+                data-stroke-hit={strokeLit.includes(block.id) ? '' : undefined}
                 style={{
                   left,
                   width,
-                  opacity: gone ? 0.25 : block.off ? 0.4 : floating ? 0.72 : 1,
+                  opacity: gone ? 0.25 : strokeLit.includes(block.id) ? 0.45 : block.off ? 0.4 : floating ? 0.72 : 1,
                   /* follows the pointer up and down: a lifted clip really leaves its row */
                   transform: floating
                     ? `translateY(${drag.preview?.offsetY ?? 0}px)`
@@ -4708,8 +5034,13 @@ const headElements = React.useMemo(() => new Map<string, { pose: string; node: R
                 }}
                 onContextMenu={(e) => {
                   if (mode === 'brush') { e.preventDefault(); return; }
-                  /* a right click takes the audio node's two levels away, and the clip's menu comes as it does (SPEC §1) */
+                  /* a right click takes the audio node's two levels away (SPEC §1) */
                   closeAudioNode();
+                  /* with a curve shown, a right press anywhere on the clip drops a keyframe at that film time; without
+                     one the press means nothing (the automation slot is chosen in the strip menu at the top-left, the
+                     full clip menu lives there too). */
+                  if (addKeyframeOnClip(e, block)) return;
+                  if (block.clipId) { e.preventDefault(); e.stopPropagation(); return; }
                   openBlockMenu(e, block);
                 }}
                 onPointerEnter={() => { hoverBlockRef.current?.(block); setPointedBlock(block.id); }}
@@ -4762,6 +5093,22 @@ const headElements = React.useMemo(() => new Map<string, { pose: string; node: R
                   {/* pinned to the left of the view so a clip wider than the screen still says what it is (pinLabels,
                       on scroll: scrolling rebuilds nothing) */}
                   <span className="flex min-w-0 items-center gap-1" data-pin={left} data-pin-max={width - 48}>
+                    {/* FL Studio's clip icon: a left press here opens the clip's own menu (automation, fades); the rest
+                        of the clip still selects on a left press, and this icon's right press is the full clip menu */}
+                    {block.clipId && !textRow && !sticker && !laid && width > 26 ? (
+                      <button type="button" data-clip-strip-menu=""
+                        aria-label={t('timeline.strip.open')}
+                        aria-haspopup="menu"
+                        aria-expanded={stripMenu?.block.id === block.id}
+                        title={t('timeline.strip.open')}
+                        className={`pointer-events-auto flex shrink-0 items-center rounded-[2px] text-white/85 hover:bg-white/25 ${stripMenu?.block.id === block.id ? 'bg-white/25' : ''}`}
+                        onPointerDown={(e) => e.stopPropagation()}
+                        onDoubleClick={(e) => e.stopPropagation()}
+                        onClick={(e) => openStripMenu(e, block)}
+                        onContextMenu={(e) => { e.stopPropagation(); openBlockMenu(e, block); }}>
+                        <ChevronRight size={12} aria-hidden />
+                      </button>
+                    ) : null}
                     {compound && width > 14 ? (
                       <span data-clip-compound="" role="img" aria-label={t('timeline.compoundClip')} className="flex shrink-0 items-center gap-0.5 text-white/90">
                         <Layers size={12} />
@@ -4933,7 +5280,7 @@ const headElements = React.useMemo(() => new Map<string, { pose: string; node: R
                         height={AUDIO_BAND_H - 2}
                         color="var(--tl-wave-band)"
                         clipColor="var(--tl-wave-clip)"
-                        /* as loud as it plays: the volume as written, or as the line in hand has it */
+                        /* as loud as it plays: the saved clip gain */
                         volume={volume}
                         visiblePx={{ from: winFrom, to: winTo }}
                         /* the source span under this block: film length × the clip's speed */
@@ -4944,7 +5291,6 @@ const headElements = React.useMemo(() => new Map<string, { pose: string; node: R
                         live={Boolean(live)}
                         fadeInMs={waveFadeInMs}
                         fadeOutMs={waveFadeOutMs}
-                        fadeColor="var(--tl-fade-curve)"
                       />
                     ) : null}
                   </span>
@@ -4981,7 +5327,6 @@ const headElements = React.useMemo(() => new Map<string, { pose: string; node: R
                     live={Boolean(live)}
                     fadeInMs={waveFadeInMs}
                     fadeOutMs={waveFadeOutMs}
-                    fadeColor="var(--tl-fade-curve)"
                   />
                 ) : null}
                 </div>
@@ -5013,31 +5358,26 @@ const headElements = React.useMemo(() => new Map<string, { pose: string; node: R
                     />
                   </>
                 ) : null}
-                {/* the volume line across its sound: a hairline (one device pixel), barely there until hovered; dragged up or
-                    down (lib/clip-volume). Its grab, wider than it, leaves the trim handles their edges */}
-                {volumeLine ? (
-                  <span role="presentation" data-volume-line={volume}
-                    title={`${t('inspector.gainDb')} ${volumeText(volume)}`}
-                    className="group/vol absolute z-[4] h-[7px] -translate-y-1/2 cursor-ns-resize"
-                    style={{ top: lineY, left: trimHit(width), right: trimHit(width) }}
-                    onPointerDown={(e) => startVolume(e, block, h - soundTop)}
-                  >
-                    <span aria-hidden className={`pointer-events-none absolute top-[3px] h-px origin-top transition-opacity [@media(min-resolution:2dppx)]:scale-y-50 ${volumeTip ? 'opacity-60' : 'opacity-30 group-hover/vol:opacity-60'}`}
-                      style={{ left: -trimHit(width), right: -trimHit(width), background: '#fff' }} />
-                    {volumeTip ? (
-                      <span className={`pointer-events-none absolute ${tipUp ? 'bottom-[8px]' : 'top-[8px]'} -translate-x-1/2 whitespace-nowrap rounded-[4px] px-1.5 py-[1px] text-[10.5px] font-medium leading-[15px] text-[var(--on-accent)] tabular-nums shadow-[0_1px_4px_rgba(0,0,0,.35)]`}
-                        style={{ left: Math.max(36, Math.min(width - 36, volumeTip.x)) - trimHit(width), background: 'var(--accent)' }}>
-                        {`${t('inspector.gainDb')} ${volumeText(volume)}`}
-                      </span>
+                {/* the fade itself, drawn on the clip: a wedge darkening from its edge inward, as long as its fade, so a
+                    fade is visible without hovering it or playing the film (nothing is drawn for a clip that has none) */}
+                {fade[0] > 0 || fade[1] > 0 ? (
+                  <span aria-hidden data-fade-shade="" className="pointer-events-none absolute inset-0 z-[4] overflow-hidden rounded-[4px]">
+                    {fade[0] > 0 ? (
+                      <span className="absolute inset-y-0 left-0" data-fade-shade-edge="in"
+                        style={{ width: Math.max(1, Math.round(fade[0] * pxPerMs)), background: 'linear-gradient(to right, rgba(0,0,0,.62), rgba(0,0,0,0))' }} />
+                    ) : null}
+                    {fade[1] > 0 ? (
+                      <span className="absolute inset-y-0 right-0" data-fade-shade-edge="out"
+                        style={{ width: Math.max(1, Math.round(fade[1] * pxPerMs)), background: 'linear-gradient(to left, rgba(0,0,0,.62), rgba(0,0,0,0))' }} />
                     ) : null}
                   </span>
                 ) : null}
                 {/* fade handles on the clip under the pointer, a dot just inside each end, on the bottom of its picture or
                     the top of its waveform: dragged inward, the clip fades in or out, the dot where the fade ends
                     (lib/clip-fade) */}
-                {pointed && onEditOps && prefs.crossfadeControls && block.clipId && !block.cue && !track.locked && width > 18 && !floating && mode === 'select' && !speeding ? (['in', 'out'] as const).map((edge) => {
+                {(pointed || picked) && onEditOps && prefs.crossfadeControls && block.clipId && !block.cue && !track.locked && width > 18 && !floating && mode === 'select' && !speeding ? (['in', 'out'] as const).map((edge) => {
                   const ms = edge === 'in' ? fade[0] : fade[1];
-                  const x = fadeHandleX(edge, ms, width, pxPerMs, FADE_DOT_INSET);
+                  const x = fadeDotX(edge, fade, width, pxPerMs, FADE_DOT_INSET);
                   const what = t(edge === 'in' ? 'inspector.fadeIn' : 'inspector.fadeOut');
                   return (
                     <span key={edge} role="presentation" data-fade-handle={edge}
@@ -5057,6 +5397,19 @@ const headElements = React.useMemo(() => new Map<string, { pose: string; node: R
                     </span>
                   );
                 }) : null}
+                {/* the gain dot: a sound clip's own whole-clip level, always there (unlike the fade dots), dragged up
+                    and down; the automation curve, if one is loaded, moves with it instead of being overwritten */}
+                {pureSound && block.clipId && !block.cue && !track.locked && !floating && width > 12 && mode === 'select' ? (
+                  <span role="presentation" data-clip-gain-dot="" title={t('timeline.gain.dot')}
+                    className="absolute bottom-[2px] left-1/2 z-[6] h-[9px] w-[9px] -translate-x-1/2 cursor-ns-resize rounded-full border border-white/70 bg-black/60 shadow-[0_0_2px_rgba(0,0,0,.6)] transition-transform hover:scale-125"
+                    onPointerDown={(e) => startGainDot(e, block)} />
+                ) : null}
+                {gainTip?.id === block.id ? (
+                  <span className="pointer-events-none absolute bottom-[14px] left-1/2 z-[8] -translate-x-1/2 whitespace-nowrap rounded-[3px] px-1.5 py-[1px] text-[10px] font-medium tabular-nums text-[var(--on-accent)] shadow-[0_1px_4px_rgba(0,0,0,.35)]"
+                    style={{ background: 'var(--accent)' }}>
+                    {gainTip.text}
+                  </span>
+                ) : null}
                 {/* New captions open: the clips its captions are made of framed, a tick on those it may take or leave */}
                 {captionPick && block.clipId && captionPick.lit.has(block.clipId) ? (
                   <span aria-hidden data-caption-lit="" className="pointer-events-none absolute inset-0 z-[6] rounded-[4px] shadow-[inset_0_0_0_2px_var(--accent)]" />
@@ -5086,6 +5439,12 @@ const headElements = React.useMemo(() => new Map<string, { pose: string; node: R
                     durationSec={(block.endMs - block.startMs) / 1000}
                     editable={curveEditable}
                     penTool={mode === 'pen'}
+                    onStatic={onEditBlocks && block.loc ? async value=>{
+                      const edit=curveView.channel.key==='gainDb' ? volumeEdit(block,dbToVolume(value))
+                        : {loc:block.loc!,prop:'style' as const,value:withDeclarations(curveClip.style??'', {opacity:String(Math.round(value*1000)/1000)})};
+                      return edit ? onEditBlocks([edit]) : null;
+                    }:undefined}
+                    onPreview={curveEditable ? (value) => setCurvePreview(value == null ? null : { blockId: block.id, key: curveView.channel.key, value }) : undefined}
                     onCommit={(channel) => onKeyframeEdit ? onKeyframeEdit(block, channel, 'history.stepPenCurve') : Promise.resolve(null)}
                   />
                 ) : null}
@@ -5210,13 +5569,14 @@ const headElements = React.useMemo(() => new Map<string, { pose: string; node: R
     );
     });
   }, [
-    tracks, trackPx, pxPerMs, ringed, selected, drag, waveUrl, mode, msAtClientX, onSplit, clipThumbs, posters, mediaTrouble, t, libraryTitle,
+    tracks, laneIndexData, assetHint, trackPx, pxPerMs, ringed, selected, drag, waveUrl, mode, msAtClientX, onSplit, clipThumbs, posters, mediaTrouble, t, libraryTitle,
     openBlockMenu, openLaneMenu, onEditBlocks, collapseIfClick, selectOne, setSelected, clipElements, thumbWindow, view.width,
     chatClip, chatDraft, placedOf, pickForTrim, gap, withLinked, runSplit, trackOverlay,
-    fadeOfBlock, fadeDrag, startFade, volumeDrag, startVolume, transitions, transitionDrag, pickedTransition, onPickTransition, onTransition, startTransitionResize, crossfades,
+    fadeOfBlock, fadeDrag, startFade, transitions, transitionDrag, pickedTransition, onPickTransition, onTransition, startTransitionResize, crossfades,
     rampDrag, startCrossfadeRamp, shiftDrag, startCrossfadeShift, transitionKeys, curveDrag, startCrossfadeCurve, openCurveMenu, writeTensions,
     nearFirst, nearLast, speedOn, hoveredBlock, onEnterCompound, snap, allBlocks, onSeek, totalMs, transcribed, captionPick,
-    openSources, sourceLayers, toggleSource, onAddOverlay, keyframes, keyframeClipOf, curveOwnerId, onKeyframeEdit, prefs,
+    openSources, sourceLayers, toggleSource, onAddOverlay, keyframes, keyframeClipOf, curveOwnerId, onKeyframeEdit, prefs, curvePreview,
+    addKeyframeOnClip, startRightStroke, strokeLit, rightStroke, startGainDot, gainTip,
   ]);
 
   const tickMarks = React.useMemo(() => ticks.map(({ ms, label }) => {
@@ -5329,9 +5689,40 @@ const headElements = React.useMemo(() => new Map<string, { pose: string; node: R
     () => tracks.flatMap((tr) => tr.blocks).filter((b) => selected.includes(b.id)),
     [selected, tracks],
   );
-  const keyframeBlock = selectedBlocks.find((block) => block.clipId && block.loc) ?? null;
-  const keyframeClip = keyframeBlock && keyframeClipOf ? keyframeClipOf(keyframeBlock) : null;
-  const keyframeLocked = Boolean(keyframeBlock && tracks.some((track) => track.locked && track.blocks.some((block) => block.id === keyframeBlock.id)));
+
+  /**
+   * 「AI 音效」的范围（V3.6 D2）：入出点 → 选中的画面 → 播放头所在看得见的画面。
+   * 只有时间轴知道这三样，所以范围在这里算，面板只照着画。
+   */
+  const videoSfxFacts = React.useMemo((): VideoSfxFacts => {
+    const picture = (b: TimelineBlock, track?: number) => ({
+      id: b.id, kind: b.kind as string, startMs: b.startMs, endMs: b.endMs,
+      src: b.src, clipId: b.clipId, track, title: b.title, inMs: b.inMs,
+    });
+    const onTracks = tracks.flatMap((tr) => tr.blocks.map((b) => picture(b, tr.docIndex)));
+    const pictures = onTracks.filter((one) => one.kind === 'video');
+    const picked = onTracks.filter((one) => one.kind === 'video' && selected.includes(one.id));
+    const range = resolveVideoSfxRange({
+      inOut: shownRange ? { startMs: shownRange.startMs, endMs: shownRange.endMs } : null,
+      selected: picked,
+      playheadMs: timeMs,
+      visible: { fromMs: view.left / pxPerMs, toMs: (view.left + view.width) / pxPerMs },
+      pictures,
+    });
+    return { range, pictures };
+  }, [tracks, selected, shownRange, timeMs, view.left, view.width, pxPerMs]);
+
+  /** 面板画在按钮旁边：按钮自己在屏幕上的位置就是面板的锚。 */
+  const openVideoSfxAt = React.useCallback((anchor: VideoSfxAnchor) => {
+    if (!onVideoSfx) return;
+    onVideoSfx({ ...videoSfxFacts, anchor });
+  }, [onVideoSfx, videoSfxFacts]);
+
+  const openVideoSfx = React.useCallback(() => {
+    const rect = videoSfxAnchorRef.current?.getBoundingClientRect();
+    if (!rect) return;
+    openVideoSfxAt({ left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom });
+  }, [openVideoSfxAt]);
 
   /**
    * Ripple trim to the playhead (Q / W): `start` takes the head of the clip off up to the playhead, `end` its tail
@@ -5393,6 +5784,13 @@ const headElements = React.useMemo(() => new Map<string, { pose: string; node: R
         if (!clips.length) return;
         onCopy?.(clips);
         void magnetRemove(clips);
+      },
+      trimFrame: (edge, frames) => {
+        if (inHandRef.current) return;
+        const blocks = picked();
+        if (blocks.some((b) => !b.loc || !b.clipId || b.noLength)) return;
+        const plan = planFrameTrim(modelRef.current, blocks.map((b) => b.clipId!), edge, frames, switchesOf(prefsRef.current));
+        if (plan) void runPlan(plan, 'history.stepMove');
       },
       nudge: (frames) => {
         const ids = picked().flatMap((b) => (b.clipId ? [b.clipId] : []));
@@ -5606,6 +6004,12 @@ const headElements = React.useMemo(() => new Map<string, { pose: string; node: R
         });
       }
       if (audible) submenu.push(row('gainDb', t('timeline.curve.volume')));
+      if (audible) {
+        submenu.push({
+          ...row('balance', t('timeline.curve.pan')),
+          ...(shown === 'balance' ? { note: t('timeline.strip.noPan') } : {}),
+        });
+      }
       if (submenu.length) {
         out.push({ id: 'show-clip-curves', label: t('timeline.curve.show'), checked: shown != null, submenu });
       }
@@ -5700,6 +6104,16 @@ const headElements = React.useMemo(() => new Map<string, { pose: string; node: R
         id: 'mute', label: t(allSilent ? 'timeline.menuUnmute' : 'timeline.menuMute'), icon: allSilent ? <Volume2 size={14} /> : <VolumeX size={14} />,
         disabled: pickedLocked, hint: t('timeline.trackLocked'),
         onSelect: () => { void onEditBlocks(sounding.map((b) => ({ loc: b.loc!, prop: 'volume', value: allSilent ? null : 0 }))); },
+      });
+    }
+    /* AI-00: the exact −3 dB command on the picked clips' own material gain (menu entry of the shared command) */
+    if (onLowerGain3) {
+      out.push({
+        id: 'gain-down-3db', label: t('timeline.menuLowerGain3db'), icon: <Volume2 size={14} />,
+        shortcut: keyHint('clip-gain-down-3db'),
+        disabled: pickedLocked || !sounding.length,
+        hint: pickedLocked ? t('timeline.trackLocked') : t('editCommand.notEditable'),
+        onSelect: () => { onLowerGain3(picked); },
       });
     }
     /* fades at the clip's start and end (lib/transitions) */
@@ -5813,10 +6227,193 @@ const headElements = React.useMemo(() => new Map<string, { pose: string; node: R
     onRelink, hasClipboard, runSplit, removeMany, rippleRemove, magnetRemove, onEditOps, onAddCaption, tracks, blockMenuExtra, headEntries, withLinked,
     runPlan, closeGapOn, rippleTrimToPlayhead, linkBlocks, unlinkBlocks, transitions, onTransition, onPickTransition, transitionEntries,
     speedOn, selectedKey, toggleSpeed, runDuplicate, onEditBlocks, onDuplicate, onCompound, onUncompound, withTrackOrganizer,
-    remapClipboard, prefs, keyframeClipOf,
+    remapClipboard, prefs, keyframeClipOf, stage,
   ]);
 
-  inHandRef.current = Boolean(drag.preview || assetHint || marquee || rangeDraft || referDraft || scrubbing || laneOrder || fadeDrag || volumeDrag || transitionDrag);
+  /**
+   * The strip menu's entries — FL Studio's audio clip menu, kept to the two groups this build writes: `automation`
+   * (the clip's shown curve: volume, or its pan) and `fade` (the clip's own fades, and the power each ramp takes). Every
+   * write is one edit through `onEditOps`, an undo step like the handles' own.
+   */
+  const stripItems = React.useMemo((): ContextMenuEntry[] => {
+    if (!stripMenu) return [];
+    const block = stripMenu.block;
+    const clipId = block.clipId;
+    const row = tracks.find((tr) => tr.blocks.some((b) => b.id === block.id));
+    const locked = Boolean(row?.locked) || !onEditOps;
+    const audible = block.kind === 'voice' || block.kind === 'sfx' || block.kind === 'music'
+      || Boolean(block.ownAudio) || hasVolume(block);
+    const visual = block.kind === 'video' || block.kind === 'mg';
+    if (!clipId || locked) return [{ id: 'strip-none', label: t('timeline.strip.noClip'), disabled: true }];
+    const shown = prefs.clipCurveChannels[clipId] ?? null;
+    const pick = (key: ClipCurveKey): void => { writeClipCurveChannel(clipId, shown === key ? null : key); setStripMenu(null); };
+    const curveRow = (key: ClipCurveKey, label: string): ContextMenuEntry => ({
+      id: `strip-curve-${key}`, label, checked: shown === key, onSelect: () => pick(key),
+    });
+    const fade = fadesRef.current?.get(clipId) ?? [0, 0] as FadeMs;
+    const tension = fadeCurves?.get(clipId) ?? null;
+    /** The two ramps' tensors: the side not named keeps the one the film has (0 = a straight ramp). */
+    const shaped = (edge: FadeEdge, value: number): [number, number] => {
+      const kept = tension ?? [0, 0];
+      return edge === 'in' ? [value, kept[1]] : [kept[0], value];
+    };
+    const write = (edits: readonly unknown[], label: string): void => {
+      setStripMenu(null);
+      if (!edits.length || !onEditOps) return;
+      void onEditOps([{ op: 'props', edits } as unknown as Op], label).then((err) => { if (err) setDropError(err); });
+    };
+    const asFade = { id: clipId, startMs: block.startMs, endMs: block.endMs, fade, manual: fadeManuals?.get(clipId) ?? null };
+    const entries: ContextMenuEntry[] = [];
+    /* automation: the clip's shown curve (one slot, as the full menu's "show clip keyframes"). The top-left ▶ menu is
+       the single place to pick what the clip's line controls, so it carries the same full property list the clip menu
+       has — motion ▸, opacity, time remap, volume, pan — not just volume/opacity. */
+    const auto: ContextMenuEntry[] = [];
+    if (visual) {
+      auto.push({
+        id: 'strip-curve-motion', label: t('timeline.curve.motion'), openWhenAllDisabled: true,
+        submenu: [
+          curveRow('translate.x', t('timeline.curve.positionX')),
+          curveRow('translate.y', t('timeline.curve.positionY')),
+          curveRow('scale', t('timeline.curve.scale')),
+          curveRow('rotate', t('timeline.curve.rotate')),
+        ],
+      });
+    }
+    if (visual) auto.push(curveRow('opacity', t('timeline.curve.opacity')));
+    if (visual) {
+      const eligibility = timeRemapBlockEligibility(block, Boolean(row?.locked));
+      const hint = eligibility.ok
+        ? block.speedCurve?.length ? t('inspector.speedCurveHint') : undefined
+        : eligibility.reason === 'locked' ? t('timeline.timeRemapLocked')
+          : eligibility.reason === 'static' ? t('timeline.timeRemapStatic')
+            : eligibility.reason === 'decode' ? t('timeline.timeRemapDecode') : t('timeline.speedNone');
+      auto.push({
+        ...curveRow('timeRemap', t('timeline.curve.timeRemap')),
+        disabled: !eligibility.ok || Boolean(block.speedCurve?.length),
+        ...(hint ? { hint, note: hint } : {}),
+      });
+    }
+    if (audible) auto.push(curveRow('gainDb', t('timeline.curve.volume')));
+    if (audible) {
+      auto.push({
+        ...curveRow('balance', t('timeline.curve.pan')),
+        ...(shown === 'balance' ? { note: t('timeline.strip.noPan') } : {}),
+      });
+    }
+    if (auto.length) {
+      entries.push({ id: 'strip-automation', label: t('timeline.strip.automation'), icon: <Waves size={14} />, submenu: auto });
+    }
+    /* 录屏的镜头跟随：这段素材带着录制时的缩放段时，一键写成片段自己的 scale / translate 关键帧。
+       键落在片段自己的秒上（trimFrom 是片段在素材里的起点），写的是既有关键帧与 style 两个操作，一步撤销。 */
+    const plan = block.src ? screencastOf(block.src) : null;
+    if (plan && plan.zoom.length && onEditOps && keyframeClipOf) {
+      /* 片段的画面尺寸：缩放平移是按「片段画多大」算的。取片段自己的 box/size（改过大小的录屏比舞台小得多，
+         按舞台算会把它推出画面），两样都没有才是整幅舞台。 */
+      const own = keyframeClipOf(block) as { style?: string; box?: unknown; size?: unknown } | null;
+      const ownBox = own?.box as { w?: number; h?: number } | undefined;
+      const rawSize = (own?.size as { w?: number; h?: number } | undefined)
+        ?? (ownBox && typeof ownBox === 'object' ? { w: ownBox.w ?? 0, h: ownBox.h ?? 0 } : undefined);
+      const ownSize: { w: number; h: number } | undefined = rawSize ? { w: rawSize.w ?? 0, h: rawSize.h ?? 0 } : undefined;
+      const frameOf = () => (ownSize && ownSize.w > 0 && ownSize.h > 0
+        ? { width: ownSize.w, height: ownSize.h }
+        : stage ? { width: stage.w, height: stage.h } : { width: plan.source.width, height: plan.source.height });
+      /* 改过速的片段：段是源时间，键要重定时。匀速能按倍数换（zoomKeys 的 speed）；速度曲线是非线性的，
+         换算不出一条直线，宁可不给这一项，也不把镜头跟随写歪。 */
+      const curve = Boolean(block.speedCurve?.length);
+      const speed = typeof block.speed === 'number' && block.speed > 0 ? block.speed : 1;
+      entries.push({
+        id: 'strip-screencast',
+        label: t('timeline.strip.screencast').replace('{n}', String(plan.zoom.length)),
+        icon: <ScanEye size={14} />,
+        ...(curve ? { disabled: true, hint: t('timeline.strip.speedOnly'), note: t('timeline.strip.speedOnly') } : {}),
+        onSelect: () => {
+          setStripMenu(null);
+          if (curve) return;
+          const clip = own;
+          const frame = frameOf();
+          const offsetS = (block.anchor?.trimFrom ?? 0) / 1000;
+          const lengthS = Math.max(0.001, (block.endMs - block.startMs) / 1000);
+          const keys = zoomKeys(plan, frame, { offsetS, lengthS, speed });
+          if (!keys.scale.length) return;
+          const written = writeMotion({ id: clipId, style: (clip as { style?: string } | null)?.style }, keys);
+          const ops: Op[] = [
+            { op: 'keyframes', set: written.keyframes },
+            { op: 'props', edits: [{ clip: clipId, prop: 'style', value: written.style } as never] },
+          ];
+          void onEditOps(ops, 'history.stepEdit').then((err) => { if (err) setDropError(err); });
+        },
+      });
+    }
+    /* 聚光灯与点击波纹：那段录屏旁边有一页现成的覆盖 HTML（主进程按元数据生成、随录屏一起 bring 进工程）时，
+       一键把它作为片段压在这段录屏上方。关键帧画不出「压暗留洞」和「点击扩散」，所以走覆盖页；框与录屏一致。 */
+    const covering = block.src ? overlayOf(block.src) : null;
+    const hasMarks = Boolean(plan && (plan.spotlight.length || plan.clicks.length));
+    if (covering && hasMarks && onEditOps) {
+      const clip = keyframeClipOf?.(block) as { box?: unknown; size?: unknown } | null;
+      /* 覆盖页只能原速播（一页 HTML 没有 speed）：片段改过速时时间对不上，宁可不给这一项 */
+      const retimed = Boolean(block.speedCurve?.length)
+        || (typeof block.speed === 'number' && Math.abs(block.speed - 1) > 1e-6);
+      entries.push({
+        id: 'strip-spotlight',
+        label: t('timeline.strip.spotlight'),
+        icon: <ScanEye size={14} />,
+        ...(retimed ? { disabled: true, hint: t('timeline.strip.speedOnly'), note: t('timeline.strip.speedOnly') } : {}),
+        onSelect: () => {
+          setStripMenu(null);
+          if (retimed) return;
+          const box = clip?.box;
+          const size = clip?.size ?? (box && typeof box === 'object'
+            ? { w: (box as { w?: number }).w ?? 0, h: (box as { h?: number }).h ?? 0 }
+            : undefined);
+          const length = Math.max(0.001, (block.endMs - block.startMs) / 1000);
+          /* 片段裁过头时，页面要从录制里的那一刻开始放：time 的起点就是 trimFrom 的秒数（跟镜头跟随同一个基准） */
+          const fromS = Math.max(0, (block.anchor?.trimFrom ?? 0) / 1000);
+          const placed = {
+            src: covering,
+            at: Math.round(block.startMs) / 1000,
+            time: [Number(fromS.toFixed(3)), Number((fromS + length).toFixed(3))],
+            ...(box ? { box } : {}),
+            ...(size ? { size } : {}),
+          };
+          const above = (row?.docIndex ?? 0) + 1;
+          void onEditOps([{ op: 'insert', clip: placed as never, at: placed.at, track: { insert: above } }], 'history.stepDrop')
+            .then((err) => { if (err) setDropError(err); });
+        },
+      });
+    }
+    /* fades: take them off, or shape one ramp (a power: 0 is a straight ramp) */
+    if (audible || visual || block.ownAudio) {
+      entries.push(
+        { id: 'strip-sep', separator: true },
+        {
+          id: 'strip-fade-reset', label: t('timeline.strip.fadeReset'), icon: <Blend size={14} />,
+          disabled: fade[0] === 0 && fade[1] === 0,
+          onSelect: () => write(defaultFadeEdits([asFade], 0), 'history.stepFade'),
+        },
+        {
+          id: 'strip-fade-in', label: t('timeline.strip.fadeIn'),
+          disabled: !(fade[0] > 0),
+          hint: !(fade[0] > 0) ? t('timeline.strip.noFade') : undefined,
+          submenu: [
+            { id: 'strip-fade-in-linear', label: t('timeline.strip.linear'), checked: (tension?.[0] ?? 0) === 0, onSelect: () => write([{ clip: clipId, prop: 'fadeCurve', value: shaped('in', 0) }], 'history.stepFade') },
+            { id: 'strip-fade-in-smooth', label: t('timeline.strip.smooth'), checked: (tension?.[0] ?? 0) === 0.5, onSelect: () => write([{ clip: clipId, prop: 'fadeCurve', value: shaped('in', 0.5) }], 'history.stepFade') },
+          ],
+        },
+        {
+          id: 'strip-fade-out', label: t('timeline.strip.fadeOut'),
+          disabled: !(fade[1] > 0),
+          hint: !(fade[1] > 0) ? t('timeline.strip.noFade') : undefined,
+          submenu: [
+            { id: 'strip-fade-out-linear', label: t('timeline.strip.linear'), checked: (tension?.[1] ?? 0) === 0, onSelect: () => write([{ clip: clipId, prop: 'fadeCurve', value: shaped('out', 0) }], 'history.stepFade') },
+            { id: 'strip-fade-out-smooth', label: t('timeline.strip.smooth'), checked: (tension?.[1] ?? 0) === 0.5, onSelect: () => write([{ clip: clipId, prop: 'fadeCurve', value: shaped('out', 0.5) }], 'history.stepFade') },
+          ],
+        },
+      );
+    }
+    return entries;
+  }, [stripMenu, tracks, prefs, onEditOps, t, fadesRef, fadeManuals, fadeCurves]);
+
+  inHandRef.current = Boolean(drag.preview || assetHint || marquee || rangeDraft || referDraft || scrubbing || laneOrder || fadeDrag || transitionDrag);
 
   return (
     /* no background on the outer box: the pane's rounded corners come from the pane's own background */
@@ -5928,6 +6525,23 @@ const headElements = React.useMemo(() => new Map<string, { pose: string; node: R
             <Sparkles size={16} />
           </ToolButton>
         ) : null}
+        {/* 「AI 音效」：SeedAudio 面板在时间轴上的入口（2026-12-18 起紧贴「智能切分」右边）。
+            名字就是「AI 音效」——和画面那一边的音效入口同一个叫法，但两个面板各管一件事：这颗开的是
+            SeedAudio 的音频生成（音乐 / 人声 / 音效写进音频轨）。不折进「更多」：常用入口只留一处，
+            窄窗时也只留图标，可访问名称与工具提示都还在。 */}
+        {onSeedAudio ? <span data-timeline-seed-audio-entry="" className="inline-flex shrink-0">
+          <ToolButton onClick={onSeedAudio} label={t('audioGen.timelineEntry')} testId="timeline-seed-audio">
+            <AudioLines size={16} />
+          </ToolButton>
+        </span> : null}
+        {/* 「画面音效」：按入出点 / 选中的画面 / 播放头处看得见的画面生成音效（V3.6 D2）。它和上一颗同属 AI 音效，
+            但吃的是画面、写的是画面音效轨，所以名字分开叫，免得两颗按钮重名。永远留在工具条上：
+            窄窗时也只是图标，名字与可访问名称都在；「更多」菜单里不再重复它。 */}
+        {onVideoSfx ? <span className="inline-flex shrink-0" ref={videoSfxAnchorRef}>
+          <ToolButton onClick={openVideoSfx} label={t('videoSfx.entry')} testId="timeline-video-sfx">
+            <AudioWaveform size={16} />
+          </ToolButton>
+        </span> : null}
         {/* the middle is for status: "Editing source…" and errors (not among the tools, where it would look like one) */}
         <div className="flex min-w-0 flex-1 items-center justify-center">
           {crumb && !(dropBusy || drag.saving || dropError || drag.error || notice) ? (
@@ -5968,7 +6582,8 @@ const headElements = React.useMemo(() => new Map<string, { pose: string; node: R
         </div>
 
         {/* the right side: recording first, then the switches (lib/timeline-prefs), in this order: snapping, the
-            main-track magnet and linkage */}
+            main-track magnet and linkage. Low-frequency tools fold into the More menu when the timeline is narrow. */}
+        <div data-timeline-toolbar-lowfreq="" className="hidden min-w-0 shrink-0 items-center gap-1.5 @min-[960px]:flex">
         {recorder ? <>
           <RecordButton now={recorder.now} onSave={recorder.onSave} onProblem={setNotice} />
           {onOpenMixer ? <ToolButton onClick={onOpenMixer} label={t('mix.open')}>
@@ -6027,9 +6642,11 @@ const headElements = React.useMemo(() => new Map<string, { pose: string; node: R
             </ToolButton>
           </span>
         </> : null}
+        </div>
 
         <span className="mx-0.5 h-4 w-px" style={{ background: TL.line }} />
         <ToolButton
+          testId="timeline-zoom-out"
           onClick={() => zoomBy(1 / ZOOM_STEP)}
           disabled={!(hasLanes && spanMs > 0) || viewZoom <= zoomMinOf(spanMs)}
           label={t('timeline.zoomOut')}
@@ -6047,11 +6664,13 @@ const headElements = React.useMemo(() => new Map<string, { pose: string; node: R
             onChange={(e) => zoomTo(sliderToZoom(Number(e.target.value), spanMs))}
             disabled={!(hasLanes && spanMs > 0)}
             aria-label={t('timeline.zoom')}
+            data-timeline-zoom-range="inline"
             className="tl-zoom hidden h-[3px] w-[78px] shrink-0 cursor-pointer disabled:opacity-40 @lg:block"
             style={{ '--pos': zoomToSlider(zoom, spanMs) } as React.CSSProperties}
           />
         </Tooltip>
         <ToolButton
+          testId="timeline-zoom-in"
           onClick={() => zoomBy(ZOOM_STEP)}
           disabled={!(hasLanes && spanMs > 0) || viewZoom >= zoomMaxOf(spanMs)}
           label={t('timeline.zoomIn')}
@@ -6059,6 +6678,45 @@ const headElements = React.useMemo(() => new Map<string, { pose: string; node: R
         >
           <ZoomIn size={15} />
         </ToolButton>
+        <ToolButton
+          testId="timeline-zoom-fit"
+          onClick={() => zoomToStable(ZOOM_DEFAULT, { scroll: 0 })}
+          disabled={!(hasLanes && spanMs > 0)}
+          label={t('timeline.zoomFit')}
+          hint={keyHint('zoom-fit')}
+        >
+          <BetweenHorizontalStart size={15} />
+        </ToolButton>
+        <span className="inline-flex @min-[960px]:hidden" ref={moreAnchorRef}>
+          <Popover open={toolbarMoreOpen} onOpenChange={setToolbarMoreOpen} placement="top" align="end" clampToViewport layer={10070}
+            trigger={<ToolButton onClick={() => {}} testId="timeline-more" active={toolbarMoreOpen} label={t('timeline.moreTools')}><MoreHorizontal size={16} /></ToolButton>}>
+            <div data-timeline-more-menu="" role="group" aria-label={t('timeline.moreTools')}
+              className="flex w-[240px] max-w-[calc(100vw-24px)] flex-col gap-0.5 rounded-lg border border-[var(--border)] bg-[var(--bg-raised)] p-1.5 text-[11.5px] text-[var(--text)] shadow-[var(--shadow-lg)]">
+              <label className="flex items-center gap-2 px-1.5 py-1">
+                <span className="w-12 shrink-0 text-[var(--text-muted)]">{t('timeline.zoom')}</span>
+                <input type="range" min={0} max={1} step={0.001} value={zoomToSlider(viewZoom, spanMs)}
+                  onChange={(e) => zoomTo(sliderToZoom(Number(e.target.value), spanMs))}
+                  disabled={!(hasLanes && spanMs > 0)} aria-label={t('timeline.zoom')} data-timeline-zoom-range="more"
+                  className="h-[3px] min-w-0 flex-1 cursor-pointer disabled:opacity-40" />
+              </label>
+              {recorder ? <div className="flex items-center gap-1 px-1 py-1"><RecordButton now={recorder.now} onSave={recorder.onSave} onProblem={setNotice} /></div> : null}
+              {onOpenMixer ? <button type="button" data-timeline-more-action="mixer" onClick={() => { setToolbarMoreOpen(false); onOpenMixer(); }}
+                className="flex h-7 items-center gap-2 rounded px-1.5 text-left hover:bg-[var(--bg-hover)]"><SlidersHorizontal size={13} />{t('mix.open')}</button> : null}
+              {/* V3.7 E4: 「AI 音效」不在「更多」菜单里重复——工具条上那一个（窄窗也留着）就是唯一的一处。 */}
+              {onAutomaticCrossfades ? <button type="button" data-timeline-more-action="automatic-crossfades" disabled={!hasLanes}
+                onClick={() => { void onAutomaticCrossfades().then((err) => { if (err) setDropError(err); }); }}
+                className="flex h-7 items-center gap-2 rounded px-1.5 text-left hover:bg-[var(--bg-hover)] disabled:opacity-40"><Blend size={13} />{t('timeline.automaticCrossfades')}</button> : null}
+              {onEditOps ? <>
+                <MoreToggle action="snap" label={t('timeline.snap')} active={snap} onClick={() => togglePref('snap')} />
+                <MoreToggle action="magnet" label={t('timeline.magnet')} active={prefs.magnet} onClick={() => togglePref('magnet')} />
+                <MoreToggle action="linkage" label={t('timeline.linkage')} active={prefs.linkage} onClick={() => togglePref('linkage')} />
+                <MoreToggle action="time-remap-speed-labels" label={t('timeline.timeRemapSpeedLabels')} active={prefs.timeRemapSpeedLabels} onClick={() => togglePref('timeRemapSpeedLabels')} />
+                <MoreToggle action="auto-crossfade" label={t('timeline.autoCrossfade')} active={prefs.autoCrossfade} onClick={() => togglePref('autoCrossfade')} />
+                <MoreToggle action="crossfade-controls" label={t('timeline.crossfadeControls')} active={prefs.crossfadeControls} onClick={() => togglePref('crossfadeControls')} />
+              </> : null}
+            </div>
+          </Popover>
+        </span>
       </div>
 
       {/* ── Body: two columns. The head column is not inside the scroller (no scrollbar under it, no rubber-band,
@@ -6177,13 +6835,17 @@ const headElements = React.useMemo(() => new Map<string, { pose: string; node: R
               if (onOrganizeTracks && hasLanes) openLaneMenu(e, null);
             }}
             /* capture phase: a press on the playhead line goes to the scrub before clips and marquee (grabPlayhead);
-               a right press may become a pan outside brush mode; move / leave only manage the cursor */
+               a middle press pans; a right press on empty space may arm a brush; move / leave only manage the cursor */
             onPointerDownCapture={(e) => {
-              /* the hand tool owns the press: no playhead grab, no right-drag pan, no clip gesture */
+              /* the hand tool owns the press: no playhead grab, no middle-drag pan, no clip gesture */
               if (mode === 'hand') { startHandPan(e); return; }
+              /* the right button: a short press is its menu, a long press on empty space a brush */
+              startRightStroke(e);
               grabPlayhead(e);
               if (mode !== 'brush') startPan(e);
             }}
+            /* the middle button pans; the browser's own autoscroll must not start under it */
+            onMouseDown={(e) => { if (e.button === 1) e.preventDefault(); }}
             onPointerMove={(e) => { hotPlayhead(e); aimBlade(e); }}
             onPointerLeave={() => { coldPlayhead(); hideBlade(); }}
             /* no rubber-band: a ruler that bounces makes people think they dragged wrong */
@@ -6314,22 +6976,6 @@ const headElements = React.useMemo(() => new Map<string, { pose: string; node: R
               </div>
             )}
           </div>
-          {/* the keyframe lane stays as the select tool's editor; the pen no longer gets a strip of its own — its
-              curve is drawn in the clip (ClipCurveOverlay), so the two never disagree about where time is */}
-          {keyframeBlock && keyframeClip && onKeyframeEdit && mode !== 'pen' ? (
-            <KeyframeTrack
-              loc={keyframeBlock.loc!}
-              clip={keyframeClip}
-              keyframes={keyframes}
-              durationMs={keyframeBlock.endMs - keyframeBlock.startMs}
-              leftMs={pxPerMs > 0 ? view.left / pxPerMs : 0}
-              widthMs={pxPerMs > 0 ? view.width / pxPerMs : 0}
-              pxPerMs={pxPerMs}
-              playheadMs={timeMs}
-              disabled={keyframeLocked}
-              onCommit={(channel) => onKeyframeEdit(keyframeBlock, channel)}
-            />
-          ) : null}
           {/* the markers' row, floating over the rows' top edge (taking no room of its own, so the rows stay where they
               are): pins along it, scrolling with the tracks sideways; between them the press falls through to the
               tracks' empty space, which moves the playhead as the row did */}
@@ -6527,13 +7173,25 @@ const headElements = React.useMemo(() => new Map<string, { pose: string; node: R
       {menu && menuItems.length ? (
         <ContextMenu x={menu.x} y={menu.y} items={menuItems} onClose={closeMenu} />
       ) : null}
+      {/* the clip's strip menu (FL Studio's clip icon): automation and fades, on a left press */}
+      {stripMenu && stripItems.length ? (
+        <ContextMenu x={stripMenu.x} y={stripMenu.y} items={stripItems} onClose={() => setStripMenu(null)} />
+      ) : null}
+      {/* a running right-press brush: what the hand is about to do, at the hand */}
+      {rightStroke ? (
+        <div data-right-stroke={rightStroke.kind}
+          className="pointer-events-none fixed z-[95] -translate-y-1/2 whitespace-nowrap rounded-[4px] px-2 py-1 text-[11px] font-medium text-[var(--on-accent)] shadow-[0_2px_10px_rgba(0,0,0,.45)]"
+          style={{ left: rightStroke.x + 16, top: rightStroke.y, background: rightStroke.kind === 'delete' ? '#b3261e' : 'var(--accent)' }}>
+          {t(rightStroke.kind === 'delete' ? 'timeline.brush.delete' : 'timeline.brush.mute')}
+        </div>
+      ) : null}
       {rulerMenuAt ? <ContextMenu x={rulerMenuAt.x} y={rulerMenuAt.y} items={rulerMenuAt.items} onClose={() => setRulerMenuAt(null)} /> : null}
       {/* a tension dot's two curves: smooth (both sides) or one side only */}
       {curveMenu && curveMenuItems.length ? (
         <ContextMenu x={curveMenu.x} y={curveMenu.y} items={curveMenuItems} onClose={() => setCurveMenu(null)} />
       ) : null}
       {/* the clip disc, over the point of the clip the press was at; the view moving re-asks where that is */}
-      {disc && discValues ? (
+      {disc && discCtx ? (
         <ClipDisc
           at={disc.at}
           resolve={discAnchor(disc.clicked.id, disc.dx, disc.dy)}
@@ -6541,10 +7199,10 @@ const headElements = React.useMemo(() => new Map<string, { pose: string; node: R
           blocks={disc.blocks}
           clicked={disc.clicked}
           locked={disc.locked}
-          transcribing={Boolean(transcribingSrc && disc.clicked.src === transcribingSrc)}
+          transcribing={discCtx.transcribing}
           transcribingPct={transcribingSrc && disc.clicked.src === transcribingSrc ? transcribingPct : null}
-          subtitleBusy={Boolean(transcribingSrc)}
-          values={discValues}
+          subtitleBusy={discCtx.subtitleBusy}
+          values={discCtx.values}
           deps={discDeps}
           onClose={closeDisc}
         />
@@ -6556,6 +7214,7 @@ const headElements = React.useMemo(() => new Map<string, { pose: string; node: R
         anchorKey={audioAnchorKey}
         context={audioContext}
         clip={audioFacts}
+        analysis={analysisSource && audioAnchor ? {...analysisSource, block:audioAnchor.block, seek:onSeek} : undefined}
         neighbours={audioNeighbours}
       />
       <Toast toast={toast.current} />
@@ -6681,6 +7340,16 @@ function OpsButton({
         />
       ) : null}
     </div>
+  );
+}
+
+function MoreToggle({ action, label, active, onClick }: { action: string; label: string; active: boolean; onClick: () => void }) {
+  return (
+    <button type="button" data-timeline-more-action={action} aria-pressed={active} onClick={onClick}
+      className={"flex h-7 items-center justify-between gap-2 rounded px-1.5 text-left " + (active ? 'bg-[var(--accent-soft)] text-[var(--accent)]' : 'hover:bg-[var(--bg-hover)]')}>
+      <span className="truncate">{label}</span>
+      {active ? <Check size={12} aria-hidden /> : null}
+    </button>
   );
 }
 

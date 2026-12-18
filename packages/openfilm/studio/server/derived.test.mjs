@@ -30,6 +30,19 @@ test('probe: length, picture size, frame rate and sound of a video; a sound has 
   assert.ok(Math.abs(sound.duration - 2) < 0.05);
 });
 
+test('probe: a video whose sound stream says nothing is silent, and one with no sound stream has no sound at all', { skip: !hasFfmpeg && 'no ffmpeg' }, async () => {
+  /* a screen recording's shape: a picture and an audio stream that is silence throughout */
+  execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'testsrc=size=160x90:rate=10:duration=2', '-f', 'lavfi', '-i', 'anullsrc=r=48000:cl=stereo', '-shortest', '-pix_fmt', 'yuv420p', join(root, 'assets', 'quiet.mp4')]);
+  const quiet = await probe(root, 'assets/quiet.mp4');
+  assert.equal(quiet.audio, true, 'the stream is there');
+  assert.equal(quiet.silent, true, 'and it says nothing');
+  assert.ok(quiet.audioPeak <= -70);
+  execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'testsrc=size=160x90:rate=10:duration=2', '-pix_fmt', 'yuv420p', join(root, 'assets', 'mute.mp4')]);
+  const mute = await probe(root, 'assets/mute.mp4');
+  assert.equal(mute.audio, false, 'no stream, no sound');
+  assert.equal(mute.silent, undefined);
+});
+
 test('probe: a still\'s size, and a video turned a quarter (a phone\'s portrait video) as it is shown', { skip: !hasFfmpeg && 'no ffmpeg' }, async () => {
   execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'testsrc=size=300x200', '-frames:v', '1', join(root, 'assets', 'still.png')]);
   const still = await probe(root, 'assets/still.png');

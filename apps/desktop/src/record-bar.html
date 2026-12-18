@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<title>HHAIStudio 录制</title>
+<style>
+  /* 录制中的悬浮控制条（T6）：一条深色小条，整条可拖，右边一颗停止键。
+     没有暂停——Worker 没有 pause（record-worker.mjs），摆个按不动的键不如不摆。 */
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: transparent; }
+  body { font: 12px/1.25 "Segoe UI", "Microsoft YaHei", system-ui, sans-serif; color: #f4f5f7; user-select: none; }
+
+  #bar {
+    display: flex; align-items: center; gap: 8px;
+    width: 100%; height: 100%; padding: 0 8px 0 10px;
+    border-radius: 12px;
+    background: rgba(16, 18, 24, 0.94);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
+    /* 整条是拖动区：按在哪儿都能拖走 */
+    -webkit-app-region: drag;
+  }
+  body[data-phase="stopping"] #bar { border-color: rgba(255, 255, 255, 0.28); }
+
+  /* 红点：录制中是呼吸的，等待倒计时里不闪（还没开始录） */
+  .dot {
+    flex: none; width: 8px; height: 8px; border-radius: 50%;
+    background: #5b616e;
+  }
+  body[data-phase="recording"] .dot { background: #ef4444; animation: pulse 1.6s ease-in-out infinite; }
+  body[data-phase="stopping"] .dot { background: #f59e0b; }
+  @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
+
+  .text { display: flex; flex-direction: column; justify-content: center; min-width: 0; flex: 1 1 auto; }
+  #note { font-size: 10px; color: #a9b1c0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #timer { font-size: 15px; font-weight: 600; letter-spacing: 0.4px; font-variant-numeric: tabular-nums; }
+
+  /* 聚光灯状态：开着才亮（金色），关着是灰的；它不是按钮（双 Ctrl 才是开关），只显示 */
+  #spot {
+    flex: none; display: grid; place-items: center; width: 22px; height: 22px;
+    border-radius: 7px; color: #6b7280; background: transparent;
+    -webkit-app-region: no-drag;
+  }
+  body[data-spotlight="on"] #spot { color: #fbbf24; background: rgba(251, 191, 36, 0.14); }
+
+  #stop {
+    flex: none; display: grid; place-items: center; width: 30px; height: 30px;
+    border: 0; border-radius: 9px; cursor: pointer;
+    color: #fff; background: rgba(239, 68, 68, 0.92);
+    -webkit-app-region: no-drag;
+  }
+  #stop:hover { background: #ef4444; }
+  #stop:active { transform: translateY(1px); }
+  #stop[disabled] { cursor: default; background: rgba(120, 126, 140, 0.6); }
+  #stop svg { pointer-events: none; }
+</style>
+</head>
+<body data-phase="waiting" data-spotlight="off">
+  <div id="bar">
+    <span class="dot"></span>
+    <div class="text">
+      <div id="note">录制中</div>
+      <div id="timer">00:00</div>
+    </div>
+    <div id="spot" title="双 Ctrl 聚光灯">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+           stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <circle cx="12" cy="10" r="3"></circle>
+        <path d="M12 3v1M12 16v1M5.6 5.6l.7.7M17.7 14.7l.7.7M3 10h1M20 10h1M5.6 14.4l.7-.7M17.7 5.3l.7-.7"></path>
+      </svg>
+    </div>
+    <button id="stop" type="button" title="停止录制">
+      <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+        <rect x="5" y="5" width="14" height="14" rx="2.5"></rect>
+      </svg>
+    </button>
+  </div>
+<script>
+  const lang = (new URLSearchParams(location.search).get('lang') || 'zh').toLowerCase();
+  const zh = !lang.startsWith('en');
+  const words = zh
+    ? { waiting: '准备录制…', recording: '录制中', stopping: '保存中…', none: '未开始', stop: '停止录制', spot: '双 Ctrl 聚光灯', left: (n) => `${n} 秒后开始` }
+    : { waiting: 'Starting…', recording: 'Recording', stopping: 'Saving…', none: 'Not started', stop: 'Stop recording', spot: 'Double-Ctrl spotlight', left: (n) => `Starts in ${n}s` };
+
+  const body = document.body;
+  const note = document.getElementById('note');
+  const timer = document.getElementById('timer');
+  const stop = document.getElementById('stop');
+  const spot = document.getElementById('spot');
+  stop.title = words.stop;
+  spot.title = words.spot;
+  let phase = 'waiting';
+
+  const paint = (state) => {
+    if (!state) return;
+    phase = state.phase || 'waiting';
+    body.dataset.phase = phase;
+    body.dataset.spotlight = state.spotlight ? 'on' : 'off';
+    timer.textContent = state.elapsed || '00:00';
+    note.textContent = state.title
+      || (phase === 'stopping' ? words.stopping
+        : phase === 'recording' ? words.recording
+          : state.countdownLeft > 0 ? words.left(state.countdownLeft) : words.waiting);
+    stop.disabled = state.canStop === false || phase === 'stopping';
+  };
+
+  stop.addEventListener('click', () => {
+    if (stop.disabled) return;
+    /* 立刻变灰：落盘要一两秒，不能让人以为没点上再点一次 */
+    stop.disabled = true;
+    body.dataset.phase = 'stopping';
+    note.textContent = words.stopping;
+    window.recordBar.stop();
+  });
+
+  window.recordBar.onState(paint);
+</script>
+</body>
+</html>

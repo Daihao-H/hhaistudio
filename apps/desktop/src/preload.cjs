@@ -40,6 +40,30 @@ contextBridge.exposeInMainWorld('openfilmNative', {
     displays: () => ipcRenderer.invoke('desktop:record:displays'),
     shot: (displayId) => ipcRenderer.invoke('desktop:record:shot', String(displayId ?? '')),
     windows: () => ipcRenderer.invoke('desktop:record:windows'),
+    /* 摄像头（画中画）：由我们自己的 ffmpeg 枚举，没有就回空表 */
+    cameras: () => ipcRenderer.invoke('desktop:record:cameras'),
+    /* 直接在桌面上拖框（双屏一次拖完）：返回录制程序要的物理像素矩形，或取消的原因 */
+    pickRegion: () => ipcRenderer.invoke('desktop:record:pick-region'),
+    /* 最近一次录制的元数据（光标、缩放段、点击），页面读不了文件 */
+    screencast: () => ipcRenderer.invoke('desktop:record:screencast'),
+    /* 录制由主进程开始（F9 从桌面按下去）或结束（F9 再按、悬浮条停）：页面据此把「开着的面板」和录完的那条
+       素材接上，否则面板会一直显示空闲 */
+    onState: on('desktop:record:state'),
+  },
+
+  /* 本机搜索（放大镜）：问随包的 es.exe（Everything 的命令行），只回图片 / 音频 / 视频 */
+  search: {
+    computer: (text, limit) => ipcRenderer.invoke('desktop:search:computer', { text: String(text ?? ''), limit: Number(limit) || 0 }),
+    state: () => ipcRenderer.invoke('desktop:search:state'),
+    setup: (action) => ipcRenderer.invoke('desktop:search:setup', { action: String(action ?? '') }),
+  },
+
+  /* 自动更新（src/updates.mjs）：设置 → 关于 的「检查更新」与顶栏那颗「重启」，跟的就是这几条 */
+  update: {
+    state: () => ipcRenderer.invoke('desktop:update:state'),
+    check: () => ipcRenderer.invoke('desktop:update:check'),
+    restart: () => ipcRenderer.invoke('desktop:update:restart'),
+    onState: on('desktop:update:state'),
   },
 
   /* the window's tabs (tabs.mjs), drawn by the page in Studio's top bar */
@@ -82,6 +106,11 @@ contextBridge.exposeInMainWorld('openfilmNative', {
     close: (projectId, panel) => ipcRenderer.invoke('desktop:satellite:close', { projectId, panel }),
     status: () => ipcRenderer.invoke('desktop:satellite:status'),
     onChange: on('desktop:satellite:state'),
+    audio: (value) => ipcRenderer.send('desktop:satellite:audio', value),
+    onAudio: on('desktop:satellite:audio'),
+    /* V3.5 C2: a material dragged in the window of its own, dropped on the main window's timeline */
+    drag: (value) => ipcRenderer.send('desktop:satellite:drag', value),
+    onDrag: on('desktop:satellite:drag'),
   },
 
   /* the CUDA runtime (runtime/): the page's status card — it is installed by its own installer, never downloaded */

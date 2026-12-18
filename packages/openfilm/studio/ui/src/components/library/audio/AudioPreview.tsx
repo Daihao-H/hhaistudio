@@ -1,16 +1,18 @@
 /**
  * One audio preview for local music, local sfx and generated audio. The viewer owns the waveform,
  * playhead and selected part; the transport below it owns play / pause / seek. No second audio
- * element or clipping dialog is involved. Dragging the selection to the timeline carries its trim.
+ * element or clipping dialog is involved. A click auditions, the right button boxes a part, the
+ * handles trim it. Dragging the selection to the timeline carries its trim.
  */
 import React from 'react';
-import { createPortal } from 'react-dom';
 import { GripVertical } from 'lucide-react';
 import { useT } from '@/i18n';
 import { clearResourceDrag, dragPicture, setResourceDragData, type ResourceDragItem } from '@/lib/resource-drag';
 import type { Playable } from '@/lib/library-player';
-import { MiniPlayer, type Player } from '../AudioList';
-import { AudioPeakWave } from './AudioPeakWave';
+import { useAssetPlaybackKey, type Player } from '../AudioList';
+import { DenseWaveform } from '../../MediaPreview';
+import { loadWavePeaks, warmedWavePeaks } from '@/lib/workspace-resources';
+import { normalizeWavePeaks } from '@/lib/waveform-columns';
 import { partFromBox } from './AudioClipDialog';
 
 export interface AudioPreviewItem extends Playable {
@@ -25,19 +27,29 @@ const MIN_PART_MS = 100;
 const CLICK_SLOP_PX = 2;
 const clamp = (n: number, min: number, max: number) => Math.min(max, Math.max(min, n));
 
-export function AudioPreview({ target, barTarget, player }: {
-  target: HTMLDivElement | null;
-  barTarget: HTMLDivElement | null;
+export function AudioPreview({ player, renderTransport }: {
+  renderTransport: (toggle: () => void, inMs: number, outMs: number) => React.ReactNode;
   player: Player<AudioPreviewItem>;
 }) {
   const t = useT();
   const item = player.item;
   const track = React.useRef<HTMLDivElement>(null);
   const grabbing = React.useRef<'in' | 'out' | null>(null);
-  const band = React.useRef<{ pointerId: number; fromPx: number; fromMs: number; moved: boolean } | null>(null);
+  const band = React.useRef<{ pointerId: number; fromPx: number; fromMs: number; moved: boolean; kind: 'box' | 'scrub' } | null>(null);
   const [inMs, setInMs] = React.useState(0);
   const [outMs, setOutMs] = React.useState(0);
   const [boxing, setBoxing] = React.useState(false);
+  /* the same dense peaks the media pane draws (one column per pixel); the rows keep their own thin AudioPeakWave */
+  const [rawPeaks, setRawPeaks] = React.useState<number[] | null>(() => item ? warmedWavePeaks(item.peaksUrl) ?? null : null);
+  const peaks = React.useMemo(() => (rawPeaks?.length ? normalizeWavePeaks(rawPeaks) : null), [rawPeaks]);
+
+  React.useEffect(() => {
+    if (!item?.peaksUrl) { setRawPeaks(null); return undefined; }
+    let alive = true;
+    setRawPeaks(warmedWavePeaks(item.peaksUrl) ?? null);
+    void loadWavePeaks(item.peaksUrl).then((got) => { if (alive && got?.length) setRawPeaks(got); });
+    return () => { alive = false; };
+  }, [item?.peaksUrl]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const lengthMs = Math.round(((player.duration || (item?.durationMs ?? 0) / 1000) || 0) * 1000);
   const timeMs = player.time * 1000;
@@ -55,7 +67,13 @@ export function AudioPreview({ target, barTarget, player }: {
     setInMs((current) => clamp(current, 0, Math.max(0, lengthMs - MIN_PART_MS)));
   }, [lengthMs]);
 
-  /* A single click auditions from that moment; the box only chooses what a drag carries. */
+  /* A single click auditions from that moment; the right button boxes what a drag carries. */
+  const playSelection = () => {
+    if (!item) return;
+    if (outMs > inMs && (timeMs >= outMs || timeMs < inMs)) player.seek(inMs / 1000);
+    player.toggle(item, item.playUrl);
+  };
+  useAssetPlaybackKey(Boolean(item), playSelection);
   if (!item) return null;
 
   const msAt = (clientX: number) => {
@@ -80,16 +98,8 @@ export function AudioPreview({ target, barTarget, player }: {
     outMs: Math.round(outMs),
   };
 
-  const toggle: Player<AudioPreviewItem>['toggle'] = (next, src) => {
-    if (next.id === item.id && part > 0 && (player.time * 1000 >= outMs || player.time * 1000 < inMs)) {
-      player.seek(inMs / 1000);
-    }
-    player.toggle(next, src ?? next.playUrl);
-  };
-  const transport = { ...player, toggle };
-
   const artwork = (
-    <div className="flex h-full min-h-0 w-full flex-col justify-center gap-3 overflow-y-auto p-4" data-asset-preview-control="" data-workbench-audio-preview={item.id}>
+    <div className="flex h-full min-h-0 w-full flex-col justify-center gap-3 overflow-y-auto p-4" data-asset-preview-control="" data-source-waveform={item.id}>
       <div className="min-w-0 text-center">
         <div className="truncate text-[15px] font-semibold leading-tight text-[var(--text)]" title={item.name}>{item.name}</div>
         <div className="mt-1 text-[11px] text-[var(--text-muted)]">{item.sourceLabel}</div>
@@ -99,13 +109,20 @@ export function AudioPreview({ target, barTarget, player }: {
         ref={track}
         data-audio-clip-track=""
         data-audio-clip-boxing={boxing ? '' : undefined}
-        className={`relative h-[88px] w-full shrink-0 select-none overflow-hidden rounded-lg bg-[var(--bg-field)] ${boxing ? 'cursor-ew-resize' : 'cursor-pointer'}`}
+        className={`relative h-[128px] w-full shrink-0 select-none overflow-hidden rounded-lg bg-[#1a2744] ${boxing ? 'cursor-ew-resize' : 'cursor-pointer'}`}
         onPointerDown={(event) => {
-          if (event.button !== 0 || grabbing.current || lengthMs <= 0) return;
+          if (grabbing.current || lengthMs <= 0) return;
           event.currentTarget.setPointerCapture(event.pointerId);
-          const ms = msAt(event.clientX);
-          seekTo(ms);
-          band.current = { pointerId: event.pointerId, fromPx: event.clientX, fromMs: ms, moved: false };
+          /* the right button starts a box (no seek); the left one seeks and scrubs */
+          if (event.button === 2) {
+            band.current = { pointerId: event.pointerId, fromPx: event.clientX, fromMs: msAt(event.clientX), moved: false, kind: 'box' };
+          } else if (event.button === 0) {
+            const ms = msAt(event.clientX);
+            seekTo(ms);
+            band.current = { pointerId: event.pointerId, fromPx: event.clientX, fromMs: ms, moved: false, kind: 'scrub' };
+          } else {
+            band.current = null;
+          }
         }}
         onPointerMove={(event) => {
           const held = grabbing.current;
@@ -121,12 +138,19 @@ export function AudioPreview({ target, barTarget, player }: {
           if (!pressed.moved) {
             if (Math.abs(event.clientX - pressed.fromPx) < CLICK_SLOP_PX) return;
             pressed.moved = true;
-            setBoxing(true);
-            if (player.playing) player.pause();
+            if (pressed.kind === 'box') {
+              setBoxing(true);
+              if (player.playing) player.pause();
+            }
           }
-          const picked = partFromBox(pressed.fromMs, msAt(event.clientX), lengthMs);
-          setInMs(picked.inMs);
-          setOutMs(picked.outMs);
+          if (pressed.kind === 'box') {
+            const picked = partFromBox(pressed.fromMs, msAt(event.clientX), lengthMs);
+            setInMs(picked.inMs);
+            setOutMs(picked.outMs);
+          } else {
+            /* the left drag scrubs: the playhead follows the pointer and the sound keeps its own state */
+            seekTo(msAt(event.clientX));
+          }
         }}
         onPointerUp={(event) => {
           grabbing.current = null;
@@ -134,12 +158,17 @@ export function AudioPreview({ target, barTarget, player }: {
           if (!pressed || pressed.pointerId !== event.pointerId) return;
           band.current = null;
           setBoxing(false);
-          if (!pressed.moved) auditionAt(msAt(event.clientX));
+          /* only an un-moved left press auditions; a scrub release keeps whatever was playing */
+          if (pressed.kind === 'scrub' && !pressed.moved) auditionAt(msAt(event.clientX));
         }}
         onPointerCancel={() => { grabbing.current = null; band.current = null; setBoxing(false); }}
         onLostPointerCapture={() => { grabbing.current = null; band.current = null; setBoxing(false); }}
+        onContextMenu={(event) => {
+          /* the right button belongs to the box selection: no system menu over the waveform */
+          event.preventDefault();
+        }}
       >
-        <AudioPeakWave url={item.peaksUrl} played={played} className="pointer-events-none absolute inset-2" />
+        <DenseWaveform peaks={peaks} />
         <span
           aria-hidden
           data-audio-clip-part=""
@@ -204,14 +233,14 @@ export function AudioPreview({ target, barTarget, player }: {
           <GripVertical size={13} />{t('audioClip.dragToTimeline')}
         </div>
       </div>
-      <div className="shrink-0 text-center text-[11px] leading-snug text-[var(--text-faint)]">{t('audioClip.hint')}</div>
+      <div className="shrink-0 text-center text-[11px] leading-snug text-[var(--text-faint)]">{t('audioClip.previewHint')}</div>
     </div>
   );
 
   return (
     <>
-      {target ? createPortal(artwork, target) : null}
-      {barTarget ? <MiniPlayer target={barTarget} player={transport} name={item.name} /> : null}
+      <div className="min-h-0 flex-1">{artwork}</div>
+      {renderTransport(playSelection, inMs, outMs)}
     </>
   );
 }

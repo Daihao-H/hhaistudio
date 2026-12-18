@@ -95,30 +95,45 @@ export async function downloadToFile({ urls, at, bytes, sha256, name = '', signa
   mkdirSync(dirname(at), { recursive: true });
   let got = existsSync(part) ? statSync(part).size : 0;
   onProgress?.(got);
+  /* 每条线路都试到：连不上、传到一半断、下完校验不符，都换下一条（国内镜像排在前面，官方直连垫底）；
+     校验不符的那一份删掉从 0 重下，绝不让一个坏文件落成已安装 */
+  let lastError = null;
   for (const url of urls) {
-    if (got >= bytes) break;
-    try {
-      await fetchInto(url, part, got, bytes, signal, onProgress);
+    const last = url === urls[urls.length - 1];
+    if (got < bytes) {
+      try {
+        await fetchInto(url, part, got, bytes, signal, onProgress);
+      } catch (e) {
+        if (signal?.aborted) throw e;
+        lastError = e;
+        got = existsSync(part) ? statSync(part).size : 0;
+        if (last) throw e;
+        continue;
+      }
       got = existsSync(part) ? statSync(part).size : 0;
-    } catch (e) {
-      if (signal?.aborted) throw e;
-      /* a mirror that cannot be reached is tried only after the next one; a broken stream is resumed there */
-      got = existsSync(part) ? statSync(part).size : 0;
-      if (url === urls[urls.length - 1]) throw e;
     }
+    if (signal?.aborted) throw new LocalError('cancelled', '下载被停掉了。', '已下载的部分保留着，再点下载会接着下。');
+    if (got !== bytes) {
+      if (last) {
+        throw new LocalError('download-short', `下载不完整（${got} / ${bytes} 字节）。`, '再点一次下载，会接着下；总是停在同一处就换一条线路。');
+      }
+      continue;
+    }
+    onVerify?.();
+    const seen = await digest(part);
+    if (seen !== sha256) {
+      rmSync(part, { force: true });
+      got = 0;
+      if (last) {
+        throw new LocalError('checksum', `${name ? `${name} ` : ''}下载后校验不符（每条线路的文件都和不符，可能是镜像被改动）。`, '换一个网络或稍后再试；公司网络里的透明缓存也会改坏大文件。');
+      }
+      continue;
+    }
+    renameSync(part, at);
+    return at;
   }
-  if (signal?.aborted) throw new LocalError('cancelled', '下载被停掉了。', '已下载的部分保留着，再点下载会接着下。');
-  if (!existsSync(part) || statSync(part).size !== bytes) {
-    throw new LocalError('download-short', `下载不完整（${existsSync(part) ? statSync(part).size : 0} / ${bytes} 字节）。`, '再点一次下载，会接着下。');
-  }
-  onVerify?.();
-  const seen = await digest(part);
-  if (seen !== sha256) {
-    rmSync(part, { force: true });
-    throw new LocalError('checksum', `${name ? `${name} ` : ''}下载后校验不符（文件可能被改动或没下完）。`, '删掉后重新下载；如果总是不符，换一个网络再试。');
-  }
-  renameSync(part, at);
-  return at;
+  throw lastError instanceof Error ? lastError
+    : new LocalError('download-short', '下载没有完成。', '再点一次下载，会接着下。');
 }
 
 /**

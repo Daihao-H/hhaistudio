@@ -44,23 +44,7 @@ export function memoryVerdict({ mainKB, stageSamplesKB, capMB = STAGE_MEMORY_CAP
   };
 }
 
-/** The display a box is on: the one holding its middle, else the nearest. */
-function displayOf(displays, box) {
-  const cx = box.x + box.width / 2;
-  const cy = box.y + box.height / 2;
-  let best = null;
-  let away = Infinity;
-  for (const display of displays) {
-    const area = display.workArea ?? display.bounds;
-    if (!area) continue;
-    const inside = cx >= area.x && cx < area.x + area.width && cy >= area.y && cy < area.y + area.height;
-    const dx = cx - (area.x + area.width / 2);
-    const dy = cy - (area.y + area.height / 2);
-    const distance = inside ? -1 : dx * dx + dy * dy;
-    if (distance < away) { away = distance; best = display; }
-  }
-  return best;
-}
+import { displayOf } from './display-geometry.mjs';
 
 /** `bounds` made to fit `area` (its size first, then its place); the same box when there is no area. */
 function fitInto(bounds, area) {

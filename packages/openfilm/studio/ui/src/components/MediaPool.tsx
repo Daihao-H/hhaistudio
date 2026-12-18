@@ -50,7 +50,7 @@ import {
 import { useT } from '@/i18n';
 import { clearResourceDrag, dragPicture, setResourceDragData } from '@/lib/resource-drag';
 import { marksOf, rangeOfMarks } from '@/lib/source-marks';
-import { STUDIO_REF_TYPE, type StudioRef } from '@/lib/host';
+import { STUDIO_REF_TYPE, type HostComputerSearch, type StudioRef } from '@/lib/host';
 import {
   formatClipDuration,
   formatFileSize,
@@ -70,6 +70,7 @@ import {
   type MediaProxy,
 } from '@/lib/workspace-resources';
 import { ConfirmDialog } from './ConfirmDialog';
+import { ComputerSearch } from './ComputerSearch';
 import { ContextMenu, type ContextMenuEntry } from './ContextMenu';
 import { CLEAR, KIND_ICON, MediaPreview, useNearViewport } from './MediaPreview';
 import { useMediaImage } from '@/lib/media-queue';
@@ -170,6 +171,12 @@ export interface MediaPoolProps {
    */
   onPick?: (title: string, folder: boolean) => Promise<string[] | 'no-dialog'>;
   onBring?: (paths: string[], folder: string, mode: 'copy' | 'link') => Promise<string[]>;
+  /**
+   * 本机搜索（放大镜的第二半）：主进程的 Everything（`studioHost.computerSearch`）。有它，放大镜里打上字就多一行
+   * 「在本机搜索」，进去只列这台电脑上的图片、音频、视频，点一条按本面板自己的导入搬进工程。
+   * 浏览器里没有它，放大镜就只管工程素材（原来的样子）。
+   */
+  computer?: HostComputerSearch | null;
   /** A link pointed at where its media is now (the person picks it), or copied into the project in its place. */
   onRelink?: (path: string, folder: boolean) => Promise<MediaResult>;
   onCollect?: (path: string) => Promise<MediaResult>;
@@ -222,6 +229,7 @@ export function MediaPool({
   onReveal,
   onPick,
   onBring,
+  computer,
   onRelink,
   onCollect,
   onSave,
@@ -242,6 +250,8 @@ export function MediaPool({
   const [at, setAtState] = React.useState(() => OPEN_FOLDER.get(projectId) ?? '');
   const setAt = React.useCallback((rel: string) => { OPEN_FOLDER.set(projectId, rel); setAtState(rel); }, [projectId]);
   const [query, setQuery] = React.useState('');
+  /* 本机搜索开着没有：放大镜里那一行「在本机搜索」按下去就在这里列这台电脑的图片 / 音频 / 视频 */
+  const [machine, setMachine] = React.useState(false);
   /** What is picked: files and folders by their project-relative path (lib/media-selection). */
   const [picked, setPicked] = React.useState<string[]>(() => (selectedPath ? [selectedPath] : []));
   /** The one clicked last: where a ⇧-click's run starts. */
@@ -256,7 +266,7 @@ export function MediaPool({
   const [osDrag, setOsDrag] = React.useState(false);
   const inputRef = React.useRef<HTMLInputElement>(null);
   const inSaved = scope === 'saved';
-  React.useEffect(() => { setQuery(''); }, [scope]);
+  React.useEffect(() => { setQuery(''); setMachine(false); }, [scope]);
   /* the top folder: All of the project's media, or Saved */
   const topName = inSaved ? t('saved.title') : t('media.filter_all');
 
@@ -417,6 +427,18 @@ export function MediaPool({
       return all.filter((u) => !gone(u));
     });
   }, []);
+  /**
+   * 本机搜索里的一条搬进工程：和「导入媒体」选完文件之后同一条路（`onBring` 复制一份），
+   * 所以进来的东西与别的素材一模一样，不另开一条导入路径。
+   */
+  const importFromComputer = async (path: string, intoRel = at) => {
+    if (!onBring) throw new Error(t('media.noDialog'));
+    setNotice(null);
+    const [landed] = await onBring([path], folderPath(intoRel), 'copy');
+    const name = path.split(/[\\/]/).filter(Boolean).pop() ?? path;
+    setNotice(t('media.searchMachineAdded').replace('{name}', name));
+    return landed ?? null;
+  };
   const uploadsRef = React.useRef(uploads);
   uploadsRef.current = uploads;
   /* a card gives way to the file once the listing has it (or a while after it landed, if it never shows here); what
@@ -885,7 +907,12 @@ export function MediaPool({
             <input autoFocus={!bar.field} value={query} onChange={(e) => setQuery(e.target.value)} placeholder={hint}
               onFocus={() => { if (bar.cramped) setSearchOpen(true); }}
               onBlur={() => { if (!query) setSearchOpen(false); }}
-              onKeyDown={(e) => { if (e.key === 'Escape' && searching) { setQuery(''); setSearchOpen(false); e.currentTarget.blur(); } }}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape' && searching) { setQuery(''); setSearchOpen(false); e.currentTarget.blur(); return; }
+                if (e.key === 'Escape' && machine) { setMachine(false); return; }
+                /* Enter：从工程素材走进「本机搜索」（图片 / 音频 / 视频），不必先去点那一行 */
+                if (e.key === 'Enter' && computer && !machine && query.trim()) { e.preventDefault(); setMachine(true); }
+              }}
               className="min-w-0 flex-1 bg-transparent text-[var(--text)] outline-none placeholder:text-[var(--text-faint)]" />
             {query || searching ? (
               <button type="button" aria-label={t('media.clearSearch')} onMouseDown={(e) => e.preventDefault()}
@@ -932,8 +959,18 @@ export function MediaPool({
           onChange={(e) => { const list = [...(e.target.files ?? [])]; e.target.value = ''; void importFiles(list); }} />
       </div>
 
+      {/* 放大镜不止管工程素材：打上字就多一行，按下去搜这台电脑（Everything），只列图片 / 音频 / 视频 */}
+      {computer && query.trim() && !machine ? (
+        <button type="button" data-media-machine-entry="" onClick={() => setMachine(true)}
+          className="mx-2.5 mb-1 flex shrink-0 items-center gap-1.5 rounded-md border border-[var(--border)] px-2 py-1 text-left text-[12px] text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)]">
+          <Search size={12} className="shrink-0" />
+          <span className="min-w-0 flex-1 truncate">{t('media.searchMachineEntry').replace('{q}', query.trim())}</span>
+          <span className="shrink-0 text-[11px] text-[var(--text-faint)]">{t('media.searchMachineEntryNote')}</span>
+        </button>
+      ) : null}
+
       {/* where you are: All, then the folders you went into (drop a file on one to move it there) */}
-      <div className="flex h-7 shrink-0 items-center gap-0.5 overflow-hidden px-2.5 text-[12.5px]">
+      <div className={`flex h-7 shrink-0 items-center gap-0.5 overflow-hidden px-2.5 text-[12.5px] ${machine ? 'hidden' : ''}`}>
         {flat ? (
           <span className="truncate text-[var(--text-muted)]">
             {view.filter !== 'all' ? t(`media.filter_${view.filter}`) : t('media.results')}
@@ -983,6 +1020,17 @@ export function MediaPool({
           e.preventDefault(); openMenuAt(e, blankMenu);
         }}
       >
+        {machine && computer ? (
+          /* 本机搜索：这台电脑上的图片 / 音频 / 视频，点一条按本面板自己的导入搬进工程 */
+          <ComputerSearch
+            search={computer}
+            query={query}
+            onBack={() => setMachine(false)}
+            onImport={(path) => importFromComputer(path)}
+            onProblem={setNotice}
+          />
+        ) : (
+          <>
         {marquee ? (
           <div className="pointer-events-none absolute z-20 rounded-[2px] border border-[var(--accent)] bg-[color-mix(in_srgb,var(--accent)_14%,transparent)]"
             style={{ left: marquee.left, top: marquee.top, width: marquee.right - marquee.left, height: marquee.bottom - marquee.top }} />
@@ -1062,6 +1110,8 @@ export function MediaPool({
             ))}
             {flat ? null : uploads.filter((u) => u.into === at).map((u) => <UploadTile key={u.id} upload={u} row={rows} />)}
           </div>
+        )}
+          </>
         )}
       </div>
 

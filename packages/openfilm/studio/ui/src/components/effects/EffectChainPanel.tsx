@@ -113,7 +113,7 @@ const SECTION_OF = {
 } as const;
 
 export function EffectChainPanel({
-  variant, loc, clip, kind, actions, disabled = false, transitions,
+  variant, loc, clip, kind, actions, disabled = false, transitions, extra,
 }: {
   variant: 'effects' | 'motion' | 'sound';
   loc: string;
@@ -121,6 +121,8 @@ export function EffectChainPanel({
   kind: MediaKind;
   actions: FxPanelActions;
   disabled?: boolean;
+  /** Content that belongs to the same sound section (the audio clip's audio-FX chain), after the cards. */
+  extra?: React.ReactNode;
   /**
    * The film's transitions (M2-3's `transitionsOf`), handed to the catalogue's transitions group so a card can say how
    * many cuts already carry its kind. Read only; this panel writes no transition.
@@ -129,7 +131,8 @@ export function EffectChainPanel({
 }) {
   const t = useT();
   const [draft, setDraft] = React.useState<EffectChain | null>(null);
-  const [expanded, setExpanded] = React.useState<string[]>([]);
+  /* The sound panel opens its volume card so the single volume slider and numeric field are visible at once; channel and panner stay one click away. */
+  const [expanded, setExpanded] = React.useState<string[]>(() => (variant === 'sound' ? [FIXED_IDS.volume] : []));
   const [catalogOpen, setCatalogOpen] = React.useState(false);
   /** Who opened the catalogue — the `+` in the aside or the row at the foot of the stack: focus goes back to that one. */
   const catalogOpener = React.useRef<HTMLElement | null>(null);
@@ -540,6 +543,7 @@ export function EffectChainPanel({
         {variant === 'effects' ? <EffectPresetRow loc={loc} actions={actions} disabled={disabled} /> : null}
         {fixedCards}
         {chainBody}
+        {extra}
         {/*
           * The door that is always on screen: one dashed row at the foot of the stack, opened through the very catalogue
           * the title bar's `+` opens. A clip with no effects draws it too, so an empty chain always says what to do next.

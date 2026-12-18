@@ -12,7 +12,7 @@ import { useBoard } from './board';
 const BARS = 48;
 let playing: HTMLAudioElement | null = null;
 
-const clock = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+import { durationClock as clock } from '@/lib/duration-clock';
 
 export function SoundCard({ file, words }: { file: WorkspaceResource; words?: string }) {
   const t = useT();

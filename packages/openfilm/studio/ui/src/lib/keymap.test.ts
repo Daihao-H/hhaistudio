@@ -1,9 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  ACTIONS, ACTION_IDS, actionOf, assignKey, BUILT_IN_SCHEMES, comboCaps, comboOf, conflictOf, copyOf, CUSTOM_SLOTS, customKeymap,
-  DEFAULT_KEY_PREFS, editable, hintOf, isCombo, KEY_TABS, keymapOf, keyPrefsOf, platformCombo, restoreDefaults, schemeKeymap,
-  withKey, withoutKeys, type ActionId, type KeyPrefs, type Keymap,
+  ACTIONS, ACTION_IDS, actionOf, addExtra, assignKey, BUILT_IN_SCHEMES, comboCaps, comboOf, conflictOf, copyOf, CUSTOM_SLOTS, customKeymap,
+  DEFAULT_KEY_PREFS, editable, hintOf, isCombo, KEY_TABS, keymapOf, keyPrefsOf, platformCombo, removeExtra, restoreDefaults, schemeKeymap,
+  withExtraKey, withKey, withoutExtraKey, withoutKeys, type ActionId, type KeyPrefs, type Keymap,
 } from './keymap.ts';
 import type { KeyPress } from './timeline-keys.ts';
 import { en } from '../i18n/en.ts';
@@ -250,7 +250,7 @@ test('changing a built-in scheme copies it into a free custom slot first; a full
   assert.equal(first.prefs.custom.custom1?.base, 'premiere');
   assert.deepEqual(customKeymap(first.prefs.custom.custom1!, true), schemeKeymap('premiere', true), 'the copy has the scheme\'s keys');
   const changed = withKey(first.prefs, 'custom1', 'split', 'mod+e', true);
-  assert.deepEqual(keymapOf(changed, true).split, ['mod+e']);
+  assert.deepEqual(keymapOf(changed, true).split, ['mod+k', 'mod+e'], 'a key is added to the action\'s own');
   assert.deepEqual(schemeKeymap('premiere', true).split, ['mod+k'], 'the built-in scheme stays as it is');
 
   /* the next copy goes into the next slot; a custom scheme is changed itself */
@@ -260,8 +260,8 @@ test('changing a built-in scheme copies it into a free custom slot first; a full
   const full: KeyPrefs = { scheme: 'openfilm', custom: Object.fromEntries(CUSTOM_SLOTS.map((slot) => [slot, copyOf(start, 'openfilm', true)])) };
   assert.equal(editable(full, true), null);
 
-  /* keys taken away, then the scheme it came from restored */
-  const bare = withoutKeys(changed, 'custom1', 'undo', true);
+  /* keys taken away one combination at a time, then the scheme it came from restored */
+  const bare = withoutKeys(changed, 'custom1', 'undo', 'mod+z', true);
   assert.deepEqual(keymapOf(bare, true).undo, []);
   assert.equal(actionOf(press('z', { metaKey: true }), keymapOf(bare, true), true), null);
   const restored = restoreDefaults(bare, 'custom1', true);
@@ -295,4 +295,71 @@ test('what is kept: the scheme and the custom ones, checked when read', () => {
   assert.deepEqual(Object.keys(odd.custom), ['custom1']);
   assert.deepEqual(keymapOf(odd, true).split, ['mod+e']);
   assert.deepEqual(keymapOf(odd, true)['split-all'], ['mod+shift+b', 'mod+k'], 'the rest from its base');
+});
+
+test('a key is added, not swapped: the same key again changes nothing, another action\'s is taken from it', () => {
+  const ready = editable({ scheme: 'openfilm', custom: {} }, true)!.prefs;
+  const added = withKey(ready, 'custom1', 'refer', 'mod+shift+k', true);
+  assert.deepEqual(keymapOf(added, true).refer, ['mod+l', 'mod+shift+k']);
+  assert.equal(withKey(added, 'custom1', 'refer', 'mod+shift+k', true), added, 'the combo is already on the action: nothing changes');
+  /* the taken key leaves the action that had it, which keeps its own */
+  const swapped = withKey(added, 'custom1', 'split', 'mod+k', true);
+  assert.deepEqual(keymapOf(swapped, true).split, ['mod+b', 'mod+k']);
+  assert.deepEqual(keymapOf(swapped, true)['split-all'], ['mod+shift+b'], 'the key it had went to split');
+});
+
+test('the commands the person added: their keys work like their action\'s own, in dispatch and in conflicts', () => {
+  const ready = editable({ scheme: 'openfilm', custom: {} }, true)!.prefs;
+  const withOne = addExtra(ready, 'custom1', 'clip-subtitle', 'My subtitles', true);
+  const [one] = withOne.custom.custom1!.extra!;
+  assert.equal(one.action, 'clip-subtitle');
+  assert.equal(one.name, 'My subtitles');
+  assert.deepEqual(one.keys, [], 'no keys yet');
+
+  const keyed = withExtraKey(withOne, 'custom1', one.key, 'mod+q', true);
+  assert.deepEqual(keyed.custom.custom1!.extra![0].keys, ['mod+q']);
+  /* merged into the action: the press works, the conflict is named */
+  const map = keymapOf(keyed, true);
+  assert.deepEqual(map['clip-subtitle'], ['mod+q']);
+  assert.equal(actionOf(press('q', { metaKey: true }), map, true), 'clip-subtitle');
+  assert.deepEqual(hintOf(map, 'clip-subtitle', true), '⌘Q');
+  assert.equal(conflictOf(map, 'split', 'mod+q', true), 'clip-subtitle', 'the conflict covers the added command');
+  assert.equal(withExtraKey(keyed, 'custom1', one.key, 'mod+q', true), keyed, 'the same combo again: nothing changes');
+
+  /* taking it to an action takes it from the added command, and the other way round */
+  const toAction = withKey(keyed, 'custom1', 'clip-picture', 'mod+q', true);
+  assert.deepEqual(keymapOf(toAction, true)['clip-picture'], ['mod+q']);
+  assert.deepEqual(toAction.custom.custom1!.extra![0].keys, [], 'the added command lost it');
+  const back = withExtraKey(toAction, 'custom1', one.key, 'mod+q', true);
+  assert.deepEqual(keymapOf(back, true)['clip-picture'], []);
+  assert.deepEqual(back.custom.custom1!.extra![0].keys, ['mod+q']);
+
+  /* one combination of a command goes, the rest and the actions stay */
+  const twoKeys = withExtraKey(back, 'custom1', one.key, 'mod+8', true);
+  const oneKey = withoutExtraKey(twoKeys, 'custom1', one.key, 'mod+q', true);
+  assert.deepEqual(oneKey.custom.custom1!.extra![0].keys, ['mod+8']);
+  assert.deepEqual(keymapOf(oneKey, true)['clip-subtitle'], ['mod+8']);
+  const gone = removeExtra(oneKey, 'custom1', one.key, true);
+  assert.deepEqual(gone.custom.custom1!.extra, undefined, 'the command is gone as a whole');
+});
+
+test('the commands the person added are kept through JSON, and restore defaults clears them', () => {
+  const prefs = addExtra(editable({ scheme: 'openfilm', custom: {} }, true)!.prefs, 'custom1', 'clip-export', undefined, true);
+  const keyed = withExtraKey(prefs, 'custom1', prefs.custom.custom1!.extra![0].key, 'mod+9', true);
+  const back = keyPrefsOf(JSON.parse(JSON.stringify(keyed)));
+  assert.deepEqual(back, keyed, 'a round trip through JSON');
+  assert.equal(keymapOf(back, true)['clip-export'][0], 'mod+9');
+  /* what is none is left out, an unknown action is not kept */
+  const odd = keyPrefsOf({ scheme: 'custom1', custom: { custom1: { base: 'openfilm', keys: {}, extra: [
+    { key: 'ok', action: 'clip-trim', keys: ['mod+q', 'nope'] },
+    { key: 'bad', action: 'beam-me-up', keys: [] },
+    { key: 'same', action: 'clip-stem', keys: [] },
+    { key: 'same', action: 'clip-export', keys: [] },
+  ] } } });
+  assert.deepEqual(odd.custom.custom1?.extra?.map((one) => [one.key, one.action, one.keys]), [
+    ['ok', 'clip-trim', ['mod+q']],
+    ['same', 'clip-stem', []],
+  ], 'a broken one is left out, an id twice is kept once');
+  const restored = restoreDefaults(keyed, 'custom1', true);
+  assert.equal(restored.custom.custom1?.extra, undefined, 'restore defaults clears them');
 });

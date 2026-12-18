@@ -7,8 +7,8 @@
  *   · `linkage` (联动): titles, overlays and sounds riding on a main-track clip move with it, and the titles and
  *     overlays go with it (a sound stays);
  *   · `dragCopy` (拖拽复制): the modifier held while dragging a clip to copy it, in Settings › Keyboard shortcuts;
- *   · `disc` (Shift+单击片段的圆盘): which of the disc's sectors ⇧-click a clip draws (a video clip's six; an
- *     audio clip's eleven — the audio-node toolbar's actions ride on it too);
+ *   · `disc` (Shift+单击片段的圆盘): which of the disc's sectors ⇧-click a clip draws (an audio clip's eleven, a
+ *     video clip's twelve — the audio-node toolbar's actions ride on them too);
  *   · `autoCrossfade` (落位自动淡化): a clip dropped over the tail of the one before it stays on that track and the two
  *     crossfade (the runtime's own fade), instead of the incoming clip opening a track beside it;
  *   · `crossfadeControls` (淡化控件): the crossfade ramps' hands and tension dots, the clips' fade dots, and the menus
@@ -42,10 +42,11 @@ export const DISC_COMMANDS: readonly ClipCommandId[] = [
  * The one curve a clip shows inside itself (the clip menu's "show clip keyframes"). A clip shows at most one of these
  * at a time, so curves of different scales never share one rectangle; the choice is remembered per clip id, on this
  * machine only — it is never written to film.html and never an undo step. `timeRemap` is the clip's speed band, read
- * from and written to the same `timeRemap` model the player uses; pan has no keyframes the format can hold, so it is
- * not offered.
+ * from and written to the same `timeRemap` model the player uses. `balance` is the clip's pan: film.html keeps one
+ * balance for the whole clip and no keyframe list, so its slot draws a flat line the hand moves left and right (a whole
+ * clip panned), and it takes no points.
  */
-export const CLIP_CURVE_KEYS = ['opacity', 'translate.x', 'translate.y', 'scale', 'rotate', 'gainDb', 'timeRemap'] as const;
+export const CLIP_CURVE_KEYS = ['opacity', 'translate.x', 'translate.y', 'scale', 'rotate', 'gainDb', 'balance', 'timeRemap'] as const;
 export type ClipCurveKey = (typeof CLIP_CURVE_KEYS)[number];
 export type ClipCurveChannels = Readonly<Record<string, ClipCurveKey>>;
 

@@ -2,7 +2,7 @@
  * What a clip draws inside itself: one keyframe curve at a time, and what a row's height lets it show.
  *
  * A clip has a single curve slot (the clip menu's "show clip keyframes"): opacity, one axis of position, scale,
- * rotation, volume, or its time remap seen as the speed it plays at. Showing one at a time keeps curves of different
+ * rotation, volume, pan, or its time remap seen as the speed it plays at. Showing one at a time keeps curves of different
  * scales from sharing a rectangle. A property with no keyframes still draws a flat line at the value it plays at
  * (`idle`), so a click can put the first keyframe there and a drag can move the whole static value; that line is the
  * only thing `idle` changes. The time remap's speed line is the same slot: a clip with no remap draws one flat line at
@@ -20,8 +20,6 @@ import type { ClipCurveKey } from './timeline-prefs.ts';
 export const CURVE_MIN_TRACK_H = 24;
 /** From this height the curve shows its keyframe points. */
 export const CURVE_FULL_TRACK_H = 40;
-/** A selected clip on a shorter track is drawn this tall while its curve is edited (a view height, never written). */
-export const CURVE_EDIT_TRACK_H = 40;
 
 export function curveLineVisible(trackHeight: number): boolean {
   return trackHeight >= CURVE_MIN_TRACK_H;
@@ -77,6 +75,24 @@ export function clipCurveChannel(
   }
   const found = channelsOf(clip, keyframes).find((channel) => channel.key === key) ?? null;
   if (found) return { channel: found, idle: false };
+  if (key === 'balance') {
+    /* a clip at the centre has no channel of its own (panChannelOf says nothing at 0): the slot still draws its flat
+       line, at the centre, so the hand can move the whole clip's pan and the menu row has something to show. It runs on
+       the source's clock, as a written panCurve does (its points stop one millisecond before the source ends). */
+    const time = clip.time ?? [];
+    const sourceLength = time.length === 2 && Number.isFinite(time[1]!) && Number.isFinite(time[0]!)
+      ? Math.max(0.002, time[1]! - time[0]!)
+      : durationSec;
+    const balance = typeof clip.panner?.balance === 'number' && Number.isFinite(clip.panner.balance) ? clip.panner.balance : 0;
+    const value = Math.max(-1, Math.min(1, balance));
+    return {
+      channel: {
+        clipId: clip.id, kind: 'pan', key: 'balance', label: 'pan', min: -1, max: 1, unit: '', clock: 'source-local',
+        points: [{ at: 0, value }, { at: Math.max(0.001, sourceLength - 0.001), value }],
+      },
+      idle: true,
+    };
+  }
   if (key === 'opacity' || key === 'gainDb') {
     /* the pen's flat channel already reads the clip's static opacity or loudness (and the volume source length) */
     const flat = penChannelOf(clip, keyframes, key === 'opacity' ? 'opacity' : 'volume', durationSec);

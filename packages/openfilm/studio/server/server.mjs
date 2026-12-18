@@ -21,7 +21,7 @@ import { pipeline } from 'node:stream';
 import { mkdir, readFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { spawn } from 'node:child_process';
-import { EditError, drawnListOf, editProjectFilm, pageClipLook, readProjectFilm, settleProjectFilm } from './film.mjs';
+import { EditError, drawnListOf, editProjectFilm, recoverTimeline, pageClipLook, readProjectFilm, settleProjectFilm } from './film.mjs';
 import { compoundOuter, readPartFilm, writePartFilm } from './parts.mjs';
 import { PARTS, compoundFolder, srcInto } from './compound.mjs';
 import { readPage, writePage } from './page-text.mjs';
@@ -66,9 +66,10 @@ import { freshProviders, providersRoute } from './providers/index.mjs';
 import { localModelsRoute } from './local-models.mjs';
 import { breezeRoute, dispose as disposeBreeze } from './breeze.mjs';
 import { indexttsRoute, dispose as disposeIndextts } from './indextts.mjs';
-import { aceMusicRoute, aceMusicHealth, dispose as disposeAceMusic } from './ace-music.mjs';
+import { aceMusicRoute, aceMusicHealth, releaseAceLease, dispose as disposeAceMusic } from './ace-music.mjs';
 import { setAceMusicProbe } from '../../src/local-engines.mjs';
-import { mossRoute, videoRoute, dispose as disposeMoss, generateImage, generateVideo, mossFound, mossReadyNow, videoReadyNow, mossRun } from './moss.mjs';
+import { mossRoute, videoRoute, dispose as disposeMoss, generateImage, generateVideo, mossFound, mossReadyNow, videoReadyNow, mossRun, releaseIdleVram } from './moss.mjs';
+import { bindEngineLease, disposeEngineLease } from './gpu-lease.mjs';
 import { model3dRoute } from './model3d.mjs';
 import { effectiveProxyHeight, performanceReport, performanceRoute } from './performance.mjs';
 import { cutoutRoute } from './cutout.mjs';
@@ -77,6 +78,7 @@ import { shotsRoute } from './shots.mjs';
 import { voicesRoute } from './local-voices.mjs';
 import { sfxLibraryRoute, sfxLibraryStart } from './sfx-library.mjs';
 import { separationRoute } from './separation.mjs';
+import { sfxVideoRoute } from './sfx-video.mjs';
 import { voiceTransformRoute } from './voice-transform.mjs';
 import { sendMedia as sendFile } from './media.mjs';
 import { captionRoutes, writeSubtitleStyle } from './captions.mjs';
@@ -161,6 +163,15 @@ export function thisComputer() {
  */
 export async function startStudio({ port = 4748, key, openBrowser = systemBrowser, advertise = false, onQuit, stays = false, editorDir = process.env.OPENFILM_TEST_EDITOR_DIR || EDITOR_DIR, working = () => [], askAgent, release, desktopFiles = DESKTOP_FILES } = {}) {
   void refreshCommunity();
+  /* 一张卡只租给一个引擎（T1/T2，gpu-lease.mjs）：出图/视频在 ComfyUI 那边，出歌在 ACE 那边。
+     'always' 时一次生成做完就卸载，另一侧不必等它腾显存；'idle' 按 mossIdleReleaseMs 空闲再卸；'never' 一直留着。 */
+  bindEngineLease({
+    unloadComfy: () => releaseIdleVram(),
+    unloadAce: releaseAceLease,
+    mode: () => readPrefs().releaseAfterJob,
+    idleMs: () => readPrefs().mossIdleReleaseMs,
+    log: (line) => console.log(line),
+  });
   let COOKIE = cookieName(port);
   let FRAMED = framedCookieName(port);
   /** The key from either session cookie. */
@@ -240,7 +251,7 @@ export async function startStudio({ port = 4748, key, openBrowser = systemBrowse
 
   /** where each project's exports report their progress: the pages watching it */
   const exportRoots = new Map();
-  const exports = createExports({ onChange: (job) => { const root = exportRoots.get(job.project); if (root) watchers.emit(root, { type: 'export', job }); } });
+  const exports = createExports({ journal: join(studioHome(), "pending-exports"), onChange: (job) => { const root = exportRoots.get(job.project); if (root) watchers.emit(root, { type: 'export', job }); } });
   /** films fetched from GitHub into the library (fetch-repo.mjs), each opened as a project when it lands */
   const fetches = createFetches({ library: libraryRoot, open: (folder) => openProject(folder) });
 
@@ -436,6 +447,8 @@ export async function startStudio({ port = 4748, key, openBrowser = systemBrowse
     if (parts[0] === 'local-models') return localModelsRoute(req, res, parts.slice(1));
     /* a song's four stems on this computer (separation.mjs; src/stem-separation.mjs) */
     if (parts[0] === 'separation') return separationRoute(req, res, parts.slice(1));
+    /* a stretch of the timeline read as sound: Seed Audio 1.5 makes the effects for it (sfx-video.mjs) */
+    if (parts[0] === 'sfx-video') return sfxVideoRoute(req, res, parts.slice(1));
     /* a voice turned into another: separated, leveled, denoised, shifted, or spoken in another voice
        (voice-transform.mjs; src/voice-transform.mjs) */
     if (parts[0] === 'voice-transform') return voiceTransformRoute(req, res, parts.slice(1));
@@ -844,6 +857,13 @@ export async function startStudio({ port = 4748, key, openBrowser = systemBrowse
     }
     const project = await projectById(parts[1]);
     const rest = parts.slice(2).join('/');
+    if(rest==='timeline-recovery' && req.method==='GET') return json(res,200,{snapshot:await recoverTimeline(project.path)});
+    if(rest==='timeline-recovery' && req.method==='POST'){
+      const body=/** @type {any} */(await readJson(req));
+      if(!body?.rev || !body?.saved || !(await recoverTimeline(project.path,body)))throw new HttpError(409,'Recovery point changed');
+      watchers.emit(project.path,{type:'files'});
+      return json(res,200,{ok:true});
+    }
     /** A reference changes .film metadata, which the project file watcher skips. @template T @param {() => Promise<T>} work */
     const notifyReferences = async (work) => {
       const before = mediaReferences(project.path);
@@ -1046,9 +1066,9 @@ export async function startStudio({ port = 4748, key, openBrowser = systemBrowse
       return json(res, 200, personEdits.noteFor(project.path, (url.searchParams.get('agent') || 'app:unknown').slice(0, 200)) ?? { line: null });
     }
     if (rest === 'edit' && req.method === 'POST') {
-      const { base = null, ops, undo } = /** @type {{ base?: string | null, ops?: import('./film.mjs').Op[], undo?: boolean }} */ (await readJson(req));
+      const { base = null, ops, undo, strictBase } = /** @type {{ base?: string | null, ops?: import('./film.mjs').Op[], undo?: boolean, strictBase?: boolean }} */ (await readJson(req));
       try {
-        return json(res, 200, await editProjectFilm(project.path, base, ops ?? [], { undo: undo === true }));
+        return json(res, 200, await editProjectFilm(project.path, base, ops ?? [], { undo: undo === true, strictBase: strictBase === true }));
       } catch (e) {
         if (!(e instanceof EditError)) throw e;
         /* the person's view is out of date or the edit cannot be: send the film as it is now with the reason */
@@ -1316,6 +1336,7 @@ export async function startStudio({ port = 4748, key, openBrowser = systemBrowse
       if (req.method === 'POST') {
         exportRoots.set(project.id, project.path);
         const body = /** @type {any} */ (await readJson(req));
+        if (typeof body?.retryId === 'string') return json(res,200,{export:exports.retry(project,body.retryId)});
         const blur = (await readProjectSettings(project.path)).motionBlur;
         const withSampling = (/** @type {any} */ ask) => blur?.enabled && ask?.kind === 'video' && !ask.clip && ask.samples === undefined
           ? { ...ask, samples: blur.samples, shutter: ask.shutter ?? blur.shutter }
@@ -1517,6 +1538,8 @@ export async function startStudio({ port = 4748, key, openBrowser = systemBrowse
     disposeAceMusic();
     /* ComfyUI (MOSS-Image), if this Studio started it: an instance the person started is left alone */
     disposeMoss();
+    /* 两个引擎都走了：把租约与它的空闲计时一起清掉 */
+    disposeEngineLease();
     await closePageFrames();
     await closeScopeRenderer();
     watchers.closeAll();

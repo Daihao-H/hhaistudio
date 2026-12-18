@@ -154,6 +154,11 @@ export async function startExports(projectId: string, jobs: readonly ExportReque
   return body.exports;
 }
 
+export async function retryExport(projectId: string, retryId: string): Promise<ExportJob> {
+  const body = await call<{ export: ExportJob }>(endpoint(projectId), { method: 'POST', json: { retryId } });
+  return body.export;
+}
+
 export async function cancelExport(projectId: string, jobId: string): Promise<void> {
   await call(`${endpoint(projectId)}/${encodeURIComponent(jobId)}`, { method: 'DELETE' });
 }

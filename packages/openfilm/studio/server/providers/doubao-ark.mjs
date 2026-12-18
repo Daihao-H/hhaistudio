@@ -10,7 +10,7 @@
  * make a temporary public address for a project file (`ctx.link`) it is used; with a person's own key there is usually
  * nowhere to put one, and the run says so instead of inventing an address. Reference recordings may go inline.
  */
-import { basename, extname, join } from 'node:path';
+import { basename, extname, isAbsolute, join } from 'node:path';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { ffmpeg } from '../../../src/shared.mjs';
@@ -22,11 +22,11 @@ import { billedBy, call, dataUri, download, landing, list, mediaSeconds, mimeOf,
 
 const NAME = 'Doubao Ark';
 const ID = 'doubao-ark';
-const MODEL = 'doubao-seed-audio-1-5-261128';
+export const MODEL = 'doubao-seed-audio-1-5-261128';
 const ORIGIN = 'https://ark.cn-beijing.volces.com';
 const ENDPOINT = '/api/v3/contents/generations';
 const DIR = 'audio/seed-audio';
-const MODES = /** @type {const} */ (['text', 'dub', 'translate']);
+const MODES = /** @type {const} */ (['text', 'dub', 'translate', 'video-sfx']);
 const INCLUDES = /** @type {const} */ (['video_url', 'subtitles.srt', 'subtitles.jsonl', 'subtitles_source.srt', 'subtitles_source.jsonl']);
 const FORMATS = /** @type {Record<string, string>} */ ({ wav: 'wav', mp3: 'mp3', pcm: 'pcm', ogg_opus: 'ogg' });
 const MAX_VIDEO_SEC = 6 * 60;
@@ -251,7 +251,10 @@ export function buildRequestBody(args, media = {}) {
   const target = text(args['target-language']);
   if (mode === 'translate' && !media.videoUrl) throw new Error('--video is required in translate mode.');
   if (mode === 'translate' && !target) throw new Error('--target-language is required in translate mode (a code such as fr).');
-  if (mode !== 'translate' && !script) throw new Error('--text is required in text and dub mode.');
+  /* 视频→音效：视频是它的对象，文字是「要什么样的声音」，两个都得有 */
+  if (mode === 'video-sfx' && !media.videoUrl) throw new Error('--video is required in video-sfx mode (the picture the sounds are made for).');
+  if (mode === 'video-sfx' && !script) throw new Error('--text is required in video-sfx mode (what the sounds should be).');
+  if (mode !== 'translate' && mode !== 'video-sfx' && !script) throw new Error('--text is required in text and dub mode.');
   if (Array.from(script).length > MAX_TEXT_CHARS) throw new Error(`--text is ${Array.from(script).length} characters; Seed Audio takes at most ${MAX_TEXT_CHARS} per request. Nothing was submitted.`);
   if ((mode === 'translate' || separating(args)) && hasRates(args)) throw new Error(`--speech-rate, --loudness-rate and --pitch-rate: Seed Audio does not take these in ${separating(args) ? 'stem separation' : `${mode} mode`} (video dubbing and stem separation). Leave them out; --sample-rate still applies.`);
 
@@ -262,13 +265,17 @@ export function buildRequestBody(args, media = {}) {
     content = [{ type: 'text', text: script }];
     if (media.videoUrl) content.push({ type: 'video_url', video_url: { url: media.videoUrl }, role: 'reference_video' });
     for (const url of media.audioUrls ?? []) content.push({ type: 'audio_url', audio_url: { url }, role: 'reference_audio' });
+  } else if (mode === 'video-sfx') {
+    /* 这里视频是「参考画面」：Seed Audio 照着画里的动作出声，它不替换画里的声音（那是 dubbing_video 的事） */
+    content = [{ type: 'text', text: script }, { type: 'video_url', video_url: { url: /** @type {string} */ (media.videoUrl) }, role: 'reference_video' }];
   } else content = [{ type: 'video_url', video_url: { url: /** @type {string} */ (media.videoUrl) }, role: 'dubbing_video' }];
 
   /** @type {Record<string, number>} */
   const audio_config = {};
   const sample = amount(args['sample-rate']);
   if (sample !== undefined) audio_config.sample_rate = sample;
-  if (mode !== 'translate' && !separating(args)) {
+  /* 那三个速率是人声的旋钮，音效没有话可说，不送过去 */
+  if (mode !== 'translate' && mode !== 'video-sfx' && !separating(args)) {
     for (const [k, v] of Object.entries(ratesOf(args))) if (v !== undefined) audio_config[k] = /** @type {number} */ (v);
   }
 
@@ -360,13 +367,24 @@ export default {
     if (hasWindow && mode === 'text') throw new Error('--video-start, --video-end and --video-speed are only for dubbing or translation. Nothing was submitted.');
     if (hasWindow && !video) throw new Error('--video-start, --video-end and --video-speed need --video. Nothing was submitted.');
     if (hasWindow && givenUrl) throw new Error('--video-start, --video-end and --video-speed cannot be combined with --video-url. Nothing was submitted.');
+    /* 视频→音效：视频和它有多长都在上传之前查好。太长的当场拒绝，不截断，也不拆成两次计费。 */
+    if (mode === 'video-sfx') {
+      if (!video && !givenUrl) throw new Error('--video is required in video-sfx mode (or give a public address with --video-url).');
+      /* 要什么样的声音，也在上传之前问清楚：上传过了才发现白传，是白花钱 */
+      const prompt = text(args.text);
+      if (!prompt) throw new Error('--text is required in video-sfx mode (what the sounds should be).');
+      if (Array.from(prompt).length > MAX_TEXT_CHARS) throw new Error(`--text is ${Array.from(prompt).length} characters; Seed Audio takes at most ${MAX_TEXT_CHARS} per request. Nothing was submitted.`);
+      const seconds = amount(args['video-seconds']) ?? (video && !isAbsolute(video) ? await mediaSeconds(ctx.root, video) : null);
+      if (seconds === undefined || seconds === null) throw new Error('--video-seconds is required in video-sfx mode: the length of the clip cannot be read. Nothing was submitted.');
+      checkVideoLength(seconds);
+    }
     /* the 4–360 s rule is checked on the rendered timeline window before any request is sent */
     const prepared = video && (mode === 'dub' || mode === 'translate') ? await prepareVideo(video, args, timed) : null;
     if (video && !prepared && (mode === 'dub' || mode === 'translate')) checkVideoLength(await mediaSeconds(ctx.root, video));
     /** @type {string[]} */
     const runNotes = [];
     let videoUrl = '';
-    if (mode === 'dub' || mode === 'translate') {
+    if (mode === 'dub' || mode === 'translate' || mode === 'video-sfx') {
       if (mode === 'translate' && !video && !givenUrl) throw new Error('--video is required in translate mode (or give a public address with --video-url).');
       if (video || givenUrl) {
         const made = prepared

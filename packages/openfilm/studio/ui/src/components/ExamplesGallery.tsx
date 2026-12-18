@@ -23,7 +23,7 @@ const CanvasPreview = React.lazy(() => import('./canvas/CanvasView').then((m) =>
 /** A part of an example picked to point at: none for the whole film. */
 export type ExamplePart = { from: number; to: number; segment?: string } | null;
 
-const clock = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+import { durationClock as clock } from '@/lib/duration-clock';
 
 /** Two titles in the title row, the one shown bright (the projects window's switch is the same). */
 export function TitleSwitch<T extends string>({ items, value, onChange }: { items: Array<{ id: T; label: string }>; value: T; onChange: (id: T) => void }) {

@@ -141,9 +141,10 @@ export async function sweepCache(/** @type {string} */ root, maxBytes = 2 * 1024
  */
 export async function probe(root, rel) {
   const { abs, key } = await source(root, rel);
-  /* `.4`: since the size is as shown (an older answer has a turned video's sides as stored), with the codec, its
-     profile and level */
-  const bytes = await cached(root, 'probe', `${key}.4.json`, async () => {
+  /* Version 6 records whether a sound stream actually carries sound: a screen recording or an exported video often
+     keeps an audio stream that is silence, and a video whose sound says nothing must not be split into a silent
+     picture and a silent sound clip (studio/ui lib/media-place, §7.3.5). */
+  const bytes = await cached(root, 'probe', `${key}.6.json`, async () => {
     const out = JSON.parse((await tool('ffprobe', ['-v', 'error', '-print_format', 'json', '-show_format', '-show_streams', abs])).toString());
     const video = out.streams?.find((/** @type {{ codec_type: string }} */ s) => s.codec_type === 'video');
     const audio = out.streams?.some((/** @type {{ codec_type: string }} */ s) => s.codec_type === 'audio');
@@ -151,17 +152,40 @@ export async function probe(root, rel) {
     const duration = Number(out.format?.duration);
     const turn = Number(video?.side_data_list?.find((/** @type {{ rotation?: number }} */ s) => s.rotation != null)?.rotation ?? video?.tags?.rotate ?? 0);
     const quarter = Math.abs(Math.round(turn / 90)) % 2 === 1;
+    /* the peak a sound stream reaches, in dB (silence floors out near −91): its first half minute is enough to tell a
+       silent stream from one with anything in it, and it is read only when there is a stream to read */
+    const peak = audio ? await audioPeak(abs) : null;
     return Buffer.from(JSON.stringify({
       ...(Number.isFinite(duration) && duration > 0 && !/image|png|mjpeg/.test(String(out.format?.format_name)) ? { duration } : {}),
+      ...(video ? { progressive: video.field_order === 'progressive', rotation: turn,
+        squarePixels: video.sample_aspect_ratio === '1:1' } : {}),
       ...(video ? (quarter ? { width: video.height, height: video.width } : { width: video.width, height: video.height }) : {}),
       ...(d && n ? { fps: Math.round((n / d) * 100) / 100 } : {}),
       ...(video?.codec_name ? { codec: String(video.codec_name), pixfmt: String(video.pix_fmt ?? '') } : {}),
       ...(video?.profile ? { profile: String(video.profile) } : {}),
       ...(Number(video?.level) > 0 ? { level: Number(video.level) } : {}),
       audio: Boolean(audio),
+      ...(peak != null ? { audioPeak: peak, silent: !(peak > SILENT_DB) } : {}),
     }));
   });
   return JSON.parse(bytes.toString());
+}
+
+/** Below this peak (dB) an audio stream says nothing: a silent track floors out around −91 dB, room tone sits well above. */
+const SILENT_DB = -70;
+
+/**
+ * The loudest a file's first sound stream gets over its first half minute, in dB (ffmpeg's `volumedetect`): null when it
+ * cannot be read (then nothing is assumed about it). One decode of the sound alone, never of the picture.
+ * @param {string} abs
+ */
+async function audioPeak(/** @type {string} */ abs) {
+  try {
+    const said = (await tool('ffmpeg', ['-v', 'info', '-nostdin', '-t', '30', '-i', abs, '-map', '0:a:0', '-af', 'volumedetect', '-f', 'null', '-'], SLOTS, true)).toString();
+    const found = /max_volume:\s*(-?[\d.]+|-inf)\s*dB/i.exec(said);
+    if (!found) return null;
+    return /-inf/i.test(found[1]) ? -91 : Number(found[1]);
+  } catch { return null; }
 }
 
 /**

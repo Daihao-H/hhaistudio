@@ -86,13 +86,13 @@
     },
     {
      "path": "models/whisper-large-v3-turbo/config.json",
-     "bytes": 1330,
-     "sha256": "32c02d1dfb9a93ff236cdcf0f741f8f3a4cedb437c407a361a022451ac009131"
+     "bytes": 1332,
+     "sha256": "35cd83669f75bc2867f3b3a4461850392d5e308cd6ea951c3700539883c28df1"
     },
     {
      "path": "models/whisper-large-v3-turbo/generation_config.json",
-     "bytes": 3797,
-     "sha256": "8568ddf83476167b4607014956b87142763fa6923e71259a606734beb39bdfc8"
+     "bytes": 3897,
+     "sha256": "16f95291d2f47c944d3c2b19390bba7965666555c1ea2a0bdc850d1fab45612f"
     },
     {
      "path": "models/whisper-large-v3-turbo/preprocessor_config.json",
@@ -101,8 +101,8 @@
     },
     {
      "path": "models/whisper-large-v3-turbo/tokenizer.json",
-     "bytes": 2710337,
-     "sha256": "297b13372ac43916285644fb9687add3cc62ee2a1adb60da3dc25cc94c1871fd"
+     "bytes": 2480617,
+     "sha256": "6d8cbd7cd0d8d5815e478dac67b85a26bbe77c1f5e0c6d76d1ce2abc0e5f21ca"
     },
     {
      "path": "models/whisper-large-v3-turbo/tokenizer_config.json",
@@ -111,13 +111,13 @@
     },
     {
      "path": "models/whisper-large-v3-turbo/onnx/encoder_model_quantized.onnx",
-     "bytes": 644883359,
-     "sha256": "a5bece0f99f86b5fed85e59b6b23299500639b283a0a6e00098e6583ed1baeb8"
+     "bytes": 644822195,
+     "sha256": "d2f853dc3254fdc0079f55dd4433ea716ac98ec5574d3b475f288f2a77cebba9"
     },
     {
      "path": "models/whisper-large-v3-turbo/onnx/decoder_model_merged_quantized.onnx",
-     "bytes": 439997434,
-     "sha256": "b4ab1c92a9bcf8c8fdc49deacb57ac51b707d5248bc7868af42371b896c3ae52"
+     "bytes": 439936716,
+     "sha256": "61481bd3be3a445d5a4b9070e8f8b2c6cc4fbbbbdc9f0e7ed048a132b8b84e0d"
     }
    ]
   },

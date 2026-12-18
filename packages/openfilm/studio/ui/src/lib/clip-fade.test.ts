@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { authoredFadeMsOf, defaultFadeEdits, fadeEdits, fadeMsOf, manualAfter, secs } from './clip-fade.ts';
+import { fadeDotX, fadeFromPointer, authoredFadeMsOf, defaultFadeEdits, fadeEdits, fadeMsOf, manualAfter, secs } from './clip-fade.ts';
 import { fadeGain } from '../../../../src/film-doc.mjs';
 
 const clip = (id: string, startMs: number, endMs: number, fade = [0, 0] as [number, number]) => ({ id, startMs, endMs, fade });
@@ -87,4 +87,19 @@ test('dragging a fade to zero writes [0, 0] and the manual, not a deleted fade',
     { clip: 'a', prop: 'fade', value: [0, 0] },
     { clip: 'a', prop: 'fadeManual', value: [true, true] },
   ]);
+});
+
+test('manual fades stop at ten seconds or the opposite edge, preserving older values',()=>{
+  const long=clip('a',1000,31000,[0,9000]);
+  assert.equal(fadeFromPointer('in',25000,long,9000,1000/30),10000);
+  assert.equal(fadeFromPointer('out',1000,long,0,40),10000);
+  assert.deepEqual(fadeEdits('in',23000,long)[0].value,[10,9]);
+  assert.equal(fadeFromPointer('in',6000,clip('b',0,3000),1800,40),1200);
+  assert.equal(fadeFromPointer('in',6000,clip('b',0,3000),3500,40),0);
+  assert.equal(fadeFromPointer('in',500,long,9000,40),0);
+  for(const pair of [[0,3000],[3000,0],[1500,1500]] as const){
+    const left=fadeDotX('in',pair,60,0.02,4);
+    const right=fadeDotX('out',pair,60,0.02,4);
+    assert.ok(left>=4 && right<=56 && right-left>=14);
+  }
 });

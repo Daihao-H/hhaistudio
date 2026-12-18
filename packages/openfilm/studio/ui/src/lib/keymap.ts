@@ -37,6 +37,12 @@ export const ACTIONS = [
   { id: 'select-right', tab: 'timeline', keys: [']'] },
   { id: 'nudge-back', tab: 'timeline', keys: ['alt+ArrowLeft'] },
   { id: 'nudge-forward', tab: 'timeline', keys: ['alt+ArrowRight'] },
+  { id: 'trim-start-back', tab: 'timeline', keys: ['mod+alt+['] },
+  { id: 'trim-start-forward', tab: 'timeline', keys: ['mod+alt+shift+['] },
+  { id: 'trim-end-back', tab: 'timeline', keys: ['mod+alt+]'] },
+  { id: 'trim-end-forward', tab: 'timeline', keys: ['mod+alt+shift+]'] },
+  { id: 'nudge-fast-back', tab: 'timeline', keys: ['alt+shift+ArrowLeft'] },
+  { id: 'nudge-fast-forward', tab: 'timeline', keys: ['alt+shift+ArrowRight'] },
   { id: 'overwrite-track-down', tab: 'timeline', keys: ['alt+ArrowDown'] },
   { id: 'toggle-magnet', tab: 'timeline', keys: ['p', 'shift+n'] },
   { id: 'toggle-snap', tab: 'timeline', keys: ['n'] },
@@ -58,6 +64,18 @@ export const ACTIONS = [
   { id: 'toggle-clip', tab: 'timeline', keys: ['shift+e'] },
   { id: 'compound', tab: 'timeline', keys: ['alt+g'] },
   { id: 'uncompound', tab: 'timeline', keys: ['alt+shift+g'] },
+  /* the clip disc's own commands (lib/clip-commands), by key: none by default, so nothing in use is taken —
+     they are bound in Settings, and a custom command can hold more of them (CustomScheme `extra`) */
+  { id: 'clip-subtitle', tab: 'timeline', keys: [] },
+  { id: 'clip-picture', tab: 'timeline', keys: [] },
+  { id: 'clip-analyze', tab: 'timeline', keys: [] },
+  { id: 'clip-trim', tab: 'timeline', keys: [] },
+  { id: 'clip-stem', tab: 'timeline', keys: [] },
+  { id: 'clip-storyboard', tab: 'timeline', keys: [] },
+  { id: 'clip-library', tab: 'timeline', keys: [] },
+  { id: 'clip-export', tab: 'timeline', keys: [] },
+  /* AI-00: lower the selected clips' material gain by 3 dB (lib/clip-gain-command); free in every scheme */
+  { id: 'clip-gain-down-3db', tab: 'timeline', keys: ['mod+shift+ArrowDown'] },
   /* the player */
   { id: 'play-pause', tab: 'player', keys: ['Space'] },
   { id: 'play-range', tab: 'player', keys: ['shift+Space'] },
@@ -71,6 +89,8 @@ export const ACTIONS = [
   { id: 'jump-forward', tab: 'player', keys: ['shift+ArrowRight'] },
   { id: 'prev-cut', tab: 'player', keys: ['ArrowUp'] },
   { id: 'next-cut', tab: 'player', keys: ['ArrowDown'] },
+  { id: 'prev-keyframe', tab: 'timeline', keys: ['alt+shift+ArrowUp'] },
+  { id: 'next-keyframe', tab: 'timeline', keys: ['alt+shift+ArrowDown'] },
   { id: 'start', tab: 'player', keys: ['Home'] },
   { id: 'end', tab: 'player', keys: ['End'] },
   { id: 'mark-in', tab: 'player', keys: ['i'] },
@@ -96,6 +116,7 @@ export const ACTIONS = [
   /* the rest */
   { id: 'refer', tab: 'other', keys: ['mod+l'] },
   { id: 'work-mode', tab: 'other', keys: ['mod+e'] },
+  { id: 'command-palette', tab: 'other', keys: ['mod+shift+p'] },
 ] as const satisfies readonly { id: string; tab: KeyTab; keys: readonly string[] }[];
 
 export type ActionId = (typeof ACTIONS)[number]['id'];
@@ -413,7 +434,10 @@ export function schemeOwnKeys(id: BuiltInScheme, action: ActionId, mac: boolean)
 }
 
 /** A custom scheme: the scheme it was copied from (whose keys fill in actions it has no word on), and its keys. */
-export interface CustomScheme { base: BuiltInScheme; keys: Partial<Record<ActionId, readonly string[]>> }
+export interface CustomScheme { base: BuiltInScheme; keys: Partial<Record<ActionId, readonly string[]>>; extra?: readonly ExtraCommand[] }
+
+/** A command the person added in Settings (Settings › Keyboard shortcuts): an action, a name of its own, keys of its own. */
+export interface ExtraCommand { key: string; action: ActionId; name?: string; keys: readonly string[] }
 
 /** A custom scheme's keys. An action added after it was made takes its base's keys, unless one of them is used. */
 export function customKeymap(custom: CustomScheme, mac: boolean): Keymap {
@@ -506,7 +530,7 @@ export function keyPrefsOf(raw: unknown): KeyPrefs {
   const custom: KeyPrefs['custom'] = {};
   const given = p.custom && typeof p.custom === 'object' ? p.custom as Record<string, unknown> : {};
   for (const slot of CUSTOM_SLOTS) {
-    const one = given[slot] as { base?: unknown; keys?: unknown } | undefined;
+    const one = given[slot] as { base?: unknown; keys?: unknown; extra?: unknown } | undefined;
     if (!one || typeof one !== 'object') continue;
     const base = (BUILT_IN_SCHEMES as readonly unknown[]).includes(one.base) ? one.base as BuiltInScheme : 'openfilm';
     const keys: CustomScheme['keys'] = {};
@@ -515,17 +539,39 @@ export function keyPrefsOf(raw: unknown): KeyPrefs {
         if (KNOWN.has(id) && Array.isArray(list)) keys[id as ActionId] = list.filter(isCombo).slice(0, 8);
       }
     }
-    custom[slot] = { base, keys };
+    /* the added commands (a custom name, keys of their own): a broken one is left out, an id twice is kept once */
+    const extra: ExtraCommand[] = [];
+    if (Array.isArray(one.extra)) {
+      for (const raw of one.extra.slice(0, 20)) {
+        const it = raw && typeof raw === 'object' ? raw as { key?: unknown; action?: unknown; name?: unknown; keys?: unknown } : null;
+        if (!it || typeof it.key !== 'string' || !it.key || it.key.length > 40) continue;
+        if (!KNOWN.has(it.action as string) || extra.some((kept) => kept.key === it.key)) continue;
+        const name = typeof it.name === 'string' && it.name.trim() ? it.name.trim().slice(0, 40) : undefined;
+        const keys = Array.isArray(it.keys) ? it.keys.filter(isCombo).slice(0, 8) : [];
+        extra.push({ key: it.key, action: it.action as ActionId, ...(name ? { name } : {}), keys });
+      }
+    }
+    custom[slot] = { base, keys, ...(extra.length ? { extra } : {}) };
   }
   const scheme = ([...BUILT_IN_SCHEMES, ...CUSTOM_SLOTS] as readonly unknown[]).includes(p.scheme) ? p.scheme as SchemeId : 'openfilm';
   return { scheme: isBuiltIn(scheme) || custom[scheme] ? scheme : 'openfilm', custom };
 }
 
-/** The keys of a scheme (an empty custom slot: OpenFilm's). */
+/** The keys of a scheme (an empty custom slot: OpenFilm's). An added command's keys work like its action's own. */
 export function keymapFor(prefs: KeyPrefs, id: SchemeId, mac: boolean): Keymap {
   if (isBuiltIn(id)) return schemeKeymap(id, mac);
   const custom = prefs.custom[id];
-  return custom ? customKeymap(custom, mac) : schemeKeymap('openfilm', mac);
+  const map = custom ? customKeymap(custom, mac) : schemeKeymap('openfilm', mac);
+  if (!custom?.extra?.length) return map;
+  const withExtra = { ...map } as Record<ActionId, readonly string[]>;
+  for (const one of custom.extra) {
+    if (!one.keys.length) continue;
+    const own = withExtra[one.action];
+    const at = (combo: string) => platformCombo(combo, mac);
+    const added = one.keys.filter((combo) => !own.some((kept) => at(kept) === at(combo)));
+    if (added.length) withExtra[one.action] = [...own, ...added];
+  }
+  return withExtra;
 }
 
 /** The keys in use. */
@@ -556,22 +602,94 @@ export function editable(prefs: KeyPrefs, mac: boolean): { prefs: KeyPrefs; slot
   return { prefs: { scheme: slot, custom: { ...prefs.custom, [slot]: copyOf(prefs, prefs.scheme, mac) } }, slot, copiedTo: slot };
 }
 
-/** A custom scheme set back to the keys of the scheme it was copied from. */
+/** A custom scheme set back to the keys of the scheme it was copied from (its added commands go with it). */
 export function restoreDefaults(prefs: KeyPrefs, slot: CustomSlot, mac: boolean): KeyPrefs {
   const base = prefs.custom[slot]?.base ?? 'openfilm';
   return { ...prefs, custom: { ...prefs.custom, [slot]: copyOf(prefs, base, mac) } };
 }
 
-/** A custom scheme with one action's keys changed (`combo` alone; whatever had it loses it). */
-export function withKey(prefs: KeyPrefs, slot: CustomSlot, id: ActionId, combo: string, mac: boolean): KeyPrefs {
-  const custom = prefs.custom[slot] ?? copyOf(prefs, 'openfilm', mac);
-  const keys = assignKey(customKeymap(custom, mac), id, combo, mac);
-  return { ...prefs, custom: { ...prefs.custom, [slot]: { base: custom.base, keys: Object.fromEntries(ACTION_IDS.map((a) => [a, [...keys[a]]])) } } };
+/** The scheme as it is kept: every action's keys, plus the added commands when there are any. */
+function keepCustom(prefs: KeyPrefs, slot: CustomSlot, base: BuiltInScheme, map: Keymap, extra?: readonly ExtraCommand[]): KeyPrefs {
+  const keys = Object.fromEntries(ACTION_IDS.map((a) => [a, [...map[a]]]));
+  return { ...prefs, custom: { ...prefs.custom, [slot]: { base, keys, ...(extra?.length ? { extra } : {}) } } };
 }
 
-/** A custom scheme with one action's keys taken away. */
-export function withoutKeys(prefs: KeyPrefs, slot: CustomSlot, id: ActionId, mac: boolean): KeyPrefs {
+/** Whether `combo` already works the action: its own keys, or an added command bound to it. */
+const holdsCombo = (custom: CustomScheme, id: ActionId, combo: string, mac: boolean): boolean => {
+  const at = platformCombo(combo, mac);
+  if (customKeymap(custom, mac)[id].some((c) => platformCombo(c, mac) === at)) return true;
+  return Boolean(custom.extra?.some((one) => one.action === id && one.keys.some((c) => platformCombo(c, mac) === at)));
+};
+
+/** The combo taken away from every action and every added command but the one named. */
+function stripCombo(map: Keymap, id: ActionId | null, combo: string, mac: boolean): Record<ActionId, readonly string[]> {
+  const at = platformCombo(combo, mac);
+  const keys = { ...map } as Record<ActionId, readonly string[]>;
+  for (const other of ACTION_IDS) {
+    if (other !== id) keys[other] = keys[other].filter((c) => platformCombo(c, mac) !== at);
+  }
+  return keys;
+}
+
+/** A custom scheme with `combo` added to one action's keys (already on it: as it was; whatever else had it loses it). */
+export function withKey(prefs: KeyPrefs, slot: CustomSlot, id: ActionId, combo: string, mac: boolean): KeyPrefs {
   const custom = prefs.custom[slot] ?? copyOf(prefs, 'openfilm', mac);
-  const keys = { ...customKeymap(custom, mac), [id]: [] };
-  return { ...prefs, custom: { ...prefs.custom, [slot]: { base: custom.base, keys: Object.fromEntries(ACTION_IDS.map((a) => [a, [...keys[a]]])) } } };
+  if (holdsCombo(custom, id, combo, mac)) return prefs;
+  const map = customKeymap(custom, mac);
+  const keys = stripCombo(map, id, combo, mac);
+  keys[id] = [...map[id], combo];
+  const extra = custom.extra?.map((one) => (one.action === id ? one : { ...one, keys: one.keys.filter((c) => platformCombo(c, mac) !== platformCombo(combo, mac)) }));
+  return keepCustom(prefs, slot, custom.base, keys, extra);
+}
+
+/** A custom scheme with one combination taken from one action (its other keys stay). */
+export function withoutKeys(prefs: KeyPrefs, slot: CustomSlot, id: ActionId, combo: string, mac: boolean): KeyPrefs {
+  const custom = prefs.custom[slot] ?? copyOf(prefs, 'openfilm', mac);
+  const map = customKeymap(custom, mac);
+  const at = platformCombo(combo, mac);
+  if (!map[id].some((c) => platformCombo(c, mac) === at)) return prefs;
+  return keepCustom(prefs, slot, custom.base, { ...map, [id]: map[id].filter((c) => platformCombo(c, mac) !== at) }, custom.extra);
+}
+
+/* ── the commands the person added ── */
+
+let extraSeq = 0;
+/** An added command's id: made once, never again read for anything but its own entry. */
+const newExtraId = (): string => `extra-${Date.now().toString(36)}-${(extraSeq++).toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+
+/** A custom scheme with one command added (a name of its own, no keys yet). */
+export function addExtra(prefs: KeyPrefs, slot: CustomSlot, action: ActionId, name: string | undefined, mac: boolean): KeyPrefs {
+  const custom = prefs.custom[slot] ?? copyOf(prefs, 'openfilm', mac);
+  const entry: ExtraCommand = { key: newExtraId(), action, ...(name ? { name } : {}), keys: [] };
+  return keepCustom(prefs, slot, custom.base, customKeymap(custom, mac), [...(custom.extra ?? []), entry]);
+}
+
+/** A custom scheme with `combo` added to one added command (already on it: as it was; every action and other command loses it). */
+export function withExtraKey(prefs: KeyPrefs, slot: CustomSlot, extraId: string, combo: string, mac: boolean): KeyPrefs {
+  const custom = prefs.custom[slot];
+  const one = custom?.extra?.find((e) => e.key === extraId);
+  if (!custom || !one || one.keys.some((c) => platformCombo(c, mac) === platformCombo(combo, mac))) return prefs;
+  const keys = stripCombo(customKeymap(custom, mac), null, combo, mac);
+  const extra = (custom.extra ?? []).map((e) => (e.key === extraId
+    ? { ...e, keys: [...e.keys, combo] }
+    : { ...e, keys: e.keys.filter((c) => platformCombo(c, mac) !== platformCombo(combo, mac)) }));
+  return keepCustom(prefs, slot, custom.base, keys, extra);
+}
+
+/** A custom scheme with one combination taken from one added command (its other keys stay). */
+export function withoutExtraKey(prefs: KeyPrefs, slot: CustomSlot, extraId: string, combo: string, mac: boolean): KeyPrefs {
+  const custom = prefs.custom[slot];
+  const one = custom?.extra?.find((e) => e.key === extraId);
+  if (!custom || !one) return prefs;
+  const at = platformCombo(combo, mac);
+  if (!one.keys.some((c) => platformCombo(c, mac) === at)) return prefs;
+  const extra = custom.extra!.map((e) => (e.key === extraId ? { ...e, keys: e.keys.filter((c) => platformCombo(c, mac) !== at) } : e));
+  return keepCustom(prefs, slot, custom.base, customKeymap(custom, mac), extra);
+}
+
+/** A custom scheme without one added command. */
+export function removeExtra(prefs: KeyPrefs, slot: CustomSlot, extraId: string, mac: boolean): KeyPrefs {
+  const custom = prefs.custom[slot];
+  if (!custom?.extra?.some((e) => e.key === extraId)) return prefs;
+  return keepCustom(prefs, slot, custom.base, customKeymap(custom, mac), custom.extra.filter((e) => e.key !== extraId));
 }

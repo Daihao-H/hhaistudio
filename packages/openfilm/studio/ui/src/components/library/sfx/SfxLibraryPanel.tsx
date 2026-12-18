@@ -606,7 +606,8 @@ export function SfxLibraryPanel({ audioPlayer, onAdd, scope = 'sfx' }: { audioPl
       /* 弹层 / 左栏菜单开着时，Esc 归它们 */
       if (moveTargets || assetConfirm) return;
       if (selected.size) {
-        e.stopPropagation();
+        /* Let the drawer dismiss an active audition on the same Escape. */
+        if (!audioPlayer.item) e.stopPropagation();
         clearSelected();
       }
       return;

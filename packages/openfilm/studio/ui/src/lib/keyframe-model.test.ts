@@ -6,7 +6,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  channelSecondsOf, channelValueAt, channelsOf, filmSecondsOf, pointsOnFilm, timeRemapSpeedChannelOf, withChannel,
+  channelSecondsOf, channelValueAt, channelsOf, keyframeTimes, filmSecondsOf, pointsOnFilm, timeRemapSpeedChannelOf, withChannel,
   TIME_REMAP_SPEED_KEY, type ChannelClip, type KeyframeChannel, type KeyframePoint,
 } from './keyframe-model.ts';
 
@@ -219,14 +219,22 @@ test('effect keyframes are channels of the source, and write back into their own
   assert.equal(written?.clip.fx?.effects[1], fx.effects[1]);
 });
 
-test('a pan is one balance: a channel of one point, written as the clip\'s own field', () => {
+test('a pan: its panCurve as a source-clocked channel, or one balance written as a static pan', () => {
   const pan = channel(channelsOf(clip({ panner: { balance: -0.4, mode: 'pan' } })), 'balance');
   assert.equal(pan.clock, 'clip');
   assert.deepEqual(pan.points, [{ at: 0, value: -0.4 }]);
-  assert.deepEqual(withChannel(clip({ panner: { balance: -0.4, mode: 'pan' } }), undefined, { ...pan, points: [{ at: 0, value: 0.25 }] })?.clip.panner,
-    { balance: 0.25, mode: 'pan' });
+  /* one flat value is the constant panner: written as `pan` mode, so it sounds as the curve's flat line does */
+  assert.deepEqual(withChannel(clip({ panner: { balance: -0.4, mode: 'pan' } }), undefined, { ...pan, points: [{ at: 0, value: 0.25 }, { at: 3.999, value: 0.25 }] })?.clip,
+    { id: 'open', panCurve: null, panner: { balance: 0.25, mode: 'pan' } });
   /* a centred clip has no pan channel: nothing to draw and nothing to write */
   assert.deepEqual(channelsOf(clip({ panner: { balance: 0 } })), []);
+  /* a panCurve is a curve on the source clock, read and written as one */
+  const curved = channel(channelsOf(clip({ panCurve: [{ at: 0, value: -1 }, { at: 2, value: 1, interp: 'hold' }] })), 'balance');
+  assert.equal(curved.clock, 'source-local');
+  assert.deepEqual(curved.points, [{ at: 0, value: -1 }, { at: 2, value: 1, ease: 'hold' }]);
+  const written = withChannel(clip(), undefined, { ...curved, points: [{ at: 0, value: -0.5 }, { at: 1.5, value: 0.5, ease: 'ease-in' }, { at: 3, value: 0 }] });
+  assert.deepEqual(written?.clip.panCurve, [{ at: 0, value: -0.5 }, { at: 1.5, value: 0.5, interp: 'easeIn' }, { at: 3, value: 0 }]);
+  assert.equal(written?.clip.panner, undefined, 'a curve writes no constant beside it');
 });
 
 test('a clip with nothing keyed has no channels, and an unknown channel writes nothing', () => {  assert.deepEqual(channelsOf({ ...clip(), style: undefined }), []);
@@ -359,4 +367,9 @@ test('a cleared effect channel removes its parameter frames — the one undoable
   const written = withChannel(clip({ fx }), undefined, { ...amount, points: [] });
   assert.equal(written?.clip.fx?.effects[0]?.keyframes, undefined);
   assert.equal(written?.clip.fx?.effects[0]?.keyframesOff, undefined);
+});
+test('navigation merges coincident keys in film time and excludes trimmed points', () => {
+  assert.deepEqual(keyframeTimes(withMotion(), 10000, 12000, keyframes), [10000, 11000, 12000]);
+  assert.deepEqual(keyframeTimes(withMotion(), 10001, 11999, keyframes), [11000]);
+  assert.deepEqual(keyframeTimes(clip({ style: '' }), 10000, 12000), []);
 });

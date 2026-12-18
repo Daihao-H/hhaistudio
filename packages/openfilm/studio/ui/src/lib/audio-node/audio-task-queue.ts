@@ -12,7 +12,7 @@
  */
 
 /** What kind of work a job is; shown in the queue list and used to decide whether it needs the card. */
-export type AudioTaskKind = 'generate' | 'stem' | 'analyze' | 'storyboard' | 'export' | 'library';
+export type AudioTaskKind = 'generate' | 'stem' | 'analyze' | 'storyboard' | 'export' | 'library' | 'sfx-video';
 
 export type AudioTaskState = 'pending' | 'running' | 'done' | 'error' | 'canceled';
 

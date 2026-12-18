@@ -5,9 +5,17 @@ import type { DockRect } from '@/lib/workspace-dock';
 import styles from './WorkspaceLibraryPane.module.css';
 
 /** The library keeps its original UI. Layout tools belong to the workspace editor, never to this panel. */
-export function WorkspaceLibraryPane({ open, dock, rect, children, free = false, onResize }: {
+export function WorkspaceLibraryPane({ open, dock, rect, children, free = false, onResize, onDragHandle }: {
   open: boolean; dock: LibraryDock; rect: DockRect; children: React.ReactNode; free?: boolean;
   onResize: (size: { assetsWidth?: number; libraryHeight?: number }) => void;
+  /** The strip at the head of the panel: pressed, moved and released, it carries the panel to another screen
+   *  (V3.5 C2). The drag itself is the business of the workspace, so the pane only reports the three. */
+  onDragHandle?: {
+    onPointerDown: (event: React.PointerEvent<HTMLDivElement>) => void;
+    onPointerMove: (event: React.PointerEvent<HTMLDivElement>) => void;
+    onPointerUp: (event: React.PointerEvent<HTMLDivElement>) => void;
+    onPointerCancel: (event: React.PointerEvent<HTMLDivElement>) => void;
+  };
 }) {
   const t=useT();
   const [visited,setVisited]=React.useState(open);
@@ -16,6 +24,10 @@ export function WorkspaceLibraryPane({ open, dock, rect, children, free = false,
   const bottom=dock==='bottom',size=bottom?rect.height:rect.width;
   const set=(size:number)=>onResize(bottom?{libraryHeight:Math.max(160,size)}:{assetsWidth:Math.max(220,size)});
   return <aside hidden={!open} inert={!open} data-workspace-library={dock} data-workspace-root={rect.top===32?'':undefined} aria-label={t('layout.assets')} className={styles.pane} style={rect}>
+    {onDragHandle?<div data-library-drag-handle="" title={t("library.dragToScreen")} aria-label={t("library.dragToScreen")}
+      className={styles.handle}
+      onPointerDown={onDragHandle.onPointerDown} onPointerMove={onDragHandle.onPointerMove}
+      onPointerUp={onDragHandle.onPointerUp} onPointerCancel={onDragHandle.onPointerCancel} />:null}
     <div className={styles.content}>{open||visited?children:null}</div>
     {!free&&dock!=='chat'?<div role="separator" aria-label={t('layout.resizeLibrary')} aria-orientation={bottom?'horizontal':'vertical'} aria-valuenow={Math.round(size)} tabIndex={0}
       className={`workspace-resize-handle ${styles.seam} ${bottom?styles.top:dock==='right'?styles.left:styles.right}`}

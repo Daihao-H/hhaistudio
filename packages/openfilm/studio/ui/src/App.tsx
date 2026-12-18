@@ -39,7 +39,8 @@ const projectIn = (path: string) => /^\/projects\/([\w-]+)/.exec(path)?.[1] ?? n
 /** the app's tabs, when Studio is a tab of an app's window */
 const tabs = studioHost?.tabs ?? null;
 /** the stage window's page (W2): the picture alone, with none of Studio's own chrome or background work */
-const stageScope = isStageScope(location.search);
+import { satellitePanelOf } from '@/lib/satellite-window';
+const stageScope = isStageScope(location.search) || satellitePanelOf(location.search) === 'mixer';
 
 export function App() {
   const [path, setPath] = useState(location.pathname);

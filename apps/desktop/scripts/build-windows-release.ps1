@@ -7,7 +7,7 @@
 #   1. 固化这台构建机需要的环境变量（shim、镜像、下载缓存、浏览器缓存），不再靠人记；
 #   2. **构建前**先把当前正式包存进 artifacts\ 的不可变副本 —— 构建会先清空自己的目录，不先留副本，
 #      上一次的指纹就会连同安装包一起消失（capture-build-env.mjs 已知坑 3）；
-#   3. 试构建（-Trial）走独立的 --work-dir，绝不碰正式包所在的 .release\win-x64；
+#   3. 每次构建（正式/试构建/自定义）都使用尚未存在的新目录（.release\builds\... 或显式 --work-dir），release.mjs 的守卫拒绝复用/清空任何已有或历史目录；
 #   4. **构建后**采集指纹三件套：不可变副本（按 sha256 前 8 位命名）+ 指纹旁注 + 构建环境快照，
 #      最后打印摘要。**签不签名取决于有没有给证书**：本脚本不传证书 → 产物按默认不签名（SmartScreen 会提示
 #      一次，"更多信息"→"仍要运行"）；给了 `--sign=<file.pfx>`（或 WIN_CSC_LINK / CSC_LINK + 对应口令）→
@@ -81,14 +81,18 @@ $work = $officialWork
 $mode = 'official'
 if ($Trial -and $WorkDir) { Fail '-Trial 与 -WorkDir 不能同时给。' }
 if ($Trial) {
-  $work = Join-Path $desktop ".release\trial-win-$Arch"
+  $work = Join-Path $desktop (".release\builds\trial-win-$Arch-" + (Get-Date -Format 'yyyyMMdd-HHmmss') + '-' + [guid]::NewGuid().ToString('N').Substring(0,8))
   $mode = 'trial'
 } elseif ($WorkDir) {
   $work = $WorkDir
   $mode = 'custom'
+} else {
+  $work = Join-Path $desktop (".release\builds\official-win-$Arch-" + (Get-Date -Format 'yyyyMMdd-HHmmss') + '-' + [guid]::NewGuid().ToString('N').Substring(0,8))
+  $mode = 'official'
 }
 $work = [System.IO.Path]::GetFullPath($work)
 if ($work -eq $officialWork -and $mode -ne 'official') { Fail "试构建目录不能是正式目录 $officialWork。" }
+if (Test-Path $work) { Fail "构建目录必须是不存在的新目录：$work（拒绝复用或清空已有/历史目录）。" }
 
 # --- 环境变量 ---
 $env:PATH = "$shimDir;$env:PATH"
@@ -99,8 +103,7 @@ $env:OPENFILM_DOWNLOAD_MIRROR = 'https://ghfast.top'
 $env:OPENFILM_PLAYWRIGHT_CACHE = Join-Path $env:LOCALAPPDATA 'ms-playwright'
 $env:OPENFILM_FFMPEG_CACHE_DIR = $cacheDir
 
-$buildArgs = @('scripts\release.mjs', '--platform=win', "--arch=$Arch")
-if ($mode -ne 'official') { $buildArgs += "--work-dir=$work" }
+$buildArgs = @('scripts\release.mjs', '--platform=win', "--arch=$Arch", "--work-dir=$work")
 
 $version = (Get-Content (Join-Path $root 'packages\openfilm\package.json') -Raw | ConvertFrom-Json).version
 

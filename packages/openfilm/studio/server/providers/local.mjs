@@ -28,10 +28,12 @@ import { beginCutout, endCutout, reportCutout } from '../../../src/cutout-progre
 import { beginTask, endTask, reportTask } from '../../../src/task-progress.mjs';
 import { breezeEngine } from '../breeze.mjs';
 import { INDEXXTS_ID, indexttsEngine } from '../indextts.mjs';
-import { ACE_MUSIC_ID, aceMusicEngine, aceMusicFound, coverSong, generate as generateAceMusic, landSong, retakeSong } from '../ace-music.mjs';
-import { generateImage, mossReadyNow, generateVideo, videoReadyNow, videoBaseReady, videoAccelReady } from '../moss.mjs';
-import { snapFrames, sizeOk, longSideSize, sizeForFrames, FRAME_PIXEL_BUDGET, SAFE_MAX_FRAMES, MAX_FRAMES, MAX_VIDEO_STEPS, VIDEO_ACCELS, VIDEO_LONG_SIDES, frameCapFor, videoRecipe, CONTEXT_WINDOW_FRAMES, CONTEXT_WINDOW_OVERLAP } from '../../../src/local-video-engines.mjs';
-import { currentProfile } from '../performance.mjs';
+import { ACE_MUSIC_ID, aceMusicFound, coverSong, generate as generateAceMusic, landSong, retakeSong } from '../ace-music.mjs';
+import { generateImage, mossReadyNow, ideogramReadyNow, generateVideo, videoReadyNow, videoBaseReady, videoAccelReady } from '../moss.mjs';
+import { IDEOGRAM_ID, IDEOGRAM_NAME } from '../../../src/local-image-engines.mjs';
+import { snapFrames, sizeOk, sizeForFrames, FRAME_PIXEL_BUDGET, SAFE_MAX_FRAMES, MAX_FRAMES, MAX_VIDEO_STEPS, VIDEO_ACCELS, VIDEO_LONG_SIDES, frameCapFor, videoRecipe, CONTEXT_WINDOW_FRAMES, CONTEXT_WINDOW_OVERLAP } from '../../../src/local-video-engines.mjs';
+import { allocation, inferenceEnv, inferenceGate } from '../../../src/inference-gate.mjs';
+import { currentProfile, performanceReport } from '../performance.mjs';
 import { imageRequest } from '../../../src/perf-profile.mjs';
 import { landing, madePicture, needed, number, round, wavSeconds } from './common.mjs';
 
@@ -54,6 +56,13 @@ const ALL = /** @type {Partial<Record<Verb, LocalModel[]>>} */ ({
        没有这一项，局部重绘会被静默降级成整图 img2img。 */
     /* `refs: 4`：接一张是 img2img，接两张以上走模型的 reference_latents（多图参考）。 */
     spec: { ratios: ['1:1', '4:3', '3:4', '16:9', '9:16'], qualities: ['low', 'medium', 'high', 'xhigh', 'max'], refs: 4, mask: true },
+  }, {
+    /* Ideogram 4.6（第三方 INT8 整合包）：同一个 ComfyUI，另一条原生 4.6 通路（BasicGuider + SamplerCustomAdvanced）。
+       接图 = ReferenceLatent 改图（1 张是精确编辑，多张是多参考合成），`magic` 走官方 Magic Prompt 改写，
+       `snapback` 把没改动的区域贴回原图。它没有 mask 局部重绘（官方也没有这条通路），所以 mask 不开。 */
+    id: IDEOGRAM_ID, name: IDEOGRAM_NAME,
+    spec: { ratios: ['1:1', '4:3', '3:4', '16:9', '9:16'], qualities: ['low', 'medium', 'high'],
+      refs: 4, mask: false, magic: true, snapback: true },
   }],
   /* video by Sulphur-3 / MiniMax-H3 on the same ComfyUI as MOSS (moss.mjs). Small ratios only on a 12 GB card.
      画布的「模型」下拉列的是**基座**（DiT），每个基座自己声明兼容哪些**加速器**（LoRA 配方，`spec.accels`）。
@@ -147,8 +156,9 @@ function videoList(list) {
 function usable() {
   /** @type {Record<string, LocalModel[]>} */
   const models = Object.fromEntries(Object.entries(ALL).map(([verb, list]) => [verb, (list ?? []).filter((m) => {
-    /* an image model is a service: ComfyUI found, and all three weights in place (moss.mjs) */
-    if (verb === 'image') return mossReadyNow();
+    /* an image model is a service: ComfyUI found, and its own weights in place (moss.mjs).
+       MOSS 与 Ideogram 4.6 各查各的三个文件，缺谁谁不在下拉里。 */
+    if (verb === 'image') return m.id === IDEOGRAM_ID ? ideogramReadyNow() : mossReadyNow();
     /* the H3 video models share that ComfyUI; each base needs its own DiT on disk (filtered by videoList below) */
     if (verb === 'video') return true;
     /* ACE Music V1 Flash is a service beside Studio (ace-music.mjs): offered while its folder is here; readiness is
@@ -185,7 +195,7 @@ function runLocal(/** @type {string[]} */ args, /** @type {AbortSignal} */ signa
   return new Promise((done, fail) => {
     /* 打包后 process.execPath 是 HHAIStudio.exe 本身：不给 ELECTRON_RUN_AS_NODE 时子进程按 GUI 启动，
        撞上单实例锁（apps/desktop/src/main.mjs）立刻退出，三路生成全灭。dev 与 CLI 下 execPath 是真 node，此变量无副作用 */
-    const child = execFile(process.execPath, [RUN, ...args], { signal, maxBuffer: 64 << 20, windowsHide: true, env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' } }, (e, stdout) => {
+    const child = execFile(process.execPath, [RUN, ...args], { signal, maxBuffer: 64 << 20, windowsHide: true, env: { ...inferenceEnv(), ELECTRON_RUN_AS_NODE: '1' } }, (e, stdout) => {
       const line = String(stdout).trim().split('\n').at(-1) ?? '';
       let out = null;
       try { out = JSON.parse(line); } catch { /* it died before it said */ }
@@ -252,7 +262,11 @@ export default {
         '打开 设置 → 服务 → 本机服务，下载 Whisper Small 或 Whisper Large v3 Turbo 后再试。');
     }
     /* MOSS-Image can stop after the page last read the services: saying plainly why it cannot run, not "no model" */
-    if (verb === 'image' && !mossReadyNow()) {
+    if (verb === 'image' && ctx.model === IDEOGRAM_ID && !ideogramReadyNow()) {
+      throw new LocalError('model-missing', 'Ideogram 4.6 的权重还没齐（DiT / 文本编码器 / VAE 三个文件）。',
+        '把四个文件放到模型根下的 Ideogram-4.6 文件夹（diffusion_models / text_encoders / loras / vae），再回来生成。');
+    }
+    if (verb === 'image' && ctx.model !== IDEOGRAM_ID && !mossReadyNow()) {
       throw new LocalError('model-missing', 'MOSS-Image 还没有配置或没有启动（设置 → 服务 → 本机服务）。', '在 设置 → 服务 → 本机服务 里配置并启动 MOSS-Image（ComfyUI），再回来生成。');
     }
     if (verb === 'video' && !videoReadyNow()) {
@@ -273,7 +287,10 @@ export default {
       throw new LocalError('model-missing', `「${recipeAsked.label}」的加速 LoRA 还不在这台电脑上。`,
         '把 Pika Flex LoRA 放到 loras 文件夹，或在画布上把加速器切到「无加速」。');
     }
-    const tmp = await mkdtemp(join(tmpdir(), 'openfilm-local-'));
+    const report = await performanceReport().catch(() => null);
+    const cost = allocation(verb, { freeGpu: report?.hardware?.gpu?.freeVramGb, low: report?.profile.lowMemory });
+    const release = await inferenceGate.enter(verb, cost, ctx.signal);
+    const tmp = await mkdtemp(join(tmpdir(), 'openfilm-local-')).catch(e => { release(); throw e; });
     try {
       if (verb === 'asr') {
         const src = needed(args, 'src');
@@ -339,6 +356,10 @@ export default {
         const run = imageRequest({
           ratio: args.ratio, quality: args.quality, width: args.width, height: args.height, steps: args.steps, cfg: args.cfg,
         }, profile);
+        /* Ideogram 4.6 的参考通路是 12 步的调度（官方三个工作流一致）：面板没显式给步数就按 12 走，
+           不沿用 MOSS 的 30–50 步，否则白等三四倍时间。 */
+        const stepsAsked = number(args.steps);
+        const runSteps = model.id === IDEOGRAM_ID && stepsAsked === null ? 12 : run.steps;
         ctx.say(`Making a picture on this computer with ${model.name}…`);
         /* 图生图：面板上传的参考图（绝对路径）与强度；相对路径按项目根解析 */
         /* 参考图：一张走 img2img（可配 mask 局部重绘），多张走模型原生的 reference_latents（多图参考） */
@@ -356,7 +377,7 @@ export default {
           prompt,
           width: run.width,
           height: run.height,
-          steps: run.steps,
+          steps: runSteps,
           cfg: run.cfg,
           seed: number(args.seed) ?? -1,
           ref,
@@ -364,6 +385,11 @@ export default {
           mask,
           strength,
           refStrength,
+          /* 哪台引擎：空串＝MOSS（老路径），'ideogram46_int8' 走 4.6 通路 */
+          model: model.id === IDEOGRAM_ID ? IDEOGRAM_ID : '',
+          /* Ideogram 专属的两个开关：Magic Prompt 改写提示词、Snapback 只贴回改动区域 */
+          magic: args.magic === true || args.magic === 'true' || args.magic === 1,
+          snapback: args.snapback === true || args.snapback === 'true' || args.snapback === 1,
           /* 画质档位（'low' … 'max'）进指标记录：出图与视频一样带着自己那一档，跨档才能比 */
           tier: run.quality,
           signal: ctx.signal,
@@ -373,7 +399,7 @@ export default {
         return {
           ...picture,
           index: picture.index.map((row) => ({ ...row, from: { mode: 'generate', prompt, provider: 'local', model: model.id, seed: made.seed } })),
-          receipt: { ...picture.receipt, model: model.id, seed: made.seed, size: made.size, steps: run.steps, cfg: run.cfg,
+          receipt: { ...picture.receipt, model: model.id, seed: made.seed, size: made.size, steps: runSteps, cfg: run.cfg,
             perfMode: profile?.mode ?? null },
         };
       }
@@ -509,7 +535,7 @@ export default {
           endTask(taskId);
         }
         await ffmpeg(['-i', made.path, '-vn', '-acodec', 'pcm_s16le', wav], { what: 'writing the music' }).done;
-        const bytes = new Uint8Array(await readFile(wav));
+        const bytes = await readFile(wav);
         /* what it plays is what the file says; a wav that cannot be measured falls back to the service's own length */
         const dur = wavSeconds(bytes) ?? made.duration ?? (sec === null ? null : round(sec));
         /* 反查靠落地文件名（ace-music.mjs `songIdForPath` 的 landed 优先）：不回写，这首歌按名字就永远查不到编号。
@@ -608,6 +634,7 @@ export default {
       }
       throw new Error(`${NAME} does not do ${verb}.`);
     } finally {
+      release();
       await rm(tmp, { recursive: true, force: true });
     }
   },

@@ -133,8 +133,8 @@ test('wiring: channelOf reaches both mix paths, and the export passes it into th
   const shared = read('shared.mjs');
   assert.match(shared, /\.\.\.\(c\.channelVolume \? \{ channelVolume: c\.channelVolume \}/, 'audioClips passes the sides on');
   assert.match(shared, /\.\.\.\(c\.panner \? \{ panner: c\.panner \}/, 'audioClips passes the panner on');
-  assert.match(shared, /const channel = channelStagesOf\(c\)/, 'the plain mix turns it into stages');
-  assert.match(read('audio-mix.mjs'), /steps\.push\(\.\.\.channelStagesOf\(item\)\)/, 'the chain path turns it into stages');
+  assert.match(shared, /const channel = channelStagesOf\(pan \? \{ channelVolume: c\.channelVolume \} : c\)/, 'the plain mix turns it into stages: both fields, or the sides alone when a pan curve takes the panner place');
+  assert.match(read('audio-mix.mjs'), /steps\.push\(\.\.\.channelStagesOf\(pan \? \{ channelVolume: item\.channelVolume \} : item\)\)/, 'the chain path turns it into stages, the sides alone when a pan curve is there');
   const exportsSource = readFileSync(join(here, '..', 'studio', 'server', 'exports.mjs'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
   assert.match(exportsSource, /channelVolume: c\.channelVolume/, 'the export passes the sides into the chain inputs');
   assert.match(exportsSource, /panner: c\.panner/, 'the export passes the panner into the chain inputs');

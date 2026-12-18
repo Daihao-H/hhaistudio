@@ -86,10 +86,10 @@
      area, in that order of weight. They sit on a film, not on a panel, so in the light theme they are dark: a bright
      picture would swallow a white line. Opaque enough to read over footage of any exposure, and the two safe areas carry
      a 1px halo of the opposite ink (--guide-halo) so a dark line still reads on a night shot. */
-  --guide-thirds: rgba(8, 10, 16, 0.62);
-  --guide-action: rgba(8, 10, 16, 0.88);
-  --guide-title: rgba(8, 10, 16, 0.97);
-  --guide-halo: rgba(255, 255, 255, 0.45);
+  --guide-thirds: rgba(8, 10, 16, 0.30);
+  --guide-action: rgba(8, 10, 16, 0.40);
+  --guide-title: rgba(8, 10, 16, 0.52);
+  --guide-halo: rgba(255, 255, 255, 0.18);
 
   --ok: #1f8a4c;
   --warn: #b25e00;
@@ -191,10 +191,10 @@
 
   /* the guides over the picture, bright here: the ground is dark and the lines must read on it (globals.css light
      block has the same three, dark, for the light theme), with a 1px dark halo so they still read over a bright frame */
-  --guide-thirds: rgba(255, 255, 255, 0.72);
-  --guide-action: rgba(255, 255, 255, 0.92);
-  --guide-title: rgba(255, 255, 255, 0.99);
-  --guide-halo: rgba(0, 0, 0, 0.45);
+  --guide-thirds: rgba(255, 255, 255, 0.34);
+  --guide-action: rgba(255, 255, 255, 0.44);
+  --guide-title: rgba(255, 255, 255, 0.56);
+  --guide-halo: rgba(0, 0, 0, 0.20);
 
   --ok: #4cc27a;
   --warn: #f0b03c;
@@ -285,10 +285,10 @@
 
   /* the guides over the picture in Cyber Purple: the dark theme's weight, tinted with the palette's periwinkle so they
      belong to it and still read over a bright frame; the halo is the palette's ground, darker than the ink */
-  --guide-thirds: rgba(206, 214, 255, 0.72);
-  --guide-action: rgba(216, 222, 255, 0.93);
-  --guide-title: rgba(232, 236, 255, 0.99);
-  --guide-halo: rgba(6, 9, 20, 0.5);
+  --guide-thirds: rgba(206, 214, 255, 0.34);
+  --guide-action: rgba(216, 222, 255, 0.44);
+  --guide-title: rgba(232, 236, 255, 0.56);
+  --guide-halo: rgba(6, 9, 20, 0.22);
 
   --ok: #4fc98a;
   --warn: #f2b355;

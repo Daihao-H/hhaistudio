@@ -152,6 +152,7 @@ export interface RepairJobStep { kind: string; state: 'done' | 'needs-manual' | 
 export interface RepairJob { jobId: string; planId?: string; state: 'queued' | 'running' | 'done' | 'partial' | 'failed'; steps: RepairJobStep[]; error?: string; at?: number }
 /** Where a clip can be cut by what is heard or seen in it (the detection is `src/detect-cuts.mjs`, read by the server's `ai/cuts.mjs`). */
 export interface CutPreview {
+  speech?: {startMs:number;endMs:number;text:string}[];
   taskId: string;
   mode: 'shots' | 'breaths' | 'beats' | 'bars';
   cuts: Array<{ at: number; source: 'scene' | 'silence' | 'beat' | 'bar'; confidence?: number }>;
@@ -305,13 +306,45 @@ export interface MossRuntimeJob {
   message?: string;
   folder?: string;
 }
-/** 运行时的安装状态：装到哪个文件夹、本会话的任务（没点过就是 null）、以及钉死的安装包。 */
+/** 运行时的安装状态：装到哪个文件夹、本会话的任务（没点过就是 null）、钉死的安装包、以及下载线路。 */
 export interface MossRuntimeState {
   job: MossRuntimeJob | null;
   target: string;
   installed: boolean;
   folder?: string;
   expected: { version: string; file: string; bytes: number; sha256: string };
+  /** 下载线路，按顺序逐条试（国内优先；设置页把这份清单显示出来） */
+  sources: { id: string; label: string }[];
+}
+/** 运行时里的一个 Python 加速依赖：装没装、什么版本、能用的后端。 */
+export interface MossDep {
+  id: string;
+  spec: string;
+  label: string;
+  why: string;
+  bytes: number;
+  installed: boolean;
+  version: string | null;
+  providers: string[];
+}
+/** 依赖安装任务：正在试第几条线路、最后一行输出。 */
+export interface MossDepsJob {
+  state: 'idle' | 'running' | 'done' | 'failed' | 'cancelled';
+  dep: string;
+  attempt: number;
+  attempts: number;
+  mirror: string;
+  line: string;
+  message?: string;
+}
+/** 依赖现状：哪个解释器、每个包装没装、线路表、随包 wheel、以及本会话的安装任务。 */
+export interface MossDepsState {
+  python: string;
+  pythonOk: boolean;
+  deps: MossDep[];
+  mirrors: { id: string; label: string }[];
+  wheels: { dir: string; count: number; bytes: number };
+  job: MossDepsJob | null;
 }
 /** 一个权重文件的下载：已下字节、百分比、状态（running / verifying / done / failed / cancelled）。 */
 export interface MossDownloadJob {
@@ -394,6 +427,17 @@ export interface VoiceTransformTask {
   errorCode?: string;
 }
 
+/** 「AI 音效」：一段画面送去做同步音效（studio/server/sfx-video.mjs）的答复。
+ *  成功是路径与时长；失败是一个码（缺密钥 / 太长 / 正在做同一段…）与一句给人看的话。 */
+export type SfxVideoAnswer =
+  | { ok: true; requestId: string; path: string; dur: number; model: string; seconds: number; reused?: boolean }
+  | { ok: false; code: string; error: string; requestId?: string };
+
+/** 「查询已有结果」：一次请求做到哪一步了（只读记录，永远不触发云端调用）。 */
+export type SfxVideoStatus =
+  | { ok: true; requestId: string; status: 'running' | 'done' | 'failed' | 'cancelled' | 'unknown'; answer?: { path: string; dur: number; model: string; seconds: number } }
+  | { ok: false; code: string; error: string };
+
 export class ApiError extends Error {
   constructor(message: string, readonly status: number, readonly body: Record<string, unknown>) {
     super(message);
@@ -456,6 +500,8 @@ export interface StudioPrefs {
   mossKeepWarm?: boolean;
   /** 空闲多久后卸载模型、释放显存（毫秒；0 = 从不） */
   mossIdleReleaseMs?: number;
+  /** 一次生成做完后怎么还显存（studio/server/gpu-lease.mjs）：always 立刻卸载 / idle 空闲到 mossIdleReleaseMs 再卸 / never 一直留着 */
+  releaseAfterJob?: 'always' | 'idle' | 'never';
   /** 性能档位：auto 按硬件自适应；speed/balanced/quality/custom（src/perf-profile.mjs） */
   perfMode?: 'auto' | 'speed' | 'balanced' | 'quality' | 'custom';
   /** custom 档位的手动参数（宽高/步数/cfg/CPU 线程/显存模式等） */
@@ -474,6 +520,7 @@ export interface StudioPrefs {
 
 /** 这台电脑的硬件与推荐运行参数（studio/server/performance.mjs，src/hardware-probe.mjs + perf-profile.mjs）。 */
 export interface PerformanceReport {
+  tasks?: {active:string[];queued:string[]};
   hardware: {
     gpu: { vendor: string; name: string; totalVramGb: number | null; freeVramGb: number | null } | null;
     backend: string;
@@ -682,7 +729,11 @@ export const api = {
   /** ComfyUI 运行时：装到 Studio 自己的目录，下载 + 校验 + 解压都在服务端（src/local-image-runtime.mjs） */
   mossRuntime: () => call<MossRuntimeState>('local-image/runtime'),
   mossRuntimeInstall: () => call<MossRuntimeState>('local-image/runtime/download', { method: 'POST', json: {} }),
-  mossRuntimeCancel: () => call<MossRuntimeState>('local-image/runtime/cancel', { method: 'POST', json: {} }),
+mossRuntimeCancel: () => call<MossRuntimeState>('local-image/runtime/cancel', { method: 'POST', json: {} }),
+  /** 运行时的 Python 加速依赖（onnxruntime-gpu）：国内镜像优先，随包 wheel 兜底（src/local-python-deps.mjs） */
+  mossDeps: () => call<MossDepsState>('local-image/deps'),
+  mossDepsInstall: (id: string) => call<MossDepsState>('local-image/deps/install', { method: 'POST', json: { id } }),
+  mossDepsCancel: () => call<MossDepsState>('local-image/deps/cancel', { method: 'POST', json: {} }),
   /** `signal`: the page asking went away (closed, switched to another project): the read is called off */
   projects: (signal?: AbortSignal) => call<{ projects: Project[] }>('projects', { signal }).then((r) => r.projects),
   prefs: () => call<StudioPrefs>('prefs'),
@@ -698,7 +749,7 @@ export const api = {
   revealProject: (id: string) => call<object>(`projects/${encodeURIComponent(id)}/reveal`, { method: 'POST', json: {} }),
   /** one of them in the system's file manager */
   openLocation: (which: keyof StudioLocations) => call<{ ok: true }>(`locations/${which}`, { method: 'POST', json: {} }),
-  setPrefs: (patch: { proxies?: Partial<StudioPrefs['proxies']>; seenVersion?: string; projectsFolder?: string | null; keys?: unknown; autoVersions?: boolean; libraryCategories?: StudioPrefs['libraryCategories']; mossKeepWarm?: boolean; mossIdleReleaseMs?: number; perfMode?: StudioPrefs['perfMode']; perfManual?: StudioPrefs['perfManual']; previewAutoDegrade?: boolean; aiWorkspace?: StudioPrefs['aiWorkspace']; ai?: StudioPrefs['ai']; promptAssistant?: StudioPrefs['promptAssistant']; optimizeSkill?: Partial<NonNullable<StudioPrefs['optimizeSkill']>> }) => call<StudioPrefs>('prefs', { method: 'PATCH', json: patch }).then((prefs) => {
+  setPrefs: (patch: { proxies?: Partial<StudioPrefs['proxies']>; seenVersion?: string; projectsFolder?: string | null; keys?: unknown; autoVersions?: boolean; libraryCategories?: StudioPrefs['libraryCategories']; mossKeepWarm?: boolean; mossIdleReleaseMs?: number; releaseAfterJob?: StudioPrefs['releaseAfterJob']; perfMode?: StudioPrefs['perfMode']; perfManual?: StudioPrefs['perfManual']; previewAutoDegrade?: boolean; aiWorkspace?: StudioPrefs['aiWorkspace']; ai?: StudioPrefs['ai']; promptAssistant?: StudioPrefs['promptAssistant']; optimizeSkill?: Partial<NonNullable<StudioPrefs['optimizeSkill']>> }) => call<StudioPrefs>('prefs', { method: 'PATCH', json: patch }).then((prefs) => {
     window.dispatchEvent(new Event(PREFS_EVENT));
     return prefs;
   }),
@@ -718,6 +769,8 @@ export const api = {
     return r.project;
   }),
   forget: (id: string) => call<object>(p(id), { method: 'DELETE' }),
+  timelineSnapshot: (id:string)=>call<{snapshot:{rev:string;saved:string;at:number}|null}>(p(id)+'/timeline-recovery'),
+  restoreTimeline: (id:string, snapshot:{rev:string;saved:string})=>call<{ok:true}>(p(id)+'/timeline-recovery',{method:'POST',json:snapshot}),
   film: async (id: string, signal?: AbortSignal) => {
     const film = await call<ProjectFilm>(p(id), { signal });
     if (typeof film?.rev !== 'string' || !film.project) throw new Error('Studio did not return the project film.');
@@ -732,7 +785,7 @@ export const api = {
   openPartFilm: (id: string, folder: string) => call<{ project: Project }>(`${p(id)}/films/open`, { method: 'POST', json: { folder } }),
   /** A compound clip's film, as it says. */
   readPartFilm: (id: string, folder: string) => call<{ film: Film }>(`${p(id)}/films?folder=${encodeURIComponent(folder)}`),
-  edit: (id: string, base: string | null, ops: Op[], undo = false) => call<{ text: string; rev: string; value: Film; doc: Film; rebased: boolean }>(`${p(id)}/edit`, { method: 'POST', json: { base, ops, ...(undo ? { undo: true } : {}) } }),
+  edit: (id: string, base: string | null, ops: Op[], undo = false, strictBase = false) => call<{ text: string; rev: string; value: Film; doc: Film; rebased: boolean }>(`${p(id)}/edit`, { method: 'POST', json: { base, ops, ...(undo ? { undo: true } : {}), ...(strictBase ? { strictBase: true } : {}) } }),
   files: (id: string) => call<Listing>(`${p(id)}/files`),
   /** the editor's settings of the project (`.film/settings.json`): its frame rate, its tracks' names */
   settings: (id: string) => call<{ settings: ProjectSettings }>(`${p(id)}/settings`).then((r) => r.settings),
@@ -745,7 +798,7 @@ export const api = {
   putMulticam: (id: string, groups: unknown[]) => call<{ groups: unknown[] }>(`${p(id)}/multicam`, { method: 'PUT', json: { groups } }).then((r) => r.groups),
   /** 项目的混音链（studio/server/mix-chain.mjs）：整份读写，非法值由服务端回落并报告 */
   mix: (id: string) => call<{ chain: unknown; problems: MixProblem[] }>(`${p(id)}/mix`),
-  putMix: (id: string, chain: unknown) => call<{ chain: unknown; problems: MixProblem[] }>(`${p(id)}/mix`, { method: 'PUT', json: { chain } }),
+  putMix: (id: string, chain: unknown, keepalive = false) => call<{ chain: unknown; problems: MixProblem[] }>(`${p(id)}/mix`, { method: 'PUT', keepalive: keepalive && new Blob([JSON.stringify({chain})]).size < 64000, json: { chain } }),
   /** 一帧的示波器数据（studio/server/scope-frame.mjs）：只读，不改动源文件或渲染结果 */
   scopes: (id: string, ask: ScopeAsk, signal?: AbortSignal) => {
     const query = new URLSearchParams({ what: 'scopes', path: ask.path, ms: String(Math.round(ask.ms ?? 0)), w: String(ask.width ?? 480), colorSpace: ask.colorSpace ?? 'rec709', range: ask.inputRange ?? 'full' });
@@ -833,8 +886,12 @@ export const api = {
    * The cut points of a clip: the server reads it with ffmpeg, nothing is written to the project.
    * `start` and `duration` are seconds of the file itself (a clip's own trim), `every` a least gap between cuts.
    */
-  aiDetectCuts: (body: { folder?: string; projectId?: string; src: string; mode: CutPreview['mode']; threshold?: number; start?: number; duration?: number; every?: number }) => call<CutPreview>(
-    'ai/detect-cuts', { method: 'POST', json: body },
+  spectrum: (body:{projectId:string;src:string;start:number;duration:number;band:number[]|null},signal:AbortSignal)=>
+    call<{data:string}>('ai/detect-cuts/spectrum',{method:'POST',json:body,signal}),
+  rankDialogue: (query:string, lines:string[], signal:AbortSignal) =>
+    call<{ranked:{index:number;score:number}[]}>('ai/detect-cuts/dialogue',{method:'POST',json:{query,lines},signal}),
+  aiDetectCuts: (body: { folder?: string; projectId?: string; src: string; mode: CutPreview['mode']; threshold?: number; start?: number; duration?: number; every?: number; includeTranscript?: boolean }, signal?: AbortSignal) => call<CutPreview>(
+    'ai/detect-cuts', { method: 'POST', json: body, signal },
   ),
   /** cut the timeline at those points: the server's own split path, one write per cut */
   aiApplyCuts: (body: { projectId: string; cuts: number[]; src?: string; track?: number }) => call<{ applied: number; track: number | null }>(
@@ -950,6 +1007,66 @@ export const api = {
     const body = await res.json().catch(() => ({})) as { ok?: boolean; text?: string; error?: string; reason?: string };
     if (!res.ok || !body.ok) throw Object.assign(new Error(body.text ?? body.error ?? `Studio answered ${res.status}`), body.reason ? { reason: body.reason } : {});
     return body.text ?? '';
+  },
+  /**
+   * 一段画面送去生成同步音效（studio/server/sfx-video.mjs）：`from` / `to` 是工程时间轴上的绝对秒。
+   * 失败不抛异常：面板要拿 `code` 说人话（缺密钥、太长、同一段正在做…），抛出去只剩一句笼统的话。
+   * 网络层没送到服务端的算 `offline`：那一次没有渲染，也没有计费。
+   */
+  sfxVideo: async (projectId: string, body: { revision?: string; from: number; to: number; text?: string; requestId: string }, signal?: AbortSignal): Promise<SfxVideoAnswer> => {
+    try {
+      const answer = await call<SfxVideoAnswer>('sfx-video', {
+        method: 'POST', signal,
+        json: { projectId, revision: body.revision, from: body.from, to: body.to, requestId: body.requestId, ...(body.text ? { text: body.text } : {}) },
+      });
+      if (answer && answer.ok === true) {
+        return {
+          ok: true, requestId: String(answer.requestId ?? body.requestId), path: answer.path,
+          dur: answer.dur, model: answer.model, seconds: answer.seconds, reused: answer.reused === true,
+        };
+      }
+      return {
+        ok: false, code: String(answer?.code ?? 'failed'), error: String(answer?.error ?? 'Studio 没有回答'),
+        ...(answer && typeof answer.requestId === 'string' ? { requestId: answer.requestId } : {}),
+      };
+    } catch (e) {
+      if (e instanceof ApiError) {
+        const said = e.body as { code?: unknown; error?: unknown };
+        return {
+          ok: false,
+          code: typeof said.code === 'string' ? said.code : 'failed',
+          error: typeof said.error === 'string' ? said.error : e.message,
+        };
+      }
+      return { ok: false, code: 'offline', error: e instanceof Error ? e.message : String(e) };
+    }
+  },
+  /**
+   * 问一次请求做到哪一步了（只读记录，永远不触发云端调用）：断线重连、状态不明之后，
+   * 用它去问「有没有已经做好的音效」，而不是重新发一次（重新发一次就是再计费一次）。
+   */
+  sfxVideoStatus: async (requestId: string): Promise<SfxVideoStatus> => {
+    try {
+      const answer = await call<SfxVideoStatus>('sfx-video/' + encodeURIComponent(requestId));
+      if (answer && answer.ok === true) {
+        return {
+          ok: true, requestId: String(answer.requestId ?? requestId),
+          status: answer.status,
+          ...(answer.answer ? { answer: answer.answer } : {}),
+        };
+      }
+      return { ok: false, code: String(answer?.code ?? 'unknown-request'), error: String(answer?.error ?? 'Studio 没有回答') };
+    } catch (e) {
+      if (e instanceof ApiError) {
+        const said = e.body as { code?: unknown; error?: unknown };
+        return {
+          ok: false,
+          code: typeof said.code === 'string' ? said.code : 'unknown-request',
+          error: typeof said.error === 'string' ? said.error : e.message,
+        };
+      }
+      return { ok: false, code: 'offline', error: e instanceof Error ? e.message : String(e) };
+    }
   },
   answerAsk: (askId: string, allow: boolean) => call<{ answered: boolean }>(`get/asks/${encodeURIComponent(askId)}`, { method: 'POST', json: { allow } }),
   /** the provider's own page for its balance, opened in the person's browser */

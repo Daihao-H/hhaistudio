@@ -34,6 +34,11 @@ export function CutPreview({
   const found = preview?.cuts ?? [];
   const sorted = [...cuts].sort((a, b) => a - b);
   const source = (at: number) => found.find((one) => Math.abs(one.at - at) < 0.001)?.source ?? 'manual';
+  /* 每种来源各几个：一排小标签就说完，不再把引擎名和毫秒数摊在面板上（那是排查时才要的东西，放进悬停提示） */
+  const perSource = (['scene', 'silence', 'beat', 'bar', 'manual'] as const)
+    .map((name) => ({ name, count: sorted.filter((at) => source(at) === name).length }))
+    .filter((one) => one.count > 0);
+  const diagnostics = preview ? `${preview.engine} · ${Math.round(preview.elapsedMs)} ms · ${found.length}` : '';
   const take = (at: number) => onChange(cuts.filter((one) => Math.abs(one - at) > 0.001));
   const add = () => {
     const at = Number(added);
@@ -44,9 +49,19 @@ export function CutPreview({
   return (
     <div className="flex flex-col gap-1.5" data-ai-cut-preview="">
       {preview ? (
-        <p className="text-[11.5px] text-[var(--text-muted)]" data-ai-cut-summary="">
-          {t('ai.cuts.found')} {found.length} · {Math.round(preview.elapsedMs)} ms · {preview.engine}
-        </p>
+        <div className="flex flex-wrap items-center gap-1" data-ai-cut-summary="">
+          <span className="text-[11.5px] text-[var(--text-muted)]">{t('ai.cuts.found')} {found.length}</span>
+          {perSource.map((one) => (
+            <span key={one.name} data-ai-cut-count={one.name}
+              className="rounded bg-[var(--bg-field)] px-1.5 py-[1px] text-[10.5px] text-[var(--text-muted)]">
+              {t(`ai.cuts.source.${one.name}`)} {one.count}
+            </span>
+          ))}
+          <span title={diagnostics} data-ai-cut-diagnostics=""
+            className="ml-auto shrink-0 cursor-help text-[10.5px] text-[var(--text-faint)]">
+            {t('ai.cuts.details')}
+          </span>
+        </div>
       ) : null}
       <ul className="flex flex-col gap-0.5" data-ai-cut-list="">
         {sorted.map((at) => (

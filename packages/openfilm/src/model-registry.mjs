@@ -16,6 +16,9 @@
  * Paths come back relative to their root, with `/`, exactly as the scanner (`studio/server/sfx-weights.mjs`) gives them.
  */
 import { lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, statSync, writeFileSync } from 'node:fs';
+import { architecture, duplicateHints } from './model-inventory.mjs';
+import { readdir, stat as inspect } from 'node:fs/promises';
+import { detectService } from '../studio/server/service-manifests.mjs';
 import { homedir } from 'node:os';
 import { basename, dirname, extname, isAbsolute, join, resolve, sep } from 'node:path';
 import { familyOf, isServiceInstall } from '../studio/server/sfx-weights.mjs';
@@ -209,6 +212,77 @@ export function scanModelRoot(root, opts = {}) {
   index().roots[at.toLowerCase()] = { mtimeMs: stat.mtimeMs, at: now(), partial, entries };
   saveIndex();
   return { root: at, exists: true, partial, entries };
+}
+
+/**
+ * Manual import yields between folders. Never publish an incomplete index.
+ * @param {string} root @param {{limit?:number,signal?:AbortSignal}} [options]
+ */
+export async function discoverLibrary(root, { limit = MAX_SCAN_FILES, signal } = {}) {
+  const at = resolve(root);
+  const start = await inspect(at);
+  /** @type {ModelEntry[]} */
+  const entries = [];
+  /** @type {{kind:string,path:string}[]} */
+  const services = [];
+  let partial = false;
+  /** @type {{path:string,relPath:string,size:number,stamp:string}[]} */
+  const files = [];
+  /** @type {{name:string,dir:string}[]} */
+  const architectures = [];
+  let visited = 0;
+  /** @param {string} dir @param {number} depth */
+  async function visit(dir, depth) {
+    signal?.throwIfAborted();
+    const items = await readdir(dir, { withFileTypes: true }).catch(() => null);
+    if (!items) { partial = true; return; }
+    const names = new Set(items.map(i => i.name.toLowerCase()));
+    const service = detectService(dir);
+    if (service) { services.push({ kind: service, path: dir }); return; }
+    if (names.has('models') && (names.has('acemusic.exe') || names.has('acemusic-windows-amd64'))) {
+      const program = names.has('acemusic.exe') ? join(dir,'acemusic.exe') : join(dir,'acemusic-windows-amd64','acemusic.exe');
+      if ((await inspect(program).catch(() => null))?.isFile()) {
+        services.push({ kind: 'ace', path: dir }); return;
+      }
+    }
+    if (names.has('comfyui') && (names.has('python_embeded') || names.has('python'))
+        && (await inspect(join(dir,'ComfyUI','main.py')).catch(() => null))?.isFile()) {
+      services.push({ kind: 'comfy', path: dir }); return;
+    }
+    if (items.some(i=>i.isFile() && EXTS.has(extOf(i.name)))) {
+      const config = items.find(i=>i.isFile() && i.name.toLowerCase()==='config.json');
+      if (config) {
+        const name = await architecture(join(dir,config.name)).catch(()=>'');
+        if (name) architectures.push({name,dir:dir.slice(at.length).split(sep).filter(Boolean).join('/') || '.'});
+      }
+    }
+    for (const item of items) {
+      signal?.throwIfAborted();
+      if (++visited > limit) { partial = true; return; }
+      const file = join(dir,item.name);
+      if (item.isDirectory() && worthLookingIn(item.name)) {
+        if (depth < MAX_DEPTH) await visit(file, depth + 1);
+        else partial = true;
+      } else if (item.isFile() && EXTS.has(extOf(item.name))) {
+        const relPath = file.slice(at.length + (at.endsWith(sep) ? 0 : 1)).split(sep).join('/');
+        const family = familyOf(relPath);
+        const info = await inspect(file).catch(() => null);
+        if (!info) { partial = true; continue; }
+        files.push({path:file,relPath,size:info.size,stamp:[info.size,info.mtimeMs,info.ctimeMs,info.ino].join(':')});
+        entries.push({ root: at, relPath, family, name: basename(file,extname(file)), quant: quantOf(item.name),
+          size: info.size, sha256: null, kind: familyKind(family) });
+      }
+    }
+  }
+  await visit(at,0);
+  signal?.throwIfAborted();
+  const hints = partial ? {duplicates:[],reused:0,unreadable:0} : await duplicateHints(files,signal);
+  signal?.throwIfAborted();
+  if (!partial && entries.some(e => e.kind)) {
+    index().roots[at.toLowerCase()] = { mtimeMs: start.mtimeMs, at: Date.now(), partial, entries };
+    saveIndex();
+  }
+  return { entries, services, partial, architectures, ...hints };
 }
 
 /** A file's size, or 0 when it cannot be read. @param {string} file */

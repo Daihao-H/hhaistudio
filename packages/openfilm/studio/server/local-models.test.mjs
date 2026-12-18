@@ -469,9 +469,12 @@ test('maxSeconds 是 3–600 的上限，坏数字当场 400；stamp 同一分�
   assert.throws(() => askedMaxDuration({ maxSeconds: 'abc' }), /maxSeconds/);
   assert.throws(() => askedMaxDuration({ maxSeconds: 2 }), /3 to 600/);
   assert.throws(() => askedMaxDuration({ maxSeconds: 601 }), /3 to 600/);
-  const names = new Set(Array.from({ length: 100 }, () => stamp()));
-  assert.equal(names.size, 100, '100 次调用必须 100 个名字');
-  assert.match([...names][0], /^\d{8}-\d{6}-[0-9a-f]{4}$/);
+  /* V3.6 勘误: the same second used to make two names match about one time in fourteen, and the later one
+     wrote over the earlier one. Every name of this process is its own now — and the pressure test stays. */
+  const names = new Set(Array.from({ length: 1000 }, () => stamp()));
+  assert.equal(names.size, 1000, '1000 calls must be 1000 names');
+  assert.equal(names.size, 1000, '1000 次调用必须 1000 个名字');
+  assert.match([...names][0], /^\d{8}-\d{6}-[0-9a-f]{8}$/);
   /* 请求体的 maxSeconds 要变成 get.mjs 认得的 --max-duration，且只有声明了这个 flag 的 verb 才透传 */
   const source = readFileSync(new URL('./local-models.mjs', import.meta.url), 'utf8');
   assert.match(source, /'max-duration': String\(maxSeconds\)/);
@@ -538,4 +541,27 @@ test('ACE 六项进 asked 的通道在源码里，flag 声明与透传一一对�
     assert.match(source, new RegExp(`${asked.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`), `--${flag} 要进 asked`);
     assert.match(source, new RegExp(`takes\\('${flag}'\\)`), `--${flag} 要被 takes() 守着`);
   }
+});
+
+test('discover routes a mixed library once, preserves selections, and never registers a service as a weight',async()=>{
+  const root = mkdtempSync(join(tmpdir(),'studio-mixed-library-'));
+  try {
+    for (const path of ['ace-step/acestep-v15-turbo-q8_0.gguf','stable-audio/stable-audio-3-small-sfx.gguf',
+      'moss-tts-nano/moss-tts-nano-q8_0.gguf','index/server.py','index/start_server.bat','index/gpt.pth']) {
+      mkdirSync(join(root,path,'..'),{recursive:true});
+      writeFileSync(join(root,path),'fixture');
+    }
+    const before = (await ask('/folders?kind=tts')).answer.selected;
+    const result = await ask('/folders/discover','POST',{path:root});
+    assert.equal(result.status,200);
+    assert.deepEqual(result.answer.added.sort(),['music','sfx','tts']);
+    assert.equal(result.answer.services[0].kind,'indextts2');
+    assert.deepEqual((await ask('/folders/discover','POST',{path:root})).answer.added,[]);
+    for (const kind of ['music','sfx','tts']) {
+      const state = (await ask('/folders?kind='+kind)).answer;
+      assert.equal(state.folders.filter(p=>p===root).length,1);
+      if(kind==='tts') assert.equal(state.selected,before);
+    }
+    assert.equal((await ask('/folders/discover','POST',{path:'not-absolute'})).status,400);
+  } finally { rmSync(root,{recursive:true,force:true}); }
 });

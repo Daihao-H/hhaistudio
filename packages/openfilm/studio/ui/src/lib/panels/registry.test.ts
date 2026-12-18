@@ -8,7 +8,7 @@ import {
   type PanelDescriptor,
 } from './registry.ts';
 import { WORKSPACE_PRESETS, presetOf } from '../workspace/presets.ts';
-import { WORKSPACE_PAGES } from '../workspace-pages.ts';
+import { WORKSPACE_PAGES, LAYOUT_STRUCTURES } from '../workspace-pages.ts';
 
 test('the registry accepts a new panel and finds it by id and preset', () => {
   const registry = createPanelRegistry();
@@ -88,8 +88,15 @@ test('a preset tree reports an unregistered panel, a foreign panel and a broken 
   assert.ok(problems.some((problem) => problem.includes('out of range')));
 });
 
-test('the five pages exist and every preset belongs to one of them', () => {
-  assert.deepEqual([...WORKSPACE_PAGES], ['canvas', 'edit', 'audio', 'deliver', 'ai']);
+test('the workspace pages exist and every preset belongs to one of them', () => {
+  /* The page list is the workspace's own definition (V3.5 C1 keeps it: old projects, layouts and deep links read
+     it). What matters here is not a fixed count but that every page the editor can open is in the list, that the
+     editing structures are the layout menu's three, and that no preset belongs to a page that is not there. */
+  for (const page of ['media', 'edit', 'composite', 'color', 'audio', 'deliver', 'canvas', 'ai']) {
+    assert.ok((WORKSPACE_PAGES as readonly string[]).includes(page), page);
+  }
+  assert.deepEqual([...LAYOUT_STRUCTURES], ['edit', 'audio', 'deliver']);
+  assert.ok(!(LAYOUT_STRUCTURES as readonly string[]).includes('ai'), 'the AI page is not one of the three editing structures');
   for (const preset of WORKSPACE_PRESETS) {
     assert.ok((WORKSPACE_PAGES as readonly string[]).includes(preset.basePage), preset.id);
   }

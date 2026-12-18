@@ -94,7 +94,7 @@ export function WorkspaceEditor({ value, frames, hasChat, onChange, onDone, onCa
     {drop?<div data-layout-drop={`${drop.target}:${drop.edge}`} className={styles.drop} style={drop.preview}><span>{t(drop.edge==='center'?'layout.swapPanels':'layout.placePanel').replace('{name}',moving?label(moving):'')}</span></div>:null}
     <div className={styles.tools}>
       <div className={styles.instructions}><strong>{t(value.mode==='edit'?'layout.editingEdit':'layout.editingCanvas')}</strong><span>{t('layout.editHint')}</span></div>
-      <div className={styles.palette} aria-label={t('layout.visiblePanels')}>
+      <div className={styles.palette} data-layout-palette-list="" aria-label={t('layout.visiblePanels')}>
         {dockPanels(value.page).filter(panel=>panelFlag(panel)&& (panel!=='chat'||hasChat)).map(panel=>{const visible=!!value[panelFlag(panel)!];return <button key={panel} type="button" data-layout-palette={panel} aria-pressed={visible} className={styles.chip} onClick={()=>toggle(panel)} title={t('layout.paletteHint')}>
           {visible?<Eye size={12}/>:<EyeOff size={12}/>}<span>{label(panel)}</span>
         </button>;})}
@@ -104,9 +104,9 @@ export function WorkspaceEditor({ value, frames, hasChat, onChange, onDone, onCa
         <SettingsSwitch label={t('layout.libraryInChat')} checked={value.libraryDock==='chat'} onChange={inside=>{if(inside&&value.libraryDock!=='chat')outsideDock.current=value.libraryDock;onChange(setLibraryInsideChat(value,inside,outsideDock.current));}}/>
       </div>:null}
       <div className={styles.actions}>
-        <button type="button" aria-label={t('layout.undoLayout')} disabled={!canUndo} onClick={onUndo}><Undo2 size={15}/></button>
-        <button type="button" aria-label={t('layout.redoLayout')} disabled={!canRedo} onClick={onRedo}><Redo2 size={15}/></button>
-        <button type="button" onClick={onReset}><RotateCcw size={13}/>{t('layout.reset')}</button>
+        <button type="button" data-layout-undo="" aria-label={t('layout.undoLayout')} disabled={!canUndo} onClick={onUndo}><Undo2 size={15}/></button>
+        <button type="button" data-layout-redo="" aria-label={t('layout.redoLayout')} disabled={!canRedo} onClick={onRedo}><Redo2 size={15}/></button>
+        <button type="button" data-layout-reset="" onClick={onReset}><RotateCcw size={13}/>{t('layout.reset')}</button>
         <span className={styles.spacer}/><button data-layout-cancel type="button" onClick={onCancel}>{t('layout.cancel')}</button>
         <button data-layout-done type="button" className={styles.done} onClick={onDone}><Check size={14}/>{t('layout.doneEditing')}</button>
       </div>

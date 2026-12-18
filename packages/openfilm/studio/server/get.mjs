@@ -23,7 +23,7 @@
 import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { realpathSync } from 'node:fs';
-import { lstat, mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, mkdtemp, readFile, realpath, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, dirname, extname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -31,6 +31,7 @@ import { FILM_FILE, clipKind } from '../../src/film-doc.mjs';
 import { spokenLines } from './captions.mjs';
 import { dropTranscripts, readTranscript, transcriptIsCurrent, transcriptPath, writeTranscript } from './transcripts.mjs';
 import { inside } from './files.mjs';
+import { projectPath, writeExclusive } from './land-exclusive.mjs';
 import { HttpError, json, readJson } from './http.mjs';
 import { kindOf, modelFor, providerKey } from './keys.mjs';
 import { chooseProvider, freshProviders, listProviders, providerSettings } from './providers/index.mjs';
@@ -109,7 +110,7 @@ export const VERBS = /** @type {Record<string, VerbSpec>} */ ({
   asr: {
     help: 'Transcribe a recording in the project. Returns a preview of the text and its transcript: a WebVTT of the whole text in pause-separated cues, each labeled with the pause before it; cut only in pauses of 0.12 s or more. What is transcribed already is not done again (--force redoes a recording; synthesized speech never needs it).',
     timeoutSec: 900,
-    options: { src: { value: 'path', required: true, path: 'speech' }, force: {} },
+    options: { src: { value: 'path', required: true, path: 'speech' }, force: {}, taskId: { value: 'text' } },
   },
   cutout: {
     help: 'Take the background out of a picture in the project: the same picture as a PNG, what it is of kept and the rest transparent. Returns its path and size.',
@@ -137,6 +138,8 @@ export const VERBS = /** @type {Record<string, VerbSpec>} */ ({
       quality: { value: 'level', choices: ['low', 'medium', 'high', 'xhigh', 'max'], default: 'low' },
       size: { value: 'size', choices: ['1k', '2k', '4k'], default: '1k' }, transparent: {},
       ref: { value: 'path', path: 'picture', repeat: true }, mask: { value: 'path', path: 'picture' }, markup: { value: 'path', path: 'picture' },
+      /* Ideogram 4.6 的两个开关（画布的 Ideogram 节点会传）：Magic Prompt 先改写提示词，Snapback 只贴回改动区域 */
+      magic: {}, snapback: {},
       format: { value: 'format', choices: ['png', 'gif', 'svg'], default: 'png' },
       frames: { value: 'n', min: 2, max: 16, integer: true, default: 9 }, 'frame-ms': { value: 'ms', min: 20, max: 2000, integer: true, default: 200 },
       /* the local picture model names its run, so its progress and cancel can be found (`/api/local-image/runs/<taskId>`) */
@@ -556,7 +559,13 @@ async function land(root, verb, args, result) {
     if (!(await landsInside(root, abs))) continue;
     if ((await lstat(abs).catch(() => null))?.isSymbolicLink()) await rm(abs);
     await mkdir(dirname(abs), { recursive: true });
-    await writeFile(abs, file.bytes);
+    /* the name is taken exclusively: two runs that make the same name both keep their own file (V3.6 勘误) */
+    const wanted = file.path;
+    const written = await writeExclusive(abs, file.bytes);
+    if (written !== abs) {
+      file.path = projectPath(root, written);
+      for (const row of result.index ?? []) if (row && row.src === wanted) row.src = file.path;
+    }
     /* a sound or video made again under its name: the old take's subtitles go (its own are written below) */
     const kind = clipKind(file.path);
     if (kind === 'sound' || kind === 'video') await dropTranscripts(root, file.path);
@@ -709,11 +718,12 @@ async function providerTranslator(root) {
  * @returns {Promise<import('./captions.mjs').Transcribe>}
  */
 export async function subtitleTranscriber() {
-  return async (root, src, signal, taskId) => {
-    if (!(await chooseProvider('asr', { settings: await providerSettings() }).catch(() => null))) {
+  return async (root, src, signal, taskId, localOnly) => {
+    const via = localOnly ? 'local' : undefined;
+    if (!(await chooseProvider('asr', { via: via ?? null, settings: await providerSettings() }).catch(() => null))) {
       throw Object.assign(new Error(notConnected(['asr'])), { code: 'not-connected' });
     }
-    await runGet(root, 'asr', { src, ...(taskId ? { taskId } : {}) }, { yes: true, signal });
+    await runGet(root, 'asr', { src, ...(taskId ? { taskId } : {}) }, { via, yes: true, signal });
   };
 }
 

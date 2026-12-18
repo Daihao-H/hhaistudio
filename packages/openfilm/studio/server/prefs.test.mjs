@@ -38,6 +38,21 @@ test('the keyboard shortcuts are kept as given, in shape only; none is null', ()
   assert.deepEqual(prefsOf({ keys }).keys, keys);
   const odd = prefsOf({ keys: { scheme: 'fcp', custom: { custom1: { base: 'fcp', keys: { split: ['mod+e', 7, 'x'.repeat(41)] } }, custom7: { base: 'fcp', keys: {} }, custom2: { keys: {} } } } }).keys;
   assert.deepEqual(odd, { scheme: 'fcp', custom: { custom1: { base: 'fcp', keys: { split: ['mod+e'] } } } });
+  /* the commands the person added are kept in shape too: the action is just a word here (the page checks it against
+     its table), an id twice is kept once, and a broken entry is taken down to shape */
+  const extra = { scheme: 'custom1', custom: { custom1: { base: 'openfilm', keys: {}, extra: [
+    { key: 'e1', action: 'clip-subtitle', name: '我的字幕', keys: ['mod+q'] },
+    { key: 'e2', action: 'no-such-action', keys: [] },
+    { key: 'e1', action: 'clip-export', keys: [] },
+    { key: 'e3', action: 'clip-trim', keys: [7, 'x'.repeat(41)], name: '   ' },
+  ] } } };
+  assert.deepEqual(prefsOf({ keys: extra }).keys, { scheme: 'custom1', custom: { custom1: { base: 'openfilm', keys: {}, extra: [
+    { key: 'e1', action: 'clip-subtitle', name: '我的字幕', keys: ['mod+q'] },
+    { key: 'e2', action: 'no-such-action', keys: [] },
+    { key: 'e3', action: 'clip-trim', keys: [] },
+  ] } } });
+  /* an old prefs.json without `extra` reads as it always did (the field is simply not there) */
+  assert.equal('extra' in prefsOf({ keys }).keys.custom.custom1, false);
 });
 
 test('the keyboard shortcuts written are read back, and the rest of prefs.json stays', () => {
@@ -71,9 +86,17 @@ test('the library\'s categories are kept in shape: names once each, nothing else
   assert.equal(libraryCategoriesOf(['text']), null);
 });
 
-test('hot-keeping stays on by default, and the idle release is kept in range: 0 means never', () => {
+test('a generation releases its VRAM by default, and the idle release is kept in range: 0 means never', () => {
+  /* 12 GB 卡上出图与出歌要能轮流用：默认先留着模型（同类型连续生成不必重付加载），
+     另一侧引擎 claim 时由 gpu-lease 先把它卸掉，所以不会两边同时占显存 */
+  assert.equal(prefsOf(null).releaseAfterJob, 'idle');
+  assert.equal(prefsOf({ releaseAfterJob: 'always' }).releaseAfterJob, 'always');
+  assert.equal(prefsOf({ releaseAfterJob: 'idle' }).releaseAfterJob, 'idle');
+  assert.equal(prefsOf({ releaseAfterJob: 'never' }).releaseAfterJob, 'never');
+  assert.equal(prefsOf({ releaseAfterJob: 'sometimes' }).releaseAfterJob, 'idle', 'a bad value falls back');
   assert.equal(prefsOf(null).mossKeepWarm, true);
   assert.equal(prefsOf({ mossKeepWarm: false }).mossKeepWarm, false);
+  assert.equal(prefsOf({ mossKeepWarm: true }).mossKeepWarm, true);
   assert.equal(prefsOf(null).mossIdleReleaseMs, 15 * 60 * 1000);
   assert.equal(prefsOf({ mossIdleReleaseMs: 0 }).mossIdleReleaseMs, 0, 'never');
   assert.equal(prefsOf({ mossIdleReleaseMs: 1000 }).mossIdleReleaseMs, 60_000, 'no shorter than a minute');

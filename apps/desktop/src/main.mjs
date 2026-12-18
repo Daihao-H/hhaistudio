@@ -7,10 +7,12 @@
  * window's page: Studio's editor, built together with the chat beside it (shell/), on Studio's own origin, so the
  * editor works as it does in a browser and the chat is a column of the same page. What happens between them happens
  * in the page (shell/bridge.ts); this process does what only the app can: the window, the agents, files on the disk,
- * ffmpeg (preload.cjs). The window opens straight into the last project. G-2/P0-3: no auto-update in this edition.
+ * ffmpeg (preload.cjs). The window opens straight into the last project. Updates are its own（src/updates.mjs）:
+ * a `latest.yml`/`update.json` on a feed the person configures（`%APPDATA%\HHAIStudio\update.json` 或
+ * `HHAI_UPDATE_FEED`）；没有配源时如实报 `off`，不假装检查过。没有 publish/feed 写进打包脚本。
  */
-import { BaseWindow, Menu, Notification, WebContentsView, app, clipboard, desktopCapturer, dialog, ipcMain, nativeImage, nativeTheme, safeStorage, screen, session, shell } from 'electron';
-import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { BaseWindow, Menu, Notification, WebContentsView, app, clipboard, desktopCapturer, dialog, globalShortcut, ipcMain, nativeImage, nativeTheme, powerMonitor, safeStorage, screen, session, shell } from 'electron';
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname, extname, isAbsolute, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { FLAVOR, IDENTITY, PRODUCT_NAME } from './flavor.mjs';
@@ -19,6 +21,7 @@ import { folderDialogOptions, programDialogOptions } from './folder-dialog.mjs';
 import { childEnvironment, lastPathSource, loginShellEnvironment } from './environment.mjs';
 import { gatherAppReport } from './app-report.mjs';
 import { startWindowStudio } from './studio.mjs';
+import { recoverBounds, watchDisplays } from './display-recovery.mjs';
 import { CHAT_MIN, STUDIO_MIN, WINDOW_MIN, placeOnDisplays, readWindowState, writeWindowState } from './window-state.mjs';
 import { createPagePresentation, paintPage, preparePage, revealPage, syncPagePointer } from './page-presentation.mjs';
 import { closeTabOrWindow, keepWindowOnClose, quitAfterStudio } from './window-lifecycle.mjs';
@@ -29,13 +32,24 @@ import { SATELLITE_PANELS, placeSatelliteWindow, readSatelliteState, satelliteMi
 import { appLanguage } from './i18n/language.mjs';
 import { applicationMenuTemplate } from './menu.mjs';
 import { RecordWorker, resolveWorkerExe } from './record-worker.mjs';
+import { spawn } from 'node:child_process';
+import { doubleControlTimes, pressesWithin, readWatchLine, spotlightSpans, SPOTLIGHT_SCRIPT } from './double-control.mjs';
 import { recordOptions, hasSystemAudio, virtualScreenRect } from './record-options.mjs';
+import { postArgs, probeHasAudioText, videoHeightText } from './record-post.mjs';
+import { RECORD_HOTKEY, hotkeyIntent, recalledJob, recordStateNote, savedNote, savedRecall } from './record-hotkeys.mjs';
+import { cameraCaptureArgs, cameraOverlayArgs, parseCameraDevices, shouldOverlay, videoSizeText } from './record-camera.mjs';
+import { EVERYTHING_DOWNLOAD, EVERYTHING_SETUP_NAME, EVERYTHING_SETUP_URL, SEARCH_LIMIT, clampLimit, countByKind, esArgs, esPathCandidates, everythingPathCandidates, hitOf, isExeBytes, parseExport, searchFailureReason, searchWords } from './computer-search.mjs';
+import { pickScreenRegion } from './region-picker.mjs';
+import { openRecordBar } from './record-bar.mjs';
+import { barTitle, barView } from './record-bar-state.mjs';
+import { createUpdates, readUpdateFeed } from './updates.mjs';
 import { listWindows } from './window-list.mjs';
 import { registerLocalAgentIpc } from './local-agents-ipc.mjs';
 import { readPreferences, registerChatIpc } from './chat-ipc.mjs';
 import { registerSkillsIpc } from './skills-ipc.mjs';
 import { createRoster } from './agent-roster.mjs';
 import { createOpenFilmAgent } from './openfilm-agent.mjs';
+import { spotlightPageHtml } from 'hhai-studio/spotlight-page';
 import { AGENTS, checkAgentProgram, closeEverySession, diagnoseAgent, forgetAgentStatus, listAgents, localAgent, openAgentInstaller, openAgentSignIn, setChosenPaths, signOutAgent } from './agents.mjs';
 import { agentUsage, forgetAgentUsage } from './agent-usage.mjs';
 import { installOpenfilmCommand } from './openfilm-command.mjs';
@@ -211,6 +225,12 @@ const activePageProject = (event) => {
 /** IPC from the stage window's page, its own main frame (it has no tab: nothing of the tabs' is its to ask). */
 const fromStage = (event) => Boolean(stage) && stage.view.webContents === event.sender && event.senderFrame === event.sender.mainFrame;
 
+/** IPC from a satellite window's page, its own main frame: the panel it carries may be put back (V3.5 C2). */
+const fromSatellite = (event) => {
+  for (const entry of satellites.values()) if (entry.view.webContents === event.sender) return entry;
+  return null;
+};
+
 /** IPC from a page of either window: what both are told (the theme, the hello). */
 const fromHost = (event) => fromPage(event) || fromStage(event);
 
@@ -275,10 +295,6 @@ function fitStage() {
   stage.view.setBounds({ x: 0, y: 0, width, height });
 }
 
-/** Where the stage window was left, for the next time it opens. */
-function saveStageState() {
-  if (stage) saveStageStateFor(stage.window);
-}
 
 /** How long after the stage window went idle its memory is read (W6): not while the film plays. */
 const STAGE_IDLE_MS = 30_000;
@@ -480,11 +496,9 @@ function closeStageWindow(reason = 'closed') {
   stage = null;
   opened.remove(stageWindowId(closing.projectId));
   if (closing.idle) { clearTimeout(closing.idle); closing.idle = null; }
-  if (!closing.window.isDestroyed()) {
-    saveStageStateFor(closing.window);
-    if (!closing.view.webContents.isDestroyed()) closing.view.webContents.close();
-    closing.window.destroy();
-  }
+  if (!closing.window.isDestroyed()) saveStageStateFor(closing.window);
+  if (!closing.view.webContents.isDestroyed()) closing.view.webContents.close();
+  if (!closing.window.isDestroyed()) closing.window.destroy();
   if (reason !== 'closed') log(`stage: closed (${reason})\n`);
   tellStage(reason);
   tellStageDock();
@@ -561,6 +575,15 @@ function openSatelliteWindow(projectId, panel) {
     if (details.reason !== 'clean-exit') closeSatelliteWindow(projectId, panel, 'page gone');
   });
   frame.on('resize', fit);
+  if (panel === 'mixer') {
+    view.webContents.setAudioMuted(true);
+    frame.on('close', event => {
+      if (!entry.audioReady || view.webContents.isDestroyed()) return;
+      event.preventDefault();
+      requestSatelliteClose(entry,'closed');
+    });
+    view.webContents.on('did-start-loading',()=>{entry.audioReady=false;});
+  }
   frame.on('resized', () => saveSatellite(entry));
   frame.on('moved', () => saveSatellite(entry));
   frame.on('closed', () => { if (satellites.get(key) === entry) closeSatelliteWindow(projectId, panel, 'closed'); });
@@ -570,15 +593,33 @@ function openSatelliteWindow(projectId, panel) {
   return true;
 }
 /** Closes one satellite window (the main window does not stop for it). */
+function requestSatelliteClose(entry,reason) {
+  if (!entry || entry.closing) return;
+  const contents=entry.view.webContents;
+  if (!entry.audioReady || contents.isDestroyed()) {
+    closeSatelliteWindow(entry.projectId,entry.panel,reason);
+    return;
+  }
+  const token=(entry.closeToken ?? 0)+1;
+  entry.closeToken=token;
+  entry.closing={reason,token,timer:setTimeout(()=>{
+    entry.closing=null;
+    if (!entry.window.isDestroyed()) entry.window.focus();
+  },10000)};
+  contents.send('desktop:satellite:audio',{type:'flush',projectId:entry.projectId,token});
+}
+
 function closeSatelliteWindow(projectId, panel, reason = 'closed') {
   const entry = satellites.get(satelliteKey(projectId, panel));
   if (!entry) return;
+  if (entry.closing) clearTimeout(entry.closing.timer);
   satellites.delete(entry.key);
   opened.remove(satelliteWindowId(projectId, panel));
-  if (!entry.window.isDestroyed()) {
-    saveSatellite(entry);
-    entry.window.destroy();
-  }
+  if (!entry.window.isDestroyed()) saveSatellite(entry);
+  // BaseWindow does not own the WebContentsView renderer. Release it on both
+  // native close and dock, otherwise the previous mixer stays subscribed.
+  if (!entry.view.webContents.isDestroyed()) entry.view.webContents.close();
+  if (!entry.window.isDestroyed()) entry.window.destroy();
   if (reason !== 'closed') log(`satellite ${panel}: closed (${reason})\n`);
   tellSatellites();
 }
@@ -992,8 +1033,6 @@ async function start() {
       setTimeout(() => { try { studio?.close(); } catch { /* already gone */ } }, 1200);
     },
   });
-  liveEnv = appliedCuda ? withCudaRuntime(env, appliedCuda) : env;
-
 
   /* what the installer brings (scripts/release.mjs): ffmpeg and ffprobe, first on the PATH of Studio and of the
      agents' `openfilm` command, and the headless browser Studio and `openfilm` draw pages in. A build without them
@@ -1007,11 +1046,16 @@ async function start() {
   const browsers = runtime && existsSync(join(runtime, 'ms-playwright')) ? { PLAYWRIGHT_BROWSERS_PATH: join(runtime, 'ms-playwright') } : {};
   Object.assign(env, browsers);
 
+  /* the bundled runtime goes on the PATH before the CUDA copy is made: withCudaRuntime copies env, so a copy made
+     earlier would leave the bundled ffmpeg behind and Studio would resolve the system ffmpeg instead */
+  liveEnv = appliedCuda ? withCudaRuntime(env, appliedCuda) : env;
+
   const display = screen.getPrimaryDisplay().workArea;
   const width = Math.min(1480, display.width);
   const height = Math.min(920, display.height);
   const fallback = { x: display.x + Math.round((display.width - width) / 2), y: display.y + Math.round((display.height - height) / 2), width, height };
-  const bounds = placeOnDisplays(state.bounds, screen.getAllDisplays(), fallback);
+  const displays = screen.getAllDisplays();
+  const bounds = recoverBounds(placeOnDisplays(state.bounds, displays, fallback), displays, screen.getPrimaryDisplay().id);
 
   win = new BaseWindow({
     ...bounds,
@@ -1048,36 +1092,11 @@ async function start() {
     if (quit) app.quit();
   });
 
-  /* a screen unplugged: the stage window comes back to a screen still here (§8.1-8), and says so in the log */
-  screen.on('display-removed', () => {
-    if (!stage || stage.window.isDestroyed()) return;
-    const displays = screen.getAllDisplays();
-    const at = stage.window.getBounds();
-    const seen = displays.some((display) => {
-      const area = display.workArea;
-      return at.x + at.width / 2 >= area.x && at.x + at.width / 2 < area.x + area.width
-        && at.y + at.height / 2 >= area.y && at.y + at.height / 2 < area.y + area.height;
-    });
-    if (seen) return;
-    stage.window.setBounds(placeStageWindow(displays, null, win?.getBounds() ?? null).bounds);
-    log('stage: its screen went away, moved back to a screen here\n');
-  });
-  /* the same for the satellites: each comes back to a screen still here */
-  screen.on('display-removed', () => {
-    const displays = screen.getAllDisplays();
-    for (const entry of satellites.values()) {
-      if (entry.window.isDestroyed()) continue;
-      const at = entry.window.getBounds();
-      const seen = displays.some((display) => {
-        const area = display.workArea;
-        return at.x + at.width / 2 >= area.x && at.x + at.width / 2 < area.x + area.width
-          && at.y + at.height / 2 >= area.y && at.y + at.height / 2 < area.y + area.height;
-      });
-      if (seen) continue;
-      entry.window.setBounds(placeSatelliteWindow(displays, null, win?.getBounds() ?? null, entry.panel).bounds);
-      log(`satellite ${entry.panel}: its screen went away, moved back to a screen here\n`);
-    }
-  });
+  const stopWatchingDisplays = watchDisplays(screen, powerMonitor, () => [
+    win, stage?.dragging || stage?.finishing ? null : stage?.window,
+    ...Array.from(satellites.values(), entry => entry.window),
+  ], error => log('display recovery: ' + String(error) + '\n'));
+  win.once('closed', stopWatchingDisplays);
 
   ipcMain.on('desktop:theme', (event, next) => { if (fromHost(event)) setTheme(next); });
   /* the page's language, kept for what the app shows before a page is up, and the menu bar's (showMenu) */
@@ -1089,13 +1108,40 @@ async function start() {
     showMenu();
   });
   ipcMain.handle('desktop:hello', (event) => {
-    if (!fromHost(event)) throw new Error('not one of the window\'s pages');
+    if (!fromHost(event) && !(event.senderFrame === event.sender.mainFrame &&
+      [...satellites.values()].some(entry => entry.view.webContents === event.sender))) throw new Error('not one of the window\'s pages');
     return { flavor: FLAVOR, version: app.getVersion(), ffmpeg: ffmpegFound, chatOpen: state.chatOpen, chatWidth: state.chatWidth, chatMin: CHAT_MIN, studioMin: STUDIO_MIN, fullScreen: Boolean(win?.isFullScreen()) };
   });
 
+  /* ── 更新（src/updates.mjs）：设置 → 关于 的「检查更新」、菜单的「检查更新…」、顶栏那颗「重启」 ──
+     源是配置文件或环境变量给的；没有源就是 off（界面如实说这个安装不提供更新）。查到新版自动在后台下载，
+     下完校验 sha512 才 ready；「重启并安装」跑安装包（/S 静默装）然后退出，安装包自己会把新版本打开。 */
+  const updateFeed = readUpdateFeed({ userData: DATA, env: process.env });
+  const updates = createUpdates({
+    currentVersion: app.getVersion(),
+    feeds: updateFeed.feeds,
+    dir: join(app.getPath('temp'), 'hhai-update'),
+    spawnInstaller: (file) => { spawn(file, ['/S'], { detached: true, stdio: 'ignore' }).unref(); },
+    quit: () => { quitting = true; app.quit(); },
+  });
+  updates.onState((next) => broadcast('desktop:update:state', next));
+  log(`updates: ${updateFeed.feeds.length ? `${updateFeed.feeds.join(' → ')} (${updateFeed.from})` : 'no feed (off)'}\n`);
+  ipcMain.handle('desktop:update:state', (event) => (fromHost(event) ? updates.state() : null));
+  ipcMain.handle('desktop:update:check', (event) => (fromHost(event) ? updates.check() : null));
+  ipcMain.handle('desktop:update:restart', (event) => (fromHost(event) ? updates.restart() : { ok: false, error: 'install-failed' }));
+  /* 打包版才自动查（开发里跑的是源码）；开窗 20 秒后一次，之后每 6 小时一次。
+     源默认就是项目自己的发布地址，所以装了就有更新；update.json 里 autoCheck:false 才算关。 */
+  if (app.isPackaged && updateFeed.feeds.length) {
+    const look = () => { void updates.check(); };
+    setTimeout(look, 20_000).unref?.();
+    setInterval(look, 6 * 3_600_000).unref?.();
+  }
+
   /* ── the Tools3000 recording worker (GPL-3.0, a process of its own; never linked): the screen the top bar records ── */
   let recordWorker = null;
-  const recordState = { running: false, startedAt: null, last: null, error: null };
+  const recordState = { running: false, startedAt: null, last: null, error: null, spotlight: [] };
+  /* 这一段是桌面按 F9 起的（不是页面点开始的）：beginRecording 开头取走、录完用来决定要不要发通知 */
+  let hotkeyThisRun = false;
   const recordWorkerExe = () => (app.isPackaged
     ? resolveWorkerExe(process.resourcesPath)
     : join(app.getAppPath(), 'runtime', 'tools3000-worker', 'Tools3000.exe'));
@@ -1159,17 +1205,340 @@ async function start() {
       top: Math.round(origin.y),
     };
   };
-  const beginRecording = (job) => {
-    if (!recordWorker) recordWorker = new RecordWorker(recordWorkerExe());
+  /* 摄像头列表：ffmpeg 的 dshow 枚举（枚举失败也算"这台机器没有摄像头"，不是错误），本机实测确实一台也没有 */
+  const recordCameras = () => new Promise((resolve) => {
+    if (process.platform !== 'win32') { resolve({ ok: true, cameras: [] }); return; }
+    let said = '';
+    let done = false;
+    const finish = (answer) => { if (!done) { done = true; resolve(answer); } };
+    try {
+      const child = spawn('ffmpeg', ['-hide_banner', '-list_devices', 'true', '-f', 'dshow', '-i', 'dummy'], { env: liveEnv, windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'] });
+      child.stderr?.on('data', (chunk) => { said = (said + String(chunk)).slice(-8000); });
+      child.on('error', () => finish({ ok: false, cameras: [], reason: 'ffmpeg' }));
+      child.on('close', () => finish({ ok: true, cameras: parseCameraDevices(said) }));
+      setTimeout(() => { try { child.kill(); } catch { /* gone */ } finish({ ok: false, cameras: [], reason: 'timeout' }); }, 6000).unref();
+    } catch {
+      finish({ ok: false, cameras: [], reason: 'ffmpeg' });
+    }
+  });
+  /* 本机搜索（放大镜改成搜这台电脑）：问 Everything 的 es.exe，只要图片 / 音频 / 视频。
+     三条实测事实写在 computer-search.mjs 的文件头：为什么用 es.exe、为什么结果落 UTF-8 临时文件、为什么一个词一个参数。 */
+  /** 找到的 es.exe（undefined = 还没找过，null = 这台机器上没有）。找一次记一辈子：装在包里不会中途出现。 */
+  let esFound;
+  const esExe = () => {
+    if (esFound !== undefined) return esFound;
+    const packed = process.resourcesPath ? join(process.resourcesPath, 'runtime', 'es', 'es.exe') : '';
+    esFound = esPathCandidates({ resources: packed, env: process.env })
+      .find((one) => { try { return existsSync(one); } catch { return false; } }) ?? null;
+    return esFound;
+  };
+  /** Everything 本体在哪（undefined = 还没找过，null = 没装）。只在「装了但没开」时用来把它拉起来，从不替人安装。 */
+  let everythingFound;
+  const everythingExe = () => {
+    if (everythingFound !== undefined) return everythingFound;
+    everythingFound = everythingPathCandidates({ env: process.env })
+      .find((one) => { try { return existsSync(one); } catch { return false; } }) ?? null;
+    return everythingFound;
+  };
+  /**
+   * 本机搜索问不动时，页面上那一下按钮：装了没开就把它拉起来，没装就打开下载页。
+   * 不随包 Everything（见 computer-search.mjs 的说明）：装不装、装哪一版是用户自己的决定。
+   */
+  const searchSetup = async (action) => {
+    if (process.platform !== 'win32') return { ok: false, action };
+    if (String(action) === 'download') {
+      await shell.openExternal(EVERYTHING_DOWNLOAD);
+      return { ok: true, action: 'download' };
+    }
+    const exe = everythingExe();
+    if (exe) {
+      try {
+        spawn(exe, [], { detached: true, stdio: 'ignore' }).unref();
+        return { ok: true, action: 'launch', exe };
+      } catch (error) {
+        log(`search: 起不了 Everything ${String(error?.message ?? error)}\n`);
+      }
+    }
+    /* 没装：一键下载官方安装包，存到临时目录，验过是 exe 才交给系统去跑（安装界面里的选项仍由人决定） */
+    if (String(action) === 'install') {
+      const file = join(app.getPath('temp'), EVERYTHING_SETUP_NAME);
+      try {
+        const answer = await fetch(EVERYTHING_SETUP_URL, { redirect: 'follow', signal: AbortSignal.timeout(120000) });
+        if (!answer.ok) throw new Error(`HTTP ${answer.status}`);
+        const bytes = new Uint8Array(await answer.arrayBuffer());
+        if (!isExeBytes(bytes)) throw new Error('not an exe');
+        writeFileSync(file, bytes);
+        spawn(file, [], { detached: true, stdio: 'ignore' }).unref();
+        log(`search: 下载并启动 Everything 安装包 ${bytes.length} 字节\n`);
+        return { ok: true, action: 'install', file };
+      } catch (error) {
+        log(`search: 下载 Everything 失败 ${String(error?.message ?? error)}，改开下载页\n`);
+      }
+    }
+    await shell.openExternal(EVERYTHING_DOWNLOAD);
+    return { ok: true, action: 'download' };
+  };
+  let searchSeq = 0;
+  /** 搜这台电脑上的图片 / 音频 / 视频：`{ ok, items, counts, reason?, ms }`。 */
+  const searchComputer = async (text, limit) => {
+    if (process.platform !== 'win32') return { ok: false, items: [], counts: { image: 0, audio: 0, video: 0 }, reason: 'unsupported' };
+    if (!searchWords(text).length) return { ok: true, items: [], counts: { image: 0, audio: 0, video: 0 }, reason: 'empty' };
+    const es = esExe();
+    if (!es) return { ok: false, items: [], counts: { image: 0, audio: 0, video: 0 }, reason: 'no-es' };
+    const out = join(app.getPath('temp'), `hhai-es-${process.pid}-${++searchSeq}.txt`);
+    const started = Date.now();
+    const answer = await new Promise((resolve) => {
+      let said = '';
+      let done = false;
+      const finish = (value) => { if (!done) { done = true; resolve(value); } };
+      try {
+        const child = spawn(es, esArgs({ text, limit: clampLimit(limit), out }), { env: liveEnv ?? process.env, windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'] });
+        child.stderr?.on('data', (chunk) => { said = (said + String(chunk)).slice(-4000); });
+        child.on('error', (error) => finish({ status: -1, stderr: String(error?.message ?? error) }));
+        child.on('close', (status) => finish({ status, stderr: said }));
+        setTimeout(() => { try { child.kill(); } catch { /* gone */ } finish({ status: -1, stderr: said, timedOut: true }); }, 10000).unref();
+      } catch (error) {
+        finish({ status: -1, stderr: String(error?.message ?? error) });
+      }
+    });
+    let written = '';
+    try { written = readFileSync(out, 'utf8'); } catch { /* 没写出来：按下面的原因说 */ }
+    try { rmSync(out, { force: true }); } catch { /* gone */ }
+    const reason = searchFailureReason(answer);
+    if (reason) {
+      log(`search: ${reason}${answer.stderr ? ` (${String(answer.stderr).trim().slice(0, 200)})` : ''}\n`);
+      return { ok: false, items: [], counts: { image: 0, audio: 0, video: 0 }, reason, ms: Date.now() - started };
+    }
+    /* 大小与修改时间问盘（最多 SEARCH_LIMIT 条，很快）；盘不在、没权限就照样列，只是没大小 */
+    const items = parseExport(written).map((path) => {
+      try { const s = statSync(path); return hitOf(path, { size: s.size, mtimeMs: s.mtimeMs }); } catch { return hitOf(path, null); }
+    });
+    return { ok: true, items, counts: countByKind(items), reason: items.length ? '' : 'empty', ms: Date.now() - started };
+  };
+  /* 双 Ctrl 聚光灯（T5）：录制时拉起一只很小的 PowerShell 手，只听 VK_CONTROL 按下（不注入、不拦截）。     停录后把按下时刻换成聚光灯段，写 `spotlight.json`，并随元数据一起交给页面。 */
+  let spotlightWatch = null;
+  const startSpotlightWatch = () => {
+    if (process.platform !== 'win32' || spotlightWatch) return;
+    try {
+      const child = spawn('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', SPOTLIGHT_SCRIPT], {
+        stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true,
+      });
+      /** @type {number[]} */
+      const presses = [];
+      child.stdout.on('data', (chunk) => {
+        for (const line of String(chunk).split(/\r?\n/)) {
+          const got = readWatchLine(line);
+          if (got) presses.push(got.atMs);
+        }
+      });
+      child.on('error', () => { spotlightWatch = null; });
+      spotlightWatch = { child, presses };
+    } catch {
+      spotlightWatch = null;
+    }
+  };
+  const stopSpotlightWatch = () => {
+    const watch = spotlightWatch;
+    spotlightWatch = null;
+    if (!watch) return [];
+    try { watch.child.kill(); } catch { /* already gone */ }
+    return watch.presses;
+  };
+  /* 录完的收尾（T7 剩下的两项：麦克风降噪、水印烧录）：走我们自己的 ffmpeg，成片还写回同一个路径，
+     页面那边的导入、time line 的读法都不用改；跑失败就保留原片并写日志，绝不让一段录好的画面没了。 */
+  const runProgram = (exe, argv) => new Promise((resolve, reject) => {
+    const child = spawn(exe, argv, { env: liveEnv, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+    let out = '';
+    let said = '';
+    child.stdout?.on('data', (chunk) => { out += String(chunk); });
+    child.stderr?.on('data', (chunk) => { said = (said + String(chunk)).slice(-4000); });
+    child.on('error', reject);
+    child.on('close', (code) => (code === 0 ? resolve({ out, said }) : reject(new Error(`${exe} exited ${code}: ${(said.trim().split(/\r?\n/).pop() ?? '').slice(0, 300)}`))));
+  });
+  const probeRecording = async (path) => {
+    try {
+      const { out } = await runProgram('ffprobe', ['-v', 'quiet', '-print_format', 'json', '-show_streams', path]);
+      return out;
+    } catch (error) {
+      log(`record: probe failed: ${error?.message ?? error}\n`);
+      return '';
+    }
+  };
+  /**
+   * @param {{rawPath?: string} | null} result
+   * @param {{denoise?: boolean, watermark?: boolean}} post
+   */
+  const postRecord = async (result, post) => {
+    if (!result?.rawPath || (!post?.denoise && !post?.watermark)) return result;
+    if (!existsSync(result.rawPath)) return result;
+    const output = join(dirname(result.rawPath), 'post.mp4');
+    const probe = await probeRecording(result.rawPath);
+    const height = videoHeightText(probe) ?? 1080;
+    const argv = postArgs({
+      input: result.rawPath,
+      output,
+      denoise: post.denoise === true,
+      audio: probeHasAudioText(probe),
+      watermark: post.watermark ? { text: PRODUCT_NAME, fontFile: join(process.env.WINDIR ?? 'C:\\Windows', 'Fonts', 'msyh.ttc'), height } : null,
+    });
+    if (!argv) return result;
+    const at = Date.now();
+    try {
+      await runProgram('ffmpeg', argv);
+      /* 换掉原片：路径不变，页面拿到的还是 rawPath；半成品不留在盘上 */
+      try { rmSync(result.rawPath, { force: true }); } catch { /* 删不掉就让 rename 覆盖 */ }
+      renameSync(output, result.rawPath);
+      log(`record: post ${[post.denoise ? 'denoise' : null, post.watermark ? 'watermark' : null].filter(Boolean).join('+')} in ${Date.now() - at} ms\n`);
+      return { ...result, post: { denoise: post.denoise === true, watermark: post.watermark === true } };
+    } catch (error) {
+      try { rmSync(output, { force: true }); } catch { /* 半成品删不掉也不影响原片 */ }
+      log(`record: post failed (${error?.message ?? error}); the recording is kept as it is\n`);
+      return result;
+    }
+  };
+  /**
+   * 把人像那条叠到录屏右下角（T7 摄像头画中画）。人像没录成、画幅读不到、ffmpeg 失败，都保留原片——角标是加料，
+   * 不是录制的前提。
+   * @param {{rawPath?: string} | null} result
+   * @param {string | null} cameraPath
+   */
+  const mergeCamera = async (result, cameraPath) => {
+    if (!result?.rawPath) return result;
+    if (!shouldOverlay({ cameraPath, exists: existsSync, size: (path) => statSync(path).size })) {
+      if (cameraPath) log('record: camera clip is empty; the recording is kept as it is\n');
+      return result;
+    }
+    const probe = await probeRecording(result.rawPath);
+    const size = videoSizeText(probe);
+    const output = join(dirname(result.rawPath), 'camera-overlay.mp4');
+    const argv = cameraOverlayArgs({ screen: result.rawPath, camera: cameraPath, out: output, width: size?.width ?? 0, height: size?.height ?? 0 });
+    if (!argv) {
+      log('record: camera overlay skipped (the picture size is unknown)\n');
+      return result;
+    }
+    const at = Date.now();
+    try {
+      await runProgram('ffmpeg', argv);
+      try { rmSync(result.rawPath, { force: true }); } catch { /* rename 会覆盖 */ }
+      renameSync(output, result.rawPath);
+      try { rmSync(cameraPath, { force: true }); } catch { /* 留一条临时人像也无妨 */ }
+      log(`record: camera overlay in ${Date.now() - at} ms\n`);
+      return { ...result, camera: true };
+    } catch (error) {
+      try { rmSync(output, { force: true }); } catch { /* 半成品删不掉也不影响原片 */ }
+      log(`record: camera overlay failed (${error?.message ?? error}); the recording is kept as it is\n`);
+      return result;
+    }
+  };
+  const beginRecording = (job, post = {}) => {    if (!recordWorker) recordWorker = new RecordWorker(recordWorkerExe());
     if (recordState.running) throw new Error('a recording is already running');
     recordState.running = true;
     recordState.startedAt = Date.now();
     recordState.last = null;
     recordState.error = null;
-    recordWorker.start(job).then((result) => { recordState.last = result; }, (error) => {
+    recordState.spotlight = [];
+    /* 这一段是从桌面按 F9 起的吗：录完且当时没开工程时，要用一条系统通知告诉人文件在哪 */
+    const fromHotkey = hotkeyThisRun;
+    hotkeyThisRun = false;
+    /* 页面要知道录制是"谁"开始的：F9 从桌面开录时页面没点过任何按钮，不广播它就一直显示空闲 */
+    broadcast('desktop:record:state', recordStateNote(true, recordState.startedAt));
+    const startedAt = recordState.startedAt;
+    startSpotlightWatch();
+    /* 摄像头画中画：Worker 不认摄像头（它的 job 只有区域/帧率/倒计时/光标/两路声音），所以由我们自己的 ffmpeg
+       另录一条人像，录完叠到右下角，成片还是同一个 screen.mp4（record-camera.mjs）。人像那条录不成，成片照常交。 */
+    const cameraDevice = typeof job.camera === 'string' && job.camera.trim() ? job.camera.trim() : null;
+    const cameraPath = cameraDevice ? join(dirname(job.outputPath), 'camera.mp4') : null;
+    /** @type {import('node:child_process').ChildProcess | null} */
+    let cameraRun = null;
+    if (cameraDevice) {
+      try {
+        cameraRun = spawn('ffmpeg', cameraCaptureArgs({ device: cameraDevice, out: cameraPath, fps: Number(job.fps) || 30 }), {
+          env: liveEnv, windowsHide: true, stdio: ['pipe', 'ignore', 'pipe'],
+        });
+        let said = '';
+        cameraRun.stderr?.on('data', (chunk) => { said = (said + String(chunk)).slice(-600); });
+        cameraRun.on('close', (code) => {
+          if (code && said.trim()) log(`record: camera ended ${code}: ${said.trim().split(/\r?\n/).pop()}\n`);
+        });
+        cameraRun.on('error', (error) => log(`record: camera failed: ${error?.message ?? error}\n`));
+        log(`record: camera on (${cameraDevice})\n`);
+      } catch (error) {
+        cameraRun = null;
+        log(`record: camera not started: ${error?.message ?? error}\n`);
+      }
+    }
+    /* 人像跟录屏一起停：写 q 让它把 mp4 收尾；4 秒还没退出就杀掉，宁可没有角标也不卡住收尾 */
+    const stopCamera = () => { try { cameraRun?.stdin?.write('q'); } catch { /* already gone */ } };
+    const cameraSettled = () => new Promise((done) => {
+      const one = cameraRun;
+      if (!one) { done(); return; }
+      let finished = false;
+      const fin = () => { if (!finished) { finished = true; done(); } };
+      one.once('close', fin);
+      setTimeout(() => { try { one.kill(); } catch { /* gone */ } fin(); }, 4000).unref();
+    });
+    /* 悬浮控制条（T6）：录制时浮在所有窗口之上的那条。计时以 Worker 报的开录时刻（recording 事件的
+       epochWallMs）为准——倒计时多长由 Worker 定，本进程自己数会和它差几秒。聚光灯状态按双 Ctrl 的按下时刻现算。
+       Worker 只有 stop/abort、没有 pause，所以条上没有暂停（record-worker.mjs）。 */
+    let recordingAt = null;
+    let stopping = false;
+    const bar = openRecordBar({
+      userData: app.getPath('userData'),
+      locale: app.getLocale(),
+      region: job.region ?? null,
+      view: () => {
+        const one = barView({
+          nowMs: Date.now(),
+          startedAt,
+          recordingAt,
+          countdownMs: Number(job.countdown ?? 0),
+          presses: spotlightWatch?.presses ?? [],
+          stopping,
+        });
+        return { ...one, title: barTitle(one) };
+      },
+      stop: () => { stopping = true; bar.sync(); stopCamera(); recordWorker?.stop(); },
+    });
+    /* 页面自己点「停止」时条也要变成「保存中…」，不能两个入口显示两种状态 */
+    recordState.stop = () => { stopping = true; bar.sync(); stopCamera(); recordWorker?.stop(); };
+    const unwatch = recordWorker.on((event) => {
+      if (event.type === 'recording' && Number(event.epochWallMs) > 0) {
+        recordingAt = Number(event.epochWallMs);
+        bar.sync();
+      }
+      if (event.type === 'error') stopping = true;
+    });
+    /* job 是整份交给 Worker 的：摄像头是我们自己录的，不能混进它的 job 文件 */
+    const { camera: _camera, ...workerJob } = job;
+    recordWorker.start(workerJob).then(async (result) => {
+      /* 人像先停、等它落盘，叠上去；再做录后处理（降噪 / 水印），最后交出去：页面轮询到的「录完了」就是成片 */
+      stopCamera();
+      await cameraSettled();
+      const merged = await mergeCamera(result, cameraPath);
+      recordState.last = await postRecord(merged, post);
+      if (fromHotkey) noticeSaved(recordState.last);
+      /* 录完：聚光灯段按这次录制的起止算，落在录制之外的不算 */
+      const endedAt = startedAt + Math.max(0, Number(result?.durationMs) || 0);
+      const own = pressesWithin(stopSpotlightWatch(), { startedAt, endedAt });
+      const spans = spotlightSpans(doubleControlTimes(own), endedAt - startedAt);
+      recordState.spotlight = spans;
+      if (spans.length) {
+        try {
+          writeFileSync(join(dirname(job.timelineOutPath), 'spotlight.json'), JSON.stringify({ version: 1, spans }), 'utf8');
+        } catch (error) { log(`record: spotlight not written: ${error?.message ?? error}\n`); }
+      }
+    }, (error) => {
+      stopSpotlightWatch();
       recordState.error = String(error?.message ?? error);
       log(`record: ${recordState.error}\n`);
-    }).finally(() => { recordState.running = false; recordState.startedAt = null; });
+    }).finally(() => {
+      unwatch();
+      bar.close();
+      if (recordState.stop) recordState.stop = null;
+      recordState.running = false;
+      recordState.startedAt = null;
+      broadcast('desktop:record:state', recordStateNote(false, null));
+    });
   };
   /* 内部验证入口：菜单「录制测试」30 秒后停止录制，输出到 %TEMP%\hhai-record-smoke\ */
   const startRecordSmoke = () => {
@@ -1196,26 +1565,52 @@ async function start() {
     /* the top bar names no paths: the recording lands in this computer's temp folder, and the page brings the file into
        the project's media through the media pane's own import (its own copy, under its own name) */
     const dir = join(app.getPath('temp'), 'hhai-studio-recordings', String(Date.now()));
+    /* 摄像头画中画：页面给的是设备名（从 desktop:record:cameras 拿的），没给就是不叠 */
+    const camera = typeof opts?.camera === 'string' && opts.camera.trim() ? opts.camera.trim() : null;
     beginRecording({
       outputPath: join(dir, 'screen.mp4'),
       timelineOutPath: join(dir, 'timeline.json'),
       keysOutPath: join(dir, 'keys.json'),
       ...checked.options,
-    });
+      ...(camera ? { camera } : {}),
+    }, checked.post);
+    /* 记住这一次：下次按 F9 照它录（record-hotkeys.mjs 只记 Worker 与录后处理真吃的键） */
+    writeRecall(checked.options, checked.post);
     return checked.degraded ? { ok: true, systemAudio: false, degraded: checked.degraded } : { ok: true };
   });
   /* the screens to pick an area on, a picture of one (to draw the area on), and the windows that could be recorded
      (each as the area it is in — the worker records areas, not window handles) */
   ipcMain.handle('desktop:record:displays', (event) => (fromPage(event) ? recordDisplays() : []));
+  /* 摄像头列表（T7 画中画）：由我们自己的 ffmpeg 枚举 dshow 设备，没有就如实回空表 */
+  ipcMain.handle('desktop:record:cameras', (event) => (fromPage(event) ? recordCameras() : { ok: false, cameras: [], reason: 'cameras' }));
+  /* 本机搜索（放大镜）：问随包的 es.exe（Everything 的命令行），只要图片 / 音频 / 视频；没有 es 或 Everything 没开时如实回原因 */
+  ipcMain.handle('desktop:search:computer', (event, request) => (fromPage(event)
+    ? searchComputer(String(request?.text ?? ''), request?.limit)
+    : { ok: false, items: [], counts: { image: 0, audio: 0, video: 0 }, reason: 'denied' }));
+  /* 本机搜索能不能用：Windows + 找得到 es.exe（页面据此决定要不要显示那个入口）；everything 是本体在不在（装了没开时把它拉起来） */
+  ipcMain.handle('desktop:search:state', (event) => (fromPage(event)
+    ? { ok: process.platform === 'win32', es: esExe(), everything: everythingExe(), limit: SEARCH_LIMIT }
+    : { ok: false, es: null, everything: null }));
+  /* 问不动时的那一下：launch = 把 Everything 拉起来（没装就打开下载页），download = 直接开下载页 */
+  ipcMain.handle('desktop:search:setup', (event, request) => (fromPage(event)
+    ? searchSetup(request?.action)
+    : { ok: false, action: request?.action }));
   ipcMain.handle('desktop:record:shot', (event, displayId) => (fromPage(event)
     ? recordScreenShot(displayId)
     : { ok: false, reason: 'notFound' }));
   ipcMain.handle('desktop:record:windows', (event) => (fromPage(event)
     ? listWindows()
     : { ok: false, reason: 'windows' }));
+  /* 在真实桌面上框选：每块屏一个透明覆盖窗，拖完得到物理像素的矩形（不合格时说明为什么）。
+     The page gets the answer the recorder will take, so what it shows is what gets recorded. */
+  ipcMain.handle('desktop:record:pick-region', (event) => (fromPage(event)
+    ? pickScreenRegion({ toPhysical: recordPhysical, bounds: recordScreenBounds() })
+    : { ok: false, reason: 'cancel' }));
   ipcMain.handle('desktop:record:stop', (event) => {
     if (!fromPage(event)) throw new Error('not the window\'s page');
-    recordWorker?.stop();
+    /* 页面的停止与悬浮条的停止走同一个收场（条要显示「保存中…」） */
+    if (typeof recordState.stop === 'function') recordState.stop();
+    else recordWorker?.stop();
     return { ok: true };
   });
   ipcMain.handle('desktop:record:status', (event) => {
@@ -1228,6 +1623,110 @@ async function start() {
       error: recordState.error,
     };
   });
+  /* 最近一次录制的元数据（Worker 的 timeline.json）：页面读不了文件，由这里读好交过去。
+     读不到（没录过、文件被删）就回 null，页面按「这段录制没有元数据」处理，不是错误。 */
+  ipcMain.handle('desktop:record:screencast', (event) => {
+    if (!fromPage(event)) throw new Error('not the window\'s page');
+    const path = recordState.last?.timelinePath;
+    if (!path) return null;
+    try {
+      const json = JSON.parse(readFileSync(path, 'utf8'));
+      /* 双 Ctrl 的聚光灯段（我们自己听的）并进 Worker 的 focusEvents：页面只读一份元数据 */
+      const spans = recordState.spotlight ?? [];
+      const body = json && typeof json === 'object' && json.timeline ? json.timeline : json;
+      if (spans.length && body && typeof body === 'object') {
+        body.focusEvents = [
+          ...(Array.isArray(body.focusEvents) ? body.focusEvents : []),
+          ...spans.map((one) => ({ startMs: one.fromMs, endMs: one.toMs })),
+        ];
+      }
+      /* 聚光灯与点击波纹画不成关键帧（关键帧只有 transform 与 opacity），所以生成一页覆盖用的 HTML，
+         跟 screen.mp4 放在一起；页面把它当素材 bring 进工程，再压在录屏片段上方 */
+      let overlayPath = null;
+      try {
+        const page = spotlightPageHtml(body);
+        if (page) {
+          overlayPath = join(dirname(path), 'spotlight.html');
+          writeFileSync(overlayPath, page, 'utf8');
+        }
+      } catch (error) {
+        log(`record: spotlight page not written: ${error?.message ?? error}\n`);
+      }
+      return { path, json, overlayPath };
+    } catch {
+      return null;
+    }
+  });
+
+  /* ── 全局快捷键（F9）：录屏软件的通行键，面板关着、软件在后台也能开录与停录 ──
+     从桌面按下去时没有面板，所以照"上次那一次的选择"录（record-hotkeys.mjs 洗值，坏值退默认）；
+     第一次没有任何记录时就是整块桌面、30 fps、3 秒倒计时、录系统声与光标、不录麦克风、不降噪、不水印。 */
+  const recordLastPath = () => join(DATA, 'record-last.json');
+  /* 从桌面按 F9 录完、当时又没开工程：页面上没有能接住它的面板，就用一条系统通知告诉人文件在哪，
+     点一下打开所在文件夹。有工程开着时不发——那时面板自己会给「放到时间轴」，两条一起说是重复。 */
+  const noticeSaved = (last) => {
+    try {
+      const open = tabs ? tabs.get(tabs.activeId())?.projectId ?? null : null;
+      if (open || !last?.rawPath || !Notification.isSupported()) {
+        log(`record: saved note skipped (${open ? 'a project is open' : !last?.rawPath ? 'no file' : 'notifications unsupported'})\n`);
+        return;
+      }
+      const words = savedNote(app.getLocale(), basename(last.rawPath));
+      const note = new Notification({ title: words.title, body: words.body, silent: true });
+      note.on('click', () => shell.showItemInFolder(last.rawPath));
+      note.show();
+      log(`record: saved note shown for ${basename(last.rawPath)}\n`);
+    } catch (error) { log(`record: saved note not shown: ${error?.message ?? error}\n`); }
+  };
+  const readRecall = () => {
+    try { return recalledJob(JSON.parse(readFileSync(recordLastPath(), 'utf8'))); } catch { return recalledJob(null); }
+  };
+  /* 页面里开录成功时记下来。写在开录之后：一段录不起来的选择不值得成为下次的默认 */
+  const writeRecall = (options, post) => {
+    try { writeFileSync(recordLastPath(), JSON.stringify(savedRecall(options, post)), 'utf8'); }
+    catch (error) { log(`record: last job not saved: ${error?.message ?? error}\n`); }
+  };
+  const toggleRecording = () => {
+    const here = recordAvailability();
+    const intent = hotkeyIntent({ running: recordState.running, available: here.available });
+    if (!intent) {
+      if (!here.available) log(`record: ${RECORD_HOTKEY} ignored (${here.reason})\n`);
+      return;
+    }
+    /* 在录就停：与页面、悬浮条同一个收场（条要显示「保存中…」，文件照样处理完交出去） */
+    if (intent === 'stop') {
+      if (typeof recordState.stop === 'function') recordState.stop();
+      else recordWorker?.stop();
+      return;
+    }
+    const { options, post } = readRecall();
+    /* 上次的区域要按"现在的屏幕"再查一遍：换过显示器、拔过副屏时，旧矩形可能已经不在屏幕上了 */
+    const checked = recordOptions(options, { bounds: recordScreenBounds(), systemAudio: recordSystemAudioCapability() });
+    if (!checked.ok) {
+      log(`record: ${RECORD_HOTKEY} ignored (the last area is not on this screen)\n`);
+      return;
+    }
+    try {
+      const dir = join(app.getPath('temp'), 'hhai-studio-recordings', String(Date.now()));
+      hotkeyThisRun = true;
+      beginRecording({
+        outputPath: join(dir, 'screen.mp4'),
+        timelineOutPath: join(dir, 'timeline.json'),
+        keysOutPath: join(dir, 'keys.json'),
+        ...checked.options,
+      }, checked.post);
+      log(`record: ${RECORD_HOTKEY} started\n`);
+    } catch (error) {
+      hotkeyThisRun = false;
+      log(`record: ${RECORD_HOTKEY} failed: ${error?.message ?? error}\n`);
+    }
+  };
+  /* 注册失败（别的软件占着 F9、系统不允许）不影响别的功能：面板照旧能录，只是没有桌面快捷键 */
+  try {
+    if (!globalShortcut.register(RECORD_HOTKEY, toggleRecording)) log(`record: ${RECORD_HOTKEY} is taken by another app\n`);
+  } catch (error) {
+    log(`record: ${RECORD_HOTKEY} not registered: ${error?.message ?? error}\n`);
+  }
 
   /* 运行环境（runtime/ipc.mjs）：状态卡片与显卡架构选择的通道，只接受本页自己的调用；本版没有更新通道 */
   registerRuntimeIpc({
@@ -1265,14 +1764,84 @@ async function start() {
   ipcMain.on('desktop:stage:drag:end', (event) => { if (fromStage(event) && stage) finishStageDrag(stage); });
   ipcMain.on('desktop:stage:drag:cancel', (event) => { if (fromStage(event) && stage) finishStageDrag(stage, true); });
   /* ── satellite windows (P3): a panel in a window of its own ── */
+  // Only the owning tab can publish the timeline. A detached mixer sends
+  // intents to that tab, never file paths or edits to another project.
+  ipcMain.on('desktop:satellite:audio', (event, value) => {
+    if (event.senderFrame !== event.sender.mainFrame || !value || typeof value !== 'object') return;
+    if (value.type==='ready' || value.type==='flushed') {
+      const entry=[...satellites.values()].find(e=>e.panel==='mixer' && e.view.webContents===event.sender);
+      if (!entry) return;
+      if (value.type==='flushed') {
+        const pending=entry.closing;
+        if (!pending || value.token!==pending.token) return;
+        clearTimeout(pending.timer);
+        entry.closing=null;
+        if (value.ok===true) closeSatelliteWindow(entry.projectId,entry.panel,pending.reason);
+        return;
+      }
+      entry.audioReady=true;
+    }
+    const projectId = activeProjectId();
+    if (!projectId) return;
+    const panel = satellites.get(satelliteKey(projectId, 'mixer'));
+    const owner = views.get(tabs.activeId())?.webContents;
+    if (!owner || owner.isDestroyed() || !panel || panel.view.webContents.isDestroyed()) return;
+    const child = panel.view.webContents;
+    if (event.sender === owner && ['snapshot','clock','notice'].includes(value.type)) {
+      child.send('desktop:satellite:audio', { ...value, projectId });
+    } else if (event.sender === child && value.type === 'monitor') {
+      const valid = c => c && typeof c.id === 'string' && Number.isFinite(c.gainDb) && Number.isFinite(c.pan) &&
+        Array.isArray(c.eq) && c.eq.every(b => ['highpass','lowpass','peaking','lowshelf','highshelf'].includes(b?.type) &&
+          [b.freq,b.q,b.gainDb].every(Number.isFinite)) &&
+        Array.isArray(c.sends) && c.sends.every(s => typeof s?.busId === 'string' && Number.isFinite(s.levelDb)) &&
+        [c.gainAutomation,c.panAutomation].every(points => Array.isArray(points) &&
+          points.every(p => Number.isFinite(p?.atMs) && Number.isFinite(p?.value)));
+      if (Array.isArray(value.chain?.tracks) && value.chain.tracks.every(valid) && Array.isArray(value.chain.buses) &&
+          value.chain.buses.every(valid) && valid(value.chain.master)) {
+        owner.send('desktop:satellite:audio', { projectId, type:'monitor', chain:value.chain });
+      }
+    } else if (event.sender === child && ['ready','toggle','seek','select','split','undo','redo'].includes(value.type)) {
+      owner.send('desktop:satellite:audio', { projectId, type: value.type,
+        id: typeof value.id === 'string' ? value.id : '', ms: Number.isFinite(value.ms) ? value.ms : null });
+    }
+  });
+  /* V3.5 C2: a material dragged in the window of its own is dropped on the main window's timeline. The
+     browser's own drag does not cross windows, so the payload travels here: the window that carries the panel
+     sends it, the tab that owns the film takes it. Only the panel's own project and the owning tab are served. */
+  ipcMain.on('desktop:satellite:drag', (event, value) => {
+    if (event.senderFrame !== event.sender.mainFrame || !value || typeof value !== 'object') return;
+    const own = fromSatellite(event);
+    if (!own || own.panel !== 'library') return;
+    const projectId = own.projectId;
+    const owner = views.get(tabs?.activeId())?.webContents;
+    const ownerProject = tabs?.get(tabs.activeId())?.projectId ?? null;
+    if (!owner || owner.isDestroyed() || ownerProject !== projectId) return;
+    const item = value.item;
+    if (!item || typeof item !== 'object' || typeof item.path !== 'string') return;
+    // OS drag suppresses pointermove. Use the current screen point, not the last dragover in the source.
+    const bounds = win.getContentBounds();
+    const view = views.get(tabs.activeId()).getBounds();
+    const point = screen.getCursorScreenPoint();
+    const zoom = owner.getZoomFactor();
+    owner.send('desktop:satellite:drag', {
+      projectId, panel: 'library', type: value.type === 'end' ? 'end' : 'move', item,
+      clientX: Math.round((point.x - bounds.x - view.x) / zoom), clientY: Math.round((point.y - bounds.y - view.y) / zoom),
+    });
+  });
   ipcMain.handle('desktop:satellite:open', (event, opts) => {
     if (!fromPage(event)) return { ok: false };
     const ok = openSatelliteWindow(typeof opts?.projectId === 'string' ? opts.projectId : '', typeof opts?.panel === 'string' ? opts.panel : '');
     return { ok, panels: [...satellites.values()].map(({ projectId, panel }) => ({ projectId, panel })) };
   });
   ipcMain.handle('desktop:satellite:close', (event, opts) => {
-    if (!fromPage(event)) return { ok: false };
-    closeSatelliteWindow(typeof opts?.projectId === 'string' ? opts.projectId : '', typeof opts?.panel === 'string' ? opts.panel : '', 'recalled');
+    /* the main window puts a panel back, and the panel's own window does too (V3.5 C2: the library is dragged back
+       into the main window by releasing it there, so its own window asks for the recall) */
+    const own = fromSatellite(event);
+    if (!fromPage(event) && !own) return { ok: false };
+    const entry=satellites.get(satelliteKey(opts?.projectId,opts?.panel));
+    /* a satellite window may only put back the panel it carries */
+    if (own && entry && entry.key !== own.key) return { ok: false };
+    requestSatelliteClose(entry,'recalled');
     return { ok: true };
   });
   ipcMain.handle('desktop:satellite:status', (event) => (fromHost(event)
@@ -1547,6 +2116,12 @@ async function start() {
       toggleChat: () => activeView()?.webContents.send('desktop:toggle-chat'),
       openProject: () => void openProjectFolder(),
       openSettings: () => { focusWindow(); activeView()?.webContents.send('desktop:open-settings'); },
+      /* 菜单的「检查更新…」：先把设置打开在关于页（那里有版本、进度和重启），再真去查一次 */
+      checkUpdates: () => {
+        focusWindow();
+        activeView()?.webContents.send('desktop:open-settings');
+        void updates.check().then((next) => log(`update check: ${next.status}${next.error ? ` (${next.error})` : ''}\n`));
+      },
       recordTest: startRecordSmoke,
       reload: () => activeView()?.webContents.reload(),
       devTools: () => activeView()?.webContents.toggleDevTools(),
@@ -1590,7 +2165,7 @@ async function start() {
 
 /* a terminal's Ctrl-C, or the launcher passing one on: quit the way the menu does, so Studio writes its history */
 process.on('SIGINT', () => app.quit());
-app.on('before-quit', () => { runtimeManager?.dispose(); });
+app.on('before-quit', () => { globalShortcut.unregisterAll(); runtimeManager?.dispose(); });
 process.on('SIGTERM', () => app.quit());
 app.on('activate', () => focusWindow());
 app.on('window-all-closed', () => app.quit());
