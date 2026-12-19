@@ -2582,6 +2582,7 @@ export const en = {
       open: 'Clip menu (automation, fades)',
       automation: 'Automation',
       screencast: 'Follow the pointer ({n} moves)',
+    screencastEdit: 'Camera moves…',
       spotlight: 'Add the frame, pointer and clicks',
       /* a retimed clip cannot take the recording's own clock: the moves are source times, the page only plays at 1× */
       speedOnly: 'Set it back to 1× first (this clip is retimed)',
@@ -2703,6 +2704,20 @@ export const en = {
     captionsMaking: 'Making captions…',
     captionsFilled: 'Captions filled into the timeline',
     captionTick: "Recognize for captions",
+    zoomDialog: {
+      title: 'Camera moves',
+      hint: 'The pushes the record made while following the pointer. Edit the times, focus or zoom and press "Write to clip" — the picture, pointer, ripples and frame all follow.',
+      from: 'From (s)',
+      to: 'To (s)',
+      focusX: 'Focus X',
+      focusY: 'Focus Y',
+      zoom: 'Zoom',
+      add: 'Add a move',
+      remove: 'Delete',
+      apply: 'Write to clip',
+      cancel: 'Cancel',
+      empty: 'No camera moves yet: add one yourself, or let the item above build them from the recording.',
+    },
   },
   /* the timeline's audio and editing tools: meters, solo, markers, loudness, freeze frame, replace, track heights */
   editorTools: {

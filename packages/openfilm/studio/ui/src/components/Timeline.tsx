@@ -72,8 +72,9 @@ import {
 } from 'lucide-react';
 import { useLanguage, useT } from '@/i18n';
 import { overlayOf, screencastOf } from '@/lib/screencast-store';
-import { zoomKeys } from '../../../../src/screencast.mjs';
-import { writeMotion } from '../../../../src/clip-motion.mjs';
+import { applyZoomOps, planWithZoom, zoomRowsOf } from '@/lib/screencast-zoom';
+import type { ScreencastPlan } from '../../../../src/screencast.mjs';
+import { ScreencastZoomDialog } from './ScreencastZoomDialog';
 import {
   acceptsEffectDrag, acceptsTransitionDrag, canAddEffectTo, clearEffectDrag, clearTransitionDrag, peekEffectDrag,
   readEffectDrag, readTransitionDrag,
@@ -3393,6 +3394,16 @@ export const Timeline = React.memo(function Timeline({
    * right press on that icon too, and the automation slot is chosen there rather than on the clip's body.
    */
   const [stripMenu, setStripMenu] = React.useState<{ x: number; y: number; block: TimelineBlock } | null>(null);
+  /* 镜头段面板：录屏片段上的「镜头段…」打开，改完一次写回关键帧 —— 覆盖页从片段的 transform 上读镜头，跟着一起变 */
+  const [zoomEdit, setZoomEdit] = React.useState<{
+    plan: ScreencastPlan;
+    clipId: string;
+    style?: string;
+    frame: { width: number; height: number };
+    offsetS: number;
+    lengthS: number;
+    speed: number;
+  } | null>(null);
   /* The right press's long-press brushes (lib/right-stroke decides which one and when): the chip says what the hand is
      about to do, and the lit set is what it has already crossed, so a release can write one edit. */
   const [rightStroke, setRightStroke] = React.useState<{ kind: RightStroke; x: number; y: number } | null>(null);
@@ -6329,20 +6340,37 @@ const headElements = React.useMemo(() => new Map<string, { pose: string; node: R
         onSelect: () => {
           setStripMenu(null);
           if (curve) return;
-          const clip = own;
           const frame = frameOf();
           const offsetS = (block.anchor?.trimFrom ?? 0) / 1000;
           const lengthS = Math.max(0.001, (block.endMs - block.startMs) / 1000);
-          /* 画框的内边距：画面常态就缩进这么多，镜头倍率乘在它上面（覆盖页按同一份数字摆光标、遮框外） */
-          const base = Math.max(0.2, 1 - 2 * (plan.frame?.padding ?? 0));
-          const keys = zoomKeys(plan, frame, { offsetS, lengthS, speed, base });
-          if (!keys.scale.length) return;
-          const written = writeMotion({ id: clipId, style: (clip as { style?: string } | null)?.style }, keys);
-          const ops: Op[] = [
-            { op: 'keyframes', set: written.keyframes },
-            { op: 'props', edits: [{ clip: clipId, prop: 'style', value: written.style } as never] },
-          ];
-          void onEditOps(ops, 'history.stepEdit').then((err) => { if (err) setDropError(err); });
+          const ops = applyZoomOps({
+            plan,
+            clip: { id: clipId, style: (own as { style?: string } | null)?.style },
+            frame, offsetS, lengthS, speed,
+          });
+          if (!ops.length) return;
+          void onEditOps(ops as never, 'history.stepEdit').then((err) => { if (err) setDropError(err); });
+        },
+      });
+      /* 「镜头段…」：把录制时的几段推拉摆到一张表里改（起止 / 焦点 / 倍率），改完写回同一个片段的關鍵帧。
+         覆盖页不烘缩放——它每帧从片段的 transform 上读镜头，所以光标、波纹与画框一起跟上，不用重新生成文件。 */
+      entries.push({
+        id: 'strip-screencast-edit',
+        label: t('timeline.strip.screencastEdit'),
+        icon: <ScanEye size={14} />,
+        ...(curve ? { disabled: true, hint: t('timeline.strip.speedOnly'), note: t('timeline.strip.speedOnly') } : {}),
+        onSelect: () => {
+          setStripMenu(null);
+          if (curve) return;
+          setZoomEdit({
+            plan,
+            clipId,
+            style: (own as { style?: string } | null)?.style,
+            frame: frameOf(),
+            offsetS: (block.anchor?.trimFrom ?? 0) / 1000,
+            lengthS: Math.max(0.001, (block.endMs - block.startMs) / 1000),
+            speed,
+          });
         },
       });
     }
@@ -6379,6 +6407,8 @@ const headElements = React.useMemo(() => new Map<string, { pose: string; node: R
             time: [Number(fromS.toFixed(3)), Number((fromS + length).toFixed(3))],
             ...(box ? { box } : {}),
             ...(size ? { size } : {}),
+            /* 这一页每帧去读下面那段录屏的 transform：记下是谁，改镜头段时光标与框自动跟着走 */
+            attrs: { 'data-shot': String(block.id) },
           };
           const above = (row?.docIndex ?? 0) + 1;
           void onEditOps([{ op: 'insert', clip: placed as never, at: placed.at, track: { insert: above } }], 'history.stepDrop')
@@ -7181,6 +7211,29 @@ const headElements = React.useMemo(() => new Map<string, { pose: string; node: R
       {/* the clip's strip menu (FL Studio's clip icon): automation and fades, on a left press */}
       {stripMenu && stripItems.length ? (
         <ContextMenu x={stripMenu.x} y={stripMenu.y} items={stripItems} onClose={() => setStripMenu(null)} />
+      ) : null}
+      {/* 镜头段：录制时的几段推拉，在这里改起止 / 焦点 / 倍率 */}
+      {zoomEdit ? (
+        <ScreencastZoomDialog
+          open
+          rows={zoomRowsOf(zoomEdit.plan)}
+          durationS={zoomEdit.plan.durationMs / 1000}
+          onCancel={() => setZoomEdit(null)}
+          onApply={(rows) => {
+            const editing = zoomEdit;
+            setZoomEdit(null);
+            const ops = applyZoomOps({
+              plan: planWithZoom(editing.plan, rows),
+              clip: { id: editing.clipId, style: editing.style },
+              frame: editing.frame,
+              offsetS: editing.offsetS,
+              lengthS: editing.lengthS,
+              speed: editing.speed,
+            });
+            if (!ops.length || !onEditOps) return;
+            void onEditOps(ops as never, 'history.stepEdit').then((err) => { if (err) setDropError(err); });
+          }}
+        />
       ) : null}
       {/* a running right-press brush: what the hand is about to do, at the hand */}
       {rightStroke ? (

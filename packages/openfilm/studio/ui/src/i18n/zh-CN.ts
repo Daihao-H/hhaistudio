@@ -2582,6 +2582,7 @@ export const zhCN: Words = {
       open: '素材菜单（自动化、淡入淡出）',
       automation: '自动化',
       screencast: '套用镜头跟随（{n} 段）',
+    screencastEdit: '镜头段…',
       spotlight: '加画框、光标与点击波纹',
       /* 变速（含曲线）的片段套不了录制里的时间：镜头跟随按源时间换算，覆盖页只能原速播 */
       speedOnly: '要先设为 1×（这段改过速）',
@@ -2703,6 +2704,20 @@ export const zhCN: Words = {
     captionsMaking: '正在识别字幕…',
     captionsFilled: '字幕已填进时间轴',
     captionTick: "识别为字幕",
+    zoomDialog: {
+      title: '镜头段',
+      hint: '录制时跟着鼠标推拉的几段。改起止、焦点或倍率后点「写进片段」，画面连同光标、波纹、画框一起更新。',
+      from: '开始（秒）',
+      to: '结束（秒）',
+      focusX: '焦点 X',
+      focusY: '焦点 Y',
+      zoom: '倍率',
+      add: '加一段',
+      remove: '删除',
+      apply: '写进片段',
+      cancel: '取消',
+      empty: '还没有镜头段：可以「加一段」自己摆，或者用上面那项按录制自动生成。',
+    },
   },
   /* the timeline's audio and editing tools: meters, solo, markers, loudness, freeze frame, replace, track heights */
   editorTools: {

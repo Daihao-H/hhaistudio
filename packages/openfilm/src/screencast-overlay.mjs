@@ -92,11 +92,75 @@ export function screenOverlayHtml(json, { drawFrame = true } = {}) {
 <canvas id="veil"></canvas>
 <script>
 const PLAN = ${JSON.stringify(data)};
-const easeAt = ${easeInOut.toString()};
+/* 名字要与 zoomStateAt 源码里引用的对上（它就是按 easeInOut 这个名字调用的） */
+const easeInOut = ${easeInOut.toString()};
 const zoomAt = ${zoomStateAt.toString()};
 const pointAt = ${cursorPointAt.toString()};
 const shadeAt = ${spotlightShade.toString()};
 const ringsAt = ${clickRings.toString()};
+/* 镜头从录屏片段自己身上读：这一页与它用的是同一份 scale/translate 动画，所以改了镜头段、拖了关键帧，
+   光标与波纹也跟着走，不必重新生成这一页。读不到（不在一页里、被跨源挡住）就退回烘进来的缩放段。 */
+function shotElement() {
+  try {
+    const doc = window.parent && window.parent !== window ? window.parent.document : null;
+    if (!doc) return null;
+    let self = null;
+    const frames = doc.querySelectorAll('iframe');
+    for (let i = 0; i < frames.length; i += 1) if (frames[i].contentWindow === window) { self = frames[i]; break; }
+    const id = self ? self.getAttribute('data-shot') || '' : '';
+    return id ? doc.getElementById(id) : null;
+  } catch (err) { return null; }
+}
+/* 片段自己的镜头：clip-motion 写的是独立的 scale / translate 属性（不并进 transform），
+   写成 transform: scale() 的也认。返回 CSS 像素下的 { scale, tx, ty }。 */
+function matrixOf(el) {
+  try {
+    const style = getComputedStyle(el);
+    let scale = null;
+    let tx = 0;
+    let ty = 0;
+    const own = style.scale || 'none';
+    if (own !== 'none') {
+      const parts = own.split(/[\\s,]+/).filter(Boolean).map(parseFloat);
+      if (parts.length && isFinite(parts[0])) scale = Math.abs(parts[0]);
+    }
+    const tr = style.translate || 'none';
+    if (tr !== 'none') {
+      const parts = tr.split(/[\\s,]+/).filter(Boolean).map(parseFloat);
+      if (isFinite(parts[0])) tx = parts[0];
+      if (isFinite(parts[1])) ty = parts[1];
+    }
+    /* 老写法（或外面又套了 transform 的）：矩阵里的 scale 与位移补进去 */
+    const raw = style.transform;
+    if (raw && raw !== 'none') {
+      let n = null;
+      if (raw.indexOf('matrix3d(') === 0) n = raw.slice(9, -1).split(',').map(Number);
+      else { const m = /matrix\\(([^)]+)\\)/.exec(raw); n = m ? m[1].split(',').map(Number) : null; }
+      if (n && n.length === 16) { if (scale === null) scale = Math.sqrt(n[0] * n[0] + n[1] * n[1]); tx += n[12]; ty += n[13]; }
+      else if (n && n.length === 6) { if (scale === null) scale = Math.sqrt(n[0] * n[0] + n[1] * n[1]); tx += n[4]; ty += n[5]; }
+    }
+    return scale === null || !isFinite(scale) ? null : { scale, tx, ty };
+  } catch (err) { return null; }
+}
+let shot = null;
+let shotLookedAt = -1e9;
+/* 这一帧的镜头是从片段身上读到的（而不是退回烘进来的值）：导出时要补画一次，见下面 frame() */
+let liveShot = false;
+function cameraAt(ms) {
+  const baked = zoomAt(PLAN.zoom, ms, { width: PLAN.w, height: PLAN.h }, PLAN.base);
+  const now = typeof performance !== 'undefined' && performance.now ? performance.now() : 0;
+  if ((!shot || !shot.isConnected) && now - shotLookedAt > 500) { shotLookedAt = now; shot = shotElement(); }
+  const m = shot ? matrixOf(shot) : null;
+  liveShot = Boolean(m);
+  if (!m) return baked;
+  const base = PLAN.base > 0 ? PLAN.base : 1;
+  /* 元素的 translate 是它自己的布局像素，这一页按录制像素画：按两者的宽高比搬过来（布局尺寸不受预览缩放影响） */
+  const w = shot.clientWidth || 0;
+  const h = shot.clientHeight || 0;
+  const kx = w > 0 ? PLAN.w / w : 1;
+  const ky = h > 0 ? PLAN.h / h : 1;
+  return { scale: m.scale, tx: m.tx * kx, ty: m.ty * ky, zoom: m.scale / base };
+}
 const canvas = document.getElementById('veil');
 const ctx = canvas.getContext('2d');
 function fit() {
@@ -120,8 +184,7 @@ function roundRect(x, y, w, h, r) {
   ctx.quadraticCurveTo(x, y, x + k, y);
   ctx.closePath();
 }
-window.film = {
-  frame(t) {
+function paint(t) {
     fit();
     const W = PLAN.w;
     const H = PLAN.h;
@@ -133,7 +196,7 @@ window.film = {
     ctx.setTransform(cw / W, 0, 0, ch / H, 0, 0);
 
     const ms = Math.max(0, t) * 1000;
-    const state = zoomAt(PLAN.zoom, ms, { width: W, height: H }, PLAN.base);
+    const state = cameraAt(ms);
     const innerX = PLAN.pad * W;
     const innerY = PLAN.pad * H;
     const innerW = W - innerX * 2;
@@ -246,6 +309,27 @@ window.film = {
       ctx.restore();
     }
     ctx.restore();
+}
+
+/* 宿主（host 的 seek）是「先调 frame(t) 画这一帧、再把动画 settle 到 t」：画的时候片段还停在上一帧，
+   读到的镜头落后一格，光标与波纹会慢半拍。所以真读到活镜头时，下一次 rAF 按同一帧再画一遍（那时已经 settle）。 */
+let wantRedraw = null;
+window.film = {
+  frame(t) {
+    paint(t);
+    if (!liveShot) return;
+    if (wantRedraw === t) return;
+    wantRedraw = t;
+    requestAnimationFrame(() => {
+      if (wantRedraw !== t) return;
+      wantRedraw = null;
+      paint(t);
+    });
+  },
+  /* 调试用：这一刻画的是哪个镜头（live 表示从片段身上读到的，false 表示退回烘进来的段） */
+  camera(t) {
+    const state = cameraAt(Math.max(0, t) * 1000);
+    return { scale: state.scale, tx: state.tx, ty: state.ty, zoom: state.zoom, live: liveShot };
   },
 };
 </script>
