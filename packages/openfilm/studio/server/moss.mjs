@@ -175,7 +175,7 @@ function libraryRootNow() {
  * 库根里的 ComfyUI：`<库根>\runtime\comfyui`。
  *
  * 这是「换台电脑 / 换个盘符，只要扫一次模型总目录就能用」的那一半：prefs 里记的 mossFolder 是
- * `D:\HHAiStudio\runtime\comfyui` 这种一次性路径，机器一换、盘符一改就整个失效（2026-12-24 实测：
+ * 某台机器上的一次性绝对路径，机器一换、盘符一改就整个失效（2026-12-24 实测：
  * 开发版实例还记着半年前那个 D 盘路径，预热直接被判成「本机没装 ComfyUI」）。所以配置的路径不成立时，
  * 按库根再认一次。
  * @returns {string} 找到的 ComfyUI 文件夹，没找到时 ''

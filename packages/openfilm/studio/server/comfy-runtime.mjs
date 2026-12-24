@@ -78,7 +78,7 @@ export function copiedRuntime(shared) {
   /** 总仓里有 cu128 池时，老副本（cu130）不算数：它在这台机器上可能根本用不了显卡。 */
   const want = torchPool(shared) ? TORCH_TAG : '';
   for (const root of localRoots()) {
-    /* 本机副本一律放在 <盘>:\HHAIStudio\runtime\comfyui，和 D:\HHAiStudio\weight-cache 同一个习惯 */
+    /* 本机副本一律放在任意盘的 HHAIStudio\runtime\comfyui 下，和同级的 weight-cache 一个习惯 */
     const at = join(root, 'HHAIStudio', 'runtime', 'comfyui');
     try {
       const mark = JSON.parse(readFileSync(join(at, MARK), 'utf8'));
