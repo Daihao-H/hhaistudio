@@ -28,6 +28,14 @@ contextBridge.exposeInMainWorld('openfilmNative', {
   exportFiles: (paths, title) => ipcRenderer.invoke('desktop:export-files', { paths: Array.isArray(paths) ? paths.map(String) : [], title }),
   /* a folder the person picks (Studio's "Open…" on its Projects list, the export's "Save to"): its path, or null */
   pickFolder: (options) => ipcRenderer.invoke('desktop:pick-folder', options ?? null),
+  /* 文件 › 保存 / 另存为（工程的文档格式是 .hgc，src/hgc.mjs）：保存立刻记一版 Project.hgc；
+     另存为问一下存到哪儿，写一份自带素材的便携 .hgc（可以整体拷走）。 */
+  document: {
+    save: () => ipcRenderer.invoke('desktop:hgc:save'),
+    saveAs: (name) => ipcRenderer.invoke('desktop:hgc:save-as', { name: typeof name === 'string' ? name : '' }),
+    /* 打开 .hgc：便携工程要先选一个工作副本的位置再解出来（走的是原来那个「打开 HGC 工程」的路） */
+    open: () => ipcRenderer.invoke('desktop:hgc:open'),
+  },
   /* part of the window as a JPEG (base64), for a reference's picture: null when it could not be taken */
   capture: (rect) => ipcRenderer.invoke('desktop:capture', rect),
 
@@ -56,6 +64,17 @@ contextBridge.exposeInMainWorld('openfilmNative', {
     computer: (text, limit) => ipcRenderer.invoke('desktop:search:computer', { text: String(text ?? ''), limit: Number(limit) || 0 }),
     state: () => ipcRenderer.invoke('desktop:search:state'),
     setup: (action) => ipcRenderer.invoke('desktop:search:setup', { action: String(action ?? '') }),
+  },
+
+  /* 提示词优化助手（src/prompt-optimizer.mjs）：本机的小模型（Qwen2.5-1.5B）把一句话改写成更好的提示词；
+     没装时先 install() 下二进制和权重，进度看 state() */
+  prompt: {
+    state: () => ipcRenderer.invoke('desktop:prompt:state'),
+    install: () => ipcRenderer.invoke('desktop:prompt:install'),
+    optimize: (text, tone) => ipcRenderer.invoke('desktop:prompt:optimize', { text: String(text ?? ''), tone: String(tone ?? '') }),
+    /* 对话框一开就叫醒（第一次改写不用等冷启动） */
+    warm: () => ipcRenderer.invoke('desktop:prompt:warm'),
+    stop: () => ipcRenderer.invoke('desktop:prompt:stop'),
   },
 
   /* 自动更新（src/updates.mjs）：设置 → 关于 的「检查更新」与顶栏那颗「重启」，跟的就是这几条 */

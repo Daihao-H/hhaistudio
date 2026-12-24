@@ -4,6 +4,8 @@ import { createRoot } from 'react-dom/client';
 import { Markdown } from '../chat/src/components/Markdown';
 import { ChatProjectContext } from '../chat/src/lib/developer';
 import { ProjectFolderContext, readStudioProject } from '../chat/src/lib/studio-film';
+/* 样式照样引：这一页在测试里是**构建**出来再交给 Studio 托管的（见 src/chat-audio-ui.test.mjs），
+   CSS 只在构建时转译一次，运行期不产生额外的 dev 转译开销。 */
 import '../shell/shell.css';
 import '../chat/src/chat.css';
 

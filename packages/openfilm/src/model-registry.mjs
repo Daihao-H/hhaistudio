@@ -17,7 +17,7 @@
  */
 import { lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import { architecture, duplicateHints } from './model-inventory.mjs';
-import { readdir, stat as inspect } from 'node:fs/promises';
+import { readdir, lstat, stat as inspect } from 'node:fs/promises';
 import { detectService } from '../studio/server/service-manifests.mjs';
 import { homedir } from 'node:os';
 import { basename, dirname, extname, isAbsolute, join, resolve, sep } from 'node:path';
@@ -28,20 +28,26 @@ import { weightRootChain } from './local-weights.mjs';
 const MAX_DEPTH = 8;
 /** The model files an engine runs (the same six the scanner takes). */
 const EXTS = new Set(['gguf', 'pth', 'ckpt', 'pt', 'safetensors', 'onnx']);
-/** Folders never worth looking in. */
-const SKIP = new Set(['node_modules', '__pycache__', 'site-packages', 'venv']);
+/** Folders never worth looking in（含 Python 运行时：ComfyUI 的 python_embeded 一个就有五万多个文件，进去只有白等）。 */
+const SKIP = new Set(['node_modules', '__pycache__', 'site-packages', 'dist-packages', 'venv', '.venv',
+  'python_embeded', 'python', 'dlls', 'libs', 'include', 'scripts', 'tcl', 'tcl8', 'tk', 'doc', 'fonts']);
 /** The most files one root's scan reads, and the most time it takes; past either the answer is partial (§3.3-3). */
 export const MAX_SCAN_FILES = 20_000;
 export const MAX_SCAN_MS = 5_000;
 /** The prefix of a model id that names a scanned weight, as the Settings page and the generate routes use it. */
 export const SCAN = 'scan:';
 /** The index file's shape, so a newer Studio's file is not read as this one's. Version 3 drops what version 2 held:
- *  roots that are gone, and service folders whose checkpoints were once listed as TTS models (`gpt`, `s2mel`, `feat*`). */
-const INDEX_VERSION = 3;
+ *  roots that are gone, and service folders whose checkpoints were once listed as TTS models (`gpt`, `s2mel`, `feat*`).
+ *  Version 4: the picture / video / 3D families got a kind of their own (image, video, 3d) and the directory fallbacks
+ *  (`3d/`, `video/`, `image/`) — every entry written by version 3 has to be read again, or it keeps `kind: null`. */
+const INDEX_VERSION = 4;
 
 /**
  * The use each family is offered for. The scanner recognises more families than Studio runs; only these are listed.
- * @type {Record<string, 'music' | 'sfx' | 'tts' | 'clon'>}
+ * The picture, video and 3D families are ComfyUI's own weights (found in the person's model root, Z:\MX on this
+ * machine): Studio does not run them as a local audio engine, but the scan lists them by what they are, so a total of
+ * the folder's models is not missing half of it.
+ * @type {Record<string, 'music' | 'sfx' | 'tts' | 'clon' | 'image' | 'video' | '3d' | 'cutout'>}
  */
 const FAMILY_KIND = {
   ace_step: 'music', yue2: 'music', songgeneration: 'music',
@@ -49,6 +55,14 @@ const FAMILY_KIND = {
   moss_tts_nano: 'tts', index_tts2: 'tts', qwen3_tts: 'tts', qwen_tts: 'tts', voxtral_tts: 'tts',
   kugelaudio: 'tts', inflect_v2: 'tts',
   cosyvoice3: 'clon', fish_audio: 'clon',
+  /* ComfyUI 的图片权重：MOSS-Image、Ideogram 4.6、Flux 的 VAE、图片超分（Kandinsky SR / RelayVSR）、视觉编码器 */
+  moss_image: 'image', ideogram_46: 'image', flux: 'image', kandinsky_sr: 'image', relayvsr: 'image', clip_vision: 'image',
+  /* 视频权重：MiniMax H3（diffusion_models 与 loras 都在 video\minimax-h3 下） */
+  minimax_h3: 'video',
+  /* 3D 权重：Pixal3D、TRELLIS 2 的 VAE、UniRig 骨骼/蒙皮、MoGe 几何、MIA 姿态 */
+  pixal3d: '3d', trellis_3d: '3d', unirig: '3d', moge: '3d', mia: '3d', mesh_3d: '3d',
+  /* 去背景（图片这一档的抠图）：BiRefNet */
+  birefnet: 'cutout',
 };
 
 /** The use a family is offered for, or null when Studio does not run it. @param {string} family */
@@ -98,7 +112,7 @@ function quantOf(name) {
 }
 
 /**
- * @typedef {{ root: string, relPath: string, family: string, name: string, quant: string | null, size: number, sha256: string | null, kind: 'music' | 'sfx' | 'tts' | 'clon' | null }} ModelEntry
+ * @typedef {{ root: string, relPath: string, family: string, name: string, quant: string | null, size: number, sha256: string | null, kind: 'music' | 'sfx' | 'tts' | 'clon' | 'image' | 'video' | '3d' | 'cutout' | null }} ModelEntry
  * @typedef {{ mtimeMs: number, at: number, partial: boolean, entries: ModelEntry[] }} RootIndex
  */
 
@@ -153,6 +167,8 @@ function cachedRoot(root) {
 /** Forget everything this process read: what a test (or a root that changed under us) needs. */
 export function forgetIndex() {
   cache = null;
+  listings.clear();
+  listingCost = 0;
 }
 
 /**
@@ -214,6 +230,28 @@ export function scanModelRoot(root, opts = {}) {
   return { root: at, exists: true, partial, entries };
 }
 
+// Cache only directory membership in memory. Weight sizes, service manifests,
+// configs and duplicate fingerprints still get checked on every import.
+/** @type {Map<string,{stamp:string,items:import('node:fs').Dirent[]}>} */
+const listings = new Map();
+let listingCost = 0;
+/** @param {string} dir @param {string} stamp @param {import('node:fs').Dirent[]} items */
+function rememberListing(dir,stamp,items) {
+  const old = listings.get(dir);
+  if (old) {
+    listingCost -= old.items.length+1;
+    listings.delete(dir);
+  }
+  if (items.length >= MAX_SCAN_FILES) return;
+  listings.set(dir,{stamp,items});
+  listingCost += items.length+1;
+  for (const [key,entry] of listings) {
+    if (listingCost <= MAX_SCAN_FILES*2) break;
+    listingCost -= entry.items.length+1;
+    listings.delete(key);
+  }
+}
+
 /**
  * Manual import yields between folders. Never publish an incomplete index.
  * @param {string} root @param {{limit?:number,signal?:AbortSignal}} [options]
@@ -231,11 +269,21 @@ export async function discoverLibrary(root, { limit = MAX_SCAN_FILES, signal } =
   /** @type {{name:string,dir:string}[]} */
   const architectures = [];
   let visited = 0;
+  let reusedFolders = 0;
+  let readFolders = 0;
   /** @param {string} dir @param {number} depth */
   async function visit(dir, depth) {
     signal?.throwIfAborted();
-    const items = await readdir(dir, { withFileTypes: true }).catch(() => null);
+    const info = await (depth===0 ? inspect : lstat)(dir,{bigint:true}).catch(()=>null);
+    if (!info?.isDirectory() || info.isSymbolicLink()) { partial=true; return; }
+    const stamp = [info.dev,info.ino,info.mtimeNs,info.ctimeNs,info.birthtimeNs].join(':');
+    const old = listings.get(dir);
+    const hit = old?.stamp === stamp;
+    const items = hit ? old.items : await readdir(dir, { withFileTypes: true }).catch(() => null);
     if (!items) { partial = true; return; }
+    if (hit) reusedFolders++;
+    else readFolders++;
+    rememberListing(dir,stamp,items);
     const names = new Set(items.map(i => i.name.toLowerCase()));
     const service = detectService(dir);
     if (service) { services.push({ kind: service, path: dir }); return; }
@@ -266,8 +314,8 @@ export async function discoverLibrary(root, { limit = MAX_SCAN_FILES, signal } =
       } else if (item.isFile() && EXTS.has(extOf(item.name))) {
         const relPath = file.slice(at.length + (at.endsWith(sep) ? 0 : 1)).split(sep).join('/');
         const family = familyOf(relPath);
-        const info = await inspect(file).catch(() => null);
-        if (!info) { partial = true; continue; }
+        const info = await lstat(file).catch(() => null);
+        if (!info?.isFile() || info.isSymbolicLink()) { partial = true; continue; }
         files.push({path:file,relPath,size:info.size,stamp:[info.size,info.mtimeMs,info.ctimeMs,info.ino].join(':')});
         entries.push({ root: at, relPath, family, name: basename(file,extname(file)), quant: quantOf(item.name),
           size: info.size, sha256: null, kind: familyKind(family) });
@@ -278,11 +326,11 @@ export async function discoverLibrary(root, { limit = MAX_SCAN_FILES, signal } =
   signal?.throwIfAborted();
   const hints = partial ? {duplicates:[],reused:0,unreadable:0} : await duplicateHints(files,signal);
   signal?.throwIfAborted();
-  if (!partial && entries.some(e => e.kind)) {
+  if (!partial && (entries.some(e => e.kind) || cachedRoot(at))) {
     index().roots[at.toLowerCase()] = { mtimeMs: start.mtimeMs, at: Date.now(), partial, entries };
     saveIndex();
   }
-  return { entries, services, partial, architectures, ...hints };
+  return { entries, services, partial, architectures, reusedFolders, readFolders, ...hints };
 }
 
 /** A file's size, or 0 when it cannot be read. @param {string} file */

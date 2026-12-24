@@ -11,9 +11,9 @@
  * once; "refresh all" re-scans all kinds and asks providers to re-read in the same click.
  */
 import React from 'react';
-import { ArrowLeft, AudioWaveform, Captions, ChevronRight, Cpu, ExternalLink, Image as ImageIcon, Mic, Music, RefreshCw, Scissors, Users } from 'lucide-react';
+import { ArrowLeft, AudioWaveform, Captions, ChevronRight, Clapperboard, Cpu, ExternalLink, Image as ImageIcon, Mic, Music, RefreshCw, Scissors, Users } from 'lucide-react';
 import { useT } from '@/i18n';
-import { api, type AceMusicStatus, type BreezeStatus, type IndexTtsStatus, type MossDep, type MossDepsJob, type MossDepsState, type MossDownloadJob, type MossRuntimeState, type MossStatus } from '@/api';
+import { api, type AceMusicStatus, type BreezeStatus, type EngineScanKind, type EngineScanResult, type IndexTtsStatus, type MossDep, type MossDepsJob, type MossDepsState, type MossDownloadJob, type MossRuntimeState, type MossStatus, type TelaStatus } from '@/api';
 import { FOLDER_KINDS, LOCAL_KINDS, sizeText, useLocalModelFolders, type FolderActionResult, type FolderKind, type LocalKind, type LocalModel, type LocalModelsHook } from '@/lib/local-models';
 import { useProviders } from '@/lib/providers';
 import { safeExternalUrl } from '@/lib/upstream-links';
@@ -71,7 +71,7 @@ function BreezeRow() {
   const t = useT();
   const [status, setStatus] = React.useState<BreezeStatus | null>(null);
   const [problem, setProblem] = React.useState<string | null>(null);
-  const [busy, setBusy] = React.useState<'start' | 'stop' | null>(null);
+  const [busy, setBusy] = React.useState<'start' | 'stop' | 'folder' | null>(null);
   const read = React.useCallback(async () => {
     try { setStatus(await api.breezeStatus()); setProblem(null); }
     catch (e) { setProblem(e instanceof Error && e.message ? e.message : String(e)); }
@@ -96,6 +96,22 @@ function BreezeRow() {
     catch (e) { setProblem(e instanceof Error && e.message ? e.message : String(e)); }
     finally { setBusy(null); }
   };
+  /* 目录以前只能看：新电脑盘符不一样时，VoiceLab 就非得跟它猜的那几个位置对不上。现在能选、能扫 */
+  const choose = async () => {
+    const path = await api.pickFolder(t('settings.local.breeze.pick'), status?.folder || undefined).catch(() => null);
+    if (!path) return;
+    setBusy('folder'); setProblem(null);
+    try { setStatus(await api.breezeSetFolder(path)); }
+    catch (e) { setProblem(e instanceof Error && e.message ? e.message : String(e)); }
+    finally { setBusy(null); }
+  };
+  const scan = useEngineScan('voicelab', status?.folder);
+  const adopt = async (folder: string) => {
+    setBusy('folder'); setProblem(null);
+    try { setStatus(await api.breezeSetFolder(folder)); scan.reset(); }
+    catch (e) { setProblem(e instanceof Error && e.message ? e.message : String(e)); }
+    finally { setBusy(null); }
+  };
 
   const state = !status ? 'unknown'
     : problem || status.error ? 'failed'
@@ -114,8 +130,8 @@ function BreezeRow() {
         : state === 'unknown' ? 'bg-[var(--bg-pressed)]' : 'bg-[var(--err)]';
   const said = problem ?? status?.error;
   return (
-    <div className="-mx-2 flex items-start gap-3 rounded-[8px] px-2 py-3">
-      <div className="min-w-0 flex-1">
+    <div className="-mx-2 flex flex-wrap items-start gap-3 rounded-[8px] px-2 py-3">
+      <div className="min-w-[16rem] flex-1">
         <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
           <span className="text-[14.5px] font-medium text-[var(--text)]">{t('settings.local.breeze.name')}</span>
           <span className="inline-flex items-center gap-1.5 text-[12.5px] text-[var(--text-muted)]">
@@ -128,8 +144,13 @@ function BreezeRow() {
         </div>
         <div className="mt-1 text-[12.5px] leading-relaxed text-[var(--text-faint)]">{t('settings.local.breeze.license')}</div>
         {said ? <p className="mt-1 text-[12.5px] leading-relaxed text-[var(--err)]">{said}</p> : null}
+        <EngineScanPanel scan={scan} onUse={adopt} disabled={busy !== null} />
       </div>
-      <div className="flex shrink-0 flex-wrap items-center justify-end gap-2 pt-1">
+      <div className="ml-auto flex flex-wrap items-center justify-end gap-2 pt-1">
+        <SettingsButton onClick={() => void choose()} disabled={busy !== null}>{t('settings.local.breeze.pick')}</SettingsButton>
+        <SettingsButton onClick={() => void scan.run()} disabled={busy !== null}>
+          {scan.busy ? t('settings.local.scan.scanning') : t('settings.local.scan.scan')}
+        </SettingsButton>
         <SettingsButton onClick={() => void start()} disabled={busy !== null || !status?.configured || Boolean(status?.ready) || Boolean(status?.loading)}>
           {busy === 'start' ? t('settings.local.breeze.state.loading') : t('settings.local.breeze.start')}
         </SettingsButton>
@@ -181,6 +202,14 @@ function IndexTtsRow() {
     catch (e) { setProblem(e instanceof Error && e.message ? e.message : String(e)); }
     finally { setBusy(null); }
   };
+  /* 扫描到的目录走同一个写回接口，所以和「选文件夹」结果一样 */
+  const scan = useEngineScan('indextts', status?.folder);
+  const adopt = async (folder: string) => {
+    setBusy('folder'); setProblem(null);
+    try { setStatus(await api.indexttsSetFolder(folder)); scan.reset(); }
+    catch (e) { setProblem(e instanceof Error && e.message ? e.message : String(e)); }
+    finally { setBusy(null); }
+  };
 
   const state = !status ? 'unknown'
     : problem || status.error ? 'failed'
@@ -198,8 +227,8 @@ function IndexTtsRow() {
         : state === 'unknown' ? 'bg-[var(--bg-pressed)]' : 'bg-[var(--err)]';
   const said = problem ?? status?.error;
   return (
-    <div className="-mx-2 flex items-start gap-3 rounded-[8px] px-2 py-3">
-      <div className="min-w-0 flex-1">
+    <div className="-mx-2 flex flex-wrap items-start gap-3 rounded-[8px] px-2 py-3">
+      <div className="min-w-[16rem] flex-1">
         <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
           <span className="text-[14.5px] font-medium text-[var(--text)]">{t('settings.local.indextts.name')}</span>
           <span className="inline-flex items-center gap-1.5 text-[12.5px] text-[var(--text-muted)]">
@@ -212,9 +241,13 @@ function IndexTtsRow() {
         </div>
         <div className="mt-1 text-[12.5px] leading-relaxed text-[var(--text-faint)]">{t('settings.local.indextts.license')}</div>
         {said ? <p className="mt-1 text-[12.5px] leading-relaxed text-[var(--err)]">{said}</p> : null}
+        <EngineScanPanel scan={scan} onUse={adopt} disabled={busy !== null} />
       </div>
-      <div className="flex shrink-0 flex-wrap items-center justify-end gap-2 pt-1">
+      <div className="ml-auto flex flex-wrap items-center justify-end gap-2 pt-1">
         <SettingsButton onClick={() => void choose()} disabled={busy !== null}>{t('settings.local.indextts.pick')}</SettingsButton>
+        <SettingsButton onClick={() => void scan.run()} disabled={busy !== null}>
+          {scan.busy ? t('settings.local.scan.scanning') : t('settings.local.scan.scan')}
+        </SettingsButton>
         <SettingsButton onClick={() => void start()} disabled={busy !== null || !status?.configured || Boolean(status?.ready) || Boolean(status?.loading)}>
           {busy === 'start' ? t('settings.local.indextts.state.loading') : t('settings.local.indextts.start')}
         </SettingsButton>
@@ -275,6 +308,13 @@ function AceMusicRow() {
     catch (e) { setProblem(e instanceof Error && e.message ? e.message : String(e)); }
     finally { setWaking(false); }
   };
+  const scan = useEngineScan('ace', status?.folder);
+  const adopt = async (folder: string) => {
+    setBusy('folder'); setProblem(null);
+    try { setStatus(await api.aceMusicSetFolder(folder)); scan.reset(); }
+    catch (e) { setProblem(e instanceof Error && e.message ? e.message : String(e)); }
+    finally { setBusy(null); }
+  };
 
   const state = !status ? 'unknown'
     : problem || status.error || status.readiness === 'failed' ? 'failed'
@@ -292,8 +332,8 @@ function AceMusicRow() {
         : state === 'unknown' ? 'bg-[var(--bg-pressed)]' : 'bg-[var(--err)]';
   const said = problem ?? status?.error;
   return (
-    <div className="-mx-2 flex items-start gap-3 rounded-[8px] px-2 py-3">
-      <div className="min-w-0 flex-1">
+    <div className="-mx-2 flex flex-wrap items-start gap-3 rounded-[8px] px-2 py-3">
+      <div className="min-w-[16rem] flex-1">
         <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
           <span className="text-[14.5px] font-medium text-[var(--text)]">{t('settings.local.aceMusic.name')}</span>
           <span className="inline-flex items-center gap-1.5 text-[12.5px] text-[var(--text-muted)]">
@@ -309,9 +349,13 @@ function AceMusicRow() {
         {status && !status.ready ? <div className="mt-0.5 text-[12.5px] leading-relaxed text-[var(--text-faint)]">{t('settings.local.aceMusic.bootstrap')}</div> : null}
         {status?.message && state !== 'ready' ? <p className="mt-1 text-[12.5px] leading-relaxed text-[var(--text-muted)]">{status.message}</p> : null}
         {said ? <p className="mt-1 text-[12.5px] leading-relaxed text-[var(--err)]">{said}</p> : null}
+        <EngineScanPanel scan={scan} onUse={adopt} disabled={busy !== null} />
       </div>
-      <div className="flex shrink-0 flex-wrap items-center justify-end gap-2 pt-1">
+      <div className="ml-auto flex flex-wrap items-center justify-end gap-2 pt-1">
         <SettingsButton onClick={() => void choose()} disabled={busy !== null}>{t('settings.local.aceMusic.pick')}</SettingsButton>
+        <SettingsButton onClick={() => void scan.run()} disabled={busy !== null}>
+          {scan.busy ? t('settings.local.scan.scanning') : t('settings.local.scan.scan')}
+        </SettingsButton>
         <SettingsButton onClick={() => void wake()} disabled={busy !== null || waking || Boolean(status?.ready)}>
           {waking ? '…' : t('aiAudio.wake.label')}
         </SettingsButton>
@@ -320,6 +364,170 @@ function AceMusicRow() {
         </SettingsButton>
         <SettingsButton onClick={() => void stop()} disabled={busy !== null || !status?.running}>{t('settings.local.aceMusic.stop')}</SettingsButton>
         <SettingsButton variant="quiet" onClick={() => void read()} disabled={busy !== null}>{t('settings.local.aceMusic.redetect')}</SettingsButton>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * 「扫描目录」：一处实现，四行共用（Tela / ACE / VoiceLab / IndexTTS）。
+ *
+ * 之前只有 Tela 行有一套「选根 → 扫 → 列候选 → 采用」，另外三个引擎只能手填路径；同一件事在四个地方各有各的
+ * 写法。扫描本身是只读的：只往后端要一份候选（local-engines/scan），谁当目录由各引擎自己的接口写 prefs。
+ */
+function useEngineScan(kind: EngineScanKind, startFrom?: string) {
+  const t = useT();
+  const [busy, setBusy] = React.useState(false);
+  const [result, setResult] = React.useState<EngineScanResult | null>(null);
+  const [problem, setProblem] = React.useState<string | null>(null);
+  /* 用系统选择器选根目录，省得手打路径；起点是当前配置的那个目录 */
+  const run = async () => {
+    const root = await api.pickFolder(t('settings.local.scan.pick'), startFrom || undefined).catch(() => null);
+    if (!root) return;
+    setBusy(true); setProblem(null); setResult(null);
+    try { setResult(await api.engineScan(kind, root)); }
+    catch (e) { setProblem(e instanceof Error && e.message ? e.message : String(e)); }
+    finally { setBusy(false); }
+  };
+  const reset = () => { setResult(null); setProblem(null); };
+  return { busy, result, problem, run, reset };
+}
+
+/** 扫描结果：扫了哪个根、找到几个、每个候选一行 + 「用这个」。Tela 多两列（权重齐没齐、撑得起哪些基座）。 */
+function EngineScanPanel({ scan, onUse, disabled }: {
+  scan: ReturnType<typeof useEngineScan>;
+  onUse: (folder: string) => void | Promise<void>;
+  disabled?: boolean;
+}) {
+  const t = useT();
+  const { result, problem } = scan;
+  if (problem) return <p className="mt-1 text-[12.5px] leading-relaxed text-[var(--err)]">{problem}</p>;
+  if (!result) return null;
+  return (
+    <div className="mt-2 rounded-[8px] bg-[var(--bg-field)] p-2">
+      <div className="flex flex-wrap items-center gap-x-2 text-[12px] text-[var(--text-muted)]">
+        <span className="min-w-0 truncate">{result.root}</span>
+        <span className="shrink-0">{result.found.length} {t('settings.local.scan.hits')}</span>
+        {result.truncated ? <span className="shrink-0 text-[var(--text-faint)]">{t('settings.local.scan.truncated')}</span> : null}
+      </div>
+      {result.found.length === 0 ? (
+        <div className="mt-1 text-[12px] leading-relaxed text-[var(--text-faint)]">{t('settings.local.scan.none')}</div>
+      ) : (
+        <ul className="mt-1 space-y-1">
+          {result.found.map((one) => (
+            <li key={one.folder} className="flex flex-wrap items-center gap-2 text-[12px]">
+              <span className="min-w-0 flex-1 truncate text-[var(--text)]">{one.folder}</span>
+              {typeof one.weights === 'number' && typeof one.of === 'number'
+                ? <span className="shrink-0 text-[var(--text-faint)]">{one.weights}/{one.of}</span> : null}
+              {one.bases?.length ? <span className="shrink-0 text-[var(--text-faint)]">{one.bases.join(' · ')}</span> : null}
+              <SettingsButton onClick={() => void onUse(one.folder)} disabled={disabled}>{t('settings.local.scan.use')}</SettingsButton>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+/**
+ * Tela 引擎（studio/server/tela.mjs）：H3 视频那一支的 C++/CUDA 实现。
+ *
+ * 和另外两行最大的不同：这里没有「启动 / 停止」。Tela 每个任务一个进程，跑完就退，所以设置页能说的事只有
+ * 「装没装、权重齐不齐、能不能出片」——不存在的常驻状态不该在界面上有个开关。
+ */
+function TelaRow() {
+  const t = useT();
+  const [status, setStatus] = React.useState<TelaStatus | null>(null);
+  const [problem, setProblem] = React.useState<string | null>(null);
+  const [busy, setBusy] = React.useState<'folder' | 'doctor' | 'stop' | null>(null);
+  const [doctor, setDoctor] = React.useState<string | null>(null);
+  /* 扫描：给一个根目录，后端找出里面所有 Tela 安装。存在的意义是「库不一定会落在自动探测认的那几种布局里」
+     —— 别人装的、移动硬盘里的、自己起名的目录，都能这样被收编进来。 */
+  const scan = useEngineScan('tela', status?.folder);
+  const read = React.useCallback(async () => {
+    try { setStatus(await api.telaStatus()); setProblem(null); }
+    catch (e) { setProblem(e instanceof Error && e.message ? e.message : String(e)); }
+  }, []);
+  React.useEffect(() => { void read(); }, [read]);
+
+  const choose = async () => {
+    const path = await api.pickFolder(t('settings.local.tela.pick'), status?.folder || undefined).catch(() => null);
+    if (!path) return;
+    setBusy('folder'); setProblem(null);
+    try { setStatus(await api.telaFolder(path)); }
+    catch (e) { setProblem(e instanceof Error && e.message ? e.message : String(e)); }
+    finally { setBusy(null); }
+  };
+  /* doctor 会真加载 CUDA、要几秒：只在点的时候跑，结果留在下面一块等宽文字里 */
+  const runDoctor = async () => {
+    setBusy('doctor'); setProblem(null); setDoctor(null);
+    try { const said = await api.telaDoctor(); setDoctor(said.doctor); setStatus(said.status); }
+    catch (e) { setProblem(e instanceof Error && e.message ? e.message : String(e)); }
+    finally { setBusy(null); }
+  };
+  /* 扫描：先选根目录，再让后端去找（useEngineScan，与另外三个引擎共用） */
+  /* 采用扫描到的目录：走的是和「选文件夹」同一个接口，所以 prefs 会被记下来 */
+  const adopt = async (folder: string) => {
+    setBusy('folder'); setProblem(null);
+    try { setStatus(await api.telaFolder(folder)); scan.reset(); }
+    catch (e) { setProblem(e instanceof Error && e.message ? e.message : String(e)); }
+    finally { setBusy(null); }
+  };
+  const stopLeftovers = async () => {
+    setBusy('stop'); setProblem(null);
+    try { const said = await api.telaStop(); setStatus(said.status); setDoctor(null); }
+    catch (e) { setProblem(e instanceof Error && e.message ? e.message : String(e)); }
+    finally { setBusy(null); }
+  };
+
+  const state = !status ? 'unknown' : problem ? 'failed' : !status.installed ? 'missing' : status.ready ? 'ready' : 'incomplete';
+  const text = state === 'unknown' ? '…'
+    : state === 'failed' ? t('settings.local.tela.state.failed')
+      : state === 'missing' ? t('settings.local.tela.state.missing')
+        : state === 'ready' ? t('settings.local.tela.state.ready')
+          : t('settings.local.tela.state.incomplete');
+  const tone = state === 'ready' ? 'bg-[var(--ok)]'
+    : state === 'unknown' ? 'bg-[var(--bg-pressed)]'
+      : state === 'incomplete' ? 'bg-[var(--accent)]' : 'bg-[var(--err)]';
+  const said = problem;
+  return (
+    <div className="-mx-2 flex flex-wrap items-start gap-3 rounded-[8px] px-2 py-3">
+      <div className="min-w-[16rem] flex-1">
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+          <span className="text-[14.5px] font-medium text-[var(--text)]">{t('settings.local.tela.name')}</span>
+          <span className="inline-flex items-center gap-1.5 text-[12.5px] text-[var(--text-muted)]">
+            <span className={`h-2 w-2 rounded-full ${tone}`} />{text}
+          </span>
+        </div>
+        <div className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[12.5px] text-[var(--text-faint)]">
+          <span className="min-w-0 truncate">{status ? status.folder || t('settings.local.tela.noFolder') : '…'}</span>
+          {status?.version ? <span className="shrink-0">{status.version}</span> : null}
+          {status?.bytes ? <span className="shrink-0">{sizeText(status.bytes)}</span> : null}
+        </div>
+        <div className="mt-1 text-[12.5px] leading-relaxed text-[var(--text-faint)]">{t('settings.local.tela.license')}</div>
+        {/* 一份 H3 权重和一个 MOSS 权重不可能同时躺在 12 GB 里：这一行说的就是这件事怎么被处理 */}
+        <div className="mt-0.5 text-[12.5px] leading-relaxed text-[var(--text-faint)]">{t('settings.local.tela.lease')}</div>
+        {status && status.missing.length ? (
+          <ul className="mt-1 space-y-0.5 text-[12.5px] leading-relaxed text-[var(--text-muted)]">
+            {status.missing.map((one) => <li key={one.file} className="truncate">· {one.folder}/{one.file}</li>)}
+          </ul>
+        ) : null}
+        {said ? <p className="mt-1 text-[12.5px] leading-relaxed text-[var(--err)]">{said}</p> : null}
+        <EngineScanPanel scan={scan} onUse={adopt} disabled={busy !== null} />
+        {doctor ? (
+          <pre className="mt-2 max-h-56 overflow-auto whitespace-pre-wrap rounded-[8px] bg-[var(--bg-field)] p-2 text-[11.5px] leading-relaxed text-[var(--text-muted)]">{doctor}</pre>
+        ) : null}
+      </div>
+      <div className="ml-auto flex flex-wrap items-center justify-end gap-2 pt-1">
+        <SettingsButton onClick={() => void choose()} disabled={busy !== null}>{t('settings.local.tela.pick')}</SettingsButton>
+        <SettingsButton onClick={() => void runDoctor()} disabled={busy !== null || !status?.installed}>
+          {busy === 'doctor' ? t('settings.local.tela.doctoring') : t('settings.local.tela.doctor')}
+        </SettingsButton>
+        <SettingsButton onClick={() => void stopLeftovers()} disabled={busy !== null}>{t('settings.local.tela.stop')}</SettingsButton>
+        <SettingsButton onClick={() => void scan.run()} disabled={busy !== null}>
+          {scan.busy ? t('settings.local.scan.scanning') : t('settings.local.scan.scan')}
+        </SettingsButton>
+        <SettingsButton variant="quiet" onClick={() => void read()} disabled={busy !== null}>{t('settings.local.tela.redetect')}</SettingsButton>
       </div>
     </div>
   );
@@ -359,8 +567,8 @@ function SheetSage2Row() {
   const tone = state === 'ready' ? 'bg-[var(--ok)]' : state === 'invalid' || state === 'missing' ? 'bg-[var(--err)]' : 'bg-[var(--bg-pressed)]';
   const said = problem ?? status?.error;
   return (
-    <div className="-mx-2 flex items-start gap-3 rounded-[8px] px-2 py-3">
-      <div className="min-w-0 flex-1">
+    <div className="-mx-2 flex flex-wrap items-start gap-3 rounded-[8px] px-2 py-3">
+      <div className="min-w-[16rem] flex-1">
         <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
           <span className="text-[14.5px] font-medium text-[var(--text)]">{t('settings.local.sheetsage2.name')}</span>
           <span className="inline-flex items-center gap-1.5 text-[12.5px] text-[var(--text-muted)]">
@@ -395,16 +603,44 @@ function MossRow() {
   /* 热加载与空闲释放（studio/server/prefs.mjs，gpu-lease.mjs）：开关是全局偏好，不是这一台 ide 的。
      勾上＝留着模型（releaseAfterJob 'idle'，空闲到下面那个时间再卸）；不勾＝每轮生成完立刻卸（'always'，默认）。 */
   const [warm, setWarm] = React.useState<{ keep: boolean; idleMs: number } | null>(null);
+  /* B1：空闲到点之后是只卸模型（旧行为）还是连 ComfyUI 进程一起停（默认，省下常驻的那台 Python） */
+  const [stayLaunched, setStayLaunched] = React.useState<boolean | null>(null);
+  /* 为其他程序预留显存（server/prefs.mjs 的 reserveVram，服务端 vramReserve()）：只有这一档 2.5 GB。
+     保存值 ≠ 当前运行值：引擎在跑时切换只落偏好，参数在下一次启动内置引擎时带上；保存失败把界面恢复成原值。 */
+  const [reserve, setReserve] = React.useState<boolean | null>(null);
+  const [reserveSaved, setReserveSaved] = React.useState(false);
   React.useEffect(() => {
     void api.prefs().then((p) => setWarm({
       keep: p.releaseAfterJob ? p.releaseAfterJob !== 'always' : p.mossKeepWarm !== false,
       idleMs: typeof p.mossIdleReleaseMs === 'number' ? p.mossIdleReleaseMs : 15 * 60 * 1000,
     })).catch(() => { /* 读不到就按默认显示，不挡这一行 */ });
+    void api.prefs().then((p) => setReserve(p.reserveVram === true)).catch(() => setReserve(false));
+    void api.prefs().then((p) => setStayLaunched(p.mossWarmOnLaunch === true)).catch(() => setStayLaunched(false));
   }, []);
+  const saveReserve = async (on: boolean) => {
+    const was = reserve === true;
+    setReserve(on);
+    setReserveSaved(false);
+    setProblem(null);
+    try {
+      await api.setPrefs({ reserveVram: on });
+      setReserveSaved(true);
+      void read();
+    } catch (e) {
+      setReserve(was);
+      setProblem(e instanceof Error && e.message ? e.message : String(e));
+    }
+  };
   const saveWarm = async (patch: { releaseAfterJob?: 'always' | 'idle' | 'never'; mossIdleReleaseMs?: number }) => {
     setWarm((w) => (w ? { keep: (patch.releaseAfterJob ?? (w.keep ? 'idle' : 'always')) !== 'always', idleMs: patch.mossIdleReleaseMs ?? w.idleMs } : w));
     try { await api.setPrefs(patch); }
     catch (e) { setProblem(e instanceof Error && e.message ? e.message : String(e)); }
+  };
+  const saveStayLaunched = async (on: boolean) => {
+    const was = stayLaunched === true;
+    setStayLaunched(on);
+    try { await api.setPrefs({ mossWarmOnLaunch: on }); }
+    catch (e) { setStayLaunched(was); setProblem(e instanceof Error && e.message ? e.message : String(e)); }
   };
   /* 立即卸载模型、把显存还回去；不动用户自己启动的 ComfyUI 进程（studio/server/moss.mjs 的 releaseIdleVram） */
   const release = async () => {
@@ -539,9 +775,15 @@ function MossRow() {
             : t('settings.local.moss.stopped');
   const tone = state === 'ready' ? 'bg-[var(--ok)]' : state === 'loading' ? 'bg-[var(--accent)]'
     : state === 'stopped' ? 'border border-[var(--text-faint)]' : state === 'unknown' ? 'bg-[var(--bg-pressed)]' : 'bg-[var(--err)]';
+  /* 显存预留这一行的说明按优先级取一句：环境变量在管 > 引擎是别人起的 > 值无效 > 常规说明 */
+  const reserveLine = status?.vramReserve?.source === 'env'
+    ? t('settings.local.moss.reserveVramEnv').replace('{gb}', String(status.vramReserve.gb ?? ''))
+    : status?.running && status.engineOurs === false ? t('settings.local.moss.reserveVramExternal')
+      : status?.vramReserve?.envRaw && !status.vramReserve.envValid ? t('settings.local.moss.reserveVramEnvBad')
+        : t('settings.local.moss.reserveVramHint');
   return (
-    <div className="-mx-2 flex items-start gap-3 rounded-[8px] px-2 py-3">
-      <div className="min-w-0 flex-1">
+    <div className="-mx-2 flex flex-wrap items-start gap-3 rounded-[8px] px-2 py-3">
+      <div className="min-w-[16rem] flex-1">
         <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
           <span className="text-[14.5px] font-medium text-[var(--text)]">{t('settings.local.moss.name')}</span>
           <span className="inline-flex items-center gap-1.5 text-[12.5px] text-[var(--text-muted)]">
@@ -604,12 +846,14 @@ function MossRow() {
                 )}
               </div>
             )}
+            {/* 三个权重横着排一行（放不下就整块换行）：竖排三行会把这一块拉得很长，和上面那几个勾选框也不齐 */}
+            <div className="flex flex-wrap items-center gap-x-5 gap-y-1">
             {([['dit', 'DiT'], ['clip', t('settings.local.moss.encoder')], ['vae', 'VAE']] as const).map(([key, label]) => {
               const ok = status.weights[key];
               const job = jobs.find((j) => j.key === key && j.state !== 'done');
               const running = job?.state === 'running' || job?.state === 'verifying';
               return (
-                <div key={key} className="flex min-w-0 items-center gap-2">
+                <div key={key} className="flex shrink-0 items-center gap-2">
                   <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${ok ? 'bg-[var(--ok)]' : 'bg-[var(--err)]'}`} />
                   <span className="shrink-0">{label}</span>
                   {ok ? null : running && job ? (
@@ -628,6 +872,7 @@ function MossRow() {
                 </div>
               );
             })}
+            </div>
             {/* 运行依赖：装完运行时就该看到这一行；缺才给按钮，装的过程显示试到第几条线路 */}
             {deps ? (
               <div className="mt-1 flex flex-col gap-1 rounded-md bg-[var(--bg-field)] px-2.5 py-2">
@@ -690,10 +935,32 @@ function MossRow() {
             </SettingsButton>
           </div>
         ) : null}
+        {stayLaunched !== null ? (
+          <div className="mt-1 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-[12px] text-[var(--text-faint)]">
+            <label className="flex items-center gap-1.5" title={t('settings.local.moss.stayHint')}>
+              <input type="checkbox" checked={stayLaunched} onChange={(e) => void saveStayLaunched(e.target.checked)} />
+              <span>{t('settings.local.moss.stay')}</span>
+            </label>
+          </div>
+        ) : null}
+        {reserve !== null ? (
+          <div className="mt-1 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-[12px] text-[var(--text-faint)]">
+            <label className="flex items-center gap-1.5" title={t('settings.local.moss.reserveVramHint')}>
+              <input type="checkbox" checked={status?.vramReserve?.source === 'env' ? true : reserve}
+                disabled={status?.vramReserve?.source === 'env'}
+                onChange={(e) => void saveReserve(e.target.checked)} />
+              <span>{t('settings.local.moss.reserveVram')}</span>
+            </label>
+            <span className="min-w-0">{reserveLine}</span>
+            {/* 保存成功就给回执（B-19）：引擎在跑时说明「下次启动生效」，没在跑就只说已保存——
+                原来的 `reserveSaved && status?.running` 在状态还没读回来时不显示任何回执 */}
+            {reserveSaved ? <span className="min-w-0">{status?.running ? t('settings.local.moss.reserveVramSaved') : t('settings.local.moss.reserveVramSavedShort')}</span> : null}
+          </div>
+        ) : null}
         <div className="mt-1 text-[12.5px] leading-relaxed text-[var(--text-faint)]">{problem ?? status?.message ?? '…'}</div>
         <div className="mt-0.5 text-[12px] leading-relaxed text-[var(--text-faint)]">{t('settings.local.moss.license')}</div>
       </div>
-      <div className="flex shrink-0 flex-wrap items-center justify-end gap-2 pt-1">
+      <div className="ml-auto flex flex-wrap items-center justify-end gap-2 pt-1">
         <SettingsButton onClick={() => void choose('folder')} disabled={busy !== null}>{t('settings.local.moss.comfy')}</SettingsButton>
         <SettingsButton onClick={() => void choose('weights')} disabled={busy !== null}>{t('settings.local.moss.weights')}</SettingsButton>
         <SettingsButton onClick={() => void start()} disabled={busy !== null || !status?.configured || Boolean(status?.ready) || Boolean(status?.loading)}>
@@ -855,6 +1122,12 @@ export function LocalModelsDialog({ hook, onClose }: { hook: LocalModelsHook; on
           </section>
         );
       })}
+      {/* 视频不在 LOCAL_KINDS 里（那是资料库的下载分组）：Tela 是引擎、权重不从资料库下，所以单独一段，
+          和上面「图片 / 音乐」两根服务行并列。 */}
+      <section>
+        <h3 className="mb-1 mt-7 flex items-center gap-2 text-[13px] font-medium text-[var(--text-faint)]"><Clapperboard size={14} strokeWidth={1.75} />{t('settings.local.tela.kind')}</h3>
+        <div className="border-y border-[var(--border)]"><TelaRow /></div>
+      </section>
       {hook.problem ? <p className={settingsError}>{hook.problem}</p> : null}
     </Card>
   );

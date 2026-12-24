@@ -1,8 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
-import { createServer } from 'vite';
-import { mkdtempSync, mkdirSync, writeFileSync, truncateSync, symlinkSync, rmSync } from 'node:fs';
+import { build } from 'vite';
+import { mkdtempSync, mkdirSync, writeFileSync, copyFileSync, truncateSync, symlinkSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { chromium } from 'playwright-core';
@@ -20,6 +20,8 @@ import { zhCN } from '../chat/src/i18n/locales/zh-CN.ts';
 const localeOnly = !/^(0|false|no|off)$/i.test((process.env.HHAI_LOCALE_ONLY ?? '').trim());
 const words = (localeOnly ? zhCN : enUS).assets;
 
+const DESKTOP = fileURLToPath(new URL('..', import.meta.url));
+
 function wav(size) {
   const bytes = Buffer.alloc(44, 0);
   bytes.write('RIFF', 0); bytes.writeUInt32LE(size + 36, 4); bytes.write('WAVEfmt ', 8);
@@ -29,7 +31,13 @@ function wav(size) {
   return bytes;
 }
 
-test('chat audio uses Studio file URLs: playback, ranges, large files and project boundaries', { timeout: 60_000 }, async t => {
+/*
+ * 这一页**构建**出来、交给 Studio 自己托管，不经过 vite 的 dev 服务器：dev 模式下按需转译聊天那一大片模块
+ * 在本机要一百秒上下（B-15：`net::ERR_ABORTED`、`window.audioFolder` 一直是 null），而 Studio 与 dev 服务器
+ * 同进程，转译把事件循环占满，工程读取那 4 s 的预算根本轮不到（实测 Studio 单起时 3 ms，同进程时 54 s）。
+ * 打包后的应用本来就是「Studio 托管构建产物」，这里照它来：构建约 5 s，页面 load 59 ms，folder 94 ms 到位。
+ */
+test('chat audio uses Studio file URLs: playback, ranges, large files and project boundaries', { timeout: 240_000 }, async t => {
   const dir = mkdtempSync(join(tmpdir(), 'openfilm-markdown-audio-'));
   const names = ['OPENFILM_HOME', 'OPENFILM_LIBRARY', 'OPENFILM_TRASH_DIR', 'OPENFILM_SHARED_HOME'];
   const env = new Map(names.map(name => [name, process.env[name]]));
@@ -37,9 +45,18 @@ test('chat audio uses Studio file URLs: playback, ranges, large files and projec
   process.env.OPENFILM_LIBRARY = join(dir, 'library');
   process.env.OPENFILM_TRASH_DIR = join(dir, 'trash');
   delete process.env.OPENFILM_SHARED_HOME;
-  let studio, server, browser;
+  let studio, browser;
   try {
-    studio = await startStudio({ port: 0, openBrowser: () => {} });
+    /* 夹具页：入口是 bench/markdown-audio.html，产物移成 editorDir/index.html（Studio 对任何非 /assets
+       路径都回它的 index.html），资源路径用 `/assets/…` 绝对写法，移过去也照样能取。 */
+    const editorDir = join(dir, 'editor');
+    await build({
+      ...shellConfig, configFile: false, root: DESKTOP, base: '/', logLevel: 'error',
+      build: { outDir: editorDir, emptyOutDir: true, rollupOptions: { input: join(DESKTOP, 'bench', 'markdown-audio.html') } },
+    });
+    copyFileSync(join(editorDir, 'bench', 'markdown-audio.html'), join(editorDir, 'index.html'));
+
+    studio = await startStudio({ port: 0, openBrowser: () => {}, editorDir });
     const response = await fetch(`${studio.origin}/api/projects`, {
       method: 'POST', headers: { 'x-studio-key': studio.key, 'content-type': 'application/json' }, body: JSON.stringify({ name: 'Audio' }),
     });
@@ -54,26 +71,13 @@ test('chat audio uses Studio file URLs: playback, ranges, large files and projec
     truncateSync(join(assets, 'large.wav'), largeSize + 44);
     let linked = true;
     try { symlinkSync(join(dir, 'outside.wav'), join(assets, 'link.wav')); }
-    catch (error) { if (process.platform === 'win32' && ['EPERM', 'EACCES'].includes(error.code)) linked = false; else throw error; }
+    /* Windows 上没开 SeCreateSymbolicLinkPrivilege 时，Node 建符号链接除了 EPERM/EACCES 还会报 EBADF（本机 2060 实测），
+       这属于宿主环境缺权限，不是被测逻辑的问题：此时把该子测试标成 skip，其余断言照跑。 */
+    catch (error) { if (process.platform === 'win32' && ['EPERM', 'EACCES', 'EBADF', 'ENOSYS'].includes(error.code)) linked = false; else throw error; }
     const metadata = await (await fetch(`${studio.origin}/api/projects/${project.id}`, { headers: { 'x-studio-key': studio.key } })).json();
     const folder = metadata.folder;
     assert.ok(folder && new URL(folder).pathname.startsWith('/p/'));
-    server = await createServer({
-      ...shellConfig, configFile: false, root: fileURLToPath(new URL('..', import.meta.url)),
-      server: { host: '127.0.0.1', port: 0, proxy: { '/api': { target: studio.origin, changeOrigin: true, headers: { 'x-studio-key': studio.key } } } },
-      logLevel: 'error',
-      plugins: [...shellConfig.plugins, {
-        name: 'markdown-audio-fixture',
-        configureServer(app) {
-          app.middlewares.use('/markdown-audio', (_req, res, next) => {
-            res.setHeader('content-type', 'text/html');
-            void app.transformIndexHtml('/markdown-audio', '<!doctype html><html><body><div id="root"></div><script type="module" src="/bench/markdown-audio.tsx"></script></body></html>')
-              .then(html => res.end(html), next);
-          });
-        },
-      }],
-    });
-    await server.listen();
+
     browser = await chromium.launch({ headless: true });
     const page = await browser.newPage(); page.setDefaultTimeout(8000);
     await page.addInitScript(project => {
@@ -84,10 +88,9 @@ test('chat audio uses Studio file URLs: playback, ranges, large files and projec
     const errors = [], mediaRequests = [];
     page.on('popup', () => { popups++; }); page.on('pageerror', error => errors.push(error.message));
     page.on('request', req => { if (new URL(req.url()).pathname.endsWith('.wav')) mediaRequests.push(req.url()); });
-    /* The first load compiles the chat modules on demand. Under the serial full-suite run, Windows can make that
-       slower than the 8 s limit meant for interactions below; keep those assertions strict but allow navigation 60 s. */
-    await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/markdown-audio`, { timeout: 60_000 });
-    await page.waitForFunction(() => window.audioFolder);
+    /* `?key=` 换到 Studio 的登录 cookie，之后页面自己的 `/api` 就带上它——和打包后的应用拿到的一样 */
+    await page.goto(`${studio.origin}/?key=${encodeURIComponent(studio.key)}`, { waitUntil: 'load', timeout: 60_000 });
+    await page.waitForFunction(() => window.audioFolder, undefined, { timeout: 15_000 });
     assert.equal(await page.evaluate(() => window.audioFolder), folder, 'the real project API supplies the folder');
     await page.getByRole('button', { name: 'Voice A', exact: true }).click();
     const dialog = page.getByRole('dialog', { name: '声音 A.wav' });
@@ -135,7 +138,7 @@ test('chat audio uses Studio file URLs: playback, ranges, large files and projec
     assert.ok(mediaRequests.every(url => url.startsWith(folder)), 'every audio request stays under this project token');
     assert.equal(await page.getByRole('link', { name: 'Website', exact: true }).getAttribute('href'), 'https://example.com/');
   } finally {
-    await browser?.close(); await server?.close(); await studio?.close();
+    await browser?.close(); await studio?.close();
     for (const [name, value] of env) { if (value === undefined) delete process.env[name]; else process.env[name] = value; }
     rmSync(dir, { recursive: true, force: true });
   }

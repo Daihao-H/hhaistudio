@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { DOUBLE_RIGHT_MS, LONG_PRESS_MS, muteBrushOf, strokeArmed, strokeOf } from './right-stroke.ts';
+import { DOUBLE_RIGHT_MS, muteBrushOf, strokeOf, strokeOwnsMenu } from './right-stroke.ts';
 
 /* ── which brush a right press on empty space would be ─────────────────────────────────────────────────────── */
 
@@ -12,10 +12,10 @@ test('the first press is the delete brush, a second one inside the double window
   assert.equal(strokeOf(1000, 900), 'delete', 'a release in the future is no double either');
 });
 
-test('nothing is armed before the hold reaches its threshold', () => {
-  assert.equal(strokeArmed(0), false);
-  assert.equal(strokeArmed(LONG_PRESS_MS - 1), false);
-  assert.equal(strokeArmed(LONG_PRESS_MS), true);
+test('the brush needs no hold, and a press that painted nothing still owns no menu', () => {
+  assert.equal(strokeOwnsMenu(0), false, 'a plain right click keeps its menu');
+  assert.equal(strokeOwnsMenu(1), true, 'one clip painted keeps the menu shut');
+  assert.equal(strokeOwnsMenu(7), true);
 });
 
 test('the mute brush toggles a sound and hides a picture', () => {
@@ -41,7 +41,9 @@ test('the middle button pans and the right button is nobody\'s pan', () => {
 test('the stroke starts before the press reaches clips, on empty lane space only', () => {
   assert.match(timeline, /startRightStroke\(e\);/);
   assert.match(timeline, /if \(!e\.target\.closest\('\[data-lane-index\], \.tl-scroll'\) \|\| e\.target\.closest\('\[data-block-id\]'\)\) return;/);
-  assert.match(timeline, /window\.setTimeout\(arm, LONG_PRESS_MS\)/);
+  assert.doesNotMatch(timeline, /setTimeout\(arm, LONG_PRESS_MS\)/, 'no hold before the brush arms');
+  assert.match(timeline, /setRightStroke\(\{ kind, x: startX, y: startY \}\)/, 'the brush is shown on the press itself');
+  assert.match(timeline, /if \(!strokeOwnsMenu\(hit\.size\)\)/, 'an unpainted press leaves the menu to the lane');
   assert.match(timeline, /data-right-stroke=\{rightStroke\.kind\}/);
   assert.match(timeline, /t\(rightStroke\.kind === 'delete' \? 'timeline\.brush\.delete' : 'timeline\.brush\.mute'\)/);
 });
@@ -70,5 +72,10 @@ test('the gain dot is a sound clip\'s own handle, not a picture\'s', () => {
   assert.match(timeline, /pureSound && block\.clipId && !block\.cue && !track\.locked/);
   assert.match(timeline, /cursor-ns-resize/);
   assert.match(timeline, /shiftCurve\(curve, delta\)/, 'a loaded curve moves as a whole instead of being overwritten');
-  assert.match(timeline, /volumeEdit\(block, volumeAfterDb\(base, delta\)\)/);
+  /* 拖音量是「每一条各自用自己的音量 + 同一个 dB 增量」：多选时不能把各自的电平拍平成被按下那一条的；
+     `base`/`baseDb` 在 pointerdown 抓一次算增量，松手时按各自当前音量落值，连续拖动不会叠加 */
+  assert.match(timeline, /const base = volumeOf\(block\);/, 'the drag remembers the pressed clip\'s level');
+  assert.match(timeline, /const baseDb = volumeToDb\(base\);/, 'the delta is measured from that level');
+  assert.match(timeline, /volumeEdit\(one, volumeAfterDb\(volumeOf\(one\), delta\)\)/,
+    'each picked sound takes the same dB step from its own level');
 });

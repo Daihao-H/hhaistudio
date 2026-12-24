@@ -6,6 +6,7 @@ import { FilmPage, FrameError, launch, serve } from './host.mjs';
 import { FILM_FILE, SPEED_MAX, SPEED_MIN, clipSpan, filmAt, readFilmFile, sourceAt, speedCurvePlayback } from './film-doc.mjs';
 import { readableLink, referenceSource } from './media-links.mjs';
 import { ffmpegPrograms } from './ffmpeg-bin.mjs';
+import { encodingProgram } from './encoders.mjs';
 import { channelStagesOf } from './audio-channel.mjs';
 import { audioFxFilters, normalizeAudioFx } from './audio-fx.mjs';
 import { timeRemapAudioSegments } from './time-remap.mjs';
@@ -147,7 +148,7 @@ export function kill(proc) {
  */
 export function ffmpeg(args, { input = false, timeoutMs = 0, what = 'ffmpeg', signal } = {}) {
   /* 应用自带的 runtime\ffmpeg 先找（正式安装目录里没有 PATH 上的 ffmpeg），找不到才用 PATH 上的 */
-  const bin = ffmpegPrograms().ffmpeg;
+  const bin = encodingProgram(args, ffmpegPrograms().ffmpeg);
   /* -nostdin: ffmpeg never reads keys from a terminal it was started in (an agent's shell is one) */
   const proc = spawn(bin, ['-hide_banner', '-nostdin', '-loglevel', 'error', '-y', ...args], { stdio: [input ? 'pipe' : 'ignore', 'inherit', 'pipe'], windowsHide: true });
   let err = '';
@@ -289,7 +290,7 @@ export function audioChannels(file) {
   try { const s = statSync(file); version = `${s.mtimeMs}:${s.size}`; } catch { /* gone: asked as it is */ }
   const key = `${file}\0${version}`;
   if (!audioStreams.has(key)) {
-    const r = spawnSync('ffprobe', ['-v', 'error', '-select_streams', 'a:0', '-show_entries', 'stream=channels', '-of', 'csv=p=0', file], { encoding: 'utf8', windowsHide: true });
+    const r = spawnSync(ffmpegPrograms().ffprobe, ['-v', 'error', '-select_streams', 'a:0', '-show_entries', 'stream=channels', '-of', 'csv=p=0', file], { encoding: 'utf8', windowsHide: true });
     if (r.error) throw new Error(`ffprobe: ${/** @type {NodeJS.ErrnoException} */ (r.error).code === 'ENOENT' ? 'not found on the PATH (it comes with ffmpeg)' : r.error.message}`);
     const out = (r.stdout ?? '').trim();
     const channels = out ? Number.parseInt(out, 10) || 2 : 0;
@@ -609,7 +610,7 @@ let scriptOption = null;
  */
 export function filterScriptOption() {
   scriptOption ??= new Promise((done) => {
-    const r = spawnSync('ffmpeg', ['-hide_banner', '-version'], { encoding: 'utf8', windowsHide: true });
+    const r = spawnSync(ffmpegPrograms().ffmpeg, ['-hide_banner', '-version'], { encoding: 'utf8', windowsHide: true });
     const major = Number(/^ffmpeg version n?(\d+)\./m.exec(String(r.stdout ?? ''))?.[1]);
     done(Number.isFinite(major) && major < 7 ? '-filter_complex_script' : '-/filter_complex');
   });

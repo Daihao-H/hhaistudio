@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { HELD_DRAWN_MAX_MS, ZOOMED_AREA_MAX, ZOOMED_SIDE_MAX, heldNext, left, pageScaleFor, reloaded, shownAfter, shownOf, updateKeys, zoomedPageScale } from './preview-frames.ts';
+import { HELD_ANY_MAX_MS, HELD_DRAWN_MAX_MS, ZOOMED_AREA_MAX, ZOOMED_SIDE_MAX, heldNext, left, pageScaleFor, reloaded, shownAfter, shownOf, updateKeys, zoomedPageScale } from './preview-frames.ts';
 
 test('a load behind the picture: the frame shown stays until the new one has drawn, and only then goes', () => {
   const first = [{ key: 1, ready: true }];
@@ -105,4 +105,12 @@ test('a load held behind the picture waits for what is under way and for the lat
   assert.equal(heldNext({ ...ready, zoomPending: true }), 'wait', 'a zoom not drawn for yet');
   assert.equal(heldNext({ ...ready, needed: 2.75 }), 'load', 'made for a zoom since left: not shown, then loaded again at once');
   assert.equal(heldNext({ ...ready, there: false }), 'drop');
+});
+
+test('a load held for HELD_ANY_MAX_MS is shown whatever is under way: a stage that never finishes must not keep the picture still', () => {
+  const stuck = { there: true, busy: true, sent: 12, drawn: 3, waited: 0, zoomPending: true, scale: 1.5, needed: 1.5 };
+  assert.equal(heldNext(stuck), 'wait', 'still under way: waited for');
+  assert.equal(heldNext({ ...stuck, heldFor: HELD_ANY_MAX_MS - 1 }), 'wait', 'one ms before the end');
+  assert.equal(heldNext({ ...stuck, heldFor: HELD_ANY_MAX_MS }), 'show', 'held long enough: shown, not held for good');
+  assert.equal(heldNext({ ...stuck, heldFor: HELD_ANY_MAX_MS, needed: 2.75 }), 'load', 'and made again when the zoom needs another scale');
 });

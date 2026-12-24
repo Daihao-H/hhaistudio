@@ -24,6 +24,7 @@ import { homedir } from 'node:os';
 import { basename, delimiter, dirname, isAbsolute, join, resolve } from 'node:path';
 import { HttpError, json, readJson } from './http.mjs';
 import { readPrefs, writePrefs } from './prefs.mjs';
+import { rootsForKind, walkFolders } from './discover.mjs';
 import { studioHome } from './projects.mjs';
 import { breezeManifest } from './service-manifests.mjs';
 import { LocalError, explain } from '../../src/local-errors.mjs';
@@ -87,7 +88,7 @@ function armIdleStop() {
 /** Whether a path is a VoiceLab folder: its own Python and the service's script. The pack's manifest says where its
  *  entry script is (`portable.profile.json`); without one, the old layout (`app/server/app.py`) is the answer.
  *  @param {string} folder */
-function hasVoiceLab(folder) {
+export function hasVoiceLab(folder) {
   const file = (/** @type {string} */ p) => { try { return statSync(p).isFile(); } catch { return false; } };
   const manifest = breezeManifest(folder);
   if (manifest) return file(manifest.python) && file(join(manifest.appDir, manifest.entry));
@@ -96,35 +97,20 @@ function hasVoiceLab(folder) {
 
 /** The folders a VoiceLab may be in when the person has not said where it is: the TTS weights root and its
  *  `BreezeTTS*` children, the model root one level down (`HHMX\TTS\BreezeTTS2_V3`), and the old default's parents.
- *  The install is often moved between drives and folders, and the engine should still be found. @returns {string[]} */
+ *  The install is often moved between drives and folders, and the engine should still be found. The walking itself
+ *  lives in discover.mjs — one copy for every engine. @returns {string[]} */
 function voiceLabCandidates() {
   const prefs = readPrefs();
-  const tts = prefs.modelFoldersByKind?.tts;
   /** Three levels from a model root (`F:\HHMXK` -> `HHMX` -> `TTS` -> `BreezeTTS2_V3`), one from the home folder. */
   /** @type {{ root: string, depth: number }[]} */
   const roots = [
-    ...(tts?.root ? [{ root: tts.root, depth: 3 }] : []),
-    ...(tts?.folders ?? []).map((root) => ({ root, depth: 3 })),
-    ...(prefs.modelRoot ? [{ root: prefs.modelRoot, depth: 3 }] : []),
+    ...rootsForKind(prefs, 'tts', 3),
     ...LEGACY_FOLDERS.map((one) => ({ root: dirname(one), depth: 2 })),
     ...LEGACY_FOLDERS.map((one) => ({ root: dirname(dirname(one)), depth: 3 })),
     { root: homedir(), depth: 1 },
   ];
-  /** Folders never worth opening while looking: big trees and system folders. */
-  const SKIP = /^(node_modules|\.git|AppData|Windows|Program Files( \(x86\))?|\$Recycle\.Bin|System Volume Information)$/i;
-  /** @type {string[]} */
-  const out = [];
-  /** @param {string} dir @param {number} left how many levels below `dir` still to look */
-  const walk = (dir, left) => {
-    out.push(dir);
-    if (left <= 0) return;
-    /** @type {string[]} */
-    let children = [];
-    try { children = readdirSync(dir, { withFileTypes: true }).filter((one) => one.isDirectory() && !SKIP.test(one.name)).map((one) => join(dir, one.name)); } catch { return; }
-    for (const child of children) walk(child, left - 1);
-  };
-  for (const { root, depth } of roots) walk(root, depth);
-  return out;
+  /* 6000 folders is far more than a model root has; it is there so one bad root cannot hang the settings page */
+  return walkFolders({ roots, maxDepth: 3, maxDirs: 6000 }).dirs;
 }
 
 /** The folder VoiceLab is in as configured, else the first place it is actually found. @returns {string} */

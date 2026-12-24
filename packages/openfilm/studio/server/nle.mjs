@@ -26,6 +26,7 @@
  *   · Automatic exports keep complete source videos and convert formats that need it. Effects that cannot be
  *     carried over as settings are drawn for the used range; the complete footage is still available.
  */
+import { ffmpegPrograms } from '../../src/ffmpeg-bin.mjs';
 import { spawn } from 'node:child_process';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -785,7 +786,7 @@ export function xmemlDocument(timeline) {
  */
 export function probeSource(path) {
   return new Promise((done) => {
-    const proc = spawn('ffprobe', ['-v', 'error', '-show_entries',
+    const proc = spawn(ffmpegPrograms().ffprobe, ['-v', 'error', '-show_entries',
       'format=duration,format_name:format_tags=timecode:stream=codec_type,width,height,avg_frame_rate,r_frame_rate,channels,sample_rate,pix_fmt:stream_tags=alpha_mode,timecode',
       '-of', 'json', path], { stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true });
     let out = '';

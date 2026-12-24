@@ -240,7 +240,7 @@ export const historyApi = {
   checkout: (id: string, commit: string, discard = false) => call<{ commit: string; missing?: string[]; kept?: Kept[] }>(id, '/checkout', 'POST', { commit, discard }),
   /** film.html missing: only it put back, as the version has it; the other files are left as they are */
   restoreFilm: (id: string, commit: string) => call<{ commit: string }>(id, '/film', 'POST', { commit }),
-  copy: (id: string, commit: string, name: string) => call<{ project: { id: string; name: string }; missing?: string[] }>(id, '/copy', 'POST', { commit, name }),
+  copy: (id: string, commit: string, name: string) => call<{ project: { id: string; name: string; warning?: {message:string} }; missing?: string[] }>(id, '/copy', 'POST', { commit, name }),
   delete: (id: string, commits: string[]) => call<{ commits: string[] }>(id, '/delete', 'POST', { commits }),
   recover: (id: string, commits: string[]) => call<{ commits: string[] }>(id, '/recover', 'POST', { commits }),
 };

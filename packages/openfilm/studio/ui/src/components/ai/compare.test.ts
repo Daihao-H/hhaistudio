@@ -1,24 +1,23 @@
 /**
- * What the comparison and the deliveries are pinned to: the marks the page is found by, the way the divider is
- * drawn and moved, and the three places a made thing is put — each on its own, so that one that fails leaves the
- * other two alone.
+ * 前后对比: the divider itself, and where the canvas puts it.
  *
- * There is no browser here: the parts that are pure (which of two results is the earlier one, whether two of them
- * may be compared) are called, and the parts that are drawn are read as they are written.
+ * The slider is the same one the AI page used to draw (and that the make node's panel still draws): two pictures one
+ * over the other with a divider between them. What is checked here too is the canvas's own way in — an upscaled or
+ * edited picture is compared on its node, against the picture it was made from, with a switch that says which is
+ * shown; the switch is one for the whole canvas and is remembered (components/canvas/compare.ts).
+ *
+ * There is no browser here: what is drawn is read as it is written.
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { aiComparePair, aiDeliverSameKind, type AiDeliverTarget } from '../../lib/ai-deliver.ts';
 
 const read = (name: string) => readFileSync(new URL(`./${name}`, import.meta.url), 'utf8');
+const near = (name: string) => readFileSync(new URL(`../${name}`, import.meta.url), 'utf8');
 const slider = read('CompareSlider.tsx');
-const video = read('CompareVideo.tsx');
-const strip = read('ResultStrip.tsx');
-const page = read('AIPage.tsx');
-
-/** One made thing, as the page hears of it. */
-const made = (path: string, at: number) => ({ path, make: 'image' as const, at });
+const nodes = near('canvas/nodes.tsx');
+const compare = near('canvas/compare.ts');
+const panels = near('canvas/panels.tsx');
 
 test('two pictures are compared one over the other, with a divider that can be dragged and moved with the keys', () => {
   assert.match(slider, /data-ai-compare-slider/);
@@ -33,71 +32,39 @@ test('two pictures are compared one over the other, with a divider that can be d
   assert.match(slider, /ArrowRight/);
 });
 
-test('two clips are compared as two clips that play together: the one behind follows the one in front', () => {
-  assert.match(video, /data-ai-compare-video/);
-  assert.equal((video.match(/<video/g) ?? []).length, 2);
-  /* the clip behind is told where the clip in front is */
-  assert.match(video, /currentTime/);
-  /* and it plays and stops with it */
-  assert.match(video, /\.play\(\)/);
-  assert.match(video, /\.pause\(\)/);
-  /* the same cut as the pictures' */
-  assert.match(video, /clipPath/);
-  assert.match(video, /inset\(/);
-  /* and the same keys move the divider */
-  assert.match(video, /ArrowLeft/);
-  assert.match(video, /ArrowRight/);
+test('the canvas compares on the node: what was made, against what it was made from', () => {
+  /* the node draws the slider itself, so the two can be looked at without leaving the canvas */
+  assert.match(nodes, /import \{ CompareSlider \} from '\.\.\/ai\/CompareSlider';/);
+  assert.match(nodes, /<CompareSlider before=\{before!\} after=\{after!\}/);
+  /* an upscaled clip is compared as two clips that play together */
+  assert.match(nodes, /import \{ CompareVideo \} from '\.\.\/ai\/CompareVideo';/);
+  assert.match(nodes, /<CompareVideo before=\{before!\} after=\{after!\}/);
+  assert.match(nodes, /kind === 'video'/);
+  /* the switch sits on the card, in the canvas, and says which of the two is shown */
+  assert.match(nodes, /data-canvas-compare=\{on \? 'on' : 'off'\}/);
+  assert.match(nodes, /onClick=\{\(event\) => \{ event\.stopPropagation\(\); setOn\(!on\); \}\}/);
+  /* the picture before is the one wired in, the picture after is what the node made */
+  assert.match(nodes, /const sourcePicture = data\.make === 'image' \? board\.inputs\(id\)\.find\(\(i\) => i\.media === 'image' && i\.path\)\?\.path : undefined;/);
+  assert.match(nodes, /const sourceInput = data\.tool === 'upscale' \? board\.inputs\(id\)\.find\(\(i\) => i\.path && \(i\.media === 'image' \|\| i\.media === 'video'\)\) : undefined;/);
+  assert.match(nodes, /const after = data\.make === 'image' \? mediaUrl\(board, data\.path\) : undefined;/);
+  assert.match(nodes, /const after = data\.tool === 'upscale' && !mesh \? mediaUrl\(board, data\.path, resultKind\) : undefined;/);
+  /* a node with only one picture has nothing to compare: the switch is not drawn, and nothing claims it */
+  assert.match(nodes, /const comparable = Boolean\(before && after\);/);
+  /* the webp/png a job writes may not be in the file list yet: the made-file route is asked for it then */
+  assert.match(nodes, /api\.canvasMadeFile\(board\.projectId, \{ path, make, at: 0 \}\)/);
 });
 
-test('the strip of results: every result carries the three places it may be put', () => {
-  assert.match(strip, /data-ai-result=/);
-  assert.match(strip, /data-ai-deliver-canvas/);
-  assert.match(strip, /data-ai-deliver-timeline/);
-  assert.match(strip, /data-ai-deliver-library/);
-  /* the failure is said on the button that failed */
-  assert.match(strip, /data-ai-deliver-error=/);
+test('the switch is one for the whole canvas, and the choice is kept', () => {
+  assert.match(compare, /const KEY = 'openfilm\.canvas\.compare';/);
+  assert.match(compare, /localStorage\.setItem\(KEY, on \? '1' : '0'\)/);
+  /* before there is a choice of their own the comparison is what is shown: a thing made from a picture is judged
+     against that picture */
+  assert.match(compare, /stored === null \? true : stored === '1'/);
+  /* every node hears it, so one switch turns them all */
+  assert.match(compare, /for \(const listener of listeners\) listener\(on\);/);
 });
 
-test('the three deliveries are apart: each has its own try/catch, and each error belongs to its own target', () => {
-  /* three handlers, three try blocks, three catch blocks —— not one shared path that could swallow them all */
-  const handlers = strip.match(/const to(Canvas|Timeline|Library) = async \(made: CanvasMade\) => \{/g) ?? [];
-  assert.equal(handlers.length, 3, 'the three deliveries are three handlers');
-  assert.equal((strip.match(/\btry \{/g) ?? []).length, 3, 'each delivery has its own try');
-  assert.equal((strip.match(/\bcatch \(/g) ?? []).length, 3, 'each delivery has its own catch');
-  /* and the state of each one is keyed by its own target: one that fails does not touch the other two */
-  for (const target of ['canvas', 'timeline', 'library']) {
-    assert.ok(strip.includes(`|${target}\``), `the state of ${target} is its own`);
-  }
-  /* the three places are told apart by the page, not by one shared call */
-  assert.match(strip, /'canvas'/);
-  assert.match(strip, /'timeline'/);
-  assert.match(strip, /'library'/);
-  /* a voice is heard, not seen: it is never put on the canvas */
-  assert.match(strip, /aiDeliverTargets/);
-});
-
-test('the page shows what was made big, and the strip of results under it', () => {
-  assert.match(page, /<PreviewStage/);
-  assert.match(page, /<ResultStrip/);
-  /* the mark the page has always had is still there */
-  assert.match(page, /data-ai-preview=""/);
-});
-
-test('two results are compared in the order they were made: the earlier one is the one before', () => {
-  const early = made('assets/a.png', 100);
-  const late = made('assets/b.png', 200);
-  assert.deepEqual(aiComparePair(early, late), { before: early, after: late });
-  assert.deepEqual(aiComparePair(late, early), { before: early, after: late });
-});
-
-test('two things are compared only when they are of one kind', () => {
-  assert.equal(aiDeliverSameKind(made('assets/a.png', 1), made('assets/b.png', 2)), true);
-  assert.equal(aiDeliverSameKind(made('assets/a.png', 1), made('assets/b.mp4', 2)), false);
-  assert.equal(aiDeliverSameKind(made('assets/a.bin', 1), made('assets/b.bin', 2)), false);
-});
-
-test('the three places are told apart, and each one is a place of its own', () => {
-  const targets: AiDeliverTarget[] = ['canvas', 'timeline', 'library'];
-  assert.equal(targets.length, 3);
-  assert.equal(new Set(targets).size, 3);
+test('the make node panel keeps its own comparison too, for the picture it is set to make', () => {
+  assert.match(panels, /<CompareSlider before=\{urlOfPicture\(pictureInputs\[0\]\.path\)!\}/);
+  assert.match(panels, /canvas\.make\.compareShow/);
 });

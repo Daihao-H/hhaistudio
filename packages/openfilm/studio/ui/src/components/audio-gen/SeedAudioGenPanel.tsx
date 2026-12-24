@@ -15,6 +15,7 @@ import { AUDIO_GEN_MODES, type AudioGenMode } from '../../lib/audio-node/audio-n
 import { useSeedAudioPanel, type ModeForm } from '../../lib/audio-node/seed-audio-panel-store.ts';
 import { buildRequest, ttsEstimateSeconds, type BuildProblem, type BuiltRequest } from '../../lib/audio-node/seed-audio-request.ts';
 import { AUDIO_GEN_UNHONOURED } from '../../lib/audio-node/audio-gen-provider.ts';
+import { sfxNegativeWording } from '../../lib/audio-node/sfx-prompt.ts';
 import type { AudioTask } from '../../lib/audio-node/audio-task-queue.ts';
 import { useT } from '@/i18n';
 
@@ -89,6 +90,8 @@ export function SeedAudioGenPanel({
   const noModel = usableModels.length === 0;
   /* the dials of this mode its verb has no argument for — named beside the form, never dropped in silence */
   const unhonoured = AUDIO_GEN_UNHONOURED[mode];
+  /* 提示词里的否定写法（B-20）：这条链路没有负面提示词参数，写了「不要音乐」模型常照做，劝一句正向描述 */
+  const negations = React.useMemo(() => sfxNegativeWording(forms.generate.prompt), [forms.generate.prompt]);
 
   const askClose = React.useCallback(() => {
     if (unsaved && !confirmClose) { setConfirmClose(true); return; }
@@ -228,6 +231,11 @@ export function SeedAudioGenPanel({
                   <span className={LABEL}>{t('audioGen.generate.prompt')}</span>
                   <textarea rows={4} value={forms.generate.prompt} onChange={(e) => setForm('generate', { prompt: e.target.value })} className={`${FIELD} resize-y`} />
                 </label>
+                {negations.length ? (
+                  <p role="status" className="mt-1 text-[11px] leading-snug text-[var(--warn)]">
+                    {t('audioGen.generate.negativeWording').replace('{words}', negations.join('、'))}
+                  </p>
+                ) : null}
                 <label className="mt-2 block">
                   <span className={LABEL}>{t('audioGen.generate.negative')}</span>
                   <input value={forms.generate.negativePrompt} onChange={(e) => setForm('generate', { negativePrompt: e.target.value })} className={FIELD} />

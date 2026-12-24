@@ -24,10 +24,18 @@ import { PLANNING_LYRICS, instrumentalScore, instrumentalStyle } from './yue2-in
 
 /** Windows crash exits: access violation (0xC0000005) and illegal instruction (0xC000001D, a CPU build whose ISA this machine lacks). */
 const CRASH_CODES = new Set([0xC0000005, 0xC000001D]);
+/** Windows：进程起不来（缺 DLL）/ 位数不对 —— 这是运行库的事，不是 CPU 指令集。 */
+const RUNTIME_CODES = new Set([0xC0000135, 0xC000007B]);
 /** The build ships no CPU fallback: a crash means the machine needs a Vulkan card, not another model. */
 export const CRASHED = '引擎崩溃：本机 CPU 不支持这个引擎需要的指令集。TTS / 音色复刻需要 Vulkan 显卡，请使用支持 Vulkan 的显卡并更新驱动后重试。';
+/** The engine never started: a runtime it needs is not on this computer. */
+export const MISSING_RUNTIME = '引擎启动不起来：这台电脑缺它要的运行库（多为 Vulkan 运行库或 VC++ 运行库）。装最新的显卡驱动（自带 Vulkan 运行库）与 VC++ 2015-2022 x64 运行库后重试。';
 /** Whether `code` is one of those crashes. @param {number | null} code */
 export const isEngineCrash = (code) => code !== null && CRASH_CODES.has(code);
+/** Whether the engine never started (a missing DLL or a wrong bitness). @param {number | null} code */
+export const isMissingRuntime = (code) => code !== null && RUNTIME_CODES.has(code);
+/** `0xC000001D` 这样写，日志与界面上能直接对号。 @param {number | null} code */
+const hex = (code) => `0x${((code ?? 0) >>> 0).toString(16).toUpperCase()}`;
 /** How much of the engine's error output is kept, its last part. */
 const MAX_SAID = 256 * 1024;
 
@@ -231,7 +239,8 @@ export async function generate(o) {
       o.say?.(`audiocpp: ${backend} 没有跑成（exit ${code}），改用 ${order[i + 1]}`);
       continue;
     }
-    if (isEngineCrash(code)) throw new Error(CRASHED);
+    if (isMissingRuntime(code)) throw new Error(`${MISSING_RUNTIME}（exit ${hex(code)}）`);
+    if (isEngineCrash(code)) throw new Error(`${CRASHED}（exit ${hex(code)}）`);
     throw new Error(`audiocpp 失败（exit ${code}，backend ${backend}）：${lastLines(said, 3) || 'no word from it'}`);
   }
   throw new Error('audiocpp 没有可用的后端。');
@@ -294,7 +303,8 @@ async function runWithBackends(found, order, args, signal, say, nth) {
       say?.(`audiocpp: ${backend} 没有跑成（exit ${code}），改用 ${order[i + 1]}`);
       continue;
     }
-    if (isEngineCrash(code)) throw new Error(CRASHED);
+    if (isMissingRuntime(code)) throw new Error(`${MISSING_RUNTIME}（exit ${hex(code)}）`);
+    if (isEngineCrash(code)) throw new Error(`${CRASHED}（exit ${hex(code)}）`);
     throw new Error(`audiocpp 失败（exit ${code}，backend ${backend}）：${lastLines(said, 3) || 'no word from it'}`);
   }
   throw new Error('audiocpp 没有可用的后端。');

@@ -36,6 +36,14 @@ export interface CanvasNode {
    * it made is `versions` (files in assets/, oldest first), the one shown its `path`
    */
   make?: MakeKind;
+  /**
+   * a node that runs one job the AI page used to hold (a picture or a clip upscaled, a picture turned into a 3D model):
+   * it is not asked in words, it takes what is wired into it and asks its own endpoint; `toolOpts` is how it is set
+   */
+  tool?: ToolKind;
+  toolOpts?: ToolOptions;
+  /** what a modelling node made: the task it came from and the file in it (it is not a project file: its URL is `api.model3dAssetUrl`) */
+  asset?: { taskId: string; file: string; kind?: 'glb' | 'fbx' };
   prompt?: string;
   via?: string;
   model?: string;
@@ -53,6 +61,29 @@ export interface CanvasNode {
  */
 export const MAKE_KINDS = ['image', 'video', 'sfx', 'music', 'tts', 'seed-audio'] as const;
 export type MakeKind = typeof MAKE_KINDS[number];
+
+/**
+ * What a tool node does (the two jobs the AI page had and the canvas now holds): `upscale` takes the picture or the
+ * clip wired into it and makes it twice or four times as big; `model3d` takes a picture and makes a mesh of it.
+ * Neither is asked in words, and neither goes through `openfilm get`: each asks its own endpoint.
+ */
+export const TOOL_KINDS = ['upscale', 'model3d'] as const;
+export type ToolKind = typeof TOOL_KINDS[number];
+/** What each tool node takes from what is wired into it. */
+export const TOOL_TAKES: Record<ToolKind, readonly ('image' | 'video')[]> = { upscale: ['image', 'video'], model3d: ['image'] };
+/** A tool node's card, as it is drawn until resized (as wide as a note's). */
+export const TOOL_W = 350;
+
+/** How a tool node is set: the upscaler's engine and factor, the modeller's faces, texture and rig. */
+export interface ToolOptions {
+  /** the upscaler: Kandinsky SR 2.0 or RelayVSR, and twice or four times */
+  engine?: 'kandinsky' | 'relayvsr';
+  scale?: 2 | 4;
+  /** the modeller: how many faces the mesh is kept to, whether it is textured, and whether it is rigged */
+  faces?: number;
+  texture?: boolean;
+  rig?: 'none' | 'human' | 'generic';
+}
 /**
  * a picture's shape and quality, a clip's length or a sound's, and whether the pictures wired into a video are its first
  * and last frames
@@ -188,9 +219,11 @@ export function readCanvasDoc(raw: unknown): CanvasDoc {
       ...(by && typeof by.agent === 'string' && by.agent ? { by: { agent: by.agent, ...(typeof by.session === 'string' && by.session ? { session: by.session } : {}) } } : {}),
     };
     const make = MAKE_KINDS.find((k) => k === n.make);
+    const tool = TOOL_KINDS.find((k) => k === n.tool);
     const title = typeof n.title === 'string' ? n.title.trim().slice(0, 120) : '';
     const named = title ? { title } : {};
     if (make) nodes.push({ ...box, ...parent, ...named, ...readMake(n), make });
+    else if (tool) nodes.push({ ...box, ...parent, ...named, ...readTool(n), tool });
     else if (n.cut === true) nodes.push({ ...box, ...parent, cut: true });
     else if (typeof n.path === 'string' && n.path) nodes.push({ ...box, ...parent, ...named, path: n.path });
     else if (typeof n.text === 'string') nodes.push({ ...box, ...parent, text: n.text });
@@ -239,6 +272,32 @@ function readMake(n: Record<string, unknown>): Omit<CanvasNode, 'id' | 'x' | 'y'
     made: str(n.made),
   };
   return Object.fromEntries(Object.entries(fields).filter(([, v]) => v !== undefined));
+}
+
+/** A tool node's own fields, as sent (its kind aside): how it is set, and what it made. */
+function readTool(n: Record<string, unknown>): Omit<CanvasNode, 'id' | 'x' | 'y' | 'tool'> {
+  const str = (v: unknown) => (typeof v === 'string' && v ? v : undefined);
+  const o = (n.toolOpts && typeof n.toolOpts === 'object' ? n.toolOpts : {}) as Record<string, unknown>;
+  const toolOpts: ToolOptions = {
+    ...(o.engine === 'kandinsky' || o.engine === 'relayvsr' ? { engine: o.engine } : {}),
+    ...(o.scale === 2 || o.scale === 4 ? { scale: o.scale } : {}),
+    ...(num(o.faces) && o.faces > 0 && o.faces <= 2_000_000 ? { faces: Math.round(o.faces) } : {}),
+    ...(o.texture === true ? { texture: true } : {}),
+    ...(o.rig === 'none' || o.rig === 'human' || o.rig === 'generic' ? { rig: o.rig } : {}),
+  };
+  const versions = Array.isArray(n.versions) ? n.versions.filter((v): v is string => typeof v === 'string' && v.length > 0) : [];
+  const a = (n.asset && typeof n.asset === 'object' ? n.asset : null) as Record<string, unknown> | null;
+  const asset = a && str(a.taskId) && str(a.file)
+    ? { taskId: a.taskId as string, file: a.file as string, ...(a.kind === 'glb' || a.kind === 'fbx' ? { kind: a.kind } : {}) }
+    : undefined;
+  const fields = {
+    toolOpts: Object.keys(toolOpts).length ? toolOpts : undefined,
+    versions: versions.length ? versions : undefined,
+    path: str(n.path) && versions.includes(n.path as string) ? n.path as string : versions.at(-1),
+    asset,
+    made: str(n.made),
+  };
+  return Object.fromEntries(Object.entries(fields).filter(([, v]) => v !== undefined)) as Omit<CanvasNode, 'id' | 'x' | 'y' | 'tool'>;
 }
 
 /** What a board says, as one string: two boards that say the same are written once. */

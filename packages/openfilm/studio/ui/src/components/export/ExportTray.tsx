@@ -15,6 +15,7 @@ import {
   formatDuration,
   jobIsActive,
   listExports,
+  mergeExportJobs,
   openExport,
   revealExport,
   type ExportJob,
@@ -69,14 +70,7 @@ export const ExportTray = React.forwardRef<ExportTrayHandle, { projectId: string
   React.useEffect(() => { studioHost?.tabs?.report({ exporting: share }); }, [share]);
 
   const merge = React.useCallback((incoming: readonly ExportJob[]) => {
-    setJobs((prev) => {
-      /* an export can end before the answer that queued it arrives (a subtitle file takes milliseconds): an ended
-         job is never put back to waiting by older news */
-      const ended = new Map(prev.filter((j) => !jobIsActive(j)).map((j) => [j.id, j]));
-      const next = incoming.map((j) => (jobIsActive(j) && ended.get(j.id)) || j);
-      const ids = new Set(next.map((j) => j.id));
-      return [...next, ...prev.filter((j) => !ids.has(j.id))];
-    });
+    setJobs(prev => mergeExportJobs(prev,incoming));
   }, []);
 
   React.useImperativeHandle(ref, () => ({
@@ -126,7 +120,7 @@ export const ExportTray = React.forwardRef<ExportTrayHandle, { projectId: string
     });
   }, [projectId, t]);
 
-  const visible = jobs.filter((j) => !dismissed.has(j.id));
+  const visible = jobs.filter((j) => !j.replacedBy && !dismissed.has(j.id));
   if (!visible.length) return null;
 
   const active = visible.filter(jobIsActive);
@@ -223,7 +217,7 @@ function JobLine({ job, cancelling, t }: { job: ExportJob; cancelling: boolean; 
     return <p className="mt-0.5 text-[11.5px] text-[var(--text-faint)]">{t('exportTray.cancelling')}</p>;
   }
   if (job.status === 'waiting') {
-    return <p className="mt-0.5 text-[11.5px] text-[var(--text-faint)]">{t('exportTray.queued')}</p>;
+    return <p className="mt-0.5 text-[11.5px] text-[var(--text-faint)]">{t(job.paused?'exportQueue.paused':'exportTray.queued')}</p>;
   }
   if (job.status === 'running') {
     const pct = Math.round(job.progress * 100);

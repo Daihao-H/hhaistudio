@@ -6,7 +6,7 @@
  */
 import React from 'react';
 import { createPortal } from 'react-dom';
-import { X, Settings2, Keyboard, Sun, Moon, Monitor, Boxes, Bot, Search, SquareTerminal, Loader2, Scale, SlidersHorizontal, Cpu, Sparkles, GraduationCap } from 'lucide-react';
+import { X, Settings2, Keyboard, Sun, Moon, Monitor, Boxes, Bot, Search, SquareTerminal, Loader2, Scale, SlidersHorizontal, Cpu, Sparkles, GraduationCap, Workflow } from 'lucide-react';
 import { LANGUAGES, phrasesUnder, useLanguage, useLanguageChoice, useT, type LanguageChoice } from '@/i18n';
 import { studioHost, type HostDeveloper, type HostUpdateState } from '@/lib/host';
 import { showWhatsNew } from '@/lib/whats-new';
@@ -22,6 +22,7 @@ import { SkillsSection } from './SkillsSection';
 import { DiagnosticsGroup } from './DiagnosticsGroup';
 import { EnvironmentCheckPanel } from './EnvironmentCheckPanel';
 import { ModelsSection } from './ModelsSection';
+import { WorkflowsSection } from './WorkflowsSection';
 import { PerformanceSection } from './PerformanceSection';
 import { LicensesSection } from './LicensesSection';
 import { SettingsSelect } from './SettingsSelect';
@@ -29,17 +30,18 @@ import { ShortcutsSection } from './ShortcutsSection';
 import { SettingsButton, SettingsGroup, SettingsItem, SettingsPage, SettingsSegmented, SettingsSwitch } from './ui';
 import { useThemeMode, type ThemeMode } from './theme';
 import { StorageGroup } from './StorageGroup';
+import { CurveColorsGroup } from './CurveColorsGroup';
 import { LARGE_DIALOG_SIZE } from '../dialog-chrome';
 import { LibraryCategoriesGroup } from './LibraryCategoriesGroup';
 
-export type SettingsSection = 'general' | 'agents' | 'models' | 'performance' | 'licenses' | 'developer' | 'shortcuts' | 'advanced' | 'prompt-assistant' | 'skills';
+export type SettingsSection = 'general' | 'agents' | 'models' | 'workflows' | 'performance' | 'licenses' | 'developer' | 'shortcuts' | 'advanced' | 'prompt-assistant' | 'skills';
 
 /* the nav, in groups: what OpenFilm does, then help (Agents only inside an app with a chat: lib/host.ts `agents`;
    Advanced for what is already set for the best experience; Developer always, for its diagnostics).
    The prompt assistant and the skills are always there: the assistant's own models are the ones the person
    already configured (and the three local backends), the skills are the library's (components/library/SkillsPane) */
 const NAV: Array<{ group: 'settings' | 'help'; sections: SettingsSection[] }> = [
-  { group: 'settings', sections: ['general', ...(studioHost?.agents ? ['agents' as const] : []), 'models', 'prompt-assistant', 'skills', 'performance', 'licenses'] },
+  { group: 'settings', sections: ['general', ...(studioHost?.agents ? ['agents' as const] : []), 'models', 'workflows', 'prompt-assistant', 'skills', 'performance', 'licenses'] },
   { group: 'help', sections: ['shortcuts', 'advanced', 'developer'] },
 ];
 
@@ -47,6 +49,7 @@ const SECTION_ICON: Record<SettingsSection, React.ReactNode> = {
   general: <Settings2 size={18} strokeWidth={1.75} />,
   agents: <Bot size={18} strokeWidth={1.75} />,
   models: <Boxes size={18} strokeWidth={1.75} />,
+  workflows: <Workflow size={18} strokeWidth={1.75} />,
   performance: <Cpu size={18} strokeWidth={1.75} />,
   licenses: <Scale size={18} strokeWidth={1.75} />,
   developer: <SquareTerminal size={18} strokeWidth={1.75} />,
@@ -59,9 +62,10 @@ const SECTION_ICON: Record<SettingsSection, React.ReactNode> = {
 /** what a search through each section reads: its name and every phrase it shows (Notifications only where it shows:
     inside an app that offers them, lib/host.ts `notifications`) */
 const SECTION_WORDS: Record<SettingsSection, string | string[]> = {
-  general: ['settings.appearance', 'settings.storage'],
+  general: ['settings.appearance', 'settings.storage', 'settings.curves.group'],
   agents: 'settings.agents',
   models: ['settings.models', 'settings.providers'],
+  workflows: ['settings.workflows', 'ai.mine.workflows', 'ai.deps'],
   performance: 'settings.performance',
   licenses: 'settings.licenses',
   developer: ['settings.developer', 'settings.report', 'settings.selfCheck'],
@@ -76,10 +80,12 @@ export interface SettingsModalProps {
   onClose: () => void;
   /** Where it opens (General when not given). */
   section?: SettingsSection;
+  /** The project whose own files the sections read (the workflows it imported); none in a bare app window. */
+  projectId?: string;
 }
 
 /** Opens on General each time, or on the section asked for. */
-export function SettingsModal({ open, onClose, section: opening }: SettingsModalProps) {
+export function SettingsModal({ open, onClose, section: opening, projectId }: SettingsModalProps) {
   const t = useT();
   const language = useLanguage();
   const [section, setSection] = React.useState<SettingsSection>('general');
@@ -194,6 +200,7 @@ export function SettingsModal({ open, onClose, section: opening }: SettingsModal
             {showing === 'general' && <GeneralSection onSection={setSection} />}
             {showing === 'agents' && <AgentsSection />}
             {showing === 'models' && <ModelsSection />}
+            {showing === 'workflows' && <WorkflowsSection projectId={projectId} />}
             {showing === 'prompt-assistant' && <PromptAssistantSection />}
             {showing === 'skills' && <SkillsSection />}
             {showing === 'performance' && <PerformanceSection />}
@@ -255,6 +262,7 @@ function GeneralSection({ onSection }: { onSection: (section: SettingsSection) =
           />
         ) : null}
       </SettingsGroup>
+      <CurveColorsGroup />
       <StorageGroup />
       {studioHost?.update?.onState ? <AppAboutGroup onSection={onSection} /> : <AboutGroup onSection={onSection} />}
     </SettingsPage>

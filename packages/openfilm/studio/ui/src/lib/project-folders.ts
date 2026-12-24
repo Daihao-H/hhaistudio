@@ -12,6 +12,8 @@ export type ProjectFolder = { id: string; name: string; createdAt: number; paren
 
 /** What of a project the list sorts, files and searches by. */
 export type ListedProject = {
+  path?: string;
+  missing?: boolean;
   id: string;
   name: string;
   openedAt: number;
@@ -75,7 +77,8 @@ export async function newProjectIn<P extends { id: string }>(
  */
 export function visibleProjects<P extends ListedProject>(
   projects: readonly P[],
-  { query, folderId, sort, titleOf, folders }: {
+  { query, folderId, sort, titleOf, folders, offline = false }: {
+    offline?: boolean;
     query: string;
     folderId: string | null;
     sort: LibrarySort;
@@ -84,12 +87,18 @@ export function visibleProjects<P extends ListedProject>(
     folders: readonly ProjectFolder[];
   },
 ): P[] {
-  const needle = query.trim().toLocaleLowerCase();
+  const normalize = (s: string) => s.normalize('NFC').replaceAll('\\', '/').toLocaleLowerCase();
+  const needle = normalize(query.trim());
   const known = new Set(folders.map((f) => f.id));
   const placed = (p: P) => (p.folderId && known.has(p.folderId) ? p.folderId : null);
   const created = (p: P) => p.createdAt ?? p.openedAt;
   return projects
-    .filter((p) => (needle ? p.name.toLocaleLowerCase().includes(needle) : placed(p) === folderId))
+    .filter((p) => {
+      if (offline && !p.missing) return false;
+      if (!needle) return offline || placed(p) === folderId;
+      return normalize(p.name).includes(needle) || normalize(titleOf(p)).includes(needle)
+        || (!!p.path && normalize(p.path).includes(needle));
+    })
     .sort((a, b) => {
       if (sort === 'recent') return b.openedAt - a.openedAt;
       if (sort === 'oldest') return created(a) - created(b);

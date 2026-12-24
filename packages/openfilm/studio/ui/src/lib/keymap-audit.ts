@@ -6,11 +6,13 @@
  * is the machine-readable list; `keymap-audit.test.ts` checks it against `lib/keymap`'s own tables, so a new tool or
  * placement action cannot be added without a decision for all three schemes.
  *
- * "New actions" here are the ten timeline tools (the six added with the shared tool state machine in M2-4, and
- * select/razor/pen/brush from the 1.0.13 motion line) plus the two source-placement actions of FR-4, and the
- * crossfade display switch. Keyframe editing itself has no scheme-level action: the pen tool's `keyframe` gesture is
- * that action, and KeyframeTrack's ⌫ / ← / → act on the picked frame only while that track has focus (element-scoped,
- * not a global shortcut).
+ * "New actions" here are the timeline tools still on the toolbar (razor / slip / brush / text since 2026-12-21,
+ * when the selection, pen, track-select, ripple, hand and shape buttons were dropped at the user's request) plus the
+ * two source-placement actions of FR-4, and the crossfade display switch. Their keys are kept, so the six retired
+ * actions stay audited under `group: 'retired'`: a custom scheme can still rebind them, they just no longer switch a
+ * tool. Keyframe editing itself has no scheme-level action: the clip's own curve line takes the keyframe gestures, and
+ * KeyframeTrack's ⌫ / ← / → act on the picked frame only while that track has focus (element-scoped, not a global
+ * shortcut).
  *
  * A scheme can cover an action in three ways:
  *   · `own`       — the scheme's own table names its keys (`schemeOwnKeys`);
@@ -29,7 +31,7 @@ export interface SchemeDecision {
 
 export interface KeymapAuditRow {
   id: ActionId;
-  group: 'tool' | 'placement' | 'view';
+  group: 'tool' | 'retired' | 'placement' | 'view';
   /** Where the action came from, so a reader can trace the decision. */
   source: string;
   schemes: Record<BuiltInScheme, SchemeDecision>;
@@ -44,7 +46,7 @@ const inherited = (note: string): SchemeDecision => ({ coverage: 'inherited', no
 export const KEYMAP_AUDIT: readonly KeymapAuditRow[] = [
   /* ── the timeline tools ─────────────────────────────────────────────────── */
   {
-    id: 'select-mode', group: 'tool', source: '1.0.13 motion line (the selection tool)',
+    id: 'select-mode', group: 'retired', source: '1.0.13 motion line (the selection tool)',
     schemes: { openfilm: own(), premiere: own(), fcp: own() },
   },
   {
@@ -52,7 +54,7 @@ export const KEYMAP_AUDIT: readonly KeymapAuditRow[] = [
     schemes: { openfilm: own(), premiere: own(), fcp: own() },
   },
   {
-    id: 'pen-mode', group: 'tool', source: '1.0.13 motion line (the pen tool, the keyframe gesture)',
+    id: 'pen-mode', group: 'retired', source: '1.0.13 motion line (the pen tool, the keyframe gesture)',
     schemes: {
       openfilm: own(),
       premiere: { coverage: 'own', note: "P is Premiere's own Pen key; the main-track magnet keeps Studio's second key ⇧N" },
@@ -68,11 +70,11 @@ export const KEYMAP_AUDIT: readonly KeymapAuditRow[] = [
     },
   },
   {
-    id: 'track-mode', group: 'tool', source: 'M2-4 shared tool state machine (Track Select)',
+    id: 'track-mode', group: 'retired', source: 'M2-4 shared tool state machine (Track Select)',
     schemes: { openfilm: own(), premiere: own(), fcp: own() },
   },
   {
-    id: 'ripple-mode', group: 'tool', source: 'M2-4 shared tool state machine (Ripple Edit)',
+    id: 'ripple-mode', group: 'retired', source: 'M2-4 shared tool state machine (Ripple Edit)',
     schemes: { openfilm: own(), premiere: own(), fcp: own() },
   },
   {
@@ -80,7 +82,7 @@ export const KEYMAP_AUDIT: readonly KeymapAuditRow[] = [
     schemes: { openfilm: own(), premiere: own(), fcp: own() },
   },
   {
-    id: 'hand-mode', group: 'tool', source: 'M2-4 shared tool state machine (Hand)',
+    id: 'hand-mode', group: 'retired', source: 'M2-4 shared tool state machine (Hand)',
     schemes: { openfilm: own(), premiere: own(), fcp: own() },
   },
   {
@@ -88,7 +90,7 @@ export const KEYMAP_AUDIT: readonly KeymapAuditRow[] = [
     schemes: { openfilm: own(), premiere: own(), fcp: own() },
   },
   {
-    id: 'shape-mode', group: 'tool', source: 'M2-4 shared tool state machine (Shape)',
+    id: 'shape-mode', group: 'retired', source: 'M2-4 shared tool state machine (Shape)',
     schemes: { openfilm: own(), premiere: own(), fcp: own() },
   },
   /* ── source placement (FR-4) ────────────────────────────────────────────── */

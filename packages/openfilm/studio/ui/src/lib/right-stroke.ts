@@ -1,18 +1,17 @@
 /**
- * The right button on the timeline's empty space: a short press opens the place's menu, a long press turns into a
- * brush, and a second press inside the double window picks the other brush.
+ * The right button on the timeline's empty space: it is a brush from the first pixel (2026-12-23), and the same press
+ * that does not travel is still an ordinary right click whose menu opens.
  *
  * The two brushes are written here as pure decisions so the timeline can be checked without a browser:
  *
- *   · **delete** — the first press, held still; dragging it over clips deletes them (one edit).
- *   · **mute**   — a second press inside the double window, held the same way; over a sound it mutes or brings it back
- *                  (a toggle), over a picture it hides the track.
+ *   · **delete** — the first press; dragging it over clips deletes them (one edit).
+ *   · **mute**   — a second press inside the double window; over a sound it mutes or brings it back (a toggle), over a
+ *                  picture it hides the track.
  *
- * Nothing is armed by a press alone: the hold has to reach `LONG_PRESS_MS`, so the same button still opens menus.
+ * Nothing waits for a hold any more: the old `LONG_PRESS_MS` gate (450 ms before the brush armed) was what made the
+ * brush feel dead on a normal right click. What a press paints is decided per clip it travels over, so a press that
+ * travels nowhere edits nothing and leaves the menus alone.
  */
-
-/** How long a right press has to stay still before it becomes a brush. */
-export const LONG_PRESS_MS = 450;
 
 /** How soon after a short right press a second one counts as a double press (its own brush). */
 export const DOUBLE_RIGHT_MS = 300;
@@ -29,9 +28,12 @@ export function strokeOf(prevReleaseAt: number | null, now: number): RightStroke
   return gap >= 0 && gap <= DOUBLE_RIGHT_MS ? 'mute' : 'delete';
 }
 
-/** Whether a press held for `heldMs` has become its brush yet. */
-export function strokeArmed(heldMs: number): boolean {
-  return heldMs >= LONG_PRESS_MS;
+/**
+ * Whether a press that has painted `painted` clips owns the release's menu. A brush paints per clip under the pointer,
+ * so a press that painted none was a click: its menu opens as it always did.
+ */
+export function strokeOwnsMenu(painted: number): boolean {
+  return painted > 0;
 }
 
 /**

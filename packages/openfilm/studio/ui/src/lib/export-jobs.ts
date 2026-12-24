@@ -103,6 +103,11 @@ export interface ExportJob {
   error?: string;
   /** Cancel was asked and the export is stopping (still `running` until it has). */
   cancelling?: boolean;
+  paused?: boolean;
+  pausing?: boolean;
+  canPause?: boolean;
+  revision?: number;
+  replacedBy?: string;
   at: number;
   startedAt: number | null;
   finishedAt: number | null;
@@ -163,6 +168,10 @@ export async function cancelExport(projectId: string, jobId: string): Promise<vo
   await call(`${endpoint(projectId)}/${encodeURIComponent(jobId)}`, { method: 'DELETE' });
 }
 
+export async function controlExportQueue(projectId:string, json:{pauseWaiting:boolean}|{retryInterrupted:string[]}|{pauseRender:string}) {
+  return (await call<{exports:ExportJob[]}>(endpoint(projectId),{method:'POST',json})).exports;
+}
+
 /** Show the export's file in the system's file manager. */
 export async function revealExport(projectId: string, jobId: string): Promise<void> {
   await call(`${endpoint(projectId)}/${encodeURIComponent(jobId)}/reveal`, { method: 'POST', json: {} });
@@ -175,6 +184,18 @@ export async function openExport(projectId: string, jobId: string): Promise<void
 
 export function jobIsActive(job: ExportJob): boolean {
   return job.status === 'waiting' || job.status === 'running';
+}
+
+/** Both HTTP and project events report jobs. Never rewind a pause or a finished job. */
+export function mergeExportJobs(previous: readonly ExportJob[], incoming: readonly ExportJob[]): ExportJob[] {
+  const known = new Map(previous.map(j => [j.id, j]));
+  const next = incoming.map(job => {
+    const prior = known.get(job.id);
+    if (prior && ((prior.revision ?? 0) > (job.revision ?? 0) || (jobIsActive(job) && !jobIsActive(prior)))) return prior;
+    return job;
+  });
+  const ids = new Set(next.map(j => j.id));
+  return [...next, ...previous.filter(j => !ids.has(j.id))];
 }
 
 export function basenameOf(path: string): string {

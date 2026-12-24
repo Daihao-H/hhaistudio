@@ -160,6 +160,56 @@ export interface HostSearchAnswer {
   ms?: number;
 }
 
+/** 提示词优化助手的现状：装没装（二进制、权重各在哪儿）、起没起、装到哪一步。 */
+export interface HostPromptState {
+  ok: boolean;
+  platform: string;
+  /** llama-server 的完整路径；没有是 null */
+  server: string | null;
+  /** 权重的完整路径；没有是 null */
+  model: string | null;
+  /** 默认模型的短名（页面上写「约 1.1 GB」时用） */
+  modelId?: string;
+  /** 资产目录（二进制与权重在哪儿；扫描模型总目录认出的那一份就是 `MX\llm`） */
+  folder?: string | null;
+  /** 这份资产从哪来：`library` = 模型库里认出来的（换电脑跟着库走）、`home` = 用户目录自己下的 */
+  source?: 'env' | 'library' | 'home' | string;
+  /** 二进制和权重都在：可以问 */
+  ready: boolean;
+  /** 子进程正跑着（问过一次之后、空闲超时之前是 true） */
+  running: boolean;
+  phase: 'idle' | 'server' | 'model' | 'unpack' | 'done' | 'failed';
+  /** 安装的字节进度（`total` 为 0 时不知道总量） */
+  done: number;
+  total: number;
+  error: string;
+}
+
+/** 没改写成的原因（`''` 是成了）。 */
+export type HostPromptReason = 'empty' | 'not-installed' | 'start-failed' | 'empty-answer' | 'failed' | 'denied' | '';
+
+/** 一次改写：成了给那一条提示词；没成给原因（`detail` 是模型/进程自己的话，出问题时进日志）。 */
+export interface HostPromptAnswer {
+  ok: boolean;
+  text: string;
+  reason: HostPromptReason;
+  detail?: string;
+}
+
+/**
+ * 提示词优化助手（`src/prompt-optimizer.mjs`）：这台电脑上的一个小模型（默认 Qwen3-1.7B），把一句话改写成一条
+ * 更具体、更好用的提示词。没装时先 `install()`（下载 llama.cpp 的 Windows 包 + 权重），进度看 `state()`；
+ * `stop()` 立刻放掉显存（不问它，十分钟后自己也会关）。
+ */
+export interface HostPromptOptimizer {
+  state(): Promise<HostPromptState>;
+  install(): Promise<HostPromptState>;
+  optimize(text: string, tone?: string): Promise<HostPromptAnswer>;
+  /** 先叫醒（对话框一打开就调）：加载在用户打字时完成，第一次改写不用等冷启动 */
+  warm(): Promise<{ ok: boolean; reason?: string }>;
+  stop(): Promise<{ ok: boolean }>;
+}
+
 /**
  * 本机搜索（放大镜改成搜这台电脑）：主进程用随包的 `es.exe`（Everything 的命令行接口）问 Everything 的索引，
  * 只回图片、音频、视频——别的类型不列。没有 es.exe 或 Everything 没在运行时，`reason` 说清是哪一种，
@@ -394,6 +444,13 @@ export interface StudioHost {
   computerSearch?: HostComputerSearch;
 
   /**
+   * 提示词优化助手：这台电脑上跑的一个小模型（默认 Qwen3-1.7B，约 1.1 GB），把用户写的一句话改写成一条更具体、
+   * 更好用的提示词，供生成时用。二进制（llama.cpp）与权重都放在 `~/.hhai-studio/prompt`，没装时由 `install()` 下载，
+   * 进度看 `state()`；模型只在问的时候起来，空闲十分钟自己关。页面背后没有这个程序时是 undefined。
+   */
+  promptOptimizer?: HostPromptOptimizer;
+
+  /**
    * The picture in a window of its own, on a second screen (W2): the main window asks for it (`open`), takes it back
    * (`close`) and hears whether it is open (`status`, `onChange`). While it is, the main window sends where its player is
    * (`playhead`, about ten times a second) and the stage window follows that line, seeking when it drifts more than 80 ms.
@@ -445,6 +502,19 @@ export interface StudioHost {
   folders?: {
     pick: (options?: { title?: string; button?: string; at?: string }) => Promise<string | null>;
     pathOf: (file: File) => string;
+  };
+
+  /**
+   * 工程文档（`.hgc`，apps/desktop/src/hgc.mjs）：保存和另存为都由 app 落盘，Studio 只下命令。
+   * `save` 立刻把磁盘上的工程记一版到工程目录里的 `Project.hgc`（自动保存写的也是这一份，所以保存只是「现在就记一版」）；
+   * `saveAs` 问人存到哪儿，写一份把素材一起带上的便携 `.hgc`（可以整体拷到别的电脑再打开），取消时 `cancelled`。
+   * 两个都不在时（浏览器里直接看 Studio）文件菜单退回原来的做法：保存只说一声，另存为复制整个项目文件夹。
+   */
+  document?: {
+    save: () => Promise<{ ok: boolean; file?: string; revision?: number; error?: string }>;
+    saveAs: (name?: string) => Promise<{ ok: boolean; file?: string; cancelled?: boolean; error?: string }>;
+    /** 打开一个 `.hgc`：便携工程先问工作副本放哪儿，再解出来开成项目；取消时 `cancelled`。 */
+    open?: () => Promise<{ ok: boolean; cancelled?: boolean; error?: string }>;
   };
 }
 

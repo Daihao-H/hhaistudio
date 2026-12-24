@@ -1,6 +1,23 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { mergeWindows, oneScript, piecesOf, timedWords, windowPlan } from './local-asr.mjs';
+import { mergeWindows, oneScript, piecesOf, timedWords, windowPlan, readSpeechWindow } from './local-asr.mjs';
+
+test('speech uses bounded windows, handles short reads past 2 GiB and rejects truncated input',async()=>{
+  const start=2**29+17;
+  let calls=0;
+  const file={async read(buffer,offset,length,position){
+    assert.equal(position,start*4+offset);
+    const bytesRead=Math.min(length,65537);
+    buffer.fill(0,offset,offset+bytesRead);
+    calls++;
+    return {bytesRead};
+  }};
+  const window=await readSpeechWindow(file,start+16000*7200,start);
+  assert.equal(window.length,30*16000);
+  assert.ok(calls>1);
+  assert.equal((await readSpeechWindow(file,start+13,start)).length,13);
+  await assert.rejects(readSpeechWindow({read:async()=>({bytesRead:0})},100,0),/截断/);
+});
 
 test('Chinese is timed character by character, the piece\'s time shared; marks go with the word before them, full-width', () => {
   const { text, words } = timedWords([

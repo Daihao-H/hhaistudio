@@ -390,6 +390,25 @@ export function AiGeneratePanel({ verb, folder, projectId, onAdd, onGenerated }:
     const timer = window.setInterval(() => void tick(), 3000);
     return () => { stopped = true; window.clearInterval(timer); };
   }, [ace]);
+  // Warm only on deliberate typing. Restored form state and hidden tabs stay idle.
+  const [musicEdit, setMusicEdit] = React.useState(0);
+  const consumedEdit = React.useRef(0);
+  React.useEffect(() => {
+    if (musicEdit === consumedEdit.current) return;
+    if (!ace || busy || waking !== null || !aceStatus?.running || aceStatus.readiness !== 'cold') {
+      consumedEdit.current = musicEdit;
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      consumedEdit.current = musicEdit;
+      const field = document.activeElement;
+      if (document.visibilityState !== 'visible' || !document.hasFocus() ||
+          !(field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement) ||
+          !['ai-audio-lyrics','ai-audio-style'].includes(field.id) || !field.value.trim()) return;
+      void api.aceMusicPrepare().catch(() => {});
+    }, 900);
+    return () => window.clearTimeout(timer);
+  }, [musicEdit,ace,busy,waking,aceStatus?.running,aceStatus?.readiness]);
   /* 预热中每半秒走一下表：显示「已等 N 秒」这种真实信息，不编进度条（X11） */
   React.useEffect(() => {
     if (waking === null) return undefined;
@@ -640,7 +659,7 @@ export function AiGeneratePanel({ verb, folder, projectId, onAdd, onGenerated }:
           {vocalMode === 'vocal' ? (
             <>
               <label className={`${LABEL} mt-3`} htmlFor="ai-audio-lyrics">{t('aiAudio.lyrics')}</label>
-              <textarea id="ai-audio-lyrics" rows={2} value={lyrics} onChange={(e) => setLyrics(e.target.value)}
+              <textarea id="ai-audio-lyrics" rows={2} value={lyrics} onChange={(e) => { setLyrics(e.target.value); setMusicEdit(n=>n+1); }}
                 placeholder={t('aiAudio.lyricsHint')} className={`${FIELD} mt-1 min-h-[64px] flex-1 resize-none leading-relaxed`} />
             </>
           ) : null}
@@ -653,7 +672,7 @@ export function AiGeneratePanel({ verb, folder, projectId, onAdd, onGenerated }:
                 onOptimize={() => void optimizeStyle()} onReverse={undoStyle} />
             </span>
           </div>
-          <input id="ai-audio-style" value={style} onChange={(e) => setStyle(e.target.value)}
+          <input id="ai-audio-style" value={style} onChange={(e) => { setStyle(e.target.value); setMusicEdit(n=>n+1); }}
             placeholder={t('aiAudio.styleHint')} className={`${FIELD} mt-1`} />
           <p className={`mt-1 text-[11px] leading-snug ${needsStyle ? 'text-[var(--err)]' : 'text-[var(--text-faint)]'}`}>{t('aiAudio.styleNeeds')}</p>
           {notice ? <p data-ai-style-notice="" className="mt-1 text-[11px] text-[var(--text-muted)]">{notice}</p> : null}

@@ -78,11 +78,16 @@ test('a long mixer command moves its filter graph to a script without changing i
 const CUES = [{ startMs: 0, durMs: 900, text: 'Hello there', speaker: 'Ann' }, { startMs: 800, durMs: 800, text: 'And welcome' }];
 /* the person turned subtitles off in the editor: an export asked to burn them still does */
 const subtitles = async () => ({ cues: CUES, style: { ...parseFilmSubtitleStyle(null), on: false } });
-const until = (exports, id, done) => new Promise((resolve) => {
-  const tick = () => { const job = exports.list('p').find((j) => j.id === id); if (done(job)) resolve(job); else setTimeout(tick, 50); };
+const until = (exports, id, done, projectId='p') => new Promise((resolve,reject) => {
+  const deadline=Date.now()+180000;
+  const tick = () => {
+    const job=exports.list(projectId).find(j=>j.id===id);
+    if (!job || Date.now()>deadline) return reject(Error('Missing or stalled export '+id+' in '+projectId));
+    if (done(job)) resolve(job); else setTimeout(tick,50);
+  };
   tick();
 });
-const ended = (exports, job) => until(exports, job.id, (j) => ['done', 'failed', 'cancelled'].includes(j.status));
+const ended = (exports, job) => until(exports, job.id, (j) => ['done', 'failed', 'cancelled'].includes(j.status),job.project);
 /** Run one export to its end; it has to succeed. */
 async function exported(ask, name, path = root) {
   const exports = createExports({ captions: subtitles });
@@ -781,6 +786,66 @@ test('batch reuse distinguishes nested clip effects and ranges',()=>{
   assert.equal(renderIdentity(a),renderIdentity({...a,label:'b'}));
   assert.notEqual(renderIdentity(a),renderIdentity({...a,fxCss:[{id:'c',css:{filter:'blur(8px)'}}]}));
   assert.notEqual(renderIdentity(a),renderIdentity({...a,range:[1,2]}));
+});
+
+test('manual pause stops the worker, keeps the request and resumes before later tasks',ffmpeg,async()=>{
+  const p=project('Pause'),journal=join(scratch,'pause-journal');
+  const folder=join(scratch,'pause-output');
+  let requested=false;
+  const q=createExports({journal,onChange:job=>{
+    if (!requested && job.phase==='rendering' && job.canPause) {
+      requested=true;
+      queueMicrotask(()=>q.pauseRender(p,job.id));
+    }
+  }});
+  const [video,audio]=q.startAll(p,{folder,jobs:[{kind:'video',fps:24,hardware:false},{kind:'audio',format:'wav'}]});
+  try {
+    assert.throws(()=>q.pauseRender(p,audio.id),ExportError);
+    const paused=await until(q,video.id,j=>j.paused || j.finishedAt);
+    assert.ok(paused.paused && !paused.pausing && !paused.finishedAt,JSON.stringify(paused));
+    assert.deepEqual(paused.outputs,[]);
+    assert.equal(q.list(p.id).find(j=>j.id===audio.id).paused,true);
+    assert.equal(readdirSync(journal).length,2);
+    assert.throws(()=>q.pauseRender(p,video.id),ExportError);
+    q.holdQueue(p,false);
+    const v=await ended(q,video),a=await ended(q,audio);
+    assert.equal(v.status,'done',v.error);
+    assert.equal(a.status,'done',a.error);
+    assert.ok(a.startedAt>=v.finishedAt);
+    assert.deepEqual(readdirSync(journal),[]);
+  } finally { await q.stopAll(); }
+});
+
+test('queue hold is project-local, survives shutdown as interrupted work and requeues in order',ffmpeg,async()=>{
+  const journal=join(scratch,'held-journal'),folder=join(scratch,'held-output');
+  const p=project('Held'),other={...project('Independent'),id:'independent'};
+  const original=createExports({journal});
+  const ask=label=>({kind:'audio',format:'wav',label});
+  const [one,two,three]=original.startAll(p,{folder,jobs:['one','two','three'].map(ask)});
+  original.holdQueue(p,true);
+  const four=original.start(p,ask('four'),{folder});
+  const own=original.start(other,ask('independent'),{folder});
+  assert.equal((await ended(original,one)).status,'done');
+  assert.equal((await ended(original,own)).status,'done');
+  assert.deepEqual(original.list(p.id).filter(j=>j.paused).map(j=>j.id),[four.id,three.id,two.id]);
+  original.cancel(four.id);
+  await original.stopAll();
+  const recovered=createExports({journal});
+  assert.equal(recovered.busy(),false);
+  assert.deepEqual(recovered.list(p.id).map(j=>j.id),[three.id,two.id]);
+  assert.throws(()=>recovered.retryInterrupted(p,[two.id,two.id]),ExportError);
+  assert.throws(()=>recovered.retryInterrupted(p,[two.id,own.id]),ExportError);
+  assert.throws(()=>recovered.retryInterrupted(other,[two.id]),ExportError);
+  assert.equal(recovered.busy(),false);
+  const jobs=recovered.retryInterrupted(p,[three.id,two.id]).filter(j=>j.status!=='cancelled').reverse();
+  assert.deepEqual(jobs.map(j=>j.label),['two','three']);
+  assert.throws(()=>recovered.retryInterrupted(p,[two.id,three.id]),ExportError);
+  recovered.holdQueue(p,true);
+  assert.equal((await ended(recovered,jobs[0])).status,'done');
+  assert.equal(recovered.list(p.id)[0].paused,true);
+  recovered.holdQueue(p,false);
+  assert.equal((await ended(recovered,jobs[1])).status,'done');
+  assert.deepEqual(readdirSync(journal),[]);
 });
 
 test('interrupted exports survive restart, require explicit retry and preserve settings', ffmpeg, async () => {
@@ -1723,11 +1788,11 @@ function fullProject() {
   put('node_modules/x/index.js');
   put('.DS_Store');
   /* footage linked in from elsewhere: the export carries the file itself (links need Developer Mode on Windows:
-     without it the footage is a copy) */
+     without it the footage is a copy — EPERM there, EBADF on some builds, EACCES/ENOTSUP elsewhere) */
   const outside = join(dir, '..', 'shoot.mov');
   writeFileSync(outside, 'footage');
   try { symlinkSync(outside, join(dir, 'assets', 'shoot.mov')); } catch (e) {
-    if (e.code !== 'EPERM') throw e;
+    if (!['EPERM', 'EBADF', 'EACCES', 'ENOTSUP', 'UNKNOWN'].includes(e.code ?? '')) throw e;
     writeFileSync(join(dir, 'assets', 'shoot.mov'), 'footage');
   }
   return dir;

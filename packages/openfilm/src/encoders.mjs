@@ -7,6 +7,20 @@
  */
 import { execFile, spawn } from 'node:child_process';
 import { readdirSync } from 'node:fs';
+import { join, isAbsolute } from 'node:path';
+import { ffmpegPrograms } from './ffmpeg-bin.mjs';
+import { diskFull } from './disk-full.mjs';
+
+/** @type {Map<string,string>} */
+const verified = new Map();
+
+/** Resolve only the exact hardware output that passed the trial. Other jobs keep the bundled runtime.
+ * @param {string[]} args @param {string} primary */
+export function encodingProgram(args, primary) {
+  const i = args.lastIndexOf('-c:v');
+  if (i < 0 || !args[i+1]?.endsWith('_nvenc')) return primary;
+  return verified.get(primary + '\0' + args[i+1]) ?? primary;
+}
 
 /** @typedef {'h264' | 'hevc' | 'prores'} ChipCodec */
 
@@ -19,7 +33,7 @@ let encoderList = null;
  */
 export function encoders() {
   encoderList ??= new Promise((done) => {
-    execFile('ffmpeg', ['-hide_banner', '-encoders'], { maxBuffer: 8 << 20, windowsHide: true }, (error, stdout) => {
+    execFile(ffmpegPrograms().ffmpeg, ['-hide_banner', '-encoders'], { maxBuffer: 8 << 20, windowsHide: true }, (error, stdout) => {
       if (error) encoderList = null;
       done(new Set(error ? [] : [...String(stdout).matchAll(/^ [VAS][.A-Z]{5} (\S+)/gm)].map((m) => m[1])));
     });
@@ -32,7 +46,7 @@ let accelList = null;
 /** The hardware decoders this machine's ffmpeg has (`-hwaccels`), asked again while there is no ffmpeg. @returns {Promise<Set<string>>} */
 function hwaccels() {
   accelList ??= new Promise((done) => {
-    execFile('ffmpeg', ['-hide_banner', '-hwaccels'], { windowsHide: true }, (error, stdout) => {
+    execFile(ffmpegPrograms().ffmpeg, ['-hide_banner', '-hwaccels'], { windowsHide: true }, (error, stdout) => {
       if (error) accelList = null;
       done(new Set(error ? [] : String(stdout).split('\n').slice(1).map((l) => l.trim()).filter(Boolean)));
     });
@@ -118,20 +132,52 @@ const tried = new Map();
  * @param {string} encoder
  */
 function works(encoder) {
-  if (!tried.has(encoder)) {
+  const primary = ffmpegPrograms().ffmpeg;
+  const key = primary + '\0' + encoder;
+  if (!tried.has(key)) {
     const prores = encoder.startsWith('prores_') ? proresOptions(encoder, true) : null;
     const options = prores ? ['-vf', prores.pix, ...prores.video] : ['-vf', 'format=yuv420p', ...hardwareOptions(encoder, 2e6)];
-    tried.set(encoder, new Promise((done) => {
+    tried.set(key, new Promise((done) => {
       /* one that hangs in the chip's driver never sees a SIGTERM, and its answer would never come: killed */
-      execFile('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=640x360:rate=30', '-frames:v', '10',
-        ...options, '-f', 'null', '-'], { timeout: 20_000, killSignal: 'SIGKILL', windowsHide: true }, (error) => done(!error));
+      const args = ['-hide_banner', '-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=640x360:rate=30', '-frames:v', '10',
+        ...options, '-f', 'null', '-'];
+      const limits = { timeout: 20_000, killSignal: /** @type {const} */ ('SIGKILL'), windowsHide: true };
+      execFile(primary, args, limits, (error, stdout, stderr) => {
+        if (!error) return done(true);
+        const base = process.env.ProgramData;
+        if (process.platform !== 'win32' || !encoder.endsWith('_nvenc') ||
+            !/does not support the required nvenc API version/i.test(String(stderr))) return done(false);
+        // Only the app resources and the existing machine-wide install are candidates.
+        const resources=process.resourcesPath;
+        /** @type {string[]} */
+        const alternatives=[];
+        if (resources && isAbsolute(resources))
+          alternatives.push(join(resources,'runtime','nvenc','ffmpeg.exe'));
+        if (base && isAbsolute(base)) alternatives.push(join(base,'chocolatey','bin','ffmpeg.exe'));
+        /** @returns {void} */
+        function trial() {
+          const alternate=alternatives.shift();
+          if (!alternate) return done(false);
+          if (alternate===primary) return trial();
+          execFile(alternate,args,limits,(failed,out,diagnostics)=>{
+            if (failed || String(diagnostics).trim()) return trial();
+            verified.set(key,alternate);
+            done(true);
+          });
+        }
+        trial();
+      });
     }));
   }
-  return /** @type {Promise<boolean>} */ (tried.get(encoder));
+  return /** @type {Promise<boolean>} */ (tried.get(key));
 }
 
 /** A hardware encoder that failed partway: the rest of this launch uses another. @param {string} encoder */
-export const broken = (encoder) => { tried.set(encoder, Promise.resolve(false)); };
+export const broken = (encoder) => {
+  const key = ffmpegPrograms().ffmpeg + '\0' + encoder;
+  verified.delete(key);
+  tried.set(key, Promise.resolve(false));
+};
 
 /**
  * The first hardware encoder for H.264, HEVC or ProRes that works here, or null.
@@ -165,7 +211,7 @@ export function decoderCandidates(platform = process.platform, nodes = platform 
 /** A moment of H.264 (ten frames, raw), for trying decoders on; null when this ffmpeg can't make one. @returns {Promise<Buffer | null>} */
 function sampleH264() {
   return new Promise((done) => {
-    execFile('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=640x360:rate=30', '-frames:v', '10',
+    execFile(ffmpegPrograms().ffmpeg, ['-hide_banner', '-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=640x360:rate=30', '-frames:v', '10',
       '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-f', 'h264', 'pipe:1'], { encoding: 'buffer', maxBuffer: 16 << 20, timeout: 20_000, windowsHide: true },
     (error, stdout) => done(error || !stdout.length ? null : stdout));
   });
@@ -179,7 +225,7 @@ function sampleH264() {
  */
 function decodedMd5(options, sample) {
   return new Promise((done) => {
-    const proc = spawn('ffmpeg', ['-hide_banner', '-loglevel', 'error', ...options, '-f', 'h264', '-i', 'pipe:0', '-pix_fmt', 'yuv420p', '-f', 'md5', '-'],
+    const proc = spawn(ffmpegPrograms().ffmpeg, ['-hide_banner', '-loglevel', 'error', ...options, '-f', 'h264', '-i', 'pipe:0', '-pix_fmt', 'yuv420p', '-f', 'md5', '-'],
       { stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true });
     let out = '';
     proc.stdout.on('data', (d) => { out += d; });
@@ -242,7 +288,7 @@ export async function onTheChip(encoder, make, signal) {
       }
       return made;
     } catch (error) {
-      if (signal?.aborted || i === tries.length - 1) throw error;
+      if (signal?.aborted || diskFull(error) || i === tries.length - 1) throw error;
       failed = e;
     }
   }
@@ -274,7 +320,7 @@ export function h264ColorTags(tags) {
 /** The color tags of a video's first picture stream (none when ffprobe can't say). @param {string} file */
 export function colorTagsOf(file) {
   return new Promise((done) => {
-    execFile('ffprobe', ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=color_primaries,color_transfer,color_space,color_range', '-of', 'json', file],
+    execFile(ffmpegPrograms().ffprobe, ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=color_primaries,color_transfer,color_space,color_range', '-of', 'json', file],
       { windowsHide: true }, (error, stdout) => {
         try { done(error ? {} : JSON.parse(String(stdout)).streams?.[0] ?? {}); } catch { done({}); }
       });

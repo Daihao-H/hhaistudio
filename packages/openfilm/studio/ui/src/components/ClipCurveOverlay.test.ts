@@ -1,6 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { CURVE_EDGE_INSET, curveValueAtY, curveYOfValue } from '../lib/clip-curve.ts';
+import { DEFAULT_CURVE_COLORS } from '../lib/curve-colors.ts';
 
 const source = readFileSync(new URL('./ClipCurveOverlay.tsx', import.meta.url), 'utf8');
 const timeline = readFileSync(new URL('./Timeline.tsx', import.meta.url), 'utf8');
@@ -11,12 +13,28 @@ test('the curve is drawn inside the clip on the clip’s own time and the proper
   assert.match(source, /penSecondsAtFilmMs\(block, clip, channel, block\.startMs \+ x \/ pxPerMs\)/);
   assert.match(source, /channelValueAt\(shown, at, clip\)/);
   assert.match(source, /penFilmMsAtSecond\(block, clip, channel, at\)/);
-  /* opacity 0 at the bottom, 1 at the top; dB uses the channel's own min..max */
-  assert.match(source, /const range = channel\.max - channel\.min \|\| 1;/);
-  /* a view inset at both ends, so a value at the channel's end is not half clipped by the clip's edge */
-  assert.match(source, /const EDGE_INSET = 4;/);
-  assert.match(source, /inset \+ \(1 - \(value - channel\.min\) \/ range\) \* plotSpan/);
-  assert.match(source, /\(y - inset\) \/ plotSpan/);
+  /* a view inset at both ends, so a value at the channel's end is not half clipped by the clip's edge; the reading is
+     the one the timeline's own right-press uses (lib/clip-curve) */
+  assert.match(source, /const EDGE_INSET = CURVE_EDGE_INSET;/);
+  assert.match(source, /const yOfValue = \(value: number\): number => curveYOfValue\(value, plotH, channel\.min, channel\.max\);/);
+  assert.match(source, /const valueAtY = \(y: number\): number => curveValueAtY\(y, plotH, channel\.min, channel\.max\);/);
+});
+
+test('a press y reads the value under it: top is the channel end, bottom its other end, the middle halfway', () => {
+  assert.equal(CURVE_EDGE_INSET, 4);
+  /* opacity 0..1 in a 60 px plot: the inset keeps the ends inside the clip, the middle is the middle */
+  assert.equal(curveValueAtY(0, 60, 0, 1), 1);
+  assert.equal(curveValueAtY(4, 60, 0, 1), 1);
+  assert.equal(curveValueAtY(56, 60, 0, 1), 0);
+  assert.equal(curveValueAtY(60, 60, 0, 1), 0);
+  assert.ok(Math.abs(curveValueAtY(30, 60, 0, 1) - 0.5) < 1e-9, 'halfway down is half the value');
+  /* and back: the drawing of a value is the inverse of that reading */
+  for (const value of [0, 0.2, 0.5, 0.75, 1]) {
+    assert.ok(Math.abs(curveValueAtY(curveYOfValue(value, 60, 0, 1), 60, 0, 1) - value) < 1e-9, `${value} round-trips`);
+  }
+  /* a dB channel reads on its own scale, not 0..1 */
+  assert.equal(curveValueAtY(4, 44, -48, 12), 12);
+  assert.equal(curveValueAtY(40, 44, -48, 12), -48);
 });
 
 test('selection reveals editable points without resizing the track', () => {
@@ -71,28 +89,31 @@ test('interpolation is linear, smooth or a step; per-point bezier handles are no
   assert.match(source, /'timeline\.curve\.easeHold'/);
 });
 
-/* FL's segment knob: between two keyframes there is one control, and dragging it up or down bends that whole segment into
-   a single curve. It is not a pair of bezier handles on the points, and it does not add a keyframe. */
-test('a knob between two keyframes bends that segment into one curve', () => {
+/* 2026-12-21: no dot sits between two keyframes any more. Hovering the line between them shows an up/down arrow, and
+   dragging it bends that whole segment into one curve — the keyframes keep their times and values, nothing is added. */
+test('hovering between two keyframes shows the bend arrow, and dragging bends that segment', () => {
   assert.match(source, /data-clip-curve-bend=\{bend\.index\}/);
+  assert.match(source, /data-clip-curve-bend-hit=""/);
   assert.match(source, /cursor: 'ns-resize'/);
-  assert.match(source, /const bends: \{ index: number; x: number; y: number; fraction: number \}\[\] = \[\];/);
-  /* the knob sits where the line crosses the segment's middle, and it is only there when the curve can be edited */
-  assert.match(source, /const midAt = \(a\.at \+ b\.at\) \/ 2;/);
-  assert.match(source, /if \(editable\) \{\s*for \(let i = 0; i < points\.length - 1; i \+= 1\)/);
+  assert.match(source, /onPointerEnter=\{\(\) => setHoverBend\(bend\.index\)\}/);
+  /* the arrow is drawn only under the pointer, and it is an arrow, not a circle */
+  assert.match(source, /\{hot \? \(/);
+  assert.match(source, /const hot = hoverBend === bend\.index;/);
+  assert.doesNotMatch(source, /cy=\{bend\.y\} r=\{4\}/, 'the old knob circle is gone');
+  /* the zone spans the segment, stopping short of both keyframes' own grab discs */
+  assert.match(source, /const bends: \{ index: number; x: number; y: number; fraction: number; left: number; right: number \}\[\] = \[\];/);
+  assert.match(source, /const fromX = xOfAt\(a\.at\) \+ HIT \+ 2;/);
+  assert.match(source, /const toX = xOfAt\(b\.at\) - HIT - 2;/);
   /* dragging writes one rule on the left point: a bezier where the model has its own, the nearest name for volume/pan */
   assert.match(source, /kind: 'bend'/);
   assert.match(source, /const bend = channel\.kind === 'volume' \|\| channel\.kind === 'pan' \? 'named' : 'bezier';/);
   assert.match(source, /bendPenSegment\(held\.before, held\.index, fraction, bend\)/);
-  /* the keyframes themselves stay where they are */
   assert.match(source, /const fraction = clamp\(held\.fraction - \(point\.y - held\.from\) \/ plotSpan, BEND_MIN \+ 0\.001, BEND_MAX - 0\.001\);/);
 });
 
-/* No clip opens with a curve nobody asked for: the line comes from the clip menu's one property slot (the pen tool, which
-   draws on a line, still offers the clip's own property while it is the tool in hand). */
 test('no curve is drawn until the clip menu asks for one', () => {
-  assert.match(timeline, /const clipCurveKey: ClipCurveKey \| null = !floating \? preferred \?\? \(\(pointed \|\| picked\) \? penDefault : null\) : null;/);
-  assert.match(timeline, /const penDefault: ClipCurveKey \| null = mode === 'pen'/);
+  assert.match(timeline, /const clipCurveKey: ClipCurveKey \| null = !floating \? preferred \?\? null : null;/);
+  assert.doesNotMatch(timeline, /penDefault/);
   assert.doesNotMatch(timeline, /defaultKey/);
   assert.match(timeline, /const shown = prefs\.clipCurveChannels\[clipId\] \?\? null;/);
   assert.doesNotMatch(timeline, /visual \? 'opacity' : audible \? 'gainDb' : null/);
@@ -107,13 +128,12 @@ test('a narrow line accepts plain drags and Ctrl/⌘-clicks in select mode', () 
   assert.match(timeline, /const curveActive = block\.id === curveOwnerId/);
   assert.match(timeline, /block\.id === curveOwnerId/);
   assert.match(timeline, /editable=\{curveEditable\}/);
-  assert.match(timeline, /penTool=\{mode === 'pen'\}/);
+  assert.match(timeline, /penTool=\{false\}/);
   assert.match(timeline, /selected\[selected\.length - 1\]/);
 });
 
 test('the old strip is gone from the timeline and its tests', () => {
   assert.doesNotMatch(timeline, /PenCurveStrip/);
-  assert.doesNotMatch(timeline, /mode === 'pen' \? \(\s*<PenCurveStrip/);
   assert.match(timeline, /import \{ ClipCurveOverlay \}/);
   assert.match(timeline, /<ClipCurveOverlay/);
   assert.doesNotMatch(source, /visibility:\s*hidden/);
@@ -148,11 +168,13 @@ test('the curves reuse the channel model and the pen commit key', () => {
   assert.match(timeline, /clipCurveChannel|penChannelOf/);
 });
 
-/* FL Studio's gestures, as the clip is drawn here: a right press on the line puts a keyframe there, and the clip's own
-   top-left icon opens the clip menu on a *left* press (the right press stays the full clip menu). */
-test('a right press on the line adds a keyframe there (FL Studio’s gesture)', () => {
+/* FL Studio's gestures, as the clip is drawn here: a right press puts a keyframe exactly under the pointer. */
+test('a right press on the clip body adds a keyframe where the pointer is, its value read off the plot', () => {
   assert.match(source, /onContextMenu=\{\(event\) => \{\s*if \(!editable\) return;/);
   assert.match(source, /const next = insertPenPoint\(channel, points, at, valueAtY\(point\.y\), durationSec, clip\);/);
+  /* the timeline's own right press reads the pointer's y, not the value the curve already plays at */
+  assert.match(timeline, /const value = box && box\.height > INFO_H\s*\?\s*curveValueAtY\(e\.clientY - box\.top - INFO_H, box\.height - INFO_H, view\.channel\.min, view\.channel\.max\)/);
+  assert.match(timeline, /const filmMs = snapToFrame\(msAtClientX\(e\.clientX\)\);/);
   /* the point's own disc keeps its menu: it is drawn over the band, so its press is answered first */
   assert.match(source, /onContextMenu=\{\(event\) => \{\s*event\.preventDefault\(\); event\.stopPropagation\(\);\s*setSelected\(index\);/);
 });
@@ -161,7 +183,6 @@ test('the clip icon in the name strip opens the clip menu on a left press', () =
   assert.match(timeline, /data-clip-strip-menu=""/);
   assert.match(timeline, /onClick=\{\(e\) => openStripMenu\(e, block\)\}/);
   assert.match(timeline, /const openStripMenu = React\.useCallback\(\(e: React\.MouseEvent, block: TimelineBlock\)/);
-  /* it is a button of its own inside the info strip, so the clip's own press gestures are untouched */
   assert.match(timeline, /\{block\.clipId && !textRow && !sticker && !laid && width > 26 \? \(\s*<button type="button" data-clip-strip-menu=""/);
 });
 
@@ -177,9 +198,18 @@ test('the strip menu carries automation (volume, pan) and fades, as one edit eac
 test('a pan is a curve like the volume\'s: points and all, no flat-line guard left', () => {
   assert.doesNotMatch(source, /flatPan/, 'the old one-value-for-the-clip guard is gone');
   assert.match(source, /channel\.kind === 'pan' \? \(Math\.abs\(value\) < 0\.005 \? 'C' :/);
-  assert.match(source, /balance: '#e0a6ff'/);
+  /* the colours are the person's now (Settings › General › Curve colours), with these as the shipped ones */
+  assert.equal(DEFAULT_CURVE_COLORS.balance, '#c77dff');
+  assert.match(source, /const colorOf = \(key: string\): string => curveColorOf\(curveColors, key\);/);
   assert.match(timeline, /row\('balance', t\('timeline\.curve\.pan'\)\)/);
-  /* the same right press and Ctrl/⌘ press add a pan point as a volume point now */
   assert.match(source, /onContextMenu=\{\(event\) => \{\s*if \(!editable\) return;\s*event\.preventDefault\(\); event\.stopPropagation\(\);\s*const point = localPoint\(event\);\s*const at = channelAtSnappedX\(point\.x\);\s*const next = insertPenPoint/);
 });
 
+test('a right press on empty track space offers no track organisation (2026-12-21)', () => {
+  /* the lane menu returns its own entries: paste, a caption, a gap — no organiser appended */
+  assert.match(timeline, /if \(captionRow && onAddCaption\) \{[\s\S]*?return entries;\s*\}/);
+  assert.doesNotMatch(timeline, /if \(onOrganizeTracks && hasLanes\) openLaneMenu\(e, null\);/);
+  /* the organiser is still offered on a track's head and on a clip's menu */
+  assert.match(timeline, /return track\.docIndex == null \? entries : withTrackOrganizer\(entries\);/);
+  assert.match(timeline, /id: 'organize-tracks'/);
+});

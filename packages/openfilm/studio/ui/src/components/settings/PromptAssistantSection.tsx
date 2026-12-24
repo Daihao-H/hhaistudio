@@ -38,14 +38,23 @@ import { SettingsSelect } from './SettingsSelect';
 export interface LocalBackend {
   /** 存进 promptAssistant 的那一个 id（与服务端 SERVICES 的键一字不差） */
   id: string;
-  /** 默认地址（地址不进 prefs：这里只说用哪个后端） */
+  /** 默认地址（地址不进 prefs：这里只说用哪个后端）；随库的千问没有地址，留空 */
   address: string;
   /** 它能做的活儿 */
   verbs: ProviderVerb[];
+  /** 能不能看图（反推那一栏）。不写就是能。 */
+  vision?: boolean;
 }
 
-/** 本地三后端：ComfyUI 的 Qwen H3、Ollama、LM Studio。 */
+/**
+ * 本地后端：随 MX 库的本机千问、ComfyUI 的 Qwen H3、Ollama、LM Studio。
+ *
+ * `local-qwen` 是 1.1.26 加的：资产在库里的 `MX\llm`（llama.cpp 的 llama-server + Qwen3-1.7B gguf），
+ * 地址与模型名都不用填 —— 换电脑换盘符、扫一次模型总目录就认出来了。它只有语言权重，
+ * 看图反推做不了，所以 `vision: false`（那一栏的下拉里不出现它）。
+ */
 export const LOCAL_BACKENDS: readonly LocalBackend[] = [
+  { id: 'local-qwen', address: '', verbs: ['image', 'video', 'translate'], vision: false },
   { id: 'comfyui-qwen', address: 'http://127.0.0.1:8188', verbs: ['image', 'video', 'translate'] },
   { id: 'ollama', address: 'http://127.0.0.1:11434', verbs: ['translate'] },
   { id: 'lmstudio', address: 'http://127.0.0.1:1234', verbs: ['translate'] },
@@ -86,11 +95,12 @@ export function visionChoices(services: { id: string; name: string; verbs: Provi
   const connected = services
     .filter((service) => service.verbs.includes('image') || service.verbs.includes('translate'))
     .map((service) => ({ id: service.id, label: service.name }));
-  const local = LOCAL_BACKENDS.map((backend) => ({ id: backend.id, label: backend.id }));
+  const local = LOCAL_BACKENDS.filter((backend) => backend.vision !== false).map((backend) => ({ id: backend.id, label: backend.id }));
   return [...mine, ...connected, ...local];
 }
 
-/** 从 prefs 里读出这一节要的三样（缺的就是没选）。
+/**
+ * 从 prefs 里读出这一节要的三样（缺的就是没选）。
  *  prefs 里那三个槽存的是**字符串**：那个人自己配好的模型/服务的 id（prefs.mjs 的清洗只留 200 字以内的字符串）。 */
 export function assistantPrefs(prefs: { promptAssistant?: { optimize?: string; translate?: string; vision?: string } | null } | null): AssistantConfig {
   const saved = prefs?.promptAssistant ?? null;

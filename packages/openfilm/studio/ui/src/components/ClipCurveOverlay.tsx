@@ -13,10 +13,11 @@
  *   · dragging the line itself (no modifier) moves the whole curve up or down, point count unchanged — on
  *     an idle line that changes the clip's static value — and ⇧-dragging with the pen draws a freehand stroke;
  *   · Alt-click, Delete and the keyframe menu remove a point.
- *   · between two points sits a small knob (a `ns-resize` circle) on the segment's middle: dragging it up or down bends
- *     that whole segment into one curve — the points keep their times and values. The bend is written as one rule on the
- *     left point: a `cubic-bezier` where the model carries a rule of its own (opacity, motion, an effect parameter) and
- *     the nearest named rule where it only names one (volume, pan, whose mix reads `interp` in ffmpeg too).
+ *   · hovering the middle of a segment — anywhere between its two keyframes, on the line — shows a small up/down arrow;
+ *     dragging it bends that whole segment into one curve, the points keeping their times and values. No dot marks the
+ *     middle (2026-12-21): the arrow appears only under the pointer. The bend is written as one rule on the left point: a
+ *     `cubic-bezier` where the model carries a rule of its own (opacity, motion, an effect parameter) and the nearest
+ *     named rule where it only names one (volume, pan, whose mix reads `interp` in ffmpeg too).
  * Interpolation is linear, smooth, a step (`hold`), or the shape a bend gives it. Every change is one commit of one
  * channel, through the same `pen-curve` model the rest of the editor writes; no new document shape.
  */
@@ -27,7 +28,8 @@ import {
   BEND_MAX, BEND_MIN, bendPenSegment, dragPenPoint, insertPenPoint, PEN_CURVE_EASES, penFilmMsAtSecond,
   penSecondsAtFilmMs, penStrokePoints, removePenPoint, setPenEase, shiftPenPoints, type PenCurveEase,
 } from '@/lib/pen-curve';
-import { curveLineVisible, curvePointsVisible, curveSampleXs } from '@/lib/clip-curve';
+import { CURVE_EDGE_INSET, curveLineVisible, curvePointsVisible, curveSampleXs, curveValueAtY, curveYOfValue } from '@/lib/clip-curve';
+import { curveColorOf, useCurveColors } from '@/lib/curve-colors';
 import { snapToFrame, useTimecodeFps } from '@/lib/timecode';
 import type { TimelineBlock } from '@/lib/timeline-layout';
 import { ContextMenu, type ContextMenuEntry } from './ContextMenu';
@@ -36,18 +38,17 @@ import { isTypingTarget } from './typing-target';
 /** How near the line (px) a press has to be to belong to the curve rather than to the clip. */
 const HIT = 8;
 /**
- * How far (px) the plot keeps its top and bottom values off the clip's edges: a value at the channel's end (opacity 100%,
- * speed 200%) sits just inside the clip instead of on the edge, where the SVG would clip half of its line and its point
- * and a press on it would fall through to the clip. A view inset only; the channel's numbers are untouched.
+ * How far (px) the plot keeps its top and bottom values off the clip's edges — the shared reading `curveValueAtY`
+ * uses too, so a right press on the clip body and a drag on this line land on the same value.
  */
-const EDGE_INSET = 4;
+const EDGE_INSET = CURVE_EDGE_INSET;
 /** How often the path is sampled, px. */
 const SAMPLE_PX = 3;
 const POINT_R = 3.5;
 /** How near another point (px) a dragged keyframe has to be to replace it. */
 const POINT_MERGE_PX = 6;
-const COLORS: Record<string, string> = { opacity: '#9fe8ff', gainDb: '#ffd166', balance: '#e0a6ff', [TIME_REMAP_SPEED_KEY]: '#9ae6b4' };
-const colorOf = (key: string): string => COLORS[key] ?? 'var(--accent)';
+/** The hover zone of a segment's bend, px: as wide as the segment allows, this narrow vertically around its middle. */
+const BEND_HIT_H = 16;
 
 type Gesture =
   | { kind: 'draw'; pointerId: number; samples: KeyframePoint[]; moved: boolean }
@@ -104,11 +105,16 @@ export function ClipCurveOverlay({
 }) {
   const t = useT();
   const fps = useTimecodeFps();
+  /* the person's own colours (Settings › General › Curve colours): a change repaints every overlay at once */
+  const curveColors = useCurveColors();
+  const colorOf = (key: string): string => curveColorOf(curveColors, key);
   const [draft, setDraft] = React.useState<KeyframePoint[] | null>(null);
   const [selected, setSelected] = React.useState<number | null>(null);
   const [menu, setMenu] = React.useState<{ x: number; y: number; index: number } | null>(null);
   const [readout,setReadout]=React.useState<{x:number;value:number}|null>(null);
   const [error, setError] = React.useState<string | null>(null);
+  /** The segment whose middle the pointer is on: only then does the bend show its up/down arrow. */
+  const [hoverBend, setHoverBend] = React.useState<number | null>(null);
   const gesture = React.useRef<Gesture | null>(null);
   const cleanup = React.useRef<(() => void) | null>(null);
   const svg = React.useRef<SVGSVGElement | null>(null);
@@ -135,14 +141,8 @@ export function ClipCurveOverlay({
 
   const inset = Math.min(EDGE_INSET, plotH / 4);
   const plotSpan = Math.max(1, plotH - inset * 2);
-  const yOfValue = (value: number): number => {
-    const range = channel.max - channel.min || 1;
-    return clamp(inset + (1 - (value - channel.min) / range) * plotSpan, 0, plotH);
-  };
-  const valueAtY = (y: number): number => {
-    const range = channel.max - channel.min;
-    return channel.min + (1 - clamp((y - inset) / plotSpan, 0, 1)) * range;
-  };
+  const yOfValue = (value: number): number => curveYOfValue(value, plotH, channel.min, channel.max);
+  const valueAtY = (y: number): number => curveValueAtY(y, plotH, channel.min, channel.max);
   const xOfFilmMs = (filmMs: number): number => clamp((filmMs - block.startMs) * pxPerMs, 0, plotW);
   const xOfAt = (at: number): number => xOfFilmMs(penFilmMsAtSecond(block, clip, channel, at));
   const filmMsAtX = (x: number): number => block.startMs + clamp(x, 0, plotW) / pxPerMs;
@@ -376,9 +376,11 @@ export function ClipCurveOverlay({
 
   if (!(pxPerMs > 0) || !(width > 0) || !(height > 0) || !curveLineVisible(trackHeight)) return null;
   const showPoints = (curvePointsVisible(trackHeight) || editable) && !idle;
-  /* the knob of every segment: where the line crosses that segment's middle. Dragged up or down it bends the whole
-     segment into one curve (its two keyframes keep their times and values). A flat segment has nothing to bend. */
-  const bends: { index: number; x: number; y: number; fraction: number }[] = [];
+  /* Every bendable segment: where the line crosses that segment's middle, and the x span its hover zone may take.
+     The zone is invisible until the pointer enters it; then two small arrows (up and down) say the segment can be
+     pulled. Dragging bends the whole segment into one curve; its two keyframes keep their times and values. A flat
+     segment has nothing to bend, so it offers no zone. */
+  const bends: { index: number; x: number; y: number; fraction: number; left: number; right: number }[] = [];
   if (editable) {
     for (let i = 0; i < points.length - 1; i += 1) {
       const a = points[i]!;
@@ -390,7 +392,16 @@ export function ClipCurveOverlay({
       if (!Number.isFinite(value)) continue;
       const x = xOfAt(midAt);
       if (x < 3 || x > plotW - 3) continue;
-      bends.push({ index: i, x, y: yOfValue(value), fraction: (value - a.value) / span });
+      /* the zone starts inside the keyframes' own grab discs and stops short of the next point: a right press on the
+         line between them still adds a point where it is pressed */
+      const fromX = xOfAt(a.at) + HIT + 2;
+      const toX = xOfAt(b.at) - HIT - 2;
+      const left = Math.max(fromX, x - 36);
+      const right = Math.min(toX, x + 36);
+      bends.push({
+        index: i, x, y: yOfValue(value), fraction: (value - a.value) / span,
+        left: right - left >= 8 ? left : x - 6, right: right - left >= 8 ? right : x + 6,
+      });
     }
   }
   const labelOf = (): string => channel.key === 'opacity' ? t('timeline.curve.opacity')
@@ -461,7 +472,7 @@ export function ClipCurveOverlay({
           d={path}
           fill="none"
           stroke={idle ? 'var(--tl-curve-idle)' : colorOf(channel.key)}
-          strokeWidth="1.5"
+          strokeWidth={idle ? 1.5 : 2}
           strokeLinejoin="round"
           vectorEffect="non-scaling-stroke"
           opacity="0.92"
@@ -517,7 +528,7 @@ export function ClipCurveOverlay({
                 x={x-POINT_R} y={y-POINT_R} width={POINT_R*2} height={POINT_R*2} transform={'rotate(45 '+x+' '+y+')'}
                 fill="var(--bg-panel)"
                 stroke={on ? 'var(--text)' : colorOf(channel.key)}
-                strokeWidth="1.5"
+                strokeWidth={on ? 2 : 1.6}
                 vectorEffect="non-scaling-stroke"
                 pointerEvents="none"
               >
@@ -526,22 +537,52 @@ export function ClipCurveOverlay({
             </g>
           );
         }) : null}
-        {showPoints && bends.length ? bends.map((bend) => (
-          <circle
-            key={`bend-${bend.index}`}
-            data-clip-curve-bend={bend.index}
-            cx={bend.x} cy={bend.y} r={4}
-            fill="var(--bg-panel)"
-            stroke={colorOf(channel.key)}
-            strokeWidth="1.25"
-            vectorEffect="non-scaling-stroke"
-            pointerEvents="all"
-            style={{ cursor: 'ns-resize' }}
-            onPointerDown={(event) => startBend(event, bend.index, bend.fraction)}
-          >
-            <title>{t('timeline.curve.bend')}</title>
-          </circle>
-        )) : null}
+        {showPoints && bends.length ? bends.map((bend) => {
+          const hot = hoverBend === bend.index;
+          return (
+            <g key={`bend-${bend.index}`} data-clip-curve-bend={bend.index}>
+              <rect
+                data-clip-curve-bend-hit=""
+                x={bend.left}
+                y={bend.y - BEND_HIT_H / 2}
+                width={Math.max(2, bend.right - bend.left)}
+                height={BEND_HIT_H}
+                fill="transparent"
+                pointerEvents="all"
+                style={{ cursor: 'ns-resize' }}
+                onPointerEnter={() => setHoverBend(bend.index)}
+                onPointerLeave={() => setHoverBend((was) => (was === bend.index ? null : was))}
+                onPointerDown={(event) => startBend(event, bend.index, bend.fraction)}
+                /* right-pressing the zone still adds a keyframe at the pointer: the zone is a hint, not a wall */
+                onContextMenu={(event) => {
+                  if (!editable) return;
+                  event.preventDefault(); event.stopPropagation();
+                  const point = localPoint(event);
+                  const at = channelAtSnappedX(point.x);
+                  const next = insertPenPoint(channel, points, at, valueAtY(point.y), durationSec, clip);
+                  if (!next) return;
+                  setSelected(next.findIndex((each) => Math.abs(each.at - at) < 0.01));
+                  void commit(next);
+                }}
+              >
+                <title>{t('timeline.curve.bend')}</title>
+              </rect>
+              {/* the arrow, only under the pointer: no dot sits on the curve between two keyframes (2026-12-21) */}
+              {hot ? (
+                <g pointerEvents="none">
+                  <path
+                    d={`M${bend.x - 3.5},${bend.y - 5} L${bend.x + 3.5},${bend.y - 5} L${bend.x},${bend.y - 9} Z`}
+                    fill={colorOf(channel.key)}
+                  />
+                  <path
+                    d={`M${bend.x - 3.5},${bend.y + 5} L${bend.x + 3.5},${bend.y + 5} L${bend.x},${bend.y + 9} Z`}
+                    fill={colorOf(channel.key)}
+                  />
+                </g>
+              ) : null}
+            </g>
+          );
+        }) : null}
       </svg>
       {readout && draft && <span role="status" className="pointer-events-none absolute top-0 whitespace-nowrap rounded bg-[var(--bg-raised)] px-1.5 py-0.5 text-[10px] tabular-nums text-[var(--text)] shadow" style={{left:Math.max(0,Math.min(width-106,readout.x+10))}}>
         {labelOf()} · {valueText(readout.value)}

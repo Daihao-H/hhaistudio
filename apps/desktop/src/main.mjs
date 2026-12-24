@@ -14,6 +14,8 @@
 import { BaseWindow, Menu, Notification, WebContentsView, app, clipboard, desktopCapturer, dialog, globalShortcut, ipcMain, nativeImage, nativeTheme, powerMonitor, safeStorage, screen, session, shell } from 'electron';
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname, extname, isAbsolute, join } from 'node:path';
+import { autoVersions } from './hgc-auto.mjs';
+import { openQueue } from './hgc-open.mjs';
 import { fileURLToPath } from 'node:url';
 import { FLAVOR, IDENTITY, PRODUCT_NAME } from './flavor.mjs';
 import { agentEnvironment } from './agent-env.mjs';
@@ -50,6 +52,8 @@ import { registerSkillsIpc } from './skills-ipc.mjs';
 import { createRoster } from './agent-roster.mjs';
 import { createOpenFilmAgent } from './openfilm-agent.mjs';
 import { screenOverlayHtml } from 'hhai-studio/screencast-overlay';
+/* 提示词优化助手：本机的 llama.cpp 子进程（Qwen2.5-1.5B），二进制与权重都放在 ~/.hhai-studio/prompt，按需下载 */
+import { promptInstall, promptOptimize, promptState, promptWarm, stop as promptStop } from 'hhai-studio/prompt-optimizer';
 import { AGENTS, checkAgentProgram, closeEverySession, diagnoseAgent, forgetAgentStatus, listAgents, localAgent, openAgentInstaller, openAgentSignIn, setChosenPaths, signOutAgent } from './agents.mjs';
 import { agentUsage, forgetAgentUsage } from './agent-usage.mjs';
 import { installOpenfilmCommand } from './openfilm-command.mjs';
@@ -121,10 +125,20 @@ const LOGS = join(DATA, 'logs');
 mkdirSync(LOGS, { recursive: true });
 const log = (line) => { try { appendFileSync(join(LOGS, 'studio.log'), line); } catch { /* no log */ } };
 
+const hgcLaunch = openQueue(file=>projectHgc(false,file),error=>log('HGC open: '+String(error)+'\n'));
 if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
-  app.on('second-instance', () => focusWindow());
+  void hgcLaunch.add(process.argv.slice(app.isPackaged?1:2),process.cwd());
+  app.on('open-file',(event,file)=>{
+    if (extname(file).toLowerCase()!=='.hgc') return;
+    event.preventDefault();
+    void hgcLaunch.add([file],process.cwd());
+  });
+  app.on('second-instance', (_event,argv,cwd) => {
+    focusWindow();
+    void hgcLaunch.add(argv.slice(1),cwd);
+  });
   app.whenReady().then(start).catch((error) => {
     console.error(error);
     app.exit(1);
@@ -635,6 +649,9 @@ function tellTabs() {
   saveState();
 }
 
+/** 首页装失败后重试过一次没有（别把窗口留在黑屏上，也别无限重试）。 */
+let homeRetried = false;
+
 function presentation() {
   if (pagePresentation) return pagePresentation;
   const frameOptions = id => ({ readySelector: id === HOME ? '[data-titlebar]' : `[data-project-tab="${id}"], [data-page-ready="error"]` });
@@ -666,7 +683,7 @@ function presentation() {
       return { view: v, ready };
     },
     resume: windows ? undefined : (id, v) => stage(id, v, () => paintPage(v.webContents, frameOptions(id))),
-    present(_id, v) {
+    present(id, v) {
       if (!win) return;
       revealPage(win.contentView, v, views.values());
       if (!windows) v.webContents.setBackgroundThrottling(true);
@@ -674,7 +691,16 @@ function presentation() {
       for (const page of views.values()) if (page !== v && !page.webContents.isDestroyed()) page.webContents.send('desktop:tabs:covered');
     },
     discard: destroyView,
-    onError: (error) => { if (!quitting) log(`page: could not prepare replacement (${String(error.message).replace(/key=[^&\s)]+/g, 'key=…')})\n`); },
+    onError: (error) => {
+      if (quitting) return;
+      log(`page: could not prepare replacement (${String(error.message).replace(/key=[^&\s)]+/g, 'key=…')})\n`);
+      /* 首屏没装起来（Studio 还在忙启动的活儿、或盘慢）：过几秒再要一次，别让窗口一直黑着 */
+      if (!homeRetried) {
+        homeRetried = true;
+        const again = setTimeout(() => { homeRetried = false; if (!quitting) void showPage(HOME); }, 4_000);
+        again.unref?.();
+      }
+    },
   });
 }
 
@@ -687,7 +713,13 @@ function warmHome() {
 /** A ready page replaces the old frame; a cold page is prepared before it covers it. */
 function showPage(id) {
   if (!win || !studio) return Promise.resolve(false);
-  return presentation().show(id).then((shown) => { if (shown && id !== HOME) warmHome(); return shown; });
+  return presentation().show(id).then((shown) => {
+    if (shown && id !== HOME) warmHome();
+    return shown;
+  }, (error) => {
+    /* a page that could not be prepared has already been logged (onError); the window keeps what it has */
+    return false;
+  });
 }
 
 /** Bring a tab to the front. */
@@ -827,6 +859,205 @@ function freeName(folder, name) {
 }
 
 /** File › Open Project…: the folder picked, shown in the window (Studio switches its pages to it). */
+/** @param {boolean} save @param {string} [requested] */
+/* 文件 › 保存 / 另存为（页面菜单栏的 文件 组，2026-12-23）：工程的文档格式就是 .hgc。
+   保存不问人：把磁盘上这一版立刻记进工程目录的 Project.hgc，回报版本号（自动保存写的也是这份文件）。
+   另存为只问一句存到哪儿：写一份自带素材的便携 .hgc —— 单个文件，可以整体拷到别的电脑再打开。 */
+async function currentProjectRoot() {
+  const id = activeProjectId();
+  if (!id) throw Error('请先打开一个工程');
+  const { projects } = await studioApi('/api/projects');
+  const root = projects.find((/** @type {{id:string}} */ p) => p.id === id)?.path;
+  if (!root) throw Error('找不到当前工程的文件夹');
+  if (activeProjectId() !== id) throw Error('当前工程已变化，请重新选择');
+  return /** @type {string} */ (root);
+}
+const reason = (error) => (error instanceof Error ? error.message : String(error));
+
+async function hgcSaveNow() {
+  try {
+    const root = await currentProjectRoot();
+    const { saveHgc } = await import('./hgc.mjs');
+    const saved = await saveHgc(root);
+    return { ok: true, file: saved.file, revision: saved.revision };
+  } catch (error) { return { ok: false, error: reason(error) }; }
+}
+
+async function hgcSaveAs(name) {
+  try {
+    const root = await currentProjectRoot();
+    const asked = String(name || '').replace(/[\\/:*?"<>|]/g, ' ').replace(/\s+/g, ' ').trim() || 'HHAIStudio 工程';
+    const picked = await dialog.showSaveDialog(win, {
+      title: '另存为 HGC 工程（素材一起带上，可单独移动）',
+      defaultPath: join(app.getPath('documents'), asked.endsWith('.hgc') ? asked : asked + '.hgc'),
+      filters: [{ name: 'HGC 工程', extensions: ['hgc'] }],
+      properties: ['showOverwriteConfirmation', 'createDirectory'],
+    });
+    if (picked.canceled || !picked.filePath) return { ok: false, cancelled: true };
+    const file = picked.filePath.toLowerCase().endsWith('.hgc') ? picked.filePath : picked.filePath + '.hgc';
+    const { exportPortable } = await import('./hgc.mjs');
+    return { ok: true, file: await exportPortable(root, dirname(file), file) };
+  } catch (error) { return { ok: false, error: reason(error) }; }
+}
+
+async function projectHgc(save,requested) {
+  if (!studio || !win) return;
+  try {
+    const { saveHgc, inspectHgc, revisionsHgc, restoreHgc, indexHgcMedia, compareHgc } = await import('./hgc.mjs');
+    if (save) {
+      const id = activeProjectId();
+      if (!id) throw Error('请先打开一个工程');
+      const { projects } = await studioApi('/api/projects');
+      const root = projects.find((/** @type {{id:string}} */ p) => p.id === id)?.path;
+      if (!root || activeProjectId() !== id) throw Error('当前工程已变化，请重新选择');
+      const confirm = await dialog.showMessageBox(win, {
+        message: '保存当前已写入磁盘的剪辑快照？',
+        detail: root + '\n包含时间线、设置、字幕样式、标记、混音、多机位、画布与工程预设。自动保存每 30 秒合并连续编辑，保留最近 30 个自动版本及所有手动版本。普通快照不嵌入媒体。分享前请检查画布笔记、提示词和预设。',
+        buttons: ['保存快照', '收集素材并另存…', '导出便携 .hgc…', '取消'], cancelId: 3,
+        checkboxLabel:'保存快照时记录素材指纹，方便找回改名文件（读取完整素材）',
+      });
+      if (confirm.response === 2) {
+        const target = await dialog.showOpenDialog(win, {
+          title: '保存便携工程（包含时间线、画布历史版本和多机位引用的本地媒体）',
+          properties: ['openDirectory','createDirectory'],
+        });
+        if (target.canceled || !target.filePaths[0] || activeProjectId() !== id) return;
+        const {portableJob} = await import('./hgc-portable.mjs');
+        const path = await portableJob('export',root,target.filePaths[0]);
+        await dialog.showMessageBox(win,{message:'便携工程已保存，可单独移动此文件',detail:path});
+        return;
+      }
+      if (confirm.response === 1) {
+        const target = await dialog.showOpenDialog(win, {
+          title: '选择存放副本的位置（包含整个 assets 目录和可识别的本地引用素材）',
+          properties: ['openDirectory', 'createDirectory'],
+        });
+        if (target.canceled || !target.filePaths[0] || activeProjectId() !== id) return;
+        const saved = await saveHgc(root);
+        const row = (await revisionsHgc(saved.file)).find(r => r.id === saved.revision);
+        if (!row) throw Error('无法定位已保存版本');
+        const report = { unresolved: [], structured: false };
+        const copy = await restoreHgc(saved.file, Number(row.id), String(row.digest), report, target.filePaths[0]);
+        await dialog.showMessageBox(win, {
+          message: report.unresolved.length ? '副本已保存，部分素材需手动核对' : '已另存工程和素材，请整体移动文件夹',
+          detail: [copy, ...report.unresolved].join('\n'),
+        });
+        return;
+      }
+      if (confirm.response !== 0 || activeProjectId() !== id) return;
+      const result = await saveHgc(root);
+      let detail=result.file;
+      if (confirm.checkboxChecked) {
+        const index=await indexHgcMedia(result);
+        detail+='\n已记录 '+index.count+' 个素材指纹，未记录 '+index.missing.length+' 项。';
+      }
+      await dialog.showMessageBox(win, { message: '已保存快照 v' + String(result.revision), detail });
+      return;
+    }
+    const file = requested ?? (await dialog.showOpenDialog(win, { properties: ['openFile'], filters: [{ name: 'HGC', extensions: ['hgc'] }] })).filePaths[0];
+    if (!file) return;
+    const info = await inspectHgc(file).catch(() => null);
+    if (info?.portable) {
+      const target = await dialog.showOpenDialog(win, {
+        title:info.linkedMedia ? '请选择工作副本位置，仅打开可信来源的便携工程' : '旧版便携工程仅收集时间线媒体，请核对画布和多机位素材',
+        properties:['openDirectory','createDirectory'],
+      });
+      if (target.canceled || !target.filePaths[0]) return;
+      const {portableJob} = await import('./hgc-portable.mjs');
+      const path = await portableJob('open',file,target.filePaths[0]);
+      const opened = await studioApi('/api/open','POST',{path,fallback:0});
+      if (opened.project?.id) openInTabs('/projects/'+encodeURIComponent(opened.project.id));
+      focusWindow();
+      return;
+    }
+    if (!info || info.changed || (!requested && Number(info.revision) > 1)) {
+      const answer = info?.missingTimeline ? {response:1} : await dialog.showMessageBox(win, {
+        message: !info ? '当前快照无法验证' : info.changed ? '目录内容与快照不一致' : '打开工程或恢复历史版本',
+        detail: info?.recovery
+          ? '与快照 v'+info.revision+' 不同的内容：'+info.changes.join('、')+'。\n“保留两版并打开”会固定此快照，将磁盘上的编辑另存为新版本，然后打开当前工程。'
+          : '恢复会创建独立副本，原工程保持不变。',
+        buttons: ['取消', '查看历史版本', ...(info ? [info.recovery ? '保留两版并打开' : '打开当前工程'] : [])], cancelId: 0,
+        defaultId: info && !info.changed ? 2 : 0,
+      });
+      if (answer.response === 0) return;
+      if (answer.response === 2 && info?.recovery)
+        await saveHgc(info.root,false,false,{recovery:info.recovery});
+      if (answer.response === 1) {
+        let offset = 0;
+        for (;;) {
+          const rows = await revisionsHgc(file, offset);
+          if (!rows.length) throw Error('未找到可恢复版本');
+          const page = rows.slice(0, 5);
+          const buttons = ['取消', ...page.map(r => 'v' + String(r.id) + '  ' + new Date(String(r.at)).toLocaleString())];
+          const older = rows.length > 5 ? buttons.push('更早版本') - 1 : -1;
+          const newer = offset ? buttons.push('更新版本') - 1 : -1;
+          const choice = await dialog.showMessageBox(win, {message:info?.missingTimeline ? '工作时间线缺失，请选择要恢复的版本' : '选择恢复版本', buttons, cancelId:0});
+          if (!choice.response) return;
+          if (choice.response === older) { offset += 5; continue; }
+          if (choice.response === newer) { offset -= 5; continue; }
+          const revision = page[choice.response - 1];
+          const comparison=info && revision.id!==info.revision
+            ? await compareHgc(file,Number(revision.id),String(revision.digest)).catch(()=>null) : null;
+          const summary=comparison ? '与最新快照 v'+comparison.base.id+' 比较，'+
+            (comparison.changes.join('、') || '工程内容相同')+'。\n' : '';
+          const confirm = await dialog.showMessageBox(win, {
+            message: '将版本 v' + String(revision.id) + ' 恢复为副本？',
+            detail: summary+'只恢复可信来源的工程。默认复制当前 assets 及引用的本地媒体。选择其他素材目录后，已记录指纹的素材可按内容找回改名文件，其余按原相对路径匹配，请核对同名文件。',
+            ...(info ? {checkboxLabel:'从其他目录找回引用素材', checkboxChecked:false} : {}),
+            buttons: ['取消', '在原目录旁恢复', '选择其他位置…',...(comparison?.choices.length ? ['局部恢复…'] : [])], cancelId:0,
+          });
+          let partial;
+          if (confirm.response===3 && comparison) {
+            const pick=await dialog.showMessageBox(win,{
+              message:'从 v'+revision.id+' 取回哪项内容？',
+              detail:'以快照 v'+comparison.base.id+' 创建新副本，仅替换所选项目。未保存的编辑不会带入。请核对标记位置与当前时间线是否匹配。',
+              buttons:['取消',...comparison.choices.map(item=>item.label)],cancelId:0,
+            });
+            if (!pick.response) return;
+            partial={base:comparison.base,name:comparison.choices[pick.response-1].name};
+          }
+          let destination;
+          if (confirm.response === 2 || partial) {
+            const target = await dialog.showOpenDialog(win, {
+              title:'在原工程目录以外选择恢复位置', properties:['openDirectory','createDirectory'],
+            });
+            if (target.canceled || !target.filePaths[0]) return;
+            destination = target.filePaths[0];
+          } else if (confirm.response !== 1) return;
+          let mediaRoot;
+          if (confirm.checkboxChecked) {
+            const media = await dialog.showOpenDialog(win, {
+              title:'选择包含原素材目录结构的工程根目录', properties:['openDirectory'],
+            });
+            if (media.canceled || !media.filePaths[0]) return;
+            mediaRoot = media.filePaths[0];
+          }
+          const report = { unresolved: [], structured: false };
+          const root = await restoreHgc(file, Number(revision.id), String(revision.digest), report, destination, mediaRoot,partial);
+          const missing = report.unresolved;
+          const done = await dialog.showMessageBox(win, {
+            message: missing.length ? '副本已创建，请核对素材' : '副本已校验',
+            detail: [root,...missing.slice(0,8),...(missing.length>8 ? ['还有 '+(missing.length-8)+' 项'] : [])].join('\n'),
+            buttons:['关闭','打开副本'], cancelId:0,
+          });
+          if (done.response === 1) {
+            const opened = await studioApi('/api/open', 'POST', { path: root, fallback: 0 });
+            if (opened.project?.id) openInTabs('/projects/'+encodeURIComponent(opened.project.id));
+            focusWindow();
+          }
+          return;
+        }
+      }
+    }
+    if (!info) return;
+    const opened = await studioApi('/api/open', 'POST', { path: info.root, fallback: 0 });
+    if (opened.project?.id) openInTabs('/projects/'+encodeURIComponent(opened.project.id));
+    focusWindow();
+  } catch (e) {
+    await dialog.showMessageBox(win, { type: 'warning', message: 'HGC 操作未完成', detail: e instanceof Error ? e.message : String(e) });
+  }
+}
+
 async function openProjectFolder() {
   const folder = await pickFolder();
   if (!folder || !studio) return;
@@ -962,6 +1193,7 @@ async function runStudio(env) {
       else broadcast('desktop:studio-browser', message);
     },
     onExit: (code) => {
+      void hgcLaunch.ready(false);
       if (quitting) return;
       /* stopping again and again at once: started again later each time (studio-restart.mjs) */
       restartWait = restartDelay(restartWait, Date.now() - startedAt);
@@ -972,13 +1204,14 @@ async function runStudio(env) {
   /* a Studio started again hears where the agents are working */
   tellWorking(localAgents?.working() ?? []);
   /* the first time, the tabs; a Studio started again: each page stays where it was */
-  if (!tabs) { await openTabs(); return; }
+  if (!tabs) { await openTabs(); void hgcLaunch.ready(true); return; }
   for (const [id, v] of views) {
     const at = v.webContents.getURL();
     await v.webContents.loadURL(pageAddress(tabs.get(id), at.startsWith('http') ? new URL(at).pathname : null));
   }
   /* the stage window too: its page came from the Studio that stopped */
   if (stage && !stage.view.webContents.isDestroyed()) await stage.view.webContents.loadURL(stageAddress(stage.projectId));
+  void hgcLaunch.ready(true);
 }
 
 /**
@@ -989,8 +1222,11 @@ async function runStudio(env) {
  */
 function builtInLibraryEnv() {
   if (!app.isPackaged) return {};
-  const at = join(process.resourcesPath, 'app.asar.unpacked', 'node_modules', 'openfilm', 'library');
-  return existsSync(join(at, 'index.json')) ? { OPENFILM_BUILT_IN_LIBRARY: at } : {};
+  for (const name of ['hhai-studio','openfilm']) {
+    const at = join(process.resourcesPath, 'app.asar.unpacked', 'node_modules', name, 'library');
+    if (existsSync(join(at, 'index.json'))) return { OPENFILM_BUILT_IN_LIBRARY: at };
+  }
+  return {};
 }
 
 async function start() {
@@ -1595,6 +1831,17 @@ async function start() {
   ipcMain.handle('desktop:search:setup', (event, request) => (fromPage(event)
     ? searchSetup(request?.action)
     : { ok: false, action: request?.action }));
+  /* 提示词优化助手（src/prompt-optimizer.mjs）：本机的 llama.cpp 子进程 + Qwen2.5-1.5B，只改写提示词，问的东西不出机器 */
+  ipcMain.handle('desktop:prompt:state', (event) => (fromPage(event)
+    ? promptState()
+    : { ok: false, platform: process.platform, server: null, model: null, ready: false, running: false, phase: 'idle', done: 0, total: 0, error: '' }));
+  ipcMain.handle('desktop:prompt:install', (event) => (fromPage(event) ? promptInstall() : { ok: false, phase: 'failed', error: 'denied' }));
+  ipcMain.handle('desktop:prompt:optimize', (event, request) => (fromPage(event)
+    ? promptOptimize({ text: String(request?.text ?? ''), tone: String(request?.tone ?? '') })
+    : { ok: false, text: '', reason: 'denied' }));
+  ipcMain.handle('desktop:prompt:stop', (event) => (fromPage(event) ? promptStop() : { ok: false }));
+  /* 对话框一开就把它叫醒：用户还在打字时模型已经在显卡里，第一次改写不用等冷启动 */
+  ipcMain.handle('desktop:prompt:warm', (event) => (fromPage(event) ? promptWarm() : { ok: false, reason: 'denied' }));
   ipcMain.handle('desktop:record:shot', (event, displayId) => (fromPage(event)
     ? recordScreenShot(displayId)
     : { ok: false, reason: 'notFound' }));
@@ -1921,6 +2168,19 @@ async function start() {
   tabHandle('desktop:tabs:open', (_self, { to }) => { openInTabs(to); return { ok: true }; });
   /* a tab left behind long enough lets its page go; it comes back when shown */
   setInterval(() => { for (const id of tabs?.idle(IDLE_PAGE_MS) ?? []) dropView(id); }, 60_000).unref?.();
+  const captureVersions = autoVersions();
+  let checkingHgc = false;
+  setInterval(async () => {
+    if (checkingHgc || quitting || !studio || !tabs) return;
+    checkingHgc = true;
+    try {
+      const ids = new Set(tabs.list().map(tab => tab.projectId).filter(Boolean));
+      if (!ids.size) return;
+      const {projects} = await studioApi('/api/projects');
+      if (!quitting) await captureVersions(projects.filter(p => ids.has(p.id) && !p.missing && tabs?.byProject(p.id)).map(p=>p.path));
+    } catch (e) { log('HGC auto-save: ' + String(e) + '\n'); }
+    finally { checkingHgc = false; }
+  }, 30_000).unref();
 
   /* the agents: Studio's home and library go with them, so the `openfilm` they run finds this window's Studio */
   /* the person's own skills: Skills/ beside this app's projects (~/.hhai-studio/Skills), as its `openfilm` finds them */
@@ -2050,6 +2310,14 @@ async function start() {
   agentHandle('desktop:agents:own-model-remove', ({ id }) => { roster.removeOwnModel(String(id)); return { ok: true }; });
   ipcMain.handle('desktop:reveal', (event, path) => { if (fromPage(event) && typeof path === 'string' && path) shell.showItemInFolder(path); });
   ipcMain.handle('desktop:pick-folder', (event, options) => (fromPage(event) ? pickFolder(options) : null));
+  /* 文件 › 保存 / 另存为（页面菜单栏）：工程的文档格式是 .hgc，落盘都在主进程里做 */
+  ipcMain.handle('desktop:hgc:save', (event) => (fromPage(event) ? hgcSaveNow() : { ok: false, error: 'denied' }));
+  ipcMain.handle('desktop:hgc:save-as', (event, payload) => (fromPage(event) ? hgcSaveAs(payload?.name) : { ok: false, error: 'denied' }));
+  /* 打开 .hgc：和原生菜单的「打开 HGC 工程…」同一条路（便携工程先选工作副本的位置再解出来） */
+  ipcMain.handle('desktop:hgc:open', async (event) => {
+    if (!fromPage(event)) return { ok: false, error: 'denied' };
+    try { await projectHgc(false); return { ok: true }; } catch (error) { return { ok: false, error: reason(error) }; }
+  });
   /* 把库里的真实文件拖到资源管理器 / 别的软件：renderer 在 dragstart 里发来绝对路径，这里落成系统的文件拖放。
      Windows 只认第一个文件（Electron 的多文件 `files` 仅 macOS），多选时由页面改走「导出到文件夹」。 */
   ipcMain.on('desktop:start-drag', (event, carried) => {
@@ -2116,6 +2384,7 @@ async function start() {
       packaged: app.isPackaged,
       toggleChat: () => activeView()?.webContents.send('desktop:toggle-chat'),
       openProject: () => void openProjectFolder(),
+      hgc: (save) => void projectHgc(save),
       openSettings: () => { focusWindow(); activeView()?.webContents.send('desktop:open-settings'); },
       /* 菜单的「检查更新…」：先把设置打开在关于页（那里有版本、进度和重启），再真去查一次 */
       checkUpdates: () => {
@@ -2166,7 +2435,7 @@ async function start() {
 
 /* a terminal's Ctrl-C, or the launcher passing one on: quit the way the menu does, so Studio writes its history */
 process.on('SIGINT', () => app.quit());
-app.on('before-quit', () => { globalShortcut.unregisterAll(); runtimeManager?.dispose(); });
+app.on('before-quit', () => { globalShortcut.unregisterAll(); runtimeManager?.dispose(); promptStop(); });
 process.on('SIGTERM', () => app.quit());
 app.on('activate', () => focusWindow());
 app.on('window-all-closed', () => app.quit());

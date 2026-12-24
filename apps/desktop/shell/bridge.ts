@@ -26,6 +26,8 @@ interface Native {
   pathForFile(file: File): string;
   revealPath(path: string): Promise<void>;
   pickFolder(options?: { title?: string; button?: string; at?: string }): Promise<string | null>;
+  /* 工程文档 .hgc（src/hgc.mjs）：保存记一版 Project.hgc，另存为写一份自带素材的便携文件 */
+  document: NonNullable<StudioHost['document']>;
   capture(rect: { x: number; y: number; width: number; height: number }): Promise<string | null>;
   agents: NonNullable<StudioHost['agents']>;
   /* the window's tabs (src/tabs.mjs) */
@@ -38,6 +40,8 @@ interface Native {
   record: HostScreenRecording;
   /* 本机搜索（src/computer-search.mjs）：放大镜问 es.exe（Everything 的命令行），只回图片 / 音频 / 视频 */
   search: HostComputerSearch;
+  /* 提示词优化助手（src/prompt-optimizer.mjs）：本机的模型把一句话改写成更好的提示词 */
+  prompt: NonNullable<StudioHost['promptOptimizer']>;
   /* 更新（src/updates.mjs）：设置 → 关于 的检查与顶栏的重启；主进程推状态，页面只读 */
   update: {
     state(): Promise<HostUpdateState>;
@@ -374,6 +378,8 @@ export const host: StudioHost = {
   developer,
   notifications,
   folders: { pick: native.pickFolder, pathOf: native.pathForFile },
+  /* 工程文档 .hgc：文件菜单的「保存」「另存为」走这里，由主进程落盘 */
+  document: native.document,
   ...(stageScope ? {} : { tabs: native.tabs }),
   /* the picture in a window of its own (W2) */
   stageWindow: native.stage,
@@ -383,6 +389,8 @@ export const host: StudioHost = {
   screenRecording: native.record,
   /* 本机搜索（放大镜改成搜这台电脑）：主进程问 es.exe（Everything 的命令行），只回图片 / 音频 / 视频 */
   computerSearch: native.search,
+  /* 提示词优化助手（src/prompt-optimizer.mjs → preload 的 prompt）：本机的 llama.cpp + Qwen3-1.7B，只改写提示词 */
+  promptOptimizer: native.prompt,
   /* 更新（src/updates.mjs）：状态只有一份，来自主进程；顶栏只要「下好了 / 正在装」两种 */
   update: {
     onState: (listener) => native.update.onState(listener),

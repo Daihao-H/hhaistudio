@@ -128,7 +128,7 @@ export async function publishRelease(how, io = {}) {
   }
   log(`发布 ${repo} ${tag}（${basename(how.exe)}，${version}）`);
   if (how.dryRun) {
-    log(`[dry-run] 会传：${basename(how.exe)} + latest.yml${how.draft ? '（草稿）' : ''}`);
+    log(`[dry-run] 会传：${basename(how.exe)} + ${existsSync(join(dirname(how.exe), 'update.json')) ? 'update.json' : 'latest.yml'}${how.draft ? '（草稿）' : ''}`);
     return { dryRun: true, tag, repo, version };
   }
   const { api, upload } = client(io.token ?? githubToken(), repo);
@@ -153,12 +153,20 @@ export async function publishRelease(how, io = {}) {
     log(`release ${tag} 已存在，往里补文件`);
   }
   await upload(release.id, how.exe);
-  await upload(release.id, ymlPath);
+  /* 国内主源是 COS（scripts/publish-cos.mjs 已经把安装包与 latest.yml 传过去）：GitHub 这一页只放安装包与
+     「指针」update.json（url 是 COS 绝对地址）。不附 latest.yml —— 附了，客户端按相对地址就从被墙的 GitHub CDN
+     下 910 MB；不附，更新器读不到 yml 会退到 update.json（src/updates.mjs 认它），包仍从 COS 走。 */
+  const jsonPath = join(dirname(how.exe), 'update.json');
+  const pointer = existsSync(jsonPath);
+  if (pointer) await upload(release.id, jsonPath);
+  else await upload(release.id, ymlPath);
   /* 回读：更新器读的就是这个地址，读得到才算发成了 */
-  const probe = `https://github.com/${repo}/releases/latest/download/latest.yml`;
+  const probe = `https://github.com/${repo}/releases/latest/download/${pointer ? 'update.json' : 'latest.yml'}`;
   const back = await fetch(probe, { cache: 'no-store' });
   const text = await back.text();
-  const said = /^version:\s*(\S+)/m.exec(text)?.[1] ?? '';
+  const said = pointer
+    ? (JSON.parse(text || '{}')?.version ?? '')
+    : (/^version:\s*(\S+)/m.exec(text)?.[1] ?? '');
   log(`${probe} → HTTP ${back.status} version ${said || '(没读出版本)'}`);
   if (said !== version) log(`注意：latest 现在还指向 ${said || '未知'}，草稿或缓存可能让它晚一步；装了新版的人不受影响`);
   return { tag, repo, version, releaseId: release.id, latest: said };

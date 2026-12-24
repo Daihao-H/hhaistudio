@@ -31,6 +31,7 @@ import {
   planSwap,
   planSwapGroups,
   planTimeRemap,
+  putDownMode,
   slowestSpeed,
   planUnlink,
   ridesOn,
@@ -651,6 +652,22 @@ test('clips put down together each stay on the track they are over, taken or fre
   const m = model([['v', 0, 2, { link: 'v' }], ['x', 5, 9]], [['s', 0, 2, { link: 'v' }], ['y', 10, 12]]);
   const plan = planMove(m, { ids: ['v', 's'], deltaMs: 4000, pointerMs: 5000, mode: 'place' })!;
   assert.deepEqual(after(m, plan), [[['v', 4, 6], ['x', 5, 9]], [['s', 4, 6], ['y', 10, 12]]]);
+});
+
+test('a cross-track landing on taken time overwrites it: no stack, no crossfade (the fade is a same-track thing)', () => {
+  /* b dragged from the second track up onto a's time: it stays on the track it was dropped on, a's covered part goes */
+  const m = model([['a', 0, 4]], [['b', 5, 9]]);
+  assert.equal(putDownMode('move', true, true), 'overwrite');
+  const plan = planMove(m, { ids: ['b'], deltaMs: -3000, pointerMs: 7000, to: new Map([['b', 0]]), mode: putDownMode('move', true, true) })!;
+  assert.deepEqual(after(m, plan), [[['a', 0, 2], ['b', 2, 6]]]);
+  /* the landed clip carries no fade: nothing stacked under it to fade against */
+  const film = plan.ops.length ? applyOps(filmOf(m) as never, plan.ops as never) as unknown as FilmValue : filmOf(m);
+  assert.equal(film.tracks[0].clips.find((c) => c.id === 'b')?.fade, undefined);
+  /* the same-track landing over taken time still stacks and fades; free time, a copy's own track and an insert as before */
+  assert.equal(putDownMode('move', false, true), 'place');
+  assert.equal(putDownMode('move', true, false), 'place');
+  assert.equal(putDownMode('stay', true, true), 'place');
+  assert.equal(putDownMode('insert', true, true), 'place');
 });
 
 test('⇧ overlapping: a clip put down over its neighbor stays on its track, nothing cut, a hard fade written', () => {

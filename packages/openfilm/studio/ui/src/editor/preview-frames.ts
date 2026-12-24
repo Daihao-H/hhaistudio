@@ -59,17 +59,25 @@ export function pageScaleFor(k: number, dpr: number, most = dpr, resolution = 1)
 
 /** How long a load held behind the picture waits, nothing under way, to say it drew the latest film, ms: then shown. */
 export const HELD_DRAWN_MAX_MS = 3000;
+/**
+ * How long a load held behind the picture waits at all, whatever is under way, ms: then it is shown (or made again at the
+ * scale needed). Something under way that never ends — a zoom left half drawn, a film that stopped answering — must not
+ * keep the picture on the frame before it for as long as the project is open.
+ */
+export const HELD_ANY_MAX_MS = 4000;
 
 /**
  * What becomes of a load held behind the picture (editor/Preview): it waits while something is under way on the stage
  * (`busy`), while it has not drawn the latest film sent to it (`sent` and `drawn`: those updates' seqs; for at most
  * HELD_DRAWN_MAX_MS of `waited`, the time since nothing was under way, should it never say) or a zoom is not drawn for
  * yet (`zoomPending`); then it is shown, or, made at another scale than the one needed now, another load is made
- * instead of showing it first. Let go when another load already took its place (`there` false).
+ * instead of showing it first. `heldFor` (the time it has been held at all) ends every wait at HELD_ANY_MAX_MS. Let go
+ * when another load already took its place (`there` false).
  */
-export function heldNext(h: { there: boolean; busy: boolean; sent: number; drawn: number; waited: number; zoomPending: boolean; scale: number | null | undefined; needed: number | null }): 'wait' | 'show' | 'load' | 'drop' {
+export function heldNext(h: { there: boolean; busy: boolean; sent: number; drawn: number; waited: number; heldFor?: number; zoomPending: boolean; scale: number | null | undefined; needed: number | null }): 'wait' | 'show' | 'load' | 'drop' {
   if (!h.there) return 'drop';
-  if (h.busy || h.zoomPending || (h.sent > h.drawn && h.waited < HELD_DRAWN_MAX_MS)) return 'wait';
+  const overdue = (h.heldFor ?? 0) >= HELD_ANY_MAX_MS;
+  if (!overdue && (h.busy || h.zoomPending || (h.sent > h.drawn && h.waited < HELD_DRAWN_MAX_MS))) return 'wait';
   return h.scale !== h.needed ? 'load' : 'show';
 }
 

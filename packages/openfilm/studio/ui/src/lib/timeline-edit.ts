@@ -1131,6 +1131,16 @@ export interface MoveSpec extends Partial<Switches> {
 }
 
 /**
+ * How a put-down lands, by the track it lands on. A clip let go on **another** track over time already taken there is an
+ * overwrite: it keeps the track it was dropped on and takes that time off it. It never stacks into a crossfade — the
+ * automatic crossfade is two clips of one track's business, put there by hand (a same-track landing over taken time
+ * still stacks and fades, and ⇧ still makes a hard stack). Everything else puts down as it always did.
+ */
+export function putDownMode(action: 'move' | 'insert' | 'stay' | 'refuse' | string, across: boolean, taken: boolean): MoveMode {
+  return action === 'move' && across && taken ? 'overwrite' : 'place';
+}
+
+/**
  * Clips moved. Place: They land where they were let go, on the track they are over — where that time is taken they lie over it (a stack on
  * one track, which the runtime crossfades when it is a bare overlap; `hard` writes `fade [0, 0]` there instead, a hard
  * stack). An overlap is held to `CROSSFADE_MAX_MS` by moving the landing right, never by opening a track or refusing
@@ -1202,7 +1212,9 @@ export function planMove(model: EditModel, spec: MoveSpec): (EditPlan & { landMs
   const shifts = closing ? closeSpans(d, closing) : [];
   /* they go in between, what follows moving on: with ⌥, or onto the main track with the magnet (a bare tail overlap
      on the main track is a stack instead: place + crossfade) */
-  const insertOn = !overlapAsk && typeof leadDest === 'number' && (spec.mode === 'insert' || (magnet && leadDest === main && !stackOnMain)) ? leadDest : null;
+  /* they go in between, what follows moving on: with ⌥, or onto the main track with the magnet (a bare tail overlap
+     on the main track is a stack instead: place + crossfade). An overwrite pushes nothing: it lands and cuts */
+  const insertOn = !overlapAsk && spec.mode !== 'overwrite' && typeof leadDest === 'number' && (spec.mode === 'insert' || (magnet && leadDest === main && !stackOnMain)) ? leadDest : null;
   /* onto the main track with the magnet, the clips going there go in end to end (it stays closed up) */
   const packed = insertOn != null && magnet && insertOn === main
     ? [...lifted.values()].filter((c) => destOf(c.id) === main).sort((a, b) => a.startMs - b.startMs)

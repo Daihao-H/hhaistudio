@@ -17,7 +17,7 @@ import { basename, extname, join, resolve, sep } from 'node:path';
 
 import { json, readJson } from './http.mjs';
 import { projectById } from './projects.mjs';
-import { mossFolder, mossPort, startMoss } from './moss.mjs';
+import { START_WAIT_MS, mossFolder, mossPort, startMoss } from './moss.mjs';
 import { writeAtomic } from './atomic.mjs';
 
 /** 图片生 3D 的 8 个阶段（顺序即进度条分段，§4.4）。 */
@@ -711,7 +711,7 @@ export async function model3dRoute(req, res, parts, url) {
     if (await engineReady()) return json(res, 200, statusOf(true));
     if (!startPromise) {
       starting = true;
-      startPromise = startMoss({ waitMs: 180_000, needImageWeights: false })
+      startPromise = startMoss({ waitMs: START_WAIT_MS, needImageWeights: false })
         .catch(() => null)
         .finally(() => { starting = false; startPromise = null; });
     }

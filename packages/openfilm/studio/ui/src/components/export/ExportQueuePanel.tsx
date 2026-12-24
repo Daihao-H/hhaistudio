@@ -9,7 +9,7 @@ import { Ban, Check, CircleAlert, FolderOpen, Play, Plus } from 'lucide-react';
 import { projectEvents } from '@/api';
 import { useT } from '@/i18n';
 import {
-  basenameOf, retryExport, cancelExport, formatBytes, jobIsActive, listExports, openExport, revealExport, type ExportJob,
+  basenameOf, retryExport, cancelExport, controlExportQueue, formatBytes, jobIsActive, listExports, mergeExportJobs, openExport, revealExport, type ExportJob,
 } from '@/lib/export-jobs';
 
 const ROW = 'border-b border-[var(--border)] px-3 py-2.5 last:border-b-0';
@@ -17,17 +17,13 @@ const ACTION = 'rounded-md p-1 text-[var(--text-muted)] transition hover:bg-[var
 
 export function ExportQueuePanel({ projectId, onExport }: { projectId: string; onExport?: () => void }) {
   const t = useT();
-  const [jobs, setJobs] = React.useState<ExportJob[]>([]);
+  const [history, setJobs] = React.useState<ExportJob[]>([]);
+  const jobs=history.filter(job=>!job.replacedBy);
   const [folder, setFolder] = React.useState<string | null>(null);
   const [asked, setAsked] = React.useState<Set<string>>(() => new Set());
 
   const merge = React.useCallback((incoming: readonly ExportJob[]) => {
-    setJobs((prev) => {
-      const ended = new Map(prev.filter((j) => !jobIsActive(j)).map((j) => [j.id, j]));
-      const next = incoming.map((j) => (jobIsActive(j) && ended.get(j.id)) || j);
-      const ids = new Set(next.map((j) => j.id));
-      return [...next, ...prev.filter((j) => !ids.has(j.id))];
-    });
+    setJobs(prev => mergeExportJobs(prev,incoming));
   }, []);
 
   React.useEffect(() => {
@@ -57,13 +53,25 @@ export function ExportQueuePanel({ projectId, onExport }: { projectId: string; o
     catch(e) { setRetryError(e instanceof Error ? e.message : t('exportQueue.failed')); }
     finally { setAsked(s=>{const next=new Set(s);next.delete(id);return next;}); }
   };
-  const active = jobs.filter(jobIsActive);
+  const [changing,setChanging]=React.useState(false);
+  const active = jobs.filter(j=>j.project===projectId && jobIsActive(j));
+  const waiting=active.filter(j=>j.status==='waiting');
+  const paused=waiting.some(j=>j.paused);
+  const pausing=active.some(j=>j.pausing);
+  const interrupted=jobs.filter(j=>j.project===projectId && j.status==='failed' && j.error==='EXPORT_INTERRUPTED');
+  const changeQueue=async (action:Parameters<typeof controlExportQueue>[1])=>{
+    setChanging(true);
+    setRetryError('');
+    try { merge(await controlExportQueue(projectId,action)); }
+    catch (e) {setRetryError(e instanceof Error ? e.message : t('exportQueue.failed'));}
+    finally {setChanging(false);}
+  };
   return (
     <div className="flex h-full min-h-0 flex-col" data-export-queue-panel="">
       <div className="flex h-9 shrink-0 items-center gap-2 border-b border-[var(--border)] px-3">
         <span className="text-[12.5px] font-medium">{t('exportQueue.title')}</span>
         <span className="text-[11px] text-[var(--text-faint)]">
-          {active.length ? t('exportQueue.running').replace('{n}', String(active.length)) : t('exportQueue.idle')}
+          {paused ? t('exportQueue.paused') : active.length ? t('exportQueue.running').replace('{n}', String(active.length)) : t('exportQueue.idle')}
         </span>
         <span className="min-w-0 flex-1" />
         {onExport ? (
@@ -72,6 +80,15 @@ export function ExportQueuePanel({ projectId, onExport }: { projectId: string; o
           </button>
         ) : null}
       </div>
+      {(waiting.length>0 || interrupted.length>1) && <div className="flex flex-wrap gap-2 border-b border-[var(--border)] px-2 text-xs">
+        {waiting.length>0 && <button type="button" className={ACTION} disabled={changing||pausing} onClick={()=>void changeQueue({pauseWaiting:!paused})}>
+          {t(paused?'exportQueue.resumeWaiting':'exportQueue.pauseWaiting')} ({waiting.length})
+        </button>}
+        {interrupted.length>1 && <button type="button" className={ACTION} disabled={changing}
+          onClick={()=>void changeQueue({retryInterrupted:interrupted.slice(-2400).map(job=>job.id)})}>
+          {t('exportQueue.retryInterrupted')} ({Math.min(2400,interrupted.length)})
+        </button>}
+      </div>}
       {retryError && <p role="alert" className="px-3 text-xs text-[var(--err)]">{retryError}</p>}
       {jobs.length ? (
         <ul className="min-h-0 flex-1 overflow-y-auto">
@@ -82,7 +99,10 @@ export function ExportQueuePanel({ projectId, onExport }: { projectId: string; o
               <li key={job.id} className={ROW}>
                 <div className="flex items-center gap-2">
                   <span className="min-w-0 flex-1 truncate text-[12px] font-medium">{job.label || job.kind}</span>
-                  {jobIsActive(job) ? (
+                  {job.canPause && job.phase==='rendering' && !stopping && !job.pausing &&
+                    <button type="button" className={ACTION+' text-[11px]'} disabled={changing}
+                      onClick={()=>void changeQueue({pauseRender:job.id})}>{t('exportQueue.pauseRender')}</button>}
+                  {job.pausing ? <span className="text-xs">{t('exportQueue.pausing')}</span> : jobIsActive(job) ? (
                     <button type="button" disabled={stopping} onClick={() => cancel(job)}
                       className="shrink-0 rounded-md px-1.5 py-0.5 text-[11px] text-[var(--text-muted)] transition enabled:hover:bg-[var(--bg-hover)] enabled:hover:text-[var(--err)] disabled:opacity-50">
                       {stopping ? t('exportQueue.stopping') : t('exportQueue.cancel')}
@@ -104,7 +124,7 @@ export function ExportQueuePanel({ projectId, onExport }: { projectId: string; o
                       <div className="h-full rounded-full bg-[var(--accent)] transition-[width] duration-500" style={{ width: `${pct}%` }} />
                     </div>
                     <p className="mt-1 flex items-center gap-1.5 text-[10.5px] tabular-nums text-[var(--text-faint)]">
-                      <span className="min-w-0 flex-1 truncate">{job.phase ? t(`exportTray.phase.${job.phase}`) : ''}</span>
+                      <span className="min-w-0 flex-1 truncate">{job.paused ? t('exportQueue.paused') : job.phase ? t(`exportTray.phase.${job.phase}`) : ''}</span>
                       <span className="shrink-0">{pct}%</span>
                     </p>
                   </div>

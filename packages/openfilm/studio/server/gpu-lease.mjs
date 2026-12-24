@@ -8,18 +8,22 @@
  *
  *   comfy  ComfyUI 那一个 Python 进程（出图 / 视频 / 超分共用）
  *   ace    ACE-Music V1 Flash 服务（语言模型、DiT、解码器都在这一侧）
+ *   tela   Tela 的 H3 出片（每个任务一个进程，跑完即退——见下）
  *
  * 两个动作：
  *   claim(engine)   拿到卡；卡在别的引擎手里就先把对方卸掉（`/free` 或 `/api/shutdown`），再交接
  *   finishJob(engine)  一次任务收尾，按偏好决定要不要立刻把卡还回去（prefs.releaseAfterJob）
  *
+ * Tela 是这一套里的特例：它没有常驻服务，一个任务一个 `tela.exe`，进程退出时显存已经还给系统了。
+ * 所以它只需要「开工前把别人请走」，收尾时没有东西可卸——`finishJob('tela')` 直接把卡记为空的。
+ *
  * 本模块自己不认路径、不认端口、不读偏好：卸载动作与偏好查询由 server.mjs 在启动时注入（bindEngineLease），
  * 这样 moss.mjs / ace-music.mjs 都能 import 它而不形成循环依赖。
  */
 
-/** @typedef {'comfy' | 'ace'} Engine */
+/** @typedef {'comfy' | 'ace' | 'tela'} Engine */
 /** @type {Engine[]} */
-export const ENGINES = ['comfy', 'ace'];
+export const ENGINES = ['comfy', 'ace', 'tela'];
 
 /** 卡现在在谁手里；空串＝没人占（模型可能还热着） */
 let holder = /** @type {Engine | ''} */ ('');
@@ -28,12 +32,16 @@ let holder = /** @type {Engine | ''} */ ('');
 let chain = /** @type {Promise<unknown>} */ (Promise.resolve());
 
 /** 各引擎的卸载动作，由 server.mjs 注入 @type {Record<Engine, null | (() => Promise<unknown>)>} */
-const unloaders = { comfy: /** @type {null | (() => Promise<unknown>)} */ (null), ace: /** @type {null | (() => Promise<unknown>)} */ (null) };
+const unloaders = {
+  comfy: /** @type {null | (() => Promise<unknown>)} */ (null),
+  ace: /** @type {null | (() => Promise<unknown>)} */ (null),
+  tela: /** @type {null | (() => Promise<unknown>)} */ (null),
+};
 
 /** 'idle' 档用的空闲计时（引擎自己有现成机制的用它，没有的用下面的通用计时） */
 const idleAt = new Map();
 /** @type {Record<Engine, null | (() => void)>} */
-const idleHooks = { comfy: null, ace: null };
+const idleHooks = { comfy: null, ace: null, tela: null };
 
 let logger = (/** @type {string} */ _line) => {};
 let modeOf = () => 'idle';
@@ -42,12 +50,15 @@ let idleMsOf = () => 15 * 60 * 1000;
 /**
  * 接上卸载动作与偏好。可重复调用（后一次覆盖前一次），server.mjs 启动时调一次即可。
  * @param {{ unloadComfy?: () => Promise<unknown>, unloadAce?: () => Promise<unknown>,
+ *   unloadTela?: () => Promise<unknown>,
  *   idleComfy?: () => void, idleAce?: () => void,
  *   log?: (line: string) => void, mode?: () => string, idleMs?: () => number }} [bindings]
  */
 export function bindEngineLease(bindings = {}) {
   if (bindings.unloadComfy) unloaders.comfy = bindings.unloadComfy;
   if (bindings.unloadAce) unloaders.ace = bindings.unloadAce;
+  /* Tela 的「卸载」是收尸，不是放显存：正常路径上进程早退了，只有被取消/超时的残留才需要杀 */
+  if (bindings.unloadTela) unloaders.tela = bindings.unloadTela;
   if (bindings.idleComfy) idleHooks.comfy = bindings.idleComfy;
   if (bindings.idleAce) idleHooks.ace = bindings.idleAce;
   if (bindings.log) logger = bindings.log;
@@ -63,13 +74,20 @@ export function leaseState() {
   return {
     holder,
     mode: modeOf(),
-    bound: { comfy: Boolean(unloaders.comfy), ace: Boolean(unloaders.ace) },
+    bound: { comfy: Boolean(unloaders.comfy), ace: Boolean(unloaders.ace), tela: Boolean(unloaders.tela) },
   };
 }
 
-/** 一次任务属于哪个引擎：出图/视频/超分在 ComfyUI 那边，音乐/音效/配音在 ACE 那边。 @param {string} kind */
-export function engineOfKind(kind) {
-  return kind === 'music' || kind === 'sfx' ? 'ace' : 'comfy';
+/**
+ * 一次任务属于哪个引擎：出图/视频/超分在 ComfyUI 那边，音乐/音效/配音在 ACE 那边。
+ * 视频是个例外——同一支片可能由 Tela 出，也可能由 ComfyUI 出，看模型自己带的 engine。
+ * @param {string} kind @param {string} [engine] 模型声明的引擎（'tela' 时视频归 Tela）
+ */
+export function engineOfKind(kind, engine) {
+  if (kind === 'music' || kind === 'sfx') return 'ace';
+  /* 只有视频这一支会被 Tela 接走：图片（MOSS / Ideogram）和超分永远是 ComfyUI 那边的 */
+  if (kind === 'video' && engine === 'tela') return 'tela';
+  return 'comfy';
 }
 
 /** 取消某个引擎还没到点的空闲卸载。 @param {Engine} engine */
@@ -120,6 +138,17 @@ function serialized(work) {
 /** @param {Engine} engine */
 export function releaseEngine(engine) {
   return serialized(() => unloadEngine(engine));
+}
+
+/** Reserve an already owned, idle engine without evicting another engine.
+ * The synchronous guard and reservation run inside the same ownership queue.
+ * @param {Engine} engine @param {()=>boolean} reserve */
+export function retainForWarmup(engine,reserve) {
+  return serialized(async () => {
+    if (holder !== engine || modeOf() === 'always' || !reserve()) return false;
+    cancelIdle(engine);
+    return true;
+  });
 }
 
 /** @param {Engine} engine */
@@ -175,6 +204,9 @@ export async function claimEngine(engine) {
 export async function finishJob(engine) {
   const mode = modeOf();
   if (holder !== engine) return { released: false, mode };
+  /* Tela 跑完就退，卡上什么都没剩：既没有 /free 可发，也不该进空闲计时（'never' 也留不住一个不存在的进程）。
+     这里只把租约标记清掉，让下一个引擎不必先去「卸载」一个根本不存在的 Tela。 */
+  if (engine === 'tela') { await releaseEngine('tela'); return { released: true, mode }; }
   if (mode === 'never') return { released: false, mode };
   if (mode === 'idle') { scheduleIdle(engine); return { released: false, mode } }
   /* 'always'：出图/视频当下就卸（ComfyUI 的 /free 只清显存，进程还在，下一张只付加载）；ACE 按上面的冷却走 */

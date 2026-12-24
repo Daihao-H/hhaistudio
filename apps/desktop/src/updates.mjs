@@ -34,12 +34,20 @@ export const UPDATE_CONFIG_FILE = 'update.json';
 export const CHECK_TIMEOUT_MS = 8000;
 
 /**
+ * 国内直连源（主源）：腾讯云 COS 上海存储桶，`latest.yml` 和安装包都放在桶根。
+ * 2026-12-23 实测：本机匿名下载 910 MB 用时 52 s（约 17 MB/s），Range 与 HEAD 都正常，
+ * 没有 GitHub 那种「能连上但资源 CDN 被墙」的问题，所以排在第一位。
+ */
+export const COS_RELEASE_FEED = 'https://hhaistudio-dl-1256933608.cos.ap-shanghai.myqcloud.com/';
+/**
  * 项目自己的发布源：GitHub Releases 的 `latest/download/` 永远指向最新一版，`latest.yml` 和安装包都挂在那里。
  * 国内直连 github.com 常常很慢甚至超时，所以后面跟一个可用的加速镜像——同一份文件换条路走，完整性仍由 sha512 兜底。
  * （2026-12-18 实测：gh-proxy.com 可用；ghfast.top、ghp.ci 域名解析不到，ghproxy.net、moeyy 超时，所以没列进来。）
+ * COS 排在前面：它答不上话时照样回落到 GitHub / 镜像，任何一条路能下就行。
  */
 export const GITHUB_RELEASE_FEED = 'https://github.com/Daihao-H/hhaistudio/releases/latest/download/';
 export const DEFAULT_UPDATE_FEEDS = [
+  COS_RELEASE_FEED,
   GITHUB_RELEASE_FEED,
   `https://gh-proxy.com/${GITHUB_RELEASE_FEED}`,
 ];
@@ -151,12 +159,16 @@ export function readLatestYml(text) {
     else if (key === 'size') current.size = Number(value) || null;
   }
   flush();
-  const file = path || first?.url || '';
+  /* 安装包地址：`files[].url` 写成绝对地址（七牛/腾讯云这类对象存储）时优先用它，
+     文件名仍然取 `path`，没有 path 就取 URL 的最后一段——URL 不能当本地文件名。 */
+  const fromFiles = String(first?.url ?? '');
+  const absolute = /^https?:/i.test(fromFiles) ? fromFiles : '';
+  const file = path || (absolute ? (absolute.split('/').pop() ?? '') : fromFiles);
   if (!parseVersion(version) || !file) return null;
   return {
     version,
     file,
-    url: file,
+    url: absolute || file,
     size: size ?? first?.size ?? null,
     sha512: sha512 || first?.sha512 || null,
   };

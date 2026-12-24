@@ -82,3 +82,16 @@ test('a project that cannot be filed is still made (it stays at the top level); 
   assert.deepEqual(await newProjectIn('gone', { create, move }), { id: 'n' });
   await assert.rejects(newProjectIn('f', { create: async () => { throw new Error('disk full'); }, move }), /disk full/);
 });
+test('offline filter searches across folders and intersects with normalized paths', () => {
+  const data = [
+    {id:'1',name:'宣传片',openedAt:1,path:'D:\\广告\\夏天',missing:true,folderId:'f'},
+    {id:'2',name:'宣传片',openedAt:2,path:'D:\\广告\\冬天',missing:false},
+  ];
+  const find = (query:string, offline:boolean) => visibleProjects(data, {
+    query, offline, folderId:null, folders, titleOf:p=>p.name, sort:'recent',
+  }).map(p=>p.id);
+  assert.deepEqual(find('',true),['1']);
+  assert.deepEqual(find('d:/广告/',false),['2','1']);
+  assert.deepEqual(find('冬天',true),[]);
+  assert.deepEqual(find('宣传片',true),['1']);
+});

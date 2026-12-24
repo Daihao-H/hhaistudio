@@ -5,10 +5,10 @@
  * instance it started when Studio goes away. An instance the person started is reused and never stopped by Studio.
  *
  *   GET  /api/local-image/status              where ComfyUI is, whether it answers, whether the weights are all there
- *   POST /api/local-image/start               start it and wait for /system_stats (180 s at most)
+ *   POST /api/local-image/start               start it and wait for /system_stats (300 s at most; HHAI_COMFYUI_WAIT_MS to widen)
  *   POST /api/local-image/stop                only an instance Studio started itself
  *   POST /api/local-image/generate            one picture; its workflow is built in src/local-image-engines.mjs
- *   POST /api/local-image/generate/cancel     /interrupt, then the wait ends
+ *   POST /api/local-image/generate/cancel     cancel the matching job
  *   PUT  /api/local-image/folder              the ComfyUI folder the person chose
  *   PUT  /api/local-image/weights             the folder the weights are in
  *   GET  /api/local-image/runs/<taskId>       where a picture is: queued, running, done, or why not
@@ -26,18 +26,38 @@ import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { HttpError, json, readJson } from './http.mjs';
 import { readPrefs, writePrefs } from './prefs.mjs';
+import { findLibraryRoots } from './library-wiring.mjs';
 import { claimEngine, leaseState, releaseEngine } from './gpu-lease.mjs';
 import { COMFY_CATEGORIES, expandWeightRoots } from './weights-roots.mjs';
-import { cacheBudgetBytes, cacheDir, cacheStatus, sweepPartials, warmCache } from './weight-cache.mjs';
+import { auditCache, cacheBudgetBytes, cacheDir, cacheStatus, isNetworkDrive, sweepPartials, warmCache, yamlSection } from './weight-cache.mjs';
+import { preferLocalRuntime } from './comfy-runtime.mjs';
 import { studioHome } from './projects.mjs';
 import { LocalError, explain } from '../../src/local-errors.mjs';
 import { MOSS_LICENSE, buildWorkflow, sizeOk, weightsAt, IDEOGRAM_ID, IDEOGRAM_DIR, buildIdeogramWorkflow, ideogramSizeOk, ideogramWeightsAt } from '../../src/local-image-engines.mjs';
-import { RELAY_ID, KANDINSKY_ID, UPSCALE_SCALES, upscaleWeightsAt, upscaleWantedFiles, scaleOf,
+import { RELAY_ID, KANDINSKY_ID, KANDINSKY_NAME, UPSCALE_SCALES, upscaleWeightsAt, upscaleWantedFiles, scaleOf,
   buildRelayVsrImageWorkflow, buildRelayVsrVideoWorkflow, buildKandinskyImageWorkflow, buildKandinskyVideoWorkflow } from '../../src/local-upscale-engines.mjs';
 import { VIDEO_ID, VIDEO_LICENSE, VIDEO_BASES, MAX_SIDE, baseWeightsAt, accelReadyAt, videoRecipe, buildVideoWorkflow, buildPrecisionWorkflow, recipeWeightsAt, sizeOk as videoSizeOk, weightsAt as videoWeightsAt } from '../../src/local-video-engines.mjs';
 import { cancelDownload, downloadStates, downloadWeight } from '../../src/local-image-download.mjs';
 import { COMFY_RUNTIME, cancelRuntime, comfyRootIn, installRuntime, runtimeSources, runtimeState } from '../../src/local-image-runtime.mjs';
 import { cancelDep, depsState, installDep } from '../../src/local-python-deps.mjs';
+import { vramGb } from '../../src/vram.mjs';
+
+/**
+ * 等 ComfyUI 应答的上限（毫秒）。
+ *
+ * **180 s 不够**，这是 2026-12-23 在一台新机器上实测到的：运行时与权重都在共享盘（`\\Andaserver1\项目资料`
+ * 映射成 Z:），15:46:45 起进程，到 15:49:42 才打出 `Starting server` —— 177 秒，而那时 180 s 的等待
+ * 只剩 3 秒，第一次生图就报「ComfyUI 在 180 秒内没有回应」。那台机器上单是 UniRig 一个自定义节点
+ * 就 14.7 s，Python 与显卡库也全从网络盘读；机器越冷、盘越慢，这一段越长。
+ *
+ * 所以默认放到 420 s：2026-12-24 又实测了一次，运行时与权重都在 `Z:\MX`（SMB 共享）的这台机器上，
+ * 应用启动就预热，8188 应答发生在第 280 秒（权重已改走本地缓存之后）。慢机器/更慢的共享盘可以再放宽：
+ * `HHAI_COMFYUI_WAIT_MS=600000`。上限只影响**第一次冷启动**，引擎起来之后都走 live()。
+ */
+export const START_WAIT_MS = (() => {
+  const raw = Number(process.env.HHAI_COMFYUI_WAIT_MS ?? '');
+  return Number.isFinite(raw) && raw >= 30_000 ? raw : 420_000;
+})();
 
 /** Where ComfyUI is looked for when the person has not said where it is: the usual places a portable copy is unzipped to. */
 export const DEFAULT_FOLDERS = [join(homedir(), 'ComfyUI_windows_portable'), join(homedir(), 'ComfyUI')];
@@ -103,6 +123,13 @@ const VIDEO_SAMPLER_NODE = '11';
  *   weights: { dit: boolean, clip: boolean, vae: boolean }, weightsRoot: string, missing?: string[], error?: string,
  *   idle: { activeRuns: number, pendingRelease: boolean, keepWarm: boolean, idleReleaseMs: number },
  *   cache: { dir: string, bytes: number, files: { path: string, bytes: number }[] },
+ *   cacheWarm: { state: 'off' | 'idle' | 'waiting' | 'copying' | 'done' | 'failed', dir: string, budgetBytes: number,
+ *     file: string, fileBytes: number, bytesDone: number, files: number, startedAt: number | null,
+ *     finishedAt: number | null, error: string,
+ *     restart: '' | 'pending' | 'done' | 'failed' | 'skipped:busy' | 'skipped:not-ours',
+ *     audit: { files: number, hashed: number, bad: number, verifiedAt: number } | null },
+ *   vramReserve: { source: 'env' | 'pref' | 'off', gb: number | null, envRaw: string | null, pref: boolean, envValid: boolean },
+ *   engineOurs: boolean,
  *   runtime: { installed: boolean, target: string, version: string, bytes: number } }} MossStatus
  */
 
@@ -131,16 +158,52 @@ function pythonOf(folder) {
   return '';
 }
 
+/** 库根扫描结果缓存（扫盘要 stat 每个盘，60 秒内不重复扫）。 */
+let libraryFound = { at: 0, root: '' };
+/** 现在这个模型总库（MX）在哪：prefs 记的那个还在就用它，否则在挂着的盘里扫一次（有 hhai-library.json 或库内布局才算）。 */
+function libraryRootNow() {
+  const prefs = readPrefs();
+  const had = typeof prefs.libraryRoot === 'string' ? prefs.libraryRoot : '';
+  if (had) { try { if (statSync(had).isDirectory()) return had } catch {} }
+  if (libraryFound.root && Date.now() - libraryFound.at < 60_000) return libraryFound.root;
+  libraryFound = { at: Date.now(), root: '' };
+  for (const one of findLibraryRoots()) { libraryFound = { at: Date.now(), root: one.root }; break }
+  return libraryFound.root;
+}
+
+/**
+ * 库根里的 ComfyUI：`<库根>\runtime\comfyui`。
+ *
+ * 这是「换台电脑 / 换个盘符，只要扫一次模型总目录就能用」的那一半：prefs 里记的 mossFolder 是
+ * `D:\HHAiStudio\runtime\comfyui` 这种一次性路径，机器一换、盘符一改就整个失效（2026-12-24 实测：
+ * 开发版实例还记着半年前那个 D 盘路径，预热直接被判成「本机没装 ComfyUI」）。所以配置的路径不成立时，
+ * 按库根再认一次。
+ * @returns {string} 找到的 ComfyUI 文件夹，没找到时 ''
+ */
+function comfyInLibrary() {
+  const root = libraryRootNow();
+  if (!root) return '';
+  const at = join(root, 'runtime', 'comfyui');
+  return hasComfyUI(at) ? at : '';
+}
+
 /** The folder ComfyUI is in as configured, else the first usual one found. @returns {string} */
 export function mossFolder() {
+  /* 库根/配置在共享盘上时：本机若已有一份副本就用副本（启动少等约 110 s），没有就在后台拷一份，这次仍用共享盘。
+     每条「找到了」的分支都要过这一道：配好的盘符就是共享盘时，前面那条 return 会把本机副本一直挡住。 */
+  const localized = (/** @type {string} */ at) => (at ? preferLocalRuntime(at, (line) => logLine(line)) : at);
   const prefs = readPrefs();
-  if (typeof prefs.mossFolder === 'string' && prefs.mossFolder) return prefs.mossFolder;
+  const configured = typeof prefs.mossFolder === 'string' ? prefs.mossFolder : '';
+  if (configured && hasComfyUI(configured)) return localized(configured);
   const env = typeof process.env.HHAI_COMFYUI_DIR === 'string' ? process.env.HHAI_COMFYUI_DIR : '';
-  if (env && hasComfyUI(env)) return env;
+  if (env && hasComfyUI(env)) return localized(env);
   /* 离线安装包会把 ComfyUI 放进 Studio 自己的 home：先认这里，用户打开就能用，不必再选文件夹 */
   const installed = comfyRootIn(runtimeRoot());
   if (installed) return installed;
-  return DEFAULT_FOLDERS.find(hasComfyUI) ?? '';
+  const usual = DEFAULT_FOLDERS.find(hasComfyUI);
+  if (usual) return localized(usual);
+  /* 最后一条：配置的路径已经不在（换盘符、换机器、从没配过）时，按库根再认一次 */
+  return localized(comfyInLibrary());
 }
 
 /** Whether ComfyUI is on this computer (its Python and main.py). */
@@ -244,13 +307,40 @@ function weightRoots() {
   if (Array.isArray(held)) list.push(...held.filter((one) => typeof one === 'string' && one));
   else if (typeof held === 'string' && held) list.push(held);
   if (typeof process.env.HHAI_IMAGE_WEIGHTS === 'string' && process.env.HHAI_IMAGE_WEIGHTS) list.push(process.env.HHAI_IMAGE_WEIGHTS);
+  /** 人自己点过名的根有几个（0 = 这台机器从没配过权重目录） */
+  const named = list.length;
   /* the models folder of the ComfyUI that was found: its loaders look there, and a download goes there too */
   const comfy = mossFolder();
   if (comfy) list.push(join(comfy, 'ComfyUI', 'models'));
+  /* 2026-12-24：一个权重目录都没点名时（新机器、从没在设置里点过、prefs 丢了），把模型总库自己当总仓摊平一次
+     —— `MX\HHMX\image`、`MX\video\<家族>`、`MX\超分模型` 这些摆着类别目录的地方才认（weights-roots.mjs）。
+     不写死盘符：库根由 libraryRootNow() 认（prefs 里那个，或扫盘找到的 MX）。 */
+  if (!named) {
+    const root = libraryRootNow();
+    if (root) list.push(root);
+  }
   /** @type {string[]} */
   const out = [];
   for (const one of list) for (const root of expandWeightRoots(one)) out.push(resolve(root));
   return [...new Set(out)];
+}
+
+/**
+ * 这一轮用哪块盘放热权重缓存，并**把它固定下来**：算出来的位置与 prefs 里记的不一样（原来的指到了权重同一块
+ * 共享盘、或者那块盘已经不在）时写回 prefs。不固定的话，空闲空间一变，缓存就被指到另一块空盘上，
+ * ComfyUI 的 extra_model_paths 也跟着指到空目录 —— 每次出图退回共享盘读 12.7 GB（实测一张图 109 秒）。
+ * @param {import('./prefs.mjs').Prefs} prefs
+ * @returns {string}
+ */
+function cacheDirNow(prefs) {
+  const dir = cacheDir(prefs);
+  const named = typeof prefs.weightCacheDir === 'string' ? prefs.weightCacheDir : '';
+  /* 只在「人自己点过目录、而它现在不合适」时改写；出厂没配（null）就每次现算——
+     启动预热也往 prefs 里写，会让设置页的出厂值一夜之间变成某个绝对路径，谁也没点过。 */
+  if (named && dir && dir !== named) {
+    try { writePrefs({ weightCacheDir: dir }); logLine(`cache dir fixed: ${named} -> ${dir}`) } catch { /* 写不进就这一轮先用着 */ }
+  }
+  return dir;
 }
 
 /** MOSS-Image 的 edit LoRA：装了它，多图参考才能忠实还原参考图（见 local-image-engines 的 buildEditWorkflow） */
@@ -360,16 +450,16 @@ function modelSections(root) {
     .filter((one) => typeof one === 'string' && one && existsSync(one));
   /** @type {Set<string>} */
   const seen = new Set();
-  /** @type {Array<{ at: string, cats: string[] }>} */
+  /** @type {Array<{ at: string, cats: string[], preferred?: boolean }>} */
   const list = [];
-  const add = (/** @type {string} */ dir) => {
+  const add = (/** @type {string} */ dir, /** @type {boolean} */ preferred = false) => {
     let at = '';
     try { at = resolve(dir); } catch { return; }
     const key = at.toLowerCase();
     if (seen.has(key) || !existsSync(at)) return;
     seen.add(key);
     const cats = MODEL_CATEGORIES.filter((cat) => existsSync(join(at, cat)));
-    if (cats.length) list.push({ at, cats });
+    if (cats.length) list.push({ at, cats, ...(preferred ? { preferred: true } : {}) });
   };
   /** @param {string} dir */
   const dirs = (dir) => {
@@ -377,10 +467,10 @@ function modelSections(root) {
       return readdirSync(dir, { withFileTypes: true }).filter((one) => one.isDirectory()).map((one) => join(dir, one.name));
     } catch { return []; }
   };
-  /* 热权重缓存挂最前：ComfyUI 的 folder_paths 按注册顺序取第一个存在的文件（comfy/folder_paths.py 的
-     get_full_path），先注册的赢——于是出图那套权重从系统盘 NVMe 读，总仓还在机械盘上当仓库用 */
-  const cacheRoot = prefs.weightCacheGB > 0 ? cacheDir(prefs) : '';
-  if (cacheRoot) add(cacheRoot);
+  /* 热权重缓存挂最前，且写成 is_default：ComfyUI 自带的 extra_model_paths.yaml 先被读、总仓已经登记在里面，
+     只有 is_default 的段才会被 folder_paths 插到列表最前（见 weight-cache.mjs 的 yamlSection） */
+  const cacheRoot = prefs.weightCacheGB > 0 && cacheWorthIt() ? cacheDirNow(prefs) : '';
+  if (cacheRoot) add(cacheRoot, true);
   for (const one of roots) {
     add(one);
     for (const sub of dirs(one)) {
@@ -391,6 +481,25 @@ function modelSections(root) {
   return list;
 }
 
+/**
+ * 这一轮要不要挂热权重缓存 —— **2026-12-24 改：库在本机盘上就不挂**。
+ *
+ * 缓存层（weight-cache.mjs）是给共享盘库搭的：网络盘上读 12.7 GB 读不起（实测一张图 217 s），
+ * 先搬到本机 NVMe 再算才降到 20 s 级。库整体搬回本机盘以后，这份预热只是把同一批文件在本机盘之间
+ * 再抄一遍：机械盘抄机械盘零收益、白占 12.7 GB（本机 D 盘就撞上过，还只剩 14 GB 空）；
+ * 只有抄到系统 SSD 才有意义，而那要吃掉 C 盘十几 GB —— 不该由程序替人决定。
+ *
+ * 所以：权重根里**没有一个网络卷**就不预热也不挂 extra_model_paths，首次出图直接从库里读，
+ * 之后靠 ComfyUI 常驻显存复用。想用 SSD 缓存层的人显式开 `HHAI_WEIGHT_CACHE=1`，`=0` 强制关。
+ * @returns {boolean}
+ */
+function cacheWorthIt() {
+  const env = process.env.HHAI_WEIGHT_CACHE;
+  if (env === '0') return false;
+  if (env === '1') return true;
+  return weightRoots().some((one) => isNetworkDrive(one));
+}
+
 /** A file ComfyUI reads its models through, pointing at the weights where they are (they are never copied): passed as
  * `--extra-model-paths-config`. @param {string} root
  */
@@ -398,11 +507,7 @@ function extraModelPaths(root) {
   const at = join(studioHome(), 'moss-extra-model-paths.yaml');
   mkdirSync(dirname(at), { recursive: true });
   const lines = ['# HHAIStudio 生成：ComfyUI 的权重都挂在这几个目录（删掉无妨：下次生成会重建）'];
-  modelSections(root).forEach((section, i) => {
-    lines.push(`hhai_${i}:`, `  base_path: ${section.at.replace(/\\/g, '/')}`);
-    for (const cat of section.cats) lines.push(`  ${cat}: ${cat}`);
-    lines.push('');
-  });
+  modelSections(root).forEach((section, i) => { lines.push(...yamlSection(i, section)); });
   writeFileSync(at, lines.join('\n'), 'utf8');
   return at;
 }
@@ -412,6 +517,9 @@ export function humanError(raw) {
   const said = typeof raw === 'string' ? raw : '';
   if (!said) return null;
   if (/out of memory|OutOfMemory|显存|内存/i.test(said)) return '显存或内存不够；关掉占显存的程序，或把分辨率降到 768×768 再试。';
+  if (/must match the size of tensor|window_attention/i.test(said)) {
+    return '这台显卡跑不了 RelayVSR 的 Flash 解码器：它要 Triton 融合核（30 系以上），退回的纯 torch 实现在窗口注意力上会报尺寸不匹配；超分模型换成 Kandinsky SR 2.0 就能跑。';
+  }
   if (/cuda/i.test(said)) return '显卡（CUDA）不可用，MOSS-Image 没能加载模型；更新显卡驱动，或把 ComfyUI 切到 CPU（会很慢）。';
   if (/address already in use|EADDRINUSE|端口|port/i.test(said)) return `端口 ${mossPort()} 已被其它程序占用；关掉占用它的程序，或在设置里换一个端口。`;
   return 'MOSS-Image 报告了一个错误；看日志中的 moss.log，重启后再试。';
@@ -439,7 +547,9 @@ export async function mossStatus() {
           : ready ? 'MOSS-Image 已就绪。'
             : 'ComfyUI 没有运行；生成时会自动启动（首次加载约 1–3 分钟）。');
   return { folder, configured, running, ready, loading, progress: null, message, port, license: MOSS_LICENSE,
+    engineOurs: Boolean(own.child && own.pid),
     weights: found, weightsRoot: weights.root, idle: mossIdleState(), cache: await cacheStatus(cacheDir(readPrefs())),
+    cacheWarm: weightWarmState(), vramReserve: vramReserve(),
     ...(missing.length ? { missing } : {}), ...(error ? { error } : {}),
     runtime: { installed: Boolean(comfyRootIn(runtimeRoot())), target: runtimeRoot(), version: COMFY_RUNTIME.version, bytes: COMFY_RUNTIME.bytes } };
 }
@@ -474,28 +584,134 @@ export function ensureModelLinks(folder = mossFolder()) {
 /** 正在跑的那一次缓存搬运（同一时刻只搬一份，重复调用拿同一个 Promise）。 @type {Promise<any> | null} */
 let warming = null;
 
+/** 缓存搬运的当前状态，只给状态接口与日志看（不参与生成判定）。 @type {{ state: 'off' | 'idle' | 'waiting' | 'copying' | 'done' | 'failed', dir: string, budgetBytes: number, file: string, fileBytes: number, bytesDone: number, files: number, startedAt: number | null, finishedAt: number | null, error: string, restart: '' | 'pending' | 'done' | 'failed' | 'skipped:busy' | 'skipped:not-ours', audit: { files: number, hashed: number, bad: number, verifiedAt: number } | null }} */
+const warmState = { state: /** @type {'idle' | 'off' | 'waiting' | 'copying' | 'done' | 'failed'} */ ('idle'), dir: '', budgetBytes: 0, file: '', fileBytes: 0, bytesDone: 0, files: 0,
+  startedAt: null, finishedAt: null, error: '', restart: /** @type {'' | 'pending' | 'done' | 'failed' | 'skipped:busy' | 'skipped:not-ours'} */ (''),
+  audit: /** @type {{ files: number, hashed: number, bad: number, verifiedAt: number } | null} */ (null) };
+
+/** A copy is worth waiting for only when nobody is generating: both read the same disks. */
+const WARM_IDLE_GAP_MS = 12_000;
+
+/**
+ * 等到引擎真的闲下来（连续 `gap` 毫秒没有任务在跑）再搬下一个文件。搬运读的是权重总仓、写的是缓存盘，
+ * 和出图读权重抢同一块盘：出图在跑时搬，那一张图的加载时间会被拉长一倍，宁可晚点建缓存。
+ * @param {number} [gap] @param {number} [capMs] 等太久就不搬了（返回 false），下次启动再来
+ */
+async function waitEngineIdle(gap = WARM_IDLE_GAP_MS, capMs = 30 * 60 * 1000) {
+  const until = Date.now() + capMs;
+  while (Date.now() < until) {
+    if (activeRuns > 0) { await sleep(2000); continue; }
+    await sleep(gap);
+    if (activeRuns === 0) return true;
+  }
+  return false;
+}
+
+/** 状态接口里的那一块（拷贝一份，别把内部对象交出去）。 @returns {typeof warmState} */
+export function weightWarmState() { return { ...warmState }; }
+
+/** 缓存搬完后先让引擎安静这么久再重启：刚落图的那几秒用户可能在连点，重启要挑没人用的时候。 */
+const CACHE_RESTART_IDLE_MS = 30_000;
+
+/**
+ * 缓存搬完，重启一次 ComfyUI 让它真的读到新 YAML（`extra_model_paths` 只在启动时读一次）。
+ *
+ * 只在**自己起的引擎、连续 30 s 没有任务**时做；有任何任务在跑就放弃（下次启动自然生效）。
+ * 重启代价：引擎 ~20–60 s 不可用、下一张图重新加载权重（命中缓存时 5–8 s），所以绝不打断正在跑的任务。
+ * @returns {Promise<'done' | 'skipped:busy' | 'skipped:not-ours' | 'failed'>}
+ */
+async function restartForCache() {
+  if (!own.child || !own.pid) return 'skipped:not-ours';
+  await sleep(CACHE_RESTART_IDLE_MS);
+  if (activeRuns > 0) return 'skipped:busy';
+  if (!own.child || !own.pid) return 'skipped:not-ours';
+  const port = mossPort();
+  logLine('cache: weights are in place — restarting ComfyUI so the next picture reads them');
+  try {
+    await stopMoss();
+    for (let i = 0; i < 40 && await live(port); i++) await sleep(500);
+    await startMoss({ waitMs: START_WAIT_MS });
+    logLine('cache: ComfyUI restarted with the cache in front of the store');
+    return 'done';
+  } catch (e) {
+    logLine(`cache: restart failed: ${e instanceof Error ? e.message : String(e)} — the cache applies on the next start`);
+    return 'failed';
+  }
+}
+
 /**
  * 把出图用的几个热文件搬进系统盘缓存（weight-cache.mjs）。第一次要读 12.7 GB 的机械盘、写 NVMe，约两分钟；
- * 之后每次启动只是扫一遍目录，什么都不做。刻意**不 await**：ComfyUI 该起就起，第一张图慢一点，
- * 但从第二张开始就是从 NVMe 读了（每次生成完都会卸载模型，所以这份缓存的收益是每一张图都吃得到）。
+ * 之后每次启动只是扫一遍目录，什么都不做。
+ *
+ * 两个约束（2026-12-21 B-2 实测后加的）：
+ *   1. **不能和引擎启动同时搬**：Python/显卡库的冷启动与 12.7 GB 复制抢同一块盘时，`startMoss` 的冷启动等待窗
+ *      等待窗会被拖爆（旧行为 `void warmHotWeights()` 与 spawn 并行，两次实测首图直接失败）。
+ *      所以调用点从 spawn 之前挪到了 ready 之后。
+ *   2. **不能和出图同时搬**：每搬一个文件之前先 `waitEngineIdle()`。
+ * 刻意仍**不 await**：第一张图慢一点，但从第二张开始就是从 NVMe 读了（每次生成完都会卸载模型，收益每张都吃得到）。
  * @returns {Promise<{ copied: string[], kept: string[], skipped: { file: string, why: string }[] } | null>}
  */
 export function warmHotWeights() {
   if (warming) return warming;
   const prefs = readPrefs();
   const budget = cacheBudgetBytes(prefs);
-  if (!budget) return Promise.resolve(null);
-  const dir = cacheDir(prefs);
+  if (!budget) { warmState.state = 'off'; return Promise.resolve(null); }
+  /* 库在本机盘上时不预热（同 cacheWorthIt 的注释）：否则每次启动都会把 12.7 GB 再抄一遍 */
+  if (!cacheWorthIt()) { warmState.state = 'off'; return Promise.resolve(null); }
+  const dir = cacheDirNow(prefs);
+  Object.assign(warmState, { state: 'waiting', dir, budgetBytes: budget, file: '', fileBytes: 0, bytesDone: 0,
+    files: 0, startedAt: Date.now(), finishedAt: null, error: '' });
+  /* 进度按缓存目录的实际字节数算（5 个文件，扫一遍目录很便宜）：复制中途也有进展可看 */
+  const tick = setInterval(() => {
+    if (warmState.state !== 'waiting' && warmState.state !== 'copying') return;
+    void cacheStatus(dir).then((seen) => { warmState.bytesDone = seen.bytes; warmState.files = seen.files.length; }).catch(() => {});
+  }, 3000);
+  tick.unref?.();
   warming = (async () => {
     await sweepPartials(dir);
-    const got = await warmCache({ sources: weightRoots(), dir, budgetBytes: budget, log: logLine });
+    const got = await warmCache({ sources: weightRoots(), dir, budgetBytes: budget, log: logLine,
+      beforeCopy: async (one) => {
+        warmState.state = 'waiting';
+        if (!(await waitEngineIdle())) throw new Error('引擎一直在出图，这次不搬了');
+        warmState.state = 'copying';
+        warmState.file = one.file;
+        warmState.fileBytes = one.bytes;
+      },
+      onProgress: (one) => { if (one.phase === 'done') { warmState.file = ''; warmState.fileBytes = 0; } },
+    });
     logLine(`cache: ${got.copied.length} copied, ${got.kept.length} kept, ${got.skipped.length} skipped (budget ${(budget / 1024 ** 3).toFixed(0)} GB, ${dir})`);
     for (const one of got.skipped) logLine(`cache: skip ${one.file}: ${one.why}`);
     return got;
-  })().catch((e) => {
-    logLine(`cache: warm failed: ${e instanceof Error ? e.message : String(e)}`);
+  })().then(async (got) => {
+    /* 收尾时再扫一次：3 s 一次的采样可能停在最后一个文件改名之前，状态里的字节数必须是真数 */
+    try {
+      const seen = await cacheStatus(dir);
+      warmState.bytesDone = seen.bytes;
+      warmState.files = seen.files.length;
+    } catch { /* 目录读不到就保留最后一次采样 */ }
+    warmState.state = 'done';
+    warmState.finishedAt = Date.now();
+    warmState.file = '';
+    warmState.fileBytes = 0;
+    /* 内容级底账（B-4）：补齐/核对每个缓存文件的 SHA-256，清单落在缓存根的 manifest.json。
+       24 小时内且尺寸没变的条目不重算，所以正常启动只是读一份小 JSON。 */
+    void auditCache(dir, { sources: weightRoots(), log: logLine })
+      .then((got) => { warmState.audit = { files: got.files, hashed: got.hashed, bad: got.bad.length, verifiedAt: got.verifiedAt }; })
+      .catch((e) => logLine(`cache: audit failed: ${e instanceof Error ? e.message : String(e)}`));
+    /* 新搬进来的文件这次引擎还看不到（ComfyUI 只在启动时读 extra_model_paths）：挑空闲时重启一次，
+       否则用户得等到下次开应用才吃到收益。没有新文件就什么都不做。 */
+    if (got.copied.length) {
+      warmState.restart = 'pending';
+      void restartForCache().then((how) => { warmState.restart = how; });
+    }
+    return got;
+  }).catch((e) => {
+    warmState.state = 'failed';
+    warmState.error = e instanceof Error ? e.message : String(e);
+    warmState.finishedAt = Date.now();
+    logLine(`cache: warm failed: ${warmState.error}`);
     return null;
-  }).finally(() => { warming = null; });
+  }).finally(() => { clearInterval(tick); warming = null; });
   return warming;
 }
 
@@ -518,7 +734,7 @@ export async function startMoss(options = {}) {
  * means "answers", not "model loaded").
  * @param {{ waitMs?: number, needImageWeights?: boolean, weightsRoot?: string }} [options]
  */
-async function startMossOnce({ waitMs = 180_000, needImageWeights = true, weightsRoot = '' } = {}) {
+async function startMossOnce({ waitMs = START_WAIT_MS, needImageWeights = true, weightsRoot = '' } = {}) {
   const folder = mossFolder();
   const python = pythonOf(folder);
   const weights = weightsNow();
@@ -530,8 +746,7 @@ async function startMossOnce({ waitMs = 180_000, needImageWeights = true, weight
   }
   /* 3D 那两个节点只认 ComfyUI/models 下的固定名字：启动前从权重仓补齐目录联接（幂等，失败只记日志） */
   ensureModelLinks(folder);
-  /* 出图的热权重往系统盘缓存里搬（后台，不挡启动）：第一张图慢，之后每张都从 NVMe 读 */
-  if (needImageWeights) void warmHotWeights();
+  /* 缓存搬运**不在这里**：它和 Python 冷启动抢同一块盘，会让下面的 180 s 等待超时（见 warmHotWeights 注释）。 */
   const port = mossPort();
   const root = weightsRoot || weights.root;
   /* 图片也走 smart memory：权重留在内存里（DynamicVRAM 按需流式进出显存），下一张只需要从内存重新装，
@@ -548,13 +763,19 @@ async function startMossOnce({ waitMs = 180_000, needImageWeights = true, weight
     for (let i = 0; i < 20 && await live(port); i++) await sleep(500);
   }
   if (!(await live(port))) {
-    if (await portOpen(port)) throw new LocalError('port-busy', `端口 ${port} 已被其它程序占用，ComfyUI 没法启动。`, '关掉占用该端口的程序，或在设置里换一个端口。');
-    spawnSidecar(folder, python, port, root, smartMemory);
+    /* “端口被占”只能是别人的进程。我们自己起的引擎在刚 ready 的那几百毫秒里，/system_stats 可能两秒不回
+       （Windows 上首轮静态资源与系统信息一起挤），这时若按端口占用报错，用户看到的就是一句完全错误的
+       “端口已被其它程序占用”，而引擎其实好端端在跑。有自己 child 的时候只等，不再 spawn、也不判占用。 */
+    const ours = Boolean(own.child && own.pid);
+    if (!ours && (await portOpen(port))) throw new LocalError('port-busy', `端口 ${port} 已被其它程序占用，ComfyUI 没法启动。`, '关掉占用该端口的程序，或在设置里换一个端口。');
+    if (!ours) spawnSidecar(folder, python, port, root, smartMemory);
   }
   const until = Date.now() + waitMs;
   while (Date.now() < until) {
     if (await live(port)) {
       own.error = null;
+      /* 引擎已经能应答、盘空出来了，这时候才搬缓存：先起后搬，启动窗里没有第二个读盘的进程 */
+      if (needImageWeights) void warmHotWeights();
       return { ok: true, ...(await mossStatus()) };
     }
     if (own.error && !(await live(port))) {
@@ -578,7 +799,7 @@ async function startMossOnce({ waitMs = 180_000, needImageWeights = true, weight
  *
  * `HHAI_COMFYUI_SMART_MEMORY=1` forces residency, `=0` forces eviction; both override the per-path choice.
  * @param {string} folder @param {number} port @param {string} modelPaths @param {string} [mode]
- * @param {{ smartMemory?: boolean }} [options]
+ * @param {{ smartMemory?: boolean, reserveVram?: boolean }} [options]
  */
 export function comfyArguments(folder, port, modelPaths, mode = process.env.HHAI_COMFYUI_VRAM_MODE ?? 'auto', options = {}) {
   const flags = { auto: [], normal: [], low: ['--lowvram'], high: ['--highvram'], cpu: ['--cpu'] };
@@ -588,13 +809,37 @@ export function comfyArguments(folder, port, modelPaths, mode = process.env.HHAI
   const memory = smart ? [] : ['--disable-smart-memory'];
   // Optional GB limits for shared cards. An unset value keeps ComfyUI's hardware-specific default.
   if (selected !== 'cpu') {
-    for (const [key, flag] of [['HHAI_COMFYUI_RESERVE_GB', '--reserve-vram'], ['HHAI_COMFYUI_HEADROOM_GB', '--vram-headroom']]) {
+    /* 预留显存的来源按优先级只取一个：有效的外部环境变量 > 设置页开关 > 不写。
+       开关打开写的就是这一档 2.5 GB（`--reserve-vram 2.5`），关掉时参数与出厂一致；
+       间距用 HHAI_COMFYUI_HEADROOM_GB 是另一个参数，这里不动它。 */
+    const plan = vramReserve(options.reserveVram);
+    if (plan.gb !== null) memory.push('--reserve-vram', String(plan.gb));
+    for (const [key, flag] of [['HHAI_COMFYUI_HEADROOM_GB', '--vram-headroom']]) {
       const value = Number(process.env[key]);
       if (Number.isFinite(value) && value > 0 && value <= 4) memory.push(flag, String(value));
     }
   }
   return [join(folder, 'ComfyUI', 'main.py'), '--listen', '127.0.0.1', '--port', String(port),
     ...flags[/** @type {keyof typeof flags} */ (selected)], ...memory, '--disable-auto-launch', '--extra-model-paths-config', modelPaths];
+}
+
+/** 设置页那个开关只提供这一档（G8-C 实测：0.6/1.5 GB 与不预留测不出差别，2.5 GB 峰值降 831 MiB、速度不变）。 */
+const RESERVE_VRAM_GB = 2.5;
+
+/**
+ * 「为其他程序预留显存」此刻生效的是什么：外部环境变量（有效值 0<x≤4）、设置页开关、还是都没开。
+ * 无效的环境变量等同没设——与既有校验一致（只认 0–4 的数字），界面据此提示而不是悄悄改行为。
+ * @param {boolean} [pref] 设置页保存的值；不给就现读一次偏好
+ * @returns {{ source: 'env' | 'pref' | 'off', gb: number | null, envRaw: string | null, pref: boolean, envValid: boolean }}
+ */
+export function vramReserve(pref = undefined) {
+  const envRaw = process.env.HHAI_COMFYUI_RESERVE_GB ?? null;
+  const value = Number(envRaw);
+  const envValid = envRaw !== null && envRaw.trim() !== '' && Number.isFinite(value) && value > 0 && value <= 4;
+  const on = typeof pref === 'boolean' ? pref : readPrefs().reserveVram === true;
+  if (envValid) return { source: 'env', gb: value, envRaw, pref: on, envValid };
+  if (on) return { source: 'pref', gb: RESERVE_VRAM_GB, envRaw, pref: on, envValid };
+  return { source: 'off', gb: null, envRaw, pref: on, envValid };
 }
 
 /**
@@ -609,13 +854,15 @@ function spawnSidecar(folder, python, port, weightsRoot, smartMemory = false) {
   saidLines = [];
   let child;
   try {
-    child = spawn(python, comfyArguments(folder, port, extraModelPaths(weightsRoot), undefined, { smartMemory }), {
+    child = spawn(python, comfyArguments(folder, port, extraModelPaths(weightsRoot), undefined, { smartMemory, reserveVram: readPrefs().reserveVram === true }), {
       cwd: join(folder, 'ComfyUI'), windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'],
       env: { ...process.env, PYTHONUNBUFFERED: '1', HF_HUB_OFFLINE: '1' },
     });
   } catch (e) {
     own.error = `ComfyUI 没有启动（${e instanceof Error ? e.message : String(e)}）${tail() ? `：${tail()}` : ''}`;
     logLine(`spawn failed: ${own.error}`);
+    /* 只在排查时打堆栈：一屏栈信息对人没用，对「Maximum call stack size exceeded」这种错是唯一的线索 */
+    if (process.env.HHAI_DEBUG_SPAWN === '1' && e instanceof Error) logLine((e.stack ?? '').split('\n').slice(0, 16).join('\n'));
     return;
   }
   own.pid = child.pid ?? null;
@@ -730,13 +977,27 @@ export async function setMossPort(raw) {
 function putRun(taskId, state, token) {
   if (typeof taskId !== 'string' || !taskId) return;
   const held = runs.get(taskId);
-  /* a late message from an older run of the same taskId must not write over the newer one */
-  if (token !== undefined && held && held.token !== token) return;
+  /* a late message from an older run of the same taskId must not write over the newer one; a placeholder written
+     before the run had a token (the queued line) is not an older run, it is this one: always replaceable */
+  if (token !== undefined && held && held.token !== undefined && held.token !== token) return;
   runs.set(taskId, { ...state, ...(token !== undefined ? { token } : {}), at: Date.now() });
   const timer = setTimeout(() => runs.delete(taskId), 300_000);
   timer.unref?.();
 }
 
+/** 连续几次探不到 /history、连 /system_stats 也不通：引擎已经不在了，别把队列堵到 900 秒超时 */
+let missingStreak = 0;
+/** @param {number} port @param {string} id @returns {Promise<any>} */
+async function probeHistory(port, id) {
+  const said = await probeJson(`/history/${encodeURIComponent(id)}`, port, 5000).catch(() => null);
+  if (said) { missingStreak = 0; return said; }
+  missingStreak += 1;
+  if (missingStreak < 3) return null;
+  const alive = await probeJson('/system_stats', port, 3000).then(() => true).catch(() => false);
+  if (alive) return null;
+  missingStreak = 0;
+  throw new LocalError('engine-unreachable', 'ComfyUI 已经不在了（连不上）。', '重启本地服务后再试；这一单可能还在它的队列里，按任务号查一次。');
+}
 /** Where a picture is. @param {string} taskId */
 export const mossRun = (taskId) => runs.get(taskId) ?? null;
 
@@ -758,7 +1019,120 @@ export const imageSmartMemory = () => !evictImageSmart;
  * 两边都被拖成几十秒一步（2026-12-01 实测 42–105 s/it，正常 2.3 s/it），最后双双超时。
  * 排队等前一个结束，比让它们互相拆台快得多。
  */
-let imageGate = /** @type {Promise<void>} */ (Promise.resolve());
+/** @param {AbortSignal | undefined} signal */
+function checkCancelled(signal) {
+  if (signal?.aborted) throw new LocalError('cancelled','任务已取消。','');
+}
+
+// One FIFO for all workflows sharing the same ComfyUI process. Removing a
+// waiter never releases the running job or sends a global /interrupt.
+export function createComfyQueue() {
+  let occupied=false;
+  /** @type {Set<()=>void>} */
+  const waiting=new Set();
+  /**
+   * @param {AbortSignal | undefined} signal
+   * @param {(ahead: number) => void} [onWait] told once, when this asker has to wait, how many are ahead of it
+   * @returns {Promise<()=>void>}
+   */
+  return function enter(signal, onWait) {
+    return new Promise((resolve,reject)=>{
+      checkCancelled(signal);
+      function cancel() {
+        waiting.delete(grant);
+        reject(new LocalError('cancelled','排队任务已取消。',''));
+      }
+      function grant() {
+        waiting.delete(grant);
+        signal?.removeEventListener('abort',cancel);
+        occupied=true;
+        let released=false;
+        resolve(()=>{
+          if (released) return;
+          released=true;
+          occupied=false;
+          waiting.values().next().value?.();
+        });
+      }
+      if (!occupied) grant();
+      else {
+        waiting.add(grant);
+        /* 排队原因要落到任务状态里，否则界面只有一个“0 s”，用户不知道在等什么 */
+        try { onWait?.(waiting.size); } catch { /* 说不了就不说，不影响排队 */ }
+        signal?.addEventListener('abort',cancel,{once:true});
+      }
+    });
+  };
+}
+const enterComfy=createComfyQueue();
+
+// The bundled ComfyUI cancels one running or pending job atomically. Older
+// servers may not implement this API. Never interrupt another client's job.
+export function comfyJob(/** @type {number} */ port) {
+  /** the job ComfyUI acknowledged */
+  let current='';
+  /** the prompt_id we sent: known even when the acknowledgement never came back */
+  let asked='';
+  let cancelled=false;
+  let sent='';
+  /** @type {Promise<'none'|'cancelled'|'unconfirmed'>} */
+  let confirm=Promise.resolve('none');
+  /** whatever we can address: acknowledged first, otherwise the id we sent */
+  const address=()=>current||asked;
+  /** @param {string} id */
+  function send(id) {
+    if (!id || sent===id) return;
+    sent=id;
+    confirm=fetch(`${base(port)}/api/jobs/${encodeURIComponent(id)}/cancel`, {
+      method:'POST',signal:AbortSignal.timeout(3000)
+    }).then(async response=>{
+      if (!response.ok) { await response.body?.cancel(); logLine('ComfyUI cannot cancel individual job '+id+' (HTTP '+response.status+')'); return /** @type {'unconfirmed'} */ ('unconfirmed'); }
+      /* a 200 with cancelled:false means the job is still there: never report that as stopped */
+      const said=await response.json().catch(()=>null);
+      if (said && said.cancelled===false) { logLine('ComfyUI did not cancel job '+id); return /** @type {'unconfirmed'} */ ('unconfirmed'); }
+      return /** @type {'cancelled'} */ ('cancelled');
+    }).catch(()=>{ logLine('ComfyUI cancellation unconfirmed '+id); return /** @type {'unconfirmed'} */ ('unconfirmed'); });
+  }
+  /* 有回执才按它撤：回执没到的竞争由 submit 自己补一次，别对着还没被接受的号乱发取消 */
+  function cancel() {
+    cancelled=true;
+    send(current);
+  }
+  return {
+    cancel,
+    /** How the last cancel attempt ended; 'none' when nothing was ever cancelled. @returns {Promise<'none'|'cancelled'|'unconfirmed'>} */
+    confirmed:()=>confirm,
+    /** @param {unknown} prompt @param {string} client_id @param {AbortSignal} signal */
+    async submit(prompt, client_id, signal) {
+      signal.throwIfAborted();
+      current='';
+      /* the id is ours, picked before the POST: a提交超时 also leaves us something to address and to query */
+      const id=crypto.randomUUID();
+      asked=id;
+      let response;
+      try {
+        response=await fetch(`${base(port)}/prompt`,{method:'POST',signal:AbortSignal.timeout(30000),
+          headers:{'content-type':'application/json'},body:JSON.stringify({prompt,client_id,prompt_id:id})});
+      } catch (e) {
+        /* 30 s 没回执：ComfyUI 可能已经收下了这一单。留号、试着撤掉，并把“状态未知”说清楚，绝不静默重发 */
+        const why=String(/** @type {any} */ (e)?.name ?? '')+String(/** @type {any} */ (e)?.message ?? '');
+        if (/timeout|abort/i.test(why)) {
+          cancelled=true;
+          /* 回执没到，但这一单可能已经被收下：按我们发出去的号撤一次，并把号交回去供查询 */
+          send(asked);
+          throw new LocalError('submit-unknown','ComfyUI 没有在 30 秒内回执这次提交。','可能已经在它的队列里：先按任务号查一次，再决定要不要重来。',{ detail:id });
+        }
+        throw e;
+      }
+      if (response.ok) current=String((await response.clone().json()).prompt_id ?? '') || id;
+      if (cancelled || signal.aborted) {
+        cancel();
+        signal.throwIfAborted();
+      }
+      return response;
+    }
+  };
+}
 /** @type {ReturnType<typeof setTimeout> | null} */
 let idleTimer = null;
 /** The last runs that ended, for the metrics page and for cold/hot comparisons.
@@ -836,7 +1210,13 @@ function scheduleIdleRelease() {
   if (ms === 0) return;
   idleTimer = setTimeout(() => {
     idleTimer = null;
-    if (activeRuns === 0 && leaseState().holder === 'comfy') void releaseEngine('comfy');
+    if (activeRuns > 0 || leaseState().holder !== 'comfy') return;
+    /* B1（2026-12-24 定案）：空闲到点后默认连进程一起停，只留下「要用时再冷启」。
+       留下的意义已经没有了——本机盘上 ComfyUI 从零起到能出图约 45 s，而权重装载在 NVMe 上只要半秒；
+       反过来，一台常驻的 Python + torch 在 12 GB 的卡上随时会被 Tela / ACE 抢卡的步骤折腾一遍。
+       想回到旧行为（进程一直在，只 /free 模型）就把设置里的「保持常驻」打开。 */
+    if (readPrefs().mossWarmOnLaunch === true) { void releaseEngine('comfy'); return; }
+    void stopMoss().then(() => releaseEngine('comfy')).catch(() => { void releaseEngine('comfy'); });
   }, ms);
   idleTimer.unref?.();
 }
@@ -1061,7 +1441,7 @@ function stageReference(/** @type {string} */ file, /** @type {string} */ tag) {
 
 /**
  * One picture: the workflow is queued, then its history is watched until ComfyUI has written it, then it is fetched.
- * `signal` cancels (`/interrupt` first). Returns the PNG's bytes and what it was made with.
+ * `signal` cancels only this job. Returns the PNG's bytes and what it was made with.
  * @param {{ prompt: string, width?: number, height?: number, steps?: number, cfg?: number, seed?: number, ref?: string,
  *   refs?: string[], mask?: string, strength?: number, refStrength?: number, tier?: string, model?: string, magic?: boolean,
  *   snapback?: boolean, signal?: AbortSignal, taskId?: string,
@@ -1086,12 +1466,19 @@ export async function generateImage({ prompt, width = 1024, height = 1024, steps
     ideogram ? '把分辨率降到 1344 以内、总像素 1 MP 左右再试。' : '把分辨率降到 1024×1024 以内再试。');
   }
 
-  /* 闸门放在参数校验之后：尺寸不合法的请求不该占住队列。等前一张图做完再往下走。 */
-  const previousRun = imageGate;
-  /** @type {() => void} */
-  let openGate = () => {};
-  imageGate = new Promise((resolve) => { openGate = resolve; });
-  await previousRun;
+  /* 闸门放在参数校验之后：尺寸不合法的请求不该占住队列。等前一张图做完再往下走。
+     排队中的任务也要有一条状态：界面问 /runs/<taskId> 时能说出“前面还有几个”，而不是空白。 */
+  if (taskId) putRun(taskId, { state: 'queued', pct: null, percent: null, stage: 'queued', message: '排队中…' });
+  let openGate;
+  try {
+    openGate = await enterComfy(signal, (ahead) => {
+      if (taskId) putRun(taskId, { state: 'queued', pct: null, percent: null, stage: 'queued', message: `排队中：前面还有 ${ahead} 个任务` });
+    });
+  } catch (e) {
+    /* 在闸门外被取消：这一单连引擎都没碰过，状态要当场改口，别把“排队中”留成假象 */
+    if (taskId) putRun(taskId, { state: 'cancelled', pct: null, percent: null, stage: 'cancelled', message: '已取消排队（引擎未启动）' });
+    throw e;
+  }
 
   const port = mossPort();
   /* A run arriving while an idle release waits keeps the model: cancel the release before anything else, so the
@@ -1129,18 +1516,24 @@ export async function generateImage({ prompt, width = 1024, height = 1024, steps
   let samplerNode = SAMPLER_NODE;
   let decodeNode = '8';
   let saveNode = '9';
+  const job=comfyJob(port);
+  const onAbort = () => stop('request-aborted');
   const stop = (/** @type {string} */ why = 'run') => {
     logLine(`local run stopped (${why})`);
     ctrl?.abort();
-    void fetch(`${base(port)}/interrupt`, { method: 'POST', signal: AbortSignal.timeout(3000) }).catch(() => {});
+    job.cancel();
   };
 
   try {
     step('queued', null, 'queued', '正在启动 ComfyUI…');
     /* 卡先要到手：ACE 那边如果常驻着权重，先让它卸掉再加载这一套（gpu-lease.mjs） */
+    checkCancelled(signal);
     await claimEngine('comfy');
-    await startMoss({ waitMs: 180_000 });
+    checkCancelled(signal);
+    await startMoss({ waitMs: START_WAIT_MS });
+    checkCancelled(signal);
     await releaseForKindSwitch(port, 'image');
+    checkCancelled(signal);
     /* 图生图：LoadImage 只读 ComfyUI 自己的 input 目录，先把参考图放进去（一张或多张同一个去处） */
     const refList = (Array.isArray(refs) ? refs : []).filter(Boolean);
     if (refList.length) refList.forEach((file, i) => stagedRefs.push(stageReference(file, `${taskId || startedAt}-ref${i}`)));
@@ -1163,13 +1556,13 @@ export async function generateImage({ prompt, width = 1024, height = 1024, steps
     const clientId = `hhai-${taskId || startedAt}-${Math.random().toString(36).slice(2, 8)}`;
 
     ctrl = new AbortController();
-    signal?.addEventListener('abort', () => stop('request-aborted'), { once: true });
+    checkCancelled(signal);
+    signal?.addEventListener('abort', onAbort, { once: true });
     timer = setTimeout(() => stop('timeout'), timeoutMs);
     timer.unref?.();
     step('queued', null, 'queued', '排队中…');
 
-    const res = await fetch(`${base(port)}/prompt`, { method: 'POST', signal: ctrl.signal,
-      headers: { 'content-type': 'application/json' }, body: JSON.stringify({ prompt: workflow.prompt, client_id: clientId }) });
+    const res = await job.submit(workflow.prompt, clientId, ctrl.signal);
     if (!res.ok) {
       const said = await res.text().catch(() => '');
       if (/out of memory|OutOfMemory|显存/i.test(said) && await fallBackToEvictImages()) {
@@ -1229,7 +1622,7 @@ export async function generateImage({ prompt, width = 1024, height = 1024, steps
     const until = Date.now() + timeoutMs;
     while (Date.now() < until) {
       if (ctrl.signal.aborted) break;
-      const said = await probeJson(`/history/${encodeURIComponent(id)}`, port, 5000).catch(() => null);
+      const said = await probeHistory(port, id);
       if (said && said[id]) {
         history = said[id];
         /* ComfyUI 自己记着哪些节点没重算：采样节点在里面＝这次命中缓存，没有真生成 */
@@ -1268,6 +1661,12 @@ export async function generateImage({ prompt, width = 1024, height = 1024, steps
     return { bytes, seed: workflow.seed, size: workflow.size, promptId: id, model: ideogram ? IDEOGRAM_ID : 'moss_image_int8' };
   } catch (e) {
     if (e instanceof LocalError) {
+      if (e.code === 'submit-unknown') {
+        /* 提交没回执：这一单可能还在 ComfyUI 里排队，说清楚状态与任务号，绝不当成“没发生” */
+        outcome = 'unknown';
+        step('unknown', null, 'unknown', `${e.message}任务号 ${e.detail || '未知'}`);
+        throw e;
+      }
       outcome = e.code === 'cancelled' ? 'cancelled' : e.code === 'timeout' ? 'timeout' : 'failed';
       step(outcome, null, outcome, e.message);
       throw e;
@@ -1288,7 +1687,7 @@ export async function generateImage({ prompt, width = 1024, height = 1024, steps
     throw new LocalError('engine-failed', `生成失败：${why}`, '看这条原始报错定位：显存不足就把尺寸/帧数调小，连不上才去检查设置 → 服务 → 本机服务。', { detail: why });
   } finally {
     if (timer) clearTimeout(timer);
-    signal?.removeEventListener('abort', /** @type {any} */ (stop));
+    signal?.removeEventListener('abort', onAbort);
     /* the socket, the timer and the run's counter all go, whatever way it ended */
     closeProgress();
     for (const staged of [stagedRef, stagedMask, ...stagedRefs]) {
@@ -1302,7 +1701,9 @@ export async function generateImage({ prompt, width = 1024, height = 1024, steps
       kind: 'image', tier: tier ?? '', seed: usedSeed, prompt: text,
       processCold: !wasLive, cacheHit, history, samplerNode, state: outcome, timings,
     });
-    scheduleIdleRelease();
+    /* 取消没被 ComfyUI 证实（非 2xx、cancelled:false、或根本连不上）：卡上可能还有这一单，先不卸模型 */
+    if (await job.confirmed() === 'unconfirmed') logLine('cancel unconfirmed: keeping the weights until ComfyUI says it stopped');
+    else scheduleIdleRelease();
   }
 }
 
@@ -1394,19 +1795,21 @@ async function runComfyWorkflow({ workflow, port, clientId, taskId, timeoutMs, s
   let timer = null;
   /** @type {() => void} */
   let closeProgress = () => {};
+  const job=comfyJob(port);
+  const onAbort = () => stop('request-aborted');
   const stop = (/** @type {string} */ why = 'run') => {
     logLine(`upscale run stopped (${why})`);
     ctrl?.abort();
-    void fetch(`${base(port)}/interrupt`, { method: 'POST', signal: AbortSignal.timeout(3000) }).catch(() => {});
+    job.cancel();
   };
   try {
     ctrl = new AbortController();
-    signal?.addEventListener('abort', () => stop('request-aborted'), { once: true });
+    checkCancelled(signal);
+    signal?.addEventListener('abort', onAbort, { once: true });
     timer = setTimeout(() => stop('timeout'), timeoutMs);
     timer.unref?.();
     step('queued', null, 'queued', '排队中…');
-    const res = await fetch(`${base(port)}/prompt`, { method: 'POST', signal: ctrl.signal,
-      headers: { 'content-type': 'application/json' }, body: JSON.stringify({ prompt: workflow, client_id: clientId }) });
+    const res = await job.submit(workflow, clientId, ctrl.signal);
     if (!res.ok) {
       const said = await res.text().catch(() => '');
       const detail = /Traceback|File "/.test(said) ? '' : said.trim().replace(/\s+/g, ' ').slice(0, 240);
@@ -1449,7 +1852,7 @@ async function runComfyWorkflow({ workflow, port, clientId, taskId, timeoutMs, s
     let history = null;
     while (Date.now() < until) {
       if (ctrl.signal.aborted) break;
-      const said = await probeJson(`/history/${encodeURIComponent(id)}`, port, 5000).catch(() => null);
+      const said = await probeHistory(port, id);
       if (said && said[id]) {
         history = said[id];
         if (history?.status?.status_str === 'error') {
@@ -1468,7 +1871,7 @@ async function runComfyWorkflow({ workflow, port, clientId, taskId, timeoutMs, s
     return history.outputs;
   } finally {
     if (timer) clearTimeout(timer);
-    signal?.removeEventListener('abort', /** @type {any} */ (stop));
+    signal?.removeEventListener('abort', onAbort);
     closeProgress();
   }
 }
@@ -1512,19 +1915,14 @@ export async function fetchOutput(/** @type {Record<string, any>} */ outputs, /*
  */
 export async function upscaleImage({ src, model = '', scale = 2, detail = 1, kernels = '', creativity = 4, seed = -1,
   signal, taskId = '', timeoutMs = 1_800_000 }) {
-  const engine = model === KANDINSKY_ID ? 'kandinsky' : 'relay';
+  const wanted = model === KANDINSKY_ID ? 'kandinsky' : 'relay';
   const x = scaleOf(scale);
-  const weights = upscaleWeightsNow(engine, x);
-  if (!weights.ready) {
-    throw new LocalError('engine-failed', `超分权重不全（${engine === 'relay' ? 'RelayVSR' : 'Kandinsky SR 2.0'} ${x}×）。`,
-      `缺：${weights.missing.map((one) => one.file ?? one.key).join('、')}；放到 F:\\超分模型 下对应的 ComfyUI 目录。`);
-  }
+  /* 先按人选的那台；RelayVSR 在 20 系（没有 Triton 融合核）上会在 Flash 解码器的窗口注意力处报尺寸不匹配
+     —— 2026-12-23 在 RTX 2060 上实测到的就是这条 —— 那就自动换成 Kandinsky SR 2.0 再跑一次：
+     用户看到的是一张放大好的图加一句「换了引擎」，不是一句「超分失败」。 */
+  const order = /** @type {('relay' | 'kandinsky')[]} */ (wanted === 'relay' ? ['relay', 'kandinsky'] : ['kandinsky']);
   /* 一条通路一次只跑一个：和出图共用同一道闸门，两张卡不会抢显存 */
-  const previousRun = imageGate;
-  /** @type {() => void} */
-  let openGate = () => {};
-  imageGate = new Promise((resolveGate) => { openGate = resolveGate; });
-  await previousRun;
+  const openGate = await enterComfy(signal);
 
   const port = mossPort();
   cancelIdleRelease();
@@ -1536,32 +1934,63 @@ export async function upscaleImage({ src, model = '', scale = 2, detail = 1, ker
     putRun(taskId, { state, pct, percent: pct, stage, message, timings: { startedAt }, cold: !wasLive }, token);
   let staged = '';
   let outcome = 'failed';
+  let via = wanted;
   try {
     step('queued', null, 'queued', '正在启动 ComfyUI…');
+    checkCancelled(signal);
     await claimEngine('comfy');
-    await startMoss({ waitMs: 180_000 });
+    checkCancelled(signal);
+    await startMoss({ waitMs: START_WAIT_MS });
+    checkCancelled(signal);
     await releaseForKindSwitch(port, 'image');
-    staged = stageMedia(src, taskId || String(startedAt), 'image');
-    const built = engine === 'kandinsky'
-      ? buildKandinskyImageWorkflow({ image: staged, scale: x, creativity, kernels: kernels === 'exact' ? 'exact' : 'fast' })
-      : buildRelayVsrImageWorkflow({ image: staged, scale: x, detail, seed });
-    const clientId = `hhai-vsr-${taskId || startedAt}-${Math.random().toString(36).slice(2, 8)}`;
-    const outputs = await runComfyWorkflow({ workflow: built.prompt, port, clientId, taskId, timeoutMs, signal,
-      samplerNode: built.samplerNode, decodeNode: built.decodeNode, saveNode: built.saveNode, kind: 'image', step });
-    const got = await fetchOutput(outputs, port, 'image', signal, { saveNode: built.saveNode, avoid: staged });
-    step('done', 100, 'done', '这张图放大了。');
-    outcome = 'done';
-    return { ...got, model: engine === 'kandinsky' ? KANDINSKY_ID : RELAY_ID, scale: x };
+    checkCancelled(signal);
+    for (const [index, engine] of order.entries()) {
+      via = engine;
+      const last = index === order.length - 1;
+      const weights = upscaleWeightsNow(engine, x);
+      /* RelayVSR 的权重没齐而 Kandinsky 齐：直接换过去，不必先失败一次 */
+      if (!weights.ready && !last) {
+        logLine(`upscale: ${engine} weights incomplete (${weights.missing.map((one) => one.file ?? one.key).join('、')}), trying ${order[index + 1]}`);
+        continue;
+      }
+      if (!weights.ready) {
+        throw new LocalError('engine-failed', `超分权重不全（${engine === 'relay' ? 'RelayVSR' : 'Kandinsky SR 2.0'} ${x}×）。`,
+          `缺：${weights.missing.map((one) => one.file ?? one.key).join('、')}；放到 F:\\超分模型 下对应的 ComfyUI 目录。`);
+      }
+      if (!staged) staged = stageMedia(src, taskId || String(startedAt), 'image');
+      const built = engine === 'kandinsky'
+        ? buildKandinskyImageWorkflow({ image: staged, scale: x, creativity, kernels: kernels === 'exact' ? 'exact' : 'fast' })
+        : buildRelayVsrImageWorkflow({ image: staged, scale: x, detail, seed });
+      try {
+        const clientId = `hhai-vsr-${taskId || startedAt}-${Math.random().toString(36).slice(2, 8)}`;
+        const outputs = await runComfyWorkflow({ workflow: built.prompt, port, clientId, taskId, timeoutMs, signal,
+          samplerNode: built.samplerNode, decodeNode: built.decodeNode, saveNode: built.saveNode, kind: 'image', step });
+        const got = await fetchOutput(outputs, port, 'image', signal, { saveNode: built.saveNode, avoid: staged });
+        step('done', 100, 'done', engine === wanted ? '这张图放大了。' : `这张图放大了（这台显卡跑不了 RelayVSR，自动换成了 ${KANDINSKY_NAME}）。`);
+        outcome = 'done';
+        return { ...got, model: engine === 'kandinsky' ? KANDINSKY_ID : RELAY_ID, scale: x, via };
+      } catch (e) {
+        const why = e instanceof LocalError ? `${e.message} ${e.detail ?? ''}` : e instanceof Error ? e.message : String(e);
+        if (e instanceof LocalError && e.code === 'cancelled') throw e;
+        const trapped = engine === 'relay' && relayKernelTrap(why);
+        if (trapped && !last) {
+          logLine(`upscale: relay kernel trap on this card, falling back to Kandinsky (${why.slice(0, 200)})`);
+          continue;
+        }
+        step('failed', null, 'failed', `超分失败：${why}`);
+        if (trapped) {
+          throw new LocalError('engine-failed', '这台显卡跑不了 RelayVSR 的 Flash 解码器：它要 Triton 融合核（30 系以上），退回的纯 torch 实现在窗口注意力上会报尺寸不匹配。',
+            '把模型换成 Kandinsky SR 2.0：同一条超分通路，20 系显卡也能跑。', { detail: why });
+        }
+        if (e instanceof LocalError) throw e;
+        throw new LocalError('engine-failed', `超分失败：${why}`, '看这条原始报错：显存不足就把源图缩小、倍数降到 2×。', { detail: why });
+      }
+    }
+    throw new LocalError('engine-failed', '超分没有可用的引擎。', '在 设置 → 服务 → 本机服务 里重新扫描模型，确认 超分模型 里的权重齐了。');
   } catch (e) {
     outcome = e instanceof LocalError && e.code === 'cancelled' ? 'cancelled' : 'failed';
     if (e instanceof LocalError) { step(outcome, null, outcome, e.message); throw e; }
-    const why = e instanceof Error ? e.message : String(e);
-    step('failed', null, 'failed', `超分失败：${why}`);
-    if (engine === 'relay' && relayKernelTrap(why)) {
-      throw new LocalError('engine-failed', '这台显卡跑不了 RelayVSR 的 Flash 解码器：它要 Triton 融合核（30 系以上），退回的纯 torch 实现在窗口注意力上会报尺寸不匹配。',
-        '把模型换成 Kandinsky SR 2.0：同一条超分通路，20 系显卡也能跑。', { detail: why });
-    }
-    throw new LocalError('engine-failed', `超分失败：${why}`, '看这条原始报错：显存不足就把源图缩小、倍数降到 2×。', { detail: why });
+    throw e;
   } finally {
     if (staged) { try { unlinkSync(join(mossFolder(), 'ComfyUI', 'input', staged)); } catch { /* 已经不在了 */ } }
     openGate();
@@ -1596,11 +2025,14 @@ export async function upscaleVideo({ src, model = '', scale = 2, detail = 1, ker
     throw new LocalError('engine-failed', `视频超分权重不全（${engine === 'kandinsky' ? 'Kandinsky VSR 2.0' : 'RelayVSR'} ${x}×）。`,
       `缺：${(weights?.missing ?? []).map((/** @type {any} */ one) => one.file ?? one.key).join('、')}；放到 F:\\超分模型 下。`);
   }
-  const previousRun = imageGate;
-  /** @type {() => void} */
-  let openGate = () => {};
-  imageGate = new Promise((resolveGate) => { openGate = resolveGate; });
-  await previousRun;
+  /* 视频超分要同时把 KVAE 6.6 GB、DiT 1.5 GB、latent 上采样 2.9 GB 放进显存（2026-12-23 在这台 12 GB 卡上
+     实测：2 秒的 320×180 都撑到 Fatal abort，进程直接崩）。先在门口说清，别让用户等二十分钟再看到「连不上」。 */
+  const total = await vramGb();
+  if (total !== null && total < 15) {
+    throw new LocalError('engine-failed', `视频超分至少要 15 GB 显存，这台是 ${total} GB。`,
+      '图片超分不受影响，照常可用；视频超分请在 16 GB 以上显存的机器上做，或把片子切到 1 秒以内再试。');
+  }
+  const openGate = await enterComfy(signal);
 
   const port = mossPort();
   cancelIdleRelease();
@@ -1614,9 +2046,13 @@ export async function upscaleVideo({ src, model = '', scale = 2, detail = 1, ker
   let outcome = 'failed';
   try {
     step('queued', null, 'queued', '正在启动 ComfyUI…');
+    checkCancelled(signal);
     await claimEngine('comfy');
-    await startMoss({ waitMs: 180_000 });
+    checkCancelled(signal);
+    await startMoss({ waitMs: START_WAIT_MS });
+    checkCancelled(signal);
     await releaseForKindSwitch(port, 'video');
+    checkCancelled(signal);
     staged = stageMedia(src, taskId || String(startedAt), 'video');
     const built = engine === 'kandinsky'
       ? buildKandinskyVideoWorkflow({ video: staged, scale: x, seed, kernels: kernels === 'exact' ? 'exact' : 'fast', stitch: /** @type {any} */ (stitch), fps: Number(fps) || 24 })
@@ -1630,13 +2066,23 @@ export async function upscaleVideo({ src, model = '', scale = 2, detail = 1, ker
     return { ...got, model: engine === 'kandinsky' ? KANDINSKY_ID : RELAY_ID, scale: x };
   } catch (e) {
     outcome = e instanceof LocalError && e.code === 'cancelled' ? 'cancelled' : 'failed';
-    if (e instanceof LocalError) { step(outcome, null, outcome, e.message); throw e; }
-    const why = e instanceof Error ? e.message : String(e);
-    step('failed', null, 'failed', `视频超分失败：${why}`);
+    const why = e instanceof LocalError ? `${e.message} ${e.detail ?? ''}` : e instanceof Error ? e.message : String(e);
+    /* 视频这条通路不自动换引擎（一段片子要跑很久，换引擎意味着从头再来），但要把 20 系的内核陷阱说清楚 */
     if (engine === 'relay' && relayKernelTrap(why)) {
+      step('failed', null, 'failed', '这段视频没放大：这台显卡跑不了 RelayVSR 的 Flash 解码器。');
       throw new LocalError('engine-failed', '这台显卡跑不了 RelayVSR 的 Flash 解码器：它要 Triton 融合核（30 系以上），退回的纯 torch 实现在窗口注意力上会报尺寸不匹配。',
-        '把模型换成 Kandinsky VSR 2.0：同样分段放大，20 系显卡也能跑。', { detail: why });
+        '把模型换成 Kandinsky VSR 2.0（这条要 16 GB 以上显存）：它同样分段放大。', { detail: why.slice(0, 900) });
     }
+    /* 引擎被这一单撑崩了（12 GB 卡上 KVAE 解码要 6.6 GB 常驻；2026-12-23 在 2060 上实测 Fatal abort）：
+       说清是显存的事，别让界面只回一句「连不上」。下一次生成会自动把引擎重新拉起来。 */
+    if (e instanceof LocalError && e.code === 'engine-unreachable') {
+      step('failed', null, 'failed', '视频超分把引擎撑崩了：显存不够。');
+      throw new LocalError('engine-failed', '这段视频太大，引擎在放大时把显存用爆了，进程崩掉了。',
+        '把片子切到 2 秒以内、分辨率降到 480p 以下再试；长期做视频超分请换 16 GB 以上显存的机器。图片超分不受影响。',
+        { detail: e.message });
+    }
+    if (e instanceof LocalError) { step(outcome, null, outcome, e.message); throw e; }
+    step('failed', null, 'failed', `视频超分失败：${why}`);
     throw new LocalError('engine-failed', `视频超分失败：${why}`, '看这条原始报错：先拿 5 秒、480p 的短片试。', { detail: why });
   } finally {
     if (staged) { try { unlinkSync(join(mossFolder(), 'ComfyUI', 'input', staged)); } catch { /* 已经不在了 */ } }
@@ -1709,6 +2155,7 @@ export async function generateVideo({ prompt, width = 832, height = 480, frames 
     throw new LocalError('weights-missing', `「${picked.label}」还缺 ${schemeFiles.missing.length} 个权重文件。`,
       `把 ${schemeFiles.missing.map((one) => `${one.folder}\\${one.file}`).join('、')} 放到 ${weights.root}。`);
   }
+  const openGate = await enterComfy(signal);
   const port = mossPort();
   cancelIdleRelease();
   const wasLive = await live(port);
@@ -1740,23 +2187,30 @@ export async function generateVideo({ prompt, width = 832, height = 480, frames 
   let samplerNode = SAMPLER_NODE;
   let decodeNode = '8';
   let saveNode = '9';
+  const job=comfyJob(port);
+  const onAbort = () => stop('request-aborted');
   const stop = (/** @type {string} */ why = 'run') => {
     logLine(`local run stopped (${why})`);
     ctrl?.abort();
-    void fetch(`${base(port)}/interrupt`, { method: 'POST', signal: AbortSignal.timeout(3000) }).catch(() => {});
+    job.cancel();
   };
 
   try {
     step('queued', null, 'queued', '正在启动 ComfyUI…');
+    checkCancelled(signal);
     await claimEngine('comfy');
-    await startMoss({ waitMs: 180_000, needImageWeights: false, weightsRoot: weights.root });
+    checkCancelled(signal);
+    await startMoss({ waitMs: START_WAIT_MS, needImageWeights: false, weightsRoot: weights.root });
+    checkCancelled(signal);
     await releaseForKindSwitch(port, 'video');
+    checkCancelled(signal);
     /* 首/尾帧走 LoadImage：MiniMaxH3ImageToVideo 要 IMAGE 张量，LoadImage 又只读 ComfyUI 的 input 目录，
        所以先把文件复制进去，再把文件名交给工作流 */
     if (firstFrame) stagedFirst = stageReference(firstFrame, `${taskId || startedAt}-first`);
     if (lastFrame) stagedLast = stageReference(lastFrame, `${taskId || startedAt}-last`);
     ctrl = new AbortController();
-    signal?.addEventListener('abort', () => stop('request-aborted'), { once: true });
+    checkCancelled(signal);
+    signal?.addEventListener('abort', onAbort, { once: true });
     timer = setTimeout(() => stop('timeout'), timeoutMs);
     timer.unref?.();
     const clientIdBase = `hhai-v-${taskId || startedAt}`;
@@ -1772,8 +2226,7 @@ export async function generateVideo({ prompt, width = 832, height = 480, frames 
     if (ditIsGguf && weights.loaders?.clip !== 'native') {
       step('loading', null, 'loading', '正在准备模型精度…');
       const warm = buildPrecisionWorkflow({ dit: picked.dit.file });
-      const warmRes = await fetch(`${base(port)}/prompt`, { method: 'POST', signal: ctrl.signal,
-        headers: { 'content-type': 'application/json' }, body: JSON.stringify({ prompt: warm, client_id: `${clientIdBase}-warm` }) });
+      const warmRes = await job.submit(warm, `${clientIdBase}-warm`, ctrl.signal);
       if (!warmRes.ok) {
         const said = await warmRes.text().catch(() => '');
         throw new LocalError('engine-failed', 'ComfyUI 没能准备好视频模型精度。', `看 moss.log；${said.trim().replace(/\s+/g, ' ').slice(0, 200)}`);
@@ -1804,8 +2257,7 @@ export async function generateVideo({ prompt, width = 832, height = 480, frames 
     const clientId = `${clientIdBase}-${Math.random().toString(36).slice(2, 8)}`;
     step('queued', null, 'queued', '排队中…');
 
-    const res = await fetch(`${base(port)}/prompt`, { method: 'POST', signal: ctrl.signal,
-      headers: { 'content-type': 'application/json' }, body: JSON.stringify({ prompt: workflow.prompt, client_id: clientId }) });
+    const res = await job.submit(workflow.prompt, clientId, ctrl.signal);
     if (!res.ok) {
       const said = await res.text().catch(() => '');
       const detail = /Traceback|File "/.test(said) ? '' : said.trim().replace(/\s+/g, ' ').slice(0, 240);
@@ -1863,7 +2315,7 @@ export async function generateVideo({ prompt, width = 832, height = 480, frames 
     const until = Date.now() + timeoutMs;
     while (Date.now() < until) {
       if (ctrl.signal.aborted) break;
-      const said = await probeJson(`/history/${encodeURIComponent(id)}`, port, 5000).catch(() => null);
+      const said = await probeHistory(port, id);
       if (said && said[id]) {
         history = said[id];
         /* ComfyUI 自己记着哪些节点没重算：采样节点在里面＝这次命中缓存，没有真生成 */
@@ -1910,7 +2362,8 @@ export async function generateVideo({ prompt, width = 832, height = 480, frames 
     throw new LocalError('engine-failed', `生成失败：${why}`, '看这条原始报错定位：显存不足就把尺寸/帧数调小，连不上才去检查设置 → 服务 → 本机服务。', { detail: why });
   } finally {
     if (timer) clearTimeout(timer);
-    signal?.removeEventListener('abort', /** @type {any} */ (stop));
+    signal?.removeEventListener('abort', onAbort);
+    openGate();
     closeProgress();
     activeRuns = Math.max(0, activeRuns - 1);
     for (const staged of [stagedFirst, stagedLast]) {
@@ -1970,7 +2423,7 @@ export const pictureSize = async (/** @type {string} */ at) => (await stat(at)).
 
 const STATUS = /** @type {Record<string, number>} */ ({
   'engine-missing': 424, 'weights-missing': 424, 'runtime-missing': 424, 'port-busy': 409, 'busy': 409,
-  'out-of-memory': 424, 'timeout': 504, 'cancelled': 408, 'bad-request': 400,
+  'out-of-memory': 424, 'timeout': 504, 'submit-unknown': 504, 'cancelled': 408, 'bad-request': 400,
   'disk-full': 507, 'extract-failed': 500,
 });
 

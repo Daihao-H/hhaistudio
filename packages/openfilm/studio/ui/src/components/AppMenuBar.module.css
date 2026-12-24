@@ -1,0 +1,17 @@
+/* The menu bar beside the app's logo: five words, each opening its own panel (AppMenuBar.tsx). The panel has the
+   same skin as the app menu's, so the two read as one family. */
+.bar { display:flex; min-width:0; flex-shrink:0; align-items:center; gap:1px; }
+.trigger { display:inline-flex; align-items:center; height:24px; padding:0 7px; border-radius:5px; color:var(--text-muted); font-size:12px; line-height:1; white-space:nowrap; outline:none; transition:background-color .12s ease,color .12s ease; }
+.trigger:hover,.triggerOpen { background:var(--bg-hover); color:var(--text); }
+.trigger:focus-visible { box-shadow:inset 0 0 0 1px var(--accent); }
+.menu { composes:surface from './ToolbarSurface.module.css'; display:flex; flex-direction:column; min-width:224px; max-width:calc(100vw - 24px); max-height:var(--popover-max-h,80vh); overflow-y:auto; overscroll-behavior:contain; padding:4px; outline:none; }
+.row { display:flex; align-items:center; gap:16px; width:100%; min-height:29px; padding:5px 9px; border-radius:5px; color:var(--text); font-size:12.5px; text-align:left; outline:none; transition:background-color .12s ease; }
+.row:hover,.row:focus-visible { background:var(--bg-hover); }
+.row:focus-visible { box-shadow:inset 0 0 0 1px var(--accent); }
+.row[aria-disabled="true"] { opacity:.42; }
+.label { flex:1; min-width:0; white-space:nowrap; }
+/* the tick's column (a group that has switches gives every row one, so labels line up): a check when it is on */
+.tick { display:inline-flex; width:12px; flex-shrink:0; align-items:center; justify-content:center; color:var(--accent); }
+.shortcut { flex-shrink:0; color:var(--text-faint); font-size:11px; font-variant-numeric:tabular-nums; }
+.separator { height:1px; margin:4px 8px; background:var(--border); }
+@media (prefers-reduced-motion: reduce) { .trigger,.row { transition:none; } }

@@ -8,6 +8,7 @@
  * in Studio's own `.film/`, can be written through here, by its name or through a link in the folder; outside it, only
  * what the person linked can be read.
  */
+import { ffmpegPrograms } from '../../src/ffmpeg-bin.mjs';
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { constants, createReadStream, createWriteStream, existsSync, lstatSync, realpathSync, statSync } from 'node:fs';
@@ -531,7 +532,7 @@ async function repoint(/** @type {string} */ root, /** @type {string} */ from, /
 export async function extractAudio(root, rel) {
   const abs = inside(root, rel);
   if (clipKind(rel) !== 'video' || !existsSync(abs)) throw new FileError(`${rel} is not a video here`, 404);
-  const codec = await new Promise((done) => execFile('ffprobe', ['-v', 'error', '-select_streams', 'a:0', '-show_entries', 'stream=codec_name', '-of', 'csv=p=0', abs],
+  const codec = await new Promise((done) => execFile(ffmpegPrograms().ffprobe, ['-v', 'error', '-select_streams', 'a:0', '-show_entries', 'stream=codec_name', '-of', 'csv=p=0', abs],
     { windowsHide: true }, (e, out) => done(e ? '' : String(out).trim())));
   if (!codec) throw new FileError(`${basename(rel)} has no sound`, 422);
   const [ext, how] = codec === 'aac' ? ['m4a', ['-c:a', 'copy']] : codec === 'mp3' ? ['mp3', ['-c:a', 'copy']] : ['wav', ['-c:a', 'pcm_s16le']];

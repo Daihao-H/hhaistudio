@@ -18,6 +18,7 @@
  * 播放时由调用方传 `playing: true`：`downsampleStep` 会降到 ≤256 列并隔行采样；暂停时 ≤512 列逐行，
  * 且结果写进 `.film/cache/scopes/`，同一帧不重复解码。
  */
+import { ffmpegPrograms } from '../../src/ffmpeg-bin.mjs';
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { mkdir, readFile, stat } from 'node:fs/promises';
@@ -232,7 +233,7 @@ export function readLookOf(style) {
 /** 跑一次 ffmpeg，把 stdout 整个收下（最大 64 MiB）。 @param {string[]} args @returns {Promise<Buffer>} */
 function ffmpeg(args) {
   return new Promise((resolve, reject) => {
-    execFile('ffmpeg', args, { encoding: 'buffer', maxBuffer: 64 << 20, windowsHide: true }, (error, stdout, stderr) => {
+    execFile(ffmpegPrograms().ffmpeg, args, { encoding: 'buffer', maxBuffer: 64 << 20, windowsHide: true }, (error, stdout, stderr) => {
       if (!error) return resolve(stdout);
       const code = /** @type {NodeJS.ErrnoException} */ (error).code;
       if (code === 'ENOENT') {

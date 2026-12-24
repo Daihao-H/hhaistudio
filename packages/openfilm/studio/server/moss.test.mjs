@@ -9,6 +9,102 @@ import { join } from 'node:path';
    给它一份临时的 home：测试不该碰这台机器上真的 ~/.hhai-studio。 */
 process.env.OPENFILM_HOME = mkdtempSync(join(tmpdir(), 'hhai-moss-test-'));
 
+test('cancellation racing a Comfy acknowledgement only addresses the returned job',async t=>{
+  const {comfyJob}=await import('./moss.mjs');
+  const requests=/** @type {string[]} */([]);
+  const ctrl=new AbortController();
+  const job=comfyJob(8188);
+  t.mock.method(globalThis,'fetch',async (/** @type {string} */ url)=>{
+    const path=new URL(url).pathname;
+    requests.push(path);
+    if (path==='/prompt') {
+      ctrl.abort();
+      job.cancel();
+      return Response.json({prompt_id:'returned-id'});
+    }
+    return Response.json({cancelled:true});
+  });
+  await assert.rejects(job.submit({},'client',ctrl.signal),{name:'AbortError'});
+  job.cancel();
+  assert.deepEqual(requests,['/prompt','/api/jobs/returned-id/cancel']);
+});
+
+test('shared Comfy queue drops cancelled waiters immediately without releasing the current job',async()=>{
+  const {createComfyQueue}=await import('./moss.mjs');
+  const enter=createComfyQueue();
+  const release=await enter(undefined);
+  const ctrl=new AbortController();
+  const pending=enter(ctrl.signal);
+  const order=/** @type {number[]} */([]);
+  const third=enter(undefined).then(done=>{ order.push(3); return done; });
+  const fourth=enter(undefined).then(done=>{ order.push(4); return done; });
+  ctrl.abort();
+  await assert.rejects(pending,/取消/);
+  assert.deepEqual(order,[]);
+  release(); release();
+  const done=await third;
+  assert.deepEqual(order,[3]);
+  done();
+  (await fourth)();
+  assert.deepEqual(order,[3,4]);
+  await assert.rejects(enter(ctrl.signal),/取消/);
+  await assert.rejects(generateImage({prompt:'test',signal:ctrl.signal}),/取消/);
+});
+
+test('a submission that never gets an acknowledgement keeps the id it sent and withdraws that one',async t=>{
+  const {comfyJob}=await import('./moss.mjs');
+  const requests=/** @type {string[]} */([]);
+  const job=comfyJob(8188);
+  t.mock.method(globalThis,'fetch',async (/** @type {string} */ url)=>{
+    const path=new URL(url).pathname;
+    requests.push(path);
+    if (path==='/prompt') {
+      /* ComfyUI 30 秒没回执：fetch 以 TimeoutError 结束，但这一单可能已经被收下 */
+      const late=/** @type {any} */(new Error('The operation was aborted due to timeout'));
+      late.name='TimeoutError';
+      throw late;
+    }
+    return Response.json({cancelled:true});
+  });
+  await assert.rejects(job.submit({},'client',new AbortController().signal),(/** @type {any} */ e)=>{
+    assert.equal(e.code,'submit-unknown');
+    assert.match(e.detail,/^[0-9a-f-]{36}$/);
+    assert.match(requests.join(' '),new RegExp(`/api/jobs/${e.detail}/cancel`));
+    return true;
+  });
+  assert.equal(await job.confirmed(),'cancelled');
+});
+
+test('a cancel that ComfyUI answers with cancelled:false is not reported as stopped',async t=>{
+  const {comfyJob}=await import('./moss.mjs');
+  const job=comfyJob(8188);
+  t.mock.method(globalThis,'fetch',async (/** @type {string} */ url)=>{
+    const path=new URL(url).pathname;
+    if (path==='/prompt') return Response.json({prompt_id:'kept-running'});
+    return Response.json({cancelled:false});
+  });
+  await job.submit({},'client',new AbortController().signal);
+  job.cancel();
+  assert.equal(await job.confirmed(),'unconfirmed');
+});
+
+test('a queued task is told how many runs are ahead of it, and cancelling it leaves the running one alone',async()=>{
+  const {createComfyQueue}=await import('./moss.mjs');
+  const enter=createComfyQueue();
+  const release=await enter(undefined);
+  const ahead=/** @type {number[]} */([]);
+  const ctrl=new AbortController();
+  const pending=enter(ctrl.signal,(n)=>ahead.push(n));
+  ctrl.abort();
+  await assert.rejects(pending,/取消/);
+  assert.deepEqual(ahead,[1]);
+  /* 等待者走了，占用者还在：下一次放行只会发生在它自己 release 时 */
+  const next=enter(undefined,(n)=>ahead.push(n));
+  assert.deepEqual(ahead,[1,1]);
+  release();
+  (await next)();
+});
+
 const { comfyArguments, DEFAULT_IDLE_RELEASE_MS, findVideoClip, generateImage, humanError, imageSmartMemory,
   mossIdleState, mossMetrics, mossRunRecord, mossComfySaid } = await import('./moss.mjs');
 
@@ -234,5 +330,22 @@ test('ComfyUI memory margins are bounded and only apply to GPU launches', () => 
     assert.ok(!comfyArguments('test', 8188, 'weights.yaml').includes('--reserve-vram'));
   } finally {
     keys.forEach((key, i) => { if (saved[i] == null) delete process.env[key]; else process.env[key] = saved[i]; });
+  }
+});
+
+test('a library on a local disk is never copied into a weight cache (2026-12-24)', async () => {
+  const started = 'HHAI_WEIGHT_CACHE';
+  const saved = process.env[started];
+  delete process.env[started];
+  try {
+    /* 库在本机盘：预热只是把同一批文件在本机盘之间再抄一遍（机械盘相对机械盘零收益），所以一次都不该搬 */
+    const local = mkdtempSync(join(tmpdir(), 'hhai-local-lib-'));
+    const { writePrefs } = await import('./prefs.mjs');
+    writePrefs({ imageWeightRoots: [local], weightCacheGB: 14, weightCacheDir: '' });
+    const { warmHotWeights, weightWarmState } = await import('./moss.mjs');
+    assert.equal(await warmHotWeights(), null);
+    assert.equal(weightWarmState().state, 'off');
+  } finally {
+    if (saved == null) delete process.env[started]; else process.env[started] = saved;
   }
 });

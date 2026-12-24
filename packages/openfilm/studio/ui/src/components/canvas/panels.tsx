@@ -10,13 +10,13 @@ import {
   AlignLeft, ArrowUp, AudioLines, Brush, Palette, UserRound, Eraser, Film, Grid2x2, LayoutDashboard, Orbit, Check, ChevronDown, Clapperboard, CopyPlus, Download, FolderSearch, Group, Images, LayoutGrid, Maximize2, Mic, Minimize2, Music, Plus, Search, Sparkles, Square, Trash2, Ungroup, Video, X,
 } from 'lucide-react';
 import { useLanguage, useT } from '@/i18n';
-import { GIF_FRAMES, GIF_FRAME_MS, IMAGE_RATIOS, MAKE_COUNTS, MAKE_MEDIA, SEED_KINDS, VIDEO_MODES, VIDEO_RATIOS, frameRatio, lengthOf, lengthRange, modeOf, modesFor, ratioOf, type VideoMode } from '@/lib/canvas';
+import { GIF_FRAMES, GIF_FRAME_MS, IMAGE_RATIOS, MAKE_COUNTS, MAKE_MEDIA, SEED_KINDS, TOOL_TAKES, VIDEO_MODES, VIDEO_RATIOS, frameRatio, lengthOf, lengthRange, modeOf, modesFor, ratioOf, type ToolOptions, type VideoMode } from '@/lib/canvas';
 import { PRESETS, PRESET_GROUPS, presetOf, type CanvasPreset } from '@/lib/canvas-presets';
 import type { WorkspaceResource } from '@/lib/workspace-resources';
 import { studioHost } from '@/lib/host';
 import { Popover } from '../Popover';
 import { Tooltip } from '../Tooltip';
-import { modelTime, timeLabel, useBoard, type Choice, type MakeData } from './board';
+import { modelTime, timeLabel, useBoard, type Choice, type MakeData, type ToolData } from './board';
 import { splitGrid } from './pixels';
 import { ProviderMark } from '../settings/ProviderMark';
 import { CompareSlider } from '../ai/CompareSlider';
@@ -325,6 +325,84 @@ function ModelPicker({ choices, picked, fallback, onPick, onConnect }: {
  * A node that makes something: Seed Audio's own workbench, or (every other kind) the panel under it while it is the
  * one selected.
  */
+/** A setting of a job node, laid in one row: the one in use lit with a hairline round it. */
+function Chip({ label, on, onClick, disabled }: { label: string; on: boolean; onClick: () => void; disabled?: boolean }) {
+  return (
+    <button type="button" onClick={onClick} disabled={disabled} aria-pressed={on}
+      className={`flex h-7 shrink-0 items-center gap-1 rounded-[8px] px-2.5 text-[12.5px] transition ${on ? 'bg-[var(--cv-float-hover)] text-[var(--cv-ink)] ring-1 ring-inset ring-[color-mix(in_srgb,var(--cv-ink)_28%,transparent)]' : 'bg-[var(--cv-chip)] text-[var(--cv-ink-2)] hover:bg-[var(--cv-float-hover)] hover:text-[var(--cv-ink)]'} disabled:opacity-40`}>
+      {label}
+    </button>
+  );
+}
+
+/**
+ * A job node's panel (what the AI page's upscaler and modeller did): what it takes from its wires, how it is set, and
+ * Run — no words and no model picker, since each asks its own endpoint. Stopped, it keeps what it made.
+ */
+export function ToolPanel({ id, data }: { id: string; data: ToolData }) {
+  const t = useT();
+  const board = useBoard();
+  const [expanded, setExpanded] = React.useState(false);
+  const shown = board.single === id && !board.readOnly;
+  const run = board.run(id);
+  const error = board.error(id);
+  const takes = TOOL_TAKES[data.tool];
+  const inputs = shown ? board.inputs(id) : [];
+  const taking = inputs.filter((i) => i.path && i.media && (takes as readonly string[]).includes(i.media));
+  const want = takes.map((m) => t(`canvas.tool.takes.${m}`)).join(t('canvas.tool.or'));
+  const setOpts = (patch: Partial<ToolOptions>) => { board.willChange(); board.setData(id, { toolOpts: { ...data.toolOpts, ...patch } }); };
+  const engine = data.toolOpts?.engine ?? 'kandinsky';
+  const scale = data.toolOpts?.scale ?? 2;
+  const faces = data.toolOpts?.faces ?? 30000;
+  const texture = data.toolOpts?.texture === true;
+  return (
+    <Composer id={id} shown={shown} expanded={expanded} setExpanded={setExpanded}>
+      <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+        <span className="mr-0.5 min-w-0 max-w-[280px] truncate text-[12.5px] text-[var(--cv-ink-2)]" title={taking.map((i) => i.path).join('\n')}>
+          {taking.length ? t('canvas.tool.worksOn').replace('{name}', taking.map((i) => board.fileOf(i.path!)?.name ?? i.path!).join(' · ')) : t('canvas.tool.needs').replace('{what}', want)}
+        </span>
+        <span className="mx-0.5 h-4 w-px shrink-0 bg-[var(--cv-line)]" />
+        {data.tool === 'upscale' ? (
+          <>
+            <Chip label={t('canvas.tool.engineKandinsky')} on={engine === 'kandinsky'} onClick={() => setOpts({ engine: 'kandinsky' })} />
+            <Chip label={t('canvas.tool.engineRelay')} on={engine === 'relayvsr'} onClick={() => setOpts({ engine: 'relayvsr' })} />
+            <span className="mx-0.5 h-4 w-px shrink-0 bg-[var(--cv-line)]" />
+            <Chip label="2×" on={scale === 2} onClick={() => setOpts({ scale: 2 })} />
+            <Chip label="4×" on={scale === 4} onClick={() => setOpts({ scale: 4 })} />
+          </>
+        ) : (
+          <>
+            <label className="flex h-7 shrink-0 items-center gap-1 rounded-[8px] bg-[var(--cv-chip)] px-2 text-[12px] text-[var(--cv-ink-2)]">
+              {t('canvas.tool.faces')}
+              <input
+                type="number" min={2000} max={300000} step={1000} value={faces}
+                onChange={(event) => {
+                  const n = Number(event.target.value);
+                  setOpts({ faces: Number.isFinite(n) ? Math.max(2000, Math.min(300000, Math.round(n))) : undefined });
+                }}
+                className="h-5 w-16 bg-transparent text-[12px] tabular-nums text-[var(--cv-ink)] outline-none" />
+            </label>
+            <Chip label={t('canvas.tool.texture')} on={texture} onClick={() => setOpts({ texture: !texture })} />
+          </>
+        )}
+        <span className="flex-1" />
+        {run ? (
+          <Tooltip label={t('canvas.make.stop')}>
+            <button type="button" aria-label={t('canvas.make.stop')} onClick={() => board.stop(id)}
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[12px] bg-[var(--cv-invert)] text-[var(--cv-on-invert)]"><Square size={11} fill="currentColor" /></button>
+          </Tooltip>
+        ) : (
+          <Tooltip label={`${data.versions?.length ? t('canvas.make.again') : t('canvas.tool.run')} · ${MOD}↵`}>
+            <button type="button" aria-label={t('canvas.tool.run')} onClick={() => board.make(id)}
+              className={SEND}><ArrowUp size={17} /></button>
+          </Tooltip>
+        )}
+      </div>
+      {error ? <div className="mt-2 select-text text-[12px] leading-snug text-red-500">{error}</div> : null}
+    </Composer>
+  );
+}
+
 export function MakePanel({ id, data }: { id: string; data: MakeData }) {
   /* Seed Audio 有它自己的工作台（文字、参考配音、视频翻配）：同一个面板，不复制一份生成表单 */
   return data.make === 'seed-audio'

@@ -29,6 +29,13 @@ export type LibraryProject = Project & { poster?: string; duration?: number; cre
 
 type LibraryViewMode = 'cards' | 'list';
 
+function preference<T extends string>(key: string, values: T[]): T {
+  try {
+    const saved = localStorage.getItem('hhai.projects.' + key);
+    return values.find(value => value === saved) ?? values[0];
+  } catch { return values[0]; }
+}
+
 export function ProjectsView({
   projects,
   creating = false,
@@ -95,8 +102,18 @@ export function ProjectsView({
 }) {
   const t = useT();
   /* recently opened first: someone coming back to the list most likely wants the one they just had */
-  const [sort, setSort] = React.useState<LibrarySort>('recent');
-  const [view, setView] = React.useState<LibraryViewMode>('cards');
+  const [sort, setSort] = React.useState<LibrarySort>(() => preference('sort', ['recent','newest','oldest','duration','title']));
+  const [view, setView] = React.useState<LibraryViewMode>(() => preference('view', ['cards','list']));
+  React.useEffect(() => {
+    try {
+      localStorage.setItem('hhai.projects.view', view);
+      localStorage.setItem('hhai.projects.sort', sort);
+    } catch { /* Preferences are optional. */ }
+  }, [view,sort]);
+  const zh = useLanguage().startsWith('zh');
+  const [offline, setOffline] = React.useState(false);
+  const missingCount = React.useMemo(() => projects.filter(p => p.missing).length, [projects]);
+  React.useEffect(() => { if (!missingCount) setOffline(false); }, [missingCount]);
   const [query, setQuery] = React.useState('');
   const [selecting, setSelecting] = React.useState(false);
   const [selectedIds, setSelectedIds] = React.useState<Set<string>>(() => new Set());
@@ -113,12 +130,12 @@ export function ProjectsView({
   }, [folderId, folders]);
 
   const visible = React.useMemo(
-    () => visibleProjects(projects, { query, folderId, sort, folders, titleOf: (p) => titleOf(p, t) }),
-    [projects, query, folderId, sort, folders, t],
+    () => visibleProjects(projects, { query, folderId, sort, folders, offline, titleOf: (p) => titleOf(p, t) }),
+    [projects, query, folderId, sort, folders, offline, t],
   );
   /* folder cards only at the top level and not while searching: inside a folder is its content, a search its results */
   /* the folders here: the top level's, or those inside the folder open (a search shows projects only) */
-  const showFolders = !query.trim();
+  const showFolders = !offline && !query.trim();
   const levelFolders = React.useMemo(() => folders.filter((f) => parentOf(f, folders) === folderId), [folders, folderId]);
   const currentFolder = folders.find((f) => f.id === folderId) ?? null;
   const trail = React.useMemo(() => folderTrail(folders, folderId), [folders, folderId]);
@@ -152,7 +169,8 @@ export function ProjectsView({
   }
 
   const selectableIds = React.useMemo(() => visible.map((project) => project.id), [visible]);
-  const selectedCount = selectedIds.size;
+  const selectedVisible = selectableIds.filter(id => selectedIds.has(id));
+  const selectedCount = selectedVisible.length;
   const allVisibleSelected = selectableIds.length > 0 && selectableIds.every((id) => selectedIds.has(id));
 
   const exitSelecting = React.useCallback(() => {
@@ -164,7 +182,7 @@ export function ProjectsView({
      is done and an empty select mode only costs one more click to get back to opening projects */
   React.useEffect(() => {
     if (!selecting) return;
-    const alive = new Set(projects.map((project) => project.id));
+    const alive = new Set(selectableIds);
     const kept = [...selectedIds].filter((id) => alive.has(id));
     if (kept.length === selectedIds.size) return;
     if (kept.length === 0) {
@@ -172,7 +190,7 @@ export function ProjectsView({
       return;
     }
     setSelectedIds(new Set(kept));
-  }, [projects, selecting, selectedIds, exitSelecting]);
+  }, [selectableIds, selecting, selectedIds, exitSelecting]);
 
   /* Escape leaves select mode only. On the document, so it comes before the Projects window's own Escape (on the
      window), which a handled Escape (defaultPrevented) does not close */
@@ -239,7 +257,7 @@ export function ProjectsView({
     };
   }
 
-  const starts = listStarts({ folderId, query });
+  const starts = offline ? {newProject:false,examples:false} : listStarts({ folderId, query });
   const showNew = starts.newProject;
 
   return (
@@ -264,14 +282,22 @@ export function ProjectsView({
           )}
           {projects.length > 0 ? (
             <>
-              <label className="relative w-[240px] shrink-0">
+              {missingCount > 0 && (
+                <button type="button" aria-pressed={offline}
+                  title={zh ? '跨文件夹查找失联工程' : 'Find missing projects in all folders'}
+                  onClick={() => setOffline(value => !value)}
+                  className="h-8 shrink-0 rounded-lg px-2 text-xs text-[var(--text-muted)] hover:bg-[var(--bg-hover)] aria-pressed:bg-[var(--bg-field)] aria-pressed:text-[var(--err)]">
+                  {zh ? '失联' : 'Missing'} {missingCount}
+                </button>
+              )}
+              <label className="relative w-[240px] min-w-[92px]">
                 <span className="sr-only">{t('library.searchPlaceholder')}</span>
                 <Search size={14} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-[var(--text-faint)]" />
                 <input
                   type="search"
                   value={query}
                   onChange={(event) => setQuery(event.target.value)}
-                  placeholder={t('library.searchPlaceholder')}
+                  placeholder={zh ? '搜索工程名或路径' : t('library.searchPlaceholder')}
                   className="h-8 w-full rounded-lg bg-[var(--bg-field)] pl-8 pr-3 text-[12.5px] text-[var(--text)] outline-none placeholder:text-[var(--text-faint)] focus:ring-1 focus:ring-[var(--border-strong)]"
                 />
               </label>
@@ -326,6 +352,11 @@ export function ProjectsView({
               {visible.map((project) => <ProjectListRow key={project.id} {...itemProps(project)} />)}
             </div>
           )}
+          {!visible.length && (offline || query.trim()) ? (
+            <p role="status" className="py-8 text-center text-xs text-[var(--text-muted)]">
+              {zh ? '没有匹配的工程' : 'No matching projects'}
+            </p>
+          ) : null}
           {starts.examples && onOpenExample ? (
             <ExamplesSection examples={examples} collapsed={examplesCollapsed} onToggle={() => onToggleExamples?.()} onOpen={onOpenExample} view={view} />
           ) : null}
@@ -351,7 +382,7 @@ export function ProjectsView({
               </button>
               <button
                 type="button"
-                onClick={() => { if (selectedIds.size) onDelete([...selectedIds]); }}
+                onClick={() => { if (selectedVisible.length) onDelete(selectedVisible); }}
                 className="inline-flex h-8 items-center gap-1.5 rounded-xl bg-[var(--err)] px-3 text-[12.5px] font-semibold text-[var(--on-accent)] transition hover:brightness-110"
               >
                 <Trash2 size={13} />

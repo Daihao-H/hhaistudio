@@ -24,6 +24,7 @@ import { randomUUID } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { startStudio } from 'hhai-studio/studio';
+import { checkpointQueue, projectFiles } from './hgc-auto.mjs';
 import { desktopAccount } from 'hhai-studio/desktop-account';
 import { launch } from 'hhai-studio/host';
 
@@ -32,10 +33,12 @@ const send = (message) => parent.postMessage(message);
 
 let studio = null;
 let stopping = false;
+const versions = checkpointQueue();
 async function stop() {
   if (stopping) return;
   stopping = true;
   await studio?.close().catch(() => {});
+  await versions.flush().catch(error => console.error('HGC final save',error));
   process.exit(0);
 }
 /** the folders the chat's agents are working in, as the main process last told */
@@ -99,6 +102,8 @@ try {
   studio = await startStudio({
     port: Number.isInteger(port) ? port : 0,
     advertise: true,
+    checkpoint: versions.changed,
+    projectFiles,
     openBrowser: (url) => send({ type: 'open', url }),
     /* another app (or `openfilm open`) asked this Studio to stop: the window still needs it, so it stays and says so */
     stays: true,

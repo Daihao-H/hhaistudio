@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 
 import {
-  compareVersions, createUpdates, DEFAULT_UPDATE_FEEDS, downloadUrlOf, feedRoot, GITHUB_RELEASE_FEED, parseFeedList, parseVersion,
+  compareVersions, COS_RELEASE_FEED, createUpdates, DEFAULT_UPDATE_FEEDS, downloadUrlOf, feedRoot, GITHUB_RELEASE_FEED, parseFeedList, parseVersion,
   progressOf, readLatestYml, readUpdateFeed, readUpdateJson, sha512Matches, UPDATE_CONFIG_FILE,
 } from './updates.mjs';
 
@@ -28,11 +28,12 @@ test('feed 结尾补斜杠；没有源时如实返回 null', () => {
 test('feed 读取：环境变量优先，其次 userData/update.json，都没有就是项目默认源', () => {
   const dir = mkdtempSync(join(tmpdir(), 'hhai-feed-'));
   try {
-    /* 没有配置文件时用项目默认源（GitHub Releases 最新一版） */
+    /* 没有配置文件时用项目默认源（COS 主源优先，GitHub 与镜像兜底） */
     const byDefault = readUpdateFeed({ userData: dir, env: {} });
     assert.equal(byDefault.from, 'default');
     assert.deepEqual(byDefault.feeds, DEFAULT_UPDATE_FEEDS);
-    assert.ok(byDefault.feed.startsWith(GITHUB_RELEASE_FEED));
+    assert.ok(byDefault.feed.startsWith(COS_RELEASE_FEED));
+    assert.ok(byDefault.feeds.includes(GITHUB_RELEASE_FEED));
     assert.deepEqual(readUpdateFeed({ userData: dir, env: {}, defaults: [] }).feeds, []);
     writeFileSync(join(dir, UPDATE_CONFIG_FILE), JSON.stringify({ feed: 'https://dl.example.com/a' }));
     const fromFile = readUpdateFeed({ userData: dir, env: {} });
@@ -99,6 +100,25 @@ test('latest.yml：读 version / files[0] / path / sha512 / size', () => {
   assert.deepEqual(latest, { version: '1.1.2', file: 'HHAIStudio-v1.1.2-setup.exe', url: 'HHAIStudio-v1.1.2-setup.exe', size: 910146126, sha512: 'abc=' });
   assert.equal(readLatestYml('version: 1.1.2'), null, '没有文件就没有可下的');
   assert.equal(readLatestYml('<html>404</html>'), null);
+});
+
+test('latest.yml：files[].url 写绝对地址（对象存储）时优先用它，文件名仍取 path', () => {
+  const latest = readLatestYml([
+    'version: 1.1.17',
+    'files:',
+    '  - url: https://hhaistudio-dl-1256933608.cos.ap-shanghai.myqcloud.com/HHAI-Studio-v1.1.17-setup.exe',
+    '    sha512: abc=',
+    '    size: 910560304',
+    'path: HHAI-Studio-v1.1.17-setup.exe',
+    "sha512: 'abc='",
+  ].join('\n'));
+  assert.equal(latest.url, 'https://hhaistudio-dl-1256933608.cos.ap-shanghai.myqcloud.com/HHAI-Studio-v1.1.17-setup.exe');
+  assert.equal(latest.file, 'HHAI-Studio-v1.1.17-setup.exe', 'URL 不能当本地文件名');
+  assert.equal(downloadUrlOf(COS_RELEASE_FEED, latest), latest.url, '绝对地址不再拼 feed');
+  /* 只有绝对 url、没有 path：文件名取 URL 最后一段 */
+  const noPath = readLatestYml(['version: 1.1.17', 'files:', '  - url: https://cdn.example.com/a/b/x.exe'].join('\n'));
+  assert.equal(noPath.file, 'x.exe');
+  assert.equal(noPath.url, 'https://cdn.example.com/a/b/x.exe');
 });
 
 test('update.json：url 可相对 feed，也可整条绝对地址', () => {

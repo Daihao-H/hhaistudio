@@ -12,6 +12,7 @@ import { join } from 'node:path';
 import {
   ACE_MUSIC_ID, DEFAULT_PORT, FALLBACK_PORT, SERVICE_BACKEND_ARGS, SERVICE_ENV, buildSessionBody, durationFromEvents,
   portOfServiceJson, portsToTry, sessionBudgetMs, readinessError, runArgs, serviceStartArgs, songRecordPath, aceModelsFolder,
+  aceRuntimeReady, portableAceRuntime, prepareAceRuntime, aceDeviceDecision, aceTorchPool, acePythonBase, DEVICE_PROBE,
 } from './ace-music.mjs';
 import { LocalError } from '../../src/local-errors.mjs';
 
@@ -115,8 +116,15 @@ test('the two fallback commands are assembled from the CLI’s own words', () =>
   /* 这台机器上 --staged 会让 worker 秒崩（退出码 5），所以永远不传；输出走 Studio 自己的日志，不再 --quiet */
   assert.equal(start.includes('--staged'), false, 'never staged');
   assert.equal(start.includes('--quiet'), false, 'its words are worth keeping in the log');
-  /* 手搭的运行时不被改写；12 GB 显卡走低显存档（DECODER_HALF 会被 Triton 路径带崩，见源码注释） */
-  assert.deepEqual(SERVICE_ENV, { ACEMUSIC_AUTO_CONFIG: '0', ACEMUSIC_LOW_VRAM: '1' });
+  /* 手搭的运行时不被改写；12 GB 显卡走低显存档（DECODER_HALF 会被 Triton 路径带崩，见源码注释）。
+     另外三条是国内镜像：换一台电脑第一次用它要把 uv / torch 自己装起来，直连 pypi.org 与 astral.sh 常常不通 */
+  assert.deepEqual(SERVICE_ENV, {
+    ACEMUSIC_AUTO_CONFIG: '0', ACEMUSIC_LOW_VRAM: '1',
+    UV_DEFAULT_INDEX: 'https://pypi.tuna.tsinghua.edu.cn/simple',
+    UV_INDEX_URL: 'https://pypi.tuna.tsinghua.edu.cn/simple',
+    PIP_INDEX_URL: 'https://pypi.tuna.tsinghua.edu.cn/simple',
+    UV_PYTHON_INSTALL_MIRROR: 'https://registry.npmmirror.com/-/binary/python-build-standalone',
+  });
 
   const run = runArgs('calm solo piano', { duration: 30, seed: 7, lyrics: '[Verse]\nhi' }, 'C:\\out\\song.flac');  assert.deepEqual(run.slice(0, 2), ['run', 'calm solo piano']);
   assert.equal(run[run.indexOf('-o') + 1], 'C:\\out\\song.flac');
@@ -133,7 +141,7 @@ test('the two fallback commands are assembled from the CLI’s own words', () =>
    用 `HHAI_ACEMUSIC_URL` 指过去；歌曲记录落在测试自己的 `OPENFILM_HOME`（studioHome），不碰真的 home。
    不真起 acemusic 服务、不联网下载——替身说什么，侧车就该信什么。 */
 import { createServer } from 'node:http';
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import {
   aceMusicHealth, aceMusicRoute, coverSetup, coverSong, generate, healthPorts, landSong, retakeSong, songIdForPath, songScore, wakeModel,
@@ -445,6 +453,54 @@ test('readiness: failed 当场说清（带着加载器的原话），不再等�
   } finally { state.readiness = was.readiness; state.models = was.models; }
 });
 
+test('auto preparation requires explicit idle status and empty queues',async()=>{
+  const {idleColdAce}=await import('./ace-music.mjs');
+  const idle={readiness:'cold',busy:false,running:[],queued:[]};
+  assert.equal(idleColdAce(idle),true);
+  for(const patch of [{busy:true},{running:['active']},{queued:1},{queued:undefined},{readiness:'warming'}])
+    assert.equal(idleColdAce({...idle,...patch}),false);
+});
+
+test('typing must not wake an externally supplied cold service',async()=>{
+  const {hintAceWarmup}=await import('./ace-music.mjs');
+  const was=state.readiness,count=state.wake,songs=state.sessions.length;
+  try {
+    state.readiness='cold';
+    assert.deepEqual(await hintAceWarmup(),{accepted:false});
+    assert.equal(state.wake,count);
+    assert.equal(state.sessions.length,songs);
+  } finally {state.readiness=was;}
+});
+
+test('concurrent cold preparation shares one wake without sharing cancellation or generating songs', async () => {
+  const was = state.readiness, wake = state.wake, songs = state.sessions.length;
+  state.readiness='cold';
+  const timer=setTimeout(()=>{state.readiness='ready';},550);
+  try {
+    const results=await Promise.allSettled(Array.from({length:12},(_,i)=>wakeModel({
+      waitMs:4000,signal:i===0?AbortSignal.timeout(250):undefined,
+    })));
+    assert.equal(state.wake-wake,1);
+    assert.equal(state.sessions.length,songs);
+    assert.equal(results[0].reason.code,'cancelled');
+    assert.ok(results.slice(1).every(r=>r.status==='fulfilled'&&r.value.ok));
+  } finally { clearTimeout(timer);state.readiness=was; }
+});
+
+test('ACE cancelled before preparation does not wake; a later cold cycle can retry', async () => {
+  const was=state.readiness, count=state.wake;
+  try {
+    state.readiness='cold';
+    await assert.rejects(wakeModel({signal:AbortSignal.abort()}),e=>e.code==='cancelled');
+    assert.equal(state.wake,count);
+    await assert.rejects(wakeModel({signal:AbortSignal.timeout(250)}),e=>e.code==='cancelled');
+    assert.equal(state.wake,count+1);
+    const retry=await wakeModel({waitMs:100});
+    assert.equal(retry.ok,false);
+    assert.equal(state.wake,count+2);
+  } finally {state.readiness=was;}
+});
+
 test('wakeModel 跟着 signal 停：客户端走了，等待不留在后台', async () => {
   const was = state.readiness;
   try {
@@ -467,5 +523,207 @@ test('权重目录：HHAI_ACEMUSIC_MODELS 点名的那一套压过安装目录�
     assert.equal(fallback.includes('not-there'), false, '不存在的点名不用');
   } finally {
     if (saved === undefined) delete process.env.HHAI_ACEMUSIC_MODELS; else process.env.HHAI_ACEMUSIC_MODELS = saved;
+  }
+});
+
+test('换一台电脑第一次用：环境不在就准备，uv 从模型库拷过去，源走镜像', async () => {
+  const { mkdtempSync, mkdirSync, writeFileSync, rmSync, readFileSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const was = process.env.LOCALAPPDATA;
+  const home = mkdtempSync(join(tmpdir(), 'ace-home-'));
+  try {
+    process.env.LOCALAPPDATA = home;
+    assert.equal(aceRuntimeReady(), false, '空 home 里没有 venv：这台电脑还没准备过');
+    const scripts = join(home, 'acemusic', 'runtime', 'abc', 'venv', 'Scripts');
+    mkdirSync(scripts, { recursive: true });
+    writeFileSync(join(scripts, 'python.exe'), '');
+    assert.equal(aceRuntimeReady(), true, 'venv 里有 python 就算装好了');
+  } finally {
+    if (was === undefined) delete process.env.LOCALAPPDATA; else process.env.LOCALAPPDATA = was;
+    rmSync(home, { recursive: true, force: true });
+  }
+  /* 接线：起服务前先准备环境；uv 从模型库那颗拷；装不上给一句人话 */
+  const source = readFileSync(new URL('./ace-music.mjs', import.meta.url), 'utf8');
+  assert.match(source, /if \(!\(await prepareAceRuntime\(folder, exe\)\)\)/);
+  assert.match(source, /join\(folder, 'tools', 'uv\.exe'\)/);
+  assert.match(source, /\['setup', '-q'\]/);
+  assert.match(source, /runtime-missing/);
+});
+
+test('模型库里带了可搬运行时：整份拷进本地，改三条路径，不联网也不用 setup', async () => {
+  const { mkdtempSync, mkdirSync, writeFileSync, rmSync, readFileSync, existsSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const was = process.env.LOCALAPPDATA;
+  const root = mkdtempSync(join(tmpdir(), 'ace-portable-'));
+  const home = join(root, 'home');
+  const hash = 'cfa520d88ea3246fe60605a87e6f67fcf5a1a7321899d1ea6bcd29f6cc689627';
+  const ace = join(root, 'MX', 'ACE-Music-V1-Flash');
+  const bundle = join(ace, 'runtime', hash);
+  try {
+    /* 一份最小的「可搬运行时」：venv 里的 python、src 里的包、project 里的锁、ready */
+    mkdirSync(join(bundle, 'venv', 'Scripts'), { recursive: true });
+    mkdirSync(join(bundle, 'venv', 'Lib', 'site-packages'), { recursive: true });
+    mkdirSync(join(bundle, 'src', 'acemusic'), { recursive: true });
+    mkdirSync(join(bundle, 'project'), { recursive: true });
+    writeFileSync(join(bundle, 'venv', 'Scripts', 'python.exe'), '');
+    writeFileSync(join(bundle, 'venv', 'Lib', 'site-packages', 'acemusic-src.pth'), 'D:\\ACE-Music-V1-Flash\\ACE-Music-V1-Flash-src\n');
+    writeFileSync(join(bundle, 'venv', 'pyvenv.cfg'), 'home = C:\\Users\\someone\\AppData\\Local\\Programs\\Python\\Python312\nversion_info = 3.12.10\n');
+    writeFileSync(join(bundle, 'src', 'acemusic', '__init__.py'), '');
+    writeFileSync(join(bundle, 'project', 'pyproject.toml'), '');
+    writeFileSync(join(bundle, 'ready'), hash);
+    process.env.LOCALAPPDATA = home;
+
+    const found = portableAceRuntime(ace);
+    assert.equal(found?.hash, hash, 'runtime 下的哈希目录里有 venv 与 src，就是可搬的一份');
+
+    const ok = await prepareAceRuntime(ace, join(ace, 'acemusic.exe'));
+    assert.equal(ok, true, '拷好就算准备完成');
+    assert.equal(aceRuntimeReady(), true);
+    const local = join(home, 'acemusic', 'runtime', hash);
+    assert.equal(readFileSync(join(local, 'ready'), 'utf8'), hash, 'ready 里写的是这个哈希');
+    assert.equal(existsSync(join(local, 'src', 'acemusic', '__init__.py')), true, '源码跟着拷过来');
+    /* 三条写死的路径按这台电脑改：venv 的 home 指 MX 里的 ComfyUI Python，两份 pth 指本地 src 与 MX 里的 torch */
+    assert.match(readFileSync(join(local, 'venv', 'pyvenv.cfg'), 'utf8'), new RegExp(`^home = ${join(root, 'MX').replace(/\\/g, '\\\\')}.+python_embeded`));
+    assert.equal(readFileSync(join(local, 'venv', 'Lib', 'site-packages', 'acemusic-src.pth'), 'utf8').trim(), join(local, 'src'));
+    assert.equal(readFileSync(join(local, 'venv', 'Lib', 'site-packages', 'comfy-torch.pth'), 'utf8').trim(),
+      join(root, 'MX', 'runtime', 'comfyui', 'python_embeded', 'Lib', 'site-packages'));
+    /* 第二次跑不该再拷一遍、也不该走 setup：ready 在就直接返回 */
+    assert.equal(await prepareAceRuntime(ace, join(ace, 'acemusic.exe')), true);
+  } finally {
+    if (was === undefined) delete process.env.LOCALAPPDATA; else process.env.LOCALAPPDATA = was;
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('the device verdict names the driver floor of the CUDA the runtime actually carries', () => {
+  /* 借来的那份是 cu130：CUDA 13.x 要驱动 580+（NVIDIA CUDA 13.0 Release Notes, Table 2） */
+  const old = aceDeviceDecision({ torch: '2.9.1+cu130', cu: '13.0', ok: false });
+  assert.equal(old.state, 'no-gpu');
+  assert.equal(old.code, 'ace-gpu-missing');
+  assert.match(old.message, /2\.9\.1\+cu130/);
+  assert.match(old.fix, /580/);
+  /* ACE 自己那份 cu128 的底是 525：RTX 3060 + 576.52 这类机器就靠这一条才起得来 */
+  assert.match(aceDeviceDecision({ torch: '2.7.1+cu128', cu: '12.8', ok: false }).fix, /525/);
+  /* 有卡就照实说哪张卡 */
+  const ok = aceDeviceDecision({ torch: '2.7.1+cu128', cu: '12.8', ok: true, name: 'NVIDIA GeForce RTX 3060', cc: [8, 6] });
+  assert.equal(ok.state, 'cuda');
+  assert.match(ok.message, /RTX 3060/);
+  /* 比 Turing 更老的卡（算力 6.x）这一份 torch 不支持 */
+  assert.equal(aceDeviceDecision({ torch: '2.7.1+cu128', cu: '12.8', ok: true, name: 'GTX 1080', cc: [6, 1] }).code, 'ace-gpu-old');
+  /* 问不到（运行时还没就位、import torch 炸了）不是「没显卡」，别把话说死 */
+  assert.equal(aceDeviceDecision(null).state, 'unavailable');
+});
+
+test('the service runs on the device the probe named, and both halves follow it', () => {
+  const folder = 'C:\\MX\\ACE-Music-V1-Flash';
+  const cuda = serviceStartArgs(folder, 'C:\\out', 'C:\\models', 'cuda');
+  assert.equal(cuda[cuda.indexOf('--lm-device') + 1], 'cuda');
+  assert.equal(cuda[cuda.indexOf('--audio-device') + 1], 'cuda');
+  const cpu = serviceStartArgs(folder, 'C:\\out', 'C:\\models', 'cpu');
+  assert.equal(cpu[cpu.indexOf('--lm-device') + 1], 'cpu');
+  assert.equal(cpu[cpu.indexOf('--audio-device') + 1], 'cpu', '音频那一半也要跟着走 CPU，否则它照样去要显卡');
+});
+
+test('a MX that carries its own torch pool hands ACE that one, and the ComfyUI borrow is dropped', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'ace-torch-pool-'));
+  const home = join(root, 'home');
+  const hash = 'cfa520d88ea3246fe60605a87e6f67fcf5a1a7321899d1ea6bcd29f6cc689627';
+  const mx = join(root, 'MX');
+  const ace = join(mx, 'ACE-Music-V1-Flash');
+  const bundle = join(ace, 'runtime', hash);
+  const pool = join(mx, 'runtime', 'torch-cu128');
+  const was = process.env.LOCALAPPDATA;
+  try {
+    mkdirSync(join(bundle, 'venv', 'Scripts'), { recursive: true });
+    mkdirSync(join(bundle, 'venv', 'Lib', 'site-packages'), { recursive: true });
+    mkdirSync(join(bundle, 'src', 'acemusic'), { recursive: true });
+    mkdirSync(join(bundle, 'project'), { recursive: true });
+    writeFileSync(join(bundle, 'venv', 'Scripts', 'python.exe'), '');
+    writeFileSync(join(bundle, 'venv', 'pyvenv.cfg'), 'home = C:\\Python312\nversion_info = 3.12.10\n');
+    writeFileSync(join(bundle, 'src', 'acemusic', '__init__.py'), '');
+    writeFileSync(join(bundle, 'project', 'pyproject.toml'), '');
+    writeFileSync(join(bundle, 'ready'), hash);
+    mkdirSync(join(pool, 'torch'), { recursive: true });
+    writeFileSync(join(pool, 'torch', '__init__.py'), '');
+    mkdirSync(join(mx, 'runtime', 'comfyui', 'python_embeded'), { recursive: true });
+    writeFileSync(join(mx, 'runtime', 'comfyui', 'python_embeded', 'python.exe'), '');
+    process.env.LOCALAPPDATA = home;
+
+    assert.equal(aceTorchPool(ace), pool, '总仓里有 runtime\\torch-cu128\\torch\\__init__.py 就是有');
+    assert.equal(await prepareAceRuntime(ace, join(ace, 'acemusic.exe')), true);
+    const sp = join(home, 'acemusic', 'runtime', hash, 'venv', 'Lib', 'site-packages');
+    assert.equal(readFileSync(join(sp, 'torch-cu128.pth'), 'utf8').trim(), pool, 'ACE 用自己那份 torch');
+    assert.equal(existsSync(join(sp, 'comfy-torch.pth')), false, '借 ComfyUI 的那条被摘掉，免得两个 torch 抢同一个 import');
+    /* 总仓里没有这份池子（老仓库）时，仍然退回借 ComfyUI 的 */
+    rmSync(pool, { recursive: true, force: true });
+    assert.equal(aceTorchPool(ace), '');
+    assert.equal(await prepareAceRuntime(ace, join(ace, 'acemusic.exe')), true);
+    assert.equal(readFileSync(join(sp, 'comfy-torch.pth'), 'utf8').trim(), join(mx, 'runtime', 'comfyui', 'python_embeded', 'Lib', 'site-packages'));
+  } finally {
+    if (was === undefined) delete process.env.LOCALAPPDATA; else process.env.LOCALAPPDATA = was;
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('the device probe is one line of python whose every statement closes what it opens', () => {
+  /* 探测脚本用 `;` 拼成一行：一条语句里字典没收尾就拼下一个 `;`，python 直接 SyntaxError，
+     上层只会看到「torch 没加载起来」——真机上就是这样把一台好机器判成没卡的。 */
+  for (const statement of DEVICE_PROBE.split(';')) {
+    let depth = 0;
+    for (const ch of statement) {
+      if ('([{'.includes(ch)) depth++;
+      if (')]}'.includes(ch)) depth--;
+      assert.ok(depth >= 0, `unbalanced in: ${statement}`);
+    }
+    assert.equal(depth, 0, `statement not closed: ${statement}`);
+  }
+  for (const needed of ['import json,torch', 'torch.cuda.is_available()', 'print("HHAIPROBE"']) {
+    assert.ok(DEVICE_PROBE.includes(needed), needed);
+  }
+});
+
+test('a MX that carries a standalone CPython boots the venv from it instead of ComfyUI’s embeddable copy', async () => {
+  /* 嵌入版（python_embeded）的标准库是 python312.zip、扩展靠 registry 找回系统 Python：换一台没装 Python 的电脑，
+     torch.fx 要的 sympy 就没了，模型一加载就报「Qwen3_5ForCausalLM 导不进来」。独立 CPython 自带 Lib 与 DLL。 */
+  const root = mkdtempSync(join(tmpdir(), 'ace-pybase-'));
+  const home = join(root, 'home');
+  const hash = 'cfa520d88ea3246fe60605a87e6f67fcf5a1a7321899d1ea6bcd29f6cc689627';
+  const mx = join(root, 'MX');
+  const ace = join(mx, 'ACE-Music-V1-Flash');
+  const bundle = join(ace, 'runtime', hash);
+  const base = join(mx, 'runtime', 'pybase', 'cpython-3.12.16-windows-x86_64-none');
+  const was = process.env.LOCALAPPDATA;
+  try {
+    mkdirSync(join(bundle, 'venv', 'Scripts'), { recursive: true });
+    mkdirSync(join(bundle, 'venv', 'Lib', 'site-packages'), { recursive: true });
+    mkdirSync(join(bundle, 'src', 'acemusic'), { recursive: true });
+    mkdirSync(join(bundle, 'project'), { recursive: true });
+    writeFileSync(join(bundle, 'venv', 'Scripts', 'python.exe'), '');
+    writeFileSync(join(bundle, 'venv', 'pyvenv.cfg'), 'home = C:\\Python312\ninclude-system-site-packages = true\n');
+    writeFileSync(join(bundle, 'src', 'acemusic', '__init__.py'), '');
+    writeFileSync(join(bundle, 'project', 'pyproject.toml'), '');
+    writeFileSync(join(bundle, 'ready'), hash);
+    mkdirSync(join(base, 'Lib'), { recursive: true });
+    writeFileSync(join(base, 'python.exe'), '');
+    writeFileSync(join(base, 'Lib', 'os.py'), '');
+    mkdirSync(join(mx, 'runtime', 'comfyui', 'python_embeded'), { recursive: true });
+    writeFileSync(join(mx, 'runtime', 'comfyui', 'python_embeded', 'python.exe'), '');
+    process.env.LOCALAPPDATA = home;
+
+    assert.equal(acePythonBase(ace), base);
+    assert.equal(await prepareAceRuntime(ace, join(ace, 'acemusic.exe')), true);
+    const cfg = readFileSync(join(home, 'acemusic', 'runtime', hash, 'venv', 'pyvenv.cfg'), 'utf8');
+    assert.match(cfg, new RegExp(`home = ${base.replace(/\\/g, '\\\\')}`), '底座是独立 CPython，不是嵌入版');
+    assert.match(cfg, /include-system-site-packages = false/, '独立底座不再混系统环境');
+    /* 没有独立底座（老仓库）：照样退回 ComfyUI 的嵌入版，并且要混它的 site-packages 才有依赖可用 */
+    rmSync(join(mx, 'runtime', 'pybase'), { recursive: true, force: true });
+    assert.equal(acePythonBase(ace), '');
+    assert.equal(await prepareAceRuntime(ace, join(ace, 'acemusic.exe')), true);
+    const old = readFileSync(join(home, 'acemusic', 'runtime', hash, 'venv', 'pyvenv.cfg'), 'utf8');
+    assert.match(old, /python_embeded/);
+    assert.match(old, /include-system-site-packages = true/);
+  } finally {
+    if (was === undefined) delete process.env.LOCALAPPDATA; else process.env.LOCALAPPDATA = was;
+    rmSync(root, { recursive: true, force: true });
   }
 });

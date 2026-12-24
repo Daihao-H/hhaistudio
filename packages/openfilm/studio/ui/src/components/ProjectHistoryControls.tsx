@@ -365,6 +365,7 @@ export function ProjectHistoryControls({
     } else {
       setDialog(null);
       const result = await history.copy(dialog.version.commit, input.trim());
+      if (result.ok && result.body.project.warning) window.alert(result.body.project.warning.message);
       if (result.ok) onOpenProject(result.body.project.id);
     }
   };

@@ -160,7 +160,7 @@ test('a version 2 index is dropped, and a service install is never a root of wei
     assert.deepEqual(scanModels({ roots: [root], fresh: true }).entries, [], 'the service folder holds no weights of its own');
     assert.deepEqual(scanModels({ roots: [service], fresh: true }).entries, [], 'a service folder is not a root of weights');
     const written = JSON.parse(readFileSync(join(home, 'models-index.json'), 'utf8'));
-    assert.equal(written.version, 3, 'the old index was replaced');
+    assert.equal(written.version, 4, 'the old index was replaced');
     assert.ok(!JSON.stringify(written).includes('"gpt"'), 'no historical checkpoint is kept');
     assert.ok(!(gone.toLowerCase() in written.roots), 'a root that is gone is forgotten');
     assert.ok(!(service.toLowerCase() in written.roots), 'a service folder is never a root');
@@ -191,5 +191,50 @@ test('inventory reads config without enabling unknown weights, reuses samples an
     assert.equal((await discoverLibrary(root)).reused,3);
     writeFileSync(join(root,'b','model.gguf'),'changed');
     assert.deepEqual((await discoverLibrary(root)).duplicates,[]);
+  } finally { rmSync(root,{recursive:true,force:true}); }
+});
+test('ComfyUI 的图片 / 视频 / 3D 权重按用途分开认（照 Z:\\MX 的实际目录形态，2026-12-23）', () => {
+  const root = tree({
+    'Ideogram-4.6/diffusion_models/ideogram_4.6_int8_convrot.safetensors': 'i',
+    'HHMX/image/vae/flux2-vae_small.safetensors': 'v',
+    'video/minimax-h3/diffusion_models/MiniMax-H3-FL2VA-Pruned-Q3_K_M.gguf': 'h',
+    'video/minimax-h3/text_encoders/Qwen3vl_32b_h3-Q3_K_M.gguf': 'q',
+    '3D/diffusion_models/pixal3d_int8_convrot.safetensors': 'p',
+    '3D/mia/bw.pth': 'b',
+    '3D/background_removal/birefnet.safetensors': 'r',
+  });
+  try {
+    const kinds = Object.fromEntries(scanModels({ roots: [root], fresh: true }).entries.map((one) => [one.relPath, one.kind]));
+    assert.equal(kinds['Ideogram-4.6/diffusion_models/ideogram_4.6_int8_convrot.safetensors'], 'image', 'Ideogram 4.6 是图片权重');
+    assert.equal(kinds['HHMX/image/vae/flux2-vae_small.safetensors'], 'image', 'Flux 的 VAE 也归图片');
+    assert.equal(kinds['video/minimax-h3/diffusion_models/MiniMax-H3-FL2VA-Pruned-Q3_K_M.gguf'], 'video', 'MiniMax H3 是视频权重');
+    assert.equal(kinds['video/minimax-h3/text_encoders/Qwen3vl_32b_h3-Q3_K_M.gguf'], 'video', '它的文本编码器跟着视频走');
+    assert.equal(kinds['3D/diffusion_models/pixal3d_int8_convrot.safetensors'], '3d', 'Pixal3D 是 3D 权重');
+    assert.equal(kinds['3D/mia/bw.pth'], '3d', '名字认不出的，按 3D 目录算 3D');
+    assert.equal(kinds['3D/background_removal/birefnet.safetensors'], 'cutout', 'BiRefNet 是去背景');
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test('incremental import refreshes nested membership and clears the last stale model across restart',async()=>{
+  const root=tree({[MUSIC]:FULL,[TTS]:FULL});
+  try {
+    const first=await discoverLibrary(root);
+    assert.ok(first.readFolders>=4);
+    const same=await discoverLibrary(root);
+    assert.equal(same.readFolders,0);
+    assert.equal(same.reusedFolders,first.readFolders);
+    writeFileSync(join(root,MUSIC),'short');
+    assert.equal((await discoverLibrary(root)).entries.find(x=>x.relPath===MUSIC).size,5);
+    rmSync(join(root,MUSIC));
+    const changed=await discoverLibrary(root);
+    assert.equal(changed.readFolders,1);
+    assert.ok(changed.reusedFolders>=3);
+    assert.deepEqual(changed.entries.map(x=>x.relPath),[TTS]);
+    rmSync(join(root,TTS));
+    assert.equal((await discoverLibrary(root,{limit:1})).partial,true);
+    assert.equal(scanModelRoot(root).entries.length,1);
+    assert.deepEqual((await discoverLibrary(root)).entries,[]);
+    forgetIndex();
+    assert.deepEqual(scanModelRoot(root).entries,[]);
   } finally { rmSync(root,{recursive:true,force:true}); }
 });

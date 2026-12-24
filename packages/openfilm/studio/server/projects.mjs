@@ -353,7 +353,7 @@ async function rebaseCopyLinks(/** @type {string} */ source, /** @type {string} 
 }
 
 /** Copy the current work into the library, with fresh version and chat history and its own project id. */
-export async function duplicateProject(/** @type {string} */ id, /** @type {string | undefined} */ name) {
+export async function duplicateProject(/** @type {string} */ id, /** @type {string | undefined} */ name, /** @type {((root:string)=>Promise<boolean>) | undefined} */ freshCopy = undefined) {
   const source = (await readState()).recent.find((r) => r.id === id);
   if (!source) throw new ProjectError('no such project', 404);
   if (projectMissing(source.path)) throw new ProjectError('The project is missing.', 410);
@@ -365,12 +365,14 @@ export async function duplicateProject(/** @type {string} */ id, /** @type {stri
   if (staysInside(relative(source.path, library))) throw new ProjectError('The projects library cannot be inside the project being copied.', 409);
 
   /* While large media files are copied, the half-built copy is hidden and the Projects list stays available. */
+  const omitHistory = await freshCopy?.(source.path);
   const staging = await mkdtemp(join(library, '.duplicate-'));
   try {
     await cp(source.path, staging, {
       recursive: true, preserveTimestamps: true, verbatimSymlinks: true, mode: constants.COPYFILE_FICLONE,
       filter: (path) => {
         const parts = relative(source.path, path).split(sep);
+        if (omitHistory && parts.length === 1 && /^Project\.hgc(?:-wal|-shm|-journal)?$/i.test(parts[0])) return false;
         return !parts.includes('.git') && !parts.some((part, i) => part === TOOL_DIR && DUPLICATE_SKIP.has(parts[i + 1]));
       },
     });

@@ -121,6 +121,16 @@ const CLOCK_PINGS = 5;
 const RESCALE_MS = 600;
 /** How often a load held back for a drag or a line typed in place looks whether it may be shown, ms. */
 const HOLD_POLL_MS = 100;
+/**
+ * The least time between two seeks asked of the film while one is under way (ms). A drag asks for a frame at every
+ * mouse move; a film seeks its videos in tens of milliseconds, so asking each one only pushes the frame that was about
+ * to be drawn further away — the picture then lands nowhere until the drag stops. One ask in this time, the latest.
+ */
+const SEEK_GAP_MS = 60;
+/** How long the picture may stay still while the film plays before the frame shown is told to play again (ms), and, still
+ * still, before the film is loaded again: a frame that stopped drawing must not leave the clock running alone. */
+const PLAY_SILENT_MS = 2500;
+const PLAY_STUCK_MS = 7000;
 
 export const Preview = forwardRef<PreviewHandle, Props>(function Preview({ folder, stage, time, fps, onInfo, onKey, onError, onPlayed, onSpans, onUndecoded, onShown, waiting = false, children }, ref) {
   const t = useT();
@@ -218,6 +228,8 @@ export const Preview = forwardRef<PreviewHandle, Props>(function Preview({ folde
    * taken from the one answered soonest (the time a message takes is the error, a fraction of a millisecond).
    */
   const line = useRef<Anchor | null>(null);
+  /** When the frame shown last said it drew while playing: a frame gone quiet is told to play again, or loaded again. */
+  const playedAt = useRef(0);
   /* the still frame asked for last: drawn again when a page opens after it (see the stage's `woke`) */
   const lastSeek = useRef<number | null>(null);
   const fpsRef = useRef(fps);
@@ -228,6 +240,32 @@ export const Preview = forwardRef<PreviewHandle, Props>(function Preview({ folde
     if (key == null || !a) return;
     const offset = clocks.current.get(key)?.offset ?? 0;
     post(key, { type: 'play', t: a.t, at: a.at + offset, rate: a.rate, fps: fpsRef.current ?? 0 });
+  };
+  /* The last frame asked of the film and when it was sent (see SEEK_GAP_MS): the asks in between are dropped. */
+  const seekAsked = useRef<number | null>(null);
+  const seekTimer = useRef<number | null>(null);
+  const seekSentAt = useRef(0);
+  const flushSeek = () => {
+    seekTimer.current = null;
+    const t = seekAsked.current;
+    seekAsked.current = null;
+    if (t == null) return;
+    seekSentAt.current = performance.now();
+    post(shownRef.current?.key, { type: 'seek', t, seq: ++seq.current });
+  };
+  const askSeek = (t: number) => {
+    seekAsked.current = t;
+    const gap = performance.now() - seekSentAt.current;
+    if (gap >= SEEK_GAP_MS) {
+      if (seekTimer.current != null) { clearTimeout(seekTimer.current); seekTimer.current = null; }
+      flushSeek();
+      return;
+    }
+    if (seekTimer.current == null) seekTimer.current = window.setTimeout(flushSeek, SEEK_GAP_MS - gap);
+  };
+  const dropSeek = () => {
+    if (seekTimer.current != null) { clearTimeout(seekTimer.current); seekTimer.current = null; }
+    seekAsked.current = null;
   };
   /*
    * A frame loads film.html as the folder has it when it starts; the films given since (`update`) are kept, and a frame
@@ -267,10 +305,12 @@ export const Preview = forwardRef<PreviewHandle, Props>(function Preview({ folde
       if (line.current) clearPressure();
       line.current = null;
       lastSeek.current = t;
-      post(shownRef.current?.key, { type: 'seek', t, seq: ++seq.current });
+      askSeek(t);
     },
     play(anchor) {
+      dropSeek();
       line.current = { ...anchor };
+      playedAt.current = performance.now();
       tellPlay(shownRef.current?.key);
     },
     renders(list) {
@@ -371,6 +411,8 @@ export const Preview = forwardRef<PreviewHandle, Props>(function Preview({ folde
    * for yet is waited for, and a load made for a zoom since left is replaced by one for the zoom now, not shown first.
    */
   const held = useRef<{ key: number; t: number; seq: number } | null>(null);
+  /** When the load now held began to be held: past HELD_ANY_MAX_MS it is shown whatever is under way (see heldNext). */
+  const heldSince = useRef(0);
   const [holding, setHolding] = useState(false);
   const pageScaleRef = useRef(pageScale);
   pageScaleRef.current = pageScale;
@@ -387,6 +429,7 @@ export const Preview = forwardRef<PreviewHandle, Props>(function Preview({ folde
       const next = !h ? 'drop' : heldNext({
         there: framesRef.current.some((f) => f.key === h.key), busy, zoomPending,
         sent: updateSeq.current.get(h.key) ?? 0, drawn: h.seq, waited: performance.now() - free,
+        heldFor: performance.now() - heldSince.current,
         scale: scaleOf.current.get(h.key), needed: pageScaleRef.current,
       });
       if (next === 'wait') return;
@@ -401,12 +444,29 @@ export const Preview = forwardRef<PreviewHandle, Props>(function Preview({ folde
 
   /* the folder (a project) changed: start over */
   useEffect(() => {
+    dropSeek();
     updates.current = 0;
     latest.current = null;
     born.current.clear();
     up.current.clear();
     setFrames([{ key: 1, ready: false }]);
   }, [folder]);
+
+  /* Playing, the frame shown must keep drawing: a film that stops saying it drew (a video it seeks that never lands, a
+     clock told to a frame that is no longer the one on screen) leaves the clock running over a still picture. Told to
+     play again, it usually goes on; still quiet, it is loaded again, which puts the clock on the frame that comes up. */
+  useEffect(() => {
+    const timer = setInterval(() => {
+      if (!line.current) return;
+      const key = shownRef.current?.key;
+      if (key == null) return;
+      const quiet = performance.now() - playedAt.current;
+      if (quiet >= PLAY_STUCK_MS) { playedAt.current = performance.now(); reload(); return; }
+      if (quiet >= PLAY_SILENT_MS) { playedAt.current = performance.now(); tellPlay(key); }
+    }, 1000);
+    return () => clearInterval(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   useEffect(() => {
     const onMessage = (e: MessageEvent) => {
@@ -437,6 +497,7 @@ export const Preview = forwardRef<PreviewHandle, Props>(function Preview({ folde
         post(key, { type: 'seek', t: time(), seq: ++seq.current, ...(behind ? { behind: true } : {}) });
       } else if (m.type === 'played') {
         if (key === shownRef.current?.key) {
+          playedAt.current = performance.now();
           if (adaptive.current && line.current) {
             setPlaybackPressure(pressure.sample(Number(m.frames),Number(m.late),Number(m.ms),document.hidden || Boolean(m.rendered)));
           }
@@ -455,6 +516,7 @@ export const Preview = forwardRef<PreviewHandle, Props>(function Preview({ folde
         /* a load behind the picture, ready while a drag or a line typed in place is under way, or before it has drawn
            the film as it is now: shown once it may be (the first load, with nothing shown yet, is shown at once) */
         if (swap && shownRef.current && (mustWaitRef.current(key, Number(m.seq)) || held.current?.key === key)) {
+          if (held.current?.key !== key) heldSince.current = performance.now();
           held.current = { key, t: Number(m.t), seq: Math.max(Number(m.seq) || 0, held.current?.key === key ? held.current.seq : 0) };
           setHolding(true);
           return;

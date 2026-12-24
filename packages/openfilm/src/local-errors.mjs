@@ -82,6 +82,11 @@ export function explain(e) {
   if (/崩溃|ACCESS_VIOLATION|0xC0000005|crashed/i.test(said)) {
     return new LocalError('engine-crashed', '这个模型在当前引擎上跑不起来（引擎崩溃）。', '换用 CUDA 版引擎，或改用别的模型家族。', { detail });
   }
+  /* Windows：进程根本没起来 —— 缺 DLL（0xC0000135 / STATUS_DLL_NOT_FOUND）或位数不对（0xC000007B）。
+     这跟「CPU 指令集」是两件事，别把一句 Vulkan 显卡的建议当成结论。 */
+  if (/0xc0000135|0xc000007b|STATUS_DLL_NOT_FOUND|vulkan-1\.dll|缺运行库/i.test(said)) {
+    return new LocalError('runtime-missing', '引擎启动不起来：这台电脑缺它要的运行库（多为 Vulkan 运行库或 VC++ 运行库）。', '装最新的显卡驱动（NVIDIA/AMD 驱动都自带 Vulkan 运行库），再装一次 VC++ 2015-2022 x64 运行库，然后重试。', { detail });
+  }
   if (/out of memory|OutOfMemory|CUDA out of memory|显存/i.test(said)) {
     return new LocalError('out-of-memory', '显存（或内存）不够，这次没能做完。', '关掉占显存的程序，或换一个更小的模型。', { detail });
   }

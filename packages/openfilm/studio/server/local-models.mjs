@@ -38,8 +38,10 @@ import { HttpError, json, readJson } from './http.mjs';
 import { GetError, VERBS, runGet } from './get.mjs';
 import { modelBuiltIn, modelBytesHere, modelEntries, modelEntry, modelFailed, modelFetching, modelOn, modelReady, removeModel, setModelOn } from '../../src/local-models.mjs';
 import { defaultModelRoot, externalModels } from '../../src/local-weights.mjs';
-import { discoverLibrary, familyKind, modelPathOf, modelProblem, scanId, scanModels as scanRegistry } from '../../src/model-registry.mjs';
-import { familyOf } from './sfx-weights.mjs';
+import { discoverLibrary, familyKind, modelPathOf, modelProblem, scanId, scanModels as scanRegistry, scanRef } from '../../src/model-registry.mjs';
+import { findLibraryRoots, libraryFileIn, looksLikePromptAssets, pickLibraryRoot, rebaseToRoot, wireLibrary } from './library-wiring.mjs';
+import { mirrorPromptAssets, setPromptHome } from '../../src/prompt-optimizer.mjs';
+import { familyOf, forgetScans } from './sfx-weights.mjs';
 import { readPrefs, writePrefs } from './prefs.mjs';
 import { localModelsChanged } from './providers/index.mjs';
 import { landing } from './providers/common.mjs';
@@ -70,7 +72,7 @@ import { ffmpeg } from '../../src/shared.mjs';
  * A model file found in the person's model folders (v04): named by its root and the path inside it (`scan:<root>|<rel>`,
  * both URL-encoded), classified by family into a use (music/sfx/voice), and run from where it is — never moved, never
  * copied. `folder`/`rel` stay for the older views; `id` is the portable way to name it.
- * @typedef {{ id: string, kind: 'music' | 'sfx' | 'tts' | 'clon', family: string, name: string, folder: string, rel: string, bytes: number }} ScanModel
+ * @typedef {{ id: string, kind: 'music' | 'sfx' | 'tts' | 'clon' | 'image' | 'video' | '3d' | 'cutout', family: string, name: string, folder: string, rel: string, bytes: number }} ScanModel
  */
 
 /** @type {Record<string, About>} */
@@ -1014,8 +1016,9 @@ async function extendRoute(req, res, taskId) {
 
 /** 一次回答最多收录多少条（大目录不把响应和工作台下拉拖垮）；单目录/全局都按它截断。 */
 const SCAN_LIMIT = 500;
-/** 支持的 kind（与 prefs.mjs 一致），用于 ?kind= 校验。 */
-const MODEL_KIND = /^(tts|music|sfx|asr|cutout|clon)$/;
+/** 支持的 kind（与 prefs.mjs 一致），用于 ?kind= 校验。image/video/3d 是 ComfyUI 那一套权重（扫描模型总目录时
+ *  按用途分开记，见 src/model-registry.mjs 的 FAMILY_KIND）。 */
+const MODEL_KIND = /^(tts|music|sfx|asr|cutout|clon|image|video|3d)$/;
 
 /** A weight file's name, without its extension. @param {string} abs */
 const scanName = (abs) => basename(abs, extname(abs));
@@ -1144,6 +1147,27 @@ function writeKindPrefs(kind, patch, prefs) {
 }
 
 /**
+ * 选中的模型（scan: id）里带着盘符。旧根已经不在、而同一相对路径在新扫的根下存在时，返回改成新根 id 的那一条。
+ * 旧根还在就不动它（两个盘上都有库时不抢）。
+ * @param {import('./prefs.mjs').Prefs} prefs @param {string} root
+ * @returns {Promise<{ kind: string, selected: string } | null>}
+ */
+async function rebaseSelected(prefs, root) {
+  for (const [kind, one] of Object.entries(prefs.modelFoldersByKind ?? {})) {
+    const id = one?.selected;
+    if (typeof id !== 'string' || !id.startsWith('scan:')) continue;
+    const ref = scanRef(id);
+    if (!ref || ref.legacy) continue;
+    if (modelPathOf(id)) continue;
+    const next = resolve(root, ...ref.relPath.split('/'));
+    const info = await stat(next).catch(() => null);
+    if (!info?.isFile()) continue;
+    return { kind, selected: scanId(root, ref.relPath) };
+  }
+  return null;
+}
+
+/**
  * The model folders APIs (API-040~044, v04 §4.4.2): the root, the folders added to it, and the model chosen out of
  * what they hold（v04 B 批起按 ?kind= 分三类，无 kind 保持旧行为）。
  * @param {import('./http.mjs').Req} req @param {import('./http.mjs').Res} res @param {string[]} parts @param {string} [kind]
@@ -1153,9 +1177,28 @@ async function foldersRoute(req, res, parts, kind) {
 
   if (parts.length === 1 && parts[0] === 'discover' && req.method === 'POST') {
     const { path } = /** @type {{path?:unknown}} */ (await readJson(req) ?? {});
-    if (typeof path !== 'string' || path.length > 4096 || !isAbsolute(path) || /^[\\/]{2}/.test(path)
-        || !(await stat(path).catch(() => null))?.isDirectory()) throw badPath();
-    const root = resolve(path);
+    /* 不给路径（或给 "auto"）＝「在所有盘里自己找 MX」：MX 是公共服务器上的共享库，
+       每台机器映射到的盘符都不一样，界面点一下就扫，不该让人先知道自己是 Z: 还是 Y: */
+    const wantsAuto = typeof path !== 'string' || !path.trim() || path.trim().toLowerCase() === 'auto';
+    /** @type {string} */
+    let root;
+    /** @type {string[]} */
+    let searched = [];
+    if (wantsAuto) {
+      const found = findLibraryRoots();
+      searched = found.map((one) => one.root);
+      root = pickLibraryRoot(found, readPrefs());
+      if (!root) {
+        throw new HttpError(400, '这台电脑上没找到 MX 模型库', {
+          code: 'auto-miss',
+          action: '先把 MX 所在的磁盘（或共享）挂上；挂好了再点一次。也可以手动选一次那个 MX 文件夹，选过之后会记住。',
+        });
+      }
+    } else {
+      if (typeof path !== 'string' || path.length > 4096 || !isAbsolute(path) || /^[\\/]{2}/.test(path)
+          || !(await stat(path).catch(() => null))?.isDirectory()) throw badPath();
+      root = resolve(path);
+    }
     const abort = new AbortController();
     const cancel = () => abort.abort();
     res.once('close', cancel);
@@ -1165,6 +1208,15 @@ async function foldersRoute(req, res, parts, kind) {
     for (const entry of result.entries) {
       const key = entry.kind ?? 'unknown';
       counts[key] = (counts[key] ?? 0) + 1;
+    }
+    /* 这一次到底认出了哪些文件：不只给个数，也给清单（名字 + 目录内的相对路径），按用途分开。
+       数量上限与 SCAN_LIMIT 一致，大目录不把响应拖垮；认不出用途的文件不进清单（只在 counts.unknown 里计数）。 */
+    const byUse = /** @type {Record<string, { name: string, rel: string, family: string }[]>} */ ({});
+    for (const entry of result.entries) {
+      const key = entry.kind;
+      if (!key) continue;
+      const list = (byUse[key] ??= []);
+      if (list.length < SCAN_LIMIT) list.push({ name: entry.name, rel: entry.relPath, family: entry.family });
     }
     const prefs = readPrefs();
     const byKind = { ...prefs.modelFoldersByKind };
@@ -1177,9 +1229,37 @@ async function foldersRoute(req, res, parts, kind) {
       byKind[key] = {...one,folders:[...one.folders,root]};
       added.push(key);
     }
-    if (added.length) writePrefs({modelFoldersByKind:byKind});
-    return json(res,200,{counts,added,services:result.services,partial:result.partial,
-      architectures:result.architectures,duplicates:result.duplicates,reused:result.reused,unreadable:result.unreadable});
+    /* 扫完即接上（library-wiring.mjs）：服务、权重根、热缓存、总库根、提示词助手资产，一次写成配好的状态；
+       换机器换盘符后只要再扫一次那个 MX 文件夹，就按库根标记里的相对子路径重新接上，不用逐项再点 */
+    const wire = wireLibrary(root, result, prefs);
+    const rebased = rebaseToRoot(root, prefs);
+    /* 选中的模型是 scan: id，里面带着盘符：旧根不在了、同一相对路径在新根下存在时，就地改成新根的 id */
+    const chosen = await rebaseSelected(prefs, root);
+    if (chosen) byKind[chosen.kind] = { ...(byKind[chosen.kind] ?? { root: null, folders: [], runtime: null, selected: null }), selected: chosen.selected };
+    /* 扫不完整时不改配置（宁可少接也不接错），只把认出来的东西报上去 */
+    const patch = { ...rebased, ...(result.partial ? {} : wire.patch) };
+    if (added.length || chosen) patch.modelFoldersByKind = byKind;
+    if (Object.keys(patch).length) writePrefs(patch);
+    if (!result.partial) {
+      /* 提示词助手那颗千问的指针：这一轮扫出来的 `llm/` 优先；这轮没改配置（prefs 里已经指着库内同一份）时，
+         也照现在这份重写一次 —— 指针文件丢了、或还指着上一台机器的盘符时，扫一次就能修回来 */
+      const promptAt = typeof wire.patch.promptFolder === 'string'
+        ? wire.patch.promptFolder
+        : (typeof prefs.promptFolder === 'string' && looksLikePromptAssets(prefs.promptFolder) ? prefs.promptFolder : '');
+      if (promptAt) {
+        setPromptHome(promptAt);
+        /* 扫到就顺手把千问的资产抄到本机盘（1.1 GB，后台做）：llama-server 从共享盘读权重要 130 s 上下，
+           抄过来之后起进程只要几秒。抄不成只是没有镜像，下一次「优化」照旧从共享盘起。 */
+        void mirrorPromptAssets(promptAt);
+      }
+    }
+    /* 库变了：让列模型的整库序号作废，刚扫到的权重下一次问就能看见，不用等期限 */
+    forgetScans();
+    const wired = result.partial ? [] : [...wire.wired, ...Object.keys(rebased).map((key) => ({ key, label: `rebased:${key}`, path: String(rebased[key]) }))];
+    return json(res,200,{root,auto:wantsAuto,searched,counts,added,found:byUse,services:result.services,partial:result.partial,
+      wired, library: wire.library, libraryFile: wire.library ? libraryFileIn(root) : null, skipped: wire.skipped,
+      architectures:result.architectures,duplicates:result.duplicates,reused:result.reused,unreadable:result.unreadable,
+      reusedFolders:result.reusedFolders,readFolders:result.readFolders});
   }
 
   /* API-041 改根目录：null 恢复出厂默认；不校验存在性 —— 不存在的根目录合法，只是扫出 0 条 */

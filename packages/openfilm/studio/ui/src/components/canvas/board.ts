@@ -6,7 +6,7 @@
 import React from 'react';
 import type { Edge, Node } from '@xyflow/react';
 import { api, receiptOf } from '@/api';
-import { AUDIO_W, CARD_H, CUT_W, FILE_W, MAKE_MEDIA, NOTE_H, NOTE_W, cardWidth, makeSize, readCanvasDoc, withVersion, type CanvasDoc, type CanvasNode, type GroupColor, type MakeKind, type MediaOf, type ModelSpec, makeRequest } from '@/lib/canvas';
+import { AUDIO_W, CARD_H, CUT_W, FILE_W, MAKE_MEDIA, NOTE_H, NOTE_W, TOOL_W, cardWidth, makeSize, readCanvasDoc, withVersion, type CanvasDoc, type CanvasNode, type GroupColor, type MakeKind, type MediaOf, type ModelSpec, type ToolKind, type ToolOptions, makeRequest } from '@/lib/canvas';
 import type { ProvidersState } from '@/lib/providers';
 import type { MediaSources, WorkspaceResource } from '@/lib/workspace-resources';
 
@@ -20,12 +20,15 @@ export type NoteData = { text: string; by?: CanvasNode['by'] };
 export type FrameData = { label: string; color: GroupColor };
 export type MakeData = Pick<CanvasNode, 'prompt' | 'via' | 'model' | 'opts' | 'preset' | 'versions' | 'path' | 'made' | 'by' | 'title'> & { make: MakeKind };
 export type CutData = { by?: CanvasNode['by'] };
+/** A tool node: the job it runs, how it is set, and what it made (the newest shown by `path`). */
+export type ToolData = { tool: ToolKind; toolOpts?: ToolOptions; versions?: string[]; path?: string; asset?: CanvasNode['asset']; made?: string; by?: CanvasNode['by']; title?: string };
 export type FileNode = Node<FileData, 'file'>;
 export type NoteNode = Node<NoteData, 'note'>;
 export type FrameNode = Node<FrameData, 'frame'>;
 export type MakeNode = Node<MakeData, 'make'>;
 export type CutNode = Node<CutData, 'cut'>;
-export type BoardNode = FileNode | NoteNode | FrameNode | MakeNode | CutNode;
+export type ToolNode = Node<ToolData, 'tool'>;
+export type BoardNode = FileNode | NoteNode | FrameNode | MakeNode | CutNode | ToolNode;
 export type MakingNode = CanvasNode & { make: MakeKind };
 
 /** The board as React Flow draws it: groups before what is in them, as it needs them. */
@@ -43,6 +46,11 @@ export function toFlow(doc: CanvasDoc): { nodes: BoardNode[]; edges: Edge[] } {
         return { ...base, type: 'make', width: size.w, height: size.h, data: { ...data, make: n.make } };
       }
       if (n.cut) return { ...base, type: 'cut', width: n.w ?? CUT_W, height: n.h ?? CARD_H, data: { ...by } };
+      /* a tool node: its own job, set its own way, and what it made */
+      if (n.tool) {
+        const { id: _id, x: _x, y: _y, w: _w, h: _h, z: _z, parent: _parent, text: _text, group: _group, color: _color, cut: _cut, ...data } = n;
+        return { ...base, type: 'tool', width: n.w ?? TOOL_W, height: n.h ?? CARD_H, data: { ...data, tool: n.tool } };
+      }
       /* a file is as its picture draws it until resized */
       if (n.path != null) return { ...base, type: 'file', ...(n.w != null && n.h != null ? { width: n.w, height: n.h } : {}), data: { path: n.path, ...(n.title ? { title: n.title } : {}), ...by } };
       return { ...base, type: 'note', width: n.w ?? NOTE_W, height: n.h ?? NOTE_H, data: { text: n.text ?? '', ...by } };
@@ -61,6 +69,7 @@ export function fromFlow(nodes: readonly BoardNode[], edges: readonly Edge[]): C
       const by = 'by' in n.data && n.data.by ? { by: n.data.by } : {};
       if (n.type === 'file') return { ...box, ...by, ...(n.width != null && n.height != null ? { w, h: h() } : {}), path: n.data.path, ...(n.data.title ? { title: n.data.title } : {}) };
       if (n.type === 'make') return { ...box, w, h: h(), ...n.data };
+      if (n.type === 'tool') return { ...box, w, h: h(), ...n.data };
       if (n.type === 'cut') return { ...box, ...by, w, h: h(), cut: true as const };
       if (n.type === 'frame') return { id: n.id, x: box.x, y: box.y, w, h: h(), group: n.data.label, color: n.data.color };
       return { ...box, ...by, w, h: h(), text: n.data.text };
@@ -319,12 +328,13 @@ export function inputViews(nodes: readonly BoardNode[], edges: readonly Edge[], 
     if (n.type === 'note') return [{ edge: e.id, from: n.id, text: n.data.text.trim() }];
     if (n.type === 'file') { const media = mediaOf(n.data.path); return [{ edge: e.id, from: n.id, path: n.data.path, ...(media ? { media } : {}) }]; }
     if (n.type === 'make') return [{ edge: e.id, from: n.id, ...(n.data.path ? { path: n.data.path, media: MAKE_MEDIA[n.data.make] } : {}) }];
+    if (n.type === 'tool') { const media = n.data.path ? mediaOf(n.data.path) : undefined; return [{ edge: e.id, from: n.id, ...(n.data.path ? { path: n.data.path, ...(media ? { media } : {}) } : {}) }]; }
     return [];
   });
 }
 
-/** what can be made next to a node, or put on the board: a node of a kind, or a file of the project */
-export type SpawnKind = 'note' | MakeKind | 'cut';
+/** what can be made next to a node, or put on the board: a node of a kind, a tool node, or a file of the project */
+export type SpawnKind = 'note' | MakeKind | ToolKind | 'cut';
 /** which side of a node something is added at: right, made from it; left, going into it */
 export type Side = 'source' | 'target';
 
@@ -337,7 +347,7 @@ export interface Board {
   fileOf: (path: string) => WorkspaceResource | null;
   sources: MediaSources;
   addToFilm: (file: WorkspaceResource) => void;
-  setData: (id: string, data: Partial<FileData & NoteData & FrameData & MakeData>) => void;
+  setData: (id: string, data: Partial<FileData & NoteData & FrameData & MakeData & Omit<ToolData, 'tool'>>) => void;
   /** a node's card drawn this big */
   resize: (id: string, size: { w: number; h: number }) => void;
   /** a node of a kind made from this one: beside it on the right, wired from it (with what it starts with) */

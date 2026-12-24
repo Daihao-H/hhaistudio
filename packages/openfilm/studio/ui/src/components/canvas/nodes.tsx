@@ -11,18 +11,22 @@ import React from 'react';
 import { createPortal } from 'react-dom';
 import { Handle, NodeResizeControl, NodeResizer, NodeToolbar, Position, useStore, useUpdateNodeInternals, type NodeProps } from '@xyflow/react';
 import {
-  AlignLeft, AudioLines, BookmarkPlus, Bot, Clapperboard, FileQuestion, Film, Image as ImageIcon, Layers, LayoutGrid, Loader2, Mic, Music, PenLine, Play, Plus, Scissors,
+  AlignLeft, AudioLines, BookmarkPlus, Bot, Box, Clapperboard, Columns2, Download, FileQuestion, Film, Image as ImageIcon, Layers, LayoutGrid, Loader2, Maximize2, Mic, Music, PenLine, Play, Plus, Scissors,
   Square, Type as TypeIcon, Ungroup, Upload, UserRound, Video, Waves, X,
 } from 'lucide-react';
+import { api } from '@/api';
 import { useT } from '@/i18n';
 import { CARD_H, MAKE_MEDIA, NOTE_H, NOTE_W, type CanvasNode, type GroupColor } from '@/lib/canvas';
 import type { WorkspaceResource } from '@/lib/workspace-resources';
 import { Tooltip } from '../Tooltip';
-import { fileCardWidth, useBoard, type CutNode, type FileNode, type FrameNode, type MakeNode, type NoteNode, type UploadStatus } from './board';
-import { ActionBar, CutPanel, MakePanel, NotePanel } from './panels';
+import { fileCardWidth, useBoard, type CutNode, type FileNode, type FrameNode, type MakeNode, type NoteNode, type ToolNode, type UploadStatus } from './board';
+import { ActionBar, CutPanel, MakePanel, NotePanel, ToolPanel } from './panels';
 import { Words, WritingBar, useDraft } from './words';
 import { SoundCard } from './sound';
 import { CanvasVideo } from './video';
+import { CompareSlider } from '../ai/CompareSlider';
+import { CompareVideo } from '../ai/CompareVideo';
+import { useCompareShown } from './compare';
 
 /** below this zoom a node is only its outline (its picture, its words are not drawn) */
 export const FAR = 0.35;
@@ -30,6 +34,8 @@ export const farSelector = (s: { transform: [number, number, number] }) => s.tra
 
 export const KIND_ICON = { video: Video, image: ImageIcon, audio: Music, mg: Clapperboard, other: FileQuestion } as const;
 export const MAKE_ICON = { image: ImageIcon, video: Video, sfx: AudioLines, music: Music, tts: Mic, 'seed-audio': Waves } as const;
+/** a job node's icon: what it does, at a glance */
+export const TOOL_ICON = { upscale: Maximize2, model3d: Box } as const;
 const RESIZE_HANDLE = '!h-2 !w-2 !rounded-[2px] !border-0 !bg-[var(--cv-ring)]';
 const CARD_TITLE = 'absolute bottom-full left-0 right-0 z-10 flex h-6 items-center gap-1 text-[13px] leading-5 text-[var(--cv-label)]';
 
@@ -298,11 +304,53 @@ function Shown({ id, file, selected, words }: { id: string; file: WorkspaceResou
   return <div className="flex h-full w-full items-center justify-center bg-[var(--cv-card-2)] text-[var(--cv-ghost)]"><Clapperboard size={30} /></div>;
 }
 
+/** 一张图（或一段片子）在画布上的 URL：文件列表里有的用它自己的，刚生成还没进列表的走 made-file 接口 */
+function mediaUrl(board: ReturnType<typeof useBoard>, path: string | undefined, make: 'image' | 'video' = 'image'): string | undefined {
+  if (!path) return undefined;
+  const listed = board.fileOf(path);
+  if (listed && listed.kind === make) {
+    const src = board.sources.file(listed);
+    if (src) return src;
+  }
+  return board.projectId ? api.canvasMadeFile(board.projectId, { path, make, at: 0 }) : undefined;
+}
+
+/**
+ * 做出来的图（或片子），对着做它用的那一个：一条分隔线，右边是刚做出来的，左边是原来的（CompareSlider /
+ * CompareVideo —— 片子两张一起走、一起停）。
+ *
+ * 卡片左上角就是这枚开关，一开所有节点都按对比画，选择记在本机（compare.ts 的 useCompareShown）——所以超分一次、
+ * 修图一次选过之后，后面每张新结果都是对比着看，不用再点。只有一边的节点没有什么可比，照旧只画它自己。
+ */
+function Against({ before, after, kind = 'image', children }: { before?: string; after?: string; kind?: 'image' | 'video'; children: React.ReactNode }) {
+  const t = useT();
+  const [on, setOn] = useCompareShown();
+  const comparable = Boolean(before && after);
+  return (
+    <>
+      {comparable ? (
+        <button type="button" title={t('canvas.compare.tip')}
+          onClick={(event) => { event.stopPropagation(); setOn(!on); }}
+          className="nodrag absolute left-2.5 top-2.5 z-10 flex h-7 items-center gap-1 rounded-lg bg-black/45 px-2 text-[12px] text-white/90 backdrop-blur-md transition hover:bg-black/65"
+          data-canvas-compare={on ? 'on' : 'off'}>
+          <Columns2 size={13} />{on ? t('canvas.compare.hide') : t('canvas.compare.show')}
+        </button>
+      ) : null}
+      {comparable && on ? (
+        <div className="absolute inset-0 p-2">
+          {kind === 'video'
+            ? <CompareVideo before={before!} after={after!} beforeLabel={t('canvas.compare.before')} afterLabel={t('canvas.compare.after')} />
+            : <CompareSlider before={before!} after={after!} beforeLabel={t('canvas.compare.before')} afterLabel={t('canvas.compare.after')} />}
+        </div>
+      ) : children}
+    </>
+  );
+}
+
 /**
  * The box a file or what is made is drawn in: the card itself once it is sized (made, laid down, resized), else its
  * own shape at the cards' height (a picture, a clip), a sound's box.
- */
-function boxStyle(sized: boolean, file: WorkspaceResource | null): React.CSSProperties {
+ */function boxStyle(sized: boolean, file: WorkspaceResource | null): React.CSSProperties {
   if (sized) return { width: '100%', height: '100%' };
   return { width: fileCardWidth(file), height: CARD_H };
 }
@@ -566,6 +614,10 @@ export function MakeNodeView({ id, data, selected }: NodeProps<MakeNode>) {
     board.setData(id, { title: name || undefined });
   } : undefined;
   const ratio = data.opts?.ratio ?? '16:9';
+  /* 这一张图是拿一张图改出来的：原来那张和改完的那张对着看（改过之后就在卡片上拖分隔线） */
+  const sourcePicture = data.make === 'image' ? board.inputs(id).find((i) => i.media === 'image' && i.path)?.path : undefined;
+  const before = mediaUrl(board, sourcePicture);
+  const after = data.make === 'image' ? mediaUrl(board, data.path) : undefined;
   React.useEffect(() => { if (!selected) setVersionsOpen(false); }, [selected]);
   const meta = sizeOf(file) ?? (media === 'audio' ? null : ratio);
   return (
@@ -576,8 +628,11 @@ export function MakeNodeView({ id, data, selected }: NodeProps<MakeNode>) {
         ins={media !== 'audio'}
         note={board.stale.has(id) ? <span className="pointer-events-auto shrink-0 text-amber-500/90" title={t('canvas.make.staleTip')}>{t('canvas.make.stale')}</span> : null}>
         <div className="relative h-full w-full">
-          {file ? <Shown id={id} file={file} selected={selected} words={data.make === 'tts' ? data.prompt : undefined} />
-              : (
+          {file ? (
+            <Against before={before} after={after}>
+              <Shown id={id} file={file} selected={selected} words={data.make === 'tts' ? data.prompt : undefined} />
+            </Against>
+          ) : (
                 <Empty icon={Icon} tries={fed || run ? undefined : media === 'image' ? (
                   <>
                     <TryLine icon={ImageIcon} label={t('canvas.try.fromPicture')} onClick={() => board.upload(id, 'input')} />
@@ -668,4 +723,107 @@ export function CutNodeView({ id, data, selected }: NodeProps<CutNode>) {
   );
 }
 
-export const NODE_TYPES = { file: FileNodeView, note: NoteNodeView, frame: FrameNodeView, make: MakeNodeView, cut: CutNodeView };
+/**
+ * A node that runs one job (what the AI page's upscaler and modeller did): what is wired into it, its own settings in
+ * its panel, and what it made — the picture or the clip it enlarged, or the mesh it built. Being run, it says how long
+ * it has been at it; stopped, it keeps what it made before.
+ */
+export function ToolNodeView({ id, data, selected }: NodeProps<ToolNode>) {
+  const t = useT();
+  const board = useBoard();
+  const far = useStore(farSelector);
+  const n = useNumber(id);
+  const fed = useStore((s) => s.edges.some((e) => e.target === id));
+  const [versionsOpen, setVersionsOpen] = React.useState(false);
+  const run = board.run(id);
+  const Icon = TOOL_ICON[data.tool];
+  const versions = data.versions ?? [];
+  const file = data.path ? board.fileOf(data.path) : null;
+  const mesh = data.tool === 'model3d' ? data.asset : undefined;
+  const meshUrl = mesh && board.projectId ? api.model3dAssetUrl(board.projectId, mesh) : undefined;
+  const scale = data.toolOpts?.scale ?? 2;
+  const meta = data.tool === 'upscale' ? `×${scale}` : data.toolOpts?.faces ? `${data.toolOpts.faces}` : null;
+  /* 超分过的这一份对着超分前的那一份：接进来的第一张图（或第一段片子）是「前」，做出来的是「后」 */
+  const sourceInput = data.tool === 'upscale' ? board.inputs(id).find((i) => i.path && (i.media === 'image' || i.media === 'video')) : undefined;
+  const resultKind: 'image' | 'video' = (file?.kind ?? sourceInput?.media) === 'video' ? 'video' : 'image';
+  const before = sourceInput?.path ? mediaUrl(board, sourceInput.path, sourceInput.media === 'video' ? 'video' : 'image') : undefined;
+  const after = data.tool === 'upscale' && !mesh ? mediaUrl(board, data.path, resultKind) : undefined;
+  React.useEffect(() => { if (!selected) setVersionsOpen(false); }, [selected]);
+  return (
+    <div className="h-full w-full">
+      <ToolPanel id={id} data={data} />
+      <Frame id={id} selected={selected} icon={Icon} title={data.title ?? t(`canvas.tool.${data.tool}`).replace('{n}', String(n))} meta={meta} by={data.by} stack={versions.length}>
+        <div className="relative h-full w-full">
+          {mesh && meshUrl ? (
+            <div className="flex h-full w-full flex-col items-center justify-center gap-3 px-6 text-center">
+              <Box size={46} strokeWidth={1.3} className="text-[var(--cv-label)]" />
+              <span className="max-w-full truncate text-[13px] text-[var(--cv-label)]" title={mesh.file}>{mesh.file}</span>
+              <div className="flex items-center gap-2">
+                <a href={meshUrl} target="_blank" rel="noreferrer" onClick={(event) => event.stopPropagation()}
+                  className="nodrag flex h-7 items-center gap-1.5 rounded-full border border-[var(--cv-line-hover)] px-3 text-[12px] text-[var(--cv-ink)] transition hover:bg-[var(--cv-hover)]">
+                  <Play size={10} />{t('canvas.tool.open')}
+                </a>
+                <a href={api.model3dAssetUrl(board.projectId!, mesh, true)} download onClick={(event) => event.stopPropagation()}
+                  className="nodrag flex h-7 items-center gap-1.5 rounded-full border border-[var(--cv-line-hover)] px-3 text-[12px] text-[var(--cv-ink)] transition hover:bg-[var(--cv-hover)]">
+                  <Download size={11} />{t('canvas.tool.download')}
+                </a>
+              </div>
+            </div>
+          ) : file ? (
+            <Against before={before} after={after} kind={resultKind}>
+              <Shown id={id} file={file} selected={selected} />
+            </Against>
+          ) : (
+            <Empty icon={Icon} tries={fed || run ? undefined : data.tool === 'upscale' ? (
+              <>
+                <TryLine icon={ImageIcon} label={t('canvas.tool.tryPicture')} onClick={() => board.upload(id, 'input')} />
+                <TryLine icon={Upload} label={t('canvas.tool.tryUpload')} onClick={() => board.upload(id, 'input')} />
+              </>
+            ) : (
+              <>
+                <TryLine icon={ImageIcon} label={t('canvas.tool.tryPicture')} onClick={() => board.upload(id, 'input')} />
+                <TryLine icon={Upload} label={t('canvas.tool.tryUpload')} onClick={() => board.upload(id, 'input')} />
+              </>
+            )} />
+          )}
+          {versions.length > 1 && !far && !board.readOnly ? (
+            <button type="button" onClick={(event) => { event.stopPropagation(); setVersionsOpen((v) => !v); }}
+              className="nodrag absolute right-2.5 top-2.5 flex h-7 items-center gap-1 rounded-lg bg-black/45 px-2 text-[12px] text-white/90 backdrop-blur-md transition hover:bg-black/65">
+              <Layers size={13} />{t('canvas.versions').replace('{n}', String(versions.length))}
+            </button>
+          ) : null}
+          {versionsOpen ? (
+            <div className="nodrag nowheel absolute right-2.5 top-11 z-10 grid max-h-[70%] grid-cols-3 gap-1.5 overflow-y-auto rounded-xl bg-black/60 p-1.5 backdrop-blur-md">
+              {versions.map((path, i) => {
+                const version = board.fileOf(path);
+                const thumb = version ? (version.kind === 'image' ? board.sources.file(version) : board.sources.poster?.(version)) : undefined;
+                return (
+                  <button key={path} type="button" title={t('canvas.make.version').replace('{n}', String(i + 1)).replace('{total}', String(versions.length))}
+                    onClick={() => { board.willChange(); board.setData(id, { path }); setVersionsOpen(false); }}
+                    className={`relative h-12 w-16 overflow-hidden rounded-md ring-2 transition ${path === data.path ? 'ring-white/90' : 'ring-transparent hover:ring-white/40'}`}>
+                    {thumb ? <img src={thumb} alt="" className="h-full w-full object-cover" /> : <span className="flex h-full w-full items-center justify-center text-white/60"><Icon size={14} /></span>}
+                    <span className="absolute bottom-0.5 left-1 text-[10px] text-white drop-shadow">{i + 1}</span>
+                  </button>
+                );
+              })}
+            </div>
+          ) : null}
+          {run ? (
+            <div className="absolute inset-0 flex flex-col items-center justify-center gap-2.5 bg-black/55 text-[12.5px] text-white/90 backdrop-blur-[2px]">
+              <Loader2 size={20} className="animate-spin" />
+              <span>{t(`canvas.tool.running.${data.tool}`)} <Elapsed since={run.started} /></span>
+              <button type="button" onClick={(event) => { event.stopPropagation(); board.stop(id); }}
+                className="nodrag flex h-7 items-center gap-1.5 rounded-full border border-white/25 px-3 text-[12px] transition hover:bg-white/10">
+                <Square size={9} />{t('canvas.make.stop')}
+              </button>
+            </div>
+          ) : board.error(id) ? (
+            <div className="pointer-events-none absolute inset-x-2 bottom-2 rounded-lg bg-red-500/85 px-2.5 py-1.5 text-[12px] leading-snug text-white">{board.error(id)}</div>
+          ) : null}
+        </div>
+      </Frame>
+    </div>
+  );
+}
+
+export const NODE_TYPES = { file: FileNodeView, note: NoteNodeView, frame: FrameNodeView, make: MakeNodeView, cut: CutNodeView, tool: ToolNodeView };

@@ -10,22 +10,15 @@
  */
 import type { ActionId } from '../keymap.ts';
 
-/** The tools in the order the toolbar shows them. `brush` is the existing quick-draw tool; `razor` was `split`. */
-export type TimelineTool =
-  | 'select'
-  | 'track'
-  | 'ripple'
-  | 'razor'
-  | 'slip'
-  | 'pen'
-  | 'brush'
-  | 'hand'
-  | 'text'
-  | 'shape';
+/**
+ * The tools the toolbar offers. The other toolbar entries — the selection tool, track select, ripple edit, the pen,
+ * the hand and the shape tool — were taken out at the person's request (2026-12-21): the pointer's own gestures still
+ * move and trim a clip (`select` is the default mode and stays in the type), but nothing in the toolbar switches to it,
+ * and a clip's keyframes are added by a right press on the clip instead of by a pen tool.
+ */
+export type TimelineTool = 'select' | 'razor' | 'slip' | 'brush' | 'text';
 
-export const TOOL_IDS: readonly TimelineTool[] = [
-  'select', 'track', 'ripple', 'razor', 'slip', 'pen', 'brush', 'hand', 'text', 'shape',
-];
+export const TOOL_IDS: readonly TimelineTool[] = ['razor', 'slip', 'brush', 'text'];
 
 /** What a press landed on, in the words the tool matrix uses. */
 export type ToolHit = 'clip-body' | 'clip-trim' | 'lane-empty' | 'ruler' | 'stage';
@@ -65,16 +58,10 @@ export interface ToolMeta {
 }
 
 export const TOOLS: readonly ToolMeta[] = [
-  { id: 'select', action: 'select-mode', cursor: 'pointer', scope: 'clips', labelKey: 'timeline.modeSelect', scopeKey: 'timeline.toolScopeSelect', reasonKey: '', icon: 'select' },
-  { id: 'track', action: 'track-mode', cursor: 'pointer', scope: 'track', labelKey: 'timeline.modeTrack', scopeKey: 'timeline.toolScopeTrack', reasonKey: '', icon: 'track' },
-  { id: 'ripple', action: 'ripple-mode', cursor: 'ew-resize', scope: 'clips', labelKey: 'timeline.modeRipple', scopeKey: 'timeline.toolScopeRipple', reasonKey: '', icon: 'ripple' },
   { id: 'razor', action: 'split-mode', cursor: 'crosshair', scope: 'playhead', labelKey: 'timeline.modeSplit', scopeKey: 'timeline.toolScopeRazor', reasonKey: 'timeline.toolUnavailable.razor', icon: 'razor' },
   { id: 'slip', action: 'slip-mode', cursor: 'ew-resize', scope: 'clips', labelKey: 'timeline.modeSlip', scopeKey: 'timeline.toolScopeSlip', reasonKey: '', icon: 'slip' },
-  { id: 'pen', action: 'pen-mode', cursor: 'crosshair', scope: 'clips', labelKey: 'timeline.modePen', scopeKey: 'timeline.toolScopePen', reasonKey: 'timeline.toolUnavailable.pen', icon: 'pen' },
   { id: 'brush', action: 'brush-mode', cursor: 'crosshair', scope: 'clips', labelKey: 'timeline.modeBrush', scopeKey: 'timeline.toolScopeBrush', reasonKey: 'timeline.toolUnavailable.brush', icon: 'brush' },
-  { id: 'hand', action: 'hand-mode', cursor: 'grab', scope: 'viewport', labelKey: 'timeline.modeHand', scopeKey: 'timeline.toolScopeHand', reasonKey: '', icon: 'hand' },
   { id: 'text', action: 'text-mode', cursor: 'text', scope: 'graphics', labelKey: 'timeline.modeText', scopeKey: 'timeline.toolScopeText', reasonKey: 'timeline.toolUnavailable.text', icon: 'text' },
-  { id: 'shape', action: 'shape-mode', cursor: 'crosshair', scope: 'graphics', labelKey: 'timeline.modeShape', scopeKey: 'timeline.toolScopeShape', reasonKey: '', icon: 'shape' },
 ];
 
 const BY_TOOL = new Map<TimelineTool, ToolMeta>(TOOLS.map((tool) => [tool.id, tool]));
@@ -85,35 +72,26 @@ export function toolOfAction(action: ActionId | null | undefined): TimelineTool 
   return action ? BY_ACTION.get(action) ?? null : null;
 }
 
-/** The keymap action that selects `tool`. */
+/** The keymap action that selects `tool`; a tool off the toolbar (`select`) still answers its pointer action. */
 export function toolAction(tool: TimelineTool): ActionId {
-  return BY_TOOL.get(tool)!.action;
+  return BY_TOOL.get(tool)?.action ?? 'select-mode';
 }
 
 /**
  * The authorization matrix — the one place that says what a tool may do with a press.
  *
- *   · select: a clip body moves, an edge trims; nothing else.
- *   · track: a clip body and empty lane space select clips on that track, never move.
- *   · ripple: only an edge, and only as a ripple trim.
+ *   · select (the default mode, no toolbar button): a clip body moves, an edge trims; nothing else.
  *   · razor: only a cut on a clip body, never a move or a slip.
  *   · slip: only the content of a clip body.
- *   · pen / brush: their own clip gestures; brush also paints empty lane space.
- *   · hand: pans the timeline, and nothing on the stage.
+ *   · brush: its own clip gestures, and it paints empty lane space.
  *   · text: only empty (caption) lane space.
- *   · shape: only the stage.
  */
 const GESTURES: Record<TimelineTool, Partial<Record<ToolHit, ToolGesture>>> = {
   select: { 'clip-body': 'move', 'clip-trim': 'trim' },
-  track: { 'clip-body': 'track-select', 'lane-empty': 'track-select' },
-  ripple: { 'clip-trim': 'ripple-trim' },
   razor: { 'clip-body': 'split' },
   slip: { 'clip-body': 'slip' },
-  pen: { 'clip-body': 'keyframe' },
   brush: { 'clip-body': 'paint', 'lane-empty': 'paint' },
-  hand: { 'clip-body': 'pan', 'clip-trim': 'pan', 'lane-empty': 'pan', ruler: 'pan' },
   text: { 'lane-empty': 'text' },
-  shape: { stage: 'shape' },
 };
 
 /** What `tool` may do to `hit`; `null` for every combination that is not in the matrix. */
@@ -127,7 +105,7 @@ export interface ToolFlags {
   split?: boolean;
   /** `onBrushPlace`. */
   brush?: boolean;
-  /** A keyframe channel for the selected clip. */
+  /** A keyframe channel for the selected clip; no longer a toolbar tool, kept for callers that still pass it. */
   pen?: boolean;
   /** A caption track and `onAddCaption`. */
   text?: boolean;
@@ -137,7 +115,6 @@ const enabled = (id: TimelineTool, flags: ToolFlags): boolean => {
   switch (id) {
     case 'razor': return Boolean(flags.split);
     case 'brush': return Boolean(flags.brush);
-    case 'pen': return Boolean(flags.pen);
     case 'text': return Boolean(flags.text);
     default: return true;
   }
@@ -148,11 +125,15 @@ export function availableTools(flags: ToolFlags = {}): readonly TimelineTool[] {
   return TOOLS.filter((tool) => enabled(tool.id, flags)).map((tool) => tool.id);
 }
 
-/** The next pickable tool, cycling only through `available`; a vanished tool goes back to select. */
+/**
+ * The next pickable tool, cycling only through `available`. The pointer is not in the toolbar: pressing the button from
+ * it picks the first available tool. A tool that has since vanished returns the state to the pointer.
+ */
 export function nextTool(current: TimelineTool, available: readonly TimelineTool[] = TOOL_IDS): TimelineTool {
-  const list = available.length ? available : ['select'] as const;
+  const list = available.length ? available : (['select'] as const);
   const at = list.indexOf(current);
-  return at < 0 ? 'select' : list[(at + 1) % list.length]!;
+  if (at >= 0) return list[(at + 1) % list.length]!;
+  return current === 'select' ? list[0]! : 'select';
 }
 
 /** A clip on one track, in the words the matrix needs. */

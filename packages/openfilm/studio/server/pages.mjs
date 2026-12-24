@@ -18,6 +18,7 @@
  * fetches the media), which frames the pages. A media file asked for with `?film-sound` is its sound,
  * small (derived.mjs soundOf): what the mixer plays, never the whole of a video; 204 when it has none.
  */
+import { ffmpegPrograms } from '../../src/ffmpeg-bin.mjs';
 import { execFile } from 'node:child_process';
 import { createHash, createHmac } from 'node:crypto';
 import { readFileSync, realpathSync, statSync } from 'node:fs';
@@ -69,7 +70,7 @@ async function playableCopy(root, rel) {
     made = (async () => {
       await mkdir(join(root, PLAYABLE_DIR), { recursive: true });
       const part = `${out}.part.wav`;
-      const ok = await new Promise((done) => execFile('ffmpeg', ['-hide_banner', '-nostdin', '-loglevel', 'error', '-y', '-i', file, '-vn', '-c:a', 'pcm_s16le', part], { windowsHide: true }, (e) => done(!e)));
+      const ok = await new Promise((done) => execFile(ffmpegPrograms().ffmpeg, ['-hide_banner', '-nostdin', '-loglevel', 'error', '-y', '-i', file, '-vn', '-c:a', 'pcm_s16le', part], { windowsHide: true }, (e) => done(!e)));
       if (!ok) return null;
       await rename(part, out);
       return name;

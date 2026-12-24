@@ -28,7 +28,7 @@ import { useLanguage, useT } from '@/i18n';
 import { ApiError, api, projectEvents, receiptOf, type CanvasBoard, type CanvasCharacter } from '@/api';
 import { BoardSwitcher, boardName, nextBoardName } from './boards';
 import {
-  CARD_H, CUT_W, FILE_W, GROUP_COLORS, MAKE_MEDIA, MAKE_W, NOTE_H, NOTE_W, canvasId, cardWidth, makeSize, canvasKey, copyOf, emptyHistory, inputsChanged, inputsKey, inputsOf, isStale, makeName, makeRequest, modeOf, frameRatio, ratioOf,
+  CARD_H, CUT_W, FILE_W, GROUP_COLORS, MAKE_MEDIA, MAKE_W, NOTE_H, NOTE_W, TOOL_TAKES, TOOL_W, canvasId, cardWidth, makeSize, canvasKey, copyOf, emptyHistory, inputsChanged, inputsKey, inputsOf, isStale, makeName, makeRequest, modeOf, frameRatio, ratioOf,
   nextOrder, readCanvasDoc, redo, remember, reorder, undo, withVersion,
   type CanvasDoc, type CanvasHistory, type MediaOf,
 } from '@/lib/canvas';
@@ -51,6 +51,7 @@ import { CANVAS_EDGE_OPTIONS, CANVAS_EDGE_TYPES, DraggedWire, MenuWire } from '.
 import { CHARACTER_PARTS, CharacterLibrary, HistoryModal, MaterialLibrary } from './libraries';
 import { RedrawEditor, type RedrawWay } from './redraw';
 import { presetOf } from '@/lib/canvas-presets';
+import { runImage2Mesh, runUpscale } from '@/lib/canvas-tool';
 import { FRAME_COLOR, NODE_TYPES } from './nodes';
 import { SelectionToolbar } from './panels';
 import { CanvasLoading } from './CanvasLoading';
@@ -75,7 +76,7 @@ const LIT = 'var(--cv-edge-lit)';
 const MOD = typeof navigator !== 'undefined' && /mac/i.test(navigator.platform) ? '⌘' : 'Ctrl+';
 const SHIFT = MOD === '⌘' ? '⇧⌘' : 'Ctrl+Shift+';
 /** what each kind of node starts as, wide */
-const WIDE: Record<SpawnKind | 'file', number> = { note: NOTE_W, image: MAKE_W, video: MAKE_W, sfx: makeSize('sfx').w, music: makeSize('music').w, tts: makeSize('tts').w, 'seed-audio': makeSize('seed-audio').w, cut: CUT_W, file: FILE_W };
+const WIDE: Record<SpawnKind | 'file', number> = { note: NOTE_W, image: MAKE_W, video: MAKE_W, sfx: makeSize('sfx').w, music: makeSize('music').w, tts: makeSize('tts').w, 'seed-audio': makeSize('seed-audio').w, cut: CUT_W, upscale: TOOL_W, model3d: TOOL_W, file: FILE_W };
 /** what the computer's file picker offers, by what it is for */
 const ACCEPT = { image: 'image/*', video: 'video/*', audio: 'audio/*', media: 'image/*,video/*,audio/*' } as const;
 
@@ -473,6 +474,9 @@ function BoardView({ shown = true, projectId, folder, files, sources, onAddToFil
       place({ id, type: 'note', position: topLeft(placement, w, CARD_H), width: w, height: CARD_H, data: { text: '' } }, placement.from, placement.wire);
     } else if (kind === 'cut') {
       place({ id, type: 'cut', position: topLeft(placement, w, CARD_H), width: w, height: CARD_H, data: {} }, placement.from, placement.wire);
+    } else if (kind === 'upscale' || kind === 'model3d') {
+      /* a job node: what is wired into it is what it works on */
+      place({ id, type: 'tool', position: topLeft(placement, w, CARD_H), width: w, height: CARD_H, data: { tool: kind } }, placement.from, placement.wire);
     } else {
       const size = makeSize(kind);
       place({ id, type: 'make', position: topLeft(placement, size.w, size.h), width: size.w, height: size.h, data: { make: kind, prompt: '' } }, placement.from, placement.wire);
@@ -637,9 +641,49 @@ function BoardView({ shown = true, projectId, folder, files, sources, onAddToFil
     }
     return { stale, unused };
   }, [nodes, edges, mediaOf, providers]);
+  /**
+   * A job node's run (超分 / 3D 建模): what is wired into it is what it works on, it asks its own endpoint, and what it
+   * made goes back onto the card. Stopped, the endpoint's task is let go too.
+   */
+  const runToolNode = async (id: string): Promise<boolean> => {
+    const key = `${projectId}/${id}`;
+    if (runs.has(key) || !folder) return false;
+    const doc = docNow();
+    const node = doc.nodes.find((n) => n.id === id);
+    if (!node?.tool) return false;
+    const takes = TOOL_TAKES[node.tool] as readonly string[];
+    const inputs = inputsOf(doc, id, mediaOf);
+    const source = inputs.find((i) => 'media' in i && i.media && takes.includes(i.media));
+    if (!source || !('path' in source) || !source.path) { runErrors.set(key, t('canvas.tool.noInput')); runsChanged(); return false; }
+    const stop = new AbortController();
+    runs.set(key, { started: Date.now(), abort: stop });
+    runErrors.delete(key);
+    runsChanged();
+    const put = (patch: Record<string, unknown>) => setNodes((list) => list.map((n) => (n.id === id ? ({ ...n, data: { ...n.data, ...patch } } as BoardNode) : n)));
+    const madeKey = `${source.path}|${JSON.stringify(node.toolOpts ?? {})}`;
+    try {
+      if (node.tool === 'upscale') {
+        const path = await runUpscale(projectId, source.path, source.media as 'image' | 'video', node.toolOpts ?? {}, stop.signal);
+        const versions = [...(node.versions ?? []).filter((v) => v !== path), path];
+        put({ path, versions, made: madeKey });
+      } else {
+        const mesh = await runImage2Mesh(projectId, source.path, node.toolOpts ?? {}, stop.signal);
+        put({ asset: { taskId: mesh.taskId, file: mesh.file, kind: mesh.kind }, made: madeKey });
+      }
+      return true;
+    } catch (why) {
+      if (!stop.signal.aborted) runErrors.set(key, why instanceof Error ? why.message : String(why));
+      return false;
+    } finally {
+      runs.delete(key);
+      runsChanged();
+    }
+  };
   const makeNow = (id: string): Promise<boolean> => {
     const doc = docNow();
     const node = doc.nodes.find((n) => n.id === id);
+    /* a job node runs its own endpoint: nothing below (words, a model, a batch) is asked of it */
+    if (node?.tool) return runToolNode(id);
     /* Seed Audio's own panel makes it (its request is not the board's `get`): nothing to make from here */
     if (!node?.make || node.make === 'seed-audio' || !folder) return Promise.resolve(false);
     const fail = (key: string) => { runErrors.set(`${projectId}/${id}`, t(key)); runsChanged(); return Promise.resolve(false); };
@@ -1118,6 +1162,9 @@ function BoardView({ shown = true, projectId, folder, files, sources, onAddToFil
     if (n.type === 'cut') return { kind: 'node', id: n.id, nodeKind: 'cut', label: t('canvas.kinds.cut') };
     if (n.type === 'file') {
       return { kind: 'node', id: n.id, nodeKind: 'file', label: n.data.title ?? byPath.get(n.data.path)?.name ?? n.data.path.split('/').pop() ?? n.data.path, path: n.data.path, ...picture(n.data.path) };
+    }
+    if (n.type === 'tool') {
+      return { kind: 'node', id: n.id, nodeKind: n.data.tool, label: n.data.title ?? t(`canvas.tool.${n.data.tool}`), ...(n.data.path ? { path: n.data.path } : {}), ...(n.data.path ? picture(n.data.path) : {}) };
     }
     return {
       kind: 'node', id: n.id, nodeKind: n.data.make, label: n.data.title ?? words(n.data.prompt ?? '', t(`canvas.make.${n.data.make}`)), prompt: n.data.prompt ?? '',

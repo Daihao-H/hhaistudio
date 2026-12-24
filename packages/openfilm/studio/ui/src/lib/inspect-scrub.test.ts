@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  bumpValue, pressDrags, scrubFromDrag, snapToStep, wheelAdjust, wheelPixels,
+  bumpValue, dragTravel, pressDrags, pressResets, scrubFromDrag, scrubFromMove, snapToStep, wheelAdjust, wheelPixels,
 } from './inspect-scrub.ts';
 
 test('a wheel turn over a field without the focus is not the field\'s: no step, and nothing to prevent', () => {
@@ -30,17 +30,31 @@ test('wheel travel is read in pixels however the platform counted it', () => {
   assert.equal(wheelPixels({ deltaY: 1, deltaMode: 2 }), 400);
 });
 
-test('only Alt with the left button begins a drag; a plain press stays the browser\'s', () => {
-  assert.equal(pressDrags({ button: 0, altKey: false }), false, 'no Alt: the press is not a drag, so no value moves');
-  assert.equal(pressDrags({ button: 0, altKey: true }), true, 'Alt: the drag moves the value');
-  assert.equal(pressDrags({ button: 1, altKey: true }), false, 'the right button never drags');
-  assert.equal(pressDrags({ button: 2, altKey: true }), false);
+test('the left button alone begins a drag; Alt only makes it finer, or resets on a press that stays put', () => {
+  assert.equal(pressDrags({ button: 0, altKey: false }), true, 'no Alt needed since 2026-12-23');
+  assert.equal(pressDrags({ button: 0, altKey: true }), true);
+  assert.equal(pressDrags({ button: 1 }), false, 'the middle button never drags a number');
+  assert.equal(pressDrags({ button: 2 }), false, 'nor the right one');
+  assert.equal(pressResets({ altKey: true }), true, 'Alt + a press that does not travel puts the default back');
+  assert.equal(pressResets({ altKey: false }), false);
+  assert.equal(pressResets({}), false);
 });
 
-test('a drag behind the Alt gate moves by pixels over the step, Shift ten times coarser, and never finer', () => {
+test('a drag reads both axes: right and up raise the value, left and down lower it', () => {
+  assert.equal(dragTravel(12, 0), 12);
+  assert.equal(dragTravel(-12, 0), -12);
+  assert.equal(dragTravel(0, -12), 12, 'up is up');
+  assert.equal(dragTravel(0, 12), -12, 'down is down');
+  assert.equal(dragTravel(6, 6), 0, 'a diagonal does not count twice');
+  assert.equal(scrubFromMove(100, 0, -12, 1), 102, 'a vertical drag moves the same as a sideways one');
+  assert.equal(scrubFromMove(100, 12, 0, 1), 102);
+});
+
+test('a drag moves by pixels over the step: Shift ten times coarser, Alt ten times finer', () => {
   assert.equal(scrubFromDrag(100, 12, 1, {}), 102);
   assert.equal(scrubFromDrag(100, -12, 1, {}), 98);
   assert.equal(scrubFromDrag(100, 12, 1, { shift: true }), 120);
+  assert.equal(scrubFromDrag(100, 60, 1, { alt: true }), 101, 'Alt is the fine gear now');
   /* the value stays on the step's own grid */
   assert.equal(snapToStep(100.4, 1), 100);
   assert.equal(scrubFromDrag(0, 3, 0.5, {}), 0.5);

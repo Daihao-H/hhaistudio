@@ -1,5 +1,7 @@
 // film render: the deliverable. Frames are rendered in parallel page instances, averaged
 // over the shutter for motion blur, encoded with tagged BT.709 color, and muxed with the mix of the film's sounds.
+import { ffmpegPrograms } from './ffmpeg-bin.mjs';
+import { diskFull } from './disk-full.mjs';
 import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, renameSync, writeFileSync } from 'node:fs';
 import { availableParallelism, freemem, totalmem } from 'node:os';
@@ -16,6 +18,8 @@ import { renderSelection, selectionClips, selectionFrame } from './render-ranges
 import { isLoudness, LOUDNESS_RANGE, LOUDNESS_SLACK, loudnessText, toLoudness, TRUE_PEAK } from './loudness.mjs';
 import { chunkStore, chunksOf, settingsOf, signature } from './render-resume.mjs';
 import { cssTextOfEffects } from './fx-css-server.mjs';
+import { nativeSource, encodePicture, pictureChunks, pictureSegment } from './native-picture.mjs';
+import { pictureCache } from './picture-cache.mjs';
 /* the effect stylesheet's composer lives in its own module (E-10d): exports of stills inject the same CSS, from one
    implementation. Re-exported here as tests and callers have always read it from the renderer. */
 export { cssTextOfEffects };
@@ -192,7 +196,20 @@ export async function render(args, opts = {}) {
      subtitle export is, reads the project's); a page's own videos are the ones it asked for. filmVideos leaves out
      a clip with data-source: its picture is the source page the timeline draws, so no copy is made for it; the
      sound still comes from its file, mixed below from filmSound — a copy never carried the sound */
-  if (opts.seekable !== false) {
+  const native = process.env.HHAI_NATIVE_PICTURE !== '0' && isFilm && entry === FILM_FILE &&
+    !opts.root && !opts.nameAs && !selection && !alpha && !opts.clear && !opts.fine &&
+    !opts.fxAnimations?.length && !cssTextOfEffects(opts.fxCss) && scale === 1 && samples === 1 &&
+    size.w === meta.width && size.h === meta.height && extname(out) === '.mp4' &&
+    (format.pix === 'scale=out_color_matrix=bt709:out_range=tv,format=yuv420p' ||
+     format.pix === `scale=${size.w}:${size.h}:flags=lanczos,scale=out_color_matrix=bt709:out_range=tv,format=yuv420p,${FRAMES_709}`)
+    ? await nativeSource(root, size, end, fps, opts.signal, f0, f1) : null;
+  let nativeFrames = 0;
+  let cudaFrames = 0;
+  let allowCuda = size.w*size.h >= 3840*2160 && process.env.HHAI_CUDA_PICTURE !== '0';
+  let cachedFrames = 0;
+  const composite = native?.some(p=>p.browser && p.a<f1 && p.b>f0);
+  if (native) for (const clip of native) if (!clip.browser) used.set(clip.path, signature(clip.path));
+  if ((!native || composite) && opts.seekable !== false) {
     const film = isFilm ? entry : opts.root ? FILM_FILE : null;
     const files = [...new Set([...videos, ...(film ? filmVideos(root, film) : [])])];
     /* one the browser does not decode then fails its first frame, by its clip (timeline.mjs): never drawn black */
@@ -215,10 +232,12 @@ export async function render(args, opts = {}) {
      (render-resume.mjs). A pool's process draws several renders at once, each into a folder of its own */
   const store = chunkStore(outDir(dir, 'render'), opts.resumeAs ?? out, extname(out));
   const work = store.folder;
-  const chunks = chunksOf(f0, f1, fps);
+  // Avoid starting a fresh hardware encoder for every second of a short shot.
+  const mergeFrames=workers===1 && encoder==='h264_nvenc' ? Math.round(3*fps) : 0;
+  const chunks = pictureChunks(chunksOf(f0, f1, fps), native,mergeFrames);
   const settingsFor = (/** @type {typeof format} */ f) => settingsOf({ entry, root, frames: [f0, f1], fps: ffmpegRate(rate), size, scale, samples, shutter, alpha,
     duration: Number.isFinite(end) ? end : null, fine: !!opts.fine, spans: selection?.spans ?? null, format: f,
-    ...(alpha && samples > 1 ? { alphaMix: 1 } : {}) });
+    ...(native ? { nativePicture: native,...(mergeFrames ? {mergeFrames} : {}) } : {}), ...(alpha && samples > 1 ? { alphaMix: 1 } : {}) });
   /* chunks a render that stopped drew with alpha, or without the chip after it gave up, are drawn on so */
   if (clearFormat && store.kept === settingsFor(clearFormat)) { clear = true; format = clearFormat; encoder = encoderOf(format.video); }
   else if (chip && store.kept === settingsFor(own)) { onChip = false; format = own; encoder = encoderOf(own.video); }
@@ -228,10 +247,10 @@ export async function render(args, opts = {}) {
   /* a terminal gets a live counter; an agent's shell (no TTY) a line every tenth, so a long render never looks hung */
   let t0 = Date.now();
   let told = 0;
-  const progress = () => {
-    done++;
-    drawn++;
-    if (drawn === 1) t0 = Date.now(); // the rate from the first frame drawn on: starting the browsers is not a frame's cost
+  const progress = (count=1) => {
+    done+=count;
+    drawn+=count;
+    if (drawn === count) t0 = Date.now(); // the rate from the first completed work, excluding browser startup
     /* a host showing its own progress (Studio's export) is told each frame, and the terminal is left alone */
     if (opts.onProgress) { opts.onProgress(done, total); return; }
     if (process.stderr.isTTY) { process.stderr.write(`\r  ${done}/${total} frames`); return; }
@@ -273,7 +292,7 @@ export async function render(args, opts = {}) {
   const unlessCancelled = (/** @type {Promise<any>} */ step) => { step.catch(() => {}); return Promise.race([step, cancelled, crashed]); };
   try {
     /* a browser each: pages sharing one browser share its GPU process, and stop getting faster after three or four */
-    const more = pool ? lent.slice(1, workers) : await unlessCancelled(Promise.all(Array.from({ length: workers - 1 }, () => launch().then((b) => { browsers.push(b); return b; }))));
+    const more = native && !composite ? [] : pool ? lent.slice(1, workers) : await unlessCancelled(Promise.all(Array.from({ length: workers - 1 }, () => launch().then((b) => { browsers.push(b); return b; }))));
     for (const b of [browser, ...more]) watch(b);
     const opening = [browser, ...more].map((b) => FilmPage.open(b, site.url, entry, { scale, transparent: alpha, fps }).then((p) => { tabs.push(p); return p; }));
     const pages = await unlessCancelled(Promise.all(opening));
@@ -306,8 +325,40 @@ export async function render(args, opts = {}) {
       const stop = new AbortController();
       const quit = () => stop.abort();
       opts.signal?.addEventListener('abort', quit, { once: true });
+      nativeFrames = 0;
+      cudaFrames = 0;
+      cachedFrames = 0;
+      const cache = native && pictureCache(dir,f,fps,stop.signal).catch(()=>null);
       const runs = pages.map(async (film) => {
+        let direct = native;
+        const lookup = await cache;
         for (let c = left.shift(); c && !stop.signal.aborted; c = left.shift()) {
+          const clip = direct && pictureSegment(direct,c);
+          if (clip && !clip.browser) {
+            try {
+              const cached = lookup && await lookup(clip,c,store.drawing(c)).catch(()=>null);
+              if (stop.signal.aborted) throw Error('cancelled');
+              if (cached?.hit) cachedFrames += c.b-c.a;
+              else {
+                const route=await encodePicture(direct, c, store.drawing(c), fps, f, stop.signal,allowCuda);
+                if (route==='cuda') cudaFrames+=c.b-c.a;
+                if (route==='retry') allowCuda=false;
+                if (cached) await cached.publish().catch(()=>{});
+              }
+            } catch (error) {
+              if (stop.signal.aborted || diskFull(error)) throw error;
+              direct = null;
+            }
+            if (direct) {
+              store.finished(c, used);
+              nativeFrames += c.b - c.a;
+              // Worker IPC should report the entire completed chunk atomically.
+              // Callers relying on per-frame callbacks keep the previous contract.
+              if (opts.batchProgress) progress(c.b-c.a);
+              else for (let i=c.a;i<c.b;i++) progress();
+              continue;
+            }
+          }
           await encode({ film, a: c.a, b: c.b, file: store.drawing(c) }, { fps, rate, samples, shutter, alpha, duration: end, first: f0, format: f, onFrame: progress, still: alpha || opts.fine ? 'png' : 'jpeg', opaque, signal: stop.signal,
             sourceFrame: selection ? (frame) => selectionFrame(selection.spans, frame) : (frame) => frame });
           store.finished(c, used);
@@ -342,7 +393,7 @@ export async function render(args, opts = {}) {
     } catch (e) {
       /* the chip's encoder gave up partway (a driver, a size it does not take): the frames again without it, and the
          rest of this launch does without it */
-      if (!chip || !onChip || clear || opts.signal?.aborted || !/^ffmpeg/.test(e instanceof Error ? e.message : '')) throw e;
+      if (!chip || !onChip || clear || opts.signal?.aborted || diskFull(e) || !/^ffmpeg/.test(e instanceof Error ? e.message : '')) throw e;
       broken(chip.encoder);
       onChip = false;
       format = own;
@@ -379,7 +430,8 @@ export async function render(args, opts = {}) {
     for (const off of unwatch) off();
     /* a render that ended takes its chunks away, and so does one cancelled on purpose (a 4K export's chunks are tens of
        GB, out of sight); one that stopped on its own (an error, a crash, the app quit) keeps those it finished for the next */
-    store.close(!failed || !!opts.signal?.aborted);
+    const preserve=opts.resumeAs && opts.signal?.reason==='studio-shutdown';
+    store.close(!failed || (!!opts.signal?.aborted && !preserve));
     await Promise.allSettled(browsers.map((b) => b.close()));
     if (pool) await Promise.allSettled(tabs.map((p) => p.close()));
     await probe.close();
@@ -390,6 +442,9 @@ export async function render(args, opts = {}) {
   return {
     out,
     encoder,
+    nativeFrames,
+    cudaFrames,
+    cachedFrames,
     ...(selection ? { ranges: selection.spans.map((part) => [part.from, part.to]) } : {}),
     ...(clearFormat ? { clear } : {}),
     lines: [
@@ -469,7 +524,7 @@ const showsThrough = (where) => Object.assign(new Error(`a pixel shows through $
  * through. `clear` turns true at that pixel; `read` counts the frames read; `ended`, its exit code.
  */
 function alphaWatch() {
-  const proc = spawn('ffmpeg', ['-hide_banner', '-nostdin', '-loglevel', 'error', '-probesize', '32', '-analyzeduration', '0', '-threads', '1', '-f', 'image2pipe', '-c:v', 'png', '-i', '-',
+  const proc = spawn(ffmpegPrograms().ffmpeg, ['-hide_banner', '-nostdin', '-loglevel', 'error', '-probesize', '32', '-analyzeduration', '0', '-threads', '1', '-f', 'image2pipe', '-c:v', 'png', '-i', '-',
     '-vf', 'format=rgba,alphaextract,format=gray,signalstats,metadata=print:key=lavfi.signalstats.YMIN:file=-:direct=1', '-f', 'null', '-'], { stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true });
   proc.stdin.on('error', () => {});
   const watch = { proc, read: 0, clear: false, ended: new Promise((done) => { proc.on('error', () => done(-1)); proc.on('close', (code) => done(code)); }) };

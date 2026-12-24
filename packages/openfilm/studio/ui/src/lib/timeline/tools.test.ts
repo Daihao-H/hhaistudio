@@ -27,19 +27,14 @@ const press = (key: string, mods: Partial<KeyPress> = {}): KeyPress => ({
 /** The whole authorization table, written out so a change to any cell is a deliberate test change. */
 const MATRIX: Record<TimelineTool, readonly (string | null)[]> = {
   select: ['move', 'trim', null, null, null],
-  track: ['track-select', null, 'track-select', null, null],
-  ripple: [null, 'ripple-trim', null, null, null],
   razor: ['split', null, null, null, null],
   slip: ['slip', null, null, null, null],
-  pen: ['keyframe', null, null, null, null],
   brush: ['paint', null, 'paint', null, null],
-  hand: ['pan', 'pan', 'pan', 'pan', null],
   text: [null, null, 'text', null, null],
-  shape: [null, null, null, null, 'shape'],
 };
 
-test('the ten tools each have one keymap action, and every action maps back', () => {
-  assert.equal(TOOL_IDS.length, 10);
+test('the four toolbar tools each have one keymap action, and every action maps back', () => {
+  assert.equal(TOOL_IDS.length, 4, 'razor, slip, brush, text: the six others left the toolbar on 2026-12-21');
   assert.equal(new Set(TOOL_IDS).size, TOOLS.length);
   assert.equal(new Set(TOOLS.map((t) => t.action)).size, TOOLS.length);
   for (const tool of TOOL_IDS) {
@@ -54,9 +49,14 @@ test('a key that is not a tool action does not silently select the select tool',
   assert.equal(toolOfAction(undefined), null);
   assert.equal(toolOfAction('undo'), null);
   assert.equal(toolOfAction('split'), null);
+  /* the pointer is the default mode, not a pick: A / V, U, ⇧A, ⇧B, H and ⇧R no longer switch tools */
+  assert.equal(toolOfAction('select-mode'), null);
+  for (const retired of ['pen-mode', 'track-mode', 'ripple-mode', 'hand-mode', 'shape-mode'] as const) {
+    assert.equal(toolOfAction(retired), null, `${retired} is off the toolbar`);
+  }
 });
 
-test('all three schemes give every tool a key, with no key used twice', () => {
+test('all three schemes give every toolbar tool a key, with no key used twice', () => {
   for (const scheme of ['openfilm', 'premiere', 'fcp'] as const) {
     for (const mac of [true, false]) {
       const keymap = schemeKeymap(scheme, mac);
@@ -74,44 +74,38 @@ test('all three schemes give every tool a key, with no key used twice', () => {
   }
 });
 
-test('OpenFilm tool keys: A/V select, ⇧A track, ⇧B ripple, B razor, Y slip, H hand, T text, ⇧R shape', () => {
+test('the retired keys stay bound in every scheme, they just no longer pick a tool', () => {
   const of = schemeKeymap('openfilm', false);
   const key = (k: string, mods: Partial<KeyPress> = {}) => actionOf(press(k, mods), of, false);
   assert.equal(key('a'), 'select-mode');
   assert.equal(key('v'), 'select-mode');
-  assert.equal(key('a', { shiftKey: true }), 'track-mode');
-  assert.equal(key('b', { shiftKey: true }), 'ripple-mode');
   assert.equal(key('b'), 'split-mode');
   assert.equal(key('y'), 'slip-mode');
-  assert.equal(key('h'), 'hand-mode');
   assert.equal(key('t'), 'text-mode');
-  assert.equal(key('r', { shiftKey: true }), 'shape-mode');
-  /* the keys Studio had do not move to another action */
-  assert.equal(key('u'), 'pen-mode');
   assert.equal(key('r'), 'brush-mode');
+  /* kept so a custom scheme can still rebind them */
+  assert.equal(key('a', { shiftKey: true }), 'track-mode');
+  assert.equal(key('b', { shiftKey: true }), 'ripple-mode');
+  assert.equal(key('h'), 'hand-mode');
+  assert.equal(key('r', { shiftKey: true }), 'shape-mode');
+  assert.equal(key('u'), 'pen-mode');
 });
 
-test('Premiere and FCP map the six new actions to their own keys', () => {
+test('Premiere and FCP keep their own razor, select and the retired tool keys', () => {
   const premiere = schemeKeymap('premiere', false);
   const pk = (k: string, mods: Partial<KeyPress> = {}) => actionOf(press(k, mods), premiere, false);
-  assert.equal(pk('a'), 'track-mode');
-  assert.equal(pk('b'), 'ripple-mode');
-  assert.equal(pk('y'), 'slip-mode');
-  assert.equal(pk('h'), 'hand-mode');
-  assert.equal(pk('t'), 'text-mode');
-  assert.equal(pk('r', { shiftKey: true }), 'shape-mode');
-  assert.equal(pk('v'), 'select-mode', 'Premiere\'s V stays select');
   assert.equal(pk('c'), 'split-mode', 'Premiere\'s C stays the razor');
+  assert.equal(pk('v'), 'select-mode', 'Premiere\'s V stays select');
+  assert.equal(pk('y'), 'slip-mode');
+  assert.equal(pk('t'), 'text-mode');
+  assert.equal(pk('a'), 'track-mode', 'retired, still bound');
 
   const fcp = schemeKeymap('fcp', false);
   const fk = (k: string, mods: Partial<KeyPress> = {}) => actionOf(press(k, mods), fcp, false);
-  assert.equal(fk('a', { shiftKey: true }), 'track-mode');
-  assert.equal(fk('t'), 'ripple-mode');
-  assert.equal(fk('y'), 'slip-mode');
-  assert.equal(fk('h'), 'hand-mode');
-  assert.equal(fk('t', { shiftKey: true }), 'text-mode');
-  assert.equal(fk('r', { shiftKey: true }), 'shape-mode');
+  assert.equal(fk('b'), 'split-mode', 'the blade stays B');
   assert.equal(fk('a'), 'select-mode', 'FCP\'s A stays select');
+  assert.equal(fk('t', { shiftKey: true }), 'text-mode');
+  assert.equal(fk('y'), 'slip-mode');
 });
 
 test('the authorization matrix authorizes only the listed tool × hit pairs', () => {
@@ -133,20 +127,17 @@ test('select never splits or selects a track, and its clip body is move only', (
   }
 });
 
-test('track, razor, slip, hand, text and shape never fall back to move', () => {
-  for (const tool of ['track', 'razor', 'slip', 'hand', 'text', 'shape'] as const) {
+test('razor, slip and text never fall back to move', () => {
+  for (const tool of ['razor', 'slip', 'text'] as const) {
     for (const hit of HITS) assert.notEqual(toolGesture(tool, hit), 'move', `${tool} × ${hit}`);
   }
-  assert.equal(toolGesture('track', 'clip-body'), 'track-select');
   assert.equal(toolGesture('razor', 'clip-body'), 'split');
   assert.equal(toolGesture('slip', 'clip-body'), 'slip');
+  assert.equal(toolGesture('text', 'lane-empty'), 'text');
 });
 
-test('hand pans only inside the timeline; shape only on the stage; text only on empty lanes', () => {
+test('text acts only on empty lanes', () => {
   for (const hit of HITS) {
-    const hand = toolGesture('hand', hit);
-    assert.equal(hand, hit === 'stage' ? null : 'pan', `hand × ${hit}`);
-    assert.equal(toolGesture('shape', hit), hit === 'stage' ? 'shape' : null, `shape × ${hit}`);
     assert.equal(toolGesture('text', hit), hit === 'lane-empty' ? 'text' : null, `text × ${hit}`);
   }
 });
@@ -165,42 +156,41 @@ test('trackRangeAt takes clips that have not ended by the press, in order, witho
   assert.deepEqual(trackRangeAt([], 100), []);
 });
 
-test('nextTool cycles only through available tools', () => {
-  const available = availableTools({ split: true, brush: true, pen: true, text: true });
+test('nextTool cycles the toolbar tools, and the pointer picks the first of them', () => {
+  const available = availableTools({ split: true, brush: true, text: true });
   assert.deepEqual(available, TOOL_IDS);
-  assert.equal(nextTool('select', available), 'track');
-  assert.equal(nextTool('shape', available), 'select');
-  const few = availableTools({ split: true });
-  assert.deepEqual(few, ['select', 'track', 'ripple', 'razor', 'slip', 'hand', 'shape']);
-  assert.equal(nextTool('slip', few), 'hand');
-  assert.equal(nextTool('shape', few), 'select');
+  assert.equal(nextTool('select', available), 'razor', 'from the pointer the button picks the first tool');
+  assert.equal(nextTool('razor', available), 'slip');
+  assert.equal(nextTool('text', available), 'razor', 'and wraps');
+  assert.deepEqual(availableTools({ split: true }), ['razor', 'slip'], 'slip needs no callback');
+  assert.equal(nextTool('slip', availableTools({ split: true })), 'razor');
   assert.deepEqual(nextTool('select', []), 'select', 'no tools: stay put');
 });
 
-test('a vanished capability returns the state to select and keeps the tool out of the picker', () => {
-  const before = availableTools({ brush: true, pen: true, text: true });
-  const after = availableTools({ brush: false, pen: false, text: false });
-  assert.ok(before.includes('brush') && before.includes('pen') && before.includes('text'));
-  for (const gone of ['brush', 'pen', 'text'] as const) {
+test('a vanished capability returns the state to the pointer', () => {
+  const before = availableTools({ brush: true, text: true });
+  const after = availableTools({ brush: false, text: false });
+  assert.ok(before.includes('brush') && before.includes('text'));
+  for (const gone of ['brush', 'text'] as const) {
     assert.ok(!after.includes(gone));
     assert.equal(nextTool(gone, after), 'select');
   }
-  assert.ok(after.includes('select'));
 });
 
 test('tools that need a callback are unavailable until the host provides it', () => {
-  assert.deepEqual(availableTools(), ['select', 'track', 'ripple', 'slip', 'hand', 'shape']);
-  assert.deepEqual(availableTools({ split: true, brush: true, pen: true, text: true }), TOOL_IDS);
+  assert.deepEqual(availableTools(), ['slip'], 'the razor needs onSplit, the brush onBrushPlace, text a caption track');
+  assert.deepEqual(availableTools({ split: true, brush: true, text: true }), TOOL_IDS);
 });
 
 test('each tool has its own cursor and scope hint key', () => {
-  assert.equal(new Set(TOOL_IDS.map(cursorOf)).size >= 4, true);
+  assert.equal(new Set(TOOL_IDS.map(cursorOf)).size >= 3, true);
   assert.equal(new Set(TOOL_IDS.map(toolScopeKey)).size, TOOL_IDS.length);
   for (const tool of TOOL_IDS) {
     assert.ok(cursorOf(tool).length > 0, `${tool}: a cursor`);
     assert.match(toolScopeKey(tool), /^timeline\.toolScope/);
   }
-  assert.equal(cursorOf('hand'), 'grab');
+  assert.equal(cursorOf('select'), 'default', 'the pointer keeps the arrow');
+  assert.equal(toolScopeKey('select'), 'timeline.toolScopeSelect');
 });
 
 test('English and Chinese name every tool, scope and reason', () => {

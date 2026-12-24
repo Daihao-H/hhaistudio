@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { endedHeadline, formatBytes, formatFilmTime, type ExportJob, type ExportJobStatus } from './export-jobs.ts';
+import { endedHeadline, formatBytes, formatFilmTime, mergeExportJobs, type ExportJob, type ExportJobStatus } from './export-jobs.ts';
 
 test('the dialog\'s times: tenths only where the time is not a whole second', () => {
   assert.equal(formatFilmTime(7500), '0:07.5');
@@ -13,6 +13,18 @@ test('the dialog\'s times: tenths only where the time is not a whole second', ()
 });
 
 const job = (status: ExportJobStatus) => ({ status }) as ExportJob;
+test('late queue responses cannot undo a pause, resume or completion',()=>{
+  const running={...job('running'),id:'video',revision:3};
+  const paused={...job('waiting'),id:'video',revision:4,paused:true};
+  const resumed={...running,revision:5};
+  const other={...job('waiting'),id:'sound'};
+  assert.deepEqual(mergeExportJobs([running,other],[paused]),[paused,other]);
+  assert.deepEqual(mergeExportJobs([paused],[running]),[paused]);
+  assert.deepEqual(mergeExportJobs([paused],[resumed]),[resumed]);
+  assert.deepEqual(mergeExportJobs([resumed],[paused]),[resumed]);
+  const done={...job('done'),id:'video'};
+  assert.deepEqual(mergeExportJobs([done],[running]),[done]);
+});
 const words = (key: string) => key.replace('exportTray.', '');
 const headline = (...statuses: ExportJobStatus[]) => endedHeadline(statuses.map(job), words);
 

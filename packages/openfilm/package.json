@@ -38,6 +38,7 @@
     "./problems": "./src/problems.mjs",
     "./spotlight-page": "./src/spotlight-page.mjs",
     "./screencast-overlay": "./src/screencast-overlay.mjs",
+    "./prompt-optimizer": "./src/prompt-optimizer.mjs",
     "./skills": "./src/skills.mjs",
     "./skills-cli": "./src/skills-cli.mjs",
     "./studio": "./studio/server/server.mjs",

@@ -9,13 +9,13 @@ import { MENU_WORDS } from './i18n/menu.mjs';
  * Electron names those in English whatever the system's language.
  * `tabs`: a new tab (its launcher), the one in front closed, the one closed last opened again, the next or previous,
  * the nth (9: the last).
- * @param {{ productName: string, packaged: boolean, language?: string, toggleChat: () => void, openProject: () => void,
+ * @param {{ productName: string, packaged: boolean, language?: string, toggleChat: () => void, openProject: () => void, hgc?: (save: boolean) => void,
  *           reload: () => void, devTools: () => void, openSettings: () => void, recordTest?: () => void,
  *           checkUpdates?: () => void,
  *           tabs: { open: () => void, close: () => void, reopen: () => void, step: (by: number) => void, pick: (n: number) => void } }} actions
  * @returns {Electron.MenuItemConstructorOptions[]}
  */
-export function applicationMenuTemplate({ productName, packaged, language = 'en', toggleChat, openProject, reload, devTools, openSettings, recordTest, checkUpdates, tabs }, platform = process.platform) {
+export function applicationMenuTemplate({ productName, packaged, language = 'en', toggleChat, openProject, hgc, reload, devTools, openSettings, recordTest, checkUpdates, tabs }, platform = process.platform) {
   const mac = platform === 'darwin';
   const words = MENU_WORDS[language] ?? MENU_WORDS.en;
   /** @param {keyof typeof MENU_WORDS.en} key */
@@ -81,6 +81,10 @@ export function applicationMenuTemplate({ productName, packaged, language = 'en'
       submenu: [
         { label: say('newTab'), accelerator: 'CmdOrCtrl+T', click: () => tabs.open() },
         { label: say('openProject'), accelerator: 'CmdOrCtrl+O', click: openProject },
+        ...(hgc ? [
+          { label: language.startsWith('zh') ? '打开 HGC 工程…' : 'Open HGC project…', click: () => hgc(false) },
+          { label: language.startsWith('zh') ? '保存 HGC 快照…' : 'Save HGC snapshot…', click: () => hgc(true) },
+        ] : []),
         ...(!mac ? [{ type: 'separator' }, settings] : []),
         { type: 'separator' },
         { label: say('closeTab'), accelerator: 'CmdOrCtrl+W', click: () => tabs.close() },

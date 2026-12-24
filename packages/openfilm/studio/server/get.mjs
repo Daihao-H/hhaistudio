@@ -20,6 +20,7 @@
  * Subtitle translation (`subtitleTranslator`, for captions.mjs) is the person's agent's own model's work in an app with
  * a chat (`askAgent`), else it goes through the provider chosen for `translate`.
  */
+import { ffmpegPrograms } from '../../src/ffmpeg-bin.mjs';
 import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { realpathSync } from 'node:fs';
@@ -75,7 +76,10 @@ export const VERBS = /** @type {Record<string, VerbSpec>} */ ({
   },
   sfx: {
     help: 'A sound effect. Returns src, its measured dur and, when measured, attack (seconds into the file where the hit is) and peakDb. --sec is a request: the dur returned is what it is.',
-    dir: 'assets/audio/sfx', timeoutSec: 300,
+    /* 900 s，不是 300 s：本机 Stable Audio 3 Small（q8_0）一次「木门 3 秒」实测 505.8 s 才落地
+       （~/.hhai-studio/logs/local-models.log，2026-12-15T09:37:45，ok:true ms:505769），300 s 会把成功当失败
+       （2026-12-16T06:16:12 同一请求 ms:300001 timeout）。和音乐同一量级：它跑得比一段配乐还慢。 */
+    dir: 'assets/audio/sfx', timeoutSec: 900,
     options: { out, prompt, sec: { value: 'seconds', min: 0.5, max: 22 },
       seed: { value: 'n', integer: true }, steps: { value: 'n', min: 1, max: 64, integer: true, default: 8 },
       mode: { value: 'mode', choices: ['generate', 'clone'] }, source: { value: 'path', path: 'speech' } },
@@ -490,7 +494,7 @@ async function speechOf(abs, signal, speechFormat) {
   // A provider may require MP3 regardless of the source container. Stream it without temporary files.
   if (speechFormat === 'mp3') {
     return new Promise((done, fail) => {
-      execFile('ffmpeg', ['-nostdin', '-v', 'error', '-i', abs, '-vn', '-map', '0:a:0', '-ac', '1', '-ar', '16000', '-af', 'aresample=async=1:first_pts=0', '-c:a', 'libmp3lame', '-b:a', '32k', '-f', 'mp3', 'pipe:1'],
+      execFile(ffmpegPrograms().ffmpeg, ['-nostdin', '-v', 'error', '-i', abs, '-vn', '-map', '0:a:0', '-ac', '1', '-ar', '16000', '-af', 'aresample=async=1:first_pts=0', '-c:a', 'libmp3lame', '-b:a', '32k', '-f', 'mp3', 'pipe:1'],
         { signal, windowsHide: true, encoding: 'buffer', maxBuffer: MAX_INPUT_BYTES }, (error, out) => {
           if (error) return fail(new GetError('Could not prepare MP3 speech for transcription. Check the audio track, FFmpeg and recording length. No audio was uploaded.'));
           done(out);
@@ -506,7 +510,7 @@ async function speechOf(abs, signal, speechFormat) {
   const to = join(dir, `speech${ext || '.mka'}`);
   try {
     await new Promise((done, fail) => {
-      execFile('ffmpeg', ['-y', '-v', 'error', '-i', abs, '-vn', '-map', '0:a:0', '-ac', '1', '-ar', '16000', ...format.codec, '-f', format.f, to], { signal, windowsHide: true }, (error, _out, stderr) => {
+      execFile(ffmpegPrograms().ffmpeg, ['-y', '-v', 'error', '-i', abs, '-vn', '-map', '0:a:0', '-ac', '1', '-ar', '16000', ...format.codec, '-f', format.f, to], { signal, windowsHide: true }, (error, _out, stderr) => {
         if (!error) return done(undefined);
         if (/** @type {NodeJS.ErrnoException} */ (error).code === 'ENOENT') return fail(new GetError('Transcribing needs ffmpeg (macOS: brew install ffmpeg · Debian/Ubuntu: sudo apt install ffmpeg · Windows: winget install ffmpeg).'));
         if (signal.aborted) return fail(error);

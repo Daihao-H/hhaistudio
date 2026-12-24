@@ -20,13 +20,35 @@ const WEIGHTS = new Set(['gguf']);
 /** The extensions of model files of every kind (what a family's own Python code takes). */
 const LIBRARY = new Set(['gguf', 'pth', 'ckpt', 'pt', 'safetensors', 'onnx']);
 /** Folders never worth looking in: other packages, Python's droppings, what a Mac leaves, a trash, an environment. */
-const SKIP = new Set(['node_modules', '__pycache__', 'site-packages', 'venv']);
+/* 不值得进去的目录：Python 运行时的家当（一个 ComfyUI 的 python_embeded 里就有五万多个文件，
+   进一次要多花两分钟，而里面不会有可用的权重）。2026-12-23 实测：MX 里放了 ComfyUI 运行时之后，
+   没有这几项时每次列模型都要 125 s 的 lstat。 */
+const SKIP = new Set(['node_modules', '__pycache__', 'site-packages', 'dist-packages', 'venv', '.venv',
+  'python_embeded', 'python', 'dlls', 'libs', 'include', 'scripts', 'tcl', 'tcl8', 'tk', 'doc', 'fonts']);
 /**
  * Which family a weight belongs to, by what its path says. Order matters: the first needle that is in it wins
  * (`hunyuan` before anything that might also be in a Hunyuan file's name).
  * @type {[string, string][]}
  */
 const NEEDLES = [
+  /* 图片 / 视频 / 3D：ComfyUI 那一套权重（diffusion_models、loras、vae、text_encoders …）也在同一个总目录里，
+     它们不是引擎跑的族，但扫描模型总目录时也得认得出名字（src/model-registry.mjs 的 FAMILY_KIND 只给它们分类，
+     引擎不会去要这些族）。放在最前面：MiniMax H3 的文本编码器叫 qwen3vl_32b_minimax_h3，先命中的是这条。
+     Z:\MX 实测的目录：Ideogram-4.6、HHMX\image、video\minimax-h3、3D\*、超分模型\*（2026-12-23）。 */
+  ['minimax_h3', 'minimax_h3'],
+  ['minimax-h3', 'minimax_h3'],
+  ['minimax', 'minimax_h3'],
+  ['ideogram', 'ideogram_46'],
+  ['pixal3d', 'pixal3d'],
+  ['trellis', 'trellis_3d'],
+  ['unirig', 'unirig'],
+  ['moge', 'moge'],
+  ['birefnet', 'birefnet'],
+  ['kandinsky', 'kandinsky_sr'],
+  ['relayvsr', 'relayvsr'],
+  ['clip_vision', 'clip_vision'],
+  ['dino_v3', 'clip_vision'],
+  ['flux', 'flux'],
   ['hunyuan', 'hunyuan_foley'],
   ['thinksound', 'thinksound'],
   ['song_generation', 'songgeneration'],
@@ -85,6 +107,12 @@ const NEEDLES = [
   ['zipvoice', 'zipvoice'],
   ['vevo2', 'vevo2'],
   ['vevo', 'vevo2'],
+  /* 兜底：名字里认不出族，但所在目录已经说明它是哪一类（Z:\MX 的 3D\、video\、HHMX\image\ 就是这样）。
+     只在这条路径没被上面任何一条命中时才轮到 —— 顺序即优先级，所以它们必须在最后。 */
+  ['/mia/', 'mia'],
+  ['3d/', 'mesh_3d'],
+  ['video/', 'video_model'],
+  ['image/', 'comfy_image'],
 ];
 
 /** The family a weight belongs to, from its path: `unknown` when nothing says. @param {string} relPath */
@@ -155,8 +183,18 @@ function scan(root, exts) {
  * @type {Map<string, { at: number, found: { path: string, family: string, bytes: number }[] }>}
  */
 const scans = new Map();
-/** How long a scan is believed: short, so that weights just put in a folder are seen soon enough. */
-const SCAN_TTL_MS = 5_000;
+/** How long a scan is believed. 2026-12-23：库里放了 ComfyUI 运行时之后，一次整库 walk 在 Z: 上约 9 s，
+ *  而列一次模型要按族问十几遍 —— 5 s 的期限等于每遍都重走（实测一次列表 144 s）。期限放到 30 s，
+ *  并且扫描/导入这类「刚放进去的权重」动作会主动 forgetScans()，不必靠期限过期。 */
+const SCAN_TTL_MS = 30_000;
+
+/**
+ * Forget every kept scan: the next ask walks the folders again. Called when the library itself changed
+ * (a scan, an import), so a weight just put in place is seen at once rather than after the TTL.
+ */
+export function forgetScans() {
+  scans.clear();
+}
 
 /**
  * `scan`, kept for a few seconds.

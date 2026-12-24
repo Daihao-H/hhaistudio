@@ -1,5 +1,6 @@
 // A film's sound brought to a loudness target (EBU R128), as delivery asks: measured, raised or lowered as a whole,
 // its few loudest peaks caught by a limiter rather than the whole film turned down, measured again as encoded.
+import { ffmpegPrograms } from './ffmpeg-bin.mjs';
 import { spawn } from 'node:child_process';
 
 /** The targets a film's loudness can be set to, in LUFS. */
@@ -21,7 +22,7 @@ export const isLoudness = (n) => typeof n === 'number' && Number.isFinite(n) && 
 function run(args, signal) {
   return new Promise((done, fail) => {
     if (signal?.aborted) { fail(new Error('cancelled')); return; }
-    const p = spawn('ffmpeg', ['-hide_banner', '-nostdin', '-nostats', ...args], { windowsHide: true });
+    const p = spawn(ffmpegPrograms().ffmpeg, ['-hide_banner', '-nostdin', '-nostats', ...args], { windowsHide: true });
     let log = '';
     p.stderr.on('data', (d) => { log += d; });
     const stop = () => p.kill();

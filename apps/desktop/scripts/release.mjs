@@ -55,6 +55,8 @@ import { assertPackClean, fingerprintOf } from './pack-audit.mjs';
 import { auditDevPaths } from './check-dev-paths.mjs';
 import { pruneForeignNative, assertNoForeignNative } from './prune-foreign-native.mjs';
 import { verifyPrunedStage } from './verify-pruned-stage.mjs';
+import { stageModels } from './model-payload.mjs';
+import { stageNvenc } from './nvenc-payload.mjs';
 import { FLAVORS } from '../src/flavor.mjs';
 
 const require = createRequire(import.meta.url);
@@ -266,81 +268,11 @@ assertOneAssetGeneration(join(stage, 'node_modules', 'hhai-studio', 'studio', 'u
 assertOneAssetGeneration(join(stage, 'shell', 'dist'), 'the staged shell');
 /* the build's product file (no update feed is written into it — this edition has no auto-update) */
 cpSync(productFile, join(stage, 'node_modules/hhai-studio/product.json'));
-/* 2e. the cutout model, with the app: BiRefNet Lite and the onnxruntime it runs on (library/models/).
-   npm leaves library/models/ out of the package (it is fetched from the library's host on first use instead),
-   so the files are put into the staged package here, where the app looks for them
-   (src/local-models.mjs: builtInRoot → node_modules/hhai-studio/library). The bytes are checked against the
-   contract (library/local-models.json) first: the app trusts what is in the package (modelBuiltIn checks no
-   hash of its own), so a wrong or half-written file here would reach every person. */
-const cutoutModel = JSON.parse(readFileSync(join(protocol, 'library', 'local-models.json'), 'utf8')).models?.find((m) => m.id === 'birefnet-lite');
-if (!cutoutModel) throw new Error('library/local-models.json does not list birefnet-lite: the cutout model cannot be shipped.');
-for (const file of cutoutModel.files) {
-  const parts = file.path.split('/');
-  const from = join(protocol, 'library', ...parts);
-  if (!existsSync(from)) throw new Error(`${file.path} is not in the source tree: the cutout model cannot be shipped.`);
-  const bytes = readFileSync(from);
-  if (bytes.length !== file.bytes) throw new Error(`${file.path} is ${bytes.length} bytes, not ${file.bytes}: the cutout model cannot be shipped.`);
-  if (createHash('sha256').update(bytes).digest('hex') !== file.sha256) throw new Error(`${file.path} does not check against its list: the cutout model cannot be shipped.`);
-  const to = join(stage, 'node_modules', 'hhai-studio', 'library', ...parts);
-  mkdirSync(dirname(to), { recursive: true });
-  writeFileSync(to, bytes);
-}
-/* 2e5. the speech model, with the app: Whisper Small and the transformers.js runtime it loads in the page
-   (library/local-models.json, the whisper-small entry). packages/openfilm/.gitignore keeps library/models/ out of
-   `npm pack`, so without this the installer would ship no transcript model and subtitles would wait for a download.
-   Copied like the models above, bytes + sha256 checked against the contract first: a wrong or half-written file must
-   fail the build, not reach a person. */
-const asrModel = JSON.parse(readFileSync(join(protocol, 'library', 'local-models.json'), 'utf8')).models?.find((m) => m.id === 'whisper-small');
-if (!asrModel) throw new Error('library/local-models.json does not list whisper-small: the speech model cannot be shipped.');
-for (const file of asrModel.files) {
-  const parts = file.path.split('/');
-  const from = join(protocol, 'library', ...parts);
-  if (!existsSync(from)) throw new Error(`${file.path} is not in the source tree: the speech model cannot be shipped.`);
-  const bytes = readFileSync(from);
-  if (bytes.length !== file.bytes) throw new Error(`${file.path} is ${bytes.length} bytes, not ${file.bytes}: the speech model cannot be shipped.`);
-  if (createHash('sha256').update(bytes).digest('hex') !== file.sha256) throw new Error(`${file.path} does not check against its list: the speech model cannot be shipped.`);
-  const to = join(stage, 'node_modules', 'hhai-studio', 'library', ...parts);
-  mkdirSync(dirname(to), { recursive: true });
-  writeFileSync(to, bytes);
-}
-/* 2e2. the semantic search model, with the app: multilingual-e5-small and the onnxruntime-web it runs on
-   (library/models/). packages/openfilm/.gitignore keeps library/models/ out of `npm pack`, so without this the
-   installer would ship only models.json and semantic search would degrade to keywords. Copied like birefnet above,
-   bytes + sha256 checked against the contract (library/models.json) first: these become the model the app trusts,
-   so a wrong or half-written file must fail the build, not reach a person. */
-const e5 = JSON.parse(readFileSync(join(protocol, 'library', 'models.json'), 'utf8'));
-if (!e5.files?.length) throw new Error('library/models.json lists no files: the semantic model cannot be shipped.');
-for (const file of e5.files) {
-  const parts = file.path.split('/');
-  const from = join(protocol, 'library', ...parts);
-  if (!existsSync(from)) throw new Error(`${file.path} is not in the source tree: the semantic model cannot be shipped.`);
-  const bytes = readFileSync(from);
-  if (bytes.length !== file.bytes) throw new Error(`${file.path} is ${bytes.length} bytes, not ${file.bytes}: the semantic model cannot be shipped.`);
-  if (createHash('sha256').update(bytes).digest('hex') !== file.sha256) throw new Error(`${file.path} does not check against its list: the semantic model cannot be shipped.`);
-  const to = join(stage, 'node_modules', 'hhai-studio', 'library', ...parts);
-  mkdirSync(dirname(to), { recursive: true });
-  writeFileSync(to, bytes);
-}
-
-/* 2e3. the TTS / voice-clone weights, with the app: MOSS-TTS-Nano (library/models.json models[]). Same story as the
-   cutout and e5 models above: npm leaves library/models/ out of the package, and the business side promised
-   text-to-speech and voice cloning for this release ("works once installed, nothing to put in by hand"), so the
-   weights ship in the installer — with bytes + sha256 checked against the contract first. The app finds them
-   through local-weights.mjs: weightRoots() adds <resources>/app.asar.unpacked/node_modules/hhai-studio/library/models
-   as the last root, so folders the person names still win. */
-const ttsPack = JSON.parse(readFileSync(join(protocol, 'library', 'models.json'), 'utf8')).models ?? [];
-if (!ttsPack.length) throw new Error('library/models.json lists no tts weights: the TTS weights cannot be shipped.');
-for (const model of ttsPack) {
-  const parts = model.path.split('/');
-  const from = join(protocol, 'library', ...parts);
-  if (!existsSync(from)) throw new Error(`${model.path} is not in the source tree: the TTS weights cannot be shipped.`);
-  const bytes = readFileSync(from);
-  if (bytes.length !== model.bytes) throw new Error(`${model.path} is ${bytes.length} bytes, not ${model.bytes}: the TTS weights cannot be shipped.`);
-  if (createHash('sha256').update(bytes).digest('hex') !== model.sha256) throw new Error(`${model.path} does not check against its list: the TTS weights cannot be shipped.`);
-  const to = join(stage, 'node_modules', 'hhai-studio', 'library', ...parts);
-  mkdirSync(dirname(to), { recursive: true });
-  writeFileSync(to, bytes);
-}
+// Offline remains the default. Opt-in Windows core builds produce a separate model overlay.
+const splitModels = win && process.argv.includes('--split-models');
+const modelPayload = stageModels({library:join(protocol,'library'),stage,
+  overlay:splitModels ? join(work,'offline-models') : undefined});
+console.log('Model payload',modelPayload);
 
 /* 2e4. 表情贴纸随包：library/stickers.json 里的每个表情一份 bundle（library/stickers/emoji/<名字>/：
    saved.json、files/emoji.html、files/emoji.png）。packages/openfilm/.gitignore 与 npm pack 都不带
@@ -380,6 +312,7 @@ const platform = win ? 'win32' : 'darwin';
 if (ffmpegFromArg) copyFfmpegFrom(ffmpegFromArg, join(runtime, 'ffmpeg'));
 else if (ffmpegDownloadable(platform, arch)) await fetchFfmpeg(join(runtime, 'ffmpeg'), { platform, arch, license: true });
 else console.warn(`No ffmpeg build for ${platform}-${arch}: this app downloads none either; people install their own.`);
+if (await stageNvenc(process.argv,runtime,platform,arch)) console.log('Included optional NVENC compatibility encoder');
 /* 2b1. 本机搜索的 es.exe（Everything 的命令行接口，MIT，见同目录 License.txt）：只 Windows 有。
    素材面板的放大镜问它搜这台电脑上的图片 / 音频 / 视频；没带上就在界面里如实说「需要 Everything」，
    不是假装没有结果（src/computer-search.mjs、src/main.mjs 的 searchComputer）。 */
@@ -461,6 +394,7 @@ await builder.build({
   ...(win ? { win: ['nsis'] } : { mac: ['dmg', 'zip'] }),
   [arch]: true,
     config: {
+      fileAssociations: [{ ext: 'hgc', name: 'HHAIStudio Project', description: 'HHAIStudio 工程', role: 'Editor' }],
       ...(electronDistArg ? { electronDist: electronDistArg } : {}),
       afterPack: win ? (context) => windowsResources(context) : undefined,
     /* The app exe is signed here, after electron-builder has written fuses and asar integrity into it and before
@@ -529,7 +463,7 @@ await builder.build({
     files: ['src/**/*', 'shell/dist/**/*', 'build/icon.png', 'build/icon.ico', 'package.json', 'node_modules/**/*'],
     /* ffmpeg and the headless browser (2b), as files of their own beside the archive: they run as programs */
     extraResources: [
-      { from: runtime, to: 'runtime' },
+      { from: runtime, to: 'runtime', filter: ['**/*', '!**/debug.log', '!**/chrome_debug.log'] },
       /* the window/taskbar icon, beside the archive: src/main.mjs reads <resources>/icons/icon.ico */
       { from: join(desktop, 'build', 'icon.ico'), to: 'icons/icon.ico' },
       { from: join(desktop, 'build', 'icon.png'), to: 'icons/icon.png' },
@@ -708,7 +642,10 @@ function certificateThumbprint(certificate) {
 
 /** Fail when the installer or app exe lacks this build's signature. Trust-chain status is not the criterion. */
 function verifyWindowsSignatures(outDir, certificate) {
-  const version = require(join(protocol, 'package.json')).version;
+  /* 安装包名里的版本是**桌面包**的版本（artifactName 的 ${version} 由 electron-builder 取 stage 的 package.json，
+     也就是 pkg.version）。这里原来读的是 `openfilm` 包的版本（1.1.1），于是永远找不到安装包、只验了 exe，
+     1.1.14 就漏成了一个 HashMismatch 的安装包（构建日志里没有 setup.exe 那一行）。 */
+  const version = pkg.version;
   const installer = join(outDir, `${NAME.replace(' ', '-')}-v${version}-setup.exe`);
   const appExe = join(outDir, 'win-unpacked', `${NAME}.exe`);
   const files = [installer, appExe].filter((file) => existsSync(file));

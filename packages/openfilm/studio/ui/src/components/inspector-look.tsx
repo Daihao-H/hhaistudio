@@ -195,6 +195,7 @@ export function CropSection({
                 min={0}
                 max={99}
                 step={0.5}
+                def={0}
                 onPreview={(_, apply) => look.preview(cropEdit(i, apply))}
                 onCommit={(_, apply) => look.commit(cropEdit(i, apply))}
                 onRevert={() => look.revert()}
@@ -237,6 +238,7 @@ export function CropSection({
                   unit="%"
                   min={-100}
                   max={200}
+                  def={50}
                   onPreview={(_, apply) => look.preview(edit(apply))}
                   onCommit={(_, apply) => look.commit(edit(apply))}
                   onRevert={() => look.revert()}
@@ -339,7 +341,14 @@ export function MaskSection({
   }, [maskKey, targetKey, onEditMask]);
   React.useEffect(() => () => onEditMask?.(null), [onEditMask]);
 
-  const num = (key: 'x' | 'y' | 'w' | 'h' | 'rotate' | 'radius', label: string, prefix: React.ReactNode, unit: string, range: { min?: number; max?: number } = {}) => {
+  const num = (
+    key: 'x' | 'y' | 'w' | 'h' | 'rotate' | 'radius',
+    label: string,
+    prefix: React.ReactNode,
+    unit: string,
+    range: { min?: number; max?: number } = {},
+    def?: number,
+  ) => {
     const change = (apply: FieldApply) => edit((m) => ({ ...m, [key]: round(apply(m[key]), 2) }));
     return (
       <NumField
@@ -348,6 +357,7 @@ export function MaskSection({
         value={mask === MIXED ? MIXED : now?.[key]}
         unit={unit}
         {...range}
+        {...(def == null ? {} : { def })}
         onPreview={(_, apply) => look.preview(change(apply))}
         onCommit={(_, apply) => look.commit(change(apply))}
         onRevert={() => look.revert()}
@@ -397,19 +407,19 @@ export function MaskSection({
       {now && fields ? (
         <>
           <Row>
-            {num('x', t('inspector.maskX'), 'X', '%', { min: -500, max: 600 })}
-            {num('y', t('inspector.maskY'), 'Y', '%', { min: -500, max: 600 })}
+            {num('x', t('inspector.maskX'), 'X', '%', { min: -500, max: 600 }, 0)}
+            {num('y', t('inspector.maskY'), 'Y', '%', { min: -500, max: 600 }, 0)}
           </Row>
           {fields.size === 'box' ? (
             <Row>
-              {num('w', t('inspector.maskW'), 'W', '%', { min: 0.5, max: 1000 })}
-              {num('h', t('inspector.maskH'), 'H', '%', { min: 0.5, max: 1000 })}
+              {num('w', t('inspector.maskW'), 'W', '%', { min: 0.5, max: 1000 }, 100)}
+              {num('h', t('inspector.maskH'), 'H', '%', { min: 0.5, max: 1000 }, 100)}
             </Row>
           ) : null}
           <Row>
             {fields.size === 'band' ? num('h', t('inspector.maskBand'), <LineHeightGlyph />, '%', { min: 0.5, max: 1000 }) : null}
-            {fields.rotate ? num('rotate', t('inspector.rotate'), <RotateGlyph />, '°') : null}
-            {fields.radius ? num('radius', t('inspector.radius'), <RadiusGlyph />, '%', { min: 0, max: 500 }) : null}
+            {fields.rotate ? num('rotate', t('inspector.rotate'), <RotateGlyph />, '°', {}, 0) : null}
+            {fields.radius ? num('radius', t('inspector.radius'), <RadiusGlyph />, '%', { min: 0, max: 500 }, 0) : null}
             <button
               type="button"
               aria-pressed={now.invert}
@@ -549,7 +559,7 @@ function RadiusField({ look, t }: { look: Look; t: T }) {
   return (
     <>
       <div className="grid grid-cols-[1fr_24px] items-center gap-1.5">
-        <NumField label={t('inspector.radius')} prefix={<RadiusGlyph />} value={each ? MIXED : all} unit="px" min={0} max={100_000}
+        <NumField label={t('inspector.radius')} prefix={<RadiusGlyph />} value={each ? MIXED : all} unit="px" min={0} max={100_000} def={0}
           placeholder={each ? t('inspector.cornersEach') : undefined} {...bind(allEdit)} />
         <button
           type="button"
@@ -567,7 +577,7 @@ function RadiusField({ look, t }: { look: Look; t: T }) {
         <Row>
           {CORNERS.map((c) => (
             <NumField key={c} label={t(`inspector.corners.${c}`)} prefix={<CornerGlyph corner={c} />}
-              value={look.common((read) => cornerOf(read, c))} min={0} max={100_000} {...bind((apply) => cornerEdit(c, apply))} />
+              value={look.common((read) => cornerOf(read, c))} min={0} max={100_000} def={0} {...bind((apply) => cornerEdit(c, apply))} />
           ))}
         </Row>
       ) : null}
@@ -977,6 +987,7 @@ export function EffectsSection({ look, t, inner = false }: { look: Look; t: T; i
         prefix={key === 'x' ? 'X' : key === 'y' ? 'Y' : 'B'}
         value={look.common((read) => shadowOf(read('filter'))?.[key])}
         unit="px"
+        def={SHADOW_DEFAULT[key]}
         {...(key === 'blur' ? { min: 0 } : {})}
         {...bind(edit)}
       />
@@ -994,6 +1005,7 @@ export function EffectsSection({ look, t, inner = false }: { look: Look; t: T; i
       prefix={prefix}
       value={look.common((read) => innerShadowOf(read('box-shadow'))?.[key])}
       unit="px"
+      def={INNER_SHADOW_DEFAULT[key]}
       {...(key === 'blur' ? { min: 0 } : {})}
       {...bind((apply) => innerEdit((now) => ({ [key]: key === 'blur' ? Math.max(0, round(apply(now[key]))) : round(apply(now[key])) })))}
     />
@@ -1140,6 +1152,7 @@ export function EffectsSection({ look, t, inner = false }: { look: Look; t: T; i
               unit="%"
               min={0.5}
               max={50}
+              def={FADE_DEFAULT.size}
               onPreview={(_, apply) => look.preview(fadeSizeEdit(apply))}
               onCommit={(_, apply) => look.commit(fadeSizeEdit(apply))}
               onRevert={() => look.revert()}

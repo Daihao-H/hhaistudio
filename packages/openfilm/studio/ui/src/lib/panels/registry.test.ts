@@ -92,11 +92,11 @@ test('the workspace pages exist and every preset belongs to one of them', () => 
   /* The page list is the workspace's own definition (V3.5 C1 keeps it: old projects, layouts and deep links read
      it). What matters here is not a fixed count but that every page the editor can open is in the list, that the
      editing structures are the layout menu's three, and that no preset belongs to a page that is not there. */
-  for (const page of ['media', 'edit', 'composite', 'color', 'audio', 'deliver', 'canvas', 'ai']) {
+  for (const page of ['media', 'edit', 'composite', 'color', 'audio', 'deliver', 'canvas']) {
     assert.ok((WORKSPACE_PAGES as readonly string[]).includes(page), page);
   }
   assert.deepEqual([...LAYOUT_STRUCTURES], ['edit', 'audio', 'deliver']);
-  assert.ok(!(LAYOUT_STRUCTURES as readonly string[]).includes('ai'), 'the AI page is not one of the three editing structures');
+  assert.ok(!(WORKSPACE_PAGES as readonly string[]).includes('ai'), 'the AI page is gone: its cards are canvas nodes now');
   for (const preset of WORKSPACE_PRESETS) {
     assert.ok((WORKSPACE_PAGES as readonly string[]).includes(preset.basePage), preset.id);
   }

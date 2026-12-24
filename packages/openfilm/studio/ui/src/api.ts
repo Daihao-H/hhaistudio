@@ -252,9 +252,69 @@ export interface MossStatus {
   error?: string;
   /** 热加载与空闲释放：跑着几个任务、有没有排队中的释放、是否保持模型、空闲多久后释放 */
   idle: { activeRuns: number; pendingRelease: boolean; keepWarm: boolean; idleReleaseMs: number };
+  /** 「为其他程序预留显存」此刻由谁定：外部环境变量 / 设置页开关 / 都没开（服务端 vramReserve()） */
+  vramReserve?: { source: 'env' | 'pref' | 'off'; gb: number | null; envRaw: string | null; pref: boolean; envValid: boolean };
+  /** 这个端口的引擎是不是本 Studio 起的：不是的话，显存预留设置管不到它（服务端 own.child） */
+  engineOurs?: boolean;
   /** ComfyUI 运行时：这台电脑上有没有、装到哪、这一版钉的是哪个包（src/local-image-runtime.mjs） */
   runtime: { installed: boolean; target: string; version: string; bytes: number };
 }
+/**
+ * Tela 引擎（settings → 本机服务）：H3 视频那一支的 C++/CUDA 实现，每个任务一个进程。
+ * 没有「运行中」这回事，`ready` 就是「点下去能出片」。
+ */
+export interface TelaStatus {
+  installed: boolean;
+  folder: string;
+  bin: string;
+  models: string;
+  version: string;
+  ready: boolean;
+  /** 缺哪几个文件（folder/file/name/bytes），齐全时为空 */
+  missing: Array<{ file: string; folder: string; name: string; bytes: number }>;
+  /** 已在盘上的权重字节数（不是全量） */
+  bytes: number;
+  /** 显卡租约此刻在谁手里：'' | 'comfy' | 'ace' | 'tela' */
+  lease?: { holder: string; mode: string; bound: Record<string, boolean> };
+}
+
+/** 扫描命中的一个 Tela 安装。`weights`/`of` 是五个基础权重里齐了几个；`bases` 是这套权重撑得起的基座。 */
+export interface TelaScanHit {
+  folder: string;
+  hasModels: boolean;
+  weights: number;
+  of: number;
+  bases: string[];
+}
+
+/** 「扫描」的答复：扫了哪个根、找到几个、遍历了多少目录（到了上限 `truncated` 就是没扫完）。 */
+export interface TelaScanResult {
+  root: string;
+  found: TelaScanHit[];
+  visited: number;
+  truncated: boolean;
+}
+
+/** 能扫的四个引擎。扫描是同一件事，命中判据各不相同（后端 engine-scan.mjs 一张表）。 */
+export type EngineScanKind = 'tela' | 'ace' | 'voicelab' | 'indextts';
+
+/** 一个候选目录。只有 Tela 带权重清单，另外三个引擎认一个目录就够。 */
+export interface EngineScanHit {
+  folder: string;
+  hasModels?: boolean;
+  weights?: number;
+  of?: number;
+  bases?: string[];
+}
+
+export interface EngineScanResult {
+  kind: EngineScanKind;
+  root: string;
+  found: EngineScanHit[];
+  visited: number;
+  truncated: boolean;
+}
+
 /** 一次出图走到哪：阶段、采样百分比（只有采样阶段有）、以及冷/热标识。 */
 export interface MossRun {
   state: 'queued' | 'loading' | 'sampling' | 'decoding' | 'saving' | 'done' | 'failed' | 'cancelled' | 'timeout';
@@ -498,10 +558,14 @@ export interface StudioPrefs {
   libraryCategories?: { order: string[]; off: string[] } | null;
   /** MOSS-Image 的 ComfyUI 是否在两次生成之间保持模型热加载（studio/server/prefs.mjs） */
   mossKeepWarm?: boolean;
+  /** B1：MOSS 的 ComfyUI 空闲之后连进程一起停（false，默认）还是留着进程只卸模型（true） */
+  mossWarmOnLaunch?: boolean;
   /** 空闲多久后卸载模型、释放显存（毫秒；0 = 从不） */
   mossIdleReleaseMs?: number;
   /** 一次生成做完后怎么还显存（studio/server/gpu-lease.mjs）：always 立刻卸载 / idle 空闲到 mossIdleReleaseMs 再卸 / never 一直留着 */
   releaseAfterJob?: 'always' | 'idle' | 'never';
+  /** 为其他程序预留显存（目标 2.5 GB）：设置页的开关，下一次启动内置引擎时生效；旧配置没有这一项＝关 */
+  reserveVram?: boolean;
   /** 性能档位：auto 按硬件自适应；speed/balanced/quality/custom（src/perf-profile.mjs） */
   perfMode?: 'auto' | 'speed' | 'balanced' | 'quality' | 'custom';
   /** custom 档位的手动参数（宽高/步数/cfg/CPU 线程/显存模式等） */
@@ -648,6 +712,8 @@ export const api = {
   exportDiagnostics: (report: string, conversations: boolean) => call<{ path: string; files: string[]; conversations: boolean }>('diagnostics/export', { method: 'POST', json: { report, conversations } }),
   /** Breeze TTS 2（本机 VoiceLab 侧车，server/breeze.mjs）：它在哪、是否运行/就绪、加载到哪 */
   breezeStatus: () => call<BreezeStatus>('breeze/status'),
+  /** VoiceLab 的目录（后端早就有 PUT breeze/folder，只是界面一直没给入口） */
+  breezeSetFolder: (path: string) => call<BreezeStatus>('breeze/folder', { method: 'PUT', json: { path } }),
   /** 它能用的音色：内置的配音设计，加上 VoiceLab 里已存的预设（它没启动时只有内置的） */
   breezeVoices: () => call<{ voices: BreezeVoice[]; license: string }>('breeze/voices').then((r) => r.voices),
   /** 启动它（服务没起就起，等模型加载，最多 180 秒） */
@@ -664,6 +730,7 @@ export const api = {
   indexttsSetFolder: (path: string) => call<IndexTtsStatus>('local-indextts/folder', { method: 'PUT', json: { path } }),
   /** ACE Music V1 Flash（本机服务，server/ace-music.mjs）：它在哪、是否运行/就绪、端口 */
   aceMusicStatus: () => call<AceMusicStatus>('ace-music/status'),
+  aceMusicPrepare: () => call<{ accepted: boolean }>('ace-music/prepare', { method: 'POST', json: {} }),
   /** 启动它（服务没起就起，等 readiness=ready，最长 20 分钟：首次要联网自举约 2.2 GB） */
   aceMusicStart: () => call<AceMusicStatus & { ok: true }>('ace-music/start', { method: 'POST', json: {} }),
   /** 停掉 Studio 自己启动的那一个（走它的 /api/shutdown；别人启动的不动） */
@@ -691,6 +758,18 @@ export const api = {
   mossMetrics: () => call<MossMetrics>('local-image/metrics'),
   /** 立即卸载模型、把显存还回去（不动用户自己启动的 ComfyUI 进程） */
   mossRelease: () => call<{ ok: boolean; released: boolean; reason?: string; status: MossStatus }>('local-image/release', { method: 'POST', json: {} }),
+  /** Tela 引擎（studio/server/tela.mjs）：H3 视频那一支，每个任务一个进程，所以只有状态与目录 */
+  telaStatus: () => call<TelaStatus>('local-tela/status'),
+  telaFolder: (path: string) => call<TelaStatus>('local-tela/folder', { method: 'PUT', json: { path } }),
+  /** 扫一个根目录找所有 Tela 安装（后端限深度 3、6000 个目录；整盘在机械盘上约 2 秒起，SSD 更快） */
+  telaScan: (root: string) => call<TelaScanResult>('local-tela/scan', { method: 'POST', json: { root } }),
+  /** 扫描一个根目录，找某个引擎装在哪（四个引擎共用，只读；采用哪个由各引擎自己的接口写 prefs） */
+  engineScan: (kind: EngineScanKind, root: string) =>
+    call<EngineScanResult>('local-engines/scan', { method: 'POST', json: { kind, root } }),
+  /** 跑一次 `tela doctor`：会加载 CUDA、要几秒，所以不进 status，只在点的时候问 */
+  telaDoctor: () => call<{ ok: true; doctor: string; status: TelaStatus }>('local-tela/doctor', { method: 'POST', json: {} }),
+  /** 收掉还挂着的 tela.exe（取消之后没跟着退的残留） */
+  telaStop: () => call<{ released: boolean; killed: number; reason?: string; status: TelaStatus }>('local-tela/stop', { method: 'POST', json: {} }),
   /** 3D 建模：ComfyUI 是否在跑、启动它（不等启动完，页面轮询状态） */
   model3dStatus: () => call<Model3DEngineStatus>('model3d/status'),
   model3dStart: () => call<Model3DEngineStatus>('model3d/start', { method: 'POST', json: {} }),
@@ -749,7 +828,7 @@ mossRuntimeCancel: () => call<MossRuntimeState>('local-image/runtime/cancel', { 
   revealProject: (id: string) => call<object>(`projects/${encodeURIComponent(id)}/reveal`, { method: 'POST', json: {} }),
   /** one of them in the system's file manager */
   openLocation: (which: keyof StudioLocations) => call<{ ok: true }>(`locations/${which}`, { method: 'POST', json: {} }),
-  setPrefs: (patch: { proxies?: Partial<StudioPrefs['proxies']>; seenVersion?: string; projectsFolder?: string | null; keys?: unknown; autoVersions?: boolean; libraryCategories?: StudioPrefs['libraryCategories']; mossKeepWarm?: boolean; mossIdleReleaseMs?: number; releaseAfterJob?: StudioPrefs['releaseAfterJob']; perfMode?: StudioPrefs['perfMode']; perfManual?: StudioPrefs['perfManual']; previewAutoDegrade?: boolean; aiWorkspace?: StudioPrefs['aiWorkspace']; ai?: StudioPrefs['ai']; promptAssistant?: StudioPrefs['promptAssistant']; optimizeSkill?: Partial<NonNullable<StudioPrefs['optimizeSkill']>> }) => call<StudioPrefs>('prefs', { method: 'PATCH', json: patch }).then((prefs) => {
+  setPrefs: (patch: { proxies?: Partial<StudioPrefs['proxies']>; seenVersion?: string; projectsFolder?: string | null; keys?: unknown; autoVersions?: boolean; libraryCategories?: StudioPrefs['libraryCategories']; mossKeepWarm?: boolean; mossWarmOnLaunch?: boolean; mossIdleReleaseMs?: number; releaseAfterJob?: StudioPrefs['releaseAfterJob']; reserveVram?: boolean; perfMode?: StudioPrefs['perfMode']; perfManual?: StudioPrefs['perfManual']; previewAutoDegrade?: boolean; aiWorkspace?: StudioPrefs['aiWorkspace']; ai?: StudioPrefs['ai']; promptAssistant?: StudioPrefs['promptAssistant']; optimizeSkill?: Partial<NonNullable<StudioPrefs['optimizeSkill']>> }) => call<StudioPrefs>('prefs', { method: 'PATCH', json: patch }).then((prefs) => {
     window.dispatchEvent(new Event(PREFS_EVENT));
     return prefs;
   }),

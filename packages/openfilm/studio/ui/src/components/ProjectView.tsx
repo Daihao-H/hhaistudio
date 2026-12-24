@@ -34,6 +34,7 @@ import { volumeCurveEdit } from '@/lib/volume-curve-overlay';
 import { GAIN_COMMAND_DELTA_DB, GAIN_COMMAND_ID, GAIN_COMMAND_UNIT, planLowerGain, type GainCurveMode, type GainCurvePoint, type GainSource, type GainTarget } from '@/lib/clip-gain-command';
 import { logEditCommand } from '@/lib/edit-command-log';
 import { CommandPalette, type PaletteCommand } from '@/components/CommandPalette';
+import { PromptOptimizer } from '@/components/PromptOptimizer';
 import { GainCurveDialog } from '@/components/GainCurveDialog';
 import { TrackSection } from '@/components/TrackSection';
 import { withTranslate, type TranslateKey } from '@/lib/tracking';
@@ -57,7 +58,6 @@ import type { PlacementPreview } from '@/lib/timeline/placement-ops';
 import { NO_SOURCE_PATCH, patchRoleOf, patchTargetOf, type PatchTrack, type SourcePatch } from '@/lib/source-patch';
 import { BUILT_IN, TEXT_COMPONENT, builtInItem, cutTrack, cutsOf, defaultTextWords, fromLibrary, isLibraryClip, isTextClip, libraryItemOfClip, libraryBox, libraryDragItem, libraryUrl, nameOf, onCut, pageUrl, placedGroup, useLibraryIndex, withLook, withRootVars, type LibraryItem } from '@/lib/library';
 import { LibraryDrawer, type LibraryActions, type MusicWorkbenchRequest, type SkillsRequest } from '@/components/library/LibraryDrawer';
-import { AIPage } from '@/components/ai/AIPage';
 import { SeedAudioPanelHost, type AudioGenDone } from '@/components/audio-node/SeedAudioPanelHost.tsx';
 import { VideoSfxPanelHost } from '@/components/audio-node/VideoSfxPanelHost.tsx';
 import { useVideoSfxPanel } from '@/lib/audio-node/video-sfx-panel-store.ts';
@@ -83,7 +83,9 @@ import {
   editModelOf, freshLink, linkedIds, magnetOn, mainTrackOf, planDetachAudio, planMove, planRippleTrim, planRoom, planSpeed, planTimeRemap, slowestSpeed, type EditMode,
   planCutRange,
 } from '@/lib/timeline-edit';
-import { readTimelinePrefs, switchesOf, writeTimelinePref } from '@/lib/timeline-prefs';
+import { readTimelinePrefs, switchesOf, useTimelinePrefs, writeTimelinePref } from '@/lib/timeline-prefs';
+/* 样式 › 界面主题：和 Settings › 外观 同一个 store，一处改，所有页面跟着变 */
+import { useThemeMode } from '@/components/settings/theme';
 import { authoredCurveOf, authoredFadeManualOf, authoredFadeMsOf, type FadeMs } from '@/lib/clip-fade';
 import { trackCrossfades } from '@/lib/crossfade-view';
 import { hasSoundToDetach, hasVolume, volumeEdit, volumeOf } from '@/lib/clip-volume';
@@ -168,6 +170,8 @@ import { useHostTabs } from './ProjectCard';
 import { ProjectTabs } from './ProjectTabs';
 import tabStyles from './ProjectTabs.module.css';
 import { AppMenu } from './AppMenu';
+import { AppMenuBar, type MenuBarGroup } from './AppMenuBar';
+import { ConfirmDialog } from './ConfirmDialog';
 import { UpdateButton, WebUpdateButton } from './UpdateButton';
 import { MediaPool, type ImportProgress } from './MediaPool';
 import { LayersPanel } from './LayersPanel';
@@ -212,7 +216,7 @@ import type { EffectChain } from '@/lib/effects/model.ts';
 import { channelSecondsOf, keyframeTimes, withChannel, type ChannelClip, type KeyframeChannel } from '@/lib/keyframe-model';
 import { recordRecentEffect } from '@/lib/effects/catalog-prefs.ts';
 import type { PropEdit } from '@/api';
-import { aiDeliverKindOf, type AiTimelineMedia } from '@/lib/ai-deliver';
+
 import type { FxPanelActions } from './effects/EffectChainPanel';
 import { FontScopeContext, type FontScope } from '@/lib/use-fonts';
 import { stageMenu, stageRecoveryMenu, type StageArrangeResult, type StageMenuContext, type StagePictureActions } from './stage-menu';
@@ -284,11 +288,11 @@ const CANVAS_KEY = 'openfilm.canvas.open';
 const CANVAS_HIDDEN = false;
 
 /**
- * The two pages the top bar reaches directly (V3.6 D1): the Canvas and the AI page, in this fixed order.
+ * The one page the top bar reaches directly (V3.6 D1): the Canvas.
  * The other six stay where they were — the layout menu and the panels themselves — so the bar carries one
  * small switch instead of a second navigation of its own.
  */
-const TOP_BAR_PAGES: readonly WorkspacePage[] = ['canvas', 'ai'];
+const TOP_BAR_PAGES: readonly WorkspacePage[] = ['canvas'];
 
 const TOP_BTN =
   'flex h-[26px] w-[26px] shrink-0 items-center justify-center rounded-md text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)]';
@@ -621,28 +625,24 @@ function ProjectEditor({ projectId, onProject, onLeave }: {
   const layoutEditingRef = React.useRef(false);
   const [workspacePage, setWorkspacePageState] = React.useState<WorkspacePage>(() => readWorkspacePage(projectId));
   const canvasOpen = workspacePage === 'canvas';
-  /** the last edit-family page (Edit, Audio, Deliver): the Canvas and the AI page return to it */
-  const lastEditorPage = React.useRef<WorkspacePage>(canvasOpen || workspacePage === 'ai' ? 'edit' : workspacePage);
+  /** the last edit-family page (Edit, Media, Composite, Color, Audio, Deliver): the Canvas returns to it */
+  const lastEditorPage = React.useRef<WorkspacePage>(canvasOpen ? 'edit' : workspacePage);
   /**
-   * The AI page is a page of the workspace (方案一 §〇 C01), like the canvas: while it is open the film's panes, its
-   * timeline and its chat are not there, and the film is paused where it was — the playhead does not move.
-   *
-   * It draws its own three columns over the panes (C04), so it has no panels of its own; leaving it comes back to
-   * the page the project was on, as leaving the canvas does.
+   * The canvas is a page of the workspace like the others, and the only one drawn over the panes: while it is open
+   * the film's panes, its timeline and its chat are not there, and the film is paused where it was.
    */
-  const aiOpen = workspacePage === 'ai';
   /* opening the canvas stops the film playing (the panes under it are hidden): the player's pause, set once it is made */
   const pauseRef = React.useRef<() => void>(() => {});
-  /* the five pages are all live: Audio and Deliver carry their own panels, the AI page its own columns */
+  /* the pages are all live: Audio and Deliver carry their own panels */
   const goPage = React.useCallback((next: WorkspacePage) => {
     if (next === 'canvas' && CANVAS_HIDDEN) return;
     if (layoutEditingRef.current) return;
     if (!pageProfile(next).enabled) return;
-    /* the canvas and the AI page are stages over the panes: the film under them is paused, and the page the
-       project was on is kept so that leaving comes back to it */
-    if (next === 'canvas' || next === 'ai') {
+    /* the canvas is a stage over the panes: the film under it is paused, and the page the project was on is kept so
+       that leaving comes back to it */
+    if (next === 'canvas') {
       pauseRef.current();
-      if (workspacePage !== 'canvas' && workspacePage !== 'ai') lastEditorPage.current = workspacePage;
+      if (workspacePage !== 'canvas') lastEditorPage.current = workspacePage;
     } else lastEditorPage.current = next;
     setWorkspacePageState(next);
     writeWorkspacePage(projectId, next);
@@ -652,12 +652,6 @@ function ProjectEditor({ projectId, onProject, onLeave }: {
   const showPage = React.useCallback((next: WorkspacePage) => {
     goPage(next);
   }, [goPage]);
-  /**
-   * The AI page's own way back: the button inside it returns to the page the project was on, the same way the
-   * canvas's button does (`lastEditorPage` only ever holds an edit-family page). Opening it is the top bar's tab,
-   * like every other page.
-   */
-  const leaveAi = React.useCallback(() => showPage(lastEditorPage.current), [showPage]);
   /* the first time a page is opened, one line says what it is for; it never comes back after being read */
   const [pageHint, setPageHint] = React.useState<WorkspacePage | null>(null);
   React.useEffect(() => {
@@ -693,9 +687,8 @@ function ProjectEditor({ projectId, onProject, onLeave }: {
   React.useEffect(() => {
     if (CANVAS_HIDDEN) return;
     const page = readWorkspacePage(projectId);
-    /* the AI page is a page like the others: it is restored onto, and the page the project was on is kept
-       separately so that leaving it comes back there (the same way the canvas's is) */
-    lastEditorPage.current = page === 'canvas' || page === 'ai' ? 'edit' : page;
+    /* the page the project was on is kept separately when it is the canvas, so that leaving it comes back there */
+    lastEditorPage.current = page === 'canvas' ? 'edit' : page;
     setWorkspacePageState(page);
   }, [projectId]);
   /* the canvas node a chat's reference asked to be shown (`n`: each time again) */
@@ -1064,28 +1057,35 @@ function ProjectEditor({ projectId, onProject, onLeave }: {
     window.addEventListener('keydown', wake, true);
     return () => { window.removeEventListener('pointerdown', wake, true); window.removeEventListener('keydown', wake, true); };
   }, []);
-  /* scrubbing the timeline: paused, it shows the picture where the pointer is and stays paused; playing, the sound
-     goes on untouched (only the picture follows the pointer) and the seek lands on release, without a break */
+  /* scrubbing the timeline: paused, it shows the picture where the pointer is and stays paused; playing, the sound is
+     held where the scrub begins and plays on from where the scrub leaves it (only the picture follows the pointer on
+     the way). The sound cannot go on untouched beside a scrub: while the film plays, the player tells its line again
+     each time the sound it hears moves (editor/player's watch), and the picture told that line would be pulled back
+     off the pointer to where the sound is — the scrub would never be seen. */
   /* while scrubbing, the picture and the timecode follow each step the timeline tells (every frame); the rest of the
      editor, which renders whole each time, hears the time a few times a second, and once more as the scrub ends */
   const scrubTold = React.useRef(0);
+  /** The scrub under way: whether the film was playing as it began, so it plays on from where it lands. */
+  const scrubbing = React.useRef<{ resume: boolean } | null>(null);
   const scrubPreview = React.useCallback((ms: number) => {
     const t = Math.max(0, Math.min(ms / 1000, player.current.duration || ms / 1000));
-    if (!player.current.playing) {
-      pause();
-      player.current.seek(t);
-    }
+    const began = scrubbing.current;
+    if (!began) scrubbing.current = { resume: player.current.playing };
+    /* paused first, so no line of the sound is told while the pointer moves (the sound stays where it was) */
+    if (player.current.playing) pause();
+    if (!player.current.playing) player.current.seek(t);
     preview.current?.seek(pictureAt(t));
     for (const fn of listeners.current) fn();
     const now = performance.now();
     if (now - scrubTold.current > 100) { scrubTold.current = now; setTimeMs(t * 1000); }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pause]);
   const scrubCommit = React.useCallback((ms: number) => {
-    if (!player.current.playing) pause();
-    /* playing, seek() hands the sound over without a gap (player.retime); paused, it stays paused where it lands */
+    const began = scrubbing.current;
+    scrubbing.current = null;
+    /* paused, it stays where it lands; it was playing, it plays on from there, the sound handed over without a gap */
     seek(ms);
-  }, [pause, seek]);
+    if (began?.resume && !player.current.playing) { void player.current.play(); setPlaying(true); }
+  }, [seek]);
 
   /* a seek asked for past the film's end as it was (the end of a clip just put on): made once the film is that long */
   const seekWhenLonger = React.useRef<number | null>(null);
@@ -1275,6 +1275,8 @@ function ProjectEditor({ projectId, onProject, onLeave }: {
   const timelineCommands = React.useRef<TimelineCommands | null>(null);
   /* AI-00: the one material-gain command's UI state (command palette and the curve-basis choice) */
   const [paletteOpen, setPaletteOpen] = React.useState(false);
+  /* 提示词优化助手的对话框：入口是命令面板那条命令，这里只管开与关 */
+  const [promptOpen, setPromptOpen] = React.useState(false);
   const [curveChoice, setCurveChoice] = React.useState<{ source: GainSource; baseRev: string; blocks: TimelineBlock[]; curvedCount: number } | null>(null);
   /* ── source patching (plan M2-1): the tracks the source monitor's V / A put this source's picture and sound on ── */
   const [sourcePatch, setSourcePatch] = React.useState<SourcePatch>(NO_SOURCE_PATCH);
@@ -1451,7 +1453,7 @@ function ProjectEditor({ projectId, onProject, onLeave }: {
   /* the panel leaves its place in the main window while it is in the window of its own: no second copy, and no
      empty wide column where it was. It comes back to the same place when that window closes. */
   React.useEffect(() => {
-    if (satellitePanel === 'library') { updateWorkspace({ assets: true }); return; }
+    if (satellitePanel === 'library') return;
     if (libraryDetached) {
       /* what was there before the panel left is written down once: hiding it changes the flag this effect reads,
          and writing it down again would lose the memory of it (the panel would not come back) */
@@ -1462,7 +1464,7 @@ function ProjectEditor({ projectId, onProject, onLeave }: {
     if (libraryWasOpen.current) { libraryWasOpen.current = false; updateWorkspace({ assets: true }); }
   }, [libraryDetached, satellitePanel, editPrefs.assets, updateWorkspace]);
   const beginLibraryDrag = (event: React.PointerEvent<HTMLDivElement>) => {
-    if (event.button !== 0 || !studioHost?.satelliteWindow || canvasOpen || aiOpen) return;
+    if (event.button !== 0 || !studioHost?.satelliteWindow || canvasOpen) return;
     event.preventDefault();
     event.currentTarget.setPointerCapture(event.pointerId);
     libraryGesture.current = { pointerId: event.pointerId, handle: event.currentTarget, start: { x: event.screenX, y: event.screenY } };
@@ -1786,16 +1788,27 @@ function ProjectEditor({ projectId, onProject, onLeave }: {
       shortcut: keyHint('clip-gain-down-3db'),
       run: () => { void runLowerGain(selectedClips, 'palette'); },
     },
-    /* The AI page's tab (V3.6 D1) is its entry; the command palette runs the same action so the page can be
-       found by name as well. It is not a second way in and not a button of its own in the top bar. */
-    ...(aiOpen ? [] : [{
-      id: 'page-ai',
-      title: t('workspacePages.ai'),
-      subtitle: t('workspacePages.aiTip'),
-      keywords: 'ai page 智能体 页面',
-      run: () => showPage('ai'),
-    }]),
-  ], [aiOpen, keyHint, runLowerGain, selectedClips, showPage, t]);
+    /* 提示词优化助手（components/PromptOptimizer）：本机的小模型改写提示词。入口就这一条命令——
+       不再给它单开一个按钮或第二个面板，面板本身就是「命令 + 本机文件」的那一列。 */
+    {
+      id: 'prompt-optimize',
+      title: t('promptOptimizer.title'),
+      subtitle: t('promptOptimizer.subtitle'),
+      keywords: 'prompt optimize 提示词 优化 改写',
+      run: () => setPromptOpen(true),
+    },
+    /* 工作流目录（原 AI 页左栏，现挂设置 › 工作流）：导入 ComfyUI 工作流、查缺哪些模型。
+       AI 页本身已经没有了，画布上的「超分」「3D 建模」节点跑的就是这里的卡片。 */
+    {
+      id: 'settings-workflows',
+      title: t('settings.sections.workflows'),
+      subtitle: t('settings.workflows.note'),
+      keywords: 'workflow comfyui 工作流 导入 依赖 models',
+      run: () => setSettingsOpen('workflows'),
+    },
+  /* `setSettingsOpen` is declared further down (the settings hook is read near the dialog): the reference is inside
+     the command's own run, so it is only read when a person runs it, never while this list is made. */
+  ], [keyHint, runLowerGain, selectedClips, setPromptOpen, t]);
   /** An edit the timeline planned (lib/timeline-edit), as it planned it: one write, one undo step. */
   /* a template's clip made longer or shorter on the timeline: its film retimed first (set where its films are read) */
   const retimeRef = React.useRef<(ops: Op[]) => Promise<Op[]>>(async (ops) => ops);
@@ -2841,29 +2854,6 @@ function ProjectEditor({ projectId, onProject, onLeave }: {
   const addFromCanvas = React.useCallback(async (file: WorkspaceResource) => {
     if (await addMedia(file)) toast.show(t('canvas.added'));
   }, [addMedia, t, toast]);
-  /**
-   * A thing the AI page made, put on the timeline the way the media pane's "+" puts a file: `addMedia` itself, asked by
-   * the person's click alone. One made in another project is brought into this one first; the toast says it landed and
-   * the page stays where it is (the AI page is not left behind).
-   */
-  const addAiToTimeline = React.useCallback(async (media: AiTimelineMedia): Promise<boolean> => {
-    try {
-      const path = media.project && media.project !== projectId
-        ? await api.bringMade(projectId, { path: media.path, make: media.make, at: Date.now(), project: media.project })
-        : media.path;
-      const looked = aiDeliverKindOf(path);
-      const kind = looked === 'other'
-        ? (media.make === 'image' ? 'image' : media.make === 'video' ? 'video' : 'audio')
-        : looked;
-      const name = path.split('/').pop() ?? path;
-      const landed = await addMedia({ path, name, dir: '', size: 0, kind, mtimeMs: 0, ...(media.durationMs ? { durationMs: media.durationMs } : {}) }, { atPlayhead: true });
-      if (landed) toast.show(t('ai.addTimeline.added').replace('{name}', name));
-      return landed;
-    } catch (e) {
-      toast.showError(e instanceof Error ? e.message : String(e));
-      return false;
-    }
-  }, [projectId, addMedia, toast, t]);
   /*
    * A thing of Saved put on the timeline without a drag (its "+", Enter, the source viewer's `,` and `.`): brought into
    * the project first, then as a file of the project goes (`how`), or a clip as it was saved, at the playhead on the
@@ -4161,7 +4151,9 @@ function ProjectEditor({ projectId, onProject, onLeave }: {
   const chatLibraryRect = chatBounds ?? { left: workspacePrefs.chatSide === 'right' ? workspaceViewport.width - chatWidth : 0,
     top: HOST_PANEL_TOP, width: chatWidth, height: workspaceViewport.height - HOST_PANEL_TOP };
   const independentLibrary = workspacePrefs.libraryDock !== 'chat' || !hostAssets;
-  const libraryOpen = independentLibrary ? assetsPaneOpen : Boolean(hostAssets?.open);
+  /* in its own window the pane is open because that window is the panel; the layout preference is not written from
+     there — doing so would put a second copy back into the main window and keep its column */
+  const libraryOpen = satellitePanel === 'library' ? true : independentLibrary ? assetsPaneOpen : Boolean(hostAssets?.open);
   const openLibrary = (open: boolean) => { updateWorkspace({ assets: open }); hostAssets?.setOpen(open); };
   /* a clip's menu asked for the music workbench: the drawer opens on it, and the request is cleared once it is open —
      the child has already taken it by its `n`, so closing and opening the drawer again does not apply it twice */
@@ -5698,6 +5690,25 @@ function ProjectEditor({ projectId, onProject, onLeave }: {
     if (!ok) throw new Error(String(answer.error ?? t('assets.uploadFailed')));
     return Array.isArray(answer.landed) ? answer.landed.map(String) : [];
   }, [projectApi, postJson, t]);
+  /* 命令面板里的本机文件：按素材面板自己的导入搬进工程（复制一份进 assets），再让素材面板重读一遍；不另建导入路径 */
+  const paletteImportFile = React.useCallback(async (path: string) => {
+    await onBring([path], 'assets', 'copy');
+    await api.files(projectId).then(setRawListing, () => {});
+    const name = path.split(/[\\/]/).filter(Boolean).pop() ?? path;
+    toast.show(t('commandPalette.added').replace('{name}', name));
+  }, [onBring, projectId, setRawListing, t, toast]);
+  /** 面板里的「选择文件夹」：问一个人要哪个文件夹；取消是 null。 */
+  const paletteChooseFolder = React.useCallback(async (): Promise<string | null> => {
+    const got = await onPick(t('commandPalette.folder'), true);
+    if (got === 'no-dialog' || !got.length) return null;
+    return got[0] ?? null;
+  }, [onPick, t]);
+  /** 整个文件夹导进来：server 的 files/bring 认得文件夹，按素材面板的复制模式搬。 */
+  const paletteImportFolder = React.useCallback(async (path: string) => {
+    const landed = await onBring([path], 'assets', 'copy');
+    await api.files(projectId).then(setRawListing, () => {});
+    toast.show(t('commandPalette.folderAdded').replace('{n}', String(landed.length)));
+  }, [onBring, projectId, setRawListing, t, toast]);
   /* the screen the app recorded: into the project's media by the path an import takes (a copy, under a name no other
      file has), the media pane reads the folder again, and a toast says where it landed. Never the timeline: the person
      places it, as with any file brought in. */
@@ -6595,6 +6606,254 @@ function ProjectEditor({ projectId, onProject, onLeave }: {
     [film.film, info, mediaFacts],
   );
 
+  /* ── 标题栏的菜单栏 (components/AppMenuBar)：软件本来就有的事，排成 文件 · 视图 · 工具 · 帮助 ──
+     工程的文档格式是 .hgc（apps/desktop/src/hgc.mjs；用户口径 2026-12-23：保存/另存为都以它为主）。
+     保存：让 app 现在就把磁盘上这一版记进工程目录的 Project.hgc（自动保存写的也是这一份），并说一声版本号。
+     另存为：app 问一句存到哪儿，写一份把素材一起带上的便携 .hgc —— 整个文件可以拷到别的电脑再打开。
+     app 不在时（浏览器里直接看 Studio）退回原来的做法：保存只把手上那一笔推完；另存为复制整个项目文件夹。 */
+  const [saveAsOpen, setSaveAsOpen] = React.useState(false);
+  const documentHost = studioHost?.document;
+  const saveNow = React.useCallback(() => {
+    stageControl.current?.flushPending();
+    if (!documentHost) { toast.show(t('menuBar.saved')); return; }
+    toast.show(t('menuBar.saving'));
+    void documentHost.save().then((result) => {
+      if (!result.ok) { toast.showError(t('menuBar.saveFailed').replace('{error}', result.error ?? '')); return; }
+      toast.show(t('menuBar.savedHgc').replace('{revision}', String(result.revision ?? '')));
+    }, (error: unknown) => toast.showError(t('menuBar.saveFailed').replace('{error}', error instanceof Error ? error.message : String(error))));
+  }, [documentHost, t, toast]);
+  /* 没有 app 桥时的退路：还是原来那个「复制整份项目文件夹」的对话框 */
+  const saveAsCopy = React.useCallback(() => {
+    setSaveAsOpen(false);
+    void api.duplicateProject(projectId, t('menuBar.saveAsName').replace('{name}', title)).then((copy) => {
+      toast.show(t('menuBar.savedAs').replace('{name}', copy.name));
+      onProject(copy.id);
+    }, (error: unknown) => toast.showError(t('menuBar.saveAsFailed').replace('{error}', error instanceof Error ? error.message : String(error))));
+  }, [onProject, projectId, t, title, toast]);
+  const saveAsNow = React.useCallback(() => {
+    if (!documentHost) { setSaveAsOpen(true); return; }
+    void documentHost.saveAs(title).then((result) => {
+      if (result.cancelled) return;
+      if (!result.ok) { toast.showError(t('menuBar.saveFailed').replace('{error}', result.error ?? '')); return; }
+      toast.show(t('menuBar.savedAsHgc').replace('{name}', result.file ?? ''));
+    }, (error: unknown) => toast.showError(t('menuBar.saveFailed').replace('{error}', error instanceof Error ? error.message : String(error))));
+  }, [documentHost, t, title, toast]);
+  const newProjectFromMenu = React.useCallback(() => {
+    void api.newProject(t('project.untitled')).then((next) => onProject(next.id),
+      (error: unknown) => toast.showError(error instanceof Error ? error.message : String(error)));
+  }, [onProject, t, toast]);
+  const showAbout = React.useCallback(() => {
+    void api.version().then((known) => toast.show(t('menuBar.aboutBody').replace('{version}', known.version)), () => toast.show('HHAIStudio'));
+  }, [t, toast]);
+  const openExportCenter = React.useCallback(() => {
+    if (!(totalMs > 0)) { toast.show(t('project.filmNotReady')); return; }
+    setExportOpen(true);
+  }, [totalMs, toast, t]);
+  /* 样式 › 界面主题：和 Settings 里那个选择是同一个值（theme 的 store，一处改，所有页面跟着变） */
+  const [themeMode, setThemeMode] = useThemeMode();
+  /* 样式 › 时间轴：时间轴自己的开关（原子、磁吸、联动、自动交叉淡化、淡化控件），写的就是 Settings 里那几个 */
+  const timelineSwitches = useTimelinePrefs();
+  const flipSwitch = React.useCallback((pref: 'snap' | 'magnet' | 'linkage' | 'autoCrossfade' | 'crossfadeControls') => {
+    writeTimelinePref(pref, !readTimelinePrefs()[pref]);
+  }, []);
+  /* 帮助 › 检查更新：桌面端自己的更新器（apps/desktop/src/updates.mjs，经 preload 的 openfilmNative），一句话说结果 */
+  const checkForUpdates = React.useCallback(() => {
+    const ask = studioHost?.update?.check;
+    if (!ask) { toast.show(t('menuBar.updateOff')); return; }
+    toast.show(t('menuBar.updateChecking'));
+    void ask().then((state) => {
+      if (!state || state.status === 'off') { toast.show(t('menuBar.updateOff')); return; }
+      if (state.availableVersion || state.status === 'available' || state.status === 'downloading'
+        || state.status === 'staging' || state.status === 'ready') {
+        toast.show(t('menuBar.updateFound').replace('{version}', state.availableVersion ?? state.version));
+        return;
+      }
+      if (state.error === 'offline') { toast.show(t('menuBar.updateOffline')); return; }
+      if (state.error) { toast.show(t('menuBar.updateFailed').replace('{error}', state.error)); return; }
+      toast.show(t('menuBar.updateCurrent'));
+    }, (error: unknown) => toast.show(t('menuBar.updateFailed').replace('{error}', error instanceof Error ? error.message : String(error))));
+  }, [t, toast]);
+  /* 编辑 › …：走的是时间轴自己的那套（选中、剪切、复制、粘贴、删除、全选都由它管着），菜单只是入口 */
+  const needClips = React.useCallback(() => { toast.show(t('menuBar.needClips')); }, [t, toast]);
+  const cutClips = React.useCallback(() => {
+    if (structureLocked) { lockNote(); return; }
+    if (!selectedBlocks.length) { needClips(); return; }
+    const commands = timelineCommands.current;
+    if (!commands) { toast.show(t('menuBar.needTimeline')); return; }
+    commands.cut();
+  }, [lockNote, needClips, selectedBlocks.length, structureLocked, t, toast]);
+  const copyClipsNow = React.useCallback(() => {
+    if (!selectedClips.length) { needClips(); return; }
+    copyBlocks(selectedClips);
+  }, [copyBlocks, needClips, selectedClips]);
+  const pasteClipsNow = React.useCallback(() => {
+    if (!clipboard.length) { toast.show(t('timeline.menuPasteEmpty')); return; }
+    if (structureLocked) { lockNote(); return; }
+    void pasteAt(null, Math.round(timeMs), false).then((why) => { if (why) toast.show(why); });
+  }, [clipboard.length, lockNote, pasteAt, structureLocked, t, timeMs, toast]);
+  const removeSelectedNow = React.useCallback(() => {
+    if (structureLocked) { lockNote(); return; }
+    if (!selectedClips.length) { needClips(); return; }
+    void removeBlocks(selectedClips).then((why) => { if (why) toast.show(why); });
+  }, [lockNote, needClips, removeBlocks, selectedClips, structureLocked, toast]);
+  const selectAllClips = React.useCallback(() => {
+    const keys = timelineTracks.filter((tr) => !tr.locked).flatMap((tr) => tr.blocks).filter((b) => b.loc).map((b) => b.clipId ?? b.id);
+    if (!keys.length) { needClips(); return; }
+    setSelectedKeys(keys);
+  }, [needClips, timelineTracks]);
+  /* 添加 › …：素材面板自己的导入（一份复制进 assets），以及时间轴的标记 */
+  const importMediaNow = React.useCallback(() => { void importOwn().catch(() => null); }, [importOwn]);
+  const importFolderNow = React.useCallback(() => {
+    void paletteChooseFolder().then((path) => (path ? paletteImportFolder(path) : null)).catch(() => null);
+  }, [paletteChooseFolder, paletteImportFolder]);
+  const addMarkerNow = React.useCallback(() => {
+    if (!(totalMs > 0)) { toast.show(t('project.filmNotReady')); return; }
+    tools.onKey('add-marker');
+  }, [t, toast, tools, totalMs]);
+  /* ⌘/Ctrl+S 与 ⇧⌘/Ctrl+S：和 文件 › 保存 / 另存为 同一条路，不再有第二套写入方式 */
+  React.useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (!(event.metaKey || event.ctrlKey) || event.altKey || event.key.toLowerCase() !== 's') return;
+      event.preventDefault();
+      if (event.shiftKey) saveAsNow();
+      else saveNow();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [saveAsNow, saveNow]);
+  const appMenuGroups = React.useMemo<MenuBarGroup[]>(() => {
+    const pages: WorkspacePage[] = ['media', 'edit', 'color', 'composite', 'audio', 'deliver'];
+    return [
+      {
+        id: 'file',
+        label: t('menuBar.file'),
+        items: [
+          { id: 'new-project', label: t('menuBar.newProject'), run: newProjectFromMenu },
+          { id: 'open-project', label: t('menuBar.openProject'), run: () => setProjectsOpen(true) },
+          /* .hgc 是工程文档：另存为写出来的文件，也从这里打开（app 不在时不出现这一条） */
+          ...(documentHost?.open ? [{ id: 'open-hgc', label: t('menuBar.openHgc'), run: () => void documentHost.open?.() }] : []),
+          { separator: true, id: 'file-1' },
+          { id: 'save', label: t('menuBar.save'), shortcut: 'Ctrl+S', run: saveNow },
+          { id: 'save-as', label: t('menuBar.saveAs'), shortcut: 'Ctrl+Shift+S', run: saveAsNow },
+          { separator: true, id: 'file-2' },
+          { id: 'reveal', label: t('menuBar.reveal'), run: () => reveal('') },
+          { id: 'close-project', label: t('menuBar.closeProject'), run: onLeave },
+        ],
+      },
+      {
+        id: 'edit',
+        label: t('menuBar.edit'),
+        items: [
+          { id: 'undo', label: t('menuBar.undo'), shortcut: 'Ctrl+Z', disabled: !timelineHistory.canUndo,
+            run: () => timelineHistory.step('undo') },
+          { id: 'redo', label: t('menuBar.redo'), shortcut: 'Ctrl+Shift+Z', disabled: !timelineHistory.canRedo,
+            run: () => timelineHistory.step('redo') },
+          { separator: true, id: 'edit-1' },
+          { id: 'cut', label: t('menuBar.cut'), shortcut: 'Ctrl+X', disabled: !selectedBlocks.length, run: cutClips },
+          { id: 'copy', label: t('menuBar.copy'), shortcut: 'Ctrl+C', disabled: !selectedClips.length, run: copyClipsNow },
+          { id: 'paste', label: t('menuBar.paste'), shortcut: 'Ctrl+V', disabled: !clipboard.length, run: pasteClipsNow },
+          { id: 'remove', label: t('menuBar.remove'), shortcut: 'Delete', disabled: !selectedClips.length, run: removeSelectedNow },
+          { separator: true, id: 'edit-2' },
+          { id: 'select-all', label: t('menuBar.selectAll'), shortcut: 'Ctrl+A', run: selectAllClips },
+          { id: 'copy-attrs', label: t('menuBar.copyAttrs'), shortcut: 'Ctrl+Shift+C', disabled: !selectedClips.length,
+            run: () => copyAttrs(selectedClips) },
+          { id: 'paste-attrs', label: t('menuBar.pasteAttrs'), shortcut: 'Ctrl+Shift+V', disabled: !selectedClips.length || !copiedAttrs,
+            run: () => askPasteAttrs(selectedClips) },
+        ],
+      },
+      {
+        id: 'add',
+        label: t('menuBar.add'),
+        items: [
+          { id: 'import-media', label: t('menuBar.importMedia'), shortcut: 'Ctrl+I', run: importMediaNow },
+          { id: 'import-folder', label: t('menuBar.importFolder'), run: importFolderNow },
+          { separator: true, id: 'add-1' },
+          { id: 'add-marker', label: t('menuBar.addMarker'), disabled: !(totalMs > 0), run: addMarkerNow },
+        ],
+      },
+      {
+        id: 'style',
+        label: t('menuBar.style'),
+        items: [
+          { id: 'theme-dark', label: t('menuBar.themeDark'), checked: themeMode === 'dark', run: () => setThemeMode('dark') },
+          { id: 'theme-light', label: t('menuBar.themeLight'), checked: themeMode === 'light', run: () => setThemeMode('light') },
+          { id: 'theme-system', label: t('menuBar.themeSystem'), checked: themeMode === 'system', run: () => setThemeMode('system') },
+          { id: 'theme-adx', label: t('menuBar.themeAdx'), checked: themeMode === 'adx-like', run: () => setThemeMode('adx-like') },
+          { separator: true, id: 'style-1' },
+          { id: 'switch-snap', label: t('menuBar.snap'), checked: timelineSwitches.snap, run: () => flipSwitch('snap') },
+          { id: 'switch-magnet', label: t('menuBar.magnet'), checked: timelineSwitches.magnet, run: () => flipSwitch('magnet') },
+          { id: 'switch-linkage', label: t('menuBar.linkage'), checked: timelineSwitches.linkage, run: () => flipSwitch('linkage') },
+          { id: 'switch-auto-crossfade', label: t('menuBar.autoCrossfade'), checked: timelineSwitches.autoCrossfade,
+            run: () => flipSwitch('autoCrossfade') },
+          { id: 'switch-fade-controls', label: t('menuBar.fadeControls'), checked: timelineSwitches.crossfadeControls,
+            run: () => flipSwitch('crossfadeControls') },
+        ],
+      },
+      {
+        id: 'view',
+        label: t('menuBar.view'),
+        items: [
+          ...pages.map((page) => ({
+            id: `page-${page}`,
+            label: t(`workspacePages.${page}`),
+            run: () => showPage(page),
+          })),
+          { separator: true, id: 'view-1' },
+          { id: 'panel-inspector', label: t('menuBar.panelInspector'), checked: Boolean(editPrefs.inspector),
+            run: () => setInspectorOpen(!editPrefs.inspector) },
+          { id: 'panel-timeline', label: t('menuBar.panelTimeline'), checked: Boolean(editPrefs.timeline),
+            run: () => updateWorkspace({ timeline: !editPrefs.timeline }) },
+          { id: 'panel-library', label: t('menuBar.panelLibrary'), checked: libraryOpen, run: () => openLibrary(!libraryOpen) },
+          { id: 'panel-mixer', label: t('menuBar.panelMixer'), checked: Boolean(editPrefs.mixer),
+            run: () => updateWorkspace({ mixer: !editPrefs.mixer }) },
+          { id: 'panel-scopes', label: t('menuBar.panelScopes'), checked: Boolean(editPrefs.scopes),
+            run: () => updateWorkspace({ scopes: !editPrefs.scopes }) },
+          { separator: true, id: 'view-2' },
+          { id: 'zoom-fit', label: t('menuBar.zoomFit'), shortcut: 'Shift+Z', disabled: !timelineOpen,
+            run: () => timelineCommands.current?.zoomFit() },
+          { id: 'fullscreen', label: t('menuBar.fullscreen'), checked: fullscreen, run: toggleFullscreen },
+        ],
+      },
+      {
+        id: 'options',
+        label: t('menuBar.optionsGroup'),
+        items: [
+          { id: 'options', label: t('menuBar.options'), shortcut: 'Ctrl+,', run: () => setSettingsOpen('general') },
+          { id: 'models', label: t('menuBar.models'), run: () => setSettingsOpen('models') },
+          { id: 'performance', label: t('menuBar.performance'), run: () => setSettingsOpen('performance') },
+          { id: 'shortcuts', label: t('menuBar.shortcuts'), run: () => setSettingsOpen('shortcuts') },
+          { id: 'advanced', label: t('menuBar.advanced'), run: () => setSettingsOpen('advanced') },
+        ],
+      },
+      {
+        id: 'tools',
+        label: t('menuBar.tools'),
+        items: [
+          { id: 'palette', label: t('menuBar.palette'), shortcut: 'Ctrl+Shift+P', run: () => setPaletteOpen(true) },
+          { separator: true, id: 'tools-1' },
+          { id: 'prompt', label: t('promptOptimizer.title'), run: () => setPromptOpen(true) },
+          { id: 'export', label: t('menuBar.exportCenter'), run: openExportCenter },
+          { id: 'history', label: t('menuBar.history'), run: openHistory },
+        ],
+      },
+      {
+        id: 'help',
+        label: t('menuBar.help'),
+        items: [
+          { id: 'shortcuts-help', label: t('menuBar.shortcuts'), run: () => setSettingsOpen('shortcuts') },
+          { id: 'check-updates', label: t('menuBar.checkUpdates'), run: checkForUpdates },
+          { separator: true, id: 'help-1' },
+          { id: 'about', label: t('menuBar.about'), run: showAbout },
+        ],
+      },
+    ];
+  }, [addMarkerNow, askPasteAttrs, checkForUpdates, clipboard.length, copiedAttrs, copyAttrs, copyClipsNow, cutClips,
+    editPrefs.inspector, editPrefs.mixer, editPrefs.scopes, editPrefs.timeline, flipSwitch, fullscreen, importFolderNow,
+    documentHost,
+    importMediaNow, libraryOpen, newProjectFromMenu, onLeave, openExportCenter, openHistory, pasteClipsNow,
+    removeSelectedNow, saveAsNow, saveNow, selectAllClips, selectedBlocks.length, selectedClips, setPaletteOpen, setProjectsOpen,
+    setSettingsOpen, showAbout, showPage, t, themeMode, timelineHistory, timelineOpen, timelineSwitches, toggleFullscreen]);
+
   if (failure) {
     return (
       <div data-page-ready="error" className="workspace-shell flex flex-col items-center justify-center gap-3 bg-[var(--bg-app)] text-[13px] text-[var(--text-muted)]">
@@ -6626,6 +6885,10 @@ function ProjectEditor({ projectId, onProject, onLeave }: {
         {t('library.dragOutHint')}</div> : null}
       {libraryDetached && !libraryDragOut ? <div data-library-detached-hint="" role="status" className="pointer-events-none absolute left-1/2 top-12 z-[200] -translate-x-1/2 rounded-lg border border-[var(--border)] bg-[var(--bg-raised)] px-3 py-1.5 text-[12.5px] text-[var(--text-muted)] shadow-lg">
         {t('library.detachedHint')}</div> : null}
+      {/* 文件 › 另存为（app 不在时的退路）：没有主进程可落盘，就退回复制整份项目文件夹，先说清代价 */}
+      <ConfirmDialog open={saveAsOpen} title={t('menuBar.saveAs')} description={t('menuBar.saveAsNote')}
+        confirmLabel={t('menuBar.saveAsConfirm')} cancelLabel={t('confirm.cancel')}
+        onConfirm={saveAsCopy} onCancel={() => setSaveAsOpen(false)} />
       <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
         <div className="relative z-10 grid min-h-0 min-w-0 flex-1 bg-[var(--dock-line)]" style={{ gridTemplateColumns: 'minmax(0, 1fr)', gridTemplateRows: 'auto minmax(0, 1fr)', gridTemplateAreas: '"bar" "main"' }}>
           {/* The desktop's tabs share the left edge; a browser keeps the project title centered. */}
@@ -6633,6 +6896,8 @@ function ProjectEditor({ projectId, onProject, onLeave }: {
             {/* the window's controls over this, then the app menu */}
             <div aria-hidden className={studioHost?.tabs ? tabStyles.windowSpace : 'shrink-0 self-stretch'} style={{ width: 'var(--titlebar-logo-x)' }} />
             <div className={studioHost?.tabs ? tabStyles.system : 'pointer-events-auto relative flex min-w-0 shrink-0 items-center'}><AppMenu onSettings={setSettingsOpen} /></div>
+            {/* 菜单栏和 ☰ 不是一个盒子：.system 只有 34px 且居中，菜单栏塞进去会被居中裁掉左边（1.1.18 实测） */}
+            <AppMenuBar groups={appMenuGroups} />
             {studioHost?.tabs ? <ProjectTabs current={projectTitle} onProjects={() => setProjectsOpen(true)} onRenameCurrent={startRename} onCoverCurrent={coverFromFrame} /> : (
               /* Browser mode: the title and its project card get their own shrinking middle slot between the menu and
                  the workspace tabs, never an absolute overlay that could cover the tabs in a narrow window. */
@@ -6697,7 +6962,7 @@ function ProjectEditor({ projectId, onProject, onLeave }: {
               ) : null}
               {/* the screen the app records (the Tools3000 worker): into the project's media, on the timeline only if the
                   person drops it there. Beside the page tabs: a project's action, on every page. */}
-              {canPopOut() && !satellitePanel && !canvasOpen && !aiOpen ?
+              {canPopOut() && !satellitePanel && !canvasOpen ?
                 <AudioDeskButton detached={audioDetached} onClick={() => {
                   if (audioDetached) void studioHost?.satelliteWindow?.close(projectId,'mixer');
                   else { setMixOpen(false); void openSatellite(projectId,'mixer'); }
@@ -6729,8 +6994,8 @@ function ProjectEditor({ projectId, onProject, onLeave }: {
 
           {/* the panes, edge to edge on the board of lines (--dock-line): a line under the top bar, and one beside the
               app's own panel (lib/host.ts `panel`), which sits left of this, under the top bar: room left for it */}
-          <section ref={dockColRef} inert={canvasOpen || aiOpen} aria-hidden={canvasOpen || aiOpen} className="relative flex min-h-0 min-w-0 flex-col bg-[var(--dock-line)]"
-            style={{ gridArea: 'main', paddingTop: DOCK_GAP, ...(editFree ? null : insetStyle(editDock)), ...(canvasOpen || aiOpen ? { visibility: 'hidden', opacity: 0 } : null) }}>
+          <section ref={dockColRef} inert={canvasOpen} aria-hidden={canvasOpen} className="relative flex min-h-0 min-w-0 flex-col bg-[var(--dock-line)]"
+            style={{ gridArea: 'main', paddingTop: DOCK_GAP, ...(editFree ? null : insetStyle(editDock)), ...(canvasOpen ? { visibility: 'hidden', opacity: 0 } : null) }}>
             {viewerDetach ? (
               <div aria-hidden className="pointer-events-none fixed z-[100] rounded-lg border border-[var(--accent)] bg-black/80 shadow-2xl ring-2 ring-[var(--accent)]/35"
                 style={{ left: viewerDetach.left, top: viewerDetach.top, width: viewerDetach.width, height: viewerDetach.height }}>
@@ -7068,7 +7333,7 @@ function ProjectEditor({ projectId, onProject, onLeave }: {
               {exportQueueOpen ? (
                 <div className={`${PANE} shrink-0 bg-[var(--bg-panel)]`} data-workspace-export-queue style={{ width: exportQueueShownWidth, order: 76, ...freeStyle('exportQueue') }}>
                   <React.Suspense fallback={null}>
-                    <ExportQueuePanel projectId={projectId} onExport={() => setExportOpen(true)} />
+                    <ExportQueuePanel key={projectId} projectId={projectId} onExport={() => setExportOpen(true)} />
                   </React.Suspense>
                 </div>
               ) : null}
@@ -7338,8 +7603,8 @@ function ProjectEditor({ projectId, onProject, onLeave }: {
               panes' lines (the one under the top bar, the one by the chat) */}
           {!CANVAS_HIDDEN && (canvasKept || canvasOpen) ? (
             /* hidden with opacity too: the canvas's library writes `visibility: visible` on each of its nodes */
-            <div data-workspace-canvas className="relative z-[2] flex min-h-0 min-w-0 bg-[var(--dock-line)]" aria-hidden={!canvasOpen || aiOpen} inert={!canvasOpen || aiOpen}
-              style={{ gridArea: 'main', paddingTop: DOCK_GAP, ...(canvasFree ? null : insetStyle(canvasDock)), ...freeStyle('canvas'), ...(canvasOpen && !aiOpen ? null : { visibility: 'hidden', opacity: 0, zIndex: 0 }) }}>
+            <div data-workspace-canvas className="relative z-[2] flex min-h-0 min-w-0 bg-[var(--dock-line)]" aria-hidden={!canvasOpen} inert={!canvasOpen}
+              style={{ gridArea: 'main', paddingTop: DOCK_GAP, ...(canvasFree ? null : insetStyle(canvasDock)), ...freeStyle('canvas'), ...(canvasOpen ? null : { visibility: 'hidden', opacity: 0, zIndex: 0 }) }}>
               <div className="relative min-h-0 min-w-0 flex-1 bg-[var(--bg-panel)]">
                 <LoadBoundary title={t('canvas.loadFailed')} action={t('canvas.reload')}>
                   <React.Suspense fallback={<CanvasLoading />}>
@@ -7351,15 +7616,6 @@ function ProjectEditor({ projectId, onProject, onLeave }: {
                       onError={toast.showError} onNotice={(message) => toast.show(message)} />
                   </React.Suspense>
                 </LoadBoundary>
-              </div>
-            </div>
-          ) : null}
-          {/* the AI page in the panes' place, the same way the canvas is: the panes stay laid out as they were,
-              hidden under it, and the film is paused where it was */}
-          {aiOpen ? (
-            <div data-workspace-ai className="relative z-[2] flex min-h-0 min-w-0 bg-[var(--dock-line)]" style={{ gridArea: 'main', paddingTop: DOCK_GAP }}>
-              <div className="relative flex min-h-0 min-w-0 flex-1 flex-col bg-[var(--bg-panel)]">
-                <AIPage projectId={projectId} projectFolder={loaded?.project?.path ?? null} onAddToTimeline={addAiToTimeline} onClose={leaveAi} />
               </div>
             </div>
           ) : null}
@@ -7405,7 +7661,7 @@ function ProjectEditor({ projectId, onProject, onLeave }: {
           }, (e: unknown) => toast.showError(e instanceof Error ? e.message : String(e)));
         }} />
       <React.Suspense fallback={null}>
-        <SettingsModal open={settingsOpen !== null} section={settingsOpen ?? undefined} onClose={() => setSettingsOpen(null)} />
+        {settingsOpen !== null && <SettingsModal open section={settingsOpen} projectId={projectId} onClose={() => setSettingsOpen(null)} />}
       </React.Suspense>
       {templateAsk ? (
         <TemplatePicker
@@ -7422,13 +7678,13 @@ function ProjectEditor({ projectId, onProject, onLeave }: {
         />
       ) : null}
       {!freeGeometry && !independentLibrary && hostAssets?.open && hostPanel ? <PanelSeam panel={hostPanel} bottom={hostAssets.bottom} side={workspacePrefs.chatSide} /> : null}
-      <WorkspaceLibraryPane open={libraryOpen && !aiOpen && (satellitePanel === 'library' || !libraryDetached)} onDragHandle={{ onPointerDown: beginLibraryDrag, onPointerMove: moveLibraryDrag, onPointerUp: endLibraryDrag, onPointerCancel: endLibraryDrag }} dock={independentLibrary ? dockGeometry.dock : 'chat'}
+      <WorkspaceLibraryPane open={libraryOpen && (satellitePanel === 'library' || !libraryDetached)} onDragHandle={{ onPointerDown: beginLibraryDrag, onPointerMove: moveLibraryDrag, onPointerUp: endLibraryDrag, onPointerCancel: endLibraryDrag }} dock={independentLibrary ? dockGeometry.dock : 'chat'}
         rect={independentLibrary ? freeGeometry?.panels.library ?? dockGeometry.library : chatLibraryRect}
         free={Boolean(freeGeometry)}
         onResize={updateWorkspace}>
           <LibraryDrawer audition={audition} onAudition={onAudition} media={mediaPool(true)} mediaScope={mediaScope} onMediaScope={switchMedia} mediaRequest={revealMedia?.seq} actions={canvasOpen ? { ...library.actions, add: item => { if (['page', 'sound', 'group'].includes(item.kind)) void requestCanvasFiles(`${BUILT_IN}/${item.id}`, true); else { setCanvasOpen(false); library.actions.add(item); } }, tryOut: () => {} } : library.actions}
             tried={libraryTrial?.id ?? null} templateStatus={templateStatus} canPreviewVisual={!canvasOpen && !fullscreen && Boolean(trialStage)} dismissRef={dismissLibraryPreview}
-            onPreviewStart={canvasOpen ? pause : beginLibraryPreview} onDownloadFailed={onLibraryDownloadFailed} shown={libraryOpen && !aiOpen} under={!independentLibrary ? hostAssets?.bottom ?? 0 : 0}
+            onPreviewStart={canvasOpen ? pause : beginLibraryPreview} onDownloadFailed={onLibraryDownloadFailed} shown={libraryOpen} under={!independentLibrary ? hostAssets?.bottom ?? 0 : 0}
             stacked={independentLibrary && !freeGeometry && dockGeometry.dock === 'bottom'}
             captions={{
               heard: heardClips, making: captionsMaking || subs.transcribing, problem: subtitleProblem,
@@ -7518,7 +7774,12 @@ function ProjectEditor({ projectId, onProject, onLeave }: {
         </React.Suspense>
       ) : null}
       <SpendAsks projectId={projectId} />
-      <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} commands={paletteCommands} />
+      <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} commands={paletteCommands}
+        computer={studioHost?.computerSearch ?? null}
+        onImportFile={paletteImportFile} onChooseFolder={paletteChooseFolder} onImportFolder={paletteImportFolder} />
+      {/* 提示词优化助手：入口只有命令面板那一条（组件自己的注释里写了为什么不开第二个入口） */}
+      <PromptOptimizer open={promptOpen} onClose={() => setPromptOpen(false)}
+        optimizer={studioHost?.promptOptimizer ?? null} />
       <GainCurveDialog open={Boolean(curveChoice)} clipCount={curveChoice?.curvedCount ?? 0}
         onShift={() => { if (curveChoice) void runLowerGain(curveChoice.blocks, curveChoice.source, 'shift', curveChoice.baseRev); }}
         onBase={() => { if (curveChoice) void runLowerGain(curveChoice.blocks, curveChoice.source, 'base', curveChoice.baseRev); }}

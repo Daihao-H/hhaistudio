@@ -1,4 +1,5 @@
 // The reference host (SPEC §4): serves a film folder over HTTP, opens its page in Chromium and asks it for frames.
+import { ffmpegPrograms } from './ffmpeg-bin.mjs';
 import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { createServer } from 'node:http';
@@ -266,7 +267,7 @@ export function frameDuration(file) {
   try { const stat = statSync(file); key = `${file}\0${stat.size}\0${stat.mtimeMs}`; } catch { return Promise.resolve(null); }
   if (!frameDurations.has(key)) {
     frameDurations.set(key, new Promise((done) => {
-      execFile('ffprobe', ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=avg_frame_rate,r_frame_rate', '-of', 'json', file],
+      execFile(ffmpegPrograms().ffprobe, ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=avg_frame_rate,r_frame_rate', '-of', 'json', file],
         { timeout: 20_000, windowsHide: true }, (error, stdout) => {
           if (error) { frameDurations.delete(key); done(null); return; }
           let stream;
@@ -293,7 +294,7 @@ export function frameTable(file) {
   try { const stat = statSync(file); key = `${file}\0${stat.size}\0${stat.mtimeMs}`; } catch { return Promise.resolve(null); }
   if (!frameTables.has(key)) {
     frameTables.set(key, new Promise((done) => {
-      execFile('ffprobe', ['-v', 'error', '-select_streams', 'v:0', '-show_frames', '-show_entries',
+      execFile(ffmpegPrograms().ffprobe, ['-v', 'error', '-select_streams', 'v:0', '-show_frames', '-show_entries',
         'stream=avg_frame_rate,r_frame_rate:frame=best_effort_timestamp_time,pkt_duration_time,duration_time', '-of', 'json', file],
       { timeout: 20_000, windowsHide: true, maxBuffer: 64 * 1024 * 1024 }, (error, stdout) => {
         if (error) { frameTables.delete(key); done(null); return; }
@@ -332,7 +333,7 @@ export function mediaFacts(file) {
   try { const stat = statSync(file); key = `${file}\0${stat.size}\0${stat.mtimeMs}`; } catch { return Promise.resolve(null); }
   if (!mediaFactsOf.has(key)) {
     mediaFactsOf.set(key, new Promise((done) => {
-      execFile('ffprobe', ['-v', 'error', '-show_entries', 'format=duration:stream=codec_type,width,height', '-of', 'json', file],
+      execFile(ffmpegPrograms().ffprobe, ['-v', 'error', '-show_entries', 'format=duration:stream=codec_type,width,height', '-of', 'json', file],
         { timeout: 20_000, windowsHide: true }, (error, stdout) => {
           if (error) { mediaFactsOf.delete(key); done(null); return; }
           let said;

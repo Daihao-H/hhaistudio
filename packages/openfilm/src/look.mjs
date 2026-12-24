@@ -1,5 +1,6 @@
 // openfilm look: the agent's eyes. Draws the film (or one frame, or a range), checks it while drawing, and prints
 // what is wrong before the path of the picture.
+import { ffmpegPrograms } from './ffmpeg-bin.mjs';
 import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname, extname, join, resolve } from 'node:path';
@@ -16,7 +17,7 @@ const CELL_WIDTH = 480;
 const LIBVPX = { vp9: 'libvpx-vp9', vp8: 'libvpx' };
 let decoders;
 const hasDecoder = (name) => {
-  decoders ??= spawnSync('ffmpeg', ['-hide_banner', '-decoders'], { encoding: 'utf8', windowsHide: true }).stdout ?? '';
+  decoders ??= spawnSync(ffmpegPrograms().ffmpeg, ['-hide_banner', '-decoders'], { encoding: 'utf8', windowsHide: true }).stdout ?? '';
   return new RegExp(`^\\s*\\S+\\s+${name}\\s`, 'm').test(decoders);
 };
 
@@ -245,7 +246,7 @@ function listSounds(s, m, [a, b], warnings) {
     const file = c?.src ? fileOf(s.root, s.entry, c.src) : '';
     if (!c?.src || !existsSync(file)) continue;
     const at = c.at ?? 0;
-    const probe = spawnSync('ffprobe', ['-v', 'error', '-show_entries', 'format=duration:stream=codec_type', '-of', 'json', file], { encoding: 'utf8', windowsHide: true });
+    const probe = spawnSync(ffmpegPrograms().ffprobe, ['-v', 'error', '-show_entries', 'format=duration:stream=codec_type', '-of', 'json', file], { encoding: 'utf8', windowsHide: true });
     const facts = (() => { try { return JSON.parse(probe.stdout); } catch { return {}; } })();
     /* a video without a sound track is in the film's sounds too (the player cannot tell): it has nothing to hear */
     if (facts.streams && !facts.streams.some((st) => st.codec_type === 'audio')) continue;
@@ -256,7 +257,7 @@ function listSounds(s, m, [a, b], warnings) {
        whole file (slow, and enough warnings on stderr to overflow the buffer, which read as silence) */
     const from = c.from ?? 0;
     const span = c.to != null ? ['-t', String(Math.max(0, c.to - from))] : [];
-    const stats = spawnSync('ffmpeg', ['-hide_banner', '-nostats', '-loglevel', 'info', '-ss', String(from), ...span, '-i', file, '-vn',
+    const stats = spawnSync(ffmpegPrograms().ffmpeg, ['-hide_banner', '-nostats', '-loglevel', 'info', '-ss', String(from), ...span, '-i', file, '-vn',
       '-af', `volume=${c.volume ?? 1},astats=metadata=0`, '-f', 'null', '-'], { encoding: 'utf8', maxBuffer: 64 << 20, windowsHide: true });
     const peak = Number((/Overall[\s\S]*?Peak level dB:\s*(-?[\d.]+|-inf)/.exec(stats.stderr) ?? [])[1] ?? NaN);
     const loud = Number.isFinite(peak) ? `peak ${peak.toFixed(0)} dB` : 'silent';
@@ -289,7 +290,7 @@ async function waveform(s, from, to) {
     await mix(clips, to - from, wav, ['-c:a', 'pcm_s16le']);
     await ffmpeg(['-i', wav, '-filter_complex', 'aformat=channel_layouts=mono,showwavespic=s=1920x160:colors=#ff8a4c:scale=sqrt', '-frames:v', '1', png]).done;
     /* how loud the mix is as a whole (EBU R128): the waveform shows where sound is, not how loud it reads */
-    const meter = spawnSync('ffmpeg', ['-hide_banner', '-nostats', '-i', wav, '-af', 'ebur128=peak=true', '-f', 'null', '-'], { encoding: 'utf8', windowsHide: true }).stderr ?? '';
+    const meter = spawnSync(ffmpegPrograms().ffmpeg, ['-hide_banner', '-nostats', '-i', wav, '-af', 'ebur128=peak=true', '-f', 'null', '-'], { encoding: 'utf8', windowsHide: true }).stderr ?? '';
     const lufs = /I:\s*(-?[\d.]+) LUFS/.exec(meter.slice(meter.lastIndexOf('Summary')))?.[1];
     const peak = /Peak:\s*(-?[\d.]+|-inf) dBFS/.exec(meter.slice(meter.lastIndexOf('Summary')))?.[1];
     if (lufs) s.loudness = `♪ mix     ${lufs} LUFS integrated${peak ? ` · true peak ${peak} dBTP` : ''}`;
@@ -311,7 +312,7 @@ function cellPicture(png, dir) {
   const stem = join(dir, `.cell-${process.pid}-${hash(png)}`);
   try {
     writeFileSync(`${stem}-in.png`, png);
-    const r = spawnSync('ffmpeg', ['-v', 'error', '-y', '-i', `${stem}-in.png`, '-vf', `scale=${CELL_WIDTH}:-1,format=rgb24|rgba`, '-frames:v', '1', `${stem}.png`],
+    const r = spawnSync(ffmpegPrograms().ffmpeg, ['-v', 'error', '-y', '-i', `${stem}-in.png`, '-vf', `scale=${CELL_WIDTH}:-1,format=rgb24|rgba`, '-frames:v', '1', `${stem}.png`],
       { timeout: 30_000, windowsHide: true });
     return r.status === 0 ? readFileSync(`${stem}.png`) : png;
   } catch { return png; }
@@ -351,7 +352,21 @@ async function sheet(browser, shots, meta, from, to, wave, marks, label = 'sound
   const page = await browser.newPage({ viewport: { width: W + 12, height: 100 } });
   try {
     await page.setContent(html, { waitUntil: 'load' });
-    return await page.screenshot({ fullPage: true });
+    try {
+      return await page.screenshot({ fullPage: true });
+    } catch (error) {
+      if (!String(error).includes('Page.captureScreenshot): Unable to capture screenshot')) throw error;
+      // On a fresh sheet the compositor sometimes has no surface yet.
+      // Bound the wait even when Chromium suspends animation frames.
+      await page.evaluate(()=>new Promise(resolve=>{
+        const timer=setTimeout(()=>resolve(null),250);
+        requestAnimationFrame(()=>requestAnimationFrame(()=>{
+          clearTimeout(timer);
+          resolve(null);
+        }));
+      }));
+      return await page.screenshot({ fullPage: true });
+    }
   } finally { await page.close(); }
 }
 
@@ -401,7 +416,7 @@ async function lookMedia(target, at, range, opts) {
   const file = resolve(target);
   if (!existsSync(file) || !statSync(file).isFile()) throw new UsageError(`${target}: no such file`);
   const dir = outDir(homeFor(dirname(file)), 'look');
-  const probe = spawnSync('ffprobe', ['-v', 'error', '-show_entries', 'format=duration:stream=codec_type,codec_name,pix_fmt,width,height,avg_frame_rate,r_frame_rate:stream_tags=alpha_mode', '-of', 'json', file], { encoding: 'utf8', windowsHide: true });
+  const probe = spawnSync(ffmpegPrograms().ffprobe, ['-v', 'error', '-show_entries', 'format=duration:stream=codec_type,codec_name,pix_fmt,width,height,avg_frame_rate,r_frame_rate:stream_tags=alpha_mode', '-of', 'json', file], { encoding: 'utf8', windowsHide: true });
   let info;
   try { info = JSON.parse(probe.stdout); } catch { return { ok: false, lines: [`✗ ${target}: ffprobe cannot read it`], files: [] }; }
   const video = (info.streams ?? []).find((x) => x.codec_type === 'video');
@@ -419,7 +434,7 @@ async function lookMedia(target, at, range, opts) {
   const grab = (t, thumbnail = false) => {
     const out = join(dir, `.${name}-${fmt(t)}.png`);
     // Resize before base64 embedding: full-size high-bit-depth PNGs can exceed Node's string limit together. 8 bits, alpha kept.
-    const r = spawnSync('ffmpeg', ['-v', 'error', '-y', ...(still ? [] : ['-ss', String(t)]), ...decode, '-i', file,
+    const r = spawnSync(ffmpegPrograms().ffmpeg, ['-v', 'error', '-y', ...(still ? [] : ['-ss', String(t)]), ...decode, '-i', file,
       ...(thumbnail ? ['-vf', `scale=${CELL_WIDTH}:-1,format=rgb24|rgba`] : []), '-frames:v', '1', out], { windowsHide: true });
     if (r.status !== 0) throw new Error(`ffmpeg could not take a frame at ${fmt(t)}`);
     const png = readFileSync(out); rmSync(out, { force: true }); return png;

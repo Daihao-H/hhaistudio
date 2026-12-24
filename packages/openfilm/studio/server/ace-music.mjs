@@ -44,8 +44,9 @@
  * server must start the same with or without it.
  */
 import { spawn } from 'node:child_process';
-import { appendFileSync, closeSync, mkdirSync, openSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
-import { writeFile, rename, rm } from 'node:fs/promises';
+import { setTimeout as delay } from 'node:timers/promises';
+import { appendFileSync, closeSync, copyFileSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { cp, writeFile, rename, rm } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { createWriteStream } from 'node:fs';
 import { pipeline } from 'node:stream/promises';
@@ -53,8 +54,22 @@ import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { HttpError, json, readJson } from './http.mjs';
 import { readPrefs, writePrefs } from './prefs.mjs';
-import { claimEngine, finishJob } from './gpu-lease.mjs';
+import { rootsForKind, walkFolders } from './discover.mjs';
+import { claimEngine, finishJob, retainForWarmup } from './gpu-lease.mjs';
 let activeAceJobs = 0;
+async function finishAceJob(keepWarmPort = -1) {
+  if (--activeAceJobs !== 0) return;
+  for (const [port, pending] of wakes) {
+    if (port !== keepWarmPort) wakes.delete(port);
+    else {
+      // Bridge the gap between wake acknowledgement and the first status update.
+      setTimeout(() => {
+        if (wakes.get(port) === pending) wakes.delete(port);
+      }, 10_000).unref();
+    }
+  }
+  await finishJob('ace');
+}
 
 /** Automatic handoff must never interrupt a song or kill an external service. */
 export async function releaseAceLease() {
@@ -84,7 +99,11 @@ const EXE_SUBDIR = 'acemusic-windows-amd64';
 const ACE_MODELS_DIR = 'ACE-Music-V1-Flash';
 /** A first start bootstraps uv/Python/torch (~2.2 GB); after that it is only the model load. */
 const START_BUDGET_MS = 1_200_000;
+/** 第一次在这台电脑上准备 Python 环境（uv + torch，走镜像约 2–4 GB）：给它 40 分钟，装的人不用盯着。 */
+const SETUP_BUDGET_MS = 1_800_000;
 const STATUS_TIMEOUT_MS = 1500;
+/** 问一次 venv 里的 torch 要多久：torch 的 DLL 可能跨共享盘读，冷的时候实测几十秒。 */
+const DEVICE_PROBE_TIMEOUT_MS = 240_000;
 /** How long one flac download may take once a song is complete. */
 const FETCH_TIMEOUT_MS = 120_000;
 /** How often the events endpoint is polled while a song runs. */
@@ -149,34 +168,19 @@ export function hasAceMusic(folder) {
 }
 
 /** The folders an ACE Music may be in when the person has not said where it is: the model roots and their children,
- *  the default's parents, and the home folder. @returns {string[]} */
+ *  the default's parents, and the home folder. The walking itself lives in discover.mjs — one copy for every engine.
+ *  @returns {string[]} */
 function aceMusicCandidates() {
   const prefs = readPrefs();
-  const music = prefs.modelFoldersByKind?.music;
   /** @type {{ root: string, depth: number }[]} */
   const roots = [
-    ...(music?.root ? [{ root: music.root, depth: 2 }] : []),
-    ...(music?.folders ?? []).map((root) => ({ root, depth: 2 })),
-    ...(prefs.modelRoot ? [{ root: prefs.modelRoot, depth: 2 }] : []),
+    ...rootsForKind(prefs, 'music', 2),
     { root: dirname(DEFAULT_FOLDER), depth: 1 },
     { root: dirname(dirname(DEFAULT_FOLDER)), depth: 2 },
     { root: homedir(), depth: 1 },
   ];
-  /** Folders never worth opening while looking: big trees and system folders. */
-  const SKIP = /^(node_modules|\.git|AppData|Windows|Program Files( \(x86\))?|\$Recycle\.Bin|System Volume Information)$/i;
-  /** @type {string[]} */
-  const out = [];
-  /** @param {string} dir @param {number} left how many levels below `dir` still to look */
-  const walk = (dir, left) => {
-    out.push(dir);
-    if (left <= 0) return;
-    /** @type {string[]} */
-    let children = [];
-    try { children = readdirSync(dir, { withFileTypes: true }).filter((one) => one.isDirectory() && !SKIP.test(one.name)).map((one) => join(dir, one.name)); } catch { return; }
-    for (const child of children) walk(child, left - 1);
-  };
-  for (const { root, depth } of roots) walk(root, depth);
-  return out;
+  /* 6000 folders is far more than a model root has; it is there so one bad root cannot hang the settings page */
+  return walkFolders({ roots, maxDepth: 2, maxDirs: 6000 }).dirs;
 }
 
 /** The folder ACE Music is in as configured, else the first place it is actually found. @returns {string} */
@@ -324,6 +328,7 @@ async function probeJson(path, port, timeoutMs = STATUS_TIMEOUT_MS) {
 }
 
 import { inferenceEnv } from '../../src/inference-gate.mjs';
+import { readAheadAce } from './ace-read-ahead.mjs';
 import { portOpen } from './local-service-port.mjs';
 
 /**
@@ -331,12 +336,59 @@ import { portOpen } from './local-service-port.mjs';
  * @returns {Promise<{ up: boolean, ready: boolean, readiness: string, port: number }>}
  */
 export async function aceMusicHealth() {
-  for (const port of healthPorts()) {
+  const ports = healthPorts();
+  const key = ports.join(',');
+  const pending = probes.get(key);
+  if (pending) return pending;
+  const request = probeAcePorts(ports).finally(() => probes.delete(key));
+  probes.set(key,request);
+  return request;
+}
+
+/** @type {Map<string, ReturnType<typeof probeAcePorts>>} */
+const probes = new Map();
+/** @type {Map<number, Promise<void>>} */
+const wakes = new Map();
+let hintedAt = -Infinity;
+
+/** @param {{busy?:boolean, running?:unknown, queued?:unknown, readiness?:string} | null} info */
+export function idleColdAce(info) {
+  /** @param {unknown} value */
+  const empty = value => value === 0 || (value !== null && typeof value === 'object' && Object.keys(value).length === 0);
+  return info?.readiness === 'cold' && info.busy === false && empty(info.running) && empty(info.queued);
+}
+
+/** Only an existing Studio service may be warmed speculatively. No prompt,
+ * no session, no sidecar spawn and no transfer of GPU ownership. */
+export async function hintAceWarmup() {
+  const eligible = () => own.started && !process.env.HHAI_ACEMUSIC_URL && !activeAceJobs &&
+    performance.now()-hintedAt >= 60_000;
+  if (!eligible()) return {accepted:false};
+  const health = await aceMusicHealth();
+  if (!health.up || health.readiness !== 'cold') return {accepted:false};
+  if (!idleColdAce(await probeJson('/api/info',health.port).catch(()=>null))) return {accepted:false};
+  const retained = await retainForWarmup('ace',()=>{
+    if (!eligible()) return false;
+    activeAceJobs++;
+    hintedAt=performance.now();
+    return true;
+  });
+  if (!retained) return {accepted:false};
+  try {
+    await wakeOnce(health.port);
+    return {accepted:wakes.has(health.port)};
+  } finally { await finishAceJob(health.port); }
+}
+
+/** @param {number[]} ports */
+async function probeAcePorts(ports) {
+  for (const port of ports) {
     try {
       const identity = await probeJson('/api/identity', port);
       if (identity?.service !== 'acemusic') continue;
       const info = await probeJson('/api/info', port).catch(() => null);
       const readiness = typeof info?.readiness === 'string' && info.readiness ? info.readiness : 'unknown';
+      if (readiness === 'ready' || readiness === 'failed') wakes.delete(port);
       return { up: true, ready: readiness === 'ready', readiness, port };
     } catch { /* not this port */ }
   }
@@ -420,7 +472,335 @@ export const SERVICE_BACKEND_ARGS = [
  * window, and the only thing the parent reports is a GBK byte it cannot decode. Without `CC` it warms in 8–12 s.
  * The measured fix is to keep `CC` out of this service's environment; ComfyUI may still be given one of its own.
  */
-export const SERVICE_ENV = { ACEMUSIC_AUTO_CONFIG: '0', ACEMUSIC_LOW_VRAM: '1' };
+export const SERVICE_ENV = {
+  ACEMUSIC_AUTO_CONFIG: '0', ACEMUSIC_LOW_VRAM: '1',
+  /* 自举环境（uv → venv → torch）要联网：国内直连 pypi.org 与 astral.sh 常常不通，统一走清华镜像。
+     与 MX 里那颗 uv.exe（ACE-Music-V1-Flash\tools\uv.exe）配合，别人的电脑第一次点生成就能自己把环境装起来。 */
+  UV_DEFAULT_INDEX: 'https://pypi.tuna.tsinghua.edu.cn/simple',
+  UV_INDEX_URL: 'https://pypi.tuna.tsinghua.edu.cn/simple',
+  PIP_INDEX_URL: 'https://pypi.tuna.tsinghua.edu.cn/simple',
+  UV_PYTHON_INSTALL_MIRROR: 'https://registry.npmmirror.com/-/binary/python-build-standalone',
+};
+
+/** ACE 自己的 home（`%LOCALAPPDATA%\acemusic`）：运行时、uv 与锁文件都在这里，不属于模型库。 @returns {string} */
+function aceHome() {
+  const at = typeof process.env.LOCALAPPDATA === 'string' && process.env.LOCALAPPDATA ? process.env.LOCALAPPDATA : join(homedir(), 'AppData', 'Local');
+  return join(at, 'acemusic');
+}
+
+/** 这台电脑上的 Python 环境好了没有：`runtime\<hash>\venv\Scripts\python.exe` 在，就是装好了。 @returns {boolean} */
+export function aceRuntimeReady() {
+  const root = join(aceHome(), 'runtime');
+  let children = [];
+  try { children = readdirSync(root, { withFileTypes: true }).filter((one) => one.isDirectory()).map((one) => join(root, one.name)); } catch { return false; }
+  return children.some((one) => isFile(join(one, 'venv', 'Scripts', 'python.exe')) || isFile(join(one, 'venv', 'bin', 'python')));
+}
+
+/**
+ * 自举要用的 uv：本机没有时，把模型库里的那颗拷进 `%LOCALAPPDATA%\acemusic\runtime\tools`。
+ * 没有它，`acemusic` 会先去 astral.sh 下载（国内多半被墙，服务永远起不来）。
+ * @param {string} folder @returns {string} 放好的 uv.exe，或空串（没有可拷的）
+ */
+function seedUv(folder) {
+  const tools = join(aceHome(), 'runtime', 'tools');
+  const have = join(tools, 'uv.exe');
+  if (isFile(have)) return have;
+  for (const at of [join(folder, 'tools', 'uv.exe'), join(folder, 'uv.exe')]) {
+    if (!isFile(at)) continue;
+    try {
+      mkdirSync(tools, { recursive: true });
+      copyFileSync(at, have);
+      logLine(`seeded uv from ${at}`);
+      return have;
+    } catch { /* 库是只读的也没关系：那就让它自己去装 */ }
+  }
+  return '';
+}
+
+/**
+ * 模型库里那份「可搬运行时」：`<ACE 文件夹>\runtime\<hash>\`（venv + acemusic 源码 + project + ready）。
+ *
+ * 它把 ACE 的 Python 环境从「每台电脑联网装一遍」变成「从总仓拷一遍」：venv 由 `Z:\MX\runtime\comfyui\python_embeded`
+ * 那个 Python 建（3.12.10），依赖照旧装在 venv 里，torch 借用同一套 ComfyUI 的 cu130（见 patchRuntimePaths 的
+ * `comfy-torch.pth`），所以不占第二份 torch。目录名就是 `acemusic` 自己算出来的哈希（`ready` 里也是它）。
+ * @param {string} folder @returns {{ from: string, hash: string } | null}
+ */
+export function portableAceRuntime(folder) {
+  if (!folder) return null;
+  const root = join(folder, 'runtime');
+  /** @type {string[]} */
+  let names = [];
+  try { names = readdirSync(root, { withFileTypes: true }).filter((one) => one.isDirectory()).map((one) => one.name); } catch { return null; }
+  for (const name of names) {
+    const at = join(root, name);
+    if (isFile(join(at, 'venv', 'Scripts', 'python.exe')) && isDir(join(at, 'src'))) return { from: at, hash: name };
+  }
+  return null;
+}
+
+/**
+ * 总仓里那份独立的 CPython（`<MX>\runtime\pybase\cpython-3.12*`），有就返回路径，没有返回空串。
+ *
+ * 为什么要它：`venv\pyvenv.cfg` 的 `home` 决定这个 venv 的 stdlib 与依赖从哪儿来。指向 ComfyUI 的
+ * `python_embeded` 时那是「嵌入版」——它的标准库在 `python312.zip`、扩展模块靠 registry 找回系统 Python，
+ * 换一台没装 Python 的电脑，`import ssl`、`import torch` 里 `torch.fx` 要的 `sympy` 全都没了。
+ * 这份是 python-build-standalone（uv 装的），自带完整 `Lib` 与 DLL，拷到哪台电脑都能自己站起来。
+ * @param {string} folder @returns {string}
+ */
+export function acePythonBase(folder) {
+  if (!folder) return '';
+  const at = join(dirname(folder), 'runtime', 'pybase');
+  try {
+    const hits = readdirSync(at, { withFileTypes: true })
+      .filter((one) => one.isDirectory() && /^cpython-3\.12/.test(one.name))
+      .map((one) => join(at, one.name))
+      .filter((one) => isFile(join(one, 'python.exe')) && isFile(join(one, 'Lib', 'os.py')));
+    return hits[0] ?? '';
+  } catch { return ''; }
+}
+
+/**
+ * 拷过来的运行时里写死的几条绝对路径，每次准备都按这台电脑改一遍——盘符每个人不一样（`Z:` 在这台、`W:` 在别人那）：
+ *
+ *   `venv\pyvenv.cfg` 的 `home`            → `<MX>\runtime\pybase\cpython-3.12*`（独立 CPython；老仓库里没有才退回 ComfyUI 的嵌入版）
+ *   `Lib\site-packages\acemusic-src.pth`  → 本地那份 `src`（拷在 `%LOCALAPPDATA%` 里，跟盘符无关）
+ *   `Lib\site-packages\torch-cu128.pth`   → `<MX>\runtime\torch-cu128`（ACE 自己那份 torch）
+ *
+ * 为什么不再借 ComfyUI 的 torch（2026-12-24 定案）：ComfyUI 那份是 `2.9.1+cu130`，CUDA 13 要求 NVIDIA 驱动 ≥ 580
+ * （NVIDIA CUDA 13.0 Release Notes，Table 2：13.x 需 ≥ 580，12.x 只需 ≥ 525）。RTX 3060 + 驱动 576.52 的机器上它
+ * 用不了显卡，而 Studio 又把设备写死成 cuda，于是模型一加载就失败。总仓里现在放一份 `torch 2.7.1+cu128`，
+ * 驱动 525 以上都能跑；那份不在（老仓库）时才退回借 ComfyUI 的。
+ * @param {string} venv @param {string} src @param {string} folder ACE 文件夹（`<MX>\ACE-Music-V1-Flash`）
+ */
+function patchRuntimePaths(venv, src, folder) {
+  /* MX 里的 ComfyUI 运行时是默认位置；有人把 ComfyUI 放在别处（prefs.mossFolder）时按他那份来，torch 从这儿借 */
+  const mx = dirname(folder);
+  const own = aceTorchPool(folder);
+  const base = acePythonBase(folder);
+  /** @type {string[]} */
+  const candidates = [join(mx, 'runtime', 'comfyui', 'python_embeded')];
+  const moss = readPrefs().mossFolder;
+  if (typeof moss === 'string' && moss) candidates.push(moss);
+  const embedded = candidates.find((one) => isFile(join(one, 'python.exe'))) ?? candidates[0];
+  /* 有独立底座就用它：venv 从此自给自足，哪台电脑都不必先装 Python。没有（老仓库）才回到嵌入版 + 借 ComfyUI 的依赖 */
+  const home = base || embedded;
+  const cfg = join(venv, 'pyvenv.cfg');
+  try {
+    const kept = readFileSync(cfg, 'utf8').split(/\r?\n/)
+      .filter((line) => line.trim() && !/^home\s*=/.test(line) && !/^include-system-site-packages\s*=/.test(line));
+    /* 独立底座的 site-packages 是空的，别把系统环境混进来（混进来会让「这台能不能跑」说不清） */
+    const include = base ? 'false' : 'true';
+    writeFileSync(cfg, [`home = ${home}`, ...kept, `include-system-site-packages = ${include}`].join('\r\n') + '\r\n');
+  } catch { /* 没有 pyvenv.cfg 也不致命：script 目录里自带解释器 */ }
+  const sp = join(venv, 'Lib', 'site-packages');
+  try {
+    writeFileSync(join(sp, 'acemusic-src.pth'), `${src}\r\n`);
+    if (own) {
+      writeFileSync(join(sp, 'torch-cu128.pth'), `${own}\r\n`);
+      /* 借 ComfyUI 的那份必须摘掉：两个 torch 同时在 sys.path 上，先命中的是哪一个说不清 */
+      try { rmSync(join(sp, 'comfy-torch.pth'), { force: true }); } catch { /* 没有就算了 */ }
+    } else {
+      writeFileSync(join(sp, 'comfy-torch.pth'), `${join(embedded, 'Lib', 'site-packages')}\r\n`);
+    }
+  } catch { /* 写不进去就让 import 去报，别掩盖 */ }
+  logLine(`runtime paths pointed at ${home}; torch from ${own || join(embedded, 'Lib', 'site-packages')}`);
+}
+
+/**
+ * 总仓里 ACE 自己那份 torch 池（`<MX>\runtime\torch-cu128`），有就返回路径，没有返回空串。
+ * @param {string} folder @returns {string}
+ */
+export function aceTorchPool(folder) {
+  if (!folder) return '';
+  const at = join(dirname(folder), 'runtime', 'torch-cu128');
+  return isFile(join(at, 'torch', '__init__.py')) ? at : '';
+}
+
+/**
+ * 已经拷好过、但 MX 换了盘符：把三条路径按现在的位置重写一遍（只动自己拷的那份，手工搭的运行时一律不碰）。
+ * @param {string} folder
+ */
+function refreshRuntimePaths(folder) {
+  const portable = portableAceRuntime(folder);
+  if (!portable) return;
+  const local = join(aceHome(), 'runtime', portable.hash);
+  if (!isDir(join(local, 'src')) || !isFile(join(local, 'venv', 'Scripts', 'python.exe'))) return;
+  patchRuntimePaths(join(local, 'venv'), join(local, 'src'), folder);
+}
+
+/** 这台电脑上 ACE 的 venv 解释器（`%LOCALAPPDATA%\acemusic\runtime\<hash>\venv\Scripts\python.exe`），没有返回空串。 */
+export function aceVenvPython(/** @type {string} */ folder) {
+  /** @type {string[]} */
+  const names = [];
+  const portable = portableAceRuntime(folder);
+  if (portable) names.push(portable.hash);
+  try {
+    for (const one of readdirSync(join(aceHome(), 'runtime'), { withFileTypes: true })) {
+      if (one.isDirectory() && !names.includes(one.name)) names.push(one.name);
+    }
+  } catch { /* 还没有 runtime 目录 */ }
+  for (const name of names) {
+    const at = join(aceHome(), 'runtime', name, 'venv', 'Scripts', 'python.exe');
+    if (isFile(at)) return at;
+  }
+  return '';
+}
+
+/**
+ * 在 venv 里问一句：torch 什么版本、看不看得见显卡。打印一行 `HHAIPROBE{…}`。
+ * 每条语句各自成行地写、只用 `;` 拼语句——字典必须留在同一条语句里，跨行拼 `;` 会在花括号中间塞分号（语法错）。
+ */
+export const DEVICE_PROBE = [
+  'import json,torch',
+  'ok=torch.cuda.is_available()',
+  'p={"torch":torch.__version__,"cu":torch.version.cuda or "","ok":ok,"name":(torch.cuda.get_device_name(0) if ok else ""),"cc":(list(torch.cuda.get_device_capability(0)) if ok else [])}',
+  'print("HHAIPROBE"+json.dumps(p))',
+].join(';');
+
+/**
+ * 探测结果的判词（不碰进程，纯函数）：能不能上显卡、上不了是为什么。
+ *
+ * CUDA 的驱动下限是 NVIDIA 自己的表（CUDA 13.0 Release Notes，Table 2）：13.x 需 ≥ 580，12.x 需 ≥ 525，11.x ≥ 450。
+ * 所以驱动旧了不是「CPU 行不行」的问题，而是「这份 torch 用不了显卡」——话要照实说。
+ * @param {{ torch: string, cu: string, ok: boolean, name?: string, cc?: number[] } | null} probe
+ * @returns {{ state: 'cuda' | 'no-gpu' | 'unavailable', code: string, message: string, fix: string }}
+ */
+export function aceDeviceDecision(probe) {
+  if (!probe || !probe.torch) {
+    return {
+      state: 'unavailable', code: 'ace-torch-missing',
+      message: '这台电脑上 ACE Music 的 PyTorch 没有加载起来（venv 里 import torch 失败）。',
+      fix: '把公共盘 MX 映射好（里面有 runtime\\torch-cu128 与 runtime\\comfyui），再点一次生成；第一次会自己把运行时拷到本机。',
+    };
+  }
+  if (!probe.ok) {
+    const cu = String(probe.cu || '');
+    const need = /^13\./.test(cu) ? '580' : /^12\./.test(cu) ? '525' : '450';
+    return {
+      state: 'no-gpu', code: 'ace-gpu-missing',
+      message: `ACE 的 PyTorch ${probe.torch}（CUDA ${cu || '未知'}）在这台电脑上看不到可用的显卡。`,
+      fix: `多半是 NVIDIA 驱动太旧：CUDA ${cu || '这个版本'} 要求驱动 ${need} 以上（这台装的是旧驱动），把显卡驱动更新到 ${need} 以上再试；如果这台电脑没有 NVIDIA 显卡，ACE Music 只能走 CPU，一首歌要几小时，不建议用。`,
+    };
+  }
+  const cc = Array.isArray(probe.cc) ? probe.cc : [];
+  if (cc.length === 2 && cc[0] < 7) {
+    return {
+      state: 'no-gpu', code: 'ace-gpu-old',
+      message: `这台电脑的显卡太老（算力 ${cc.join('.')}），ACE 的 PyTorch 不支持。`,
+      fix: '换一台带 RTX 20 系及以上（算力 7.5+）NVIDIA 显卡的电脑再来生成音乐。',
+    };
+  }
+  return { state: 'cuda', code: 'ace-gpu-ok', message: `显卡可用：${probe.name || 'CUDA'}（torch ${probe.torch}，CUDA ${probe.cu || '?'}）`, fix: '' };
+}
+
+/** 探测结果记住一次就够了：这不像显存，机器不变它就不变。
+ *  @type {{ state: 'cuda' | 'no-gpu' | 'unavailable', code: string, message: string, fix: string } | null} */
+let deviceCache = null;
+/** 忘掉探测结果（换驱动、换机器、单测用）。 */
+export function resetAceDevice() {
+  deviceCache = null;
+}
+
+/**
+ * 问一次 venv 里的 torch（约 20–90 秒：它可能要跨共享盘读 DLL），按 aceDeviceDecision 判词。
+ * @param {string} folder @param {{ force?: boolean }} [options]
+ * @returns {Promise<{ state: 'cuda' | 'no-gpu' | 'unavailable', code: string, message: string, fix: string }>}
+ */
+export async function aceDevice(folder, { force = false } = {}) {
+  if (deviceCache && !force) return deviceCache;
+  const said = await new Promise((done) => {
+    const python = aceVenvPython(folder);
+    if (!python) return done(null);
+    let child;
+    try {
+      child = spawn(python, ['-c', DEVICE_PROBE], { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+    } catch { return done(null); }
+    let out = '';
+    let err = '';
+    const timer = setTimeout(() => { try { child.kill(); } catch { /* gone */ } }, DEVICE_PROBE_TIMEOUT_MS);
+    timer.unref?.();
+    child.stdout?.setEncoding('utf8');
+    child.stderr?.setEncoding('utf8');
+    child.stdout?.on('data', (chunk) => { out = `${out}${chunk}`.slice(-8192); });
+    child.stderr?.on('data', (chunk) => { err = `${err}${chunk}`.slice(-2048); });
+    child.once('error', () => { clearTimeout(timer); done(null); });
+    child.once('close', () => {
+      clearTimeout(timer);
+      const line = out.split(/\r?\n/).find((one) => one.startsWith('HHAIPROBE'));
+      if (!line) {
+        logLine(`device probe said nothing${err ? `: ${err.trim().slice(-300)}` : ''}`);
+        return done(null);
+      }
+      try { done(JSON.parse(line.slice('HHAIPROBE'.length))); } catch { done(null); }
+    });
+  });
+  const verdict = aceDeviceDecision(said);
+  /* 「问不到」不算答案：环境还没就位（第一次用、正在拷运行时）时下一次还要再问 */
+  if (said) deviceCache = verdict;
+  logLine(`device: ${verdict.state} — ${verdict.message}`);
+  return verdict;
+}
+
+/**
+ * 这台电脑上第一次用它。顺序：
+ *   1. 模型库里带了可搬运行时 → 整份拷进 `%LOCALAPPDATA%\acemusic\runtime\<hash>`，改路径，写 ready（不联网）
+ *   2. 没带 → `acemusic setup -q` 把 uv / Python / torch 装进 `%LOCALAPPDATA%\acemusic`（约 2–4 GB，走镜像）
+ * 已经有环境就直接返回；装不上不在这里抛，交给 `service start` 与就绪等待去说。
+ * @param {string} folder @param {string} exe @returns {Promise<boolean>}
+ */
+export async function prepareAceRuntime(folder, exe) {
+  if (aceRuntimeReady()) {
+    refreshRuntimePaths(folder);
+    return true;
+  }
+  const portable = portableAceRuntime(folder);
+  if (portable) {
+    const local = join(aceHome(), 'runtime', portable.hash);
+    logLine(`copying the portable runtime from ${portable.from}`);
+    try {
+      mkdirSync(join(aceHome(), 'runtime'), { recursive: true });
+      await cp(portable.from, local, { recursive: true, force: true });
+      writeFileSync(join(local, 'ready'), portable.hash);
+      patchRuntimePaths(join(local, 'venv'), join(local, 'src'), folder);
+      if (aceRuntimeReady()) {
+        logLine('portable runtime is in place (nothing downloaded)');
+        return true;
+      }
+      logLine('portable runtime copied but venv python is missing; falling back to setup');
+    } catch (e) {
+      logLine(`portable runtime copy failed: ${e instanceof Error ? e.message : String(e)}`);
+    }
+  }
+  seedUv(folder);
+  const out = outDir();
+  mkdirSync(out, { recursive: true });
+  mkdirSync(join(studioHome(), 'logs'), { recursive: true });
+  const log = join(studioHome(), 'logs', 'ace-music-setup.log');
+  logLine('preparing the Python environment (acemusic setup)');
+  return await new Promise((done) => {
+    let fd = -1;
+    try { fd = openSync(log, 'a'); } catch { fd = -1; }
+    let child;
+    try {
+      child = spawn(exe, ['setup', '-q'], {
+        cwd: folder, env: { ...inferenceEnv(), ...SERVICE_ENV }, windowsHide: true,
+        stdio: fd >= 0 ? ['ignore', fd, fd] : 'ignore',
+      });
+    } catch (e) {
+      if (fd >= 0) { try { closeSync(fd); } catch { /* closed */ } }
+      logLine(`setup did not start: ${e instanceof Error ? e.message : String(e)}`);
+      return done(false);
+    }
+    const timer = setTimeout(() => { try { child.kill(); } catch { /* gone */ } }, SETUP_BUDGET_MS);
+    timer.unref?.();
+    child.once('error', (e) => { clearTimeout(timer); logLine(`setup failed: ${e.message}`); done(false); });
+    child.once('exit', (code) => {
+      clearTimeout(timer);
+      logLine(`setup exited with ${code ?? 'unknown'}`);
+      done(code === 0 || aceRuntimeReady());
+    });
+  });
+}
 
 /**
  * The command that starts the service, as the CLI's own words (docs/API.md, `acemusic service start --help`), with the
@@ -432,9 +812,16 @@ export const SERVICE_ENV = { ACEMUSIC_AUTO_CONFIG: '0', ACEMUSIC_LOW_VRAM: '1' }
  * @param {string} folder @param {string} outDir @param {string} [models] 权重目录，默认按 aceModelsFolder 定
  * @returns {string[]}
  */
-export function serviceStartArgs(folder, outDir, models = aceModelsFolder(folder)) {
+/**
+ * @param {string} folder @param {string} outDir @param {string} [models] @param {string | null} [device]
+ */
+export function serviceStartArgs(folder, outDir, models = aceModelsFolder(folder), device = null) {
   const backend = [...SERVICE_BACKEND_ARGS];
-  if (process.env.HHAI_ACE_LM_DEVICE === 'cpu') backend[backend.indexOf('--lm-device') + 1] = 'cpu';
+  const want = device ?? (process.env.HHAI_ACE_LM_DEVICE === 'cpu' ? 'cpu' : 'cuda');
+  if (want === 'cpu') {
+    backend[backend.indexOf('--lm-device') + 1] = 'cpu';
+    backend[backend.indexOf('--audio-device') + 1] = 'cpu';
+  }
   return ['service', 'start', '--models', models || join(folder, 'models'), '--out', outDir, ...backend, '--json'];
 }
 
@@ -467,20 +854,51 @@ export function songRecordPath(id) {
 }
 
 /**
+ * 把「权重在哪」写进 ACE 自己的设置（`%USERPROFILE%\.config\acemusic\settings.json`）。
+ *
+ * 为什么非写不可：`--models` 只在**第一次**把服务带起来时有话语权，ACE 之后每次 `service start` 都以这份设置里的
+ * `models` 为准。本机实测（2026-12-24）：设置里还留着一代机器上的 `F:\HAIM\ACE-Music-V1-Flash\models`，F 盘早就
+ * 没有这个目录，于是服务照常起来、模型加载失败（`readiness: failed`），音乐与音效一起报「模型没有加载起来」。
+ * 权重统一进总仓 MX 以后，这条路径每次启动都要跟着我们解析出来的那一份走，换盘符也不会再留下死路径。
+ * @param {string} models @param {string} out
+ */
+export function syncSettings(models, out) {
+  const folder = String(models).replace(/[\\/]+$/, '');
+  /* 只有真权重目录才写：测试里的假目录（没有 lm / dit 两层）不去动人的设置文件 */
+  if (!existsSync(join(folder, 'lm')) && !existsSync(join(folder, 'dit'))) return;
+  const at = join(homedir(), '.config', 'acemusic', 'settings.json');
+  /** @type {Record<string, unknown>} */
+  let settings = {};
+  try { settings = JSON.parse(readFileSync(at, 'utf8')); } catch { settings = {}; }
+  if (settings.models === folder && settings.audio === out) return;
+  settings.models = folder;
+  settings.audio = out;
+  try {
+    mkdirSync(dirname(at), { recursive: true });
+    writeFileSync(at, `${JSON.stringify(settings, null, 2)}\n`, 'utf8');
+    logLine(`settings.json models -> ${folder}`);
+  } catch (e) {
+    logLine(`settings.json 没写成：${e instanceof Error ? e.message : String(e)}`);
+  }
+}
+
+/**
  * Spawn `acemusic service start` in a process of its own; its words go to Studio's log, and it is waited on by
  * `/api/info` (the command itself returns once the service is ready, and the service keeps running afterwards).
  * @param {string} folder @param {string} exe
  */
-function spawnSidecar(folder, exe) {
+function spawnSidecar(folder, exe, device = 'cuda') {
+  if (own.child) return;
   own.error = null;
   const out = outDir();
   mkdirSync(out, { recursive: true });
   mkdirSync(join(studioHome(), 'logs'), { recursive: true });
+  syncSettings(aceModelsFolder(folder) || join(folder, 'models'), out);
   let fd = -1;
   try { fd = openSync(join(studioHome(), 'logs', 'ace-music-service.log'), 'a'); } catch { fd = -1; }
   let child;
   try {
-    child = spawn(exe, serviceStartArgs(folder, out), {
+    child = spawn(exe, serviceStartArgs(folder, out, undefined, device), {
       cwd: folder,
       /* a runtime built by hand is not rewritten, and the 12 GB card runs in its low-VRAM profile (SERVICE_ENV) */
       env: { ...inferenceEnv(), ...SERVICE_ENV },
@@ -503,6 +921,7 @@ function spawnSidecar(folder, exe) {
   logLine(`started ${exe} service start --models ${join(folder, 'models')} (pid ${child.pid ?? '?'})`);
   child.once('error', (e) => {
     if (own.child !== child) return;
+    own.started = false;
     own.pid = null;
     own.child = null;
     own.error = `ACE Music V1 Flash 没有启动（${e.message}）；看它的日志（~/.hhai-studio/logs/ace-music-service.log）。`;
@@ -510,6 +929,7 @@ function spawnSidecar(folder, exe) {
   });
   child.once('exit', (code) => {
     if (own.child !== child) return;
+    if (code !== 0) own.started = false;
     own.pid = null;
     own.child = null;
     /* `service start` itself exits once the service is ready: that is normal, and `/api/info` is what is watched */
@@ -535,9 +955,9 @@ async function waitReady(waitMs, signal) {
     if (now.up && now.readiness === 'failed') throw await failedError(now.port);
     if (now.up && now.readiness === 'cold' && !woke) {
       woke = true;
-      await fetch(`${base(now.port)}/api/model/wake`, { method: 'POST', signal: AbortSignal.timeout(10_000), headers: { 'content-type': 'application/json' }, body: '{}' }).catch(() => {});
+      await wakeOnce(now.port, signal);
     }
-    await sleep(1000);
+    await waitWakePoll(until,signal);
   }
   return false;
 }
@@ -549,30 +969,51 @@ async function waitReady(waitMs, signal) {
  * @returns {Promise<AceMusicStatus & { ok: true }>}
  */
 export async function startAceMusic({ waitMs = START_BUDGET_MS, signal } = {}) {
+  const prefetch=new AbortController();
+  checkWakeCancelled(signal);
   activeAceJobs++;
   try {
     await claimEngine('ace');
     /* ACE 的语言模型 + DiT + 解码器加起来 5 GB 上下：先要卡，把 ComfyUI 那边的权重卸掉，别让两边挤一张 12 GB 的卡 */
     const now = await aceMusicHealth();
     if (!now.ready) {
-      const { folder, exe } = mustFolder();
       /* the service picks the next port itself when its default is taken; a busy default is not a refusal */
       if (!now.up) {
+        checkWakeCancelled(signal);
+        const { folder, exe } = mustFolder();
         if (await portOpen(DEFAULT_PORT) && !(await portOpen(FALLBACK_PORT))) {
           /* 23765 is someone else's: the service will take 23784, which is fine */
           logLine('default port busy; the service will fall back');
         }
-        spawnSidecar(folder, exe);
+        checkWakeCancelled(signal);
+        if (!own.child && process.env.HHAI_ACE_READ_AHEAD === '1') {
+          void readAheadAce(aceModelsFolder(folder),{signal:prefetch.signal})
+            .then(r=>logLine('read ahead '+JSON.stringify(r)))
+            .catch(()=>logLine('read ahead unavailable'));
+        }
+        checkWakeCancelled(signal);
+        /* 换一台电脑第一次用：先把这台电脑的 Python 环境装起来（uv 从模型库拷，源走清华镜像），再起服务 */
+        if (!(await prepareAceRuntime(folder, exe))) {
+          throw new LocalError('runtime-missing', '这台电脑上 ACE Music 的 Python 环境没装成（第一次用它要联网装一次，约 2–4 GB）。',
+            '装的时候的日志在 ~/.hhai-studio/logs/ace-music-setup.log；确认这台电脑能访问 https://pypi.tuna.tsinghua.edu.cn（清华镜像），再点一次生成重试。');
+        }
+        /* 环境就位后再问一句：这台电脑的 torch 看不看得见显卡。看不见就直接说清是驱动旧还是没卡，别起一个注定加载失败的服务 */
+        const device = await aceDevice(folder);
+        if (device.state !== 'cuda' && String(process.env.HHAI_ACE_DEVICE || '').toLowerCase() !== 'cpu') {
+          throw new LocalError(device.code, device.message, device.fix);
+        }
+        spawnSidecar(folder, exe, device.state === 'cuda' ? 'cuda' : 'cpu');
       }
       if (!(await waitReady(waitMs, signal))) {
         const said = readlogTail();
         throw new LocalError('timeout', `ACE Music V1 Flash 在 ${Math.round(waitMs / 1000)} 秒内没有就绪。${said ? ` ${said}` : ''}`,
-          '首次启动要联网自举 uv / Python / torch（约 2.2 GB；其中 vLLM 的 wheel 来自 GitHub Releases）。网络不可达时它永远到不了 ready：先在一台能联网的机器上跑一次 acemusic service start，再把运行时与缓存带过来，或稍后重试。');
+          '这台电脑上第一次用它时，装 Python 环境（acemusic setup，走清华镜像）与加载 5 GB 权重都算在内；装到一半失败的话看 ~/.hhai-studio/logs/ace-music-setup.log 与 ace-music-service.log，装着的时候别点第二次。');
       }
     }
     return { ok: true, ...(await aceMusicStatus()) };
   } finally {
-    if (--activeAceJobs === 0) await finishJob('ace');
+    prefetch.abort();
+    await finishAceJob();
   }
 }
 
@@ -947,7 +1388,7 @@ export async function generate(caption, opts = {}, onProgress = () => {}, signal
     });
     return { path: made.path, duration: made.duration, id: made.id };
   } finally {
-    if (--activeAceJobs === 0) await finishJob('ace');
+    await finishAceJob();
   }
 }
 
@@ -1008,7 +1449,7 @@ export async function retakeSong(sourceId, { seconds, seed, out, onProgress = ()
       hasScore: false, seed: Number.isInteger(Number(seed)) && String(seed ?? '') !== '' ? Number(seed) : null,
     });
   } finally {
-    if (--activeAceJobs === 0) await finishJob('ace');
+    await finishAceJob();
   }
 }
 
@@ -1053,7 +1494,7 @@ export async function songScore(songId, { signal } = {}) {
     const seconds = Number(made?.seconds);
     return { abc, source: typeof made?.source === 'string' ? made.source : '', seconds: Number.isFinite(seconds) && seconds > 0 ? seconds : null };
   } finally {
-    if (--activeAceJobs === 0) await finishJob('ace');
+    await finishAceJob();
   }
 }
 
@@ -1102,7 +1543,7 @@ export async function coverSong({ sourceId, caption, lyrics, duration, seed, out
       hasScore: true, seed: body.seed ?? null,
     });
   } finally {
-    if (--activeAceJobs === 0) await finishJob('ace');
+    await finishAceJob();
   }
 }
 
@@ -1114,6 +1555,7 @@ export async function coverSong({ sourceId, caption, lyrics, duration, seed, out
  * @returns {Promise<{ ok: boolean, readiness: string, ms: number }>}
  */
 export async function wakeModel({ waitMs = START_BUDGET_MS, signal } = {}) {
+  checkWakeCancelled(signal);
   activeAceJobs++;
   try {
     await claimEngine('ace');
@@ -1126,22 +1568,57 @@ export async function wakeModel({ waitMs = START_BUDGET_MS, signal } = {}) {
       return { ok: now.ready, readiness: now.readiness, ms: Date.now() - began };
     }
     if (before.readiness === 'cold') {
-      await fetch(`${base(before.port)}/api/model/wake`, {
-        method: 'POST', signal: bounded(signal, 10_000), headers: { 'content-type': 'application/json' }, body: '{}',
-      }).catch(() => { /* the wait below says for itself whether it worked */ });
+      await wakeOnce(before.port, signal);
     }
     let now = before;
     const until = Date.now() + waitMs;
     while (!now.ready && Date.now() < until) {
       if (signal?.aborted) throw new LocalError('cancelled', '这次准备被停掉了。', '（不用做什么；模型下次生成时会自己加载。）');
-      await sleep(1000);
+      await waitWakePoll(until,signal);
       now = await aceMusicHealth();
       if (now.up && now.readiness === 'failed') throw await failedError(now.port);
     }
+    checkWakeCancelled(signal);
     return { ok: now.ready, readiness: now.readiness, ms: Date.now() - began };
   } finally {
-    if (--activeAceJobs === 0) await finishJob('ace');
+    await finishAceJob();
   }
+}
+
+/** @param {number} until @param {AbortSignal} [signal] */
+async function waitWakePoll(until,signal) {
+  try { await delay(Math.min(1000,Math.max(0,until-Date.now())),undefined,{signal}); }
+  catch (error) { checkWakeCancelled(signal); throw error; }
+}
+
+/** @param {AbortSignal} [signal] */
+function checkWakeCancelled(signal) {
+  if (signal?.aborted) throw new LocalError('cancelled', '这次准备被停掉了。', '下次生成时会自动加载。');
+}
+
+/** Acknowledging wake does not mean weights are ready. Keep the acknowledgement
+ * while other callers poll the same cold cycle. Only cancel the caller's wait.
+ * @param {number} port @param {AbortSignal} [signal] */
+async function wakeOnce(port,signal) {
+  checkWakeCancelled(signal);
+  let pending = wakes.get(port);
+  if (!pending) {
+    pending = fetch(`${base(port)}/api/model/wake`, {
+      method:'POST',signal:AbortSignal.timeout(10_000),headers:{'content-type':'application/json'},body:'{}',
+    }).then(async response=>{
+      await response.body?.cancel();
+      if (!response.ok && wakes.get(port) === pending) wakes.delete(port);
+    }).catch(()=>{ if (wakes.get(port) === pending) wakes.delete(port); });
+    wakes.set(port,pending);
+  }
+  if (!signal) return pending;
+  let stop = () => {};
+  const cancelled = new Promise((resolve) => {
+    stop = () => resolve(undefined);
+    signal.addEventListener('abort',stop,{once:true});
+  });
+  try { await Promise.race([pending,cancelled]); checkWakeCancelled(signal); }
+  finally { signal.removeEventListener('abort',stop); }
 }
 
 /**
@@ -1309,6 +1786,7 @@ export async function aceMusicRoute(req, res, parts) {
   try {
     if (parts.length === 1 && parts[0] === 'status' && req.method === 'GET') return json(res, 200, await aceMusicStatus());
     if (parts.length === 1 && parts[0] === 'start' && req.method === 'POST') return json(res, 200, await startAceMusic());
+    if (parts.length === 1 && parts[0] === 'prepare' && req.method === 'POST') return json(res, 200, await hintAceWarmup());
     if (parts.length === 1 && parts[0] === 'stop' && req.method === 'POST') return json(res, 200, await stopAceMusic());
     if (parts.length === 1 && parts[0] === 'folder' && req.method === 'PUT') {
       const body = await readJson(req);

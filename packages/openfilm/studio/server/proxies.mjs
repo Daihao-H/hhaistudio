@@ -14,12 +14,13 @@
  * Only the preview plays them (pages.mjs swaps a file for its proxy): the film's sound is mixed from the original, and
  * an export or a render reads the originals. Nothing in film.html changes.
  */
+import { ffmpegPrograms } from '../../src/ffmpeg-bin.mjs';
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, renameSync, rmSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { clipKind } from '../../src/film-doc.mjs';
-import { colorTagsOf, encoders, h264ColorTags, hardwareEncoder, hardwareOptions, onTheChip } from '../../src/encoders.mjs';
+import { colorTagsOf, encoders, encodingProgram, h264ColorTags, hardwareEncoder, hardwareOptions, onTheChip } from '../../src/encoders.mjs';
 import { decodedAnywhere } from '../../src/seekable.mjs';
 import { allocation, inferenceGate } from '../../src/inference-gate.mjs';
 import { performanceReport } from './performance.mjs';
@@ -278,7 +279,7 @@ async function make(abs, out, size, fps, seconds, progress, encoder, decoding, s
     ? [...(direct ? [] : ['-pix_fmt', 'nv12']), ...hardwareOptions(encoder, Math.max(2e6, size.w * size.h * fps * 0.1), { gop }), ...h264ColorTags(await colorTagsOf(abs))]
     : ['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '23', '-g', String(gop), '-keyint_min', String(gop), '-pix_fmt', 'yuv420p'];
   return new Promise((done, fail) => {
-    const proc = spawn('ffmpeg', ['-hide_banner', '-nostdin', '-loglevel', 'error', '-y', ...decoding, '-i', abs,
+    const proc = spawn(encodingProgram(codec,ffmpegPrograms().ffmpeg), ['-hide_banner', '-nostdin', '-loglevel', 'error', '-y', ...decoding, '-i', abs,
       '-map', '0:v:0', '-an', '-sn', '-dn', '-fps_mode', 'passthrough', ...(direct ? [] : ['-vf', `scale=${size.w}:${size.h}`]), ...codec,
       '-movflags', '+faststart', '-progress', 'pipe:1', '-nostats', part], { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, signal });
     let err = '';

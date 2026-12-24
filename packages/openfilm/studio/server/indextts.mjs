@@ -23,6 +23,7 @@ import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { HttpError, json, readJson } from './http.mjs';
 import { readPrefs, writePrefs } from './prefs.mjs';
+import { rootsForKind, walkFolders } from './discover.mjs';
 import { studioHome } from './projects.mjs';
 import { detectService, indexttsManifest } from './service-manifests.mjs';
 import { LocalError, explain } from '../../src/local-errors.mjs';
@@ -47,7 +48,7 @@ const own = /** @type {{ pid: number | null, child: import('node:child_process')
 /** Whether a path is an IndexTTS folder: its server script and the launcher. The pack's own manifest names the same
  *  two files (`BUILD_INFO.json`); a launchable folder still needs both, so a manifest never lowers that bar.
  *  @param {string} folder */
-function hasIndextts(folder) {
+export function hasIndextts(folder) {
   const file = (/** @type {string} */ p) => { try { return statSync(p).isFile(); } catch { return false; } };
   const manifest = indexttsManifest(folder);
   return detectService(folder) === 'indextts2'
@@ -60,32 +61,16 @@ function hasIndextts(folder) {
  *  @returns {string[]} */
 function indexttsCandidates() {
   const prefs = readPrefs();
-  const tts = prefs.modelFoldersByKind?.tts;
   /** Three levels from a model root (`F:\HHMXK` -> `HHMX` -> `TTS` -> `IndexTTS2.0_v4`), one from the home folder. */
   /** @type {{ root: string, depth: number }[]} */
   const roots = [
-    ...(tts?.root ? [{ root: tts.root, depth: 3 }] : []),
-    ...(tts?.folders ?? []).map((root) => ({ root, depth: 3 })),
-    ...(prefs.modelRoot ? [{ root: prefs.modelRoot, depth: 3 }] : []),
+    ...rootsForKind(prefs, 'tts', 3),
     { root: dirname(LEGACY_FOLDER), depth: 2 },
     { root: dirname(dirname(LEGACY_FOLDER)), depth: 3 },
     { root: homedir(), depth: 1 },
   ];
-  /** Folders never worth opening while looking: big trees and system folders. */
-  const SKIP = /^(node_modules|\.git|AppData|Windows|Program Files( \(x86\))?|\$Recycle\.Bin|System Volume Information)$/i;
-  /** @type {string[]} */
-  const out = [];
-  /** @param {string} dir @param {number} left how many levels below `dir` still to look */
-  const walk = (dir, left) => {
-    out.push(dir);
-    if (left <= 0) return;
-    /** @type {string[]} */
-    let children = [];
-    try { children = readdirSync(dir, { withFileTypes: true }).filter((one) => one.isDirectory() && !SKIP.test(one.name)).map((one) => join(dir, one.name)); } catch { return; }
-    for (const child of children) walk(child, left - 1);
-  };
-  for (const { root, depth } of roots) walk(root, depth);
-  return out;
+  /* 6000 folders is far more than a model root has; it is there so one bad root cannot hang the settings page */
+  return walkFolders({ roots, maxDepth: 3, maxDirs: 6000 }).dirs;
 }
 
 /** The folder IndexTTS is in as configured, else the first place it is actually found. @returns {string} */
@@ -170,15 +155,10 @@ const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
  * @returns {Promise<{ up: boolean, loaded: boolean }>}
  */
 async function live(timeoutMs = STATUS_TIMEOUT_MS) {
-  try {
-    const res = await fetch(`${indexttsBase()}/api/v1/health`, { signal: AbortSignal.timeout(timeoutMs), headers: { accept: 'application/json' } });
-    if (!res.ok) return { up: false, loaded: false };
-    const said = /** @type {{ model_loaded?: unknown }} */ (await res.json().catch(() => ({})));
-    return { up: true, loaded: said?.model_loaded !== false };
-  } catch {
-    return { up: false, loaded: false };
-  }
+  return probeIndexTts(indexttsBase(), timeoutMs);
 }
+
+import { probeIndexTts } from '../../src/indextts-health.mjs';
 
 import { portOpen } from './local-service-port.mjs';
 

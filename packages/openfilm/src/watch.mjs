@@ -1,6 +1,7 @@
 // openfilm look --full: a rendered film watched frame by frame, for what a look at a dozen frames misses. White
 // flashes, frames unlike those on both sides, stretches where the picture stands still, and near-black frames, each
 // with its time. One decode by ffmpeg at the film's rate, the picture at two small sizes, gray, in one stream.
+import { ffmpegPrograms } from './ffmpeg-bin.mjs';
 import { spawn } from 'node:child_process';
 
 /** The thresholds, in 8-bit luma (0–255): the mean over the picture, or the mean change of its pixels. */
@@ -70,7 +71,7 @@ export async function watch(file, { fps, from = 0, length, decode = [], alpha = 
 /** ffmpeg's stdout read in frames of `size`. @param {string[]} argv @param {number} size @param {(frame: Buffer) => void} take */
 function frames(argv, size, take) {
   return new Promise((done, fail) => {
-    const p = spawn('ffmpeg', argv, { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+    const p = spawn(ffmpegPrograms().ffmpeg, argv, { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
     let err = '';
     p.stderr.on('data', (d) => { err += d; });
     let rest = Buffer.alloc(0);

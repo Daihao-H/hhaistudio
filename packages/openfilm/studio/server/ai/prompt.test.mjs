@@ -247,18 +247,49 @@ test('设置页的 ComfyUI 两栏（地址与模型名）存进来，服务端�
   assert.deepEqual(got.body.optimize, { provider: COMFY_ID, baseUrl: 'http://127.0.0.1:8188/v1', modelId: 'Qwen3-8B' });
 });
 
-test('ComfyUI 那一档只选了后端、或者只填了一栏：照实说缺的是哪一样，一次也不去问', async () => {
+test('ComfyUI 那一档没有填地址与模型名：用随库的本机千问顶上，本机也没有才如实说资产没找到', async () => {
   const { calls, fetchImpl } = spy();
-  const ask = (optimize) => call({ prefs: prefsOf({ promptAssistant: { optimize } }), keys: keysOf(''), fetchImpl, providers: [] }, 'POST', 'prompt/optimize', { text: 'a cat', media: 'image' });
-  /* 只选了后端（两栏都空，页面存的是裸 id）：缺地址与模型名 */
-  const bare = await ask(COMFY_ID);
-  assert.equal(bare.status, 400);
-  assert.equal(bare.error?.extra?.code, 'no-local-address');
-  /* 只填了地址：存着的那一栏读得出来，缺的是模型名 */
-  const half = await ask(comfySlotValue({ baseUrl: 'http://127.0.0.1:8188/v1', modelId: '' }));
+  const ask = (optimize, localChat) => call({ prefs: prefsOf({ promptAssistant: { optimize } }), keys: keysOf(''), fetchImpl, providers: [], localChat }, 'POST', 'prompt/optimize', { text: 'a cat', media: 'image' });
+  /* 只选了后端（两栏都空，页面存的是裸 id）：落到本机千问，本机有资产就照常回答 */
+  const bare = await ask(COMFY_ID, async () => ({ ok: true, text: '一只橘猫坐在窗台上，午后侧光', reason: '' }));
+  assert.equal(bare.status, 200);
+  assert.equal(bare.body.text, '一只橘猫坐在窗台上，午后侧光');
+  assert.match(String(bare.body.via), /^local-qwen\//, 'via 说的是本机千问，不是 ComfyUI');
+  assert.equal(calls.length, 0, '本机千问不走 HTTP 表，不该有这个服务的请求');
+  /* 本机千问也没有资产：如实说没装，不说成「没配模型」或「没答出来」 */
+  const none = await ask(COMFY_ID, async () => ({ ok: false, text: '', reason: 'not-installed' }));
+  assert.equal(none.status, 400);
+  assert.equal(none.error?.extra?.code, 'model-not-installed');
+  /* 只填了地址：那一栏是完整的 ComfyUI 配置，缺的是模型名 —— 照实说，别偷偷换成本机 */
+  const half = await ask(comfySlotValue({ baseUrl: 'http://127.0.0.1:8188/v1', modelId: '' }), async () => ({ ok: true, text: 'x', reason: '' }));
   assert.equal(half.status, 400);
   assert.equal(half.error?.extra?.code, 'no-prompt-model');
   assert.equal(calls.length, 0, '没有配全，就一次也不该去问服务');
+});
+
+test('设置里选「本机千问」：不问任何 HTTP 服务，资产缺失说 model-not-installed', async () => {
+  const { calls, fetchImpl } = spy();
+  const ask = (localChat) => call({ prefs: prefsOf({ promptAssistant: { optimize: 'local-qwen' } }), keys: keysOf(''), fetchImpl, providers: [], localChat }, 'POST', 'prompt/optimize', { text: '雨夜街头', media: 'image' });
+  const done = await ask(async () => ({ ok: true, text: '雨夜霓虹街头，撑伞人穿深蓝风衣', reason: '' }));
+  assert.equal(done.status, 200);
+  assert.equal(done.body.via, 'local-qwen/qwen3-1.7b');
+  assert.equal(calls.length, 0);
+  const broken = await ask(async () => ({ ok: false, text: '', reason: 'start-failed', detail: 'model did not start' }));
+  assert.equal(broken.status, 502);
+  assert.equal(broken.error?.extra?.code, 'provider-failed');
+});
+
+test('本机千问没有视觉投影器：看图反推照实拒绝，不发图', async () => {
+  const { calls, fetchImpl } = spy();
+  const deps = {
+    prefs: prefsOf({ promptAssistant: { optimize: 'local-qwen', vision: 'local-qwen' } }),
+    keys: keysOf(''), fetchImpl, providers: [], localChat: async () => ({ ok: true, text: 'x', reason: '' }),
+    currentProject: async () => ({ path: process.cwd() }),
+  };
+  const done = await call(deps, 'POST', 'prompt/reverse', { refs: ['a.png'], media: 'image' });
+  assert.equal(done.status, 400);
+  assert.equal(done.error?.extra?.code, 'no-vision-model');
+  assert.equal(calls.length, 0);
 });
 
 /* 下面三条钉的是「页面那边存的就是一个 id」这件事：服务端要把它读成真的能用的那一组。 */

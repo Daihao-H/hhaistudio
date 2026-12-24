@@ -13,7 +13,7 @@
  * whose name is pointed at this machine (DNS rebinding) gets nothing, not even /api/health.
  */
 import { randomBytes, timingSafeEqual } from 'node:crypto';
-import { createReadStream, existsSync, mkdirSync, openSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { createReadStream, existsSync, mkdirSync, openSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync, appendFileSync } from 'node:fs';
 import { basename, dirname, extname, isAbsolute, join, normalize, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createServer } from 'node:http';
@@ -68,7 +68,9 @@ import { breezeRoute, dispose as disposeBreeze } from './breeze.mjs';
 import { indexttsRoute, dispose as disposeIndextts } from './indextts.mjs';
 import { aceMusicRoute, aceMusicHealth, releaseAceLease, dispose as disposeAceMusic } from './ace-music.mjs';
 import { setAceMusicProbe } from '../../src/local-engines.mjs';
-import { mossRoute, videoRoute, dispose as disposeMoss, generateImage, generateVideo, mossFound, mossReadyNow, videoReadyNow, mossRun, releaseIdleVram } from './moss.mjs';
+import { mossRoute, videoRoute, dispose as disposeMoss, generateImage, generateVideo, mossFound, mossReadyNow, videoReadyNow, mossRun, releaseIdleVram, startMoss } from './moss.mjs';
+import { engineScanRoute } from './engine-scan.mjs';
+import { stopTelaRenders, telaRoute } from './tela.mjs';
 import { bindEngineLease, disposeEngineLease } from './gpu-lease.mjs';
 import { model3dRoute } from './model3d.mjs';
 import { effectiveProxyHeight, performanceReport, performanceRoute } from './performance.mjs';
@@ -159,15 +161,28 @@ export function thisComputer() {
  * a project folder (its agent between turns) let go of it, before the folder is renamed. `desktopFiles`: where the desktop
  * app's installers are (product.json `desktop.updates`): empty in a build from source, and then the Desktop button has
  * nothing to offer. Resolves once both servers listen.
- * @param {{ port?: number, key?: string, openBrowser?: (url: string) => void, advertise?: boolean, onQuit?: () => void, stays?: boolean, editorDir?: string, working?: () => string[], askAgent?: import('./get.mjs').AskAgent, release?: (path: string) => Promise<void>, desktopFiles?: string }} [options]
+ * @param {{ port?: number, key?: string, openBrowser?: (url: string) => void, advertise?: boolean, onQuit?: () => void, stays?: boolean, editorDir?: string, working?: () => string[], askAgent?: import('./get.mjs').AskAgent, release?: (path: string) => Promise<void>, desktopFiles?: string, projectFiles?: { seed:(root:string)=>Promise<unknown>, freshCopy:(root:string)=>Promise<boolean> }, checkpoint?: (root:string)=>void }} [options]
  */
-export async function startStudio({ port = 4748, key, openBrowser = systemBrowser, advertise = false, onQuit, stays = false, editorDir = process.env.OPENFILM_TEST_EDITOR_DIR || EDITOR_DIR, working = () => [], askAgent, release, desktopFiles = DESKTOP_FILES } = {}) {
+export async function startStudio({ port = 4748, key, openBrowser = systemBrowser, advertise = false, onQuit, stays = false, editorDir = process.env.OPENFILM_TEST_EDITOR_DIR || EDITOR_DIR, working = () => [], askAgent, release, projectFiles, checkpoint, desktopFiles = DESKTOP_FILES } = {}) {
+  /** @param {Awaited<ReturnType<typeof createProject>>} project */
+  async function seedProject(project) {
+    if (!projectFiles || project.warning) return project;
+    try {
+      await projectFiles.seed(project.path);
+      return project;
+    } catch (error) {
+      console.error('Project.hgc', error);
+      return { ...project, warning: { reason:'hgc', message:'工程文件夹已保留，但 Project.hgc 首次保存失败。请检查磁盘空间和写入权限，再手动保存工程。' } };
+    }
+  }
   void refreshCommunity();
   /* 一张卡只租给一个引擎（T1/T2，gpu-lease.mjs）：出图/视频在 ComfyUI 那边，出歌在 ACE 那边。
      'always' 时一次生成做完就卸载，另一侧不必等它腾显存；'idle' 按 mossIdleReleaseMs 空闲再卸；'never' 一直留着。 */
   bindEngineLease({
     unloadComfy: () => releaseIdleVram(),
     unloadAce: releaseAceLease,
+    /* Tela 不常驻：这里收的是「取消之后没跟着退」的残留进程，正常情况是空操作 */
+    unloadTela: () => stopTelaRenders(),
     mode: () => readPrefs().releaseAfterJob,
     idleMs: () => readPrefs().mossIdleReleaseMs,
     log: (line) => console.log(line),
@@ -178,7 +193,13 @@ export async function startStudio({ port = 4748, key, openBrowser = systemBrowse
   const cookieKey = (/** @type {Req} */ req) => (sameKey(cookie(req, COOKIE)) ? cookie(req, COOKIE) : cookie(req, FRAMED));
   key ??= advertise ? studioKey() : randomBytes(24).toString('hex');
   /* every change of an open project's folder: a version once it rests, when the person asked for that */
-  const watchers = createWatchers({ onChange: (root, e) => { if (e.type === 'film' || e.type === 'files') autoVersions.changed(root); } });
+  const watchers = createWatchers({
+    onChange(root,e) {
+      if (e.type === 'film' || e.type === 'files') autoVersions.changed(root);
+      if (e.type === 'film') checkpoint?.(root);
+    },
+    onDetach: checkpoint,
+  });
   /** questions about spending for the person, in the pages showing a project (see get.mjs) */
   const asks = createAsks({ emit: (root, event) => watchers.emit(root, event), roots: watchers.roots });
   /** the AI page's runs (ai/index.mjs): a token to confirm with, the tasks it made, and what the engines tell of them */
@@ -223,25 +244,67 @@ export async function startStudio({ port = 4748, key, openBrowser = systemBrowse
     save: async (root, kind) => { if (await saveVersion(root, { kind })) historyChanged(root); },
   });
   autoVersions.start();
-  /* the person's own folders of sounds walked once as Studio opens, in the background: what they added since last time is
-     in the list without their asking, and each folder whose own mtime has not moved is skipped (sfx-library.mjs) */
-  setImmediate(() => {
-    try { sfxLibraryStart() } catch (e) { console.error('[sfx-library] startup walk failed', e) }
-  });
-  /* imports a run that was killed left half-written (files.mjs sweepImports): swept once as Studio opens, in the
-     background — a leftover `.importing` folder can be tens of gigabytes the pane never shows. One project at a time,
-     a turn of the event loop between them: walking every project's folders at once held the pages' first requests */
-  setImmediate(() => {
-    void listProjects()
-      .then(async (projects) => {
-        for (const project of projects) {
-          if (project.missing) continue;
-          await sweepImports(project.path).catch(() => []);
-          await new Promise((done) => setTimeout(done, 0));
-        }
-      })
-      .catch(() => {});
-  });
+  /*
+   * 启动后台活儿：音频库遍历 + 半截导入清扫。
+   *
+   * **要等首屏出来之后再跑。** 2026-12-24 实测：装好 1.1.26 第一次启动，窗口一直是黑的，studio.log 只有一句
+   * `page: could not prepare replacement (Page loading timed out)`。原因是这两件活儿一起在启动的同一个事件循环里
+   * 起步，而音频库遍历要走进 `Z:\MX` 这种网络共享盘（一次几十秒到几分钟），`/open` 那个 302 和首页静态文件
+   * 就排在它们后面 —— 15 秒的页面装载窗口过完了，页面还是没拿到。所以：页面连上（或最多等到 90 秒）之后才开工。
+   */
+  let bootJobsStarted = false;
+  const startBootJobs = () => {
+    if (bootJobsStarted) return;
+    bootJobsStarted = true;
+    setTimeout(() => {
+      /* the person's own folders of sounds walked once as Studio opens, in the background: what they added since last
+         time is in the list without their asking, each folder whose own mtime has not moved is skipped (sfx-library.mjs) */
+      setImmediate(() => {
+        try { sfxLibraryStart() } catch (e) { console.error('[sfx-library] startup walk failed', e) }
+      });
+      /* imports a run that was killed left half-written (files.mjs sweepImports): swept once as Studio opens, in the
+         background — a leftover `.importing` folder can be tens of gigabytes the pane never shows. One project at a
+         time, a turn of the event loop between them */
+      setImmediate(() => {
+        void listProjects()
+          .then(async (projects) => {
+            for (const project of projects) {
+              if (project.missing) continue;
+              await sweepImports(project.path).catch(() => []);
+              await new Promise((done) => setTimeout(done, 0));
+            }
+          })
+          .catch(() => {});
+      });
+    }, 1_500);
+  };
+  setTimeout(startBootJobs, 90_000).unref?.();
+  /**
+   * 预热本机生成服务：ComfyUI 冷启实测要 167 秒（Python + 显卡库 + 权重，见 moss.mjs），
+   * 这几分钟最好发生在「人还在看项目列表」的时候，而不是点下「生成」之后干等。
+   *
+   * **不挂在 startBootJobs 里**：那条路要等页面连上（或 90 秒兜底）才开始，而拉 ComfyUI 只是 spawn 一个子进程，
+   * 几乎不占事件循环，早拉没有任何代价。2026-12-24 实测：挂在 boot jobs 里时应用起来 270 秒都没见 8188，
+   * 拆出来单独在服务起来 2 秒后跑，才稳定生效。
+   * 设置里关掉常驻（mossKeepWarm=false）或显式 mossWarmOnLaunch=false 时不预热。
+   */
+  const warmEngines = () => {
+    try {
+      const prefs = readPrefs();
+      if (prefs.mossWarmOnLaunch === false || prefs.mossKeepWarm === false) return;
+      if (!mossFound()) return;
+      /* 权重还没凑齐时也照样把运行时拉起来：下一步多半是「去下载权重」，那 167 秒的 Python 冷启
+         最好也发生在这段时间里，下载完点生成就能直接用。 */
+      void startMoss().catch((error) => {
+        if (/权重/.test(String(error?.message ?? ''))) return startMoss({ needImageWeights: false });
+        throw error;
+      }).then(
+        (result) => console.log(`[moss] warmed at launch (ready=${result?.ready === true})`),
+        (error) => console.log(`[moss] warm at launch skipped: ${error?.message ?? error}`),
+      );
+    } catch (e) { console.error('[moss] warm at launch failed', e) }
+  };
+  setTimeout(warmEngines, 2_000).unref?.();
   /** how many editor pages have connected since Studio started: whether one opened an address `/open` gave out */
   let pagesConnected = 0;
   /** @type {(event: unknown) => void} */
@@ -278,6 +341,8 @@ export async function startStudio({ port = 4748, key, openBrowser = systemBrowse
     editorPages.set(send, page);
     pagesConnected += 1;
     pageCame();
+    /* 首屏连上了：这个时候才让音频库遍历、半截导入清扫去碰盘（理由见上面 startBootJobs） */
+    startBootJobs();
     return () => { editorPages.delete(send); };
   };
   /** @param {Awaited<ReturnType<typeof projectById>>} project @param {(event: any) => void} send */
@@ -460,6 +525,11 @@ export async function startStudio({ port = 4748, key, openBrowser = systemBrowse
     if (parts[0] === 'ace-music') return aceMusicRoute(req, res, parts.slice(1));
     /* MOSS-Image's ComfyUI beside Studio (moss.mjs): its state, started and stopped, a picture made */
     if (parts[0] === 'local-image') return mossRoute(req, res, parts.slice(1));
+    /* Tela's H3 renderer beside Studio (tela.mjs): installed or not, its folder, doctor. No start/stop —
+       one process per render, so the only state worth showing is "能出片 or 缺什么". */
+    if (parts[0] === 'local-tela') return telaRoute(req, res, parts.slice(1));
+    /* 这台电脑上引擎装在哪个文件夹（engine-scan.mjs）：四个引擎共用一次扫描，只读，不改 prefs */
+    if (parts[0] === 'local-engines' && parts[1] === 'scan') return engineScanRoute(req, res);
     /* Sulphur-3 H3 视频：复用 MOSS 的同一个 ComfyUI 实例（studio/server/moss.mjs 的 videoRoute） */
     if (parts[0] === 'local-video') return videoRoute(req, res, parts.slice(1));
     /* 这台电脑的 GPU/内存/CPU 与自动性能档位（performance.mjs）：设置页与本地引擎共用 */
@@ -814,7 +884,7 @@ export async function startStudio({ port = 4748, key, openBrowser = systemBrowse
         if (body.subtitleStyle && typeof body.subtitleStyle === 'object') {
           await writeSubtitleStyle(project.path, body.subtitleStyle).catch(() => { /* the film still opens, in the default look */ });
         }
-        return json(res, 200, { project });
+        return json(res, 200, { project: await seedProject(project) });
       }
     }
     /* a film from GitHub (fetch-repo.mjs): POST { url } `projects/fetch` starts it → { job }; GET `projects/fetch/:id`
@@ -853,7 +923,8 @@ export async function startStudio({ port = 4748, key, openBrowser = systemBrowse
     }
     if (parts.length === 3 && parts[2] === 'duplicate' && req.method === 'POST') {
       const { name } = /** @type {{ name?: string }} */ (await readJson(req));
-      return json(res, 200, { project: await duplicateProject(parts[1], name) });
+      const copy = await duplicateProject(parts[1], name, projectFiles?.freshCopy);
+      return json(res, 200, { project: await seedProject(copy) });
     }
     const project = await projectById(parts[1]);
     const rest = parts.slice(2).join('/');
@@ -882,6 +953,12 @@ export async function startStudio({ port = 4748, key, openBrowser = systemBrowse
     const filmOptional = (!rest && req.method === 'GET') || rest === 'opened' || parts[2] === 'history';
     if (!(!rest && req.method === 'DELETE')) {
       requireProject({ film: !filmOptional });
+    }
+    if (checkpoint && req.method !== 'GET' && /^(?:markers|mix|multicam|settings|subtitles|canvas|canvases|canvas-write)(?:\/|$)/.test(rest)) {
+      const root = project.path;
+      res.once('finish', () => {
+        if (res.statusCode >= 200 && res.statusCode < 300) checkpoint(root);
+      });
     }
     /* ── subtitles: the film's lines, the person's subtitle style, translation (see captions.mjs) ── */
     if (await captionRoutes(req, res, project.path, rest, { translate: (root) => subtitleTranslator(root, { askAgent }), transcribe: await subtitleTranscriber() })) return;
@@ -1057,7 +1134,7 @@ export async function startStudio({ port = 4748, key, openBrowser = systemBrowse
         const { commit: target, name } = /** @type {{ commit?: string, name?: string }} */ (await readJson(req));
         const copy = await createProject(String(name ?? '').trim() || `${project.name} copy`);
         const { missing } = await copyVersion(project.path, String(target ?? ''), copy.path, { onProgress: onProgress('copy') });
-        return json(res, 200, { project: copy, missing });
+        return json(res, 200, { project: await seedProject(copy), missing });
       }
       throw new HttpError(404, 'no such history action');
     }
@@ -1337,6 +1414,9 @@ export async function startStudio({ port = 4748, key, openBrowser = systemBrowse
         exportRoots.set(project.id, project.path);
         const body = /** @type {any} */ (await readJson(req));
         if (typeof body?.retryId === 'string') return json(res,200,{export:exports.retry(project,body.retryId)});
+        if (typeof body?.pauseWaiting === 'boolean') return json(res,200,{exports:exports.holdQueue(project,body.pauseWaiting)});
+        if (typeof body?.pauseRender === 'string') return json(res,200,{exports:exports.pauseRender(project,body.pauseRender)});
+        if (Array.isArray(body?.retryInterrupted)) return json(res,200,{exports:exports.retryInterrupted(project,body.retryInterrupted)});
         const blur = (await readProjectSettings(project.path)).motionBlur;
         const withSampling = (/** @type {any} */ ask) => blur?.enabled && ask?.kind === 'video' && !ask.clip && ask.samples === undefined
           ? { ...ask, samples: blur.samples, shutter: ask.shutter ?? blur.shutter }

@@ -1,12 +1,13 @@
 /**
- * How the inspector's number fields move: a sideways drag of the mark, a wheel turn, the + / − buttons.
+ * How the inspector's number fields move: a drag on the number (sideways or up and down), a wheel turn, the + / −
+ * buttons, ↑↓, and — with Alt — a press that puts the value back to its default.
  *
- * Two of the three are gated, so that passing over a field cannot change a film by accident:
- * a drag moves a value only while Alt is held (a plain press is the browser's: focus, caret, selecting text), and the
- * wheel only over a field that has the keyboard focus (an unfocused field leaves the panel's scrolling alone).
- * ↑↓ and the buttons have no gate — they only work on a field already in hand.
+ * The wheel only turns over a field that has the keyboard focus (an unfocused field leaves the panel's scrolling
+ * alone). ↑↓ and the buttons only work on a field already in hand. A left drag needs no modifier since 2026-12-23:
+ * it used to need Alt, which made the number look read-only whenever the person forgot the key.
  *
- * The step is the field's own; Shift is ten times coarser — the same rule as the arrow keys.
+ * The step is the field's own; Shift is ten times coarser — the same rule as the arrow keys. Alt is ten times finer,
+ * so a coarse field can still be nudged by one.
  */
 
 const PX_PER_STEP = 6;
@@ -30,12 +31,37 @@ export function scrubFromDrag(
 }
 
 /**
- * Whether a press on a field's mark begins a sideways drag: only the left button with Alt held. Without it the press
- * is left to the browser — the field takes the focus and selects what is in it, and a drag selects text as usual.
+ * A drag's travel, as the steps it means: right and up raise the value, left and down lower it. Either axis alone is
+ * enough (the person asked for 上下左右 both), and one diagonal move does not count twice.
  */
-export function pressDrags(e: { button: number; altKey: boolean }): boolean {
-  return e.button === 0 && e.altKey;
+export function dragTravel(dx: number, dy: number): number {
+  return dx - dy;
 }
+
+/** The same, straight to a value: `scrubFromDrag` on the travel of a two-axis drag. */
+export function scrubFromMove(
+  start: number,
+  dx: number,
+  dy: number,
+  step: number,
+  mods?: { shift?: boolean; alt?: boolean },
+): number {
+  return scrubFromDrag(start, dragTravel(dx, dy), step, mods);
+}
+
+/**
+ * Whether a press on a field begins a drag: the left button, with or without Alt. Alt no longer gates the drag — it
+ * only makes it finer while the press travels, and puts the default back when the press ends without travelling.
+ */
+export function pressDrags(e: { button: number; altKey?: boolean }): boolean {
+  return e.button === 0;
+}
+
+/** Whether a press that ended without travelling is the Alt-shortcut for "back to the default it started with". */
+export function pressResets(e: { altKey?: boolean }): boolean {
+  return Boolean(e.altKey);
+}
+
 
 /** A wheel event's travel in pixels, however the platform counted it (a line is 16px, a page 400px). */
 export function wheelPixels(e: { deltaY: number; deltaMode?: number }): number {

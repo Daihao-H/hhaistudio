@@ -1,4 +1,5 @@
 import { test } from 'node:test';
+import { statSync, readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, renameSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
@@ -209,4 +210,34 @@ test('a held file is tried again until it is let go or the wait ends; any other 
   tries = 0;
   await assert.rejects(removeLetGo('x', {}, { rm: () => { tries++; throw held('EISDIR'); } }), { code: 'EISDIR' });
   assert.equal(tries, 1);
+});
+test('unchanged dependencies keep the manifest intact, new files are recorded before a chunk is reusable',async()=>{
+  const dir=scratch(), out=join(dir,'long.mp4');
+  const store=chunkStore(dir,out,'.mp4');
+  const file=join(store.folder,'resume.json');
+  try {
+    await store.start(settingsOf({fps:30}));
+    const used=new Map();
+    const finish=i=>{
+      const chunk={a:i,b:i+1};
+      writeFileSync(store.drawing(chunk),'frames');
+      store.finished(chunk,used);
+    };
+    const asset=join(dir,'frame.png');
+    writeFileSync(asset,'a');
+    used.set(asset,signature(asset));
+    finish(0);
+    const fixed=new Date('2020-01-01T00:00:00Z');
+    utimesSync(file,fixed,fixed);
+    for(let i=1;i<100;i++) finish(i);
+    assert.equal(statSync(file).mtimeMs,fixed.getTime());
+    const other=join(dir,'other.png');
+    writeFileSync(other,'b');
+    used.set(other,signature(other));
+    finish(100);
+    assert.deepEqual(JSON.parse(readFileSync(file,'utf8')).files,Object.fromEntries(used));
+  } finally {
+    store.close(true);
+    rmSync(dir,{recursive:true,force:true});
+  }
 });

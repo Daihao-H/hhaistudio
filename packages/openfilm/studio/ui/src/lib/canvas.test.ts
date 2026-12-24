@@ -240,3 +240,22 @@ test('a Seed Audio node reads and writes back as it was, its sound among its ver
   /* a board from before this kind: nothing of it is read as Seed Audio */
   assert.deepEqual(readCanvasDoc({ nodes: [{ id: 'm', x: 0, y: 0, make: 'video', prompt: 'a push' }], edges: [] }).nodes[0]?.make, 'video');
 });
+
+test('a job node (upscale, 3D model) reads back as it was, its own settings and what it made', () => {
+  const raw = {
+    nodes: [
+      { id: 'u', x: 0, y: 0, w: 350, h: 350, tool: 'upscale', toolOpts: { engine: 'relayvsr', scale: 4 }, versions: ['assets/up-2x.png', 'assets/up-4x.png'], path: 'assets/up-4x.png', made: 'assets/dawn.png' },
+      /* a mesh is not a project file: it is the task it came from and the file in it */
+      { id: 'm', x: 400, y: 0, tool: 'model3d', toolOpts: { faces: 30000, texture: true }, asset: { taskId: 't1', file: 'mesh.glb', kind: 'glb' } },
+    ],
+    edges: [],
+  };
+  const read = readCanvasDoc(raw);
+  assert.deepEqual(read.nodes, raw.nodes, 'every field of a job node is kept');
+  /* read again from what it says: a board kept and opened again is the same board */
+  assert.equal(canvasKey(readCanvasDoc(JSON.parse(canvasKey(read)))), canvasKey(read));
+  /* values the endpoints do not take are dropped, not carried into a request */
+  assert.deepEqual(readCanvasDoc({ nodes: [{ id: 'x', x: 0, y: 0, tool: 'upscale', toolOpts: { engine: 'other', scale: 3 } }] }).nodes[0], { id: 'x', x: 0, y: 0, tool: 'upscale' });
+  /* a job that is not one of the two is not a node */
+  assert.deepEqual(readCanvasDoc({ nodes: [{ id: 'y', x: 0, y: 0, tool: 'paint' }], edges: [] }).nodes, []);
+});

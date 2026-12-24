@@ -290,12 +290,15 @@ export function aiSeedsOf(batch: { size: number; seed: number; seedStep: number 
  * Why a prompt assistant call did not come back (方案一 组 E): the server answers with a code, and the page
  * says **that** — 没有配模型、没有密钥、连不上，都不是一句「没答出来」盖过去的。
  */
-export function aiAssistantError(why: unknown): 'not-connected' | 'no-model' | 'no-key' | 'failed' {
+export function aiAssistantError(why: unknown): 'not-connected' | 'no-model' | 'no-key' | 'no-assets' | 'no-vision' | 'failed' {
   const status = (why as { status?: unknown } | null | undefined)?.status;
   const code = (why as { body?: { code?: unknown } } | null | undefined)?.body?.code;
   if (status === 404 || status === 501) return 'not-connected';
   if (code === 'no-prompt-model') return 'no-model';
   if (code === 'no-key') return 'no-key';
+  /* 本机千问那一档（随 MX 库）：资产没扫到，或它的语言模型做不了看图 */
+  if (code === 'model-not-installed') return 'no-assets';
+  if (code === 'no-vision-model') return 'no-vision';
   return 'failed';
 }
 

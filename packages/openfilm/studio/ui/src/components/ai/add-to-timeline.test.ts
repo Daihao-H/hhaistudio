@@ -1,7 +1,9 @@
 /**
- * 「加入时间线」: the five sound entries and the strip of image/video results each carry one button, the button is the
- * only thing that asks for the insertion (nothing is put on the timeline by itself), the page stays where it is, and a
- * result with no file — or one whose file was deleted — is not offered.
+ * 「加入时间线」: 配音、音乐、音效、Seed Audio 的结果卡片各带一枚按钮，按钮是唯一发起插入的东西（不会自己往时间线
+ * 上放），没有文件——或文件已被删掉——的不给按。
+ *
+ * The AI page and its own sound section are gone (its sound work is the library's now); the button and the library
+ * panels that draw it are still here, and this is what they are held to.
  *
  * There is no browser here: what is drawn is read as it is written, and the words are read from the five tables.
  */
@@ -17,9 +19,6 @@ import { zhCN } from '../../i18n/zh-CN.ts';
 const read = (name: string) => readFileSync(new URL(`./${name}`, import.meta.url), 'utf8');
 const near = (name: string) => readFileSync(new URL(`../${name}`, import.meta.url), 'utf8');
 
-const page = read('AIPage.tsx');
-const section = read('AudioSection.tsx');
-const strip = read('ResultStrip.tsx');
 const button = read('AddToTimelineButton.tsx');
 const presence = read('media-presence.ts');
 const project = read('../ProjectView.tsx');
@@ -28,58 +27,25 @@ const online = near('library/audio/OnlineMusicPanel.tsx');
 const generate = near('library/sfx/AiGeneratePanel.tsx');
 const seed = near('library/seed-audio/SeedAudioPanel.tsx');
 
-test('one way out: the project hands the page its own insertion, and the page hands it to every entry', () => {
-  /* ProjectView injects one callback, built on `addMedia` — the media pane's "+" — and says it landed with a toast */
-  assert.match(project, /const addAiToTimeline = React\.useCallback\(async \(media: AiTimelineMedia\): Promise<boolean> => \{/);
-  assert.match(project, /const landed = await addMedia\(\{ path, name, dir: '', size: 0, kind, mtimeMs: 0/);
-  assert.match(project, /toast\.show\(t\('ai\.addTimeline\.added'\)\.replace\('\{name\}', name\)\);/);
-  assert.match(project, /onAddToTimeline=\{addAiToTimeline\}/);
-  /* the page keeps the callback and gives it to the sound section and the strip; it writes no insertion of its own */
-  assert.match(page, /onAddToTimeline\?: AiAddToTimeline;/);
-  assert.match(page, /onAddToTimeline=\{onAddToTimeline\}/);
-  assert.match(page, /<ResultStrip[\s\S]{0,400}onAddToTimeline=\{onAddToTimeline\}/);
-  assert.doesNotMatch(page, /api\.edit\(/);
-});
-
-test('the five sound entries each hand their made file to that callback', () => {
-  /* 配音 */
-  assert.match(section, /addToTimeline\('tts'\)/);
-  /* 音乐·生成 and 音乐·在线搜索 */
-  assert.equal((section.match(/addToTimeline\('music'\)/g) ?? []).length, 2);
-  /* 音效 */
-  assert.match(section, /addToTimeline\('sfx'\)/);
-  /* Seed Audio */
-  assert.match(section, /addToTimeline\('seed-audio'\)/);
-  /* every one of them is handed to the panel that draws the result */
-  assert.match(section, /<AudioWorkbench[^>]*onAdd=\{addToTimeline\('tts'\)\}/);
-  assert.match(section, /<OnlineMusicPanel[^>]*onAdd=\{addToTimeline\('music'\)\}/);
-  assert.equal((section.match(/<AiGeneratePanel[^>]*onAdd=\{addToTimeline\('/g) ?? []).length, 2);
-  assert.match(section, /<SeedAudioPanel[^>]*onAdd=\{addToTimeline\('seed-audio'\)\}/);
-});
-
-test('every result card carries the button: the five entries and the image/video strip', () => {
-  /* 配音: the workbench's rows */
+test('the page that used to hand the insertion down is gone, and the button is the library panels’ own', () => {
+  /* the AI page (and its own insertion callback in the project) was taken out: nothing of it is left to wire */
+  assert.doesNotMatch(project, /addAiToTimeline/);
+  assert.doesNotMatch(project, /<AIPage /);
+  /* the library's own panels draw the button; the button does nothing but call what it was handed */
   assert.match(resultList, /<AddToTimelineButton/);
-  /* 音乐·在线搜索 */
-  assert.match(online, /data-ai-add-timeline=""/);
-  /* 音乐·生成 and 音效·生成 (the same panel, opened with either verb) */
   assert.match(generate, /<AddToTimelineButton/);
-  /* Seed Audio */
+  assert.match(button, /onClick=\{\(\) => \{ void onAdd\?\.\(\); \}\}/);
+});
+
+test('every panel that draws its own insertion marks it the same way', () => {
+  assert.match(online, /data-ai-add-timeline=""/);
   assert.match(seed, /data-ai-add-timeline=""/);
-  /* the image and video tabs' results */
-  assert.match(strip, /data-ai-add-timeline=""/);
 });
 
 test('nothing is put on the timeline by itself: the click is the only caller', () => {
-  /* the page only passes the callback down: no effect of its own calls it */
-  assert.doesNotMatch(page, /useEffect\([\s\S]{0,240}onAddToTimeline/);
-  assert.doesNotMatch(strip, /useEffect\([\s\S]{0,240}onAddToTimeline/);
-  /* Seed Audio's automatic backfill is off where the page asks for a click, and the box is not shown there */
-  assert.match(section, /automaticInsert=\{false\}/);
+  /* Seed Audio's automatic backfill is off where the panel asks for a click, and the box is not shown there */
   assert.match(seed, /if \(!automaticInsert\) return false;/);
   assert.match(seed, /\{automaticInsert \? \(/);
-  /* the button itself does nothing but call what it was handed */
-  assert.match(button, /onClick=\{\(\) => \{ void onAdd\?\.\(\); \}\}/);
 });
 
 test('a result with no file, or one whose file is gone, is disabled and says why', () => {
@@ -90,9 +56,7 @@ test('a result with no file, or one whose file is gone, is disabled and says why
   /* whether a file is still there is asked of the project (and of Saved, for a file kept there) */
   assert.match(presence, /await api\.files\(projectId\)/);
   assert.match(presence, /'\/api\/saved\/files\/abs'/);
-  /* the strip and the panels that draw their own buttons say the same */
-  assert.match(strip, /disabled=\{timelineState\.busy \|\| present\[one\.path\] === false\}/);
-  assert.match(strip, /present\[one\.path\] === false \? t\('ai\.addTimeline\.gone'\)/);
+  /* the panels that draw their own buttons say the same */
   assert.match(online, /disabled=\{present\[take\.path\] === false\}/);
   assert.match(seed, /present\[one\.path\] === false \?/);
 });

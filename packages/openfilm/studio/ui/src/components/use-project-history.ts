@@ -36,7 +36,7 @@ export interface ProjectHistory {
   checkout: (commit: string, discard?: boolean) => Promise<HistoryResult<{ commit: string; missing?: string[]; kept?: Kept[] }>>;
   /** film.html missing: only it put back from `commit`, every other file left as it is */
   restoreFilm: (commit: string) => Promise<HistoryResult<{ commit: string }>>;
-  copy: (commit: string, name: string) => Promise<HistoryResult<{ project: { id: string; name: string }; missing?: string[] }>>;
+  copy: (commit: string, name: string) => Promise<HistoryResult<{ project: { id: string; name: string; warning?: {message:string} }; missing?: string[] }>>;
   delete: (commits: string[]) => Promise<boolean>;
   recover: (commits: string[]) => Promise<boolean>;
 }

@@ -101,9 +101,19 @@ function factsOf(src) {
       const m = document.createElement('video');
       m.preload = 'metadata'; m.muted = true;
       const done = (facts) => { m.removeAttribute('src'); m.load(); ok(facts); };
-      m.onloadedmetadata = () => done({ duration: m.duration, w: m.videoWidth, h: m.videoHeight });
+      m.onloadedmetadata = () => {
+        if (Number.isFinite(m.duration) && m.duration > 0) {
+          done({ duration: m.duration, w: m.videoWidth, h: m.videoHeight });
+          return;
+        }
+        /* a WAV whose header names no length (a data chunk of 0 or 0xFFFFFFFF: a streamed or cut-off write) plays
+           with duration Infinity in Chromium; the host's ffprobe or the file's own header says what it is */
+        void hostFacts(href)
+          .then((facts) => facts ?? wavSeconds(href).then((seconds) => (seconds ? { duration: seconds, w: 0, h: 0 } : null)))
+          .then(done);
+      };
       /* a file the browser cannot read (ProRes footage, a codec it has no decoder for): what the host says it is */
-      m.onerror = () => { void hostFacts(href).then(done); };
+      m.onerror = () => { void hostFacts(href).then((facts) => facts ?? wavSeconds(href).then((seconds) => (seconds ? { duration: seconds, w: 0, h: 0 } : null))).then(done); };
       const facts = new URL(href);
       facts.searchParams.set('film-facts', '1');
       m.src = facts.href;
@@ -128,6 +138,54 @@ function hostFacts(href) {
   const of = [...here.slice(same).map(() => '..'), ...there.slice(same)].join('/');
   return fetch(new URL(`__film/media-facts?of=${encodeURIComponent(of)}`, location.href))
     .then((r) => (r.ok ? r.json() : null)).then((f) => (f?.duration > 0 ? { duration: f.duration, w: f.w ?? 0, h: f.h ?? 0 } : null)).catch(() => null);
+}
+
+/**
+ * A WAV's length read from its own header, for a file a browser reports no length for (see factsOf): `fmt ` says how
+ * many bytes a second it spends, `data` where its samples start; a data chunk that names no length takes whatever the
+ * file has left after that point. Null for anything that is not a RIFF/WAVE file, or whose header is not in the first
+ * bytes read.
+ * @param {string} href
+ * @returns {Promise<number | null>}
+ */
+async function wavSeconds(href) {
+  let res;
+  try { res = await fetch(href, { headers: { Range: 'bytes=0-65535' } }); } catch { return null; }
+  if (!res.ok) return null;
+  const buf = new Uint8Array(await res.arrayBuffer());
+  if (buf.length < 12) return null;
+  const view = new DataView(buf.buffer);
+  const tag = (at) => String.fromCharCode(buf[at] ?? 0, buf[at + 1] ?? 0, buf[at + 2] ?? 0, buf[at + 3] ?? 0);
+  if (!(tag(0) === 'RIFF' || tag(0) === 'RF64') || tag(8) !== 'WAVE') return null;
+  let at = 12;
+  let rate = 0;
+  let dataAt = -1;
+  let dataSize = 0;
+  while (at + 8 <= buf.length) {
+    const id = tag(at);
+    const size = view.getUint32(at + 4, true);
+    const body = at + 8;
+    if (id === 'fmt ') {
+      if (body + 16 > buf.length) break;
+      rate = view.getUint32(body + 8, true);
+      if (!rate) rate = view.getUint32(body + 4, true) * view.getUint16(body + 2, true) * (view.getUint16(body + 14, true) / 8);
+    } else if (id === 'data') {
+      /* the samples run to the end of the file, whatever the chunk claims */
+      dataAt = body;
+      dataSize = size;
+      break;
+    }
+    if (size === 0xFFFFFFFF) break;
+    at = body + size + (size & 1);
+  }
+  if (!(rate > 0) || dataAt < 0) return null;
+  const declared = Number((/\/\s*(\d+)\s*$/.exec(res.headers.get('content-range') ?? '') ?? [])[1]);
+  const total = Number.isFinite(declared) ? declared : Number(res.headers.get('content-length') ?? NaN);
+  let bytes = dataSize;
+  if (!(bytes > 0) || bytes === 0xFFFFFFFF || (Number.isFinite(total) && dataAt + bytes > total)) {
+    bytes = Number.isFinite(total) ? total - dataAt : NaN;
+  }
+  return bytes > 0 ? bytes / rate : null;
 }
 
 /**
@@ -1485,6 +1543,18 @@ let progress = 0;
  */
 async function load(row, track, ti, el) {
   const kind = kindOf(row);
+  /* a film that names a file by its own place on the computer (a sound imported from a library and written with the
+     library's path) while the copy it brought into the project's assets/ is what a page can read: the copy is the
+     same recording, and the only one that plays — and whose length can be read (a sound written that way had no
+     length to trim against, and the film would not be ready) */
+  if (/^(?:[a-zA-Z]:[\\/]|\\\\)/.test(row.src)) {
+    const name = row.src.split(/[\\/]/).pop();
+    if (name) {
+      const beside = `assets/${name}`;
+      const res = await fetch(url(beside), { method: 'HEAD' }).catch(() => null);
+      if (res?.ok) row.src = beside;
+    }
+  }
   /* the element's own style as the file wrote it, its place (left, top…) included: place() writes over that */
   const c = { kind, id: row.id, src: row.src, track: ti, el, node: el, touched: new Map(), found: [], drawn: false, shown: false, css: el.getAttribute('style') ?? '',
     /* a rendered page's source and the seconds of it the file holds (film-doc T0): a separate dimension from kind,

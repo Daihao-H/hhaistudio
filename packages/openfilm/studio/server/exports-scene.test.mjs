@@ -51,12 +51,16 @@ const noPaint = (id = 'title') => ({
   attrs: { [GRAPHIC_SCENE_ATTR]: scene([{ at: '#a', style: { color: '#fff' } }]) },
 });
 
+/** An export asked for starts at once (`start` runs the queue), so it is already running when the call returns;
+    what matters here is that the scene check did not refuse it. @param {string} status */
+const started = (status) => ['waiting', 'running'].includes(status);
+
 test('a film without a graphic scene is exported as it was: the new check does not block it', async () => {
   const root = projectWith([{ id: 'title', src: 'page.html', time: [0, 1] }]);
   const exports = queue();
   try {
     const job = exports.start(project(root), { kind: 'subtitles' }, { folder: root });
-    assert.equal(job.status, 'waiting');
+    assert.ok(started(job.status), `the export is queued or already started: ${job.status}`);
     assert.equal(exports.list('scene').length, 1, 'the export is queued');
   } finally {
     await exports.stopAll();
@@ -69,7 +73,7 @@ test('a film whose graphic scene fits the document is exported as it was: the ne
   const exports = queue();
   try {
     const job = exports.start(project(root), { kind: 'subtitles' }, { folder: root });
-    assert.equal(job.status, 'waiting');
+    assert.ok(started(job.status), `the export is queued or already started: ${job.status}`);
     assert.equal(exports.list('scene').length, 1, 'the export is queued');
   } finally {
     await exports.stopAll();
@@ -135,7 +139,7 @@ test('a film that cannot be read is not a new way to fail: the export says what 
     /* a film that reads as nothing: the export's own path says so, and the new check keeps quiet */
     writeFileSync(join(root, 'film.html'), '<!doctype html><html><body><p>not a film</p></body></html>');
     const job = exports.start(project(root), { kind: 'subtitles' }, { folder: root });
-    assert.equal(job.status, 'waiting', 'the new check did not refuse it');
+    assert.ok(started(job.status), `the new check did not refuse it: ${job.status}`);
   } finally {
     await exports.stopAll();
     rmSync(root, { recursive: true, force: true });

@@ -28,7 +28,7 @@ const PACKAGED_ENGINE = join('runtime', 'audiocpp');
 /** Where the installer puts the bundled weights (MOSS-TTS-Nano 等), under Electron's `resources` —
  *  app.asar.unpacked/node_modules/hhai-studio/library/models（release.mjs 的 2e3 段随包，bytes+sha256 双校验）。
  *  排在 weightRoots() 链尾：用户自己点名的目录永远优先，包内只是装完即用的兜底。 */
-const PACKAGED_WEIGHTS = join('app.asar.unpacked', 'node_modules', 'openfilm', 'library', 'models');
+const PACKAGED_WEIGHTS = ['hhai-studio','openfilm'].map(name=>join('app.asar.unpacked','node_modules',name,'library','models'));
 /** 这个包自己的目录：dev（没有 Electron 的 resources）时，随包的权重就在它旁边的 `library/models`。 */
 const PACKAGE_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 /** The library that says a build is the CUDA one. */
@@ -39,13 +39,14 @@ const CUDA_LIBS = ['ggml-cuda.dll', 'libggml-cuda.so', 'ggml-cuda.so'];
  * (else the home folder) are used instead. Never assume one of these exists.
  */
 const LEGACY_ROOTS = ['F:\\HHAiAudio\\deps\\audio.cpp\\gguf'];
-const LEGACY_MODEL_ROOT = 'F:\\HHMXK';
+/** 这台机器原来的出厂模型根（F 盘的公共库，名字从 HHMXK 改成过 HMXK）：两个都认，先新的。 */
+const LEGACY_MODEL_ROOTS = ['F:\\HMXK', 'F:\\HHMXK'];
 const LEGACY_ENGINES = ['F:\\HHAiAudio\\deps\\audio.cpp\\cuda12.4', 'F:\\HHAiAudio\\deps\\audio.cpp'];
 /** The ones of `paths` that are there now. @param {string[]} paths @returns {string[]} */
 const stillThere = (paths) => paths.filter(isFolder);
 /** 模型根目录的出厂默认：这台机器原来的出厂目录还在就用它，否则用 home 里的模型目录（任何电脑都成立）。 @returns {string} */
 export function defaultModelRoot() {
-  const legacy = stillThere([LEGACY_MODEL_ROOT]);
+  const legacy = stillThere(LEGACY_MODEL_ROOTS);
   return legacy.length ? legacy[0] : homeModelsRoot();
 }
 /** The families whose weights an engine runs as a model of its own, and the id Studio lists them by. */
@@ -133,7 +134,8 @@ export function homeModelsRoot() {
 export function weightRootChain(kind) {
   const named = String(process.env[ENV_ROOTS] ?? '').split(',').map((p) => p.trim()).filter(Boolean).map((p) => resolve(p));
   const { kept, modelRoot, folders, byKind } = prefsRoots();
-  const existing = named.length ? named : kept.length ? kept : stillThere(LEGACY_ROOTS);
+  /* 人自己配过的（环境变量 / 设置里 kept）排最前；都没有时**不再**先看老目录 —— 见下面 legacy 那一段 */
+  const existing = named.length ? named : kept;
   const one = kind ? byKind[kind] : null;
   /* v04 B：有 kind 时只用该类自己的根目录/文件夹；没有时各类自己的也进通用链 */
   const scoped = one
@@ -144,12 +146,14 @@ export function weightRootChain(kind) {
     .map((root) => ({ root, source: 'prefs' }));
   /* 安装器随包的权重（链尾兜底）：打包后从 resources 取；dev 从本包的 library/models 取（同一份文件） */
   const resources = typeof process.resourcesPath === 'string' ? process.resourcesPath : '';
-  const bundled = resources ? join(resolve(resources), PACKAGED_WEIGHTS) : join(PACKAGE_ROOT, 'library', 'models');
+  const bundled = resources ? PACKAGED_WEIGHTS.map(path=>join(resolve(resources),path)).filter(existsSync) : [join(PACKAGE_ROOT, 'library', 'models')];
   const chain = [
     ...existing.map((root) => ({ root, source: 'named' })),
     ...global,
     ...scoped,
-    ...(bundled ? [{ root: bundled, source: 'bundled' }] : []),
+    /* 老目录最后才看：库里（modelRoot，例如 F:\HMXK）已经有同一份时，不该再从旧安装目录里拿一份出来 */
+    ...stillThere(LEGACY_ROOTS).map((root) => ({ root, source: 'legacy' })),
+    ...bundled.map(root=>({root,source:'bundled'})),
     { root: homeModelsRoot(), source: 'home' },
   ];
   const seen = new Set();
@@ -183,7 +187,8 @@ export function weightRootsFor(kind) {
 
 /**
  * Where the engine could be, first to last: the environment's folder, the engine the installer brought, this
- * computer's own builds (CUDA first), then every folder of `PATH`.
+ * computer's own builds (CUDA first), **总仓（MX）里可搬的那份**, then every folder of `PATH`.
+ * 总仓那份是为「别的电脑只挂一个 MX 就能用音效」准备的：`<MX>\runtime\audiocpp`（见 runtime\README.txt）。
  * @returns {{ dir: string, exe: string }[]}
  */
 export function engineCandidates() {
@@ -193,6 +198,15 @@ export function engineCandidates() {
   if (named) dirs.push(named);
   const resources = typeof process.resourcesPath === 'string' ? process.resourcesPath : '';
   if (resources) dirs.push(join(resources, PACKAGED_ENGINE));
+  /* 总仓/库里那份排在老目录之前：模型根（例如 F:\HMXK）下的 runtime\audiocpp，以及它下面按显卡分的子目录
+     （cuda12.4 / vulkan）。库里有就先用库里的，老安装目录只当兜底。 */
+  const { modelRoot, folders } = prefsRoots();
+  for (const root of [modelRoot ?? defaultModelRoot(), ...folders]) {
+    if (!root) continue;
+    dirs.push(join(root, 'runtime', 'audiocpp'));
+    dirs.push(join(root, 'runtime', 'audiocpp', 'cuda12.4'));
+    dirs.push(join(root, 'runtime', 'audiocpp', 'vulkan'));
+  }
   dirs.push(...stillThere(LEGACY_ENGINES));
   dirs.push(...String(process.env.PATH ?? '').split(delimiter).map((d) => d.trim()).filter(Boolean));
   return [...new Set(dirs)].map((dir) => ({ dir: resolve(dir), exe: join(resolve(dir), EXE) }));

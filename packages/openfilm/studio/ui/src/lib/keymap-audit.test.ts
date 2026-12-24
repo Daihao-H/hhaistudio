@@ -27,10 +27,15 @@ function twice(keymap: Keymap, isMac: boolean): string[] {
   return doubled;
 }
 
-test('the audit covers the ten tools and both placement actions, each once', () => {
+test('the audit covers the four toolbar tools, the six retired ones, and both placement actions, each once', () => {
   assert.equal(new Set(AUDITED_ACTION_IDS).size, AUDITED_ACTION_IDS.length, 'no action twice');
   const tools = KEYMAP_AUDIT.filter((row) => row.group === 'tool').map((row) => row.id).sort();
   assert.deepEqual(tools, TOOLS.map((tool) => toolAction(tool.id)).sort(), 'every tool, and only tools, in the tool group');
+  assert.deepEqual(
+    KEYMAP_AUDIT.filter((row) => row.group === 'retired').map((row) => row.id).sort(),
+    ['hand-mode', 'pen-mode', 'ripple-mode', 'select-mode', 'shape-mode', 'track-mode'],
+    'the tools dropped from the toolbar keep their keys, audited as retired',
+  );
   assert.deepEqual(
     KEYMAP_AUDIT.filter((row) => row.group === 'placement').map((row) => row.id).sort(),
     ['insert-source', 'overwrite-source'],

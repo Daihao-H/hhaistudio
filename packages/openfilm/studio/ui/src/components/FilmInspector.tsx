@@ -1386,6 +1386,8 @@ function LayerPanel({
               onPreview={(x) => previewGeom({ t: offsetFor(x, null) })}
               onRevert={revertGeom}
               onCommit={(x) => { void commitOverride({ t: offsetFor(x, null) }); }}
+              /* Alt + 点一下：把 X 的偏移拿掉，Y 留着（0 是舞台左边，不是“默认”） */
+              onReset={() => { previewGeom({ t: [0, ot[1]] }); void commitOverride({ t: [0, ot[1]] }); }}
             />
             <NumField
               label={geo ? t('inspector.y') : t('inspector.offsetY')}
@@ -1397,6 +1399,7 @@ function LayerPanel({
               onPreview={(y) => previewGeom({ t: offsetFor(null, y) })}
               onRevert={revertGeom}
               onCommit={(y) => { void commitOverride({ t: offsetFor(null, y) }); }}
+              onReset={() => { previewGeom({ t: [ot[0], 0] }); void commitOverride({ t: [ot[0], 0] }); }}
             />
           </Row>
           {geo ? (
@@ -1432,6 +1435,7 @@ function LayerPanel({
               prefix={<RotateGlyph />}
               value={geo ? geo.r : override.r ?? 0}
               unit="°"
+              def={0}
               onPreview={(r) => previewGeom({ r: wrapDeg(r) }, PIVOT_CENTER)}
               onRevert={revertGeom}
               onCommit={(r) => { void commitOverride({ r: wrapDeg(r) }, PIVOT_CENTER); }}
@@ -1444,6 +1448,7 @@ function LayerPanel({
                 unit="%"
                 min={2}
                 max={5000}
+                def={100}
                 onPreview={(n) => previewGeom({ s: n / 100 }, PIVOT_CENTER)}
                 onRevert={revertGeom}
                 onCommit={(n) => { void commitOverride({ s: round3(n / 100) }, PIVOT_CENTER); }}

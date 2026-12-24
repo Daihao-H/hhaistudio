@@ -8,6 +8,7 @@
  * their names, which say which agent ran the command. After the checks, the problems of the last week (problems.mjs)
  * and the last errors in Studio's log.
  */
+import { ffmpegPrograms } from './ffmpeg-bin.mjs';
 import { spawnSync } from 'node:child_process';
 import { accessSync, constants, existsSync, readFileSync } from 'node:fs';
 import { arch, homedir, platform, release, version as osVersion } from 'node:os';
@@ -100,7 +101,7 @@ function systemName() {
 
 /** @param {string} bin */
 function toolVersion(bin) {
-  const r = spawnSync(bin, ['-version'], { encoding: 'utf8', windowsHide: true, timeout: 10_000 });
+  const r = spawnSync(bin === 'ffmpeg' ? ffmpegPrograms().ffmpeg : ffmpegPrograms().ffprobe, ['-version'], { encoding: 'utf8', windowsHide: true, timeout: 10_000 });
   if (r.error || r.status !== 0) return null;
   return r.stdout.split(/\r?\n/)[0].replace(new RegExp(`^${bin} version\\s+`), '').split(' ')[0] || '(unknown)';
 }

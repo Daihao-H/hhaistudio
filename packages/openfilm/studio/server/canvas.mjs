@@ -61,11 +61,13 @@ const NAME_MAX = 80;
 
 /** what a node can make, and how much of what it made it keeps */
 const MAKE_KINDS = ['image', 'video', 'sfx', 'music', 'tts', 'seed-audio'];
+/** the jobs a tool node runs (the AI page's upscaler and modeller, now on the canvas) */
+const TOOL_KINDS = ['upscale', 'model3d'];
 const VERSIONS_MAX = 50;
 const SHORT_MAX = 120;
 
 /**
- * @typedef {{ id: string, x: number, y: number, w?: number, h?: number, z?: number, parent?: string, by?: { agent: string, session?: string } } & ({ text: string } | { path: string, title?: string } | { group: string, color: string } | { make: string, title?: string } | { cut: true })} CanvasNode
+ * @typedef {{ id: string, x: number, y: number, w?: number, h?: number, z?: number, parent?: string, by?: { agent: string, session?: string } } & ({ text: string } | { path: string, title?: string } | { group: string, color: string } | { make: string, title?: string } | { cut: true } | { tool: string, title?: string })} CanvasNode
  * @typedef {{ id: string, from: string, to: string, order?: number }} CanvasEdge
  * @typedef {{ nodes: CanvasNode[], edges: CanvasEdge[], name?: string }} Canvas
  */
@@ -102,6 +104,7 @@ export function parseCanvas(raw) {
     const title = typeof n.title === 'string' ? n.title.trim().slice(0, SHORT_MAX) : '';
     const named = title ? { title } : {};
     if (MAKE_KINDS.includes(String(n.make))) out.nodes.push({ ...box, ...parent, ...named, ...readMake(n), make: String(n.make) });
+    else if (TOOL_KINDS.includes(String(n.tool))) out.nodes.push({ ...box, ...parent, ...named, ...readTool(n), tool: String(n.tool) });
     else if (n.cut === true) out.nodes.push({ ...box, ...parent, cut: true });
     else if (projectPath(n.path)) out.nodes.push({ ...box, ...parent, ...named, path: /** @type {string} */ (n.path) });
     else if (typeof n.text === 'string') out.nodes.push({ ...box, ...parent, text: n.text.slice(0, TEXT_MAX) });
@@ -164,6 +167,32 @@ function readMake(n) {
     opts: Object.keys(opts).length ? opts : undefined,
     versions: versions.length ? versions : undefined,
     path: versions.includes(n.path) ? n.path : versions.at(-1),
+    made: short(n.made),
+  };
+  return Object.fromEntries(Object.entries(fields).filter(([, v]) => v !== undefined));
+}
+
+/** A tool node's own fields, as kept (its job aside): how it is set, and what it made. @param {Record<string, unknown>} n */
+function readTool(n) {
+  /** @param {unknown} v */
+  const short = (v) => (typeof v === 'string' && v.length > 0 && v.length <= SHORT_MAX ? v : undefined);
+  const o = isRecord(n.toolOpts) ? n.toolOpts : {};
+  const toolOpts = {
+    ...(o.engine === 'kandinsky' || o.engine === 'relayvsr' ? { engine: o.engine } : {}),
+    ...(o.scale === 2 || o.scale === 4 ? { scale: o.scale } : {}),
+    ...(typeof o.faces === 'number' && Number.isFinite(o.faces) && o.faces > 0 && o.faces <= 2_000_000 ? { faces: Math.round(o.faces) } : {}),
+    ...(o.texture === true ? { texture: true } : {}),
+    ...(o.rig === 'none' || o.rig === 'human' || o.rig === 'generic' ? { rig: o.rig } : {}),
+  };
+  const versions = (Array.isArray(n.versions) ? n.versions : []).filter(projectPath).slice(-VERSIONS_MAX);
+  const asset = isRecord(n.asset) && short(n.asset.taskId) && short(n.asset.file)
+    ? { taskId: /** @type {string} */ (n.asset.taskId), file: /** @type {string} */ (n.asset.file), ...(n.asset.kind === 'glb' || n.asset.kind === 'fbx' ? { kind: n.asset.kind } : {}) }
+    : undefined;
+  const fields = {
+    toolOpts: Object.keys(toolOpts).length ? toolOpts : undefined,
+    versions: versions.length ? versions : undefined,
+    path: versions.includes(n.path) ? n.path : versions.at(-1),
+    asset,
     made: short(n.made),
   };
   return Object.fromEntries(Object.entries(fields).filter(([, v]) => v !== undefined));

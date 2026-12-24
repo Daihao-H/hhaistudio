@@ -73,21 +73,62 @@ export function createPagePresentation({ prepare, resume, present, discard, fall
   };
 }
 
+/**
+ * 等到页面装载有个结果：**用事件，不只信 `loadURL()` 的 promise**。
+ *
+ * `loadURL` 的 promise 会在 `did-finish-load` 时兑现；可它偶尔一直不兑现 —— 视图还没挂进窗口、`/open` 是
+ * 302 跳转、被 `will-navigate` 挡一下，都会出现「文档明明画出来了，promise 却永远 pending」的情况。
+ * 2026-12-24 实测：首页 DOM 已经是「我的项目」，`preparePage` 还在等 promise，超时后整窗留白。
+ * 所以装载这件事以事件为准：`did-finish-load` 就是好了，`did-fail-load`（主框架、非 -3 中止）才是坏了。
+ */
+function settled(contents, timeoutMs) {
+  let cancelled = false;
+  let stop = () => {};
+  const ready = new Promise((resolve, reject) => {
+    let timer;
+    const done = (error) => {
+      clearTimeout(timer);
+      contents.removeListener('did-finish-load', onLoad);
+      contents.removeListener('did-fail-load', onFail);
+      if (cancelled) { resolve(); return; }
+      if (error) reject(error); else resolve();
+    };
+    const onLoad = () => done();
+    const onFail = (_event, code, description, _url, mainFrame) => {
+      /* -3 是「被停下」（另一个地址接手、页面关掉），不是装载失败 */
+      if (mainFrame && code !== -3) done(new Error(`${description} (${code})`));
+    };
+    timer = setTimeout(() => done(new Error('Page loading timed out')), timeoutMs);
+    contents.on('did-finish-load', onLoad);
+    contents.on('did-fail-load', onFail);
+    stop = () => done();
+  });
+  return { ready, cancel: () => { cancelled = true; stop(); } };
+}
+
 /** Bound the document load and, where the native view needs it, wait for a paint before showing it. */
 export async function preparePage(contents, url, { loadTimeoutMs = 15_000, waitForPaint = true, ...frameOptions } = {}) {
+  /* 装载以「事件」为准（见上面 settled）：`loadURL` 的 promise 不兑现也不算失败，只要文档真到了就好。
+     没有事件（单测里的假 contents）时退回「只信 loadURL + 超时」。 */
+  const alive = () => (typeof contents.isDestroyed === 'function' ? !contents.isDestroyed() : true);
+  const wait = typeof contents.on === 'function' && typeof contents.removeListener === 'function'
+    ? settled(contents, loadTimeoutMs)
+    : null;
   let timer;
+  if (wait) wait.ready.catch(() => {});
   try {
     await Promise.race([
       contents.loadURL(url),
-      new Promise((_, reject) => {
-        timer = setTimeout(() => {
-          reject(new Error('Page loading timed out'));
-          if (!contents.isDestroyed()) contents.stop();
-        }, loadTimeoutMs);
-      }),
+      ...(wait ? [wait.ready] : [new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error('Page loading timed out')), loadTimeoutMs);
+      })]),
     ]);
-  } finally { clearTimeout(timer); }
-  if (contents.isDestroyed()) throw new Error('Page closed while loading');
+  } catch (error) {
+    /* 一次装载超时就停下这次的装载，别让半个页面留在这个视图上 */
+    if (/Page loading timed out/.test(String(error?.message ?? '')) && alive() && typeof contents.stop === 'function') contents.stop();
+    throw error;
+  } finally { clearTimeout(timer); wait?.cancel(); }
+  if (!alive()) throw new Error('Page closed while loading');
   if (waitForPaint) await paintPage(contents, frameOptions);
 }
 

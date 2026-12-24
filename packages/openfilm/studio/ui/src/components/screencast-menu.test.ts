@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 const here = dirname(fileURLToPath(import.meta.url));
 const timeline = readFileSync(join(here, 'Timeline.tsx'), 'utf8');
 const project = readFileSync(join(here, 'ProjectView.tsx'), 'utf8');
+const zoom = readFileSync(join(here, '..', 'lib', 'screencast-zoom.ts'), 'utf8');
 
 test('a recorded clip’s menu offers its camera move, and the write is one undo step', () => {
   /* 素材带着录制元数据时才有这一项 */
@@ -15,7 +16,8 @@ test('a recorded clip’s menu offers its camera move, and the write is one undo
   assert.match(timeline, /t\('timeline\.strip\.screencast'\)\.replace\('\{n\}', String\(plan\.zoom\.length\)\)/);
   /* 键按片段自己的秒算：trimFrom 是片段在素材里的起点；改过速的片段再按速度重定时 */
   assert.match(timeline, /const offsetS = \(block\.anchor\?\.trimFrom \?\? 0\) \/ 1000;/);
-  assert.match(timeline, /zoomKeys\(plan, frame, \{ offsetS, lengthS, speed \}\)/);
+  assert.match(timeline, /applyZoomOps\(\{/);
+  assert.match(timeline, /frame, offsetS, lengthS, speed,/);
   /* 画面尺寸取片段自己的：改过 box/size 的录屏比舞台小，按舞台算会把平移量放大 */
   assert.match(timeline, /const own = keyframeClipOf\(block\) as \{ style\?: string; box\?: unknown; size\?: unknown \} \| null;/);
   assert.match(timeline, /ownSize && ownSize\.w > 0 && ownSize\.h > 0/);
@@ -23,9 +25,10 @@ test('a recorded clip’s menu offers its camera move, and the write is one undo
   assert.match(timeline, /const curve = Boolean\(block\.speedCurve\?\.length\);/);
   assert.match(timeline, /disabled: true, hint: t\('timeline\.strip\.speedOnly'\)/);
   /* 写回与关键帧面板同一条路：@keyframes 与 style 两个操作，一步撤销 */
-  assert.match(timeline, /writeMotion\(\{ id: clipId, style:/);
-  assert.match(timeline, /\{ op: 'keyframes', set: written\.keyframes \}/);
-  assert.match(timeline, /onEditOps\(ops, 'history\.stepEdit'\)/);
+  assert.match(zoom, /const written = writeMotion\(\{ id: clip\.id, style: clip\.style \}, keys\);/);
+  assert.match(zoom, /\{ op: 'keyframes', set \},/);
+  assert.match(zoom, /\{ op: 'props', edits: \[\{ clip: clip\.id, prop: 'style', value: style \}\] \},/);
+  assert.match(timeline, /onEditOps\(ops as never, 'history\.stepEdit'\)/);
 });
 
 test('the timeline is told the stage, the size a full-frame clip is drawn at', () => {

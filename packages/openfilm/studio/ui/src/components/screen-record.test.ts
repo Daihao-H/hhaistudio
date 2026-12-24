@@ -83,7 +83,8 @@ test('three states: not recording, recording (a red dot, the time, Stop), unavai
 test('the button calls the bridge the app already has: start, stop, status — with what the panel chose', () => {
   assert.match(button, /await bridge\.start\(\{/);
   assert.match(button, /captureSystemAudio: audioAvailable && systemAudio/);
-  assert.match(button, /region: chosenRegion/);
+  assert.match(button, /const recordRegion = quickRegion \?\? chosenRegion;/);
+  assert.match(button, /\.\.\.\(recordRegion \? \{ region: recordRegion \} : \{\}\)/);
   assert.match(button, /await bridge\.stop\(\)/);
   assert.match(button, /bridge\.status\(\)/);
   /* 桥接来自 preload 的 record.*，主进程的通道都在 */

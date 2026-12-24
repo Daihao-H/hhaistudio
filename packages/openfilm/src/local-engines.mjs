@@ -81,15 +81,10 @@ const indexttsUrl = () => String(process.env.HHAI_INDEXTTS_URL || 'http://127.0.
  * @returns {Promise<{ up: boolean, loaded: boolean }>}
  */
 export async function indexttsHealth() {
-  try {
-    const res = await fetch(`${indexttsUrl()}/api/v1/health`, { signal: AbortSignal.timeout(PROBE_MS) });
-    if (!res.ok) return { up: false, loaded: false };
-    const body = /** @type {{ model_loaded?: unknown }} */ (await res.json().catch(() => ({})));
-    return { up: true, loaded: body?.model_loaded !== false };
-  } catch {
-    return { up: false, loaded: false };
-  }
+  return probeIndexTts(indexttsUrl(), PROBE_MS);
 }
+
+import { probeIndexTts } from './indextts-health.mjs';
 
 /** The last answer of the service, and when it was given (so a page does not ask again and again). */
 let probe = { at: 0, value: { up: false, loaded: false } };

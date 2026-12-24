@@ -63,13 +63,15 @@ if (process.argv.includes('--pool')) {
 } else {
   process.once('message', async (/** @type {{ args: string[], opts: Record<string, unknown> }} */ { args, opts }) => {
     const abort = new AbortController();
-    process.on('message', (/** @type {{ type?: string }} */ m) => { if (m?.type === 'cancel') abort.abort(); });
+    process.on('message', (/** @type {{ type?: string, preserve?: boolean }} */ m) => {
+      if (m?.type === 'cancel') abort.abort(m.preserve && opts.resumeAs ? 'studio-shutdown' : undefined);
+    });
     try {
       let result;
       for (let tries = 1; ; tries++) {
         try {
           result = await render(args, {
-            ...opts, signal: abort.signal,
+            ...opts, signal: abort.signal, batchProgress:true,
             onProgress: (/** @type {number} */ done, /** @type {number} */ total) => { process.send?.({ type: 'progress', done, total }); },
           });
           break;

@@ -50,7 +50,15 @@ const SERVICES = /** @type {Record<string, { name: string, base: () => string, p
   lmstudio: { name: 'LM Studio', base: () => 'http://127.0.0.1:1234/v1', path: '/chat/completions', env: '', local: true },
   'comfyui-qwen': { name: 'ComfyUI (Qwen H3)', base: () => '', path: '/chat/completions', env: '', local: true },
   local: { name: '本地服务', base: () => '', path: '/chat/completions', env: '', local: true },
+  /* 随 MX 模型库走的那个千问（MX\llm：llama.cpp 的 llama-server + Qwen3-1.7B-Q4_K_M.gguf）。
+     它没有要人填的地址与模型名 —— 资产在哪、什么时候起、什么时候空闲关，全由 packages/openfilm/src/
+     prompt-optimizer.mjs 管（与 AI 页「命令面板 → 提示词优化」那个弹窗是**同一个**后端，
+     不会为了这里再起第二个进程）。所以这一档没有 base()，走的是 askLocalQwen 而不是 HTTP 表。 */
+  'local-qwen': { name: '本机千问', base: () => '', path: '/chat/completions', env: '', local: true },
 });
+
+/** 本机千问那一档的 id（服务端自己认，页面存的就是它）。 */
+const LOCAL_QWEN = 'local-qwen';
 
 /**
  * 媒体的说法（写进提问里）。
@@ -197,6 +205,8 @@ async function resolveSlot(raw, ctx) {
       /** @type {Record<string, string>} */
       const out = {};
       for (const [key, value] of Object.entries(parsed)) if (typeof value === 'string' && value.trim()) out[key] = value.trim();
+      /* ComfyUI 那一档存成 JSON 但地址与模型名两样都空：与裸 id 同一个判断，交给本机千问 */
+      if (out.provider === 'comfyui-qwen' && !out.baseUrl && !out.modelId) return { provider: LOCAL_QWEN, modelId: null, baseUrl: null };
       /* 只有视觉投影器那一档可以不写服务（它多半跟语言模型同一个）：服务从另一档来 */
       return { provider: out.provider ?? '', modelId: out.modelId ?? null, baseUrl: out.baseUrl ?? null };
     }
@@ -205,6 +215,10 @@ async function resolveSlot(raw, ctx) {
   }
 
   const id = raw.trim();
+  /* ComfyUI 的 Qwen H3 要人自己说清「地址 + 模型名」才跑得起来（ComfyUI 核心没有 /v1/chat/completions）。
+     没说清的这一档就是不完整的配置 —— 不再拿「要它的地址」去拦人，改用随 MX 库的本机千问顶上；
+     本机千问也没装好，askLocalQwen 会如实说 model-not-installed。 */
+  if (id === 'comfyui-qwen') return { provider: LOCAL_QWEN, modelId: null, baseUrl: null };
   const service = SERVICES[id];
   const provider = ctx.providers.find((p) => p.id === id) ?? null;
   if (!service && !provider) return null;
@@ -294,6 +308,12 @@ function targetOf(config, slot) {
   const modelId = own?.modelId || (slot === 'vision' ? other?.modelId : undefined);
   const baseUrl = own?.baseUrl || (slot === 'vision' ? other?.baseUrl : undefined);
   if (!provider) throw new HttpError(400, '提示词助手还没配模型：设置 → 提示词助手', { code: 'no-prompt-model' });
+  /* 本机千问没有要人填的东西：地址、模型名、什么时候起，都在 prompt-optimizer.mjs 里 */
+  if (provider === LOCAL_QWEN) {
+    /* 它只带语言权重（Qwen3-1.7B），没有视觉投影器：看图反推这件事它做不了，如实说 */
+    if (slot === 'vision') throw new HttpError(400, '本机千问不会看图：设置 → 提示词助手 里给「从参考图反推」另选一个能看图的', { code: 'no-vision-model' });
+    return { provider, modelId: modelId ?? 'qwen3-1.7b', baseUrl: null };
+  }
   const service = SERVICES[provider];
   if (!service) throw new HttpError(400, `不认识的服务 ${provider}`, { code: 'unknown-provider' });
   /* 一个本地后端若自己没地址（ComfyUI 没有），又没有人为它配了地址：说清楚缺的是哪两样 */
@@ -306,6 +326,31 @@ function targetOf(config, slot) {
 }
 
 /**
+ * 问随 MX 库的那个千问：资产与进程都在 packages/openfilm/src/prompt-optimizer.mjs（`MX\llm` 的
+ * llama-server + Qwen3 gguf），这里只把 messages 交给它。它不需要密钥，换机器换盘符也不改路径。
+ * 测试可以给 deps.localChat 顶掉它（否则单测会真的去起一个 llama-server）。
+ * @param {any[]} messages @param {{ localChat?: (messages: any[]) => Promise<{ ok: boolean, text: string, reason: string, detail?: string }> }} deps
+ * @returns {Promise<string>}
+ */
+async function askLocalQwen(messages, deps) {
+  let chat = deps.localChat;
+  if (!chat) {
+    try {
+      const mod = await import('../../../src/prompt-optimizer.mjs');
+      chat = (/** @type {any[]} */ list) => mod.promptChat({ messages: list, maxTokens: 700 });
+    } catch (e) {
+      throw new HttpError(501, `本机千问的模块没带上（${e instanceof Error ? e.message : String(e)}）`, { code: 'no-such-api' });
+    }
+  }
+  const answer = await chat(messages);
+  if (answer.ok && answer.text) return answer.text;
+  if (answer.reason === 'not-installed') {
+    throw new HttpError(400, '本机千问的资产没找到：先扫描模型总目录（MX\\llm 里的 bin 与 gguf），或在 设置 → 提示词助手 里换一个模型', { code: 'model-not-installed' });
+  }
+  throw new HttpError(502, `本机千问没答上来（${answer.reason}${answer.detail ? `：${answer.detail}` : ''}）`, { code: answer.reason === 'empty-answer' ? 'empty-answer' : 'provider-failed' });
+}
+
+/**
  * 问一个服务一句话。答不回来就说答不回来。
  * @param {{ provider: string, modelId: string, baseUrl: string | null }} target
  * @param {any[]} messages
@@ -313,6 +358,8 @@ function targetOf(config, slot) {
  * @returns {Promise<string>}
  */
 async function askService(target, messages, deps) {
+  /* 本机千问：不是 HTTP 表里的服务，走 prompt-optimizer 那一份（同一个 llama-server、同一份 MX\llm 资产） */
+  if (target.provider === LOCAL_QWEN) return askLocalQwen(messages, /** @type {any} */ (deps));
   const service = SERVICES[target.provider];
   const base = target.baseUrl ?? service.base();
   const url = `${base.replace(/\/+$/, '')}${service.path}`;

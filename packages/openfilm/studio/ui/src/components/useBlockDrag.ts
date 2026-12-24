@@ -48,6 +48,7 @@ import {
   planSpeed,
   planSwap,
   planSwapGroups,
+  putDownMode,
   sourceLeftMs,
   type EditModel,
   type EditPlan,
@@ -638,7 +639,11 @@ export function useBlockDrag(opts: {
       const flush = !grouped && snapping && drop.action !== 'insert' && !stacking
         ? flushShiftMs({ startMs: out.startMs, endMs: out.endMs }, destLane?.occupied ?? [], SNAP_THRESHOLD_PX / pxPerMs)
         : null;
-      const editMode: MoveMode = 'place';
+      /* a move onto another track is an overwrite (putDownMode, lib/timeline-edit): what lies under the landing is cut
+         away, as any NLE's overwrite does — a cross-track landing never stacks into a crossfade (the automatic
+         crossfade is a same-track move's own business) */
+      const acrossTracks = drop.action === 'move' && homeLane?.docIndex != null && drop.trackIndex !== homeLane.docIndex;
+      const editMode: MoveMode = putDownMode(drop.action, acrossTracks, stacking);
       /* onto the main track with the magnet it goes in between: the insert point decides, not a snap */
       const landsOn = groupOpens != null ? null : drop.action === 'move' ? drop.trackIndex : drop.action === 'stay' ? homeLane?.docIndex : null;
       /* §4.1 同一判定（planMove tailOverlapOn）：落点在主轨上"压住前段尾部"（严格越过前段起点——起点对齐不算）

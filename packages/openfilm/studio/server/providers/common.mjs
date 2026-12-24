@@ -3,6 +3,7 @@
  * What the own-key providers share: calling a service and saying plainly what went wrong, the flags as values, where
  * results land, word timings, WAV and picture sizes, and subtitle translation's prompt and answer.
  */
+import { ffmpegPrograms } from '../../../src/ffmpeg-bin.mjs';
 import { execFile } from 'node:child_process';
 import { basename, extname, join } from 'node:path';
 
@@ -323,7 +324,7 @@ export function mp4Facts(/** @type {Uint8Array} */ bytes) {
  */
 export function mediaSeconds(root, rel) {
   return new Promise((done) => {
-    execFile('ffprobe', ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', join(root, rel)], { timeout: 15_000 }, (error, out) => {
+    execFile(ffmpegPrograms().ffprobe, ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', join(root, rel)], { timeout: 15_000 }, (error, out) => {
       const seconds = Number(String(out).trim());
       done(!error && seconds > 0 ? seconds : null);
     });

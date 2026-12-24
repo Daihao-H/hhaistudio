@@ -20,6 +20,36 @@ import type { ClipCurveKey } from './timeline-prefs.ts';
 export const CURVE_MIN_TRACK_H = 24;
 /** From this height the curve shows its keyframe points. */
 export const CURVE_FULL_TRACK_H = 40;
+/**
+ * How far (px) the plot keeps its top and bottom values off the clip's edges: a value at the channel's end (opacity 100%,
+ * a 200% speed) sits just inside the clip instead of on the edge, where the SVG would clip half of its line and its point
+ * and a press on it would fall through to the clip. A view inset only; the channel's numbers are untouched.
+ */
+export const CURVE_EDGE_INSET = 4;
+
+/**
+ * The value of a channel at a press `y` px down the plot (0 at its top edge, `plotHeight` at its bottom): the same
+ * reading the curve overlay's own gestures use, so a right press on the clip body and a drag on the line cannot
+ * disagree. `y` outside the plot clamps to the channel's ends.
+ */
+export function curveValueAtY(y: number, plotHeight: number, min: number, max: number): number {
+  const height = Math.max(1, plotHeight);
+  const inset = Math.min(CURVE_EDGE_INSET, height / 4);
+  const span = Math.max(1, height - inset * 2);
+  const range = max - min;
+  const down = Math.min(1, Math.max(0, (y - inset) / span));
+  return min + (1 - down) * range;
+}
+
+/** The y of a channel value in a plot `plotHeight` px tall: `curveValueAtY`'s inverse (the overlay draws with it). */
+export function curveYOfValue(value: number, plotHeight: number, min: number, max: number): number {
+  const height = Math.max(1, plotHeight);
+  const inset = Math.min(CURVE_EDGE_INSET, height / 4);
+  const span = Math.max(1, height - inset * 2);
+  const range = max - min || 1;
+  const up = Math.min(1, Math.max(0, (value - min) / range));
+  return inset + (1 - up) * span;
+}
 
 export function curveLineVisible(trackHeight: number): boolean {
   return trackHeight >= CURVE_MIN_TRACK_H;

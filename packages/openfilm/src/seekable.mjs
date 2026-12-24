@@ -4,6 +4,7 @@
 // HEVC on a machine without a chip for it. Before rendering, such a video gets a copy the browser plays, with a key
 // frame every quarter second, all but lossless (with its alpha, when it has one), made once and kept in the project's
 // cache; the render's pages are served the copy, and the sound is still mixed from the original.
+import { ffmpegPrograms } from './ffmpeg-bin.mjs';
 import { execFile } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { existsSync, readFileSync, renameSync, rmSync, statSync } from 'node:fs';
@@ -29,7 +30,7 @@ const STALL_MS = 15_000;
 
 /** @param {string} file @returns {Promise<string>} */
 const probe = (file, args) => new Promise((done, fail) => {
-  execFile('ffprobe', ['-v', 'error', ...args, file], { maxBuffer: 16 << 20, windowsHide: true }, (error, stdout) => (error ? fail(error) : done(String(stdout))));
+  execFile(ffmpegPrograms().ffprobe, ['-v', 'error', ...args, file], { maxBuffer: 16 << 20, windowsHide: true }, (error, stdout) => (error ? fail(error) : done(String(stdout))));
 });
 
 /** What ffprobe is asked of a video stream to tell whether it has an alpha (hasAlpha). */

@@ -13,3 +13,16 @@ test('bundled multilingual E5 ranks a paraphrase above unrelated dialogue',{skip
   const hits=await rankDialogue('去哪里坐飞机',['今天晚餐吃什么','出发前我们需要赶到机场','这件衣服很好看'],new AbortController().signal);
   assert.equal(hits[0].index,1);
 });
+test('dialogue searches reuse unchanged passages only and invalidate on model change',async()=>{
+  const calls=[];
+  const make=()=>async text=>{ calls.push(text); return Float32Array.of(1,0); };
+  const model=make();
+  const signal=new AbortController().signal;
+  await rankDialogue('a',['one','two'],signal,async()=>model);
+  calls.length=0;
+  await rankDialogue('b',['two','new','one'],signal,async()=>model);
+  assert.deepEqual(calls,['query: b','passage: new']);
+  calls.length=0;
+  await rankDialogue('b',['two'],signal,async()=>make());
+  assert.deepEqual(calls,['query: b','passage: two']);
+});

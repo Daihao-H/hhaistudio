@@ -10,7 +10,7 @@
  * one recording: the whole transcript is kept in the script most of it is in (oneScript).
  */
 import { readFileSync } from 'node:fs';
-import { readFile } from 'node:fs/promises';
+import { open, readFile } from 'node:fs/promises';
 import { availableParallelism } from 'node:os';
 import { dirname, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -119,11 +119,41 @@ export function mergeWindows(slices, { stride = STRIDE } = {}) {
  * @returns {Promise<{ text: string, words: Word[], language: string }>}
  */
 export async function transcribe(id, audio, { onProgress = () => {} } = {}) {
+  return recognize(id,audio.length,async start=>audio.subarray(start,start+WINDOW),onProgress);
+}
+
+/** Read only the current mono float32 window. The file can exceed 2 GiB.
+ * @param {import('node:fs/promises').FileHandle} file @param {number} length @param {number} start */
+export async function readSpeechWindow(file,length,start) {
+  const audio=new Float32Array(Math.min(length-start,WINDOW));
+  const bytes=new Uint8Array(audio.buffer);
+  for (let offset=0;offset<bytes.length;) {
+    const {bytesRead}=await file.read(bytes,offset,bytes.length-offset,start*4+offset);
+    if (!bytesRead) throw Error('音频文件在转写期间被截断');
+    offset+=bytesRead;
+  }
+  return audio;
+}
+
+/** @param {string} id @param {string} path @param {{onProgress?:(pct:number)=>void}} [options] */
+export async function transcribeFile(id,path,{onProgress=()=>{}}={}) {
+  const file=await open(path,'r');
+  try {
+    const {size}=await file.stat();
+    if (!size || size%4) throw Error('无效的单声道浮点音频');
+    return await recognize(id,size/4,start=>readSpeechWindow(file,size/4,start),onProgress);
+  } finally { await file.close(); }
+}
+
+/** @param {string} id @param {number} length @param {(start:number)=>Promise<Float32Array>} read
+ * @param {(pct:number)=>void} onProgress */
+async function recognize(id,length,read,onProgress) {
   const { pipeline, env } = await transformers();
   /* models/<id>/config.json: the folder above the model's is where transformers.js looks for it by name */
   env.localModelPath = `${dirname(dirname(modelFile(`models/${id}/config.json`)))}/`;
   const asr = await pipeline('automatic-speech-recognition', id, { dtype: { encoder_model: 'q8', decoder_model_merged: 'q8' }, device: 'auto' });
-  const language = await languageOf(asr, audio);
+  const first=await read(0);
+  const language = await languageOf(asr, first);
   /** @param {Float32Array} slice @returns {Promise<{ chunks?: Piece[] }>} */
   const hear = async (slice) => {
     const options = { language, task: 'transcribe' };
@@ -137,22 +167,22 @@ export async function transcribe(id, audio, { onProgress = () => {} } = {}) {
       return /** @type {{ chunks?: Piece[] }} */ (await asr(slice, { ...options, return_timestamps: true }));
     }
   };
-  const { starts, total } = windowPlan(audio.length);
+  const { starts, total } = windowPlan(length);
   if (total === 1) {
-    const out = await hear(audio);
+    const out = await hear(first);
     onProgress(100);
-    return { ...timedWords(out.chunks ?? [], audio.length / 16000), language };
+    return { ...timedWords(out.chunks ?? [], length / 16000), language };
   }
   /** @type {{ start: number, chunks: Piece[] }[]} */
   const slices = [];
   for (let i = 0; i < starts.length; i += 1) {
     const start = starts[i];
-    const out = await hear(audio.subarray(start, Math.min(audio.length, start + WINDOW)));
+    const out = await hear(start===0 ? first : await read(start));
     slices.push({ start, chunks: out.chunks ?? [] });
     /* the last window says 100 itself, once timedWords has the whole recording */
     onProgress(Math.min(99, Math.round(((i + 1) / total) * 100)));
   }
-  return { ...timedWords(mergeWindows(slices), audio.length / 16000), language };
+  return { ...timedWords(mergeWindows(slices), length / 16000), language };
 }
 
 /**

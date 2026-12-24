@@ -22,6 +22,7 @@ import { api, ApiError, LIBRARY_EVENT } from '@/api';
 import { recycleRefusalOf, recycleRefusalWords, type RecycleRefusal } from '@/lib/recycle';
 import { useT } from '@/i18n';
 import { folderApi, folderCounts, folderTrail, newProjectIn, type ProjectFolder } from '@/lib/project-folders';
+import { projectsActions } from '@/lib/projects-actions';
 import { stillThere } from '@/lib/project-delete';
 import { studioHost } from '@/lib/host';
 import { SourceError, sourcesApi, type Example } from '@/lib/project-sources';
@@ -428,6 +429,16 @@ export function ProjectsPopover({
     void createProject(folderId);
   }
 
+  /* The title bar's menu bar (components/AppMenuBar) is outside this window: it reaches these two, the same ones the
+     window's own buttons call. Registered on every render so they always close over the current state, and taken away
+     when the window goes. */
+  projectsActions.newProject = askNewProject;
+  projectsActions.openFolder = () => { void openFolder(); };
+  React.useEffect(() => () => {
+    projectsActions.newProject = null;
+    projectsActions.openFolder = null;
+  }, []);
+
   /** What a refusal says, in the person's language: the disk's reason when it is one the dialog knows, else the API's own words. */
   function refusalText(f: { reason: string; message: string; path?: string; code?: string }): string {
     if (!CREATE_REASONS.has(f.reason)) return f.code ? t('projects.create.error.unknown').replace('{code}', f.code) : f.message;
@@ -492,6 +503,11 @@ export function ProjectsPopover({
     try {
       const name = t('projects.duplicateName').replace('{name}', () => project.name);
       const copy = await api.duplicateProject(project.id, name);
+      if (copy.warning) {
+        setBusy(null);
+        setCreateNotice({failure:copy.warning, folderId:null, projectId:copy.id});
+        return;
+      }
       go(copy.id, 'opening');
     } catch (e) {
       setBusy(null);

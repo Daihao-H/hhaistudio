@@ -5,11 +5,13 @@ import { readFileSync } from 'node:fs';
 const timeline = readFileSync(new URL('./Timeline.tsx', import.meta.url), 'utf8');
 const project = readFileSync(new URL('./ProjectView.tsx', import.meta.url), 'utf8');
 
-test('brush is a real timeline mode with a picker entry and keyboard action', () => {
-  assert.match(timeline, /export type TimelineMode = 'select' \| 'split' \| 'brush' \| 'pen'/);
+test('brush is a real timeline mode with a toolbar button and keyboard action', () => {
+  /* 2026-12-21: the toolbar keeps razor, slip, brush and text; pen is no longer a mode at all */
+  assert.match(timeline, /export type TimelineMode = 'select' \| 'split' \| 'brush' \| TimelineTool;/);
   assert.match(timeline, /canBrush=\{Boolean\(onBrushPlace\)\}/);
-  assert.match(timeline, /action !== 'brush-mode'/);
-  assert.match(timeline, /action === 'brush-mode' \? 'brush'/);
+  assert.match(timeline, /action: 'brush-mode'/);
+  /* B reaches the brush through the shared table, now that the retired keys have nothing to switch to */
+  assert.match(timeline, /const tool = legacy \?\? toolOfAction\(action\);/);
 });
 
 test('left brush strokes use the remembered full-source asset and commit one run', () => {
@@ -35,7 +37,8 @@ test('right brush gestures are captured at the root, delete on release, and togg
 
 test('locked tracks reject brush placement and Esc cancels a stroke before leaving the tool', () => {
   assert.match(timeline, /if \(target\?\.locked\) \{ setNotice\(t\('timeline\.trackLocked'\)\); return; \}/);
-  assert.match(timeline, /e\.key === 'Escape' && \(mode === 'brush' \|\| mode === 'pen'\)/);
+  assert.match(timeline, /if \(e\.key === 'Escape' && mode === 'brush'\) \{/);
+  assert.match(timeline, /if \(e\.key === 'Escape' && mode !== 'select'\) \{/);
   assert.match(timeline, /if \(brushCancelRef\.current\) brushCancelRef\.current\(\)/);
   assert.match(timeline, /else setMode\('select'\)/);
 });

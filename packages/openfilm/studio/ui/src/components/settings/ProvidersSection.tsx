@@ -104,8 +104,13 @@ export function Card({ label, onClose, children }: { label: string; onClose: () 
   }, []);
   return createPortal(
     <div className="fixed inset-0 z-[10070] grid place-items-center bg-black/45 p-6" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+      {/* 880px（P2）：显存预留那行说明在 640 时断成四行、720 时仍是三行，而普通窗口里两侧都是空的——
+          这类「一行标签 + 一句说明」的卡片统一放宽到 880，说明一般一两行说完。窄窗不能靠 `max-w-full`：这层是
+          `grid place-items-center`，卡片按 fit-content 定尺寸，百分比 max-width 解不出视口宽度，
+          窗口小于卡宽时整张卡会顶出屏幕（B-18 窄窗实测 520 px：卡 720、视口 520，右侧被切掉）。
+          这里直接按视口减掉浮层的 p-6（两侧各 24px）来夹：窄窗一律收在浮层里。 */}
       <div role="dialog" aria-modal="true" aria-label={label}
-        className="relative flex max-h-[86dvh] w-[640px] max-w-full flex-col overflow-hidden rounded-[16px] border border-[var(--border)] bg-[var(--bg-raised)] p-7 shadow-[0_24px_64px_-12px_rgba(0,0,0,0.5)]">
+        className="relative flex max-h-[86dvh] w-[880px] max-w-[calc(100vw-3rem)] flex-col overflow-hidden rounded-[16px] border border-[var(--border)] bg-[var(--bg-raised)] p-7 shadow-[0_24px_64px_-12px_rgba(0,0,0,0.5)]">
         <DialogClose label={t('settings.done')} onClose={onClose} />
         {/* the close button stays over the card's corner: it is outside this scroll area, not scrolled with the card */}
         <div className="min-h-0 flex-1 overflow-y-auto">{children}</div>

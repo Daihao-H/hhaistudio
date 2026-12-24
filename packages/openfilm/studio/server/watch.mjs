@@ -7,6 +7,7 @@
  * folders are not watched.
  */
 import { readdirSync, statSync, watch } from 'node:fs';
+import { lstat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { readProjectFilm, settleProjectFilm } from './film.mjs';
 import { settleFiles } from './person-edits.mjs';
@@ -57,6 +58,8 @@ export function watchFolder(root, send, { watch: watchFiles = watchTree } = {}) 
   const pending = new Set();
   /** @type {Set<string> | null} null: some change could not say which file */
   let paths = new Set();
+  /** @type {Set<string>} */
+  let metadataOnly = new Set();
   let timer = /** @type {NodeJS.Timeout | null} */ (null);
   let lastRev = '';
   let closed = false;
@@ -102,6 +105,8 @@ export function watchFolder(root, send, { watch: watchFiles = watchTree } = {}) 
       } else if (filmMissing) { filmMissing = false; pending.add('film'); }
       const kinds = [...pending];
       const changed = paths;
+      const metadata = metadataOnly;
+      metadataOnly = new Set();
       pending.clear();
       paths = new Set();
       if (kinds.includes('film')) {
@@ -116,6 +121,15 @@ export function watchFolder(root, send, { watch: watchFiles = watchTree } = {}) 
         if (rev && rev !== lastRev) { lastRev = rev; send({ type: 'film', rev }); }
       }
       if (kinds.includes('files')) {
+        // Windows also reports the parent's timestamp for writes to hidden
+        // import parts. Keep actual file changes and every rename, including
+        // a rename followed by a timestamp event in the same batch.
+        if (changed && metadata.size) {
+          await Promise.all([...metadata].map(async path=>{
+            if ((await lstat(join(root,path)).catch(()=>null))?.isDirectory()) changed.delete(path);
+          }));
+          if (closed || !changed.size) return;
+        }
         await settleFiles(root, changed ? [...changed] : null);
         if (closed) return;
         send(changed ? { type: 'files', paths: [...changed] } : { type: 'files' });
@@ -130,14 +144,19 @@ export function watchFolder(root, send, { watch: watchFiles = watchTree } = {}) 
   };
   const schedule = () => { if (!timer && !checking && !closed && !gone) timer = setTimeout(flush, SETTLE_MS); };
 
-  const close = watchFiles(root, (name) => {
+  const close = watchFiles(root, (name, timestamp) => {
     if (closed || gone) return;
     if (!name) { pending.add('files'); pending.add('film'); paths = null; }
     else {
       const rel = name;
       if (IGNORED.test(rel) || WRITING.test(rel)) return;
       if (rel === FILM_FILE) pending.add('film');
-      else { pending.add('files'); paths?.add(rel); }
+      else {
+        if (timestamp && paths && !paths.has(rel)) metadataOnly.add(rel);
+        if (!timestamp) metadataOnly.delete(rel);
+        pending.add('files');
+        paths?.add(rel);
+      }
     }
     schedule();
   });
@@ -159,13 +178,13 @@ export function watchFolder(root, send, { watch: watchFiles = watchTree } = {}) 
  * macOS and Windows watch a tree natively. Elsewhere Node's recursive watch follows each file's inode, so a file
  * replaced by a rename (film.html written by a rename, most editors' saves) goes unseen after the first time: there each
  * folder is watched on its own, which names whatever lands in it, and a new folder is taken in as it appears.
- * @param {string} root @param {(name: string | null) => void} onChange @param {boolean} [native] @returns {() => void} close
+ * @param {string} root @param {(name: string | null, timestamp?: boolean) => void} onChange @param {boolean} [native] @returns {() => void} close
  */
 export function watchTree(root, onChange, native = process.platform === 'darwin' || process.platform === 'win32') {
   if (native) {
     /* a folder that is not there (any more) is not watched: nothing comes of it */
     let watcher;
-    try { watcher = watch(root, { recursive: true }, (_event, name) => onChange(name ? String(name).split('\\').join('/') : null)); }
+    try { watcher = watch(root, { recursive: true }, (event, name) => onChange(name ? String(name).split('\\').join('/') : null, process.platform==='win32' && event==='change')); }
     catch { return () => {}; }
     watcher.on('error', () => onChange(null));
     return () => watcher.close();
@@ -200,9 +219,9 @@ export function watchTree(root, onChange, native = process.platform === 'darwin'
 /**
  * Every project someone is watching, and who: `subscribe` starts the folder's watcher with its first listener and stops
  * it with its last. `onChange` hears every change of a watched folder itself (not what `emit` tells).
- * @param {{ onChange?: (root: string, e: FolderEvent) => void }} [o]
+ * @param {{ onChange?: (root: string, e: FolderEvent) => void, onDetach?: (root:string)=>void }} [o]
  */
-export function createWatchers({ onChange } = {}) {
+export function createWatchers({ onChange, onDetach } = {}) {
   /** @typedef {{ root: string, listener: (e: FolderEvent) => void }} Subscription */
   /** @type {Map<string, { close: () => void, listeners: Set<Subscription> }>} */
   const byRoot = new Map();
@@ -222,7 +241,11 @@ export function createWatchers({ onChange } = {}) {
         const current = byRoot.get(subscription.root);
         if (!current) return;
         current.listeners.delete(subscription);
-        if (!current.listeners.size) { current.close(); byRoot.delete(subscription.root); }
+        if (!current.listeners.size) {
+          current.close();
+          byRoot.delete(subscription.root);
+          onDetach?.(subscription.root);
+        }
       };
     },
     /** A renamed folder: keep its pages subscribed, but watch and read the new path. */
@@ -242,6 +265,12 @@ export function createWatchers({ onChange } = {}) {
     roots: () => [...byRoot.keys()],
     /** Tell everyone watching `root` something the folder itself does not say (a new version in its history). */
     emit(/** @type {string} */ root, /** @type {FolderEvent} */ event) { for (const { listener } of byRoot.get(root)?.listeners ?? []) listener(event); },
-    closeAll() { for (const entry of byRoot.values()) entry.close(); byRoot.clear(); },
+    closeAll() {
+      for (const [root,entry] of byRoot) {
+        entry.close();
+        onDetach?.(root);
+      }
+      byRoot.clear();
+    },
   };
 }

@@ -6,6 +6,28 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { bindEngineLease, claimEngine, disposeEngineLease, engineOfKind, finishJob, leaseHolder, releaseEngine } from './gpu-lease.mjs';
+import { retainForWarmup } from './gpu-lease.mjs';
+
+test('speculative warmup may retain only the current owner and never overrides release preference',async()=>{
+  disposeEngineLease();
+  const h=harness({mode:'idle'});
+  let count=0;
+  const reserve=()=>{count++;return true;};
+  try {
+    assert.equal(await retainForWarmup('ace',reserve),false);
+    await claimEngine('comfy');
+    assert.equal(await retainForWarmup('ace',reserve),false);
+    assert.deepEqual(h.calls,[]);
+    assert.equal(leaseHolder(),'comfy');
+    await claimEngine('ace');
+    h.setMode('always');
+    assert.equal(await retainForWarmup('ace',reserve),false);
+    h.setMode('idle');
+    assert.equal(await retainForWarmup('ace',()=>false),false);
+    assert.equal(await retainForWarmup('ace',reserve),true);
+    assert.equal(count,1);
+  } finally {disposeEngineLease();}
+});
 
 /** 每个测试自己换一份卸载动作与偏好，跑完复位 */
 function harness(/** @type {{ mode?: string, idleMs?: number, failComfy?: boolean }} [opts] */ opts = {}) {
@@ -15,6 +37,7 @@ function harness(/** @type {{ mode?: string, idleMs?: number, failComfy?: boolea
   bindEngineLease({
     unloadComfy: async () => { calls.push('comfy'); if (opts.failComfy) throw new Error('nope'); },
     unloadAce: async () => { calls.push('ace'); },
+    unloadTela: async () => { calls.push('tela'); },
     mode: () => mode,
     idleMs: () => opts.idleMs ?? 15 * 60 * 1000,
     log: () => {},
@@ -28,6 +51,38 @@ test('kinds map to the engine that would hold the card', () => {
   assert.equal(engineOfKind('sr'), 'comfy');
   assert.equal(engineOfKind('music'), 'ace');
   assert.equal(engineOfKind('sfx'), 'ace');
+  /* 视频这一段是唯一看模型的：同一支片可能由 Tela 出，也可能由 ComfyUI 出 */
+  assert.equal(engineOfKind('video', 'tela'), 'tela');
+  assert.equal(engineOfKind('video', 'comfy'), 'comfy');
+  assert.equal(engineOfKind('image', 'tela'), 'comfy', '图片永远在 ComfyUI 那边，Tela 出不了 MOSS');
+});
+
+test('a Tela render takes the card from ComfyUI, and finishing it leaves nothing to unload', async () => {
+  const { calls } = harness({ mode: 'never' });
+  disposeEngineLease();
+  try {
+    await claimEngine('comfy');
+    await claimEngine('tela');
+    assert.deepEqual(calls, ['comfy'], 'ComfyUI is unloaded before Tela starts');
+    assert.equal(leaseHolder(), 'tela');
+    /* 'never' 也不该留住 Tela：它是一次一个进程，进程退了显存就没了，没有可留的东西 */
+    const done = await finishJob('tela');
+    assert.equal(done.released, true);
+    assert.equal(leaseHolder(), '', 'the card is free again the moment the render ends');
+    assert.deepEqual(calls, ['comfy', 'tela'], 'finishing asks Tela to reap leftovers, not to free VRAM');
+  } finally { disposeEngineLease(); }
+});
+
+test('a leftover Tela process is reaped when another engine needs the card', async () => {
+  const { calls } = harness({ mode: 'idle' });
+  disposeEngineLease();
+  try {
+    await claimEngine('tela');
+    /* 没走 finishJob 就切走（取消/崩溃）：claim 仍要把 Tela 收掉再交接 */
+    await claimEngine('ace');
+    assert.deepEqual(calls, ['tela']);
+    assert.equal(leaseHolder(), 'ace');
+  } finally { disposeEngineLease(); }
 });
 
 test('a claim takes the card, and the other engine is unloaded before it does', async () => {

@@ -69,6 +69,7 @@
  * Time-based exports also accept `ranges: [[from, to], ...]` (1–100, seconds) to join the selections in their given
  * order, with the picture, sound and subtitles on the joined clock. Choose either `range` or `ranges`.
  */
+import { ffmpegPrograms } from '../../src/ffmpeg-bin.mjs';
 import { execFile, fork, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
 import { randomBytes } from 'node:crypto';
@@ -149,16 +150,16 @@ export { exportsRoot, projectExportsFolder };
  * @typedef {import('./film-subtitle.mjs').FilmSubtitleStyle} SubtitleStyle
  * @typedef {'preparing' | 'audio' | 'rendering' | 'encoding' | 'copying' | 'finishing'} ExportPhase
  * @typedef {{ id: string, project: string, name: string, label: string, kind: ExportSpec['kind'], ask: ExportAsk,
- *   status: 'waiting' | 'running' | 'done' | 'failed' | 'cancelled', progress: number, phase: ExportPhase | null,
- *   framesDone: number, framesTotal: number, rate: number, etaMs: number | null, encoder: string | null,
+ *   status: 'waiting' | 'running' | 'done' | 'failed' | 'cancelled', paused?: boolean, pausing?: boolean, canPause?: boolean, progress: number, phase: ExportPhase | null,
+ *   framesDone: number, framesTotal: number, rate: number, etaMs: number | null, encoder: string | null, revision?: number, replacedBy?: string,
  *   out?: string, outputs: string[], bytes: number | null, alpha: { any: boolean } | null, error?: string, cancelling?: boolean,
  *   at: number, startedAt: number | null, finishedAt: number | null, draftsRefused?: string, diskFull?: boolean,
  *   fxNotes?: { effectId: string, note: string }[], log?: string[] }} ExportJob
  */
 
 /** Whether an error is the disk being full, in ffmpeg's words or the system's (a Mac, Linux, Windows). @param {unknown} e */
-export const diskFull = (e) => /** @type {{ code?: unknown }} */ (e)?.code === 'ENOSPC'
-  || /no space left on device|not enough space on the disk|\bENOSPC\b/i.test(e instanceof Error ? e.message : String(e));
+import { diskFull } from '../../src/disk-full.mjs';
+export { diskFull };
 
 export class ExportError extends Error {
   /** @param {string} message @param {number} status */
@@ -675,7 +676,7 @@ const below = (proc) => { try { if (proc.pid) setPriority(proc.pid, 10); } catch
 function run(args, signal, input) {
   if (signal.aborted) return Promise.reject(new Error('cancelled'));
   return new Promise((done, fail) => {
-    const proc = spawn('ffmpeg', ['-hide_banner', '-nostdin', '-loglevel', 'error', '-y', ...args], { stdio: [input ? 'pipe' : 'ignore', 'ignore', 'pipe'], windowsHide: true });
+    const proc = spawn(ffmpegPrograms().ffmpeg, ['-hide_banner', '-nostdin', '-loglevel', 'error', '-y', ...args], { stdio: [input ? 'pipe' : 'ignore', 'ignore', 'pipe'], windowsHide: true });
     below(proc);
     let err = '';
     proc.stderr?.on('data', (d) => { err += d; });
@@ -951,7 +952,7 @@ function encoding(codec, quality, size, fps, have, hw = null) {
  */
 function alphaOf(file, vp9) {
   return new Promise((done) => {
-    const proc = spawn('ffmpeg', ['-hide_banner', '-loglevel', 'error', ...(vp9 ? ['-c:v', 'libvpx-vp9'] : []), '-i', file,
+    const proc = spawn(ffmpegPrograms().ffmpeg, ['-hide_banner', '-loglevel', 'error', ...(vp9 ? ['-c:v', 'libvpx-vp9'] : []), '-i', file,
       '-vf', 'fps=4,alphaextract,scale=48:-2,format=gray', '-frames:v', '12', '-f', 'rawvideo', '-'], { stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true });
     /** @type {Buffer[]} */
     const chunks = [];
@@ -970,7 +971,7 @@ const STEMS = /** @type {import('./nle.mjs').SoundRole[]} */ (['voice', 'music',
 /** How many frames a video file has (its packets, counted). 0 when it can't be read. @param {string} file */
 function countFrames(file) {
   return new Promise((done) => {
-    execFile('ffprobe', ['-v', 'error', '-count_packets', '-select_streams', 'v:0', '-show_entries', 'stream=nb_read_packets', '-of', 'csv=p=0', file], { windowsHide: true },
+    execFile(ffmpegPrograms().ffprobe, ['-v', 'error', '-count_packets', '-select_streams', 'v:0', '-show_entries', 'stream=nb_read_packets', '-of', 'csv=p=0', file], { windowsHide: true },
       (error, stdout) => done(error ? 0 : parseInt(String(stdout).trim(), 10) || 0));
   });
 }
@@ -1036,7 +1037,7 @@ const QUICK_PNG = { video: ['-c:v', 'png', '-compression_level', '1', '-pred', '
  * @param {string} file @param {AbortSignal} signal
  */
 export async function keepChanges(file, signal) {
-  const { stdout } = await execFileP('ffmpeg', ['-hide_banner', '-nostdin', '-loglevel', 'error', '-i', file, '-map', '0:v:0', '-c', 'copy', '-f', 'framemd5', '-'],
+  const { stdout } = await execFileP(ffmpegPrograms().ffmpeg, ['-hide_banner', '-nostdin', '-loglevel', 'error', '-i', file, '-map', '0:v:0', '-c', 'copy', '-f', 'framemd5', '-'],
     { maxBuffer: 256 << 20, signal, windowsHide: true });
   const sums = String(stdout).split('\n').filter((l) => l && !l.startsWith('#')).map((l) => l.split(',').pop()?.trim());
   const kept = sums.flatMap((sum, i) => (i === 0 || i === sums.length - 1 || sum !== sums[i - 1] ? [i] : []));
@@ -1117,6 +1118,7 @@ export function createExports({ journal, onChange = () => {}, captions = subtitl
   const jobs = [];
   /** @type {Map<string,{root:string,folder:string}>} */
   const destinations = new Map();
+  let lastQueuedAt=0;
   // Only unfinished requests go to disk. Never trust persisted output paths or restart silently.
   function forget(/** @type {string} */ id) {
     if (!journal) return;
@@ -1149,6 +1151,7 @@ export function createExports({ journal, onChange = () => {}, captions = subtitl
   let idle = Promise.resolve();
 
   const update = (/** @type {ExportJob} */ job, /** @type {Partial<ExportJob>} */ change) => { Object.assign(job, change);
+    job.revision=(job.revision??0)+1;
     if (change.status && ['failed','cancelled','done'].includes(change.status)) {
       if (!closing || change.status !== 'cancelled' || job.cancelling) forget(job.id);
       if(change.status!=='failed') destinations.delete(job.id);
@@ -1208,8 +1211,10 @@ export function createExports({ journal, onChange = () => {}, captions = subtitl
     const fxCss = job.ask.fxCss ?? [];
     /* E-13: keyframed effects travel as animations; the renderer creates them on the clips and holds them on its clock */
     const fxAnimations = job.ask.fxAnimations ?? [];
+    job.canPause=!!opts.resumeAs && !opts.root;
     return render([target, ...range], { ...opts, ...(job.ask.ranges ? { ranges: job.ask.ranges } : {}),
-      ...(fxCss.length ? { fxCss } : {}), ...(fxAnimations.length ? { fxAnimations } : {}), out, signal, onProgress: frames(job, share) });
+      ...(fxCss.length ? { fxCss } : {}), ...(fxAnimations.length ? { fxAnimations } : {}), out, signal, onProgress: frames(job, share) })
+      .finally(()=>{job.canPause=false;});
   };
 
   /** @param {ExportJob} job @param {string} root @param {string} dir @param {AbortSignal} signal */
@@ -1292,7 +1297,7 @@ export function createExports({ journal, onChange = () => {}, captions = subtitl
         } catch (e) {
           /* the graphics chip's encoder gave up partway (a driver, a size it does not take, sessions or memory it ran out
              of): the rest of this launch encodes without it, starting with this export again */
-          if (!hw || signal.aborted || !/^ffmpeg[: ]/.test(e instanceof Error ? e.message : '')) throw e;
+          if (!hw || signal.aborted || diskFull(e) || !/^ffmpeg[: ]/.test(e instanceof Error ? e.message : '')) throw e;
           broken(hw);
           ({ encoder, opts } = how(null));
           update(job, { encoder, framesDone: 0, progress: 0, etaMs: null });
@@ -1300,6 +1305,7 @@ export function createExports({ journal, onChange = () => {}, captions = subtitl
           selectedRanges = rendered.ranges ?? null;
           keepLog(rendered);
         }
+        signal.throwIfAborted();
         await renameSafely(part, out);
         update(job, { out, outputs: [out] });
         if (alpha) update(job, { alpha: await alphaOf(out, codec === 'vp9') });
@@ -2174,7 +2180,7 @@ export function createExports({ journal, onChange = () => {}, captions = subtitl
   async function next() {
     if (running || closing) return;
     /* the oldest waiting: the list is newest first, and exports run in the order asked */
-    const job = jobs.findLast((j) => j.status === 'waiting');
+    const job = jobs.findLast((j) => j.status === 'waiting' && !j.paused);
     if (!job) return;
     running = true;
     /** @type {() => void} */
@@ -2184,11 +2190,12 @@ export function createExports({ journal, onChange = () => {}, captions = subtitl
     let release;
     const { root, folder, abort, twin } = /** @type {{ root: string, folder: string, abort: AbortController, twin?: string }} */ (work.get(job.id));
     try {
+      update(job, { status: 'running', phase: 'preparing', startedAt: Date.now() });
       await mkdir(folder, { recursive: true });
       /* what an export Studio could not finish left behind, gone before this one starts */
       await Promise.all([sweep(folder, LEFT.output), sweep(join(root, '.film', 'cache', 'export'), LEFT.scratch),
         sweep(join(root, '.film', 'cache', 'render'), LEFT.parts), sweep(join(root, '.film', 'cache', 'seek'), LEFT.copy)]);
-      update(job, { status: 'running', phase: 'preparing', startedAt: Date.now() });
+      abort.signal.throwIfAborted();
       const kind = job.ask.kind;
       /* the same export as one made just before it (asked together), but for its name: that one's files, cloned */
       const made = twin ? jobs.find((j) => j.id === twin && j.status === 'done' && j.outputs.length) : undefined;
@@ -2217,11 +2224,15 @@ export function createExports({ journal, onChange = () => {}, captions = subtitl
       /* a full disk is the person's to fix, said plainly (in ffmpeg's words it is lines of its own) */
       const full = diskFull(e);
       const error = full ? 'the disk is full: free up some space, then export again' : said;
-      update(job, abort.signal.aborted ? { ...ended, status: 'cancelled' } : { ...ended, status: 'failed', error, ...(full ? { diskFull: true } : {}) });
+      if (abort.signal.reason==='pause-export' && !closing) {
+        // Retain the journal and queue position. Only finished chunks survive.
+        work.set(job.id,{root,folder,abort:new AbortController()});
+        update(job,{...ended,status:'waiting',paused:true,pausing:false,finishedAt:null,rate:0});
+      } else update(job, abort.signal.aborted ? { ...ended, status: 'cancelled',pausing:false } : { ...ended, status: 'failed', error, ...(full ? { diskFull: true } : {}) });
       if (!abort.signal.aborted) recordProblem({ area: 'export', step: job.ask.kind, what: said, project: root });
     } finally {
       release?.();
-      work.delete(job.id);
+      if (work.get(job.id)?.abort===abort) work.delete(job.id);
       running = false;
       finished();
       next();
@@ -2235,7 +2246,7 @@ export function createExports({ journal, onChange = () => {}, captions = subtitl
     const job = {
       id: randomBytes(6).toString('hex'), project: project.id, name: project.name, label: ask.label ?? '', kind: ask.kind, ask,
       status: 'waiting', progress: 0, phase: null, framesDone: 0, framesTotal: 0, rate: 0, etaMs: null, encoder: null,
-      outputs: [], bytes: null, alpha: null, at: Date.now(), startedAt: null, finishedAt: null,
+      outputs: [], bytes: null, alpha: null, at: Math.max(Date.now(),lastQueuedAt+1), startedAt: null, finishedAt: null,
     };
     destinations.set(restored?.id ?? job.id,{root:project.path,folder});
     if (restored) {
@@ -2243,6 +2254,8 @@ export function createExports({ journal, onChange = () => {}, captions = subtitl
       jobs.unshift(job);
       return job;
     }
+    lastQueuedAt=job.at;
+    if (jobs.some(j=>j.project===project.id && (j.pausing || (j.status==='waiting' && j.paused)))) job.paused=true;
     if (journal) {
       try {
         mkdirSync(journal,{recursive:true});
@@ -2258,6 +2271,50 @@ export function createExports({ journal, onChange = () => {}, captions = subtitl
   }
 
   return {
+    /** @param {{id:string,path:string}} project @param {string} id */
+    pauseRender(project,id) {
+      const job=jobs.find(j=>j.id===id && j.project===project.id);
+      const active=work.get(id);
+      if (!job || !active || active.root!==project.path || !job.canPause || job.phase!=='rendering' ||
+          job.status!=='running' || active.abort.signal.aborted || closing)
+        throw new ExportError('This render cannot be paused now',409);
+      update(job,{pausing:true,canPause:false,etaMs:null});
+      active.abort.abort('pause-export');
+      return this.holdQueue(project,true);
+    },
+    /** @param {{id:string,path:string}} project @param {boolean} paused */
+    holdQueue(project,paused) {
+      if (!paused && jobs.some(j=>j.project===project.id && j.pausing))
+        throw new ExportError('Waiting for the render to pause',409);
+      for (const job of jobs) {
+        if (job.project!==project.id || job.status!=='waiting' || destinations.get(job.id)?.root!==project.path) continue;
+        update(job,{paused});
+      }
+      if (!paused) next();
+      return this.list(project.id);
+    },
+    /** Explicitly requeue interrupted requests in their original order after checking every destination.
+     * @param {{id:string,name:string,path:string}} project @param {string[]} ids */
+    retryInterrupted(project,ids) {
+      if (!Array.isArray(ids) || !ids.length || ids.length>2400 || new Set(ids).size!==ids.length)
+        throw new ExportError('Invalid interrupted export selection');
+      const selected=new Set(ids);
+      const pending=jobs.filter(j=>selected.has(j.id) && j.project===project.id &&
+        j.status==='failed' && j.error==='EXPORT_INTERRUPTED').reverse();
+      if (pending.length!==ids.length) throw new ExportError('Interrupted export selection changed',409);
+      refuseScene(project.path);
+      const plans=pending.map(old=>{
+        const dest=destinations.get(old.id);
+        if (!dest || dest.root!==project.path) throw new ExportError('No matching interrupted export',404);
+        return {old,ask:checked(old.ask),folder:folderOf(dest.folder,project.path)};
+      });
+      for (const {old,ask,folder} of plans) {
+        const replacement=queue(project,ask,folder);
+        update(old,{status:'cancelled',replacedBy:replacement.id});
+      }
+      next();
+      return this.list(project.id);
+    },
     /** @param {{id:string,name:string,path:string}} project @param {string} id */
     retry(project,id) {
       const old=jobs.find(j=>j.id===id && j.project===project.id && j.status==='failed');
@@ -2267,7 +2324,7 @@ export function createExports({ journal, onChange = () => {}, captions = subtitl
       const job=queue(project,checked(old.ask),folderOf(dest.folder,project.path));
       forget(id);
       destinations.delete(id);
-      update(old,{status:'cancelled'});
+      update(old,{status:'cancelled',replacedBy:job.id});
       next();
       return {...job};
     },
@@ -2300,8 +2357,9 @@ export function createExports({ journal, onChange = () => {}, captions = subtitl
         if (same && !first.has(same)) first.set(same, job.id);
         return job;
       });
+      const accepted=queued.map((job) => ({ ...job }));
       next();
-      return queued.map((job) => ({ ...job }));
+      return accepted;
     },
     /** The exports of a project, newest first (those of this launch). */
     list: (/** @type {string} */ projectId) => jobs.filter((j) => j.project === projectId).map((j) => ({ ...j, outputs: [...j.outputs] })),
@@ -2333,7 +2391,7 @@ export function createExports({ journal, onChange = () => {}, captions = subtitl
     stopAll() {
       closing = true;
       for (const job of jobs) if (job.status === 'waiting') { work.delete(job.id); update(job, { status: 'cancelled', finishedAt: Date.now() }); }
-      for (const { abort } of work.values()) abort.abort();
+      for (const { abort } of work.values()) abort.abort('studio-shutdown');
       return Promise.race([idle, new Promise((r) => { setTimeout(r, STOP_WAIT_MS).unref(); })]);
     },
   };
@@ -2358,7 +2416,7 @@ function render(args, opts) {
     /** @param {() => void} end */
     const settle = (end) => { if (settled) return; settled = true; signal?.removeEventListener('abort', cancel); end(); };
     function cancel() {
-      if (child.connected) child.send({ type: 'cancel' });
+      if (child.connected) child.send({ type: 'cancel', preserve: !!rest.resumeAs && (signal?.reason==='studio-shutdown' || signal?.reason==='pause-export') });
       /* its browsers and encoders with it: on Windows ending a process leaves its children running */
       setTimeout(() => killProcess(child), 5000).unref();
     }

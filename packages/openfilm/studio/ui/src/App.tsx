@@ -8,10 +8,9 @@
  * app's to open), `/` is the projects (the window with no tab open), and `openfilm open` is the app's to settle (every
  * tab hears it).
  */
-import { useEffect, useState, useSyncExternalStore } from 'react';
+import { lazy, Suspense, useEffect, useState, useSyncExternalStore } from 'react';
 import { api, listen, studioConnection } from './api';
 import { useT } from './i18n';
-import { ProjectView } from './components/ProjectView';
 import { BrandLoadingScreen } from './components/BrandLoadingScreen';
 import { ProjectsPopover } from './components/ProjectsLibrary';
 import { Launcher } from './components/Launcher';
@@ -42,6 +41,18 @@ const tabs = studioHost?.tabs ?? null;
 import { satellitePanelOf } from '@/lib/satellite-window';
 const stageScope = isStageScope(location.search) || satellitePanelOf(location.search) === 'mixer';
 
+const ProjectView = lazy(() => import('./components/ProjectView')
+  .then(module => ({ default: module.ProjectView }))
+  .catch(() => ({ default: function EditorUnavailable() {
+    const zh = document.documentElement.lang.startsWith('zh') || navigator.language.startsWith('zh');
+    return <main role="alert" className="grid h-screen place-content-center gap-4 text-center">
+      <p>{zh ? '剪辑器加载失败，请检查本地服务。' : 'Editor unavailable. Check the local service.'}</p>
+      <button type="button" className="rounded bg-white/10 px-4 py-2" onClick={() => location.reload()}>
+        {zh ? '重新加载' : 'Reload'}
+      </button>
+    </main>;
+  }})));
+
 export function App() {
   const [path, setPath] = useState(location.pathname);
   const go = (to: string, replace = false) => {
@@ -51,8 +62,14 @@ export function App() {
 
   /* the examples and skills, read after the first paint: the project in front is usable before this lands */
   useEffect(() => { if (!stageScope) afterPaintIdle(() => { sourcesApi.preload(); }); }, []);
-  /* The launcher is usable first. Warm the optional board's code without opening any project's canvas. */
-  useEffect(() => afterPaintIdle(() => { if (!stageScope) void loadCanvas().catch(() => {}); }), []);
+  /* 首屏空出来之后就把剪辑器的包悄悄取回来：3 MB 的 ProjectView 若等点进项目才下载，
+     那一下就是白白的一两秒白屏；在「我的项目」上发呆的时间正好用来装它。 */
+  useEffect(() => { if (!stageScope) afterPaintIdle(() => { void import('./components/ProjectView').catch(() => {}); }); }, []);
+  /* The desktop launcher and satellite windows never display the project's canvas. */
+  useEffect(() => {
+    if (!projectIn(path) || stageScope || satellitePanelOf(location.search)) return;
+    return afterPaintIdle(() => { void loadCanvas().catch(() => {}); });
+  }, [path]);
 
   useEffect(() => {
     const onPop = () => setPath(location.pathname);
@@ -87,7 +104,9 @@ export function App() {
     return () => { alive = false; setNone(false); };
   }, [id]);
 
-  const page = id ? <ProjectView key={id} projectId={id} onProject={open} onLeave={leave} />
+  const page = id ? <Suspense fallback={<BrandLoadingScreen labelKey="projects.opening" />}>
+      <ProjectView key={id} projectId={id} onProject={open} onLeave={leave} />
+    </Suspense>
     : tabs ? <Launcher onOpen={open} />
     : !none ? <BrandLoadingScreen labelKey="projects.opening" />
       : (

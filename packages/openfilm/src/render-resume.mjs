@@ -4,7 +4,7 @@
 // are kept with what they were drawn from: the settings, and each file the film's pages asked for as it was when
 // asked; a render whose settings differ, or that finds one of those files changed or gone, starts again clean.
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { hash } from './shared.mjs';
 
@@ -151,7 +151,12 @@ export function chunkStore(renderDir, out, ext) {
   let files = manifest?.files ?? {};
   let settings = '';
   const name = (/** @type {{ a: number, b: number }} */ c) => `chunk-${c.a}-${c.b}${ext}`;
-  const save = () => { if (!busy) writeWhole(join(folder, MANIFEST), JSON.stringify({ settings, files })); };
+  let lastSave = 0;
+  const save = () => {
+    if (busy) return;
+    writeWhole(join(folder, MANIFEST), JSON.stringify({ settings, files }));
+    lastSave = Date.now();
+  };
   /** Everything in the folder but who owns it. */
   const empty = async () => {
     for (const entry of readdirSync(folder)) if (entry !== OWNER) await removeLetGo(join(folder, entry), { recursive: true, force: true });
@@ -180,8 +185,20 @@ export function chunkStore(renderDir, out, ext) {
     finished(c, used) {
       /* the files it was drawn from first, then the chunk: a process ending between the two leaves no chunk whose
          files are not known */
-      for (const [file, was] of used) files[file] ??= was;
-      save();
+      // The chunk filename records completion. Persist the manifest only when
+      // new dependencies appear, keeping the sweep timestamp fresh on long runs.
+      let changed = false;
+      for (const [file, was] of used) {
+        if (Object.hasOwn(files,file)) continue;
+        files[file] = was;
+        changed = true;
+      }
+      if (changed) save();
+      else if (!busy && Date.now()-lastSave >= 60_000) {
+        const now = new Date();
+        utimesSync(join(folder, MANIFEST),now,now);
+        lastSave = now.getTime();
+      }
       renameSync(join(folder, `drawing-${c.a}-${c.b}${ext}`), join(folder, name(c)));
     },
     /** @param {boolean} ok */

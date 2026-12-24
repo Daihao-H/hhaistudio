@@ -7,6 +7,7 @@
  * ffmpeg runs a few at a time: a project opened with fifty clips must not start fifty decoders. The editor's sound of
  * each file (soundOf) is made a few at a time of its own, so a long recording's does not hold up the thumbnails.
  */
+import { ffmpegPrograms } from '../../src/ffmpeg-bin.mjs';
 import { execFile, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { createReadStream, existsSync } from 'node:fs';
@@ -38,7 +39,7 @@ async function tool(/** @type {'ffmpeg' | 'ffprobe'} */ name, /** @type {string[
   slots.busy++;
   try {
     return await new Promise((resolve, reject) => {
-      execFile(name, args, { encoding: 'buffer', maxBuffer: 64 << 20, windowsHide: true }, (error, stdout, stderr) => {
+      execFile(ffmpegPrograms()[name], args, { encoding: 'buffer', maxBuffer: 64 << 20, windowsHide: true }, (error, stdout, stderr) => {
         if (!error) return resolve(stderrOut ? stderr : stdout);
         if (/** @type {NodeJS.ErrnoException} */ (error).code === 'ENOENT') {
           return reject(new MediaError(`${name} is not installed (macOS: brew install ffmpeg · Debian/Ubuntu: sudo apt install ffmpeg · Windows: winget install ffmpeg)`, 501));
@@ -62,7 +63,7 @@ async function streamed(args, take) {
   SLOTS.busy++;
   try {
     await new Promise((resolve, reject) => {
-      const child = spawn('ffmpeg', args, { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+      const child = spawn(ffmpegPrograms().ffmpeg, args, { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
       let said = '';
       child.stdout.on('data', take);
       child.stderr.on('data', (/** @type {Buffer} */ piece) => { said = (said + piece.toString()).slice(-4096); });
