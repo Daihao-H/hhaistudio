@@ -71,7 +71,7 @@ export function defaultCacheDir() {
 }
 
 /** Point musicfit at Studio's own ffmpeg when the app has one. */
-function useStudioFfmpeg() {
+export function useStudioFfmpeg() {
   if (process.env.FFMPEG_PATH) return;
   const programs = ffmpegPrograms();
   if (programs.dir) process.env.FFMPEG_PATH = programs.ffmpeg;
@@ -234,8 +234,47 @@ export async function analyzeTrack(file, options = {}) {
   };
 }
 
+export function cacheVersion() {
+  return CACHE_VERSION;
+}
+
+/** Cache key for one file's current stamp. @param {string} file */
+export function analysisSrcHash(file) {
+  return hashOf(stampOf(file));
+}
+
+/** Read a fresh cache entry, or null. Used by the server before dispatching to a worker.
+ * @param {string} file @param {{ cacheDir?: string, force?: boolean, vocal?: boolean, vocalModel?: string, vocalRoot?: string }} [options] */
+export function readCachedAnalysis(file, options = {}) {
+  if (options.force) return null;
+  try {
+    const stamp = stampOf(file);
+    const srcHash = hashOf(stamp);
+    const cacheDir = options.cacheDir || defaultCacheDir();
+    const packed = JSON.parse(readFileSync(join(cacheDir, `${srcHash}.json`), 'utf8'));
+    const wantsVocal = options.vocal !== false;
+    const missingVocal = wantsVocal && !packed?.vocal;
+    const vocalNowInstalled = wantsVocal && packed?.vocal?.state === 'missing' && vocalModelInstalled(options.vocalModel, options.vocalRoot);
+    if (packed?.v !== CACHE_VERSION || packed?.engine !== ENGINE || !(packed?.duration > 0) || missingVocal || vocalNowInstalled) return null;
+    return { analysis: hydrateAnalysis(packed), packed, summary: summaryOf(packed, { cacheHit: true, srcHash, elapsedMs: 0 }), srcHash, cacheHit: true };
+  } catch {
+    return null;
+  }
+}
+
+/** Persist a packed analysis best-effort. @param {string} file @param {any} packed @param {string} [cacheDir] */
+export function writeCachedAnalysis(file, packed, cacheDir = defaultCacheDir()) {
+  try {
+    mkdirSync(cacheDir, { recursive: true });
+    const at = join(cacheDir, `${hashOf(stampOf(file))}.json`);
+    const tmp = `${at}.${process.pid}.tmp`;
+    writeFileSync(tmp, JSON.stringify(packed));
+    renameSync(tmp, at);
+  } catch { /* cache is optional */ }
+}
+
 /** @param {any} a @param {{ cacheHit: boolean, srcHash: string, elapsedMs: number }} extra */
-function summaryOf(a, extra) {
+export function summaryOf(a, extra) {
   return {
     engine: ENGINE,
     durationMs: Math.round(a.duration * 1000),

@@ -10,7 +10,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { musicEditRoute, musicEditTask, startMusicAnalysis, startMusicPlan } from './music-edit.mjs';
+import { cancelMusicEdit, musicEditRoute, musicEditTask, startMusicAnalysis, startMusicPlan } from './music-edit.mjs';
 import { ffmpeg } from '../../src/shared.mjs';
 
 /** @param {Record<string, unknown>} body @param {string} [method] */
@@ -90,7 +90,7 @@ const clickWav = () => {
 
 /** @param {string} taskId */
 async function waitFor(taskId) {
-  for (let i = 0; i < 300; i++) {
+  for (let i = 0; i < 1500; i++) {
     const task = musicEditTask(taskId);
     assert.ok(task, `task ${taskId}`);
     if (task.state !== 'running') return task;
@@ -149,7 +149,7 @@ test('analyze then plan runs as a background task', async () => {
     const file = join(root, 'assets', 'audio', 'click.wav');
     writeFileSync(file, clickWav());
 
-    const analysisTask = await waitFor(startMusicAnalysis({ project: root, rel: 'assets/audio/click.wav', file, cacheDir: cache }));
+    const analysisTask = await waitFor(startMusicAnalysis({ project: root, rel: 'assets/audio/click.wav', file, cacheDir: cache, vocal: false }));
     assert.equal(analysisTask.state, 'done', analysisTask.error);
     assert.equal(analysisTask.summary.meter, 4);
     assert.ok(analysisTask.summary.bars >= 3);
@@ -159,6 +159,48 @@ test('analyze then plan runs as a background task', async () => {
     assert.equal(planTask.state, 'done', planTask.error);
     assert.equal(planTask.plan.versions.length, 4);
     assert.ok(Math.abs(planTask.plan.actualMs - 5000) <= planTask.plan.barMs * 2);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('analysis runs off the Studio thread and cancel immediately frees the task slot', async (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'music-edit-nonblock-'));
+  const cache = join(root, 'cache-' + Date.now());
+  try {
+    mkdirSync(join(root, 'assets', 'audio'), { recursive: true });
+    const fileA = join(root, 'assets', 'audio', 'a.wav');
+    const fileB = join(root, 'assets', 'audio', 'b.wav');
+    /* 64 s audio: long enough to still be analyzing after the 350 ms responsiveness window */
+    const pcm = clickWav().subarray(44);
+    const longPcm = Buffer.concat(Array.from({ length: 8 }, () => pcm));
+    const header = Buffer.from(clickWav().subarray(0, 44));
+    header.writeUInt32LE(36 + longPcm.length, 4);
+    header.writeUInt32LE(longPcm.length, 40);
+    const longWav = Buffer.concat([header, longPcm]);
+    writeFileSync(fileA, longWav);
+    writeFileSync(fileB, longWav);
+
+    const taskId = startMusicAnalysis({ project: root, rel: 'assets/audio/a.wav', file: fileA, cacheDir: cache, vocal: false });
+    let maxGap = 0;
+    let last = performance.now();
+    const timer = setInterval(() => {
+      const now = performance.now();
+      maxGap = Math.max(maxGap, now - last);
+      last = now;
+    }, 10);
+    await new Promise((r) => setTimeout(r, 350));
+    clearInterval(timer);
+    assert.ok(maxGap < 200, `main thread should stay free while analyzing (max timer gap ${maxGap.toFixed(1)} ms)`);
+
+    cancelMusicEdit(taskId);
+    const cancelled = await waitFor(taskId);
+    assert.equal(cancelled.state, 'cancelled');
+    /* slot is released once cancelled: a new analysis is accepted without a 409 */
+    const nextId = startMusicAnalysis({ project: root, rel: 'assets/audio/b.wav', file: fileB, cacheDir: cache, vocal: false });
+    cancelMusicEdit(nextId);
+    const next = await waitFor(nextId);
+    assert.equal(next.state, 'cancelled');
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

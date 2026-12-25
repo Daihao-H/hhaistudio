@@ -17,6 +17,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { requestPrompt } from './prompt-bridge.mjs';
+import { createStopController } from './studio-restart.mjs';
 
 const ENTRY = fileURLToPath(new URL('./studio-process.mjs', import.meta.url));
 const QUIT_WAIT_MS = 10_000;
@@ -153,28 +154,25 @@ export async function startWindowStudio(options) {
     options.log(`port ${options.port} is taken; Studio takes another\n`);
     studio = await fork({ ...options, port: 0 });
   }
-  let quitting = false;
-  studio.child.once('exit', (code) => { if (!quitting) options.onExit(code); });
+  const stopControl = createStopController({
+    child: studio.child,
+    quitWaitMs: QUIT_WAIT_MS,
+    killTree: (proc) => {
+      /* kill the whole tree on Windows: a stuck Studio may still have llama-server running under it */
+      if (process.platform === 'win32' && proc.pid != null) execFileSync('taskkill', ['/pid', String(proc.pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true, timeout: 5000 });
+      else proc.kill();
+    },
+  });
+  studio.child.once('exit', (code) => { if (!stopControl.isQuitting()) options.onExit(code); });
   return {
     ...studio,
-    /** Stop Studio: it writes its history first. */
+    /** Stop Studio for good (app quit): it writes its history first and is not started again. */
     quit() {
-      quitting = true;
-      return new Promise((done) => {
-        if (studio.child.pid == null) return done(undefined);
-        const timer = setTimeout(() => {
-          try {
-            /* kill the whole tree on Windows: a stuck Studio may still have llama-server running under it */
-            if (process.platform === 'win32' && studio.child.pid != null) execFileSync('taskkill', ['/pid', String(studio.child.pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true, timeout: 5000 });
-            else studio.child.kill();
-          } catch {
-            try { studio.child.kill(); } catch { /* gone */ }
-          }
-          done(undefined);
-        }, QUIT_WAIT_MS);
-        studio.child.once('exit', () => { clearTimeout(timer); done(undefined); });
-        studio.child.postMessage({ type: 'quit' });
-      });
+      return stopControl.stop(false);
+    },
+    /** Stop Studio so `onExit` starts it again with the updated environment and reloads its pages. */
+    restart() {
+      return stopControl.stop(true);
     },
   };
 }

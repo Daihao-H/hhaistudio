@@ -9,7 +9,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { analyzeTrack, hydrateAnalysis, planAll } from './music-edit/index.mjs';
-import { profileFromVocals, vocalProfile } from './music-edit/vocal.mjs';
+import { findVocalRoot, profileFromVocals, resetVocalWeightsCache, vocalModelInstalled, vocalProfile } from './music-edit/vocal.mjs';
+import { findModel, SESSION_OPTIONS } from './stem-separation.mjs';
+import { truncateSync, writeFileSync, mkdirSync } from 'node:fs';
 import { renderMusic } from '../studio/music-test-fixture.mjs';
 
 const RATE = 44100;
@@ -111,6 +113,35 @@ test('a plan with every seam on a vocal line says so', async () => {
     assert.equal(off.versions.length, 4, 'the switch keeps the four-version contract');
     assert.ok(!off.warnings.some((w) => w.includes('人声连续')), 'off must not keep a risk warning from the cached profile');
   } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('ONNX session caps CPU thread pool so separation never starves UI/playback threads', () => {
+  assert.ok(SESSION_OPTIONS.intraOpNumThreads >= 2 && SESSION_OPTIONS.intraOpNumThreads <= 16);
+  assert.equal(SESSION_OPTIONS.interOpNumThreads, 1);
+});
+
+test('SCNet weights copied to another machine under a library root are found without OPENFILM_SEP_MODELS', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'music-vocal-roots-'));
+  const prevSep = process.env.OPENFILM_SEP_MODELS;
+  const prevRoots = process.env.HHAI_SFX_WEIGHTS;
+  try {
+    delete process.env.OPENFILM_SEP_MODELS;
+    process.env.HHAI_SFX_WEIGHTS = dir;
+    const model = findModel('scnet');
+    const folder = join(dir, 'home-models', 'audio-sep', model.id);
+    mkdirSync(folder, { recursive: true });
+    const at = join(folder, model.file);
+    writeFileSync(at, '');
+    truncateSync(at, model.bytes);
+    resetVocalWeightsCache();
+    assert.equal(findVocalRoot('scnet'), join(dir, 'home-models', 'audio-sep'));
+    assert.equal(vocalModelInstalled('scnet'), true);
+  } finally {
+    resetVocalWeightsCache();
+    if (prevSep === undefined) delete process.env.OPENFILM_SEP_MODELS; else process.env.OPENFILM_SEP_MODELS = prevSep;
+    if (prevRoots === undefined) delete process.env.HHAI_SFX_WEIGHTS; else process.env.HHAI_SFX_WEIGHTS = prevRoots;
     rmSync(dir, { recursive: true, force: true });
   }
 });

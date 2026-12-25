@@ -30,6 +30,7 @@ import {
   renameSync, rmSync, statSync, writeFileSync,
 } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
+import { availableParallelism } from 'node:os';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { LocalError, explain } from './local-errors.mjs';
@@ -517,10 +518,13 @@ function loadSeparator() {
 }
 
 /**
- * onnxruntime's defaults: its activation arena (the option the library turns off) is what makes every chunk after the
- * first cheaper — measured 8.2 s → 6.5 s a window on this CPU, 20% of the whole run.
+ * Keep activation arena defaults (cheaper chunks), but cap ONNX's CPU pool so its spin-wait threads never
+ * starve the Studio UI / audio render threads on many-core new machines. ~70% of cores, 2..16, one inter-op thread.
  */
-const SESSION_OPTIONS = Object.freeze({});
+export const SESSION_OPTIONS = Object.freeze({
+  intraOpNumThreads: Math.max(2, Math.min(16, Math.floor(availableParallelism() * 0.7))),
+  interOpNumThreads: 1,
+});
 
 /**
  * A session factory for the library: the card when asked for, the CPU when the card's provider is not there (or not

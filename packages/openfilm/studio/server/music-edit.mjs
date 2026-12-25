@@ -17,7 +17,11 @@ import { join } from 'node:path';
 import { HttpError, json, readJson } from './http.mjs';
 import { projectFolder, sourceFile } from './separation.mjs';
 import { explain } from '../../src/local-errors.mjs';
-import { analyzeTrack, defaultCacheDir, planAll } from '../../src/music-edit/index.mjs';
+import {
+  analysisSrcHash, defaultCacheDir, hydrateAnalysis, packAnalysis, readCachedAnalysis, summaryOf, writeCachedAnalysis,
+} from '../../src/music-edit/index.mjs';
+import { runMusicWorker } from '../../src/music-edit/worker-client.mjs';
+import { allocation, inferenceGate } from '../../src/inference-gate.mjs';
 import { ffmpeg } from '../../src/shared.mjs';
 
 const AUDIO = /\.(wav|mp3|m4a|flac|aiff?|ogg|opus)$/i;
@@ -30,7 +34,7 @@ const STATUS = {
 const TASK_TTL = 30 * 60_000;
 const KEEP_ANALYSES = 6;
 
-/** @typedef {{ analysis: any, summary: any, at: number }} Held */
+/** @typedef {{ analysis: any, summary: any, packed?: any, at: number }} Held */
 
 /** @type {Map<string, any>} */
 const tasks = new Map();
@@ -187,6 +191,65 @@ export function musicEditTask(taskId) {
   return taskView(taskId);
 }
 
+/** Whether a music analysis or plan task is running (launch warm-up yields to it). */
+export function musicEditBusy() {
+  return Boolean(running);
+}
+
+/**
+ * Analyze on the background Worker, then (if vocal enabled) run SCNet inside the GPU inference gate
+ * on that same Worker. The Studio main thread only reads/writes the small JSON cache.
+ * @param {string} source @param {{ cacheDir: string, vocal: boolean, signal: AbortSignal, task: any }} opts
+ */
+async function analyzeInBackground(source, { cacheDir, vocal, signal, task }) {
+  const cached = readCachedAnalysis(source, { cacheDir, vocal });
+  if (cached) {
+    remember(cached.srcHash, { analysis: cached.analysis, summary: cached.summary, packed: cached.packed, at: Date.now() });
+    task.progress = 0.98;
+    task.message = '已使用缓存的分析结果';
+    return { analysis: cached.analysis, summary: cached.summary, srcHash: cached.srcHash, packed: cached.packed, cacheHit: true };
+  }
+
+  const started = performance.now();
+  let packed = await runMusicWorker('analyze', { file: source }, {
+    signal,
+    onProgress: (progress, message) => {
+      task.progress = Math.min(0.09, Math.max(task.progress, progress));
+      task.message = message;
+    },
+  });
+  if (signal.aborted) throw signal.reason ?? new Error('已取消');
+
+  if (vocal) {
+    task.phase = 'vocal';
+    task.progress = Math.max(task.progress, 0.1);
+    task.message = '正在提取人声…';
+    /* SCNet runs ONNX (CUDA when available): share the single inference permit with exports and heavy jobs. */
+    const release = await inferenceGate.enter('separation', allocation('separation'), signal);
+    try {
+      if (signal.aborted) throw signal.reason ?? new Error('已取消');
+      packed = await runMusicWorker('vocal', { file: source, packed }, {
+        signal,
+        onProgress: (progress, message) => {
+          task.progress = Math.min(0.95, Math.max(task.progress, progress));
+          task.message = message;
+        },
+      });
+    } finally {
+      release();
+    }
+  }
+
+  if (signal.aborted) throw signal.reason ?? new Error('已取消');
+  writeCachedAnalysis(source, packed, cacheDir);
+  const analysis = hydrateAnalysis(packed);
+  const srcHash = analysisSrcHash(source);
+  const summary = summaryOf(packed, { cacheHit: false, srcHash, elapsedMs: Math.round(performance.now() - started) });
+  remember(srcHash, { analysis, summary, packed, at: Date.now() });
+  task.progress = Math.max(task.progress, 0.98);
+  return { analysis, summary, srcHash, packed, cacheHit: false };
+}
+
 /**
  * Analyze one project audio file; returns the task id.
  * @param {{ project: string, rel: string, file: string, cacheDir?: string, vocal?: boolean }} asked
@@ -196,16 +259,7 @@ export function startMusicAnalysis({ project, rel, file, cacheDir = defaultCache
   return startTask('analyze', async (signal, task) => {
     if (!AUDIO.test(file)) task.message = '正在提取视频音轨…';
     const source = await audioForAnalysis(file, cacheDir, signal);
-    const result = await analyzeTrack(source, {
-      cacheDir,
-      vocal,
-      signal,
-      onProgress: (progress, message) => {
-        task.progress = Math.min(0.99, Math.max(task.progress, progress));
-        task.message = message;
-      },
-    });
-    remember(result.srcHash, { analysis: result.analysis, summary: result.summary, at: Date.now() });
+    const result = await analyzeInBackground(source, { cacheDir, vocal, signal, task });
     return {
       analysisId: result.srcHash,
       summary: { ...result.summary, rel, cacheHit: result.cacheHit },
@@ -229,23 +283,19 @@ export function startMusicPlan({ analysisId, project, rel, file, targetMs, cache
     let held = analysisId ? analyses.get(analysisId) : null;
     if (!held) {
       const source = await audioForAnalysis(/** @type {string} */ (file), cacheDir, signal);
-      const result = await analyzeTrack(source, {
-        cacheDir,
-        vocal,
-        signal,
-        onProgress: (progress, message) => {
-          task.progress = Math.min(0.9, Math.max(task.progress, progress));
-          task.message = message;
-        },
-      });
-      held = { analysis: result.analysis, summary: result.summary, at: Date.now() };
-      remember(result.srcHash, held);
+      const result = await analyzeInBackground(source, { cacheDir, vocal, signal, task });
+      held = { analysis: result.analysis, summary: result.summary, packed: result.packed, at: Date.now() };
       analysisId = result.srcHash;
     }
-    if (signal.aborted) throw new Error('已取消');
+    if (signal.aborted) throw signal.reason ?? new Error('已取消');
     task.progress = Math.max(task.progress, 0.92);
     task.message = '正在规划四个版本…';
-    const plan = planAll(held.analysis, targetMs, { vocal, exact });
+    const plan = await runMusicWorker('plan', {
+      packed: held.packed ?? packAnalysis(held.analysis),
+      targetMs,
+      vocal,
+      exact,
+    }, { signal });
     return { analysisId, summary: { ...held.summary, rel }, plan };
   });
 }

@@ -10,7 +10,9 @@
  * the weights gets `{ state: 'missing' }` at once and the music editor keeps working exactly as before.
  */
 import { performance } from 'node:perf_hooks';
+import { join } from 'node:path';
 import { withWorkDir } from '../audio-work.mjs';
+import { weightRootChain } from '../local-weights.mjs';
 import {
   decodeToStereo, findModel, modelInstalled, separateChannels, separationRoot, SEPARATION_RATE,
 } from '../stem-separation.mjs';
@@ -161,10 +163,48 @@ export function profileFromVocals(channels, sampleRate, analysis, meta) {
   };
 }
 
-/** Whether the small SCNet's weights are here (the same model the separation dialog installs). */
-export function vocalModelInstalled(model = VOCAL_MODEL, root = separationRoot()) {
+/** Candidate roots holding `<id>/<file>`: the configured root first, then every weight chain root's
+ * `audio-sep/` (and library `home-models/audio-sep/`). Weights copied to a new machine under a different
+ * drive letter are found without another download. */
+export function vocalWeightRoots() {
+  const out = [];
+  const push = (/** @type {string} */ r) => { if (r && !out.includes(r)) out.push(r); };
+  push(separationRoot());
+  for (const { root } of weightRootChain()) {
+    if (/audio-sep$/i.test(root)) push(root);
+    push(join(root, 'audio-sep'));
+    push(join(root, 'home-models', 'audio-sep'));
+  }
+  return out;
+}
+
+/** Short cache so repeated status polls do not re-stat slow or disconnected network shares. */
+const foundCache = new Map();
+const FOUND_TTL = 15_000;
+export function resetVocalWeightsCache() {
+  foundCache.clear();
+}
+
+/** Resolve the root holding installed weights for `model`, or null. Explicit `root` checks only that root.
+ * @param {string} model @param {string} [root] */
+export function findVocalRoot(model = VOCAL_MODEL, root) {
   const found = findModel(model);
-  return Boolean(found && modelInstalled(found.id, root));
+  if (!found) return null;
+  if (root) return modelInstalled(found.id, root) ? root : null;
+  const hit = foundCache.get(found.id);
+  if (hit && hit.until > Date.now()) return hit.root;
+  let resolved = null;
+  for (const candidate of vocalWeightRoots()) {
+    if (modelInstalled(found.id, candidate)) { resolved = candidate; break; }
+  }
+  foundCache.set(found.id, { root: resolved, until: Date.now() + FOUND_TTL });
+  return resolved;
+}
+
+/** Whether the small SCNet's weights are here (the same model the separation dialog installs).
+ * @param {string} [model] @param {string} [root] */
+export function vocalModelInstalled(model = VOCAL_MODEL, root) {
+  return Boolean(findVocalRoot(model, root));
 }
 
 /**
@@ -181,9 +221,9 @@ export async function vocalProfile(file, analysis, options = {}) {
   const started = performance.now();
   const modelId = options.model ?? VOCAL_MODEL;
   const model = findModel(modelId);
-  const root = options.root ?? separationRoot();
   if (!model) return { state: 'missing', model: modelId, reason: 'unknown-model' };
-  if (!modelInstalled(model.id, root)) return { state: 'missing', model: model.id, reason: 'weights-missing' };
+  const root = findVocalRoot(model.id, options.root);
+  if (!root) return { state: 'missing', model: model.id, reason: 'weights-missing' };
   if (options.signal?.aborted) throw new Error('已取消');
   options.onProgress?.(0.02, '正在提取人声…');
   return withWorkDir('music-vocal', async (work) => {

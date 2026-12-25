@@ -114,3 +114,18 @@ test('installBundledFonts: 包里缺 manifest 说的文件 → failed，但不�
   assert.match(result.message, /字体不在包里/);
   assert.match(lines.join(''), /fonts: not installed/);
 });
+
+test('installBundledFonts: 其中一个字体缺失只跳过它，后面的照装、marker 记下已装的', async () => {
+  const GOOD = { ...FONT, file: 'GoodFont.ttf' };
+  const { root } = pack([GOOD]);
+  const manifest = { version: 1, fonts: [{ ...FONT, file: 'Missing.ttf' }, GOOD] };
+  const dataDir = dir();
+  const lines = [];
+  const result = await installBundledFonts({ resources: root, dataDir, platform: 'linux', manifest, log: (l) => lines.push(l) });
+  assert.equal(result.state, 'installed');
+  assert.equal(result.copied, 1);
+  assert.equal(result.failed, 1);
+  const marker = JSON.parse(readFileSync(join(dataDir, 'fonts-installed.json'), 'utf8'));
+  assert.equal(marker.files['GoodFont.ttf'].sha256, GOOD.sha256);
+  assert.equal(marker.files['Missing.ttf'], undefined);
+});

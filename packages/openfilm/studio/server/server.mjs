@@ -73,7 +73,7 @@ import { setAceMusicProbe } from '../../src/local-engines.mjs';
 import { mossRoute, videoRoute, dispose as disposeMoss, generateImage, generateVideo, mossFound, mossReadyNow, videoReadyNow, mossRun, releaseIdleVram, startMoss } from './moss.mjs';
 import { engineScanRoute } from './engine-scan.mjs';
 import { disposeTela, releaseTelaForLease, telaRoute } from './tela.mjs';
-import { bindEngineLease, disposeEngineLease } from './gpu-lease.mjs';
+import { bindEngineLease, disposeEngineLease, leaseHolder } from './gpu-lease.mjs';
 import { model3dRoute } from './model3d.mjs';
 import { effectiveProxyHeight, performanceReport, performanceRoute } from './performance.mjs';
 import { cutoutRoute } from './cutout.mjs';
@@ -82,7 +82,8 @@ import { shotsRoute } from './shots.mjs';
 import { voicesRoute } from './local-voices.mjs';
 import { sfxLibraryRoute, sfxLibraryStart } from './sfx-library.mjs';
 import { separationRoute } from './separation.mjs';
-import { musicEditRoute } from './music-edit.mjs';
+import { musicEditRoute, musicEditBusy } from './music-edit.mjs';
+import { inferenceGate } from '../../src/inference-gate.mjs';
 import { sfxVideoRoute } from './sfx-video.mjs';
 import { voiceTransformRoute } from './voice-transform.mjs';
 import { sendMedia as sendFile } from './media.mjs';
@@ -264,10 +265,18 @@ export async function startStudio({ port = 4748, key, openBrowser = systemBrowse
     bootJobsStarted = true;
     setTimeout(() => {
       /* the person's own folders of sounds walked once as Studio opens, in the background: what they added since last
-         time is in the list without their asking, each folder whose own mtime has not moved is skipped (sfx-library.mjs) */
-      setImmediate(() => {
-        try { sfxLibraryStart() } catch (e) { console.error('[sfx-library] startup walk failed', e) }
-      });
+         time is in the list without their asking, each folder whose own mtime has not moved is skipped (sfx-library.mjs).
+         首次扫描是同步 readdir/stat，放到首屏后 12s 且避开音乐分析，免得撞上打开工程与首轮媒体加载。 */
+      const walkLater = () => {
+        if (studioClosing || musicEditBusy()) {
+          setTimeout(walkLater, 10_000).unref?.();
+          return;
+        }
+        setImmediate(() => {
+          try { sfxLibraryStart() } catch (e) { console.error('[sfx-library] startup walk failed', e) }
+        });
+      };
+      setTimeout(walkLater, 10_500).unref?.();
       /* imports a run that was killed left half-written (files.mjs sweepImports): swept once as Studio opens, in the
          background — a leftover `.importing` folder can be tens of gigabytes the pane never shows. One project at a
          time, a turn of the event loop between them */
@@ -293,14 +302,23 @@ export async function startStudio({ port = 4748, key, openBrowser = systemBrowse
    * 几乎不占事件循环，早拉没有任何代价。2026-12-24 实测：挂在 boot jobs 里时应用起来 270 秒都没见 8188，
    * 拆出来单独在服务起来 2 秒后跑，才稳定生效。
    * 设置里关掉常驻（mossKeepWarm=false）或显式 mossWarmOnLaunch=false 时不预热。
+   * 预热不与正在跑的任务抢卡抢盘：显卡有租约持有者、推理准入有活动任务（导出/AI）或音乐分析正在跑时，
+   * 每 20 秒再试一次（最多 15 次），空闲后再拉 ComfyUI。
    */
   let studioClosing = false;
+  let warmRetries = 0;
   const warmEngines = () => {
     if (studioClosing) return;
     try {
       const prefs = readPrefs();
       if (prefs.mossWarmOnLaunch === false || prefs.mossKeepWarm === false) return;
       if (!mossFound()) return;
+      const busy = musicEditBusy() || Boolean(leaseHolder()) || ((inferenceGate.snapshot?.().active ?? []).length > 0);
+      if (busy) {
+        if (++warmRetries <= 15) setTimeout(warmEngines, 20_000).unref?.();
+        else console.log('[moss] warm at launch deferred: background inference busy');
+        return;
+      }
       /* 权重还没凑齐时也照样把运行时拉起来：下一步多半是「去下载权重」，那 167 秒的 Python 冷启
          最好也发生在这段时间里，下载完点生成就能直接用。 */
       void startMoss().catch((error) => {
@@ -312,7 +330,7 @@ export async function startStudio({ port = 4748, key, openBrowser = systemBrowse
       );
     } catch (e) { console.error('[moss] warm at launch failed', e) }
   };
-  const warmTimer = setTimeout(warmEngines, 2_000);
+  const warmTimer = setTimeout(warmEngines, 5_000);
   warmTimer.unref?.();
   /** how many editor pages have connected since Studio started: whether one opened an address `/open` gave out */
   let pagesConnected = 0;

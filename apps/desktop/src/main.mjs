@@ -66,7 +66,8 @@ import { turnNotice } from './turn-notices.mjs';
 import { restartDelay } from './studio-restart.mjs';
 import { createRuntimeManager } from './runtime/manager.mjs';
 import { RUNTIME_STATE, registerRuntimeIpc } from './runtime/ipc.mjs';
-import { withCudaRuntime } from './runtime/cuda.mjs';
+import { locateCudaRuntime, probeRuntime, withCudaRuntime } from './runtime/cuda.mjs';
+import { runtimeConfig } from './runtime/config.mjs';
 /* 随包带的免费字体（assets/fonts，见 scripts/fetch-fonts.mjs）：启动时装进当前用户的字体目录，
    Studio 原有的系统字体扫描才认得到，画布预览与导出成片才用的是同一份字 */
 import { installBundledFonts } from './bundled-fonts.mjs';
@@ -800,8 +801,10 @@ function closeGoneTabs() {
  * tab comes to the front, opened if it is not.
  */
 let lastOpen = { to: '', at: 0 };
+let pendingOpenTo = null;
 function openInTabs(to) {
-  if (!tabs || typeof to !== 'string') return;
+  if (typeof to !== 'string') return;
+  if (!tabs) { pendingOpenTo = to; return; }
   if (to === lastOpen.to && Date.now() - lastOpen.at < 2000) return;
   lastOpen = { to, at: Date.now() };
   const projectId = /^\/projects\/([\w-]+)/.exec(to)?.[1] ?? null;
@@ -1166,8 +1169,34 @@ let restartWait = 0;
 /** CUDA 探测与远端音色状态（runtime/）：一个管理器用整个窗口的生命周期，Studio 用它给的环境启动 */
 let runtimeManager = null;
 let liveEnv = null;
+let cudaRestarting = false;
 
-/** 上次用过的 CUDA 运行时：runtime-state.json 记着，引擎还在就用它，Studio 启动前就接上 */
+/** 上次或本机已安装的 CUDA 运行时：先真跑一次 `--list-devices` 验证它在这台机器当前显卡/驱动上能用，
+ *  才在 Studio 启动前接上。首次启动（尚无 runtime-state.json）也从默认 cudaRoot 定位，避免先无 CUDA 启动、
+ *  再被 runtimeManager 关掉重启一次、打断刚打开的项目页；换机/换卡/换驱动后旧缓存则不会被盲灌。 */
+async function verifiedCachedCudaDir() {
+  const candidates = [];
+  const fromState = cachedCudaDir();
+  if (fromState) candidates.push(fromState);
+  try {
+    let cudaRoot = runtimeConfig({ env: process.env, dataDir: DATA }).cudaRoot;
+    try {
+      const kept = JSON.parse(readFileSync(join(DATA, 'runtime-state.json'), 'utf8'));
+      if (typeof kept?.cudaDir === 'string' && kept.cudaDir.trim()) cudaRoot = kept.cudaDir.trim();
+    } catch { /* first launch: no runtime-state.json yet */ }
+    const found = locateCudaRuntime({ root: cudaRoot, gpuArch: null });
+    if (found?.dir && !candidates.includes(found.dir)) candidates.push(found.dir);
+  } catch { /* locate best-effort */ }
+  for (const dir of candidates) {
+    try {
+      const checked = await probeRuntime(dir, { timeoutMs: 4_000 });
+      if (checked.ok) return dir;
+      log(`cached CUDA runtime at ${dir} failed device probe (${checked.reason}); not pre-applying\n`);
+    } catch { /* try next candidate */ }
+  }
+  return null;
+}
+
 function cachedCudaDir() {
   try {
     const said = JSON.parse(readFileSync(join(DATA, 'runtime-state.json'), 'utf8'));
@@ -1192,8 +1221,16 @@ async function runStudio(env) {
     env: { ...env, OPENFILM_EDITOR_DIR: here('../shell/dist/'), OPENFILM_APP_LOGS: LOGS },
     log,
     onOpen: (url) => {
-      /* Studio would open a browser for an address of its own: the window already shows Studio */
-      if (studio && url.startsWith(studio.origin)) focusWindow();
+      /* Studio would open a browser for an address of its own: in the desktop shell that URL belongs in a project
+         tab (also covers the pages===0 fallback before HOME's events socket connected), never an external browser. */
+      if (studio && url.startsWith(studio.origin)) {
+        try {
+          const u = new URL(url);
+          const to = u.searchParams.get('to') || (u.pathname.startsWith('/projects/') ? u.pathname + u.search : null);
+          if (to) openInTabs(to);
+        } catch { /* focus below */ }
+        focusWindow();
+      }
       else if (/^https?:/i.test(url)) void shell.openExternal(url);
     },
     onBrowser: (message) => {
@@ -1212,7 +1249,14 @@ async function runStudio(env) {
   /* a Studio started again hears where the agents are working */
   tellWorking(localAgents?.working() ?? []);
   /* the first time, the tabs; a Studio started again: each page stays where it was */
-  if (!tabs) { await openTabs(); void hgcLaunch.ready(true); return; }
+  if (!tabs) {
+    await openTabs();
+    const queued = pendingOpenTo;
+    pendingOpenTo = null;
+    if (queued) openInTabs(queued);
+    void hgcLaunch.ready(true);
+    return;
+  }
   for (const [id, v] of views) {
     const at = v.webContents.getURL();
     await v.webContents.loadURL(pageAddress(tabs.get(id), at.startsWith('http') ? new URL(at).pathname : null));
@@ -1264,7 +1308,7 @@ async function start() {
   });
 
   /* CUDA 运行时由独立安装包装好，这里只找它、问它；上次用过的那份在 Studio 启动前就接上 */
-  const appliedCuda = cachedCudaDir();
+  const appliedCuda = await verifiedCachedCudaDir();
   runtimeManager = createRuntimeManager({
     dataDir: DATA,
     env,
@@ -1272,9 +1316,21 @@ async function start() {
     appliedRuntimeDir: appliedCuda,
     onState: (next) => { broadcast(RUNTIME_STATE, next); },
     onCudaReady: (dir) => {
-      log(`CUDA runtime ready (${dir}); Studio restarts to use it\n`);
+      /* Studio child env is fixed at fork time: apply to liveEnv AND actually restart Studio (studio.restart()
+         stops gracefully with onExit firing, so runStudio starts it with the new env and reloads open pages). */
       if (liveEnv) Object.assign(liveEnv, withCudaRuntime(liveEnv, dir));
-      setTimeout(() => { try { studio?.close(); } catch { /* already gone */ } }, 1200);
+      if (cudaRestarting || quitting) return;
+      cudaRestarting = true;
+      log(`CUDA runtime ready (${dir}); Studio restarts to use it\n`);
+      const restartStudio = () => {
+        if (quitting) { cudaRestarting = false; return; }
+        if (!studio) { setTimeout(restartStudio, 500); return; }
+        Promise.resolve(studio.restart()).then(
+          () => { cudaRestarting = false; },
+          (error) => { cudaRestarting = false; log(`CUDA Studio restart failed: ${error?.message ?? error}\n`); },
+        );
+      };
+      setTimeout(restartStudio, 1200);
     },
   });
 

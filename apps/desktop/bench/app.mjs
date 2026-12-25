@@ -2,7 +2,7 @@
  * The app as the benchmark runs it: the `bench` flavour (src/flavor.mjs), everything in a throwaway folder, the
  * window's page built first, Electron with a DevTools port to drive and read both pages.
  */
-import { execFileSync, spawn } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { cpSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
@@ -53,6 +53,9 @@ export function makeProject(dir) {
 export function prepare(dir) {
   for (const sub of ['data', 'home', 'projects']) mkdirSync(join(dir, sub), { recursive: true });
   writeFileSync(join(dir, 'data/window.json'), JSON.stringify({ bounds: { x: 60, y: 40, width: WINDOW.width, height: WINDOW.height }, chatWidth: WINDOW.chatWidth, chatOpen: true }));
+  /* Keep background engine warm-up out of editor benchmarks: a ComfyUI cold start on the 5 s timer would otherwise
+     grab VRAM and CPU during the play / stream measurements. User defaults in prefs.mjs are untouched. */
+  writeFileSync(join(dir, 'home/prefs.json'), JSON.stringify({ mossWarmOnLaunch: false, mossKeepWarm: false }));
 }
 
 /**
@@ -86,5 +89,9 @@ export async function quit(child) {
   const gone = new Promise((done) => child.once('exit', done));
   const late = new Promise((done) => setTimeout(done, 15_000));
   await Promise.race([gone, late]);
-  if (child.exitCode === null) child.kill('SIGKILL');
+  if (child.exitCode === null) {
+    /* Windows: killing only the Electron main pid leaves Studio utilityProcess, renderers and browsers orphaned. */
+    try { spawnSync('taskkill', ['/pid', String(child.pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true }); } catch { /* gone */ }
+    child.kill('SIGKILL');
+  }
 }

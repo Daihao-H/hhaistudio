@@ -50,12 +50,17 @@ test('locate: an unknown card falls back to the shipped architecture, and nothin
   assert.equal(locateCudaRuntime({ root }), null);
 });
 
-test('probe: only an engine that reports cuda counts as loaded', async () => {
+test('probe: only a device list with a live CUDA device counts as loaded (not --version text)', async () => {
   const root = mkdtempSync(join(tmpdir(), 'hhai-cuda-'));
   const dir = install(root, 'sm86');
+  const live = 'load_backend: loaded CUDA backend from .../ggml-cuda.dll\navailable_devices=2\nCUDA:0 "NVIDIA GeForce RTX 2060" [GPU]\nCPU:0 "CPU" [CPU]';
   const says = (words) => async () => words;
-  assert.equal((await probeRuntime(dir, { run: says('backends: cpu cuda vulkan') })).ok, true);
-  assert.equal((await probeRuntime(dir, { run: says('backends: cpu vulkan') })).reason, 'cuda-not-reported');
+  let seenArgs = null;
+  assert.equal((await probeRuntime(dir, { run: async (_exe, args) => { seenArgs = args; return live; } })).ok, true);
+  assert.deepEqual(seenArgs, ['--list-devices']);
+  assert.equal((await probeRuntime(dir, { run: says('backends: cpu cuda vulkan') })).ok, false, 'compiled-in cuda without a CUDA device must not count');
+  assert.equal((await probeRuntime(dir, { run: says('CUDA:0 "NVIDIA GeForce RTX 2060" [GPU]\nCPU:0 "CPU" [CPU]') })).ok, true);
+  assert.equal((await probeRuntime(dir, { run: says('ggml_cuda_init: found 0 CUDA devices\nCPU:0 "CPU" [CPU]') })).reason, 'cuda-not-reported');
   assert.equal((await probeRuntime(dir, { run: says(null) })).reason, 'probe-failed');
   rmSync(root, { recursive: true, force: true });
   assert.equal((await probeRuntime(dir)).reason, 'engine-missing');

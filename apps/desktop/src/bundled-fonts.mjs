@@ -9,9 +9,9 @@
  * ~/.local/share/fonts + fc-cache）。
  *
  * 幂等：以 assets/fonts/manifest.json 的 sha256 为准，装过的跳过；升级只补新的与换掉的，不动别的。
- * 装完的字体重启一次系统也不必——下一次扫描就读到了，而这发生在任何窗口打开之前。
+ * 装完的字体重启一次系统也不必——下一次扫描就读到了。调用方在窗口显示后异步执行它。
  */
-import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, extname, join } from 'node:path';
 import { execFileSync } from 'node:child_process';
@@ -63,6 +63,10 @@ function registerWindows(entries, { run = execFileSync } = {}) {
   }
 }
 
+function registerOne(font, to, platform) {
+  if (platform === 'win32') registerWindows([{ registry: registryName(font), to }]);
+}
+
 /** macOS / Linux：把字体目录告诉系统（macOS 的字体目录本来就自动被读，Linux 需要刷一次缓存）。 */
 function refreshFontCache(platform, dir, { run = execFileSync } = {}) {
   if (platform !== 'linux') return;
@@ -95,24 +99,63 @@ export async function installBundledFonts({ resources = null, dataDir, log = () 
     if (!plan.copies.length) return { state: 'ready', kept: plan.kept.length, dir: destDir, ms: Date.now() - started };
 
     mkdirSync(destDir, { recursive: true });
-    /* 先落到 .part 再改名：中途断电/被杀不会留下半个字体文件被当成装好了 */
+    const done = [];
+    const failed = [];
+    /* 先落到本进程唯一的 .part 再改名：多开不互踩，半截文件也不会被当成装好了。
+       Windows 上目标已被系统字体缓存占用时 renameSync 覆盖会 EPERM：目标大小一致就复用，
+       不一致再退回直接覆盖写；单个失败只跳过这一条，不拖垮其余字体与 marker。 */
+    let seq = 0;
     for (const { font, to } of plan.copies) {
-      const from = join(dir, font.file);
-      if (!existsSync(from)) throw new Error(`字体不在包里: ${font.file}`);
-      const part = `${to}.part`;
-      copyFileSync(from, part);
-      renameSync(part, to);
-      marker.files = { ...(marker.files ?? {}), [font.file]: { sha256: font.sha256, bytes: font.bytes, at: to } };
+      const part = `${to}.${process.pid}.${++seq}.part`;
+      try {
+        const from = join(dir, font.file);
+        if (!existsSync(from)) throw new Error(`字体不在包里: ${font.file}`);
+        copyFileSync(from, part);
+        try {
+          renameSync(part, to);
+        } catch (e) {
+          const code = /** @type {NodeJS.ErrnoException} */ (e)?.code;
+          if (intact(to, font)) {
+            /* 同版本字体已经在位（如 Windows 字体缓存占用），直接复用并补登记 */
+          } else if (code === 'EPERM' || code === 'EEXIST' || code === 'EBUSY') {
+            copyFileSync(part, to);
+          } else {
+            throw e;
+          }
+        }
+        marker.files = { ...(marker.files ?? {}), [font.file]: { sha256: font.sha256, bytes: font.bytes, at: to } };
+        done.push({ font, to });
+      } catch (e) {
+        failed.push(`${font.file}: ${e instanceof Error ? e.message : String(e)}`);
+      } finally {
+        try { rmSync(part, { force: true }); } catch { /* 清理失败无妨 */ }
+      }
     }
-    if (platform === 'win32') registerWindows(plan.copies.map(({ font, to }) => ({ registry: registryName(font), to })));
-    else refreshFontCache(platform, destDir);
+    for (const { font, to } of done) {
+      try { registerOne(font, to, platform); } catch (e) {
+        log(`fonts: register failed (${font.file}): ${e instanceof Error ? e.message : String(e)}\n`);
+      }
+    }
+    refreshFontCache(platform, destDir);
 
     marker.version = read.version ?? 1;
     marker.updated = new Date().toISOString();
-    writeFileSync(markerPath, `${JSON.stringify(marker, null, 2)}\n`);
-    const families = [...new Set(plan.copies.map(({ font }) => font.family))];
-    log(`fonts: installed ${plan.copies.length} file(s) (${families.join(', ')}), ${plan.kept.length} already there, ${Date.now() - started} ms\n`);
-    return { state: 'installed', copied: plan.copies.length, kept: plan.kept.length, families, dir: destDir, ms: Date.now() - started };
+    try {
+      const text = `${JSON.stringify(marker, null, 2)}\n`;
+      const tmp = `${markerPath}.${process.pid}.part`;
+      writeFileSync(tmp, text);
+      try { renameSync(tmp, markerPath); } catch { writeFileSync(markerPath, text); rmSync(tmp, { force: true }); }
+    } catch (e) {
+      log(`fonts: marker not written (${e instanceof Error ? e.message : String(e)})\n`);
+    }
+    if (failed.length && !done.length) {
+      log(`fonts: not installed (${failed.join('; ')})\n`);
+      return { state: 'failed', message: failed.join('; '), dir: destDir, copied: 0 };
+    }
+    if (failed.length) log(`fonts: ${failed.length} font(s) skipped (${failed.join('; ')})\n`);
+    const families = [...new Set(done.map(({ font }) => font.family))];
+    log(`fonts: installed ${done.length} file(s) (${families.join(', ')}), ${plan.kept.length} already there, ${Date.now() - started} ms\n`);
+    return { state: 'installed', copied: done.length, failed: failed.length, kept: plan.kept.length, families, dir: destDir, ms: Date.now() - started };
   } catch (error) {
     log(`fonts: not installed (${error.message})\n`);
     return { state: 'failed', message: String(error.message ?? error), dir };

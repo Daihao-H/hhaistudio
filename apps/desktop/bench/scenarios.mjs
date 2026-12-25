@@ -17,6 +17,7 @@ import { readFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { createRequire } from 'node:module';
 import { launch, makeProject, prepare, quit, waitForCdp } from './app.mjs';
+import { CdpView, attachProjectView } from './cdp-view.mjs';
 import { startFakeModel } from './fake-model.mjs';
 import { probe, startFrame, stopFrame, summarizeFrames, treeMemory } from './measure.mjs';
 
@@ -37,23 +38,51 @@ async function until(what, test, ms = 60_000, every = 50) {
   }
 }
 
-/** Studio's page and the chat's: two pages in the app with two views, one page in the app with one (shell/). */
+/** Studio's project page (a separate WebContentsView attached over native CDP) and the chat's page. */
 async function connect(cdp) {
   const browser = await chromium.connectOverCDP(cdp);
   const context = browser.contexts()[0];
-  const studio = await until('the Studio page', async () => context.pages().find((p) => p.url().startsWith('http://127.0.0.1:')));
-  await until('the chat', async () => context.pages().some((p) => p.url().startsWith('file:'))
-    || await studio.evaluate(() => Boolean(document.getElementById('of-chat'))), 30_000, 100);
-  const chat = context.pages().find((p) => p.url().startsWith('file:')) ?? studio;
-  return { browser, studio, chat };
+  const studio = await attachProjectView(cdp, 90_000);
+  let chat = null;
+  const deadline = Date.now() + 45_000;
+  while (Date.now() < deadline && !chat) {
+    for (const p of context.pages()) {
+      if (p.url().includes('/projects/')) continue;
+      const has = await p.evaluate(() => Boolean(document.querySelector('[data-prompt-editor]'))).catch(() => false);
+      if (has) { chat = p; break; }
+    }
+    if (!chat) await sleep(200);
+  }
+  if (!chat && await studio.evaluate(() => Boolean(document.querySelector('[data-prompt-editor]'))).catch(() => false)) {
+    chat = studio;
+  }
+  if (!chat) {
+    chat = context.pages().find((p) => p.url().startsWith('file:'))
+      ?? context.pages().find((p) => p.url().startsWith('http://127.0.0.1:') && !p.url().includes('/projects/'))
+      ?? studio;
+  }
+  return { browser, studio, chat, cdp };
 }
 
-/** The film's frame: the visible `iframe[title=film]`'s. */
-async function filmFrame(studio) {
-  return until('the film frame', async () => {
-    const handle = await studio.$('iframe[title="film"]:not([style*="hidden"])');
-    return handle ? await handle.contentFrame() : null;
-  });
+/** The film's frame: its iframe is a cross-origin OOPIF with its own target in `/json/list`. */
+async function filmFrame(cdp, timeoutMs = 60_000) {
+  const base = String(cdp).startsWith('http') ? cdp : `http://127.0.0.1:${cdp}`;
+  const end = Date.now() + timeoutMs;
+  for (;;) {
+    try {
+      const res = await fetch(`${base}/json/list`);
+      const targets = await res.json();
+      const target = targets.find((t) => t.type === 'iframe' && /film/.test(t.url) && t.webSocketDebuggerUrl);
+      if (target) {
+        const view = await CdpView.open(target.webSocketDebuggerUrl, target.url);
+        const hasDoc = await view.evaluate(() => document.readyState !== 'loading' && Boolean(document.body)).catch(() => false);
+        if (hasDoc) return view;
+        view.close();
+      }
+    } catch { /* not listed yet */ }
+    if (Date.now() > end) throw new Error('timed out waiting for the film frame');
+    await sleep(200);
+  }
 }
 
 /** Studio shows the film, ready to play and drawn; the chat's composer is there. */
@@ -76,9 +105,14 @@ async function ready(studio, chat, dir = null) {
 
 /** Measure `act` in Studio's page, the chat's page and the film's frame. */
 async function measured(pages, act) {
+  if (pages.film instanceof CdpView && pages.film.closed && pages.cdp) {
+    pages.film = await filmFrame(pages.cdp, 15_000).catch(() => pages.film);
+  }
   const onePage = pages.chat === pages.studio;
   const frames = { studio: pages.studio.mainFrame(), ...(onePage ? {} : { chat: pages.chat.mainFrame() }), film: pages.film };
   for (const p of new Set([pages.studio, pages.chat])) await probe(p);
+  /* film is attached directly to its own OOPIF target: a cross-origin child frame cannot be probed through the parent */
+  if (pages.film instanceof CdpView) await probe({ frames: () => [pages.film] });
   await Promise.all(Object.values(frames).map(startFrame));
   const extra = await act();
   const raw = Object.fromEntries(await Promise.all(Object.entries(frames).map(async ([k, f]) => [k, await stopFrame(f)])));
@@ -111,12 +145,32 @@ async function useFakeAgent(studio, chat, model) {
  */
 async function send(chat, text, model, dir) {
   const bubbles = () => chat.evaluate((t) => [...document.querySelectorAll('p')].filter((p) => p.textContent?.includes(t)).length, text.slice(0, 30));
-  for (let attempt = 0; attempt < 2; attempt += 1) {
+  const typed = () => chat.evaluate((t) => (document.querySelector('[data-prompt-editor]')?.textContent ?? '').includes(t), text.slice(0, 20)).catch(() => false);
+  for (let attempt = 0; attempt < 3; attempt += 1) {
     await chat.click('[data-prompt-editor]');
-    if (attempt === 0) await chat.keyboard.insertText(text);
+    if (!(await typed())) {
+      await chat.keyboard.insertText(text);
+      await sleep(200);
+    }
+    if (!(await typed())) {
+      /* Lexical listens to beforeinput/input: execCommand inserts through the browser editing pipeline as a fallback. */
+      await chat.evaluate((t) => {
+        const el = document.querySelector('[data-prompt-editor]');
+        if (!el) return;
+        el.focus();
+        document.execCommand('insertText', false, t);
+      }, text).catch(() => {});
+      await sleep(200);
+    }
     await chat.keyboard.press('Enter');
     const went = await until('the message sent', async () => (await bubbles()) > 0, 5000, 100).catch(() => false);
     if (went) break;
+    /* fallback: some embedded editors only react to a DOM keydown with key/code set */
+    await chat.evaluate(() => {
+      const el = document.querySelector('[data-prompt-editor]');
+      el?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', bubbles: true, cancelable: true }));
+    }).catch(() => {});
+    if (await until('the message sent', async () => (await bubbles()) > 0, 3000, 100).catch(() => false)) break;
   }
   try {
     await until('the agent streaming', async () => model.stats.steps >= 1, 120_000, 200);
@@ -137,13 +191,13 @@ export async function benchRun({ dir, log }) {
   let app = await launch({ dir, cdpPort: CDP_PORT, log });
   try {
     await waitForCdp(app.cdp);
-    let pages = await connect(app.cdp);
     /* the film opened as `openfilm open` opens it, without a browser */
     const run = await until('Studio advertised', async () => (existsSync(join(dir, 'home/run.json')) ? JSON.parse(readFileSync(join(dir, 'home/run.json'), 'utf8')) : null), 60_000, 200);
-    const opened = await fetch(`${run.origin}/api/open`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-studio-key': run.key }, body: JSON.stringify({ path: project, fallback: 0 }) });
+    const opened = await fetch(`${run.origin}/api/open`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-studio-key': run.key }, body: JSON.stringify({ path: project, fallback: 0, now: true }) });
     if (!opened.ok) throw new Error(`opening the film: ${opened.status}`);
+    let pages = await connect(app.cdp);
     await ready(pages.studio, pages.chat, dir);
-    pages = { ...pages, film: await filmFrame(pages.studio) };
+    pages = { ...pages, film: await filmFrame(app.cdp) };
     await sleep(3000);
 
     /* idle */
@@ -205,9 +259,13 @@ export async function benchRun({ dir, log }) {
 
     /* stream: the agent's turn streaming in the chat while the film plays */
     await useFakeAgent(pages.studio, pages.chat, model);
-    pages = { ...pages, ...(await connect(app.cdp)) };
-    /* one page: the chat's reload was Studio's too, and the film's frame is a new one */
-    if (pages.chat === pages.studio) { await ready(pages.studio, pages.chat, dir); pages.film = await filmFrame(pages.studio); }
+    {
+      const prev = pages;
+      const next = await connect(app.cdp);
+      if (prev.studio && prev.studio !== next.studio) prev.studio.close?.();
+      pages = next;
+    }
+    pages.film = await filmFrame(app.cdp);
     await send(pages.chat, 'Tighten every cut to the beat and keep the titles clear of the car.', model, dir);
     figures.stream = await measured(pages, async () => {
       await press(pages.studio, 'Space');
@@ -216,23 +274,38 @@ export async function benchRun({ dir, log }) {
       return { model: { ...model.stats } };
     });
     figures.stream.memory = treeMemory(app.child.pid);
-    await pages.browser.close().catch(() => {});
+    pages.studio.close?.();
+    if (pages.film instanceof CdpView) pages.film.close();
   } finally {
     await quit(app.child);
   }
 
-  /* start: reopened, the film it had open comes back */
+  /* start: reopened. Desktop deliberately lands on "my projects" (openTabs opens HOME, no project by itself);
+     measure home readiness first, then reopen the film and measure full editor readiness. */
   const t0 = performance.now();
   app = await launch({ dir, cdpPort: CDP_PORT, log });
   try {
     await waitForCdp(app.cdp);
     const cdpAt = performance.now() - t0;
-    const pages = await connect(app.cdp);
+    const run = await until('Studio advertised again', async () => (existsSync(join(dir, 'home/run.json')) ? JSON.parse(readFileSync(join(dir, 'home/run.json'), 'utf8')) : null), 60_000, 200);
+    const browser = await chromium.connectOverCDP(app.cdp);
+    const context = browser.contexts()[0];
+    let home = null;
+    for (const deadline = Date.now() + 60_000; Date.now() < deadline && !home;) {
+      home = context.pages().find((p) => p.url().startsWith('http://127.0.0.1:') && !p.url().includes('/projects/')) ?? null;
+      if (!home) await sleep(100);
+    }
+    if (!home) throw new Error('home page not found after reopen');
+    await home.waitForFunction(() => document.readyState !== 'loading' && Boolean(document.body), null, { timeout: 30_000 });
+    const homeAt = performance.now() - t0;
+    const opened = await fetch(`${run.origin}/api/open`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-studio-key': run.key }, body: JSON.stringify({ path: project, fallback: 0, now: true }) });
+    if (!opened.ok) throw new Error(`reopening the film: ${opened.status}`);
+    const studio = await attachProjectView(app.cdp, 60_000);
     const pagesAt = performance.now() - t0;
-    await ready(pages.studio, pages.chat, dir);
+    await ready(studio, studio, dir);
     const readyAt = performance.now() - t0;
-    figures.start = { readyMs: Math.round(readyAt), pagesMs: Math.round(pagesAt), processMs: Math.round(cdpAt) };
-    await pages.browser.close().catch(() => {});
+    figures.start = { readyMs: Math.round(readyAt), homeMs: Math.round(homeAt), pagesMs: Math.round(pagesAt), processMs: Math.round(cdpAt) };
+    studio.close();
   } finally {
     await quit(app.child);
     await model.close();

@@ -54,16 +54,19 @@ export function locateCudaRuntime({ root, gpuArch = null, fallbackArch = DEFAULT
   return null;
 }
 
-/** Ask the engine in a runtime folder what backends it has; only `cuda` in the answer counts as loaded. */
+/**
+ * Ask the engine to enumerate real backend devices: `--list-devices` actually loads `ggml-cuda.dll` and only
+ * prints a `CUDA:<n>` device line when a CUDA device can be initialized on this card and driver. `--version` alone
+ * only proves CUDA was compiled in, which reports false positives on wrong-arch or old-driver machines.
+ */
 export function probeRuntime(dir, { timeoutMs = 15_000, run = runProgram } = {}) {
   const files = engineFilesIn(dir, { platform: 'win32' });
   if (!existsSync(files.exe)) return Promise.resolve({ ok: false, reason: 'engine-missing', said: '' });
-  return run(files.exe, ['--version'], timeoutMs).then((said) => {
+  return run(files.exe, ['--list-devices'], timeoutMs).then((said) => {
     if (said === null) return { ok: false, reason: 'probe-failed', said: '' };
-    const backends = String(said).match(/backends?\s*:\s*([^\r\n]+)/i)?.[1]?.trim() ?? '';
-    const names = backends.toLowerCase().split(/[\s,;]+/).filter(Boolean);
-    if (!names.includes('cuda')) return { ok: false, reason: 'cuda-not-reported', said: backends };
-    return { ok: true, reason: null, said: backends };
+    const device = String(said).split(/\r?\n/).find((line) => /^\s*CUDA:\d+\s/.test(line));
+    if (!device) return { ok: false, reason: 'cuda-not-reported', said: String(said).slice(0, 300) };
+    return { ok: true, reason: null, said: device.trim() };
   });
 }
 

@@ -19,6 +19,12 @@ const here = dirname(fileURLToPath(import.meta.url));
 const { values } = parseArgs({ options: { label: { type: 'string', default: 'baseline' }, runs: { type: 'string', default: '5' }, keep: { type: 'boolean', default: false } } });
 const runs = Math.max(1, Number(values.runs) || 5);
 
+/* A target socket closing with in-flight commands can reject promises a scenario is no longer awaiting; log them
+   instead of letting Node's default throw crash the runner before results are written. */
+process.on('unhandledRejection', (reason) => {
+  process.stderr.write(`[bench unhandledRejection] ${reason?.stack ?? reason}\n`);
+});
+
 buildShell();
 const results = { label: values.label, date: new Date().toISOString(), machine: `${process.platform}-${process.arch}`, runs: [] };
 for (let i = 0; i < runs; i += 1) {

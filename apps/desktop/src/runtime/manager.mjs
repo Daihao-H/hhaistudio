@@ -53,6 +53,7 @@ export function createRuntimeManager({
   /* 设置里指定过目录就先用它（记在 runtime-state.json 的 cudaDir），否则用 config 的默认目录 */
   const kept = readState(dataDir);
   if (typeof kept.cudaDir === 'string' && kept.cudaDir.trim()) config = { ...config, cudaRoot: kept.cudaDir.trim() };
+  let appliedDir = appliedRuntimeDir ? String(appliedRuntimeDir) : '';
   const log = givenLog ?? createRuntimeLog({ dir: join(dataDir, 'logs') });
 
   const state = {
@@ -126,8 +127,12 @@ export function createRuntimeManager({
       say('cuda', 'CUDA');
       log.info('backend.chosen', { backend: 'cuda', runtimeDir: result.runtimeDir, arch: result.package });
       emit();
-      /* a runtime already applied before the window opened needs no restart */
-      if (String(result.runtimeDir) !== String(appliedRuntimeDir ?? '')) onCudaReady(String(result.runtimeDir), snapshot());
+      /* a runtime already applied before the window opened needs no restart; remember what was applied so a later
+         probeNow() (or settings re-check) never asks for the same runtime to restart Studio again */
+      if (String(result.runtimeDir) !== appliedDir) {
+        appliedDir = String(result.runtimeDir);
+        onCudaReady(String(result.runtimeDir), snapshot());
+      }
       return;
     }
     state.cuda = {

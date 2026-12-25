@@ -13,3 +13,41 @@ export function restartDelay(last, ran) {
   if (ran >= SETTLED_MS || !last) return RESTART_MS;
   return Math.min(RESTART_MAX_MS, last * 2);
 }
+
+/**
+ * Stop a running Studio child gracefully (it writes its history on `{ type: 'quit' }`), killing its process tree
+ * if it overruns `quitWaitMs`.
+ *
+ * `stop(false)` is app quit: `isQuitting()` becomes true and stays true, so the exit handler does not start Studio again.
+ * `stop(true)` is a restart (e.g. to switch Studio onto a newly ready CUDA runtime): `isQuitting()` stays false, so the
+ * normal `onExit` path starts Studio again and reloads its open pages. Repeated calls share one stop; an app quit during
+ * an in-flight restart flips `isQuitting()` so the exit is not followed by a restart.
+ */
+export function createStopController({ child, killTree, quitWaitMs = 10_000 }) {
+  let quitting = false;
+  let stopping = null;
+  const killFallback = () => {
+    try { killTree(child); } catch { try { child.kill(); } catch { /* gone */ } }
+  };
+  const stop = (forRestart = false) => {
+    if (!forRestart) quitting = true;
+    if (stopping) return stopping;
+    stopping = new Promise((done) => {
+      if (child.pid == null) { done(undefined); return; }
+      const timer = setTimeout(() => {
+        killFallback();
+        done(undefined);
+      }, quitWaitMs);
+      child.once('exit', () => { clearTimeout(timer); done(undefined); });
+      try {
+        child.postMessage({ type: 'quit' });
+      } catch {
+        clearTimeout(timer);
+        killFallback();
+        done(undefined);
+      }
+    });
+    return stopping;
+  };
+  return { isQuitting: () => quitting, stop };
+}

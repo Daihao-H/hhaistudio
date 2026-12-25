@@ -72,9 +72,9 @@ export function treeMemory(rootPid) {
   const kind = (r) => {
     const name = r.comm.split(/[\\/]/).pop() ?? '';
     if (r.pid === rootPid) return 'main';
-    if (/\(Renderer\)/.test(name)) return 'pages';
-    if (/Helper/.test(name)) return 'helpers';
-    if (/headless|Chromium|chrome/i.test(name)) return 'studioBrowser';
+    if (/--type=renderer|\(Renderer\)/.test(r.cmd || name)) return 'pages';
+    if (/--type=/.test(r.cmd || '') || /Helper/.test(name)) return 'helpers';
+    if (/headless|Chromium|chrome/i.test(name) && !/--type=/.test(r.cmd || '')) return 'studioBrowser';
     return 'agents';
   };
   const byKind = {};
@@ -95,7 +95,7 @@ function unixProcesses() {
  * returned in KB so the caller's arithmetic is the same on both systems. `-NoProfile` keeps a person's profile out.
  */
 function windowsProcesses() {
-  const script = 'Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,WorkingSetSize,Name | ConvertTo-Json -Compress';
+  const script = 'Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,WorkingSetSize,Name,CommandLine | ConvertTo-Json -Compress';
   const text = execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], {
     encoding: 'utf8', windowsHide: true, maxBuffer: 16 * 1024 * 1024,
   }).trim();
@@ -105,5 +105,6 @@ function windowsProcesses() {
     ppid: Number(p.ParentProcessId),
     rss: Number(p.WorkingSetSize) / 1024,
     comm: String(p.Name ?? ''),
+    cmd: String(p.CommandLine ?? ''),
   })).filter((p) => Number.isFinite(p.pid) && Number.isFinite(p.ppid) && Number.isFinite(p.rss));
 }
