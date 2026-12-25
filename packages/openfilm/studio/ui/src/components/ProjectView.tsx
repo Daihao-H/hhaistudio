@@ -64,6 +64,8 @@ import type { VideoSfxAnchor } from '@/lib/audio-node/video-sfx-panel-store.ts';
 import type { VideoSfxFacts } from '@/lib/audio-node/video-sfx-range.ts';
 import { audioMetaAttrs, type AudioOrigin } from '@/lib/audio-node/audio-node-meta';
 import { audioMetaFor, withAudioMetaOps } from '@/lib/audio-node/audio-gen-place';
+import { buildDubScriptPlaceOps } from '@/lib/dub-place-ops';
+import type { DubScriptPlaceInput } from '@/lib/dub-script-api';
 import { audioClipJumpIntent, audioPageSeedAudioJumpIntent, contextVideoForAudioClip, timelineSfxJumpIntent, type AudioExternalRequest, type AudioJumpIntent } from '@/lib/audio-node/audio-jump.ts';
 import { SfxMatchPopover } from '@/components/library/SfxMatchPopover';
 import type { AudioMade } from '@/components/library/audio/AudioWorkbench';
@@ -2777,6 +2779,24 @@ function ProjectEditor({ projectId, onProject, onLeave }: {
     if (failed) { toast.show(failed); return false; }
     return true;
   }, [editModel, edit, t, toast]);
+
+  /**
+   * 「多人脚本」整批铺轨：所有已生成的句子 + 字幕轨塞进同一次 `edit`（一次撤销回整批）。
+   * 音频片段统一落到一根未锁音轨（没有就在末尾新开一根），索引只用数字或 `{ insert: n }`，
+   * 字幕 op 放在最后，避免中途插入字幕轨把后面数字轨道索引顶偏。
+   */
+  const placeDubScript = React.useCallback(async (input: DubScriptPlaceInput): Promise<string | null> => {
+    if (structureLocked) return lockNote();
+    const plan = buildDubScriptPlaceOps(editModel(), input);
+    if (!plan.ok) {
+      const why = plan.code === 'all-tracks-locked' ? t('timeline.trackLocked') : t('dubScript.validationNoRows');
+      toast.show(why);
+      return why;
+    }
+    const failed = await edit(plan.ops, 'dubScript.stepPlace');
+    if (failed) { toast.show(failed); return failed; }
+    return null;
+  }, [structureLocked, lockNote, editModel, edit, t, toast]);
 
   /** 时间轴工具条上的「AI 音效」：范围是时间轴算好的，这里把面板打开。 */
   const openVideoSfx = React.useCallback((facts: VideoSfxFacts & { anchor: VideoSfxAnchor }) => {
@@ -7674,7 +7694,7 @@ function ProjectEditor({ projectId, onProject, onLeave }: {
             }}
             speak={speakVoice}
             onServices={(card) => { if (card) askSettingsCard(card); setSettingsOpen('models'); }} projectId={projectId} projectFolder={loaded?.project?.path ?? null} showSkills={skillsShown}
-            audioRequest={audioRequest} onMusicMade={onMusicMade} seedAudioSources={seedAudioSources} initialCategory={workspacePage === 'audio' ? 'sfx' : undefined} />
+            audioRequest={audioRequest} onMusicMade={onMusicMade} onDubScriptPlace={placeDubScript} seedAudioSources={seedAudioSources} initialCategory={workspacePage === 'audio' ? 'sfx' : undefined} />
       </WorkspaceLibraryPane>
       {freeGeometry && workspacePrefs.tree ? <WorkspaceSeams tree={workspacePrefs.tree} frames={freeGeometry} editing={Boolean(layoutDraft.draft)} onChange={tree => updateWorkspace({ tree })} onCheckpoint={layoutDraft.draft ? layoutDraft.checkpoint : undefined} /> : null}
       {layoutDraft.draft && freeGeometry ? <WorkspaceEditor value={layoutDraft.draft} frames={freeGeometry} hasChat={Boolean(hostPanel)} onChange={layoutDraft.change}

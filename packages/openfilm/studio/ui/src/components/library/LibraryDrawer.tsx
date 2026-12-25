@@ -35,6 +35,7 @@ import { PLAIN } from './OnPicture';
 import { isClipMotion } from '@/lib/clip-presets';
 import { useLibraryArrangement } from './arrangement';
 import { AudioWorkbench, type AudioMade } from './audio/AudioWorkbench';
+import type { DubScriptPlaceInput } from '@/lib/dub-script-api';
 import { ChartTemplateList } from './chart/ChartTemplateList';
 import type { AuditionSource } from '@/lib/audition-source';
 import type { AudioPreviewItem } from './audio/AudioPreview';
@@ -110,7 +111,7 @@ export type SkillsRequest = { name?: string; n: number };
 /** A clip's menu asking for the music workbench: its mode and reference, and `n` to tell one request from the next. */
 export type { AudioExternalRequest };
 
-export function LibraryDrawer({ media, mediaScope, onMediaScope, mediaRequest, actions, tried, templateStatus, canPreviewVisual, audition, onAudition, dismissRef, onPreviewStart, onDownloadFailed, captions, onServices, projectId = null, projectFolder = null, showSkills, audioRequest, onMusicMade, onSeedAudioMade, seedAudioSources = [], under = 0, stacked = false, shown: isShown = true, initialCategory }: {
+export function LibraryDrawer({ media, mediaScope, onMediaScope, mediaRequest, actions, tried, templateStatus, canPreviewVisual, audition, onAudition, dismissRef, onPreviewStart, onDownloadFailed, captions, onServices, projectId = null, projectFolder = null, showSkills, audioRequest, onMusicMade, onDubScriptPlace, onSeedAudioMade, seedAudioSources = [], under = 0, stacked = false, shown: isShown = true, initialCategory }: {
   media: React.ReactNode;
   /** the project's own media, or Saved */
   mediaScope: 'project' | 'saved';
@@ -141,6 +142,8 @@ export function LibraryDrawer({ media, mediaScope, onMediaScope, mediaRequest, a
   audioRequest?: AudioExternalRequest | null;
   /** what a music run made, so a continuation can fill in behind its clip */
   onMusicMade?: (made: AudioMade) => void;
+  /** 配音工作台的「多人脚本」：整批句子 + 字幕一次原子铺到时间轴 */
+  onDubScriptPlace?: (input: DubScriptPlaceInput) => Promise<string | null>;
   /** what a Seed Audio run made, so the page can follow it up */
   onSeedAudioMade?: (made: SeedAudioMade) => void;
   /** video clips already on the timeline, offered as Seed Audio sources and backfill anchors */
@@ -630,7 +633,7 @@ export function LibraryDrawer({ media, mediaScope, onMediaScope, mediaRequest, a
             : cat === 'seed-audio' ? <SeedAudioPanel folder={projectFolder} projectId={projectId} onAdd={addMade} onMade={onSeedAudioMade} onOpenSettings={onServices} stacked={stacked} timelineSources={seedAudioSources} initial={seedAudioInitial} />
             : cat === 'music' ? <AudioWorkbench domain="music" audioPlayer={workbenchControls} folder={projectFolder} projectId={projectId} onAdd={addWorkbenchMade} onMade={onMusicMade} initial={workbenchInitial} prefill={audioPrefill} onOpenSettings={() => onServices('local')} stacked={stacked} />
             : cat === 'sfx' ? <AudioWorkbench domain="sfx" audioPlayer={workbenchControls} folder={projectFolder} projectId={projectId} onAdd={addWorkbenchMade} prefill={audioPrefill} onOpenSettings={() => onServices('local')} stacked={stacked} />
-            : cat === 'voice' ? <AudioWorkbench domain="tts" audioPlayer={workbenchControls} folder={projectFolder} projectId={projectId} onAdd={addWorkbenchMade} prefill={audioPrefill} onOpenSettings={() => onServices('local')} stacked={stacked} />
+            : cat === 'voice' ? <AudioWorkbench domain="tts" audioPlayer={workbenchControls} folder={projectFolder} projectId={projectId} onAdd={addWorkbenchMade} prefill={audioPrefill} onOpenSettings={() => onServices('local')} onPlaceScript={onDubScriptPlace} stacked={stacked} />
             : cat === 'captions' ? <CaptionsPane actions={captions} />
             /* 提示词是这个人自己留着的，全局一份：搜索 / 新建 / 编辑 / 复制 / 删除 / 收藏 */
             : cat === 'prompt' ? <PromptPane /> : (

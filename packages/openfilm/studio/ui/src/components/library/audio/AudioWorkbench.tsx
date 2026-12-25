@@ -42,6 +42,8 @@ import { AudioModelBar } from './AudioModelBar';
 import { AudioResultList, type AudioResultItem } from './AudioResultList';
 import { InsertToolbar } from './InsertToolbar';
 import { MyVoices, myVoiceOf, type MyVoice, type ServerVoice } from './MyVoices';
+import { DubScriptPanel } from './DubScriptPanel';
+import type { DubScriptPlaceInput } from '@/lib/dub-script-api';
 import type { Player } from '../AudioList';
 import type { AudioPreviewItem } from './AudioPreview';
 
@@ -214,7 +216,7 @@ function BreezeVoicePicker({ voices, value, onChange }: { voices: BreezeVoice[];
   );
 }
 
-export function AudioWorkbench({ domain, audioPlayer, folder, projectId, onOpenSettings, onAdd, onMade, initial, prefill, myVoices, onMakeVoice, onRemoveVoice, stacked = false }: {
+export function AudioWorkbench({ domain, audioPlayer, folder, projectId, onOpenSettings, onAdd, onMade, initial, prefill, myVoices, onMakeVoice, onRemoveVoice, onPlaceScript, stacked = false }: {
   domain: AudioDomain;
   /** the drawer's one preview player: list rows, the source viewer and its transport all share it */
   audioPlayer: Player<AudioPreviewItem>;
@@ -236,6 +238,8 @@ export function AudioWorkbench({ domain, audioPlayer, folder, projectId, onOpenS
   myVoices?: MyVoice[];
   onMakeVoice?: () => void;
   onRemoveVoice?: (voice: MyVoice) => void;
+  /** 多人脚本：把整批做好的句子一次原子铺到时间轴（并带上字幕轨） */
+  onPlaceScript?: (input: DubScriptPlaceInput) => Promise<string | null>;
   /** docked at the bottom: the drawer is wide but low, so one scrolling column beats two short panes */
   stacked?: boolean;
 }) {
@@ -249,8 +253,8 @@ export function AudioWorkbench({ domain, audioPlayer, folder, projectId, onOpenS
   const mode = modes.find((m) => m.id === modeId) ?? modes[0]!;
   /* 音乐/音效两页多一个去处：这台电脑上已有的声音（components/library/sfx/SfxLibraryPanel）；
      音乐再多一个「在线」：用已登录的服务商（如 Mozart AI）出歌（./OnlineMusicPanel） */
-  const tabs: Array<'make' | 'online' | 'shelf'> = domain === 'music' ? ['make', 'online', 'shelf'] : ['make', 'shelf'];
-  const [source, setSource] = React.useState<'make' | 'online' | 'shelf'>('make');
+  const tabs: Array<'make' | 'online' | 'script' | 'shelf'> = domain === 'music' ? ['make', 'online', 'shelf'] : domain === 'tts' ? ['make', 'script', 'shelf'] : ['make', 'shelf'];
+  const [source, setSource] = React.useState<'make' | 'online' | 'script' | 'shelf'>('make');
   const [words, setWords] = React.useState('');
   const [style, setStyle] = React.useState('');
   /* 纯音乐：只有 yue2 的音乐表单显示这个勾；勾上时服务端走「先写谱、再搬旋律」的两段式 */
@@ -982,6 +986,24 @@ export function AudioWorkbench({ domain, audioPlayer, folder, projectId, onOpenS
       ) : source === 'online' && domain === 'music' ? (
         <div className="min-h-0 flex-1 overflow-hidden">
           <OnlineMusicPanel folder={root} projectId={projectId} onAdd={onAdd} onGenerated={() => setMade((n) => n + 1)} initial={onlineStart ?? undefined} />
+        </div>
+      ) : source === 'script' && domain === 'tts' ? (
+        <div className="min-h-0 flex-1 overflow-hidden">
+          <DubScriptPanel
+            folder={root}
+            projectId={projectId}
+            model={chosenModel}
+            ttsModels={(() => {
+              const fromEngines = (engines ?? []).filter((e) => e.kinds.includes('tts')).map((e) => ({ id: e.id, name: e.name }));
+              const fromFolders = (folders?.tts?.models ?? []).map((m) => ({ id: m.id, name: m.name || m.id }));
+              const all = [...fromEngines, ...fromFolders];
+              return all.length ? all : (chosenModel ? [{ id: chosenModel, name: chosenModel }] : undefined);
+            })()}
+            myVoices={mine}
+            onMakeVoice={() => { setSource('make'); setModeId('clone'); setProblem(null); }}
+            onOpenSettings={onOpenSettings}
+            onPlaceScript={onPlaceScript}
+          />
         </div>
       ) : (
       /* the work: what is asked for on the left, what came of it on the right — two columns only when this
