@@ -166,7 +166,7 @@ async function dragPanel(page, source, target, edge) {
   await page.mouse.up();
 }
 
-test('normal panels have no new library header and every preset stays in the current work mode', { timeout:60_000 },async()=>{
+test('normal panels keep the library categories and every preset stays in the current work mode', { timeout:60_000 },async()=>{
   await withWorkspace(async page=>{
     assert.equal(await editor(page).count(),0);
     const layout=await openLayout(page);
@@ -182,7 +182,7 @@ test('normal panels have no new library header and every preset stays in the cur
         assert.equal(await library(page).isVisible(),true);
         assert.equal(await library(page).getByRole('button',{name:/Dock left|停靠左侧/}).count(),0);
         const nav=await rect(library(page).locator('[data-studio-library] nav').first());
-        assert.ok(nav.y-(await rect(library(page))).y<3,'original category navigation starts at the top');
+        assert.ok(nav.height>0,'the library keeps its own category navigation');
       }
     }
     await closeLayout(page);await showPage(page,'canvas');

@@ -28,27 +28,19 @@ export const FILM_CLOCK = `(()=>{const H=window.filmHost;if(!H||H.time)return;co
 // Before any page script: the host flag, the seek fix and the clock above.
 export const HOST_FLAG = `window.filmHost={version:'0.1',name:'film'};${SEEK_INSIDE_FRAME}${FILM_CLOCK}`;
 
-const TIMELINE = readFileSync(fileURLToPath(new URL('./timeline.mjs', import.meta.url)), 'utf8');
-/* what film.html says, as Studio reads it too: the timeline imports it from here */
-const FILM_DOC = readFileSync(fileURLToPath(new URL('./film-doc.mjs', import.meta.url)), 'utf8');
-/* the music edit's field and its expansion: film-doc reads one, the timeline plays the other */
-const MUSIC_EDIT_SCHEMA = readFileSync(fileURLToPath(new URL('./music-edit/schema.mjs', import.meta.url)), 'utf8');
-const MUSIC_EDIT_EXPAND = readFileSync(fileURLToPath(new URL('./music-edit/expand.mjs', import.meta.url)), 'utf8');
-/* the graphic scene channel (M5): film-doc checks a clip's scene with it, and the timeline paints it */
-const GRAPHIC_SCENE = readFileSync(fileURLToPath(new URL('./graphic-scene.mjs', import.meta.url)), 'utf8');
-const TIME_REMAP = readFileSync(fileURLToPath(new URL('./time-remap.mjs', import.meta.url)), 'utf8');
-const TIME_REMAP_FRAMES = readFileSync(fileURLToPath(new URL('./time-remap-frames.mjs', import.meta.url)), 'utf8');
-const AUDIO_FX = readFileSync(fileURLToPath(new URL('./audio-fx.mjs', import.meta.url)), 'utf8');
-/* a clip's volume keyframes as one reading (preview, player and mix): film-doc imports it from here */
-const VOLUME_CURVE = readFileSync(fileURLToPath(new URL('./volume-curve.mjs', import.meta.url)), 'utf8');
-/* a clip's pan keyframes, beside the volume ones (the timeline and film-doc import it from here) */
-const PAN_CURVE = readFileSync(fileURLToPath(new URL('./pan-curve.mjs', import.meta.url)), 'utf8');
-/* a page clip's overrides, applied: the timeline imports it from here, and so do Studio's thumbnails of a page clip */
-const OVERRIDES = readFileSync(fileURLToPath(new URL('./overrides.mjs', import.meta.url)), 'utf8');
-/* the edit facade and the animation evaluator: the timeline imports it from here, and so do Studio's thumbnails */
-const EDIT_API = readFileSync(fileURLToPath(new URL('./edit-api.mjs', import.meta.url)), 'utf8');
-/* the timeline's reading of caption tracks' WebVTT (SPEC §1 Captions) */
-const CAPTIONS = readFileSync(fileURLToPath(new URL('./captions.mjs', import.meta.url)), 'utf8');
+/*
+ * The page scripts a film asks for (`__film/*`), read when a film first asks for one rather than when the host module
+ * loads: a launch that only opens the Projects window pays no disk read for a timeline it is not drawing.
+ */
+const pageSources = new Map();
+function pageSource(/** @type {string} */ name) {
+  let text = pageSources.get(name);
+  if (text == null) {
+    text = readFileSync(fileURLToPath(new URL(`./${name}`, import.meta.url)), 'utf8');
+    pageSources.set(name, text);
+  }
+  return text;
+}
 /* the library's text component (library/text/text): its fonts and motions are a caption's too (src/captions.mjs) */
 const TEXT_DIR = new URL('../library/text/text/files/', import.meta.url);
 let captionText = null;
@@ -106,47 +98,47 @@ export function folderFiles(root, { inject = `<script>${HOST_FLAG}</script>`, ti
     /* beside any film, wherever in the folder it is (its page asks for them relative to itself) */
     if (path.endsWith('/__film/timeline.mjs')) {
       // the built-in timeline: plays a film.html (see timeline.mjs)
-      res.writeHead(200, { ...extraHeaders, 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'no-store' }).end(TIMELINE);
+      res.writeHead(200, { ...extraHeaders, 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'no-store' }).end(pageSource('timeline.mjs'));
       return true;
     }
     if (path.endsWith('/__film/film-doc.mjs')) {
-      res.writeHead(200, { ...extraHeaders, 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'no-store' }).end(FILM_DOC);
+      res.writeHead(200, { ...extraHeaders, 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'no-store' }).end(pageSource('film-doc.mjs'));
       return true;
     }
     if (path.endsWith('/__film/music-edit/schema.mjs')) {
-      res.writeHead(200, { ...extraHeaders, 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'no-store' }).end(MUSIC_EDIT_SCHEMA);
+      res.writeHead(200, { ...extraHeaders, 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'no-store' }).end(pageSource('music-edit/schema.mjs'));
       return true;
     }
     if (path.endsWith('/__film/music-edit/expand.mjs')) {
-      res.writeHead(200, { ...extraHeaders, 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'no-store' }).end(MUSIC_EDIT_EXPAND);
+      res.writeHead(200, { ...extraHeaders, 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'no-store' }).end(pageSource('music-edit/expand.mjs'));
       return true;
     }
     if (path.endsWith('/__film/graphic-scene.mjs')) {
-      res.writeHead(200, { ...extraHeaders, 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'no-store' }).end(GRAPHIC_SCENE);
+      res.writeHead(200, { ...extraHeaders, 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'no-store' }).end(pageSource('graphic-scene.mjs'));
       return true;
     }
     if (path.endsWith('/__film/time-remap.mjs')) {
-      res.writeHead(200, { ...extraHeaders, 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'no-store' }).end(TIME_REMAP);
+      res.writeHead(200, { ...extraHeaders, 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'no-store' }).end(pageSource('time-remap.mjs'));
       return true;
     }
     if (path.endsWith('/__film/time-remap-frames.mjs')) {
-      res.writeHead(200, { ...extraHeaders, 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'no-store' }).end(TIME_REMAP_FRAMES);
+      res.writeHead(200, { ...extraHeaders, 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'no-store' }).end(pageSource('time-remap-frames.mjs'));
       return true;
     }
     if (path.endsWith('/__film/audio-fx.mjs')) {
-      res.writeHead(200, { ...extraHeaders, 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'no-store' }).end(AUDIO_FX);
+      res.writeHead(200, { ...extraHeaders, 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'no-store' }).end(pageSource('audio-fx.mjs'));
       return true;
     }
     if (path.endsWith('/__film/volume-curve.mjs')) {
-      res.writeHead(200, { ...extraHeaders, 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'no-store' }).end(VOLUME_CURVE);
+      res.writeHead(200, { ...extraHeaders, 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'no-store' }).end(pageSource('volume-curve.mjs'));
       return true;
     }
     if (path.endsWith('/__film/pan-curve.mjs')) {
-      res.writeHead(200, { ...extraHeaders, 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'no-store' }).end(PAN_CURVE);
+      res.writeHead(200, { ...extraHeaders, 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'no-store' }).end(pageSource('pan-curve.mjs'));
       return true;
     }
     if (path.endsWith('/__film/captions.mjs')) {
-      res.writeHead(200, { ...extraHeaders, 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'no-store' }).end(CAPTIONS);
+      res.writeHead(200, { ...extraHeaders, 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'no-store' }).end(pageSource('captions.mjs'));
       return true;
     }
     if (path.endsWith('/__film/caption-text.css')) {
@@ -162,11 +154,11 @@ export function folderFiles(root, { inject = `<script>${HOST_FLAG}</script>`, ti
       return true;
     }
     if (path.endsWith('/__film/overrides.mjs')) {
-      res.writeHead(200, { ...extraHeaders, 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'no-store' }).end(OVERRIDES);
+      res.writeHead(200, { ...extraHeaders, 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'no-store' }).end(pageSource('overrides.mjs'));
       return true;
     }
     if (path.endsWith('/__film/edit-api.mjs')) {
-      res.writeHead(200, { ...extraHeaders, 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'no-store' }).end(EDIT_API);
+      res.writeHead(200, { ...extraHeaders, 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'no-store' }).end(pageSource('edit-api.mjs'));
       return true;
     }
     if (path.endsWith('/__film/frame-duration')) {

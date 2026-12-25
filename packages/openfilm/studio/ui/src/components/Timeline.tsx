@@ -2154,6 +2154,14 @@ export const Timeline = React.memo(function Timeline({
 
   /* dragging clips; every clip flat for snapping, across rows (putting a sound on a picture cut is the common case) */
   const allBlocks = React.useMemo(() => tracks.flatMap((tr) => tr.blocks), [tracks]);
+  /* the same clips by what a gesture names them by: a click's data-block-id and a plan's clip id. Built once per film,
+     not searched for each pointer move (a long film is thousands of blocks). */
+  const blockById = React.useMemo(() => new Map(allBlocks.map((b) => [b.id, b])), [allBlocks]);
+  const blockByClipId = React.useMemo(() => {
+    const found = new Map<string, (typeof allBlocks)[number]>();
+    for (const b of allBlocks) if (b.clipId && !found.has(b.clipId)) found.set(b.clipId, b);
+    return found;
+  }, [allBlocks]);
   /* the rows as they are now, for what must look at them after an edit (the copies a drag put down) */
   const tracksNowRef = React.useRef(tracks);
   tracksNowRef.current = tracks;
@@ -3121,7 +3129,7 @@ export const Timeline = React.memo(function Timeline({
   const applyTarget = React.useCallback((file: ResourceDragItem, clientX: number, clientY: number): { blockId: string } | { cut: CutRef & { atMs: number } } | null => {
     if (file.apply === 'look') {
       const blockId = clipAtPoint(clientX, clientY);
-      const block = blockId ? allBlocks.find((b) => b.id === blockId) : undefined;
+      const block = blockId ? blockById.get(blockId) : undefined;
       /* a picture's: a page, a video or a still */
       return blockId && block?.clipId && (block.kind === 'mg' || block.kind === 'video') ? { blockId } : null;
     }
@@ -3175,7 +3183,7 @@ export const Timeline = React.memo(function Timeline({
       if (editMode === 'insert') startMs = insertPointOn(modelRef.current, docIndex, pointerMs, startMs);
       const plan = planRoom(modelRef.current, [{ track: docIndex, startMs, endMs: startMs + preview.endMs - preview.startMs }], { mode: editMode, ...switchesOf(prefsRef.current) });
       for (const [clipId, at] of plan.placed) {
-        const b = allBlocks.find((x) => x.clipId === clipId);
+        const b = blockByClipId.get(clipId);
         if (b) ghosts.set(b.id, at ? { startMs: at.startMs, endMs: at.endMs } : null);
       }
     }
@@ -3802,7 +3810,7 @@ export const Timeline = React.memo(function Timeline({
     e.stopPropagation();
     const startLane = brushLaneAt(e.target, e.clientY);
     const clip = e.target instanceof Element ? e.target.closest<HTMLElement>('[data-block-id]') : null;
-    const block = clip ? allBlocks.find((b) => b.id === clip.dataset.blockId) : null;
+    const block = clip ? blockById.get(clip.dataset.blockId ?? '') ?? null : null;
     const startX = e.clientX;
     const startY = e.clientY;
     let dragged = false;
@@ -5691,7 +5699,7 @@ const headElements = React.useMemo(() => new Map<string, { pose: string; node: R
     const out: DropLanding[] = [];
     for (const [id, land] of landById) {
       const home = tracks.findIndex((tr) => tr.blocks.some((b) => b.id === id));
-      const block = allBlocks.find((b) => b.id === id);
+      const block = blockById.get(id);
       if (!block || home < 0) continue;
       /* a spot that is taken: the new track the move opens above it */
       const opens = p.opens.get(id);
@@ -6850,6 +6858,7 @@ const headElements = React.useMemo(() => new Map<string, { pose: string; node: R
             <div
               ref={seekRef}
               data-zoom-layer="content"
+              data-timeline-seek=""
               role="slider"
               tabIndex={0}
               aria-label={t('timeline.seek')}

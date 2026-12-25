@@ -59,14 +59,15 @@ async function filmFrame(studio) {
 /** Studio shows the film, ready to play and drawn; the chat's composer is there. */
 async function ready(studio, chat, dir = null) {
   try {
+    /* language-independent: a project page is the timeline and the player (the Play button's label is translated) */
     await until('Studio ready', () => studio.evaluate(() => Boolean(document.querySelector('[data-timeline]')
-      && document.querySelector('button[aria-label="Play"]:not([disabled])')
+      && document.querySelector('[data-project-player]')
       && !document.querySelector('.stage .cover'))), 90_000);
   } catch (e) {
     /* what the page shows instead, kept with the run's folder */
     if (dir) await studio.screenshot({ path: join(dir, 'not-ready.png') }).catch(() => {});
     const shown = await studio.evaluate(() => ({ path: location.pathname, timeline: Boolean(document.querySelector('[data-timeline]')),
-      play: document.querySelector('button[aria-label="Play"], button[aria-label="Pause"]')?.outerHTML.slice(0, 120) ?? null,
+      player: Boolean(document.querySelector('[data-project-player]')),
       cover: document.querySelector('.stage .cover')?.textContent ?? null })).catch((x) => String(x));
     throw new Error(`${e.message}: ${JSON.stringify(shown)}`);
   }
@@ -159,7 +160,7 @@ export async function benchRun({ dir, log }) {
 
     /* scrub: the playhead from the start to the end of the ruler and back, at a hand's pace */
     figures.scrub = await measured(pages, async () => {
-      const box = await pages.studio.locator('[data-timeline] [role="slider"][aria-label="Drag the playhead"]').boundingBox();
+      const box = await pages.studio.locator('[data-timeline] [data-timeline-seek]').boundingBox();
       if (!box) throw new Error('no ruler');
       const seen = await pages.studio.evaluate(() => { window.__seeked = 0; window.addEventListener('message', (e) => { if (e.data?.source === 'openfilm-film' && e.data.type === 'seeked') window.__seeked += 1; }); return true; });
       const y = box.y + box.height / 2, x0 = box.x + 20, x1 = box.x + Math.min(box.width - 20, 900);

@@ -7,7 +7,8 @@
  * window's page: Studio's editor, built together with the chat beside it (shell/), on Studio's own origin, so the
  * editor works as it does in a browser and the chat is a column of the same page. What happens between them happens
  * in the page (shell/bridge.ts); this process does what only the app can: the window, the agents, files on the disk,
- * ffmpeg (preload.cjs). The window opens straight into the last project. Updates are its own（src/updates.mjs）:
+ * ffmpeg (preload.cjs). The window opens on the projects window (HOME), not into the last project: a project opens
+ * only when the person picks one. Updates are its own（src/updates.mjs）:
  * a `latest.yml`/`update.json` on a feed the person configures（`%APPDATA%\HHAIStudio\update.json` 或
  * `HHAI_UPDATE_FEED`）；没有配源时如实报 `off`，不假装检查过。没有 publish/feed 写进打包脚本。
  */
@@ -1237,17 +1238,6 @@ function builtInLibraryEnv() {
 }
 
 async function start() {
-  /* 随包带的字体先装好：Studio 的字体清单第一次扫描就发生在窗口打开之后，装在这一步之前，菜单与导出才一致。
-     装不上不拦启动（最坏是按系统原有字体用），耗时与结果都进 studio.log。首次装 200 MB 级的复制在 SSD 上
-     几秒，之后每次只是比对哈希；真遇到慢盘也只等 8 s，剩下的在后台装完，下次启动就是齐的。 */
-  const fontsInstalling = installBundledFonts({
-    resources: app.isPackaged ? process.resourcesPath : null,
-    dataDir: DATA,
-    log,
-  });
-  await Promise.race([fontsInstalling, new Promise((done) => { setTimeout(done, 8000).unref?.(); })]);
-  void fontsInstalling;
-
   /* Windows' registered apps, read from now on: the first look at the agents and a conversation reopened at once wait for them */
   if (windows) void firstWindowsApps();
 
@@ -2434,6 +2424,16 @@ async function start() {
   showMenu();
 
   win.show();
+  /* 随包带的字体在窗口显示之后装：首次装 200 MB 级的复制在 SSD 上几秒，别让它挡在窗口出来之前。
+     装不上不拦启动（最坏是按系统原有字体用），耗时与结果都进 studio.log；下一次启动字体就是齐的。 */
+  {
+    const fontsInstalling = installBundledFonts({
+      resources: app.isPackaged ? process.resourcesPath : null,
+      dataDir: DATA,
+      log,
+    });
+    void fontsInstalling.catch((error) => log(`bundled fonts did not install: ${error instanceof Error ? error.message : String(error)}\n`));
+  }
   if (needFfmpeg) {
     ffmpegFetching = true;
     let shownAt = 0;

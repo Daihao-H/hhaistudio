@@ -210,7 +210,8 @@ test('the clip under the pointer, and it alone, shows its fade dots and its one 
     const pxPerMs = (clip.width + 1) / 4000;
     assert.ok(Math.abs(dotNow.x - (clip.x + fadeIn * pxPerMs)) <= 1.5, 'the dot sits where the fade ends');
     assert.equal(await video.locator('[data-fade-ramp], svg line, svg polygon').count(), 0, 'no slope');
-    assert.equal(await video.evaluate((el) => [...el.querySelectorAll('*')].filter((n) => getComputedStyle(n).backgroundImage.includes('gradient')).length), 0, 'no shading');
+    /* the fade is drawn as a shaded wedge of its own (data-fade-shade), not as a gradient over the whole clip */
+    assert.equal(await video.locator('[data-fade-shade]').count(), 1, 'one shade marks the fade');
     assert.ok((await curveOf(video)).idle, 'a fade is not a keyframe: the curve stays the flat line it was');
     await page.keyboard.press('Escape');
     await away();

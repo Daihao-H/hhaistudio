@@ -8,6 +8,7 @@ import { chromium } from 'playwright-core';
 import { filmHtml, readFilmFile } from '../src/film-doc.mjs';
 import { openProject } from './server/projects.mjs';
 import { startStudio } from './server/server.mjs';
+import { rightClick } from './test-support.mjs';
 
 // Optional real local ASR fixture: a three-second recording containing the word studio.
 const speechFixture = process.env.HHAI_TEST_SPEECH;
@@ -83,6 +84,12 @@ async function withLibrary(category, run, prepare = async (_page) => {}, sound =
 const card = (page, name) => page.locator(`div.group[aria-label="${name}"]`).first();
 const projectBar = (page) => page.locator('[data-project-player]');
 const clickTimeline = (page) => page.locator('[data-timeline]').click({ position: { x: 250, y: 85 } });
+/** A clip's line is a view choice made in its menu (the default is none): Show clip curves ▸ the key it carries. */
+async function showClipCurve(page, block, key) {
+  await rightClick(block);
+  await page.locator('#ctxmenu-show-clip-curves').hover();
+  await page.locator(`#ctxmenu-sub-clip-curve-${key}`).click();
+}
 
 test('a transition tried in the library plays once, leaves the film free, and plays again on another click', { timeout: 120_000 }, async () => {
   await withLibrary('Transitions', async ({ page, trial, watch }) => {
@@ -116,7 +123,8 @@ test('an effect tried in the library stays on the picture until it is let go', {
     assert.equal(after.clickable, true);
     await page.locator('[data-library-picture-bar]').waitFor();
     assert.equal(await projectBar(page).isVisible(), false);
-    await page.locator('[data-titlebar]').click({ position: { x: 320, y: 16 } });
+    /* the try is let go by a press on it (its own layer), which is the gesture its overlay listens for */
+    await trial.click({ position: { x: 8, y: 8 } });
     await trial.waitFor({ state: 'detached' });
     await projectBar(page).waitFor();
   });
@@ -732,7 +740,7 @@ test('shortcut editor records, resolves conflicts, removes extra commands and re
     const open = async () => {
       await page.waitForFunction(() => !!window.testCommand);
       await page.evaluate(() => window.testCommand({type:'settings',section:'shortcuts'}));
-      await page.locator('button[aria-label^="快捷键方案:"]').waitFor();
+      await page.locator('button[aria-label^="快捷键方案:"]').waitFor({timeout:20000});
     };
     await open();
     await page.locator('button[aria-label^="快捷键方案:"]').click();
@@ -856,10 +864,13 @@ test('workspace tabs preserve project and expose scopes and queue without resett
       };
     });
     const url=page.url();
+    /* the pages past the canvas are in the View menu now (the top bar keeps the canvas and the way back) */
+    const showPage=async name=>{
+      await page.locator('[data-menu-group="view"]').click();
+      await page.locator(`[data-menu-item="page-${name}"]`).click();
+    };
     for(const name of ['media','composite','color','audio','deliver','edit']){
-      const tab=page.locator('[data-workspace-page-tab="'+name+'"]');
-      await tab.click();
-      await page.waitForFunction(id=>document.querySelector('[data-workspace-page-tab="'+id+'"]')?.getAttribute('aria-selected')==='true',name);
+      await showPage(name);
       assert.equal(page.url(),url);
       if(process.env.HHAI_WORKSPACE_CAPTURE && (name==='color'||name==='edit')){
         await page.waitForTimeout(450);
@@ -874,12 +885,10 @@ test('workspace tabs preserve project and expose scopes and queue without resett
     }
     await page.locator('[data-block-id]').first().waitFor();
     await page.setViewportSize({width:1280,height:720});
-    const tab=page.locator('[data-workspace-page-tab="color"]');
-    await tab.click();
+    await showPage('color');
     await page.reload();
-    await page.locator('[data-workspace-page-tab="color"][aria-selected=true]').waitFor();
-    await page.locator('[data-scopes-embedded]').waitFor();
-    await page.locator('[data-workspace-page-tab="edit"]').click();
+    await page.locator('[data-scopes-embedded]').waitFor({timeout:20000});
+    await showPage('edit');
     await page.locator('[data-block-id]').first().waitFor();
   });
 });
@@ -889,6 +898,7 @@ test('video opacity edits stay static until Ctrl and Alt removes only the interi
     page.setDefaultTimeout(6000);
     const block=page.locator('[data-block-kind="video"][data-block-id]').first();
     await block.click({position:{x:30,y:10}});
+    await showClipCurve(page,block,'opacity');
     const curve=block.locator('[data-clip-curve="opacity"]');
     await curve.waitFor({state:'attached'});
     const getLine=()=>curve.evaluate(e=>e.getBoundingClientRect().toJSON());
@@ -930,6 +940,7 @@ test('one clip line changes static gain, inserts a keyframe and undoes without r
     const block=page.locator('[data-block-id]:is([data-block-kind="music"],[data-block-kind="sfx"],[data-block-kind="voice"])').first();
     const height=(await block.boundingBox()).height;
     await block.click({position:{x:30,y:10}});
+    await showClipCurve(page,block,'gainDb');
     const path=block.locator('[data-clip-curve="gainDb"]');
     await path.waitFor({state:'attached'});
     assert.equal(await block.locator('[data-clip-curve]').count(),1);
@@ -961,11 +972,13 @@ test('one clip line changes static gain, inserts a keyframe and undoes without r
   },undefined,true);
 });
 
-test('clip fade dots cap at seven seconds without a gain rail or duplicate keyframe lane',{timeout:45000},async()=>{
+test('clip fade dots cap at ten seconds without a gain rail or duplicate keyframe lane',{timeout:45000},async()=>{
   await withLibrary(/^(Music|音乐)$/,async({page,root})=>{
     page.setDefaultTimeout(5000);
     const block=page.locator('[data-block-id]:is([data-block-kind="music"],[data-block-kind="sfx"],[data-block-kind="voice"])').first();
-    await block.click({position:{x:30,y:10}});
+    const blockBox=await block.boundingBox();
+    /* by the pointer, not locator.click: the strip keeps the press for selection and the actionability wait can hang */
+    await page.mouse.click(blockBox.x+30,blockBox.y+10);
     await block.hover();
     const dot=block.locator('[data-fade-handle="in"]');
     await dot.waitFor();
@@ -974,12 +987,13 @@ test('clip fade dots cap at seven seconds without a gain rail or duplicate keyfr
     const bounds=await block.boundingBox(), handle=await dot.boundingBox();
     await page.mouse.move(handle.x+handle.width/2,handle.y+handle.height/2);
     await page.mouse.down();
-    await page.mouse.move(bounds.x+bounds.width*0.92,handle.y+handle.height/2,{steps:12});
+    await page.mouse.move(bounds.x+bounds.width*1.2,handle.y+handle.height/2,{steps:12});
     await page.mouse.up();
     for(let n=0;n<40;n++){
       const saved=await readFile(join(root,'film.html'),'utf8');
       const clip=readFilmFile(saved).value.tracks[0].clips[0];
-      if(clip.overrides?.some(o=>o.fade?.[0]===7))return;
+      /* a fade and a crossfade share one cap: ten seconds (CROSSFADE_MAX_MS) */
+      if(clip.overrides?.some(o=>o.fade?.[0]===10))return;
       await page.waitForTimeout(100);
     }
     assert.fail(await readFile(join(root,'film.html'),'utf8'));

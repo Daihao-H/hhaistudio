@@ -47,7 +47,8 @@ test('the timeline context menu organizes tracks in one undoable edit', { timeou
     await page.goto(`${studio.origin}/projects/${project.id}?key=${studio.key}`);
     const intro = page.locator('[data-block-id]').filter({ hasText: 'intro' }).first();
     await rightClick(intro);
-    assert.deepEqual(await page.getByRole('menuitem').evaluateAll((items) => items.slice(0, 2).map((el) => el.id)),
+    await page.locator('#ctxmenu-refer').waitFor({ state: 'visible' });
+    assert.deepEqual(await page.locator('[role="menu"] [role="menuitem"]').evaluateAll((items) => items.slice(0, 2).map((el) => el.id)),
       ['ctxmenu-refer', 'ctxmenu-enter-compound']);
     await page.keyboard.press('Escape');
 
@@ -60,7 +61,8 @@ test('the timeline context menu organizes tracks in one undoable edit', { timeou
     await page.keyboard.press('Escape');
     assert.equal(await timeline.getByRole('button', { name: 'Tracks', exact: true }).count(), 0);
     const before = await tracks();
-    await timeline.locator('[data-zoom-layer="content"] > div').first().click({ button: 'right', position: { x: 200, y: 20 } });
+    await rightClick(timeline.locator('[data-lane-type="visual"]').first(), { x: 600, y: 20 });
+    await organize.waitFor({ state: 'visible' });
     const savedEdit = page.waitForResponse((r) => r.request().method() === 'POST' && r.url().endsWith('/edit'));
     await organize.click();
     assert.ok((await savedEdit).ok());
@@ -73,7 +75,8 @@ test('the timeline context menu organizes tracks in one undoable edit', { timeou
     await history('redo');
     assert.deepEqual(await tracks(), after);
 
-    await intro.click({ position: { x: 15, y: 10 } });
+    await page.keyboard.press('Escape');
+    await intro.click({ position: { x: 15, y: 30 } });
     const overwrite = page.waitForResponse((r) => r.request().method() === 'POST' && r.url().endsWith('/edit'));
     await page.keyboard.press('Alt+ArrowDown');
     assert.ok((await overwrite).ok());

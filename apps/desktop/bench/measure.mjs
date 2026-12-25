@@ -60,10 +60,7 @@ export function summarizeFrames(raw) {
 
 /** The resident memory of a process and all it started, in MB, by kind of process. */
 export function treeMemory(rootPid) {
-  const rows = execFileSync('/bin/ps', ['-axo', 'pid=,ppid=,rss=,comm='], { encoding: 'utf8' }).trim().split('\n').map((line) => {
-    const m = line.trim().match(/^(\d+)\s+(\d+)\s+(\d+)\s+(.*)$/);
-    return m ? { pid: Number(m[1]), ppid: Number(m[2]), rss: Number(m[3]), comm: m[4] } : null;
-  }).filter(Boolean);
+  const rows = process.platform === 'win32' ? windowsProcesses() : unixProcesses();
   const children = new Map();
   for (const r of rows) { if (!children.has(r.ppid)) children.set(r.ppid, []); children.get(r.ppid).push(r); }
   const tree = [];
@@ -73,7 +70,7 @@ export function treeMemory(rootPid) {
   walk(rootPid);
   /* by what each is: the app's own (main, its pages, GPU and services), Studio's background browser, the agents */
   const kind = (r) => {
-    const name = r.comm.split('/').pop() ?? '';
+    const name = r.comm.split(/[\\/]/).pop() ?? '';
     if (r.pid === rootPid) return 'main';
     if (/\(Renderer\)/.test(name)) return 'pages';
     if (/Helper/.test(name)) return 'helpers';
@@ -83,4 +80,30 @@ export function treeMemory(rootPid) {
   const byKind = {};
   for (const r of tree) byKind[kind(r)] = round((byKind[kind(r)] ?? 0) + r.rss / 1024, 0);
   return { totalMB: round(tree.reduce((a, r) => a + r.rss, 0) / 1024, 0), processes: tree.length, byKind };
+}
+
+/** POSIX: `ps`'s pid / ppid / resident KB / command. */
+function unixProcesses() {
+  return execFileSync('/bin/ps', ['-axo', 'pid=,ppid=,rss=,comm='], { encoding: 'utf8' }).trim().split('\n').map((line) => {
+    const m = line.trim().match(/^(\d+)\s+(\d+)\s+(\d+)\s+(.*)$/);
+    return m ? { pid: Number(m[1]), ppid: Number(m[2]), rss: Number(m[3]), comm: m[4] } : null;
+  }).filter(Boolean);
+}
+
+/**
+ * Windows: the same four columns from CIM, in one PowerShell call. WorkingSetSize is bytes (ps rss is KB); rss is
+ * returned in KB so the caller's arithmetic is the same on both systems. `-NoProfile` keeps a person's profile out.
+ */
+function windowsProcesses() {
+  const script = 'Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,WorkingSetSize,Name | ConvertTo-Json -Compress';
+  const text = execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], {
+    encoding: 'utf8', windowsHide: true, maxBuffer: 16 * 1024 * 1024,
+  }).trim();
+  const list = JSON.parse(text || '[]');
+  return (Array.isArray(list) ? list : [list]).map((p) => ({
+    pid: Number(p.ProcessId),
+    ppid: Number(p.ParentProcessId),
+    rss: Number(p.WorkingSetSize) / 1024,
+    comm: String(p.Name ?? ''),
+  })).filter((p) => Number.isFinite(p.pid) && Number.isFinite(p.ppid) && Number.isFinite(p.rss));
 }

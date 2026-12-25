@@ -570,6 +570,10 @@ async function encode({ film, a, b, file }, { fps, rate, samples, shutter, alpha
   const ended = enc.done.then(() => { throw new Error('ffmpeg ended before the last frame'); });
   ended.catch(() => {});
   signal?.addEventListener('abort', stop, { once: true });
+  /* where a frame's time goes: asking the page for its picture, the CDP round trip and Chromium's encode, and handing
+     the bytes to ffmpeg (whose encode runs behind the pipe). Printed once a part is done: the number that says whether
+     the frame channel or the encoder is the cost. */
+  const timings = { frames: 0, seek: 0, capture: 0, write: 0 };
   try {
     /* a tab's first two pictures come out a little off the rest (a transparent page's soft edges, by a level or two):
        two are taken and thrown away first, of the two frames before this part (of its first frame for the render's
@@ -589,9 +593,17 @@ async function encode({ film, a, b, file }, { fps, rate, samples, shutter, alpha
       }
       for (let k = 0; k < samples; k++) {
         const t = (sourceFrame(f) + (samples > 1 ? (k / samples - 0.5) * shutter : 0)) / fps;
+        const asked = Date.now();
         await film.seek(Math.min(Math.max(0, t), duration - 1e-4));
+        const caught = Date.now();
         const frame = await film.capture(still === 'png' ? { format: 'png' } : { format: 'jpeg', quality: 95 });
+        const pictured = Date.now();
         await Promise.race([write(enc.proc.stdin, frame), ended]);
+        const piped = Date.now();
+        timings.frames += 1;
+        timings.seek += caught - asked;
+        timings.capture += pictured - caught;
+        timings.write += piped - pictured;
         if (watch) await Promise.race([write(watch.proc.stdin, frame), unwatched]);
       }
       onFrame();
@@ -605,6 +617,10 @@ async function encode({ film, a, b, file }, { fps, rate, samples, shutter, alpha
     if (stopped) await Promise.allSettled([enc.done, watch?.ended]);
   }
   await enc.done;
+  if (timings.frames > 0) {
+    const per = (/** @type {number} */ ms) => Math.round(ms / timings.frames);
+    process.stderr.write(`  frame channel: ${timings.frames} frames · seek ${per(timings.seek)} ms · picture (CDP + encode) ${per(timings.capture)} ms · pipe ${per(timings.write)} ms per frame\n`);
+  }
   /* opaque only when every frame was read and none let anything through */
   if (watch) {
     const code = await watch.ended;

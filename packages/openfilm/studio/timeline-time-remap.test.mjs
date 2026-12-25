@@ -54,10 +54,10 @@ test('the clip menu shows time remapping as a speed band: flat at 100%, as wide 
     const clip = page.locator('[data-block-kind="video"]').first();
     await clip.waitFor({ state: 'visible' });
 
-    /* the clip menu, not FX: Show clip keyframes ▸ Time remapping */
+    /* the clip menu, not FX: Show clip curves ▸ Time remapping (by id: a build carries one language) */
     await rightClick(clip);
-    await page.getByRole('menuitem', { name: '显示剪辑关键帧', exact: true }).hover();
-    await page.getByRole('menuitem', { name: '时间重映射', exact: true }).click();
+    await page.locator('#ctxmenu-show-clip-curves').hover();
+    await page.locator('#ctxmenu-sub-clip-curve-timeRemap').click();
 
     const curve = page.locator('[data-clip-curve="timeRemapSpeed"]').first();
     await curve.waitFor({ state: 'attached' });

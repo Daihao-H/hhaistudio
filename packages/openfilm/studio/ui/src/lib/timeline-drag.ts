@@ -40,17 +40,39 @@ export interface SnapTarget {
   kind: 'playhead' | 'edge' | 'zero' | 'marker';
 }
 
+/** Targets in time order, kept beside the arrays built once per gesture (a drag caches its own). */
+const sortedTargets = new WeakMap<readonly SnapTarget[], readonly SnapTarget[]>();
+
+function targetsByTime(targets: readonly SnapTarget[]): readonly SnapTarget[] {
+  let sorted = sortedTargets.get(targets);
+  if (!sorted) {
+    sorted = [...targets].sort((a, b) => a.ms - b.ms);
+    sortedTargets.set(targets, sorted);
+  }
+  return sorted;
+}
+
 /** Snap a time to the nearest target within reach. Without a target in reach it comes back as is. */
 export function snapMs(
   ms: number,
   targets: readonly SnapTarget[],
   pxPerMs: number,
 ): { ms: number; target: SnapTarget | null } {
-  if (!(pxPerMs > 0)) return { ms, target: null };
+  if (!(pxPerMs > 0) || targets.length === 0) return { ms, target: null };
   const withinMs = SNAP_THRESHOLD_PX / pxPerMs;
+  /* a long film has thousands of edges: find the nearest two by time instead of walking them all on every move */
+  const sorted = targetsByTime(targets);
+  let lo = 0;
+  let hi = sorted.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (sorted[mid].ms < ms) lo = mid + 1;
+    else hi = mid;
+  }
   let best: SnapTarget | null = null;
   let bestDist = Infinity;
-  for (const t of targets) {
+  for (let i = Math.max(0, lo - 1); i < Math.min(sorted.length, lo + 1); i += 1) {
+    const t = sorted[i];
     const dist = Math.abs(ms - t.ms);
     if (dist <= withinMs && dist < bestDist) {
       bestDist = dist;

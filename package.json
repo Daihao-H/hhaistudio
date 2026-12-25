@@ -14,6 +14,7 @@
     "build": "pnpm --filter hhai-studio build:ui && pnpm --filter @hhai-studio/desktop build:shell",
     "test": "pnpm -r --workspace-concurrency=1 --if-present test",
     "typecheck": "pnpm -r --if-present typecheck",
+    "perf:baseline": "node scripts/perf-baseline.mjs",
     "audit:public": "node scripts/audit-public.mjs",
     "check:pack": "node scripts/check-pack.mjs",
     "changeset": "changeset"
@@ -30,3 +31,4 @@
     }
   }
 }
+
