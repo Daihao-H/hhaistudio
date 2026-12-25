@@ -14,7 +14,12 @@
 export async function rightClick(locator, at = {}) {
   const box = await locator.boundingBox();
   if (!box) throw new Error('rightClick: the element has no box to aim at');
-  await locator.dispatchEvent('contextmenu', {
+  /* A clip's body deliberately leaves a right press to its shown curve (a keyframe), and the clip's
+     whole menu lives on the amber info strip at its top — the child a person's pointer actually hits
+     at these y values. dispatchEvent does not hit-test, so aim at that strip when there is one. */
+  const strip = locator.locator('[data-clip-info-strip]').first();
+  const target = (await strip.count()) ? strip : locator;
+  await target.dispatchEvent('contextmenu', {
     button: 2,
     buttons: 2,
     clientX: box.x + (at.x ?? box.width / 2),

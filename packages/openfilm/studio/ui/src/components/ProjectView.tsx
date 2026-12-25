@@ -7130,7 +7130,7 @@ function ProjectEditor({ projectId, onProject, onLeave }: {
                 <>
                   <WorkspacePageTabs page={workspacePage} onSelect={showPage} pages={TOP_BAR_PAGES} disabled={Boolean(layoutDraft.draft)} />
                   {workspacePage === 'canvas' ? (
-                    <button type="button" data-workspace-page="canvas" data-canvas-back
+                    <button type="button" data-canvas-back
                       title={t('workspacePages.backToMain')} aria-label={t('workspacePages.backToMain')}
                       onClick={() => showPage(lastEditorPage.current)}
                       className="flex h-[32px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-[var(--border)] bg-[var(--bg-field)] px-2.5 text-[12px] font-semibold text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)]">
