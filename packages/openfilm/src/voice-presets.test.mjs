@@ -76,6 +76,28 @@ test('台词不是配方：换音色的预设里没有台词', () => {
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
+test('换音色的预设能存三种目标：样本、一句描述、Breeze 预设', () => {
+  assert.deepEqual(presetParams('voice', { voiceId: 'v-1' }), { voiceId: 'v-1' });
+  assert.deepEqual(presetParams('voice', { instruction: '年轻女性，温柔' }), { instruction: '年轻女性，温柔' });
+  assert.deepEqual(presetParams('voice', { presetId: 'abc' }), { presetId: 'abc' });
+  /* 描述太长存不进去（它有自己的一条上限） */
+  assert.throws(() => presetParams('voice', { instruction: 'x'.repeat(401) }), (e) => e?.code === 'bad-request');
+  /* 一个都没有 */
+  assert.throws(() => presetParams('voice', {}), (e) => e?.code === 'bad-request');
+});
+
+test('描述式音色的预设：存下来、读回来还是它（台词仍然不入配方）', () => {
+  const root = makeProject();
+  try {
+    const saved = savePreset(root, {
+      name: '温柔女声', ability: 'voice',
+      params: { instruction: '年轻女性，温柔，适合广告片', emotion: '语速放慢', text: '这句不该被存下来' },
+    });
+    assert.deepEqual(saved.params, { instruction: '年轻女性，温柔，适合广告片', emotion: '语速放慢' });
+    assert.equal('text' in saved.params, false);
+    assert.deepEqual(readPresets(root), [saved]);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
 test('名字与做法不合法时，当场说要做什么', () => {
   const root = makeProject();
   try {

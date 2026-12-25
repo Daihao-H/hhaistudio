@@ -29,3 +29,6 @@ search above uses is a different one: that one is still fetched on first use. Th
 The offline Discover snapshot (`skill-catalog-seed.json`) includes OpenFilm's Replicate skill at its pinned commit
 from `openfilm/skill-replicate` (MIT License, © 2026 OpenFilm contributors). The snapshot retains the full license
 and source commit. It is a discovery fallback, not an automatically installed skill.
+
+The AI music editor's analysis and bar-level rendering use **musicfit 0.3.6** (`src/music-edit/engine/`), MIT License,
+© MakersMCP (https://github.com/MakersMCP/musicfit). Its `LICENSE` and `README.md` travel with the vendored files.

@@ -13,16 +13,17 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import {
-  ABILITIES, DEFAULT_TARGET_DB, DENOISE_LEVELS, FILE_ABILITIES, SEMITONE_MAX, SEMITONE_MIN, SEMITONE_PRECISE,
+  ABILITIES, CFG_DEFAULT, CFG_MAX, CFG_MIN, DEFAULT_TARGET_DB, DENOISE_LEVELS, FILE_ABILITIES, SEMITONE_MAX,
+  SEMITONE_MIN, SEMITONE_PRECISE, STRENGTH_DEFAULT, STRENGTH_MAX, STRENGTH_MIN,
   baseNameOf, cancelVoiceTransform, denoiseFilter, gainFor, pitchFilter, pitchRatio, readAsk, startVoiceTransform,
   tempoFactor, uniqueName, voiceTransformTask,
 } from './voice-transform.mjs';
 import { ffmpegPrograms } from './ffmpeg-bin.mjs';
 
-test('the five ways, in the order the panel shows them', () => {
-  assert.deepEqual([...ABILITIES], ['isolate', 'pitch', 'loudness', 'denoise', 'voice']);
+test('the ways, in the order the panel shows them', () => {
+  assert.deepEqual([...ABILITIES], ['isolate', 'pitch', 'loudness', 'denoise', 'voice', 'convert']);
   /* 统一响度是唯一不产文件的一档：它改的是片段上的音量 */
-  assert.deepEqual([...FILE_ABILITIES], ['isolate', 'pitch', 'denoise', 'voice']);
+  assert.deepEqual([...FILE_ABILITIES], ['isolate', 'pitch', 'denoise', 'voice', 'convert']);
   assert.equal(ABILITIES.includes('loudness'), true);
   assert.equal(FILE_ABILITIES.includes('loudness'), false);
 });
@@ -373,5 +374,214 @@ test('单条换音色：还是调用方给的台词，不去问转写', async ()
     /* 单条时 results 里就是那一条 */
     assert.equal((task?.results ?? []).length, 1);
     assert.deepEqual(task?.result, task?.results?.[0]);
+  } finally { rmSync(folder, { recursive: true, force: true }); }
+});
+
+test('换音色的目标有三种：样本、一句描述、Breeze 预设', () => {
+  /* 样本（老样子） */
+  const sample = readAsk({ ability: 'voice', text: '你好', voiceSample: 'a.wav' });
+  assert.equal(sample.voiceSource, 'sample');
+  assert.equal(sample.voiceSample, 'a.wav');
+
+  /* 描述式：没有参考音频，也不是克隆 */
+  const design = readAsk({ ability: 'voice', text: '你好', instruction: '年轻女性，温柔' });
+  assert.equal(design.voiceSource, 'design');
+  assert.equal(design.instruction, '年轻女性，温柔');
+  assert.equal('voiceSample' in design, false);
+
+  /* Breeze 预设（带不带的 'preset:' 都认） */
+  const preset = readAsk({ ability: 'voice', text: '你好', presetId: 'preset:abc' });
+  assert.equal(preset.voiceSource, 'preset');
+  assert.equal(preset.presetId, 'abc');
+
+  /* 一个都没有：说清有哪几种 */
+  assert.throws(
+    () => readAsk({ ability: 'voice', text: '你好' }),
+    (e) => e?.code === 'bad-request' && /没有选目标音色/.test(String(e?.message ?? '')),
+  );
+  /* 编号不像样 */
+  assert.throws(() => readAsk({ ability: 'voice', text: '你好', presetId: 'a b/c' }), (e) => e?.code === 'bad-request');
+});
+
+test('描述式音色的引导强度：默认是 1（引擎的默认值），4 会出「电话音」', () => {
+  /* 默认 1：不是 4 —— 实测 4.0 时基频有 37% 的帧冲到 400 Hz 以上，能量全挤在
+     300–3400 Hz 的电话频带里，听上去像隔着电话说话。1.0 是 VoiceLab 自己的默认值。 */
+  const design = readAsk({ ability: 'voice', text: '你好', instruction: '年轻女性，温柔' });
+  assert.equal(design.cfgScale, CFG_DEFAULT);
+  assert.equal(design.cfgScale, 1);
+
+  /* 预设那一档也吃这一档（预设 + 语气 = 导戏） */
+  const preset = readAsk({ ability: 'voice', text: '你好', presetId: 'preset:abc' });
+  assert.equal(preset.cfgScale, CFG_DEFAULT);
+
+  /* 克隆那一档不吃：VoiceLab 对克隆固定 1.0，多给也没用 */
+  const sample = readAsk({ ability: 'voice', text: '你好', voiceSample: 'a.wav' });
+  assert.equal('cfgScale' in sample, false);
+
+  /* 说了要用多强就照着说 */
+  assert.equal(readAsk({ ability: 'voice', text: '你好', instruction: '女声', cfgScale: 2 }).cfgScale, 2);
+  assert.equal(readAsk({ ability: 'voice', text: '你好', instruction: '女声', cfgScale: 2.46 }).cfgScale, 2.5);
+
+  /* 越界说清范围 */
+  assert.throws(() => readAsk({ ability: 'voice', text: '你好', instruction: '女声', cfgScale: 9 }), (e) => e?.code === 'bad-request');
+  assert.throws(() => readAsk({ ability: 'voice', text: '你好', instruction: '女声', cfgScale: 0 }), (e) => e?.code === 'bad-request');
+  assert.throws(() => readAsk({ ability: 'voice', text: '你好', instruction: '女声', cfgScale: 'x' }), (e) => e?.code === 'bad-request');
+});
+
+test('变声：目标只能是一段真实人声，强度默认 0.7', () => {
+  /* 变声不要文字：这一段录音原样送进去，原来的语气、节奏都留着 */
+  const ask = readAsk({ ability: 'convert', voiceSample: 'a.wav' });
+  assert.equal(ask.voiceSource, 'sample');
+  assert.equal(ask.voiceSample, 'a.wav');
+  assert.equal(ask.strength, STRENGTH_DEFAULT);
+  assert.equal(ask.strength, 0.7);
+  assert.equal('text' in ask, false);
+
+  /* 没有目标：说清要一段真实的人声样本 */
+  assert.throws(
+    () => readAsk({ ability: 'convert' }),
+    (e) => e?.code === 'bad-request' && /目标音色/.test(String(e?.message ?? '')),
+  );
+  /* 一句描述做不到：变声要的是音色本身，不是「像谁」的说法 */
+  assert.throws(() => readAsk({ ability: 'convert', instruction: '年轻女性' }), (e) => e?.code === 'bad-request');
+
+  /* 说了要多强就多强 */
+  assert.equal(readAsk({ ability: 'convert', voiceSample: 'a.wav', strength: 0.9 }).strength, 0.9);
+  assert.equal(readAsk({ ability: 'convert', voiceSample: 'a.wav', strength: 0.86 }).strength, 0.86);
+
+  /* 越界说清范围 */
+  assert.throws(() => readAsk({ ability: 'convert', voiceSample: 'a.wav', strength: STRENGTH_MAX + 0.1 }), (e) => e?.code === 'bad-request');
+  assert.throws(() => readAsk({ ability: 'convert', voiceSample: 'a.wav', strength: STRENGTH_MIN - 0.1 }), (e) => e?.code === 'bad-request');
+  assert.throws(() => readAsk({ ability: 'convert', voiceSample: 'a.wav', strength: 'x' }), (e) => e?.code === 'bad-request');
+});
+
+test('变声：这一段录音原样送进引擎，强度也照着说的走', async () => {
+  const folder = mkdtempSync(join(tmpdir(), 'vt-convert-'));
+  try {
+    mkdirSync(join(folder, 'assets', 'audio'), { recursive: true });
+    const one = join(folder, 'assets', 'audio', 'a.wav');
+    writeFileSync(one, 'audio');
+    const target = join(folder, 'assets', 'audio', 'b.wav');
+    writeFileSync(target, 'audio');
+    /** @type {any[]} */
+    const asked = [];
+    const taskId = startVoiceTransform({
+      project: folder,
+      rel: 'assets/audio/a.wav',
+      source: one,
+      ask: readAsk({ ability: 'convert', voiceSample: target, strength: 0.8 }),
+      deps: {
+        convert: async (given) => {
+          asked.push(given);
+          writeFileSync(given.out, tinyWav());
+          return given.out;
+        },
+      },
+    });
+    const task = await untilDone(taskId);
+    assert.equal(task?.state, 'done');
+    /* 引擎收到的是这段录音本身（不是文字）与目标样本 */
+    assert.equal(asked[0].source, one);
+    assert.equal(asked[0].target, target);
+    assert.equal(asked[0].strength, 0.8);
+    /* 没有台词：变声不是「再念一遍」 */
+    assert.equal('text' in asked[0], false);
+  } finally { rmSync(folder, { recursive: true, force: true }); }
+});
+
+test('台词与描述各走各的上限：台词 5000 字，描述 400 字', () => {
+  assert.equal(readAsk({ ability: 'voice', text: 'x'.repeat(6000), voiceSample: 'a.wav' }).text.length, 5000);
+  assert.equal(readAsk({ ability: 'voice', text: '你好', instruction: 'x'.repeat(400) }).instruction.length, 400);
+  assert.throws(() => readAsk({ ability: 'voice', text: '你好', instruction: 'x'.repeat(401) }), (e) => e?.code === 'bad-request');
+  /* 描述与语气最后合成 VoiceLab 的一条指令：它最多收 500 个字，超了这里就说清 */
+  assert.throws(
+    () => readAsk({ ability: 'voice', text: '你好', instruction: 'x'.repeat(400), emotion: 'y'.repeat(200) }),
+    (e) => e?.code === 'bad-request',
+  );
+});
+
+test('描述式音色：引擎收到的是那句话，没有样本；做出来的那段正好是这一段', async () => {
+  const folder = mkdtempSync(join(tmpdir(), 'vt-design-'));
+  try {
+    mkdirSync(join(folder, 'assets', 'audio'), { recursive: true });
+    const one = join(folder, 'assets', 'audio', 'a.wav');
+    writeFileSync(one, 'audio');
+    /** @type {any[]} */
+    const asked = [];
+    let want = 0;
+    const taskId = startVoiceTransform({
+      project: folder,
+      rel: 'assets/audio/a.wav',
+      source: one,
+      ask: { ability: 'voice', text: '念这句', instruction: '年轻女性，温柔' },
+      deps: {
+        speak: async (given) => { asked.push(given); writeFileSync(given.out, tinyWav()); return given.out; },
+        fit: async (spoken, out, seconds) => { want = seconds; copyFileSync(spoken, out); },
+      },
+      targets: [{ rel: 'assets/audio/a.wav', source: one, segment: { in: 1.5, len: 3.25 } }],
+    });
+    const task = await untilDone(taskId);
+    assert.equal(task?.state, 'done');
+    assert.equal(asked.length, 1);
+    assert.equal(asked[0].instruction, '年轻女性，温柔');
+    assert.equal(asked[0].sample, '', '描述式不要样本');
+    assert.equal(want, 3.25, '对齐到这一段的长度（不是整段源文件）');
+  } finally { rmSync(folder, { recursive: true, force: true }); }
+});
+
+test('描述式音色的引导强度一路到引擎（默认 1，不给就是引擎的默认值）', async () => {
+  const folder = mkdtempSync(join(tmpdir(), 'vt-cfg-'));
+  try {
+    mkdirSync(join(folder, 'assets', 'audio'), { recursive: true });
+    const one = join(folder, 'assets', 'audio', 'a.wav');
+    writeFileSync(one, 'audio');
+    /** @type {any[]} */
+    const asked = [];
+    const run = async (ask) => {
+      const taskId = startVoiceTransform({
+        project: folder,
+        rel: 'assets/audio/a.wav',
+        source: one,
+        ask,
+        deps: {
+          speak: async (given) => { asked.push(given); writeFileSync(given.out, tinyWav()); return given.out; },
+          fit: async (spoken, out) => { copyFileSync(spoken, out); },
+        },
+      });
+      const task = await untilDone(taskId);
+      assert.equal(task?.state, 'done');
+    };
+
+    /* 走 readAsk 的默认：1 —— 不是 4（4 会把声音推成「电话音」） */
+    await run(readAsk({ ability: 'voice', text: '念这句', instruction: '年轻女性，温柔' }));
+    assert.equal(asked[0].cfgScale, 1, '引擎收到的是 1');
+
+    /* 说了要 2 就是 2 */
+    await run(readAsk({ ability: 'voice', text: '念这句', instruction: '年轻女性，温柔', cfgScale: 2 }));
+    assert.equal(asked[1].cfgScale, 2);
+
+    /* 克隆那一档不给：VoiceLab 对克隆固定 1.0 */
+    await run(readAsk({ ability: 'voice', text: '念这句', voiceSample: one }));
+    assert.equal('cfgScale' in asked[2], false, '克隆不给引导强度');
+  } finally { rmSync(folder, { recursive: true, force: true }); }
+});
+
+test('没有能说话的声音引擎：描述式音色说清要装 Breeze TTS 2', async () => {
+  const folder = mkdtempSync(join(tmpdir(), 'vt-no-engine-'));
+  try {
+    mkdirSync(join(folder, 'assets', 'audio'), { recursive: true });
+    const one = join(folder, 'assets', 'audio', 'a.wav');
+    writeFileSync(one, 'audio');
+    const taskId = startVoiceTransform({
+      project: folder,
+      rel: 'assets/audio/a.wav',
+      source: one,
+      ask: { ability: 'voice', text: '念这句', instruction: '年轻女性，温柔' },
+      deps: {},
+    });
+    const task = await untilDone(taskId);
+    assert.equal(task?.state, 'error');
+    assert.equal(task?.errorCode, 'runtime-missing');
+    assert.match(String(task?.error), /Breeze TTS 2/);
   } finally { rmSync(folder, { recursive: true, force: true }); }
 });

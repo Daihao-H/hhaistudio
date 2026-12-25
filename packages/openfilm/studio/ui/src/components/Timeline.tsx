@@ -776,6 +776,10 @@ export interface TimelineProps {
   audioFocus?: boolean;
   /** Entries put first on the menu of the clips right-clicked (an app Studio is embedded in adds its own). */
   blockMenuExtra?: (blocks: readonly TimelineBlock[], clicked?: TimelineBlock) => ContextMenuEntry[];
+  /** Live Trim: this AI music clip's right edge asks for a new target length instead of trimming `time`. */
+  liveTrimOf?: (block: TimelineBlock) => boolean;
+  /** Live Trim let go: plan this music clip afresh at `targetMs`. */
+  onLiveTrim?: (block: TimelineBlock, targetMs: number) => void;
   /** The menu of a track's head (right-clicked); without entries the head has no menu. */
   trackMenuExtra?: (track: TimelineTrack) => ContextMenuEntry[];
   onOrganizeTracks?: () => void;
@@ -1275,6 +1279,8 @@ export const Timeline = React.memo(function Timeline({
   tracks: tracksIn,
   audioFocus = false,
   blockMenuExtra,
+  liveTrimOf,
+  onLiveTrim,
   trackMenuExtra,
   onOrganizeTracks,
   transcribed,
@@ -2196,6 +2202,42 @@ export const Timeline = React.memo(function Timeline({
     onCopied: pickCopies,
     onSwapNotice: (kind) => toast.show(t(kind === 'multi' ? 'timeline.swapNeedsSingle' : 'timeline.swapUnpaired')),
   });
+  /**
+   * Live Trim's right edge: the hand's distance is the new target length, and letting go asks the AI music editor to
+   * plan afresh. Nothing is written by the drag itself: `musicEdit` and `time` stay consistent until the plan lands.
+   */
+  const startLiveTrim = React.useCallback((e: React.PointerEvent, block: TimelineBlock) => {
+    if (!onLiveTrim) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const host = (e.currentTarget as HTMLElement).closest('[data-block-id]') as HTMLElement | null;
+    const label = host?.querySelector<HTMLElement>('[data-live-trim-label]') ?? null;
+    const startX = e.clientX;
+    const startMs = block.endMs - block.startMs;
+    let targetMs = startMs;
+    const show = (ms: number): void => {
+      if (!label) return;
+      label.style.display = 'block';
+      label.textContent = `${(ms / 1000).toFixed(1)} s`;
+      label.style.left = `${Math.max(0, Math.min((host?.clientWidth ?? 0) - 44, (host?.clientWidth ?? 0) - 48))}px`;
+    };
+    show(targetMs);
+    const move = (ev: PointerEvent): void => {
+      const raw = startMs + (ev.clientX - startX) / Math.max(pxPerMs, 0.00001);
+      targetMs = Math.min(3_600_000, Math.max(200, Math.round(raw / 100) * 100));
+      show(targetMs);
+    };
+    const stop = (): void => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', stop);
+      window.removeEventListener('pointercancel', stop);
+      if (label) label.style.display = 'none';
+      if (Math.abs(targetMs - startMs) >= 100) onLiveTrim(block, targetMs);
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', stop);
+    window.addEventListener('pointercancel', stop);
+  }, [onLiveTrim, pxPerMs]);
 
   /* a dragged right edge grows the canvas at once, and within one drag it only grows (no ruler pumping) */
   /* clips an edit pushes on count too, or a pushed clip would run off the end of the canvas */
@@ -5309,6 +5351,17 @@ const headElements = React.useMemo(() => new Map<string, { pose: string; node: R
                     fadeOutMs={waveFadeOutMs}
                   />
                 ) : null}
+                {/* an AI music edit's seams: where each cut/loop joins, so the plan is visible on the clip itself */}
+                {block.musicEdit?.versions?.[block.musicEdit.selected]?.seams?.length ? (
+                  <span aria-hidden data-music-seams="" className="pointer-events-none absolute inset-y-0 z-[3]">
+                    {block.musicEdit.versions[block.musicEdit.selected]!.seams.map((seam, i) => (
+                      <span key={`${seam.atMs}-${i}`} data-music-seam={seam.kind}
+                        title={`${seam.kind === 'loop' ? t('musicEdit.seamLoop') : t('musicEdit.seamCut')} · ${Math.round(seam.fadeMs)} ms`}
+                        className="absolute top-0 bottom-0 w-[1.5px] bg-[var(--accent)]/80 shadow-[0_0_0_1px_rgba(0,0,0,.25)]"
+                        style={{ left: Math.max(0, Math.min(width - 1.5, seam.atMs * pxPerMs)) }} />
+                    ))}
+                  </span>
+                ) : null}
                 </div>
                 {/* frame and handles stay while trimming (the hand is on one of them); hidden while the clip floats */}
                 {picked && !floating ? <SelectFrame speed={speeding} /> : null}
@@ -5328,14 +5381,25 @@ const headElements = React.useMemo(() => new Map<string, { pose: string; node: R
                         onDown={(e) => { e.stopPropagation(); pickForTrim(e, block); drag.start(e, block, speeding ? 'speed-start' : 'trim-start', undefined); }}
                       />
                     ) : null}
-                    <TrimHandle
-                      edge="end"
-                      picked={picked && !touching.has(`${block.id}:end`)}
-                      hit={trimHit(width)}
-                      speed={speeding}
-                      title={speeding ? t('timeline.speedHandle') : undefined}
-                      onDown={(e) => { e.stopPropagation(); pickForTrim(e, block); drag.start(e, block, speeding ? 'speed-end' : 'trim-end', undefined); }}
-                    />
+                    {block.anchor?.musicEdit && liveTrimOf?.(block) ? (
+                      <span
+                        data-trim="end"
+                        data-live-trim="on"
+                        title={t('musicEdit.liveTrimDrag')}
+                        className="absolute inset-y-0 right-0 z-[3] w-3 cursor-ew-resize rounded-r-[3px] bg-[var(--accent)]/20"
+                        onPointerDown={(e) => startLiveTrim(e, block)}
+                      />
+                    ) : (
+                      <TrimHandle
+                        edge="end"
+                        picked={picked && !touching.has(`${block.id}:end`)}
+                        hit={trimHit(width)}
+                        speed={speeding}
+                        title={speeding ? t('timeline.speedHandle') : undefined}
+                        onDown={(e) => { e.stopPropagation(); pickForTrim(e, block); drag.start(e, block, speeding ? 'speed-end' : 'trim-end', undefined); }}
+                      />
+                    )}
+                    <span data-live-trim-label className="pointer-events-none absolute -top-6 z-20 hidden rounded-[4px] bg-[var(--bg-panel)] px-1.5 py-0.5 text-[10px] font-medium tabular-nums text-[var(--text)] shadow-[0_1px_6px_rgba(0,0,0,.3)]" />
                   </>
                 ) : null}
                 {/* the fade itself, drawn on the clip: a wedge darkening from its edge inward, as long as its fade, so a

@@ -896,7 +896,8 @@ async function breezeRun(body, root, tmp, signal, params, budgetMs) {
   const refText = typeof body.refText === 'string' ? body.refText.trim() : (typeof body.referenceText === 'string' ? body.referenceText.trim() : '');
   const seed = Number(body.seed);
   const cfg = Number(body.cfgScale);
-  const cfgScale = Number.isFinite(cfg) ? Math.min(8, Math.max(1, cfg)) : 4;
+  /* 默认 1（VoiceLab 自己的默认值）：引导越强，音高越容易失控 —— 4.0 实测会出「电话音」 */
+  const cfgScale = Number.isFinite(cfg) ? Math.min(8, Math.max(1, cfg)) : 1;
   Object.assign(params, {
     text: text.slice(0, 80), chars: text.length,
     voice: presetId ? `preset:${presetId}` : (voice || samplePath || reference || (given ? 'sample' : '')),

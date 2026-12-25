@@ -20,6 +20,7 @@ import { GRAPHIC_SCENE_ATTR, refusalText, sceneRefusals } from './graphic-scene.
 import { normalizeTimeRemap, sampleTimeRemap, timeRemapAtSource, timeRemapDuration } from './time-remap.mjs';
 import { checkVolumeCurve } from './volume-curve.mjs';
 import { checkPanCurve } from './pan-curve.mjs';
+import { readMusicEdit } from './music-edit/schema.mjs';
 
 /* a clip's gain through its source is the same reading everywhere (preview, player, mix): one function, this one */
 export { volumeAt, volumeDbAt, GAIN_DB_MIN, GAIN_DB_MAX, VOLUME_CURVE_POINTS } from './volume-curve.mjs';
@@ -159,7 +160,7 @@ const CLIP_FIELDS = {
   page: ['src', 'id', 'at', 'time', 'disabled', 'box', 'size', 'class', 'style', 'overrides', 'attrs', 'fx', 'channelVolume', 'panner'],
   video: ['src', 'id', 'at', 'time', 'disabled', 'box', 'volume', 'volumeCurve', 'panCurve', 'speed', 'speedCurve', 'timeRemap', 'class', 'style', 'overrides', 'attrs', 'fx', 'audioFx', 'channelVolume', 'panner'],
   still: ['src', 'id', 'at', 'time', 'disabled', 'box', 'class', 'style', 'overrides', 'attrs', 'fx', 'channelVolume', 'panner'],
-  sound: ['src', 'id', 'sound', 'at', 'time', 'disabled', 'volume', 'volumeCurve', 'panCurve', 'speed', 'speedCurve', 'timeRemap', 'overrides', 'attrs', 'fx', 'audioFx', 'channelVolume', 'panner'],
+  sound: ['src', 'id', 'sound', 'at', 'time', 'disabled', 'volume', 'volumeCurve', 'panCurve', 'speed', 'speedCurve', 'timeRemap', 'musicEdit', 'overrides', 'attrs', 'fx', 'audioFx', 'channelVolume', 'panner'],
 };
 /** Attributes a clip keeps that say nothing to the film: a description, a person's own data. */
 const KEPT_ATTRIBUTE = /^(alt|title|lang|dir|data-[a-z0-9-]+|aria-[a-z]+)$/;
@@ -482,6 +483,16 @@ function readClip(raw, where, problems) {
     return null;
   }
   unknownKeys(raw, CLIP_FIELDS[kind], at, problems);
+  /* a music edit owns the clip's timing: its segments are the source parts played, so a trim, a rate or a remap
+     would be a second, contradictory answer to the same question */
+  if (raw.musicEdit !== undefined) {
+    if (kind !== 'sound') problems.push(`${at}musicEdit is a sound clip's: its segments of one music file.`);
+    else if (raw.time !== undefined || raw.speed !== undefined || raw.speedCurve !== undefined || raw.timeRemap !== undefined) {
+      problems.push(`${at}musicEdit places its own segments: a sound clip with it takes no time, speed, speedCurve or timeRemap.`);
+    } else {
+      raw.musicEdit = readMusicEdit(raw.musicEdit, `${at}musicEdit`, problems);
+    }
+  }
   if (typeof raw.id !== 'string' || !raw.id) problems.push(`${at}every clip needs an id, unique across the film`);
   if (raw.at !== undefined && !(isFinite(raw.at) && raw.at >= 0)) problems.push(`${at}at has to be seconds from the film's start (0 or more).`);
   if (raw.time !== undefined) checkTime(raw.time, at, problems);
@@ -801,6 +812,22 @@ function curveSourceAt(span, localSec) {
 export function clipSpan(clip, native, where = 'clip') {
   const kind = kindOf(clip);
   const time = clip.time ?? [];
+  /* a music-edited sound plays the segments its version names, expanded by `timeline.mjs`: its length on the film
+     is the version's, not the file's. The segments are checked with the field (music-edit/schema.mjs), against each
+     other; the file's own end is checked when the segments play. */
+  if (kind === 'sound' && clip.musicEdit) {
+    const length = Number(clip.musicEdit.actualMs) / 1000;
+    if (!(isFinite(length) && length > 0)) throw new Error(`${where}: musicEdit.actualMs has to be a positive length.`);
+    /* the segments name parts of the file: a version reaching past its end cannot be played or mixed */
+    if (isFinite(native) && native > 0) {
+      for (const [i, s] of (clip.musicEdit.versions?.[clip.musicEdit.selected ?? 0]?.segments ?? []).entries()) {
+        if (Number(s.toMs) > native * 1000 + 1e-3 || Number(s.fromMs) < 0) {
+          throw new Error(`${where}: musicEdit version ${clip.musicEdit.selected ?? 0} segment ${i} is outside the file (${toMs(native)} s).`);
+        }
+      }
+    }
+    return { from: 0, to: length, speed: 1, length };
+  }
   const from = time[0] ?? 0;
   const still = kind === 'still';
   if (still) {
@@ -1249,7 +1276,7 @@ const keyframesText = (/** @type {string} */ name, /** @type {string} */ body) =
 /** A keyframes name: one CSS identifier. */
 const KEYFRAMES_NAME = /^-?[A-Za-z_][\w-]*$/;
 /** A clip's attributes, each with what it says. */
-const CLIP_ATTRIBUTES = new Set(['id', 'src', 'at', 'disabled', 'speed', 'speedcurve', 'timeremap', 'volume', 'volumecurve', 'pancurve', 'muted', 'size', 'class', 'style', 'overrides', 'fx', 'audiofx', 'channelvolume', 'panner']);
+const CLIP_ATTRIBUTES = new Set(['id', 'src', 'at', 'disabled', 'speed', 'speedcurve', 'timeremap', 'volume', 'volumecurve', 'pancurve', 'muted', 'size', 'class', 'style', 'overrides', 'fx', 'audiofx', 'channelvolume', 'panner', 'musicedit']);
 
 /** What one kind of clip does not take, and why. */
 const NO_SOUND = 'has no sound: a sound is a clip of its own, an <audio> (or a <video>\'s own sound)';
@@ -1258,12 +1285,12 @@ const NO_CHANNELS = 'has no separate sound: level and pan live on the sound clip
 const NOT_OF_KIND = {
   page: {
     volume: `a page ${NO_SOUND}.`, volumecurve: `a page ${NO_SOUND}.`, pancurve: `a page ${NO_SOUND}.`, muted: `a page ${NO_SOUND}.`, speed: 'a page has no speed: its own frame(t) decides how fast it moves.', speedcurve: 'a page has no speed curve: its own frame(t) decides how fast it moves.', timeremap: 'a page has no time remap: its own frame(t) decides how fast it moves.',
-    channelvolume: `a page ${NO_CHANNELS}`, panner: `a page ${NO_CHANNELS}`, audiofx: `a page ${NO_CHANNELS}`,
+    channelvolume: `a page ${NO_CHANNELS}`, panner: `a page ${NO_CHANNELS}`, audiofx: `a page ${NO_CHANNELS}`, musicedit: 'musicEdit is a sound clip\'s: a page has no sound of its own.',
   },
-  video: { size: PAGE_ONLY },
+  video: { size: PAGE_ONLY, musicedit: 'musicEdit is a sound clip\'s: a video\'s own sound is not edited by it.' },
   still: {
     volume: `a still ${NO_SOUND}.`, volumecurve: `a still ${NO_SOUND}.`, pancurve: `a still ${NO_SOUND}.`, muted: `a still ${NO_SOUND}.`, speed: 'a still has no speed: it holds for as long as its #t=0,length.', speedcurve: 'a still has no speed curve: it holds for as long as its #t=0,length.', timeremap: 'a still has no time remap: it holds for as long as its #t=0,length.', size: PAGE_ONLY,
-    channelvolume: `a still ${NO_CHANNELS}`, panner: `a still ${NO_CHANNELS}`, audiofx: `a still ${NO_CHANNELS}`,
+    channelvolume: `a still ${NO_CHANNELS}`, panner: `a still ${NO_CHANNELS}`, audiofx: `a still ${NO_CHANNELS}`, musicedit: 'musicEdit is a sound clip\'s: a still has no sound.',
   },
   sound: { style: 'a sound has no look: it is heard, not seen.', size: PAGE_ONLY },
 };
@@ -1501,6 +1528,9 @@ function clipOfTag(tag, where, problems) {
     } else if (name === 'panner') {
       try { raw.panner = JSON.parse(value); }
       catch { problems.push(`${where}: panner is Studio's pan setting, as JSON — it does not read as JSON.`); }
+    } else if (name === 'musicedit') {
+      try { raw.musicEdit = JSON.parse(value); }
+      catch { problems.push(`${where}: musicedit is Studio's AI music edit, as JSON — it does not read as JSON.`); }
     } else if (name === 'style') {
       const rest = [];
       for (const [prop, v] of declarations(value)) {
@@ -1754,6 +1784,7 @@ export function clipTag(clip) {
   if (clip.audioFx != null) parts.push(jsonAttr('audiofx', clip.audioFx));
   if (clip.channelVolume != null) parts.push(jsonAttr('channelvolume', clip.channelVolume));
   if (clip.panner != null) parts.push(jsonAttr('panner', clip.panner));
+  if (clip.musicEdit != null) parts.push(jsonAttr('musicedit', clip.musicEdit));
   /* a value with double quotes in it (JSON, as Studio's data-props): in single quotes, as overrides are, so it reads as
      written */
   for (const [k, v] of Object.entries(clip.attrs ?? {})) {

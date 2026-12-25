@@ -317,6 +317,8 @@ export interface DragEdit {
     trimFrom?: number;
     /** A still: its `time` is only its length (no source to trim into), so the left edge changes the length. */
     still?: boolean;
+    /** A music edit's timing: a move keeps its length; an edge drag writes nothing (the segments own the trim). */
+    musicEdit?: boolean;
     parentStartMs: number;
   };
   before: { startMs: number; endMs: number };
@@ -353,6 +355,9 @@ function editsForOne(opts: DragEdit): { loc: string; prop: string; value: number
   /* written where it landed: applyDrag already put a free edge on a frame, and kept a snapped one on its edge */
   const startMs = after.startMs;
   const endMs = after.endMs;
+  /* a music-edited clip's length is its version's segments, not `time`: a move may land it elsewhere, an edge
+     drag cannot trim it (that would write a `time` the film refuses) */
+  if (anchor.musicEdit && !same(endMs - startMs, before.endMs - before.startMs)) return [];
 
   if (anchor.move && !same(after.startMs, before.startMs)) {
     out.push({

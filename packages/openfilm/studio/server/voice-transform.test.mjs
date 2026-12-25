@@ -11,7 +11,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { cancelVoiceTransform } from '../../src/voice-transform.mjs';
+import { cancelVoiceTransform, voiceTransformTask } from '../../src/voice-transform.mjs';
 import { voiceTransformRoute } from './voice-transform.mjs';
 
 /** ffmpeg 在不在：造真的 wav 与量时长都要它 */
@@ -70,6 +70,18 @@ const call = async (method, parts, asked = {}) => {
     return { status: e?.status ?? 500, body: e?.extra ?? {}, error: e?.message };
   }
   return { status, body: payload };
+};
+
+/**
+ * 一次只跑一个声音转化（这是服务端的规矩，第二个来的是 409 busy）。等前一个做完再开始。
+ */
+const startWhenFree = async (body, over) => {
+  let said = await call('POST', ['start'], { body, over });
+  for (let i = 0; i < 40 && said.status === 409; i += 1) {
+    await new Promise((done) => setTimeout(done, 100));
+    said = await call('POST', ['start'], { body, over });
+  }
+  return said;
 };
 
 test('the words of a clip come from the transcript beside it; no transcript is not an error', async () => {
@@ -200,7 +212,7 @@ test('several clips at once: the answer is one result each, and a clip out of th
 test('what the panel is given to draw itself', async () => {
   const options = await call('GET', ['options']);
   assert.equal(options.status, 200);
-  assert.deepEqual(options.body.abilities, ['isolate', 'pitch', 'loudness', 'denoise', 'voice']);
+  assert.deepEqual(options.body.abilities, ['isolate', 'pitch', 'loudness', 'denoise', 'voice', 'convert']);
   assert.equal(options.body.semitoneMin, -12);
   assert.equal(options.body.semitoneMax, 12);
   assert.deepEqual(options.body.denoiseLevels, [6, 12, 20]);
@@ -214,4 +226,185 @@ test('what the panel is given to draw itself', async () => {
   const voices = await call('GET', ['voices']);
   assert.equal(voices.status, 200);
   assert.ok(Array.isArray(voices.body.voices));
+});
+
+test('变声：这一段录音原样送进引擎，强度照着请求走', async () => {
+  const root = makeProject();
+  try {
+    /** @type {any[]} */
+    const converted = [];
+    const said = await startWhenFree(
+      {
+        project: root,
+        rel: 'assets/audio/clip.wav',
+        ability: 'convert',
+        voiceSample: 'assets/audio/clip.wav',
+        strength: 0.85,
+      },
+      {
+        convert: async (asked) => {
+          converted.push(asked);
+          if (hasFfmpeg) realWav(asked.out, 1);
+          else writeFileSync(asked.out, 'RIFF....WAVE');
+          return asked.out;
+        },
+      },
+    );
+    assert.equal(said.status, 200);
+    for (let i = 0; i < 40 && converted.length < 1; i += 1) await new Promise((done) => setTimeout(done, 50));
+    assert.equal(converted.length, 1);
+    /* 送进去的是这段录音本身（不是文字）与目标样本 */
+    assert.ok(converted[0].source.endsWith('clip.wav'));
+    assert.ok(converted[0].target.endsWith('clip.wav'));
+    assert.equal(converted[0].strength, 0.85);
+    assert.equal('text' in converted[0], false, '变声不念字');
+    cancelVoiceTransform(said.body.taskId);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test('变声：没有 Seed-VC 就说清楚，不拿别的引擎凑', async () => {
+  const root = makeProject();
+  /* 指向一个空的目录：这台机器上装没装 Seed-VC 都不影响这个测试 */
+  const home = mkdtempSync(join(tmpdir(), 'vt-seedvc-home-'));
+  const empty = mkdtempSync(join(tmpdir(), 'vt-seedvc-empty-'));
+  const before = process.env.OPENFILM_HOME;
+  process.env.OPENFILM_HOME = home;
+  writeFileSync(join(home, 'prefs.json'), JSON.stringify({ seedvcFolder: empty }));
+  try {
+    const said = await startWhenFree({
+      project: root,
+      rel: 'assets/audio/clip.wav',
+      ability: 'convert',
+      voiceSample: 'assets/audio/clip.wav',
+    });
+    assert.equal(said.status, 200);
+    let task = null;
+    for (let i = 0; i < 60; i += 1) {
+      task = voiceTransformTask(said.body.taskId);
+      if (task && task.state !== 'running') break;
+      await new Promise((done) => setTimeout(done, 50));
+    }
+    assert.equal(task?.state, 'error');
+    assert.equal(task?.errorCode, 'runtime-missing');
+    assert.match(String(task?.error ?? ''), /Seed-VC/);
+  } finally {
+    if (before === undefined) delete process.env.OPENFILM_HOME;
+    else process.env.OPENFILM_HOME = before;
+    rmSync(root, { recursive: true, force: true });
+    rmSync(home, { recursive: true, force: true });
+    rmSync(empty, { recursive: true, force: true });
+  }
+});
+
+test('描述式音色：请求里的那句话到了引擎（不拿样本）', async () => {
+  const root = makeProject();
+  try {
+    /** @type {any[]} */
+    const spoken = [];
+    const said = await startWhenFree(
+      {
+        project: root,
+        targets: [{ rel: 'assets/audio/clip.wav', text: '第一句', segment: { in: 0, len: 1 } }],
+        ability: 'voice',
+        text: '第一句',
+        instruction: '年轻女性，温柔',
+      },
+      {
+        speak: async (asked) => {
+          spoken.push(asked);
+          if (hasFfmpeg) realWav(asked.out, 1);
+          else writeFileSync(asked.out, 'RIFF....WAVE');
+          return asked.out;
+        },
+      },
+    );
+    assert.equal(said.status, 200);
+    for (let i = 0; i < 40 && spoken.length < 1; i += 1) await new Promise((done) => setTimeout(done, 50));
+    assert.equal(spoken.length, 1);
+    assert.equal(spoken[0].instruction, '年轻女性，温柔');
+    assert.equal(spoken[0].sample, '', '描述式不拿样本');
+    cancelVoiceTransform(said.body.taskId);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test('描述式音色的引导强度到了引擎：默认 1，说的别的就是别的', async () => {
+  const root = makeProject();
+  try {
+    /** @type {any[]} */
+    const spoken = [];
+    const deps = {
+      speak: async (asked) => {
+        spoken.push(asked);
+        if (hasFfmpeg) realWav(asked.out, 1);
+        else writeFileSync(asked.out, 'RIFF....WAVE');
+        return asked.out;
+      },
+    };
+    /* 不给：默认 1 —— 不是 4。4 实测会把音高推出去，听上去像隔着电话说话。 */
+    const one = await startWhenFree(
+      { project: root, targets: [{ rel: 'assets/audio/clip.wav', text: '第一句', segment: { in: 0, len: 1 } }],
+        ability: 'voice', text: '第一句', instruction: '年轻女性，温柔' },
+      deps,
+    );
+    assert.equal(one.status, 200);
+    for (let i = 0; i < 40 && spoken.length < 1; i += 1) await new Promise((done) => setTimeout(done, 50));
+    assert.equal(spoken.length, 1);
+    assert.equal(spoken[0].cfgScale, 1, '引擎收到的是 1');
+    cancelVoiceTransform(one.body.taskId);
+
+    /* 说了要 2 就是 2 */
+    const two = await startWhenFree(
+      { project: root, targets: [{ rel: 'assets/audio/clip.wav', text: '第二句', segment: { in: 0, len: 1 } }],
+        ability: 'voice', text: '第二句', instruction: '年轻女性，温柔', cfgScale: 2 },
+      deps,
+    );
+    assert.equal(two.status, 200);
+    for (let i = 0; i < 40 && spoken.length < 2; i += 1) await new Promise((done) => setTimeout(done, 50));
+    assert.equal(spoken.length, 2);
+    assert.equal(spoken[1].cfgScale, 2);
+    cancelVoiceTransform(two.body.taskId);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test('Breeze 预设：发的是它的编号，样本是空的', async () => {
+  const root = makeProject();
+  try {
+    /** @type {any[]} */
+    const pre = [];
+    const said = await startWhenFree(
+      {
+        project: root,
+        targets: [{ rel: 'assets/audio/clip.wav', text: '第一句' }],
+        ability: 'voice',
+        text: '第一句',
+        presetId: 'abc',
+      },
+      {
+        speak: async (asked) => {
+          pre.push(asked);
+          if (hasFfmpeg) realWav(asked.out, 1);
+          else writeFileSync(asked.out, 'RIFF....WAVE');
+          return asked.out;
+        },
+      },
+    );
+    assert.equal(said.status, 200);
+    for (let i = 0; i < 40 && pre.length < 1; i += 1) await new Promise((done) => setTimeout(done, 50));
+    assert.equal(pre.length, 1);
+    assert.equal(pre[0].presetId, 'abc');
+    assert.equal(pre[0].sample, '');
+    cancelVoiceTransform(said.body.taskId);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test('换音色没有目标音色：说清有哪几种', async () => {
+  const root = makeProject();
+  try {
+    const said = await call('POST', ['start'], {
+      body: { project: root, rel: 'assets/audio/clip.wav', ability: 'voice', text: '一句' },
+    });
+    assert.equal(said.status, 400);
+    assert.equal(said.body.code, 'bad-request');
+    assert.match(String(said.error ?? ''), /音色/);
+  } finally { rmSync(root, { recursive: true, force: true }); }
 });

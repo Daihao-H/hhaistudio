@@ -462,10 +462,11 @@ async function runSeparation(task, { project, rel, source, stems, model, root, s
  * One separation call, on the card first and on the CPU when the card (or its provider) says no.
  * @param {Float32Array[]} channels
  * @param {{ model: SeparationModel, root: string, stems: string[], signal: AbortSignal,
- *   onProgress: (p: { chunk: number, totalChunks: number }) => void, onLoader: (loader: { freeAll: () => void }) => void }} asked
+ *   onProgress: (p: { chunk: number, totalChunks: number }) => void, onLoader: (loader: { freeAll: () => void }) => void,
+ *   step?: number }} asked
  * @returns {Promise<{ stems: Record<string, Float32Array[]>, provider: string }>}
  */
-async function separateChannels(channels, { model, root, stems, signal, onProgress, onLoader }) {
+export async function separateChannels(channels, { model, root, stems, signal, onProgress, onLoader, step = SEPARATION_STEP }) {
   const separate = await loadSeparator();
   const attempt = async (/** @type {boolean} */ wantCard) => {
     const loader = await makeLoader(wantCard);
@@ -478,7 +479,7 @@ async function separateChannels(channels, { model, root, stems, signal, onProgre
         targets: stems,
         session: loader.session,
         progress: onProgress,
-        step: SEPARATION_STEP,
+        step,
         wiener: 1,
       });
       return { stems: result.stems, provider: loader.provider() };

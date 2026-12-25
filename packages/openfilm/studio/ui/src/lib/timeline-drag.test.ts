@@ -118,6 +118,14 @@ test('a move writes only `at`, whatever float noise its end carries', () => {
   assert.deepEqual(edits.map((e) => e.prop), ['at']);
 });
 
+test('a music edit moves but its edges never write a trim', () => {
+  const anchor = { move: 'at' as const, resize: 'end' as const, trimFrom: 0, musicEdit: true, parentStartMs: 0 };
+  const moved = editsForMoves([{ loc: 'film.html#0.0', anchor, before: { startMs: 1000, endMs: 5000 }, after: { startMs: 3000, endMs: 7000 } }]);
+  assert.deepEqual(moved.map((e) => [e.prop, e.value]), [['at', 3]]);
+  const trimmed = editsForMoves([{ loc: 'film.html#0.0', anchor, before: { startMs: 1000, endMs: 5000 }, after: { startMs: 1000, endMs: 4000 } }]);
+  assert.deepEqual(trimmed, []);
+});
+
 test('a move and a trim land on the frame grid, not where the pointer let go', () => {
   const anchor = { move: 'at' as const, resize: 'end' as const, trimFrom: 0, parentStartMs: 0 };
   /* dragged by what looked like a second: 998 ms of travel */

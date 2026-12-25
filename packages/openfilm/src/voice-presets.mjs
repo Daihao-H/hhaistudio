@@ -56,8 +56,8 @@ export function presetsFile(root) {
  * 这一档的配方参数，校验过、归一过。
  *
  * **口径只有一套**：参数的范围、默认值都问 src/voice-transform.mjs 的 `readAsk`（那是面板用的同一套），
- * 这里不写第二套校验。换音色这一档 `readAsk` 认的是「文字 + 样本」，而预设不存台词，所以给它一段占位的文字
- * 走一遍，音色与语气该怎么写还是由 `readAsk` 说了算。
+ * 这里不写第二套校验。换音色这一档 `readAsk` 认的是「文字 + 目标音色」，而预设不存台词，所以给它一段占位的文字
+ * 走一遍，音色、描述与语气该怎么写还是由 `readAsk` 说了算。
  * @param {unknown} ability
  * @param {unknown} raw
  * @returns {Record<string, unknown>}
@@ -78,18 +78,33 @@ export function presetParams(ability, raw) {
     return { denoiseDb: readAsk({ ability: 'denoise', denoiseDb: given.denoiseDb }).denoiseDb ?? DENOISE_LEVELS[1] };
   }
   if (what === 'voice') {
+    /* 目标音色有三种，一个预设存一种：一个样本（voiceId）、一句描述（instruction）、一个 Breeze 预设（presetId）。
+       台词不是配方，所以这里只给 readAsk 一段占位的文字过它那一关（台词该怎么写还是 readAsk 说了算）。 */
     const voiceId = String(given.voiceId ?? '').trim();
-    if (!voiceId) {
-      throw new LocalError('bad-request', '这个预设没有选音色。', '给它选一个音色（本机音色库里的一个），再存一次。');
-    }
+    const instruction = String(given.instruction ?? '').trim();
+    const presetId = String(given.presetId ?? '').trim();
     const emotion = typeof given.emotion === 'string' ? given.emotion.trim() : '';
+    if (!voiceId && !instruction && !presetId) {
+      throw new LocalError(
+        'bad-request',
+        '这个预设没有选音色。',
+        '给它选一个音色（本机音色库里的一个），或写一句音色描述，或选一个 Breeze 预设，再存一次。',
+      );
+    }
     const asked = readAsk({
       ability: 'voice',
       text: 'preset',
-      voiceSample: voiceId,
+      ...(voiceId ? { voiceSample: voiceId } : {}),
+      ...(instruction ? { instruction } : {}),
+      ...(presetId ? { presetId } : {}),
       ...(emotion ? { emotion } : {}),
     });
-    return { voiceId, ...(asked.emotion ? { emotion: asked.emotion } : {}) };
+    return {
+      ...(voiceId ? { voiceId } : {}),
+      ...(asked.instruction ? { instruction: asked.instruction } : {}),
+      ...(asked.presetId ? { presetId: asked.presetId } : {}),
+      ...(asked.emotion ? { emotion: asked.emotion } : {}),
+    };
   }
   /* 分离人声没有参数：这一档只有做法 */
   return {};

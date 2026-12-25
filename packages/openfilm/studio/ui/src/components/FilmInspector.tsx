@@ -131,6 +131,13 @@ export type LayerEdit = { element: StageElement; patch: OverrideGeometry | null 
 
 type T = ReturnType<typeof useT>;
 
+/** The AI music editor, supplied by the editor (it owns the project path and playback); null when the clip has none. */
+export type MusicEditSection = (
+  block: TimelineBlock,
+  clip: Readonly<Record<string, unknown>>,
+  commit: (edits: ClipEdit[]) => Promise<string | null>,
+) => React.ReactNode;
+
 /** `NodeOverride` as the stage will report it once P1A's `src` / `anim` reach it; kept here so this panel needs no data-layer change. */
 type EditableOverride = NodeOverride & {
   src?: string;
@@ -209,6 +216,7 @@ export const FilmInspector = React.memo(function FilmInspector({
   replaceEntries,
   templateSection,
   motionSection,
+  musicEditSection,
   clipLookOf,
   onPreviewLook,
   fxClipOf,
@@ -295,6 +303,8 @@ export const FilmInspector = React.memo(function FilmInspector({
   templateSection?: (blocks: readonly TimelineBlock[]) => React.ReactNode;
   /** A clip's animation: how it comes in, goes out, moves while shown (ClipMotionSection); null when it takes none. */
   motionSection?: (block: TimelineBlock) => React.ReactNode;
+  /** AI Music Editor for one sound clip: the panel lives in ProjectView (it needs the project path and playback). */
+  musicEditSection?: MusicEditSection;
   /** A clip's own CSS and `class` in film.html and how it looks now (see clip-look): its look sections read them. */
   clipLookOf?: (clipLoc: string) => { css: string; look: ClipLook | null; cls?: string } | null;
   /** Shows a clip in CSS not kept yet while a look value is dragged (null: its own again). */
@@ -406,6 +416,7 @@ export const FilmInspector = React.memo(function FilmInspector({
             {...(replaceEntries ? { replaceEntries } : {})}
             {...(templateSection ? { templateSection } : {})}
             {...(motionSection ? { motionSection } : {})}
+            {...(musicEditSection ? { musicEditSection } : {})}
             {...(clipLookOf ? { clipLookOf } : {})}
             {...(onPreviewLook ? { onPreviewLook } : {})}
             {...(fxClipOf ? { fxClipOf } : {})}
@@ -1836,7 +1847,7 @@ function clipsLook(
  * can only be looked at.
  */
 function ClipPanel({
-  block, onMain, speedFloor, geometry, stage, onEdit, onPreviewClip, onPreviewRemap, pageChangesOf, replaceEntries, templateSection, motionSection, clipLookOf, onPreviewLook, fxClipOf, fxActions, onStartCrop, onEditMask, maskAsk,
+  block, onMain, speedFloor, geometry, stage, onEdit, onPreviewClip, onPreviewRemap, pageChangesOf, replaceEntries, templateSection, motionSection, musicEditSection, clipLookOf, onPreviewLook, fxClipOf, fxActions, onStartCrop, onEditMask, maskAsk,
   onMaskAsked, fades, manuals, curves, propsHostOf, playheadMs, transitions, paramKeyframes,
 }: {
   fades?: ReadonlyMap<string, FadeMs>;
@@ -1852,6 +1863,8 @@ function ClipPanel({
   templateSection?: (blocks: readonly TimelineBlock[]) => React.ReactNode;
   /** A clip's animation: how it comes in, goes out, moves while shown (ClipMotionSection); null when it takes none. */
   motionSection?: (block: TimelineBlock) => React.ReactNode;
+  /** AI Music Editor for one sound clip: the panel lives in ProjectView (it needs the project path and playback). */
+  musicEditSection?: MusicEditSection;
   block: TimelineBlock;
   /** On the main track, where the magnet acts. */
   onMain: boolean;
@@ -1912,8 +1925,10 @@ function ClipPanel({
   );
   /* An audio clip's one sound section is the effect chain's (fixed volume, channel volume and panner cards plus
      the audio-FX chain). Keeping the separate Sound section for it duplicated 音量 with the same field and unit. */
+  const soundClip = block.kind === 'voice' || block.kind === 'music' || block.kind === 'sfx';
   const fxClipHere = fxActions && fxClipOf && loc && docLoc ? fxClipOf(loc) : null;
-  const audioFxPanel = Boolean(fxClipHere) && filmClipKind(block.src ?? '') === 'audio';
+  /* A detached video sound still carries the picture's `.mp4` src; the block's kind is what says it is a sound. */
+  const audioFxPanel = Boolean(fxClipHere) && (soundClip || filmClipKind(block.src ?? '') === 'audio');
 
   return (
     /* a line of words of the library's text component remembers its own category, Text the first time */
@@ -1975,10 +1990,13 @@ function ClipPanel({
           {fxActions && fxClipOf && loc && docLoc ? (() => {
             const clip = fxClipOf(loc);
             if (!clip) return null;
-            const kind: MediaKind = filmClipKind(block.src ?? '') === 'audio' ? 'audio' : block.kind === 'mg' ? 'mg' : block.kind === 'video' ? 'video' : 'image';
+            const kind: MediaKind = soundClip ? 'audio' : block.kind === 'mg' ? 'mg' : block.kind === 'video' ? 'video' : 'image';
             return kind === 'audio' ? (
-              <EffectChainPanel variant="sound" loc={loc} clip={clip} kind={kind} actions={fxActions} disabled={!editable}
-                extra={blockHasAudioFx(block) ? <AudioFxChain block={block} commit={commit} disabled={!editable} /> : null} />
+              <>
+                <EffectChainPanel variant="sound" loc={loc} clip={clip} kind={kind} actions={fxActions} disabled={!editable}
+                  extra={blockHasAudioFx(block) ? <AudioFxChain block={block} commit={commit} disabled={!editable} /> : null} />
+                {musicEditSection ? musicEditSection(block, clip, commit) : null}
+              </>
             ) : (
               <>
                 <EffectChainPanel variant="motion" loc={loc} clip={clip} kind={kind} actions={fxActions} disabled={!editable} transitions={transitions} />

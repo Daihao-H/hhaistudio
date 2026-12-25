@@ -5,6 +5,7 @@
 import { MEDIA_RATE_MAX, MEDIA_RATE_MIN, clipFade, clipFadeCurve, clipFadeManual, clipSpan, clipTag, declarations, effectiveFades, fadeGain, filmHead, fittedFade, keyframeBlocks, kindOf, mediaPlays, originOf, parseFilm, pictureRect, readFilmFile, sourceAt, sourceOf, speedAt, speedCurvePlayback, srcHref } from './film-doc.mjs';
 import { paintList, restore, standsInFor } from './overrides.mjs';
 import { installEditApi, resolveAnim } from './edit-api.mjs';
+import { expandMusicEdit } from './music-edit/expand.mjs';
 import { CAPTION_BASE_CSS, cueCss, cueLayout, cueNodes, readVtt, regionBox } from './captions.mjs';
 import { planRemapFrame } from './time-remap-frames.mjs';
 
@@ -1429,6 +1430,31 @@ function hear() {
       continue;
     }
     if (c.volume <= 0 || (c.kind !== 'sound' && c.kind !== 'video')) continue;
+    /* a music-edited sound is its chosen version's segments, each its own source part: the player and the export
+       hear those, not the file from its start to its end */
+    if (c.kind === 'sound' && c.row.musicEdit) {
+      const parts = expandMusicEdit(c.row, { native: c.native });
+      const outer = c.fade ?? [0, 0];
+      for (const part of parts) {
+        const fade = [
+          Math.max(part.fade?.[0] ?? 0, part.index === 0 ? outer[0] : 0),
+          Math.max(part.fade?.[1] ?? 0, part.index === parts.length - 1 ? outer[1] : 0),
+        ];
+        /* the clip's own fade curve shapes its edges only; a seam is linear */
+        const curve = [
+          part.index === 0 ? c.fadeCurve?.[0] ?? 0 : 0,
+          part.index === parts.length - 1 ? c.fadeCurve?.[1] ?? 0 : 0,
+        ];
+        sounds.push({ clip: `${c.id}#${part.index}`, src: url(c.row.src).pathname, at: part.at, from: part.from, to: part.to,
+          volume: c.volume, speed: 1,
+          ...(fade[0] || fade[1] ? { fade } : {}),
+          ...(fade[0] || fade[1] ? { curve } : {}),
+          ...(c.row.volumeCurve?.length ? { volumeCurve: c.row.volumeCurve } : {}),
+          ...(c.row.panCurve?.length ? { panCurve: c.row.panCurve } : {}),
+          ...(c.row.audioFx?.length ? { audioFx: c.row.audioFx } : {}), ...channelOf(c.row) });
+      }
+      continue;
+    }
     const followedRemap = c.row.timeRemap?.audioFollow === true;
     sounds.push({ clip: c.id, src: url(c.row.src).pathname, at: c.at, from: c.span.from, to: c.span.to, volume: c.volume, speed: c.span.speed,
       ...(followedRemap ? {

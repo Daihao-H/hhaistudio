@@ -201,9 +201,11 @@ test('a run posts the words, the voice and the seed, and keeps the audio it answ
   const made = await breezeSpeech({ port, text: '你好，[笑] 今天怎么样？', instruction: '温暖、稍慢的女声', presetId: 'preset:p1', seed: 42, out });
   assert.ok(lastTts);
   assert.equal(lastTts.headers['content-type']?.toString().startsWith('multipart/form-data'), true);
-  for (const part of ['name="mode"', 'direction', 'name="text"', '今天怎么样', 'name="instruction"', '温暖、稍慢的女声', 'name="cfg_scale"', '4', 'name="preset_id"', 'p1', 'name="seed"', '42']) {
+  for (const part of ['name="mode"', 'direction', 'name="text"', '今天怎么样', 'name="instruction"', '温暖、稍慢的女声', 'name="preset_id"', 'p1', 'name="seed"', '42']) {
     assert.ok(lastTts.body.includes(part), part);
   }
+  /* 引导强度默认 1（VoiceLab 自己的默认值）：4 实测会让音高失控，出「电话音」 */
+  assert.ok(lastTts.body.includes('name="cfg_scale"\r\n\r\n1'), 'the guidance strength defaults to 1');
   assert.ok(!lastTts.body.includes('preset:p1'), 'the preset id is VoiceLab\'s own, without the page\'s prefix');
   assert.ok(existsSync(out));
   assert.deepEqual(readFileSync(out), WAV, 'what it answered with is what is kept');
@@ -219,6 +221,11 @@ test('a run posts the words, the voice and the seed, and keeps the audio it answ
   }
   assert.ok(!lastTts.body.includes('preset_id'));
   assert.ok(!lastTts.body.includes('name="instruction"'));
+
+  /* 说了要用多强的引导，就照着说 */
+  await breezeSpeech({ port, text: '慢一点。', instruction: '温柔的女声', cfgScale: 2, out: join(home, 'breeze2.wav') });
+  assert.ok(lastTts);
+  assert.ok(lastTts.body.includes('name="cfg_scale"\r\n\r\n2'), 'the guidance strength asked for is the one sent');
 });
 
 test('a folder that is not VoiceLab says so in Chinese, with 424, and nothing is started', async () => {

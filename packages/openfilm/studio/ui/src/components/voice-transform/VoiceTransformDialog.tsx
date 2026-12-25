@@ -14,15 +14,15 @@ import { createPortal } from 'react-dom';
 import { Loader2, Play, Square } from 'lucide-react';
 import {
   api, ApiError,
-  type SeparationModel, type VoiceTransformOptions, type VoiceTransformPreset, type VoiceTransformResult, type VoiceTransformTask, type VoiceTransformVoice,
+  type BreezeVoice, type SeparationModel, type VoiceTransformOptions, type VoiceTransformPreset, type VoiceTransformResult, type VoiceTransformTask, type VoiceTransformVoice,
 } from '@/api';
 import { useT } from '@/i18n';
 import { Card, CardActions, CardButton } from '../Card';
 import { VoicePresets } from './VoicePresets';
 import { useVoicePreview } from './preview';
 
-/** 五档位（与 src/voice-transform.mjs 的 ABILITIES 一致，顺序也是面板上的顺序）。 */
-export const VOICE_ABILITIES = ['isolate', 'pitch', 'loudness', 'denoise', 'voice'] as const;
+/** 档位（与 src/voice-transform.mjs 的 ABILITIES 一致，顺序也是面板上的顺序）。 */
+export const VOICE_ABILITIES = ['isolate', 'pitch', 'loudness', 'denoise', 'voice', 'convert'] as const;
 export type VoiceAbility = (typeof VOICE_ABILITIES)[number];
 
 /** 原 clip 落在哪（结果落轨、或写回它自己的音量，都要用它的位置）。 */
@@ -41,9 +41,21 @@ export interface VoiceTransformTarget {
   endMs: number;
   /** 它在源文件里的入点（ms）；截过的 clip 新轨也从这里开始 */
   inMs?: number;
+  /** 它在源文件里的那一段（秒）：换音色要正好念这一段，替换原片段时裁剪也按它 */
+  segment?: { in: number; len: number };
 }
 
 type Phase = 'idle' | 'starting' | 'running' | 'placing' | 'done' | 'failed' | 'cancelled';
+
+/** 目标音色从哪来：样本（克隆）、一句描述（设计）、Breeze 里存好的预设。 */
+export type VoiceTargetKind = 'library' | 'design' | 'preset';
+
+/** 做完了放到哪：新增一轨（老样子，原片段不动），还是替换原片段（一步撤销，原文件还在）。 */
+export interface VoiceTransformPlacement {
+  where: 'newTrack' | 'replace';
+  /** 这一档的做法：'voice' 做出来的是片段那一段，别的档是整段源文件（换裁剪的方式不一样）。 */
+  ability: VoiceAbility;
+}
 
 /** 数字写得像样：−6 而不是 -6，1 而不是 1.0 */
 const num = (n: number): string => String(Math.round(n * 10) / 10).replace('-', '−');
@@ -56,8 +68,8 @@ export function VoiceTransformDialog({ project, folder, targets, onClose, onDone
   /** 这次要做的几段（一条也是一段） */
   targets: readonly VoiceTransformTarget[];
   onClose: () => void;
-  /** 做完了：外面落轨或改音量；返回 null 或为什么没放成 */
-  onDone: (results: readonly VoiceTransformResult[]) => Promise<string | null>;
+  /** 做完了：外面落轨、替换原片段或改音量；返回 null 或为什么没放成 */
+  onDone: (results: readonly VoiceTransformResult[], placement: VoiceTransformPlacement) => Promise<string | null>;
 }) {
   const t = useT();
   const [options, setOptions] = React.useState<VoiceTransformOptions | null>(null);
@@ -68,7 +80,18 @@ export function VoiceTransformDialog({ project, folder, targets, onClose, onDone
   const [targetDb, setTargetDb] = React.useState(-16);
   const [denoiseDb, setDenoiseDb] = React.useState(12);
   const [voiceId, setVoiceId] = React.useState('');
+  /* 变声有多像目标音色（0–1）：Seed-VC 的 similarity_cfg_rate */
+  const [strength, setStrength] = React.useState(0.7);
+  /* 目标音色的来源：我的音色（样本克隆）/ 设计音色（一句话）/ Breeze 预设 */
+  const [voiceKind, setVoiceKind] = React.useState<VoiceTargetKind>('library');
+  const [breeze, setBreeze] = React.useState<BreezeVoice[]>([]);
+  const [designId, setDesignId] = React.useState('');
+  const [instruction, setInstruction] = React.useState('');
+  /* VoiceLab 里的那个预设（工程预设是另一回事，叫 presetId） */
+  const [breezePresetId, setBreezePresetId] = React.useState('');
   const [emotion, setEmotion] = React.useState('');
+  /* 做完了放到哪：新增一轨，还是替换原片段 */
+  const [placement, setPlacement] = React.useState<'newTrack' | 'replace'>('newTrack');
   const [seed, setSeed] = React.useState('');
   /* 每条自己的台词（可以改）与服务端读到的转写（空串＝没有转写，还没读到是 undefined） */
   const [texts, setTexts] = React.useState<Record<string, string>>(() => Object.fromEntries(targets.map((one): [string, string] => [one.rel, one.words ?? ''])));
@@ -117,6 +140,8 @@ export function VoiceTransformDialog({ project, folder, targets, onClose, onDone
       setVoiceId((id) => (id && got.some((v) => v.id === id) ? id : got[0]?.id ?? ''));
     }, () => { /* 没有音色库不是错误：换音色那栏会自己说 */ });
     void api.separationModels().then((got) => { if (live) setModels(got); }, () => { if (live) setModels([]); });
+    /* Breeze 的内置设计（17 条，每条是一句人物描述）与它自己的预设：设计式音色要用它们 */
+    void api.breezeVoices().then((got) => { if (live) setBreeze(got); }, () => { if (live) setBreeze([]); });
     return () => { live = false; };
   }, [say]);
 
@@ -221,8 +246,20 @@ export function VoiceTransformDialog({ project, folder, targets, onClose, onDone
     if (what === 'voice') {
       const wanted = String(params.voiceId ?? '');
       /* 音色库里没有的那个音色不硬塞：留着现在选的那个 */
-      if (wanted && voices.some((v) => v.id === wanted)) setVoiceId(wanted);
+      if (wanted && voices.some((v) => v.id === wanted)) { setVoiceKind('library'); setVoiceId(wanted); }
+      /* 描述式：预设里存的是那一句描述 */
+      const said = String(params.instruction ?? '').trim();
+      if (said) { setVoiceKind('design'); setDesignId(''); setInstruction(said); }
+      /* Breeze 预设 */
+      const pre = String(params.presetId ?? '').trim();
+      if (pre) { setVoiceKind('preset'); setBreezePresetId(pre); }
       setEmotion(typeof params.emotion === 'string' ? params.emotion : '');
+    }
+    if (what === 'convert') {
+      /* 变声的配方：目标音色 + 有多像那个人 */
+      const wanted = String(params.voiceId ?? '');
+      if (wanted && voices.some((v) => v.id === wanted)) setVoiceId(wanted);
+      if (typeof params.strength === 'number') setStrength(params.strength);
     }
   };
 
@@ -235,8 +272,16 @@ export function VoiceTransformDialog({ project, folder, targets, onClose, onDone
       if (ability === 'loudness') params.targetDb = targetDb;
       if (ability === 'denoise') params.denoiseDb = denoiseDb;
       if (ability === 'voice') {
-        params.voiceId = voiceId;
+        /* 配方里存的是「音色从哪来」：样本 / 一句描述 / Breeze 预设。台词不是配方。 */
+        if (voiceKind === 'library' && voiceId) params.voiceId = voiceId;
+        if (voiceKind === 'design' && instruction.trim()) params.instruction = instruction.trim();
+        if (voiceKind === 'preset' && breezePresetId) params.presetId = breezePresetId;
         if (emotion.trim()) params.emotion = emotion.trim();
+      }
+      if (ability === 'convert') {
+        /* 变声的配方：目标音色 + 有多像那个人 */
+        if (voiceId) params.voiceId = voiceId;
+        params.strength = strength;
       }
       const saved = await api.voiceTransformPresetSave({ project, name, ability, params });
       setPresets((all) => [...all.filter((one) => one.id !== saved.id), saved]);
@@ -277,15 +322,28 @@ export function VoiceTransformDialog({ project, folder, targets, onClose, onDone
       const body: Parameters<typeof api.voiceTransformStart>[0] = { project, rel: targets[0]?.rel ?? '', ability };
       /* 换音色：每条带自己的台词。别的做法不需要台词，带了也是白带。 */
       if (ability === 'voice') {
-        body.targets = targets.map((one) => ({ rel: one.rel, text: (texts[one.rel] ?? '').trim() }));
+        /* 每条带自己的台词，还有它自己在源文件里的那一段（服务端要按这一段配时长） */
+        body.targets = targets.map((one) => ({
+          rel: one.rel,
+          text: (texts[one.rel] ?? '').trim(),
+          ...(one.segment ? { segment: one.segment } : {}),
+        }));
       } else if (targets.length > 1) {
         body.targets = targets.map((one) => ({ rel: one.rel }));
       }
       if (ability === 'pitch') body.semitones = semitones;
       if (ability === 'loudness') body.targetDb = targetDb;
       if (ability === 'denoise') body.denoiseDb = denoiseDb;
-      if (ability === 'voice') {
+      if (ability === 'convert') {
+        /* 变声要一段真实的人声样本当目标；强度是「有多像那个人」 */
         if (voiceId) body.voiceId = voiceId;
+        body.strength = strength;
+      }
+      if (ability === 'voice') {
+        /* 目标音色：三种里发一种（服务端只认发过去的那一种） */
+        if (voiceKind === 'library') { if (voiceId) body.voiceId = voiceId; }
+        else if (voiceKind === 'design') { body.instruction = instruction.trim(); }
+        else { body.presetId = breezePresetId; }
         if (emotion.trim()) body.emotion = emotion.trim();
         if (seed.trim() && Number.isFinite(Number(seed))) body.seed = Number(seed);
       }
@@ -308,7 +366,7 @@ export function VoiceTransformDialog({ project, folder, targets, onClose, onDone
     setPhase('placing');
     let why: string | null;
     try {
-      why = await onDoneRef.current(results);
+      why = await onDoneRef.current(results, { where: placement, ability });
     } catch (e) {
       why = say(e);
     }
@@ -334,9 +392,17 @@ export function VoiceTransformDialog({ project, folder, targets, onClose, onDone
   const levels = options?.denoiseLevels ?? [6, 12, 20];
   /* 分离要用分离模型：没装就说清楚，而不是让人等一个失败 */
   const modelReady = models === null || models.some((m) => m.installed);
+  /* Breeze 的内置设计与它自己的预设（它没在运行时只有设计） */
+  const designs = breeze.filter((v) => v.kind === 'design');
+  const breezePresets = breeze.filter((v) => v.kind === 'preset');
+  /* 目标音色选好了没有：三种里各要各的东西 */
+  const targetReady = voiceKind === 'library' ? Boolean(voiceId)
+    : voiceKind === 'design' ? Boolean(instruction.trim())
+      : Boolean(breezePresetId);
   const ready = ability === 'isolate' ? modelReady
-    : ability === 'voice' ? Boolean(voiceId && !missing.length)
-      : true;
+    : ability === 'voice' ? Boolean(targetReady && !missing.length)
+      : ability === 'convert' ? Boolean(voiceId && !missing.length)
+        : true;
 
   const nameOf = (one: VoiceTransformTarget): string => one.title || one.rel.split('/').pop() || one.rel;
   const denoiseLabel = (db: number): string => {
@@ -398,6 +464,24 @@ export function VoiceTransformDialog({ project, folder, targets, onClose, onDone
               ))}
             </div>
           </div>
+
+          {/* 结果放到哪：新增一轨，还是替换原片段 */}
+          {ability !== 'loudness' ? (
+            <div className="mt-3">
+              <label className="block text-[11.5px] text-[var(--text-faint)]" htmlFor="voice-transform-placement">{t('voiceTransform.placement')}</label>
+              <select
+                id="voice-transform-placement"
+                value={placement}
+                disabled={busy}
+                onChange={(e) => setPlacement(e.target.value === 'replace' ? 'replace' : 'newTrack')}
+                className="mt-1 h-8 w-full min-w-0 rounded-md border border-[var(--border)] bg-transparent px-2 text-[12.5px] text-[var(--text)] outline-none transition focus:border-[var(--primary)] disabled:opacity-50"
+              >
+                <option value="newTrack">{t('voiceTransform.placementNewTrack')}</option>
+                <option value="replace">{t('voiceTransform.placementReplace')}</option>
+              </select>
+              <p className="mt-1 text-[11px] leading-relaxed text-[var(--text-faint)]">{t('voiceTransform.placementHint')}</p>
+            </div>
+          ) : null}
 
           {/* 预设：工程级的一套做法 */}
           <VoicePresets
@@ -474,6 +558,33 @@ export function VoiceTransformDialog({ project, folder, targets, onClose, onDone
             </div>
           ) : null}
 
+          {ability === 'convert' ? (
+            <div className="mt-3">
+              <label className="block text-[11.5px] text-[var(--text-faint)]" htmlFor="voice-transform-convert-pick">{t('voiceTransform.convertPick')}</label>
+              <select
+                id="voice-transform-convert-pick"
+                value={voiceId}
+                disabled={busy || !voices.length}
+                onChange={(e) => setVoiceId(e.target.value)}
+                className="mt-1 h-8 w-full min-w-0 rounded-md border border-[var(--border)] bg-transparent px-2 text-[12.5px] text-[var(--text)] outline-none transition focus:border-[var(--primary)] disabled:opacity-50"
+              >
+                {voices.length
+                  ? voices.map((v) => <option key={v.id} value={v.id}>{v.name}{v.seconds ? ` · ${num(v.seconds)}s` : ''}</option>)
+                  : <option value="">{t('voiceTransform.voiceNone')}</option>}
+              </select>
+              <p className="mt-1 text-[11px] leading-relaxed text-[var(--text-faint)]">{t('voiceTransform.convertPickHint')}</p>
+              <div className="mt-3 flex items-center justify-between text-[11.5px] text-[var(--text-faint)]">
+                <span>{t('voiceTransform.convertStrength')}</span>
+                <span className="tabular-nums text-[var(--text-muted)]">{num(Math.round(strength * 100))}%</span>
+              </div>
+              <input type="range" min={0} max={100} step={5} value={Math.round(strength * 100)} disabled={busy}
+                onChange={(e) => setStrength(Number(e.target.value) / 100)}
+                className="mt-1.5 h-1 w-full cursor-pointer accent-[var(--primary)] disabled:opacity-50" />
+              <p className="mt-1 text-[11px] leading-relaxed text-[var(--text-faint)]">{t('voiceTransform.convertStrengthHint')}</p>
+              <p className="mt-1 text-[11px] leading-relaxed text-[var(--accent)]">{t('voiceTransform.convertNeedEngine')}</p>
+            </div>
+          ) : null}
+
           {ability === 'voice' ? (
             <div className="mt-3">
               {targets.map((one) => {
@@ -511,19 +622,91 @@ export function VoiceTransformDialog({ project, folder, targets, onClose, onDone
               {missing.length > 1 ? (
                 <p className="mt-1 text-[11px] leading-relaxed text-[var(--err)]">{t('voiceTransform.voiceNoTextMany')}</p>
               ) : null}
-              <label className="mt-2 block text-[11.5px] text-[var(--text-faint)]" htmlFor="voice-transform-pick">{t('voiceTransform.voicePick')}</label>
-              <select
-                id="voice-transform-pick"
-                value={voiceId}
-                disabled={busy || !voices.length}
-                onChange={(e) => setVoiceId(e.target.value)}
-                className="mt-1 h-8 w-full min-w-0 rounded-md border border-[var(--border)] bg-transparent px-2 text-[12.5px] text-[var(--text)] outline-none transition focus:border-[var(--primary)] disabled:opacity-50"
-              >
-                {voices.length
-                  ? voices.map((v) => <option key={v.id} value={v.id}>{v.name}{v.seconds ? ` · ${num(v.seconds)}s` : ''}</option>)
-                  : <option value="">{t('voiceTransform.voiceNone')}</option>}
-              </select>
-              <p className="mt-1 text-[11px] leading-relaxed text-[var(--text-faint)]">{t('voiceTransform.voicePickHint')}</p>
+              {/* 音色从哪来：样本（克隆）/ 一句描述（设计）/ Breeze 预设 */}
+              <div className="mt-2">
+                <div className="text-[11.5px] text-[var(--text-faint)]">{t('voiceTransform.voiceSource')}</div>
+                <div className="mt-1.5 flex flex-wrap gap-1.5">
+                  {(['library', 'design', 'preset'] as const).map((one) => (
+                    <button
+                      key={one}
+                      type="button"
+                      disabled={busy}
+                      onClick={() => setVoiceKind(one)}
+                      className={`h-7 rounded-lg px-2.5 text-[12px] font-medium transition disabled:opacity-50 ${voiceKind === one ? 'bg-[var(--primary)] text-[var(--on-primary)]' : 'text-[var(--text-muted)] ring-1 ring-inset ring-[var(--border-strong)] hover:bg-[var(--bg-hover)] hover:text-[var(--text)]'}`}
+                    >
+                      {t(one === 'library' ? 'voiceTransform.voiceSourceLibrary' : one === 'design' ? 'voiceTransform.voiceSourceDesign' : 'voiceTransform.voiceSourcePreset')}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              {voiceKind === 'library' ? (
+                <>
+                  <label className="mt-2 block text-[11.5px] text-[var(--text-faint)]" htmlFor="voice-transform-pick">{t('voiceTransform.voicePick')}</label>
+                  <select
+                    id="voice-transform-pick"
+                    value={voiceId}
+                    disabled={busy || !voices.length}
+                    onChange={(e) => setVoiceId(e.target.value)}
+                    className="mt-1 h-8 w-full min-w-0 rounded-md border border-[var(--border)] bg-transparent px-2 text-[12.5px] text-[var(--text)] outline-none transition focus:border-[var(--primary)] disabled:opacity-50"
+                  >
+                    {voices.length
+                      ? voices.map((v) => <option key={v.id} value={v.id}>{v.name}{v.seconds ? ` · ${num(v.seconds)}s` : ''}</option>)
+                      : <option value="">{t('voiceTransform.voiceNone')}</option>}
+                  </select>
+                  <p className="mt-1 text-[11px] leading-relaxed text-[var(--text-faint)]">{t('voiceTransform.voicePickHint')}</p>
+                </>
+              ) : null}
+              {voiceKind === 'design' ? (
+                <>
+                  <label className="mt-2 block text-[11.5px] text-[var(--text-faint)]" htmlFor="voice-transform-design">{t('voiceTransform.voiceDesignPick')}</label>
+                  <select
+                    id="voice-transform-design"
+                    value={designId}
+                    disabled={busy}
+                    onChange={(e) => {
+                      const id = e.target.value;
+                      setDesignId(id);
+                      const one = designs.find((d) => d.id === id);
+                      /* 挑一条内置设计，就把它的描述摆进下面的框里（可以接着改） */
+                      if (one) setInstruction(one.instruction ?? '');
+                    }}
+                    className="mt-1 h-8 w-full min-w-0 rounded-md border border-[var(--border)] bg-transparent px-2 text-[12.5px] text-[var(--text)] outline-none transition focus:border-[var(--primary)] disabled:opacity-50"
+                  >
+                    <option value="">{t('voiceTransform.voiceDesignOwn')}</option>
+                    {designs.map((one) => <option key={one.id} value={one.id}>{one.name}</option>)}
+                  </select>
+                  <label className="mt-2 block text-[11.5px] text-[var(--text-faint)]" htmlFor="voice-transform-instruction">{t('voiceTransform.voiceDesignLabel')}</label>
+                  <textarea
+                    id="voice-transform-instruction"
+                    value={instruction}
+                    disabled={busy}
+                    onChange={(e) => setInstruction(e.target.value)}
+                    rows={3}
+                    placeholder={t('voiceTransform.voiceDesignPlaceholder')}
+                    className="mt-1 w-full resize-y rounded-md border border-[var(--border)] bg-transparent px-2 py-1.5 text-[12.5px] leading-relaxed text-[var(--text)] outline-none transition focus:border-[var(--primary)] disabled:opacity-50"
+                  />
+                  <p className="mt-1 text-[11px] leading-relaxed text-[var(--text-faint)]">{t('voiceTransform.voiceDesignHint')}</p>
+                  <p className="mt-1 text-[11px] leading-relaxed text-[var(--accent)]">{t('voiceTransform.voiceNeedBreeze')}</p>
+                </>
+              ) : null}
+              {voiceKind === 'preset' ? (
+                <>
+                  <label className="mt-2 block text-[11.5px] text-[var(--text-faint)]" htmlFor="voice-transform-preset">{t('voiceTransform.voicePresetPick')}</label>
+                  <select
+                    id="voice-transform-preset"
+                    value={breezePresetId}
+                    disabled={busy || !breezePresets.length}
+                    onChange={(e) => setBreezePresetId(e.target.value)}
+                    className="mt-1 h-8 w-full min-w-0 rounded-md border border-[var(--border)] bg-transparent px-2 text-[12.5px] text-[var(--text)] outline-none transition focus:border-[var(--primary)] disabled:opacity-50"
+                  >
+                    {breezePresets.length
+                      ? breezePresets.map((v) => <option key={v.id} value={v.id}>{v.name}</option>)
+                      : <option value="">{t('voiceTransform.voicePresetNone')}</option>}
+                  </select>
+                  <p className="mt-1 text-[11px] leading-relaxed text-[var(--text-faint)]">{t('voiceTransform.voicePresetHint')}</p>
+                  <p className="mt-1 text-[11px] leading-relaxed text-[var(--accent)]">{t('voiceTransform.voiceNeedBreeze')}</p>
+                </>
+              ) : null}
               {/* 谁来念：VoiceLab（Breeze TTS 2）在就用它，否则是本机装的那些引擎 */}
               {options?.cloneEngine ? (
                 <p className="mt-1 text-[11px] leading-relaxed text-[var(--text-faint)]">

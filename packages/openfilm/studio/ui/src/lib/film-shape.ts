@@ -54,10 +54,13 @@ const GUESS_SEC = 5;
  */
 function guessedSpan(clip: Record<string, unknown> & { id?: string; src: string }, native?: number): ClipSpan {
   const at = typeof clip.at === 'number' && clip.at >= 0 ? clip.at : 0;
+  const music = clip.musicEdit as { actualMs?: unknown } | undefined;
   const { from, speed, speedCurve, timeRemap } = trimOf(clip);
   const time = Array.isArray(clip.time) ? (clip.time as number[]) : [];
-  let length = time.length === 2 && time[1] > from ? (time[1] - from) / speed
-    : time.length < 2 && native != null && native > from ? (native - from) / speed : GUESS_SEC;
+  let length = music && typeof music.actualMs === 'number' && Number.isFinite(music.actualMs) && music.actualMs > 0
+    ? music.actualMs / 1000
+    : time.length === 2 && time[1] > from ? (time[1] - from) / speed
+      : time.length < 2 && native != null && native > from ? (native - from) / speed : GUESS_SEC;
   if (speedCurve || timeRemap) {
     try {
       length = clipSpan({ src: clip.src, time: [from, time[1] ?? native ?? from], speed, ...(speedCurve ? { speedCurve } : {}), ...(timeRemap ? { timeRemap } : {}) }, native).length;
@@ -119,7 +122,7 @@ export function filmShape(
       const inMs = from ? ms(from) : undefined;
       /* a still, or a thing of the library: its left edge changes its length, never skipping into it */
       const still = filmSrcIsStill(clip.src) || (kind === 'mg' && filmSrcIsLibrary(clip.src));
-      const anchor: TimelineBlock['anchor'] = { move: 'at', resize: 'end', trimFrom: from, ...(still ? { still } : {}), parentStartMs: 0 };
+      const anchor: TimelineBlock['anchor'] = { move: 'at', resize: 'end', trimFrom: from, ...(raw.musicEdit && typeof raw.musicEdit === 'object' ? { musicEdit: true } : {}), ...(still ? { still } : {}), parentStartMs: 0 };
       const volume = typeof raw.volume === 'number' ? raw.volume : undefined;
       const silent = volume != null && volume <= 0;
       const box = raw.box as TimelineBlock['box'] | undefined;
@@ -141,6 +144,7 @@ export function filmShape(
         track: ref,
         clipId: clip.id,
         ...(clip.audioFx?.length ? { audioFx: clip.audioFx } : {}),
+        ...(raw.musicEdit && typeof raw.musicEdit === 'object' ? { musicEdit: raw.musicEdit as TimelineBlock['musicEdit'] } : {}),
         ...(volume != null ? { volume } : {}),
         ...(volumeCurve?.length ? { volumeCurve } : {}),
         ...(silent ? { silent: true } : {}),

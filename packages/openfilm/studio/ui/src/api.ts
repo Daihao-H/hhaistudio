@@ -21,6 +21,42 @@ export interface StudioVersion { version: string; latest: string | null; newer: 
 /** `warning`: the project opened, but its first film.html could not be written (studio/server/projects.mjs). */
 export type ProjectWarning = { reason: string; code?: string; message: string; path?: string };
 export type Project = { id: string; path: string; name: string; openedAt: number; missing: boolean; missingReason?: 'folder' | 'film'; working?: boolean; cover?: number; warning?: ProjectWarning };
+/** One version of an AI music edit (src/music-edit/schema.mjs): which weighting chose it and the cuts it made. */
+export type MusicEditVersion = {
+  profile: string;
+  strategy?: string;
+  actualMs: number;
+  segments: Array<{ atMs: number; fromMs: number; toMs: number; firstBar?: number; lastBar?: number }>;
+  seams: Array<{ atMs: number; fadeMs: number; fromMs?: number; toMs?: number; kind?: string; bars?: number; likeness?: number }>;
+  tail: { kind: 'natural' | 'fade'; fadeOutMs?: number };
+};
+/** What film.html's `musicedit` holds: one analysis, four versions, and the one in use. */
+export type MusicEdit = {
+  version: 1;
+  engine?: string;
+  targetMs: number;
+  actualMs: number;
+  durationMs?: number;
+  bpm: number;
+  meter: number;
+  barMs: number;
+  confidence?: number | { beat?: number; octave?: number; downbeat?: number };
+  warnings?: string[];
+  analysisId?: string;
+  selected: number;
+  versions: MusicEditVersion[];
+};
+export type MusicEditTask = {
+  taskId: string;
+  state: 'running' | 'done' | 'error' | 'cancelled';
+  phase: 'analyze' | 'plan' | 'done' | string;
+  progress: number;
+  message?: string;
+  analysisId?: string;
+  summary?: Record<string, unknown>;
+  plan?: Omit<MusicEdit, 'version' | 'selected' | 'analysisId'>;
+  error?: string;
+};
 export type Clip = { src: string; id: string; at?: number; time?: [number] | [number, number]; disabled?: true;
   box?: { x: number; y: number; w?: number; h?: number; r?: number }; volume?: number; speed?: number;
   speedCurve?: { at: number; speed: number }[]; timeRemap?: ClipTimeRemap; overrides?: unknown[];
@@ -35,7 +71,9 @@ export type Clip = { src: string; id: string; at?: number; time?: [number] | [nu
   /** reserved for P1: independent left/right levels, in linear gain */
   channelVolume?: { left?: number; right?: number };
   /** reserved for P1: stereo balance or pan */
-  panner?: { balance?: number; mode?: 'balance' | 'pan' } };
+  panner?: { balance?: number; mode?: 'balance' | 'pan' };
+  /** an AI music edit: the analysis and the four cuts, and which of them this clip plays */
+  musicEdit?: MusicEdit };
 /** A caption track's `<track>` (SPEC §1 Captions): its WebVTT file on the film's time, its language and name. */
 export type TrackCaptions = { src: string; kind: 'captions' | 'subtitles'; srclang?: string; label?: string };
 export type Track = { clips: Clip[]; locked?: boolean; hidden?: boolean; muted?: boolean; attrs?: Record<string, string>; captions?: TrackCaptions };
@@ -165,6 +203,19 @@ export interface CutPreview {
 }
 /** A prompt the person keeps (studio/server/prompts.mjs): theirs, not a project's. */
 export interface PromptAsset { id: string; title?: string; content: string; tags: string[]; favorite: boolean; created: number; updated: number }
+
+/** Seed-VC v2 的状态（studio/server/seedvc.mjs 的 GET /api/seedvc/status）：它的目录、运行/就绪/加载中与原因。 */
+export interface SeedVcStatus {
+  folder: string;
+  configured: boolean;
+  running: boolean;
+  ready: boolean;
+  loading: boolean;
+  message: string;
+  port: number;
+  error?: string;
+  license: string;
+}
 
 /** Breeze TTS 2 的状态（studio/server/breeze.mjs 的 GET /api/breeze/status）：它的目录、运行/就绪/加载中、进度与原因。 */
 export interface BreezeStatus {
@@ -714,6 +765,14 @@ export const api = {
   breezeStart: () => call<BreezeStatus & { ok: true }>('breeze/start', { method: 'POST', json: {} }),
   /** 停掉 Studio 自己启动的那一个（别人启动的不动） */
   breezeStop: () => call<{ ok: true; stopped: boolean; status: BreezeStatus }>('breeze/stop', { method: 'POST', json: {} }),
+  /** Seed-VC v2（本机变声服务，server/seedvc.mjs）：它在哪、是否运行/就绪 */
+  seedvcStatus: () => call<SeedVcStatus>('seedvc/status'),
+  /** Seed-VC 的目录（换一台机器、换一个盘时用） */
+  seedvcSetFolder: (path: string) => call<SeedVcStatus>('seedvc/folder', { method: 'PUT', json: { path } }),
+  /** 启动它（服务没起就起，等模型加载） */
+  seedvcStart: () => call<SeedVcStatus & { ok: true }>('seedvc/start', { method: 'POST', json: {} }),
+  /** 停掉 Studio 自己启动的那一个（别人启动的不动） */
+  seedvcStop: () => call<{ ok: true; stopped: boolean; status: SeedVcStatus }>('seedvc/stop', { method: 'POST', json: {} }),
   /** IndexTTS 2（本机服务，server/indextts.mjs）：它在哪、是否运行/就绪 */
   indexttsStatus: () => call<IndexTtsStatus>('local-indextts/status'),
   /** 启动它（服务没起就起，等它回应，最多 180 秒） */
@@ -1021,6 +1080,17 @@ mossRuntimeCancel: () => call<MossRuntimeState>('local-image/runtime/cancel', { 
   separationTask: (taskId: string) => call<SeparationTask>(`separation/tasks/${encodeURIComponent(taskId)}`),
   /** 取消一次任务 */
   separationCancel: (taskId: string) => call<{ ok: true }>('separation/cancel', { method: 'POST', json: { taskId } }),
+  /* AI 音乐编辑器（studio/server/music-edit.mjs）：分析一次，按目标长度规划四版 */
+  /** 分析一首音频，结果留在服务端供改目标长度时复用；`vocal:false` 跳过 SCNet 人声能量 */
+  musicEditAnalyze: (body: { project: string; rel: string; vocal?: boolean }) =>
+    call<{ taskId: string }>('music-edit/analyze', { method: 'POST', json: body }),
+  /** 规划四版；有 `analysisId` 时不再重新分析；`vocal:false` 即使有缓存也不用人声风险；`exact:true` 用原曲尾音补足目标 */
+  musicEditPlan: (body: { project: string; rel: string; targetMs: number; vocal?: boolean; exact?: boolean } | { analysisId: string; targetMs: number; vocal?: boolean; exact?: boolean }) =>
+    call<{ taskId: string }>('music-edit/plan', { method: 'POST', json: body }),
+  /** 问一次任务：阶段、进度，done 时还有 summary 与四版 plan */
+  musicEditTask: (taskId: string) => call<MusicEditTask>(`music-edit/tasks/${encodeURIComponent(taskId)}`),
+  /** 取消一次音乐任务 */
+  musicEditCancel: (taskId: string) => call<{ ok: true }>('music-edit/cancel', { method: 'POST', json: { taskId } }),
   /* 声音转化（studio/server/voice-transform.mjs）：五种做法与它们要的数，一次任务与它的结果 */
   /** 面板要画的东西：五档位、各自的取值范围 */
   voiceTransformOptions: () => call<VoiceTransformOptions>('voice-transform/options'),
@@ -1031,9 +1101,13 @@ mossRuntimeCancel: () => call<MossRuntimeState>('local-image/runtime/cancel', { 
     project: string; rel: string; ability: string;
     /** 一次做多条：给的是好几段素材（工程里的相对路径）；给了它就不再看 rel。
         换音色时 `text` 是这一条自己的台词（人改了的那一份） */
-    targets?: { rel: string; text?: string }[];
+    targets?: { rel: string; text?: string; segment?: { in: number; len: number } }[];
     semitones?: number; targetDb?: number; denoiseDb?: number;
     text?: string; voiceId?: string; voiceSample?: string; emotion?: string; seed?: number;
+    /** 描述式音色：一句话（这个声音像谁）。没有参考音频，也不克隆。 */
+    instruction?: string;
+    /** Breeze TTS 2 里存好的音色（它的预设编号）。 */
+    presetId?: string;
   }) => call<{ taskId: string }>('voice-transform/start', { method: 'POST', json: body }),
   /** 问一次任务：阶段、进度，done 时还有结果 */
   voiceTransformTask: (taskId: string) => call<VoiceTransformTask>(`voice-transform/tasks/${encodeURIComponent(taskId)}`),

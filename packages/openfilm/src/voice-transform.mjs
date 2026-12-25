@@ -2,13 +2,19 @@
 /**
  * 声音转化（voice transform）：把一段声音处理成另一种声音。
  *
- * Five abilities, each one a different kind of work:
+ * Six abilities, each one a different kind of work:
  *
  *   isolate   把人声从伴奏里分出来（复用 AI 四轨分离，取 vocals 一轨；src/stem-separation.mjs）
  *   pitch     移音高，不改语速（ffmpeg rubberband：保时长、带共振峰修正）
  *   loudness  统一响度（**不生成文件**：算出发益写回片段的音量参数）
  *   denoise   稳态噪声底（ffmpeg afftdn）
  *   voice     换音色（文字 → IndexTTS 2 念出来 → 变速校时）
+ *   convert   变声（这一段话保留原来的表演，声音换成另一个人的：Seed-VC v2）
+ *
+ * **voice 与 convert 的分别**：voice 是「用新音色把这句话**再念一遍**」——所以要文字，念出来的
+ * 表演是引擎的；convert 是「**这段录音**变成另一个人的声音」——所以不要文字，原来的语气、节奏、
+ * 停顿都留着，只换音色。convert 只能对着一段真实人声样本做（一句描述做不到：变声要的是音色本身，
+ * 不是「像谁」的说法）。
  *
  * **Why loudness is different**: the other four make a new file; this one changes a number on the clip. The clip keeps
  * its own audio, only its volume is written. That is why the answer says `gainDb` and not a file.
@@ -32,11 +38,21 @@ import { makeWorkDir, cleanWorkDir, workRoot } from './audio-work.mjs';
 
 const run = promisify(execFile);
 
-/** The five abilities, in the order the panel shows them. */
-export const ABILITIES = Object.freeze(['isolate', 'pitch', 'loudness', 'denoise', 'voice']);
+/** The abilities, in the order the panel shows them. */
+export const ABILITIES = Object.freeze(['isolate', 'pitch', 'loudness', 'denoise', 'voice', 'convert']);
 
 /** The abilities that make a new file (loudness does not — it writes a number on the clip). */
-export const FILE_ABILITIES = Object.freeze(['isolate', 'pitch', 'denoise', 'voice']);
+export const FILE_ABILITIES = Object.freeze(['isolate', 'pitch', 'denoise', 'voice', 'convert']);
+
+/**
+ * 变声有多像目标音色：0 是「还是原来的人」，1 是「完全是那个人」。
+ *
+ * 这是 Seed-VC 的 similarity_cfg_rate（越高越像目标，越低越保留原声）。实测 0.7 是它自己的默认：
+ * 0.9 以上会有一点「塑料味」，0.5 以下目标音色几乎听不出来。
+ */
+export const STRENGTH_MIN = 0;
+export const STRENGTH_MAX = 1;
+export const STRENGTH_DEFAULT = 0.7;
 
 /**
  * How far a pitch shift may go, in semitones: one octave either way. Inside ±2 the measured accuracy is under 0.3%;
@@ -60,12 +76,58 @@ export const DEFAULT_TARGET_DB = -16;
 export const DENOISE_LEVELS = Object.freeze([6, 12, 20]);
 
 /**
+ * 台词最长多少字。台词是「要念的那几句话」，它有自己的上限（读回来的是字幕，不是配方）。
+ */
+export const TEXT_MAX = 5000;
+
+/**
+ * 音色描述最长多少字。描述是「这个声音像谁」的一句人话 —— VoiceLab 最多收 500 个字（它的指令上限），
+ * 这里给它自己留一点余量（语气指令还要往里加）。
+ */
+export const DESIGN_MAX = 400;
+
+/** VoiceLab 预设编号的样子：字母数字、点、横线、下划线，最多 80 个字。 */
+const PRESET_ID = /^[A-Za-z0-9_.-]{1,80}$/;
+
+/**
+ * 描述式音色的引导强度（VoiceLab 的 cfg_scale）：它让声音有多听描述的话。
+ *
+ * ★★ 2026-12-25 实测：这一档是「电话音」的开关。
+ *
+ * 引导越强，描述被执行得越过头。实测同一句台词、同一句描述，只改这一档：
+ *
+ * | cfg | 基频中位 | 基频 p90 | 超过 400 Hz 的帧 | 300 Hz 以下的能量 |
+ * |---|---|---|---|---|
+ * | 1.0 | 240 Hz | 410 Hz | 10.2% | 6.5% |
+ * | 2.0 | 240 Hz | 530 Hz | 17.7% | 1.9% |
+ * | 3.0 | 300 Hz | 540 Hz | 25.0% | 0.8% |
+ * | 4.0（旧默认） | 310 Hz | 660 Hz | **37.1%** | **0.05%** |
+ * | 6.0 | 330 Hz | 580 Hz | 32.3% | 0.4% |
+ *
+ * 4.0 这一档上，基频有一半的帧冲到 400 Hz 以上（最高冲到 660 Hz），人耳听上去就是
+ * 「隔着电话听」的那种尖细、发闷的调子（能量全挤在 300–3400 Hz 的电话频带里）。
+ * 降到 1.0 之后：基频回到 240 Hz、超过 400 Hz 的帧只剩 10.2%，而描述里的
+ * 性别/年龄/语速**照样分得开**（女声 240 Hz vs 男声 150 Hz vs 慢速 9.1 s vs 快速 6.1 s）。
+ *
+ * **1.0 也是 VoiceLab 自己的默认值**（`server/app.py` 的 `cfg_scale: float = Form(1.0)`）——
+ * 之前的 4.0 是 Studio 这一侧自己写死的，比引擎默认激进四倍。
+ *
+ * 范围与 VoiceLab 一致（1–8）。低频（1–2）稳，高频（5 以上）听感发飘。
+ */
+export const CFG_MIN = 1;
+export const CFG_MAX = 8;
+/** 描述式音色的默认引导强度：跟引擎自己的默认值一样（= 1）。 */
+export const CFG_DEFAULT = 1;
+
+/**
  * One ability's parameters. Each is read and checked here so the server never runs ffmpeg with a value it did not
  * mean: a wrong number here is a wrong sound, not an error.
  * @typedef {{
- *   ability: 'isolate' | 'pitch' | 'loudness' | 'denoise' | 'voice',
+ *   ability: 'isolate' | 'pitch' | 'loudness' | 'denoise' | 'voice' | 'convert',
  *   semitones?: number, targetDb?: number, denoiseDb?: number,
  *   voiceSample?: string, emotion?: string, seed?: number, text?: string,
+ *   voiceSource?: 'sample' | 'design' | 'preset', instruction?: string, presetId?: string,
+ *   cfgScale?: number, strength?: number,
  * }} VoiceTransformAsk
  */
 
@@ -108,13 +170,63 @@ export function readAsk(raw) {
     if (!text) {
       throw new LocalError('bad-request', '没有可念的文字。', '先转写这段话（让它有字幕），或者把台词写进文本框。');
     }
-    out.text = text.slice(0, 5000);
+    out.text = text.slice(0, TEXT_MAX);
+    /* 目标音色有三种：一个样本（克隆）、一句描述（设计）、一个 Breeze 预设。三选一，并且说清是哪一种。 */
     const sample = String(asked.voiceSample ?? '').trim();
-    if (!sample) throw new LocalError('bad-request', '没有选目标音色。', '从「我的音色」里选一个，或上传一段样本。');
-    out.voiceSample = sample;
-    if (typeof asked.emotion === 'string' && asked.emotion.trim()) out.emotion = asked.emotion.trim().slice(0, 200);
+    const instruction = String(asked.instruction ?? '').trim();
+    const preset = String(asked.presetId ?? '').trim().replace(/^preset:/, '');
+    if (sample) {
+      out.voiceSource = 'sample';
+      out.voiceSample = sample;
+    } else if (instruction) {
+      if (instruction.length > DESIGN_MAX) {
+        throw new LocalError('bad-request', '这段音色描述太长了。', `最多 ${DESIGN_MAX} 个字（VoiceLab 最多收 500）。`);
+      }
+      out.voiceSource = 'design';
+      out.instruction = instruction;
+    } else if (preset) {
+      if (!PRESET_ID.test(preset)) {
+        throw new LocalError('bad-request', '这个 Breeze 预设的编号不对。', '重新选一个预设。');
+      }
+      out.voiceSource = 'preset';
+      out.presetId = preset;
+    } else {
+      throw new LocalError('bad-request', '没有选目标音色。', '从「我的音色」里选一个，或写一句音色描述，或选一个 Breeze 预设。');
+    }
+    if (typeof asked.emotion === 'string' && asked.emotion.trim()) {
+      const tone = asked.emotion.trim().slice(0, 200);
+      /* 描述与语气最后合成 VoiceLab 的一条指令：它最多收 500 个字，超了它会自己拒（所以这里先说清） */
+      if (out.instruction && `${out.instruction} ${tone}`.length > 500) {
+        throw new LocalError('bad-request', '音色描述加语气指令太长了。', 'VoiceLab 最多收 500 个字；把描述或语气指令缩短一些。');
+      }
+      out.emotion = tone;
+    }
     const seed = Number(asked.seed);
     if (Number.isFinite(seed)) out.seed = Math.trunc(seed);
+    /* 描述式音色的引导强度：只在有描述/预设时才有意义（克隆与纯朗读由 VoiceLab 固定为 1）。
+       强度越高描述被执行得越过头，实测 4.0 会让声音变成「电话音」（见 CFG_DEFAULT 的注释）。 */
+    if (out.voiceSource === 'design' || out.voiceSource === 'preset') {
+      const cfg = Number(asked.cfgScale ?? CFG_DEFAULT);
+      if (!Number.isFinite(cfg) || cfg < CFG_MIN || cfg > CFG_MAX) {
+        throw new LocalError('bad-request', '音色描述的引导强度超出了范围。', `允许 ${CFG_MIN} 到 ${CFG_MAX}。`);
+      }
+      out.cfgScale = Math.round(cfg * 10) / 10;
+    }
+  }
+  if (out.ability === 'convert') {
+    /* 变声要一段真实的人声当目标：一句描述做不到（变声要的是音色本身，不是「像谁」的说法），
+       所以这一档只有样本这一种目标。 */
+    const sample = String(asked.voiceSample ?? '').trim();
+    if (!sample) {
+      throw new LocalError('bad-request', '没有选目标音色。', '变声要用一段真实的人声样本：从「我的音色」里选一个，或放一段干净的人声进来。');
+    }
+    out.voiceSource = 'sample';
+    out.voiceSample = sample;
+    const strength = Number(asked.strength ?? STRENGTH_DEFAULT);
+    if (!Number.isFinite(strength) || strength < STRENGTH_MIN || strength > STRENGTH_MAX) {
+      throw new LocalError('bad-request', '变声强度超出了范围。', `允许 ${STRENGTH_MIN} 到 ${STRENGTH_MAX}。`);
+    }
+    out.strength = Math.round(strength * 100) / 100;
   }
   return out;
 }
@@ -257,6 +369,22 @@ export function baseNameOf(rel) {
 }
 
 /**
+ * 这一条在源文件里的那一段（秒）：从哪开始、有多长。
+ *
+ * 做出来的声音要正好是这一段：换音色是把「这一段里说的话」重新念一遍，念出来的长度要对上这一段，
+ * 不然它落到时间轴上会与画面对不上（新建一条轨时也是：新轨放的是整段里的一小段，词会被切掉）。
+ * @param {unknown} raw
+ * @returns {{ in: number, len: number } | null}
+ */
+export function segmentOf(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const at = Number(/** @type {any} */ (raw).in);
+  const len = Number(/** @type {any} */ (raw).len);
+  if (!Number.isFinite(at) || !Number.isFinite(len) || len <= 0) return null;
+  return { in: Math.max(0, Math.round(at * 1000) / 1000), len: Math.round(len * 1000) / 1000 };
+}
+
+/**
  * Write the result of a transform that made a file: beside the project's other sound, where the film can reach it.
  * @param {string} project
  * @param {string} rel the source's relative path (the made file is named after it)
@@ -347,9 +475,14 @@ function stopped(signal) {
  * @typedef {{
  *   speak?: (asked: {
  *     text: string, sample: string, out: string, emotion?: string, seed?: number, signal: AbortSignal,
+ *     instruction?: string, presetId?: string, cfgScale?: number,
  *   }) => Promise<string>,
  *   text?: (target: { rel: string, source: string }) => Promise<string>,
- *   fit?: (spoken: string, out: string, original: string, signal: AbortSignal) => Promise<void>,
+ *   fit?: (spoken: string, out: string, want: number, signal: AbortSignal) => Promise<void>,
+ *   convert?: (asked: {
+ *     source: string, segment: { in: number, len: number } | null, target: string, out: string,
+ *     strength?: number, signal: AbortSignal,
+ *   }) => Promise<string>,
  * }} VoiceTransformDeps
  */
 
@@ -366,7 +499,7 @@ function stopped(signal) {
  * line for all of them would be one line spoken many times.
  * @param {{
  *   project: string, rel: string, source: string, ask: VoiceTransformAsk, deps?: VoiceTransformDeps,
- *   targets?: { rel?: unknown, source?: unknown, text?: unknown }[],
+ *   targets?: { rel?: unknown, source?: unknown, text?: unknown, segment?: unknown }[],
  * }} asked
  * @returns {string} the task id
  */
@@ -378,8 +511,10 @@ export function startVoiceTransform({ project, rel, source, ask, deps = {}, targ
       source: String(one?.source ?? ''),
       /* 这一条自己的台词（人改了的那份）：为空就往下找转写 */
       text: String(one?.text ?? '').trim(),
+      /* 这一条在源文件里的那一段：换音色要正好念这一段 */
+      segment: segmentOf(one?.segment),
     }))
-    : [{ rel: String(rel ?? ''), source: String(source ?? ''), text: '' }];
+    : [{ rel: String(rel ?? ''), source: String(source ?? ''), text: '', segment: null }];
   for (const one of list) {
     if (!one.source || !existsSync(one.source)) {
       throw new LocalError('bad-request', '没有找到要处理的音频。', '选工程里的一段音频再试。');
@@ -460,7 +595,7 @@ async function runVoiceTransform(task, { project, list, ask, deps, signal }) {
 /**
  * One clip's work: what it measures or makes, and what it answers.
  * @param {{
- *   project: string, one: { rel: string, source: string }, ask: VoiceTransformAsk, deps: VoiceTransformDeps,
+ *   project: string, one: { rel: string, source: string, segment?: { in: number, len: number } | null }, ask: VoiceTransformAsk, deps: VoiceTransformDeps,
  *   signal: AbortSignal, work: string, written: string[],
  *   report: (phase: string, pct: number, message: string) => void, index: number, many: boolean,
  * }} asked
@@ -502,7 +637,13 @@ async function runOneClip({ project, one, ask, deps, signal, work, written, repo
     const text = await saidWords(one, ask, deps, many);
     const made = await voiceSwap(work, source, out, text, ask, deps, signal, (phase, pct, message) => {
       report(phase, 0.25 + 0.65 * pct, message);
-    });
+    }, one.segment ?? null);
+    written.push(made);
+  } else if (ask.ability === 'convert') {
+    /* 变声不念字：这一段录音原样送进去，只换音色 */
+    const made = await voiceConvert(work, source, out, ask, deps, signal, (phase, pct, message) => {
+      report(phase, 0.25 + 0.65 * pct, message);
+    }, one.segment ?? null);
     written.push(made);
   } else {
     throw new LocalError('bad-request', '没有这个声音转化方式。', `可选：${ABILITIES.join('、')}。`);
@@ -600,24 +741,37 @@ async function isolateVocals(source, out, signal) {
  * @param {VoiceTransformDeps} deps
  * @param {AbortSignal} signal
  * @param {(phase: string, pct: number, message: string) => void} report
+ * @param {{ in: number, len: number } | null} segment 这一条在源文件里的那一段（秒）
  * @returns {Promise<string>} the file that was written
  */
-async function voiceSwap(work, source, out, text, ask, deps, signal, report) {
+async function voiceSwap(work, source, out, text, ask, deps, signal, report, segment) {
+  /* 目标是哪一种：样本（克隆）、一句描述（设计）、Breeze 预设。三种走不同的引擎入口。
+     从字段本身看（readAsk 也会写上这个标记，但这里不依赖它：调用方可能没走过 readAsk）。 */
+  const how = ask.voiceSample ? 'sample' : ask.instruction ? 'design' : ask.presetId ? 'preset' : 'sample';
   const sample = String(ask.voiceSample ?? '');
-  if (!existsSync(sample)) {
+  if (how === 'sample' && !existsSync(sample)) {
     throw new LocalError('bad-request', '目标音色的样本不在了。', '重新选一个音色，或重新上传样本。');
   }
   if (!deps.speak) {
-    throw new LocalError('runtime-missing', '这台电脑上还没有能说话的声音引擎。', '在 设置 → 服务 → 本机服务 里装好 IndexTTS 2，再试一次。');
+    if (how === 'sample') {
+      throw new LocalError('runtime-missing', '这台电脑上还没有能说话的声音引擎。', '在 设置 → 服务 → 本机服务 里装好 IndexTTS 2，再试一次。');
+    }
+    /* 描述式音色只有 Breeze TTS 2 会做：说清是缺它，不要笼统地说「没有引擎」 */
+    throw new LocalError('runtime-missing', '这台电脑上还没有 Breeze TTS 2，描述式音色做不了。', '在 设置 → 服务 → 本机服务 里装好并启动 Breeze TTS 2，再试一次。');
   }
   report('speak', 0.1, '正在用新音色念这段话…');
   const spoken = await deps.speak({
     text,
-    sample,
+    /* 只有样本那一路要样本；描述与预设靠的是「一句话」或 VoiceLab 里存好的音色 */
+    sample: how === 'sample' ? sample : '',
+    ...(ask.instruction ? { instruction: ask.instruction } : {}),
+    ...(ask.presetId ? { presetId: ask.presetId } : {}),
     /* 引擎把它写在这里：临时目录跟着这次任务走，任务结束就没有了（每条一个名字，批量时不打架） */
     out: join(work, `${basename(out, '.wav')}-spoken.wav`),
     ...(ask.emotion ? { emotion: ask.emotion } : {}),
     ...(ask.seed != null ? { seed: ask.seed } : {}),
+    /* 描述式音色的引导强度（见 CFG_DEFAULT）：不传就用引擎自己的默认 1.0 */
+    ...(ask.cfgScale != null ? { cfgScale: ask.cfgScale } : {}),
     signal,
   });
   stopped(signal);
@@ -625,9 +779,53 @@ async function voiceSwap(work, source, out, text, ask, deps, signal, report) {
     throw new LocalError('engine-failed', '语音引擎没有做出声音。', '看它的日志（设置 → 服务 → 本机服务），再试一次。');
   }
   report('fit', 0.7, '正在把时长对齐…');
+  /* 要多长：这一条在源文件里的那一段（没有它就给整段源文件） */
+  const want = segment && segment.len > 0 ? segment.len : durationOf(source);
   /* 对齐这一步也是外面给来的（`deps.fit`）：这样一次测试不必真的调 ffmpeg */
-  if (deps.fit) await deps.fit(spoken, out, source, signal);
-  else await fitLength(spoken, out, source, signal);
+  if (deps.fit) await deps.fit(spoken, out, want, signal);
+  else await fitLength(spoken, out, want, signal);
+  return out;
+}
+
+/**
+ * 变声：这一段录音原样保留（语气、节奏、停顿），只把音色换成目标样本那个人。
+ *
+ * 与「换音色」的不同：换音色是把文字**再念一遍**，出来的是引擎的表演；变声是把**这段录音**
+ * 送进 Seed-VC，出来的还是原来那个人在说话，只是换了嗓子。所以这一档不要文字：
+ * 写了也没用（它不会重新念）。
+ * @param {string} work the task's own scratch folder (the converted file goes there, and goes with it)
+ * @param {string} source
+ * @param {string} out
+ * @param {VoiceTransformAsk} ask
+ * @param {VoiceTransformDeps} deps
+ * @param {AbortSignal} signal
+ * @param {(phase: string, pct: number, message: string) => void} report
+ * @param {{ in: number, len: number } | null} segment 这一条在源文件里的那一段（秒）
+ * @returns {Promise<string>} the file that was written
+ */
+async function voiceConvert(work, source, out, ask, deps, signal, report, segment) {
+  const target = String(ask.voiceSample ?? '');
+  if (!target || !existsSync(target)) {
+    throw new LocalError('bad-request', '目标音色的样本不在了。', '重新选一个音色，或重新上传样本。');
+  }
+  if (!deps.convert) {
+    throw new LocalError('runtime-missing', '这台电脑上还没有 Seed-VC。', '在 设置 → 服务 → 本机服务 里装好 Seed-VC v2，再试一次。');
+  }
+  report('convert', 0.2, '正在把这个声音变成另一个人的声音…');
+  /* 剪片段与统一格式都在引擎那边做（deps.convert）：这里不碰 ffmpeg，
+     所以这一档的逻辑可以单独测。 */
+  const made = await deps.convert({
+    source,
+    segment: segment && segment.len > 0 ? { in: segment.in ?? 0, len: segment.len } : null,
+    target,
+    out,
+    ...(ask.strength != null ? { strength: ask.strength } : {}),
+    signal,
+  });
+  stopped(signal);
+  if (!made || !existsSync(out)) {
+    throw new LocalError('engine-failed', '变声没有做出声音。', '看 Seed-VC 的日志（设置 → 服务 → 本机服务），再试一次。');
+  }
   return out;
 }
 
@@ -654,11 +852,10 @@ export function tempoFactor(want, have) {
  * the clip would drift out of sync with the picture without this.
  * @param {string} spoken
  * @param {string} out
- * @param {string} original the clip it has to fit
+ * @param {number} want the length it has to be (seconds)
  * @param {AbortSignal} signal
  */
-async function fitLength(spoken, out, original, signal) {
-  const want = durationOf(original);
+async function fitLength(spoken, out, want, signal) {
   const have = durationOf(spoken);
   const factor = tempoFactor(want, have);
   if (factor === 1) {

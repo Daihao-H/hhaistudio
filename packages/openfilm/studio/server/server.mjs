@@ -66,6 +66,7 @@ import { freshProviders, providersRoute } from './providers/index.mjs';
 import { localModelsRoute } from './local-models.mjs';
 import { dubScriptRoute } from './dub-script.mjs';
 import { breezeRoute, dispose as disposeBreeze } from './breeze.mjs';
+import { seedvcRoute, dispose as disposeSeedvc } from './seedvc.mjs';
 import { indexttsRoute, dispose as disposeIndextts } from './indextts.mjs';
 import { aceMusicRoute, aceMusicHealth, releaseAceLease, dispose as disposeAceMusic } from './ace-music.mjs';
 import { setAceMusicProbe } from '../../src/local-engines.mjs';
@@ -81,6 +82,7 @@ import { shotsRoute } from './shots.mjs';
 import { voicesRoute } from './local-voices.mjs';
 import { sfxLibraryRoute, sfxLibraryStart } from './sfx-library.mjs';
 import { separationRoute } from './separation.mjs';
+import { musicEditRoute } from './music-edit.mjs';
 import { sfxVideoRoute } from './sfx-video.mjs';
 import { voiceTransformRoute } from './voice-transform.mjs';
 import { sendMedia as sendFile } from './media.mjs';
@@ -519,6 +521,8 @@ export async function startStudio({ port = 4748, key, openBrowser = systemBrowse
     if (parts[0] === 'local-models') return localModelsRoute(req, res, parts.slice(1));
     /* a song's four stems on this computer (separation.mjs; src/stem-separation.mjs) */
     if (parts[0] === 'separation') return separationRoute(req, res, parts.slice(1));
+    /* AI music editor: target length, four versions, placed on bar lines (music-edit.mjs; src/music-edit) */
+    if (parts[0] === 'music-edit') return musicEditRoute(req, res, parts.slice(1));
     /* a stretch of the timeline read as sound: Seed Audio 1.5 makes the effects for it (sfx-video.mjs) */
     if (parts[0] === 'sfx-video') return sfxVideoRoute(req, res, parts.slice(1));
     /* a voice turned into another: separated, leveled, denoised, shifted, or spoken in another voice
@@ -526,6 +530,8 @@ export async function startStudio({ port = 4748, key, openBrowser = systemBrowse
     if (parts[0] === 'voice-transform') return voiceTransformRoute(req, res, parts.slice(1));
     /* Breeze TTS 2's VoiceLab service beside Studio (breeze.mjs): its state, started and stopped, its voices */
     if (parts[0] === 'breeze') return breezeRoute(req, res, parts.slice(1));
+    /* Seed-VC v2's own service beside Studio (seedvc.mjs): its state, started and stopped, its folder */
+    if (parts[0] === 'seedvc') return seedvcRoute(req, res, parts.slice(1));
     /* IndexTTS 2's own service beside Studio (indextts.mjs): its state, started and stopped, its folder */
     if (parts[0] === 'local-indextts') return indexttsRoute(req, res, parts.slice(1));
     /* ACE Music V1 Flash's service beside Studio (ace-music.mjs): its state, started and stopped, its folder */
@@ -1623,6 +1629,8 @@ export async function startStudio({ port = 4748, key, openBrowser = systemBrowse
     autoVersions.stop();
     /* VoiceLab, if this Studio started it: its model holds 10–17 GB, so it goes with Studio */
     disposeBreeze();
+    /* Seed-VC v2, if this Studio started it: its model holds VRAM too, so it goes with Studio */
+    disposeSeedvc();
     /* IndexTTS 2, if this Studio started it: its model holds VRAM too, so it goes with Studio */
     disposeIndextts();
     /* ACE Music V1 Flash, if this Studio started it: its service holds VRAM too, so it goes with Studio */

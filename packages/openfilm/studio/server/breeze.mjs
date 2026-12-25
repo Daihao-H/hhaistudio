@@ -513,15 +513,23 @@ function readable(said) {
  * Speech from Breeze TTS 2: the words, in a voice design or a clone, as the WAV it answers with.
  *
  * `mode` is left to VoiceLab's own reading of the fields (auto): reference audio means clone, an instruction means
- * direction, both mean direction; `cfg_scale` (1–8, 4 by default) only matters where there is an instruction —
+ * direction, both mean direction; `cfg_scale` (1–8, **1 by default**) only matters where there is an instruction —
  * VoiceLab refuses 4 for plain reading and cloning, so it is 1.0 there.
+ *
+ * ★★ Why 1 and not 4 (measured 2026-12-25): `cfg_scale` is how strongly the instruction is obeyed.
+ * At 4 the voice obeys so hard that the pitch runs away — on the same words and the same description,
+ * 37% of the frames ended up above 400 Hz (up to 660) and everything under 300 Hz vanished, which is
+ * exactly the narrow 300–3400 Hz "telephone" band. At 1 the pitch stays put (only 10% of frames above
+ * 400 Hz) while the description still lands (female 240 Hz vs male 150 Hz, slow 9.1 s vs fast 6.1 s).
+ * **1 is also VoiceLab's own default** (`cfg_scale: float = Form(1.0)`), so this follows the engine
+ * rather than second-guessing it.
  * @param {Speech} asked
  * @returns {Promise<{ bytes: Buffer, duration: number | null }>}
  */
-export async function breezeSpeech({ text, instruction = '', presetId = '', refAudio = '', refText = '', cfgScale = 4, seed, port = breezePort(), out = '', signal, timeoutMs = 300_000 }) {
+export async function breezeSpeech({ text, instruction = '', presetId = '', refAudio = '', refText = '', cfgScale = 1, seed, port = breezePort(), out = '', signal, timeoutMs = 300_000 }) {
   const hasRef = Boolean(refAudio || presetId);
   const mode = hasRef ? (instruction ? 'direction' : 'clone') : (instruction ? 'design' : 'tts');
-  const cfg = instruction ? Math.min(8, Math.max(1, Number.isFinite(Number(cfgScale)) ? Number(cfgScale) : 4)) : 1;
+  const cfg = instruction ? Math.min(8, Math.max(1, Number.isFinite(Number(cfgScale)) ? Number(cfgScale) : 1)) : 1;
   const form = new FormData();
   form.set('mode', mode);
   form.set('text', text);

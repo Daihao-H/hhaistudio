@@ -26,6 +26,7 @@ const categories: Readonly<Record<string, InspectorTab>> = {
    * of the two alone changes nothing.
    */
   sound: 'sound',
+  'music-edit': 'sound',
   advanced: 'advanced',
   source: 'advanced',
   'page-changes': 'advanced',

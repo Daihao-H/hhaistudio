@@ -10,12 +10,12 @@ import * as React from 'react';
 import { afterPaintIdle } from '@/lib/after-paint-idle';
 import { loadCanvas } from './canvas/load';
 import { CanvasLoading } from './canvas/CanvasLoading';
-import { Activity, ArrowLeft, AudioLines, BookmarkPlus, ClipboardCopy, ClipboardPaste, Columns2, FolderOpen, Layers, LayoutGrid, MessageSquarePlus, MonitorDown, MonitorUp, Search, Settings2, Sparkles, TriangleAlert, Upload, Waves } from 'lucide-react';
+import { Activity, ArrowLeft, AudioLines, BookmarkPlus, ClipboardCopy, ClipboardPaste, Columns2, FolderOpen, Layers, LayoutGrid, MessageSquarePlus, MonitorDown, MonitorUp, Music2, ScanLine, Scissors, Search, Settings2, Sparkles, TriangleAlert, Upload, Waves } from 'lucide-react';
 import { applyOps } from '../../../server/ops.mjs';
 import { readMotion, withPreset } from '../../../../src/clip-motion.mjs';
 import { PARTS, compoundFolder, compoundOf, dissolvedOf, srcInto, srcOutOf } from '../../../server/compound.mjs';
 import type { FilmValue } from '../../../server/ops.mjs';
-import { api, ApiError, PREFS_EVENT, projectEvents, type Clip, type ClipTimeRemap, type Film, type Listing, type Op, type ProjectFilm, type ProjectSettings, type SavedGroupClip, type SeparationStem, type VoiceTransformResult } from '@/api';
+import { api, ApiError, PREFS_EVENT, projectEvents, type Clip, type ClipTimeRemap, type Film, type Listing, type MusicEdit, type Op, type ProjectFilm, type ProjectSettings, type SavedGroupClip, type SeparationStem, type VoiceTransformResult } from '@/api';
 import { useLanguage, useT } from '@/i18n';
 import { useFilm, type OutsideStep, type Step } from '@/editor/use-film';
 import { Player } from '@/editor/player';
@@ -185,7 +185,9 @@ import { Timeline, timelineFitHeight, type TimelineCommands, type TimelineHistor
 import { SmartCutPanel, type SmartCutClip } from './ai/SmartCutPanel';
 import { useEditorTools, type MusicWorkbenchAsk, type VideoCutoutAsk } from './use-editor-tools';
 import { SeparateDialog, type SeparationTarget } from './separation/SeparateDialog';
-import { VoiceTransformDialog, type VoiceTransformTarget } from './voice-transform/VoiceTransformDialog';
+import { VoiceTransformDialog, type VoiceTransformPlacement, type VoiceTransformTarget } from './voice-transform/VoiceTransformDialog';
+import { MusicEditPanel } from './MusicEditPanel';
+import { newTrackInserts, replaceEdits as replaceVoiceEdits, type VoicePlaceEdit } from '@/lib/voice-transform-place';
 import { withDeclarations } from '@/lib/clip-look';
 import { AudioMeters, METERS_W } from './AudioMeters';
 import { trackFlagStep, type SessionTimeline } from './OperationHistory';
@@ -5110,6 +5112,10 @@ function ProjectEditor({ projectId, onProject, onLeave }: {
   ];
   /* AI 音频分离（studio/server/separation.mjs）：右键一个音频 clip，问它要分哪几轨、用哪个模型 */
   const [separationAsk, setSeparationAsk] = React.useState<SeparationTarget | null>(null);
+  /** A right-click asked for the music editor: `loc` keeps it for that clip, `n` tells two clicks apart. */
+  const [musicEditAsk, setMusicEditAsk] = React.useState<{ loc: string; mode: 'open' | 'beats' | 'live'; n: number; targetMs?: number } | null>(null);
+  /** The clips whose right edge is Live Trim (kept by location, so an undo or a reselect keeps the switch). */
+  const [musicEditLive, setMusicEditLive] = React.useState<ReadonlySet<string>>(() => new Set());
   /**
    * 分好的几轨落到时间轴上：先刷新素材列表（新的 wav 才会出现在媒体里，drop 时也认得出它们），再在原 clip 下面
    * 各建一条声音轨，起始时间与长度对齐原 clip（截过的 clip 从同一个入点开始）；原 clip 不动，这一批一次撤销。
@@ -5154,6 +5160,126 @@ function ProjectEditor({ projectId, onProject, onLeave }: {
       }),
     };
   };
+  /* AI 音乐编辑器（studio/server/music-edit.mjs）：右键一首音乐，面板在 Inspector → 声音里 */
+  const openMusicEditor = React.useCallback((block: TimelineBlock, mode: 'open' | 'beats' | 'live') => {
+    if (!block.loc) return;
+    setSelectedKeys([block.clipId ?? block.id]);
+    setStageElement(null);
+    setInspectorContent('selection');
+    setInspectorOpen(true);
+    if (mode === 'live') setMusicEditLive((prev) => new Set(prev).add(block.loc!));
+    setMusicEditAsk({ loc: block.loc, mode, n: Date.now() });
+    /* A sound that came out of a video opens on its properties (its inspector kind is the film's); ask for the
+       section itself so the panel's own tab is chosen as well as unfolded. */
+    setTimeout(() => openSection('music-edit'), 0);
+    setTimeout(() => {
+      document.querySelector('[data-film-inspector] [data-section="music-edit"]')?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    }, 80);
+  }, []);
+  const musicEditorEntry = (block: TimelineBlock): ContextMenuEntry => {
+    const why = !block.clipId || !block.src || !block.loc ? t('musicEdit.noSource') : null;
+    if (why) return { id: 'ai-music-editor', label: t('musicEdit.menu'), icon: <Music2 size={14} />, disabled: true, hint: why };
+    /* A video's sound belongs to the picture until it is detached; do that first (the same edit the ⇧⌃S menu makes),
+       then open the editor on the sound clip it creates. */
+    if (block.kind === 'video') {
+      if (block.silent || block.ownAudio === false) {
+        return { id: 'ai-music-editor', label: t('musicEdit.menu'), icon: <Music2 size={14} />, disabled: true, hint: t('musicEdit.noAudio') };
+      }
+      return {
+        id: 'ai-music-editor', label: t('musicEdit.menu'), icon: <Music2 size={14} />,
+        hint: t('musicEdit.extractFirst'),
+        onSelect: () => {
+          void detachAudio([block]).then((failed) => {
+            if (failed) { toast.showError(failed); return; }
+            const open = (tries: number): void => {
+              const sound = blocksRef.current.find((b) => b.clipId !== block.clipId
+                && b.src === block.src
+                && Math.abs(b.startMs - block.startMs) < 2
+                && b.kind !== 'video');
+              if (sound) { openMusicEditor(sound, 'open'); return; }
+              if (tries > 0) setTimeout(() => open(tries - 1), 60);
+            };
+            open(50);
+          });
+        },
+      };
+    }
+    return {
+      id: 'ai-music-editor', label: t('musicEdit.menu'), icon: <Music2 size={14} />,
+      onSelect: () => openMusicEditor(block, 'open'),
+    };
+  };
+  const musicBeatsEntry = (block: TimelineBlock): ContextMenuEntry => {
+    const why = block.kind === 'video' ? t('musicEdit.extractFirst')
+      : !block.src || !block.loc ? t('musicEdit.noSource') : null;
+    return {
+      id: 'ai-music-beats', label: t('musicEdit.detect'), icon: <ScanLine size={14} />,
+      ...(why ? { disabled: true, hint: why } : { onSelect: () => openMusicEditor(block, 'beats') }),
+    };
+  };
+  const musicLiveEntry = (block: TimelineBlock): ContextMenuEntry => {
+    const why = block.kind === 'video' ? t('musicEdit.extractFirst')
+      : !block.src || !block.loc ? t('musicEdit.noSource') : null;
+    return {
+      id: 'ai-music-live', label: t('musicEdit.liveTrim'), icon: <Sparkles size={14} />,
+      ...(why ? { disabled: true, hint: why } : { onSelect: () => openMusicEditor(block, 'live') }),
+    };
+  };
+  /**
+   * 把一版 AI 音乐剪辑拆回成一段段独立素材（达芬奇的 Decompose）：每个 segment 一条 clip，去掉 `musicEdit`，
+   * 一次撤销；接缝处仍按 plan 的 from/to 保留，30 ms 的重叠由时间线自己画成交叉。
+   */
+  const decomposeMusic = React.useCallback(async (block: TimelineBlock): Promise<string | null> => {
+    const at = block.loc ? parseFilmDocLoc(block.loc) : null;
+    const clip = block.loc ? fxClipOf(block.loc) : null;
+    const music = block.musicEdit ?? (clip?.musicEdit as MusicEdit | undefined);
+    const src = typeof clip?.src === 'string' ? clip.src : block.src;
+    if (!at || !clip || !music || !src) return t('musicEdit.noSource');
+    const version = music.versions[music.selected];
+    if (!version?.segments.length) return t('musicEdit.noSource');
+    const id = String(clip.id ?? '');
+    if (!id) return t('musicEdit.noSource');
+    const before = new Set(blocksRef.current.flatMap((b) => (b.clipId ? [b.clipId] : [])));
+    const ops: Op[] = [{ op: 'remove', clip: id }];
+    const originalFade = Array.isArray(clip.fade) ? clip.fade as readonly number[] : null;
+    const tailFade = version.tail.kind === 'fade' ? Math.max(0, (version.tail.fadeOutMs ?? 0) / 1000) : 0;
+    for (const [i, s] of version.segments.entries()) {
+      const last = i === version.segments.length - 1;
+      /* Each seam gets a short fade on both sides (the expanded clip listens to a real 30 ms overlap; separate clips
+         cannot overlap on one track). The first keeps the clip's own fade in, the last the tail or its fade out. */
+      const fadeIn = i === 0 ? Number(originalFade?.[0] ?? 0) : 0.015;
+      const fadeOut = last ? Math.max(tailFade, Number(originalFade?.[1] ?? 0)) : 0.015;
+      ops.push({
+        op: 'insert',
+        clip: {
+          src,
+          id: `${id}~m${i}`,
+          at: Math.round(block.startMs + s.atMs) / 1000,
+          time: [s.fromMs / 1000, s.toMs / 1000],
+          ...(fadeIn > 0 || fadeOut > 0 ? { overrides: [{ fade: [Math.min(fadeIn, (s.toMs - s.fromMs) / 2000), Math.min(fadeOut, (s.toMs - s.fromMs) / 2000)] }] } : {}),
+          ...(typeof clip.volume === 'number' ? { volume: clip.volume } : {}),
+          ...(Array.isArray(clip.audioFx) ? { audioFx: clip.audioFx as NonNullable<TimelineBlock['audioFx']> } : {}),
+          ...(clip.duck === true ? { duck: true } : {}),
+        },
+        track: at.track,
+      });
+    }
+    const why = await guardedEditOps(ops, 'history.stepMusicDecompose');
+    if (!why) {
+      pickNewClip(before);
+      toast.show(t('musicEdit.decomposed'));
+    }
+    return why;
+  }, [fxClipOf, guardedEditOps, pickNewClip, toast, t]);
+  const musicDecomposeEntry = (block: TimelineBlock): ContextMenuEntry | null => {
+    const edited = block.musicEdit ?? (block.loc ? fxClipOf(block.loc)?.musicEdit : null);
+    if (!edited) return null;
+    return {
+      id: 'ai-music-decompose', label: t('musicEdit.decompose'), icon: <Scissors size={14} />,
+      disabled: !block.loc || !block.clipId,
+      ...(!block.loc || !block.clipId ? { hint: t('musicEdit.noSource') } : { onSelect: () => { void decomposeMusic(block); } }),
+    };
+  };
   /* 声音转化（studio/server/voice-transform.mjs）：右键一个音频 clip，把它变成另一种声音 */
   const [voiceAsk, setVoiceAsk] = React.useState<VoiceTransformTarget[] | null>(null);
   /**
@@ -5161,7 +5287,7 @@ function ProjectEditor({ projectId, onProject, onLeave }: {
    *   做出了文件 → 各自原 clip 下面的一条新轨（跟分离一样：原片段不动，这一批一次撤销）
    *   量出了增益 → 写回各自原 clip 自己的音量（统一响度不生成文件，它改的是那个数）
    */
-  const placeVoiceResults = React.useCallback(async (asks: readonly VoiceTransformTarget[], results: readonly VoiceTransformResult[]): Promise<string | null> => {
+  const placeVoiceResults = React.useCallback(async (asks: readonly VoiceTransformTarget[], results: readonly VoiceTransformResult[], placement: VoiceTransformPlacement): Promise<string | null> => {
     const pairs = asks
       .map((ask, i) => ({ ask, result: results[i] }))
       .filter((one): one is { ask: VoiceTransformTarget; result: VoiceTransformResult } => Boolean(one.result));
@@ -5202,35 +5328,31 @@ function ProjectEditor({ projectId, onProject, onLeave }: {
       }
       edits.push({ clip: one.ask.clipId, prop: wanted.prop, value: wanted.value });
     }
-    /* 做出了文件：各自原 clip 下面的一条新轨（一条结果一条轨） */
+    /* 做出了文件：各自原 clip 下面的一条新轨（一条结果一条轨），或者原地替换 */
     const files = pairs.filter((one) => one.result.kind === 'file');
     if (files.length) await api.files(projectId).then(setRawListing, () => {});
     if (files.length) setFilesTick((n) => n + 1);
     const before = new Set(blocksRef.current.flatMap((b) => (b.clipId ? [b.clipId] : [])));
-    /* 按轨道从前往后排：插入一条新轨会让它后面的轨道往后挪，这个次序算出来的下标才落在对的地方 */
-    const ordered = [...files].sort((a, b) => a.ask.track - b.ask.track || a.ask.startMs - b.ask.startMs);
-    const inserted: number[] = [];
-    const onTrack = new Map<number, number>();
-    const tracks: Op[] = ordered.map((one): Op => {
+    /* 替换原片段（达芬奇那样）：不动轨道，只换它自己的源文件 */
+    const replacing = placement.where === 'replace';
+    /* 落位怎么算：lib/voice-transform-place.ts（纯算术，有单测钉着） */
+    const filePairs = files.map((one) => {
       const file = one.result as Extract<VoiceTransformResult, { kind: 'file' }>;
-      const k = onTrack.get(one.ask.track) ?? 0;
-      onTrack.set(one.ask.track, k + 1);
-      /* 原轨道现在的下标：前面插过的轨把它往后推了 */
-      let current = one.ask.track;
-      for (const at of inserted) if (at <= current) current += 1;
-      const index = current + 1 + k;
-      inserted.push(index);
-      const at = Math.max(0, Math.round(one.ask.startMs)) / 1000;
-      const inSec = Math.max(0, Math.round(one.ask.inMs ?? 0)) / 1000;
-      const lenSec = Math.max(0.04, (one.ask.endMs - one.ask.startMs) / 1000);
-      const end = file.duration > 0 ? Math.min(inSec + lenSec, file.duration) : inSec + lenSec;
-      const time: [number, number] = [Math.round(inSec * 1000) / 1000, Math.round(end * 1000) / 1000];
       return {
-        op: 'insert',
-        clip: { src: file.rel, at, ...(time[1] > time[0] ? { time } : {}) },
-        track: { insert: index },
+        target: {
+          clipId: one.ask.clipId,
+          track: one.ask.track,
+          startMs: one.ask.startMs,
+          endMs: one.ask.endMs,
+          ...(one.ask.inMs != null ? { inMs: one.ask.inMs } : {}),
+          ...(one.ask.segment ? { segment: one.ask.segment } : {}),
+        },
+        file: { rel: file.rel, duration: file.duration },
       };
     });
+    const tracks: Op[] = replacing ? [] : newTrackInserts(filePairs, placement.ability);
+    /* 原地替换：换掉原片段自己的源文件（一步撤销，原文件留在工程里，退回去就有） */
+    const replaceEdits: VoicePlaceEdit[] = replacing ? replaceVoiceEdits(filePairs, placement.ability) : [];
     const noVolume = (n: number): string => (n === 1
       ? t('voiceTransform.noVolume')
       : t('voiceTransform.noVolumeMany').replace('{n}', String(n)));
@@ -5238,14 +5360,19 @@ function ProjectEditor({ projectId, onProject, onLeave }: {
     const atMax = (): string => t('voiceTransform.gainAtMax')
       .replace('{n}', String(capped))
       .replace('{db}', Math.abs(shortfallDb ?? 0).toFixed(1));
-    if (!edits.length && !tracks.length) {
+    if (!edits.length && !tracks.length && !replaceEdits.length) {
       /* 已经就在目标上：不是错，是没什么可改 —— 提示一句就好，不要当成失败弹红字 */
       if (already) { toast.show(t('voiceTransform.gainAlready')); return null; }
       if (capped) { toast.show(atMax()); return null; }
       return noVolume(skipped || pairs.length);
     }
-    /* 这一批一次撤销：写回音量的与插新轨的放在同一次编辑里 */
-    const ops = [...(edits.length ? [{ op: 'props', edits }] as Op[] : []), ...tracks];
+    /* 这一批一次撤销：写回音量的、插新轨的、替换原片段的，放在同一次编辑里 */
+    const ops: Op[] = [
+      ...(edits.length ? [{ op: 'props', edits }] as Op[] : []),
+      ...(replacing
+        ? (replaceEdits.length ? [{ op: 'props', edits: replaceEdits }] as Op[] : [])
+        : tracks),
+    ];
     const why = await guardedEditOps(ops, 'history.stepVoiceTransform');
     if (!why) {
       if (edits.length) {
@@ -5260,6 +5387,12 @@ function ProjectEditor({ projectId, onProject, onLeave }: {
         toast.show(tracks.length === 1
           ? t('voiceTransform.placed')
           : t('voiceTransform.placedMany').replace('{n}', String(tracks.length)));
+      }
+      if (replaceEdits.length) {
+        /* 数的是片段，不是字段（一个片段要改好几个字段） */
+        toast.show(filePairs.length === 1
+          ? t('voiceTransform.replaced')
+          : t('voiceTransform.replacedMany').replace('{n}', String(filePairs.length)));
       }
     }
     if (capped) toast.show(atMax());
@@ -5281,16 +5414,23 @@ function ProjectEditor({ projectId, onProject, onLeave }: {
     return t('voiceTransform.noSourceOf').replace('{name}', name);
   };
   /** 它要做的那一条：落轨与写回音量都要它的位置 */
-  const voiceTarget = (block: TimelineBlock): VoiceTransformTarget => ({
-    rel: block.src ?? '',
-    title: block.title,
-    clipId: block.clipId!,
-    track: block.loc ? parseFilmDocLoc(block.loc)?.track ?? 0 : 0,
-    startMs: block.startMs,
-    endMs: block.endMs,
-    ...(block.inMs != null ? { inMs: block.inMs } : {}),
-    ...(block.words ? { words: block.words } : {}),
-  });
+  const voiceTarget = (block: TimelineBlock): VoiceTransformTarget => {
+    /* 它在源文件里的那一段（秒）：换音色要正好念这一段（变速的片段，源文件里那一段更长：
+       屏幕上 3 秒、速度 0.8，源文件里是 3.75 秒） */
+    /* 那一段有多长：屏幕上有多长（秒）。做出来的声音正好这么长，落到时间轴上不用再对。 */
+    const visible = Math.max(0, (block.endMs - block.startMs) / 1000);
+    return {
+      rel: block.src ?? '',
+      title: block.title,
+      clipId: block.clipId!,
+      track: block.loc ? parseFilmDocLoc(block.loc)?.track ?? 0 : 0,
+      startMs: block.startMs,
+      endMs: block.endMs,
+      ...(block.inMs != null ? { inMs: block.inMs } : {}),
+      ...(block.words ? { words: block.words } : {}),
+      segment: { in: Math.max(0, Math.round(block.inMs ?? 0) / 1000), len: visible },
+    };
+  };
   /** 声音转化的入口：一条或多条声音 clip（文件得在工程里，服务端才读得到） */
   const voiceTransformEntry = (sounds: readonly TimelineBlock[]): ContextMenuEntry => {
     const bad = sounds.find((one) => !voiceOk(one));
@@ -5312,11 +5452,53 @@ function ProjectEditor({ projectId, onProject, onLeave }: {
     }
     const sound = clicked && SOUND_KINDS.has(clicked.kind) ? clicked
       : blocks.length === 1 && SOUND_KINDS.has(blocks[0]!.kind) ? blocks[0]! : null;
+    const video = clicked?.kind === 'video' ? clicked : null;
     /* 声音转化的批量：右键的那条，加上一起选中的其他声音 */
     const sounds = sound ? [...new Set([sound, ...blocks.filter((b) => SOUND_KINDS.has(b.kind))])] : [];
+    const music = sound
+      ? [musicEditorEntry(sound), musicBeatsEntry(sound), musicLiveEntry(sound), musicDecomposeEntry(sound)].filter((one): one is ContextMenuEntry => one != null)
+      : video ? [musicEditorEntry(video)] : [];
     const separate = sound ? [separationEntry(sound), voiceTransformEntry(sounds)] : [];
-    return menuGroups(lead, menuGroups(extra, menuGroups(menuGroups(menuGroups(saveEntry(blocks), tools.menuExtra(blocks)), attrsEntries(blocks)), separate)));
-  }, [t, keyHint, tools.menuExtra, copiedAttrs, copyAttrs, askPasteAttrs, saveBlocks, enterCompound, knownMedia]); // eslint-disable-line react-hooks/exhaustive-deps
+    return menuGroups(lead, menuGroups(extra, menuGroups(menuGroups(menuGroups(saveEntry(blocks), tools.menuExtra(blocks)), attrsEntries(blocks)), menuGroups(music, separate))));
+  }, [t, keyHint, tools.menuExtra, copiedAttrs, copyAttrs, askPasteAttrs, saveBlocks, enterCompound, knownMedia, openMusicEditor, musicEditorEntry, musicBeatsEntry, musicLiveEntry, musicDecomposeEntry]); // eslint-disable-line react-hooks/exhaustive-deps
+  /** The AI music panel: it needs the project path, the clip's file, and the editor's own playback. */
+  const musicEditSection = React.useCallback((block: TimelineBlock, clip: Readonly<Record<string, unknown>>, commit: (edits: ClipEdit[]) => Promise<string | null>) => {
+    const project = loaded?.project?.path;
+    if (!project || !block.loc || !block.src) return null;
+    const music = clip.musicEdit as MusicEdit | undefined;
+    return (
+      <MusicEditPanel
+        project={project}
+        rel={block.src}
+        block={block}
+        musicEdit={music ?? block.musicEdit ?? null}
+        commit={commit}
+        onSeek={seek}
+        onAudition={(one, lengthMs) => playRange({ startMs: one.startMs, endMs: Math.max(one.startMs + 1, one.startMs + lengthMs) })}
+        ask={musicEditAsk && musicEditAsk.loc === block.loc ? musicEditAsk : null}
+        onAsked={() => setMusicEditAsk(null)}
+        liveTrimOn={Boolean(block.loc && musicEditLive.has(block.loc))}
+        onLiveTrimChange={(on) => {
+          if (!block.loc) return;
+          setMusicEditLive((prev) => {
+            const next = new Set(prev);
+            if (on) next.add(block.loc!); else next.delete(block.loc!);
+            return next;
+          });
+        }}
+      />
+    );
+  }, [loaded?.project?.path, seek, playRange, musicEditAsk, musicEditLive]);
+  const liveTrimOf = React.useCallback((block: TimelineBlock): boolean => Boolean(block.loc && musicEditLive.has(block.loc)), [musicEditLive]);
+  const liveTrimTo = React.useCallback((block: TimelineBlock, targetMs: number): void => {
+    if (!block.loc) return;
+    setMusicEditLive((prev) => new Set(prev).add(block.loc!));
+    setSelectedKeys([block.clipId ?? block.id]);
+    setStageElement(null);
+    setInspectorContent('selection');
+    setInspectorOpen(true);
+    setMusicEditAsk({ loc: block.loc, mode: 'live', n: Date.now(), targetMs });
+  }, []);
 
   const trackMenuExtra = React.useCallback((track: TimelineTrack) => {
     const docIndex = track.docIndex;
@@ -7374,6 +7556,7 @@ function ProjectEditor({ projectId, onProject, onLeave }: {
                       replaceEntries={tools.replaceEntries}
                       templateSection={templateSection}
                       motionSection={motionSection}
+                      musicEditSection={musicEditSection}
                       paramKeyframes={paramKeyframes}
                       clipLookOf={clipLookOf}
                       onPreviewLook={previewLook}
@@ -7459,6 +7642,8 @@ function ProjectEditor({ projectId, onProject, onLeave }: {
                   ) : null}
                   <Timeline
                     blockMenuExtra={timelineMenuExtra}
+                    liveTrimOf={liveTrimOf}
+                    onLiveTrim={liveTrimTo}
                     /* 录屏的镜头跟随要按片段的绘制尺寸换算平移（stage 就是默认铺满的尺寸） */
                     stage={film.film?.stage ? { w: film.film.stage.w, h: film.film.stage.h } : null}
                     {...(structureLocked ? {} : { onDropEffect: dropEffectOnClip })}
@@ -7743,7 +7928,7 @@ function ProjectEditor({ projectId, onProject, onLeave }: {
       {voiceAsk && loaded?.project?.path ? (
         <VoiceTransformDialog project={loaded.project.path} folder={loaded.folder} targets={voiceAsk}
           onClose={() => setVoiceAsk(null)}
-          onDone={(made) => (voiceAsk ? placeVoiceResults(voiceAsk, made) : Promise.resolve(null))} />
+          onDone={(made, placement) => (voiceAsk ? placeVoiceResults(voiceAsk, made, placement) : Promise.resolve(null))} />
       ) : null}
       {mixOpen && !audioDetached ? (
         <React.Suspense fallback={null}>

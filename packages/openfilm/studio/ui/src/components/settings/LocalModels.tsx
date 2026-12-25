@@ -13,7 +13,7 @@
 import React from 'react';
 import { ArrowLeft, AudioWaveform, Captions, ChevronRight, Clapperboard, Cpu, ExternalLink, Image as ImageIcon, Mic, Music, RefreshCw, Scissors, Users } from 'lucide-react';
 import { useT } from '@/i18n';
-import { api, type AceMusicStatus, type BreezeStatus, type EngineScanKind, type EngineScanResult, type IndexTtsStatus, type MossDep, type MossDepsJob, type MossDepsState, type MossDownloadJob, type MossRuntimeState, type MossStatus, type TelaStatus } from '@/api';
+import { api, type AceMusicStatus, type BreezeStatus, type EngineScanKind, type EngineScanResult, type IndexTtsStatus, type MossDep, type MossDepsJob, type MossDepsState, type MossDownloadJob, type MossRuntimeState, type MossStatus, type SeedVcStatus, type TelaStatus } from '@/api';
 import { FOLDER_KINDS, LOCAL_KINDS, sizeText, useLocalModelFolders, type FolderActionResult, type FolderKind, type LocalKind, type LocalModel, type LocalModelsHook } from '@/lib/local-models';
 import { useProviders } from '@/lib/providers';
 import { safeExternalUrl } from '@/lib/upstream-links';
@@ -156,6 +156,92 @@ function BreezeRow() {
         </SettingsButton>
         <SettingsButton onClick={() => void stop()} disabled={busy !== null || !status?.running}>{t('settings.local.breeze.stop')}</SettingsButton>
         <SettingsButton variant="quiet" onClick={() => void read()} disabled={busy !== null}>{t('settings.local.breeze.redetect')}</SettingsButton>
+      </div>
+    </div>
+  );
+}
+
+
+/**
+ * Seed-VC v2 是本机上的变声服务（studio/server/seedvc.mjs），和 Breeze 一样不是可下载的权重：
+ * 状态、目录、端口与启动/停止都在这一行；目录可以在这里指定。
+ */
+function SeedVcRow() {
+  const t = useT();
+  const [status, setStatus] = React.useState<SeedVcStatus | null>(null);
+  const [problem, setProblem] = React.useState<string | null>(null);
+  const [busy, setBusy] = React.useState<'start' | 'stop' | 'folder' | null>(null);
+  const read = React.useCallback(async () => {
+    try { setStatus(await api.seedvcStatus()); setProblem(null); }
+    catch (e) { setProblem(e instanceof Error && e.message ? e.message : String(e)); }
+  }, []);
+  React.useEffect(() => { void read(); }, [read]);
+  /* 模型加载要一两分钟：加载中或正在启动时每 2 秒问一次，就绪后停下 */
+  React.useEffect(() => {
+    if (!status || status.ready || (!status.loading && !busy)) return;
+    const timer = window.setTimeout(() => void read(), 2000);
+    return () => window.clearTimeout(timer);
+  }, [status, busy, read]);
+
+  const start = async () => {
+    setBusy('start'); setProblem(null);
+    try { setStatus(await api.seedvcStart()); }
+    catch (e) { setProblem(e instanceof Error && e.message ? e.message : String(e)); }
+    finally { setBusy(null); }
+  };
+  const stop = async () => {
+    setBusy('stop'); setProblem(null);
+    try { setStatus((await api.seedvcStop()).status); }
+    catch (e) { setProblem(e instanceof Error && e.message ? e.message : String(e)); }
+    finally { setBusy(null); }
+  };
+  const choose = async () => {
+    const path = await api.pickFolder(t('settings.local.seedvc.pick'), status?.folder || undefined).catch(() => null);
+    if (!path) return;
+    setBusy('folder'); setProblem(null);
+    try { setStatus(await api.seedvcSetFolder(path)); }
+    catch (e) { setProblem(e instanceof Error && e.message ? e.message : String(e)); }
+    finally { setBusy(null); }
+  };
+
+  const state = !status ? 'unknown'
+    : problem || status.error ? 'failed'
+      : !status.configured ? 'missing'
+        : status.ready ? 'ready' : status.loading ? 'loading' : 'stopped';
+  const text = state === 'unknown' ? '…'
+    : state === 'failed' ? t('settings.local.seedvc.state.failed')
+      : state === 'missing' ? t('settings.local.seedvc.state.missing')
+        : state === 'ready' ? t('settings.local.seedvc.state.ready')
+          : state === 'loading' ? t('settings.local.seedvc.state.loading')
+            : t('settings.local.seedvc.state.stopped');
+  const tone = state === 'ready' ? 'bg-[var(--ok)]'
+    : state === 'loading' ? 'bg-[var(--accent)]'
+      : state === 'stopped' ? 'border border-[var(--text-faint)]'
+        : state === 'unknown' ? 'bg-[var(--bg-pressed)]' : 'bg-[var(--err)]';
+  const said = problem ?? status?.error;
+  return (
+    <div className="-mx-2 flex flex-wrap items-start gap-3 rounded-[8px] px-2 py-3">
+      <div className="min-w-[16rem] flex-1">
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+          <span className="text-[14.5px] font-medium text-[var(--text)]">{t('settings.local.seedvc.name')}</span>
+          <span className="inline-flex items-center gap-1.5 text-[12.5px] text-[var(--text-muted)]">
+            <span className={`h-2 w-2 rounded-full ${tone}`} />{text}
+          </span>
+        </div>
+        <div className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[12.5px] text-[var(--text-faint)]">
+          <span className="min-w-0 truncate">{status ? status.folder || t('settings.local.seedvc.noFolder') : '…'}</span>
+          {status ? <span className="shrink-0">{t('settings.local.seedvc.port').replace('{port}', String(status.port))}</span> : null}
+        </div>
+        <div className="mt-1 text-[12.5px] leading-relaxed text-[var(--text-faint)]">{t('settings.local.seedvc.license')}</div>
+        {said ? <p className="mt-1 text-[12.5px] leading-relaxed text-[var(--err)]">{said}</p> : null}
+      </div>
+      <div className="ml-auto flex flex-wrap items-center justify-end gap-2 pt-1">
+        <SettingsButton onClick={() => void choose()} disabled={busy !== null}>{t('settings.local.seedvc.pick')}</SettingsButton>
+        <SettingsButton onClick={() => void start()} disabled={busy !== null || !status?.configured || Boolean(status?.ready) || Boolean(status?.loading)}>
+          {busy === 'start' ? t('settings.local.seedvc.state.loading') : t('settings.local.seedvc.start')}
+        </SettingsButton>
+        <SettingsButton onClick={() => void stop()} disabled={busy !== null || !status?.running}>{t('settings.local.seedvc.stop')}</SettingsButton>
+        <SettingsButton variant="quiet" onClick={() => void read()} disabled={busy !== null}>{t('settings.local.seedvc.redetect')}</SettingsButton>
       </div>
     </div>
   );
@@ -1142,6 +1228,8 @@ export function LocalModelsDialog({ hook, onClose }: { hook: LocalModelsHook; on
               {kind === 'tts' ? <BreezeRow /> : null}
               {/* IndexTTS 2 同样是本机服务：一行状态、目录、端口与启停 */}
               {kind === 'tts' ? <IndexTtsRow /> : null}
+              {/* Seed-VC v2 是本机的变声服务：一行状态、目录、端口与启停 */}
+              {kind === 'tts' ? <SeedVcRow /> : null}
               {/* ACE Music V1 Flash 是本机的音乐服务：一行状态、目录、端口与启停（首次启动联网自举，见那一行） */}
               {kind === 'music' ? <AceMusicRow /> : null}
               {/* SheetSage2：复刻无谱歌的转谱器，目录用户自备（CC BY-NC 4.0 非商用，不内置分发） */}

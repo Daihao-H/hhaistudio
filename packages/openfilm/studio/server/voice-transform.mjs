@@ -30,6 +30,7 @@
  * of the voice to speak in — nothing else is accepted, so a request cannot point the engine at an arbitrary file.
  */
 import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { HttpError, json, readJson } from './http.mjs';
 import { projectFolder, sourceFile } from './separation.mjs';
 import { inProject } from './files.mjs';
@@ -39,10 +40,11 @@ import { pickModel, speak } from '../../src/local-engines.mjs';
 import { listVoices, readVoice, voiceSamplePath, voicesRoot } from '../../src/voices.mjs';
 import { makeRefTextFinder } from '../../src/voice-clone-ref.mjs';
 import { breezeEngine, breezeFound, breezePort, breezeSpeech, breezeTranscribe, ensureBreeze, LICENSE_CODE } from './breeze.mjs';
+import { seedvcConvert, seedvcFound } from './seedvc.mjs';
 import { readPresets, removePreset, savePreset } from '../../src/voice-presets.mjs';
 import {
   ABILITIES, DEFAULT_TARGET_DB, DENOISE_LEVELS, SEMITONE_MAX, SEMITONE_MIN, SEMITONE_PRECISE,
-  cancelVoiceTransform, readAsk, startVoiceTransform, voiceTransformTask,
+  cancelVoiceTransform, readAsk, runFfmpeg, startVoiceTransform, voiceTransformTask,
 } from '../../src/voice-transform.mjs';
 
 /** The status a refusal gets, by the code src/local-errors.mjs gives it. @type {Record<string, number>} */
@@ -96,7 +98,39 @@ function voiceSampleOf(project, body) {
  * @type {import('../../src/voice-transform.mjs').VoiceTransformDeps}
  */
 const deps = {
-  speak: async ({ text, sample, out, emotion, seed, signal }) => {
+  speak: async ({ text, sample, out, emotion, seed, instruction, presetId, cfgScale, signal }) => {
+    /* 描述式音色与 Breeze 预设：只有 Breeze TTS 2 会做。
+       没有它就说清楚，**不静默退回克隆** —— 退回去做出来的是另一个人的声音（用户以为是自己描述的那个）。 */
+    if (instruction || presetId) {
+      if (!breezeFound()) {
+        throw new LocalError(
+          'runtime-missing',
+          '这台电脑上还没有 Breeze TTS 2，描述式音色做不了。',
+          '在 设置 → 服务 → 本机服务 里装好并启动 Breeze TTS 2，再试一次。',
+        );
+      }
+      const { port } = await ensureBreeze({ signal });
+      /* 描述与语气合成 VoiceLab 的一条指令（它只有这一个字段）：
+         描述式 = 描述本身；预设 + 语气 = 克隆那个预设的音色再导戏。 */
+      const said = presetId
+        ? [emotion ?? ''].filter(Boolean).join(' ')
+        : [instruction ?? '', emotion ?? ''].filter(Boolean).join(' ');
+      await breezeSpeech({
+        port,
+        text,
+        ...(said ? { instruction: said } : {}),
+        ...(presetId ? { presetId } : {}),
+        /* 引导强度：描述式与预设（导戏）都吃这一档。
+           不传就是 breeze.mjs 自己的默认 1.0 —— 那也是 VoiceLab 的默认值。
+           实测 4.0 会把声音推成「电话音」（基频冲到 400 Hz 以上，能量全挤在电话频带）。 */
+        ...(typeof cfgScale === 'number' ? { cfgScale } : {}),
+        ...(typeof seed === 'number' ? { seed } : {}),
+        ...(signal ? { signal } : {}),
+        out,
+        timeoutMs: 300_000,
+      });
+      return out;
+    }
     if (breezeFound()) {
       const { port } = await ensureBreeze({ signal });
       const refText = await refTextOf(sample, port, signal);
@@ -128,6 +162,36 @@ const deps = {
       ...(signal ? { signal } : {}),
     });
     return made.path;
+  },
+  convert: async ({ source, segment, target, out, strength, signal }) => {
+    /* 变声只有 Seed-VC v2 会做：没有它就说清楚，不拿别的东西凑 ——
+       别的引擎做的是「再念一遍」（换音色），不是变声；拿它冒充，做出来的就不是那个人了。 */
+    if (!seedvcFound()) {
+      throw new LocalError(
+        'runtime-missing',
+        '这台电脑上还没有 Seed-VC，变声做不了。',
+        '在 设置 → 服务 → 本机服务 里装好并启动 Seed-VC v2，再试一次。',
+      );
+    }
+    /* 先把这条片段在源文件里的那一段剪出来（没有就整段源文件）：变声是整段音频换音色，
+       引擎只吃文件，不认「第几秒到第几秒」。 */
+    const work = dirname(out);
+    const cut = segment && segment.len > 0 ? segment : null;
+    const piece = cut ? join(work, 'convert-piece.wav') : source;
+    if (cut) {
+      await runFfmpeg(['-ss', String(cut.in), '-t', String(cut.len), '-i', source, '-vn', '-c:a', 'pcm_s16le', '-ar', '22050', '-ac', '1', piece]);
+    }
+    const raw = join(work, 'convert-raw.wav');
+    await seedvcConvert({
+      source: piece,
+      target,
+      out: raw,
+      ...(typeof strength === 'number' ? { strength } : {}),
+      ...(signal ? { signal } : {}),
+    });
+    /* 变声后的长度就是原来那一段的长（表演是原人的），不用再配长；只把格式统一成工程里用的那种 */
+    await runFfmpeg(['-i', raw, '-vn', '-c:a', 'pcm_s16le', '-ar', '44100', '-ac', '2', out]);
+    return out;
   },
 };
 
@@ -206,7 +270,7 @@ function joinWords(parts) {
 /**
  * The API above.
  * @param {import('./http.mjs').Req} req @param {import('./http.mjs').Res} res @param {string[]} parts
- * @param {{ speak?: (asked: { text: string, sample: string, out: string, emotion?: string, seed?: number, signal: AbortSignal }) => Promise<string> }} [over]
+ * @param {{ speak?: (asked: { text: string, sample: string, out: string, emotion?: string, seed?: number, signal: AbortSignal, instruction?: string, presetId?: string }) => Promise<string>, convert?: (asked: { source: string, segment: { in: number, len: number } | null, target: string, out: string, strength?: number, signal: AbortSignal }) => Promise<string> }} [over]
  *   换一句话的口子：测试里换一个不会启动引擎的替身（起引擎要读 6 GB 权重，测试不该付这个钱）
  */
 export async function voiceTransformRoute(req, res, parts, over = {}) {
@@ -273,16 +337,21 @@ export async function voiceTransformRoute(req, res, parts, over = {}) {
          每条还可以带自己的台词（`text`）：人在对话框里改过的那一份，只有它该念的字。 */
       const wanted = Array.isArray(body?.targets)
         ? body.targets.map((one) => (one && typeof one === 'object'
-          ? { rel: String(/** @type {any} */ (one).rel ?? ''), text: String(/** @type {any} */ (one).text ?? '').trim() }
-          : { rel: '', text: '' }))
-        : [{ rel: typeof body?.rel === 'string' ? body.rel : '', text: '' }];
+          ? {
+            rel: String(/** @type {any} */ (one).rel ?? ''),
+            text: String(/** @type {any} */ (one).text ?? '').trim(),
+            /* 这一条在源文件里的那一段（秒）：换音色要正好念这一段 */
+            segment: /** @type {any} */ (one).segment ?? null,
+          }
+          : { rel: '', text: '', segment: null }))
+        : [{ rel: typeof body?.rel === 'string' ? body.rel : '', text: '', segment: null }];
       if (!wanted.length) {
         throw new HttpError(400, '没有给要处理的音频。', { code: 'bad-request', action: '选工程里的一段音频再试。' });
       }
       const list = wanted.map((one) => ({ ...one, source: sourceFile(project, one.rel) }));
       const asked = { ...(body ?? {}) };
-      /* 换音色：先把「用哪个音色」变成一个样本文件，再交给参数校验 */
-      if (asked.ability === 'voice') asked.voiceSample = voiceSampleOf(project, asked);
+      /* 换音色与变声：先把「用哪个音色」变成一个样本文件，再交给参数校验 */
+      if (asked.ability === 'voice' || asked.ability === 'convert') asked.voiceSample = voiceSampleOf(project, asked);
       /* 一次多条时，台词是每条各自的转写（各自念各自的那句），`text` 只是没有转写时的兜底。
          readAsk 要求 voice 有文字（单条的老规矩），所以批量且没给 text 时先给它一段占位的过这一关，
          校验完再拿掉——拿掉之后核心模块就知道「连兜底也没有」。 */
@@ -298,6 +367,7 @@ export async function voiceTransformRoute(req, res, parts, over = {}) {
           deps: {
             ...deps,
             ...(typeof over.speak === 'function' ? { speak: over.speak } : {}),
+            ...(typeof over.convert === 'function' ? { convert: over.convert } : {}),
             text: async ({ rel }) => transcriptText(project, rel),
           },
           targets: list,

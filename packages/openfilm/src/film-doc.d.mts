@@ -61,6 +61,34 @@ export type FilmAudioFx =
   | { type: 'gate'; params: FilmGate }
   | { type: 'limiter'; params: FilmLimiter };
 
+/** One segment of a music edit: a part of the file, played at this point of the clip. */
+export type FilmMusicEditSegment = { atMs: number; fromMs: number; toMs: number; firstBar: number; lastBar: number };
+export type FilmMusicEditSeam = { atMs: number; fadeMs: number; fromMs: number; toMs: number; kind: 'cut' | 'loop'; bars: number; likeness: number };
+export type FilmMusicEditVersion = {
+  profile: string;
+  strategy: string;
+  actualMs: number;
+  segments: FilmMusicEditSegment[];
+  seams: FilmMusicEditSeam[];
+  tail: { kind: 'natural' } | { kind: 'fade'; fadeOutMs: number };
+};
+/** A sound's AI music edit: one analysis, four placements of the same file, and which one plays. */
+export type FilmMusicEdit = {
+  version: 1;
+  engine?: string;
+  targetMs: number;
+  actualMs: number;
+  durationMs?: number;
+  bpm: number;
+  meter: 3 | 4;
+  barMs: number;
+  confidence?: number | { beat?: number; octave?: number; downbeat?: number };
+  warnings?: string[];
+  analysisId?: string;
+  selected: number;
+  versions: FilmMusicEditVersion[];
+};
+
 /** A clip. Which fields it takes follows what its file is (film-doc.mjs CLIP_FIELDS). */
 export type FilmClip = {
   src: string;
@@ -93,6 +121,8 @@ export type FilmClip = {
   panCurve?: { at: number; value: number; interp?: 'hold' | 'easeIn' | 'easeOut' | 'easeInOut' }[];
   /** videos and sounds */
   speed?: number;
+  /** sounds: the AI music editor's chosen placement; its segments replace `time` and `speed`. */
+  musicEdit?: FilmMusicEdit;
   /** pictures: class names, for the film's styles */
   class?: string;
   /** pictures: its own CSS, but for where it sits (that is `box`) */

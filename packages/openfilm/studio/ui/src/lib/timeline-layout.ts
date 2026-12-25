@@ -10,7 +10,7 @@ import { trackCrossfades } from './crossfade-view.ts';
 import { readMotion, type Motion } from '../../../../src/clip-motion.mjs';
 import { curveDuration, curveWindow } from './clip-speed.ts';
 import { fileStem, filmSrcIsLibrary, filmTrackBadges, filmTrackKind, filmTrackPrefix, type FilmBox } from './film.ts';
-import type { FilmAudioFx } from '../../../../src/film-doc.d.mts';
+import type { FilmAudioFx, FilmMusicEdit } from '../../../../src/film-doc.d.mts';
 import { sampleTimeRemap, timeRemapDuration, type ClipTimeRemap } from '../../../../src/time-remap.mjs';
 
 import { DISPLAY_FPS, exactRate } from './timecode.ts';
@@ -380,7 +380,7 @@ export interface TimelineBlock {
    * and without it a clip inside a scene at 30 s would be moved to 30 s of the film.
    */
   anchor?: {
-    move?: 'at'; resize?: 'end'; trimFrom?: number; still?: boolean; parentStartMs: number;
+    move?: 'at'; resize?: 'end'; trimFrom?: number; still?: boolean; /** its timing is a music edit's: moving is fine, trimming is not. */ musicEdit?: boolean; parentStartMs: number;
   };
   /** The file the clip plays (project-relative path); its waveform and poster are found by it. */
   src?: string;
@@ -421,6 +421,8 @@ export interface TimelineBlock {
   trimTo?: number;
   /** Export-only audio processors, in playback order. */
   audioFx?: FilmAudioFx[];
+  /** The AI music edit this clip plays (film.html `musicedit`), when it has one. */
+  musicEdit?: FilmMusicEdit;
   /** Gain in dB. */
   gainDb?: number;
   /** Linear volume from film.html; 1 = as is. */
