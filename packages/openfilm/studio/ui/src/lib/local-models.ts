@@ -91,12 +91,14 @@ export async function fetchLocalModelRun(taskId: string, signal?: AbortSignal): 
 }
 
 /** 继续等待：服务端每次 +600s，最多到 extendMax 次。 */
-export async function extendLocalModelRun(taskId: string): Promise<LocalRunWait | null> {
+export async function extendLocalModelRun(taskId: string, signal?: AbortSignal): Promise<LocalRunWait | null> {
   const res = await fetch(LOCAL_MODELS_PATHS.extend(taskId), {
-    method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}',
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}', signal,
   });
-  const data = await res.json().catch(() => ({})) as { ok?: boolean; deadlineAt?: number; extended?: number; extendMax?: number };
-  return data.ok && typeof data.deadlineAt === 'number'
+  const data = await res.json().catch(() => ({})) as { ok?: boolean; error?: string; deadlineAt?: number; extended?: number; extendMax?: number };
+  /* HTTP 失败不能只看 body 假装成功：非 2xx 直接抛错，交给调用方既有的 catch 按原时限收尾 */
+  if (!res.ok) throw new Error(data.error ?? `HTTP ${res.status}`);
+  return res.ok && data.ok && typeof data.deadlineAt === 'number'
     ? { deadlineAt: data.deadlineAt, extended: data.extended ?? 0, extendMax: data.extendMax ?? 2 }
     : null;
 }
@@ -110,27 +112,30 @@ export async function startLocalModelRun(
   });
   const answer = await res.json().catch(() => ({})) as { error?: string; taskId?: string };
   if (!res.ok) throw new Error(answer.error ?? `HTTP ${res.status}`);
-  return { taskId: typeof answer.taskId === 'string' ? answer.taskId : '' };
+  /* 2xx 但没有非空 taskId 属于服务端契约破坏：必须抛错暴露，不能返回空串让面板拿 'task' 兜底假装已提交 */
+  const taskId = typeof answer.taskId === 'string' ? answer.taskId.trim() : '';
+  if (!taskId) throw new Error(answer.error || `local-models generate answered HTTP ${res.status} without a taskId`);
+  return { taskId };
 }
 
 /**
- * 请服务端停下本机生成任务（best-effort：任务找不到或网络断开都不报错，界面照常收起）。
- * 注意服务端路由是 `POST /api/local-models/generate/cancel` —— 以前各面板手写成 `/local-models/cancel`，
- * 服务端根本没有这条路由，取消请求一直吃 404、模型照跑（被本文件的统一封装一次修对）。
+ * 请服务端停下本机生成任务（best-effort：网络断开不抛给界面，但返回真实 HTTP 是否成功）。
+ * 注意服务端路由是 `POST /api/local-models/generate/cancel`；返回 false 表示服务端拒绝了取消（如 404/500），调用方可据此提示。
  */
-export async function cancelLocalModelRun(taskId: string): Promise<void> {
-  if (!taskId) return;
+export async function cancelLocalModelRun(taskId: string, signal?: AbortSignal): Promise<boolean> {
+  if (!taskId) return false;
   try {
-    await fetch(LOCAL_MODELS_PATHS.cancel, {
-      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ taskId }),
+    const res = await fetch(LOCAL_MODELS_PATHS.cancel, {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ taskId }), signal,
     });
-  } catch { /* best effort：任务到点也会停 */ }
+    return res.ok;
+  } catch { /* best effort：网络断开不抛给界面 */ return false; }
 }
 
-/** 抠图进度（CanvasView 与 CutoutStudio 共用）；问不到返回 null。 */
-export async function fetchCutoutProgress(taskId: string): Promise<{ phase?: string; pct?: number } | null> {
+/** 抠图进度（CanvasView 与 CutoutStudio 共用）；支持 AbortSignal，问不到或已取消返回 null。 */
+export async function fetchCutoutProgress(taskId: string, signal?: AbortSignal): Promise<{ phase?: string; pct?: number } | null> {
   try {
-    const r = await fetch(LOCAL_MODELS_PATHS.cutoutProgress(taskId), { cache: 'no-store' });
+    const r = await fetch(LOCAL_MODELS_PATHS.cutoutProgress(taskId), { cache: 'no-store', signal });
     if (!r.ok) return null;
     return await r.json() as { phase?: string; pct?: number };
   } catch {

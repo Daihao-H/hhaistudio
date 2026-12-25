@@ -701,7 +701,7 @@ function presentation() {
         const again = setTimeout(() => { if (!quitting) void showPage(HOME); }, 4_000);
         again.unref?.();
       } else {
-        log('page: gave up retrying the home page after 3 attempts\n');
+        log(`page: gave up retrying the home page after ${HOME_RETRY_MAX} attempts\n`);
       }
     },
   });
@@ -717,6 +717,7 @@ function warmHome() {
 function showPage(id) {
   if (!win || !studio) return Promise.resolve(false);
   return presentation().show(id).then((shown) => {
+    if (shown) homeRetries = 0;
     if (shown && id !== HOME) warmHome();
     return shown;
   }, (error) => {

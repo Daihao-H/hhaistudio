@@ -1084,15 +1084,23 @@ function BoardView({ shown = true, projectId, folder, files, sources, onAddToFil
       setCompareOriginal(false);
       setCutting({ id, src: path, feather: at, phase: 'download', pct: 0 });
       /* where it is, as the computer reports it (the run is the Studio's child process) */
-      const ask = window.setInterval(() => {
-        void fetchCutoutProgress(taskId)
+      /* 自调度 setTimeout + 在途串行：服务端变慢时绝不重叠堆积请求；中止时取消在途轮询并不再排下一拍 */
+      let pollTimer: number | undefined;
+      const ask = () => {
+        if (controller.signal.aborted) return;
+        void fetchCutoutProgress(taskId, controller.signal)
           .then((where) => {
             if (!where || controller.signal.aborted) return;
             const phase = where.phase === 'analyse' ? 'analyse' : where.phase === 'download' ? 'download' : null;
             if (!phase) return;
             setCutting((now) => (now && now.src === path ? { ...now, phase, pct: Math.max(now.pct, Number(where.pct) || 0) } : now));
-          }).catch(() => { /* the run may end before a poll: its answer then is the one below */ });
-      }, 350);
+          })
+          .catch(() => { /* the run may end before a poll: its answer then is the one below */ })
+          .finally(() => { if (!controller.signal.aborted) pollTimer = window.setTimeout(ask, 350); });
+      };
+      ask();
+      const stopPolling = () => { if (pollTimer !== undefined) { window.clearTimeout(pollTimer); pollTimer = undefined; } };
+      controller.signal.addEventListener('abort', stopPolling, { once: true });
       void api.make(folder, 'cutout', { src: path, out: `${path.split('/').pop()?.replace(/\.[^.]+$/, '') ?? 'picture'}-cutout`, feather: at, taskId }, {}, controller.signal).then((text) => {
         const receipt = receiptOf(text) as { src?: string };
         if (receipt.src) addFile(receipt.src, { at: spotBeside(id, 'source', FILE_W), from: { node: id, side: 'source' }, corner: true });
@@ -1105,7 +1113,7 @@ function BoardView({ shown = true, projectId, folder, files, sources, onAddToFil
           onError(why);
         }
       }).finally(() => {
-        window.clearInterval(ask);
+        stopPolling();
         if (cuttingAbort.current === controller) cuttingAbort.current = null;
       });
     },

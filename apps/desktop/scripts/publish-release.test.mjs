@@ -39,3 +39,16 @@ test('dry-run 不建 release、不传文件，只报计划；缺 latest.yml 时�
     assert.ok(lines.some((l) => l.includes('会传：HHAI-Studio-v1.1.11-setup.exe + latest.yml')));
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('versionOf：文件名无版本时回落 package.json，JSON 损坏抛可读错误而非裸 SyntaxError', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'hhai-pub-pkg-'));
+  try {
+    const good = join(dir, 'good-package.json');
+    writeFileSync(good, JSON.stringify({ version: '2.4.6' }));
+    assert.equal(versionOf('setup.exe', good), '2.4.6');
+    const bad = join(dir, 'bad-package.json');
+    writeFileSync(bad, '{ broken json');
+    assert.throws(() => versionOf('setup.exe', bad), /package\.json 无法解析/);
+    assert.throws(() => versionOf('setup.exe', join(dir, 'missing.json')), /package\.json 无法解析/);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});

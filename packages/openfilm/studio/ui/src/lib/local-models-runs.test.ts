@@ -56,3 +56,43 @@ test('提交本机任务：非 2xx 如实抛服务端 error；2xx 返回 taskId'
 test('抠图进度：非 ok 或异常返回 null，正常返回 phase/pct', withFetch(async () => new Response('x', { status: 500 }), async () => {
   assert.equal(await fetchCutoutProgress('cut-1'), null);
 }));
+
+test('P3 startLocalModelRun：2xx 但无 taskId（或空串）必须抛错，不返回空串让调用方 task 兜底', async () => {
+  const prev = globalThis.fetch;
+  try {
+    globalThis.fetch = async () => new Response(JSON.stringify({ ok: true }), { status: 202 });
+    await assert.rejects(() => startLocalModelRun({ verb: 'sfx' }), /taskId/);
+    globalThis.fetch = async () => new Response(JSON.stringify({ taskId: '  ' }), { status: 200 });
+    await assert.rejects(() => startLocalModelRun({ verb: 'sfx' }), /taskId/);
+  } finally { globalThis.fetch = prev; }
+});
+
+test('P3 cancelLocalModelRun 检查 HTTP 状态并返回真实成功与否，网络异常仍不抛', async () => {
+  let code = 200;
+  const prev = globalThis.fetch;
+  try {
+    globalThis.fetch = async () => new Response('{}', { status: code });
+    assert.equal(await cancelLocalModelRun('t1'), true);
+    code = 500;
+    assert.equal(await cancelLocalModelRun('t1'), false);
+    code = 404;
+    assert.equal(await cancelLocalModelRun('t1'), false);
+    globalThis.fetch = async () => { throw new Error('net down'); };
+    assert.equal(await cancelLocalModelRun('t1'), false);
+    assert.equal(await cancelLocalModelRun(''), false);
+  } finally { globalThis.fetch = prev; }
+});
+
+test('P3 extendLocalModelRun 非 2xx HTTP 抛错；fetchCutoutProgress 透传调用方 AbortSignal', async () => {
+  const prev = globalThis.fetch;
+  try {
+    globalThis.fetch = async () => new Response(JSON.stringify({ ok: true, deadlineAt: 999 }), { status: 500 });
+    await assert.rejects(() => extendLocalModelRun('r1'), /HTTP 500/);
+    let seenSignal: unknown;
+    globalThis.fetch = async (_url, init) => { seenSignal = init?.signal; return new Response(JSON.stringify({ phase: 'analyse', pct: 3 }), { status: 200 }); };
+    const ac = new AbortController();
+    const out = await fetchCutoutProgress('cut-1', ac.signal);
+    assert.equal(seenSignal, ac.signal);
+    assert.deepEqual(out, { phase: 'analyse', pct: 3 });
+  } finally { globalThis.fetch = prev; }
+});

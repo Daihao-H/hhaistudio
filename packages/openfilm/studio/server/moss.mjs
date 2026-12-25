@@ -504,10 +504,14 @@ function modelSections(root) {
  * @returns {boolean}
  */
 function cacheWorthIt() {
-  const env = process.env.HHAI_WEIGHT_CACHE;
-  if (env === '0') return false;
-  if (env === '1') return true;
-  return weightRoots().some((one) => isNetworkDrive(one));
+  return weightCacheWorthIt(process.env.HHAI_WEIGHT_CACHE, weightRoots().some((one) => isNetworkDrive(one)));
+}
+
+/** 纯判定：`HHAI_WEIGHT_CACHE=0/1` 强制开关优先；未指定时只有权重根含网络卷才值得预热缓存层。 */
+export function weightCacheWorthIt(envValue, hasNetworkRoot) {
+  if (envValue === '0') return false;
+  if (envValue === '1') return true;
+  return Boolean(hasNetworkRoot);
 }
 
 /** A file ComfyUI reads its models through, pointing at the weights where they are (they are never copied): passed as

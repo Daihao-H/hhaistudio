@@ -349,3 +349,13 @@ test('a library on a local disk is never copied into a weight cache (2026-12-24)
     if (saved == null) delete process.env[started]; else process.env[started] = saved;
   }
 });
+
+test('HHAI_WEIGHT_CACHE 强制开关语义固定：0 恒关、1 恒开、缺省只看是否网络盘', async () => {
+  const { weightCacheWorthIt } = await import('./moss.mjs');
+  assert.equal(weightCacheWorthIt('0', true), false, '=0 即使网络盘也强制关');
+  assert.equal(weightCacheWorthIt('0', false), false);
+  assert.equal(weightCacheWorthIt('1', true), true);
+  assert.equal(weightCacheWorthIt('1', false), true, '=1 本地盘也允许显式开启 SSD 缓存层');
+  assert.equal(weightCacheWorthIt(undefined, true), true, '未设环境变量时网络盘默认开');
+  assert.equal(weightCacheWorthIt('', false), false, '未设环境变量时本地盘默认关');
+});

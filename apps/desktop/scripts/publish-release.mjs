@@ -64,7 +64,11 @@ export function githubToken(env = process.env) {
 export function versionOf(exe, pkgPath = join(HERE, '..', 'package.json')) {
   const m = /-v(\d+\.\d+\.\d+)/.exec(basename(exe));
   if (m) return m[1];
-  return JSON.parse(readFileSync(pkgPath, 'utf8')).version;
+  try {
+    return JSON.parse(readFileSync(pkgPath, 'utf8')).version;
+  } catch (err) {
+    throw new Error(`读不到安装包版本号，且 package.json 无法解析（${pkgPath}）：${err instanceof Error ? err.message : String(err)}`);
+  }
 }
 
 function client(token, repo) {
