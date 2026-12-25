@@ -11,10 +11,12 @@
  * the window, agents' `openfilm` commands and run.json are the app's from the start.
  */
 import { utilityProcess } from 'electron';
+import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { requestPrompt } from './prompt-bridge.mjs';
 
 const ENTRY = fileURLToPath(new URL('./studio-process.mjs', import.meta.url));
 const QUIT_WAIT_MS = 10_000;
@@ -84,7 +86,7 @@ async function takeOver(home, log) {
  * @param {{ home: string, port: number, env: Record<string, string>, onOpen: (url: string) => void,
  *           onBrowser: (state: { state: string, message?: string }) => void, onAsk?: AskHandler,
  *           onRelease?: (folder: string) => Promise<void> | void, log: (line: string) => void }} options
- * @returns {Promise<{ origin: string, filmOrigin: string, key: string, child: Electron.UtilityProcess, readAccount: (options?: { fresh?: boolean }) => Promise<any> }>}
+ * @returns {Promise<{ origin: string, filmOrigin: string, key: string, child: Electron.UtilityProcess, readAccount: (options?: { fresh?: boolean }) => Promise<any>, prompt: (op: 'state' | 'install' | 'stop', opts?: { timeoutMs?: number }) => Promise<any> }>}
  */
 function fork({ port, env, onOpen, onBrowser, onAsk, onRelease, log }) {
   return new Promise((resolve, reject) => {
@@ -103,7 +105,7 @@ function fork({ port, env, onOpen, onBrowser, onAsk, onRelease, log }) {
       if (message?.type === 'ready' && !settled) {
         settled = true;
         clearTimeout(timer);
-        resolve({ origin: message.origin, filmOrigin: message.filmOrigin, key: message.key, child, readAccount: (options) => readAccount(child, options) });
+        resolve({ origin: message.origin, filmOrigin: message.filmOrigin, key: message.key, child, readAccount: (options) => readAccount(child, options), prompt: (op, opts) => requestPrompt(child, op, opts) });
       } else if (message?.type === 'failed' && !settled) {
         settled = true;
         clearTimeout(timer);
@@ -160,7 +162,16 @@ export async function startWindowStudio(options) {
       quitting = true;
       return new Promise((done) => {
         if (studio.child.pid == null) return done(undefined);
-        const timer = setTimeout(() => { studio.child.kill(); done(undefined); }, QUIT_WAIT_MS);
+        const timer = setTimeout(() => {
+          try {
+            /* kill the whole tree on Windows: a stuck Studio may still have llama-server running under it */
+            if (process.platform === 'win32' && studio.child.pid != null) execFileSync('taskkill', ['/pid', String(studio.child.pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true, timeout: 5000 });
+            else studio.child.kill();
+          } catch {
+            try { studio.child.kill(); } catch { /* gone */ }
+          }
+          done(undefined);
+        }, QUIT_WAIT_MS);
         studio.child.once('exit', () => { clearTimeout(timer); done(undefined); });
         studio.child.postMessage({ type: 'quit' });
       });

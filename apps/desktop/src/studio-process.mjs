@@ -18,6 +18,8 @@
  *   ← { type: 'released', id }                       they have
  *   ← { type: 'account:read', id }                   read the Services account for the built-in agent
  *   → { type: 'account', id, account | error }       credentials, only on this private process channel
+ *   ← { type: 'prompt', id, op }                     prompt model state / install / stop: runs here, where promptChat runs
+ *   → { type: 'prompt:reply', id, result | error }   its answer, on this private process channel only
  */
 import { spawn, spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
@@ -27,6 +29,7 @@ import { startStudio } from 'hhai-studio/studio';
 import { checkpointQueue, projectFiles } from './hgc-auto.mjs';
 import { desktopAccount } from 'hhai-studio/desktop-account';
 import { launch } from 'hhai-studio/host';
+import { runPromptOperation } from './prompt-bridge.mjs';
 
 const parent = process.parentPort;
 const send = (message) => parent.postMessage(message);
@@ -56,6 +59,12 @@ parent.on('message', ({ data }) => {
     void desktopAccount({ fresh: data.fresh === true }).then(
       (account) => send({ type: 'account', id: data.id, account }),
       () => send({ type: 'account', id: data.id, error: 'The HHAIStudio account could not be read.' }),
+    );
+  }
+  if (data?.type === 'prompt') {
+    void runPromptOperation(data.op, () => import('hhai-studio/prompt-optimizer')).then(
+      (result) => send({ type: 'prompt:reply', id: data.id, result }),
+      (error) => send({ type: 'prompt:reply', id: data.id, error: error?.message ?? String(error) }),
     );
   }
 });

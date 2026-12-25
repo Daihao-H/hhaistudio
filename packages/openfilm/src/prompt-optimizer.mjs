@@ -17,7 +17,7 @@
  * 下载线路（这台机器上实测）：GitHub 本体时通时不通，权重走 hf-mirror，二进制走 gh-proxy 转发；
  * 两条都可以用环境变量换成自己的（HHAI_LLAMA_URL / HHAI_PROMPT_MODEL_URL）。
  */
-import { execFile, spawn } from 'node:child_process';
+import { execFile, execFileSync, spawn } from 'node:child_process';
 import { copyFile, cp, link, mkdir, rename, rm, stat } from 'node:fs/promises';
 import { createWriteStream, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -693,6 +693,7 @@ async function launch(deps) {
     failEarly(new Error(`llama-server 启动后退出了（代码 ${code}）${entry.log ? `：${entry.log.trim().split('\n').slice(-3).join(' / ')}` : ''}`));
   });
   running = entry;
+  ensureExitHook();
   const started = Date.now();
   const until = started + timeoutMs;
   const poll = (async () => {
@@ -764,18 +765,55 @@ export function start(options = {}) {
   return withStartSignal(starting, signal);
 }
 
-/** 关掉子进程（页面关窗、空闲超时都走这里）。 */
+/** 杀子进程并带上它的子进程树（Windows 下 llama-server 可能带辅助进程；taskkill 失败退回 child.kill）。 */
+function killProcessTree(child) {
+  if (!child) return;
+  try {
+    if (process.platform === 'win32' && Number.isInteger(child.pid) && child.pid > 0) {
+      execFileSync('taskkill', ['/pid', String(child.pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true, timeout: 3000 });
+      return;
+    }
+    child.kill('SIGKILL');
+  } catch {
+    try { child.kill(); } catch { /* 已经没了 */ }
+  }
+}
+
+/* 进程退出兜底：process.exit()（如 uncaughtException 或 supervisor 退出）时同步收掉还挂着的 llama-server，不留孤儿进程占显存 */
+let exitHookInstalled = false;
+function ensureExitHook() {
+  if (exitHookInstalled) return;
+  exitHookInstalled = true;
+  process.on('exit', () => {
+    const entry = running;
+    running = null;
+    if (entry?.child) killProcessTree(entry.child);
+  });
+}
+
+/**
+ * 关掉子进程（页面关窗、空闲超时、Studio shutDown 都走这里）。
+ * 杀掉并尽量等它真正退出（最多约 2 s）再 resolve，调用方 `await stop()` 后显存已释放；假 child（无真实 pid）立即 resolve。
+ */
 export function stop() {
   if (idleTimer) { clearTimeout(idleTimer); idleTimer = null; }
   const entry = running;
   running = null;
-  if (!entry) return { ok: true };
-  try {
-    entry.child.kill();
-  } catch {
-    /* 已经没了 */
+  starting = null;
+  if (!entry) return Promise.resolve({ ok: true });
+  const child = entry.child;
+  if (!Number.isInteger(child.pid) || child.exitCode != null || child.signalCode != null) {
+    killProcessTree(child);
+    return Promise.resolve({ ok: true });
   }
-  return { ok: true };
+  const exited = new Promise((resolve) => {
+    if (typeof child.once !== 'function') { resolve(); return; }
+    const done = () => { clearTimeout(timer); resolve(); };
+    const timer = setTimeout(done, 2000);
+    child.once('exit', done);
+  });
+  killProcessTree(child);
+  return exited.then(() => ({ ok: true }));
 }
 
 /** 空闲就自己关：下一次问的时候重新起（冷启动 2–4 秒，能接受，换来不常驻显存）。 */

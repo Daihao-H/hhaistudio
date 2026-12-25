@@ -1626,6 +1626,8 @@ export async function startStudio({ port = 4748, key, openBrowser = systemBrowse
     disposeAceMusic();
     /* ComfyUI (MOSS-Image), if this Studio started it: an instance the person started is left alone */
     disposeMoss();
+    /* Prompt optimizer's local llama-server lives in this Studio process: stop it and wait so its VRAM is freed before exit */
+    await import('../../src/prompt-optimizer.mjs').then((mod) => mod.stop()).catch(() => undefined);
     /* Tela 渲染子进程不随父进程退出：关 Studio 时必须等它杀干净，否则会残留进程占着 ~10 GB 显存 */
     await disposeTela().catch(() => undefined);
     /* 两个引擎都走了：把租约与它的空闲计时一起清掉 */

@@ -52,8 +52,8 @@ import { registerSkillsIpc } from './skills-ipc.mjs';
 import { createRoster } from './agent-roster.mjs';
 import { createOpenFilmAgent } from './openfilm-agent.mjs';
 import { screenOverlayHtml } from 'hhai-studio/screencast-overlay';
-/* 提示词优化助手：本机的 llama.cpp 子进程（Qwen2.5-1.5B），二进制与权重都放在 ~/.hhai-studio/prompt，按需下载 */
-import { promptInstall, promptState, stop as promptStop } from 'hhai-studio/prompt-optimizer';
+/* 提示词优化助手：本机的 llama.cpp 子进程（Qwen2.5-1.5B）归 Studio 进程所有；这里只通过私有通道转发控制指令，
+   不在主进程另起 prompt-optimizer 模块实例（否则 running 各看各的，停不到真正的推理进程） */
 import { AGENTS, checkAgentProgram, closeEverySession, diagnoseAgent, forgetAgentStatus, listAgents, localAgent, openAgentInstaller, openAgentSignIn, setChosenPaths, signOutAgent } from './agents.mjs';
 import { agentUsage, forgetAgentUsage } from './agent-usage.mjs';
 import { installOpenfilmCommand } from './openfilm-command.mjs';
@@ -1834,13 +1834,21 @@ async function start() {
   ipcMain.handle('desktop:search:setup', (event, request) => (fromPage(event)
     ? searchSetup(request?.action)
     : { ok: false, action: request?.action }));
-  /* 提示词优化助手（src/prompt-optimizer.mjs）：本机的 llama.cpp 子进程 + Qwen2.5-1.5B，只改写提示词，问的东西不出机器 */
-  ipcMain.handle('desktop:prompt:state', (event) => (fromPage(event)
-    ? promptState()
-    : { ok: false, platform: process.platform, server: null, model: null, ready: false, running: false, phase: 'idle', done: 0, total: 0, error: '' }));
-  ipcMain.handle('desktop:prompt:install', (event) => (fromPage(event) ? promptInstall() : { ok: false, phase: 'failed', error: 'denied' }));
+  /* 提示词优化助手：推理在 Studio 进程，llama-server 的进程状态/安装/停止也只在那里查改（prompt-bridge.mjs） */
+  const promptFallback = (op, message) => (op === 'stop'
+    ? { ok: false }
+    : { ok: false, platform: process.platform, server: null, model: null, ready: false, running: false, phase: 'failed', done: 0, total: 0, error: message });
+  const forwardPrompt = (event, op) => {
+    if (!fromPage(event)) return op === 'state'
+      ? { ok: false, platform: process.platform, server: null, model: null, ready: false, running: false, phase: 'idle', done: 0, total: 0, error: '' }
+      : op === 'install' ? { ok: false, phase: 'failed', error: 'denied' } : { ok: false };
+    if (!studio?.prompt) return promptFallback(op, 'Studio 尚未就绪，请稍后再试');
+    return studio.prompt(op).catch((error) => promptFallback(op, error instanceof Error ? error.message : String(error)));
+  };
+  ipcMain.handle('desktop:prompt:state', (event) => forwardPrompt(event, 'state'));
+  ipcMain.handle('desktop:prompt:install', (event) => forwardPrompt(event, 'install'));
   /* 推理只走服务端 /api/ai/prompt/optimize（固定本机 Qwen2.5-1.5B）；IPC 只保留安装与进程状态，不再另开推理通道 */
-  ipcMain.handle('desktop:prompt:stop', (event) => (fromPage(event) ? promptStop() : { ok: false }));
+  ipcMain.handle('desktop:prompt:stop', (event) => forwardPrompt(event, 'stop'));
   ipcMain.handle('desktop:record:shot', (event, displayId) => (fromPage(event)
     ? recordScreenShot(displayId)
     : { ok: false, reason: 'notFound' }));
@@ -2434,7 +2442,8 @@ async function start() {
 
 /* a terminal's Ctrl-C, or the launcher passing one on: quit the way the menu does, so Studio writes its history */
 process.on('SIGINT', () => app.quit());
-app.on('before-quit', () => { globalShortcut.unregisterAll(); runtimeManager?.dispose(); promptStop(); });
+/* llama-server 由 Studio 的 shutDown() 负责关闭（quitAfterStudio 会等 Studio 退出后才退出 app），主进程不再碰自己模块里的假 running */
+app.on('before-quit', () => { globalShortcut.unregisterAll(); runtimeManager?.dispose(); });
 process.on('SIGTERM', () => app.quit());
 app.on('activate', () => focusWindow());
 app.on('window-all-closed', () => app.quit());
