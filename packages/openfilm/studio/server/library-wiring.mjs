@@ -95,12 +95,6 @@ export function looksLikePromptAssets(dir) {
   return find(dir, 2);
 }
 
-/** 提示词助手运行器需要的 llama-server 可执行文件是否在（库只带 gguf 没带二进制时不自动选 local-qwen）。 */
-function hasPromptServer(/** @type {string} */ dir) {
-  return isFile(join(dir, 'bin', 'llama-server.exe')) || isFile(join(dir, 'llama-server.exe'))
-    || isFile(join(dir, 'bin', 'llama-server')) || isFile(join(dir, 'llama-server'));
-}
-
 /** 非 scan.services 来源的候选目录（如标记里的相对路径）要过各自运行器的结构校验，避免接到空壳目录被锁死。 */
 function serviceOk(/** @type {string} */ kind, /** @type {string} */ dir) {
   if (!isDir(dir)) return false;
@@ -234,24 +228,15 @@ export function wireLibrary(root, scan, prefs) {
      上一次扫描留下的 libraryRoot（可能是个已经不在的临时目录）会一直不动。 */
   if (!prefs.libraryRoot || !same(prefs.libraryRoot, at)) patch.libraryRoot = at;
 
-  /* ⑤ 提示词助手：库里带一份 llama.cpp + 权重就指过去（换机器不用重下 1.1 GB）；库内这一份优先 */
+  /* ⑤ 本机提示词模型资产：库里带一份 llama.cpp + 权重就指过去（换机器不用重下 1.1 GB）；库内这一份优先。
+        优化固定走本机 Qwen2.5-1.5B，不再写 promptAssistant 模型选择。 */
   const prompt = PROMPT_CANDIDATES.map((name) => join(at, name)).find(looksLikePromptAssets);
   if (prompt) {
     layout.folders.prompt = relTo(at, prompt);
     const had = prefs.promptFolder;
     if (!had || !isDir(had) || !same(had, prompt)) {
       patch.promptFolder = resolve(prompt);
-      wired.push({ key: 'promptFolder', label: 'prompt-assistant', path: resolve(prompt) });
-    }
-    /* 认出了这一份、而「优化提示词」那一档还没选过：就选它（本机千问）。
-       以前这一格空着，AI 页那颗星只能报「还没配模型」—— 明明资产已经跟着库扫出来了。
-       已经选过的不动（那个人自己的服务仍然优先）。 */
-    const assistant = prefs.promptAssistant ?? {};
-    /* 库里有 llama-server 且还没有选过优化模型时才自动切到 local-qwen；只有 gguf 缺二进制的库不硬切，
-       免得运行时找不着 llama-server 报错（缺二进制可去提示词助手一键补装到本机）。 */
-    if (!assistant.optimize && hasPromptServer(prompt)) {
-      patch.promptAssistant = { ...assistant, optimize: 'local-qwen' };
-      wired.push({ key: 'promptAssistant.optimize', label: 'prompt-assistant', path: resolve(prompt) });
+      wired.push({ key: 'promptFolder', label: 'prompt-model', path: resolve(prompt) });
     }
   }
 

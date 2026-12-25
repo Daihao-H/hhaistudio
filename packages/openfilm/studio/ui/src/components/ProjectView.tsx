@@ -7795,10 +7795,9 @@ function ProjectEditor({ projectId, onProject, onLeave }: {
       <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} commands={paletteCommands}
         computer={studioHost?.computerSearch ?? null}
         onImportFile={paletteImportFile} onChooseFolder={paletteChooseFolder} onImportFolder={paletteImportFolder} />
-      {/* 提示词优化弹窗：工具菜单与命令面板共用这一处；推理统一走服务端提示词助手（模型在 设置 → 提示词助手 里选） */}
+      {/* 提示词优化弹窗：工具菜单与命令面板共用这一处；固定走服务端本机 Qwen2.5-1.5B 优化链路 */}
       <PromptOptimizer open={promptOpen} onClose={() => setPromptOpen(false)}
-        optimizer={studioHost?.promptOptimizer ?? null}
-        onOpenSettings={() => setSettingsOpen('prompt-assistant')} />
+        optimizer={studioHost?.promptOptimizer ?? null} />
       <GainCurveDialog open={Boolean(curveChoice)} clipCount={curveChoice?.curvedCount ?? 0}
         onShift={() => { if (curveChoice) void runLowerGain(curveChoice.blocks, curveChoice.source, 'shift', curveChoice.baseRev); }}
         onBase={() => { if (curveChoice) void runLowerGain(curveChoice.blocks, curveChoice.source, 'base', curveChoice.baseRev); }}

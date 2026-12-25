@@ -2977,8 +2977,7 @@ export const en = {
   /* 提示词优化助手（components/PromptOptimizer）：统一走服务端提示词助手，用设置页选好的模型 */
   promptOptimizer: {
     title: 'Prompt optimizer',
-    subtitle: 'Rewrites with the model chosen in Settings → Prompt assistant',
-    modelSettings: 'Model settings',
+    subtitle: 'Local model Qwen2.5-1.5B · nothing leaves this computer',
     close: 'Close',
     noHost: 'This page has no local model behind it: open the desktop app to use it.',
     notInstalled: 'The prompt optimizer runs a small model on this computer ({model}, about 1.1 GB) plus a ~60 MB runtime. It downloads once, then works offline.',
@@ -3206,7 +3205,6 @@ export const en = {
       shortcuts: 'Keyboard shortcuts',
       advanced: 'Advanced',
       licenses: 'Model licenses',
-      'prompt-assistant': 'Prompt assistant',
       skills: 'Skills',
       workflows: 'Workflows',
     },
@@ -5384,7 +5382,7 @@ export const en = {
       notConnected: 'This Studio has no prompt assistant: it is an older one.',
       noModel: 'The prompt assistant has no model yet: choose one in Settings → Prompt assistant.',
       noKey: 'That service has no key yet: add it in Settings → Services.',
-      noAssets: 'The local Qwen assets were not found: scan the model folder first (bin and gguf under MX\\llm), or pick another model in Settings → Prompt assistant.',
+      noAssets: 'The local prompt model (Qwen2.5-1.5B) was not found: install it first, or scan the model library folder (bin and gguf under MX\\llm).',
       noVision: 'The local Qwen cannot see pictures: pick a model that can for "Prompt from reference" in Settings → Prompt assistant.',
       failed: 'The prompt assistant did not answer.',
     },

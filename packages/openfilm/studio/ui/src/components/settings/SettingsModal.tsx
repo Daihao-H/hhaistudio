@@ -17,7 +17,6 @@ import { hasNotes } from '../WhatsNew';
 import { useWebUpdate } from '../UpdateButton';
 import { api, type StudioPrefs, type StudioVersion } from '@/api';
 import { AgentsSection } from './AgentsSection';
-import { PromptAssistantSection } from './PromptAssistantSection';
 import { SkillsSection } from './SkillsSection';
 import { DiagnosticsGroup } from './DiagnosticsGroup';
 import { EnvironmentCheckPanel } from './EnvironmentCheckPanel';
@@ -34,14 +33,13 @@ import { CurveColorsGroup } from './CurveColorsGroup';
 import { LARGE_DIALOG_SIZE } from '../dialog-chrome';
 import { LibraryCategoriesGroup } from './LibraryCategoriesGroup';
 
-export type SettingsSection = 'general' | 'agents' | 'models' | 'workflows' | 'performance' | 'licenses' | 'developer' | 'shortcuts' | 'advanced' | 'prompt-assistant' | 'skills';
+export type SettingsSection = 'general' | 'agents' | 'models' | 'workflows' | 'performance' | 'licenses' | 'developer' | 'shortcuts' | 'advanced' | 'skills';
 
 /* the nav, in groups: what OpenFilm does, then help (Agents only inside an app with a chat: lib/host.ts `agents`;
    Advanced for what is already set for the best experience; Developer always, for its diagnostics).
-   The prompt assistant and the skills are always there: the assistant's own models are the ones the person
-   already configured (and the three local backends), the skills are the library's (components/library/SkillsPane) */
+   提示词优化固定用本机 Qwen2.5-1.5B，不再单设模型选择分区；技能库分区照常保留。 */
 const NAV: Array<{ group: 'settings' | 'help'; sections: SettingsSection[] }> = [
-  { group: 'settings', sections: ['general', ...(studioHost?.agents ? ['agents' as const] : []), 'models', 'workflows', 'prompt-assistant', 'skills', 'performance', 'licenses'] },
+  { group: 'settings', sections: ['general', ...(studioHost?.agents ? ['agents' as const] : []), 'models', 'workflows', 'skills', 'performance', 'licenses'] },
   { group: 'help', sections: ['shortcuts', 'advanced', 'developer'] },
 ];
 
@@ -55,7 +53,6 @@ const SECTION_ICON: Record<SettingsSection, React.ReactNode> = {
   developer: <SquareTerminal size={18} strokeWidth={1.75} />,
   shortcuts: <Keyboard size={18} strokeWidth={1.75} />,
   advanced: <SlidersHorizontal size={18} strokeWidth={1.75} />,
-  'prompt-assistant': <Sparkles size={18} strokeWidth={1.75} />,
   skills: <GraduationCap size={18} strokeWidth={1.75} />,
 };
 
@@ -71,7 +68,6 @@ const SECTION_WORDS: Record<SettingsSection, string | string[]> = {
   developer: ['settings.developer', 'settings.report', 'settings.selfCheck'],
   shortcuts: 'settings.shortcuts',
   advanced: ['settings.advanced', ...(studioHost?.notifications ? ['settings.notifications'] : []), 'settings.versions', 'settings.playback', 'settings.libraryCategories'],
-  'prompt-assistant': 'ai.assistant',
   skills: 'ai.skills',
 };
 
@@ -201,7 +197,6 @@ export function SettingsModal({ open, onClose, section: opening, projectId }: Se
             {showing === 'agents' && <AgentsSection />}
             {showing === 'models' && <ModelsSection />}
             {showing === 'workflows' && <WorkflowsSection projectId={projectId} />}
-            {showing === 'prompt-assistant' && <PromptAssistantSection />}
             {showing === 'skills' && <SkillsSection />}
             {showing === 'performance' && <PerformanceSection />}
             {showing === 'licenses' && <LicensesSection />}

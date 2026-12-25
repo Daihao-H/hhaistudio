@@ -4,14 +4,14 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { zhCN } from '../i18n/zh-CN.ts';
 import { en } from '../i18n/en.ts';
 import { guessKind, PROMPT_KIND_CHIPS } from '../lib/prompt-kind.ts';
 
 const read = (rel: string) => readFileSync(new URL(rel, import.meta.url), 'utf8');
 
-test('对话框：与内嵌按钮共用服务端提示词助手（听设置页的模型），不再直连本机模型另搞一套', () => {
+test('对话框：与内嵌按钮共用服务端本机固定模型链路，不再直连 IPC 也不提供选模型设置入口', () => {
   const src = read('./PromptOptimizer.tsx');
   assert.match(src, /data-prompt-optimizer[\s>]/);
   assert.match(src, /data-prompt-input/);
@@ -31,9 +31,8 @@ test('对话框：与内嵌按钮共用服务端提示词助手（听设置页�
   assert.match(src, /data-prompt-install/);
   assert.match(src, /optimizer\.install\(\)/);
   assert.match(src, /window\.setInterval\(\(\) => \{[\s\S]*?\}, 800\)/);
-  /* 能直接跳到 设置 → 提示词助手 换模型 */
-  assert.match(src, /data-prompt-open-settings/);
-  assert.match(src, /t\('settings\.sections\.prompt-assistant'\)/);
+  /* 不再跳到「设置 → 提示词助手」：那个分区已删，模型固定为本机 Qwen2.5-1.5B */
+  assert.doesNotMatch(src, /onOpenSettings|data-prompt-open-settings|settings\.sections\.prompt-assistant/);
 });
 
 test('按生成类型自动判断：音乐/音效/图片/视频各走各的维度，拿不准就交给模型', () => {
@@ -57,10 +56,17 @@ test('入口只有命令面板那条命令，工程视图只挂一处', () => {
   assert.match(view, /run: \(\) => setPromptOpen\(true\)/);
   assert.match(view, /<PromptOptimizer open=\{promptOpen\}/);
   assert.match(view, /optimizer=\{studioHost\?\.promptOptimizer \?\? null\}/);
-  assert.match(view, /onOpenSettings=\{\(\) => setSettingsOpen\('prompt-assistant'\)\}/);
+  assert.doesNotMatch(view, /setSettingsOpen\('prompt-assistant'\)/);
   assert.match(view, /\{ id: 'prompt', label: t\('promptOptimizer\.title'\), run: \(\) => setPromptOpen\(true\) \}/);
   /* 顶栏没有第二颗按钮：入口是面板里的命令 */
   assert.equal(/data-prompt-optimizer-trigger/.test(view), false);
+});
+
+test('设置页不再有「提示词助手」分区，孤儿组件与插槽文件已删除', () => {
+  const modal = read('./settings/SettingsModal.tsx');
+  assert.doesNotMatch(modal, /prompt-assistant|PromptAssistantSection/);
+  assert.equal(existsSync(new URL('./settings/PromptAssistantSection.tsx', import.meta.url)), false);
+  assert.equal(existsSync(new URL('../lib/prompt-assistant-slot.ts', import.meta.url)), false);
 });
 
 test('两种语言的键一致，{model} 占位符在两边都有', () => {

@@ -32,7 +32,7 @@ const call = async (/** @type {any} */ deps, /** @type {string} */ method, /** @
 
 /** 一份在内存里的 prefs。 */
 const prefsOf = (start = {}) => {
-  const data = { promptAssistant: null, optimizeSkill: null, ...start };
+  const data = { optimizeSkill: null, ...start };
   return {
     data,
     read: () => data,

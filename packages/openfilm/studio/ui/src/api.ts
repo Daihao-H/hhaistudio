@@ -165,23 +165,6 @@ export interface CutPreview {
 }
 /** A prompt the person keeps (studio/server/prompts.mjs): theirs, not a project's. */
 export interface PromptAsset { id: string; title?: string; content: string; tags: string[]; favorite: boolean; created: number; updated: number }
-/**
- * Which model does each prompt job (方案一 组 E): the person's own settings, read from where they already are
- * (Settings → Models), never a key. The server's side of this is `studio/server/ai/prompt.mjs`.
- *
- * 没配的那一档是 null（服务端照实说没配），配了的那个 provider 是服务端 SERVICES 的键：
- * openai / openrouter / ollama / lmstudio / comfyui-qwen / local。
- */
-export interface AIPromptSlot {
-  provider?: string;
-  modelId?: string;
-  baseUrl?: string;
-}
-export interface AIPromptConfig {
-  optimize: AIPromptSlot | null;
-  translate: AIPromptSlot | null;
-  vision: AIPromptSlot | null;
-}
 
 /** Breeze TTS 2 的状态（studio/server/breeze.mjs 的 GET /api/breeze/status）：它的目录、运行/就绪/加载中、进度与原因。 */
 export interface BreezeStatus {
@@ -589,9 +572,7 @@ export interface StudioPrefs {
   aiWorkspace?: { open: boolean; lastPage?: string } | null;
   /** the AI page's settings: the netdisk link for models it cannot fetch, the thumbnail cache's size, the node index sources (empty: offline, only what is installed here) */
   ai?: { netdiskUrl?: string; thumbnailCache?: { maxEntries?: number }; workflowIndexSources?: string[] } | null;
-  /** which configured model does each prompt job: ids of the person's own configuration, never a key */
-  promptAssistant?: { optimize?: string; translate?: string; vision?: string } | null;
-  /** which skill writes a better prompt for each kind of media: 'auto', 'default', or a skill's uid — only the kinds one was set for (the server answers with the keys that are there) */
+    /** which skill writes a better prompt for each kind of media: 'auto', 'default', or a skill's uid — only the kinds one was set for (the server answers with the keys that are there) */
   optimizeSkill?: Partial<Record<'image' | 'music' | 'video', 'auto' | 'default' | string>> | null;
 }
 
@@ -841,7 +822,7 @@ mossRuntimeCancel: () => call<MossRuntimeState>('local-image/runtime/cancel', { 
   revealProject: (id: string) => call<object>(`projects/${encodeURIComponent(id)}/reveal`, { method: 'POST', json: {} }),
   /** one of them in the system's file manager */
   openLocation: (which: keyof StudioLocations) => call<{ ok: true }>(`locations/${which}`, { method: 'POST', json: {} }),
-  setPrefs: (patch: { proxies?: Partial<StudioPrefs['proxies']>; seenVersion?: string; projectsFolder?: string | null; keys?: unknown; autoVersions?: boolean; libraryCategories?: StudioPrefs['libraryCategories']; mossKeepWarm?: boolean; mossWarmOnLaunch?: boolean; mossStayLaunched?: boolean; telaModelsDir?: string | null; mossIdleReleaseMs?: number; releaseAfterJob?: StudioPrefs['releaseAfterJob']; reserveVram?: boolean; perfMode?: StudioPrefs['perfMode']; perfManual?: StudioPrefs['perfManual']; previewAutoDegrade?: boolean; aiWorkspace?: StudioPrefs['aiWorkspace']; ai?: StudioPrefs['ai']; promptAssistant?: StudioPrefs['promptAssistant']; optimizeSkill?: Partial<NonNullable<StudioPrefs['optimizeSkill']>> }) => call<StudioPrefs>('prefs', { method: 'PATCH', json: patch }).then((prefs) => {
+  setPrefs: (patch: { proxies?: Partial<StudioPrefs['proxies']>; seenVersion?: string; projectsFolder?: string | null; keys?: unknown; autoVersions?: boolean; libraryCategories?: StudioPrefs['libraryCategories']; mossKeepWarm?: boolean; mossWarmOnLaunch?: boolean; mossStayLaunched?: boolean; telaModelsDir?: string | null; mossIdleReleaseMs?: number; releaseAfterJob?: StudioPrefs['releaseAfterJob']; reserveVram?: boolean; perfMode?: StudioPrefs['perfMode']; perfManual?: StudioPrefs['perfManual']; previewAutoDegrade?: boolean; aiWorkspace?: StudioPrefs['aiWorkspace']; ai?: StudioPrefs['ai']; optimizeSkill?: Partial<NonNullable<StudioPrefs['optimizeSkill']>> }) => call<StudioPrefs>('prefs', { method: 'PATCH', json: patch }).then((prefs) => {
     window.dispatchEvent(new Event(PREFS_EVENT));
     return prefs;
   }),
@@ -946,21 +927,9 @@ mossRuntimeCancel: () => call<MossRuntimeState>('local-image/runtime/cancel', { 
   aiRetryTask: (taskId: string, body: { inputs: Record<string, unknown>; platform?: string; refs?: string[]; seed?: number; seedStep?: number }) => call<{ taskId: string }>(
     `ai/tasks/${encodeURIComponent(taskId)}/retry`, { method: 'POST', json: body },
   ),
-  /* ── the prompt assistant (方案一 组 E; studio/server/ai/prompt.mjs): the server answers with a code, and the page
-       says that — no model, no key, or a service that cannot be reached ── */
-  aiPromptConfig: () => call<AIPromptConfig>('ai/prompt/config'),
-  /** write the shape itself (方案一 §2.6 的 PUT): the settings page keeps ids in prefs instead, and the server reads those */
-  aiPromptConfigSave: (body: { optimize?: { provider: string; modelId?: string; baseUrl?: string } | null; translate?: { provider: string; modelId?: string; baseUrl?: string } | null; vision?: { modelId?: string } | null }) => call<AIPromptConfig>(
-    'ai/prompt/config', { method: 'PUT', json: body },
-  ),
+  /* ── 提示词优化（studio/server/ai/prompt.mjs）：固定走本机 Qwen2.5-1.5B-Instruct-Q4_K_M.gguf，不可在设置里改模型 ── */
   aiPromptOptimize: (body: { text: string; media: MediaKind | 'music' | 'sfx' | 'auto'; tone?: string }) => call<{ text: string; via: string }>(
     'ai/prompt/optimize', { method: 'POST', json: body },
-  ),
-  aiPromptTranslate: (body: { text: string; targetLang: string }) => call<{ text: string; via: string }>(
-    'ai/prompt/translate', { method: 'POST', json: body },
-  ),
-  aiPromptReverse: (body: { refs: string[]; media: MediaKind }) => call<{ text: string; via: string }>(
-    'ai/prompt/reverse', { method: 'POST', json: body },
   ),
   /* ── the dependency check and the repair plan (方案一 组 D; studio/server/ai/repair.mjs) ── */
   /** what a workflow needs that this computer has not got: the report, and where the models are fetched by hand */

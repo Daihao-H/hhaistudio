@@ -15,10 +15,7 @@
  *
  * The prompt assistant and the skills are routes of this module too (方案一 组 E), in their own files:
  *
- *   GET  /api/ai/prompt/config · PUT …         → { optimize, translate, vision }
- *   POST /api/ai/prompt/optimize  { text, media }       → { text, via }
- *   POST /api/ai/prompt/translate { text, targetLang }  → { text, via }
- *   POST /api/ai/prompt/reverse   { refs, media }       → { text, via }
+ *   POST /api/ai/prompt/optimize  { text, media, tone? }  → { text, via } (always local Qwen2.5-1.5B)
  *   GET  /api/ai/skills · PUT /api/ai/skills/optimize   → { skills, optimizeSkill }
  *
  * The dependency check and the repair plan are routes of this module too (方案一 组 D), in their own file:

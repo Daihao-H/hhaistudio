@@ -1,6 +1,6 @@
 /**
  * 「优化提示词」内嵌按钮契约：
- * 1. 按钮组件只有一条推理链路（api.aiPromptOptimize → 设置页的模型与技能），带单步撤销；
+ * 1. 按钮组件只有一条推理链路（api.aiPromptOptimize → 服务端固定本机 Qwen2.5-1.5B 与技能），带单步撤销；
  * 2. 画布图片/视频/音乐/音效节点面板挂对应 media，tts 台词框不挂；
  * 3. 音效生成的描述框、音乐生成的风格框、在线音乐提示词框都挂上各自的类型；
  * 4. 纯函数 promptMediaForMake 直接跑真函数断言。
@@ -31,6 +31,7 @@ test('共享按钮：走 api.aiPromptOptimize，失败按 ai.sparkle 如实说�
   assert.match(src, /data-prompt-optimize-run=""/);
   assert.match(src, /data-prompt-optimize-undo=""/);
   assert.match(src, /onApply\(before\)/);
+  assert.doesNotMatch(src, /onOpenSettings|settings\.sections\.prompt-assistant/);
 });
 
 test('画布面板：图片/视频/音乐/音效输入框上方嵌入对应类型的优化按钮，回填 useDraft.set', () => {

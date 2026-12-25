@@ -42,7 +42,6 @@
  *                 默认 true，用户恢复原参数或手动改过代理高度后为 false，此后不再自动降级
  *   aiWorkspace   AI 功能页自己的状态（跨项目）：开没开、上次停在哪个页面（方案二 D-S4）
  *   ai            AI 页的设置：体检用的网盘链接、缩略图缓存条数、节点索引源（空数组 = 离线，只比对本机已装节点）
- *   promptAssistant  提示词助手三类任务各用哪个已配置的模型：只存配置 id，不存密钥
  *   optimizeSkill 按媒体（image/music/video）指定用哪个 Skill 优化提示词：'auto' / 'default' / Skill 的 uid
  */
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
@@ -56,11 +55,10 @@ import { chooseFolder, chosenFolder } from '../../src/locations.mjs';
 /** @typedef {{ root: string | null, folders: string[], selected: string | null, runtime: string | null }} KindFolders */
 /** @typedef {{ open: boolean, lastPage?: string }} AiWorkspace */
 /** @typedef {{ netdiskUrl?: string, thumbnailCache?: { maxEntries: number }, workflowIndexSources: string[] }} AiPrefs */
-/** @typedef {{ optimize?: string, translate?: string, vision?: string }} PromptAssistant */
 /** @typedef {{ image?: string, music?: string, video?: string }} OptimizeSkill */
 /* The AI page's four are optional on purpose: what is not set is not in the answer at all (prefsOf), so a prefs.json
    without them reads, and answers, exactly as it did before the AI page. */
-/** @typedef {{ proxies: { on: boolean, height: 540 | 720 | 1080 }, seenVersion: string | null, projectsFolder: string | null, keys: Keys | null, autoVersions: boolean, showAutoVersions: boolean, libraryCategories: LibraryCategories | null, modelRoot: string | null, modelFolders: string[], modelChoice: string | null, modelFoldersByKind: Record<string, KindFolders>, breezeFolder: string | null, breezePort: number, indexttsFolder: string | null, aceMusicDir: string | null, mossFolder: string | null, telaFolder: string | null, telaModelsDir: string | null, mossPort: number | null, mossWarmOnLaunch?: boolean, mossStayLaunched?: boolean, imageWeightRoots: string[], loadedModels: Record<string, number>, lastBackend: { backend: string, model: string, at: number } | null, mossKeepWarm: boolean, mossIdleReleaseMs: number, releaseAfterJob: 'always' | 'idle' | 'never', weightCacheGB: number, weightCacheDir: string | null, reserveVram: boolean, perfMode: string, perfManual: Record<string, number | boolean | string> | null, previewAutoDegrade: boolean, libraryRoot: string | null, promptFolder: string | null, aiWorkspace?: AiWorkspace | null, ai?: AiPrefs | null, promptAssistant?: PromptAssistant | null, optimizeSkill?: OptimizeSkill | null }} Prefs */
+/** @typedef {{ proxies: { on: boolean, height: 540 | 720 | 1080 }, seenVersion: string | null, projectsFolder: string | null, keys: Keys | null, autoVersions: boolean, showAutoVersions: boolean, libraryCategories: LibraryCategories | null, modelRoot: string | null, modelFolders: string[], modelChoice: string | null, modelFoldersByKind: Record<string, KindFolders>, breezeFolder: string | null, breezePort: number, indexttsFolder: string | null, aceMusicDir: string | null, mossFolder: string | null, telaFolder: string | null, telaModelsDir: string | null, mossPort: number | null, mossWarmOnLaunch?: boolean, mossStayLaunched?: boolean, imageWeightRoots: string[], loadedModels: Record<string, number>, lastBackend: { backend: string, model: string, at: number } | null, mossKeepWarm: boolean, mossIdleReleaseMs: number, releaseAfterJob: 'always' | 'idle' | 'never', weightCacheGB: number, weightCacheDir: string | null, reserveVram: boolean, perfMode: string, perfManual: Record<string, number | boolean | string> | null, previewAutoDegrade: boolean, libraryRoot: string | null, promptFolder: string | null, aiWorkspace?: AiWorkspace | null, ai?: AiPrefs | null, optimizeSkill?: OptimizeSkill | null }} Prefs */
 
 /** Proxies on by default, at 720p; versions saved by the person only, and only theirs listed; the preview may degrade itself once. */
 export const DEFAULT_PREFS = /** @type {Prefs} */ ({ proxies: { on: true, height: 720 }, seenVersion: null, projectsFolder: null, keys: null, autoVersions: false, showAutoVersions: false, libraryCategories: null, modelRoot: null, modelFolders: [], modelChoice: null, modelFoldersByKind: {}, breezeFolder: null, breezePort: 7870, indexttsFolder: null, aceMusicDir: null, mossFolder: null, telaFolder: null, telaModelsDir: null, mossPort: null, mossWarmOnLaunch: true, mossStayLaunched: false, imageWeightRoots: [], loadedModels: {}, lastBackend: null, mossKeepWarm: true, mossIdleReleaseMs: 15 * 60 * 1000, releaseAfterJob: 'idle', weightCacheGB: 14, weightCacheDir: null, reserveVram: false, perfMode: 'auto', perfManual: null, previewAutoDegrade: true, libraryRoot: null, promptFolder: null });
@@ -128,7 +126,7 @@ export function libraryCategoriesOf(raw) {
 
 /** What is kept, each field checked; anything missing or wrong is its default. @param {unknown} raw @returns {Prefs} */
 export function prefsOf(raw) {
-  const p = /** @type {{ proxies?: { on?: unknown, height?: unknown }, seenVersion?: unknown, projectsFolder?: unknown, keys?: unknown, autoVersions?: unknown, showAutoVersions?: unknown, libraryCategories?: unknown, modelRoot?: unknown, modelFolders?: unknown, modelChoice?: unknown, modelFoldersByKind?: unknown, breezeFolder?: unknown, breezePort?: unknown, indexttsFolder?: unknown, aceMusicDir?: unknown, mossFolder?: unknown, telaFolder?: unknown, telaModelsDir?: unknown, mossPort?: unknown, imageWeightRoots?: unknown, loadedModels?: unknown, lastBackend?: unknown, mossKeepWarm?: unknown, mossWarmOnLaunch?: unknown, mossStayLaunched?: unknown, mossIdleReleaseMs?: unknown, releaseAfterJob?: unknown, weightCacheGB?: unknown, weightCacheDir?: unknown, libraryRoot?: unknown, promptFolder?: unknown, reserveVram?: unknown, perfMode?: unknown, perfManual?: unknown, previewAutoDegrade?: unknown, aiWorkspace?: unknown, ai?: unknown, promptAssistant?: unknown, optimizeSkill?: unknown } | null} */ (raw && typeof raw === 'object' ? raw : null);
+  const p = /** @type {{ proxies?: { on?: unknown, height?: unknown }, seenVersion?: unknown, projectsFolder?: unknown, keys?: unknown, autoVersions?: unknown, showAutoVersions?: unknown, libraryCategories?: unknown, modelRoot?: unknown, modelFolders?: unknown, modelChoice?: unknown, modelFoldersByKind?: unknown, breezeFolder?: unknown, breezePort?: unknown, indexttsFolder?: unknown, aceMusicDir?: unknown, mossFolder?: unknown, telaFolder?: unknown, telaModelsDir?: unknown, mossPort?: unknown, imageWeightRoots?: unknown, loadedModels?: unknown, lastBackend?: unknown, mossKeepWarm?: unknown, mossWarmOnLaunch?: unknown, mossStayLaunched?: unknown, mossIdleReleaseMs?: unknown, releaseAfterJob?: unknown, weightCacheGB?: unknown, weightCacheDir?: unknown, libraryRoot?: unknown, promptFolder?: unknown, reserveVram?: unknown, perfMode?: unknown, perfManual?: unknown, previewAutoDegrade?: unknown, aiWorkspace?: unknown, ai?: unknown, optimizeSkill?: unknown } | null} */ (raw && typeof raw === 'object' ? raw : null);
   const folder = (/** @type {unknown} */ v) => (typeof v === 'string' && isAbsolute(v) ? resolve(v) : null);
   const height = Number(p?.proxies?.height);
   /* VoiceLab 的端口：只认 1–65535 的整数，其余回落 7870（breeze.mjs 不再自己判） */
@@ -243,9 +241,6 @@ export function prefsOf(raw) {
       .filter((one) => typeof one === 'string' && one.trim()).map((one) => String(one).trim().slice(0, 500)).slice(0, 20),
   } : null;
   /* only the keys that are there: what is written is what the page reads back, and nothing is null */
-  const pa = thing(p?.promptAssistant);
-  const paKept = /** @type {PromptAssistant} */ ({ ...(word(pa?.optimize) ? { optimize: word(pa?.optimize) } : {}), ...(word(pa?.translate) ? { translate: word(pa?.translate) } : {}), ...(word(pa?.vision) ? { vision: word(pa?.vision) } : {}) });
-  const promptAssistant = pa && Object.keys(paKept).length ? paKept : null;
   const os = thing(p?.optimizeSkill);
   const osKept = /** @type {OptimizeSkill} */ ({ ...(word(os?.image) ? { image: word(os?.image) } : {}), ...(word(os?.music) ? { music: word(os?.music) } : {}), ...(word(os?.video) ? { video: word(os?.video) } : {}) });
   const optimizeSkill = os && Object.keys(osKept).length ? osKept : null;
@@ -297,7 +292,6 @@ export function prefsOf(raw) {
     /* the AI page's four, only once they are set: an unset one is not in the answer at all, as it never was */
     ...(aiWorkspace ? { aiWorkspace } : {}),
     ...(ai ? { ai } : {}),
-    ...(promptAssistant ? { promptAssistant } : {}),
     ...(optimizeSkill ? { optimizeSkill } : {}),
   };
 }
@@ -311,7 +305,6 @@ const file = () => join(studioHome(), 'prefs.json');
 const AI_FIELDS = /** @type {Record<string, Record<string, any> | null>} */ ({
   aiWorkspace: { open: null, lastPage: null },
   ai: { netdiskUrl: null, thumbnailCache: { maxEntries: null }, workflowIndexSources: null },
-  promptAssistant: { optimize: null, translate: null, vision: null },
   optimizeSkill: { image: null, music: null, video: null },
 });
 
@@ -378,7 +371,7 @@ export function readPrefs() {
  */
 export function writePrefs(patch) {
   const now = readPrefs();
-  const asked = /** @type {{ proxies?: object, seenVersion?: unknown, projectsFolder?: unknown, keys?: unknown, autoVersions?: unknown, showAutoVersions?: unknown, libraryCategories?: unknown, modelRoot?: unknown, modelFolders?: unknown, modelChoice?: unknown, modelFoldersByKind?: unknown, breezeFolder?: unknown, breezePort?: unknown, indexttsFolder?: unknown, loadedModels?: unknown, lastBackend?: unknown, mossKeepWarm?: unknown, mossWarmOnLaunch?: unknown, mossStayLaunched?: unknown, telaModelsDir?: unknown, mossIdleReleaseMs?: unknown, releaseAfterJob?: unknown, perfMode?: unknown, perfManual?: unknown, previewAutoDegrade?: unknown, aiWorkspace?: unknown, ai?: unknown, promptAssistant?: unknown, optimizeSkill?: unknown }} */ (patch && typeof patch === 'object' ? patch : {});
+  const asked = /** @type {{ proxies?: object, seenVersion?: unknown, projectsFolder?: unknown, keys?: unknown, autoVersions?: unknown, showAutoVersions?: unknown, libraryCategories?: unknown, modelRoot?: unknown, modelFolders?: unknown, modelChoice?: unknown, modelFoldersByKind?: unknown, breezeFolder?: unknown, breezePort?: unknown, indexttsFolder?: unknown, loadedModels?: unknown, lastBackend?: unknown, mossKeepWarm?: unknown, mossWarmOnLaunch?: unknown, mossStayLaunched?: unknown, telaModelsDir?: unknown, mossIdleReleaseMs?: unknown, releaseAfterJob?: unknown, perfMode?: unknown, perfManual?: unknown, previewAutoDegrade?: unknown, aiWorkspace?: unknown, ai?: unknown, optimizeSkill?: unknown }} */ (patch && typeof patch === 'object' ? patch : {});
   /* the AI page's own fields are changed one key at a time too: a patch of { optimize: … } keeps `translate`; null clears the whole field */
   const nest = (/** @type {unknown} */ was, /** @type {unknown} */ ask) => (ask === undefined ? was
     : ask === null || typeof ask !== 'object' || Array.isArray(ask) ? ask
@@ -388,7 +381,6 @@ export function writePrefs(patch) {
     proxies: { ...now.proxies, ...(asked.proxies ?? {}) },
     aiWorkspace: nest(now.aiWorkspace, asked.aiWorkspace),
     ai: nest(now.ai, asked.ai),
-    promptAssistant: nest(now.promptAssistant, asked.promptAssistant),
     optimizeSkill: nest(now.optimizeSkill, asked.optimizeSkill),
   });
   const at = file();
@@ -398,13 +390,13 @@ export function writePrefs(patch) {
   /* a field the page cleared (null) is not in `own` any more: it is written as null, so what was kept in the file does not bring it back */
   /** @type {Record<string, null>} */
   const cleared = {};
-  for (const key of /** @type {const} */ (['aiWorkspace', 'ai', 'promptAssistant', 'optimizeSkill'])) if (asked[key] === null) cleared[key] = null;
+  for (const key of /** @type {const} */ (['aiWorkspace', 'ai', 'optimizeSkill'])) if (asked[key] === null) cleared[key] = null;
   /* inside the AI page's own fields this one knows only some keys: a key it does not know (a newer OpenFilm's) is
    * written back as it was, as the top-level keys it does not know are; a key it does know comes from what this one
    * wrote, so one the page cleared, or one this one refused, does not come back out of the file */
   /** @type {Record<string, object>} */
   const inside = {};
-  for (const key of /** @type {const} */ (['aiWorkspace', 'ai', 'promptAssistant', 'optimizeSkill'])) {
+  for (const key of /** @type {const} */ (['aiWorkspace', 'ai', 'optimizeSkill'])) {
     const was = /** @type {any} */ (kept)[key];
     const mine = /** @type {any} */ (own)[key];
     if (was && typeof was === 'object' && !Array.isArray(was) && mine && typeof mine === 'object' && !Array.isArray(mine)) inside[key] = unknownOf(was, mine, AI_FIELDS[key]);

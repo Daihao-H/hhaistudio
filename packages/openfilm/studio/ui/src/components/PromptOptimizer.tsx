@@ -1,16 +1,16 @@
 /**
  * 提示词优化对话框（工具 → 提示词优化 / 命令面板）：一句话进，一条更具体的提示词出。
  *
- * **只有一条推理链路**：这里与画布各节点、音效/音乐生成输入框旁的「优化提示词」按钮一样，
- * 都调服务端 `POST /api/ai/prompt/optimize`（studio/server/ai/prompt.mjs）——用「设置 → 提示词助手」
- * 里为「优化提示词」选好的模型与按媒体配的技能，不再绕过设置直连本机模型（`studioHost.promptOptimizer.optimize` 已弃用这条路）。
+ * **只有一条推理链路、一个模型**：这里与画布各节点、音效/音乐生成输入框旁的「优化提示词」按钮一样，
+ * 都调服务端 `POST /api/ai/prompt/optimize`（studio/server/ai/prompt.mjs），固定走本机
+ * Qwen2.5-1.5B-Instruct-Q4_K_M.gguf（不可在设置里换模型），外加按媒体配的优化技能。
  *
- * 本机千问（`local-qwen`）只在服务端如实报回「资产没找到（model-not-installed）」时，这里才提供
+ * 本机模型只在服务端如实报回「资产没找到（model-not-installed）」时，这里才提供
  * `optimizer.install()` 的下载/安装兜底与进度；不再一打开弹窗就预热占显存。
  */
 import * as React from 'react';
 import { createPortal } from 'react-dom';
-import { Check, Copy, Loader2, Settings2, Sparkles, Wand2, X } from 'lucide-react';
+import { Check, Copy, Loader2, Sparkles, Wand2, X } from 'lucide-react';
 import { useT } from '@/i18n';
 import { api } from '@/api';
 import { aiAssistantError } from '@/lib/ai-page';
@@ -27,8 +27,6 @@ export interface PromptOptimizerProps {
   optimizer?: HostPromptOptimizer | null;
   /** 打开时先填进来的那句话（从别处带过来的想法）。 */
   seed?: string;
-  /** 跳到 设置 → 提示词助手（换优化模型、配密钥）。 */
-  onOpenSettings?: () => void;
 }
 
 function bytes(value: number): string {
@@ -37,7 +35,7 @@ function bytes(value: number): string {
   return `${Math.max(1, Math.round(value / 1024 ** 2))} MB`;
 }
 
-export function PromptOptimizer({ open, onClose, optimizer = null, seed = '', onOpenSettings }: PromptOptimizerProps) {
+export function PromptOptimizer({ open, onClose, optimizer = null, seed = '' }: PromptOptimizerProps) {
   const t = useT();
   const [text, setText] = React.useState('');
   const [tone, setTone] = React.useState<string>('');
@@ -99,10 +97,6 @@ export function PromptOptimizer({ open, onClose, optimizer = null, seed = '', on
     }).catch(() => setProblem(t('promptOptimizer.why_failed')));
   };
 
-  const openAssistantSettings = onOpenSettings
-    ? () => { onOpenSettings(); onClose(); }
-    : undefined;
-
   const run = async () => {
     const ask = text.trim();
     if (!ask || busy) return;
@@ -125,9 +119,7 @@ export function PromptOptimizer({ open, onClose, optimizer = null, seed = '', on
     } catch (e) {
       const key = aiAssistantError(e);
       setProblemKey(key);
-      if (key === 'no-model') setProblem(t('ai.sparkle.noModel'));
-      else if (key === 'no-key') setProblem(t('ai.sparkle.noKey'));
-      else if (key === 'no-assets') setProblem(t('ai.sparkle.noAssets'));
+      if (key === 'no-assets') setProblem(t('ai.sparkle.noAssets'));
       else if (key === 'not-connected') setProblem(t('ai.sparkle.notConnected'));
       else setProblem(e instanceof Error && e.message ? e.message : t('promptOptimizer.why_failed'));
     } finally {
@@ -159,15 +151,8 @@ export function PromptOptimizer({ open, onClose, optimizer = null, seed = '', on
           <Wand2 size={15} className="shrink-0 text-[var(--accent)]" />
           <span className="text-[13px] font-medium text-[var(--text)]">{t('promptOptimizer.title')}</span>
           <span className="min-w-0 truncate text-[11.5px] text-[var(--text-faint)]">{t('promptOptimizer.subtitle')}</span>
-          {openAssistantSettings ? (
-            <button type="button" data-prompt-open-settings onClick={openAssistantSettings}
-              title={t('settings.sections.prompt-assistant')}
-              className="ml-auto inline-flex h-6 shrink-0 items-center gap-1 rounded px-2 text-[11.5px] text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)]">
-              <Settings2 size={12} />{t('promptOptimizer.modelSettings')}
-            </button>
-          ) : null}
           <button type="button" onClick={onClose} aria-label={t('promptOptimizer.close')}
-            className={`${openAssistantSettings ? '' : 'ml-auto '}inline-flex h-6 w-6 shrink-0 items-center justify-center rounded text-[var(--text-faint)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)]`}>
+            className="ml-auto inline-flex h-6 w-6 shrink-0 items-center justify-center rounded text-[var(--text-faint)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)]">
             <X size={14} />
           </button>
         </div>
@@ -223,12 +208,6 @@ export function PromptOptimizer({ open, onClose, optimizer = null, seed = '', on
                       <div className="h-full rounded-full bg-[var(--accent)] transition-all" style={{ width: `${Math.max(progress, 2)}%` }} />
                     </div>
                   </div>
-                ) : null}
-                {(problemKey === 'no-model' || problemKey === 'no-key' || problemKey === 'no-assets') && openAssistantSettings ? (
-                  <button type="button" onClick={openAssistantSettings}
-                    className="inline-flex h-7 items-center rounded bg-[var(--bg-hover)] px-2.5 text-[12px] text-[var(--text)] transition hover:bg-[var(--bg-pressed)]">
-                    {t('settings.sections.prompt-assistant')}
-                  </button>
                 ) : null}
               </div>
             </div>

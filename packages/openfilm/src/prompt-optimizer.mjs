@@ -155,7 +155,7 @@ function modelInDir(/** @type {string} */ root) {
 
 /**
  * 判定某个目录自带的提示词资产（同步；不看 PATH、`HHAI_LLAMA_SERVER` 或指针文件）。
- * 供扫描接线决定是否自动把 `promptAssistant.optimize` 设为 `'local-qwen'`：只有 `ready` 才建议自动选；
+ * 供扫描接线判断库里的资产是否齐备（提示词优化固定用这份本机模型，不再需要选模型）；
  * `hasModel && !hasServer` 说明库里有权重缺二进制，仍可记录 `promptFolder` 供一键安装补齐。
  * @param {string} dir
  * @returns {{ hasServer: boolean, hasModel: boolean, ready: boolean }}

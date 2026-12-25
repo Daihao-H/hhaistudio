@@ -117,11 +117,11 @@ test('the performance tier keeps known modes and whitelisted manual values only'
 
 test("the AI page's own preferences are kept in shape; unset ones are not in the answer at all, as before the AI page", () => {
   assert.deepEqual(
-    [prefsOf(null).aiWorkspace, prefsOf(null).ai, prefsOf(null).promptAssistant, prefsOf(null).optimizeSkill],
-    [undefined, undefined, undefined, undefined],
+    [prefsOf(null).aiWorkspace, prefsOf(null).ai, prefsOf(null).optimizeSkill],
+    [undefined, undefined, undefined],
     'a prefs.json without them reads, and answers, as it did before',
   );
-  assert.equal(Object.keys(prefsOf(null)).some((key) => key.startsWith('ai') || key === 'promptAssistant' || key === 'optimizeSkill'), false);
+  assert.equal(Object.keys(prefsOf(null)).some((key) => key.startsWith('ai') || key === 'optimizeSkill'), false);
   assert.deepEqual(prefsOf({ aiWorkspace: { open: true, lastPage: 'image' } }).aiWorkspace, { open: true, lastPage: 'image' });
   assert.equal(prefsOf({ aiWorkspace: { open: 'yes' } }).aiWorkspace, undefined, 'open must be a boolean');
   assert.deepEqual(prefsOf({ aiWorkspace: { open: false, lastPage: 7 } }).aiWorkspace, { open: false });
@@ -134,8 +134,7 @@ test("the AI page's own preferences are kept in shape; unset ones are not in the
   assert.deepEqual(prefsOf({ ai: { workflowIndexSources: Array.from({ length: 30 }, (_, i) => `https://s${i}`) } }).ai?.workflowIndexSources.length, 20, 'no more than twenty sources');
   assert.equal(prefsOf({ ai: 'offline' }).ai, undefined);
 
-  assert.deepEqual(prefsOf({ promptAssistant: { optimize: 'agent:fast', translate: '  ', vision: 7 } }).promptAssistant, { optimize: 'agent:fast' });
-  assert.equal(prefsOf({ promptAssistant: { optimize: '' } }).promptAssistant, undefined);
+  assert.equal('promptAssistant' in prefsOf({ promptAssistant: { optimize: 'agent:fast' } }), false, 'retired promptAssistant setting is not read back');
   assert.deepEqual(prefsOf({ optimizeSkill: { image: 'auto', music: 'default', video: 'uid-1', other: 'x' } }).optimizeSkill, { image: 'auto', music: 'default', video: 'uid-1' });
   assert.equal(prefsOf({ optimizeSkill: ['auto'] }).optimizeSkill, undefined);
   /* only the kinds one was set for: the page's type (ui/src/api.ts StudioPrefs['optimizeSkill']) must say so too */
@@ -186,17 +185,17 @@ test("the AI page's preferences are written one key at a time, read back, and nu
   try {
     assert.equal('aiWorkspace' in writePrefs({ proxies: { on: false } }), false, 'nothing of the AI page is in the answer until it is set');
     writePrefs({ aiWorkspace: { open: true, lastPage: 'video' } });
-    writePrefs({ promptAssistant: { optimize: 'agent:fast' } });
-    const both = writePrefs({ promptAssistant: { translate: 'comfy:qwen' } });
-    assert.deepEqual(both.promptAssistant, { optimize: 'agent:fast', translate: 'comfy:qwen' }, 'the other key stayed');
+    writePrefs({ optimizeSkill: { image: 'agent:fast' } });
+    const both = writePrefs({ optimizeSkill: { music: 'comfy:qwen' } });
+    assert.deepEqual(both.optimizeSkill, { image: 'agent:fast', music: 'comfy:qwen' }, 'the other key stayed');
     assert.deepEqual(both.aiWorkspace, { open: true, lastPage: 'video' });
     const written = JSON.parse(readFileSync(join(home, 'prefs.json'), 'utf8'));
-    assert.deepEqual(written.promptAssistant, { optimize: 'agent:fast', translate: 'comfy:qwen' });
-    const cleared = writePrefs({ promptAssistant: null });
-    assert.equal(cleared.promptAssistant, undefined);
+    assert.deepEqual(written.optimizeSkill, { image: 'agent:fast', music: 'comfy:qwen' });
+    const cleared = writePrefs({ optimizeSkill: null });
+    assert.equal(cleared.optimizeSkill, undefined);
     assert.deepEqual(cleared.aiWorkspace, { open: true, lastPage: 'video' }, 'clearing one leaves the others');
-    assert.equal(JSON.parse(readFileSync(join(home, 'prefs.json'), 'utf8')).promptAssistant, null, 'and what was kept in the file does not bring it back');
-    assert.equal(readPrefs().promptAssistant, undefined);
+    assert.equal(JSON.parse(readFileSync(join(home, 'prefs.json'), 'utf8')).optimizeSkill, null, 'and what was kept in the file does not bring it back');
+    assert.equal(readPrefs().optimizeSkill, undefined);
     assert.deepEqual(readPrefs().aiWorkspace, { open: true, lastPage: 'video' });
   } finally {
     if (was === undefined) delete process.env.OPENFILM_HOME; else process.env.OPENFILM_HOME = was;

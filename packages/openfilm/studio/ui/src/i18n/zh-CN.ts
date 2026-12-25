@@ -2979,8 +2979,7 @@ export const zhCN: Words = {
   /* 提示词优化助手（components/PromptOptimizer，主进程的 prompt-optimizer）：本机的小模型改写提示词 */
   promptOptimizer: {
     title: '提示词优化',
-    subtitle: '用 设置 → 提示词助手 选好的模型改写',
-    modelSettings: '模型设置',
+    subtitle: '本机模型 Qwen2.5-1.5B · 内容不出电脑',
     close: '关闭',
     noHost: '这个页面背后没有本机模型：请用桌面版。',
     notInstalled: '提示词优化助手会在这台电脑上跑一个小模型（{model}，约 1.1 GB）和约 60 MB 的运行时。只需下载一次，之后离线可用。',
@@ -3208,7 +3207,6 @@ export const zhCN: Words = {
       shortcuts: '键盘快捷键',
       advanced: '高级',
       licenses: '模型与许可',
-      'prompt-assistant': '提示词助手',
       skills: '技能',
       workflows: '工作流',
     },
@@ -5381,7 +5379,7 @@ export const zhCN: Words = {
       notConnected: '这个 Studio 没有提示词助手：它是个旧版本。',
       noModel: '提示词助手还没有模型：先在 设置 → 提示词助手 里选一个。',
       noKey: '那个服务还没有密钥：先在 设置 → 服务 里添上。',
-      noAssets: '本机千问的资产没找到：先扫描模型总目录（MX\\llm 里的 bin 与 gguf），或在 设置 → 提示词助手 里换一个模型。',
+      noAssets: '本机提示词模型（Qwen2.5-1.5B）没找到：先安装本机提示词模型，或扫描模型总目录（MX\\llm 里的 bin 与 gguf）。',
       noVision: '本机千问不会看图：在 设置 → 提示词助手 里给「从参考素材反推」另选一个能看图的模型。',
       failed: '提示词助手没有回答。',
     },

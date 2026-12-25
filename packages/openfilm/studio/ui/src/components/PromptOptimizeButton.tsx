@@ -1,7 +1,7 @@
 /**
- * 输入框旁的「优化提示词」小按钮：全软件只走一条服务端提示词助手链路
- * （POST /api/ai/prompt/optimize → studio/server/ai/prompt.mjs），用的是
- * 「设置 → 提示词助手」里为「优化提示词」选好的模型、以及按媒体配好的技能。
+ * 输入框旁的「优化提示词」小按钮：全软件只走一条本机优化链路
+ * （POST /api/ai/prompt/optimize → studio/server/ai/prompt.mjs），固定调用本机
+ * Qwen2.5-1.5B-Instruct-Q4_K_M.gguf，并叠加按媒体配好的优化技能（不改模型）。
  *
  * 画布图片/视频/音乐/音效节点的面板、音效生成的描述框、音乐生成的风格框、在线音乐提示词框
  * 共用这一颗按钮，不各写各的请求与错误映射。成功后给一枚单步「撤销优化」。
@@ -27,12 +27,10 @@ export interface PromptOptimizeButtonProps {
   disabled?: boolean;
   /** canvas 用画布浮动面板配色；default 用普通面板配色 */
   variant?: 'default' | 'canvas';
-  /** 没配模型或没密钥时显示的快捷入口：跳到 设置 → 提示词助手 */
-  onOpenSettings?: () => void;
 }
 
 export function PromptOptimizeButton({
-  text, media, onApply, tone, disabled = false, variant = 'default', onOpenSettings,
+  text, media, onApply, tone, disabled = false, variant = 'default',
 }: PromptOptimizeButtonProps) {
   const t = useT();
   const [busy, setBusy] = React.useState(false);
@@ -54,7 +52,8 @@ export function PromptOptimizeButton({
       onApply(answer.text.trim());
     } catch (e) {
       const key = aiAssistantError(e);
-      setProblem({ key, text: t(`ai.sparkle.${key}`) });
+      const detail = e instanceof Error && e.message ? e.message : '';
+      setProblem({ key, text: key === 'failed' && detail ? detail : t(`ai.sparkle.${key}`) });
     } finally {
       setBusy(false);
     }
@@ -89,11 +88,6 @@ export function PromptOptimizeButton({
         >
           <Undo2 size={12} />
           <span>{t('aiAudio.optimize.undo')}</span>
-        </button>
-      ) : null}
-      {problem && (problem.key === 'no-model' || problem.key === 'no-key') && onOpenSettings ? (
-        <button type="button" onClick={onOpenSettings} className={`${btn} underline underline-offset-2`}>
-          {t('settings.sections.prompt-assistant')}
         </button>
       ) : null}
       {problem ? <div role="alert" data-prompt-optimize-error="" className={`w-full select-text ${errText}`}>{problem.text}</div> : null}
