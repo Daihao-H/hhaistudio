@@ -1840,7 +1840,7 @@ async function start() {
     : { ok: false, platform: process.platform, server: null, model: null, ready: false, running: false, phase: 'idle', done: 0, total: 0, error: '' }));
   ipcMain.handle('desktop:prompt:install', (event) => (fromPage(event) ? promptInstall() : { ok: false, phase: 'failed', error: 'denied' }));
   ipcMain.handle('desktop:prompt:optimize', (event, request) => (fromPage(event)
-    ? promptOptimize({ text: String(request?.text ?? ''), tone: String(request?.tone ?? '') })
+    ? promptOptimize({ text: String(request?.text ?? ''), tone: String(request?.tone ?? ''), kind: String(request?.kind ?? '') })
     : { ok: false, text: '', reason: 'denied' }));
   ipcMain.handle('desktop:prompt:stop', (event) => (fromPage(event) ? promptStop() : { ok: false }));
   /* 对话框一开就把它叫醒：用户还在打字时模型已经在显卡里，第一次改写不用等冷启动 */

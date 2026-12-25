@@ -10,7 +10,8 @@ import { dirname, join, relative } from 'node:path';
 import { test } from 'node:test';
 import {
   cleanPromptOutput, DEFAULT_MODEL, mirrorPromptAssets, pickWindowsAsset, promptAssetsStatus, promptHomePointer,
-  promptInstall, promptRoot, promptRootInfo, promptState, setPromptHome, serverArgs, serverName, start, stop, studioHomeDir,
+  PROMPT_KINDS, instructionFor, promptInstall, promptRoot, promptRootInfo, promptState, setPromptHome, serverArgs, serverName,
+  start, stop, studioHomeDir, systemPromptFor,
 } from './prompt-optimizer.mjs';
 
 /** 环境变量按这一组换掉，跑完原样换回来（同一进程里别的用例还要用）。 */
@@ -34,6 +35,26 @@ function withEnv(/** @type {Record<string, string | undefined>} */ env, /** @typ
     return out && typeof out.then === 'function' ? out.then((value) => { back(); return value; }, (error) => { back(); throw error; }) : (back(), out);
   } catch (error) { back(); throw error; }
 }
+
+test('按生成类型给不同的专业提示词：音乐补配器/BPM，音效补声源/空间，图片补场景/光线，视频补运镜/机位', () => {
+  assert.deepEqual([...PROMPT_KINDS], ['music', 'sfx', 'image', 'video', 'auto']);
+  const expected = {
+    music: ['风格', '配器', 'BPM', '不要写画面'],
+    sfx: ['发声体', '材质', '混响', '不要写旋律'],
+    image: ['场景环境', '构图', '光线', '不要写运镜'],
+    video: ['运镜方式', '机位角度', '运动节奏', '写实电影感'],
+  };
+  for (const [kind, words] of Object.entries(expected)) {
+    const system = systemPromptFor(kind);
+    for (const word of words) assert.ok(system.includes(word), `${kind} 的系统提示词缺「${word}」`);
+    assert.ok(system.includes('示例：'), `${kind} 没有带示例`);
+    const instruction = instructionFor(kind);
+    assert.ok(instruction.includes('只回答改写后的提示词本身'), `${kind} 的指令缺输出约束`);
+  }
+  assert.equal(systemPromptFor('unknown'), systemPromptFor('auto'), '未知类型退回 auto');
+  assert.notEqual(instructionFor('music'), instructionFor('sfx'), '音乐与音效给不同的要求');
+  assert.notEqual(instructionFor('image'), instructionFor('video'), '图片与视频给不同的要求');
+});
 
 const tmp = (/** @type {string} */ name) => mkdtempSync(join(tmpdir(), `${name}-`));
 const clean = (/** @type {string} */ dir) => rmSync(dir, { recursive: true, force: true });

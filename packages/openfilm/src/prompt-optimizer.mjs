@@ -785,16 +785,67 @@ function touchIdle() {
   idleTimer.unref?.();
 }
 
-/** 系统提示词：只改写，不发挥；用哪种语言，按用户原文来。
- *  0.6B 这一档光说要求会跑英文、会多加主体，所以固定带一条示例（实测同一句「一只猫…」：不加示例输出英文，加了就是中文且更像一条提示词）。 */
-const SYSTEM = [
-  '你是视频/图片生成提示词的改写器。用户给你一句话（中文或英文），你把它改写成一条更具体、可直接用于生成模型的提示词。',
-  '要求：保留用户原意和主体，补上画面/镜头/光线/风格/材质等可执行的细节；不要添加用户没提的主体；',
-  '补细节不能和原文打架：原文是雨天就别写阳光，是夜里就别写正午，说好的色调不要反转；原文已经明确的，照原样保留。',
+/** 提示词优化面向的生成类型；auto 保持原来的通用改写规则。 */
+export const PROMPT_KINDS = Object.freeze(['music', 'sfx', 'image', 'video', 'auto']);
+
+/** 改写器的共同底线：只改写、不发挥；用哪种语言，按用户原文来。
+ *  小模型光说要求会跑英文、会多加主体，所以每一类都固定带一条示例（实测同一句「一只猫…」：不加示例输出英文，加了就是中文且更像一条提示词）。 */
+const BASE_RULES = [
+  '你是提示词改写器。用户给你一句话（中文或英文），你把它改写成一条更具体、可直接用于生成模型的提示词。',
+  '要求：保留用户原意和主体，不要添加用户没提的主体；补细节不能和原文打架，原文已经明确的照原样保留。',
   '只输出改写后的那一条，不要解释、不要客套、不要列条目；用户写中文就输出简体中文。',
-  '示例：用户「一只猫在窗台上晒太阳」→「一只橘猫趴在木窗台上晒太阳，午后侧光，暖色调，浅景深，写实摄影」',
-  '长度控制在 40–120 个汉字（英文 30–80 词）。',
 ].join('\n');
+
+/** 每一类只补这一类模型真正用得上的可执行维度，不串台（音乐别写镜头，图片别写运镜）。
+ * @type {Readonly<Record<string, { label: string, focus: string, detail: string, example: string }>>} */
+const KIND_PROMPTS = Object.freeze({
+  music: {
+    label: '音乐',
+    focus: '补充音乐风格、配器、BPM、调性与情绪等可执行细节',
+    detail: '这是音乐生成提示词：补上音乐风格/流派、配器与乐器编制、BPM 与节奏型、调性或情绪、人声与否、编曲层次与制作质感；不要写画面、镜头或场景。',
+    example: '示例：用户「写一首伤感的歌」→「伤感的华语抒情流行，72 BPM，钢琴与弦乐铺底，稀疏鼓点，低沉男声，副歌叠一层和声，氛围安静克制」',
+  },
+  sfx: {
+    label: '音效',
+    focus: '补充声源、材质、动作、空间与时长等可执行细节',
+    detail: '这是音效生成提示词：补上发声体与动作、材质与撞击方式、空间与混响、距离感、时长与动态变化、录音质感；不要写旋律、配器或歌词。',
+    example: '示例：用户「关门声」→「厚重木门缓慢合上并咔哒落锁，近距实录，短促低频撞击，室内轻微混响，尾音约 1 秒」',
+  },
+  image: {
+    label: '图片',
+    focus: '补充场景细节、主体外观、构图、光线与材质',
+    detail: '这是图片生成提示词：补上场景环境、主体外观细节、构图与机位、光线方向与色温、材质纹理和画风；不要写运镜、时间轴或连续动作。',
+    example: '示例：用户「一只猫在窗台上晒太阳」→「一只橘猫趴在木窗台上晒太阳，午后侧光，暖色调，浅景深，写实摄影」',
+  },
+  video: {
+    label: '视频',
+    focus: '补充运镜方式、机位角度、镜头节奏与画面风格',
+    detail: '这是视频生成提示词：补上运镜方式（推拉摇移跟、升降、环绕）、机位角度与景别、主体动作与运动节奏、画面风格与光线氛围；不要堆砌与动作无关的静态描写。',
+    example: '示例：用户「一只猫在窗台上晒太阳」→「低机位缓慢推近木窗台上的橘猫，午后侧光斜入，猫轻轻眯眼，浅景深，写实电影感，4 秒」',
+  },
+  auto: {
+    label: '图片或视频',
+    focus: '更具体、更有画面感',
+    detail: '补上画面/镜头/光线/风格/材质等可执行的细节；补细节不能和原文打架：原文是雨天就别写阳光，是夜里就别写正午，说好的色调不要反转。',
+    example: '示例：用户「一只猫在窗台上晒太阳」→「一只橘猫趴在木窗台上晒太阳，午后侧光，暖色调，浅景深，写实摄影」',
+  },
+});
+
+/** 按生成类型给本机小模型的系统提示词；未知类型退回 auto。
+ * @param {string} [kind]
+ */
+export function systemPromptFor(kind) {
+  const spec = KIND_PROMPTS[String(kind ?? '')] ?? KIND_PROMPTS.auto;
+  return [BASE_RULES, spec.detail, spec.example, '长度控制在 40–120 个汉字（英文 30–80 词）。'].join('\n');
+}
+
+/** 同样一套分类给服务端提示词助手（AI 页）用的一句话要求。
+ * @param {string} [kind]
+ */
+export function instructionFor(kind) {
+  const spec = KIND_PROMPTS[String(kind ?? '')] ?? KIND_PROMPTS.auto;
+  return `你是提示词助手。把这条用来生成${spec.label}的提示词改写得更好：${spec.focus}。保留原来的意思，只回答改写后的提示词本身，不要解释。`;
+}
 
 /**
  * 先把它叫醒：对话框一打开就开始加载，用户还在打字的时候模型已经在显卡里了（第一次改写不用等十来秒）。
@@ -859,8 +910,8 @@ export async function promptChat(request) {
 }
 
 /**
- * 一句话 → 一条更好的提示词。
- * @param {{ text?: string, tone?: string, signal?: AbortSignal }} [request]
+ * 一句话 → 一条更好的提示词；按 kind（music/sfx/image/video/auto）补对应类型的细节。
+ * @param {{ text?: string, tone?: string, kind?: string, signal?: AbortSignal }} [request]
  */
 export async function promptOptimize(request) {
   const text = String(request?.text ?? '').trim();
@@ -885,7 +936,7 @@ export async function promptOptimize(request) {
       signal: AbortSignal.timeout(120_000),
       body: JSON.stringify({
         model: 'local',
-        messages: [{ role: 'system', content: SYSTEM }, { role: 'user', content: user }],
+        messages: [{ role: 'system', content: systemPromptFor(request?.kind) }, { role: 'user', content: user }],
         temperature: 0.4,
         top_p: 0.9,
         max_tokens: 512,

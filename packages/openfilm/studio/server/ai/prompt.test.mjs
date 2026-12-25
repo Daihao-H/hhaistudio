@@ -124,6 +124,25 @@ test('音频那一档也是认的：页面上第三个 tab 就是它', async () 
   assert.equal(wrong.error?.extra?.code, 'bad-request');
 });
 
+test('按媒体给不同的专业方向：音乐补配器/BPM，音效补声源/空间，图片补场景/光线，视频补运镜/机位', async () => {
+  const { calls, fetchImpl } = spy();
+  const deps = { prefs: prefsOf({ promptAssistant: { optimize: JSON.stringify({ provider: 'openai', modelId: 'gpt-4o-mini' }) } }), keys: keysOf('sk-test'), fetchImpl };
+  const expected = {
+    music: ['音乐', '配器', 'BPM'],
+    sfx: ['音效', '声源', '空间'],
+    image: ['图片', '构图', '光线'],
+    video: ['视频', '运镜', '机位'],
+  };
+  for (const [media, words] of Object.entries(expected)) {
+    const done = await call(deps, 'POST', 'prompt/optimize', { text: '一句话', media });
+    assert.equal(done.status, 200, media);
+    const sent = JSON.parse(String(calls.at(-1).init.body));
+    const system = String(sent.messages[0].content);
+    for (const word of words) assert.ok(system.includes(word), `${media} 缺「${word}」`);
+  }
+  assert.equal(calls.length, 4);
+});
+
 test('配好了的服务是真的被问到的，答回来的话带着它来自哪个服务', async () => {
   const { calls, fetchImpl } = spy();
   const deps = { prefs: prefsOf({ promptAssistant: { optimize: JSON.stringify({ provider: 'openai', modelId: 'gpt-4o-mini' }) } }), keys: keysOf('sk-test'), fetchImpl };

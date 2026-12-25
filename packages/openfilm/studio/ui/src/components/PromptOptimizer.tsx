@@ -9,6 +9,7 @@ import { createPortal } from 'react-dom';
 import { Check, Copy, Loader2, Sparkles, Wand2, X } from 'lucide-react';
 import { useT } from '@/i18n';
 import type { HostPromptOptimizer, HostPromptState } from '@/lib/host';
+import { guessKind, PROMPT_KIND_CHIPS, type PromptKind } from '@/lib/prompt-kind';
 
 /** 没改写成时那句原因，按主进程给的 reason 挑（不认识的按失败说）。 */
 const WHY: Record<string, string> = {
@@ -22,6 +23,7 @@ const WHY: Record<string, string> = {
 
 /** 可选的倾向：四枚 chip，选一个或不选（不选就让模型自己看）。 */
 const TONES = ['cinematic', 'ad', 'doc', 'anime'] as const;
+
 
 export interface PromptOptimizerProps {
   open: boolean;
@@ -42,6 +44,7 @@ export function PromptOptimizer({ open, onClose, optimizer = null, seed = '' }: 
   const t = useT();
   const [text, setText] = React.useState('');
   const [tone, setTone] = React.useState<string>('');
+  const [kind, setKind] = React.useState<PromptKind>('auto');
   const [output, setOutput] = React.useState('');
   const [busy, setBusy] = React.useState(false);
   const [problem, setProblem] = React.useState('');
@@ -102,7 +105,8 @@ export function PromptOptimizer({ open, onClose, optimizer = null, seed = '' }: 
     setBusy(true);
     setProblem('');
     try {
-      const answer = await optimizer.optimize(ask, tone ? t(`promptOptimizer.tone_${tone}`) : '');
+      const actualKind = kind === 'auto' ? guessKind(ask) : kind;
+      const answer = await optimizer.optimize(ask, tone ? t(`promptOptimizer.tone_${tone}`) : '', actualKind);
       if (answer.ok) setOutput(answer.text);
       else setProblem(t(WHY[answer.reason] ?? 'promptOptimizer.why_failed'));
     } catch {
@@ -121,6 +125,7 @@ export function PromptOptimizer({ open, onClose, optimizer = null, seed = '' }: 
   };
 
   const progress = state && state.total > 0 ? Math.min(100, Math.round((state.done / state.total) * 100)) : 0;
+  const effectiveKind = kind === 'auto' ? guessKind(text) : kind;
 
   return createPortal(
     <div data-prompt-optimizer-backdrop className="fixed inset-0 z-[330] flex items-start justify-center bg-black/35 pt-[8vh]"
@@ -174,12 +179,23 @@ export function PromptOptimizer({ open, onClose, optimizer = null, seed = '' }: 
         ) : (
           <div className="px-3.5 py-3">
             <textarea ref={input} data-prompt-input value={text} onChange={(event) => setText(event.target.value)}
-              placeholder={t('promptOptimizer.placeholder')} rows={4}
+              placeholder={t(effectiveKind === 'auto' ? 'promptOptimizer.placeholder' : `promptOptimizer.placeholder_${effectiveKind}`)} rows={4}
               className="w-full resize-none rounded-[7px] border border-[var(--border)] bg-[var(--bg)] px-2.5 py-2 text-[13px] leading-relaxed text-[var(--text)] outline-none placeholder:text-[var(--text-faint)] focus:border-[var(--accent)]" />
             <div className="mt-2 break-all text-[11px] text-[var(--text-faint)]" data-prompt-folder>
               {t('promptOptimizer.localAt').replace('{model}', state?.modelId ?? 'Qwen3-1.7B').replace('{folder}', state?.folder ?? '')}
             </div>
+            <div className="mt-2.5 flex flex-wrap items-center gap-1.5" data-prompt-kinds>
+              <span className="mr-1 text-[11.5px] text-[var(--text-faint)]">{t('promptOptimizer.kindLabel')}</span>
+              {PROMPT_KIND_CHIPS.map((key) => (
+                <button key={key} type="button" data-prompt-kind={key} aria-pressed={kind === key}
+                  onClick={() => setKind(key)}
+                  className={`inline-flex h-6 items-center rounded px-2 text-[11.5px] transition ${kind === key ? 'bg-[var(--bg-pressed)] text-[var(--text)]' : 'bg-[var(--bg-hover)] text-[var(--text-faint)] hover:text-[var(--text-muted)]'}`}>
+                  {t(`promptOptimizer.kind_${key}`)}
+                </button>
+              ))}
+            </div>
             <div className="mt-2 flex flex-wrap items-center gap-1.5">
+              <span className="mr-1 text-[11.5px] text-[var(--text-faint)]">{t('promptOptimizer.toneLabel')}</span>
               {TONES.map((key) => (
                 <button key={key} type="button" data-prompt-tone={key} aria-pressed={tone === key}
                   onClick={() => setTone((was) => (was === key ? '' : key))}

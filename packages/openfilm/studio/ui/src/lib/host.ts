@@ -204,7 +204,8 @@ export interface HostPromptAnswer {
 export interface HostPromptOptimizer {
   state(): Promise<HostPromptState>;
   install(): Promise<HostPromptState>;
-  optimize(text: string, tone?: string): Promise<HostPromptAnswer>;
+  /** kind：music / sfx / image / video / auto（不传或 auto 时按原文关键词自动判断） */
+  optimize(text: string, tone?: string, kind?: string): Promise<HostPromptAnswer>;
   /** 先叫醒（对话框一打开就调）：加载在用户打字时完成，第一次改写不用等冷启动 */
   warm(): Promise<{ ok: boolean; reason?: string }>;
   stop(): Promise<{ ok: boolean }>;

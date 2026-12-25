@@ -71,7 +71,7 @@ contextBridge.exposeInMainWorld('openfilmNative', {
   prompt: {
     state: () => ipcRenderer.invoke('desktop:prompt:state'),
     install: () => ipcRenderer.invoke('desktop:prompt:install'),
-    optimize: (text, tone) => ipcRenderer.invoke('desktop:prompt:optimize', { text: String(text ?? ''), tone: String(tone ?? '') }),
+    optimize: (text, tone, kind) => ipcRenderer.invoke('desktop:prompt:optimize', { text: String(text ?? ''), tone: String(tone ?? ''), kind: String(kind ?? '') }),
     /* 对话框一开就叫醒（第一次改写不用等冷启动） */
     warm: () => ipcRenderer.invoke('desktop:prompt:warm'),
     stop: () => ipcRenderer.invoke('desktop:prompt:stop'),

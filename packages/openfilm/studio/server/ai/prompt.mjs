@@ -67,7 +67,9 @@ const LOCAL_QWEN = 'local-qwen';
  * `music` 是它的一个别名：早期这里写的是 music，而页面那边是 audio，两边对不上，
  * 音频那一档就永远被拒。`other` 是兜底（素材）。
  */
-const MEDIA_NAMES = /** @type {Record<string, string>} */ ({ image: '图片', video: '视频', audio: '音频', music: '音频', other: '素材' });
+const MEDIA_NAMES = /** @type {Record<string, string>} */ ({ image: '图片', video: '视频', audio: '音频', music: '音频', sfx: '音效', other: '素材' });
+/** 媒体档 → 提示词专业方向（与命令面板弹窗共用 src/prompt-optimizer.mjs 的那套定义）。 */
+const KIND_OF_MEDIA = /** @type {Record<string, string>} */ ({ image: 'image', video: 'video', music: 'music', audio: 'music', sfx: 'sfx', other: 'auto' });
 
 /** prefs 里一个槽最多能放多少字（prefs 自己的上限：prefsOf 的清洗只留 200 字以内的字符串）。 */
 const SLOT_MAX = 200;
@@ -477,7 +479,8 @@ export async function promptRoute(req, res, rest, deps = {}) {
     const project = await rootOf(asText(body.projectId)).catch(() => null);
     const skills = (await readSkills({ skills: deps.skills, project })).map(shapeOf);
     const skill = skillFor(skills, optimizeSkillOf(prefs.read()), media);
-    const instruction = `你是提示词助手。把这条用来生成${MEDIA_NAMES[media]}的提示词改写得更好：更具体、更有画面感，保留原来的意思。只回答改写后的提示词本身，不要解释。`;
+    const { instructionFor } = await import('../../../src/prompt-optimizer.mjs');
+    const instruction = instructionFor(KIND_OF_MEDIA[media] ?? 'auto');
     const messages = [
       { role: 'system', content: skill ? `${instruction}\n\n按这个技能的要求来：\n${instructionsOf(skill)}` : instruction },
       { role: 'user', content: text },
