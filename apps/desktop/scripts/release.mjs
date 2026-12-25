@@ -300,6 +300,26 @@ if (hideTemplates) {
   rmSync(join(stage, 'node_modules', 'hhai-studio', 'library', 'catalogs', 'templates.json'), { force: true });
 }
 
+/* 2ba. 随包带的免费字体（assets/fonts）：gitignore 的公开资产，缺了就是没跑 fetch-fonts。
+   宁可在这里停住，也不要出一个字体菜单里只有系统字体的包。 */
+if (!existsSync(join(desktop, 'assets', 'fonts', 'manifest.json'))) {
+  throw new Error('字体没取齐：先跑 `node apps/desktop/scripts/fetch-fonts.mjs`（assets/fonts/manifest.json 缺失）');
+}
+{
+  const manifest = JSON.parse(readFileSync(join(desktop, 'assets', 'fonts', 'manifest.json'), 'utf8'));
+  let bytes = 0;
+  for (const font of manifest.fonts ?? []) {
+    const at = join(desktop, 'assets', 'fonts', font.file);
+    if (!existsSync(at)) throw new Error(`字体没取齐：${font.file} 不在 assets/fonts（跑 fetch-fonts.mjs）`);
+    bytes += statSync(at).size;
+  }
+  /* OFL 要求随字体一起发许可正文：没有一份就是取漏了，别出一个许可不全的包 */
+  const licenseDir = join(desktop, 'assets', 'fonts', 'licenses');
+  const licenses = existsSync(licenseDir) ? readdirSync(licenseDir).filter((one) => one.endsWith('.txt')) : [];
+  if (!licenses.length) throw new Error('字体的许可正文没取齐：assets/fonts/licenses 是空的（跑 fetch-fonts.mjs）');
+  console.log(`Included ${manifest.fonts?.length ?? 0} free fonts (${(bytes / 1024 / 1024).toFixed(1)} MB) + ${licenses.length} licence file(s) for the user's font folder`);
+}
+
 /* 2b. ffmpeg and the headless browser, for the platform and chip built for */
 const runtime = join(work, 'runtime');
 /* a machine that cannot reach the Playwright CDN brings its own copy of the headless browser (OPENFILM_PLAYWRIGHT_CACHE
@@ -469,6 +489,10 @@ await builder.build({
       { from: join(desktop, 'build', 'icon.png'), to: 'icons/icon.png' },
       /* the GPL recording worker (Tools3000 v1.6.42 fork): a program of its own beside the archive, never in it */
       { from: join(desktop, 'runtime', 'tools3000-worker'), to: 'tools3000-worker' },
+      /* 随包带的免费字体（assets/fonts：二进制 + 许可正文 + manifest.json）：启动时装进当前用户字体目录，
+         src/bundled-fonts.mjs 认 <resources>/fonts。字体是 gitignore 的公开资产，缺了就是没跑 fetch-fonts，
+         这里直接拦住，别出一个字体菜单里什么都没有的包 */
+      { from: join(desktop, 'assets', 'fonts'), to: 'fonts' },
       /* macOS 侧保留独立的 remove-old-openfilm-app.sh 供需要时手动使用；自 P0-2 起首次启动不再自动调用，
          双应用并存为已接受场景（业务方 2026-11-18 拍板）。Windows 侧 installer.nsh 同样不再清理上游。 */
       ...(win ? [] : [{ from: join(desktop, 'scripts', 'remove-old-openfilm-app.sh'), to: 'scripts' }]),

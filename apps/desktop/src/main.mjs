@@ -66,6 +66,9 @@ import { restartDelay } from './studio-restart.mjs';
 import { createRuntimeManager } from './runtime/manager.mjs';
 import { RUNTIME_STATE, registerRuntimeIpc } from './runtime/ipc.mjs';
 import { withCudaRuntime } from './runtime/cuda.mjs';
+/* 随包带的免费字体（assets/fonts，见 scripts/fetch-fonts.mjs）：启动时装进当前用户的字体目录，
+   Studio 原有的系统字体扫描才认得到，画布预览与导出成片才用的是同一份字 */
+import { installBundledFonts } from './bundled-fonts.mjs';
 
 const here = (path) => fileURLToPath(new URL(path, import.meta.url));
 const mac = process.platform === 'darwin';
@@ -1234,6 +1237,17 @@ function builtInLibraryEnv() {
 }
 
 async function start() {
+  /* 随包带的字体先装好：Studio 的字体清单第一次扫描就发生在窗口打开之后，装在这一步之前，菜单与导出才一致。
+     装不上不拦启动（最坏是按系统原有字体用），耗时与结果都进 studio.log。首次装 200 MB 级的复制在 SSD 上
+     几秒，之后每次只是比对哈希；真遇到慢盘也只等 8 s，剩下的在后台装完，下次启动就是齐的。 */
+  const fontsInstalling = installBundledFonts({
+    resources: app.isPackaged ? process.resourcesPath : null,
+    dataDir: DATA,
+    log,
+  });
+  await Promise.race([fontsInstalling, new Promise((done) => { setTimeout(done, 8000).unref?.(); })]);
+  void fontsInstalling;
+
   /* Windows' registered apps, read from now on: the first look at the agents and a conversation reopened at once wait for them */
   if (windows) void firstWindowsApps();
 

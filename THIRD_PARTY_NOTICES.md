@@ -15,6 +15,37 @@ Studio's editor (`studio/ui/dist`) bundles:
 
 The CLI depends on **playwright-core** (Apache License 2.0), which downloads a headless Chromium on first use.
 
+## Fonts shipped with the desktop app
+
+The installer carries free fonts for the caption and text tools: 27 files, 24 families, all under the SIL Open Font
+License 1.1, which allows commercial use and redistribution. The app installs them into the current user's font folder
+on first start (`%LOCALAPPDATA%\Microsoft\Windows\Fonts`, registered under HKCU — no administrator, nothing machine
+wide), so the font menu, the canvas and the exported film all draw with the same faces. Each licence text is shipped
+beside them in `<install folder>\resources\fonts\licenses`.
+
+| 家族 | 文件 | 许可 |
+| --- | --- | --- |
+| Noto Sans SC 思源黑体 | NotoSansSC-Variable.ttf | OFL 1.1 |
+| Noto Serif SC 思源宋体 | NotoSerifSC-Variable.ttf | OFL 1.1 |
+| LXGW WenKai 霞鹜文楷 | LXGWWenKai-Light / Regular / Medium.ttf | OFL 1.1 |
+| Smiley Sans 得意黑 | SmileySans-Oblique.ttf | OFL 1.1 |
+| ZCOOL QingKe HuangYou 站酷庆科黄油体 | ZCOOLQingKeHuangYou-Regular.ttf | OFL 1.1 |
+| ZCOOL XiaoWei 站酷小薇体 | ZCOOLXiaoWei-Regular.ttf | OFL 1.1 |
+| ZCOOL KuaiLe 站酷快乐体 | ZCOOLKuaiLe-Regular.ttf | OFL 1.1 |
+| Ma Shan Zheng 马善政毛笔楷书 | MaShanZheng-Regular.ttf | OFL 1.1 |
+| Zhi Mang Xing 志莽行书 | ZhiMangXing-Regular.ttf | OFL 1.1 |
+| Long Cang 龙藏体 | LongCang-Regular.ttf | OFL 1.1 |
+| Liu Jian Mao Cao 柳建毛草 | LiuJianMaoCao-Regular.ttf | OFL 1.1 |
+| Noto Sans TC 思源黑体（繁） | NotoSansTC-Variable.ttf | OFL 1.1 |
+| Noto Serif TC 思源宋体（繁） | NotoSerifTC-Variable.ttf | OFL 1.1 |
+| Iansui 芫荽 | Iansui-Regular.ttf | OFL 1.1 |
+| Huninn 粉圆 | Huninn-Regular.ttf | OFL 1.1 |
+| Bebas Neue / Anton / Oswald / Playfair Display / Montserrat / Inter / JetBrains Mono / Pacifico / Lobster / Righteous | 同名 .ttf | OFL 1.1 |
+
+字体本体不入库（公开可重下的二进制，约 200 MB）：清单见 `apps/desktop/assets/fonts.json`，哈希锁见
+`fonts.lock.json`，`node apps/desktop/scripts/fetch-fonts.mjs` 取齐并逐份保存许可正文。
+
+
 ## Tools3000 Recorder Worker
 
 The desktop app bundles and distributes the following independent program component, licensed under the GNU General
