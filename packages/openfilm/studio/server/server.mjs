@@ -64,6 +64,7 @@ import { coreSkills, keeps, listSkills, offeredSkills, removeSkill, setSkillCove
 import { catalogSkills, installSkill, installedStanding, readCatalog, readDiscover, seedCatalog, uninstallSkill } from './skill-catalog.mjs';
 import { freshProviders, providersRoute } from './providers/index.mjs';
 import { localModelsRoute } from './local-models.mjs';
+import { dubScriptRoute } from './dub-script.mjs';
 import { breezeRoute, dispose as disposeBreeze } from './breeze.mjs';
 import { indexttsRoute, dispose as disposeIndextts } from './indextts.mjs';
 import { aceMusicRoute, aceMusicHealth, releaseAceLease, dispose as disposeAceMusic } from './ace-music.mjs';
@@ -549,6 +550,8 @@ export async function startStudio({ port = 4748, key, openBrowser = systemBrowse
     if (parts[0] === 'shots') return shotsRoute(req, res, parts.slice(1));
     /* the person's own voices, made on this computer (the voice library; local-voices.mjs) */
     if (parts[0] === 'voices') return voicesRoute(req, res, parts.slice(1));
+    /* 多段/多人本地克隆配音脚本批处理与字幕导出（dub-script.mjs） */
+    if (parts[0] === 'dub-script') return dubScriptRoute(req, res, parts.slice(1));
     /* the person's own folders of sounds: an index of them, apart from OpenFilm's library (sfx-library.mjs) */
     if (parts[0] === 'sfx-library') return sfxLibraryRoute(req, res, parts.slice(1));
     /* the person's own local music: the same panel and scan code, its own folders and index (sfx-library.mjs) */

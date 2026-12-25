@@ -6,6 +6,7 @@
  *   GET    /api/voices        every voice, newest first, with the small waveform of its sample
  *   POST   /api/voices        { name?, reference? | sample?, language?, model?, folder? } → a voice made here
  *   GET    /api/voices/<id>   one voice
+ *   GET    /api/voices/<id>/audio   the reference recording itself, as audio/wav (for sample playback)
  *   DELETE /api/voices/<id>   it and its files thrown away
  *
  * A voice is made from a sample of one: a clean voice of the length the sample rules ask for (src/audio-sample.mjs:
@@ -26,7 +27,7 @@ import { inside } from './files.mjs';
 import { answer } from './local-models.mjs';
 import { LocalError } from '../../src/local-errors.mjs';
 import { logRun } from '../../src/local-log.mjs';
-import { checkSample, listVoices, readVoice, removeVoice, SAMPLE_SECONDS, saveVoice, voiceFolder, wavSeconds } from '../../src/local-voices.mjs';
+import { checkSample, listVoices, readVoice, removeVoice, SAMPLE_SECONDS, saveVoice, voiceFolder, voiceSamplePath, wavSeconds } from '../../src/local-voices.mjs';
 import { ffmpeg } from '../../src/shared.mjs';
 
 /** The engine run in a process of its own (src/local-run.mjs). */
@@ -114,6 +115,14 @@ export async function voicesRoute(req, res, parts) {
   const voice = readVoice(id);
   if (!voice) throw new HttpError(404, 'no such voice');
   if (parts.length === 1 && req.method === 'GET') return json(res, 200, { voice: one(id) });
+  if (parts.length === 2 && parts[1] === 'audio' && req.method === 'GET') {
+    const samplePath = voiceSamplePath(id);
+    if (!samplePath) throw new HttpError(404, 'voice sample is missing');
+    const bytes = await readFile(samplePath);
+    res.writeHead(200, { 'content-type': 'audio/wav', 'content-length': String(bytes.length), 'cache-control': 'no-cache' });
+    res.end(bytes);
+    return;
+  }
   if (parts.length === 1 && req.method === 'DELETE') {
     await dropPreset(voice);
     removeVoice(id);
