@@ -60,7 +60,8 @@ function audioFile(file) {
   return file;
 }
 
-/** A sound clip may point at a video's file (its sound was detached): the editor takes it too. */
+/** A sound clip may point at a video's file (its sound was detached): the editor takes it too.
+ * @param {string} file @returns {string} */
 function mediaFile(file) {
   if (AUDIO.test(file)) return audioFile(file);
   if (!VIDEO.test(file)) {

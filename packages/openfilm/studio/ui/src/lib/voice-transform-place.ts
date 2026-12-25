@@ -61,9 +61,8 @@ const makesSegment = (ability: string): boolean => ability === 'voice' || abilit
  * @param {string} ability
  * @returns {VoicePlaceEdit[]}
  */
-export function replaceEdits(pairs, ability) {
-  /** @type {VoicePlaceEdit[]} */
-  const edits = [];
+export function replaceEdits(pairs: readonly VoicePlacePair[], ability: string): VoicePlaceEdit[] {
+  const edits: VoicePlaceEdit[] = [];
   for (const one of pairs) {
     edits.push({ clip: one.target.clipId, prop: 'src', value: one.file.rel });
     const len = makesSegment(ability) ? one.target.segment?.len : null;
@@ -86,11 +85,9 @@ export function replaceEdits(pairs, ability) {
  * @param {string} ability
  * @returns {VoicePlaceInsert[]}
  */
-export function newTrackInserts(pairs, ability) {
-  /** @type {number[]} */
-  const inserted = [];
-  /** @type {Map<number, number>} */
-  const onTrack = new Map();
+export function newTrackInserts(pairs: readonly VoicePlacePair[], ability: string): VoicePlaceInsert[] {
+  const inserted: number[] = [];
+  const onTrack = new Map<number, number>();
   const ordered = [...pairs].sort((a, b) => a.target.track - b.target.track || a.target.startMs - b.target.startMs);
   return ordered.map((one) => {
     const k = onTrack.get(one.target.track) ?? 0;
@@ -109,7 +106,7 @@ export function newTrackInserts(pairs, ability) {
     const inSec = Math.max(0, Math.round(one.target.inMs ?? 0)) / 1000;
     const lenSec = Math.max(0.04, (one.target.endMs - one.target.startMs) / 1000);
     const end = one.file.duration > 0 ? Math.min(inSec + lenSec, one.file.duration) : inSec + lenSec;
-    const time = [Math.round(inSec * 1000) / 1000, Math.round(end * 1000) / 1000];
+    const time: [number, number] = [Math.round(inSec * 1000) / 1000, Math.round(end * 1000) / 1000];
     return {
       op: 'insert',
       clip: { src: one.file.rel, at, ...(time[1] > time[0] ? { time } : {}) },

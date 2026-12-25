@@ -1103,6 +1103,8 @@ mossRuntimeCancel: () => call<MossRuntimeState>('local-image/runtime/cancel', { 
         换音色时 `text` 是这一条自己的台词（人改了的那一份） */
     targets?: { rel: string; text?: string; segment?: { in: number; len: number } }[];
     semitones?: number; targetDb?: number; denoiseDb?: number;
+    /** 变声：有多像目标音色（100 = 完全像）。 */
+    strength?: number;
     text?: string; voiceId?: string; voiceSample?: string; emotion?: string; seed?: number;
     /** 描述式音色：一句话（这个声音像谁）。没有参考音频，也不克隆。 */
     instruction?: string;

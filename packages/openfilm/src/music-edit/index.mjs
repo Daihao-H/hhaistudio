@@ -573,7 +573,7 @@ export function planAll(analysis, targetMs, options = {}) {
     }
     if (risky) warnings.push(`人声连续：${risky} 处剪接仍靠近人声，可换一版或微调目标长度。`);
   }
-  if (exactFill?.shortMs > 2) {
+  if (exactFill && exactFill.shortMs > 2) {
     warnings.push(`补足到目标：原曲尾音只够补 ${(exactFill.filled).toFixed(1)} 秒，还差 ${(exactFill.shortMs / 1000).toFixed(1)} 秒。`);
   } else if (options.exact === true && targetSec < actualSec - 0.002) {
     warnings.push(`补足到目标：小节对齐结果比目标长 ${((actualSec - targetSec) * 1000).toFixed(0)} 毫秒，仍按小节对齐。`);
